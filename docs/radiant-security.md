@@ -5023,6 +5023,11 @@ checkpoint pages per second (provisional: a 2 s and a 16 s session together).
   two-master crossing, ADR 0024) counts as a slot that carried no page `0x10`
   and no provenance page; it costs the same with provenance off, and the
   bounds below are for scheduled pages.
+- A slot whose **write the radio refuses** transmits the previous buffer again.
+  A refused provenance page counts as not sent. A provenance page that the
+  radio repeats because of a refused write counts as a provenance page in that
+  slot for C1, so on the air two provenance pages are never within four slots,
+  repeats included.
 - A **provenance page** is any page `0xF5` or `0xF6` scheduled on the channel
   (session page, object frame or status frame).
 - **Back to back** is two provenance pages in consecutive slots.
@@ -5030,7 +5035,12 @@ checkpoint pages per second (provisional: a 2 s and a 16 s session together).
   slots scheduled with page `0x10`: the slot difference times 8182/32768 s.
   Loss on the air is not part of it.
 - A **calibration exchange** lasts from a calibration request's arrival until
-  three slots after the last calibration-response page.
+  three slots after the last calibration-response page, and at most 2 s after
+  the request's arrival. A request arriving within 10 s of the start of the
+  previous exchange is answered as usual (C3 keeps the response's slot) but
+  starts no new exchange. Calibration requests are unauthenticated, so this
+  bounds what a stream of them can deny: provenance is silent at most 2 s in
+  every 10 s, which fails safe (verification denied, never given).
 - The derivation covers a **power-only rotation** (page `0x10` is the main
   page). A device whose rotation includes the torque pages `0x11`, `0x12` or
   `0x20` shall not serve provenance on `0x0B` until a derivation for that
@@ -5132,7 +5142,10 @@ the provenance-off run's longest, and none above three slots (so none above
 saturated cycle
 without page 82; with a calibration exchange, the response in the same slot as
 in the provenance-off run and no provenance page until three slots after the
-last response; every refused slot carrying what the provenance-off run carries.
+last response, the exchange ending at most 2 s after the request and a
+request within 10 s of the previous exchange's start starting none; every
+declined claim (C5) carrying what the provenance-off run carries; a provenance
+page repeated by a refused write counted against C1.
 
 #### 12.3.13 Discovery: the probe and "no provenance"
 
