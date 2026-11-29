@@ -1905,6 +1905,32 @@ config RADIANT_SEC_COMPAT_MAX_CHANNELS
 	  receiver that tracks more than a couple of attested sensors at once
 	  is the unusual case that should pay for itself here explicitly.
 
+config RADIANT_SEC_PROVENANCE
+	bool "device provenance (verified race power)"
+	default n
+	depends on RADIANT_SEC
+	help
+	  Device provenance: a power-producing node signs a certificate and
+	  statements about its own measurements, and a race verifier checks
+	  them over the node's existing ANT+ channel. docs/radiant-security.md
+	  section 12 is normative and ADR 0026 (docs/decisions/0026-*) records
+	  the decisions behind it.
+
+	  THE SYMBOL ONLY, FOR NOW. Nothing compiles under it yet: the device
+	  core, the PSA crypto seam, the profile glue and their sub-symbols
+	  arrive with the code that uses them.
+
+	  Off by default, and no dongle image turns it on: a dongle relays
+	  provenance frames as ordinary ANT messages and holds no device key.
+	  apps/dongle/security.conf does not enable it, and release.yml
+	  asserts it is off in every dongle build.
+
+	  It deliberately does NOT select RADIANT_SEC_HAS_RNG. That would pull
+	  an entropy backend into images that assert they link none (the
+	  trainer's absent:CONFIG_RADIANT_NODE_IDENT_SELF_PROVISION) and
+	  displace the refusing radiant_sec_rng() stub. Provenance takes its
+	  random numbers through its own PSA seam.
+
 config RADIANT_SEC_BACKEND_MODES
 	bool "the backend implements the mode level itself (test scaffold)"
 	default n
