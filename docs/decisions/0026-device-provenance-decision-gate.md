@@ -62,11 +62,11 @@ implementation, and took the decisions now from the evidence already in hand:
 | 1 | Serving channel, dual-profile trainer | **`0x0B`** (Bicycle Power). Its FE-C channel carries no provenance page and stays byte-identical | Ride: clean at 12.5 % and 25 %; no controller traffic and no page 71 on `0x0B` | Bench item 8 (radio regression gate) |
 | 2 | FE-C-only devices and the treadmill | **Slot-3 hook with three-way fairness** between page 71, on-request pages and provenance (section 12.3.11, F1 to F5): unchanged from provenance off while provenance is idle; round robin while it is pending, so page 71 waits at most 14 messages (19 across a common-page group) and provenance gets at least one available slot 3 in three; inside provenance a pending notice or transfer is owed one slot in three | The design. The ride's zero came from the spike hook, which had no fairness | S-B FE-C runs with 1 Hz commands; Zwift on the FE-C-only configuration |
 | 3 | `0x0B` cap | **One provenance page in any four slots, never back to back; 1.00 s stated worst power-page gap** | Ride segment 6 | Section 12.3.12's derivation (done here, see below); bench item 8 |
-| 4 | How the tick latch is armed | **On events the device already has, with no timer of its own.** The latch instant for a tick boundary is the earliest of: the first measurement update covering it; while at least one session is open and no update has covered it within one nominal update period `U`, the first transmit event on the serving channel after that; signing (every crossed boundary is latched first, waiting at most `U` for an update to cover a fresh one); and a settings change (every crossed boundary is latched before the change applies). A measuring device therefore latches exact energy. Compiled in with no verifier present, the transmit-event and signing points never happen, so there is no extra wake-up. Section 12.1.8 states this as observable behaviour (refined in review rounds 1 and 2, below) | Goal 2 (no cost to ordinary users); review round 1 | S-B idle wake-ups under `lowpower.conf`; a coasting crank-event meter's checkpoints with a session open |
+| 4 | How the tick latch is armed | **On events the device already has, with no timer of its own.** The latch instant for a tick boundary is the earliest of: the first measurement update covering it; while at least one session is open and no update has covered it within one nominal update period `U`, the first transmit event on the serving channel after that; signing a statement (every crossed boundary is latched first, waiting at most `min(U, 1 s)` for an update to cover a fresh one; a close latches at acceptance with no wait); and a settings change (every crossed boundary is latched before the change applies). A measuring device therefore latches exact energy. Compiled in with no verifier present, the transmit-event and signing points never happen, so there is no extra wake-up. Section 12.1.8 states this as observable behaviour (refined in review rounds 1 and 2, below) | Goal 2 (no cost to ordinary users); review round 1 | S-B idle wake-ups under `lowpower.conf`; a coasting crank-event meter's checkpoints with a session open |
 | 5 | Default-on in `apps/trainer` and `apps/power_meter` | **nRF54L15 and nRF52840, provisional.** Fallback: nRF54L15 only | S-A sizes above | S-A timings: keygen at init, sign, ECDH, ACK timing while signing, forced NVS erase |
 | 6 | Floor and default T | **FE-C floor 4 s, provisional** (the design's fallback); **`0x0B` floor 2 s**; **default T 16 s** | The design's 9.3 % derivation (T = 2 s needs 12.5 % and FE-C gives about 9.3 % under 1 Hz commands) | S-B checkpoint delivery at 2 s and 4 s, with and without commands |
 | 7 | Session cap and admission | **`_SESSIONS` default 2, with section 12.1.10's admission rule, provisional** | The design | S-B "every obligation at once" |
-| 8 | Failure budget `F`, race-wide cap `R`, policy windows | **Reference figures, provisional** (12.5: `F` 16, `R` 64, `F_dev` 64, eligibility threshold 5 min, tolerance 2 %, the reconstruction bound falling with gap length, the event power cap 2,000 W, the set-aside span of two checkpoint intervals) | The design | Bench item 5 (failed-MAC rate with CRC repair on and off), the honest-ride gate |
+| 8 | Failure budget `F`, race-wide cap `R`, policy windows | **Reference figures, provisional** (12.5: `F` 16, `R` 64, `F_dev` 64, eligibility threshold 5 min, tolerance 2 %, the reconstruction bound falling with gap length, the event power cap 2,000 W, the set-aside span of 2 x the granted T capped at 2 s x `P_event`) | The design | Bench item 5 (failed-MAC rate with CRC repair on and off), the honest-ride gate |
 
 ### The rule for provisional values
 
@@ -83,7 +83,8 @@ rule (Kconfig defaults set by section 12 where the design gave no figure):
 per second), the hold time (30 s), the device rate limits (12.3.10), the
 "no provenance" probe count (6), the reconstruction bound (2,000 W to 60 s,
 1,500 W to 300 s, 1,000 W beyond), the event power cap on `P_event` (2,000 W),
-the set-aside span (two checkpoint intervals) and `g_sched` per channel type. Phase C confirms them with the same runs as rows 7 and 8.
+the set-aside span (2 x the granted T, at most 2 s x `P_event`) and `g_sched`
+per channel type. Phase C confirms them with the same runs as rows 7 and 8.
 
 **A vector whose content depends on a provisional value carries that value as
 an explicit input** (for example the reconstruction bound, or the floor T and
@@ -137,8 +138,9 @@ widens the opening and re-anchor brackets on the early side.
 measurement update has covered the boundary within one nominal update period
 `U` (the device is coasting or its updates paused); otherwise the update
 covering it latches it, so a device that is measuring latches exact energy.
-Signing waits at most `U` for an update to cover a boundary it has just
-crossed. A settings change latches every crossed boundary before it applies,
+Signing a statement waits at most `min(U, 1 s)` for an update to cover a
+boundary it has just crossed (round 3: never into the next boundary); a close
+never waits. A settings change latches every crossed boundary before it applies,
 with or without a session. The only residual placement error is part of one
 event-driven revolution in progress at a transmit-event or settings-change
 latch, carried by the next checkpoint and inside the event term (section
@@ -152,7 +154,8 @@ revolution) times a **verified-side** power (the highest verified interval
 average in the window, capped by policy), so nothing the scored side reports
 can widen it. A single hold is handled where eligibility is decided: a window
 at or above the eligibility threshold decides on its sustained excess, with
-the largest excess inside any two checkpoint intervals set aside. One hold,
+the largest excess inside 2 x the granted T set aside, capped at 2 s x
+`P_event` (round 3), and a 20 min window joins the reference list. One hold,
 dropout or short burst is reported in its short windows as held-value
 over-credit or mismatch, is "effort not verified" under the reference
 competition policy, and leaves eligibility unchanged. Section 12.2.7 works
