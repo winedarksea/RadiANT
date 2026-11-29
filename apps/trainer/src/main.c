@@ -42,7 +42,20 @@
  * from it. It also answers a Bicycle Power calibration request (page 0x01,
  * manual zero) with a success response through the power master's own
  * schedule. With provenance compiled in, this channel is the serving one by
- * default (Kconfig TRAINER_PROVENANCE_SERVE); the wiring is package 6b's.
+ * default (Kconfig TRAINER_PROVENANCE_SERVE).
+ *
+ * DEVICE PROVENANCE (CONFIG_RADIANT_SEC_PROVENANCE, on by default here;
+ * instrument.conf turns it off; docs/radiant-security.md section 12): a
+ * simulated trainer, class 1, source "trainer internal, modelled", and
+ * negative (vouch bit 0, simulated: 12.1.4). Once the node port is ACTIVE
+ * (a certificate provisioned with `provenance cert`) the trainer serves on
+ * the channel TRAINER_PROVENANCE_SERVE picks, through apps/common/prov_glue.c:
+ * the request intercept before any control-page handling (12.3.9), the slot
+ * client on that channel's seam, and the latch on the model tick (12.1.8
+ * point 1), at that channel's EVENT_TX (point 2) and at a calibration (point
+ * 4, epoch rule 2). The other channel stays byte-identical. Unprovisioned or
+ * disabled, nothing is served and both channels transmit as with provenance
+ * compiled out.
  */
 
 #include <errno.h>
@@ -67,6 +80,11 @@
 #include "node_clock.h"
 #include "trainer_model.h"
 #include "trainer_node.h"
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+#include <radiant/radiant_node_provenance.h>
+#include <radiant/radiant_profile_provenance.h>
+#include "prov_glue.h"
+#endif
 
 LOG_MODULE_REGISTER(trainer, CONFIG_TRAINER_LOG_LEVEL);
 
@@ -81,6 +99,14 @@ static const uint8_t ant_plus_key[8] = {
 
 #define FEC_CHANNEL 0u
 #define PWR_CHANNEL 1u
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE) && defined(CONFIG_TRAINER_PROVENANCE_SERVE_FEC)
+/* FE-C serves provenance: its slot step is serialised (see load_fec_page()). */
+#define TRAINER_PROV_FEC 1
+#endif
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE) && defined(CONFIG_TRAINER_PROVENANCE_SERVE_POWER)
+#define TRAINER_PROV_PWR 1
+#endif
 
 /* One measurement update per tick, nominally at the channel rate: 4 Hz. The
  * NOMINAL period only: each tick measures the time that really passed. */
@@ -331,14 +357,47 @@ static void queue_control_page(const uint8_t *body)
 /* Paced by EVENT_TX, as the treadmill's: the next page is staged exactly when
  * the last one went out. The encode is locked against the workqueue's
  * setters; the send is not, because it takes a mutex. */
+#if defined(TRAINER_PROV_FEC)
 /*
- * TODO(provenance 6b), BEFORE ANY radiant_profile_fec_tx_set_ext() CLIENT IS
- * ATTACHED HERE: radiant_profile_fec_tx.h's caller obligations require the
- * next(), this write and radiant_profile_fec_tx_result() as one serialised
- * step (two threads reach this function, and the write is outside the lock
- * today) and a result() report for every write. Harmless while no client is
- * attached: nothing reaches slot 3 but page 71 and on-request pages.
+ * FE-C SERVES PROVENANCE (12.3.11): the slot-3 client is attached, so
+ * radiant_profile_fec_tx.h's caller obligations hold here - next(), the
+ * radio write of exactly that body and radiant_profile_fec_tx_result() as ONE
+ * serialised step under fec_step_lock (this function runs on radiant's event
+ * thread at EVENT_TX and on the workqueue after a `silence`), and a result()
+ * for every write. F1 is an on-air property: a refused write leaves the
+ * radio's buffer as it was - possibly slot 3's provenance page - so the slot
+ * is rewritten with its own page before the next message leaves (the only
+ * refusals here are a closed channel, where the retry is moot, and a host
+ * transfer in flight, which this master never starts). The write's final
+ * verdict is the one reported (F3: a refused provenance page stays pending).
+ * The lock order is fec_step_lock -> api_lock (the write, the claim's peek)
+ * -> the glue's spinlock; nothing takes them the other way.
  */
+static K_MUTEX_DEFINE(fec_step_lock);
+
+static void load_fec_page(void)
+{
+	uint8_t                        body[8];
+	enum radiant_profile_slot_kind kind;
+	radiant_ant_err_t              rc;
+
+	k_mutex_lock(&fec_step_lock, K_FOREVER);
+	/* 12.1.8 point 2: a transmit on the serving channel. */
+	prov_glue_transmit();
+	k_sched_lock();
+	kind = radiant_profile_fec_tx_next(&fec, body);
+	k_sched_unlock();
+	if (kind != RADIANT_PROFILE_SLOT_IDLE) {
+		rc = radiant_ant_broadcast_message_tx(FEC_CHANNEL, sizeof(body), body);
+		if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
+			/* The slot's own page again, before the next message. */
+			rc = radiant_ant_broadcast_message_tx(FEC_CHANNEL, sizeof(body), body);
+		}
+		radiant_profile_fec_tx_result(&fec, rc == RADIANT_WIRE_RESPONSE_NO_ERROR);
+	}
+	k_mutex_unlock(&fec_step_lock);
+}
+#else
 static void load_fec_page(void)
 {
 	uint8_t                body[8];
@@ -352,6 +411,7 @@ static void load_fec_page(void)
 	}
 	(void)radiant_ant_broadcast_message_tx(FEC_CHANNEL, sizeof(body), body);
 }
+#endif /* TRAINER_PROV_FEC */
 
 #if defined(CONFIG_TRAINER_POWER_CHANNEL)
 /*
@@ -368,6 +428,10 @@ static void load_pwr_page(void)
 	radiant_ant_err_t              rc;
 
 	k_mutex_lock(&pw_lock, K_FOREVER);
+#if defined(TRAINER_PROV_PWR)
+	/* 12.1.8 point 2: a transmit on the serving channel. */
+	prov_glue_transmit();
+#endif
 	kind = radiant_profile_power_next(&pw, 0u, body);
 	if (kind != RADIANT_PROFILE_SLOT_IDLE) {
 		rc = radiant_ant_broadcast_message_tx(PWR_CHANNEL, sizeof(body), body);
@@ -405,14 +469,35 @@ static void pwr_calibration_request(const uint8_t *body)
 
 	k_mutex_lock(&pw_lock, K_FOREVER);
 	if (radiant_profile_power_cal_request(&pw) == 0) {
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 		if (cal_id == RADIANT_PROFILE_POWER_CAL_MANUAL_ZERO) {
-			/* TODO(provenance 6b): a triggered calibration bumps
-			 * the state epoch (docs/radiant-security.md 12.1.8,
-			 * epoch rule 2), and the settings latch (point 4) runs
-			 * before it is applied. The one place a calibration is
+			/* A triggered calibration (docs/radiant-security.md
+			 * 12.1.8, epoch rule 2): the settings latch (point 4)
+			 * runs first, then method 3 (manual zero), calibration
+			 * state bit 5 (requested over the air, by an
+			 * unauthenticated page from any radio, 12.1.4) and the
+			 * calibration age restart, and the epoch bumps. A
+			 * request within 10 s of the last calibration performs
+			 * none (ruling R77, below), so a stream of requests
+			 * from any radio bumps at most once per 10 s. The one
+			 * place a calibration is
 			 * triggered in this image; a refused auto zero request
-			 * (0xAB) changes nothing. */
+			 * (0xAB) changes nothing, and a repeat (-EALREADY above)
+			 * is not a second calibration. */
+			if (prov_glue_calibrate(RADIANT_PROFILE_PROV_CAL_MANUAL, true) ==
+			    -EALREADY) {
+				/* Ruling R77: within 10 s of the last
+				 * calibration performed, the request is
+				 * answered with that calibration's stored
+				 * result and performs none - no setting, no
+				 * epoch bump. This simulator's result is
+				 * always the same (success, data 0, no auto
+				 * zero), so the response below IS the stored
+				 * one. */
+				LOG_INF("calibration within 10 s of the last: stored result");
+			}
 		}
+#endif
 		(void)radiant_profile_power_cal_respond(
 			&pw, cal_id == RADIANT_PROFILE_POWER_CAL_MANUAL_ZERO,
 			RADIANT_PROFILE_POWER_AUTO_ZERO_NONE, 0);
@@ -449,6 +534,12 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	if ((msg->id == RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID ||
 	     msg->id == RADIANT_WIRE_MESG_EXT_ACKNOWLEDGED_DATA_ID) &&
 	    msg->len >= 9u && msg->data[0] == FEC_CHANNEL) {
+#if defined(TRAINER_PROV_FEC)
+		/* 12.3.9: a provenance request never reaches page 71. */
+		if (prov_glue_intercept(FEC_CHANNEL, &msg->data[1], msg->len - 1u)) {
+			return;
+		}
+#endif
 		queue_control_page(&msg->data[1]);
 	}
 #if defined(CONFIG_TRAINER_POWER_CHANNEL)
@@ -456,6 +547,11 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	if ((msg->id == RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID ||
 	     msg->id == RADIANT_WIRE_MESG_EXT_ACKNOWLEDGED_DATA_ID) &&
 	    msg->len >= 9u && msg->data[0] == PWR_CHANNEL) {
+#if defined(TRAINER_PROV_PWR)
+		if (prov_glue_intercept(PWR_CHANNEL, &msg->data[1], msg->len - 1u)) {
+			return;
+		}
+#endif
 		pwr_calibration_request(&msg->data[1]);
 	}
 #endif
@@ -467,12 +563,41 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
  * (TODO item 3, the bench half). Close, then reopen from the workqueue; the
  * broadcast buffer is reloaded so the first frame back carries a page.
  */
+#if defined(TRAINER_PROV_FEC)
+static int ant_master_start(uint8_t channel, uint16_t devnum, uint8_t device_type,
+			    uint16_t period);
+#endif
+
 static void silence_end_fn(struct k_work *w)
 {
 	radiant_ant_err_t rc;
 
 	ARG_UNUSED(w);
+#if defined(TRAINER_PROV_FEC)
+	/*
+	 * FE-C serves provenance: a close does not clear the radio's broadcast
+	 * buffer (only an unassign does: test_api_sec.c's
+	 * test_sec_only_unassign_clears_a_masters_broadcast_buffer), so a plain
+	 * reopen could re-air the last page written before the close - a 0xF5
+	 * or 0xF6 that F1's accounting has already settled. Unassign and set the
+	 * channel up again, so it comes back from the unwritten buffer, as
+	 * apps/power_meter's mode switch does.
+	 */
+	rc = radiant_ant_channel_unassign(FEC_CHANNEL);
+	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
+		/* Still closing: look again shortly. */
+		(void)k_work_schedule(&silence_end, K_MSEC(50));
+		return;
+	}
+	if (ant_master_start(FEC_CHANNEL, CONFIG_TRAINER_DEVICE_NUMBER,
+			     RADIANT_PROFILE_FEC_DEVICE_TYPE, RADIANT_PROFILE_FEC_PERIOD) != 0) {
+		LOG_ERR("silence: set-up refused");
+		return;
+	}
+	rc = RADIANT_WIRE_RESPONSE_NO_ERROR;
+#else
 	rc = radiant_ant_channel_open(FEC_CHANNEL);
+#endif
 	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		LOG_ERR("silence: reopen refused: %d", (int)rc);
 		return;
@@ -632,6 +757,114 @@ void trainer_node_print(const struct shell *sh)
 							     : " (page 25)");
 }
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+static void ident_boot_fn(void *arg)
+{
+	*(int *)arg = radiant_node_ident_boot();
+}
+
+/*
+ * The simulated trainer's measurement side (docs/radiant-security.md 12.1.4,
+ * 12.1.5): class 1; source 2, trainer internal, modelled (the power comes
+ * from trainer_model.h's physics, not a strain gauge); vouch bit 0, simulated,
+ * so every statement is negative; reported as measured; one gain at unity
+ * (factory), no right gain and no crank length (status 2, their sentinels);
+ * no auto-zero; no calibration yet, and the calibration kept in RAM only, so
+ * after a reboot its age is unavailable; dev_norm unavailable. U is the
+ * model tick's nominal period. The sibling is the other channel when the
+ * trainer serves on 0x0B (12.1.5: it travels), none when FE-C serves alone.
+ */
+static void trainer_provenance_start(uint16_t devnum)
+{
+	struct prov_glue_cfg cfg;
+	int                  err;
+
+	if (radiant_node_provenance_state() != RADIANT_SEC_PROV_ACTIVE) {
+		LOG_INF("provenance: not active (see `provenance status`); nothing served");
+		return;
+	}
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.prov.cls = RADIANT_PROFILE_PROV_CLASS_TRAINER;
+	cfg.prov.fields.reported_kind = 0u;
+	cfg.prov.fields.left_gain = RADIANT_PROFILE_PROV_GAIN_UNITY;
+	cfg.prov.fields.right_gain = RADIANT_PROFILE_PROV_GAIN_UNAVAILABLE;
+	cfg.prov.fields.crank_length = RADIANT_PROFILE_PROV_CRANK_UNAVAILABLE;
+	cfg.prov.fields.field_status = RADIANT_PROFILE_PROV_STATUS(
+		RADIANT_PROFILE_PROV_STATUS_FACTORY, RADIANT_PROFILE_PROV_STATUS_UNAVAILABLE,
+		RADIANT_PROFILE_PROV_STATUS_UNAVAILABLE);
+	cfg.prov.fields.cal_method = RADIANT_PROFILE_PROV_CAL_NONE;
+	cfg.prov.fields.vouch = RADIANT_PROFILE_PROV_VOUCH_SIMULATED;
+	cfg.prov.fields.source = RADIANT_PROFILE_PROV_SOURCE_TRAINER_MODELLED;
+	cfg.prov.dev_norm = RADIANT_PROFILE_PROV_DEV_NORM_NONE;
+	cfg.prov.cal_age_boot = RADIANT_PROFILE_PROV_CAL_AGE_NONE;
+	cfg.prov.update_period = (MODEL_TICK_MS * NODE_CLOCK_HZ) / 1000u;
+	prov_glue_firmware_id(radiant_product_get()->version, PROV_GLUE_VARIANT_TRAINER,
+			      cfg.prov.firmware);
+#if defined(TRAINER_PROV_PWR)
+	cfg.prov.sibling[0] = (uint8_t)devnum;
+	cfg.prov.sibling[1] = (uint8_t)(devnum >> 8);
+	cfg.prov.sibling[2] = RADIANT_PROFILE_FEC_DEVICE_TYPE;
+	cfg.prov.sibling[3] = ANT_TRANS_TYPE;
+	cfg.serve_ch = PWR_CHANNEL;
+	cfg.channel_id[2] = RADIANT_PROFILE_POWER_DEVICE_TYPE;
+	cfg.floor_t = CONFIG_RADIANT_SEC_PROVENANCE_BP_FLOOR_T;
+	cfg.budget16 = CONFIG_RADIANT_SEC_PROVENANCE_BP_BUDGET;
+#else
+#if defined(CONFIG_TRAINER_POWER_CHANNEL)
+	/* FE-C chosen while the 0x0B channel still runs: that is the sibling. */
+	cfg.prov.sibling[0] = (uint8_t)devnum;
+	cfg.prov.sibling[1] = (uint8_t)(devnum >> 8);
+	cfg.prov.sibling[2] = RADIANT_PROFILE_POWER_DEVICE_TYPE;
+	cfg.prov.sibling[3] = ANT_TRANS_TYPE;
+#endif
+	cfg.serve_ch = FEC_CHANNEL;
+	cfg.channel_id[2] = RADIANT_PROFILE_FEC_DEVICE_TYPE;
+	cfg.floor_t = CONFIG_RADIANT_SEC_PROVENANCE_FEC_FLOOR_T;
+	cfg.budget16 = CONFIG_RADIANT_SEC_PROVENANCE_FEC_BUDGET;
+#endif
+	cfg.channel_id[0] = (uint8_t)devnum;
+	cfg.channel_id[1] = (uint8_t)(devnum >> 8);
+	cfg.channel_id[3] = ANT_TRANS_TYPE;
+
+	/* The accumulator is quiescent: the model tick is not scheduled yet. */
+	err = prov_glue_init(&cfg, &energy);
+	if (err == 0) {
+		err = prov_glue_serve();
+	}
+	if (err != 0) {
+		LOG_ERR("provenance: not served (%d)", err);
+		return;
+	}
+#if defined(TRAINER_PROV_PWR)
+	k_mutex_lock(&pw_lock, K_FOREVER);
+	err = radiant_profile_power_set_ext(&pw, &prov_glue_power_ext);
+	k_mutex_unlock(&pw_lock);
+#else
+	k_mutex_lock(&fec_step_lock, K_FOREVER);
+	err = radiant_profile_fec_tx_set_ext(&fec, &prov_glue_fec_ext);
+	k_mutex_unlock(&fec_step_lock);
+#endif
+	if (err != 0) {
+		prov_glue_unserve();
+		LOG_ERR("provenance: the slot client was refused (%d); not served", err);
+		return;
+	}
+	LOG_INF("provenance: serving on %s", IS_ENABLED(TRAINER_PROV_PWR) ? "0x0B" : "FE-C");
+}
+
+/* `provenance cert <hex>`: every channel closes before the record is written
+ * (12.1.8: no flash write under an open channel); the device then reboots. */
+int prov_glue_app_close_channels(void)
+{
+	(void)k_work_cancel_delayable(&silence_end);
+	(void)radiant_ant_channel_close(FEC_CHANNEL);
+#if defined(CONFIG_TRAINER_POWER_CHANNEL)
+	(void)radiant_ant_channel_close(PWR_CHANNEL);
+#endif
+	return 0;
+}
+#endif /* CONFIG_RADIANT_SEC_PROVENANCE */
+
 int main(void)
 {
 	struct radiant_profile_fec_tx_cfg fec_cfg;
@@ -667,7 +900,15 @@ int main(void)
 	 * fixture to a derived number. radiant_node_ident_boot() still runs so the
 	 * boot counter behaves as on the other nodes.
 	 */
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	/* Under api_lock: with provenance, radiant_sec_kdf() and _cmac() assert
+	 * it (the shared AES key schedule is not re-entrant, and provenance's
+	 * worker reaches it too), and the boot's identity derivation is a
+	 * caller like any other. */
+	(void)radiant_ant_provenance_locked(ident_boot_fn, &err);
+#else
 	err = radiant_node_ident_boot();
+#endif
 	if (err == 0) {
 		LOG_INF("device number %u, the fixture's fixed number (an "
 			"identity record is present and ignored)", devnum);
@@ -733,6 +974,12 @@ int main(void)
 		LOG_ERR("network key");
 		return 0;
 	}
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	/* Before either channel opens, so the first slot already has its client
+	 * and the first acknowledged frame its intercept. */
+	trainer_provenance_start(devnum);
+#endif
 
 	if (ant_master_start(FEC_CHANNEL, devnum, RADIANT_PROFILE_FEC_DEVICE_TYPE,
 			     RADIANT_PROFILE_FEC_PERIOD) != 0) {

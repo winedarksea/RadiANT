@@ -48,3 +48,18 @@ target_sources(app PRIVATE
   ../../radiant/src/profiles/radiant_profile_compat.c
   ../../radiant/src/profiles/radiant_profile_energy.c
 )
+
+# Device provenance (on by default, apps/power_meter/Kconfig; docs/radiant-
+# security.md section 12): the settings backend for the node port's records,
+# the measurement side (settings record, epoch, latch, manifest) in
+# radiant/src/profiles, and the application glue and the `provenance` shell
+# command in apps/common. The core, the node port and the PSA seam come from
+# the radiant module itself.
+if(CONFIG_RADIANT_SEC_PROVENANCE)
+  target_sources(app PRIVATE
+    ../../radiant/src/node/radiant_node_nvm_settings.c
+    ../../radiant/src/profiles/radiant_profile_provenance.c
+    ../common/prov_glue.c
+  )
+  target_sources_ifdef(CONFIG_SHELL app PRIVATE ../common/prov_shell.c)
+endif()

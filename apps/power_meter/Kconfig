@@ -7,6 +7,47 @@ rsource "../../radiant/src/node/Kconfig"
 rsource "../../radiant/src/profiles/Kconfig"
 rsource "../common/Kconfig.ant_api"
 
+# -- Device provenance on by default (provenance package 6b) ----------------
+#
+# ADR 0026's decision gate: default-on in apps/trainer and apps/power_meter,
+# on both the nRF54L15 and the nRF52840, PROVISIONAL (phase C's timings can
+# move it to the nRF54L15 only). These definitions only add defaults to
+# symbols defined elsewhere, each depending on what it serves, so a build
+# with provenance off (no_provenance.conf: CONFIG_RADIANT_SEC=n) is exactly
+# the build before them. Parsed before Kconfig.zephyr, so they come first.
+#
+# Provenance needs radiant_sec (the session CMAC) and a radiant_node_nvm.h
+# backend for its "atk"/"atc"/"atb" records: the settings backend over NVS
+# in the board's storage_partition, as apps/trainer has it.
+config RADIANT_SEC
+	bool
+	default y
+
+config RADIANT_SEC_PROVENANCE
+	bool
+	default y
+	depends on RADIANT_SEC
+	# `provenance cert <hex>` reboots once the record is written.
+	select REBOOT
+
+config RADIANT_NODE_NVM_SETTINGS
+	bool
+	default y
+	depends on RADIANT_SEC_PROVENANCE
+
+# radiant/conf/provenance.conf's PSA key slot count, as apps/trainer.
+config MBEDTLS_PSA_KEY_SLOT_COUNT
+	int
+	default 4
+	depends on RADIANT_SEC_PROVENANCE
+
+# A 120-byte certificate is 240 hex digits: `provenance cert <hex>` needs
+# 257 bytes.
+config SHELL_CMD_BUFF_SIZE
+	int
+	default 320
+	depends on SHELL && RADIANT_SEC_PROVENANCE
+
 source "Kconfig.zephyr"
 
 menuconfig POWER_METER
