@@ -264,7 +264,9 @@ class TestOpeningAndBuffering(Honest):
         s = active(r)
         self.assertLessEqual(len(log_events(s, "re-anchor")), 1)
         self.assertEqual(len(log_events(s, "tighten")), 1)
-        self.assertIn(ver.VERDICT_RESOLUTION, [v[1] for v in s.verdicts])
+        # V8, L5: per interval, never a session verdict.
+        self.assertTrue(s.unresolved)
+        self.assertNotIn(ver.VERDICT_RESOLUTION, [v[1] for v in s.verdicts])
         self.assertEqual(s.f_used, 0)
         self.assertFalse(s.clock_fault)
 
@@ -357,7 +359,10 @@ class TestNoticesAndT(Honest):
         self.assertEqual(s.t_at(s.b), 3)
         self.assert_honest(r, s, closed=False)
 
-    def test_a_close_while_a_set_T_is_pending_cancels_it(self):
+    def test_a_close_while_a_set_T_is_pending(self):
+        """R80: the close cancels only grants not yet in effect; the verifier
+        keeps the unconfirmed set T as a candidate and the ride closes
+        clean."""
         r = rig.Rig(seed=20, t_code=3, loss=rig.Loss(seed=20))
         r.uplink_tamper = lambda f, a: [] if ctl_sub_op(f) == \
             pv.SUBOP_SET_T else [f]
@@ -367,7 +372,7 @@ class TestNoticesAndT(Honest):
         r.control(s, pv.SUBOP_SET_T, 0)
         r.close(s)
         r.run(90)
-        self.assertIsNone(s.pending_t)
+        self.assertEqual(s.pending_t[1], 0)
         self.assert_honest(r, s)
 
     def test_eight_keepalives_lost_in_a_row(self):

@@ -185,6 +185,7 @@ class Rig:
         self.opens = []                  # ServerOpen
         self.fetch = None                # (session, nonce, tid, issued)
         self.fetch_after = 0
+        self.fetch_issued = False
         self.outcomes = []               # (at, Outcome)
         self.sent_pages = []             # (at, page or None) on the air
         self.statuses = []
@@ -275,6 +276,7 @@ class Rig:
         self.send_frames(frames[:-1])
         self.send_frames(frames[-1:], ("fetch_last", s, nonce))
         self.fetch = (s, nonce, tid, self.at)
+        self.fetch_issued = False
 
     def at_time(self, t_s, fn):
         self.schedule.append((self.count_of_s(t_s), fn))
@@ -343,6 +345,7 @@ class Rig:
                 tag[1].open_sent(self.server_us(at))
                 self.events.append(("open_sent", self.server_us(at)))
             elif last:
+                self.fetch_issued = True
                 tag[1].fetch_sent(tag[2], self.server_us(at))
                 self.events.append(("fetch_sent", self.server_us(at),
                                     tag[2].hex()))
@@ -419,13 +422,11 @@ class Rig:
                         self.ka_due[o.session] = self.at
             return
         if kind == pv.KIND_STATEMENT and subtype == pv.STATEMENT_PLAIN:
-            if self.fetch is not None:
-                s = self.fetch[0]
-                self.events.append(("statement", now, obj.hex()))
-                out = s.on_statement(obj, now)
-                self.outcomes.extend((self.at, x) for x in out)
-                if s.fetch_inflight is None:
-                    self.fetch = None
+            for s in self.dv.sessions:
+                if s.fetch_inflight is not None:
+                    self.events.append(("statement", now, obj.hex()))
+                    out = s.on_statement(obj, now)
+                    self.outcomes.extend((self.at, x) for x in out)
             return
         if kind == pv.KIND_CLOSE:
             for s in self.dv.sessions:
@@ -508,12 +509,20 @@ class Rig:
                              if x.kind == "keepalive")
                 gap = 5 if n_sent < self.pen_keepalives else self.keepalive_s
                 self.ka_due[s] = at + gap * S
-        if self.fetch is not None and at - self.fetch[3] > 150 * S:
+        # The verifier owns the fetch timeout (VerifierSession.poll); the
+        # rig forgets its fetch once the verifier no longer has it in
+        # flight, and never before the fetch was issued (security L5).
+        for s in self.dv.sessions:
+            f = s.fetch_inflight
+            s.poll(self.server_us())
+            if f is not None and s.fetch_inflight is None:
+                self.events.append(("fetch_failed", self.server_us(),
+                                    f["nonce"].hex()))
+        if self.fetch is not None and self.fetch_issued:
             s, nonce = self.fetch[0], self.fetch[1]
-            s.fetch_failed(nonce, self.server_us())
-            self.events.append(("fetch_failed", self.server_us(),
-                                nonce.hex()))
-            self.fetch = None
+            f = s.fetch_inflight
+            if f is None or f["nonce"] != nonce:
+                self.fetch = None
         self._repairs(at, busy)
         self._close_follow_up(at)
 
