@@ -2,6 +2,20 @@
  "name": "sessions",
  "sessions": [
   {
+   "capture": {
+    "requested_t": 3,
+    "rig_carriage": "0x0B",
+    "seconds": 420,
+    "seed": 1,
+    "session_params": {
+     "budget16": 9,
+     "f_dev": 64,
+     "floor_t_code": 0,
+     "idle": 9830400,
+     "lifetime": 943718400,
+     "sessions": 2
+    }
+   },
    "carriage": {
     "bracket_widen_us": 2250000,
     "k_a": 16,
@@ -890,8 +904,10 @@
      "r_used": 0,
      "ride_total": 104121,
      "slot": 0,
-     "state": "ended",
+     "state": "closed",
      "unresolved": 0,
+     "unresolved_intervals": [],
+     "verdict": "closed",
      "verdicts": [
       [
        1470445037,
@@ -906,6 +922,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -927,6 +944,20 @@
    "verifier_key": "verifier-ephemeral-0"
   },
   {
+   "capture": {
+    "requested_t": 0,
+    "rig_carriage": "0x0B",
+    "seconds": 240,
+    "seed": 11,
+    "session_params": {
+     "budget16": 9,
+     "f_dev": 64,
+     "floor_t_code": 0,
+     "idle": 9830400,
+     "lifetime": 943718400,
+     "sessions": 2
+    }
+   },
    "carriage": {
     "bracket_widen_us": 2250000,
     "k_a": 16,
@@ -2893,8 +2924,10 @@
      "r_used": 0,
      "ride_total": 59114,
      "slot": 0,
-     "state": "ended",
+     "state": "closed",
      "unresolved": 0,
+     "unresolved_intervals": [],
+     "verdict": "closed",
      "verdicts": [
       [
        1279678192,
@@ -2909,6 +2942,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -2930,6 +2964,20 @@
    "verifier_key": "verifier-ephemeral-0"
   },
   {
+   "capture": {
+    "requested_t": 0,
+    "rig_carriage": "0x0B",
+    "seconds": 240,
+    "seed": 11,
+    "session_params": {
+     "budget16": 9,
+     "f_dev": 64,
+     "floor_t_code": 0,
+     "idle": 9830400,
+     "lifetime": 943718400,
+     "sessions": 2
+    }
+   },
    "carriage": {
     "bracket_widen_us": 2250000,
     "k_a": 16,
@@ -5018,8 +5066,10 @@
      "r_used": 0,
      "ride_total": 59114,
      "slot": 0,
-     "state": "ended",
+     "state": "closed",
      "unresolved": 0,
+     "unresolved_intervals": [],
+     "verdict": "closed",
      "verdicts": [
       [
        1267692840,
@@ -5034,6 +5084,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -5055,6 +5106,20 @@
    "verifier_key": "verifier-ephemeral-0"
   },
   {
+   "capture": {
+    "requested_t": 3,
+    "rig_carriage": "0x0B",
+    "seconds": 300,
+    "seed": 18,
+    "session_params": {
+     "budget16": 9,
+     "f_dev": 64,
+     "floor_t_code": 0,
+     "idle": 9830400,
+     "lifetime": 943718400,
+     "sessions": 2
+    }
+   },
    "carriage": {
     "bracket_widen_us": 2250000,
     "k_a": 16,
@@ -6377,8 +6442,10 @@
      "r_used": 0,
      "ride_total": 74158,
      "slot": 0,
-     "state": "ended",
+     "state": "closed",
      "unresolved": 0,
+     "unresolved_intervals": [],
+     "verdict": "closed",
      "verdicts": [
       [
        1328618377,
@@ -6393,6 +6460,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -6414,6 +6482,20 @@
    "verifier_key": "verifier-ephemeral-0"
   },
   {
+   "capture": {
+    "requested_t": 3,
+    "rig_carriage": "0x0B",
+    "seconds": 300,
+    "seed": 16,
+    "session_params": {
+     "budget16": 9,
+     "f_dev": 64,
+     "floor_t_code": 0,
+     "idle": 9830400,
+     "lifetime": 943718400,
+     "sessions": 2
+    }
+   },
    "carriage": {
     "bracket_widen_us": 2250000,
     "k_a": 16,
@@ -6623,7 +6705,7 @@
      "op": "statement"
     },
     {
-     "at": 1233464660,
+     "at": 1233714355,
      "nonce": "3d269ec9a4eefbc436195bfe407749f2",
      "op": "fetch_sent"
     },
@@ -6633,7 +6715,7 @@
      "op": "page"
     },
     {
-     "at": 1253709930,
+     "at": 1254708709,
      "data": "0100010c0000000300000001040001012911267400000090e200004523110500d827ffffff280b03800308030200670000000000000084bb5abe1a3c65a5019dfb8b1e601a1b826d5ffa19a311f3a717d2a03e6cc0edf45defcdbe8d9ffe05b6fa8db917dfb55f4ccffee7b6f7b5d17f5a864d933b11",
      "op": "statement"
     },
@@ -7212,8 +7294,10 @@
      "r_used": 0,
      "ride_total": 74095,
      "slot": 0,
-     "state": "ended",
+     "state": "closed",
      "unresolved": 0,
+     "unresolved_intervals": [],
+     "verdict": "closed",
      "verdicts": [
       [
        1327619598,
@@ -7228,6 +7312,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -7249,6 +7334,20 @@
    "verifier_key": "verifier-ephemeral-0"
   },
   {
+   "capture": {
+    "requested_t": 0,
+    "rig_carriage": "0x0B",
+    "seconds": 200,
+    "seed": 13,
+    "session_params": {
+     "budget16": 9,
+     "f_dev": 64,
+     "floor_t_code": 0,
+     "idle": 9830400,
+     "lifetime": 943718400,
+     "sessions": 2
+    }
+   },
    "carriage": {
     "bracket_widen_us": 2250000,
     "k_a": 16,
@@ -9116,8 +9215,10 @@
      "r_used": 0,
      "ride_total": 49063,
      "slot": 0,
-     "state": "ended",
+     "state": "closed",
      "unresolved": 0,
+     "unresolved_intervals": [],
+     "verdict": "closed",
      "verdicts": [
       [
        1227741668,
@@ -9132,6 +9233,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -9153,6 +9255,20 @@
    "verifier_key": "verifier-ephemeral-0"
   },
   {
+   "capture": {
+    "requested_t": 3,
+    "rig_carriage": "0x0B",
+    "seconds": 420,
+    "seed": 15,
+    "session_params": {
+     "budget16": 9,
+     "f_dev": 64,
+     "floor_t_code": 0,
+     "idle": 9830400,
+     "lifetime": 943718400,
+     "sessions": 2
+    }
+   },
    "carriage": {
     "bracket_widen_us": 2250000,
     "k_a": 16,
@@ -9982,8 +10098,10 @@
      "r_used": 0,
      "ride_total": 666377,
      "slot": 0,
-     "state": "ended",
+     "state": "closed",
      "unresolved": 0,
+     "unresolved_intervals": [],
+     "verdict": "closed",
      "verdicts": [
       [
        1448471893,
@@ -9998,6 +10116,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -10019,6 +10138,20 @@
    "verifier_key": "verifier-ephemeral-0"
   },
   {
+   "capture": {
+    "requested_t": 3,
+    "rig_carriage": "0x0B",
+    "seconds": 420,
+    "seed": 30,
+    "session_params": {
+     "budget16": 9,
+     "f_dev": 64,
+     "floor_t_code": 0,
+     "idle": 9830400,
+     "lifetime": 943718400,
+     "sessions": 2
+    }
+   },
    "carriage": {
     "bracket_widen_us": 2250000,
     "k_a": 16,
@@ -14947,6 +15080,8 @@
      "slot": 0,
      "state": "active",
      "unresolved": 0,
+     "unresolved_intervals": [],
+     "verdict": "verification denied",
      "verdicts": [
       [
        1336089233,
@@ -14961,6 +15096,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -14982,6 +15118,20 @@
    "verifier_key": "verifier-ephemeral-0"
   },
   {
+   "capture": {
+    "requested_t": 3,
+    "rig_carriage": "0x0B",
+    "seconds": 900,
+    "seed": 38,
+    "session_params": {
+     "budget16": 9,
+     "f_dev": 64,
+     "floor_t_code": 0,
+     "idle": 9830400,
+     "lifetime": 943718400,
+     "sessions": 2
+    }
+   },
    "carriage": {
     "bracket_widen_us": 2250000,
     "k_a": 16,
@@ -16903,6 +17053,8 @@
      "slot": 0,
      "state": "active",
      "unresolved": 0,
+     "unresolved_intervals": [],
+     "verdict": "clock out of policy",
      "verdicts": [
       [
        1294544736,
@@ -16917,6 +17069,5095 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "requested_t": 3,
+   "serving": "45230b05",
+   "verifier_key": "verifier-ephemeral-0"
+  },
+  {
+   "capture": {
+    "requested_t": 3,
+    "rig_carriage": "0x0B",
+    "seconds": 400,
+    "seed": 61,
+    "session_params": {
+     "budget16": 9,
+     "f_dev": 64,
+     "floor_t_code": 0,
+     "idle": 9830400,
+     "lifetime": 943718400,
+     "sessions": 2
+    }
+   },
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "certificate": "010074fda23591e4beefff0002010303efffc00065260102d7797b212e3c453032db656cbe48fdf961cf9a4ffd8dc2e1c97a76c7dc37938dc03b453eca35b27f46abdc160e31844f95300fbeec1de86ad88708b791a0ea29a22b1fed4759c0722c55ceb650cd14b76684ce8c6c48464519a6468b121c3ea4",
+   "context_hash": "a3054ca8ea681494ee0eae054545b9",
+   "covers": "R75: T 16 s to 2 s with every notice of the grant lost in a 72 s dropout: the verifier re-anchors, the new T is confirmed by a checkpoint, nothing is charged",
+   "events": [
+    {
+     "at": 1002496948,
+     "op": "open_sent"
+    },
+    {
+     "at": 1030982147,
+     "data": "f5961000701bf076",
+     "op": "page"
+    },
+    {
+     "at": 1031980926,
+     "data": "f5961000701bf076",
+     "op": "page"
+    },
+    {
+     "at": 1032979705,
+     "data": "f502401f3f9020af",
+     "op": "page"
+    },
+    {
+     "at": 1033978485,
+     "data": "f5961000701bf076",
+     "op": "page"
+    },
+    {
+     "at": 1034977264,
+     "data": "f5961000701bf076",
+     "op": "page"
+    },
+    {
+     "at": 1041968719,
+     "data": "0100010c00000001000000010400010129112602000000e803000045231105001027ffffff280b038003080300000000000000000000027f0adc546cc307cbecfc5073bbc6df431973a037bb27ae0288470e659e7acf6b06db2d5be526f7b80a27d1585b0e9410f767819a8473c1cb208a7e71aed1cd4cb99d7dc45b96ac3dda824dc667dc75a250988830b7a72a76bc4cc59be1d02960ca",
+     "op": "opening"
+    },
+    {
+     "at": 1042198425,
+     "counter": 1,
+     "op": "control",
+     "sub_op": 0,
+     "t_code": 0
+    },
+    {
+     "at": 1042967498,
+     "data": "f5a2ac0a32e20dcc",
+     "op": "page"
+    },
+    {
+     "at": 1043966278,
+     "data": "f5a2ac0a32e20dcc",
+     "op": "page"
+    },
+    {
+     "at": 1044965057,
+     "data": "f5a2ac0a32e20dcc",
+     "op": "page"
+    },
+    {
+     "at": 1047442016,
+     "counter": 2,
+     "op": "control",
+     "sub_op": 0,
+     "t_code": 0
+    },
+    {
+     "at": 1047961395,
+     "data": "f5a4fc0bae508536",
+     "op": "page"
+    },
+    {
+     "at": 1048960174,
+     "data": "f503e02ee6ae9dd0",
+     "op": "page"
+    },
+    {
+     "at": 1049958953,
+     "data": "f5a4fc0bae508536",
+     "op": "page"
+    },
+    {
+     "at": 1050957733,
+     "data": "f5a4fc0bae508536",
+     "op": "page"
+    },
+    {
+     "at": 1052685607,
+     "counter": 3,
+     "op": "control",
+     "sub_op": 0,
+     "t_code": 0
+    },
+    {
+     "at": 1053954071,
+     "data": "f5a64b0df2f6e623",
+     "op": "page"
+    },
+    {
+     "at": 1054952850,
+     "data": "f5a64b0df2f6e623",
+     "op": "page"
+    },
+    {
+     "at": 1055951629,
+     "data": "f5a64b0df2f6e623",
+     "op": "page"
+    },
+    {
+     "at": 1064940643,
+     "data": "f504803eeb1bf7eb",
+     "op": "page"
+    },
+    {
+     "at": 1080921112,
+     "data": "f505204eef282720",
+     "op": "page"
+    },
+    {
+     "at": 1096901580,
+     "data": "f506c05d8debed18",
+     "op": "page"
+    },
+    {
+     "at": 1112882049,
+     "data": "f507606df89671eb",
+     "op": "page"
+    },
+    {
+     "at": 1128862518,
+     "data": "f508007d193f65dc",
+     "op": "page"
+    },
+    {
+     "at": 1144842987,
+     "data": "f509a08ce53b3949",
+     "op": "page"
+    },
+    {
+     "at": 1150066589,
+     "counter": 4,
+     "op": "control",
+     "sub_op": 2,
+     "t_code": 0
+    },
+    {
+     "at": 1150835662,
+     "data": "f5904c00403288b6",
+     "op": "page"
+    },
+    {
+     "at": 1151834442,
+     "data": "f5904c00403288b6",
+     "op": "page"
+    },
+    {
+     "at": 1172788818,
+     "counter": 5,
+     "op": "control",
+     "sub_op": 0,
+     "t_code": 0
+    },
+    {
+     "at": 1224745330,
+     "data": "f510c0dada491afa",
+     "op": "page"
+    },
+    {
+     "at": 1225744110,
+     "data": "f5aa0e384b5e15fa",
+     "op": "page"
+    },
+    {
+     "at": 1226722900,
+     "nonce": "5797f3a3034f92810d1db41356cb6595",
+     "op": "fetch_sent"
+    },
+    {
+     "at": 1226742889,
+     "data": "f511b4dc1db6af67",
+     "op": "page"
+    },
+    {
+     "at": 1227741668,
+     "data": "f5aa0e384b5e15fa",
+     "op": "page"
+    },
+    {
+     "at": 1228740447,
+     "data": "f512a8de44883cc3",
+     "op": "page"
+    },
+    {
+     "at": 1229739227,
+     "data": "f5aa0e384b5e15fa",
+     "op": "page"
+    },
+    {
+     "at": 1230738006,
+     "data": "f5139ce0b13b9827",
+     "op": "page"
+    },
+    {
+     "at": 1232735565,
+     "data": "f51490e206a9e026",
+     "op": "page"
+    },
+    {
+     "at": 1234733123,
+     "data": "f51584e446371c6f",
+     "op": "page"
+    },
+    {
+     "at": 1238728240,
+     "data": "f5176ce892b89a00",
+     "op": "page"
+    },
+    {
+     "at": 1240725799,
+     "data": "f51860eace148834",
+     "op": "page"
+    },
+    {
+     "at": 1244720916,
+     "data": "f51a48ee00bea371",
+     "op": "page"
+    },
+    {
+     "at": 1246718475,
+     "data": "f51b3cf06e7d5ccd",
+     "op": "page"
+    },
+    {
+     "at": 1248716033,
+     "data": "f51c30f2a4d73a29",
+     "op": "page"
+    },
+    {
+     "at": 1250713592,
+     "data": "f51d24f4875b3502",
+     "op": "page"
+    },
+    {
+     "at": 1252711151,
+     "data": "f51e18f69868adc3",
+     "op": "page"
+    },
+    {
+     "at": 1254708709,
+     "data": "f51f0cf8e4211d71",
+     "op": "page"
+    },
+    {
+     "at": 1256706268,
+     "data": "f50000fa1508cea6",
+     "op": "page"
+    },
+    {
+     "at": 1258703826,
+     "data": "f501f4fb1ba2f03c",
+     "op": "page"
+    },
+    {
+     "at": 1260701385,
+     "data": "f502e8fd8c28454b",
+     "op": "page"
+    },
+    {
+     "at": 1262698944,
+     "data": "f503dcff9c29ece1",
+     "op": "page"
+    },
+    {
+     "at": 1264696502,
+     "data": "f504d0019a7ec004",
+     "op": "page"
+    },
+    {
+     "at": 1266694061,
+     "data": "f505c403f6ba3dec",
+     "op": "page"
+    },
+    {
+     "at": 1268691619,
+     "data": "f506b805f5f6ded9",
+     "op": "page"
+    },
+    {
+     "at": 1270689178,
+     "data": "f507ac0761f8897d",
+     "op": "page"
+    },
+    {
+     "at": 1271687957,
+     "data": "f5aa0e384b5e15fa",
+     "op": "page"
+    },
+    {
+     "at": 1272686737,
+     "data": "f508a009e9143898",
+     "op": "page"
+    },
+    {
+     "at": 1274684295,
+     "data": "f509940bdc468b89",
+     "op": "page"
+    },
+    {
+     "at": 1276681854,
+     "data": "f50a880df68bed65",
+     "op": "page"
+    },
+    {
+     "at": 1278679412,
+     "data": "f50b7c0f898f9d14",
+     "op": "page"
+    },
+    {
+     "at": 1280676971,
+     "data": "f50c701196fa1558",
+     "op": "page"
+    },
+    {
+     "at": 1281675750,
+     "data": "0100010c00000002000000010400010129112671000000b4dc000045231105001027ffffff280b038003080300000000000000000000b1c03917e56c17f74d24f80f940b08c096c26e28800d200edd3bc3741936d31098a6dbf1281eb0b2767d7660be5c7f1a072ca101c861313c27a5eff18e5fb7c7",
+     "op": "statement"
+    },
+    {
+     "at": 1282674530,
+     "data": "f50d6413ba17cc93",
+     "op": "page"
+    },
+    {
+     "at": 1284672088,
+     "data": "f50e5815bcdd6059",
+     "op": "page"
+    },
+    {
+     "at": 1286669647,
+     "data": "f50f4c171d6460b4",
+     "op": "page"
+    },
+    {
+     "at": 1288667205,
+     "data": "f5104019f3602c4b",
+     "op": "page"
+    },
+    {
+     "at": 1290664764,
+     "data": "f511341b6b6bf2e9",
+     "op": "page"
+    },
+    {
+     "at": 1292662322,
+     "data": "f512281d9123101d",
+     "op": "page"
+    },
+    {
+     "at": 1292892028,
+     "counter": 6,
+     "op": "control",
+     "sub_op": 0,
+     "t_code": 0
+    },
+    {
+     "at": 1293661102,
+     "data": "f5ac594914f536d0",
+     "op": "page"
+    },
+    {
+     "at": 1294659881,
+     "data": "f5131c1feba16b8d",
+     "op": "page"
+    },
+    {
+     "at": 1295658660,
+     "data": "f5ac594914f536d0",
+     "op": "page"
+    },
+    {
+     "at": 1296657440,
+     "data": "f514102187b9601f",
+     "op": "page"
+    },
+    {
+     "at": 1297656219,
+     "data": "f5ac594914f536d0",
+     "op": "page"
+    },
+    {
+     "at": 1298654998,
+     "data": "f5150423ac92df23",
+     "op": "page"
+    },
+    {
+     "at": 1299653778,
+     "data": "f5ac594914f536d0",
+     "op": "page"
+    },
+    {
+     "at": 1300652557,
+     "data": "f516f82439220b47",
+     "op": "page"
+    },
+    {
+     "at": 1302650115,
+     "data": "f517ec260c75685d",
+     "op": "page"
+    },
+    {
+     "at": 1304647674,
+     "data": "f518e0281667f487",
+     "op": "page"
+    },
+    {
+     "at": 1306645233,
+     "data": "f519d42adb7915b3",
+     "op": "page"
+    },
+    {
+     "at": 1308642791,
+     "data": "f51ac82c2a0b09bc",
+     "op": "page"
+    },
+    {
+     "at": 1310640350,
+     "data": "f51bbc2eab81ecf3",
+     "op": "page"
+    },
+    {
+     "at": 1312637908,
+     "data": "f51cb0307cd606e9",
+     "op": "page"
+    },
+    {
+     "at": 1314635467,
+     "data": "f51da432bce1e194",
+     "op": "page"
+    },
+    {
+     "at": 1316633026,
+     "data": "f51e983453d85e1f",
+     "op": "page"
+    },
+    {
+     "at": 1318630584,
+     "data": "f51f8c36be4efed9",
+     "op": "page"
+    },
+    {
+     "at": 1320628143,
+     "data": "f50080383ac4817f",
+     "op": "page"
+    },
+    {
+     "at": 1322625701,
+     "data": "f501743ac3f17e22",
+     "op": "page"
+    },
+    {
+     "at": 1324623260,
+     "data": "f502683c95e7e49e",
+     "op": "page"
+    },
+    {
+     "at": 1326620819,
+     "data": "f5035c3ee374c7f6",
+     "op": "page"
+    },
+    {
+     "at": 1330615936,
+     "data": "f5054442dc4a2acc",
+     "op": "page"
+    },
+    {
+     "at": 1332613494,
+     "data": "f506384484ebe6b3",
+     "op": "page"
+    },
+    {
+     "at": 1334611053,
+     "data": "f5072c46c3ae501b",
+     "op": "page"
+    },
+    {
+     "at": 1336608612,
+     "data": "f5082048e4ce4ee9",
+     "op": "page"
+    },
+    {
+     "at": 1342601287,
+     "data": "f50bfc4dde53c527",
+     "op": "page"
+    },
+    {
+     "at": 1344598846,
+     "data": "f50cf04fd7e967c5",
+     "op": "page"
+    },
+    {
+     "at": 1346596405,
+     "data": "f50de451ef879204",
+     "op": "page"
+    },
+    {
+     "at": 1350591522,
+     "data": "f50fcc55a7ece670",
+     "op": "page"
+    },
+    {
+     "at": 1352589080,
+     "data": "f510c0578e3683b9",
+     "op": "page"
+    },
+    {
+     "at": 1354586639,
+     "data": "f511b45921a30430",
+     "op": "page"
+    },
+    {
+     "at": 1356584197,
+     "data": "f512a85b77494493",
+     "op": "page"
+    },
+    {
+     "at": 1358581756,
+     "data": "f5139c5dcfd87101",
+     "op": "page"
+    },
+    {
+     "at": 1360579315,
+     "data": "f514905fdd6f70c8",
+     "op": "page"
+    },
+    {
+     "at": 1362576873,
+     "data": "f51584613d0c19ed",
+     "op": "page"
+    },
+    {
+     "at": 1364574432,
+     "data": "f516786394d96118",
+     "op": "page"
+    },
+    {
+     "at": 1366571990,
+     "data": "f5176c65b6e9aa84",
+     "op": "page"
+    },
+    {
+     "at": 1368569549,
+     "data": "f5186067e26ee82a",
+     "op": "page"
+    },
+    {
+     "at": 1370567108,
+     "data": "f51954696f58b90e",
+     "op": "page"
+    },
+    {
+     "at": 1372564666,
+     "data": "f51a486bc54b34e5",
+     "op": "page"
+    },
+    {
+     "at": 1374562225,
+     "data": "f51b3c6d1990042f",
+     "op": "page"
+    },
+    {
+     "at": 1376559783,
+     "data": "f51c306fb1f9ecb1",
+     "op": "page"
+    },
+    {
+     "at": 1378557342,
+     "data": "f51d2471cc7e295f",
+     "op": "page"
+    },
+    {
+     "at": 1380554901,
+     "data": "f51e1873225b477a",
+     "op": "page"
+    },
+    {
+     "at": 1382552459,
+     "data": "f51f0c75b4bdad09",
+     "op": "page"
+    },
+    {
+     "at": 1384550018,
+     "data": "f5000077f3d52a04",
+     "op": "page"
+    },
+    {
+     "at": 1386547576,
+     "data": "f501f478d8005464",
+     "op": "page"
+    },
+    {
+     "at": 1388545135,
+     "data": "f502e87ab781f3aa",
+     "op": "page"
+    },
+    {
+     "at": 1390542694,
+     "data": "f503dc7cb9162c64",
+     "op": "page"
+    },
+    {
+     "at": 1392540252,
+     "data": "f504d07ec9cc197b",
+     "op": "page"
+    },
+    {
+     "at": 1394537811,
+     "data": "f505c4805b442a69",
+     "op": "page"
+    },
+    {
+     "at": 1396535369,
+     "data": "f506b882e49a4876",
+     "op": "page"
+    },
+    {
+     "at": 1398532928,
+     "data": "f507ac84e78fd3ab",
+     "op": "page"
+    },
+    {
+     "at": 1400011108,
+     "counter": 7,
+     "op": "control",
+     "sub_op": 1,
+     "t_code": 0
+    },
+    {
+     "at": 1400530487,
+     "data": "f5ae2064dc2485e6",
+     "op": "page"
+    },
+    {
+     "at": 1401529266,
+     "data": "f5b0e186e37fe790",
+     "op": "page"
+    },
+    {
+     "at": 1402528045,
+     "data": "f5ae2064dc2485e6",
+     "op": "page"
+    },
+    {
+     "at": 1403526824,
+     "data": "f5b0e186e37fe790",
+     "op": "page"
+    },
+    {
+     "at": 1404525604,
+     "data": "f5ae2064dc2485e6",
+     "op": "page"
+    },
+    {
+     "at": 1405524383,
+     "data": "f5b0e186e37fe790",
+     "op": "page"
+    },
+    {
+     "at": 1428496307,
+     "data": "f5ae2064dc2485e6",
+     "op": "page"
+    },
+    {
+     "at": 1429495086,
+     "data": "f5b0e186e37fe790",
+     "op": "page"
+    },
+    {
+     "at": 1448471893,
+     "data": "0100010c000000030000000104000101291126c8000000e186010045231105001027ffffff280b038003080300000000000000000000002064000003030000de3c605f83d4f35e9cc789d6c5a353c44df2d247071377acb97a4b3dda98a30e527b3126a235f4c9ddece15247d3501c13f300f0daf857372f491cfe2a0dc430",
+     "op": "close"
+    },
+    {
+     "at": 1448701599,
+     "counter": 8,
+     "op": "control",
+     "sub_op": 1,
+     "t_code": 0
+    }
+   ],
+   "expect": {
+    "outcomes": [
+     null,
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "start",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "t_change",
+       "duplicate",
+       0,
+       false
+      ],
+      [
+       "t_change",
+       "duplicate",
+       0,
+       false
+      ],
+      [
+       "t_change",
+       "duplicate",
+       0,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     null,
+     [
+      [
+       "echo",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     null,
+     [
+      [
+       "echo",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     null,
+     [
+      [
+       "echo",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     null,
+     [
+      [
+       "t_change",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "t_change",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     null,
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     null,
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "dropped",
+       0,
+       false
+      ],
+      [
+       "checkpoint",
+       "dropped",
+       0,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     null,
+     [
+      [
+       "echo",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     null,
+     [
+      [
+       "echo",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "final",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "final",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "final",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "final",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     null,
+     null
+    ],
+    "summary": {
+     "checkpoints": [
+      [
+       16,
+       8000,
+       0,
+       3,
+       1032979705
+      ],
+      [
+       24,
+       12000,
+       0,
+       3,
+       1048960174
+      ],
+      [
+       32,
+       16000,
+       0,
+       3,
+       1064940643
+      ],
+      [
+       40,
+       20000,
+       0,
+       3,
+       1080921112
+      ],
+      [
+       48,
+       24000,
+       0,
+       3,
+       1096901580
+      ],
+      [
+       56,
+       28000,
+       0,
+       3,
+       1112882049
+      ],
+      [
+       64,
+       32000,
+       0,
+       3,
+       1128862518
+      ],
+      [
+       72,
+       36000,
+       0,
+       3,
+       1144842987
+      ],
+      [
+       114,
+       57000,
+       0,
+       0,
+       1228740447
+      ],
+      [
+       115,
+       57500,
+       0,
+       0,
+       1230738006
+      ],
+      [
+       116,
+       58000,
+       0,
+       0,
+       1232735565
+      ],
+      [
+       117,
+       58500,
+       0,
+       0,
+       1234733123
+      ],
+      [
+       119,
+       59500,
+       0,
+       0,
+       1238728240
+      ],
+      [
+       120,
+       60000,
+       0,
+       0,
+       1240725799
+      ],
+      [
+       122,
+       61000,
+       0,
+       0,
+       1244720916
+      ],
+      [
+       123,
+       61500,
+       0,
+       0,
+       1246718475
+      ],
+      [
+       124,
+       62000,
+       0,
+       0,
+       1248716033
+      ],
+      [
+       125,
+       62500,
+       0,
+       0,
+       1250713592
+      ],
+      [
+       126,
+       63000,
+       0,
+       0,
+       1252711151
+      ],
+      [
+       127,
+       63500,
+       0,
+       0,
+       1254708709
+      ],
+      [
+       128,
+       64000,
+       0,
+       0,
+       1256706268
+      ],
+      [
+       129,
+       64500,
+       0,
+       0,
+       1258703826
+      ],
+      [
+       130,
+       65000,
+       0,
+       0,
+       1260701385
+      ],
+      [
+       131,
+       65500,
+       0,
+       0,
+       1262698944
+      ],
+      [
+       132,
+       66000,
+       0,
+       0,
+       1264696502
+      ],
+      [
+       133,
+       66500,
+       0,
+       0,
+       1266694061
+      ],
+      [
+       134,
+       67000,
+       0,
+       0,
+       1268691619
+      ],
+      [
+       135,
+       67500,
+       0,
+       0,
+       1270689178
+      ],
+      [
+       136,
+       68000,
+       0,
+       0,
+       1272686737
+      ],
+      [
+       137,
+       68500,
+       0,
+       0,
+       1274684295
+      ],
+      [
+       138,
+       69000,
+       0,
+       0,
+       1276681854
+      ],
+      [
+       139,
+       69500,
+       0,
+       0,
+       1278679412
+      ],
+      [
+       140,
+       70000,
+       0,
+       0,
+       1280676971
+      ],
+      [
+       141,
+       70500,
+       0,
+       0,
+       1282674530
+      ],
+      [
+       142,
+       71000,
+       0,
+       0,
+       1284672088
+      ],
+      [
+       143,
+       71500,
+       0,
+       0,
+       1286669647
+      ],
+      [
+       144,
+       72000,
+       0,
+       0,
+       1288667205
+      ],
+      [
+       145,
+       72500,
+       0,
+       0,
+       1290664764
+      ],
+      [
+       146,
+       73000,
+       0,
+       0,
+       1292662322
+      ],
+      [
+       147,
+       73500,
+       0,
+       0,
+       1294659881
+      ],
+      [
+       148,
+       74000,
+       0,
+       0,
+       1296657440
+      ],
+      [
+       149,
+       74500,
+       0,
+       0,
+       1298654998
+      ],
+      [
+       150,
+       75000,
+       0,
+       0,
+       1300652557
+      ],
+      [
+       151,
+       75500,
+       0,
+       0,
+       1302650115
+      ],
+      [
+       152,
+       76000,
+       0,
+       0,
+       1304647674
+      ],
+      [
+       153,
+       76500,
+       0,
+       0,
+       1306645233
+      ],
+      [
+       154,
+       77000,
+       0,
+       0,
+       1308642791
+      ],
+      [
+       155,
+       77500,
+       0,
+       0,
+       1310640350
+      ],
+      [
+       156,
+       78000,
+       0,
+       0,
+       1312637908
+      ],
+      [
+       157,
+       78500,
+       0,
+       0,
+       1314635467
+      ],
+      [
+       158,
+       79000,
+       0,
+       0,
+       1316633026
+      ],
+      [
+       159,
+       79500,
+       0,
+       0,
+       1318630584
+      ],
+      [
+       160,
+       80000,
+       0,
+       0,
+       1320628143
+      ],
+      [
+       161,
+       80500,
+       0,
+       0,
+       1322625701
+      ],
+      [
+       162,
+       81000,
+       0,
+       0,
+       1324623260
+      ],
+      [
+       163,
+       81500,
+       0,
+       0,
+       1326620819
+      ],
+      [
+       165,
+       82500,
+       0,
+       0,
+       1330615936
+      ],
+      [
+       166,
+       83000,
+       0,
+       0,
+       1332613494
+      ],
+      [
+       167,
+       83500,
+       0,
+       0,
+       1334611053
+      ],
+      [
+       168,
+       84000,
+       0,
+       0,
+       1336608612
+      ],
+      [
+       171,
+       85500,
+       0,
+       0,
+       1342601287
+      ],
+      [
+       172,
+       86000,
+       0,
+       0,
+       1344598846
+      ],
+      [
+       173,
+       86500,
+       0,
+       0,
+       1346596405
+      ],
+      [
+       175,
+       87500,
+       0,
+       0,
+       1350591522
+      ],
+      [
+       176,
+       88000,
+       0,
+       0,
+       1352589080
+      ],
+      [
+       177,
+       88500,
+       0,
+       0,
+       1354586639
+      ],
+      [
+       178,
+       89000,
+       0,
+       0,
+       1356584197
+      ],
+      [
+       179,
+       89500,
+       0,
+       0,
+       1358581756
+      ],
+      [
+       180,
+       90000,
+       0,
+       0,
+       1360579315
+      ],
+      [
+       181,
+       90500,
+       0,
+       0,
+       1362576873
+      ],
+      [
+       182,
+       91000,
+       0,
+       0,
+       1364574432
+      ],
+      [
+       183,
+       91500,
+       0,
+       0,
+       1366571990
+      ],
+      [
+       184,
+       92000,
+       0,
+       0,
+       1368569549
+      ],
+      [
+       185,
+       92500,
+       0,
+       0,
+       1370567108
+      ],
+      [
+       186,
+       93000,
+       0,
+       0,
+       1372564666
+      ],
+      [
+       187,
+       93500,
+       0,
+       0,
+       1374562225
+      ],
+      [
+       188,
+       94000,
+       0,
+       0,
+       1376559783
+      ],
+      [
+       189,
+       94500,
+       0,
+       0,
+       1378557342
+      ],
+      [
+       190,
+       95000,
+       0,
+       0,
+       1380554901
+      ],
+      [
+       191,
+       95500,
+       0,
+       0,
+       1382552459
+      ],
+      [
+       192,
+       96000,
+       0,
+       0,
+       1384550018
+      ],
+      [
+       193,
+       96500,
+       0,
+       0,
+       1386547576
+      ],
+      [
+       194,
+       97000,
+       0,
+       0,
+       1388545135
+      ],
+      [
+       195,
+       97500,
+       0,
+       0,
+       1390542694
+      ],
+      [
+       196,
+       98000,
+       0,
+       0,
+       1392540252
+      ],
+      [
+       197,
+       98500,
+       0,
+       0,
+       1394537811
+      ],
+      [
+       198,
+       99000,
+       0,
+       0,
+       1396535369
+      ],
+      [
+       199,
+       99500,
+       0,
+       0,
+       1398532928
+      ]
+     ],
+     "close_verified": true,
+     "confirmed": 7,
+     "dropped": 2,
+     "f_used": 0,
+     "final": [
+      25632,
+      100065,
+      0
+     ],
+     "next_counter": 9,
+     "r_used": 0,
+     "ride_total": 99065,
+     "slot": 0,
+     "state": "closed",
+     "unresolved": 0,
+     "unresolved_intervals": [],
+     "verdict": "closed",
+     "verdicts": [
+      [
+       1448471893,
+       "closed"
+      ]
+     ]
+    }
+   },
+   "name": "set-t-across-a-dropout-r75",
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "requested_t": 3,
+   "serving": "45230b05",
+   "verifier_key": "verifier-ephemeral-0"
+  },
+  {
+   "capture": {
+    "requested_t": 3,
+    "rig_carriage": "0x0B",
+    "seconds": 480,
+    "seed": 50,
+    "session_params": {
+     "budget16": 9,
+     "f_dev": 64,
+     "floor_t_code": 0,
+     "idle": 9830400,
+     "lifetime": 943718400,
+     "sessions": 2
+    }
+   },
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "certificate": "010074fda23591e4beefff0002010303efffc00065260102d7797b212e3c453032db656cbe48fdf961cf9a4ffd8dc2e1c97a76c7dc37938dc03b453eca35b27f46abdc160e31844f95300fbeec1de86ad88708b791a0ea29a22b1fed4759c0722c55ceb650cd14b76684ce8c6c48464519a6468b121c3ea4",
+   "context_hash": "8d06de7937596d7b8339547340fe9e",
+   "covers": "R76/R77: calibration requests at 1 Hz for 5 min against a device that coalesces state notices and limits calibrations to one per 10 s: nothing charged",
+   "events": [
+    {
+     "at": 1002496948,
+     "op": "open_sent"
+    },
+    {
+     "at": 1030982147,
+     "data": "f5961000a1833f01",
+     "op": "page"
+    },
+    {
+     "at": 1031980926,
+     "data": "f5961000a1833f01",
+     "op": "page"
+    },
+    {
+     "at": 1032979705,
+     "data": "f502401f28ba3b73",
+     "op": "page"
+    },
+    {
+     "at": 1033978485,
+     "data": "f5961000a1833f01",
+     "op": "page"
+    },
+    {
+     "at": 1034977264,
+     "data": "f5961000a1833f01",
+     "op": "page"
+    },
+    {
+     "at": 1048960174,
+     "data": "f503e02e8193f9d5",
+     "op": "page"
+    },
+    {
+     "at": 1050957733,
+     "data": "0100010c00000001000000010400010129112602000000e803000045231105001027ffffff280b038003080300000000000000000000027f0adc546cc307cbecfc5073bbc6df431973a037bb27ae0288470e659e7acf6b06816a293d45b4766c1dd94be8db25a5fd12c5aa98d5b65652310369339c595aac421a7718dddda7d4a89339fe08638599813f6442131febdf6992c1ca518e3cb3",
+     "op": "opening"
+    },
+    {
+     "at": 1051187438,
+     "counter": 1,
+     "op": "control",
+     "sub_op": 0,
+     "t_code": 0
+    },
+    {
+     "at": 1052955291,
+     "data": "f5a2eb0cafb313f4",
+     "op": "page"
+    },
+    {
+     "at": 1053954071,
+     "data": "f5a2eb0cafb313f4",
+     "op": "page"
+    },
+    {
+     "at": 1056431030,
+     "counter": 2,
+     "op": "control",
+     "sub_op": 0,
+     "t_code": 0
+    },
+    {
+     "at": 1057949188,
+     "data": "f5a44b0ec7f938d4",
+     "op": "page"
+    },
+    {
+     "at": 1058947967,
+     "data": "f5a44b0ec7f938d4",
+     "op": "page"
+    },
+    {
+     "at": 1059946746,
+     "data": "f5a44b0ec7f938d4",
+     "op": "page"
+    },
+    {
+     "at": 1061674621,
+     "counter": 3,
+     "op": "control",
+     "sub_op": 0,
+     "t_code": 0
+    },
+    {
+     "at": 1062943084,
+     "data": "f5a68b0fc74350c2",
+     "op": "page"
+    },
+    {
+     "at": 1063941864,
+     "data": "f5a68b0fc74350c2",
+     "op": "page"
+    },
+    {
+     "at": 1064940643,
+     "data": "f504803efa80ce80",
+     "op": "page"
+    },
+    {
+     "at": 1080921112,
+     "data": "f505204e0b9ad332",
+     "op": "page"
+    },
+    {
+     "at": 1096901580,
+     "data": "f506c05dd536817a",
+     "op": "page"
+    },
+    {
+     "at": 1122869842,
+     "data": "f5803d400ec28ba3",
+     "op": "page"
+    },
+    {
+     "at": 1123868621,
+     "data": "f5803d400ec28ba3",
+     "op": "page"
+    },
+    {
+     "at": 1124597717,
+     "nonce": "ad4aaefa19b1f0a0f1a9cf163c7753b4",
+     "op": "fetch_sent"
+    },
+    {
+     "at": 1124867401,
+     "data": "f5803d400ec28ba3",
+     "op": "page"
+    },
+    {
+     "at": 1128862518,
+     "data": "f528007df0498345",
+     "op": "page"
+    },
+    {
+     "at": 1132857635,
+     "data": "f580428075542729",
+     "op": "page"
+    },
+    {
+     "at": 1133856414,
+     "data": "f580428075542729",
+     "op": "page"
+    },
+    {
+     "at": 1134855194,
+     "data": "f580428075542729",
+     "op": "page"
+    },
+    {
+     "at": 1135853973,
+     "data": "f580428075542729",
+     "op": "page"
+    },
+    {
+     "at": 1144842987,
+     "data": "f529a08cf8111133",
+     "op": "page"
+    },
+    {
+     "at": 1145841766,
+     "data": "f58048c0acb26cc7",
+     "op": "page"
+    },
+    {
+     "at": 1147839324,
+     "data": "f58048c0acb26cc7",
+     "op": "page"
+    },
+    {
+     "at": 1148838104,
+     "data": "f58048c0acb26cc7",
+     "op": "page"
+    },
+    {
+     "at": 1154830780,
+     "data": "f5814d00057ec447",
+     "op": "page"
+    },
+    {
+     "at": 1155829559,
+     "data": "f5814d00057ec447",
+     "op": "page"
+    },
+    {
+     "at": 1156828338,
+     "data": "f5814d00057ec447",
+     "op": "page"
+    },
+    {
+     "at": 1157827117,
+     "data": "f5814d00057ec447",
+     "op": "page"
+    },
+    {
+     "at": 1160823455,
+     "data": "f50a409c4381702a",
+     "op": "page"
+    },
+    {
+     "at": 1166816131,
+     "data": "f58153402c7f3628",
+     "op": "page"
+    },
+    {
+     "at": 1167814910,
+     "data": "f58153402c7f3628",
+     "op": "page"
+    },
+    {
+     "at": 1168813690,
+     "data": "f58153402c7f3628",
+     "op": "page"
+    },
+    {
+     "at": 1169812469,
+     "data": "f58153402c7f3628",
+     "op": "page"
+    },
+    {
+     "at": 1173807586,
+     "data": "0100010c0000000200000001040001012911263e0000001879000045231105001027ffffff282b020003080301003d0000000000000018dc77d626312cc99d3d7f36a397dc4997fc20e6cdcebe6ba98ed327de2b09624f157c11bada41f168ab8a377f1701281825a787296c908a17eff3bc3540c67a",
+     "op": "statement"
+    },
+    {
+     "at": 1176284545,
+     "nonce": "44115276e3f1605c1292af6bd514901c",
+     "op": "fetch_sent"
+    },
+    {
+     "at": 1176803924,
+     "data": "f50be0ab6f0a1d33",
+     "op": "page"
+    },
+    {
+     "at": 1177802703,
+     "data": "f5815880202c0a57",
+     "op": "page"
+    },
+    {
+     "at": 1178801483,
+     "data": "f5815880202c0a57",
+     "op": "page"
+    },
+    {
+     "at": 1179800262,
+     "data": "f5815880202c0a57",
+     "op": "page"
+    },
+    {
+     "at": 1180799041,
+     "data": "f5815880202c0a57",
+     "op": "page"
+    },
+    {
+     "at": 1181777832,
+     "counter": 4,
+     "op": "control",
+     "sub_op": 0,
+     "t_code": 0
+    },
+    {
+     "at": 1182796600,
+     "data": "f5a8912dfa53ef9b",
+     "op": "page"
+    },
+    {
+     "at": 1183795379,
+     "data": "f5a8912dfa53ef9b",
+     "op": "page"
+    },
+    {
+     "at": 1184794158,
+     "data": "f5a8912dfa53ef9b",
+     "op": "page"
+    },
+    {
+     "at": 1188789276,
+     "data": "f5815ec05ad9a4e4",
+     "op": "page"
+    },
+    {
+     "at": 1189788055,
+     "data": "f5815ec05ad9a4e4",
+     "op": "page"
+    },
+    {
+     "at": 1190786834,
+     "data": "f5815ec05ad9a4e4",
+     "op": "page"
+    },
+    {
+     "at": 1191785614,
+     "data": "f5815ec05ad9a4e4",
+     "op": "page"
+    },
+    {
+     "at": 1192784393,
+     "data": "f52c80bb651384e5",
+     "op": "page"
+    },
+    {
+     "at": 1198777069,
+     "data": "f58263009f9bda70",
+     "op": "page"
+    },
+    {
+     "at": 1199775848,
+     "data": "f58263009f9bda70",
+     "op": "page"
+    },
+    {
+     "at": 1200774627,
+     "data": "f58263009f9bda70",
+     "op": "page"
+    },
+    {
+     "at": 1201773406,
+     "data": "f58263009f9bda70",
+     "op": "page"
+    },
+    {
+     "at": 1208764862,
+     "data": "f52d20cba46720b4",
+     "op": "page"
+    },
+    {
+     "at": 1209763641,
+     "data": "f58268401e299471",
+     "op": "page"
+    },
+    {
+     "at": 1211761199,
+     "data": "f58268401e299471",
+     "op": "page"
+    },
+    {
+     "at": 1212759979,
+     "data": "f58268401e299471",
+     "op": "page"
+    },
+    {
+     "at": 1220750213,
+     "data": "f5826e8036372c84",
+     "op": "page"
+    },
+    {
+     "at": 1221748992,
+     "data": "f5826e8036372c84",
+     "op": "page"
+    },
+    {
+     "at": 1222747772,
+     "data": "f5826e8036372c84",
+     "op": "page"
+    },
+    {
+     "at": 1223746551,
+     "data": "f5826e8036372c84",
+     "op": "page"
+    },
+    {
+     "at": 1224745330,
+     "data": "f50ec0da22c1298a",
+     "op": "page"
+    },
+    {
+     "at": 1230738006,
+     "data": "f58273c05e1483c5",
+     "op": "page"
+    },
+    {
+     "at": 1231736785,
+     "data": "f58273c05e1483c5",
+     "op": "page"
+    },
+    {
+     "at": 1232735565,
+     "data": "f58273c05e1483c5",
+     "op": "page"
+    },
+    {
+     "at": 1233734344,
+     "data": "f58273c05e1483c5",
+     "op": "page"
+    },
+    {
+     "at": 1234733123,
+     "data": "0100010c00000003000000010400010129112658000000e0ab000045231105001027ffffff282b01000308030600580000000000000020b08eb152795477ec4bd8617c91ec00f177b297b357ab0e131fc43e18f943f01252444fb52d311f758cfa523da90471d45283d4f082b38e60035213c51b4e7e",
+     "op": "statement"
+    },
+    {
+     "at": 1236960388,
+     "nonce": "ea0c3c829f7e77cdc07447fe83055cca",
+     "op": "fetch_sent"
+    },
+    {
+     "at": 1240725799,
+     "data": "f52f55eaf68ac010",
+     "op": "page"
+    },
+    {
+     "at": 1242723358,
+     "data": "f58379001e6e7074",
+     "op": "page"
+    },
+    {
+     "at": 1243722137,
+     "data": "f58379001e6e7074",
+     "op": "page"
+    },
+    {
+     "at": 1244720916,
+     "data": "f58379001e6e7074",
+     "op": "page"
+    },
+    {
+     "at": 1245719696,
+     "data": "f58379001e6e7074",
+     "op": "page"
+    },
+    {
+     "at": 1252711151,
+     "data": "f5837e404d97ae2b",
+     "op": "page"
+    },
+    {
+     "at": 1253709930,
+     "data": "f5837e404d97ae2b",
+     "op": "page"
+    },
+    {
+     "at": 1255707489,
+     "data": "f5837e404d97ae2b",
+     "op": "page"
+    },
+    {
+     "at": 1256706268,
+     "data": "f53000fa9b622616",
+     "op": "page"
+    },
+    {
+     "at": 1264696502,
+     "data": "f5838480a7fe3b86",
+     "op": "page"
+    },
+    {
+     "at": 1265695281,
+     "data": "f5838480a7fe3b86",
+     "op": "page"
+    },
+    {
+     "at": 1266694061,
+     "data": "f5838480a7fe3b86",
+     "op": "page"
+    },
+    {
+     "at": 1267692840,
+     "data": "f5838480a7fe3b86",
+     "op": "page"
+    },
+    {
+     "at": 1272686737,
+     "data": "f511a00941591b00",
+     "op": "page"
+    },
+    {
+     "at": 1274684295,
+     "data": "f58389c0029f3c67",
+     "op": "page"
+    },
+    {
+     "at": 1275683074,
+     "data": "f58389c0029f3c67",
+     "op": "page"
+    },
+    {
+     "at": 1276681854,
+     "data": "f58389c0029f3c67",
+     "op": "page"
+    },
+    {
+     "at": 1277680633,
+     "data": "f58389c0029f3c67",
+     "op": "page"
+    },
+    {
+     "at": 1282674530,
+     "data": "0100010c0000000400000001040001012911267600000078e6000045231105001027ffffff282b04000308030b0073000000000000004984b97eba775dc07e45ce64b5e3094d488c93db7f942626846e1c2d12a2f0e40dccb39131ecfe44b3c684ea8e939470eaa026dcff6e051b92b6ad9c8c7d0c90",
+     "op": "statement"
+    },
+    {
+     "at": 1284652099,
+     "nonce": "5bb932358777dccc658edc993c093492",
+     "op": "fetch_sent"
+    },
+    {
+     "at": 1286669647,
+     "data": "f5848f000abf3582",
+     "op": "page"
+    },
+    {
+     "at": 1287668426,
+     "data": "f5848f000abf3582",
+     "op": "page"
+    },
+    {
+     "at": 1288667205,
+     "data": "f5124019ebfad53d",
+     "op": "page"
+    },
+    {
+     "at": 1289665985,
+     "data": "f5848f000abf3582",
+     "op": "page"
+    },
+    {
+     "at": 1296657440,
+     "data": "f58494409f7e26c2",
+     "op": "page"
+    },
+    {
+     "at": 1297656219,
+     "data": "f58494409f7e26c2",
+     "op": "page"
+    },
+    {
+     "at": 1298654998,
+     "data": "f58494409f7e26c2",
+     "op": "page"
+    },
+    {
+     "at": 1299653778,
+     "data": "f58494409f7e26c2",
+     "op": "page"
+    },
+    {
+     "at": 1301881042,
+     "counter": 5,
+     "op": "control",
+     "sub_op": 0,
+     "t_code": 0
+    },
+    {
+     "at": 1304647674,
+     "data": "f533e02815bb8a72",
+     "op": "page"
+    },
+    {
+     "at": 1305646453,
+     "data": "f5aa984bdc8e2f8c",
+     "op": "page"
+    },
+    {
+     "at": 1308642791,
+     "data": "f5849a80beafb242",
+     "op": "page"
+    },
+    {
+     "at": 1309641571,
+     "data": "f5849a80beafb242",
+     "op": "page"
+    },
+    {
+     "at": 1310640350,
+     "data": "f5849a80beafb242",
+     "op": "page"
+    },
+    {
+     "at": 1311639129,
+     "data": "f5849a80beafb242",
+     "op": "page"
+    },
+    {
+     "at": 1318630584,
+     "data": "f5849fc0d1c641f7",
+     "op": "page"
+    },
+    {
+     "at": 1319629364,
+     "data": "f5849fc0d1c641f7",
+     "op": "page"
+    },
+    {
+     "at": 1320628143,
+     "data": "f5348038cbd9fa4f",
+     "op": "page"
+    },
+    {
+     "at": 1321626922,
+     "data": "f5849fc0d1c641f7",
+     "op": "page"
+    },
+    {
+     "at": 1322625701,
+     "data": "f5849fc0d1c641f7",
+     "op": "page"
+    },
+    {
+     "at": 1327619598,
+     "data": "f5aa984bdc8e2f8c",
+     "op": "page"
+    },
+    {
+     "at": 1330615936,
+     "data": "f585a50032b577a9",
+     "op": "page"
+    },
+    {
+     "at": 1331614715,
+     "data": "f585a50032b577a9",
+     "op": "page"
+    },
+    {
+     "at": 1332613494,
+     "data": "f585a50032b577a9",
+     "op": "page"
+    },
+    {
+     "at": 1333612274,
+     "data": "f585a50032b577a9",
+     "op": "page"
+    },
+    {
+     "at": 1336608612,
+     "data": "f5152048f3534df3",
+     "op": "page"
+    },
+    {
+     "at": 1338606170,
+     "data": "0100010c0000000500000001040001012911268e0000003f15010045231105001027ffffff282b06000308030f008900000000000000ce83e911f3a1bc63f3330285fc458957a4cbcb0bd2b47bd91b47eaf3b07bab5776c8eaa326972443e4f6a992021614ff7155148078b9775910e44026152dc4f5",
+     "op": "statement"
+    },
+    {
+     "at": 1340583740,
+     "nonce": "ab05086fe18b62994feefe359e490435",
+     "op": "fetch_sent"
+    },
+    {
+     "at": 1340603729,
+     "data": "f585aa40fbf0ab13",
+     "op": "page"
+    },
+    {
+     "at": 1341602508,
+     "data": "f585aa40fbf0ab13",
+     "op": "page"
+    },
+    {
+     "at": 1342601287,
+     "data": "f585aa40fbf0ab13",
+     "op": "page"
+    },
+    {
+     "at": 1343600067,
+     "data": "f585aa40fbf0ab13",
+     "op": "page"
+    },
+    {
+     "at": 1352589080,
+     "data": "f516c0574443c0c6",
+     "op": "page"
+    },
+    {
+     "at": 1353587860,
+     "data": "f585b0800bb7cdb5",
+     "op": "page"
+    },
+    {
+     "at": 1354586639,
+     "data": "f585b0800bb7cdb5",
+     "op": "page"
+    },
+    {
+     "at": 1355585418,
+     "data": "f585b0800bb7cdb5",
+     "op": "page"
+    },
+    {
+     "at": 1356584197,
+     "data": "f585b0800bb7cdb5",
+     "op": "page"
+    },
+    {
+     "at": 1362576873,
+     "data": "f585b5c060078473",
+     "op": "page"
+    },
+    {
+     "at": 1363575653,
+     "data": "f585b5c060078473",
+     "op": "page"
+    },
+    {
+     "at": 1364574432,
+     "data": "f585b5c060078473",
+     "op": "page"
+    },
+    {
+     "at": 1365573211,
+     "data": "f585b5c060078473",
+     "op": "page"
+    },
+    {
+     "at": 1368569549,
+     "data": "f5376067bfd11e42",
+     "op": "page"
+    },
+    {
+     "at": 1373563446,
+     "data": "0100010c000000060000000104000101291126aa000000084c010045231105001027ffffff282b01000308031500aa0000000000000063a59d58973108ba5cc4e2f7de73b150f13f5c049b354ffd4ff0f44ae9cc38e6988497e5455f3b1687767735a8b8b2409bc6b9e0e4d4c296a744e0bf9e19e804",
+     "op": "statement"
+    },
+    {
+     "at": 1374562225,
+     "data": "f586bb00f18e8e2d",
+     "op": "page"
+    },
+    {
+     "at": 1375541015,
+     "nonce": "8f5cb74a00c439ce38acc6d093c891d8",
+     "op": "fetch_sent"
+    },
+    {
+     "at": 1375561004,
+     "data": "f586bb00f18e8e2d",
+     "op": "page"
+    },
+    {
+     "at": 1376559783,
+     "data": "f586bb00f18e8e2d",
+     "op": "page"
+    },
+    {
+     "at": 1377558563,
+     "data": "f586bb00f18e8e2d",
+     "op": "page"
+    },
+    {
+     "at": 1384550018,
+     "data": "f538007729c29ec8",
+     "op": "page"
+    },
+    {
+     "at": 1385548797,
+     "data": "f586c040f4e8a1bb",
+     "op": "page"
+    },
+    {
+     "at": 1386547576,
+     "data": "f586c040f4e8a1bb",
+     "op": "page"
+    },
+    {
+     "at": 1387546356,
+     "data": "f586c040f4e8a1bb",
+     "op": "page"
+    },
+    {
+     "at": 1388545135,
+     "data": "f586c040f4e8a1bb",
+     "op": "page"
+    },
+    {
+     "at": 1397534149,
+     "data": "f586c680ed7b136c",
+     "op": "page"
+    },
+    {
+     "at": 1398532928,
+     "data": "f586c680ed7b136c",
+     "op": "page"
+    },
+    {
+     "at": 1399531707,
+     "data": "f586c680ed7b136c",
+     "op": "page"
+    },
+    {
+     "at": 1400530487,
+     "data": "f519a086a475b70a",
+     "op": "page"
+    },
+    {
+     "at": 1406523162,
+     "data": "f586cbc0f903aa04",
+     "op": "page"
+    },
+    {
+     "at": 1407521942,
+     "data": "f586cbc0f903aa04",
+     "op": "page"
+    },
+    {
+     "at": 1408520721,
+     "data": "f586cbc0f903aa04",
+     "op": "page"
+    },
+    {
+     "at": 1409519500,
+     "data": "f586cbc0f903aa04",
+     "op": "page"
+    },
+    {
+     "at": 1416510955,
+     "data": "f51a4096df14d87a",
+     "op": "page"
+    },
+    {
+     "at": 1418508514,
+     "data": "f587d000448c8239",
+     "op": "page"
+    },
+    {
+     "at": 1419507293,
+     "data": "f587d000448c8239",
+     "op": "page"
+    },
+    {
+     "at": 1420506072,
+     "data": "f587d000448c8239",
+     "op": "page"
+    },
+    {
+     "at": 1422233947,
+     "counter": 6,
+     "op": "control",
+     "sub_op": 0,
+     "t_code": 0
+    },
+    {
+     "at": 1422503631,
+     "data": "0100010c000000070000000104000101291126bb0000003c6d010045231105001027ffffff282b01000308031800bb00000000000000bc7a6eaad4eda88565ca7bee580f7c749999145ee93a0c6b4fad32054c2638ee74f41db86f4c58cdbb00fe70a36f0d5aa01f947d6a911ac91c10211cb85d64de",
+     "op": "statement"
+    },
+    {
+     "at": 1423502410,
+     "data": "f5acae69f1c0b442",
+     "op": "page"
+    },
+    {
+     "at": 1424481201,
+     "nonce": "4769ea3fbfe2f01717f0ec44406044fa",
+     "op": "fetch_sent"
+    },
+    {
+     "at": 1424501190,
+     "data": "f5acae69f1c0b442",
+     "op": "page"
+    },
+    {
+     "at": 1425499969,
+     "data": "f5acae69f1c0b442",
+     "op": "page"
+    },
+    {
+     "at": 1432491424,
+     "data": "f51be0a5fc90e468",
+     "op": "page"
+    },
+    {
+     "at": 1448471893,
+     "data": "f51c80b5576ff5c0",
+     "op": "page"
+    },
+    {
+     "at": 1457460906,
+     "data": "0100010c000000080000000104000101291126d4000000109e010045231105001027ffffff282b05000308031c00d0000000000000005f1cbb9aa578edbd0bea189ae5807484363a3766feddd9d3872d3a69069ef1cf74a2a3b4b5ab37c62a3e9fe8d06445c6e3962a90408715b8d3eb6a92117ec112",
+     "op": "statement"
+    },
+    {
+     "at": 1464452362,
+     "data": "f51d20c5855b361d",
+     "op": "page"
+    },
+    {
+     "at": 1480163146,
+     "counter": 7,
+     "op": "control",
+     "sub_op": 1,
+     "t_code": 0
+    },
+    {
+     "at": 1481431610,
+     "data": "f5ae3a78ae6081cb",
+     "op": "page"
+    },
+    {
+     "at": 1482430389,
+     "data": "f5bc65d516ed35c9",
+     "op": "page"
+    },
+    {
+     "at": 1483429168,
+     "data": "f5ae3a78ae6081cb",
+     "op": "page"
+    },
+    {
+     "at": 1484427947,
+     "data": "f5bc65d516ed35c9",
+     "op": "page"
+    },
+    {
+     "at": 1485426727,
+     "data": "f5ae3a78ae6081cb",
+     "op": "page"
+    },
+    {
+     "at": 1486425506,
+     "data": "f5bc65d516ed35c9",
+     "op": "page"
+    },
+    {
+     "at": 1519385223,
+     "data": "0100010c000000090000000104000101291126f000000065d5010045231105001027ffffff282b21000308031c00d000000000000000003a78000003030000efb8b56c92d86884e4cc4dd24e0f36046b9a014af175d848b141967341ee63852356da740e682f758304306b03df6e0810f61787f89d7c569dad4d407e5f18eb",
+     "op": "close"
+    },
+    {
+     "at": 1519614929,
+     "counter": 8,
+     "op": "control",
+     "sub_op": 1,
+     "t_code": 0
+    }
+   ],
+   "expect": {
+    "outcomes": [
+     null,
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "page",
+       "buffered",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "start",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "t_change",
+       "duplicate",
+       0,
+       false
+      ],
+      [
+       "t_change",
+       "duplicate",
+       0,
+       false
+      ],
+      [
+       "t_change",
+       "duplicate",
+       0,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     null,
+     [
+      [
+       "echo",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     null,
+     [
+      [
+       "echo",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     null,
+     [
+      [
+       "echo",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     null,
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [],
+     null,
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     null,
+     [
+      [
+       "echo",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [],
+     null,
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [],
+     null,
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     null,
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [],
+     null,
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     null,
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "state",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     null,
+     [],
+     [
+      [
+       "echo",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     null,
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [],
+     [
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     null,
+     [
+      [
+       "echo",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "final",
+       "verified",
+       1,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "final",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "echo",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     [
+      [
+       "final",
+       "duplicate",
+       0,
+       false
+      ]
+     ],
+     null,
+     null
+    ],
+    "summary": {
+     "checkpoints": [
+      [
+       16,
+       8000,
+       0,
+       3,
+       1032979705
+      ],
+      [
+       24,
+       12000,
+       0,
+       3,
+       1048960174
+      ],
+      [
+       32,
+       16000,
+       0,
+       3,
+       1064940643
+      ],
+      [
+       40,
+       20000,
+       0,
+       3,
+       1080921112
+      ],
+      [
+       48,
+       24000,
+       0,
+       3,
+       1096901580
+      ],
+      [
+       64,
+       32000,
+       1,
+       3,
+       1128862518
+      ],
+      [
+       72,
+       36000,
+       3,
+       3,
+       1144842987
+      ],
+      [
+       80,
+       40000,
+       4,
+       3,
+       1160823455
+      ],
+      [
+       88,
+       44000,
+       6,
+       3,
+       1176803924
+      ],
+      [
+       96,
+       48000,
+       7,
+       3,
+       1192784393
+      ],
+      [
+       104,
+       52000,
+       9,
+       3,
+       1208764862
+      ],
+      [
+       112,
+       56000,
+       10,
+       3,
+       1224745330
+      ],
+      [
+       120,
+       59989,
+       11,
+       3,
+       1240725799
+      ],
+      [
+       128,
+       64000,
+       13,
+       3,
+       1256706268
+      ],
+      [
+       136,
+       68000,
+       14,
+       3,
+       1272686737
+      ],
+      [
+       144,
+       72000,
+       16,
+       3,
+       1288667205
+      ],
+      [
+       152,
+       76000,
+       17,
+       3,
+       1304647674
+      ],
+      [
+       160,
+       80000,
+       19,
+       3,
+       1320628143
+      ],
+      [
+       168,
+       84000,
+       20,
+       3,
+       1336608612
+      ],
+      [
+       176,
+       88000,
+       22,
+       3,
+       1352589080
+      ],
+      [
+       184,
+       92000,
+       23,
+       3,
+       1368569549
+      ],
+      [
+       192,
+       96000,
+       25,
+       3,
+       1384550018
+      ],
+      [
+       200,
+       100000,
+       26,
+       3,
+       1400530487
+      ],
+      [
+       208,
+       104000,
+       28,
+       3,
+       1416510955
+      ],
+      [
+       216,
+       108000,
+       28,
+       3,
+       1432491424
+      ],
+      [
+       224,
+       112000,
+       28,
+       3,
+       1448471893
+      ],
+      [
+       232,
+       116000,
+       28,
+       3,
+       1464452362
+      ]
+     ],
+     "close_verified": true,
+     "confirmed": 7,
+     "dropped": 0,
+     "f_used": 0,
+     "final": [
+      30778,
+      120165,
+      28
+     ],
+     "next_counter": 9,
+     "r_used": 0,
+     "ride_total": 119165,
+     "slot": 0,
+     "state": "closed",
+     "unresolved": 0,
+     "unresolved_intervals": [],
+     "verdict": "closed",
+     "verdicts": [
+      [
+       1519385223,
+       "closed"
+      ]
+     ]
+    }
+   },
+   "name": "over-air-calibration-r76-r77",
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,

@@ -90,6 +90,80 @@ class TestReplay(unittest.TestCase):
                 self.assertEqual(got["summary"], v["expect"]["summary"])
 
 
+def case(name):
+    for f in ("candidates.json", "notices.json"):
+        for c in load(f)["cases"]:
+            if c["name"] == name:
+                return c
+    raise KeyError(name)
+
+
+class TestHandWritten(unittest.TestCase):
+    """Conformance M2: six frozen cases checked against literals worked out
+    by hand from section 12.2.1, not from the generator."""
+
+    def test_eight_evaluations_in_order(self):
+        o = case("eight-evaluations-in-order")["expect"]["outcomes"][0]
+        a1, a2 = 50_100, 50_100 + 65_536
+        self.assertEqual((o["result"], o["evaluations"], o["charged"]),
+                         ("failed", 8, True))
+        self.assertEqual(o["tried"], [
+            [1, 1016, 4, a1], [1, 1016, 4, a2], [1, 1016, 6, a1],
+            [1, 1016, 6, a2], [2, 1008, 4, a1], [2, 1008, 4, a2],
+            [2, 1008, 6, a1], [2, 1008, 6, a2]])
+
+    def test_64_s_gap_1100_w_wrap(self):
+        o = case("64-s-gap-1100-w-wrap")["expect"]["outcomes"][0]
+        self.assertEqual((o["result"], o["evaluations"]), ("verified", 2))
+        self.assertEqual(o["tried"], [[1, 1032, 4, 54_864],
+                                      [1, 1032, 4, 120_400]])
+
+    def test_two_wraps_88_s(self):
+        c = case("two-wraps-88-s")["expect"]
+        self.assertEqual(c["outcomes"][0]["result"], "buffered")
+        self.assertEqual(c["outcomes"][0]["evaluations"], 0)
+        self.assertEqual(c["state"]["buffering"], "reanchor")
+        self.assertTrue(c["state"]["wants"]["fetch"])
+        self.assertEqual(c["state"]["f_used"], 0)
+
+    def test_two_wraps_84_s_evaluated(self):
+        o = case("two-wraps-84-s-evaluated")["expect"]["outcomes"][0]
+        self.assertEqual((o["result"], o["evaluations"]), ("verified", 1))
+        self.assertEqual(o["tried"], [[1, 1042, 4, 60_000]])
+
+    def test_replay_one_index_wrap_later(self):
+        o = case("replay-one-index-wrap-later")["expect"]["outcomes"][0]
+        self.assertEqual((o["result"], o["evaluations"]), ("failed", 2))
+        self.assertEqual(o["tried"], [[0, 1032, 4, 115_536],
+                                      [0, 1032, 6, 115_536]])
+
+    def test_first_checkpoint_at_start_notice_tick(self):
+        c = case("first-checkpoint-at-start-notice-tick")["expect"]
+        start, cp = c["outcomes"]
+        self.assertEqual((start["kind"], start["result"]),
+                         ("start", "verified"))
+        self.assertEqual((cp["result"], cp["evaluations"], cp["tried"]),
+                         ("verified", 1, [[3, 1016, 4, 54_000]]))
+        self.assertEqual((c["state"]["b"], c["state"]["t_a"],
+                          c["state"]["a_b"]), (1016, 1016, 54_000))
+
+
+class TestKeys(unittest.TestCase):
+    def test_every_key_set_2_relies_on_is_a_registered_development_key(
+            self):
+        import ant_provenance_devkeys as devkeys
+        import ant_provenance_trust as trust
+        self.assertIn("gen_provenance_set2", devkeys.GENERATORS)
+        for v in load("sessions.json")["sessions"]:
+            vk = pv.compressed_of(g1.vector_key(v["verifier_key"]))
+            self.assertIn(vk, trust.DEVELOPMENT_KEYS)
+            cert = pv.Certificate.decode(bytes.fromhex(v["certificate"]))
+            self.assertIn(cert.public_key, trust.DEVELOPMENT_KEYS)
+            opening = next(e for e in v["events"] if e["op"] == "opening")
+            st = pv.OpeningStatement.decode(bytes.fromhex(opening["data"]))
+            self.assertIn(st.device_eph_pub, trust.DEVELOPMENT_KEYS)
+
+
 class TestClaims(unittest.TestCase):
     def test_unit_case_tags_from_the_codec(self):
         key = gen.K

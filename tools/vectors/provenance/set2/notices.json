@@ -79,6 +79,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -189,6 +190,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -245,7 +247,7 @@
       "tried": [
        [
         3625,
-        5
+        65477
        ]
       ]
      }
@@ -290,6 +292,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -346,7 +349,7 @@
       "tried": [
        [
         1000,
-        5
+        65477
        ]
       ]
      }
@@ -391,6 +394,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -527,6 +531,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -653,6 +658,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -823,6 +829,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -943,6 +950,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -1062,6 +1070,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -1172,6 +1181,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -1268,6 +1278,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -1373,6 +1384,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -1487,6 +1499,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -1636,6 +1649,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,
@@ -1782,6 +1796,7 @@
     "R": 64,
     "buffer_pages": 64,
     "drift_ppm": 500,
+    "fetch_timeout_s": 150,
     "power_bound": [
      [
       60,

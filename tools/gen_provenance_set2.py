@@ -6,6 +6,13 @@ VERIFIER's vectors (package 4b-verifier).
     python tools/gen_provenance_set2.py            write the files
     python tools/gen_provenance_set2.py --check    exit 1 if any is stale
     python tools/gen_provenance_set2.py --freeze   rewrite set2/FROZEN
+    python tools/gen_provenance_set2.py --capture  capture session inputs
+
+`--check` and the plain run never touch a session's INPUTS: they read them
+from sessions.json (the device pages, arrivals and server sends, with the
+policy and SessionParams as literals) and derive only the expectations, so
+a later change to a provisional default or to the device's scheduling
+cannot move a frozen byte. `--capture` re-records the inputs from the rig.
 
 Set 1 pins what a device sends; set 2 pins what a verifier that claims
 docs/radiant-security.md section 12 does with what it receives:
@@ -41,6 +48,7 @@ every case and session carries the VerifierPolicy it ran with.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import os
@@ -50,6 +58,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ant_provenance as pv  # noqa: E402
 import ant_provenance_rig as rig  # noqa: E402
+import ant_provenance_session as session_layer  # noqa: E402
 import ant_provenance_verifier as ver  # noqa: E402
 import gen_provenance_vectors as g1  # noqa: E402
 
@@ -63,7 +72,19 @@ K = bytes(range(16))                     # K_d2v of the unit cases
 KV = bytes(range(16, 32))                # K_v2d of the unit cases
 T0 = 10 ** 9
 US = ver.US
-POLICY = ver.VerifierPolicy()
+# Conformance M1: every provisional value a vector depends on is a literal
+# here and in the vector, never a module default that phase C may move.
+POLICY = ver.VerifierPolicy(F=16, R=64,
+                            power_bound=((60, 2000), (300, 1500),
+                                         (None, 1000)),
+                            td_bound=1000, drift_ppm=500, buffer_pages=64,
+                            fetch_timeout_s=150)
+SESSION_PARAMS = {
+    "0x0B": {"floor_t_code": 0, "budget16": 9, "f_dev": 64, "sessions": 2,
+             "idle": 300 * 32768, "lifetime": 8 * 3600 * 32768},
+    "fec": {"floor_t_code": 1, "budget16": 4, "f_dev": 64, "sessions": 2,
+            "idle": 300 * 32768, "lifetime": 8 * 3600 * 32768},
+}
 
 
 def hx(b) -> str:
@@ -268,7 +289,7 @@ def candidate_cases() -> list:
         "'verification denied' (F = 4 here)",
         base_state(),
         [(T0, at_tick(1002), with_tag(forged, 10 + i)) for i in range(4)],
-        policy=ver.VerifierPolicy(F=4), unbuffer=True))
+        policy=dataclasses.replace(POLICY, F=4), unbuffer=True))
     out.append(case(
         "wide-mapping-tightens", "12.2.3: a mapping as wide as the index "
         "span is not a reason to re-anchor: tighten with a keepalive "
@@ -434,9 +455,19 @@ def _is_state(p):
         (p[1] >> 4) & 3 == pv.NOTICE_STATE
 
 
-def _scenario(name, covers, seconds, *, close=True, setup=None, policy=None,
-              **kw):
-    r = rig.Rig(deterministic_keys=True, policy=policy, **kw)
+def _scenario(name, covers, seconds, *, close=True, setup=None,
+              carriage="0x0B", seed=1, t_code=3, **kw):
+    """Capture one session's INPUTS from the rig with the real session layer
+    (SessionLayer with the literal SessionParams above, deterministic
+    published keys), then check that replaying them reproduces the live
+    verifier's summary."""
+    names = iter(range(16))
+    hooks = session_layer.SessionLayer(
+        session_layer.SessionParams(**SESSION_PARAMS[carriage]),
+        ephemeral=lambda slot, at: session_layer.session_key(
+            "device-ephemeral-%d" % next(names)))
+    r = rig.Rig(deterministic_keys=True, policy=POLICY, hooks=hooks,
+                carriage=carriage, seed=seed, t_code=t_code, **kw)
     r.open()
     if setup is not None:
         setup(r)
@@ -448,21 +479,32 @@ def _scenario(name, covers, seconds, *, close=True, setup=None, policy=None,
     if len(r.dv.sessions) != 1:
         raise RuntimeError("scenario %s reopened; vectors hold one session"
                            % name)
-    expect = replay(None, r.events, s=s)
-    live = _summary(s, expect["summary_end"])
-    if live != expect["summary"]:
+    vec = {"name": name, "covers": covers,
+           "policy": POLICY.to_obj(), "carriage": ver.ANT.to_obj(),
+           "capture": {"rig_carriage": carriage, "seed": seed,
+                       "requested_t": t_code, "seconds": seconds,
+                       "session_params": SESSION_PARAMS[carriage]},
+           "certificate": hx(r.cert.encode()),
+           "serving": hx(r.serving.encode()),
+           "verifier_key": "verifier-ephemeral-0",
+           "context_hash": hx(s.context_hash),
+           "requested_t": s.requested_t,
+           "events": [_event_obj(e) for e in r.events]}
+    expect = replay(vec)
+    if _summary(s, expect["summary_end"]) != expect["summary"]:
         raise RuntimeError("scenario %s: the replay differs from the live "
                            "session" % name)
-    return {"name": name, "covers": covers,
-            "policy": r.policy.to_obj(), "carriage": ver.ANT.to_obj(),
-            "certificate": hx(r.cert.encode()),
-            "serving": hx(r.serving.encode()),
-            "verifier_key": "verifier-ephemeral-0",
-            "context_hash": hx(s.context_hash),
-            "requested_t": s.requested_t,
-            "events": [_event_obj(e) for e in r.events],
-            "expect": {"outcomes": expect["outcomes"],
-                       "summary": expect["summary"]}}
+    return vec
+
+
+def derive(vec) -> dict:
+    """A session vector with its expectations re-derived from its stored
+    inputs alone (what --check does: no rig, no device, no session layer)."""
+    out = {k: v for k, v in vec.items() if k != "expect"}
+    expect = replay(out)
+    out["expect"] = {"outcomes": expect["outcomes"],
+                     "summary": expect["summary"]}
+    return out
 
 
 def _event_obj(e):
@@ -484,25 +526,17 @@ def _summary(s, end):
     return out
 
 
-def replay(vec, events=None, s=None):
-    """The reference replay of a session vector: feed the recorded inputs to
-    a fresh VerifierSession and collect, per event, the outcomes it
-    produced. With `s` given (generation), the outcomes are collected by
-    replaying into a NEW session too, so generation and test share this
-    code path."""
-    if vec is not None:
-        cert = pv.Certificate.decode(bytes.fromhex(vec["certificate"]))
-        serving = pv.ChannelId.decode(bytes.fromhex(vec["serving"]))
-        evs = vec["events"]
-        policy = ver.VerifierPolicy.from_obj(vec["policy"])
-        ctx = bytes.fromhex(vec["context_hash"])
-        req = vec["requested_t"]
-        key = g1.vector_key(vec["verifier_key"])
-    else:
-        cert, serving = s.cert, s.serving
-        evs = [_event_obj(e) for e in events]
-        policy, ctx, req, key = s.p, s.context_hash, s.requested_t, \
-            s.verifier_d
+def replay(vec):
+    """The reference replay of a session vector: feed the stored inputs to a
+    fresh VerifierSession and collect, per event, the outcomes it produced,
+    and the summary."""
+    cert = pv.Certificate.decode(bytes.fromhex(vec["certificate"]))
+    serving = pv.ChannelId.decode(bytes.fromhex(vec["serving"]))
+    evs = vec["events"]
+    policy = ver.VerifierPolicy.from_obj(vec["policy"])
+    ctx = bytes.fromhex(vec["context_hash"])
+    req = vec["requested_t"]
+    key = g1.vector_key(vec["verifier_key"])
     v = ver.VerifierSession(cert=cert, serving=serving, verifier_d=key,
                             context_hash=ctx, requested_t=req, policy=policy)
     per = []
@@ -512,6 +546,7 @@ def replay(vec, events=None, s=None):
         end = max(end, at)
         op = e["op"]
         res = None
+        v.poll(at)
         if op == "open_sent":
             v.open_sent(at)
         elif op == "opening":
@@ -621,13 +656,43 @@ def session_vectors() -> list:
         "the mapping: 'clock out of policy'", 900, close=False, seed=38,
         t_code=3, device_ppm=-3000,
         loss=rig.Loss(seed=38, scattered=0.06)))
+
+    def set_t_dropout(r):
+        r.at_time(150, lambda: r.control(r.dv.sessions[-1],
+                                         pv.SUBOP_SET_T, 0))
+    out.append(_scenario(
+        "set-t-across-a-dropout-r75", "R75: T 16 s to 2 s with every notice "
+        "of the grant lost in a 72 s dropout: the verifier re-anchors, the "
+        "new T is confirmed by a checkpoint, nothing is charged", 400,
+        seed=61, t_code=3, setup=set_t_dropout,
+        loss=rig.Loss(seed=61, scattered=0.05, clusters=((152, 72, 1.0),))))
+
+    def calibrations(r):
+        for k in range(300):
+            r.at_time(120 + k, lambda: r.device.calibrate(r.at, 2,
+                                                          over_air=True))
+    out.append(_scenario(
+        "over-air-calibration-r76-r77", "R76/R77: calibration requests at "
+        "1 Hz for 5 min against a device that coalesces state notices and "
+        "limits calibrations to one per 10 s: nothing charged", 480,
+        seed=50, t_code=3, setup=calibrations, calibration_limit_s=10,
+        loss=rig.Loss(seed=50, scattered=0.08)))
     return out
 
 
 # ── files ─────────────────────────────────────────────────────────────────
 
 
-def build_all() -> dict:
+def stored_sessions() -> list:
+    path = os.path.join(OUT_DIR, "sessions.json")
+    if not os.path.exists(path):
+        raise RuntimeError("sessions.json holds the session inputs; capture "
+                           "them with --capture")
+    return json.loads(read_text(path))["sessions"]
+
+
+def build_all(capture: bool = False) -> dict:
+    sessions = session_vectors() if capture else stored_sessions()
     files = {
         "candidates.json": {"set": SET, "name": "candidates",
                             "cases": candidate_cases()},
@@ -636,7 +701,7 @@ def build_all() -> dict:
         "mapping.json": {"set": SET, "name": "mapping",
                          "cases": mapping_cases()},
         "sessions.json": {"set": SET, "name": "sessions",
-                          "sessions": session_vectors()},
+                          "sessions": [derive(v) for v in sessions]},
     }
     return {name: json.dumps(obj, indent=1, sort_keys=True) + "\n"
             for name, obj in files.items()}
@@ -685,11 +750,16 @@ def main(argv=None) -> int:
     ap.add_argument("--freeze", action="store_true",
                     help="rewrite set2/FROZEN from the files on disk (an "
                     "owner decision once the set is frozen)")
+    ap.add_argument("--capture", action="store_true",
+                    help="capture the session INPUTS again from the rig and "
+                    "the session layer (an owner decision once frozen); "
+                    "otherwise sessions.json's stored inputs are used and "
+                    "only the expectations are derived")
     args = ap.parse_args(argv)
     if args.freeze:
         write_frozen()
         return 0
-    files = build_all()
+    files = build_all(capture=args.capture)
     if args.check:
         stale = [n for n, t in files.items()
                  if not os.path.exists(os.path.join(OUT_DIR, n)) or
