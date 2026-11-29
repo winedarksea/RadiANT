@@ -1,0 +1,42 @@
+{
+  "schema": "radiant-provenance-policy/1",
+  "name": "radiant-test-policy",
+  "version": "fixture-1",
+  "note": "TEST POLICY, NOT FOR PRODUCTION: pins test roots A and S, never the demo root. Every key it names is a published development key, so a competition verifier refuses this policy at load. Only the verifier's recorded development-fixture opt-in loads it, and then only reports whether a chain would pass as a fixture: the chain is still rejected and never eligible.",
+  "roots": [
+    {
+      "manufacturer_id": 255,
+      "key": "0285b4c39594ca687d6fd10385e4e549d18738e3e24163be32c816ca0914777957",
+      "not_before": 1767225600,
+      "not_after": 1798761600,
+      "pinned": true,
+      "note": "test root A: development key, fixture opt-in only"
+    },
+    {
+      "manufacturer_id": 255,
+      "key": "03a8cb50783207e551085667a3272ea699286134f82dbce0fe8f7e9d44a7cee933",
+      "not_before": 1796083200,
+      "not_after": 1830297600,
+      "pinned": true,
+      "note": "test root S: successor of A (rollover verified)"
+    }
+  ],
+  "classes": [
+    1,
+    2
+  ],
+  "min_assurance": 0,
+  "vouch_rules": {
+    "0": "refuse",
+    "1": "refuse",
+    "2": "exclude",
+    "3": "exclude",
+    "4": "exclude"
+  },
+  "firmware_blocklist": [],
+  "revocation_min_sequence": {
+    "255": 2
+  },
+  "stale_revocations": "reject",
+  "withdrawals": []
+}
