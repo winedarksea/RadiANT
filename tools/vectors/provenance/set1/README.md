@@ -31,9 +31,13 @@ claim from the bytes with the codec alone.
 ## Scripted scenarios
 
 A scenario is a device (the vector identity, the `state` it boots with, its
-nominal update period `update_period` in counts, `params`) and an event list.
-Time `at` is the device's 32,768 Hz hardware count since boot. Events, in
-order (equal `at` keeps list order):
+nominal update period `update_period` in counts, `params`), a stand-in
+session layer (`admission` inputs and the `ephemeral` key names of its
+accepted opens, in order) and an event list. Time `at` is the device's
+32,768 Hz hardware count since boot; a harness on a millisecond clock
+converts with `ms = at * 1000 // 32768`; an event that tests a limit sits
+on a whole number of milliseconds from the instant the limit counts from,
+or at least 3 ms away from the limit. Events, in order (equal `at` keeps list order):
 
 | `op` | Meaning |
 |---|---|
@@ -42,16 +46,27 @@ order (equal `at` keeps list order):
 | `update` | a measurement update processed at `at`, `value` (W or cm/s) over `dt` counts ending at `end` (default `at`) |
 | `transmit` | a transmit event on the serving channel (latch rule 2) |
 | `change`, `calibrate`, `dev_norm` | a settings change, a triggered calibration, a dev_norm sample |
-| `admit`, `sessions_open` | the session layer's answers (explicit inputs: admission slot and T code, ephemeral key name; whether a session is open) |
-| `submit_close`, `release`, `end_open` | the session layer hands over a signed close (opaque bytes), releases a slot, ends a session |
+| `sessions_open` | whether a session is open, for latch rule 2 |
+| `close_accept`, `submit_close` | the session layer accepts a close, then hands over the signed close (opaque bytes) |
+| `release`, `end_open` | rule 7's release; any other session end |
 | `queue_notice`, `queue_checkpoint`, `queue_duplicate` | finished session pages the session layer queues |
 | `advance` | time passes |
 | `fail_next_signature` | the next signature fails and consumes its counter value |
 
+The stand-in session layer admits by 12.1.10 on the `admission` inputs
+(lowest free slot; granted T = max(requested, floor), raised until the
+checkpoint load `sum 8 >> c` sixteenths of a page per second fits
+`budget16`; SLOTS_FULL otherwise): floor T code 0 and budget 9/16 here, the
+`0x0B` provisional values. A slot is opening from its open's signature,
+open after the opening statement's first pass, closing from
+`close_accept`, held from `submit_close`, and free again after a release,
+an end or the close hold.
+
 `expect` holds `offers` (each offer's page, hex, or null), `calls` (every
-call the transport made to the session layer, and every latched boundary)
-and `latched` (tick, energy, count, rule, vouch, settings record).
-`run_script()` in the generator is the reference harness.
+call the transport made to the session layer, refused checkpoints and
+duplicate replies, and every latched boundary) and `latched` (tick, energy,
+count, rule, vouch, settings record). `run_script()` in the generator is
+the reference harness.
 
 **Provisional values** are explicit: each scenario's `params` is the
 `ModelParams` it ran with (hold 30 s, cap 5 min, close hold 5 min, bucket
@@ -62,49 +77,64 @@ repeat choices inside 12.3.7's ranges: **notice 4, time echo 3, final page
 
 ## Readings this set takes (proposed rulings)
 
-Where section 12 leaves a choice the model takes the reading that fails
-closed; the C device must match these to pass the set. Each is marked
-`(P<n>)` in the model.
+Where section 12 leaves a choice the model takes a reading, marked `(P<n>)`
+in the model. Where the device core of package 5 (merged 301fb7f2) had
+already taken one, the model takes the same, so the frozen set runs on it;
+P15 is the one place the set asks more of the core than it does today.
 
-- **P1** A RESEND whose target still has frames to send (its first pass or a
-  RESEND pass) gets BUSY. A RESEND naming a per-slot buffer (a held close,
-  a held opening statement) is decided by that buffer alone, never by the
-  shared transfer state.
-- **P2** "SENDING" (new requests get BUSY) is: the shared object being
-  prepared (signing, the rule 3 wait), sent or re-sent, or an opening
-  statement's first pass. A close never makes the device BUSY.
+- **P1** A RESEND is never BUSY. The frames its mask names join the object's
+  frames still to send, sent in index order, also during the object's first
+  pass. An exact repeat (same transfer id and payload) of the object's last
+  counted RESEND is ignored and counts once.
+- **P2** SENDING (new requests get BUSY) is: any object's first pass (the
+  shared object, an opening statement or a close; an object suspended
+  behind a close still has first-pass frames), a statement being signed
+  (its rule 3 wait included) or a close accepted and not yet signed. RESEND
+  passes do not count.
 - **P3** SESSION_CTL frames never enter the 10 s ignore list; repeats are the
   counter's and the duplicate rule's (12.1.10). Otherwise a close reusing a
   recent keepalive's 4-bit transfer id would be ignored.
-- **P4** Refusal order at completion: malformed, then BUSY, then the open
-  window, then the signature window, then SLOTS_FULL.
+- **P4** OPEN_SESSION refusals in order: malformed (reserved bits, a verifier
+  key off the curve or the identity), BUSY, SLOTS_FULL, then RATE_LIMITED
+  with the larger of the open and signature waits. Admission is a query.
 - **P5** RESEND cap exceeded: RATE_LIMITED with detail 255 (no retry can
-  succeed for that object). Only served RESENDs count; an exact repeat counts
-  once.
-- **P6** A notice's scheduled repeats are all first-time copies (ranked as
+  succeed for that object).
+- **P6** A notice's scheduled repeats are first-time copies (ranked as
   12.3.8's first-time notices); re-sent replies are only those to duplicate
-  control frames. Inside a rank, queued pages go round robin (least-sent
-  copy first, then queue order); objects keep their queue order.
+  control frames. Inside a rank, queued pages go round robin by their last
+  emission; closes go in signing order, opening statements oldest first.
 - **P7** Every accepted request that starts a transfer is a new object and
   flips the shared toggle, a re-requested certificate included. "A repeat of
   the same object" means a RESEND pass or a duplicate-reply re-send.
 - **P8** A dev_norm sample latches crossed boundaries first (rule 4) only
-  when it bumps the epoch; otherwise it just drifts (latching on every sample
-  would cost a measuring device its exact energy). After the bump of a tick
-  interval, the epoch reference is the dev_norm at the last change the bump
-  absorbed.
+  when it bumps the epoch; otherwise it just drifts (latching on every
+  sample would cost a measuring device its exact energy). After the bump of
+  a tick interval, the epoch reference is the dev_norm at the last change
+  the bump absorbed.
 - **P9** Vouch bit 2 is left as it is while dev_norm is unavailable.
-- **P10** An unknown op and a frame-level malformation (count, index) are
-  answered (status-rate-limited) but enter no ignore list; a complete request
-  enters it whatever its outcome (R14).
-- **P11** Two slots' checkpoints: the older latch tick first. The one slot
-  in three of 12.3.8 is counted on transmitted pages.
-- **P12** Latch rule 2's "no measurement update has ended at or after B(n) by
-  B(n) + U" is judged on the updates the device has processed.
-- **P13** The status limit (one per 2 s) is applied when the status is
-  decided.
+- **P10** The 10 s ignore list is for multi-frame requests (12.3.4 is the
+  reassembly section); one-frame requests have their own repeat rules
+  (12.3.3's RESEND repeat, 12.3.4's starting GET_CERT). An unknown op and a
+  frame-level malformation are answered and enter no list.
+- **P11** Checkpoints: the earliest posted first across the two slots; the
+  one slot in three of 12.3.8 is counted on transmitted pages.
+- **P12** Latch rule 2's "no measurement update has ended at or after B(n)
+  by B(n) + U" is judged on the updates the device has processed.
+- **P13** The status limit (one per 2 s) is applied when a status is
+  decided, and there is one status buffer: a newer status replaces one not
+  yet sent.
 - **P14** (registry, `tools/ant_provenance_trust.py`) Two roots of one
-  manufacturer with no rollover between them that sign the same sequence must
-  carry the same entries.
+  manufacturer with no rollover between them that sign the same sequence
+  must carry the same entries.
 - **P15** A slot's checkpoints wait for the first copy of its start notice
-  (12.3.6, "the start notice, then checkpoints").
+  (12.3.6, "the start notice, then checkpoints"), and none is accepted
+  during the opening statement's first pass. **The package 5 core refuses
+  a checkpoint until the first pass ends, but does not hold one back behind
+  the start notice**: `open-held-per-slot` posts both at once and expects
+  the notice first.
+- **P16** The hold runs from the last EMITTED frame: a RESEND accepted but
+  not yet emitted when the hold ends restarts nothing, and the object goes.
+- **P17** SESSION_CTL for a slot that is not open (opening, closing, free)
+  is dropped before any MAC, except while its close is held (12.1.10 rule
+  6); the keepalive limit is a per-slot token bucket of 4 per second, burst
+  4, applied to open slots before that.

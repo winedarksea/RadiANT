@@ -39,20 +39,27 @@ class Rec(model.SessionHooks):
         self.admissions = []
         self.open = False
         self.latches = []
+        self.states = {0: "free", 1: "free"}
 
     def admit(self, device, req, at):
-        return self.admissions.pop(0) if self.admissions else None
+        return self.admissions[0] if self.admissions else None   # a query
 
     def ephemeral_key(self, device, slot, at):
         return gen.vector_key("device-ephemeral-%d" % slot)
 
     def session_opened(self, device, slot, st, open_hash, keys, req, at):
+        self.admissions.pop(0)
+        self.states[slot] = "opening"
         self.calls.append(("opened", slot, st, open_hash, keys))
+
+    def slot_state(self, device, slot):
+        return self.states[slot]
 
     def session_ctl(self, device, frame, ctl, at):
         self.calls.append(("ctl", ctl))
 
     def first_pass_done(self, device, slot, at):
+        self.states[slot] = "open"
         self.calls.append(("first_pass_done", slot, at))
 
     def close_expired(self, device, slot, at):
@@ -495,8 +502,9 @@ class TestTransfer(unittest.TestCase):
     def test_stale_resend_and_resend_of_dropped_object(self):
         dev, _ = cert_device()
         rx(dev, resend(2, pv.KIND_CERT, 1, 1), 10 * S)      # wrong toggle
+        out = pump(dev, 10 * S + 10, 2)
         rx(dev, resend(3, pv.KIND_STATEMENT, 0, 1), 13 * S)  # wrong kind
-        out = pump(dev, 13 * S + 10, 4)
+        out += pump(dev, 13 * S + 10, 4)
         rx(dev, get_statement(4), 15 * S)            # pre-empts the cert
         rx(dev, resend(5, pv.KIND_CERT, 0, 1), 17 * S)
         out += pump(dev, 17 * S + 10, 30)
@@ -640,10 +648,17 @@ class TestTransfer(unittest.TestCase):
     def test_status_limit_one_per_two_seconds(self):
         dev = device()
         dev.receive(bytes([0xF6, 0x00, 0x01, 0, 0, 0, 0, 0]), 0)
+        st = statuses(pump(dev, 10, 1))
         dev.receive(bytes([0xF6, 0x00, 0x02, 0, 0, 0, 0, 0]), S)
         dev.receive(bytes([0xF6, 0x00, 0x03, 0, 0, 0, 0, 0]), 2 * S)
-        st = statuses(pump(dev, 2 * S + 10, 4))
+        st += statuses(pump(dev, 2 * S + 10, 4))
         self.assertEqual([x[1] for x in st], [0x01, 0x03])
+        # One status buffer: a status decided before the last one was sent
+        # replaces it.
+        dev.receive(bytes([0xF6, 0x00, 0x04, 0, 0, 0, 0, 0]), 5 * S)
+        dev.receive(bytes([0xF6, 0x00, 0x05, 0, 0, 0, 0, 0]), 7 * S)
+        st = statuses(pump(dev, 7 * S + 10, 3))
+        self.assertEqual([x[1] for x in st], [0x05])
 
     def test_signature_window(self):
         dev = device()
@@ -667,13 +682,20 @@ class TestTransfer(unittest.TestCase):
     def test_hold_ends_thirty_seconds_after_last_frame_capped(self):
         dev, out = cert_device()
         last = out[-1][0]
-        dev.advance(last + 30 * S - 1)
+        dev.advance(last + 20 * S)
         self.assertEqual(dev.transport.state(), "HOLDING")
-        rx(dev, resend(2, 0, 0, 1), last + 30 * S - 1)
-        out = pump(dev, last + 30 * S, 1)            # restarts the hold
+        rx(dev, resend(2, 0, 0, 1), last + 20 * S)
+        out = pump(dev, last + 20 * S + 10, 1)       # restarts the hold
         dev.advance(out[0][0] + 30 * S - 1)
         self.assertEqual(dev.transport.state(), "HOLDING")
         dev.advance(out[0][0] + 30 * S)
+        self.assertEqual(dev.transport.state(), "IDLE")
+        # A RESEND accepted but not emitted before the hold ends restarts
+        # nothing: the hold runs from the last EMITTED frame.
+        dev, out = cert_device()
+        last = out[-1][0]
+        rx(dev, resend(2, 0, 0, 1), last + 30 * S - 1)
+        self.assertEqual(pages(pump(dev, last + 30 * S, 1)), [])
         self.assertEqual(dev.transport.state(), "IDLE")
         # The hard cap: 5 min from the first frame, whatever the RESENDs.
         params = model.ModelParams(resend_cap=100)
@@ -743,8 +765,9 @@ class TestSessionsOnTheTransport(unittest.TestCase):
         self.assertEqual(pages(out), [frames[25]])
         # H = 1 for the other slot, or H = 0, does not reach it.
         rx(dev, resend(4, pv.KIND_STATEMENT, 0, 1, slot=0, h=1), 18 * S)
+        st_ = statuses(pump(dev, 18 * S + 10, 1))
         rx(dev, resend(5, pv.KIND_STATEMENT, 0, 1), 21 * S)
-        self.assertEqual(statuses(pump(dev, 21 * S + 10, 3)),
+        self.assertEqual(st_ + statuses(pump(dev, 21 * S + 10, 3)),
                          [(pv.STATUS_NOT_SUPPORTED, 0x34, pv.DETAIL_NOT_HELD),
                           (pv.STATUS_NOT_SUPPORTED, 0x35,
                            pv.DETAIL_NOT_HELD)])
@@ -761,11 +784,15 @@ class TestSessionsOnTheTransport(unittest.TestCase):
         self.assertIsNotNone(dev.transport.opens[1])
 
     def test_no_checkpoint_before_the_start_notice(self):
+        """No checkpoint during the opening statement's first pass (refused
+        when posted), and none before the start notice's first copy
+        (12.3.6, P15)."""
         dev, hooks = self.open_device(slot=0)
         ck = bytes([0xF5, 0x01, 0, 0, 1, 2, 3, 4])
-        dev.transport.queue_checkpoint(0, 1, ck, 5)
+        self.assertFalse(dev.transport.queue_checkpoint(0, ck, 5))
         out = pump(dev, 10, OPEN_FRAMES)
         self.assertNotIn(ck, pages(out))
+        self.assertTrue(dev.transport.queue_checkpoint(0, ck, 7 * S))
         start = bytes([0xF5, 0x90, 0, 0, 9, 9, 9, 9])
         dev.transport.queue_notice(0, "start", start, 7 * S)
         out = pump(dev, 7 * S, 6)
@@ -846,6 +873,23 @@ class TestSessionsOnTheTransport(unittest.TestCase):
         self.assertFalse(dev2.transport.slot_busy(1))
 
 
+def session_device(slots, hooks=None):
+    """A device with a session open in each of `slots` (first pass done,
+    start notice sent), and the count at which it is ready."""
+    hooks = hooks or Rec()
+    dev = device(hooks)
+    t = 0
+    for i, slot in enumerate(slots):
+        hooks.admissions.append((slot, 3))
+        rx(dev, open_session(1 + i, i), t)
+        pump(dev, t + 10, OPEN_FRAMES)
+        dev.transport.queue_notice(slot, "start", bytes(
+            [0xF5, 0x90 | (slot << 6), 0, 0, 7, 7, 7, slot]), t + 8 * S)
+        pump(dev, t + 8 * S, 4)
+        t += 31 * S
+    return dev, hooks, t
+
+
 class TestRanking(unittest.TestCase):
     def test_share_order(self):
         """12.3.8: first-time echoes and finals, other first-time notices,
@@ -880,28 +924,29 @@ class TestRanking(unittest.TestCase):
         """Checkpoints first, but a pending transfer frame gets at least
         one provenance slot in three; an unsent checkpoint is replaced by
         the slot's next one."""
-        dev = device()
-        rx(dev, get_cert(1), 0)
+        dev, hooks, t = session_device((0,))
+        rx(dev, get_cert(9), t)
         tr = dev.transport
         seq = []
         for i in range(9):
             ck = bytes([0xF5, i, 0, 0, 0, 0, 0, i])
-            tr.queue_checkpoint(0, i, ck, i * FEC)
-            page = dev.claim(i * FEC + 1)
-            dev.sent(True, i * FEC + 1)
+            tr.queue_checkpoint(0, ck, t + i * FEC)
+            page = dev.claim(t + i * FEC + 1)
+            dev.sent(True, t + i * FEC + 1)
             seq.append("C" if page[0] == 0xF5 else "T")
         self.assertEqual("".join(seq), "CCTCCTCCT")
-        tr.queue_checkpoint(0, 20, bytes(8), 100 * S)
-        tr.queue_checkpoint(0, 21, bytes([0xF5]) + bytes(7), 100 * S)
-        self.assertEqual(dev.claim(100 * S + 1), bytes([0xF5]) + bytes(7))
-        dev.sent(True, 100 * S + 1)
+        t += 100 * S
+        tr.queue_checkpoint(0, bytes([0xF5]) + bytes(7), t)
+        tr.queue_checkpoint(0, bytes([0xF5, 1]) + bytes(6), t)
+        self.assertEqual(dev.claim(t + 1), bytes([0xF5, 1]) + bytes(6))
+        dev.sent(True, t + 1)
 
     def test_older_checkpoint_first_across_slots(self):
-        dev = device()
+        dev, hooks, t = session_device((0, 1))
         tr = dev.transport
-        tr.queue_checkpoint(1, 4, bytes([0xF5, 0x41]) + bytes(6), 0)
-        tr.queue_checkpoint(0, 6, bytes([0xF5, 0x01]) + bytes(6), 0)
-        out = pages(pump(dev, 10, 2))
+        tr.queue_checkpoint(1, bytes([0xF5, 0x41]) + bytes(6), t)
+        tr.queue_checkpoint(0, bytes([0xF5, 0x01]) + bytes(6), t)
+        out = pages(pump(dev, t + 10, 2))
         self.assertEqual([p[1] for p in out], [0x41, 0x01])
 
 
@@ -927,6 +972,7 @@ class TestLimiters(unittest.TestCase):
         """SESSION_CTL reaches the session layer under a full bucket and
         with a recycled transfer id; sub-op 3 never does."""
         hooks = Rec()
+        hooks.states[0] = "open"
         dev = device(hooks)
         for _ in range(16):
             dev.receive(bytes([0xF6, 0x13, 0x21, 0, 0, 0, 0, 0]), 0)
@@ -1104,6 +1150,7 @@ class TestMoreRules(unittest.TestCase):
         half-sent OPEN_SESSION holds the reassembly buffer, and 5 s after a
         statement signature: delivered each time, never BUSY."""
         hooks = Rec()
+        hooks.states[0] = "open"
         dev = device(hooks)
         close = pv.split_request(pv.OP_SESSION_CTL, 6, pv.SessionCtl(
             0, pv.SUBOP_CLOSE, 0, 1, bytes(4)).payload())[0]
@@ -1130,6 +1177,87 @@ class TestMoreRules(unittest.TestCase):
             self.assertEqual(dt >> 7, tk & ((1 << 25) - 1), at)
         self.assertEqual(model.boundary(3), 3 * TICK)
         self.assertEqual(model.tick_of(model.boundary(3)), 3)
+
+
+class TestCarriageReadings(unittest.TestCase):
+    """The readings P1 to P15 take (tools/vectors/provenance/set1/
+    README.md), each one asserted."""
+
+    def test_p1_resend_never_busy_merges_into_the_pass(self):
+        dev = device()
+        rx(dev, get_cert(1), 0)
+        out = pump(dev, 10, 5)                        # frames 0..4 sent
+        rx(dev, resend(2, pv.KIND_CERT, 0, (1 << 1) | (1 << 9)), 2 * S)
+        out = pump(dev, 2 * S + 10, 18)
+        # Frame 1 (sent) and 9 (still in the first pass) join the frames
+        # to send, in index order; no BUSY.
+        self.assertEqual([p[1] & 0x1F for p in pages(out)],
+                         [1] + list(range(5, 21)))
+        self.assertEqual(statuses(out), [])
+
+    def test_p1_exact_repeat_of_the_last_resend_is_ignored(self):
+        dev, _ = cert_device()
+        rx(dev, resend(2, pv.KIND_CERT, 0, 1), 10 * S)
+        self.assertEqual(len(pages(pump(dev, 10 * S + 10, 2))), 1)
+        rx(dev, resend(2, pv.KIND_CERT, 0, 1), 12 * S)      # lost ACK
+        self.assertEqual(pages(pump(dev, 12 * S + 10, 2)), [])
+        self.assertEqual(dev.transport.shared.resends, 1)
+
+    def test_p2_busy_during_a_close_first_pass_and_signing(self):
+        dev = device()
+        dev.transport.close_accepted(0, 0)
+        rx(dev, get_cert(1), 1)
+        self.assertEqual(statuses(pump(dev, 10, 1)),
+                         [(pv.STATUS_BUSY, 0x11, 0)])
+        dev.transport.submit_close(0, close_object(dev), S)
+        rx(dev, get_cert(2), 3 * S)
+        pump(dev, 3 * S + 10, CLOSE_FRAMES)
+        rx(dev, get_cert(3), 10 * S)                  # first pass over
+        self.assertEqual(dev.transport.shared.kind, pv.KIND_CERT)
+
+    def test_p4_slots_full_before_the_windows(self):
+        hooks = Rec()
+        dev = device(hooks)
+        rx(dev, get_statement(1), 0)
+        pump(dev, 10, PLAIN_FRAMES)
+        rx(dev, open_session(2), 6 * S)               # nothing admitted
+        self.assertEqual(statuses(pump(dev, 6 * S + 10, 1)),
+                         [(pv.STATUS_SLOTS_FULL, 0x42, 0)])
+        hooks.admissions.append((0, 3))
+        rx(dev, open_session(3), 8 * S)               # admitted: window
+        self.assertEqual(statuses(pump(dev, 8 * S + 10, 1)),
+                         [(pv.STATUS_RATE_LIMITED, 0x43, 2)])
+        self.assertEqual(hooks.admissions, [(0, 3)])  # admit is a query
+
+    def test_p3_p10_ignore_list_is_for_multi_frame_requests(self):
+        dev, _ = cert_device()
+        dev.transport.shared = None                   # dropped
+        rx(dev, get_cert(1), 6 * S)                   # same tid, < 10 s
+        self.assertIsNotNone(dev.transport.shared)
+        dev = device()
+        f = get_statement(3)
+        rx(dev, f, 0)
+        pump(dev, 10, PLAIN_FRAMES)
+        rx(dev, f, 9 * S)                             # inside 10 s
+        self.assertEqual(dev.signer.counter, 1)
+
+    def test_rule6_and_keepalive_limit_in_the_transport(self):
+        hooks = Rec()
+        dev = device(hooks)
+        ka = pv.split_request(pv.OP_SESSION_CTL, 4, pv.SessionCtl(
+            1, 0, 0, 1, bytes(4)).payload())[0]
+        dev.receive(ka, 0)                            # slot 1 free
+        self.assertEqual(hooks.calls, [])
+        hooks.states[1] = "open"
+        for i in range(6):
+            dev.receive(ka, 1 + i)
+        self.assertEqual(len(hooks.calls), 4)         # four per second
+        self.assertEqual(dev.transport.keepalive_dropped[1], 2)
+        hooks.states[1] = "held"                      # close held: no limit
+        close = pv.split_request(pv.OP_SESSION_CTL, 5, pv.SessionCtl(
+            1, pv.SUBOP_CLOSE, 0, 2, bytes(4)).payload())[0]
+        dev.receive(close, 10)
+        self.assertEqual(len(hooks.calls), 5)
 
 
 if __name__ == "__main__":
