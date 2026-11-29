@@ -255,7 +255,7 @@ volatile uint32_t radiant_sec_prov_tx_hint;
 volatile uint32_t radiant_sec_prov_timer_hint;
 volatile uint32_t radiant_sec_prov_job_hint;
 
-static void timers_update(void);
+static bool timers_due(void);
 
 /* ── Small helpers ─────────────────────────────────────────────────────── */
 
