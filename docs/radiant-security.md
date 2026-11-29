@@ -4864,7 +4864,10 @@ context hash preimage).
 transfer id of the request answered (the request frame's byte `[2]`), `[4]`
 detail, `[5..7]` reserved.
 
-**One status buffer.** A newer status replaces one not yet sent.
+**One status buffer.** A newer status replaces one not yet sent. The status
+limit (12.3.10, at most one per 2 s) counts statuses posted to this buffer,
+not frames sent. A request that would post a status within 2 s of the last
+posted one gets none.
 
 | Status | Name | Detail |
 |---|---|---|
