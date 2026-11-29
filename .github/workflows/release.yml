@@ -609,7 +609,8 @@ jobs:
           set -euo pipefail
           cfg="$(find build -name .config -path '*/dongle/*' -print -quit)"
           elf="$(find build -name zephyr.elf -path '*/dongle/*' -print -quit)"
-          test -n "${cfg}" && test -n "${elf}"
+          test -n "${cfg}"
+          test -n "${elf}"
           fail=0
           if grep -q '^CONFIG_RADIANT_SEC_PROVENANCE=' "${cfg}"; then
             echo "::error::CONFIG_RADIANT_SEC_PROVENANCE is set in a dongle build"
@@ -1483,7 +1484,8 @@ jobs:
           [[ -n "${cfg}" ]] || cfg="$(find build -name .config -print -quit)"
           elf="$(find build -name zephyr.elf -path "*/${img}/*" -print -quit)"
           [[ -n "${elf}" ]] || elf="$(find build -name zephyr.elf -print -quit)"
-          test -n "${cfg}" && test -n "${elf}"
+          test -n "${cfg}"
+          test -n "${elf}"
           fail=0
           if grep -q '^CONFIG_RADIANT_SEC_PROVENANCE=' "${cfg}"; then
             echo "::error::CONFIG_RADIANT_SEC_PROVENANCE is set in a dongle build"
@@ -2641,7 +2643,8 @@ jobs:
             done
             head_elf="$(find "zc-${name}-app" -name zephyr.elf -path "*/${image}/*" -print -quit)"
             base_elf="$(find "zc-${name}-base" -name zephyr.elf -path "*/${image}/*" -print -quit)"
-            test -n "${head_elf}" && test -n "${base_elf}"
+            test -n "${head_elf}"
+            test -n "${base_elf}"
             section_sizes "${head_elf}" > "zc-${name}.head.size"
             section_sizes "${base_elf}" > "zc-${name}.base.size"
             test -s "zc-${name}.head.size"
