@@ -282,12 +282,10 @@ foreach ($r in $rows) {
     if (-not ($hCfg | Where-Object { $_ -ceq 'CONFIG_SOC_SERIES_NRF54L=y' })) {
         $badSym += @($hSym | Where-Object { $_ -cmatch '^psa_|ocrypto' })
     }
-    if ($badSym) {
-        $failed += $r.name
-        foreach ($s in $badSym) { Write-Host "  forbidden symbol at head: $s" -ForegroundColor Red }
-    }
 
-    $ok = ($secDiff.Count -eq 0 -and $symOnlyHead.Count -eq 0 -and $symOnlyBase.Count -eq 0)
+    # A forbidden symbol fails the row like a difference does: one entry in
+    # $failed, and the summary row does not read "identical".
+    $ok = ($secDiff.Count -eq 0 -and $symOnlyHead.Count -eq 0 -and $symOnlyBase.Count -eq 0 -and $badSym.Count -eq 0)
     $hBin = Join-Path (Split-Path $hElf -Parent) 'zephyr.bin'
     $bBin = Join-Path (Split-Path $bElf -Parent) 'zephyr.bin'
     $binSame = $false
@@ -299,10 +297,12 @@ foreach ($r in $rows) {
         Row      = $r.name
         Sections = if ($secDiff.Count -eq 0) { "same ($($hSec.Count))" } else { "DIFF: $($secDiff -join ',')" }
         Symbols  = if ($symOnlyHead.Count + $symOnlyBase.Count -eq 0) { "same ($($hSym.Count))" } else { "DIFF +$($symOnlyHead.Count) -$($symOnlyBase.Count)" }
-        ZephyrBin = if ($binSame) { 'identical' } else { 'differs' }
+        Forbidden = if ($badSym.Count -eq 0) { 'none' } else { "$($badSym.Count) symbol(s)" }
+        ZephyrBin = if (-not $ok) { 'FAILED' } elseif ($binSame) { 'identical' } else { 'differs' }
     }
     if (-not $ok) {
         $failed += $r.name
+        foreach ($s in $badSym) { Write-Host "  forbidden symbol at head: $s" -ForegroundColor Red }
         foreach ($s in $secDiff) { Write-Host "  $s : base $($bSec[$s]) head $($hSec[$s])" -ForegroundColor Red }
         foreach ($s in $symOnlyHead) { Write-Host "  + $s" -ForegroundColor Red }
         foreach ($s in $symOnlyBase) { Write-Host "  - $s" -ForegroundColor Red }
