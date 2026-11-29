@@ -36,6 +36,7 @@
 
 #include <radiant/radiant_profile_common.h>
 #include <radiant/radiant_profile_compat.h>
+#include <radiant/radiant_profile_energy.h>
 #include <radiant/radiant_profile_sched.h>
 
 #ifdef __cplusplus
@@ -55,6 +56,44 @@ extern "C" {
 
 /* Up to four data pages in the rotation - every page this profile defines. */
 #define RADIANT_PROFILE_POWER_MAX_PAGES 4u
+
+/*
+ * Page 0x01, calibration (docs/device-profiles.md section 3.1, "Page 0x01 -
+ * Calibration"; Rev 5.1 section 14). A display sends a request as
+ * acknowledged data; the sensor answers in broadcast data only, with a
+ * general calibration response: byte [1] 0xAC success or 0xAF failure, byte
+ * [2] the auto zero status, bytes [3..5] 0xFF, bytes [6..7] a signed LE
+ * value whose meaning is the manufacturer's.
+ */
+#define RADIANT_PROFILE_POWER_PAGE_CALIBRATION   0x01u
+#define RADIANT_PROFILE_POWER_CAL_MANUAL_ZERO    0xAAu /* request: manual zero */
+#define RADIANT_PROFILE_POWER_CAL_AUTO_ZERO_CFG  0xABu /* request: auto zero on/off */
+#define RADIANT_PROFILE_POWER_CAL_SUCCESS        0xACu /* response */
+#define RADIANT_PROFILE_POWER_CAL_FAILED         0xAFu /* response */
+#define RADIANT_PROFILE_POWER_AUTO_ZERO_OFF      0x00u
+#define RADIANT_PROFILE_POWER_AUTO_ZERO_ON       0x01u
+#define RADIANT_PROFILE_POWER_AUTO_ZERO_NONE     0xFFu /* not supported */
+
+/*
+ * How the master broadcasts one response (this module's choice; the profile
+ * sets no count). Each response is sent RADIANT_PROFILE_POWER_CAL_REPEATS
+ * times, at least RADIANT_PROFILE_POWER_CAL_SPACING slots apart, each copy in
+ * a data slot that is not beside the 80/81 pair (m = 117, 118, 0, 1) and not
+ * within three slots of a page 82: so a window of four slots never holds two
+ * copies, nor a copy and pages 80 or 81 or 82 together, and page 0x10 stays
+ * at least twice in every four (Table 7-2's power-only rate) whatever else
+ * that window carries. Two copies, because one lost broadcast would otherwise
+ * cost the rider a repeated calibration; the second lands at most 1.25 s
+ * after the first.
+ */
+#define RADIANT_PROFILE_POWER_CAL_REPEATS 2u
+#define RADIANT_PROFILE_POWER_CAL_SPACING 4u
+
+/* The quiet slots, where neither a calibration copy nor a provenance client
+ * page goes (12.3.12 C2): m = 117 and 118 before the 80/81 pair, m = 0 and 1
+ * after it, and within this many slots of a page 82. */
+#define RADIANT_PROFILE_POWER_PAIR_GUARD 2u
+#define RADIANT_PROFILE_POWER_82_GUARD   3u
 
 /*
  * Page 0x10's two optional-field sentinels and byte 2's bit split (Table 8-1,
@@ -126,9 +165,14 @@ struct radiant_profile_power_cfg {
  *       until three slots after the last response page, and at most 2 s
  *       after the request; a request within 10 s of the previous
  *       exchange's start opens none (radiant_profile_power_set_cal_pending()).
- *       A calibration response must itself be produced through
- *       radiant_profile_power_next() for C3 to hold; the assertion that it
- *       lands in its provenance-off slot belongs to whoever adds one (6a).
+ *       The response is this master's own page 0x01, produced through
+ *       radiant_profile_power_next(), and radiant_profile_power_cal_request()
+ *       and the last response copy bracket the exchange themselves. The slot
+ *       a copy is due in is never offered to the client, inside an exchange
+ *       or outside one, so every copy lands in its provenance-off slot
+ *       (test_profile_power.c asserts it against the same run with no
+ *       client): provenance adds zero slots of delay to a response
+ *       (12.3.12 proof 5).
  *   C5  A slot the client declines, or may not have, carries what it
  *       carries with provenance off.
  *
@@ -146,8 +190,9 @@ struct radiant_profile_power_cfg {
  * These are decisions, not tunables: no Kconfig.
  *
  * THREADING. radiant_profile_power_next(), _tx_result(), _set_ext(),
- * _set_compat(), _set_cal_pending() and _init() are called from one
- * serialised context, or all under one caller lock. The in_next flag guards
+ * _set_compat(), _set_cal_pending(), _cal_request(), _cal_respond(),
+ * radiant_profile_power_event() and _init() are called from one serialised
+ * context, or all under one caller lock. The in_next flag guards
  * re-entry from a client callback only; it is not a lock.
  *
  * ORDERING. _tx_result() reports the slot handed out by the most recent
@@ -168,10 +213,10 @@ struct radiant_profile_power_cfg {
 
 /* C2: no client page this close to the 80/81 pair - m = 117 and 118 before
  * it, m = 0 and 1 after it. */
-#define RADIANT_PROFILE_POWER_EXT_PAIR_GUARD 2u
+#define RADIANT_PROFILE_POWER_EXT_PAIR_GUARD RADIANT_PROFILE_POWER_PAIR_GUARD
 
 /* C2: no client page within this many slots of a page 82. */
-#define RADIANT_PROFILE_POWER_EXT_82_GUARD 3u
+#define RADIANT_PROFILE_POWER_EXT_82_GUARD RADIANT_PROFILE_POWER_82_GUARD
 
 /* C4: slots after a calibration response in which no client page goes out. */
 #define RADIANT_PROFILE_POWER_EXT_CAL_HOLD 3u
@@ -280,9 +325,22 @@ struct radiant_profile_power {
 	uint8_t  cal_hold;
 	uint8_t  cal_slots;
 	uint16_t cal_since_start;
-	/* C2: slots since the last page 82, saturating. */
-	uint8_t p82_age;
 #endif
+	/* C2, and the calibration response's placement: slots since the last
+	 * page 82, saturating. */
+	uint8_t p82_age;
+
+	/* Page 0x01: a request is being serviced (no result yet, or its
+	 * response copies not all out), the result is in, copies still to
+	 * send, settled slots since the last copy (saturating), and the
+	 * response's body. */
+	bool    cal_busy;
+	bool    cal_ready;
+	uint8_t cal_left;
+	uint8_t cal_gap;
+	bool    cal_offer;   /* inside next(): a copy may go in this slot */
+	bool    cal_sent;    /* inside next(): one did */
+	uint8_t cal_body[8];
 
 	/* Page 0x10. */
 	uint8_t  event_count;
@@ -431,17 +489,63 @@ void radiant_profile_power_tx_result(struct radiant_profile_power *pw, bool tran
  * start opens none, so unauthenticated requests deny provenance at most 2 s
  * in every 10 s. Time is counted in slots (calls to next()).
  *
- * This master builds no calibration page itself. Whatever adds one (6a)
- * produces it through radiant_profile_power_next(), calls this, and owns the
- * test that the response lands in its provenance-off slot.
+ * The master's own calibration response (radiant_profile_power_cal_request()
+ * and _cal_respond()) calls this itself: true at the request, false once
+ * its last copy has been handed out, so the exchange covers every copy
+ * within the 2 s bound. A caller with no page 0x01 of its own never needs it.
  */
 void radiant_profile_power_set_cal_pending(struct radiant_profile_power *pw, bool pending);
 
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE */
 
-/* One power event, for page 0x10: event count and accumulator both wrap. */
-void radiant_profile_power_event(struct radiant_profile_power *pw, uint16_t watts,
-			 uint8_t cadence);
+/*
+ * One measurement update, for page 0x10: COPIES the update event count, the
+ * accumulated power and the instantaneous power from the device's one energy
+ * accumulator (radiant_profile_energy.h), so this channel and every other
+ * profile fed from the same accumulator carry the same legacy pair and
+ * nothing here accumulates a second time. Call it after each
+ * radiant_profile_energy_update() the device makes. `cadence` is rpm, or
+ * RADIANT_PROFILE_POWER_INVALID_CADENCE.
+ */
+void radiant_profile_power_event(struct radiant_profile_power *pw,
+				 const struct radiant_profile_energy *e, uint8_t cadence);
+
+/*
+ * The general calibration response, page 0x01 (Table 14-5 in
+ * docs/device-profiles.md section 3.1). Pure.
+ */
+int radiant_profile_power_encode_cal_response(bool success, uint8_t auto_zero,
+					      int16_t data, uint8_t *out);
+
+/*
+ * A page 0x01 request, as received in acknowledged data. Returns its
+ * calibration id (byte [1]) and, for an auto zero configuration request, the
+ * requested state (byte [2]); -EINVAL for NULL or a body that is not page
+ * 0x01. Pure: the caller decides which ids it services.
+ */
+int radiant_profile_power_decode_cal_request(const uint8_t *body, uint8_t *cal_id,
+					     uint8_t *auto_zero);
+
+/*
+ * A calibration request arrived (the display repeats it until it is
+ * acknowledged, so the same request can arrive more than once). Returns 0
+ * when it starts a calibration: the caller performs it and reports the result
+ * with radiant_profile_power_cal_respond(). Returns -EALREADY while a
+ * calibration is still being serviced (no result yet, or its response copies
+ * not all out): a repeat, to be ignored. With CONFIG_RADIANT_SEC_PROVENANCE
+ * it also opens the calibration exchange (C4), whatever it returns.
+ */
+int radiant_profile_power_cal_request(struct radiant_profile_power *pw);
+
+/*
+ * The calibration's result: the response (`success` picks 0xAC or 0xAF) goes
+ * out RADIANT_PROFILE_POWER_CAL_REPEATS times through
+ * radiant_profile_power_next(), each copy replacing one data page in the
+ * first slot its placement rule allows. -EINVAL for NULL; -EALREADY when no
+ * calibration is being serviced or its result is already in.
+ */
+int radiant_profile_power_cal_respond(struct radiant_profile_power *pw, bool success,
+				      uint8_t auto_zero, int16_t data);
 
 /* One revolution, for page 0x11 or 0x12. `crank` picks the series. */
 void radiant_profile_power_torque_event(struct radiant_profile_power *pw, bool crank,

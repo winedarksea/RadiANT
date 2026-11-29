@@ -25,7 +25,12 @@ target_sources(app PRIVATE
   src/main.c
   ../../src/trainer_model.c
   ../../src/trainer_ackfault.c
+  # The device's one energy accumulator, which page 25's legacy pair is
+  # copied from: kernel-free like the two above, no radiant header.
+  ../../../../radiant/src/profiles/radiant_profile_energy.c
 )
+# As apps/trainer builds it: page 25's pair is the energy accumulator's.
+target_compile_definitions(app PRIVATE TRAINER_MODEL_ENERGY_OWNED=1)
 target_include_directories(app PRIVATE
   ../../src
   ../../../../radiant/include

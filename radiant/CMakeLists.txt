@@ -172,6 +172,7 @@ if(CONFIG_RADIANT_PROFILES)
     src/profiles/radiant_profile_common.c
     src/profiles/radiant_profile_compat.c
     src/profiles/radiant_profile_controls.c
+    src/profiles/radiant_profile_energy.c
     src/profiles/radiant_profile_enrol.c
     src/profiles/radiant_profile_env.c
     src/profiles/radiant_profile_fec.c
