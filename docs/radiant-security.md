@@ -4016,6 +4016,21 @@ malformed entry means a bad signer or a bug.
    sequence. A stolen root that publishes sequence `0xFFFFFFFF` cannot freeze
    later genuine lists; it can only add revocations, which is denial, not
    forgery.
+   - **Freshness** ("stale data" policy) is judged per manufacturer, and fails
+     closed. In competition mode the policy names a minimum sequence for
+     every pinned manufacturer. The data is fresh only when the verifier holds
+     **every** sequence number from 1 to at least that minimum, each from a
+     list that passed rule 1 and was signed by a root in the current pin set
+     whose validity has begun. Lists are not cumulative, so "the latest list"
+     alone proves nothing, and lists from an unpinned or not-yet-valid root
+     still revoke (rule 1) but never count toward freshness. A gap, or a
+     manufacturer with no minimum, is stale. The receipt records the sequences
+     held and any gap.
+   - In competition mode, a list the verifier was given (on the command line,
+     from the registry or from saved state) that is not applied (malformed,
+     ignored, or failing rule 1) makes the run fail with a recorded reason,
+     never a silent pass. Saved revocation state is never dropped or rewritten
+     away: a stored list that cannot be restored is a configuration error.
 6. **The demo root never signs a revocation list or a rollover in competition
    mode**: such an object is ignored.
 7. **Effective time is judged on race time, per interval.** A revocation
