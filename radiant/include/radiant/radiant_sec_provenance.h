@@ -322,14 +322,26 @@ enum radiant_sec_prov_slot_state radiant_sec_prov_slot_state(uint8_t slot);
  * dropped, a frame naming a slot that is not OPEN was dropped (rule 6)
  * unless the slot is HELD and the frame is a close (rule 6's two
  * exceptions, the duplicate close and the release, apply only then), and a
- * keepalive that is not an exact repeat of the last accepted one
- * (radiant_sec_prov_slot_keepalive_accepted()) was charged to the per-slot
- * keepalive limit before any CMAC (ruling R59). `st` is OPEN or HELD.
+ * keepalive that radiant_sec_prov_port_ctl_is_duplicate() did not call a
+ * duplicate was charged to the per-slot keepalive limit before any CMAC
+ * (ruling R59). `st` is OPEN or HELD.
  * True when the session layer took the frame; false counts it as dropped.
  */
 bool radiant_sec_prov_port_session_ctl(uint32_t now_ms, uint8_t slot,
 				       enum radiant_sec_prov_slot_state st,
 				       const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES]);
+
+/*
+ * The no-key duplicate check (12.1.10 rule 3, ruling R59): is `frame` (the
+ * whole 8-byte request) an exact duplicate of the last control frame the
+ * session layer accepted for `slot`? The session layer holds that frame;
+ * the core asks before charging a keepalive to the per-slot limit, so a
+ * duplicate costs no allowance. It must not compute a CMAC. Called under
+ * the lock, for an OPEN slot's keepalive only. False when nothing was
+ * accepted yet. (The C counterpart of the model's SessionHooks.is_duplicate().)
+ */
+bool radiant_sec_prov_port_ctl_is_duplicate(uint8_t slot,
+					     const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES]);
 
 /* A slot went OPENING -> OPEN: its opening statement's first pass is out,
  * so the session layer sends the start notice, then checkpoints (12.3.6).
@@ -397,17 +409,6 @@ enum radiant_sec_prov_page_class {
 int radiant_sec_prov_page_post(enum radiant_sec_prov_page_class cls,
 			       const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
 			       uint8_t copies);
-
-/*
- * The session layer accepted this keepalive frame (the whole 8-byte
- * request) for an OPEN slot. An exact repeat of it is then a duplicate
- * (12.1.10 rule 3) the core recognises without a CMAC, and it is not
- * charged to the per-slot keepalive limit (ruling R59); the session layer
- * still gets it and re-sends its stored echo. RADIANT_SEC_EINVAL for a frame
- * that is not that slot's keepalive, RADIANT_SEC_ESTATE unless OPEN.
- */
-int radiant_sec_prov_slot_keepalive_accepted(uint8_t slot,
-					      const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES]);
 
 /*
  * A slot's START NOTICE (12.3.6, 12.3.7; ruling R58): a finished notice page

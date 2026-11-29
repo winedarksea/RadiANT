@@ -115,6 +115,16 @@ struct radiant_node_provenance_stats {
 };
 void radiant_node_provenance_get_stats(struct radiant_node_provenance_stats *out);
 
+/*
+ * The session layer's no-key duplicate check (12.1.10 rule 3, ruling R59),
+ * behind radiant_sec_prov_port_ctl_is_duplicate(): true when `frame` is an
+ * exact duplicate of the last control frame accepted for `slot`. Called
+ * under api_lock; must not compute a CMAC. NULL (the default) means nothing
+ * is ever a duplicate. Package 7a registers it; the tests use it too.
+ */
+typedef bool (*radiant_node_provenance_ctl_dup_fn)(uint8_t slot, const uint8_t frame[8]);
+void radiant_node_provenance_set_ctl_duplicate_fn(radiant_node_provenance_ctl_dup_fn fn);
+
 #if defined(CONFIG_INIT_STACKS) && defined(CONFIG_THREAD_STACK_INFO)
 /* The worker stack's never-used bytes (the hardware ztest's stack-margin
  * assert; phase C sizes CONFIG_RADIANT_SEC_PROVENANCE_STACK_SIZE from it). */

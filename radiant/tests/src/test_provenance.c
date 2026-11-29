@@ -2117,6 +2117,15 @@ ZTEST(provenance, test_checkpoints_wait_for_the_start_notice)
 	zassert_equal(radiant_sec_prov_start_notice_post(0u, sn, 1u), RADIANT_SEC_ESTATE);
 }
 
+/* A stand-in session layer's duplicate check: the last accepted frame. */
+static uint8_t dup_frame[8];
+static bool dup_frame_set;
+
+static bool test_ctl_is_duplicate(uint8_t slot, const uint8_t frame[8])
+{
+	return slot == 0u && dup_frame_set && memcmp(frame, dup_frame, 8u) == 0;
+}
+
 ZTEST(provenance, test_the_keepalive_limit_charges_after_the_keyless_checks)
 {
 	struct radiant_sec_prov_stats a;
@@ -2129,10 +2138,12 @@ ZTEST(provenance, test_the_keepalive_limit_charges_after_the_keyless_checks)
 
 	open_and_finish(1u, 0u);
 	pt_frame(k, 0u, 1u, RADIANT_SEC_PROV_OP_SESSION_CTL, 1u, pl);
-	zassert_ok(radiant_sec_prov_slot_keepalive_accepted(0u, k));
-	/* Exact repeats of the accepted keepalive are duplicates found without
-	 * a CMAC: not charged (ruling R59), still offered to the session
-	 * layer, which re-sends its stored echo. */
+	memcpy(dup_frame, k, 8u);
+	dup_frame_set = true;
+	radiant_node_provenance_set_ctl_duplicate_fn(test_ctl_is_duplicate);
+	/* Exact repeats of the accepted keepalive are duplicates the session
+	 * layer finds without a CMAC (the port's duplicate hook): not charged
+	 * (ruling R59), still offered to it, and it re-sends its stored echo. */
 	radiant_sec_prov_get_stats(&a);
 	radiant_node_provenance_get_stats(&na);
 	for (uint8_t t = 0u; t < 10u; t++) {
@@ -2172,6 +2183,8 @@ ZTEST(provenance, test_the_keepalive_limit_charges_after_the_keyless_checks)
 	radiant_node_provenance_get_stats(&nb);
 	zassert_equal(nb.ctl_offered, na.ctl_offered + 1u, "only the close reaches the session layer");
 	zassert_equal(b.keepalive_limited, a.keepalive_limited);
+	radiant_node_provenance_set_ctl_duplicate_fn(NULL);
+	dup_frame_set = false;
 }
 
 ZTEST(provenance, test_an_off_curve_open_is_malformed_before_busy_or_rate_limited)

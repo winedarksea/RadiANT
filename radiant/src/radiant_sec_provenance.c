@@ -248,11 +248,6 @@ static struct {
 	bool     have_status;
 	uint32_t status_ms;
 	bool     ka_init[SLOT_ARRAY];
-	/* The last keepalive the session layer accepted per slot (ruling R59:
-	 * an exact repeat is a duplicate, found without a CMAC, and is not
-	 * charged to the keepalive limit). */
-	bool     have_last_ka[SLOT_ARRAY];
-	uint8_t  last_ka[SLOT_ARRAY][RADIANT_SEC_PROV_PAGE_BYTES];
 	uint32_t ka_milli[SLOT_ARRAY];
 	uint32_t ka_ms[SLOT_ARRAY];
 
@@ -384,8 +379,6 @@ static void slot_free(uint8_t i)
 	s.ck_wait_start[i] = false;
 	s.close_waiting[i] = false;
 	s.ka_init[i] = false;
-	s.have_last_ka[i] = false;
-	radiant_sec_wipe(s.last_ka[i], sizeof(s.last_ka[i]));
 	for (uint8_t q = 0u; q < QUEUE_MAX; q++) {
 		if (s.q[q].used && ((s.q[q].page[1] >> 6) & 1u) == (i & 1u)) {
 			memset(&s.q[q], 0, sizeof(s.q[q]));
@@ -1412,13 +1405,13 @@ static void on_session_ctl(uint32_t now, const uint8_t f[8])
 		return;
 	}
 	/* The per-slot keepalive limit (ruling R59) counts keepalives that
-	 * passed those keyless checks and are not an exact repeat of the last
-	 * accepted keepalive (a duplicate, found without a CMAC), before any
-	 * CMAC is computed. The excess is dropped and counted, and never ends
-	 * the session. Bucket per slot, burst = one second's worth. */
+	 * passed those keyless checks and are not an exact duplicate of the
+	 * last accepted keepalive - the session layer holds that frame and
+	 * answers without a CMAC (12.1.10 rule 3) - before any CMAC is
+	 * computed. The excess is dropped and counted, and never ends the
+	 * session. Bucket per slot, burst = one second's worth. */
 	if (st == RADIANT_SEC_PROV_SLOT_OPEN && sub_op == 0u &&
-	    !(s.have_last_ka[slot] &&
-	      memcmp(s.last_ka[slot], f, RADIANT_SEC_PROV_PAGE_BYTES) == 0)) {
+	    !radiant_sec_prov_port_ctl_is_duplicate(slot, f)) {
 		const uint32_t cap = (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_KEEPALIVE_PER_S * 1000u;
 		uint64_t add;
 
@@ -1443,22 +1436,6 @@ static void on_session_ctl(uint32_t now, const uint8_t f[8])
 	if (!radiant_sec_prov_port_session_ctl(now, slot, st, f)) {
 		s.stats.ctl_dropped++;
 	}
-}
-
-int radiant_sec_prov_slot_keepalive_accepted(uint8_t slot,
-					      const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES])
-{
-	if (slot >= NSLOT || frame == NULL || frame[0] != RADIANT_SEC_PROV_PAGE_FRAME ||
-	    (frame[2] >> 4) != RADIANT_SEC_PROV_OP_SESSION_CTL ||
-	    ((frame[3] >> 5) & 0x03u) != 0u || (frame[3] >> 7) != slot) {
-		return RADIANT_SEC_EINVAL;
-	}
-	if (s.slots[slot].state != RADIANT_SEC_PROV_SLOT_OPEN) {
-		return RADIANT_SEC_ESTATE;
-	}
-	memcpy(s.last_ka[slot], frame, RADIANT_SEC_PROV_PAGE_BYTES);
-	s.have_last_ka[slot] = true;
-	return RADIANT_SEC_OK;
 }
 
 /* The checkpoint load of a T code, in sixteenths of a page per second:
