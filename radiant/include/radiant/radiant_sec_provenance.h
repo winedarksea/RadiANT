@@ -221,6 +221,11 @@ bool radiant_sec_prov_housekeeping(uint32_t now_ms);
  * radiant_sec_prov_housekeeping() has something to time. */
 extern volatile uint32_t radiant_sec_prov_timer_hint;
 
+/* Lock-free hint, likewise: nonzero while radiant_sec_prov_job_ready()
+ * may be true, so a worker woken only for the clock takes no lock to find
+ * there is no job. */
+extern volatile uint32_t radiant_sec_prov_job_hint;
+
 /* Lock-free hint for a slot claim: nonzero while anything may be due. A
  * plain word written under the lock, read without it; a stale read costs
  * one locked peek or one slot. */

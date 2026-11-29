@@ -253,6 +253,7 @@ static struct {
 
 volatile uint32_t radiant_sec_prov_tx_hint;
 volatile uint32_t radiant_sec_prov_timer_hint;
+volatile uint32_t radiant_sec_prov_job_hint;
 
 static void timers_update(void);
 
@@ -397,6 +398,7 @@ void radiant_sec_prov_reset(void)
 	s.generation = gen + 1u;
 	radiant_sec_prov_tx_hint = 0u;
 	radiant_sec_prov_timer_hint = 0u;
+	radiant_sec_prov_job_hint = 0u;
 }
 
 int radiant_sec_prov_cert_check(const uint8_t cert[RADIANT_SEC_PROV_CERT_BYTES],
@@ -578,8 +580,11 @@ void radiant_sec_prov_unserve(void)
 	 * toggle. */
 	s.next_toggle = toggle;
 	radiant_sec_wipe(cert, sizeof(cert));
-	/* The kept rate stamps are on a clock. */
-	timers_update();
+	/* The kept rate stamps are on a clock; the worker is not woken for
+	 * them (they only need clearing before a 49.7-day wrap, which any
+	 * later frame or poll does first). */
+	s.timers = timers_due();
+	radiant_sec_prov_timer_hint = s.timers ? 1u : 0u;
 }
 
 bool radiant_sec_prov_serving(void)
@@ -995,6 +1000,7 @@ static void update_hint(void)
 		any = s.q[i].used;
 	}
 	radiant_sec_prov_tx_hint = any ? 1u : 0u;
+	radiant_sec_prov_job_hint = radiant_sec_prov_job_ready() ? 1u : 0u;
 	timers_update();
 }
 
@@ -1211,6 +1217,7 @@ static void queue_job(enum radiant_sec_prov_job_kind kind, uint8_t slot, uint8_t
 	s.job.peer_ok = false;
 	memcpy(s.job.data, data, len);
 	s.job_waiting = true;
+	radiant_sec_prov_job_hint = 1u;
 	radiant_sec_prov_port_job_signal();
 }
 
@@ -1931,10 +1938,10 @@ void radiant_sec_prov_job_finish(uint32_t now_ms, struct radiant_sec_prov_job *j
 		break;
 	}
 	radiant_sec_wipe(job, sizeof(*job));
+	update_hint();
 	if (radiant_sec_prov_job_ready()) {
 		radiant_sec_prov_port_job_signal();
 	}
-	update_hint();
 }
 
 /* ── The session table ─────────────────────────────────────────────────── */
@@ -2012,8 +2019,8 @@ int radiant_sec_prov_close_accept(uint32_t now_ms, uint8_t slot,
 		sl->have_d2v = false;
 	}
 	s.close_waiting[slot] = true;
-	radiant_sec_prov_port_job_signal();
 	update_hint();
+	radiant_sec_prov_port_job_signal();
 	return RADIANT_SEC_OK;
 }
 
