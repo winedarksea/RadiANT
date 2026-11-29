@@ -25,12 +25,17 @@ measuring the arbiter. `CMakeLists.txt` refuses `CONFIG_BT` and the MPSL gate.
 ```powershell
 . .\scripts\env.ps1 -NcsVersion v3.4.0
 Push-Location C:\ncs\v3.4.0
-west build -p always -b nrf54l15dk/nrf54l15/cpuapp -s <repo>\apps\trainer -d <repo>\build\trainer_l15 -- -DRADIANT_BACKEND=nrf
+west build -p always -b nrf54l15dk/nrf54l15/cpuapp -s <repo>\apps\trainer -d <repo>\build\trainer_l15 -- -DRADIANT_BACKEND=nrf -Dtrainer_EXTRA_CONF_FILE=instrument.conf
 Pop-Location
 .\scripts\flash_sim_jlink.ps1 -HexPath build\trainer_l15\trainer\zephyr\zephyr.hex -Device nRF54L15_M33 -Serial <probe SN>
 ```
 
 Before trusting the image, read back `build\trainer_l15\trainer\zephyr\.config`.
+`instrument.conf` is what makes this the instrument: `prj.conf` alone builds
+the plain trainer, with no fault model and no `ackfault` command. The
+instrument keeps device provenance off, so it stays the image its ACK window
+was characterised in.
+
 It must contain `CONFIG_RADIANT_BACKEND_NRF=y`, `CONFIG_RADIANT_ACK_FAULTS=y`,
 `# CONFIG_MPSL is not set` and `# CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL is not set`.
 CI's `build-trainer` job asserts the same lines. Default device number: 4244.
