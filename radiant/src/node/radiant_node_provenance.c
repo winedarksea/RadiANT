@@ -44,7 +44,6 @@ static struct {
 	uint8_t  ch;
 	radiant_node_provenance_manifest_fn fn;
 	void    *fn_ctx;
-	bool     quiet;
 	struct radiant_node_provenance_stats stats;
 } p;
 
@@ -236,7 +235,19 @@ static enum radiant_sec_prov_state boot(void)
 			goto out;
 		}
 		/* First boot: the key is generated and written here, before
-		 * any channel opens, never in the worker. */
+		 * any channel opens, never in the worker. The boot counter goes
+		 * first (0, raised to 1 below), so a key always has a counter
+		 * beside it and a power cut between the two writes is just
+		 * another first boot. */
+		if (brc == RADIANT_NODE_NVM_ENOENT) {
+			ctr = 0u;
+			if (store_confirmed(RADIANT_NODE_NVM_KEY_PROV_BOOT, &ctr,
+					    sizeof(ctr), scratch) != RADIANT_NODE_NVM_OK) {
+				st = RADIANT_SEC_PROV_DISABLED_STORAGE;
+				goto out;
+			}
+			brc = RADIANT_NODE_NVM_OK;
+		}
 		if (radiant_sec_prov_crypto_keygen(priv) != RADIANT_SEC_OK) {
 			st = RADIANT_SEC_PROV_DISABLED_CRYPTO;
 			goto out;
@@ -301,7 +312,6 @@ enum radiant_sec_prov_state radiant_node_provenance_init(void)
 	 * destroys session keys): before main() nothing else can hold it, so
 	 * the flash writes here still happen before any channel opens. */
 	locked(boot_fn, NULL);
-	p.quiet = true;
 	if (radiant_sec_prov_state_is_disabled(p.state)) {
 		LOG_ERR("provenance: %s; ANT channels run as normal", state_name(p.state));
 	} else {
@@ -349,7 +359,6 @@ int radiant_node_provenance_serve(uint8_t ch, const struct radiant_sec_prov_serv
 	locked(serve_fn, &a);
 	if (a.rc == RADIANT_SEC_OK) {
 		p.ch = ch;
-		p.quiet = false;
 		p.serving = true;
 	}
 	return a.rc;
@@ -367,7 +376,6 @@ void radiant_node_provenance_quiesce(void)
 		p.serving = false;
 		locked(unserve_fn, NULL);
 	}
-	p.quiet = true;
 }
 
 struct rx_arg {
@@ -455,6 +463,25 @@ int radiant_node_provenance_pubkey(uint8_t pub_c[RADIANT_SEC_PROV_PUB_C_BYTES])
 	return RADIANT_SEC_OK;
 }
 
+struct cert_arg {
+	const uint8_t *cert;
+	uint8_t *scratch;
+	int rc;
+};
+
+static void cert_fn(void *arg)
+{
+	struct cert_arg *a = arg;
+
+	if (!radiant_ant_provenance_radio_quiet()) {
+		a->rc = RADIANT_SEC_ESTATE;
+		return;
+	}
+	a->rc = (store_confirmed(RADIANT_NODE_NVM_KEY_PROV_CERT, a->cert,
+				 RADIANT_SEC_PROV_CERT_BYTES, a->scratch) ==
+		 RADIANT_NODE_NVM_OK) ? RADIANT_SEC_OK : RADIANT_SEC_ESTATE;
+}
+
 int radiant_node_provenance_cert_replace(const uint8_t cert[RADIANT_SEC_PROV_CERT_BYTES])
 {
 	uint8_t scratch[RADIANT_SEC_PROV_CERT_BYTES];
@@ -467,7 +494,7 @@ int radiant_node_provenance_cert_replace(const uint8_t cert[RADIANT_SEC_PROV_CER
 	 * while the ANT layer has any channel open, whatever the application
 	 * says (in UNPROVISIONED and the disabled states nothing is served
 	 * but the legacy channels run). */
-	if (p.serving || !radiant_ant_provenance_radio_quiet()) {
+	if (p.serving) {
 		return RADIANT_SEC_ESTATE;
 	}
 	if (!p.have_key) {
@@ -477,11 +504,29 @@ int radiant_node_provenance_cert_replace(const uint8_t cert[RADIANT_SEC_PROV_CER
 	if (rc != RADIANT_SEC_OK) {
 		return rc;
 	}
-	rc = store_confirmed(RADIANT_NODE_NVM_KEY_PROV_CERT, cert,
-			     RADIANT_SEC_PROV_CERT_BYTES, scratch);
+	{
+		struct cert_arg a = { .cert = cert, .scratch = scratch,
+				      .rc = RADIANT_SEC_ESTATE };
+
+		/* The quiet check and the write under one api_lock hold, so no
+		 * channel can open between them. */
+		locked(cert_fn, &a);
+		rc = a.rc;
+	}
 	radiant_sec_wipe(scratch, sizeof(scratch));
-	return (rc == RADIANT_NODE_NVM_OK) ? RADIANT_SEC_OK : RADIANT_SEC_ESTATE;
+	return rc;
 }
+
+#if defined(CONFIG_INIT_STACKS) && defined(CONFIG_THREAD_STACK_INFO)
+int radiant_node_provenance_worker_stack_unused(size_t *unused)
+{
+	if (unused == NULL || !worker_started) {
+		return RADIANT_SEC_ESTATE;
+	}
+	return (k_thread_stack_space_get(&worker_thread, unused) == 0) ? RADIANT_SEC_OK
+									: RADIANT_SEC_ESTATE;
+}
+#endif
 
 void radiant_node_provenance_get_stats(struct radiant_node_provenance_stats *out)
 {

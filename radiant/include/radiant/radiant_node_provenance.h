@@ -111,6 +111,12 @@ struct radiant_node_provenance_stats {
 };
 void radiant_node_provenance_get_stats(struct radiant_node_provenance_stats *out);
 
+#if defined(CONFIG_INIT_STACKS) && defined(CONFIG_THREAD_STACK_INFO)
+/* The worker stack's never-used bytes (the hardware ztest's stack-margin
+ * assert; phase C sizes CONFIG_RADIANT_SEC_PROVENANCE_STACK_SIZE from it). */
+int radiant_node_provenance_worker_stack_unused(size_t *unused);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

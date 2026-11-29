@@ -103,6 +103,7 @@ struct xfer {
 	uint32_t last_ms;       /* last frame emitted */
 	uint32_t created_ms;
 	uint32_t order;         /* FIFO among closes */
+	uint32_t serial;        /* unique per started object */
 	uint8_t  resends;
 	bool     have_resend;
 	uint8_t  last_resend[6];/* byte [2] and payload of the last RESEND */
@@ -192,8 +193,9 @@ static struct {
 	uint8_t  ck_run;
 
 	enum pick peek_kind;
-	uint32_t  peek_mut;     /* s.mut when the peek was taken */
-	uint32_t  mut;          /* bumped by every state change */
+	uint32_t  peek_serial;  /* identity of the peeked item (see commit) */
+	uint32_t  xfer_serial;  /* last serial given to an object */
+	uint32_t  st_seq;       /* bumped by every new status frame */
 	uint8_t   peek_index;
 	uint8_t   peek_frame;
 	bool      peek_other_pending;
@@ -296,6 +298,11 @@ static void slot_free(uint8_t i)
 	slot_wipe_keys(sl, false);
 	memset(sl, 0, sizeof(*sl));
 	sl->state = RADIANT_SEC_PROV_SLOT_FREE;
+	/* An older opening statement for this slot may still be held for
+	 * RESEND; it must never move a successor session in the slot to OPEN. */
+	if (s.obj.open_slot == i) {
+		s.obj.open_slot = 0xFFu;
+	}
 	s.ck_pending[i] = false;
 	s.close_waiting[i] = false;
 	for (uint8_t q = 0u; q < QUEUE_MAX; q++) {
@@ -447,6 +454,8 @@ void radiant_sec_prov_unserve(void)
 	uint8_t hash[RADIANT_SEC_PROV_HASH_BYTES];
 	bool have = s.have_cert;
 	struct radiant_sec_prov_stats stats = s.stats;
+	bool hs = s.have_sig, ho = s.have_open;
+	uint32_t ts = s.sig_ms, to = s.open_ms;
 
 	/* Nothing queued or held for one channel may go out (or be signed)
 	 * under another's ID: everything but the identity and the counters is
@@ -461,6 +470,10 @@ void radiant_sec_prov_unserve(void)
 	memcpy(s.cert, cert, sizeof(cert));
 	memcpy(s.cert_hash, hash, sizeof(hash));
 	s.stats = stats;
+	s.have_sig = hs;
+	s.sig_ms = ts;
+	s.have_open = ho;
+	s.open_ms = to;
 	radiant_sec_wipe(cert, sizeof(cert));
 }
 
@@ -536,6 +549,7 @@ static void status(uint32_t now, uint8_t st, uint8_t req, uint8_t detail)
 	s.st_frame[3] = req;
 	s.st_frame[4] = detail;
 	s.st_pending = true;
+	s.st_seq++;
 }
 
 /* ── Transfers ─────────────────────────────────────────────────────────── */
@@ -576,6 +590,10 @@ static void xfer_start(struct xfer *x, uint32_t now, uint8_t kind, uint8_t subty
 	x->pending = x->first_pass;
 	x->created_ms = now;
 	x->open_slot = 0xFFu;
+	x->serial = ++s.xfer_serial;
+	if (x->serial == 0u) {
+		x->serial = ++s.xfer_serial;
+	}
 	memcpy(x->obj, data, len);
 	s.stats.objects_started++;
 }
@@ -647,7 +665,7 @@ int radiant_sec_prov_page_post(enum radiant_sec_prov_page_class cls,
 			       const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
 			       uint8_t copies)
 {
-	if (page == NULL || copies == 0u ||
+	if (page == NULL || copies == 0u || page[0] != RADIANT_SEC_PROV_PAGE_SESSION ||
 	    (unsigned)cls > (unsigned)RADIANT_SEC_PROV_CLASS_DUP_REPLY) {
 		return RADIANT_SEC_EINVAL;
 	}
@@ -659,7 +677,6 @@ int radiant_sec_prov_page_post(enum radiant_sec_prov_page_class cls,
 			s.q[i].seq = ++s.q_seq;
 			memcpy(s.q[i].page, page, RADIANT_SEC_PROV_PAGE_BYTES);
 			radiant_sec_prov_tx_hint = 1u;
-			s.mut++;
 			return RADIANT_SEC_OK;
 		}
 	}
@@ -676,7 +693,6 @@ int radiant_sec_prov_checkpoint_post(uint8_t slot,
 	s.ck_pending[slot] = true;
 	s.ck_seq[slot] = ++s.q_seq;
 	radiant_sec_prov_tx_hint = 1u;
-	s.mut++;
 	return RADIANT_SEC_OK;
 }
 
@@ -781,10 +797,6 @@ static void update_hint(void)
 		any = s.q[i].used;
 	}
 	radiant_sec_prov_tx_hint = any ? 1u : 0u;
-	/* Every state change ends here (or bumps it itself): a peek taken
-	 * before it no longer describes what is in the buffers, so its commit
-	 * is void (the page simply goes out again or not at all). */
-	s.mut++;
 }
 
 bool radiant_sec_prov_tx_peek(uint32_t now_ms, uint8_t out[RADIANT_SEC_PROV_PAGE_BYTES])
@@ -826,7 +838,13 @@ bool radiant_sec_prov_tx_peek(uint32_t now_ms, uint8_t out[RADIANT_SEC_PROV_PAGE
 		update_hint();
 		return false;
 	}
-	s.peek_mut = s.mut;
+	switch (s.peek_kind) {
+	case PICK_STATUS: s.peek_serial = s.st_seq; break;
+	case PICK_CKPT:   s.peek_serial = s.ck_seq[s.peek_index]; break;
+	case PICK_QUEUE:  s.peek_serial = s.q[s.peek_index].seq; break;
+	case PICK_XFER:   s.peek_serial = s.obj.serial; break;
+	default:          s.peek_serial = s.close[s.peek_index].serial; break;
+	}
 	return true;
 }
 
@@ -843,12 +861,38 @@ static void xfer_emitted(struct xfer *x, uint8_t idx, uint32_t now)
 	x->last_ms = now;
 }
 
+static bool xfer_peek_valid(const struct xfer *x)
+{
+	return x->live && x->serial == s.peek_serial &&
+	       (x->pending & (1u << s.peek_frame)) != 0u;
+}
+
+static bool peek_still_valid(void)
+{
+	switch (s.peek_kind) {
+	case PICK_STATUS:
+		return s.st_pending && s.st_seq == s.peek_serial;
+	case PICK_CKPT:
+		return s.ck_pending[s.peek_index] && s.ck_seq[s.peek_index] == s.peek_serial;
+	case PICK_QUEUE:
+		return s.q[s.peek_index].used && s.q[s.peek_index].seq == s.peek_serial;
+	case PICK_XFER:
+		return xfer_peek_valid(&s.obj);
+	case PICK_CLOSE:
+		return xfer_peek_valid(&s.close[s.peek_index]);
+	default:
+		return true;
+	}
+}
+
 void radiant_sec_prov_tx_commit(uint32_t now_ms)
 {
-	if (s.peek_kind != PICK_NONE && s.peek_mut != s.mut) {
-		/* Something changed between the claim and its transmission (a
-		 * request was accepted, a job published, a page posted): the
-		 * peeked item may be gone or replaced. Account nothing. */
+	if (!peek_still_valid()) {
+		/* The peeked item was dropped or replaced between the claim and
+		 * its transmission (an object pre-empted or re-published, a
+		 * checkpoint superseded, a status frame replaced): account
+		 * nothing. Only a change to THAT item voids the commit, so other
+		 * traffic - a junk frame every slot - cannot stall a transfer. */
 		s.peek_kind = PICK_NONE;
 		return;
 	}
@@ -1649,6 +1693,9 @@ int radiant_sec_prov_slot_drop_v2d(uint8_t slot)
 
 void radiant_sec_prov_page_purge(uint8_t slot)
 {
+	if (slot >= NSLOT) {
+		return;
+	}
 	/* Session pages carry their slot in byte [1] bit 6 (12.3.7). */
 	for (uint8_t i = 0u; i < QUEUE_MAX; i++) {
 		if (s.q[i].used && ((s.q[i].page[1] >> 6) & 1u) == (slot & 1u)) {

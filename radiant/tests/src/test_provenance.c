@@ -1433,6 +1433,100 @@ ZTEST(provenance, test_a_released_slot_takes_its_queued_session_pages_with_it)
 	zassert_equal(radiant_sec_prov_page_queued(0u), 0u);
 }
 
+/* ── Review round 2 (Fable) regressions ──────────────────────────────── */
+
+ZTEST(provenance, test_junk_frames_between_claim_and_send_never_stall_a_transfer)
+{
+	uint8_t f[8];
+	uint8_t junk[8];
+	uint8_t page[8];
+	uint32_t n = 0u;
+
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 1u, NULL);
+	(void)pt_send(f);
+	/* A radio drops a control frame for no session (bucket-exempt) between
+	 * every claim and its transmission. */
+	pt_frame(junk, 0u, 1u, RADIANT_SEC_PROV_OP_SESSION_CTL, 2u, NULL);
+	while (n < 100u && radiant_node_provenance_tx_peek(page)) {
+		(void)pt_send(junk);
+		radiant_node_provenance_tx_commit();
+		memcpy(pages[n], page, 8u);
+		n++;
+	}
+	zassert_equal(n, 21u, "the first pass did not end (%u pages)", n);
+}
+
+ZTEST(provenance, test_a_held_opening_statement_never_opens_a_successor_in_its_slot)
+{
+	uint8_t f[8];
+	uint8_t pl[5] = {0};
+	uint8_t toggle;
+
+	open_and_finish(1u, 0u);
+	toggle = (pages[0][1] >> 5) & 1u; /* the opening statement's toggle */
+	accept_close(0u);
+	settle();
+	(void)drain_all();
+	zassert_ok(radiant_sec_prov_slot_release(0u));
+	pl[0] = (uint8_t)((RADIANT_SEC_PROV_KIND_STATEMENT << 6) | (toggle << 5));
+	pl[1] = 0x01u;
+	/* Keep the old opening statement held past the open interval. */
+	k_sleep(K_SECONDS(20));
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 7u, pl);
+	(void)pt_send(f);
+	zassert_equal(drain_all(), 1u);
+	k_sleep(K_SECONDS(CONFIG_RADIANT_SEC_PROVENANCE_OPEN_INTERVAL_S - 19));
+	/* A new open takes slot 0; before it is signed, a RESEND frame of the
+	 * old opening statement goes out. */
+	for (uint32_t i = 0u; i < 64u; i++) {
+		vkey[i] = (uint8_t)(i + 9u);
+	}
+	pt_open(8u, vkey, 3u, ctx15);
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPENING);
+	pl[1] = 0x02u;
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 9u, pl);
+	(void)pt_send(f);
+	zassert_equal(pt_drain(pages, 1u), 1u);
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPENING,
+		      "the old opening statement opened the new session");
+	settle();
+	(void)drain_all();
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPEN);
+	zassert_not_null(radiant_sec_prov_slot_k_d2v(0u));
+}
+
+ZTEST(provenance, test_a_power_cut_between_the_first_boot_writes_is_another_first_boot)
+{
+	/* The counter landed, the key did not. */
+	fake_nvm_wipe();
+	fake_nvm_fail_stores_after(1u, 1u);
+	zassert_equal(radiant_node_provenance_init(), RADIANT_SEC_PROV_DISABLED_STORAGE);
+	fake_nvm_fail_stores(0u);
+	fake_nvm_reboot();
+	zassert_equal(radiant_node_provenance_init(), RADIANT_SEC_PROV_UNPROVISIONED);
+	/* The counter write itself failed. */
+	fake_nvm_wipe();
+	fake_nvm_fail_stores(1u);
+	zassert_equal(radiant_node_provenance_init(), RADIANT_SEC_PROV_DISABLED_STORAGE);
+	fake_nvm_fail_stores(0u);
+	fake_nvm_reboot();
+	zassert_equal(radiant_node_provenance_init(), RADIANT_SEC_PROV_UNPROVISIONED);
+}
+
+ZTEST(provenance, test_page_post_takes_session_pages_only_and_purge_checks_the_slot)
+{
+	uint8_t frame[8] = { 0xF6, 0x80 };
+	uint8_t ck[8] = { 0xF5, 0x80 };
+
+	zassert_equal(radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_NOTICE, frame, 1u),
+		      RADIANT_SEC_EINVAL);
+	zassert_ok(radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_NOTICE, ck, 1u));
+	radiant_sec_prov_page_purge(2u); /* no slot 2: slot 0's page stays */
+	zassert_equal(radiant_sec_prov_page_queued(0u), 1u);
+	radiant_sec_prov_page_purge(0u);
+	zassert_equal(radiant_sec_prov_page_queued(0u), 0u);
+}
+
 /* ── No flash write under an open channel ────────────────────────────── */
 
 ZTEST(provenance, test_no_flash_write_while_serving_a_whole_session)

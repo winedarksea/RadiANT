@@ -436,6 +436,38 @@ ZTEST(provenance_psa, test_a_real_first_boot_key_matches_its_certificate_on_rebo
 	radiant_node_provenance_quiesce();
 }
 
+/* The stack-margin assert (hardware ztest): after a plain statement and a
+ * session open - keygen, ECDH, HKDF and two signatures on the worker - the
+ * worker stack keeps at least this much never touched. Needs
+ * CONFIG_INIT_STACKS (the nRF54L15 board conf turns it on); skipped on
+ * native_sim, whose threads run on host stacks. */
+#define PROV_STACK_MARGIN 512u
+
+ZTEST(provenance_psa, test_the_worker_stack_keeps_its_margin)
+{
+#if defined(CONFIG_INIT_STACKS) && defined(CONFIG_THREAD_STACK_INFO) && !defined(CONFIG_ARCH_POSIX)
+	static const uint8_t nonce[16] = { 0x55 };
+	static const uint8_t ctx[15] = { 0x66 };
+	struct pt_obj o;
+	size_t unused = 0u;
+
+	boot_and_serve();
+	pt_get_statement(1u, nonce);
+	collect(&o, RADIANT_SEC_PROV_KIND_STATEMENT, 20u);
+	k_sleep(K_SECONDS(CONFIG_RADIANT_SEC_PROVENANCE_OPEN_INTERVAL_S + 1));
+	pt_open(2u, cdh_qcavs, 3u, ctx);
+	collect(&o, RADIANT_SEC_PROV_KIND_STATEMENT, 26u);
+	zassert_ok(radiant_node_provenance_worker_stack_unused(&unused));
+	TC_PRINT("provenance worker stack: %u of %u bytes never used\n",
+		 (unsigned int)unused, (unsigned int)CONFIG_RADIANT_SEC_PROVENANCE_STACK_SIZE);
+	zassert_true(unused >= PROV_STACK_MARGIN, "worker stack margin %u B < %u B",
+		     (unsigned int)unused, PROV_STACK_MARGIN);
+	radiant_node_provenance_quiesce();
+#else
+	ztest_test_skip();
+#endif
+}
+
 ZTEST(provenance_psa, test_frozen_vectors_pending)
 {
 	/* PENDING: vector set 1 (package 4a-model) is not frozen yet. When it
