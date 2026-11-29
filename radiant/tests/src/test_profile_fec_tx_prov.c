@@ -91,7 +91,6 @@ static uint32_t available_slots3(uint32_t n)
 	return k;
 }
 
-/* Common-page groups that have at least one message in [from, to). */
 /* Messages of common-page groups in [from, to): what F4 leaves uncounted. */
 static uint32_t common_messages_between(uint32_t from, uint32_t to)
 {
@@ -103,6 +102,7 @@ static uint32_t common_messages_between(uint32_t from, uint32_t to)
 	return n;
 }
 
+/* Common-page groups that have at least one message in [from, to). */
 static uint32_t common_groups_between(uint32_t from, uint32_t to)
 {
 	uint32_t n = 0u;
@@ -1334,6 +1334,58 @@ ZTEST(radiant_profile_fec_tx_prov, test_a_refused_transmit_leaks_no_slot)
 	zassert_equal(run_page[18], RADIANT_PROFILE_FEC_PAGE_CMD_STATUS);
 	/* Only the "not your turn" peeks at messages 3, 8 and 18. */
 	zassert_equal(c.sent_false, 3u);
+	assert_ledger(&c);
+}
+
+/*
+ * 12.3.11 F3: a refused page 71 is handled as with provenance off - consumed,
+ * never re-sent, and the order moves past it. With an idle client the master
+ * matches a provenance-off one byte for byte through the refusal; with a busy
+ * client, provenance takes the next available slot 3 and page 71 does not
+ * come back until a new command arms it.
+ */
+ZTEST(radiant_profile_fec_tx_prov, test_a_refused_page_71_is_consumed_as_with_provenance_off)
+{
+	struct radiant_profile_fec_tx off;
+	struct radiant_profile_fec_tx on;
+	struct client                 c;
+
+	init_trainer(&off);
+	init_trainer(&on);
+	attach(&on, &c, CLIENT_IDLE);
+	answer(&off, 1u);
+	answer(&on, 1u);
+	for (uint32_t i = 0; i < 70u; i++) {
+		uint8_t a[8];
+		uint8_t b[8];
+
+		c.now = i;
+		(void)radiant_profile_fec_tx_next(&off, a);
+		(void)radiant_profile_fec_tx_next(&on, b);
+		/* Message 3 is page 71; its write is refused. */
+		radiant_profile_fec_tx_result(&on, i != 3u);
+		zassert_mem_equal(a, b, 8, "message %u", i);
+		if (i == 3u) {
+			zassert_equal(b[0], RADIANT_PROFILE_FEC_PAGE_CMD_STATUS);
+		} else {
+			zassert_not_equal(b[0], RADIANT_PROFILE_FEC_PAGE_CMD_STATUS,
+					  "page 71 re-sent at %u", i);
+		}
+	}
+	assert_ledger(&c);
+
+	init_trainer(&on);
+	attach(&on, &c, CLIENT_ALWAYS);
+	answer(&on, 1u);
+	for (uint32_t i = 0; i < 70u; i++) {
+		(void)step(&on, &c, i, i != 3u);
+	}
+	zassert_equal(run_page[3], RADIANT_PROFILE_FEC_PAGE_CMD_STATUS);
+	zassert_true(is_prov(run_page[8]));
+	for (uint32_t i = 4u; i < 70u; i++) {
+		zassert_not_equal(run_page[i], RADIANT_PROFILE_FEC_PAGE_CMD_STATUS,
+				  "page 71 re-sent at %u", i);
+	}
 	assert_ledger(&c);
 }
 

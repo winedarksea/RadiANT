@@ -752,8 +752,7 @@ static uint8_t fec_specific_page(const struct radiant_profile_fec_tx *tx)
  *   F3  When it is, the slot goes to the first pending class after the one
  *       that took the previous available slot 3, cyclically page 71,
  *       on-request, provenance. A slot 3 nobody took (the equipment page)
- *       leaves that pointer where it was (provenance ruling R31, until
- *       12.3.11's errata state it).
+ *       leaves that pointer where it was (12.3.11 F3).
  *
  * F4 and F5 follow from F3 (the proofs are in 12.3.11). claim() is a PEEK:
  * the client learns whether its page went out only through sent(), which is
@@ -778,7 +777,7 @@ static int fec_slot3_shared(struct radiant_profile_fec_tx *tx, uint8_t *body,
 
 	prov = tx->ext.claim(claimed, tx->ext.user);
 	if (prov && claimed[0] < RADIANT_PROFILE_FEC_TX_EXT_PAGE_FIRST) {
-		/* Provenance ruling R33: never a page a legacy receiver would
+		/* 12.3.11 F3: never a page a legacy receiver would
 		 * read as FE-C data, a common page or a command status; the
 		 * slot is chosen as if the client had nothing. */
 		tx->ext.sent(claimed, false, tx->ext.user);
@@ -795,8 +794,7 @@ static int fec_slot3_shared(struct radiant_profile_fec_tx *tx, uint8_t *body,
 		}
 	} else {
 		/* F3: round robin from the class after the last taker
-		 * (pointer rules: provenance ruling R31, pending the 12.3.11
-		 * errata). */
+		 * (the pointer rules are 12.3.11 F3's). */
 		for (uint8_t k = 1u; k <= RADIANT_PROFILE_FEC_TX_CLASSES; k++) {
 			uint8_t c = (uint8_t)((tx->slot3_last + k) %
 					      RADIANT_PROFILE_FEC_TX_CLASSES);
@@ -863,8 +861,9 @@ static void fec_ext_settle(struct radiant_profile_fec_tx *tx, bool transmitted)
 	}
 	tx->slot_ext = false;
 	tx->slot_notify = false;
-	/* Provenance ruling R23 (pending the 12.3.11 errata): a refused
-	 * write counts as taken by the class it was given to.
+	/* 12.3.11 F3: a refused provenance page stays pending; a refused
+	 * page 71 or on-request page is handled as with provenance off
+	 * (nothing here touches either).
 	 *
 	 * A refused write still costs provenance its TURN: the radio repeats
 	 * its old buffer, so the message goes out and counts toward page 71's
