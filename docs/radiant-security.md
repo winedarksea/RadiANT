@@ -4855,7 +4855,10 @@ compatibility); the frame is not malformed.
   means one the device accepts (it completes reassembly and is not refused as
   malformed, BUSY, RATE_LIMITED or SLOTS_FULL); the pre-emption happens at
   acceptance, before any signing or ECDH work it starts. A refused request
-  leaves the held object.
+  leaves the held object. For OPEN_SESSION, acceptance is when the verifier
+  key passes the curve and identity check (12.3.10). That is before the
+  manifest is taken and before any ECDH or signature work. An open refused
+  there is malformed (NOT_SUPPORTED, detail 1) and leaves the held object.
 - **The hold ends 30 s after the object's last emitted frame** (provisional;
   every RESEND emission restarts it), **with a hard cap of 5 min** from the
   object's first frame.

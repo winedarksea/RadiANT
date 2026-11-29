@@ -31,6 +31,14 @@
  * The `bad` flag covers only what reaches set_cb(). radiant_node_ident.c
  * closes the rest by cross-checking which records are present (its record
  * table, and the format marker RADIANT_NODE_NVM_KEY_FMT).
+ *
+ * Two records are NOT cached: device provenance's private key and its
+ * certificate (docs/radiant-security.md 12.1.8). Each is read once per boot
+ * (the certificate also once per replacement), so a resident copy would buy
+ * nothing and would leave the private key in RAM for the life of the image
+ * (and the certificate twice, beside the core's). A load of one reads flash
+ * with settings_load_one() into the caller's buffer, which the caller wipes;
+ * a load after a store therefore does prove the flash for these two.
  */
 
 #include <errno.h>
@@ -64,6 +72,12 @@ static uint32_t cache_pair;
 static uint32_t cache_epoch;
 static uint32_t cache_fmt;
 static uint8_t  cache_kdev[16];
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+/* Device provenance's boot counter (radiant_node_nvm.h). Only in images
+ * with provenance, so every other node pays no RAM for it. Its key and
+ * certificate records have no cache (buf NULL, see the top of the file). */
+static uint32_t cache_prov_boot;
+#endif
 
 static struct record records[] = {
 	{ RADIANT_NODE_NVM_KEY_BOOT, &cache_boot, sizeof(cache_boot), false, false },
@@ -71,6 +85,11 @@ static struct record records[] = {
 	{ RADIANT_NODE_NVM_KEY_KDEV, cache_kdev,  sizeof(cache_kdev), false, false },
 	{ RADIANT_NODE_NVM_KEY_EPOCH, &cache_epoch, sizeof(cache_epoch), false, false },
 	{ RADIANT_NODE_NVM_KEY_FMT, &cache_fmt, sizeof(cache_fmt), false, false },
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	{ RADIANT_NODE_NVM_KEY_PROV_KEY, NULL, 32u, false, false },
+	{ RADIANT_NODE_NVM_KEY_PROV_CERT, NULL, 120u, false, false },
+	{ RADIANT_NODE_NVM_KEY_PROV_BOOT, &cache_prov_boot, sizeof(cache_prov_boot), false, false },
+#endif
 };
 
 static bool initialised;
@@ -114,6 +133,14 @@ static int set_cb(const char *name, size_t len, settings_read_cb read_cb,
 		r->bad = true;
 		return -EINVAL;
 	}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	if (r->buf == NULL) {
+		/* Not cached: radiant_node_nvm_load() reads it from flash. */
+		r->present = true;
+		r->bad = false;
+		return 0;
+	}
+#endif
 	got = read_cb(cb_arg, r->buf, r->len);
 	if (got < 0 || (size_t)got != r->len) {
 		r->present = false;
@@ -147,6 +174,42 @@ int radiant_node_nvm_init(void)
 	return RADIANT_NODE_NVM_OK;
 }
 
+/* Only provenance has uncached records; every other image compiles
+ * none of this, so its code is byte-identical without provenance. */
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+/* An uncached record, straight from flash into `out`. One byte more is
+ * asked for than the record holds, so a longer stored value reads as the
+ * wrong length whichever way the backend reports it. */
+static int load_uncached(const char *key, void *out, size_t len)
+{
+	uint8_t buf[121];
+	char    path[sizeof(SUBTREE) + 8];
+	ssize_t got;
+	int     rc;
+
+	if (len + 1u > sizeof(buf)) {
+		return RADIANT_NODE_NVM_EINVAL;
+	}
+	rc = snprintk(path, sizeof(path), SUBTREE "/%s", key);
+	if (rc < 0 || (size_t)rc >= sizeof(path)) {
+		return RADIANT_NODE_NVM_EINVAL;
+	}
+	got = settings_load_one(path, buf, len + 1u);
+	if (got == 0) {
+		rc = RADIANT_NODE_NVM_ENOENT;   /* absent, or deleted */
+	} else if (got == (ssize_t)len) {
+		memcpy(out, buf, len);
+		rc = RADIANT_NODE_NVM_OK;
+	} else {
+		rc = RADIANT_NODE_NVM_EIO;      /* read error or wrong length */
+	}
+	memset(buf, 0, sizeof(buf));
+	/* The wipe must not be elided: the buffer held the private key. */
+	__asm__ volatile("" : : "r"(buf) : "memory");
+	return rc;
+}
+#endif
+
 int radiant_node_nvm_load(const char *key, void *out, size_t len)
 {
 	const struct record *r;
@@ -167,6 +230,11 @@ int radiant_node_nvm_load(const char *key, void *out, size_t len)
 	if (r->bad) {
 		return RADIANT_NODE_NVM_EIO;
 	}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	if (r->buf == NULL) {
+		return load_uncached(key, out, len);
+	}
+#endif
 	if (!r->present) {
 		return RADIANT_NODE_NVM_ENOENT;
 	}
@@ -206,7 +274,13 @@ int radiant_node_nvm_store(const char *key, const void *val, size_t len)
 	if (rc != 0) {
 		return RADIANT_NODE_NVM_EIO;
 	}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	if (r->buf != NULL) {
+		memcpy(r->buf, val, len);
+	}
+#else
 	memcpy(r->buf, val, len);
+#endif
 	r->present = true;
 	r->bad = false;
 	return RADIANT_NODE_NVM_OK;
@@ -239,7 +313,13 @@ int radiant_node_nvm_delete(const char *key)
 	if (rc != 0) {
 		return RADIANT_NODE_NVM_EIO;
 	}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	if (r->buf != NULL) {
+		memset(r->buf, 0, r->len);
+	}
+#else
 	memset(r->buf, 0, r->len);
+#endif
 	r->present = false;
 	r->bad = false;
 	return RADIANT_NODE_NVM_OK;
