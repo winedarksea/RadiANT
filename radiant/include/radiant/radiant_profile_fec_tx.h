@@ -572,7 +572,9 @@ struct radiant_profile_fec_tx_cfg {
  *   F3  While it has, each available slot 3 goes to the first pending class
  *       after the class that took the previous available slot 3, cyclically
  *       page 71, on-request, provenance. A slot 3 no class took leaves that
- *       order where it was.
+ *       order where it was, and a slot whose write the radio refuses counts
+ *       as taken by the class it was given to (provenance rulings R31 and
+ *       R23, until 12.3.11's errata state them).
  *   F4  So page 71 waits at most 14 messages (19 across a common group).
  *   F5  And provenance gets at least one of every three available slots 3
  *       while pending.
@@ -585,7 +587,8 @@ struct radiant_profile_fec_tx_cfg {
 /* A claimed body's byte [0] must be in FE-C's manufacturer-specific range
  * (non-toggle type, docs/device-profiles.md 3.4): the seam never puts on the
  * air a page a legacy receiver would read as FE-C data, a common page or a
- * command status. A claim below it is refused as if the client had nothing. */
+ * command status. A claim below it is refused as if the client had nothing
+ * (provenance ruling R33, until 12.3.11's errata state it). */
 #define RADIANT_PROFILE_FEC_TX_EXT_PAGE_FIRST 0xE0u
 
 /* The three classes on slot 3, in F3's cyclic order. */
@@ -639,7 +642,8 @@ struct radiant_profile_fec_tx_cfg {
  * one page's payload with another's MAC.
  *
  * THE CALLER'S OBLIGATIONS, without which F1 holds at this seam but not on
- * the air:
+ * the air (normative: provenance ruling R32, a device requirement in 12.3.11
+ * once its errata land):
  *   - one radiant_profile_fec_tx_next(), the radio write of exactly that
  *     body, and radiant_profile_fec_tx_result() with the write's verdict, as
  *     ONE serialised step: no other next() or write in between, from any
@@ -857,7 +861,7 @@ uint32_t radiant_profile_fec_tx_messages(const struct radiant_profile_fec_tx *tx
  * without calling its sent(), so a client detached and re-attached inside one
  * slot may send that page again (harmless: pages carry their own counter).
  * The F3 order is kept across a detach but not advanced while no client is
- * attached; any starting point still gives F4 and F5, since at most two other
+ * attached (provenance ruling R31); any starting point still gives F4 and F5, since at most two other
  * classes ever precede provenance or page 71.
  */
 int radiant_profile_fec_tx_set_ext(struct radiant_profile_fec_tx *tx,

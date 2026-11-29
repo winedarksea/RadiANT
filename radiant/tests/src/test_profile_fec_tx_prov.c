@@ -92,6 +92,17 @@ static uint32_t available_slots3(uint32_t n)
 }
 
 /* Common-page groups that have at least one message in [from, to). */
+/* Messages of common-page groups in [from, to): what F4 leaves uncounted. */
+static uint32_t common_messages_between(uint32_t from, uint32_t to)
+{
+	uint32_t n = 0u;
+
+	for (uint32_t i = from; i < to; i++) {
+		n += common_group_at(i) ? 1u : 0u;
+	}
+	return n;
+}
+
 static uint32_t common_groups_between(uint32_t from, uint32_t to)
 {
 	uint32_t n = 0u;
@@ -395,8 +406,12 @@ static void wait71_sent(struct wait71 *w, uint32_t i)
 		}
 	} else {
 		w->max_common = MAX(w->max_common, waited);
+		/* F4 does not count the common-group messages that actually
+		 * fell inside the wait - all five of an intervening group, or
+		 * only the remainder of one the wait started in. */
 		if (waited > RADIANT_PROFILE_FEC_TX_EXT_MAX_WAIT_71_COMMON ||
-		    waited - 5u * commons > RADIANT_PROFILE_FEC_TX_EXT_MAX_WAIT_71) {
+		    waited - common_messages_between(w->since, i) >
+			    RADIANT_PROFILE_FEC_TX_EXT_MAX_WAIT_71) {
 			w->over++;
 		}
 	}
@@ -711,8 +726,111 @@ ZTEST(radiant_profile_fec_tx_prov, test_f1_other_slots_and_common_group_match_pr
 	assert_ledger(&c);
 }
 
-/* The common group is never offered: claim() is asked exactly on the
- * available slots 3, never in a common group and never in another slot. */
+/*
+ * The same F1 and F2 comparisons on a treadmill with page 18 on: page 19 in
+ * slots 2 and 3, and slot 4 alternating pages 17 and 18 - an alternation that
+ * advances only when a settings page goes out, so it is the slot-4 state a
+ * seam bug would most easily disturb. Against a master with no client, same
+ * command and request script.
+ */
+static void init_treadmill_metabolic(struct radiant_profile_fec_tx *tx)
+{
+	struct radiant_profile_fec_tx_cfg cfg;
+
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.id.hw_revision = 1u;
+	cfg.id.manufacturer_id = 255u;
+	cfg.id.model_number = 1u;
+	cfg.id.sw_revision_main = 1u;
+	cfg.id.sw_revision_supplemental = RADIANT_PROFILE_COMMON_INVALID_U8;
+	cfg.id.serial_number = RADIANT_PROFILE_COMMON_INVALID_U32;
+	cfg.equipment_type = RADIANT_PROFILE_FEC_TYPE_TREADMILL;
+	cfg.caps.capabilities = RADIANT_PROFILE_FEC_CAP_SIMULATION;
+	cfg.metabolic = true;
+
+	zassert_equal(radiant_profile_fec_tx_init(tx, &cfg), 0);
+}
+
+static void treadmill_compare(enum client_mode mode)
+{
+	struct radiant_profile_fec_tx off;
+	struct radiant_profile_fec_tx on;
+	struct client                 c;
+	uint32_t                      next_cmd_ms = 0u;
+	uint32_t                      n_prov = 0u;
+	uint32_t                      n_18 = 0u;
+
+	init_treadmill_metabolic(&off);
+	init_treadmill_metabolic(&on);
+	attach(&on, &c, mode);
+
+	for (uint32_t i = 0; i < LONG_RUN; i++) {
+		uint8_t a[8];
+		uint8_t b[8];
+
+		if (i * MSG_MS >= next_cmd_ms) {
+			answer(&off, (uint8_t)i);
+			answer(&on, (uint8_t)i);
+			next_cmd_ms += 1300u;
+		}
+		if ((i % 97u) == 11u) {
+			zassert_equal(radiant_profile_fec_tx_request(
+					      &off, RADIANT_PROFILE_FEC_PAGE_CAPABILITIES, 2u), 0);
+			zassert_equal(radiant_profile_fec_tx_request(
+					      &on, RADIANT_PROFILE_FEC_PAGE_CAPABILITIES, 2u), 0);
+		}
+		c.now = i;
+		zassert_not_equal(radiant_profile_fec_tx_next(&off, a),
+				  RADIANT_PROFILE_SLOT_IDLE);
+		zassert_not_equal(radiant_profile_fec_tx_next(&on, b),
+				  RADIANT_PROFILE_SLOT_IDLE);
+		radiant_profile_fec_tx_result(&on, true);
+		if (a[0] == RADIANT_PROFILE_FEC_PAGE_METABOLIC) {
+			n_18++;
+		}
+
+		if (mode == CLIENT_IDLE || !available_slot3_at(i)) {
+			/* F2 everywhere with an idle client; F1 off slot 3. */
+			zassert_mem_equal(a, b, 8, "message %u (slot %u%s)", i, slot_of(i),
+					  common_group_at(i) ? ", common group" : "");
+			zassert_false(is_prov(b[0]));
+			continue;
+		}
+		zassert_true(is_prov(b[0]) ||
+			     b[0] == RADIANT_PROFILE_FEC_PAGE_CMD_STATUS ||
+			     b[0] == RADIANT_PROFILE_FEC_PAGE_CAPABILITIES ||
+			     b[0] == RADIANT_PROFILE_FEC_PAGE_TREADMILL,
+			     "message %u page 0x%02x", i, b[0]);
+		if (is_prov(b[0])) {
+			n_prov++;
+		}
+	}
+	/* Slot 4's alternation really ran: page 18 went out, as often as
+	 * the provenance-off master sent it. */
+	zassert_true(n_18 > 300u, "%u pages 18", n_18);
+	if (mode == CLIENT_ALWAYS) {
+		zassert_true(n_prov > 300u, "%u provenance pages", n_prov);
+	} else {
+		zassert_equal(c.sent_true, 0u);
+	}
+	assert_ledger(&c);
+}
+
+ZTEST(radiant_profile_fec_tx_prov, test_f1_treadmill_with_page_18_matches_provenance_off)
+{
+	treadmill_compare(CLIENT_ALWAYS);
+}
+
+ZTEST(radiant_profile_fec_tx_prov, test_f2_treadmill_with_page_18_idle_client_is_byte_identical)
+{
+	treadmill_compare(CLIENT_IDLE);
+}
+
+/* The common group is never offered: claim() is asked exactly once on each
+ * available slot 3, never in a common group and never in another slot.
+ * "Exactly once" holds because every encode succeeds in this run: a slot 3
+ * whose page fails to encode is declined, the group does not advance, and
+ * the same slot 3 is offered (and the client asked) again on the next call. */
 ZTEST(radiant_profile_fec_tx_prov, test_f1_claim_is_never_asked_in_the_common_group)
 {
 	struct radiant_profile_fec_tx tx;
@@ -726,6 +844,7 @@ ZTEST(radiant_profile_fec_tx_prov, test_f1_claim_is_never_asked_in_the_common_gr
 		uint32_t before = c.claims_any;
 
 		(void)step(&tx, &c, i, true);
+		/* Once per available slot 3, given every encode succeeds. */
 		zassert_equal(c.claims_any - before, available_slot3_at(i) ? 1u : 0u,
 			      "message %u", i);
 		if (available_slot3_at(i)) {

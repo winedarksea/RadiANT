@@ -45,6 +45,16 @@ endif()
 # release.yml's build-trainer job builds and asserts both.
 radiant_assert_backend("trainer")
 
+# The second channel is provenance package 6a's. Until it lands the symbol
+# exists only so the serving-channel choice can name it; refusing it here
+# keeps TRAINER_PROVENANCE_SERVE_POWER from resolving to a channel this image
+# does not have.
+if(CONFIG_TRAINER_POWER_CHANNEL)
+  message(FATAL_ERROR
+    "trainer: CONFIG_TRAINER_POWER_CHANNEL is not implemented yet (provenance "
+    "package 6a adds the 0x0B channel). Leave it off.")
+endif()
+
 target_sources(app PRIVATE
   src/main.c
   src/trainer_model.c

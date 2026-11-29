@@ -1,7 +1,11 @@
 # apps/trainer: FE-C trainer simulator with programmable ACK faults
 
-`apps/trainer` is an ANT+ FE-C bike trainer (equipment type 25) on a DK. It has
-two jobs.
+`apps/trainer` is an ANT+ FE-C bike trainer (equipment type 25) on a DK. It
+builds two images. `prj.conf` alone is the **plain trainer**, the default:
+the usable example below, with no fault model. `prj.conf` plus
+`instrument.conf` (`-Dtrainer_EXTRA_CONF_FILE=instrument.conf`) is the **ACK-fault
+test instrument**, the image the rest of this page and `tools/fec_ack_sweep.py`
+use. The two jobs:
 
 - **A usable example.** A spec-conformant controllable trainer. It sends pages
   16, 25 and 17 in SS10.1's interleave, page 54 declares basic resistance,

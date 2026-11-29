@@ -39,9 +39,9 @@ config TRAINER_POWER_CHANNEL
 	  provenance design's dual-profile trainer).
 
 	  NOT IMPLEMENTED YET: provenance package 6a adds the channel and
-	  flips this default to y. Until then it is default n and selecting
-	  it changes nothing, so TRAINER_PROVENANCE_SERVE below resolves to
-	  FE-C serving. instrument.conf keeps it off either way, so the ACK
+	  flips this default to y. Until then it is default n, CMakeLists.txt
+	  refuses a build with it on, and TRAINER_PROVENANCE_SERVE below
+	  resolves to FE-C serving. instrument.conf keeps it off either way, so the ACK
 	  fixture stays the characterised single-channel image.
 
 choice TRAINER_PROVENANCE_SERVE
