@@ -26,16 +26,18 @@ Options (before the command):
     --new-state FILE          start a state file (refused if it exists)
     --race-time T             server race time, unix seconds (default: now)
     --now T                   verifier clock, unix seconds (default: now)
-    --development-fixture     TEST OPT-IN, recorded in the receipt: lets a
-                              competition run accept chains through published
-                              development keys (never the demo root), stamped
-                              "development fixture" and never eligible
+    --development-fixture     TEST OPT-IN, recorded in the receipt: allows a
+                              competition policy pinning development keys and
+                              reports whether a chain would pass as a fixture
+                              (fixture_would_accept). The chain is still
+                              rejected and never eligible.
 
 Exit status: 0 accepted (for `cert` and `statement` in competition mode, also
 eligible under the policy), 1 rejected, ineligible, or a competition run in
-which a given revocation list for a manufacturer in the policy's pin
-history was not applied, 2 usage, a bad policy,
-registry or state file, or any unexpected error.
+which a --revocations list was not applied (a registry list that is not
+applied fails only its manufacturer's chains), 2 usage, a bad policy,
+registry or state file (including demo-mode state in competition), or any
+unexpected error.
 
 Demo mode reports every accepted chain as "valid development signature".
 Nothing is eligible in demo mode.
@@ -157,8 +159,7 @@ def run(ctx: trust.TrustContext, args) -> tuple:
         receipt = ctx.receipt(rollover=ro)
         ok = ro.accepted
     elif args.command == "revocations":
-        outcomes = ctx.apply_revocations([hexfile(p) for p in args.files],
-                                         source="command line")
+        outcomes = ctx.apply_revocations([hexfile(p) for p in args.files])
         receipt = ctx.receipt()
         receipt["outcomes"] = [{"file": f, "status": o.status,
                                 "reasons": list(o.reasons),
@@ -167,7 +168,7 @@ def run(ctx: trust.TrustContext, args) -> tuple:
         ok = all(o.accepted for o in outcomes)
     else:
         raise UsageError("no command")
-    run_failed = ctx.competition and bool(ctx.unapplied)
+    run_failed = ctx.run_failed()
     return (0 if ok and not run_failed else 1), receipt
 
 

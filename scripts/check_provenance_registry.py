@@ -16,10 +16,11 @@ What it checks (rules: docs/provenance-registry.md):
   * strict JSON (duplicate and unknown keys refused), the schema string, and
     the file name NNNNN-slug.json against the manufacturer id;
   * every root key a valid compressed P-256 point whose key_id matches, with
-    not_before <= not_after, listed once across the directory;
+    not_before < not_after, listed once across the directory;
   * manufacturer 255 (ANT's development id) is exactly the development_only
     entry, and it publishes the RadiANT demo root pinned in
-    tools/ant_provenance_trust.py; the demo root appears under no other id;
+    tools/ant_provenance_trust.py; no published development key appears
+    under another id, as a root or a batch key;
   * every rollover decodes, names this manufacturer and an outgoing root of
     it, hands over to the root that carries it with the same validity, and
     verifies under the outgoing root and label_rollover only;
@@ -27,7 +28,8 @@ What it checks (rules: docs/provenance-registry.md):
     manufacturer and verifies under one of its roots and label_batch;
   * every revocation list decodes whole (a malformed entry fails the file),
     names this manufacturer, verifies under one of its roots and
-    label_revoke, and no two lists share a sequence number;
+    label_revoke, and no two lists from one signer share a sequence
+    number (a different root may re-sign one after a rotation);
   * the schema file's key sets match the loader's, and the registry doc
     states the pinned demo root.
 

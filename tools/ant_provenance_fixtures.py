@@ -24,10 +24,12 @@ reproducible byte for byte. The files:
   tools/fixtures/provenance/test-policy.json
   tools/fixtures/provenance/devices.json
       FIXTURE 2 and the reissued-certificate fixture. A second test root A
-      qualifies under the test policy, but only with the verifier's recorded
-      development-fixture opt-in (every key here is a published development
-      key, which plain competition mode refuses at any chain position, 12.1.3
-      rule 6), until its validity ends at a known time; its manufacturer's revocation lists exercise each identifier kind
+      passes the test policy's rules until its validity ends at a known
+      time. Every key here is a published development key, which
+      competition mode refuses at any chain position (12.1.3 rule 6), so
+      this is observed through the verifier's recorded development-fixture
+      opt-in (`fixture_would_accept`), never as an accepted chain. Its
+      manufacturer's revocation lists exercise each identifier kind
       at known effective times, and a reissue under a new batch recovers the
       honest devices of a revoked batch. A successor root S is handed over
       from A by a rollover object. See docs/provenance-registry.md.
@@ -68,6 +70,13 @@ def scalar(name: str) -> int:
 
 def public(name: str) -> bytes:
     return pv.compressed_of(scalar(name))
+
+
+def published_public_keys() -> dict:
+    """{compressed public key: name} for every fixture key (all published;
+    this module is registered in ant_provenance_trust's
+    KEY_PUBLISHING_GENERATORS)."""
+    return {public(n): n for n in Fixtures.KEY_NAMES}
 
 
 def unix(y: int, m: int, d: int) -> int:
@@ -234,10 +243,11 @@ class Fixtures:
             withdrawals=(),
             note="TEST POLICY, NOT FOR PRODUCTION: pins test roots A and S, "
                  "never the demo root. Every key it names is a published "
-                 "development key, so plain competition mode refuses every "
-                 "chain under it; it qualifies only with the verifier's "
-                 "recorded development-fixture opt-in, and never as "
-                 "eligible.")
+                 "development key, so a competition verifier refuses this "
+                 "policy at load. Only the verifier's recorded "
+                 "development-fixture opt-in loads it, and then only "
+                 "reports whether a chain would pass as a fixture: the "
+                 "chain is still rejected and never eligible.")
 
     # Every key name this module derives for a fixture: all published, all
     # in ant_provenance_trust.DEVELOPMENT_KEYS (a test asserts the match).
