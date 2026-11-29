@@ -135,7 +135,7 @@ void prov_glue_firmware_id(const char *version, uint8_t variant,
 			   uint8_t out[RADIANT_PROFILE_PROV_FIRMWARE_BYTES]);
 
 /*
- * Certificate replacement for the shell's `provenance cert <hex>`: stop
+ * Certificate replacement for the shell's `prov cert <hex>`: stop
  * serving, ask the application to close every channel
  * (prov_glue_app_close_channels()), wait for the radio to go quiet, and
  * write the record (radiant_node_provenance_cert_replace(), which refuses

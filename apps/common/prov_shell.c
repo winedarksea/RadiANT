@@ -11,9 +11,14 @@
  *   provenance settings           the settings record in effect now, decoded
  *   provenance pubkey             the device key, compressed (provisioning)
  *   provenance cert               the certificate held, hex
- *   provenance cert <240 hex>     replace it: channels close, the record is
+ *   prov cert <240 hex>           replace it: channels close, the record is
  *                                 written, the device reboots (no flash write
  *                                 under an open channel, 12.1.8)
+ *
+ * `prov` is the same command under a short name: `prov cert <240 hex>` is
+ * 250 characters, inside the 256-byte shell command buffer the nodes already
+ * have, where `provenance cert <240 hex>` would need 257 (and a larger buffer
+ * costs 128 B of RAM the trainer's provenance row cannot spare).
  *
  * Test hooks, for the bench: these move signed state on a simulator whose
  * statements are negative anyway (vouch bit 0, 12.1.4).
@@ -184,7 +189,8 @@ static int cmd_cert(const struct shell *sh, size_t argc, char **argv)
 		return 0;
 	}
 	if (strlen(argv[1]) != 2u * sizeof(cert)) {
-		shell_error(sh, "a certificate is %u hex digits", (unsigned int)(2u * sizeof(cert)));
+		shell_error(sh, "a certificate is %u hex digits (`prov cert <hex>` fits a line)",
+			    (unsigned int)(2u * sizeof(cert)));
 		return -EINVAL;
 	}
 	for (size_t i = 0u; i < sizeof(cert); i++) {
@@ -326,3 +332,4 @@ SHELL_STATIC_SUBCMD_SET_CREATE(sub_provenance,
 
 SHELL_CMD_REGISTER(provenance, &sub_provenance, "device provenance (docs/radiant-security.md 12)",
 		   NULL);
+SHELL_CMD_REGISTER(prov, &sub_provenance, "short for provenance", NULL);

@@ -48,7 +48,7 @@
  * instrument.conf turns it off; docs/radiant-security.md section 12): a
  * simulated trainer, class 1, source "trainer internal, modelled", and
  * negative (vouch bit 0, simulated: 12.1.4). Once the node port is ACTIVE
- * (a certificate provisioned with `provenance cert`) the trainer serves on
+ * (a certificate provisioned with `prov cert`) the trainer serves on
  * the channel TRAINER_PROVENANCE_SERVE picks, through apps/common/prov_glue.c:
  * the request intercept before any control-page handling (12.3.9), the slot
  * client on that channel's seam, and the latch on the model tick (12.1.8
@@ -852,7 +852,7 @@ static void trainer_provenance_start(uint16_t devnum)
 	LOG_INF("provenance: serving on %s", IS_ENABLED(TRAINER_PROV_PWR) ? "0x0B" : "FE-C");
 }
 
-/* `provenance cert <hex>`: every channel closes before the record is written
+/* `prov cert <hex>`: every channel closes before the record is written
  * (12.1.8: no flash write under an open channel); the device then reboots. */
 int prov_glue_app_close_channels(void)
 {

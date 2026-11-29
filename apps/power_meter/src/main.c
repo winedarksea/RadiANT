@@ -444,7 +444,7 @@ static void meter_provenance_serve(enum meter_mode m)
 	}
 }
 
-/* `provenance cert <hex>`: the channel closes before the record is written
+/* `prov cert <hex>`: the channel closes before the record is written
  * (12.1.8: no flash write under an open channel); the device then reboots. */
 int prov_glue_app_close_channels(void)
 {

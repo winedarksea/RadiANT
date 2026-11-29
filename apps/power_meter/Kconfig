@@ -27,7 +27,7 @@ config RADIANT_SEC_PROVENANCE
 	bool
 	default y
 	depends on RADIANT_SEC
-	# `provenance cert <hex>` reboots once the record is written.
+	# `prov cert <hex>` reboots once the record is written.
 	select REBOOT
 
 config RADIANT_NODE_NVM_SETTINGS
@@ -40,13 +40,6 @@ config MBEDTLS_PSA_KEY_SLOT_COUNT
 	int
 	default 4
 	depends on RADIANT_SEC_PROVENANCE
-
-# A 120-byte certificate is 240 hex digits: `provenance cert <hex>` needs
-# 257 bytes.
-config SHELL_CMD_BUFF_SIZE
-	int
-	default 320
-	depends on SHELL && RADIANT_SEC_PROVENANCE
 
 source "Kconfig.zephyr"
 
