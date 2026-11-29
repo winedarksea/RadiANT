@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Session-level tests of the provenance verifier (package 4b-verifier) on
-the rig (tools/ant_provenance_rig.py): the model device with the session
-stand-in, a lossy carriage and an untrusted relay.
+the rig (tools/ant_provenance_rig.py): the model device with package
+4b-device's session layer (tools/ant_provenance_session.py), a lossy
+carriage and an untrusted relay. They are the cross-check of the verifier
+against the real device session side.
 
 Two halves, the two goal gates this package owns:
 
@@ -46,7 +48,15 @@ def ride(seconds=600, close=True, seed=1, loss=None, **kw):
 
 
 def close_at(r):
+    """The close's acceptance instant: SessionLayer's `closed` log event."""
     return [e[0] for e in r.hooks.log if e[1] == "closed"][-1]
+
+
+def device_failures(r, slot):
+    """F_dev charges on the device: SessionLayer's `failed` log events
+    ([slot, sub-op, candidate counter, failures so far])."""
+    return sum(1 for e in r.hooks.log if e[1] == "failed" and
+               e[2][0] == slot)
 
 
 def is_t_change(page):
@@ -386,7 +396,7 @@ class TestNoticesAndT(Honest):
         self.assertEqual(len(lost), 8)
         self.assertLessEqual(max(ahead), 6)
         self.assertGreater(s.confirmed, 6)
-        self.assertEqual(r.hooks.slots[s.slot].f_dev, 0)
+        self.assertEqual(device_failures(r, s.slot), 0)
         self.assert_honest(r, s, closed=False)
 
     def test_a_lost_ack_repeats_and_the_stored_echo_comes_back(self):

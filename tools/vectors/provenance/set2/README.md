@@ -45,8 +45,10 @@ everything that arrived (`opening`, `page`, `statement`, `close`), in order.
 checkpoints as `[tick, accumulator, epoch, T code, arrival]`, F and R used,
 the final page, the verdicts, the ride total). `gen_provenance_set2.replay()`
 is the reference harness. The inputs were produced by the model device with
-the session stand-in on the rig; they are fixed input bytes, not a claim
-about device behaviour.
+package 4b-device's session layer (`tools/ant_provenance_session.py`) on
+the rig, the device-ephemeral keys being that module's published
+`device-ephemeral-<n>`; they are fixed input bytes, not a claim about
+device behaviour.
 
 **Provisional values** are explicit: every case and session carries its
 `VerifierPolicy` (F 16, R 64, the reconstruction bound 2,000 W to 60 s,
@@ -69,6 +71,19 @@ choice. Proposed wording follows each.
 | V7 | While re-anchoring or tightening, echoes are judged at once (they need no base, and a tighten waits for one); other pages are buffered. | 12.2.3, buffering: "A time echo is never buffered once the session keys exist." |
 | V8 | While the mapping is as wide as the index span (for the shortest candidate T), no checkpoint is evaluated at all: a page older than the base would resolve one index wrap late and an honest page would be charged. One tighten attempt; "resolution not met" until the mapping narrows. | 12.2.3: "While the mapping interval is as wide as the index span the verifier evaluates no checkpoint. It tightens once with a keepalive; if the interval stays that wide the intervals are 'resolution not met' until it narrows." |
 | V9 | After a re-anchor, a buffered checkpoint that arrived more than one tick plus one channel period before the fetch's first send is dropped as older than the new base (causality; no mapping needed). | 12.2.3: "...A buffered page that arrived more than one tick plus one channel period before the first send of the re-anchor's last request frame is older than the new base and is dropped, at no cost." |
-| V10 | A device clock running fast past the drift bound cannot empty the interval: nothing beyond `D_hi` can verify. Its checkpoints stop being candidates and its echoes fail, so it ends in "verification denied" (never verified with wrong placement), not "clock out of policy". A slow clock empties the interval as 12.2.5 says. | 12.2.5: "A device clock running fast past the drift bound shows as echoes that fail on their only candidate and checkpoints with no candidate; the verdict is 'verification denied' through `F`." (Or the owner may prefer a verdict rule: see the package report.) |
+| V10 | A device clock running fast past the drift bound cannot empty the interval: nothing beyond `D_hi` can verify. Its checkpoints stop being candidates and its echoes fail, so it ends in "verification denied" (never verified with wrong placement), not "clock out of policy". A slow clock empties the interval as 12.2.5 says. | 12.2.5: "A device clock running fast past the drift bound shows as echoes that fail on their only candidate and checkpoints with no candidate; the verdict is 'verification denied' through `F`." Accepted by the owner (fails closed; such a device is faulty). |
 | V11 | An echo whose counter bits select the release's counter is not evaluated (the release has no reply). | 12.2.1 echo: "If that counter was not a keepalive or a close (a release is neither)..." |
 | V12 | A notice whose resolved fields form no valid MAC input (an effective tick outside 0..2^32 - 1, a refused start notice, a terminal notice with `refused = 1`) is not evaluated and costs nothing. | 12.2.2: "A page whose resolved fields form no MAC input of 12.1.9 is not evaluated." |
+
+## Accepted residuals
+
+- **Four or more epoch bumps inside one checkpoint interval, with every
+  copy of their state notices lost.** The two epoch candidates (`e1`,
+  `e1 + 2`) cover an increase of 0 to 3; a fourth bump makes the honest page
+  fail and it is charged. Each notice is sent 3 or 4 times, so at 8 % loss
+  this needs about 16 lost copies in one interval.
+- **A relay whose mapping width plus a page's hold reaches the index span**
+  (with the width alone below it). A page older than the base can then
+  resolve one index wrap late and be charged. Only a pathological relay
+  (delays of tens of seconds plus long holds) does this; the 5 to 8 % loss
+  gate never does.
