@@ -566,7 +566,7 @@ def transport_scenarios() -> list:
         "12.3.6 the opening statement is held per slot; another request "
         "does not evict it; RESEND kind 1 with H = 1 and that slot serves "
         "it; H = 1 for the other slot and H = 0 do not (R43)",
-        "12.3.5 an all-zero (identity) verifier key is NOT_SUPPORTED "
+        "12.3.5 an all-zero verifier key (off the curve) is NOT_SUPPORTED "
         "detail 1 and spends no window",
         "12.3.10 one open per 30 s: RATE_LIMITED with the seconds left",
         "12.1.10 SLOTS_FULL when no slot is free (P4: before the windows)"])
@@ -688,6 +688,38 @@ def transport_scenarios() -> list:
     s.ev(t2, "queue_checkpoint", slot=1,
          page=bytes([0xF5, 0x55, 0, 0, 0, 0, 0, 0x21]).hex())
     s.offers(t2 + 10, 14)
+    out.append(s.build())
+
+    s = Script("close-resend-floods", [
+        "Two sessions (slots 0 and 1) opened and started",
+        "12.3.5 R45: one unauthenticated RESEND naming frame 0 before every "
+        "provenance slot does not delay a close's first pass; frame 0 is "
+        "re-sent once, after the pass (security review HIGH-1)",
+        "12.3.6 R46: a flood of RESENDs for slot 0's held close (outside "
+        "the RESEND cap) cannot delay slot 1's new close: its first pass "
+        "ranks first (security review MEDIUM-1)",
+        "12.3.6 R46: when both held closes have RESEND frames waiting, one "
+        "frame from each in turn"])
+    open_slot(s, 0, 1, 0, 0)
+    open_slot(s, 31 * S, 2, 1, 1)
+    t0 = 42 * S
+    s.ev(t0, "close_accept", slot=0)
+    s.ev(t0 + 10, "submit_close", slot=0, object=c0.hex())
+    for i in range(24):
+        at = t0 + 100 + i * FEC
+        s.rx(at, f_resend(i % 16, pv.KIND_CLOSE, 0, 1, slot=0))
+        s.offers(at + 50, 1)
+    t1 = 52 * S
+    s.ev(t1, "close_accept", slot=1)
+    s.ev(t1 + 10, "submit_close", slot=1, object=c1.hex())
+    for i in range(24):
+        at = t1 + 100 + i * FEC
+        s.rx(at, f_resend((i + 3) % 16, pv.KIND_CLOSE, 0,
+                          (1 << 22) - 1 - (i & 1), slot=0))
+        s.offers(at + 50, 1)
+    t2 = 62 * S
+    s.rx(t2, f_resend(5, pv.KIND_CLOSE, 1, 0b111, slot=1))
+    s.offers(t2 + 50, 30)
     out.append(s.build())
 
     s = Script("holds-and-refused-writes", [
@@ -846,6 +878,11 @@ def latch_scenarios() -> list:
         prev_end = at - 500
         s.ev(at, "dev_norm", value=v)
     s.ev(14 * TICK + 10, "update", value=120, dt=14 * TICK + 10 - prev_end)
+    # R54's no-latch half: B(15) is crossed and not yet latched when a
+    # sample within the threshold arrives; it latches nothing, and the
+    # covering update then latches tick 15 carrying the later sample.
+    s.ev(15 * TICK + 3000, "dev_norm", value=60)
+    s.ev(15 * TICK + 5000, "update", value=120, dt=TICK + 4990)
     out.append(s.build())
 
     s = Script("calibration-age-and-counter", [
@@ -1089,12 +1126,22 @@ def objects_vector() -> dict:
     return out
 
 
+# The FE-C group's inputs for case 23. The common-page cadence (every 13th
+# group, 65 messages, inside the profile's 66) is the trainer's choice, not
+# a section 12 constant, so it is an explicit input (L5).
+FEC_INPUTS = {"messages": 520, "command_every": 4,
+              "provenance_pending": "always", "attached": True,
+              "common_group": 13, "period_counts": model.FEC_PERIOD}
+
+
 def schedules_vector() -> dict:
     """Race acceptance case 23 on the FE-C group (12.3.11) and its 0x0B
     repeat (12.3.12)."""
     fec = []
     for pos in range(5):
-        r = model.fec_case23(100 + pos)
+        r = model.fec_case23(100 + pos, messages=FEC_INPUTS["messages"],
+                             command_every=FEC_INPUTS["command_every"],
+                             common_group=FEC_INPUTS["common_group"])
         fec.append({"step_message": 100 + pos, "position": pos,
                     "pages": "".join(_fec_code(x["on_air"])
                                      for x in r["rows"]),
@@ -1120,10 +1167,7 @@ def schedules_vector() -> dict:
                            "B": "81", "C": "71", "P": "provenance",
                            "T": "0x10", "1": "calibration page 1",
                            "D": "82"},
-            "fec": {"inputs": {"messages": 520, "command_every": 4,
-                               "provenance_pending": "always",
-                               "common_group": model.FEC_COMMON_GROUP,
-                               "period_counts": model.FEC_PERIOD},
+            "fec": {"inputs": dict(FEC_INPUTS),
                     "cases": fec},
             "power": {"inputs": {"slots": len(rows), "page82": [],
                                  "provenance_pending": "always",

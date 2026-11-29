@@ -1675,6 +1675,17 @@ class TestRevocation(unittest.TestCase):
             errs = errors(order, bare)
             self.assertEqual(len(errs), 1, errs)
             self.assertIn("no rollover", errs[0])
+        # Rollovers both ways (A -> S and S -> A): no direction, so equal
+        # entries only (R57).
+        back = pv.Rollover(OTHER_MFR, pv.key_id(public(s_)), public(a),
+                           fx.ROOT_S_NOT_BEFORE,
+                           fx.ROOT_S_NOT_AFTER).signed_by(scalar(s_))
+        both = [(a, back), (s_, rollover)]
+        self.assertEqual(errors([a_one, s_one], both), [])
+        for order in ([a_one, s_two], [s_two, a_one]):
+            errs = errors(order, both)
+            self.assertEqual(len(errs), 1, errs)
+            self.assertIn("rollovers both ways", errs[0])
 
     def check_doc(self, doc):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1189,10 +1189,10 @@ class TestCarriageReadings(unittest.TestCase):
         out = pump(dev, 10, 5)                        # frames 0..4 sent
         rx(dev, resend(2, pv.KIND_CERT, 0, (1 << 1) | (1 << 9)), 2 * S)
         out = pump(dev, 2 * S + 10, 18)
-        # Frame 1 (sent) and 9 (still in the first pass) join the frames
-        # to send, in index order; no BUSY.
+        # R45: frame 9 (not yet sent) is ignored, frame 1 (sent) queues
+        # behind the first pass; no BUSY.
         self.assertEqual([p[1] & 0x1F for p in pages(out)],
-                         [1] + list(range(5, 21)))
+                         list(range(5, 21)) + [1])
         self.assertEqual(statuses(out), [])
 
     def test_p1_exact_repeat_of_the_last_resend_is_ignored(self):
@@ -1258,6 +1258,127 @@ class TestCarriageReadings(unittest.TestCase):
             1, pv.SUBOP_CLOSE, 0, 2, bytes(4)).payload())[0]
         dev.receive(close, 10)
         self.assertEqual(len(hooks.calls), 5)
+
+
+class TestRound2(unittest.TestCase):
+    """Rulings R45 to R60 (prov-m1-rulings-r2)."""
+
+    def test_r45_resend_stream_never_delays_a_close_first_pass(self):
+        """HIGH-1: one unauthenticated RESEND naming frame 0 before every
+        provenance slot cannot hold a close in its first pass."""
+        dev = device()
+        obj = close_object(dev, slot=0)
+        dev.transport.submit_close(0, obj, 0)
+        out = []
+        for i in range(CLOSE_FRAMES + 3):
+            at = 10 + i * FEC
+            dev.receive(resend(i % 16, pv.KIND_CLOSE, 0, 1, slot=0)[0], at)
+            page = dev.claim(at + 1)
+            dev.sent(True, at + 1)
+            out.append(page)
+        first = [p for p in out[:CLOSE_FRAMES]]
+        self.assertEqual([p[1] & 0x1F for p in first],
+                         list(range(CLOSE_FRAMES)))
+        self.assertEqual(pv.join_object(first)[3], obj)
+        self.assertEqual([p[1] & 0x1F for p in out[CLOSE_FRAMES:]], [0, 0, 0])
+
+    def test_r46_new_close_first_pass_before_other_close_repair(self):
+        """MEDIUM-1: RESENDs of slot 1's held close cannot push slot 0's
+        new close past its hold; two closes' repair frames alternate."""
+        dev = device(params=model.ModelParams(bucket_burst=64,
+                                              bucket_refill_per_s=64))
+        tr = dev.transport
+        tr.submit_close(1, close_object(dev, slot=1), 0)
+        pump(dev, 10, CLOSE_FRAMES)
+        t = 10 * S
+        rx(dev, resend(1, pv.KIND_CLOSE, 0, (1 << 22) - 1, slot=1), t)
+        tr.submit_close(0, close_object(dev, slot=0), t + 1)
+        out = pages(pump(dev, t + 10, CLOSE_FRAMES))
+        self.assertEqual([(p[1] >> 5) & 1 for p in out], [1] * CLOSE_FRAMES)
+        self.assertEqual([p[1] & 0x1F for p in out], list(range(22)))
+        rx(dev, resend(2, pv.KIND_CLOSE, 1, 0b111, slot=0), t + 20 * S)
+        out = pages(pump(dev, t + 20 * S + 10, 6))
+        self.assertEqual([((p[1] >> 5) & 1, p[1] & 0x1F) for p in out],
+                         [(1, 0), (0, 0), (1, 1), (0, 1), (1, 2), (0, 2)])
+
+    def test_r59_duplicate_keepalives_are_not_charged(self):
+        class Dup(Rec):
+            def is_duplicate(self, device, ctl, at):
+                return ctl.counter_bits == 1
+        hooks = Dup()
+        hooks.states[0] = "open"
+        dev = device(hooks)
+        dup = pv.split_request(pv.OP_SESSION_CTL, 4, pv.SessionCtl(
+            0, 0, 0, 1, bytes(4)).payload())[0]
+        for i in range(10):
+            dev.receive(dup, 1 + i)
+        self.assertEqual(dev.transport.keepalive_dropped[0], 0)
+        self.assertEqual(len(hooks.calls), 10)
+        # Rule 6 before the limit: a free slot's keepalives charge nothing.
+        ka1 = pv.split_request(pv.OP_SESSION_CTL, 5, pv.SessionCtl(
+            1, 0, 0, 2, bytes(4)).payload())[0]
+        for i in range(10):
+            dev.receive(ka1, 20 + i)
+        self.assertIsNone(dev.transport.ka_tokens[1])
+
+    def test_r60_limits_allow_the_next_event_at_exactly_t(self):
+        dev = device()
+        tr = dev.transport
+        self.assertTrue(tr.duplicate_reply_allowed(0, 0))
+        self.assertTrue(tr.duplicate_reply_allowed(0, 4 * S))
+        dev.receive(bytes([0xF6, 0x00, 0x01, 0, 0, 0, 0, 0]), 0)
+        pump(dev, 10, 1)
+        dev.receive(bytes([0xF6, 0x00, 0x02, 0, 0, 0, 0, 0]), 2 * S)
+        self.assertEqual(statuses(pump(dev, 2 * S + 10, 1)),
+                         [(pv.STATUS_NOT_SUPPORTED, 0x02, 0)])
+        rx(dev, get_statement(3), 3 * S)
+        pump(dev, 3 * S + 10, PLAIN_FRAMES)
+        sign = dev.transport.last_sign
+        rx(dev, get_statement(4), sign + 10 * S)
+        self.assertIsNotNone(dev.transport.preparing or dev.transport.shared)
+        self.assertEqual(dev.signer.counter, 2)
+
+    def test_session_hook_deadlines_and_transport_factory(self):
+        class Timed(Rec):
+            def __init__(self):
+                super().__init__()
+                self.due = [300 * S, 8 * 3600 * S]
+                self.fired = []
+
+            def deadlines(self, device):
+                return self.due[:1]
+
+            def on_timer(self, device, at):
+                self.fired.append(at)
+                self.due.pop(0)
+
+        class MyTransport(model.Transport):
+            pass
+
+        hooks = Timed()
+        dev = model.Device(gen.identity(), gen.trainer_state(),
+                           update_period=FEC, hooks=hooks,
+                           transport_factory=MyTransport)
+        self.assertIsInstance(dev.transport, MyTransport)
+        dev.advance(300 * S - 1)
+        self.assertEqual(hooks.fired, [])
+        dev.update(9 * 3600 * S, 100, S)
+        self.assertEqual(hooks.fired, [300 * S, 8 * 3600 * S])
+
+    def test_fec_unattached_order_does_not_move(self):
+        fec = model.FecSchedule(attached=False)
+        for m in range(10):
+            fec.command()
+            r = fec.next(True)                   # pending, but no client
+            if r["slot"] == 3:
+                self.assertEqual(r["page"], 71)
+        self.assertEqual(fec.last, model.CLASS_PROV)
+        fec.attached = True
+        fec.command()
+        r = fec.next(True)
+        while r["slot"] != 3:
+            r = fec.next(True)
+        self.assertEqual(r["page"], 71)          # round robin from 71
 
 
 if __name__ == "__main__":

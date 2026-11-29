@@ -513,13 +513,23 @@ class SessionHooks:
         rule 6) and applies the keepalive limit to 'open' (R22)."""
         return "free"
 
+    def is_duplicate(self, device, ctl: pv.SessionCtl, at: int) -> bool:
+        """12.1.10 rule 3, keyless: the frame's carried content, tag
+        included, equals the last accepted frame's for that slot. Asked for
+        keepalives of an open slot before the keepalive limit (R59)."""
+        return False
+
     def session_ctl(self, device, frame: pv.RequestFrame,
                     ctl: pv.SessionCtl, at: int) -> None:
         """A SESSION_CTL frame for an open slot or one whose close is held:
         never BUSY, exempt from the request-frame bucket and the ignore
-        list (P3), spare sub-op 3 and an over-limit keepalive already
+        list (P3, R49); spare sub-op 3 and an over-limit keepalive already
         dropped. The counter, the duplicate rule, the release, F_dev and
-        every reply are the session layer's."""
+        every reply are the session layer's. For a HELD slot (12.1.10 rules
+        6 and 7) only an exact duplicate of the close that ended the session
+        and the release are evaluated: the session layer drops a keepalive
+        or a set T for a held slot before any MAC, with no reply and no
+        charge to F_dev."""
 
     def first_pass_done(self, device, slot: int, at: int) -> None:
         """The slot's opening statement finished its first pass: queue the
@@ -531,6 +541,16 @@ class SessionHooks:
     def sessions_open(self, device) -> bool:
         """At least one session is open (latch rule 2)."""
         return False
+
+    def deadlines(self, device) -> list:
+        """Counts at which the session layer needs `on_timer` (the 300 s
+        idle timeout, the 8 h lifetime, notice repeats). Device.advance
+        calls `on_timer(device, t)` at each one in time order, after which
+        that deadline must have moved past t."""
+        return []
+
+    def on_timer(self, device, at: int) -> None:
+        """A deadline from `deadlines` is due at `at`."""
 
     def on_latch(self, device, latched: Latched) -> None:
         """A boundary was latched (the session layer computes checkpoints
@@ -561,9 +581,10 @@ NOTICE_KINDS = ("state", "t_change", "start", "terminal", "echo", "final")
 
 @dataclass
 class ObjectXfer:
-    """One object being sent or held: its frames, the frames still to send
-    (index order: the first pass, then frames a RESEND named), and its
-    timers."""
+    """One object being sent or held: its frames, the first-pass frames
+    still unsent, the frames RESENDs named (`repair`), and its timers. R45:
+    while the first pass has unsent frames they go first, in index order;
+    the repair frames follow, in index order."""
 
     where: str                   # SHARED, OPEN or CLOSE
     slot: int                    # OPEN / CLOSE; 0 for SHARED
@@ -571,7 +592,7 @@ class ObjectXfer:
     toggle: int
     subtype: int
     frames: list
-    pending: set = field(default_factory=set)
+    repair: set = field(default_factory=set)     # RESEND-named, sent once
     unsent: set = field(default_factory=set)     # first-pass frames left
     created: int = 0
     first_emit: int | None = None
@@ -582,12 +603,20 @@ class ObjectXfer:
     seq: int = 0                         # queue order inside a rank
 
     def __post_init__(self):
-        self.pending = set(range(len(self.frames)))
-        self.unsent = set(self.pending)
+        self.repair = set()
+        self.unsent = set(range(len(self.frames)))
 
     @property
     def first_pass(self) -> bool:
         return bool(self.unsent)
+
+    @property
+    def pending(self) -> set:
+        return self.unsent | self.repair
+
+    def next_frame(self) -> int:
+        """R45: the first pass never waits for a repair frame."""
+        return min(self.unsent) if self.unsent else min(self.repair)
 
 
 @dataclass
@@ -645,6 +674,7 @@ class Transport:
         self.keepalive_dropped = {0: 0, 1: 0}
         self.last_dup_reply = {0: None, 1: None}
         self.ckpt_run = 0                # 12.3.8 one-in-three counter
+        self.last_close_repair = None    # R46 alternation
         self._seq = 0
         self._claim = None
         self.log = []                    # (at, event, detail)
@@ -843,22 +873,27 @@ class Transport:
 
     def _session_ctl(self, rf: pv.RequestFrame, at: int) -> None:
         """Never BUSY, exempt from the bucket, and in no ignore list (P3):
-        its repeats are the counter's and the duplicate rule's. Over-limit
-        keepalives for an open slot are dropped before any CMAC (R22); the
-        spare sub-op and a frame naming a slot with no open session (or
-        held close) are dropped before any MAC (12.1.10, rule 6; P17)."""
+        its repeats are the counter's and the duplicate rule's. The spare
+        sub-op and a frame naming a slot with no open session (or held
+        close) are dropped before any MAC (12.1.10, rule 6). Then a
+        keepalive for an open slot that is not an exact duplicate of the
+        last accepted one (a keyless check, `SessionHooks.is_duplicate`) is
+        charged to the slot's keepalive bucket, the excess dropped before
+        any CMAC (R59, P17)."""
         ctl = pv.SessionCtl.decode(rf.payload, allow_spare=True)
-        st = self.device.hooks.slot_state(self.device, ctl.slot)
-        if st == "open" and ctl.sub_op == pv.SUBOP_KEEPALIVE and \
-                not self.keepalive_allowed(ctl.slot, at):
-            return
+        hooks = self.device.hooks
+        st = hooks.slot_state(self.device, ctl.slot)
         if ctl.sub_op == pv.SUBOP_SPARE or st not in ("open", "held"):
             self._note(at, "control dropped", rf.payload.hex())
             return
-        self.device.hooks.session_ctl(self.device, rf, ctl, at)
+        if st == "open" and ctl.sub_op == pv.SUBOP_KEEPALIVE and \
+                not hooks.is_duplicate(self.device, ctl, at) and \
+                not self.keepalive_allowed(ctl.slot, at):
+            return
+        hooks.session_ctl(self.device, rf, ctl, at)
 
     def keepalive_allowed(self, slot: int, at: int) -> bool:
-        """R22: valid keepalives per slot through a token bucket of
+        """R22, R59: keepalives per slot through a token bucket of
         `keepalives_per_s` per second, burst one second's worth, before any
         CMAC work. The excess is dropped and counted, never a reason to end
         the session."""
@@ -1007,8 +1042,9 @@ class Transport:
     # ── RESEND (12.3.3) ────────────────────────────────────────────────────
 
     def _resend(self, rf, op_byte, at) -> None:
-        """Never BUSY (P1): the frames the mask names join the object's
-        frames still to send, in index order. Decided in this order:
+        """Never BUSY and never a new request (R47, P1): the frames the mask
+        names join the object's repair frames, behind any unsent first-pass
+        frames (R45). Decided in this order:
         malformed (R6, R43), the named object not held (detail 2), an exact
         repeat of the object's last RESEND (ignored, counted once), a mask
         naming no frame of the object (malformed, not counted), the cap
@@ -1047,7 +1083,9 @@ class Transport:
             return
         target.resends += 1
         target.last_resend = key
-        target.pending |= set(frames)
+        # R45: named frames the first pass has not sent yet are ignored (the
+        # pass sends them anyway); the ones already sent queue behind it.
+        target.repair |= {f for f in frames if f not in target.unsent}
         self._note(at, "resend", (target.where, target.slot, frames))
 
     # ── what the session layer hands over ──────────────────────────────────
@@ -1150,9 +1188,9 @@ class Transport:
             q = page_of(rank)
             if q is not None:
                 return "page", q
-        closes = [c for c in self.closes.values() if c and c.pending]
-        if closes:
-            return "object", min(closes, key=lambda c: c.seq)
+        close = self._close_candidate()
+        if close is not None:
+            return "object", close
         if self.status_page is not None:
             return "status", self.status_page
         opens = [o for o in self.opens.values() if o and o.pending]
@@ -1164,6 +1202,20 @@ class Transport:
         if q is not None:
             return "page", q
         return None
+
+    def _close_candidate(self):
+        """R46: a close's first pass ranks before the other close's RESEND
+        frames (first passes in signing order); when both held closes have
+        RESEND frames waiting, one frame from each in turn."""
+        firsts = [c for c in self.closes.values() if c and c.first_pass]
+        if firsts:
+            return min(firsts, key=lambda c: c.seq)
+        repairs = [c for c in self.closes.values() if c and c.repair]
+        if not repairs:
+            return None
+        if len(repairs) == 2:
+            return next(c for c in repairs if c.slot != self.last_close_repair)
+        return repairs[0]
 
     def _checkpoint_candidate(self):
         """The earliest posted checkpoint across the two slots (P11); a slot
@@ -1200,7 +1252,7 @@ class Transport:
         if what == "status":
             self._claim = ("status", item[0])
             return item[1]
-        index = min(item.pending)
+        index = item.next_frame()
         self._claim = ("object", item, index)
         return item.frames[index]
 
@@ -1244,9 +1296,13 @@ class Transport:
         if not live or index not in x.pending:
             return                                   # released meanwhile
         self.ckpt_run = 0
-        x.pending.discard(index)
         was_first = x.first_pass
-        x.unsent.discard(index)
+        if index in x.unsent:
+            x.unsent.discard(index)
+        else:
+            x.repair.discard(index)
+            if x.where == CLOSE:
+                self.last_close_repair = x.slot
         if x.first_emit is None:
             x.first_emit = at
         x.last_emit = at
@@ -1265,7 +1321,7 @@ class Device:
 
     def __init__(self, identity: DeviceIdentity, state: MeasurementState,
                  *, update_period: int, params: ModelParams | None = None,
-                 hooks: SessionHooks | None = None):
+                 hooks: SessionHooks | None = None, transport_factory=None):
         if update_period <= 0 or update_period > 2 * SECOND:
             raise ValueError("12.1.8: the nominal update period U is "
                              "positive, at most 2 s for an event-driven meter")
@@ -1276,7 +1332,8 @@ class Device:
         self.U = update_period
         self.p = params or ModelParams()
         self.hooks = hooks or SessionHooks()
-        self.transport = Transport(self, self.p)
+        # A session layer may supply a Transport subclass (no edit here).
+        self.transport = (transport_factory or Transport)(self, self.p)
         self.now = 0
         self.next_n = 1                  # B(0) is the boot instant
         self.latched = {0: self._capture(0, 0, "boot")}
@@ -1290,19 +1347,28 @@ class Device:
                              % (at, self.now))
 
     def advance(self, at: int) -> None:
-        """Run every timer due at or before `at`, in time order."""
+        """Run every timer due at or before `at`, in time order: the
+        transport's (partial requests, holds, the rule 3 wait) and the
+        session layer's (`SessionHooks.deadlines`)."""
         self._at(at)
         while True:
-            due = [d for d in self.transport.deadlines() if d <= at]
-            if not due:
+            mine = [d for d in self.transport.deadlines() if d <= at]
+            theirs = [d for d in self.hooks.deadlines(self) if d <= at]
+            if not mine and not theirs:
                 break
-            t = max(min(due), self.now)
+            t = max(min(mine + theirs), self.now)
             self.now = t
-            prep = self.transport.preparing
-            if prep is not None and prep.deadline is not None and \
-                    t >= prep.deadline:
-                self._sign_now(t, expired=True)
-            self.transport.expire(t)
+            if mine and min(mine) <= t:
+                prep = self.transport.preparing
+                if prep is not None and prep.deadline is not None and \
+                        t >= prep.deadline:
+                    self._sign_now(t, expired=True)
+                self.transport.expire(t)
+            if theirs and min(theirs) <= t:
+                self.hooks.on_timer(self, t)
+                if any(d <= t for d in self.hooks.deadlines(self)):
+                    raise RuntimeError("SessionHooks.on_timer left a "
+                                       "deadline at or before %d" % t)
         self.now = at
 
     def device_time(self, at: int) -> int:
@@ -1503,7 +1569,7 @@ class FecSchedule:
     nothing pending, F3's round robin when it has."""
 
     def __init__(self, equipment_page=25, metabolic=False,
-                 common_group=FEC_COMMON_GROUP):
+                 common_group=FEC_COMMON_GROUP, attached=True):
         self.equipment_page = equipment_page
         self.metabolic = metabolic
         self.common_group = common_group
@@ -1512,6 +1578,10 @@ class FecSchedule:
         self.on_request_left = 0
         self.on_request_page = None
         self.last = CLASS_PROV           # F3: the first round starts at 71
+        # A provenance source is attached (the trainer's slot-3 client). With
+        # none attached the slot is chosen as with provenance off and the
+        # round-robin order does not move (F3, R31).
+        self.attached = attached
         self.settings_metabolic = False
 
     @property
@@ -1566,6 +1636,8 @@ class FecSchedule:
                        CLASS_REQUEST: self.on_request_left > 0,
                        CLASS_PROV: bool(prov_pending)}
             take = None
+            prov_pending = bool(prov_pending) and self.attached
+            pending[CLASS_PROV] = prov_pending
             if not prov_pending:
                 if pending[CLASS_STATUS]:
                     take = CLASS_STATUS              # F2: provenance-off
@@ -1585,7 +1657,7 @@ class FecSchedule:
                 self.on_request_left -= 1
             elif take == CLASS_PROV:
                 page = PROV_PAGE
-            if take is not None:
+            if take is not None and self.attached:
                 self.last = take                     # refused counts as taken
             rec["cls"] = take
         elif self.slot == 4 and not self.common():
@@ -1600,7 +1672,8 @@ class FecSchedule:
 
 def fec_case23(step_message: int, messages: int = 520,
                command_every: int = 4, prov_pending=lambda m: True,
-               before: int = 800, after: int = 250) -> dict:
+               before: int = 800, after: int = 250,
+               common_group: int = FEC_COMMON_GROUP) -> dict:
     """Race acceptance case 23 on the FE-C schedule: the trainer steps from
     `before` to `after` W at message `step_message` (its position in the
     five-message group is step_message % 5), with a control command every
@@ -1609,7 +1682,7 @@ def fec_case23(step_message: int, messages: int = 520,
     the next page 25 reports. Returns the schedule, every page-25 message
     with the power it carries, the longest gap between page-25 messages in
     seconds (the receipt's event term) and the step's latency."""
-    fec = FecSchedule()
+    fec = FecSchedule(common_group=common_group)
     rows, p25 = [], []
     for m in range(messages):
         if command_every and m % command_every == 0:
