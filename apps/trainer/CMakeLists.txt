@@ -92,3 +92,18 @@ target_sources(app PRIVATE
   ../../radiant/src/node/radiant_node_ident.c
   ../../radiant/src/node/radiant_node_nvm_settings.c
 )
+
+# Device provenance (on by default, apps/trainer/Kconfig; docs/radiant-
+# security.md section 12): the measurement side (settings record, epoch,
+# latch, manifest) in radiant/src/profiles, and the application glue and the
+# `provenance` shell command in apps/common. The core, the node port and the
+# PSA seam come from the radiant module itself. The glue names the Bicycle
+# Power client's type even on an FE-C-only trainer; nothing on FE-C calls into
+# radiant_profile_power.c, which is linked only with the second channel.
+if(CONFIG_RADIANT_SEC_PROVENANCE)
+  target_sources(app PRIVATE
+    ../../radiant/src/profiles/radiant_profile_provenance.c
+    ../common/prov_glue.c
+  )
+  target_sources_ifdef(CONFIG_SHELL app PRIVATE ../common/prov_shell.c)
+endif()

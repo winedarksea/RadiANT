@@ -70,7 +70,9 @@ endif
 config RADIANT_NODE_NVM_SETTINGS
 	bool "store the node's counters in the Zephyr settings subsystem"
 	default y if RADIANT_NODE_IDENT
-	depends on RADIANT_NODE_IDENT
+	# Device provenance's records ("atk", "atc", "atb") need a backend too,
+	# on a node with no identity record (apps/power_meter).
+	depends on RADIANT_NODE_IDENT || RADIANT_SEC_PROVENANCE
 	select SETTINGS
 	select FLASH
 	select FLASH_MAP
