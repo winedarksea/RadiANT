@@ -740,11 +740,13 @@ class TestFixRound3(Honest):
 
     def late_final_ride(self, settle_s):
         """A ride whose final page reaches the server 6 s after the close
-        object verified (held by the relay, then delivered)."""
+        object verified: the relay holds every copy (the first send and the
+        answers to repeated closes) until then, then delivers the first."""
         held = []
+        until = []
 
         def hold_finals(page, at):
-            if is_kind(page, pv.NOTICE_FINAL):
+            if is_kind(page, pv.NOTICE_FINAL) and                     (not until or at < until[0]):
                 held.append(page)
                 return None
             return page
@@ -761,9 +763,8 @@ class TestFixRound3(Honest):
         self.assertTrue(held)
         self.assertIsNone(s.final)
         late = r.close_seen[s] + 6 * S
-        r.tamper = None
-        for k, page in enumerate(held):
-            r.injected.append((late + k, page))
+        until.append(late)
+        r.injected.append((late, held[0]))
         r.run(30)
         return r, s, late
 
@@ -789,6 +790,45 @@ class TestFixRound3(Honest):
         self.assertIsNone(s.final)
         self.assertEqual(s.finish(), ver.VERDICT_RESOLUTION)
         self.assertEqual(s.verdict(), ver.VERDICT_CLOSED)
+
+    def test_R86_a_lost_final_is_pulled_by_a_repeated_close(self):
+        """The final page is lost on its first send (every copy that
+        arrives before the close object verified). While the release waits,
+        the rig repeats the close; the device answers the duplicate from its
+        stored echo and final page (R68), the final verifies within the
+        10 s and the release follows it."""
+        dropped = []
+
+        def drop_first_final(page, at):
+            if is_kind(page, pv.NOTICE_FINAL) and s not in r.close_seen:
+                dropped.append(page)
+                return None
+            return page
+
+        r = rig.Rig(seed=62, t_code=3, loss=rig.Loss(seed=62))
+        r.open()
+        r.run(150)
+        s = active(r)
+        r.tamper = drop_first_final
+        r.close(s)
+        while s not in r.close_seen:
+            r.run(0.5)
+        self.assertTrue(dropped)
+        self.assertIsNone(s.final)
+        seen = r.server_us(r.close_seen[s])
+        r.run(30)
+        self.assertIsNotNone(s.final)
+        self.assertLess(s.final["arrival"], seen + 10 * ver.US)
+        # The device answered a duplicate of the close (R68).
+        self.assertTrue([e for e in r.hooks.log if e[1] == "duplicate" and
+                         r.server_us(e[0]) > seen])
+        self.assertEqual(s.finish(), "verified")
+        release = [e for e in r.events if e[0] == "control" and
+                   e[4] == s.release_counter]
+        self.assertEqual(len(release), 1)
+        self.assertGreaterEqual(release[0][1], s.final["arrival"])
+        self.assertLess(release[0][1], seen + 10 * ver.US)
+        self.assert_honest(r, s)
 
     def test_R86_the_release_goes_10_s_after_the_close_without_a_final(
             self):

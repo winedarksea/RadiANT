@@ -886,6 +886,19 @@ class TestFixRound3(unittest.TestCase):
         later.budget = budget
         self.assertEqual(later.verdict(), ver.VERDICT_DENIED)
 
+    def test_R84_the_finish_is_settled_the_moment_R_runs_out(self):
+        """An exempt closed session that has seen no page or poll since R
+        ran out already reads "resolution not met", not "pending"."""
+        budget = ver.EntrantBudget(3)
+        s = closed_session()
+        s.budget = budget
+        self.assertEqual(s.finish(), "pending")
+        budget.used = 3
+        self.assertEqual(s.state, "closed")
+        self.assertEqual(s.finish(), ver.VERDICT_RESOLUTION)
+        self.assertEqual(s.summary(T0)["finish"], ver.VERDICT_RESOLUTION)
+        self.assertEqual(s.verdict(), ver.VERDICT_CLOSED)
+
     def wide_session(self):
         """A session whose mapping is 70 s wide (the T = 2 s index span is
         64 s) and whose one tighten already failed: checkpoints are not

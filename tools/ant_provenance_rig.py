@@ -634,6 +634,14 @@ class Rig:
                         at - seen >= self.release_settle_s * S:
                     self.released.add(s)
                     self.control(s, pv.SUBOP_CLOSE)      # the release
+                elif at - when > 4 * S and not self.uplink and \
+                        self.inflight is None:
+                    # While waiting, repeat the close: the device answers
+                    # the duplicate from its stored echo and final page
+                    # (R68), so a lost one comes back before the release.
+                    self._send_ctl(s, s.repeat(s.close_counter,
+                                               self.server_us()))
+                    self.closing[s] = at
             elif s.close is None and s.close_counter is not None and \
                     s.final is None and at - when > 4 * S and \
                     s.close_counter not in s.echo_time and \
