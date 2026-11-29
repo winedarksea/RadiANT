@@ -74,7 +74,11 @@ THE API FOR THE VERIFIER CROSS-CHECK (stable; 4b-verifier drives it):
                       the 16 OPEN_SESSION frames, frame i at at + i * gap
                       (gap default 0); later events must not be earlier.
                       Each open starts a NEW session for that verifier: its
-                      keys, statement and slot are reset;
+                      keys, statement and slot are reset. So once a name
+                      sends a second open, even one the device refuses, its
+                      later ctl events can no longer drive the earlier
+                      session; use a second verifier name for a session
+                      that must keep running beside a new open;
       {"op": "ctl", "verifier": "A", "sub_op": s, "counter": n, "tid": t,
        "t_code": c, "tag": hex8, "slot": s}
                       a SESSION_CTL frame under the K_v2d of that verifier's
@@ -728,8 +732,12 @@ class SessionLayer(model.SessionHooks):
         self._note(at, "released", [s.slot, n])
 
     def close_expired(self, device, slot, at):
+        """The held close reached its hold: the slot is free, and its
+        queued pages (re-sent replies to a duplicate close) go with it, so
+        no successor in that slot receives them (R73 §12.1.10)."""
         s = self.slots.get(slot)
         if s is not None and s.state == HELD:
+            self._drop_slot_pages(device, slot)
             self.slots[slot] = None
             self._note(at, "close_expired", [slot])
 
