@@ -119,10 +119,19 @@ static int             mode_pending = -1; /* a switch waiting for the close */
  * and every EVENT_TX from before the close is delivered ahead of that event,
  * so dropping EVENT_TX from the close request until the channel is open again
  * drops exactly the stale ones. After an open, no page is written by hand:
- * the first EVENT_TX writes the first page (the first slot carries the
- * unwritten buffer, eight zero bytes, as apps/trainer's FE-C channel does at
- * boot), so there is exactly one radiant_profile_power_next() per transmitted
- * slot, never two.
+ * the first EVENT_TX writes the first page, so there is exactly one
+ * radiant_profile_power_next() per transmitted slot, never two.
+ *
+ * WHAT THE FIRST SLOT CARRIES. At boot, the unwritten buffer: eight zero
+ * bytes, as apps/trainer's FE-C channel. A close does NOT clear the buffer
+ * (only unassign does, radiant_ant.c), so a plain reopen would repeat the
+ * last page written before the close - possibly a provenance page the
+ * re-initialised master's cap no longer knows about (12.3.12 C1). So a mode
+ * switch unassigns the channel and sets it up again before reopening, and its
+ * first slot carries zeros exactly as at boot.
+ * radiant/tests/api/src/test_api_sec.c's
+ * test_sec_only_unassign_clears_a_masters_broadcast_buffer pins both halves
+ * of that rule.
  */
 enum ch_state {
 	CH_CLOSED = 0,
@@ -397,6 +406,12 @@ static bool meter_switch_step(uint64_t now)
 		atomic_set(&ch_state, CH_CLOSING);
 		rc = radiant_ant_channel_close(PWR_CHANNEL);
 		if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
+			/* The switch is abandoned and the channel stays as it
+			 * was. In CRANK mode the closing update above already
+			 * moved cover_from, so the next revolution is one short
+			 * page 0x12 period: energy stays exact (the closing
+			 * update credited the time before it), the legacy
+			 * cadence reads one short revolution. Fails safe. */
 			atomic_set(&ch_state, CH_OPEN);
 			LOG_ERR("mode %s: close refused: %d", mode_names[mode_pending], (int)rc);
 			mode_pending = -1;
@@ -408,6 +423,14 @@ static bool meter_switch_step(uint64_t now)
 	default: /* CH_CLOSED */
 		mode = (enum meter_mode)mode_pending;
 		mode_pending = -1;
+		/* Unassign and set up again, so the reopened channel starts
+		 * from the unwritten buffer (see ch_state). */
+		rc = radiant_ant_channel_unassign(PWR_CHANNEL);
+		if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR ||
+		    channel_setup(CONFIG_POWER_METER_DEVICE_NUMBER) != 0) {
+			LOG_ERR("mode %s: unassign/setup failed: %d", mode_names[mode], (int)rc);
+			return true;
+		}
 		if (master_init(mode) != 0) {
 			LOG_ERR("mode %s: init failed", mode_names[mode]);
 			return true;

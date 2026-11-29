@@ -35,6 +35,7 @@ int radiant_profile_energy_start(struct radiant_profile_energy *e, uint64_t now)
 	e->last_start = now;
 	e->last_end = now;
 	e->last_power_w = 0u;
+	e->floor_end = now;
 	e->started = true;
 	return 0;
 }
@@ -50,9 +51,10 @@ int radiant_profile_energy_update(struct radiant_profile_energy *e,
 		return -EINVAL;
 	}
 	start = u->end - u->dt;
-	if (e->started && start < e->last_end) {
-		/* Overlaps the last covered interval: crediting it would count
-		 * the overlap twice. Nothing moves, legacy pair included. */
+	if (e->started && start < e->floor_end) {
+		/* Overlaps the last update (a zero-length one included):
+		 * crediting it would count the overlap twice, and the device
+		 * model refuses it too. Nothing moves, legacy pair included. */
 		return -ERANGE;
 	}
 
@@ -76,6 +78,7 @@ int radiant_profile_energy_update(struct radiant_profile_energy *e,
 			e->last_power_w = 0u;
 			e->started = true;
 		}
+		e->floor_end = u->end;
 		e->updates++;
 		return 0;
 	}
@@ -85,6 +88,7 @@ int radiant_profile_energy_update(struct radiant_profile_energy *e,
 	e->last_start = start;
 	e->last_end = u->end;
 	e->last_power_w = u->power_w;
+	e->floor_end = u->end;
 	e->started = true;
 
 	/* And the legacy pair, from the same update. */
@@ -106,10 +110,10 @@ int radiant_profile_energy_periodic(struct radiant_profile_energy *e, uint16_t p
 	if (!e->started) {
 		return -ENODATA;
 	}
-	if (now <= e->last_end) {
+	if (now <= e->floor_end) {
 		return -EINVAL;
 	}
-	dt = now - e->last_end;
+	dt = now - e->floor_end;
 	if (dt > UINT32_MAX) {
 		/* Over 36 hours since the last update: not a periodic update. */
 		return -ERANGE;

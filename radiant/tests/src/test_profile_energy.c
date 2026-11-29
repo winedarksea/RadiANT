@@ -240,6 +240,39 @@ ZTEST(radiant_profile_energy, test_intervals_never_overlap_and_nothing_moves_on_
 		zassert_ok(radiant_profile_energy_at(&e, NULL, 8500u, &v));
 		zassert_equal(100u * (500u + 500u + 500u), v);
 	}
+}
+
+/*
+ * A zero-length update still marks where the covered time ends, as the
+ * device model's EnergyModel.credit() records it: after A = (0, 1000] and a
+ * zero-length update at 2000, (1500, 2500] overlaps it and is refused;
+ * (2000, 2500] is accepted; a periodic update covers from 2000.
+ */
+ZTEST(radiant_profile_energy, test_a_zero_length_update_is_an_overlap_floor)
+{
+	struct radiant_profile_energy_update u = { .end = 1000u, .dt = 1000u, .power_w = 100u };
+	uint64_t                             v;
+
+	zassert_ok(radiant_profile_energy_update(&e, &u));
+	u.end = 2000u;
+	u.dt = 0u;
+	zassert_ok(radiant_profile_energy_update(&e, &u));
+
+	u.end = 2500u;
+	u.dt = 1000u;
+	zassert_equal(-ERANGE, radiant_profile_energy_update(&e, &u));
+	zassert_equal(100u * 1000u, e.acc);
+
+	/* E(X) is untouched by the floor: still A's interval. */
+	zassert_ok(radiant_profile_energy_at(&e, NULL, 500u, &v));
+	zassert_equal(100u * 500u, v);
+
+	u.dt = 500u;
+	zassert_ok(radiant_profile_energy_update(&e, &u));
+	zassert_equal(100u * 1500u, e.acc);
+
+	zassert_ok(radiant_profile_energy_periodic(&e, 200u, 3000u));
+	zassert_equal(100u * 1500u + 200u * 500u, e.acc, "periodic covers from the floor");
 
 	/* The joules wrap modulo 2^32, as field 23 does. */
 	e.acc = ((uint64_t)UINT32_MAX + 3u) * HZ;
