@@ -238,9 +238,15 @@ The verifier implements 12.1.12. In summary:
   signature is the same list. The verifier records when it first applied
   each list (`--state`).
 - In competition mode, any list the verifier is given (registry, command
-  line or state) that does not apply fails the run: every chain is
-  rejected with `revocation-list-not-applied`, the receipt lists the list
-  under `unapplied_lists` and `run_failed_reasons`, and the tool exits 1.
+  line or state) **for a manufacturer in the policy's pin history** that
+  does not apply fails the run: every chain is rejected with
+  `revocation-list-not-applied`, the receipt lists the list under
+  `unapplied_lists` and `run_failed_reasons`, and the tool exits 1. A list
+  for a manufacturer the policy has never pinned concerns no chain the
+  verifier can accept. It is ignored and reported
+  (`ignored_unpinned_manufacturer_lists`) and fails nothing, so a registry
+  that also serves other manufacturers does not break a run. A list too
+  short to name its manufacturer still fails the run.
   A state file is never dropped or rewritten away: a stored list that
   cannot be restored is a configuration error (exit 2). `--state` must name
   an existing file; `--new-state` starts one.
