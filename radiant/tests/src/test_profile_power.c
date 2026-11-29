@@ -660,14 +660,20 @@ ZTEST(radiant_profile_power, test_pages_80_81_and_a_held_page_keep_their_bounds)
 	zassert_equal(RADIANT_PROFILE_POWER_EXT_MAX_HELD, worst_any);
 }
 
-/* A torque meter's rotation (0x10 and 0x12 alternating) already has a wider
- * page 0x10 gap than one second; the client widens it by one slot at most. */
+/*
+ * A torque meter's rotation (0x10 and 0x12 alternating) is outside the 1.00 s
+ * statement: its baseline worst gap is already four slots, and two client
+ * pages CAN sit in one gap there - 0x12, client, 0x10, 80, 81, client, 0x12 -
+ * so either page's worst gap grows by two slots (1.50 s), never more. The
+ * bound is asserted and shown to be reached, so a change to the rule shows.
+ */
 ZTEST(radiant_profile_power, test_a_two_page_rotation_loses_at_most_one_slot)
 {
 	struct radiant_profile_power     pw;
 	struct radiant_profile_power_ext ext;
 	uint32_t                         base_std;
 	uint32_t                         base_torque;
+	uint32_t                         worst_any = 0u;
 
 	power_up(&pw, true);
 	run(&pw, RUN_SLOTS, TX_REPORT_OK);
@@ -683,10 +689,17 @@ ZTEST(radiant_profile_power, test_a_two_page_rotation_loses_at_most_one_slot)
 
 		assert_spacing_on_written();
 		assert_common_pages_in_place();
-		zassert_true(worst_gap(PAGE_STD) <= base_std + 1u, "start %u", start);
+		zassert_true(worst_gap(PAGE_STD) <= base_std + 2u, "start %u", start);
 		zassert_true(worst_gap(RADIANT_PROFILE_POWER_PAGE_CRANK_TORQUE) <=
-			     base_torque + 1u, "start %u", start);
+			     base_torque + 2u, "start %u", start);
+		zassert_true(longest_held() <= RADIANT_PROFILE_POWER_EXT_MAX_HELD);
+		worst_any = MAX(worst_any, worst_gap(PAGE_STD));
+		worst_any = MAX(worst_any,
+				worst_gap(RADIANT_PROFILE_POWER_PAGE_CRANK_TORQUE));
 	}
+	zassert_equal(4u, base_std);
+	zassert_equal(4u, base_torque);
+	zassert_equal(6u, worst_any);
 }
 
 /* ═══ sent() and the radio's verdict ═══════════════════════════════════ */

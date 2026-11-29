@@ -118,10 +118,15 @@ struct radiant_profile_power_cfg {
  * between pages 0x10 grows from three slots (0x10, 80, 81, 0x10) to four
  * (0x10, client, 80, 81, 0x10 or 0x10, 80, 81, client, 0x10): 4 x 8182 /
  * 32768 s = 0.9988 s, inside the 1.00 s the decision gate states. Two client
- * pages can never sit in one such gap, which is why the rule is a minimum
+ * pages never sit in one such gap, which is why the rule is a minimum
  * SPACING and not a rate. A page held for the rotation (a calibration
  * response served as a data page, if one is added) waits at most three slots
- * (client, 80, 81) instead of two.
+ * (client, 80, 81) instead of two, whatever the rotation.
+ *
+ * A rotation with a torque page in it is outside the 1.00 s statement: its
+ * worst gap is four slots before any client, and two client pages can sit in
+ * one gap (0x12, client, 0x10, 80, 81, client, 0x12), so either page's worst
+ * gap grows to six slots (1.50 s).
  *
  * These are decisions (ADR 0026's decision gate), not tunables: no Kconfig.
  */
