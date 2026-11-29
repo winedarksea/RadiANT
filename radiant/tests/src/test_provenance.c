@@ -1332,6 +1332,33 @@ ZTEST(provenance, test_a_resend_naming_no_frame_is_malformed_and_not_counted)
 	}
 }
 
+ZTEST(provenance, test_resend_h_is_only_for_kind_1_and_bits_2_to_0_are_reserved)
+{
+	uint8_t f[8];
+	uint8_t pl[5] = { (uint8_t)((RADIANT_SEC_PROV_KIND_CERT << 6) | 0x08u), 1, 0, 0, 0 };
+	uint32_t n;
+
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 2u, pl); /* H on kind 0 */
+	(void)pt_send(f);
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2],
+			       RADIANT_SEC_PROV_NS_MALFORMED));
+	k_sleep(K_SECONDS(3));
+	pl[0] = (uint8_t)((RADIANT_SEC_PROV_KIND_STATEMENT << 6) | 0x01u); /* bit 0 */
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 3u, pl);
+	(void)pt_send(f);
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2],
+			       RADIANT_SEC_PROV_NS_MALFORMED));
+	k_sleep(K_SECONDS(3));
+	pl[0] = (uint8_t)((RADIANT_SEC_PROV_KIND_STATEMENT << 6) | 0x10u); /* slot, no H */
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 4u, pl);
+	(void)pt_send(f);
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2],
+			       RADIANT_SEC_PROV_NS_MALFORMED));
+}
+
 ZTEST(provenance, test_a_resend_naming_a_status_frame_is_malformed)
 {
 	uint8_t f[8];
@@ -1499,8 +1526,18 @@ ZTEST(provenance, test_a_held_opening_statement_survives_another_request)
 	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 2u, NULL);
 	(void)pt_send(f);
 	zassert_equal(drain_all(), 21u);
-	/* ... and the opening statement is still there for RESEND. */
+	/* ... and the opening statement is still there for RESEND, named by
+	 * H (byte [0] bit 3) and the slot (ruling R43). Without H the shared
+	 * buffer is meant, which holds the certificate: not held. */
 	pl[0] = (uint8_t)((RADIANT_SEC_PROV_KIND_STATEMENT << 6) | (toggle << 5));
+	pl[1] = 0x01u;
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 5u, pl);
+	(void)pt_send(f);
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2],
+			       RADIANT_SEC_PROV_NS_NOT_HELD));
+	k_sleep(K_SECONDS(3));
+	pl[0] |= 0x08u; /* H, slot 0 */
 	pl[1] = 0x01u;
 	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 3u, pl);
 	(void)pt_send(f);

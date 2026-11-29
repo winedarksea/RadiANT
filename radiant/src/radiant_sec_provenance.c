@@ -1092,11 +1092,17 @@ static void on_resend(uint32_t now, const uint8_t f[8])
 	struct xfer *x = NULL;
 	uint8_t key[6];
 
-	/* Malformed (ruling R6): a reserved bit, the slot bit on a RESEND that
-	 * is not for a close, kind 2 (a status frame is not an object), or an
-	 * empty missing-frame mask (not counted against the cap). */
-	if ((f[3] & 0x0Fu) != 0u || kind == RADIANT_SEC_PROV_KIND_STATUS || mask == 0u ||
-	    (kind != RADIANT_SEC_PROV_KIND_CLOSE && slot != 0u)) {
+	/* Byte [0] bit 3 is H, "held opening statement" (ruling R43): only
+	 * with kind 1, and then the slot bit is the slot whose held opening
+	 * statement is named. Malformed (rulings R6, R43): bits 2..0 set, H
+	 * with any kind but 1, the slot bit without H on anything but a close,
+	 * kind 2 (a status frame is not an object), or an empty missing-frame
+	 * mask (not counted against the cap). */
+	bool held = ((f[3] >> 3) & 1u) != 0u;
+
+	if ((f[3] & 0x07u) != 0u || kind == RADIANT_SEC_PROV_KIND_STATUS || mask == 0u ||
+	    (held && kind != RADIANT_SEC_PROV_KIND_STATEMENT) ||
+	    (!held && kind != RADIANT_SEC_PROV_KIND_CLOSE && slot != 0u)) {
 		status(now, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2], RADIANT_SEC_PROV_NS_MALFORMED);
 		return;
 	}
@@ -1104,16 +1110,12 @@ static void on_resend(uint32_t now, const uint8_t f[8])
 		if (slot < NSLOT && s.close[slot].live && s.close[slot].toggle == toggle) {
 			x = &s.close[slot];
 		}
-	} else {
-		for (uint8_t i = 0u; x == NULL && i < SLOT_ARRAY; i++) {
-			if (kind == RADIANT_SEC_PROV_KIND_STATEMENT && s.opening[i].live &&
-			    s.opening[i].toggle == toggle) {
-				x = &s.opening[i];
-			}
+	} else if (held) {
+		if (slot < NSLOT && s.opening[slot].live && s.opening[slot].toggle == toggle) {
+			x = &s.opening[slot];
 		}
-		if (x == NULL && s.obj.live && s.obj.kind == kind && s.obj.toggle == toggle) {
-			x = &s.obj;
-		}
+	} else if (s.obj.live && s.obj.kind == kind && s.obj.toggle == toggle) {
+		x = &s.obj;
 	}
 	if (x == NULL) {
 		status(now, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2], RADIANT_SEC_PROV_NS_NOT_HELD);
