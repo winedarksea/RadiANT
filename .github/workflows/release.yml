@@ -2772,23 +2772,33 @@ jobs:
       # why the rule exists and therefore name the things the rule excludes,
       # and a grep fixed by deleting the explanation is worse than no grep -
       # the same reasoning as the seam check above.
-      - name: The compat attestation names no page and no field
+      # The provenance core (radiant_sec_provenance.c, docs/radiant-security.md
+      # section 12) is held to the same rule: the manifest is 54 opaque bytes
+      # the profile glue fills, and the core is kernel-free besides.
+      - name: The compat attestation and the provenance core name no page and no field
         run: |
           set -euo pipefail
-          f=app/radiant/src/radiant_sec_compat.c
-          if [[ ! -f "${f}" ]]; then
-            echo "radiant_sec_compat.c does not exist yet - nothing to check"
-            exit 0
-          fi
-          if grep -inE 'heart|cadence|torque|watt|\brpm\b|\bbpm\b|power|speed|calorie' "${f}"; then
-            echo "::error::${f} names a profile field. It authenticates bytes;"
-            echo "::error::what those bytes MEAN is radiant/src/profiles/'s business,"
-            echo "::error::and a tag module with an opinion about one profile"
-            echo "::error::is a tag module the next profile works around"
-            exit 1
-          fi
-          if grep -nE '^[[:space:]]*#include.*(profiles?/|ant_pages)' "${f}"; then
-            echo "::error::${f} includes a profile header"
+          for f in app/radiant/src/radiant_sec_compat.c app/radiant/src/radiant_sec_provenance.c; do
+            if [[ ! -f "${f}" ]]; then
+              echo "${f} does not exist yet - nothing to check"
+              continue
+            fi
+            if grep -inE 'heart|cadence|torque|watt|\brpm\b|\bbpm\b|power|speed|calorie' "${f}"; then
+              echo "::error::${f} names a profile field. It authenticates bytes;"
+              echo "::error::what those bytes MEAN is radiant/src/profiles/'s business,"
+              echo "::error::and a tag module with an opinion about one profile"
+              echo "::error::is a tag module the next profile works around"
+              exit 1
+            fi
+            if grep -nE '^[[:space:]]*#include.*(profiles?/|ant_pages)' "${f}"; then
+              echo "::error::${f} includes a profile header"
+              exit 1
+            fi
+          done
+          # The provenance core is kernel-free: no Zephyr header at all.
+          f=app/radiant/src/radiant_sec_provenance.c
+          if [[ -f "${f}" ]] && grep -nE '^[[:space:]]*#include[[:space:]]*<zephyr/' "${f}"; then
+            echo "::error::${f} includes a Zephyr header; the core is kernel-free"
             exit 1
           fi
 
