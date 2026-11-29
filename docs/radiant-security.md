@@ -3882,7 +3882,9 @@ close.
 
 - **The server stays at most six counters ahead** of the last one the device
   has confirmed by an echo, a T-change notice or a close. Past that it repeats
-  the pending frame. Eight unconfirmed advances would leave the device's window
+  **its most recently sent frame**, never an older unconfirmed one. The device
+  may already have accepted later counters, and an older frame would then
+  fail its MAC and be charged against `F_dev`. Eight unconfirmed advances would leave the device's window
   and lock the control channel until the idle timeout.
 - **One set T at a time.** The server sends no second set T while the first is
   unconfirmed (so T has at most two candidates), and sends no set T before the
@@ -5248,7 +5250,13 @@ channel is exactly the provenance-off channel.
    pair, two slots. The power-page gap is therefore never longer than the
    provenance-off run's, at most three slots (**0.749 s, under the 1.00 s
    ceiling** ADR 0026 states) wherever that run has none longer (a provenance
-   page alone: two slots, 0.499 s).
+   page alone: two slots, 0.499 s). **One exception: calibration page 1.**
+   A calibration copy outside an exchange can sit next to a provenance page.
+   This happens at an exchange's first slot when the request arrives after
+   the provenance page was sent, or when a request opens no exchange (C4).
+   The two pages then form a run of two slots. That run is never longer than
+   the 80/81 pair's, never joins it (copies avoid `m = 117..1`), and page
+   `0x10` stays twice in every four slots, so the 0.749 s bound holds.
 2. **Page `0x10` rate.** In each 121-message cycle the provenance pages lie in
    `m = 2..116` (C2) at least four apart (C1): at most 29 per cycle
    (`m = 2, 6, ..., 114`), and the cycle boundary keeps the spacing (114 to the
@@ -5274,7 +5282,7 @@ channel is exactly the provenance-off channel.
    side of a page 82. **The slot a copy is due in is never offered to
    provenance**, inside or outside an exchange, so provenance adds **zero
    slots** of delay to a calibration response. The response's own delay
-   after it is ready is at most six slots (1.50 s) without page 82, the same
+   after it is ready is at most nine slots (2.25 s) without page 82, the same
    with provenance on or off. C4 bounds only how long provenance stays silent
    around an exchange: unauthenticated requests can deny at most 2 s of
    provenance in every 10 s.
