@@ -4957,8 +4957,10 @@ messages are transmitted after it becomes pending and before it is sent.
 - **F3, round robin while provenance is pending.** Each available slot 3 goes
   to the first pending class after the class that took the previous available
   slot 3, in the cyclic order page 71, on-request, provenance. A slot whose
-  write the radio refuses counts as taken by the class it was given to; that
-  class's page stays pending. An available slot 3 that no class takes (the
+  write the radio refuses counts as taken by the class it was given to. A
+  refused provenance page stays pending; a refused page 71 or on-request page
+  is treated exactly as with provenance off (consumed when encoded), as F2
+  requires. An available slot 3 that no class takes (the
   equipment page, nothing pending) leaves the order where it was. After init
   the first round starts with page 71. The order is kept while the provenance
   source is detached and re-attached, and does not move while none is
@@ -4999,8 +5001,9 @@ messages are transmitted after it becomes pending and before it is sent.
   page outside an available slot 3; page 71 never waiting more than 14
   messages (19 across a common group), under a command every 1.3 s; provenance
   getting at least one of every three available slots 3 while pending; a slot
-  whose write the radio refuses counted as taken by its class, with that page
-  still pending.
+  whose write the radio refuses counted as taken by its class, with a refused
+  provenance page still pending and a refused page 71 or on-request page
+  handled as with provenance off.
 
 #### 12.3.12 Bicycle Power (`0x0B`) carriage, and the interleave derivation
 
