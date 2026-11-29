@@ -44,7 +44,9 @@ int radiant_profile_energy_update(struct radiant_profile_energy *e,
 {
 	uint64_t start;
 
-	if (e == NULL || u == NULL || u->dt == 0u || (uint64_t)u->dt > u->end) {
+	/* dt == 0 is a zero-length update: it credits nothing but is still an
+	 * update (tools/ant_provenance_model.py's EnergyModel accepts it too). */
+	if (e == NULL || u == NULL || (uint64_t)u->dt > u->end) {
 		return -EINVAL;
 	}
 	start = u->end - u->dt;
@@ -120,7 +122,7 @@ int radiant_profile_energy_at(const struct radiant_profile_energy *e,
 	if (e == NULL || acc_out == NULL) {
 		return -EINVAL;
 	}
-	if (pending != NULL && (pending->dt == 0u || (uint64_t)pending->dt > pending->end)) {
+	if (pending != NULL && (uint64_t)pending->dt > pending->end) {
 		return -EINVAL;
 	}
 

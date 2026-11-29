@@ -71,7 +71,7 @@ extern "C" {
 /* One measurement update: power P over the interval (end - dt, end]. */
 struct radiant_profile_energy_update {
 	uint64_t end;     /* device clock, 1/32768 s: where the interval ends */
-	uint32_t dt;      /* 1/32768 s; > 0 and <= end */
+	uint32_t dt;      /* 1/32768 s; <= end (0: an update that credits nothing) */
 	uint16_t power_w;
 };
 
@@ -128,7 +128,7 @@ int radiant_profile_energy_start(struct radiant_profile_energy *e, uint64_t now)
 
 /*
  * One measurement update: P x u->dt credited, the event count +1 and the
- * running sum + P. Returns 0; -EINVAL for NULL, dt == 0 or dt > end;
+ * running sum + P. Returns 0; -EINVAL for NULL or dt > end;
  * -ERANGE when the interval starts before the previous one ended (nothing is
  * credited or advanced).
  */

@@ -201,9 +201,7 @@ ZTEST(radiant_profile_energy, test_intervals_never_overlap_and_nothing_moves_on_
 	zassert_equal(-ERANGE, radiant_profile_energy_update(&e, &u));
 	zassert_mem_equal(&snap, &e, sizeof(e));
 
-	/* dt 0, dt longer than the clock has run, NULL: refused. */
-	u.dt = 0u;
-	zassert_equal(-EINVAL, radiant_profile_energy_update(&e, &u));
+	/* dt longer than the clock has run, NULL: refused. */
 	u.end = 10u;
 	u.dt = 11u;
 	zassert_equal(-EINVAL, radiant_profile_energy_update(&e, &u));
@@ -221,6 +219,14 @@ ZTEST(radiant_profile_energy, test_intervals_never_overlap_and_nothing_moves_on_
 	zassert_ok(radiant_profile_energy_update(&e, &u));
 	zassert_equal(100u * (500u + 500u + 1000u), e.acc);
 	zassert_equal(-EALREADY, radiant_profile_energy_start(&e, 0u));
+
+	/* A zero-length update at the last end credits nothing and is still
+	 * an update (as the device model, tools/ant_provenance_model.py). */
+	u.end = 9000u;
+	u.dt = 0u;
+	zassert_ok(radiant_profile_energy_update(&e, &u));
+	zassert_equal(100u * (500u + 500u + 1000u), e.acc);
+	zassert_equal(4u, e.updates);
 
 	/* The joules wrap modulo 2^32, as field 23 does. */
 	e.acc = ((uint64_t)UINT32_MAX + 3u) * HZ;
