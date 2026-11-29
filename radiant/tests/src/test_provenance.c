@@ -1481,15 +1481,18 @@ ZTEST(provenance, test_a_held_opening_statement_never_opens_a_successor_in_its_s
 	for (uint32_t i = 0u; i < 64u; i++) {
 		vkey[i] = (uint8_t)(i + 9u);
 	}
+	man_eagain = 1000000u; /* hold the new statement in its signing wait */
 	pt_open(8u, vkey, 3u, ctx15);
 	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPENING);
+	k_sleep(K_MSEC(300)); /* the request bucket refills a little */
 	pl[1] = 0x02u;
 	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 9u, pl);
 	(void)pt_send(f);
 	zassert_equal(pt_drain(pages, 1u), 1u);
 	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPENING,
 		      "the old opening statement opened the new session");
-	settle();
+	man_eagain = 0u;
+	k_sleep(K_MSEC(100));
 	(void)drain_all();
 	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPEN);
 	zassert_not_null(radiant_sec_prov_slot_k_d2v(0u));
