@@ -287,6 +287,14 @@ static void queue_control_page(const uint8_t *body)
 /* Paced by EVENT_TX, as the treadmill's: the next page is staged exactly when
  * the last one went out. The encode is locked against the workqueue's
  * setters; the send is not, because it takes a mutex. */
+/*
+ * TODO(provenance 6b), BEFORE ANY radiant_profile_fec_tx_set_ext() CLIENT IS
+ * ATTACHED HERE: radiant_profile_fec_tx.h's caller obligations require the
+ * next(), this write and radiant_profile_fec_tx_result() as one serialised
+ * step (two threads reach this function, and the write is outside the lock
+ * today) and a result() report for every write. Harmless while no client is
+ * attached: nothing reaches slot 3 but page 71 and on-request pages.
+ */
 static void load_fec_page(void)
 {
 	uint8_t                body[8];

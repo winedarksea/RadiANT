@@ -1165,6 +1165,7 @@ ZTEST(radiant_profile_fec_tx_prov, test_a_refused_transmit_leaks_no_slot)
 	struct radiant_profile_fec_tx tx;
 	struct client                 c;
 	uint32_t                      seq_refused = 0u;
+	uint8_t                       refused[8] = { 0 };
 
 	init_trainer(&tx);
 	attach(&tx, &c, CLIENT_ALWAYS);
@@ -1181,6 +1182,7 @@ ZTEST(radiant_profile_fec_tx_prov, test_a_refused_transmit_leaks_no_slot)
 			/* Exactly one sent(false), for this slot's own page. */
 			zassert_equal(c.sent_false - false_before, 1u);
 			seq_refused = seq_of(c.last_claim);
+			memcpy(refused, c.last_claim, sizeof(refused));
 			zassert_equal(c.seq, seq_refused, "a refused page was consumed");
 		}
 	}
@@ -1194,6 +1196,9 @@ ZTEST(radiant_profile_fec_tx_prov, test_a_refused_transmit_leaks_no_slot)
 	/* Provenance's next turn carries the refused page, unchanged. */
 	zassert_true(is_prov(run_page[28]));
 	zassert_equal(run_body1[28], KIND_FILL);
+	/* All eight bytes: message 28's claim, the body sent() settled as
+	 * transmitted (assert_ledger), is the body refused at 13. */
+	zassert_mem_equal(c.last_claim, refused, sizeof(refused));
 	zassert_equal(c.seq, seq_refused + 1u);
 	assert_ledger(&c);
 
