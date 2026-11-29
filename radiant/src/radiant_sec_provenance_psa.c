@@ -529,12 +529,30 @@ void radiant_sec_prov_crypto_key_unload(void)
 	SEAM_UNLOCK();
 }
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS)
+static uint32_t test_fail_signs;
+
+void radiant_sec_prov_crypto_test_fail_signs(uint32_t n)
+{
+	test_fail_signs = n;
+}
+#endif
+
 int radiant_sec_prov_crypto_sign(const uint8_t *msg, size_t len,
 				 uint8_t sig[RADIANT_SEC_PROV_SIG_BYTES])
 {
 	int rc;
 
 	SEAM_LOCK();
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS)
+	if (test_fail_signs > 0u) {
+		/* A real failure, as a backend's would be: nothing signed. */
+		test_fail_signs--;
+		zero(sig, RADIANT_SEC_PROV_SIG_BYTES);
+		SEAM_UNLOCK();
+		return RADIANT_SEC_ESTATE;
+	}
+#endif
 	rc = seam_sign(msg, len, sig);
 	SEAM_UNLOCK();
 	return rc;
