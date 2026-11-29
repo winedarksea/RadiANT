@@ -3615,8 +3615,9 @@ latch instant for boundary `B(n)` is **the earliest of**:
 1. **the first measurement update whose covered interval ends at or after
    `B(n)`**, taken before that update's own processing of anything else;
 2. **while at least one session is open and no measurement update has ended at
-   or after `B(n)` by `B(n) + U`** (the device is coasting, or its updates have
-   paused), **the first transmit event the device performs on the serving
+   or after `B(n)` by `B(n) + U`** (judged on the updates the device has
+   processed; the device is coasting, or its updates have paused), **the first
+   transmit event the device performs on the serving
    channel at or after `B(n) + U`** (the channel's periodic broadcast, which
    happens whether or not provenance exists);
 3. **signing a statement** (plain or session-opening, whether or not a session
@@ -3630,7 +3631,12 @@ latch instant for boundary `B(n)` is **the earliest of**:
 4. **a settings change**: before applying a change to any settings field,
    vouch or source, the device latches every boundary already crossed, whether
    or not a session is open, at that instant (with no update since a boundary,
-   by the energy rule below).
+   by the energy rule below). **`dev_norm` and calibration age are not
+   settings fields** here or in epoch rule 1: they drift (12.1.5). A
+   `dev_norm` sample that bumps the epoch (a change of vouch bit 2, or a drift
+   past the threshold, epoch rule 5) first latches every boundary
+   already crossed, as a settings change does; a sample that does not bump
+   the epoch latches nothing.
 
 - **What is captured.** The latch captures `E(B(n))` together with the whole
   manifest state (tick `n`, epoch, first affected tick, settings, vouch and
@@ -3667,7 +3673,11 @@ latch instant for boundary `B(n)` is **the earliest of**:
 - **Settings changes.** A change is applied after every boundary already
   crossed has been latched (point 4). Its first affected tick is the first
   boundary after it is applied. A manifest latched at tick `n` never pairs
-  tick-`n` energy with settings applied after `B(n)`.
+  tick-`n` energy with settings applied after `B(n)`. **`dev_norm` is the
+  exception:** a manifest latched later at `B(n)` may carry a `dev_norm`
+  sampled after `B(n)`. That value is within the threshold of the epoch
+  reference (a sample past it would have latched `B(n)` first) and moves no
+  energy.
 - **At most one epoch bump per tick boundary.** Every change applied between
   two consecutive boundaries is one bump, with one first affected tick. So the
   epoch advances by at most one per 2 s, a 16-bit epoch cannot wrap inside any
@@ -3697,7 +3707,8 @@ transmit time.
 **The state epoch** (`u16` modulo 2^16, since boot) bumps, with first affected
 tick as above and at most once per tick boundary, on:
 
-1. any change to a settings field, the vouch byte or the measurement source;
+1. any change to a settings field (not `dev_norm` or calibration age, point 4
+   above), the vouch byte or the measurement source;
 2. any triggered calibration (manual zero offset, spindown, calibration reset),
    whether requested through the device's own controls or over the air;
 3. auto-zero switched on or off;
@@ -3709,9 +3720,11 @@ tick as above and at most once per tick boundary, on:
    cannot hide.
 
 `dev_norm` crossing the manufacturer's limit sets vouch bit 2, which bumps the
-epoch by rule 1. Movement inside the threshold does not bump, so between
-statements the checkpoints alone bound `dev_norm` to the signed reference value
-plus or minus the threshold, with or without a close. **An interval from tick
+epoch by rule 1. **While `dev_norm` is unavailable, vouch bit 2 is left
+unchanged**; the change of availability bumps the epoch by rule 4.
+Movement inside the threshold does not bump, so between statements the
+checkpoints alone bound `dev_norm` to the signed reference value plus or
+minus the threshold, with or without a close. **An interval from tick
 `a` to tick `b` is clean under epoch `e` only if both ends carry `e` and `a` is
 at or after `e`'s first affected tick**; a gain spike restored inside one
 interval still taints it.
@@ -4056,8 +4069,12 @@ malformed entry means a bad signer or a bug.
      unauthenticated signer may be a damaged or withheld revocation); a list
      whose version is not 1 fails that manufacturer's chains (a verifier that
      cannot read a manufacturer's revocations cannot vouch for its chains).
-     A successor's re-signed sequence carries every entry of the list it
-     re-signs; the registry checks this. A competition policy cannot
+     **Two lists with the same sequence from different roots** of one
+     manufacturer: when a rollover chain runs from one root to the other, the
+     successor's list carries every entry of the outgoing root's list; when no
+     rollover relates them, or rollovers run both ways (A to B and B to A, so
+     the direction is ambiguous), both lists carry the same entries. File
+     order never decides. The registry checks this. A competition policy cannot
      downgrade stale data to a report: stale data makes chains of that
      manufacturer ineligible. Saved revocation state is never dropped or rewritten
      away: a stored list for a manufacturer in the policy's pin history that
@@ -4765,8 +4782,9 @@ context hash preimage).
   another session's close (a slot is not reused while its close is held,
   12.3.6). **Kind 1 with H = 1** names that slot's held opening statement
   (12.3.6), the slot bit being the slot number as for a close; **kind 1 with
-  H = 0** names the shared buffer's object. An exact repeat of a RESEND (same transfer id and payload, sent
-  again after a lost ACK) is ignored and counts once toward the RESEND cap.
+  H = 0** names the shared buffer's object. An exact repeat of the object's
+  last RESEND (same transfer id and payload, sent again after a lost ACK) is
+  ignored and counts once toward the RESEND cap.
   **A RESEND of a held close is outside the RESEND cap** (12.3.10), so four
   unauthenticated frames cannot deny a signed close; it stays subject to the
   request-frame bucket.
@@ -4788,10 +4806,15 @@ context hash preimage).
   so a half-sent OPEN_SESSION cannot refuse a keepalive or a close.
 - **A partial request is dropped 10 s after its first frame.** A duplicate
   frame does not restart the timer, so occupancy stays bounded.
-- **After a request completes**, frames with the same (op, transfer id) are
-  acknowledged by the link layer and ignored for 10 s; a late repeat of the
-  final frame creates nothing. A request the device refuses enters this
-  ignore list too.
+- **After a multi-frame request completes** (GET_STATEMENT, OPEN_SESSION),
+  frames with the same (op, transfer id) are acknowledged by the link layer
+  and ignored for 10 s; a late repeat of the final frame creates nothing. A
+  multi-frame request the device refuses enters this ignore list too.
+- **One-frame requests never enter the ignore list.** SESSION_CTL at 4 Hz
+  wraps its 4-bit transfer id inside 10 s. A repeated RESEND or GET_CERT is
+  handled by its exact-repeat rule (12.3.3, below). If RESENDs entered the
+  list, 16 unauthenticated RESENDs, one per transfer id, could block every
+  honest repair of a held close for 10 s at a time.
 - **BUSY in a transfer state (12.3.6) is decided when a request completes**,
   not at its first frame.
 - **An exact repeat of the one-frame request that started the object being
@@ -4822,10 +4845,12 @@ context hash preimage).
 - Sizes: certificate 21 frames, plain statement 20, close 22, session-opening
   statement 26.
 - **One transfer toggle is shared by kinds 0, 1 and 3.** The first object
-  after boot carries toggle 0, and each new object then flips it, never a
-  RESEND or a repeat of the same object.
+  after boot carries toggle 0. Every accepted request that starts a transfer
+  of a new object flips it; a RESEND or a repeat of the same object never
+  does.
 - **Each frame is sent once, in index order.** Loss is repaired by RESEND, which
-  re-sends exactly the frames its mask names, in index order.
+  re-sends the frames its mask names, in index order, subject to the next
+  rule.
 - **A RESEND never delays a first pass.** While an object's first pass has
   unsent frames, those frames go first, in index order. Frames a RESEND names
   are sent after the first pass ends. When a RESEND arrives during the first
@@ -4839,12 +4864,17 @@ context hash preimage).
 transfer id of the request answered (the request frame's byte `[2]`), `[4]`
 detail, `[5..7]` reserved.
 
+**One status buffer.** A newer status replaces one not yet sent. The status
+limit (12.3.10, at most one per 2 s) counts statuses posted to this buffer,
+not frames sent. A request that would post a status within 2 s of the last
+posted one gets none.
+
 | Status | Name | Detail |
 |---|---|---|
 | 1 | BUSY | 0 |
 | 2 | NOT_SUPPORTED | 0 unknown op; 1 malformed (reserved bits, count mismatch, an index not below the count, a malformed RESEND, a verifier key off the curve or the identity); 2 object not held (RESEND) |
 | 3 | SLOTS_FULL | 0 |
-| 4 | RATE_LIMITED | seconds until a retry can succeed, saturating at 255 |
+| 4 | RATE_LIMITED | seconds until a retry can succeed, saturating at 255; 255 for a RESEND past its cap (12.3.10) |
 | 0, 5..255 | reserved | |
 
 **Status frames are unauthenticated and advisory.** A verifier never changes
@@ -4858,21 +4888,31 @@ compatibility); the frame is not malformed.
 
 - **IDLE, SENDING, HOLDING.** One object at a time per device. HOLDING keeps a
   sent object for RESEND.
+- **The device is SENDING** during any object's first pass (a close's
+  included), while a statement is being signed, and while an accepted close
+  is not yet signed.
 - **A new request gets BUSY during SENDING and pre-empts HOLDING at once**, so a
   session open never waits out the previous object's hold. "A new request"
   means one the device accepts (it completes reassembly and is not refused as
   malformed, BUSY, RATE_LIMITED or SLOTS_FULL); the pre-emption happens at
   acceptance, before any signing or ECDH work it starts. A refused request
-  leaves the held object. For OPEN_SESSION, acceptance is when the verifier
-  key passes the curve and identity check (12.3.10). That is before the
-  manifest is taken and before any ECDH or signature work. An open refused
-  there is malformed (NOT_SUPPORTED, detail 1) and leaves the held object.
+  leaves the held object. For OPEN_SESSION, the curve and identity check is
+  part of the first refusal check, malformed (12.3.10 gives the order), so
+  an open is accepted before the manifest is taken and before any ECDH or signature work. An
+  open that fails the curve check is malformed (NOT_SUPPORTED, detail 1) and
+  leaves the held object.
+- **A RESEND is not a new request.** It is never BUSY and never pre-empts
+  anything. The frames it names join the object's waiting frames in index
+  order, subject to 12.3.5 (a RESEND never delays a first pass). An exact
+  repeat of the object's last RESEND is ignored (12.3.3).
 - **The hold ends 30 s after the object's last emitted frame** (provisional;
   every RESEND emission restarts it), **with a hard cap of 5 min** from the
   object's first frame.
 - **A close is the exception, twice:**
-  - *Held:* each slot keeps its own close in its own buffer for 5 min from
-    the completion of its signing, and a
+  - *Held:* each slot keeps its own close in its own buffer until 5 min
+    after its signing completes, or until its first pass ends if that is
+    later, so a signed close is never dropped before it has been sent whole.
+    A
     RESEND naming that slot is served from there even after another object
     pre-empted it. One shared buffer would let a second session, which anyone
     can open, overwrite the first one's close. **The slot is not reused while
@@ -4956,12 +4996,15 @@ claim racing the latch sends either the old page or the new one, whole.
 
 - **Checkpoints first, but not strictly.** While any notice or transfer frame
   is pending it gets **at least one provenance slot in three**, so a close or a
-  notice cannot starve behind checkpoints.
+  notice cannot starve behind checkpoints. The share counts transmitted
+  provenance pages. Checkpoints are sent earliest posted first.
 - Within that share: first-time time echoes and final pages first, then other
   first-time notices, then a close's object frames, then status frames, then
   held opening statements' frames, then the shared object's frames, and **re-sent replies to duplicate control
   frames last**, so a radio replaying a valid control frame can never
   starve a transfer (and 12.3.10 caps those re-sends anyway).
+- **A notice's repeats (12.3.7) are first-time copies**, not re-sent replies,
+  and the copies of pending notices of one rank are sent round robin.
 - **This does not fit beside T = 2 s on every carriage:** while a transfer or
   notice is pending, a 2 s session can merge some intervals. The server keeps
   its own transfers out of decisive windows.
@@ -4994,13 +5037,28 @@ Provisional device defaults (Kconfig); none is a wire field.
 | request frames processed (**SESSION_CTL is exempt**, so a close is never refused) | token bucket, burst 16, refill 8 per second | the frame is ignored (the link layer has already acknowledged it) |
 | signatures (plain and session-opening statements) | at most one per 10 s; **a close is exempt** | RATE_LIMITED |
 | session opens | at most one per 30 s | RATE_LIMITED |
-| RESEND | at most 4 per object (an exact repeat counts once); **a RESEND of a held close is exempt** (the request-frame bucket still applies) | RATE_LIMITED |
-| valid keepalives | at most 4 per second per slot | the excess is dropped before any CMAC work and counted; never a reason to end the session |
+| RESEND | at most 4 per object (an exact repeat counts once); **a RESEND of a held close is exempt** (the request-frame bucket still applies) | RATE_LIMITED, detail 255 |
+| keepalives that pass the keyless checks (below) | at most 4 per second per slot | the excess is dropped before any CMAC work and counted; never a reason to end the session |
 | re-sent replies to duplicate keepalive, set T or close | at most one per 4 s per slot | the duplicate is ignored |
 | status frames | at most one per 2 s | the request is ignored, unanswered |
 
 A valid keepalive replayed at 4 Hz therefore costs at most one re-sent echo
 every 4 s; a radio replaying the last valid frame cannot hold provenance slots.
+
+**A limit written "at most one per `t`"** allows the next event at exactly
+`t` after the previous one.
+
+**The keepalive limit is keyless.** It counts a slot's keepalive frames that
+pass the checks needing no key: the slot has an open session (12.1.10 rule
+6), the spare sub-op drop, and the duplicate check against the last accepted
+keepalive (rule 3). They are counted before the CMAC is computed. Forged
+frames can therefore use up the allowance; that only denies verification,
+no more than jamming the return slots, which are already full at 4 Hz.
+
+**OPEN_SESSION refusal order.** Malformed (the curve and identity check
+included), then BUSY, then SLOTS_FULL, then RATE_LIMITED, whose detail is
+the larger of the open-window wait and the signature-window wait. Admission
+(12.1.10) is a query and changes nothing.
 
 **What spends a window.** An open that is malformed, or whose verifier key is
 off the curve or the identity, is refused before any ECDH or signature work

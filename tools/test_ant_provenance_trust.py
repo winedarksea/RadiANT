@@ -1608,6 +1608,85 @@ class TestRevocation(unittest.TestCase):
         self.assertTrue(errors and errors[0].startswith(
             "[%s]" % trust.RULE_SEQUENCE), errors)
 
+    def test_successor_only_pin_needs_the_predecessor_in_history(self):
+        """docs/provenance-registry.md: a policy pinning only the
+        post-rotation successor S must list the predecessor A as
+        pinned: false. Without it A's registry lists (the rollover
+        authenticates S under A, never A under S) fail the manufacturer."""
+        a, s_ = "unit succ A", "unit succ S"
+        rollover = pv.Rollover(OTHER_MFR, pv.key_id(public(a)), public(s_),
+                               fx.ROOT_A_NOT_BEFORE,
+                               fx.ROOT_S_NOT_AFTER).signed_by(scalar(a))
+        batch = batch_cert("unit succ batch", s_, 1, mfr=OTHER_MFR)
+        cert = device_cert("unit succ device", "unit succ batch", 1,
+                           (2026, 1, 2), mfr=OTHER_MFR)
+        a_list = revocation_list(a, 1, 0, [], mfr=OTHER_MFR)
+        reg, _doc = registry_of(OTHER_MFR, [(a, None), (s_, rollover)],
+                                (batch,), [a_list])
+        pin_s = trust.RootPin(OTHER_MFR, public(s_), fx.ROOT_A_NOT_BEFORE,
+                              fx.ROOT_S_NOT_AFTER)
+        pin_a = trust.RootPin(OTHER_MFR, public(a), fx.ROOT_A_NOT_BEFORE,
+                              fx.ROOT_S_NOT_AFTER, pinned=False)
+
+        def run(pins):
+            c = trust.TrustContext(trust.MODE_COMPETITION,
+                                   policy=trust.Policy("succ", "1", pins),
+                                   registry=reg, now=NOW)
+            c.apply_registry_revocations()
+            return c.check_chain(cert.encode(), fx.RACE_EARLY)
+
+        self.assertEqual(run((pin_s,)).reasons, (trust.R_LIST_UNAPPLIED,))
+        self.assertTrue(run((pin_s, pin_a)).accepted, run((pin_s, pin_a)))
+
+    def test_resigned_sequence_direction_comes_from_rollover(self):
+        """The registry's re-signed-sequence rule takes its direction from
+        the rollover (A -> S: S must carry every entry of A's list), never
+        from file order: both orders accept a superset under S and refuse a
+        subset under S. With no rollover between two signers of one
+        sequence, their entries must be equal."""
+        a, s_ = "unit dir A", "unit dir S"
+        e1 = fx.entry(1, 0, pv.key_fingerprint(public("unit dir v1")))
+        e2 = fx.entry(1, 0, pv.key_fingerprint(public("unit dir v2")))
+        rollover = pv.Rollover(OTHER_MFR, pv.key_id(public(a)), public(s_),
+                               fx.ROOT_S_NOT_BEFORE,
+                               fx.ROOT_S_NOT_AFTER).signed_by(scalar(a))
+        roots = [(a, None), (s_, rollover)]
+        a_one = revocation_list(a, 1, 0, [e1], mfr=OTHER_MFR)
+        a_two = revocation_list(a, 1, 0, [e1, e2], mfr=OTHER_MFR)
+        s_one = revocation_list(s_, 1, 0, [e1], mfr=OTHER_MFR)
+        s_two = revocation_list(s_, 1, 0, [e1, e2], mfr=OTHER_MFR)
+
+        def errors(lists, rts=roots):
+            return self.check_doc(registry_of(OTHER_MFR, rts,
+                                              lists=lists)[1])
+
+        for order in ([a_one, s_two], [s_two, a_one]):
+            self.assertEqual(errors(order), [])
+        for order in ([a_two, s_one], [s_one, a_two]):
+            errs = errors(order)
+            self.assertEqual(len(errs), 1, errs)
+            self.assertTrue(errs[0].startswith("[%s]" % trust.RULE_SEQUENCE))
+            self.assertIn("successor %s" % pv.key_id(public(s_)).hex(),
+                          errs[0])
+        # No rollover between the two signers: equal entries only.
+        bare = [(a, None), (s_, None)]
+        self.assertEqual(errors([a_one, s_one], bare), [])
+        for order in ([a_one, s_two], [s_two, a_one]):
+            errs = errors(order, bare)
+            self.assertEqual(len(errs), 1, errs)
+            self.assertIn("no rollover", errs[0])
+        # Rollovers both ways (A -> S and S -> A): no direction, so equal
+        # entries only (R57).
+        back = pv.Rollover(OTHER_MFR, pv.key_id(public(s_)), public(a),
+                           fx.ROOT_S_NOT_BEFORE,
+                           fx.ROOT_S_NOT_AFTER).signed_by(scalar(s_))
+        both = [(a, back), (s_, rollover)]
+        self.assertEqual(errors([a_one, s_one], both), [])
+        for order in ([a_one, s_two], [s_two, a_one]):
+            errs = errors(order, both)
+            self.assertEqual(len(errs), 1, errs)
+            self.assertIn("rollovers both ways", errs[0])
+
     def check_doc(self, doc):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / ("%05d-unit.json" % doc["manufacturer_id"])) \
@@ -1663,6 +1742,76 @@ class TestRevocation(unittest.TestCase):
         # counts toward no freshness.
         self.assertEqual(c.revocations.rollover_signers[0].key, public(s_))
         self.assertFalse(c.revocations.rollover_signers[0].pinned)
+
+        # Multi-hop: A -> S -> T; a T-signed list still revokes under A.
+        t_ = "unit s1 T"
+        hop = pv.Rollover(OTHER_MFR, pv.key_id(public(s_)), public(t_),
+                          fx.ROOT_A_NOT_BEFORE,
+                          fx.ROOT_S_NOT_AFTER).signed_by(scalar(s_))
+        t_list = revocation_list(t_, 3, 0, [fx.entry(
+            1, 0, pv.key_fingerprint(cert.public_key))], mfr=OTHER_MFR)
+        c, r = run([(a, None), (s_, rollover), (t_, hop)], [a_list, t_list])
+        self.assertEqual(r.reasons, (trust.R_REVOKED_KEY,))
+        self.assertEqual([p.key for p in c.revocations.rollover_signers],
+                         [public(s_), public(t_)])
+        # The second hop alone (no A -> S) authenticates nothing.
+        c, r = run([(a, None), (t_, hop)], [a_list, t_list])
+        self.assertEqual(r.reasons, (trust.R_LIST_UNAPPLIED,))
+        self.assertEqual(c.revocations.rollover_signers, ())
+
+        # A chain under the successor's own batch is rejected: S signs
+        # revocations but trusts no chain (root-unknown: S is not pinned).
+        s_batch = batch_cert("unit s1 S batch", s_, 2, mfr=OTHER_MFR)
+        s_cert = device_cert("unit s1 S device", "unit s1 S batch", 2,
+                             (2026, 1, 2), mfr=OTHER_MFR)
+        reg, _doc = registry_of(OTHER_MFR, [(a, None), (s_, rollover)],
+                                (batch, s_batch), [a_list])
+        c = trust.TrustContext(trust.MODE_COMPETITION, policy=pol,
+                               registry=reg, now=NOW)
+        c.apply_registry_revocations()
+        self.assertEqual(c.revocations.rollover_signers[0].key, public(s_))
+        r = c.check_chain(s_cert.encode(), fx.RACE_EARLY)
+        self.assertFalse(r.accepted)
+        self.assertIn(trust.R_ROOT_UNKNOWN, r.reasons)
+
+        # A successor-signed sequence counts toward no freshness: the policy
+        # needs 1..2, A signed 1 and S (rollover-authenticated) signed 2.
+        pol2 = trust.Policy("s1", "1", (pin_a,),
+                            revocation_min_sequence=((OTHER_MFR, 2),))
+        s_seq2 = revocation_list(s_, 2, 0, [], mfr=OTHER_MFR)
+        reg, _doc = registry_of(OTHER_MFR, [(a, None), (s_, rollover)],
+                                (batch,), [a_list, s_seq2])
+        c = trust.TrustContext(trust.MODE_COMPETITION, policy=pol2,
+                               registry=reg, now=NOW)
+        c.apply_registry_revocations()
+        self.assertEqual(c.unapplied, [])
+        fresh = c.freshness(OTHER_MFR)
+        self.assertFalse(fresh["fresh"])
+        self.assertEqual(fresh["held"], [1])
+        self.assertEqual(fresh["held_not_counted"], [2])
+        self.assertEqual(fresh["gaps"], [2])
+
+        # A rollover from the demo root is refused in competition (demo mode
+        # follows it), so its successor authenticates nothing.
+        demo = F.demo_root_pin
+        succ = "unit s1 demo successor"
+        demo_ro = pv.Rollover(demo.manufacturer_id, demo.key_id,
+                              public(succ), demo.not_before,
+                              demo.not_after).signed_by(scalar(F.DEMO_ROOT))
+        self.assertEqual(trust.rollover_signers(
+            (demo,), [demo_ro.encode()], trust.MODE_COMPETITION), ())
+        self.assertEqual([p.key for p in trust.rollover_signers(
+            (demo,), [demo_ro.encode()], trust.MODE_DEMO)], [public(succ)])
+        # And (as check_rollover) a production root handing over to a
+        # published development key is refused in competition.
+        dev_ro = pv.Rollover(OTHER_MFR, pv.key_id(public(a)),
+                             public(fx.Fixtures.ROOT_S), fx.ROOT_A_NOT_BEFORE,
+                             fx.ROOT_S_NOT_AFTER).signed_by(scalar(a))
+        self.assertTrue(trust.is_development_key(public(fx.Fixtures.ROOT_S)))
+        self.assertEqual(trust.rollover_signers(
+            (pin_a,), [dev_ro.encode()], trust.MODE_COMPETITION), ())
+        self.assertEqual(len(trust.rollover_signers(
+            (pin_a,), [dev_ro.encode()], trust.MODE_DEMO)), 1)
 
     def test_unknown_version_fails_its_manufacturer(self):
         """S2: a version != 1 list of a manufacturer in the pin history fails
@@ -1798,8 +1947,10 @@ class TestRevocation(unittest.TestCase):
                                   mfr=OTHER_MFR)
         state = {"schema": trust.STATE_SCHEMA, "mode": "competition",
                  "lists": [{"list": F.list1.encode().hex(),
+                            "manufacturer_id": fx.MFR,
                             "first_applied": NOW},
                            {"list": foreign.encode().hex(),
+                            "manufacturer_id": OTHER_MFR,
                             "first_applied": NOW}]}
         c = ctx(apply=())
         c.restore_state(state)
@@ -1809,6 +1960,36 @@ class TestRevocation(unittest.TestCase):
         saved = c.revocations.to_obj()
         self.assertIn(foreign.encode().hex(),
                       [x["list"] for x in saved["lists"]])
+        self.assertEqual({x["list"]: x["manufacturer_id"]
+                          for x in saved["lists"]},
+                         {F.list1.encode().hex(): fx.MFR,
+                          foreign.encode().hex(): OTHER_MFR})
+        ctx(apply=()).restore_state(saved)
+
+    def test_state_manufacturer_must_match_the_header(self):
+        """A stored list is filed by the manufacturer id saved beside it; a
+        header that names another one (here: a pinned manufacturer's list
+        saved as never-pinned, which would otherwise be kept and ignored),
+        or a list too short to name one, is a configuration error. A state
+        entry without the id is refused."""
+        def state(lst, mfr):
+            return {"schema": trust.STATE_SCHEMA, "mode": "competition",
+                    "lists": [{"list": lst, "manufacturer_id": mfr,
+                               "first_applied": NOW}]}
+        broken = flip(F.list1.encode(), 40).hex()   # does not apply
+        with self.assertRaises(trust.TrustConfigError):
+            ctx(apply=()).restore_state(state(broken, OTHER_MFR))
+        with self.assertRaises(trust.TrustConfigError):
+            ctx(apply=()).restore_state(state(broken, fx.MFR))
+        with self.assertRaises(trust.TrustConfigError):
+            ctx(apply=()).restore_state(state("0102", fx.MFR))
+        missing = state(F.list1.encode().hex(), fx.MFR)
+        del missing["lists"][0]["manufacturer_id"]
+        with self.assertRaises(trust.TrustConfigError):
+            ctx(apply=()).restore_state(missing)
+        ok = ctx(apply=())
+        ok.restore_state(state(F.list1.encode().hex(), fx.MFR))
+        self.assertEqual(len(ok.revocations.lists), 1)
     def test_state_records_first_application_and_is_never_dropped(self):
         c = ctx(apply=(F.list1,), now=NOW)
         c.revocations.apply(F.list2.encode(), NOW + 50)
