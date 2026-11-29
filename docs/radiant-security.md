@@ -3237,14 +3237,17 @@ chain):**
    assurance level above 3, a permitted-profile bit that is not defined, an
    equipment type that is not defined, and the **reserved weight-scale bit and
    equipment type** until milestone 2 defines them.
-5. No revocation in force names the device key fingerprint, the certificate
-   hash or the batch key id, for the interval being judged (12.1.12), and the
+5. No revocation in force names the device key fingerprint, the device or
+   batch certificate hash, or the batch key id, for the interval being judged (12.1.12), and the
    root is still in the verifier's pinned set.
 6. Competition mode rejects every chain through the RadiANT demo root, whatever
    manufacturer id or assurance level it claims, and every chain in which any
    key, at any position (root, batch or device), equals a published
-   development key: the demo root and demo batch keys, and every key in the
-   repository's development fixtures. Their private keys are public.
+   development key: every key whose private part the repository publishes
+   (the demo root and demo batch keys, the development fixtures, the worked
+   examples and the test vectors). The verifier keeps one table of them. A
+   development-fixture mode for testing may report that a chain would pass
+   as a fixture, but the chain is still rejected and never eligible.
 
 - **Batch certificates are not sent on the air.** The registry delivers them;
   they are root-signed, so the registry is only the courier.
@@ -4028,11 +4031,16 @@ malformed entry means a bad signer or a bug.
      held and any gap.
    - In competition mode, a list the verifier was given (on the command line,
      from the registry or from saved state) **for a manufacturer in the
-     policy's pin history** that is not applied (malformed, ignored, or
-     failing rule 1) makes the run fail with a recorded reason, never a silent
-     pass. A list for a manufacturer the policy has never pinned concerns no
-     chain this verifier can accept; it is ignored and reported, and fails
-     nothing. Saved revocation state is never dropped or rewritten
+     policy's pin history** that is not applied (malformed, a bad signature,
+     or a signer in the pin history whose validity has not begun on the
+     verifier's clock) makes the run fail with a recorded reason, never a
+     silent pass. Ignored and reported, failing nothing: a list for a
+     manufacturer the policy has never pinned; a list signed by a root not in
+     the pin history (a successor not yet re-pinned during a rollover; it
+     cannot be authenticated, and chains under that root are not accepted
+     either); and a list whose version is not 1. A competition policy cannot
+     downgrade stale data to a report: stale data makes chains of that
+     manufacturer ineligible. Saved revocation state is never dropped or rewritten
      away: a stored list that cannot be restored is a configuration error.
 6. **The demo root never signs a revocation list or a rollover in competition
    mode**: such an object is ignored.
@@ -4063,8 +4071,9 @@ platform can verify the handover before re-pinning. **The check:** the
 signature verifies under `label_rollover` and no other label; the outgoing key
 id names a root in the verifier's pinned set **for that same manufacturer
 id**, inside its validity period on the verifier's own clock; the successor key is a
-valid point; `not_before < not_after`; and in competition mode the outgoing
-root is not the demo root. A compromised root's handover cannot be trusted;
+valid point and differs from the outgoing root's key; `not_before <
+not_after`; and in competition mode neither the outgoing root nor the
+successor is a published development key (rule 6 of 12.1.3). A compromised root's handover cannot be trusted;
 platforms re-pin out of band.
 
 **Re-key endorsement (reserved, KMU phase).** Layout pinned now so the KMU
