@@ -83,6 +83,16 @@ extern "C" {
 #define RADIANT_SEC_COMPAT_SUBTYPE_COMMAND   0x04
 
 /*
+ * 0x05 and 0x06 are reserved for provenance (section 11.4, section 12.3.1)
+ * and never mean a compat tier: they are the low nibble of provenance pages
+ * 0xF5 (device to verifier) and 0xF6 (verifier to device) and the direction
+ * byte of their MAC inputs. Nothing in this module computes a tag under
+ * them; they are pinned so the nibble cannot be double-spent.
+ */
+#define RADIANT_SEC_COMPAT_SUBTYPE_PROV_D2V  0x05
+#define RADIANT_SEC_COMPAT_SUBTYPE_PROV_V2D  0x06
+
+/*
  * 40 bits for Tier I, 48 for Tier II - arithmetic, not a security judgement:
  * Tier I carries a 2-byte counter (no window index implied), leaving
  * 8-1-2 = 5 bytes. 2^-40 per attempt, against a mechanism rate-limited to one

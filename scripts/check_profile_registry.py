@@ -43,6 +43,12 @@ What it checks:
     formula, the policy default and its precedence, the two-page allocation and
     0x79's permanent exclusion - plus the arity and range rules that any compat
     page row and any compat constant must satisfy the day C2/C3 create them
+  * the provenance allocation of docs/radiant-security.md 11.8 and 12.3.1 -
+    rows carrying the token `RadiANT provenance` sit in the manufacturer-
+    specific range 0xE0-0xFF, only on non-toggle device types, and are exactly
+    pages 0xF0|5 and 0xF0|6 on every type that has them; and the provenance
+    constants (domain byte 0x07, subtypes 5 and 6) agree in radiant_sec.h,
+    radiant_sec_compat.h and tools/ant_provenance.py
 
 Standard library only, and it imports tools/ant_pages.py by path rather than by
 package, because tools/ is not a package and this script has to run from
@@ -1312,6 +1318,147 @@ def check_compat_constants(module, problems) -> None:
     check_compat_module_constants(module, ANT_PAGES, False, problems)
 
 
+# ── The provenance allocation (docs/radiant-security.md 11.8, 12.3.1) ───────
+#
+# Provenance is a separate allocation from compat and the two-number rule does
+# not cover it. Its pages are 0xF0 | subtype, subtypes 5 (device to verifier,
+# page 0xF5) and 6 (verifier to device, page 0xF6), which equal the direction
+# bytes of the MAC inputs those pages carry. They sit in the manufacturer-
+# specific range 0xE0-0xFF, which only a NON-TOGGLE device type can express:
+# on a toggle type byte 0's bit 7 is the page-change toggle, so 0xF5 would be
+# page 0x75 with the toggle set. 0x79 has no page byte at all.
+
+PROVENANCE_PAGE_TOKEN = "radiant provenance"
+PROVENANCE_RANGE = (0xE0, 0xFF)
+PROVENANCE_PAGE_BASE = 0xF0
+PROVENANCE_DOM_BYTE = 0x07
+PROVENANCE_SUBTYPES = {"RADIANT_SEC_COMPAT_SUBTYPE_PROV_D2V": 0x05,
+                       "RADIANT_SEC_COMPAT_SUBTYPE_PROV_V2D": 0x06}
+PROVENANCE_PAGES = frozenset(PROVENANCE_PAGE_BASE | sub
+                             for sub in PROVENANCE_SUBTYPES.values())
+# Device types whose byte 0 carries a page-change toggle in bit 7 (heart rate
+# and the legacy speed and cadence sensors); 0x79 has no page byte.
+TOGGLE_PAGE_TYPES = frozenset({0x78, 0x7A, 0x7B})
+# v1 serves provenance on these only; 0x77 (weight scale) is milestone 2.
+PROVENANCE_V1_TYPES = frozenset({0x0B, 0x11})
+PROVENANCE_MODULE = REPO / "tools" / "ant_provenance.py"
+PROVENANCE_MODULE_CONSTANTS = (
+    ("DOM_PROVENANCE", PROVENANCE_DOM_BYTE),
+    ("SUBTYPE_SESSION", 0x05),
+    ("SUBTYPE_REQUEST", 0x06),
+    ("PAGE_SESSION", 0xF5),
+    ("PAGE_TRANSFER", 0xF6),
+)
+
+
+def check_provenance_allocation(per_type_rows, problems, path=REGISTRY) -> None:
+    """Every `RadiANT provenance` row: range, non-toggle type, v1 type, and
+    exactly the two pages on every type that has any."""
+    claimed = {}
+    for device_type, rows in sorted(per_type_rows.items()):
+        for row in rows:
+            if PROVENANCE_PAGE_TOKEN not in row.get("name").lower():
+                # A provenance page number on a provenance type must carry
+                # the token, or renaming the row would escape every check.
+                kind, values = parse_page_cell(row.get("page"))
+                if device_type in PROVENANCE_V1_TYPES and \
+                        set(values) & PROVENANCE_PAGES:
+                    problems.add(path, row.line,
+                                 "page %s on device type 0x%02X is a "
+                                 "provenance page; its Name must carry the "
+                                 "token 'RadiANT provenance'"
+                                 % (row.get("page"), device_type))
+                continue
+            if device_type in TOGGLE_PAGE_TYPES or \
+                    device_type == NO_ADDITIONAL_PAGE_TYPE:
+                problems.add(path, row.line,
+                             "provenance page on device type 0x%02X, which "
+                             "has no 8-bit page number (a page-change toggle "
+                             "in bit 7, or no page byte); provenance pages "
+                             "need a non-toggle device type" % device_type)
+            elif device_type not in PROVENANCE_V1_TYPES:
+                problems.add(path, row.line,
+                             "provenance page on device type 0x%02X; v1 "
+                             "serves provenance only on %s"
+                             % (device_type, ", ".join(
+                                 "0x%02X" % t
+                                 for t in sorted(PROVENANCE_V1_TYPES))))
+            kind, values = parse_page_cell(row.get("page"))
+            if kind not in ("single", "range"):
+                problems.add(path, row.line,
+                             "provenance row page %r is not a page number"
+                             % row.get("page"))
+                continue
+            low, high = PROVENANCE_RANGE
+            outside = [v for v in values if not low <= v <= high]
+            if outside:
+                problems.add(path, row.line,
+                             "provenance page 0x%02X is outside the "
+                             "manufacturer-specific range 0x%02X-0x%02X"
+                             % (outside[0], low, high))
+            claimed.setdefault(device_type, set()).update(values)
+    if claimed:
+        # 12.3.1: the same two numbers on 0x11 and 0x0B, so a receiver has
+        # one rule. Zero rows anywhere is the only other acceptable state.
+        for device_type in sorted(PROVENANCE_V1_TYPES - set(claimed)):
+            problems.add(path, 0,
+                         "device type 0x%02X has no provenance page rows; "
+                         "section 12.3.1 puts 0xF5 and 0xF6 on both 0x0B and "
+                         "0x11" % device_type)
+    for device_type, values in sorted(claimed.items()):
+        if values != PROVENANCE_PAGES:
+            problems.add(path, 0,
+                         "device type 0x%02X claims provenance pages %s; the "
+                         "allocation is exactly %s (0xF0 | subtype 5 and 6)"
+                         % (device_type,
+                            ", ".join("0x%02X" % v for v in sorted(values)),
+                            ", ".join("0x%02X" % v
+                                      for v in sorted(PROVENANCE_PAGES))))
+
+
+def check_provenance_constants(problems) -> None:
+    """Domain byte 0x07 in radiant_sec.h, subtypes 5 and 6 in
+    radiant_sec_compat.h (distinct from every compat subtype), and the same
+    numbers in tools/ant_provenance.py."""
+    if SEC_HEADER.exists():
+        text = SEC_HEADER.read_text(encoding="utf-8")
+        found = re.search(r"^#define\s+RADIANT_SEC_DOM_PROVENANCE_MAC\s+"
+                          r"(0x[0-9A-Fa-f]+)", text, re.M)
+        if found is None:
+            problems.add(SEC_HEADER, 0,
+                         "does not define RADIANT_SEC_DOM_PROVENANCE_MAC; "
+                         "section 12.1.9 takes domain byte 0x07")
+        elif int(found.group(1), 16) != PROVENANCE_DOM_BYTE:
+            problems.add(SEC_HEADER, 0,
+                         "RADIANT_SEC_DOM_PROVENANCE_MAC is %s, not 0x%02X"
+                         % (found.group(1), PROVENANCE_DOM_BYTE))
+    if SEC_COMPAT_HEADER.exists():
+        text = SEC_COMPAT_HEADER.read_text(encoding="utf-8")
+        for name, expected in sorted(PROVENANCE_SUBTYPES.items()):
+            found = re.search(r"^#define\s+%s\s+(0x[0-9A-Fa-f]+|\d+)"
+                              % re.escape(name), text, re.M)
+            if found is None:
+                problems.add(SEC_COMPAT_HEADER, 0,
+                             "does not define %s; section 11.4 reserves "
+                             "subtype 0x%02X for provenance" % (name, expected))
+            elif int(found.group(1), 0) != expected:
+                problems.add(SEC_COMPAT_HEADER, 0, "%s is %s, not %d"
+                             % (name, found.group(1), expected))
+    clash = set(PROVENANCE_SUBTYPES.values()) & set(COMPAT_SUBTYPES.values())
+    if clash:
+        problems.add(SEC_COMPAT_HEADER, 0,
+                     "subtype(s) %s are both compat and provenance"
+                     % sorted(clash))
+    module = load_module(PROVENANCE_MODULE, problems)
+    if module is None:
+        return
+    for name, expected in PROVENANCE_MODULE_CONSTANTS:
+        actual = getattr(module, name, None)
+        if actual != expected:
+            problems.add(PROVENANCE_MODULE, 0, "%s is %r, not 0x%02X"
+                         % (name, actual, expected))
+
+
 def main() -> int:
     problems = Problems()
 
@@ -1345,6 +1492,8 @@ def main() -> int:
     check_compat_allocation(per_type_rows, problems)
     check_compat_periods(tables, module, problems)
     check_compat_constants(module, problems)
+    check_provenance_allocation(per_type_rows, problems)
+    check_provenance_constants(problems)
 
     if problems:
         print("profile registry: %d problem(s)" % len(problems))
