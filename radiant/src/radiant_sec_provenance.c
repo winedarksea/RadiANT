@@ -1,0 +1,1716 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * radiant_sec_provenance.c - the device-provenance core: certificate boot
+ * check, statement builder, request reassembly, frame segmentation, the
+ * transfer state machine, the session table, rate limits and the session
+ * MAC inputs.
+ *
+ * Provenance: docs/radiant-security.md section 12 (12.1.1-12.1.11 objects,
+ * labels, statements, session keys, MAC inputs; 12.3.2-12.3.10 the ANT
+ * carriage) and docs/decisions/0026-device-provenance-decision-gate.md;
+ * FIPS 186-5 and SEC 1 v2 (P-256, point compression), RFC 6979
+ * (deterministic ECDSA, through the crypto seam), RFC 5869 (HKDF), NIST
+ * SP 800-38B (AES-CMAC, through radiant_sec_cmac()). Clean-room: nothing
+ * here derives from an ANT+ device profile document, sdk-ant or libant.a
+ * (docs/decisions/0002-clean-room-policy.md).
+ *
+ * Deliberately absent: any clock (every instant is an argument), any thread
+ * or lock (the port serialises every call but radiant_sec_prov_job_run()),
+ * any profile field (the manifest is 54 opaque bytes the glue fills; this
+ * module writes only the two counters it owns and reads the vouch byte to
+ * pick a label), any page of a profile (the two page numbers here are the
+ * provenance carriage's own, 12.3.1).
+ */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <radiant/radiant_sec.h>
+#include <radiant/radiant_sec_provenance.h>
+#include <radiant/radiant_sec_provenance_crypto.h>
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+
+#define NSLOT       CONFIG_RADIANT_SEC_PROVENANCE_SESSIONS
+#define SLOT_ARRAY  2u
+#define REASM_BYTES 80u
+#define DONE_MAX    4u
+#define QUEUE_MAX   8u
+
+/* The statement counter's first value after a boot (12.1.5: "signed objects
+ * since this boot, +1 each"). One define, so the frozen vectors can pin it. */
+#define STMT_CTR_FIRST 1u
+
+/* ── Labels (12.1.2) ───────────────────────────────────────────────────── */
+
+static const char *const label_text[RADIANT_SEC_PROV_LABEL_COUNT] = {
+	[RADIANT_SEC_PROV_LABEL_CERT]      = "RadiANT pv1 certificate",
+	[RADIANT_SEC_PROV_LABEL_BATCH]     = "RadiANT pv1 batch certificate",
+	[RADIANT_SEC_PROV_LABEL_STMT]      = "RadiANT pv1 statement",
+	[RADIANT_SEC_PROV_LABEL_STMT_NEG]  = "RadiANT pv1 negative statement",
+	[RADIANT_SEC_PROV_LABEL_CLOSE]     = "RadiANT pv1 close",
+	[RADIANT_SEC_PROV_LABEL_CLOSE_NEG] = "RadiANT pv1 negative close",
+	[RADIANT_SEC_PROV_LABEL_REVOKE]    = "RadiANT pv1 revocation list",
+	[RADIANT_SEC_PROV_LABEL_KDF]       = "RadiANT pv1 session kdf",
+	[RADIANT_SEC_PROV_LABEL_REKEY]     = "RadiANT pv1 rekey endorsement",
+	[RADIANT_SEC_PROV_LABEL_ROLLOVER]  = "RadiANT pv1 root rollover",
+};
+
+void radiant_sec_prov_label(enum radiant_sec_prov_label which,
+			    uint8_t out[RADIANT_SEC_PROV_LABEL_BYTES])
+{
+	size_t n;
+
+	memset(out, 0, RADIANT_SEC_PROV_LABEL_BYTES);
+	if ((unsigned)which >= (unsigned)RADIANT_SEC_PROV_LABEL_COUNT) {
+		return;
+	}
+	n = strlen(label_text[which]);
+	memcpy(out, label_text[which], n);
+}
+
+/* Op frame counts (12.3.3); 0 = not an op. */
+static uint8_t op_frames(uint8_t op)
+{
+	switch (op) {
+	case RADIANT_SEC_PROV_OP_GET_CERT:      return 1u;
+	case RADIANT_SEC_PROV_OP_GET_STATEMENT: return 4u;
+	case RADIANT_SEC_PROV_OP_RESEND:        return 1u;
+	case RADIANT_SEC_PROV_OP_OPEN_SESSION:  return 16u;
+	case RADIANT_SEC_PROV_OP_SESSION_CTL:   return 1u;
+	default:                                return 0u;
+	}
+}
+
+/* ── State ─────────────────────────────────────────────────────────────── */
+
+/* One object in transit: the single shared buffer (certificate, statement)
+ * or a slot's close. */
+struct xfer {
+	bool     live;
+	uint8_t  kind;
+	uint8_t  subtype;
+	uint8_t  toggle;
+	uint8_t  nframes;
+	uint8_t  len;
+	uint8_t  open_slot;     /* 0xFF unless an opening statement */
+	uint32_t first_pass;    /* frames not yet sent once */
+	uint32_t pending;       /* frames to emit: first pass and RESENDs */
+	bool     emitted;
+	uint32_t first_ms;      /* first frame emitted */
+	uint32_t last_ms;       /* last frame emitted */
+	uint32_t created_ms;
+	uint32_t order;         /* FIFO among closes */
+	uint8_t  resends;
+	bool     have_resend;
+	uint8_t  last_resend[6];/* byte [2] and payload of the last RESEND */
+	bool     have_start;
+	uint8_t  start_req[RADIANT_SEC_PROV_PAGE_BYTES];
+	uint8_t  obj[RADIANT_SEC_PROV_OBJ_MAX_BYTES];
+};
+
+struct slot {
+	enum radiant_sec_prov_slot_state state;
+	uint8_t t;
+	bool    have_d2v;
+	bool    have_v2d;
+	struct radiant_sec_key d2v;
+	struct radiant_sec_key v2d;
+	uint8_t open_hash[RADIANT_SEC_PROV_HASH_BYTES];
+	uint8_t close_retries;
+};
+
+struct qpage {
+	bool     used;
+	uint8_t  cls;
+	uint8_t  copies;
+	uint32_t seq;
+	uint8_t  page[RADIANT_SEC_PROV_PAGE_BYTES];
+};
+
+struct done_req {
+	bool     used;
+	uint8_t  key;  /* request byte [2]: op | transfer id */
+	uint32_t ms;
+};
+
+enum pick {
+	PICK_NONE = 0,
+	PICK_STATUS,
+	PICK_CKPT,
+	PICK_QUEUE,
+	PICK_XFER,
+	PICK_CLOSE,
+};
+
+/* The waiting non-close job's inputs. */
+struct job_req {
+	enum radiant_sec_prov_job_kind kind;
+	uint8_t slot;
+	uint8_t req;
+	uint8_t data[REASM_BYTES]; /* nonce, or verifier key || T || context */
+};
+
+static struct {
+	enum radiant_sec_prov_state state;
+	uint32_t generation;
+	uint32_t boot_counter;
+	uint32_t stmt_ctr;
+	uint8_t  cert[RADIANT_SEC_PROV_CERT_BYTES];
+	bool     have_cert;
+	uint8_t  cert_hash[RADIANT_SEC_PROV_HASH_BYTES];
+
+	bool     serving;
+	struct radiant_sec_prov_serve_cfg cfg;
+
+	/* Reassembly (12.3.4). */
+	bool     ra_open;
+	uint8_t  ra_key;
+	uint8_t  ra_count;
+	uint32_t ra_mask;
+	uint32_t ra_ms;
+	uint8_t  ra_buf[REASM_BYTES];
+	struct done_req done[DONE_MAX];
+
+	/* Transfers (12.3.5, 12.3.6). */
+	struct xfer obj;
+	struct xfer close[SLOT_ARRAY];
+	uint8_t  next_toggle;
+	uint32_t close_order;
+
+	bool     st_pending;
+	uint8_t  st_frame[RADIANT_SEC_PROV_PAGE_BYTES];
+
+	struct qpage q[QUEUE_MAX];
+	uint32_t q_seq;
+	bool     ck_pending[SLOT_ARRAY];
+	uint32_t ck_seq[SLOT_ARRAY];
+	uint8_t  ck[SLOT_ARRAY][RADIANT_SEC_PROV_PAGE_BYTES];
+	uint8_t  ck_run;
+
+	enum pick peek_kind;
+	uint8_t   peek_index;
+	uint8_t   peek_frame;
+	bool      peek_other_pending;
+
+	struct slot slots[SLOT_ARRAY];
+
+	/* Jobs. */
+	bool     job_waiting;
+	bool     job_running;
+	struct job_req job;
+	bool     close_waiting[SLOT_ARRAY];
+	uint8_t  close_tail[SLOT_ARRAY][RADIANT_SEC_PROV_CLOSE_TAIL_BYTES];
+	uint8_t  close_req[SLOT_ARRAY];
+	bool     close_running;
+
+	/* Rate limits (12.3.10). */
+	uint32_t bucket_milli;
+	uint32_t bucket_ms;
+	bool     bucket_init;
+	bool     have_sig;
+	uint32_t sig_ms;
+	bool     have_open;
+	uint32_t open_ms;
+	bool     have_status;
+	uint32_t status_ms;
+
+	struct radiant_sec_prov_stats stats;
+} s;
+
+volatile uint32_t radiant_sec_prov_tx_hint;
+
+/* ── Small helpers ─────────────────────────────────────────────────────── */
+
+static bool after_or_at(uint32_t now, uint32_t then, uint32_t span)
+{
+	return (uint32_t)(now - then) >= span;
+}
+
+static void put_u32le(uint8_t *p, uint32_t v)
+{
+	p[0] = (uint8_t)v;
+	p[1] = (uint8_t)(v >> 8);
+	p[2] = (uint8_t)(v >> 16);
+	p[3] = (uint8_t)(v >> 24);
+}
+
+static uint32_t get_u32le(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+	       ((uint32_t)p[3] << 24);
+}
+
+static bool all_zero(const uint8_t *p, size_t n)
+{
+	uint8_t acc = 0u;
+
+	for (size_t i = 0u; i < n; i++) {
+		acc |= p[i];
+	}
+	return acc == 0u;
+}
+
+static uint32_t frames_mask(uint8_t n)
+{
+	return (n >= 32u) ? 0xFFFFFFFFu : ((1u << n) - 1u);
+}
+
+/* Object bytes in frame i: four in frame 0 after the two-byte header, six
+ * in every later frame (12.3.5). */
+static uint8_t frames_for(uint8_t len)
+{
+	return (uint8_t)(1u + ((uint32_t)len - 4u + 5u) / 6u);
+}
+
+void radiant_sec_prov_compress(const uint8_t xy[RADIANT_SEC_PROV_PUB_XY_BYTES],
+			       uint8_t out[RADIANT_SEC_PROV_PUB_C_BYTES])
+{
+	out[0] = (uint8_t)(0x02u | (xy[63] & 1u));
+	memcpy(out + 1, xy, 32u);
+}
+
+static void slot_wipe_keys(struct slot *sl, bool keep_v2d)
+{
+	if (sl->have_d2v) {
+		radiant_sec_key_destroy(&sl->d2v);
+		sl->have_d2v = false;
+	}
+	if (!keep_v2d && sl->have_v2d) {
+		radiant_sec_key_destroy(&sl->v2d);
+		sl->have_v2d = false;
+	}
+	radiant_sec_wipe(sl->open_hash, sizeof(sl->open_hash));
+}
+
+static void slot_free(uint8_t i)
+{
+	struct slot *sl = &s.slots[i];
+
+	slot_wipe_keys(sl, false);
+	memset(sl, 0, sizeof(*sl));
+	sl->state = RADIANT_SEC_PROV_SLOT_FREE;
+	s.ck_pending[i] = false;
+	s.close_waiting[i] = false;
+	if (s.close[i].live) {
+		radiant_sec_wipe(&s.close[i], sizeof(s.close[i]));
+	}
+}
+
+/* ── Reset, boot, serve ────────────────────────────────────────────────── */
+
+void radiant_sec_prov_reset(void)
+{
+	uint32_t gen = s.generation;
+
+	for (uint8_t i = 0u; i < SLOT_ARRAY; i++) {
+		slot_wipe_keys(&s.slots[i], false);
+	}
+	radiant_sec_wipe(&s, sizeof(s));
+	s.generation = gen + 1u;
+	radiant_sec_prov_tx_hint = 0u;
+}
+
+int radiant_sec_prov_cert_check(const uint8_t cert[RADIANT_SEC_PROV_CERT_BYTES],
+				const uint8_t dev_pub_c[RADIANT_SEC_PROV_PUB_C_BYTES])
+{
+	const uint8_t *pub;
+
+	if (cert == NULL || dev_pub_c == NULL) {
+		return RADIANT_SEC_EINVAL;
+	}
+	pub = cert + RADIANT_SEC_PROV_CERT_PUB_OFF;
+	if (cert[0] != 0x01u) {                      /* version */
+		return RADIANT_SEC_EINVAL;
+	}
+	if (cert[1] > 3u) {                          /* assurance level */
+		return RADIANT_SEC_EINVAL;
+	}
+	if (cert[15] == 0u || (cert[15] & 0xFCu) != 0u) { /* permitted set */
+		return RADIANT_SEC_EINVAL;
+	}
+	if (cert[22] < 1u || cert[22] > 3u) {        /* equipment type */
+		return RADIANT_SEC_EINVAL;
+	}
+	if (pub[0] != 0x02u && pub[0] != 0x03u) {
+		return RADIANT_SEC_EINVAL;
+	}
+	if (memcmp(pub, dev_pub_c, RADIANT_SEC_PROV_PUB_C_BYTES) != 0) {
+		return RADIANT_SEC_EBADMAC;
+	}
+	return RADIANT_SEC_OK;
+}
+
+enum radiant_sec_prov_state radiant_sec_prov_boot(const uint8_t *cert,
+						  const uint8_t *dev_pub_c,
+						  uint32_t boot_counter)
+{
+	uint8_t pre[RADIANT_SEC_PROV_LABEL_BYTES + RADIANT_SEC_PROV_CERT_SIGNED];
+	int rc;
+
+	radiant_sec_prov_reset();
+	s.boot_counter = boot_counter;
+	s.stmt_ctr = STMT_CTR_FIRST - 1u;
+
+	if (dev_pub_c == NULL) {
+		s.state = (cert != NULL) ? RADIANT_SEC_PROV_DISABLED_NO_KEY
+					 : RADIANT_SEC_PROV_DISABLED_STORAGE;
+		return s.state;
+	}
+	if (cert == NULL) {
+		s.state = RADIANT_SEC_PROV_UNPROVISIONED;
+		return s.state;
+	}
+	rc = radiant_sec_prov_cert_check(cert, dev_pub_c);
+	if (rc == RADIANT_SEC_EBADMAC) {
+		s.state = RADIANT_SEC_PROV_DISABLED_MISMATCH;
+		return s.state;
+	}
+	if (rc != RADIANT_SEC_OK) {
+		s.state = RADIANT_SEC_PROV_DISABLED_BAD_CERT;
+		return s.state;
+	}
+
+	/* cert_hash = SHA-256(label_cert || cert[0..55]) (12.1.1): over the
+	 * signed bytes, never the signature. */
+	radiant_sec_prov_label(RADIANT_SEC_PROV_LABEL_CERT, pre);
+	memcpy(pre + RADIANT_SEC_PROV_LABEL_BYTES, cert, RADIANT_SEC_PROV_CERT_SIGNED);
+	rc = radiant_sec_prov_crypto_sha256(pre, sizeof(pre), s.cert_hash);
+	if (rc != RADIANT_SEC_OK) {
+		s.state = RADIANT_SEC_PROV_DISABLED_CRYPTO;
+		return s.state;
+	}
+	memcpy(s.cert, cert, RADIANT_SEC_PROV_CERT_BYTES);
+	s.have_cert = true;
+	s.state = RADIANT_SEC_PROV_ACTIVE;
+	return s.state;
+}
+
+void radiant_sec_prov_disable(enum radiant_sec_prov_state why)
+{
+	uint32_t boot = s.boot_counter;
+
+	radiant_sec_prov_reset();
+	s.boot_counter = boot;
+	s.state = radiant_sec_prov_state_is_disabled(why)
+			  ? why : RADIANT_SEC_PROV_DISABLED_STORAGE;
+}
+
+enum radiant_sec_prov_state radiant_sec_prov_state(void)
+{
+	return s.state;
+}
+
+int radiant_sec_prov_serve(const struct radiant_sec_prov_serve_cfg *cfg)
+{
+	uint8_t devtype;
+	uint8_t bit;
+
+	if (cfg == NULL || cfg->floor_t > 3u || cfg->budget16 == 0u) {
+		return RADIANT_SEC_EINVAL;
+	}
+	if (s.state != RADIANT_SEC_PROV_ACTIVE) {
+		return RADIANT_SEC_ESTATE;
+	}
+	devtype = cfg->channel_id[2] & 0x7Fu;
+	switch (devtype) {
+	case 0x0Bu: bit = 0x01u; break;
+	case 0x11u: bit = 0x02u; break;
+	default:    return RADIANT_SEC_EINVAL;
+	}
+	if ((s.cert[15] & bit) == 0u) {
+		return RADIANT_SEC_EINVAL;
+	}
+	s.cfg = *cfg;
+	s.cfg.channel_id[2] = devtype;
+	s.serving = true;
+	return RADIANT_SEC_OK;
+}
+
+void radiant_sec_prov_unserve(void)
+{
+	s.serving = false;
+}
+
+bool radiant_sec_prov_serving(void)
+{
+	return s.serving && s.state == RADIANT_SEC_PROV_ACTIVE;
+}
+
+/* ── Rate limits (12.3.10) ─────────────────────────────────────────────── */
+
+static bool bucket_take(uint32_t now)
+{
+	const uint32_t cap = (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_REQ_BURST * 1000u;
+
+	if (!s.bucket_init) {
+		s.bucket_init = true;
+		s.bucket_milli = cap;
+		s.bucket_ms = now;
+	} else {
+		uint32_t dt = now - s.bucket_ms;
+		uint64_t add = (uint64_t)dt * CONFIG_RADIANT_SEC_PROVENANCE_REQ_REFILL;
+
+		s.bucket_ms = now;
+		if (add >= cap || s.bucket_milli + add >= cap) {
+			s.bucket_milli = cap;
+		} else {
+			s.bucket_milli += (uint32_t)add;
+		}
+	}
+	if (s.bucket_milli < 1000u) {
+		s.stats.frames_dropped++;
+		return false;
+	}
+	s.bucket_milli -= 1000u;
+	return true;
+}
+
+/* Seconds until an interval limit allows again (0 = allowed now). */
+static uint32_t limit_wait_s(bool have, uint32_t then, uint32_t now, uint32_t interval_s)
+{
+	uint32_t span = interval_s * 1000u;
+	uint32_t el;
+	uint32_t left;
+
+	if (!have || interval_s == 0u) {
+		return 0u;
+	}
+	el = now - then;
+	if (el >= span) {
+		return 0u;
+	}
+	left = (span - el + 999u) / 1000u;
+	return (left > 255u) ? 255u : left;
+}
+
+/* ── Status frames (12.3.5) ────────────────────────────────────────────── */
+
+static void status(uint32_t now, uint8_t st, uint8_t req, uint8_t detail)
+{
+	if (s.have_status &&
+	    !after_or_at(now, s.status_ms,
+			 (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_STATUS_INTERVAL_S * 1000u)) {
+		/* Over the status limit: the request is ignored, unanswered. */
+		s.stats.status_suppressed++;
+		return;
+	}
+	s.have_status = true;
+	s.status_ms = now;
+	memset(s.st_frame, 0, sizeof(s.st_frame));
+	s.st_frame[0] = RADIANT_SEC_PROV_PAGE_FRAME;
+	s.st_frame[1] = (uint8_t)(RADIANT_SEC_PROV_KIND_STATUS << 6);
+	s.st_frame[2] = st;
+	s.st_frame[3] = req;
+	s.st_frame[4] = detail;
+	s.st_pending = true;
+}
+
+/* ── Transfers ─────────────────────────────────────────────────────────── */
+
+static bool xfer_sending(const struct xfer *x)
+{
+	return x->live && x->first_pass != 0u;
+}
+
+/* SENDING (12.3.6): an object's first pass is running, or one is being
+ * signed (a suspended object counts: it still has first-pass frames). New
+ * requests get BUSY. */
+static bool device_sending(void)
+{
+	if (xfer_sending(&s.obj) || s.job_waiting || s.job_running) {
+		return true;
+	}
+	for (uint8_t i = 0u; i < SLOT_ARRAY; i++) {
+		if (xfer_sending(&s.close[i]) || s.close_waiting[i]) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void xfer_start(struct xfer *x, uint32_t now, uint8_t kind, uint8_t subtype,
+		       const uint8_t *data, uint8_t len)
+{
+	radiant_sec_wipe(x, sizeof(*x));
+	x->live = true;
+	x->kind = kind;
+	x->subtype = subtype;
+	x->toggle = s.next_toggle;
+	s.next_toggle ^= 1u;
+	x->len = len;
+	x->nframes = frames_for(len);
+	x->first_pass = frames_mask(x->nframes);
+	x->pending = x->first_pass;
+	x->created_ms = now;
+	x->open_slot = 0xFFu;
+	memcpy(x->obj, data, len);
+	s.stats.objects_started++;
+}
+
+static void xfer_frame(const struct xfer *x, uint8_t idx, uint8_t out[8])
+{
+	size_t off;
+	size_t n;
+
+	memset(out, 0, 8u);
+	out[0] = RADIANT_SEC_PROV_PAGE_FRAME;
+	out[1] = (uint8_t)((x->kind << 6) | (x->toggle << 5) | (idx & 0x1Fu));
+	if (idx == 0u) {
+		out[2] = x->len;
+		out[3] = x->subtype;
+		memcpy(out + 4, x->obj, 4u);
+		return;
+	}
+	off = 4u + 6u * ((size_t)idx - 1u);
+	n = (off + 6u <= x->len) ? 6u : (size_t)x->len - off;
+	memcpy(out + 2, x->obj + off, n);
+}
+
+static int8_t lowest_bit(uint32_t m)
+{
+	for (uint8_t i = 0u; i < 32u; i++) {
+		if ((m & (1u << i)) != 0u) {
+			return (int8_t)i;
+		}
+	}
+	return -1;
+}
+
+static void housekeeping(uint32_t now)
+{
+	const uint32_t hold = (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_HOLD_S * 1000u;
+
+	if (s.ra_open && after_or_at(now, s.ra_ms, RADIANT_SEC_PROV_PARTIAL_MS)) {
+		s.ra_open = false;
+		radiant_sec_wipe(s.ra_buf, sizeof(s.ra_buf));
+		s.stats.partial_timeouts++;
+	}
+	for (uint8_t i = 0u; i < DONE_MAX; i++) {
+		if (s.done[i].used &&
+		    after_or_at(now, s.done[i].ms, RADIANT_SEC_PROV_DONE_IGNORE_MS)) {
+			s.done[i].used = false;
+		}
+	}
+	/* HOLDING ends 30 s after the last emitted frame, hard cap 5 min from
+	 * the first (12.3.6). */
+	if (s.obj.live && s.obj.first_pass == 0u && s.obj.emitted &&
+	    (after_or_at(now, s.obj.last_ms, hold) ||
+	     after_or_at(now, s.obj.first_ms, RADIANT_SEC_PROV_HOLD_CAP_MS))) {
+		radiant_sec_wipe(&s.obj, sizeof(s.obj));
+	}
+	/* A slot's close is held for 5 min; then the slot is free. */
+	for (uint8_t i = 0u; i < SLOT_ARRAY; i++) {
+		if (s.slots[i].state == RADIANT_SEC_PROV_SLOT_HELD &&
+		    s.close[i].live && s.close[i].first_pass == 0u &&
+		    after_or_at(now, s.close[i].created_ms, RADIANT_SEC_PROV_CLOSE_HOLD_MS)) {
+			slot_free(i);
+		}
+	}
+}
+
+/* ── Session pages (12.3.7, 12.3.8) ────────────────────────────────────── */
+
+int radiant_sec_prov_page_post(enum radiant_sec_prov_page_class cls,
+			       const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
+			       uint8_t copies)
+{
+	if (page == NULL || copies == 0u ||
+	    (unsigned)cls > (unsigned)RADIANT_SEC_PROV_CLASS_DUP_REPLY) {
+		return RADIANT_SEC_EINVAL;
+	}
+	for (uint8_t i = 0u; i < QUEUE_MAX; i++) {
+		if (!s.q[i].used) {
+			s.q[i].used = true;
+			s.q[i].cls = (uint8_t)cls;
+			s.q[i].copies = copies;
+			s.q[i].seq = ++s.q_seq;
+			memcpy(s.q[i].page, page, RADIANT_SEC_PROV_PAGE_BYTES);
+			radiant_sec_prov_tx_hint = 1u;
+			return RADIANT_SEC_OK;
+		}
+	}
+	return RADIANT_SEC_EAGAIN;
+}
+
+int radiant_sec_prov_checkpoint_post(uint8_t slot,
+				     const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES])
+{
+	if (page == NULL || slot >= NSLOT) {
+		return RADIANT_SEC_EINVAL;
+	}
+	memcpy(s.ck[slot], page, RADIANT_SEC_PROV_PAGE_BYTES);
+	s.ck_pending[slot] = true;
+	s.ck_seq[slot] = ++s.q_seq;
+	radiant_sec_prov_tx_hint = 1u;
+	return RADIANT_SEC_OK;
+}
+
+/* The oldest queued page of `cls`, by the sequence of its last emission,
+ * so repeated copies interleave with other pages of the class. */
+static int8_t queue_pick(uint8_t cls)
+{
+	int8_t best = -1;
+
+	for (uint8_t i = 0u; i < QUEUE_MAX; i++) {
+		if (s.q[i].used && s.q[i].cls == cls &&
+		    (best < 0 || (int32_t)(s.q[i].seq - s.q[(uint8_t)best].seq) < 0)) {
+			best = (int8_t)i;
+		}
+	}
+	return best;
+}
+
+static bool pick_transfer(void)
+{
+	struct xfer *best = NULL;
+	uint8_t best_i = 0u;
+
+	if (s.st_pending) {
+		s.peek_kind = PICK_STATUS;
+		return true;
+	}
+	/* Closes first, in the order they were accepted: a close pre-empts an
+	 * object being sent (which resumes from its next unsent frame) and
+	 * queues behind another slot's close (12.3.6). */
+	for (uint8_t i = 0u; i < SLOT_ARRAY; i++) {
+		struct xfer *c = &s.close[i];
+
+		if (c->live && c->pending != 0u &&
+		    (best == NULL || (int32_t)(c->order - best->order) < 0)) {
+			best = c;
+			best_i = i;
+		}
+	}
+	if (best != NULL) {
+		s.peek_kind = PICK_CLOSE;
+		s.peek_index = best_i;
+		s.peek_frame = (uint8_t)lowest_bit(best->pending);
+		return true;
+	}
+	if (s.obj.live && s.obj.pending != 0u) {
+		s.peek_kind = PICK_XFER;
+		s.peek_frame = (uint8_t)lowest_bit(s.obj.pending);
+		return true;
+	}
+	return false;
+}
+
+static bool pick_other(void)
+{
+	int8_t q;
+
+	q = queue_pick(RADIANT_SEC_PROV_CLASS_ECHO_FINAL);
+	if (q < 0) {
+		q = queue_pick(RADIANT_SEC_PROV_CLASS_NOTICE);
+	}
+	if (q >= 0) {
+		s.peek_kind = PICK_QUEUE;
+		s.peek_index = (uint8_t)q;
+		return true;
+	}
+	if (pick_transfer()) {
+		return true;
+	}
+	q = queue_pick(RADIANT_SEC_PROV_CLASS_DUP_REPLY);
+	if (q >= 0) {
+		s.peek_kind = PICK_QUEUE;
+		s.peek_index = (uint8_t)q;
+		return true;
+	}
+	return false;
+}
+
+static int8_t ck_pick(void)
+{
+	int8_t best = -1;
+
+	for (uint8_t i = 0u; i < SLOT_ARRAY; i++) {
+		if (s.ck_pending[i] &&
+		    (best < 0 || (int32_t)(s.ck_seq[i] - s.ck_seq[(uint8_t)best]) < 0)) {
+			best = (int8_t)i;
+		}
+	}
+	return best;
+}
+
+static void update_hint(void)
+{
+	bool any = s.st_pending || s.ck_pending[0] || s.ck_pending[1] ||
+		   (s.obj.live && s.obj.pending != 0u) ||
+		   (s.close[0].live && s.close[0].pending != 0u) ||
+		   (s.close[1].live && s.close[1].pending != 0u);
+
+	for (uint8_t i = 0u; !any && i < QUEUE_MAX; i++) {
+		any = s.q[i].used;
+	}
+	radiant_sec_prov_tx_hint = any ? 1u : 0u;
+}
+
+bool radiant_sec_prov_tx_peek(uint32_t now_ms, uint8_t out[RADIANT_SEC_PROV_PAGE_BYTES])
+{
+	int8_t ck;
+	bool other;
+
+	s.peek_kind = PICK_NONE;
+	if (out == NULL) {
+		return false;
+	}
+	housekeeping(now_ms);
+	ck = ck_pick();
+	other = pick_other();
+	s.peek_other_pending = other;
+	/* Checkpoints first, but while anything else is pending it gets at
+	 * least one provenance slot in three (12.3.8). */
+	if (ck >= 0 && (!other || s.ck_run < 2u)) {
+		s.peek_kind = PICK_CKPT;
+		s.peek_index = (uint8_t)ck;
+	}
+	switch (s.peek_kind) {
+	case PICK_STATUS:
+		memcpy(out, s.st_frame, RADIANT_SEC_PROV_PAGE_BYTES);
+		break;
+	case PICK_CKPT:
+		memcpy(out, s.ck[s.peek_index], RADIANT_SEC_PROV_PAGE_BYTES);
+		break;
+	case PICK_QUEUE:
+		memcpy(out, s.q[s.peek_index].page, RADIANT_SEC_PROV_PAGE_BYTES);
+		break;
+	case PICK_XFER:
+		xfer_frame(&s.obj, s.peek_frame, out);
+		break;
+	case PICK_CLOSE:
+		xfer_frame(&s.close[s.peek_index], s.peek_frame, out);
+		break;
+	default:
+		update_hint();
+		return false;
+	}
+	return true;
+}
+
+static void xfer_emitted(struct xfer *x, uint8_t idx, uint32_t now)
+{
+	uint32_t bit = 1u << idx;
+
+	x->pending &= ~bit;
+	x->first_pass &= ~bit;
+	if (!x->emitted) {
+		x->emitted = true;
+		x->first_ms = now;
+	}
+	x->last_ms = now;
+}
+
+void radiant_sec_prov_tx_commit(uint32_t now_ms)
+{
+	switch (s.peek_kind) {
+	case PICK_STATUS:
+		s.st_pending = false;
+		s.stats.status_sent++;
+		break;
+	case PICK_CKPT:
+		s.ck_pending[s.peek_index] = false;
+		break;
+	case PICK_QUEUE: {
+		struct qpage *q = &s.q[s.peek_index];
+
+		if (q->copies > 1u) {
+			q->copies--;
+			q->seq = ++s.q_seq;
+		} else {
+			memset(q, 0, sizeof(*q));
+		}
+		break;
+	}
+	case PICK_XFER: {
+		xfer_emitted(&s.obj, s.peek_frame, now_ms);
+		if (s.obj.first_pass == 0u && s.obj.open_slot < SLOT_ARRAY &&
+		    s.slots[s.obj.open_slot].state == RADIANT_SEC_PROV_SLOT_OPENING) {
+			/* The opening statement's first pass is over: the session
+			 * layer sends the start notice, then checkpoints (12.3.6). */
+			s.slots[s.obj.open_slot].state = RADIANT_SEC_PROV_SLOT_OPEN;
+		}
+		break;
+	}
+	case PICK_CLOSE:
+		xfer_emitted(&s.close[s.peek_index], s.peek_frame, now_ms);
+		break;
+	default:
+		return;
+	}
+	if (s.peek_kind == PICK_CKPT) {
+		s.ck_run = s.peek_other_pending ? (uint8_t)(s.ck_run + 1u) : 0u;
+	} else {
+		s.ck_run = 0u;
+	}
+	s.peek_kind = PICK_NONE;
+	s.stats.pages_out++;
+	update_hint();
+}
+
+/* ── Requests (12.3.2-12.3.4) ──────────────────────────────────────────── */
+
+static bool done_recent(uint8_t key)
+{
+	for (uint8_t i = 0u; i < DONE_MAX; i++) {
+		if (s.done[i].used && s.done[i].key == key) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static void done_add(uint8_t key, uint32_t now)
+{
+	uint8_t victim = 0u;
+
+	for (uint8_t i = 0u; i < DONE_MAX; i++) {
+		if (!s.done[i].used) {
+			victim = i;
+			break;
+		}
+		if ((int32_t)(s.done[i].ms - s.done[victim].ms) < 0) {
+			victim = i;
+		}
+	}
+	s.done[victim].used = true;
+	s.done[victim].key = key;
+	s.done[victim].ms = now;
+}
+
+/* A new request was accepted: an object in HOLDING is dropped at once
+ * (12.3.6); a RESEND for it now gets NOT_SUPPORTED, detail 2. */
+static void preempt_holding(void)
+{
+	if (s.obj.live && s.obj.first_pass == 0u) {
+		radiant_sec_wipe(&s.obj, sizeof(s.obj));
+	}
+}
+
+static void queue_job(enum radiant_sec_prov_job_kind kind, uint8_t slot, uint8_t req,
+		      const uint8_t *data, size_t len)
+{
+	s.job.kind = kind;
+	s.job.slot = slot;
+	s.job.req = req;
+	memcpy(s.job.data, data, len);
+	s.job_waiting = true;
+	radiant_sec_prov_port_job_signal();
+}
+
+static void on_get_cert(uint32_t now, const uint8_t f[8])
+{
+	if (!all_zero(f + 3, 5u)) {
+		status(now, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2], RADIANT_SEC_PROV_NS_MALFORMED);
+		return;
+	}
+	/* An exact repeat of the request that started the object being sent or
+	 * held starts nothing (12.3.4). */
+	if (s.obj.live && s.obj.have_start && memcmp(s.obj.start_req, f, 8u) == 0) {
+		return;
+	}
+	if (device_sending()) {
+		status(now, RADIANT_SEC_PROV_ST_BUSY, f[2], 0u);
+		return;
+	}
+	preempt_holding();
+	xfer_start(&s.obj, now, RADIANT_SEC_PROV_KIND_CERT, 0x00u, s.cert,
+		   RADIANT_SEC_PROV_CERT_BYTES);
+	s.obj.have_start = true;
+	memcpy(s.obj.start_req, f, 8u);
+}
+
+static void on_resend(uint32_t now, const uint8_t f[8])
+{
+	uint8_t kind = f[3] >> 6;
+	uint8_t toggle = (f[3] >> 5) & 1u;
+	uint8_t slot = (f[3] >> 4) & 1u;
+	uint32_t mask = get_u32le(f + 4);
+	struct xfer *x = NULL;
+	uint8_t key[6];
+
+	if ((f[3] & 0x0Fu) != 0u ||
+	    (kind != RADIANT_SEC_PROV_KIND_CLOSE && slot != 0u)) {
+		status(now, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2], RADIANT_SEC_PROV_NS_MALFORMED);
+		return;
+	}
+	if (kind == RADIANT_SEC_PROV_KIND_CLOSE) {
+		if (slot < NSLOT && s.close[slot].live && s.close[slot].toggle == toggle) {
+			x = &s.close[slot];
+		}
+	} else if (kind != RADIANT_SEC_PROV_KIND_STATUS && s.obj.live &&
+		   s.obj.kind == kind && s.obj.toggle == toggle) {
+		x = &s.obj;
+	}
+	if (x == NULL) {
+		status(now, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2], RADIANT_SEC_PROV_NS_NOT_HELD);
+		return;
+	}
+	key[0] = f[2];
+	memcpy(key + 1, f + 3, 5u);
+	/* An exact repeat (same transfer id and payload, after a lost ACK) is
+	 * ignored and counts once toward the cap (12.3.3). */
+	if (x->have_resend && memcmp(x->last_resend, key, sizeof(key)) == 0) {
+		return;
+	}
+	if (x->resends >= CONFIG_RADIANT_SEC_PROVENANCE_RESEND_MAX) {
+		status(now, RADIANT_SEC_PROV_ST_RATE_LIMITED, f[2], 255u);
+		return;
+	}
+	x->resends++;
+	x->have_resend = true;
+	memcpy(x->last_resend, key, sizeof(key));
+	x->pending |= mask & frames_mask(x->nframes);
+}
+
+static void on_session_ctl(const uint8_t f[8])
+{
+	uint8_t slot = f[3] >> 7;
+	enum radiant_sec_prov_slot_state st =
+		(slot < NSLOT) ? s.slots[slot].state : RADIANT_SEC_PROV_SLOT_FREE;
+
+	/* A control frame naming a slot with no open session is dropped before
+	 * any MAC evaluation (12.1.10 rule 6). The verification itself, the
+	 * duplicate rule, the release and F_dev are the session layer's
+	 * (provenance package 7a); until it exists every control frame is
+	 * dropped here, with nothing charged and no reply. */
+	(void)st;
+	s.stats.ctl_dropped++;
+}
+
+/* The checkpoint load of a T code, in sixteenths of a page per second:
+ * one page every 2^(c+1) s. */
+static uint8_t t_load16(uint8_t t)
+{
+	return (uint8_t)(8u >> t);
+}
+
+static void on_open_complete(uint32_t now, uint8_t req, const uint8_t *p)
+{
+	uint8_t tbyte = p[64];
+	uint8_t want;
+	uint8_t granted;
+	uint32_t load = 0u;
+	int8_t slot = -1;
+	uint32_t wait;
+
+	if ((tbyte & 0xFCu) != 0u || all_zero(p, RADIANT_SEC_PROV_PUB_XY_BYTES)) {
+		/* Reserved bits, or the identity (which has no X || Y encoding:
+		 * the all-zero string is what one would send). The full curve
+		 * check runs in the worker before anything is generated. */
+		status(now, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, req, RADIANT_SEC_PROV_NS_MALFORMED);
+		return;
+	}
+	if (device_sending()) {
+		status(now, RADIANT_SEC_PROV_ST_BUSY, req, 0u);
+		return;
+	}
+	for (uint8_t i = 0u; i < NSLOT; i++) {
+		enum radiant_sec_prov_slot_state st = s.slots[i].state;
+
+		if (st == RADIANT_SEC_PROV_SLOT_OPENING || st == RADIANT_SEC_PROV_SLOT_OPEN) {
+			load += t_load16(s.slots[i].t);
+		} else if (st == RADIANT_SEC_PROV_SLOT_FREE && slot < 0) {
+			slot = (int8_t)i;
+		}
+	}
+	want = tbyte & 0x03u;
+	granted = (want > s.cfg.floor_t) ? want : s.cfg.floor_t;
+	while (granted < 3u && load + t_load16(granted) > s.cfg.budget16) {
+		granted++;
+	}
+	if (slot < 0 || load + t_load16(granted) > s.cfg.budget16) {
+		status(now, RADIANT_SEC_PROV_ST_SLOTS_FULL, req, 0u);
+		return;
+	}
+	wait = limit_wait_s(s.have_open, s.open_ms, now,
+			    CONFIG_RADIANT_SEC_PROVENANCE_OPEN_INTERVAL_S);
+	if (wait == 0u) {
+		wait = limit_wait_s(s.have_sig, s.sig_ms, now,
+				    CONFIG_RADIANT_SEC_PROVENANCE_SIG_INTERVAL_S);
+	}
+	if (wait != 0u) {
+		status(now, RADIANT_SEC_PROV_ST_RATE_LIMITED, req, (uint8_t)wait);
+		return;
+	}
+	s.have_open = true;
+	s.open_ms = now;
+	s.have_sig = true;
+	s.sig_ms = now;
+	preempt_holding();
+	s.slots[(uint8_t)slot].state = RADIANT_SEC_PROV_SLOT_OPENING;
+	s.slots[(uint8_t)slot].t = granted;
+	queue_job(RADIANT_SEC_PROV_JOB_OPEN, (uint8_t)slot, req, p, REASM_BYTES);
+}
+
+static void on_statement_complete(uint32_t now, uint8_t req, const uint8_t *p)
+{
+	uint32_t wait;
+
+	if (!all_zero(p, 4u)) {
+		status(now, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, req, RADIANT_SEC_PROV_NS_MALFORMED);
+		return;
+	}
+	if (device_sending()) {
+		status(now, RADIANT_SEC_PROV_ST_BUSY, req, 0u);
+		return;
+	}
+	wait = limit_wait_s(s.have_sig, s.sig_ms, now,
+			    CONFIG_RADIANT_SEC_PROVENANCE_SIG_INTERVAL_S);
+	if (wait != 0u) {
+		status(now, RADIANT_SEC_PROV_ST_RATE_LIMITED, req, (uint8_t)wait);
+		return;
+	}
+	s.have_sig = true;
+	s.sig_ms = now;
+	preempt_holding();
+	queue_job(RADIANT_SEC_PROV_JOB_STATEMENT, 0u, req, p + 4,
+		  RADIANT_SEC_PROV_NONCE_BYTES);
+}
+
+static void on_multi(uint32_t now, const uint8_t f[8], uint8_t idx, uint8_t count)
+{
+	uint8_t key = f[2];
+
+	/* After a request completes, frames with the same (op, transfer id)
+	 * are ignored for 10 s: a late repeat of the final frame creates
+	 * nothing (12.3.4). */
+	if (done_recent(key)) {
+		return;
+	}
+	if (s.ra_open && s.ra_key != key) {
+		/* One buffer. A different requester waits (12.3.4). */
+		status(now, RADIANT_SEC_PROV_ST_BUSY, key, 0u);
+		return;
+	}
+	if (!s.ra_open) {
+		if (idx != 0u) {
+			return; /* only index 0 opens the buffer */
+		}
+		s.ra_open = true;
+		s.ra_key = key;
+		s.ra_count = count;
+		s.ra_mask = 0u;
+		memset(s.ra_buf, 0, sizeof(s.ra_buf));
+	}
+	s.ra_ms = now;
+	if ((s.ra_mask & (1u << idx)) == 0u) {
+		/* Idempotent: a duplicate frame (a lost ACK) changes nothing;
+		 * the first copy of each index stands. */
+		memcpy(s.ra_buf + 5u * idx, f + 3, 5u);
+		s.ra_mask |= 1u << idx;
+	}
+	if (s.ra_mask != frames_mask(s.ra_count)) {
+		return;
+	}
+	s.ra_open = false;
+	done_add(key, now);
+	if ((key >> 4) == RADIANT_SEC_PROV_OP_GET_STATEMENT) {
+		on_statement_complete(now, key, s.ra_buf);
+	} else {
+		on_open_complete(now, key, s.ra_buf);
+	}
+	radiant_sec_wipe(s.ra_buf, sizeof(s.ra_buf));
+}
+
+enum radiant_sec_prov_rx radiant_sec_prov_rx(uint32_t now_ms,
+					     const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES])
+{
+	uint8_t idx;
+	uint8_t count;
+	uint8_t op;
+	uint8_t want;
+
+	if (frame == NULL || frame[0] != RADIANT_SEC_PROV_PAGE_FRAME ||
+	    !radiant_sec_prov_serving()) {
+		return RADIANT_SEC_PROV_RX_NOT_MINE;
+	}
+	s.stats.frames_in++;
+	housekeeping(now_ms);
+
+	idx = frame[1] >> 4;
+	count = (uint8_t)((frame[1] & 0x0Fu) + 1u);
+	op = frame[2] >> 4;
+
+	/* SESSION_CTL is exempt from the request-frame limit, so a close is
+	 * never refused (12.3.10). */
+	if (op != RADIANT_SEC_PROV_OP_SESSION_CTL && !bucket_take(now_ms)) {
+		update_hint();
+		return RADIANT_SEC_PROV_RX_TAKEN;
+	}
+
+	want = op_frames(op);
+	if (want == 0u) {
+		/* Unknown op: NOT_SUPPORTED, detail 0, and nothing else
+		 * (12.1.13). */
+		status(now_ms, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, frame[2],
+		       RADIANT_SEC_PROV_NS_UNKNOWN_OP);
+	} else if (count != want || idx >= count) {
+		status(now_ms, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, frame[2],
+		       RADIANT_SEC_PROV_NS_MALFORMED);
+	} else {
+		switch (op) {
+		case RADIANT_SEC_PROV_OP_GET_CERT:
+			on_get_cert(now_ms, frame);
+			break;
+		case RADIANT_SEC_PROV_OP_RESEND:
+			on_resend(now_ms, frame);
+			break;
+		case RADIANT_SEC_PROV_OP_SESSION_CTL:
+			on_session_ctl(frame);
+			break;
+		default:
+			on_multi(now_ms, frame, idx, count);
+			break;
+		}
+	}
+	update_hint();
+	return RADIANT_SEC_PROV_RX_TAKEN;
+}
+
+/* ── Jobs ──────────────────────────────────────────────────────────────── */
+
+bool radiant_sec_prov_job_ready(void)
+{
+	return (s.job_waiting && !s.job_running) ||
+	       (!s.close_running && (s.close_waiting[0] || s.close_waiting[1]));
+}
+
+/* Offsets inside the TBS layouts (12.1.6). */
+#define TBS_HEAD        (2u * RADIANT_SEC_PROV_LABEL_BYTES + 4u + 2u)  /* 70 */
+#define TBS_PLAIN_MAN   (TBS_HEAD + RADIANT_SEC_PROV_NONCE_BYTES)       /* 86 */
+#define TBS_OPEN_MAN    (TBS_HEAD + 64u + RADIANT_SEC_PROV_CONTEXT_BYTES) /* 149 */
+#define TBS_OPEN_EPH    (TBS_OPEN_MAN + RADIANT_SEC_PROV_MANIFEST_BYTES)  /* 203 */
+#define TBS_OPEN_SB     (TBS_OPEN_EPH + RADIANT_SEC_PROV_PUB_C_BYTES)     /* 236 */
+#define TBS_CLOSE_MAN   (TBS_HEAD + RADIANT_SEC_PROV_HASH_BYTES)          /* 102 */
+#define TBS_CLOSE_TAIL  (TBS_CLOSE_MAN + RADIANT_SEC_PROV_MANIFEST_BYTES) /* 156 */
+
+static void tbs_head(uint8_t *t, enum radiant_sec_prov_label label, uint8_t subtype,
+		     uint8_t op)
+{
+	radiant_sec_prov_label(label, t);
+	memcpy(t + 32u, s.cert_hash, 32u);
+	memcpy(t + 64u, s.cfg.channel_id, 4u);
+	t[68] = subtype;
+	t[69] = op;
+}
+
+int radiant_sec_prov_job_begin(uint32_t now_ms, struct radiant_sec_prov_job *job)
+{
+	uint8_t man[RADIANT_SEC_PROV_MANIFEST_BYTES];
+	enum radiant_sec_prov_job_kind kind = RADIANT_SEC_PROV_JOB_NONE;
+	uint8_t slot = 0u;
+	int rc;
+
+	ARG_UNUSED(now_ms);
+	if (job == NULL) {
+		return RADIANT_SEC_EINVAL;
+	}
+	/* A close goes first: it is never BUSY (12.3.6). */
+	if (!s.close_running) {
+		for (uint8_t i = 0u; i < SLOT_ARRAY; i++) {
+			if (s.close_waiting[i]) {
+				kind = RADIANT_SEC_PROV_JOB_CLOSE;
+				slot = i;
+				break;
+			}
+		}
+	}
+	if (kind == RADIANT_SEC_PROV_JOB_NONE && s.job_waiting && !s.job_running) {
+		kind = s.job.kind;
+		slot = s.job.slot;
+	}
+	if (kind == RADIANT_SEC_PROV_JOB_NONE) {
+		return RADIANT_SEC_ENOKEY;
+	}
+
+	/* Latch every crossed boundary and take the manifest (12.1.8 point
+	 * 3); the glue may ask to wait for the covering update. */
+	rc = radiant_sec_prov_port_manifest(man);
+	if (rc != RADIANT_SEC_OK) {
+		radiant_sec_wipe(man, sizeof(man));
+		return (rc == RADIANT_SEC_EAGAIN) ? RADIANT_SEC_EAGAIN : rc;
+	}
+	/* The counters this module owns. Assigned here, in signing order, one
+	 * per signed object and never reused (12.1.5): within a session the
+	 * open's is lowest and the close's highest. */
+	s.stmt_ctr++;
+	put_u32le(man + RADIANT_SEC_PROV_MAN_BOOT_CTR, s.boot_counter);
+	put_u32le(man + RADIANT_SEC_PROV_MAN_STMT_CTR, s.stmt_ctr);
+
+	memset(job, 0, sizeof(*job));
+	job->kind = kind;
+	job->slot = slot;
+	job->generation = s.generation;
+	switch (kind) {
+	case RADIANT_SEC_PROV_JOB_STATEMENT:
+		tbs_head(job->tbs, man[RADIANT_SEC_PROV_MAN_VOUCH] == 0u
+				   ? RADIANT_SEC_PROV_LABEL_STMT : RADIANT_SEC_PROV_LABEL_STMT_NEG,
+			 RADIANT_SEC_PROV_SUBTYPE_PLAIN, RADIANT_SEC_PROV_OP_GET_STATEMENT);
+		memcpy(job->tbs + TBS_HEAD, s.job.data, RADIANT_SEC_PROV_NONCE_BYTES);
+		memcpy(job->tbs + TBS_PLAIN_MAN, man, sizeof(man));
+		job->tbs_len = RADIANT_SEC_PROV_TBS_PLAIN_BYTES;
+		job->req = s.job.req;
+		s.job_running = true;
+		break;
+	case RADIANT_SEC_PROV_JOB_OPEN:
+		tbs_head(job->tbs, man[RADIANT_SEC_PROV_MAN_VOUCH] == 0u
+				   ? RADIANT_SEC_PROV_LABEL_STMT : RADIANT_SEC_PROV_LABEL_STMT_NEG,
+			 RADIANT_SEC_PROV_SUBTYPE_OPEN, RADIANT_SEC_PROV_OP_OPEN_SESSION);
+		memcpy(job->peer_xy, s.job.data, RADIANT_SEC_PROV_PUB_XY_BYTES);
+		memcpy(job->tbs + TBS_HEAD, s.job.data, RADIANT_SEC_PROV_PUB_XY_BYTES);
+		memcpy(job->tbs + TBS_HEAD + 64u, s.job.data + 65u,
+		       RADIANT_SEC_PROV_CONTEXT_BYTES);
+		memcpy(job->tbs + TBS_OPEN_MAN, man, sizeof(man));
+		job->tbs[TBS_OPEN_SB] = (uint8_t)((slot & 1u) | (s.slots[slot].t << 1));
+		job->tbs_len = RADIANT_SEC_PROV_TBS_OPEN_BYTES;
+		job->req = s.job.req;
+		s.job_running = true;
+		break;
+	case RADIANT_SEC_PROV_JOB_CLOSE: {
+		const uint8_t *tail = s.close_tail[slot];
+		bool neg = man[RADIANT_SEC_PROV_MAN_VOUCH] != 0u || tail[8] != 0u;
+
+		tbs_head(job->tbs, neg ? RADIANT_SEC_PROV_LABEL_CLOSE_NEG
+				       : RADIANT_SEC_PROV_LABEL_CLOSE,
+			 RADIANT_SEC_PROV_SUBTYPE_CLOSE, RADIANT_SEC_PROV_OP_SESSION_CTL);
+		memcpy(job->tbs + TBS_HEAD, s.slots[slot].open_hash, RADIANT_SEC_PROV_HASH_BYTES);
+		memcpy(job->tbs + TBS_CLOSE_MAN, man, sizeof(man));
+		memcpy(job->tbs + TBS_CLOSE_TAIL, tail, RADIANT_SEC_PROV_CLOSE_TAIL_BYTES);
+		job->tbs_len = RADIANT_SEC_PROV_TBS_CLOSE_BYTES;
+		job->req = s.close_req[slot];
+		s.close_running = true;
+		break;
+	}
+	default:
+		break;
+	}
+	radiant_sec_wipe(man, sizeof(man));
+	return RADIANT_SEC_OK;
+}
+
+void radiant_sec_prov_job_run(struct radiant_sec_prov_job *job)
+{
+	uint8_t label[RADIANT_SEC_PROV_LABEL_BYTES];
+	uint8_t z[RADIANT_SEC_PROV_HASH_BYTES];
+	int rc = RADIANT_SEC_OK;
+
+	if (job == NULL) {
+		return;
+	}
+	if (job->kind == RADIANT_SEC_PROV_JOB_OPEN) {
+		/* The verifier's key is validated before anything is generated
+		 * (12.1.6): off the curve or the identity is refused. */
+		rc = radiant_sec_prov_crypto_peer_check(job->peer_xy);
+		if (rc == RADIANT_SEC_OK) {
+			rc = radiant_sec_prov_crypto_eph_ecdh(job->peer_xy, job->eph_pub_c, z);
+		}
+		if (rc == RADIANT_SEC_OK) {
+			memcpy(job->tbs + TBS_OPEN_EPH, job->eph_pub_c,
+			       RADIANT_SEC_PROV_PUB_C_BYTES);
+			rc = radiant_sec_prov_crypto_sha256(job->tbs, job->tbs_len,
+							    job->open_hash);
+		}
+		if (rc == RADIANT_SEC_OK) {
+			/* 12.1.7: PRK = HKDF-Extract(label_kdf, Z),
+			 * OKM = HKDF-Expand(PRK, open_hash, 32). */
+			radiant_sec_prov_label(RADIANT_SEC_PROV_LABEL_KDF, label);
+			rc = radiant_sec_prov_crypto_hkdf(label, sizeof(label), z, sizeof(z),
+							  job->open_hash,
+							  sizeof(job->open_hash),
+							  job->okm, sizeof(job->okm));
+		}
+		radiant_sec_wipe(z, sizeof(z));
+	}
+	if (rc == RADIANT_SEC_OK) {
+		rc = radiant_sec_prov_crypto_sign(job->tbs, job->tbs_len, job->sig);
+	}
+	job->rc = rc;
+}
+
+static void finish_open(uint32_t now, struct radiant_sec_prov_job *job)
+{
+	struct slot *sl = &s.slots[job->slot];
+	uint8_t obj[RADIANT_SEC_PROV_OBJ_OPEN_BYTES];
+	int rc;
+
+	if (sl->state != RADIANT_SEC_PROV_SLOT_OPENING) {
+		return;
+	}
+	if (job->rc != RADIANT_SEC_OK) {
+		slot_free(job->slot);
+		if (job->rc == RADIANT_SEC_EINVAL) {
+			status(now, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, job->req,
+			       RADIANT_SEC_PROV_NS_MALFORMED);
+		} else {
+			s.stats.job_failures++;
+		}
+		return;
+	}
+	rc = radiant_sec_key_import(&sl->d2v, job->okm, 128u);
+	sl->have_d2v = (rc == RADIANT_SEC_OK);
+	if (rc == RADIANT_SEC_OK) {
+		rc = radiant_sec_key_import(&sl->v2d, job->okm + 16, 128u);
+		sl->have_v2d = (rc == RADIANT_SEC_OK);
+	}
+	if (rc != RADIANT_SEC_OK) {
+		slot_free(job->slot);
+		s.stats.job_failures++;
+		return;
+	}
+	memcpy(sl->open_hash, job->open_hash, sizeof(sl->open_hash));
+	/* manifest || device_eph_pub || session_byte || signature (12.1.6). */
+	memcpy(obj, job->tbs + TBS_OPEN_MAN, RADIANT_SEC_PROV_MANIFEST_BYTES);
+	memcpy(obj + 54u, job->eph_pub_c, RADIANT_SEC_PROV_PUB_C_BYTES);
+	obj[87] = job->tbs[TBS_OPEN_SB];
+	memcpy(obj + 88u, job->sig, RADIANT_SEC_PROV_SIG_BYTES);
+	xfer_start(&s.obj, now, RADIANT_SEC_PROV_KIND_STATEMENT, RADIANT_SEC_PROV_SUBTYPE_OPEN,
+		   obj, sizeof(obj));
+	s.obj.open_slot = job->slot;
+	s.stats.signatures++;
+	radiant_sec_wipe(obj, sizeof(obj));
+}
+
+static void finish_close(uint32_t now, struct radiant_sec_prov_job *job)
+{
+	struct slot *sl = &s.slots[job->slot];
+	struct xfer *c = &s.close[job->slot];
+	uint8_t obj[RADIANT_SEC_PROV_OBJ_CLOSE_BYTES];
+
+	s.close_running = false;
+	if (sl->state != RADIANT_SEC_PROV_SLOT_CLOSING) {
+		s.close_waiting[job->slot] = false;
+		return;
+	}
+	if (job->rc != RADIANT_SEC_OK) {
+		s.stats.job_failures++;
+		/* A close is never refused: try again, a bounded number of
+		 * times; then the slot is ended without one. */
+		if (++sl->close_retries < 3u) {
+			radiant_sec_prov_port_job_signal();
+			return;
+		}
+		s.close_waiting[job->slot] = false;
+		slot_free(job->slot);
+		return;
+	}
+	s.close_waiting[job->slot] = false;
+	/* manifest || close_tail || signature (12.1.11). */
+	memcpy(obj, job->tbs + TBS_CLOSE_MAN, RADIANT_SEC_PROV_MANIFEST_BYTES);
+	memcpy(obj + 54u, job->tbs + TBS_CLOSE_TAIL, RADIANT_SEC_PROV_CLOSE_TAIL_BYTES);
+	memcpy(obj + 63u, job->sig, RADIANT_SEC_PROV_SIG_BYTES);
+	xfer_start(c, now, RADIANT_SEC_PROV_KIND_CLOSE, RADIANT_SEC_PROV_SUBTYPE_CLOSE,
+		   obj, sizeof(obj));
+	c->order = ++s.close_order;
+	sl->state = RADIANT_SEC_PROV_SLOT_HELD;
+	radiant_sec_wipe(sl->open_hash, sizeof(sl->open_hash));
+	s.stats.signatures++;
+	radiant_sec_wipe(obj, sizeof(obj));
+}
+
+void radiant_sec_prov_job_finish(uint32_t now_ms, struct radiant_sec_prov_job *job)
+{
+	if (job == NULL) {
+		return;
+	}
+	if (job->generation != s.generation) {
+		/* Begun before a reset: the state it belongs to is gone. */
+		radiant_sec_wipe(job, sizeof(*job));
+		return;
+	}
+	housekeeping(now_ms);
+	switch (job->kind) {
+	case RADIANT_SEC_PROV_JOB_STATEMENT: {
+		uint8_t obj[RADIANT_SEC_PROV_OBJ_PLAIN_BYTES];
+
+		s.job_waiting = false;
+		s.job_running = false;
+		if (job->rc != RADIANT_SEC_OK) {
+			s.stats.job_failures++;
+			break;
+		}
+		/* manifest || signature (12.1.6). */
+		memcpy(obj, job->tbs + TBS_PLAIN_MAN, RADIANT_SEC_PROV_MANIFEST_BYTES);
+		memcpy(obj + 54u, job->sig, RADIANT_SEC_PROV_SIG_BYTES);
+		xfer_start(&s.obj, now_ms, RADIANT_SEC_PROV_KIND_STATEMENT,
+			   RADIANT_SEC_PROV_SUBTYPE_PLAIN, obj, sizeof(obj));
+		s.stats.signatures++;
+		radiant_sec_wipe(obj, sizeof(obj));
+		break;
+	}
+	case RADIANT_SEC_PROV_JOB_OPEN:
+		s.job_waiting = false;
+		s.job_running = false;
+		finish_open(now_ms, job);
+		break;
+	case RADIANT_SEC_PROV_JOB_CLOSE:
+		finish_close(now_ms, job);
+		break;
+	default:
+		break;
+	}
+	radiant_sec_wipe(job, sizeof(*job));
+	if (radiant_sec_prov_job_ready()) {
+		radiant_sec_prov_port_job_signal();
+	}
+	update_hint();
+}
+
+/* ── The session table ─────────────────────────────────────────────────── */
+
+enum radiant_sec_prov_slot_state radiant_sec_prov_slot_state(uint8_t slot)
+{
+	return (slot < NSLOT) ? s.slots[slot].state : RADIANT_SEC_PROV_SLOT_FREE;
+}
+
+uint8_t radiant_sec_prov_slot_t(uint8_t slot)
+{
+	if (slot >= NSLOT || (s.slots[slot].state != RADIANT_SEC_PROV_SLOT_OPEN &&
+			      s.slots[slot].state != RADIANT_SEC_PROV_SLOT_OPENING)) {
+		return 0xFFu;
+	}
+	return s.slots[slot].t;
+}
+
+const struct radiant_sec_key *radiant_sec_prov_slot_k_d2v(uint8_t slot)
+{
+	if (slot >= NSLOT || s.slots[slot].state != RADIANT_SEC_PROV_SLOT_OPEN ||
+	    !s.slots[slot].have_d2v) {
+		return NULL;
+	}
+	return &s.slots[slot].d2v;
+}
+
+const struct radiant_sec_key *radiant_sec_prov_slot_k_v2d(uint8_t slot)
+{
+	enum radiant_sec_prov_slot_state st;
+
+	if (slot >= NSLOT || !s.slots[slot].have_v2d) {
+		return NULL;
+	}
+	st = s.slots[slot].state;
+	return (st == RADIANT_SEC_PROV_SLOT_OPEN || st == RADIANT_SEC_PROV_SLOT_HELD ||
+		st == RADIANT_SEC_PROV_SLOT_CLOSING) ? &s.slots[slot].v2d : NULL;
+}
+
+int radiant_sec_prov_close_accept(uint32_t now_ms, uint8_t slot,
+				  const uint8_t close_tail[RADIANT_SEC_PROV_CLOSE_TAIL_BYTES])
+{
+	struct slot *sl;
+
+	ARG_UNUSED(now_ms);
+	if (slot >= NSLOT || close_tail == NULL) {
+		return RADIANT_SEC_EINVAL;
+	}
+	sl = &s.slots[slot];
+	if (sl->state != RADIANT_SEC_PROV_SLOT_OPEN) {
+		return RADIANT_SEC_ESTATE;
+	}
+	memcpy(s.close_tail[slot], close_tail, RADIANT_SEC_PROV_CLOSE_TAIL_BYTES);
+	s.close_req[slot] = (uint8_t)((RADIANT_SEC_PROV_OP_SESSION_CTL << 4));
+	s.ck_pending[slot] = false;
+	sl->state = RADIANT_SEC_PROV_SLOT_CLOSING;
+	sl->close_retries = 0u;
+	/* Only K_v2d (and n_last, the session layer's) outlives the session
+	 * while its close is held (12.1.7). */
+	if (sl->have_d2v) {
+		radiant_sec_key_destroy(&sl->d2v);
+		sl->have_d2v = false;
+	}
+	s.close_waiting[slot] = true;
+	radiant_sec_prov_port_job_signal();
+	update_hint();
+	return RADIANT_SEC_OK;
+}
+
+int radiant_sec_prov_slot_release(uint8_t slot)
+{
+	if (slot >= NSLOT || s.slots[slot].state != RADIANT_SEC_PROV_SLOT_HELD) {
+		return RADIANT_SEC_ESTATE;
+	}
+	slot_free(slot);
+	update_hint();
+	return RADIANT_SEC_OK;
+}
+
+int radiant_sec_prov_slot_end(uint8_t slot)
+{
+	struct slot *sl;
+
+	if (slot >= NSLOT) {
+		return RADIANT_SEC_EINVAL;
+	}
+	sl = &s.slots[slot];
+	if (sl->state != RADIANT_SEC_PROV_SLOT_OPEN) {
+		return RADIANT_SEC_ESTATE;
+	}
+	slot_wipe_keys(sl, false);
+	s.ck_pending[slot] = false;
+	sl->state = RADIANT_SEC_PROV_SLOT_TERMINAL;
+	update_hint();
+	return RADIANT_SEC_OK;
+}
+
+void radiant_sec_prov_slot_terminal_sent(uint8_t slot)
+{
+	if (slot < NSLOT && s.slots[slot].state == RADIANT_SEC_PROV_SLOT_TERMINAL) {
+		slot_free(slot);
+	}
+}
+
+/* ── Session MAC inputs (12.1.9) ───────────────────────────────────────── */
+
+static int mac(const struct radiant_sec_key *k, uint8_t *in, size_t len,
+	       uint8_t tag[RADIANT_SEC_BLOCK_BYTES])
+{
+	int rc;
+
+	if (k == NULL || tag == NULL) {
+		return RADIANT_SEC_EINVAL;
+	}
+	rc = radiant_sec_cmac(k, in, len, tag);
+	radiant_sec_wipe(in, len);
+	return rc;
+}
+
+static size_t mac_head(uint8_t *in, uint8_t dir, uint8_t type, uint8_t slot)
+{
+	in[0] = RADIANT_SEC_DOM_PROVENANCE;
+	in[1] = dir;
+	in[2] = type;
+	in[3] = slot;
+	return 4u;
+}
+
+int radiant_sec_prov_mac_checkpoint(const struct radiant_sec_key *k, uint8_t slot,
+				    uint32_t tick, uint8_t t_code, uint32_t acc,
+				    uint16_t epoch, uint8_t tag[RADIANT_SEC_BLOCK_BYTES])
+{
+	uint8_t in[15];
+	size_t n = mac_head(in, 0x05u, 0x00u, slot);
+
+	put_u32le(in + n, tick);
+	n += 4u;
+	in[n++] = t_code;
+	put_u32le(in + n, acc);
+	n += 4u;
+	in[n++] = (uint8_t)epoch;
+	in[n++] = (uint8_t)(epoch >> 8);
+	return mac(k, in, n, tag);
+}
+
+int radiant_sec_prov_mac_state(const struct radiant_sec_key *k, uint8_t slot,
+			       uint32_t eff_tick, uint16_t epoch,
+			       uint8_t tag[RADIANT_SEC_BLOCK_BYTES])
+{
+	uint8_t in[10];
+	size_t n = mac_head(in, 0x05u, 0x01u, slot);
+
+	put_u32le(in + n, eff_tick);
+	n += 4u;
+	in[n++] = (uint8_t)epoch;
+	in[n++] = (uint8_t)(epoch >> 8);
+	return mac(k, in, n, tag);
+}
+
+int radiant_sec_prov_mac_t_change(const struct radiant_sec_key *k, uint8_t slot,
+				  uint32_t eff_tick, uint8_t granted_t,
+				  uint8_t refused, uint8_t end_reason,
+				  uint32_t counter, uint8_t tag[RADIANT_SEC_BLOCK_BYTES])
+{
+	uint8_t in[15];
+	size_t n = mac_head(in, 0x05u, 0x02u, slot);
+
+	put_u32le(in + n, eff_tick);
+	n += 4u;
+	in[n++] = granted_t;
+	in[n++] = refused;
+	in[n++] = end_reason;
+	put_u32le(in + n, counter);
+	n += 4u;
+	return mac(k, in, n, tag);
+}
+
+int radiant_sec_prov_mac_echo(const struct radiant_sec_key *k, uint8_t slot,
+			      uint32_t counter, uint32_t device_time,
+			      uint8_t tag[RADIANT_SEC_BLOCK_BYTES])
+{
+	uint8_t in[12];
+	size_t n = mac_head(in, 0x05u, 0x03u, slot);
+
+	put_u32le(in + n, counter);
+	n += 4u;
+	put_u32le(in + n, device_time);
+	n += 4u;
+	return mac(k, in, n, tag);
+}
+
+int radiant_sec_prov_mac_final(const struct radiant_sec_key *k, uint8_t slot,
+			       uint32_t counter, uint32_t device_time,
+			       uint32_t acc, uint16_t epoch,
+			       uint8_t tag[RADIANT_SEC_BLOCK_BYTES])
+{
+	uint8_t in[18];
+	size_t n = mac_head(in, 0x05u, 0x04u, slot);
+
+	put_u32le(in + n, counter);
+	n += 4u;
+	put_u32le(in + n, device_time);
+	n += 4u;
+	put_u32le(in + n, acc);
+	n += 4u;
+	in[n++] = (uint8_t)epoch;
+	in[n++] = (uint8_t)(epoch >> 8);
+	return mac(k, in, n, tag);
+}
+
+int radiant_sec_prov_mac_control(const struct radiant_sec_key *k, uint8_t sub_op,
+				 uint8_t slot, uint8_t t_code, uint32_t counter,
+				 uint8_t tag[RADIANT_SEC_BLOCK_BYTES])
+{
+	uint8_t in[9];
+	size_t n = 0u;
+
+	/* control = dom || 0x06 || sub_op || slot || T_code || counter. */
+	in[n++] = RADIANT_SEC_DOM_PROVENANCE;
+	in[n++] = 0x06u;
+	in[n++] = sub_op;
+	in[n++] = slot;
+	in[n++] = t_code;
+	put_u32le(in + n, counter);
+	n += 4u;
+	return mac(k, in, n, tag);
+}
+
+/* ── Introspection ─────────────────────────────────────────────────────── */
+
+void radiant_sec_prov_get_stats(struct radiant_sec_prov_stats *out)
+{
+	if (out != NULL) {
+		*out = s.stats;
+	}
+}
+
+bool radiant_sec_prov_cert(uint8_t out[RADIANT_SEC_PROV_CERT_BYTES])
+{
+	if (!s.have_cert || out == NULL) {
+		return false;
+	}
+	memcpy(out, s.cert, RADIANT_SEC_PROV_CERT_BYTES);
+	return true;
+}
+
+uint32_t radiant_sec_prov_boot_counter(void)
+{
+	return s.boot_counter;
+}
+
+uint32_t radiant_sec_prov_statement_counter(void)
+{
+	return s.stmt_ctr;
+}
+
+#endif /* CONFIG_RADIANT_SEC_PROVENANCE */

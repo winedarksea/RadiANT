@@ -1910,17 +1910,21 @@ config RADIANT_SEC_PROVENANCE
 	default n
 	depends on RADIANT_SEC
 	help
-	  Device provenance: a power-producing node signs a certificate and
+	  Device provenance: a measuring node signs a certificate and
 	  statements about its own measurements, and a race verifier checks
 	  them over the node's existing ANT+ channel. docs/radiant-security.md
 	  section 12 is normative and ADR 0026 (docs/decisions/0026-*) records
 	  the decisions behind it.
 
-	  What compiles under it so far: the FE-C master's slot-3 seam
-	  (radiant_profile_fec_tx_set_ext(), section 12.3.11's F1 to F5),
-	  which transmits exactly as without the symbol while no client is
-	  attached. The device core, the PSA crypto seam, the profile glue
-	  and their sub-symbols arrive with the code that uses them.
+	  Compiles the kernel-free device core (src/radiant_sec_provenance.c:
+	  certificate boot check, statement builder, request reassembly, frame
+	  segmentation, transfer state machine, session table, rate limits,
+	  session MAC inputs) and the node port
+	  (src/node/radiant_node_provenance.c: the worker thread, the request
+	  intercept and the "atk"/"atc"/"atb" records). The node port needs a
+	  radiant_node_nvm.h backend, exactly as RADIANT_NODE_IDENT does: a build
+	  with none fails to link. It also needs a crypto backend
+	  (RADIANT_SEC_PROVENANCE_PSA below, or a test double).
 
 	  Off by default, and no dongle image turns it on: a dongle relays
 	  provenance frames as ordinary ANT messages and holds no device key.
@@ -1932,6 +1936,142 @@ config RADIANT_SEC_PROVENANCE
 	  trainer's absent:CONFIG_RADIANT_NODE_IDENT_SELF_PROVISION) and
 	  displace the refusing radiant_sec_rng() stub. Provenance takes its
 	  random numbers through its own PSA seam.
+
+if RADIANT_SEC_PROVENANCE
+
+config RADIANT_SEC_PROVENANCE_PSA
+	bool "P-256, SHA-256 and HKDF through the PSA Crypto API"
+	default y
+	select PSA_CRYPTO
+	select PSA_WANT_ALG_ECDSA
+	select PSA_WANT_ALG_DETERMINISTIC_ECDSA
+	select PSA_WANT_ALG_ECDH
+	select PSA_WANT_ALG_SHA_256
+	select PSA_WANT_ALG_HMAC
+	select PSA_WANT_ALG_HKDF
+	select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_GENERATE
+	select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_IMPORT
+	select PSA_WANT_KEY_TYPE_ECC_KEY_PAIR_EXPORT
+	select PSA_WANT_KEY_TYPE_ECC_PUBLIC_KEY
+	select PSA_WANT_ECC_SECP_R1_256
+	select PSA_WANT_GENERATE_RANDOM
+	help
+	  src/radiant_sec_provenance_psa.c: the provenance crypto seam
+	  (include/radiant/radiant_sec_provenance_crypto.h) over PSA. CRACEN
+	  on nRF54L15, Oberon (with the CC310 CTR_DRBG as the random source,
+	  NCS's default) on nRF52840, mbedTLS on native_sim. Signs with
+	  PSA_ALG_DETERMINISTIC_ECDSA (RFC 6979) where the backend offers it
+	  and falls back to randomised ECDSA where it does not, which is
+	  wire-compatible (section 12 conventions). The only file besides
+	  src/radiant_sec_rng_psa.c that includes <psa/crypto.h>.
+
+	  Turn it off only to supply another implementation of the seam (the
+	  unit tests' fake backend does).
+
+config RADIANT_SEC_PROVENANCE_SESSIONS
+	int "concurrent verifier sessions (_SESSIONS, provisional)"
+	default 2
+	range 0 2
+	help
+	  At most 2: the slot is one bit on the air (section 12.1.10). 0
+	  serves certificates and plain statements only and answers every
+	  OPEN_SESSION with SLOTS_FULL. Provisional (ADR 0026, section 12.5).
+
+config RADIANT_SEC_PROVENANCE_STACK_SIZE
+	int "provenance worker stack"
+	default 4096
+	help
+	  The worker does the PSA work only (keygen, sign, ECDH, HKDF). 4096
+	  is the spike's deliberately generous figure; phase C's stack
+	  high-water mark sets the real one.
+
+config RADIANT_SEC_PROVENANCE_PRIORITY
+	int "provenance worker priority"
+	default 14
+	help
+	  Preemptible and below radiant's event thread (priority 6), so a
+	  signature never delays a received frame or an EVENT_TX.
+
+config RADIANT_SEC_PROVENANCE_BOOT_INIT
+	bool "run the node port's boot sequence at SYS_INIT (APPLICATION)"
+	default y
+	help
+	  radiant_node_provenance_init() - the boot check, first-boot keygen,
+	  the "atk" write and the "atb" increment - at SYS_INIT APPLICATION,
+	  which is before main() and therefore before any channel opens. The
+	  unit tests turn this off and call it themselves.
+
+config RADIANT_SEC_PROVENANCE_HOLD_S
+	int "hold a sent object for RESEND this long after its last frame (s, provisional)"
+	default 30
+	range 1 300
+	help
+	  Section 12.3.6. Every RESEND emission restarts it; the hard cap is
+	  5 min from the object's first frame whatever this says.
+
+config RADIANT_SEC_PROVENANCE_F_DEV
+	int "failed session-control verifications per session (F_dev, provisional)"
+	default 64
+	range 1 128
+	help
+	  Section 12.1.10 rule 4. Reference range 64 to 128.
+
+config RADIANT_SEC_PROVENANCE_REQ_BURST
+	int "request-frame token bucket: burst (provisional)"
+	default 16
+	range 1 255
+
+config RADIANT_SEC_PROVENANCE_REQ_REFILL
+	int "request-frame token bucket: refill per second (provisional)"
+	default 8
+	range 1 255
+
+config RADIANT_SEC_PROVENANCE_SIG_INTERVAL_S
+	int "at most one signed statement per this many seconds (provisional)"
+	default 10
+	range 0 255
+
+config RADIANT_SEC_PROVENANCE_OPEN_INTERVAL_S
+	int "at most one session open per this many seconds (provisional)"
+	default 30
+	range 0 255
+
+config RADIANT_SEC_PROVENANCE_RESEND_MAX
+	int "RESENDs per object (provisional)"
+	default 4
+	range 0 255
+
+config RADIANT_SEC_PROVENANCE_DUP_REPLY_S
+	int "at most one re-sent reply to a duplicate control frame per slot per this many seconds (provisional)"
+	default 4
+	range 0 255
+
+config RADIANT_SEC_PROVENANCE_STATUS_INTERVAL_S
+	int "at most one status frame per this many seconds (provisional)"
+	default 2
+	range 0 255
+
+config RADIANT_SEC_PROVENANCE_FEC_FLOOR_T
+	int "FE-C carriage floor T code (provisional; 1 = 4 s)"
+	default 1
+	range 0 3
+
+config RADIANT_SEC_PROVENANCE_FEC_BUDGET
+	int "FE-C carriage checkpoint budget, sixteenths of a page per second (provisional; 4 = 0.25)"
+	default 4
+	range 1 64
+
+config RADIANT_SEC_PROVENANCE_BP_FLOOR_T
+	int "Bicycle Power (0x0B) carriage floor T code (provisional; 0 = 2 s)"
+	default 0
+	range 0 3
+
+config RADIANT_SEC_PROVENANCE_BP_BUDGET
+	int "Bicycle Power (0x0B) carriage checkpoint budget, sixteenths of a page per second (provisional; 9 = 0.5625)"
+	default 9
+	range 1 64
+
+endif # RADIANT_SEC_PROVENANCE
 
 config RADIANT_SEC_BACKEND_MODES
 	bool "the backend implements the mode level itself (test scaffold)"
