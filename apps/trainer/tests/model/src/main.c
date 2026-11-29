@@ -21,12 +21,38 @@
 
 #include <zephyr/ztest.h>
 
+#include <radiant/radiant_profile_energy.h>
 #include <radiant/radiant_profile_fec.h>
 #include <radiant/radiant_profile_fec_tx.h>
 #include "trainer_ackfault.h"
 #include "trainer_model.h"
 
 #define NEWTON_TOL 0.01f
+
+/*
+ * The device's one energy accumulator, as apps/trainer/src/main.c keeps it:
+ * each tick is one measurement update of the model's power over the tick's
+ * measured interval, and page 25 copies the legacy pair from it.
+ */
+static struct radiant_profile_energy en;
+static uint64_t                      now_ticks; /* the 32,768 Hz device clock */
+
+static void tick(struct trainer_model *m, uint32_t dt_ms)
+{
+	uint64_t ms = (now_ticks * 1000u) / RADIANT_PROFILE_ENERGY_HZ + dt_ms;
+
+	now_ticks = (ms * RADIANT_PROFILE_ENERGY_HZ + 999u) / 1000u;
+	trainer_model_tick(m, dt_ms);
+	zassert_ok(radiant_profile_energy_periodic(&en, m->power_w, now_ticks));
+}
+
+static void energy_reset(void *f)
+{
+	ARG_UNUSED(f);
+	now_ticks = 0u;
+	radiant_profile_energy_init(&en);
+	(void)radiant_profile_energy_start(&en, now_ticks);
+}
 
 static float fabs_f(float x)
 {
@@ -185,16 +211,16 @@ ZTEST(trainer_model, test_erg_reports_the_target_and_basic_brakes)
 
 	trainer_model_init(&m);
 	trainer_model_target_power(&m, 1000u); /* 250 W */
-	trainer_model_tick(&m, 250u);
+	tick(&m, 250u);
 	zassert_equal(m.power_w, 250u, "ERG reports the target, not the rider");
-	trainer_model_pages(&m, &g, &s, &t);
+	trainer_model_pages(&m, &en, &g, &s, &t);
 	zassert_equal(t.inst_power_w, 250u, NULL);
 	zassert_equal(t.flags, RADIANT_PROFILE_FEC_TARGET_POWER_OK, NULL);
 
 	/* Stop pedalling: no power, and the textbook "speed too low". */
 	trainer_model_set_rider(&m, 200u, 0u);
-	trainer_model_tick(&m, 250u);
-	trainer_model_pages(&m, &g, &s, &t);
+	tick(&m, 250u);
+	trainer_model_pages(&m, &en, &g, &s, &t);
 	zassert_equal(t.inst_power_w, 0u, NULL);
 	zassert_equal(t.flags, RADIANT_PROFILE_FEC_TARGET_POWER_SPEED_LOW, NULL);
 	zassert_equal(g.state, RADIANT_PROFILE_FEC_STATE_READY, NULL);
@@ -204,8 +230,8 @@ ZTEST(trainer_model, test_erg_reports_the_target_and_basic_brakes)
 	trainer_model_basic_resistance(&m, 20u);
 	zassert_true(fabs_f(trainer_model_resistance_n(&m, 0.0f) -
 			    (200.0f + 3.3354f)) < NEWTON_TOL, NULL);
-	trainer_model_tick(&m, 250u);
-	trainer_model_pages(&m, &g, &s, &t);
+	tick(&m, 250u);
+	trainer_model_pages(&m, &en, &g, &s, &t);
 	zassert_equal(s.resistance_half_pct, 20u,
 		      "page 17 reports the commanded resistance in BASIC");
 }
@@ -225,10 +251,10 @@ ZTEST(trainer_model, test_pages_carry_type_25_virtual_speed_and_the_grade)
 	tr.grade_valid = true;
 	trainer_model_track(&m, &tr);
 
-	trainer_model_tick(&m, 250u);
-	acc_before = (uint8_t)m.acc_power_w;
-	trainer_model_tick(&m, 250u);
-	trainer_model_pages(&m, &g, &s, &t);
+	tick(&m, 250u);
+	acc_before = (uint8_t)en.acc_power_w;
+	tick(&m, 250u);
+	trainer_model_pages(&m, &en, &g, &s, &t);
 
 	zassert_equal(g.equipment_type, RADIANT_PROFILE_FEC_TYPE_TRAINER, NULL);
 	zassert_true(g.speed_virtual, "no wheel turns: the speed is virtual");
@@ -243,6 +269,41 @@ ZTEST(trainer_model, test_pages_carry_type_25_virtual_speed_and_the_grade)
 	zassert_equal(t.inst_power_w, 200u, NULL);
 	zassert_equal(t.cadence_rpm, 90u, NULL);
 	zassert_equal(g.state, RADIANT_PROFILE_FEC_STATE_IN_USE, NULL);
+}
+
+/*
+ * The tick runs late - the work item's own run time, queue delay, now and
+ * then a long stall - and each update credits the interval that really
+ * passed on the device clock, so energy is the time integral of the power, a
+ * fixed 250 ms would read low, and page 25 still counts one event per tick
+ * with the running sum of the watts (docs/radiant-security.md 12.1.8).
+ */
+ZTEST(trainer_model, test_a_late_tick_credits_the_time_that_passed)
+{
+	struct trainer_model               m;
+	struct radiant_profile_fec_general  g;
+	struct radiant_profile_fec_settings s;
+	struct radiant_profile_fec_trainer  t;
+	uint64_t                           integral = 0u;
+	uint64_t                           prev = now_ticks;
+
+	trainer_model_init(&m); /* 200 W at 90 rpm, SIM */
+	for (uint32_t i = 0u; i < 1000u; i++) {
+		uint32_t dt_ms = 250u + (i * 37u) % 60u + ((i % 25u) == 0u ? 300u : 0u);
+
+		tick(&m, dt_ms);
+		integral += 200u * (now_ticks - prev);
+		prev = now_ticks;
+	}
+	zassert_equal(integral, en.acc);
+	zassert_equal((uint32_t)(integral / RADIANT_PROFILE_ENERGY_HZ),
+		      radiant_profile_energy_joules(&en));
+	zassert_true(200ull * 1000u * 8192u < integral, "a fixed 250 ms reads low");
+
+	trainer_model_pages(&m, &en, &g, &s, &t);
+	zassert_equal((uint8_t)1000u, t.event_count);
+	zassert_equal((uint16_t)(200u * 1000u), t.acc_power_w);
+	zassert_equal(200u, t.inst_power_w);
 }
 
 /* ── The fault model ────────────────────────────────────────────────────── */
@@ -509,4 +570,4 @@ ZTEST(trainer_model, test_shell_parameters_and_presets)
 	zassert_mem_equal(&p, &before, sizeof(p), NULL);
 }
 
-ZTEST_SUITE(trainer_model, NULL, NULL, NULL, NULL, NULL);
+ZTEST_SUITE(trainer_model, NULL, NULL, energy_reset, NULL, NULL);
