@@ -1277,6 +1277,35 @@ ZTEST(provenance, test_a_failed_signature_answers_nothing_and_frees_the_device)
 	zassert_equal(drain_all(), 21u, "a failed job left the device BUSY");
 }
 
+/* 12.1.5 (R9), frozen set 1 calibration-age-and-counter: a failed signature
+ * consumes its counter value. The vector's model answers at once with the
+ * next value; this core leaves the failed request unanswered (above), and
+ * the verifier's next request is signed with the value after the consumed
+ * one - the same gap. */
+ZTEST(provenance, test_a_failed_signature_leaves_a_counter_gap)
+{
+	static const uint8_t nonce[16] = { 9 };
+	struct pt_obj o;
+	uint32_t n;
+	uint32_t ctr = radiant_sec_prov_statement_counter();
+
+	fake_prov_crypto_fail_signs(1u);
+	pt_get_statement(1u, nonce);
+	settle();
+	zassert_equal(drain_all(), 0u);
+	zassert_equal(radiant_sec_prov_statement_counter(), ctr + 1u,
+		      "the failed signature did not consume its value");
+	pt_get_statement(2u, nonce);
+	settle();
+	n = drain_all();
+	zassert_equal(n, 20u);
+	pt_obj_init(&o, RADIANT_SEC_PROV_KIND_STATEMENT);
+	for (uint32_t i = 0u; i < n; i++) {
+		zassert_true(pt_obj_feed(&o, pages[i]));
+	}
+	expect_plain_statement(&o, nonce, 0u, ctr + 2u);
+}
+
 /* ── Review round 1 (Fable) regressions ──────────────────────────────── */
 
 ZTEST(provenance, test_a_state_change_between_peek_and_commit_voids_the_commit)
