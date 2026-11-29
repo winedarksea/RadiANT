@@ -715,8 +715,15 @@ ZTEST(prov_glue, test_class_rules)
 	c.update_period = 2u * S + 1u;
 	zassert_equal(radiant_profile_prov_init(&prov, &c, &acc), -EINVAL, "U at most 2 s");
 	c = base_cfg;
-	c.cal_age_boot = 0x8000u | 0x7FFFu;
+	/* A boot-time age is a count of boots (bit 15 set) or unavailable:
+	 * ticks (bit 15 clear) exist only for a calibration in this boot, and
+	 * 0x7FFF is reserved either way. */
+	c.cal_age_boot = 0x0005u;
+	zassert_equal(radiant_profile_prov_init(&prov, &c, &acc), -EINVAL, "ticks at boot");
+	c.cal_age_boot = 0x7FFFu;
 	zassert_equal(radiant_profile_prov_init(&prov, &c, &acc), -EINVAL, "0x7FFF reserved");
+	c.cal_age_boot = 0x8000u | 0x7FFEu;
+	zassert_ok(radiant_profile_prov_init(&prov, &c, &acc), "saturated boots");
 	c = base_cfg;
 	c.fields.source = RADIANT_PROFILE_PROV_SOURCE_RELAYED;
 	zassert_equal(radiant_profile_prov_init(&prov, &c, &acc), -EINVAL, "relayed, upstream 0");
