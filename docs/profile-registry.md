@@ -270,6 +270,15 @@ page-change toggle in bit 7, and **none of it may ever land on `0x79`**, which
 has no page-number byte at all. See
 `docs/decisions/0008-antplus-additive-pages-and-compat-security.md`.
 
+**Provenance pages carry the token `RadiANT provenance`** instead
+(`docs/radiant-security.md` 11.8 and 12.3.1). They are a separate allocation
+that the two-number rule does not cover: pages `0xF5` and `0xF6`, the base
+`0xF0` bitwise-or subtype 5 (device to verifier) or 6 (verifier to device), in
+the manufacturer-specific range `0xE0`-`0xFF` that only a **non-toggle** device
+type can express, and only on `0x0B` and `0x11` in v1 (`0x77` is milestone 2).
+The checker asserts the range, the non-toggle type, the v1 types and that
+every such type claims exactly the two pages.
+
 ### The compat allocation, and why these numbers
 
 **Beacon `0x70`. Attestation `0x71`–`0x72`.** The same numbers on `0x0B` and on
@@ -327,6 +336,8 @@ rule this registry already states for device types.
 | `0x0B` | `0x52` | Common page 82, battery | `ant_pages.encode_common_82` | Optional |
 | `0x0B` | `0x70` | RadiANT compat beacon | `ant_pages.encode_compat_beacon` | Two frames, four during a switch countdown. Carries **no epoch** |
 | `0x0B` | `0x71-0x72` | RadiANT compat attestation | `ant_pages.encode_compat_attest_tier1` | The base `0x70` bitwise-or the subtype nibble: `0x71` Tier I identity, `0x72` Tier II data. One contiguous nibble-aligned claim |
+| `0x0B` | `0xF5` | RadiANT provenance session page | `ant_provenance.session_page` | Outbound broadcast: checkpoints and notices, MAC under the session key, 32-bit tag. Subtype nibble 5 = MAC direction byte device to verifier. The serving channel of a power meter and of a dual-profile trainer. `docs/radiant-security.md` 12.3.7 |
+| `0x0B` | `0xF6` | RadiANT provenance request and response | `ant_provenance.split_request` | Inbound acknowledged request frames and outbound broadcast response frames (objects, status). Subtype nibble 6 = MAC direction byte verifier to device. No bursts. `docs/radiant-security.md` 12.3.2-12.3.5 |
 | `0x78` | `0x00` | Default heart rate | `ant_pages.encode_hr_default` | Bytes `[4..7]` are the same on every page of this type |
 | `0x78` | `0x01` | Cumulative operating time | `ant_pages.encode_hr_cumulative_time` | Background page; u24 LE, 2 s units |
 | `0x78` | `0x02` | Manufacturer information | `ant_pages.encode_hr_manufacturer` | Background page; 8-bit manufacturer id, not common page 80's 16 |
@@ -379,6 +390,8 @@ rule this registry already states for device types.
 | `0x11` | `0x47` | Command Status | `ant_pages.encode_fec_cmd_status` | Owed for **every** acknowledged control page. Bytes 4–7 echo the command's own bytes 4–7 **position for position**, so page `0x33`'s grade comes back at bytes 5–6 |
 | `0x11` | `0x50` | Common page 80, manufacturer | `ant_pages.encode_common_80` | Interleaved with 81 as **two consecutive** background pages every 66 messages — not the 119/120-of-121 cadence `radiant_profile_sched.c` implements, which is why FE-C takes the client seam |
 | `0x11` | `0x51` | Common page 81, product | `ant_pages.encode_common_81` | The second of the consecutive pair |
+| `0x11` | `0xF5` | RadiANT provenance session page | `ant_provenance.session_page` | Outbound broadcast: checkpoints and notices, MAC under the session key, 32-bit tag. Subtype nibble 5 = MAC direction byte device to verifier. Slot 3 only, FE-C-only devices (F1-F5). `docs/radiant-security.md` 12.3.7 |
+| `0x11` | `0xF6` | RadiANT provenance request and response | `ant_provenance.split_request` | Inbound acknowledged request frames and outbound broadcast response frames (objects, status). Subtype nibble 6 = MAC direction byte verifier to device. No bursts. `docs/radiant-security.md` 12.3.2-12.3.5 |
 | `0x14` | `0x01` | Speed & System Information 1 | `src/profiles/radiant_profile_lev.c` | Main page, 1 Hz. Temperature state, travel mode, system state, gear state, error code, and the 12-bit speed split byte `[6]` plus byte `[7]`'s low nibble |
 | `0x14` | `0x02` | Speed & Distance Information | `src/profiles/radiant_profile_lev.c` | Main page, 1 Hz. u24 odometer in 0.01 km, 12-bit remaining range in km |
 | `0x14` | `0x03` | Speed & System Information 2 | `src/profiles/radiant_profile_lev.c` | Main page, 1 Hz. Battery state of charge with an empty-warning bit 7, and % assist whose unknown value is `0xFF` rather than 0 |

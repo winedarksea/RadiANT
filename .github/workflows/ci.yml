@@ -307,6 +307,11 @@ jobs:
 
       - run: python scripts/gen_ant_wire.py --check
 
+      # Section 12's worked examples: generated from tools/ant_provenance.py
+      # with fixed development keys and RFC 6979 signatures, so a stale or
+      # hand-edited tools/vectors/provenance/examples.md fails here.
+      - run: python tools/gen_provenance_examples.py --check
+
   # Crude on purpose, and the crudeness is the feature. README.md reached 1168
   # lines with its highest-value prose - the Gotchas - buried at line 521,
   # because nothing but discipline was holding it back, and discipline is
