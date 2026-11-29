@@ -4047,14 +4047,23 @@ malformed entry means a bad signer or a bug.
      line that is not applied, for any reason, fails the run. A registry
      list's manufacturer is the registry entry's, and a header that disagrees
      makes the list malformed. Ignored and reported, failing nothing: a
-     registry or state list for a manufacturer the policy has never pinned; a
-     list signed by a root not in
-     the pin history (a successor not yet re-pinned during a rollover; it
-     cannot be authenticated, and chains under that root are not accepted
-     either); and a list whose version is not 1. A competition policy cannot
+     registry or state list for a manufacturer the policy has never pinned.
+     For a manufacturer in the pin history: a list signed by a root not in the
+     pin history **is applied** when a rollover chain the verifier holds
+     authenticates that root under a root in the pin history (revocation only
+     denies, so applying it is safe; this covers a successor not yet
+     re-pinned), and otherwise fails that manufacturer's chains (an
+     unauthenticated signer may be a damaged or withheld revocation); a list
+     whose version is not 1 fails that manufacturer's chains (a verifier that
+     cannot read a manufacturer's revocations cannot vouch for its chains).
+     A successor's re-signed sequence carries every entry of the list it
+     re-signs; the registry checks this. A competition policy cannot
      downgrade stale data to a report: stale data makes chains of that
      manufacturer ineligible. Saved revocation state is never dropped or rewritten
-     away: a stored list that cannot be restored is a configuration error.
+     away: a stored list for a manufacturer in the policy's pin history that
+     cannot be restored is a configuration error; a stored list for a
+     manufacturer the policy has never pinned is kept in the state, ignored
+     and reported.
 6. **The demo root never signs a revocation list or a rollover in competition
    mode**: such an object is ignored.
 7. **Effective time is judged on race time, per interval.** A revocation
