@@ -16,9 +16,10 @@ Sources, each embedded below with only the cases used:
     PKV.rsp [P-256], all 12 public-key validation cases
   * cross-checks (not published vectors): RFC 6979 with an all-0xFF digest,
     which exercises the bits2octets reduction (bits2int(h1) >= n),
-    reproduced against OpenSSL by the package reviewer; and the step h.3
-    retry candidates 2 and 3 for the A.2.5 key and "sample", matched by
-    the reviewer against python-ecdsa's generate_k retry generator
+    reproduced against OpenSSL by the package security reviewer; and the
+    step h.3 retry candidates 2 and 3 for the A.2.5 key and "sample",
+    matched by the package security reviewer against python-ecdsa's
+    generate_k retry generator
   * Project Wycheproof (C2SP/wycheproof, Apache-2.0), testvectors_v1:
     ecdsa_secp256r1_sha256_p1363_test.json and
     ecdh_secp256r1_ecpoint_test.json, a subset chosen for malleability,
@@ -917,6 +918,12 @@ class TestKeys(unittest.TestCase):
                 self.assertEqual(d, d_expected)
                 self.assertEqual(q, p256.scalar_mult(d_expected, G))
 
+    def test_int_to_bytes32_refuses_bool(self):
+        for bad in (True, False):
+            with self.subTest(value=bad):
+                with self.assertRaises(P256Error):
+                    p256.int_to_bytes32(bad)
+
     def test_bytes32_to_int_length(self):
         # 33 bytes whose value is in range: refused on length alone.
         with self.assertRaises(P256Error):
@@ -959,7 +966,7 @@ class TestEcdsaRfc6979(unittest.TestCase):
     def test_bits2octets_reduces_digest_mod_n(self):
         # An all-0xFF digest is >= n, so bits2octets must reduce it once
         # before it enters the HMAC_DRBG (RFC 6979 2.3.4). Cross-checked
-        # against OpenSSL by the reviewer.
+        # against OpenSSL by the package security reviewer.
         self.assertGreaterEqual(int.from_bytes(b"\xff" * 32, "big"), N)
         sig = p256.ecdsa_sign_digest(RFC6979_X, b"\xff" * 32)
         self.assertEqual(sig, bytes.fromhex(
@@ -1080,8 +1087,12 @@ class TestEcdsaRanges(unittest.TestCase):
 
     def test_no_public_unchecked_signature_decoder(self):
         self.assertFalse(hasattr(p256, "decode_signature"))
-        self.assertIsNone(p256._decode_signature(self._sig(N, self.s)))
-        self.assertIsNone(p256._decode_signature(self._sig(self.r, 0)))
+        # Both bounds of [1, n-1], for both halves.
+        for r, s in ((0, self.s), (N, self.s), (self.r, 0), (self.r, N)):
+            with self.subTest(r=hex(r)[:10], s=hex(s)[:10]):
+                self.assertIsNone(p256._decode_signature(self._sig(r, s)))
+        self.assertEqual(p256._decode_signature(self._sig(1, N - 1)),
+                         (1, N - 1))
         self.assertEqual(p256._decode_signature(self._sig(self.r, self.s)),
                          (self.r, self.s))
 
@@ -1192,6 +1203,11 @@ class TestHkdf(unittest.TestCase):
                          p256.hkdf_extract(bytes(32), ikm))
         self.assertEqual(p256.hkdf_extract(b"", ikm),
                          p256.hkdf_extract(bytes(32), ikm))
+
+    def test_absent_info_is_empty(self):
+        prk = bytes(range(32))
+        self.assertEqual(p256.hkdf_expand(prk, None, 42),
+                         p256.hkdf_expand(prk, b"", 42))
 
     def test_non_bytes_salt_refused(self):
         # An empty str/list/tuple/dict must not become the zero salt.
