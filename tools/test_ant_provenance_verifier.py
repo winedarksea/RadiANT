@@ -694,15 +694,13 @@ class TestFixRound1(unittest.TestCase):
         d = 1003 * 128 + 5
         out = s.on_page(pv.notice_page(K, pv.EchoInput(0, 3, d)), T0)
         self.assertEqual(out[0].result, ver.VERIFIED)
-        out = s.on_page(forged_final(7), T0)
-        self.assertEqual(out[0].result, ver.FAILED)       # one evaluation
         out = s.on_page(pv.notice_page(K, pv.FinalInput(0, 3, d, 51_000, 4)),
                         T0)
         self.assertEqual(out[0].result, ver.VERIFIED)
         self.assertEqual(s.state, "ended")
         self.assertEqual(s.on_page(forged_final(8), T0)[0].result,
                          ver.IGNORED)
-        self.assertEqual(s.f_used, 1)
+        self.assertEqual(s.f_used, 0)
 
     def test_round2_R74_reported_on_every_session(self):
         budget = ver.EntrantBudget(2)
@@ -735,6 +733,218 @@ class TestFixRound1(unittest.TestCase):
         self.assertEqual(len(s.log), ver.LOG_MAX)
         s.t_sched = []
         self.assertIsNone(s.t_at(5))
+
+
+class FakeClose:
+    """Stands in for a verified close (trust.StatementResult) where only
+    its presence matters."""
+
+    statement = None
+
+
+def closed_session(**kw):
+    """A restored session in the closed state: close counter 3 sent at T0,
+    its close verified at T0 (verdict "closed", close hold from T0)."""
+    s = session(sent=[(2, "keepalive", T0), (3, "close", T0)],
+                next_counter=4, close_counter=3, **kw)
+    s.set_d_hi(T0, 1003 * 128 + 64)
+    s.state = "closed"
+    s.close = FakeClose()
+    s.close_problems_of = lambda st, arrival: []
+    s.close_hold_until = T0 + ver.CLOSE_HOLD_US
+    s._verdict(T0, ver.VERDICT_CLOSED)
+    return s
+
+
+class TestFixRound3(unittest.TestCase):
+    """Package 4bv3: rulings R84, R85 and R87 (prov-m1-rulings-r5)."""
+
+    D = 1003 * 128 + 5
+
+    def test_R85_a_charge_after_the_close_ends_judging_verdict_kept(self):
+        """The close verified, its echo and final page lost and the
+        release withheld (reviewer probe r2_a): the first junk page that
+        fails is charged once, ends the judging and leaves "closed"; the
+        finish is "resolution not met". Before R85, 16 junk pages turned
+        the verified close into "verification denied"."""
+        s = closed_session()
+        junk = pv.notice_page(bytes(16), pv.EchoInput(0, 3, self.D))
+        out = s.on_page(junk, T0 + 1)
+        self.assertEqual(out[0].result, ver.FAILED)
+        self.assertTrue(out[0].charged)
+        self.assertEqual(s.state, "ended")
+        self.assertEqual(s.verdict(), ver.VERDICT_CLOSED)
+        self.assertFalse(s.denied)
+        self.assertEqual(s.finish(), ver.VERDICT_RESOLUTION)
+        for n in range(40):
+            self.assertEqual(s.on_page(forged_final(n), T0 + 2 + n)[0]
+                             .result, ver.IGNORED)
+        genuine = pv.notice_page(K, pv.EchoInput(0, 3, self.D))
+        self.assertEqual(s.on_page(genuine, T0 + 50)[0].result, ver.IGNORED)
+        self.assertEqual((s.f_used, s.budget.used), (1, 1))
+        self.assertEqual(s.verdict(), ver.VERDICT_CLOSED)
+
+    def test_R85_a_failed_final_after_the_echo_ends_judging(self):
+        s = closed_session()
+        s.on_page(pv.notice_page(K, pv.EchoInput(0, 3, self.D)), T0)
+        self.assertEqual(s.finish(), "pending")
+        out = s.on_page(forged_final(7), T0)
+        self.assertEqual(out[0].result, ver.FAILED)
+        self.assertEqual(s.state, "ended")
+        out = s.on_page(pv.notice_page(K, pv.FinalInput(
+            0, 3, self.D, 51_000, 4)), T0)
+        self.assertEqual(out[0].result, ver.IGNORED)
+        self.assertEqual(s.verdict(), ver.VERDICT_CLOSED)
+        self.assertEqual(s.finish(), ver.VERDICT_RESOLUTION)
+        self.assertEqual(s.f_used, 1)
+
+    def test_R85_a_verified_finish(self):
+        s = closed_session()
+        s.on_page(pv.notice_page(K, pv.EchoInput(0, 3, self.D)), T0)
+        s.on_page(pv.notice_page(K, pv.FinalInput(0, 3, self.D, 51_000, 4)),
+                  T0)
+        self.assertEqual(s.state, "ended")
+        self.assertEqual(s.finish(), "verified")
+
+    def test_R85_unwanted_page_falls_through_to_the_opening_session(self):
+        """Reviewer probe p_swallow: an old session closed in slot 0 (close
+        verified, echo and final lost, no release) and a successor opening.
+        The successor's start notice reaches the successor's buffer instead
+        of being returned "ignored" by the closed session; the close's own
+        echo still goes to the closed session."""
+        budget = ver.EntrantBudget(64)
+        dv = ver.DeviceVerifier(budget)
+        old = dv.add(closed_session())
+        new = dv.add(ver.VerifierSession(
+            cert=None, serving=pv.NO_SIBLING, verifier_d=1,
+            context_hash=bytes(15), requested_t=3))
+        new.open_sent(T0 + 100 * ver.US)
+        start = pv.notice_page(KV, pv.TChangeInput(0, 2000, 3, 0, 0, 0))
+        out = dv.on_page(start, T0 + 150 * ver.US)
+        self.assertEqual([o.result for o in out], [ver.BUFFERED])
+        self.assertEqual(new.buffer, [(T0 + 150 * ver.US, start)])
+        self.assertEqual(old.state, "closed")
+        echo = pv.notice_page(K, pv.EchoInput(0, 3, self.D))
+        out = dv.on_page(echo, T0 + 151 * ver.US)
+        self.assertEqual([o.result for o in out], [ver.VERIFIED])
+        self.assertEqual(len(new.buffer), 1)
+        self.assertEqual(old.f_used + new.f_used + budget.used, 0)
+
+    def test_R85_a_closed_session_ends_when_the_close_hold_passes(self):
+        s = closed_session()
+        s.poll(T0 + ver.CLOSE_HOLD_US - 1)
+        self.assertEqual(s.state, "closed")
+        s.poll(T0 + ver.CLOSE_HOLD_US)
+        self.assertEqual(s.state, "ended")
+        self.assertEqual(s.verdict(), ver.VERDICT_CLOSED)
+        self.assertEqual(s.finish(), ver.VERDICT_RESOLUTION)
+        s = closed_session()
+        out = s.on_page(pv.notice_page(K, pv.EchoInput(0, 3, self.D)),
+                        T0 + ver.CLOSE_HOLD_US)
+        self.assertEqual(out[0].result, ver.IGNORED)
+        self.assertEqual(s.state, "ended")
+        # Routed: past the hold the closed session takes nothing, even the
+        # page it wanted; the opening session buffers it.
+        dv = ver.DeviceVerifier(ver.EntrantBudget(64))
+        old = dv.add(closed_session())
+        new = dv.add(ver.VerifierSession(
+            cert=None, serving=pv.NO_SIBLING, verifier_d=1,
+            context_hash=bytes(15), requested_t=3))
+        new.open_sent(T0 + 299 * ver.US)
+        echo = pv.notice_page(K, pv.EchoInput(0, 3, self.D))
+        out = dv.on_page(echo, T0 + ver.CLOSE_HOLD_US + 1)
+        self.assertEqual(old.state, "ended")
+        self.assertEqual([o.result for o in out], [ver.BUFFERED])
+
+    def test_R84_a_close_verified_before_R_is_exhausted_keeps_its_verdict(
+            self):
+        """R exhausted by another session: a session whose close verified
+        earlier keeps "closed" (and stops judging if still closed); a
+        session open at the moment, and one closed without a verified
+        close, are denied, as R74 says."""
+        pol = ver.VerifierPolicy(F=16, R=3)
+        budget = ver.EntrantBudget(pol.R)
+        done = closed_session(policy=pol)
+        done.end("echo and final page verified", T0)
+        pending = closed_session(policy=pol, slot=1)
+        live = session(policy=pol, slot=1)
+        for x in (done, pending, live):
+            x.budget = budget
+        budget.used = 3
+        self.assertEqual(done.verdict(), ver.VERDICT_CLOSED)
+        self.assertFalse(done.denied)
+        self.assertEqual(live.verdict(), ver.VERDICT_DENIED)
+        self.assertTrue(live.denied)
+        out = pending.on_page(pv.notice_page(K, pv.EchoInput(
+            1, 3, self.D), ), T0 + 1)
+        self.assertEqual(out[0].result, ver.IGNORED)
+        self.assertEqual(pending.state, "ended")
+        self.assertEqual(pending.verdict(), ver.VERDICT_CLOSED)
+        self.assertEqual(pending.finish(), ver.VERDICT_RESOLUTION)
+        self.assertEqual(pending.summary(T0)["verdict"], ver.VERDICT_CLOSED)
+        later = session(policy=pol)
+        later.budget = budget
+        self.assertEqual(later.verdict(), ver.VERDICT_DENIED)
+
+    def wide_session(self):
+        """A session whose mapping is 70 s wide (the T = 2 s index span is
+        64 s) and whose one tighten already failed: checkpoints are not
+        evaluated, each is "resolution not met" (V8)."""
+        s = session()
+        s.mapping.add_lower(T0 - (1010 * 128 + 64) * ver.US_PER_C64, T0)
+        s.mapping.add_upper(T0 - (1010 * 128 + 64) * ver.US_PER_C64
+                            + 70 * ver.US, T0)
+        s.tighten_failed = True
+        self.assertTrue(s.wide(T0))
+        return s
+
+    def test_R87_one_unresolved_entry_per_distinct_page_on_the_wide_path(
+            self):
+        """Reviewer probe r2_c: 6,000 copies of one junk checkpoint filled
+        the 4,096-entry cap and hid every later genuine page."""
+        s = self.wide_session()
+        junk = ckpt(1004, 0, 52_000, 4, key=bytes(16))
+        for i in range(6000):
+            out = s.on_page(junk, T0 + i)
+            self.assertEqual(out[0].reason, ver.VERDICT_RESOLUTION)
+        self.assertEqual(len(s.unresolved), 1)
+        self.assertEqual(s.unresolved_pages, 1)
+        s.on_page(ckpt(1006, 0, 53_000, 4), T0 + 7000)
+        self.assertEqual(len(s.unresolved), 2)
+        self.assertEqual(s.unresolved_pages, 2)
+        self.assertFalse(s.summary(T0)["unresolved_overflow"])
+        self.assertEqual(s.f_used, 0)
+
+    def test_R87_unresolved_is_bounded_with_an_overflow_flag(self):
+        old = ver.UNRESOLVED_MAX
+        ver.UNRESOLVED_MAX = 8
+        try:
+            s = self.wide_session()
+            for n in range(20):
+                page = bytearray(ckpt(1004, 0, 52_000, 4))
+                page[4:8] = n.to_bytes(4, "little")
+                s.on_page(bytes(page), T0 + n)
+            self.assertEqual(len(s.unresolved), 8)
+            self.assertEqual(len(s.unresolved_seen), 8)
+            self.assertEqual(s.unresolved_pages, 8)
+            self.assertTrue(s.unresolved_overflow)
+            self.assertTrue(s.summary(T0)["unresolved_overflow"])
+            # The R82 path shares the bound: distinct forged finals past
+            # two wraps never grow unresolved_seen past it.
+            s = session(t_a=1000, b=1000, sent=[(3, "close", T0)],
+                        next_counter=4, close_counter=3)
+            d = (1000 + 60) * 128
+            s.echo_time[3] = d
+            s.set_d_hi(T0, d + 64)
+            for n in range(50):
+                out = s.on_page(forged_final(n), T0 + n)
+                self.assertEqual(out[0].reason, ver.VERDICT_RESOLUTION)
+            self.assertEqual(len(s.unresolved_seen), 8)
+            self.assertEqual(len(s.unresolved), 8)
+            self.assertTrue(s.summary(T0)["unresolved_overflow"])
+            self.assertEqual(s.f_used, 0)
+        finally:
+            ver.UNRESOLVED_MAX = old
 
 
 def notice(mi):
