@@ -4715,7 +4715,9 @@ context hash preimage).
 - **A malformed RESEND** (NOT_SUPPORTED, detail 1, no other effect, so not
   counted toward the RESEND cap): kind 2 (a status is not an object); H set
   with a kind other than 1; the slot bit set with kind 0, or with kind 1 and
-  H = 0 (a reserved bit set); an empty missing-frame mask.
+  H = 0 (a reserved bit set); an empty missing-frame mask. Mask bits naming
+  frames beyond the named object's frame count are ignored; a mask that names
+  no frame of the object counts as empty.
 
 #### 12.3.4 Reassembly (multi-frame requests)
 
