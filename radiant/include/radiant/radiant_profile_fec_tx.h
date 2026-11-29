@@ -553,6 +553,115 @@ struct radiant_profile_fec_tx_cfg {
 	bool metabolic;
 };
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+/* ---------------------------------------------------------------------------
+ * The provenance slot-3 seam (radiant_profile_fec_tx_set_ext())
+ * ---------------------------------------------------------------------------
+ *
+ * docs/radiant-security.md 12.3.11, F1 to F5, enforced here and never trusted
+ * to the client. Compiled only with CONFIG_RADIANT_SEC_PROVENANCE; with no
+ * client attached the master transmits exactly what it does without the
+ * symbol.
+ *
+ *   F1  The client is asked only for an AVAILABLE slot 3: group slot 3 of a
+ *       group that is not the common-page group (whose slot 3 is page 80).
+ *       Slots 0, 1, 2 and 4 never carry its page, so every interleave rule
+ *       above holds with every available slot 3 taken.
+ *   F2  While the client has nothing pending, slot 3 is chosen exactly as
+ *       with no client: page 71, then the on-request page.
+ *   F3  While it has, each available slot 3 goes to the first pending class
+ *       after the class that took the previous available slot 3, cyclically
+ *       page 71, on-request, provenance. A slot 3 no class took leaves that
+ *       order where it was. A refused provenance page stays pending (and
+ *       its turn is spent); a refused page 71 or on-request page is handled
+ *       as with provenance off.
+ *   F4  So page 71 waits at most 14 messages (19 across a common group).
+ *   F5  And provenance gets at least one of every three available slots 3
+ *       while pending.
+ *
+ * Which provenance page goes in a provenance slot (checkpoints first, a
+ * pending notice or transfer owed one slot in three: 12.3.8) is the client's
+ * choice, made in claim() and committed in sent().
+ */
+
+/* A claimed body's byte [0] must be in FE-C's manufacturer-specific range
+ * (non-toggle type, docs/device-profiles.md 3.4): the seam never puts on the
+ * air a page a legacy receiver would read as FE-C data, a common page or a
+ * command status. A claim below it is refused as if the client had nothing
+ * (12.3.11 F3). */
+#define RADIANT_PROFILE_FEC_TX_EXT_PAGE_FIRST 0xE0u
+
+/* The three classes on slot 3, in F3's cyclic order. */
+#define RADIANT_PROFILE_FEC_TX_CLASS_STATUS  0u /* page 71 */
+#define RADIANT_PROFILE_FEC_TX_CLASS_REQUEST 1u /* the page 70 on-request page */
+#define RADIANT_PROFILE_FEC_TX_CLASS_EXT     2u /* provenance */
+#define RADIANT_PROFILE_FEC_TX_CLASSES       3u
+
+/* F4's bounds, in messages waited, as the tests assert them. */
+#define RADIANT_PROFILE_FEC_TX_EXT_MAX_WAIT_71        14u
+#define RADIANT_PROFILE_FEC_TX_EXT_MAX_WAIT_71_COMMON 19u
+
+/*
+ * The client.
+ *
+ * claim(body, user): a PEEK. Return true and fill body[8] with the page the
+ * client wants sent now; false when it has nothing pending. The seam asks on
+ * every available slot 3, INCLUDING slots it then gives to page 71 or the
+ * on-request page (F2 needs to know whether provenance is pending before it
+ * picks), so claim() must not consume, count or advance anything: only sent()
+ * says the page went out.
+ *
+ * sent(body, transmitted, user): called EXACTLY ONCE for every claim() that
+ * returned true, with the body that claim() filled:
+ *   - false at once, from inside the same radiant_profile_fec_tx_next(), when
+ *     another class took the slot or the seam refused the body;
+ *   - otherwise from radiant_profile_fec_tx_result() with the caller's
+ *     verdict, or, if the caller reported nothing, from the next
+ *     radiant_profile_fec_tx_next() with true (its bytes may be on the air).
+ * transmitted false leaves the page the client's to send: nothing is lost.
+ * The slot itself is spent, though - the radio repeats its old buffer, so
+ * the message goes out and counts toward page 71's F4 wait - and provenance
+ * does not get that turn back, so refusals can never hold page 71 off.
+ *
+ * MATCHING sent() TO WHAT THE CLIENT HOLDS. sent(body, true) is about the
+ * eight bytes given, which may no longer be the client's current page (the
+ * latch may have replaced a checkpoint between claim() and sent()). The
+ * client compares the whole body, or a sequence number inside it, and marks
+ * a page sent only when it matches; it never marks "whatever is current".
+ *
+ * THREADS. Both run inside radiant_profile_fec_tx_next() or
+ * radiant_profile_fec_tx_result(), so on whatever thread the caller drives
+ * the master from - in apps/trainer, radiant's event thread and the system
+ * workqueue. They must not block, must run no AES or PSA call and must not
+ * call back into this module: not next() (returns RADIANT_PROFILE_SLOT_IDLE
+ * nested), set_ext() (-EBUSY), result() (does nothing), and not the
+ * unguarded command_answered(), request() or any setter either, since the
+ * slot's pending flags were read before claim() ran. The page claim() copies
+ * must be FINISHED and handed over atomically by whoever builds it (a
+ * spinlock around an 8-byte copy, or an equivalent), so a claim never pairs
+ * one page's payload with another's MAC.
+ *
+ * THE CALLER'S OBLIGATIONS, without which F1 holds at this seam but not on
+ * the air (12.3.11: F1 is an on-air property, and these are its device
+ * requirements):
+ *   - one radiant_profile_fec_tx_next(), the radio write of exactly that
+ *     body, and radiant_profile_fec_tx_result() with the write's verdict, as
+ *     ONE serialised step: no other next() or write in between, from any
+ *     thread. Two threads that each call next() under a lock and write after
+ *     releasing it can swap two writes and put a provenance body in slot 4's
+ *     buffer;
+ *   - the write before the next message leaves (the next EVENT_TX): a late
+ *     write means the radio repeats the provenance page in slot 4's message.
+ *     This module counts next() calls, not messages on the air, and cannot
+ *     see either case.
+ */
+struct radiant_profile_fec_tx_ext {
+	bool (*claim)(uint8_t *body, void *user);
+	void (*sent)(const uint8_t *body, bool transmitted, void *user);
+	void *user;
+};
+#endif /* CONFIG_RADIANT_SEC_PROVENANCE */
+
 struct radiant_profile_fec_tx {
 	struct radiant_profile_fec_tx_cfg cfg;
 	struct radiant_profile_sched      sched;
@@ -599,6 +708,26 @@ struct radiant_profile_fec_tx {
 	bool status_pending;
 
 	uint8_t rotation[1];
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	/* The provenance client (radiant_profile_fec_tx_set_ext()). */
+	struct radiant_profile_fec_tx_ext ext;
+	bool    have_ext;
+	/* Inside next() or result(): the re-entry guard. */
+	bool    in_ext;
+	/* F3: the class that took the previous available slot 3, and the one
+	 * before a provenance page took it (restored if that transmit is
+	 * refused). Survive removing and reinstalling a client. */
+	uint8_t slot3_last;
+	uint8_t slot3_before_ext;
+	/* Inside next(): this slot carries the client's page. */
+	bool    ext_staged;
+	/* The slot the last next() handed out, until its result is in. */
+	bool    slot_open;
+	bool    slot_ext;    /* ... it carried the client's page */
+	bool    slot_notify; /* ... and that client is still installed */
+	uint8_t ext_body[8]; /* ... which was this */
+#endif
 };
 
 int radiant_profile_fec_tx_init(struct radiant_profile_fec_tx *tx,
@@ -720,6 +849,44 @@ enum radiant_profile_slot_kind radiant_profile_fec_tx_next(struct radiant_profil
 /* The message index the next call will serve, for a test that wants to assert
  * a cadence without counting its own calls. */
 uint32_t radiant_profile_fec_tx_messages(const struct radiant_profile_fec_tx *tx);
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+/*
+ * Attach the provenance client (struct radiant_profile_fec_tx_ext above);
+ * NULL detaches it. The FE-C provenance glue's entry point.
+ *
+ * -EINVAL without both callbacks; -EBUSY when a client is already attached
+ * (detach it first: nothing is replaced silently) or when called from inside
+ * claim() or sent(). A slot still open when the client is detached is settled
+ * without calling its sent(), so a client detached and re-attached inside one
+ * slot may send that page again (harmless: pages carry their own counter).
+ * The F3 order is kept across a detach but not advanced while no client is
+ * attached (12.3.11 F3); any starting point still gives F4 and F5, since at
+ * most two other classes ever precede provenance or page 71.
+ */
+int radiant_profile_fec_tx_set_ext(struct radiant_profile_fec_tx *tx,
+				   const struct radiant_profile_fec_tx_ext *ext);
+
+/*
+ * The caller's verdict on the slot the last radiant_profile_fec_tx_next()
+ * handed out: true when the radio took the body
+ * (radiant_ant_broadcast_message_tx() returned success), false when it
+ * refused it. Call it once per non-idle slot when a client is attached, under
+ * the same serialisation as radiant_profile_fec_tx_next(); a second call for
+ * the same slot does nothing, and with no client attached it changes nothing
+ * this module transmits.
+ *
+ * A REFUSED WRITE LEAVES THE RADIO'S BUFFER AS IT WAS, so the radio repeats
+ * the previous page in that message. A refused provenance write at slot 3
+ * therefore repeats slot 2's equipment page (harmless); a refused write at
+ * slot 4 repeats the provenance page that slot 3 carried, outside slot 3,
+ * which F1 forbids. This module cannot see the radio: the caller that wants
+ * F1 on the air under refusals rewrites slot 4's page before the next
+ * message leaves (see the caller's obligations above).
+ */
+void radiant_profile_fec_tx_result(struct radiant_profile_fec_tx *tx,
+				   bool transmitted);
+#endif /* CONFIG_RADIANT_SEC_PROVENANCE */
 
 #ifdef __cplusplus
 }
