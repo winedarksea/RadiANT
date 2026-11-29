@@ -109,7 +109,7 @@ int radiant_sec_prov_crypto_hkdf(const uint8_t *salt, size_t salt_len,
 
 int radiant_sec_prov_crypto_random(uint8_t *out, size_t len);
 
-#if defined(CONFIG_ZTEST)
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS)
 /* Test images only: the next radiant_sec_prov_crypto_eph_ecdh() imports
  * `priv` instead of generating a key, once, so a session-opening statement
  * can be checked against fixed vectors. NULL cancels. */
