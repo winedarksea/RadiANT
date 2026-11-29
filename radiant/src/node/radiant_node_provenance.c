@@ -162,8 +162,11 @@ static void worker(void *a, void *b, void *c)
 		} else {
 			timed = false;
 		}
-		if (woke != 0) {
-			continue; /* a timeout: no job was signalled */
+		if (woke != 0 || radiant_sec_prov_job_hint == 0u) {
+			/* A timeout, or a wake for the clock alone: no job. A
+			 * stale zero is safe, because queueing a job sets the
+			 * hint before it gives the semaphore. */
+			continue;
 		}
 		for (;;) {
 			struct begin_arg ba = { .rc = RADIANT_SEC_ENOKEY };
