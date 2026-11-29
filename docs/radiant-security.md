@@ -4027,9 +4027,12 @@ malformed entry means a bad signer or a bug.
      manufacturer with no minimum, is stale. The receipt records the sequences
      held and any gap.
    - In competition mode, a list the verifier was given (on the command line,
-     from the registry or from saved state) that is not applied (malformed,
-     ignored, or failing rule 1) makes the run fail with a recorded reason,
-     never a silent pass. Saved revocation state is never dropped or rewritten
+     from the registry or from saved state) **for a manufacturer in the
+     policy's pin history** that is not applied (malformed, ignored, or
+     failing rule 1) makes the run fail with a recorded reason, never a silent
+     pass. A list for a manufacturer the policy has never pinned concerns no
+     chain this verifier can accept; it is ignored and reported, and fails
+     nothing. Saved revocation state is never dropped or rewritten
      away: a stored list that cannot be restored is a configuration error.
 6. **The demo root never signs a revocation list or a rollover in competition
    mode**: such an object is ignored.
