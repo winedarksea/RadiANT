@@ -534,9 +534,10 @@ uint32_t radiant_sec_prov_statement_counter(void);
  *
  * radiant_sec_prov_test_statement_counter(): set the statement counter
  * (the last value assigned). A scripted vector's close is opaque bytes the
- * session layer hands over and consumes no device counter value, and its
- * failed signatures consume values without a job; this core signs closes
- * itself, so the harness gives the counter back.
+ * session layer hands over and consumes no device counter value; this
+ * core signs closes itself, so the harness gives that one value back.
+ * (A vector's failed signatures are injected as real backend failures,
+ * radiant_sec_prov_crypto_test_fail_signs(), never emulated here.)
  */
 void radiant_sec_prov_test_resend_max(uint32_t max);
 void radiant_sec_prov_test_statement_counter(uint32_t ctr);
