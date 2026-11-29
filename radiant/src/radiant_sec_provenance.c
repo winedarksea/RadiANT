@@ -838,9 +838,12 @@ static void housekeeping(uint32_t now)
 		if (s.slots[i].state == RADIANT_SEC_PROV_SLOT_HELD &&
 		    s.close[i].live && s.close[i].first_pass == 0u &&
 		    after_or_at(now, s.close[i].created_ms, RADIANT_SEC_PROV_CLOSE_HOLD_MS)) {
+			/* The instant the hold ended, not when this pass ran. */
+			uint32_t expiry = s.close[i].created_ms + RADIANT_SEC_PROV_CLOSE_HOLD_MS;
+
 			slot_free(i);
 			/* The session layer drops its n_last for the slot. */
-			radiant_sec_prov_port_close_expired(i);
+			radiant_sec_prov_port_close_expired(i, expiry);
 		}
 	}
 }
@@ -896,30 +899,50 @@ int radiant_sec_prov_page_post(enum radiant_sec_prov_page_class cls,
 }
 
 int radiant_sec_prov_dup_reply_post(uint32_t now_ms, uint8_t slot,
-				    const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
-				    uint8_t copies)
+				    const uint8_t pages[][RADIANT_SEC_PROV_PAGE_BYTES],
+				    uint8_t npages, uint8_t copies)
 {
 	const uint32_t iv = (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_DUP_REPLY_S * 1000u;
+	uint8_t room = 0u;
 
-	if (page == NULL || copies == 0u || slot >= NSLOT ||
-	    page[0] != RADIANT_SEC_PROV_PAGE_SESSION || ((page[1] >> 6) & 1u) != (slot & 1u)) {
+	if (pages == NULL || npages == 0u || npages > 2u || copies == 0u || slot >= NSLOT) {
 		return RADIANT_SEC_EINVAL;
 	}
-	/* At most one re-sent reply per DUP_REPLY_S per slot (12.3.10); one
-	 * exactly the interval after the last is allowed (R60). */
+	for (uint8_t k = 0u; k < npages; k++) {
+		if (pages[k][0] != RADIANT_SEC_PROV_PAGE_SESSION ||
+		    ((pages[k][1] >> 6) & 1u) != (slot & 1u)) {
+			return RADIANT_SEC_EINVAL;
+		}
+	}
+	/* One reply - a duplicate close's echo and final page, or one stored
+	 * page - is one charge: at most one per DUP_REPLY_S per slot
+	 * (12.3.10); one exactly the interval after the last is allowed (R60). */
 	if (s.have_dup[slot] && !after_or_at(now_ms, s.dup_ms[slot], iv)) {
 		s.stats.dup_reply_refused++;
 		return RADIANT_SEC_PROV_ELIMIT;
 	}
-	/* One queued re-sent reply per slot: a newer one replaces it. */
+	/* Room for the whole reply: free entries plus the slot's own queued
+	 * reply, which the new one replaces. Checked first, so a reply that
+	 * does not fit changes nothing and charges nothing. */
+	for (uint8_t i = 0u; i < QUEUE_MAX; i++) {
+		if (!s.q[i].used ||
+		    (s.q[i].cls == RADIANT_SEC_PROV_CLASS_DUP_REPLY &&
+		     ((s.q[i].page[1] >> 6) & 1u) == (slot & 1u))) {
+			room++;
+		}
+	}
+	if (room < npages) {
+		return RADIANT_SEC_EAGAIN;
+	}
+	/* One queued reply per slot: a newer one replaces all of the older. */
 	for (uint8_t i = 0u; i < QUEUE_MAX; i++) {
 		if (s.q[i].used && s.q[i].cls == RADIANT_SEC_PROV_CLASS_DUP_REPLY &&
 		    ((s.q[i].page[1] >> 6) & 1u) == (slot & 1u)) {
 			memset(&s.q[i], 0, sizeof(s.q[i]));
 		}
 	}
-	if (queue_put(RADIANT_SEC_PROV_CLASS_DUP_REPLY, page, copies) != RADIANT_SEC_OK) {
-		return RADIANT_SEC_EAGAIN;
+	for (uint8_t k = 0u; k < npages; k++) {
+		(void)queue_put(RADIANT_SEC_PROV_CLASS_DUP_REPLY, pages[k], copies);
 	}
 	s.have_dup[slot] = true;
 	s.dup_ms[slot] = now_ms;

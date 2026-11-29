@@ -476,9 +476,10 @@ static int seam_random(uint8_t *out, size_t len)
  * The worker signs and derives with no lock held while the receive path may
  * run peer_check() (an open's curve check, under api_lock). With
  * CONFIG_MBEDTLS_THREADING_C the PSA core serialises its own key store and
- * the calls need nothing more; every node image here has it (nrf_security
- * turns it on). Builds without it (native_sim's mbedTLS, the Pro Micro
- * self-test image) serialise the seam with this mutex instead. Zephyr
+ * the calls need nothing more; every nrf_security image here has it (the
+ * node images, the nRF54L15 DK test image and the Pro Micro self-test).
+ * Builds without it (native_sim's mbedTLS PSA) serialise the seam with this
+ * mutex instead. Zephyr
  * mutexes are recursive for their owner, so a seam call that calls another
  * (eph_ecdh -> peer_check) is fine. */
 #if defined(CONFIG_MBEDTLS_THREADING_C)

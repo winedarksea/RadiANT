@@ -127,10 +127,11 @@ void radiant_node_provenance_set_ctl_duplicate_fn(radiant_node_provenance_ctl_du
 
 /*
  * The session layer's handler behind radiant_sec_prov_port_close_expired():
- * a held close's slot was freed by its 5 min hold. Called under api_lock.
- * NULL (the default) ignores it. Package 7a registers it; the tests too.
+ * a held close's slot was freed by its 5 min hold, which ended at
+ * `expiry_ms` (k_uptime_get_32() time base). Called under api_lock. NULL
+ * (the default) ignores it. Package 7a registers it; the tests too.
  */
-typedef void (*radiant_node_provenance_close_expired_fn)(uint8_t slot);
+typedef void (*radiant_node_provenance_close_expired_fn)(uint8_t slot, uint32_t expiry_ms);
 void radiant_node_provenance_set_close_expired_fn(radiant_node_provenance_close_expired_fn fn);
 
 #if defined(CONFIG_INIT_STACKS) && defined(CONFIG_THREAD_STACK_INFO)
