@@ -960,6 +960,16 @@ static void accept_close(uint8_t slot)
 	zassert_ok(radiant_sec_prov_close_accept(k_uptime_get_32(), slot, man, tail0));
 }
 
+/* The slot's start notice (type 1, end_reason 0), one copy, sent: the
+ * slot's checkpoints may follow (12.3.6, ruling R58). */
+static void send_start_notice(uint8_t slot)
+{
+	uint8_t n[8] = { 0xF5, (uint8_t)(0x80u | ((slot & 1u) << 6) | (1u << 4)), 0, 0, 9, 9, 9, 9 };
+
+	zassert_ok(radiant_sec_prov_start_notice_post(slot, n, 1u));
+	zassert_equal(drain_all(), 1u);
+}
+
 ZTEST(provenance, test_a_close_pre_empts_an_object_being_sent_which_then_resumes)
 {
 	uint8_t f[8];
@@ -1176,6 +1186,7 @@ ZTEST(provenance, test_a_pending_transfer_gets_at_least_one_provenance_slot_in_t
 	uint32_t run = 0u;
 
 	open_and_finish(1u, 0u);
+	send_start_notice(0u);
 	k_sleep(K_SECONDS(3));
 	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 2u, NULL);
 	(void)pt_send(f);
@@ -1232,6 +1243,7 @@ ZTEST(provenance, test_a_newer_checkpoint_replaces_the_unsent_older_one)
 	uint8_t c2[8] = { 0xF5, 2 };
 
 	open_and_finish(1u, 0u);
+	send_start_notice(0u);
 	zassert_ok(radiant_sec_prov_checkpoint_post(0u, c1));
 	zassert_ok(radiant_sec_prov_checkpoint_post(0u, c2));
 	zassert_equal(drain_all(), 1u);
@@ -1888,6 +1900,7 @@ ZTEST(provenance, test_a_checkpoint_is_taken_only_for_an_open_slot)
 	zassert_equal(radiant_sec_prov_checkpoint_post(0u, ck), RADIANT_SEC_ESTATE,
 		      "a checkpoint during the opening statement's first pass");
 	(void)drain_all();
+	send_start_notice(0u);
 	zassert_ok(radiant_sec_prov_checkpoint_post(0u, ck));
 	zassert_equal(drain_all(), 1u);
 	zassert_ok(radiant_sec_prov_slot_end(0u));
@@ -1993,6 +2006,239 @@ ZTEST(provenance, test_a_bad_sibling_channel_id_is_never_signed)
 		      RADIANT_SEC_EINVAL);
 	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPEN);
 	accept_close(0u);
+}
+
+/* ── Rulings R45-R60 (4a-model reviews, package 5b) ──────────────────── */
+
+static void resend_close(uint8_t tid, uint8_t slot, uint8_t toggle, uint32_t mask)
+{
+	uint8_t f[8];
+	uint8_t pl[5] = { (uint8_t)((RADIANT_SEC_PROV_KIND_CLOSE << 6) | (toggle << 5) |
+				    ((slot & 1u) << 4)),
+			  (uint8_t)mask, (uint8_t)(mask >> 8), (uint8_t)(mask >> 16),
+			  (uint8_t)(mask >> 24) };
+
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, tid, pl);
+	(void)pt_send(f);
+}
+
+ZTEST(provenance, test_resends_of_frame_0_never_delay_a_close_first_pass)
+{
+	uint8_t page[8];
+	uint8_t toggle = 0u;
+
+	open_and_finish(1u, 0u);
+	accept_close(0u);
+	settle();
+	/* After every emitted frame of the first pass, an unauthenticated
+	 * RESEND names frame 0 again (12.3.5, ruling R45). */
+	for (uint32_t i = 0u; i < 22u; i++) {
+		zassert_true(radiant_node_provenance_tx_peek(page));
+		radiant_node_provenance_tx_commit();
+		zassert_equal(page[1] >> 6, RADIANT_SEC_PROV_KIND_CLOSE, "page %u", i);
+		zassert_equal(page[1] & 0x1Fu, i, "first-pass frame %u came out of order", i);
+		if (i == 0u) {
+			toggle = (page[1] >> 5) & 1u;
+		}
+		k_sleep(K_MSEC(130)); /* within the request-frame bucket */
+		resend_close((uint8_t)i, 0u, toggle, 0x1u);
+	}
+	/* The pass ended on time; the frame-0 RESENDs queued behind it
+	 * collapse to one frame. */
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_HELD);
+	zassert_equal(drain_all(), 1u);
+	zassert_equal(pages[0][1] & 0x1Fu, 0u);
+}
+
+ZTEST(provenance, test_a_close_first_pass_goes_before_and_two_held_closes_alternate)
+{
+	uint8_t t0;
+	uint8_t t1;
+	uint32_t n;
+
+	open_and_finish(1u, 0u);
+	k_sleep(K_SECONDS(CONFIG_RADIANT_SEC_PROVENANCE_OPEN_INTERVAL_S + 1));
+	open_and_finish(2u, 1u);
+	accept_close(0u);
+	settle();
+	zassert_equal(drain_all(), 22u);
+	t0 = (pages[0][1] >> 5) & 1u;
+	/* Slot 0's held close has RESEND frames waiting when slot 1's close
+	 * is accepted: slot 1's first pass goes first (ruling R46). */
+	k_sleep(K_SECONDS(1));
+	resend_close(3u, 0u, t0, 0xFu);
+	accept_close(1u);
+	settle();
+	n = drain_all();
+	zassert_equal(n, 22u + 4u);
+	t1 = (pages[0][1] >> 5) & 1u;
+	zassert_not_equal(t0, t1);
+	for (uint32_t i = 0u; i < 22u; i++) {
+		zassert_equal((pages[i][1] >> 5) & 1u, t1, "page %u", i);
+		zassert_equal(pages[i][1] & 0x1Fu, i);
+	}
+	for (uint32_t i = 22u; i < 26u; i++) {
+		zassert_equal((pages[i][1] >> 5) & 1u, t0, "page %u", i);
+	}
+	/* Both held closes with RESEND frames waiting: one frame each. */
+	k_sleep(K_SECONDS(1));
+	resend_close(4u, 0u, t0, 0xF0u);
+	resend_close(5u, 1u, t1, 0xF0u);
+	n = drain_all();
+	zassert_equal(n, 8u);
+	for (uint32_t i = 1u; i < n; i++) {
+		zassert_not_equal((pages[i][1] >> 5) & 1u, (pages[i - 1u][1] >> 5) & 1u,
+				  "two frames of one close in a row at %u", i);
+	}
+}
+
+ZTEST(provenance, test_checkpoints_wait_for_the_start_notice)
+{
+	uint8_t ck[8] = { 0xF5, 0x00, 1, 2, 3, 4, 5, 6 };
+	uint8_t bad[8] = { 0xF5, 0x80 | (2u << 4), 0, 0, 1, 1, 1, 1 }; /* a time echo */
+	uint8_t sn[8] = { 0xF5, 0x80 | (1u << 4), 0, 0, 7, 7, 7, 7 };
+	uint32_t n;
+
+	open_and_finish(1u, 0u);
+	/* OPEN, but no start notice yet: the checkpoint is kept, not sent. */
+	zassert_ok(radiant_sec_prov_checkpoint_post(0u, ck));
+	zassert_equal(drain_all(), 0u, "a checkpoint before the start notice");
+	zassert_equal(radiant_sec_prov_start_notice_post(0u, bad, 3u), RADIANT_SEC_EINVAL);
+	sn[1] |= 0x40u; /* names slot 1 */
+	zassert_equal(radiant_sec_prov_start_notice_post(0u, sn, 3u), RADIANT_SEC_EINVAL);
+	sn[1] &= (uint8_t)~0x40u;
+	zassert_ok(radiant_sec_prov_start_notice_post(0u, sn, 3u));
+	n = drain_all();
+	/* The notice's first copy first, then the checkpoint may go. */
+	zassert_equal(n, 4u);
+	zassert_equal(pages[0][4], 7u, "the start notice was not first");
+	zassert_true(pages[1][4] == 3u || pages[2][4] == 3u || pages[3][4] == 3u);
+	/* Once is enough. */
+	zassert_equal(radiant_sec_prov_start_notice_post(0u, sn, 1u), RADIANT_SEC_ESTATE);
+}
+
+ZTEST(provenance, test_the_keepalive_limit_charges_after_the_keyless_checks)
+{
+	struct radiant_sec_prov_stats a;
+	struct radiant_sec_prov_stats b;
+	struct radiant_node_provenance_stats na;
+	struct radiant_node_provenance_stats nb;
+	uint8_t k[8];
+	uint8_t f[8];
+	uint8_t pl[5] = { 0x00 | 0x01, 1, 2, 3, 4 }; /* slot 0, keepalive, ctr 1 */
+
+	open_and_finish(1u, 0u);
+	pt_frame(k, 0u, 1u, RADIANT_SEC_PROV_OP_SESSION_CTL, 1u, pl);
+	zassert_ok(radiant_sec_prov_slot_keepalive_accepted(0u, k));
+	/* Exact repeats of the accepted keepalive are duplicates found without
+	 * a CMAC: not charged (ruling R59), still offered to the session
+	 * layer, which re-sends its stored echo. */
+	radiant_sec_prov_get_stats(&a);
+	radiant_node_provenance_get_stats(&na);
+	for (uint8_t t = 0u; t < 10u; t++) {
+		(void)pt_send(k);
+	}
+	radiant_sec_prov_get_stats(&b);
+	radiant_node_provenance_get_stats(&nb);
+	zassert_equal(b.keepalive_limited, a.keepalive_limited);
+	zassert_equal(nb.ctl_offered, na.ctl_offered + 10u);
+	/* Fresh keepalives are charged, and the excess dropped before the
+	 * session layer sees it. */
+	for (uint8_t t = 0u; t < 10u; t++) {
+		pl[0] = (uint8_t)((t + 2u) & 7u);
+		pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_SESSION_CTL, t, pl);
+		(void)pt_send(f);
+	}
+	radiant_sec_prov_get_stats(&a);
+	radiant_node_provenance_get_stats(&na);
+	zassert_equal(a.keepalive_limited - b.keepalive_limited,
+		      10u - CONFIG_RADIANT_SEC_PROVENANCE_KEEPALIVE_PER_S);
+	zassert_equal(na.ctl_offered - nb.ctl_offered, CONFIG_RADIANT_SEC_PROVENANCE_KEEPALIVE_PER_S);
+	/* A HELD slot takes only a close frame to its session layer (rule 6's
+	 * exceptions); a keepalive is dropped keyless, uncharged. */
+	accept_close(0u);
+	settle();
+	(void)drain_all();
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_HELD);
+	k_sleep(K_SECONDS(2));
+	radiant_sec_prov_get_stats(&a);
+	radiant_node_provenance_get_stats(&na);
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_SESSION_CTL, 12u, pl);
+	(void)pt_send(f);
+	pl[0] = (uint8_t)((1u << 5) | 0x03u); /* close */
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_SESSION_CTL, 13u, pl);
+	(void)pt_send(f);
+	radiant_sec_prov_get_stats(&b);
+	radiant_node_provenance_get_stats(&nb);
+	zassert_equal(nb.ctl_offered, na.ctl_offered + 1u, "only the close reaches the session layer");
+	zassert_equal(b.keepalive_limited, a.keepalive_limited);
+}
+
+ZTEST(provenance, test_an_off_curve_open_is_malformed_before_busy_or_rate_limited)
+{
+	uint8_t bad[64];
+	uint8_t f[8];
+	uint32_t n;
+
+	memset(bad, 0x12, sizeof(bad));
+	bad[63] = FAKE_PROV_OFF_CURVE;
+	/* While a certificate is being sent (SENDING): malformed, not BUSY
+	 * (ruling R51). */
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 1u, NULL);
+	(void)pt_send(f);
+	(void)pt_drain(pages, 3u);
+	k_sleep(K_SECONDS(3));
+	pt_open(2u, bad, 3u, ctx15);
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED,
+			       (RADIANT_SEC_PROV_OP_OPEN_SESSION << 4) | 2u,
+			       RADIANT_SEC_PROV_NS_MALFORMED));
+	/* Inside the open window: malformed, not RATE_LIMITED. */
+	open_and_finish(3u, 0u);
+	k_sleep(K_SECONDS(3));
+	pt_open(4u, bad, 3u, ctx15);
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED,
+			       (RADIANT_SEC_PROV_OP_OPEN_SESSION << 4) | 4u,
+			       RADIANT_SEC_PROV_NS_MALFORMED));
+}
+
+ZTEST(provenance, test_one_status_buffer_and_the_limit_allows_exactly_t)
+{
+	uint8_t f[8];
+	uint8_t page[8];
+	uint8_t st;
+	uint8_t req;
+	uint8_t d;
+	uint32_t t0;
+	const uint32_t iv = (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_STATUS_INTERVAL_S * 1000u;
+
+	/* Two refused requests inside the interval: the limit counts posted
+	 * statuses, so the second posts none (12.3.10 as amended) and the one
+	 * buffer keeps the first (ruling R56). */
+	pt_frame(f, 0u, 1u, 0u, 1u, NULL);  /* op 0: NOT_SUPPORTED detail 0 */
+	(void)pt_send(f);
+	pt_frame(f, 0u, 1u, 0u, 2u, NULL);
+	(void)pt_send(f);
+	zassert_equal(drain_all(), 1u);
+	zassert_true(pt_find_status(pages, 1u, &st, &req, &d));
+	zassert_equal(req, 0x01u, "the second request posted a status inside T");
+	/* The next may post at exactly T after the last posted one (R60),
+	 * judged on explicit instants through the core. A status posted
+	 * then replaces one still waiting (R56). */
+	k_sleep(K_SECONDS(3));
+	t0 = k_uptime_get_32();
+	pt_frame(f, 0u, 1u, 0u, 3u, NULL);
+	zassert_equal(radiant_sec_prov_rx(t0, f), RADIANT_SEC_PROV_RX_TAKEN);
+	pt_frame(f, 0u, 1u, 0u, 4u, NULL);
+	(void)radiant_sec_prov_rx(t0 + iv - 1u, f);
+	zassert_true(radiant_sec_prov_tx_peek(t0 + iv - 1u, page));
+	zassert_equal(page[3], 0x03u, "a status posted inside T");
+	pt_frame(f, 0u, 1u, 0u, 5u, NULL);
+	(void)radiant_sec_prov_rx(t0 + iv, f);
+	zassert_true(radiant_sec_prov_tx_peek(t0 + iv, page));
+	zassert_equal(page[3], 0x05u, "no status posted at exactly T, or it did not replace");
+	radiant_sec_prov_tx_commit(t0 + iv);
 }
 
 /* ── No flash write under an open channel ────────────────────────────── */
