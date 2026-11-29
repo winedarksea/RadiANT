@@ -5181,9 +5181,15 @@ channel is exactly the provenance-off channel.
    alone.
 4. **Pages 80 and 81.** Unchanged in position, every 121 messages (30.21 s),
    within P2 (C3).
-5. **Calibration page 1.** By C3 and C4 provenance adds **zero slots** of delay
-   to a calibration response; its delay is that of the same device without
-   provenance (at most the two 80/81 slots, 0.50 s, after it is ready).
+5. **Calibration page 1.** Inside an exchange, C3 and C4 mean provenance adds
+   **zero slots** of delay to a calibration response; its delay is that of the
+   same device without provenance (at most the two 80/81 slots, 0.50 s, after
+   it is ready). A response outside an exchange can be delayed by at most
+   **one slot** (0.25 s), the provenance page already claimed for that slot.
+   That happens when the request opened no exchange (within 10 s of the
+   previous one's start) or when the response is ready after the 2 s cap.
+   This bound is deliberate: unauthenticated requests can deny at most 2 s of
+   provenance in every 10 s.
 6. **The ride's 1.00 s.** The 2026-11-28 spike applied C1 only. A provenance
    page next to the 80/81 pair then made three slots without page `0x10`, a
    1.00 s gap, and a window with one page `0x10` in four, which P1 does not
