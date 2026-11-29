@@ -19,6 +19,7 @@
 #include "radiant_ant_priv.h"
 
 #include <radiant/radiant_channel.h>
+#include <radiant/radiant_event.h>
 #include <radiant/radiant_frame.h>
 #include <radiant/radiant_radio_hal.h>
 #include <radiant/radiant_sec.h>
@@ -1549,3 +1550,73 @@ ZTEST(api, test_sec_a_direct_set_key_does_not_flush)
 	api_assert_no_viol();
 }
 #endif /* CONFIG_RADIANT_SEC_HOST_MESSAGES */
+
+/* The first master transmit armed at or after arm index `from`. */
+static const struct fake_radio_arm *sec_first_tx_from(uint32_t from)
+{
+	for (uint32_t i = from; i < fake_radio_arm_count(); i++) {
+		const struct fake_radio_arm *a = fake_radio_arm(i);
+
+		if (a != NULL && a->kind == FAKE_RADIO_ARM_TX && a->rc == RADIANT_RADIO_OK_RC) {
+			return a;
+		}
+	}
+	return NULL;
+}
+
+static void sec_close_and_wait(void)
+{
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_close(SEC_CH));
+	fake_radio_advance(1000000u);
+	(void)radiant_event_drain(0u);
+	zassert_equal(RADIANT_CH_STATE_ASSIGNED, radiant_channel_state_get(SEC_CH),
+		      "the close did not complete");
+}
+
+/*
+ * The rule apps/power_meter's mode switch relies on, and with it package 6b's
+ * 0x0B cap (12.3.12 C1): a CLOSED channel keeps its broadcast buffer, so a
+ * plain reopen's first slot repeats the last page written before the close -
+ * a page the profile's cap no longer counts. Only unassign clears the buffer:
+ * close, unassign, assign and open starts from the unwritten buffer, eight
+ * zero bytes, exactly as at boot.
+ */
+ZTEST(api, test_sec_only_unassign_clears_a_masters_broadcast_buffer)
+{
+	static const uint8_t         zeros[8];
+	const struct fake_radio_arm *tx;
+	uint32_t                     from;
+
+	sec_open((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
+	tx = sec_slot_with_payload();
+	zassert_not_null(tx);
+	zassert_mem_equal(&tx->body[SEC_BODY_D0], sec_payload, 8u);
+	sec_run_slot();
+
+	/* Close and reopen, no unassign: the first slot repeats the page. */
+	sec_close_and_wait();
+	from = fake_radio_arm_count();
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_open(SEC_CH));
+	tx = sec_first_tx_from(from);
+	zassert_not_null(tx, "the reopened master armed no transmit");
+	zassert_mem_equal(&tx->body[SEC_BODY_D0], sec_payload, 8u,
+			  "a plain reopen no longer repeats the old page: "
+			  "apps/power_meter's unassign may be unneeded");
+	sec_run_slot();
+
+	/* Close, unassign, set up again, open: the first slot is zeros. */
+	sec_close_and_wait();
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_unassign(SEC_CH));
+	from = fake_radio_arm_count();
+	sec_open((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
+	tx = sec_first_tx_from(from);
+	zassert_not_null(tx, "the reassigned master armed no transmit");
+	zassert_mem_equal(&tx->body[SEC_BODY_D0], zeros, 8u,
+			  "after unassign the first slot carried an old page");
+
+	sec_close();
+	api_assert_no_viol();
+}

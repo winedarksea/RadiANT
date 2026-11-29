@@ -1,0 +1,17 @@
+/*
+ * nRF54L15 DK, as the RadiANT power meter simulator.
+ *
+ * The one line radiant's nrf backend cannot start without, the same answer
+ * apps/trainer's and apps/treadmill's overlays give: TIMER20, which the
+ * backend owns outright. See apps/treadmill's overlay for the reasoning.
+ */
+
+/ {
+	chosen {
+		radiant,radio-timer = &timer20;
+	};
+};
+
+&timer20 {
+	status = "okay";
+};
