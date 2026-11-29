@@ -117,6 +117,12 @@ struct radiant_node_provenance_stats {
 void radiant_node_provenance_get_stats(struct radiant_node_provenance_stats *out);
 
 /*
+ * Every radiant_node_provenance_set_*_fn() below swaps its handler under
+ * api_lock (never while a core call is using it) and returns the handler it
+ * replaced, so a test can put it back.
+ */
+
+/*
  * The session layer's no-key duplicate check (12.1.10 rule 3, ruling R59),
  * behind radiant_sec_prov_port_ctl_is_duplicate(): true when `frame` is an
  * exact duplicate of the last control frame accepted for `slot`. Called
@@ -124,7 +130,8 @@ void radiant_node_provenance_get_stats(struct radiant_node_provenance_stats *out
  * is ever a duplicate. Package 7a registers it; the tests use it too.
  */
 typedef bool (*radiant_node_provenance_ctl_dup_fn)(uint8_t slot, const uint8_t frame[8]);
-void radiant_node_provenance_set_ctl_duplicate_fn(radiant_node_provenance_ctl_dup_fn fn);
+radiant_node_provenance_ctl_dup_fn
+radiant_node_provenance_set_ctl_duplicate_fn(radiant_node_provenance_ctl_dup_fn fn);
 
 /*
  * The session layer's handler behind radiant_sec_prov_port_close_expired():
@@ -133,7 +140,8 @@ void radiant_node_provenance_set_ctl_duplicate_fn(radiant_node_provenance_ctl_du
  * (the default) ignores it. Package 7a registers it; the tests too.
  */
 typedef void (*radiant_node_provenance_close_expired_fn)(uint8_t slot, uint32_t expiry_ms);
-void radiant_node_provenance_set_close_expired_fn(radiant_node_provenance_close_expired_fn fn);
+radiant_node_provenance_close_expired_fn
+radiant_node_provenance_set_close_expired_fn(radiant_node_provenance_close_expired_fn fn);
 
 /*
  * The session layer's handler behind radiant_sec_prov_port_session_ctl(): a
@@ -145,7 +153,8 @@ void radiant_node_provenance_set_close_expired_fn(radiant_node_provenance_close_
 typedef bool (*radiant_node_provenance_session_ctl_fn)(uint32_t now_ms, uint8_t slot,
 							enum radiant_sec_prov_slot_state st,
 							const uint8_t frame[8]);
-void radiant_node_provenance_set_session_ctl_fn(radiant_node_provenance_session_ctl_fn fn);
+radiant_node_provenance_session_ctl_fn
+radiant_node_provenance_set_session_ctl_fn(radiant_node_provenance_session_ctl_fn fn);
 
 /*
  * The session layer's handler behind radiant_sec_prov_port_slot_open(): the
@@ -155,7 +164,8 @@ void radiant_node_provenance_set_session_ctl_fn(radiant_node_provenance_session_
  * the tests too.
  */
 typedef void (*radiant_node_provenance_slot_open_fn)(uint32_t now_ms, uint8_t slot);
-void radiant_node_provenance_set_slot_open_fn(radiant_node_provenance_slot_open_fn fn);
+radiant_node_provenance_slot_open_fn
+radiant_node_provenance_set_slot_open_fn(radiant_node_provenance_slot_open_fn fn);
 
 #if defined(CONFIG_INIT_STACKS) && defined(CONFIG_THREAD_STACK_INFO)
 /* The worker stack's never-used bytes (the hardware ztest's stack-margin

@@ -20,8 +20,11 @@ min(U, 1 s) for the covering update), which is the latch glue's (package
 reference harness (gen_provenance_vectors.run_script's dispatch, copied
 below and checked against the frozen `expect` before anything is written)
 and records each signature: its instant, the manifest signed and the
-counter values a failed signature consumed. The C harness hands the core
-that manifest at that instant; everything the core then does - frames,
+number of signatures that failed first (`fails`, the vector's
+fail_next_signature). The C harness hands the core that manifest at that
+instant and injects `fails` real signature failures into the backend, so
+the counter values they consume and the retry that answers the request are
+the core's own (ruling R83); everything the core then does - frames,
 toggles, counters, statuses, holds, calls - is compared with the frozen
 bytes.
 
@@ -557,8 +560,9 @@ def build() -> str:
     parts.append("""#define PV1_NONE 0xFFFFFFFFu
 
 /* One event. RX: ref = the frame. OFFER: a1 = the radio took it; ref = the
- * expected page, PV1_NONE for none. SIGN: a1 = counter values a failed
- * signature consumed first; ref = the manifest signed. CLOSE_ACCEPT and
+ * expected page, PV1_NONE for none. SIGN: a1 = signatures that fail first,
+ * injected into the backend (the core retries once, ruling R83); ref = the
+ * manifest signed. CLOSE_ACCEPT and
  * SUBMIT_CLOSE: ref = the opaque signed close (manifest || tail || sig).
  * NOTICE: a1 = class (0 echo/final, 1 notice, 2 start notice), a2 = copies.
  * CKPT: ref = the page. DUP: a1 = pages, a2 = copies, ref = the pages. */
