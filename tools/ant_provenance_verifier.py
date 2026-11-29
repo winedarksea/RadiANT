@@ -61,6 +61,7 @@ constant time.
 
 from __future__ import annotations
 
+import collections
 import os
 import sys
 from dataclasses import dataclass, field
@@ -76,6 +77,7 @@ C64_PER_TICK = 128
 US_PER_TICK = US_PER_C64 * C64_PER_TICK  # 2 s
 U16 = 1 << 16
 U32 = 1 << 32
+LOG_MAX = 20000                         # the session log keeps the newest
 
 
 # ── Carriage parameters (12.2, 12.3.7) ─────────────────────────────────────
@@ -118,7 +120,9 @@ class VerifierPolicy:
     `td_bound` is the time-and-distance class's, in cm/s (10 m/s). The bound
     only prunes the wrap candidate A2 and is never tightened for policy
     reasons (12.2.1). `drift_ppm` widens every mapping bound as it ages
-    (12.2.5; "set at the bench"). `buffer_pages` is "a few dozen" (12.2.3)."""
+    (12.2.5; "set at the bench"). `buffer_pages` is "a few dozen" (12.2.3);
+    it also caps the final pages held for the close's echo. `fetch_timeout_s`
+    gives up an unanswered statement fetch (its purposes are queued again)."""
 
     F: int = 16
     R: int = 64
@@ -126,6 +130,7 @@ class VerifierPolicy:
     td_bound: int = 1000
     drift_ppm: int = 500
     buffer_pages: int = 64
+    fetch_timeout_s: int = 150
 
     def __post_init__(self):
         if self.F < 1 or self.R < 1:
@@ -148,14 +153,16 @@ class VerifierPolicy:
         return {"F": self.F, "R": self.R,
                 "power_bound": [list(r) for r in self.power_bound],
                 "td_bound": self.td_bound, "drift_ppm": self.drift_ppm,
-                "buffer_pages": self.buffer_pages}
+                "buffer_pages": self.buffer_pages,
+                "fetch_timeout_s": self.fetch_timeout_s}
 
     @classmethod
     def from_obj(cls, obj) -> "VerifierPolicy":
         return cls(F=obj["F"], R=obj["R"],
                    power_bound=tuple(tuple(r) for r in obj["power_bound"]),
                    td_bound=obj["td_bound"], drift_ppm=obj["drift_ppm"],
-                   buffer_pages=obj["buffer_pages"])
+                   buffer_pages=obj["buffer_pages"],
+                   fetch_timeout_s=obj["fetch_timeout_s"])
 
 
 def below_bound(policy: VerifierPolicy, cls: int, increase: int,
@@ -339,6 +346,10 @@ VERDICT_CLOCK = "clock out of policy"
 VERDICT_RESOLUTION = "resolution not met"
 VERDICT_ENDED = "ended"              # terminal notice 2 or 3: no finding
 VERDICT_CLOSED = "closed"
+VERDICT_OPEN_FAILED = "open failed"
+# R79: a session's verdict is the worst it reached, in this order.
+VERDICT_ORDER = (VERDICT_DENIED, VERDICT_CLOCK, VERDICT_OPEN_FAILED,
+                 VERDICT_ENDED, VERDICT_CLOSED)
 
 
 @dataclass
@@ -434,7 +445,7 @@ class VerifierSession:
 
         self.state = "new"            # new, opening, active, ended
         self.verdicts = []            # [(server time, verdict, why)]
-        self.log = []                 # [(server time, event, detail)]
+        self.log = collections.deque(maxlen=LOG_MAX)  # (at, event, detail)
         self.open_send = None
         self.slot = None
         self.keys = None
@@ -454,6 +465,7 @@ class VerifierSession:
         self.checkpoints = []         # [Checkpoint]
         self.last_statement_epoch = None
         self.statement_counter = None
+        self.last_statement = None    # the latest verified plain statement
 
         # 12.2.2
         self.f_used = 0
@@ -468,6 +480,7 @@ class VerifierSession:
         self.tighten_failed = False
         self.verified_echoes = 0
         self.unresolved_pages = 0
+        self.unresolved = []          # [(arrival, why)]: per interval, V8
         self.stale_before = -1
         self.dropped_pages = 0
 
@@ -484,7 +497,8 @@ class VerifierSession:
         self.echo_time = {}           # counter -> unwrapped device time
         self.close_counter = None
         self.release_counter = None
-        self.held_finals = []         # [(arrival, page)]
+        self.held_finals = []         # [(arrival, page)], capped
+        self.held_final_set = set()
         self.released_finals = []
         self.final = None             # dict once the final page verified
         self.close = None             # trust.StatementResult once verified
@@ -543,9 +557,19 @@ class VerifierSession:
             self.verdicts.append((at, verdict, why))
             self._note(at, "verdict", (verdict, why))
 
+    def _r_check(self, at) -> bool:
+        """R74: an exhausted race-wide R denies every session of the
+        entrant at once, the other slot and later opens included, and no
+        page of theirs is evaluated again."""
+        if self.budget.exhausted:
+            self._verdict(at, VERDICT_DENIED, "race-wide budget R exhausted")
+            return True
+        return False
+
     @property
     def denied(self) -> bool:
-        return any(v[1] == VERDICT_DENIED for v in self.verdicts)
+        return self.budget.exhausted or \
+            any(v[1] == VERDICT_DENIED for v in self.verdicts)
 
     @property
     def clock_fault(self) -> bool:
@@ -555,6 +579,28 @@ class VerifierSession:
     def evaluating(self) -> bool:
         return self.state == "active" and not self.denied and \
             not self.clock_fault
+
+    @property
+    def judging(self) -> bool:
+        """Pages may still be judged: an active session, or a closed one
+        whose echo or final page is still pending (L3)."""
+        return self.state in ("active", "closed") and not self.denied and \
+            not self.clock_fault
+
+    def verdict(self):
+        """R79: the worst verdict the session reached, or None."""
+        names = [v[1] for v in self.verdicts]
+        for v in VERDICT_ORDER:
+            if v in names:
+                return v
+        return None
+
+    def poll(self, now: int) -> None:
+        """Timers: an unanswered fetch is given up after the policy's
+        timeout and its purposes queued again (security L5)."""
+        f = self.fetch_inflight
+        if f is not None and now - f["sent"] > self.p.fetch_timeout_s * US:
+            self.fetch_failed(f["nonce"], now)
 
     def wants(self) -> dict:
         """What the verifier asks the server to do next: `fetch` (a fresh
@@ -594,8 +640,13 @@ class VerifierSession:
             return []
         st = res.statement
         m = st.manifest
+        if self._r_check(arrival):
+            self.state = "ended"
+            self.buffer = []
+            return []
         self.opening = st
         self.open_hash = res.statement_hash
+        self.cls = m.cls
         self.keys = pv.derive_session_keys(
             pv.ecdh_verifier(self.verifier_d, st.device_eph_pub),
             res.statement_hash)
@@ -680,11 +731,9 @@ class VerifierSession:
         self.next_counter = counter + 1
         if kind == "close":
             self.close_counter = counter
-            if self.pending_t is not None:
-                # 12.1.10 rule 5: a close cancels a set T not yet in effect.
-                self._note(now, "set T cancelled by the close",
-                           self.pending_t[0])
-                self.pending_t = None
+            # R80: a close cancels only the grants not yet in effect; one
+            # already in effect stays for the tail, so an unconfirmed set T
+            # stays a candidate for the checkpoints still in flight.
         elif kind == "release":
             self.release_counter = counter
         elif kind == "set_t":
@@ -781,6 +830,7 @@ class VerifierSession:
                        m.statement_counter)
             return []
         self.statement_counter = m.statement_counter
+        self.last_statement = res.statement
         self._bracket(f["sent"], arrival, m.tick)
         if not self.evaluating:
             return []
@@ -812,8 +862,17 @@ class VerifierSession:
         """A page 0xF5 for this session's slot, with its arrival. Returns
         the outcomes of every page judged now (a replay can judge several)."""
         page = bytes(page)
+        if self.state in ("active", "closed", "opening"):
+            self._r_check(arrival)
         if self.state in ("new", "ended") or self.denied or self.clock_fault:
             return [Outcome("page", IGNORED)]
+        if self.state == "closed":
+            # L3: after the close verified, a pending echo or final page is
+            # still judged; nothing else is.
+            if _is_echo_page(page) or _is_final_page(page):
+                return self._judge(page, arrival)
+            return [Outcome(_page_kind(page), IGNORED,
+                            reason="the session is closed")]
         if self.buffering is not None:
             if self.keys is not None and _is_echo_page(page):
                 # V7: an echo needs no base, and tightening waits for one:
@@ -835,14 +894,16 @@ class VerifierSession:
             self._note(at, "buffering", why)
 
     def _end_buffering(self, at: int) -> list:
-        """Replay the buffer in arrival order, start notice first (12.2.3):
-        the type-1 notices that are not terminal go first, since only they
-        can be the start notice. Stops if a replayed page starts buffering
-        again; the rest stays buffered."""
+        """Replay the buffer in arrival order, start notice first (12.2.3,
+        L6): only a page that is the start notice goes first. While the
+        start notice has not verified, counter 0 is one of a type-1
+        notice's own candidates, so testing it here gives no extra
+        chance. Stops if a replayed page starts buffering again; the rest
+        stays buffered."""
         self.buffering = None
         pending, self.buffer = self.buffer, []
-        first = [x for x in pending if _is_t_change_page(x[1])]
-        rest = [x for x in pending if not _is_t_change_page(x[1])]
+        first = [x for x in pending if self._is_start(x[1], x[0])]
+        rest = [x for x in pending if x not in first]
         out = []
         queue = first + rest
         while queue:
@@ -863,13 +924,33 @@ class VerifierSession:
             out.extend(self._judge(page, arrival))
         return out
 
+    def _is_start(self, page: bytes, arrival: int) -> bool:
+        if self.start_verified or self.keys is None or \
+                not _is_t_change_page(page) or \
+                (page[1] >> 6) & 1 != self.slot or \
+                self.mapping.d_hi(arrival) is None:
+            return False
+        dec = pv.decode_session_page(page)
+        f = dec.fields
+        eff = self.notice_tick(f["eff_tick_bits"], arrival)
+        try:
+            mi = pv.TChangeInput(self.slot, eff, f["granted_t_code"],
+                                 f["refused"], 0, 0)
+        except pv.MalformedError:
+            return False
+        return pv.ant_tag(self.keys.k_d2v, mi) == dec.tag
+
     def _judge(self, page: bytes, arrival: int) -> list:
         """Judge one page, then any final page the close's echo released
-        (a final page is evaluated only after that echo verifies)."""
+        (a final page is evaluated only after that echo verifies). Security
+        M1: the drain stops the moment the session stops judging (F or R
+        reached), so released pages are never evaluated past a budget."""
         out = self._judge_one(page, arrival)
-        while self.released_finals:
+        while self.released_finals and self.judging:
             a, p = self.released_finals.pop(0)
             out.extend(self._judge_one(p, a))
+        if not self.judging:
+            self.released_finals = []
         return out
 
     def _judge_one(self, page: bytes, arrival: int) -> list:
@@ -913,10 +994,10 @@ class VerifierSession:
         self.budget.used += 1
         self.consecutive_failed += 1
         self._note(at, "charged", (self.f_used, self.budget.used))
-        if self.f_used >= self.p.F or self.budget.exhausted:
-            why = "F" if self.f_used >= self.p.F else "R"
-            self._verdict(at, VERDICT_DENIED, "failure budget %s exhausted"
-                          % why)
+        if self.f_used >= self.p.F:
+            self._verdict(at, VERDICT_DENIED, "failure budget F exhausted")
+            return
+        if self._r_check(at):
             return
         if self.consecutive_failed >= 2:
             self._reanchor(at, "two wholly failed pages")
@@ -956,7 +1037,9 @@ class VerifierSession:
     def _drop_old_sched(self) -> None:
         self.t_sched = self._live_sched()
 
-    def t_at(self, tick: int) -> int:
+    def t_at(self, tick: int):
+        if not self.t_sched:
+            return None
         code = self.t_sched[0][1]
         for start, c in self.t_sched:
             if start <= tick:
@@ -1045,9 +1128,14 @@ class VerifierSession:
         self.tighten_failed = False
         cands, reasons, ticks, latest = self.checkpoint_candidates(dec,
                                                                    arrival)
+        if "span" in reasons:
+            # R75: no candidate T yields a tick and at least one candidate T
+            # has reached its span: re-anchor. V13: also when another T does
+            # yield a tick, so that a dropout across a set T whose notices
+            # were lost never evaluates (and charges) a genuine new-T page
+            # under the old T alone.
+            return self._span(page, arrival, latest)
         if not ticks:
-            if reasons and all(r == "span" for r in reasons):
-                return self._span(page, arrival, latest)
             return Outcome("checkpoint", NO_CANDIDATE,
                            reason=",".join(reasons))
         # 12.2.3 two-wrap test on the real accumulator span (V5: the gap is
@@ -1090,11 +1178,12 @@ class VerifierSession:
             return self._buffer(page, arrival)
         if self.tighten is not None:
             return self._buffer(page, arrival)
+        # V8, L5: "resolution not met" applies to the intervals this page
+        # would have closed, never to the whole ride.
         self.unresolved_pages += 1
-        self._verdict(arrival, VERDICT_RESOLUTION,
-                      "the mapping is as wide as the index span")
+        self.unresolved.append((arrival, "mapping as wide as the span"))
         return Outcome("checkpoint", NO_CANDIDATE,
-                       reason="resolution not met")
+                       reason=VERDICT_RESOLUTION)
 
     def _span(self, page, arrival, latest) -> Outcome:
         """No T yields a tick because the gap reached the index span, with
@@ -1161,8 +1250,11 @@ class VerifierSession:
         eff = self.notice_tick(f["eff_tick_bits"], arrival)
         if not 0 <= eff < U32:  # V12
             return Outcome("state", NOT_EVALUATED, reason="no such tick")
-        epoch = epoch_in_window((self.e_b - 32) % U16, f["epoch_bits"],
-                                self.k.k_s)
+        # R78: a notice effective at or before b resolves in
+        # [e_b - 63, e_b] (a late copy is never 64 too high); otherwise in
+        # [e_b - 32, e_b + 31].
+        lo = self.e_b - 63 if eff <= self.b else self.e_b - 32
+        epoch = epoch_in_window(lo % U16, f["epoch_bits"], self.k.k_s)
         mi = pv.StateInput(self.slot, eff, epoch)
         tried = [[eff, epoch]]
         if pv.ant_tag(self.keys.k_d2v, mi) != dec.tag:
@@ -1286,9 +1378,12 @@ class VerifierSession:
         self._check_mapping(arrival)
         out = Outcome("echo", VERIFIED, 1, False, tried,
                       {"counter": counter, "device_time": d % U32})
-        if sent.kind == "close" and self.held_finals:
-            self.released_finals.extend(self.held_finals)
-            self.held_finals = []
+        if sent.kind == "close":
+            if self.held_finals:
+                self.released_finals.extend(self.held_finals)
+                self.held_finals = []
+                self.held_final_set = set()
+            self._recheck_close(arrival)
         return out
 
     def _final(self, page, dec, arrival) -> Outcome:
@@ -1296,10 +1391,25 @@ class VerifierSession:
             return Outcome("final", NOT_EVALUATED, reason="no close sent")
         d = self.echo_time.get(self.close_counter)
         if d is None:
-            if all(p != page for _, p in self.held_finals):
+            # Security M1: held pages are capped like the buffer and found
+            # by a set, so a flood of forged finals costs O(1) each.
+            if page not in self.held_final_set:
+                if len(self.held_finals) >= self.p.buffer_pages:
+                    old = self.held_finals.pop(0)
+                    self.held_final_set.discard(old[1])
+                    self.dropped_pages += 1
                 self.held_finals.append((arrival, page))
+                self.held_final_set.add(page)
             return Outcome("final", HELD,
                            reason="waits for the close's echo")
+        if holds_two_wraps(self.p, self.k, self.cls,
+                           d - self.t_a * C64_PER_TICK):
+            # R82: more than two wraps after t_A neither A1 nor A2 can be
+            # the device's value: "resolution not met" for the finish,
+            # never a charge.
+            self.unresolved.append((arrival, "finish beyond two wraps"))
+            return Outcome("final", NOT_EVALUATED,
+                           reason=VERDICT_RESOLUTION)
         f = dec.fields
         close_tick = d // C64_PER_TICK
         epoch = epoch_in_window(self.epoch_base_at(close_tick),
@@ -1322,6 +1432,7 @@ class VerifierSession:
                               "arrival": arrival}
                 self.mapping.add_upper(arrival - d * US_PER_C64, arrival)
                 self._check_mapping(arrival)
+                self._recheck_close(arrival)
                 return Outcome("final", VERIFIED, len(tried), False, tried,
                                dict(self.final))
         return Outcome("final", FAILED, len(tried), True, tried)
@@ -1331,35 +1442,62 @@ class VerifierSession:
     def on_close_object(self, obj: bytes, arrival: int) -> trust.StatementResult:
         """The signed close, complete: verified under the device key with
         the opening-statement hash, then checked against the opening
-        statement, the close's verified echo and the final page."""
+        statement, the close's verified echo and the final page (12.1.11,
+        R79). Not evaluated before the opening statement verified (L2), on
+        a session already denied or with a clock fault (R79), or once
+        verified."""
+        if self.opening is None:
+            return trust.StatementResult(False, ("no-opening-statement",))
+        if self.denied or self.clock_fault:
+            return trust.StatementResult(False, ("session-denied",))
+        if self.close is not None:
+            return trust.StatementResult(False, ("close-already-verified",))
         res = trust.check_statement(self.cert, self.serving,
                                     pv.STATEMENT_CLOSE, obj,
                                     open_hash=self.open_hash)
         problems = list(res.reasons)
         if res.valid:
-            problems += self.close_problems_of(res.statement)
+            problems += self.close_problems_of(res.statement, arrival)
         self.close_problems = problems
         if problems:
             self._note(arrival, "close refused", problems)
-            return res
+            return trust.StatementResult(False, tuple(problems), (),
+                                         res.subtype, res.negative,
+                                         res.statement, res.statement_hash)
         self.close = res
-        self.state = "ended"
+        self.state = "closed"
         self._verdict(arrival, VERDICT_CLOSED, "")
         self._note(arrival, "close verified",
                    (res.statement.manifest.tick,
                     res.statement.manifest.accumulator))
         return res
 
-    def close_problems_of(self, st: pv.CloseStatement) -> list:
+    def _recheck_close(self, at) -> None:
+        """A close verified before its echo or final page: when they verify,
+        they must agree with it; a disagreement denies (a genuine device
+        never produces one)."""
+        if self.close is None:
+            return
+        problems = self.close_problems_of(self.close.statement, None)
+        if problems:
+            self.close_problems = problems
+            self._note(at, "close disagrees", problems)
+            self._verdict(at, VERDICT_DENIED, "close disagrees: %s"
+                          % ", ".join(problems))
+
+    def close_problems_of(self, st: pv.CloseStatement, arrival) -> list:
         m, tail = st.manifest, st.tail
         om = self.opening.manifest
         out = []
+        if self.close_counter is None:
+            out.append("no close was sent")                         # R79
         if tail.slot != self.slot:
             out.append("close slot")
         if m.boot_counter != om.boot_counter:
             out.append("close boot counter")
-        if m.statement_counter <= om.statement_counter:
-            out.append("close statement counter")
+        if m.statement_counter <= om.statement_counter or \
+                m.statement_counter <= (self.statement_counter or 0):
+            out.append("close statement counter")                   # R79
         if m.settings.first_affected_tick > m.tick + 1:
             out.append("close first affected tick")
         if om.vouch & ~tail.vouch_since_open:
@@ -1379,6 +1517,18 @@ class VerifierSession:
         if self.checkpoints and \
                 (m.tick - self.checkpoints[-1].tick) % U32 >= (1 << 31):
             out.append("close tick before the last checkpoint")
+        if self.checkpoints and (m.accumulator - self.checkpoints[-1]
+                                 .accumulator) % U32 >= (1 << 31):
+            out.append("close accumulator below the last checkpoint")  # R79
+        if arrival is not None:
+            d_hi = self.mapping.d_hi(arrival)
+            if d_hi is not None and m.tick * C64_PER_TICK > d_hi:
+                out.append("close tick past D_hi")                  # R79
+        low, high = tail.dev_norm_low, tail.dev_norm_high
+        for dn in (om.settings.dev_norm, m.settings.dev_norm):      # R79
+            if dn != pv.DEV_NORM_UNAVAILABLE and \
+                    (low == pv.DEV_NORM_UNAVAILABLE or not low <= dn <= high):
+                out.append("close dev_norm range excludes %d" % dn)
         return out
 
     # ── results ───────────────────────────────────────────────────────────
@@ -1404,6 +1554,8 @@ class VerifierSession:
             "close_verified": self.close is not None,
             "dropped": self.dropped_pages,
             "unresolved": self.unresolved_pages,
+            "unresolved_intervals": [[a, w] for a, w in self.unresolved],
+            "verdict": self.verdict(),
             "mapping": self.mapping.to_obj(now),
         }
 
@@ -1427,6 +1579,11 @@ def _is_t_change_page(page: bytes) -> bool:
 def _is_echo_page(page: bytes) -> bool:
     return len(page) == 8 and page[0] == pv.PAGE_SESSION and \
             bool(page[1] & 0x80) and (page[1] >> 4) & 3 == pv.NOTICE_ECHO
+
+
+def _is_final_page(page: bytes) -> bool:
+    return len(page) == 8 and page[0] == pv.PAGE_SESSION and \
+        bool(page[1] & 0x80) and (page[1] >> 4) & 3 == pv.NOTICE_FINAL
 
 
 def _page_kind(page: bytes) -> str:
@@ -1459,9 +1616,11 @@ class DeviceVerifier:
         if len(page) != 8 or page[0] != pv.PAGE_SESSION:
             return []
         slot = (page[1] >> 6) & 1
-        live = [s for s in self.sessions if s.state in ("opening", "active")]
+        live = [s for s in self.sessions
+                if s.state in ("opening", "active", "closed")
+                and not s.denied and not s.clock_fault]
         for s in live:
-            if s.state == "active" and s.slot == slot:
+            if s.state in ("active", "closed") and s.slot == slot:
                 return s.on_page(page, arrival)
         out = []
         for s in live:

@@ -555,11 +555,14 @@ class TestServerCounterRules(unittest.TestCase):
         judge(s, ckpt(1008, 0, 54_000, 4), 1008)
         self.assertIsNone(s.pending_t)
 
-    def test_close_cancels_set_T_then_release_then_nothing(self):
+    def test_close_keeps_a_set_T_candidate_then_release_then_nothing(self):
+        """R80: a close cancels only grants not yet in effect, so the
+        verifier keeps an unconfirmed set T as a candidate for checkpoints
+        still in flight."""
         s = session()
         s.control(pv.SUBOP_SET_T, 1, T0)
         close = s.control(pv.SUBOP_CLOSE, 0, T0)
-        self.assertIsNone(s.pending_t)
+        self.assertEqual(s.pending_t, (1, 1))
         with self.assertRaises(ver.SessionError):
             s.control(pv.SUBOP_KEEPALIVE, 0, T0)
         with self.assertRaises(ver.SessionError):
