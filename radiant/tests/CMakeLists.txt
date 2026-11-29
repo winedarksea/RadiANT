@@ -51,6 +51,18 @@ if(NOT EXISTS "${RADIANT_TESTS_APPS_COMMON}/ant_serial_bridge.c")
   list(REMOVE_ITEM suite_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/test_bridge_trace.c"
                                 "${CMAKE_CURRENT_SOURCE_DIR}/src/test_bridge_trace_sec.c")
 endif()
+# The nRF54L15 DK hardware image (board conf boards/nrf54l15dk_nrf54l15_cpuapp.conf,
+# scripts/run_ztest_hw.ps1) leaves out the two provenance seam suites: the FE-C
+# slot-3 seam (test_profile_fec_tx_prov.c, package 2a) and the Bicycle Power
+# client (test_profile_power.c, package 2b). They are platform-independent
+# scheduler logic and run in full on native_sim in both provenance scenarios
+# (radiant.unit.provenance and radiant.unit.provenance_psa). The DK image exists
+# for the frozen vectors on CRACEN, and with both seam suites it overflows RAM
+# by 25 KB (provenance package 5, ruled 2026-11-29). Every other board keeps them.
+if(CONFIG_BOARD_NRF54L15DK)
+  list(REMOVE_ITEM suite_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/test_profile_fec_tx_prov.c"
+                                "${CMAKE_CURRENT_SOURCE_DIR}/src/test_profile_power.c")
+endif()
 target_sources(app PRIVATE ${suite_sources})
 
 # ── The mock radio ──────────────────────────────────────────────────────────
