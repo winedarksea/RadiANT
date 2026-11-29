@@ -819,6 +819,12 @@ class TestRequests(unittest.TestCase):
         r = pv.Resend(pv.KIND_STATEMENT, 1, 0, (1 << 3) | (1 << 31))
         self.assertEqual(r.payload(), bytes([0x60, 0x08, 0, 0, 0x80]))
         self.assertEqual(r.frames(), [3, 31])
+        # 12.3.3: bits beyond the object's frames are ignored; a mask naming
+        # none of them counts as empty.
+        self.assertEqual(r.frames_of(20), [3])
+        self.assertEqual(r.frames_of(32), [3, 31])
+        with self.assertRaises(MalformedError):
+            pv.Resend(pv.KIND_STATEMENT, 1, 0, 1 << 25).frames_of(20)
         self.assertEqual(pv.Resend.decode(r.payload()), r)
         self.assertEqual(pv.Resend.decode(bytes([0xF0, 1, 0, 0, 0])).slot, 1)
 
