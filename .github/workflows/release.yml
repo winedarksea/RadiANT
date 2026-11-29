@@ -2720,6 +2720,94 @@ jobs:
           fi
           exit "${fail}"
 
+      # NO PROVENANCE, PSA OR OBERON SYMBOL IN A DONGLE (provenance plan, goal
+      # gate 2, "No psa_/ocrypto symbol in any dongle row"). The dongle rows
+      # above are compared with the merge base, which proves nothing once the
+      # merge base itself carries a leak; this asserts the absolute fact.
+      - name: No provenance, PSA or Oberon symbol in a dongle row
+        env:
+          NM: ${{ steps.binutils.outputs.nm }}
+        run: |
+          set -euo pipefail
+          fail=0
+          for d in build-app zc-dongle_security-app; do
+            elf="$(find "${d}" -name zephyr.elf -path '*/dongle/*' -print -quit)"
+            [[ -n "${elf}" ]] || elf="$(find "${d}" -name zephyr.elf -print -quit)"
+            test -n "${elf}"
+            if "${NM}" --defined-only "${elf}" | awk '{print $NF}' |
+               grep -E '^(psa_|ocrypto|radiant_sec_prov|radiant_node_prov|radiant_ant_provenance)'; then
+              echo "::error::${d}: a provenance, PSA or Oberon symbol is linked into a dongle"
+              fail=1
+            fi
+          done
+          exit "${fail}"
+
+      # WHAT PROVENANCE COSTS WHEN COMPILED IN IS BOUNDED (provenance plan,
+      # goal gate 2, "What is not free is bounded"; package 5's named trainer
+      # row). apps/trainer at HEAD, without and with radiant/conf/provenance.conf
+      # (the core, the node port with its 4096 B worker stack, the PSA seam),
+      # on both target SoCs. The ceilings are the package 5 measurement
+      # (2026-11-29), not the phase 0 spike's: the spike's size table
+      # (docs/spike-run-sheet-SA.md, "min" rows: nRF54L15 +26 588 / +8 432 B,
+      # nRF52840 +27 296 / +7 552 B) measured a smaller stand-in. Measured
+      # here, flash (text + data) / RAM (data + bss):
+      #   nRF54L15 (CRACEN):        +29 892 / +10 641
+      #   nRF52840 (Oberon, CC310): +31 072 /  +9 806
+      # RAM, symbol by symbol (nRF54L15): worker stack 4096, the core's state
+      # 1684, PSA key slots +1024 (16 slots, NCS default), the worker job 480,
+      # the thread 256, the three record caches 156, the CRACEN PRNG pool and
+      # mutexes ~250, the node port 68, the PSA seam 37; on nRF52840 the CC310
+      # CTR_DRBG and platform state (~2.5 KB) replace CRACEN's. The intercept
+      # and the request path are not linked yet (no application calls them
+      # before the glue lands), so the flash figure grows by their size then.
+      # RAISING A CEILING NEEDS THE OWNER, with the breakdown above updated.
+      - name: The provenance trainer row stays inside its ceilings
+        env:
+          SIZE: ${{ steps.binutils.outputs.size }}
+        run: |
+          set -euo pipefail
+          fail=0
+          # board | flash ceiling | RAM ceiling (bytes over the same image
+          # without provenance)
+          while IFS='|' read -r board fceil rceil; do
+            [[ -z "${board}" ]] && continue
+            tag="$(echo "${board}" | tr '/' '_')"
+            west build app/apps/trainer -b "${board}" -d "pv-${tag}-off" -p always \
+              -- -DRADIANT_BACKEND=nrf
+            west build app/apps/trainer -b "${board}" -d "pv-${tag}-on" -p always \
+              -- -DRADIANT_BACKEND=nrf "-DEXTRA_CONF_FILE=${PWD}/app/radiant/conf/provenance.conf"
+            cfg="$(find "pv-${tag}-on" -name .config -path '*/trainer/*' -print -quit)"
+            grep -qx 'CONFIG_RADIANT_SEC_PROVENANCE=y' "${cfg}"
+            grep -qx 'CONFIG_RADIANT_SEC_PROVENANCE_PSA=y' "${cfg}"
+            # The worker stack and RNG must not be selected away from what
+            # the ceilings were measured with.
+            grep -qx 'CONFIG_RADIANT_SEC_PROVENANCE_STACK_SIZE=4096' "${cfg}"
+            if grep -q '^CONFIG_RADIANT_SEC_HAS_RNG=y' "${cfg}"; then
+              echo "::error::${board}: provenance selected RADIANT_SEC_HAS_RNG"
+              fail=1
+            fi
+            sz() {
+              "${SIZE}" "$(find "$1" -name zephyr.elf -path '*/trainer/*' -print -quit)" |
+                awk 'NR == 2 { print $1 + $2, $2 + $3 }'
+            }
+            read -r f0 r0 < <(sz "pv-${tag}-off")
+            read -r f1 r1 < <(sz "pv-${tag}-on")
+            df=$(( f1 - f0 )); dr=$(( r1 - r0 ))
+            echo "${board}: provenance costs +${df} B flash (ceiling ${fceil}), +${dr} B RAM (ceiling ${rceil})"
+            if (( df > fceil )); then
+              echo "::error::${board}: provenance flash +${df} B over its ceiling ${fceil}"
+              fail=1
+            fi
+            if (( dr > rceil )); then
+              echo "::error::${board}: provenance RAM +${dr} B over its ceiling ${rceil}"
+              fail=1
+            fi
+          done <<'ROWS'
+          nrf54l15dk/nrf54l15/cpuapp|32768|11264
+          nrf52840dk/nrf52840|33792|10752
+          ROWS
+          exit "${fail}"
+
       # The seam, as a grep. radiant_sec.h says policy calls modes and modes
       # call blocks, so that a mode-level accelerator - CRACEN on nRF54L is
       # reachable no other way - can be attached without touching policy. The
