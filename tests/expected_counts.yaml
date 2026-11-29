@@ -340,8 +340,8 @@ min_scenarios: 35
 # 2026-11-28: 11738 (cassandra mp4e): round-1 fixes, +2 radiant.ftms (passive
 # Start, applied-value status) and smart_trainer.glue 21 -> 30.
 # 2026-11-28: 11878 (cassandra pv2be): pv2b, +140 (20 cases in seven unit
-# scenarios: test_profile_power.c 19, test_profile_compat.c 1).
-min_testcases: 11878
+# scenarios: test_profile_power.c 21, test_profile_compat.c 1).
+min_testcases: 11892
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -397,9 +397,9 @@ min_testcases: 11878
 # 2026-11-27: +1 (test_profile_hr_beats.c, radiant_profile_hr_beats()).
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
-# 2026-11-28: +20 (pv2b, test_profile_power.c: the 0x0B capped client seam,
-# 19 cases, and test_profile_compat.c's compat-then-provenance refusal).
-min_cases.radiant.unit: 1389
+# 2026-11-28: +22 (pv2b, test_profile_power.c: the 0x0B capped client seam,
+# 21 cases, and test_profile_compat.c's compat-then-provenance refusal).
+min_cases.radiant.unit: 1391
 # 2026-11-24: raised to the observed count on 430562b (was 1163).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -413,9 +413,9 @@ min_cases.radiant.unit: 1389
 # 2026-11-27: +1 (test_profile_hr_beats.c, radiant_profile_hr_beats()).
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
-# 2026-11-28: +20 (pv2b, test_profile_power.c: the 0x0B capped client seam,
-# 19 cases, and test_profile_compat.c's compat-then-provenance refusal).
-min_cases.radiant.unit.sec_modes: 1389
+# 2026-11-28: +22 (pv2b, test_profile_power.c: the 0x0B capped client seam,
+# 21 cases, and test_profile_compat.c's compat-then-provenance refusal).
+min_cases.radiant.unit.sec_modes: 1391
 # 2026-11-24: raised to the observed count on 430562b (was 1099).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -429,9 +429,9 @@ min_cases.radiant.unit.sec_modes: 1389
 # 2026-11-27: +1 (test_profile_hr_beats.c, radiant_profile_hr_beats()).
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
-# 2026-11-28: +20 (pv2b, test_profile_power.c: the 0x0B capped client seam,
-# 19 cases, and test_profile_compat.c's compat-then-provenance refusal).
-min_cases.radiant.unit.no_pairing: 1312
+# 2026-11-28: +22 (pv2b, test_profile_power.c: the 0x0B capped client seam,
+# 21 cases, and test_profile_compat.c's compat-then-provenance refusal).
+min_cases.radiant.unit.no_pairing: 1314
 # radiant.unit.pairing_no_rng: 1218, the observed count on sec/item8-pair-rng
 # (2026-11-20), including test_pair_begin_without_an_rng_uses_the_kdf_scalar.
 # +4 (HAL drift item 5 settled, as radiant.unit).
@@ -454,9 +454,9 @@ min_cases.radiant.unit.no_pairing: 1312
 # 2026-11-27: +1 (test_profile_hr_beats.c, radiant_profile_hr_beats()).
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
-# 2026-11-28: +20 (pv2b, test_profile_power.c: the 0x0B capped client seam,
-# 19 cases, and test_profile_compat.c's compat-then-provenance refusal).
-min_cases.radiant.unit.pairing_no_rng: 1376
+# 2026-11-28: +22 (pv2b, test_profile_power.c: the 0x0B capped client seam,
+# 21 cases, and test_profile_compat.c's compat-then-provenance refusal).
+min_cases.radiant.unit.pairing_no_rng: 1378
 # 2026-11-24: raised to the observed count on 430562b (was 91).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 min_cases.radiant.api: 129
@@ -565,9 +565,9 @@ min_cases.treadmill.hr_rx: 3
 # 2026-11-27: +1 (test_profile_hr_beats.c, radiant_profile_hr_beats()).
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
-# 2026-11-28: +20 (pv2b, test_profile_power.c: the 0x0B capped client seam,
-# 19 cases, and test_profile_compat.c's compat-then-provenance refusal).
-min_cases.radiant.unit.ack_faults: 1370
+# 2026-11-28: +22 (pv2b, test_profile_power.c: the 0x0B capped client seam,
+# 21 cases, and test_profile_compat.c's compat-then-provenance refusal).
+min_cases.radiant.unit.ack_faults: 1372
 # radiant.unit.diag: the unit suites with CONFIG_RADIANT_DIAG_COUNTERS.
 # 1127 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the four page-9/page-12 scheduler cases.
@@ -596,9 +596,9 @@ min_cases.radiant.unit.ack_faults: 1370
 # 2026-11-27: +1 (test_profile_hr_beats.c, radiant_profile_hr_beats()).
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
-# 2026-11-28: +20 (pv2b, test_profile_power.c: the 0x0B capped client seam,
-# 19 cases, and test_profile_compat.c's compat-then-provenance refusal).
-min_cases.radiant.unit.diag: 1372
+# 2026-11-28: +22 (pv2b, test_profile_power.c: the 0x0B capped client seam,
+# 21 cases, and test_profile_compat.c's compat-then-provenance refusal).
+min_cases.radiant.unit.diag: 1374
 min_cases.trainer.model: 14
 # radiant.lp_clock (power plan pass B2): the low-power timebase arithmetic,
 # 31 unit cases and seven 100 000-cycle drift simulations (three of them
@@ -667,9 +667,9 @@ min_cases.dongle_thread.binding_store: 6
 # 2026-11-27: +1 (test_profile_hr_beats.c, radiant_profile_hr_beats()).
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
-# 2026-11-28: +20 (pv2b, test_profile_power.c: the 0x0B capped client seam,
-# 19 cases, and test_profile_compat.c's compat-then-provenance refusal).
-min_cases.radiant.unit.rules_outputs_off: 1383
+# 2026-11-28: +22 (pv2b, test_profile_power.c: the 0x0B capped client seam,
+# 21 cases, and test_profile_compat.c's compat-then-provenance refusal).
+min_cases.radiant.unit.rules_outputs_off: 1385
 # radiant.ble (2026-11-27): radiant/tests/ble - advertising restart, backoff
 # and watchdog, the connection-parameter rule, the per-unit name, the pairing
 # window, pages 80/81 and the DIS strings from radiant_product, the strict
