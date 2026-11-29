@@ -3604,10 +3604,14 @@ latch instant for boundary `B(n)` is **the earliest of**:
    paused), **the first transmit event the device performs on the serving
    channel at or after `B(n) + U`** (the channel's periodic broadcast, which
    happens whether or not provenance exists);
-3. **signing**: before the device signs any statement or close it latches every
-   boundary already crossed. A boundary crossed less than `U` ago with no
-   update covering it yet is latched by point 1 or 2, whichever comes first, and
-   the device waits for that (at most `U`) before taking the manifest;
+3. **signing a statement** (plain or session-opening, whether or not a session
+   is open): before taking the manifest the device latches every boundary
+   already crossed. For the last boundary `B(n)` crossed, when no update has
+   covered it yet, the device waits for the covering update **for at most
+   `min(U, 1 s)` after `B(n)`**, so the wait never reaches the next boundary;
+   if none arrives by then it latches `B(n)` with the energy credited so far.
+   **A close never waits:** it latches at acceptance (owner, ninth round),
+   below;
 4. **a settings change**: before applying a change to any settings field,
    vouch or source, the device latches every boundary already crossed, whether
    or not a session is open, at that instant (with no update since a boundary,
@@ -3619,13 +3623,15 @@ latch instant for boundary `B(n)` is **the earliest of**:
   at the boundary, so **a device that is measuring latches exact energy**.
   Taken at point 2 or 4 with no update since the boundary, `E(B(n))` is the
   energy credited by the updates processed so far.
-- **Residual placement error.** Only points 2 and 4 can leave energy on the
-  wrong side of a boundary, and only the energy of one update in progress at the
-  latch: on an event-driven meter, the part before `B(n)` of a revolution that
-  had not ended by `B(n) + U` (at most one revolution, `g_rev`); on any device,
-  nothing while it is coasting, since its power is zero. That energy is
-  credited to the next interval, never lost; totals are exact. 12.2.1 states
-  the verifier's bound.
+- **Residual placement error.** Points 2, 3 (when its wait expires) and 4 can
+  leave energy on the wrong side of a boundary, and only the energy of one
+  update in progress at the latch: on an event-driven meter, the part before
+  `B(n)` of a revolution not yet ended (at most one revolution, `g_rev`); on a
+  measuring periodic device at a settings change, at most one update period's
+  energy, `P x U` (**the setting is applied at once, never delayed** for the
+  latch); on any device, nothing while it is coasting, since its power is zero.
+  That energy is credited to the next interval, never lost; totals are exact.
+  12.2.1 states the verifier's bound.
 - If one event crosses several boundaries, each is latched in order.
 - **Free with no verifier.** Point 2 does nothing while no session is open,
   point 3 happens only on a request, and point 4 is an event the device already
@@ -3659,7 +3665,7 @@ latch instant for boundary `B(n)` is **the earliest of**:
   no later than the start of the device's next transmission on that channel,
   and never at the echo's transmission.
 - **Close.** The moment the device accepts a close it latches every boundary
-  already crossed (point 3), then `device_time` and `E(X)` at that instant `X`,
+  already crossed, **with no wait** (unlike point 3), then `device_time` and `E(X)` at that instant `X`,
   from the updates processed so far, and the session ends. The echo for the
   close and the final page carry that device time and that energy; the signed
   close carries both. Energy credited by a later update (the in-progress update
@@ -3827,12 +3833,13 @@ close.
    only while that slot's close is held: an exact duplicate of the close that
    ended the session (rule 3), and the **release** (rule 7).
 7. **Release.** While its close is held the device keeps that session's
-   `K_v2d` and `n_last` (and nothing else). A close frame for that slot with
-   the next counter above the close's, verifying under `K_v2d`, **releases the
-   slot**: the held close is dropped and the slot is free at once. It has no
+   `K_v2d` and `n_last` (and nothing else). A close frame for that slot whose
+   counter is **exactly the close's counter plus one** (no window), verifying
+   under `K_v2d`, **releases the slot**: the held close is dropped and the slot is free at once. It has no
    reply. Failed release attempts count against `F_dev` as in rule 4; at the
    cap the held close stays and the keys are destroyed. The server sends a
-   release once the close has been received complete.
+   release once the close has been received complete, and **never sends a
+   close under a new counter except as that release**.
 
 **Server rules for the counter:**
 
@@ -3945,26 +3952,34 @@ list    = header || entry x count || signature[64]
 
 **Acceptance rules (a verifier shall apply every one):**
 
-1. **The signer is a root in the verifier's pinned set for the list's
-   manufacturer id**, inside its validity period judged on the verifier's own
-   clock when it applies the list (never on the issue time the signer wrote).
-   Otherwise the whole list is ignored and reported. A list whose version is
-   not 1 is ignored and reported.
+1. **The signer is a root that is, or has been, in the platform's pin set for
+   the list's manufacturer id**, and whose validity period had begun on the
+   verifier's own clock (never on the issue time the signer wrote). Otherwise
+   the whole list is ignored and reported. A list whose version is not 1 is
+   ignored and reported. The verifier records when it first applied each list.
+   **A list that passes stays applied** after its signer's validity ends, after
+   the signer is rotated out, and after the signer is unpinned for compromise:
+   revocation only denies, so keeping it fails closed.
 2. **A list's entries apply only to chains under its manufacturer id.** An
    identifier that happens to match an object of another manufacturer revokes
    nothing there.
-3. **Accumulate only, in any order.** The verifier's revocation set is the
-   union of the kind 1 to 3 entries of every list that passes rule 1. Nothing
-   un-revokes: a later list that omits an entry does not lift it. **Because no
-   list can change which roots are pinned (rule 4), whether a list passes rule
-   1 does not depend on any other list, so the result is the same in whatever
-   order lists are processed.**
+3. **Accumulate only, in any order, at any time.** The verifier's revocation
+   set is the union of the kind 1 to 3 entries of every list that passes rule
+   1. Nothing un-revokes: a later list that omits an entry does not lift it, and
+   **no revocation is ever dropped automatically**. Because no list can change
+   the pin history (rule 4), and rule 1 depends only on that history, a list's
+   acceptance depends on no other list and on no expiry, so **two verifiers
+   holding the same lists and the same pin history agree, whatever order and
+   whenever they applied them**.
+   - **Withdrawal** is only an explicit, recorded platform action naming the
+     entries it lifts (a misissued revocation, say). Receipts record every
+     withdrawal they relied on.
 4. **Roots are revoked only by the platform's pin set, never by a list.** A
    kind 4 entry is reported to the platform, which removes the root from its
    pins if it agrees (root compromise is the platform's to handle). So a stolen
    root cannot shield itself by revoking its sibling roots first, and a
-   compromised root is out of the verifier's trust as soon as the platform
-   unpins it.
+   compromised root is out of the verifier's trust for chains as soon as the
+   platform unpins it, while the revocations it published before stay (rule 1).
 5. **Sequence numbers never block a list.** The sequence is reported (and is
    what "stale data" policy is judged on), but a list is applied whatever its
    sequence. A stolen root that publishes sequence `0xFFFFFFFF` cannot freeze
@@ -4136,11 +4151,15 @@ So **at most C = 2 x 2 x 2 = 8 evaluations per page**, by construction.
   one**: the re-anchor statement's tick becomes the base, the buffered
   checkpoints after it are a single interval apart, and nothing loops.
 - **Residual placement error (12.1.8).** A checkpoint latched at a transmit
-  event or at a settings change, with an event-driven update in progress, can
-  be short by the part before its boundary of one revolution, and the next
-  checkpoint long by the same: at most `P x g_rev`, inside the event term of
-  12.2.7. A device that is measuring latches exact energy, and the total is
-  never affected.
+  event, at a statement whose wait expired, or at a settings change can be
+  short by the energy of one update in progress, and the next checkpoint long by
+  the same: at most `P x g_rev` on an event-driven meter, and at most `P x U` on
+  a periodic device at a settings change. **The reference policy keeps
+  `g_event >= U` for every source class** (a periodic trainer's `U` is a
+  fraction of `g_sched`; an event-driven meter's `U` is at most its revolution
+  cap), so the residual always lies inside the event term of 12.2.7. A device
+  that is measuring, with no settings change, latches exact energy, and the
+  total is never affected.
 - **On success** `b` and `t_A` become `t`, `A_b` the verified accumulator, `e_b`
   the verified epoch, and the T the verified one.
 - **The start notice sets the tick base once.** The first verified start
@@ -4390,8 +4409,8 @@ half-width `u`**, never a point.
 **Windows and the allowance.**
 
 - **Mismatch is judged over sliding windows** (reference: every doubling from
-  one checkpoint interval to 64 s, then 5 min and the whole ride), each bounded
-  by verified checkpoints.
+  one checkpoint interval to 64 s, then 5 min, 20 min and the whole ride), each
+  bounded by verified checkpoints.
 - **A window fails at an offset** when the scored energy there exceeds the
   verified energy by more than its allowance:
   `allowance = E_event + f x E_verified(window)`, with `f` the policy fraction
@@ -4409,7 +4428,8 @@ half-width `u`**, never a point.
     of any checkpoint interval overlapping the window, never above the policy's
     event power cap (reference 2,000 W). Nothing the scored side reports can
     raise it, so a single forged sample of 2,000 W or 14 kW enlarges no
-    allowance: it is excess, reported in every window that holds it.- **One alignment per ride:** the server carries the set of offsets still
+    allowance: it is excess, reported in every window that holds it.
+- **One alignment per ride:** the server carries the set of offsets still
   feasible from checkpoint to checkpoint, widened by the drift bound and
   intersected with the mapping interval, and removes every offset at which a
   window ending there fails. An empty set is the mismatch, reported at the
@@ -4447,14 +4467,18 @@ half-width `u`**, never a point.
   5 min; 20 min and the whole ride are always above it).
 - **Sustained, not one event.** A window at or above the threshold decides
   eligibility on its **sustained excess**: its excess (scored less verified)
-  less the largest excess found in any window inside it spanning at most two
-  checkpoint intervals (the **set-aside span**, provisional), counted from
-  zero. It is ineligible when that sustained excess is above its allowance at
-  every feasible offset. So one hold, one dropout or one short burst, which
-  lies inside two intervals, never decides eligibility on its own; it is
-  reported, with its verdict and joules, in its short windows. Repeated bursts
-  each set aside in their own 5 min window still add up in the 20 min and whole
-  ride windows, which set aside only one.
+  less a **set-aside amount**, counted from zero. It is ineligible when that
+  sustained excess is above its allowance at every feasible offset.
+  - The set-aside amount is the largest excess found in any stretch inside the
+    window of length at most the **set-aside span**, **2 x the granted T in
+    device seconds** (provisional; never "two checkpoint intervals", which a
+    relay could stretch by dropping checkpoints), and **never more than
+    2 s x `P_event`** (at most 4 kJ at the 2,000 W cap).
+  - So one honest hold, one dropout or one short burst never decides
+    eligibility on its own; it is reported, with its verdict and joules, in its
+    short windows. A large excess is set aside only up to the cap, so it still
+    fails. Repeated bursts, each set aside in its own 5 min window, add up in
+    the 20 min and whole-ride windows, which set aside only one.
 - **Below the threshold every discrepancy is "effort not verified"**, with its
   joules and possible cause, and standing is unchanged. A platform may set a
   lower threshold; the reference does not until the honest-ride gate shows its
@@ -4468,38 +4492,59 @@ half-width `u`**, never a point.
   platform may sum them.
 
 **Worked checks** (Bicycle Power trainer source, `g_sched` 0.75 s, `f` 2 %,
-reference policy):
+reference policy; "allowance" is `E_event + f x E_verified`; "set aside" is
+`min(largest excess in 2T, 2 s x P_event)`):
 
-- **Case 8, short burst** (T = 2 s). A 15 s sprint, 800 W true and 880 W scored, inside
-  an honest hour: 1,200 J excess. Its 16 s window: verified 12,250 J, allowance
-  0.75 s x 800 W + 245 J = 845 J, so **mismatch** with 1,200 J. The 5 min
-  window holding it: the burst is set aside, sustained excess about 0, so
-  eligibility is unchanged and the outcome is **"effort not verified"**.
+- **Case 8, short burst.** A 15 s sprint, 800 W true and 880 W scored, inside
+  an honest hour at 250 W: 1,200 J excess.
+  - T = 2 s: its 16 s window has verified 12,250 J and allowance 0.75 s x
+    800 W + 245 J = 845 J, so **mismatch** with 1,200 J. In its 5 min window
+    (verified about 83,250 J): set aside `min(4 s x 80 W, 1,600 J)` = 320 J,
+    sustained 880 J against an allowance of 600 + 1,665 = 2,265 J. Eligibility
+    unchanged: **"effort not verified"**.
+  - T = 16 s: the 16 s interval holding it averages 766 W. Set aside
+    `min(1,200 J, 2 s x 766 W = 1,531 J)` = 1,200 J, sustained 0. Same outcome.
 - **Case 9, honest hold.** A 2 s dropout across a step from 800 W to 250 W,
-  the scorer holding 800 W: 1,100 J over-credit. Its short windows: allowance
-  about 768 J, excess 1,100 J, held samples scored 1,600 J, which covers the
-  excess beyond the allowance, so **held-value over-credit** with 1,100 J. The
-  5 min window sets it aside: eligibility unchanged, "effort not verified". The
-  same hour with only scattered 5 to 8 % loss stays verified.
-- **Case 17, sticky watts.** A crank-event meter, 1 s surges at 800 W then 3 s
-  coasting with the scorer holding 800 W through each coast (as the case
-  configures it): every 4 s, 800 J verified and 3,200 J scored. Every window
-  reports held-value over-credit; the 5 min window has about 180 kJ of
-  sustained excess against an allowance of about 2 kJ:
-  **ineligible**, the same consequence a mismatch would carry.
+  the scorer holding 800 W: 1,100 J over-credit. Its 16 s window: allowance
+  600 + 168 = 768 J, excess 1,100 J, held samples scored 1,600 J, which covers
+  the excess beyond the allowance: **held-value over-credit**, 1,100 J. Its 5
+  min window: set aside `min(1,100, 1,600)` = 1,100 J, sustained 0: eligibility
+  unchanged, "effort not verified". **The 800 W to 80 W hold** (1,440 J): set
+  aside `min(1,440, 1,600)` = 1,440 J, sustained 0, passes. Four such holds in
+  one 20 min window: 4,400 J less 1,100 J against an allowance near 6.6 kJ,
+  passes. The same hour with only scattered 5 to 8 % loss stays verified.
+- **Case 17, sticky watts** (T = 2 s). A crank-event meter, 1 s surges at
+  800 W then 3 s coasting with the scorer holding 800 W through each coast (as
+  the case configures it): every 4 s, 800 J verified and 3,200 J scored. Every
+  window reports held-value over-credit. 5 min window: excess about 180 kJ, set
+  aside at most 2 s x 400 W = 800 J, sustained about 179 kJ against an
+  allowance of about 2 kJ: **ineligible**, the same consequence a mismatch
+  would carry.
 - **Case 20, flag flipped.** The case 9 trace with the scorer's marks changed:
-  "mismatch" instead of "held-value over-credit", same joules, same "effort not
-  verified", same eligibility.
-- **Case 22, sustained inflation.** 5 % for 5 min at 250 W: 3,750 J excess.
-  Set aside: the largest two-interval excess, 5 % x 250 W x 32 s = 400 J at
-  T = 16 s. Sustained 3,350 J against an allowance of 0.75 s x 250 W + 1,500 J
-  = 1,688 J: **ineligible**. The same 5 % for 60 s only: 750 J, mismatch in
-  its 64 s window (allowance 188 + 320 = 508 J), "effort not verified" at the
-  threshold.
-- **A forged sample.** One scored sample of 14 kW for 1 s: 14 kJ excess in
-  every window holding it, a mismatch, set aside at the threshold like any
-  single event. `P_event` comes from the verified side, so it widens no
-  allowance and hides nothing else.
+  "mismatch" instead of "held-value over-credit", same joules, same set-aside,
+  same "effort not verified", same eligibility.
+- **Case 22, sustained inflation** (T = 16 s). 5 % for 5 min at 250 W: 3,750 J
+  excess. Set aside `min(5 % x 250 W x 32 s = 400 J, 2 s x 250 W = 500 J)` =
+  400 J. Sustained 3,350 J against an allowance of 188 + 1,500 = 1,688 J:
+  **ineligible**. The same 5 % for 60 s only: 750 J, mismatch in its 64 s window
+  (allowance 188 + 320 = 508 J); in its 5 min window 750 - 400 = 350 J, under
+  the allowance: "effort not verified".
+- **A hard final effort.** The last 30 s scored at 1,500 W while the meter
+  verified 500 W: 30 kJ excess. `P_event` is 500 W, so the set-aside is capped
+  at 1,000 J; sustained 29 kJ against a 5 min allowance of about 375 +
+  1,650 = 2,025 J: **ineligible**.
+- **Repeated sprints more than 5 min apart.** 15 s at 1,000 W scored against
+  800 W verified, every 6 min, at T = 2 s: 3,000 J each. Each 5 min window:
+  set aside 800 J, sustained 2,200 J against about 2,265 J, so each burst alone
+  is "effort not verified". Every 20 min window holds three or four: 12,000 J
+  less 800 J (or 9,000 J less 800 J for three) against an allowance of about
+  7.1 to 7.3 kJ: **ineligible**. Smaller repeated bursts whose total stays inside the 2 %
+  fraction of the 20 min and whole-ride windows are reported per burst and do
+  not cost eligibility; that is the tolerance, stated.
+- **A forged sample.** One scored sample of 14 kW for 1 s, 14 kJ excess, in a
+  stretch verified at 250 W: set aside at most 500 J, sustained 13.5 kJ:
+  **ineligible**. `P_event` comes from the verified side, so the forged sample
+  widens no allowance and buys no set-aside.
 
 **Gaps, lines and deadlines.**
 
@@ -5177,7 +5222,7 @@ was generated with (ADR 0026 lists which bench run settles each).
 | `F_dev` | 64 | Kconfig |
 | `F`, `R` | 16, 64 | policy |
 | reconstruction bound | power: 2,000 W to 60 s, 1,500 W to 300 s, 1,000 W beyond; time and distance: 10 m/s | policy |
-| event power cap on `P_event`; set-aside span | 2,000 W; two checkpoint intervals | policy |
+| event power cap on `P_event`; set-aside span and cap | 2,000 W; 2 x granted T, at most 2 s x `P_event` | policy |
 | reference scorer's hold limit (behaviour, 12.4.4; not an allowance) | 2 s | reference scorer |
 | `g_sched` per channel type and method | FE-C instantaneous 1.25 s, accumulated 0.25 s; Bicycle Power 0.75 s | policy |
 | eligibility threshold, windows, tolerance fraction, maximum gap, drift bound, boundary ceiling, revolution cap, late-delivery deadline | 5 min; 12.2.7; 2 %; set at the bench | policy |
