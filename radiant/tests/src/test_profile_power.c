@@ -479,9 +479,11 @@ ZTEST(radiant_profile_power, test_the_rules_are_section_12_3_12s_and_fit_one_sec
 	zassert_true(CLIENT_PAGE >= RADIANT_PROFILE_POWER_EXT_PAGE_FIRST);
 	zassert_true(RADIANT_PROFILE_COMPAT_PAGE_BEACON < RADIANT_PROFILE_POWER_EXT_PAGE_FIRST);
 	/* Page 0x10 rate with every permitted slot claimed: (121 - 29 - 2) of
-	 * 121 slots, >= 2.98 Hz, as 12.3.12's proof states. */
-	zassert_true((CYCLE - RADIANT_PROFILE_POWER_EXT_MAX_PER_CYCLE - 2u) * 32768u * 100u >=
-		     298u * CYCLE * RADIANT_PROFILE_POWER_PERIOD);
+	 * 121 slots, 2.979 Hz, which 12.3.12's proof rounds to 2.98 Hz. */
+	zassert_true((uint64_t)(CYCLE - RADIANT_PROFILE_POWER_EXT_MAX_PER_CYCLE - 2u) * 32768u * 1000u >=
+		     (uint64_t)2975u * CYCLE * RADIANT_PROFILE_POWER_PERIOD);
+	zassert_true((uint64_t)(CYCLE - RADIANT_PROFILE_POWER_EXT_MAX_PER_CYCLE - 2u) * 32768u * 1000u <
+		     (uint64_t)2985u * CYCLE * RADIANT_PROFILE_POWER_PERIOD);
 }
 
 /* ═══ No client: the output is today's, byte for byte ═══════════════════ */
