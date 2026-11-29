@@ -43,7 +43,7 @@ extern uint32_t sec_lock_hook_calls_total;
 
 /* FNV-1a over every transmitted body, in order. Pinned from the
  * provenance-off run (radiant.unit). */
-#define IDLE_TX_DIGEST 0x00000000u
+#define IDLE_TX_DIGEST 0x9231ce39u
 
 #define IDLE_MESSAGES 136u   /* 34 s at 4 Hz */
 #define IDLE_CMD_EVERY 5u

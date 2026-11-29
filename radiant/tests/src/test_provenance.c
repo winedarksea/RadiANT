@@ -964,7 +964,7 @@ ZTEST(provenance, test_a_close_pre_empts_an_object_being_sent_which_then_resumes
 	zassert_equal(n, 6u);
 	accept_close(0u);
 	settle();
-	n += drain_all();
+	n += pt_drain(pages + n, ARRAY_SIZE(pages) - n);
 	zassert_equal(n, 21u + 22u);
 	pt_obj_init(&cert, RADIANT_SEC_PROV_KIND_CERT);
 	pt_obj_init(&close, RADIANT_SEC_PROV_KIND_CLOSE);
@@ -1043,7 +1043,7 @@ ZTEST(provenance, test_a_close_queues_behind_the_other_slots_close)
 	n = pt_drain(pages, 4u);
 	accept_close(1u);
 	settle();
-	n += drain_all();
+	n += pt_drain(pages + n, ARRAY_SIZE(pages) - n);
 	zassert_equal(n, 44u);
 	/* Slot 0's close completes its first pass before slot 1's starts. */
 	pt_obj_init(&c0, RADIANT_SEC_PROV_KIND_CLOSE);
