@@ -113,6 +113,21 @@ bool radiant_sec_prov_port_ctl_is_duplicate(uint8_t slot,
 	return (ctl_dup_fn != NULL) && ctl_dup_fn(slot, frame);
 }
 
+static radiant_node_provenance_close_expired_fn close_expired_fn;
+
+void radiant_node_provenance_set_close_expired_fn(radiant_node_provenance_close_expired_fn fn)
+{
+	close_expired_fn = fn;
+}
+
+void radiant_sec_prov_port_close_expired(uint8_t slot)
+{
+	/* Package 7a registers the session layer's handler. */
+	if (close_expired_fn != NULL) {
+		close_expired_fn(slot);
+	}
+}
+
 void radiant_sec_prov_port_slot_open(uint32_t now_ms, uint8_t slot)
 {
 	ARG_UNUSED(now_ms);

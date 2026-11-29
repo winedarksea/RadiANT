@@ -343,6 +343,12 @@ bool radiant_sec_prov_port_session_ctl(uint32_t now_ms, uint8_t slot,
 bool radiant_sec_prov_port_ctl_is_duplicate(uint8_t slot,
 					     const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES]);
 
+/* A held close's 5 min hold ended and its slot was freed by housekeeping
+ * (12.3.6; no release came). The session layer drops what it kept for the
+ * slot (n_last, 12.1.10 rule 7); the core has already destroyed K_v2d.
+ * Called under the lock. */
+void radiant_sec_prov_port_close_expired(uint8_t slot);
+
 /* A slot went OPENING -> OPEN: its opening statement's first pass is out,
  * so the session layer sends the start notice, then checkpoints (12.3.6).
  * Called under the lock. */
@@ -410,6 +416,25 @@ int radiant_sec_prov_page_post(enum radiant_sec_prov_page_class cls,
 			       const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
 			       uint8_t copies);
 
+/* A refused re-sent reply: the slot's per-interval limit (12.3.10). */
+#define RADIANT_SEC_PROV_ELIMIT (-32)
+
+/*
+ * A re-sent reply to a duplicate keepalive, set T or close (12.1.10 rule 3;
+ * CLASS_DUP_REPLY, which radiant_sec_prov_page_post() refuses). At most one
+ * per CONFIG_RADIANT_SEC_PROVENANCE_DUP_REPLY_S per slot (12.3.10; exactly
+ * the interval after the last is allowed, R60): over it the post is refused
+ * with RADIANT_SEC_PROV_ELIMIT and counted (dup_reply_refused), and the
+ * duplicate is ignored. A slot has at most one queued re-sent reply; a newer
+ * one replaces it. When the page queue is full, a post of a higher class
+ * evicts a queued re-sent reply instead of failing. RADIANT_SEC_EINVAL for
+ * a page that does not name `slot`, RADIANT_SEC_EAGAIN when the queue is
+ * full of higher-class pages.
+ */
+int radiant_sec_prov_dup_reply_post(uint32_t now_ms, uint8_t slot,
+				    const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
+				    uint8_t copies);
+
 /*
  * A slot's START NOTICE (12.3.6, 12.3.7; ruling R58): a finished notice page
  * of type 1 naming `slot`, posted like radiant_sec_prov_page_post(CLASS_NOTICE)
@@ -421,7 +446,9 @@ int radiant_sec_prov_page_post(enum radiant_sec_prov_page_class cls,
  * radiant_sec_prov_page_post(), or the slot sends no checkpoint at all.
  * RADIANT_SEC_EINVAL for a page that is not such a notice,
  * RADIANT_SEC_ESTATE unless the slot is OPEN and still waiting for it,
- * RADIANT_SEC_EAGAIN when the page queue is full.
+ * RADIANT_SEC_EAGAIN when the page queue is full of pages that may not be
+ * evicted: the session layer MUST retry the start notice then (the slot's
+ * checkpoints wait for it).
  */
 int radiant_sec_prov_start_notice_post(uint8_t slot,
 				       const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
@@ -475,6 +502,9 @@ struct radiant_sec_prov_stats {
 	uint32_t partial_timeouts;
 	uint32_t pages_out;
 	uint32_t holds_expired;   /* held objects dropped by the hold timer */
+	uint32_t dup_reply_refused; /* re-sent replies over the per-slot limit */
+	uint32_t dup_reply_evicted; /* queued re-sent replies a higher class
+				     * displaced from a full queue */
 	uint32_t manifest_refused;/* manifests failing the class or sibling
 				   * check: nothing signed (12.1.4, 12.1.5) */
 };
