@@ -199,10 +199,10 @@ def build() -> str:
       "5); sibling `%s` (FE-C, same device)."
       % (hx(SERVING.encode()), hx(SIBLING.encode())))
     d()
-    m_plain = manifest(tick=1000, accumulator=123456, counter=5)
+    m_plain = manifest(tick=1000, accumulator=123456, counter=1)
     assert pv.Manifest.decode(m_plain.encode()) == m_plain
     d("Power class, trainer, measured source (1), vouch 0, boot 7, statement "
-      "counter 5, tick 1000, 123,456 J, epoch 1 from tick 0; left gain unity, "
+      "counter 1 (the first signed object since boot, R41), tick 1000, 123,456 J, epoch 1 from tick 0; left gain unity, "
       "right gain and crank length unavailable; auto-zero supported and on, "
       "last calibration spindown one boot ago; `dev_norm` 3, threshold 8, "
       "epoch reference 2.")
@@ -229,7 +229,7 @@ def build() -> str:
     for title, vouch in (("Positive (vouch 0, `label_stmt`)", 0),
                          ("Negative (vouch bit 0, simulated source, "
                           "`label_stmt_neg`)", 0x01)):
-        m = manifest(tick=1000, accumulator=123456, counter=5, vouch=vouch)
+        m = manifest(tick=1000, accumulator=123456, counter=1, vouch=vouch)
         tbs = pv.tbs_plain(chash, SERVING, nonce, m)
         stmt = pv.PlainStatement(m, pv.sign(keys["device"], tbs))
         assert pv.verify(cert.public_key, tbs, stmt.signature)
@@ -306,7 +306,7 @@ def build() -> str:
     d()
     d.hexblock("Verifier ephemeral key, X || Y", verifier_xy)
     d.hexblock("Context hash = SHA-256(preimage)[0..14]", ctx)
-    m_open = manifest(tick=1001, accumulator=124000, counter=6)
+    m_open = manifest(tick=1001, accumulator=124000, counter=2)
     tbs_o = pv.tbs_open(chash, SERVING, verifier_xy, ctx, m_open, eph_pub,
                         0, granted)
     opening = pv.OpeningStatement(m_open, eph_pub, 0, granted,
@@ -319,7 +319,7 @@ def build() -> str:
     d.hexblock("Object (manifest || device_eph_pub || session_byte || "
                "signature)", opening.encode())
 
-    m_open_neg = manifest(tick=1001, accumulator=124000, counter=6, vouch=0x01)
+    m_open_neg = manifest(tick=1001, accumulator=124000, counter=2, vouch=0x01)
     tbs_on = pv.tbs_open(chash, SERVING, verifier_xy, ctx, m_open_neg,
                          eph_pub, 0, granted)
     sig_on = pv.sign(keys["device"], tbs_on)
@@ -447,7 +447,7 @@ def build() -> str:
       "acceptance (epoch 2 from tick 1011). Vouch since open 0, so "
       "`label_close`." % (dt_close, dt_close >> 7))
     d()
-    m_close = manifest(tick=dt_close >> 7, accumulator=131072, counter=9,
+    m_close = manifest(tick=dt_close >> 7, accumulator=131072, counter=3,
                        settings=power_settings(epoch=2,
                                                first_affected_tick=1011))
     tail = pv.CloseTail(0, dt_close, 1, 5, 0, 0)
