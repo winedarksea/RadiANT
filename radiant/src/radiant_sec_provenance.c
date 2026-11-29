@@ -1997,7 +1997,10 @@ int radiant_sec_prov_close_accept(uint32_t now_ms, uint8_t slot,
 	}
 	if (!manifest_sane(manifest)) {
 		/* The same checks as a statement's, at acceptance, so the session
-		 * layer learns it now; nothing changes. */
+		 * layer learns it now; nothing changes. A manifest failing them is
+		 * a device bug, and it fails closed: no close means verification
+		 * denied, never given. The session layer (package 7a) must then end
+		 * the slot with a terminal notice (12.1.9), never leave it open. */
 		s.stats.manifest_refused++;
 		return RADIANT_SEC_EINVAL;
 	}
