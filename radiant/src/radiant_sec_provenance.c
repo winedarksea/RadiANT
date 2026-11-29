@@ -133,6 +133,7 @@ struct slot {
 
 struct qpage {
 	bool     used;
+	bool     start;   /* a slot's start notice whose first copy is not out */
 	uint8_t  cls;
 	uint8_t  copies;
 	uint32_t seq;
@@ -160,7 +161,6 @@ struct job_req {
 	enum radiant_sec_prov_job_kind kind;
 	uint8_t slot;
 	uint8_t req;
-	bool    peer_ok;           /* an open's verifier key passed the curve check */
 	uint8_t data[REASM_BYTES]; /* nonce, or verifier key || T || context */
 };
 
@@ -207,6 +207,10 @@ static struct {
 	struct qpage q[QUEUE_MAX];
 	uint32_t q_seq;
 	bool     ck_pending[SLOT_ARRAY];
+	/* A slot's checkpoints wait for the first emitted copy of its start
+	 * notice (12.3.6, ruling R58): set when the slot goes OPEN, cleared
+	 * when radiant_sec_prov_start_notice_post()'s page first goes out. */
+	bool     ck_wait_start[SLOT_ARRAY];
 	uint32_t ck_seq[SLOT_ARRAY];
 	uint8_t  ck[SLOT_ARRAY][RADIANT_SEC_PROV_PAGE_BYTES];
 	uint8_t  ck_run;
@@ -217,6 +221,8 @@ static struct {
 	uint32_t  st_seq;       /* bumped by every new status frame */
 	uint8_t   peek_index;
 	uint8_t   peek_frame;
+	bool      peek_close_resend; /* the peeked close frame is a RESEND frame */
+	uint8_t   close_rr;          /* slot whose close RESEND frame went last */
 	bool      peek_other_pending;
 
 	struct slot slots[SLOT_ARRAY];
@@ -242,6 +248,11 @@ static struct {
 	bool     have_status;
 	uint32_t status_ms;
 	bool     ka_init[SLOT_ARRAY];
+	/* The last keepalive the session layer accepted per slot (ruling R59:
+	 * an exact repeat is a duplicate, found without a CMAC, and is not
+	 * charged to the keepalive limit). */
+	bool     have_last_ka[SLOT_ARRAY];
+	uint8_t  last_ka[SLOT_ARRAY][RADIANT_SEC_PROV_PAGE_BYTES];
 	uint32_t ka_milli[SLOT_ARRAY];
 	uint32_t ka_ms[SLOT_ARRAY];
 
@@ -370,8 +381,11 @@ static void slot_free(uint8_t i)
 		s.obj.open_slot = 0xFFu;
 	}
 	s.ck_pending[i] = false;
+	s.ck_wait_start[i] = false;
 	s.close_waiting[i] = false;
 	s.ka_init[i] = false;
+	s.have_last_ka[i] = false;
+	radiant_sec_wipe(s.last_ka[i], sizeof(s.last_ka[i]));
 	for (uint8_t q = 0u; q < QUEUE_MAX; q++) {
 		if (s.q[q].used && ((s.q[q].page[1] >> 6) & 1u) == (i & 1u)) {
 			memset(&s.q[q], 0, sizeof(s.q[q]));
@@ -643,6 +657,11 @@ static uint32_t limit_wait_s(bool have, uint32_t then, uint32_t now, uint32_t in
 
 static void status(uint32_t now, uint8_t st, uint8_t req, uint8_t detail)
 {
+	/* One status buffer (ruling R56). The limit counts statuses posted to
+	 * it (12.3.10 as amended, 8f713151): a request that would post within
+	 * the interval of the last posted one gets none, and one exactly the
+	 * interval after it is allowed (R60). A status posted after that
+	 * replaces one still waiting in the buffer. */
 	if (s.have_status &&
 	    !after_or_at(now, s.status_ms,
 			 (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_STATUS_INTERVAL_S * 1000u)) {
@@ -750,6 +769,14 @@ static int8_t lowest_bit(uint32_t m)
 	return -1;
 }
 
+/* The next frame of an object: its first pass's unsent frames first, in
+ * index order, then RESEND frames (12.3.5, ruling R45). A RESEND never
+ * delays a first pass. */
+static uint8_t next_frame(const struct xfer *x)
+{
+	return (uint8_t)lowest_bit((x->first_pass != 0u) ? x->first_pass : x->pending);
+}
+
 static void housekeeping(uint32_t now)
 {
 	const uint32_t hold = (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_HOLD_S * 1000u;
@@ -834,6 +861,32 @@ int radiant_sec_prov_page_post(enum radiant_sec_prov_page_class cls,
 	return RADIANT_SEC_EAGAIN;
 }
 
+int radiant_sec_prov_start_notice_post(uint8_t slot,
+				       const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
+				       uint8_t copies)
+{
+	int rc;
+
+	/* A notice (byte [1] bit 7) of type 1 (bits 5..4) naming this slot
+	 * (bit 6), for an OPEN slot whose checkpoints are still held back. */
+	if (page == NULL || slot >= NSLOT || (page[1] & 0x80u) == 0u ||
+	    ((page[1] >> 4) & 0x03u) != 1u || ((page[1] >> 6) & 1u) != (slot & 1u)) {
+		return RADIANT_SEC_EINVAL;
+	}
+	if (s.slots[slot].state != RADIANT_SEC_PROV_SLOT_OPEN || !s.ck_wait_start[slot]) {
+		return RADIANT_SEC_ESTATE;
+	}
+	rc = radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_NOTICE, page, copies);
+	if (rc == RADIANT_SEC_OK) {
+		for (uint8_t i = 0u; i < QUEUE_MAX; i++) {
+			if (s.q[i].used && s.q[i].seq == s.q_seq) {
+				s.q[i].start = true;
+			}
+		}
+	}
+	return rc;
+}
+
 int radiant_sec_prov_checkpoint_post(uint8_t slot,
 				     const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES])
 {
@@ -872,22 +925,37 @@ static bool pick_transfer(void)
 	struct xfer *best = NULL;
 	uint8_t best_i = 0u;
 
-	/* Closes first, in the order they were accepted: a close pre-empts an
-	 * object being sent (which resumes from its next unsent frame) and
-	 * queues behind another slot's close (12.3.6). */
+	/* Closes first. A close pre-empts an object being sent (which resumes
+	 * from its next unsent frame, 12.3.6). Closes in their first pass go in
+	 * the order they were accepted, and before any RESEND frame of the
+	 * other slot's close; when only RESEND frames wait, the two held closes
+	 * take turns, one frame each (ruling R46). */
 	for (uint8_t i = 0u; i < SLOT_ARRAY; i++) {
 		struct xfer *c = &s.close[i];
 
-		if (c->live && c->pending != 0u &&
+		if (c->live && c->first_pass != 0u &&
 		    (best == NULL || (int32_t)(c->order - best->order) < 0)) {
 			best = c;
 			best_i = i;
 		}
 	}
+	s.peek_close_resend = false;
+	if (best == NULL) {
+		for (uint8_t k = 1u; k <= SLOT_ARRAY; k++) {
+			uint8_t i = (uint8_t)((s.close_rr + k) % SLOT_ARRAY);
+
+			if (s.close[i].live && s.close[i].pending != 0u) {
+				best = &s.close[i];
+				best_i = i;
+				s.peek_close_resend = true;
+				break;
+			}
+		}
+	}
 	if (best != NULL) {
 		s.peek_kind = PICK_CLOSE;
 		s.peek_index = best_i;
-		s.peek_frame = (uint8_t)lowest_bit(best->pending);
+		s.peek_frame = next_frame(best);
 		return true;
 	}
 	/* Status frames after closes (a junk request every 2 s cannot take a
@@ -910,12 +978,12 @@ static bool pick_transfer(void)
 	if (best != NULL) {
 		s.peek_kind = PICK_OPENING;
 		s.peek_index = best_i;
-		s.peek_frame = (uint8_t)lowest_bit(best->pending);
+		s.peek_frame = next_frame(best);
 		return true;
 	}
 	if (s.obj.live && s.obj.pending != 0u) {
 		s.peek_kind = PICK_XFER;
-		s.peek_frame = (uint8_t)lowest_bit(s.obj.pending);
+		s.peek_frame = next_frame(&s.obj);
 		return true;
 	}
 	return false;
@@ -951,7 +1019,7 @@ static int8_t ck_pick(void)
 	int8_t best = -1;
 
 	for (uint8_t i = 0u; i < SLOT_ARRAY; i++) {
-		if (s.ck_pending[i] &&
+		if (s.ck_pending[i] && !s.ck_wait_start[i] &&
 		    (best < 0 || (int32_t)(s.ck_seq[i] - s.ck_seq[(uint8_t)best]) < 0)) {
 			best = (int8_t)i;
 		}
@@ -1118,6 +1186,12 @@ void radiant_sec_prov_tx_commit(uint32_t now_ms)
 	case PICK_QUEUE: {
 		struct qpage *q = &s.q[s.peek_index];
 
+		if (q->start) {
+			/* The start notice's first copy is out: the slot's
+			 * checkpoints may follow (12.3.6). */
+			q->start = false;
+			s.ck_wait_start[(q->page[1] >> 6) & 1u] = false;
+		}
 		if (q->copies > 1u) {
 			q->copies--;
 			q->seq = ++s.q_seq;
@@ -1138,12 +1212,16 @@ void radiant_sec_prov_tx_commit(uint32_t now_ms)
 			/* The opening statement's first pass is over: the session
 			 * layer sends the start notice, then checkpoints (12.3.6). */
 			s.slots[s.peek_index].state = RADIANT_SEC_PROV_SLOT_OPEN;
+			s.ck_wait_start[s.peek_index] = true;
 			radiant_sec_prov_port_slot_open(now_ms, s.peek_index);
 		}
 		break;
 	}
 	case PICK_CLOSE:
 		xfer_emitted(&s.close[s.peek_index], s.peek_frame, now_ms);
+		if (s.peek_close_resend) {
+			s.close_rr = s.peek_index;
+		}
 		break;
 	default:
 		return;
@@ -1214,7 +1292,6 @@ static void queue_job(enum radiant_sec_prov_job_kind kind, uint8_t slot, uint8_t
 	s.job.kind = kind;
 	s.job.slot = slot;
 	s.job.req = req;
-	s.job.peer_ok = false;
 	memcpy(s.job.data, data, len);
 	s.job_waiting = true;
 	radiant_sec_prov_job_hint = 1u;
@@ -1311,7 +1388,10 @@ static void on_resend(uint32_t now, const uint8_t f[8])
 	x->resends++;
 	x->have_resend = true;
 	memcpy(x->last_resend, key, sizeof(key));
-	x->pending |= mask & frames_mask(x->nframes);
+	/* During a first pass, named frames already sent queue behind the
+	 * pass and named frames not yet sent are ignored: the pass sends them
+	 * anyway (12.3.5, ruling R45). The frame pick takes the pass first. */
+	x->pending |= mask & frames_mask(x->nframes) & ~x->first_pass;
 }
 
 static void on_session_ctl(uint32_t now, const uint8_t f[8])
@@ -1321,10 +1401,24 @@ static void on_session_ctl(uint32_t now, const uint8_t f[8])
 	enum radiant_sec_prov_slot_state st =
 		(slot < NSLOT) ? s.slots[slot].state : RADIANT_SEC_PROV_SLOT_FREE;
 
-	/* Valid keepalives are limited per slot (ruling R22): the excess is
-	 * dropped before any CMAC is spent on it, counted, and never ends the
-	 * session. Bucket per slot, burst = one second's worth. */
-	if (st == RADIANT_SEC_PROV_SLOT_OPEN && sub_op == 0u) {
+	/* Dropped before any MAC evaluation, with no reply and nothing charged
+	 * (12.1.10): the spare sub-op, and a frame naming a slot with no open
+	 * session (rule 6) - except while that slot's close is held, when only
+	 * a close frame can be rule 6's exception (an exact duplicate of the
+	 * close, or the release, rule 7), which the session layer recognises. */
+	if (sub_op == 3u || (st != RADIANT_SEC_PROV_SLOT_OPEN &&
+			     !(st == RADIANT_SEC_PROV_SLOT_HELD && sub_op == 1u))) {
+		s.stats.ctl_dropped++;
+		return;
+	}
+	/* The per-slot keepalive limit (ruling R59) counts keepalives that
+	 * passed those keyless checks and are not an exact repeat of the last
+	 * accepted keepalive (a duplicate, found without a CMAC), before any
+	 * CMAC is computed. The excess is dropped and counted, and never ends
+	 * the session. Bucket per slot, burst = one second's worth. */
+	if (st == RADIANT_SEC_PROV_SLOT_OPEN && sub_op == 0u &&
+	    !(s.have_last_ka[slot] &&
+	      memcmp(s.last_ka[slot], f, RADIANT_SEC_PROV_PAGE_BYTES) == 0)) {
 		const uint32_t cap = (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_KEEPALIVE_PER_S * 1000u;
 		uint64_t add;
 
@@ -1344,22 +1438,27 @@ static void on_session_ctl(uint32_t now, const uint8_t f[8])
 		}
 		s.ka_milli[slot] -= 1000u;
 	}
-
-	/* Dropped before any MAC evaluation, with no reply and nothing charged
-	 * (12.1.10): the spare sub-op, and a frame naming a slot with no open
-	 * session (rule 6) - except while that slot's close is held, when an
-	 * exact duplicate of the close and the release (rule 7) are the
-	 * session layer's to recognise. */
-	if (sub_op == 3u ||
-	    (st != RADIANT_SEC_PROV_SLOT_OPEN && st != RADIANT_SEC_PROV_SLOT_HELD)) {
-		s.stats.ctl_dropped++;
-		return;
-	}
 	/* The verification itself, the duplicate rule, the release, F_dev and
 	 * every reply are the session layer's (provenance package 7a). */
 	if (!radiant_sec_prov_port_session_ctl(now, slot, st, f)) {
 		s.stats.ctl_dropped++;
 	}
+}
+
+int radiant_sec_prov_slot_keepalive_accepted(uint8_t slot,
+					      const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES])
+{
+	if (slot >= NSLOT || frame == NULL || frame[0] != RADIANT_SEC_PROV_PAGE_FRAME ||
+	    (frame[2] >> 4) != RADIANT_SEC_PROV_OP_SESSION_CTL ||
+	    ((frame[3] >> 5) & 0x03u) != 0u || (frame[3] >> 7) != slot) {
+		return RADIANT_SEC_EINVAL;
+	}
+	if (s.slots[slot].state != RADIANT_SEC_PROV_SLOT_OPEN) {
+		return RADIANT_SEC_ESTATE;
+	}
+	memcpy(s.last_ka[slot], frame, RADIANT_SEC_PROV_PAGE_BYTES);
+	s.have_last_ka[slot] = true;
+	return RADIANT_SEC_OK;
 }
 
 /* The checkpoint load of a T code, in sixteenths of a page per second:
@@ -1379,10 +1478,14 @@ static void on_open_complete(uint32_t now, uint8_t req, const uint8_t *p)
 	uint32_t wait;
 	uint32_t sig_wait;
 
-	if ((tbyte & 0xFCu) != 0u || all_zero(p, RADIANT_SEC_PROV_PUB_XY_BYTES)) {
-		/* Reserved bits, or the identity (which has no X || Y encoding:
-		 * the all-zero string is what one would send). The full curve
-		 * check runs in the worker before anything is generated. */
+	/* Refusals in the order of ruling R51: malformed (reserved bits, the
+	 * identity, a key off the curve), BUSY, SLOTS_FULL, RATE_LIMITED. The
+	 * identity has no X || Y encoding (the all-zero string is what one
+	 * would send) and is refused without a crypto call; the curve check is
+	 * one point import under the lock, before any ECDH or signature work,
+	 * and spends no window (12.3.10). */
+	if ((tbyte & 0xFCu) != 0u || all_zero(p, RADIANT_SEC_PROV_PUB_XY_BYTES) ||
+	    radiant_sec_prov_crypto_peer_check(p) != RADIANT_SEC_OK) {
 		status(now, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, req, RADIANT_SEC_PROV_NS_MALFORMED);
 		return;
 	}
@@ -1426,6 +1529,9 @@ static void on_open_complete(uint32_t now, uint8_t req, const uint8_t *p)
 	s.slots[(uint8_t)slot].state = RADIANT_SEC_PROV_SLOT_OPENING;
 	s.slots[(uint8_t)slot].t = granted;
 	s.slots[(uint8_t)slot].open_ms = now;
+	/* Accepted: it pre-empts HOLDING now, before the manifest, ECDH or the
+	 * signature (12.3.6). */
+	preempt_holding();
 	queue_job(RADIANT_SEC_PROV_JOB_OPEN, (uint8_t)slot, req, p, REASM_BYTES);
 }
 
@@ -1617,27 +1723,6 @@ int radiant_sec_prov_job_begin(uint32_t now_ms, struct radiant_sec_prov_job *job
 		return RADIANT_SEC_ENOKEY;
 	}
 
-	if (kind == RADIANT_SEC_PROV_JOB_OPEN && !s.job.peer_ok) {
-		/* The verifier key is checked before the manifest is taken and
-		 * before any ECDH or signature work (ruling R20): off the curve or
-		 * the identity is refused, spending no window. One point import,
-		 * under the lock. */
-		if (radiant_sec_prov_crypto_peer_check(s.job.data) != RADIANT_SEC_OK) {
-			if (s.slots[slot].state == RADIANT_SEC_PROV_SLOT_OPENING) {
-				slot_free(slot);
-			}
-			s.job_waiting = false;
-			status(now_ms, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, s.job.req,
-			       RADIANT_SEC_PROV_NS_MALFORMED);
-			update_hint();
-			return RADIANT_SEC_EINVAL;
-		}
-		s.job.peer_ok = true;
-		/* Accepted: the verifier key was the last refusal an open can
-		 * meet (malformed, 12.3.5), so it pre-empts HOLDING now, before
-		 * the manifest, ECDH or the signature (12.3.6). */
-		preempt_holding();
-	}
 	if (kind == RADIANT_SEC_PROV_JOB_CLOSE) {
 		/* Latched at acceptance; a close never waits (12.1.8). */
 		memcpy(man, s.close_man[slot], sizeof(man));
