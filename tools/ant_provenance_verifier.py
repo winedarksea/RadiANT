@@ -53,8 +53,8 @@ in set 2 carries the VerifierPolicy it ran with.
 Where section 12 left a choice this module takes the reading that fails
 closed (a cheat can be denied verification, never given it) and marks it
 "(V<n>)". V1 to V12 are ratified (rulings round 4) and written into section
-12; V13 extends R75. Rulings R74 to R82 are cited "(R<n>)" where they are
-implemented. tools/vectors/provenance/set2/README.md lists each.
+12; V13 extends R75. Rulings R74 to R82 and R84 to R87 are cited "(R<n>)"
+where they are implemented. tools/vectors/provenance/set2/README.md lists each.
 
 Standard library only, plus the sibling modules. Development-only: not
 constant time.
@@ -79,7 +79,8 @@ US_PER_TICK = US_PER_C64 * C64_PER_TICK  # 2 s
 U16 = 1 << 16
 U32 = 1 << 32
 LOG_MAX = 20000                         # the session log keeps the newest
-UNRESOLVED_MAX = 4096                   # unresolved intervals kept
+UNRESOLVED_MAX = 4096                   # unresolved pages kept (R87)
+CLOSE_HOLD_US = 300 * US                # the device holds a close 5 min
 
 
 # ── Carriage parameters (12.2, 12.3.7) ─────────────────────────────────────
@@ -482,8 +483,9 @@ class VerifierSession:
         self.tighten_failed = False
         self.verified_echoes = 0
         self.unresolved_pages = 0
-        self.unresolved = []          # [(arrival, why)]: per interval, V8
-        self.unresolved_seen = set()
+        self.unresolved = []          # [(arrival, why)]: per page, V8, R87
+        self.unresolved_seen = set()  # the pages behind `unresolved`
+        self.unresolved_overflow = False  # R87: a page was not recorded
         self.stale_before = -1
         self.dropped_pages = 0
 
@@ -507,6 +509,7 @@ class VerifierSession:
         self.close = None             # trust.StatementResult once verified
         self.close_problems = []
         self.close_signed = False     # L7: its signature verified
+        self.close_hold_until = None  # R85: server time the hold surely ended
 
     @classmethod
     def restored(cls, *, k_d2v: bytes, k_v2d: bytes = bytes(16), slot: int,
@@ -564,15 +567,27 @@ class VerifierSession:
     def _r_check(self, at) -> bool:
         """R74: an exhausted race-wide R denies every session of the
         entrant at once, the other slot and later opens included, and no
-        page of theirs is evaluated again."""
-        if self.budget.exhausted:
-            self._verdict(at, VERDICT_DENIED, "race-wide budget R exhausted")
+        page of theirs is evaluated again. R84: a session whose close had
+        already verified keeps its verdict and ride total; it only stops
+        judging (its finish, if still pending, is "resolution not met")."""
+        if not self.budget.exhausted:
+            return False
+        if self._r_exempt:
+            self.end("race-wide budget R exhausted", at)
             return True
-        return False
+        self._verdict(at, VERDICT_DENIED, "race-wide budget R exhausted")
+        return True
+
+    @property
+    def _r_exempt(self) -> bool:
+        """R84: the close verified before R was exhausted. A close is never
+        verified on a denied session (R79), so a verified close always
+        predates the exhaustion."""
+        return self.close is not None
 
     @property
     def denied(self) -> bool:
-        return self.budget.exhausted or \
+        return (self.budget.exhausted and not self._r_exempt) or \
             any(v[1] == VERDICT_DENIED for v in self.verdicts)
 
     @property
@@ -594,9 +609,10 @@ class VerifierSession:
     def verdict(self):
         """R79: the worst verdict the session reached, or None. R74: an
         exhausted race-wide R is "verification denied" for every session of
-        the entrant, whether or not that session saw it happen."""
+        the entrant, whether or not that session saw it happen, except (R84)
+        one whose close had already verified."""
         names = [v[1] for v in self.verdicts]
-        if self.budget.exhausted:
+        if self.budget.exhausted and not self._r_exempt:
             names.append(VERDICT_DENIED)
         for v in VERDICT_ORDER:
             if v in names:
@@ -609,6 +625,22 @@ class VerifierSession:
         f = self.fetch_inflight
         if f is not None and now - f["sent"] > self.p.fetch_timeout_s * US:
             self.fetch_failed(f["nonce"], now)
+        self._hold_check(now)
+
+    def finish(self):
+        """The finish of a verified close (R82, R85): None without a verified
+        close; "verified" once the close's echo and final page verified;
+        "pending" while the closed session may still judge them; otherwise
+        "resolution not met" (a charge after the close, R exhausted, the
+        release, a successor or the end of the close hold came first, or the
+        final page was past two wraps)."""
+        if self.close is None:
+            return None
+        if self.final is not None and self.close_counter in self.echo_time:
+            return "verified"
+        if self.state == "closed":
+            return "pending"
+        return VERDICT_RESOLUTION
 
     def wants(self) -> dict:
         """What the verifier asks the server to do next: `fetch` (a fresh
@@ -879,7 +911,11 @@ class VerifierSession:
             # L3, fix round 2: after the close verified, only the close's own
             # echo (while unverified) and the final page (while none has
             # verified) are judged. Anything else is ignored at no cost, so
-            # junk after a close never moves its verdict.
+            # junk after a close never moves its verdict (R85: a charge ends
+            # the judging; DeviceVerifier passes the other pages on).
+            if self._hold_check(arrival):
+                return [Outcome(_page_kind(page), IGNORED,
+                                reason="the close hold has passed")]
             if self._closed_wants(page):
                 out = self._judge(page, arrival)
                 self._maybe_end_closed(arrival)
@@ -945,6 +981,23 @@ class VerifierSession:
             out.extend(self._judge(page, arrival))
         return out
 
+    def closed_wants(self, page: bytes) -> bool:
+        """A closed session still judges `page`: its close's echo while that
+        is unverified, or a final page while none has verified (R85: any
+        other page belongs to the slot's opening or active session)."""
+        return self.state == "closed" and self._closed_wants(page)
+
+    def _hold_check(self, at) -> bool:
+        """R85: a closed session ends once the close hold (5 min from the
+        signing) has surely passed. The signing precedes the complete close
+        object's arrival, so that arrival plus 5 min is the latest the hold
+        can end. True when the session ended here."""
+        if self.state == "closed" and self.close_hold_until is not None \
+                and at >= self.close_hold_until:
+            self.end("the close hold has passed", at)
+            return True
+        return False
+
     def _closed_wants(self, page: bytes) -> bool:
         cc = self.close_counter
         if _is_echo_page(page):
@@ -953,9 +1006,19 @@ class VerifierSession:
                 bits == cc % (1 << self.k.k_c)
         return _is_final_page(page) and self.final is None
 
-    def _unresolved(self, at, why) -> None:
-        if len(self.unresolved) < UNRESOLVED_MAX:
-            self.unresolved.append((at, why))
+    def _unresolved(self, page, at, why) -> bool:
+        """R87: one entry per distinct page, on every path; at most
+        UNRESOLVED_MAX pages are kept (and remembered), and a page that no
+        longer fits sets `unresolved_overflow`. False when `page` was
+        already recorded or did not fit."""
+        if page in self.unresolved_seen:
+            return False
+        if len(self.unresolved_seen) >= UNRESOLVED_MAX:
+            self.unresolved_overflow = True
+            return False
+        self.unresolved_seen.add(page)
+        self.unresolved.append((at, why))
+        return True
 
     def _maybe_end_closed(self, at) -> None:
         """A closed session ends once its close's echo and final page have
@@ -1020,11 +1083,16 @@ class VerifierSession:
 
     def _charge(self, at: int) -> None:
         """One wholly failed page (12.2.2): F for the session, R for the
-        entrant. Two in a row re-anchor (12.2.3)."""
+        entrant. Two in a row re-anchor (12.2.3). R85: in the closed state a
+        charge ends the session's judging and leaves its verdict as it was
+        (the finish is then "resolution not met")."""
         self.f_used += 1
         self.budget.used += 1
         self.consecutive_failed += 1
         self._note(at, "charged", (self.f_used, self.budget.used))
+        if self.state == "closed":
+            self.end("a page was charged after the close", at)
+            return
         if self.f_used >= self.p.F:
             self._verdict(at, VERDICT_DENIED, "failure budget F exhausted")
             return
@@ -1211,8 +1279,8 @@ class VerifierSession:
             return self._buffer(page, arrival)
         # V8, L5: "resolution not met" applies to the intervals this page
         # would have closed, never to the whole ride.
-        self.unresolved_pages += 1
-        self._unresolved(arrival, "mapping as wide as the span")
+        if self._unresolved(page, arrival, "mapping as wide as the span"):
+            self.unresolved_pages += 1
         return Outcome("checkpoint", NO_CANDIDATE,
                        reason=VERDICT_RESOLUTION)
 
@@ -1438,9 +1506,7 @@ class VerifierSession:
             # R82: more than two wraps after t_A neither A1 nor A2 can be
             # the device's value: "resolution not met" for the finish,
             # never a charge.
-            if page not in self.unresolved_seen:
-                self.unresolved_seen.add(page)
-                self._unresolved(arrival, "finish beyond two wraps")
+            self._unresolved(page, arrival, "finish beyond two wraps")
             return Outcome("final", NOT_EVALUATED,
                            reason=VERDICT_RESOLUTION)
         f = dec.fields
@@ -1508,6 +1574,7 @@ class VerifierSession:
         self.close = res
         self.close_signed = True
         self.state = "closed"
+        self.close_hold_until = arrival + CLOSE_HOLD_US
         self._verdict(arrival, VERDICT_CLOSED, "")
         self._maybe_end_closed(arrival)
         self._note(arrival, "close verified",
@@ -1598,6 +1665,8 @@ class VerifierSession:
             "dropped": self.dropped_pages,
             "unresolved": self.unresolved_pages,
             "unresolved_intervals": [[a, w] for a, w in self.unresolved],
+            "unresolved_overflow": self.unresolved_overflow,
+            "finish": self.finish(),
             "verdict": self.verdict(),
             "mapping": self.mapping.to_obj(now),
         }
@@ -1667,11 +1736,15 @@ class DeviceVerifier:
             if active and s.state == "closed" and s.slot == slot:
                 # Fix round 2: a successor in the slot ends a closed session.
                 s.end("a successor opened in its slot", arrival)
+            elif s.state == "closed":
+                s._hold_check(arrival)                 # R85
         if active:
             return active[-1].on_page(page, arrival)
         for s in live:
-            if s.state == "closed" and s.slot == slot:
+            if s.slot == slot and s.closed_wants(page):
                 return s.on_page(page, arrival)
+        # R85: a page the closed session does not want falls through to the
+        # opening sessions, so a successor's start notice is not swallowed.
         out = []
         for s in live:
             if s.state == "opening":

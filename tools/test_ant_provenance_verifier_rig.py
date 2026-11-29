@@ -640,6 +640,176 @@ class TestFixRound1(Honest):
         self.assertGreater(len(s.checkpoints), 40)
 
 
+def is_kind(page, kind):
+    return page[0] == pv.PAGE_SESSION and bool(page[1] & 0x80) and \
+        (page[1] >> 4) & 3 == kind
+
+
+class TestFixRound3(Honest):
+    """Package 4bv3: rulings R84, R85 and R86 on the rig."""
+
+    def test_R85_junk_after_a_withheld_release_never_denies(self):
+        """Reviewer probe r2_a: the close verified with its echo and final
+        page lost and the server slow to release. Junk pages that the
+        closed session must judge (its close counter's echo, or any final
+        page) cost one charge at most, then nothing: the verdict stays
+        "closed", the finish is "resolution not met"."""
+        for lost in ("echo+final", "final"):
+            with self.subTest(lost=lost):
+                r = rig.Rig(seed=33, t_code=3, loss=rig.Loss(seed=33))
+                closing = []
+
+                def tamper(p, a, lost=lost):
+                    if closing and (is_kind(p, pv.NOTICE_FINAL) or (
+                            lost == "echo+final" and
+                            is_kind(p, pv.NOTICE_ECHO))):
+                        return None
+                    return p
+                r.tamper = tamper
+                r.open()
+                r.run(300)
+                s = active(r)
+                closing.append(True)
+                r.released.add(s)            # the release is withheld
+                r.close(s)
+                r.run(60)
+                self.assertEqual(s.state, "closed")
+                self.assertEqual(s.verdict(), ver.VERDICT_CLOSED)
+                self.assertEqual(s.finish(), "pending")
+                rng = random.Random(7)
+                for n in range(200):
+                    if lost == "echo+final":
+                        v = ((s.close_counter % 8) << 17) | \
+                            rng.randrange(1 << 17)
+                        kind = pv.NOTICE_ECHO
+                    else:
+                        v, kind = rng.randrange(1 << 20), pv.NOTICE_FINAL
+                    page = pv.NoticePage(s.slot, kind, v, bytes(
+                        rng.randrange(256) for _ in range(4))).encode()
+                    r.dv.on_page(page, r.server_us())
+                self.assertEqual(s.state, "ended")
+                self.assertEqual(s.f_used, 1)
+                self.assertEqual(r.budget.used, 1)
+                self.assertEqual(s.verdict(), ver.VERDICT_CLOSED)
+                self.assertEqual(s.finish(), ver.VERDICT_RESOLUTION)
+                self.assertIsNotNone(s.ride_total())
+
+    def test_R84_a_cleanly_closed_session_survives_a_later_R_exhaustion(
+            self):
+        """Reviewer probe r2_a (B): R exhausted later in the race by a
+        forged flood on a second session. The first session, closed
+        cleanly before, keeps "closed" and its ride total; the session
+        open at the exhaustion and a later reopen are denied (R74)."""
+        pol = ver.VerifierPolicy(F=16, R=20)
+        r = rig.Rig(seed=36, t_code=3, loss=rig.Loss(seed=36), policy=pol)
+        r.open()
+        r.run(300)
+        s1 = active(r)
+        r.close(s1)
+        r.run(90)
+        self.assert_honest(r, s1)
+        total = s1.ride_total()
+        rng = random.Random(7)
+        victims = []
+        while not r.budget.exhausted:
+            r.open()
+            r.run(100)
+            s = active(r)
+            self.assertIsNot(s, s1)
+            victims.append(s)
+            while not s.denied:
+                r.run(17)
+                r.dv.on_page(TestAttacks().forge(s, rng, r.server_us()),
+                             r.server_us())
+            if not r.budget.exhausted:
+                r.close(s)
+                r.run(90)
+        self.assertEqual(r.budget.used, pol.R)
+        self.assertEqual(s1.verdict(), ver.VERDICT_CLOSED)
+        self.assertFalse(s1.denied)
+        self.assertEqual(s1.summary(r.server_us())["verdict"],
+                         ver.VERDICT_CLOSED)
+        self.assertEqual(s1.finish(), "verified")
+        self.assertEqual(s1.ride_total(), total)
+        self.assertEqual(victims[-1].verdict(), ver.VERDICT_DENIED)
+        r.open()
+        r.run(100)
+        later = r.dv.sessions[-1]
+        self.assertEqual(later.verdict(), ver.VERDICT_DENIED)
+        self.assertEqual(later.checkpoints, [])
+
+    def late_final_ride(self, settle_s):
+        """A ride whose final page reaches the server 6 s after the close
+        object verified (held by the relay, then delivered)."""
+        held = []
+
+        def hold_finals(page, at):
+            if is_kind(page, pv.NOTICE_FINAL):
+                held.append(page)
+                return None
+            return page
+
+        r = rig.Rig(seed=62, t_code=3, loss=rig.Loss(seed=62),
+                    release_settle_s=settle_s)
+        r.open()
+        r.run(150)
+        s = active(r)
+        r.tamper = hold_finals
+        r.close(s)
+        while s not in r.close_seen:
+            r.run(0.5)
+        self.assertTrue(held)
+        self.assertIsNone(s.final)
+        late = r.close_seen[s] + 6 * S
+        r.tamper = None
+        for k, page in enumerate(held):
+            r.injected.append((late + k, page))
+        r.run(30)
+        return r, s, late
+
+    def test_R86_the_release_waits_for_a_late_final_page(self):
+        """R86: the release follows the close's echo and final page, or
+        10 s after the close verified. A final page arriving 6 s after the
+        close is judged and gives the finish (the close's energy) its
+        bound; the release is sent after it."""
+        r, s, late = self.late_final_ride(10)
+        self.assertIsNotNone(s.final)
+        self.assertEqual(s.finish(), "verified")
+        self.assertGreaterEqual(s.final["arrival"], r.server_us(late))
+        release = [e for e in r.events if e[0] == "control" and
+                   e[4] == s.release_counter]
+        self.assertEqual(len(release), 1)
+        self.assertGreaterEqual(release[0][1], s.final["arrival"])
+        self.assertLess(release[0][1], r.server_us(late + 10 * S))
+        self.assertEqual(s.verdict(), ver.VERDICT_CLOSED)
+        self.assert_honest(r, s)
+        # Before R86 (release at once) the same page arrives after the
+        # release and the finish is never resolved.
+        r, s, late = self.late_final_ride(0)
+        self.assertIsNone(s.final)
+        self.assertEqual(s.finish(), ver.VERDICT_RESOLUTION)
+        self.assertEqual(s.verdict(), ver.VERDICT_CLOSED)
+
+    def test_R86_the_release_goes_10_s_after_the_close_without_a_final(
+            self):
+        r = rig.Rig(seed=62, t_code=3, loss=rig.Loss(seed=62))
+        r.open()
+        r.run(150)
+        s = active(r)
+        r.tamper = lambda p, a: None if is_kind(p, pv.NOTICE_FINAL) else p
+        r.close(s)
+        r.run(60)
+        self.assertIsNone(s.final)
+        self.assertIsNotNone(s.release_counter)
+        release = [e for e in r.events if e[0] == "control" and
+                   e[4] == s.release_counter][0][1]
+        seen = r.server_us(r.close_seen[s])
+        self.assertGreaterEqual(release, seen + 10 * ver.US)
+        self.assertLess(release, seen + 11 * ver.US)
+        self.assertEqual(s.finish(), ver.VERDICT_RESOLUTION)
+        self.assertTrue([e for e in r.hooks.log if e[1] == "released"])
+
+
 class TestAttacks(unittest.TestCase):
     def forge(self, s, rng, now=None):
         """A forged checkpoint the generator must evaluate: the index bits
