@@ -2735,10 +2735,12 @@ jobs:
       # (docs/spike-run-sheet-SA.md, "min" rows: nRF54L15 +26 588 / +8 432 B,
       # nRF52840 +27 296 / +7 552 B) measured a smaller stand-in. Measured
       # here, flash (text + data) / RAM (data + bss):
-      #   nRF54L15 (CRACEN):        +35 960 / +9 618  (ceilings 37 760 / 10 112)
-      #   nRF52840 (Oberon, CC310): +36 912 / +8 767  (ceilings 38 784 / 9 216)
-      # Without the stub, nRF54L15 is +31 664 / +9 497: the transport is about
-      # 4.3 KB of flash. RAM, symbol by symbol (nRF54L15): worker stack 4096,
+      #   nRF54L15 (CRACEN):        +36 256 / +9 618  (ceilings 38 144 / 10 112)
+      #   nRF52840 (Oberon, CC310): +37 208 / +8 767  (ceilings 39 104 / 9 216)
+      # Without the stub, nRF54L15 is +31 960 / +9 497: the transport is about
+      # 4.3 KB of flash. (Measured on master e9cd55c5, where the provenance-off
+      # image is 296 B smaller than before: the settings backend's uncached
+      # path compiles only with provenance.) RAM, symbol by symbol (nRF54L15): worker stack 4096,
       # the core's state 1944 (per-kind object buffers: shared 120 B, each
       # slot's close 127 B and opening statement 152 B), the worker job 480,
       # the PSA core's global_data 436 (4 key slots), the thread 256, the
@@ -2793,8 +2795,8 @@ jobs:
               fail=1
             fi
           done <<'ROWS'
-          nrf54l15dk/nrf54l15/cpuapp|37760|10112
-          nrf52840dk/nrf52840|38784|9216
+          nrf54l15dk/nrf54l15/cpuapp|38144|10112
+          nrf52840dk/nrf52840|39104|9216
           ROWS
           exit "${fail}"
 
