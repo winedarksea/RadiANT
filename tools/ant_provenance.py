@@ -28,10 +28,14 @@ generator, no budgets, no chain walk, no revocation set, no admission. Those
 are packages 4a and 4b, and they build on this module.
 
 Written from section 12 alone (an independent reading, as a check on the
-spec). Where section 12 is ambiguous, inconsistent or silent, this module does
-NOT pick a reading: the affected input raises `SpecOpenError` naming the
-subsection, and the point is listed in the package report. Search for
-"SpecOpenError(" to find every one; each carries a `TODO(spec ...)` comment.
+spec). The gaps that reading found are settled by the main session's rulings
+R1-R13 (`prov-m1-rulings-r1.md`, binding until the section 12 errata land);
+each place a ruling decides is marked "(R<n>)". Where section 12 is still
+ambiguous this module raises `SpecOpenError` naming the subsection rather than
+pick a reading; none remains open today.
+
+Integers are little-endian in objects, MAC inputs and carriage frames alike
+(page u16 fields, the RESEND mask) (R3).
 
 Conventions (12, "Conventions used throughout 12.1 to 12.4"): integers are
 little-endian unless stated; public keys and signatures are big-endian SEC 1;
@@ -46,7 +50,7 @@ not. Exceptions raised:
                          carriage's NOT_SUPPORTED detail 0.
   * `SpareSubOpError`    session-control sub-op 3, which a device drops before
                          its MAC (12.1.10) - neither malformed nor valid.
-  * `SpecOpenError`      section 12 does not decide this input.
+  * `SpecOpenError`      section 12 does not decide this input (none today).
 
 Standard library only, plus the sibling modules `radiant_p256` (P-256, ECDSA,
 ECDH, HKDF) and `radiant_crypto` (AES-128-CMAC). CI installs only pyusb.
@@ -510,12 +514,8 @@ class Certificate:
                                      "(0 = any, 1..3 defined)"
                                      % self.equipment_type)
             if self.profiles == 0:
-                # TODO(spec 12.1.3): "at least one bit set" is stated for the
-                # device certificate only; the batch table is silent.
-                raise SpecOpenError("12.1.3", "a batch certificate with an "
-                                    "empty permitted-profile set: the "
-                                    "at-least-one-bit rule is stated only "
-                                    "for the device certificate")
+                raise MalformedError("batch permitted-profile set is empty; "
+                                     "it needs at least one bit (R8)")
         else:
             if self.equipment_type not in DEFINED_CLASSES:
                 raise MalformedError("equipment type %d is reserved"
@@ -634,13 +634,8 @@ class SettingsRecord:
         _uint(self.cal_age, 16, "calibration age")
         if self.cal_age != CAL_AGE_UNAVAILABLE and \
                 (self.cal_age & 0x7FFF) > CAL_AGE_SATURATED:
-            # TODO(spec 12.1.5): 0x7FFF (bit 15 = 0, all ones) is neither a
-            # saturated tick count (0x7FFE) nor the unavailable sentinel
-            # (0xFFFF), and is not marked reserved.
-            raise SpecOpenError("12.1.5", "calibration age 0x7FFF is neither "
-                                "a value (saturates at 0x7FFE) nor "
-                                "unavailable (0xFFFF), and is not marked "
-                                "reserved")
+            raise MalformedError("calibration age 0x7FFF is reserved "
+                                 "(counts saturate at 0x7FFE) (R9)")
         _s8(self.dev_norm, "dev_norm")
         _uint(self.dev_norm_threshold, 8, "dev_norm movement threshold")
         _s8(self.epoch_ref_dev_norm, "epoch reference dev_norm")
@@ -686,24 +681,18 @@ class SettingsRecord:
 
 def _check_settings_against_class(rec: SettingsRecord) -> None:
     """The sentinel and per-class rules 12.1.5 states as layout."""
-    # Sentinel consistency between a value and its per-field status.
-    # TODO(spec 12.1.5): the text pairs "0xFFFF and status 2" (right gain) and
-    # "0xFF unavailable" with "status 2 for the gains and crank length", but
-    # never says a receiver rejects a sentinel value under status 0/1, or
-    # status 2 over a real value.
+    # A sentinel value and its per-field status agree (R9).
     pairs = ((rec.left_gain, GAIN_UNAVAILABLE, 0, "left gain"),
              (rec.right_gain, GAIN_UNAVAILABLE, 1, "right gain"),
              (rec.crank_length, CRANK_UNAVAILABLE, 2, "crank length"))
     for value, sentinel, index, name in pairs:
         if (value == sentinel) != (rec.field_status[index] == STATUS_UNAVAILABLE):
-            raise SpecOpenError("12.1.5", "%s is 0x%X with per-field status %d: "
-                                "whether a sentinel and its status must agree "
-                                "is not stated" % (name, value,
-                                                   rec.field_status[index]))
+            raise MalformedError("%s is 0x%X with per-field status %d; a "
+                                 "sentinel and status 2 (unavailable) go "
+                                 "together (R9)"
+                                 % (name, value, rec.field_status[index]))
     if rec.cls == CLASS_TREADMILL:
-        # TODO(spec 12.1.5): the time-and-distance column gives fixed values
-        # (right gain 0xFFFF/status 2, crank 0xFF/status 2, dev_norm -128,
-        # threshold 0, reference -128) but no rejection rule for others.
+        # The time-and-distance column's fixed values are required (R9).
         fixed = ((rec.right_gain, GAIN_UNAVAILABLE, "right gain"),
                  (rec.crank_length, CRANK_UNAVAILABLE, "crank length"),
                  (rec.dev_norm, DEV_NORM_UNAVAILABLE, "dev_norm"),
@@ -712,10 +701,9 @@ def _check_settings_against_class(rec: SettingsRecord) -> None:
                   "epoch reference dev_norm"))
         for value, expected, name in fixed:
             if value != expected:
-                raise SpecOpenError("12.1.5", "time-and-distance class %s = %r; "
-                                    "the column states %r but not whether "
-                                    "another value is rejected"
-                                    % (name, value, expected))
+                raise MalformedError("time-and-distance class %s = %r; the "
+                                     "class fixes it at %r (R9)"
+                                     % (name, value, expected))
 
 
 # ── 12.1.5 Manifest ─────────────────────────────────────────────────────────
@@ -753,7 +741,7 @@ class Manifest:
     source: int                  # bits 3..0 of byte 2
     upstream: int                # bits 5..4 of byte 2
     boot_counter: int
-    statement_counter: int
+    statement_counter: int       # 1 for the first signed object (R9)
     firmware: FirmwareId
     tick: int
     accumulator: int
@@ -994,13 +982,9 @@ class CloseTail:
                 (low != DEV_NORM_UNAVAILABLE and low > high) or \
                 (low == DEV_NORM_UNAVAILABLE and
                  not self.dev_norm_was_unavailable):
-            # TODO(spec 12.1.11): the range's consistency (one end -128 and
-            # not the other, lowest above highest, "never available" without
-            # the unavailable flag) follows from the definitions but is not
-            # stated as a rejection rule.
-            raise SpecOpenError("12.1.11", "inconsistent dev_norm range "
-                                "(%d, %d, flag %d): no rejection rule is stated"
-                                % (low, high, self.dev_norm_was_unavailable))
+            raise MalformedError("inconsistent dev_norm range (%d, %d, "
+                                 "flag %d) (R10)"
+                                 % (low, high, self.dev_norm_was_unavailable))
 
     def encode(self) -> bytes:
         return (bytes([self.slot]) + _le(self.close_device_time, 4)
@@ -1021,13 +1005,9 @@ class CloseTail:
 
 def _check_close_against_manifest(manifest: Manifest, tail: CloseTail) -> None:
     if manifest.vouch & ~tail.vouch_since_open:
-        # TODO(spec 12.1.11): "vouch since open" is the OR of every bit set
-        # since open, so it contains the close manifest's own vouch byte; the
-        # text does not say a receiver rejects one that does not.
-        raise SpecOpenError("12.1.11", "close manifest vouch 0x%02X is not "
-                            "contained in vouch-since-open 0x%02X: no "
-                            "rejection rule is stated"
-                            % (manifest.vouch, tail.vouch_since_open))
+        raise MalformedError("close manifest vouch 0x%02X is not contained "
+                             "in vouch-since-open 0x%02X (R10)"
+                             % (manifest.vouch, tail.vouch_since_open))
 
 
 @dataclass(frozen=True)
@@ -1187,13 +1167,14 @@ class StateInput:
 @dataclass(frozen=True)
 class TChangeInput:
     """T-change notice; also the start notice (counter 0) and the terminal
-    notice (end_reason != 0, counter 0xFFFFFFFF). `granted_t` is the T code:
+    notice (end_reason != 0, counter 0xFFFFFFFF). `granted_t_code` is the
+    2-bit granted T code (R4: "granted_T_code"):
     12.1.9 names the field granted_T, and the carriage (12.3.7) gives it two
     bits, so it is the code 0..3, as the session byte's 'granted T code'."""
 
     slot: int
     eff_tick: int
-    granted_t: int
+    granted_t_code: int
     refused: int
     end_reason: int
     counter: int
@@ -1204,7 +1185,7 @@ class TChangeInput:
     def __post_init__(self):
         _slot(self.slot)
         _uint(self.eff_tick, 32, "effective tick")
-        _t_code(self.granted_t)
+        _t_code(self.granted_t_code)
         _bool_bit(self.refused, "refused")
         _uint(self.end_reason, 8, "end_reason")
         _uint(self.counter, 32, "counter")
@@ -1225,7 +1206,7 @@ class TChangeInput:
     def encode(self) -> bytes:
         return (bytes([DOM_PROVENANCE, DIR_D2V, MSG_T_CHANGE, self.slot])
                 + _le(self.eff_tick, 4)
-                + bytes([self.granted_t, self.refused, self.end_reason])
+                + bytes([self.granted_t_code, self.refused, self.end_reason])
                 + _le(self.counter, 4))
 
     @property
@@ -1406,7 +1387,7 @@ class NoticePage:
         if self.type == NOTICE_STATE:
             return {"epoch_bits": v >> 14, "eff_tick_bits": v & 0x3FFF}
         if self.type == NOTICE_T_CHANGE:
-            return {"refused": v >> 19, "granted_t": (v >> 17) & 3,
+            return {"refused": v >> 19, "granted_t_code": (v >> 17) & 3,
                     "end_reason": (v >> 14) & 7, "eff_tick_bits": v & 0x3FFF}
         if self.type == NOTICE_ECHO:
             return {"counter_bits": v >> 17, "device_time_bits": v & 0x1FFFF}
@@ -1426,7 +1407,7 @@ def notice_value(mac_input) -> tuple:
     if isinstance(m, StateInput):
         return NOTICE_STATE, ((m.epoch & 0x3F) << 14) | (m.eff_tick & 0x3FFF)
     if isinstance(m, TChangeInput):
-        return NOTICE_T_CHANGE, ((m.refused << 19) | (m.granted_t << 17)
+        return NOTICE_T_CHANGE, ((m.refused << 19) | (m.granted_t_code << 17)
                                  | (m.end_reason << 14)
                                  | (m.eff_tick & 0x3FFF))
     if isinstance(m, EchoInput):
@@ -1517,10 +1498,8 @@ def decode_request_frame(frame) -> RequestFrame:
         raise MalformedError("%s has %d frames; this frame says %d"
                              % (OPS[op][0], expected, count))
     if index >= count:
-        # TODO(spec 12.3.2): an index at or above the count is not listed
-        # among the malformed cases (count mismatch, reserved bits).
-        raise SpecOpenError("12.3.2", "frame index %d of a %d-frame request: "
-                            "not stated as malformed" % (index, count))
+        raise MalformedError("frame index %d of a %d-frame request (R5)"
+                             % (index, count))
     return RequestFrame(index, count, op, frame[2] & 0x0F, frame[3:8])
 
 
@@ -1597,22 +1576,15 @@ class Resend:
         _bool_bit(self.slot, "slot")
         _uint(self.mask, 32, "missing-frame mask")
         if self.kind == KIND_STATUS:
-            # TODO(spec 12.3.3): RESEND names an object by kind; kind 2 is a
-            # status frame, which is not an object, and nothing says whether
-            # it is malformed (detail 1) or not held (detail 2).
-            raise SpecOpenError("12.3.3", "RESEND naming kind 2 (status): "
-                                "malformed or object-not-held is not stated")
+            raise MalformedError("RESEND names kind 2, and a status frame is "
+                                 "not an object (R6)")
         if self.kind != KIND_CLOSE and self.slot:
-            # TODO(spec 12.3.3): the slot bit is "closes only, else 0" but is
-            # not called reserved; whether a set slot bit on a non-close
-            # RESEND is malformed is not stated.
-            raise SpecOpenError("12.3.3", "RESEND slot bit set for kind %d: "
-                                "'else 0' is not stated as a reserved bit"
-                                % self.kind)
+            raise MalformedError("RESEND slot bit set for kind %d; it is a "
+                                 "reserved bit except on a close (R6)"
+                                 % self.kind)
         if self.mask == 0:
-            # TODO(spec 12.3.3): an empty missing-frame mask names no frame;
-            # neither its meaning nor a refusal is stated.
-            raise SpecOpenError("12.3.3", "RESEND with an empty mask")
+            raise MalformedError("RESEND with an empty missing-frame mask "
+                                 "(R6; not counted against the RESEND cap)")
 
     def payload(self) -> bytes:
         return bytes([(self.kind << 6) | (self.toggle << 5)
@@ -1812,6 +1784,11 @@ def join_object(frames) -> tuple:
 
 @dataclass(frozen=True)
 class StatusFrame:
+    """A status frame. Detail values the table does not list are reserved
+    (R7): a sender never sends one (`encode` refuses), and a receiver acts on
+    the status code alone, so `decode` accepts any detail and
+    `detail_known` says whether it is a listed one."""
+
     status: int
     request_op_byte: int         # the answered request frame's byte [2]
     detail: int
@@ -1823,18 +1800,19 @@ class StatusFrame:
         if self.status not in (STATUS_BUSY, STATUS_NOT_SUPPORTED,
                                STATUS_SLOTS_FULL, STATUS_RATE_LIMITED):
             raise MalformedError("status %d is reserved" % self.status)
+
+    @property
+    def detail_known(self) -> bool:
         allowed = {STATUS_BUSY: (0,), STATUS_SLOTS_FULL: (0,),
                    STATUS_NOT_SUPPORTED: (DETAIL_UNKNOWN_OP, DETAIL_MALFORMED,
                                           DETAIL_NOT_HELD)}.get(self.status)
-        if allowed is not None and self.detail not in allowed:
-            # TODO(spec 12.3.5): the detail column lists the defined values
-            # but does not mark the others reserved or say a receiver rejects
-            # them.
-            raise SpecOpenError("12.3.5", "status %d with detail %d: the "
-                                "other detail values are not marked reserved"
-                                % (self.status, self.detail))
+        return allowed is None or self.detail in allowed
 
     def encode(self) -> bytes:
+        if not self.detail_known:
+            raise MalformedError("status %d with reserved detail %d: a sender "
+                                 "never sends it (R7)"
+                                 % (self.status, self.detail))
         return bytes([PAGE_TRANSFER, KIND_STATUS << 6, self.status,
                       self.request_op_byte, self.detail, 0, 0, 0])
 
@@ -1864,12 +1842,10 @@ class RevocationEntry:
         _uint(self.effective, 32, "effective time")
         _exact(self.identifier, 32, "revocation identifier")
         if self.kind in (REVOKE_BATCH_KEY_ID, REVOKE_ROOT_KEY_ID) and                 any(self.identifier[8:]):
-            # TODO(spec 12.1.12): kind 3's and kind 4's identifiers are "8 B,
-            # then 24 zero bytes", not called reserved; whether non-zero
-            # padding rejects the entry, rejects the list, or is ignored is
-            # not stated.
-            raise SpecOpenError("12.1.12", "kind-%d identifier with non-zero "
-                                "padding" % self.kind)
+            # The entry is malformed, so a list holding it is rejected
+            # whole (R11).
+            raise MalformedError("kind-%d identifier has non-zero padding; "
+                                 "bytes 8..31 are reserved (R11)" % self.kind)
 
     @property
     def known(self) -> bool:
@@ -2008,9 +1984,8 @@ class Rollover:
 #
 # Records are validated data, not behaviour: the relay, scorer and race server
 # are other packages. Hex fields are parsed in either case and written in
-# lower case; TODO(spec 12.4): the case of "<hex>" / "<16 hex digits>" is not
-# stated (a finding; it decides nothing here because these fields are bytes,
-# unlike the context-hash preimage below).
+# lower case (R2); unknown keys are ignored and duplicate keys are malformed
+# (R12); the ms fields are JSON integers and rt is a u32 (R12, R30).
 
 _HEX = re.compile(r"^[0-9a-fA-F]*$")
 
@@ -2019,8 +1994,7 @@ def _strict_pairs(pairs):
     seen = {}
     for key, value in pairs:
         if key in seen:
-            # TODO(spec 12.4): duplicate JSON keys are not addressed.
-            raise SpecOpenError("12.4", "duplicate key %r in a record" % key)
+            raise MalformedError("duplicate key %r in a record (R12)" % key)
         seen[key] = value
     return seen
 
@@ -2037,10 +2011,8 @@ def _j_uint(obj, key, bits):
 def _j_int(obj, key, *, what):
     value = obj[key]
     if not isinstance(value, int) or isinstance(value, bool):
-        # TODO(spec 12.4): the type of "<relay ms>", "<server ms>", "<ms>" is
-        # not stated (integer or fractional).
-        raise SpecOpenError("12.4", "%s %r is not an integer; the field's "
-                            "type is not stated" % (what, key))
+        raise MalformedError("%s %r must be a JSON integer (R12)"
+                             % (what, key))
     return value
 
 
@@ -2062,9 +2034,8 @@ def _j_hex(obj, key, *, length=None, min_len=None):
         raise MalformedError("%r has %d hex digits, fewer than %d"
                              % (key, len(text), min_len))
     if len(text) % 2:
-        # TODO(spec 12.4.1): an odd-length token is not addressed.
-        raise SpecOpenError("12.4.1", "%r has an odd number of hex digits"
-                            % key)
+        raise MalformedError("%r has an odd number of hex digits (R12)"
+                             % key)
     return bytes.fromhex(text)
 
 
@@ -2072,12 +2043,7 @@ def _keys(obj, required, optional=()):
     missing = [k for k in required if k not in obj]
     if missing:
         raise MalformedError("record %r lacks %s" % (obj.get("rec"), missing))
-    extra = [k for k in obj if k not in required and k not in optional]
-    if extra:
-        # TODO(spec 12.4): whether a record with keys the schema does not name
-        # is refused or the keys ignored is not stated.
-        raise SpecOpenError("12.4", "record %r has keys the schema does not "
-                            "name: %s" % (obj.get("rec"), extra))
+    # Keys the schema does not name are ignored (R12).
 
 
 @dataclass(frozen=True)
@@ -2184,6 +2150,7 @@ class Sent:
 
     def __post_init__(self):
         _uint(self.id, 32, "id")
+        _uint(self.rt, 32, "rt")
         if self.result not in ("acked", "failed"):
             raise MalformedError("sent result %r is not acked or failed"
                                  % self.result)
@@ -2210,6 +2177,7 @@ class Rx:
 
     def __post_init__(self):
         _uint(self.seq, 32, "seq")
+        _uint(self.rt, 32, "rt")
         _exact(self.p, 8, "p")
         if self.p[0] not in (PAGE_SESSION, PAGE_TRANSFER):
             raise MalformedError("rx forwards pages 0xF5 and 0xF6 only")
@@ -2242,6 +2210,8 @@ class Page:
     def __post_init__(self):
         _uint(self.seq, 32, "seq")
         _exact(self.p, 8, "p")
+        if self.rt is not None:
+            _uint(self.rt, 32, "rt")
 
     def to_obj(self):
         obj = {"rec": "page", "seq": self.seq, "ch": self.ch.to_obj(),
@@ -2320,11 +2290,9 @@ class Sample:
             if not isinstance(value, int) or isinstance(value, bool):
                 raise MalformedError("%s is an integer" % name)
         if self.t0 < 0 or self.dt <= 0 or self.w < 0:
-            # TODO(spec 12.4.4): the ranges of t0, dt and w (negative,
-            # zero-length) are not stated.
-            raise SpecOpenError("12.4.4", "sample t0=%d dt=%d w=%d: the "
-                                "fields' ranges are not stated"
-                                % (self.t0, self.dt, self.w))
+            raise MalformedError("sample needs t0 >= 0, dt > 0, w >= 0; got "
+                                 "t0=%d dt=%d w=%d (R12)"
+                                 % (self.t0, self.dt, self.w))
 
     def to_obj(self):
         return {"rec": "sample", "seq": self.seq, "t0": self.t0,
@@ -2372,18 +2340,99 @@ def format_record(record) -> str:
     return json.dumps(record.to_obj(), separators=(",", ":")) + "\n"
 
 
+_JCS_SHORT = {'"': '\\"', "\\": "\\\\", "\b": "\\b", "\f": "\\f",
+              "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+
+
+def _jcs_string(text: str) -> str:
+    out = ['"']
+    for ch in text:
+        code = ord(ch)
+        if 0xD800 <= code <= 0xDFFF:
+            raise MalformedError("a lone surrogate cannot be canonicalised")
+        if ch in _JCS_SHORT:
+            out.append(_JCS_SHORT[ch])
+        elif code < 0x20:
+            out.append("\\u%04x" % code)
+        else:
+            out.append(ch)
+    out.append('"')
+    return "".join(out)
+
+
+def _utf16_key(text: str):
+    return text.encode("utf-16-be")
+
+
+def jcs(value) -> bytes:
+    """RFC 8785 JSON Canonicalization Scheme, for the values the reference
+    preimage holds: objects with string keys (sorted by UTF-16 code units at
+    every level), strings (raw UTF-8, only the mandatory escapes) and integers
+    within +/-(2^53 - 1). Anything else is refused rather than guessed."""
+    def emit(v):
+        if isinstance(v, dict):
+            for k in v:
+                if not isinstance(k, str):
+                    raise MalformedError("JCS object keys are strings")
+            return "{" + ",".join(
+                _jcs_string(k) + ":" + emit(v[k])
+                for k in sorted(v, key=_utf16_key)) + "}"
+        if isinstance(v, str):
+            return _jcs_string(v)
+        if isinstance(v, int) and not isinstance(v, bool):
+            if abs(v) > (1 << 53) - 1:
+                raise MalformedError("integer %d is outside JCS's exact range"
+                                     % v)
+            return str(v)
+        raise MalformedError("the reference preimage holds no %s"
+                             % type(v).__name__)
+    return emit(value).encode("utf-8")
+
+
+def context_nonce_from_hex(text: str) -> bytes:
+    """The preimage's nonce: exactly 32 LOWER-case hex digits (R1)."""
+    if not isinstance(text, str) or not re.fullmatch(r"[0-9a-f]{32}", text):
+        raise MalformedError("the context nonce is 32 lower-case hex digits "
+                             "(R1)")
+    return bytes.fromhex(text)
+
+
+def context_preimage(channel: Channel, entrant: str, nonce: bytes, race: str,
+                     server_time_ms: int) -> bytes:
+    """The 12.4.5 reference preimage in RFC 8785 JCS (R1)."""
+    if not isinstance(channel, Channel):
+        raise TypeError("channel must be a Channel")
+    nonce = _exact(nonce, NONCE_LEN, "context nonce")
+    if not isinstance(entrant, str) or not isinstance(race, str):
+        raise TypeError("entrant and race are strings")
+    if not isinstance(server_time_ms, int) or isinstance(server_time_ms, bool) \
+            or server_time_ms < 0:
+        raise MalformedError("server_time is a non-negative integer (unix ms)")
+    return jcs({"channel": channel.to_obj(), "entrant": entrant,
+                "nonce": nonce.hex(), "race": race,
+                "server_time": server_time_ms})
+
+
 def context_hash(channel: Channel, entrant: str, nonce: bytes, race: str,
                  server_time_ms: int) -> bytes:
-    """SHA-256(preimage)[0..14] over the 12.4.5 reference preimage.
+    """SHA-256(preimage)[0..14] over the 12.4.5 reference preimage (R1)."""
+    return p256.sha256(context_preimage(channel, entrant, nonce, race,
+                                        server_time_ms))[:CONTEXT_HASH_LEN]
 
-    TODO(spec 12.4.5): not computable without picking a reading. The hash
-    depends on (a) the case of the nonce's 32 hex digits, (b) whether "keys
-    sorted" applies to the nested channel object, and (c) how non-ASCII text
-    in race and entrant ids is written (raw UTF-8 or \\u escapes). The device
-    never interprets the context hash, so the examples use a fixed 15-byte
-    value instead."""
-    raise SpecOpenError("12.4.5", "the reference preimage's hex case, nested "
-                        "key order and string escaping are not stated")
+
+class TransferToggle:
+    """The device's one transfer toggle (R13): shared by object kinds 0, 1
+    and 3, 0 after boot, flipped for each new object (never for a RESEND or a
+    repeat of the same object). `next_object()` returns the toggle the new
+    object carries."""
+
+    def __init__(self):
+        self._next = 0
+
+    def next_object(self) -> int:
+        value = self._next
+        self._next ^= 1
+        return value
 
 
 __all__ = [name for name in dir() if not name.startswith("_")]
