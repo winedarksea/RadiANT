@@ -65,6 +65,47 @@ ALL_LABELS = tuple(pv.LABEL_TEXTS)
 NOW = fx.VERIFIER_NOW
 
 
+_RANDOM = {}
+
+
+def scalar(name: str) -> int:
+    """The published scalar for a fixture key name; for any other name a
+    RANDOM scalar drawn at test time (os.urandom via secrets), so the
+    production-like world here is not derivable from the repository."""
+    if name in fx.Fixtures.KEY_NAMES:
+        return fx.scalar(name)
+    if name not in _RANDOM:
+        _RANDOM[name] = p256.generate_private_key()
+    return _RANDOM[name]
+
+
+def public(name: str) -> bytes:
+    return pv.compressed_of(scalar(name))
+
+
+def batch_cert(key, issuer, serial, *, assurance=0, profiles=0b011, model=0,
+               equipment=0, mfr=fx.MFR, issue=(2026, 1, 1)):
+    return pv.Certificate(
+        assurance=assurance, issuer_key_id=pv.key_id(public(issuer)),
+        manufacturer_id=mfr, model=model, hw_revision=0, profiles=profiles,
+        serial=serial, issue_date=fx.days(*issue), equipment_type=equipment,
+        public_key=public(key), batch=True).signed_by(scalar(issuer))
+
+
+def device_cert(key, batch, serial, issue, *, assurance=0, profiles=0b011,
+                model=0x0102, equipment=pv.CLASS_TRAINER, mfr=fx.MFR):
+    return pv.Certificate(
+        assurance=assurance, issuer_key_id=pv.key_id(public(batch)),
+        manufacturer_id=mfr, model=model, hw_revision=1, profiles=profiles,
+        serial=serial, issue_date=fx.days(*issue), equipment_type=equipment,
+        public_key=public(key)).signed_by(scalar(batch))
+
+
+def revocation_list(signer, sequence, issued, entries, mfr=fx.MFR):
+    return pv.RevocationList(mfr, sequence, issued, pv.key_id(public(signer)),
+                             tuple(entries)).signed_by(scalar(signer))
+
+
 def flip(data: bytes, offset: int, mask: int = 0x01) -> bytes:
     out = bytearray(data)
     out[offset] ^= mask
@@ -89,14 +130,16 @@ def policy(**changes):
 
 
 class FixtureCtx(trust.TrustContext):
-    """TEST-ONLY view of a development-fixture context: a result that
-    `fixture_would_accept` reads as accepted, and the development-key reason
-    is dropped from the others, so a rule test sees only its own rule. The
-    raw results (always rejected) are asserted in TestDevelopmentKeys."""
+    """TEST-ONLY view of a development-fixture context: a result whose only
+    reason is the development key reads as accepted, and that reason is
+    dropped from the others, so a rule test sees only its own rule.
+    Staleness is not a chain reason (it is eligibility), and fixture lists
+    never count toward freshness, so the view ignores it. The raw results
+    (always rejected) are asserted in TestDevelopmentKeys."""
 
     @staticmethod
     def _view(r):
-        if r.fixture_would_accept:
+        if r.fixture_would_accept or r.reasons == (trust.R_DEV_KEY,):
             return dataclasses.replace(r, accepted=True, reasons=())
         rest = tuple(x for x in r.reasons if x != trust.R_DEV_KEY)
         return dataclasses.replace(r, reasons=rest or r.reasons)
@@ -149,7 +192,7 @@ def raw_cert(tbs: bytes, d: int, label_name="label_cert") -> bytes:
 
 def pin(name, mfr=fx.MFR, nb=fx.ROOT_A_NOT_BEFORE, na=fx.ROOT_A_NOT_AFTER,
         pinned=True):
-    return trust.RootPin(mfr, fx.public(name), nb, na, pinned)
+    return trust.RootPin(mfr, public(name), nb, na, pinned)
 
 
 class Prod:
@@ -158,11 +201,11 @@ class Prod:
 
     ROOT, BATCH, DEVICE = "unit prod root", "unit prod batch", \
         "unit prod device"
-    pin = trust.RootPin(OTHER_MFR, fx.public(ROOT), fx.ROOT_A_NOT_BEFORE,
+    pin = trust.RootPin(OTHER_MFR, public(ROOT), fx.ROOT_A_NOT_BEFORE,
                         fx.ROOT_S_NOT_AFTER)
-    batch = fx.batch_cert(BATCH, ROOT, 1, mfr=OTHER_MFR)
-    cert = fx.device_cert(DEVICE, BATCH, 9, (2026, 1, 2), mfr=OTHER_MFR)
-    list1 = fx.revocation_list(ROOT, 1, 0, [], mfr=OTHER_MFR)
+    batch = batch_cert(BATCH, ROOT, 1, mfr=OTHER_MFR)
+    cert = device_cert(DEVICE, BATCH, 9, (2026, 1, 2), mfr=OTHER_MFR)
+    list1 = revocation_list(ROOT, 1, 0, [], mfr=OTHER_MFR)
 
     @classmethod
     def policy(cls, **kw):
@@ -170,20 +213,43 @@ class Prod:
         return trust.Policy("prod-like", "1", (cls.pin,), **kw)
 
     @classmethod
-    def ctx(cls, lists=None, **kw):
+    def ctx(cls, lists=None, registry=None, fixture=False, **kw):
         c = trust.TrustContext(trust.MODE_COMPETITION, policy=cls.policy(**kw),
-                               extra_batches=(cls.batch,), now=NOW)
-        c.apply_revocations([x.encode() for x in (lists or [cls.list1])])
+                               registry=registry, extra_batches=(cls.batch,),
+                               now=NOW, development_fixture=fixture)
+        c.apply_revocations([x.encode() for x in
+                             ([cls.list1] if lists is None else lists)])
         return c
+
+
+def registry_of(mfr, roots, batches=(), lists=(), development=False):
+    """An in-memory registry with one entry. roots: (name, rollover)."""
+    doc = {"schema": trust.REGISTRY_SCHEMA, "manufacturer_id": mfr,
+           "manufacturer": "unit", "development_only": development,
+           "roots": [], "batches": [{"cert": b.encode().hex()}
+                                    for b in batches],
+           "revocations": [{"list": x.encode().hex() if hasattr(x, "encode")
+                            else x.hex()} for x in lists]}
+    for name, rollover in roots:
+        key = public(name)
+        root = {"key": key.hex(), "key_id": pv.key_id(key).hex(),
+                "not_before": fx.ROOT_A_NOT_BEFORE,
+                "not_after": fx.ROOT_S_NOT_AFTER}
+        if rollover is not None:
+            root["rollover"] = rollover.encode().hex()
+            root["not_before"] = rollover.not_before
+            root["not_after"] = rollover.not_after
+        doc["roots"].append(root)
+    return trust.Registry((trust.parse_registry_entry(doc),)), doc
 
 
 # ── Statement helpers ──────────────────────────────────────────────────────
 
-DEVICE_1 = fx.scalar("test device 1")
+DEVICE_1 = scalar("test device 1")
 NONCE = bytes(range(16))
 CTX_HASH = bytes(range(100, 115))
-VER_XY = pv.raw_of(fx.scalar("unit verifier ephemeral"))
-EPH = pv.compressed_of(fx.scalar("unit device ephemeral"))
+VER_XY = pv.raw_of(scalar("unit verifier ephemeral"))
+EPH = pv.compressed_of(scalar("unit device ephemeral"))
 
 
 def manifest(**kw):
@@ -258,7 +324,7 @@ class TestLabels(unittest.TestCase):
         for name in ALL_LABELS:
             if name == "label_cert":
                 continue
-            forged = raw_cert(cert.tbs(), fx.scalar(F.B2), name)
+            forged = raw_cert(cert.tbs(), scalar(F.B2), name)
             r = ctx().check_chain(forged, fx.RACE_LATE)
             self.assertFalse(r.accepted, name)
             self.assertIn(trust.R_CERT_SIGNATURE, r.reasons, name)
@@ -274,7 +340,7 @@ class TestLabels(unittest.TestCase):
             if name == "label_batch":
                 continue
             batch = pv.Certificate.decode(raw_cert(F.b2.tbs(),
-                                                   fx.scalar(F.ROOT_A), name),
+                                                   scalar(F.ROOT_A), name),
                                           batch=True)
             r = bare_ctx([F.root_a_pin], [batch]).check_chain(
                 DEV["D1r"].encode(), fx.RACE_LATE)
@@ -343,7 +409,7 @@ class TestLabels(unittest.TestCase):
             if name == "label_revoke":
                 continue
             data = good.encode()[:-64] + sign_raw(
-                fx.scalar(F.ROOT_A), name, good.encode()[:-64])
+                scalar(F.ROOT_A), name, good.encode()[:-64])
             c = ctx(apply=())
             out = c.revocations.apply(data, NOW)
             self.assertFalse(out.accepted, name)
@@ -355,13 +421,13 @@ class TestLabels(unittest.TestCase):
     def test_rekey_endorsement_never_accepted(self):
         """12.1.13: label_rekey is reserved; a validly signed re-key
         endorsement is refused whoever signed it."""
-        rk = pv.RekeyEndorsement(fx.public("test device 9"), 1001,
+        rk = pv.RekeyEndorsement(public("test device 9"), 1001,
                                  gen.FIRMWARE, 1).signed_by(
-                                     fx.scalar("unit endorsement key"))
+                                     scalar("unit endorsement key"))
         data = rk.encode()
         self.assertEqual(len(data), pv.REKEY_LEN)
         self.assertEqual(pv.RekeyEndorsement.decode(data), rk)
-        self.assertTrue(pv.verify(fx.public("unit endorsement key"),
+        self.assertTrue(pv.verify(public("unit endorsement key"),
                                   rk.signing_input(), rk.signature))
         r = trust.check_rekey(data)
         self.assertFalse(r.accepted)
@@ -486,7 +552,7 @@ class TestChain(unittest.TestCase):
 
     def test_wrong_signer_for_the_batch(self):
         forged = pv._replace(F.b2, signature=b"").signed_by(
-            fx.scalar("unit impostor root"))
+            scalar("unit impostor root"))
         r = bare_ctx([F.root_a_pin], [forged]).check_chain(
             DEV["D1r"].encode(), fx.RACE_LATE)
         self.assertFalse(r.accepted)
@@ -494,26 +560,26 @@ class TestChain(unittest.TestCase):
 
     def test_wrong_signer_for_the_device(self):
         forged = pv._replace(DEV["D1r"], signature=b"").signed_by(
-            fx.scalar(F.B1))
+            scalar(F.B1))
         r = ctx().check_chain(forged.encode(), fx.RACE_EARLY)
         self.assertFalse(r.accepted)
         self.assertIn(trust.R_CERT_SIGNATURE, r.reasons)
 
     def test_unknown_batch_and_unknown_root(self):
-        cert = fx.device_cert("test device 1", "unit unknown batch", 1,
+        cert = device_cert("test device 1", "unit unknown batch", 1,
                               (2026, 1, 1))
         r = ctx().check_chain(cert.encode(), fx.RACE_EARLY)
         self.assertEqual(r.reasons, (trust.R_BATCH_UNKNOWN,))
-        batch = fx.batch_cert("unit orphan batch", "unit unknown root", 9)
-        cert = fx.device_cert("test device 1", "unit orphan batch", 1,
+        batch = batch_cert("unit orphan batch", "unit unknown root", 9)
+        cert = device_cert("test device 1", "unit orphan batch", 1,
                               (2026, 1, 1))
         r = bare_ctx([F.root_a_pin], [batch]).check_chain(cert.encode(),
                                                           fx.RACE_EARLY)
         self.assertEqual(r.reasons, (trust.R_ROOT_UNKNOWN,))
 
     def test_root_issues_only_for_its_own_manufacturer(self):
-        batch = fx.batch_cert("unit x batch", F.ROOT_A, 5, mfr=OTHER_MFR)
-        cert = fx.device_cert("test device 1", "unit x batch", 1,
+        batch = batch_cert("unit x batch", F.ROOT_A, 5, mfr=OTHER_MFR)
+        cert = device_cert("test device 1", "unit x batch", 1,
                               (2026, 1, 1), mfr=OTHER_MFR)
         r = bare_ctx([F.root_a_pin], [batch]).check_chain(cert.encode(),
                                                           fx.RACE_EARLY)
@@ -524,18 +590,18 @@ class TestChain(unittest.TestCase):
         self.assertTrue(ok.accepted, ok.reasons)
 
     def test_device_manufacturer_must_equal_the_batch(self):
-        cert = fx.device_cert("test device 1", F.B2, 1, (2026, 1, 1),
+        cert = device_cert("test device 1", F.B2, 1, (2026, 1, 1),
                               mfr=OTHER_MFR)
         r = ctx().check_chain(cert.encode(), fx.RACE_EARLY)
         self.assertIn(trust.R_CERT_MANUFACTURER, r.reasons)
 
     def test_model_and_equipment_scope(self):
-        batch = fx.batch_cert("unit scoped batch", F.ROOT_A, 6, model=7,
+        batch = batch_cert("unit scoped batch", F.ROOT_A, 6, model=7,
                               equipment=pv.CLASS_POWER_METER)
         c = bare_ctx([F.root_a_pin], [batch])
 
         def chain(**kw):
-            cert = fx.device_cert("test device 1", "unit scoped batch", 1,
+            cert = device_cert("test device 1", "unit scoped batch", 1,
                                   (2026, 1, 1), **kw)
             return c.check_chain(cert.encode(), fx.RACE_EARLY)
 
@@ -557,7 +623,7 @@ class TestChain(unittest.TestCase):
             if not ok:
                 self.assertIn(trust.R_ROOT_VALIDITY, r.reasons)
         with self.assertRaises(pv.MalformedError):
-            trust.RootPin(fx.MFR, fx.public(F.ROOT_A), 5, 5)
+            trust.RootPin(fx.MFR, public(F.ROOT_A), 5, 5)
 
     def test_unpinned_root_trusts_no_chain(self):
         pins = (pv._replace(F.root_a_pin, pinned=False), F.root_s_pin)
@@ -567,14 +633,14 @@ class TestChain(unittest.TestCase):
         self.assertIn(trust.R_ROOT_UNPINNED, r.reasons)
 
     def test_permitted_profile_set(self):
-        narrow = fx.batch_cert("unit power batch", F.ROOT_A, 7,
+        narrow = batch_cert("unit power batch", F.ROOT_A, 7,
                                profiles=0b001)
         c = bare_ctx([F.root_a_pin], [narrow])
-        wide = fx.device_cert("test device 1", "unit power batch", 1,
+        wide = device_cert("test device 1", "unit power batch", 1,
                               (2026, 1, 1), profiles=0b011)
         self.assertIn(trust.R_PROFILES,
                       c.check_chain(wide.encode(), fx.RACE_EARLY).reasons)
-        power = fx.device_cert("test device 1", "unit power batch", 1,
+        power = device_cert("test device 1", "unit power batch", 1,
                                (2026, 1, 1), profiles=0b001)
         self.assertTrue(c.check_chain(power.encode(), fx.RACE_EARLY,
                                       serving=SERVING).accepted)
@@ -629,16 +695,16 @@ class TestChain(unittest.TestCase):
 
     def test_demo_root_rejected_in_competition_whatever_it_claims(self):
         """Even under the development-fixture opt-in."""
-        demo_d = fx.scalar(F.DEMO_ROOT)
+        demo_d = scalar(F.DEMO_ROOT)
         for mfr in (fx.MFR, 1, 32, OTHER_MFR):
             for level in range(pv.ASSURANCE_MAX + 1):
                 batch = pv.Certificate(
                     assurance=level, issuer_key_id=trust.DEMO_ROOT_KEY_ID,
                     manufacturer_id=mfr, model=0, hw_revision=0,
                     profiles=0b011, serial=1, issue_date=9500,
-                    equipment_type=0, public_key=fx.public("unit demo batch"),
+                    equipment_type=0, public_key=public("unit demo batch"),
                     batch=True).signed_by(demo_d)
-                cert = fx.device_cert("test device 1", "unit demo batch", 1,
+                cert = device_cert("test device 1", "unit demo batch", 1,
                                       (2026, 1, 1), assurance=level, mfr=mfr)
                 demo_pin = trust.RootPin(mfr, trust.DEMO_ROOT_KEY, 0,
                                          trust.U32_MAX)
@@ -660,21 +726,60 @@ class TestChain(unittest.TestCase):
 
 class TestDevelopmentKeys(unittest.TestCase):
     def test_table_equals_every_registered_generator(self):
-        """One table: the union of every key-publishing generator's keys."""
+        """One table: the union of every key-publishing module's keys,
+        regenerated byte for byte by ant_provenance_devkeys."""
+        import ant_provenance_devkeys as devkeys
         union = {}
         for name in trust.KEY_PUBLISHING_GENERATORS:
             keys = importlib.import_module(name).published_public_keys()
             self.assertTrue(keys, name)
-            self.assertFalse(set(keys) & set(union), name)
-            union.update(keys)
+            for key, label in keys.items():
+                union.setdefault(key, "%s: %s" % (name, label))
         self.assertEqual(union, trust.DEVELOPMENT_KEYS)
+        self.assertEqual(devkeys.main(["--check"]), 0)
         used = {r.key for r in registry().roots()}
         used |= {b.public_key for b in registry().batches()}
         used |= {c.public_key for c in DEV.values()}
         self.assertLessEqual(used, set(trust.DEVELOPMENT_KEYS))
-        self.assertIn(pv.compressed_of(gen.example_key("rollover-successor")),
-                      trust.DEVELOPMENT_KEYS)
+        import test_radiant_p256 as t
+        self.assertIn(pv.compressed_of(t.RFC6979_X), trust.DEVELOPMENT_KEYS)
 
+    def test_sweep_finds_no_unregistered_private_key_source(self):
+        """Every tools/ module that defines a P-256 private scalar (a
+        constant whose name says so, or a row table its comment says holds
+        private keys) is registered, and each such constant's public key is
+        in the table: an unregistered source fails here."""
+        name_re = re.compile(r"(?i)(^|_)(d|x|priv|private|secret|sk|scalar|"
+                             r"diut)(_|$)")
+        rows_re = re.compile(r"(?i)rows?:.*(private|diut)")
+        found = {}
+        for path in sorted((REPO / "tools").glob("*.py")):
+            src = path.read_text(encoding="utf-8")
+            hits = []
+            tree = ast.parse(src)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Assign) and \
+                        isinstance(node.value, ast.Constant):
+                    v = node.value.value
+                    if isinstance(v, str) and re.fullmatch(
+                            r"(0x)?[0-9a-fA-F]{63,64}", v):
+                        v = int(v, 16)
+                    if isinstance(v, int) and not isinstance(v, bool) and \
+                            2 ** 200 < v < p256.N:
+                        for t in node.targets:
+                            if isinstance(t, ast.Name) and \
+                                    name_re.search(t.id):
+                                hits.append(v)
+            if hits or any(rows_re.search(line)
+                           for line in src.splitlines()
+                           if line.lstrip().startswith("#")):
+                found[path.stem] = hits
+        self.assertIn("test_radiant_p256", found)
+        for module, hits in found.items():
+            self.assertIn(module, trust.KEY_PUBLISHING_GENERATORS, module)
+            for d in hits:
+                self.assertIn(pv.compressed_of(d), trust.DEVELOPMENT_KEYS,
+                              module)
     def test_competition_policy_pinning_a_development_key_is_refused(self):
         for root in (F.root_a_pin, F.demo_root_pin, trust.RootPin(
                 OTHER_MFR, pv.compressed_of(gen.example_key("root")), 1, 2)):
@@ -684,40 +789,57 @@ class TestDevelopmentKeys(unittest.TestCase):
         trust.TrustContext(trust.MODE_DEMO, policy=F.policy, now=NOW)
 
     def test_fixture_opt_in_still_rejects(self):
+        # The fixture registry's lists are signed by development keys, which
+        # never count toward freshness: stale, so it would not pass either.
         c = ctx(raw=True)
         r = c.check_chain(DEV["D1r"].encode(), fx.RACE_LATE)
         self.assertFalse(r.accepted)
-        self.assertTrue(r.fixture_would_accept)
+        self.assertFalse(r.fixture_would_accept)
         self.assertEqual(r.reasons, (trust.R_DEV_KEY,))
-        self.assertEqual(r.verdict, trust.VERDICT_FIXTURE)
-        self.assertEqual(set(r.development_keys),
+        self.assertEqual(r.verdict, trust.VERDICT_REJECTED)
+        self.assertEqual(r.freshness["held"], [])
+        self.assertEqual(r.freshness["held_not_counted"], [1, 2])
+        self.assertEqual({n.split(": ", 1)[1] for n in r.development_keys},
                          {"test root A", "test batch B2", "test device 1"})
-        bad = c.check_chain(DEV["D1"].encode(), fx.RACE_LATE)
-        self.assertFalse(bad.fixture_would_accept)
-        self.assertEqual(set(bad.reasons),
-                         {trust.R_REVOKED_BATCH, trust.R_DEV_KEY})
-        self.assertEqual(bad.verdict, trust.VERDICT_REJECTED)
-        rec = c.receipt(chain=r)
+        # Fresh (minimum 0, no list): reported as a fixture, still rejected.
+        fresh = trust.TrustContext(
+            trust.MODE_COMPETITION, policy=trust.Policy(
+                "unit", "1", (F.root_a_pin,),
+                revocation_min_sequence=((fx.MFR, 0),)),
+            extra_batches=(F.b2,), now=NOW, development_fixture=True)
+        r = fresh.check_chain(DEV["D1r"].encode(), fx.RACE_LATE)
+        self.assertFalse(r.accepted)
+        self.assertTrue(r.fixture_would_accept)
+        self.assertEqual(r.verdict, trust.VERDICT_FIXTURE)
+        rec = fresh.receipt(chain=r)
         self.assertTrue(rec["development_fixture"])
         self.assertTrue(rec["chain"]["fixture_would_accept"])
         self.assertFalse(rec["eligible"])
         self.assertIn(trust.E_CHAIN, rec["ineligible_reasons"])
         self.assertIn(trust.E_DEVELOPMENT, rec["ineligible_reasons"])
-
+        bad = c.check_chain(DEV["D1"].encode(), fx.RACE_LATE)
+        self.assertFalse(bad.fixture_would_accept)
+        self.assertEqual(set(bad.reasons),
+                         {trust.R_REVOKED_BATCH, trust.R_DEV_KEY})
+        # A production-like chain under the opt-in is still never eligible.
+        opt = Prod.ctx(fixture=True)
+        good = opt.check_chain(Prod.cert.encode(), fx.RACE_EARLY)
+        self.assertTrue(good.accepted)
+        self.assertIn(trust.E_DEVELOPMENT, opt.eligibility(good))
     def test_each_chain_position(self):
         """A development key at the batch or the device (the root cannot
         be pinned at all) rejects; a chain with none is accepted."""
-        dev_batch = fx.batch_cert(F.B2, Prod.ROOT, 3, mfr=OTHER_MFR)
-        under_dev_batch = fx.device_cert(Prod.DEVICE, F.B2, 4, (2026, 1, 1),
+        dev_batch = batch_cert(F.B2, Prod.ROOT, 3, mfr=OTHER_MFR)
+        under_dev_batch = device_cert(Prod.DEVICE, F.B2, 4, (2026, 1, 1),
                                          mfr=OTHER_MFR)
-        dev_device = fx.device_cert("test device 1", Prod.BATCH, 3,
+        dev_device = device_cert("test device 1", Prod.BATCH, 3,
                                     (2026, 1, 1), mfr=OTHER_MFR)
         ex = gen.example_key("device")
         ex_device = pv.Certificate(
-            assurance=0, issuer_key_id=pv.key_id(fx.public(Prod.BATCH)),
+            assurance=0, issuer_key_id=pv.key_id(public(Prod.BATCH)),
             manufacturer_id=OTHER_MFR, model=1, hw_revision=0, profiles=3,
             serial=5, issue_date=9500, equipment_type=1,
-            public_key=pv.compressed_of(ex)).signed_by(fx.scalar(Prod.BATCH))
+            public_key=pv.compressed_of(ex)).signed_by(scalar(Prod.BATCH))
         cases = (("batch", [dev_batch], under_dev_batch),
                  ("device", [Prod.batch], dev_device),
                  ("example device", [Prod.batch], ex_device))
@@ -728,8 +850,10 @@ class TestDevelopmentKeys(unittest.TestCase):
             self.assertFalse(r.fixture_would_accept, where)
             raw = trust.TrustContext(
                 trust.MODE_COMPETITION, policy=trust.Policy(
-                    "unit", "1", (Prod.pin,)), extra_batches=batches,
-                now=NOW, development_fixture=True).check_chain(
+                    "unit", "1", (Prod.pin,),
+                    revocation_min_sequence=((OTHER_MFR, 0),)),
+                extra_batches=batches, now=NOW,
+                development_fixture=True).check_chain(
                     cert.encode(), fx.RACE_EARLY)
             self.assertFalse(raw.accepted, where)
             self.assertTrue(raw.fixture_would_accept, where)
@@ -764,7 +888,7 @@ class TestEligibility(unittest.TestCase):
                  (fixture, fixture.check_chain(DEV["D3b"].encode(),
                                                fx.RACE_AFTER_A), None)]
         prod = Prod.ctx()
-        revoked = Prod.ctx(lists=[Prod.list1, fx.revocation_list(
+        revoked = Prod.ctx(lists=[Prod.list1, revocation_list(
             Prod.ROOT, 2, 0, [fx.entry(1, 0, pv.key_fingerprint(
                 Prod.cert.public_key))], mfr=OTHER_MFR)])
         cases.append((revoked, revoked.check_chain(Prod.cert.encode(),
@@ -788,7 +912,7 @@ class TestEligibility(unittest.TestCase):
         chain = c.check_chain(Prod.cert.encode(), fx.RACE_EARLY)
         self.assertTrue(chain.accepted)
         m = manifest()
-        sig = pv.sign(fx.scalar(Prod.DEVICE),
+        sig = pv.sign(scalar(Prod.DEVICE),
                       pv.tbs_plain(Prod.cert.hash(), SERVING, NONCE, m))
         st = trust.check_statement(Prod.cert, SERVING, 0,
                                    pv.PlainStatement(m, sig).encode(),
@@ -864,6 +988,15 @@ class TestEligibility(unittest.TestCase):
         r = zero.check_chain(Prod.cert.encode(), fx.RACE_EARLY)
         self.assertTrue(r.freshness["fresh"])
         self.assertEqual(zero.eligibility(r), [])
+        self.assertEqual(r.verdict, trust.VERDICT_VALID)
+        # Minimum 0 with a list held: stale, with the reason.
+        held = Prod.ctx(revocation_min_sequence=((OTHER_MFR, 0),))
+        r = held.check_chain(Prod.cert.encode(), fx.RACE_EARLY)
+        self.assertFalse(r.freshness["fresh"])
+        self.assertIn("minimum 0", r.freshness["why"])
+        self.assertTrue(r.accepted)
+        self.assertEqual(r.verdict, trust.VERDICT_VALID_STALE)
+        self.assertIn(trust.E_STALE, held.eligibility(r))
 
     def test_revocation_set_must_match_the_context(self):
         rs = trust.RevocationSet(F.policy.roots, trust.MODE_DEMO)
@@ -888,11 +1021,11 @@ class TestEligibility(unittest.TestCase):
 class TestAssuranceBound(unittest.TestCase):
     def test_device_level_never_above_its_batch_maximum(self):
         for bmax in range(pv.ASSURANCE_MAX + 1):
-            batch = fx.batch_cert("unit level batch", F.ROOT_A, 8,
+            batch = batch_cert("unit level batch", F.ROOT_A, 8,
                                   assurance=bmax)
             c = bare_ctx([F.root_a_pin], [batch])
             for level in range(pv.ASSURANCE_MAX + 1):
-                cert = fx.device_cert("test device 1", "unit level batch", 1,
+                cert = device_cert("test device 1", "unit level batch", 1,
                                       (2026, 1, 1), assurance=level)
                 r = c.check_chain(cert.encode(), fx.RACE_EARLY)
                 self.assertEqual(r.accepted, level <= bmax, (bmax, level))
@@ -941,7 +1074,7 @@ class TestSubtypeConfusion(unittest.TestCase):
             self.assertEqual(r.reasons, (trust.R_SUBTYPE,))
 
     def test_class_must_equal_equipment_type(self):
-        meter = fx.device_cert("test device 1", F.B2, 1, (2026, 1, 1),
+        meter = device_cert("test device 1", F.B2, 1, (2026, 1, 1),
                                equipment=pv.CLASS_POWER_METER)
         r = check(pv.STATEMENT_PLAIN, plain(cert=meter), cert=meter)
         self.assertEqual(r.reasons, (trust.R_CLASS,))
@@ -953,7 +1086,7 @@ class TestSubtypeConfusion(unittest.TestCase):
 class TestReservedValues(unittest.TestCase):
     def test_reserved_device_certificate_values_validly_signed(self):
         base = DEV["D1r"].tbs()
-        b2 = fx.scalar(F.B2)
+        b2 = scalar(F.B2)
         cases = {"version 2": (0, 2), "version 0": (0, 0),
                  "assurance 4": (1, 4), "assurance 255": (1, 255),
                  "profile bit 2 (0x77)": (15, 0b111),
@@ -970,7 +1103,7 @@ class TestReservedValues(unittest.TestCase):
             self.assertEqual(r.reasons, (trust.R_MALFORMED,), name)
 
     def test_reserved_batch_values_never_load(self):
-        root = fx.scalar(F.ROOT_A)
+        root = scalar(F.ROOT_A)
         for name, (off, value) in {"hw revision": (14, 1),
                                    "equipment 4": (22, 4),
                                    "equipment 5": (22, 5),
@@ -1018,7 +1151,7 @@ class TestReservedValues(unittest.TestCase):
         self.assertEqual(r.reasons, (trust.R_MALFORMED,))
 
     def test_reserved_revocation_values(self):
-        root = fx.scalar(F.ROOT_A)
+        root = scalar(F.ROOT_A)
         body = bytearray(F.list1.encode()[:-64])
         body[0] = 2
         data = bytes(body) + sign_raw(root, "label_revoke", bytes(body))
@@ -1060,7 +1193,7 @@ class TestRollover(unittest.TestCase):
         for name in ALL_LABELS:
             if name == "label_rollover":
                 continue
-            data = body + sign_raw(fx.scalar(F.ROOT_A), name, body)
+            data = body + sign_raw(scalar(F.ROOT_A), name, body)
             r = c.check_rollover(data)
             self.assertFalse(r.accepted, name)
             self.assertEqual(r.reasons, (trust.R_SIGNATURE,), name)
@@ -1071,22 +1204,22 @@ class TestRollover(unittest.TestCase):
         self.assertTrue(raw.fixture_would_accept)
         self.assertEqual(raw.reasons, (trust.R_DEV_KEY,))
         to_demo = pv.Rollover(OTHER_MFR, Prod.pin.key_id, trust.DEMO_ROOT_KEY,
-                              1, 2).signed_by(fx.scalar(Prod.ROOT)).encode()
+                              1, 2).signed_by(scalar(Prod.ROOT)).encode()
         fixture = trust.TrustContext(
             trust.MODE_COMPETITION, policy=Prod.policy(), now=NOW,
             development_fixture=True).check_rollover(to_demo)
         self.assertEqual(fixture.reasons, (trust.R_DEMO_ROOT,))
         self.assertFalse(fixture.fixture_would_accept)
-        to_dev = pv.Rollover(OTHER_MFR, Prod.pin.key_id, fx.public(F.ROOT_S),
-                             1, 2).signed_by(fx.scalar(Prod.ROOT)).encode()
+        to_dev = pv.Rollover(OTHER_MFR, Prod.pin.key_id, public(F.ROOT_S),
+                             1, 2).signed_by(scalar(Prod.ROOT)).encode()
         to_prod = pv.Rollover(OTHER_MFR, Prod.pin.key_id,
-                              fx.public("unit prod root 2"), 1, 2).signed_by(
-                                  fx.scalar(Prod.ROOT)).encode()
+                              public("unit prod root 2"), 1, 2).signed_by(
+                                  scalar(Prod.ROOT)).encode()
         self.assertEqual(Prod.ctx().check_rollover(to_dev).reasons,
                          (trust.R_DEV_KEY,))
         self.assertTrue(Prod.ctx().check_rollover(to_prod).accepted)
         to_self = pv.Rollover(OTHER_MFR, Prod.pin.key_id, Prod.pin.key,
-                              1, 2).signed_by(fx.scalar(Prod.ROOT)).encode()
+                              1, 2).signed_by(scalar(Prod.ROOT)).encode()
         self.assertEqual(Prod.ctx().check_rollover(to_self).reasons,
                          (trust.R_ROLLOVER_SELF,))
 
@@ -1111,8 +1244,8 @@ class TestRollover(unittest.TestCase):
 
     def test_demo_root_handover(self):
         ro = pv.Rollover(fx.MFR, trust.DEMO_ROOT_KEY_ID,
-                         fx.public("unit successor"), 1, 2).signed_by(
-                             fx.scalar(F.DEMO_ROOT)).encode()
+                         public("unit successor"), 1, 2).signed_by(
+                             scalar(F.DEMO_ROOT)).encode()
         comp = ctx(pol=policy(roots=(F.root_a_pin, F.demo_root_pin)))
         self.assertEqual(comp.check_rollover(ro).reasons,
                          (trust.R_DEMO_ROOT,))
@@ -1124,7 +1257,7 @@ class TestRollover(unittest.TestCase):
         bad_point = bytes(body[:10]) + b"\x04" + bytes(body[11:])
         later = bytes(body[:43]) + body[47:51] + body[43:47]  # nb > na
         for raw in (bad_point, later):
-            data = raw + sign_raw(fx.scalar(F.ROOT_A), "label_rollover", raw)
+            data = raw + sign_raw(scalar(F.ROOT_A), "label_rollover", raw)
             self.assertEqual(ctx().check_rollover(data).reasons,
                              (trust.R_MALFORMED,))
 
@@ -1172,15 +1305,15 @@ class TestRevocation(unittest.TestCase):
         maximum 2) is revoked by its batch_hash; the replacement batch
         certificate for the same key (maximum 0) is unaffected."""
         old = F.b2                                   # assurance maximum 2
-        new = fx.batch_cert(F.B2, F.ROOT_A, 22, assurance=0,
+        new = batch_cert(F.B2, F.ROOT_A, 22, assurance=0,
                             issue=(2026, 6, 1))
-        lst = fx.revocation_list(F.ROOT_A, 1, 0, [
+        lst = revocation_list(F.ROOT_A, 1, 0, [
             fx.entry(pv.REVOKE_CERT_HASH, fx.EFFECTIVE_CERT, old.hash())])
         c = bare_ctx([F.root_a_pin], [old, new])
         c.apply_revocations([lst.encode()])
-        high = fx.device_cert("test device 1", F.B2, 1, (2026, 1, 1),
+        high = device_cert("test device 1", F.B2, 1, (2026, 1, 1),
                               assurance=2)
-        low = fx.device_cert("test device 1", F.B2, 1, (2026, 1, 1),
+        low = device_cert("test device 1", F.B2, 1, (2026, 1, 1),
                              assurance=0)
         self.assertTrue(c.check_chain(high.encode(),
                                       fx.EFFECTIVE_CERT - 1).accepted)
@@ -1220,7 +1353,7 @@ class TestRevocation(unittest.TestCase):
         """A fingerprint under kind 2, a cert hash under kind 1, a batch hash
         under kind 1 and a device key id under kind 3 revoke nothing."""
         d = DEV["D3b"]
-        lst = fx.revocation_list(F.ROOT_A, 3, 0, [
+        lst = revocation_list(F.ROOT_A, 3, 0, [
             fx.entry(pv.REVOKE_CERT_HASH, 0, pv.key_fingerprint(d.public_key)),
             fx.entry(pv.REVOKE_FINGERPRINT, 0, d.hash()),
             fx.entry(pv.REVOKE_FINGERPRINT, 0, F.b2.hash()),
@@ -1236,7 +1369,7 @@ class TestRevocation(unittest.TestCase):
         self.assertEqual(len(out.applied.entries), 3)
 
     def test_order_independence(self):
-        ignored = fx.revocation_list("unit never pinned", 5, 0, [
+        ignored = revocation_list("unit never pinned", 5, 0, [
             fx.entry(1, 0, pv.key_fingerprint(DEV["D3b"].public_key))])
         lists = [F.list1.encode(), F.list2.encode(), F.list1.encode(),
                  ignored.encode()]
@@ -1259,7 +1392,7 @@ class TestRevocation(unittest.TestCase):
         twin = data[:-32] + (p256.N - s).to_bytes(32, "big")
         self.assertNotEqual(twin, data)
         lst = pv.RevocationList.decode(twin)
-        self.assertTrue(lst.verify(fx.public(F.ROOT_A)))
+        self.assertTrue(lst.verify(public(F.ROOT_A)))
         self.assertTrue(r)
         c = ctx(apply=())
         first = c.revocations.apply(data, NOW)
@@ -1297,7 +1430,7 @@ class TestRevocation(unittest.TestCase):
     def test_unpinned_signer_still_revokes_a_live_chain(self):
         """Root A unpinned, S pinned: A's list naming D5 (under S) still
         rejects D5's live chain, though it counts toward no freshness."""
-        lst = fx.revocation_list(F.ROOT_A, 3, 0, [
+        lst = revocation_list(F.ROOT_A, 3, 0, [
             fx.entry(1, fx.ROOT_S_NOT_BEFORE, pv.key_fingerprint(
                 DEV["D5"].public_key))])
         pol = policy(roots=(pv._replace(F.root_a_pin, pinned=False),
@@ -1326,10 +1459,10 @@ class TestRevocation(unittest.TestCase):
                          (trust.R_SIGNER,))
 
     def test_scoped_per_manufacturer(self):
-        foreign = fx.revocation_list("unit foreign root", 1, 0, [
+        foreign = revocation_list("unit foreign root", 1, 0, [
             fx.entry(1, 0, pv.key_fingerprint(DEV["D3b"].public_key)),
             fx.entry(2, 0, DEV["D1r"].hash()),
-            fx.entry(3, 0, pv.key_id(fx.public(F.B2)))], mfr=OTHER_MFR)
+            fx.entry(3, 0, pv.key_id(public(F.B2)))], mfr=OTHER_MFR)
         pins = F.policy.roots + (pin("unit foreign root", mfr=OTHER_MFR),)
         c = ctx(pol=policy(roots=pins), apply=(F.list1, F.list2, foreign))
         self.assertEqual(len(c.revocations.lists), 3)
@@ -1338,14 +1471,14 @@ class TestRevocation(unittest.TestCase):
                                           fx.RACE_LATE).accepted, name)
 
     def test_sequence_never_blocks(self):
-        high = fx.revocation_list(F.ROOT_A, 0xFFFFFFFF, 0, [])
+        high = revocation_list(F.ROOT_A, 0xFFFFFFFF, 0, [])
         c = ctx(apply=(high, F.list1, F.list2))
         self.assertEqual(len(c.revocations.lists), 3)
         self.assertIn(trust.R_REVOKED_KEY, c.check_chain(
             DEV["D2"].encode(), fx.RACE_LATE).reasons)
 
     def test_demo_root_lists_ignored_in_competition(self):
-        demo_list = fx.revocation_list(F.DEMO_ROOT, 1, 0, [
+        demo_list = revocation_list(F.DEMO_ROOT, 1, 0, [
             fx.entry(1, 0, pv.key_fingerprint(DEV["DD1"].public_key))])
         comp = ctx(pol=policy(roots=F.policy.roots + (F.demo_root_pin,)),
                    apply=())
@@ -1374,7 +1507,7 @@ class TestRevocation(unittest.TestCase):
                                        fx.RACE_LATE).reasons,
                          (trust.R_REVOKED_BATCH,))
         # The same identifier in a later list still applies.
-        list3 = fx.revocation_list(F.ROOT_A, 3, 0, [
+        list3 = revocation_list(F.ROOT_A, 3, 0, [
             fx.entry(1, fx.EFFECTIVE_KEY, ident)])
         c3 = ctx(pol=policy(withdrawals=(w,)),
                  apply=(F.list1, F.list2, list3))
@@ -1388,102 +1521,216 @@ class TestRevocation(unittest.TestCase):
                                                  fx.RACE_MID).reasons)
 
     def test_freshness_needs_every_sequence_from_current_pins(self):
-        c = ctx()
-        r = c.check_chain(DEV["D1r"].encode(), fx.RACE_LATE)
+        root = Prod.ROOT
+        l2 = revocation_list(root, 2, 0, [], mfr=OTHER_MFR)
+        l3 = revocation_list(root, 3, 0, [], mfr=OTHER_MFR)
+        mins = lambda n: ((OTHER_MFR, n),)        # noqa: E731
+        c = Prod.ctx(lists=[Prod.list1, l2], revocation_min_sequence=mins(2))
+        r = c.check_chain(Prod.cert.encode(), fx.RACE_EARLY)
         self.assertEqual(r.freshness["held"], [1, 2])
         self.assertTrue(r.freshness["fresh"])
-        only2 = ctx(apply=(F.list2,))
-        r = only2.check_chain(DEV["D1r"].encode(), fx.RACE_LATE)
+        only2 = Prod.ctx(lists=[l2], revocation_min_sequence=mins(2))
+        r = only2.check_chain(Prod.cert.encode(), fx.RACE_EARLY)
         self.assertTrue(r.accepted)
         self.assertEqual(r.freshness["gaps"], [1])
         self.assertIn(trust.E_STALE, only2.eligibility(r))
-        list3 = fx.revocation_list(F.ROOT_A, 3, 0, [])
-        gap = ctx(pol=policy(revocation_min_sequence=((fx.MFR, 3),)),
-                  apply=(F.list1, list3))
-        self.assertEqual(gap.check_chain(DEV["D1r"].encode(), fx.RACE_LATE)
+        gap = Prod.ctx(lists=[Prod.list1, l3], revocation_min_sequence=mins(3))
+        self.assertEqual(gap.check_chain(Prod.cert.encode(), fx.RACE_EARLY)
                          .freshness["gaps"], [2])
-        none = ctx(pol=policy(revocation_min_sequence=()))
-        r = none.check_chain(DEV["D1r"].encode(), fx.RACE_LATE)
-        self.assertTrue(r.accepted)
+        none = Prod.ctx(revocation_min_sequence=())
+        r = none.check_chain(Prod.cert.encode(), fx.RACE_EARLY)
         self.assertFalse(r.freshness["fresh"])
         self.assertIsNone(r.freshness["minimum"])
         self.assertIn(trust.E_STALE, none.eligibility(r))
         self.assertTrue(any("stale" in m for m in r.reported))
-        # Root A past its validity on the verifier clock: its lists revoke
+        # A root past its validity on the verifier clock: its lists revoke
         # but no longer count.
-        expired = ctx(now=fx.ROOT_A_NOT_AFTER + 1)
-        self.assertEqual(expired.freshness(fx.MFR)["held"], [])
-        self.assertEqual(expired.freshness(fx.MFR)["held_not_counted"],
+        late = trust.TrustContext(trust.MODE_COMPETITION,
+                                  policy=Prod.policy(),
+                                  extra_batches=(Prod.batch,),
+                                  now=Prod.pin.not_after + 1)
+        late.revocations.apply(Prod.list1.encode(), NOW)
+        self.assertEqual(late.freshness(OTHER_MFR)["held"], [])
+        self.assertEqual(late.freshness(OTHER_MFR)["held_not_counted"], [1])
+        # Lists signed by development keys never count, even opted in.
+        fixture = ctx()
+        self.assertEqual(fixture.freshness(fx.MFR)["held"], [])
+        self.assertEqual(fixture.freshness(fx.MFR)["held_not_counted"],
                          [1, 2])
-        # Root not yet valid on the verifier clock: its lists do not count.
-        before = ctx(now=fx.ROOT_A_NOT_BEFORE - 1, apply=())
-        before.revocations.apply(F.list1.encode(), NOW,
-                                 first_applied=NOW)
-        self.assertEqual(before.freshness(fx.MFR)["held"], [])
-
     def test_rotation_recovery(self):
-        """A rotated out, S pinned: S re-signs sequences 1 and 2 (same
-        entries, different signer) and the chain under S is fresh."""
-        now = fx.unix(2027, 1, 15)               # A expired, S valid
-        pol = policy(roots=(pv._replace(F.root_a_pin, pinned=False),
-                            F.root_s_pin))
-        stale = ctx(pol=pol, now=now)
-        r = stale.check_chain(DEV["D5"].encode(), fx.RACE_AFTER_A)
-        self.assertTrue(r.accepted)
+        """Root A rotated out (unpinned, expired), S pinned: S re-signs
+        sequences 1 and 2 (every entry, different signer) and the chain
+        under S is fresh. Production-like keys: development-key lists never
+        count toward freshness."""
+        a, s_ = "unit rot A", "unit rot S"
+        now = fx.unix(2027, 1, 15)
+        pin_a = trust.RootPin(OTHER_MFR, public(a), fx.ROOT_A_NOT_BEFORE,
+                              fx.ROOT_A_NOT_AFTER, pinned=False)
+        pin_s = trust.RootPin(OTHER_MFR, public(s_), fx.ROOT_S_NOT_BEFORE,
+                              fx.ROOT_S_NOT_AFTER)
+        batch = batch_cert("unit rot batch", s_, 1, mfr=OTHER_MFR)
+        cert = device_cert("unit rot device", "unit rot batch", 1,
+                           (2027, 1, 2), mfr=OTHER_MFR)
+        victim = pv.key_fingerprint(public("unit rot victim"))
+        orig = [revocation_list(a, 1, 0, [fx.entry(1, 0, victim)],
+                                mfr=OTHER_MFR),
+                revocation_list(a, 2, 0, [], mfr=OTHER_MFR)]
+        resigned = [revocation_list(s_, x.sequence, x.issued, x.entries,
+                                    mfr=OTHER_MFR) for x in orig]
+        pol = trust.Policy("rot", "1", (pin_a, pin_s),
+                           revocation_min_sequence=((OTHER_MFR, 2),))
+
+        def run(lists):
+            c = trust.TrustContext(trust.MODE_COMPETITION, policy=pol,
+                                   extra_batches=(batch,), now=now)
+            c.apply_revocations([x.encode() for x in lists])
+            return c, c.check_chain(cert.encode(), now)
+
+        c, r = run(orig)
+        self.assertTrue(r.accepted, r.reasons)
         self.assertEqual(r.freshness["gaps"], [1, 2])
-        resigned = [fx.revocation_list(F.ROOT_S, lst.sequence, lst.issued,
-                                       lst.entries) for lst in (F.list1,
-                                                                F.list2)]
-        c = ctx(pol=pol, now=now, apply=(F.list1, F.list2) + tuple(resigned))
-        r = c.check_chain(DEV["D5"].encode(), fx.RACE_AFTER_A)
+        c, r = run(orig + resigned)
         self.assertTrue(r.freshness["fresh"], r.freshness)
         self.assertEqual(r.freshness["held"], [1, 2])
         self.assertNotIn(trust.E_STALE, c.eligibility(r))
-        # The registry accepts the repeated sequences from a different root.
-        with tempfile.TemporaryDirectory() as tmp:
-            doc = F.fixture_registry()
-            doc["revocations"] += [{"list": x.encode().hex()}
-                                   for x in resigned]
-            (Path(tmp) / "00255-radiant-development.json").write_text(
-                json.dumps(doc), encoding="utf-8")
-            self.assertEqual(trust.check_registry(tmp), [])
+        # The registry accepts the re-signed sequences (every entry) and
+        # refuses one that drops an entry.
+        rollover = pv.Rollover(OTHER_MFR, pv.key_id(public(a)), public(s_),
+                               fx.ROOT_S_NOT_BEFORE,
+                               fx.ROOT_S_NOT_AFTER).signed_by(scalar(a))
+        _reg, doc = registry_of(OTHER_MFR, [(a, None), (s_, rollover)],
+                                lists=orig + resigned)
+        self.assertEqual(self.check_doc(doc), [])
+        short = revocation_list(s_, 1, 0, [], mfr=OTHER_MFR)
+        _reg, doc = registry_of(OTHER_MFR, [(a, None), (s_, rollover)],
+                                lists=orig + [short])
+        errors = self.check_doc(doc)
+        self.assertTrue(errors and errors[0].startswith(
+            "[%s]" % trust.RULE_SEQUENCE), errors)
 
+    def check_doc(self, doc):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ("%05d-unit.json" % doc["manufacturer_id"])) \
+                .write_text(json.dumps(doc), encoding="utf-8")
+            return trust.check_registry(tmp)
+
+    def test_rollover_authenticated_signer(self):
+        """S1: the policy pins A; the registry holds A->S and an S-signed
+        list revoking a device key under A's batch: the chain is rejected.
+        Without the rollover, or with a damaged signer id, the list fails
+        that manufacturer's chains."""
+        a, s_ = "unit s1 A", "unit s1 S"
+        pin_a = trust.RootPin(OTHER_MFR, public(a), fx.ROOT_A_NOT_BEFORE,
+                              fx.ROOT_S_NOT_AFTER)
+        batch = batch_cert("unit s1 batch", a, 1, mfr=OTHER_MFR)
+        cert = device_cert("unit s1 device", "unit s1 batch", 1,
+                           (2026, 1, 2), mfr=OTHER_MFR)
+        s_list = revocation_list(s_, 2, 0, [fx.entry(
+            1, 0, pv.key_fingerprint(cert.public_key))], mfr=OTHER_MFR)
+        a_list = revocation_list(a, 1, 0, [], mfr=OTHER_MFR)
+        rollover = pv.Rollover(OTHER_MFR, pv.key_id(public(a)), public(s_),
+                               fx.ROOT_A_NOT_BEFORE,
+                               fx.ROOT_S_NOT_AFTER).signed_by(scalar(a))
+        pol = trust.Policy("s1", "1", (pin_a,),
+                           revocation_min_sequence=((OTHER_MFR, 1),))
+
+        def run(roots, lists):
+            reg, _doc = registry_of(OTHER_MFR, roots, (batch,), lists)
+            c = trust.TrustContext(trust.MODE_COMPETITION, policy=pol,
+                                   registry=reg, now=NOW)
+            c.apply_registry_revocations()
+            return c, c.check_chain(cert.encode(), fx.RACE_EARLY)
+
+        c, r = run([(a, None), (s_, rollover)], [a_list, s_list])
+        self.assertEqual(r.reasons, (trust.R_REVOKED_KEY,))
+        self.assertEqual(c.unapplied, [])
+        c, r = run([(a, None)], [a_list, s_list])
+        self.assertEqual(r.reasons, (trust.R_LIST_UNAPPLIED,))
+        self.assertEqual(c.unapplied[0]["reasons"], [trust.R_SIGNER])
+        # A forged handover (claims A as outgoing, signed by S) authenticates
+        # nothing.
+        forged = pv.Rollover(OTHER_MFR, pv.key_id(public(a)), public(s_),
+                             fx.ROOT_A_NOT_BEFORE,
+                             fx.ROOT_S_NOT_AFTER).signed_by(scalar(s_))
+        c, r = run([(a, None), (s_, forged)], [a_list, s_list])
+        self.assertEqual(r.reasons, (trust.R_LIST_UNAPPLIED,))
+        self.assertEqual(c.revocations.rollover_signers, ())
+        damaged = bytearray(s_list.encode())
+        damaged[11] ^= 0x01                         # signer key id
+        c, r = run([(a, None), (s_, rollover)], [a_list, bytes(damaged)])
+        self.assertEqual(r.reasons, (trust.R_LIST_UNAPPLIED,))
+        # The rollover-authenticated root revokes but trusts no chain and
+        # counts toward no freshness.
+        self.assertEqual(c.revocations.rollover_signers[0].key, public(s_))
+        self.assertFalse(c.revocations.rollover_signers[0].pinned)
+
+    def test_unknown_version_fails_its_manufacturer(self):
+        """S2: a version != 1 list of a manufacturer in the pin history fails
+        that manufacturer's chains; another manufacturer is unaffected."""
+        body = bytearray(Prod.list1.encode()[:-64])
+        body[0] = 2
+        v2 = bytes(body) + sign_raw(scalar(Prod.ROOT), "label_revoke",
+                                    bytes(body))
+        c = ctx(pol=policy(roots=F.policy.roots + (Prod.pin,),
+                           revocation_min_sequence=((fx.MFR, 2),
+                                                    (OTHER_MFR, 1))),
+                extra_batches=(Prod.batch,))
+        c.apply_revocations([v2], source="registry", expected_mfr=OTHER_MFR)
+        self.assertEqual(c.unapplied[0]["reasons"], [trust.R_UNSUPPORTED])
+        self.assertEqual(c.check_chain(Prod.cert.encode(),
+                                       fx.RACE_EARLY).reasons,
+                         (trust.R_LIST_UNAPPLIED,))
+        self.assertTrue(c.check_chain(DEV["D1r"].encode(),
+                                      fx.RACE_LATE).accepted)
+
+    def test_registry_lists_need_their_manufacturer(self):
+        with self.assertRaises(trust.TrustConfigError):
+            ctx().apply_revocations([F.list1.encode()], source="registry")
     def test_unapplied_failures_are_scoped(self):
         """12.1.12 rule 5: a registry list of a pinned manufacturer that
         fails rejects that manufacturer's chains only; a list too short to
-        name one, or any explicit list, fails every chain; a signer outside
-        the pin history and an unknown version are ignored."""
+        name one, or any explicit list, fails every chain; only the demo
+        root's lists (competition) and lists of never-pinned manufacturers
+        are ignored."""
         pins = F.policy.roots + (Prod.pin,)
         c = ctx(pol=policy(roots=pins,
                            revocation_min_sequence=((fx.MFR, 2),
                                                     (OTHER_MFR, 1))),
                 extra_batches=(Prod.batch,))
-        c.apply_revocations([Prod.list1.encode()], source="registry")
-        c.apply_revocations([flip(F.list1.encode(), 40)], source="registry")
+        c.apply_revocations([Prod.list1.encode()], source="registry",
+                            expected_mfr=OTHER_MFR)
+        c.apply_revocations([flip(F.list1.encode(), 40)], source="registry",
+                            expected_mfr=fx.MFR)
         self.assertEqual(c.check_chain(DEV["D1r"].encode(),
                                        fx.RACE_LATE).reasons,
                          (trust.R_LIST_UNAPPLIED,))
         self.assertTrue(c.check_chain(Prod.cert.encode(),
                                       fx.RACE_EARLY).accepted)
         self.assertFalse(c.run_failed())
-        # Ignored, failing nothing.
-        ign = ctx()
-        unknown_signer = fx.revocation_list("unit stranger", 9, 0, [])
-        body = bytearray(F.list1.encode()[:-64])
-        body[0] = 2
-        v2 = bytes(body) + sign_raw(fx.scalar(F.ROOT_A), "label_revoke",
-                                    bytes(body))
-        ign.apply_revocations([unknown_signer.encode(), v2],
-                              source="registry")
+        # An unknown signer of a pinned manufacturer now fails it.
+        unk = ctx()
+        unk.apply_revocations([revocation_list("unit stranger", 9, 0,
+                                               []).encode()],
+                              source="registry", expected_mfr=fx.MFR)
+        self.assertEqual(unk.unapplied[0]["reasons"], [trust.R_SIGNER])
+        self.assertIn(trust.R_LIST_UNAPPLIED, unk.check_chain(
+            DEV["D1r"].encode(), fx.RACE_LATE).reasons)
+        # Ignored: a demo-root list in competition, a never-pinned maker.
+        ign = ctx(pol=policy(roots=F.policy.roots + (F.demo_root_pin,)))
+        demo_list = revocation_list(F.DEMO_ROOT, 1, 0, [])
+        foreign = revocation_list("unit foreign root", 1, 0, [],
+                                  mfr=OTHER_MFR)
+        ign.apply_revocations([demo_list.encode()], source="registry",
+                              expected_mfr=fx.MFR)
+        ign.apply_revocations([foreign.encode()], source="registry",
+                              expected_mfr=OTHER_MFR)
         self.assertEqual(ign.unapplied, [])
         self.assertEqual(len(ign.ignored), 2)
         self.assertTrue(ign.check_chain(DEV["D1r"].encode(),
                                         fx.RACE_LATE).accepted)
         # Explicit: any reason fails the run, never-pinned included.
         ex = ctx()
-        foreign = fx.revocation_list("unit foreign root", 1, 0, [],
-                                     mfr=OTHER_MFR).encode()
-        ex.apply_revocations([foreign])
+        ex.apply_revocations([foreign.encode()])
         self.assertTrue(ex.run_failed())
         self.assertIn(trust.R_LIST_UNAPPLIED, ex.check_chain(
             DEV["D1r"].encode(), fx.RACE_LATE).reasons)
@@ -1496,7 +1743,6 @@ class TestRevocation(unittest.TestCase):
         self.assertEqual(mm.unapplied[0]["manufacturer_id"], fx.MFR)
         self.assertIn(trust.R_LIST_UNAPPLIED, mm.check_chain(
             DEV["D1r"].encode(), fx.RACE_LATE).reasons)
-
     def test_direct_apply_is_tracked(self):
         c = ctx()
         c.revocations.apply(flip(F.list1.encode(), 40), NOW)
@@ -1518,47 +1764,51 @@ class TestRevocation(unittest.TestCase):
                                          fx.RACE_LATE).accepted)
 
     def test_unpinned_manufacturer_list_fails_nothing(self):
-        """12.1.12 rule 5 as narrowed: a registry list for a manufacturer
-        the policy has never pinned is ignored and reported and fails
-        nothing; an unapplied list for a pinned manufacturer (or one only
-        in the pin history) still fails the run."""
-        foreign = fx.revocation_list("unit foreign root", 1, 0, [
+        """A registry list for a manufacturer the policy has never pinned is
+        ignored and reported and fails nothing; a pinned manufacturer's
+        unapplied list still fails; a list too short to name a manufacturer
+        fails every chain."""
+        foreign = revocation_list("unit foreign root", 1, 0, [
             fx.entry(1, 0, pv.key_fingerprint(DEV["D1r"].public_key))],
             mfr=OTHER_MFR).encode()
         c = ctx()
-        out = c.apply_revocations([foreign], source="registry")[0]
+        out = c.apply_revocations([foreign], source="registry",
+                                  expected_mfr=OTHER_MFR)[0]
         self.assertEqual(out.reasons, (trust.R_SIGNER,))
         r = c.check_chain(DEV["D1r"].encode(), fx.RACE_LATE)
         self.assertTrue(r.accepted, r.reasons)
         rec = c.receipt(chain=r)
         self.assertEqual(rec["run_failed_reasons"], [])
         self.assertEqual(rec["unapplied_lists"], [])
-        self.assertEqual(
-            rec["ignored_lists"][0]["manufacturer_id"],
-            OTHER_MFR)
+        self.assertEqual(rec["ignored_lists"][0]["manufacturer_id"],
+                         OTHER_MFR)
         self.assertTrue(any("never pinned" in m for m in rec["reported"]))
-        # A pinned manufacturer's unapplied list still fails the run.
-        c.apply_revocations([flip(F.list1.encode(), 40)], source="registry")
+        c.apply_revocations([flip(F.list1.encode(), 40)], source="registry",
+                            expected_mfr=fx.MFR)
         self.assertEqual(c.check_chain(DEV["D1r"].encode(),
                                        fx.RACE_LATE).reasons,
                          (trust.R_LIST_UNAPPLIED,))
-        # A manufacturer only in the pin history: a bad signature under
-        # its (unpinned) root fails that manufacturer, not manufacturer 255.
-        history = policy(roots=F.policy.roots + (pin(
-            "unit foreign root 2", mfr=OTHER_MFR, pinned=False),))
-        h = ctx(pol=history)
-        signed = fx.revocation_list("unit foreign root 2", 1, 0, [],
-                                    mfr=OTHER_MFR).encode()
-        h.apply_revocations([flip(signed, 30)], source="registry")
-        self.assertEqual(h.unapplied[0]["manufacturer_id"], OTHER_MFR)
-        self.assertTrue(h.check_chain(DEV["D1r"].encode(),
-                                      fx.RACE_LATE).accepted)
-        # A list too short to name its manufacturer fails closed.
         s = ctx()
-        s.apply_revocations([b"\x01\x02"], source="registry")
+        s.revocations.apply(b"\x01\x02", NOW, source="state")
         self.assertIn(trust.R_LIST_UNAPPLIED, s.check_chain(
             DEV["D1r"].encode(), fx.RACE_LATE).reasons)
 
+    def test_state_keeps_a_never_pinned_manufacturer_list(self):
+        foreign = revocation_list("unit foreign root", 1, 0, [],
+                                  mfr=OTHER_MFR)
+        state = {"schema": trust.STATE_SCHEMA, "mode": "competition",
+                 "lists": [{"list": F.list1.encode().hex(),
+                            "first_applied": NOW},
+                           {"list": foreign.encode().hex(),
+                            "first_applied": NOW}]}
+        c = ctx(apply=())
+        c.restore_state(state)
+        self.assertEqual(len(c.revocations.lists), 1)
+        self.assertEqual(c.ignored[0]["manufacturer_id"], OTHER_MFR)
+        self.assertEqual(c.unapplied, [])
+        saved = c.revocations.to_obj()
+        self.assertIn(foreign.encode().hex(),
+                      [x["list"] for x in saved["lists"]])
     def test_state_records_first_application_and_is_never_dropped(self):
         c = ctx(apply=(F.list1,), now=NOW)
         c.revocations.apply(F.list2.encode(), NOW + 50)
@@ -1598,7 +1848,8 @@ class TestRevocation(unittest.TestCase):
                          trust.list_identity(F.list1).hex())
         self.assertEqual(rec["chain"]["withdrawals_relied_on"],
                          [w.to_obj()])
-        self.assertEqual(rec["chain"]["freshness"]["held"], [1, 2])
+        self.assertEqual(rec["chain"]["freshness"]["held_not_counted"],
+                         [1, 2])
 
 
 # ── Certificate reissue ────────────────────────────────────────────────────
@@ -1688,7 +1939,7 @@ class TestRegistryChecker(unittest.TestCase):
             return trust.check_registry(tmp)
 
     def test_each_rule_fires_by_name(self):
-        root_a = fx.scalar(F.ROOT_A)
+        root_a = scalar(F.ROOT_A)
 
         def set_(key, value):
             def change(doc):
@@ -1702,7 +1953,7 @@ class TestRegistryChecker(unittest.TestCase):
 
         def rollover_target(doc):
             doc["roots"][2]["rollover"] = pv.Rollover(
-                fx.MFR, pv.key_id(fx.public(F.ROOT_A)), fx.public("unit x"),
+                fx.MFR, pv.key_id(public(F.ROOT_A)), public("unit x"),
                 fx.ROOT_S_NOT_BEFORE, fx.ROOT_S_NOT_AFTER).signed_by(
                     root_a).encode().hex()
 
@@ -1710,7 +1961,7 @@ class TestRegistryChecker(unittest.TestCase):
             doc["batches"][1]["cert"] = flip(F.b1.encode(), 20).hex()
 
         def batch_issuer(doc):
-            doc["batches"][1]["cert"] = fx.batch_cert(
+            doc["batches"][1]["cert"] = batch_cert(
                 "unit b", "unit unknown root", 1).encode().hex()
 
         def list_sig(doc):
@@ -1795,11 +2046,11 @@ class TestRegistryChecker(unittest.TestCase):
 
     def test_development_batch_key_under_another_manufacturer(self):
         prod_root = "unit registry root"
-        batch = fx.batch_cert(F.B2, prod_root, 1, mfr=OTHER_MFR)
+        batch = batch_cert(F.B2, prod_root, 1, mfr=OTHER_MFR)
         doc = {"schema": trust.REGISTRY_SCHEMA, "manufacturer_id": OTHER_MFR,
                "manufacturer": "x", "development_only": False,
-               "roots": [{"key": fx.public(prod_root).hex(),
-                          "key_id": pv.key_id(fx.public(prod_root)).hex(),
+               "roots": [{"key": public(prod_root).hex(),
+                          "key_id": pv.key_id(public(prod_root)).hex(),
                           "not_before": 1, "not_after": 2}],
                "batches": [{"cert": batch.encode().hex()}],
                "revocations": []}
@@ -1830,7 +2081,7 @@ class TestFixtures(unittest.TestCase):
                              ["tools/fixtures/provenance/test-policy.json"])
 
     def test_demo_root_pin_is_the_published_key(self):
-        self.assertEqual(fx.public(F.DEMO_ROOT), trust.DEMO_ROOT_KEY)
+        self.assertEqual(public(F.DEMO_ROOT), trust.DEMO_ROOT_KEY)
         self.assertEqual(trust.DEMO_ROOT_KEY_ID.hex(), "10610083b1d39969")
 
     def test_labelled_development_only(self):
@@ -1895,9 +2146,12 @@ class TestTools(unittest.TestCase):
         rec = run_json(verify.main, self.COMP + [
             "--development-fixture", "--race-time", str(fx.RACE_LATE),
             "cert", DEV["D1r"].encode().hex()], expect=1)
-        self.assertEqual(rec["chain"]["verdict"], trust.VERDICT_FIXTURE)
+        # Fixture lists never count toward freshness: rejected, stale, and
+        # not even reported as a fixture pass.
+        self.assertEqual(rec["chain"]["verdict"], trust.VERDICT_REJECTED)
         self.assertFalse(rec["chain"]["accepted"])
-        self.assertTrue(rec["chain"]["fixture_would_accept"])
+        self.assertFalse(rec["chain"]["fixture_would_accept"])
+        self.assertFalse(rec["chain"]["freshness"]["fresh"])
         self.assertTrue(rec["development_fixture"])
         self.assertFalse(rec["eligible"])
         rec = run_json(verify.main, self.COMP + [
@@ -1918,7 +2172,7 @@ class TestTools(unittest.TestCase):
                                                "cert", "00"], expect=2)
 
     def test_demo_mode_and_provisioned_certificate(self):
-        dev = pv.raw_of(fx.scalar("unit provisioned device"))
+        dev = pv.raw_of(scalar("unit provisioned device"))
         out = run_json(provision.main, [
             "issue", "--device-pub", "04" + dev.hex(), "--serial", "77",
             "--issue-date", "2026-11-29"])
@@ -1937,7 +2191,7 @@ class TestTools(unittest.TestCase):
         run_json(provision.main, ["issue", "--device-pub", "02" + "ff" * 32,
                                   "--serial", "1"], expect=2)
         run_json(provision.main, ["issue", "--device-pub",
-                                  fx.public("x").hex(), "--serial", "1",
+                                  public("x").hex(), "--serial", "1",
                                   "--batch", "production batch"], expect=2)
         base = ["revoke", "--signer", F.ROOT_A, "--sequence", "3",
                 "--issued", "0", "--entry"]
@@ -1960,7 +2214,7 @@ class TestTools(unittest.TestCase):
             plain().hex()], expect=1)
         self.assertTrue(rec["statement"]["valid"])
         self.assertFalse(rec["chain"]["accepted"])
-        self.assertTrue(rec["chain"]["fixture_would_accept"])
+        self.assertEqual(rec["chain"]["reasons"], [trust.R_DEV_KEY])
         self.assertFalse(rec["eligible"])
         run_json(verify.main, fix + [
             "--race-time", str(fx.RACE_LATE), "statement", "--cert",
@@ -1980,14 +2234,14 @@ class TestTools(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             args = self.prod_files(tmp)
             reg = Path(args[args.index("--registry") + 1])
-            other = trust.RootPin(0xFFF1, fx.public("unit other root"), 1, 2)
+            other = trust.RootPin(0xFFF1, public("unit other root"), 1, 2)
             doc = {"schema": trust.REGISTRY_SCHEMA, "manufacturer_id": 0xFFF1,
                    "manufacturer": "unit other", "development_only": False,
                    "roots": [{"key": other.key.hex(),
                               "key_id": other.key_id.hex(),
                               "not_before": 1, "not_after": 2}],
                    "batches": [],
-                   "revocations": [{"list": fx.revocation_list(
+                   "revocations": [{"list": revocation_list(
                        "unit other root", 1, 0, [], mfr=0xFFF1)
                        .encode().hex()}]}
             (reg / "65521-unit-other.json").write_text(json.dumps(doc),
