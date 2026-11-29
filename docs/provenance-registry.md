@@ -47,7 +47,7 @@ is its JSON Schema, and the checker enforces the same key sets.
 ```
 
 All hex is lower case and all times are unix seconds. Validity periods are
-inclusive at both ends. Unknown and duplicate keys are refused, so a typo
+inclusive at both ends, with `not_before < not_after`. Unknown and duplicate keys are refused, so a typo
 fails the check instead of being silently ignored.
 
 **What the checker enforces**, on top of structure:
@@ -57,7 +57,8 @@ fails the check instead of being silently ignored.
   `SHA-256(key)[0..7]`, and no key is listed twice.
 - `development_only` is true for manufacturer 255 (ANT's development id) and
   for no other. That entry publishes the RadiANT demo root, and no other
-  entry lists it.
+  entry lists it or any other published development key as a root.
+- Every error names its rule in brackets (`[rollover]`, `[batch]`, ...).
 - A `rollover` on a root decodes, names this manufacturer, names an outgoing
   root of this manufacturer, hands over to the root that carries it with the
   same validity period, and verifies under the outgoing root and
@@ -94,6 +95,20 @@ the registry or a policy, and treats it the same way in every policy:
   through it (reason `demo-root-in-competition`), even when a policy lists it
   and whatever manufacturer id or assurance level the chain claims.
 
+**Every published development key** is pinned the same way
+(`DEVELOPMENT_KEYS` in `tools/ant_provenance_trust.py`): the demo root and
+demo batch keys, and every key `tools/ant_provenance_fixtures.py` names
+(roots A and S, batches B1 to B3, devices 1 to 6, demo device 1). Their
+private keys are public, so competition mode refuses a chain in which any of
+them appears at any position, root, batch or device (12.1.3 rule 6, reason
+`development-key-in-competition`). It also refuses a rollover from or to one
+of them, and any rollover whose successor is its outgoing root.
+The one way past this is the verifier's **development-fixture opt-in**
+(`--development-fixture`, `TrustContext(development_fixture=True)`). It is a
+test switch: the receipt records it, an accepted chain is stamped
+**"development fixture"**, and nothing under it is eligible. The demo root is
+refused even with the opt-in.
+
 `registry/provenance/00255-radiant-development.json` publishes the demo root
 and its demo batch (assurance maximum 0, Bicycle Power and FE-C, any model
 and equipment type). `tools/ant_provenance_provision.py issue` signs device
@@ -113,8 +128,11 @@ published: " || name) mod (n - 1) + 1`.
   batches B1, B1r (B1's key reissued), B2 and B3 (under S), and A's two
   revocation lists.
 - `test-policy.json` is a competition policy that pins A and S, never the
-  demo root. It requires revocation sequence 2 or later for manufacturer 255
-  and rejects stale data.
+  demo root. It requires every revocation sequence from 1 to 2 for
+  manufacturer 255 and rejects stale data. Every key it names is a published
+  development key, so it trusts nothing in plain competition mode. It
+  qualifies the fixture chains only under the development-fixture opt-in,
+  and never as eligible.
 - `devices.json` holds the device certificates and the named times.
 
 | Device | Issuer | What it exercises |
@@ -146,29 +164,51 @@ policy retires the root: a list cannot revoke a root (12.1.12 rule 4).
              "not_after": 0, "pinned": true, "note": "..."}],
   "classes": [1, 2],
   "min_assurance": 0,
-  "accept_negative": false,
+  "vouch_rules": {"0": "refuse", "1": "refuse", "2": "exclude",
+                  "3": "exclude", "4": "exclude"},
   "firmware_blocklist": ["<8-byte firmware id hex>"],
   "revocation_min_sequence": {"255": 2},
   "stale_revocations": "reject",
-  "withdrawals": [{"manufacturer_id": 255, "kind": 1,
+  "withdrawals": [{"list": "<32-byte list identity hex>", "kind": 1,
                    "identifier": "<32-byte hex>", "reason": "..."}]
 }
 ```
+
+Validity periods need `not_before < not_after`. Manufacturer ids and vouch
+bits used as keys are canonical ASCII decimals (no sign, no leading zero),
+and none may repeat.
 
 - `roots` is the pin set **and its history**. `"pinned": false` keeps a
   rotated-out or compromised root in the history: it then trusts no chain,
   but the revocation lists it signed still count (12.1.12 rule 1). Keep
   unpinned roots in the file. Deleting one would drop the lists it signed
   from a fresh verifier.
-- `revocation_min_sequence` and `stale_revocations` together define what
-  stale revocation data means. Data is stale when the newest applied list
-  for a manufacturer has a lower sequence than the minimum. With `reject`
-  the chain is then rejected; with `report` the receipt notes it.
+- `revocation_min_sequence` and `stale_revocations` define freshness
+  (12.1.12 rule 5). Data for a manufacturer is fresh only when the verifier
+  holds **every** sequence from 1 to the minimum, each from a list signed by
+  a root that is pinned now and whose validity has begun on the verifier
+  clock. Lists from unpinned or not-yet-valid roots still revoke, but they
+  never count toward freshness. In competition mode a manufacturer with no
+  minimum is stale. With `reject` a stale chain is rejected; with `report`
+  the receipt notes it. The receipt's `freshness` block lists the sequences
+  held, those not counted, and any gap.
 - `withdrawals` is the only way to lift a revocation. Each one is an
-  explicit, recorded platform action, and receipts list every withdrawal
-  they relied on.
-- `classes`, `min_assurance`, `accept_negative` and `firmware_blocklist`
-  decide eligibility. They do not decide chain validity.
+  explicit, recorded platform action that names one entry: its list's
+  identity (SHA-256 of the list's signing input, without the signature),
+  plus the entry's kind and identifier. It lifts only that entry, so the
+  same identifier in any other list still applies. It needs a non-empty
+  reason, and receipts list every withdrawal they relied on.
+- `vouch_rules` gives each vouch bit 0 to 4 its rule (12.1.4): `refuse`,
+  `exclude` or `accept`. The default follows 12.1.4's reference: standing
+  bits 0 and 1 refuse, and recoverable bits 2 to 4 exclude the span. Set
+  `accept` only for bench work (the accept-negative switch).
+- `classes`, `min_assurance`, `vouch_rules` and `firmware_blocklist` decide
+  eligibility. They do not decide chain validity. A rejected chain or an
+  invalid statement is never eligible, whatever the policy says.
+
+The receipt records the policy name and version, its **digest** (SHA-256
+of the canonical policy JSON: sorted keys, no whitespace, UTF-8) and the
+verifier clock.
 
 Later packages add their own policy values to this loader. Unknown keys are
 refused, so every addition is a reviewed change to the loader. No value here
@@ -180,7 +220,9 @@ The verifier implements 12.1.12. In summary:
 
 - There are four identifier kinds: 1 device key fingerprint (every
   certificate for the key, reissues included), 2 certificate hash (that
-  certificate only), 3 batch key id (every batch certificate for the key and
+  certificate only: a device `cert_hash`, or a batch `batch_hash`, whose
+  revocation fails every chain through that batch certificate and leaves
+  other batch certificates for the same key alone), 3 batch key id (every batch certificate for the key and
   every device certificate it issued, even if the verifier never saw that
   batch certificate), and 4 root key id (**reported, never applied**). Other
   kinds are skipped and reported. Non-zero padding after a kind 3 or 4 id,
@@ -192,7 +234,16 @@ The verifier implements 12.1.12. In summary:
 - The set only grows. It is the union of every accepted list, whatever the
   order or time of arrival. No entry lapses and a later list cannot lift
   one; only a policy withdrawal can. The sequence number never blocks a
-  list. The verifier records when it first applied each list (`--state`).
+  list. A list's identity is SHA-256 of its signing input, so a malleated
+  signature is the same list. The verifier records when it first applied
+  each list (`--state`).
+- In competition mode, any list the verifier is given (registry, command
+  line or state) that does not apply fails the run: every chain is
+  rejected with `revocation-list-not-applied`, the receipt lists the list
+  under `unapplied_lists` and `run_failed_reasons`, and the tool exits 1.
+  A state file is never dropped or rewritten away: a stored list that
+  cannot be restored is a configuration error (exit 2). `--state` must name
+  an existing file; `--new-state` starts one.
 - An entry applies to every race time at or after its effective time.
   Effective time is judged on race time, never on the issue date.
 
@@ -203,7 +254,7 @@ python tools/ant_provenance_verify.py --mode demo cert <hex>
 python tools/ant_provenance_verify.py --mode competition \
     --policy tools/fixtures/provenance/test-policy.json \
     --registry tools/fixtures/provenance/registry --race-time 1772323200 \
-    cert <hex>
+    --development-fixture cert <hex>
 python tools/ant_provenance_verify.py ... statement --cert <hex> \
     --subtype plain --serving 4660:11:5 --nonce <hex> --object <hex>
 python tools/ant_provenance_verify.py ... rollover <hex>
@@ -216,12 +267,15 @@ python tools/ant_provenance_provision.py revoke --signer "test root A" \
 python tools/ant_provenance_provision.py keys
 ```
 
-`ant_provenance_verify.py` prints a JSON receipt with the mode, the policy
-name and version, every revocation list used (manufacturer, sequence,
-signer, list hash, first applied), every withdrawal relied on, and what was
-reported. It exits 0 when the object is accepted (and, in competition mode,
-eligible), 1 when it is rejected or ineligible, and 2 on a usage error or a
-bad file. `ant_provenance_provision.py` signs only with the published
+`--mode` is required. `ant_provenance_verify.py` prints a JSON receipt with
+the mode, the verifier clock, whether the development-fixture opt-in was
+used, the policy name, version and digest, every revocation list used
+(manufacturer, sequence, signer, list identity, first applied), any list
+not applied, freshness, every withdrawal relied on, and what was reported.
+It exits 0 when the object is accepted (and, in competition mode,
+eligible), 1 when it is rejected or ineligible or a given list was not
+applied, and 2 on a usage error, a bad file or any unexpected error. Demo
+mode stamps every accepted chain "valid development signature". `ant_provenance_provision.py` signs only with the published
 development keys above. A real manufacturer issues from its own production
 records of (serial, device public key), with keys this repository never
 sees.

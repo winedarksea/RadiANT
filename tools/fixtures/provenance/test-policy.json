@@ -2,7 +2,7 @@
   "schema": "radiant-provenance-policy/1",
   "name": "radiant-test-policy",
   "version": "fixture-1",
-  "note": "TEST POLICY, NOT FOR PRODUCTION: qualifies test roots A and S, never the demo root",
+  "note": "TEST POLICY, NOT FOR PRODUCTION: pins test roots A and S, never the demo root. Every key it names is a published development key, so plain competition mode refuses every chain under it; it qualifies only with the verifier's recorded development-fixture opt-in, and never as eligible.",
   "roots": [
     {
       "manufacturer_id": 255,
@@ -10,7 +10,7 @@
       "not_before": 1767225600,
       "not_after": 1798761600,
       "pinned": true,
-      "note": "test root A: qualifies under the test policy only"
+      "note": "test root A: development key, fixture opt-in only"
     },
     {
       "manufacturer_id": 255,
@@ -26,7 +26,13 @@
     2
   ],
   "min_assurance": 0,
-  "accept_negative": false,
+  "vouch_rules": {
+    "0": "refuse",
+    "1": "refuse",
+    "2": "exclude",
+    "3": "exclude",
+    "4": "exclude"
+  },
   "firmware_blocklist": [],
   "revocation_min_sequence": {
     "255": 2
