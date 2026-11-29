@@ -52,6 +52,15 @@
  * since this boot, +1 each"). One define, so the frozen vectors can pin it. */
 #define STMT_CTR_FIRST 1u
 
+/* The RESEND cap (12.3.10). A test image may override it (the frozen
+ * vectors' params, radiant_sec_prov_test_resend_max()). */
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS)
+static uint32_t test_resend_max = CONFIG_RADIANT_SEC_PROVENANCE_RESEND_MAX;
+#define RESEND_MAX test_resend_max
+#else
+#define RESEND_MAX ((uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_RESEND_MAX)
+#endif
+
 /* ── Labels (12.1.2) ───────────────────────────────────────────────────── */
 
 static const char *const label_text[RADIANT_SEC_PROV_LABEL_COUNT] = {
@@ -1467,7 +1476,7 @@ static void on_resend(uint32_t now, const uint8_t f[8])
 	 * not be deniable by four unauthenticated frames. The request-frame
 	 * bucket still limits those RESENDs. */
 	if (x->kind != RADIANT_SEC_PROV_KIND_CLOSE &&
-	    x->resends >= CONFIG_RADIANT_SEC_PROVENANCE_RESEND_MAX) {
+	    x->resends >= RESEND_MAX) {
 		/* The detail is the seconds until a retry can succeed,
 		 * saturating at 255 (12.3.5). The cap is per object and never
 		 * refills, so no RESEND of this object can succeed again: 255. A
@@ -2430,5 +2439,17 @@ uint32_t radiant_sec_prov_statement_counter(void)
 {
 	return s.stmt_ctr;
 }
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS)
+void radiant_sec_prov_test_resend_max(uint32_t max)
+{
+	test_resend_max = max;
+}
+
+void radiant_sec_prov_test_statement_counter(uint32_t ctr)
+{
+	s.stmt_ctr = ctr;
+}
+#endif
 
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE */

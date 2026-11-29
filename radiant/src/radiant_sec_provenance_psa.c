@@ -48,7 +48,7 @@ static uint8_t      dev_priv[RADIANT_SEC_PROV_PRIV_BYTES];
 static bool         det = true;
 static bool         det_known;
 
-#if defined(CONFIG_ZTEST)
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS)
 static bool    test_eph_set;
 static uint8_t test_eph[RADIANT_SEC_PROV_PRIV_BYTES];
 
@@ -353,7 +353,7 @@ static int seam_eph_ecdh(const uint8_t peer_xy[RADIANT_SEC_PROV_PUB_XY_BYTES],
 		return RADIANT_SEC_EINVAL;
 	}
 	pair_attr(&a, PSA_ALG_ECDH, PSA_KEY_USAGE_DERIVE);
-#if defined(CONFIG_ZTEST)
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS)
 	if (test_eph_set) {
 		test_eph_set = false;
 		st = psa_import_key(&a, test_eph, sizeof(test_eph), &id);

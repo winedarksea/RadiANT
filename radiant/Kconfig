@@ -2019,6 +2019,20 @@ config RADIANT_SEC_PROVENANCE_SIZE_STUB
 	  runs, and the image's size includes the transport. Never in a
 	  shipping image.
 
+config RADIANT_SEC_PROVENANCE_TEST_HOOKS
+	bool "test only: the frozen-vector harness's hooks"
+	default y if ZTEST
+	help
+	  Test images only (radiant/tests, where ZTEST turns it on, and the
+	  nRF52840 self-test radiant/tests/prov_selftest): a fixed ephemeral
+	  key for the next session open
+	  (radiant_sec_prov_crypto_test_next_eph()) and the two overrides the
+	  frozen-vector harness (radiant/tests/prov_set1_runner.c) needs to
+	  apply a vector's inputs to the core - the RESEND cap and the
+	  statement counter (radiant_sec_prov_test_resend_max(),
+	  radiant_sec_prov_test_statement_counter()). Never in a shipping
+	  image: it makes the ephemeral key predictable.
+
 config RADIANT_SEC_PROVENANCE_HOLD_S
 	int "hold a sent object for RESEND this long after its last frame (s, provisional)"
 	default 30
