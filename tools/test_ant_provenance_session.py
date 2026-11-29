@@ -31,6 +31,7 @@ TICK = model.TICK
 FEC = model.FEC_PERIOD           # 8192 counts, 0.25 s
 P = 200                          # W: E(B(n)) = 400 n J
 T0 = 10 * S                      # every rig opens its first session here
+A_OPEN_AT = T0 + 100             # Rig.open's default: 100 counts later
 KA, CLOSE, SET_T = pv.SUBOP_KEEPALIVE, pv.SUBOP_CLOSE, pv.SUBOP_SET_T
 ZERO_TAG = b"\x00\x00\x00\x00"
 
@@ -207,7 +208,7 @@ class OpenAndAdmission(unittest.TestCase):
         m = r.mark()
         at = r.open(b, tid=2)                # 6.5 s after a's open
         r.step(6)                            # after the start notice
-        wait = -(-(327780 + 30 * S - at) // S)       # open window, 24 s
+        wait = -(-(A_OPEN_AT + 30 * S - at) // S)    # open window, 24 s
         self.assertEqual(wait, 24)
         self.assertIn(status(pv.STATUS_RATE_LIMITED, 4, 2, wait),
                       r.sent(m))
@@ -215,18 +216,19 @@ class OpenAndAdmission(unittest.TestCase):
         self.assertIsNone(r.tr.opens[1])
 
     def test_admission_counts_a_granted_t_not_yet_in_effect(self):
-        """(Q6) A at code 3 is granted code 0 effective at a later boundary;
-        until then a new open is admitted against A's larger load (8/16),
-        so B is raised to code 3 rather than given code 0 (1 + 8 = 9)."""
+        """(R65 §12.1.10) A at code 3 is granted code 0 effective at a later
+        boundary; until then a new open is admitted against A's larger load
+        (8/16), so B is raised to code 3 rather than given code 0 (1 + 8 =
+        9)."""
         r, a, b = Rig(ps.SessionParams.power()), client(0, 3), client(1, 0)
         r.run_to(T0)
         r.connect(a)
         r.run_to(40 * S)
         r.rx(a.control(SET_T, 1, 3, t_code=0))   # tick 20 -> eff 21
-        self.assertEqual(r.session(0).pending.eff_tick, 21)
+        self.assertEqual(r.session(0).grants[-1].eff_tick, 21)
         r.open(b, tid=4, dt=200)
         r.step(30)
-        self.assertEqual(r.b._opened_for(b).t_code, 3)
+        self.assertEqual(r.b.opened_for(b).t_code, 3)
 
 
 class SessionControl(unittest.TestCase):
@@ -402,8 +404,8 @@ class TChange(unittest.TestCase):
         self.assertEqual(r.sent(m).count(note), 4)
 
     def test_set_t_below_floor_is_refused_with_current_code(self):
-        """(Q2) FE-C floor code 1: code 0 is refused; granted_T_code = 1
-        and the effective tick is the first boundary of code 1 after the
+        """(R61 §12.1.10) FE-C floor code 1: code 0 is refused; granted_T_code
+        = 1 and the effective tick is the first boundary of code 1 after the
         request."""
         r, c = Rig(ps.SessionParams.fec()), client(0, 1)
         r.run_to(T0)
@@ -415,7 +417,7 @@ class TChange(unittest.TestCase):
         self.assertEqual(r.sent(m).count(
             c.page(pv.TChangeInput(0, 22, 1, 1, 0, 1))), 4)
         self.assertEqual(r.session(0).t_code, 1)
-        self.assertIsNone(r.session(0).pending)
+        self.assertEqual(r.session(0).grants, [])
 
     def test_set_t_over_budget_is_refused(self):
         """0x0B: A at code 0 (8/16) and B at code 3 (1/16); B asking code 2
@@ -455,17 +457,73 @@ class TChange(unittest.TestCase):
         r.rx(c.control(SET_T, 1, 1, t_code=3))        # eff 24
         r.rx(c.control(CLOSE, 2, 2), dt=200)
         s = r.session(0)
-        self.assertEqual((s.state, s.pending), (ps.HELD, None))
+        self.assertEqual((s.state, s.grants), (ps.HELD, []))
+
+    def test_reached_grant_survives_a_later_grant(self):
+        """R64 §12.1.10 (security M1 probe): at code 3, code 1 is granted in
+        tick 31, effective 32. Updates stop, so B(32) passes unlatched; in tick
+        32 a set T to code 3 is granted from 40 and must not replace the grant
+        already reached. The checkpoint at 32 uses code 1, as announced, then
+        34, 36, 38 at code 1 and 40 at code 3. Energy: 400 J per tick, less the
+        two skipped updates (50 J each) from B(32) on."""
+        r, c = Rig(), client(0, 3)
+        r.run_to(T0)
+        r.connect(c)
+        r.run_to(31 * TICK + FEC)
+        m = r.mark()
+        r.rx(c.control(SET_T, 1, 1, t_code=1))
+        r.run_to(32 * TICK - FEC)
+        r.step(2, update=False)                 # B(32) passes, unlatched
+        self.assertEqual(r.dev.next_n, 32)
+        r.rx(c.control(SET_T, 2, 2, t_code=3))
+        self.assertEqual([(g.eff_tick, g.t_code)
+                          for g in r.session(0).grants], [(32, 1), (40, 3)])
+        r.run_to(41 * TICK)
+        got = [p for p in r.sent(m) if p[0] == 0xF5 and not p[1] & 0x80]
+        want = [c.page(pv.CheckpointInput(0, n, cc, e, 0))
+                for n, cc, e in ((32, 1, 12750), (34, 1, 13500),
+                                 (36, 1, 14300), (38, 1, 15100),
+                                 (40, 3, 15900))]
+        self.assertEqual(got, want)
+        for n, code, eff in ((1, 1, 32), (2, 3, 40)):
+            self.assertEqual(r.sent(m).count(c.page(pv.TChangeInput(
+                0, eff, code, 0, 0, n))), 4)
+
+    def test_refusal_names_the_latest_grant_and_its_effective_tick(self):
+        """R64 §12.1.10 refusal half (FE-C floor code 1): at code 1, code 3 is
+        granted in tick 17 (effective 24). A refused code 0 in tick 20
+        names code 3 at its real effective tick 24. After B(24) a refused
+        code 0 in tick 25 names code 3 at the first boundary of code 3
+        after the request, 32 (R61 §12.1.10)."""
+        r, c = Rig(ps.SessionParams.fec()), client(0, 1)
+        r.run_to(T0)
+        r.connect(c)
+        r.run_to(17 * TICK + FEC)
+        r.rx(c.control(SET_T, 1, 1, t_code=3))
+        r.run_to(20 * TICK + FEC)
+        m = r.mark()
+        r.rx(c.control(SET_T, 2, 2, t_code=0))
+        r.run_to(25 * TICK + FEC)
+        r.rx(c.control(SET_T, 3, 3, t_code=0))
+        r.step(8)
+        sent = r.sent(m)
+        self.assertEqual(sent.count(c.page(pv.TChangeInput(0, 24, 3, 1, 0,
+                                                           2))), 4)
+        self.assertEqual(sent.count(c.page(pv.TChangeInput(0, 32, 3, 1, 0,
+                                                           3))), 4)
+        self.assertEqual((r.session(0).t_code, r.session(0).grants), (3, []))
 
     def test_second_grant_replaces_a_pending_one(self):
-        """(Q5) The latest authenticated grant wins."""
+        """(R64 §12.1.10) A grant whose effective tick is not reached is
+        replaced by the latest one."""
         r, c = Rig(), client(0, 1)
         r.run_to(T0)
         r.connect(c)
         r.run_to(17 * TICK + FEC)
         r.rx(c.control(SET_T, 1, 1, t_code=3))        # eff 24
         r.rx(c.control(SET_T, 2, 2, t_code=2), dt=200)    # eff 20
-        self.assertEqual(r.session(0).pending.t_code, 2)
+        self.assertEqual([(g.eff_tick, g.t_code)
+                          for g in r.session(0).grants], [(20, 2)])
         r.run_to(25 * TICK)
         ck = [e[2] for e in r.events("checkpoint") if e[2][1] >= 18]
         self.assertEqual([(t, cc) for _, t, cc, _, _ in ck],
@@ -554,6 +612,52 @@ class Close(unittest.TestCase):
         self.assertEqual(pv.close_label(st.manifest, 0x10),
                          pv.LABELS["label_close_neg"])
 
+    def test_vouch_and_dev_norm_since_the_opening_manifest_tick(self):
+        """R72 §12.1.11: B(15) is latched at 30 s; a vouch bit and a dev_norm
+        value set and cleared again after it, before the open is accepted,
+        reach neither the opening manifest nor the state at the close, yet the
+        close's vouch since open and dev_norm range include them."""
+        r, c = Rig(), client(0, 3)
+        r.run_to(30 * S)                         # update at B(15)
+        r.dev.change(r.t + 10, vouch=0x10)
+        r.dev.dev_norm(r.t + 20, 20)
+        r.dev.dev_norm(r.t + 30, 3)
+        r.dev.change(r.t + 40, vouch=0)
+        r.connect(c)
+        self.assertEqual((c.statement.manifest.tick,
+                          c.statement.manifest.vouch), (15, 0))
+        r.run_to(50 * S)
+        r.rx(c.control(CLOSE, 1, 1))
+        st = self.check_close(r, c, self.close_object(r))
+        self.assertEqual((st.manifest.vouch, st.tail.vouch_since_open,
+                          st.tail.dev_norm_low, st.tail.dev_norm_high),
+                         (0, 0x10, 3, 20))
+        self.assertTrue(st.negative)
+
+    def test_terminal_and_release_drop_the_slots_queued_pages(self):
+        """R73 §12.1.10: a terminal notice drops the slot's queued echo copies
+        and is then the slot's only page; a release drops the unsent echo and
+        final copies of the close."""
+        r, c = self.opened(ps.SessionParams(f_dev=2))
+        r.run_to(30 * S)
+        r.step(8)
+        r.rx(c.control(KA, 1, 1))
+        r.rx(c.control(KA, 2, 2, tag=ZERO_TAG), dt=200)
+        self.assertEqual({q.kind for q in r.tr.queue if q.slot == 0},
+                         {"echo"})
+        r.rx(c.control(KA, 3, 3, tag=ZERO_TAG), dt=300)
+        self.assertEqual([q.kind for q in r.tr.queue if q.slot == 0],
+                         ["terminal"])
+        r2, c2 = self.opened()
+        r2.run_to(30 * S)
+        r2.step(8)
+        r2.rx(c2.control(CLOSE, 1, 1))
+        r2.step(4)                       # some replies still queued
+        self.assertTrue([q for q in r2.tr.queue if q.slot == 0])
+        r2.rx(c2.control(CLOSE, 2, 2))
+        self.assertEqual([q for q in r2.tr.queue if q.slot == 0], [])
+        self.assertIsNone(r2.session(0))
+
     def test_dev_norm_range_and_unavailable_flag(self):
         r, c = self.opened()
         for v in (5, -2, pv.DEV_NORM_UNAVAILABLE, 4):
@@ -635,12 +739,12 @@ class Close(unittest.TestCase):
 
     def test_held_slot_drops_keepalive_and_set_t_before_the_mac(self):
         """Rule 6: for a slot whose close is held only close frames are
-        evaluated (the duplicate close and the release). A keepalive or a
-        set T, even one correctly tagged under K_v2d at the release
-        counter, and forged ones, are dropped before any MAC: no reply, no
-        F_dev charge, no release. A close frame with other counter bits
-        has no window and is dropped too (Q3). The genuine release still
-        works afterwards."""
+        evaluated (the duplicate close and the release). A keepalive or a set
+        T, even one correctly tagged under K_v2d at the release counter, and
+        forged ones, are dropped before any MAC: no reply, no F_dev charge, no
+        release. A close frame with other counter bits has no window and is
+        dropped too (R62 §12.1.10). The genuine release still works
+        afterwards."""
         r, c = self.opened(ps.SessionParams(f_dev=3))
         r.run_to(40 * S)
         r.rx(c.control(CLOSE, 3, 1))
@@ -766,6 +870,24 @@ class Lifetime(unittest.TestCase):
         self.assertEqual(r.sent().count(c.page(pv.TChangeInput(
             0, last, 3, 0, pv.END_IDLE, pv.COUNTER_TERMINAL))), 4)
 
+    def test_idle_timeout_while_opening(self):
+        """R70 §12.1.10: the idle timer runs from the opening statement's
+        signature, also while its first pass has not ended (no slot offered).
+        The terminal notice ends it and the held opening statement goes."""
+        r, c = Rig(), client(0)
+        r.run_to(T0)
+        r.open(c)
+        r.step(update=True, offer=False)
+        opened = r.events("opened")[0][0]
+        self.assertEqual(r.session(0).state, ps.OPENING)
+        r.dev.advance(opened + 300 * S - 1)
+        self.assertEqual(r.session(0).state, ps.OPENING)
+        last = r.dev.last_latched.tick
+        r.dev.advance(opened + 300 * S)
+        self.assertIsNone(r.session(0))
+        self.assertIsNone(r.tr.opens[0])
+        self.assertEqual(r.events("terminal")[0][2], [0, pv.END_IDLE, last])
+
     def test_lifetime_8_h_ends_a_kept_alive_session(self):
         r, c = Rig(), client(0)
         r.run_to(T0)
@@ -845,8 +967,8 @@ class EpochAndLatch(unittest.TestCase):
                          [[0, 1, 50 * S // TICK + 1]])
 
     def test_state_notice_during_the_opening_first_pass(self):
-        """(Q8) A bump after the opening manifest is announced even while
-        the opening statement is still being sent."""
+        """(R67 §12.1.10) A bump after the opening manifest is announced even
+        while the opening statement is still being sent."""
         r, c = Rig(), client(0)
         r.run_to(T0)
         r.open(c)
@@ -860,7 +982,7 @@ class EpochAndLatch(unittest.TestCase):
             self):
         """Latch rule 2: no update after 40 s; with a session the boundary
         B(24) is latched at the first transmit at or after B(24) + U and
-        its checkpoint carries the coasted total, 16,000 J."""
+        its checkpoint carries the coasted total, 8,000 J."""
         r, c = self.opened()
         r.run_to(40 * S)
         t = r.t
@@ -910,8 +1032,7 @@ class LossTolerance(unittest.TestCase):
             r.rx(f)
         r.step(40)
         s = r.session(0)
-        return (s.state, s.n_last, s.fails, s.t_code if s.pending is None
-                else s.pending.t_code, s.close_counter,
+        return (s.state, s.n_last, s.fails, s.latest_code, s.close_counter,
                 len(r.events("closed")), len(r.events("accepted")))
 
     def test_each_control_frame_and_ack_dropped_in_turn(self):
@@ -939,13 +1060,13 @@ class LossTolerance(unittest.TestCase):
             self.assertEqual(len(r.events("released")), 1, loss)
 
     @staticmethod
-    def loss_pattern(seed, n, kind):
-        """True = lost. 'scattered': 7 % independent; 'clustered': runs
-        of 4 to 12 consecutive losses (a channel crossing, ADR 0024) about
-        every 205 s at 4 Hz, plus 2 % scattered."""
+    def loss_pattern(seed, n, kind, rate=0.07):
+        """True = lost. 'scattered': `rate` independent (7 %); 'clustered':
+        runs of 4 to 12 consecutive losses (a channel crossing, ADR 0024)
+        about every 205 s at 4 Hz, plus 2 % scattered."""
         rng = random.Random(seed)
         if kind == "scattered":
-            return [rng.random() < 0.07 for _ in range(n)]
+            return [rng.random() < rate for _ in range(n)]
         out = [rng.random() < 0.02 for _ in range(n)]
         i = rng.randrange(400)
         while i < n:
@@ -954,20 +1075,29 @@ class LossTolerance(unittest.TestCase):
             i += 820
         return out
 
-    def run_honest(self, seed, kind, minutes=20):
+    def run_honest(self, seed, kind, minutes=20, down_rate=0.07, ack=0.0):
         """A server sending a keepalive every 2 s, never more than six
-        counters ahead of the last one confirmed by an echo it verified
-        (12.1.10 server rule), repeating the pending frame past that;
-        control frames and provenance pages are lost by the pattern."""
+        counters ahead of the last one confirmed by an echo it verified;
+        past that it repeats its most recently sent frame (12.1.10 server
+        rule, master 65cbc230). A frame whose ACK does not come back (the
+        frame or the ACK lost; `ack` is the chance that a delivered frame's
+        ACK is lost) is sent again in the next slot, as ANT retries an
+        acknowledged message. Control frames and provenance pages are lost
+        by the patterns. Returns the rig, the client, the last confirmed
+        and next counters and the server's statistics."""
         r, c = Rig(), client(0, 3)
         r.run_to(T0)
         r.connect(c)
         steps = minutes * 60 * 4
         lose_up = self.loss_pattern(seed, steps, kind)
-        lose_down = self.loss_pattern(seed + 1, steps, kind)
+        lose_down = self.loss_pattern(seed + 1, steps, "scattered",
+                                      down_rate) if down_rate != 0.07 \
+            else self.loss_pattern(seed + 1, steps, kind)
+        ack_rng = random.Random(seed + 2)
         sent = {}                        # counter -> frame
-        confirmed, nxt = 0, 1
-        tid = 0
+        confirmed, nxt, tid = 0, 1, 0
+        retry = None
+        stats = {"six_ahead_repeats": 0, "retries": 0}
         for i in range(steps):
             r.t += FEC
             r.dev.update(r.t, P, FEC)
@@ -984,32 +1114,70 @@ class LossTolerance(unittest.TestCase):
                     if c.page(pv.EchoInput(0, n, d)) == page:
                         confirmed = max(confirmed, n)
                     break
-            if i % 8 == 4:
-                if nxt <= confirmed + 6:
-                    n, nxt = nxt, nxt + 1
-                else:
-                    n = nxt - 1          # repeat the pending frame
-                if n not in sent:
-                    tid = (tid + 1) & 15
-                    sent[n] = c.control(KA, n, tid)
-                if not lose_up[i]:
-                    r.b.rx(r.t + 100, sent[n])
-        return r, c, confirmed, nxt
+            if i % 4 != 2:
+                continue
+            if retry is not None:
+                frame = retry
+                stats["retries"] += 1
+            elif i % 8 == 2:
+                continue                 # a keepalive every 2 s
+            elif nxt <= confirmed + 6:
+                tid = (tid + 1) & 15
+                frame = sent[nxt] = c.control(KA, nxt, tid)
+                nxt += 1
+            else:
+                frame = sent[nxt - 1]    # the most recently sent frame
+                stats["six_ahead_repeats"] += 1
+            delivered = not lose_up[i]
+            if delivered:
+                r.b.rx(r.t + 100, frame)
+            acked = delivered and ack_rng.random() >= ack
+            retry = None if acked else frame
+        return r, c, confirmed, nxt, stats
+
+    def check_honest(self, r, c, nxt, label):
+        s = r.session(0)
+        self.assertEqual(s.fails, 0, label)
+        self.assertEqual(s.state, ps.OPEN, label)
+        self.assertFalse(r.events("failed"), label)
+        # The close, sent until echoed, is accepted on the first copy the
+        # device hears, whatever was lost.
+        r.rx(c.control(CLOSE, nxt, 0))
+        self.assertEqual(r.session(0).state, ps.HELD, label)
+        self.assertEqual(r.session(0).fails, 0, label)
 
     def test_honest_server_under_loss_never_spends_f_dev(self):
         for seed, kind in ((11, "scattered"), (12, "scattered"),
                            (21, "clustered"), (22, "clustered")):
-            r, c, confirmed, nxt = self.run_honest(seed, kind)
-            s = r.session(0)
-            self.assertEqual(s.fails, 0, (seed, kind))
-            self.assertEqual(s.state, ps.OPEN, (seed, kind))
+            r, c, confirmed, nxt, _ = self.run_honest(seed, kind)
             self.assertGreater(confirmed, 500, (seed, kind))
-            # The close, sent until echoed, is accepted on the first copy
-            # the device hears, whatever was lost.
-            f = c.control(CLOSE, nxt, 0)
-            r.rx(f)
-            self.assertEqual(r.session(0).state, ps.HELD)
-            self.assertEqual(r.session(0).fails, 0)
+            self.check_honest(r, c, nxt, (seed, kind))
+
+    def test_heavy_downlink_loss_drives_six_ahead_repeats(self):
+        """85 % of provenance pages lost: echoes rarely confirm, so the
+        server reaches six ahead and repeats its latest frame; the device
+        answers repeats of an accepted frame as duplicates and never spends
+        F_dev."""
+        r, c, confirmed, nxt, stats = self.run_honest(31, "scattered",
+                                                      down_rate=0.85)
+        self.assertGreater(stats["six_ahead_repeats"], 0)
+        self.assertGreater(len(r.events("duplicate")
+                               + r.events("duplicate_suppressed")), 0)
+        self.assertGreater(confirmed, 50)
+        self.check_honest(r, c, nxt, "heavy downlink")
+
+    def test_lost_acks_repeat_the_frame_as_duplicates(self):
+        """20 % of delivered frames lose their ACK: the server sends the
+        same frame again, which the device takes as a duplicate (rule 3),
+        never as a failure."""
+        for seed, kind in ((41, "scattered"), (42, "clustered")):
+            r, c, confirmed, nxt, stats = self.run_honest(seed, kind,
+                                                          ack=0.2)
+            self.assertGreater(stats["retries"], 0, seed)
+            self.assertGreater(len(r.events("duplicate")
+                                   + r.events("duplicate_suppressed")), 0,
+                               seed)
+            self.check_honest(r, c, nxt, (seed, kind))
 
 
 class CrossCheckApi(unittest.TestCase):
@@ -1037,8 +1205,9 @@ class CrossCheckApi(unittest.TestCase):
         out = ps.run_script(self.SCRIPT)
         self.assertEqual(json.loads(json.dumps(out)), out)
         self.assertEqual(ps.run_script(self.SCRIPT), out)
-        a = out["sessions"]["A"]
+        (a,) = out["sessions"]["A"]
         self.assertEqual((a["slot"], a["t_code"]), (0, 2))
+        self.assertTrue(out["transport"])
         st = pv.OpeningStatement.decode(bytes.fromhex(a["opening"]))
         self.assertEqual(st.device_eph_pub, pv.compressed_of(
             ps.session_key("device-ephemeral-5")))
@@ -1056,6 +1225,47 @@ class CrossCheckApi(unittest.TestCase):
         events = [e[1] for e in out["log"]]
         self.assertEqual(events[:2], ["opened", "start"])
         self.assertIn("closed", events)
+
+    def test_close_release_and_reopen_by_the_same_verifier(self):
+        """Each open is a new session: the second open's keepalive is
+        MACed under the second session's keys and accepted at counter 1."""
+        period = ps.POWER_PERIOD
+        ev = [{"at": i * period, "op": "update", "value": 150, "dt": period}
+              for i in range(1, 41)]
+        t = 40 * period
+        ev += [{"at": t + 100, "op": "open", "verifier": "A", "tid": 1},
+               {"at": t + 200, "op": "offers", "count": 40},
+               {"at": t + 41 * period, "op": "ctl", "verifier": "A",
+                "sub_op": 1, "counter": 1, "tid": 2},
+               {"at": t + 41 * period + 100, "op": "offers", "count": 40},
+               {"at": t + 82 * period, "op": "ctl", "verifier": "A",
+                "sub_op": 1, "counter": 2, "tid": 3},
+               {"at": t + 200 * period, "op": "open", "verifier": "A",
+                "tid": 4},
+               {"at": t + 200 * period + 100, "op": "offers",
+                "count": 40},
+               {"at": t + 241 * period, "op": "ctl", "verifier": "A",
+                "sub_op": 0, "counter": 1, "tid": 5}]
+        out = ps.run_script({
+            "verifiers": {"A": {"key": "verifier-4", "t_code": 3}},
+            "ephemeral": ["device-ephemeral-6", "device-ephemeral-7"],
+            "events": ev})
+        first, second = out["sessions"]["A"]
+        self.assertNotEqual(first["open_hash"], second["open_hash"])
+        self.assertEqual((first["slot"], second["slot"]), (0, 0))
+        names = [e[1] for e in out["log"]]
+        self.assertEqual(names.count("opened"), 2)
+        self.assertIn("released", names)
+        self.assertNotIn("failed", names)
+        self.assertEqual(out["log"][-1][1:], ["accepted", [0, "keepalive",
+                                                           1, (t + 241 *
+                                                               period)
+                                                           // 512]])
+
+    def test_ephemeral_list_exhausted_is_a_clear_error(self):
+        layer = ps.SessionLayer(ephemeral=[])
+        with self.assertRaisesRegex(ValueError, "exhausted"):
+            layer.ephemeral_key(None, 0, 0)
 
     def test_published_keys_are_registered(self):
         import ant_provenance_devkeys as devkeys
