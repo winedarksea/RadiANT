@@ -1916,9 +1916,11 @@ config RADIANT_SEC_PROVENANCE
 	  section 12 is normative and ADR 0026 (docs/decisions/0026-*) records
 	  the decisions behind it.
 
-	  THE SYMBOL ONLY, FOR NOW. Nothing compiles under it yet: the device
-	  core, the PSA crypto seam, the profile glue and their sub-symbols
-	  arrive with the code that uses them.
+	  What compiles under it so far: the FE-C master's slot-3 seam
+	  (radiant_profile_fec_tx_set_ext(), section 12.3.11's F1 to F5),
+	  which transmits exactly as without the symbol while no client is
+	  attached. The device core, the PSA crypto seam, the profile glue
+	  and their sub-symbols arrive with the code that uses them.
 
 	  Off by default, and no dongle image turns it on: a dongle relays
 	  provenance frames as ordinary ANT messages and holds no device key.
