@@ -1362,6 +1362,8 @@ ZTEST(provenance, test_unserving_drops_every_transfer_and_session)
 ZTEST(provenance, test_a_manifest_that_never_comes_is_abandoned_and_frees_the_device)
 {
 	static const uint8_t nonce[16] = { 6 };
+	struct radiant_sec_prov_stats st;
+	uint32_t n;
 	uint8_t f[8];
 
 	man_eagain = 1000000u;
@@ -1369,9 +1371,12 @@ ZTEST(provenance, test_a_manifest_that_never_comes_is_abandoned_and_frees_the_de
 	k_sleep(K_SECONDS(2));
 	man_eagain = 0u;
 	zassert_equal(drain_all(), 0u);
+	radiant_sec_prov_get_stats(&st);
+	zassert_equal(st.job_failures, 1u, "not abandoned (manifest calls %u)", man_calls);
 	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 2u, NULL);
 	(void)pt_send(f);
-	zassert_equal(drain_all(), 21u, "the device stayed BUSY");
+	n = drain_all();
+	zassert_equal(n, 21u, "the device stayed BUSY (%u pages)", n);
 }
 
 ZTEST(provenance, test_a_lost_boot_counter_beside_a_key_disables_and_never_restarts_it)
