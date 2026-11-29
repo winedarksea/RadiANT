@@ -658,6 +658,37 @@ class Close(unittest.TestCase):
         self.assertEqual([q for q in r2.tr.queue if q.slot == 0], [])
         self.assertIsNone(r2.session(0))
 
+    def test_close_expiry_drops_replies_to_a_replayed_close(self):
+        """R73 §12.1.10 at expiry: a close replayed just before its 5 min
+        hold ends queues the stored echo and final page again; when the hold
+        ends they are dropped, so a successor session in the same slot never
+        sends them."""
+        r, c = self.opened(ps.SessionParams(sessions=1))
+        r.run_to(40 * S)
+        f = c.control(CLOSE, 1, 1)
+        at = r.rx(f)
+        e_close = P * r.t // S
+        old = [c.page(pv.EchoInput(0, 1, dtime(at))),
+               c.page(pv.FinalInput(0, 1, dtime(at), e_close, 0))]
+        r.step(30)                          # replies and close object sent
+        expiry = r.tr.closes[0].created + 300 * S
+        r.run_to(expiry - S)
+        r.rx(f)                             # replayed: a duplicate
+        self.assertEqual(r.events("duplicate")[-1][2], [0, 1])
+        self.assertEqual({q.page for q in r.tr.queue if q.slot == 0},
+                         set(old))
+        r.run_to(expiry + FEC, offer=False)
+        self.assertEqual(r.events("close_expired")[-1][2], [0])
+        self.assertEqual([q for q in r.tr.queue if q.slot == 0], [])
+        m = r.mark()
+        c2 = client(1)
+        r.connect(c2, tid=5)
+        self.assertEqual(c2.slot, 0)
+        r.step(40)
+        sent = r.sent(m)
+        for page in old:
+            self.assertNotIn(page, sent)
+
     def test_dev_norm_range_and_unavailable_flag(self):
         r, c = self.opened()
         for v in (5, -2, pv.DEV_NORM_UNAVAILABLE, 4):
