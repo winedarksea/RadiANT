@@ -1,0 +1,97 @@
+{
+  "note": "DEVELOPMENT KEYS ONLY - every private key is published - NOT FOR PRODUCTION. Device certificates for the two provenance trust fixtures. Private keys: tools/ant_provenance_fixtures.py scalar(key).",
+  "times": {
+    "demo_not_before": 1767225600,
+    "demo_not_after": 4102444800,
+    "root_a_not_before": 1767225600,
+    "root_a_not_after": 1798761600,
+    "root_s_not_before": 1796083200,
+    "root_s_not_after": 1830297600,
+    "effective_key": 1780272000,
+    "effective_cert": 1780272000,
+    "effective_batch": 1782864000,
+    "effective_key_2": 1785542400,
+    "race_early": 1772323200,
+    "race_mid": 1781481600,
+    "race_late": 1788220800,
+    "race_after_a": 1801440000,
+    "verifier_now": 1795910400
+  },
+  "serving": {
+    "dev": 4660,
+    "type": 11,
+    "tt": 5
+  },
+  "devices": [
+    {
+      "name": "DD1",
+      "key": "demo device 1",
+      "issuer": "demo batch",
+      "cert": "0100c3999d6bd9bf3290ff00020101030100000019250102b7c268d7623a85eea6fe62b78b075a2104189623b4cf5e88f78f9ee2071b7ab6f82d2285c9ab3cc6eb64eba215878b69296d369075f61dffd6038e5de0ebcfa5d586a759f4dc4aa4f3b550ec3d5f876481f26375e5d049f4ef1dc5818daab69b",
+      "note": "fixture 1: under the demo root; 'valid development signature' in demo mode, rejected in competition mode"
+    },
+    {
+      "name": "D1",
+      "key": "test device 1",
+      "issuer": "test batch B1",
+      "cert": "0100992f600d2c5c7a89ff0002010103e90300002725010399b9c4a7f20b51bba53748437e98f3091943c6927fdd84216ba540a78eeee5aa4fc8755855ab38b02153d5e1f137aca6b26a1d425b6332d01e663dd7878d18f2117109f3040414283ddad352d1bbb042e4d5eaacfaa9d11345967385be1bca67",
+      "note": "honest device under B1; rejected once B1 is revoked"
+    },
+    {
+      "name": "D1r",
+      "key": "test device 1",
+      "issuer": "test batch B2",
+      "cert": "010004eb00550bf2d79bff0002010103e9030000dc25010399b9c4a7f20b51bba53748437e98f3091943c6927fdd84216ba540a78eeee5aa61429861b6a20907df1565dc473b694295b0858be2f2d282ea323cb1516087b7eb96b4c53368cbe5d1c0a658016f1fbddf86a4a069f0c50aa0ecd4224229a4a6",
+      "note": "D1 reissued under B2 for the same key: valid after B1's revocation"
+    },
+    {
+      "name": "D2",
+      "key": "test device 2",
+      "issuer": "test batch B1",
+      "cert": "0100992f600d2c5c7a89ff0002010103ea030000272501029aed02730f4b6925bf2c817cc2fe4240b4bf7fff2494ffff2ca644acdc6621350ef49f8e09285076de3c92091e543fb8118bf9b89f80908e76ca3f992fa6dc99fed01c986aba3bc2d2021d7d940e9135d2029c1226e2a25edb91a50ceb27ed14",
+      "note": "device key revoked by fingerprint (kind 1)"
+    },
+    {
+      "name": "D2r",
+      "key": "test device 2",
+      "issuer": "test batch B2",
+      "cert": "010004eb00550bf2d79bff0002010103ea030000dc2501029aed02730f4b6925bf2c817cc2fe4240b4bf7fff2494ffff2ca644acdc66213543c306f19cdfe19470cb8a273d4a5a6c26a2c09b8aedcd5a4b961b07f110c4f0d525e619a7c692b80bbdf6023429818dcb54dac41db8b9e0e974efc5f30bfb41",
+      "note": "D2 reissued after its key was revoked: still rejected"
+    },
+    {
+      "name": "D3a",
+      "key": "test device 3",
+      "issuer": "test batch B2",
+      "cert": "010004eb00550bf2d79bff0002010103eb0300002c2501029a24482ee68c21dc83f3e4999e814562fde21e096f1c26f42d31f0ee0bdecd21ddf9f482b325bdadde40aa7d5bccb39b233cff1f15a8a37dbaaf08f5c9aa35844299f945e9698fbb67bccc66237cd4671827cf12c1aeb5a43e0e8d42e135fee1",
+      "note": "certificate revoked by hash (kind 2): superseded"
+    },
+    {
+      "name": "D3b",
+      "key": "test device 3",
+      "issuer": "test batch B2",
+      "cert": "010004eb00550bf2d79bff0002010103eb030000912501029a24482ee68c21dc83f3e4999e814562fde21e096f1c26f42d31f0ee0bdecd2173d6931953d6892e66f9cfabe9b5db6bdbc9aff92fd0f166360e0503e90fb814dc6e7bf3b7b2aeb27645bcd0d34a005bf3edce153798df015c965aa5f787ae26",
+      "note": "D3a's replacement for the same key: valid"
+    },
+    {
+      "name": "D4",
+      "key": "test device 4",
+      "issuer": "test batch B1",
+      "cert": "0100992f600d2c5c7a89ff0002010103ec030000fa240103a586dc4a092a20b8b60aadca8b0eec2e67ed84768bdc4b848a0c55e6e35cf41e00172d012868fb53165497d6088c1056eb55fbbf8c34275a4b4adea989b012ae100c83a246cfae77e521c118499257f7c845523b005b852bb763681c998fe170",
+      "note": "issued under B1 with a backdated issue date: still rejected after B1's revocation (no issue-date cutoff)"
+    },
+    {
+      "name": "D5",
+      "key": "test device 5",
+      "issuer": "test batch B3",
+      "cert": "0100936b2a18f3e489ecff0002010103ed0300006b2601021852d60ed10593c780c792845e6ff40af10d8453f0180065ed625a9c81f2cc7b4d5dbb7afded73338ec949d25ecccbd345e3fc6d0064b26ca9304ae3c6f500723167830f0f2a60990c1f73e4bef0be177822d0331f3afc9689bfa76877ea0369",
+      "note": "under successor root S's batch B3"
+    },
+    {
+      "name": "D6",
+      "key": "test device 6",
+      "issuer": "test batch B2",
+      "cert": "010004eb00550bf2d79bff0002010103ee030000382501021a1fccc41cb1a372cdad22fb7c65058bebde602e31bd081753ae6b2031238a543a42aad3bf41854d04b0f759576aad133fdbb0c86fdeb476046edc17af491aa18b0b653880c2ad4fcddcb60d7c2a8e3649a80a83179e966e7a923fbfec120145",
+      "note": "device key revoked by fingerprint in the second list only"
+    }
+  ]
+}

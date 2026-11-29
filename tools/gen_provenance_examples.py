@@ -38,6 +38,21 @@ def example_key(name: str) -> int:
     return int.from_bytes(digest, "big") % (p256.N - 1) + 1
 
 
+# Every key whose private scalar examples.md prints. The verifier refuses all
+# of them in competition mode (ant_provenance_trust.DEVELOPMENT_KEYS; this
+# module is registered in its KEY_PUBLISHING_GENERATORS).
+EXAMPLE_KEY_NAMES = ("root", "batch", "device", "verifier-ephemeral",
+                     "device-ephemeral", "rollover-successor",
+                     "treadmill-device")
+
+
+def published_public_keys() -> dict:
+    """{compressed public key: name} for every key this generator
+    publishes."""
+    return {pv.compressed_of(example_key(n)): "example " + n
+            for n in EXAMPLE_KEY_NAMES}
+
+
 def hx(data: bytes) -> str:
     return data.hex()
 
@@ -137,9 +152,7 @@ def build() -> str:
     d()
 
     # ── Keys and labels ────────────────────────────────────────────────────
-    keys = {name: example_key(name) for name in
-            ("root", "batch", "device", "verifier-ephemeral",
-             "device-ephemeral", "rollover-successor", "treadmill-device")}
+    keys = {name: example_key(name) for name in EXAMPLE_KEY_NAMES}
     d("## 1. Example keys")
     d()
     d("| Key | Private scalar | Compressed public key | key_id |")

@@ -1,0 +1,63 @@
+{
+  "schema": "radiant-provenance-registry/1",
+  "manufacturer_id": 255,
+  "manufacturer": "RadiANT development",
+  "development_only": true,
+  "note": "FIXTURE 2 registry, DEVELOPMENT KEYS ONLY - every private key is published - NOT FOR PRODUCTION. The published development entry plus test roots A and S, their batches and A's revocation lists.",
+  "roots": [
+    {
+      "key": "024b4d5e716ee75fdb4f025a9c3cb82868aa4e358a3f4b715e4f35108eb4bab956",
+      "key_id": "10610083b1d39969",
+      "not_before": 1767225600,
+      "not_after": 4102444800,
+      "note": "demo root, DEVELOPMENT KEYS ONLY - every private key is published - NOT FOR PRODUCTION"
+    },
+    {
+      "key": "0285b4c39594ca687d6fd10385e4e549d18738e3e24163be32c816ca0914777957",
+      "key_id": "d766d5b7d627dab4",
+      "not_before": 1767225600,
+      "not_after": 1798761600,
+      "note": "test root A"
+    },
+    {
+      "key": "03a8cb50783207e551085667a3272ea699286134f82dbce0fe8f7e9d44a7cee933",
+      "key_id": "9b7d21bc166cbd05",
+      "not_before": 1796083200,
+      "not_after": 1830297600,
+      "rollover": "ff00d766d5b7d627dab403a8cb50783207e551085667a3272ea699286134f82dbce0fe8f7e9d44a7cee933000e0e6b0020186dffdb115fca39c53e9d1091f2099330ad8f3e4588b351e11964a3ba816b7557064000008b2a302fc396af2861b4b8fa2ee596781733d10eb58139c8a34405aeab",
+      "note": "test root S, handed over from A"
+    }
+  ],
+  "batches": [
+    {
+      "cert": "010010610083b1d39969ff00000000030100000019250002819abad54707440fcf91608ea1e06307305c319fa763e00ce52ade980b872df11c83f5df899fb08b65a6975c76ad9aeb1fb32519034127ea582ac3bffa259594a8697b1437a49289543dd50892414c9843076ffb9981344fd7230c14e2e3cb7f",
+      "note": "demo batch: assurance maximum 0, Bicycle Power and FE-C, any model and type"
+    },
+    {
+      "cert": "0100d766d5b7d627dab4ff000000000301000000192500033682a87cf9811eccdfad1ba4a9c79c2e7b6dba1d676c57c1696ce6dfa45f711f8da93ed4977b308541723ea6e6ec159d42a3de7a5e4c3c8bfd79a19deba5ba57e9ffb7998832cbdc515beda4bf4a72efa48de413f725746f098148cb97edb47b",
+      "note": "B1, revoked by kind 3 from effective_batch"
+    },
+    {
+      "cert": "0100d766d5b7d627dab4ff00000000030b000000d72500033682a87cf9811eccdfad1ba4a9c79c2e7b6dba1d676c57c1696ce6dfa45f711ff45bae7a74c16a1ec16b05293469fc48265ea5deb8180c4f53fe19053e3ea4275fd39845d3d5ce2e86ac8b30862c7e963f9cccbac27bf4a5fffb0b6ea11dbb91",
+      "note": "B1 reissued (same key): does not revive it"
+    },
+    {
+      "cert": "0102d766d5b7d627dab4ff000000000302000000192500022c27d2411c0549e4b7174cda838af5c947718c757d723cf2b8bbdf74d37be6af140edff20dde038c1debef3770fbe6abdbd4ae5e57103a78d5476abb19d144db480c5a05884b779b94e708ddf914be941cd480c5972140be5528139c9c57b870",
+      "note": "B2, the reissue batch, assurance maximum 2"
+    },
+    {
+      "cert": "01009b7d21bc166cbd05ff000000000303000000672600027fc63d769a068320bc6cb5f2303ff55b55d3aaf0abfd89b627fa3da5c393a875646bf15448d02ca0382b47d812249855d0ab2914ff789ed2f5a980f3aa1c2e772d43b52c4bed511840523af12ff9df686a87e7071350b64f8189eee73c853571",
+      "note": "B3, under root S"
+    }
+  ],
+  "revocations": [
+    {
+      "list": "01ff00010000000091136ad766d5b7d627dab405000180cb1c6a166461b40338d386e44bd3200236136210ece2dd6250ddb8c35a452d3e8d27480280cb1c6ae888deaec8dc5f31a83136e5141db21b5e317b96d0215ab41aa4c7f206f20b85038058446a992f600d2c5c7a89000000000000000000000000000000000000000000000000048058446ad766d5b7d627dab4000000000000000000000000000000000000000000000000098058446a000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f8151afdbb7ea402568a2a30deafcf60af112b1bb0af40cc427a627439d840e95b08f1f1c6b1bf500d7f2cccfebbb1f6d3a9f35ad24980424c6047689ba463a07",
+      "note": "sequence 1: kind 1 (D2), kind 2 (D3a), kind 3 (B1), kind 4 (root A, reported only), kind 9 (unknown, skipped)"
+    },
+    {
+      "list": "01ff000200000080fc636ad766d5b7d627dab401000100376d6aa40b3010c64784598172d43dfffb141ba62135989aa6bcd8ffb53730562edb63cf17ef2985f19667cb075950a0b7762b0783694a8add296d0db99ba500008fbe3456369255e5c79e16b096764b38db93af44f18e84240f79064227f885aa8d25",
+      "note": "sequence 2: kind 1 (D6); omits sequence 1's entries"
+    }
+  ]
+}
