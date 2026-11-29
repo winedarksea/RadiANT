@@ -900,6 +900,7 @@
       105121,
       0
      ],
+     "finish": "verified",
      "next_counter": 9,
      "r_used": 0,
      "ride_total": 104121,
@@ -907,6 +908,7 @@
      "state": "ended",
      "unresolved": 0,
      "unresolved_intervals": [],
+     "unresolved_overflow": false,
      "verdict": "closed",
      "verdicts": [
       [
@@ -2920,6 +2922,7 @@
       60114,
       0
      ],
+     "finish": "verified",
      "next_counter": 7,
      "r_used": 0,
      "ride_total": 59114,
@@ -2927,6 +2930,7 @@
      "state": "ended",
      "unresolved": 0,
      "unresolved_intervals": [],
+     "unresolved_overflow": false,
      "verdict": "closed",
      "verdicts": [
       [
@@ -5062,6 +5066,7 @@
       60114,
       0
      ],
+     "finish": "verified",
      "next_counter": 7,
      "r_used": 0,
      "ride_total": 59114,
@@ -5069,6 +5074,7 @@
      "state": "ended",
      "unresolved": 0,
      "unresolved_intervals": [],
+     "unresolved_overflow": false,
      "verdict": "closed",
      "verdicts": [
       [
@@ -6438,6 +6444,7 @@
       75158,
       0
      ],
+     "finish": "verified",
      "next_counter": 9,
      "r_used": 0,
      "ride_total": 74158,
@@ -6445,6 +6452,7 @@
      "state": "ended",
      "unresolved": 0,
      "unresolved_intervals": [],
+     "unresolved_overflow": false,
      "verdict": "closed",
      "verdicts": [
       [
@@ -7290,6 +7298,7 @@
       75095,
       2
      ],
+     "finish": "verified",
      "next_counter": 8,
      "r_used": 0,
      "ride_total": 74095,
@@ -7297,6 +7306,7 @@
      "state": "ended",
      "unresolved": 0,
      "unresolved_intervals": [],
+     "unresolved_overflow": false,
      "verdict": "closed",
      "verdicts": [
       [
@@ -9211,6 +9221,7 @@
       50063,
       0
      ],
+     "finish": "verified",
      "next_counter": 7,
      "r_used": 0,
      "ride_total": 49063,
@@ -9218,6 +9229,7 @@
      "state": "ended",
      "unresolved": 0,
      "unresolved_intervals": [],
+     "unresolved_overflow": false,
      "verdict": "closed",
      "verdicts": [
       [
@@ -10094,6 +10106,7 @@
       672777,
       0
      ],
+     "finish": "verified",
      "next_counter": 8,
      "r_used": 0,
      "ride_total": 666377,
@@ -10101,6 +10114,7 @@
      "state": "ended",
      "unresolved": 0,
      "unresolved_intervals": [],
+     "unresolved_overflow": false,
      "verdict": "closed",
      "verdicts": [
       [
@@ -15074,6 +15088,7 @@
      "dropped": 3,
      "f_used": 16,
      "final": null,
+     "finish": null,
      "next_counter": 8,
      "r_used": 16,
      "ride_total": null,
@@ -15081,6 +15096,7 @@
      "state": "active",
      "unresolved": 0,
      "unresolved_intervals": [],
+     "unresolved_overflow": false,
      "verdict": "verification denied",
      "verdicts": [
       [
@@ -17047,6 +17063,7 @@
      "dropped": 0,
      "f_used": 0,
      "final": null,
+     "finish": null,
      "next_counter": 12,
      "r_used": 0,
      "ride_total": null,
@@ -17054,6 +17071,7 @@
      "state": "active",
      "unresolved": 0,
      "unresolved_intervals": [],
+     "unresolved_overflow": false,
      "verdict": "clock out of policy",
      "verdicts": [
       [
@@ -19613,6 +19631,7 @@
       100065,
       0
      ],
+     "finish": "verified",
      "next_counter": 9,
      "r_used": 0,
      "ride_total": 99065,
@@ -19620,6 +19639,7 @@
      "state": "ended",
      "unresolved": 0,
      "unresolved_intervals": [],
+     "unresolved_overflow": false,
      "verdict": "closed",
      "verdicts": [
       [
@@ -22135,6 +22155,7 @@
       120165,
       28
      ],
+     "finish": "verified",
      "next_counter": 9,
      "r_used": 0,
      "ride_total": 119165,
@@ -22142,6 +22163,7 @@
      "state": "ended",
      "unresolved": 0,
      "unresolved_intervals": [],
+     "unresolved_overflow": false,
      "verdict": "closed",
      "verdicts": [
       [
