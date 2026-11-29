@@ -11,16 +11,19 @@ Provenance package 4a-trust. It builds on the codec half in
   * the registry loader and its checks (`registry/provenance/`,
     `docs/provenance-registry.md`, `scripts/check_provenance_registry.py`);
   * the policy file (the platform's pin set and its pin history, revocation
-    freshness, withdrawals, and the few eligibility values the trust layer
-    owns);
+    freshness minimums, withdrawals, per-bit vouch rules and the few
+    eligibility values the trust layer owns);
   * the revocation set (12.1.12 rules 1-7: four identifier kinds, scoped per
-    manufacturer, accumulate only, order independent, never lapsing);
+    manufacturer, accumulate only, order independent, never lapsing; a list's
+    identity is the hash of its signing input);
   * the chain check root -> batch -> device (12.1.3 rules 1-6, including the
-    batch assurance bound and the demo root);
+    batch assurance bound, the demo root and every published development
+    key);
   * the statement check (plain, session-opening and close, 12.1.6), the root
     rollover check, and the refusal of the reserved re-key endorsement;
-  * a JSON receipt recording the mode, the policy version, every revocation
-    list used and every withdrawal relied on (12.2.9).
+  * a JSON receipt recording the mode, the policy name, version and digest,
+    the verifier clock, every revocation list used, freshness and every
+    withdrawal relied on (12.2.9).
 
 Nothing here is a session rule: no candidate generator, budgets or time
 mapping (packages 4b). Nothing here imports the reference scorer, and the
@@ -28,12 +31,12 @@ scorer must never import this (tools/test_ant_race_scorer.py checks it).
 
 Verdicts are values, not exceptions: a chain, statement, list or rollover that
 fails returns a result with `accepted` False and stable reason codes. A bad
-policy or registry FILE (operator error) raises `TrustConfigError`.
+policy, registry or state FILE (operator error) raises `TrustConfigError`.
 
 Times are unix seconds (u32). A root's validity period is inclusive at both
-ends (`not_before <= t <= not_after`); that is this file format's rule, not a
-wire rule. Revocation effective times follow 12.1.12 rule 7: an entry applies
-at and after its effective time.
+ends (`not_before <= t <= not_after`, with `not_before < not_after`); that is
+this file format's rule, not a wire rule. Revocation effective times follow
+12.1.12 rule 7: an entry applies at and after its effective time.
 
 Standard library only, plus `ant_provenance` and `radiant_p256`.
 Development-only: not constant time.
@@ -45,7 +48,8 @@ import json
 import os
 import re
 import sys
-from dataclasses import dataclass, field
+import time
+from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -53,19 +57,57 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ant_provenance as pv  # noqa: E402
 import radiant_p256 as p256  # noqa: E402
 
-# ── The RadiANT demo root (pinned, permanently test-only) ───────────────────
+# ── Published development keys (pinned, permanently test-only) ──────────────
 #
-# The demo root's PRIVATE KEY IS PUBLISHED (tools/ant_provenance_fixtures.py,
-# docs/provenance-registry.md), so anyone can sign a chain through it under
-# any manufacturer id and any assurance level. It is pinned here by key, not
-# looked up in the registry, so no registry or policy edit can make it
-# eligible: competition mode rejects every chain, revocation list and
-# rollover through it (12.1.3 rule 6, 12.1.12 rule 6, 12.2.9).
+# Their PRIVATE KEYS ARE PUBLISHED (tools/ant_provenance_fixtures.py,
+# docs/provenance-registry.md), so anyone can sign anything under them. They
+# are pinned here by key, not looked up in the registry or a policy, so no
+# registry or policy edit can make them eligible. Competition mode rejects
+# every chain in which any key, at any position, is one of them (12.1.3 rule
+# 6), every revocation list and rollover through the demo root (12.1.12
+# rule 6), and every rollover from or to one of them. The only way past this
+# is TrustContext(development_fixture=True), an explicit, recorded test
+# opt-in that stamps the verdict and receipt "development fixture" and is
+# never eligible. The demo root is refused even then.
+#
+# tools/test_ant_provenance_trust.py asserts this table equals every key the
+# fixtures module names, so a new fixture key cannot be left out.
 
 DEMO_ROOT_KEY = bytes.fromhex(
     "024b4d5e716ee75fdb4f025a9c3cb82868aa4e358a3f4b715e4f35108eb4bab956")
 DEMO_ROOT_KEY_ID = pv.key_id(DEMO_ROOT_KEY)
 DEMO_ROOT_FINGERPRINT = pv.key_fingerprint(DEMO_ROOT_KEY)
+DEVELOPMENT_KEYS = {bytes.fromhex(k): name for k, name in {
+    "024b4d5e716ee75fdb4f025a9c3cb82868aa4e358a3f4b715e4f35108eb4bab956":
+        "demo root",
+    "02819abad54707440fcf91608ea1e06307305c319fa763e00ce52ade980b872df1":
+        "demo batch",
+    "02b7c268d7623a85eea6fe62b78b075a2104189623b4cf5e88f78f9ee2071b7ab6":
+        "demo device 1",
+    "0285b4c39594ca687d6fd10385e4e549d18738e3e24163be32c816ca0914777957":
+        "test root A",
+    "03a8cb50783207e551085667a3272ea699286134f82dbce0fe8f7e9d44a7cee933":
+        "test root S",
+    "033682a87cf9811eccdfad1ba4a9c79c2e7b6dba1d676c57c1696ce6dfa45f711f":
+        "test batch B1",
+    "022c27d2411c0549e4b7174cda838af5c947718c757d723cf2b8bbdf74d37be6af":
+        "test batch B2",
+    "027fc63d769a068320bc6cb5f2303ff55b55d3aaf0abfd89b627fa3da5c393a875":
+        "test batch B3",
+    "0399b9c4a7f20b51bba53748437e98f3091943c6927fdd84216ba540a78eeee5aa":
+        "test device 1",
+    "029aed02730f4b6925bf2c817cc2fe4240b4bf7fff2494ffff2ca644acdc662135":
+        "test device 2",
+    "029a24482ee68c21dc83f3e4999e814562fde21e096f1c26f42d31f0ee0bdecd21":
+        "test device 3",
+    "03a586dc4a092a20b8b60aadca8b0eec2e67ed84768bdc4b848a0c55e6e35cf41e":
+        "test device 4",
+    "021852d60ed10593c780c792845e6ff40af10d8453f0180065ed625a9c81f2cc7b":
+        "test device 5",
+    "021a1fccc41cb1a372cdad22fb7c65058bebde602e31bd081753ae6b2031238a54":
+        "test device 6",
+}.items()}
+assert DEVELOPMENT_KEYS[DEMO_ROOT_KEY] == "demo root"
 DEVELOPMENT_MANUFACTURER = 255          # 12.1.3: 255 = development
 
 MODE_DEMO = "demo"
@@ -74,6 +116,7 @@ MODES = (MODE_DEMO, MODE_COMPETITION)
 
 VERDICT_VALID = "valid"
 VERDICT_DEVELOPMENT = "valid development signature"
+VERDICT_FIXTURE = "development fixture"
 VERDICT_REJECTED = "rejected"
 
 REGISTRY_SCHEMA = "radiant-provenance-registry/1"
@@ -85,6 +128,7 @@ U32_MAX = 0xFFFFFFFF
 
 # Reason codes (stable strings; receipts and tests use them).
 R_MALFORMED = "malformed"
+R_NOT_DEVICE_CERT = "not-a-device-certificate"
 R_BATCH_UNKNOWN = "batch-unknown"
 R_CERT_SIGNATURE = "cert-signature"
 R_CERT_MANUFACTURER = "cert-manufacturer"
@@ -98,10 +142,13 @@ R_ROOT_MANUFACTURER = "root-wrong-manufacturer"
 R_ROOT_VALIDITY = "root-outside-validity"
 R_BATCH_SIGNATURE = "batch-signature"
 R_DEMO_ROOT = "demo-root-in-competition"
+R_DEV_KEY = "development-key-in-competition"
 R_REVOKED_KEY = "revoked-device-key"
 R_REVOKED_CERT = "revoked-certificate"
+R_REVOKED_BATCH_CERT = "revoked-batch-certificate"
 R_REVOKED_BATCH = "revoked-batch-key"
 R_STALE = "revocation-data-stale"
+R_LIST_UNAPPLIED = "revocation-list-not-applied"
 R_SERVING_TYPE = "serving-type-not-permitted"
 R_SIBLING_TYPE = "sibling-type-not-permitted"
 R_SIBLING_SAME = "sibling-same-type-as-serving"
@@ -111,21 +158,51 @@ R_CLASS = "class-not-equipment-type"
 R_REKEY = "rekey-reserved-in-v1"
 R_OUTGOING = "outgoing-root-not-pinned"
 R_OUTGOING_VALIDITY = "outgoing-root-outside-validity"
+R_ROLLOVER_SELF = "successor-is-outgoing-root"
 R_UNSUPPORTED = "unsupported-version"
 R_SIGNER = "signer-not-in-pin-history"
 R_SIGNER_NOT_BEGUN = "signer-validity-not-begun"
 
 # Eligibility reasons (policy, not chain validity).
+E_CHAIN = "chain-not-accepted"
+E_STATEMENT = "statement-not-valid"
 E_CLASS = "class-not-permitted"
 E_ASSURANCE = "assurance-below-policy"
-E_NEGATIVE = "negative-statement"
 E_FIRMWARE = "firmware-blocklisted"
 E_DEVELOPMENT = "development-signature"
+E_NO_POLICY = "no-policy"
+E_LIST_UNAPPLIED = R_LIST_UNAPPLIED
+
+# Vouch rules per bit (12.1.4: the policy gives each bit its rule).
+VOUCH_REFUSE = "refuse"         # refuses the session (standing reference)
+VOUCH_EXCLUDE = "exclude"       # excludes the span (recoverable reference)
+VOUCH_ACCEPT = "accept"         # bench use: accept-negative switch
+VOUCH_RULES = (VOUCH_REFUSE, VOUCH_EXCLUDE, VOUCH_ACCEPT)
+VOUCH_BITS = (0, 1, 2, 3, 4)    # bits 5..7 are reserved and rejected
+STANDING_BITS = (0, 1)
+DEFAULT_VOUCH_RULES = tuple(
+    (bit, VOUCH_REFUSE if bit in STANDING_BITS else VOUCH_EXCLUDE)
+    for bit in VOUCH_BITS)
 
 
 class TrustConfigError(ValueError):
     """A policy, registry or state file is not valid. Operator error, never a
     verdict on a device."""
+
+
+def is_demo_root(key: bytes) -> bool:
+    return bytes(key) == DEMO_ROOT_KEY
+
+
+def is_development_key(key: bytes) -> bool:
+    return bytes(key) in DEVELOPMENT_KEYS
+
+
+def list_identity(lst: pv.RevocationList) -> bytes:
+    """12.1.12 rule 3: a list's identity is SHA-256 of its signing input
+    (label, header and entries, never the signature), so a malleated
+    signature is the same list."""
+    return p256.sha256(lst.signing_input())
 
 
 # ── Small helpers ───────────────────────────────────────────────────────────
@@ -148,7 +225,7 @@ def load_json(path) -> object:
         raise TrustConfigError("%s: %s" % (path, exc)) from exc
     try:
         return json.loads(text, object_pairs_hook=_strict_pairs)
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, ValueError) as exc:
         raise TrustConfigError("%s: not JSON: %s" % (path, exc)) from exc
 
 
@@ -164,19 +241,23 @@ def _keys(obj, what, required, optional=()):
                                "be silently ignored)" % (what, unknown))
 
 
+def _is_int(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _int(obj, key, what, lo=0, hi=U32_MAX):
     value = obj[key]
-    if not isinstance(value, int) or isinstance(value, bool) or \
-            not lo <= value <= hi:
+    if not _is_int(value) or not lo <= value <= hi:
         raise TrustConfigError("%s %r must be an integer in %d..%d"
                                % (what, key, lo, hi))
     return value
 
 
-def _str(obj, key, what):
+def _str(obj, key, what, nonempty=False):
     value = obj[key]
-    if not isinstance(value, str):
-        raise TrustConfigError("%s %r must be a string" % (what, key))
+    if not isinstance(value, str) or (nonempty and not value.strip()):
+        raise TrustConfigError("%s %r must be a%s string"
+                               % (what, key, " non-empty" if nonempty else ""))
     return value
 
 
@@ -187,18 +268,28 @@ def _bool(obj, key, what):
     return value
 
 
-_HEX = re.compile(r"^(?:[0-9a-f]{2})*$")
+_HEX = re.compile(r"(?:[0-9a-f]{2})*")
+_DECIMAL = re.compile(r"0|[1-9][0-9]*")       # ASCII, canonical
 
 
 def _hex(obj, key, what, length=None):
     text = _str(obj, key, what)
-    if not _HEX.match(text):
+    if not _HEX.fullmatch(text):
         raise TrustConfigError("%s %r must be lower-case hex" % (what, key))
     data = bytes.fromhex(text)
     if length is not None and len(data) != length:
         raise TrustConfigError("%s %r is %d bytes, not %d"
                                % (what, key, len(data), length))
     return data
+
+
+def _canonical_id(text: str, what: str, hi: int) -> int:
+    """A canonical ASCII decimal (no sign, no leading zero) up to `hi`."""
+    if not isinstance(text, str) or not _DECIMAL.fullmatch(text) or \
+            int(text) > hi:
+        raise TrustConfigError("%s %r is not a canonical decimal in 0..%d"
+                               % (what, text, hi))
+    return int(text)
 
 
 def _point(data: bytes, what: str) -> bytes:
@@ -210,18 +301,15 @@ def _point(data: bytes, what: str) -> bytes:
     return data
 
 
-def is_demo_root(key: bytes) -> bool:
-    return bytes(key) == DEMO_ROOT_KEY
-
-
 # ── Root pins (policy) ──────────────────────────────────────────────────────
 
 
 @dataclass(frozen=True)
 class RootPin:
     """One root in a pin set. `pinned` False keeps a root in the pin HISTORY
-    (rotated out or unpinned for compromise): it then trusts no chain, but the
-    revocation lists it signed still pass 12.1.12 rule 1."""
+    (rotated out or unpinned for compromise): it then trusts no chain and
+    counts toward no freshness minimum, but the revocation lists it signed
+    still pass 12.1.12 rule 1."""
 
     manufacturer_id: int
     key: bytes
@@ -235,8 +323,11 @@ class RootPin:
         pv._compressed_key(self.key, "root key")
         pv._uint(self.not_before, 32, "not_before")
         pv._uint(self.not_after, 32, "not_after")
-        if self.not_before > self.not_after:
-            raise pv.MalformedError("root validity ends before it begins")
+        if not self.not_before < self.not_after:
+            raise pv.MalformedError("root validity needs not_before < "
+                                    "not_after")
+        if not isinstance(self.pinned, bool):
+            raise TypeError("pinned is a bool")
 
     @property
     def key_id(self) -> bytes:
@@ -264,8 +355,9 @@ class RootPin:
         key = _point(_hex(obj, "key", what, pv.COMPRESSED_LEN), what + " key")
         nb = _int(obj, "not_before", what)
         na = _int(obj, "not_after", what)
-        if nb > na:
-            raise TrustConfigError("%s validity ends before it begins" % what)
+        if not nb < na:
+            raise TrustConfigError("%s validity needs not_before < not_after"
+                                   % what)
         return cls(_int(obj, "manufacturer_id", what, 0, 0xFFFF), key, nb, na,
                    _bool(obj, "pinned", what),
                    _str(obj, "note", what) if "note" in obj else "")
@@ -276,36 +368,52 @@ class RootPin:
 
 @dataclass(frozen=True)
 class Withdrawal:
-    """An explicit, recorded platform action lifting one revocation entry
-    (12.1.12 rule 3). Receipts record every withdrawal they relied on."""
+    """An explicit, recorded platform action lifting ONE revocation entry
+    (12.1.12 rule 3): named by its list (the list's identity, the hash of its
+    signing input) and the entry's kind and identifier. The same identifier
+    in any other list still applies. Receipts record every withdrawal they
+    relied on."""
 
-    manufacturer_id: int
+    list_hash: bytes
     kind: int
     identifier: bytes
     reason: str
 
-    def matches(self, mfr: int, kind: int, identifier: bytes) -> bool:
-        return (self.manufacturer_id == mfr and self.kind == kind
+    def __post_init__(self):
+        pv._exact(self.list_hash, 32, "withdrawal list hash")
+        if not _is_int(self.kind) or self.kind not in (1, 2, 3):
+            raise pv.MalformedError("a withdrawal lifts a kind 1, 2 or 3 entry")
+        pv._exact(self.identifier, 32, "withdrawal identifier")
+        if not isinstance(self.reason, str) or not self.reason.strip():
+            raise pv.MalformedError("a withdrawal states its reason")
+
+    def matches(self, list_hash: bytes, kind: int, identifier: bytes) -> bool:
+        return (self.list_hash == list_hash and self.kind == kind
                 and self.identifier == identifier)
 
     def to_obj(self) -> dict:
-        return {"manufacturer_id": self.manufacturer_id, "kind": self.kind,
+        return {"list": self.list_hash.hex(), "kind": self.kind,
                 "identifier": self.identifier.hex(), "reason": self.reason}
 
     @classmethod
     def from_obj(cls, obj) -> "Withdrawal":
         what = "withdrawal"
-        _keys(obj, what, ("manufacturer_id", "kind", "identifier", "reason"))
-        kind = _int(obj, "kind", what, 1, 3)
-        return cls(_int(obj, "manufacturer_id", what, 0, 0xFFFF), kind,
-                   _hex(obj, "identifier", what, 32), _str(obj, "reason", what))
+        _keys(obj, what, ("list", "kind", "identifier", "reason"))
+        return cls(_hex(obj, "list", what, 32), _int(obj, "kind", what, 1, 3),
+                   _hex(obj, "identifier", what, 32),
+                   _str(obj, "reason", what, nonempty=True))
 
 
 STALE_ACTIONS = ("reject", "report")
 POLICY_KEYS = ("schema", "name", "version", "roots")
-POLICY_OPTIONAL = ("note", "classes", "min_assurance", "accept_negative",
+POLICY_OPTIONAL = ("note", "classes", "min_assurance", "vouch_rules",
                    "firmware_blocklist", "revocation_min_sequence",
                    "stale_revocations", "withdrawals")
+
+
+def _canonical_bytes(obj) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False).encode("utf-8")
 
 
 @dataclass(frozen=True)
@@ -323,12 +431,27 @@ class Policy:
     roots: tuple
     classes: tuple = (pv.CLASS_TRAINER, pv.CLASS_POWER_METER)
     min_assurance: int = 0
-    accept_negative: bool = False
+    vouch_rules: tuple = DEFAULT_VOUCH_RULES   # ((bit, rule), ...) bits 0..4
     firmware_blocklist: tuple = ()
-    revocation_min_sequence: tuple = ()     # ((mfr, min sequence), ...)
+    revocation_min_sequence: tuple = ()        # ((mfr, minimum), ...)
     stale_revocations: str = "reject"
     withdrawals: tuple = ()
     note: str = ""
+
+    def __post_init__(self):
+        rules = dict(self.vouch_rules)
+        if sorted(rules) != list(VOUCH_BITS) or len(rules) != len(
+                self.vouch_rules) or any(r not in VOUCH_RULES
+                                         for r in rules.values()):
+            raise pv.MalformedError("vouch_rules names each of bits 0..4 once "
+                                    "with one of %s" % (VOUCH_RULES,))
+        mins = [m for m, _s in self.revocation_min_sequence]
+        if len(set(mins)) != len(mins):
+            raise pv.MalformedError("revocation_min_sequence names a "
+                                    "manufacturer twice")
+        if self.stale_revocations not in STALE_ACTIONS:
+            raise pv.MalformedError("stale_revocations is one of %s"
+                                    % (STALE_ACTIONS,))
 
     def pins(self) -> tuple:
         return tuple(self.roots)
@@ -339,6 +462,9 @@ class Policy:
                 return seq
         return None
 
+    def vouch_rule(self, bit: int) -> str:
+        return dict(self.vouch_rules)[bit]
+
     def to_obj(self) -> dict:
         obj = {"schema": POLICY_SCHEMA, "name": self.name,
                "version": self.version}
@@ -347,13 +473,18 @@ class Policy:
         obj["roots"] = [r.to_obj() for r in self.roots]
         obj["classes"] = list(self.classes)
         obj["min_assurance"] = self.min_assurance
-        obj["accept_negative"] = self.accept_negative
+        obj["vouch_rules"] = {str(b): r for b, r in self.vouch_rules}
         obj["firmware_blocklist"] = [f.hex() for f in self.firmware_blocklist]
         obj["revocation_min_sequence"] = {
             str(m): s for m, s in self.revocation_min_sequence}
         obj["stale_revocations"] = self.stale_revocations
         obj["withdrawals"] = [w.to_obj() for w in self.withdrawals]
         return obj
+
+    def digest(self) -> bytes:
+        """SHA-256 of the canonical policy bytes (sorted keys, no spaces,
+        UTF-8), as the receipt records it."""
+        return p256.sha256(_canonical_bytes(self.to_obj()))
 
     @classmethod
     def from_obj(cls, obj) -> "Policy":
@@ -376,16 +507,30 @@ class Policy:
         if "classes" in obj:
             classes = obj["classes"]
             if not isinstance(classes, list) or not all(
-                    isinstance(c, int) and not isinstance(c, bool)
-                    and c in pv.DEFINED_CLASSES for c in classes):
+                    _is_int(c) and c in pv.DEFINED_CLASSES for c in classes):
                 raise TrustConfigError("policy classes are defined classes "
                                        "%s" % (pv.DEFINED_CLASSES,))
             kw["classes"] = tuple(classes)
         if "min_assurance" in obj:
             kw["min_assurance"] = _int(obj, "min_assurance", what, 0,
                                        pv.ASSURANCE_MAX)
-        if "accept_negative" in obj:
-            kw["accept_negative"] = _bool(obj, "accept_negative", what)
+        if "vouch_rules" in obj:
+            rules = obj["vouch_rules"]
+            if not isinstance(rules, dict):
+                raise TrustConfigError("vouch_rules maps a bit to a rule")
+            out = []
+            for k in rules:
+                bit = _canonical_id(k, "vouch_rules bit", 7)
+                if bit not in VOUCH_BITS:
+                    raise TrustConfigError("vouch bit %d is reserved" % bit)
+                rule = _str(rules, k, "vouch rule")
+                if rule not in VOUCH_RULES:
+                    raise TrustConfigError("vouch rule %r is not one of %s"
+                                           % (rule, VOUCH_RULES))
+                out.append((bit, rule))
+            merged = dict(DEFAULT_VOUCH_RULES)
+            merged.update(out)
+            kw["vouch_rules"] = tuple(sorted(merged.items()))
         if "firmware_blocklist" in obj:
             lst = obj["firmware_blocklist"]
             if not isinstance(lst, list):
@@ -399,10 +544,12 @@ class Policy:
                                        "manufacturer id to a sequence")
             out = []
             for k in seqs:
-                if not re.fullmatch(r"[0-9]+", k) or int(k) > 0xFFFF:
-                    raise TrustConfigError("revocation_min_sequence key %r is "
-                                           "a manufacturer id" % k)
-                out.append((int(k), _int(seqs, k, "minimum sequence")))
+                mfr = _canonical_id(k, "revocation_min_sequence manufacturer",
+                                    0xFFFF)
+                out.append((mfr, _int(seqs, k, "minimum sequence", 1)))
+            if len({m for m, _s in out}) != len(out):
+                raise TrustConfigError("revocation_min_sequence names a "
+                                       "manufacturer twice")
             kw["revocation_min_sequence"] = tuple(sorted(out))
         if "stale_revocations" in obj:
             action = _str(obj, "stale_revocations", what)
@@ -417,8 +564,11 @@ class Policy:
                                       for w in obj["withdrawals"])
         if "note" in obj:
             kw["note"] = _str(obj, "note", what)
-        return cls(_str(obj, "name", what), _str(obj, "version", what), roots,
-                   **kw)
+        try:
+            return cls(_str(obj, "name", what, nonempty=True),
+                       _str(obj, "version", what, nonempty=True), roots, **kw)
+        except pv.MalformedError as exc:
+            raise TrustConfigError(str(exc)) from exc
 
     @classmethod
     def load(cls, path) -> "Policy":
@@ -436,7 +586,7 @@ REGISTRY_BATCH_KEYS = ("cert",)
 REGISTRY_BATCH_OPTIONAL = ("note",)
 REGISTRY_LIST_KEYS = ("list",)
 REGISTRY_LIST_OPTIONAL = ("note",)
-REGISTRY_FILE = re.compile(r"^(\d{5})-[a-z0-9][a-z0-9-]*\.json$")
+REGISTRY_FILE = re.compile(r"([0-9]{5})-[a-z0-9][a-z0-9-]*\.json")
 REGISTRY_SKIP = ("schema.json",)
 
 
@@ -492,8 +642,9 @@ def parse_registry_entry(obj, path="<registry>") -> RegistryEntry:
         if _hex(r, "key_id", w, 8) != pv.key_id(key):
             raise TrustConfigError("%s: key_id is not SHA-256(key)[0..7]" % w)
         nb, na = _int(r, "not_before", w), _int(r, "not_after", w)
-        if nb > na:
-            raise TrustConfigError("%s: validity ends before it begins" % w)
+        if not nb < na:
+            raise TrustConfigError("%s: validity needs not_before < "
+                                   "not_after" % w)
         rollover = _hex(r, "rollover", w, pv.ROLLOVER_LEN) \
             if "rollover" in r else b""
         roots.append(RegistryRoot(mfr, key, nb, na, rollover,
@@ -549,74 +700,92 @@ class Registry:
         return tuple(lst for e in self.entries for lst in e.revocations)
 
 
+# Rule names of check_registry (each error starts with "[rule] ").
+RULE_FILE_NAME = "file-name"
+RULE_PARSE = "parse"
+RULE_DUP_MANUFACTURER = "duplicate-manufacturer"
+RULE_DEVELOPMENT_ONLY = "development-only"
+RULE_NO_ROOT = "no-root"
+RULE_DUP_ROOT = "duplicate-root"
+RULE_DEMO_ROOT = "demo-root"
+RULE_ROLLOVER = "rollover"
+RULE_BATCH = "batch"
+RULE_LIST = "revocation-list"
+RULE_SEQUENCE = "duplicate-sequence"
+
+
 def check_registry(*directories) -> list:
     """Every rule `scripts/check_provenance_registry.py` enforces. Returns
-    error strings (empty = clean). Rules: docs/provenance-registry.md."""
+    error strings, each prefixed with its rule name in brackets (empty =
+    clean). Rules: docs/provenance-registry.md."""
     errors = []
+
+    def err(rule, text):
+        errors.append("[%s] %s" % (rule, text))
+
     entries = []
     for d in directories:
         try:
             files = registry_files(d)
         except TrustConfigError as exc:
-            errors.append(str(exc))
+            err(RULE_PARSE, str(exc))
             continue
         for path in files:
-            m = REGISTRY_FILE.match(path.name)
+            m = REGISTRY_FILE.fullmatch(path.name)
             if not m:
-                errors.append("%s: file name is NNNNN-slug.json (the "
-                              "manufacturer id in five digits)" % path)
+                err(RULE_FILE_NAME, "%s: file name is NNNNN-slug.json (the "
+                    "manufacturer id in five digits)" % path)
             try:
                 entry = parse_registry_entry(load_json(path), path)
             except TrustConfigError as exc:
-                errors.append("%s: %s" % (path, exc))
+                err(RULE_PARSE, "%s: %s" % (path, exc))
                 continue
             if m and int(m.group(1)) != entry.manufacturer_id:
-                errors.append("%s: file name says manufacturer %s, the file "
-                              "says %d" % (path, m.group(1),
-                                           entry.manufacturer_id))
+                err(RULE_FILE_NAME, "%s: file name says manufacturer %s, the "
+                    "file says %d" % (path, m.group(1), entry.manufacturer_id))
             entries.append((Path(d), entry))
     seen_mfr = {}
     seen_key = {}
     for d, e in entries:
         where = e.path
         if (d, e.manufacturer_id) in seen_mfr:
-            errors.append("%s: manufacturer %d already has %s"
-                          % (where, e.manufacturer_id,
-                             seen_mfr[(d, e.manufacturer_id)]))
+            err(RULE_DUP_MANUFACTURER, "%s: manufacturer %d already has %s"
+                % (where, e.manufacturer_id, seen_mfr[(d, e.manufacturer_id)]))
         seen_mfr[(d, e.manufacturer_id)] = where
         dev = e.manufacturer_id == DEVELOPMENT_MANUFACTURER
         if e.development_only != dev:
-            errors.append("%s: development_only must be %s for manufacturer "
-                          "%d (255 is ANT's development id)"
-                          % (where, str(dev).lower(), e.manufacturer_id))
+            err(RULE_DEVELOPMENT_ONLY, "%s: development_only must be %s for "
+                "manufacturer %d (255 is ANT's development id)"
+                % (where, str(dev).lower(), e.manufacturer_id))
         if not e.roots:
-            errors.append("%s: lists no root" % where)
+            err(RULE_NO_ROOT, "%s: lists no root" % where)
         roots_by_id = {}
         for r in e.roots:
             other = seen_key.get((d, r.key))
             if other:
-                errors.append("%s: root %s is already listed in %s"
-                              % (where, r.key_id.hex(), other))
+                err(RULE_DUP_ROOT, "%s: root %s is already listed in %s"
+                    % (where, r.key_id.hex(), other))
             seen_key[(d, r.key)] = where
             if r.key_id in roots_by_id:
-                errors.append("%s: two roots share key id %s"
-                              % (where, r.key_id.hex()))
+                err(RULE_DUP_ROOT, "%s: two roots share key id %s"
+                    % (where, r.key_id.hex()))
             roots_by_id[r.key_id] = r
-            if is_demo_root(r.key) and not dev:
-                errors.append("%s: the RadiANT demo root is listed under "
-                              "manufacturer %d; it belongs to 255 only"
-                              % (where, e.manufacturer_id))
+            if is_development_key(r.key) and not dev:
+                err(RULE_DEMO_ROOT, "%s: published development key %s (%s) is "
+                    "listed under manufacturer %d; it belongs to 255 only"
+                    % (where, r.key_id.hex(), DEVELOPMENT_KEYS[r.key],
+                       e.manufacturer_id))
         if dev and DEMO_ROOT_KEY_ID not in roots_by_id:
-            errors.append("%s: the development entry must publish the RadiANT "
-                          "demo root %s" % (where, DEMO_ROOT_KEY.hex()))
+            err(RULE_DEMO_ROOT, "%s: the development entry must publish the "
+                "RadiANT demo root %s" % (where, DEMO_ROOT_KEY.hex()))
         for r in e.roots:
             if not r.rollover:
                 continue
             try:
                 ro = pv.Rollover.decode(r.rollover)
             except pv.MalformedError as exc:
-                errors.append("%s: root %s rollover: %s"
-                              % (where, r.key_id.hex(), exc))
+                err(RULE_ROLLOVER, "%s: root %s rollover: %s"
+                    % (where, r.key_id.hex(), exc))
                 continue
             prev = roots_by_id.get(ro.outgoing_key_id)
             problems = []
@@ -635,42 +804,42 @@ def check_registry(*directories) -> list:
                 problems.append("signature does not verify under the outgoing "
                                 "root and label_rollover")
             for p in problems:
-                errors.append("%s: root %s rollover %s"
-                              % (where, r.key_id.hex(), p))
+                err(RULE_ROLLOVER, "%s: root %s rollover %s"
+                    % (where, r.key_id.hex(), p))
         for i, b in enumerate(e.batches):
             tag = "%s: batch %d (%s)" % (where, i,
                                          pv.key_id(b.public_key).hex())
             if b.manufacturer_id != e.manufacturer_id:
-                errors.append("%s names manufacturer %d"
-                              % (tag, b.manufacturer_id))
+                err(RULE_BATCH, "%s names manufacturer %d"
+                    % (tag, b.manufacturer_id))
             root = roots_by_id.get(b.issuer_key_id)
             if root is None:
-                errors.append("%s: issuer %s is not a root of this "
-                              "manufacturer" % (tag, b.issuer_key_id.hex()))
+                err(RULE_BATCH, "%s: issuer %s is not a root of this "
+                    "manufacturer" % (tag, b.issuer_key_id.hex()))
             elif not b.verify(root.key):
-                errors.append("%s: signature does not verify under root %s "
-                              "and label_batch" % (tag, root.key_id.hex()))
+                err(RULE_BATCH, "%s: signature does not verify under root %s "
+                    "and label_batch" % (tag, root.key_id.hex()))
         sequences = {}
         for i, raw in enumerate(e.revocations):
             tag = "%s: revocation list %d" % (where, i)
             try:
                 lst = pv.RevocationList.decode(raw)
             except pv.ProvenanceError as exc:
-                errors.append("%s: %s" % (tag, exc))
+                err(RULE_LIST, "%s: %s" % (tag, exc))
                 continue
             if lst.manufacturer_id != e.manufacturer_id:
-                errors.append("%s names manufacturer %d"
-                              % (tag, lst.manufacturer_id))
+                err(RULE_LIST, "%s names manufacturer %d"
+                    % (tag, lst.manufacturer_id))
             root = roots_by_id.get(lst.signer_key_id)
             if root is None:
-                errors.append("%s: signer %s is not a root of this "
-                              "manufacturer" % (tag, lst.signer_key_id.hex()))
+                err(RULE_LIST, "%s: signer %s is not a root of this "
+                    "manufacturer" % (tag, lst.signer_key_id.hex()))
             elif not lst.verify(root.key):
-                errors.append("%s: signature does not verify under root %s "
-                              "and label_revoke" % (tag, root.key_id.hex()))
+                err(RULE_LIST, "%s: signature does not verify under root %s "
+                    "and label_revoke" % (tag, root.key_id.hex()))
             if lst.sequence in sequences:
-                errors.append("%s: sequence %d repeats list %d"
-                              % (tag, lst.sequence, sequences[lst.sequence]))
+                err(RULE_SEQUENCE, "%s: sequence %d repeats list %d"
+                    % (tag, lst.sequence, sequences[lst.sequence]))
             sequences[lst.sequence] = i
     return errors
 
@@ -684,7 +853,8 @@ class AppliedList:
     sequence: int
     issued: int
     signer_key_id: bytes
-    list_hash: bytes             # SHA-256 of the encoded list
+    signer_key: bytes            # the pinned root whose signature held
+    list_hash: bytes             # identity: SHA-256 of the signing input
     first_applied: int
     entries: tuple               # ((kind, effective, identifier), ...) kinds 1..3
     data: bytes
@@ -705,6 +875,7 @@ class ApplyOutcome:
     reasons: tuple = ()
     reported: tuple = ()
     applied: AppliedList | None = None
+    list_hash: bytes = b""
 
     @property
     def accepted(self) -> bool:
@@ -731,11 +902,10 @@ class RevocationSet:
             raise ValueError("mode is one of %s" % (MODES,))
         self.mode = mode
         self.pin_history = tuple(pin_history)
-        self._lists = {}             # list_hash -> AppliedList
+        self._lists = {}             # list identity -> AppliedList
         self.reported = []           # human-readable reports, in order
         self.root_reports = []       # kind 4: (mfr, root key id, eff, seq)
 
-    # The list as applied, in a canonical order.
     @property
     def lists(self) -> tuple:
         return tuple(sorted(self._lists.values(),
@@ -757,11 +927,6 @@ class RevocationSet:
             for kind, eff, ident in a.entries:
                 yield kind, eff, ident, a
 
-    def max_sequence(self, mfr: int):
-        seqs = [a.sequence for a in self._lists.values()
-                if a.manufacturer_id == mfr]
-        return max(seqs) if seqs else None
-
     def _signers(self, mfr: int, key_id: bytes):
         return [p for p in self.pin_history
                 if p.manufacturer_id == mfr and p.key_id == key_id]
@@ -778,7 +943,6 @@ class RevocationSet:
                              "its header")
         version, mfr, signer_id = head
         if version != 1:
-            # Rule 1: a list whose version is not 1 is ignored and reported.
             return self._out("ignored", (R_UNSUPPORTED,),
                              "revocation list version %d (manufacturer %d) "
                              "ignored" % (version, mfr))
@@ -786,8 +950,6 @@ class RevocationSet:
         try:
             lst = pv.RevocationList.decode(data)
         except pv.MalformedError as exc:
-            # A malformed entry rejects the list whole, and it is reported
-            # with whether its signature held (a bad signer or a bug).
             sig_ok = any(pv.verify(p.key, pv.LABELS["label_revoke"]
                                    + data[:-pv.SIG_LEN], data[-pv.SIG_LEN:])
                          for p in signers) if len(data) > pv.SIG_LEN else False
@@ -796,11 +958,12 @@ class RevocationSet:
                              "rejected whole: %s (signature %s)"
                              % (mfr, signer_id.hex(), exc,
                                 "valid" if sig_ok else "not valid"))
+        ident = list_identity(lst)
         if not signers:
             return self._out("ignored", (R_SIGNER,),
                              "revocation list seq %d: signer %s was never "
                              "pinned for manufacturer %d"
-                             % (lst.sequence, signer_id.hex(), mfr))
+                             % (lst.sequence, signer_id.hex(), mfr), ident)
         reasons = []
         for pin in signers:
             if pin.demo and self.mode == MODE_COMPETITION:
@@ -812,22 +975,25 @@ class RevocationSet:
             if not lst.verify(pin.key):
                 reasons.append(R_SIGNATURE)
                 continue
-            return self._accept(lst, data, now if first_applied is None
+            return self._accept(lst, ident, pin, data,
+                                now if first_applied is None
                                 else first_applied)
-        return self._out("ignored", tuple(dict.fromkeys(reasons)),
+        reasons = tuple(dict.fromkeys(reasons))
+        return self._out("ignored", reasons,
                          "revocation list seq %d from manufacturer %d "
                          "ignored: %s" % (lst.sequence, mfr,
-                                          ", ".join(dict.fromkeys(reasons))))
+                                          ", ".join(reasons)), ident)
 
-    def _out(self, status, reasons, message):
+    def _out(self, status, reasons, message, ident=b""):
         self.reported.append(message)
-        return ApplyOutcome(status, tuple(reasons), (message,))
+        return ApplyOutcome(status, tuple(reasons), (message,), None, ident)
 
-    def _accept(self, lst: pv.RevocationList, data: bytes, when: int):
-        digest = p256.sha256(data)
-        reported = []
-        kept = []
-        roots = []
+    def _accept(self, lst, ident, pin, data, when):
+        if ident in self._lists:
+            # Same signing input (a malleated signature is the same list).
+            return ApplyOutcome("already-applied", (), (),
+                                self._lists[ident], ident)
+        reported, kept, roots = [], [], []
         for e in lst.entries:
             if e.kind == pv.REVOKE_ROOT_KEY_ID:
                 # Rule 4: reported to the platform, never applied by a list.
@@ -844,18 +1010,14 @@ class RevocationSet:
                 reported.append("manufacturer %d list seq %d entry kind %d "
                                 "is unknown: skipped"
                                 % (lst.manufacturer_id, lst.sequence, e.kind))
-        if digest in self._lists:
-            return ApplyOutcome("already-applied", (), (),
-                                self._lists[digest])
         applied = AppliedList(lst.manufacturer_id, lst.sequence, lst.issued,
-                              bytes(lst.signer_key_id), digest, when,
+                              bytes(lst.signer_key_id), pin.key, ident, when,
                               tuple(kept), data)
-        self._lists[digest] = applied
+        self._lists[ident] = applied
         self.root_reports.extend(roots)
         self.reported.extend(reported)
-        return ApplyOutcome("applied", (), tuple(reported), applied)
+        return ApplyOutcome("applied", (), tuple(reported), applied, ident)
 
-    # State file: what was applied and when it was first applied.
     def to_obj(self) -> dict:
         return {"schema": STATE_SCHEMA,
                 "lists": [{"list": a.data.hex(),
@@ -863,17 +1025,25 @@ class RevocationSet:
                           for a in self.lists]}
 
     def restore(self, obj) -> list:
-        """Re-apply a state file's lists at their recorded times."""
+        """Re-apply a state file's lists at their recorded times. A stored
+        list that does not apply is a TrustConfigError: saved state is never
+        dropped or rewritten away (12.1.12 rule 5)."""
         _keys(obj, "revocation state", ("schema", "lists"))
         if obj["schema"] != STATE_SCHEMA:
             raise TrustConfigError("state schema %r" % obj["schema"])
+        if not isinstance(obj["lists"], list):
+            raise TrustConfigError("state lists is a list")
         outcomes = []
         for i, item in enumerate(obj["lists"]):
             w = "state list %d" % i
             _keys(item, w, ("list", "first_applied"))
             when = _int(item, "first_applied", w)
-            outcomes.append(self.apply(_hex(item, "list", w), when,
-                                       first_applied=when))
+            out = self.apply(_hex(item, "list", w), when, first_applied=when)
+            if not out.accepted:
+                raise TrustConfigError("%s cannot be restored (%s): saved "
+                                       "revocation state is never dropped"
+                                       % (w, ", ".join(out.reasons)))
+            outcomes.append(out)
         return outcomes
 
 
@@ -894,6 +1064,8 @@ class ChainResult:
     revocation_lists: tuple = ()
     withdrawals_relied_on: tuple = ()
     reported: tuple = ()
+    freshness: dict | None = None
+    development_keys: tuple = ()      # names of published keys in the chain
 
     @property
     def key_fingerprint(self) -> bytes | None:
@@ -916,10 +1088,12 @@ class ChainResult:
             obj["batch_hash"] = self.batch.hash().hex()
         if self.root is not None:
             obj["root_key_id"] = self.root.key_id.hex()
+        obj["development_keys"] = list(self.development_keys)
         obj["revocation_lists"] = [a.to_receipt()
                                    for a in self.revocation_lists]
         obj["withdrawals_relied_on"] = [w.to_obj()
                                         for w in self.withdrawals_relied_on]
+        obj["freshness"] = self.freshness
         obj["reported"] = list(self.reported)
         return obj
 
@@ -933,6 +1107,16 @@ class StatementResult:
     negative: bool = False
     statement: object = None
     statement_hash: bytes = b""
+
+    @property
+    def vouch(self) -> int:
+        """Vouch bits the object reports (close: manifest | since open)."""
+        if self.statement is None:
+            return 0
+        v = self.statement.manifest.vouch
+        if self.subtype == pv.STATEMENT_CLOSE:
+            v |= self.statement.tail.vouch_since_open
+        return v
 
     def to_obj(self) -> dict:
         obj = {"valid": self.valid, "reasons": list(self.reasons),
@@ -993,20 +1177,26 @@ def check_channels(cert: pv.Certificate, serving: pv.ChannelId | None,
 
 
 class TrustContext:
-    """What one verifier trusts.
+    """What one verifier trusts, on one verifier clock `now`.
 
     * Competition mode requires a policy and takes its pins from the policy
       alone; batch certificates and revocation lists still come from the
       registry (root-signed, so the registry is only the courier) and from
-      `extra_batches` / `apply_revocations()`.
+      `extra_batches` / `apply_revocations()`. Every published development
+      key is refused at every chain position, unless the caller passes
+      `development_fixture=True`, a recorded test opt-in: such a chain is
+      stamped "development fixture" and is never eligible. The demo root is
+      refused even then. A list given to a competition verifier that is not
+      applied fails every chain check (12.1.12 rule 5).
     * Demo mode trusts the registry's roots, the policy's (if one is given)
-      and the demo root, and reports a demo-root chain as "valid development
-      signature". Nothing in demo mode is eligible.
+      and the demo root. Every accepted chain is "valid development
+      signature" and nothing is eligible.
     """
 
     def __init__(self, mode: str, *, policy: Policy | None = None,
                  registry: Registry | None = None, extra_batches=(),
-                 revocations: RevocationSet | None = None):
+                 revocations: RevocationSet | None = None,
+                 now: int | None = None, development_fixture: bool = False):
         if mode not in MODES:
             raise TrustConfigError("mode is one of %s" % (MODES,))
         if mode == MODE_COMPETITION and policy is None:
@@ -1014,6 +1204,9 @@ class TrustContext:
                                    "policy file (12.2.9)")
         self.mode = mode
         self.policy = policy
+        self.development_fixture = bool(development_fixture)
+        self.now = int(time.time()) if now is None else now
+        pv._uint(self.now, 32, "verifier clock")
         self.registry = registry or Registry(())
         pins = list(policy.pins()) if policy else []
         if mode == MODE_DEMO:
@@ -1026,18 +1219,47 @@ class TrustContext:
                 pins.append(RootPin(DEVELOPMENT_MANUFACTURER, DEMO_ROOT_KEY,
                                     0, U32_MAX, True, "pinned demo root"))
         self.pins = tuple(pins)
+        for b in extra_batches:
+            if not isinstance(b, pv.Certificate) or not b.batch:
+                raise TrustConfigError("extra_batches holds batch "
+                                       "certificates (batch=True) only")
         self.batches = tuple(self.registry.batches()) + tuple(extra_batches)
-        self.revocations = revocations or RevocationSet(self.pins, mode)
+        if revocations is None:
+            revocations = RevocationSet(self.pins, mode)
+        elif revocations.mode != mode or \
+                set(revocations.pin_history) != set(self.pins):
+            raise TrustConfigError("the revocation set was built for another "
+                                   "mode or pin history")
+        self.revocations = revocations
+        self.unapplied = []          # [{"source", "status", "reasons", ...}]
 
     @property
     def competition(self) -> bool:
         return self.mode == MODE_COMPETITION
 
-    def apply_revocations(self, lists, now: int) -> list:
-        return [self.revocations.apply(data, now) for data in lists]
+    # ── Revocation input ────────────────────────────────────────────────────
 
-    def apply_registry_revocations(self, now: int) -> list:
-        return self.apply_revocations(self.registry.revocation_lists(), now)
+    def apply_revocations(self, lists, now: int | None = None,
+                          source: str = "supplied") -> list:
+        now = self.now if now is None else now
+        outcomes = []
+        for data in lists:
+            out = self.revocations.apply(data, now)
+            if not out.accepted:
+                self.unapplied.append({
+                    "source": source, "status": out.status,
+                    "reasons": list(out.reasons),
+                    "list_hash": out.list_hash.hex() if out.list_hash
+                    else None})
+            outcomes.append(out)
+        return outcomes
+
+    def apply_registry_revocations(self, now: int | None = None) -> list:
+        return self.apply_revocations(self.registry.revocation_lists(), now,
+                                      "registry")
+
+    def restore_state(self, obj) -> list:
+        return self.revocations.restore(obj)
 
     # ── 12.1.3 chain ────────────────────────────────────────────────────────
 
@@ -1049,17 +1271,14 @@ class TrustContext:
         pv._uint(race_time, 32, "race time")
         if isinstance(cert, pv.Certificate):
             if cert.batch:
-                return self._reject((R_MALFORMED,), "a batch certificate is "
-                                    "not a device certificate", race_time)
-            try:
-                cert = pv.Certificate.decode(cert.encode())
-            except pv.MalformedError as exc:
-                return self._reject((R_MALFORMED,), str(exc), race_time)
-        else:
-            try:
-                cert = pv.Certificate.decode(cert)
-            except pv.MalformedError as exc:
-                return self._reject((R_MALFORMED,), str(exc), race_time)
+                return self._reject((R_NOT_DEVICE_CERT,), "a batch "
+                                    "certificate is not a device certificate",
+                                    race_time)
+            cert = cert.encode() if len(cert.signature) == pv.SIG_LEN else b""
+        try:
+            cert = pv.Certificate.decode(cert)
+        except (pv.MalformedError, TypeError) as exc:
+            return self._reject((R_MALFORMED,), str(exc), race_time)
 
         batches = [b for b in self.batches
                    if pv.key_id(b.public_key) == cert.issuer_key_id]
@@ -1067,7 +1286,7 @@ class TrustContext:
             return self._reject((R_BATCH_UNKNOWN,),
                                 "no batch certificate for issuer key id %s"
                                 % cert.issuer_key_id.hex(), race_time, cert)
-        reasons, details = [], []
+        reasons, details, rejected = [], [], []
         for batch in batches:
             r = self._device_under_batch(cert, batch)
             if r:
@@ -1091,8 +1310,18 @@ class TrustContext:
                 if r:
                     reasons += r
                     continue
-                return self._finish(cert, batch, root, race_time, serving,
-                                    sibling)
+                result = self._finish(cert, batch, root, race_time, serving,
+                                      sibling)
+                if result.accepted:
+                    return result
+                rejected.append(result)
+        if rejected:
+            # A structurally valid path failed on revocation, freshness or
+            # channel rules: report the first such path in full.
+            first = rejected[0]
+            first.reasons = tuple(dict.fromkeys(
+                first.reasons + tuple(reasons)))
+            return first
         reasons = tuple(dict.fromkeys(reasons))
         return self._reject(reasons, "; ".join(details) or "no valid chain: "
                             + ", ".join(reasons), race_time, cert)
@@ -1116,7 +1345,7 @@ class TrustContext:
         return out
 
     def _batch_under_root(self, batch, root: RootPin, race_time) -> list:
-        """Rules 1, 2, 5 (pin) and 6."""
+        """Rules 1, 2, 5 (pin) and 6 (demo root)."""
         if root.demo and self.competition:
             return [R_DEMO_ROOT]
         out = []
@@ -1130,62 +1359,109 @@ class TrustContext:
             out.append(R_BATCH_SIGNATURE)
         return out
 
+    def freshness(self, mfr: int) -> dict | None:
+        """12.1.12 rule 5. None when no policy asks (demo mode without a
+        minimum). Fresh only when every sequence 1..minimum is held from a
+        list that passed rule 1 and was signed by a currently pinned root of
+        that manufacturer whose validity has begun on the verifier clock."""
+        need = self.policy.min_sequence(mfr) if self.policy else None
+        if need is None and not self.competition:
+            return None
+        current = {p.key for p in self.pins
+                   if p.pinned and p.manufacturer_id == mfr
+                   and p.not_before <= self.now}
+        held, other = set(), set()
+        for a in self.revocations.lists:
+            if a.manufacturer_id != mfr:
+                continue
+            (held if a.signer_key in current else other).add(a.sequence)
+        out = {"manufacturer_id": mfr, "minimum": need,
+               "held": sorted(held),
+               "held_not_counted": sorted(other - held)}
+        if need is None:
+            out["gaps"] = []
+            out["fresh"] = False
+            out["why"] = "no minimum sequence for this manufacturer"
+        else:
+            gaps = [s for s in range(1, need + 1) if s not in held]
+            out["gaps"] = gaps
+            out["fresh"] = not gaps
+        return out
+
     def _finish(self, cert, batch, root, race_time, serving, sibling):
-        """Rule 5 (revocations), freshness policy, channel types."""
+        """Rule 5 (revocations), rule 6 (development keys), freshness,
+        unapplied lists, channel types."""
         mfr = cert.manufacturer_id
         fingerprint = pv.key_fingerprint(cert.public_key)
-        chash = cert.hash()
         batch_id = pv.key_id(batch.public_key)
-        wanted = {pv.REVOKE_FINGERPRINT: (fingerprint, R_REVOKED_KEY),
-                  pv.REVOKE_CERT_HASH: (chash, R_REVOKED_CERT),
-                  pv.REVOKE_BATCH_KEY_ID: (batch_id + bytes(24),
-                                           R_REVOKED_BATCH)}
+        wanted = {(pv.REVOKE_FINGERPRINT, fingerprint): R_REVOKED_KEY,
+                  (pv.REVOKE_CERT_HASH, cert.hash()): R_REVOKED_CERT,
+                  (pv.REVOKE_CERT_HASH, batch.hash()): R_REVOKED_BATCH_CERT,
+                  (pv.REVOKE_BATCH_KEY_ID, batch_id + bytes(24)):
+                      R_REVOKED_BATCH}
         withdrawals = self.policy.withdrawals if self.policy else ()
         reasons, details, relied, reported = [], [], [], []
+        dev_keys = tuple(DEVELOPMENT_KEYS[k] for k in
+                         (root.key, batch.public_key, cert.public_key)
+                         if is_development_key(k))
+        if self.competition and dev_keys and not self.development_fixture:
+            reasons.append(R_DEV_KEY)
+            details.append("published development key(s) in the chain: %s"
+                           % ", ".join(dev_keys))
         for kind, eff, ident, applied in self.revocations.entries_for(mfr):
-            target = wanted.get(kind)
-            if target is None or ident != target[0]:
+            code = wanted.get((kind, ident))
+            if code is None:
                 continue
-            lifted = [w for w in withdrawals if w.matches(mfr, kind, ident)]
+            lifted = [w for w in withdrawals
+                      if w.matches(applied.list_hash, kind, ident)]
             if lifted:
                 if eff <= race_time:
                     relied.extend(w for w in lifted if w not in relied)
                 continue
             if eff <= race_time:                # rule 7
-                reasons.append(target[1])
+                reasons.append(code)
                 details.append("%s by manufacturer %d list seq %d, effective "
-                               "%d" % (target[1], mfr, applied.sequence, eff))
+                               "%d" % (code, mfr, applied.sequence, eff))
         for rmfr, rid, eff, seq in self.revocations.root_reports:
             if rmfr == mfr and rid == root.key_id:
                 reported.append("manufacturer %d list seq %d names this "
                                 "chain's root %s (kind 4, effective %d): "
                                 "reported, not applied" % (mfr, seq,
                                                            rid.hex(), eff))
-        if self.policy is not None:
-            need = self.policy.min_sequence(mfr)
-            have = self.revocations.max_sequence(mfr)
-            if need is not None and (have is None or have < need):
-                msg = ("revocation data for manufacturer %d is stale: newest "
-                       "applied sequence %s, policy requires %d"
-                       % (mfr, have, need))
-                if self.policy.stale_revocations == "reject":
-                    reasons.append(R_STALE)
-                    details.append(msg)
-                else:
-                    reported.append(msg)
+        fresh = self.freshness(mfr)
+        if fresh is not None and not fresh["fresh"]:
+            msg = ("revocation data for manufacturer %d is stale: minimum %s, "
+                   "held %s, gaps %s" % (mfr, fresh["minimum"], fresh["held"],
+                                         fresh["gaps"]))
+            if self.policy is None or self.policy.stale_revocations == \
+                    "reject":
+                reasons.append(R_STALE)
+                details.append(msg)
+            else:
+                reported.append(msg)
+        if self.competition and self.unapplied:
+            reasons.append(R_LIST_UNAPPLIED)
+            details.append("%d revocation list(s) given to this verifier "
+                           "were not applied" % len(self.unapplied))
         reasons += check_channels(cert, serving, sibling)
         used = tuple(a for a in self.revocations.lists
                      if a.manufacturer_id == mfr)
-        development = root.demo
+        development = root.demo or not self.competition or bool(dev_keys)
         if reasons:
             return ChainResult(False, VERDICT_REJECTED,
                                tuple(dict.fromkeys(reasons)), tuple(details),
                                development, cert, batch, root, race_time,
-                               used, tuple(relied), tuple(reported))
-        return ChainResult(True, VERDICT_DEVELOPMENT if development
-                           else VERDICT_VALID, (), tuple(details),
-                           development, cert, batch, root, race_time, used,
-                           tuple(relied), tuple(reported))
+                               used, tuple(relied), tuple(reported), fresh,
+                               dev_keys)
+        if not self.competition:
+            verdict = VERDICT_DEVELOPMENT
+        elif dev_keys:
+            verdict = VERDICT_FIXTURE
+        else:
+            verdict = VERDICT_VALID
+        return ChainResult(True, verdict, (), tuple(details), development,
+                           cert, batch, root, race_time, used, tuple(relied),
+                           tuple(reported), fresh, dev_keys)
 
     def _reject(self, reasons, detail, race_time, cert=None) -> ChainResult:
         return ChainResult(False, VERDICT_REJECTED, tuple(reasons), (detail,),
@@ -1193,8 +1469,9 @@ class TrustContext:
 
     # ── 12.1.12 rollover ────────────────────────────────────────────────────
 
-    def check_rollover(self, data, now: int) -> SimpleResult:
+    def check_rollover(self, data, now: int | None = None) -> SimpleResult:
         """The registry's rollover check, on the verifier's clock `now`."""
+        now = self.now if now is None else now
         try:
             ro = pv.Rollover.decode(bytes(data))
         except pv.MalformedError as exc:
@@ -1211,6 +1488,12 @@ class TrustContext:
         for pin in outgoing:
             if pin.demo and self.competition:
                 reasons.append(R_DEMO_ROOT)
+            elif pin.key == ro.successor_pub:
+                reasons.append(R_ROLLOVER_SELF)
+            elif self.competition and not self.development_fixture and (
+                    is_development_key(pin.key)
+                    or is_development_key(ro.successor_pub)):
+                reasons.append(R_DEV_KEY)
             elif not pin.valid_at(now):
                 reasons.append(R_OUTGOING_VALIDITY)
             elif not ro.verify(pin.key):
@@ -1229,49 +1512,75 @@ class TrustContext:
 
     # ── Eligibility (policy) ────────────────────────────────────────────────
 
-    def eligibility(self, chain: ChainResult,
+    def eligibility(self, chain: ChainResult | None,
                     statement: StatementResult | None = None) -> list:
-        """Policy reasons a VALID chain (and statement) is not eligible."""
+        """Reasons the chain (and statement) are NOT eligible; empty only for
+        an accepted competition chain, a valid statement if one is given, and
+        a policy that permits it. Never empty for a rejected chain or an
+        invalid statement, whoever calls it."""
         out = []
-        if self.mode != MODE_COMPETITION or chain.development:
+        if chain is None or not chain.accepted:
+            out.append(E_CHAIN)
+        if statement is not None and not statement.valid:
+            out.append(E_STATEMENT)
+        if self.mode != MODE_COMPETITION or (chain is not None and (
+                chain.development or chain.development_keys)):
             out.append(E_DEVELOPMENT)
+        if self.competition and self.unapplied:
+            out.append(E_LIST_UNAPPLIED)
         pol = self.policy
-        if pol is None or chain.cert is None:
-            return out
-        if chain.cert.assurance < pol.min_assurance:
+        if pol is None:
+            out.append(E_NO_POLICY)
+            return list(dict.fromkeys(out))
+        if chain is not None and chain.cert is not None and \
+                chain.cert.assurance < pol.min_assurance:
             out.append(E_ASSURANCE)
         if statement is not None and statement.statement is not None:
             m = statement.statement.manifest
             if m.cls not in pol.classes:
                 out.append(E_CLASS)
-            if statement.negative and not pol.accept_negative:
-                out.append(E_NEGATIVE)
+            for bit in VOUCH_BITS:
+                if statement.vouch & (1 << bit):
+                    rule = pol.vouch_rule(bit)
+                    if rule != VOUCH_ACCEPT:
+                        out.append("vouch-bit-%d-%s" % (bit, rule))
             if m.firmware.encode() in pol.firmware_blocklist:
                 out.append(E_FIRMWARE)
-        return out
+        return list(dict.fromkeys(out))
 
     # ── Receipt ─────────────────────────────────────────────────────────────
 
     def receipt(self, *, chain: ChainResult | None = None,
                 statement: StatementResult | None = None,
-                rollover: SimpleResult | None = None,
-                eligibility: list | None = None) -> dict:
+                rollover: SimpleResult | None = None) -> dict:
+        """The JSON receipt. Eligibility is computed here from the results
+        themselves, so a receipt never says eligible for a rejected chain or
+        an invalid statement."""
         obj = {"receipt": RECEIPT_SCHEMA, "mode": self.mode,
+               "verifier_clock": self.now,
+               "development_fixture": self.development_fixture,
                "policy": ({"name": self.policy.name,
-                           "version": self.policy.version}
+                           "version": self.policy.version,
+                           "digest": self.policy.digest().hex()}
                           if self.policy else None),
                "revocation_lists": [a.to_receipt()
                                     for a in self.revocations.lists],
+               "unapplied_lists": list(self.unapplied),
                "reported": list(self.revocations.reported)}
+        reasons = []
+        if self.competition and self.unapplied:
+            reasons.append(R_LIST_UNAPPLIED)
         if chain is not None:
             obj["chain"] = chain.to_obj()
         if statement is not None:
             obj["statement"] = statement.to_obj()
         if rollover is not None:
             obj["rollover"] = rollover.to_obj()
-        if eligibility is not None:
-            obj["eligible"] = not eligibility
-            obj["ineligible_reasons"] = list(eligibility)
+        if chain is not None or statement is not None:
+            elig = self.eligibility(chain, statement)
+            obj["eligible"] = not elig
+            obj["ineligible_reasons"] = elig
+        obj["run_failed_reasons"] = reasons
         return obj
 
 
@@ -1289,13 +1598,19 @@ def check_statement(cert, serving: pv.ChannelId, subtype: int, obj, *,
     (close). The label, subtype and op are rebuilt from the subtype asked for,
     never read from the object, so one subtype cannot stand in for another.
 
-    Does NOT judge the chain: call `TrustContext.check_chain` for that."""
-    if not isinstance(cert, pv.Certificate):
+    Does NOT judge the chain: call `TrustContext.check_chain` for that, and
+    `TrustContext.eligibility` / `receipt` for the combined verdict."""
+    if isinstance(cert, pv.Certificate):
+        if cert.batch:
+            return StatementResult(False, (R_NOT_DEVICE_CERT,),
+                                   ("a batch certificate signs no statement",),
+                                   subtype)
+    else:
         try:
             cert = pv.Certificate.decode(cert)
-        except pv.MalformedError as exc:
+        except (pv.MalformedError, TypeError) as exc:
             return StatementResult(False, (R_MALFORMED,), (str(exc),), subtype)
-    if not isinstance(subtype, int) or subtype not in (
+    if not _is_int(subtype) or subtype not in (
             pv.STATEMENT_PLAIN, pv.STATEMENT_OPEN, pv.STATEMENT_CLOSE):
         return StatementResult(False, (R_SUBTYPE,),
                                ("statement subtype %r is reserved" % subtype,),

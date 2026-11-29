@@ -3,36 +3,41 @@
 """Verify a provenance certificate chain, statement, rollover or revocation
 list, and print a JSON receipt (docs/radiant-security.md 12.1, 12.2.9).
 
-    python tools/ant_provenance_verify.py [options] cert <hex>
-    python tools/ant_provenance_verify.py [options] statement --cert <hex>
-        --subtype plain|open|close --serving DEV:TYPE:TT --object <hex>
-        (--nonce <hex> | --verifier-pub <hex> --context-hash <hex>
-         | --open-hash <hex>)
-    python tools/ant_provenance_verify.py [options] rollover <hex>
-    python tools/ant_provenance_verify.py [options] revocations <file>...
+    python tools/ant_provenance_verify.py --mode M [options] cert <hex>
+    python tools/ant_provenance_verify.py --mode M [options] statement
+        --cert <hex> --subtype plain|open|close --serving DEV:TYPE:TT
+        --object <hex> (--nonce <hex> | --verifier-pub <hex>
+        --context-hash <hex> | --open-hash <hex>)
+    python tools/ant_provenance_verify.py --mode M [options] rollover <hex>
+    python tools/ant_provenance_verify.py --mode M [options] revocations FILE...
 
 Options (before the command):
 
-    --mode demo|competition   default demo. Competition requires --policy and
+    --mode demo|competition   required. Competition requires --policy and
                               takes no trust from the registry.
     --policy FILE             the platform's policy (docs/provenance-registry.md)
     --registry DIR            registry directory, repeatable; default
                               registry/provenance. Batch certificates and
                               revocation lists come from here in both modes.
     --revocations FILE        extra revocation list (hex text), repeatable
-    --state FILE              revocation state: lists applied and when first
-                              applied (read, then rewritten)
+    --state FILE              existing revocation state (lists applied and
+                              when first applied): read, then rewritten with
+                              every list held. A missing file is an error.
+    --new-state FILE          start a state file (refused if it exists)
     --race-time T             server race time, unix seconds (default: now)
     --now T                   verifier clock, unix seconds (default: now)
+    --development-fixture     TEST OPT-IN, recorded in the receipt: lets a
+                              competition run accept chains through published
+                              development keys (never the demo root), stamped
+                              "development fixture" and never eligible
 
 Exit status: 0 accepted (for `cert` and `statement` in competition mode, also
-eligible under the policy), 1 rejected or ineligible, 2 usage or a bad
-policy/registry file.
+eligible under the policy), 1 rejected, ineligible, or a competition run in
+which a given revocation list was not applied, 2 usage, a bad policy,
+registry or state file, or any unexpected error.
 
-Demo mode reports a chain through the RadiANT demo root as "valid development
-signature". Nothing is eligible in demo mode. The demo root's private key is
-published; competition mode rejects every chain, list and rollover through
-it, whatever manufacturer id or assurance level it claims.
+Demo mode reports every accepted chain as "valid development signature".
+Nothing is eligible in demo mode.
 """
 
 from __future__ import annotations
@@ -82,33 +87,48 @@ def channel(text: str) -> pv.ChannelId:
         raise UsageError("channel is DEV:TYPE:TT, got %r" % text) from exc
 
 
+def state_path(args):
+    if args.state and args.new_state:
+        raise UsageError("give --state or --new-state, not both")
+    if args.state:
+        if not Path(args.state).is_file():
+            raise UsageError("--state %s does not exist (use --new-state to "
+                             "start one)" % args.state)
+        return Path(args.state)
+    if args.new_state:
+        if Path(args.new_state).exists():
+            raise UsageError("--new-state %s already exists" % args.new_state)
+        return Path(args.new_state)
+    return None
+
+
 def build_context(args) -> trust.TrustContext:
     policy = trust.Policy.load(args.policy) if args.policy else None
     registry = trust.Registry.load(*(args.registry or [DEFAULT_REGISTRY]))
-    ctx = trust.TrustContext(args.mode, policy=policy, registry=registry)
-    if args.state and Path(args.state).exists():
-        ctx.revocations.restore(trust.load_json(args.state))
-    ctx.apply_registry_revocations(args.now)
-    ctx.apply_revocations([hexfile(p) for p in args.revocations or ()],
-                          args.now)
+    ctx = trust.TrustContext(args.mode, policy=policy, registry=registry,
+                             now=args.now,
+                             development_fixture=args.development_fixture)
+    if args.state:
+        ctx.restore_state(trust.load_json(args.state))
+    ctx.apply_registry_revocations()
+    ctx.apply_revocations([hexfile(p) for p in args.revocations or ()])
     return ctx
 
 
-def save_state(ctx, args):
-    if args.state:
-        Path(args.state).write_text(
-            json.dumps(ctx.revocations.to_obj(), indent=2) + "\n",
-            encoding="utf-8")
+def save_state(ctx, path):
+    if path is not None:
+        path.write_text(json.dumps(ctx.revocations.to_obj(), indent=2) + "\n",
+                        encoding="utf-8")
 
 
 def run(ctx: trust.TrustContext, args) -> tuple:
     """(exit status, receipt dict)."""
     if args.command == "cert":
         chain = ctx.check_chain(hexarg(args.cert), args.race_time)
-        elig = ctx.eligibility(chain) if chain.accepted else None
-        ok = chain.accepted and (args.mode == trust.MODE_DEMO or not elig)
-        return (0 if ok else 1), ctx.receipt(chain=chain, eligibility=elig)
-    if args.command == "statement":
+        receipt = ctx.receipt(chain=chain)
+        ok = chain.accepted and (args.mode == trust.MODE_DEMO
+                                 or receipt["eligible"])
+    elif args.command == "statement":
         serving = channel(args.serving)
         cert = hexarg(args.cert)
         held = {}
@@ -128,37 +148,41 @@ def run(ctx: trust.TrustContext, args) -> tuple:
         chain = ctx.check_chain(cert, args.race_time, serving=serving,
                                 sibling=(st.statement.manifest.sibling
                                          if st.statement else None))
-        elig = ctx.eligibility(chain, st) \
-            if chain.accepted and st.valid else None
+        receipt = ctx.receipt(chain=chain, statement=st)
         ok = chain.accepted and st.valid and \
-            (args.mode == trust.MODE_DEMO or not elig)
-        return (0 if ok else 1), ctx.receipt(chain=chain, statement=st,
-                                             eligibility=elig)
-    if args.command == "rollover":
-        ro = ctx.check_rollover(hexarg(args.rollover), args.now)
-        return (0 if ro.accepted else 1), ctx.receipt(rollover=ro)
-    if args.command == "revocations":
+            (args.mode == trust.MODE_DEMO or receipt["eligible"])
+    elif args.command == "rollover":
+        ro = ctx.check_rollover(hexarg(args.rollover))
+        receipt = ctx.receipt(rollover=ro)
+        ok = ro.accepted
+    elif args.command == "revocations":
         outcomes = ctx.apply_revocations([hexfile(p) for p in args.files],
-                                         args.now)
+                                         source="command line")
         receipt = ctx.receipt()
         receipt["outcomes"] = [{"file": f, "status": o.status,
                                 "reasons": list(o.reasons),
                                 "reported": list(o.reported)}
                                for f, o in zip(args.files, outcomes)]
-        return (0 if all(o.accepted for o in outcomes) else 1), receipt
-    raise UsageError("no command")
+        ok = all(o.accepted for o in outcomes)
+    else:
+        raise UsageError("no command")
+    run_failed = ctx.competition and bool(ctx.unapplied)
+    return (0 if ok and not run_failed else 1), receipt
 
 
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         description="Verify RadiANT provenance objects (development tool).")
-    ap.add_argument("--mode", choices=trust.MODES, default=trust.MODE_DEMO)
+    ap.add_argument("--mode", choices=trust.MODES, required=True)
     ap.add_argument("--policy")
     ap.add_argument("--registry", action="append")
     ap.add_argument("--revocations", action="append")
     ap.add_argument("--state")
+    ap.add_argument("--new-state", dest="new_state")
     ap.add_argument("--race-time", type=int, dest="race_time")
     ap.add_argument("--now", type=int)
+    ap.add_argument("--development-fixture", action="store_true",
+                    dest="development_fixture")
     sub = ap.add_subparsers(dest="command", required=True)
     p = sub.add_parser("cert", help="check a device certificate's chain")
     p.add_argument("cert")
@@ -179,20 +203,28 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
-    args = parser().parse_args(argv)
+    try:
+        args = parser().parse_args(argv)
+    except SystemExit as exc:
+        return 2 if exc.code else 0
     now = int(time.time())
     if args.now is None:
         args.now = now
     if args.race_time is None:
         args.race_time = now
     try:
+        path = state_path(args)
         ctx = build_context(args)
         status, receipt = run(ctx, args)
+        print(json.dumps(receipt, indent=2))
+        save_state(ctx, path)
     except (UsageError, trust.TrustConfigError) as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
-    print(json.dumps(receipt, indent=2))
-    save_state(ctx, args)
+    except Exception as exc:  # noqa: BLE001 - any surprise is exit 2
+        print("error: unexpected %s: %s" % (type(exc).__name__, exc),
+              file=sys.stderr)
+        return 2
     return status
 
 

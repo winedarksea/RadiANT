@@ -24,8 +24,10 @@ reproducible byte for byte. The files:
   tools/fixtures/provenance/test-policy.json
   tools/fixtures/provenance/devices.json
       FIXTURE 2 and the reissued-certificate fixture. A second test root A
-      qualifies under the test policy until its validity ends at a known
-      time; its manufacturer's revocation lists exercise each identifier kind
+      qualifies under the test policy, but only with the verifier's recorded
+      development-fixture opt-in (every key here is a published development
+      key, which plain competition mode refuses at any chain position, 12.1.3
+      rule 6), until its validity ends at a known time; its manufacturer's revocation lists exercise each identifier kind
       at known effective times, and a reissue under a new batch recovers the
       honest devices of a revoked batch. A successor root S is handed over
       from A by a rollover object. See docs/provenance-registry.md.
@@ -219,7 +221,7 @@ class Fixtures:
             True, "RadiANT demo root: private key published, never eligible")
         self.root_a_pin = trust.RootPin(
             MFR, public(self.ROOT_A), ROOT_A_NOT_BEFORE, ROOT_A_NOT_AFTER,
-            True, "test root A: qualifies under the test policy only")
+            True, "test root A: development key, fixture opt-in only")
         self.root_s_pin = trust.RootPin(
             MFR, public(self.ROOT_S), ROOT_S_NOT_BEFORE, ROOT_S_NOT_AFTER,
             True, "test root S: successor of A (rollover verified)")
@@ -227,11 +229,20 @@ class Fixtures:
             name="radiant-test-policy", version="fixture-1",
             roots=(self.root_a_pin, self.root_s_pin),
             classes=(pv.CLASS_TRAINER, pv.CLASS_POWER_METER),
-            min_assurance=0, accept_negative=False, firmware_blocklist=(),
+            min_assurance=0, firmware_blocklist=(),
             revocation_min_sequence=((MFR, 2),), stale_revocations="reject",
             withdrawals=(),
-            note="TEST POLICY, NOT FOR PRODUCTION: qualifies test roots A "
-                 "and S, never the demo root")
+            note="TEST POLICY, NOT FOR PRODUCTION: pins test roots A and S, "
+                 "never the demo root. Every key it names is a published "
+                 "development key, so plain competition mode refuses every "
+                 "chain under it; it qualifies only with the verifier's "
+                 "recorded development-fixture opt-in, and never as "
+                 "eligible.")
+
+    # Every key name this module derives for a fixture: all published, all
+    # in ant_provenance_trust.DEVELOPMENT_KEYS (a test asserts the match).
+    KEY_NAMES = (DEMO_ROOT, DEMO_BATCH, "demo device 1", ROOT_A, ROOT_S, B1,
+                 B2, B3) + tuple("test device %d" % i for i in range(1, 7))
 
     def _dev(self, name, key, batch, serial, issue, note):
         self.devices[name] = device_cert(key, batch, serial, issue)

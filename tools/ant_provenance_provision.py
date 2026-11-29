@@ -139,12 +139,34 @@ def revoke(args) -> dict:
     signer = _issuer(args.signer, ROOT_NAMES)
     entries = []
     for text in args.entry:
+        parts = text.split(":")
+        if len(parts) != 3:
+            raise UsageError("entry is KIND:EFFECTIVE:HEX, got %r" % text)
         try:
-            kind, eff, ident = text.split(":")
-            entries.append(fx.entry(int(kind, 0), int(eff, 0), _hex(ident)))
-        except (ValueError, pv.MalformedError) as exc:
-            raise UsageError("entry is KIND:EFFECTIVE:HEX (%s)" % exc)
-    lst = fx.revocation_list(signer, args.sequence, args.issued, entries)
+            kind, eff = int(parts[0], 0), int(parts[1], 0)
+        except ValueError as exc:
+            raise UsageError("entry kind and effective time are integers "
+                             "(%r)" % text) from exc
+        ident = _hex(parts[2])
+        # No silent padding: kinds 3 and 4 take the 8-byte key id (the 24
+        # zero bytes are added here, explicitly), every other kind exactly
+        # 32 bytes.
+        if kind in (pv.REVOKE_BATCH_KEY_ID, pv.REVOKE_ROOT_KEY_ID):
+            if len(ident) != 8:
+                raise UsageError("a kind %d identifier is an 8-byte key id"
+                                 % kind)
+            ident += bytes(24)
+        elif len(ident) != 32:
+            raise UsageError("a kind %d identifier is 32 bytes, got %d"
+                             % (kind, len(ident)))
+        try:
+            entries.append(pv.RevocationEntry(kind, eff, ident))
+        except (pv.MalformedError, TypeError) as exc:
+            raise UsageError("entry %r: %s" % (text, exc)) from exc
+    try:
+        lst = fx.revocation_list(signer, args.sequence, args.issued, entries)
+    except (pv.MalformedError, TypeError) as exc:
+        raise UsageError(str(exc)) from exc
     return {"warning": fx.NOT_FOR_PRODUCTION, "signer": signer,
             "list": lst.encode().hex()}
 
@@ -209,12 +231,19 @@ COMMANDS = {"issue": issue, "reissue": reissue, "revoke": revoke,
 
 
 def main(argv=None) -> int:
-    args = parser().parse_args(argv)
+    try:
+        args = parser().parse_args(argv)
+    except SystemExit as exc:
+        return 2 if exc.code else 0
     print(BANNER, file=sys.stderr)
     try:
         out = COMMANDS[args.command](args)
     except UsageError as exc:
         print("error: %s" % exc, file=sys.stderr)
+        return 2
+    except Exception as exc:  # noqa: BLE001 - any surprise is exit 2
+        print("error: unexpected %s: %s" % (type(exc).__name__, exc),
+              file=sys.stderr)
         return 2
     print(json.dumps(out, indent=2))
     return 0
