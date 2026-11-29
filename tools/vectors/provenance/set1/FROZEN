@@ -1,0 +1,10 @@
+# Vector set 1, frozen by provenance package 4a-model. SHA-256 of each file
+# with line endings normalised to LF. A change to any frozen byte needs the owner.
+# Regenerate only with: python tools/gen_provenance_vectors.py --freeze
+ec1f2f7d6490fbaee921b0ea21ada4867da6d2a2991436aa6ec6e3416d8af7dc  labels.json
+5455a88be38d41b7a617bf91ba744491bbcca0b896113ff9c8e8fd62363e4f80  objects.json
+b009eaca13a548b51087cd27360ddd942795b83b787d0f3d14e16c85d28218db  energy.json
+4c5ea622646a0be6020d3ab491917f42c2d54b393489dc2208694b5885787a73  latch.json
+641f1c76ee258cb6123e441ef989eb9cbb03af97162c7c416fb27ffcb8e37e31  transport.json
+aa915847c17169455754d2d84b0b582efc0f085c085cc178e4f615389a4cdff8  schedules.json
+7b4467e228d627f1ce5bf0611acc684e14e828d7574e618ca712d03c40b5129d  ../examples.md

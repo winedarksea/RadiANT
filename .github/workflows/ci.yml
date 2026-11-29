@@ -319,6 +319,12 @@ jobs:
       # hand-edited tools/vectors/provenance/examples.md fails here.
       - run: python tools/gen_provenance_examples.py --check
 
+      # Provenance vector set 1 (FROZEN): generated from the codec and the
+      # device model tools/ant_provenance_model.py. A stale or hand-edited
+      # file fails here; tools/test_provenance_vectors.py separately fails
+      # when a file no longer matches set1/FROZEN.
+      - run: python tools/gen_provenance_vectors.py --check
+
       # The provenance trust fixtures and the published development registry
       # entry: deterministic development keys and RFC 6979 signatures, so a
       # hand edit to either fails here.
