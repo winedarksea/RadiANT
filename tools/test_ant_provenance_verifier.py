@@ -505,6 +505,16 @@ class TestServerCounterRules(unittest.TestCase):
         s._confirm(3)
         self.assertTrue(s.can_advance())
 
+    def test_past_six_ahead_only_the_newest_frame_is_repeated(self):
+        """12.1.10 (65cbc230): the server repeats its most recently sent
+        frame, never an older unconfirmed one."""
+        s = session()
+        for _ in range(6):
+            s.control(pv.SUBOP_KEEPALIVE, 0, T0)
+        self.assertEqual(s.repeat(6, T0), s.sent[6].payload)
+        with self.assertRaises(ver.SessionError):
+            s.repeat(1, T0)
+
     def test_set_T_rules(self):
         s = session(any_checkpoint=False)
         with self.assertRaises(ver.SessionError):
