@@ -7,8 +7,8 @@ provenance rule in scripts/check_profile_registry.py.
 
 Round trips for every object; every length, reserved-bit and reserved-value
 rejection section 12 states; every signed field flipped breaks its signature;
-the inputs section 12 leaves open raise SpecOpenError (so a spec amendment
-that closes one turns a test red and gets a deliberate update); the generator
+each rule the main session's rulings R1-R13 decided, accepted and rejected;
+the generator
 --check passes on a clean tree and fails on a hand-edited file; the registry
 checker's provenance rule.
 """
@@ -34,7 +34,7 @@ import radiant_crypto  # noqa: E402
 import radiant_p256 as p256  # noqa: E402
 
 from ant_provenance import (  # noqa: E402
-    MalformedError, SpecOpenError, SpareSubOpError, UnknownOpError,
+    MalformedError, SpareSubOpError, UnknownOpError,
 )
 
 REPO = Path(__file__).resolve().parent.parent
@@ -216,10 +216,14 @@ class TestCertificate(unittest.TestCase):
         with self.assertRaises(MalformedError):
             pv.Certificate.decode(CERT.encode() + b"\x00")
 
-    def test_batch_empty_profile_set_is_open(self):
-        with self.assertRaises(SpecOpenError) as ctx:
+    def test_batch_empty_profile_set_is_malformed_r8(self):
+        with self.assertRaises(MalformedError):
             make_batch(profiles=0)
-        self.assertEqual(ctx.exception.section, "12.1.3")
+        raw = bytearray(make_batch().signed_by(KEYS["root"]).encode())
+        raw[15] = 0
+        with self.assertRaises(MalformedError):
+            pv.Certificate.decode(bytes(raw), batch=True)
+        make_batch(profiles=0b010)
 
 
 # ── Settings record and manifest ────────────────────────────────────────────
@@ -307,18 +311,35 @@ class TestManifest(unittest.TestCase):
         with self.assertRaises(MalformedError):
             pv.SettingsRecord.decode(bytes(raw), 1)
 
-    def test_settings_open_points(self):
+    def test_settings_rules_r9(self):
         for name, kw in {
                 "cal age 0x7FFF": dict(cal_age=0x7FFF),
                 "gain sentinel under status 0": dict(left_gain=0xFFFF),
                 "status 2 over a real gain": dict(right_gain=10000),
-                "crank status 2 with a value": dict(crank_length=100)}.items():
-            with self.subTest(case=name), self.assertRaises(SpecOpenError):
+                "crank status 2 with a value": dict(crank_length=100),
+                "crank sentinel under status 1": dict(
+                    field_status=(0, 2, 1, 0))}.items():
+            with self.subTest(case=name), self.assertRaises(MalformedError):
                 settings(**kw)
-        with self.assertRaises(SpecOpenError):
-            pv._replace(gen.treadmill_settings(), dev_norm_threshold=4)
+        raw = bytearray(settings().encode())
+        raw[8:10] = (0x7FFF).to_bytes(2, "little")
+        with self.assertRaises(MalformedError):
+            pv.SettingsRecord.decode(bytes(raw), 1)
+        tread = gen.treadmill_settings()
+        for kw in (dict(dev_norm_threshold=4), dict(dev_norm=0),
+                   dict(epoch_ref_dev_norm=0),
+                   dict(right_gain=10000, field_status=(0, 0, 2, 0)),
+                   dict(crank_length=100, field_status=(0, 2, 0, 0))):
+            with self.subTest(treadmill=kw), self.assertRaises(MalformedError):
+                pv._replace(tread, **kw)
+        # Accepted: the saturated values, both clocks, and agreeing pairs.
         settings(cal_age=0x7FFE)
         settings(cal_age=0xFFFE)
+        settings(cal_age=0x0000)
+        settings(right_gain=9000, field_status=(1, 1, 2, 0))
+        settings(left_gain=0xFFFF, field_status=(2, 2, 2, 0))
+        settings(crank_length=0, field_status=(0, 2, 1, 0))
+        pv._replace(tread, left_gain=10500, field_status=(1, 2, 2, 0))
 
 
 # ── Statements ──────────────────────────────────────────────────────────────
@@ -489,15 +510,30 @@ class TestStatements(unittest.TestCase):
         with self.assertRaises(MalformedError):
             pv.OpeningStatement(manifest(), EPH, 2, 0, bytes(64))
 
-    def test_close_tail_open_points(self):
-        for kw in (dict(dev_norm_low=-128), dict(dev_norm_low=9),
+    def test_close_tail_rules_r10(self):
+        for kw in (dict(dev_norm_low=-128), dict(dev_norm_high=-128),
+                   dict(dev_norm_low=9),
                    dict(dev_norm_low=-128, dev_norm_high=-128)):
-            with self.subTest(kw=kw), self.assertRaises(SpecOpenError):
+            with self.subTest(kw=kw), self.assertRaises(MalformedError):
                 pv._replace(TAIL, **kw)
+        close, _ = signed_close()
+        raw = bytearray(close.encode())
+        raw[59], raw[60] = 9, 2                     # lowest above highest
+        with self.assertRaises(MalformedError):
+            pv.CloseStatement.decode(bytes(raw))
+        with self.assertRaises(MalformedError):
+            pv.tbs_close(CHASH, SERVING, OPEN_HASH, manifest(vouch=1), TAIL)
+        with self.assertRaises(MalformedError):
+            pv.CloseStatement(manifest(vouch=0x03),
+                              pv._replace(TAIL, vouch_since_open=0x01),
+                              bytes(64))
+        # Accepted: never available with the flag, equal ends, a superset.
         pv._replace(TAIL, dev_norm_low=-128, dev_norm_high=-128,
                     dev_norm_was_unavailable=1)
-        with self.assertRaises(SpecOpenError):
-            pv.tbs_close(CHASH, SERVING, OPEN_HASH, manifest(vouch=1), TAIL)
+        pv._replace(TAIL, dev_norm_low=4, dev_norm_high=4)
+        pv._replace(TAIL, dev_norm_was_unavailable=1)
+        pv.tbs_close(CHASH, SERVING, OPEN_HASH, manifest(vouch=1),
+                     pv._replace(TAIL, vouch_since_open=0x05))
 
     def test_tbs_open_refuses_bad_keys(self):
         with self.assertRaises(MalformedError):
@@ -631,10 +667,10 @@ class TestSessionPages(unittest.TestCase):
             (pv.StateInput(1, 0x12345, 0x47),
              {"epoch_bits": 0x07, "eff_tick_bits": 0x12345 & 0x3FFF}),
             (pv.TChangeInput(0, 0x4005, 2, 1, 0, 9),
-             {"refused": 1, "granted_t": 2, "end_reason": 0,
+             {"refused": 1, "granted_t_code": 2, "end_reason": 0,
               "eff_tick_bits": 5}),
             (pv.TChangeInput(0, 7, 3, 0, 2, 0xFFFFFFFF),
-             {"refused": 0, "granted_t": 3, "end_reason": 2,
+             {"refused": 0, "granted_t_code": 3, "end_reason": 2,
               "eff_tick_bits": 7}),
             (pv.EchoInput(1, 13, 0x7FFFF),
              {"counter_bits": 5, "device_time_bits": 0x1FFFF}),
@@ -731,8 +767,11 @@ class TestRequests(unittest.TestCase):
             pv.decode_request_frame(bytes([0xF6, 0x01, 0x10, 0, 0, 0, 0, 0]))
         with self.assertRaises(MalformedError):     # OPEN claiming 15
             pv.decode_request_frame(bytes([0xF6, 0x0E, 0x40, 0, 0, 0, 0, 0]))
-        with self.assertRaises(SpecOpenError):      # index 1 of 1
+        with self.assertRaises(MalformedError):     # index 1 of 1 (R5)
             pv.decode_request_frame(bytes([0xF6, 0x10, 0x10, 0, 0, 0, 0, 0]))
+        with self.assertRaises(MalformedError):     # index 4 of 4 (R5)
+            pv.decode_request_frame(bytes([0xF6, 0x43, 0x20, 0, 0, 0, 0, 0]))
+        pv.decode_request_frame(bytes([0xF6, 0x33, 0x20, 0, 0, 0, 0, 0]))
         a = pv.split_request(pv.OP_GET_STATEMENT, 1,
                              pv.get_statement_payload(NONCE))
         b = pv.split_request(pv.OP_GET_STATEMENT, 2,
@@ -783,13 +822,20 @@ class TestRequests(unittest.TestCase):
         self.assertEqual(pv.Resend.decode(r.payload()), r)
         self.assertEqual(pv.Resend.decode(bytes([0xF0, 1, 0, 0, 0])).slot, 1)
 
-    def test_resend_open_points(self):
+    def test_resend_rules_r6(self):
         for payload in (bytes([0x80, 1, 0, 0, 0]),   # kind 2 (status)
                         bytes([0x50, 1, 0, 0, 0]),   # slot set, kind 1
-                        bytes([0x40, 0, 0, 0, 0])):  # empty mask
+                        bytes([0x10, 1, 0, 0, 0]),   # slot set, kind 0
+                        bytes([0x40, 0, 0, 0, 0]),   # empty mask
+                        bytes([0xD0, 0, 0, 0, 0])):  # empty mask, close
             with self.subTest(payload=payload.hex()), \
-                    self.assertRaises(SpecOpenError):
+                    self.assertRaises(MalformedError):
                 pv.Resend.decode(payload)
+        for payload in (bytes([0xD0, 1, 0, 0, 0]),   # close, slot 1
+                        bytes([0xC0, 0, 0, 0, 0x80]),  # close, slot 0
+                        bytes([0x20, 1, 0, 0, 0])):  # certificate, toggle 1
+            with self.subTest(payload=payload.hex()):
+                self.assertEqual(pv.Resend.decode(payload).payload(), payload)
 
     def test_session_ctl(self):
         ctl = pv.ControlInput(pv.SUBOP_SET_T, 1, 2, 10)
@@ -889,10 +935,17 @@ class TestResponses(unittest.TestCase):
             bad[off] = value
             with self.subTest(case=name), self.assertRaises(MalformedError):
                 pv.StatusFrame.decode(bytes(bad))
-        for status, detail in ((1, 1), (3, 2), (2, 3)):
-            with self.subTest(status=status, detail=detail), \
-                    self.assertRaises(SpecOpenError):
-                pv.StatusFrame(status, 0, detail)
+        # R7: a reserved detail is never sent, and a receiver acts on the
+        # status code alone.
+        for status, detail in ((1, 1), (3, 2), (2, 3), (2, 255)):
+            raw = bytes([0xF6, 0x80, status, 0x12, detail, 0, 0, 0])
+            with self.subTest(status=status, detail=detail):
+                frame = pv.StatusFrame.decode(raw)
+                self.assertEqual(frame.status, status)
+                self.assertFalse(frame.detail_known)
+                with self.assertRaises(MalformedError):
+                    frame.encode()
+        self.assertTrue(pv.StatusFrame(4, 0, 200).detail_known)
 
 
 # ── Revocation list and rollover ────────────────────────────────────────────
@@ -942,11 +995,18 @@ class TestRevocation(unittest.TestCase):
                 self.assertFalse(pv.RevocationList.decode(bad).verify(
                     ROOT_PUB))
 
-    def test_padded_identifiers_are_open(self):
+    def test_padded_identifiers_reject_the_whole_list_r11(self):
         for kind in (3, 4):
-            with self.subTest(kind=kind), self.assertRaises(SpecOpenError):
+            with self.subTest(kind=kind), self.assertRaises(MalformedError):
                 pv.RevocationEntry(kind, 0, bytes(8) + b"\x01" + bytes(23))
+        raw = bytearray(revocation().encode())
+        entry3 = 21 + 37                            # the kind-3 entry
+        raw[entry3 + 5 + 31] = 1
+        with self.assertRaises(MalformedError):
+            pv.RevocationList.decode(bytes(raw))
+        # Kinds 1 and 2 use all 32 bytes; unknown kinds are not checked.
         pv.RevocationEntry(2, 0, bytes(31) + b"\x01")
+        pv.RevocationEntry(9, 0, bytes(31) + b"\x01")
 
 
 class TestRollover(unittest.TestCase):
@@ -1041,25 +1101,75 @@ class TestRecords(unittest.TestCase):
             with self.subTest(line=line), self.assertRaises(MalformedError):
                 pv.parse_record(line)
 
-    def test_open_points(self):
-        open_lines = [
-            '{"rec":"page","seq":1,"ch":{"dev":1,"type":11,"tt":5},'
-            '"p":"1000000000000000","extra":1}',
+    def test_record_rules_r12(self):
+        bad = [
             '{"rec":"page","seq":1,"seq":2,"ch":{"dev":1,"type":11,"tt":5},'
             '"p":"1000000000000000"}',
+            '{"rec":"page","seq":1,"ch":{"dev":1,"dev":2,"type":11,"tt":5},'
+            '"p":"1000000000000000"}',
             '{"rec":"sent","id":1,"result":"acked","rt":1.5}',
+            '{"rec":"sent","id":1,"result":"acked","rt":-1}',
+            '{"rec":"sent","id":1,"result":"acked","rt":4294967296}',
+            '{"rec":"rx","seq":1,"ch":{"dev":1,"type":11,"tt":5},'
+            '"p":"f500000000000000","rt":"5"}',
             '{"rec":"sample","seq":1,"t0":1,"dt":0,"w":1,"fresh":true,'
             '"ch":{"dev":1,"type":11,"tt":5}}',
+            '{"rec":"sample","seq":1,"t0":-1,"dt":5,"w":1,"fresh":true,'
+            '"ch":{"dev":1,"type":11,"tt":5}}',
             '{"rec":"sample","seq":1,"t0":1,"dt":5,"w":-1,"fresh":true,'
+            '"ch":{"dev":1,"type":11,"tt":5}}',
+            '{"rec":"sample","seq":1,"t0":1.0,"dt":5,"w":1,"fresh":true,'
             '"ch":{"dev":1,"type":11,"tt":5}}',
             '{"rec":"hello","v":1,"role":"legacy","token":"%s0","relay":"r"}'
             % ("00" * 16),
         ]
-        for line in open_lines:
-            with self.subTest(line=line), self.assertRaises(SpecOpenError):
+        for line in bad:
+            with self.subTest(line=line), self.assertRaises(MalformedError):
                 pv.parse_record(line)
-        with self.assertRaises(SpecOpenError):
-            pv.context_hash(CH, "e", bytes(16), "r", 0)
+        # Unknown keys are ignored, at the top and inside a channel.
+        rec = pv.parse_record('{"rec":"page","seq":1,"ch":{"dev":1,"type":11,'
+                              '"tt":5,"x":0},"p":"1000000000000000",'
+                              '"extra":{"y":1}}')
+        self.assertEqual(rec, pv.Page(1, pv.Channel(1, 11, 5),
+                                      bytes([0x10]) + bytes(7)))
+        ok = pv.parse_record('{"rec":"sample","seq":1,"t0":0,"dt":1,"w":0,'
+                             '"fresh":false,"ch":{"dev":1,"type":11,"tt":5}}')
+        self.assertEqual((ok.t0, ok.dt, ok.w), (0, 1, 0))
+
+    def test_context_hash_r1(self):
+        ch = pv.Channel(0x1234, 0x0B, 5)
+        nonce = bytes(range(0xA0, 0xB0))
+        pre = pv.context_preimage(ch, "e-1", nonce, "r\u00e9ce", 1795000000000)
+        expected = ('{"channel":{"dev":4660,"tt":5,"type":11},"entrant":"e-1",'
+                    '"nonce":"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",'
+                    '"race":"r\u00e9ce","server_time":1795000000000}')
+        self.assertEqual(pre, expected.encode("utf-8"))
+        self.assertIn("é".encode("utf-8"), pre)          # raw UTF-8
+        self.assertEqual(pv.context_hash(ch, "e-1", nonce, "r\u00e9ce",
+                                         1795000000000),
+                         p256.sha256(pre)[:15])
+        # JCS escapes: only the mandatory ones, lower-case \u00XX.
+        self.assertEqual(pv.jcs("a\"b\\c\n\x01\x7f/"),
+                         b'"a\\"b\\\\c\\n\\u0001\x7f/"')
+        # Keys sorted by UTF-16 code units at every level.
+        self.assertEqual(pv.jcs({"b": {"z": 1, "a": 2}, "a": 0}),
+                         b'{"a":0,"b":{"a":2,"z":1}}')
+        self.assertEqual(pv.jcs({"\ue000": 1, "\U0001f600": 2}),
+                         '{"\U0001f600":2,"\ue000":1}'.encode("utf-8"))
+        for bad in (1.5, True, None, [1], 1 << 53, "\ud800"):
+            with self.subTest(bad=bad), self.assertRaises(MalformedError):
+                pv.jcs(bad)
+        self.assertEqual(pv.context_nonce_from_hex("ab" * 16), b"\xab" * 16)
+        for bad in ("AB" * 16, "ab" * 15, "ab" * 16 + "0", "zz" * 16):
+            with self.subTest(nonce=bad), self.assertRaises(MalformedError):
+                pv.context_nonce_from_hex(bad)
+        with self.assertRaises(MalformedError):
+            pv.context_preimage(ch, "e", nonce, "r", -1)
+
+    def test_transfer_toggle_r13(self):
+        toggle = pv.TransferToggle()
+        self.assertEqual([toggle.next_object() for _ in range(5)],
+                         [0, 1, 0, 1, 0])
 
     def test_hex_case(self):
         rec = pv.parse_record('{"rec":"rx","seq":1,"ch":{"dev":1,"type":11,'
@@ -1111,7 +1221,8 @@ class TestGenerator(unittest.TestCase):
         self.assertIn("| floor T (provisional) | 2 s, code 0 |", text)
         self.assertIn("| checkpoint budget (provisional) | 0.5625 pages/s |",
                       text)
-        self.assertIn("certificate toggle", text)
+        self.assertIn("ruling R13", text)
+        self.assertIn("ruling R1:", text)
 
 
 # ── Registry checker ────────────────────────────────────────────────────────

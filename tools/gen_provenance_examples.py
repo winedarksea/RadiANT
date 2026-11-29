@@ -127,8 +127,8 @@ def build() -> str:
     d("**PROVISIONAL until package 4a-model freezes vector set 1.** Generated "
       "from `docs/radiant-security.md` section 12 by the codec in "
       "`tools/ant_provenance.py`; the prose is normative and an example that "
-      "disagrees with it is a bug. All integers in objects and MAC inputs are "
-      "little-endian; keys and signatures are big-endian SEC 1. Signatures are "
+      "disagrees with it is a bug. All integers in objects, MAC inputs and "
+      "carriage frames are little-endian (ruling R3); keys and signatures are big-endian SEC 1. Signatures are "
       "RFC 6979 deterministic. Hex is lower case.")
     d()
     d("Every private key below is a **development example key** derived as "
@@ -270,7 +270,13 @@ def build() -> str:
     d()
     verifier_xy = pv.raw_of(keys["verifier-ephemeral"])
     eph_pub = pv.compressed_of(keys["device-ephemeral"])
-    ctx = p256.sha256(b"example context hash preimage")[:15]
+    ctx_channel = pv.Channel(SERVING.devnum, SERVING.devtype, SERVING.txtype)
+    ctx_nonce = p256.sha256(b"example context nonce")[:16]
+    ctx_args = (ctx_channel, "entrant-1", ctx_nonce, "race-2026-11-29",
+                1795000000000)
+    ctx_preimage = pv.context_preimage(*ctx_args)
+    ctx = pv.context_hash(*ctx_args)
+    assert ctx == p256.sha256(ctx_preimage)[:15]
     requested, floor_t_code, budget = 3, 0, 0.5625
     granted = max(requested, floor_t_code)
     assert 1 / 2 ** (granted + 1) <= budget
@@ -285,12 +291,21 @@ def build() -> str:
               ("granted T", "code %d (%d s)" % (granted,
                                                  pv.T_CODE_SECONDS[granted])),
               ("slot", "0")])
-    d("The context hash is opaque to the device; this example uses "
-      "SHA-256(\"example context hash preimage\")[0..14] rather than the "
-      "12.4.5 reference preimage.")
+    d("The context hash is the 12.4.5 reference: SHA-256 over the RFC 8785 "
+      "(JCS) preimage, first 15 bytes (ruling R1: keys sorted at every level, "
+      "no whitespace, raw UTF-8, the nonce in lower-case hex). The device "
+      "never interprets it. Inputs: the serving channel, entrant "
+      "`entrant-1`, race `race-2026-11-29`, server time 1795000000000 ms, "
+      "nonce = SHA-256(\"example context nonce\")[0..15].")
+    d()
+    d("Preimage (%d bytes of UTF-8):" % len(ctx_preimage))
+    d()
+    d("```")
+    d(ctx_preimage.decode("utf-8"))
+    d("```")
     d()
     d.hexblock("Verifier ephemeral key, X || Y", verifier_xy)
-    d.hexblock("Context hash", ctx)
+    d.hexblock("Context hash = SHA-256(preimage)[0..14]", ctx)
     m_open = manifest(tick=1001, accumulator=124000, counter=6)
     tbs_o = pv.tbs_open(chash, SERVING, verifier_xy, ctx, m_open, eph_pub,
                         0, granted)
@@ -463,20 +478,23 @@ def build() -> str:
     # ── Carriage sequences ────────────────────────────────────────────────
     d("## 10. Request and response frame sequences (12.3.2 to 12.3.5)")
     d()
-    d("The transfer toggle is an **input** to these examples: section 12.3.5 "
-      "says it flips for every new object of kinds 0, 1 and 3 but pins "
-      "neither its value after boot nor whether one toggle is shared by the "
-      "three kinds (an open point in the package report). Padding is `0x00`.")
+    d("One transfer toggle is shared by object kinds 0, 1 and 3; it is 0 "
+      "after boot and flips for each new object, never for a RESEND (ruling "
+      "R13). The objects below are the device's first four after boot, in "
+      "this order: certificate 0, plain statement 1, opening statement 0, "
+      "close 1. Padding is `0x00`.")
     d()
-    d.inputs([("certificate toggle", "0"), ("plain statement toggle", "1"),
-              ("opening statement toggle", "0"), ("close toggle", "1")])
+    toggle = pv.TransferToggle()
+    t_cert, t_plain, t_open, t_close = (toggle.next_object()
+                                        for _ in range(4))
+    assert (t_cert, t_plain, t_open, t_close) == (0, 1, 0, 1)
 
     d("### GET_CERT (the probe), transfer id 1, and the certificate")
     d()
     d.frames("Request", pv.split_request(pv.OP_GET_CERT, 1,
                                          pv.get_cert_payload()))
-    cert_frames = pv.split_object(pv.KIND_CERT, 0, 0x00, cert.encode())
-    assert pv.join_object(cert_frames) == (0, 0, 0, cert.encode())
+    cert_frames = pv.split_object(pv.KIND_CERT, t_cert, 0x00, cert.encode())
+    assert pv.join_object(cert_frames) == (0, t_cert, 0, cert.encode())
     d.frames("Response (kind 0)", cert_frames)
 
     d("### GET_STATEMENT, transfer id 2, and the plain statement")
@@ -484,14 +502,14 @@ def build() -> str:
     d.frames("Request", pv.split_request(pv.OP_GET_STATEMENT, 2,
                                          pv.get_statement_payload(nonce)))
     plain = plain_objects[0]
-    st_frames = pv.split_object(pv.KIND_STATEMENT, 1, pv.STATEMENT_PLAIN,
+    st_frames = pv.split_object(pv.KIND_STATEMENT, t_plain, pv.STATEMENT_PLAIN,
                                 plain.encode())
     assert pv.join_object(st_frames)[3] == plain.encode()
     d.frames("Response (kind 1, subtype 0)", st_frames)
 
     d("### Retransmission: RESEND for frames 3 and 7, transfer id 3")
     d()
-    resend = pv.Resend(pv.KIND_STATEMENT, 1, 0, (1 << 3) | (1 << 7))
+    resend = pv.Resend(pv.KIND_STATEMENT, t_plain, 0, (1 << 3) | (1 << 7))
     d.frames("Request", pv.split_request(pv.OP_RESEND, 3, resend.payload()))
     d.frames("Re-sent frames, in index order",
              [st_frames[i] for i in resend.frames()])
@@ -506,13 +524,13 @@ def build() -> str:
     d.frames("Request (the last frame carries context-hash bytes 10..14)",
              open_frames)
     d.frames("Response (kind 1, subtype 1)",
-             pv.split_object(pv.KIND_STATEMENT, 0, pv.STATEMENT_OPEN,
+             pv.split_object(pv.KIND_STATEMENT, t_open, pv.STATEMENT_OPEN,
                              opening.encode()))
 
     d("### The close object")
     d()
     d.frames("Response (kind 3, subtype 2)",
-             pv.split_object(pv.KIND_CLOSE, 1, pv.STATEMENT_CLOSE,
+             pv.split_object(pv.KIND_CLOSE, t_close, pv.STATEMENT_CLOSE,
                              close.encode()))
 
     d("### Status frames (kind 2)")
