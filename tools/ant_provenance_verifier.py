@@ -638,7 +638,9 @@ class VerifierSession:
             return None
         if self.final is not None and self.close_counter in self.echo_time:
             return "verified"
-        if self.state == "closed":
+        if self.state == "closed" and not self.budget.exhausted:
+            # R84: once R is exhausted nothing is judged again, so the
+            # finish is settled now, before the next page or poll ends it.
             return "pending"
         return VERDICT_RESOLUTION
 
