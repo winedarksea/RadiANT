@@ -207,12 +207,31 @@ static bool boot_vector(uint8_t floor_t, uint8_t budget16)
 	return ok("serve", rc);
 }
 
+/* The handlers registered before a run, put back by shut_down(). */
+static radiant_node_provenance_session_ctl_fn saved_ctl;
+static radiant_node_provenance_slot_open_fn saved_open;
+static radiant_node_provenance_close_expired_fn saved_expired;
+static bool installed;
+
+static void install(radiant_node_provenance_session_ctl_fn ctl,
+		    radiant_node_provenance_slot_open_fn opn,
+		    radiant_node_provenance_close_expired_fn exp)
+{
+	saved_ctl = radiant_node_provenance_set_session_ctl_fn(ctl);
+	saved_open = radiant_node_provenance_set_slot_open_fn(opn);
+	saved_expired = radiant_node_provenance_set_close_expired_fn(exp);
+	installed = true;
+}
+
 static void shut_down(void)
 {
 	radiant_node_provenance_quiesce();
-	radiant_node_provenance_set_session_ctl_fn(NULL);
-	radiant_node_provenance_set_slot_open_fn(NULL);
-	radiant_node_provenance_set_close_expired_fn(NULL);
+	if (installed) {
+		(void)radiant_node_provenance_set_session_ctl_fn(saved_ctl);
+		(void)radiant_node_provenance_set_slot_open_fn(saved_open);
+		(void)radiant_node_provenance_set_close_expired_fn(saved_expired);
+		installed = false;
+	}
 	radiant_sec_prov_crypto_test_next_eph(NULL);
 	cur_man = NULL;
 }
@@ -429,7 +448,11 @@ static bool check_keys_and_certs(void)
 			return false;
 		}
 	}
-	/* The batch certificate, signed by the root over label_batch || tbs. */
+	/* The batch certificate, signed by the root over label_batch || tbs.
+	 * FROZEN-VS-FROZEN: "batch tbs" here, "certificate tbs" and
+	 * "certificate device key" below compare one vector field with another
+	 * (the set's internal consistency, no C code under test); every other
+	 * comparison checks a value this build's code computed. */
 	radiant_sec_prov_label(RADIANT_SEC_PROV_LABEL_BATCH, msg);
 	memcpy(msg + 32, pv1_batch_tbs, 56u);
 	if (!eq("batch tbs", pv1_batch_cert, pv1_batch_tbs, 56u) ||
@@ -762,8 +785,7 @@ int pv1_objects(char *msg, size_t n, bool *deterministic)
 		if (deterministic != NULL) {
 			*deterministic = det;
 		}
-		radiant_node_provenance_set_session_ctl_fn(obj_ctl);
-		radiant_node_provenance_set_slot_open_fn(obj_open);
+		install(obj_ctl, obj_open, NULL);
 		if (boot_vector(0u, 9u)) {
 			(void)radiant_ant_provenance_locked(run_a, &good);
 		}
@@ -902,47 +924,60 @@ static bool apply_params(const struct pv1_params *p)
 	return true;
 }
 
+/* A signature at the vector's instant. The vector's failed signatures
+ * (`a1`, the generator's `fails`) are injected as real backend failures, so
+ * the counter values they consume and the answer that follows come from the
+ * core's own retry (ruling R83): the worker begins the same request again
+ * at once, as the node port's worker loop does while a job is ready. */
 static void sc_sign(const struct pv1_ev *e)
 {
 	const uint8_t *d = sc->data;
+	const uint8_t *eph = NULL;
 
-	if (e->a1 != 0u) {
-		/* The vector's failed signatures consumed counter values. */
-		radiant_sec_prov_test_statement_counter(radiant_sec_prov_statement_counter() + e->a1);
-	}
-	cur_man = d + e->ref;
-	if (radiant_sec_prov_job_begin(e->ms, &job) != RADIANT_SEC_OK) {
-		failf("%s: event %u: no job to sign at %u ms", sc->name, (unsigned int)ev_i,
-		      (unsigned int)e->ms);
-		return;
-	}
-	cur_man = NULL;
-	if (job.kind == RADIANT_SEC_PROV_JOB_OPEN) {
-		if (eph_i >= sc->neph) {
-			failf("%s: event %u: an open the vector did not accept", sc->name,
-			      (unsigned int)ev_i);
-			return;
+	radiant_sec_prov_crypto_test_fail_signs(e->a1);
+	for (uint32_t attempt = 0u; attempt <= e->a1 && !g_fail; attempt++) {
+		cur_man = d + e->ref;
+		if (radiant_sec_prov_job_begin(e->ms, &job) != RADIANT_SEC_OK) {
+			if (attempt == 0u) {
+				failf("%s: event %u: no job to sign at %u ms", sc->name,
+				      (unsigned int)ev_i, (unsigned int)e->ms);
+			}
+			break; /* no retry left: the request went unanswered */
 		}
-		radiant_sec_prov_crypto_test_next_eph(sc->eph + 32u * eph_i++);
-	} else if (job.kind != RADIANT_SEC_PROV_JOB_STATEMENT) {
-		failf("%s: event %u: job kind %d where the vector signs a statement", sc->name,
-		      (unsigned int)ev_i, (int)job.kind);
-		return;
-	}
-	radiant_sec_prov_job_run(&job);
-	if (job.rc != RADIANT_SEC_OK) {
-		failf("%s: event %u: job_run rc %d", sc->name, (unsigned int)ev_i, job.rc);
-		return;
-	}
-	if (job.kind == RADIANT_SEC_PROV_JOB_OPEN) {
-		static uint8_t opened[1 + 32 + 32];
+		cur_man = NULL;
+		if (job.kind == RADIANT_SEC_PROV_JOB_OPEN) {
+			if (eph == NULL) {
+				if (eph_i >= sc->neph) {
+					failf("%s: event %u: an open the vector did not accept",
+					      sc->name, (unsigned int)ev_i);
+					break;
+				}
+				eph = sc->eph + 32u * eph_i++;
+			}
+			/* A retry is the same open: the same ephemeral key. */
+			radiant_sec_prov_crypto_test_next_eph(eph);
+		} else if (job.kind != RADIANT_SEC_PROV_JOB_STATEMENT) {
+			failf("%s: event %u: job kind %d where the vector signs a statement",
+			      sc->name, (unsigned int)ev_i, (int)job.kind);
+			break;
+		}
+		radiant_sec_prov_job_run(&job);
+		if (job.rc == RADIANT_SEC_OK && job.kind == RADIANT_SEC_PROV_JOB_OPEN) {
+			static uint8_t opened[1 + 32 + 32];
 
-		opened[0] = job.tbs[TBS_OPEN_SB] >> 1;
-		memcpy(opened + 1, job.open_hash, 32u);
-		memcpy(opened + 33, job.okm, 32u);
-		call(e->ms, PV1_CALL_SESSION_OPENED, job.slot, opened, sizeof(opened));
+			opened[0] = job.tbs[TBS_OPEN_SB] >> 1;
+			memcpy(opened + 1, job.open_hash, 32u);
+			memcpy(opened + 33, job.okm, 32u);
+			call(e->ms, PV1_CALL_SESSION_OPENED, job.slot, opened, sizeof(opened));
+		}
+		radiant_sec_prov_job_finish(e->ms, &job);
+		if (!radiant_sec_prov_job_ready()) {
+			break;
+		}
 	}
-	radiant_sec_prov_job_finish(e->ms, &job);
+	radiant_sec_prov_crypto_test_fail_signs(0u);
+	radiant_sec_prov_crypto_test_next_eph(NULL);
+	cur_man = NULL;
 }
 
 static void sc_submit_close(const struct pv1_ev *e)
@@ -954,6 +989,13 @@ static void sc_submit_close(const struct pv1_ev *e)
 	    job.kind != RADIANT_SEC_PROV_JOB_CLOSE || job.slot != e->slot) {
 		failf("%s: event %u: no close job for slot %u", sc->name, (unsigned int)ev_i,
 		      e->slot);
+		return;
+	}
+	/* The rewind below gives back exactly the one value the close job
+	 * took; anything else would hide a counter fault. */
+	if (radiant_sec_prov_statement_counter() != ctr + 1u) {
+		failf("%s: event %u: the close job took %u counter values, not 1", sc->name,
+		      (unsigned int)ev_i, (unsigned int)(radiant_sec_prov_statement_counter() - ctr));
 		return;
 	}
 	/* The opaque close the session layer hands over (manifest || tail ||
@@ -1083,9 +1125,7 @@ int pv1_scenario(unsigned i, char *msg, size_t n)
 	call_i = 0u;
 	eph_i = 0u;
 	if (apply_params(&sc->p) && boot_vector(sc->floor_t, sc->budget16)) {
-		radiant_node_provenance_set_session_ctl_fn(sc_ctl);
-		radiant_node_provenance_set_slot_open_fn(sc_open);
-		radiant_node_provenance_set_close_expired_fn(sc_expired);
+		install(sc_ctl, sc_open, sc_expired);
 		(void)radiant_ant_provenance_locked(sc_body, NULL);
 	}
 	radiant_sec_prov_test_resend_max(CONFIG_RADIANT_SEC_PROVENANCE_RESEND_MAX);

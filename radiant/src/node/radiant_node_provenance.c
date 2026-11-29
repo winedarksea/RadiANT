@@ -83,12 +83,27 @@ void radiant_sec_prov_port_job_signal(void)
 	k_sem_give(&work_sem);
 }
 
-static radiant_node_provenance_session_ctl_fn session_ctl_fn;
+/* The session layer's handlers. Each is swapped under api_lock, which every
+ * core call that invokes it holds, so a handler never changes under a call
+ * in progress; each call site reads its pointer once. A setter returns the
+ * handler it replaced, so a caller can put it back. */
+#define HANDLER_SWAP(name, type, var)                                         \
+	static void name##_swap(void *arg)                                    \
+	{                                                                     \
+		type *fn = arg;                                               \
+		type old = var;                                               \
+									      \
+		var = *fn;                                                    \
+		*fn = old;                                                    \
+	}                                                                     \
+	type radiant_node_provenance_set_##name(type fn)                     \
+	{                                                                     \
+		locked(name##_swap, &fn);                                     \
+		return fn;                                                    \
+	}
 
-void radiant_node_provenance_set_session_ctl_fn(radiant_node_provenance_session_ctl_fn fn)
-{
-	session_ctl_fn = fn;
-}
+static radiant_node_provenance_session_ctl_fn session_ctl_fn;
+HANDLER_SWAP(session_ctl_fn, radiant_node_provenance_session_ctl_fn, session_ctl_fn)
 
 bool radiant_sec_prov_port_session_ctl(uint32_t now_ms, uint8_t slot,
 				       enum radiant_sec_prov_slot_state st,
@@ -97,54 +112,50 @@ bool radiant_sec_prov_port_session_ctl(uint32_t now_ms, uint8_t slot,
 	/* The session layer (provenance package 7a) registers the handler
 	 * that verifies the frame under the slot's K_v2d and acts on it. With
 	 * none, nothing takes a control frame. */
+	radiant_node_provenance_session_ctl_fn fn = session_ctl_fn;
+
 	p.stats.ctl_offered++;
-	return (session_ctl_fn != NULL) && session_ctl_fn(now_ms, slot, st, frame);
+	return (fn != NULL) && fn(now_ms, slot, st, frame);
 }
 
 static radiant_node_provenance_ctl_dup_fn ctl_dup_fn;
-
-void radiant_node_provenance_set_ctl_duplicate_fn(radiant_node_provenance_ctl_dup_fn fn)
-{
-	ctl_dup_fn = fn;
-}
+HANDLER_SWAP(ctl_duplicate_fn, radiant_node_provenance_ctl_dup_fn, ctl_dup_fn)
 
 bool radiant_sec_prov_port_ctl_is_duplicate(uint8_t slot,
 					     const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES])
 {
 	/* The session layer (package 7a) registers the check; with none,
 	 * nothing has been accepted, so nothing is a duplicate. */
-	return (ctl_dup_fn != NULL) && ctl_dup_fn(slot, frame);
+	radiant_node_provenance_ctl_dup_fn fn = ctl_dup_fn;
+
+	return (fn != NULL) && fn(slot, frame);
 }
 
 static radiant_node_provenance_close_expired_fn close_expired_fn;
-
-void radiant_node_provenance_set_close_expired_fn(radiant_node_provenance_close_expired_fn fn)
-{
-	close_expired_fn = fn;
-}
+HANDLER_SWAP(close_expired_fn, radiant_node_provenance_close_expired_fn, close_expired_fn)
 
 void radiant_sec_prov_port_close_expired(uint8_t slot, uint32_t expiry_ms)
 {
 	/* Package 7a registers the session layer's handler. */
-	if (close_expired_fn != NULL) {
-		close_expired_fn(slot, expiry_ms);
+	radiant_node_provenance_close_expired_fn fn = close_expired_fn;
+
+	if (fn != NULL) {
+		fn(slot, expiry_ms);
 	}
 }
 
 static radiant_node_provenance_slot_open_fn slot_open_fn;
-
-void radiant_node_provenance_set_slot_open_fn(radiant_node_provenance_slot_open_fn fn)
-{
-	slot_open_fn = fn;
-}
+HANDLER_SWAP(slot_open_fn, radiant_node_provenance_slot_open_fn, slot_open_fn)
 
 void radiant_sec_prov_port_slot_open(uint32_t now_ms, uint8_t slot)
 {
 	/* Package 7a registers the handler that sends the start notice
 	 * (12.3.6). */
+	radiant_node_provenance_slot_open_fn fn = slot_open_fn;
+
 	p.stats.slots_opened++;
-	if (slot_open_fn != NULL) {
-		slot_open_fn(now_ms, slot);
+	if (fn != NULL) {
+		fn(now_ms, slot);
 	}
 }
 

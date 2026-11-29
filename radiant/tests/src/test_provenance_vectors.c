@@ -129,7 +129,6 @@ static char fec_code(uint8_t page)
 	switch (page) {
 	case 16: return 'G';
 	case 25: return 'E';
-	case 19: return 'E';
 	case 17: return 'S';
 	case 18: return 'M';
 	case 80: return 'A';
