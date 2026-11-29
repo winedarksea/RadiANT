@@ -222,6 +222,16 @@ class TestEnergy(unittest.TestCase):
         self.assertLessEqual(abs(hour["queries"][0][1] - 10800), 1)
 
 
+def transfer_frames(v):
+    """Offered page 0xF6 frames as (kind, toggle, index) triples."""
+    return [(kind_of(p), (p[1] >> 5) & 1, index(p)) for p in offered(v)
+            if p[0] == pv.PAGE_TRANSFER]
+
+
+def session_pages(v):
+    return [p for p in offered(v) if p[0] == pv.PAGE_SESSION]
+
+
 class TestTransportClaims(unittest.TestCase):
     """What each transport vector's `covers` says, read from its bytes."""
 
@@ -240,9 +250,13 @@ class TestTransportClaims(unittest.TestCase):
         v = scenario("transport.json", "resend-cap")
         st = statuses(v)
         self.assertEqual(st[:6], [(2, 0x38 + i, 1) for i in range(6)])
-        self.assertEqual(st[6:], [(4, 0x36, 255)])
-        self.assertEqual([index(p) for p in frames_of(v, 0)[21:]],
-                         [2, 3, 4, 2, 5])
+        self.assertEqual(st[6:], [(4, 0x35, 255)])
+        idx = [index(p) for p in frames_of(v, 0)]
+        # A RESEND in the first pass: frame 1 again, frame 9 merged.
+        self.assertEqual(idx[:22], [0, 1, 2, 3, 4, 1] + list(range(5, 21)))
+        # Then 2 (its exact repeat ignored), 3, 4; the fifth RESEND is
+        # refused.
+        self.assertEqual(idx[22:], [2, 3, 4])
 
     def test_reassembly(self):
         v = scenario("transport.json", "reassembly")
@@ -272,79 +286,94 @@ class TestTransportClaims(unittest.TestCase):
 
     def test_refusals_status_bucket(self):
         v = scenario("transport.json", "refusals-status-bucket")
+        # 0x71 inside 2 s of 0x01: unanswered; 0x14's status replaced by
+        # 0x25's before it was sent.
         self.assertEqual(statuses(v), [(2, 0x01, 0), (2, 0xF2, 0),
-                                       (2, 0x13, 1), (2, 0x14, 1),
-                                       (2, 0x25, 1)])
+                                       (2, 0x13, 1), (2, 0x25, 1)])
         self.assertEqual(len(frames_of(v, pv.KIND_CERT, 0)), 21)
 
     def test_open_held_per_slot(self):
         v = scenario("transport.json", "open-held-per-slot")
         self.assertEqual(statuses(v), [(1, 0x12, 0), (2, 0x35, 2),
                                        (2, 0x36, 2), (2, 0x47, 1),
-                                       (4, 0x48, 2), (3, 0x49, 0)])
+                                       (4, 0x48, 2), (3, 0x4A, 0)])
         op = frames_of(v, pv.KIND_STATEMENT, 0)
-        self.assertEqual([index(p) for p in op], list(range(26)) + [0, 25])
-        kind, tog, sub, obj = pv.join_object(op[:26])
-        self.assertEqual(sub, pv.STATEMENT_OPEN)
-        st = pv.OpeningStatement.decode(obj)
-        self.assertEqual((st.slot, st.t_code), (1, 3))
+        self.assertEqual([index(p) for p in op[:28]],
+                         list(range(26)) + [0, 25])
+        st0 = pv.OpeningStatement.decode(pv.join_object(op[:26])[3])
+        st1 = pv.OpeningStatement.decode(pv.join_object(op[28:54])[3])
+        self.assertEqual([(st0.slot, st0.t_code), (st1.slot, st1.t_code)],
+                         [(0, 3), (1, 3)])
+        ver = load("objects.json")
         opened = [c for c in v["expect"]["calls"]
                   if c[1] == "session_opened"]
-        ver = load("objects.json")
-        tbs = st.tbs(bytes.fromhex(ver["certificate"]["cert_hash"]),
-                     gen.SERVING, pv.raw_of(gen.vector_key(
-                         "verifier-ephemeral-0")), gen.CONTEXT)
-        self.assertEqual(opened[0][2][1], p256.sha256(tbs).hex())
-        sess = [p for p in offered(v) if p[0] == pv.PAGE_SESSION]
-        self.assertEqual([p[1] for p in sess],
-                         [0xD0, 0x43, 0xD0, 0xD0, 0xD0])   # start, then ck
+        for st, which, call in ((st0, 0, opened[0]), (st1, 1, opened[1])):
+            tbs = st.tbs(bytes.fromhex(ver["certificate"]["cert_hash"]),
+                         gen.SERVING, pv.raw_of(gen.vector_key(
+                             "verifier-ephemeral-%d" % which)), gen.CONTEXT)
+            self.assertEqual(call[2][2], p256.sha256(tbs).hex())
+        self.assertIn("checkpoint_refused",
+                      [c[1] for c in v["expect"]["calls"]])
+        self.assertEqual([p[1] for p in session_pages(v)],
+                         [0x90, 0x03, 0x90, 0x90, 0x90] + [0xD0] * 4)
 
     def test_close_held_and_suspension(self):
         v = scenario("transport.json", "close-held-and-suspension")
-        pages = offered(v)
-        ks = [(kind_of(p), (p[1] >> 5) & 1, index(p)) for p in pages]
+        ks = transfer_frames(v)
+        self.assertEqual(ks[:26], [(1, 0, i) for i in range(26)])
+        self.assertEqual(ks[26:52], [(1, 1, i) for i in range(26)])
+        ks = ks[52:]
         self.assertEqual(ks[:5], [(0, 0, i) for i in range(5)])
         self.assertEqual(ks[5:27], [(3, 1, i) for i in range(22)])
         self.assertEqual(ks[27:49], [(3, 0, i) for i in range(22)])
         self.assertEqual(ks[49], (2, 0, 0))                # BUSY, after
         self.assertEqual(ks[50:66], [(0, 0, i) for i in range(5, 21)])
         self.assertEqual(ks[66:73], [(3, 1, 21)] * 7)      # beyond the cap
-        c0 = pv.join_object(pages[5:27])[3]
-        c1 = pv.join_object(pages[27:49])[3]
-        self.assertEqual(c0, gen.opaque_close(0, 40))
-        self.assertEqual(c1, gen.opaque_close(1, 41))
-        self.assertEqual(pv.join_object(pages[94:116])[3], c1)
-        self.assertEqual([s for s in statuses(v)][1:],
-                         [(2, 0x3C, 2), (2, 0x3D, 2), (2, 0x3E, 2)])
+        pages = [p for p in offered(v) if p[0] == pv.PAGE_TRANSFER][52:]
+        self.assertEqual(pv.join_object(pages[5:27])[3],
+                         gen.opaque_close(0, 40))
+        self.assertEqual(pv.join_object(pages[27:49])[3],
+                         gen.opaque_close(1, 41))
+        self.assertEqual(pv.join_object(pages[94:116])[3],
+                         gen.opaque_close(1, 41))
+        self.assertEqual(statuses(v), [(1, 0x24, 0), (2, 0x3E, 2),
+                                       (2, 0x3F, 2), (2, 0x30, 2)])
         self.assertIn("close_expired", [c[1] for c in v["expect"]["calls"]])
 
     def test_ranking_and_share(self):
         v = scenario("transport.json", "ranking-and-share")
-        pages = offered(v)
+        pages = offered(v)[60:]
         self.assertEqual([p[1] for p in pages[:6]], [0xA0, 0xB0] * 3)
-        pattern = "".join("C" if p[1] < 0x80 else "N" for p in pages[6:18])
-        self.assertEqual(pattern, "CCNCCNCCNCCN")
-        self.assertEqual(pages[18][1], 0x15)               # replaced
-        ks = [kind_of(p) for p in pages[19:]]
-        self.assertEqual(ks[:22], [3] * 22)
-        self.assertEqual(ks[22], 2)
-        self.assertEqual(ks[23:49], [1] * 26)
-        self.assertEqual(pages[-1], bytes.fromhex("f5a0010009090909"))
-        self.assertEqual(sum(1 for p in pages if p[0] == pv.PAGE_SESSION
-                             and p[1] == 0x80), 4)
+        self.assertEqual([p[1] for p in pages[6:10]], [0xC0] * 4)
+        ks = [(kind_of(p), (p[1] >> 5) & 1) for p in pages[10:]]
+        self.assertEqual(ks[:22], [(3, 1)] * 22)           # the close
+        self.assertEqual(ks[22], (2, 0))                   # status
+        self.assertEqual(ks[23:49], [(1, 1)] * 26)         # held open, RESEND
+        self.assertEqual(ks[49:70], [(0, 0)] * 21)         # the certificate
+        self.assertEqual(pages[80], bytes.fromhex("f5e0010009090909"))
+        self.assertIn("duplicate_refused",
+                      [c[1] for c in v["expect"]["calls"]])
+        tail = pages[81:]
+        pattern = "".join("C" if p[0] == pv.PAGE_SESSION else "T"
+                          for p in tail[:12])
+        self.assertEqual(pattern, "CCTCCTCCTCCT")
+        self.assertEqual(tail[12][1], 0x55)                # replaced
 
     def test_holds_and_refused_writes(self):
         v = scenario("transport.json", "holds-and-refused-writes")
-        cert = frames_of(v, 0)
-        self.assertEqual([index(p) for p in cert[:24]],
-                         [0, 0, 0] + list(range(21)))
-        self.assertEqual(index(cert[24]), 0)
-        self.assertEqual(statuses(v), [(2, 0x30, 2)])
+        first = frames_of(v, 0, 0)
+        self.assertEqual([index(p) for p in first],
+                         [0, 0, 0] + list(range(21)) + list(range(2, 12)))
+        self.assertEqual(len(frames_of(v, 0, 1)), 21)
+        self.assertEqual(statuses(v), [(2, 0x3C, 2), (2, 0x35, 2)])
 
     def test_session_ctl_carriage(self):
         v = scenario("transport.json", "session-ctl-carriage")
-        ctl = [c for c in v["expect"]["calls"] if c[1] == "session_ctl"]
-        self.assertEqual(len(ctl), 2)
+        ctl = [bytes.fromhex(c[2]) for c in v["expect"]["calls"]
+               if c[1] == "session_ctl"]
+        self.assertEqual([f[2] & 0x0F for f in ctl], [4, 4, 7, 8, 12])
+        self.assertTrue(all(f[3] >> 7 == 0 and (f[3] >> 5) & 3 == 0
+                            for f in ctl))
         self.assertEqual(statuses(v), [(2, 0x56, 1)])
 
 

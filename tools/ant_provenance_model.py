@@ -38,18 +38,25 @@ the epoch's notices, the latch's session-open input). That is package
 WITHOUT EDITING IT (this file is frozen with vector set 1):
 
   * `SessionHooks`, subclassed by the session layer. The transport calls it
-    to admit an open (`admit`), to hand over an opened session
-    (`session_opened`), to deliver a SESSION_CTL frame (`session_ctl`), at the
-    end of an opening statement's first pass (`first_pass_done`, where the
-    start notice is queued), when a held close expires (`close_expired`), and
-    the latch calls `sessions_open` (rule 2) and `on_latch` (checkpoints) and
-    the state calls `on_state_change` (vouch since open, the dev_norm range).
-  * The transport's queue API for what the session layer produces:
-    `queue_checkpoint`, `queue_notice` (start, state, T change, terminal,
-    echo, final), `queue_duplicate_reply`, `submit_close` (the signed close,
-    opaque), `release_slot` (rule 7) and `end_open` (session end), and its
-    limiters `keepalive_allowed` and `duplicate_reply_allowed`, plus
-    `slot_busy(slot)` (held close, pending terminal notice).
+    to admit an open (`admit`, a query: 12.1.10 admission), to hand over an
+    opened session (`session_opened`), to ask a slot's state (`slot_state`:
+    free, opening, open, closing, held; SESSION_CTL reaches the session
+    layer only for open and held slots, 12.1.10 rule 6, and the keepalive
+    limit applies to open ones), to deliver a SESSION_CTL frame
+    (`session_ctl`), at the end of an opening statement's first pass
+    (`first_pass_done`, where the start notice is queued), when a held
+    close expires (`close_expired`); the latch calls `sessions_open`
+    (rule 2) and `on_latch` (checkpoints) and the state calls
+    `on_state_change` (vouch since open, the dev_norm range).
+  * The transport's API for what the session layer produces:
+    `queue_checkpoint(slot, page)` (refused unless the slot is open),
+    `queue_notice` (start, state, T change, terminal, echo, final),
+    `queue_duplicate_reply`, `close_accepted(slot)` (a close accepted: the
+    session ends, the device is SENDING until the signed close arrives),
+    `submit_close` (the signed close, opaque), `release_slot` (rule 7) and
+    `end_open` (any other session end), its limiter
+    `duplicate_reply_allowed`, and `slot_busy(slot)` (a close being signed
+    or held, a terminal notice still being sent).
   * The device's primitives for a close: `Device.latch_crossed`,
     `Device.energy_at`, `Device.device_time`, `Device.state_manifest` and
     `Signer.sign_close`.
@@ -484,8 +491,10 @@ class SessionHooks:
     rule 2 never runs."""
 
     def admit(self, device: "Device", req: pv.OpenSession, at: int):
-        """(slot, granted T code), or None for SLOTS_FULL. Called after the
-        malformed, BUSY and window checks, before ECDH."""
+        """(slot, granted T code), or None for SLOTS_FULL (12.1.10
+        admission). A QUERY: it must not change state, because the open can
+        still be refused by a window after it (P4). Called after the
+        malformed and BUSY checks."""
         return None
 
     def ephemeral_key(self, device: "Device", slot: int, at: int) -> int:
@@ -494,12 +503,23 @@ class SessionHooks:
 
     def session_opened(self, device, slot, statement, open_hash, keys,
                        req, at) -> None:
-        """The opening statement is signed and is in the slot's buffer."""
+        """The opening statement is signed and is in the slot's buffer:
+        the session exists from here (its slot is OPENING until the first
+        pass ends)."""
+
+    def slot_state(self, device, slot: int) -> str:
+        """'free', 'opening', 'open', 'closing' or 'held' (close held). The
+        transport delivers SESSION_CTL only for 'open' and 'held' (12.1.10
+        rule 6) and applies the keepalive limit to 'open' (R22)."""
+        return "free"
 
     def session_ctl(self, device, frame: pv.RequestFrame,
                     ctl: pv.SessionCtl, at: int) -> None:
-        """A SESSION_CTL frame (never BUSY, exempt from the request-frame
-        bucket and the ignore list; spare sub-op 3 already dropped)."""
+        """A SESSION_CTL frame for an open slot or one whose close is held:
+        never BUSY, exempt from the request-frame bucket and the ignore
+        list (P3), spare sub-op 3 and an over-limit keepalive already
+        dropped. The counter, the duplicate rule, the release, F_dev and
+        every reply are the session layer's."""
 
     def first_pass_done(self, device, slot: int, at: int) -> None:
         """The slot's opening statement finished its first pass: queue the
@@ -542,7 +562,8 @@ NOTICE_KINDS = ("state", "t_change", "start", "terminal", "echo", "final")
 @dataclass
 class ObjectXfer:
     """One object being sent or held: its frames, the frames still to send
-    (first pass, then RESEND passes, each in index order), and its timers."""
+    (index order: the first pass, then frames a RESEND named), and its
+    timers."""
 
     where: str                   # SHARED, OPEN or CLOSE
     slot: int                    # OPEN / CLOSE; 0 for SHARED
@@ -550,24 +571,28 @@ class ObjectXfer:
     toggle: int
     subtype: int
     frames: list
-    pending: list = field(default_factory=list)
-    first_pass: bool = True
+    pending: set = field(default_factory=set)
+    unsent: set = field(default_factory=set)     # first-pass frames left
     created: int = 0
     first_emit: int | None = None
     last_emit: int | None = None
     starter: tuple | None = None         # (op byte, payload) of a GET_CERT
     resends: int = 0
-    resend_keys: set = field(default_factory=set)
+    last_resend: tuple | None = None     # (transfer id, payload)
     seq: int = 0                         # queue order inside a rank
 
     def __post_init__(self):
-        if not self.pending:
-            self.pending = list(range(len(self.frames)))
+        self.pending = set(range(len(self.frames)))
+        self.unsent = set(self.pending)
+
+    @property
+    def first_pass(self) -> bool:
+        return bool(self.unsent)
 
 
 @dataclass
 class QueuedPage:
-    """A notice, status or duplicate reply waiting for provenance slots."""
+    """A notice or a duplicate reply waiting for provenance slots."""
 
     rank: int
     page: bytes
@@ -603,9 +628,11 @@ class Transport:
         self.preparing: PreparedSign | None = None
         self.opens = {0: None, 1: None}
         self.closes = {0: None, 1: None}
+        self.closing = set()             # closes accepted, being signed
         self.queue = []                  # QueuedPage
-        self.checkpoints = {0: None, 1: None}   # (latch tick, page)
-        self.gated = {0: False, 1: False}       # 12.3.6 start-notice gate
+        self.status_page = None          # (seq, page): one status buffer
+        self.checkpoints = {0: None, 1: None}   # (seq, page)
+        self.gated = {0: False, 1: False}       # P15 start-notice gate
         self.reassembly = None           # (op, tid, first_at, {index: payload})
         self.ignore = {}                 # (op, tid) -> expiry count
         self.tokens = params.bucket_burst * HZ   # scaled by HZ
@@ -613,13 +640,14 @@ class Transport:
         self.last_sign = None
         self.last_open = None
         self.last_status = None
-        self.keepalive_times = {0: [], 1: []}
+        self.ka_tokens = {0: None, 1: None}     # keepalive buckets (R22)
+        self.ka_at = {0: 0, 1: 0}
         self.keepalive_dropped = {0: 0, 1: 0}
         self.last_dup_reply = {0: None, 1: None}
         self.ckpt_run = 0                # 12.3.8 one-in-three counter
         self._seq = 0
         self._claim = None
-        self.log = []                    # (at, event, detail) for vectors
+        self.log = []                    # (at, event, detail)
 
     # ── bookkeeping ────────────────────────────────────────────────────────
 
@@ -649,7 +677,7 @@ class Transport:
             if end is not None:
                 out.append(end)
         for x in self.closes.values():
-            if x is not None:
+            if x is not None and not x.first_pass:
                 out.append(x.created + self.p.close_hold)
         if self.preparing is not None and self.preparing.deadline is not None:
             out.append(self.preparing.deadline)
@@ -657,16 +685,13 @@ class Transport:
 
     def _hold_end(self, x: ObjectXfer | None):
         """When a shared object or a held opening statement stops being
-        held: 30 s after its last emitted frame (every RESEND emission
-        restarts it), capped at 5 min from its first frame. While frames are
-        still to be sent (its first pass, or a RESEND pass) only the cap
-        applies."""
-        if x is None or x.first_emit is None:
+        held (12.3.6): 30 s after its last EMITTED frame (each RESEND
+        emission restarts it; a RESEND accepted but not yet emitted does
+        not, P16), capped at 5 min from its first frame. None during its
+        first pass."""
+        if x is None or x.first_pass or x.first_emit is None:
             return None
-        cap = x.first_emit + self.p.hold_cap
-        if x.pending:
-            return cap
-        return min(x.last_emit + self.p.hold, cap)
+        return min(x.last_emit + self.p.hold, x.first_emit + self.p.hold_cap)
 
     def expire(self, at: int) -> None:
         r = self.reassembly
@@ -684,7 +709,8 @@ class Transport:
                 self._note(at, "hold ended", (OPEN, slot))
                 self.opens[slot] = None
             c = self.closes[slot]
-            if c is not None and at >= c.created + self.p.close_hold:
+            if c is not None and not c.first_pass and \
+                    at >= c.created + self.p.close_hold:
                 self._note(at, "close hold ended", slot)
                 self.closes[slot] = None
                 self.device.hooks.close_expired(self.device, slot, at)
@@ -692,15 +718,16 @@ class Transport:
     # ── state ──────────────────────────────────────────────────────────────
 
     def busy(self) -> bool:
-        """SENDING for BUSY purposes (P2): the shared object being prepared
-        (signing, latch wait), sent or re-sent, or an opening statement's
-        first pass. A close never makes the device BUSY."""
-        if self.preparing is not None:
+        """SENDING (12.3.6, P2): an object's first pass is running (the
+        shared object, an opening statement or a close; an object suspended
+        behind a close still has first-pass frames), or one is being signed
+        (a statement in its rule 3 wait, an accepted close). New requests
+        then get BUSY; RESEND passes do not count."""
+        if self.preparing is not None or self.closing:
             return True
-        if self.shared is not None and self.shared.pending:
-            return True
-        return any(x is not None and x.first_pass
-                   for x in self.opens.values())
+        objs = [self.shared] + list(self.opens.values()) + \
+            list(self.closes.values())
+        return any(x is not None and x.first_pass for x in objs)
 
     def state(self) -> str:
         """IDLE, SENDING or HOLDING for the shared transfer (12.3.6)."""
@@ -711,9 +738,9 @@ class Transport:
         return "IDLE"
 
     def slot_busy(self, slot: int) -> bool:
-        """A slot cannot open while its close is held or its terminal
-        notice is still being sent (12.1.10)."""
-        if self.closes[slot] is not None:
+        """A slot cannot open while its close is being signed or held, or
+        its terminal notice is still being sent (12.1.10)."""
+        if self.closes[slot] is not None or slot in self.closing:
             return True
         return any(q.slot == slot and q.kind == "terminal"
                    for q in self.queue)
@@ -721,16 +748,16 @@ class Transport:
     # ── status frames (12.3.5, 12.3.10) ────────────────────────────────────
 
     def _status(self, at, status, op_byte, detail=0) -> bool:
-        """Queue a status frame unless one was queued in the last 2 s (the
-        request is then ignored, unanswered; P13). True when queued."""
+        """Decide a status frame: none if one was decided in the last 2 s
+        (the request is then ignored, unanswered; P13). One status buffer:
+        a new status replaces one not yet sent."""
         if self.last_status is not None and \
                 at < self.last_status + self.p.status_interval:
             self._note(at, "status suppressed", (status, op_byte, detail))
             return False
         self.last_status = at
-        page = pv.StatusFrame(status, op_byte, detail).encode()
-        self.queue.append(QueuedPage(RANK_STATUS, page, 1, kind="status",
-                                     seq=self._next_seq()))
+        self.status_page = (self._next_seq(),
+                            pv.StatusFrame(status, op_byte, detail).encode())
         self._note(at, "status", (status, op_byte, detail))
         return True
 
@@ -753,7 +780,7 @@ class Transport:
         frame = bytes(frame)
         if len(frame) != pv.FRAME_LEN or frame[0] != pv.PAGE_TRANSFER:
             return                                  # not ours
-        op, tid = frame[2] >> 4, frame[2] & 0x0F
+        op = frame[2] >> 4
         if op != pv.OP_SESSION_CTL and not self._bucket(at):
             self._note(at, "bucket", frame.hex())
             return
@@ -769,92 +796,84 @@ class Transport:
             return
         if op == pv.OP_SESSION_CTL:
             self._session_ctl(rf, at)
-            return
-        if self.ignore.get((op, tid), -1) > at:
-            self._note(at, "ignored", (op, tid))
-            return
-        if rf.count == 1:
-            self._complete(rf.op, rf.transfer_id, rf.payload, frame[2], at)
-            return
-        self._reassemble(rf, frame[2], at)
+        elif op == pv.OP_GET_CERT:
+            self._get_cert(rf, frame[2], at)
+        elif op == pv.OP_RESEND:
+            self._resend(rf, frame[2], at)
+        else:
+            self._reassemble(rf, frame[2], at)
 
     def _reassemble(self, rf: pv.RequestFrame, op_byte: int, at: int) -> None:
+        """Multi-frame requests (GET_STATEMENT, OPEN_SESSION), 12.3.4. The
+        10 s ignore list after completion is theirs; one-frame requests have
+        their own repeat rules (12.3.3, 12.3.4) and no ignore list (P10)."""
+        if self.ignore.get((rf.op, rf.transfer_id), -1) > at:
+            self._note(at, "ignored", (rf.op, rf.transfer_id))
+            return
         r = self.reassembly
+        if r is not None and (r[0], r[1]) != (rf.op, rf.transfer_id):
+            self._status(at, pv.STATUS_BUSY, op_byte)     # R40: at the frame
+            return
         if r is None:
             if rf.index != 0:
                 self._note(at, "no reassembly open", (rf.op, rf.transfer_id,
                                                       rf.index))
                 return                              # only index 0 opens it
             self.reassembly = r = (rf.op, rf.transfer_id, at, {})
-        elif (r[0], r[1]) != (rf.op, rf.transfer_id):
-            self._status(at, pv.STATUS_BUSY, op_byte)     # R40: at the frame
-            return
         parts = r[3]
-        if rf.index in parts and parts[rf.index] != rf.payload:
-            # A different payload under the same index: not a duplicate.
-            # Keep the first (reassembly is idempotent for duplicates only).
-            self._note(at, "conflicting duplicate frame", rf.index)
+        if rf.index not in parts:
+            parts[rf.index] = rf.payload            # duplicates: first stands
+        if len(parts) < rf.count:
             return
-        parts[rf.index] = rf.payload
-        if len(parts) == rf.count:
-            self.reassembly = None
-            payload = b"".join(parts[i] for i in range(rf.count))
-            self._complete(rf.op, rf.transfer_id, payload, op_byte, at)
-
-    def _complete(self, op, tid, payload, op_byte, at) -> None:
-        """A complete request: enters the ignore list whatever the outcome
-        (R14), then is decided (12.3.6: BUSY decided now) in the order
-        malformed, BUSY, open window, signature window, SLOTS_FULL (P4). An
-        unknown op or a frame-level malformation never gets here and enters
-        no ignore list (P10)."""
-        if op == pv.OP_GET_CERT and self.shared is not None and \
-                self.shared.starter == (op_byte, payload):
-            # 12.3.4: an exact repeat of the one-frame request that started
-            # the object being sent or held is ignored (R21).
-            self.ignore[(op, tid)] = at + self.p.ignore_window
-            self._note(at, "repeat of the starting request ignored", op_byte)
-            return
-        self.ignore[(op, tid)] = at + self.p.ignore_window
+        self.reassembly = None
+        self.ignore[(rf.op, rf.transfer_id)] = at + self.p.ignore_window
+        payload = b"".join(parts[i] for i in range(rf.count))
         try:
-            req = pv.decode_request(op, payload)
+            req = pv.decode_request(rf.op, payload)
         except pv.MalformedError:
             self._status(at, pv.STATUS_NOT_SUPPORTED, op_byte,
                          pv.DETAIL_MALFORMED)
             return
-        if op == pv.OP_RESEND:
-            self._resend(req, op_byte, tid, payload, at)
-        elif op == pv.OP_GET_CERT:
-            self._get_cert(op_byte, payload, at)
-        elif op == pv.OP_GET_STATEMENT:
+        if rf.op == pv.OP_GET_STATEMENT:
             self._get_statement(req, op_byte, at)
-        elif op == pv.OP_OPEN_SESSION:
+        else:
             self._open_session(req, op_byte, at)
 
     # ── SESSION_CTL (12.3.3, 12.1.10 carriage side) ────────────────────────
 
     def _session_ctl(self, rf: pv.RequestFrame, at: int) -> None:
-        """Never BUSY, exempt from the bucket, and not in the ignore list
-        (P3): its repeats are the counter's and the duplicate rule's."""
-        try:
-            ctl = pv.SessionCtl.decode(rf.payload)
-        except pv.SpareSubOpError:
-            self._note(at, "spare sub-op dropped", rf.payload.hex())
+        """Never BUSY, exempt from the bucket, and in no ignore list (P3):
+        its repeats are the counter's and the duplicate rule's. Over-limit
+        keepalives for an open slot are dropped before any CMAC (R22); the
+        spare sub-op and a frame naming a slot with no open session (or
+        held close) are dropped before any MAC (12.1.10, rule 6; P17)."""
+        ctl = pv.SessionCtl.decode(rf.payload, allow_spare=True)
+        st = self.device.hooks.slot_state(self.device, ctl.slot)
+        if st == "open" and ctl.sub_op == pv.SUBOP_KEEPALIVE and \
+                not self.keepalive_allowed(ctl.slot, at):
+            return
+        if ctl.sub_op == pv.SUBOP_SPARE or st not in ("open", "held"):
+            self._note(at, "control dropped", rf.payload.hex())
             return
         self.device.hooks.session_ctl(self.device, rf, ctl, at)
 
     def keepalive_allowed(self, slot: int, at: int) -> bool:
-        """R22: at most `keepalives_per_s` valid keepalives per slot in any
-        1 s, decided before any CMAC work. The excess is dropped and
-        counted, never a reason to end the session. The session layer calls
-        this for a keepalive it would otherwise evaluate."""
-        times = [t for t in self.keepalive_times[slot] if t > at - SECOND]
-        if len(times) >= self.p.keepalives_per_s:
-            self.keepalive_times[slot] = times
+        """R22: valid keepalives per slot through a token bucket of
+        `keepalives_per_s` per second, burst one second's worth, before any
+        CMAC work. The excess is dropped and counted, never a reason to end
+        the session."""
+        cap = self.p.keepalives_per_s * HZ
+        if self.ka_tokens[slot] is None:
+            self.ka_tokens[slot] = cap
+        else:
+            self.ka_tokens[slot] = min(cap, self.ka_tokens[slot] + (
+                at - self.ka_at[slot]) * self.p.keepalives_per_s)
+        self.ka_at[slot] = at
+        if self.ka_tokens[slot] < HZ:
             self.keepalive_dropped[slot] += 1
             self._note(at, "keepalive dropped", slot)
             return False
-        times.append(at)
-        self.keepalive_times[slot] = times
+        self.ka_tokens[slot] -= HZ
         return True
 
     def duplicate_reply_allowed(self, slot: int, at: int) -> bool:
@@ -876,7 +895,20 @@ class Transport:
             self._note(at, "held object pre-empted", self.shared.kind)
         self.shared = None
 
-    def _get_cert(self, op_byte, payload, at) -> None:
+    def _get_cert(self, rf, op_byte, at) -> None:
+        payload = bytes(rf.payload)
+        try:
+            pv.decode_get_cert_payload(payload)
+        except pv.MalformedError:
+            self._status(at, pv.STATUS_NOT_SUPPORTED, op_byte,
+                         pv.DETAIL_MALFORMED)
+            return
+        if self.shared is not None and \
+                self.shared.starter == (op_byte, payload):
+            # 12.3.4: an exact repeat of the one-frame request that started
+            # the object being sent or held is ignored (R21).
+            self._note(at, "repeat of the starting request ignored", op_byte)
+            return
         if self.busy():
             self._status(at, pv.STATUS_BUSY, op_byte)
             return
@@ -909,19 +941,22 @@ class Transport:
         self.device.begin_sign(at)
 
     def _open_session(self, req: pv.OpenSession, op_byte, at) -> None:
-        # The verifier key was validated by the decoder (curve check before
-        # any work, 12.3.10, R20); malformed already answered.
+        """Malformed (reserved bits, a verifier key off the curve or the
+        identity: the decoder, before any work, R20), then BUSY, then
+        SLOTS_FULL, then the larger of the open and signature windows (P4).
+        Accepted: it pre-empts HOLDING before the manifest, ECDH or
+        signature (12.3.6 as amended)."""
         if self.busy():
             self._status(at, pv.STATUS_BUSY, op_byte)
+            return
+        admitted = self.device.hooks.admit(self.device, req, at)
+        if admitted is None:
+            self._status(at, pv.STATUS_SLOTS_FULL, op_byte)
             return
         wait = max(self._window_wait(self.last_open, self.p.open_window, at),
                    self._window_wait(self.last_sign, self.p.sign_window, at))
         if wait:
             self._rate_limited(at, op_byte, wait)
-            return
-        admitted = self.device.hooks.admit(self.device, req, at)
-        if admitted is None:
-            self._status(at, pv.STATUS_SLOTS_FULL, op_byte)
             return
         slot, t_code = admitted
         if slot not in (0, 1) or self.opens[slot] is not None or \
@@ -957,6 +992,7 @@ class Transport:
                          pv.STATEMENT_OPEN, st.encode(), at)
         self.opens[prep.slot] = x
         self.gated[prep.slot] = True
+        self.checkpoints[prep.slot] = None
         self._note(at, "signed", ("open", st.manifest.statement_counter,
                                   x.toggle, prep.slot))
         self.device.hooks.session_opened(self.device, prep.slot, st,
@@ -970,7 +1006,20 @@ class Transport:
 
     # ── RESEND (12.3.3) ────────────────────────────────────────────────────
 
-    def _resend(self, rs: pv.Resend, op_byte, tid, payload, at) -> None:
+    def _resend(self, rf, op_byte, at) -> None:
+        """Never BUSY (P1): the frames the mask names join the object's
+        frames still to send, in index order. Decided in this order:
+        malformed (R6, R43), the named object not held (detail 2), an exact
+        repeat of the object's last RESEND (ignored, counted once), a mask
+        naming no frame of the object (malformed, not counted), the cap
+        (RATE_LIMITED 255, P5; a held close is exempt)."""
+        payload = bytes(rf.payload)
+        try:
+            rs = pv.Resend.decode(payload)
+        except pv.MalformedError:
+            self._status(at, pv.STATUS_NOT_SUPPORTED, op_byte,
+                         pv.DETAIL_MALFORMED)
+            return
         if rs.kind == pv.KIND_CLOSE:
             target = self.closes[rs.slot]
         elif rs.kind == pv.KIND_STATEMENT and rs.held_open:
@@ -983,36 +1032,44 @@ class Transport:
             self._status(at, pv.STATUS_NOT_SUPPORTED, op_byte,
                          pv.DETAIL_NOT_HELD)
             return
+        key = (rf.transfer_id, payload)
+        if target.last_resend == key:
+            self._note(at, "repeat of the last RESEND ignored", op_byte)
+            return
         try:
             frames = rs.frames_of(len(target.frames))
         except pv.MalformedError:
             self._status(at, pv.STATUS_NOT_SUPPORTED, op_byte,
-                         pv.DETAIL_MALFORMED)       # empty: not counted
+                         pv.DETAIL_MALFORMED)
             return
-        if target.pending:
-            self._status(at, pv.STATUS_BUSY, op_byte)     # P1
+        if target.where != CLOSE and target.resends >= self.p.resend_cap:
+            self._status(at, pv.STATUS_RATE_LIMITED, op_byte, 255)
             return
-        if target.where != CLOSE:
-            key = (tid, bytes(payload))
-            if key not in target.resend_keys:
-                if target.resends >= self.p.resend_cap:
-                    self._status(at, pv.STATUS_RATE_LIMITED, op_byte, 255)
-                    return                                  # P5
-                target.resends += 1
-                target.resend_keys.add(key)
-        target.pending = list(frames)
+        target.resends += 1
+        target.last_resend = key
+        target.pending |= set(frames)
         self._note(at, "resend", (target.where, target.slot, frames))
 
     # ── what the session layer hands over ──────────────────────────────────
 
+    def close_accepted(self, slot: int, at: int) -> None:
+        """A close was accepted (12.1.10 rule 5): the session ends, so its
+        held opening statement and unsent checkpoint go (12.3.6), and the
+        device is SENDING until the signed close arrives (P2)."""
+        self.closing.add(slot)
+        self.end_open(slot, at)
+
     def submit_close(self, slot: int, obj: bytes, at: int) -> None:
         """The signed close (opaque here), held in the slot's own buffer for
-        5 min from now (the completion of its signing, R18). Its frames
-        rank above every other object's, so it pre-empts and suspends an
-        object being sent, and queues behind another slot's close."""
+        5 min from now (the completion of its signing, R18) once its first
+        pass is over. Its frames rank above every other object's, so it
+        pre-empts and suspends an object being sent, and queues behind
+        another slot's close."""
         if self.closes[slot] is not None:
             raise ValueError("each session closes once; slot %d's close is "
                              "still held" % slot)
+        self.closing.discard(slot)
+        self.end_open(slot, at)
         x = self._object(CLOSE, slot, pv.KIND_CLOSE, pv.STATEMENT_CLOSE, obj,
                          at)
         self.closes[slot] = x
@@ -1022,6 +1079,7 @@ class Transport:
         """12.1.10 rule 7: the held close is dropped and the slot is free;
         the held opening statement goes too."""
         self.closes[slot] = None
+        self.closing.discard(slot)
         self.end_open(slot, at)
         self._note(at, "released", slot)
 
@@ -1032,20 +1090,27 @@ class Transport:
         self.checkpoints[slot] = None
         self.gated[slot] = False
 
-    def queue_checkpoint(self, slot: int, latch_tick: int, page: bytes,
-                         at: int) -> None:
-        """A finished checkpoint page, sent once. If the slot's previous one
-        is still unsent at its next latch, the older is dropped (12.3.7)."""
+    def queue_checkpoint(self, slot: int, page: bytes, at: int) -> bool:
+        """A finished checkpoint page, sent once. Refused (False) unless the
+        session layer says the slot is 'open' (so never during the opening
+        statement's first pass, 12.3.6: no checkpoint before the verifier
+        can check it). If the slot's previous one is still unsent, it is
+        replaced: the older is dropped (12.3.7)."""
+        o = self.opens[slot]
+        if self.device.hooks.slot_state(self.device, slot) != "open" or \
+                (o is not None and o.first_pass):
+            self._note(at, "checkpoint refused", slot)
+            return False
         if self.checkpoints[slot] is not None:
-            self._note(at, "checkpoint dropped", (slot,
-                                                  self.checkpoints[slot][0]))
-        self.checkpoints[slot] = (latch_tick, bytes(page))
+            self._note(at, "checkpoint dropped", slot)
+        self.checkpoints[slot] = (self._next_seq(), bytes(page))
+        return True
 
     def queue_notice(self, slot: int, kind: str, page: bytes, at: int,
                      copies: int | None = None) -> None:
         """A first-time notice: state, t_change, start, terminal (3 or 4
         copies), echo (2 or 3) or final (1 to 3). The start notice opens the
-        slot's checkpoint gate once its first copy is sent."""
+        slot's checkpoint gate once its first copy is sent (P15)."""
         if kind not in NOTICE_KINDS:
             raise ValueError("notice kind %r" % kind)
         default = {"echo": self.p.echo_repeats,
@@ -1072,37 +1137,36 @@ class Transport:
 
     # ── outbound: one provenance slot (12.3.7, 12.3.8) ─────────────────────
 
-    def _objects(self):
-        """(rank, seq, ObjectXfer) for every object with frames to send."""
-        out = []
-        for slot in (0, 1):
-            c = self.closes[slot]
-            if c is not None and c.pending:
-                out.append((RANK_CLOSE, c.seq, c))
-            o = self.opens[slot]
-            if o is not None and o.pending:
-                out.append((RANK_OPEN, o.seq, o))
-        if self.shared is not None and self.shared.pending:
-            out.append((RANK_SHARED, self.shared.seq, self.shared))
-        return out
-
     def _share_candidate(self):
-        """The best item of the share: lowest rank; inside a rank of queued
-        pages, round robin (the least-sent copy, then queue order, P6);
-        objects keep their queue order."""
-        best = None
-        for q in self.queue:
-            key = (q.rank, q.sent, q.seq)
-            if best is None or key < best[0]:
-                best = (key, "page", q)
-        for rank, seq, x in self._objects():
-            key = (rank, 0, seq)
-            if best is None or key < best[0]:
-                best = (key, "object", x)
-        return None if best is None else best[1:]
+        """The best item of the share (12.3.8). Queued pages of one rank go
+        round robin: the oldest by its last emission (P6). Objects: closes
+        in the order they were signed, then the status frame, then opening
+        statements oldest first, then the shared object."""
+        def page_of(rank):
+            qs = [q for q in self.queue if q.rank == rank]
+            return min(qs, key=lambda q: q.seq) if qs else None
+
+        for rank in (RANK_ECHO_FINAL, RANK_NOTICE):
+            q = page_of(rank)
+            if q is not None:
+                return "page", q
+        closes = [c for c in self.closes.values() if c and c.pending]
+        if closes:
+            return "object", min(closes, key=lambda c: c.seq)
+        if self.status_page is not None:
+            return "status", self.status_page
+        opens = [o for o in self.opens.values() if o and o.pending]
+        if opens:
+            return "object", min(opens, key=lambda o: o.seq)
+        if self.shared is not None and self.shared.pending:
+            return "object", self.shared
+        q = page_of(RANK_DUPLICATE)
+        if q is not None:
+            return "page", q
+        return None
 
     def _checkpoint_candidate(self):
-        """The older latch tick first across the two slots (P11); a slot
+        """The earliest posted checkpoint across the two slots (P11); a slot
         waits for the first copy of its start notice (P15)."""
         best = None
         for slot in (0, 1):
@@ -1126,49 +1190,68 @@ class Transport:
         if share is None and ckpt is None:
             self._claim = None
             return None
-        use_ckpt = ckpt is not None and (share is None or self.ckpt_run < 2)
-        if use_ckpt:
-            self._claim = ("ckpt", ckpt[0], share is not None)
+        if ckpt is not None and (share is None or self.ckpt_run < 2):
+            self._claim = ("ckpt", ckpt[0], ckpt[1][0], share is not None)
             return ckpt[1][1]
         what, item = share
         if what == "page":
-            self._claim = ("page", item)
+            self._claim = ("page", item, item.seq)
             return item.page
-        self._claim = ("object", item, item.pending[0])
-        return item.frames[item.pending[0]]
+        if what == "status":
+            self._claim = ("status", item[0])
+            return item[1]
+        index = min(item.pending)
+        self._claim = ("object", item, index)
+        return item.frames[index]
 
     def sent(self, transmitted: bool, at: int) -> None:
         """The claimed page's verdict. A refused page stays pending and
-        moves no counter (12.3.11 F3, 12.3.12 C5)."""
+        moves no counter (12.3.11 F3, 12.3.12 C5); so does one whose item
+        was dropped or replaced since the claim."""
         c, self._claim = self._claim, None
         if c is None or not transmitted:
             return
         if c[0] == "ckpt":
             # The one-in-three share counts transmitted pages only (P11).
-            slot, share_pending = c[1], c[2]
+            slot, seq, share_pending = c[1], c[2], c[3]
+            if self.checkpoints[slot] is None or \
+                    self.checkpoints[slot][0] != seq:
+                return
             self.checkpoints[slot] = None
             self.ckpt_run = self.ckpt_run + 1 if share_pending else 0
             return
-        self.ckpt_run = 0
+        if c[0] == "status":
+            if self.status_page is None or self.status_page[0] != c[1]:
+                return
+            self.status_page = None
+            self.ckpt_run = 0
+            return
         if c[0] == "page":
             q = c[1]
+            if not any(q is p for p in self.queue) or q.seq != c[2]:
+                return
+            self.ckpt_run = 0
             q.sent += 1
+            q.seq = self._next_seq()                 # to the back (P6)
             if q.kind == "start" and q.sent == 1:
                 self.gated[q.slot] = False
             if q.sent >= q.copies:
-                self.queue.remove(q)
+                self.queue = [p for p in self.queue if p is not q]
             return
         x, index = c[1], c[2]
-        if not x.pending or x.pending[0] != index:
+        live = any(x is o for o in [self.shared] + list(self.opens.values())
+                   + list(self.closes.values()))
+        if not live or index not in x.pending:
             return                                   # released meanwhile
-        x.pending.pop(0)
+        self.ckpt_run = 0
+        x.pending.discard(index)
+        was_first = x.first_pass
+        x.unsent.discard(index)
         if x.first_emit is None:
             x.first_emit = at
         x.last_emit = at
-        if not x.pending and x.first_pass:
-            x.first_pass = False
-            if x.where == OPEN:
-                self.device.hooks.first_pass_done(self.device, x.slot, at)
+        if was_first and not x.first_pass and x.where == OPEN:
+            self.device.hooks.first_pass_done(self.device, x.slot, at)
 
 
 # ── The device ──────────────────────────────────────────────────────────────

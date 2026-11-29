@@ -144,42 +144,70 @@ def state_from_obj(obj: dict) -> model.MeasurementState:
 
 
 class ScriptedSessions(model.SessionHooks):
-    """A stand-in session layer for transport vectors. Every decision a real
-    session layer would make is an explicit input of the script: the
-    admission answer (`admit` events queue them), the ephemeral key, and
-    whether a session is open for latch rule 2. It records every call the
-    transport makes, which is part of a vector's expected output."""
+    """A stand-in session layer for transport vectors (package 4b-device
+    writes the real one). What a real session layer decides is either an
+    explicit input of the script or 12.1.10's admission rule run on explicit
+    inputs:
 
-    def __init__(self):
-        self.admissions = []
-        self.ephemeral = []
+      * admission: the lowest free slot; granted T = max(requested, floor),
+        raised to the smallest code whose checkpoint load fits the budget
+        (sum over OPENING and OPEN slots of 1 / 2^(c+1) pages per second,
+        in sixteenths: 8 >> c); SLOTS_FULL when no slot is free or T code 3
+        does not fit. `floor_t_code` and `budget16` are the vector's
+        `admission` inputs (provisional, 12.5);
+      * the device-ephemeral key of each accepted open, in order (the
+        vector's `ephemeral` list);
+      * whether a session is open for latch rule 2 (`sessions_open`
+        events), and the session's ends (`close_accept`, `submit_close`,
+        `release`, `end_open` events).
+
+    It records every call the transport makes; those are part of a vector's
+    expected output."""
+
+    def __init__(self, admission, ephemeral):
+        self.floor = admission["floor_t_code"]
+        self.budget16 = admission["budget16"]
+        self.ephemeral = list(ephemeral)
         self.open = False
         self.calls = []
+        self.states = {0: "free", 1: "free"}
+        self.t_codes = {0: None, 1: None}
 
     def admit(self, device, req, at):
-        if not self.admissions:
-            self.calls.append([at, "admit", None])
+        load = sum(8 >> self.t_codes[s] for s in (0, 1)
+                   if self.states[s] in ("opening", "open"))
+        free = [s for s in (0, 1) if self.states[s] == "free"
+                and not device.transport.slot_busy(s)]
+        granted = max(req.t_code, self.floor)
+        while granted < 3 and load + (8 >> granted) > self.budget16:
+            granted += 1
+        if not free or load + (8 >> granted) > self.budget16:
             return None
-        slot, t_code = self.admissions.pop(0)
-        self.calls.append([at, "admit", [slot, t_code]])
-        return slot, t_code
+        return free[0], granted
 
     def ephemeral_key(self, device, slot, at):
         return vector_key(self.ephemeral.pop(0))
 
     def session_opened(self, device, slot, statement, open_hash, keys, req,
                        at):
+        self.states[slot] = "opening"
+        self.t_codes[slot] = statement.t_code
         self.calls.append([at, "session_opened",
-                           [slot, open_hash.hex(), keys.k_d2v.hex(),
-                            keys.k_v2d.hex()]])
+                           [slot, statement.t_code, open_hash.hex(),
+                            keys.k_d2v.hex(), keys.k_v2d.hex()]])
+
+    def slot_state(self, device, slot):
+        return self.states[slot]
 
     def session_ctl(self, device, frame, ctl, at):
         self.calls.append([at, "session_ctl", frame.encode().hex()])
 
     def first_pass_done(self, device, slot, at):
+        self.states[slot] = "open"
         self.calls.append([at, "first_pass_done", slot])
 
     def close_expired(self, device, slot, at):
+        self.states[slot] = "free"
         self.calls.append([at, "close_expired", slot])
 
     def sessions_open(self, device):
@@ -192,6 +220,9 @@ class ScriptedSessions(model.SessionHooks):
                             latched.settings.first_affected_tick]])
 
 
+DEFAULT_ADMISSION = {"floor_t_code": 0, "budget16": 9}   # 0x0B: 2 s, 0.5625
+
+
 def latched_obj(lt: model.Latched) -> list:
     return [lt.tick, lt.energy, lt.at, lt.rule, lt.vouch,
             lt.settings.encode().hex()]
@@ -200,67 +231,75 @@ def latched_obj(lt: model.Latched) -> list:
 def run_script(vec: dict) -> dict:
     """Replay one scripted scenario through the model. Returns its outputs:
     `offers` (the page each provenance slot carried, hex or null), `calls`
-    (the session-layer calls, in order) and `latched` (every latched
-    boundary). The frozen-vector test compares them with the vector."""
+    (the session-layer calls and refusals, in order) and `latched` (every
+    latched boundary). The frozen-vector test compares them with the
+    vector."""
     params = model.ModelParams(**vec["params"])
-    hooks = ScriptedSessions()
+    hooks = ScriptedSessions(vec["admission"], vec["ephemeral"])
     sib = vec.get("sibling", True)
     dev = model.Device(identity(SIBLING if sib else pv.NO_SIBLING),
                        state_from_obj(vec["state"]),
                        update_period=vec["update_period"], params=params,
                        hooks=hooks)
+    tr = dev.transport
     offers = []
     for ev in vec["events"]:
         at, op = ev["at"], ev["op"]
         if op == "rx":
             dev.receive(bytes.fromhex(ev["frame"]), at)
-        elif op == "offer":
+            continue
+        if op == "offer":
             page = dev.claim(at)
             dev.sent(ev.get("ok", True), at)
             offers.append([at, None if page is None else page.hex()])
-        elif op == "update":
+            continue
+        if op == "update":
             dev.update(at, ev["value"], ev["dt"], ev.get("end"))
-        elif op == "transmit":
+            continue
+        if op == "transmit":
             dev.transmit(at)
-        elif op == "change":
+            continue
+        if op == "change":
             dev.change(at, **ev["fields"])
-        elif op == "calibrate":
+            continue
+        if op == "calibrate":
             dev.calibrate(at, ev["method"], over_air=ev["over_air"],
                           persisted=ev.get("persisted", True))
-        elif op == "dev_norm":
+            continue
+        if op == "dev_norm":
             dev.dev_norm(at, ev["value"])
-        elif op == "admit":
-            hooks.admissions.append((ev["slot"], ev["t_code"]))
-            hooks.ephemeral.append(ev["ephemeral"])
-        elif op == "sessions_open":
-            dev.advance(at)
-            hooks.open = ev["value"]
-        elif op == "submit_close":
-            dev.advance(at)
-            dev.transport.submit_close(ev["slot"], bytes.fromhex(ev["object"]),
-                                       at)
-        elif op == "queue_notice":
-            dev.advance(at)
-            dev.transport.queue_notice(ev["slot"], ev["kind"],
-                                       bytes.fromhex(ev["page"]), at)
-        elif op == "queue_checkpoint":
-            dev.advance(at)
-            dev.transport.queue_checkpoint(ev["slot"], ev["tick"],
-                                           bytes.fromhex(ev["page"]), at)
-        elif op == "queue_duplicate":
-            dev.advance(at)
-            dev.transport.queue_duplicate_reply(
-                ev["slot"], [bytes.fromhex(p) for p in ev["pages"]], at)
-        elif op == "release":
-            dev.advance(at)
-            dev.transport.release_slot(ev["slot"], at)
-        elif op == "end_open":
-            dev.advance(at)
-            dev.transport.end_open(ev["slot"], at)
-        elif op == "advance":
-            dev.advance(at)
-        elif op == "fail_next_signature":
+            continue
+        if op == "fail_next_signature":
             dev.signer.fail_next += 1
+            continue
+        dev.advance(at)
+        if op == "sessions_open":
+            hooks.open = ev["value"]
+        elif op == "close_accept":
+            tr.close_accepted(ev["slot"], at)
+            hooks.states[ev["slot"]] = "closing"
+        elif op == "submit_close":
+            tr.submit_close(ev["slot"], bytes.fromhex(ev["object"]), at)
+            hooks.states[ev["slot"]] = "held"
+        elif op == "queue_notice":
+            tr.queue_notice(ev["slot"], ev["kind"], bytes.fromhex(ev["page"]),
+                            at)
+        elif op == "queue_checkpoint":
+            if not tr.queue_checkpoint(ev["slot"], bytes.fromhex(ev["page"]),
+                                       at):
+                hooks.calls.append([at, "checkpoint_refused", ev["slot"]])
+        elif op == "queue_duplicate":
+            if not tr.queue_duplicate_reply(
+                    ev["slot"], [bytes.fromhex(p) for p in ev["pages"]], at):
+                hooks.calls.append([at, "duplicate_refused", ev["slot"]])
+        elif op == "release":
+            tr.release_slot(ev["slot"], at)
+            hooks.states[ev["slot"]] = "free"
+        elif op == "end_open":
+            tr.end_open(ev["slot"], at)
+            hooks.states[ev["slot"]] = "free"
+        elif op == "advance":
+            pass
         else:
             raise ValueError("unknown script op %r" % op)
     return {"offers": offers, "calls": hooks.calls,
@@ -291,6 +330,7 @@ class Script:
                     "params": params.to_obj(),
                     "state": state_to_obj(state or trainer_state()),
                     "update_period": update_period, "sibling": sibling,
+                    "admission": dict(DEFAULT_ADMISSION), "ephemeral": [],
                     "events": []}
 
     def ev(self, at, op, **kw):
@@ -365,6 +405,18 @@ def opaque_close(slot, counter=40, tick=30):
     return signer.sign_close(lt, 1234, bytes(range(32)), tail).encode()
 
 
+def open_slot(s, at, tid, which, slot):
+    """An OPEN_SESSION (verifier key `which`) admitted to `slot`, its
+    26-frame first pass offered, then its start notice queued and sent;
+    returns the count after it."""
+    s.vec["ephemeral"].append("device-ephemeral-%d" % slot)
+    s.rx(at, f_open(tid, which, 3))
+    t = s.offers(at + 50, 26)
+    start = bytes([0xF5, 0x90 | (slot << 6), 0x00, 0x00, 1, 2, 3, slot])
+    s.ev(t, "queue_notice", slot=slot, kind="start", page=start.hex())
+    return s.offers(t, 4)
+
+
 def transport_scenarios() -> list:
     out = []
 
@@ -390,13 +442,17 @@ def transport_scenarios() -> list:
     s = Script("resend-cap", [
         "12.3.10 at most 4 RESENDs per object, then RATE_LIMITED (detail "
         "255, P5)",
-        "12.3.3 an exact repeat of a RESEND counts once toward the cap",
+        "12.3.3 an exact repeat of a RESEND (same transfer id and payload, "
+        "after a lost ACK) is ignored and counts once",
         "12.3.3 malformed RESENDs (kind 2, H with kind 0, slot bit with "
         "kind 0, kind 1 H 0 with the slot bit, empty mask, a mask naming no "
         "frame of the object) are NOT_SUPPORTED detail 1 and not counted",
-        "12.3.4 a repeat inside the 10 s ignore window is ignored"])
-    s.rx(0, f_cert(1)).offers(100, 21)
-    t = 6 * S
+        "12.3.3 P1: a RESEND during the object's first pass is not BUSY: "
+        "its frames join the pass in index order"])
+    s.rx(0, f_cert(1)).offers(100, 5)
+    s.rx(2 * S, f_resend(15, pv.KIND_CERT, 0, (1 << 1) | (1 << 9)))
+    s.offers(2 * S + 50, 17)
+    t = 8 * S
     for i, payload in enumerate((b"\x80\x01\x00\x00\x00",
                                  b"\x08\x01\x00\x00\x00",
                                  b"\x10\x01\x00\x00\x00",
@@ -406,16 +462,14 @@ def transport_scenarios() -> list:
         s.rx(t, pv.split_request(pv.OP_RESEND, 8 + i, payload))
         s.offers(t + 50, 1)
         t += 3 * S
-    for tid in (2, 3, 4):
+    s.rx(t, f_resend(2, pv.KIND_CERT, 0, 1 << 2)).offers(t + 50, 2)
+    t += 3 * S
+    s.rx(t, f_resend(2, pv.KIND_CERT, 0, 1 << 2)).offers(t + 50, 2)
+    t += 3 * S
+    for tid in (3, 4):
         s.rx(t, f_resend(tid, pv.KIND_CERT, 0, 1 << tid)).offers(t + 50, 2)
         t += 3 * S
-    s.rx(t, f_resend(2, pv.KIND_CERT, 0, 1 << 2)).offers(t + 50, 2)
-    t += 11 * S
-    s.rx(t, f_resend(2, pv.KIND_CERT, 0, 1 << 2)).offers(t + 50, 2)
-    t += 3 * S
     s.rx(t, f_resend(5, pv.KIND_CERT, 0, 1 << 5)).offers(t + 50, 2)
-    t += 3 * S
-    s.rx(t, f_resend(6, pv.KIND_CERT, 0, 1 << 6)).offers(t + 50, 2)
     out.append(s.build())
 
     s = Script("reassembly", [
@@ -428,7 +482,8 @@ def transport_scenarios() -> list:
         "duplicate does not restart the timer",
         "12.3.4 after completion the same (op, transfer id) is ignored for "
         "10 s; a late repeat of the final frame creates nothing",
-        "12.3.4 one-frame requests never use the buffer"])
+        "12.3.4 one-frame requests never use the buffer (a RESEND is served "
+        "while it is open)"])
     st, op = f_stmt(2), f_open(3)
     s.rx(0, [st[1]])
     s.rx(10, [st[0]]).rx(20, [op[0]]).rx(30, [st[0]])
@@ -442,7 +497,7 @@ def transport_scenarios() -> list:
     s.offers(12 * S + 50, 2)
     a, b = f_stmt(4, bytes(16)), f_stmt(5, bytes(range(16)))
     s.rx(23 * S, [a[0]]).rx(32 * S, [a[0], a[1]])
-    s.rx(33 * S - 1, [b[0]])
+    s.rx(33 * S - 100, [b[0]])
     s.rx(33 * S, b)
     s.offers(33 * S + 50, 24)
     s.rx(45 * S, [st[3]])
@@ -478,52 +533,59 @@ def transport_scenarios() -> list:
         "12.3.2 a count that is not the op's, or an index not below the "
         "count, is malformed (detail 1, R5)",
         "12.3.10 at most one status frame per 2 s: the request is then "
-        "ignored, unanswered",
+        "ignored, unanswered; one status buffer, a newer status replaces "
+        "an unsent one",
         "12.3.10 request-frame bucket: burst 16, refill 8 per second; an "
         "excess frame is ignored"])
     s.rx(0, [raw_frame(0xF6, 0x00, 0x01, 0, 0, 0, 0, 0)])
+    s.offers(50, 1)
     s.rx(S, [raw_frame(0xF6, 0x00, 0x71, 0, 0, 0, 0, 0)])
     s.rx(2 * S, [raw_frame(0xF6, 0x00, 0xF2, 0, 0, 0, 0, 0)])
+    s.offers(2 * S + 50, 1)
     s.rx(4 * S, [raw_frame(0xF6, 0x00, 0x13, 0, 0, 0, 0, 1)])
+    s.offers(4 * S + 50, 1)
     s.rx(6 * S, [raw_frame(0xF6, 0x01, 0x14, 0, 0, 0, 0, 0)])
     s.rx(8 * S, [raw_frame(0xF6, 0x43, 0x25, 0, 0, 0, 0, 0)])
-    s.offers(8 * S + 50, 8)
+    s.offers(8 * S + 50, 3)
     for _ in range(16):
         s.rx(12 * S, [raw_frame(0xF6, 0x13, 0x26, 0, 0, 0, 0, 0)])
     s.rx(12 * S, f_cert(7))
-    s.rx(12 * S + S // 8, f_cert(8))
+    s.rx(12 * S + S // 8 + 100, f_cert(8))
     s.offers(12 * S + S // 4, 23)
     out.append(s.build())
 
     s = Script("open-held-per-slot", [
         "12.3.3 OPEN_SESSION: the verifier key validated before any work; "
-        "admission decided by the session layer (scripted: slot 1, T code 3)",
+        "admission by 12.1.10 on the vector's inputs (floor T code 0, "
+        "budget 9/16 pages per second): lowest free slot, T code 3",
         "12.1.6 the 26-frame session-opening statement, signed after rule 3",
+        "12.3.6 the device is BUSY during the opening statement's first "
+        "pass; first_pass_done reaches the session layer at its end",
+        "12.3.6 no checkpoint during the first pass (refused), and none "
+        "before the start notice's first copy (P15)",
         "12.3.6 the opening statement is held per slot; another request "
         "does not evict it; RESEND kind 1 with H = 1 and that slot serves "
         "it; H = 1 for the other slot and H = 0 do not (R43)",
-        "12.3.6 the device is BUSY during the opening statement's first "
-        "pass (P2); first_pass_done reaches the session layer at its end",
-        "12.3.6 no checkpoint before the start notice's first copy (P15)",
-        "12.3.10 one open per 30 s and one signature per 10 s",
-        "12.1.10 SLOTS_FULL when the session layer admits nothing",
-        "12.3.5 an off-curve verifier key is NOT_SUPPORTED detail 1 and "
-        "spends no window"])
+        "12.3.5 an all-zero (identity) verifier key is NOT_SUPPORTED "
+        "detail 1 and spends no window",
+        "12.3.10 one open per 30 s: RATE_LIMITED with the seconds left",
+        "12.1.10 SLOTS_FULL when no slot is free (P4: before the windows)"])
     s.updates(FEC, 20, 180)
-    s.ev(6 * S, "admit", slot=1, t_code=3, ephemeral="device-ephemeral-1")
+    s.vec["ephemeral"].append("device-ephemeral-0")
     s.rx(6 * S, f_open(1, 0))
     s.rx(6 * S + S // 8, f_cert(2))
-    ck = bytes([0xF5, 0x40 | 3, 0x10, 0x00, 0xAA, 0xBB, 0xCC, 0xDD])
-    s.ev(7 * S, "queue_checkpoint", slot=1, tick=3, page=ck.hex())
+    ck = bytes([0xF5, 0x03, 0x10, 0x00, 0xAA, 0xBB, 0xCC, 0xDD])
+    s.ev(7 * S, "queue_checkpoint", slot=0, page=ck.hex())
     s.offers(7 * S, 28)
-    start = bytes([0xF5, 0x80 | 0x40 | 0x10, 0x06, 0x00, 1, 2, 3, 4])
-    s.ev(15 * S, "queue_notice", slot=1, kind="start", page=start.hex())
+    start = bytes([0xF5, 0x90, 0x06, 0x00, 1, 2, 3, 4])
+    s.ev(15 * S, "queue_checkpoint", slot=0, page=ck.hex())
+    s.ev(15 * S, "queue_notice", slot=0, kind="start", page=start.hex())
     s.offers(15 * S + 50, 6)
     s.rx(17 * S, f_cert(3)).offers(17 * S + 50, 21)
-    s.rx(23 * S, f_resend(4, pv.KIND_STATEMENT, 0, (1 << 25) | 1, slot=1,
+    s.rx(23 * S, f_resend(4, pv.KIND_STATEMENT, 0, (1 << 25) | 1, slot=0,
                           h=1))
     s.offers(23 * S + 50, 3)
-    s.rx(25 * S, f_resend(5, pv.KIND_STATEMENT, 0, 1, slot=0, h=1))
+    s.rx(25 * S, f_resend(5, pv.KIND_STATEMENT, 0, 1, slot=1, h=1))
     s.offers(25 * S + 50, 1)
     s.rx(28 * S, f_resend(6, pv.KIND_STATEMENT, 0, 1))
     s.offers(28 * S + 50, 1)
@@ -532,12 +594,14 @@ def transport_scenarios() -> list:
     s.offers(31 * S + 50, 1)
     s.rx(34 * S, f_open(8, 1))
     s.offers(34 * S + 50, 1)
-    s.rx(37 * S, f_open(9, 1))
-    s.offers(37 * S + 50, 1)
+    t = open_slot(s, 37 * S, 9, 1, 1)
+    s.rx(t + S, f_open(10, 0))
+    s.offers(t + S + 50, 1)
     out.append(s.build())
 
     c0, c1 = opaque_close(0, 40), opaque_close(1, 41)
     s = Script("close-held-and-suspension", [
+        "Two sessions (slots 0 and 1) opened and started",
         "12.3.6 a close pre-empts an object being sent; the suspended "
         "object resumes from its next unsent frame; the device stays BUSY "
         "while it is suspended",
@@ -546,105 +610,135 @@ def transport_scenarios() -> list:
         "12.3.10 a RESEND of a held close is outside the RESEND cap",
         "12.3.6 a GET_CERT probe while a close is held: RESEND still "
         "returns the close (each slot its own)",
-        "12.3.6 a close is held 5 min from submission (R18), then expires "
-        "and the session layer is told",
         "12.1.10 rule 7: a release drops the held close at once",
+        "12.3.6 a close is held 5 min from submission once its first pass "
+        "is over (R18), then expires and the session layer is told",
         "The close object is opaque to the transport"])
-    s.rx(0, f_cert(1)).offers(100, 5)
-    s.ev(2 * S, "submit_close", slot=0, object=c0.hex())
-    s.rx(2 * S + 1, f_stmt(2))
-    s.offers(2 * S + 50, 6)
-    s.ev(4 * S, "submit_close", slot=1, object=c1.hex())
-    s.offers(4 * S, 62)
-    t = 20 * S
-    for tid in range(3, 10):
+    t = open_slot(s, 0, 1, 0, 0)
+    t = open_slot(s, 31 * S, 2, 1, 1)
+    t0 = 45 * S
+    s.rx(t0, f_cert(3)).offers(t0 + 50, 5)
+    s.ev(t0 + 2 * S, "close_accept", slot=0)
+    s.ev(t0 + 2 * S + 10, "submit_close", slot=0, object=c0.hex())
+    s.rx(t0 + 2 * S + 20, f_stmt(4))
+    s.offers(t0 + 2 * S + 50, 6)
+    s.ev(t0 + 4 * S, "close_accept", slot=1)
+    s.ev(t0 + 4 * S + 10, "submit_close", slot=1, object=c1.hex())
+    s.offers(t0 + 4 * S + 20, 62)
+    t = t0 + 25 * S
+    for tid in range(5, 12):
         s.rx(t, f_resend(tid, pv.KIND_CLOSE, 1, 1 << 21, slot=0))
         s.offers(t + 50, 1)
         t += 3 * S
-    s.rx(t, f_cert(10)).offers(t + 50, 21)
+    s.rx(t, f_cert(12)).offers(t + 50, 21)
     t += 8 * S
-    s.rx(t, f_resend(11, pv.KIND_CLOSE, 0, 0x3FFFFF, slot=1))
+    s.rx(t, f_resend(13, pv.KIND_CLOSE, 0, 0x3FFFFF, slot=1))
     s.offers(t + 50, 22)
     t += 8 * S
-    s.rx(t, f_resend(12, pv.KIND_CLOSE, 0, 1, slot=0))
+    s.rx(t, f_resend(14, pv.KIND_CLOSE, 0, 1, slot=0))
     s.offers(t + 50, 1)
-    s.ev(80 * S, "release", slot=1)
-    s.rx(82 * S, f_resend(13, pv.KIND_CLOSE, 0, 1, slot=1))
-    s.offers(82 * S + 50, 1)
-    s.ev(2 * S + 300 * S, "advance")
-    s.rx(303 * S, f_resend(14, pv.KIND_CLOSE, 1, 1, slot=0))
-    s.offers(303 * S + 50, 1)
+    t += 3 * S
+    s.ev(t, "release", slot=1)
+    s.rx(t + 2 * S, f_resend(15, pv.KIND_CLOSE, 0, 1, slot=1))
+    s.offers(t + 2 * S + 50, 1)
+    s.ev(t0 + 2 * S + 10 + 300 * S + 1000, "advance")
+    s.rx(t0 + 302 * S + 2000, f_resend(0, pv.KIND_CLOSE, 1, 1, slot=0))
+    s.offers(t0 + 302 * S + 3000, 1)
     out.append(s.build())
 
     s = Script("ranking-and-share", [
+        "Two sessions; slot 0 closes while slot 1's opening statement is "
+        "re-sent and a certificate is being sent",
         "12.3.8 inside the share: first-time echoes and finals, other "
-        "first-time notices, a close's object frames, status frames, held "
-        "opening statements' frames, the shared object's frames, re-sent "
-        "replies to duplicate control frames last",
+        "first-time notices, a close's object frames, the status frame, "
+        "held opening statements' frames, the shared object's frames, "
+        "re-sent replies to duplicate control frames last",
         "12.3.7 repeats: notice 4, echo 3, final 3 (device choice inside "
         "the ranges, P6), round robin inside a rank",
+        "12.3.10 a duplicate-control re-send at most once per 4 s per slot",
         "12.3.8 checkpoints first, but a pending notice or transfer gets at "
         "least one provenance slot in three",
-        "12.3.7 an unsent checkpoint is replaced by the slot's next one",
-        "12.3.10 a duplicate-control re-send at most once per 4 s per slot"])
-    s.ev(0, "admit", slot=1, t_code=2, ephemeral="device-ephemeral-1")
-    s.rx(0, f_open(1, 0))
-    s.ev(1, "submit_close", slot=0, object=c0.hex())
-    s.rx(S // 8, [raw_frame(0xF6, 0x00, 0x01, 0, 0, 0, 0, 0)])
-    dup = bytes([0xF5, 0xA0, 0x01, 0x00, 9, 9, 9, 9])
-    s.ev(S // 8, "queue_duplicate", slot=0, pages=[dup.hex()])
-    s.ev(S // 8, "queue_duplicate", slot=0, pages=[dup.hex()])
-    for kind, b1 in (("state", 0x80), ("echo", 0xA0), ("final", 0xB0)):
-        s.ev(S // 8, "queue_notice", slot=0, kind=kind,
+        "12.3.7 an unsent checkpoint is replaced by the slot's next one"])
+    open_slot(s, 0, 1, 0, 0)
+    open_slot(s, 31 * S, 2, 1, 1)
+    t0 = 42 * S
+    s.rx(t0, f_cert(3))
+    s.rx(t0, f_resend(4, pv.KIND_STATEMENT, 1, 0x3FFFFFF, slot=1, h=1))
+    s.ev(t0, "close_accept", slot=0)
+    s.ev(t0 + 10, "submit_close", slot=0, object=c0.hex())
+    s.rx(t0 + 20, [raw_frame(0xF6, 0x00, 0x01, 0, 0, 0, 0, 0)])
+    dup = bytes([0xF5, 0xE0, 0x01, 0x00, 9, 9, 9, 9])
+    s.ev(t0 + 30, "queue_duplicate", slot=1, pages=[dup.hex()])
+    s.ev(t0 + 40, "queue_duplicate", slot=1, pages=[dup.hex()])
+    for kind, b1 in (("echo", 0xA0), ("final", 0xB0)):
+        s.ev(t0 + 50, "queue_notice", slot=0, kind=kind,
              page=bytes([0xF5, b1, 0, 0, 0, 0, 0, b1]).hex())
-    s.offers(S, 6)
+    s.ev(t0 + 60, "queue_notice", slot=1, kind="state",
+         page=bytes([0xF5, 0xC0, 0, 0, 0, 0, 0, 0xC0]).hex())
+    s.offers(t0 + 100, 3 + 3 + 4 + 22 + 1 + 26 + 21 + 2)
+    t1 = 70 * S
+    s.rx(t1, f_cert(5))
     for i in range(12):
-        ck = bytes([0xF5, i, i, 0, 0, 0, 0, 0x11])
-        s.ev(3 * S + i * FEC, "queue_checkpoint", slot=0, tick=i,
-             page=ck.hex())
-        s.offers(3 * S + i * FEC + 10, 1)
-    s.ev(7 * S, "queue_checkpoint", slot=0, tick=20,
-         page=bytes([0xF5, 0x14, 0, 0, 0, 0, 0, 0x20]).hex())
-    s.ev(7 * S, "queue_checkpoint", slot=0, tick=21,
-         page=bytes([0xF5, 0x15, 0, 0, 0, 0, 0, 0x21]).hex())
-    s.offers(7 * S + 10, 70)
+        ck = bytes([0xF5, 0x40 | i, i, 0, 0, 0, 0, 0x11])
+        s.ev(t1 + i * FEC + 5, "queue_checkpoint", slot=1, page=ck.hex())
+        s.offers(t1 + i * FEC + 10, 1)
+    t2 = 80 * S
+    s.ev(t2, "queue_checkpoint", slot=1,
+         page=bytes([0xF5, 0x54, 0, 0, 0, 0, 0, 0x20]).hex())
+    s.ev(t2, "queue_checkpoint", slot=1,
+         page=bytes([0xF5, 0x55, 0, 0, 0, 0, 0, 0x21]).hex())
+    s.offers(t2 + 10, 14)
     out.append(s.build())
 
     s = Script("holds-and-refused-writes", [
-        "12.3.6 the hold ends 30 s after the object's last emitted frame; "
-        "a RESEND emission restarts it",
+        "12.3.11 F3 / 12.3.12 C5 a refused write leaves the frame pending",
+        "12.3.6 the hold ends 30 s after the object's last EMITTED frame; "
+        "each RESEND emission restarts it; a RESEND accepted but not "
+        "emitted before the hold ends restarts nothing",
         "12.3.6 hard cap 5 min from the first frame, whatever the RESENDs "
-        "(resend cap raised to 100 in this vector's params to reach it)",
-        "12.3.11 F3 / 12.3.12 C5 a refused write leaves the frame pending"],
+        "(resend cap raised to 100 in this vector's params to reach it)"],
         params=replace(DEFAULT_PARAMS, resend_cap=100))
     s.rx(0, f_cert(1))
     s.offers(100, 3, ok=False)
-    end = s.offers(100 + 3 * FEC, 21)
-    last = end - FEC
-    s.rx(last + 30 * S - 1, f_resend(2, 0, 0, 1))
-    s.offers(last + 30 * S, 1)
-    t, tid = last + 50 * S, 3
-    while t < 100 + 3 * FEC + 300 * S:
-        s.rx(t, f_resend(tid % 16, 0, 0, 2))
+    first = 100 + 3 * FEC
+    end = s.offers(first, 21)
+    t, tid = end - FEC + 25 * S, 2
+    while t < first + 300 * S - 30 * S:
+        s.rx(t, f_resend(tid % 16, 0, 0, 1 << (tid % 21)))
         s.offers(t + 10, 1)
         t += 25 * S
         tid += 1
-    s.rx(100 + 3 * FEC + 300 * S, f_resend(0, 0, 0, 4))
-    s.offers(100 + 3 * FEC + 300 * S + 10, 1)
+    s.rx(first + 300 * S + 1000, f_resend(tid % 16, 0, 0, 1))
+    s.offers(first + 300 * S + 2000, 1)
+    t = first + 310 * S
+    s.rx(t, f_cert(3))
+    last = s.offers(t + 10, 21) - FEC
+    s.rx(last + 30 * S - 1000, f_resend(4, 0, 1, 1))
+    s.offers(last + 30 * S + 1000, 1)
+    s.rx(last + 32 * S, f_resend(5, 0, 1, 1))
+    s.offers(last + 32 * S + 50, 1)
     out.append(s.build())
 
     s = Script("session-ctl-carriage", [
-        "12.3.3 SESSION_CTL is delivered to the session layer whatever the "
-        "request-frame bucket (12.3.10 exempt) and the ignore list (P3)",
-        "12.1.10 sub-op 3 (spare) is dropped before its MAC: never "
-        "delivered, no reply",
+        "12.3.3 SESSION_CTL reaches the session layer for an open slot "
+        "whatever the request-frame bucket (12.3.10 exempt) and with a "
+        "recycled transfer id (no ignore list, P3)",
+        "12.1.10 rule 6: a frame naming a slot with no open session is "
+        "dropped before any MAC; sub-op 3 (spare) is dropped before its MAC",
+        "R22: valid keepalives at most 4 per second per slot, the excess "
+        "dropped before any CMAC",
         "12.3.2 a SESSION_CTL frame with count 2 is malformed"])
+    t = open_slot(s, 0, 1, 0, 0)
     for _ in range(16):
-        s.rx(0, [raw_frame(0xF6, 0x13, 0x21, 0, 0, 0, 0, 0)])
-    s.rx(1, f_ctl(4, 0, 0, 1)).rx(2, f_ctl(4, 0, 0, 1))
-    s.rx(3, f_ctl(5, 1, 3, 2))
-    s.rx(4, [raw_frame(0xF6, 0x01, 0x56, 0, 0, 0, 0, 0)])
-    s.offers(S, 2)
+        s.rx(t, [raw_frame(0xF6, 0x13, 0x21, 0, 0, 0, 0, 0)])
+    s.rx(t + 1, f_ctl(4, 0, 0, 1)).rx(t + 2, f_ctl(4, 0, 0, 1))
+    s.rx(t + 3, f_ctl(5, 1, 0, 1))
+    s.rx(t + 4, f_ctl(6, 0, 3, 2))
+    for i in range(4):
+        s.rx(t + 10 + i, f_ctl(7 + i, 0, 0, 2 + i))
+    s.rx(t + S + 100, f_ctl(12, 0, 0, 6))
+    s.rx(t + S + 200, [raw_frame(0xF6, 0x01, 0x56, 0, 0, 0, 0, 0)])
+    s.offers(t + 2 * S, 2)
     out.append(s.build())
     return out
 

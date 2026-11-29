@@ -2,12 +2,17 @@
  "name": "latch",
  "scenarios": [
   {
+   "admission": {
+    "budget16": 9,
+    "floor_t_code": 0
+   },
    "covers": [
     "12.1.8 energy rule: P x dt in W x 1/32768 s, dt measured (8182/32768 s periods)",
     "12.1.8 rule 1: each boundary latched at the first update ending at or after it, the straddling update apportioned: exact E(B(n))",
     "12.1.8 one update crossing several boundaries latches each in order",
     "12.1.8 a delayed work queue (processing after the interval ends) changes nothing"
    ],
+   "ephemeral": [],
    "events": [
     {
      "at": 3000,
@@ -557,11 +562,16 @@
    "update_period": 8182
   },
   {
+   "admission": {
+    "budget16": 9,
+    "floor_t_code": 0
+   },
    "covers": [
     "12.1.8 rule 2: while a session is open, with no update by B(n) + U, the first transmit at or after B(n) + U latches B(n) with the energy so far",
     "12.1.8 with no session open, transmits latch nothing",
     "12.1.8 a coasting meter credits nothing (crank events)"
    ],
+   "ephemeral": [],
    "events": [
     {
      "at": 32768,
@@ -1010,11 +1020,16 @@
    "update_period": 32768
   },
   {
+   "admission": {
+    "budget16": 9,
+    "floor_t_code": 0
+   },
    "covers": [
     "12.1.8 rule 3: signing latches every crossed boundary; for the last, uncovered, it waits for the covering update",
     "12.1.8 rule 3: with no covering update it latches at B(n) + min(U, 1 s) with the energy so far",
     "12.1.6 the plain statement's manifest names that tick and its energy"
    ],
+   "ephemeral": [],
    "events": [
     {
      "at": 8192,
@@ -1640,6 +1655,10 @@
    "update_period": 8192
   },
   {
+   "admission": {
+    "budget16": 9,
+    "floor_t_code": 0
+   },
    "covers": [
     "12.1.8 rule 4: a settings change latches every crossed boundary first, then applies at once",
     "12.1.8 at most one epoch bump per tick boundary; first affected tick = the first boundary after the change",
@@ -1647,6 +1666,7 @@
     "12.1.4 a triggered calibration over the air: method, bit 5, epoch rule 2; calibration age in ticks since it",
     "12.1.8 epoch rule 3: auto-zero switched off bumps"
    ],
+   "ephemeral": [],
    "events": [
     {
      "at": 32768,
@@ -2323,6 +2343,10 @@
    "update_period": 32768
   },
   {
+   "admission": {
+    "budget16": 9,
+    "floor_t_code": 0
+   },
    "covers": [
     "12.1.8 epoch rule 5: dev_norm movement measured from the epoch reference, so sub-threshold steps accumulate",
     "12.1.8 -64 to +64 is a 16-bit step of 128",
@@ -2330,6 +2354,7 @@
     "12.1.4 dev_norm beyond +/-64 sets vouch bit 2 (rule 1), and clearing it bumps again",
     "A dev_norm sample that does not bump latches nothing (P8)"
    ],
+   "ephemeral": [],
    "events": [
     {
      "at": 66036,
@@ -2801,11 +2826,16 @@
    "update_period": 32768
   },
   {
+   "admission": {
+    "budget16": 9,
+    "floor_t_code": 0
+   },
    "covers": [
     "12.1.5 calibration age: bit 15 set, boots since a calibration before this boot; after a calibration in this boot, ticks since it",
     "12.1.5 a statement counter value consumed by a failed signature leaves a gap (R9)",
     "12.1.5 a RAM-only calibration after a reboot reports unavailable"
    ],
+   "ephemeral": [],
    "events": [
     {
      "at": 32768,

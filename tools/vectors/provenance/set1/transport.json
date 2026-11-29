@@ -2,6 +2,10 @@
  "name": "transport",
  "scenarios": [
   {
+   "admission": {
+    "budget16": 9,
+    "floor_t_code": 0
+   },
    "covers": [
     "12.3.3 GET_CERT probe answered with the 21-frame certificate",
     "12.3.5 toggle 0 for the first object after boot, frames in order",
@@ -10,6 +14,7 @@
     "12.3.5 stale RESEND (other toggle, other kind) answered NOT_SUPPORTED detail 2",
     "12.3.5 a new GET_CERT is a new object: the toggle flips (P7)"
    ],
+   "ephemeral": [],
    "events": [
     {
      "at": 0,
@@ -510,12 +515,17 @@
    "update_period": 8192
   },
   {
+   "admission": {
+    "budget16": 9,
+    "floor_t_code": 0
+   },
    "covers": [
     "12.3.10 at most 4 RESENDs per object, then RATE_LIMITED (detail 255, P5)",
-    "12.3.3 an exact repeat of a RESEND counts once toward the cap",
+    "12.3.3 an exact repeat of a RESEND (same transfer id and payload, after a lost ACK) is ignored and counts once",
     "12.3.3 malformed RESENDs (kind 2, H with kind 0, slot bit with kind 0, kind 1 H 0 with the slot bit, empty mask, a mask naming no frame of the object) are NOT_SUPPORTED detail 1 and not counted",
-    "12.3.4 a repeat inside the 10 s ignore window is ignored"
+    "12.3.3 P1: a RESEND during the object's first pass is not BUSY: its frames join the pass in index order"
    ],
+   "ephemeral": [],
    "events": [
     {
      "at": 0,
@@ -543,212 +553,195 @@
      "op": "offer"
     },
     {
-     "at": 41060,
-     "op": "offer"
-    },
-    {
-     "at": 49252,
-     "op": "offer"
-    },
-    {
-     "at": 57444,
-     "op": "offer"
-    },
-    {
-     "at": 65636,
-     "op": "offer"
-    },
-    {
-     "at": 73828,
-     "op": "offer"
-    },
-    {
-     "at": 82020,
-     "op": "offer"
-    },
-    {
-     "at": 90212,
-     "op": "offer"
-    },
-    {
-     "at": 98404,
-     "op": "offer"
-    },
-    {
-     "at": 106596,
-     "op": "offer"
-    },
-    {
-     "at": 114788,
-     "op": "offer"
-    },
-    {
-     "at": 122980,
-     "op": "offer"
-    },
-    {
-     "at": 131172,
-     "op": "offer"
-    },
-    {
-     "at": 139364,
-     "op": "offer"
-    },
-    {
-     "at": 147556,
-     "op": "offer"
-    },
-    {
-     "at": 155748,
-     "op": "offer"
-    },
-    {
-     "at": 163940,
-     "op": "offer"
-    },
-    {
-     "at": 196608,
-     "frame": "f600388001000000",
+     "at": 65536,
+     "frame": "f6003f0002020000",
      "op": "rx"
+    },
+    {
+     "at": 65586,
+     "op": "offer"
+    },
+    {
+     "at": 73778,
+     "op": "offer"
+    },
+    {
+     "at": 81970,
+     "op": "offer"
+    },
+    {
+     "at": 90162,
+     "op": "offer"
+    },
+    {
+     "at": 98354,
+     "op": "offer"
+    },
+    {
+     "at": 106546,
+     "op": "offer"
+    },
+    {
+     "at": 114738,
+     "op": "offer"
+    },
+    {
+     "at": 122930,
+     "op": "offer"
+    },
+    {
+     "at": 131122,
+     "op": "offer"
+    },
+    {
+     "at": 139314,
+     "op": "offer"
+    },
+    {
+     "at": 147506,
+     "op": "offer"
+    },
+    {
+     "at": 155698,
+     "op": "offer"
+    },
+    {
+     "at": 163890,
+     "op": "offer"
+    },
+    {
+     "at": 172082,
+     "op": "offer"
+    },
+    {
+     "at": 180274,
+     "op": "offer"
+    },
+    {
+     "at": 188466,
+     "op": "offer"
     },
     {
      "at": 196658,
      "op": "offer"
     },
     {
-     "at": 294912,
+     "at": 262144,
+     "frame": "f600388001000000",
+     "op": "rx"
+    },
+    {
+     "at": 262194,
+     "op": "offer"
+    },
+    {
+     "at": 360448,
      "frame": "f600390801000000",
      "op": "rx"
     },
     {
-     "at": 294962,
+     "at": 360498,
      "op": "offer"
     },
     {
-     "at": 393216,
+     "at": 458752,
      "frame": "f6003a1001000000",
      "op": "rx"
     },
     {
-     "at": 393266,
+     "at": 458802,
      "op": "offer"
     },
     {
-     "at": 491520,
+     "at": 557056,
      "frame": "f6003b5001000000",
      "op": "rx"
     },
     {
-     "at": 491570,
+     "at": 557106,
      "op": "offer"
     },
     {
-     "at": 589824,
+     "at": 655360,
      "frame": "f6003c0000000000",
      "op": "rx"
     },
     {
-     "at": 589874,
+     "at": 655410,
      "op": "offer"
     },
     {
-     "at": 688128,
+     "at": 753664,
      "frame": "f6003d0000000080",
      "op": "rx"
     },
     {
-     "at": 688178,
+     "at": 753714,
      "op": "offer"
     },
     {
-     "at": 786432,
+     "at": 851968,
      "frame": "f600320004000000",
      "op": "rx"
     },
     {
-     "at": 786482,
+     "at": 852018,
      "op": "offer"
     },
     {
-     "at": 794674,
+     "at": 860210,
      "op": "offer"
     },
     {
-     "at": 884736,
+     "at": 950272,
+     "frame": "f600320004000000",
+     "op": "rx"
+    },
+    {
+     "at": 950322,
+     "op": "offer"
+    },
+    {
+     "at": 958514,
+     "op": "offer"
+    },
+    {
+     "at": 1048576,
      "frame": "f600330008000000",
      "op": "rx"
     },
     {
-     "at": 884786,
+     "at": 1048626,
      "op": "offer"
     },
     {
-     "at": 892978,
+     "at": 1056818,
      "op": "offer"
     },
     {
-     "at": 983040,
+     "at": 1146880,
      "frame": "f600340010000000",
      "op": "rx"
     },
     {
-     "at": 983090,
+     "at": 1146930,
      "op": "offer"
     },
     {
-     "at": 991282,
+     "at": 1155122,
      "op": "offer"
     },
     {
-     "at": 1081344,
-     "frame": "f600320004000000",
-     "op": "rx"
-    },
-    {
-     "at": 1081394,
-     "op": "offer"
-    },
-    {
-     "at": 1089586,
-     "op": "offer"
-    },
-    {
-     "at": 1441792,
-     "frame": "f600320004000000",
-     "op": "rx"
-    },
-    {
-     "at": 1441842,
-     "op": "offer"
-    },
-    {
-     "at": 1450034,
-     "op": "offer"
-    },
-    {
-     "at": 1540096,
+     "at": 1245184,
      "frame": "f600350020000000",
      "op": "rx"
     },
     {
-     "at": 1540146,
+     "at": 1245234,
      "op": "offer"
     },
     {
-     "at": 1548338,
-     "op": "offer"
-    },
-    {
-     "at": 1638400,
-     "frame": "f600360040000000",
-     "op": "rx"
-    },
-    {
-     "at": 1638450,
-     "op": "offer"
-    },
-    {
-     "at": 1646642,
+     "at": 1253426,
      "op": "offer"
     }
    ],
@@ -786,147 +779,135 @@
       "f6040102d7797b21"
      ],
      [
-      41060,
+      65586,
+      "f601a23591e4beef"
+     ],
+     [
+      73778,
       "f6052e3c453032db"
      ],
      [
-      49252,
+      81970,
       "f606656cbe48fdf9"
      ],
      [
-      57444,
+      90162,
       "f60761cf9a4ffd8d"
      ],
      [
-      65636,
+      98354,
       "f608c2e1c97a76c7"
      ],
      [
-      73828,
+      106546,
       "f609dc37938dc03b"
      ],
      [
-      82020,
+      114738,
       "f60a453eca35b27f"
      ],
      [
-      90212,
+      122930,
       "f60b46abdc160e31"
      ],
      [
-      98404,
+      131122,
       "f60c844f95300fbe"
      ],
      [
-      106596,
+      139314,
       "f60dec1de86ad887"
      ],
      [
-      114788,
+      147506,
       "f60e08b791a0ea29"
      ],
      [
-      122980,
+      155698,
       "f60fa22b1fed4759"
      ],
      [
-      131172,
+      163890,
       "f610c0722c55ceb6"
      ],
      [
-      139364,
+      172082,
       "f61150cd14b76684"
      ],
      [
-      147556,
+      180274,
       "f612ce8c6c484645"
      ],
      [
-      155748,
+      188466,
       "f61319a6468b121c"
      ],
      [
-      163940,
+      196658,
       "f6143ea400000000"
      ],
      [
-      196658,
+      262194,
       "f680023801000000"
      ],
      [
-      294962,
+      360498,
       "f680023901000000"
      ],
      [
-      393266,
+      458802,
       "f680023a01000000"
      ],
      [
-      491570,
+      557106,
       "f680023b01000000"
      ],
      [
-      589874,
+      655410,
       "f680023c01000000"
      ],
      [
-      688178,
+      753714,
       "f680023d01000000"
      ],
      [
-      786482,
+      852018,
       "f602ff0002010303"
      ],
      [
-      794674,
+      860210,
       null
      ],
      [
-      884786,
+      950322,
+      null
+     ],
+     [
+      958514,
+      null
+     ],
+     [
+      1048626,
       "f603efffc0006526"
      ],
      [
-      892978,
+      1056818,
       null
      ],
      [
-      983090,
+      1146930,
       "f6040102d7797b21"
      ],
      [
-      991282,
+      1155122,
       null
      ],
      [
-      1081394,
-      null
+      1245234,
+      "f6800435ff000000"
      ],
      [
-      1089586,
-      null
-     ],
-     [
-      1441842,
-      "f602ff0002010303"
-     ],
-     [
-      1450034,
-      null
-     ],
-     [
-      1540146,
-      "f6052e3c453032db"
-     ],
-     [
-      1548338,
-      null
-     ],
-     [
-      1638450,
-      "f6800436ff000000"
-     ],
-     [
-      1646642,
+      1253426,
       null
      ]
     ]
@@ -981,14 +962,19 @@
    "update_period": 8192
   },
   {
+   "admission": {
+    "budget16": 9,
+    "floor_t_code": 0
+   },
    "covers": [
     "12.3.2 the op and transfer id repeat in every frame: interleaved requesters are not merged; a frame of another (op, transfer id) while the buffer is open gets BUSY at that frame (R40)",
     "12.3.4 duplicate frames are accepted (idempotent reassembly)",
     "12.3.4 only a frame with index 0 opens the buffer",
     "12.3.4 a partial request is dropped 10 s after its first frame; a duplicate does not restart the timer",
     "12.3.4 after completion the same (op, transfer id) is ignored for 10 s; a late repeat of the final frame creates nothing",
-    "12.3.4 one-frame requests never use the buffer"
+    "12.3.4 one-frame requests never use the buffer (a RESEND is served while it is open)"
    ],
+   "ephemeral": [],
    "events": [
     {
      "at": 0,
@@ -1175,7 +1161,7 @@
      "op": "rx"
     },
     {
-     "at": 1081343,
+     "at": 1081244,
      "frame": "f603250000000000",
      "op": "rx"
     },
@@ -1887,6 +1873,10 @@
    "update_period": 8192
   },
   {
+   "admission": {
+    "budget16": 9,
+    "floor_t_code": 0
+   },
    "covers": [
     "12.3.3 GET_STATEMENT: 20-frame plain statement under label_stmt, manifest as of the last latched tick (12.1.8 rule 3)",
     "12.3.6 a new request pre-empts HOLDING at once; a RESEND for the dropped object gets NOT_SUPPORTED detail 2",
@@ -1894,6 +1884,7 @@
     "12.3.10 one signature per 10 s: RATE_LIMITED with the seconds left",
     "12.1.5 statement counters 1 and 2 in this boot"
    ],
+   "ephemeral": [],
    "events": [
     {
      "at": 8192,
@@ -3076,18 +3067,27 @@
    "update_period": 8192
   },
   {
+   "admission": {
+    "budget16": 9,
+    "floor_t_code": 0
+   },
    "covers": [
     "12.3.3 op 0 and ops 6..15 answered NOT_SUPPORTED detail 0, no other effect",
     "12.3.3 a non-zero reserved byte answered NOT_SUPPORTED detail 1",
     "12.3.2 a count that is not the op's, or an index not below the count, is malformed (detail 1, R5)",
-    "12.3.10 at most one status frame per 2 s: the request is then ignored, unanswered",
+    "12.3.10 at most one status frame per 2 s: the request is then ignored, unanswered; one status buffer, a newer status replaces an unsent one",
     "12.3.10 request-frame bucket: burst 16, refill 8 per second; an excess frame is ignored"
    ],
+   "ephemeral": [],
    "events": [
     {
      "at": 0,
      "frame": "f600010000000000",
      "op": "rx"
+    },
+    {
+     "at": 50,
+     "op": "offer"
     },
     {
      "at": 32768,
@@ -3100,9 +3100,17 @@
      "op": "rx"
     },
     {
+     "at": 65586,
+     "op": "offer"
+    },
+    {
      "at": 131072,
      "frame": "f600130000000001",
      "op": "rx"
+    },
+    {
+     "at": 131122,
+     "op": "offer"
     },
     {
      "at": 196608,
@@ -3124,26 +3132,6 @@
     },
     {
      "at": 278578,
-     "op": "offer"
-    },
-    {
-     "at": 286770,
-     "op": "offer"
-    },
-    {
-     "at": 294962,
-     "op": "offer"
-    },
-    {
-     "at": 303154,
-     "op": "offer"
-    },
-    {
-     "at": 311346,
-     "op": "offer"
-    },
-    {
-     "at": 319538,
      "op": "offer"
     },
     {
@@ -3232,7 +3220,7 @@
      "op": "rx"
     },
     {
-     "at": 397312,
+     "at": 397412,
      "frame": "f600180000000000",
      "op": "rx"
     },
@@ -3343,35 +3331,27 @@
     ],
     "offers": [
      [
-      262194,
+      50,
       "f680020100000000"
      ],
      [
-      270386,
+      65586,
       "f68002f200000000"
      ],
      [
-      278578,
+      131122,
       "f680021301000000"
      ],
      [
-      286770,
-      "f680021401000000"
-     ],
-     [
-      294962,
+      262194,
       "f680022501000000"
      ],
      [
-      303154,
+      270386,
       null
      ],
      [
-      311346,
-      null
-     ],
-     [
-      319538,
+      278578,
       null
      ],
      [
@@ -3518,15 +3498,23 @@
    "update_period": 8192
   },
   {
+   "admission": {
+    "budget16": 9,
+    "floor_t_code": 0
+   },
    "covers": [
-    "12.3.3 OPEN_SESSION: the verifier key validated before any work; admission decided by the session layer (scripted: slot 1, T code 3)",
+    "12.3.3 OPEN_SESSION: the verifier key validated before any work; admission by 12.1.10 on the vector's inputs (floor T code 0, budget 9/16 pages per second): lowest free slot, T code 3",
     "12.1.6 the 26-frame session-opening statement, signed after rule 3",
+    "12.3.6 the device is BUSY during the opening statement's first pass; first_pass_done reaches the session layer at its end",
+    "12.3.6 no checkpoint during the first pass (refused), and none before the start notice's first copy (P15)",
     "12.3.6 the opening statement is held per slot; another request does not evict it; RESEND kind 1 with H = 1 and that slot serves it; H = 1 for the other slot and H = 0 do not (R43)",
-    "12.3.6 the device is BUSY during the opening statement's first pass (P2); first_pass_done reaches the session layer at its end",
-    "12.3.6 no checkpoint before the start notice's first copy (P15)",
-    "12.3.10 one open per 30 s and one signature per 10 s",
-    "12.1.10 SLOTS_FULL when the session layer admits nothing",
-    "12.3.5 an off-curve verifier key is NOT_SUPPORTED detail 1 and spends no window"
+    "12.3.5 an all-zero (identity) verifier key is NOT_SUPPORTED detail 1 and spends no window",
+    "12.3.10 one open per 30 s: RATE_LIMITED with the seconds left",
+    "12.1.10 SLOTS_FULL when no slot is free (P4: before the windows)"
+   ],
+   "ephemeral": [
+    "device-ephemeral-0",
+    "device-ephemeral-1"
    ],
    "events": [
     {
@@ -3651,13 +3639,6 @@
     },
     {
      "at": 196608,
-     "ephemeral": "device-ephemeral-1",
-     "op": "admit",
-     "slot": 1,
-     "t_code": 3
-    },
-    {
-     "at": 196608,
      "frame": "f60f4161b2f96cc5",
      "op": "rx"
     },
@@ -3744,9 +3725,8 @@
     {
      "at": 229376,
      "op": "queue_checkpoint",
-     "page": "f5431000aabbccdd",
-     "slot": 1,
-     "tick": 3
+     "page": "f5031000aabbccdd",
+     "slot": 0
     },
     {
      "at": 229376,
@@ -3862,10 +3842,16 @@
     },
     {
      "at": 491520,
+     "op": "queue_checkpoint",
+     "page": "f5031000aabbccdd",
+     "slot": 0
+    },
+    {
+     "at": 491520,
      "kind": "start",
      "op": "queue_notice",
-     "page": "f5d0060001020304",
-     "slot": 1
+     "page": "f590060001020304",
+     "slot": 0
     },
     {
      "at": 491570,
@@ -3982,7 +3968,7 @@
     },
     {
      "at": 753664,
-     "frame": "f600345801000002",
+     "frame": "f600344801000002",
      "op": "rx"
     },
     {
@@ -3999,7 +3985,7 @@
     },
     {
      "at": 819200,
-     "frame": "f600354801000000",
+     "frame": "f600355801000000",
      "op": "rx"
     },
     {
@@ -4266,6 +4252,213 @@
     {
      "at": 1212466,
      "op": "offer"
+    },
+    {
+     "at": 1220658,
+     "op": "offer"
+    },
+    {
+     "at": 1228850,
+     "op": "offer"
+    },
+    {
+     "at": 1237042,
+     "op": "offer"
+    },
+    {
+     "at": 1245234,
+     "op": "offer"
+    },
+    {
+     "at": 1253426,
+     "op": "offer"
+    },
+    {
+     "at": 1261618,
+     "op": "offer"
+    },
+    {
+     "at": 1269810,
+     "op": "offer"
+    },
+    {
+     "at": 1278002,
+     "op": "offer"
+    },
+    {
+     "at": 1286194,
+     "op": "offer"
+    },
+    {
+     "at": 1294386,
+     "op": "offer"
+    },
+    {
+     "at": 1302578,
+     "op": "offer"
+    },
+    {
+     "at": 1310770,
+     "op": "offer"
+    },
+    {
+     "at": 1318962,
+     "op": "offer"
+    },
+    {
+     "at": 1327154,
+     "op": "offer"
+    },
+    {
+     "at": 1335346,
+     "op": "offer"
+    },
+    {
+     "at": 1343538,
+     "op": "offer"
+    },
+    {
+     "at": 1351730,
+     "op": "offer"
+    },
+    {
+     "at": 1359922,
+     "op": "offer"
+    },
+    {
+     "at": 1368114,
+     "op": "offer"
+    },
+    {
+     "at": 1376306,
+     "op": "offer"
+    },
+    {
+     "at": 1384498,
+     "op": "offer"
+    },
+    {
+     "at": 1392690,
+     "op": "offer"
+    },
+    {
+     "at": 1400882,
+     "op": "offer"
+    },
+    {
+     "at": 1409074,
+     "op": "offer"
+    },
+    {
+     "at": 1417266,
+     "op": "offer"
+    },
+    {
+     "at": 1425458,
+     "kind": "start",
+     "op": "queue_notice",
+     "page": "f5d0000001020301",
+     "slot": 1
+    },
+    {
+     "at": 1425458,
+     "op": "offer"
+    },
+    {
+     "at": 1433650,
+     "op": "offer"
+    },
+    {
+     "at": 1441842,
+     "op": "offer"
+    },
+    {
+     "at": 1450034,
+     "op": "offer"
+    },
+    {
+     "at": 1490994,
+     "frame": "f60f4a61b2f96cc5",
+     "op": "rx"
+    },
+    {
+     "at": 1490994,
+     "frame": "f61f4a18ab167b78",
+     "op": "rx"
+    },
+    {
+     "at": 1490994,
+     "frame": "f62f4aef61f0d0c3",
+     "op": "rx"
+    },
+    {
+     "at": 1490994,
+     "frame": "f63f4ab0e5246ec0",
+     "op": "rx"
+    },
+    {
+     "at": 1490994,
+     "frame": "f64f4a1947d15267",
+     "op": "rx"
+    },
+    {
+     "at": 1490994,
+     "frame": "f65f4aab875d5a41",
+     "op": "rx"
+    },
+    {
+     "at": 1490994,
+     "frame": "f66f4ae5d83ed10f",
+     "op": "rx"
+    },
+    {
+     "at": 1490994,
+     "frame": "f67f4a6002d946da",
+     "op": "rx"
+    },
+    {
+     "at": 1490994,
+     "frame": "f68f4aca1d91bd62",
+     "op": "rx"
+    },
+    {
+     "at": 1490994,
+     "frame": "f69f4a6eef6b2b4b",
+     "op": "rx"
+    },
+    {
+     "at": 1490994,
+     "frame": "f6af4aacc4e50ae9",
+     "op": "rx"
+    },
+    {
+     "at": 1490994,
+     "frame": "f6bf4a113d070c8f",
+     "op": "rx"
+    },
+    {
+     "at": 1490994,
+     "frame": "f6cf4abb61e12803",
+     "op": "rx"
+    },
+    {
+     "at": 1490994,
+     "frame": "f6df4aa0a1a2a3a4",
+     "op": "rx"
+    },
+    {
+     "at": 1490994,
+     "frame": "f6ef4aa5a6a7a8a9",
+     "op": "rx"
+    },
+    {
+     "at": 1490994,
+     "frame": "f6ff4aaaabacadae",
+     "op": "rx"
+    },
+    {
+     "at": 1491044,
+     "op": "offer"
     }
    ],
    "expect": {
@@ -4293,14 +4486,6 @@
       ]
      ],
      [
-      196608,
-      "admit",
-      [
-       1,
-       3
-      ]
-     ],
-     [
       204800,
       "latch",
       [
@@ -4315,21 +4500,203 @@
       204800,
       "session_opened",
       [
-       1,
-       "61ed0edf9f6face23e4615d3ced20e70cdec4aa2b01efffe546a3812379b42af",
-       "e63dca4850d97b48227023c08a3f4a63",
-       "c110a12b079ffa5a1bffc39795935a1a"
+       0,
+       3,
+       "ab42a4b2c32ffa665b983b88d67a73210da09293c42089a0abf35418e71a2492",
+       "bda175165605269d7eb7b914586bcf97",
+       "943146ad0761b0c60283369bcbeb1c6e"
       ]
+     ],
+     [
+      229376,
+      "checkpoint_refused",
+      0
      ],
      [
       442368,
       "first_pass_done",
-      1
+      0
      ],
      [
       1212416,
-      "admit",
-      null
+      "latch",
+      [
+       4,
+       900,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1212416,
+      "latch",
+      [
+       5,
+       900,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1212416,
+      "latch",
+      [
+       6,
+       900,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1212416,
+      "latch",
+      [
+       7,
+       900,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1212416,
+      "latch",
+      [
+       8,
+       900,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1212416,
+      "latch",
+      [
+       9,
+       900,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1212416,
+      "latch",
+      [
+       10,
+       900,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1212416,
+      "latch",
+      [
+       11,
+       900,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1212416,
+      "latch",
+      [
+       12,
+       900,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1212416,
+      "latch",
+      [
+       13,
+       900,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1212416,
+      "latch",
+      [
+       14,
+       900,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1212416,
+      "latch",
+      [
+       15,
+       900,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1212416,
+      "latch",
+      [
+       16,
+       900,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1212416,
+      "latch",
+      [
+       17,
+       900,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1212416,
+      "latch",
+      [
+       18,
+       900,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1212416,
+      "session_opened",
+      [
+       1,
+       3,
+       "b0020569c624346a0b6d019a44302b5a8357cd4631fabc5e5b3e74fb39612ddc",
+       "0803dc9470c8d7c0f956cf21a9625a79",
+       "a04257981a7884727ef11778ddbbca67"
+      ]
+     ],
+     [
+      1417266,
+      "first_pass_done",
+      1
      ]
     ],
     "latched": [
@@ -4361,6 +4728,126 @@
       3,
       900,
       204800,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      4,
+      900,
+      1212416,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      5,
+      900,
+      1212416,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      6,
+      900,
+      1212416,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      7,
+      900,
+      1212416,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      8,
+      900,
+      1212416,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      9,
+      900,
+      1212416,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      10,
+      900,
+      1212416,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      11,
+      900,
+      1212416,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      12,
+      900,
+      1212416,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      13,
+      900,
+      1212416,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      14,
+      900,
+      1212416,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      15,
+      900,
+      1212416,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      16,
+      900,
+      1212416,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      17,
+      900,
+      1212416,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      18,
+      900,
+      1212416,
       "sign",
       0,
       "001027ffffff280b0380030803000000000000"
@@ -4409,71 +4896,71 @@
      ],
      [
       311296,
-      "f6490000038d69c9"
+      "f6490000037334f7"
      ],
      [
       319488,
-      "f64a863dc7563381"
+      "f64a0e7a13f7bccb"
      ],
      [
       327680,
-      "f64b6e7255a072ed"
+      "f64b5e021f6d3557"
      ],
      [
       335872,
-      "f64c373ae3a55491"
+      "f64c87c5cf2e004d"
      ],
      [
       344064,
-      "f64d6001a77fcfe3"
+      "f64d488a0780165f"
      ],
      [
       352256,
-      "f64e80f8ed211e07"
+      "f64eea53e2999b06"
      ],
      [
       360448,
-      "f64ff614b26325b4"
+      "f64fd723704fe8e5"
      ],
      [
       368640,
-      "f65047c334197de1"
+      "f65035bc94f362cc"
      ],
      [
       376832,
-      "f651f069d49c7e49"
+      "f651c5f715415ca3"
      ],
      [
       385024,
-      "f6520bd0cba29bb6"
+      "f6520f92ea2cf9f8"
      ],
      [
       393216,
-      "f653001e968a5abb"
+      "f653a4b065b97d0b"
      ],
      [
       401408,
-      "f654cac84178eaf2"
+      "f6546d63446fb4ba"
      ],
      [
       409600,
-      "f6558e65e9ce6283"
+      "f655273afe38b64a"
      ],
      [
       417792,
-      "f65615df2d230276"
+      "f656239d6922ad1e"
      ],
      [
       425984,
-      "f65731f464a40af3"
+      "f657ebe6cf883c74"
      ],
      [
       434176,
-      "f658a0b488e8b95e"
+      "f658b3d164e798f6"
      ],
      [
       442368,
-      "f659065d15230000"
+      "f659d4cf17210000"
      ],
      [
       450560,
@@ -4481,23 +4968,23 @@
      ],
      [
       491570,
-      "f5d0060001020304"
+      "f590060001020304"
      ],
      [
       499762,
-      "f5431000aabbccdd"
+      "f5031000aabbccdd"
      ],
      [
       507954,
-      "f5d0060001020304"
+      "f590060001020304"
      ],
      [
       516146,
-      "f5d0060001020304"
+      "f590060001020304"
      ],
      [
       524338,
-      "f5d0060001020304"
+      "f590060001020304"
      ],
      [
       532530,
@@ -4593,7 +5080,7 @@
      ],
      [
       761906,
-      "f659065d15230000"
+      "f659d4cf17210000"
      ],
      [
       770098,
@@ -4617,7 +5104,127 @@
      ],
      [
       1212466,
-      "f680034900000000"
+      "f64098010100010c"
+     ],
+     [
+      1220658,
+      "f641000000020000"
+     ],
+     [
+      1228850,
+      "f642000104000101"
+     ],
+     [
+      1237042,
+      "f643291126120000"
+     ],
+     [
+      1245234,
+      "f644008403000045"
+     ],
+     [
+      1253426,
+      "f645231105001027"
+     ],
+     [
+      1261618,
+      "f646ffffff280b03"
+     ],
+     [
+      1269810,
+      "f647800308030000"
+     ],
+     [
+      1278002,
+      "f648000000000000"
+     ],
+     [
+      1286194,
+      "f6490000038d69c9"
+     ],
+     [
+      1294386,
+      "f64a863dc7563381"
+     ],
+     [
+      1302578,
+      "f64b6e7255a072ed"
+     ],
+     [
+      1310770,
+      "f64c373ae3a55491"
+     ],
+     [
+      1318962,
+      "f64d6001a77fcfe3"
+     ],
+     [
+      1327154,
+      "f64e80f8ed211e07"
+     ],
+     [
+      1335346,
+      "f64fc13cdfc40499"
+     ],
+     [
+      1343538,
+      "f65081aa07371117"
+     ],
+     [
+      1351730,
+      "f651a7f5d23eab06"
+     ],
+     [
+      1359922,
+      "f65293fc128b6378"
+     ],
+     [
+      1368114,
+      "f6538e2132616f01"
+     ],
+     [
+      1376306,
+      "f654344d9794ca65"
+     ],
+     [
+      1384498,
+      "f6553ad442169637"
+     ],
+     [
+      1392690,
+      "f6560acdd674dde4"
+     ],
+     [
+      1400882,
+      "f65795fa231a31e0"
+     ],
+     [
+      1409074,
+      "f658e110ad58c899"
+     ],
+     [
+      1417266,
+      "f659eae8780e0000"
+     ],
+     [
+      1425458,
+      "f5d0000001020301"
+     ],
+     [
+      1433650,
+      "f5d0000001020301"
+     ],
+     [
+      1441842,
+      "f5d0000001020301"
+     ],
+     [
+      1450034,
+      "f5d0000001020301"
+     ],
+     [
+      1491044,
+      "f680034a00000000"
      ]
     ]
    },
@@ -4671,1218 +5278,26 @@
    "update_period": 8192
   },
   {
+   "admission": {
+    "budget16": 9,
+    "floor_t_code": 0
+   },
    "covers": [
+    "Two sessions (slots 0 and 1) opened and started",
     "12.3.6 a close pre-empts an object being sent; the suspended object resumes from its next unsent frame; the device stays BUSY while it is suspended",
     "12.3.6 another slot's close queues behind the first",
     "12.3.5 each close carries the shared toggle at its creation",
     "12.3.10 a RESEND of a held close is outside the RESEND cap",
     "12.3.6 a GET_CERT probe while a close is held: RESEND still returns the close (each slot its own)",
-    "12.3.6 a close is held 5 min from submission (R18), then expires and the session layer is told",
     "12.1.10 rule 7: a release drops the held close at once",
+    "12.3.6 a close is held 5 min from submission once its first pass is over (R18), then expires and the session layer is told",
     "The close object is opaque to the transport"
    ],
-   "events": [
-    {
-     "at": 0,
-     "frame": "f600110000000000",
-     "op": "rx"
-    },
-    {
-     "at": 100,
-     "op": "offer"
-    },
-    {
-     "at": 8292,
-     "op": "offer"
-    },
-    {
-     "at": 16484,
-     "op": "offer"
-    },
-    {
-     "at": 24676,
-     "op": "offer"
-    },
-    {
-     "at": 32868,
-     "op": "offer"
-    },
-    {
-     "at": 65536,
-     "object": "0100010c0000002800000001040001012911261e000000d204000045231105001027ffffff280b03800308030000000000000000000000050f0000030400004a79b3c20696481b311362e26edfd651fb99c4e714e2e4806b94f33471897e8f49cacee2c644189fbd7161f01b81b189e956a523a47afce67d4295f419064cf9",
-     "op": "submit_close",
-     "slot": 0
-    },
-    {
-     "at": 65537,
-     "frame": "f603220000000030",
-     "op": "rx"
-    },
-    {
-     "at": 65537,
-     "frame": "f613223132333435",
-     "op": "rx"
-    },
-    {
-     "at": 65537,
-     "frame": "f62322363738393a",
-     "op": "rx"
-    },
-    {
-     "at": 65537,
-     "frame": "f633223b3c3d3e3f",
-     "op": "rx"
-    },
-    {
-     "at": 65586,
-     "op": "offer"
-    },
-    {
-     "at": 73778,
-     "op": "offer"
-    },
-    {
-     "at": 81970,
-     "op": "offer"
-    },
-    {
-     "at": 90162,
-     "op": "offer"
-    },
-    {
-     "at": 98354,
-     "op": "offer"
-    },
-    {
-     "at": 106546,
-     "op": "offer"
-    },
-    {
-     "at": 131072,
-     "object": "0100010c0000002900000001040001012911261e000000d204000045231105001027ffffff280b03800308030000000000000000000001050f0000030400003c9cfb346da64205737730bb489e5587bb2e026178888a6ba094b68cc405f554e712e370796f8f8ee200e89ac13ee56468494251dd6ee4665a32aafcd3c2d1ce",
-     "op": "submit_close",
-     "slot": 1
-    },
-    {
-     "at": 131072,
-     "op": "offer"
-    },
-    {
-     "at": 139264,
-     "op": "offer"
-    },
-    {
-     "at": 147456,
-     "op": "offer"
-    },
-    {
-     "at": 155648,
-     "op": "offer"
-    },
-    {
-     "at": 163840,
-     "op": "offer"
-    },
-    {
-     "at": 172032,
-     "op": "offer"
-    },
-    {
-     "at": 180224,
-     "op": "offer"
-    },
-    {
-     "at": 188416,
-     "op": "offer"
-    },
-    {
-     "at": 196608,
-     "op": "offer"
-    },
-    {
-     "at": 204800,
-     "op": "offer"
-    },
-    {
-     "at": 212992,
-     "op": "offer"
-    },
-    {
-     "at": 221184,
-     "op": "offer"
-    },
-    {
-     "at": 229376,
-     "op": "offer"
-    },
-    {
-     "at": 237568,
-     "op": "offer"
-    },
-    {
-     "at": 245760,
-     "op": "offer"
-    },
-    {
-     "at": 253952,
-     "op": "offer"
-    },
-    {
-     "at": 262144,
-     "op": "offer"
-    },
-    {
-     "at": 270336,
-     "op": "offer"
-    },
-    {
-     "at": 278528,
-     "op": "offer"
-    },
-    {
-     "at": 286720,
-     "op": "offer"
-    },
-    {
-     "at": 294912,
-     "op": "offer"
-    },
-    {
-     "at": 303104,
-     "op": "offer"
-    },
-    {
-     "at": 311296,
-     "op": "offer"
-    },
-    {
-     "at": 319488,
-     "op": "offer"
-    },
-    {
-     "at": 327680,
-     "op": "offer"
-    },
-    {
-     "at": 335872,
-     "op": "offer"
-    },
-    {
-     "at": 344064,
-     "op": "offer"
-    },
-    {
-     "at": 352256,
-     "op": "offer"
-    },
-    {
-     "at": 360448,
-     "op": "offer"
-    },
-    {
-     "at": 368640,
-     "op": "offer"
-    },
-    {
-     "at": 376832,
-     "op": "offer"
-    },
-    {
-     "at": 385024,
-     "op": "offer"
-    },
-    {
-     "at": 393216,
-     "op": "offer"
-    },
-    {
-     "at": 401408,
-     "op": "offer"
-    },
-    {
-     "at": 409600,
-     "op": "offer"
-    },
-    {
-     "at": 417792,
-     "op": "offer"
-    },
-    {
-     "at": 425984,
-     "op": "offer"
-    },
-    {
-     "at": 434176,
-     "op": "offer"
-    },
-    {
-     "at": 442368,
-     "op": "offer"
-    },
-    {
-     "at": 450560,
-     "op": "offer"
-    },
-    {
-     "at": 458752,
-     "op": "offer"
-    },
-    {
-     "at": 466944,
-     "op": "offer"
-    },
-    {
-     "at": 475136,
-     "op": "offer"
-    },
-    {
-     "at": 483328,
-     "op": "offer"
-    },
-    {
-     "at": 491520,
-     "op": "offer"
-    },
-    {
-     "at": 499712,
-     "op": "offer"
-    },
-    {
-     "at": 507904,
-     "op": "offer"
-    },
-    {
-     "at": 516096,
-     "op": "offer"
-    },
-    {
-     "at": 524288,
-     "op": "offer"
-    },
-    {
-     "at": 532480,
-     "op": "offer"
-    },
-    {
-     "at": 540672,
-     "op": "offer"
-    },
-    {
-     "at": 548864,
-     "op": "offer"
-    },
-    {
-     "at": 557056,
-     "op": "offer"
-    },
-    {
-     "at": 565248,
-     "op": "offer"
-    },
-    {
-     "at": 573440,
-     "op": "offer"
-    },
-    {
-     "at": 581632,
-     "op": "offer"
-    },
-    {
-     "at": 589824,
-     "op": "offer"
-    },
-    {
-     "at": 598016,
-     "op": "offer"
-    },
-    {
-     "at": 606208,
-     "op": "offer"
-    },
-    {
-     "at": 614400,
-     "op": "offer"
-    },
-    {
-     "at": 622592,
-     "op": "offer"
-    },
-    {
-     "at": 630784,
-     "op": "offer"
-    },
-    {
-     "at": 655360,
-     "frame": "f60033e000002000",
-     "op": "rx"
-    },
-    {
-     "at": 655410,
-     "op": "offer"
-    },
-    {
-     "at": 753664,
-     "frame": "f60034e000002000",
-     "op": "rx"
-    },
-    {
-     "at": 753714,
-     "op": "offer"
-    },
-    {
-     "at": 851968,
-     "frame": "f60035e000002000",
-     "op": "rx"
-    },
-    {
-     "at": 852018,
-     "op": "offer"
-    },
-    {
-     "at": 950272,
-     "frame": "f60036e000002000",
-     "op": "rx"
-    },
-    {
-     "at": 950322,
-     "op": "offer"
-    },
-    {
-     "at": 1048576,
-     "frame": "f60037e000002000",
-     "op": "rx"
-    },
-    {
-     "at": 1048626,
-     "op": "offer"
-    },
-    {
-     "at": 1146880,
-     "frame": "f60038e000002000",
-     "op": "rx"
-    },
-    {
-     "at": 1146930,
-     "op": "offer"
-    },
-    {
-     "at": 1245184,
-     "frame": "f60039e000002000",
-     "op": "rx"
-    },
-    {
-     "at": 1245234,
-     "op": "offer"
-    },
-    {
-     "at": 1343488,
-     "frame": "f6001a0000000000",
-     "op": "rx"
-    },
-    {
-     "at": 1343538,
-     "op": "offer"
-    },
-    {
-     "at": 1351730,
-     "op": "offer"
-    },
-    {
-     "at": 1359922,
-     "op": "offer"
-    },
-    {
-     "at": 1368114,
-     "op": "offer"
-    },
-    {
-     "at": 1376306,
-     "op": "offer"
-    },
-    {
-     "at": 1384498,
-     "op": "offer"
-    },
-    {
-     "at": 1392690,
-     "op": "offer"
-    },
-    {
-     "at": 1400882,
-     "op": "offer"
-    },
-    {
-     "at": 1409074,
-     "op": "offer"
-    },
-    {
-     "at": 1417266,
-     "op": "offer"
-    },
-    {
-     "at": 1425458,
-     "op": "offer"
-    },
-    {
-     "at": 1433650,
-     "op": "offer"
-    },
-    {
-     "at": 1441842,
-     "op": "offer"
-    },
-    {
-     "at": 1450034,
-     "op": "offer"
-    },
-    {
-     "at": 1458226,
-     "op": "offer"
-    },
-    {
-     "at": 1466418,
-     "op": "offer"
-    },
-    {
-     "at": 1474610,
-     "op": "offer"
-    },
-    {
-     "at": 1482802,
-     "op": "offer"
-    },
-    {
-     "at": 1490994,
-     "op": "offer"
-    },
-    {
-     "at": 1499186,
-     "op": "offer"
-    },
-    {
-     "at": 1507378,
-     "op": "offer"
-    },
-    {
-     "at": 1605632,
-     "frame": "f6003bd0ffff3f00",
-     "op": "rx"
-    },
-    {
-     "at": 1605682,
-     "op": "offer"
-    },
-    {
-     "at": 1613874,
-     "op": "offer"
-    },
-    {
-     "at": 1622066,
-     "op": "offer"
-    },
-    {
-     "at": 1630258,
-     "op": "offer"
-    },
-    {
-     "at": 1638450,
-     "op": "offer"
-    },
-    {
-     "at": 1646642,
-     "op": "offer"
-    },
-    {
-     "at": 1654834,
-     "op": "offer"
-    },
-    {
-     "at": 1663026,
-     "op": "offer"
-    },
-    {
-     "at": 1671218,
-     "op": "offer"
-    },
-    {
-     "at": 1679410,
-     "op": "offer"
-    },
-    {
-     "at": 1687602,
-     "op": "offer"
-    },
-    {
-     "at": 1695794,
-     "op": "offer"
-    },
-    {
-     "at": 1703986,
-     "op": "offer"
-    },
-    {
-     "at": 1712178,
-     "op": "offer"
-    },
-    {
-     "at": 1720370,
-     "op": "offer"
-    },
-    {
-     "at": 1728562,
-     "op": "offer"
-    },
-    {
-     "at": 1736754,
-     "op": "offer"
-    },
-    {
-     "at": 1744946,
-     "op": "offer"
-    },
-    {
-     "at": 1753138,
-     "op": "offer"
-    },
-    {
-     "at": 1761330,
-     "op": "offer"
-    },
-    {
-     "at": 1769522,
-     "op": "offer"
-    },
-    {
-     "at": 1777714,
-     "op": "offer"
-    },
-    {
-     "at": 1867776,
-     "frame": "f6003cc001000000",
-     "op": "rx"
-    },
-    {
-     "at": 1867826,
-     "op": "offer"
-    },
-    {
-     "at": 2621440,
-     "op": "release",
-     "slot": 1
-    },
-    {
-     "at": 2686976,
-     "frame": "f6003dd001000000",
-     "op": "rx"
-    },
-    {
-     "at": 2687026,
-     "op": "offer"
-    },
-    {
-     "at": 9895936,
-     "op": "advance"
-    },
-    {
-     "at": 9928704,
-     "frame": "f6003ee001000000",
-     "op": "rx"
-    },
-    {
-     "at": 9928754,
-     "op": "offer"
-    }
-   ],
-   "expect": {
-    "calls": [
-     [
-      9895936,
-      "close_expired",
-      0
-     ]
-    ],
-    "latched": [
-     [
-      0,
-      0,
-      0,
-      "boot",
-      0,
-      "001027ffffff280b0380030803000000000000"
-     ]
-    ],
-    "offers": [
-     [
-      100,
-      "f6007800010074fd"
-     ],
-     [
-      8292,
-      "f601a23591e4beef"
-     ],
-     [
-      16484,
-      "f602ff0002010303"
-     ],
-     [
-      24676,
-      "f603efffc0006526"
-     ],
-     [
-      32868,
-      "f6040102d7797b21"
-     ],
-     [
-      65586,
-      "f6e07f020100010c"
-     ],
-     [
-      73778,
-      "f6e1000000280000"
-     ],
-     [
-      81970,
-      "f6e2000104000101"
-     ],
-     [
-      90162,
-      "f6e32911261e0000"
-     ],
-     [
-      98354,
-      "f6e400d204000045"
-     ],
-     [
-      106546,
-      "f6e5231105001027"
-     ],
-     [
-      131072,
-      "f6e6ffffff280b03"
-     ],
-     [
-      139264,
-      "f6e7800308030000"
-     ],
-     [
-      147456,
-      "f6e8000000000000"
-     ],
-     [
-      155648,
-      "f6e9000000050f00"
-     ],
-     [
-      163840,
-      "f6ea00030400004a"
-     ],
-     [
-      172032,
-      "f6eb79b3c2069648"
-     ],
-     [
-      180224,
-      "f6ec1b311362e26e"
-     ],
-     [
-      188416,
-      "f6eddfd651fb99c4"
-     ],
-     [
-      196608,
-      "f6eee714e2e4806b"
-     ],
-     [
-      204800,
-      "f6ef94f33471897e"
-     ],
-     [
-      212992,
-      "f6f08f49cacee2c6"
-     ],
-     [
-      221184,
-      "f6f144189fbd7161"
-     ],
-     [
-      229376,
-      "f6f2f01b81b189e9"
-     ],
-     [
-      237568,
-      "f6f356a523a47afc"
-     ],
-     [
-      245760,
-      "f6f4e67d4295f419"
-     ],
-     [
-      253952,
-      "f6f5064cf9000000"
-     ],
-     [
-      262144,
-      "f6c07f020100010c"
-     ],
-     [
-      270336,
-      "f6c1000000290000"
-     ],
-     [
-      278528,
-      "f6c2000104000101"
-     ],
-     [
-      286720,
-      "f6c32911261e0000"
-     ],
-     [
-      294912,
-      "f6c400d204000045"
-     ],
-     [
-      303104,
-      "f6c5231105001027"
-     ],
-     [
-      311296,
-      "f6c6ffffff280b03"
-     ],
-     [
-      319488,
-      "f6c7800308030000"
-     ],
-     [
-      327680,
-      "f6c8000000000000"
-     ],
-     [
-      335872,
-      "f6c9000001050f00"
-     ],
-     [
-      344064,
-      "f6ca00030400003c"
-     ],
-     [
-      352256,
-      "f6cb9cfb346da642"
-     ],
-     [
-      360448,
-      "f6cc05737730bb48"
-     ],
-     [
-      368640,
-      "f6cd9e5587bb2e02"
-     ],
-     [
-      376832,
-      "f6ce6178888a6ba0"
-     ],
-     [
-      385024,
-      "f6cf94b68cc405f5"
-     ],
-     [
-      393216,
-      "f6d054e712e37079"
-     ],
-     [
-      401408,
-      "f6d16f8f8ee200e8"
-     ],
-     [
-      409600,
-      "f6d29ac13ee56468"
-     ],
-     [
-      417792,
-      "f6d3494251dd6ee4"
-     ],
-     [
-      425984,
-      "f6d4665a32aafcd3"
-     ],
-     [
-      434176,
-      "f6d5c2d1ce000000"
-     ],
-     [
-      442368,
-      "f680012200000000"
-     ],
-     [
-      450560,
-      "f6052e3c453032db"
-     ],
-     [
-      458752,
-      "f606656cbe48fdf9"
-     ],
-     [
-      466944,
-      "f60761cf9a4ffd8d"
-     ],
-     [
-      475136,
-      "f608c2e1c97a76c7"
-     ],
-     [
-      483328,
-      "f609dc37938dc03b"
-     ],
-     [
-      491520,
-      "f60a453eca35b27f"
-     ],
-     [
-      499712,
-      "f60b46abdc160e31"
-     ],
-     [
-      507904,
-      "f60c844f95300fbe"
-     ],
-     [
-      516096,
-      "f60dec1de86ad887"
-     ],
-     [
-      524288,
-      "f60e08b791a0ea29"
-     ],
-     [
-      532480,
-      "f60fa22b1fed4759"
-     ],
-     [
-      540672,
-      "f610c0722c55ceb6"
-     ],
-     [
-      548864,
-      "f61150cd14b76684"
-     ],
-     [
-      557056,
-      "f612ce8c6c484645"
-     ],
-     [
-      565248,
-      "f61319a6468b121c"
-     ],
-     [
-      573440,
-      "f6143ea400000000"
-     ],
-     [
-      581632,
-      null
-     ],
-     [
-      589824,
-      null
-     ],
-     [
-      598016,
-      null
-     ],
-     [
-      606208,
-      null
-     ],
-     [
-      614400,
-      null
-     ],
-     [
-      622592,
-      null
-     ],
-     [
-      630784,
-      null
-     ],
-     [
-      655410,
-      "f6f5064cf9000000"
-     ],
-     [
-      753714,
-      "f6f5064cf9000000"
-     ],
-     [
-      852018,
-      "f6f5064cf9000000"
-     ],
-     [
-      950322,
-      "f6f5064cf9000000"
-     ],
-     [
-      1048626,
-      "f6f5064cf9000000"
-     ],
-     [
-      1146930,
-      "f6f5064cf9000000"
-     ],
-     [
-      1245234,
-      "f6f5064cf9000000"
-     ],
-     [
-      1343538,
-      "f6207800010074fd"
-     ],
-     [
-      1351730,
-      "f621a23591e4beef"
-     ],
-     [
-      1359922,
-      "f622ff0002010303"
-     ],
-     [
-      1368114,
-      "f623efffc0006526"
-     ],
-     [
-      1376306,
-      "f6240102d7797b21"
-     ],
-     [
-      1384498,
-      "f6252e3c453032db"
-     ],
-     [
-      1392690,
-      "f626656cbe48fdf9"
-     ],
-     [
-      1400882,
-      "f62761cf9a4ffd8d"
-     ],
-     [
-      1409074,
-      "f628c2e1c97a76c7"
-     ],
-     [
-      1417266,
-      "f629dc37938dc03b"
-     ],
-     [
-      1425458,
-      "f62a453eca35b27f"
-     ],
-     [
-      1433650,
-      "f62b46abdc160e31"
-     ],
-     [
-      1441842,
-      "f62c844f95300fbe"
-     ],
-     [
-      1450034,
-      "f62dec1de86ad887"
-     ],
-     [
-      1458226,
-      "f62e08b791a0ea29"
-     ],
-     [
-      1466418,
-      "f62fa22b1fed4759"
-     ],
-     [
-      1474610,
-      "f630c0722c55ceb6"
-     ],
-     [
-      1482802,
-      "f63150cd14b76684"
-     ],
-     [
-      1490994,
-      "f632ce8c6c484645"
-     ],
-     [
-      1499186,
-      "f63319a6468b121c"
-     ],
-     [
-      1507378,
-      "f6343ea400000000"
-     ],
-     [
-      1605682,
-      "f6c07f020100010c"
-     ],
-     [
-      1613874,
-      "f6c1000000290000"
-     ],
-     [
-      1622066,
-      "f6c2000104000101"
-     ],
-     [
-      1630258,
-      "f6c32911261e0000"
-     ],
-     [
-      1638450,
-      "f6c400d204000045"
-     ],
-     [
-      1646642,
-      "f6c5231105001027"
-     ],
-     [
-      1654834,
-      "f6c6ffffff280b03"
-     ],
-     [
-      1663026,
-      "f6c7800308030000"
-     ],
-     [
-      1671218,
-      "f6c8000000000000"
-     ],
-     [
-      1679410,
-      "f6c9000001050f00"
-     ],
-     [
-      1687602,
-      "f6ca00030400003c"
-     ],
-     [
-      1695794,
-      "f6cb9cfb346da642"
-     ],
-     [
-      1703986,
-      "f6cc05737730bb48"
-     ],
-     [
-      1712178,
-      "f6cd9e5587bb2e02"
-     ],
-     [
-      1720370,
-      "f6ce6178888a6ba0"
-     ],
-     [
-      1728562,
-      "f6cf94b68cc405f5"
-     ],
-     [
-      1736754,
-      "f6d054e712e37079"
-     ],
-     [
-      1744946,
-      "f6d16f8f8ee200e8"
-     ],
-     [
-      1753138,
-      "f6d29ac13ee56468"
-     ],
-     [
-      1761330,
-      "f6d3494251dd6ee4"
-     ],
-     [
-      1769522,
-      "f6d4665a32aafcd3"
-     ],
-     [
-      1777714,
-      "f6d5c2d1ce000000"
-     ],
-     [
-      1867826,
-      "f680023c02000000"
-     ],
-     [
-      2687026,
-      "f680023d02000000"
-     ],
-     [
-      9928754,
-      "f680023e02000000"
-     ]
-    ]
-   },
-   "name": "close-held-and-suspension",
-   "params": {
-    "bucket_burst": 16,
-    "bucket_refill_per_s": 8,
-    "close_hold": 9830400,
-    "dup_reply_interval": 131072,
-    "echo_repeats": 3,
-    "final_repeats": 3,
-    "hold": 983040,
-    "hold_cap": 9830400,
-    "ignore_window": 327680,
-    "keepalives_per_s": 4,
-    "notice_repeats": 4,
-    "open_window": 983040,
-    "partial_timeout": 327680,
-    "resend_cap": 4,
-    "sign_window": 327680,
-    "status_interval": 65536
-   },
-   "sibling": true,
-   "state": {
-    "auto_zero_on": 1,
-    "auto_zero_supported": 1,
-    "cal_method": 2,
-    "cal_over_air": 0,
-    "calibration": {
-     "boots_ago": 3,
-     "persisted": true,
-     "tick": null
-    },
-    "cls": 1,
-    "crank_length": 255,
-    "dev_norm": 3,
-    "dev_norm_threshold": 8,
-    "field_status": [
-     0,
-     2,
-     2,
-     0
-    ],
-    "left_gain": 10000,
-    "reported_kind": 0,
-    "right_gain": 65535,
-    "source": 1,
-    "upstream": 0,
-    "vouch": 0
-   },
-   "update_period": 8192
-  },
-  {
-   "covers": [
-    "12.3.8 inside the share: first-time echoes and finals, other first-time notices, a close's object frames, status frames, held opening statements' frames, the shared object's frames, re-sent replies to duplicate control frames last",
-    "12.3.7 repeats: notice 4, echo 3, final 3 (device choice inside the ranges, P6), round robin inside a rank",
-    "12.3.8 checkpoints first, but a pending notice or transfer gets at least one provenance slot in three",
-    "12.3.7 an unsent checkpoint is replaced by the slot's next one",
-    "12.3.10 a duplicate-control re-send at most once per 4 s per slot"
+   "ephemeral": [
+    "device-ephemeral-0",
+    "device-ephemeral-1"
    ],
    "events": [
-    {
-     "at": 0,
-     "ephemeral": "device-ephemeral-1",
-     "op": "admit",
-     "slot": 1,
-     "t_code": 2
-    },
     {
      "at": 0,
      "frame": "f60f4161b2f96cc5",
@@ -5964,501 +5379,957 @@
      "op": "rx"
     },
     {
-     "at": 1,
+     "at": 50,
+     "op": "offer"
+    },
+    {
+     "at": 8242,
+     "op": "offer"
+    },
+    {
+     "at": 16434,
+     "op": "offer"
+    },
+    {
+     "at": 24626,
+     "op": "offer"
+    },
+    {
+     "at": 32818,
+     "op": "offer"
+    },
+    {
+     "at": 41010,
+     "op": "offer"
+    },
+    {
+     "at": 49202,
+     "op": "offer"
+    },
+    {
+     "at": 57394,
+     "op": "offer"
+    },
+    {
+     "at": 65586,
+     "op": "offer"
+    },
+    {
+     "at": 73778,
+     "op": "offer"
+    },
+    {
+     "at": 81970,
+     "op": "offer"
+    },
+    {
+     "at": 90162,
+     "op": "offer"
+    },
+    {
+     "at": 98354,
+     "op": "offer"
+    },
+    {
+     "at": 106546,
+     "op": "offer"
+    },
+    {
+     "at": 114738,
+     "op": "offer"
+    },
+    {
+     "at": 122930,
+     "op": "offer"
+    },
+    {
+     "at": 131122,
+     "op": "offer"
+    },
+    {
+     "at": 139314,
+     "op": "offer"
+    },
+    {
+     "at": 147506,
+     "op": "offer"
+    },
+    {
+     "at": 155698,
+     "op": "offer"
+    },
+    {
+     "at": 163890,
+     "op": "offer"
+    },
+    {
+     "at": 172082,
+     "op": "offer"
+    },
+    {
+     "at": 180274,
+     "op": "offer"
+    },
+    {
+     "at": 188466,
+     "op": "offer"
+    },
+    {
+     "at": 196658,
+     "op": "offer"
+    },
+    {
+     "at": 204850,
+     "op": "offer"
+    },
+    {
+     "at": 213042,
+     "kind": "start",
+     "op": "queue_notice",
+     "page": "f590000001020300",
+     "slot": 0
+    },
+    {
+     "at": 213042,
+     "op": "offer"
+    },
+    {
+     "at": 221234,
+     "op": "offer"
+    },
+    {
+     "at": 229426,
+     "op": "offer"
+    },
+    {
+     "at": 237618,
+     "op": "offer"
+    },
+    {
+     "at": 1015808,
+     "frame": "f60f42901f673460",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f61f427b386946ad",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f62f428827bfbced",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f63f4248cfbe57db",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f64f42d9f2c85c03",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f65f42f5002081e1",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f66f42e1937cf3f7",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f67f428074c25022",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f68f42e855d456b6",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f69f421677b5884f",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f6af423a9122b1dc",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f6bf42e9079ee7e2",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f6cf4267ce681403",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f6df42a0a1a2a3a4",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f6ef42a5a6a7a8a9",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f6ff42aaabacadae",
+     "op": "rx"
+    },
+    {
+     "at": 1015858,
+     "op": "offer"
+    },
+    {
+     "at": 1024050,
+     "op": "offer"
+    },
+    {
+     "at": 1032242,
+     "op": "offer"
+    },
+    {
+     "at": 1040434,
+     "op": "offer"
+    },
+    {
+     "at": 1048626,
+     "op": "offer"
+    },
+    {
+     "at": 1056818,
+     "op": "offer"
+    },
+    {
+     "at": 1065010,
+     "op": "offer"
+    },
+    {
+     "at": 1073202,
+     "op": "offer"
+    },
+    {
+     "at": 1081394,
+     "op": "offer"
+    },
+    {
+     "at": 1089586,
+     "op": "offer"
+    },
+    {
+     "at": 1097778,
+     "op": "offer"
+    },
+    {
+     "at": 1105970,
+     "op": "offer"
+    },
+    {
+     "at": 1114162,
+     "op": "offer"
+    },
+    {
+     "at": 1122354,
+     "op": "offer"
+    },
+    {
+     "at": 1130546,
+     "op": "offer"
+    },
+    {
+     "at": 1138738,
+     "op": "offer"
+    },
+    {
+     "at": 1146930,
+     "op": "offer"
+    },
+    {
+     "at": 1155122,
+     "op": "offer"
+    },
+    {
+     "at": 1163314,
+     "op": "offer"
+    },
+    {
+     "at": 1171506,
+     "op": "offer"
+    },
+    {
+     "at": 1179698,
+     "op": "offer"
+    },
+    {
+     "at": 1187890,
+     "op": "offer"
+    },
+    {
+     "at": 1196082,
+     "op": "offer"
+    },
+    {
+     "at": 1204274,
+     "op": "offer"
+    },
+    {
+     "at": 1212466,
+     "op": "offer"
+    },
+    {
+     "at": 1220658,
+     "op": "offer"
+    },
+    {
+     "at": 1228850,
+     "kind": "start",
+     "op": "queue_notice",
+     "page": "f5d0000001020301",
+     "slot": 1
+    },
+    {
+     "at": 1228850,
+     "op": "offer"
+    },
+    {
+     "at": 1237042,
+     "op": "offer"
+    },
+    {
+     "at": 1245234,
+     "op": "offer"
+    },
+    {
+     "at": 1253426,
+     "op": "offer"
+    },
+    {
+     "at": 1474560,
+     "frame": "f600130000000000",
+     "op": "rx"
+    },
+    {
+     "at": 1474610,
+     "op": "offer"
+    },
+    {
+     "at": 1482802,
+     "op": "offer"
+    },
+    {
+     "at": 1490994,
+     "op": "offer"
+    },
+    {
+     "at": 1499186,
+     "op": "offer"
+    },
+    {
+     "at": 1507378,
+     "op": "offer"
+    },
+    {
+     "at": 1540096,
+     "op": "close_accept",
+     "slot": 0
+    },
+    {
+     "at": 1540106,
      "object": "0100010c0000002800000001040001012911261e000000d204000045231105001027ffffff280b03800308030000000000000000000000050f0000030400004a79b3c20696481b311362e26edfd651fb99c4e714e2e4806b94f33471897e8f49cacee2c644189fbd7161f01b81b189e956a523a47afce67d4295f419064cf9",
      "op": "submit_close",
      "slot": 0
     },
     {
-     "at": 4096,
-     "frame": "f600010000000000",
+     "at": 1540116,
+     "frame": "f603240000000030",
      "op": "rx"
     },
     {
-     "at": 4096,
-     "op": "queue_duplicate",
-     "pages": [
-      "f5a0010009090909"
-     ],
-     "slot": 0
+     "at": 1540116,
+     "frame": "f613243132333435",
+     "op": "rx"
     },
     {
-     "at": 4096,
-     "op": "queue_duplicate",
-     "pages": [
-      "f5a0010009090909"
-     ],
-     "slot": 0
+     "at": 1540116,
+     "frame": "f62324363738393a",
+     "op": "rx"
     },
     {
-     "at": 4096,
-     "kind": "state",
-     "op": "queue_notice",
-     "page": "f580000000000080",
-     "slot": 0
+     "at": 1540116,
+     "frame": "f633243b3c3d3e3f",
+     "op": "rx"
     },
     {
-     "at": 4096,
-     "kind": "echo",
-     "op": "queue_notice",
-     "page": "f5a00000000000a0",
-     "slot": 0
+     "at": 1540146,
+     "op": "offer"
+    },
+    {
+     "at": 1548338,
+     "op": "offer"
+    },
+    {
+     "at": 1556530,
+     "op": "offer"
+    },
+    {
+     "at": 1564722,
+     "op": "offer"
+    },
+    {
+     "at": 1572914,
+     "op": "offer"
+    },
+    {
+     "at": 1581106,
+     "op": "offer"
+    },
+    {
+     "at": 1605632,
+     "op": "close_accept",
+     "slot": 1
+    },
+    {
+     "at": 1605642,
+     "object": "0100010c0000002900000001040001012911261e000000d204000045231105001027ffffff280b03800308030000000000000000000001050f0000030400003c9cfb346da64205737730bb489e5587bb2e026178888a6ba094b68cc405f554e712e370796f8f8ee200e89ac13ee56468494251dd6ee4665a32aafcd3c2d1ce",
+     "op": "submit_close",
+     "slot": 1
+    },
+    {
+     "at": 1605652,
+     "op": "offer"
+    },
+    {
+     "at": 1613844,
+     "op": "offer"
+    },
+    {
+     "at": 1622036,
+     "op": "offer"
+    },
+    {
+     "at": 1630228,
+     "op": "offer"
+    },
+    {
+     "at": 1638420,
+     "op": "offer"
+    },
+    {
+     "at": 1646612,
+     "op": "offer"
+    },
+    {
+     "at": 1654804,
+     "op": "offer"
+    },
+    {
+     "at": 1662996,
+     "op": "offer"
+    },
+    {
+     "at": 1671188,
+     "op": "offer"
+    },
+    {
+     "at": 1679380,
+     "op": "offer"
+    },
+    {
+     "at": 1687572,
+     "op": "offer"
+    },
+    {
+     "at": 1695764,
+     "op": "offer"
     },
     {
-     "at": 4096,
-     "kind": "final",
-     "op": "queue_notice",
-     "page": "f5b00000000000b0",
-     "slot": 0
+     "at": 1703956,
+     "op": "offer"
     },
     {
-     "at": 32768,
+     "at": 1712148,
      "op": "offer"
     },
     {
-     "at": 40960,
+     "at": 1720340,
      "op": "offer"
     },
     {
-     "at": 49152,
+     "at": 1728532,
      "op": "offer"
     },
     {
-     "at": 57344,
+     "at": 1736724,
      "op": "offer"
     },
     {
-     "at": 65536,
+     "at": 1744916,
      "op": "offer"
     },
     {
-     "at": 73728,
+     "at": 1753108,
      "op": "offer"
     },
     {
-     "at": 98304,
-     "op": "queue_checkpoint",
-     "page": "f500000000000011",
-     "slot": 0,
-     "tick": 0
+     "at": 1761300,
+     "op": "offer"
     },
     {
-     "at": 98314,
+     "at": 1769492,
      "op": "offer"
     },
     {
-     "at": 106496,
-     "op": "queue_checkpoint",
-     "page": "f501010000000011",
-     "slot": 0,
-     "tick": 1
+     "at": 1777684,
+     "op": "offer"
     },
     {
-     "at": 106506,
+     "at": 1785876,
      "op": "offer"
     },
     {
-     "at": 114688,
-     "op": "queue_checkpoint",
-     "page": "f502020000000011",
-     "slot": 0,
-     "tick": 2
+     "at": 1794068,
+     "op": "offer"
     },
     {
-     "at": 114698,
+     "at": 1802260,
      "op": "offer"
     },
     {
-     "at": 122880,
-     "op": "queue_checkpoint",
-     "page": "f503030000000011",
-     "slot": 0,
-     "tick": 3
+     "at": 1810452,
+     "op": "offer"
     },
     {
-     "at": 122890,
+     "at": 1818644,
      "op": "offer"
     },
     {
-     "at": 131072,
-     "op": "queue_checkpoint",
-     "page": "f504040000000011",
-     "slot": 0,
-     "tick": 4
+     "at": 1826836,
+     "op": "offer"
     },
     {
-     "at": 131082,
+     "at": 1835028,
      "op": "offer"
     },
     {
-     "at": 139264,
-     "op": "queue_checkpoint",
-     "page": "f505050000000011",
-     "slot": 0,
-     "tick": 5
+     "at": 1843220,
+     "op": "offer"
     },
     {
-     "at": 139274,
+     "at": 1851412,
      "op": "offer"
     },
     {
-     "at": 147456,
-     "op": "queue_checkpoint",
-     "page": "f506060000000011",
-     "slot": 0,
-     "tick": 6
+     "at": 1859604,
+     "op": "offer"
     },
     {
-     "at": 147466,
+     "at": 1867796,
      "op": "offer"
     },
     {
-     "at": 155648,
-     "op": "queue_checkpoint",
-     "page": "f507070000000011",
-     "slot": 0,
-     "tick": 7
+     "at": 1875988,
+     "op": "offer"
     },
     {
-     "at": 155658,
+     "at": 1884180,
      "op": "offer"
     },
     {
-     "at": 163840,
-     "op": "queue_checkpoint",
-     "page": "f508080000000011",
-     "slot": 0,
-     "tick": 8
+     "at": 1892372,
+     "op": "offer"
     },
     {
-     "at": 163850,
+     "at": 1900564,
      "op": "offer"
     },
     {
-     "at": 172032,
-     "op": "queue_checkpoint",
-     "page": "f509090000000011",
-     "slot": 0,
-     "tick": 9
+     "at": 1908756,
+     "op": "offer"
     },
     {
-     "at": 172042,
+     "at": 1916948,
      "op": "offer"
     },
     {
-     "at": 180224,
-     "op": "queue_checkpoint",
-     "page": "f50a0a0000000011",
-     "slot": 0,
-     "tick": 10
+     "at": 1925140,
+     "op": "offer"
     },
     {
-     "at": 180234,
+     "at": 1933332,
      "op": "offer"
     },
     {
-     "at": 188416,
-     "op": "queue_checkpoint",
-     "page": "f50b0b0000000011",
-     "slot": 0,
-     "tick": 11
+     "at": 1941524,
+     "op": "offer"
     },
     {
-     "at": 188426,
+     "at": 1949716,
      "op": "offer"
     },
     {
-     "at": 229376,
-     "op": "queue_checkpoint",
-     "page": "f514000000000020",
-     "slot": 0,
-     "tick": 20
+     "at": 1957908,
+     "op": "offer"
     },
     {
-     "at": 229376,
-     "op": "queue_checkpoint",
-     "page": "f515000000000021",
-     "slot": 0,
-     "tick": 21
+     "at": 1966100,
+     "op": "offer"
     },
     {
-     "at": 229386,
+     "at": 1974292,
      "op": "offer"
     },
     {
-     "at": 237578,
+     "at": 1982484,
      "op": "offer"
     },
     {
-     "at": 245770,
+     "at": 1990676,
      "op": "offer"
     },
     {
-     "at": 253962,
+     "at": 1998868,
      "op": "offer"
     },
     {
-     "at": 262154,
+     "at": 2007060,
      "op": "offer"
     },
     {
-     "at": 270346,
+     "at": 2015252,
      "op": "offer"
     },
     {
-     "at": 278538,
+     "at": 2023444,
      "op": "offer"
     },
     {
-     "at": 286730,
+     "at": 2031636,
      "op": "offer"
     },
     {
-     "at": 294922,
+     "at": 2039828,
      "op": "offer"
     },
     {
-     "at": 303114,
+     "at": 2048020,
      "op": "offer"
     },
     {
-     "at": 311306,
+     "at": 2056212,
      "op": "offer"
     },
     {
-     "at": 319498,
+     "at": 2064404,
      "op": "offer"
     },
     {
-     "at": 327690,
+     "at": 2072596,
      "op": "offer"
     },
     {
-     "at": 335882,
+     "at": 2080788,
      "op": "offer"
     },
     {
-     "at": 344074,
+     "at": 2088980,
      "op": "offer"
     },
     {
-     "at": 352266,
+     "at": 2097172,
      "op": "offer"
     },
     {
-     "at": 360458,
+     "at": 2105364,
      "op": "offer"
+    },
+    {
+     "at": 2293760,
+     "frame": "f60035e000002000",
+     "op": "rx"
     },
     {
-     "at": 368650,
+     "at": 2293810,
      "op": "offer"
+    },
+    {
+     "at": 2392064,
+     "frame": "f60036e000002000",
+     "op": "rx"
     },
     {
-     "at": 376842,
+     "at": 2392114,
      "op": "offer"
+    },
+    {
+     "at": 2490368,
+     "frame": "f60037e000002000",
+     "op": "rx"
     },
     {
-     "at": 385034,
+     "at": 2490418,
      "op": "offer"
     },
     {
-     "at": 393226,
+     "at": 2588672,
+     "frame": "f60038e000002000",
+     "op": "rx"
+    },
+    {
+     "at": 2588722,
      "op": "offer"
+    },
+    {
+     "at": 2686976,
+     "frame": "f60039e000002000",
+     "op": "rx"
     },
     {
-     "at": 401418,
+     "at": 2687026,
      "op": "offer"
+    },
+    {
+     "at": 2785280,
+     "frame": "f6003ae000002000",
+     "op": "rx"
     },
     {
-     "at": 409610,
+     "at": 2785330,
      "op": "offer"
     },
     {
-     "at": 417802,
+     "at": 2883584,
+     "frame": "f6003be000002000",
+     "op": "rx"
+    },
+    {
+     "at": 2883634,
      "op": "offer"
+    },
+    {
+     "at": 2981888,
+     "frame": "f6001c0000000000",
+     "op": "rx"
     },
     {
-     "at": 425994,
+     "at": 2981938,
      "op": "offer"
     },
     {
-     "at": 434186,
+     "at": 2990130,
      "op": "offer"
     },
     {
-     "at": 442378,
+     "at": 2998322,
      "op": "offer"
     },
     {
-     "at": 450570,
+     "at": 3006514,
      "op": "offer"
     },
     {
-     "at": 458762,
+     "at": 3014706,
      "op": "offer"
     },
     {
-     "at": 466954,
+     "at": 3022898,
      "op": "offer"
     },
     {
-     "at": 475146,
+     "at": 3031090,
      "op": "offer"
     },
     {
-     "at": 483338,
+     "at": 3039282,
      "op": "offer"
     },
     {
-     "at": 491530,
+     "at": 3047474,
      "op": "offer"
     },
     {
-     "at": 499722,
+     "at": 3055666,
      "op": "offer"
     },
     {
-     "at": 507914,
+     "at": 3063858,
      "op": "offer"
     },
     {
-     "at": 516106,
+     "at": 3072050,
      "op": "offer"
     },
     {
-     "at": 524298,
+     "at": 3080242,
      "op": "offer"
     },
     {
-     "at": 532490,
+     "at": 3088434,
      "op": "offer"
     },
     {
-     "at": 540682,
+     "at": 3096626,
      "op": "offer"
     },
     {
-     "at": 548874,
+     "at": 3104818,
      "op": "offer"
     },
     {
-     "at": 557066,
+     "at": 3113010,
      "op": "offer"
     },
     {
-     "at": 565258,
+     "at": 3121202,
      "op": "offer"
     },
     {
-     "at": 573450,
+     "at": 3129394,
      "op": "offer"
     },
     {
-     "at": 581642,
+     "at": 3137586,
      "op": "offer"
     },
     {
-     "at": 589834,
+     "at": 3145778,
      "op": "offer"
+    },
+    {
+     "at": 3244032,
+     "frame": "f6003dd0ffff3f00",
+     "op": "rx"
     },
     {
-     "at": 598026,
+     "at": 3244082,
      "op": "offer"
     },
     {
-     "at": 606218,
+     "at": 3252274,
      "op": "offer"
     },
     {
-     "at": 614410,
+     "at": 3260466,
      "op": "offer"
     },
     {
-     "at": 622602,
+     "at": 3268658,
      "op": "offer"
     },
     {
-     "at": 630794,
+     "at": 3276850,
      "op": "offer"
     },
     {
-     "at": 638986,
+     "at": 3285042,
      "op": "offer"
     },
     {
-     "at": 647178,
+     "at": 3293234,
      "op": "offer"
     },
     {
-     "at": 655370,
+     "at": 3301426,
      "op": "offer"
     },
     {
-     "at": 663562,
+     "at": 3309618,
      "op": "offer"
     },
     {
-     "at": 671754,
+     "at": 3317810,
      "op": "offer"
     },
     {
-     "at": 679946,
+     "at": 3326002,
      "op": "offer"
     },
     {
-     "at": 688138,
+     "at": 3334194,
      "op": "offer"
     },
     {
-     "at": 696330,
+     "at": 3342386,
      "op": "offer"
     },
     {
-     "at": 704522,
+     "at": 3350578,
      "op": "offer"
     },
     {
-     "at": 712714,
+     "at": 3358770,
      "op": "offer"
     },
     {
-     "at": 720906,
+     "at": 3366962,
      "op": "offer"
     },
     {
-     "at": 729098,
+     "at": 3375154,
      "op": "offer"
     },
     {
-     "at": 737290,
+     "at": 3383346,
      "op": "offer"
     },
     {
-     "at": 745482,
+     "at": 3391538,
      "op": "offer"
     },
     {
-     "at": 753674,
+     "at": 3399730,
      "op": "offer"
     },
     {
-     "at": 761866,
+     "at": 3407922,
      "op": "offer"
     },
     {
-     "at": 770058,
+     "at": 3416114,
      "op": "offer"
     },
     {
-     "at": 778250,
+     "at": 3506176,
+     "frame": "f6003ec001000000",
+     "op": "rx"
+    },
+    {
+     "at": 3506226,
      "op": "offer"
+    },
+    {
+     "at": 3604480,
+     "op": "release",
+     "slot": 1
+    },
+    {
+     "at": 3670016,
+     "frame": "f6003fd001000000",
+     "op": "rx"
     },
     {
-     "at": 786442,
+     "at": 3670066,
      "op": "offer"
+    },
+    {
+     "at": 11371506,
+     "op": "advance"
+    },
+    {
+     "at": 11372496,
+     "frame": "f60030e001000000",
+     "op": "rx"
     },
     {
-     "at": 794634,
+     "at": 11373496,
      "op": "offer"
     }
    ],
@@ -6466,25 +6337,2352 @@
     "calls": [
      [
       0,
-      "admit",
+      "session_opened",
       [
-       1,
-       2
+       0,
+       3,
+       "2c020b60813e990efca34fb14540c19b62fb9405a3e46ec79594361721453135",
+       "ce607f2ea9c995b4ffaca28913d43953",
+       "0180e6b10671c3794cece00747093b3a"
       ]
      ],
+     [
+      204850,
+      "first_pass_done",
+      0
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       1,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       2,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       3,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       4,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       5,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       6,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       7,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       8,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       9,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       10,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       11,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       12,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       13,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       14,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       15,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "session_opened",
+      [
+       1,
+       3,
+       "f3d145adb97d57fff6b91c2970112f786eb240dda3ea8437f28363f931a53140",
+       "341bfbb2f4d9498745406b17938cdd61",
+       "9f484d8190e821bcdbb86479fd397b9d"
+      ]
+     ],
+     [
+      1220658,
+      "first_pass_done",
+      1
+     ],
+     [
+      11370506,
+      "close_expired",
+      0
+     ]
+    ],
+    "latched": [
+     [
+      0,
+      0,
+      0,
+      "boot",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      1,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      2,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      3,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      4,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      5,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      6,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      7,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      8,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      9,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      10,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      11,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      12,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      13,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      14,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      15,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ]
+    ],
+    "offers": [
+     [
+      50,
+      "f64098010100010c"
+     ],
+     [
+      8242,
+      "f641000000010000"
+     ],
+     [
+      16434,
+      "f642000104000101"
+     ],
+     [
+      24626,
+      "f643291126000000"
+     ],
+     [
+      32818,
+      "f644000000000045"
+     ],
+     [
+      41010,
+      "f645231105001027"
+     ],
+     [
+      49202,
+      "f646ffffff280b03"
+     ],
+     [
+      57394,
+      "f647800308030000"
+     ],
+     [
+      65586,
+      "f648000000000000"
+     ],
+     [
+      73778,
+      "f6490000037334f7"
+     ],
+     [
+      81970,
+      "f64a0e7a13f7bccb"
+     ],
+     [
+      90162,
+      "f64b5e021f6d3557"
+     ],
+     [
+      98354,
+      "f64c87c5cf2e004d"
+     ],
+     [
+      106546,
+      "f64d488a0780165f"
+     ],
+     [
+      114738,
+      "f64eea53e2999b06"
+     ],
+     [
+      122930,
+      "f64f60edaaf29f78"
+     ],
+     [
+      131122,
+      "f6502bb5f8722d25"
+     ],
+     [
+      139314,
+      "f651a23a176f2a1d"
+     ],
+     [
+      147506,
+      "f65243cb36170b9b"
+     ],
+     [
+      155698,
+      "f653181e2e719667"
+     ],
+     [
+      163890,
+      "f6540fbe17852eb6"
+     ],
+     [
+      172082,
+      "f655db2eb3880e4f"
+     ],
+     [
+      180274,
+      "f6563e269ea04aed"
+     ],
+     [
+      188466,
+      "f657acac39e15ed9"
+     ],
+     [
+      196658,
+      "f658df14a86ea3d9"
+     ],
+     [
+      204850,
+      "f6594d2160bd0000"
+     ],
+     [
+      213042,
+      "f590000001020300"
+     ],
+     [
+      221234,
+      "f590000001020300"
+     ],
+     [
+      229426,
+      "f590000001020300"
+     ],
+     [
+      237618,
+      "f590000001020300"
+     ],
+     [
+      1015858,
+      "f66098010100010c"
+     ],
+     [
+      1024050,
+      "f661000000020000"
+     ],
+     [
+      1032242,
+      "f662000104000101"
+     ],
+     [
+      1040434,
+      "f6632911260f0000"
+     ],
+     [
+      1048626,
+      "f664000000000045"
+     ],
+     [
+      1056818,
+      "f665231105001027"
+     ],
+     [
+      1065010,
+      "f666ffffff280b03"
+     ],
+     [
+      1073202,
+      "f667800308030000"
+     ],
+     [
+      1081394,
+      "f668000000000000"
+     ],
+     [
+      1089586,
+      "f6690000038d69c9"
+     ],
+     [
+      1097778,
+      "f66a863dc7563381"
+     ],
+     [
+      1105970,
+      "f66b6e7255a072ed"
+     ],
+     [
+      1114162,
+      "f66c373ae3a55491"
+     ],
+     [
+      1122354,
+      "f66d6001a77fcfe3"
+     ],
+     [
+      1130546,
+      "f66e80f8ed211e07"
+     ],
+     [
+      1138738,
+      "f66faf11665a0fc2"
+     ],
+     [
+      1146930,
+      "f67070d6d49823c0"
+     ],
+     [
+      1155122,
+      "f6710ca130ef0fbf"
+     ],
+     [
+      1163314,
+      "f672097e58461d20"
+     ],
+     [
+      1171506,
+      "f6739544d799b7ce"
+     ],
+     [
+      1179698,
+      "f6743b45e54c53e1"
+     ],
+     [
+      1187890,
+      "f6755c39b1e2c39b"
+     ],
+     [
+      1196082,
+      "f676fb2ef6016bf4"
+     ],
+     [
+      1204274,
+      "f677f3ca5e4f231d"
+     ],
+     [
+      1212466,
+      "f67896cef78d9f62"
+     ],
+     [
+      1220658,
+      "f679f9b278180000"
+     ],
+     [
+      1228850,
+      "f5d0000001020301"
+     ],
+     [
+      1237042,
+      "f5d0000001020301"
+     ],
+     [
+      1245234,
+      "f5d0000001020301"
+     ],
+     [
+      1253426,
+      "f5d0000001020301"
+     ],
+     [
+      1474610,
+      "f6007800010074fd"
+     ],
+     [
+      1482802,
+      "f601a23591e4beef"
+     ],
+     [
+      1490994,
+      "f602ff0002010303"
+     ],
+     [
+      1499186,
+      "f603efffc0006526"
+     ],
+     [
+      1507378,
+      "f6040102d7797b21"
+     ],
+     [
+      1540146,
+      "f6e07f020100010c"
+     ],
+     [
+      1548338,
+      "f6e1000000280000"
+     ],
+     [
+      1556530,
+      "f6e2000104000101"
+     ],
+     [
+      1564722,
+      "f6e32911261e0000"
+     ],
+     [
+      1572914,
+      "f6e400d204000045"
+     ],
+     [
+      1581106,
+      "f6e5231105001027"
+     ],
+     [
+      1605652,
+      "f6e6ffffff280b03"
+     ],
+     [
+      1613844,
+      "f6e7800308030000"
+     ],
+     [
+      1622036,
+      "f6e8000000000000"
+     ],
+     [
+      1630228,
+      "f6e9000000050f00"
+     ],
+     [
+      1638420,
+      "f6ea00030400004a"
+     ],
+     [
+      1646612,
+      "f6eb79b3c2069648"
+     ],
+     [
+      1654804,
+      "f6ec1b311362e26e"
+     ],
+     [
+      1662996,
+      "f6eddfd651fb99c4"
+     ],
+     [
+      1671188,
+      "f6eee714e2e4806b"
+     ],
+     [
+      1679380,
+      "f6ef94f33471897e"
+     ],
+     [
+      1687572,
+      "f6f08f49cacee2c6"
+     ],
+     [
+      1695764,
+      "f6f144189fbd7161"
+     ],
+     [
+      1703956,
+      "f6f2f01b81b189e9"
+     ],
+     [
+      1712148,
+      "f6f356a523a47afc"
+     ],
+     [
+      1720340,
+      "f6f4e67d4295f419"
+     ],
+     [
+      1728532,
+      "f6f5064cf9000000"
+     ],
+     [
+      1736724,
+      "f6c07f020100010c"
+     ],
+     [
+      1744916,
+      "f6c1000000290000"
+     ],
+     [
+      1753108,
+      "f6c2000104000101"
+     ],
+     [
+      1761300,
+      "f6c32911261e0000"
+     ],
+     [
+      1769492,
+      "f6c400d204000045"
+     ],
+     [
+      1777684,
+      "f6c5231105001027"
+     ],
+     [
+      1785876,
+      "f6c6ffffff280b03"
+     ],
+     [
+      1794068,
+      "f6c7800308030000"
+     ],
+     [
+      1802260,
+      "f6c8000000000000"
+     ],
+     [
+      1810452,
+      "f6c9000001050f00"
+     ],
+     [
+      1818644,
+      "f6ca00030400003c"
+     ],
+     [
+      1826836,
+      "f6cb9cfb346da642"
+     ],
+     [
+      1835028,
+      "f6cc05737730bb48"
+     ],
+     [
+      1843220,
+      "f6cd9e5587bb2e02"
+     ],
+     [
+      1851412,
+      "f6ce6178888a6ba0"
+     ],
+     [
+      1859604,
+      "f6cf94b68cc405f5"
+     ],
+     [
+      1867796,
+      "f6d054e712e37079"
+     ],
+     [
+      1875988,
+      "f6d16f8f8ee200e8"
+     ],
+     [
+      1884180,
+      "f6d29ac13ee56468"
+     ],
+     [
+      1892372,
+      "f6d3494251dd6ee4"
+     ],
+     [
+      1900564,
+      "f6d4665a32aafcd3"
+     ],
+     [
+      1908756,
+      "f6d5c2d1ce000000"
+     ],
+     [
+      1916948,
+      "f680012400000000"
+     ],
+     [
+      1925140,
+      "f6052e3c453032db"
+     ],
+     [
+      1933332,
+      "f606656cbe48fdf9"
+     ],
+     [
+      1941524,
+      "f60761cf9a4ffd8d"
+     ],
+     [
+      1949716,
+      "f608c2e1c97a76c7"
+     ],
+     [
+      1957908,
+      "f609dc37938dc03b"
+     ],
+     [
+      1966100,
+      "f60a453eca35b27f"
+     ],
+     [
+      1974292,
+      "f60b46abdc160e31"
+     ],
+     [
+      1982484,
+      "f60c844f95300fbe"
+     ],
+     [
+      1990676,
+      "f60dec1de86ad887"
+     ],
+     [
+      1998868,
+      "f60e08b791a0ea29"
+     ],
+     [
+      2007060,
+      "f60fa22b1fed4759"
+     ],
+     [
+      2015252,
+      "f610c0722c55ceb6"
+     ],
+     [
+      2023444,
+      "f61150cd14b76684"
+     ],
+     [
+      2031636,
+      "f612ce8c6c484645"
+     ],
+     [
+      2039828,
+      "f61319a6468b121c"
+     ],
+     [
+      2048020,
+      "f6143ea400000000"
+     ],
+     [
+      2056212,
+      null
+     ],
+     [
+      2064404,
+      null
+     ],
+     [
+      2072596,
+      null
+     ],
+     [
+      2080788,
+      null
+     ],
+     [
+      2088980,
+      null
+     ],
+     [
+      2097172,
+      null
+     ],
+     [
+      2105364,
+      null
+     ],
+     [
+      2293810,
+      "f6f5064cf9000000"
+     ],
+     [
+      2392114,
+      "f6f5064cf9000000"
+     ],
+     [
+      2490418,
+      "f6f5064cf9000000"
+     ],
+     [
+      2588722,
+      "f6f5064cf9000000"
+     ],
+     [
+      2687026,
+      "f6f5064cf9000000"
+     ],
+     [
+      2785330,
+      "f6f5064cf9000000"
+     ],
+     [
+      2883634,
+      "f6f5064cf9000000"
+     ],
+     [
+      2981938,
+      "f6207800010074fd"
+     ],
+     [
+      2990130,
+      "f621a23591e4beef"
+     ],
+     [
+      2998322,
+      "f622ff0002010303"
+     ],
+     [
+      3006514,
+      "f623efffc0006526"
+     ],
+     [
+      3014706,
+      "f6240102d7797b21"
+     ],
+     [
+      3022898,
+      "f6252e3c453032db"
+     ],
+     [
+      3031090,
+      "f626656cbe48fdf9"
+     ],
+     [
+      3039282,
+      "f62761cf9a4ffd8d"
+     ],
+     [
+      3047474,
+      "f628c2e1c97a76c7"
+     ],
+     [
+      3055666,
+      "f629dc37938dc03b"
+     ],
+     [
+      3063858,
+      "f62a453eca35b27f"
+     ],
+     [
+      3072050,
+      "f62b46abdc160e31"
+     ],
+     [
+      3080242,
+      "f62c844f95300fbe"
+     ],
+     [
+      3088434,
+      "f62dec1de86ad887"
+     ],
+     [
+      3096626,
+      "f62e08b791a0ea29"
+     ],
+     [
+      3104818,
+      "f62fa22b1fed4759"
+     ],
+     [
+      3113010,
+      "f630c0722c55ceb6"
+     ],
+     [
+      3121202,
+      "f63150cd14b76684"
+     ],
+     [
+      3129394,
+      "f632ce8c6c484645"
+     ],
+     [
+      3137586,
+      "f63319a6468b121c"
+     ],
+     [
+      3145778,
+      "f6343ea400000000"
+     ],
+     [
+      3244082,
+      "f6c07f020100010c"
+     ],
+     [
+      3252274,
+      "f6c1000000290000"
+     ],
+     [
+      3260466,
+      "f6c2000104000101"
+     ],
+     [
+      3268658,
+      "f6c32911261e0000"
+     ],
+     [
+      3276850,
+      "f6c400d204000045"
+     ],
+     [
+      3285042,
+      "f6c5231105001027"
+     ],
+     [
+      3293234,
+      "f6c6ffffff280b03"
+     ],
+     [
+      3301426,
+      "f6c7800308030000"
+     ],
+     [
+      3309618,
+      "f6c8000000000000"
+     ],
+     [
+      3317810,
+      "f6c9000001050f00"
+     ],
+     [
+      3326002,
+      "f6ca00030400003c"
+     ],
+     [
+      3334194,
+      "f6cb9cfb346da642"
+     ],
+     [
+      3342386,
+      "f6cc05737730bb48"
+     ],
+     [
+      3350578,
+      "f6cd9e5587bb2e02"
+     ],
+     [
+      3358770,
+      "f6ce6178888a6ba0"
+     ],
+     [
+      3366962,
+      "f6cf94b68cc405f5"
+     ],
+     [
+      3375154,
+      "f6d054e712e37079"
+     ],
+     [
+      3383346,
+      "f6d16f8f8ee200e8"
+     ],
+     [
+      3391538,
+      "f6d29ac13ee56468"
+     ],
+     [
+      3399730,
+      "f6d3494251dd6ee4"
+     ],
+     [
+      3407922,
+      "f6d4665a32aafcd3"
+     ],
+     [
+      3416114,
+      "f6d5c2d1ce000000"
+     ],
+     [
+      3506226,
+      "f680023e02000000"
+     ],
+     [
+      3670066,
+      "f680023f02000000"
+     ],
+     [
+      11373496,
+      "f680023002000000"
+     ]
+    ]
+   },
+   "name": "close-held-and-suspension",
+   "params": {
+    "bucket_burst": 16,
+    "bucket_refill_per_s": 8,
+    "close_hold": 9830400,
+    "dup_reply_interval": 131072,
+    "echo_repeats": 3,
+    "final_repeats": 3,
+    "hold": 983040,
+    "hold_cap": 9830400,
+    "ignore_window": 327680,
+    "keepalives_per_s": 4,
+    "notice_repeats": 4,
+    "open_window": 983040,
+    "partial_timeout": 327680,
+    "resend_cap": 4,
+    "sign_window": 327680,
+    "status_interval": 65536
+   },
+   "sibling": true,
+   "state": {
+    "auto_zero_on": 1,
+    "auto_zero_supported": 1,
+    "cal_method": 2,
+    "cal_over_air": 0,
+    "calibration": {
+     "boots_ago": 3,
+     "persisted": true,
+     "tick": null
+    },
+    "cls": 1,
+    "crank_length": 255,
+    "dev_norm": 3,
+    "dev_norm_threshold": 8,
+    "field_status": [
+     0,
+     2,
+     2,
+     0
+    ],
+    "left_gain": 10000,
+    "reported_kind": 0,
+    "right_gain": 65535,
+    "source": 1,
+    "upstream": 0,
+    "vouch": 0
+   },
+   "update_period": 8192
+  },
+  {
+   "admission": {
+    "budget16": 9,
+    "floor_t_code": 0
+   },
+   "covers": [
+    "Two sessions; slot 0 closes while slot 1's opening statement is re-sent and a certificate is being sent",
+    "12.3.8 inside the share: first-time echoes and finals, other first-time notices, a close's object frames, the status frame, held opening statements' frames, the shared object's frames, re-sent replies to duplicate control frames last",
+    "12.3.7 repeats: notice 4, echo 3, final 3 (device choice inside the ranges, P6), round robin inside a rank",
+    "12.3.10 a duplicate-control re-send at most once per 4 s per slot",
+    "12.3.8 checkpoints first, but a pending notice or transfer gets at least one provenance slot in three",
+    "12.3.7 an unsent checkpoint is replaced by the slot's next one"
+   ],
+   "ephemeral": [
+    "device-ephemeral-0",
+    "device-ephemeral-1"
+   ],
+   "events": [
+    {
+     "at": 0,
+     "frame": "f60f4161b2f96cc5",
+     "op": "rx"
+    },
+    {
+     "at": 0,
+     "frame": "f61f4118ab167b78",
+     "op": "rx"
+    },
+    {
+     "at": 0,
+     "frame": "f62f41ef61f0d0c3",
+     "op": "rx"
+    },
+    {
+     "at": 0,
+     "frame": "f63f41b0e5246ec0",
+     "op": "rx"
+    },
+    {
+     "at": 0,
+     "frame": "f64f411947d15267",
+     "op": "rx"
+    },
+    {
+     "at": 0,
+     "frame": "f65f41ab875d5a41",
+     "op": "rx"
+    },
+    {
+     "at": 0,
+     "frame": "f66f41e5d83ed10f",
+     "op": "rx"
+    },
+    {
+     "at": 0,
+     "frame": "f67f416002d946da",
+     "op": "rx"
+    },
+    {
+     "at": 0,
+     "frame": "f68f41ca1d91bd62",
+     "op": "rx"
+    },
+    {
+     "at": 0,
+     "frame": "f69f416eef6b2b4b",
+     "op": "rx"
+    },
+    {
+     "at": 0,
+     "frame": "f6af41acc4e50ae9",
+     "op": "rx"
+    },
+    {
+     "at": 0,
+     "frame": "f6bf41113d070c8f",
+     "op": "rx"
+    },
+    {
+     "at": 0,
+     "frame": "f6cf41bb61e12803",
+     "op": "rx"
+    },
+    {
+     "at": 0,
+     "frame": "f6df41a0a1a2a3a4",
+     "op": "rx"
+    },
+    {
+     "at": 0,
+     "frame": "f6ef41a5a6a7a8a9",
+     "op": "rx"
+    },
+    {
+     "at": 0,
+     "frame": "f6ff41aaabacadae",
+     "op": "rx"
+    },
+    {
+     "at": 50,
+     "op": "offer"
+    },
+    {
+     "at": 8242,
+     "op": "offer"
+    },
+    {
+     "at": 16434,
+     "op": "offer"
+    },
+    {
+     "at": 24626,
+     "op": "offer"
+    },
+    {
+     "at": 32818,
+     "op": "offer"
+    },
+    {
+     "at": 41010,
+     "op": "offer"
+    },
+    {
+     "at": 49202,
+     "op": "offer"
+    },
+    {
+     "at": 57394,
+     "op": "offer"
+    },
+    {
+     "at": 65586,
+     "op": "offer"
+    },
+    {
+     "at": 73778,
+     "op": "offer"
+    },
+    {
+     "at": 81970,
+     "op": "offer"
+    },
+    {
+     "at": 90162,
+     "op": "offer"
+    },
+    {
+     "at": 98354,
+     "op": "offer"
+    },
+    {
+     "at": 106546,
+     "op": "offer"
+    },
+    {
+     "at": 114738,
+     "op": "offer"
+    },
+    {
+     "at": 122930,
+     "op": "offer"
+    },
+    {
+     "at": 131122,
+     "op": "offer"
+    },
+    {
+     "at": 139314,
+     "op": "offer"
+    },
+    {
+     "at": 147506,
+     "op": "offer"
+    },
+    {
+     "at": 155698,
+     "op": "offer"
+    },
+    {
+     "at": 163890,
+     "op": "offer"
+    },
+    {
+     "at": 172082,
+     "op": "offer"
+    },
+    {
+     "at": 180274,
+     "op": "offer"
+    },
+    {
+     "at": 188466,
+     "op": "offer"
+    },
+    {
+     "at": 196658,
+     "op": "offer"
+    },
+    {
+     "at": 204850,
+     "op": "offer"
+    },
+    {
+     "at": 213042,
+     "kind": "start",
+     "op": "queue_notice",
+     "page": "f590000001020300",
+     "slot": 0
+    },
+    {
+     "at": 213042,
+     "op": "offer"
+    },
+    {
+     "at": 221234,
+     "op": "offer"
+    },
+    {
+     "at": 229426,
+     "op": "offer"
+    },
+    {
+     "at": 237618,
+     "op": "offer"
+    },
+    {
+     "at": 1015808,
+     "frame": "f60f42901f673460",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f61f427b386946ad",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f62f428827bfbced",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f63f4248cfbe57db",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f64f42d9f2c85c03",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f65f42f5002081e1",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f66f42e1937cf3f7",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f67f428074c25022",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f68f42e855d456b6",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f69f421677b5884f",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f6af423a9122b1dc",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f6bf42e9079ee7e2",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f6cf4267ce681403",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f6df42a0a1a2a3a4",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f6ef42a5a6a7a8a9",
+     "op": "rx"
+    },
+    {
+     "at": 1015808,
+     "frame": "f6ff42aaabacadae",
+     "op": "rx"
+    },
+    {
+     "at": 1015858,
+     "op": "offer"
+    },
+    {
+     "at": 1024050,
+     "op": "offer"
+    },
+    {
+     "at": 1032242,
+     "op": "offer"
+    },
+    {
+     "at": 1040434,
+     "op": "offer"
+    },
+    {
+     "at": 1048626,
+     "op": "offer"
+    },
+    {
+     "at": 1056818,
+     "op": "offer"
+    },
+    {
+     "at": 1065010,
+     "op": "offer"
+    },
+    {
+     "at": 1073202,
+     "op": "offer"
+    },
+    {
+     "at": 1081394,
+     "op": "offer"
+    },
+    {
+     "at": 1089586,
+     "op": "offer"
+    },
+    {
+     "at": 1097778,
+     "op": "offer"
+    },
+    {
+     "at": 1105970,
+     "op": "offer"
+    },
+    {
+     "at": 1114162,
+     "op": "offer"
+    },
+    {
+     "at": 1122354,
+     "op": "offer"
+    },
+    {
+     "at": 1130546,
+     "op": "offer"
+    },
+    {
+     "at": 1138738,
+     "op": "offer"
+    },
+    {
+     "at": 1146930,
+     "op": "offer"
+    },
+    {
+     "at": 1155122,
+     "op": "offer"
+    },
+    {
+     "at": 1163314,
+     "op": "offer"
+    },
+    {
+     "at": 1171506,
+     "op": "offer"
+    },
+    {
+     "at": 1179698,
+     "op": "offer"
+    },
+    {
+     "at": 1187890,
+     "op": "offer"
+    },
+    {
+     "at": 1196082,
+     "op": "offer"
+    },
+    {
+     "at": 1204274,
+     "op": "offer"
+    },
+    {
+     "at": 1212466,
+     "op": "offer"
+    },
+    {
+     "at": 1220658,
+     "op": "offer"
+    },
+    {
+     "at": 1228850,
+     "kind": "start",
+     "op": "queue_notice",
+     "page": "f5d0000001020301",
+     "slot": 1
+    },
+    {
+     "at": 1228850,
+     "op": "offer"
+    },
+    {
+     "at": 1237042,
+     "op": "offer"
+    },
+    {
+     "at": 1245234,
+     "op": "offer"
+    },
+    {
+     "at": 1253426,
+     "op": "offer"
+    },
+    {
+     "at": 1376256,
+     "frame": "f600130000000000",
+     "op": "rx"
+    },
+    {
+     "at": 1376256,
+     "frame": "f6003478ffffff03",
+     "op": "rx"
+    },
+    {
+     "at": 1376256,
+     "op": "close_accept",
+     "slot": 0
+    },
+    {
+     "at": 1376266,
+     "object": "0100010c0000002800000001040001012911261e000000d204000045231105001027ffffff280b03800308030000000000000000000000050f0000030400004a79b3c20696481b311362e26edfd651fb99c4e714e2e4806b94f33471897e8f49cacee2c644189fbd7161f01b81b189e956a523a47afce67d4295f419064cf9",
+     "op": "submit_close",
+     "slot": 0
+    },
+    {
+     "at": 1376276,
+     "frame": "f600010000000000",
+     "op": "rx"
+    },
+    {
+     "at": 1376286,
+     "op": "queue_duplicate",
+     "pages": [
+      "f5e0010009090909"
+     ],
+     "slot": 1
+    },
+    {
+     "at": 1376296,
+     "op": "queue_duplicate",
+     "pages": [
+      "f5e0010009090909"
+     ],
+     "slot": 1
+    },
+    {
+     "at": 1376306,
+     "kind": "echo",
+     "op": "queue_notice",
+     "page": "f5a00000000000a0",
+     "slot": 0
+    },
+    {
+     "at": 1376306,
+     "kind": "final",
+     "op": "queue_notice",
+     "page": "f5b00000000000b0",
+     "slot": 0
+    },
+    {
+     "at": 1376316,
+     "kind": "state",
+     "op": "queue_notice",
+     "page": "f5c00000000000c0",
+     "slot": 1
+    },
+    {
+     "at": 1376356,
+     "op": "offer"
+    },
+    {
+     "at": 1384548,
+     "op": "offer"
+    },
+    {
+     "at": 1392740,
+     "op": "offer"
+    },
+    {
+     "at": 1400932,
+     "op": "offer"
+    },
+    {
+     "at": 1409124,
+     "op": "offer"
+    },
+    {
+     "at": 1417316,
+     "op": "offer"
+    },
+    {
+     "at": 1425508,
+     "op": "offer"
+    },
+    {
+     "at": 1433700,
+     "op": "offer"
+    },
+    {
+     "at": 1441892,
+     "op": "offer"
+    },
+    {
+     "at": 1450084,
+     "op": "offer"
+    },
+    {
+     "at": 1458276,
+     "op": "offer"
+    },
+    {
+     "at": 1466468,
+     "op": "offer"
+    },
+    {
+     "at": 1474660,
+     "op": "offer"
+    },
+    {
+     "at": 1482852,
+     "op": "offer"
+    },
+    {
+     "at": 1491044,
+     "op": "offer"
+    },
+    {
+     "at": 1499236,
+     "op": "offer"
+    },
+    {
+     "at": 1507428,
+     "op": "offer"
+    },
+    {
+     "at": 1515620,
+     "op": "offer"
+    },
+    {
+     "at": 1523812,
+     "op": "offer"
+    },
+    {
+     "at": 1532004,
+     "op": "offer"
+    },
+    {
+     "at": 1540196,
+     "op": "offer"
+    },
+    {
+     "at": 1548388,
+     "op": "offer"
+    },
+    {
+     "at": 1556580,
+     "op": "offer"
+    },
+    {
+     "at": 1564772,
+     "op": "offer"
+    },
+    {
+     "at": 1572964,
+     "op": "offer"
+    },
+    {
+     "at": 1581156,
+     "op": "offer"
+    },
+    {
+     "at": 1589348,
+     "op": "offer"
+    },
+    {
+     "at": 1597540,
+     "op": "offer"
+    },
+    {
+     "at": 1605732,
+     "op": "offer"
+    },
+    {
+     "at": 1613924,
+     "op": "offer"
+    },
+    {
+     "at": 1622116,
+     "op": "offer"
+    },
+    {
+     "at": 1630308,
+     "op": "offer"
+    },
+    {
+     "at": 1638500,
+     "op": "offer"
+    },
+    {
+     "at": 1646692,
+     "op": "offer"
+    },
+    {
+     "at": 1654884,
+     "op": "offer"
+    },
+    {
+     "at": 1663076,
+     "op": "offer"
+    },
+    {
+     "at": 1671268,
+     "op": "offer"
+    },
+    {
+     "at": 1679460,
+     "op": "offer"
+    },
+    {
+     "at": 1687652,
+     "op": "offer"
+    },
+    {
+     "at": 1695844,
+     "op": "offer"
+    },
+    {
+     "at": 1704036,
+     "op": "offer"
+    },
+    {
+     "at": 1712228,
+     "op": "offer"
+    },
+    {
+     "at": 1720420,
+     "op": "offer"
+    },
+    {
+     "at": 1728612,
+     "op": "offer"
+    },
+    {
+     "at": 1736804,
+     "op": "offer"
+    },
+    {
+     "at": 1744996,
+     "op": "offer"
+    },
+    {
+     "at": 1753188,
+     "op": "offer"
+    },
+    {
+     "at": 1761380,
+     "op": "offer"
+    },
+    {
+     "at": 1769572,
+     "op": "offer"
+    },
+    {
+     "at": 1777764,
+     "op": "offer"
+    },
+    {
+     "at": 1785956,
+     "op": "offer"
+    },
+    {
+     "at": 1794148,
+     "op": "offer"
+    },
+    {
+     "at": 1802340,
+     "op": "offer"
+    },
+    {
+     "at": 1810532,
+     "op": "offer"
+    },
+    {
+     "at": 1818724,
+     "op": "offer"
+    },
+    {
+     "at": 1826916,
+     "op": "offer"
+    },
+    {
+     "at": 1835108,
+     "op": "offer"
+    },
+    {
+     "at": 1843300,
+     "op": "offer"
+    },
+    {
+     "at": 1851492,
+     "op": "offer"
+    },
+    {
+     "at": 1859684,
+     "op": "offer"
+    },
+    {
+     "at": 1867876,
+     "op": "offer"
+    },
+    {
+     "at": 1876068,
+     "op": "offer"
+    },
+    {
+     "at": 1884260,
+     "op": "offer"
+    },
+    {
+     "at": 1892452,
+     "op": "offer"
+    },
+    {
+     "at": 1900644,
+     "op": "offer"
+    },
+    {
+     "at": 1908836,
+     "op": "offer"
+    },
+    {
+     "at": 1917028,
+     "op": "offer"
+    },
+    {
+     "at": 1925220,
+     "op": "offer"
+    },
+    {
+     "at": 1933412,
+     "op": "offer"
+    },
+    {
+     "at": 1941604,
+     "op": "offer"
+    },
+    {
+     "at": 1949796,
+     "op": "offer"
+    },
+    {
+     "at": 1957988,
+     "op": "offer"
+    },
+    {
+     "at": 1966180,
+     "op": "offer"
+    },
+    {
+     "at": 1974372,
+     "op": "offer"
+    },
+    {
+     "at": 1982564,
+     "op": "offer"
+    },
+    {
+     "at": 1990756,
+     "op": "offer"
+    },
+    {
+     "at": 1998948,
+     "op": "offer"
+    },
+    {
+     "at": 2007140,
+     "op": "offer"
+    },
+    {
+     "at": 2015332,
+     "op": "offer"
+    },
+    {
+     "at": 2023524,
+     "op": "offer"
+    },
+    {
+     "at": 2031716,
+     "op": "offer"
+    },
+    {
+     "at": 2039908,
+     "op": "offer"
+    },
+    {
+     "at": 2293760,
+     "frame": "f600150000000000",
+     "op": "rx"
+    },
+    {
+     "at": 2293765,
+     "op": "queue_checkpoint",
+     "page": "f540000000000011",
+     "slot": 1
+    },
+    {
+     "at": 2293770,
+     "op": "offer"
+    },
+    {
+     "at": 2301957,
+     "op": "queue_checkpoint",
+     "page": "f541010000000011",
+     "slot": 1
+    },
+    {
+     "at": 2301962,
+     "op": "offer"
+    },
+    {
+     "at": 2310149,
+     "op": "queue_checkpoint",
+     "page": "f542020000000011",
+     "slot": 1
+    },
+    {
+     "at": 2310154,
+     "op": "offer"
+    },
+    {
+     "at": 2318341,
+     "op": "queue_checkpoint",
+     "page": "f543030000000011",
+     "slot": 1
+    },
+    {
+     "at": 2318346,
+     "op": "offer"
+    },
+    {
+     "at": 2326533,
+     "op": "queue_checkpoint",
+     "page": "f544040000000011",
+     "slot": 1
+    },
+    {
+     "at": 2326538,
+     "op": "offer"
+    },
+    {
+     "at": 2334725,
+     "op": "queue_checkpoint",
+     "page": "f545050000000011",
+     "slot": 1
+    },
+    {
+     "at": 2334730,
+     "op": "offer"
+    },
+    {
+     "at": 2342917,
+     "op": "queue_checkpoint",
+     "page": "f546060000000011",
+     "slot": 1
+    },
+    {
+     "at": 2342922,
+     "op": "offer"
+    },
+    {
+     "at": 2351109,
+     "op": "queue_checkpoint",
+     "page": "f547070000000011",
+     "slot": 1
+    },
+    {
+     "at": 2351114,
+     "op": "offer"
+    },
+    {
+     "at": 2359301,
+     "op": "queue_checkpoint",
+     "page": "f548080000000011",
+     "slot": 1
+    },
+    {
+     "at": 2359306,
+     "op": "offer"
+    },
+    {
+     "at": 2367493,
+     "op": "queue_checkpoint",
+     "page": "f549090000000011",
+     "slot": 1
+    },
+    {
+     "at": 2367498,
+     "op": "offer"
+    },
+    {
+     "at": 2375685,
+     "op": "queue_checkpoint",
+     "page": "f54a0a0000000011",
+     "slot": 1
+    },
+    {
+     "at": 2375690,
+     "op": "offer"
+    },
+    {
+     "at": 2383877,
+     "op": "queue_checkpoint",
+     "page": "f54b0b0000000011",
+     "slot": 1
+    },
+    {
+     "at": 2383882,
+     "op": "offer"
+    },
+    {
+     "at": 2621440,
+     "op": "queue_checkpoint",
+     "page": "f554000000000020",
+     "slot": 1
+    },
+    {
+     "at": 2621440,
+     "op": "queue_checkpoint",
+     "page": "f555000000000021",
+     "slot": 1
+    },
+    {
+     "at": 2621450,
+     "op": "offer"
+    },
+    {
+     "at": 2629642,
+     "op": "offer"
+    },
+    {
+     "at": 2637834,
+     "op": "offer"
+    },
+    {
+     "at": 2646026,
+     "op": "offer"
+    },
+    {
+     "at": 2654218,
+     "op": "offer"
+    },
+    {
+     "at": 2662410,
+     "op": "offer"
+    },
+    {
+     "at": 2670602,
+     "op": "offer"
+    },
+    {
+     "at": 2678794,
+     "op": "offer"
+    },
+    {
+     "at": 2686986,
+     "op": "offer"
+    },
+    {
+     "at": 2695178,
+     "op": "offer"
+    },
+    {
+     "at": 2703370,
+     "op": "offer"
+    },
+    {
+     "at": 2711562,
+     "op": "offer"
+    },
+    {
+     "at": 2719754,
+     "op": "offer"
+    },
+    {
+     "at": 2727946,
+     "op": "offer"
+    }
+   ],
+   "expect": {
+    "calls": [
      [
       0,
       "session_opened",
       [
-       1,
-       "b8cd18b80c7a9f41751667ec858f22b3a17ac90d78a74aca08a92ea7559cf147",
-       "7749a3390077a0db6cd0b4a648db993d",
-       "231d786bac68397564a831202ee01fd4"
+       0,
+       3,
+       "2c020b60813e990efca34fb14540c19b62fb9405a3e46ec79594361721453135",
+       "ce607f2ea9c995b4ffaca28913d43953",
+       "0180e6b10671c3794cece00747093b3a"
       ]
      ],
      [
-      630794,
+      204850,
       "first_pass_done",
+      0
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       1,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       2,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       3,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       4,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       5,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       6,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       7,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       8,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       9,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       10,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       11,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       12,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       13,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       14,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "latch",
+      [
+       15,
+       0,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      1015808,
+      "session_opened",
+      [
+       1,
+       3,
+       "f3d145adb97d57fff6b91c2970112f786eb240dda3ea8437f28363f931a53140",
+       "341bfbb2f4d9498745406b17938cdd61",
+       "9f484d8190e821bcdbb86479fd397b9d"
+      ]
+     ],
+     [
+      1220658,
+      "first_pass_done",
+      1
+     ],
+     [
+      1376296,
+      "duplicate_refused",
       1
      ]
     ],
@@ -6496,360 +8694,800 @@
       "boot",
       0,
       "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      1,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      2,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      3,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      4,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      5,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      6,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      7,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      8,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      9,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      10,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      11,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      12,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      13,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      14,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      15,
+      0,
+      1015808,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
      ]
     ],
     "offers": [
      [
-      32768,
-      "f5a00000000000a0"
-     ],
-     [
-      40960,
-      "f5b00000000000b0"
-     ],
-     [
-      49152,
-      "f5a00000000000a0"
-     ],
-     [
-      57344,
-      "f5b00000000000b0"
-     ],
-     [
-      65536,
-      "f5a00000000000a0"
-     ],
-     [
-      73728,
-      "f5b00000000000b0"
-     ],
-     [
-      98314,
-      "f500000000000011"
-     ],
-     [
-      106506,
-      "f501010000000011"
-     ],
-     [
-      114698,
-      "f580000000000080"
-     ],
-     [
-      122890,
-      "f503030000000011"
-     ],
-     [
-      131082,
-      "f504040000000011"
-     ],
-     [
-      139274,
-      "f580000000000080"
-     ],
-     [
-      147466,
-      "f506060000000011"
-     ],
-     [
-      155658,
-      "f507070000000011"
-     ],
-     [
-      163850,
-      "f580000000000080"
-     ],
-     [
-      172042,
-      "f509090000000011"
-     ],
-     [
-      180234,
-      "f50a0a0000000011"
-     ],
-     [
-      188426,
-      "f580000000000080"
-     ],
-     [
-      229386,
-      "f515000000000021"
-     ],
-     [
-      237578,
-      "f6e07f020100010c"
-     ],
-     [
-      245770,
-      "f6e1000000280000"
-     ],
-     [
-      253962,
-      "f6e2000104000101"
-     ],
-     [
-      262154,
-      "f6e32911261e0000"
-     ],
-     [
-      270346,
-      "f6e400d204000045"
-     ],
-     [
-      278538,
-      "f6e5231105001027"
-     ],
-     [
-      286730,
-      "f6e6ffffff280b03"
-     ],
-     [
-      294922,
-      "f6e7800308030000"
-     ],
-     [
-      303114,
-      "f6e8000000000000"
-     ],
-     [
-      311306,
-      "f6e9000000050f00"
-     ],
-     [
-      319498,
-      "f6ea00030400004a"
-     ],
-     [
-      327690,
-      "f6eb79b3c2069648"
-     ],
-     [
-      335882,
-      "f6ec1b311362e26e"
-     ],
-     [
-      344074,
-      "f6eddfd651fb99c4"
-     ],
-     [
-      352266,
-      "f6eee714e2e4806b"
-     ],
-     [
-      360458,
-      "f6ef94f33471897e"
-     ],
-     [
-      368650,
-      "f6f08f49cacee2c6"
-     ],
-     [
-      376842,
-      "f6f144189fbd7161"
-     ],
-     [
-      385034,
-      "f6f2f01b81b189e9"
-     ],
-     [
-      393226,
-      "f6f356a523a47afc"
-     ],
-     [
-      401418,
-      "f6f4e67d4295f419"
-     ],
-     [
-      409610,
-      "f6f5064cf9000000"
-     ],
-     [
-      417802,
-      "f680020100000000"
-     ],
-     [
-      425994,
+      50,
       "f64098010100010c"
      ],
      [
-      434186,
+      8242,
       "f641000000010000"
      ],
      [
-      442378,
+      16434,
       "f642000104000101"
      ],
      [
-      450570,
+      24626,
       "f643291126000000"
      ],
      [
-      458762,
+      32818,
       "f644000000000045"
      ],
      [
-      466954,
+      41010,
       "f645231105001027"
      ],
      [
-      475146,
+      49202,
       "f646ffffff280b03"
      ],
      [
-      483338,
+      57394,
       "f647800308030000"
      ],
      [
-      491530,
+      65586,
       "f648000000000000"
      ],
      [
-      499722,
-      "f6490000038d69c9"
+      73778,
+      "f6490000037334f7"
      ],
      [
-      507914,
-      "f64a863dc7563381"
+      81970,
+      "f64a0e7a13f7bccb"
      ],
      [
-      516106,
-      "f64b6e7255a072ed"
+      90162,
+      "f64b5e021f6d3557"
      ],
      [
-      524298,
-      "f64c373ae3a55491"
+      98354,
+      "f64c87c5cf2e004d"
      ],
      [
-      532490,
-      "f64d6001a77fcfe3"
+      106546,
+      "f64d488a0780165f"
      ],
      [
-      540682,
-      "f64e80f8ed211e05"
+      114738,
+      "f64eea53e2999b06"
      ],
      [
-      548874,
-      "f64f2a36358b498a"
+      122930,
+      "f64f60edaaf29f78"
      ],
      [
-      557066,
-      "f650561ce2b08105"
+      131122,
+      "f6502bb5f8722d25"
      ],
      [
-      565258,
-      "f6519da28fb651c2"
+      139314,
+      "f651a23a176f2a1d"
      ],
      [
-      573450,
-      "f652136d233061b1"
+      147506,
+      "f65243cb36170b9b"
      ],
      [
-      581642,
-      "f65383870f5733ba"
+      155698,
+      "f653181e2e719667"
      ],
      [
-      589834,
-      "f65450b80b46562c"
+      163890,
+      "f6540fbe17852eb6"
      ],
      [
-      598026,
-      "f6550f032617aa7b"
+      172082,
+      "f655db2eb3880e4f"
      ],
      [
-      606218,
-      "f656d1dae84dbbf1"
+      180274,
+      "f6563e269ea04aed"
      ],
      [
-      614410,
-      "f6571989f5c88b51"
+      188466,
+      "f657acac39e15ed9"
      ],
      [
-      622602,
-      "f658ea01b793836d"
+      196658,
+      "f658df14a86ea3d9"
      ],
      [
-      630794,
-      "f6592f261e500000"
+      204850,
+      "f6594d2160bd0000"
      ],
      [
-      638986,
-      "f5a0010009090909"
+      213042,
+      "f590000001020300"
      ],
      [
-      647178,
+      221234,
+      "f590000001020300"
+     ],
+     [
+      229426,
+      "f590000001020300"
+     ],
+     [
+      237618,
+      "f590000001020300"
+     ],
+     [
+      1015858,
+      "f66098010100010c"
+     ],
+     [
+      1024050,
+      "f661000000020000"
+     ],
+     [
+      1032242,
+      "f662000104000101"
+     ],
+     [
+      1040434,
+      "f6632911260f0000"
+     ],
+     [
+      1048626,
+      "f664000000000045"
+     ],
+     [
+      1056818,
+      "f665231105001027"
+     ],
+     [
+      1065010,
+      "f666ffffff280b03"
+     ],
+     [
+      1073202,
+      "f667800308030000"
+     ],
+     [
+      1081394,
+      "f668000000000000"
+     ],
+     [
+      1089586,
+      "f6690000038d69c9"
+     ],
+     [
+      1097778,
+      "f66a863dc7563381"
+     ],
+     [
+      1105970,
+      "f66b6e7255a072ed"
+     ],
+     [
+      1114162,
+      "f66c373ae3a55491"
+     ],
+     [
+      1122354,
+      "f66d6001a77fcfe3"
+     ],
+     [
+      1130546,
+      "f66e80f8ed211e07"
+     ],
+     [
+      1138738,
+      "f66faf11665a0fc2"
+     ],
+     [
+      1146930,
+      "f67070d6d49823c0"
+     ],
+     [
+      1155122,
+      "f6710ca130ef0fbf"
+     ],
+     [
+      1163314,
+      "f672097e58461d20"
+     ],
+     [
+      1171506,
+      "f6739544d799b7ce"
+     ],
+     [
+      1179698,
+      "f6743b45e54c53e1"
+     ],
+     [
+      1187890,
+      "f6755c39b1e2c39b"
+     ],
+     [
+      1196082,
+      "f676fb2ef6016bf4"
+     ],
+     [
+      1204274,
+      "f677f3ca5e4f231d"
+     ],
+     [
+      1212466,
+      "f67896cef78d9f62"
+     ],
+     [
+      1220658,
+      "f679f9b278180000"
+     ],
+     [
+      1228850,
+      "f5d0000001020301"
+     ],
+     [
+      1237042,
+      "f5d0000001020301"
+     ],
+     [
+      1245234,
+      "f5d0000001020301"
+     ],
+     [
+      1253426,
+      "f5d0000001020301"
+     ],
+     [
+      1376356,
+      "f5a00000000000a0"
+     ],
+     [
+      1384548,
+      "f5b00000000000b0"
+     ],
+     [
+      1392740,
+      "f5a00000000000a0"
+     ],
+     [
+      1400932,
+      "f5b00000000000b0"
+     ],
+     [
+      1409124,
+      "f5a00000000000a0"
+     ],
+     [
+      1417316,
+      "f5b00000000000b0"
+     ],
+     [
+      1425508,
+      "f5c00000000000c0"
+     ],
+     [
+      1433700,
+      "f5c00000000000c0"
+     ],
+     [
+      1441892,
+      "f5c00000000000c0"
+     ],
+     [
+      1450084,
+      "f5c00000000000c0"
+     ],
+     [
+      1458276,
+      "f6e07f020100010c"
+     ],
+     [
+      1466468,
+      "f6e1000000280000"
+     ],
+     [
+      1474660,
+      "f6e2000104000101"
+     ],
+     [
+      1482852,
+      "f6e32911261e0000"
+     ],
+     [
+      1491044,
+      "f6e400d204000045"
+     ],
+     [
+      1499236,
+      "f6e5231105001027"
+     ],
+     [
+      1507428,
+      "f6e6ffffff280b03"
+     ],
+     [
+      1515620,
+      "f6e7800308030000"
+     ],
+     [
+      1523812,
+      "f6e8000000000000"
+     ],
+     [
+      1532004,
+      "f6e9000000050f00"
+     ],
+     [
+      1540196,
+      "f6ea00030400004a"
+     ],
+     [
+      1548388,
+      "f6eb79b3c2069648"
+     ],
+     [
+      1556580,
+      "f6ec1b311362e26e"
+     ],
+     [
+      1564772,
+      "f6eddfd651fb99c4"
+     ],
+     [
+      1572964,
+      "f6eee714e2e4806b"
+     ],
+     [
+      1581156,
+      "f6ef94f33471897e"
+     ],
+     [
+      1589348,
+      "f6f08f49cacee2c6"
+     ],
+     [
+      1597540,
+      "f6f144189fbd7161"
+     ],
+     [
+      1605732,
+      "f6f2f01b81b189e9"
+     ],
+     [
+      1613924,
+      "f6f356a523a47afc"
+     ],
+     [
+      1622116,
+      "f6f4e67d4295f419"
+     ],
+     [
+      1630308,
+      "f6f5064cf9000000"
+     ],
+     [
+      1638500,
+      "f680020100000000"
+     ],
+     [
+      1646692,
+      "f66098010100010c"
+     ],
+     [
+      1654884,
+      "f661000000020000"
+     ],
+     [
+      1663076,
+      "f662000104000101"
+     ],
+     [
+      1671268,
+      "f6632911260f0000"
+     ],
+     [
+      1679460,
+      "f664000000000045"
+     ],
+     [
+      1687652,
+      "f665231105001027"
+     ],
+     [
+      1695844,
+      "f666ffffff280b03"
+     ],
+     [
+      1704036,
+      "f667800308030000"
+     ],
+     [
+      1712228,
+      "f668000000000000"
+     ],
+     [
+      1720420,
+      "f6690000038d69c9"
+     ],
+     [
+      1728612,
+      "f66a863dc7563381"
+     ],
+     [
+      1736804,
+      "f66b6e7255a072ed"
+     ],
+     [
+      1744996,
+      "f66c373ae3a55491"
+     ],
+     [
+      1753188,
+      "f66d6001a77fcfe3"
+     ],
+     [
+      1761380,
+      "f66e80f8ed211e07"
+     ],
+     [
+      1769572,
+      "f66faf11665a0fc2"
+     ],
+     [
+      1777764,
+      "f67070d6d49823c0"
+     ],
+     [
+      1785956,
+      "f6710ca130ef0fbf"
+     ],
+     [
+      1794148,
+      "f672097e58461d20"
+     ],
+     [
+      1802340,
+      "f6739544d799b7ce"
+     ],
+     [
+      1810532,
+      "f6743b45e54c53e1"
+     ],
+     [
+      1818724,
+      "f6755c39b1e2c39b"
+     ],
+     [
+      1826916,
+      "f676fb2ef6016bf4"
+     ],
+     [
+      1835108,
+      "f677f3ca5e4f231d"
+     ],
+     [
+      1843300,
+      "f67896cef78d9f62"
+     ],
+     [
+      1851492,
+      "f679f9b278180000"
+     ],
+     [
+      1859684,
+      "f6007800010074fd"
+     ],
+     [
+      1867876,
+      "f601a23591e4beef"
+     ],
+     [
+      1876068,
+      "f602ff0002010303"
+     ],
+     [
+      1884260,
+      "f603efffc0006526"
+     ],
+     [
+      1892452,
+      "f6040102d7797b21"
+     ],
+     [
+      1900644,
+      "f6052e3c453032db"
+     ],
+     [
+      1908836,
+      "f606656cbe48fdf9"
+     ],
+     [
+      1917028,
+      "f60761cf9a4ffd8d"
+     ],
+     [
+      1925220,
+      "f608c2e1c97a76c7"
+     ],
+     [
+      1933412,
+      "f609dc37938dc03b"
+     ],
+     [
+      1941604,
+      "f60a453eca35b27f"
+     ],
+     [
+      1949796,
+      "f60b46abdc160e31"
+     ],
+     [
+      1957988,
+      "f60c844f95300fbe"
+     ],
+     [
+      1966180,
+      "f60dec1de86ad887"
+     ],
+     [
+      1974372,
+      "f60e08b791a0ea29"
+     ],
+     [
+      1982564,
+      "f60fa22b1fed4759"
+     ],
+     [
+      1990756,
+      "f610c0722c55ceb6"
+     ],
+     [
+      1998948,
+      "f61150cd14b76684"
+     ],
+     [
+      2007140,
+      "f612ce8c6c484645"
+     ],
+     [
+      2015332,
+      "f61319a6468b121c"
+     ],
+     [
+      2023524,
+      "f6143ea400000000"
+     ],
+     [
+      2031716,
+      "f5e0010009090909"
+     ],
+     [
+      2039908,
       null
      ],
      [
-      655370,
-      null
+      2293770,
+      "f540000000000011"
      ],
      [
-      663562,
-      null
+      2301962,
+      "f541010000000011"
      ],
      [
-      671754,
-      null
+      2310154,
+      "f6007800010074fd"
      ],
      [
-      679946,
-      null
+      2318346,
+      "f543030000000011"
      ],
      [
-      688138,
-      null
+      2326538,
+      "f544040000000011"
      ],
      [
-      696330,
-      null
+      2334730,
+      "f601a23591e4beef"
      ],
      [
-      704522,
-      null
+      2342922,
+      "f546060000000011"
      ],
      [
-      712714,
-      null
+      2351114,
+      "f547070000000011"
      ],
      [
-      720906,
-      null
+      2359306,
+      "f602ff0002010303"
      ],
      [
-      729098,
-      null
+      2367498,
+      "f549090000000011"
      ],
      [
-      737290,
-      null
+      2375690,
+      "f54a0a0000000011"
      ],
      [
-      745482,
-      null
+      2383882,
+      "f603efffc0006526"
      ],
      [
-      753674,
-      null
+      2621450,
+      "f555000000000021"
      ],
      [
-      761866,
-      null
+      2629642,
+      "f6040102d7797b21"
      ],
      [
-      770058,
-      null
+      2637834,
+      "f6052e3c453032db"
      ],
      [
-      778250,
-      null
+      2646026,
+      "f606656cbe48fdf9"
      ],
      [
-      786442,
-      null
+      2654218,
+      "f60761cf9a4ffd8d"
      ],
      [
-      794634,
-      null
+      2662410,
+      "f608c2e1c97a76c7"
+     ],
+     [
+      2670602,
+      "f609dc37938dc03b"
+     ],
+     [
+      2678794,
+      "f60a453eca35b27f"
+     ],
+     [
+      2686986,
+      "f60b46abdc160e31"
+     ],
+     [
+      2695178,
+      "f60c844f95300fbe"
+     ],
+     [
+      2703370,
+      "f60dec1de86ad887"
+     ],
+     [
+      2711562,
+      "f60e08b791a0ea29"
+     ],
+     [
+      2719754,
+      "f60fa22b1fed4759"
+     ],
+     [
+      2727946,
+      "f610c0722c55ceb6"
      ]
     ]
    },
@@ -6903,11 +9541,16 @@
    "update_period": 8192
   },
   {
+   "admission": {
+    "budget16": 9,
+    "floor_t_code": 0
+   },
    "covers": [
-    "12.3.6 the hold ends 30 s after the object's last emitted frame; a RESEND emission restarts it",
-    "12.3.6 hard cap 5 min from the first frame, whatever the RESENDs (resend cap raised to 100 in this vector's params to reach it)",
-    "12.3.11 F3 / 12.3.12 C5 a refused write leaves the frame pending"
+    "12.3.11 F3 / 12.3.12 C5 a refused write leaves the frame pending",
+    "12.3.6 the hold ends 30 s after the object's last EMITTED frame; each RESEND emission restarts it; a RESEND accepted but not emitted before the hold ends restarts nothing",
+    "12.3.6 hard cap 5 min from the first frame, whatever the RESENDs (resend cap raised to 100 in this vector's params to reach it)"
    ],
+   "ephemeral": [],
    "events": [
     {
      "at": 0,
@@ -7014,17 +9657,17 @@
      "op": "offer"
     },
     {
-     "at": 1171555,
-     "frame": "f600320001000000",
+     "at": 1007716,
+     "frame": "f600320004000000",
      "op": "rx"
     },
     {
-     "at": 1171556,
+     "at": 1007726,
      "op": "offer"
     },
     {
      "at": 1826916,
-     "frame": "f600330002000000",
+     "frame": "f600330008000000",
      "op": "rx"
     },
     {
@@ -7033,7 +9676,7 @@
     },
     {
      "at": 2646116,
-     "frame": "f600340002000000",
+     "frame": "f600340010000000",
      "op": "rx"
     },
     {
@@ -7042,7 +9685,7 @@
     },
     {
      "at": 3465316,
-     "frame": "f600350002000000",
+     "frame": "f600350020000000",
      "op": "rx"
     },
     {
@@ -7051,7 +9694,7 @@
     },
     {
      "at": 4284516,
-     "frame": "f600360002000000",
+     "frame": "f600360040000000",
      "op": "rx"
     },
     {
@@ -7060,7 +9703,7 @@
     },
     {
      "at": 5103716,
-     "frame": "f600370002000000",
+     "frame": "f600370080000000",
      "op": "rx"
     },
     {
@@ -7069,7 +9712,7 @@
     },
     {
      "at": 5922916,
-     "frame": "f600380002000000",
+     "frame": "f600380000010000",
      "op": "rx"
     },
     {
@@ -7078,7 +9721,7 @@
     },
     {
      "at": 6742116,
-     "frame": "f600390002000000",
+     "frame": "f600390000020000",
      "op": "rx"
     },
     {
@@ -7087,7 +9730,7 @@
     },
     {
      "at": 7561316,
-     "frame": "f6003a0002000000",
+     "frame": "f6003a0000040000",
      "op": "rx"
     },
     {
@@ -7096,7 +9739,7 @@
     },
     {
      "at": 8380516,
-     "frame": "f6003b0002000000",
+     "frame": "f6003b0000080000",
      "op": "rx"
     },
     {
@@ -7104,21 +9747,119 @@
      "op": "offer"
     },
     {
-     "at": 9199716,
-     "frame": "f6003c0002000000",
+     "at": 9856076,
+     "frame": "f6003c0001000000",
      "op": "rx"
     },
     {
-     "at": 9199726,
+     "at": 9857076,
      "op": "offer"
     },
     {
-     "at": 9855076,
-     "frame": "f600300004000000",
+     "at": 10182756,
+     "frame": "f600130000000000",
      "op": "rx"
     },
     {
-     "at": 9855086,
+     "at": 10182766,
+     "op": "offer"
+    },
+    {
+     "at": 10190958,
+     "op": "offer"
+    },
+    {
+     "at": 10199150,
+     "op": "offer"
+    },
+    {
+     "at": 10207342,
+     "op": "offer"
+    },
+    {
+     "at": 10215534,
+     "op": "offer"
+    },
+    {
+     "at": 10223726,
+     "op": "offer"
+    },
+    {
+     "at": 10231918,
+     "op": "offer"
+    },
+    {
+     "at": 10240110,
+     "op": "offer"
+    },
+    {
+     "at": 10248302,
+     "op": "offer"
+    },
+    {
+     "at": 10256494,
+     "op": "offer"
+    },
+    {
+     "at": 10264686,
+     "op": "offer"
+    },
+    {
+     "at": 10272878,
+     "op": "offer"
+    },
+    {
+     "at": 10281070,
+     "op": "offer"
+    },
+    {
+     "at": 10289262,
+     "op": "offer"
+    },
+    {
+     "at": 10297454,
+     "op": "offer"
+    },
+    {
+     "at": 10305646,
+     "op": "offer"
+    },
+    {
+     "at": 10313838,
+     "op": "offer"
+    },
+    {
+     "at": 10322030,
+     "op": "offer"
+    },
+    {
+     "at": 10330222,
+     "op": "offer"
+    },
+    {
+     "at": 10338414,
+     "op": "offer"
+    },
+    {
+     "at": 10346606,
+     "op": "offer"
+    },
+    {
+     "at": 11328646,
+     "frame": "f600342001000000",
+     "op": "rx"
+    },
+    {
+     "at": 11330646,
+     "op": "offer"
+    },
+    {
+     "at": 11395182,
+     "frame": "f600352001000000",
+     "op": "rx"
+    },
+    {
+     "at": 11395232,
      "op": "offer"
     }
    ],
@@ -7232,52 +9973,140 @@
       "f6143ea400000000"
      ],
      [
-      1171556,
-      "f6007800010074fd"
+      1007726,
+      "f602ff0002010303"
      ],
      [
       1826926,
-      "f601a23591e4beef"
+      "f603efffc0006526"
      ],
      [
       2646126,
-      "f601a23591e4beef"
+      "f6040102d7797b21"
      ],
      [
       3465326,
-      "f601a23591e4beef"
+      "f6052e3c453032db"
      ],
      [
       4284526,
-      "f601a23591e4beef"
+      "f606656cbe48fdf9"
      ],
      [
       5103726,
-      "f601a23591e4beef"
+      "f60761cf9a4ffd8d"
      ],
      [
       5922926,
-      "f601a23591e4beef"
+      "f608c2e1c97a76c7"
      ],
      [
       6742126,
-      "f601a23591e4beef"
+      "f609dc37938dc03b"
      ],
      [
       7561326,
-      "f601a23591e4beef"
+      "f60a453eca35b27f"
      ],
      [
       8380526,
-      "f601a23591e4beef"
+      "f60b46abdc160e31"
      ],
      [
-      9199726,
-      "f601a23591e4beef"
+      9857076,
+      "f680023c02000000"
      ],
      [
-      9855086,
-      "f680023002000000"
+      10182766,
+      "f6207800010074fd"
+     ],
+     [
+      10190958,
+      "f621a23591e4beef"
+     ],
+     [
+      10199150,
+      "f622ff0002010303"
+     ],
+     [
+      10207342,
+      "f623efffc0006526"
+     ],
+     [
+      10215534,
+      "f6240102d7797b21"
+     ],
+     [
+      10223726,
+      "f6252e3c453032db"
+     ],
+     [
+      10231918,
+      "f626656cbe48fdf9"
+     ],
+     [
+      10240110,
+      "f62761cf9a4ffd8d"
+     ],
+     [
+      10248302,
+      "f628c2e1c97a76c7"
+     ],
+     [
+      10256494,
+      "f629dc37938dc03b"
+     ],
+     [
+      10264686,
+      "f62a453eca35b27f"
+     ],
+     [
+      10272878,
+      "f62b46abdc160e31"
+     ],
+     [
+      10281070,
+      "f62c844f95300fbe"
+     ],
+     [
+      10289262,
+      "f62dec1de86ad887"
+     ],
+     [
+      10297454,
+      "f62e08b791a0ea29"
+     ],
+     [
+      10305646,
+      "f62fa22b1fed4759"
+     ],
+     [
+      10313838,
+      "f630c0722c55ceb6"
+     ],
+     [
+      10322030,
+      "f63150cd14b76684"
+     ],
+     [
+      10330222,
+      "f632ce8c6c484645"
+     ],
+     [
+      10338414,
+      "f63319a6468b121c"
+     ],
+     [
+      10346606,
+      "f6343ea400000000"
+     ],
+     [
+      11330646,
+      null
+     ],
+     [
+      11395232,
+      "f680023502000000"
      ]
     ]
    },
@@ -7331,132 +10160,408 @@
    "update_period": 8192
   },
   {
+   "admission": {
+    "budget16": 9,
+    "floor_t_code": 0
+   },
    "covers": [
-    "12.3.3 SESSION_CTL is delivered to the session layer whatever the request-frame bucket (12.3.10 exempt) and the ignore list (P3)",
-    "12.1.10 sub-op 3 (spare) is dropped before its MAC: never delivered, no reply",
+    "12.3.3 SESSION_CTL reaches the session layer for an open slot whatever the request-frame bucket (12.3.10 exempt) and with a recycled transfer id (no ignore list, P3)",
+    "12.1.10 rule 6: a frame naming a slot with no open session is dropped before any MAC; sub-op 3 (spare) is dropped before its MAC",
+    "R22: valid keepalives at most 4 per second per slot, the excess dropped before any CMAC",
     "12.3.2 a SESSION_CTL frame with count 2 is malformed"
+   ],
+   "ephemeral": [
+    "device-ephemeral-0"
    ],
    "events": [
     {
      "at": 0,
-     "frame": "f613210000000000",
+     "frame": "f60f4161b2f96cc5",
      "op": "rx"
     },
     {
      "at": 0,
-     "frame": "f613210000000000",
+     "frame": "f61f4118ab167b78",
      "op": "rx"
     },
     {
      "at": 0,
-     "frame": "f613210000000000",
+     "frame": "f62f41ef61f0d0c3",
      "op": "rx"
     },
     {
      "at": 0,
-     "frame": "f613210000000000",
+     "frame": "f63f41b0e5246ec0",
      "op": "rx"
     },
     {
      "at": 0,
-     "frame": "f613210000000000",
+     "frame": "f64f411947d15267",
      "op": "rx"
     },
     {
      "at": 0,
-     "frame": "f613210000000000",
+     "frame": "f65f41ab875d5a41",
      "op": "rx"
     },
     {
      "at": 0,
-     "frame": "f613210000000000",
+     "frame": "f66f41e5d83ed10f",
      "op": "rx"
     },
     {
      "at": 0,
-     "frame": "f613210000000000",
+     "frame": "f67f416002d946da",
      "op": "rx"
     },
     {
      "at": 0,
-     "frame": "f613210000000000",
+     "frame": "f68f41ca1d91bd62",
      "op": "rx"
     },
     {
      "at": 0,
-     "frame": "f613210000000000",
+     "frame": "f69f416eef6b2b4b",
      "op": "rx"
     },
     {
      "at": 0,
-     "frame": "f613210000000000",
+     "frame": "f6af41acc4e50ae9",
      "op": "rx"
     },
     {
      "at": 0,
-     "frame": "f613210000000000",
+     "frame": "f6bf41113d070c8f",
      "op": "rx"
     },
     {
      "at": 0,
-     "frame": "f613210000000000",
+     "frame": "f6cf41bb61e12803",
      "op": "rx"
     },
     {
      "at": 0,
-     "frame": "f613210000000000",
+     "frame": "f6df41a0a1a2a3a4",
      "op": "rx"
     },
     {
      "at": 0,
-     "frame": "f613210000000000",
+     "frame": "f6ef41a5a6a7a8a9",
      "op": "rx"
     },
     {
      "at": 0,
+     "frame": "f6ff41aaabacadae",
+     "op": "rx"
+    },
+    {
+     "at": 50,
+     "op": "offer"
+    },
+    {
+     "at": 8242,
+     "op": "offer"
+    },
+    {
+     "at": 16434,
+     "op": "offer"
+    },
+    {
+     "at": 24626,
+     "op": "offer"
+    },
+    {
+     "at": 32818,
+     "op": "offer"
+    },
+    {
+     "at": 41010,
+     "op": "offer"
+    },
+    {
+     "at": 49202,
+     "op": "offer"
+    },
+    {
+     "at": 57394,
+     "op": "offer"
+    },
+    {
+     "at": 65586,
+     "op": "offer"
+    },
+    {
+     "at": 73778,
+     "op": "offer"
+    },
+    {
+     "at": 81970,
+     "op": "offer"
+    },
+    {
+     "at": 90162,
+     "op": "offer"
+    },
+    {
+     "at": 98354,
+     "op": "offer"
+    },
+    {
+     "at": 106546,
+     "op": "offer"
+    },
+    {
+     "at": 114738,
+     "op": "offer"
+    },
+    {
+     "at": 122930,
+     "op": "offer"
+    },
+    {
+     "at": 131122,
+     "op": "offer"
+    },
+    {
+     "at": 139314,
+     "op": "offer"
+    },
+    {
+     "at": 147506,
+     "op": "offer"
+    },
+    {
+     "at": 155698,
+     "op": "offer"
+    },
+    {
+     "at": 163890,
+     "op": "offer"
+    },
+    {
+     "at": 172082,
+     "op": "offer"
+    },
+    {
+     "at": 180274,
+     "op": "offer"
+    },
+    {
+     "at": 188466,
+     "op": "offer"
+    },
+    {
+     "at": 196658,
+     "op": "offer"
+    },
+    {
+     "at": 204850,
+     "op": "offer"
+    },
+    {
+     "at": 213042,
+     "kind": "start",
+     "op": "queue_notice",
+     "page": "f590000001020300",
+     "slot": 0
+    },
+    {
+     "at": 213042,
+     "op": "offer"
+    },
+    {
+     "at": 221234,
+     "op": "offer"
+    },
+    {
+     "at": 229426,
+     "op": "offer"
+    },
+    {
+     "at": 237618,
+     "op": "offer"
+    },
+    {
+     "at": 245810,
      "frame": "f613210000000000",
      "op": "rx"
     },
     {
-     "at": 1,
+     "at": 245810,
+     "frame": "f613210000000000",
+     "op": "rx"
+    },
+    {
+     "at": 245810,
+     "frame": "f613210000000000",
+     "op": "rx"
+    },
+    {
+     "at": 245810,
+     "frame": "f613210000000000",
+     "op": "rx"
+    },
+    {
+     "at": 245810,
+     "frame": "f613210000000000",
+     "op": "rx"
+    },
+    {
+     "at": 245810,
+     "frame": "f613210000000000",
+     "op": "rx"
+    },
+    {
+     "at": 245810,
+     "frame": "f613210000000000",
+     "op": "rx"
+    },
+    {
+     "at": 245810,
+     "frame": "f613210000000000",
+     "op": "rx"
+    },
+    {
+     "at": 245810,
+     "frame": "f613210000000000",
+     "op": "rx"
+    },
+    {
+     "at": 245810,
+     "frame": "f613210000000000",
+     "op": "rx"
+    },
+    {
+     "at": 245810,
+     "frame": "f613210000000000",
+     "op": "rx"
+    },
+    {
+     "at": 245810,
+     "frame": "f613210000000000",
+     "op": "rx"
+    },
+    {
+     "at": 245810,
+     "frame": "f613210000000000",
+     "op": "rx"
+    },
+    {
+     "at": 245810,
+     "frame": "f613210000000000",
+     "op": "rx"
+    },
+    {
+     "at": 245810,
+     "frame": "f613210000000000",
+     "op": "rx"
+    },
+    {
+     "at": 245810,
+     "frame": "f613210000000000",
+     "op": "rx"
+    },
+    {
+     "at": 245811,
      "frame": "f600540100010203",
      "op": "rx"
     },
     {
-     "at": 2,
+     "at": 245812,
      "frame": "f600540100010203",
      "op": "rx"
     },
     {
-     "at": 3,
-     "frame": "f60055e200010203",
+     "at": 245813,
+     "frame": "f600558100010203",
      "op": "rx"
     },
     {
-     "at": 4,
+     "at": 245814,
+     "frame": "f600566200010203",
+     "op": "rx"
+    },
+    {
+     "at": 245820,
+     "frame": "f600570200010203",
+     "op": "rx"
+    },
+    {
+     "at": 245821,
+     "frame": "f600580300010203",
+     "op": "rx"
+    },
+    {
+     "at": 245822,
+     "frame": "f600590400010203",
+     "op": "rx"
+    },
+    {
+     "at": 245823,
+     "frame": "f6005a0500010203",
+     "op": "rx"
+    },
+    {
+     "at": 278678,
+     "frame": "f6005c0600010203",
+     "op": "rx"
+    },
+    {
+     "at": 278778,
      "frame": "f601560000000000",
      "op": "rx"
     },
     {
-     "at": 32768,
+     "at": 311346,
      "op": "offer"
     },
     {
-     "at": 40960,
+     "at": 319538,
      "op": "offer"
     }
    ],
    "expect": {
     "calls": [
      [
-      1,
+      0,
+      "session_opened",
+      [
+       0,
+       3,
+       "2c020b60813e990efca34fb14540c19b62fb9405a3e46ec79594361721453135",
+       "ce607f2ea9c995b4ffaca28913d43953",
+       "0180e6b10671c3794cece00747093b3a"
+      ]
+     ],
+     [
+      204850,
+      "first_pass_done",
+      0
+     ],
+     [
+      245811,
       "session_ctl",
       "f600540100010203"
      ],
      [
-      2,
+      245812,
       "session_ctl",
       "f600540100010203"
+     ],
+     [
+      245820,
+      "session_ctl",
+      "f600570200010203"
+     ],
+     [
+      245821,
+      "session_ctl",
+      "f600580300010203"
+     ],
+     [
+      278678,
+      "session_ctl",
+      "f6005c0600010203"
      ]
     ],
     "latched": [
@@ -7471,11 +10576,131 @@
     ],
     "offers": [
      [
-      32768,
+      50,
+      "f64098010100010c"
+     ],
+     [
+      8242,
+      "f641000000010000"
+     ],
+     [
+      16434,
+      "f642000104000101"
+     ],
+     [
+      24626,
+      "f643291126000000"
+     ],
+     [
+      32818,
+      "f644000000000045"
+     ],
+     [
+      41010,
+      "f645231105001027"
+     ],
+     [
+      49202,
+      "f646ffffff280b03"
+     ],
+     [
+      57394,
+      "f647800308030000"
+     ],
+     [
+      65586,
+      "f648000000000000"
+     ],
+     [
+      73778,
+      "f6490000037334f7"
+     ],
+     [
+      81970,
+      "f64a0e7a13f7bccb"
+     ],
+     [
+      90162,
+      "f64b5e021f6d3557"
+     ],
+     [
+      98354,
+      "f64c87c5cf2e004d"
+     ],
+     [
+      106546,
+      "f64d488a0780165f"
+     ],
+     [
+      114738,
+      "f64eea53e2999b06"
+     ],
+     [
+      122930,
+      "f64f60edaaf29f78"
+     ],
+     [
+      131122,
+      "f6502bb5f8722d25"
+     ],
+     [
+      139314,
+      "f651a23a176f2a1d"
+     ],
+     [
+      147506,
+      "f65243cb36170b9b"
+     ],
+     [
+      155698,
+      "f653181e2e719667"
+     ],
+     [
+      163890,
+      "f6540fbe17852eb6"
+     ],
+     [
+      172082,
+      "f655db2eb3880e4f"
+     ],
+     [
+      180274,
+      "f6563e269ea04aed"
+     ],
+     [
+      188466,
+      "f657acac39e15ed9"
+     ],
+     [
+      196658,
+      "f658df14a86ea3d9"
+     ],
+     [
+      204850,
+      "f6594d2160bd0000"
+     ],
+     [
+      213042,
+      "f590000001020300"
+     ],
+     [
+      221234,
+      "f590000001020300"
+     ],
+     [
+      229426,
+      "f590000001020300"
+     ],
+     [
+      237618,
+      "f590000001020300"
+     ],
+     [
+      311346,
       "f680025601000000"
      ],
      [
-      40960,
+      319538,
       null
      ]
     ]
