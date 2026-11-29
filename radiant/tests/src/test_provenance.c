@@ -1285,7 +1285,19 @@ ZTEST(provenance, test_a_state_change_between_peek_and_commit_voids_the_commit)
 	zassert_not_null(radiant_sec_prov_slot_k_d2v(0u));
 }
 
-ZTEST(provenance, test_a_resend_naming_no_frame_is_not_counted)
+static uint32_t frames_only(uint32_t n)
+{
+	uint32_t f = 0u;
+
+	for (uint32_t i = 0u; i < n; i++) {
+		if (pages[i][0] == 0xF6u && (pages[i][1] >> 6) != RADIANT_SEC_PROV_KIND_STATUS) {
+			f++;
+		}
+	}
+	return f;
+}
+
+ZTEST(provenance, test_a_resend_naming_no_frame_is_malformed_and_not_counted)
 {
 	uint8_t f[8];
 	uint8_t pl[5] = {0};
@@ -1297,23 +1309,40 @@ ZTEST(provenance, test_a_resend_naming_no_frame_is_not_counted)
 	(void)drain_all();
 	toggle = (pages[0][1] >> 5) & 1u;
 	pl[0] = (uint8_t)((RADIANT_SEC_PROV_KIND_CERT << 6) | (toggle << 5));
-	/* Ten empty or out-of-range RESENDs from "any radio" ... */
-	for (uint8_t t = 2u; t < 12u; t++) {
+	/* An empty mask is malformed (ruling R6) ... */
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 2u, pl);
+	(void)pt_send(f);
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2],
+			       RADIANT_SEC_PROV_NS_MALFORMED));
+	/* ... and neither it nor out-of-range masks from "any radio" count. */
+	for (uint8_t t = 3u; t < 12u; t++) {
 		pl[4] = (t & 1u) ? 0x80u : 0x00u; /* bit 31: beyond 21 frames */
 		pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, t, pl);
 		(void)pt_send(f);
 	}
-	zassert_equal(drain_all(), 0u);
-	/* ... leave all four real ones. */
+	zassert_equal(frames_only(drain_all()), 0u);
 	pl[4] = 0u;
 	for (uint8_t t = 12u; t < 16u; t++) {
 		pl[1] = (uint8_t)(1u << (t - 12u));
 		pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, t, pl);
 		(void)pt_send(f);
 		n = drain_all();
-		zassert_equal(n, 1u, "RESEND %u refused", t - 11u);
-		zassert_false(any_status(n));
+		zassert_equal(frames_only(n), 1u, "RESEND %u refused", t - 11u);
 	}
+}
+
+ZTEST(provenance, test_a_resend_naming_a_status_frame_is_malformed)
+{
+	uint8_t f[8];
+	uint8_t pl[5] = { (uint8_t)(RADIANT_SEC_PROV_KIND_STATUS << 6), 1, 0, 0, 0 };
+	uint32_t n;
+
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 2u, pl);
+	(void)pt_send(f);
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2],
+			       RADIANT_SEC_PROV_NS_MALFORMED));
 }
 
 ZTEST(provenance, test_a_malformed_open_refunds_its_rate_limits_and_keeps_the_held_object)
@@ -1456,46 +1485,105 @@ ZTEST(provenance, test_junk_frames_between_claim_and_send_never_stall_a_transfer
 	zassert_equal(n, 21u, "the first pass did not end (%u pages)", n);
 }
 
-ZTEST(provenance, test_a_held_opening_statement_never_opens_a_successor_in_its_slot)
+ZTEST(provenance, test_a_held_opening_statement_survives_another_request)
+{
+	uint8_t f[8];
+	uint8_t pl[5] = {0};
+	uint8_t toggle;
+	uint32_t n;
+
+	open_and_finish(1u, 0u);
+	toggle = (pages[0][1] >> 5) & 1u; /* the opening statement's toggle */
+	/* A second verifier's probe is accepted (ruling R16: per-slot hold) ... */
+	k_sleep(K_SECONDS(3));
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 2u, NULL);
+	(void)pt_send(f);
+	zassert_equal(drain_all(), 21u);
+	/* ... and the opening statement is still there for RESEND. */
+	pl[0] = (uint8_t)((RADIANT_SEC_PROV_KIND_STATEMENT << 6) | (toggle << 5));
+	pl[1] = 0x01u;
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 3u, pl);
+	(void)pt_send(f);
+	n = drain_all();
+	zassert_equal(n, 1u);
+	zassert_equal(pages[0][1] >> 6, RADIANT_SEC_PROV_KIND_STATEMENT);
+	zassert_equal(pages[0][1] & 0x1Fu, 0u);
+	zassert_equal(pages[0][3], RADIANT_SEC_PROV_SUBTYPE_OPEN);
+	/* Released with its slot. */
+	accept_close(0u);
+	settle();
+	(void)drain_all();
+	zassert_ok(radiant_sec_prov_slot_release(0u));
+	k_sleep(K_SECONDS(3));
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 4u, pl);
+	(void)pt_send(f);
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2],
+			       RADIANT_SEC_PROV_NS_NOT_HELD));
+}
+
+ZTEST(provenance, test_a_held_close_is_exempt_from_the_resend_cap)
 {
 	uint8_t f[8];
 	uint8_t pl[5] = {0};
 	uint8_t toggle;
 
 	open_and_finish(1u, 0u);
-	toggle = (pages[0][1] >> 5) & 1u; /* the opening statement's toggle */
 	accept_close(0u);
 	settle();
-	(void)drain_all();
-	zassert_ok(radiant_sec_prov_slot_release(0u));
-	pl[0] = (uint8_t)((RADIANT_SEC_PROV_KIND_STATEMENT << 6) | (toggle << 5));
-	pl[1] = 0x01u;
-	/* Keep the old opening statement held past the open interval. */
-	k_sleep(K_SECONDS(20));
-	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 7u, pl);
-	(void)pt_send(f);
-	zassert_equal(drain_all(), 1u);
-	k_sleep(K_SECONDS(CONFIG_RADIANT_SEC_PROVENANCE_OPEN_INTERVAL_S - 19));
-	/* A new open takes slot 0; before it is signed, a RESEND frame of the
-	 * old opening statement goes out. */
-	for (uint32_t i = 0u; i < 64u; i++) {
-		vkey[i] = (uint8_t)(i + 9u);
+	zassert_equal(drain_all(), 22u);
+	toggle = (pages[0][1] >> 5) & 1u;
+	pl[0] = (uint8_t)((RADIANT_SEC_PROV_KIND_CLOSE << 6) | (toggle << 5));
+	for (uint8_t t = 2u; t < 2u + CONFIG_RADIANT_SEC_PROVENANCE_RESEND_MAX + 4u; t++) {
+		pl[1] = (uint8_t)(1u << (t & 7u));
+		pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, t & 0x0Fu, pl);
+		(void)pt_send(f);
+		zassert_equal(drain_all(), 1u, "close RESEND %u refused", t - 1u);
 	}
-	man_eagain = 1000000u; /* hold the new statement in its signing wait */
-	pt_open(8u, vkey, 3u, ctx15);
-	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPENING);
-	k_sleep(K_MSEC(300)); /* the request bucket refills a little */
-	pl[1] = 0x02u;
-	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 9u, pl);
+}
+
+ZTEST(provenance, test_keepalives_over_the_per_slot_limit_are_dropped_and_counted)
+{
+	struct radiant_sec_prov_stats a;
+	struct radiant_sec_prov_stats b;
+	uint8_t f[8];
+	uint8_t pl[5] = { 0x00 | 0x01, 1, 2, 3, 4 }; /* slot 0, keepalive, ctr 1 */
+
+	open_and_finish(1u, 0u);
+	radiant_sec_prov_get_stats(&a);
+	for (uint8_t t = 0u; t < 10u; t++) {
+		pl[0] = (uint8_t)(t & 7u);
+		pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_SESSION_CTL, t, pl);
+		(void)pt_send(f);
+	}
+	radiant_sec_prov_get_stats(&b);
+	zassert_equal(b.keepalive_limited - a.keepalive_limited,
+		      10u - CONFIG_RADIANT_SEC_PROVENANCE_KEEPALIVE_PER_S);
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPEN,
+		      "the limit ended the session");
+	/* A second later the slot may send again. */
+	k_sleep(K_SECONDS(1));
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_SESSION_CTL, 11u, pl);
 	(void)pt_send(f);
-	zassert_equal(pt_drain(pages, 1u), 1u);
-	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPENING,
-		      "the old opening statement opened the new session");
-	man_eagain = 0u;
-	k_sleep(K_MSEC(100));
-	(void)drain_all();
-	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPEN);
-	zassert_not_null(radiant_sec_prov_slot_k_d2v(0u));
+	radiant_sec_prov_get_stats(&a);
+	zassert_equal(a.keepalive_limited, b.keepalive_limited);
+}
+
+ZTEST(provenance, test_a_duplicate_frame_does_not_restart_the_partial_timer)
+{
+	static const uint8_t nonce[16] = { 0x31 };
+	uint8_t pl[20] = {0};
+
+	memcpy(pl + 4, nonce, 16u);
+	pt_send_range(RADIANT_SEC_PROV_OP_GET_STATEMENT, 1u, 4u, pl, 0u, 0u);
+	k_sleep(K_SECONDS(9));
+	pt_send_range(RADIANT_SEC_PROV_OP_GET_STATEMENT, 1u, 4u, pl, 0u, 0u);
+	k_sleep(K_MSEC(1500));
+	/* 10.5 s after the first frame: the buffer is gone, so the rest of the
+	 * request completes nothing. */
+	pt_send_range(RADIANT_SEC_PROV_OP_GET_STATEMENT, 1u, 4u, pl, 1u, 3u);
+	settle();
+	zassert_equal(drain_all(), 0u);
 }
 
 ZTEST(provenance, test_a_power_cut_between_the_first_boot_writes_is_another_first_boot)

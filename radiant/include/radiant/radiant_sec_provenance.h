@@ -382,6 +382,9 @@ int radiant_sec_prov_mac_control(const struct radiant_sec_key *k, uint8_t sub_op
 struct radiant_sec_prov_stats {
 	uint32_t frames_in;       /* 0xF6 frames taken */
 	uint32_t frames_dropped;  /* token bucket */
+	uint32_t keepalive_limited; /* valid-looking keepalives over the
+				     * per-slot limit (ruling R22), dropped
+				     * before any CMAC */
 	uint32_t status_sent;
 	uint32_t status_suppressed;
 	uint32_t objects_started;

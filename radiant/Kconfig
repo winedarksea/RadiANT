@@ -2046,6 +2046,15 @@ config RADIANT_SEC_PROVENANCE_DUP_REPLY_S
 	default 4
 	range 0 255
 
+config RADIANT_SEC_PROVENANCE_KEEPALIVE_PER_S
+	int "valid keepalives per slot per second (provisional)"
+	default 4
+	range 1 64
+	help
+	  Ruling R22 (section 12.3.10): keepalives over this rate are dropped
+	  before any CMAC is spent on them and counted; never a reason to end
+	  the session.
+
 config RADIANT_SEC_PROVENANCE_STATUS_INTERVAL_S
 	int "at most one status frame per this many seconds (provisional)"
 	default 2
