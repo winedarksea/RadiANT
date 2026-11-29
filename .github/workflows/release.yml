@@ -2751,8 +2751,9 @@ jobs:
       # (docs/spike-run-sheet-SA.md, "min" rows: nRF54L15 +26 588 / +8 432 B,
       # nRF52840 +27 296 / +7 552 B) measured a smaller stand-in. Measured
       # here, flash (text + data) / RAM (data + bss):
-      #   nRF54L15 (CRACEN):        +29 892 / +10 641
-      #   nRF52840 (Oberon, CC310): +31 072 /  +9 806
+      #   nRF54L15 (CRACEN):        +30 468 / +11 193
+      #   nRF52840 (Oberon, CC310): +31 416 / +10 342
+      # (of which the per-slot opening-statement buffers, ruling R16, ~550 B)
       # RAM, symbol by symbol (nRF54L15): worker stack 4096, the core's state
       # 1684, PSA key slots +1024 (16 slots, NCS default), the worker job 480,
       # the thread 256, the three record caches 156, the CRACEN PRNG pool and
