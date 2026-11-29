@@ -358,7 +358,13 @@ min_scenarios: 37
 # radiant.unit.provenance (the device core's transport, boot-check,
 # session-table and conformance-review cases); the rest of the rise is
 # scenarios already above their floors.
-min_testcases: 14745
+# 2026-11-29: 14751 (cassandra pv5bb): provenance 5b, +6 radiant.unit.provenance
+# cases for rulings R45, R46, R51, R56/R60, R58 and R59.
+# 2026-11-29: 14754 (cassandra pv5bd): 5b round 2, +3 (open window at acceptance,
+# re-sent reply limit and eviction, first close alternation at slot 0).
+# 2026-11-29: 14755 (cassandra pv5be): 5b round 3, +1 (a duplicate close
+# re-sends echo and final page as one reply).
+min_testcases: 14755
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -726,7 +732,10 @@ min_cases.smart_trainer.glue: 30
 # tests/fake_prov_crypto.c - test_provenance.c's transport, boot-check,
 # session-table, close-transport and conformance-review cases, the lock-check
 # case and test_provenance_idle.c's compiled-in-with-no-verifier script.
-min_cases.radiant.unit.provenance: 1529
+# 2026-11-29: 1535 (pv5bb): +6, provenance 5b (rulings R45-R60).
+# 2026-11-29: 1538 (pv5bd): +3, 5b round 2.
+# 2026-11-29: 1539 (pv5be): +1, 5b round 3.
+min_cases.radiant.unit.provenance: 1539
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. Two
