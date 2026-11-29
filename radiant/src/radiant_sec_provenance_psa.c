@@ -25,7 +25,7 @@
  * wire-compatible (a verifier accepts any valid signature) and is reported
  * by radiant_sec_prov_crypto_deterministic(); that backend's signature
  * vectors become verify-only. The private scalar is kept here, in RAM, for
- * that re-import: it is in flash as "atk" anyway.
+ * that re-import until the first signature settles the flavour, then wiped.
  */
 
 #include <stdbool.h>
@@ -236,6 +236,10 @@ int radiant_sec_prov_crypto_sign(const uint8_t *msg, size_t len,
 	}
 	if (st == PSA_SUCCESS) {
 		det_known = true;
+		/* The scalar is kept only for the randomised fallback's re-import;
+		 * once a signature has gone out the flavour is settled, so the
+		 * extra RAM copy goes (it stays in flash as "atk"). */
+		radiant_sec_wipe(dev_priv, sizeof(dev_priv));
 	} else {
 		zero(sig, RADIANT_SEC_PROV_SIG_BYTES);
 	}
