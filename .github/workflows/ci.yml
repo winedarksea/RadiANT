@@ -330,6 +330,13 @@ jobs:
       # above, so a hand edit or a stale header fails here.
       - run: python tools/gen_provenance_c_vectors.py --check
 
+      # Provenance vector set 2 (FROZEN): the verifier's vectors, generated
+      # from tools/ant_provenance_verifier.py over inputs from the device
+      # model, the session stand-in and the rig. A stale or hand-edited file
+      # fails here; tools/test_provenance_set2.py separately fails when a
+      # file no longer matches set2/FROZEN.
+      - run: python tools/gen_provenance_set2.py --check
+
       # The provenance trust fixtures and the published development registry
       # entry: deterministic development keys and RFC 6979 signatures, so a
       # hand edit to either fails here.
