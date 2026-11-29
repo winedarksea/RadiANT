@@ -4793,7 +4793,11 @@ compatibility); the frame is not malformed.
 - **IDLE, SENDING, HOLDING.** One object at a time per device. HOLDING keeps a
   sent object for RESEND.
 - **A new request gets BUSY during SENDING and pre-empts HOLDING at once**, so a
-  session open never waits out the previous object's hold.
+  session open never waits out the previous object's hold. "A new request"
+  means one the device accepts (it completes reassembly and is not refused as
+  malformed, BUSY, RATE_LIMITED or SLOTS_FULL); the pre-emption happens at
+  acceptance, before any signing or ECDH work it starts. A refused request
+  leaves the held object.
 - **The hold ends 30 s after the object's last emitted frame** (provisional;
   every RESEND emission restarts it), **with a hard cap of 5 min** from the
   object's first frame.
@@ -4880,7 +4884,7 @@ claim racing the latch sends either the old page or the new one, whole.
   notice cannot starve behind checkpoints.
 - Within that share: first-time time echoes and final pages first, then other
   first-time notices, then a close's object frames, then status frames, then
-  the shared object's frames, and **re-sent replies to duplicate control
+  held opening statements' frames, then the shared object's frames, and **re-sent replies to duplicate control
   frames last**, so a radio replaying a valid control frame can never
   starve a transfer (and 12.3.10 caps those re-sends anyway).
 - **This does not fit beside T = 2 s on every carriage:** while a transfer or
