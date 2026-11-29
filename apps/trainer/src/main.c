@@ -31,6 +31,18 @@
  * every path through apply_control_page() ends in a page 71 - with the
  * treadmill's state and simulator replaced by trainer_model.h. The treadmill
  * itself is untouched.
+ *
+ * DUAL-PROFILE (CONFIG_TRAINER_POWER_CHANNEL, default y; off in
+ * instrument.conf): a second master, ANT+ Bicycle Power 0x0B, page 0x10, on
+ * the FE-C channel's device number, as a real dual-profile trainer. One
+ * measurement update feeds both: the model tick measures the time since the
+ * last tick on the device clock (node_clock.h), credits that power over that
+ * interval once in the energy accumulator (radiant_profile_energy.h), and
+ * page 25 and page 0x10 both copy the same event count and accumulated power
+ * from it. It also answers a Bicycle Power calibration request (page 0x01,
+ * manual zero) with a success response through the power master's own
+ * schedule. With provenance compiled in, this channel is the serving one by
+ * default (Kconfig TRAINER_PROVENANCE_SERVE); the wiring is package 6b's.
  */
 
 #include <errno.h>
@@ -46,8 +58,13 @@
 #include <radiant/radiant_node_ident.h>
 #include <radiant/radiant_product.h>
 #include <radiant/radiant_profile_common.h>
+#include <radiant/radiant_profile_energy.h>
 #include <radiant/radiant_profile_fec.h>
 #include <radiant/radiant_profile_fec_tx.h>
+#if defined(CONFIG_TRAINER_POWER_CHANNEL)
+#include <radiant/radiant_profile_power.h>
+#endif
+#include "node_clock.h"
 #include "trainer_model.h"
 #include "trainer_node.h"
 
@@ -63,12 +80,39 @@ static const uint8_t ant_plus_key[8] = {
 #define ANT_TRANS_TYPE 5u
 
 #define FEC_CHANNEL 0u
+#define PWR_CHANNEL 1u
 
-/* One page 25 update per tick, at the channel rate: 4 Hz. */
+/* One measurement update per tick, nominally at the channel rate: 4 Hz. The
+ * NOMINAL period only: each tick measures the time that really passed. */
 #define MODEL_TICK_MS 250u
 
 static struct trainer_model model;
 static struct radiant_profile_fec_tx fec;
+
+/*
+ * The device's one energy accumulator (docs/radiant-security.md 12.1.8).
+ * Written by the model tick on the system workqueue only (with the 0x0B
+ * channel, only under pw_lock); read there (page 25, page 0x10) and, under the
+ * scheduler lock, by the shell's status print.
+ * model_ms is the device clock in milliseconds at the last tick, for the
+ * model's page 16 accumulators.
+ */
+static struct radiant_profile_energy energy;
+static uint64_t                      model_ms;
+
+#if defined(CONFIG_TRAINER_POWER_CHANNEL)
+/*
+ * The Bicycle Power master. Every call into it - next(), the write and its
+ * result, the measurement update, the calibration request and response - is
+ * made under pw_lock: radiant_profile_power.h's THREADING rule (one
+ * serialised context), across the radiant event thread (EVENT_TX, received
+ * calibration requests) and the system workqueue (the model tick). The write
+ * takes the radiant_ant API mutex inside pw_lock; nothing takes them in the
+ * other order (radiant_ant_on_message() runs outside the API lock).
+ */
+static struct radiant_profile_power pw;
+static K_MUTEX_DEFINE(pw_lock);
+#endif
 
 /* The rider, from the shell thread. -1 = no change pending. */
 static atomic_t rider_power_req = ATOMIC_INIT(-1);
@@ -91,7 +135,7 @@ static void publish(void)
 	struct radiant_profile_fec_cmd_wind_resistance  w;
 	struct radiant_profile_fec_cmd_track_resistance tr;
 
-	trainer_model_pages(&model, &g, &s, &t);
+	trainer_model_pages(&model, &energy, &g, &s, &t);
 	radiant_profile_fec_tx_set_general(&fec, &g);
 	radiant_profile_fec_tx_set_settings(&fec, &s);
 	radiant_profile_fec_tx_set_trainer(&fec, &t);
@@ -309,6 +353,72 @@ static void load_fec_page(void)
 	(void)radiant_ant_broadcast_message_tx(FEC_CHANNEL, sizeof(body), body);
 }
 
+#if defined(CONFIG_TRAINER_POWER_CHANNEL)
+/*
+ * The 0x0B slot: paced by EVENT_TX like FE-C, so EXACTLY ONE
+ * radiant_profile_power_next() PER TRANSMIT SLOT, and the write's verdict
+ * reported before the next one - radiant_profile_power.h's two caller
+ * obligations (ORDERING), met here for whatever client package 6b installs.
+ * next(), the write and the report are one step under pw_lock.
+ */
+static void load_pwr_page(void)
+{
+	uint8_t                        body[8];
+	enum radiant_profile_slot_kind kind;
+	radiant_ant_err_t              rc;
+
+	k_mutex_lock(&pw_lock, K_FOREVER);
+	kind = radiant_profile_power_next(&pw, 0u, body);
+	if (kind != RADIANT_PROFILE_SLOT_IDLE) {
+		rc = radiant_ant_broadcast_message_tx(PWR_CHANNEL, sizeof(body), body);
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+		radiant_profile_power_tx_result(&pw, rc == RADIANT_WIRE_RESPONSE_NO_ERROR);
+#else
+		ARG_UNUSED(rc);
+#endif
+	}
+	k_mutex_unlock(&pw_lock);
+}
+
+/*
+ * A page 0x01 request in acknowledged data on the 0x0B channel (Rev 5.1
+ * section 14; Table 7-2 makes manual zero required). The simulated trainer
+ * has no strain gauge to zero, so a manual zero succeeds at once, calibration
+ * data 0. Auto zero is not supported: its configuration request fails, auto
+ * zero status 0xFF. Any other calibration id gets no response. The response
+ * goes out through the master's own schedule (radiant_profile_power_next()),
+ * which also opens and closes the provenance calibration exchange (12.3.12
+ * C4). A repeated request (the display repeats until acknowledged) is the
+ * same calibration and is not answered twice.
+ */
+static void pwr_calibration_request(const uint8_t *body)
+{
+	uint8_t cal_id;
+	uint8_t auto_zero;
+
+	if (radiant_profile_power_decode_cal_request(body, &cal_id, &auto_zero) != 0 ||
+	    (cal_id != RADIANT_PROFILE_POWER_CAL_MANUAL_ZERO &&
+	     cal_id != RADIANT_PROFILE_POWER_CAL_AUTO_ZERO_CFG)) {
+		return;
+	}
+	ARG_UNUSED(auto_zero);
+
+	k_mutex_lock(&pw_lock, K_FOREVER);
+	if (radiant_profile_power_cal_request(&pw) == 0) {
+		/* TODO(provenance 6b): a triggered calibration bumps the state
+		 * epoch (docs/radiant-security.md 12.1.8, epoch rule 2), and
+		 * the settings latch (point 4) runs before it is applied. This
+		 * is the one place a calibration is triggered in this image. */
+		(void)radiant_profile_power_cal_respond(
+			&pw, cal_id == RADIANT_PROFILE_POWER_CAL_MANUAL_ZERO,
+			RADIANT_PROFILE_POWER_AUTO_ZERO_NONE, 0);
+		LOG_INF("0x0B calibration request 0x%02x: %s", cal_id,
+			cal_id == RADIANT_PROFILE_POWER_CAL_MANUAL_ZERO ? "zeroed" : "refused");
+	}
+	k_mutex_unlock(&pw_lock);
+}
+#endif /* CONFIG_TRAINER_POWER_CHANNEL */
+
 void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 {
 	if (msg == NULL || msg->data == NULL) {
@@ -321,6 +431,12 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 		    msg->data[0] == FEC_CHANNEL) {
 			load_fec_page();
 		}
+#if defined(CONFIG_TRAINER_POWER_CHANNEL)
+		if (msg->data[2] == RADIANT_WIRE_EVENT_TX &&
+		    msg->data[0] == PWR_CHANNEL) {
+			load_pwr_page();
+		}
+#endif
 		return;
 	}
 
@@ -331,6 +447,14 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	    msg->len >= 9u && msg->data[0] == FEC_CHANNEL) {
 		queue_control_page(&msg->data[1]);
 	}
+#if defined(CONFIG_TRAINER_POWER_CHANNEL)
+	/* The display's half of Bicycle Power: calibration, acknowledged. */
+	if ((msg->id == RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID ||
+	     msg->id == RADIANT_WIRE_MESG_EXT_ACKNOWLEDGED_DATA_ID) &&
+	    msg->len >= 9u && msg->data[0] == PWR_CHANNEL) {
+		pwr_calibration_request(&msg->data[1]);
+	}
+#endif
 }
 
 /*
@@ -370,7 +494,8 @@ int trainer_node_silence(uint32_t ms)
 	return 0;
 }
 
-static int ant_master_start(uint8_t channel, uint16_t devnum)
+static int ant_master_start(uint8_t channel, uint16_t devnum, uint8_t device_type,
+			    uint16_t period)
 {
 	radiant_ant_err_t rc;
 
@@ -380,13 +505,12 @@ static int ant_master_start(uint8_t channel, uint16_t devnum)
 		LOG_ERR("ch%u assign: %d", channel, (int)rc);
 		return -EIO;
 	}
-	rc = radiant_ant_channel_id_set(channel, devnum, RADIANT_PROFILE_FEC_DEVICE_TYPE,
-				 ANT_TRANS_TYPE);
+	rc = radiant_ant_channel_id_set(channel, devnum, device_type, ANT_TRANS_TYPE);
 	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		LOG_ERR("ch%u channel id: %d", channel, (int)rc);
 		return -EIO;
 	}
-	rc = radiant_ant_channel_period_set(channel, RADIANT_PROFILE_FEC_PERIOD);
+	rc = radiant_ant_channel_period_set(channel, period);
 	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		LOG_ERR("ch%u period: %d", channel, (int)rc);
 		return -EIO;
@@ -399,8 +523,8 @@ static int ant_master_start(uint8_t channel, uint16_t devnum)
 #if defined(CONFIG_RADIANT_ACK_FAULTS)
 	/* The fault hook goes on BEFORE the channel opens, so no command is
 	 * ever answered half-registered. Only in the instrument build
-	 * (instrument.conf); the plain trainer has no hook. */
-	if (trainer_ackfault_attach(channel) != 0) {
+	 * (instrument.conf); the plain trainer has no hook. FE-C only. */
+	if (channel == FEC_CHANNEL && trainer_ackfault_attach(channel) != 0) {
 		LOG_ERR("ch%u ack fault hook did not register", channel);
 		return -EIO;
 	}
@@ -413,10 +537,20 @@ static int ant_master_start(uint8_t channel, uint16_t devnum)
 	return 0;
 }
 
+/*
+ * THE MEASUREMENT UPDATE (docs/radiant-security.md 12.1.8): the one place
+ * this device credits energy. The tick measures the time since the last one
+ * on the device clock - the work item runs late by its own duration and by
+ * any queue delay, and a nominal 250 ms would read low - advances the model
+ * by it, credits the model's power over exactly that interval once, and
+ * hands both channels the same legacy pair.
+ */
 static void model_tick_fn(struct k_work *w)
 {
 	atomic_val_t power = atomic_set(&rider_power_req, -1);
 	atomic_val_t cadence = atomic_set(&rider_cadence_req, -1);
+	uint64_t     now = node_clock_now();
+	uint64_t     ms = node_clock_ms(now);
 
 	ARG_UNUSED(w);
 
@@ -427,7 +561,21 @@ static void model_tick_fn(struct k_work *w)
 			(cadence >= 0) ? (uint8_t)cadence : model.cadence_rpm);
 	}
 
-	trainer_model_tick(&model, MODEL_TICK_MS);
+	trainer_model_tick(&model, (uint32_t)(ms - model_ms));
+	model_ms = ms;
+#if defined(CONFIG_TRAINER_POWER_CHANNEL)
+	/* The update and page 0x10 in one step under pw_lock, so the 0x0B
+	 * radio path (EVENT_TX) may read the accumulator under the same lock
+	 * and never sees it and page 0x10 from different updates. */
+	k_mutex_lock(&pw_lock, K_FOREVER);
+#endif
+	/* TODO(provenance 6b): latch point 1 runs inside this call, through
+	 * radiant_profile_energy_set_hook(), before the update is credited. */
+	(void)radiant_profile_energy_periodic(&energy, model.power_w, now);
+#if defined(CONFIG_TRAINER_POWER_CHANNEL)
+	radiant_profile_power_event(&pw, &energy, model.cadence_rpm);
+	k_mutex_unlock(&pw_lock);
+#endif
 	publish();
 
 	k_work_schedule(&model_tick, K_MSEC(MODEL_TICK_MS));
@@ -446,12 +594,14 @@ void trainer_node_set_rider(int32_t power_w, int32_t cadence_rpm)
 void trainer_node_print(const struct shell *sh)
 {
 	static const char *const modes[] = { "sim", "erg", "basic" };
-	struct trainer_model     m;
+	struct trainer_model          m;
+	struct radiant_profile_energy en;
 
 	/* The workqueue writes the model; a scheduler lock makes this copy a
 	 * consistent snapshot without a mutex on the writer's side. */
 	k_sched_lock();
 	m = model;
+	en = energy;
 	k_sched_unlock();
 
 	shell_print(sh,
@@ -470,7 +620,12 @@ void trainer_node_print(const struct shell *sh)
 		    "speed=%u mm/s power=%u W resistance=%d N target=%u qW "
 		    "basic=%u half-pct events=%u",
 		    (unsigned)m.speed_mm_s, m.power_w, (int)m.resistance_n,
-		    m.target_power_qw, m.resistance_half_pct, m.event_count);
+		    m.target_power_qw, m.resistance_half_pct, en.event_count);
+	shell_print(sh, "energy=%u J updates=%u acc_power=%u W%s",
+		    (unsigned)radiant_profile_energy_joules(&en), (unsigned)en.updates,
+		    en.acc_power_w,
+		    IS_ENABLED(CONFIG_TRAINER_POWER_CHANNEL) ? " (page 25 and page 0x10)"
+							     : " (page 25)");
 }
 
 int main(void)
@@ -478,10 +633,17 @@ int main(void)
 	struct radiant_profile_fec_tx_cfg fec_cfg;
 	uint16_t                  devnum = CONFIG_TRAINER_DEVICE_NUMBER;
 	int                       err;
+	uint64_t                  now;
+#if defined(CONFIG_TRAINER_POWER_CHANNEL)
+	struct radiant_profile_power_cfg pw_cfg;
+#endif
 
 #if defined(CONFIG_RADIANT_ACK_FAULTS)
 	LOG_INF("RadiANT trainer: ANT+ 0x11 FE-C, equipment type 25, "
 		"programmable ACK faults");
+#elif defined(CONFIG_TRAINER_POWER_CHANNEL)
+	LOG_INF("RadiANT trainer: ANT+ 0x11 FE-C, equipment type 25, "
+		"and 0x0B Bicycle Power");
 #else
 	LOG_INF("RadiANT trainer: ANT+ 0x11 FE-C, equipment type 25");
 #endif
@@ -536,8 +698,31 @@ int main(void)
 		return 0;
 	}
 
+	/* The device clock starts: the first tick's update covers the time
+	 * from here. No energy and no legacy event before it. */
+	radiant_profile_energy_init(&energy);
+	now = node_clock_now();
+	(void)radiant_profile_energy_start(&energy, now);
+	model_ms = node_clock_ms(now);
 	trainer_model_tick(&model, 0u);
 	publish();
+
+#if defined(CONFIG_TRAINER_POWER_CHANNEL)
+	/* Page 0x10 alone in the rotation (a power-only sensor, Table 7-2),
+	 * pages 80/81 from the same product record and serial as FE-C, no
+	 * page 82 (a mains-powered trainer has no battery to report). */
+	memset(&pw_cfg, 0, sizeof(pw_cfg));
+	pw_cfg.id = fec_cfg.id;
+	pw_cfg.pages[0] = RADIANT_PROFILE_POWER_PAGE_STANDARD;
+	pw_cfg.n_pages = 1u;
+	pw_cfg.common_82_every = 0u;
+	err = radiant_profile_power_init(&pw, &pw_cfg);
+	if (err != 0) {
+		LOG_ERR("radiant_profile_power_init: %d", err);
+		return 0;
+	}
+	radiant_profile_power_event(&pw, &energy, model.cadence_rpm);
+#endif
 
 	if (radiant_ant_network_address_set(ANT_NETWORK, ant_plus_key) !=
 	    RADIANT_WIRE_RESPONSE_NO_ERROR) {
@@ -545,9 +730,20 @@ int main(void)
 		return 0;
 	}
 
-	if (ant_master_start(FEC_CHANNEL, devnum) != 0) {
+	if (ant_master_start(FEC_CHANNEL, devnum, RADIANT_PROFILE_FEC_DEVICE_TYPE,
+			     RADIANT_PROFILE_FEC_PERIOD) != 0) {
 		return 0;
 	}
+#if defined(CONFIG_TRAINER_POWER_CHANNEL)
+	/* The same device number: one device, two profiles, as a real
+	 * dual-profile trainer. A receiver tells them apart by device type. */
+	if (ant_master_start(PWR_CHANNEL, devnum, RADIANT_PROFILE_POWER_DEVICE_TYPE,
+			     RADIANT_PROFILE_POWER_PERIOD) != 0) {
+		return 0;
+	}
+	/* The first broadcast carries a page; EVENT_TX loads every one after. */
+	load_pwr_page();
+#endif
 
 	k_work_schedule(&model_tick, K_MSEC(MODEL_TICK_MS));
 	LOG_INF("transmitting: device #%u", devnum);

@@ -2322,12 +2322,13 @@ jobs:
               CONFIG_RADIANT_ACK_FAULTS=y
               # CONFIG_RADIANT_SEC_PROVENANCE is not set
               # CONFIG_TRAINER_POWER_CHANNEL is not set
-          - name: "trainer: FE-C sim, plain (nRF54L15)"
+          - name: "trainer: FE-C + Bicycle Power sim, plain (nRF54L15)"
             board: nrf54l15dk/nrf54l15/cpuapp
             image_conf: ""
             assert_symbols: |
               # CONFIG_RADIANT_ACK_FAULTS is not set
               # CONFIG_RADIANT_SEC_PROVENANCE is not set
+              CONFIG_TRAINER_POWER_CHANNEL=y
 
     steps:
       - name: Checkout application
@@ -2406,6 +2407,76 @@ jobs:
             # pinning the simulator to -Os keeps it in the configuration
             # its ACK window was characterised in.
             # CONFIG_RADIANT_HOT_PATH_O2 is not set
+
+  # apps/power_meter: a simulated ANT+ Bicycle Power (0x0B) sensor with a
+  # time-synchronous power-only mode and an event-synchronous crank torque
+  # mode (provenance package 6a). Build-verified on both DKs: the nrf backend,
+  # no BLE and no MPSL gate, device provenance off by default.
+  build-power-meter:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: "power_meter: Bicycle Power sim (nRF54L15)"
+            board: nrf54l15dk/nrf54l15/cpuapp
+          - name: "power_meter: Bicycle Power sim (nRF52840)"
+            board: nrf52840dk/nrf52840
+
+    steps:
+      - name: Checkout application
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: app
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up Zephyr workspace and toolchain
+        uses: zephyrproject-rtos/action-zephyr-setup@cc223fe61661d8573c1cd3f95f72f90cce729ae9 # v1.0.16
+        with:
+          app-path: app
+          toolchains: arm-zephyr-eabi
+
+      - name: Cache ccache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-power-meter-${{ strategy.job-index }}-${{ github.sha }}
+          restore-keys: |
+            ccache-power-meter-${{ strategy.job-index }}-
+
+      - name: Build
+        env:
+          BOARD: ${{ matrix.board }}
+        run: |
+          set -euxo pipefail
+          west build app/apps/power_meter \
+            -b "${BOARD}" \
+            -d build \
+            -p always \
+            -- -DRADIANT_BACKEND=nrf
+
+      - name: Verify the configuration that was asked for took effect
+        uses: ./app/.github/actions/assert-kconfig
+        with:
+          path-filter: "*power_meter*"
+          expect: |
+            CONFIG_POWER_METER=y
+            CONFIG_POWER_METER_BOOT_TIME=y
+            CONFIG_RADIANT_BACKEND_NRF=y
+            CONFIG_SHELL=y
+            # CONFIG_BT is not set
+            # CONFIG_MPSL is not set
+            # CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL is not set
+            absent:CONFIG_RADIANT_SEC_PROVENANCE
 
   # The governing constraint of the security feature, as a job rather than as a
   # claim in a comment.
@@ -3453,6 +3524,7 @@ jobs:
       - build-treadmill
       - build-smart-trainer
       - build-trainer
+      - build-power-meter
       - zero-cost
     runs-on: ubuntu-24.04
     timeout-minutes: 15

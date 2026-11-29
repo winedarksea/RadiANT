@@ -45,16 +45,6 @@ endif()
 # release.yml's build-trainer job builds and asserts both.
 radiant_assert_backend("trainer")
 
-# The second channel is provenance package 6a's. Until it lands the symbol
-# exists only so the serving-channel choice can name it; refusing it here
-# keeps TRAINER_PROVENANCE_SERVE_POWER from resolving to a channel this image
-# does not have.
-if(CONFIG_TRAINER_POWER_CHANNEL)
-  message(FATAL_ERROR
-    "trainer: CONFIG_TRAINER_POWER_CHANNEL is not implemented yet (provenance "
-    "package 6a adds the 0x0B channel). Leave it off.")
-endif()
-
 target_sources(app PRIVATE
   src/main.c
   src/trainer_model.c
@@ -78,7 +68,21 @@ target_sources(app PRIVATE
   ../../radiant/src/profiles/radiant_profile_telemetry.c
   ../../radiant/src/profiles/radiant_profile_handoff.c
   ../../radiant/src/profiles/radiant_profile_fec_tx.c
+  # The device's one energy accumulator: page 25's event count and
+  # accumulated power are copied from it (docs/radiant-security.md 12.1.8).
+  ../../radiant/src/profiles/radiant_profile_energy.c
 )
+
+# The second master, Bicycle Power 0x0B (CONFIG_TRAINER_POWER_CHANNEL, default
+# y; instrument.conf turns it off). radiant_profile_power.c references the
+# compat client's entry points, so radiant_profile_compat.c is linked too; no
+# compat layer is ever attached here and the linker keeps none of it.
+if(CONFIG_TRAINER_POWER_CHANNEL)
+  target_sources(app PRIVATE
+    ../../radiant/src/profiles/radiant_profile_power.c
+    ../../radiant/src/profiles/radiant_profile_compat.c
+  )
+endif()
 
 target_sources(app PRIVATE
   ../../radiant/src/node/radiant_node_ident.c

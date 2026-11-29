@@ -179,16 +179,14 @@ void trainer_model_tick(struct trainer_model *m, uint32_t dt_ms)
 	m->resistance_n = trainer_model_resistance_n(m, speed);
 	m->power_w = (uint16_t)(power + 0.5f);
 
-	/* One page 25 update per tick: the event count and the accumulator
-	 * advance together, which is what makes the accumulator's delta over
-	 * the count's delta an average power. */
-	m->event_count++;
-	m->acc_power_w = (uint16_t)(m->acc_power_w + m->power_w);
+	/* Page 25's event count and accumulated power advance in the device's
+	 * energy accumulator, from the same tick (see trainer_model.h). */
 	m->elapsed_ms += dt_ms;
 	m->distance_um += (uint64_t)m->speed_mm_s * dt_ms;
 }
 
 void trainer_model_pages(const struct trainer_model *m,
+			 const struct radiant_profile_energy *e,
 			 struct radiant_profile_fec_general *g,
 			 struct radiant_profile_fec_settings *s,
 			 struct radiant_profile_fec_trainer *t)
@@ -230,10 +228,11 @@ void trainer_model_pages(const struct trainer_model *m,
 	s->state = state;
 
 	memset(t, 0, sizeof(*t));
-	t->event_count = m->event_count;
+	/* Copied, never accumulated here: one update, every channel. */
+	t->event_count = e->event_count;
 	t->cadence_rpm = m->cadence_rpm;
 	t->cadence_valid = true;
-	t->acc_power_w = m->acc_power_w;
+	t->acc_power_w = e->acc_power_w;
 	t->inst_power_w = m->power_w;
 	t->power_valid = true;
 	/* No calibration and no user configuration required: the defaults
