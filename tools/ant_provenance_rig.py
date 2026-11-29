@@ -482,7 +482,7 @@ class Rig:
                 wait = None
             if wait is not None and at - wait[1] > 3 * S and not busy:
                 counter, _, n = wait
-                if n < 2:
+                if n < 2 and counter == s.next_counter - 1:
                     self._send_ctl(s, s.repeat(counter, self.server_us()))
                     self.ka_wait[s] = (counter, at, n + 1)
                 else:

@@ -269,6 +269,9 @@ class StandinSessions(model.SessionHooks):
         s.stored = [self._notice(device, ctl.slot, "t_change", mi, at)]
 
     def _close(self, device, s, slot, n, at):
+        # R71: the close's own latch raises no checkpoint and no state
+        # notice for the closing session.
+        s.state = "closing"
         device.latch_crossed(at, "close")
         lt = device.state_manifest(at)
         dt = device.device_time(at)

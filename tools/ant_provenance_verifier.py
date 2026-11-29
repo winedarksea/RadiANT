@@ -694,13 +694,20 @@ class VerifierSession:
 
     def repeat(self, counter: int, now: int) -> bytes:
         """A repeat of a sent frame: same bytes, first send unchanged, so a
-        repeat never moves the lower bound (12.2.5)."""
+        repeat never moves the lower bound (12.2.5). Only the most recently
+        sent frame is ever repeated (65cbc230): anything older raises."""
+        if counter != self.next_counter - 1:
+            raise SessionError("only the most recently sent frame (%d) is "
+                               "repeated, not %d"
+                               % (self.next_counter - 1, counter))
         self._note(now, "repeat", counter)
         return self.sent[counter].payload
 
     def pending_frame(self):
-        """The newest sent counter the device has not confirmed (what the
-        server repeats when it may not advance)."""
+        """What the server repeats when it may not advance (12.1.10 server
+        rules, master 65cbc230): its MOST RECENTLY SENT frame, never an
+        older unconfirmed one, which would fail its MAC on a device that
+        already accepted a later counter and be charged to F_dev."""
         if self.next_counter - 1 > self.confirmed:
             return self.sent.get(self.next_counter - 1)
         return None
