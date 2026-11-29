@@ -20,9 +20,9 @@
  * path (an open's curve check at reassembly, under api_lock) and MAY RUN
  * CONCURRENTLY WITH THE WORKER's calls. An implementation must therefore be
  * safe for two concurrent callers: the PSA seam relies on
- * CONFIG_MBEDTLS_THREADING_C where the build has it (every node image) and
- * serialises itself with a mutex where it does not (native_sim, the Pro
- * Micro self-test); a backend that cannot do either must make peer_check()
+ * CONFIG_MBEDTLS_THREADING_C where the build has it (every nrf_security
+ * image) and serialises itself with a mutex where it does not (native_sim's
+ * mbedTLS); a backend that cannot do either must make peer_check()
  * independent of the state the other calls use.
  *
  * Every function returns RADIANT_SEC_OK (0) or a negative RADIANT_SEC_*

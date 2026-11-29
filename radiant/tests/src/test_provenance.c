@@ -1208,10 +1208,10 @@ ZTEST(provenance, test_echo_and_final_go_before_notices_objects_and_replies)
 {
 	uint8_t a[8] = { 0xF5, 0x80 | 0x20, 1 };   /* echo */
 	uint8_t b[8] = { 0xF5, 0x80, 2 };          /* notice */
-	uint8_t c[8] = { 0xF5, 0x80, 3 };          /* duplicate reply */
+	const uint8_t c[8] = { 0xF5, 0x80, 3 };          /* duplicate reply */
 	uint32_t n;
 
-	zassert_ok(radiant_sec_prov_dup_reply_post(k_uptime_get_32(), 0u, c, 1u));
+	zassert_ok(radiant_sec_prov_dup_reply_post(k_uptime_get_32(), 0u, &c, 1u, 1u));
 	zassert_ok(radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_NOTICE, b, 1u));
 	zassert_ok(radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_ECHO_FINAL, a, 2u));
 	n = drain_all();
@@ -1854,11 +1854,13 @@ ZTEST(provenance, test_an_open_rate_limited_names_the_larger_wait)
 
 static uint32_t close_expired_calls;
 static uint8_t close_expired_slot;
+static uint32_t close_expired_at;
 
-static void count_close_expired(uint8_t slot)
+static void count_close_expired(uint8_t slot, uint32_t expiry_ms)
 {
 	close_expired_calls++;
 	close_expired_slot = slot;
+	close_expired_at = expiry_ms;
 }
 
 ZTEST(provenance, test_holds_end_with_no_frame_and_no_slot_claim)
@@ -1867,6 +1869,7 @@ ZTEST(provenance, test_holds_end_with_no_frame_and_no_slot_claim)
 	struct radiant_sec_prov_stats b;
 	struct radiant_node_provenance_stats na;
 	struct radiant_node_provenance_stats nb;
+	uint32_t signed_at;
 
 	/* The shared object: held, then nothing at all reaches the core - no
 	 * request, no peek. Its hold still ends (12.3.6). */
@@ -1884,6 +1887,7 @@ ZTEST(provenance, test_holds_end_with_no_frame_and_no_slot_claim)
 	open_and_finish(2u, 0u);
 	accept_close(0u);
 	settle();
+	signed_at = k_uptime_get_32();
 	(void)drain_all();
 	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_HELD);
 	close_expired_calls = 0u;
@@ -1896,6 +1900,11 @@ ZTEST(provenance, test_holds_end_with_no_frame_and_no_slot_claim)
 	/* The session layer heard of it (radiant_sec_prov_port_close_expired). */
 	zassert_equal(close_expired_calls, 1u);
 	zassert_equal(close_expired_slot, 0u);
+	/* The instant the hold ended (signing completion + 5 min), not the
+	 * housekeeping pass that noticed it. */
+	zassert_true(close_expired_at <= signed_at + RADIANT_SEC_PROV_CLOSE_HOLD_MS &&
+		     close_expired_at + 100u >= signed_at + RADIANT_SEC_PROV_CLOSE_HOLD_MS,
+		     "expiry %u, signed %u", close_expired_at, signed_at);
 
 	/* With nothing left on a clock the worker stops polling. */
 	k_sleep(K_SECONDS(3));
@@ -2301,22 +2310,22 @@ ZTEST(provenance, test_resent_replies_are_limited_one_per_slot_and_evicted_first
 {
 	struct radiant_sec_prov_stats a;
 	struct radiant_sec_prov_stats b;
-	uint8_t d1[8] = { 0xF5, 0x80 | (2u << 4), 1 }; /* slot 0 time echo copy */
-	uint8_t d2[8] = { 0xF5, 0x80 | (2u << 4), 2 };
-	uint8_t d3[8] = { 0xF5, 0x80 | (2u << 4), 3 };
+	const uint8_t d1[8] = { 0xF5, 0x80 | (2u << 4), 1 }; /* slot 0 time echo copy */
+	const uint8_t d2[8] = { 0xF5, 0x80 | (2u << 4), 2 };
+	const uint8_t d3[8] = { 0xF5, 0x80 | (2u << 4), 3 };
 	uint8_t nt[8] = { 0xF5, 0x80, 9 };
 	const uint32_t iv = (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_DUP_REPLY_S * 1000u;
 	uint32_t t0 = k_uptime_get_32();
 
 	radiant_sec_prov_get_stats(&a);
-	zassert_ok(radiant_sec_prov_dup_reply_post(t0, 0u, d1, 1u));
-	zassert_equal(radiant_sec_prov_dup_reply_post(t0 + iv - 1u, 0u, d2, 1u),
+	zassert_ok(radiant_sec_prov_dup_reply_post(t0, 0u, &d1, 1u, 1u));
+	zassert_equal(radiant_sec_prov_dup_reply_post(t0 + iv - 1u, 0u, &d2, 1u, 1u),
 		      RADIANT_SEC_PROV_ELIMIT);
 	radiant_sec_prov_get_stats(&b);
 	zassert_equal(b.dup_reply_refused, a.dup_reply_refused + 1u);
 	/* Exactly the interval later it is allowed (R60) and replaces the
 	 * slot's queued one. */
-	zassert_ok(radiant_sec_prov_dup_reply_post(t0 + iv, 0u, d3, 1u));
+	zassert_ok(radiant_sec_prov_dup_reply_post(t0 + iv, 0u, &d3, 1u, 1u));
 	zassert_equal(radiant_sec_prov_page_queued(0u), 1u);
 	/* Re-sent replies only through their own post. */
 	zassert_equal(radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_DUP_REPLY, d1, 1u),
@@ -2334,6 +2343,36 @@ ZTEST(provenance, test_resent_replies_are_limited_one_per_slot_and_evicted_first
 	for (uint32_t i = 0u; i < 8u; i++) {
 		zassert_equal(pages[i][2], 9u, "the re-sent reply survived at %u", i);
 	}
+}
+
+ZTEST(provenance, test_a_duplicate_close_re_sends_echo_and_final_page_as_one_reply)
+{
+	/* The stored echo (type 2) and final page (type 3) of slot 0's close. */
+	const uint8_t rep1[2][8] = {
+		{ 0xF5, 0x80 | (2u << 4), 0x11 },
+		{ 0xF5, 0x80 | (3u << 4), 0x12 },
+	};
+	const uint8_t rep2[2][8] = {
+		{ 0xF5, 0x80 | (2u << 4), 0x21 },
+		{ 0xF5, 0x80 | (3u << 4), 0x22 },
+	};
+	const uint32_t iv = (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_DUP_REPLY_S * 1000u;
+	uint32_t t0 = k_uptime_get_32();
+	uint32_t n;
+
+	/* Both pages are one reply, one charge (12.1.10 rule 3, 12.3.10). */
+	zassert_ok(radiant_sec_prov_dup_reply_post(t0, 0u, rep1, 2u, 1u));
+	zassert_equal(radiant_sec_prov_page_queued(0u), 2u);
+	zassert_equal(radiant_sec_prov_dup_reply_post(t0 + 1u, 0u, rep1, 2u, 1u),
+		      RADIANT_SEC_PROV_ELIMIT);
+	/* A newer reply replaces both pages together. */
+	zassert_ok(radiant_sec_prov_dup_reply_post(t0 + iv, 0u, rep2, 2u, 1u));
+	zassert_equal(radiant_sec_prov_page_queued(0u), 2u);
+	n = drain_all();
+	zassert_equal(n, 2u);
+	zassert_equal(pages[0][2], 0x21u, "the echo first");
+	zassert_equal(pages[1][2], 0x22u, "then the final page");
+	zassert_equal(radiant_sec_prov_dup_reply_post(t0, 0u, rep1, 3u, 1u), RADIANT_SEC_EINVAL);
 }
 
 ZTEST(provenance, test_the_first_close_alternation_starts_at_slot_0)

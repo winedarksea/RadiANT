@@ -344,10 +344,12 @@ bool radiant_sec_prov_port_ctl_is_duplicate(uint8_t slot,
 					     const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES]);
 
 /* A held close's 5 min hold ended and its slot was freed by housekeeping
- * (12.3.6; no release came). The session layer drops what it kept for the
- * slot (n_last, 12.1.10 rule 7); the core has already destroyed K_v2d.
- * Called under the lock. */
-void radiant_sec_prov_port_close_expired(uint8_t slot);
+ * (12.3.6; no release came). `expiry_ms` is the instant the hold ended (its
+ * signing completion + 5 min), which can be earlier than this call, since
+ * housekeeping runs about once a second. The session layer drops what it
+ * kept for the slot (n_last, 12.1.10 rule 7); the core has already destroyed
+ * K_v2d. Called under the lock. */
+void radiant_sec_prov_port_close_expired(uint8_t slot, uint32_t expiry_ms);
 
 /* A slot went OPENING -> OPEN: its opening statement's first pass is out,
  * so the session layer sends the start notice, then checkpoints (12.3.6).
@@ -420,20 +422,25 @@ int radiant_sec_prov_page_post(enum radiant_sec_prov_page_class cls,
 #define RADIANT_SEC_PROV_ELIMIT (-32)
 
 /*
- * A re-sent reply to a duplicate keepalive, set T or close (12.1.10 rule 3;
- * CLASS_DUP_REPLY, which radiant_sec_prov_page_post() refuses). At most one
- * per CONFIG_RADIANT_SEC_PROVENANCE_DUP_REPLY_S per slot (12.3.10; exactly
- * the interval after the last is allowed, R60): over it the post is refused
- * with RADIANT_SEC_PROV_ELIMIT and counted (dup_reply_refused), and the
- * duplicate is ignored. A slot has at most one queued re-sent reply; a newer
- * one replaces it. When the page queue is full, a post of a higher class
- * evicts a queued re-sent reply instead of failing. RADIANT_SEC_EINVAL for
- * a page that does not name `slot`, RADIANT_SEC_EAGAIN when the queue is
- * full of higher-class pages.
+ * A re-sent reply to a duplicate control frame (12.1.10 rule 3;
+ * CLASS_DUP_REPLY, which radiant_sec_prov_page_post() refuses): `npages`
+ * finished pages, 1 or 2 - the stored echo for a duplicate keepalive, the
+ * stored T-change notice for a duplicate set T, the stored echo AND final
+ * page, in that order, for a duplicate close - each queued `copies` times.
+ * One reply is one charge: at most one per
+ * CONFIG_RADIANT_SEC_PROVENANCE_DUP_REPLY_S per slot (12.3.10; exactly the
+ * interval after the last is allowed, R60). Over it the post is refused with
+ * RADIANT_SEC_PROV_ELIMIT and counted (dup_reply_refused), and the duplicate
+ * is ignored. A slot has at most one queued reply; a newer one replaces all
+ * of the older one's pages together. When the page queue is full, a post of
+ * a higher class evicts a queued re-sent page instead of failing.
+ * RADIANT_SEC_EINVAL for a page that does not name `slot` or a bad count,
+ * RADIANT_SEC_EAGAIN (nothing changed, nothing charged) when the whole
+ * reply does not fit. (The model's queue_duplicate_reply(slot, pages, at).)
  */
 int radiant_sec_prov_dup_reply_post(uint32_t now_ms, uint8_t slot,
-				    const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
-				    uint8_t copies);
+				    const uint8_t pages[][RADIANT_SEC_PROV_PAGE_BYTES],
+				    uint8_t npages, uint8_t copies);
 
 /*
  * A slot's START NOTICE (12.3.6, 12.3.7; ruling R58): a finished notice page

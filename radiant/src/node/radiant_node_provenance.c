@@ -120,11 +120,11 @@ void radiant_node_provenance_set_close_expired_fn(radiant_node_provenance_close_
 	close_expired_fn = fn;
 }
 
-void radiant_sec_prov_port_close_expired(uint8_t slot)
+void radiant_sec_prov_port_close_expired(uint8_t slot, uint32_t expiry_ms)
 {
 	/* Package 7a registers the session layer's handler. */
 	if (close_expired_fn != NULL) {
-		close_expired_fn(slot);
+		close_expired_fn(slot, expiry_ms);
 	}
 }
 
