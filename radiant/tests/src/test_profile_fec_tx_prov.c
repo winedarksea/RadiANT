@@ -361,11 +361,24 @@ static void assert_ledger(const struct client *c)
 
 /* ── One message ────────────────────────────────────────────────────────── */
 
+/* The long runs: 4000 messages (about 17 min of 4 Hz traffic) on native_sim.
+ * On a board (the nRF54L15 DK's hardware run shares one RAM image with every
+ * suite) a short version, four common-page cycles of 65 messages, as
+ * test_profile_power.c does for its own long runs: the full-length runs stay
+ * native-only. Every assert below scales with LONG_RUN (n_80 needs a
+ * multiple of 65 or 4000's remainder, both exact). */
+#if defined(CONFIG_ARCH_POSIX)
 #define LONG_RUN 4000u
+#else
+#define LONG_RUN (65u * 4u)
+#endif
 
 static uint8_t run_page[LONG_RUN];
 static uint8_t run_kind[LONG_RUN];
 static uint8_t run_body1[LONG_RUN];
+
+/* The round-robin runs read run_page[], so they stay inside it. */
+#define F3_RUN ((LONG_RUN < 1300u) ? LONG_RUN : 1300u)
 
 /* Page 71's pending episodes, measured from the runner's side: from the
  * message before which a command was answered with no page 71 pending, to the
@@ -659,6 +672,9 @@ ZTEST(radiant_profile_fec_tx_prov, test_f1_fec_minimums_hold_with_every_slot3_cl
 	zassert_true(worst_gap(LONG_RUN, RADIANT_PROFILE_FEC_PAGE_SETTINGS) <=
 		     RADIANT_PROFILE_FEC_TX_MAX_GAP_SETTINGS);
 	zassert_true(pair16);
+#if defined(CONFIG_ARCH_POSIX)
+	zassert_true(LONG_RUN >= 4000u, "the native run is the full-length one");
+#endif
 	zassert_equal(n_80, LONG_RUN / 65u);
 	assert_ledger(&c);
 }
@@ -874,7 +890,7 @@ ZTEST(radiant_profile_fec_tx_prov, test_f3_three_classes_take_turns)
 	init_trainer(&tx);
 	attach(&tx, &c, CLIENT_ALWAYS);
 
-	for (uint32_t i = 0; i < 1300u; i++) {
+	for (uint32_t i = 0; i < F3_RUN; i++) {
 		/* All three pending before every message. */
 		answer(&tx, (uint8_t)i);
 		keep_requesting(&tx);
@@ -902,7 +918,7 @@ ZTEST(radiant_profile_fec_tx_prov, test_f3_two_pending_classes_alternate)
 	attach(&tx, &c, CLIENT_ALWAYS);
 
 	/* Page 71 and provenance only: on-request is skipped, not waited for. */
-	for (uint32_t i = 0; i < 1300u; i++) {
+	for (uint32_t i = 0; i < F3_RUN; i++) {
 		answer(&tx, (uint8_t)i);
 		(void)step(&tx, &c, i, true);
 		if (!available_slot3_at(i)) {
@@ -922,7 +938,7 @@ ZTEST(radiant_profile_fec_tx_prov, test_f3_two_pending_classes_alternate)
 	init_trainer(&tx);
 	attach(&tx, &c, CLIENT_ALWAYS);
 	n = 0u;
-	for (uint32_t i = 0; i < 1300u; i++) {
+	for (uint32_t i = 0; i < F3_RUN; i++) {
 		keep_requesting(&tx);
 		(void)step(&tx, &c, i, true);
 		if (!available_slot3_at(i)) {
