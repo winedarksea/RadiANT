@@ -33,6 +33,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include <zephyr/kernel.h>
+
 #include <psa/crypto.h>
 
 #include <radiant/radiant_sec.h>
@@ -113,12 +115,14 @@ static int export_xy(psa_key_id_t id, uint8_t xy[RADIANT_SEC_PROV_PUB_XY_BYTES])
 	return map(st);
 }
 
-int radiant_sec_prov_crypto_init(void)
+static void seam_key_unload(void);
+
+static int seam_init(void)
 {
 	return map(psa_crypto_init());
 }
 
-int radiant_sec_prov_crypto_keygen(uint8_t priv[RADIANT_SEC_PROV_PRIV_BYTES])
+static int seam_keygen(uint8_t priv[RADIANT_SEC_PROV_PRIV_BYTES])
 {
 	psa_key_attributes_t a;
 	psa_key_id_t id = PSA_KEY_ID_NULL;
@@ -164,7 +168,7 @@ static psa_status_t import_dev(bool deterministic)
 	return st;
 }
 
-int radiant_sec_prov_crypto_key_load(const uint8_t priv[RADIANT_SEC_PROV_PRIV_BYTES],
+static int seam_key_load(const uint8_t priv[RADIANT_SEC_PROV_PRIV_BYTES],
 				     uint8_t pub_c[RADIANT_SEC_PROV_PUB_C_BYTES])
 {
 	uint8_t xy[RADIANT_SEC_PROV_PUB_XY_BYTES];
@@ -182,7 +186,7 @@ int radiant_sec_prov_crypto_key_load(const uint8_t priv[RADIANT_SEC_PROV_PRIV_BY
 	memcpy(dev_priv, priv, sizeof(dev_priv));
 	st = import_dev(det);
 	if (st != PSA_SUCCESS) {
-		radiant_sec_prov_crypto_key_unload();
+		seam_key_unload();
 		zero(pub_c, RADIANT_SEC_PROV_PUB_C_BYTES);
 		/* PSA rejects a scalar outside [1, n-1] at import. */
 		return (st == PSA_ERROR_INVALID_ARGUMENT) ? RADIANT_SEC_EINVAL : map(st);
@@ -191,14 +195,14 @@ int radiant_sec_prov_crypto_key_load(const uint8_t priv[RADIANT_SEC_PROV_PRIV_BY
 	if (rc == RADIANT_SEC_OK) {
 		radiant_sec_prov_compress(xy, pub_c);
 	} else {
-		radiant_sec_prov_crypto_key_unload();
+		seam_key_unload();
 		zero(pub_c, RADIANT_SEC_PROV_PUB_C_BYTES);
 	}
 	radiant_sec_wipe(xy, sizeof(xy));
 	return rc;
 }
 
-void radiant_sec_prov_crypto_key_unload(void)
+static void seam_key_unload(void)
 {
 	if (dev_key != PSA_KEY_ID_NULL) {
 		(void)psa_destroy_key(dev_key);
@@ -207,7 +211,7 @@ void radiant_sec_prov_crypto_key_unload(void)
 	radiant_sec_wipe(dev_priv, sizeof(dev_priv));
 }
 
-int radiant_sec_prov_crypto_sign(const uint8_t *msg, size_t len,
+static int seam_sign(const uint8_t *msg, size_t len,
 				 uint8_t sig[RADIANT_SEC_PROV_SIG_BYTES])
 {
 	size_t olen = 0u;
@@ -273,7 +277,7 @@ static psa_status_t import_pub(const uint8_t xy[RADIANT_SEC_PROV_PUB_XY_BYTES],
 	return st;
 }
 
-int radiant_sec_prov_crypto_verify(const uint8_t pub_xy[RADIANT_SEC_PROV_PUB_XY_BYTES],
+static int seam_verify(const uint8_t pub_xy[RADIANT_SEC_PROV_PUB_XY_BYTES],
 				   const uint8_t *msg, size_t len,
 				   const uint8_t sig[RADIANT_SEC_PROV_SIG_BYTES])
 {
@@ -302,7 +306,7 @@ int radiant_sec_prov_crypto_verify(const uint8_t pub_xy[RADIANT_SEC_PROV_PUB_XY_
 	return map(st);
 }
 
-int radiant_sec_prov_crypto_peer_check(const uint8_t xy[RADIANT_SEC_PROV_PUB_XY_BYTES])
+static int seam_peer_check(const uint8_t xy[RADIANT_SEC_PROV_PUB_XY_BYTES])
 {
 	psa_key_id_t id = PSA_KEY_ID_NULL;
 	psa_status_t st;
@@ -328,7 +332,7 @@ int radiant_sec_prov_crypto_peer_check(const uint8_t xy[RADIANT_SEC_PROV_PUB_XY_
 	return (st == PSA_SUCCESS) ? RADIANT_SEC_OK : RADIANT_SEC_EINVAL;
 }
 
-int radiant_sec_prov_crypto_eph_ecdh(const uint8_t peer_xy[RADIANT_SEC_PROV_PUB_XY_BYTES],
+static int seam_eph_ecdh(const uint8_t peer_xy[RADIANT_SEC_PROV_PUB_XY_BYTES],
 				     uint8_t eph_pub_c[RADIANT_SEC_PROV_PUB_C_BYTES],
 				     uint8_t z[RADIANT_SEC_PROV_HASH_BYTES])
 {
@@ -343,7 +347,7 @@ int radiant_sec_prov_crypto_eph_ecdh(const uint8_t peer_xy[RADIANT_SEC_PROV_PUB_
 	if (peer_xy == NULL || eph_pub_c == NULL || z == NULL) {
 		return RADIANT_SEC_EINVAL;
 	}
-	if (radiant_sec_prov_crypto_peer_check(peer_xy) != RADIANT_SEC_OK) {
+	if (seam_peer_check(peer_xy) != RADIANT_SEC_OK) {
 		zero(eph_pub_c, RADIANT_SEC_PROV_PUB_C_BYTES);
 		zero(z, RADIANT_SEC_PROV_HASH_BYTES);
 		return RADIANT_SEC_EINVAL;
@@ -388,7 +392,7 @@ int radiant_sec_prov_crypto_eph_ecdh(const uint8_t peer_xy[RADIANT_SEC_PROV_PUB_
 	return rc;
 }
 
-int radiant_sec_prov_crypto_sha256(const uint8_t *msg, size_t len,
+static int seam_sha256(const uint8_t *msg, size_t len,
 				   uint8_t out[RADIANT_SEC_PROV_HASH_BYTES])
 {
 	size_t olen = 0u;
@@ -408,7 +412,7 @@ int radiant_sec_prov_crypto_sha256(const uint8_t *msg, size_t len,
 	return map(st);
 }
 
-int radiant_sec_prov_crypto_hkdf(const uint8_t *salt, size_t salt_len,
+static int seam_hkdf(const uint8_t *salt, size_t salt_len,
 				 const uint8_t *ikm, size_t ikm_len,
 				 const uint8_t *info, size_t info_len,
 				 uint8_t *okm, size_t okm_len)
@@ -447,7 +451,7 @@ int radiant_sec_prov_crypto_hkdf(const uint8_t *salt, size_t salt_len,
 	return map(st);
 }
 
-int radiant_sec_prov_crypto_random(uint8_t *out, size_t len)
+static int seam_random(uint8_t *out, size_t len)
 {
 	psa_status_t st;
 
@@ -465,4 +469,141 @@ int radiant_sec_prov_crypto_random(uint8_t *out, size_t len)
 		zero(out, len);
 	}
 	return map(st);
+}
+
+/* ── The seam's threading contract (radiant_sec_provenance_crypto.h) ───────
+ *
+ * The worker signs and derives with no lock held while the receive path may
+ * run peer_check() (an open's curve check, under api_lock). With
+ * CONFIG_MBEDTLS_THREADING_C the PSA core serialises its own key store and
+ * the calls need nothing more; every nrf_security image here has it (the
+ * node images, the nRF54L15 DK test image and the Pro Micro self-test).
+ * Builds without it (native_sim's mbedTLS PSA) serialise the seam with this
+ * mutex instead. Zephyr
+ * mutexes are recursive for their owner, so a seam call that calls another
+ * (eph_ecdh -> peer_check) is fine. */
+#if defined(CONFIG_MBEDTLS_THREADING_C)
+#define SEAM_LOCK()   do { } while (0)
+#define SEAM_UNLOCK() do { } while (0)
+#else
+static K_MUTEX_DEFINE(seam_mutex);
+#define SEAM_LOCK()   (void)k_mutex_lock(&seam_mutex, K_FOREVER)
+#define SEAM_UNLOCK() (void)k_mutex_unlock(&seam_mutex)
+#endif
+
+int radiant_sec_prov_crypto_init(void)
+{
+	int rc;
+
+	SEAM_LOCK();
+	rc = seam_init();
+	SEAM_UNLOCK();
+	return rc;
+}
+
+int radiant_sec_prov_crypto_keygen(uint8_t priv[RADIANT_SEC_PROV_PRIV_BYTES])
+{
+	int rc;
+
+	SEAM_LOCK();
+	rc = seam_keygen(priv);
+	SEAM_UNLOCK();
+	return rc;
+}
+
+int radiant_sec_prov_crypto_key_load(const uint8_t priv[RADIANT_SEC_PROV_PRIV_BYTES],
+				     uint8_t pub_c[RADIANT_SEC_PROV_PUB_C_BYTES])
+{
+	int rc;
+
+	SEAM_LOCK();
+	rc = seam_key_load(priv, pub_c);
+	SEAM_UNLOCK();
+	return rc;
+}
+
+void radiant_sec_prov_crypto_key_unload(void)
+{
+	SEAM_LOCK();
+	seam_key_unload();
+	SEAM_UNLOCK();
+}
+
+int radiant_sec_prov_crypto_sign(const uint8_t *msg, size_t len,
+				 uint8_t sig[RADIANT_SEC_PROV_SIG_BYTES])
+{
+	int rc;
+
+	SEAM_LOCK();
+	rc = seam_sign(msg, len, sig);
+	SEAM_UNLOCK();
+	return rc;
+}
+
+int radiant_sec_prov_crypto_verify(const uint8_t pub_xy[RADIANT_SEC_PROV_PUB_XY_BYTES],
+				   const uint8_t *msg, size_t len,
+				   const uint8_t sig[RADIANT_SEC_PROV_SIG_BYTES])
+{
+	int rc;
+
+	SEAM_LOCK();
+	rc = seam_verify(pub_xy, msg, len, sig);
+	SEAM_UNLOCK();
+	return rc;
+}
+
+int radiant_sec_prov_crypto_peer_check(const uint8_t xy[RADIANT_SEC_PROV_PUB_XY_BYTES])
+{
+	int rc;
+
+	SEAM_LOCK();
+	rc = seam_peer_check(xy);
+	SEAM_UNLOCK();
+	return rc;
+}
+
+int radiant_sec_prov_crypto_eph_ecdh(const uint8_t peer_xy[RADIANT_SEC_PROV_PUB_XY_BYTES],
+				     uint8_t eph_pub_c[RADIANT_SEC_PROV_PUB_C_BYTES],
+				     uint8_t z[RADIANT_SEC_PROV_HASH_BYTES])
+{
+	int rc;
+
+	SEAM_LOCK();
+	rc = seam_eph_ecdh(peer_xy, eph_pub_c, z);
+	SEAM_UNLOCK();
+	return rc;
+}
+
+int radiant_sec_prov_crypto_sha256(const uint8_t *msg, size_t len,
+				   uint8_t out[RADIANT_SEC_PROV_HASH_BYTES])
+{
+	int rc;
+
+	SEAM_LOCK();
+	rc = seam_sha256(msg, len, out);
+	SEAM_UNLOCK();
+	return rc;
+}
+
+int radiant_sec_prov_crypto_hkdf(const uint8_t *salt, size_t salt_len,
+				 const uint8_t *ikm, size_t ikm_len,
+				 const uint8_t *info, size_t info_len,
+				 uint8_t *okm, size_t okm_len)
+{
+	int rc;
+
+	SEAM_LOCK();
+	rc = seam_hkdf(salt, salt_len, ikm, ikm_len, info, info_len, okm, okm_len);
+	SEAM_UNLOCK();
+	return rc;
+}
+
+int radiant_sec_prov_crypto_random(uint8_t *out, size_t len)
+{
+	int rc;
+
+	SEAM_LOCK();
+	rc = seam_random(out, len);
+	SEAM_UNLOCK();
+	return rc;
 }
