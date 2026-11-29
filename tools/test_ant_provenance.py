@@ -356,14 +356,29 @@ class TestStatements(unittest.TestCase):
         self.assertEqual(tbs[64:68], SERVING.encode())
         self.assertEqual(tbs[68:70], b"\x00\x02")
         self.assertEqual(tbs[70:86], NONCE)
-        _, tbs = signed_open()
+        self.assertEqual(tbs[86:140], manifest().encode())
+        _, tbs = signed_open(slot=1, t_code=2)
         self.assertEqual(len(tbs), 237)
+        self.assertEqual(tbs[:32], pv.LABELS["label_stmt"])
+        self.assertEqual(tbs[32:64], CHASH)
+        self.assertEqual(tbs[64:68], SERVING.encode())
         self.assertEqual(tbs[68:70], b"\x01\x04")
-        self.assertEqual(tbs[-1], 3 << 1)
+        self.assertEqual(tbs[70:134], VER_XY)
+        self.assertEqual(tbs[134:149], CTX)
+        self.assertEqual(tbs[149:203], manifest().encode())
+        self.assertEqual(tbs[203:236], EPH)
+        self.assertEqual(tbs[236], 1 | (2 << 1))
         _, tbs = signed_close()
         self.assertEqual(len(tbs), 165)
-        self.assertEqual(tbs[68:70], b"\x02\x05")
         self.assertEqual(tbs[:32], pv.LABELS["label_close"])
+        self.assertEqual(tbs[32:64], CHASH)
+        self.assertEqual(tbs[64:68], SERVING.encode())
+        self.assertEqual(tbs[68:70], b"\x02\x05")
+        self.assertEqual(tbs[70:102], OPEN_HASH)
+        self.assertEqual(tbs[102:156], manifest().encode())
+        self.assertEqual(tbs[156:165], TAIL.encode())
+        self.assertEqual(TAIL.encode(), bytes([1]) + (123456).to_bytes(4,
+                         "little") + bytes([0xFD, 7, 0, 0]))
 
     def test_round_trips_and_sizes(self):
         stmt, _ = signed_plain()
@@ -637,10 +652,28 @@ class TestSessionPages(unittest.TestCase):
                 self.assertEqual(dec.tag, pv.ant_tag(KEY, m))
                 self.assertEqual(dec.encode(), page)
 
+    def test_page_classes_refuse_values_that_spill(self):
+        for make in (lambda: pv.CheckpointPage(2, 0, 0, 0, bytes(4)),
+                     lambda: pv.CheckpointPage(0, 2, 0, 0, bytes(4)),
+                     lambda: pv.CheckpointPage(0, 0, 32, 0, bytes(4)),
+                     lambda: pv.CheckpointPage(0, 0, 0, 1 << 16, bytes(4)),
+                     lambda: pv.CheckpointPage(0, 0, 0, 0, bytes(5)),
+                     lambda: pv.NoticePage(0, 4, 0, bytes(4)),
+                     lambda: pv.NoticePage(0, 0, 1 << 20, bytes(4)),
+                     lambda: pv.NoticePage(0, 0, 0, bytes(3)),
+                     lambda: pv.ResponseFrame(0, 0, 32, bytes(6)),
+                     lambda: pv.ResponseFrame(4, 0, 0, bytes(6)),
+                     lambda: pv.ResponseFrame(0, 2, 0, bytes(6)),
+                     lambda: pv.ResponseFrame(0, 0, 0, bytes(5))):
+            with self.assertRaises(MalformedError):
+                make()
+
     def test_reserved_end_reason_and_wrong_page(self):
         page = bytes([0xF5, 0x80 | (1 << 4) | 0x1, 0, 0, 1, 2, 3, 4])
-        with self.assertRaises(pv.ReservedNoticeError):
+        with self.assertRaises(pv.ReservedNoticeError) as ctx:
             pv.decode_session_page(page)
+        # Not evaluated, no charge: not a MalformedError (12.1.9).
+        self.assertNotIsInstance(ctx.exception, MalformedError)
         with self.assertRaises(MalformedError):
             pv.decode_session_page(bytes([0xF6]) + page[1:])
         with self.assertRaises(MalformedError):
@@ -999,6 +1032,8 @@ class TestRecords(unittest.TestCase):
             '"entrant":"e","clock_offset_ms":0}',
             '{"rec":"sample","seq":1,"t0":1,"dt":1,"w":1,"fresh":1,'
             '"ch":{"dev":1,"type":11,"tt":5}}',
+            '{"rec":"feed","v":1.0,"declared":"x","method":"accumulated",'
+            '"entrant":"e","clock_offset_ms":0}',
             '{"rec":"nope"}', '[1]', 'not json',
             '{"rec":"page","seq":1}',
         ]
@@ -1115,7 +1150,10 @@ class TestRegistryRule(unittest.TestCase):
     def test_good_rows_pass(self):
         self.assertEqual(self.run_rule(self.good(0x0B) + self.good(0x11)), [])
         self.assertEqual(self.run_rule([(0x11, "0xF5-0xF6",
+                                         "RadiANT provenance pages"),
+                                        (0x0B, "0xF5-0xF6",
                                          "RadiANT provenance pages")]), [])
+        self.assertEqual(self.run_rule([]), [])
         self.assertEqual(self.run_rule([(0x78, "0x70", "RadiANT compat beacon")]),
                          [])
 
@@ -1125,6 +1163,21 @@ class TestRegistryRule(unittest.TestCase):
                 problems = self.run_rule(self.good(device_type))
                 self.assertTrue(any("non-toggle" in p for p in problems),
                                 problems)
+
+    def test_both_v1_types_are_required(self):
+        problems = self.run_rule(self.good(0x0B))
+        self.assertTrue(any("0x11 has no provenance page rows" in p
+                            for p in problems), problems)
+
+    def test_untokened_provenance_page_fails(self):
+        rows = self.good(0x0B) + self.good(0x11)
+        rows[3] = (0x11, "0xF6", "Vendor private page")
+        problems = self.run_rule(rows)
+        self.assertTrue(any("must carry the token" in p for p in problems),
+                        problems)
+        # 0xF6 on a type that is not a provenance carrier is not policed.
+        self.assertEqual(self.run_rule(self.good(0x0B) + self.good(0x11)
+                                       + [(0x1E, "0xF6", "Vendor page")]), [])
 
     def test_other_types_fail(self):
         problems = self.run_rule(self.good(0x77))

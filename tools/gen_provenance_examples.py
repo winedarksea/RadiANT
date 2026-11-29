@@ -139,7 +139,7 @@ def build() -> str:
     # ── Keys and labels ────────────────────────────────────────────────────
     keys = {name: example_key(name) for name in
             ("root", "batch", "device", "verifier-ephemeral",
-             "device-ephemeral", "rollover-successor")}
+             "device-ephemeral", "rollover-successor", "treadmill-device")}
     d("## 1. Example keys")
     d()
     d("| Key | Private scalar | Compressed public key | key_id |")
@@ -241,6 +241,30 @@ def build() -> str:
         d.hexblock("statement_hash", pv.statement_hash(tbs))
         d.hexblock("Object (manifest || signature)", stmt.encode())
 
+    tcert = pv.Certificate(
+        assurance=0, issuer_key_id=pv.key_id(batch.public_key),
+        manufacturer_id=255, model=0x0201, hw_revision=1, profiles=0b010,
+        serial=0x00BE1700, issue_date=9828, equipment_type=pv.CLASS_TREADMILL,
+        public_key=pv.compressed_of(keys["treadmill-device"])).signed_by(
+            keys["batch"])
+    assert tcert.verify(batch.public_key)
+    t_serving = pv.ChannelId(0x0777, 0x11, 0x05)
+    t_tbs = pv.tbs_plain(pv.cert_hash(tcert.encode()), t_serving, nonce,
+                         m_tread)
+    t_stmt = pv.PlainStatement(m_tread, pv.sign(keys["treadmill-device"],
+                                                t_tbs))
+    assert pv.verify(tcert.public_key, t_tbs, t_stmt.signature)
+    assert pv.PlainStatement.decode(t_stmt.encode()) == t_stmt
+    d("### Treadmill (time and distance class), positive")
+    d()
+    d("A separate device certificate (equipment type 3, FE-C only, serial "
+      "0x00BE1700, key `treadmill-device`) under the same batch; serving "
+      "channel `%s` (FE-C, device 0x0777)." % hx(t_serving.encode()))
+    d()
+    d.hexblock("Treadmill device certificate", tcert.encode())
+    d.hexblock("TBS_plain", t_tbs)
+    d.hexblock("Object (manifest || signature)", t_stmt.encode())
+
     # ── Session open ──────────────────────────────────────────────────────
     d("## 6. Session open (12.1.6, 12.1.7)")
     d()
@@ -280,6 +304,23 @@ def build() -> str:
     d.hexblock("Object (manifest || device_eph_pub || session_byte || "
                "signature)", opening.encode())
 
+    m_open_neg = manifest(tick=1001, accumulator=124000, counter=6, vouch=0x01)
+    tbs_on = pv.tbs_open(chash, SERVING, verifier_xy, ctx, m_open_neg,
+                         eph_pub, 0, granted)
+    sig_on = pv.sign(keys["device"], tbs_on)
+    assert pv.verify(cert.public_key, tbs_on, sig_on)
+    d("### The same open from a simulated source (vouch bit 0, "
+      "`label_stmt_neg`)")
+    d()
+    d("Same inputs; only the manifest's vouch byte differs, so the label "
+      "and the signature change. The session keys below are the positive "
+      "open's.")
+    d()
+    d.hexblock("TBS_open (negative)", tbs_on)
+    d.hexblock("Object (negative)",
+               pv.OpeningStatement(m_open_neg, eph_pub, 0, granted,
+                                   sig_on).encode())
+
     z_dev = pv.ecdh_device(keys["device-ephemeral"], verifier_xy)
     z_ver = pv.ecdh_verifier(keys["verifier-ephemeral"], eph_pub)
     assert z_dev == z_ver
@@ -295,8 +336,12 @@ def build() -> str:
     # ── Session pages ─────────────────────────────────────────────────────
     d("## 7. Checkpoints and notices (12.1.9, 12.3.7), slot 0, under K_d2v")
     d()
-    d("Each row: the MAC input, the full 128-bit tag, and the page `0xF5` "
-      "(the tag's first four bytes in bytes [4..7]).")
+    d("One session in order: the start notice and first checkpoint, a "
+      "state change, the answers to the control frames of section 8 "
+      "(keepalive 1, set T 2 granted, set T 3 refused, close 4), then three "
+      "alternative endings that would replace the close. Each row: the MAC "
+      "input, the full 128-bit tag, and the page `0xF5` (the tag's first "
+      "four bytes in bytes [4..7]).")
     d()
     first_tick = 1008
     dt_echo = 1009 * 128 + 37
@@ -310,18 +355,22 @@ def build() -> str:
          pv.StateInput(0, 1011, 2)),
         ("T-change notice, granted: counter 2, T code 2, effective tick 1016",
          pv.TChangeInput(0, 1016, 2, 0, 0, 2)),
-        ("T-change notice, refused: counter 3, granted T = current code 2",
+        ("T-change notice, refused: set T counter 3 (asked code 0), "
+         "granted T = current code 2",
          pv.TChangeInput(0, 1020, 2, 1, 0, 3)),
         ("Time echo: keepalive counter 1, device time %d" % dt_echo,
          pv.EchoInput(0, 1, dt_echo)),
+        ("Time echo: close counter 4, device time %d" % dt_close,
+         pv.EchoInput(0, 4, dt_close)),
         ("Final page: close counter 4, device time %d, 131,072 J, epoch 2"
          % dt_close, pv.FinalInput(0, 4, dt_close, 131072, 2)),
-        ("Terminal notice, F_dev reached (end_reason 1), last tick 1100",
-         pv.TChangeInput(0, 1100, 2, 0, pv.END_F_DEV, pv.COUNTER_TERMINAL)),
-        ("Terminal notice, idle timeout (end_reason 2)",
-         pv.TChangeInput(0, 1100, 2, 0, pv.END_IDLE, pv.COUNTER_TERMINAL)),
-        ("Terminal notice, 8 h lifetime (end_reason 3)",
-         pv.TChangeInput(0, 1100, 2, 0, pv.END_LIFETIME,
+        ("Alternative ending, instead of the close: terminal notice, F_dev "
+         "reached (end_reason 1), last tick 1056",
+         pv.TChangeInput(0, 1056, 2, 0, pv.END_F_DEV, pv.COUNTER_TERMINAL)),
+        ("Alternative ending: terminal notice, idle timeout (end_reason 2)",
+         pv.TChangeInput(0, 1056, 2, 0, pv.END_IDLE, pv.COUNTER_TERMINAL)),
+        ("Alternative ending: terminal notice, 8 h lifetime (end_reason 3)",
+         pv.TChangeInput(0, 1056, 2, 0, pv.END_LIFETIME,
                          pv.COUNTER_TERMINAL)),
     ]
     d("| Message | MAC input | Full tag | Page `0xF5` |")
@@ -346,8 +395,8 @@ def build() -> str:
          4),
         ("Set T to code 2, counter 2", pv.ControlInput(pv.SUBOP_SET_T, 0, 2, 2),
          5),
-        ("Keepalive, counter 3", pv.ControlInput(pv.SUBOP_KEEPALIVE, 0, 0, 3),
-         6),
+        ("Set T to code 0, counter 3 (refused)",
+         pv.ControlInput(pv.SUBOP_SET_T, 0, 0, 3), 6),
         ("Close, counter 4", pv.ControlInput(pv.SUBOP_CLOSE, 0, 0, 4), 7),
         ("Release (rule 7: a close frame), counter 5",
          pv.ControlInput(pv.SUBOP_CLOSE, 0, 0, 5), 8),
@@ -382,6 +431,21 @@ def build() -> str:
     d.hexblock("TBS_close", tbs_c)
     d.hexblock("statement_hash(TBS_close)", pv.statement_hash(tbs_c))
     d.hexblock("Object (manifest || close_tail || signature)", close.encode())
+    tail_neg = pv.CloseTail(0, dt_close, 1, 5, 0, 0x08)
+    tbs_cn = pv.tbs_close(chash, SERVING, open_hash, m_close, tail_neg)
+    close_neg = pv.CloseStatement(m_close, tail_neg,
+                                  pv.sign(keys["device"], tbs_cn))
+    assert pv.verify(cert.public_key, tbs_cn, close_neg.signature)
+    assert tbs_cn[:32] == pv.LABELS["label_close_neg"]
+    d("### Negative close: vouch bit 3 set and cleared since open")
+    d()
+    d("Same acceptance, but a calibration out of range was reported and "
+      "recovered during the session: the manifest's vouch is 0 and vouch "
+      "since open is 0x08, so `label_close_neg`.")
+    d()
+    d.hexblock("close_tail", tail_neg.encode())
+    d.hexblock("TBS_close", tbs_cn)
+    d.hexblock("Object", close_neg.encode())
 
     # ── Carriage sequences ────────────────────────────────────────────────
     d("## 10. Request and response frame sequences (12.3.2 to 12.3.5)")

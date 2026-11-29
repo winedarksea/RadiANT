@@ -87,9 +87,10 @@ class UnsupportedVersionError(ProvenanceError):
     (12.1.12 rule 1), so distinct from a malformed one."""
 
 
-class ReservedNoticeError(MalformedError):
+class ReservedNoticeError(ProvenanceError):
     """A notice page with a reserved end_reason (4..7): not evaluated, no
-    charge, reported (12.1.9)."""
+    charge, reported (12.1.9). Deliberately not a MalformedError, so a caller
+    that charges malformed pages to a budget does not charge this one."""
 
 
 class SpareSubOpError(ProvenanceError):
@@ -1365,6 +1366,13 @@ class CheckpointPage:
     accumulator_bits: int        # k_a = 16
     tag: bytes
 
+    def __post_init__(self):
+        _bool_bit(self.slot, "slot")
+        _uint(self.epoch_bits, K_E, "epoch bits")
+        _uint(self.index_bits, K_I, "index bits")
+        _uint(self.accumulator_bits, K_A, "accumulator bits")
+        _exact(self.tag, ANT_TAG_LEN, "tag")
+
     def encode(self) -> bytes:
         return (bytes([PAGE_SESSION, (self.slot << 6) | (self.epoch_bits << 5)
                        | self.index_bits])
@@ -1380,6 +1388,12 @@ class NoticePage:
     type: int
     value: int
     tag: bytes
+
+    def __post_init__(self):
+        _bool_bit(self.slot, "slot")
+        _uint(self.type, 2, "notice type")
+        _uint(self.value, 20, "notice value V")
+        _exact(self.tag, ANT_TAG_LEN, "tag")
 
     def encode(self) -> bytes:
         return (bytes([PAGE_SESSION, 0x80 | (self.slot << 6) | (self.type << 4)
@@ -1718,6 +1732,12 @@ class ResponseFrame:
     toggle: int
     index: int
     data: bytes                  # six bytes
+
+    def __post_init__(self):
+        _uint(self.kind, 2, "kind")
+        _bool_bit(self.toggle, "transfer toggle")
+        _uint(self.index, 5, "frame index")
+        _exact(self.data, 6, "response frame data")
 
     def encode(self) -> bytes:
         return bytes([PAGE_TRANSFER, (self.kind << 6) | (self.toggle << 5)
@@ -2124,7 +2144,7 @@ class Hello:
     @classmethod
     def from_obj(cls, obj):
         _keys(obj, ("rec", "v", "role", "token", "relay"))
-        if obj["v"] != 1 or isinstance(obj["v"], bool):
+        if type(obj["v"]) is not int or obj["v"] != 1:
             raise MalformedError("hello version %r; only 1 is defined"
                                  % obj["v"])
         return cls(_j_str(obj, "role"), _j_hex(obj, "token", min_len=32),
@@ -2272,7 +2292,7 @@ class Feed:
     def from_obj(cls, obj):
         _keys(obj, ("rec", "v", "declared", "method", "entrant",
                     "clock_offset_ms"))
-        if obj["v"] != 1 or isinstance(obj["v"], bool):
+        if type(obj["v"]) is not int or obj["v"] != 1:
             raise MalformedError("feed version %r; only 1 is defined"
                                  % obj["v"])
         offset = obj["clock_offset_ms"]

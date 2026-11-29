@@ -1358,6 +1358,16 @@ def check_provenance_allocation(per_type_rows, problems, path=REGISTRY) -> None:
     for device_type, rows in sorted(per_type_rows.items()):
         for row in rows:
             if PROVENANCE_PAGE_TOKEN not in row.get("name").lower():
+                # A provenance page number on a provenance type must carry
+                # the token, or renaming the row would escape every check.
+                kind, values = parse_page_cell(row.get("page"))
+                if device_type in PROVENANCE_V1_TYPES and \
+                        set(values) & PROVENANCE_PAGES:
+                    problems.add(path, row.line,
+                                 "page %s on device type 0x%02X is a "
+                                 "provenance page; its Name must carry the "
+                                 "token 'RadiANT provenance'"
+                                 % (row.get("page"), device_type))
                 continue
             if device_type in TOGGLE_PAGE_TYPES or \
                     device_type == NO_ADDITIONAL_PAGE_TYPE:
@@ -1387,6 +1397,14 @@ def check_provenance_allocation(per_type_rows, problems, path=REGISTRY) -> None:
                              "manufacturer-specific range 0x%02X-0x%02X"
                              % (outside[0], low, high))
             claimed.setdefault(device_type, set()).update(values)
+    if claimed:
+        # 12.3.1: the same two numbers on 0x11 and 0x0B, so a receiver has
+        # one rule. Zero rows anywhere is the only other acceptable state.
+        for device_type in sorted(PROVENANCE_V1_TYPES - set(claimed)):
+            problems.add(path, 0,
+                         "device type 0x%02X has no provenance page rows; "
+                         "section 12.3.1 puts 0xF5 and 0xF6 on both 0x0B and "
+                         "0x11" % device_type)
     for device_type, values in sorted(claimed.items()):
         if values != PROVENANCE_PAGES:
             problems.add(path, 0,
