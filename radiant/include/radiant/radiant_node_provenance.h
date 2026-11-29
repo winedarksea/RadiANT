@@ -108,6 +108,10 @@ struct radiant_node_provenance_stats {
 	uint32_t nvm_writes;   /* stores this port made */
 	uint32_t jobs;         /* jobs the worker ran */
 	uint32_t intercepted;  /* frames the intercept consumed */
+	uint32_t housekeeping; /* clocked passes the worker ran without a frame */
+	uint32_t ctl_offered;  /* session-control frames offered to the session
+				* layer (none takes them before package 7a) */
+	uint32_t slots_opened; /* OPENING -> OPEN notifications */
 };
 void radiant_node_provenance_get_stats(struct radiant_node_provenance_stats *out);
 

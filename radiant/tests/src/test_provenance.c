@@ -17,6 +17,7 @@
  */
 
 #include <zephyr/ztest.h>
+#include <zephyr/sys/byteorder.h>
 
 #include <string.h>
 
@@ -41,6 +42,12 @@ static uint8_t man_vouch;
 static uint32_t man_eagain;
 static uint32_t man_calls;
 static bool man_locked;
+/* The manifest's class (the certificate's equipment type is 1) and its
+ * sibling channel ID: by default the FE-C channel beside the Bicycle Power
+ * one served here, which the certificate (0x03) permits. */
+static uint8_t man_class;
+static const uint8_t sib_fec[4] = { 0x34, 0x12, 0x11, 0x05 };
+static uint8_t man_sib[4];
 
 static int manifest_fn(uint8_t out[RADIANT_SEC_PROV_MANIFEST_BYTES], void *ctx)
 {
@@ -54,8 +61,9 @@ static int manifest_fn(uint8_t out[RADIANT_SEC_PROV_MANIFEST_BYTES], void *ctx)
 	for (uint32_t i = 0u; i < RADIANT_SEC_PROV_MANIFEST_BYTES; i++) {
 		out[i] = (uint8_t)(0x40u + i);
 	}
-	out[0] = 1u;          /* class */
+	out[0] = man_class;   /* class */
 	out[1] = man_vouch;   /* vouch */
+	memcpy(out + 27, man_sib, 4u);
 	return RADIANT_SEC_OK;
 }
 
@@ -98,6 +106,8 @@ static void prov_before(void *f)
 	man_vouch = 0u;
 	man_eagain = 0u;
 	man_calls = 0u;
+	man_class = 1u;
+	memcpy(man_sib, sib_fec, sizeof(man_sib));
 	boot_active(0x03u);
 	zassert_ok(serve(0u, 9u));
 	/* Leave a clean status/rate window. */
@@ -1315,8 +1325,19 @@ ZTEST(provenance, test_a_resend_naming_no_frame_is_malformed_and_not_counted)
 	n = drain_all();
 	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2],
 			       RADIANT_SEC_PROV_NS_MALFORMED));
-	/* ... and neither it nor out-of-range masks from "any radio" count. */
-	for (uint8_t t = 3u; t < 12u; t++) {
+	/* ... and so is a mask naming no frame of the object: bit 31, beyond
+	 * the certificate's 21 frames, counts as empty (12.3.3) ... */
+	k_sleep(K_SECONDS(3));
+	pl[4] = 0x80u;
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 3u, pl);
+	(void)pt_send(f);
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2],
+			       RADIANT_SEC_PROV_NS_MALFORMED),
+		     "a mask naming only frames beyond the object was not malformed");
+	zassert_equal(frames_only(n), 0u);
+	/* ... and neither nor any number of them from "any radio" counts. */
+	for (uint8_t t = 4u; t < 12u; t++) {
 		pl[4] = (t & 1u) ? 0x80u : 0x00u; /* bit 31: beyond 21 frames */
 		pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, t, pl);
 		(void)pt_send(f);
@@ -1654,6 +1675,324 @@ ZTEST(provenance, test_page_post_takes_session_pages_only_and_purge_checks_the_s
 	zassert_equal(radiant_sec_prov_page_queued(0u), 1u);
 	radiant_sec_prov_page_purge(0u);
 	zassert_equal(radiant_sec_prov_page_queued(0u), 0u);
+}
+
+/* ── Conformance review fixes (package 5) ────────────────────────────── */
+
+/* The certificate's toggle, then a RESEND of its frame 0 under `tid`. */
+static void resend_cert0(uint8_t tid, uint8_t toggle)
+{
+	uint8_t f[8];
+	uint8_t pl[5] = { (uint8_t)((RADIANT_SEC_PROV_KIND_CERT << 6) | (toggle << 5)), 1, 0, 0, 0 };
+
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, tid, pl);
+	(void)pt_send(f);
+}
+
+static uint8_t get_cert_held(uint8_t tid)
+{
+	uint8_t f[8];
+
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, tid, NULL);
+	(void)pt_send(f);
+	zassert_equal(drain_all(), 21u);
+	return (pages[0][1] >> 5) & 1u;
+}
+
+ZTEST(provenance, test_an_accepted_open_pre_empts_holding_before_it_signs)
+{
+	uint8_t toggle;
+	uint32_t n;
+
+	toggle = get_cert_held(1u);
+	k_sleep(K_SECONDS(3));
+	open_session(2u, 3u);
+	/* Accepted: the held certificate is gone at acceptance (12.3.6), not
+	 * kept beside the opening statement in its own buffer. */
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPENING);
+	k_sleep(K_SECONDS(1));          /* the open took the request bucket */
+	resend_cert0(3u, toggle);
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED,
+			       (RADIANT_SEC_PROV_OP_RESEND << 4) | 3u,
+			       RADIANT_SEC_PROV_NS_NOT_HELD),
+		     "an accepted open left the held object");
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPEN);
+}
+
+ZTEST(provenance, test_an_accepted_statement_pre_empts_holding_while_it_waits_to_sign)
+{
+	static const uint8_t nonce[16] = { 0x51 };
+	uint32_t signs = fake_prov_crypto_signs();
+	uint8_t toggle;
+	uint32_t n;
+
+	toggle = get_cert_held(1u);
+	k_sleep(K_SECONDS(3));
+	man_eagain = 1000000u;          /* the glue waits for the update */
+	pt_get_statement(2u, nonce);
+	settle();
+	zassert_equal(fake_prov_crypto_signs(), signs, "signed before the manifest came");
+	resend_cert0(3u, toggle);
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED,
+			       (RADIANT_SEC_PROV_OP_RESEND << 4) | 3u,
+			       RADIANT_SEC_PROV_NS_NOT_HELD),
+		     "the held object waited for the signature");
+	man_eagain = 0u;
+	settle();
+	zassert_equal(drain_all(), 20u, "the statement did not follow");
+}
+
+ZTEST(provenance, test_the_first_object_after_boot_has_toggle_0_and_counter_1)
+{
+	static const uint8_t nonce[16] = { 0x52 };
+	struct pt_obj o;
+	uint32_t n;
+
+	/* prov_before booted the device: these are the first objects. */
+	zassert_equal(get_cert_held(1u), 0u, "the first object after boot is not toggle 0");
+	k_sleep(K_SECONDS(3));
+	pt_get_statement(2u, nonce);
+	settle();
+	n = drain_all();
+	pt_obj_init(&o, RADIANT_SEC_PROV_KIND_STATEMENT);
+	for (uint32_t i = 0u; i < n; i++) {
+		(void)pt_obj_feed(&o, pages[i]);
+	}
+	zassert_true(pt_obj_done(&o));
+	zassert_equal(o.toggle, 1u);
+	/* The first signed object after a boot carries counter 1, all 32 bits
+	 * (12.1.5), and the boot counter in full beside it. */
+	zassert_equal(sys_get_le32(o.b + 7), 1u, "statement counter 0x%08x",
+		      sys_get_le32(o.b + 7));
+	zassert_equal(sys_get_le32(o.b + 3), radiant_sec_prov_boot_counter());
+}
+
+ZTEST(provenance, test_the_toggle_sequence_survives_unserving)
+{
+	zassert_equal(get_cert_held(1u), 0u);
+	radiant_node_provenance_quiesce();
+	zassert_ok(serve(0u, 9u));
+	k_sleep(K_SECONDS(3));
+	zassert_equal(get_cert_held(2u), 1u, "unserving restarted the toggle");
+}
+
+ZTEST(provenance, test_the_opening_statement_goes_when_its_session_ends)
+{
+	uint8_t f[8];
+	uint8_t pl[5] = {0};
+	uint8_t toggle;
+	uint32_t n;
+
+	/* Ended by a close: released at acceptance (12.3.6). */
+	open_and_finish(1u, 0u);
+	toggle = (pages[0][1] >> 5) & 1u;
+	pl[0] = (uint8_t)((RADIANT_SEC_PROV_KIND_STATEMENT << 6) | (toggle << 5) | 0x08u);
+	pl[1] = 0x01u;
+	accept_close(0u);
+	settle();
+	(void)drain_all();
+	k_sleep(K_SECONDS(3));
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 2u, pl);
+	(void)pt_send(f);
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2],
+			       RADIANT_SEC_PROV_NS_NOT_HELD),
+		     "the opening statement outlived its session's close");
+
+	/* Ended otherwise (idle, lifetime, F_dev): released at the end. */
+	zassert_ok(radiant_sec_prov_slot_release(0u));
+	k_sleep(K_SECONDS(CONFIG_RADIANT_SEC_PROVENANCE_OPEN_INTERVAL_S + 1));
+	open_and_finish(3u, 0u);
+	toggle = (pages[0][1] >> 5) & 1u;
+	pl[0] = (uint8_t)((RADIANT_SEC_PROV_KIND_STATEMENT << 6) | (toggle << 5) | 0x08u);
+	zassert_ok(radiant_sec_prov_slot_end(0u));
+	k_sleep(K_SECONDS(3));
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 4u, pl);
+	(void)pt_send(f);
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2],
+			       RADIANT_SEC_PROV_NS_NOT_HELD),
+		     "the opening statement outlived its ended session");
+}
+
+ZTEST(provenance, test_an_open_rate_limited_names_the_larger_wait)
+{
+	static const uint8_t nonce[16] = { 0x53 };
+	uint32_t n;
+
+	open_and_finish(1u, 0u);
+	/* 25 s later the open window has ~5 s left; a statement now restarts
+	 * the signature window (10 s). */
+	k_sleep(K_SECONDS(25));
+	pt_get_statement(2u, nonce);
+	settle();
+	zassert_equal(drain_all(), 20u);
+	k_sleep(K_SECONDS(1));          /* the request bucket refills */
+	open_session(3u, 3u);
+	n = drain_all();
+	/* A retry succeeds only when both windows have passed: the signature
+	 * window's 9 s, not the open window's 4 s. */
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_RATE_LIMITED,
+			       (RADIANT_SEC_PROV_OP_OPEN_SESSION << 4) | 3u, 9u),
+		     "detail %u", n ? pages[0][4] : 0u);
+	zassert_equal(radiant_sec_prov_slot_state(1u), RADIANT_SEC_PROV_SLOT_FREE);
+}
+
+ZTEST(provenance, test_holds_end_with_no_frame_and_no_slot_claim)
+{
+	struct radiant_sec_prov_stats a;
+	struct radiant_sec_prov_stats b;
+	struct radiant_node_provenance_stats na;
+	struct radiant_node_provenance_stats nb;
+
+	/* The shared object: held, then nothing at all reaches the core - no
+	 * request, no peek. Its hold still ends (12.3.6). */
+	(void)get_cert_held(1u);
+	radiant_sec_prov_get_stats(&a);
+	radiant_node_provenance_get_stats(&na);
+	k_sleep(K_SECONDS(CONFIG_RADIANT_SEC_PROVENANCE_HOLD_S + 3));
+	radiant_sec_prov_get_stats(&b);
+	radiant_node_provenance_get_stats(&nb);
+	zassert_equal(b.holds_expired, a.holds_expired + 1u, "the hold did not end on its own");
+	zassert_true(nb.housekeeping > na.housekeeping);
+
+	/* A held close: its slot frees and K_v2d is destroyed at 5 min. */
+	k_sleep(K_SECONDS(CONFIG_RADIANT_SEC_PROVENANCE_OPEN_INTERVAL_S + 1));
+	open_and_finish(2u, 0u);
+	accept_close(0u);
+	settle();
+	(void)drain_all();
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_HELD);
+	k_sleep(K_MSEC(RADIANT_SEC_PROV_CLOSE_HOLD_MS + 3000));
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_FREE,
+		      "a held close kept its slot with no frame");
+	zassert_is_null(radiant_sec_prov_slot_k_v2d(0u));
+
+	/* With nothing left on a clock the worker stops polling. */
+	k_sleep(K_SECONDS(3));
+	radiant_node_provenance_get_stats(&na);
+	k_sleep(K_SECONDS(5));
+	radiant_node_provenance_get_stats(&nb);
+	zassert_equal(nb.housekeeping, na.housekeeping, "the worker polls with nothing held");
+}
+
+ZTEST(provenance, test_a_checkpoint_is_taken_only_for_an_open_slot)
+{
+	uint8_t ck[8] = { 0xF5, 0x00, 1, 2, 3, 4, 5, 6 };
+
+	zassert_equal(radiant_sec_prov_checkpoint_post(0u, ck), RADIANT_SEC_ESTATE);
+	open_session(1u, 3u);
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPENING);
+	zassert_equal(radiant_sec_prov_checkpoint_post(0u, ck), RADIANT_SEC_ESTATE,
+		      "a checkpoint during the opening statement's first pass");
+	(void)drain_all();
+	zassert_ok(radiant_sec_prov_checkpoint_post(0u, ck));
+	zassert_equal(drain_all(), 1u);
+	zassert_ok(radiant_sec_prov_slot_end(0u));
+	zassert_equal(radiant_sec_prov_checkpoint_post(0u, ck), RADIANT_SEC_ESTATE);
+}
+
+ZTEST(provenance, test_session_control_reaches_the_session_layer_only_past_the_keyless_rules)
+{
+	struct radiant_sec_prov_stats a;
+	struct radiant_sec_prov_stats b;
+	struct radiant_node_provenance_stats na;
+	struct radiant_node_provenance_stats nb;
+	uint8_t f[8];
+	uint8_t pl[5] = { 0x00 | 0x01, 1, 2, 3, 4 }; /* slot 0, keepalive, ctr 1 */
+
+	radiant_node_provenance_get_stats(&na);
+	open_and_finish(1u, 0u);
+	radiant_node_provenance_get_stats(&nb);
+	zassert_equal(nb.slots_opened, na.slots_opened + 1u, "no OPENING -> OPEN notification");
+
+	radiant_sec_prov_get_stats(&a);
+	radiant_node_provenance_get_stats(&na);
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_SESSION_CTL, 1u, pl);  /* OPEN slot */
+	(void)pt_send(f);
+	pl[0] = (uint8_t)((3u << 5) | 0x02u);                          /* spare */
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_SESSION_CTL, 2u, pl);
+	(void)pt_send(f);
+	pl[0] = (uint8_t)(0x80u | 0x01u);                              /* slot 1: free */
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_SESSION_CTL, 3u, pl);
+	(void)pt_send(f);
+	radiant_sec_prov_get_stats(&b);
+	radiant_node_provenance_get_stats(&nb);
+	zassert_equal(nb.ctl_offered, na.ctl_offered + 1u,
+		      "only the OPEN slot's keepalive reaches the session layer");
+	/* Untaken (no session layer yet) or dropped before any key: all three. */
+	zassert_equal(b.ctl_dropped, a.ctl_dropped + 3u);
+	zassert_equal(drain_all(), 0u);
+}
+
+ZTEST(provenance, test_a_manifest_of_another_class_is_never_signed)
+{
+	static const uint8_t nonce[16] = { 0x54 };
+	struct radiant_sec_prov_stats a;
+	struct radiant_sec_prov_stats b;
+	uint32_t signs = fake_prov_crypto_signs();
+	uint32_t n;
+
+	radiant_sec_prov_get_stats(&a);
+	man_class = 2u;                 /* power meter; the certificate says trainer */
+	pt_get_statement(1u, nonce);
+	settle();
+	zassert_equal(drain_all(), 0u);
+	radiant_sec_prov_get_stats(&b);
+	zassert_equal(b.manifest_refused, a.manifest_refused + 1u);
+	zassert_equal(fake_prov_crypto_signs(), signs, "signed a manifest of another class");
+	/* No window spent, nothing left BUSY: the right class signs at once. */
+	man_class = 1u;
+	pt_get_statement(2u, nonce);
+	settle();
+	n = drain_all();
+	zassert_equal(n, 20u, "%u pages", n);
+	/* An open with the wrong class frees its slot. */
+	man_class = 3u;
+	k_sleep(K_SECONDS(CONFIG_RADIANT_SEC_PROVENANCE_SIG_INTERVAL_S + 1));
+	open_session(3u, 3u);
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_FREE);
+	zassert_equal(drain_all(), 0u);
+}
+
+ZTEST(provenance, test_a_bad_sibling_channel_id_is_never_signed)
+{
+	static const uint8_t nonce[16] = { 0x55 };
+	static const uint8_t same[4] = { 0x34, 0x12, 0x0B, 0x05 };  /* the serving type */
+	static const uint8_t scale[4] = { 0x34, 0x12, 0x77, 0x05 }; /* not permitted */
+	static const uint8_t pairing[4] = { 0x34, 0x12, 0x91, 0x05 };/* pairing bit set */
+	const uint8_t *bad[3] = { same, scale, pairing };
+	struct radiant_sec_prov_stats a;
+	struct radiant_sec_prov_stats b;
+	uint8_t man[54];
+
+	for (uint8_t i = 0u; i < 3u; i++) {
+		radiant_sec_prov_get_stats(&a);
+		memcpy(man_sib, bad[i], 4u);
+		pt_get_statement((uint8_t)(1u + i), nonce);
+		settle();
+		zassert_equal(drain_all(), 0u, "sibling %u signed", i);
+		radiant_sec_prov_get_stats(&b);
+		zassert_equal(b.manifest_refused, a.manifest_refused + 1u);
+		k_sleep(K_SECONDS(1));
+	}
+	/* None at all is fine. */
+	memset(man_sib, 0, sizeof(man_sib));
+	pt_get_statement(5u, nonce);
+	settle();
+	zassert_equal(drain_all(), 20u);
+	/* A close is checked at acceptance and refused with nothing changed. */
+	memcpy(man_sib, sib_fec, sizeof(man_sib));
+	k_sleep(K_SECONDS(CONFIG_RADIANT_SEC_PROVENANCE_OPEN_INTERVAL_S + 1));
+	open_and_finish(6u, 0u);
+	manifest_fn(man, NULL);
+	man[29] = 0x0Bu;
+	zassert_equal(radiant_sec_prov_close_accept(k_uptime_get_32(), 0u, man, tail0),
+		      RADIANT_SEC_EINVAL);
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPEN);
+	accept_close(0u);
 }
 
 /* ── No flash write under an open channel ────────────────────────────── */
