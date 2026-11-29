@@ -652,7 +652,7 @@ and an encoder with no transmitter is an untested page that looks shipped.
 
 ---
 
-### 3.5 The pages that are not ANT+: `0x70`-`0x72`
+### 3.5 The pages that are not ANT+: `0x70`-`0x72`, `0xF5`-`0xF6`
 
 A capture from a RadiANT compat sensor carries three page numbers no ANT+
 document defines: `0x70` the capability beacon, `0x71` Tier I identity
@@ -673,6 +673,20 @@ The cost, because it is the number the compatibility claim rests on: **2.0 % of
 slots** in the default configuration, 0.8 % beacon plus 1.2 % Tier I, against
 the **1.65 %** ANT+ itself already spends on common pages 80 and 81 in the
 cadence below.
+
+**Provenance pages `0xF5` and `0xF6`** are a second, separate addition, on
+Bicycle Power `0x0B` and FE-C `0x11` only. They sit in the manufacturer-specific
+range `0xE0`-`0xFF` of the table in 3.4, which only a non-toggle device type
+can express, so heart rate cannot carry them. `0xF5` is outbound broadcast
+(checkpoints and notices); `0xF6` is inbound acknowledged request frames and
+outbound broadcast response frames (the certificate, statements and status).
+No bursts. With no verifier present a provenance device sends neither, and a
+device with provenance off answers an `0xF6` request as any unknown
+acknowledged page (FE-C: page 71 "not supported"; Bicycle Power: nothing).
+`docs/radiant-security.md` section 12 is normative for the bytes and the slot
+rules, `docs/profile-registry.md` registers the numbers (token `RadiANT
+provenance`), and `tools/ant_provenance.py` encodes and decodes them. A
+provenance channel and a compat channel are mutually exclusive in v1.
 
 ---
 
