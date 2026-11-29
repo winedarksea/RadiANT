@@ -611,6 +611,12 @@ int radiant_sec_aes_ecb(const struct radiant_sec_key *k,
  * block its CTR and its tag share, under two keys fresh per exchange. */
 #define RADIANT_SEC_DOM_ENROL_WRAP 0x06
 
+/* Device provenance (docs/radiant-security.md section 12.1.9): byte 0 of
+ * every provenance MAC input. Not a nonce_block domain - provenance MAC
+ * inputs are their own fixed-length strings under per-session keys no
+ * section 3 root derives - but listed here so the value is never reused. */
+#define RADIANT_SEC_DOM_PROVENANCE_MAC 0x07
+
 /*
  * nonce_block = epoch[4 LE] || devnum[2 LE] || counter[2 LE] || dom || 0x00 x7
  */

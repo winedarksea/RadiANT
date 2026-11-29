@@ -82,6 +82,16 @@ class UnknownOpError(ProvenanceError):
     """A request op section 12.3.3 does not define (NOT_SUPPORTED, detail 0)."""
 
 
+class UnsupportedVersionError(ProvenanceError):
+    """A revocation list whose version is not 1: ignored and reported
+    (12.1.12 rule 1), so distinct from a malformed one."""
+
+
+class ReservedNoticeError(MalformedError):
+    """A notice page with a reserved end_reason (4..7): not evaluated, no
+    charge, reported (12.1.9)."""
+
+
 class SpareSubOpError(ProvenanceError):
     """Session-control sub-op 3: dropped before its MAC (12.1.10)."""
 
@@ -244,7 +254,7 @@ NOTICE_FINAL = 3
 # 12.1.12 revocation.
 REVOKE_FINGERPRINT = 1
 REVOKE_CERT_HASH = 2
-REVOKE_BATCH_HASH = 3
+REVOKE_BATCH_KEY_ID = 3
 REVOKE_ROOT_KEY_ID = 4
 REVOKE_KINDS = (1, 2, 3, 4)
 REVOCATION_HEADER_LEN = 21
@@ -1441,7 +1451,7 @@ def decode_session_page(page):
     value = ((b1 & 0x0F) << 16) | low16
     notice = NoticePage(slot, kind, value, tag)
     if kind == NOTICE_T_CHANGE and notice.fields["end_reason"] > END_LIFETIME:
-        raise MalformedError("notice end_reason %d is reserved (4..7)"
+        raise ReservedNoticeError("notice end_reason %d is reserved (4..7)"
                              % notice.fields["end_reason"])
     return notice
 
@@ -1833,12 +1843,13 @@ class RevocationEntry:
         _uint(self.kind, 8, "revocation kind")
         _uint(self.effective, 32, "effective time")
         _exact(self.identifier, 32, "revocation identifier")
-        if self.kind == REVOKE_ROOT_KEY_ID and any(self.identifier[8:]):
-            # TODO(spec 12.1.12): kind 4's identifier is "8 B, then 24 zero
-            # bytes", not called reserved; whether non-zero padding rejects
-            # the entry, rejects the list, or is ignored is not stated.
-            raise SpecOpenError("12.1.12", "kind-4 identifier with non-zero "
-                                "padding")
+        if self.kind in (REVOKE_BATCH_KEY_ID, REVOKE_ROOT_KEY_ID) and                 any(self.identifier[8:]):
+            # TODO(spec 12.1.12): kind 3's and kind 4's identifiers are "8 B,
+            # then 24 zero bytes", not called reserved; whether non-zero
+            # padding rejects the entry, rejects the list, or is ignored is
+            # not stated.
+            raise SpecOpenError("12.1.12", "kind-%d identifier with non-zero "
+                                "padding" % self.kind)
 
     @property
     def known(self) -> bool:
@@ -1862,8 +1873,9 @@ class RevocationList:
 
     def __post_init__(self):
         if _uint(self.version, 8, "version") != 1:
-            raise MalformedError("revocation list version %d; only 1 is "
-                                 "defined" % self.version)
+            raise UnsupportedVersionError("revocation list version %d; only 1 "
+                                          "is defined (ignored and reported)"
+                                          % self.version)
         _uint(self.manufacturer_id, 16, "manufacturer id")
         _uint(self.sequence, 32, "sequence")
         _uint(self.issued, 32, "issued")
@@ -1904,6 +1916,10 @@ class RevocationList:
         data = _bytes(data, "revocation list")
         if len(data) < REVOCATION_HEADER_LEN + SIG_LEN:
             raise MalformedError("revocation list too short")
+        if data[0] != 1:
+            raise UnsupportedVersionError("revocation list version %d; only 1 "
+                                          "is defined (ignored and reported)"
+                                          % data[0])
         count = _rd(data, 19, 2)
         expected = REVOCATION_HEADER_LEN + count * REVOCATION_ENTRY_LEN + SIG_LEN
         if len(data) != expected:
@@ -2079,29 +2095,40 @@ def _page_hex(obj, key) -> bytes:
     return _j_hex(obj, key, length=16)
 
 
+HELLO_ROLES = ("provenance", "legacy")
+
+
 @dataclass(frozen=True)
 class Hello:
+    """Opens a relay connection: role "provenance" (to the race server,
+    12.4.2) or "legacy" (to the scorer, 12.4.3)."""
+
+    role: str
     token: bytes
     relay: str
     v: int = 1
 
     def __post_init__(self):
+        if self.role not in HELLO_ROLES:
+            raise MalformedError("hello role %r is not one of %s"
+                                 % (self.role, HELLO_ROLES))
         if len(self.token) < 16:
             raise MalformedError("a connection token has at least 128 bits")
         if self.v != 1:
             raise MalformedError("hello version %r; only 1 is defined" % self.v)
 
     def to_obj(self):
-        return {"rec": "hello", "v": self.v, "token": self.token.hex(),
-                "relay": self.relay}
+        return {"rec": "hello", "v": self.v, "role": self.role,
+                "token": self.token.hex(), "relay": self.relay}
 
     @classmethod
     def from_obj(cls, obj):
-        _keys(obj, ("rec", "v", "token", "relay"))
+        _keys(obj, ("rec", "v", "role", "token", "relay"))
         if obj["v"] != 1 or isinstance(obj["v"], bool):
             raise MalformedError("hello version %r; only 1 is defined"
                                  % obj["v"])
-        return cls(_j_hex(obj, "token", min_len=32), _j_str(obj, "relay"))
+        return cls(_j_str(obj, "role"), _j_hex(obj, "token", min_len=32),
+                   _j_str(obj, "relay"))
 
 
 @dataclass(frozen=True)
@@ -2223,7 +2250,6 @@ class Feed:
     declared: str
     method: str
     entrant: str
-    hold_cap_ms: int
     clock_offset_ms: int
     v: int = 1
 
@@ -2231,7 +2257,6 @@ class Feed:
         if self.method not in FEED_METHODS:
             raise MalformedError("feed method %r is not one of %s"
                                  % (self.method, FEED_METHODS))
-        _uint(self.hold_cap_ms, 32, "hold_cap_ms")
         if not isinstance(self.clock_offset_ms, int) or \
                 isinstance(self.clock_offset_ms, bool):
             raise MalformedError("clock_offset_ms is an integer")
@@ -2241,13 +2266,12 @@ class Feed:
     def to_obj(self):
         return {"rec": "feed", "v": self.v, "declared": self.declared,
                 "method": self.method, "entrant": self.entrant,
-                "hold_cap_ms": self.hold_cap_ms,
                 "clock_offset_ms": self.clock_offset_ms}
 
     @classmethod
     def from_obj(cls, obj):
         _keys(obj, ("rec", "v", "declared", "method", "entrant",
-                    "hold_cap_ms", "clock_offset_ms"))
+                    "clock_offset_ms"))
         if obj["v"] != 1 or isinstance(obj["v"], bool):
             raise MalformedError("feed version %r; only 1 is defined"
                                  % obj["v"])
@@ -2255,8 +2279,7 @@ class Feed:
         if not isinstance(offset, int) or isinstance(offset, bool):
             raise MalformedError("clock_offset_ms is an integer")
         return cls(_j_str(obj, "declared"), _j_str(obj, "method"),
-                   _j_str(obj, "entrant"), _j_uint(obj, "hold_cap_ms", 32),
-                   offset)
+                   _j_str(obj, "entrant"), offset)
 
 
 @dataclass(frozen=True)
