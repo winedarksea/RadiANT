@@ -1712,6 +1712,10 @@ uint32_t radiant_sec_prov_page_queued(uint8_t slot)
 {
 	uint32_t n = 0u;
 
+	if (slot >= NSLOT) {
+		return 0u;
+	}
+
 	for (uint8_t i = 0u; i < QUEUE_MAX; i++) {
 		if (s.q[i].used && ((s.q[i].page[1] >> 6) & 1u) == (slot & 1u)) {
 			n += s.q[i].copies;
