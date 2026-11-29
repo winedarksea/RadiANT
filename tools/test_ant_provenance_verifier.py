@@ -484,6 +484,23 @@ class TestTimeMapping(unittest.TestCase):
                   T0)
         self.assertEqual((s.mapping.lowers, s.mapping.uppers), before)
 
+    def test_forged_echoes_never_move_the_mapping(self):
+        """A relay can delay an echo (widening the interval) but cannot move
+        it: a forged echo fails its MAC and adds no bound."""
+        s = session(sent=[(1, "keepalive", T0)], next_counter=2,
+                    policy=ver.VerifierPolicy(F=64))
+        s.set_d_hi(T0 + ver.US, 1000 * 128)
+        before = (list(s.mapping.lowers), list(s.mapping.uppers))
+        for n in range(20):
+            page = bytearray(pv.notice_page(K, pv.EchoInput(
+                0, 1, 1000 * 128 - 64 * n)))
+            page[4:8] = n.to_bytes(4, "little")
+            s.buffering = None
+            out = s.on_page(bytes(page), T0 + ver.US)
+            self.assertEqual(out[0].result, ver.FAILED)
+        self.assertEqual((s.mapping.lowers, s.mapping.uppers), before)
+        self.assertEqual(s.confirmed, 0)
+
     def test_a_repeated_keepalive_never_moves_the_lower_bound(self):
         s = session()
         s.set_d_hi(T0, 1000 * 128)

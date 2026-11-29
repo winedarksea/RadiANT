@@ -175,6 +175,8 @@ class Rig:
         self.downlink = []               # (arrival at, page)
         self.injected = []               # (at, page) attacker pages
         self.tamper = None               # callable(page, at) -> page | None
+        self.uplink_tamper = None        # callable(frame, at) -> [frames]
+        self.uplink_injected = []        # (at, frame) straight to the device
         self.objects = {}                # (kind, toggle) -> {index: frame}
         self.object_seen = {}            # (kind, toggle) -> last frame at
         self.resent = {}                 # (kind, toggle) -> RESEND count
@@ -343,13 +345,19 @@ class Rig:
                 self.events.append(("fetch_sent", self.server_us(at),
                                     tag[2].hex()))
         self.unreported = [r for r in self.unreported if r > at]
+        while self.uplink_injected and self.uplink_injected[0][0] <= at:
+            self.device.receive(self.uplink_injected.pop(0)[1], at)
         if not self.relay_q or self.relay_q[0][1] > at:
             return
         head = self.relay_q[0]
         head[2] += 1
         t = self.t_s(at)
         if not self.loss.lost(t):
-            self.device.receive(head[0], at)
+            frames = [head[0]]
+            if self.uplink_tamper is not None:
+                frames = self.uplink_tamper(head[0], at)
+            for f in frames:
+                self.device.receive(f, at)
             if not self.loss.lost(t):
                 self.relay_q.pop(0)
                 self.unreported.append(at + self.count_of_s(
@@ -510,8 +518,8 @@ class Rig:
     def _repairs(self, at, busy):
         """RESEND what an object is missing once its first pass is over (a
         first pass sends each frame once; loss is repaired by RESEND,
-        12.3.5): when its last frame was seen and nothing came for 2 s, or
-        when nothing came for 15 s. At most four RESENDs per object (the
+        12.3.5): when its last frame was seen and nothing came for 10 s, or
+        when nothing came for 20 s. At most four RESENDs per object (the
         device's cap; a held close is exempt but four suffice here)."""
         if busy:
             return
@@ -523,7 +531,7 @@ class Rig:
                 length = pv.decode_response_frame(parts[0]).data[0]
                 count = pv.object_frame_count(length)
             done = count is not None and (count - 1) in parts
-            if not ((done and at - seen >= 2 * S) or at - seen >= 15 * S):
+            if not ((done and at - seen >= 10 * S) or at - seen >= 20 * S):
                 continue
             mask = 0
             for i in range(count or 32):
