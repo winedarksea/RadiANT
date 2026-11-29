@@ -405,10 +405,14 @@ static void pwr_calibration_request(const uint8_t *body)
 
 	k_mutex_lock(&pw_lock, K_FOREVER);
 	if (radiant_profile_power_cal_request(&pw) == 0) {
-		/* TODO(provenance 6b): a triggered calibration bumps the state
-		 * epoch (docs/radiant-security.md 12.1.8, epoch rule 2), and
-		 * the settings latch (point 4) runs before it is applied. This
-		 * is the one place a calibration is triggered in this image. */
+		if (cal_id == RADIANT_PROFILE_POWER_CAL_MANUAL_ZERO) {
+			/* TODO(provenance 6b): a triggered calibration bumps
+			 * the state epoch (docs/radiant-security.md 12.1.8,
+			 * epoch rule 2), and the settings latch (point 4) runs
+			 * before it is applied. The one place a calibration is
+			 * triggered in this image; a refused auto zero request
+			 * (0xAB) changes nothing. */
+		}
 		(void)radiant_profile_power_cal_respond(
 			&pw, cal_id == RADIANT_PROFILE_POWER_CAL_MANUAL_ZERO,
 			RADIANT_PROFILE_POWER_AUTO_ZERO_NONE, 0);
@@ -741,8 +745,12 @@ int main(void)
 			     RADIANT_PROFILE_POWER_PERIOD) != 0) {
 		return 0;
 	}
-	/* The first broadcast carries a page; EVENT_TX loads every one after. */
-	load_pwr_page();
+	/* No page is written by hand: the first EVENT_TX writes the first page,
+	 * as on the FE-C channel (the first slot carries the unwritten buffer,
+	 * eight zero bytes). A hand-written page could race that EVENT_TX and
+	 * give two radiant_profile_power_next() calls for one slot. This channel
+	 * is never closed and reopened in this image (`silence` is FE-C only),
+	 * so no EVENT_TX from before a close can arrive either. */
 #endif
 
 	k_work_schedule(&model_tick, K_MSEC(MODEL_TICK_MS));

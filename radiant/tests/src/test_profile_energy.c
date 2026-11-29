@@ -220,13 +220,26 @@ ZTEST(radiant_profile_energy, test_intervals_never_overlap_and_nothing_moves_on_
 	zassert_equal(100u * (500u + 500u + 1000u), e.acc);
 	zassert_equal(-EALREADY, radiant_profile_energy_start(&e, 0u));
 
-	/* A zero-length update at the last end credits nothing and is still
-	 * an update (as the device model, tools/ant_provenance_model.py). */
-	u.end = 9000u;
-	u.dt = 0u;
-	zassert_ok(radiant_profile_energy_update(&e, &u));
-	zassert_equal(100u * (500u + 500u + 1000u), e.acc);
-	zassert_equal(4u, e.updates);
+	/* A zero-length update at the last end is accepted (as the device
+	 * model, tools/ant_provenance_model.py) and moves nothing derived from
+	 * energy: not the legacy pair, not the last interval E(X) uses. */
+	{
+		uint8_t  ev = e.event_count;
+		uint16_t ap = e.acc_power_w;
+		uint64_t v;
+
+		u.end = 9000u;
+		u.dt = 0u;
+		u.power_w = 700u;
+		zassert_ok(radiant_profile_energy_update(&e, &u));
+		zassert_equal(100u * (500u + 500u + 1000u), e.acc);
+		zassert_equal(4u, e.updates);
+		zassert_equal(ev, e.event_count, "no event without energy");
+		zassert_equal(ap, e.acc_power_w);
+		zassert_equal(100u, e.last_power_w);
+		zassert_ok(radiant_profile_energy_at(&e, NULL, 8500u, &v));
+		zassert_equal(100u * (500u + 500u + 500u), v);
+	}
 
 	/* The joules wrap modulo 2^32, as field 23 does. */
 	e.acc = ((uint64_t)UINT32_MAX + 3u) * HZ;
@@ -237,7 +250,7 @@ ZTEST(radiant_profile_energy, test_intervals_never_overlap_and_nothing_moves_on_
  * E(X): an update of 400 W over (10000, 18182] in hand and a boundary at
  * 12000 inside it. E(12000) = what is credited + 400 x 2000 ticks. Without
  * the pending update, an X inside the last processed interval takes only its
- * part at or before X; before that interval, -ERANGE and the interval start.
+ * part at or before X; before that interval, -ERANGE and nothing written.
  */
 ZTEST(radiant_profile_energy, test_e_of_x_apportions_the_straddling_update)
 {
@@ -255,8 +268,9 @@ ZTEST(radiant_profile_energy, test_e_of_x_apportions_the_straddling_update)
 	zassert_equal(100u * 2000u + 400u * 8182u, v, "after its end: all of it");
 	zassert_ok(radiant_profile_energy_at(&e, NULL, 9000u, &v));
 	zassert_equal(100u * 1000u, v, "half of the last processed one");
+	v = 0xA5A5A5A5u;
 	zassert_equal(-ERANGE, radiant_profile_energy_at(&e, NULL, 7000u, &v));
-	zassert_equal(0u, v);
+	zassert_equal(0xA5A5A5A5u, v, "-ERANGE writes nothing");
 
 	/* Crediting b then asking for 12000 gives the same number. */
 	zassert_ok(radiant_profile_energy_update(&e, &b));
