@@ -4054,7 +4054,10 @@ malformed entry means a bad signer or a bug.
      either); and a list whose version is not 1. A competition policy cannot
      downgrade stale data to a report: stale data makes chains of that
      manufacturer ineligible. Saved revocation state is never dropped or rewritten
-     away: a stored list that cannot be restored is a configuration error.
+     away: a stored list for a manufacturer in the policy's pin history that
+     cannot be restored is a configuration error; a stored list for a
+     manufacturer the policy has never pinned is kept in the state, ignored
+     and reported.
 6. **The demo root never signs a revocation list or a rollover in competition
    mode**: such an object is ignored.
 7. **Effective time is judged on race time, per interval.** A revocation
