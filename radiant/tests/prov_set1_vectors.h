@@ -111,6 +111,26 @@ struct pv1_mac {
 	uint8_t  tag[16];
 };
 
+/* energy.json: `count` updates of `dt` ticks at `value`, after `gap`
+ * uncredited ticks; E(x) in whole joules (or centimetres). */
+struct pv1_energy_seg {
+	uint32_t count, dt, value, gap;
+};
+
+struct pv1_energy_query {
+	uint64_t x;
+	uint32_t e;
+};
+
+struct pv1_energy_case {
+	const char *name;
+	const struct pv1_energy_seg *seg;
+	uint8_t nseg;
+	const struct pv1_energy_query *q;
+	uint8_t nq;
+	uint64_t raw_total;
+};
+
 struct pv1_fec_case {
 	uint32_t step_message;
 	const char *pages;
@@ -3595,5 +3615,73 @@ static const struct pv1_fec_case pv1_fec_cases[PV1_FEC_CASES] PV1_UNUSED = {
 #define PV1_POWER_LONGEST_GAP 3u
 static const char pv1_power_pages[] PV1_UNUSED = "TTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTTABTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTPTTTTAB";
 #endif /* PV1_WANT_SCHEDULES */
+
+/* ── energy.json ── */
+
+#if defined(PV1_WANT_ENERGY)
+static const struct pv1_energy_seg pv1_en0_seg[1] PV1_UNUSED = {
+	{ 14417u, 8182u, 3u, 0u },
+};
+static const struct pv1_energy_query pv1_en0_q[3] PV1_UNUSED = {
+	{ 117959894u, 10799u },
+	{ 58982400u, 5400u },
+	{ 117964800u, 10799u },
+};
+static const struct pv1_energy_seg pv1_en1_seg[2] PV1_UNUSED = {
+	{ 10u, 32768u, 200u, 0u },
+	{ 1u, 32768u, 250u, 327680u },
+};
+static const struct pv1_energy_query pv1_en1_q[6] PV1_UNUSED = {
+	{ 163840u, 1000u },
+	{ 327680u, 2000u },
+	{ 491520u, 2000u },
+	{ 655360u, 2000u },
+	{ 671744u, 2125u },
+	{ 688128u, 2250u },
+};
+static const struct pv1_energy_seg pv1_en2_seg[3] PV1_UNUSED = {
+	{ 4u, 49152u, 150u, 0u },
+	{ 6u, 32768u, 220u, 0u },
+	{ 8u, 19661u, 380u, 0u },
+};
+static const struct pv1_energy_query pv1_en2_q[8] PV1_UNUSED = {
+	{ 65536u, 300u },
+	{ 131072u, 600u },
+	{ 196608u, 900u },
+	{ 262144u, 1340u },
+	{ 327680u, 1780u },
+	{ 393216u, 2220u },
+	{ 458752u, 2980u },
+	{ 524288u, 3740u },
+};
+static const struct pv1_energy_seg pv1_en3_seg[2] PV1_UNUSED = {
+	{ 1u, 98304u, 1000u, 0u },
+	{ 1u, 98304u, 10u, 0u },
+};
+static const struct pv1_energy_query pv1_en3_q[6] PV1_UNUSED = {
+	{ 1u, 0u },
+	{ 32768u, 1000u },
+	{ 65536u, 2000u },
+	{ 98304u, 3000u },
+	{ 131072u, 3010u },
+	{ 196608u, 3030u },
+};
+static const struct pv1_energy_seg pv1_en4_seg[1] PV1_UNUSED = {
+	{ 20u, 8192u, 350u, 0u },
+};
+static const struct pv1_energy_query pv1_en4_q[3] PV1_UNUSED = {
+	{ 65536u, 700u },
+	{ 131072u, 1400u },
+	{ 163840u, 1750u },
+};
+#define PV1_ENERGY_CASES 5
+static const struct pv1_energy_case pv1_energy_cases[PV1_ENERGY_CASES] PV1_UNUSED = {
+	{ "three-watts-for-an-hour", pv1_en0_seg, 1, pv1_en0_q, 3, 353879682uLL },
+	{ "coast-and-stroke", pv1_en1_seg, 2, pv1_en1_q, 6, 73728000uLL },
+	{ "cadence-ramp", pv1_en2_seg, 3, pv1_en2_q, 8, 132514400uLL },
+	{ "apportioned-boundaries", pv1_en3_seg, 2, pv1_en3_q, 6, 99287040uLL },
+	{ "distance-class", pv1_en4_seg, 1, pv1_en4_q, 3, 57344000uLL },
+};
+#endif /* PV1_WANT_ENERGY */
 
 #endif /* PROV_SET1_VECTORS_H_ */

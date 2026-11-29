@@ -18,11 +18,14 @@
  *       CRACEN and Oberon all are).
  *   transport.json, latch.json  (PSA backend only) - every scripted
  *       scenario replayed through the core: offers and session-layer calls.
- *       latch.json's latch itself (latched boundaries, latch calls) and
- *       energy.json are the glue's (package 6b) and are counted, not run.
+ *       latch.json's latch itself (latched boundaries, latch calls) is the
+ *       glue's (package 6b) and is counted, not run.
  *   schedules.json  (both provenance scenarios) - race case 23 on the FE-C
  *       master's slot-3 seam (12.3.11) at the five group positions, and the
  *       saturated 0x0B run on the power master's capped seam (12.3.12).
+ *   energy.json  (both provenance scenarios) - the five accumulator cases on
+ *       the one energy accumulator (radiant_profile_energy.c, package 6a):
+ *       every E(X) query and the exact raw total.
  */
 
 #include <zephyr/ztest.h>
@@ -36,8 +39,14 @@
 #include <radiant/radiant_profile_fec_tx.h>
 #include <radiant/radiant_profile_power.h>
 
+#include <radiant/radiant_profile_energy.h>
+
 #define PV1_WANT_SCHEDULES
+#define PV1_WANT_ENERGY
 #include "prov_set1_vectors.h"
+
+/* The device's one energy accumulator, for the 0x0B run and energy.json. */
+static struct radiant_profile_energy en;
 
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE_PSA)
 #include "prov_set1_runner.h"
@@ -252,13 +261,21 @@ ZTEST(provenance_vectors, test_set1_power_saturated_schedule)
 	cfg.battery.coarse_voltage = 3u;
 	zassert_ok(radiant_profile_power_init(&pw, &cfg));
 	zassert_ok(radiant_profile_power_set_ext(&pw, &ext));
+	radiant_profile_energy_init(&en);
 	pw_claimed = 0u;
 	zassert_equal(strlen(pv1_power_pages), PV1_POWER_SLOTS);
 	for (uint32_t s = 0u; s < PV1_POWER_SLOTS; s++) {
 		uint8_t body[8];
 		char got;
 
-		radiant_profile_power_event(&pw, 200u, 80u);
+		struct radiant_profile_energy_update u = {
+			.end = en.last_end + RADIANT_PROFILE_POWER_PERIOD,
+			.dt = RADIANT_PROFILE_POWER_PERIOD,
+			.power_w = 200u,
+		};
+
+		zassert_ok(radiant_profile_energy_update(&en, &u));
+		radiant_profile_power_event(&pw, &en, 80u);
 		zassert_not_equal(radiant_profile_power_next(&pw, 0u, body),
 				  RADIANT_PROFILE_SLOT_IDLE, "slot %u", s);
 		radiant_profile_power_tx_result(&pw, true);
@@ -275,6 +292,70 @@ ZTEST(provenance_vectors, test_set1_power_saturated_schedule)
 	}
 	zassert_equal(gap, PV1_POWER_LONGEST_GAP, "longest page 0x10 gap %u, vector %u", gap,
 		      PV1_POWER_LONGEST_GAP);
+}
+
+/* ── energy.json, against the one energy accumulator (package 6a) ────── */
+
+/* Update k of a case: (end, dt, value), the segments expanded in order. */
+static bool energy_nth(const struct pv1_energy_case *c, uint32_t k,
+		       struct radiant_profile_energy_update *u)
+{
+	uint64_t end = 0u;
+
+	for (uint8_t g = 0u; g < c->nseg; g++) {
+		const struct pv1_energy_seg *sg = &c->seg[g];
+
+		end += sg->gap;
+		if (k < sg->count) {
+			u->end = end + (uint64_t)sg->dt * (k + 1u);
+			u->dt = sg->dt;
+			u->power_w = (uint16_t)sg->value;
+			return true;
+		}
+		end += (uint64_t)sg->dt * sg->count;
+		k -= sg->count;
+	}
+	return false;
+}
+
+/* 12.1.8's energy rule and E(X) (radiant_profile_energy.c): each query is
+ * asked the moment a latch would ask it - with the first update ending at
+ * or after X in hand (radiant_profile_energy_at()'s `pending`), or after
+ * the last - and the raw total is exact. */
+ZTEST(provenance_vectors, test_set1_energy_accumulator)
+{
+	for (unsigned c = 0u; c < PV1_ENERGY_CASES; c++) {
+		const struct pv1_energy_case *v = &pv1_energy_cases[c];
+		struct radiant_profile_energy_update u;
+		uint64_t acc;
+
+		for (uint8_t q = 0u; q < v->nq; q++) {
+			const struct radiant_profile_energy_update *pending = NULL;
+			uint32_t k = 0u;
+
+			radiant_profile_energy_init(&en);
+			while (energy_nth(v, k, &u)) {
+				if (u.end >= v->q[q].x) {
+					pending = &u;
+					break;
+				}
+				zassert_ok(radiant_profile_energy_update(&en, &u), "%s update %u",
+					   v->name, k);
+				k++;
+			}
+			zassert_ok(radiant_profile_energy_at(&en, pending, v->q[q].x, &acc),
+				   "%s E(%u)", v->name, (unsigned int)v->q[q].x);
+			zassert_equal((uint32_t)(acc / RADIANT_PROFILE_ENERGY_HZ), v->q[q].e,
+				      "%s: E(%u) = %u, vector %u", v->name, (unsigned int)v->q[q].x,
+				      (unsigned int)(acc / RADIANT_PROFILE_ENERGY_HZ), v->q[q].e);
+		}
+		radiant_profile_energy_init(&en);
+		for (uint32_t k = 0u; energy_nth(v, k, &u); k++) {
+			zassert_ok(radiant_profile_energy_update(&en, &u), "%s update %u", v->name, k);
+		}
+		zassert_equal(en.acc, v->raw_total, "%s: raw total %llu, vector %llu", v->name,
+			      (unsigned long long)en.acc, (unsigned long long)v->raw_total);
+	}
 }
 
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE */
