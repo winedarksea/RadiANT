@@ -80,6 +80,13 @@ jobs:
       # of its own.
       - run: python scripts/check_profile_registry.py
 
+      # registry/provenance/ is the other coordination point: manufacturers
+      # publish provenance roots, batch certificates and signed revocation
+      # lists there by PR. Every signature, rollover and the pinned demo root
+      # are checked here, along with the trust fixture registry
+      # (docs/provenance-registry.md). Standard library only.
+      - run: python scripts/check_provenance_registry.py
+
       # A document that points at a file which does not exist is worse than one
       # that says nothing: it reads as verified. The apps/ reorganisation broke
       # 17 markdown links at once and nothing noticed, because nothing was
@@ -311,6 +318,16 @@ jobs:
       # with fixed development keys and RFC 6979 signatures, so a stale or
       # hand-edited tools/vectors/provenance/examples.md fails here.
       - run: python tools/gen_provenance_examples.py --check
+
+      # The provenance trust fixtures and the published development registry
+      # entry: deterministic development keys and RFC 6979 signatures, so a
+      # hand edit to either fails here.
+      - run: python tools/ant_provenance_fixtures.py --check
+
+      # The verifier's one table of published development keys (security
+      # 12.1.3 rule 6), generated from every module that publishes P-256
+      # private keys; a stale table would let a published key through.
+      - run: python tools/ant_provenance_devkeys.py --check
 
   # Crude on purpose, and the crudeness is the feature. README.md reached 1168
   # lines with its highest-value prose - the Gotchas - buried at line 521,
