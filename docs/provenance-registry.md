@@ -57,7 +57,11 @@ fails the check instead of being silently ignored.
   `SHA-256(key)[0..7]`, and no key is listed twice.
 - `development_only` is true for manufacturer 255 (ANT's development id) and
   for no other. That entry publishes the RadiANT demo root, and no other
-  entry lists it or any other published development key as a root.
+  entry lists it or any other published development key as a root or as a
+  batch key.
+- Revocation-list sequence numbers do not repeat under one signer. A
+  different root of the same manufacturer may repeat a sequence: that is
+  how a successor re-signs the earlier lists after a rotation.
 - Every error names its rule in brackets (`[rollover]`, `[batch]`, ...).
 - A `rollover` on a root decodes, names this manufacturer, names an outgoing
   root of this manufacturer, hands over to the root that carries it with the
@@ -67,7 +71,7 @@ fails the check instead of being silently ignored.
   manufacturer, and verifies under one of its roots and `label_batch`.
 - Every revocation list decodes in full (one malformed entry fails the
   file), names this manufacturer, and verifies under one of its roots and
-  `label_revoke`. Sequence numbers do not repeat.
+  `label_revoke`.
 
 **Root rollover.** A planned rotation adds the successor root with a
 `rollover` object signed by the outgoing root. This lets a platform verify
@@ -95,19 +99,34 @@ the registry or a policy, and treats it the same way in every policy:
   through it (reason `demo-root-in-competition`), even when a policy lists it
   and whatever manufacturer id or assurance level the chain claims.
 
-**Every published development key** is pinned the same way
-(`DEVELOPMENT_KEYS` in `tools/ant_provenance_trust.py`): the demo root and
-demo batch keys, and every key `tools/ant_provenance_fixtures.py` names
-(roots A and S, batches B1 to B3, devices 1 to 6, demo device 1). Their
-private keys are public, so competition mode refuses a chain in which any of
-them appears at any position, root, batch or device (12.1.3 rule 6, reason
-`development-key-in-competition`). It also refuses a rollover from or to one
-of them, and any rollover whose successor is its outgoing root.
-The one way past this is the verifier's **development-fixture opt-in**
-(`--development-fixture`, `TrustContext(development_fixture=True)`). It is a
-test switch: the receipt records it, an accepted chain is stamped
-**"development fixture"**, and nothing under it is eligible. The demo root is
-refused even with the opt-in.
+**Every published development key** is pinned the same way, in one table
+(`DEVELOPMENT_KEYS` in `tools/ant_provenance_trust.py`). The table holds
+every key whose private part this repository publishes:
+- the demo root and demo batch keys;
+- every key `tools/ant_provenance_fixtures.py` names (roots A and S, batches
+  B1 to B3, devices 1 to 6, demo device 1);
+- every key `tools/gen_provenance_examples.py` prints;
+- the keys of any future vector generator.
+
+Each generator is registered in `KEY_PUBLISHING_GENERATORS` and exposes
+`published_public_keys()`. A test checks that the table equals the union of
+the registered generators' keys, so **a new key-publishing generator must be
+registered there**.
+
+Competition mode refuses a chain in which any of these keys appears at any
+position: root, batch or device (12.1.3 rule 6, reason
+`development-key-in-competition`). It also refuses:
+- a policy that pins one of them, at load;
+- a rollover from or to one of them;
+- a rollover whose successor is its own outgoing root.
+
+The verifier's **development-fixture opt-in** (`--development-fixture`,
+`TrustContext(development_fixture=True)`) is a test switch, and the receipt
+records it. It lets the fixture policy load and **reports**
+`fixture_would_accept` when every other rule passes, with the verdict
+"rejected: would pass as a development fixture". The chain is still
+rejected and never eligible. The opt-in never accepts a chain through the
+demo root, or a rollover to or from it.
 
 `registry/provenance/00255-radiant-development.json` publishes the demo root
 and its demo batch (assurance maximum 0, Bicycle Power and FE-C, any model
@@ -129,10 +148,10 @@ published: " || name) mod (n - 1) + 1`.
   revocation lists.
 - `test-policy.json` is a competition policy that pins A and S, never the
   demo root. It requires every revocation sequence from 1 to 2 for
-  manufacturer 255 and rejects stale data. Every key it names is a published
-  development key, so it trusts nothing in plain competition mode. It
-  qualifies the fixture chains only under the development-fixture opt-in,
-  and never as eligible.
+  manufacturer 255. Every key it names is a published development key, so a
+  competition verifier refuses it at load. Only the development-fixture
+  opt-in loads it, and under the opt-in "valid" below means
+  `fixture_would_accept`. The chain itself is still rejected.
 - `devices.json` holds the device certificates and the named times.
 
 | Device | Issuer | What it exercises |
@@ -183,15 +202,26 @@ and none may repeat.
   but the revocation lists it signed still count (12.1.12 rule 1). Keep
   unpinned roots in the file. Deleting one would drop the lists it signed
   from a fresh verifier.
-- `revocation_min_sequence` and `stale_revocations` define freshness
-  (12.1.12 rule 5). Data for a manufacturer is fresh only when the verifier
-  holds **every** sequence from 1 to the minimum, each from a list signed by
-  a root that is pinned now and whose validity has begun on the verifier
-  clock. Lists from unpinned or not-yet-valid roots still revoke, but they
-  never count toward freshness. In competition mode a manufacturer with no
-  minimum is stale. With `reject` a stale chain is rejected; with `report`
-  the receipt notes it. The receipt's `freshness` block lists the sequences
-  held, those not counted, and any gap.
+- `revocation_min_sequence` defines freshness (12.1.12 rule 5).
+  - Data for a manufacturer is fresh only when the verifier holds **every**
+    sequence from 1 to the minimum. Each must come from a list signed by a
+    root that is pinned now and inside its validity period (begun and not
+    ended) on the verifier clock.
+  - Lists from unpinned, expired or not-yet-valid roots still revoke, but
+    they never count toward freshness.
+  - After a rotation, the manufacturer re-signs its earlier sequences under
+    the successor. The registry accepts a sequence repeated by a different
+    root of the same manufacturer.
+  - An explicit minimum of 0 means no list is required.
+  - In competition mode, a manufacturer with no minimum is stale, and stale
+    data makes its chains **ineligible** (`revocation-data-stale`), not
+    rejected. Demo mode only reports it.
+  - `stale_revocations` must be `reject` in competition: a policy with
+    `report` is refused at load.
+  - The receipt's `freshness` block lists the sequences held, those not
+    counted, and any gap.
+- A competition policy never pins a published development key; such a
+  policy is refused at load.
 - `withdrawals` is the only way to lift a revocation. Each one is an
   explicit, recorded platform action that names one entry: its list's
   identity (SHA-256 of the list's signing input, without the signature),
@@ -237,19 +267,28 @@ The verifier implements 12.1.12. In summary:
   list. A list's identity is SHA-256 of its signing input, so a malleated
   signature is the same list. The verifier records when it first applied
   each list (`--state`).
-- In competition mode, any list the verifier is given (registry, command
-  line or state) **for a manufacturer in the policy's pin history** that
-  does not apply fails the run: every chain is rejected with
-  `revocation-list-not-applied`, the receipt lists the list under
-  `unapplied_lists` and `run_failed_reasons`, and the tool exits 1. A list
-  for a manufacturer the policy has never pinned concerns no chain the
-  verifier can accept. It is ignored and reported
-  (`ignored_unpinned_manufacturer_lists`) and fails nothing, so a registry
-  that also serves other manufacturers does not break a run. A list too
-  short to name its manufacturer still fails the run.
-  A state file is never dropped or rewritten away: a stored list that
-  cannot be restored is a configuration error (exit 2). `--state` must name
-  an existing file; `--new-state` starts one.
+- In competition mode, a list that does not apply is handled by where it
+  came from and why (12.1.12 rule 5). Every such list is recorded whoever
+  applied it, and the receipt shows it under `unapplied_lists` or
+  `ignored_lists`.
+  - A registry or state list **for a manufacturer in the policy's pin
+    history** that is malformed, has a bad signature, or has a signer whose
+    validity has not begun fails **that manufacturer's chains**
+    (`revocation-list-not-applied`).
+  - A list too short to name its manufacturer fails every chain.
+  - A list given explicitly with `--revocations` that does not apply, for
+    any reason, fails the run: `run_failed_reasons`, exit 1.
+  - A registry list takes its manufacturer from its registry entry. A
+    header that disagrees makes the list malformed.
+  - Ignored and reported, failing nothing:
+    - a registry or state list for a manufacturer the policy never pinned;
+    - a list whose signer is not in the pin history (for example a
+      successor not yet re-pinned);
+    - a list whose version is not 1.
+- A state file is never dropped or rewritten away: a stored list that
+  cannot be restored is a configuration error (exit 2). The file records
+  its mode, and state saved in demo mode never loads into competition mode
+  (exit 2). `--state` must name an existing file; `--new-state` starts one.
 - An entry applies to every race time at or after its effective time.
   Effective time is judged on race time, never on the issue date.
 
