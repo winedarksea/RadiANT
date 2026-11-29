@@ -3236,8 +3236,9 @@ chain):**
    assurance level above 3, a permitted-profile bit that is not defined, an
    equipment type that is not defined, and the **reserved weight-scale bit and
    equipment type** until milestone 2 defines them.
-5. No revocation in force at the race time names the device key fingerprint,
-   the certificate hash, the batch hash or the root key id (12.1.12).
+5. No revocation in force names the device key fingerprint, the certificate
+   hash or the batch key id, for the interval being judged (12.1.12), and the
+   root is still in the verifier's pinned set.
 6. Competition mode rejects every chain through the RadiANT demo root, whatever
    manufacturer id or assurance level it claims.
 
@@ -3364,7 +3365,9 @@ ANT calibration page, from any radio), bits 7..6 reserved.
   honours a calibration request from any radio. It reports such a calibration
   as over the air, so a verifier can tell a rider-triggered or foreign
   calibration from one made through the device's own controls, and policy can
-  treat it differently. This is a denial path, listed in 12.6.
+  treat it differently. **A policy must never treat an over-the-air calibration
+  more leniently than a local one**: the rider's own radio can send it. This is
+  a denial path, listed in 12.6.
 
 #### 12.1.5 The manifest and the measurement settings record
 
@@ -3392,12 +3395,16 @@ in one step (12.1.8). All fields travel.
   type is, and must not guess one to check a signature. When non-zero, its
   device type shall be in the certificate's permitted-profile set and differ
   from the serving channel's.
-- **Statement counter.** Among the signed objects a verifier receives from one
-  device key with the same boot counter, the statement counter strictly
-  increases in the order the device signed them (a close included). A verifier
-  rejects an object whose counter does not exceed one it has already accepted
-  for that key and boot, and a boot counter lower than one already seen for
-  that key in the same event.
+- **Statement counter: a signing-order sanity check, never an arrival-order
+  rule.** For one device key and one boot counter, no two different signed
+  objects (statements and closes) may carry the same statement counter; a
+  verifier that holds two such objects rejects both and reports a device fault.
+  Objects can arrive out of signing order (a close that needs a RESEND
+  completes after a later statement; a statement suspended behind a close
+  completes after it), so a lower counter arriving after a higher one is
+  accepted if it is otherwise valid. Within one session, the opening statement's
+  counter is the lowest and the close's the highest; an object outside that
+  order for its session is rejected.
 - **The firmware id is self-reported.** It blocklists unmodified firmware only;
   modified firmware can report any id.
 
@@ -3541,7 +3548,9 @@ K_v2d  = OKM[16..31]    verifier to device: session control
   be replayed to it as a control frame.
 - **Session keys and session state are RAM only.** A reboot ends every session.
 - `device_eph_priv` is fresh per session and is destroyed when the session
-  ends.
+  ends. Every key is destroyed then, except that `K_v2d` is kept, alone, while
+  the session's close is held, so the server can release the slot (12.1.10
+  rule 7).
 
 #### 12.1.8 The device clock, the latch, the epoch (observable rules)
 
@@ -3583,29 +3592,45 @@ before `X`, converted to whole joules (or centimetres) modulo 2^32.
 
 **When each value is latched. This is the rule a manufacturer implements.**
 **The latch has no timer of its own.** It runs at events the device already
-has, and the latch instant for boundary `B(n)` is **the earliest of**:
+has. Each device states its **nominal update period `U`**: the longest interval
+between measurement updates while it is measuring (a periodic device: its
+update period; an event-driven meter: a manufacturer figure, at most 2 s). The
+latch instant for boundary `B(n)` is **the earliest of**:
 
 1. **the first measurement update whose covered interval ends at or after
    `B(n)`**, taken before that update's own processing of anything else;
-2. **while at least one session is open, the first transmit event the device
-   performs on the serving channel at or after `B(n)`** (the channel's
-   periodic broadcast, which happens whether or not provenance exists);
+2. **while at least one session is open and no measurement update has ended at
+   or after `B(n)` by `B(n) + U`** (the device is coasting, or its updates have
+   paused), **the first transmit event the device performs on the serving
+   channel at or after `B(n) + U`** (the channel's periodic broadcast, which
+   happens whether or not provenance exists);
 3. **signing**: before the device signs any statement or close it latches every
-   boundary already crossed.
+   boundary already crossed. A boundary crossed less than `U` ago with no
+   update covering it yet is latched by point 1 or 2, whichever comes first, and
+   the device waits for that (at most `U`) before taking the manifest;
+4. **a settings change**: before applying a change to any settings field,
+   vouch or source, the device latches every boundary already crossed, whether
+   or not a session is open, at that instant (with no update since a boundary,
+   by the energy rule below).
 
 - **What is captured.** The latch captures `E(B(n))` together with the whole
   manifest state (tick `n`, epoch, first affected tick, settings, vouch and
   source) in one step. Taken at point 1, the straddling update is apportioned
-  at the boundary. Taken at point 2 or 3 with no update since the boundary,
-  `E(B(n))` is the energy credited by the updates processed so far: exact when
-  the device produced no power since its last update (a coasting meter), and
-  otherwise short by at most the energy of the update period in progress, which
-  the next latch carries. If one event crosses several boundaries, each is
-  latched in order.
+  at the boundary, so **a device that is measuring latches exact energy**.
+  Taken at point 2 or 4 with no update since the boundary, `E(B(n))` is the
+  energy credited by the updates processed so far.
+- **Residual placement error.** Only points 2 and 4 can leave energy on the
+  wrong side of a boundary, and only the energy of one update in progress at the
+  latch: on an event-driven meter, the part before `B(n)` of a revolution that
+  had not ended by `B(n) + U` (at most one revolution, `g_rev`); on any device,
+  nothing while it is coasting, since its power is zero. That energy is
+  credited to the next interval, never lost; totals are exact. 12.2.1 states
+  the verifier's bound.
+- If one event crosses several boundaries, each is latched in order.
 - **Free with no verifier.** Point 2 does nothing while no session is open,
-  and point 3 happens only on a request. A device with provenance compiled in
-  and no verifier present therefore wakes no more often than it does with
-  provenance compiled out.
+  point 3 happens only on a request, and point 4 is an event the device already
+  has. A device with provenance compiled in and no verifier present therefore
+  wakes no more often than it does with provenance compiled out.
 - **A coasting or stationary device still latches.** A crank-event meter that
   is not pedalled sends no measurement update, but while a session is open it
   latches at its broadcasts (point 2) and before signing (point 3). So its
@@ -3613,14 +3638,15 @@ has, and the latch instant for boundary `B(n)` is **the earliest of**:
   session's T through a coast, a re-anchor statement fetched mid-coast is
   current, and an entrant on a stationary meter in the pen still gets a
   verified checkpoint and becomes ready (12.2.6).
-- **A statement's tick is recent.** With point 3, the tick a statement names
-  is at most one tick (2 s) plus one channel period before the device took
-  its manifest, and the device takes it after accepting the request's last
-  frame. 12.2.5 widens the opening and re-anchor brackets by exactly that.
-- **Settings changes.** A change to any settings field, vouch or source is
-  applied after every boundary already crossed has been latched. Its first
-  affected tick is the first boundary after it is applied. A manifest latched
-  at tick `n` never pairs tick-`n` energy with settings applied after `B(n)`.
+- **A statement's tick is recent.** With point 3 the tick a statement names is
+  the last boundary before the device took its manifest, at most one tick
+  (2 s) earlier, and the device takes the manifest after accepting the
+  request's last frame. 12.2.5 widens the opening and re-anchor brackets by one
+  tick plus one channel period, which covers it.
+- **Settings changes.** A change is applied after every boundary already
+  crossed has been latched (point 4). Its first affected tick is the first
+  boundary after it is applied. A manifest latched at tick `n` never pairs
+  tick-`n` energy with settings applied after `B(n)`.
 - **At most one epoch bump per tick boundary.** Every change applied between
   two consecutive boundaries is one bump, with one first affected tick. So the
   epoch advances by at most one per 2 s, a 16-bit epoch cannot wrap inside any
@@ -3748,7 +3774,9 @@ tag = AES-128-CMAC(key, input)            the full 128-bit tag
   carries. It is the session's last message; the device then destroys the
   keys. `end_reason` values `0x04` to `0xFF` are reserved. A verified terminal
   notice with reason `0x01` gives the verdict "verification denied" from that
-  instant; reasons `0x02` and `0x03` end the session with no finding.
+  instant; reasons `0x02` and `0x03` end the session with no finding. A notice
+  carrying a reserved `end_reason` is not evaluated, costs nothing, and is
+  reported.
 
 #### 12.1.10 Session control
 
@@ -3795,10 +3823,16 @@ close.
    latches at acceptance (12.1.8), and it cancels a set T that has not yet
    taken effect. Each session closes once.
 6. **A control frame naming a slot with no open session** is dropped before any
-   MAC evaluation: no reply, no charge, nothing changes. The one exception is
-   an exact duplicate of the close that ended the session in that slot, while
-   its close is held (rule 3). Any other frame for a closed slot is dropped the
-   same way: the keys are gone.
+   MAC evaluation: no reply, no charge, nothing changes. Two exceptions, both
+   only while that slot's close is held: an exact duplicate of the close that
+   ended the session (rule 3), and the **release** (rule 7).
+7. **Release.** While its close is held the device keeps that session's
+   `K_v2d` and `n_last` (and nothing else). A close frame for that slot with
+   the next counter above the close's, verifying under `K_v2d`, **releases the
+   slot**: the held close is dropped and the slot is free at once. It has no
+   reply. Failed release attempts count against `F_dev` as in rule 4; at the
+   cap the held close stays and the keys are destroyed. The server sends a
+   release once the close has been received complete.
 
 **Server rules for the counter:**
 
@@ -3826,18 +3860,26 @@ at the idle timeout, the lifetime or `F_dev` sends a terminal notice (12.1.9);
 one that ends at a reboot sends nothing.
 
 - **A closed slot stays unavailable while its close is held** (5 min,
-  12.3.6), so no successor session can overwrite that close or be confused
-  with it, and a request for that close can only return it. The cost: after a
-  close, that slot cannot open a new session for up to 5 min. A device with
-  both slots closed in the last 5 min answers every open with SLOTS_FULL. A
-  nearby radio can also hold slots by opening its own sessions (within the
-  open rate limit) and closing them; that is denial, already accepted (12.6).
+  12.3.6), unless the server releases it (rule 7), so no successor session can
+  overwrite that close or be confused with it, and a request for that close can
+  only return it. Without a release, that slot cannot open a new session for up
+  to 5 min, and a device with every slot closed in that time answers every open
+  with SLOTS_FULL. **With `_SESSIONS = 1`, back-to-back races on one device
+  need the release**: without it the next race's open waits up to 5 min after
+  the previous close. A nearby radio can also hold slots by opening its own
+  sessions (within the open rate limit) and closing them without a release;
+  that is denial, already accepted (12.6).
+- **A slot ended by a terminal notice** (idle timeout, lifetime, `F_dev`)
+  stays unavailable until the notice's last copy has been sent, so a
+  successor's verifier never receives it.
 - **A server closes every session it abandons** (a rider who leaves, a
-  replaced session, a server restart it can recover from). A session it leaves
-  open costs the device its checkpoint share until the idle timeout, up to
-  300 s: on FE-C at T = 16 s that is 1.6 % of slots and part of the checkpoint
-  budget, which can make the device refuse or raise the T of a new open
-  meanwhile.
+  replaced session, a server restart it can recover from), then releases it.
+  The trade: closing and releasing frees the slot at once; closing without a
+  release holds it 5 min; abandoning without a close costs the device its
+  checkpoint share until the idle timeout, up to 300 s (on FE-C at T = 16 s,
+  1.6 % of slots and part of the checkpoint budget, which can make the device
+  refuse or raise the T of a new open meanwhile), then frees it after the
+  terminal notice.
 - **Opens are refused with SLOTS_FULL** when no slot is free or when admission
   (below) cannot fit even T code 3. Nothing else changes.
 
@@ -3897,30 +3939,40 @@ list    = header || entry x count || signature[64]
 |---|---|---|
 | 1 | device key fingerprint | every certificate for that key, including one reissued later |
 | 2 | certificate hash | that certificate only (superseded or misissued) |
-| 3 | batch hash | the batch, **and its batch key**: every certificate whose issuer key id is that batch key's, under this or any other batch certificate for the same key |
-| 4 | root key id (8 B, then 24 zero bytes) | the root, and everything that chains to it |
+| 3 | batch key id (8 B, then 24 zero bytes) | the batch key: every batch certificate for it and every device certificate whose issuer key id is it. A verifier that was never served that batch certificate applies it all the same |
+| 4 | root key id (8 B, then 24 zero bytes) | **reported, not applied by the list** (rule 4) |
 | 0, 5..255 | unknown: **the entry is skipped and reported**; the list's other entries still apply | |
 
 **Acceptance rules (a verifier shall apply every one):**
 
-1. **The signer is a root the verifier trusts for the list's manufacturer id**,
-   inside its validity period at the list's issue time, and not itself revoked
-   by any list the verifier holds. Otherwise the whole list is ignored and
-   reported.
+1. **The signer is a root in the verifier's pinned set for the list's
+   manufacturer id**, inside its validity period judged on the verifier's own
+   clock when it applies the list (never on the issue time the signer wrote).
+   Otherwise the whole list is ignored and reported. A list whose version is
+   not 1 is ignored and reported.
 2. **A list's entries apply only to chains under its manufacturer id.** An
    identifier that happens to match an object of another manufacturer revokes
    nothing there.
-3. **Accumulate only.** The verifier's revocation set is the union of the
-   entries of every validly signed list it has ever held for that manufacturer.
-   Nothing un-revokes: a later list that omits an entry does not lift it.
-4. **Sequence numbers never block a list.** The sequence is reported (and is
+3. **Accumulate only, in any order.** The verifier's revocation set is the
+   union of the kind 1 to 3 entries of every list that passes rule 1. Nothing
+   un-revokes: a later list that omits an entry does not lift it. **Because no
+   list can change which roots are pinned (rule 4), whether a list passes rule
+   1 does not depend on any other list, so the result is the same in whatever
+   order lists are processed.**
+4. **Roots are revoked only by the platform's pin set, never by a list.** A
+   kind 4 entry is reported to the platform, which removes the root from its
+   pins if it agrees (root compromise is the platform's to handle). So a stolen
+   root cannot shield itself by revoking its sibling roots first, and a
+   compromised root is out of the verifier's trust as soon as the platform
+   unpins it.
+5. **Sequence numbers never block a list.** The sequence is reported (and is
    what "stale data" policy is judged on), but a list is applied whatever its
    sequence. A stolen root that publishes sequence `0xFFFFFFFF` cannot freeze
    later genuine lists; it can only add revocations, which is denial, not
    forgery.
-5. **The demo root never signs a revocation list or a rollover in competition
+6. **The demo root never signs a revocation list or a rollover in competition
    mode**: such an object is ignored.
-6. **Effective time is judged on race time, per interval.** A revocation
+7. **Effective time is judged on race time, per interval.** A revocation
    applies to each checkpoint interval whose server-time placement is at or
    after its effective time; intervals before it stand. A session open or close
    after the effective time is rejected. The race time is the server's (the
@@ -3945,8 +3997,8 @@ rollover = manufacturer_id[u16] || outgoing_key_id[8] || successor_pub[33]
 A planned rotation publishes the successor signed by the outgoing root, so a
 platform can verify the handover before re-pinning. **The check:** the
 signature verifies under `label_rollover` and no other label; the outgoing key
-id names a root the verifier trusts **for that same manufacturer id**, inside
-its validity period at `not_before`, and not revoked; the successor key is a
+id names a root in the verifier's pinned set **for that same manufacturer
+id**, inside its validity period on the verifier's own clock; the successor key is a
 valid point; `not_before < not_after`; and in competition mode the outgoing
 root is not the demo root. A compromised root's handover cannot be trusted;
 platforms re-pin out of band.
@@ -4029,7 +4081,7 @@ this order, and stops at the first that verifies**. It never evaluates more.
 **State it keeps per session:**
 
 - the **tick base** `b`: the tick of the last verified checkpoint, or the
-  start-notice base below;
+  start-notice base below; before either, the opening statement's tick;
 - the **accumulator base** (`t_A`, `A_b`): the tick and accumulator of the last
   verified checkpoint or statement, whichever is later. After the start notice
   `b` and `t_A` differ: `b` comes from the notice, (`t_A`, `A_b`) stay the
@@ -4072,9 +4124,23 @@ So **at most C = 2 x 2 x 2 = 8 evaluations per page**, by construction.
   **Reference, provisional, falling with gap length:** power class 2,000 W for
   gaps up to 60 s, 1,500 W up to 300 s, 1,000 W beyond; time and distance class
   10 m/s at every length. So a 64 s gap averaging 1,100 W verifies on the wrap
-  candidate, and an FE-C opening gap of about 70 s under commands (the opening
-  statement takes that long) verifies with **no re-anchor**: 70 s x 1,500 W is
-  105 kJ, under the two-wrap test's 131,072 J (12.2.3).
+  candidate.
+- **The opening gap on FE-C under commands.** The first checkpoint's gap runs
+  from the opening statement's tick, which is up to one tick plus one channel
+  period older than the manifest (12.1.8), through the opening statement's
+  transfer (about 70 s under 1 Hz commands), to the first checkpoint, which
+  waits for the start notice and then for the next grid tick (up to 16 s at
+  T = 16 s): **about 88 s in the worst case.** Under the reference bound the
+  two-wrap test (12.2.3) triggers only above 87.4 s (131,072 J / 1,500 W), so
+  the typical opening needs no re-anchor and the worst case needs **exactly
+  one**: the re-anchor statement's tick becomes the base, the buffered
+  checkpoints after it are a single interval apart, and nothing loops.
+- **Residual placement error (12.1.8).** A checkpoint latched at a transmit
+  event or at a settings change, with an event-driven update in progress, can
+  be short by the part before its boundary of one revolution, and the next
+  checkpoint long by the same: at most `P x g_rev`, inside the event term of
+  12.2.7. A device that is measuring latches exact energy, and the total is
+  never affected.
 - **On success** `b` and `t_A` become `t`, `A_b` the verified accumulator, `e_b`
   the verified epoch, and the T the verified one.
 - **The start notice sets the tick base once.** The first verified start
@@ -4329,27 +4395,21 @@ half-width `u`**, never a point.
 - **A window fails at an offset** when the scored energy there exceeds the
   verified energy by more than its allowance:
   `allowance = E_event + f x E_verified(window)`, with `f` the policy fraction
-  (reference 2 %) and
-  `E_event = g_event x P_max(window)`, where `P_max` is the highest scored
-  power in the window and
-  `g_event = max(g_sched, H, g_rev)`:
-  - `g_sched`, the scorer's longest scheduled gap between fresh values for the
-    session's authenticated channel type and the scorer's `method` (reference:
-    FE-C instantaneous 1.25 s, FE-C accumulated 0.25 s, Bicycle Power 0.75 s).
-    It follows the channel type of the authenticated session and the server's
-    configuration, **never the channel type the relay reported**;
-  - `H`, the input's **hold cap**: the longest the scorer holds a last value
-    before it scores 0 W (reference scorer: 2 s; set in the server's
-    configuration of the input);
-  - `g_rev`, one revolution on a crank-event meter, **capped by policy per
-    source class** (the verified stream carries no cadence, so an uncapped term
-    would take it from the untrusted side).
-- **One honest hold never fails a window.** A hold over-credits at most
-  `H x (P_held - P_true) <= H x P_max <= E_event`. A drop from 800 W to 80 W
-  held for 2 s over-credits at most 1,440 J against an event term of at least
-  1,600 J; a drop from 800 W to 250 W, 1,100 J against the same. Both windows
-  pass at every length, before the fraction is counted.
-- **One alignment per ride:** the server carries the set of offsets still
+  (reference 2 %) and `E_event = g_event x P_event`:
+  - `g_event = max(g_sched, g_rev)`. `g_sched` is the scorer's longest
+    scheduled gap between fresh values for the session's authenticated channel
+    type and the scorer's `method` (reference: FE-C instantaneous 1.25 s, FE-C
+    accumulated 0.25 s, Bicycle Power 0.75 s); it follows the authenticated
+    session and the server's configuration, **never the channel type the relay
+    reported**. `g_rev` is one revolution on a crank-event meter, **capped by
+    policy per source class** (the verified stream carries no cadence, so an
+    uncapped term would take it from the untrusted side). **A hold is never
+    part of the allowance.**
+  - `P_event` is a **verified-side figure**: the highest verified average power
+    of any checkpoint interval overlapping the window, never above the policy's
+    event power cap (reference 2,000 W). Nothing the scored side reports can
+    raise it, so a single forged sample of 2,000 W or 14 kW enlarges no
+    allowance: it is excess, reported in every window that holds it.- **One alignment per ride:** the server carries the set of offsets still
   feasible from checkpoint to checkpoint, widened by the drift bound and
   intersected with the mapping interval, and removes every offset at which a
   window ending there fails. An empty set is the mismatch, reported at the
@@ -4382,11 +4442,19 @@ half-width `u`**, never a point.
 **Eligibility.**
 
 - **Eligibility is decided by three things only:** the certificate chain and
-  revocations; settings eligibility; and **sustained** energy disagreement:
+  revocations; settings eligibility; and **sustained** energy disagreement over
   a window at or above the **eligibility threshold** (reference, provisional:
-  5 min) that fails. Because every window's allowance holds one event, no
-  single hold, dropout or revolution can make a threshold window fail; it
-  takes disagreement beyond the allowance across the threshold's length.
+  5 min; 20 min and the whole ride are always above it).
+- **Sustained, not one event.** A window at or above the threshold decides
+  eligibility on its **sustained excess**: its excess (scored less verified)
+  less the largest excess found in any window inside it spanning at most two
+  checkpoint intervals (the **set-aside span**, provisional), counted from
+  zero. It is ineligible when that sustained excess is above its allowance at
+  every feasible offset. So one hold, one dropout or one short burst, which
+  lies inside two intervals, never decides eligibility on its own; it is
+  reported, with its verdict and joules, in its short windows. Repeated bursts
+  each set aside in their own 5 min window still add up in the 20 min and whole
+  ride windows, which set aside only one.
 - **Below the threshold every discrepancy is "effort not verified"**, with its
   joules and possible cause, and standing is unchanged. A platform may set a
   lower threshold; the reference does not until the honest-ride gate shows its
@@ -4398,6 +4466,40 @@ half-width `u`**, never a point.
   settings-ineligible on this ground only when excluded time totals the
   eligibility threshold. Uncovered and excluded time are counted apart; a
   platform may sum them.
+
+**Worked checks** (Bicycle Power trainer source, `g_sched` 0.75 s, `f` 2 %,
+reference policy):
+
+- **Case 8, short burst** (T = 2 s). A 15 s sprint, 800 W true and 880 W scored, inside
+  an honest hour: 1,200 J excess. Its 16 s window: verified 12,250 J, allowance
+  0.75 s x 800 W + 245 J = 845 J, so **mismatch** with 1,200 J. The 5 min
+  window holding it: the burst is set aside, sustained excess about 0, so
+  eligibility is unchanged and the outcome is **"effort not verified"**.
+- **Case 9, honest hold.** A 2 s dropout across a step from 800 W to 250 W,
+  the scorer holding 800 W: 1,100 J over-credit. Its short windows: allowance
+  about 768 J, excess 1,100 J, held samples scored 1,600 J, which covers the
+  excess beyond the allowance, so **held-value over-credit** with 1,100 J. The
+  5 min window sets it aside: eligibility unchanged, "effort not verified". The
+  same hour with only scattered 5 to 8 % loss stays verified.
+- **Case 17, sticky watts.** A crank-event meter, 1 s surges at 800 W then 3 s
+  coasting with the scorer holding 800 W through each coast (as the case
+  configures it): every 4 s, 800 J verified and 3,200 J scored. Every window
+  reports held-value over-credit; the 5 min window has about 180 kJ of
+  sustained excess against an allowance of about 2 kJ:
+  **ineligible**, the same consequence a mismatch would carry.
+- **Case 20, flag flipped.** The case 9 trace with the scorer's marks changed:
+  "mismatch" instead of "held-value over-credit", same joules, same "effort not
+  verified", same eligibility.
+- **Case 22, sustained inflation.** 5 % for 5 min at 250 W: 3,750 J excess.
+  Set aside: the largest two-interval excess, 5 % x 250 W x 32 s = 400 J at
+  T = 16 s. Sustained 3,350 J against an allowance of 0.75 s x 250 W + 1,500 J
+  = 1,688 J: **ineligible**. The same 5 % for 60 s only: 750 J, mismatch in
+  its 64 s window (allowance 188 + 320 = 508 J), "effort not verified" at the
+  threshold.
+- **A forged sample.** One scored sample of 14 kW for 1 s: 14 kJ excess in
+  every window holding it, a mismatch, set aside at the threshold like any
+  single event. `P_event` comes from the verified side, so it widens no
+  allowance and hides nothing else.
 
 **Gaps, lines and deadlines.**
 
@@ -4736,9 +4838,11 @@ messages are transmitted after it becomes pending and before it is sent.
 
 **The rules (normative for an FE-C device serving provenance):**
 
-- **F1, slot 3 only.** Provenance pages go in available slots 3 only, never in
-  slots 0, 1, 2 or 4 and never in the common-page group. Every FE-C interleave
-  minimum then holds with every available slot 3 taken.
+- **F1, slot 3 only.** In every group, slots 0, 1, 2 and 4 carry exactly what
+  they carry with provenance off, and a common-page group carries no provenance
+  page. A provenance page appears only in an available slot 3, where it
+  replaces the equipment page as page 71 does. Every FE-C interleave minimum
+  then holds with every available slot 3 taken.
 - **F2, unchanged when idle.** While provenance has nothing pending, slot 3 is
   chosen exactly as with provenance off (page 71 first, then on-request), so a
   device with provenance compiled in and no verifier transmits exactly as one
@@ -4845,12 +4949,17 @@ checkpoint pages per second (provisional: a 2 s and a 16 s session together).
 and for scheduled pages; during an exchange provenance is silent (C4) and the
 channel is exactly the provenance-off channel.
 
-1. **Gap.** No window of four slots holds two provenance pages (C1), and none
-   holds a provenance page together with page 80, 81 or 82 (C2's exclusions).
-   So the longest run of slots without page `0x10` is the 80/81 pair, which
-   provenance-off devices already have; a provenance page alone, or page 82
-   alone, makes a run of one. The power-page gap is therefore at most three
-   slots, **0.749 s, under the 1.00 s ceiling** ADR 0026 states (a provenance
+1. **Gap.** Both neighbours of a provenance page carry page `0x10`: not
+   another provenance page (C1), not page 80 or 81 (C2 excludes `m = 118` and
+   `m = 0`, the slots next to them), and not page 82 (C2 excludes three slots
+   either side of it). A provenance page can share a window with one of pages
+   80 and 81 (`m = 116` with page 80, `m = 2` with page 81) but never with
+   both, and never with a page 82. So a provenance page is a run of one slot
+   without page `0x10`, it never joins or lengthens another run, and the
+   longest run is whatever the provenance-off channel already has: the 80/81
+   pair, two slots. The power-page gap is therefore never longer than the
+   provenance-off run's, at most three slots (**0.749 s, under the 1.00 s
+   ceiling** ADR 0026 states) wherever that run has none longer (a provenance
    page alone: two slots, 0.499 s).
 2. **Page `0x10` rate.** In each 121-message cycle the provenance pages lie in
    `m = 2..116` (C2) at least four apart (C1): at most 29 per cycle
@@ -4891,7 +5000,9 @@ slots; no provenance page in `m = 117, 118, 0, 1` or within three slots of a
 page 82; every non-`0x10` page other than provenance in the slot it takes in a
 provenance-off run of the same length; every window of four with at least two
 page `0x10` wherever the provenance-off run has two; no power-page gap above
-three slots and none above 1.00 s; 29 provenance pages in every saturated cycle
+the provenance-off run's longest, and none above three slots (so none above
+1.00 s) where that run has none above three; 29 provenance pages in every
+saturated cycle
 without page 82; with a calibration exchange, the response in the same slot as
 in the provenance-off run and no provenance page until three slots after the
 last response; every refused slot carrying what the provenance-off run carries.
@@ -4937,11 +5048,21 @@ pairing bit.
 
 #### 12.4.1 Entrant binding
 
-The race server issues each entrant a **connection token** (at least 128
-random bits) out of band, at registration. Every relay connection opens with
-it. The token binds the connection to an entrant; it does not make the relay
-trusted. A connection with an unknown or already-bound token is refused. Each
-`hello` starts a new connection's sequence space.
+The race server issues each entrant a **connection token**: a per-entrant
+secret of at least 128 random bits, given out of band at registration. It is a
+secret, so it travels **only over a confidential, server-authenticated
+transport** (TLS or equivalent); the relay's connections to the race server
+and to the scorer both use one.
+
+- Every relay connection opens with the token and a **role**: `provenance`
+  (to the race server, 12.4.2) or `legacy` (to the scorer, 12.4.3). The token
+  binds the connection to an entrant; it does not make the relay trusted. The
+  scorer checks tokens against the race server's issued set.
+- **One connection per (token, role).** A new connection with a token already
+  bound in that role **replaces** the old one: only the holder of the secret
+  can rebind, and the server closes the old connection. The gap between them is
+  a relay outage (12.2.6). An unknown token is refused.
+- Each `hello` starts a new sequence space.
 
 #### 12.4.2 Relay to race server: provenance frames
 
@@ -4950,7 +5071,8 @@ untrusted. It carries the server's request frames to the device and the
 device's provenance pages back.
 
 ```
-relay -> server  {"rec":"hello","v":1,"token":"<hex>","relay":"<free text>"}
+relay -> server  {"rec":"hello","v":1,"role":"provenance","token":"<hex>",
+                  "relay":"<free text>"}
 server -> relay  {"rec":"send","id":<u32>,"ch":<channel>,"p":"<16 hex digits>"}
 relay -> server  {"rec":"sent","id":<u32>,"result":"acked"|"failed","rt":<relay ms>}
 relay -> server  {"rec":"rx","seq":<u32>,"ch":<channel>,"p":"<16 hex digits>",
@@ -4971,10 +5093,11 @@ relay -> server  {"rec":"rx","seq":<u32>,"ch":<channel>,"p":"<16 hex digits>",
 #### 12.4.3 Relay to scorer: forwarded legacy pages
 
 The relay forwards every legacy broadcast page it hears, **unjudged**, on a
-separate connection to the scorer, opened with the same token.
+separate connection to the scorer, opened with the same token and role
+`legacy`.
 
 ```
-{"rec":"hello","v":1,"token":"<hex>","relay":"<free text>"}
+{"rec":"hello","v":1,"role":"legacy","token":"<hex>","relay":"<free text>"}
 {"rec":"page","seq":<u32>,"ch":<channel>,"p":"<16 hex digits>","rt":<relay ms, optional>}
 ```
 
@@ -5000,7 +5123,7 @@ authenticates.
 
 ```
 {"rec":"feed","v":1,"declared":"reference live scoring feed",
- "method":"instantaneous"|"accumulated","entrant":"<id>","hold_cap_ms":<u32>,
+ "method":"instantaneous"|"accumulated","entrant":"<id>",
  "clock_offset_ms":<int, 0 on the server's host>}
 {"rec":"sample","seq":<u32>,"t0":<server ms>,"dt":<ms>,"w":<int watts>,
  "fresh":true|false,"ch":<channel>}
@@ -5008,17 +5131,20 @@ authenticates.
 
 - A sample says the scorer scored `w` watts over `[t0, t0 + dt)` on the race
   server's clock. `fresh` is false when the scorer held the last value. `ch` is
-  the reported channel. The reference scorer holds a value at most
-  `hold_cap_ms` (2,000) and then scores 0 W with `fresh: false`.
+  the reported channel.
+- **Reference scorer behaviour (not an allowance):** it holds the last value,
+  marked `fresh: false`, until the next fresh value, for at most 2 s, and then
+  scores 0 W, still `fresh: false`, as a game does when a sensor drops out.
+  The server takes no allowance from this; a hold is judged as over-credit
+  (12.2.7).
 - **The two origin fields are set by the server's configuration of the input
   the feed arrives on, never read from the feed.** The server accepts a feed
   only when `declared` equals the production method configured for that input,
   and refuses any other with that reason. A feed declaring itself the reference
   feed on a rider-side input is refused.
-- **The hold cap `H` and the event term follow the server's configuration** of
-  the input. A `hold_cap_ms` larger than the configured cap is refused; the
-  channel type used for `g_sched` is the authenticated session's, never a
-  sample's `ch` (12.2.7).
+- **The event term follows the server's configuration** of the input and the
+  authenticated session: the channel type used for `g_sched` is the session's,
+  never a sample's `ch`, and `P_event` is verified-side (12.2.7).
 
 #### 12.4.5 The context hash preimage (reference)
 
@@ -5051,7 +5177,8 @@ was generated with (ADR 0026 lists which bench run settles each).
 | `F_dev` | 64 | Kconfig |
 | `F`, `R` | 16, 64 | policy |
 | reconstruction bound | power: 2,000 W to 60 s, 1,500 W to 300 s, 1,000 W beyond; time and distance: 10 m/s | policy |
-| hold cap `H` of the reference scorer and its input | 2 s | policy |
+| event power cap on `P_event`; set-aside span | 2,000 W; two checkpoint intervals | policy |
+| reference scorer's hold limit (behaviour, 12.4.4; not an allowance) | 2 s | reference scorer |
 | `g_sched` per channel type and method | FE-C instantaneous 1.25 s, accumulated 0.25 s; Bicycle Power 0.75 s | policy |
 | eligibility threshold, windows, tolerance fraction, maximum gap, drift bound, boundary ceiling, revolution cap, late-delivery deadline | 5 min; 12.2.7; 2 %; set at the bench | policy |
 | hold time | 30 s after the last frame | Kconfig |
