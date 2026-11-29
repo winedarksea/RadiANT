@@ -101,46 +101,53 @@ struct radiant_profile_power_cfg {
  * ---------------------------------------------------------------------------
  *
  * The client seam this channel offers to provenance (the design's Bicycle
- * Power glue), and the decision it carries: ONE CLIENT PAGE IN FOUR SLOTS,
- * NEVER TWO BACK TO BACK. Enforced here, never trusted to the client: the
- * client is not even asked about a slot the cap does not permit.
+ * Power glue), and the rules it enforces: docs/radiant-security.md 12.3.12,
+ * C1 to C5, and ADR 0026's decision gate. Enforced here, never trusted to the
+ * client: the client is not even asked about a slot the rules do not permit.
  *
- * The rule, at slot level: a client page in slot s means no client page in
- * slots s+1, s+2 and s+3. Any four consecutive slots therefore hold at most
- * one, and a client that claims every slot it is offered gets one in four
- * outside the page 80/81 pair. It is a SLIDING rule, not fixed blocks of
- * four: blocks would let a page end one block and the next start the
- * following one, two slots apart.
+ * A slot is one channel period, counted by calls to radiant_profile_power_next()
+ * (one per transmitted broadcast); m = 0..120 is the engine's cycle, page 80
+ * at m = 119 and page 81 at m = 120.
  *
- * What the rule buys, with a page 0x10-only rotation (the trainer and power
- * meter configuration): the client takes no slot the engine does not already
- * offer it - never message 119 or 120 (pages 80 and 81) - so the worst gap
- * between pages 0x10 grows from three slots (0x10, 80, 81, 0x10) to four
- * (0x10, client, 80, 81, 0x10 or 0x10, 80, 81, client, 0x10): 4 x 8182 /
- * 32768 s = 0.9988 s, inside the 1.00 s the decision gate states. Two client
- * pages never sit in one such gap, which is why the rule is a minimum
- * SPACING and not a rate. A page held for the rotation (a calibration
- * response served as a data page, if one is added) waits at most three slots
- * (client, 80, 81) instead of two, whatever the rotation.
+ *   C1  A client page in slot s means none in s+1, s+2 and s+3: at most one
+ *       in any four consecutive slots, never two back to back. A SLIDING
+ *       rule, not blocks of four, which would let two sit two slots apart.
+ *   C2  Page 0x10 at least twice in any four consecutive slots (the
+ *       profile's own rule). With pages 80 and 81 fixed, that means no
+ *       client page at m = 117, 118, 0 or 1.
+ *   C3  Pages 80 and 81 keep m = 119 and 120: the engine never offers them.
+ *   C4  No client page while a calibration response is pending, nor for
+ *       three slots after one (radiant_profile_power_set_cal_pending()), so a
+ *       calibration response gets no added delay.
+ *   C5  A slot the client declines, or may not have, goes to the rotation.
  *
- * A rotation with a torque page in it is outside the 1.00 s statement: its
- * worst gap is four slots before any client, and two client pages can sit in
- * one gap (0x12, client, 0x10, 80, 81, client, 0x12), so either page's worst
- * gap grows to six slots (1.50 s).
+ * What follows, with the only rotation the seam accepts (page 0x10 alone; a
+ * torque rotation is refused at radiant_profile_power_set_ext(), 12.3.12): no
+ * run of three slots without page 0x10, so the worst gap is three slots, the
+ * 80/81 pair itself, as with no client: 3 x 8182 / 32768 s = 0.749 s, under
+ * the decision gate's 1.00 s ceiling. At most 29 client pages a cycle
+ * (m = 2, 6, ..., 114); page 0x10 at >= 2.98 Hz over a cycle.
  *
- * These are decisions (ADR 0026's decision gate), not tunables: no Kconfig.
+ * These are decisions, not tunables: no Kconfig.
  */
 
-/* Slots from one client page to the earliest next one. */
+/* C1: slots from one client page to the earliest next one. */
 #define RADIANT_PROFILE_POWER_EXT_SPACING 4u
 
-/* Worst slot gap between pages 0x10 with a 0x10-only rotation and every
- * permitted slot claimed; times RADIANT_PROFILE_POWER_PERIOD it is <= 1.00 s. */
-#define RADIANT_PROFILE_POWER_EXT_MAX_GAP_STD 4u
+/* C2: no client page this close to the 80/81 pair - m = 117 and 118 before
+ * it, m = 0 and 1 after it. */
+#define RADIANT_PROFILE_POWER_EXT_PAIR_GUARD 2u
 
-/* Worst run of consecutive slots no rotation page can have, with every
- * permitted slot claimed: one client slot and the page 80/81 pair. */
-#define RADIANT_PROFILE_POWER_EXT_MAX_HELD 3u
+/* C4: slots after a calibration response in which no client page goes out. */
+#define RADIANT_PROFILE_POWER_EXT_CAL_HOLD 3u
+
+/* The worst slot gap between pages 0x10 with every permitted slot claimed,
+ * the same as with no client; times RADIANT_PROFILE_POWER_PERIOD it is under
+ * the 1.00 s ceiling. */
+#define RADIANT_PROFILE_POWER_EXT_MAX_GAP_STD 3u
+
+/* At most this many client pages in one 121-message cycle. */
+#define RADIANT_PROFILE_POWER_EXT_MAX_PER_CYCLE 29u
 
 /* A client page's byte [0] must lie in the manufacturer-specific range of a
  * non-toggle device type (docs/device-profiles.md section 3.5). A claim
@@ -152,7 +159,7 @@ struct radiant_profile_power_cfg {
 /*
  * The client.
  *
- * claim(): asked only on a slot the cap permits, and only on a slot the
+ * claim(): asked only on a slot C1, C2 and C4 permit, and only on a slot the
  * engine offers a client at all (never page 80 or 81). Return true and fill
  * body[8] to claim it; false gives the slot back to the rotation at no cost.
  * `m` is the engine's message index within the 121-message cycle. Runs inside
@@ -213,6 +220,10 @@ struct radiant_profile_power {
 	/* Settled slots since the last one with a client page on the air,
 	 * saturating; UINT8_MAX is "never". */
 	uint8_t ext_age;
+	/* C4: a calibration response is pending, and the slots still held
+	 * after the last one. */
+	bool    cal_pending;
+	uint8_t cal_hold;
 
 	/* Page 0x10. */
 	uint8_t  event_count;
@@ -316,8 +327,10 @@ int radiant_profile_power_set_compat(struct radiant_profile_power *pw,
  *
  * -EINVAL without both callbacks; -EBUSY when a client or a compat layer is
  * already installed (the init-time rejection of provenance and compat
- * together), or when called from inside a claim(). A claim granted to a
- * removed client still counts against the cap, but its sent() is not called.
+ * together), or when called from inside a claim(); -ENOTSUP when the rotation
+ * is not page 0x10 alone (12.3.12: no derivation covers a torque rotation). A
+ * claim granted to a removed client still counts against the cap, but its
+ * sent() is not called.
  */
 int radiant_profile_power_set_ext(struct radiant_profile_power *pw,
 				  const struct radiant_profile_power_ext *ext);
@@ -338,6 +351,16 @@ int radiant_profile_power_set_ext(struct radiant_profile_power *pw,
  * client page left in the buffer).
  */
 void radiant_profile_power_tx_result(struct radiant_profile_power *pw, bool transmitted);
+
+/*
+ * C4. True while a calibration response is pending: no client page goes out,
+ * so the response takes the slot it would take with no client. False once
+ * the response page has been handed out: the client stays held for
+ * RADIANT_PROFILE_POWER_EXT_CAL_HOLD more slots. Call false again after each
+ * further response page. This master builds no calibration page itself;
+ * whatever adds one calls this.
+ */
+void radiant_profile_power_set_cal_pending(struct radiant_profile_power *pw, bool pending);
 
 /* One power event, for page 0x10: event count and accumulator both wrap. */
 void radiant_profile_power_event(struct radiant_profile_power *pw, uint16_t watts,

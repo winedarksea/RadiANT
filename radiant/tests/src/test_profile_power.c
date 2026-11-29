@@ -4,14 +4,15 @@
  * test_profile_power.c - the Bicycle Power (0x0B) master's page scheduler and
  * its capped client seam (radiant_profile_power_set_ext()).
  *
- * The seam is the provenance glue's way onto this channel, and the decision
- * it carries is ONE CLIENT PAGE IN FOUR SLOTS, NEVER TWO BACK TO BACK, with a
- * worst gap of 1.00 s between pages 0x10. These tests assert the rule at slot
- * level, with a client that claims every slot it is offered, from every
- * phase of the 121-message cycle - a property of the worst slot over a long
- * run, as the FE-C master's 264-message interleave test argues - and the
- * three things the rule must not break: page 0x10's gap, pages 80/81 in
- * their slots, and how long a page held for the rotation can wait.
+ * The seam is the provenance glue's way onto this channel. It enforces
+ * docs/radiant-security.md 12.3.12's rules C1 to C5 (one client page in any
+ * four slots; page 0x10 twice in any four, so none beside the 80/81 pair;
+ * pages 80/81 fixed; calibration first; a declined slot to the rotation)
+ * under the decision gate's 1.00 s power-page ceiling. These tests assert
+ * them at slot level with a client that claims every slot it is offered,
+ * from every phase of the 121-message cycle and over more than 10,000 slots
+ * - a property of the worst slot over a long run, as the FE-C master's
+ * 264-message interleave test argues.
  *
  * And the zero-cost half: with no client installed, the bytes are the
  * engine's alone, checked against an oracle written from the page tables
@@ -38,7 +39,8 @@
 /* Eight cycles: every phase of the cycle meets the page 80/81 pair several
  * times over, and a sweep of 121 start phases stays well under a second. */
 #define RUN_SLOTS (CYCLE * 8u)
-#define LONG_RUN  (CYCLE * 32u)
+/* At least 10,000 slots, as docs/radiant-security.md 12.3.12 asks. */
+#define LONG_RUN  (CYCLE * 83u)
 
 #define PAGE_STD    RADIANT_PROFILE_POWER_PAGE_STANDARD
 #define CLIENT_PAGE 0xF5u /* a manufacturer-specific page, as provenance's */
@@ -275,14 +277,18 @@ static bool is_client(uint32_t s)
 	return r.kind[s] == RADIANT_PROFILE_SLOT_CLIENT;
 }
 
-/* A slot the engine offers a client at all: not page 80's, not page 81's. */
+/* A slot a client may have at all: not page 80's or 81's (C3), and not
+ * m = 117, 118, 0 or 1 (C2), written out rather than derived from the
+ * module's constant. */
 static bool offerable(uint32_t s)
 {
 	uint32_t m = s % CYCLE;
 
-	return m != RADIANT_PROFILE_TLM_SLOT_PAGE_80 &&
-	       m != RADIANT_PROFILE_TLM_SLOT_PAGE_81;
+	return m >= 2u && m <= 116u;
 }
+
+/* How many slots of a run the client is asked about with nothing held. */
+#define OFFERABLE_PER_CYCLE 115u
 
 /* Worst gap, in slots, between successive pages `page` ON THE AIR. */
 static uint32_t worst_gap(uint8_t page)
@@ -343,6 +349,36 @@ static void assert_common_pages_in_place(void)
 			zassert_not_equal(RADIANT_PROFILE_COMMON_PAGE_80, r.body[s][0]);
 			zassert_not_equal(RADIANT_PROFILE_COMMON_PAGE_81, r.body[s][0]);
 		}
+	}
+}
+
+/* C2: page 0x10 on the air at least twice in every four consecutive slots. */
+static void assert_twice_in_four(void)
+{
+	for (uint32_t s = 0u; s + 3u < r.n; s++) {
+		uint32_t n = 0u;
+
+		for (uint32_t k = 0u; k < 4u; k++) {
+			n += (r.onair[s + k] == PAGE_STD) ? 1u : 0u;
+		}
+		zassert_true(n >= 2u, "%u pages 0x10 in slots %u..%u", n, s, s + 3u);
+	}
+}
+
+/* C5: every slot that is neither a client page nor page 80/81 carries page
+ * 0x10 - a slot the client declined or was not offered went to the
+ * rotation. */
+static void assert_rest_is_std(void)
+{
+	for (uint32_t s = 0u; s < r.n; s++) {
+		uint32_t m = s % CYCLE;
+
+		if (is_client(s) || m == RADIANT_PROFILE_TLM_SLOT_PAGE_80 ||
+		    m == RADIANT_PROFILE_TLM_SLOT_PAGE_81) {
+			continue;
+		}
+		zassert_equal(RADIANT_PROFILE_SLOT_DATA, r.kind[s], "slot %u", s);
+		zassert_equal(PAGE_STD, r.body[s][0], "slot %u", s);
 	}
 }
 
@@ -426,20 +462,26 @@ ZTEST_SUITE(radiant_profile_power, NULL, NULL, before_each, NULL, NULL);
 
 /* ═══ The decision, as numbers ═══════════════════════════════════════════ */
 
-ZTEST(radiant_profile_power, test_the_cap_is_the_decision_gates_and_fits_one_second)
+ZTEST(radiant_profile_power, test_the_rules_are_section_12_3_12s_and_fit_one_second)
 {
-	zassert_equal(4u, RADIANT_PROFILE_POWER_EXT_SPACING);
+	zassert_equal(4u, RADIANT_PROFILE_POWER_EXT_SPACING);           /* C1 */
+	zassert_equal(2u, RADIANT_PROFILE_POWER_EXT_PAIR_GUARD);        /* C2 */
+	zassert_equal(3u, RADIANT_PROFILE_POWER_EXT_CAL_HOLD);          /* C4 */
+	zassert_equal(29u, RADIANT_PROFILE_POWER_EXT_MAX_PER_CYCLE);
 	zassert_equal(8182u, RADIANT_PROFILE_POWER_PERIOD);
-	/* 4 x 8182 = 32728 counts = 0.9988 s: inside 1.00 s, with nothing to
-	 * spare for a fifth slot. */
+	/* 3 x 8182 = 24546 counts = 0.749 s, under the decision gate's 1.00 s
+	 * ceiling. */
+	zassert_equal(3u, RADIANT_PROFILE_POWER_EXT_MAX_GAP_STD);
 	zassert_true(RADIANT_PROFILE_POWER_EXT_MAX_GAP_STD * RADIANT_PROFILE_POWER_PERIOD <=
 		     ONE_SECOND_COUNTS);
-	zassert_true((RADIANT_PROFILE_POWER_EXT_MAX_GAP_STD + 1u) * RADIANT_PROFILE_POWER_PERIOD >
-		     ONE_SECOND_COUNTS);
-	zassert_equal(3u, RADIANT_PROFILE_POWER_EXT_MAX_HELD);
 	zassert_equal(0xE0u, RADIANT_PROFILE_POWER_EXT_PAGE_FIRST);
-	/* The client range sits above the compat pages. */
+	/* Provenance's pages lie in the client range, the compat pages below. */
+	zassert_true(CLIENT_PAGE >= RADIANT_PROFILE_POWER_EXT_PAGE_FIRST);
 	zassert_true(RADIANT_PROFILE_COMPAT_PAGE_BEACON < RADIANT_PROFILE_POWER_EXT_PAGE_FIRST);
+	/* Page 0x10 rate with every permitted slot claimed: (121 - 29 - 2) of
+	 * 121 slots, >= 2.98 Hz, as 12.3.12's proof states. */
+	zassert_true((CYCLE - RADIANT_PROFILE_POWER_EXT_MAX_PER_CYCLE - 2u) * 32768u * 100u >=
+		     298u * CYCLE * RADIANT_PROFILE_POWER_PERIOD);
 }
 
 /* ═══ No client: the output is today's, byte for byte ═══════════════════ */
@@ -494,6 +536,9 @@ ZTEST(radiant_profile_power, test_no_client_output_is_byte_identical_to_the_engi
 	power_up(&pw, false);
 	run(&pw, RUN_SLOTS, TX_NO_REPORT);
 	assert_matches_oracle();
+	/* Twice in four already holds with no client (the 80/81 pair is the
+	 * longest run without page 0x10). */
+	assert_twice_in_four();
 
 	/* A caller that reports results, even refusals, changes nothing
 	 * while no client is installed. */
@@ -511,6 +556,13 @@ ZTEST(radiant_profile_power, test_no_client_output_is_byte_identical_to_the_engi
 			zassert_mem_equal(want, r.body[s], 8u, "slot %u", s);
 		}
 	}
+
+	/* A calibration hold with no client changes nothing either. */
+	power_up(&pw, false);
+	radiant_profile_power_set_cal_pending(&pw, true);
+	run(&pw, CYCLE, TX_NO_REPORT);
+	radiant_profile_power_set_cal_pending(&pw, false);
+	assert_matches_oracle();
 }
 
 ZTEST(radiant_profile_power, test_an_installed_client_that_declines_costs_nothing)
@@ -528,12 +580,32 @@ ZTEST(radiant_profile_power, test_an_installed_client_that_declines_costs_nothin
 
 	/* Asked on every slot it may have - the compiled-in-but-idle case -
 	 * and charged for none of them. */
-	zassert_equal(RUN_SLOTS - 2u * (RUN_SLOTS / CYCLE), tc.offered);
+	zassert_equal(OFFERABLE_PER_CYCLE * (RUN_SLOTS / CYCLE), tc.offered);
 	zassert_equal(0u, tc.claimed);
 	zassert_equal(0u, tc.sent_ok + tc.sent_refused);
 }
 
 /* ═══ Every permitted slot claimed ══════════════════════════════════════ */
+
+/* Everything 12.3.12 asks of a saturated run, on one run. */
+static void assert_saturated(uint32_t start)
+{
+	assert_spacing_on_written();          /* C1 */
+	assert_twice_in_four();               /* C2 */
+	assert_common_pages_in_place();       /* C3 */
+	assert_rest_is_std();                 /* C5 */
+	assert_exactly_one_in_four(start);
+	assert_sent_accounting();
+	zassert_true(worst_gap(PAGE_STD) <= RADIANT_PROFILE_POWER_EXT_MAX_GAP_STD);
+	zassert_true(worst_gap(PAGE_STD) * RADIANT_PROFILE_POWER_PERIOD <= ONE_SECOND_COUNTS);
+	for (uint32_t s = 0u; s < r.n; s++) {
+		if (is_client(s)) {
+			uint32_t m = s % CYCLE;
+
+			zassert_true(m >= 2u && m <= 116u, "client page at m %u", m);
+		}
+	}
+}
 
 ZTEST(radiant_profile_power, test_every_permitted_slot_claimed_is_one_in_four_never_back_to_back)
 {
@@ -550,10 +622,7 @@ ZTEST(radiant_profile_power, test_every_permitted_slot_claimed_is_one_in_four_ne
 
 		run(&pw, RUN_SLOTS, TX_REPORT_OK);
 
-		assert_spacing_on_written();
-		assert_exactly_one_in_four(start);
-		assert_common_pages_in_place();
-		assert_sent_accounting();
+		assert_saturated(start);
 		zassert_equal(tc.claimed, tc.sent_ok);
 		zassert_equal(0u, tc.sent_refused);
 
@@ -565,34 +634,35 @@ ZTEST(radiant_profile_power, test_every_permitted_slot_claimed_is_one_in_four_ne
 		}
 	}
 
-	/* And once over a long run, where the share is measured: one in four
-	 * of the slots the engine offers, to within the phase at the ends. */
+	/* And over more than 10,000 slots, where the share is measured: 29
+	 * client pages in every cycle (m = 2, 6, ..., 114). */
 	power_up(&pw, false);
 	tc_reset(&tc, &pw, 0u);
 	ext = tc_ext(&tc);
 	zassert_ok(radiant_profile_power_set_ext(&pw, &ext));
 	run(&pw, LONG_RUN, TX_REPORT_OK);
-	assert_spacing_on_written();
-	assert_exactly_one_in_four(0u);
-	{
+	zassert_true(LONG_RUN >= 10000u);
+	assert_saturated(0u);
+	for (uint32_t c = 0u; c < LONG_RUN / CYCLE; c++) {
 		uint32_t n = 0u;
+		uint32_t std = 0u;
 
-		for (uint32_t s = 0u; s < r.n; s++) {
-			n += is_client(s) ? 1u : 0u;
+		for (uint32_t m = 0u; m < CYCLE; m++) {
+			n += is_client(c * CYCLE + m) ? 1u : 0u;
+			std += (r.body[c * CYCLE + m][0] == PAGE_STD) ? 1u : 0u;
 		}
-		zassert_true(n * 4u <= LONG_RUN, "%u of %u", n, LONG_RUN);
-		/* 119 offerable slots a cycle, 30 claims a cycle. */
-		zassert_equal(30u * (LONG_RUN / CYCLE), n, "%u", n);
+		zassert_equal(RADIANT_PROFILE_POWER_EXT_MAX_PER_CYCLE, n, "cycle %u: %u", c, n);
+		zassert_equal(CYCLE - RADIANT_PROFILE_POWER_EXT_MAX_PER_CYCLE - 2u, std);
 	}
 }
 
-ZTEST(radiant_profile_power, test_the_worst_power_page_gap_is_one_second)
+ZTEST(radiant_profile_power, test_the_worst_power_page_gap_stays_the_pairs)
 {
 	struct radiant_profile_power     pw;
 	struct radiant_profile_power_ext ext;
 	uint32_t                         worst_any = 0u;
 
-	/* The baseline: no client, the 80/81 pair alone - 0.75 s. */
+	/* The baseline: no client, the 80/81 pair alone - 0.749 s. */
 	power_up(&pw, false);
 	run(&pw, RUN_SLOTS, TX_REPORT_OK);
 	zassert_equal(3u, worst_gap(PAGE_STD));
@@ -614,25 +684,20 @@ ZTEST(radiant_profile_power, test_the_worst_power_page_gap_is_one_second)
 		worst_any = MAX(worst_any, gap);
 	}
 
-	/* The bound is reached, not just respected: some phase puts a client
-	 * page against the 80/81 pair. */
+	/* No client page widens the pair's gap: the client never sits beside
+	 * it (C2). */
 	zassert_equal(RADIANT_PROFILE_POWER_EXT_MAX_GAP_STD, worst_any);
 }
 
 /*
- * Calibration page 1 and pages 80/81, with every permitted slot claimed.
- *
- * Pages 80 and 81 keep messages 119 and 120 of every cycle: the client is
- * never offered either. A calibration response is not implemented on this
- * master; whatever serves one through the rotation is held off at most
- * RADIANT_PROFILE_POWER_EXT_MAX_HELD slots (client, 80, 81: 0.75 s) instead
- * of two (80, 81), because no two client pages fit in one such run.
+ * Pages 80/81 with every permitted slot claimed (C3): message 119 and 120 of
+ * every cycle, every 121 messages, and the longest run without a rotation
+ * page is the pair itself, as with no client.
  */
-ZTEST(radiant_profile_power, test_pages_80_81_and_a_held_page_keep_their_bounds)
+ZTEST(radiant_profile_power, test_pages_80_81_keep_their_slots)
 {
 	struct radiant_profile_power     pw;
 	struct radiant_profile_power_ext ext;
-	uint32_t                         worst_any = 0u;
 
 	power_up(&pw, false);
 	run(&pw, RUN_SLOTS, TX_REPORT_OK);
@@ -640,8 +705,6 @@ ZTEST(radiant_profile_power, test_pages_80_81_and_a_held_page_keep_their_bounds)
 	zassert_equal(2u, longest_held());
 
 	for (uint32_t start = 0u; start < CYCLE; start++) {
-		uint32_t held;
-
 		power_up(&pw, false);
 		tc_reset(&tc, &pw, start);
 		ext = tc_ext(&tc);
@@ -651,55 +714,84 @@ ZTEST(radiant_profile_power, test_pages_80_81_and_a_held_page_keep_their_bounds)
 		assert_common_pages_in_place();
 		zassert_equal(CYCLE, worst_gap(RADIANT_PROFILE_COMMON_PAGE_80));
 		zassert_equal(CYCLE, worst_gap(RADIANT_PROFILE_COMMON_PAGE_81));
-
-		held = longest_held();
-		zassert_true(held <= RADIANT_PROFILE_POWER_EXT_MAX_HELD,
-			     "start %u held %u", start, held);
-		worst_any = MAX(worst_any, held);
+		zassert_equal(2u, longest_held(), "start %u", start);
 	}
-	zassert_equal(RADIANT_PROFILE_POWER_EXT_MAX_HELD, worst_any);
 }
 
 /*
- * A torque meter's rotation (0x10 and 0x12 alternating) is outside the 1.00 s
- * statement: its baseline worst gap is already four slots, and two client
- * pages CAN sit in one gap there - 0x12, client, 0x10, 80, 81, client, 0x12 -
- * so either page's worst gap grows by two slots (1.50 s), never more. The
- * bound is asserted and shown to be reached, so a change to the rule shows.
+ * C4, calibration first. A calibration response pending from slot `p` and
+ * handed out at slot `q`: no client page in p..q+3, so every one of those
+ * slots carries what the provenance-off master would (here the rotation's
+ * page 0x10, where a calibration page would go) and the response is delayed
+ * by nothing. The master builds no page 1 itself; the hold is what is
+ * tested, from every phase, and with a second response page.
  */
-ZTEST(radiant_profile_power, test_a_two_page_rotation_loses_at_most_one_slot)
+ZTEST(radiant_profile_power, test_a_pending_calibration_response_holds_the_client)
 {
 	struct radiant_profile_power     pw;
 	struct radiant_profile_power_ext ext;
-	uint32_t                         base_std;
-	uint32_t                         base_torque;
-	uint32_t                         worst_any = 0u;
+	uint8_t                          body[8];
 
-	power_up(&pw, true);
-	run(&pw, RUN_SLOTS, TX_REPORT_OK);
-	base_std = worst_gap(PAGE_STD);
-	base_torque = worst_gap(RADIANT_PROFILE_POWER_PAGE_CRANK_TORQUE);
+	for (uint32_t p = 0u; p < CYCLE; p++) {
+		uint32_t q = p + 1u + (p % 5u);     /* pending 2..6 slots */
+		uint32_t q2 = q + 2u;               /* a second response page */
+		uint32_t end = q2 + 12u;
 
-	for (uint32_t start = 0u; start < CYCLE; start++) {
-		power_up(&pw, true);
-		tc_reset(&tc, &pw, start);
+		power_up(&pw, false);
+		tc_reset(&tc, &pw, 0u);
 		ext = tc_ext(&tc);
 		zassert_ok(radiant_profile_power_set_ext(&pw, &ext));
-		run(&pw, RUN_SLOTS, TX_REPORT_OK);
 
-		assert_spacing_on_written();
-		assert_common_pages_in_place();
-		zassert_true(worst_gap(PAGE_STD) <= base_std + 2u, "start %u", start);
-		zassert_true(worst_gap(RADIANT_PROFILE_POWER_PAGE_CRANK_TORQUE) <=
-			     base_torque + 2u, "start %u", start);
-		zassert_true(longest_held() <= RADIANT_PROFILE_POWER_EXT_MAX_HELD);
-		worst_any = MAX(worst_any, worst_gap(PAGE_STD));
-		worst_any = MAX(worst_any,
-				worst_gap(RADIANT_PROFILE_POWER_PAGE_CRANK_TORQUE));
+		for (cur_slot = 0u; cur_slot < end; cur_slot++) {
+			enum radiant_profile_slot_kind kind;
+			uint32_t                       m = cur_slot % CYCLE;
+
+			if (cur_slot == p) {
+				radiant_profile_power_set_cal_pending(&pw, true);
+			}
+			tc.offered_now = false;
+			kind = radiant_profile_power_next(&pw, 0u, body);
+			radiant_profile_power_tx_result(&pw, true);
+
+			if (cur_slot >= p && cur_slot <= q2 + RADIANT_PROFILE_POWER_EXT_CAL_HOLD) {
+				zassert_false(tc.offered_now, "p %u slot %u", p, cur_slot);
+				if (m != RADIANT_PROFILE_TLM_SLOT_PAGE_80 &&
+				    m != RADIANT_PROFILE_TLM_SLOT_PAGE_81) {
+					zassert_equal(RADIANT_PROFILE_SLOT_DATA, kind);
+					zassert_equal(PAGE_STD, body[0]);
+				}
+			}
+			if (cur_slot == q || cur_slot == q2) {
+				radiant_profile_power_set_cal_pending(&pw, false);
+			}
+		}
+		/* Released afterwards: the client is asked again. */
+		zassert_true(tc.offered > 0u);
 	}
-	zassert_equal(4u, base_std);
-	zassert_equal(4u, base_torque);
-	zassert_equal(6u, worst_any);
+}
+
+/* 12.3.12 covers a power-only rotation; a device with a torque page in its
+ * rotation does not serve provenance on 0x0B, and the seam refuses it. */
+ZTEST(radiant_profile_power, test_a_torque_rotation_is_refused)
+{
+	struct radiant_profile_power     pw;
+	struct radiant_profile_power_cfg cfg;
+	struct radiant_profile_power_ext ext;
+
+	tc_reset(&tc, &pw, 0u);
+	ext = tc_ext(&tc);
+
+	power_up(&pw, true);
+	zassert_equal(-ENOTSUP, radiant_profile_power_set_ext(&pw, &ext));
+	zassert_false(pw.have_ext);
+
+	power_cfg(&cfg, false);
+	cfg.pages[0] = RADIANT_PROFILE_POWER_PAGE_CRANK_TORQUE;
+	zassert_ok(radiant_profile_power_init(&pw, &cfg));
+	zassert_equal(-ENOTSUP, radiant_profile_power_set_ext(&pw, &ext));
+
+	power_up(&pw, false);
+	zassert_ok(radiant_profile_power_set_ext(&pw, &ext));
 }
 
 /* ═══ sent() and the radio's verdict ═══════════════════════════════════ */
@@ -745,6 +837,20 @@ ZTEST(radiant_profile_power, test_a_refused_transmit_leaks_no_slot)
 	assert_common_pages_in_place();
 }
 
+/* The hand-stepped tests start in mid-cycle, clear of the 80/81 pair (C2):
+ * slots 0..B0-1 go by with the client not yet claiming. */
+#define B0 10u
+
+static void skip_to(struct radiant_profile_power *pw, uint32_t n)
+{
+	uint8_t body[8];
+
+	for (cur_slot = 0u; cur_slot < n; cur_slot++) {
+		zassert_equal(RADIANT_PROFILE_SLOT_DATA, radiant_profile_power_next(pw, 0u, body));
+		radiant_profile_power_tx_result(pw, true);
+	}
+}
+
 ZTEST(radiant_profile_power, test_one_refusal_then_the_next_slot)
 {
 	struct radiant_profile_power     pw;
@@ -752,11 +858,12 @@ ZTEST(radiant_profile_power, test_one_refusal_then_the_next_slot)
 	uint8_t                          body[8];
 
 	power_up(&pw, false);
-	tc_reset(&tc, &pw, 0u);
+	tc_reset(&tc, &pw, B0);
 	ext = tc_ext(&tc);
 	zassert_ok(radiant_profile_power_set_ext(&pw, &ext));
+	skip_to(&pw, B0);
 
-	cur_slot = 0u;
+	cur_slot = B0;
 	zassert_equal(RADIANT_PROFILE_SLOT_CLIENT, radiant_profile_power_next(&pw, 0u, body));
 	radiant_profile_power_tx_result(&pw, false);
 	zassert_equal(1u, tc.sent_refused);
@@ -767,18 +874,20 @@ ZTEST(radiant_profile_power, test_one_refusal_then_the_next_slot)
 	zassert_equal(1u, tc.sent_refused);
 	zassert_equal(0u, tc.sent_ok);
 
-	cur_slot = 1u;
+	/* The refused slot carried the rotation's page 0x10 (C5), and the
+	 * client may claim the very next slot. */
+	cur_slot = B0 + 1u;
 	zassert_equal(RADIANT_PROFILE_SLOT_CLIENT, radiant_profile_power_next(&pw, 0u, body));
 	radiant_profile_power_tx_result(&pw, true);
 	zassert_equal(1u, tc.sent_ok);
 
-	for (cur_slot = 2u; cur_slot < 5u; cur_slot++) {
+	for (cur_slot = B0 + 2u; cur_slot < B0 + 5u; cur_slot++) {
 		zassert_equal(RADIANT_PROFILE_SLOT_DATA,
 			      radiant_profile_power_next(&pw, 0u, body));
 		zassert_equal(PAGE_STD, body[0]);
 		radiant_profile_power_tx_result(&pw, true);
 	}
-	cur_slot = 5u;
+	cur_slot = B0 + 5u;
 	zassert_equal(RADIANT_PROFILE_SLOT_CLIENT, radiant_profile_power_next(&pw, 0u, body));
 }
 
@@ -826,26 +935,27 @@ ZTEST(radiant_profile_power, test_a_refused_write_after_a_client_page_counts_its
 	uint8_t                          body[8];
 
 	power_up(&pw, false);
-	tc_reset(&tc, &pw, 0u);
+	tc_reset(&tc, &pw, B0);
 	ext = tc_ext(&tc);
 	zassert_ok(radiant_profile_power_set_ext(&pw, &ext));
+	skip_to(&pw, B0);
 
-	cur_slot = 0u;
+	cur_slot = B0;
 	zassert_equal(RADIANT_PROFILE_SLOT_CLIENT, radiant_profile_power_next(&pw, 0u, body));
 	radiant_profile_power_tx_result(&pw, true);
 
-	cur_slot = 1u;
+	cur_slot = B0 + 1u;
 	zassert_equal(RADIANT_PROFILE_SLOT_DATA, radiant_profile_power_next(&pw, 0u, body));
 	radiant_profile_power_tx_result(&pw, false); /* client page repeats */
 
-	for (cur_slot = 2u; cur_slot < 5u; cur_slot++) {
+	for (cur_slot = B0 + 2u; cur_slot < B0 + 5u; cur_slot++) {
 		tc.offered_now = false;
 		zassert_equal(RADIANT_PROFILE_SLOT_DATA,
 			      radiant_profile_power_next(&pw, 0u, body));
 		zassert_false(tc.offered_now, "slot %u", cur_slot);
 		radiant_profile_power_tx_result(&pw, true);
 	}
-	cur_slot = 5u;
+	cur_slot = B0 + 5u;
 	zassert_equal(RADIANT_PROFILE_SLOT_CLIENT, radiant_profile_power_next(&pw, 0u, body));
 }
 
@@ -879,6 +989,8 @@ ZTEST(radiant_profile_power, test_random_refusals_keep_the_rule_on_the_air)
 				written_refused++;
 				continue;
 			}
+			zassert_true(offerable(s), "seed %u: client page at m %u", seed,
+				     s % CYCLE);
 			for (uint32_t k = 1u; k < RADIANT_PROFILE_POWER_EXT_SPACING && k <= s; k++) {
 				zassert_false(r.onair_client[s - k],
 					      "seed %u: client page at %u, %u on air at %u",
@@ -917,7 +1029,7 @@ ZTEST(radiant_profile_power, test_a_client_page_outside_the_range_is_refused_and
 	for (uint32_t i = 0u; i < tc.n_sent; i++) {
 		zassert_false(tc.sent_tx[i]);
 	}
-	zassert_equal(RUN_SLOTS - 2u * (RUN_SLOTS / CYCLE), tc.offered);
+	zassert_equal(OFFERABLE_PER_CYCLE * (RUN_SLOTS / CYCLE), tc.offered);
 
 	/* The compat pages and the common pages are refused alike. */
 	power_up(&pw, false);
@@ -979,13 +1091,14 @@ ZTEST(radiant_profile_power, test_reinstalling_a_client_does_not_reset_the_spaci
 	uint8_t                          body[8];
 
 	power_up(&pw, false);
-	tc_reset(&tc, &pw, 0u);
+	tc_reset(&tc, &pw, B0);
 	tc_reset(&tc2, &pw, 0u);
 	ext = tc_ext(&tc);
 	ext2 = tc_ext(&tc2);
 	zassert_ok(radiant_profile_power_set_ext(&pw, &ext));
+	skip_to(&pw, B0);
 
-	cur_slot = 0u;
+	cur_slot = B0;
 	zassert_equal(RADIANT_PROFILE_SLOT_CLIENT, radiant_profile_power_next(&pw, 0u, body));
 
 	/* Swapped before the verdict: the old client's claim still counts
@@ -996,14 +1109,14 @@ ZTEST(radiant_profile_power, test_reinstalling_a_client_does_not_reset_the_spaci
 	zassert_equal(0u, tc.sent_ok + tc.sent_refused);
 	zassert_equal(0u, tc2.sent_ok + tc2.sent_refused);
 
-	for (cur_slot = 1u; cur_slot < 4u; cur_slot++) {
+	for (cur_slot = B0 + 1u; cur_slot < B0 + 4u; cur_slot++) {
 		zassert_equal(RADIANT_PROFILE_SLOT_DATA,
 			      radiant_profile_power_next(&pw, 0u, body));
 		radiant_profile_power_tx_result(&pw, true);
 	}
 	zassert_equal(0u, tc2.offered);
 
-	cur_slot = 4u;
+	cur_slot = B0 + 4u;
 	zassert_equal(RADIANT_PROFILE_SLOT_CLIENT, radiant_profile_power_next(&pw, 0u, body));
 	zassert_equal(1u, tc2.offered);
 	radiant_profile_power_tx_result(&pw, true);
@@ -1011,12 +1124,12 @@ ZTEST(radiant_profile_power, test_reinstalling_a_client_does_not_reset_the_spaci
 
 	/* Slots with no client installed still count toward the spacing. */
 	zassert_ok(radiant_profile_power_set_ext(&pw, NULL));
-	for (cur_slot = 5u; cur_slot < 8u; cur_slot++) {
+	for (cur_slot = B0 + 5u; cur_slot < B0 + 8u; cur_slot++) {
 		zassert_equal(RADIANT_PROFILE_SLOT_DATA,
 			      radiant_profile_power_next(&pw, 0u, body));
 	}
 	zassert_ok(radiant_profile_power_set_ext(&pw, &ext2));
-	cur_slot = 8u;
+	cur_slot = B0 + 8u;
 	zassert_equal(RADIANT_PROFILE_SLOT_CLIENT, radiant_profile_power_next(&pw, 0u, body));
 }
 
