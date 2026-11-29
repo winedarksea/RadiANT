@@ -3565,7 +3565,7 @@ K_v2d  = OKM[16..31]    verifier to device: session control
 - `device_eph_priv` is fresh per session and is destroyed when the session
   ends. Every key is destroyed then, except that `K_v2d` is kept, alone, while
   the session's close is held, so the server can release the slot (12.1.10
-  rule 7).
+  rule 7), and is destroyed early if failed releases reach `F_dev`.
 
 #### 12.1.8 The device clock, the latch, the epoch (observable rules)
 
@@ -3617,7 +3617,8 @@ latch instant for boundary `B(n)` is **the earliest of**:
 
 1. **the first measurement update whose covered interval ends at or after
    `B(n)`**, taken before that update's own processing of anything else;
-2. **while at least one session is open and no measurement update has ended at
+2. **while at least one session is open** (12.1.10: from the signing of its
+   opening statement; a held close is not a session) **and no measurement update has ended at
    or after `B(n)` by `B(n) + U`** (judged on the updates the device has
    processed; the device is coasting, or its updates have paused), **the first
    transmit event the device performs on the serving
@@ -3698,7 +3699,9 @@ latch instant for boundary `B(n)` is **the earliest of**:
   from the updates processed so far, and the session ends. The echo for the
   close and the final page carry that device time and that energy; the signed
   close carries both. Energy credited by a later update (the in-progress update
-  period) falls after the close. **The close's manifest is the state in effect
+  period) falls after the close. **The close's own latch raises no checkpoint
+  and no state notice for the closing session**, even at a grid tick or a new
+  epoch; the final page and the signed close carry the epoch. **The close's manifest is the state in effect
   at acceptance**: settings, vouch and epoch include every change applied
   before acceptance, so its first affected tick can be one above its tick
   (a change applied after the last boundary).
@@ -3798,11 +3801,12 @@ tag = AES-128-CMAC(key, input)            the full 128-bit tag
   index is `tick >> c`. The accumulator and epoch are the ones latched at that
   tick. The whole message, tag included, is computed at the latch; the
   carriage only copies a finished page.
-- **State notice.** Raised at the latch where a new epoch is first seen: its
-  effective tick is the epoch's first affected tick.
+- **State notice.** Raised at the latch where a new epoch is first seen, for
+  every session open then (12.1.10): its effective tick is the epoch's first
+  affected tick.
 - **T-change notice.** Answers a set T, granted or refused, with the effective
-  tick (the first boundary of the new T after the request) and the full counter
-  of the set T it answers. **Start notice:** the same layout, counter 0,
+  tick (for a grant, the first boundary of the new T after the request; for a
+  refusal, 12.1.10 "Set T") and the full counter of the set T it answers. **Start notice:** the same layout, counter 0,
   `refused = 0`, `granted_T_code` = the session's T code, effective tick = the
   tick of the session's first checkpoint.
 - **Time echo.** Answers an accepted keepalive or close, with that frame's full
@@ -3846,7 +3850,9 @@ close.
    candidate counter is the smallest `n > n_last` with `n mod 2^k_c == v`; a
    carriage that carries the whole counter gives `n` directly. The candidate
    is evaluated only if `n <= n_last + 8`. The device evaluates the MAC once,
-   for that candidate.
+   for that candidate. **A candidate of `0xFFFFFFFF` or above is never
+   evaluated**: the frame is dropped (`0xFFFFFFFF` is the terminal notice's
+   counter, 12.1.9).
 3. **A duplicate has no effect.** A frame whose carried content, tag included,
    equals that of the last accepted frame is a duplicate: no MAC evaluation,
    no counter change, no charge. A duplicate keepalive re-sends the stored
@@ -3855,7 +3861,11 @@ close.
    gone, so nothing is re-latched). All re-sends are rate-limited. The
    comparison covers the whole content because after seven lost frames the
    next frame has the same counter bits as the last accepted one. The rule is
-   off until something is accepted.
+   off until something is accepted. **A frame's carried content is the
+   message as the carriage carries it**: slot, sub-op, T code, counter bits and
+   tag (on ANT, the five payload bytes, 12.3.3). A carriage field outside the
+   message, such as ANT's transfer id, is not content, so a duplicate under a
+   new transfer id is still a duplicate.
 4. **Failed verifications count against a per-session cap `F_dev`**
    (provisional default 64, reference range 64 to 128). At the cap the slot
    ends. The chance that any forged control frame is accepted is then at most
@@ -3866,23 +3876,35 @@ close.
    latches at acceptance (12.1.8), and it cancels a set T that has not yet
    taken effect. Each session closes once.
 6. **A control frame naming a slot with no open session** is dropped before any
-   MAC evaluation: no reply, no charge, nothing changes. Two exceptions, both
-   only while that slot's close is held: an exact duplicate of the close that
-   ended the session (rule 3), and the **release** (rule 7).
+   MAC evaluation: no reply, no charge, nothing changes. **While that slot's
+   close is held it evaluates only two frames:** an exact duplicate of the
+   close that ended the session (rule 3), and a close frame carrying the
+   release's counter bits (rule 7). Every other frame naming that slot is
+   dropped before any MAC, with no charge.
 7. **Release.** While its close is held the device keeps that session's
-   `K_v2d` and `n_last` (and nothing else). A close frame for that slot whose
-   counter is **exactly the close's counter plus one** (no window), verifying
-   under `K_v2d`, **releases the slot**: the held close is dropped and the slot is free at once. It has no
-   reply. Failed release attempts count against `F_dev` as in rule 4; at the
-   cap the held close stays and the keys are destroyed. The server sends a
-   release once the close has been received complete, and **never sends a
-   close under a new counter except as that release**.
+   `K_v2d`, `n_last`, the close's carried content, its stored echo and final
+   page, and its failure count (and nothing else). A close frame for that slot
+   whose counter is **exactly the close's counter plus one** (no window),
+   verifying under `K_v2d`, **releases the slot**: the held close is dropped
+   and the slot is free at once. It has no reply. The server sends a release
+   once the close has been received complete, and **never sends a close under
+   a new counter except as that release**.
+   - **`F_dev` spans the close.** Failed releases count against `F_dev`
+     (rule 4) together with the session's failures before its close. When the
+     count reaches `F_dev`, the close stays held, `K_v2d` is destroyed, and
+     exact duplicates of the close are still answered from the stored echo and
+     final page.
+   - **A release after reuse.** A repeated release that arrives after the slot
+     is reused is evaluated against the new session, as any frame is, and
+     costs at most one failure.
 
 **Server rules for the counter:**
 
 - **The server stays at most six counters ahead** of the last one the device
   has confirmed by an echo, a T-change notice or a close. Past that it repeats
-  the pending frame. Eight unconfirmed advances would leave the device's window
+  **its most recently sent frame**, never an older unconfirmed one. The device
+  may already have accepted later counters, and an older frame would then
+  fail its MAC and be charged against `F_dev`. Eight unconfirmed advances would leave the device's window
   and lock the control channel until the idle timeout.
 - **One set T at a time.** The server sends no second set T while the first is
   unconfirmed (so T has at most two candidates), and sends no set T before the
@@ -3903,6 +3925,14 @@ open), at **8 h** after the open, at `F_dev`, or at reboot. A session that ends
 at the idle timeout, the lifetime or `F_dev` sends a terminal notice (12.1.9);
 one that ends at a reboot sends nothing.
 
+- **When a session is open.** A session is open from the signing of its
+  opening statement until it ends; a held close is not a session. This is
+  "open" for latch point 2 (12.1.8), and "the open" from which the idle
+  timeout and the lifetime run is that signing.
+- **State notices start at the signing.** A session's state notices are raised
+  from the signing of its opening statement. A notice raised during the
+  opening statement's first pass queues like any other notice.
+
 - **A closed slot stays unavailable while its close is held** (5 min,
   12.3.6), unless the server releases it (rule 7), so no successor session can
   overwrite that close or be confused with it, and a request for that close can
@@ -3916,6 +3946,10 @@ one that ends at a reboot sends nothing.
 - **A slot ended by a terminal notice** (idle timeout, lifetime, `F_dev`)
   stays unavailable until the notice's last copy has been sent, so a
   successor's verifier never receives it.
+- **Release and terminal notice drop the slot's queue.** When a slot is
+  released (rule 7) or its session ends by a terminal notice, the device drops
+  every queued page of that slot except the terminal notice's remaining
+  copies. No successor verifier receives the old session's pages.
 - **A server closes every session it abandons** (a rider who leaves, a
   replaced session, a server restart it can recover from), then releases it.
   The trade: closing and releasing frees the slot at once; closing without a
@@ -3933,11 +3967,23 @@ would then exceed its checkpoint budget, raises T to the smallest code that
 fits; if T code 3 does not fit, the open is refused with SLOTS_FULL.
 `floor_T` and the budget are per carriage (12.3.11, 12.3.12). A set T is
 granted exactly or refused (`refused = 1`, `granted_T_code` = the current T
-code). **The granted T is signed** (opening statement) or MACed (T-change
-notice), so a relay cannot lower it unseen.
+code, below). **The granted T is signed** (opening statement) or MACed
+(T-change notice), so a relay cannot lower it unseen. **Until a granted T takes
+effect, its session counts at the larger of its old and new loads**, both for
+admission of an open and for a set T.
 
-**Deterministic T change.** A granted T takes effect at the first boundary of
-the new T after the request; checkpoints at the old T continue until then.
+**Set T.** A granted T takes effect at the first boundary of the new T after
+the request (its effective tick); checkpoints at the old T continue until then.
+
+- **Grants form a schedule** of (effective tick, T code) transitions. A new
+  grant replaces only grants whose effective tick `C64 >> 7` has not yet
+  reached. A grant whose effective tick has passed but which has not yet been
+  latched still applies, as announced, to the boundaries it covers. **The
+  device never breaks an announced grant.**
+- **A refusal names the current T code**: the code of the latest grant,
+  whether in effect or pending. Its effective tick is that grant's own
+  effective tick while the grant is pending; otherwise it is the first
+  boundary, after the request, of the T code the notice names.
 
 #### 12.1.11 The signed close
 
@@ -3950,13 +3996,19 @@ the new T after the request; checkpoints at the old T continue until then.
 | 5 | 1 | lowest `dev_norm` since open (`s8`, available values only; `-128` if never available) |
 | 6 | 1 | highest `dev_norm` since open (same) |
 | 7 | 1 | flags: bit 0 `dev_norm` was unavailable at some time since open; bits 7..1 reserved |
-| 8 | 1 | vouch since open: every vouch bit set at any time since open (OR), starting from the vouch byte of the opening statement's manifest |
+| 8 | 1 | vouch since open: the vouch byte of the opening statement's manifest, ORed with every vouch bit set at any time since open |
 
 - The manifest's tick and accumulator are the values latched at acceptance
   (tick = `C64 >> 7` at that instant), the same instant as the echo and the
   final page. Its settings, vouch and epoch are those in effect at acceptance
   (12.1.8); a verifier accepts a close whose first affected tick is at most
   its tick plus one.
+- **"Since open" in bytes 5 to 8 runs from the opening manifest's tick**, not
+  from the open's acceptance or signing. It includes vouch bits set and
+  cleared again before the open was accepted, and every `dev_norm` value since
+  that tick. Otherwise a bit set and cleared between `B(n)` and acceptance
+  would reach neither the open nor the close, although the open's accumulator
+  covers that span.
 - The opening-statement hash is signed (`TBS_close`) but not sent.
 - **A close with any vouch bit set now, or in `vouch since open`, is signed
   under `label_close_neg`.** An offline checker holding only the open and the
