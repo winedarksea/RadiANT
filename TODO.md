@@ -50,11 +50,25 @@ Checks and decisions left over from work that has otherwise landed.
      "Endpoint high-water mark unreadable", stored endpoints restored, and no
      endpoint for a new sensor. Restore a valid 2-byte value: the next bind
      retry (within 1 s) gets an id at or above it.
+  4. FE-C label persistence (merge 3d10312): the `ant_bridge.cpp` wiring
+     (creation/adoption seeding, flush decision) is untestable on native_sim.
+  5. Endpoints keyed by field type (wip/s24-matter-ident): a bound
+     environment sensor gets one temperature endpoint and no WORN.
 - [ ] **Zwift shim key redaction end to end.** Run `ant_zwift_visible.py --dll`
   on the bench against the redacting shim (sec review 2026-11-20). The
   2026-11-24 Zwift rides do not cover it: their log ran at level 1, which
   logs message ids only (none of the 33 MB holds key bytes). The masking
   is level 2.
+- [ ] **Treadmill machine range on a real deck** (sec review 2026-11-22,
+  merge 88507c6). FE-C page 51 grade clamps to `TREADMILL_MIN/MAX_INCLINE_DECI`
+  and page 71 answers PASS; an out-of-range FTMS set incline/speed is refused.
+- [ ] **Bridge long press on air** (2026-11-24, wip/s24-bridge-prox). A
+  `CONFIG_ANT_DONGLE_PAIRING_LONG_PRESS_MS` press evicts the most recently
+  bound sensor even while it tracks; repeated presses walk back, a fifth in
+  one window is refused. Needs a hand on the button. Also unrun: proximity
+  search failing closed with no RSSI (the TI always reports it).
+- [ ] **udev rule on a device.** `host/linux/70-radiant-ant.rules` (fb5914d)
+  passes `udevadm verify` but was never tried with a dongle plugged in.
 - [ ] **Nordic report on MPSL assert 69:108.** A draft is in
   `archive/benchmarks/2026-11-15-assert-69108/nordic-report-draft.md`; posting
   it is your call. DevZone thread 128550 reports the same `69, 108` from
@@ -179,6 +193,25 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
   UNVERIFIED under X_AUTH. Candidate fix: hand the sweep to another searching
   channel's slot without a gap; needs the scan and sweep regression checks.
   Background-scan rigs (the Zwift model) never hit this.
+- [ ] **A foreign slave's request rounds may deafen a pinned slave for 8 slots**
+  (low; mechanism unknown). Seen on HR #11625 in
+  `captures/zwift-20261125-212555.pcap` (Pro Micro, 65261e6).
+  - ch3 went to search 12 times in about 250 s. Each time it missed exactly 8
+    slots at a steady -52..-60 dBm, then recovered on the first slot after the
+    GTS. The gaps between drop-outs are multiples of about 10.86 s. Loss
+    outside these runs is about 4.7 %.
+  - Suspected trigger: a slave, presumably the Garmin watch paired to the
+    strap, sends a request (B3=0xA2, page 0x46 asking for page 0x73). It goes
+    2.25 ms after the strap's frame, in rounds of 4 retries every 10.8-11.1 s.
+    The strap keeps transmitting through every round
+    (`archive/captures/radio/2026-11-25-legacy-hrm-sniff.log`). In the pcap the
+    first drop-out started on the slot right after one round the scan heard
+    (38.2 s).
+  - Ruled out: re-anchoring on a non-opener, ACKing or delivering the 0xA2,
+    slot crossings, and pending FE-C acks.
+  - Next: a ride with the watch's HR sensor off as a control. Then a bench
+    repro: a pinned RadiANT slave, with a second slave (the Garmin stick)
+    sending acknowledged data to the same master every 10 s.
 
 # TI (CC26xx)
 
@@ -215,23 +248,15 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
 
 # FE-C coverage
 
-- [ ] **Simulator gaps** (`radiant_profile_fec_tx.c`, `apps/trainer`). Page 55 is refused
-  on request (`radiant_profile_fec_tx_request()` has no USER_CONFIG case). The page-70
-  "reply acknowledged" bit is decoded but never acted on. A page 71 is sent in
-  reply to a page 70; check that against the spec.
-  *Shared half done 2026-11-28 (wip/mixed-p4):* page 55 is served on request
-  (`radiant_profile_fec_tx_set_user()`); `radiant_profile_fec_tx_handle_request()`
-  honours byte 5 as FE-C defines it (SS10.3 [MD_0006]: an FE never sends
-  acknowledged messages, so the reply is broadcast, the requested count times;
-  0x80 sends 4; 0x00 is ignored; command type 1 only); and per SS8.12.3.1 a
-  page 70 is never answered with a page 71. apps/smart_trainer uses it.
 - [ ] **apps/trainer and apps/treadmill still answer page 70 with a page 71**,
   which SS8.12.3.1 forbids ("shall NOT be set to the value of a request
   message data page"), and it overwrites the status a controller asks page 71
   for. Both also answer an unsupported control page with NOT_SUPPORTED (2),
   which Table 8-48 says the FE "shall not use" (SS8.12.3.1: ignore it), and
   count page 55 and page 70 in the page-71 sequence number (SS8.12.3.2 counts
-  supported commands). Fix: call `radiant_profile_fec_tx_handle_request()` and
+  supported commands). The shared FE-C TX code was fixed 2026-11-28
+  (wip/mixed-p4) and apps/smart_trainer uses it. Fix: call
+  `radiant_profile_fec_tx_handle_request()` and
   skip the answer and the sequence for 70 (and 55). Left alone in Phase 4:
   changing apps/trainer's behaviour was out of scope (owner call), and the
   treadmill's main.c was outside Phase 4's files.
@@ -240,6 +265,101 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
   trainer's page 71.
 
 # Security
+
+## Review of b28680f on 2026-11-25
+
+Static review against the 2026-11-22 baseline (`8b7e0c3`). The five shipping
+images use the USB RadiANT backend. The security overlay, host tools and
+treadmill have different exposure, identified below.
+Fixed for 1.3.0 and removed here (local master, 2026-11-25): acquiring keeps
+the message kind, a tracked window counts as heard only after decode, release
+trust before tag code (`verify-tag`), the pinned attestation check, empty
+replays fail, and FTMS Stop/Reset report actuator failures.
+
+### Opt-in firmware and host verification
+
+- [ ] **Keep a supplied key mandatory on wildcard verifier channels.**
+  Live verification defaults the device number to zero (`ant_verify.py:2446`).
+  With a key, `make_verifier()` prints a note and returns `None` for that
+  channel (line 2477). The analyzer then takes a plain telemetry descriptor
+  through the keyless path (line 805), reports CLEAR and omits the attestation
+  check. This reopens the host side of the plain-descriptor issue for wildcard
+  runs. Reject a keyed wildcard before opening the device, or wait for the
+  resolved sender ID before accepting or reporting any schema or samples.
+- [ ] **Require fresh evidence for the host's attestation verdict.**
+  `CompatVerifier.verdict()` (`ant_verify.py:435`) accepts a previous Tier I
+  or Tier II success as long as no explicit failure was counted. Continued
+  traffic after attestations cease can still pass. With `--attest-window`,
+  even a run with zero verified data windows can pass its attestation check
+  on Tier I identity alone (line 1502). Enforce the requested tier and use
+  sample times to apply the firmware freshness horizon
+  (`radiant_sec_compat.c:805`). Keep historical successes in the counters.
+- [ ] **Bound the host's Tier II receive buffer.** `CompatVerifier.feed()`
+  appends every non-tag payload to `pending` (`ant_verify.py:253`). Only
+  receipt of a Tier II tag clears it (line 378), even when Tier II is disabled.
+  A long Tier I-only session retains the whole payload history for a check
+  it will never perform. Skip buffering when disabled. When enabled, retain
+  only the permitted window and an overflow flag, as the firmware does.
+- [ ] **Keep rejected Tier II tags from steering host counter reconstruction.**
+  `ant_verify.py:398` sets `windows_seen` from the received window index
+  before checking the covered length or MAC. Later genuine tags can be
+  checked against the wrong full index after the low byte wraps. The firmware
+  derives its expected index from the anchored receive time
+  (`radiant_sec_compat.c:1175`). Use a trusted baseline for reconstruction
+  and keep observations used to count loss separate from that baseline.
+- [ ] **Attribute secure RX queue loss to the channel that lost the packet.**
+  In a multi-channel security build, `radiant_sec_rx_ingest()` evicts the
+  oldest entry from the shared queue but charges `dropped_policy` to the
+  incoming channel (`radiant_sec.c:1434`). Traffic on one channel can evict
+  another channel's packet without the loss appearing in the latter's
+  `0xF4` status. Charge the evicted entry's channel and check the per-channel
+  counts when the head and incoming entry belong to different receivers.
+- [ ] **Prevent stale sender metadata from matching a new secure delivery.**
+  The eight-entry search metadata cache stores only the low 32 bits of a
+  microsecond timestamp and survives stack reset. `radiant_sec_deliver()`
+  consults it for tracked deliveries too (`radiant_ant.c:713,767`). After
+  about 71.6 minutes the same timestamp value recurs. A surviving entry can
+  then attach another sender's ID and RSSI to the new payload. Bind metadata
+  to the queued reception or use a full timestamp with explicit validity and
+  synchronized reads. Check both clock wrap and delivery after reset.
+
+### Host diagnostics and device selection
+
+- [ ] **Record the sender ID with each received sample.** In `--record`
+  mode, `ant_verify.py:1784` saves the channel with each payload and keeps
+  only the latest extended sender ID per channel. At line 2630 the exporter
+  applies that final ID to every earlier record on the channel. If a wildcard
+  channel reacquires a different sensor, replay attributes the first sensor's
+  measurements to the second. Capture the extended ID at receipt, with a
+  pinned-ID fallback only for a channel explicitly bound to that device.
+- [ ] **Require an explicit whole-hub USB capture.** When the caller supplies
+  `-Interface`, `cap_zwift.ps1:271` searches only top-level devices. If
+  nothing matches, line 284 selects every device even when `-All` was
+  omitted. A capture intended for one dongle can record unrelated devices'
+  USB traffic. Use the same addressable-device test as automatic discovery
+  and stop on a missing or ambiguous match unless the caller requested `-All`.
+- [ ] **Redact private keys in decoded USB traces.** The default text export
+  writes the entire body of every valid frame, including root-key and
+  private-scalar provisioning messages (`tools/decode_pcap.py:876,879`).
+  Sharing the decoded text can disclose keys even without sharing the pcap
+  or selecting `--raw`. Apply the shim's key-message rules to both directions
+  and suppress ambiguous recovered bytes. Distinguish sensitive raw output
+  from a shareable export and check both with synthetic key material.
+- [ ] **Accept private compat roots outside the command line.** Both
+  `ant_verify.py:2325` and `ant_sim.py:1289` accept a custom root as literal
+  hex in `--compat-key`. A real group root can remain in shell history or be
+  visible to process inspection. Provide a non-echoing prompt or protected
+  input stream for private roots and keep demo examples on the public test key.
+- [ ] **Revalidate the Zwift shim's held port on a new open.**
+  `open_port()` succeeds on an existing handle when selection now fails or
+  opening the newly selected port fails (`dsi_siusbxp.c:430,447`).
+  `SI_GetNumDevices()` also reports one in that state (line 540). A new
+  session can send writes, including key commands, through a still-live
+  previous handle after selection changes to a different, unavailable port.
+  Reuse a handle only when it matches the current unambiguous selection.
+  Cover selection changes while an existing handle is held.
+
+## Earlier open items
 
 - [ ] **Two live channels under one root and one device number** (v2, protocol
   change; sec review 2026-11-14 item 5). Refused today. Allowing it needs the
@@ -263,91 +383,26 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
   old root is destroyed** (sec review 2026-11-14 item 7b). Fail-closed by
   reading. Test it when an opaque (PSA) backend lands; the portable backend
   cannot reach the branch.
-- [x] **A device-number change keeps queued ciphertext** (latent; reviewer,
-  2026-11-22). `radiant_sec_try_devnum()` (`radiant_sec.c`) changes the device
-  number, which is part of the nonce, and resets the verify state, but does not
-  purge the receive queue. A page queued under the old number would be
-  decrypted with the new one and delivered as garbage. Nothing in production
-  calls it yet. Fix: `q_purge(ch)` there, with a red test like the 2026-11-21
-  epoch/policy purge tests.
-  *Done 2026-11-24 (wip/s24-sec-host-api):* `radiant_sec_try_devnum()` purges the queue;
-  red test `test_a_new_devnum_candidate_drops_ciphertext_still_queued`. The
-  2026-11-21 "deliberately not purged" had no recorded reason (that item named
-  epoch and policy only, with 32 B of text left); try_devnum already dropped
-  the held windows, so the queue was the inconsistency. Costs 0 B in the
-  dongle: nothing in production calls it.
-- [x] **`rx_process()` returns silently when `advance_epoch()` fails** (headroom
-  or ceiling; low; sec review 2026-11-17 item 3). Nothing is counted.
-  *Done 2026-11-24 (wip/s24-sec-host-api):* counted in `dropped_replay`, the
-  "time-inconsistent" half of 0xF4 [18..19] (+4 B in `radiant_sec_pump`); test
-  `test_a_wrap_the_receiver_cannot_take_is_counted`.
 - [ ] **Host Tier I announcement check** (low, host tool; sec review 2026-11-17
   item 6). The host checks an announcement at the last verified Tier I counter,
   but the firmware tags at the clock's interval index. An announcement whose
   Tier I page was lost, or sent before it, fails on the host.
-- [x] **Recovering a node whose K_dev record is corrupt** needs a partition erase
-  or a separate delete API, because provisioning refuses by design (low; sec
-  review 2026-11-17 item 7).
-  *Done 2026-11-24 (wip/s24-node-ident):* `radiant_node_ident_wipe()` deletes
-  every identity record (K_dev first, so a wipe cut short is still refused at
-  boot and a second wipe finishes) through the new seam call
-  `radiant_node_nvm_delete()`, which clears a record that does not load too;
-  the next boot is a first boot with a new K_dev. It is also the Tier 1
-  factory reset ADR 0020 now names. No application wires a trigger to it yet
-  (a product decision: button, shell command). Tests:
-  `test_a_wipe_clears_a_corrupt_k_dev` and four more in `test_node_ident.c`.
 - [ ] **Escape binding labels in MQTT discovery JSON before any path sets one**
   (deferred 2026-11-20: not reachable today, since the only production bind
   passes a NULL label). Whoever adds editable labels must first add a bounded
   JSON string encoder in `compose_discovery()` (`mqtt_sink.c`) and a round-trip
   test through a JSON parser.
-- [x] **Bind the Zwift shim to the intended serial device** (deferred; sec review
-  2026-11-21). With no explicit port, the shim takes the first CP210x registry
-  entry and falls back to COM15. It then forwards host writes there, key-setting
-  messages included. Remove the COM15 fallback, remember a user-selected device
-  instance or serial number, and report no device when the selection is absent
-  or ambiguous (`tools/zwift_shim/shim_util.c`, `dsi_siusbxp.c`).
-  *Done 2026-11-24 (wip/s24-zwift-shim):* no registry guess and no COM15
-  fallback. `shim_select_port()` (new `shim_port.c`) takes `RADIANT_ANT_COM`
-  (COM1..COM999 only) or `RADIANT_ANT_DEVICE` (a USB serial number or device
-  instance id of the port or a device above it, resolved against present
-  ports with cfgmgr32 each enumeration); none, unusable, ambiguous (an
-  XDS110's serial names both its ports) or the two disagreeing reports no
-  device, with the reason and the candidates logged once per change.
-  Installer `-Device` and `-ListDevices`; `-Port` and the user's pinned
-  `RADIANT_ANT_COM=COM11` work unchanged (bench PASS on the TI, also by
-  instance id). Tests: `ShimSelectTest`.
 
 # Matter bridge
 
-- [x] **"Absent vs unreadable" high-water mark is only partly closed**
-  (reviewer, 2026-11-22). Zephyr's `settings_load_subtree_direct()` drops
-  backend read errors, so a fault that hides the stored `br/brd_ep_hw` entry
-  still reads as Absent, and the max(restored)+1 fallback can reuse an
-  endpoint id. Find a way to tell the two apart (a backend that reports
-  iteration errors, or a second marker key). Until then, correct the comment
-  in `bridge_storage_manager.cpp` (`LoadEndpointHighWater()`, ~:414-417), which
-  claims `HasEntry()` separates a missing key from a read error; it cannot
-  when the fault hides the key.
-  *Done 2026-11-24 (wip/s24-node-ident):* a second marker key, the same
-  pattern as the node-identity format marker. `br/brd_ep_mk` (one byte) is
-  written only once the mark is in storage (`EndpointHighWater::NeedsMarker()`:
-  after a successful `StoreEndpointHighWater()`, or by a load that finds the
-  mark Valid on an unmarked store), and `Classify()` takes whether it exists:
-  a missing mark beside the marker is Unreadable (new ids deferred), and only
-  neither key is the legacy fallback. The comment is corrected (HasEntry()
-  iterates the same backend, so a hidden key reads as missing there too).
-  `matter_storage` +5 (hidden mark on a marked store does not reuse, one
-  marker write per store, upgraded store marked at boot, lost marker
-  rewritten, failed marker write retried) plus marker rows in the classify
-  test; red on the codec with the marker ignored. `bridge_storage_manager.cpp`
-  and `bridge_manager.cpp` compile-checked against an nRF54L15 Matter build's
-  flags only (no Matter image built or run). Open, owner call: a lost mark
-  never comes back, and nothing in this image clears the bridge store short of
-  a settings-partition erase (CHIP's factory reset here deletes only `mt/`,
+- [ ] **A lost endpoint high-water mark never comes back** (owner call; from
+  the 2026-11-24 `br/brd_ep_mk` marker fix). Once the mark reads Unreadable,
+  new ids stay deferred, and nothing clears the bridge store short of a
+  settings-partition erase: CHIP's factory reset deletes only `mt/`,
   `CONFIG_CHIP_FACTORY_RESET_ERASE_SETTINGS` is off, and
-  `BridgeStorageManager::FactoryReset()` has no caller); wiring that call into
-  the Matter factory reset would give the Unreadable states a recovery.
+  `BridgeStorageManager::FactoryReset()` has no caller. Wiring that call into
+  the Matter factory reset would give a recovery.
+
 
 # Backends: shared HAL contract layer
 
@@ -485,125 +540,14 @@ group.
 
 ## Medium
 
-- [x] **A keyed receiver accepts a wholly plain descriptor set** (library;
-  radio peer without the key). `radiant_profile_desc_rx_take_auth()`
-  (`radiant_profile_telemetry.c` ~:994) returns success without verifying anything when
-  frame 0 has no transform bit, and `radiant_profile_desc_may_decode_data()` (~:113)
-  then allows decoding. An attacker who sends a complete plain set with the
-  same schema id makes the receiver read genuine, correctly MAC'd data pages
-  through a forged schema, which is the case `docs/radiant-security.md` 5.3
-  exists to stop; 7.6 (~:1600) says a changed transform bit fails the tag.
-  `tools/ant_verify.py` (~:803) has the same gap. Fix: when a key is supplied,
-  or a sealed set was authenticated before on this channel id, refuse a set
-  without transform bits (`-EBADMSG`, data not decoded). Add a red test, mirror
-  it in the host tools and correct 7.6.
-  *Done 2026-11-23 (merge 09edcff, wip/s22-desc-plain):* `take_auth()`
-  returns `-EBADMSG` for a set with neither X_CONF nor X_AUTH (reserved-bit
-  only included); a receiver-side `keyed` field (never encoded) makes
-  `may_decode_data()` refuse a keyed-but-unauthenticated descriptor even if
-  the caller ignores the return code. The "sealed before on this channel"
-  trigger was dropped: a key is mandatory in `take_auth()`. Residual,
-  documented: `keyed` is per descriptor, so a keyed receiver must never fall
-  back to the keyless take for that node. Mirrored in ant_pages/ant_verify
-  (`--compat-key` applies to every channel); radiant-security 5.3/7.6 fixed.
-- [x] **Treadmill: FE-C page 51 incline is clamped to the wire range, not the
-  machine's** (shipped app, physical safety; any ANT+ transmitter in range).
-  `treadmill_state_request_incline()` (`apps/treadmill/src/treadmill_state.c`)
-  clamps only to +/-100.00 %, and `apps/treadmill/src/main.c` (~:343) passes
-  the result to `treadmill_source_set_incline()`. The bonded BLE FTMS path
-  refuses anything outside `CONFIG_TREADMILL_BLE_MIN/MAX_INCLINE_DECI`
-  (`treadmill_ble.c` ~:540), and the porting guide tells integrators to set the
-  machine range through those BLE symbols, which an FE-C-only build does not
-  have. Fix: transport-neutral machine-range symbols for incline and speed,
-  enforced in `treadmill_state_request_*()`, with page 71 answering
-  REJECTED/FAIL out of range. Also bound `radiant_profile_fec_grade_to_centi_pct()`
-  (`radiant_profile_fec_tx.c` ~:62) at raw 40000; it accepts up to +455 % today.
-  *Done 2026-11-23 (merge 88507c6, wip/s22-incline-range):* owner call - sim
-  grade (page 51, BLE grade seam) clamps to the machine range and page 71
-  answers PASS; explicit FTMS set incline/speed refuse (`-ERANGE` ->
-  INVALID_PARAM). New `TREADMILL_MIN/MAX_INCLINE_DECI` and
-  `TREADMILL_MAX_SPEED_CENTI_KPH` (no BLE dependency) replace the removed
-  `TREADMILL_BLE_*` range symbols; FE-C-only builds now narrow too. Raw grade
-  40001..65534 clamps to +200.00 %. **Owner step:** a real deck.
-- [x] **Matter: a spoofed FE-C equipment type drives one flash write per second
-  per endpoint, with no bound** (Matter image; radio transmitter).
-  `ant_matter_note_sample()` (`ant_bridge.cpp` ~:1175) sets `labelDirty` on
-  every equipment-type change, and the 1 Hz flush (~:838) then calls
-  `PersistRowLabel()` -> `StoreBridgedDevice()` for every row of the source,
-  with no compare against the stored label and no rate limit. A transmitter
-  using a bound trainer's channel ID and alternating page 16 between two types
-  wears the settings partition, which also holds fabrics and the Thread
-  dataset. `docs/radiant-bridge.md` (~:1463) calls the rename cost bounded per
-  boot. Fix: persist only when the composed label differs from the stored one,
-  accept a subtype only after several identical page 16s, and cap persisted
-  renames per source. Correct the doc. `mqtt_sink.c` (~:1066) re-arms retained
-  discovery on the same flip (only with `PROFILES_EXTRA` on the MQTT image).
-  *Done 2026-11-23 (merge 3d10312 + 6cb4e1d, wip/s22-fec-type-wear):* the
-  power adapter posts the first page 16 after bind at once and a type change
-  only after 4 identical page 16s; Matter persists a label only when its
-  FNV-1a hash differs from the stored record's, and at most 4 renames per
-  source per boot (`LabelPersist`, every rename trigger shares the budget);
-  MQTT caps subtype re-arms the same way. Matter image +732 B flash, +328 B
-  RAM (98.1 %). Accepted: a spoofer whose page 16 arrives first after a bind
-  can set the name (name integrity, not wear). The MQTT cap has no test (no
-  mqtt_sink suite). **Owner step:** L15 Matter bench of the ant_bridge.cpp
-  wiring (creation/adoption seeding, flush decision), untestable on native_sim.
-- [x] **Release: shipping rows restore compiler, ccache and pip caches written
-  by ordinary master CI runs.** `release.yml` (~:374) restores
-  `ccache-core-<index>-` from any earlier run, and
-  `action-zephyr-setup@cc223fe` caches the Zephyr SDK under a key with no
-  content hash plus a pip cache. Code execution in any default-branch job at
-  any earlier time (an unhashed PyPI package, the lychee binary in the weekly
-  linkcheck) can therefore plant a compiler or object files that the tag build
-  ships with a matching `.sha256`. Fork PRs cannot (their caches are scoped).
-  Fix: no cache restore in the five shipping rows (`enable-ccache: false`, skip
-  "Cache ccache" on tags, `-DUSE_CCACHE=0`), and install the SDK there with
-  explicit pinned-URL-plus-sha256 steps.
-  *Status (wip/s22-release-pins):* all of `build-core` is now cache-free (no
-  `actions/cache`, no setup action, `-DUSE_CCACHE=0` plus `CCACHE_DISABLE=1`,
-  because the -D does not reach the sysbuild image), linted in
-  `tools/test_ci_actions.py`. Left: the non-shipping release jobs still use
-  `action-zephyr-setup` and their caches; an owner `workflow_dispatch`.
-  *Merged 2026-11-23 (f45a4eb).*
-- [x] **Release: the shipping rows' toolchain is not pinned.** The same action
-  downloads the Zephyr SDK with `wget` and no digest, installs the latest
-  `west`, and installs Zephyr's open-range requirements unhashed. `west.yml`
-  pins sdk-nrf by tag (`revision: v3.4.0`, `import: true`), and the imported
-  manifest pins by tag too. The hash lock from 2026-11-21 covers only the
-  Matter rows, which do not ship. `SECURITY.md` says the workflow pins the
-  toolchain. Fix: pin `west.yml` to the v3.4.0 commit SHA (or build tags from a
-  committed `west manifest --freeze`), set `west-version`, and use a
-  hash-locked requirements file and a sha256-checked SDK in the shipping rows.
-  *Status (wip/s22-release-pins):* `west.yml` pins nrf by SHA, `build-core`
-  builds from `.github/west-release-frozen.yml`, installs
-  `.github/release-build-requirements.txt` with `--require-hashes`, and checks
-  the SDK and toolchain digests; `SECURITY.md` lists what is not pinned (runner
-  image, setup-python's interpreter and pip). Left: the same for the
-  non-shipping jobs if wanted; an owner `workflow_dispatch`.
-  *Merged 2026-11-23 (f45a4eb).* Dry-run on Bluefin: Feather RGB, Pro Micro,
-  nRF52840 Dongle (with DFU package) and nrf54l15dk rows build with the
-  locked set. actionlint (first run) flags two older findings outside
-  `build-core` near release.yml :1601 (`matrix.extra_cmake` undefined; SC2206).
-- [x] **New USB stack: each suspend/resume leaves one more bulk-OUT buffer
-  armed** (USB_NEXT images only, none shipped; any host that suspends the bus).
-  `usb_ant_class_next.c`: `USBD_MSG_SUSPEND` (~:454) clears `rx_armed` without
-  dequeuing the buffer `arm_rx()` queued, and `USBD_MSG_RESUME` (~:446) arms
-  another. The extra buffer defeats the NAK back-pressure, so `ant_request()`
-  (~:296) discards a host packet when the ring is full, and after about 30
-  cycles the 32-buffer pool is empty and every reply fails until a bus reset.
-  The legacy transport cancels transfers on suspend. Fix: leave `rx_armed`
-  alone on suspend, or `usbd_ep_dequeue()` the OUT endpoint there. Add a
-  suspend case to `tools/bench_usb_stall.py`. Fix before the USB_NEXT move.
-  *Done 2026-11-23 (merge 5a29753, wip/s22-usb-suspend):* suspend/resume no
-  longer touch `rx_armed`/`rx_backpressured` (udc_nrf keeps queued buffers
-  across suspend; only endpoint disable dequeues). On Linux the leak never
-  lost a reply: the kernel resets the device after the failed post-resume
-  GET_STATUS, which dequeues the leak, so `bench_usb_stall.py
-  --suspend-cycles` (root, Linux) fails on host resets. Feather A/B/A: unfixed
-  reset at cycles 17 / 29+58, fixed 0 resets in 60. The 0x57 UF2 reboot
-  request now also works on USB_NEXT (vendor-to-device only).
+- [ ] **Release: the non-shipping jobs still restore caches and use unpinned
+  inputs** (low; leftover of the cache and pin fixes merged in f45a4eb).
+  `build-core` is cache-free and hash-locked; the other release jobs still use
+  `action-zephyr-setup` and its caches. actionlint also flagged two older
+  findings near `release.yml` :1601 on 2026-11-23 (`matrix.extra_cmake`
+  undefined; SC2206).
 - [ ] **USB_NEXT: the first request after an open is usually lost** (found
-  2026-11-23 doing item 6 above). USBD ignores a repeat SET_CONFIGURATION
+  2026-11-23 fixing the USB_NEXT suspend/resume buffer leak). USBD ignores a repeat SET_CONFIGURATION
   (`usbd_ch9.c` ~:142), so the device keeps its data toggles, while Linux
   turns libusb `set_configuration()` into `usb_reset_configuration()` and
   resets the host's. `ant_probe.open_device` sends it on every open: 9 of 10
@@ -612,7 +556,7 @@ group.
   re-run the configuration) or skip the redundant SET_CONFIGURATION in the
   tools. Fix before the USB_NEXT move.
 - [ ] **USB_NEXT: `arm_rx()` check-then-set race** (reviewer 2026-11-23,
-  older than item 6). RESUME's `arm_rx()` (system workqueue) and
+  older than the suspend leak fix). RESUME's `arm_rx()` (system workqueue) and
   `usb_ant_resume_rx()` (bridge thread) both test then set `rx_armed`;
   `usbd_ep_enqueue` can yield between, leaving one extra buffer that defeats
   NAK back-pressure. A plain CAS with rollback can leave OUT unarmed for good
@@ -638,39 +582,6 @@ group.
 
 ## Low
 
-- [x] **Keyed scan channel: X_AUTH tags can be guessed at air rate.** A scan
-  offers every CRC-valid frame to `radiant_sec_rx_ingest()`
-  (`radiant_search.c` ~:1028, `radiant_ant.c` ~:1506), `rx_floor` is 0
-  until something verifies, and a closed window can be reopened and judged
-  again without limit (`radiant_sec.c` ~:1654-1671). An injector sends a chain
-  of 2-frame windows, each a 16-bit guess for the one before, so the expected
-  cost at W=2 is about 131,000 frames rather than the 9.1 hours of
-  `docs/radiant-security.md` 7.5, which assumes one attempt per slot. 3.2
-  (~:484) says nothing sent to a keyed scan verifies. The frame rate of a scan
-  was not measured. Fix: refuse X_AUTH with W=2 on a scan (or force W>=4), or
-  budget failed windows per period; correct 3.2 and 7.5.
-  *Done 2026-11-24 (wip/s24-scan-xauth):* a per-channel budget of failed
-  judgements in `rx_close_window()`: a comparison that ran and failed moves
-  `rx_judge_tat` W channel periods on from max(itself, the closing packet's
-  t_sync), a pass moves it to that max (keeps the 32-bit value fresh), and no
-  comparison runs while it is more than W periods ahead (one spare); a refused
-  window is `unverified`. That is the one-guess-per-W-periods
-  rate a tracked channel's one frame per slot already imposes, so 7.5's 9.1 h
-  now holds on every channel kind and the rule needs no scan-mode knowledge in
-  radiant_sec. Refusing W=2 on a scan was rejected: radiant_sec does not know a
-  channel is a scan, and W>=4 at air rate is still far below its documented
-  bound. A tracked channel (rx_floor 0 or not) was never exposed: it hears one
-  frame per slot, so the budget never binds there; the reopen itself still
-  works after a verify, above the floor, so rx_floor was not the enabler. A
-  genuine stream only fails a comparison when a whole window is lost (at most
-  once per 2W periods), so it never meets the budget: test at 5-20 % loss
-  with whole-window losses and +/-200 us jitter, W=2/4/8, verifies exactly
-  the windows it did before. Reachable on the dongle only in a `security.conf`
-  build (not a released image): 0x42 with extended assignment 0x01, then
-  0xF1/0xF2/0xF3. 3.2 and 7.5 corrected; no host tool models the window
-  judgement (`tools/ant_verify.py` judges telemetry auth frames, not this).
-  Scan frame rate still not measured: with the budget the bound no longer
-  depends on it.
 - [ ] **Private-mode receiver accepts a replayed SWITCH/RETURN announcement for
   the rest of the Tier I interval** (library). `rx_take()`
   (`radiant_profile_private.c` ~:768) has no floor on the last verified announcement,
@@ -695,54 +606,6 @@ group.
   coin-cell receiver armed indefinitely. The 2026-11-20 fix bounded banking,
   not this. Fix: top up on a fresh accept and on the first one or two
   duplicates of a sequence only.
-- [x] **"Period before epoch" is documented as a refusal and is not enforced.**
-  `radiant_ant_sec_epoch_set()` (`radiant_ant_sec.c` ~:193) only checks
-  `radiant_channel_period_get()`, which cannot fail for a valid channel; there
-  is no period-set flag, so an unset period binds as the default 8182.
-  `radiant_sec_set_epoch()` caches the period (`radiant_sec.c` ~:811) and
-  `radiant_ant_channel_period_set()` has no security hook, so a later 0x43 leaves the
-  slot counter running at the old rate: a master re-sends old ciphertext or
-  skips counters (no nonce reuse; the `tx_last_idx` guard holds), and a
-  receiver's counter drifts. `docs/radiant-security.md` 9, `radiant_ant.h`
-  (~:1144) and the header of `test_api_sec_host.c` all claim the refusal. Fix:
-  a `CHF_PERIOD_SET` flag checked by 0xF3, and refuse a 0x43 that changes the
-  period while the channel has an epoch. Add both tests.
-  *Done 2026-11-24 (wip/s24-sec-host-api):* `struct chan`'s flags byte is full, so the flag
-  is `radiant_ant_sec_period_mask` (bit per channel, set by an accepted 0x43,
-  cleared on assign). 0xF3 without it is CHANNEL_IN_WRONG_STATE; a 0x43 that
-  changes the period under an epoch is refused the same way (same period, a new
-  root or an unassign lifts it), in `radiant_ant_sec_rebind()` under api_lock.
-  The only host tool sending 0xF3 (`ant_features.py` keyed scan check) now sends
-  0x43 first. Docs 9, `radiant_ant.h`, the test header and the 0xF3 wire text
-  updated. Tests `test_sec_host_an_epoch_needs_the_period_set_first`,
-  `test_sec_host_a_period_change_is_refused_under_an_epoch`.
-- [x] **Re-numbering a keyed master keeps the old device number in the keys and
-  nonce.** `radiant_sec_set_key()` stores `base_devnum` once (`radiant_sec.c`
-  ~:647); `radiant_ant_channel_id_set()` is a bare forward, and 0xF4 reports neither
-  number. After close, 0x51, open, the master is on air under the new number
-  with keys for the old one, and the host may believe (root, old number) is
-  free for another channel. Fix: on a master with a security context, refuse a
-  0x51 whose device number differs from `base_devnum`, or report the bound
-  number in 0xF4. (A receiver re-wildcard keeping its key is intended and
-  tested.)
-  *Done 2026-11-24 (wip/s24-sec-host-api):* the refusal - a keyed master's 0x51 to any
-  other number (0 included) is CHANNEL_IN_WRONG_STATE; the same number with new
-  device/transmission types is accepted; receivers are not checked. Test
-  `test_sec_host_a_keyed_master_refuses_a_new_device_number`.
-- [x] **The 0xF3 monotonic gate is cleared by SYSTEM_RESET, unassign, and a
-  0xF2 with a different root or number.** Root A -> B -> A, or number X -> Y ->
-  X, then accepts an epoch already used under A. The comment at
-  `radiant_sec.c` (~:653) says any epoch is safe after a new root "because no
-  nonce under the new keys was ever used", which is false for that sequence,
-  and the docs say the gate holds "within a power cycle". The host's duty to
-  persist its last epoch covers it. Fix: correct the comments and 3.5;
-  optionally keep a small RAM table of {key check value, number, highest
-  epoch} across those three events.
-  *Done 2026-11-24 (wip/s24-sec-host-api):* comments (`radiant_sec.c` set_key and
-  set_epoch, `radiant_sec.h`, `radiant_ant.c` reset) and docs 3.5 now say the
-  gate holds only while a channel keeps its root and number, and that the
-  authority's persisted floor is the guarantee. No RAM table (not wanted this
-  round).
 - [ ] **Compat Tier I, locked receiver: an unauthenticated page moves `wraps`,
   the epoch and `K_auth` before its MAC is checked** (library).
   `rx_tier1()` (`radiant_sec_compat.c` ~:1053) calls `apply_wraps()` on the
@@ -753,39 +616,6 @@ group.
   follows. Fix: use the trial-key path for the locked branch too, and commit
   wraps only on a matching tag. Extend
   `test_a_forged_first_page_fails_once_and_moves_nothing` to a locked receiver.
-- [x] **Node identity: a record that reads as absent is taken as 0** (library;
-  storage fault or local flash write). `radiant_node_ident_boot()` ignores `present`
-  from `load_u32()` (`radiant_node_ident.c` ~:447, :465, :488). If `radiant/epoch`
-  alone is lost, the epoch falls back to the boot counter, which is about half
-  of N, so an epoch already used is used again with the counter at 0 (keystream
-  reuse under X_CONF). Zephyr's `settings_nvs.c` (~:157-191) deletes a setting
-  whose name or value entry fails to read and never calls the handler, so a
-  fault reads as absent, and a lost K_dev is silently re-provisioned, which ADR
-  0020 meant to exclude. Same root cause as the Matter high-water item. Fix:
-  cross-check the records at boot (EIO when K_dev is absent but a counter is
-  present, or when N is absent with a non-zero boot counter), and gate the
-  "older image has no N" migration on a format marker.
-  *Done 2026-11-24 (wip/s24-node-ident):* a fifth record, the format marker
-  `fmt` (u32 = 1), is written after every other record (by provisioning, and
-  by the boot that completes an older image's store). Boot and the same-key
-  provisioning retry load all five and check the present set against a table
-  (comment above `records_consistent()` in `radiant_node_ident.c`): K_dev
-  absent is a first boot only beside an empty store; with the marker every
-  record is mandatory; without it the older-image and interrupted-write sets
-  still boot (the boot creates a missing pairing counter, N, then the
-  marker), except a pairing counter or N without the boot counter. Every
-  refused set is EIO, writes nothing and draws nothing, on every boot until
-  wiped. Recovery: new `radiant_node_ident_wipe()` (deletes K_dev first, the
-  marker last, each confirmed; a wipe cut short still boots EIO and a second
-  wipe finishes) over a new seam call `radiant_node_nvm_delete()`.
-  `test_node_ident.c` +16: one per lost record, the marker cases, all 32
-  present/absent combinations in an explicit `record_table[]`, and five wipe
-  cases (every cut point, a corrupt K_dev). Red on the old code: 18 failures
-  per unit scenario (the 16 plus two updated cases). ADR 0020 amended (trigger
-  rule, Tier 1 reset), radiant-security.md 3.5 and section 4 updated. A double
-  fault (the marker and a counter both lost) still reads as an older image's
-  store; the NVS backend can also roll a record back to an older value when
-  its newest ATE is corrupt, which this does not detect (not a new exposure).
 - [ ] **`radiant_node_ident_wipe()` deletes K_dev but does not erase it**
   (review 2026-11-24; owner call). On NVS a delete appends a deletion entry,
   so the old key stays in flash until garbage collection erases its sector,
@@ -793,35 +623,10 @@ group.
   Overwriting with zeros first does not help: NVS is append-only. The fix is
   to erase the storage partition (`nvs_clear()` on the settings backend's
   file system, or `flash_area_erase()`), which also drops Bluetooth bonds and
-  Matter fabrics. Decide whether the product's factory reset does that.
+  Matter fabrics. Decide whether the product's factory reset does that, and what triggers
+  the wipe (button, shell command).
   Nothing calls the wipe yet, so nothing is exposed today. The header, ADR
   0020 and radiant-security.md Tier 1 now say "deleted, not erased".
-- [x] **A search record goes live before its filter is written.**
-  `begin_common()` (`radiant_search.c` ~:582) sets `active` first and `want`
-  last, in thread context with no critical section, and `handle_ok()` (~:1043)
-  reads them from the radio interrupt. A zeroed record is a full-wildcard
-  ACQUIRE, so a frame landing in that window makes a pinned channel acquire an
-  arbitrary device, or turns a scan channel into a tracker. The window is a few
-  instructions per search start. Fix: build the record in a local and publish
-  it inside `radiant_event_crit_enter()` with `active` last; guard the memset
-  in `radiant_search_end()` the same way.
-  *Done 2026-11-24 (wip/s24-search-races):* as proposed; `seen_find()` takes
-  the frequency as an argument because begin now asks before the record is
-  published. The torn instant is two plain stores apart, so no single-threaded
-  test reaches it: `test_event.c`'s crit hook now runs a probe at each edge of
-  the section, and `test_begin_publishes_the_record_whole` /
-  `test_end_clears_the_record_whole` offer a frame there and check the record
-  is absent or whole (red before: the probe never ran).
-- [x] **The sweep can offer a frame to a channel that has left SEARCHING.**
-  Membership is removed after the state change (`radiant_ant.c` ~:3787
-  vs :3797; timeout ~:3239 vs the later pump), and `api_search_acquired()` has
-  no state check, so a broadcast can follow CHANNEL_CLOSED and the frame's one
-  ACQUIRE claim is spent on a dead channel. Fix: `api_search_permit()` returns
-  false unless the channel is SEARCHING.
-  *Done 2026-11-24 (wip/s24-search-races):* as proposed (a scan stays
-  SEARCHING). `test_a_channel_that_left_searching_is_not_offered_a_frame`: a
-  timed-out channel still in the sweep took the frame and posted a broadcast
-  after its timeout while the live searcher behind it stayed SEARCHING.
 - [ ] **Matter: one spoofed common page creates persistent endpoints, and
   restored endpoints that are never claimed are never removed.**
   `endpoint_get_or_add()` (`radiant_matter.c` ~:487) instantiates on first
@@ -857,166 +662,6 @@ group.
   and page-84 temperature/humidity/pressure): their old records stay as
   unreachable orphans until the bridge fills. Owner call whether to add a
   legacy-ID migration.
-- [x] **Matter: `(source, field_id)` is not unique for Environment sensors.**
-  The env temperature is field 0 (`radiant_env_adapter.h`), and the env event
-  count drives the WORN rule, which posts field 0 as OCCUPANCY
-  (`radiant_rules.c` ~:233; `RADIANT_RULE_FIELD_WORN` is 0).
-  `radiant_matter_endpoint_for()` keys on source and field id only, so WORN is
-  written to the temperature endpoint and refused, or, if WORN arrives first,
-  the endpoint becomes an occupancy sensor and temperature never appears. The
-  comment in `mqtt_sink.c` (~:138) says the ids cannot collide. Fix: key
-  endpoints and the deadband on the field type as well, or exclude device type
-  0x19 from the WORN rule. Add a test that combines the env adapter, the rules
-  and the Matter sink.
-  *Done 2026-11-24 (wip/s24-matter-ident):* both. `radiant_matter.c` keys
-  endpoints and the deadband on (source, field_id, field_type)
-  (`radiant_matter_endpoint_for()` takes the type; same symbol), and
-  `struct radiant_matter_endpoint` records `derived`. `eval_activity()` skips
-  the WORN slot for a source bound with device type 0x19 (pairing bit masked);
-  unbound sources keep it. The Matter UniqueID follows the spec's "unique per
-  bridged device, persistent, at most 32 characters": derived rows keep
-  `%08x%08x%02x` byte for byte, measured rows add `t%02x` (field type), e.g.
-  `3f2a91c40e77b21200t10` (21 characters), in `bridge_storage_codec`'s
-  `UniqueId::Format()`. So every measured endpoint stored by an older build
-  (env temperature, page-84 temperature/humidity/pressure) is re-identified
-  once and its old record becomes an orphan (see the item above). Comments in
-  `mqtt_sink.c` and `docs/radiant-bridge.md` §9.1 corrected. Tests:
-  `test_matter.c` (both arrival orders, independent deadbands, `derived`, and
-  the `radiant_matter_combo` suite: env adapter → rules → Matter gives one
-  temperature endpoint and no WORN for a bound 0x19 source, while a bound HR
-  strap still gets WORN), `test_rules.c` (WORN skipped for bound 0x19 and
-  0x99, kept unbound and for 0x78), `matter_storage` (formatter). Red on
-  master first. Residual: on-air Matter check is an owner step.
-- [x] **Bridge pairing window binds the first device heard, and a transmitter
-  that keeps sending cannot be evicted.** `try_bind()` (`self_channels.c`
-  ~:758) has no RSSI or proximity threshold, and `radiant_self_pick_evict()`
-  skips tracking channels. Recovery is a power cycle, and on the Matter image
-  the endpoints persist. Fix: a proximity threshold for discovery, and a
-  deliberate "evict even if tracking" gesture such as a long press.
-  *Done in code 2026-11-24 (wip/s24-bridge-prox); BENCH PENDING (plan B4).*
-  radiant now enforces `0x71` proximity search at the ACQUIRE claim
-  (`radiant_search_id_filter.min_rssi_dbm`, `stats.prox_rejected`; no RSSI
-  fails closed; SCAN and tracking ignore it), one-shot as in ANT (cleared on
-  acquisition, kept on a search timeout). Bins 1..10, 1 closest, at Nordic's
-  approximate nRF51 levels -44..-80 dBm in 4 dB steps; 11+ refused; the
-  C-API custom form `0x80` + magnitude is `[inferred]`, reachable through
-  the optional third byte of `0x71` (kept, as since build 1). The capability bit
-  and the setter follow `caps.has_rssi`. The RSSI field's byte 2 reports the
-  threshold in force. Self channels: every discovery open sets
-  `CONFIG_ANT_DONGLE_PAIRING_PROX_BIN` (provisional default 3, about -52 dBm)
-  or `_PROX_DBM`; a pinned open sets 0. A long press
-  (`CONFIG_ANT_DONGLE_PAIRING_LONG_PRESS_MS`, 3000) evicts the most recently
-  bound owned sensor even while it tracks (`radiant_self_pick_evict_forced()`),
-  keeps it off the exclusion list and out of `try_bind()` until the window
-  closes, and restarts the window; repeated presses walk back. The treadmill
-  HR floor read the bins backwards (10 nearest) and now relaxes 3 -> 10 -> off.
-  Tests: test_self_policy, test_channel, test_search, test_event, test_api,
-  test_bridge_parser, treadmill hr_rx. Twister (cassandra) 9589/9589 on
-  d3f39f7. Host 0x71 on air PASS 2026-11-25
-  (`archive/benchmarks/2026-11-25-prox-search/`): 0/140 too-weak acquired,
-  140/140 strong acquired, one-shot and timeout-keeps 6/6, cap bit set, and a
-  far real HR strap never taken under bin 3 (30/30 went to the near one).
-  Default bin 3 kept; distance calibration was waived by the owner. Not on air:
-  the bridge's long press (needs a hand on the button) and fail-closed with no
-  RSSI (the TI always reports it).
-  *Review fixes 2026-11-25:* (1) a `0x71` sent to a channel already searching
-  answered OK but only applied from the next search start; it now goes into the
-  live search record (`radiant_search_set_min_rssi()`), and one sent while
-  tracking is stored for the next search. (2) The treadmill HR slave lost its
-  floor on `RX_FAIL_GO_TO_SEARCH` (the acquisition had cleared it, as ANT
-  says); it now sets it again on the first message after each acquisition.
-  (3) A long press on a full table evicted two sensors: the press edge opened
-  the window, the 1 s poll evicted an absent sensor, then the 3 s long press
-  took the newest. The ordinary eviction now waits until the press is known
-  to be short (`press_settling`). (4) A fifth long press in one window would
-  have overwritten the first eviction; it is refused instead. Not on air.
-- [x] **Owner decision: the RSSI field's byte 2 with proximity search off.**
-  radiant sent `0x00`; AN16 RSSI Extended Information section 4.3.3 (and ANT
-  MP Rev 5.1 section 7.1.1.2.3) give -128 (`0x80`) for "off".
-  *Done 2026-11-25:* the owner ruled to follow the ANT documents unless there
-  is a clearly better way, and there isn't one: 0x00 reads as a 0 dBm
-  threshold. `RSSI_THRESHOLD_CFG_NONE` is now 0x80 (`radiant_event.c`), and
-  test_event asserts it. The only host code in the repo that reads the byte is
-  the bench tool `tools/ant_prox_onair.py`, which checks it (expects -128 when
-  off since the 2026-11-25 review fix; `--off-byte 0` for older logs). A Garmin ANTUSB-m
-  can't confirm it: its RSSI field is measurement type 0x10 in 4 bytes, not
-  the AN16 type 0x20 in 3, so it has no threshold byte
-  (`archive/benchmarks/2026-11-25-garmin-rssi-byte2/`). Confirming on the
-  wire would need a receiver that reports type 0x20.
-- [x] **Zwift shim installer cannot replace an older shim, and the installed
-  one predates key masking.** `scripts/zwift_ant_shim.ps1` (~:143) treats "same
-  file length" as "ours" and refuses anything else, and `-Uninstall` (~:81)
-  deletes by name with no check. On this machine the DLL in the Zwift directory
-  is byte-identical to `tools/zwift_shim/out/` from 2026-11-15, which logs the
-  first byte of every write and has none of the 2026-11-20 masking; the source
-  is newer than both. `test_shim_log.py` loads `out/`, so it tests the stale
-  build until a rebuild. Fix: put a version marker in both DLLs (VERSIONINFO or
-  an exported symbol), identify "ours" by it for install and uninstall, then
-  rebuild and reinstall. Do this before the "Zwift shim key redaction end to
-  end" owner step.
-  *Done 2026-11-24 (wip/s24-zwift-shim):* both DLLs carry a VERSIONINFO
-  resource (`shim_version.rc`/`.h`, ProductName "RadiANT Zwift ANT shim",
-  2026.11.24.1, also in the log banner); the installer calls a file ours by
-  that resource, or by the exact SHA-256 of the installed 903718a pair, for
-  install (both checked before either is copied) and `-Uninstall` (foreign
-  files kept and reported). `test_shim_log.py` refuses to run when a source
-  is newer than `out/` or a DLL lacks the resource; `RADIANT_SHIM_OUT` points
-  it elsewhere. Rebuilt and reinstalled 2026-11-24 (2026.11.24.2 in the
-  Zwift ride logs).
-- [x] **Zwift shim: the level-2 read dump is not masked.** `SI_Read`
-  (`dsi_siusbxp.c` ~:318) logs raw hex, so a device that echoes (a console on
-  another CP210x, which is what the unbound-port item allows) puts a
-  key-setting write into the log. Also check 0x76 (128-bit network key) and
-  0x83 (store encryption key) against the ANT message spec: neither
-  `key_keep()` nor the firmware's `key_msg_keep()` lists them. Fix: run the
-  frame walk and mask over reads as well; add a read-side case to
-  `test_shim_log.py`.
-  *Done 2026-11-24 (wip/s24-zwift-shim):* ANT_DLL reads ONE byte per
-  `SI_Read` (60432 of them on 11-23), so reads are reassembled per reading
-  thread and the read that completes a frame logs it, masked like a write;
-  a frame that fails its checksum drops its whole claimed length unseen, so
-  key bytes cannot be re-read as a lucky frame. Rev 5.1 sec 9.5.2.25 (0x76,
-  [net, key 16]) and 9.5.2.36 (0x83, [op, NVM index, key 16 on a store]) carry
-  keys: added to `key_keep()`, firmware `key_msg_keep()` and
-  `protocol/ant_wire.yaml` (unbridged; excluded from the conformance run).
-  Tests: `ShimReadDumpTest`, `bridge_trace{,_sec}`.
-- [x] **Zwift shim installer runs `python.exe` from a directory other local
-  users can write.** `zwift_ant_shim.ps1` (~:168) hard-codes
-  `C:\ncs\toolchains\dcbdc366a1\opt\bin\python.exe`; `C:\ncs` grants
-  Authenticated Users modify here. Fix: take the interpreter from a parameter
-  or `$env:RADIANT_PYTHON`, or print the verify command instead of running it.
-  *Done 2026-11-24 (wip/s24-zwift-shim):* `-Python` (default
-  `$env:RADIANT_PYTHON`), run with `-I`; with neither the verify command is
-  printed. No PATH lookup either.
-- [x] **Zwift shim: the global port handle is unsynchronised.** `g_port`
-  (`dsi_siusbxp.c`) is read and written by every export with no lock, and
-  ANT_DLL reads and writes on different threads. A close between the test and
-  `WriteFile` can send a write to a reused handle; a second `SI_Open` that
-  fails overwrites the first caller's valid handle and leaks it. Fix: one
-  SRWLOCK (shared for I/O, exclusive for open and close), and open into a
-  local before publishing.
-  *Done 2026-11-24 (wip/s24-zwift-shim):* `g_port_lock`: every export that
-  uses the handle holds it shared across the whole call, I/O included
-  (shared holders never block each other, so a pending read still does not
-  hold up a write); open configures a local handle and publishes it under
-  the exclusive lock; close cancels pending I/O first, then unpublishes
-  under the exclusive lock and closes; while it runs a `g_closing` flag
-  makes `port_get()` refuse new I/O and the cancel repeats until the
-  exclusive lock is taken, so a read thread that re-enters at once cannot
-  make the close or the writes wait out a read. DllMain no longer resolves the port
-  and closes on FreeLibrary only via a try-lock. Red on the 903718a build:
-  8 racing `SI_Open`s on a one-instance pipe clobbered the winner's handle
-  from round 1 (`ShimLockTest`).
-- [x] **The checksum-error log line bypasses the key redaction rule.**
-  `ant_serial_bridge.c` (~:1912) logs `got` and `exp` for every failed frame
-  in any build with logging. For a key message `exp` is the XOR of the key
-  bytes with the known header, which the trace code withholds for that reason.
-  Fix: log the message id only, or nothing when `key_msg_keep()` says the
-  frame may carry a key. Add the case to `test_bridge_trace_sec.c`.
-  *Done 2026-11-24 (wip/s24-zwift-shim):* the line is now `Checksum err: id
-  0x%02X len %u`, never a checksum, for every frame (a frame that lost its
-  id byte names no key, so the id test alone could not decide). Routed
-  through `ANT_BRIDGE_CSUM_WRN` so `bridge_trace{,_sec}` capture it.
 - [ ] **Release: any job in the tag run can replace a `release-*` artifact**
   (widens the known residual under Owner steps). Artifacts are matched by name
   and checked only against the sidecar inside the same artifact, and 35 of the
@@ -1039,169 +684,24 @@ group.
   (checkout now `fetch-depth: 0` so `origin/master` is there). Not run yet:
   only a tag exercises `publish`. The settings half (environment protection,
   immutable releases, `v*` ruleset) is an owner step above.
-- [x] **`SECURITY.md` integrity claims do not match what exists.** Line 45 says
-  the build is reproducible with the toolchain the workflow pins: nothing is
-  pinned (above), no job rebuilds and compares, and the DFU zip embeds
-  wall-clock entry times. "Every release artifact has a `.sha256` sidecar": the
-  reviewer's read of the public releases found v1.0 and v1.1 with hand-uploaded
-  assets and no sidecars, and v1.2.0 with no assets (not re-checked). Fix:
-  state the claim for the UF2 or inner `zephyr.bin` only after one
-  rebuild-and-compare has passed, and say which releases predate sidecars.
-  *Done 2026-11-24:* the reproducibility claim was already corrected (902dbf6:
-  "not shown to be reproducible", pinned inputs listed). Now the sidecar claim
-  is limited to workflow-published releases, and SECURITY.md says v1.0 and
-  v1.1 were hand-uploaded with no sidecars and v1.2.0 has no assets
-  (re-checked against the GitHub API today). It also documents the attestation
-  check.
 
 ## Hardening
 
-- [x] **Tracked channels do not check the transmission type of a clean frame.**
-  `api_tracked_frame()` (`radiant_ant.c` ~:2455) compares body byte 0
-  only for CRC-repaired frames, so a frame with another transmission type
-  re-anchors the slot, is ACKed, and goes to the host under the channel's ID.
-  ANT+ uses the upper nibble as device-number bits 16-19, so two sensors can
-  merge in a dense venue. The behaviour is deliberate (`test_api.c` ~:4526).
-  Fix: drop a mismatching frame before `radiant_channel_on_slot()` when the
-  configured or acquired type is non-zero; at minimum post the frame's own ID.
-  *Assessment 2026-11-24 (before the fix):* the clean-frame exemption came in
-  with CRC repair (0fbbba4, 2026-08-10). Its comment gave two reasons: "a
-  shared channel, or a sensor whose transmission type this host guessed".
-  Neither holds, and no path was found where a tracking channel with a
-  non-zero type legitimately hears another byte 0:
-  - A guessed type never acquires. Search filters the type at acquisition
-    (`radiant_search.c` `id_match()`). A channel that loses its sensor
-    searches again with `radiant_channel_id_get()`, which gives the acquired
-    ID (`api_search_begin()`). A real ANT receiver matches the whole channel
-    ID, so it never hears such a frame either.
-  - Shared channels: bits 0-1 of the type only say how long the shared
-    address is, and the address itself is in payload bytes 1-2. Master and
-    slaves all transmit the one channel ID.
-  - Master channels hearing replies: `radiant_channel_id_get()` gives the
-    configured ID. A slave replies with the channel ID it acquired: ours
-    encodes `id.trans_type` (`radiant_frame.c` encode, asserted by
-    `fec_exchange()`), and so does an ANT slave.
-  - Profile handoff (`radiant_profile_handoff.c`) takes its type from a
-    TRACKING channel's ID, so the receiver applies the type the master
-    actually sends.
-  - Bridge self channels discover with a wildcard and re-pin with the
-    binding's type, which came from the acquired ID.
-  - Keyed channels: XOR and CMAC cover the payload only. Byte 0 stays the
-    plain type (`test_api_sec.c` "the header moved").
-  - Zwift's FE-C slave names the device and wildcards the type. It acquires
-    at the sensor's type, and every later frame from that sensor carries it.
-  A wildcard (0) still checks nothing. The configured ID is never narrowed,
-  so close and reopen searches wide again.
-  *Done 2026-11-24 (wip/s24-ttype):* the check now covers clean frames too.
-  A mismatching clean frame is dropped before `radiant_channel_on_slot()`
-  and counted in the new `api_stats.rx_ttype_mismatch` (not in 0xF6, and
-  0xF7 page 10 is full). A repaired one still counts `crc_repair_refuted`.
-  `api_sched_rx()` still marks `slot_heard` before the frame is processed,
-  and puts back the window's previous value when `api_tracked_frame()`
-  reports the frame was not ours. So a channel whose sensor left while a
-  neighbour stayed keeps missing, and returns to search after eight misses.
-  Nine api cases, in every api scenario: clean broadcast and acknowledged
-  data of type 6 on a channel acquired at 5 (long and short match), back to
-  search on foreign frames only, and a named device with a configured type
-  of 0 or 5 (long and short).
-  Residuals: (1) a frame that reaches a non-idle transfer
-  (`api_sched_rx()`'s non-idle branch, and burst continuations in
-  WAIT_NEXT) goes to the transfer engine without a type check. It still
-  marks the slot heard. A foreign packet in the middle of our own burst
-  could be taken as ours. WAIT_NEXT's broadcast fallback does get the check.
-  (2) The search seen-table and acquisition paths were not changed. They
-  already filter the type. (3) Two channels on ONE dongle tracking two
-  sensors that differ only in transmission type have byte-identical RX
-  filters; a merged window routes by filter index, so the leader now drops
-  the other's frames and the other channel misses those periods (it used to
-  take them wrongly; not worse, not fixed).
-  On-air PASS 2026-11-24 (`archive/benchmarks/2026-11-24-ttype-onair/`): TI
-  wildcard HR receiver, Pro Micro HR #12345 type 5 as the genuine sensor, L15
-  `ant_sim` HR #12345 type 0x15 at -600 ppm as the impostor, 480 s each. Ship
-  430562b posted 8 impostor frames (2 s of following it); ship d94d07e posted
-  0 of 2049. A +3000 ppm drift jumps the ~150 us guard and shows nothing.
-  Zwift on d94d07e (`captures/zwift-20261124-164925.pcap`): FE-C, named with a
-  wildcard type, tracked #52233 type 5 for the whole capture with no
-  GO_TO_SEARCH. Its 42 % loss came from the link: the Kicker was heard about
-  5 dB weaker than on 11-23 (-74 against -69 dBm) on the scan channel as well,
-  and its other device types never pass the address match.
-- [x] **Acquisition and re-anchor accept any control byte.** `handle_ok()` and
-  `api_search_acquired()` anchor on slave replies, ACKs and non-opener burst
-  packets. A channel entering search during someone's exchange can acquire off
-  the slot grid and lose about 2 s, and the acquiring ACK's echoed payload
-  reaches the host as BROADCAST_DATA. Fix: require
-  `radiant_ctrl_is_slot_opener()` for an ACQUIRE claim and for
-  `radiant_channel_on_slot()` on a slave. The tracked path setting `slot_heard`
-  on a reply or ACK is correct and stays: a reply or ACK in the window proves
-  the master transmitted that period.
-  *Done 2026-11-24 (wip/s24-opener-gate):* `handle_ok()` skips an ACQUIRE
-  channel on a non-opener before the claim and the permit call
-  (`stats.non_opener_skipped`), which covers every backend and the seen-cache
-  acquires. SCAN still gets every frame and the seen cache still notes it.
-  `api_tracked_frame()` re-anchors and notes RF only on an opener; on a
-  slave's non-opener it steps the clock one period with
-  `radiant_channel_catch_up()` (guard charged, phase kept), because a heard
-  window does not advance the clock by itself and the next window would land
-  on the slot already gone and count a miss. A 0x02 heard by the search no
-  longer reacquires the FE-C channel (`fec_reacquire_does_not_send` now
-  expects SEARCHING for a non-opener). Residual,
-  not fixed: a repeated 0x8A/0xAA (packet-0 retry, +3.7 ms) still carries the
-  opener bit and cannot be told apart from the frame alone; it needs a master
-  retry inside our search dwell, so it is rare. Tests: `test_search.c`
-  (opener gate cases), `test_api.c` (tracked re-anchor, search on an ACK).
-  *Review fix 2026-11-25:* the catch-up alone left `miss_count` and
-  `denied_count` running, so misses separated by heard non-openers added up to
-  `RX_FAIL_GO_TO_SEARCH` where `on_slot()` used to reset them.
-  `radiant_channel_on_heard_unanchored()` now retires them into the skip
-  count, so the guard stays as wide (`test_channel`
-  `test_heard_unanchored_window_retires_misses_not_guard`).
-  On-air A/B/A PASS 2026-11-24 (`archive/benchmarks/2026-11-24-opener-gate/`,
-  TI DUT, L15 acked master, Garmin ACKer, 200 reopens per arm): old image
-  13 and 13 acquisitions on the ACK (off-grid, ACK payload posted as the
-  first BROADCAST_DATA), new image 0. The Garmin's ACK carries its own
-  buffer, not an echo of the acked data.
+- [ ] **A foreign frame inside one of our transfers skips the transmission-type
+  check** (residual of the 2026-11-24 ttype fix). A frame reaching a non-idle
+  transfer (`api_sched_rx()`'s non-idle branch, burst continuations in
+  WAIT_NEXT) goes to the transfer engine unchecked, so a foreign packet
+  mid-burst could be taken as ours. Known, not worse than before: two channels
+  on one dongle tracking sensors that differ only in transmission type share
+  RX filters, so the merged window's leader drops the other's frames.
+- [ ] **A master's packet-0 retry still passes the opener gate** (rare;
+  residual of the 2026-11-24 opener gate). A repeated 0x8A/0xAA (+3.7 ms)
+  carries the opener bit and cannot be told apart from the frame alone.
 - [ ] **UART transport can emit a truncated frame.** `ant_uart_write()`
   (`ant_uart_transport.c` ~:311) queues the head of a frame, and on a 1 s
   stall returns with it queued, so the next frame follows a fragment and a
   host parser may resynchronise on a `0xA4` inside air payload. Needs a wedged
   UART today (no overlay sets flow control). Fix: all-or-nothing writes.
-- [x] **0xF1, 0xF2, 0xF3 and 0x46 accept over-long bodies.** `dispatch()`
-  checks minimum lengths only; `ant_wire.yaml` declares exact ones and 0xF5
-  already enforces them. Fix: `len == N`.
-  *Done 2026-11-24 (wip/s24-search-races):* `body_len_ok()` in
-  `ant_serial_bridge.c` gates `dispatch()` (INVALID_MESSAGE, no arm runs);
-  it sits outside `ANT_BRIDGE_PARSER_ONLY` so `test_bridge_parser.c` tests it.
-  ant_wire.yaml's INVALID_MESSAGE text says so. The host tools already send
-  exact lengths. L15 direct diag A/B/A: a 10-byte 0x46 answers NO_ERROR on
-  wd_dir_0fce666 and INVALID_MESSAGE on the fix. Security text 7828 -> 7788 B
-  (release.yml recipe, Feather core, base 92239e9 measured in the same
-  sitting; -40 B, not traced), bss delta unchanged.
-- [x] **The channel type byte is stored unvalidated and compared two ways.**
-  Some paths mask it and others compare raw (`radiant_ant.c` ~:1135,
-  :1984, :2058, :4470, :4550), so type 0x41 reads back as RX-only and refuses
-  broadcasts yet acknowledges and accepts acked data and bursts. Fix:
-  normalise once at assign.
-  *Done 2026-11-24 (wip/s24-search-races):* masked, not refused:
-  `radiant_channel_assign()` stores `type & 0xF0`. Refusing is out of
-  contract (assign's permitted error set has no code for a bad type,
-  `radiant_channel.h`), and the status byte never carried the low nibble, so
-  the mask is invisible on the wire. Bits 7:4 are kept as given (0x70 is
-  still accepted, as `test_an_unrecognised_channel_type_is_accepted` pins).
-  0x41 now never transmits, 0x51 never listens (api tests). L15 A/B/A: type
-  0x41 status 0x42 on both, acknowledged data accepted on wd_dir_0fce666 and
-  refused (0x15) on the fix; scan and 8-channel session unchanged.
-- [x] **A failed re-import during 0xF2 on a secured master would fail open**
-  (latent; needs an opaque key backend). After the old root is destroyed, a
-  failing import releases the context (`radiant_sec.c` ~:621-640), and an
-  unkeyed channel transmits untouched (~:1209), so secured-range pages would
-  go out in clear after a 0xF2 that only returned an error. The compat twin
-  above is fail-closed; this one is not. Fix: import into a temporary before
-  destroying the old root.
-  *Done 2026-11-24 (wip/s24-sec-host-api):* `radiant_sec_set_key()` imports into a stack
-  temporary, then takes back, destroys the old root and moves the handle in
-  (wiped, not destroyed); a failure leaves the old root, epoch and windows. Test
-  `test_a_failed_rekey_import_keeps_the_old_root` via a CONFIG_ZTEST-only
-  import-failure seam in `radiant_sec_aes.c`. The compat twin is unchanged.
 - [ ] **Lock assertions miss most users of the shared AES schedule.**
   `RADIANT_SEC_ASSERT_LOCKED` is absent from `radiant_sec_compat.c` and from
   the primitives that `radiant_profile_command.c`, `radiant_profile_telemetry.c`,
@@ -1237,24 +737,6 @@ group.
   that accepts and then stops reading costs the drain thread a 3 s blocked
   send every few seconds. Fix: clear only after a minimum session time or N
   successful publishes.
-- [x] **Zwift shim build and inputs.** Add `/guard:cf /sdl /W4` and a version
-  resource (the marker above). Validate the port name from the registry and
-  `RADIANT_ANT_COM` as `COM[0-9]{1,3}` (`shim_util.c` ~:189, :208); a 60+
-  character name aborts Zwift through `sprintf_s`. Clamp a zero read timeout
-  in `SI_SetTimeouts`. State in `SECURITY.md` that the shim is always built
-  locally and is not a release artifact.
-  *Done 2026-11-24 (wip/s24-zwift-shim):* `/W4 /WX /O2 /sdl /guard:cf`,
-  linked `/guard:cf /DYNAMICBASE /NXCOMPAT` (dumpbin: CF instrumented), no
-  `_CRT_SECURE_NO_WARNINGS`; port names `COM[0-9]{1,3}` from every source,
-  invalid values not echoed; `SI_SetTimeouts` clamps the read timeout to
-  1..60000 ms (0 used to mean forever); `SECURITY.md` "The Zwift shim" section. A `SHIM_TEST_PIPES` build in
-  `out/test/` (never installed) keeps the named-pipe tests.
-- [x] **udev rule.** The driver-unbind line in `host/linux/70-radiant-ant.rules`
-  matches vendor 0fcf with no product filter, wider than the three access
-  lines; add the product ids and `ENV{ID_MM_DEVICE_IGNORE}="1"`.
-  *Done 2026-11-25 (wip/s25-host-fixes, fb5914d):* unbind limited to
-  `1009|1008|1004`, the three access lines set `ID_MM_DEVICE_IGNORE`;
-  `udevadm verify` passes. Not tried on a device (Bluefin unreachable).
 - [ ] **Release provenance.** Add `actions/attest-build-provenance` in
   `publish` only, which covers the "attacker who can write to the release"
   case `SECURITY.md` lists as unaddressed, and a `github-actions` dependabot
@@ -1263,3 +745,5 @@ group.
   *2026-11-24:* attestation (v4.2.2, SHA-pinned, before the attach step) and
   `.github/dependabot.yml` (github-actions, monthly, grouped) added. Open:
   the lychee binary checksum.
+
+- Concerned that the device provenance (verified power for virtual racing) cuts power data transmission to too low
