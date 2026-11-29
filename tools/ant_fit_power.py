@@ -15,8 +15,8 @@ evidence of origin (docs/radiant-security.md 12.2.7).
     # optional shift applied to the FIT side, and the two energy totals
     python tools/ant_fit_power.py ride.fit --trace device.csv --offset-s -2
 
-What it handles, from the FIT protocol's public description: the 12- or 14-byte
-file header (with its own CRC when present), definition messages in either byte
+What it handles, from the FIT protocol's public description: the file header
+by its size byte (12, 14 or larger, with its own CRC when present), definition messages in either byte
 order, developer-field definitions (skipped), data messages, compressed
 timestamp headers, chained files, and the trailing CRC-16 over the whole file.
 Only the `record` message (global number 20) is read, and from it only
@@ -92,12 +92,14 @@ def _read_one(data: bytes, pos: int, out: List[Record],
     if len(data) - pos < 12:
         raise FitError("truncated header")
     hsize = data[pos]
-    if hsize not in (12, 14) or len(data) - pos < hsize:
+    # The header size byte says where the data starts; 12 and 14 are the
+    # sizes in use, and a reader skips whatever a larger header adds.
+    if hsize < 12 or len(data) - pos < hsize:
         raise FitError(f"bad header size {hsize}")
     data_size = struct.unpack_from("<I", data, pos + 4)[0]
     if data[pos + 8:pos + 12] != b".FIT":
         raise FitError("no .FIT signature")
-    if hsize == 14 and check_crc:
+    if hsize >= 14 and check_crc:
         hcrc = struct.unpack_from("<H", data, pos + 12)[0]
         if hcrc != 0 and hcrc != fit_crc(data[pos:pos + 12]):
             raise FitError("header CRC mismatch")
@@ -218,14 +220,17 @@ def read_trace_csv(lines: Iterable[str]) -> List[Tuple[float, float]]:
 
 def compare(records: List[Record], trace: List[Tuple[float, float]],
             offset_s: float = 0.0, max_skew_s: float = 1.0):
-    """Pair each FIT record (shifted by `offset_s`) with the nearest trace
-    sample within `max_skew_s`. Returns the rows and the two energy totals
-    over the paired seconds. Descriptive only: no verdict."""
+    """Pair each FIT record (shifted by `offset_s`) with the trace sample
+    nearest in time, within `max_skew_s`. Returns the rows and the two energy
+    totals over the paired records, each record weighted by the time to the
+    next record (records need not be 1 s apart; the last one has no span).
+    Descriptive only: no verdict."""
     times = [t for t, _ in trace]
     rows = []
     fit_j = trace_j = 0.0
-    for r in records:
+    for k, r in enumerate(records):
         t = r.unix + offset_s
+        span = records[k + 1].unix - r.unix if k + 1 < len(records) else 0
         i = bisect.bisect_left(times, t)
         best = None
         for j in (i - 1, i):
@@ -235,8 +240,8 @@ def compare(records: List[Record], trace: List[Tuple[float, float]],
         dev = trace[best][1] if best is not None else None
         rows.append((t, r.power, dev))
         if dev is not None and r.power is not None:
-            fit_j += r.power        # one-second records
-            trace_j += dev
+            fit_j += r.power * span
+            trace_j += dev * span
     return rows, fit_j, trace_j
 
 
@@ -271,7 +276,7 @@ def main(argv=None) -> int:
         print(f"{t:g},{'' if fw is None else fw},"
               f"{'' if dw is None else f'{dw:g}'}")
     paired = sum(1 for _, fw, dw in rows if fw is not None and dw is not None)
-    print(f"# paired seconds {paired}; FIT {fit_j:.0f} J, trace "
+    print(f"# paired records {paired}; FIT {fit_j:.0f} J, trace "
           f"{trace_j:.0f} J, difference {fit_j - trace_j:+.0f} J "
           "(descriptive only, no verdict)", file=sys.stderr)
     return 0

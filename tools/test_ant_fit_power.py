@@ -64,8 +64,9 @@ class FitWriter:
     def build(self, header_size=14, header_crc=True) -> bytes:
         hdr = struct.pack("<BBHI4s", header_size, 0x20, 2132, len(self.body),
                           b".FIT")
-        if header_size == 14:
+        if header_size >= 14:
             hdr += struct.pack("<H", crc16_arc(hdr) if header_crc else 0)
+            hdr += b"\xA5" * (header_size - 14)     # a future header's tail
         out = hdr + bytes(self.body)
         return out + struct.pack("<H", crc16_arc(out))
 
@@ -108,6 +109,14 @@ class TestRead(unittest.TestCase):
         self.assertEqual(recs, [fp.Record(T0, 200), fp.Record(T0 + 1, 201),
                                 fp.Record(T0 + 2, 202)])
         self.assertEqual(recs[0].unix, T0 + 631065600)
+
+    def test_header_size_byte_is_honoured_beyond_14(self):
+        self.assertEqual(len(fp.read_records(simple_file(header_size=16))),
+                         3)
+        data = bytearray(simple_file())
+        data[0] = 11
+        with self.assertRaises(fp.FitError):
+            fp.read_records(bytes(data))
 
     def test_12_byte_header_and_zero_header_crc(self):
         self.assertEqual(len(fp.read_records(simple_file(header_size=12))), 3)
@@ -227,6 +236,17 @@ class TestCompare(unittest.TestCase):
         self.assertEqual((fit_j, trace_j), (600, 605))
         rows, _, _ = fp.compare(recs, trace, offset_s=10)
         self.assertTrue(all(r[2] is None for r in rows))
+
+    def test_records_need_not_be_one_second_apart(self):
+        # Records at 0, 2 and 5 s (smart recording): spans 2 s and 3 s.
+        recs = [fp.Record(T0, 100), fp.Record(T0 + 2, 300),
+                fp.Record(T0 + 5, 999)]
+        u = T0 + fp.FIT_EPOCH_UNIX
+        trace = [(u + 0.1, 110.0), (u + 2.0, 290.0), (u + 5.0, 1.0)]
+        rows, fit_j, trace_j = fp.compare(recs, trace, max_skew_s=0.5)
+        self.assertEqual([r[2] for r in rows], [110.0, 290.0, 1.0])
+        self.assertEqual(fit_j, 100 * 2 + 300 * 3)
+        self.assertEqual(trace_j, 110 * 2 + 290 * 3)
 
     def test_cli(self):
         with tempfile.TemporaryDirectory() as d:
