@@ -28,6 +28,7 @@
 #include <string.h>
 
 #include <radiant/radiant_sec.h>
+#include <radiant/radiant_sec_compat.h>
 #include <radiant/radiant_sec_provenance.h>
 #include <radiant/radiant_sec_provenance_crypto.h>
 
@@ -1912,7 +1913,7 @@ int radiant_sec_prov_mac_checkpoint(const struct radiant_sec_key *k, uint8_t slo
 				    uint16_t epoch, uint8_t tag[RADIANT_SEC_BLOCK_BYTES])
 {
 	uint8_t in[15];
-	size_t n = mac_head(in, 0x05u, 0x00u, slot);
+	size_t n = mac_head(in, RADIANT_SEC_COMPAT_SUBTYPE_PROV_D2V, 0x00u, slot);
 
 	put_u32le(in + n, tick);
 	n += 4u;
@@ -1929,7 +1930,7 @@ int radiant_sec_prov_mac_state(const struct radiant_sec_key *k, uint8_t slot,
 			       uint8_t tag[RADIANT_SEC_BLOCK_BYTES])
 {
 	uint8_t in[10];
-	size_t n = mac_head(in, 0x05u, 0x01u, slot);
+	size_t n = mac_head(in, RADIANT_SEC_COMPAT_SUBTYPE_PROV_D2V, 0x01u, slot);
 
 	put_u32le(in + n, eff_tick);
 	n += 4u;
@@ -1944,7 +1945,7 @@ int radiant_sec_prov_mac_t_change(const struct radiant_sec_key *k, uint8_t slot,
 				  uint32_t counter, uint8_t tag[RADIANT_SEC_BLOCK_BYTES])
 {
 	uint8_t in[15];
-	size_t n = mac_head(in, 0x05u, 0x02u, slot);
+	size_t n = mac_head(in, RADIANT_SEC_COMPAT_SUBTYPE_PROV_D2V, 0x02u, slot);
 
 	put_u32le(in + n, eff_tick);
 	n += 4u;
@@ -1961,7 +1962,7 @@ int radiant_sec_prov_mac_echo(const struct radiant_sec_key *k, uint8_t slot,
 			      uint8_t tag[RADIANT_SEC_BLOCK_BYTES])
 {
 	uint8_t in[12];
-	size_t n = mac_head(in, 0x05u, 0x03u, slot);
+	size_t n = mac_head(in, RADIANT_SEC_COMPAT_SUBTYPE_PROV_D2V, 0x03u, slot);
 
 	put_u32le(in + n, counter);
 	n += 4u;
@@ -1976,7 +1977,7 @@ int radiant_sec_prov_mac_final(const struct radiant_sec_key *k, uint8_t slot,
 			       uint8_t tag[RADIANT_SEC_BLOCK_BYTES])
 {
 	uint8_t in[18];
-	size_t n = mac_head(in, 0x05u, 0x04u, slot);
+	size_t n = mac_head(in, RADIANT_SEC_COMPAT_SUBTYPE_PROV_D2V, 0x04u, slot);
 
 	put_u32le(in + n, counter);
 	n += 4u;
@@ -1998,7 +1999,7 @@ int radiant_sec_prov_mac_control(const struct radiant_sec_key *k, uint8_t sub_op
 
 	/* control = dom || 0x06 || sub_op || slot || T_code || counter. */
 	in[n++] = RADIANT_SEC_DOM_PROVENANCE_MAC;
-	in[n++] = 0x06u;
+	in[n++] = RADIANT_SEC_COMPAT_SUBTYPE_PROV_V2D;
 	in[n++] = sub_op;
 	in[n++] = slot;
 	in[n++] = t_code;
