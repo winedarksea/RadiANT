@@ -125,6 +125,27 @@ class ServerOpen:
     issued: int
 
 
+class CalibrationLimitedDevice(model.Device):
+    """R77 (section 12.1.8 epoch rule 2) on top of the frozen model, which
+    does not have it: a calibration that arrives within `limit` counts of
+    the last one the device performed is answered with that calibration's
+    stored result. It performs nothing, changes no setting and bumps no
+    epoch. The frozen module is not edited."""
+
+    limit = 10 * S
+    last_calibration = None
+    refused_calibrations = 0
+
+    def calibrate(self, at, method, *, over_air, persisted=True):
+        if self.last_calibration is not None and \
+                at - self.last_calibration < self.limit:
+            self.advance(at)
+            self.refused_calibrations += 1
+            return
+        self.last_calibration = at
+        super().calibrate(at, method, over_air=over_air, persisted=persisted)
+
+
 class Rig:
     """One device, one relay, one server with up to two verifier sessions
     for the device (an entrant's budget R shared)."""
@@ -133,7 +154,8 @@ class Rig:
                  relay=None, hooks=None, device_ppm=0, policy=None,
                  power=None, state=None, prov_every=None, keepalive_s=120,
                  pen_keepalives=3, deterministic_keys=False,
-                 identity=None, cls=pv.CLASS_TRAINER):
+                 identity=None, cls=pv.CLASS_TRAINER,
+                 calibration_limit_s=None):
         self.rng = random.Random(seed ^ 0x5EED)
         self.t_code = t_code
         self.period = POWER_PERIOD if carriage == "0x0B" else FEC_PERIOD
@@ -163,8 +185,13 @@ class Rig:
         self.cert = ident.certificate
         self.serving = ident.serving
         st = state or g1.trainer_state()
-        self.device = model.Device(ident, st, update_period=self.period,
-                                   hooks=self.hooks)
+        if calibration_limit_s is None:
+            device_cls = model.Device
+        else:
+            device_cls = type("Limited", (CalibrationLimitedDevice,),
+                              {"limit": int(calibration_limit_s * S)})
+        self.device = device_cls(ident, st, update_period=self.period,
+                                 hooks=self.hooks)
         self.budget = ver.EntrantBudget(self.policy.R)
         self.dv = ver.DeviceVerifier(self.budget)
         self.at = 0

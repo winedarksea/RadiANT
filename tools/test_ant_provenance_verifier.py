@@ -585,22 +585,161 @@ class TestServerCounterRules(unittest.TestCase):
         self.assertEqual(sent.payload, good.payload())
 
 
+def forged_final(n, slot=0):
+    return bytes([pv.PAGE_SESSION, 0x80 | (slot << 6) | 0x30, n & 0xFF,
+                  (n >> 8) & 0xFF]) + n.to_bytes(4, "little")
+
+
+class TestFixRound1(unittest.TestCase):
+    def forged(self, tick, n):
+        page = bytearray(ckpt(tick, 0, 50_000, 4))
+        page[4:8] = n.to_bytes(4, "little")
+        return bytes(page)
+
+    def test_R74_exhausted_R_denies_every_session_at_once(self):
+        """An exhausted R denies the other slot's session and a reopen at
+        once; their pages are not evaluated and cost nothing."""
+        pol = ver.VerifierPolicy(F=16, R=3)
+        budget = ver.EntrantBudget(pol.R)
+        a, b = session(policy=pol), session(slot=1, policy=pol)
+        a.budget = b.budget = budget
+        for i in range(3):
+            a.buffering = None
+            judge(a, self.forged(1001, 40 + i), 1001)
+        self.assertTrue(a.denied)
+        self.assertTrue(b.denied)
+        out = judge(b, ckpt(1001, 0, 50_500, 4, slot=1), 1001)
+        self.assertEqual(out[0].result, ver.IGNORED)
+        self.assertEqual(b.f_used, 0)
+        self.assertEqual(budget.used, 3)
+        self.assertIn(ver.VERDICT_DENIED, [v[1] for v in b.verdicts])
+
+    def test_M1_forged_finals_are_capped_and_stop_at_F(self):
+        s = session(sent=[(3, "close", T0)], next_counter=4, close_counter=3)
+        s.set_d_hi(T0, 1003 * 128 + 64)
+        for n in range(500):
+            out = s.on_page(forged_final(n), T0 + n)
+            self.assertEqual(out[0].result, ver.HELD)
+        self.assertEqual(len(s.held_finals), s.p.buffer_pages)
+        self.assertEqual(s.f_used, 0)
+        d = 1003 * 128 + 5
+        out = s.on_page(pv.notice_page(K, pv.EchoInput(0, 3, d)), T0 + 600)
+        self.assertEqual(out[0].result, ver.VERIFIED)
+        self.assertEqual(s.f_used, s.p.F)
+        self.assertTrue(s.denied)
+        self.assertEqual(sum(1 for o in out if o.charged), s.p.F)
+        self.assertEqual(s.released_finals, [])
+
+    def test_R78_a_late_state_notice_resolves_below_e_b(self):
+        """Effective at or before b: [e_b - 63, e_b]; the old window
+        [e_b - 32, e_b + 31] would resolve epoch e_b - 40 as e_b + 24."""
+        s = session(e_b=100, b=1000)
+        out = judge(s, notice(pv.StateInput(0, 990, 60)), 1000)
+        self.assertEqual(out[0].result, ver.VERIFIED)
+        self.assertEqual(out[0].detail["epoch"], 60)
+        s = session(e_b=100, b=1000)
+        out = judge(s, notice(pv.StateInput(0, 1003, 120)), 1000)
+        self.assertEqual(out[0].detail["epoch"], 120)
+
+    def test_R82_a_final_page_beyond_two_wraps_is_resolution_not_met(self):
+        s = session(t_a=1000, b=1000, sent=[(3, "close", T0)],
+                    next_counter=4, close_counter=3)
+        d = (1000 + 60) * 128                       # 120 s at 1,500 W
+        s.echo_time[3] = d
+        s.set_d_hi(T0, d + 64)
+        out = s.on_page(pv.notice_page(K, pv.FinalInput(
+            0, 3, d, 50_000 + 200_000, 4)), T0)
+        self.assertEqual(out[0].result, ver.NOT_EVALUATED)
+        self.assertEqual(out[0].reason, ver.VERDICT_RESOLUTION)
+        self.assertEqual(s.f_used, 0)
+        self.assertTrue(s.unresolved)
+
+    def test_L6_only_the_start_notice_goes_first(self):
+        s = session(start_verified=False, any_checkpoint=False,
+                    t_sched=[(0, 0)], pending_t=(4, 1),
+                    sent=[(4, "set_t", T0)], next_counter=5)
+        s.set_d_hi(T0, 1000 * 128 + 64)
+        start = notice(pv.TChangeInput(0, 1001, 0, 0, 0, 0))
+        grant = notice(pv.TChangeInput(0, 1002, 1, 0, 0, 4))
+        cp = ckpt(1001, 0, 50_500, 4)
+        s.buffering = "reanchor"
+        s.buffer = [(T0, grant), (T0, cp), (T0, start)]
+        out = s._end_buffering(T0)
+        self.assertEqual([o.kind for o in out],
+                         ["start", "t_change", "checkpoint"])
+
+    def test_L2_a_close_before_the_opening_is_refused(self):
+        s = session()
+        res = s.on_close_object(bytes(127), T0)
+        self.assertFalse(res.valid)
+
+    def test_R79_close_on_a_denied_session_is_not_evaluated(self):
+        s = session(policy=ver.VerifierPolicy(F=1))
+        judge(s, self.forged(1001, 9), 1001)
+        self.assertTrue(s.denied)
+        s.opening = object()
+        res = s.on_close_object(bytes(127), T0)
+        self.assertEqual(res.reasons, ("session-denied",))
+
+    def test_worst_verdict(self):
+        s = session()
+        s._verdict(T0, ver.VERDICT_CLOSED)
+        s._verdict(T0, ver.VERDICT_CLOCK)
+        self.assertEqual(s.verdict(), ver.VERDICT_CLOCK)
+
+    def test_fetch_timeout(self):
+        s = session()
+        s._request_fetch("settings", T0)
+        s.fetch_sent(b"n" * 16, T0)
+        s.poll(T0 + 149 * ver.US)
+        self.assertIsNotNone(s.fetch_inflight)
+        s.poll(T0 + 151 * ver.US)
+        self.assertIsNone(s.fetch_inflight)
+        self.assertTrue(s.wants()["fetch"])
+
+    def test_log_is_bounded_and_t_at_guarded(self):
+        s = session()
+        for i in range(ver.LOG_MAX + 10):
+            s._note(T0, "x", i)
+        self.assertEqual(len(s.log), ver.LOG_MAX)
+        s.t_sched = []
+        self.assertIsNone(s.t_at(5))
+
+
+def notice(mi):
+    return pv.notice_page(K, mi)
+
+
+BANNED = ("ant_provenance_model", "ant_provenance_session",
+          "ant_provenance_rig", "ant_race_scorer", "ant_provenance_fixtures",
+          "gen_provenance_vectors", "gen_provenance_set2",
+          "gen_provenance_examples", "test_radiant_p256")
+
+
+def _imports(name):
+    tree = ast.parse((REPO / "tools" / (name + ".py"))
+                     .read_text(encoding="utf-8"))
+    out = {a.name for n in ast.walk(tree)
+           if isinstance(n, ast.Import) for a in n.names}
+    out |= {n.module for n in ast.walk(tree)
+            if isinstance(n, ast.ImportFrom) and n.module}
+    return {m for m in out if (REPO / "tools" / (m + ".py")).exists()}
+
+
 class TestIndependence(unittest.TestCase):
     def test_the_verifier_never_imports_the_device_side(self):
         """Independent readings (plan): the verifier is written apart from
-        the device model, the stand-in, the scorer and every module that
-        publishes private keys."""
-        tree = ast.parse((REPO / "tools" / "ant_provenance_verifier.py")
-                         .read_text(encoding="utf-8"))
-        imported = {a.name for n in ast.walk(tree)
-                    if isinstance(n, ast.Import) for a in n.names}
-        imported |= {n.module for n in ast.walk(tree)
-                     if isinstance(n, ast.ImportFrom) and n.module}
-        for banned in ("ant_provenance_model", "ant_provenance_session",
-                       "ant_provenance_rig", "ant_race_scorer",
-                       "ant_provenance_fixtures", "gen_provenance_vectors",
-                       "gen_provenance_set2", "gen_provenance_examples"):
-            self.assertNotIn(banned, imported)
+        the device model, the session layer, the scorer and every module
+        that publishes private keys, directly or through any import."""
+        seen, todo = set(), ["ant_provenance_verifier"]
+        while todo:
+            m = todo.pop()
+            if m in seen:
+                continue
+            seen.add(m)
+            todo.extend(_imports(m))
+        for banned in BANNED:
+            self.assertNotIn(banned, seen)
 
 
 if __name__ == "__main__":

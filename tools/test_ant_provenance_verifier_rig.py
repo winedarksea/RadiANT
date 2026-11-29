@@ -418,6 +418,152 @@ class TestNoticesAndT(Honest):
         self.assert_honest(r, s, closed=False)
 
 
+class TestFixRound1(Honest):
+    def test_R75_grant_verified_then_a_70_s_dropout(self):
+        """T 16 s to 2 s granted and announced, then 70 s out: the old T is
+        outside its schedule and the new T past its span; the verifier
+        re-anchors instead of stalling, and charges nothing."""
+        r = rig.Rig(seed=60, t_code=3, loss=rig.Loss(seed=60,
+                                                     scattered=0.05))
+        r.open()
+        r.run(150)
+        s = active(r)
+        # The grant's notices get through; every checkpoint from the set T
+        # on is lost for 70 s, so b stays before the grant's effective tick.
+        r.tamper = lambda p, a: None if (
+            p[0] == pv.PAGE_SESSION and not p[1] & 0x80 and
+            150 * S <= a < 220 * S) else p
+        sent = r.control(s, pv.SUBOP_SET_T, 0)
+        r.run(400)
+        self.assertGreaterEqual(s.confirmed, sent.counter)
+        self.assertEqual(s.t_at(s.b), 0)
+        self.assertTrue(log_events(s, "re-anchor"))
+        late = [c for c in s.checkpoints if c.arrival > s.checkpoints[0]
+                .arrival + 200 * ver.US and c.t_code == 0]
+        self.assertGreater(len(late), 50)
+        r.close(s)
+        r.run(90)
+        self.assert_honest(r, s)
+
+    def test_R75_grant_notices_lost_in_the_dropout(self):
+        r = rig.Rig(seed=61, t_code=3, loss=rig.Loss(
+            seed=61, scattered=0.05, clusters=((152, 72, 1.0),)))
+        r.open()
+        r.run(150)
+        s = active(r)
+        r.control(s, pv.SUBOP_SET_T, 0)
+        r.run(400)
+        self.assertIsNone(s.pending_t)
+        self.assertGreater(len([c for c in s.checkpoints
+                                if c.t_code == 0]), 50)
+        r.close(s)
+        r.run(90)
+        self.assert_honest(r, s)
+
+    def test_L3_a_final_page_after_the_close_object_is_judged(self):
+        held = []
+
+        def hold_finals(page, at):
+            if page[0] == pv.PAGE_SESSION and page[1] & 0x80 and \
+                    (page[1] >> 4) & 3 == pv.NOTICE_FINAL:
+                held.append(page)
+                return None
+            return page
+
+        r = rig.Rig(seed=62, t_code=3, loss=rig.Loss(seed=62))
+        r.open()
+        r.run(150)
+        s = active(r)
+        r.tamper = hold_finals
+        r.close(s)
+        r.run(120)
+        self.assertIsNotNone(s.close)
+        self.assertIsNone(s.final)
+        self.assertTrue(held)
+        r.tamper = None
+        for k, page in enumerate(held):
+            r.downlink.append((r.at + k, page))
+        r.run(5)
+        self.assertIsNotNone(s.final)
+        self.assertEqual(s.verdict(), ver.VERDICT_CLOSED)
+        self.assert_honest(r, s)
+
+    def test_R79_close_checks(self):
+        """A validly signed close that breaks R79 is refused: accumulator
+        below the last checkpoint, dev_norm range excluding the manifests',
+        statement counter not above the session's latest."""
+        import gen_provenance_vectors as g1
+        r = rig.Rig(seed=63, t_code=3, loss=rig.Loss(seed=63))
+        r.open()
+        r.run(200)
+        s = active(r)
+        r.close(s)
+        r.run(90)
+        st = s.close.statement
+        cert, serving = s.cert, s.serving
+
+        def resign(manifest=None, tail=None):
+            m = manifest or st.manifest
+            t = tail or st.tail
+            tbs = pv.tbs_close(cert.hash(), serving, s.open_hash, m, t)
+            return pv.CloseStatement(m, t, pv.sign(g1.vector_key("device"),
+                                                   tbs))
+
+        import dataclasses
+        low = resign(dataclasses.replace(
+            st.manifest, accumulator=s.checkpoints[-1].accumulator - 1))
+        self.assertIn("close accumulator below the last checkpoint",
+                      s.close_problems_of(low, None))
+        dn = resign(tail=dataclasses.replace(st.tail, dev_norm_low=10,
+                                             dev_norm_high=12))
+        self.assertTrue([p for p in s.close_problems_of(dn, None)
+                         if p.startswith("close dev_norm range excludes")])
+        ctr = resign(dataclasses.replace(
+            st.manifest, statement_counter=s.statement_counter))
+        self.assertIn("close statement counter",
+                      s.close_problems_of(ctr, None))
+        self.assertEqual(s.close_problems_of(st, None), [])
+
+    def test_R74_a_reopen_after_R_is_exhausted_verifies_nothing(self):
+        pol = ver.VerifierPolicy(F=16, R=6)
+        r = rig.Rig(seed=64, t_code=3, loss=rig.Loss(seed=64), policy=pol)
+        r.open()
+        r.run(100)
+        s1 = active(r)
+        TestAttacks().flood(r, 101, 600, every=1.0, seed=9)
+        while not s1.denied:
+            r.run(1)
+        r.schedule = []
+        self.assertEqual(r.budget.used, 6)
+        r.open()
+        r.run(200)
+        s2 = r.dv.sessions[-1]
+        self.assertTrue(s2.denied)
+        self.assertEqual(s2.checkpoints, [])
+        self.assertEqual(s2.f_used, 0)
+        self.assertEqual(r.budget.used, 6)
+
+    def test_R76_R77_over_air_calibration_attack(self):
+        """A nearby radio sends calibration requests at 1 Hz for 10 min.
+        With R77 (10 s limit, in the rig's device wrapper) and R76
+        (SessionLayer coalesces state notices) the epoch bumps at most once
+        per 10 s and no honest page is charged."""
+        r = rig.Rig(seed=50, t_code=3, loss=rig.Loss(seed=50,
+                                                     scattered=0.08),
+                    calibration_limit_s=10)
+        r.open()
+        for k in range(600):
+            r.at_time(120 + k, lambda: r.device.calibrate(r.at, 2,
+                                                          over_air=True))
+        r.run(800)
+        s = active(r)
+        self.assertGreater(r.device.refused_calibrations, 500)
+        self.assertLessEqual(r.device.state.epoch, 61)
+        self.assertEqual(s.f_used, 0)
+        self.assertFalse(s.denied)
+        self.assertGreater(len(s.checkpoints), 40)
+
+
 class TestAttacks(unittest.TestCase):
     def forge(self, s, rng, now=None):
         """A forged checkpoint the generator must evaluate: the index bits
