@@ -1397,4 +1397,21 @@ void radiant_ant_health_note(enum radiant_ant_health_event e);
 #define radiant_ant_health_note(e) ((void)0)
 #endif
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+/*
+ * Device provenance's locked port wrapper (docs/radiant-security.md 12;
+ * radiant/src/node/radiant_node_provenance.c is its caller). Runs fn(arg) on
+ * the calling thread with api_lock held, so the provenance core - which calls
+ * radiant_sec_cmac() and radiant_sec_key_import(), whose shared AES key
+ * schedule is not re-entrant - is serialised with every other radiant_sec
+ * caller. api_lock itself stays private to this adapter.
+ *
+ * THREAD CONTEXT ONLY: RADIANT_WIRE_INVALID_MESSAGE from an ISR or with a
+ * NULL fn. api_lock is a k_mutex, re-entrant for its owner, so fn may call
+ * radiant_ant_* entry points. Compiled only with provenance, so every other
+ * image is unchanged.
+ */
+radiant_ant_err_t radiant_ant_provenance_locked(void (*fn)(void *arg), void *arg);
+#endif
+
 #endif /* RADIANT_RADIANT_ANT_H_ */

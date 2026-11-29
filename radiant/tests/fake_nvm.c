@@ -11,7 +11,8 @@
  * demand - as fake_radio.c is to the radio HAL.
  *
  * No allocation, no threads, fixed records. The record set is closed because
- * radiant_node_nvm.h's is: five names.
+ * radiant_node_nvm.h's is: five names, eight with device provenance (whose
+ * 120-byte certificate is why a record holds up to 120 bytes, not 16).
  */
 
 #include <stdbool.h>
@@ -22,7 +23,11 @@
 #include "fake_nvm.h"
 #include <radiant/radiant_node_nvm.h>
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+#define REC_MAX_LEN 120
+#else
 #define REC_MAX_LEN 16
+#endif
 
 struct rec {
 	const char *key;
@@ -36,6 +41,11 @@ static struct rec parts[] = {
 	{ RADIANT_NODE_NVM_KEY_KDEV, { 0 }, 0u },
 	{ RADIANT_NODE_NVM_KEY_EPOCH, { 0 }, 0u },
 	{ RADIANT_NODE_NVM_KEY_FMT, { 0 }, 0u },
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	{ RADIANT_NODE_NVM_KEY_PROV_KEY, { 0 }, 0u },
+	{ RADIANT_NODE_NVM_KEY_PROV_CERT, { 0 }, 0u },
+	{ RADIANT_NODE_NVM_KEY_PROV_BOOT, { 0 }, 0u },
+#endif
 };
 
 static bool     initialised;

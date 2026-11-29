@@ -203,6 +203,7 @@ static struct {
 	struct job_req job;
 	bool     close_waiting[SLOT_ARRAY];
 	uint8_t  close_tail[SLOT_ARRAY][RADIANT_SEC_PROV_CLOSE_TAIL_BYTES];
+	uint8_t  close_man[SLOT_ARRAY][RADIANT_SEC_PROV_MANIFEST_BYTES];
 	uint8_t  close_req[SLOT_ARRAY];
 	bool     close_running;
 
@@ -1205,7 +1206,7 @@ int radiant_sec_prov_job_begin(uint32_t now_ms, struct radiant_sec_prov_job *job
 	uint8_t slot = 0u;
 	int rc;
 
-	ARG_UNUSED(now_ms);
+	(void)now_ms;
 	if (job == NULL) {
 		return RADIANT_SEC_EINVAL;
 	}
@@ -1227,12 +1228,30 @@ int radiant_sec_prov_job_begin(uint32_t now_ms, struct radiant_sec_prov_job *job
 		return RADIANT_SEC_ENOKEY;
 	}
 
-	/* Latch every crossed boundary and take the manifest (12.1.8 point
-	 * 3); the glue may ask to wait for the covering update. */
-	rc = radiant_sec_prov_port_manifest(man);
-	if (rc != RADIANT_SEC_OK) {
-		radiant_sec_wipe(man, sizeof(man));
-		return (rc == RADIANT_SEC_EAGAIN) ? RADIANT_SEC_EAGAIN : rc;
+	if (kind == RADIANT_SEC_PROV_JOB_CLOSE) {
+		/* Latched at acceptance; a close never waits (12.1.8). */
+		memcpy(man, s.close_man[slot], sizeof(man));
+	} else {
+		/* Latch every crossed boundary and take the manifest (12.1.8
+		 * point 3); the glue may ask to wait for the covering update. */
+		rc = radiant_sec_prov_port_manifest(man);
+		if (rc == RADIANT_SEC_EAGAIN) {
+			radiant_sec_wipe(man, sizeof(man));
+			return RADIANT_SEC_EAGAIN;
+		}
+		if (rc != RADIANT_SEC_OK) {
+			/* No manifest to sign (no glue attached): the request is
+			 * dropped, as a failed signature would be. */
+			radiant_sec_wipe(man, sizeof(man));
+			if (kind == RADIANT_SEC_PROV_JOB_OPEN &&
+			    s.slots[slot].state == RADIANT_SEC_PROV_SLOT_OPENING) {
+				slot_free(slot);
+			}
+			s.job_waiting = false;
+			s.stats.job_failures++;
+			update_hint();
+			return rc;
+		}
 	}
 	/* The counters this module owns. Assigned here, in signing order, one
 	 * per signed object and never reused (12.1.5): within a session the
@@ -1497,12 +1516,13 @@ const struct radiant_sec_key *radiant_sec_prov_slot_k_v2d(uint8_t slot)
 }
 
 int radiant_sec_prov_close_accept(uint32_t now_ms, uint8_t slot,
+				  const uint8_t manifest[RADIANT_SEC_PROV_MANIFEST_BYTES],
 				  const uint8_t close_tail[RADIANT_SEC_PROV_CLOSE_TAIL_BYTES])
 {
 	struct slot *sl;
 
-	ARG_UNUSED(now_ms);
-	if (slot >= NSLOT || close_tail == NULL) {
+	(void)now_ms;
+	if (slot >= NSLOT || close_tail == NULL || manifest == NULL) {
 		return RADIANT_SEC_EINVAL;
 	}
 	sl = &s.slots[slot];
@@ -1510,6 +1530,7 @@ int radiant_sec_prov_close_accept(uint32_t now_ms, uint8_t slot,
 		return RADIANT_SEC_ESTATE;
 	}
 	memcpy(s.close_tail[slot], close_tail, RADIANT_SEC_PROV_CLOSE_TAIL_BYTES);
+	memcpy(s.close_man[slot], manifest, RADIANT_SEC_PROV_MANIFEST_BYTES);
 	s.close_req[slot] = (uint8_t)((RADIANT_SEC_PROV_OP_SESSION_CTL << 4));
 	s.ck_pending[slot] = false;
 	sl->state = RADIANT_SEC_PROV_SLOT_CLOSING;

@@ -90,6 +90,21 @@ if(CONFIG_RADIANT_TEST_FAKE_RNG)
   target_sources(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/fake_rng.c")
 endif()
 
+# ── Device provenance's two seams ───────────────────────────────────────────
+#
+# With CONFIG_RADIANT_SEC_PROVENANCE the module compiles the core and the node
+# port. The node port takes api_lock through radiant_ant_provenance_locked(),
+# which lives in radiant_ant.c - not linked here - so fake_ant_lock.c supplies
+# it, counting every take. And unless the scenario builds the PSA backend
+# (radiant.unit.provenance_psa), fake_prov_crypto.c is the crypto seam:
+# deterministic, countable and failable, for the transport suites.
+if(CONFIG_RADIANT_SEC_PROVENANCE)
+  target_sources(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/fake_ant_lock.c")
+  if(NOT CONFIG_RADIANT_SEC_PROVENANCE_PSA)
+    target_sources(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/fake_prov_crypto.c")
+  endif()
+endif()
+
 # ── src/profiles ────────────────────────────────────────────────────────────
 #
 # The RadiANT telemetry envelope (device type 0x60): docs/radiant-telemetry.md
