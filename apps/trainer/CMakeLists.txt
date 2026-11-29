@@ -39,22 +39,20 @@ if(CONFIG_BT OR CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL)
     "the MPSL arbiter moves that instant. Build it direct, with no BLE.")
 endif()
 
-# The instrument is the point of the image; an image without it is a plain
-# trainer that cannot answer a single `ackfault` command.
-if(NOT CONFIG_RADIANT_ACK_FAULTS)
-  message(FATAL_ERROR
-    "trainer: CONFIG_RADIANT_ACK_FAULTS is not set. prj.conf turns it on; "
-    "something downstream turned it off.")
-endif()
-
+# Two images from one source. prj.conf alone is the plain trainer;
+# prj.conf + instrument.conf (CONFIG_RADIANT_ACK_FAULTS) is the ACK-fault test
+# instrument, the only one with the fault model and its `ackfault` commands.
+# release.yml's build-trainer job builds and asserts both.
 radiant_assert_backend("trainer")
 
 target_sources(app PRIVATE
   src/main.c
   src/trainer_model.c
-  src/trainer_ackfault.c
   src/trainer_shell.c
 )
+if(CONFIG_RADIANT_ACK_FAULTS)
+  target_sources(app PRIVATE src/trainer_ackfault.c)
+endif()
 
 # The radiant_ant_* adapter, as every radiant application uses it.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../common/sources.cmake")

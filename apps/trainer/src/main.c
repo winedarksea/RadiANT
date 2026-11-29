@@ -388,12 +388,15 @@ static int ant_master_start(uint8_t channel, uint16_t devnum)
 		LOG_ERR("ch%u rf freq: %d", channel, (int)rc);
 		return -EIO;
 	}
+#if defined(CONFIG_RADIANT_ACK_FAULTS)
 	/* The fault hook goes on BEFORE the channel opens, so no command is
-	 * ever answered half-registered. */
+	 * ever answered half-registered. Only in the instrument build
+	 * (instrument.conf); the plain trainer has no hook. */
 	if (trainer_ackfault_attach(channel) != 0) {
 		LOG_ERR("ch%u ack fault hook did not register", channel);
 		return -EIO;
 	}
+#endif
 	rc = radiant_ant_channel_open(channel);
 	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		LOG_ERR("ch%u open: %d", channel, (int)rc);
@@ -468,8 +471,12 @@ int main(void)
 	uint16_t                  devnum = CONFIG_TRAINER_DEVICE_NUMBER;
 	int                       err;
 
+#if defined(CONFIG_RADIANT_ACK_FAULTS)
 	LOG_INF("RadiANT trainer: ANT+ 0x11 FE-C, equipment type 25, "
 		"programmable ACK faults");
+#else
+	LOG_INF("RadiANT trainer: ANT+ 0x11 FE-C, equipment type 25");
+#endif
 
 	if (radiant_ant_init() != RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		LOG_ERR("radiant_ant_init failed");

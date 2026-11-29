@@ -29,6 +29,11 @@
 #include "trainer_ackfault.h"
 #include "trainer_node.h"
 
+/* The fault model's half exists only in the instrument build
+ * (instrument.conf, CONFIG_RADIANT_ACK_FAULTS). The plain trainer keeps the
+ * `rider` and `silence` commands below. */
+#if defined(CONFIG_RADIANT_ACK_FAULTS)
+
 BUILD_ASSERT((int)TRAINER_ACTION_ACK == (int)RADIANT_ANT_REPLY_ACK &&
 	     (int)TRAINER_ACTION_MUTE == (int)RADIANT_ANT_REPLY_MUTE &&
 	     (int)TRAINER_ACTION_DEAF == (int)RADIANT_ANT_REPLY_DEAF,
@@ -350,6 +355,8 @@ SHELL_STATIC_SUBCMD_SET_CREATE(
 
 SHELL_CMD_REGISTER(ackfault, &sub_ackfault,
 		   "programmable ACK faults (test instrument)", NULL);
+
+#endif /* CONFIG_RADIANT_ACK_FAULTS */
 
 /* `rider [power=W] [cadence=RPM]`. Either may be left out; with neither,
  * just print the status block. */
