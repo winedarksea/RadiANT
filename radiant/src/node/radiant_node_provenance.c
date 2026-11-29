@@ -109,7 +109,8 @@ static void worker(void *a, void *b, void *c)
 	ARG_UNUSED(c);
 
 	for (;;) {
-		uint32_t waited = 0u;
+		bool     waiting = false;
+		uint32_t since = 0u;
 
 		(void)k_sem_take(&work_sem, K_FOREVER);
 		for (;;) {
@@ -121,16 +122,19 @@ static void worker(void *a, void *b, void *c)
 				break;
 			}
 			if (ba.rc == RADIANT_SEC_EAGAIN) {
-				if (waited >= MANIFEST_GIVE_UP_MS) {
+				if (!waiting) {
+					waiting = true;
+					since = k_uptime_get_32();
+				} else if ((uint32_t)(k_uptime_get_32() - since) >=
+					   MANIFEST_GIVE_UP_MS) {
 					locked(abandon_fn, NULL);
-					waited = 0u;
+					waiting = false;
 					continue;
 				}
 				k_sleep(K_MSEC(MANIFEST_RETRY_MS));
-				waited += MANIFEST_RETRY_MS;
 				continue;
 			}
-			waited = 0u;
+			waiting = false;
 			if (ba.rc != RADIANT_SEC_OK) {
 				continue; /* the core dropped it; look again */
 			}
