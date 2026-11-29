@@ -89,7 +89,10 @@
 # 2026-11-28: 35, smart_trainer.glue (apps/smart_trainer/tests/glue: the
 # equipment state, the seam<->model glue, the FE-C and FTMS command paths and
 # the page-70/71 round trips), reached through `-T app/apps/smart_trainer/tests`.
-min_scenarios: 35
+# 2026-11-29: 36, radiant.unit.provenance (the unit suites with
+# CONFIG_RADIANT_SEC_PROVENANCE: the only build where the FE-C slot-3 seam's
+# cases, test_profile_fec_tx_prov.c, exist; provenance package 2a).
+min_scenarios: 36
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -339,7 +342,12 @@ min_scenarios: 35
 # unit scenarios) and +21 smart_trainer.glue.
 # 2026-11-28: 11738 (cassandra mp4e): round-1 fixes, +2 radiant.ftms (passive
 # Start, applied-value status) and smart_trainer.glue 21 -> 30.
-min_testcases: 11738
+# 2026-11-29: 13155 (cassandra pv2af): +1417, the new radiant.unit.provenance
+# scenario (the whole unit suite plus 20 FE-C slot-3 seam cases).
+# 2026-11-29: 13165 (cassandra pv2ah): 2a conformance round, +1 trace-digest
+# case in each of the eight unit scenarios, +2 treadmill seam cases.
+# 2026-11-29: 13166 (cassandra pv2ai; rebased on master, cassandra pv2aj): +1, a refused page 71 under the seam.
+min_testcases: 13166
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -395,7 +403,8 @@ min_testcases: 11738
 # 2026-11-27: +1 (test_profile_hr_beats.c, radiant_profile_hr_beats()).
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
-min_cases.radiant.unit: 1369
+# 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
+min_cases.radiant.unit: 1370
 # 2026-11-24: raised to the observed count on 430562b (was 1163).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -409,7 +418,8 @@ min_cases.radiant.unit: 1369
 # 2026-11-27: +1 (test_profile_hr_beats.c, radiant_profile_hr_beats()).
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
-min_cases.radiant.unit.sec_modes: 1369
+# 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
+min_cases.radiant.unit.sec_modes: 1370
 # 2026-11-24: raised to the observed count on 430562b (was 1099).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -423,7 +433,8 @@ min_cases.radiant.unit.sec_modes: 1369
 # 2026-11-27: +1 (test_profile_hr_beats.c, radiant_profile_hr_beats()).
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
-min_cases.radiant.unit.no_pairing: 1292
+# 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
+min_cases.radiant.unit.no_pairing: 1293
 # radiant.unit.pairing_no_rng: 1218, the observed count on sec/item8-pair-rng
 # (2026-11-20), including test_pair_begin_without_an_rng_uses_the_kdf_scalar.
 # +4 (HAL drift item 5 settled, as radiant.unit).
@@ -446,7 +457,8 @@ min_cases.radiant.unit.no_pairing: 1292
 # 2026-11-27: +1 (test_profile_hr_beats.c, radiant_profile_hr_beats()).
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
-min_cases.radiant.unit.pairing_no_rng: 1356
+# 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
+min_cases.radiant.unit.pairing_no_rng: 1357
 # 2026-11-24: raised to the observed count on 430562b (was 91).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 min_cases.radiant.api: 129
@@ -555,7 +567,8 @@ min_cases.treadmill.hr_rx: 3
 # 2026-11-27: +1 (test_profile_hr_beats.c, radiant_profile_hr_beats()).
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
-min_cases.radiant.unit.ack_faults: 1350
+# 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
+min_cases.radiant.unit.ack_faults: 1351
 # radiant.unit.diag: the unit suites with CONFIG_RADIANT_DIAG_COUNTERS.
 # 1127 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the four page-9/page-12 scheduler cases.
@@ -584,7 +597,8 @@ min_cases.radiant.unit.ack_faults: 1350
 # 2026-11-27: +1 (test_profile_hr_beats.c, radiant_profile_hr_beats()).
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
-min_cases.radiant.unit.diag: 1352
+# 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
+min_cases.radiant.unit.diag: 1353
 min_cases.trainer.model: 14
 # radiant.lp_clock (power plan pass B2): the low-power timebase arithmetic,
 # 31 unit cases and seven 100 000-cycle drift simulations (three of them
@@ -653,7 +667,8 @@ min_cases.dongle_thread.binding_store: 6
 # 2026-11-27: +1 (test_profile_hr_beats.c, radiant_profile_hr_beats()).
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
-min_cases.radiant.unit.rules_outputs_off: 1363
+# 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
+min_cases.radiant.unit.rules_outputs_off: 1364
 # radiant.ble (2026-11-27): radiant/tests/ble - advertising restart, backoff
 # and watchdog, the connection-parameter rule, the per-unit name, the pairing
 # window, pages 80/81 and the DIS strings from radiant_product, the strict
@@ -674,3 +689,9 @@ min_cases.radiant.ftms: 27
 # passive Start, and the trainer_logic suite (round trips, sequence, drop
 # path, console and FTMS resets, inbox ordering, Service Data bytes).
 min_cases.smart_trainer.glue: 30
+# radiant.unit.provenance (2026-11-29, pv2af): the unit suites with
+# CONFIG_RADIANT_SEC_PROVENANCE, observed 1417 - radiant.unit's 1397 plus the
+# 20 cases of test_profile_fec_tx_prov.c (12.3.11 F1-F5 and the seam contract).
+# 2026-11-29: 1420 (pv2ah): the trace-digest case and two treadmill seam cases.
+# 2026-11-29: 1421 (pv2ai): a refused page 71 is consumed as with provenance off.
+min_cases.radiant.unit.provenance: 1421
