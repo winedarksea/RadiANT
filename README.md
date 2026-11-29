@@ -131,6 +131,11 @@ the firmware before USB comes up. Flash `radiant_dongle_promicro_synth.uf2`
 instead: it synthesizes the 32.768 kHz clock from the 32 MHz crystal, which
 every nRF52840 must have for its radio to work at all.
 
+`radiant_dongle_promicro_security.uf2` is the crystal image plus RadiANT's
+payload security ([docs/radiant-security.md](docs/radiant-security.md)) and
+its `0xF1`–`0xF4` host messages, for hosts that secure RadiANT channels. It
+does nothing until a host configures a channel; ANT+ traffic is unchanged.
+
 Everything after that is identical; the firmware is the same. Any other
 nRF52840 board needs a partition map of its own — see
 [Building from source](#building-from-source).
@@ -361,7 +366,7 @@ manual run.** That is the trade taken.
 `ztest` exists for, and it is the only C verification that runs on every change
 (`native_sim` needs Linux; [`docs/testing.md`](docs/testing.md) covers running it yourself).
 
-The release lane attaches five artifacts to a `v*` release:
+The release lane attaches six artifacts to a `v*` release:
 
 | Artifact | Board |
 |---|---|
@@ -370,6 +375,7 @@ The release lane attaches five artifacts to a `v*` release:
 | `radiant_dongle_nrf52840dongle.zip` | Nordic nRF52840 Dongle (DFU package) |
 | `radiant_dongle_promicro.uf2` | Pro Micro nRF52840, with a 32.768 kHz crystal |
 | `radiant_dongle_promicro_synth.uf2` | Pro Micro nRF52840, clock synthesized for boards without one |
+| `radiant_dongle_promicro_security.uf2` | Pro Micro nRF52840 with a crystal, plus RadiANT payload security (`security.conf`) |
 
 Three more are built by CI to keep them compiling but not uploaded;
 `scripts\build_all.ps1` writes them to `dist\` locally:
