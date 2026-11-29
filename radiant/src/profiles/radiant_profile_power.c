@@ -20,6 +20,7 @@
 #include <radiant/radiant_profile_compat.h>
 #include <radiant/radiant_profile_power.h>
 #include <radiant/radiant_profile_sched.h>
+#include <radiant/radiant_profile_telemetry.h>
 
 /* ── The pages ──────────────────────────────────────────────────────────── */
 
@@ -310,6 +311,12 @@ int radiant_profile_power_set_ext(struct radiant_profile_power *pw,
 	if (pw->have_ext || pw->compat != NULL) {
 		return -EBUSY;
 	}
+	if (pw->cfg.n_pages != 1u ||
+	    pw->cfg.pages[0] != RADIANT_PROFILE_POWER_PAGE_STANDARD) {
+		/* docs/radiant-security.md 12.3.12: the derivation covers a
+		 * power-only rotation, and none exists for a torque one. */
+		return -ENOTSUP;
+	}
 
 	client.claim = power_ext_claim;
 	client.user = pw;
@@ -349,6 +356,32 @@ static void power_ext_settle(struct radiant_profile_power *pw, bool transmitted)
 	}
 }
 
+/*
+ * C2: page 0x10 at least twice in any four slots. Pages 80 and 81 sit at
+ * m = 119 and 120, so a client page within two slots of the pair (m = 117,
+ * 118, 0, 1) would leave a window of four with one page 0x10 or none.
+ */
+static bool power_ext_near_pair(uint32_t m)
+{
+	return (m + RADIANT_PROFILE_POWER_EXT_PAIR_GUARD >= RADIANT_PROFILE_TLM_SLOT_PAGE_80 &&
+		m < RADIANT_PROFILE_TLM_SLOT_PAGE_80) ||
+	       m < RADIANT_PROFILE_POWER_EXT_PAIR_GUARD;
+}
+
+void radiant_profile_power_set_cal_pending(struct radiant_profile_power *pw, bool pending)
+{
+	if (pw == NULL) {
+		return;
+	}
+	if (pending) {
+		pw->cal_pending = true;
+		return;
+	}
+	/* A response page went out (each one restarts the hold). */
+	pw->cal_pending = false;
+	pw->cal_hold = RADIANT_PROFILE_POWER_EXT_CAL_HOLD;
+}
+
 void radiant_profile_power_tx_result(struct radiant_profile_power *pw, bool transmitted)
 {
 	if (pw == NULL || pw->in_next || !pw->slot_open) {
@@ -369,6 +402,8 @@ static enum radiant_profile_slot_kind power_ext_next(struct radiant_profile_powe
 						     uint8_t *body)
 {
 	enum radiant_profile_slot_kind kind;
+	uint32_t                       m = radiant_profile_sched_m(&pw->sched);
+	bool                           cal_held;
 
 	pw->in_next = true;
 
@@ -377,9 +412,17 @@ static enum radiant_profile_slot_kind power_ext_next(struct radiant_profile_powe
 		power_ext_settle(pw, true);
 	}
 
-	/* ext_age settled slots since the last client page on the air, so
-	 * this slot is ext_age + 1 after it. */
-	pw->ext_offer = pw->have_ext &&
+	/* C4: held while a calibration response is pending, and for the
+	 * slots after one. */
+	cal_held = pw->cal_pending || pw->cal_hold != 0u;
+	if (!pw->cal_pending && pw->cal_hold != 0u) {
+		pw->cal_hold--;
+	}
+
+	/* C1: ext_age settled slots since the last client page on the air,
+	 * so this slot is ext_age + 1 after it. C2: not beside the 80/81
+	 * pair. */
+	pw->ext_offer = pw->have_ext && !cal_held && !power_ext_near_pair(m) &&
 			(uint32_t)pw->ext_age + 1u >= RADIANT_PROFILE_POWER_EXT_SPACING;
 	pw->ext_claimed = false;
 	pw->ext_rejected = false;
