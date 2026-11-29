@@ -368,15 +368,15 @@
        false
       ],
       [
-       "t_change",
-       "duplicate",
-       0,
-       false
-      ],
-      [
        "checkpoint",
        "verified",
        1,
+       false
+      ],
+      [
+       "t_change",
+       "duplicate",
+       0,
        false
       ]
      ],
@@ -904,7 +904,7 @@
      "r_used": 0,
      "ride_total": 104121,
      "slot": 0,
-     "state": "closed",
+     "state": "ended",
      "unresolved": 0,
      "unresolved_intervals": [],
      "verdict": "closed",
@@ -1612,24 +1612,6 @@
        false
       ],
       [
-       "t_change",
-       "duplicate",
-       0,
-       false
-      ],
-      [
-       "t_change",
-       "duplicate",
-       0,
-       false
-      ],
-      [
-       "t_change",
-       "duplicate",
-       0,
-       false
-      ],
-      [
        "page",
        "buffered",
        0,
@@ -1659,9 +1641,9 @@
        false
       ],
       [
-       "checkpoint",
-       "verified",
-       1,
+       "t_change",
+       "duplicate",
+       0,
        false
       ],
       [
@@ -1677,9 +1659,27 @@
        false
       ],
       [
+       "t_change",
+       "duplicate",
+       0,
+       false
+      ],
+      [
        "checkpoint",
        "verified",
        1,
+       false
+      ],
+      [
+       "checkpoint",
+       "verified",
+       1,
+       false
+      ],
+      [
+       "t_change",
+       "duplicate",
+       0,
        false
       ],
       [
@@ -2924,7 +2924,7 @@
      "r_used": 0,
      "ride_total": 59114,
      "slot": 0,
-     "state": "closed",
+     "state": "ended",
      "unresolved": 0,
      "unresolved_intervals": [],
      "verdict": "closed",
@@ -5066,7 +5066,7 @@
      "r_used": 0,
      "ride_total": 59114,
      "slot": 0,
-     "state": "closed",
+     "state": "ended",
      "unresolved": 0,
      "unresolved_intervals": [],
      "verdict": "closed",
@@ -6442,7 +6442,7 @@
      "r_used": 0,
      "ride_total": 74158,
      "slot": 0,
-     "state": "closed",
+     "state": "ended",
      "unresolved": 0,
      "unresolved_intervals": [],
      "verdict": "closed",
@@ -7294,7 +7294,7 @@
      "r_used": 0,
      "ride_total": 74095,
      "slot": 0,
-     "state": "closed",
+     "state": "ended",
      "unresolved": 0,
      "unresolved_intervals": [],
      "verdict": "closed",
@@ -9215,7 +9215,7 @@
      "r_used": 0,
      "ride_total": 49063,
      "slot": 0,
-     "state": "closed",
+     "state": "ended",
      "unresolved": 0,
      "unresolved_intervals": [],
      "verdict": "closed",
@@ -9629,21 +9629,21 @@
        false
       ],
       [
-       "t_change",
-       "duplicate",
-       0,
-       false
-      ],
-      [
-       "t_change",
-       "duplicate",
-       0,
-       false
-      ],
-      [
        "checkpoint",
        "verified",
        1,
+       false
+      ],
+      [
+       "t_change",
+       "duplicate",
+       0,
+       false
+      ],
+      [
+       "t_change",
+       "duplicate",
+       0,
        false
       ],
       [
@@ -10098,7 +10098,7 @@
      "r_used": 0,
      "ride_total": 666377,
      "slot": 0,
-     "state": "closed",
+     "state": "ended",
      "unresolved": 0,
      "unresolved_intervals": [],
      "verdict": "closed",
@@ -15922,21 +15922,21 @@
        false
       ],
       [
-       "t_change",
-       "duplicate",
-       0,
-       false
-      ],
-      [
-       "t_change",
-       "duplicate",
-       0,
-       false
-      ],
-      [
        "checkpoint",
        "verified",
        1,
+       false
+      ],
+      [
+       "t_change",
+       "duplicate",
+       0,
+       false
+      ],
+      [
+       "t_change",
+       "duplicate",
+       0,
        false
       ]
      ],
@@ -17864,21 +17864,21 @@
        false
       ],
       [
-       "t_change",
-       "duplicate",
-       0,
-       false
-      ],
-      [
-       "t_change",
-       "duplicate",
-       0,
-       false
-      ],
-      [
        "checkpoint",
        "verified",
        1,
+       false
+      ],
+      [
+       "t_change",
+       "duplicate",
+       0,
+       false
+      ],
+      [
+       "t_change",
+       "duplicate",
+       0,
        false
       ]
      ],
@@ -19617,7 +19617,7 @@
      "r_used": 0,
      "ride_total": 99065,
      "slot": 0,
-     "state": "closed",
+     "state": "ended",
      "unresolved": 0,
      "unresolved_intervals": [],
      "verdict": "closed",
@@ -20678,21 +20678,21 @@
        false
       ],
       [
-       "t_change",
-       "duplicate",
-       0,
-       false
-      ],
-      [
-       "t_change",
-       "duplicate",
-       0,
-       false
-      ],
-      [
        "checkpoint",
        "verified",
        1,
+       false
+      ],
+      [
+       "t_change",
+       "duplicate",
+       0,
+       false
+      ],
+      [
+       "t_change",
+       "duplicate",
+       0,
        false
       ],
       [
@@ -22139,7 +22139,7 @@
      "r_used": 0,
      "ride_total": 119165,
      "slot": 0,
-     "state": "closed",
+     "state": "ended",
      "unresolved": 0,
      "unresolved_intervals": [],
      "verdict": "closed",

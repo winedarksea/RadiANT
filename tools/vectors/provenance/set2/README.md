@@ -73,7 +73,7 @@ Each `(V<n>)` marker in the verifier is a reading where section 12 left a
 choice. V1 to V12 were ratified (rulings round 4, `prov-m1-rulings-r4.md`)
 and written into section 12 (master 5e994163) with the wording below or the
 conformance reviewer's; V8's "resolution not met" applies per interval,
-never to the whole ride. V13 is new in fix round 1.
+never to the whole ride. V13 (fix round 1) is ratified too (master c5d8ae09).
 
 | Marker | Reading | Section 12 wording |
 |---|---|---|
@@ -97,7 +97,7 @@ never to the whole ride. V13 is new in fix round 1.
 |---|---|
 | R74 | `_r_check`: an exhausted R denies every session of the entrant at once, the other slot and later opens included; no page is evaluated again |
 | R75 (and V13) | `_checkpoint`: re-anchor when a candidate T reached its span |
-| R78 | `_state_notice`: effective at or before b, the epoch window is [e_b - 63, e_b] |
+| R78 | `_state_notice`: effective at or before t_A (c5d8ae09), the epoch window is [e_b - 63, e_b] |
 | R79 | `close_problems_of`: dev_norm range, accumulator below the last checkpoint, tick past D_hi, statement counter not above the session's latest, no close sent; no close on a denied or clock-fault session; `verdict()` is the worst verdict |
 | R80 | `control`: a close leaves an unconfirmed set T as a candidate |
 | R81 | the rig repeats a set T only while it is the most recently sent frame (`repeat`) |

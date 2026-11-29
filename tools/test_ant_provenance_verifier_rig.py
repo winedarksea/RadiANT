@@ -475,6 +475,7 @@ class TestFixRound1(Honest):
         r.run(150)
         s = active(r)
         r.tamper = hold_finals
+        r.released.add(s)            # the server holds its release back
         r.close(s)
         r.run(120)
         self.assertIsNotNone(s.close)
@@ -486,6 +487,7 @@ class TestFixRound1(Honest):
         r.run(5)
         self.assertIsNotNone(s.final)
         self.assertEqual(s.verdict(), ver.VERDICT_CLOSED)
+        self.assertEqual(s.state, "ended")   # echo and final both verified
         self.assert_honest(r, s)
 
     def test_R79_close_checks(self):
@@ -542,6 +544,80 @@ class TestFixRound1(Honest):
         self.assertEqual(s2.checkpoints, [])
         self.assertEqual(s2.f_used, 0)
         self.assertEqual(r.budget.used, 6)
+
+    def test_round2_a_closed_session_never_captures_its_slot(self):
+        """Close, release, reopen in slot 0: the new session verifies
+        checkpoints and R is unchanged; junk pages after the close never
+        move the closed session's verdict."""
+        r = rig.Rig(seed=70, t_code=3, loss=rig.Loss(seed=70,
+                                                     scattered=0.05))
+        r.open()
+        r.run(150)
+        s1 = active(r)
+        r.close(s1)
+        r.run(90)
+        self.assertEqual(s1.verdict(), ver.VERDICT_CLOSED)
+        self.assertEqual(s1.state, "ended")
+        rng = random.Random(3)
+        for k in range(40):
+            junk = bytes([pv.PAGE_SESSION, rng.choice((0x00, 0xA0, 0xB0))
+                          | rng.randrange(16)]) + \
+                bytes(rng.randrange(256) for _ in range(6))
+            r.downlink.append((r.at + k, junk))
+        r.run(5)
+        self.assertEqual(s1.verdict(), ver.VERDICT_CLOSED)
+        r.open()
+        r.run(300)
+        s2 = active(r)
+        self.assertIsNot(s1, s2)
+        self.assertEqual(s2.slot, s1.slot)
+        self.assertGreater(len(s2.checkpoints), 10)
+        self.assertEqual(r.budget.used, 0)
+        self.assertEqual(s1.verdict(), ver.VERDICT_CLOSED)
+
+    def test_round2_R78_calibration_during_an_opening_needing_resend(self):
+        """R78 keyed on t_A (c5d8ae09): over-air calibrations while the
+        opening statement needs a RESEND charge nothing."""
+        dropped = []
+
+        def drop_frame_5(page, at):
+            if page[0] == pv.PAGE_TRANSFER and page[1] >> 6 == \
+                    pv.KIND_STATEMENT and page[1] & 0x1F == 5 and \
+                    not dropped:
+                dropped.append(at)
+                return None
+            return page
+
+        r = rig.Rig(seed=71, t_code=3, loss=rig.Loss(seed=71),
+                    calibration_limit_s=10)
+        r.tamper = drop_frame_5
+        r.open()
+        for k in range(12):
+            r.at_time(3 + 5 * k, lambda: r.device.calibrate(r.at, 2,
+                                                            over_air=True))
+        r.run(400)
+        s = active(r)
+        self.assertTrue(dropped)
+        self.assertGreater(r.device.state.epoch, 2)
+        self.assertEqual(s.f_used, 0)
+        self.assertGreater(len(s.checkpoints), 15)
+
+    def test_round2_L7_a_denied_session_can_still_be_released(self):
+        r = rig.Rig(seed=72, t_code=3, loss=rig.Loss(seed=72))
+        r.open()
+        r.run(100)
+        s = active(r)
+        TestAttacks().flood(r, 101, 600, every=1.0, seed=4)
+        while not s.denied:
+            r.run(1)
+        r.schedule = []
+        r.close(s)
+        r.run(120)
+        self.assertTrue(s.close_signed)
+        self.assertIsNone(s.close)
+        self.assertEqual(s.verdict(), ver.VERDICT_DENIED)
+        self.assertIsNotNone(s.release_counter)
+        self.assertTrue([e for e in r.hooks.log if e[1] == "released"])
 
     def test_R76_R77_over_air_calibration_attack(self):
         """A nearby radio sends calibration requests at 1 Hz for 10 min.

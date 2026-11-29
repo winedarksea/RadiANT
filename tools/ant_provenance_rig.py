@@ -618,12 +618,14 @@ class Rig:
                         self._send_ctl(s, s.repeat(p.counter,
                                                    self.server_us()))
                 continue
-            if s.close is not None and s not in self.released:
+            if (s.close is not None or s.close_signed) and \
+                    s not in self.released:
                 self.released.add(s)
                 self.control(s, pv.SUBOP_CLOSE)          # the release
             elif s.close is None and s.close_counter is not None and \
                     s.final is None and at - when > 4 * S and \
                     s.close_counter not in s.echo_time and \
+                    s.release_counter is None and not s.close_signed and \
                     not self.uplink and self.inflight is None:
                 self._send_ctl(s, s.repeat(s.close_counter,
                                            self.server_us()))
