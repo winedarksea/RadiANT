@@ -668,7 +668,7 @@ group.
   40 build jobs do not ship (the Matter and TI rows have the largest
   third-party surface). Fix: each shipping row exports its sha256 or
   `artifact-id` as a job output, `publish` compares against
-  `needs.<job>.outputs`, and the five shipping rows move into a job of their
+  `needs.<job>.outputs`, and the six shipping rows move into a job of their
   own.
 - [ ] **Release: a published release can be replaced, and nothing ties a tag to
   master.** `softprops/action-gh-release` is used without

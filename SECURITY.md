@@ -20,7 +20,7 @@ why, because "unsigned" reads as carelessness when here it is a constraint:
   drive. The standard Feather release images require a physical RESET double-tap
   to enter that mode.
 
-  Both Pro Micro release images deliberately enable
+  All three Pro Micro release images deliberately enable
   `CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST` because many of these boards have no
   reset button. Software with access to the USB device can request bootloader
   mode. A process with write access to the resulting drive can then install
@@ -135,7 +135,15 @@ forwards every host write, Zwift's ANT+ network key included, so:
 ## On-air security
 
 RadiANT's own link encryption is specified in `docs/radiant-security.md` and is
-scoped there. Two things that are easy to assume and are not true:
+scoped there. One release image carries it:
+`radiant_dongle_promicro_security.uf2` (the crystal Pro Micro built with
+`apps/dongle/security.conf`). It compiles `X_AUTH`, `X_CONF` and the
+`0xF1`-`0xF4` host messages, all off until a host configures a channel; it
+does not compile X25519 pairing, compat attestation or device provenance,
+and release CI asserts each of those off. Device provenance (`CONFIG_RADIANT_SEC_PROVENANCE`) is a node feature,
+default off, and is in no release image.
+
+Two things that are easy to assume and are not true:
 
 - **ANT+ traffic is not confidential.** The ANT+ network key is public, and any
   receiver can decode any standard profile broadcast. This is a property of

@@ -96,7 +96,7 @@ jobs:
     # board whose USB node moved would silently compile a different transport
     # and still build green.
     #
-    # FIVE ROWS CARRY `release: true` and they are the shipping images. A row
+    # SIX ROWS CARRY `release: true` and they are the shipping images. A row
     # with `artifact` is packaged and uploaded from the run; a row that ALSO
     # has `release: true` is attached to a `v*` tag with its SHA-256. Every
     # other row exists to keep something compiling and is downloadable from the
@@ -105,7 +105,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # ── THE FIVE SHIPPING IMAGES ─────────────────────────────────────
+          # ── THE SIX SHIPPING IMAGES ──────────────────────────────────────
           #
           # THE FEATHER SHIPS AS TWO IMAGES, and they differ only in the LED:
           # this one (NeoPixel activity indicator plus the red led0 heartbeat)
@@ -235,6 +235,47 @@ jobs:
               # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
               # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
               CONFIG_RADIANT_HOT_PATH_O2=y
+          # THE PRO MICRO WITH PAYLOAD SECURITY: apps/dongle/security.conf on
+          # the crystal Pro Micro, the sixth shipping image (provenance plan,
+          # phase 3). It is the plain Pro Micro image plus CONFIG_RADIANT_SEC
+          # and its 0xF1-0xF5 host messages, so a host can configure X_AUTH and
+          # X_CONF channels without building firmware. Owner rulings: no
+          # synth-clock variant, and X25519 pairing and compat stay off, as in
+          # the security build the Feather row below keeps compiling.
+          - name: "core: promicro, security"
+            board: promicro_nrf52840/nrf52840/uf2
+            radio: core
+            extra_conf: security.conf
+            transport: USB_LEGACY
+            artifact: radiant_dongle_promicro_security.uf2
+            package: uf2
+            offset: "0x26000"
+            release: true
+            assert_config: |
+              # Most of these boards have no RESET button. Without this
+              # every reflash means shorting RST to GND twice.
+              CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y
+              # The reason this image exists. HOST_MESSAGES has no default of
+              # its own in radiant/Kconfig; apps/common/Kconfig.ant_api turns
+              # it on wherever the adapter and RADIANT_SEC both are, and a
+              # security image a host cannot configure is a plain image.
+              CONFIG_RADIANT_SEC=y
+              CONFIG_RADIANT_SEC_HOST_MESSAGES=y
+              # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
+              # 2026-11-15). PROFILE_SANITY is its third refutation and
+              # must travel with it.
+              CONFIG_RADIANT_CRC_REPAIR=y
+              CONFIG_RADIANT_PROFILE_SANITY=y
+              # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
+              # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
+              CONFIG_RADIANT_HOT_PATH_O2=y
+              # Off, and visible (the parent is on), so the `# ` form: a
+              # rename fails here instead of passing as absent. Provenance is
+              # a node feature and no dongle carries it; pairing and compat
+              # stay off by owner ruling.
+              # CONFIG_RADIANT_SEC_PROVENANCE is not set
+              # CONFIG_RADIANT_SEC_PAIRING_X25519 is not set
+              # CONFIG_RADIANT_SEC_COMPAT is not set
           # ── Everything below is built to keep it compiling ────────────────
           #
           # Not a shipping image. The nRF54 targets can only use the new USB
@@ -369,7 +410,7 @@ jobs:
       # unhashed.
       #
       # So this job restores no cache of any kind (it is the whole job, not
-      # just the five `release: true` rows - one setup for 17 rows is cheaper
+      # just the six `release: true` rows - one setup for 17 rows is cheaper
       # to keep honest than a per-row branch), and every input below is pinned
       # by digest or commit:
       #   * Python packages: .github/release-build-requirements.txt, hashes;
@@ -538,6 +579,24 @@ jobs:
           set -euo pipefail
           cfg="$(find build -name .config -path '*/dongle/*' -print -quit)"
           grep -qxF '# CONFIG_RADIANT_ACK_FAULTS is not set' "${cfg}"
+
+      # PROVENANCE IS NEVER IN A DONGLE (provenance plan, design "CI gates").
+      # CONFIG_RADIANT_SEC_PROVENANCE is a node feature: the device that signs
+      # is the trainer or the meter, and a dongle only relays its frames as
+      # ordinary ANT messages. Every row, the stub ones included, so the form
+      # is "no =y line": the symbol lives inside `if RADIANT_SEC`, so it is
+      # absent on a plain build and `# ... is not set` on a security build.
+      # The security rows also assert the `# ` form, which is what catches a
+      # rename.
+      - name: Provenance is not compiled in
+        run: |
+          set -euo pipefail
+          cfg="$(find build -name .config -path '*/dongle/*' -print -quit)"
+          test -n "${cfg}"
+          if grep -q '^CONFIG_RADIANT_SEC_PROVENANCE=' "${cfg}"; then
+            echo "::error::CONFIG_RADIANT_SEC_PROVENANCE is set in a dongle build"
+            exit 1
+          fi
 
       # A fragment row that only proves "it still compiles" does not prove the
       # fragment did anything: a renamed symbol, a dropped file or a
@@ -799,7 +858,7 @@ jobs:
         if: matrix.release && startsWith(github.ref, 'refs/tags/v')
         run: python app/scripts/version_int.py --check-tag "${GITHUB_REF_NAME}"
 
-      # NOTHING IN THIS JOB WRITES TO THE RELEASE ANY MORE. The five shipping
+      # NOTHING IN THIS JOB WRITES TO THE RELEASE ANY MORE. The six shipping
       # images are handed to the `publish` job under a `release-` name; it
       # attaches them only after every build job and zero-cost have passed,
       # and it is the only job holding contents: write. Every other row in
@@ -1287,6 +1346,12 @@ jobs:
           # lever for apps/trainer and is never in a dongle - see build-core's
           # step of the same name for the `# ` form.
           grep -qxF '# CONFIG_RADIANT_ACK_FAULTS is not set' "${cfg}"
+          # Nor is device provenance: a node feature, never a dongle's (see
+          # build-core's "Provenance is not compiled in").
+          if grep -q '^CONFIG_RADIANT_SEC_PROVENANCE=' "${cfg}"; then
+            echo "::error::CONFIG_RADIANT_SEC_PROVENANCE is set in a dongle build"
+            exit 1
+          fi
 
           # THE NEGATIVE CHECK IS THE IMPORTANT ONE and it is not implied by
           # the positive one above. RADIANT_BACKEND is a CMake cache variable
@@ -2244,12 +2309,13 @@ jobs:
   # depends on build reproducibility: section sizes and symbol names are stable
   # under a rebuild in a way that a binary hash is not.
   #
-  # Five assertions on the disabled build, and the fourth is the one people
+  # Six assertions on the disabled build, and the fourth is the one people
   # forget. Without it the job goes green on a build where the symbol does not
   # exist at all, which is precisely the state of the tree on the day somebody
   # renames it. The fifth is the same check for the compat layer, phrased
   # differently because that symbol lives inside `if RADIANT_SEC` and therefore
-  # is absent rather than commented out when the parent is off.
+  # is absent rather than commented out when the parent is off. The sixth is
+  # that check again for device provenance.
   #
   # The on-air half of the claim is NOT here. It is a ztest assertion against
   # the recorded fake_radio TX bodies and RX filter addresses in
@@ -2276,8 +2342,10 @@ jobs:
     name: zero cost when disabled
     runs-on: ubuntu-24.04
     # Five full images of apps/dongle in one job - HEAD, the merge base and
-    # three enabled variants - so it earns a larger ceiling than the matrices.
-    timeout-minutes: 90
+    # three enabled variants - plus HEAD and base of the treadmill, the smart
+    # trainer and the dongle security build, so it earns a larger ceiling
+    # than the matrices.
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash
@@ -2339,13 +2407,13 @@ jobs:
       #
       # THIS STEP EXISTS BECAUSE THE INLINE VERSION DIED ON LINE 1. It read
       # `${ZEPHYR_SDK_INSTALL_DIR}` under `set -u` with nothing exporting it,
-      # and aborted with `unbound variable` before any of the five assertions
+      # and aborted with `unbound variable` before any of the assertions
       # ran. The action uses `:-` and three fallbacks; see its header.
       - name: Resolve arm-zephyr-eabi binutils
         id: binutils
         uses: ./app/.github/actions/arm-binutils
 
-      - name: The five assertions
+      - name: The six assertions
         env:
           SIZE: ${{ steps.binutils.outputs.size }}
           NM: ${{ steps.binutils.outputs.nm }}
@@ -2422,6 +2490,82 @@ jobs:
             echo "::error::the compat layer reached the disabled build"
             exit 1
           fi
+
+          # 6. Nor device provenance, for the same reason in the same form
+          #    (inside `if RADIANT_SEC`). The enabled build below asserts the
+          #    `# ` form, where the symbol is visible.
+          if grep -q '^CONFIG_RADIANT_SEC_PROVENANCE=' "${head_cfg}"; then
+            echo "::error::provenance reached the disabled build"
+            exit 1
+          fi
+
+      # THE SAME COMPARISON FOR THE ROWS A NODE FEATURE COULD LEAK INTO
+      # (provenance plan, "No cost to ordinary users"). The plain Feather
+      # above is what a dongle user gets; these are what an ordinary user of
+      # the other reference designs gets, and the security image, which is
+      # the build closest to every RADIANT_SEC_* symbol. Each is built at
+      # HEAD and at the merge base and compared exactly as above: allocated
+      # section sizes and the defined-symbol set. scripts/check_zero_cost.ps1
+      # carries the same rows locally.
+      #   apps/treadmill and apps/smart_trainer: default configuration,
+      #   nRF54L15, the board and backend their own jobs build;
+      #   apps/dongle + security.conf: the Feather, as build-enabled above.
+      - name: The other rows are identical against the merge base
+        env:
+          SIZE: ${{ steps.binutils.outputs.size }}
+          NM: ${{ steps.binutils.outputs.nm }}
+        run: |
+          set -euo pipefail
+          section_sizes() {
+            "${SIZE}" -A "$1" |
+              awk 'NF == 3 && $3 ~ /^[0-9]+$/ && $3 != "0" && $1 != "Total" { print $1, $2 }' |
+              sort
+          }
+          defined_syms() {
+            "${NM}" --defined-only "$1" | awk '{print $NF}' | sort -u
+          }
+          fail=0
+          # name | app | board | image (the .config/ELF directory) | extra -D
+          while IFS='|' read -r name app board image extra; do
+            [[ -z "${name}" ]] && continue
+            for tree in app base; do
+              # ${extra} unquoted on purpose: it is zero or more -D words.
+              # shellcheck disable=SC2086
+              west build "${tree}/${app}" \
+                -b "${board}" \
+                -d "zc-${name}-${tree}" \
+                -p always \
+                -- ${extra}
+            done
+            head_elf="$(find "zc-${name}-app" -name zephyr.elf -path "*/${image}/*" -print -quit)"
+            base_elf="$(find "zc-${name}-base" -name zephyr.elf -path "*/${image}/*" -print -quit)"
+            test -n "${head_elf}" && test -n "${base_elf}"
+            section_sizes "${head_elf}" > "zc-${name}.head.size"
+            section_sizes "${base_elf}" > "zc-${name}.base.size"
+            test -s "zc-${name}.head.size"
+            defined_syms "${head_elf}" > "zc-${name}.head.syms"
+            defined_syms "${base_elf}" > "zc-${name}.base.syms"
+            test -s "zc-${name}.head.syms"
+            if ! diff -u "zc-${name}.base.size" "zc-${name}.head.size"; then
+              echo "::error::${name}: section sizes changed against the merge base"
+              fail=1
+            fi
+            if ! diff -u "zc-${name}.base.syms" "zc-${name}.head.syms"; then
+              echo "::error::${name}: the defined-symbol set changed against the merge base"
+              fail=1
+            fi
+            head_cfg="$(find "zc-${name}-app" -name .config -path "*/${image}/*" -print -quit)"
+            if grep -q '^CONFIG_RADIANT_SEC_PROVENANCE=' "${head_cfg}"; then
+              echo "::error::${name}: provenance is compiled in"
+              fail=1
+            fi
+            echo "${name}: identical"
+          done <<'ROWS'
+          treadmill|apps/treadmill|nrf54l15dk/nrf54l15/cpuapp|treadmill|-DRADIANT_BACKEND=nrf
+          smart_trainer|apps/smart_trainer|nrf54l15dk/nrf54l15/cpuapp|smart_trainer|-DRADIANT_BACKEND=nrf
+          dongle_security|apps/dongle|adafruit_feather_nrf52840/nrf52840/uf2|dongle|-DANT_RADIO=core -DEXTRA_CONF_FILE=security.conf
+          ROWS
+          exit "${fail}"
 
       # The seam, as a grep. radiant_sec.h says policy calls modes and modes
       # call blocks, so that a mode-level accelerator - CRACEN on nRF54L is
@@ -2953,6 +3097,15 @@ jobs:
             fail=1
           fi
 
+          # security.conf does not turn provenance on (it is a node feature,
+          # and the 8092 B text ceiling above was measured without it). The
+          # `# ` form, because the symbol is visible here: a rename fails.
+          on_cfg="$(find build-enabled -name .config -path '*/dongle/*' -print -quit)"
+          if ! grep -qxF '# CONFIG_RADIANT_SEC_PROVENANCE is not set' "${on_cfg}"; then
+            echo "::error::the security build does not read back provenance as off"
+            fail=1
+          fi
+
           exit "${fail}"
 
       # ── The pairing stack, measured (security review 2026-11-17, item 1) ──
@@ -3086,7 +3239,7 @@ jobs:
   # its own image the moment it finished - with no regard for the other build
   # jobs or for zero-cost - and every job in the workflow held contents: write
   # to make that possible. Now a release appears only when the whole lane is
-  # green, and all five images go up together or not at all.
+  # green, and all six images go up together or not at all.
   #
   # What it trusts: the `release-*` artifacts from this run, and only by the
   # names this file gives them. scripts/check_release_artifacts.py reads the
@@ -3094,7 +3247,7 @@ jobs:
   # matrix above, at the commit this run checked out), requires one
   # `release-<artifact>` artifact per row and no other, requires each to hold
   # exactly `<artifact>` and `<artifact>.sha256`, re-checks the image against
-  # that sidecar, and stages only those files for the release action. A sixth
+  # that sidecar, and stages only those files for the release action. A seventh
   # shipping row cannot be added and silently left out, and an image under
   # another name cannot stand in for a board's (security review 2026-11-21:
   # the old check merged every artifact into one directory and counted sums).
