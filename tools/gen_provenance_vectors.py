@@ -447,8 +447,9 @@ def transport_scenarios() -> list:
         "12.3.3 malformed RESENDs (kind 2, H with kind 0, slot bit with "
         "kind 0, kind 1 H 0 with the slot bit, empty mask, a mask naming no "
         "frame of the object) are NOT_SUPPORTED detail 1 and not counted",
-        "12.3.3 P1: a RESEND during the object's first pass is not BUSY: "
-        "its frames join the pass in index order"])
+        "12.3.3 R47: a RESEND during the object's first pass is not BUSY; "
+        "R45: its named unsent frames are ignored and the sent ones queue "
+        "behind the pass"])
     s.rx(0, f_cert(1)).offers(100, 5)
     s.rx(2 * S, f_resend(15, pv.KIND_CERT, 0, (1 << 1) | (1 << 9)))
     s.offers(2 * S + 50, 17)

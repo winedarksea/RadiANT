@@ -21,8 +21,8 @@ RFC 6979; a backend without deterministic ECDSA checks them verify-only.
 | `labels.json` | the 10 domain labels (text and 32 bytes) | 12.1.2 |
 | `objects.json` | keys; batch and device certificate with hashes; plain, negative plain, session-opening, close and negative close statements (TBS, object, statement hash); session keys (Z, PRK, OKM, K_d2v, K_v2d) and a malleated opening signature; 12 MAC inputs with full and 4-byte tags and session pages or SESSION_CTL payloads; request frames for every op; certificate, plain, open and close frame sequences; six status frames | 12.1.1 to 12.1.3, 12.1.6, 12.1.7, 12.1.9, 12.3.2 to 12.3.5, 12.3.7 |
 | `energy.json` | 5 accumulator cases: segments of updates, `E(X)` queries, the exact raw total | 12.1.8 energy rule and `E(X)`: 3 W for an hour of 8182/32768 s updates; coast and stroke; a cadence ramp (race case 5); apportionment; the time and distance class |
-| `latch.json` | 6 scripted scenarios | 12.1.8 latch rules 1 to 4, several boundaries in one event, a delayed work queue, the epoch's five bump rules, at most one bump per boundary, calibration age, the statement counter |
-| `transport.json` | 10 scripted scenarios | every 12.3 transport rule: reassembly, the ignore list, BUSY, IDLE / SENDING / HOLDING, the toggle, RESEND with the H bit, holds, per-slot close and opening-statement buffers, suspension behind a close, the windows, the RESEND cap, the request-frame bucket, the status limit, the duplicate-reply limit, the ranking of 12.3.8, SESSION_CTL's exemptions |
+| `latch.json` | 6 scripted scenarios | 12.1.8 latch rules 1 to 4, several boundaries in one event, a delayed work queue, the epoch's five bump rules, at most one bump per boundary, a non-bumping dev_norm sample after a crossed boundary (R54), calibration age, the statement counter |
+| `transport.json` | 11 scripted scenarios | every 12.3 transport rule: reassembly, RESEND floods against a close's first pass and another close (R45, R46), the ignore list, BUSY, IDLE / SENDING / HOLDING, the toggle, RESEND with the H bit, holds, per-slot close and opening-statement buffers, suspension behind a close, the windows, the RESEND cap, the request-frame bucket, the status limit, the duplicate-reply limit, the ranking of 12.3.8, SESSION_CTL's exemptions |
 | `schedules.json` | FE-C pages for race case 23 at the five group positions; a saturated `0x0B` run | 12.3.11 F1 to F5, the 1.25 s event term; 12.3.12 C1, C2 |
 
 Each scenario lists what it `covers`; the frozen-vector test checks each
@@ -75,66 +75,48 @@ keepalives 4 per second, duplicate reply 4 s, status 2 s), plus the device's
 repeat choices inside 12.3.7's ranges: **notice 4, time echo 3, final page
 3**.
 
-## Readings this set takes (proposed rulings)
+## Readings this set takes (ratified)
 
-Where section 12 leaves a choice the model takes a reading, marked `(P<n>)`
-in the model. Where the device core of package 5 (merged 301fb7f2) had
-already taken one, the model takes the same, so the frozen set runs on it;
-P15 is the one place the set asks more of the core than it does today.
+Each `(P<n>)` marker in the model cites a reading that the main session
+ratified as a ruling (`prov-m1-rulings-r2.md`). Every ruling is now written
+into section 12 (master 8f0129e8, 8f713151):
 
-- **P1** A RESEND is never BUSY. The frames its mask names join the object's
-  frames still to send, sent in index order, also during the object's first
-  pass. An exact repeat (same transfer id and payload) of the object's last
-  counted RESEND is ignored and counts once.
-- **P2** SENDING (new requests get BUSY) is: any object's first pass (the
-  shared object, an opening statement or a close; an object suspended
-  behind a close still has first-pass frames), a statement being signed
-  (its rule 3 wait included) or a close accepted and not yet signed. RESEND
-  passes do not count.
-- **P3** SESSION_CTL frames never enter the 10 s ignore list; repeats are the
-  counter's and the duplicate rule's (12.1.10). Otherwise a close reusing a
-  recent keepalive's 4-bit transfer id would be ignored.
-- **P4** OPEN_SESSION refusals in order: malformed (reserved bits, a verifier
-  key off the curve or the identity), BUSY, SLOTS_FULL, then RATE_LIMITED
-  with the larger of the open and signature waits. Admission is a query.
-- **P5** RESEND cap exceeded: RATE_LIMITED with detail 255 (no retry can
-  succeed for that object).
-- **P6** A notice's scheduled repeats are first-time copies (ranked as
-  12.3.8's first-time notices); re-sent replies are only those to duplicate
-  control frames. Inside a rank, queued pages go round robin by their last
-  emission; closes go in signing order, opening statements oldest first.
-- **P7** Every accepted request that starts a transfer is a new object and
-  flips the shared toggle, a re-requested certificate included. "A repeat of
-  the same object" means a RESEND pass or a duplicate-reply re-send.
-- **P8** A dev_norm sample latches crossed boundaries first (rule 4) only
-  when it bumps the epoch; otherwise it just drifts (latching on every
-  sample would cost a measuring device its exact energy). After the bump of
-  a tick interval, the epoch reference is the dev_norm at the last change
-  the bump absorbed.
-- **P9** Vouch bit 2 is left as it is while dev_norm is unavailable.
-- **P10** The 10 s ignore list is for multi-frame requests (12.3.4 is the
-  reassembly section); one-frame requests have their own repeat rules
-  (12.3.3's RESEND repeat, 12.3.4's starting GET_CERT). An unknown op and a
-  frame-level malformation are answered and enter no list.
-- **P11** Checkpoints: the earliest posted first across the two slots; the
-  one slot in three of 12.3.8 is counted on transmitted pages.
-- **P12** Latch rule 2's "no measurement update has ended at or after B(n)
-  by B(n) + U" is judged on the updates the device has processed.
-- **P13** The status limit (one per 2 s) is applied when a status is
-  decided, and there is one status buffer: a newer status replaces one not
-  yet sent.
-- **P14** (registry, `tools/ant_provenance_trust.py`) Two roots of one
-  manufacturer with no rollover between them that sign the same sequence
-  must carry the same entries.
-- **P15** A slot's checkpoints wait for the first copy of its start notice
-  (12.3.6, "the start notice, then checkpoints"), and none is accepted
-  during the opening statement's first pass. **The package 5 core refuses
-  a checkpoint until the first pass ends, but does not hold one back behind
-  the start notice**: `open-held-per-slot` posts both at once and expects
-  the notice first.
-- **P16** The hold runs from the last EMITTED frame: a RESEND accepted but
-  not yet emitted when the hold ends restarts nothing, and the object goes.
-- **P17** SESSION_CTL for a slot that is not open (opening, closing, free)
-  is dropped before any MAC, except while its close is held (12.1.10 rule
-  6); the keepalive limit is a per-slot token bucket of 4 per second, burst
-  4, applied to open slots before that.
+| Marker | Ruling | Section 12 | Reading |
+|---|---|---|---|
+| P1 | R45, R47 | 12.3.3, 12.3.5, 12.3.6 | A RESEND is not a new request. It is never BUSY and never pre-empts anything. Its frames queue behind any unsent first-pass frames: named frames already sent are queued, and named frames not yet sent are ignored. An exact repeat of the object's last RESEND is ignored and counts once. |
+| (R46) | R46 | 12.3.6 | A close's first pass ranks before the other slot's close RESEND frames. Two held closes' RESEND frames are sent alternately, one frame each. |
+| P2 | R48 | 12.3.6 | SENDING means any object's first pass (a close's included), a statement being signed, or an accepted close not yet signed. |
+| P3 | R49 | 12.3.4 | SESSION_CTL never enters the 10 s ignore list. |
+| P4 | R51 | 12.3.6, 12.3.10 | OPEN_SESSION refusals in this order: malformed (an all-zero X‖Y key is off the curve), BUSY, SLOTS_FULL, then RATE_LIMITED with the larger window wait. Admission is a query. |
+| P5 | R52 | 12.3.5, 12.3.10 | A RESEND past its cap gets RATE_LIMITED with detail 255. |
+| P6, P7 | R53 | 12.3.5, 12.3.8 | Notice repeats are first-time copies, sent round robin. Every accepted request that starts a new object flips the toggle. |
+| P8 | R54 | 12.1.8 | A dev_norm sample latches first only when it bumps the epoch. A later manifest may carry a dev_norm value sampled after its boundary. |
+| P9 | R55 | 12.1.8 | Vouch bit 2 is left unchanged while dev_norm is unavailable. |
+| P10 | R50 | 12.3.4 | The 10 s ignore list holds multi-frame requests only. |
+| P11, P13, P16 | R56 | 12.3.5, 12.3.6, 12.3.8 | Checkpoints are sent earliest posted first, and the share counts transmitted pages. There is one status buffer, and the 2 s limit counts statuses posted to it. The hold runs from the last emitted frame. |
+| P12 | R56 | 12.1.8 | Latch rule 2 is judged on the updates the device has processed. |
+| P14 | R57 | 12.1.12 | (registry) With a rollover from one root to the other, the successor's list carries every entry of the outgoing root's list. With no rollover, or rollovers both ways, both lists carry the same entries. |
+| P15 | R58 | 12.3.6 | Checkpoints wait for the first emitted copy of the slot's start notice. None is accepted during the opening statement's first pass. |
+| P17 | R59 | 12.3.10 | The keepalive limit (a per-slot bucket of 4 per second, burst 4) counts only keepalives that pass rule 6, the spare-sub-op drop and the keyless duplicate check, and it counts them before the CMAC. |
+| P18 | R60 | 12.3.10 | A limit written "at most one per T" allows the next event at exactly T. |
+
+## For the C harness
+
+- **Apply each vector's `params` to the matching Kconfig values** before
+  running it:
+
+  | Vector value | Kconfig value |
+  |---|---|
+  | `hold` | `..._HOLD_S` |
+  | `bucket_burst`, `bucket_refill_per_s` | `..._REQ_BURST`, `..._REQ_REFILL` |
+  | `sign_window`, `open_window`, `status_interval` | the matching `..._INTERVAL_S` |
+  | `resend_cap` | `..._RESEND_MAX` |
+  | `keepalives_per_s` | `..._KEEPALIVE_PER_S` |
+
+  The repeat counts, `admission` (floor T code and budget in sixteenths of a
+  page per second) and the FE-C `common_group` are inputs too. Times are in
+  32,768 Hz counts.
+  - `holds-and-refused-writes` raises `resend_cap` to 100.
+  - Every other scenario uses the defaults.
+- **The core must name the start notice** (R58). `open-held-per-slot` posts a
+  checkpoint and the start notice together and expects the notice first.
