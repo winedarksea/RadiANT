@@ -180,7 +180,13 @@ void trainer_model_tick(struct trainer_model *m, uint32_t dt_ms)
 	m->power_w = (uint16_t)(power + 0.5f);
 
 	/* Page 25's event count and accumulated power advance in the device's
-	 * energy accumulator, from the same tick (see trainer_model.h). */
+	 * energy accumulator, from the same tick, in apps/trainer (see
+	 * trainer_model.h). Only apps/smart_trainer's build, which reads
+	 * neither, still keeps these two counters. */
+#if !defined(TRAINER_MODEL_ENERGY_OWNED)
+	m->event_count++;
+	m->acc_power_w = (uint16_t)(m->acc_power_w + m->power_w);
+#endif
 	m->elapsed_ms += dt_ms;
 	m->distance_um += (uint64_t)m->speed_mm_s * dt_ms;
 }

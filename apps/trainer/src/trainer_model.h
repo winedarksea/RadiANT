@@ -93,12 +93,22 @@ struct trainer_model {
 	float    resistance_n; /* total, at speed_mm_s */
 	bool     erg_speed_low;
 
-	/* Page 16's accumulators, advanced by each tick's measured time. Page
-	 * 25's event count and accumulated power are NOT here: the device's one
-	 * energy accumulator (radiant_profile_energy.h) owns them, fed once per
-	 * tick by the application with power_w and the measured interval, and
+	/* Page 25's event count and accumulated power are NOT the model's in
+	 * apps/trainer: the device's one energy accumulator
+	 * (radiant_profile_energy.h) owns them, fed once per tick by the
+	 * application with power_w and the measured interval, and
 	 * trainer_model_pages() copies them from it - so FE-C and the Bicycle
-	 * Power channel carry the same pair and energy advances once. */
+	 * Power channel carry the same pair and energy advances once.
+	 * apps/trainer and its model test build with TRAINER_MODEL_ENERGY_OWNED
+	 * and these two fields do not exist there. apps/smart_trainer compiles
+	 * this file too, keeps its own page 25 counters (trainer_equip.c) and
+	 * reads neither of these; they stay in its build only so that image
+	 * is unchanged (scripts/check_zero_cost.ps1's smart_trainer row). */
+#if !defined(TRAINER_MODEL_ENERGY_OWNED)
+	uint8_t  event_count;
+	uint16_t acc_power_w;
+#endif
+	/* Page 16's accumulators, advanced by each tick's measured time. */
 	uint32_t elapsed_ms;
 	uint64_t distance_um;
 };
