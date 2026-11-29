@@ -137,6 +137,18 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_RNG_ENTROPY src/radiant_sec_rng_
 # src/profiles/'s business; this authenticates bytes.
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_COMPAT src/radiant_sec_compat.c)
 
+# Device provenance (docs/radiant-security.md section 12), default n and in
+# no dongle image. The core is kernel-free and names no profile field, like
+# radiant_sec_compat.c; the PSA seam is the second file here that includes a
+# PSA header; the node port is compiled by the module rather than listed by
+# each application (unlike radiant_node_ident.c, ADR 0009 decision 7)
+# because provenance is a node feature end to end: an image that turns it on
+# wants the records, the worker and the intercept, and links a
+# radiant_node_nvm.h backend or fails to link, exactly as node identity does.
+zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_PROVENANCE src/radiant_sec_provenance.c)
+zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_PROVENANCE src/node/radiant_node_provenance.c)
+zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_PROVENANCE_PSA src/radiant_sec_provenance_psa.c)
+
 # The radiant_ant_* runtime: the usual way to use this module. Off by default, because
 # it defines the port hooks a project on the low-level API writes for itself.
 # A node with a key baked in and no serial host has no use for the 0xF1-0xF5

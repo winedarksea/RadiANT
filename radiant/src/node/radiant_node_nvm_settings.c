@@ -64,6 +64,13 @@ static uint32_t cache_pair;
 static uint32_t cache_epoch;
 static uint32_t cache_fmt;
 static uint8_t  cache_kdev[16];
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+/* Device provenance's three records (radiant_node_nvm.h). Only in images
+ * with provenance, so every other node pays no RAM for them. */
+static uint8_t  cache_prov_key[32];
+static uint8_t  cache_prov_cert[120];
+static uint32_t cache_prov_boot;
+#endif
 
 static struct record records[] = {
 	{ RADIANT_NODE_NVM_KEY_BOOT, &cache_boot, sizeof(cache_boot), false, false },
@@ -71,6 +78,11 @@ static struct record records[] = {
 	{ RADIANT_NODE_NVM_KEY_KDEV, cache_kdev,  sizeof(cache_kdev), false, false },
 	{ RADIANT_NODE_NVM_KEY_EPOCH, &cache_epoch, sizeof(cache_epoch), false, false },
 	{ RADIANT_NODE_NVM_KEY_FMT, &cache_fmt, sizeof(cache_fmt), false, false },
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	{ RADIANT_NODE_NVM_KEY_PROV_KEY, cache_prov_key, sizeof(cache_prov_key), false, false },
+	{ RADIANT_NODE_NVM_KEY_PROV_CERT, cache_prov_cert, sizeof(cache_prov_cert), false, false },
+	{ RADIANT_NODE_NVM_KEY_PROV_BOOT, &cache_prov_boot, sizeof(cache_prov_boot), false, false },
+#endif
 };
 
 static bool initialised;

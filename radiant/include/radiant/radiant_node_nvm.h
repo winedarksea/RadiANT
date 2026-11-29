@@ -5,7 +5,7 @@
  * Provenance: docs/decisions/0009-hostless-node-identity.md decision 7 (the
  * counters live in the node application, not in radiant).
  *
- * Five fixed-size records, written twice per boot, once per pairing window
+ * Five fixed-size records (eight with device provenance), written twice per boot, once per pairing window
  * and about once per epoch counter wrap - small, but the seam earns its keep twice: radiant/tests/
  * fake_nvm.c implements it against RAM with an explicit reboot and an
  * injectable write failure (same rationale as fake_radio.c), and the shipping
@@ -61,6 +61,18 @@ extern "C" {
  * the store (EIO) instead of reading the record as 0. See the record table in
  * radiant_node_ident.c. */
 #define RADIANT_NODE_NVM_KEY_FMT   "fmt"
+
+/* Device provenance (docs/radiant-security.md 12.1.8 "Boot check"), present
+ * only with CONFIG_RADIANT_SEC_PROVENANCE, in both backends' record tables:
+ * the device private key (32 bytes, big-endian scalar, written once at first
+ * boot), the device certificate (120 bytes, written by an explicit
+ * replacement with every channel closed) and the provenance boot counter
+ * (uint32_t, +1 at every boot before any channel opens; the node-identity
+ * counter above does not advance on every node). Written only by
+ * src/node/radiant_node_provenance.c. */
+#define RADIANT_NODE_NVM_KEY_PROV_KEY  "atk"
+#define RADIANT_NODE_NVM_KEY_PROV_CERT "atc"
+#define RADIANT_NODE_NVM_KEY_PROV_BOOT "atb"
 
 /* Prepare the backend. Idempotent; radiant_node_ident_boot() calls it first. */
 int radiant_node_nvm_init(void);

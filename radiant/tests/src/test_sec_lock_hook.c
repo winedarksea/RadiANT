@@ -29,6 +29,10 @@
 static const char *last_who;
 static unsigned    calls;
 
+/* Every announcement since boot, never reset: test_provenance_idle.c reads
+ * it to assert that no radiant_sec (AES) call happened over its window. */
+uint32_t sec_lock_hook_calls_total;
+
 /* Every announcement during one call, since an entry point may call others
  * (a pairing's last step installs a key). */
 #define SEEN_MAX 12u
@@ -47,6 +51,7 @@ void radiant_sec_port_lock_check(const char *who)
 {
 	last_who = who;
 	calls++;
+	sec_lock_hook_calls_total++;
 	if (nseen < SEEN_MAX) {
 		seen[nseen++] = who;
 	}
@@ -272,6 +277,30 @@ ZTEST(sec_lock_hook, test_a_peer_lost_inside_the_exchange_does_not_corrupt_it)
 
 	radiant_sec_pair_reset();
 	radiant_sec_reset();
+}
+#endif
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+/*
+ * Device provenance calls radiant_sec_cmac() (the session MACs) and the key
+ * import from outside the adapter's own threads, through
+ * radiant_ant_provenance_locked(); the shared AES key schedule is not
+ * re-entrant, so with provenance compiled in the two primitives ask for the
+ * lock too (compiled out, they are unchanged: the zero-cost rows).
+ */
+ZTEST(sec_lock_hook, test_with_provenance_cmac_and_kdf_ask_the_port_for_its_lock)
+{
+	uint8_t                key[16] = {1};
+	uint8_t                tag[16];
+	struct radiant_sec_key k;
+	struct radiant_sec_key out;
+
+	zassert_equal(0, radiant_sec_key_import(&k, key, 128u));
+	EXPECT_CHECKED(radiant_sec_cmac, radiant_sec_cmac(&k, key, sizeof(key), tag));
+	EXPECT_CHECKED(radiant_sec_kdf,
+		       radiant_sec_kdf(&k, RADIANT_SEC_LABEL_AUTH, 1u, 2u, &out));
+	radiant_sec_key_destroy(&out);
+	radiant_sec_key_destroy(&k);
 }
 #endif
 

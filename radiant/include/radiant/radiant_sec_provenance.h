@@ -256,10 +256,13 @@ void radiant_sec_prov_job_finish(uint32_t now_ms, struct radiant_sec_prov_job *j
 /* ── Port hooks (direct calls, implemented by the node port) ───────────── */
 
 /*
- * Fill `out` with the manifest as of the last latched tick (12.1.8 point 3:
- * latch every boundary already crossed first). Offsets 3..10 (boot and
- * statement counters) are overwritten by this module. RADIANT_SEC_OK, or
- * RADIANT_SEC_EAGAIN to be asked again (waiting at most U).
+ * For a statement (plain or session-opening; never a close, whose manifest
+ * is taken at acceptance): fill `out` with the manifest as of the last
+ * latched tick (12.1.8 point 3: latch every boundary already crossed first).
+ * Offsets 3..10 (boot and statement counters) are overwritten by this
+ * module. RADIANT_SEC_OK, or RADIANT_SEC_EAGAIN to be asked again while the
+ * glue waits for the update covering the last boundary (at most min(U, 1 s)
+ * after it).
  */
 int radiant_sec_prov_port_manifest(uint8_t out[RADIANT_SEC_PROV_MANIFEST_BYTES]);
 
@@ -291,11 +294,15 @@ const struct radiant_sec_key *radiant_sec_prov_slot_k_v2d(uint8_t slot);
 
 /*
  * Accept a close for an OPEN slot (12.1.10 rule 5; the session layer has
- * verified the control frame and latched): queue the signed close with
- * `close_tail` (12.1.11). Never BUSY, outside the signature rate limit.
- * The slot's K_d2v is destroyed now; K_v2d is kept while the close is held.
+ * verified the control frame and latched at acceptance, 12.1.8): queue the
+ * signed close over `manifest` (the state in effect at acceptance; offsets
+ * 3..10 are overwritten here) and `close_tail` (12.1.11). A close never
+ * waits for a measurement update, never gets BUSY and is outside the
+ * signature rate limit. The slot's K_d2v is destroyed now; K_v2d is kept
+ * while the close is held.
  */
 int radiant_sec_prov_close_accept(uint32_t now_ms, uint8_t slot,
+				  const uint8_t manifest[RADIANT_SEC_PROV_MANIFEST_BYTES],
 				  const uint8_t close_tail[RADIANT_SEC_PROV_CLOSE_TAIL_BYTES]);
 
 /* Release a HELD slot (12.1.10 rule 7, after the session layer verified the

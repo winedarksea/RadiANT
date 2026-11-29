@@ -361,6 +361,21 @@ void radiant_sec_port_lock_check(const char *who)
 }
 #endif
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+/* See radiant_ant.h. Ported from the phase 0 spike's
+ * radiant_ant_prov_spike_locked() (branch wip/prov-spike). */
+radiant_ant_err_t radiant_ant_provenance_locked(void (*fn)(void *arg), void *arg)
+{
+	if (fn == NULL || k_is_in_isr()) {
+		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_MESSAGE;
+	}
+	k_mutex_lock(&api_lock, K_FOREVER);
+	fn(arg);
+	k_mutex_unlock(&api_lock);
+	return (radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR;
+}
+#endif
+
 /* Given once per queued message (possibly from the radio ISR), and on each housekeeping timeout. */
 static K_SEM_DEFINE(api_event_sem, 0, 1);
 
