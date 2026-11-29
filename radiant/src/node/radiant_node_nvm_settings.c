@@ -133,12 +133,14 @@ static int set_cb(const char *name, size_t len, settings_read_cb read_cb,
 		r->bad = true;
 		return -EINVAL;
 	}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 	if (r->buf == NULL) {
 		/* Not cached: radiant_node_nvm_load() reads it from flash. */
 		r->present = true;
 		r->bad = false;
 		return 0;
 	}
+#endif
 	got = read_cb(cb_arg, r->buf, r->len);
 	if (got < 0 || (size_t)got != r->len) {
 		r->present = false;
@@ -172,6 +174,9 @@ int radiant_node_nvm_init(void)
 	return RADIANT_NODE_NVM_OK;
 }
 
+/* Only provenance has uncached records; every other image compiles
+ * none of this, so its code is byte-identical without provenance. */
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 /* An uncached record, straight from flash into `out`. One byte more is
  * asked for than the record holds, so a longer stored value reads as the
  * wrong length whichever way the backend reports it. */
@@ -203,6 +208,7 @@ static int load_uncached(const char *key, void *out, size_t len)
 	__asm__ volatile("" : : "r"(buf) : "memory");
 	return rc;
 }
+#endif
 
 int radiant_node_nvm_load(const char *key, void *out, size_t len)
 {
@@ -224,9 +230,11 @@ int radiant_node_nvm_load(const char *key, void *out, size_t len)
 	if (r->bad) {
 		return RADIANT_NODE_NVM_EIO;
 	}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 	if (r->buf == NULL) {
 		return load_uncached(key, out, len);
 	}
+#endif
 	if (!r->present) {
 		return RADIANT_NODE_NVM_ENOENT;
 	}
@@ -266,9 +274,13 @@ int radiant_node_nvm_store(const char *key, const void *val, size_t len)
 	if (rc != 0) {
 		return RADIANT_NODE_NVM_EIO;
 	}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 	if (r->buf != NULL) {
 		memcpy(r->buf, val, len);
 	}
+#else
+	memcpy(r->buf, val, len);
+#endif
 	r->present = true;
 	r->bad = false;
 	return RADIANT_NODE_NVM_OK;
@@ -301,9 +313,13 @@ int radiant_node_nvm_delete(const char *key)
 	if (rc != 0) {
 		return RADIANT_NODE_NVM_EIO;
 	}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 	if (r->buf != NULL) {
 		memset(r->buf, 0, r->len);
 	}
+#else
+	memset(r->buf, 0, r->len);
+#endif
 	r->present = false;
 	r->bad = false;
 	return RADIANT_NODE_NVM_OK;
