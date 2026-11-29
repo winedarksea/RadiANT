@@ -358,7 +358,15 @@ min_scenarios: 37
 # radiant.unit.provenance (the device core's transport, boot-check,
 # session-table and conformance-review cases); the rest of the rise is
 # scenarios already above their floors.
-min_testcases: 14880
+# 2026-11-29: 14751 (cassandra pv5bb): provenance 5b, +6 radiant.unit.provenance
+# cases for rulings R45, R46, R51, R56/R60, R58 and R59.
+# 2026-11-29: 14754 (cassandra pv5bd): 5b round 2, +3 (open window at acceptance,
+# re-sent reply limit and eviction, first close alternation at slot 0).
+# 2026-11-29: 14755 (cassandra pv5be): 5b round 3, +1 (a duplicate close
+# re-sends echo and final page as one reply).
+# 2026-11-29: 14890 (cassandra pv6ag): provenance 6a on master 74e4be38, +135
+# (see the per-scenario notes for package 6a).
+min_testcases: 14890
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -763,10 +771,13 @@ min_cases.smart_trainer.glue: 30
 # tests/fake_prov_crypto.c - test_provenance.c's transport, boot-check,
 # session-table, close-transport and conformance-review cases, the lock-check
 # case and test_provenance_idle.c's compiled-in-with-no-verifier script.
-# 2026-11-29: 1545 (pv6ac): +16, package 6a - the 13 above, the energy
-# latch-hook case and the two calibration-response-against-the-client cases.
-# 2026-11-29 (pv6af): +2, package 6a fix round 1 - the crank-rotation calibration case and the page-82-with-client calibration case.
-min_cases.radiant.unit.provenance: 1547
+# 2026-11-29: 1535 (pv5bb): +6, provenance 5b (rulings R45-R60).
+# 2026-11-29: 1538 (pv5bd): +3, 5b round 2.
+# 2026-11-29: 1539 (pv5be): +1, 5b round 3.
+# 2026-11-29: 1557 (pv6ag): +18, package 6a - the 13 unit-suite cases, the
+# energy latch-hook case, the two calibration-against-the-client cases and
+# fix round 1's crank-rotation and page-82-with-client calibration cases.
+min_cases.radiant.unit.provenance: 1557
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. Two
