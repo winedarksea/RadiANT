@@ -67,8 +67,9 @@ A vector states the ModelParams it was generated with.
 
 Where section 12 leaves a choice, this model takes the reading that fails
 closed (a cheat can be denied verification, never given it) and marks it
-"(P<n>)"; the list is in tools/vectors/provenance/set1/README.md and in the
-package report as proposed rulings.
+"(P<n>)". Every marker is ratified as one of rulings R45 to R60 and written
+into section 12; tools/vectors/provenance/set1/README.md maps each marker
+to its ruling and section.
 
 Time is an integer count of the device's 32,768 Hz hardware clock since
 boot (`at`, `end`, `dt`). Standard library only, plus the sibling modules.
@@ -780,7 +781,9 @@ class Transport:
     def _status(self, at, status, op_byte, detail=0) -> bool:
         """Decide a status frame: none if one was decided in the last 2 s
         (the request is then ignored, unanswered; P13). One status buffer:
-        a new status replaces one not yet sent."""
+        a new status replaces one not yet sent. Every "at most one per T"
+        limit here (statuses, duplicate replies, the windows) allows the
+        next event at exactly T (P18)."""
         if self.last_status is not None and \
                 at < self.last_status + self.p.status_interval:
             self._note(at, "status suppressed", (status, op_byte, detail))

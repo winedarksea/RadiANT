@@ -252,8 +252,9 @@ class TestTransportClaims(unittest.TestCase):
         self.assertEqual(st[:6], [(2, 0x38 + i, 1) for i in range(6)])
         self.assertEqual(st[6:], [(4, 0x35, 255)])
         idx = [index(p) for p in frames_of(v, 0)]
-        # A RESEND in the first pass: frame 1 again, frame 9 merged.
-        self.assertEqual(idx[:22], [0, 1, 2, 3, 4, 1] + list(range(5, 21)))
+        # A RESEND in the first pass (R45): frame 9 (unsent) ignored, frame
+        # 1 (sent) queued behind the pass.
+        self.assertEqual(idx[:22], list(range(21)) + [1])
         # Then 2 (its exact repeat ignored), 3, 4; the fifth RESEND is
         # refused.
         self.assertEqual(idx[22:], [2, 3, 4])
@@ -359,6 +360,28 @@ class TestTransportClaims(unittest.TestCase):
         self.assertEqual(pattern, "CCTCCTCCTCCT")
         self.assertEqual(tail[12][1], 0x55)                # replaced
 
+    def test_close_resend_floods(self):
+        """R45 and R46: RESEND floods neither delay a close's first pass
+        nor push the other slot's new close behind them."""
+        v = scenario("transport.json", "close-resend-floods")
+        ks = transfer_frames(v)[52:]
+        # Slot 0's close: first pass 0..21 in order despite a RESEND of
+        # frame 0 before every slot, then frame 0 for the RESENDs after it.
+        self.assertEqual(ks[:22], [(3, 0, i) for i in range(22)])
+        self.assertEqual(ks[22:24], [(3, 0, 0)] * 2)
+        # Slot 1's close: its whole first pass before slot 0's repair.
+        self.assertEqual(ks[24:46], [(3, 1, i) for i in range(22)])
+        self.assertEqual(ks[46:48], [(3, 0, 0), (3, 0, 1)])
+        # Both with repair frames: one from each in turn.
+        self.assertEqual(ks[48:53], [(3, 1, 0), (3, 0, 2), (3, 1, 1),
+                                     (3, 0, 3), (3, 1, 2)])
+        self.assertEqual(ks[53:], [(3, 0, i) for i in range(4, 22)])
+        pages = [p for p in offered(v) if p[0] == pv.PAGE_TRANSFER][52:]
+        self.assertEqual(pv.join_object(pages[:22])[3],
+                         gen.opaque_close(0, 40))
+        self.assertEqual(pv.join_object(pages[24:46])[3],
+                         gen.opaque_close(1, 41))
+
     def test_holds_and_refused_writes(self):
         v = scenario("transport.json", "holds-and-refused-writes")
         first = frames_of(v, 0, 0)
@@ -420,6 +443,13 @@ class TestLatchClaims(unittest.TestCase):
         epochs = [pv.SettingsRecord.decode(bytes.fromhex(lt[n][5]), 1).epoch
                   for n in range(1, 15)]
         self.assertEqual(epochs, [0, 0, 0, 0, 1, 1, 2, 3, 4, 4, 5, 6, 7, 7])
+        # R54: a non-bumping sample after B(15) was crossed latched nothing;
+        # the covering update latched tick 15 with the later value.
+        rec15 = pv.SettingsRecord.decode(bytes.fromhex(lt[15][5]), 1)
+        self.assertEqual((lt[15][3], rec15.dev_norm, rec15.epoch),
+                         ("update", 60, 7))
+        sample = [e for e in v["events"] if e["op"] == "dev_norm"][-1]
+        self.assertGreater(lt[15][2], sample["at"])
         self.assertEqual(lt[12][4] & 0x04, 0x04)
         self.assertEqual(lt[13][4] & 0x04, 0)
 

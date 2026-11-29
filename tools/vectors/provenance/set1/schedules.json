@@ -578,6 +578,7 @@
    }
   ],
   "inputs": {
+   "attached": true,
    "command_every": 4,
    "common_group": 13,
    "messages": 520,
