@@ -1338,6 +1338,45 @@ class TestRevocation(unittest.TestCase):
         self.assertTrue(demo.check_chain(DEV["D1r"].encode(),
                                          fx.RACE_LATE).accepted)
 
+    def test_unpinned_manufacturer_list_fails_nothing(self):
+        """12.1.12 rule 5 as narrowed: a registry list for a manufacturer
+        the policy has never pinned is ignored and reported and fails
+        nothing; an unapplied list for a pinned manufacturer (or one only
+        in the pin history) still fails the run."""
+        foreign = fx.revocation_list("unit foreign root", 1, 0, [
+            fx.entry(1, 0, pv.key_fingerprint(DEV["D1r"].public_key))],
+            mfr=OTHER_MFR).encode()
+        c = ctx()
+        out = c.apply_revocations([foreign], source="registry")[0]
+        self.assertEqual(out.reasons, (trust.R_SIGNER,))
+        r = c.check_chain(DEV["D1r"].encode(), fx.RACE_LATE)
+        self.assertTrue(r.accepted, r.reasons)
+        rec = c.receipt(chain=r)
+        self.assertEqual(rec["run_failed_reasons"], [])
+        self.assertEqual(rec["unapplied_lists"], [])
+        self.assertEqual(
+            rec["ignored_unpinned_manufacturer_lists"][0]["manufacturer_id"],
+            OTHER_MFR)
+        self.assertTrue(any("never pinned" in m for m in rec["reported"]))
+        # A pinned manufacturer's unapplied list still fails the run.
+        c.apply_revocations([flip(F.list1.encode(), 40)], source="registry")
+        self.assertEqual(c.check_chain(DEV["D1r"].encode(),
+                                       fx.RACE_LATE).reasons,
+                         (trust.R_LIST_UNAPPLIED,))
+        # So does one for a manufacturer only in the pin history.
+        history = policy(roots=F.policy.roots + (pin(
+            "unit foreign root 2", mfr=OTHER_MFR, pinned=False),))
+        h = ctx(pol=history)
+        h.apply_revocations([foreign], source="registry")
+        self.assertEqual(h.check_chain(DEV["D1r"].encode(),
+                                       fx.RACE_LATE).reasons,
+                         (trust.R_LIST_UNAPPLIED,))
+        # A list too short to name its manufacturer fails closed.
+        s = ctx()
+        s.apply_revocations([b"\x01\x02"], source="registry")
+        self.assertIn(trust.R_LIST_UNAPPLIED, s.check_chain(
+            DEV["D1r"].encode(), fx.RACE_LATE).reasons)
+
     def test_state_records_first_application_and_is_never_dropped(self):
         c = ctx(apply=(F.list1,), now=NOW)
         c.revocations.apply(F.list2.encode(), NOW + 50)
@@ -1719,6 +1758,29 @@ class TestTools(unittest.TestCase):
         run_json(verify.main, self.COMP + ["rollover",
                                            F.rollover.encode().hex()],
                  expect=1)
+
+    def test_registry_with_an_unpinned_manufacturer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = self.prod_files(tmp)
+            reg = Path(args[args.index("--registry") + 1])
+            other = trust.RootPin(0xFFF1, fx.public("unit other root"), 1, 2)
+            doc = {"schema": trust.REGISTRY_SCHEMA, "manufacturer_id": 0xFFF1,
+                   "manufacturer": "unit other", "development_only": False,
+                   "roots": [{"key": other.key.hex(),
+                              "key_id": other.key_id.hex(),
+                              "not_before": 1, "not_after": 2}],
+                   "batches": [],
+                   "revocations": [{"list": fx.revocation_list(
+                       "unit other root", 1, 0, [], mfr=0xFFF1)
+                       .encode().hex()}]}
+            (reg / "65521-unit-other.json").write_text(json.dumps(doc),
+                                                       encoding="utf-8")
+            rec = run_json(verify.main, args + [
+                "--race-time", str(fx.RACE_EARLY), "cert",
+                Prod.cert.encode().hex()])
+            self.assertTrue(rec["eligible"])
+            self.assertEqual(len(rec["ignored_unpinned_manufacturer_lists"]),
+                             1)
 
     def test_state_files_and_unapplied_lists(self):
         with tempfile.TemporaryDirectory() as tmp:

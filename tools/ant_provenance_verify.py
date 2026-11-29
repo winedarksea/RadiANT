@@ -33,7 +33,8 @@ Options (before the command):
 
 Exit status: 0 accepted (for `cert` and `statement` in competition mode, also
 eligible under the policy), 1 rejected, ineligible, or a competition run in
-which a given revocation list was not applied, 2 usage, a bad policy,
+which a given revocation list for a manufacturer in the policy's pin
+history was not applied, 2 usage, a bad policy,
 registry or state file, or any unexpected error.
 
 Demo mode reports every accepted chain as "valid development signature".

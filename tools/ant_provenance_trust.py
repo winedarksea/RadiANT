@@ -1232,6 +1232,7 @@ class TrustContext:
                                    "mode or pin history")
         self.revocations = revocations
         self.unapplied = []          # [{"source", "status", "reasons", ...}]
+        self.ignored_unpinned = []   # unapplied, never-pinned manufacturer
 
     @property
     def competition(self) -> bool:
@@ -1242,10 +1243,21 @@ class TrustContext:
     def apply_revocations(self, lists, now: int | None = None,
                           source: str = "supplied") -> list:
         now = self.now if now is None else now
+        history = {p.manufacturer_id for p in self.pins}
         outcomes = []
         for data in lists:
             out = self.revocations.apply(data, now)
-            if not out.accepted:
+            head = _peek_header(bytes(data))
+            if not out.accepted and head is not None and \
+                    head[1] not in history:
+                # 12.1.12 rule 5: a list for a manufacturer the policy has
+                # never pinned concerns no chain this verifier can accept;
+                # it is ignored and reported (by apply) and fails nothing.
+                # A list too short to name its manufacturer still fails.
+                self.ignored_unpinned.append({
+                    "source": source, "manufacturer_id": head[1],
+                    "status": out.status, "reasons": list(out.reasons)})
+            elif not out.accepted:
                 self.unapplied.append({
                     "source": source, "status": out.status,
                     "reasons": list(out.reasons),
@@ -1566,6 +1578,8 @@ class TrustContext:
                "revocation_lists": [a.to_receipt()
                                     for a in self.revocations.lists],
                "unapplied_lists": list(self.unapplied),
+               "ignored_unpinned_manufacturer_lists":
+                   list(self.ignored_unpinned),
                "reported": list(self.revocations.reported)}
         reasons = []
         if self.competition and self.unapplied:
