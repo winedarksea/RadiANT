@@ -586,6 +586,21 @@ Response (kind 1, subtype 1) (26 frames, 8 bytes each):
 25  f6 59 32 21 de 90 00 00
 ```
 
+RESEND for frames 0 and 25 of slot 0's held opening statement, transfer id 10: kind 1 with H = 1 (byte [0] bit 3) and the slot bit naming slot 0 (ruling R43).
+
+Request (1 frames, 8 bytes each):
+
+```
+ 0  f6 00 3a 48 01 00 00 02
+```
+
+Re-sent frames, in index order (2 frames, 8 bytes each):
+
+```
+ 0  f6 40 98 01 01 00 01 07
+ 1  f6 59 32 21 de 90 00 00
+```
+
 ### The close object
 
 Response (kind 3, subtype 2) (22 frames, 8 bytes each):

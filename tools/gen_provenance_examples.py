@@ -523,9 +523,19 @@ def build() -> str:
     assert open_frames[15][3:8] == ctx[10:15]
     d.frames("Request (the last frame carries context-hash bytes 10..14)",
              open_frames)
-    d.frames("Response (kind 1, subtype 1)",
-             pv.split_object(pv.KIND_STATEMENT, t_open, pv.STATEMENT_OPEN,
-                             opening.encode()))
+    open_frames_out = pv.split_object(pv.KIND_STATEMENT, t_open,
+                                      pv.STATEMENT_OPEN, opening.encode())
+    d.frames("Response (kind 1, subtype 1)", open_frames_out)
+    held = pv.Resend(pv.KIND_STATEMENT, t_open, 0, (1 << 0) | (1 << 25),
+                     held_open=1)
+    assert pv.Resend.decode(held.payload()) == held
+    d("RESEND for frames 0 and 25 of slot 0's held opening statement, "
+      "transfer id 10: kind 1 with H = 1 (byte [0] bit 3) and the slot bit "
+      "naming slot 0 (ruling R43).")
+    d()
+    d.frames("Request", pv.split_request(pv.OP_RESEND, 10, held.payload()))
+    d.frames("Re-sent frames, in index order",
+             [open_frames_out[i] for i in held.frames()])
 
     d("### The close object")
     d()
