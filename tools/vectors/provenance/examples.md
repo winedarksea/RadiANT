@@ -129,6 +129,8 @@ GET_STATEMENT nonce (example input) (16 bytes):
 d5d89b37c0fba166ed181905f368e826
 ```
 
+Each negative example in this file (here, in section 6 and in section 9) is an **alternative** to its positive object, not a second object from the same boot: it carries the same statement counter, and a verifier holding both from one device key and boot rejects both as a device fault (12.1.5).
+
 ### Positive (vouch 0, `label_stmt`)
 
 TBS_plain (140 bytes):
@@ -281,7 +283,7 @@ f8edf26568271130ee201593c62337c67ee22b08d1a052f2fd1fd058cf2a5e4f
 
 ### The same open from a simulated source (vouch bit 0, `label_stmt_neg`)
 
-Same inputs; only the manifest's vouch byte differs, so the label and the signature change. The session keys below are the positive open's.
+An alternative to the positive open, never both (12.1.5). Same inputs; only the manifest's vouch byte differs, so the label and the signature change. The session keys below are the positive open's.
 
 TBS_open (negative) (237 bytes):
 
@@ -415,7 +417,7 @@ Object (manifest || close_tail || signature) (127 bytes):
 
 ### Negative close: vouch bit 3 set and cleared since open
 
-Same acceptance, but a calibration out of range was reported and recovered during the session: the manifest's vouch is 0 and vouch since open is 0x08, so `label_close_neg`.
+An alternative to the positive close, never both (12.1.5). Same acceptance, but a calibration out of range was reported and recovered during the session: the manifest's vouch is 0 and vouch since open is 0x08, so `label_close_neg`.
 
 close_tail (9 bytes):
 
