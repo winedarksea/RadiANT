@@ -96,12 +96,193 @@ struct radiant_profile_power_cfg {
 	struct radiant_profile_common_battery battery;
 };
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+
+/* ---------------------------------------------------------------------------
+ * The capped client seam (radiant_profile_power_set_ext())
+ * ---------------------------------------------------------------------------
+ *
+ * The client seam this channel offers to provenance (the design's Bicycle
+ * Power glue), and the rules it enforces: docs/radiant-security.md 12.3.12,
+ * C1 to C5, and ADR 0026's decision gate. Enforced here, never trusted to the
+ * client: the client is not even asked about a slot the rules do not permit.
+ *
+ * A slot is one channel period, counted by calls to radiant_profile_power_next()
+ * (one per transmitted broadcast); m = 0..120 is the engine's cycle, page 80
+ * at m = 119 and page 81 at m = 120.
+ *
+ *   C1  A client page in slot s means none in s+1, s+2 and s+3: at most one
+ *       in any four consecutive slots, never two back to back. A SLIDING
+ *       rule, not blocks of four, which would let two sit two slots apart.
+ *   C2  A client page never leaves a window of four slots with fewer than
+ *       two page 0x10 where the provenance-off device has two: no client
+ *       page at m = 117, 118, 0 or 1 (beside pages 80 and 81), nor within
+ *       three slots before or after a page 82.
+ *   C3  Every other page keeps its provenance-off slot: pages 80 and 81 at
+ *       m = 119 and 120 (the engine never offers them), page 82 on the same
+ *       schedule (its count advances over client slots too), calibration
+ *       responses (C4). A client page only ever replaces a page 0x10.
+ *   C4  No client page during a calibration exchange: from the request
+ *       until three slots after the last response page, and at most 2 s
+ *       after the request; a request within 10 s of the previous
+ *       exchange's start opens none (radiant_profile_power_set_cal_pending()).
+ *       A calibration response must itself be produced through
+ *       radiant_profile_power_next() for C3 to hold; the assertion that it
+ *       lands in its provenance-off slot belongs to whoever adds one (6a).
+ *   C5  A slot the client declines, or may not have, carries what it
+ *       carries with provenance off.
+ *
+ * What follows, with the only rotation the seam accepts (page 0x10 alone; a
+ * torque rotation is refused at radiant_profile_power_set_ext(), 12.3.12): no
+ * run of three slots without page 0x10 that the provenance-off device does
+ * not have, so the worst gap is that device's own: three slots, the 80/81
+ * pair, 3 x 8182 / 32768 s = 0.749 s, under the decision gate's 1.00 s
+ * ceiling - or four (0.999 s) when page 82 lands beside the pair, which
+ * master's page 82 placement already does with provenance off (12.3.12's
+ * known issue; C3 keeps it). At most 29 client pages a cycle
+ * (m = 2, 6, ..., 114), fewer with page 82; page 0x10 at >= 2.979 Hz over a
+ * cycle without page 82, >= 2.913 Hz with it once every 61 messages.
+ *
+ * These are decisions, not tunables: no Kconfig.
+ *
+ * THREADING. radiant_profile_power_next(), _tx_result(), _set_ext(),
+ * _set_compat(), _set_cal_pending() and _init() are called from one
+ * serialised context, or all under one caller lock. The in_next flag guards
+ * re-entry from a client callback only; it is not a lock.
+ *
+ * ORDERING. _tx_result() reports the slot handed out by the most recent
+ * _next(), before the following _next(). The reporting is load-bearing for
+ * the cap ON THE AIR: the radio repeats its last page in a slot with no new
+ * write or a refused one, and only a reported refusal lets the cap count a
+ * repeated client page against C1.
+ *
+ * LIFECYCLE. _init() only with the channel closed and no client installed
+ * (it cannot check: it is called on uninitialised memory). Compat and
+ * provenance are excluded only through _set_compat() and _set_ext(), and
+ * there is no runtime switch between them: once either has been installed,
+ * the other is refused until the next _init().
+ */
+
+/* C1: slots from one client page to the earliest next one. */
+#define RADIANT_PROFILE_POWER_EXT_SPACING 4u
+
+/* C2: no client page this close to the 80/81 pair - m = 117 and 118 before
+ * it, m = 0 and 1 after it. */
+#define RADIANT_PROFILE_POWER_EXT_PAIR_GUARD 2u
+
+/* C2: no client page within this many slots of a page 82. */
+#define RADIANT_PROFILE_POWER_EXT_82_GUARD 3u
+
+/* C4: slots after a calibration response in which no client page goes out. */
+#define RADIANT_PROFILE_POWER_EXT_CAL_HOLD 3u
+
+/* C4: an exchange ends at most 2 s after its request: 8 slots (1.998 s),
+ * the most whole channel periods inside 2 s. */
+#define RADIANT_PROFILE_POWER_EXT_CAL_MAX_SLOTS \
+	((2u * 32768u) / RADIANT_PROFILE_POWER_PERIOD)
+
+/* C4: a request less than 10 s after the previous exchange's start opens
+ * none: 41 slots (10.24 s) is the first count of whole periods not inside
+ * 10 s. */
+#define RADIANT_PROFILE_POWER_EXT_CAL_REOPEN_SLOTS \
+	((10u * 32768u + RADIANT_PROFILE_POWER_PERIOD - 1u) / RADIANT_PROFILE_POWER_PERIOD)
+
+/* The worst slot gap between pages 0x10 with every permitted slot claimed,
+ * the same as with no client; times RADIANT_PROFILE_POWER_PERIOD it is under
+ * the 1.00 s ceiling. */
+#define RADIANT_PROFILE_POWER_EXT_MAX_GAP_STD 3u
+
+/* At most this many client pages in one 121-message cycle. */
+#define RADIANT_PROFILE_POWER_EXT_MAX_PER_CYCLE 29u
+
+/* A client page's byte [0] must lie in the manufacturer-specific range of a
+ * non-toggle device type (docs/device-profiles.md section 3.5). A claim
+ * outside it is refused: the seam never puts on the air a page a legacy
+ * receiver would read as power, as a common page or as a compat page
+ * (0x70-0x72). */
+#define RADIANT_PROFILE_POWER_EXT_PAGE_FIRST 0xE0u
+
+/*
+ * The client.
+ *
+ * claim(): asked only on a slot C1, C2 and C4 permit, and only on a slot the
+ * engine offers a client at all (never page 80 or 81). Return true and fill
+ * body[8] to claim it; false gives the slot back to the rotation at no cost.
+ * `m` is the engine's message index within the 121-message cycle. Runs inside
+ * radiant_profile_power_next(), so it must not call back into this module:
+ * a nested radiant_profile_power_next() returns RADIANT_PROFILE_SLOT_IDLE and
+ * a nested set_ext()/set_compat() returns -EBUSY.
+ *
+ * sent(): called EXACTLY ONCE for every claim() that returned true, with
+ * `transmitted` saying whether the page went to the radio:
+ *   - false at once, from inside radiant_profile_power_next(), when the seam
+ *     refused the body (byte [0] below RADIANT_PROFILE_POWER_EXT_PAGE_FIRST):
+ *     the rotation had the slot;
+ *   - otherwise from radiant_profile_power_tx_result(), with the caller's
+ *     verdict;
+ *   - or, if the caller reported nothing, from the next
+ *     radiant_profile_power_next(), with true. An unreported slot counts as
+ *     transmitted because its bytes may be on the air; counting it as
+ *     refused would let a caller that never reports defeat the cap.
+ * A refused transmit costs the client nothing: the claim is not counted
+ * against the cap, so the client may claim again in the very next slot.
+ *
+ * Both callbacks are required. A client cannot learn of a refusal any other
+ * way, and one that could not would either resend blindly or wait for a page
+ * that never went out.
+ */
+struct radiant_profile_power_ext {
+	bool (*claim)(uint32_t m, uint8_t *body, void *user);
+	void (*sent)(bool transmitted, void *user);
+	void *user;
+};
+
+#endif /* CONFIG_RADIANT_SEC_PROVENANCE */
+
 struct radiant_profile_power {
 	struct radiant_profile_power_cfg cfg;
 	struct radiant_profile_sched     sched;
 
 	/* NULL is a plain ANT+ power meter, and that is the default. */
 	struct radiant_profile_compat *compat;
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	/*
+	 * The capped client seam. Mutually exclusive with `compat` (the
+	 * engine has one client seam). The cap state survives removing and
+	 * reinstalling a client, so swapping clients cannot reset the spacing.
+	 */
+	struct radiant_profile_power_ext ext;
+	bool    have_ext;
+	bool    ext_used;     /* a capped client was installed since init */
+	bool    compat_used;  /* a compat layer was installed since init */
+	bool    ext_offer;    /* inside next(): the cap permits this slot */
+	bool    ext_claimed;  /* inside next(): the client took this slot */
+	bool    ext_rejected; /* inside next(): the seam refused its body */
+	bool    in_next;      /* inside next(): the re-entry guard */
+	/* The slot handed out by the last next(), until its result is in. */
+	bool    slot_open;
+	bool    slot_ext;     /* ... it carried a client page */
+	bool    slot_notify;  /* ... and that client is still installed */
+	/* The radio's broadcast buffer holds a client page: the last accepted
+	 * write was one. A refused write leaves the buffer as it was, so the
+	 * slot carries that page again, and the cap counts it again. */
+	bool    ext_on_air;
+	/* Settled slots since the last one with a client page on the air,
+	 * saturating; UINT8_MAX is "never". */
+	uint8_t ext_age;
+	/* C4: an exchange is open, its response is still pending, the slots
+	 * still held after the last response page, the slots since the
+	 * request, and the slots since the last exchange started (saturating;
+	 * UINT16_MAX is "never"). */
+	bool     cal_active;
+	bool     cal_pending;
+	uint8_t  cal_hold;
+	uint8_t  cal_slots;
+	uint16_t cal_since_start;
+	/* C2: slots since the last page 82, saturating. */
+	uint8_t p82_age;
+#endif
 
 	/* Page 0x10. */
 	uint8_t  event_count;
@@ -185,10 +366,78 @@ int radiant_profile_power_decode_std(const uint8_t *body, struct radiant_profile
 int radiant_profile_power_init(struct radiant_profile_power *pw,
 		       const struct radiant_profile_power_cfg *cfg);
 
-/* Turn the RadiANT compat layer on. NULL turns it off (the default). Device
- * type 0x0B has no page-change toggle, so this installs none. */
+/*
+ * Turn the RadiANT compat layer on. NULL turns it off (the default). Device
+ * type 0x0B has no page-change toggle, so this installs none.
+ *
+ * -EBUSY when a compat layer is already installed: the engine has one client
+ * seam, and nothing is replaced silently; remove the first with NULL. With
+ * CONFIG_RADIANT_SEC_PROVENANCE, also -EBUSY once a capped client
+ * (radiant_profile_power_set_ext()) has been installed since init: in v1
+ * provenance and compat on one channel are mutually exclusive (the design's
+ * "Code structure" table), with no runtime switch. NULL removes only a compat
+ * layer, never a capped client. A compat layer the attach refuses (not armed:
+ * -ENOTSUP) is not installed.
+ */
 int radiant_profile_power_set_compat(struct radiant_profile_power *pw,
 			     struct radiant_profile_compat *compat);
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+
+/*
+ * Install the capped client (struct radiant_profile_power_ext); NULL removes
+ * it. The provenance glue's entry point.
+ *
+ * -EINVAL without both callbacks; -EBUSY when a client or a compat layer is
+ * installed, or a compat layer has been since init (the init-time rejection
+ * of provenance and compat together), or when called from inside a claim()
+ * or sent(); -ENOTSUP when the rotation
+ * is not page 0x10 alone (12.3.12: no derivation covers a torque rotation). A
+ * claim granted to a removed client still counts against the cap, but its
+ * sent() is not called.
+ */
+int radiant_profile_power_set_ext(struct radiant_profile_power *pw,
+				  const struct radiant_profile_power_ext *ext);
+
+/*
+ * The caller's verdict on the slot the last radiant_profile_power_next()
+ * handed out: true when the radio took the body (radiant_ant_broadcast_message_tx()
+ * returned success), false when it refused it.
+ *
+ * Call it once per non-idle slot when a capped client is installed. With none
+ * it changes nothing the module transmits. A second call for the same slot,
+ * or a call after an idle slot, does nothing.
+ *
+ * Report it after the most recent radiant_profile_power_next() and before the
+ * following one.
+ *
+ * THE CALLER'S TWO OBLIGATIONS, load-bearing for the cap on the air (without
+ * them it holds only for the pages the seam hands out): call
+ * radiant_profile_power_next() once per transmit slot (a slot with no new
+ * write repeats the radio's last page, which may be a client page), and
+ * report every refusal here (the cap then counts the repeat of a client page
+ * left in the buffer, as 12.3.12 requires).
+ */
+void radiant_profile_power_tx_result(struct radiant_profile_power *pw, bool transmitted);
+
+/*
+ * C4, the calibration exchange. True when a calibration request arrives: an
+ * exchange opens and no client page goes out, so the response takes the slot
+ * it would take with no client. False after each response page has been
+ * handed out: the client stays held RADIANT_PROFILE_POWER_EXT_CAL_HOLD more
+ * slots. The exchange ends then, or RADIANT_PROFILE_POWER_EXT_CAL_MAX_SLOTS
+ * (2 s) after the request, whichever is first. A request within
+ * RADIANT_PROFILE_POWER_EXT_CAL_REOPEN_SLOTS (10 s) of the last exchange's
+ * start opens none, so unauthenticated requests deny provenance at most 2 s
+ * in every 10 s. Time is counted in slots (calls to next()).
+ *
+ * This master builds no calibration page itself. Whatever adds one (6a)
+ * produces it through radiant_profile_power_next(), calls this, and owns the
+ * test that the response lands in its provenance-off slot.
+ */
+void radiant_profile_power_set_cal_pending(struct radiant_profile_power *pw, bool pending);
+
+#endif /* CONFIG_RADIANT_SEC_PROVENANCE */
 
 /* One power event, for page 0x10: event count and accumulator both wrap. */
 void radiant_profile_power_event(struct radiant_profile_power *pw, uint16_t watts,
@@ -204,6 +453,13 @@ void radiant_profile_power_freq_event(struct radiant_profile_power *pw, uint16_t
 
 void radiant_profile_power_set_pedal_balance(struct radiant_profile_power *pw, uint8_t percent);
 
+/*
+ * The next slot's eight bytes. One call per transmit slot. With a capped
+ * client installed, follow each non-idle slot with
+ * radiant_profile_power_tx_result(); with no client installed, or without
+ * CONFIG_RADIANT_SEC_PROVENANCE, the bytes are exactly those of the engine
+ * alone (test_profile_power.c asserts them in both builds).
+ */
 enum radiant_profile_slot_kind radiant_profile_power_next(struct radiant_profile_power *pw,
 					  uint64_t now_us, uint8_t *body);
 

@@ -709,6 +709,79 @@ ZTEST(radiant_profile_compat, test_power_keeps_the_interleave_and_its_own_pages)
 	zassert_true(count_page(RADIANT_PROFILE_COMPAT_PAGE_ATTEST_I) >= 4u);
 }
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+
+static bool never_claim(uint32_t m, uint8_t *body, void *user)
+{
+	ARG_UNUSED(m);
+	ARG_UNUSED(body);
+	ARG_UNUSED(user);
+	ztest_test_fail();
+	return false;
+}
+
+static void never_sent(bool transmitted, void *user)
+{
+	ARG_UNUSED(transmitted);
+	ARG_UNUSED(user);
+	ztest_test_fail();
+}
+
+/*
+ * Compat and a capped client (provenance, in v1) on one Bicycle Power channel
+ * are mutually exclusive: with compat installed, a capped client and a
+ * second compat layer are both refused, nothing is replaced silently, and
+ * the compat stream is the one the test above asserts. The other order is in
+ * test_profile_power.c.
+ */
+ZTEST(radiant_profile_compat, test_power_compat_then_provenance_is_refused_at_init)
+{
+	struct radiant_profile_power     pw;
+	struct radiant_profile_power_cfg cfg;
+	struct radiant_profile_compat    pc;
+	struct radiant_profile_compat    pc2;
+	struct radiant_profile_power_ext ext = {
+		.claim = never_claim,
+		.sent = never_sent,
+		.user = NULL,
+	};
+	uint32_t i;
+
+	keys_up(TX_SWITCHES, RX_SWITCHES, RADIANT_PROFILE_POWER_PERIOD);
+	power_cfg_fill(&cfg);
+	zassert_equal(0, radiant_profile_power_init(&pw, &cfg));
+	compat_up(&pc);
+	zassert_equal(0, radiant_profile_power_set_compat(&pw, &pc));
+
+	zassert_equal(-EBUSY, radiant_profile_power_set_ext(&pw, &ext));
+	compat_up(&pc2);
+	zassert_equal(-EBUSY, radiant_profile_power_set_compat(&pw, &pc2));
+	zassert_equal(-EBUSY, radiant_profile_power_set_compat(&pw, &pc));
+	zassert_equal_ptr(&pc, pw.compat);
+	zassert_false(pw.have_ext);
+	/* Removing a capped client that is not there leaves compat alone. */
+	zassert_equal(0, radiant_profile_power_set_ext(&pw, NULL));
+	zassert_equal_ptr(&pc, pw.compat);
+
+	run_power(&pw, &pc, SLOTS);
+	zassert_equal(CYCLES, count_page(RADIANT_PROFILE_COMPAT_PAGE_BEACON));
+	zassert_true(count_page(RADIANT_PROFILE_COMPAT_PAGE_ATTEST_I) >= 4u);
+	for (i = 0u; i < log_n; i++) {
+		zassert_true(log_buf[i].body[0] < RADIANT_PROFILE_POWER_EXT_PAGE_FIRST,
+			     "message %u", i);
+	}
+
+	/* Compat removed, the capped client is still refused: no runtime
+	 * switch between the two until the next init. */
+	zassert_equal(0, radiant_profile_power_set_compat(&pw, NULL));
+	zassert_is_null(pw.compat);
+	zassert_equal(-EBUSY, radiant_profile_power_set_ext(&pw, &ext));
+	zassert_equal(0, radiant_profile_power_init(&pw, &cfg));
+	zassert_equal(0, radiant_profile_power_set_ext(&pw, &ext));
+}
+
+#endif /* CONFIG_RADIANT_SEC_PROVENANCE */
+
 /* ═══ The captures the Python gate reads ═════════════════════════════════ */
 
 ZTEST(radiant_profile_compat, test_emit_captures_for_the_python_cross_check)
