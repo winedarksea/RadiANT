@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Twister coverage for the power meter simulator. build_only, as apps/trainer's:
+# its behaviour needs a radio and a second board. The energy accumulator and
+# the Bicycle Power master it drives are under test in radiant/tests
+# (test_profile_energy.c, test_profile_power.c).
+common:
+  build_only: true
+  sysbuild: true
+  tags:
+    - radiant
+    - power_meter
+
+tests:
+  power_meter.ant:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+    extra_args:
+      - RADIANT_BACKEND=nrf
+
+  power_meter.ant_nrf52840:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf

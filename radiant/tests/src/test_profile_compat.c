@@ -285,6 +285,10 @@ static void run_hr(struct radiant_profile_hr *hr, struct radiant_profile_compat 
 	}
 }
 
+/* The device's one energy accumulator, fed one 8182/32768 s update of 200 W
+ * per slot; page 0x10 copies its legacy pair. */
+static struct radiant_profile_energy power_energy;
+
 static void run_power(struct radiant_profile_power *pw, struct radiant_profile_compat *pc,
 		      uint32_t slots)
 {
@@ -297,8 +301,14 @@ static void run_power(struct radiant_profile_power *pw, struct radiant_profile_c
 		uint8_t                body[8];
 		uint64_t               now = T_ORIGIN + (uint64_t)i * period;
 		enum radiant_profile_slot_kind kind;
+		struct radiant_profile_energy_update u = {
+			.end = power_energy.last_end + RADIANT_PROFILE_POWER_PERIOD,
+			.dt = RADIANT_PROFILE_POWER_PERIOD,
+			.power_w = 200u,
+		};
 
-		radiant_profile_power_event(pw, 200u, 80u);
+		zassert_ok(radiant_profile_energy_update(&power_energy, &u));
+		radiant_profile_power_event(pw, &power_energy, 80u);
 
 		kind = radiant_profile_power_next(pw, now, body);
 		zassert_not_equal(RADIANT_PROFILE_SLOT_IDLE, kind, "slot %u", i);
@@ -317,6 +327,7 @@ static void compat_before_each(void *f)
 	ARG_UNUSED(f);
 	radiant_sec_compat_reset();
 	log_reset();
+	radiant_profile_energy_init(&power_energy);
 }
 
 ZTEST_SUITE(radiant_profile_compat, NULL, NULL, compat_before_each, NULL, NULL);

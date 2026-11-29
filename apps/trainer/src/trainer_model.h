@@ -34,6 +34,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <radiant/radiant_profile_energy.h>
 #include <radiant/radiant_profile_fec.h>
 #include <radiant/radiant_profile_fec_tx.h>
 
@@ -92,9 +93,22 @@ struct trainer_model {
 	float    resistance_n; /* total, at speed_mm_s */
 	bool     erg_speed_low;
 
-	/* Accumulators, advanced once per tick (one page 25 update). */
+	/* Page 25's event count and accumulated power are NOT the model's in
+	 * apps/trainer: the device's one energy accumulator
+	 * (radiant_profile_energy.h) owns them, fed once per tick by the
+	 * application with power_w and the measured interval, and
+	 * trainer_model_pages() copies them from it - so FE-C and the Bicycle
+	 * Power channel carry the same pair and energy advances once.
+	 * apps/trainer and its model test build with TRAINER_MODEL_ENERGY_OWNED
+	 * and these two fields do not exist there. apps/smart_trainer compiles
+	 * this file too, keeps its own page 25 counters (trainer_equip.c) and
+	 * reads neither of these; they stay in its build only so that image
+	 * is unchanged (scripts/check_zero_cost.ps1's smart_trainer row). */
+#if !defined(TRAINER_MODEL_ENERGY_OWNED)
 	uint8_t  event_count;
 	uint16_t acc_power_w;
+#endif
+	/* Page 16's accumulators, advanced by each tick's measured time. */
 	uint32_t elapsed_ms;
 	uint64_t distance_um;
 };
@@ -127,14 +141,18 @@ float trainer_model_resistance_n(const struct trainer_model *m, float speed_ms);
  * TRAINER_SPEED_MAX_MS if even that is not enough resistance. */
 float trainer_model_solve_speed(const struct trainer_model *m, float power_w);
 
-/* Advance by `dt_ms`: solve the speed, bump the page 25 accumulators once. */
+/* Advance by `dt_ms`, the measured time since the last tick: solve the speed
+ * and power, advance page 16's elapsed time and distance. The caller then
+ * makes the tick's one energy update with power_w. */
 void trainer_model_tick(struct trainer_model *m, uint32_t dt_ms);
 
 /* The pages, from the model. Plain fills; the caller hands them to
  * radiant_profile_fec_tx's setters. Equipment type 25, speed flagged virtual, the
  * incline equal to the commanded grade (SS8.8.4.1), the page 17 resistance
- * as a share of page 54's maximum. */
+ * as a share of page 54's maximum. Page 25's event count and accumulated
+ * power are copied from `e`, the device's energy accumulator. */
 void trainer_model_pages(const struct trainer_model *m,
+			 const struct radiant_profile_energy *e,
 			 struct radiant_profile_fec_general *g,
 			 struct radiant_profile_fec_settings *s,
 			 struct radiant_profile_fec_trainer *t);

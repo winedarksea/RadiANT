@@ -364,7 +364,10 @@ min_scenarios: 37
 # re-sent reply limit and eviction, first close alternation at slot 0).
 # 2026-11-29: 14755 (cassandra pv5be): 5b round 3, +1 (a duplicate close
 # re-sends echo and final page as one reply).
-min_testcases: 14755
+# 2026-11-29: 14890 (cassandra pv6ag): provenance 6a on master 74e4be38, +135
+# (see the per-scenario notes for package 6a).
+# 2026-11-29: 14905 (pv6ag): +15, package 6a fix round 2.
+min_testcases: 14905
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -423,7 +426,13 @@ min_testcases: 14755
 # 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
 # 2026-11-29: +1 (2b, test_profile_power.c: the Bicycle Power master's
 # no-client output byte-identical to the engine alone).
-min_cases.radiant.unit: 1371
+# 2026-11-29 (pv6ac): +13, provenance package 6a - test_profile_energy.c's
+# eight energy cases (3 W hour, 8182/32768, coast, delayed work queue,
+# intervals, E(X), second channel, power_event copies) and
+# test_profile_power.c's five page 0x01 calibration-response cases.
+# 2026-11-29 (pv6af): +1, package 6a fix round 1 - the crank-rotation calibration case.
+# 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
+min_cases.radiant.unit: 1386
 # 2026-11-24: raised to the observed count on 430562b (was 1163).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -440,7 +449,13 @@ min_cases.radiant.unit: 1371
 # 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
 # 2026-11-29: +1 (2b, test_profile_power.c: the Bicycle Power master's
 # no-client output byte-identical to the engine alone).
-min_cases.radiant.unit.sec_modes: 1371
+# 2026-11-29 (pv6ac): +13, provenance package 6a - test_profile_energy.c's
+# eight energy cases (3 W hour, 8182/32768, coast, delayed work queue,
+# intervals, E(X), second channel, power_event copies) and
+# test_profile_power.c's five page 0x01 calibration-response cases.
+# 2026-11-29 (pv6af): +1, package 6a fix round 1 - the crank-rotation calibration case.
+# 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
+min_cases.radiant.unit.sec_modes: 1386
 # 2026-11-24: raised to the observed count on 430562b (was 1099).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -457,7 +472,13 @@ min_cases.radiant.unit.sec_modes: 1371
 # 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
 # 2026-11-29: +1 (2b, test_profile_power.c: the Bicycle Power master's
 # no-client output byte-identical to the engine alone).
-min_cases.radiant.unit.no_pairing: 1294
+# 2026-11-29 (pv6ac): +13, provenance package 6a - test_profile_energy.c's
+# eight energy cases (3 W hour, 8182/32768, coast, delayed work queue,
+# intervals, E(X), second channel, power_event copies) and
+# test_profile_power.c's five page 0x01 calibration-response cases.
+# 2026-11-29 (pv6af): +1, package 6a fix round 1 - the crank-rotation calibration case.
+# 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
+min_cases.radiant.unit.no_pairing: 1309
 # radiant.unit.pairing_no_rng: 1218, the observed count on sec/item8-pair-rng
 # (2026-11-20), including test_pair_begin_without_an_rng_uses_the_kdf_scalar.
 # +4 (HAL drift item 5 settled, as radiant.unit).
@@ -483,13 +504,21 @@ min_cases.radiant.unit.no_pairing: 1294
 # 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
 # 2026-11-29: +1 (2b, test_profile_power.c: the Bicycle Power master's
 # no-client output byte-identical to the engine alone).
-min_cases.radiant.unit.pairing_no_rng: 1358
+# 2026-11-29 (pv6ac): +13, provenance package 6a - test_profile_energy.c's
+# eight energy cases (3 W hour, 8182/32768, coast, delayed work queue,
+# intervals, E(X), second channel, power_event copies) and
+# test_profile_power.c's five page 0x01 calibration-response cases.
+# 2026-11-29 (pv6af): +1, package 6a fix round 1 - the crank-rotation calibration case.
+# 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
+min_cases.radiant.unit.pairing_no_rng: 1373
 # 2026-11-24: raised to the observed count on 430562b (was 91).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
-min_cases.radiant.api: 129
+# 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
+min_cases.radiant.api: 130
 # 2026-11-24: raised to the observed count on 430562b (was 95).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
-min_cases.radiant.api.sec: 139
+# 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
+min_cases.radiant.api.sec: 140
 # +1 with the identical-0xF1 retry case (review 2026-11-17 item 4).
 # +4 with the 0xF2 rekey take-back and its three guards (review 2026-11-20 item C).
 # +1 with the unassign-ends-the-pairing-exchange case (review 2026-11-21).
@@ -497,23 +526,27 @@ min_cases.radiant.api.sec: 139
 # 0x51 renumber (review 2026-11-22).
 # 2026-11-24: raised to the observed count on 430562b (was 118).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
-min_cases.radiant.api.sec_host: 214
+# 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
+min_cases.radiant.api.sec_host: 215
 # radiant.api.crc_repair: 112, the observed count on fix/crc-repair-deliver
 # (2026-11-18), including the two delivery cases.
 # 2026-11-24: raised to the observed count on 430562b (was 118).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
-min_cases.radiant.api.crc_repair: 133
+# 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
+min_cases.radiant.api.crc_repair: 134
 # radiant.api.crc_bits: 121, the observed count on diag/g1-h3-min
 # (2026-11-19), including test_diag_crc_bits_count_direction_and_syndrome_bit.
 # 2026-11-24: raised to the observed count on 430562b (was 127).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
-min_cases.radiant.api.crc_bits: 142
+# 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
+min_cases.radiant.api.crc_bits: 143
 # radiant.api.diag (ADR 0023): the api suite with the 0xF7 counters on.
 # 104 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the page-12 api case.
 # 2026-11-24: raised to the observed count on 430562b (was 109).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
-min_cases.radiant.api.diag: 137
+# 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
+min_cases.radiant.api.diag: 138
 # 32 since C5-1 (inline BLOCKED backs off the class that was refused). 38 with
 # the extension skip (ADR 0021). 76 with pass B6's XTAL_GUARANTEED case.
 # 86 with the grant generation's 10 (observed 104).
@@ -595,7 +628,13 @@ min_cases.treadmill.hr_rx: 3
 # 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
 # 2026-11-29: +1 (2b, test_profile_power.c: the Bicycle Power master's
 # no-client output byte-identical to the engine alone).
-min_cases.radiant.unit.ack_faults: 1352
+# 2026-11-29 (pv6ac): +13, provenance package 6a - test_profile_energy.c's
+# eight energy cases (3 W hour, 8182/32768, coast, delayed work queue,
+# intervals, E(X), second channel, power_event copies) and
+# test_profile_power.c's five page 0x01 calibration-response cases.
+# 2026-11-29 (pv6af): +1, package 6a fix round 1 - the crank-rotation calibration case.
+# 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
+min_cases.radiant.unit.ack_faults: 1367
 # radiant.unit.diag: the unit suites with CONFIG_RADIANT_DIAG_COUNTERS.
 # 1127 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the four page-9/page-12 scheduler cases.
@@ -627,8 +666,16 @@ min_cases.radiant.unit.ack_faults: 1352
 # 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
 # 2026-11-29: +1 (2b, test_profile_power.c: the Bicycle Power master's
 # no-client output byte-identical to the engine alone).
-min_cases.radiant.unit.diag: 1354
-min_cases.trainer.model: 14
+# 2026-11-29 (pv6ac): +13, provenance package 6a - test_profile_energy.c's
+# eight energy cases (3 W hour, 8182/32768, coast, delayed work queue,
+# intervals, E(X), second channel, power_event copies) and
+# test_profile_power.c's five page 0x01 calibration-response cases.
+# 2026-11-29 (pv6af): +1, package 6a fix round 1 - the crank-rotation calibration case.
+# 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
+min_cases.radiant.unit.diag: 1369
+# 2026-11-29: 15 (pv6ac): package 6a - a late model tick credits the time
+# that passed (page 25 copied from the energy accumulator).
+min_cases.trainer.model: 15
 # radiant.lp_clock (power plan pass B2): the low-power timebase arithmetic,
 # 31 unit cases and seven 100 000-cycle drift simulations (three of them
 # negative controls).
@@ -699,7 +746,13 @@ min_cases.dongle_thread.binding_store: 6
 # 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
 # 2026-11-29: +1 (2b, test_profile_power.c: the Bicycle Power master's
 # no-client output byte-identical to the engine alone).
-min_cases.radiant.unit.rules_outputs_off: 1365
+# 2026-11-29 (pv6ac): +13, provenance package 6a - test_profile_energy.c's
+# eight energy cases (3 W hour, 8182/32768, coast, delayed work queue,
+# intervals, E(X), second channel, power_event copies) and
+# test_profile_power.c's five page 0x01 calibration-response cases.
+# 2026-11-29 (pv6af): +1, package 6a fix round 1 - the crank-rotation calibration case.
+# 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
+min_cases.radiant.unit.rules_outputs_off: 1380
 # radiant.ble (2026-11-27): radiant/tests/ble - advertising restart, backoff
 # and watchdog, the connection-parameter rule, the per-unit name, the pairing
 # window, pages 80/81 and the DIS strings from radiant_product, the strict
@@ -735,10 +788,17 @@ min_cases.smart_trainer.glue: 30
 # 2026-11-29: 1535 (pv5bb): +6, provenance 5b (rulings R45-R60).
 # 2026-11-29: 1538 (pv5bd): +3, 5b round 2.
 # 2026-11-29: 1539 (pv5be): +1, 5b round 3.
-min_cases.radiant.unit.provenance: 1539
+# 2026-11-29: 1557 (pv6ag): +18, package 6a - the 13 unit-suite cases, the
+# energy latch-hook case, the two calibration-against-the-client cases and
+# fix round 1's crank-rotation and page-82-with-client calibration cases.
+# 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
+min_cases.radiant.unit.provenance: 1558
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. Two
 # cases skip here by design: the frozen vectors (pending, package 4a-model)
 # and the worker stack-margin assert (hardware only).
-min_cases.radiant.unit.provenance_psa: 1457
+# 2026-11-29: 1473 (pv6ac): +16, package 6a, as radiant.unit.provenance.
+# 2026-11-29 (pv6af): +2, package 6a fix round 1 - the crank-rotation calibration case and the page-82-with-client calibration case.
+# 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
+min_cases.radiant.unit.provenance_psa: 1476

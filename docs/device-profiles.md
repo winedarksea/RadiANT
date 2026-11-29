@@ -316,6 +316,53 @@ Unlike the torque pages, `delta_event` does **not** cancel here: torque comes
 from a tick frequency and angular velocity from the event count, so both are
 needed.
 
+#### Page `0x01` — Calibration (general request and response)
+
+A display sends calibration requests as **acknowledged** data and repeats one
+until it is acknowledged, so a sensor must treat a repeat as the same request.
+The sensor answers in **broadcast** data only (it never sends acknowledged
+data to a display), and may keep sending power pages until its result is
+ready. Rev 5.1 section 14.
+
+| Byte | Request: manual zero | Request: auto zero configuration | General response |
+|---|---|---|---|
+| 0 | `0x01` | `0x01` | `0x01` |
+| 1 | `0xAA` | `0xAB` | `0xAC` success, `0xAF` failure |
+| 2 | `0xFF` | `0x00` off, `0x01` on | auto zero status: `0x00` off, `0x01` on, `0xFF` not supported |
+| 3..5 | `0xFF` | `0xFF` | `0xFF` |
+| 6..7 | `0xFF` | `0xFF` | calibration data, **signed** s16 LE, manufacturer-defined (sent on failure too) |
+
+Manual zero is required of every power-only and torque sensor (Tables 7-2 and
+7-3); auto zero configuration is optional. The calibration data is for the
+user, never for correcting power.
+
+`radiant_profile_power.c` builds the response and puts it out through the
+master's own schedule, twice, at least four slots apart, never in `m = 117,
+118, 0, 1` or within three slots of a page 82 — this module's choice (the
+profile sets no count), so that page `0x10` stays at least twice in every four
+messages (below). A provenance client is never offered the slot a copy is due
+in (`docs/radiant-security.md` 12.3.12, C3/C4).
+
+#### Sensor types and update methods
+
+Section 4.1.2 and Tables 7-2/7-3, facts only:
+
+- **Power-only sensor:** page `0x10` is the default broadcast, sent at least
+  twice in every four messages; its pages are updated at a regular time
+  interval and **never event-synchronously** ([MD_PWR_003]). Pages 80/81 at
+  least once every 121 messages; page 82 optional, at least once every 61.
+- **Torque sensor (wheel `0x11` or crank `0x12`):** the torque page is the
+  default broadcast, updated time-synchronously or event-synchronously (one
+  update per revolution); page `0x10` is interleaved at least once in every 9
+  messages, preferably every 5th. An event-synchronous sensor that stops
+  rotating sends no new update and repeats its last message; a display reads
+  repeats as zero cadence (section 10.4.1.2).
+- Page `0x10`'s event count belongs to page `0x10`'s own fields (section
+  8.1), so in a torque sensor it is independent of the torque page's.
+
+`apps/power_meter` runs as either: `time` (power-only, page `0x10` alone) or
+`crank` (event-synchronous crank torque: `0x12, 0x12, 0x12, 0x10`).
+
 ---
 
 ### 3.2 Heart Rate, device type `0x78`
