@@ -589,7 +589,8 @@ jobs:
       #     it is absent on a plain build and `# ... is not set` on a security
       #     build; the security rows also assert the `# ` form, which is what
       #     catches a rename.
-      #   * the ELF: no defined symbol naming provenance, any case; and no
+      #   * the ELF: no defined symbol naming provenance, any case, nor
+      #     one with the core's radiant_sec_prov_/radiant_node_prov_ prefix; and no
       #     psa_ or ocrypto symbol except on nRF54L, which links PSA by
       #     default (the design's gate is the nRF52840 security build, and
       #     every nRF52840 row here is clean today).
@@ -618,7 +619,7 @@ jobs:
           fi
           syms="$("${NM}" --defined-only "${elf}" | awk '{print $NF}')"
           test -n "${syms}"
-          if grep -i provenance <<<"${syms}"; then
+          if grep -i -E 'provenance|radiant_(sec|node)_prov' <<<"${syms}"; then
             echo "::error::a provenance symbol is defined in a dongle image"
             fail=1
           fi
@@ -1469,7 +1470,8 @@ jobs:
       # dongle_thread row has none. Three checks:
       #   * .config: no CONFIG_RADIANT_SEC_PROVENANCE= line (absent or
       #     `# ... is not set`, never set);
-      #   * the ELF: no defined symbol naming provenance, any case;
+      #   * the ELF: no defined symbol naming provenance, any case, nor
+      #     one with the core's radiant_sec_prov_/radiant_node_prov_ prefix;
       #   * the ELF: no psa_ or ocrypto symbol, except on nRF54L, which links
       #     PSA by default (every dongle_thread row is an nRF54L15; the TI rows
       #     are checked).
@@ -1493,7 +1495,7 @@ jobs:
           fi
           syms="$("${NM}" --defined-only "${elf}" | awk '{print $NF}')"
           test -n "${syms}"
-          if grep -i provenance <<<"${syms}"; then
+          if grep -i -E 'provenance|radiant_(sec|node)_prov' <<<"${syms}"; then
             echo "::error::a provenance symbol is defined in a dongle image"
             fail=1
           fi
@@ -2609,7 +2611,7 @@ jobs:
           fi
           #    And in the ELF: no symbol naming provenance, and no psa_ or
           #    ocrypto symbol (this is an nRF52840).
-          if grep -i -E 'provenance|^psa_|ocrypto' head.syms; then
+          if grep -i -E 'provenance|radiant_(sec|node)_prov|^psa_|ocrypto' head.syms; then
             echo "::error::a provenance, psa_ or ocrypto symbol is in the disabled build"
             exit 1
           fi
@@ -2693,7 +2695,7 @@ jobs:
             fi
             # No provenance symbol at HEAD, on any row. No PSA or Oberon
             # symbol either, except on nRF54L, which links PSA by default.
-            if grep -i provenance "zc-${name}.head.syms"; then
+            if grep -i -E 'provenance|radiant_(sec|node)_prov' "zc-${name}.head.syms"; then
               echo "::error::${name}: a provenance symbol is defined"
               row_fail=1
             fi
@@ -2718,28 +2720,6 @@ jobs:
             echo "::error::${ran} of 3 rows ran"
             fail=1
           fi
-          exit "${fail}"
-
-      # NO PROVENANCE, PSA OR OBERON SYMBOL IN A DONGLE (provenance plan, goal
-      # gate 2, "No psa_/ocrypto symbol in any dongle row"). The dongle rows
-      # above are compared with the merge base, which proves nothing once the
-      # merge base itself carries a leak; this asserts the absolute fact.
-      - name: No provenance, PSA or Oberon symbol in a dongle row
-        env:
-          NM: ${{ steps.binutils.outputs.nm }}
-        run: |
-          set -euo pipefail
-          fail=0
-          for d in build-app zc-dongle_security-app; do
-            elf="$(find "${d}" -name zephyr.elf -path '*/dongle/*' -print -quit)"
-            [[ -n "${elf}" ]] || elf="$(find "${d}" -name zephyr.elf -print -quit)"
-            test -n "${elf}"
-            if "${NM}" --defined-only "${elf}" | awk '{print $NF}' |
-               grep -E '^(psa_|ocrypto|radiant_sec_prov|radiant_node_prov|radiant_ant_provenance)'; then
-              echo "::error::${d}: a provenance, PSA or Oberon symbol is linked into a dongle"
-              fail=1
-            fi
-          done
           exit "${fail}"
 
       # WHAT PROVENANCE COSTS WHEN COMPILED IN IS BOUNDED (provenance plan,

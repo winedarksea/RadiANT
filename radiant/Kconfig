@@ -1924,7 +1924,11 @@ config RADIANT_SEC_PROVENANCE
 	  intercept and the "atk"/"atc"/"atb" records). The node port needs a
 	  radiant_node_nvm.h backend, exactly as RADIANT_NODE_IDENT does: a build
 	  with none fails to link. It also needs a crypto backend
-	  (RADIANT_SEC_PROVENANCE_PSA below, or a test double).
+	  (RADIANT_SEC_PROVENANCE_PSA below, or a test double). It also
+	  compiles the FE-C master's slot-3 seam
+	  (radiant_profile_fec_tx_set_ext(), section 12.3.11's F1 to F5),
+	  which transmits exactly as without the symbol while no client is
+	  attached.
 
 	  Off by default, and no dongle image turns it on: a dongle relays
 	  provenance frames as ordinary ANT messages and holds no device key.
