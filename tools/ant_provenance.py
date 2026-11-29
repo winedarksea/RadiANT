@@ -1618,6 +1618,20 @@ class Resend:
         """The frame indices the mask names, in index order."""
         return [i for i in range(32) if self.mask >> i & 1]
 
+    def frames_of(self, frame_count: int) -> list:
+        """The frames to re-send for an object of `frame_count` frames:
+        mask bits beyond the object's frame count are ignored, and a mask
+        that names no frame of the object counts as empty, so malformed
+        (12.3.3)."""
+        if not 1 <= frame_count <= MAX_RESPONSE_FRAMES:
+            raise ValueError("an object has 1..32 frames")
+        named = [i for i in self.frames() if i < frame_count]
+        if not named:
+            raise MalformedError("RESEND mask names no frame of a %d-frame "
+                                 "object, so it counts as empty (12.3.3)"
+                                 % frame_count)
+        return named
+
 
 @dataclass(frozen=True)
 class OpenSession:

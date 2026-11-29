@@ -520,7 +520,7 @@ def build() -> str:
     resend = pv.Resend(pv.KIND_STATEMENT, t_plain, 0, (1 << 3) | (1 << 7))
     d.frames("Request", pv.split_request(pv.OP_RESEND, 3, resend.payload()))
     d.frames("Re-sent frames, in index order",
-             [st_frames[i] for i in resend.frames()])
+             [st_frames[i] for i in resend.frames_of(len(st_frames))])
 
     d("### OPEN_SESSION, transfer id 9, and the opening statement")
     d()
@@ -543,7 +543,7 @@ def build() -> str:
     d()
     d.frames("Request", pv.split_request(pv.OP_RESEND, 10, held.payload()))
     d.frames("Re-sent frames, in index order",
-             [open_frames_out[i] for i in held.frames()])
+             [open_frames_out[i] for i in held.frames_of(len(open_frames_out))])
 
     d("### The close object")
     d()
