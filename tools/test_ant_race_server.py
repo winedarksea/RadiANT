@@ -571,6 +571,11 @@ class TestSlowRelay(Base):
         w, drop = self.slow(24)
         self.assertEqual(drop.state["n"], 1)
         st = w.entrant("E1")
+        # The RESEND reached the device after its hold: "object not held",
+        # the open is abandoned (no charge) and a new one succeeds.
+        self.assertEqual(st.stats["objects_lost"], 1, st.notes)
+        self.assertEqual(st.stats["status_2"], 1)
+        self.assertEqual(len(st.sessions), 2)
         active = [r for r in st.sessions if r.vs.state == "active"]
         self.assertTrue(active, st.notes)
         self.assertGreater(len(active[-1].vs.checkpoints), 10)
