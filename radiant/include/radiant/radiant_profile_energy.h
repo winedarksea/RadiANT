@@ -103,6 +103,13 @@ struct radiant_profile_energy {
 	uint16_t last_power_w;
 	bool     started;
 
+	/* The overlap floor: the end of the last accepted update of any length
+	 * (a zero-length one included) or of the clock start. A new update may
+	 * not start before it, and a periodic update covers from it - as
+	 * tools/ant_provenance_model.py's EnergyModel, which records every
+	 * update's end. E(X) still apportions only the last_* interval. */
+	uint64_t floor_end;
+
 	/* The legacy pair, for every profile on the device to copy. */
 	uint8_t  event_count;  /* +1 per accepted update, wraps at 256 */
 	uint16_t acc_power_w;  /* + P per accepted update, wraps at 65536 */
@@ -130,7 +137,8 @@ int radiant_profile_energy_start(struct radiant_profile_energy *e, uint64_t now)
  * One measurement update: P x u->dt credited, the event count +1 and the
  * running sum + P. A zero-length update (dt == 0) credits nothing and moves
  * neither the legacy pair nor the remembered last interval; it only counts
- * in `updates` (and can be a clock start). Returns 0; -EINVAL for NULL or
+ * in `updates`, raises the overlap floor to its end, and can be a clock
+ * start. Returns 0; -EINVAL for NULL or
  * dt > end;
  * -ERANGE when the interval starts before the previous one ended (nothing is
  * credited or advanced).
@@ -139,7 +147,8 @@ int radiant_profile_energy_update(struct radiant_profile_energy *e,
 				  const struct radiant_profile_energy_update *u);
 
 /*
- * A periodic device's update: P over (the previous update's end, now], so the
+ * A periodic device's update: P over (the overlap floor - the previous
+ * update's end, a zero-length one included - now], so the
  * measured elapsed time, whatever the nominal period. Needs a clock start
  * (radiant_profile_energy_start() or an earlier update): -ENODATA without
  * one; otherwise as radiant_profile_energy_update().
