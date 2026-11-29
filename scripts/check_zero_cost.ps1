@@ -3,7 +3,8 @@
 <#
 .SYNOPSIS
     Prove a plain dongle build is identical to a base ref: the local
-    release.yml zero-cost job, for every plain board.
+    release.yml zero-cost job, for every plain board, plus the treadmill, the
+    smart trainer and the dongle security build.
 
 .DESCRIPTION
     Builds each row from HEAD and from a base ref (a detached worktree under
@@ -25,12 +26,19 @@
     bench symbols may be compiled in. Those read-backs are what would otherwise
     turn a broken row into a passing comparison.
 
+    THE NODE AND SECURITY ROWS (provenance plan, "No cost to ordinary
+    users"): apps/treadmill and apps/smart_trainer in their default
+    configuration on the nRF54L15, and apps/dongle + security.conf on the
+    Feather. A node feature such as CONFIG_RADIANT_SEC_PROVENANCE must leave
+    all three identical while it is off, and release.yml's zero-cost job
+    compares the same three. Every row also fails if that symbol is set.
+
 .PARAMETER BaseRef
     What to compare against. Default: the merge base of HEAD with master.
 
 .PARAMETER Only
     Wildcard over row names (feather, dongle, promicro, net5340, l15, lm20, ti,
-    ti_gate).
+    ti_gate, treadmill, smart_trainer, dongle_security).
 
 .PARAMETER SkipBuild
     Compare the build directories already on disk. For iterating on this script.
@@ -74,6 +82,9 @@ $halTi = "C:\ncs\$NcsVersion\modules\hal\ti"
 
 # Same rows as release.yml's matrix plus the local TI rows: every board a plain
 # apps/dongle image ships or is built for, plus the two TI arms in build_all.ps1.
+# Then the three rows release.yml's zero-cost job also compares: the two node
+# reference designs (node=$true: no ANT_RADIO axis, and a conf would be
+# image-scoped) and the dongle security build.
 $rows = @(
     @{ name='feather';  board='adafruit_feather_nrf52840/nrf52840/uf2'; app='apps\dongle';    radiant='nrf';    conf=$null }
     @{ name='dongle';   board='nrf52840dongle/nrf52840';                app='apps\dongle';    radiant='nrf';    conf=$null }
@@ -83,6 +94,9 @@ $rows = @(
     @{ name='lm20';     board='nrf54lm20dk/nrf54lm20a/cpuapp';          app='apps\dongle';    radiant='nrf';    conf=$null }
     @{ name='ti';       board='cc26x2r1_launchxl';                      app='apps\dongle_ti'; radiant='cc26xx'; conf=$null;           ti=$true }
     @{ name='ti_gate';  board='cc26x2r1_launchxl';                      app='apps\dongle_ti'; radiant='cc26xx'; conf='ti_gate.conf';  ti=$true }
+    @{ name='treadmill';       board='nrf54l15dk/nrf54l15/cpuapp';             app='apps\treadmill';     radiant='nrf'; conf=$null;           node=$true }
+    @{ name='smart_trainer';   board='nrf54l15dk/nrf54l15/cpuapp';             app='apps\smart_trainer'; radiant='nrf'; conf=$null;           node=$true }
+    @{ name='dongle_security'; board='adafruit_feather_nrf52840/nrf52840/uf2'; app='apps\dongle';        radiant='nrf'; conf='security.conf' }
 )
 
 $rows = @($rows | Where-Object { $_.name -like $Only })
@@ -141,9 +155,17 @@ if (-not $SkipBuild) {
 
 function Invoke-RowBuild([hashtable]$Row, [string]$TreeRoot, [string]$Out) {
     $app = Join-Path $TreeRoot $Row.app
-    $extra = @('--', '-DANT_RADIO=core', "-DRADIANT_BACKEND=$($Row.radiant)")
-    if ($Row.ti) { $extra += "-DEXTRA_ZEPHYR_MODULES=$halTiCmake" }
-    if ($Row.conf) { $extra += "-DEXTRA_CONF_FILE=$($Row.conf)" }
+    if ($Row.node) {
+        # No ANT_RADIO axis, and the image-scoped conf form (build_all.ps1's
+        # treadmill and smart trainer rows): a plain EXTRA_CONF_FILE lands in
+        # the sysbuild cache and is accepted in silence.
+        $extra = @('--', "-DRADIANT_BACKEND=$($Row.radiant)")
+        if ($Row.conf) { $extra += "-D$(Split-Path $Row.app -Leaf)_EXTRA_CONF_FILE=$($Row.conf)" }
+    } else {
+        $extra = @('--', '-DANT_RADIO=core', "-DRADIANT_BACKEND=$($Row.radiant)")
+        if ($Row.ti) { $extra += "-DEXTRA_ZEPHYR_MODULES=$halTiCmake" }
+        if ($Row.conf) { $extra += "-DEXTRA_CONF_FILE=$($Row.conf)" }
+    }
 
     $log = "$Out.log"
     New-Item -ItemType Directory -Force -Path (Split-Path $Out -Parent) | Out-Null
@@ -207,6 +229,21 @@ function Assert-Config([hashtable]$Row, [string]$Out, [string]$Tree) {
             throw "$($Row.name) ($Tree): $sym is on"
         }
     }
+    # Device provenance is on in no row here: absent where RADIANT_SEC is
+    # off, `# ... is not set` where it is on (security.conf). Not checked
+    # positively on the base tree, which may predate the symbol.
+    if ($cfg | Where-Object { $_ -match '^CONFIG_RADIANT_SEC_PROVENANCE=' }) {
+        throw "$($Row.name) ($Tree): CONFIG_RADIANT_SEC_PROVENANCE is set"
+    }
+    # The security row is what it claims in both trees: a dropped fragment
+    # would build the plain Feather and compare equal.
+    if ($Row.conf -eq 'security.conf' -and -not ($cfg | Where-Object { $_ -ceq 'CONFIG_RADIANT_SEC=y' })) {
+        throw "$($Row.name) ($Tree): expected CONFIG_RADIANT_SEC=y in .config"
+    }
+    if ($Row.conf -eq 'security.conf' -and $Tree -eq 'head' -and
+        -not ($cfg | Where-Object { $_ -ceq '# CONFIG_RADIANT_SEC_PROVENANCE is not set' })) {
+        throw "$($Row.name) ($Tree): expected '# CONFIG_RADIANT_SEC_PROVENANCE is not set' in .config"
+    }
 }
 
 $results = @()
@@ -237,7 +274,18 @@ foreach ($r in $rows) {
     $symOnlyHead = @($hSym | Where-Object { -not $bSym.Contains($_) })
     $symOnlyBase = @($bSym | Where-Object { -not $hSym.Contains($_) })
 
-    $ok = ($secDiff.Count -eq 0 -and $symOnlyHead.Count -eq 0 -and $symOnlyBase.Count -eq 0)
+    # No defined symbol naming provenance at HEAD, on any row; no psa_ or
+    # ocrypto symbol except on nRF54L, which links PSA by default (release.yml
+    # checks the same in build-core, build-new-apps and zero-cost).
+    $hCfg = Get-Content (Join-Path (Split-Path $hElf -Parent) '.config')
+    $badSym = @($hSym | Where-Object { $_ -match '(?i)provenance' })
+    if (-not ($hCfg | Where-Object { $_ -ceq 'CONFIG_SOC_SERIES_NRF54L=y' })) {
+        $badSym += @($hSym | Where-Object { $_ -cmatch '^psa_|ocrypto' })
+    }
+
+    # A forbidden symbol fails the row like a difference does: one entry in
+    # $failed, and the summary row does not read "identical".
+    $ok = ($secDiff.Count -eq 0 -and $symOnlyHead.Count -eq 0 -and $symOnlyBase.Count -eq 0 -and $badSym.Count -eq 0)
     $hBin = Join-Path (Split-Path $hElf -Parent) 'zephyr.bin'
     $bBin = Join-Path (Split-Path $bElf -Parent) 'zephyr.bin'
     $binSame = $false
@@ -249,10 +297,12 @@ foreach ($r in $rows) {
         Row      = $r.name
         Sections = if ($secDiff.Count -eq 0) { "same ($($hSec.Count))" } else { "DIFF: $($secDiff -join ',')" }
         Symbols  = if ($symOnlyHead.Count + $symOnlyBase.Count -eq 0) { "same ($($hSym.Count))" } else { "DIFF +$($symOnlyHead.Count) -$($symOnlyBase.Count)" }
-        ZephyrBin = if ($binSame) { 'identical' } else { 'differs' }
+        Forbidden = if ($badSym.Count -eq 0) { 'none' } else { "$($badSym.Count) symbol(s)" }
+        ZephyrBin = if (-not $ok) { 'FAILED' } elseif ($binSame) { 'identical' } else { 'differs' }
     }
     if (-not $ok) {
         $failed += $r.name
+        foreach ($s in $badSym) { Write-Host "  forbidden symbol at head: $s" -ForegroundColor Red }
         foreach ($s in $secDiff) { Write-Host "  $s : base $($bSec[$s]) head $($hSec[$s])" -ForegroundColor Red }
         foreach ($s in $symOnlyHead) { Write-Host "  + $s" -ForegroundColor Red }
         foreach ($s in $symOnlyBase) { Write-Host "  - $s" -ForegroundColor Red }

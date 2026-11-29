@@ -173,7 +173,17 @@ $targets = @(
 # CONFIG_RADIANT, so a security build under -Backend sdk_ant would compile
 # nothing and pass - which looks like coverage but is not.
 if ($Backend -eq 'core') {
-    $targets += @{ dir='feather_security';   board='adafruit_feather_nrf52840/nrf52840/uf2'; artifact='radiant_dongle_feather_security.uf2';   pkg='uf2'; offset=0x26000; transport='USB_LEGACY'; conf='security.conf';   release=$false }
+    # The sixth shipping image: the crystal Pro Micro with security.conf. Here
+    # rather than in the list above for the reason this block exists - it is a
+    # security build, so only core can build it. Same assertions as its
+    # release.yml row: USB reboot (the board has no RESET button), the
+    # security layer and its host messages, the shipping CRC repair and -O2
+    # set, and provenance, X25519 pairing and compat off (owner rulings).
+    $targets += @{ dir='promicro_security'; board='promicro_nrf52840/nrf52840/uf2'; artifact='radiant_dongle_promicro_security.uf2'; pkg='uf2'; offset=0x26000; transport='USB_LEGACY'; conf='security.conf'; release=$true; assert_config=@(
+        'CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y', 'CONFIG_RADIANT_SEC=y', 'CONFIG_RADIANT_SEC_HOST_MESSAGES=y',
+        'CONFIG_RADIANT_CRC_REPAIR=y', 'CONFIG_RADIANT_PROFILE_SANITY=y', 'CONFIG_RADIANT_HOT_PATH_O2=y',
+        '# CONFIG_RADIANT_SEC_PROVENANCE is not set', '# CONFIG_RADIANT_SEC_PAIRING_X25519 is not set', '# CONFIG_RADIANT_SEC_COMPAT is not set') }
+    $targets += @{ dir='feather_security';  board='adafruit_feather_nrf52840/nrf52840/uf2'; artifact='radiant_dongle_feather_security.uf2';   pkg='uf2'; offset=0x26000; transport='USB_LEGACY'; conf='security.conf';   release=$false }
     $targets += @{ dir='feather_encryption'; board='adafruit_feather_nrf52840/nrf52840/uf2'; artifact='radiant_dongle_feather_encryption.uf2'; pkg='uf2'; offset=0x26000; transport='USB_LEGACY'; conf='encryption.conf'; release=$false }
 }
 
@@ -585,6 +595,38 @@ try {
             if (-not ($cfg | Where-Object { $_ -ceq $sym })) {
                 throw "$($t.artifact): expected $sym in .config"
             }
+        }
+
+        # 7. Device provenance is never in a dongle (release.yml's "Provenance
+        # is not compiled in"): absent on a plain build, `# ... is not set` on
+        # a security build, never =y.
+        if ($cfg | Where-Object { $_ -match '^CONFIG_RADIANT_SEC_PROVENANCE=' }) {
+            throw "$($t.artifact): CONFIG_RADIANT_SEC_PROVENANCE is set in a dongle build"
+        }
+        # And in the ELF: no defined symbol naming provenance; no psa_ or
+        # ocrypto symbol except on nRF54L, which links PSA by default. No debug
+        # lock; the release rows read back '# CONFIG_NRF_APPROTECT_LOCK is not
+        # set'. The same checks as release.yml's build-core step.
+        if (-not $script:nmTool) {
+            $found = Get-Command 'arm-zephyr-eabi-nm.exe' -ErrorAction SilentlyContinue
+            $script:nmTool = if ($found) { $found.Source } else {
+                @(Get-ChildItem 'C:\ncs\toolchains' -Recurse -Filter 'arm-zephyr-eabi-nm.exe' -ErrorAction SilentlyContinue | Select-Object -First 1)[0].FullName
+            }
+            if (-not $script:nmTool) { throw "cannot find arm-zephyr-eabi-nm.exe; run from an env.ps1 session" }
+        }
+        $elfPath = Join-Path $out "$imageName\zephyr\zephyr.elf"
+        $syms = @(& $script:nmTool --defined-only $elfPath | ForEach-Object { (-split $_)[-1] })
+        if ($syms.Count -eq 0) { throw "$($t.artifact): no symbols read from $elfPath" }
+        $bad = @($syms | Where-Object { $_ -match '(?i)provenance' })
+        if (-not ($cfg | Where-Object { $_ -ceq 'CONFIG_SOC_SERIES_NRF54L=y' })) {
+            $bad += @($syms | Where-Object { $_ -cmatch '^psa_|ocrypto' })
+        }
+        if ($bad) { throw "$($t.artifact): forbidden symbol(s) in a dongle image: $($bad -join ', ')" }
+        if ($cfg | Where-Object { $_ -match '^CONFIG_NRF_(SECURE_)?APPROTECT_LOCK=y' }) {
+            throw "$($t.artifact): a debug lock is enabled"
+        }
+        if ($t.release -and -not ($cfg | Where-Object { $_ -ceq '# CONFIG_NRF_APPROTECT_LOCK is not set' })) {
+            throw "$($t.artifact): expected '# CONFIG_NRF_APPROTECT_LOCK is not set' in .config"
         }
 
         $halNote = if ($Backend -eq 'core') { ", $rowRadiant HAL" } else { '' }
