@@ -43,7 +43,8 @@ name (set 1's published `verifier-ephemeral-0`), context hash, requested T,
 everything that arrived (`opening`, `page`, `statement`, `close`), in order.
 `expect` holds each event's outcomes and the session summary (verified
 checkpoints as `[tick, accumulator, epoch, T code, arrival]`, F and R used,
-the final page, the verdicts, the ride total). `gen_provenance_set2.replay()`
+the final page, the verdicts, the ride total, the finish (R85) and the
+unresolved overflow flag (R87)). `gen_provenance_set2.replay()`
 is the reference harness. The inputs were produced by the model device with
 package 4b-device's session layer (`tools/ant_provenance_session.py`) on
 the rig, the device-ephemeral keys being that module's published
@@ -103,6 +104,15 @@ never to the whole ride. V13 (fix round 1) is ratified too (master c5d8ae09).
 | R81 | the rig repeats a set T only while it is the most recently sent frame (`repeat`) |
 | R82 | `_final`: past two wraps the finish is "resolution not met", never charged |
 | R76, R77 | device side: SessionLayer coalesces state notices (R76); the rig's `CalibrationLimitedDevice` applies R77 on the frozen model |
+
+## Rulings this set follows (round 5)
+
+| Ruling | Where in the verifier |
+|---|---|
+| R84 | `_r_check`, `denied`, `verdict()`: a session whose close verified before R was exhausted keeps its verdict and ride total and only stops judging |
+| R85 | closed state: `_charge` ends the judging on a charge without a verdict (`finish()` is then "resolution not met"); `DeviceVerifier.on_page` passes a page the closed session does not want (`closed_wants`) to the slot's opening session; `_hold_check` ends the closed session 5 min after the close object's arrival |
+| R86 | the rig sends the release once the close's echo and final page verified, or 10 s after the close verified (`release_settle_s`) |
+| R87 | `_unresolved`: one entry per distinct page on every path, at most `UNRESOLVED_MAX` pages kept and remembered, `unresolved_overflow` in `summary()` |
 ## Accepted residuals
 
 - **Four or more epoch bumps inside one checkpoint interval, with every

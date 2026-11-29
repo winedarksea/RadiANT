@@ -155,7 +155,7 @@ class Rig:
                  power=None, state=None, prov_every=None, keepalive_s=120,
                  pen_keepalives=3, deterministic_keys=False,
                  identity=None, cls=pv.CLASS_TRAINER,
-                 calibration_limit_s=None):
+                 calibration_limit_s=None, release_settle_s=10):
         self.rng = random.Random(seed ^ 0x5EED)
         self.t_code = t_code
         self.period = POWER_PERIOD if carriage == "0x0B" else FEC_PERIOD
@@ -171,6 +171,7 @@ class Rig:
         self.device_ppm = device_ppm
         self.keepalive_s = keepalive_s
         self.pen_keepalives = pen_keepalives
+        self.release_settle_s = release_settle_s
         self.deterministic = deterministic_keys
         params = (session.SessionParams.power() if carriage == "0x0B"
                   else session.SessionParams.fec())
@@ -222,6 +223,7 @@ class Rig:
         self.schedule = []               # (at, callable)
         self.closing = {}                # session -> close requested at
         self.released = set()
+        self.close_seen = {}             # session -> close verified at
 
     # ── clocks ─────────────────────────────────────────────────────────────
 
@@ -599,7 +601,10 @@ class Rig:
 
     def close(self, s):
         """Close at once (12.2.6 close at the line); the release follows
-        the close object."""
+        the close object once its echo and final page have verified, or
+        `release_settle_s` (10 s) after the close verified, whichever is
+        first (R86): the release frees the slot and drops its queue, so an
+        earlier one would lose a late final page."""
         self.closing[s] = None
         self.ka_wait.pop(s, None)
 
@@ -620,8 +625,23 @@ class Rig:
                 continue
             if (s.close is not None or s.close_signed) and \
                     s not in self.released:
-                self.released.add(s)
-                self.control(s, pv.SUBOP_CLOSE)          # the release
+                seen = self.close_seen.setdefault(s, at)
+                settled = s.final is not None and \
+                    s.close_counter in s.echo_time
+                # R86: a session that no longer judges (denied, or ended)
+                # has nothing to wait for.
+                if settled or not s.judging or \
+                        at - seen >= self.release_settle_s * S:
+                    self.released.add(s)
+                    self.control(s, pv.SUBOP_CLOSE)      # the release
+                elif at - when > 4 * S and not self.uplink and \
+                        self.inflight is None:
+                    # While waiting, repeat the close: the device answers
+                    # the duplicate from its stored echo and final page
+                    # (R68), so a lost one comes back before the release.
+                    self._send_ctl(s, s.repeat(s.close_counter,
+                                               self.server_us()))
+                    self.closing[s] = at
             elif s.close is None and s.close_counter is not None and \
                     s.final is None and at - when > 4 * S and \
                     s.close_counter not in s.echo_time and \
