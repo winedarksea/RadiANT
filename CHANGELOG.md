@@ -13,6 +13,14 @@ reads.
 
 ### Added
 
+- **A Pro Micro security image, `radiant_dongle_promicro_security.uf2`:** the
+  crystal Pro Micro image built with `security.conf`, so a host can configure
+  RadiANT's `X_AUTH`/`X_CONF` channels over `0xF1`–`0xF4` without building
+  firmware. It keeps USB reboot to the bootloader; X25519 pairing and compat
+  attestation are not compiled in. A tag now attaches six images.
+- **`CONFIG_RADIANT_SEC_PROVENANCE`, default n:** the Kconfig symbol for
+  device provenance (verified race power). Nothing compiles under it yet, and
+  CI asserts it is off in every dongle build.
 - **ANT+ Bike Radar (device type 0x28).** Codecs and a radar master
   (`radiant_profile_radar.c`), a bridge adapter publishing nearest-target
   range, closing speed, side, threat, target count and availability with the

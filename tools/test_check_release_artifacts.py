@@ -73,7 +73,7 @@ def make_artifact(root, name, data=None, files=None):
 
 
 class ParseTest(unittest.TestCase):
-    def test_real_workflow_has_the_five_shipping_rows(self):
+    def test_real_workflow_has_the_six_shipping_rows(self):
         names = cra.release_artifacts(WORKFLOW.read_text(encoding="utf-8"))
         self.assertEqual(names, [
             "radiant_dongle.uf2",
@@ -81,6 +81,7 @@ class ParseTest(unittest.TestCase):
             "radiant_dongle_nrf52840dongle.zip",
             "radiant_dongle_promicro.uf2",
             "radiant_dongle_promicro_synth.uf2",
+            "radiant_dongle_promicro_security.uf2",
         ])
 
     def test_mini(self):

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The Python packages release.yml's build-core job installs, locked with hashes
-# (security review 2026-11-22). build-core is the job that cuts the five
+# (security review 2026-11-22). build-core is the job that cuts the six
 # shipping images. Installed with
 #   pip install --force-reinstall --require-hashes --no-deps
 #     --only-binary :all: -r <this file>
