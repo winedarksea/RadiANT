@@ -3570,8 +3570,11 @@ K_v2d  = OKM[16..31]    verifier to device: session control
 #### 12.1.8 The device clock, the latch, the epoch (observable rules)
 
 **One clock.** The device keeps one monotonic counter `C64` at 64 Hz since
-boot, at least 64 bits wide internally, divided from the same 32,768 Hz
-hardware count that times its measurement updates.
+boot, at least 64 bits wide internally. It is derived from the same monotonic
+count of the device's one low-frequency timer that times its measurement
+updates, expressed in 1/32768 s and scaled from the absolute count so that
+differences telescope. That timer need not run at 32,768 Hz: the nRF54L15
+kernel tick is 31,250 Hz.
 
 ```
 device_time = C64 mod 2^32          (1/64 s units)
@@ -3659,7 +3662,8 @@ latch instant for boundary `B(n)` is **the earliest of**:
   has. A device with provenance compiled in and no verifier present therefore
   wakes no more often than it does with provenance compiled out.
 - **A coasting or stationary device still latches.** A crank-event meter that
-  is not pedalled sends no measurement update, but while a session is open it
+  is not pedalled sends no measurement update. Such meters serve no provenance
+  in M1 (12.3.12), but the rule holds for any device whose updates stop, but while a session is open it
   latches at its broadcasts (point 2) and before signing (point 3). So its
   opening statement names a current tick, its checkpoints keep flowing at the
   session's T through a coast, a re-anchor statement fetched mid-coast is
@@ -5148,7 +5152,12 @@ messages are transmitted after it becomes pending and before it is sent.
 
 **A dual-profile trainer serves provenance on `0x0B`** (ADR 0026); its FE-C
 channel then carries no provenance page and stays byte-identical. A
-standalone power meter serves on `0x0B`. Floor T 2 s; checkpoint budget 0.5625
+standalone power meter serves on `0x0B`. The rules below derive the
+power-only rotation, which is time-synchronous. A crank-torque meter is
+event-synchronous: the profile ([MD_PWR_003]) forbids event-synchronous
+power-only updates, so it rotates `0x12, 0x12, 0x12, 0x10`. **In M1 it serves
+no provenance**, and a verifier's probe reports "no provenance". A
+derivation for that rotation is reserved for a later milestone. Floor T 2 s; checkpoint budget 0.5625
 checkpoint pages per second (provisional: a 2 s and a 16 s session together).
 
 **Definitions, used by the rules and by their tests:**
@@ -5259,14 +5268,15 @@ channel is exactly the provenance-off channel.
    alone.
 4. **Pages 80 and 81.** Unchanged in position, every 121 messages (30.21 s),
    within P2 (C3).
-5. **Calibration page 1.** Inside an exchange, C3 and C4 mean provenance adds
-   **zero slots** of delay to a calibration response; its delay is that of the
-   same device without provenance (at most the two 80/81 slots, 0.50 s, after
-   it is ready). A response outside an exchange can be delayed by at most
-   **one slot** (0.25 s), the provenance page already claimed for that slot.
-   That happens when the request opened no exchange (within 10 s of the
-   previous one's start) or when the response is ready after the 2 s cap.
-   This bound is deliberate: unauthenticated requests can deny at most 2 s of
+5. **Calibration page 1.** A calibration response copy is scheduled only
+   where page `0x10` stays twice in every four slots, with provenance on or
+   off (C3). That excludes `m = 117, 118, 0, 1` and the three slots either
+   side of a page 82. **The slot a copy is due in is never offered to
+   provenance**, inside or outside an exchange, so provenance adds **zero
+   slots** of delay to a calibration response. The response's own delay
+   after it is ready is at most six slots (1.50 s) without page 82, the same
+   with provenance on or off. C4 bounds only how long provenance stays silent
+   around an exchange: unauthenticated requests can deny at most 2 s of
    provenance in every 10 s.
 6. **The ride's 1.00 s.** The 2026-11-28 spike applied C1 only. A provenance
    page next to the 80/81 pair then made three slots without page `0x10`, a
