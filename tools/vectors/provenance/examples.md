@@ -336,6 +336,15 @@ e6542bbe502d9f39b5ccd39e8d21871d
 
 One session in order: the start notice and first checkpoint, a state change, the answers to the control frames of section 8 (keepalive 1, set T 2 granted, set T 3 refused, close 4), then three alternative endings that would replace the close. Each row: the MAC input, the full 128-bit tag, and the page `0xF5` (the tag's first four bytes in bytes [4..7]).
 
+The set T answers depend on admission (provisional); its inputs:
+
+| Input | Value |
+|---|---|
+| checkpoint budget (provisional) | 0.5625 pages/s |
+| other open session during both set T requests | slot 1 at T code 1 (4 s, 0.25 pages/s) |
+| set T counter 2, code 2 | load 0.125 + 0.25 = 0.375: granted |
+| set T counter 3, code 0 | load 0.5 + 0.25 = 0.75 > 0.5625: refused |
+
 | Message | MAC input | Full tag | Page `0xF5` |
 |---|---|---|---|
 | Checkpoint, tick 1008, T code 3 (index 126), 125,800 J, epoch 1 | `07050000f00300000368eb01000100` | `42d81b96c6484264e91feb637c6f949b` | `f53e68eb42d81b96` |

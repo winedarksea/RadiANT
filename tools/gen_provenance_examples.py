@@ -343,6 +343,19 @@ def build() -> str:
       "input, the full 128-bit tag, and the page `0xF5` (the tag's first "
       "four bytes in bytes [4..7]).")
     d()
+    # Admission decides both set T answers (12.1.10); its inputs are printed.
+    other_code = 1
+    load_granted = 1 / 2 ** (2 + 1) + 1 / 2 ** (other_code + 1)
+    load_refused = 1 / 2 ** (0 + 1) + 1 / 2 ** (other_code + 1)
+    assert load_granted <= budget < load_refused
+    d("The set T answers depend on admission (provisional); its inputs:")
+    d()
+    d.inputs([("checkpoint budget (provisional)", "0.5625 pages/s"),
+              ("other open session during both set T requests",
+               "slot 1 at T code 1 (4 s, 0.25 pages/s)"),
+              ("set T counter 2, code 2", "load 0.125 + 0.25 = 0.375: granted"),
+              ("set T counter 3, code 0", "load 0.5 + 0.25 = 0.75 > 0.5625: "
+               "refused")])
     first_tick = 1008
     dt_echo = 1009 * 128 + 37
     dt_close = 1060 * 128 + 90
