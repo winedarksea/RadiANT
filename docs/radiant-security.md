@@ -3237,11 +3237,17 @@ chain):**
    assurance level above 3, a permitted-profile bit that is not defined, an
    equipment type that is not defined, and the **reserved weight-scale bit and
    equipment type** until milestone 2 defines them.
-5. No revocation in force names the device key fingerprint, the certificate
-   hash or the batch key id, for the interval being judged (12.1.12), and the
+5. No revocation in force names the device key fingerprint, the device or
+   batch certificate hash, or the batch key id, for the interval being judged (12.1.12), and the
    root is still in the verifier's pinned set.
 6. Competition mode rejects every chain through the RadiANT demo root, whatever
-   manufacturer id or assurance level it claims.
+   manufacturer id or assurance level it claims, and every chain in which any
+   key, at any position (root, batch or device), equals a published
+   development key: every key whose private part the repository publishes
+   (the demo root and demo batch keys, the development fixtures, the worked
+   examples and the test vectors). The verifier keeps one table of them. A
+   development-fixture mode for testing may report that a chain would pass
+   as a fixture, but the chain is still rejected and never eligible.
 
 - **Batch certificates are not sent on the air.** The registry delivers them;
   they are root-signed, so the registry is only the courier.
@@ -3963,7 +3969,7 @@ list    = header || entry x count || signature[64]
 | `kind` | Identifier | Revokes |
 |---|---|---|
 | 1 | device key fingerprint | every certificate for that key, including one reissued later |
-| 2 | certificate hash | that certificate only (superseded or misissued) |
+| 2 | certificate hash (device `cert_hash` or batch `batch_hash`) | that certificate only (superseded or misissued); a revoked batch certificate takes down no other batch certificate for the same key, and chains through it fail |
 | 3 | batch key id (8 B, then 24 zero bytes) | the batch key: every batch certificate for it and every device certificate whose issuer key id is it. A verifier that was never served that batch certificate applies it all the same |
 | 4 | root key id (8 B, then 24 zero bytes) | **reported, not applied by the list** (rule 4) |
 | 0, 5..255 | unknown: **the entry is skipped and reported**; the list's other entries still apply | |
@@ -3995,8 +4001,13 @@ malformed entry means a bad signer or a bug.
    holding the same lists and the same pin history agree, whatever order and
    whenever they applied them**.
    - **Withdrawal** is only an explicit, recorded platform action naming the
-     entries it lifts (a misissued revocation, say). Receipts record every
-     withdrawal they relied on.
+     entries it lifts (a misissued revocation, say). It names each entry by its
+     list (the hash of the list's signing input, without the signature) and
+     the entry's kind and identifier, and lifts only that entry: the same
+     identifier in any other list still applies. Receipts record every
+     withdrawal they relied on. A list's identity everywhere (state, receipts,
+     withdrawals) is the hash of its signing input, so a malleated signature is
+     the same list.
 4. **Roots are revoked only by the platform's pin set, never by a list.** A
    kind 4 entry is reported to the platform, which removes the root from its
    pins if it agrees (root compromise is the platform's to handle). So a stolen
@@ -4008,6 +4019,51 @@ malformed entry means a bad signer or a bug.
    sequence. A stolen root that publishes sequence `0xFFFFFFFF` cannot freeze
    later genuine lists; it can only add revocations, which is denial, not
    forgery.
+   - **Freshness** ("stale data" policy) is judged per manufacturer, and fails
+     closed. In competition mode the policy names a minimum sequence for
+     every pinned manufacturer. The data is fresh only when the verifier holds
+     **every** sequence number from 1 to at least that minimum, each from a
+     list that passed rule 1 and was signed by a root in the current pin set
+     **inside its validity period** (begun and not ended) on the verifier's
+     clock. Lists are not cumulative, so "the latest list" alone proves
+     nothing, and lists from an unpinned, expired or not-yet-valid root still
+     revoke (rule 1) but never count toward freshness. After a root is
+     rotated out, the manufacturer re-signs its earlier sequence numbers under
+     the successor (same sequence, same or more entries, a different signer),
+     and the registry accepts a repeated sequence from a different root of
+     the same manufacturer. A gap, or a manufacturer with no minimum, is
+     stale. A minimum of 0, stated explicitly, means the manufacturer has
+     published no list and none is required. The receipt records the
+     sequences held and any gap.
+   - A competition policy never pins a published development key (rule 6 of
+     12.1.3); such a policy is refused at load.
+   - In competition mode, a list the verifier was given (on the command line,
+     from the registry or from saved state) **for a manufacturer in the
+     policy's pin history** that is not applied (malformed, a bad signature,
+     or a signer in the pin history whose validity has not begun on the
+     verifier's clock) makes **that manufacturer's chains** fail with a
+     recorded reason, never a silent pass (a list too short to name its
+     manufacturer fails every chain). A list given explicitly on the command
+     line that is not applied, for any reason, fails the run. A registry
+     list's manufacturer is the registry entry's, and a header that disagrees
+     makes the list malformed. Ignored and reported, failing nothing: a
+     registry or state list for a manufacturer the policy has never pinned.
+     For a manufacturer in the pin history: a list signed by a root not in the
+     pin history **is applied** when a rollover chain the verifier holds
+     authenticates that root under a root in the pin history (revocation only
+     denies, so applying it is safe; this covers a successor not yet
+     re-pinned), and otherwise fails that manufacturer's chains (an
+     unauthenticated signer may be a damaged or withheld revocation); a list
+     whose version is not 1 fails that manufacturer's chains (a verifier that
+     cannot read a manufacturer's revocations cannot vouch for its chains).
+     A successor's re-signed sequence carries every entry of the list it
+     re-signs; the registry checks this. A competition policy cannot
+     downgrade stale data to a report: stale data makes chains of that
+     manufacturer ineligible. Saved revocation state is never dropped or rewritten
+     away: a stored list for a manufacturer in the policy's pin history that
+     cannot be restored is a configuration error; a stored list for a
+     manufacturer the policy has never pinned is kept in the state, ignored
+     and reported.
 6. **The demo root never signs a revocation list or a rollover in competition
    mode**: such an object is ignored.
 7. **Effective time is judged on race time, per interval.** A revocation
@@ -4022,7 +4078,8 @@ malformed entry means a bad signer or a bug.
   (serial, device public key), under a new batch key. A kind-3 entry revokes
   the old batch key, so a reissued batch certificate for that same key does not
   revive it.
-- What stale revocation data means is policy.
+- Stale revocation data (rule 5) makes a manufacturer's chains ineligible in
+  competition mode; demo mode only reports it.
 
 **Root rollover** (registry check only, never on the air):
 
@@ -4037,8 +4094,9 @@ platform can verify the handover before re-pinning. **The check:** the
 signature verifies under `label_rollover` and no other label; the outgoing key
 id names a root in the verifier's pinned set **for that same manufacturer
 id**, inside its validity period on the verifier's own clock; the successor key is a
-valid point; `not_before < not_after`; and in competition mode the outgoing
-root is not the demo root. A compromised root's handover cannot be trusted;
+valid point and differs from the outgoing root's key; `not_before <
+not_after`; and in competition mode neither the outgoing root nor the
+successor is a published development key (rule 6 of 12.1.3). A compromised root's handover cannot be trusted;
 platforms re-pin out of band.
 
 **Re-key endorsement (reserved, KMU phase).** Layout pinned now so the KMU
@@ -5046,7 +5104,10 @@ checkpoint pages per second (provisional: a 2 s and a 16 s session together).
   previous exchange is answered as usual (C3 keeps the response's slot) but
   starts no new exchange. Calibration requests are unauthenticated, so this
   bounds what a stream of them can deny: provenance is silent at most 2 s in
-  every 10 s, which fails safe (verification denied, never given).
+  every 10 s, which fails safe (verification denied, never given). A device
+  may count both limits in whole slots from the first slot after the request
+  (8 slots for the 2 s, 41 slots for the 10 s); the difference is under one
+  slot.
 - The derivation covers a **power-only rotation** (page `0x10` is the main
   page). A device whose rotation includes the torque pages `0x11`, `0x12` or
   `0x20` shall not serve provenance on `0x0B` until a derivation for that
@@ -5123,9 +5184,15 @@ channel is exactly the provenance-off channel.
    alone.
 4. **Pages 80 and 81.** Unchanged in position, every 121 messages (30.21 s),
    within P2 (C3).
-5. **Calibration page 1.** By C3 and C4 provenance adds **zero slots** of delay
-   to a calibration response; its delay is that of the same device without
-   provenance (at most the two 80/81 slots, 0.50 s, after it is ready).
+5. **Calibration page 1.** Inside an exchange, C3 and C4 mean provenance adds
+   **zero slots** of delay to a calibration response; its delay is that of the
+   same device without provenance (at most the two 80/81 slots, 0.50 s, after
+   it is ready). A response outside an exchange can be delayed by at most
+   **one slot** (0.25 s), the provenance page already claimed for that slot.
+   That happens when the request opened no exchange (within 10 s of the
+   previous one's start) or when the response is ready after the 2 s cap.
+   This bound is deliberate: unauthenticated requests can deny at most 2 s of
+   provenance in every 10 s.
 6. **The ride's 1.00 s.** The 2026-11-28 spike applied C1 only. A provenance
    page next to the 80/81 pair then made three slots without page `0x10`, a
    1.00 s gap, and a window with one page `0x10` in four, which P1 does not

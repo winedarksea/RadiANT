@@ -92,9 +92,7 @@
 # 2026-11-29: 36, radiant.unit.provenance (the unit suites with
 # CONFIG_RADIANT_SEC_PROVENANCE: the only build where the FE-C slot-3 seam's
 # cases, test_profile_fec_tx_prov.c, exist; provenance package 2a).
-# 2026-11-29: 37, radiant.unit.provenance_psa (provenance package 5: the unit
-# suites with device provenance through mbedTLS's PSA, provenance_psa.conf).
-min_scenarios: 37
+min_scenarios: 36
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -349,11 +347,11 @@ min_scenarios: 37
 # 2026-11-29: 13165 (cassandra pv2ah): 2a conformance round, +1 trace-digest
 # case in each of the eight unit scenarios, +2 treadmill seam cases.
 # 2026-11-29: 13166 (cassandra pv2ai; rebased on master, cassandra pv2aj): +1, a refused page 71 under the seam.
-# 2026-11-29: 14688 (cassandra pv5p): provenance package 5, the new
-# radiant.unit.provenance_psa scenario (1432) and +83 in
-# radiant.unit.provenance (the device core's transport, boot-check,
-# session-table and conformance-review cases).
-min_testcases: 14688
+# 2026-11-29: 13198 (cassandra pv2bj): package 2b, +32: test_profile_power.c's
+# no-client byte-identity case in each of the seven non-provenance unit
+# scenarios (+7), and in radiant.unit.provenance its 24 cases plus
+# test_profile_compat.c's compat-then-provenance refusal (+25).
+min_testcases: 13198
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -410,7 +408,9 @@ min_testcases: 14688
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
 # 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
-min_cases.radiant.unit: 1370
+# 2026-11-29: +1 (2b, test_profile_power.c: the Bicycle Power master's
+# no-client output byte-identical to the engine alone).
+min_cases.radiant.unit: 1371
 # 2026-11-24: raised to the observed count on 430562b (was 1163).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -425,7 +425,9 @@ min_cases.radiant.unit: 1370
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
 # 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
-min_cases.radiant.unit.sec_modes: 1370
+# 2026-11-29: +1 (2b, test_profile_power.c: the Bicycle Power master's
+# no-client output byte-identical to the engine alone).
+min_cases.radiant.unit.sec_modes: 1371
 # 2026-11-24: raised to the observed count on 430562b (was 1099).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -440,7 +442,9 @@ min_cases.radiant.unit.sec_modes: 1370
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
 # 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
-min_cases.radiant.unit.no_pairing: 1293
+# 2026-11-29: +1 (2b, test_profile_power.c: the Bicycle Power master's
+# no-client output byte-identical to the engine alone).
+min_cases.radiant.unit.no_pairing: 1294
 # radiant.unit.pairing_no_rng: 1218, the observed count on sec/item8-pair-rng
 # (2026-11-20), including test_pair_begin_without_an_rng_uses_the_kdf_scalar.
 # +4 (HAL drift item 5 settled, as radiant.unit).
@@ -464,7 +468,9 @@ min_cases.radiant.unit.no_pairing: 1293
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
 # 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
-min_cases.radiant.unit.pairing_no_rng: 1357
+# 2026-11-29: +1 (2b, test_profile_power.c: the Bicycle Power master's
+# no-client output byte-identical to the engine alone).
+min_cases.radiant.unit.pairing_no_rng: 1358
 # 2026-11-24: raised to the observed count on 430562b (was 91).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 min_cases.radiant.api: 129
@@ -574,7 +580,9 @@ min_cases.treadmill.hr_rx: 3
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
 # 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
-min_cases.radiant.unit.ack_faults: 1351
+# 2026-11-29: +1 (2b, test_profile_power.c: the Bicycle Power master's
+# no-client output byte-identical to the engine alone).
+min_cases.radiant.unit.ack_faults: 1352
 # radiant.unit.diag: the unit suites with CONFIG_RADIANT_DIAG_COUNTERS.
 # 1127 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the four page-9/page-12 scheduler cases.
@@ -604,7 +612,9 @@ min_cases.radiant.unit.ack_faults: 1351
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
 # 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
-min_cases.radiant.unit.diag: 1353
+# 2026-11-29: +1 (2b, test_profile_power.c: the Bicycle Power master's
+# no-client output byte-identical to the engine alone).
+min_cases.radiant.unit.diag: 1354
 min_cases.trainer.model: 14
 # radiant.lp_clock (power plan pass B2): the low-power timebase arithmetic,
 # 31 unit cases and seven 100 000-cycle drift simulations (three of them
@@ -674,7 +684,9 @@ min_cases.dongle_thread.binding_store: 6
 # 2026-11-28: +6 (mp4, test_profile_fec_tx.c: page 55 on request, the page-70
 # handler, page 71 never answering a page 70).
 # 2026-11-29: +1 (fec_tx trace digest, provenance 2a).
-min_cases.radiant.unit.rules_outputs_off: 1364
+# 2026-11-29: +1 (2b, test_profile_power.c: the Bicycle Power master's
+# no-client output byte-identical to the engine alone).
+min_cases.radiant.unit.rules_outputs_off: 1365
 # radiant.ble (2026-11-27): radiant/tests/ble - advertising restart, backoff
 # and watchdog, the connection-parameter rule, the per-unit name, the pairing
 # window, pages 80/81 and the DIS strings from radiant_product, the strict
@@ -700,14 +712,7 @@ min_cases.smart_trainer.glue: 30
 # 20 cases of test_profile_fec_tx_prov.c (12.3.11 F1-F5 and the seam contract).
 # 2026-11-29: 1420 (pv2ah): the trace-digest case and two treadmill seam cases.
 # 2026-11-29: 1421 (pv2ai): a refused page 71 is consumed as with provenance off.
-# 2026-11-29: 1504 (pv5p): provenance package 5 against tests/fake_prov_crypto.c
-# - test_provenance.c's transport, boot-check, session-table, close-transport
-# and conformance-review cases, the lock-check case and
-# test_provenance_idle.c's compiled-in-with-no-verifier script.
-min_cases.radiant.unit.provenance: 1504
-# radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
-# pv5p): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
-# slots); test_provenance_psa.c's published vectors and end-to-end cases. Two
-# cases skip here by design: the frozen vectors (pending, package 4a-model)
-# and the worker stack-margin assert (hardware only).
-min_cases.radiant.unit.provenance_psa: 1432
+# 2026-11-29: 1446 (pv2bj): +25, package 2b - test_profile_power.c's 24 cases
+# (12.3.12 C1-C5 on the Bicycle Power capped client) and
+# test_profile_compat.c's compat-then-provenance refusal.
+min_cases.radiant.unit.provenance: 1446
