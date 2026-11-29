@@ -413,6 +413,7 @@ class Request:
     failed: dict = field(default_factory=dict)     # index -> count
     next_index: int = 0
     last_issued_at: int | None = None
+    result_at: int | None = None
     done: bool = False
 
 
@@ -505,6 +506,7 @@ class EntrantState:
         self.no_provenance = False
         self.cert_wanted = cfg.cert is None
         self.partials = {}                    # (kind, toggle) -> Partial
+        self.completed = {}                   # (kind, toggle) -> frames
         self.next_open_at = 0
         self.want_sessions = 0
         self.rt_samples = collections.deque(maxlen=8)
@@ -729,6 +731,7 @@ class RaceServer:
             st.stats["sent_unknown"] += 1
             return
         req, idx = item
+        req.result_at = now
         st.rt_samples.append(now - req.last_issued_at
                              if req.op == pv.OP_SESSION_CTL
                              else now - req.issued)
@@ -763,6 +766,12 @@ class RaceServer:
         frames = pv.split_request(op, tid, payload)
         req = Request(op, tid, frames, purpose, now, session, nonce)
         st.requests_by_tid[tid] = req
+        if purpose in ("cert", "open", "fetch") or (
+                op == pv.OP_SESSION_CTL and payload and
+                (payload[0] >> 5) & 3 == pv.SUBOP_CLOSE):
+            # A new object is coming: the transfer toggle repeats every two
+            # objects, so a completed object no longer marks late repeats.
+            st.completed.clear()
         return req
 
     def _pump_request(self, st: EntrantState, req: Request, now: int):
@@ -917,8 +926,16 @@ class RaceServer:
         if any(p.kind == pv.KIND_CERT and not p.lost
                for p in st.partials.values()):
             return                           # a certificate is arriving
-        gap = max(self.p.probe_gap_s * US, st.rt_us)
-        if st.probe_at is not None and now - st.probe_at < gap:
+        last = st.obj_req if st.obj_req is not None and \
+            st.obj_req.purpose == "cert" else None
+        if last is not None and last.result_at is None and \
+                now - last.issued < self.p.object_timeout_s * US:
+            return                  # its link-layer result is still coming
+        # Six probes 2 s apart (12.3.13), each counted from its own result,
+        # so a slow relay is not taken for a silent device.
+        since = st.probe_at if last is None or last.result_at is None \
+            else max(st.probe_at or 0, last.result_at)
+        if since is not None and now - since < self.p.probe_gap_s * US:
             return
         if st.probes >= self.p.probe_count:
             st.no_provenance = True
@@ -1172,6 +1189,10 @@ class RaceServer:
             self._status(st, status, now)
             return
         key = (f.kind, f.toggle)
+        done = st.completed.get(key)
+        if done is not None and done.get(f.index) == f.data:
+            st.stats["frame_of_completed_object"] += 1
+            return                   # a late repeat of an object we hold
         p = st.partials.get(key)
         if p is not None and f.index in p.parts and \
                 p.parts[f.index] != f.data:
@@ -1194,6 +1215,7 @@ class RaceServer:
             del st.partials[key]
             return
         del st.partials[key]
+        st.completed[key] = dict(p.parts)
         self._object(st, kind, subtype, obj, now)
 
     def _object(self, st, kind, subtype, obj, now) -> None:
@@ -1294,7 +1316,8 @@ class RaceServer:
             return p.parts[14][87 - 4 - 6 * 13] & 1
         if p.held_slot is None:
             used = {r.vs.slot for r in st.sessions if r.vs.slot is not None
-                    and (r.live or r.vs.close_counter is not None)}
+                    and (r.live or (r.vs.close_counter is not None and
+                                    r.vs.release_counter is None))}
             p.held_slot = 0 if 0 not in used else 1
         return p.held_slot
 
@@ -1656,11 +1679,11 @@ class RaceServer:
                 inp.obtained_from == OBTAINED_RIDER:
             return "a stream labelled the reference feed on a rider-side " \
                 "input"
-        if rec.declared != inp.declared:
-            return "declared %r, configured %r" % (rec.declared, inp.declared)
         if inp.produced_as != PRODUCED_LIVE:
             return "production method %r is not scored in milestone 1" \
                 % inp.produced_as
+        if rec.declared != inp.declared:
+            return "declared %r, configured %r" % (rec.declared, inp.declared)
         if inp.obtained_from == OBTAINED_RIDER and self.trust.competition:
             return "obtained through the rider (competition mode)"
         if inp.obtained_from == OBTAINED_RIDER:
@@ -1694,8 +1717,10 @@ class ScoredTrace:
         self.cum_e = [0.0]
         self.cum_h = [0.0]
         self.cum_hs = [0.0]
+        self.cum_t = [0]
         for i in range(len(self.t0)):
             d = self.t1[i] - self.t0[i]
+            self.cum_t.append(self.cum_t[-1] + d)
             held = not self.fresh[i] and self.w[i] > 0
             self.cum_e.append(self.cum_e[-1] + self.w[i] * d / US)
             self.cum_h.append(self.cum_h[-1] + (self.w[i] * d / US
@@ -1736,11 +1761,8 @@ class ScoredTrace:
             b = a if self.end is None else min(b, max(a, self.end))
         if b <= a:
             return 0, pending
-        covered = 0
-        i = max(0, bisect.bisect_right(self.t0, a) - 1)
-        while i < len(self.t0) and self.t0[i] < b:
-            covered += max(0, min(b, self.t1[i]) - max(a, self.t0[i]))
-            i += 1
+        one = lambda i: 1
+        covered = self._at(self.cum_t, one, b) - self._at(self.cum_t, one, a)
         return (b - a) - covered, pending
 
     def channels(self, a: int, b: int) -> set:
@@ -2587,8 +2609,14 @@ class _Judge:
                      sent.get(q.session) is not None and
                      sent[q.session] >= t) or
                  (q.place("lo") is not None and q.place("lo") >= t)]
+        finishes = [r.vs.finish() for r in self.st.sessions
+                    if r.vs.close is not None]
         if after:
-            return {"crossing": t, "bounded_by": after[0].kind}
+            # With the final page unverified, the signed close itself bounds
+            # the finish (its device time and accumulator at acceptance):
+            # the loss costs resolution, never the total.
+            return {"crossing": t, "bounded_by": after[0].kind,
+                    "finish": finishes[-1] if finishes else None}
         t_s = pv.T_CODE_SECONDS[self.p.default_t_code]
         tc = [q.t_code for c in chains for q in c if q.t_code is not None]
         if tc:
@@ -2630,6 +2658,7 @@ class _Judge:
                 "checkpoints": len(vs.checkpoints), "f_used": vs.f_used,
                 "r_used": vs.budget.used,
                 "close_verified_at": r.close_verified_at,
+                "finish": vs.finish(),
                 "release_sent_at": r.release_sent_at,
                 "refused": r.refused,
                 "boot_counter": None if vs.opening is None
