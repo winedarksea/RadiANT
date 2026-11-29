@@ -1,0 +1,211 @@
+{
+ "cases": [
+  {
+   "covers": [
+    "12.1.8 3 W for an hour of 8182/32768 s updates: 10 800 J to within one joule (dt measured, never 0.25 s)"
+   ],
+   "name": "three-watts-for-an-hour",
+   "queries": [
+    [
+     117959894,
+     10799
+    ],
+    [
+     58982400,
+     5400
+    ],
+    [
+     117964800,
+     10799
+    ]
+   ],
+   "raw_total": 353879682,
+   "segments": [
+    {
+     "count": 14417,
+     "dt": 8182,
+     "value": 3
+    }
+   ]
+  },
+  {
+   "covers": [
+    "12.1.8 an event-driven meter credits each revolution over its own duration; a 10 s coast credits nothing; one stroke after it: no spike"
+   ],
+   "name": "coast-and-stroke",
+   "queries": [
+    [
+     163840,
+     1000
+    ],
+    [
+     327680,
+     2000
+    ],
+    [
+     491520,
+     2000
+    ],
+    [
+     655360,
+     2000
+    ],
+    [
+     671744,
+     2125
+    ],
+    [
+     688128,
+     2250
+    ]
+   ],
+   "raw_total": 73728000,
+   "segments": [
+    {
+     "count": 10,
+     "dt": 32768,
+     "value": 200
+    },
+    {
+     "count": 1,
+     "dt": 32768,
+     "gap": 327680,
+     "value": 250
+    }
+   ]
+  },
+  {
+   "covers": [
+    "Race case 5: a crank-event meter through a cadence ramp; energy is the time integral, not the event average"
+   ],
+   "name": "cadence-ramp",
+   "queries": [
+    [
+     65536,
+     300
+    ],
+    [
+     131072,
+     600
+    ],
+    [
+     196608,
+     900
+    ],
+    [
+     262144,
+     1340
+    ],
+    [
+     327680,
+     1780
+    ],
+    [
+     393216,
+     2220
+    ],
+    [
+     458752,
+     2980
+    ],
+    [
+     524288,
+     3740
+    ]
+   ],
+   "raw_total": 132514400,
+   "segments": [
+    {
+     "count": 4,
+     "dt": 49152,
+     "value": 150
+    },
+    {
+     "count": 6,
+     "dt": 32768,
+     "value": 220
+    },
+    {
+     "count": 8,
+     "dt": 19661,
+     "value": 380
+    }
+   ]
+  },
+  {
+   "covers": [
+    "12.1.8 E(X) counts only the part of an update's covered interval at or before X"
+   ],
+   "name": "apportioned-boundaries",
+   "queries": [
+    [
+     1,
+     0
+    ],
+    [
+     32768,
+     1000
+    ],
+    [
+     65536,
+     2000
+    ],
+    [
+     98304,
+     3000
+    ],
+    [
+     131072,
+     3010
+    ],
+    [
+     196608,
+     3030
+    ]
+   ],
+   "raw_total": 99287040,
+   "segments": [
+    {
+     "count": 1,
+     "dt": 98304,
+     "value": 1000
+    },
+    {
+     "count": 1,
+     "dt": 98304,
+     "value": 10
+    }
+   ]
+  },
+  {
+   "covers": [
+    "12.1.8 a time and distance device credits speed x dt in cm x 1/32768 s"
+   ],
+   "name": "distance-class",
+   "queries": [
+    [
+     65536,
+     700
+    ],
+    [
+     131072,
+     1400
+    ],
+    [
+     163840,
+     1750
+    ]
+   ],
+   "raw_total": 57344000,
+   "segments": [
+    {
+     "count": 20,
+     "dt": 8192,
+     "value": 350
+    }
+   ]
+  }
+ ],
+ "name": "energy",
+ "set": "radiant-provenance-vectors/1"
+}

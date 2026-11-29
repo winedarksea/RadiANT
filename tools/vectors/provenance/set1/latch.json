@@ -1,0 +1,3523 @@
+{
+ "name": "latch",
+ "scenarios": [
+  {
+   "covers": [
+    "12.1.8 energy rule: P x dt in W x 1/32768 s, dt measured (8182/32768 s periods)",
+    "12.1.8 rule 1: each boundary latched at the first update ending at or after it, the straddling update apportioned: exact E(B(n))",
+    "12.1.8 one update crossing several boundaries latches each in order",
+    "12.1.8 a delayed work queue (processing after the interval ends) changes nothing"
+   ],
+   "events": [
+    {
+     "at": 3000,
+     "dt": 3000,
+     "op": "update",
+     "value": 250
+    },
+    {
+     "at": 11182,
+     "dt": 8182,
+     "end": 11182,
+     "op": "update",
+     "value": 250
+    },
+    {
+     "at": 19364,
+     "dt": 8182,
+     "end": 19364,
+     "op": "update",
+     "value": 251
+    },
+    {
+     "at": 27546,
+     "dt": 8182,
+     "end": 27546,
+     "op": "update",
+     "value": 252
+    },
+    {
+     "at": 37728,
+     "dt": 8182,
+     "end": 35728,
+     "op": "update",
+     "value": 253
+    },
+    {
+     "at": 43910,
+     "dt": 8182,
+     "end": 43910,
+     "op": "update",
+     "value": 254
+    },
+    {
+     "at": 52092,
+     "dt": 8182,
+     "end": 52092,
+     "op": "update",
+     "value": 255
+    },
+    {
+     "at": 60274,
+     "dt": 8182,
+     "end": 60274,
+     "op": "update",
+     "value": 256
+    },
+    {
+     "at": 68456,
+     "dt": 8182,
+     "end": 68456,
+     "op": "update",
+     "value": 257
+    },
+    {
+     "at": 76638,
+     "dt": 8182,
+     "end": 76638,
+     "op": "update",
+     "value": 258
+    },
+    {
+     "at": 84820,
+     "dt": 8182,
+     "end": 84820,
+     "op": "update",
+     "value": 259
+    },
+    {
+     "at": 95002,
+     "dt": 8182,
+     "end": 93002,
+     "op": "update",
+     "value": 260
+    },
+    {
+     "at": 101184,
+     "dt": 8182,
+     "end": 101184,
+     "op": "update",
+     "value": 261
+    },
+    {
+     "at": 109366,
+     "dt": 8182,
+     "end": 109366,
+     "op": "update",
+     "value": 262
+    },
+    {
+     "at": 117548,
+     "dt": 8182,
+     "end": 117548,
+     "op": "update",
+     "value": 263
+    },
+    {
+     "at": 125730,
+     "dt": 8182,
+     "end": 125730,
+     "op": "update",
+     "value": 264
+    },
+    {
+     "at": 133912,
+     "dt": 8182,
+     "end": 133912,
+     "op": "update",
+     "value": 265
+    },
+    {
+     "at": 142094,
+     "dt": 8182,
+     "end": 142094,
+     "op": "update",
+     "value": 266
+    },
+    {
+     "at": 152276,
+     "dt": 8182,
+     "end": 150276,
+     "op": "update",
+     "value": 267
+    },
+    {
+     "at": 158458,
+     "dt": 8182,
+     "end": 158458,
+     "op": "update",
+     "value": 268
+    },
+    {
+     "at": 166640,
+     "dt": 8182,
+     "end": 166640,
+     "op": "update",
+     "value": 269
+    },
+    {
+     "at": 174822,
+     "dt": 8182,
+     "end": 174822,
+     "op": "update",
+     "value": 270
+    },
+    {
+     "at": 183004,
+     "dt": 8182,
+     "end": 183004,
+     "op": "update",
+     "value": 271
+    },
+    {
+     "at": 191186,
+     "dt": 8182,
+     "end": 191186,
+     "op": "update",
+     "value": 272
+    },
+    {
+     "at": 199368,
+     "dt": 8182,
+     "end": 199368,
+     "op": "update",
+     "value": 273
+    },
+    {
+     "at": 209550,
+     "dt": 8182,
+     "end": 207550,
+     "op": "update",
+     "value": 274
+    },
+    {
+     "at": 215732,
+     "dt": 8182,
+     "end": 215732,
+     "op": "update",
+     "value": 275
+    },
+    {
+     "at": 223914,
+     "dt": 8182,
+     "end": 223914,
+     "op": "update",
+     "value": 276
+    },
+    {
+     "at": 232096,
+     "dt": 8182,
+     "end": 232096,
+     "op": "update",
+     "value": 277
+    },
+    {
+     "at": 240278,
+     "dt": 8182,
+     "end": 240278,
+     "op": "update",
+     "value": 278
+    },
+    {
+     "at": 248460,
+     "dt": 8182,
+     "end": 248460,
+     "op": "update",
+     "value": 279
+    },
+    {
+     "at": 256642,
+     "dt": 8182,
+     "end": 256642,
+     "op": "update",
+     "value": 280
+    },
+    {
+     "at": 266824,
+     "dt": 8182,
+     "end": 264824,
+     "op": "update",
+     "value": 281
+    },
+    {
+     "at": 273006,
+     "dt": 8182,
+     "end": 273006,
+     "op": "update",
+     "value": 282
+    },
+    {
+     "at": 281188,
+     "dt": 8182,
+     "end": 281188,
+     "op": "update",
+     "value": 283
+    },
+    {
+     "at": 289370,
+     "dt": 8182,
+     "end": 289370,
+     "op": "update",
+     "value": 284
+    },
+    {
+     "at": 297552,
+     "dt": 8182,
+     "end": 297552,
+     "op": "update",
+     "value": 285
+    },
+    {
+     "at": 305734,
+     "dt": 8182,
+     "end": 305734,
+     "op": "update",
+     "value": 286
+    },
+    {
+     "at": 313916,
+     "dt": 8182,
+     "end": 313916,
+     "op": "update",
+     "value": 287
+    },
+    {
+     "at": 324098,
+     "dt": 8182,
+     "end": 322098,
+     "op": "update",
+     "value": 288
+    },
+    {
+     "at": 330280,
+     "dt": 8182,
+     "end": 330280,
+     "op": "update",
+     "value": 289
+    },
+    {
+     "at": 657960,
+     "dt": 327680,
+     "op": "update",
+     "value": 100
+    }
+   ],
+   "expect": {
+    "calls": [
+     [
+      68456,
+      "latch",
+      [
+       1,
+       506,
+       "update",
+       0,
+       0
+      ]
+     ],
+     [
+      133912,
+      "latch",
+      [
+       2,
+       1028,
+       "update",
+       0,
+       0
+      ]
+     ],
+     [
+      199368,
+      "latch",
+      [
+       3,
+       1566,
+       "update",
+       0,
+       0
+      ]
+     ],
+     [
+      266824,
+      "latch",
+      [
+       4,
+       2121,
+       "update",
+       0,
+       0
+      ]
+     ],
+     [
+      330280,
+      "latch",
+      [
+       5,
+       2691,
+       "update",
+       0,
+       0
+      ]
+     ],
+     [
+      657960,
+      "latch",
+      [
+       6,
+       2906,
+       "update",
+       0,
+       0
+      ]
+     ],
+     [
+      657960,
+      "latch",
+      [
+       7,
+       3106,
+       "update",
+       0,
+       0
+      ]
+     ],
+     [
+      657960,
+      "latch",
+      [
+       8,
+       3306,
+       "update",
+       0,
+       0
+      ]
+     ],
+     [
+      657960,
+      "latch",
+      [
+       9,
+       3506,
+       "update",
+       0,
+       0
+      ]
+     ],
+     [
+      657960,
+      "latch",
+      [
+       10,
+       3706,
+       "update",
+       0,
+       0
+      ]
+     ]
+    ],
+    "latched": [
+     [
+      0,
+      0,
+      0,
+      "boot",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      1,
+      506,
+      68456,
+      "update",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      2,
+      1028,
+      133912,
+      "update",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      3,
+      1566,
+      199368,
+      "update",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      4,
+      2121,
+      266824,
+      "update",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      5,
+      2691,
+      330280,
+      "update",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      6,
+      2906,
+      657960,
+      "update",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      7,
+      3106,
+      657960,
+      "update",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      8,
+      3306,
+      657960,
+      "update",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      9,
+      3506,
+      657960,
+      "update",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      10,
+      3706,
+      657960,
+      "update",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ]
+    ],
+    "offers": []
+   },
+   "name": "rule1-exact-energy",
+   "params": {
+    "bucket_burst": 16,
+    "bucket_refill_per_s": 8,
+    "close_hold": 9830400,
+    "dup_reply_interval": 131072,
+    "echo_repeats": 3,
+    "final_repeats": 3,
+    "hold": 983040,
+    "hold_cap": 9830400,
+    "ignore_window": 327680,
+    "keepalives_per_s": 4,
+    "notice_repeats": 4,
+    "open_window": 983040,
+    "partial_timeout": 327680,
+    "resend_cap": 4,
+    "sign_window": 327680,
+    "status_interval": 65536
+   },
+   "sibling": true,
+   "state": {
+    "auto_zero_on": 1,
+    "auto_zero_supported": 1,
+    "cal_method": 2,
+    "cal_over_air": 0,
+    "calibration": {
+     "boots_ago": 3,
+     "persisted": true,
+     "tick": null
+    },
+    "cls": 1,
+    "crank_length": 255,
+    "dev_norm": 3,
+    "dev_norm_threshold": 8,
+    "field_status": [
+     0,
+     2,
+     2,
+     0
+    ],
+    "left_gain": 10000,
+    "reported_kind": 0,
+    "right_gain": 65535,
+    "source": 1,
+    "upstream": 0,
+    "vouch": 0
+   },
+   "update_period": 8182
+  },
+  {
+   "covers": [
+    "12.1.8 rule 2: while a session is open, with no update by B(n) + U, the first transmit at or after B(n) + U latches B(n) with the energy so far",
+    "12.1.8 with no session open, transmits latch nothing",
+    "12.1.8 a coasting meter credits nothing (crank events)"
+   ],
+   "events": [
+    {
+     "at": 32768,
+     "dt": 32768,
+     "op": "update",
+     "value": 200
+    },
+    {
+     "at": 65536,
+     "dt": 32768,
+     "op": "update",
+     "value": 200
+    },
+    {
+     "at": 98304,
+     "dt": 32768,
+     "op": "update",
+     "value": 200
+    },
+    {
+     "at": 106486,
+     "op": "transmit"
+    },
+    {
+     "at": 114668,
+     "op": "transmit"
+    },
+    {
+     "at": 122850,
+     "op": "transmit"
+    },
+    {
+     "at": 131032,
+     "op": "transmit"
+    },
+    {
+     "at": 139214,
+     "op": "transmit"
+    },
+    {
+     "at": 147396,
+     "op": "transmit"
+    },
+    {
+     "at": 155578,
+     "op": "transmit"
+    },
+    {
+     "at": 163760,
+     "op": "transmit"
+    },
+    {
+     "at": 171942,
+     "op": "transmit"
+    },
+    {
+     "at": 180124,
+     "op": "transmit"
+    },
+    {
+     "at": 188306,
+     "op": "transmit"
+    },
+    {
+     "at": 262144,
+     "op": "sessions_open",
+     "value": true
+    },
+    {
+     "at": 270326,
+     "op": "transmit"
+    },
+    {
+     "at": 278508,
+     "op": "transmit"
+    },
+    {
+     "at": 286690,
+     "op": "transmit"
+    },
+    {
+     "at": 294872,
+     "op": "transmit"
+    },
+    {
+     "at": 303054,
+     "op": "transmit"
+    },
+    {
+     "at": 311236,
+     "op": "transmit"
+    },
+    {
+     "at": 319418,
+     "op": "transmit"
+    },
+    {
+     "at": 327600,
+     "op": "transmit"
+    },
+    {
+     "at": 335782,
+     "op": "transmit"
+    },
+    {
+     "at": 343964,
+     "op": "transmit"
+    },
+    {
+     "at": 352146,
+     "op": "transmit"
+    },
+    {
+     "at": 360328,
+     "op": "transmit"
+    },
+    {
+     "at": 368510,
+     "op": "transmit"
+    },
+    {
+     "at": 376692,
+     "op": "transmit"
+    },
+    {
+     "at": 384874,
+     "op": "transmit"
+    },
+    {
+     "at": 393056,
+     "op": "transmit"
+    },
+    {
+     "at": 401238,
+     "op": "transmit"
+    },
+    {
+     "at": 409420,
+     "op": "transmit"
+    },
+    {
+     "at": 417602,
+     "op": "transmit"
+    },
+    {
+     "at": 425784,
+     "op": "transmit"
+    },
+    {
+     "at": 433966,
+     "op": "transmit"
+    },
+    {
+     "at": 442148,
+     "op": "transmit"
+    },
+    {
+     "at": 450330,
+     "op": "transmit"
+    },
+    {
+     "at": 458512,
+     "op": "transmit"
+    },
+    {
+     "at": 466694,
+     "op": "transmit"
+    },
+    {
+     "at": 474876,
+     "op": "transmit"
+    },
+    {
+     "at": 483058,
+     "op": "transmit"
+    },
+    {
+     "at": 491240,
+     "op": "transmit"
+    },
+    {
+     "at": 499422,
+     "op": "transmit"
+    },
+    {
+     "at": 507604,
+     "op": "transmit"
+    },
+    {
+     "at": 515786,
+     "op": "transmit"
+    },
+    {
+     "at": 523968,
+     "op": "transmit"
+    },
+    {
+     "at": 532150,
+     "op": "transmit"
+    },
+    {
+     "at": 540332,
+     "op": "transmit"
+    },
+    {
+     "at": 548514,
+     "op": "transmit"
+    },
+    {
+     "at": 556696,
+     "op": "transmit"
+    },
+    {
+     "at": 564878,
+     "op": "transmit"
+    },
+    {
+     "at": 573060,
+     "op": "transmit"
+    },
+    {
+     "at": 581242,
+     "op": "transmit"
+    },
+    {
+     "at": 589424,
+     "dt": 32768,
+     "op": "update",
+     "value": 300
+    }
+   ],
+   "expect": {
+    "calls": [
+     [
+      65536,
+      "latch",
+      [
+       1,
+       400,
+       "update",
+       0,
+       0
+      ]
+     ],
+     [
+      270326,
+      "latch",
+      [
+       2,
+       600,
+       "transmit",
+       0,
+       0
+      ]
+     ],
+     [
+      270326,
+      "latch",
+      [
+       3,
+       600,
+       "transmit",
+       0,
+       0
+      ]
+     ],
+     [
+      303054,
+      "latch",
+      [
+       4,
+       600,
+       "transmit",
+       0,
+       0
+      ]
+     ],
+     [
+      368510,
+      "latch",
+      [
+       5,
+       600,
+       "transmit",
+       0,
+       0
+      ]
+     ],
+     [
+      433966,
+      "latch",
+      [
+       6,
+       600,
+       "transmit",
+       0,
+       0
+      ]
+     ],
+     [
+      499422,
+      "latch",
+      [
+       7,
+       600,
+       "transmit",
+       0,
+       0
+      ]
+     ],
+     [
+      564878,
+      "latch",
+      [
+       8,
+       600,
+       "transmit",
+       0,
+       0
+      ]
+     ]
+    ],
+    "latched": [
+     [
+      0,
+      0,
+      0,
+      "boot",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      1,
+      400,
+      65536,
+      "update",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      2,
+      600,
+      270326,
+      "transmit",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      3,
+      600,
+      270326,
+      "transmit",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      4,
+      600,
+      303054,
+      "transmit",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      5,
+      600,
+      368510,
+      "transmit",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      6,
+      600,
+      433966,
+      "transmit",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      7,
+      600,
+      499422,
+      "transmit",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      8,
+      600,
+      564878,
+      "transmit",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ]
+    ],
+    "offers": []
+   },
+   "name": "rule2-coast-session-open",
+   "params": {
+    "bucket_burst": 16,
+    "bucket_refill_per_s": 8,
+    "close_hold": 9830400,
+    "dup_reply_interval": 131072,
+    "echo_repeats": 3,
+    "final_repeats": 3,
+    "hold": 983040,
+    "hold_cap": 9830400,
+    "ignore_window": 327680,
+    "keepalives_per_s": 4,
+    "notice_repeats": 4,
+    "open_window": 983040,
+    "partial_timeout": 327680,
+    "resend_cap": 4,
+    "sign_window": 327680,
+    "status_interval": 65536
+   },
+   "sibling": true,
+   "state": {
+    "auto_zero_on": 1,
+    "auto_zero_supported": 1,
+    "cal_method": 2,
+    "cal_over_air": 0,
+    "calibration": {
+     "boots_ago": 3,
+     "persisted": true,
+     "tick": null
+    },
+    "cls": 1,
+    "crank_length": 255,
+    "dev_norm": 3,
+    "dev_norm_threshold": 8,
+    "field_status": [
+     0,
+     2,
+     2,
+     0
+    ],
+    "left_gain": 10000,
+    "reported_kind": 0,
+    "right_gain": 65535,
+    "source": 1,
+    "upstream": 0,
+    "vouch": 0
+   },
+   "update_period": 32768
+  },
+  {
+   "covers": [
+    "12.1.8 rule 3: signing latches every crossed boundary; for the last, uncovered, it waits for the covering update",
+    "12.1.8 rule 3: with no covering update it latches at B(n) + min(U, 1 s) with the energy so far",
+    "12.1.6 the plain statement's manifest names that tick and its energy"
+   ],
+   "events": [
+    {
+     "at": 8192,
+     "dt": 8192,
+     "op": "update",
+     "value": 150
+    },
+    {
+     "at": 16384,
+     "dt": 8192,
+     "op": "update",
+     "value": 150
+    },
+    {
+     "at": 24576,
+     "dt": 8192,
+     "op": "update",
+     "value": 150
+    },
+    {
+     "at": 32768,
+     "dt": 8192,
+     "op": "update",
+     "value": 150
+    },
+    {
+     "at": 40960,
+     "dt": 8192,
+     "op": "update",
+     "value": 150
+    },
+    {
+     "at": 49152,
+     "dt": 8192,
+     "op": "update",
+     "value": 150
+    },
+    {
+     "at": 57344,
+     "dt": 8192,
+     "op": "update",
+     "value": 150
+    },
+    {
+     "at": 68536,
+     "frame": "f603210000000030",
+     "op": "rx"
+    },
+    {
+     "at": 68536,
+     "frame": "f613213132333435",
+     "op": "rx"
+    },
+    {
+     "at": 68536,
+     "frame": "f62321363738393a",
+     "op": "rx"
+    },
+    {
+     "at": 68536,
+     "frame": "f633213b3c3d3e3f",
+     "op": "rx"
+    },
+    {
+     "at": 71536,
+     "dt": 14192,
+     "op": "update",
+     "value": 150
+    },
+    {
+     "at": 73536,
+     "op": "offer"
+    },
+    {
+     "at": 81728,
+     "op": "offer"
+    },
+    {
+     "at": 89920,
+     "op": "offer"
+    },
+    {
+     "at": 98112,
+     "op": "offer"
+    },
+    {
+     "at": 106304,
+     "op": "offer"
+    },
+    {
+     "at": 114496,
+     "op": "offer"
+    },
+    {
+     "at": 122688,
+     "op": "offer"
+    },
+    {
+     "at": 130880,
+     "op": "offer"
+    },
+    {
+     "at": 139072,
+     "op": "offer"
+    },
+    {
+     "at": 147264,
+     "op": "offer"
+    },
+    {
+     "at": 155456,
+     "op": "offer"
+    },
+    {
+     "at": 163648,
+     "op": "offer"
+    },
+    {
+     "at": 171840,
+     "op": "offer"
+    },
+    {
+     "at": 180032,
+     "op": "offer"
+    },
+    {
+     "at": 188224,
+     "op": "offer"
+    },
+    {
+     "at": 196416,
+     "op": "offer"
+    },
+    {
+     "at": 204608,
+     "op": "offer"
+    },
+    {
+     "at": 212800,
+     "op": "offer"
+    },
+    {
+     "at": 220992,
+     "op": "offer"
+    },
+    {
+     "at": 229184,
+     "op": "offer"
+    },
+    {
+     "at": 237376,
+     "op": "offer"
+    },
+    {
+     "at": 462752,
+     "frame": "f603220000000010",
+     "op": "rx"
+    },
+    {
+     "at": 462752,
+     "frame": "f613221112131415",
+     "op": "rx"
+    },
+    {
+     "at": 462752,
+     "frame": "f62322161718191a",
+     "op": "rx"
+    },
+    {
+     "at": 462752,
+     "frame": "f633221b1c1d1e1f",
+     "op": "rx"
+    },
+    {
+     "at": 466945,
+     "op": "offer"
+    },
+    {
+     "at": 475137,
+     "op": "offer"
+    },
+    {
+     "at": 483329,
+     "op": "offer"
+    },
+    {
+     "at": 491521,
+     "op": "offer"
+    },
+    {
+     "at": 499713,
+     "op": "offer"
+    },
+    {
+     "at": 507905,
+     "op": "offer"
+    },
+    {
+     "at": 516097,
+     "op": "offer"
+    },
+    {
+     "at": 524289,
+     "op": "offer"
+    },
+    {
+     "at": 532481,
+     "op": "offer"
+    },
+    {
+     "at": 540673,
+     "op": "offer"
+    },
+    {
+     "at": 548865,
+     "op": "offer"
+    },
+    {
+     "at": 557057,
+     "op": "offer"
+    },
+    {
+     "at": 565249,
+     "op": "offer"
+    },
+    {
+     "at": 573441,
+     "op": "offer"
+    },
+    {
+     "at": 581633,
+     "op": "offer"
+    },
+    {
+     "at": 589825,
+     "op": "offer"
+    },
+    {
+     "at": 598017,
+     "op": "offer"
+    },
+    {
+     "at": 606209,
+     "op": "offer"
+    },
+    {
+     "at": 614401,
+     "op": "offer"
+    },
+    {
+     "at": 622593,
+     "op": "offer"
+    },
+    {
+     "at": 630785,
+     "op": "offer"
+    }
+   ],
+   "expect": {
+    "calls": [
+     [
+      71536,
+      "latch",
+      [
+       1,
+       300,
+       "update",
+       0,
+       0
+      ]
+     ],
+     [
+      462752,
+      "latch",
+      [
+       2,
+       327,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      462752,
+      "latch",
+      [
+       3,
+       327,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      462752,
+      "latch",
+      [
+       4,
+       327,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      462752,
+      "latch",
+      [
+       5,
+       327,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      462752,
+      "latch",
+      [
+       6,
+       327,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      466944,
+      "latch",
+      [
+       7,
+       327,
+       "sign",
+       0,
+       0
+      ]
+     ]
+    ],
+    "latched": [
+     [
+      0,
+      0,
+      0,
+      "boot",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      1,
+      300,
+      71536,
+      "update",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      2,
+      327,
+      462752,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      3,
+      327,
+      462752,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      4,
+      327,
+      462752,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      5,
+      327,
+      462752,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      6,
+      327,
+      462752,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      7,
+      327,
+      466944,
+      "sign",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ]
+    ],
+    "offers": [
+     [
+      73536,
+      "f64076000100010c"
+     ],
+     [
+      81728,
+      "f641000000010000"
+     ],
+     [
+      89920,
+      "f642000104000101"
+     ],
+     [
+      98112,
+      "f643291126010000"
+     ],
+     [
+      106304,
+      "f644002c01000045"
+     ],
+     [
+      114496,
+      "f645231105001027"
+     ],
+     [
+      122688,
+      "f646ffffff280b03"
+     ],
+     [
+      130880,
+      "f647800308030000"
+     ],
+     [
+      139072,
+      "f648000000000000"
+     ],
+     [
+      147264,
+      "f64900001f8c0084"
+     ],
+     [
+      155456,
+      "f64a1a2b7c7f038b"
+     ],
+     [
+      163648,
+      "f64b9df6d10bf228"
+     ],
+     [
+      171840,
+      "f64cf2ccd95a0791"
+     ],
+     [
+      180032,
+      "f64d0b0ba0e15a39"
+     ],
+     [
+      188224,
+      "f64e411606c6a63d"
+     ],
+     [
+      196416,
+      "f64f48b9f7ef6d12"
+     ],
+     [
+      204608,
+      "f6503ff7f0ef273d"
+     ],
+     [
+      212800,
+      "f651ac3a749dae67"
+     ],
+     [
+      220992,
+      "f652252eba43ca89"
+     ],
+     [
+      229184,
+      "f653b9ae56a8de97"
+     ],
+     [
+      237376,
+      null
+     ],
+     [
+      466945,
+      "f66076000100010c"
+     ],
+     [
+      475137,
+      "f661000000020000"
+     ],
+     [
+      483329,
+      "f662000104000101"
+     ],
+     [
+      491521,
+      "f663291126070000"
+     ],
+     [
+      499713,
+      "f664004701000045"
+     ],
+     [
+      507905,
+      "f665231105001027"
+     ],
+     [
+      516097,
+      "f666ffffff280b03"
+     ],
+     [
+      524289,
+      "f667800308030000"
+     ],
+     [
+      532481,
+      "f668000000000000"
+     ],
+     [
+      540673,
+      "f669000074a2b5ac"
+     ],
+     [
+      548865,
+      "f66af46f3fbef22c"
+     ],
+     [
+      557057,
+      "f66b8d09d10872b8"
+     ],
+     [
+      565249,
+      "f66c36441eb5c75b"
+     ],
+     [
+      573441,
+      "f66d74f835040411"
+     ],
+     [
+      581633,
+      "f66ec43da2ce0137"
+     ],
+     [
+      589825,
+      "f66f165b5c0d6916"
+     ],
+     [
+      598017,
+      "f670fdc0b7f0fc95"
+     ],
+     [
+      606209,
+      "f6715e02f5e8f600"
+     ],
+     [
+      614401,
+      "f6723a5bd7cbaf55"
+     ],
+     [
+      622593,
+      "f6738bb5dc096746"
+     ],
+     [
+      630785,
+      null
+     ]
+    ]
+   },
+   "name": "rule3-statement-latch",
+   "params": {
+    "bucket_burst": 16,
+    "bucket_refill_per_s": 8,
+    "close_hold": 9830400,
+    "dup_reply_interval": 131072,
+    "echo_repeats": 3,
+    "final_repeats": 3,
+    "hold": 983040,
+    "hold_cap": 9830400,
+    "ignore_window": 327680,
+    "keepalives_per_s": 4,
+    "notice_repeats": 4,
+    "open_window": 983040,
+    "partial_timeout": 327680,
+    "resend_cap": 4,
+    "sign_window": 327680,
+    "status_interval": 65536
+   },
+   "sibling": true,
+   "state": {
+    "auto_zero_on": 1,
+    "auto_zero_supported": 1,
+    "cal_method": 2,
+    "cal_over_air": 0,
+    "calibration": {
+     "boots_ago": 3,
+     "persisted": true,
+     "tick": null
+    },
+    "cls": 1,
+    "crank_length": 255,
+    "dev_norm": 3,
+    "dev_norm_threshold": 8,
+    "field_status": [
+     0,
+     2,
+     2,
+     0
+    ],
+    "left_gain": 10000,
+    "reported_kind": 0,
+    "right_gain": 65535,
+    "source": 1,
+    "upstream": 0,
+    "vouch": 0
+   },
+   "update_period": 8192
+  },
+  {
+   "covers": [
+    "12.1.8 rule 4: a settings change latches every crossed boundary first, then applies at once",
+    "12.1.8 at most one epoch bump per tick boundary; first affected tick = the first boundary after the change",
+    "12.1.8 a statement signed after a change and before the next tick reports the earlier tick's manifest",
+    "12.1.4 a triggered calibration over the air: method, bit 5, epoch rule 2; calibration age in ticks since it",
+    "12.1.8 epoch rule 3: auto-zero switched off bumps"
+   ],
+   "events": [
+    {
+     "at": 32768,
+     "dt": 32768,
+     "op": "update",
+     "value": 200
+    },
+    {
+     "at": 65536,
+     "dt": 32768,
+     "op": "update",
+     "value": 200
+    },
+    {
+     "at": 98304,
+     "dt": 32768,
+     "op": "update",
+     "value": 200
+    },
+    {
+     "at": 98404,
+     "fields": {
+      "field_status": [
+       1,
+       2,
+       2,
+       0
+      ],
+      "left_gain": 11000
+     },
+     "op": "change"
+    },
+    {
+     "at": 98504,
+     "fields": {
+      "reported_kind": 1
+     },
+     "op": "change"
+    },
+    {
+     "at": 98604,
+     "frame": "f603210000000030",
+     "op": "rx"
+    },
+    {
+     "at": 98604,
+     "frame": "f613213132333435",
+     "op": "rx"
+    },
+    {
+     "at": 98604,
+     "frame": "f62321363738393a",
+     "op": "rx"
+    },
+    {
+     "at": 98604,
+     "frame": "f633213b3c3d3e3f",
+     "op": "rx"
+    },
+    {
+     "at": 98704,
+     "op": "offer"
+    },
+    {
+     "at": 106896,
+     "op": "offer"
+    },
+    {
+     "at": 115088,
+     "op": "offer"
+    },
+    {
+     "at": 123280,
+     "op": "offer"
+    },
+    {
+     "at": 131472,
+     "op": "offer"
+    },
+    {
+     "at": 139664,
+     "op": "offer"
+    },
+    {
+     "at": 147856,
+     "op": "offer"
+    },
+    {
+     "at": 156048,
+     "op": "offer"
+    },
+    {
+     "at": 164240,
+     "op": "offer"
+    },
+    {
+     "at": 172432,
+     "op": "offer"
+    },
+    {
+     "at": 180624,
+     "op": "offer"
+    },
+    {
+     "at": 188816,
+     "op": "offer"
+    },
+    {
+     "at": 197008,
+     "op": "offer"
+    },
+    {
+     "at": 205200,
+     "op": "offer"
+    },
+    {
+     "at": 213392,
+     "op": "offer"
+    },
+    {
+     "at": 221584,
+     "op": "offer"
+    },
+    {
+     "at": 229776,
+     "op": "offer"
+    },
+    {
+     "at": 237968,
+     "op": "offer"
+    },
+    {
+     "at": 246160,
+     "op": "offer"
+    },
+    {
+     "at": 254352,
+     "op": "offer"
+    },
+    {
+     "at": 262151,
+     "dt": 163847,
+     "op": "update",
+     "value": 200
+    },
+    {
+     "at": 262194,
+     "method": 3,
+     "op": "calibrate",
+     "over_air": true
+    },
+    {
+     "at": 393225,
+     "dt": 131074,
+     "op": "update",
+     "value": 200
+    },
+    {
+     "at": 393266,
+     "fields": {
+      "auto_zero_on": 0
+     },
+     "op": "change"
+    },
+    {
+     "at": 589825,
+     "dt": 196600,
+     "op": "update",
+     "value": 200
+    },
+    {
+     "at": 589924,
+     "frame": "f603220000000005",
+     "op": "rx"
+    },
+    {
+     "at": 589924,
+     "frame": "f61322060708090a",
+     "op": "rx"
+    },
+    {
+     "at": 589924,
+     "frame": "f623220b0c0d0e0f",
+     "op": "rx"
+    },
+    {
+     "at": 589924,
+     "frame": "f633221011121314",
+     "op": "rx"
+    },
+    {
+     "at": 590024,
+     "op": "offer"
+    },
+    {
+     "at": 598216,
+     "op": "offer"
+    },
+    {
+     "at": 606408,
+     "op": "offer"
+    },
+    {
+     "at": 614600,
+     "op": "offer"
+    },
+    {
+     "at": 622792,
+     "op": "offer"
+    },
+    {
+     "at": 630984,
+     "op": "offer"
+    },
+    {
+     "at": 639176,
+     "op": "offer"
+    },
+    {
+     "at": 647368,
+     "op": "offer"
+    },
+    {
+     "at": 655560,
+     "op": "offer"
+    },
+    {
+     "at": 663752,
+     "op": "offer"
+    },
+    {
+     "at": 671944,
+     "op": "offer"
+    },
+    {
+     "at": 680136,
+     "op": "offer"
+    },
+    {
+     "at": 688328,
+     "op": "offer"
+    },
+    {
+     "at": 696520,
+     "op": "offer"
+    },
+    {
+     "at": 704712,
+     "op": "offer"
+    },
+    {
+     "at": 712904,
+     "op": "offer"
+    },
+    {
+     "at": 721096,
+     "op": "offer"
+    },
+    {
+     "at": 729288,
+     "op": "offer"
+    },
+    {
+     "at": 737480,
+     "op": "offer"
+    },
+    {
+     "at": 745672,
+     "op": "offer"
+    },
+    {
+     "at": 753864,
+     "op": "offer"
+    }
+   ],
+   "expect": {
+    "calls": [
+     [
+      65536,
+      "latch",
+      [
+       1,
+       400,
+       "update",
+       0,
+       0
+      ]
+     ],
+     [
+      262151,
+      "latch",
+      [
+       2,
+       800,
+       "update",
+       1,
+       2
+      ]
+     ],
+     [
+      262151,
+      "latch",
+      [
+       3,
+       1200,
+       "update",
+       1,
+       2
+      ]
+     ],
+     [
+      262151,
+      "latch",
+      [
+       4,
+       1600,
+       "update",
+       1,
+       2
+      ]
+     ],
+     [
+      393225,
+      "latch",
+      [
+       5,
+       2000,
+       "update",
+       2,
+       5
+      ]
+     ],
+     [
+      393225,
+      "latch",
+      [
+       6,
+       2400,
+       "update",
+       2,
+       5
+      ]
+     ],
+     [
+      589825,
+      "latch",
+      [
+       7,
+       2800,
+       "update",
+       3,
+       7
+      ]
+     ],
+     [
+      589825,
+      "latch",
+      [
+       8,
+       3200,
+       "update",
+       3,
+       7
+      ]
+     ],
+     [
+      589825,
+      "latch",
+      [
+       9,
+       3600,
+       "update",
+       3,
+       7
+      ]
+     ]
+    ],
+    "latched": [
+     [
+      0,
+      0,
+      0,
+      "boot",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      1,
+      400,
+      65536,
+      "update",
+      0,
+      "001027ffffff280b0380030803000000000000"
+     ],
+     [
+      2,
+      800,
+      262151,
+      "update",
+      0,
+      "01f82affffff290b0380030803010002000000"
+     ],
+     [
+      3,
+      1200,
+      262151,
+      "update",
+      0,
+      "01f82affffff290b0380030803010002000000"
+     ],
+     [
+      4,
+      1600,
+      262151,
+      "update",
+      0,
+      "01f82affffff290b0380030803010002000000"
+     ],
+     [
+      5,
+      2000,
+      393225,
+      "update",
+      0,
+      "01f82affffff292f0100030803020005000000"
+     ],
+     [
+      6,
+      2400,
+      393225,
+      "update",
+      0,
+      "01f82affffff292f0200030803020005000000"
+     ],
+     [
+      7,
+      2800,
+      589825,
+      "update",
+      0,
+      "01f82affffff292d0300030803030007000000"
+     ],
+     [
+      8,
+      3200,
+      589825,
+      "update",
+      0,
+      "01f82affffff292d0400030803030007000000"
+     ],
+     [
+      9,
+      3600,
+      589825,
+      "update",
+      0,
+      "01f82affffff292d0500030803030007000000"
+     ]
+    ],
+    "offers": [
+     [
+      98704,
+      "f64076000100010c"
+     ],
+     [
+      106896,
+      "f641000000010000"
+     ],
+     [
+      115088,
+      "f642000104000101"
+     ],
+     [
+      123280,
+      "f643291126010000"
+     ],
+     [
+      131472,
+      "f644009001000045"
+     ],
+     [
+      139664,
+      "f645231105001027"
+     ],
+     [
+      147856,
+      "f646ffffff280b03"
+     ],
+     [
+      156048,
+      "f647800308030000"
+     ],
+     [
+      164240,
+      "f648000000000000"
+     ],
+     [
+      172432,
+      "f6490000688718b6"
+     ],
+     [
+      180624,
+      "f64a44a2c3c8434f"
+     ],
+     [
+      188816,
+      "f64ba32cccdd4474"
+     ],
+     [
+      197008,
+      "f64c22f6d7b7b72c"
+     ],
+     [
+      205200,
+      "f64db0c224f0f8d4"
+     ],
+     [
+      213392,
+      "f64e5934c756fc71"
+     ],
+     [
+      221584,
+      "f64f4a0a81b3fbb7"
+     ],
+     [
+      229776,
+      "f6506f2a0172c55c"
+     ],
+     [
+      237968,
+      "f651fb9c9a93290c"
+     ],
+     [
+      246160,
+      "f652b362467c4dc5"
+     ],
+     [
+      254352,
+      "f6532d6a7e4e4cc1"
+     ],
+     [
+      590024,
+      "f66076000100010c"
+     ],
+     [
+      598216,
+      "f661000000020000"
+     ],
+     [
+      606408,
+      "f662000104000101"
+     ],
+     [
+      614600,
+      "f663291126090000"
+     ],
+     [
+      622792,
+      "f66400100e000045"
+     ],
+     [
+      630984,
+      "f66523110501f82a"
+     ],
+     [
+      639176,
+      "f666ffffff292d05"
+     ],
+     [
+      647368,
+      "f667000308030300"
+     ],
+     [
+      655560,
+      "f668070000000000"
+     ],
+     [
+      663752,
+      "f669000041aeea9a"
+     ],
+     [
+      671944,
+      "f66a263539865749"
+     ],
+     [
+      680136,
+      "f66b13f805204771"
+     ],
+     [
+      688328,
+      "f66c0fdbd59f042e"
+     ],
+     [
+      696520,
+      "f66dded7222b3a2d"
+     ],
+     [
+      704712,
+      "f66e13f4c8783bbe"
+     ],
+     [
+      712904,
+      "f66f235fdee0af7e"
+     ],
+     [
+      721096,
+      "f670363208ba6439"
+     ],
+     [
+      729288,
+      "f671726dd760c4b2"
+     ],
+     [
+      737480,
+      "f672c79b695d2627"
+     ],
+     [
+      745672,
+      "f673e99942862ed5"
+     ],
+     [
+      753864,
+      null
+     ]
+    ]
+   },
+   "name": "rule4-settings-and-epoch",
+   "params": {
+    "bucket_burst": 16,
+    "bucket_refill_per_s": 8,
+    "close_hold": 9830400,
+    "dup_reply_interval": 131072,
+    "echo_repeats": 3,
+    "final_repeats": 3,
+    "hold": 983040,
+    "hold_cap": 9830400,
+    "ignore_window": 327680,
+    "keepalives_per_s": 4,
+    "notice_repeats": 4,
+    "open_window": 983040,
+    "partial_timeout": 327680,
+    "resend_cap": 4,
+    "sign_window": 327680,
+    "status_interval": 65536
+   },
+   "sibling": true,
+   "state": {
+    "auto_zero_on": 1,
+    "auto_zero_supported": 1,
+    "cal_method": 2,
+    "cal_over_air": 0,
+    "calibration": {
+     "boots_ago": 3,
+     "persisted": true,
+     "tick": null
+    },
+    "cls": 1,
+    "crank_length": 255,
+    "dev_norm": 3,
+    "dev_norm_threshold": 8,
+    "field_status": [
+     0,
+     2,
+     2,
+     0
+    ],
+    "left_gain": 10000,
+    "reported_kind": 0,
+    "right_gain": 65535,
+    "source": 1,
+    "upstream": 0,
+    "vouch": 0
+   },
+   "update_period": 32768
+  },
+  {
+   "covers": [
+    "12.1.8 epoch rule 5: dev_norm movement measured from the epoch reference, so sub-threshold steps accumulate",
+    "12.1.8 -64 to +64 is a 16-bit step of 128",
+    "12.1.8 epoch rule 4: unavailable and available again each bump; a sentinel never enters the arithmetic",
+    "12.1.4 dev_norm beyond +/-64 sets vouch bit 2 (rule 1), and clearing it bumps again",
+    "A dev_norm sample that does not bump latches nothing (P8)"
+   ],
+   "events": [
+    {
+     "at": 66036,
+     "dt": 66036,
+     "op": "update",
+     "value": 120
+    },
+    {
+     "at": 66536,
+     "op": "dev_norm",
+     "value": 3
+    },
+    {
+     "at": 131572,
+     "dt": 65536,
+     "op": "update",
+     "value": 120
+    },
+    {
+     "at": 132072,
+     "op": "dev_norm",
+     "value": 6
+    },
+    {
+     "at": 197108,
+     "dt": 65536,
+     "op": "update",
+     "value": 120
+    },
+    {
+     "at": 197608,
+     "op": "dev_norm",
+     "value": 8
+    },
+    {
+     "at": 262644,
+     "dt": 65536,
+     "op": "update",
+     "value": 120
+    },
+    {
+     "at": 263144,
+     "op": "dev_norm",
+     "value": 9
+    },
+    {
+     "at": 328180,
+     "dt": 65536,
+     "op": "update",
+     "value": 120
+    },
+    {
+     "at": 328680,
+     "op": "dev_norm",
+     "value": 2
+    },
+    {
+     "at": 393716,
+     "dt": 65536,
+     "op": "update",
+     "value": 120
+    },
+    {
+     "at": 394216,
+     "op": "dev_norm",
+     "value": -64
+    },
+    {
+     "at": 459252,
+     "dt": 65536,
+     "op": "update",
+     "value": 120
+    },
+    {
+     "at": 459752,
+     "op": "dev_norm",
+     "value": 64
+    },
+    {
+     "at": 524788,
+     "dt": 65536,
+     "op": "update",
+     "value": 120
+    },
+    {
+     "at": 525288,
+     "op": "dev_norm",
+     "value": -128
+    },
+    {
+     "at": 590324,
+     "dt": 65536,
+     "op": "update",
+     "value": 120
+    },
+    {
+     "at": 590824,
+     "op": "dev_norm",
+     "value": -128
+    },
+    {
+     "at": 655860,
+     "dt": 65536,
+     "op": "update",
+     "value": 120
+    },
+    {
+     "at": 656360,
+     "op": "dev_norm",
+     "value": 5
+    },
+    {
+     "at": 721396,
+     "dt": 65536,
+     "op": "update",
+     "value": 120
+    },
+    {
+     "at": 721896,
+     "op": "dev_norm",
+     "value": 65
+    },
+    {
+     "at": 786932,
+     "dt": 65536,
+     "op": "update",
+     "value": 120
+    },
+    {
+     "at": 787432,
+     "op": "dev_norm",
+     "value": 63
+    },
+    {
+     "at": 917514,
+     "dt": 130582,
+     "op": "update",
+     "value": 120
+    }
+   ],
+   "expect": {
+    "calls": [
+     [
+      66036,
+      "latch",
+      [
+       1,
+       240,
+       "update",
+       0,
+       0
+      ]
+     ],
+     [
+      131572,
+      "latch",
+      [
+       2,
+       480,
+       "update",
+       0,
+       0
+      ]
+     ],
+     [
+      197108,
+      "latch",
+      [
+       3,
+       720,
+       "update",
+       0,
+       0
+      ]
+     ],
+     [
+      262644,
+      "latch",
+      [
+       4,
+       960,
+       "update",
+       0,
+       0
+      ]
+     ],
+     [
+      328180,
+      "latch",
+      [
+       5,
+       1200,
+       "update",
+       1,
+       5
+      ]
+     ],
+     [
+      393716,
+      "latch",
+      [
+       6,
+       1440,
+       "update",
+       1,
+       5
+      ]
+     ],
+     [
+      459252,
+      "latch",
+      [
+       7,
+       1680,
+       "update",
+       2,
+       7
+      ]
+     ],
+     [
+      524788,
+      "latch",
+      [
+       8,
+       1920,
+       "update",
+       3,
+       8
+      ]
+     ],
+     [
+      590324,
+      "latch",
+      [
+       9,
+       2160,
+       "update",
+       4,
+       9
+      ]
+     ],
+     [
+      655860,
+      "latch",
+      [
+       10,
+       2400,
+       "update",
+       4,
+       9
+      ]
+     ],
+     [
+      721396,
+      "latch",
+      [
+       11,
+       2640,
+       "update",
+       5,
+       11
+      ]
+     ],
+     [
+      786932,
+      "latch",
+      [
+       12,
+       2880,
+       "update",
+       6,
+       12
+      ]
+     ],
+     [
+      917514,
+      "latch",
+      [
+       13,
+       3120,
+       "update",
+       7,
+       13
+      ]
+     ],
+     [
+      917514,
+      "latch",
+      [
+       14,
+       3360,
+       "update",
+       7,
+       13
+      ]
+     ]
+    ],
+    "latched": [
+     [
+      0,
+      0,
+      0,
+      "boot",
+      0,
+      "001027ffffff280b0380000800000000000000"
+     ],
+     [
+      1,
+      240,
+      66036,
+      "update",
+      0,
+      "001027ffffff280b0380000800000000000000"
+     ],
+     [
+      2,
+      480,
+      131572,
+      "update",
+      0,
+      "001027ffffff280b0380030800000000000000"
+     ],
+     [
+      3,
+      720,
+      197108,
+      "update",
+      0,
+      "001027ffffff280b0380060800000000000000"
+     ],
+     [
+      4,
+      960,
+      262644,
+      "update",
+      0,
+      "001027ffffff280b0380080800000000000000"
+     ],
+     [
+      5,
+      1200,
+      328180,
+      "update",
+      0,
+      "001027ffffff280b0380090809010005000000"
+     ],
+     [
+      6,
+      1440,
+      393716,
+      "update",
+      0,
+      "001027ffffff280b0380020809010005000000"
+     ],
+     [
+      7,
+      1680,
+      459252,
+      "update",
+      0,
+      "001027ffffff280b0380c008c0020007000000"
+     ],
+     [
+      8,
+      1920,
+      524788,
+      "update",
+      0,
+      "001027ffffff280b0380400840030008000000"
+     ],
+     [
+      9,
+      2160,
+      590324,
+      "update",
+      0,
+      "001027ffffff280b0380800880040009000000"
+     ],
+     [
+      10,
+      2400,
+      655860,
+      "update",
+      0,
+      "001027ffffff280b0380800880040009000000"
+     ],
+     [
+      11,
+      2640,
+      721396,
+      "update",
+      0,
+      "001027ffffff280b038005080505000b000000"
+     ],
+     [
+      12,
+      2880,
+      786932,
+      "update",
+      4,
+      "001027ffffff280b038041084106000c000000"
+     ],
+     [
+      13,
+      3120,
+      917514,
+      "update",
+      0,
+      "001027ffffff280b03803f083f07000d000000"
+     ],
+     [
+      14,
+      3360,
+      917514,
+      "update",
+      0,
+      "001027ffffff280b03803f083f07000d000000"
+     ]
+    ],
+    "offers": []
+   },
+   "name": "dev-norm-epoch",
+   "params": {
+    "bucket_burst": 16,
+    "bucket_refill_per_s": 8,
+    "close_hold": 9830400,
+    "dup_reply_interval": 131072,
+    "echo_repeats": 3,
+    "final_repeats": 3,
+    "hold": 983040,
+    "hold_cap": 9830400,
+    "ignore_window": 327680,
+    "keepalives_per_s": 4,
+    "notice_repeats": 4,
+    "open_window": 983040,
+    "partial_timeout": 327680,
+    "resend_cap": 4,
+    "sign_window": 327680,
+    "status_interval": 65536
+   },
+   "sibling": true,
+   "state": {
+    "auto_zero_on": 1,
+    "auto_zero_supported": 1,
+    "cal_method": 2,
+    "cal_over_air": 0,
+    "calibration": {
+     "boots_ago": 3,
+     "persisted": true,
+     "tick": null
+    },
+    "cls": 1,
+    "crank_length": 255,
+    "dev_norm": 0,
+    "dev_norm_threshold": 8,
+    "field_status": [
+     0,
+     2,
+     2,
+     0
+    ],
+    "left_gain": 10000,
+    "reported_kind": 0,
+    "right_gain": 65535,
+    "source": 1,
+    "upstream": 0,
+    "vouch": 0
+   },
+   "update_period": 32768
+  },
+  {
+   "covers": [
+    "12.1.5 calibration age: bit 15 set, boots since a calibration before this boot; after a calibration in this boot, ticks since it",
+    "12.1.5 a statement counter value consumed by a failed signature leaves a gap (R9)",
+    "12.1.5 a RAM-only calibration after a reboot reports unavailable"
+   ],
+   "events": [
+    {
+     "at": 32768,
+     "dt": 32768,
+     "op": "update",
+     "value": 90
+    },
+    {
+     "at": 65546,
+     "frame": "f603210000000030",
+     "op": "rx"
+    },
+    {
+     "at": 65546,
+     "frame": "f613213132333435",
+     "op": "rx"
+    },
+    {
+     "at": 65546,
+     "frame": "f62321363738393a",
+     "op": "rx"
+    },
+    {
+     "at": 65546,
+     "frame": "f633213b3c3d3e3f",
+     "op": "rx"
+    },
+    {
+     "at": 98304,
+     "op": "offer"
+    },
+    {
+     "at": 106496,
+     "op": "offer"
+    },
+    {
+     "at": 114688,
+     "op": "offer"
+    },
+    {
+     "at": 122880,
+     "op": "offer"
+    },
+    {
+     "at": 131072,
+     "op": "offer"
+    },
+    {
+     "at": 139264,
+     "op": "offer"
+    },
+    {
+     "at": 147456,
+     "op": "offer"
+    },
+    {
+     "at": 155648,
+     "op": "offer"
+    },
+    {
+     "at": 163840,
+     "op": "offer"
+    },
+    {
+     "at": 172032,
+     "op": "offer"
+    },
+    {
+     "at": 180224,
+     "op": "offer"
+    },
+    {
+     "at": 188416,
+     "op": "offer"
+    },
+    {
+     "at": 196608,
+     "op": "offer"
+    },
+    {
+     "at": 204800,
+     "op": "offer"
+    },
+    {
+     "at": 212992,
+     "op": "offer"
+    },
+    {
+     "at": 221184,
+     "op": "offer"
+    },
+    {
+     "at": 229376,
+     "op": "offer"
+    },
+    {
+     "at": 237568,
+     "op": "offer"
+    },
+    {
+     "at": 245760,
+     "op": "offer"
+    },
+    {
+     "at": 253952,
+     "op": "offer"
+    },
+    {
+     "at": 262144,
+     "op": "offer"
+    },
+    {
+     "at": 524288,
+     "method": 4,
+     "op": "calibrate",
+     "over_air": false
+    },
+    {
+     "at": 851973,
+     "dt": 819205,
+     "op": "update",
+     "value": 90
+    },
+    {
+     "at": 851978,
+     "op": "fail_next_signature"
+    },
+    {
+     "at": 851988,
+     "frame": "f603220000000000",
+     "op": "rx"
+    },
+    {
+     "at": 851988,
+     "frame": "f613220000000000",
+     "op": "rx"
+    },
+    {
+     "at": 851988,
+     "frame": "f623220000000000",
+     "op": "rx"
+    },
+    {
+     "at": 851988,
+     "frame": "f633220000000000",
+     "op": "rx"
+    },
+    {
+     "at": 884736,
+     "op": "offer"
+    },
+    {
+     "at": 892928,
+     "op": "offer"
+    },
+    {
+     "at": 901120,
+     "op": "offer"
+    },
+    {
+     "at": 909312,
+     "op": "offer"
+    },
+    {
+     "at": 917504,
+     "op": "offer"
+    },
+    {
+     "at": 925696,
+     "op": "offer"
+    },
+    {
+     "at": 933888,
+     "op": "offer"
+    },
+    {
+     "at": 942080,
+     "op": "offer"
+    },
+    {
+     "at": 950272,
+     "op": "offer"
+    },
+    {
+     "at": 958464,
+     "op": "offer"
+    },
+    {
+     "at": 966656,
+     "op": "offer"
+    },
+    {
+     "at": 974848,
+     "op": "offer"
+    },
+    {
+     "at": 983040,
+     "op": "offer"
+    },
+    {
+     "at": 991232,
+     "op": "offer"
+    },
+    {
+     "at": 999424,
+     "op": "offer"
+    },
+    {
+     "at": 1007616,
+     "op": "offer"
+    },
+    {
+     "at": 1015808,
+     "op": "offer"
+    },
+    {
+     "at": 1024000,
+     "op": "offer"
+    },
+    {
+     "at": 1032192,
+     "op": "offer"
+    },
+    {
+     "at": 1040384,
+     "op": "offer"
+    },
+    {
+     "at": 1048576,
+     "op": "offer"
+    }
+   ],
+   "expect": {
+    "calls": [
+     [
+      98304,
+      "latch",
+      [
+       1,
+       90,
+       "sign",
+       0,
+       0
+      ]
+     ],
+     [
+      524288,
+      "latch",
+      [
+       2,
+       90,
+       "settings",
+       0,
+       0
+      ]
+     ],
+     [
+      524288,
+      "latch",
+      [
+       3,
+       90,
+       "settings",
+       0,
+       0
+      ]
+     ],
+     [
+      524288,
+      "latch",
+      [
+       4,
+       90,
+       "settings",
+       0,
+       0
+      ]
+     ],
+     [
+      524288,
+      "latch",
+      [
+       5,
+       90,
+       "settings",
+       0,
+       0
+      ]
+     ],
+     [
+      524288,
+      "latch",
+      [
+       6,
+       90,
+       "settings",
+       0,
+       0
+      ]
+     ],
+     [
+      524288,
+      "latch",
+      [
+       7,
+       90,
+       "settings",
+       0,
+       0
+      ]
+     ],
+     [
+      524288,
+      "latch",
+      [
+       8,
+       90,
+       "settings",
+       0,
+       0
+      ]
+     ],
+     [
+      851973,
+      "latch",
+      [
+       9,
+       1620,
+       "update",
+       1,
+       9
+      ]
+     ],
+     [
+      851973,
+      "latch",
+      [
+       10,
+       1800,
+       "update",
+       1,
+       9
+      ]
+     ],
+     [
+      851973,
+      "latch",
+      [
+       11,
+       1980,
+       "update",
+       1,
+       9
+      ]
+     ],
+     [
+      851973,
+      "latch",
+      [
+       12,
+       2160,
+       "update",
+       1,
+       9
+      ]
+     ],
+     [
+      851973,
+      "latch",
+      [
+       13,
+       2340,
+       "update",
+       1,
+       9
+      ]
+     ]
+    ],
+    "latched": [
+     [
+      0,
+      0,
+      0,
+      "boot",
+      0,
+      "001027ffffff280bffff030803000000000000"
+     ],
+     [
+      1,
+      90,
+      98304,
+      "sign",
+      0,
+      "001027ffffff280bffff030803000000000000"
+     ],
+     [
+      2,
+      90,
+      524288,
+      "settings",
+      0,
+      "001027ffffff280bffff030803000000000000"
+     ],
+     [
+      3,
+      90,
+      524288,
+      "settings",
+      0,
+      "001027ffffff280bffff030803000000000000"
+     ],
+     [
+      4,
+      90,
+      524288,
+      "settings",
+      0,
+      "001027ffffff280bffff030803000000000000"
+     ],
+     [
+      5,
+      90,
+      524288,
+      "settings",
+      0,
+      "001027ffffff280bffff030803000000000000"
+     ],
+     [
+      6,
+      90,
+      524288,
+      "settings",
+      0,
+      "001027ffffff280bffff030803000000000000"
+     ],
+     [
+      7,
+      90,
+      524288,
+      "settings",
+      0,
+      "001027ffffff280bffff030803000000000000"
+     ],
+     [
+      8,
+      90,
+      524288,
+      "settings",
+      0,
+      "001027ffffff280bffff030803000000000000"
+     ],
+     [
+      9,
+      1620,
+      851973,
+      "update",
+      0,
+      "001027ffffff28130100030803010009000000"
+     ],
+     [
+      10,
+      1800,
+      851973,
+      "update",
+      0,
+      "001027ffffff28130200030803010009000000"
+     ],
+     [
+      11,
+      1980,
+      851973,
+      "update",
+      0,
+      "001027ffffff28130300030803010009000000"
+     ],
+     [
+      12,
+      2160,
+      851973,
+      "update",
+      0,
+      "001027ffffff28130400030803010009000000"
+     ],
+     [
+      13,
+      2340,
+      851973,
+      "update",
+      0,
+      "001027ffffff28130500030803010009000000"
+     ]
+    ],
+    "offers": [
+     [
+      98304,
+      "f64076000100010c"
+     ],
+     [
+      106496,
+      "f641000000010000"
+     ],
+     [
+      114688,
+      "f642000104000101"
+     ],
+     [
+      122880,
+      "f643291126010000"
+     ],
+     [
+      131072,
+      "f644005a00000045"
+     ],
+     [
+      139264,
+      "f645231105001027"
+     ],
+     [
+      147456,
+      "f646ffffff280bff"
+     ],
+     [
+      155648,
+      "f647ff0308030000"
+     ],
+     [
+      163840,
+      "f648000000000000"
+     ],
+     [
+      172032,
+      "f64900005f878d72"
+     ],
+     [
+      180224,
+      "f64a391040a1e580"
+     ],
+     [
+      188416,
+      "f64b6733cfec6cf7"
+     ],
+     [
+      196608,
+      "f64cd4863a106de7"
+     ],
+     [
+      204800,
+      "f64d10d72f6f5fb0"
+     ],
+     [
+      212992,
+      "f64eb78b6c6f6459"
+     ],
+     [
+      221184,
+      "f64fbd4ccdef8649"
+     ],
+     [
+      229376,
+      "f6505fddc5747354"
+     ],
+     [
+      237568,
+      "f6511b954c33d95f"
+     ],
+     [
+      245760,
+      "f65210f74bf0563e"
+     ],
+     [
+      253952,
+      "f6532db9085f0dbd"
+     ],
+     [
+      262144,
+      null
+     ],
+     [
+      884736,
+      "f66076000100010c"
+     ],
+     [
+      892928,
+      "f661000000030000"
+     ],
+     [
+      901120,
+      "f662000104000101"
+     ],
+     [
+      909312,
+      "f6632911260d0000"
+     ],
+     [
+      917504,
+      "f664002409000045"
+     ],
+     [
+      925696,
+      "f665231105001027"
+     ],
+     [
+      933888,
+      "f666ffffff281305"
+     ],
+     [
+      942080,
+      "f667000308030100"
+     ],
+     [
+      950272,
+      "f668090000000000"
+     ],
+     [
+      958464,
+      "f6690000047acbf0"
+     ],
+     [
+      966656,
+      "f66a5aeadf4aa717"
+     ],
+     [
+      974848,
+      "f66b71fae4240b07"
+     ],
+     [
+      983040,
+      "f66c9fffc9dd9eb9"
+     ],
+     [
+      991232,
+      "f66d675273e62eba"
+     ],
+     [
+      999424,
+      "f66e617bcf2967f7"
+     ],
+     [
+      1007616,
+      "f66f52df20fac50c"
+     ],
+     [
+      1015808,
+      "f6700f170e8ac91b"
+     ],
+     [
+      1024000,
+      "f671320145e5ba8e"
+     ],
+     [
+      1032192,
+      "f672155fe4cd64bd"
+     ],
+     [
+      1040384,
+      "f67332a866cb32eb"
+     ],
+     [
+      1048576,
+      null
+     ]
+    ]
+   },
+   "name": "calibration-age-and-counter",
+   "params": {
+    "bucket_burst": 16,
+    "bucket_refill_per_s": 8,
+    "close_hold": 9830400,
+    "dup_reply_interval": 131072,
+    "echo_repeats": 3,
+    "final_repeats": 3,
+    "hold": 983040,
+    "hold_cap": 9830400,
+    "ignore_window": 327680,
+    "keepalives_per_s": 4,
+    "notice_repeats": 4,
+    "open_window": 983040,
+    "partial_timeout": 327680,
+    "resend_cap": 4,
+    "sign_window": 327680,
+    "status_interval": 65536
+   },
+   "sibling": true,
+   "state": {
+    "auto_zero_on": 1,
+    "auto_zero_supported": 1,
+    "cal_method": 2,
+    "cal_over_air": 0,
+    "calibration": {
+     "boots_ago": 2,
+     "persisted": false,
+     "tick": null
+    },
+    "cls": 1,
+    "crank_length": 255,
+    "dev_norm": 3,
+    "dev_norm_threshold": 8,
+    "field_status": [
+     0,
+     2,
+     2,
+     0
+    ],
+    "left_gain": 10000,
+    "reported_kind": 0,
+    "right_gain": 65535,
+    "source": 1,
+    "upstream": 0,
+    "vouch": 0
+   },
+   "update_period": 32768
+  }
+ ],
+ "set": "radiant-provenance-vectors/1"
+}
