@@ -1159,7 +1159,7 @@ class VerifierSession:
     def _state_notice(self, page, dec, arrival) -> Outcome:
         f = dec.fields
         eff = self.notice_tick(f["eff_tick_bits"], arrival)
-        if not 0 <= eff < U32:
+        if not 0 <= eff < U32:  # V12
             return Outcome("state", NOT_EVALUATED, reason="no such tick")
         epoch = epoch_in_window((self.e_b - 32) % U16, f["epoch_bits"],
                                 self.k.k_s)
@@ -1206,7 +1206,7 @@ class VerifierSession:
                 mi = pv.TChangeInput(self.slot, eff, f["granted_t_code"],
                                      f["refused"], f["end_reason"], counter)
             except pv.MalformedError:
-                continue                     # no such notice exists
+                continue                     # V12: no such notice exists
             tried.append([eff, counter])
             if pv.ant_tag(self.keys.k_d2v, mi) == dec.tag:
                 return self._t_change_verified(mi, arrival, tried)
@@ -1266,7 +1266,7 @@ class VerifierSession:
             return Outcome("echo", NOT_EVALUATED, reason="no such counter")
         counter = counters[-1]
         sent = self.sent[counter]
-        if sent.kind not in ("keepalive", "close"):
+        if sent.kind not in ("keepalive", "close"):    # V11: not a release
             return Outcome("echo", NOT_EVALUATED,
                            reason="counter is a %s" % sent.kind)
         d = latest_congruent(self.mapping.d_hi(arrival),

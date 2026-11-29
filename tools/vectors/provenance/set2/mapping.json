@@ -1,0 +1,200 @@
+{
+ "cases": [
+  {
+   "covers": "12.2.5: a bound widens by the drift bound as it ages, before and after its reference",
+   "drift_ppm": 500,
+   "expect": [
+    true,
+    [
+     100,
+     null,
+     63999,
+     null,
+     false
+    ],
+    [
+     -4900,
+     null,
+     64640,
+     null,
+     false
+    ],
+    [
+     -4900,
+     null,
+     63360,
+     null,
+     false
+    ]
+   ],
+   "name": "drift-widens-both-ways",
+   "ops": [
+    [
+     "lower",
+     100,
+     1000000000
+    ],
+    [
+     "query",
+     1000000000
+    ],
+    [
+     "query",
+     1010000000
+    ],
+    [
+     "query",
+     990000000
+    ]
+   ]
+  },
+  {
+   "covers": "a bound another bound dominates at every time is dropped",
+   "drift_ppm": 500,
+   "expect": [
+    true,
+    true,
+    true,
+    [
+     null,
+     1400,
+     null,
+     64064,
+     false
+    ]
+   ],
+   "name": "dominated-bounds",
+   "ops": [
+    [
+     "upper",
+     1000,
+     1000000000
+    ],
+    [
+     "upper",
+     900,
+     1000001000
+    ],
+    [
+     "upper",
+     950,
+     1002000000
+    ],
+    [
+     "query",
+     1001000000
+    ]
+   ]
+  },
+  {
+   "covers": "12.2.5: an empty interval is 'clock out of policy', not a reset",
+   "drift_ppm": 500,
+   "expect": [
+    true,
+    true,
+    false,
+    [
+     -10,
+     0,
+     64000,
+     64000,
+     true
+    ]
+   ],
+   "name": "empty-is-a-fault",
+   "ops": [
+    [
+     "upper",
+     0,
+     1000000000
+    ],
+    [
+     "lower",
+     -10,
+     1000000000
+    ],
+    [
+     "lower",
+     10,
+     1000000000
+    ],
+    [
+     "query",
+     1000000000
+    ]
+   ]
+  },
+  {
+   "covers": "two bounds 100 s apart contradict once their gap exceeds what the drift bound allows",
+   "drift_ppm": 500,
+   "expect": [
+    true,
+    true,
+    false,
+    [
+     49000,
+     50000,
+     70396,
+     70397,
+     true
+    ]
+   ],
+   "name": "empty-after-ageing",
+   "ops": [
+    [
+     "upper",
+     0,
+     1000000000
+    ],
+    [
+     "lower",
+     49000,
+     1100000000
+    ],
+    [
+     "lower",
+     51000,
+     1100000000
+    ],
+    [
+     "query",
+     1100000000
+    ]
+   ]
+  },
+  {
+   "covers": "D_hi(S) = (S - lo(S)) / 15625, the upper edge the candidate generator uses",
+   "drift_ppm": 500,
+   "expect": [
+    true,
+    true,
+    [
+     -1000002000,
+     -999698000,
+     128256,
+     128237,
+     false
+    ]
+   ],
+   "name": "d-hi-and-d-lo",
+   "ops": [
+    [
+     "lower",
+     -1000000000,
+     1000000000
+    ],
+    [
+     "upper",
+     -999700000,
+     1000000000
+    ],
+    [
+     "query",
+     1004000000
+    ]
+   ]
+  }
+ ],
+ "name": "mapping",
+ "set": "radiant-provenance-vectors/2"
+}

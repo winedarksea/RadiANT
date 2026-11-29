@@ -161,13 +161,16 @@ class StandinSessions(model.SessionHooks):
 
     def on_latch(self, device, latched):
         for i, s in self.slots.items():
-            if s.state != "open":
+            if s.state not in ("opening", "open"):
                 continue
+            # R67: state notices are raised from the opening's signing.
             if latched.epoch != s.epoch:
                 s.epoch = latched.epoch
                 self._notice(device, i, "state", pv.StateInput(
                     i, latched.settings.first_affected_tick, latched.epoch),
                     latched.at)
+            if s.state != "open":
+                continue
             if s.pending_t is not None and latched.tick >= s.pending_t[0]:
                 s.t_code = s.pending_t[1]
                 s.pending_t = None
