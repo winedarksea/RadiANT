@@ -1,0 +1,74 @@
+#
+# RadiANT power meter - a simulated ANT+ Bicycle Power (0x0B) sensor. One
+# prefix, POWER_METER_*, for the reason apps/treadmill/Kconfig gives.
+#
+
+rsource "../../radiant/src/node/Kconfig"
+rsource "../../radiant/src/profiles/Kconfig"
+rsource "../common/Kconfig.ant_api"
+
+source "Kconfig.zephyr"
+
+menuconfig POWER_METER
+	bool "RadiANT Bicycle Power meter simulator"
+	default y
+	# Pages 80/81 from the product record.
+	select RADIANT_PRODUCT
+	help
+	  A RadiANT node that is an ANT+ Bicycle Power sensor (device type
+	  0x0B, the 8182 period). The rider's power and cadence come from the
+	  shell (`meter`). Two update modes, switched from the shell:
+
+	    time   a power-only sensor: page 0x10 alone, updated every 250 ms
+	           (nominal; each update covers the measured interval).
+	    crank  an event-synchronous crank torque sensor: page 0x12 with
+	           page 0x10 every fourth message, one update per crank
+	           revolution, nothing while coasting.
+
+	  Both credit energy in exactly one place (radiant_profile_energy.h,
+	  docs/radiant-security.md 12.1.8). It answers a calibration request
+	  (page 0x01, manual zero) with success.
+
+if POWER_METER
+
+config POWER_METER_DEVICE_NUMBER
+	int "ANT device number"
+	range 1 65535
+	default 4247
+	help
+	  A fixed number, as apps/trainer's: not the treadmill's 4243,
+	  apps/hrm_ble's 4242, the trainer's 4244, apps/smart_trainer's 4245
+	  or the provenance spike's 0x0B 4246. `tools/ant_identity.py check
+	  4247 --device-type 0x0B` passes (alternating run 4, ADR 0019).
+
+choice POWER_METER_BOOT_MODE
+	prompt "update mode at boot"
+	default POWER_METER_BOOT_TIME
+	help
+	  The mode the meter starts in; `meter mode` switches at runtime.
+
+config POWER_METER_BOOT_TIME
+	bool "time-synchronous power-only (page 0x10)"
+	help
+	  Bicycle Power Rev 5.1 Table 7-2: a power-only sensor's pages are
+	  updated at regular time intervals, never event-synchronously
+	  ([MD_PWR_003]). This is the rotation docs/radiant-security.md
+	  12.3.12's derivation covers, so it is the one provenance can serve
+	  on.
+
+config POWER_METER_BOOT_CRANK
+	bool "event-synchronous crank torque (pages 0x12 and 0x10)"
+	help
+	  Table 7-3: a crank torque sensor, page 0x12 the default broadcast
+	  and page 0x10 interleaved at least once in every 9 messages
+	  (preferably 5; here every 4th). One update per crank revolution.
+	  12.3.12 has no derivation for a torque rotation, so provenance does
+	  not serve on 0x0B in this mode.
+
+endchoice
+
+module = POWER_METER
+module-str = power_meter
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # POWER_METER
