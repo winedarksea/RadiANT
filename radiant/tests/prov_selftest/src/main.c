@@ -14,8 +14,10 @@
  *   pvself stack   the provenance worker's never-used stack bytes
  *   bootloader, safe status, safe crash   (src/safe_nrf52.c)
  *
- * FROZEN VECTORS: PENDING (vector set 1, package 4a-model). They join `pvself
- * run` when they land.
+ * FROZEN VECTORS: vector set 1 (tools/vectors/provenance/set1/) through
+ * ../prov_set1_runner.c, the same runner radiant/tests uses: the objects
+ * ("PVSELF frozen_objects") and every scripted scenario ("PVSELF
+ * frozen_<name>"), then "PVSELF frozen_vectors result=PASS|FAIL".
  */
 
 #include <string.h>
@@ -33,6 +35,7 @@
 #include <radiant/radiant_sec_provenance_crypto.h>
 
 #include "fake_nvm.h"
+#include "prov_set1_runner.h"
 #include "prov_test_util.h"
 
 /* ── The two port functions the node port needs from radiant_ant.c ────── */
@@ -343,6 +346,33 @@ static void check_statement(const struct shell *sh)
 	radiant_node_provenance_quiesce();
 }
 
+/* Vector set 1: objects (signatures byte for byte on Oberon, which signs
+ * deterministically), then every scripted scenario through the core. */
+static void check_frozen(const struct shell *sh)
+{
+	static char why[200];
+	bool det = false;
+	int before = fails;
+	int rc;
+
+	rc = pv1_objects(why, sizeof(why), &det);
+	if (rc != 0) {
+		shell_print(sh, "PVSELF frozen_objects detail=%s", why);
+	}
+	report(sh, "frozen_objects", rc == 0 && det);
+	for (unsigned int i = 0u; i < pv1_scenario_count(); i++) {
+		char name[48];
+
+		rc = pv1_scenario(i, why, sizeof(why));
+		if (rc != 0) {
+			shell_print(sh, "PVSELF frozen_%s detail=%s", pv1_scenario_name(i), why);
+		}
+		snprintk(name, sizeof(name), "frozen_%s", pv1_scenario_name(i));
+		report(sh, name, rc == 0);
+	}
+	shell_print(sh, "PVSELF frozen_vectors result=%s", fails == before ? "PASS" : "FAIL");
+}
+
 static int cmd_run(const struct shell *sh, size_t argc, char **argv)
 {
 	ARG_UNUSED(argc);
@@ -353,7 +383,7 @@ static int cmd_run(const struct shell *sh, size_t argc, char **argv)
 	check_hkdf_sha(sh);
 	check_points(sh);
 	check_statement(sh);
-	shell_print(sh, "PVSELF frozen_vectors result=PENDING");
+	check_frozen(sh);
 	shell_print(sh, "PVSELF summary=%s fails=%d", fails == 0 ? "PASS" : "FAIL", fails);
 	return 0;
 }

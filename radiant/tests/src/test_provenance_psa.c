@@ -12,11 +12,9 @@
  * section 12 for the TBS layouts and the session key derivation. The values
  * are the published ones, as also pinned by tools/test_radiant_p256.py.
  *
- * FROZEN VECTORS: PENDING. Package 4a-model freezes vector set 1 into
- * tools/vectors/provenance/; test_frozen_vectors_pending below is the place
- * they land (statement and opening-statement TBS bytes and signatures for a
- * fixed device key and ephemeral key, session keys, MAC tags), and it skips
- * until then.
+ * FROZEN VECTORS: vector set 1 (tools/vectors/provenance/set1/) runs in
+ * src/test_provenance_vectors.c (through prov_set1_runner.c), in this
+ * scenario and on the nRF54L15 DK.
  *
  * Runs in radiant.unit.provenance_psa only.
  */
@@ -472,16 +470,6 @@ ZTEST(provenance_psa, test_the_worker_stack_keeps_its_margin)
 #else
 	ztest_test_skip();
 #endif
-}
-
-ZTEST(provenance_psa, test_frozen_vectors_pending)
-{
-	/* PENDING: vector set 1 (package 4a-model) is not frozen yet. When it
-	 * lands in tools/vectors/provenance/, this case checks the device's
-	 * TBS bytes, signatures (byte for byte where the backend is
-	 * deterministic, verify-only otherwise), session keys and MAC tags
-	 * against it. */
-	ztest_test_skip();
 }
 
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE_PSA */
