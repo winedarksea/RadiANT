@@ -1,0 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The safety net's watchdog. The console stays on the board's CDC ACM UART. */
+&wdt0 {
+	status = "okay";
+};
