@@ -665,8 +665,10 @@ class TestFixRound1(unittest.TestCase):
         s.buffering = "reanchor"
         s.buffer = [(T0, grant), (T0, cp), (T0, start)]
         out = s._end_buffering(T0)
+        # Type-1 pages are judged in arrival order until one verifies as
+        # the start notice (each an ordinary, budgeted evaluation).
         self.assertEqual([o.kind for o in out],
-                         ["start", "t_change", "checkpoint"])
+                         ["t_change", "start", "checkpoint"])
 
     def test_L2_a_close_before_the_opening_is_refused(self):
         s = session()
@@ -680,6 +682,35 @@ class TestFixRound1(unittest.TestCase):
         s.opening = object()
         res = s.on_close_object(bytes(127), T0)
         self.assertEqual(res.reasons, ("session-denied",))
+
+    def test_round2_closed_judges_only_its_own_echo_and_final(self):
+        s = session(sent=[(2, "keepalive", T0), (3, "close", T0)],
+                    next_counter=4, close_counter=3)
+        s.set_d_hi(T0, 1003 * 128 + 64)
+        s.state = "closed"
+        out = s.on_page(pv.notice_page(K, pv.EchoInput(0, 2, 1000 * 128)),
+                        T0)
+        self.assertEqual(out[0].result, ver.IGNORED)     # not the close's
+        d = 1003 * 128 + 5
+        out = s.on_page(pv.notice_page(K, pv.EchoInput(0, 3, d)), T0)
+        self.assertEqual(out[0].result, ver.VERIFIED)
+        out = s.on_page(forged_final(7), T0)
+        self.assertEqual(out[0].result, ver.FAILED)       # one evaluation
+        out = s.on_page(pv.notice_page(K, pv.FinalInput(0, 3, d, 51_000, 4)),
+                        T0)
+        self.assertEqual(out[0].result, ver.VERIFIED)
+        self.assertEqual(s.state, "ended")
+        self.assertEqual(s.on_page(forged_final(8), T0)[0].result,
+                         ver.IGNORED)
+        self.assertEqual(s.f_used, 1)
+
+    def test_round2_R74_reported_on_every_session(self):
+        budget = ver.EntrantBudget(2)
+        a, b = session(), session(slot=1)
+        a.budget = b.budget = budget
+        budget.used = 2
+        self.assertEqual(b.verdict(), ver.VERDICT_DENIED)
+        self.assertEqual(b.summary(T0)["verdict"], ver.VERDICT_DENIED)
 
     def test_worst_verdict(self):
         s = session()

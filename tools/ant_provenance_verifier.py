@@ -79,6 +79,7 @@ US_PER_TICK = US_PER_C64 * C64_PER_TICK  # 2 s
 U16 = 1 << 16
 U32 = 1 << 32
 LOG_MAX = 20000                         # the session log keeps the newest
+UNRESOLVED_MAX = 4096                   # unresolved intervals kept
 
 
 # ── Carriage parameters (12.2, 12.3.7) ─────────────────────────────────────
@@ -482,6 +483,7 @@ class VerifierSession:
         self.verified_echoes = 0
         self.unresolved_pages = 0
         self.unresolved = []          # [(arrival, why)]: per interval, V8
+        self.unresolved_seen = set()
         self.stale_before = -1
         self.dropped_pages = 0
 
@@ -504,6 +506,7 @@ class VerifierSession:
         self.final = None             # dict once the final page verified
         self.close = None             # trust.StatementResult once verified
         self.close_problems = []
+        self.close_signed = False     # L7: its signature verified
 
     @classmethod
     def restored(cls, *, k_d2v: bytes, k_v2d: bytes = bytes(16), slot: int,
@@ -589,8 +592,12 @@ class VerifierSession:
             not self.clock_fault
 
     def verdict(self):
-        """R79: the worst verdict the session reached, or None."""
+        """R79: the worst verdict the session reached, or None. R74: an
+        exhausted race-wide R is "verification denied" for every session of
+        the entrant, whether or not that session saw it happen."""
         names = [v[1] for v in self.verdicts]
+        if self.budget.exhausted:
+            names.append(VERDICT_DENIED)
         for v in VERDICT_ORDER:
             if v in names:
                 return v
@@ -712,7 +719,7 @@ class VerifierSession:
         if self.close_counter is not None:
             if sub_op != pv.SUBOP_CLOSE:
                 raise SessionError("nothing follows a close but its release")
-            if self.close is None:
+            if self.close is None and not self.close_signed:
                 raise SessionError("the release follows the close's "
                                    "complete receipt")
             counter = self.close_counter + 1
@@ -737,6 +744,7 @@ class VerifierSession:
             # stays a candidate for the checkpoints still in flight.
         elif kind == "release":
             self.release_counter = counter
+            self.end("released", now)
         elif kind == "set_t":
             self.pending_t = (counter, t_code)
         self._note(now, "control", (kind, counter, t_code))
@@ -868,10 +876,14 @@ class VerifierSession:
         if self.state in ("new", "ended") or self.denied or self.clock_fault:
             return [Outcome("page", IGNORED)]
         if self.state == "closed":
-            # L3: after the close verified, a pending echo or final page is
-            # still judged; nothing else is.
-            if _is_echo_page(page) or _is_final_page(page):
-                return self._judge(page, arrival)
+            # L3, fix round 2: after the close verified, only the close's own
+            # echo (while unverified) and the final page (while none has
+            # verified) are judged. Anything else is ignored at no cost, so
+            # junk after a close never moves its verdict.
+            if self._closed_wants(page):
+                out = self._judge(page, arrival)
+                self._maybe_end_closed(arrival)
+                return out
             return [Outcome(_page_kind(page), IGNORED,
                             reason="the session is closed")]
         if self.buffering is not None:
@@ -896,17 +908,25 @@ class VerifierSession:
 
     def _end_buffering(self, at: int) -> list:
         """Replay the buffer in arrival order, start notice first (12.2.3,
-        L6): only a page that is the start notice goes first. While the
-        start notice has not verified, counter 0 is one of a type-1
-        notice's own candidates, so testing it here gives no extra
-        chance. Stops if a replayed page starts buffering again; the rest
-        stays buffered."""
+        L6): while the start notice has not verified, the buffered type-1
+        notices that are not terminal are judged first, in arrival order,
+        until one verifies as the start notice; each is an ordinary
+        evaluation within the budget. Then the rest in arrival order.
+        Stops if a replayed page starts buffering again; the rest stays
+        buffered."""
         self.buffering = None
         pending, self.buffer = self.buffer, []
-        first = [x for x in pending if self._is_start(x[1], x[0])]
-        rest = [x for x in pending if x not in first]
         out = []
-        queue = first + rest
+        if not self.start_verified and self.keys is not None:
+            while not self.start_verified and self.judging and \
+                    self.buffering is None:
+                nxt = next((x for x in pending if _is_t_change_page(x[1])),
+                           None)
+                if nxt is None:
+                    break
+                pending.remove(nxt)
+                out.extend(self._judge(nxt[1], nxt[0]))
+        queue = pending
         while queue:
             arrival, page = queue.pop(0)
             if self.buffering is not None:
@@ -925,21 +945,31 @@ class VerifierSession:
             out.extend(self._judge(page, arrival))
         return out
 
-    def _is_start(self, page: bytes, arrival: int) -> bool:
-        if self.start_verified or self.keys is None or \
-                not _is_t_change_page(page) or \
-                (page[1] >> 6) & 1 != self.slot or \
-                self.mapping.d_hi(arrival) is None:
-            return False
-        dec = pv.decode_session_page(page)
-        f = dec.fields
-        eff = self.notice_tick(f["eff_tick_bits"], arrival)
-        try:
-            mi = pv.TChangeInput(self.slot, eff, f["granted_t_code"],
-                                 f["refused"], 0, 0)
-        except pv.MalformedError:
-            return False
-        return pv.ant_tag(self.keys.k_d2v, mi) == dec.tag
+    def _closed_wants(self, page: bytes) -> bool:
+        cc = self.close_counter
+        if _is_echo_page(page):
+            bits = (((page[1] & 0x0F) << 16) | page[2] | (page[3] << 8)) >> 17
+            return cc is not None and cc not in self.echo_time and \
+                bits == cc % (1 << self.k.k_c)
+        return _is_final_page(page) and self.final is None
+
+    def _unresolved(self, at, why) -> None:
+        if len(self.unresolved) < UNRESOLVED_MAX:
+            self.unresolved.append((at, why))
+
+    def _maybe_end_closed(self, at) -> None:
+        """A closed session ends once its close's echo and final page have
+        verified (fix round 2); the release and a successor in the slot
+        end it too."""
+        if self.state == "closed" and self.final is not None and \
+                self.close_counter in self.echo_time:
+            self.end("echo and final page verified", at)
+
+    def end(self, why: str, at) -> None:
+        """Leave the closed state for good: no page is judged again."""
+        if self.state in ("closed", "active"):
+            self.state = "ended"
+            self._note(at, "ended", why)
 
     def _judge(self, page: bytes, arrival: int) -> list:
         """Judge one page, then any final page the close's echo released
@@ -1182,7 +1212,7 @@ class VerifierSession:
         # V8, L5: "resolution not met" applies to the intervals this page
         # would have closed, never to the whole ride.
         self.unresolved_pages += 1
-        self.unresolved.append((arrival, "mapping as wide as the span"))
+        self._unresolved(arrival, "mapping as wide as the span")
         return Outcome("checkpoint", NO_CANDIDATE,
                        reason=VERDICT_RESOLUTION)
 
@@ -1251,10 +1281,10 @@ class VerifierSession:
         eff = self.notice_tick(f["eff_tick_bits"], arrival)
         if not 0 <= eff < U32:  # V12
             return Outcome("state", NOT_EVALUATED, reason="no such tick")
-        # R78: a notice effective at or before b resolves in
+        # R78 (c5d8ae09): a notice effective at or before t_A resolves in
         # [e_b - 63, e_b] (a late copy is never 64 too high); otherwise in
         # [e_b - 32, e_b + 31].
-        lo = self.e_b - 63 if eff <= self.b else self.e_b - 32
+        lo = self.e_b - 63 if eff <= self.t_a else self.e_b - 32
         epoch = epoch_in_window(lo % U16, f["epoch_bits"], self.k.k_s)
         mi = pv.StateInput(self.slot, eff, epoch)
         tried = [[eff, epoch]]
@@ -1408,7 +1438,9 @@ class VerifierSession:
             # R82: more than two wraps after t_A neither A1 nor A2 can be
             # the device's value: "resolution not met" for the finish,
             # never a charge.
-            self.unresolved.append((arrival, "finish beyond two wraps"))
+            if page not in self.unresolved_seen:
+                self.unresolved_seen.add(page)
+                self._unresolved(arrival, "finish beyond two wraps")
             return Outcome("final", NOT_EVALUATED,
                            reason=VERDICT_RESOLUTION)
         f = dec.fields
@@ -1450,6 +1482,14 @@ class VerifierSession:
         if self.opening is None:
             return trust.StatementResult(False, ("no-opening-statement",))
         if self.denied or self.clock_fault:
+            # R79: not evaluated, so it takes no verdict. L7: its signature
+            # alone is checked so that the server may still release the
+            # slot (the device frees it only on the release).
+            res = trust.check_statement(self.cert, self.serving,
+                                        pv.STATEMENT_CLOSE, obj,
+                                        open_hash=self.open_hash)
+            if res.valid and self.close_counter is not None:
+                self.close_signed = True
             return trust.StatementResult(False, ("session-denied",))
         if self.close is not None:
             return trust.StatementResult(False, ("close-already-verified",))
@@ -1466,8 +1506,10 @@ class VerifierSession:
                                          res.subtype, res.negative,
                                          res.statement, res.statement_hash)
         self.close = res
+        self.close_signed = True
         self.state = "closed"
         self._verdict(arrival, VERDICT_CLOSED, "")
+        self._maybe_end_closed(arrival)
         self._note(arrival, "close verified",
                    (res.statement.manifest.tick,
                     res.statement.manifest.accumulator))
@@ -1620,8 +1662,15 @@ class DeviceVerifier:
         live = [s for s in self.sessions
                 if s.state in ("opening", "active", "closed")
                 and not s.denied and not s.clock_fault]
+        active = [s for s in live if s.state == "active" and s.slot == slot]
         for s in live:
-            if s.state in ("active", "closed") and s.slot == slot:
+            if active and s.state == "closed" and s.slot == slot:
+                # Fix round 2: a successor in the slot ends a closed session.
+                s.end("a successor opened in its slot", arrival)
+        if active:
+            return active[-1].on_page(page, arrival)
+        for s in live:
+            if s.state == "closed" and s.slot == slot:
                 return s.on_page(page, arrival)
         out = []
         for s in live:
