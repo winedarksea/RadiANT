@@ -12,6 +12,15 @@ use. The two jobs:
   target power and simulation (maximum resistance 2000 N), and every control
   page gets a page 71 answer. A simulated rider supplies power and cadence,
   set from the shell. Zwift or a head unit pairs with it as a trainer.
+  It is **dual-profile** (`CONFIG_TRAINER_POWER_CHANNEL`, default y): a
+  second master, Bicycle Power `0x0B` (page `0x10`, period 8182), on the same
+  device number, so a head unit can also pair it as a power meter. One
+  measurement update feeds both channels: each model tick measures the time
+  since the last one on the device clock, credits that power over that
+  interval once (`radiant_profile_energy.h`), and pages 25 and `0x10` carry the
+  same event count and accumulated power. The `0x0B` channel answers a
+  calibration request (manual zero) with success. `instrument.conf` turns the
+  second channel off.
 - **A test instrument.** Its acknowledgements can be delayed, jittered, dropped
   after the command is applied (MUTE), or never received at all (DEAF), in
   bursts or in busy windows. It also records the ground truth for every
@@ -37,8 +46,8 @@ Pop-Location
 Before trusting the image, read back `build\trainer_l15\trainer\zephyr\.config`.
 `instrument.conf` is what makes this the instrument: `prj.conf` alone builds
 the plain trainer, with no fault model and no `ackfault` command. The
-instrument keeps device provenance off, so it stays the image its ACK window
-was characterised in.
+instrument keeps device provenance and the `0x0B` channel off, so it stays the
+single-channel image its ACK window was characterised in.
 
 It must contain `CONFIG_RADIANT_BACKEND_NRF=y`, `CONFIG_RADIANT_ACK_FAULTS=y`,
 `# CONFIG_MPSL is not set` and `# CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL is not set`.

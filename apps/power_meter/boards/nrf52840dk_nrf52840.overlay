@@ -1,0 +1,17 @@
+/*
+ * nRF52840 DK, as the RadiANT power meter simulator.
+ *
+ * TIMER4, for the reason apps/treadmill's nRF52840 overlay gives: the backend
+ * needs five compare/capture channels, which on nRF52 only TIMER3 and TIMER4
+ * have, and TIMER4 is the one every other application here names.
+ */
+
+/ {
+	chosen {
+		radiant,radio-timer = &timer4;
+	};
+};
+
+&timer4 {
+	status = "okay";
+};
