@@ -299,14 +299,14 @@ static bool offerable(uint32_t s)
 #define OFFERABLE_PER_CYCLE 115u
 
 /* Worst gap, in slots, between successive pages `page` ON THE AIR. */
-static uint32_t worst_gap(uint8_t page)
+static uint32_t worst_gap_in(const struct run *x, uint8_t page)
 {
 	uint32_t last = 0u;
 	uint32_t worst = 0u;
 	bool     seen = false;
 
-	for (uint32_t s = 0u; s < r.n; s++) {
-		if (r.onair[s] != page) {
+	for (uint32_t s = 0u; s < x->n; s++) {
+		if (x->onair[s] != page) {
 			continue;
 		}
 		if (seen && (s - last) > worst) {
@@ -317,6 +317,11 @@ static uint32_t worst_gap(uint8_t page)
 	}
 	zassert_true(seen);
 	return worst;
+}
+
+static uint32_t worst_gap(uint8_t page)
+{
+	return worst_gap_in(&r, page);
 }
 
 /* The longest run of consecutive slots carrying no rotation (data) page: how
@@ -851,8 +856,20 @@ static void assert_against_off_run(void)
 	}
 	assert_spacing_on_written();
 	assert_common_pages_in_place();
-	zassert_true(worst_gap(PAGE_STD) <= RADIANT_PROFILE_POWER_EXT_MAX_GAP_STD);
-	zassert_true(worst_gap(PAGE_STD) * RADIANT_PROFILE_POWER_PERIOD <= ONE_SECOND_COUNTS);
+	/* The gap: three slots, or the off run's own when page 82 lands
+	 * beside the 80/81 pair (0x10, 82, 80, 81, 0x10: four slots, 0.999 s,
+	 * on master today, 12.3.12's known issue). Provenance never widens it. */
+	{
+		uint32_t on = worst_gap(PAGE_STD);
+		uint32_t off = worst_gap_in(&r_off, PAGE_STD);
+
+		zassert_true(on <= MAX(RADIANT_PROFILE_POWER_EXT_MAX_GAP_STD, off),
+			     "gap %u, off run %u", on, off);
+		zassert_true(on * RADIANT_PROFILE_POWER_PERIOD <= ONE_SECOND_COUNTS);
+		if (p82_every == 0u) {
+			zassert_true(on <= RADIANT_PROFILE_POWER_EXT_MAX_GAP_STD);
+		}
+	}
 }
 
 ZTEST(radiant_profile_power, test_page_82_keeps_its_slots_and_its_distance)
