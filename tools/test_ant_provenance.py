@@ -1223,7 +1223,7 @@ class TestGenerator(unittest.TestCase):
             with open(path, "wb") as fh:
                 fh.write(text.replace("\n", "\r\n").encode("utf-8"))
             self.assertEqual(quiet_main(["--check", "--output", path]), 0)
-            edited = text.replace("PROVISIONAL", "provisional", 1)
+            edited = text.replace("FROZEN", "frozen", 1)
             with open(path, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(edited)
             self.assertEqual(quiet_main(["--check", "--output", path]), 1)
@@ -1240,7 +1240,7 @@ class TestGenerator(unittest.TestCase):
 
     def test_provisional_values_are_explicit_inputs(self):
         text = gen.build()
-        self.assertIn("PROVISIONAL until package 4a-model", text)
+        self.assertIn("FROZEN with vector set 1 (package 4a-model)", text)
         self.assertIn("| floor T (provisional) | 2 s, code 0 |", text)
         self.assertIn("| checkpoint budget (provisional) | 0.5625 pages/s |",
                       text)

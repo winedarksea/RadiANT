@@ -62,8 +62,12 @@ fails the check instead of being silently ignored.
 - Revocation-list sequence numbers do not repeat under one signer. A
   different root of the same manufacturer may repeat a sequence: that is
   how a successor re-signs the earlier lists after a rotation. The
-  re-signed list must carry every entry of the earlier list with that
-  sequence (it may add more); one with fewer entries is refused.
+  successor's list must carry every entry of the outgoing root's list with
+  that sequence (it may add more); one with fewer entries is refused. The
+  direction comes from the entry's rollovers (directly or through a chain
+  of them), never from the order of the lists in the file. Two roots that
+  sign the same sequence with no rollover between them, or with rollovers
+  both ways, must carry exactly the same entries.
 - Every error names its rule in brackets (`[rollover]`, `[batch]`, ...).
 - A `rollover` on a root decodes, names this manufacturer, names an outgoing
   root of this manufacturer, hands over to the root that carries it with the
@@ -212,8 +216,16 @@ and none may repeat.
 - `roots` is the pin set **and its history**. `"pinned": false` keeps a
   rotated-out or compromised root in the history: it then trusts no chain,
   but the revocation lists it signed still count (12.1.12 rule 1). Keep
-  unpinned roots in the file. Deleting one would drop the lists it signed
-  from a fresh verifier.
+  unpinned roots in the file. Deleting one does not drop the lists it
+  signed: they stay in the registry and in saved state, and in competition
+  mode a list whose signer is outside the pin history (and not
+  authenticated by a held rollover) fails that manufacturer's chains
+  (12.1.12 rule 5).
+- **A platform that pins only a post-rotation successor must still list
+  the predecessor**, as `"pinned": false`. A rollover authenticates a
+  successor under its predecessor, never the other way, so without the
+  predecessor in the history its lists (which remain in the registry)
+  fail every chain of that manufacturer.
 - `revocation_min_sequence` defines freshness (12.1.12 rule 5).
   - Data for a manufacturer is fresh only when the verifier holds **every**
     sequence from 1 to the minimum. Each must come from a list signed by a
@@ -311,9 +323,20 @@ The verifier implements 12.1.12. In summary:
 - A state file is never dropped or rewritten away. A stored list for a
   manufacturer in the pin history that cannot be restored is a
   configuration error (exit 2). A stored list for a manufacturer the policy
-  never pinned is kept in the state, ignored and reported. The file records
-  its mode, and state saved in demo mode never loads into competition mode
-  (exit 2). `--state` must name an existing file; `--new-state` starts one.
+  never pinned is kept in the state, ignored and reported. Each stored list
+  carries the manufacturer id it was saved under, and that id (not the
+  list's unauthenticated header) decides how it is filed; a header that
+  names another manufacturer, or a list too short to name one, is a
+  configuration error (exit 2). The file records its mode, and state saved
+  in demo mode never loads into competition mode (exit 2). `--state` must name an existing file; `--new-state` starts one.
+  - **Migrating a state file written before lists carried
+    `manufacturer_id`:** the verifier refuses such a file (exit 2) rather
+    than file its lists from their unauthenticated headers. Add
+    `"manufacturer_id": <id>` to each entry of `lists` by hand, taking the
+    id from the registry entry or policy the list was obtained under (not
+    from the list's own header unless you checked it), then load the file
+    again. A list whose header then disagrees is a configuration error, as
+    above.
 - An entry applies to every race time at or after its effective time.
   Effective time is judged on race time, never on the issue date.
 

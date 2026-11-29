@@ -1,0 +1,49 @@
+{
+ "covers": [
+  "12.1.2 the label table: ASCII text padded with 0x00 to 32 bytes; one table for every signature and the KDF"
+ ],
+ "labels": {
+  "label_batch": {
+   "hex": "52616469414e5420707631206261746368206365727469666963617465000000",
+   "text": "RadiANT pv1 batch certificate"
+  },
+  "label_cert": {
+   "hex": "52616469414e5420707631206365727469666963617465000000000000000000",
+   "text": "RadiANT pv1 certificate"
+  },
+  "label_close": {
+   "hex": "52616469414e542070763120636c6f7365000000000000000000000000000000",
+   "text": "RadiANT pv1 close"
+  },
+  "label_close_neg": {
+   "hex": "52616469414e5420707631206e6567617469766520636c6f7365000000000000",
+   "text": "RadiANT pv1 negative close"
+  },
+  "label_kdf": {
+   "hex": "52616469414e54207076312073657373696f6e206b6466000000000000000000",
+   "text": "RadiANT pv1 session kdf"
+  },
+  "label_rekey": {
+   "hex": "52616469414e54207076312072656b657920656e646f7273656d656e74000000",
+   "text": "RadiANT pv1 rekey endorsement"
+  },
+  "label_revoke": {
+   "hex": "52616469414e5420707631207265766f636174696f6e206c6973740000000000",
+   "text": "RadiANT pv1 revocation list"
+  },
+  "label_rollover": {
+   "hex": "52616469414e542070763120726f6f7420726f6c6c6f76657200000000000000",
+   "text": "RadiANT pv1 root rollover"
+  },
+  "label_stmt": {
+   "hex": "52616469414e54207076312073746174656d656e740000000000000000000000",
+   "text": "RadiANT pv1 statement"
+  },
+  "label_stmt_neg": {
+   "hex": "52616469414e5420707631206e656761746976652073746174656d656e740000",
+   "text": "RadiANT pv1 negative statement"
+  }
+ },
+ "name": "labels",
+ "set": "radiant-provenance-vectors/1"
+}
