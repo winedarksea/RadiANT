@@ -255,6 +255,12 @@ static int manifest_fn(uint8_t out[RADIANT_SEC_PROV_MANIFEST_BYTES], void *ctx)
 	for (uint32_t i = 0u; i < RADIANT_SEC_PROV_MANIFEST_BYTES; i++) {
 		out[i] = (uint8_t)(0x40u + i);
 	}
+	/* Sibling: the FE-C channel beside the Bicycle Power one served
+	 * (both permitted, 12.1.5). */
+	out[27] = 0x34u;
+	out[28] = 0x12u;
+	out[29] = 0x11u;
+	out[30] = 0x05u;
 	out[0] = 1u;
 	out[1] = 1u; /* simulated source: negative, as every simulator here */
 	return RADIANT_SEC_OK;

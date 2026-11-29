@@ -36,6 +36,13 @@ LOG_MODULE_REGISTER(radiant_provenance, LOG_LEVEL_INF);
 #define MANIFEST_RETRY_MS   20
 #define MANIFEST_GIVE_UP_MS 1500
 
+/* While the core has something on a clock (a hold, a held close, the
+ * ignore list), the worker runs its housekeeping this often, so holds end
+ * and a held close's slot and K_v2d go on time with no verifier in range
+ * and no slot claimed (12.3.6). Holds are 30 s and 5 min, so a second's
+ * lateness is immaterial. */
+#define HOUSEKEEPING_MS     1000
+
 static struct {
 	enum radiant_sec_prov_state state;
 	bool     have_key;
@@ -76,6 +83,29 @@ void radiant_sec_prov_port_job_signal(void)
 	k_sem_give(&work_sem);
 }
 
+bool radiant_sec_prov_port_session_ctl(uint32_t now_ms, uint8_t slot,
+				       enum radiant_sec_prov_slot_state st,
+				       const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES])
+{
+	ARG_UNUSED(now_ms);
+	ARG_UNUSED(slot);
+	ARG_UNUSED(st);
+	ARG_UNUSED(frame);
+	/* The session layer (provenance package 7a) verifies the frame under
+	 * the slot's K_v2d and acts on it here. Until it exists, nothing takes
+	 * a control frame. */
+	p.stats.ctl_offered++;
+	return false;
+}
+
+void radiant_sec_prov_port_slot_open(uint32_t now_ms, uint8_t slot)
+{
+	ARG_UNUSED(now_ms);
+	ARG_UNUSED(slot);
+	/* Package 7a sends the start notice from here (12.3.6). */
+	p.stats.slots_opened++;
+}
+
 /* ── The worker ────────────────────────────────────────────────────────── */
 
 struct begin_arg {
@@ -101,17 +131,40 @@ static void abandon_fn(void *arg)
 	radiant_sec_prov_job_abandon();
 }
 
+static void housekeeping_fn(void *arg)
+{
+	bool *timed = arg;
+
+	*timed = radiant_sec_prov_housekeeping(k_uptime_get_32());
+	p.stats.housekeeping++;
+}
+
 static void worker(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
 	ARG_UNUSED(b);
 	ARG_UNUSED(c);
 
+	bool timed = false;
+
 	for (;;) {
 		bool     waiting = false;
 		uint32_t since = 0u;
+		int      woke;
 
-		(void)k_sem_take(&work_sem, K_FOREVER);
+		woke = k_sem_take(&work_sem, timed ? K_MSEC(HOUSEKEEPING_MS) : K_FOREVER);
+		/* The clocked part first. The unlocked hint keeps a device with
+		 * nothing on a clock (no verifier) from taking the lock; a stale
+		 * zero is safe, because the edge that sets it also gives the
+		 * semaphore. */
+		if (radiant_sec_prov_timer_hint != 0u) {
+			locked(housekeeping_fn, &timed);
+		} else {
+			timed = false;
+		}
+		if (woke != 0) {
+			continue; /* a timeout: no job was signalled */
+		}
 		for (;;) {
 			struct begin_arg ba = { .rc = RADIANT_SEC_ENOKEY };
 

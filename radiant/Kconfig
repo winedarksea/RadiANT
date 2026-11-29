@@ -2005,6 +2005,20 @@ config RADIANT_SEC_PROVENANCE_BOOT_INIT
 	  which is before main() and therefore before any channel opens. The
 	  unit tests turn this off and call it themselves.
 
+config RADIANT_SEC_PROVENANCE_SIZE_STUB
+	bool "test only: link the request path for the size row"
+	default n
+	help
+	  For the provenance trainer size row only (radiant/conf/
+	  provenance_size_stub.conf; release.yml "The provenance trainer row
+	  stays inside its ceilings"). Until the glue (provenance package 6b)
+	  calls the node port, the linker drops the intercept, the request
+	  path and the transmit path, so a size measured without them is too
+	  small. This links a SYS_INIT that references every node-port entry a
+	  serving application calls, behind a flag that is never set: nothing
+	  runs, and the image's size includes the transport. Never in a
+	  shipping image.
+
 config RADIANT_SEC_PROVENANCE_HOLD_S
 	int "hold a sent object for RESEND this long after its last frame (s, provisional)"
 	default 30

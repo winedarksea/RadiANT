@@ -148,6 +148,8 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_COMPAT src/radiant_sec_compat.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_PROVENANCE src/radiant_sec_provenance.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_PROVENANCE src/node/radiant_node_provenance.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_PROVENANCE_PSA src/radiant_sec_provenance_psa.c)
+# Test only: the size row's stand-in caller (Kconfig help says why).
+zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_PROVENANCE_SIZE_STUB src/node/radiant_node_provenance_size_stub.c)
 
 # The radiant_ant_* runtime: the usual way to use this module. Off by default, because
 # it defines the port hooks a project on the low-level API writes for itself.

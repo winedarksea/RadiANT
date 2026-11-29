@@ -62,6 +62,7 @@ extern "C" {
 #define RADIANT_SEC_PROV_MAN_VOUCH        1u
 #define RADIANT_SEC_PROV_MAN_BOOT_CTR     3u
 #define RADIANT_SEC_PROV_MAN_STMT_CTR     7u
+#define RADIANT_SEC_PROV_MAN_SIBLING      27u
 
 /* Statement objects (12.1.6) and the close (12.1.11). */
 #define RADIANT_SEC_PROV_OBJ_PLAIN_BYTES  118u
@@ -205,6 +206,21 @@ bool radiant_sec_prov_tx_peek(uint32_t now_ms, uint8_t out[RADIANT_SEC_PROV_PAGE
 /* The page last peeked was transmitted. */
 void radiant_sec_prov_tx_commit(uint32_t now_ms);
 
+/*
+ * The clocked part of the transport without a frame: partial requests and
+ * the ignore list expire, holds end (12.3.6), a held close frees its slot
+ * and destroys K_v2d after 5 min. radiant_sec_prov_rx() and
+ * radiant_sec_prov_tx_peek() run it too, but neither need ever be called
+ * (no verifier in range, no slot claimed), so the port calls this while it
+ * returns true, about once a second. When it becomes true the core wakes
+ * the port through radiant_sec_prov_port_job_signal().
+ */
+bool radiant_sec_prov_housekeeping(uint32_t now_ms);
+
+/* Lock-free hint, as radiant_sec_prov_tx_hint: nonzero while
+ * radiant_sec_prov_housekeeping() has something to time. */
+extern volatile uint32_t radiant_sec_prov_timer_hint;
+
 /* Lock-free hint for a slot claim: nonzero while anything may be due. A
  * plain word written under the lock, read without it; a stale read costs
  * one locked peek or one slot. */
@@ -271,7 +287,9 @@ void radiant_sec_prov_job_finish(uint32_t now_ms, struct radiant_sec_prov_job *j
  */
 int radiant_sec_prov_port_manifest(uint8_t out[RADIANT_SEC_PROV_MANIFEST_BYTES]);
 
-/* A job became ready: wake the worker. Called under the lock. */
+/* A job became ready, or something began waiting on a clock (see
+ * radiant_sec_prov_housekeeping()): wake the worker. Called under the
+ * lock. */
 void radiant_sec_prov_port_job_signal(void);
 
 /* ── Sessions (the table; the session layer drives it) ─────────────────── */
@@ -289,6 +307,27 @@ enum radiant_sec_prov_slot_state {
 
 enum radiant_sec_prov_slot_state radiant_sec_prov_slot_state(uint8_t slot);
 
+/* ── Port hooks for the session layer (implemented by the node port) ─── */
+
+/*
+ * A session-control frame (12.3.3 op 5) for the session layer to verify and
+ * act on (12.1.10; provenance package 7a). Called under the lock, only after
+ * what needs no key: the frame was exempt from the request-frame bucket, a
+ * keepalive for an OPEN slot passed the per-slot limit, the spare sub-op was
+ * dropped, and a frame naming a slot that is neither OPEN nor HELD was
+ * dropped (rule 6). `st` is OPEN or HELD (rule 6's two exceptions, the
+ * duplicate close and the release, apply only while the close is held).
+ * True when the session layer took the frame; false counts it as dropped.
+ */
+bool radiant_sec_prov_port_session_ctl(uint32_t now_ms, uint8_t slot,
+				       enum radiant_sec_prov_slot_state st,
+				       const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES]);
+
+/* A slot went OPENING -> OPEN: its opening statement's first pass is out,
+ * so the session layer sends the start notice, then checkpoints (12.3.6).
+ * Called under the lock. */
+void radiant_sec_prov_port_slot_open(uint32_t now_ms, uint8_t slot);
+
 /* The granted T code of an open slot (0..3), 0xFF otherwise. */
 uint8_t radiant_sec_prov_slot_t(uint8_t slot);
 
@@ -304,7 +343,9 @@ const struct radiant_sec_key *radiant_sec_prov_slot_k_v2d(uint8_t slot);
  * 3..10 are overwritten here) and `close_tail` (12.1.11). A close never
  * waits for a measurement update, never gets BUSY and is outside the
  * signature rate limit. The slot's K_d2v is destroyed now; K_v2d is kept
- * while the close is held.
+ * while the close is held; the slot's held opening statement is released.
+ * RADIANT_SEC_EINVAL, with nothing changed, for a manifest failing the
+ * class or sibling check (12.1.4, 12.1.5).
  */
 int radiant_sec_prov_close_accept(uint32_t now_ms, uint8_t slot,
 				  const uint8_t manifest[RADIANT_SEC_PROV_MANIFEST_BYTES],
@@ -350,7 +391,9 @@ int radiant_sec_prov_page_post(enum radiant_sec_prov_page_class cls,
 			       uint8_t copies);
 
 /* A slot's checkpoint page. Replaces that slot's older checkpoint if it has
- * not gone out yet (12.3.7: "the older checkpoint is dropped"). */
+ * not gone out yet (12.3.7: "the older checkpoint is dropped").
+ * RADIANT_SEC_ESTATE unless the slot is OPEN (no checkpoint before the
+ * opening statement's first pass ends, 12.3.6, nor after the session). */
 int radiant_sec_prov_checkpoint_post(uint8_t slot,
 				     const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES]);
 
@@ -394,6 +437,9 @@ struct radiant_sec_prov_stats {
 				   * no open slot */
 	uint32_t partial_timeouts;
 	uint32_t pages_out;
+	uint32_t holds_expired;   /* held objects dropped by the hold timer */
+	uint32_t manifest_refused;/* manifests failing the class or sibling
+				   * check: nothing signed (12.1.4, 12.1.5) */
 };
 void radiant_sec_prov_get_stats(struct radiant_sec_prov_stats *out);
 
