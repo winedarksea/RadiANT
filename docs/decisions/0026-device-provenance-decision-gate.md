@@ -39,7 +39,8 @@ implementation, and took the decisions now from the evidence already in hand:
 - **The stock-receiver ride, 2026-11-28** (8 segments of 40 s, nRF54L15 DK
   running S-B's `ride` image, Zwift on a Garmin USB-m stick, a Garmin Edge 1040
   on `0x0B`; results in `docs/spike-ride-results-20261128.md` on branch
-  `wip/prov-spike`, raw files in `C:\wt_pvS\build\ride_20261128`):
+  `wip/prov-spike`, with the raw console, sniffer and head-unit files beside
+  that branch's build output):
   - FE-C: **no provenance page was sent.** Zwift commands about every 1.3 s;
     the spike's hook put page 71 first with no fairness, and page 71 took every
     slot 3.
@@ -59,13 +60,13 @@ implementation, and took the decisions now from the evidence already in hand:
 | # | Decision | Taken | Evidence | Phase C confirms with |
 |---|---|---|---|---|
 | 1 | Serving channel, dual-profile trainer | **`0x0B`** (Bicycle Power). Its FE-C channel carries no provenance page and stays byte-identical | Ride: clean at 12.5 % and 25 %; no controller traffic and no page 71 on `0x0B` | Bench item 8 (radio regression gate) |
-| 2 | FE-C-only devices and the treadmill | **Slot-3 hook with three-way fairness** between page 71, on-request pages and provenance: page 71 waits at most 14 messages; inside provenance a pending notice or transfer is owed one slot in three | The design. The ride's zero came from the spike hook, which had no fairness | S-B FE-C runs with 1 Hz commands; Zwift on the FE-C-only configuration |
+| 2 | FE-C-only devices and the treadmill | **Slot-3 hook with three-way fairness** between page 71, on-request pages and provenance (section 12.3.11, F1 to F5): unchanged from provenance off while provenance is idle; round robin while it is pending, so page 71 waits at most 14 messages (19 across a common-page group) and provenance gets at least one available slot 3 in three; inside provenance a pending notice or transfer is owed one slot in three | The design. The ride's zero came from the spike hook, which had no fairness | S-B FE-C runs with 1 Hz commands; Zwift on the FE-C-only configuration |
 | 3 | `0x0B` cap | **One provenance page in any four slots, never back to back; 1.00 s stated worst power-page gap** | Ride segment 6 | Section 12.3.12's derivation (done here, see below); bench item 8 |
-| 4 | How the tick latch is armed | **On the measurement update the device already takes, with no timer of its own.** Compiled in with no verifier present there is no extra wake-up. Section 12.1.8 states the latch instant as observable behaviour on that basis | Goal 2 (no cost to ordinary users) | S-B idle wake-ups under `lowpower.conf` |
+| 4 | How the tick latch is armed | **On events the device already has, with no timer of its own.** The latch instant for a tick boundary is the earliest of: the first measurement update at or after it; while at least one session is open, the first transmit event on the serving channel at or after it; and signing (every crossed boundary is latched before any statement or close is signed). Compiled in with no verifier present, the second and third never happen, so there is no extra wake-up. Section 12.1.8 states this as observable behaviour (refined in review round 1, below) | Goal 2 (no cost to ordinary users); review round 1 | S-B idle wake-ups under `lowpower.conf`; a coasting crank-event meter's checkpoints with a session open |
 | 5 | Default-on in `apps/trainer` and `apps/power_meter` | **nRF54L15 and nRF52840, provisional.** Fallback: nRF54L15 only | S-A sizes above | S-A timings: keygen at init, sign, ECDH, ACK timing while signing, forced NVS erase |
 | 6 | Floor and default T | **FE-C floor 4 s, provisional** (the design's fallback); **`0x0B` floor 2 s**; **default T 16 s** | The design's 9.3 % derivation (T = 2 s needs 12.5 % and FE-C gives about 9.3 % under 1 Hz commands) | S-B checkpoint delivery at 2 s and 4 s, with and without commands |
 | 7 | Session cap and admission | **`_SESSIONS` default 2, with section 12.1.10's admission rule, provisional** | The design | S-B "every obligation at once" |
-| 8 | Failure budget `F`, race-wide cap `R`, policy windows | **Reference figures, provisional** (12.5: `F` 16, `R` 64, `F_dev` 64, eligibility threshold 5 min, tolerance 2 %) | The design | Bench item 5 (failed-MAC rate with CRC repair on and off), the honest-ride gate |
+| 8 | Failure budget `F`, race-wide cap `R`, policy windows | **Reference figures, provisional** (12.5: `F` 16, `R` 64, `F_dev` 64, eligibility threshold 5 min, tolerance 2 %, the reconstruction bound falling with gap length, the scorer hold cap 2 s) | The design | Bench item 5 (failed-MAC rate with CRC repair on and off), the honest-ride gate |
 
 ### The rule for provisional values
 
@@ -79,9 +80,15 @@ audit checks that nothing provisional reached a vector.
 The provisional values that are not in the table above but follow the same
 rule (Kconfig defaults set by section 12 where the design gave no figure):
 `F_dev` 64, the checkpoint budget (FE-C 0.25, `0x0B` 0.5625 checkpoint pages
-per second), the hold time (30 s), the device rate limits (12.3.10) and the
-"no provenance" probe count (6). Phase C confirms them with the same runs as
-rows 7 and 8.
+per second), the hold time (30 s), the device rate limits (12.3.10), the
+"no provenance" probe count (6), the reconstruction bound (2,000 W to 60 s,
+1,500 W to 300 s, 1,000 W beyond), the scorer hold cap `H` (2 s) and `g_sched`
+per channel type. Phase C confirms them with the same runs as rows 7 and 8.
+
+**A vector whose content depends on a provisional value carries that value as
+an explicit input** (for example the reconstruction bound, or the floor T and
+budget that decide a granted T). So phase C moving a default changes which
+input a new run uses, never the content of a frozen vector.
 
 ### The `0x0B` cap, derived (row 3)
 
@@ -90,18 +97,41 @@ power-only sensor: page `0x10` at least twice in every four messages, pages 80
 and 81 at least once every 121 messages, calibration responses broadcast on
 request with no deadline. It adds one rule the ride did not apply:
 
-- **C2, twice in four.** No provenance page in a slot where a four-slot window
-  would then hold fewer than two page `0x10`; with pages 80 and 81 adjacent that
-  excludes slots `m = 117, 118, 0, 1`. The ride's 1.00 s gap was a provenance
-  page next to the 80/81 pair, which left one page `0x10` in four and is not
-  what the profile allows.
+- **C2, twice in four.** Provenance never brings a four-slot window below two
+  page `0x10`: no provenance page in slots `m = 117, 118, 0, 1` (next to pages
+  80 and 81) or within three slots of a page 82. The ride's 1.00 s gap was a
+  provenance page next to the 80/81 pair, which left one page `0x10` in four
+  and is not what the profile allows.
+- **C3, every other page keeps its slot.** Pages 80, 81 and 82 and calibration
+  responses take exactly the slots they take with provenance off.
 
-With C1 (the cap) and C2 the worst power-page gap is three slots, **0.75 s,
-under the 1.00 s ceiling** this record states; page `0x10` runs at 2.98 Hz over
-a whole 121-message cycle and 3.00 Hz away from the 80/81 pair; pages 80 and 81
-keep their slots; provenance adds no delay to a calibration response (C4); and
-provenance takes at most 29 of every 121 slots (24.0 %). The 1.00 s figure stays
-the stated ceiling and the test bound; the derivation shows the margin under it.
+With C1 (the cap), C2 and C3 the worst power-page gap is three slots, **0.749 s,
+under the 1.00 s ceiling** this record states. Page `0x10` runs at 2.979 Hz over
+a whole 121-message cycle without page 82 (2.913 Hz with page 82 at once every
+61 messages) and 3.004 Hz over whole four-slot windows away from the 80/81 pair.
+Pages 80 and 81 keep their slots (every 121 messages, 30.21 s); provenance adds
+no delay to a calibration response (C4); and provenance takes at most 29 of
+every 121 slots (24.0 %). The 1.00 s figure stays the stated ceiling and the
+test bound; the derivation shows the margin under it. (The plan's "page `0x10`
+at 3 Hz" holds over stretches without the 80/81 pair; over a full cycle it is
+2.98 Hz, accepted by the main session in review round 1.)
+
+### Review round 1: the latch (row 4)
+
+Review round 1 found that a latch armed only on the measurement update leaves
+a stale tick when updates pause: a crank-event meter that is not pedalled
+sends no update, so its opening statement would name an old tick, its
+checkpoints would stop through a coast, a re-anchor fetched mid-coast would be
+stale, and an entrant on a stationary meter in the pen could never become
+ready. The ruling keeps "no timer of its own" and adds two latch points that
+cost no wake-up: before signing any statement or close, and, while a session
+is open, at each transmit event the device already performs. With no session
+open the second does nothing, so compiled in with no verifier present the
+device is still free. A boundary latched at one of those points with no update
+since takes the energy credited so far: exact for a coasting meter, whose
+power is zero. A statement's tick is then at most one tick plus one channel
+period before the device took its manifest, which is how far section 12.2.5
+widens the opening and re-anchor brackets on the early side.
 
 ### Also recorded
 
