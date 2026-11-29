@@ -50,10 +50,11 @@ PROVISIONAL VALUES (ADR 0026, section 12.5) live only in VerifierPolicy: F,
 R, the reconstruction bound, the drift bound and the buffer size. A vector
 in set 2 carries the VerifierPolicy it ran with.
 
-Where section 12 leaves a choice this module takes the reading that fails
+Where section 12 left a choice this module takes the reading that fails
 closed (a cheat can be denied verification, never given it) and marks it
-"(V<n>)"; tools/vectors/provenance/set2/README.md lists each with the
-wording proposed for section 12.
+"(V<n>)". V1 to V12 are ratified (rulings round 4) and written into section
+12; V13 extends R75. Rulings R74 to R82 are cited "(R<n>)" where they are
+implemented. tools/vectors/provenance/set2/README.md lists each.
 
 Standard library only, plus the sibling modules. Development-only: not
 constant time.

@@ -18,7 +18,7 @@ section 12 does with what it receives. The reference verifier is
 | `candidates.json` | 19 unit cases: a session state, pages each judged at a stated `D_hi`, every candidate tried in order, the outcome and the state after | 12.2.1 candidate generator (index limit, late tick, epochs, set T unconfirmed, the 8-evaluation order, energy candidates and the bound, two wraps, replay one index wrap later, cross-slot), 12.2.2 budgets (duplicates, two failures, F), 12.2.3 re-anchor and the wide mapping |
 | `notices.json` | 15 unit cases | 12.2.1 notices: state epoch and effective-tick windows, T-change counter candidates (pending, confirmed without notice, start), refusal, a granted schedule, terminal notices and a reserved `end_reason`, echo counter selection, the final page waiting for its echo |
 | `mapping.json` | 5 cases: bound operations and queries | 12.2.5: drift widening both ways, dominance, an empty interval, D_hi and D_lo |
-| `sessions.json` | 9 whole sessions as the server saw them | honest loss with a crossing; a 70 s opening at T = 2 s; every start notice lost; set T with every notice lost; two epochs with every state notice lost; a 35 s relay stall; a two-wrap dropout; a forged flood ending in "verification denied"; a slow clock ending in "clock out of policy" |
+| `sessions.json` | 11 whole sessions as the server saw them | honest loss with a crossing; a 70 s opening at T = 2 s; every start notice lost; set T with every notice lost; two epochs with every state notice lost; a 35 s relay stall; a two-wrap dropout; a forged flood ending in "verification denied"; a slow clock ending in "clock out of policy"; set T across a 72 s dropout with every grant notice lost (R75); calibration requests at 1 Hz against R76 coalescing and the R77 limit |
 
 ## Unit cases
 
@@ -50,17 +50,32 @@ the rig, the device-ephemeral keys being that module's published
 `device-ephemeral-<n>`; they are fixed input bytes, not a claim about
 device behaviour.
 
-**Provisional values** are explicit: every case and session carries its
-`VerifierPolicy` (F 16, R 64, the reconstruction bound 2,000 W to 60 s,
+**The inputs are stored, the expectations derived.** A session's inputs
+(its `events`: the device pages with their arrivals and the server's sends,
+the certificate, keys, `policy` and, under `capture`, the `SessionParams`
+and rig settings it was captured with, all as literals) are kept in
+`sessions.json`. `gen_provenance_set2.py --check` reads them back and
+re-derives only `expect`; it never runs the rig, the device or the session
+layer. So a later change to a provisional default or to the device's
+scheduling cannot move a frozen byte. `--capture` records inputs again,
+which is an owner decision once the set is frozen.
+
+**Provisional values** are explicit literals: every case and session carries
+its `VerifierPolicy` (F 16, R 64, the reconstruction bound 2,000 W to 60 s,
 1,500 W to 300 s, 1,000 W beyond and 10 m/s, drift bound 500 ppm, buffer 64
-pages); `f-exhausted` uses F 4.
+pages, fetch timeout 150 s); `f-exhausted` uses F 4. Sessions carry the
+`SessionParams` they were captured with (0x0B: floor T code 0, budget 9/16,
+F_dev 64, two sessions).
 
-## Readings this set takes (fail-closed, proposed for section 12)
+## Readings this set takes (ratified)
 
-Each `(V<n>)` marker in the verifier is a reading where section 12 leaves a
-choice. Proposed wording follows each.
+Each `(V<n>)` marker in the verifier is a reading where section 12 left a
+choice. V1 to V12 were ratified (rulings round 4, `prov-m1-rulings-r4.md`)
+and written into section 12 (master 5e994163) with the wording below or the
+conformance reviewer's; V8's "resolution not met" applies per interval,
+never to the whole ride. V13 is new in fix round 1.
 
-| Marker | Reading | Proposed section 12 wording |
+| Marker | Reading | Section 12 wording |
 |---|---|---|
 | V1 | An opening or re-anchor statement's arrival bounds the mapping from above (its tick was latched before it was sent). | 12.2.5, opening bracket: "The bracket's late side is the arrival of the statement's last frame: the tick it names was latched before the statement was sent." |
 | V2 | Every verified plain statement later than the bases (a settings fetch too, not only a re-anchor) becomes the tick, accumulator and epoch base. | 12.2.1 state: "the tick base `b`: the tick of the last verified checkpoint or statement whose tick is later than `b`, or the start-notice base." |
@@ -74,16 +89,36 @@ choice. Proposed wording follows each.
 | V10 | A device clock running fast past the drift bound cannot empty the interval: nothing beyond `D_hi` can verify. Its checkpoints stop being candidates and its echoes fail, so it ends in "verification denied" (never verified with wrong placement), not "clock out of policy". A slow clock empties the interval as 12.2.5 says. | 12.2.5: "A device clock running fast past the drift bound shows as echoes that fail on their only candidate and checkpoints with no candidate; the verdict is 'verification denied' through `F`." Accepted by the owner (fails closed; such a device is faulty). |
 | V11 | An echo whose counter bits select the release's counter is not evaluated (the release has no reply). | 12.2.1 echo: "If that counter was not a keepalive or a close (a release is neither)..." |
 | V12 | A notice whose resolved fields form no valid MAC input (an effective tick outside 0..2^32 - 1, a refused start notice, a terminal notice with `refused = 1`) is not evaluated and costs nothing. | 12.2.2: "A page whose resolved fields form no MAC input of 12.1.9 is not evaluated." |
+| V13 | R75 extended: the verifier re-anchors when any candidate T has reached its span, even when another T yields a tick. Otherwise, after a dropout across a set T whose grant notices were all lost, a genuine new-T page is evaluated under the old T alone and charged (`test_R75_grant_notices_lost_in_the_dropout` fails without it). | 12.2.1 step 2, R75: "...when at least one candidate T has reached its span, the verifier re-anchors and buffers the page, whether or not another T yields a tick." |
 
+## Rulings this set follows (round 4)
+
+| Ruling | Where in the verifier |
+|---|---|
+| R74 | `_r_check`: an exhausted R denies every session of the entrant at once, the other slot and later opens included; no page is evaluated again |
+| R75 (and V13) | `_checkpoint`: re-anchor when a candidate T reached its span |
+| R78 | `_state_notice`: effective at or before b, the epoch window is [e_b - 63, e_b] |
+| R79 | `close_problems_of`: dev_norm range, accumulator below the last checkpoint, tick past D_hi, statement counter not above the session's latest, no close sent; no close on a denied or clock-fault session; `verdict()` is the worst verdict |
+| R80 | `control`: a close leaves an unconfirmed set T as a candidate |
+| R81 | the rig repeats a set T only while it is the most recently sent frame (`repeat`) |
+| R82 | `_final`: past two wraps the finish is "resolution not met", never charged |
+| R76, R77 | device side: SessionLayer coalesces state notices (R76); the rig's `CalibrationLimitedDevice` applies R77 on the frozen model |
 ## Accepted residuals
 
 - **Four or more epoch bumps inside one checkpoint interval, with every
   copy of their state notices lost.** The two epoch candidates (`e1`,
   `e1 + 2`) cover an increase of 0 to 3; a fourth bump makes the honest page
-  fail and it is charged. Each notice is sent 3 or 4 times, so at 8 % loss
-  this needs about 16 lost copies in one interval.
+  fail and it is charged. With R76 (one queued state notice per session,
+  each with its full copies) and R77 (at most one calibration per 10 s) a
+  nearby radio cannot reach it while notices are delivered: 1 Hz calibration
+  requests for 10 min at 8 % loss charged nothing on the rig. It needs every
+  copy of the notices lost, which only the rider's own relay (dropping them)
+  or plain interference does; on the rig, with the relay dropping every
+  state notice and checkpoints merging intervals, the same attack charged 2
+  pages in 10 min, each followed by a re-anchor, and never reached
+  "verification denied".
 - **A relay whose mapping width plus a page's hold reaches the index span**
   (with the width alone below it). A page older than the base can then
-  resolve one index wrap late and be charged. Only a pathological relay
+  resolve one index wrap late and be charged. Only the rider's own relay
   (delays of tens of seconds plus long holds) does this; the 5 to 8 % loss
   gate never does.
