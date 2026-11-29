@@ -1412,6 +1412,11 @@ void radiant_ant_health_note(enum radiant_ant_health_event e);
  * image is unchanged.
  */
 radiant_ant_err_t radiant_ant_provenance_locked(void (*fn)(void *arg), void *arg);
+
+/* True when no channel is open (searching or tracking): the one condition
+ * under which provenance writes its certificate record (12.1.8: no flash
+ * write under an open channel). Takes api_lock; thread context. */
+bool radiant_ant_provenance_radio_quiet(void);
 #endif
 
 #endif /* RADIANT_RADIANT_ANT_H_ */

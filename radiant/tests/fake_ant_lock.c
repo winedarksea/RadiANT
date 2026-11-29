@@ -17,6 +17,14 @@ static K_MUTEX_DEFINE(fake_api_lock);
 
 uint32_t fake_ant_lock_takes;
 
+/* Set by a suite to play "a channel is open". */
+bool fake_ant_radio_open;
+
+bool radiant_ant_provenance_radio_quiet(void)
+{
+	return !fake_ant_radio_open;
+}
+
 bool fake_ant_lock_held(void)
 {
 	return fake_api_lock.lock_count > 0u && fake_api_lock.owner == k_current_get();

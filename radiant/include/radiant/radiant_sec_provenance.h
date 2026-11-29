@@ -247,6 +247,11 @@ bool radiant_sec_prov_job_ready(void);
  */
 int radiant_sec_prov_job_begin(uint32_t now_ms, struct radiant_sec_prov_job *job);
 
+/* Under the lock: drop the waiting statement or open whose manifest never
+ * came (the port gives up after the 12.1.8 signing wait, min(U, 1 s), and
+ * a margin): the device leaves SENDING and the request goes unanswered. */
+void radiant_sec_prov_job_abandon(void);
+
 /* WITHOUT the lock: the crypto. Touches only `job`. */
 void radiant_sec_prov_job_run(struct radiant_sec_prov_job *job);
 
@@ -304,6 +309,20 @@ const struct radiant_sec_key *radiant_sec_prov_slot_k_v2d(uint8_t slot);
 int radiant_sec_prov_close_accept(uint32_t now_ms, uint8_t slot,
 				  const uint8_t manifest[RADIANT_SEC_PROV_MANIFEST_BYTES],
 				  const uint8_t close_tail[RADIANT_SEC_PROV_CLOSE_TAIL_BYTES]);
+
+/* An accepted set T took effect: the slot's T for admission (12.1.10). */
+int radiant_sec_prov_slot_set_t(uint8_t slot, uint8_t t_code);
+
+/* F_dev reached on release attempts while the close is held (12.1.10 rule
+ * 7): K_v2d destroyed, the held close kept. */
+int radiant_sec_prov_slot_drop_v2d(uint8_t slot);
+
+/* Drop every queued session page (and the checkpoint) of `slot`; done by
+ * every slot release and end, so a successor's verifier never receives a
+ * predecessor's page. radiant_sec_prov_page_queued() counts the copies still
+ * to go (a terminal notice is sent in full when it reaches 0). */
+void radiant_sec_prov_page_purge(uint8_t slot);
+uint32_t radiant_sec_prov_page_queued(uint8_t slot);
 
 /* Release a HELD slot (12.1.10 rule 7, after the session layer verified the
  * release under K_v2d): drop the held close, destroy K_v2d, free the slot. */
