@@ -4299,8 +4299,11 @@ The steps:
      no candidate.
    - **If no T yields a candidate the page is not evaluated** and costs
      nothing; if at least one T reached its span (`n >= 2^k_i`), the verifier
-     re-anchors (12.2.3) and buffers the page. So a dropout of 64 s or more
-     across a set T never stalls the session or charges genuine pages.
+     re-anchors (12.2.3) and buffers the page. **The verifier also re-anchors
+     when one candidate T has reached its span and another still yields a
+     tick.** It buffers the page rather than evaluating it under the remaining T
+     alone. So a dropout of 64 s or more across a set T never stalls the session
+     or charges genuine pages.
 3. **Epoch.** `e1` = the smallest `e >= e_b` (modulo 2^16) with
    `e mod 2^k_e ==` the received epoch bits; then `e2 = e1 + 2^k_e`.
 4. **Accumulator.** `A1 = A_b + ((v - A_b) mod 2^k_a)` for received low bits
@@ -4356,7 +4359,8 @@ So **at most C = 2 x 2 x 2 = 8 evaluations per page**, by construction.
   can be up to 8 ticks ahead of arrival).
 - **State notice epoch:** the unique value congruent to its `k_s` bits in a
   window chosen by the notice's own effective tick: `[e_b - 63, e_b]` when that
-  tick is at or before `b`, otherwise `[e_b - 32, e_b + 31]`. So a late copy
+  tick is at or before `t_A` (the tick `e_b` belongs to), otherwise
+  `[e_b - 32, e_b + 31]`. So a late copy
   that arrives after a newer epoch verified still resolves to its own epoch,
   never 64 too high. **A verified state notice** records
   (epoch `E`, effective tick `t_e`) and, for every checkpoint whose candidate
@@ -4382,8 +4386,8 @@ So **at most C = 2 x 2 x 2 = 8 evaluations per page**, by construction.
   echo for that counter, so it is evaluated only after that echo verifies;
   epoch = the unique value congruent to its `k_f` bits in `[e_b, e_b + 15]`;
   accumulator `A1`, then `A2` under the bound over the span from `t_A` to the
-  close's device time. At most two evaluations, with no two-wrap guard
-  (12.2.7, "The close").
+  close's device time. At most two evaluations; a final page whose gap could
+  hold two wraps is not evaluated (12.2.7, "The close").
 - **A notice whose resolved fields form no MAC input of 12.1.9 is not
   evaluated and costs nothing** (an effective tick outside 0 to 2^32 - 1, a
   refused start notice, a terminal notice with `refused = 1`).
@@ -4795,9 +4799,10 @@ reference policy; "allowance" is `E_event + f x E_verified`; "set aside" is
   - the server never sent a close for that session.
 - **A close is not evaluated on a session that is already denied or has a
   clock fault.** Session verdicts combine as the worst verdict.
-- **The final page carries no two-wrap guard.** A close more than two wraps
-  after `t_A` cannot verify by `A1` or `A2`; it is then "resolution not met"
-  for the finish, never charged above the bound.
+- **A final page far from `t_A` is not evaluated.** A final page whose gap
+  from `t_A` could hold two wraps, by the 12.2.3 test, is not evaluated. Only
+  `A1` and `A2` exist, and evaluating it without charging would give free
+  tries. The finish is then "resolution not met", never a charge.
 
 #### 12.2.8 Verdicts, the power curve and the receipt
 
