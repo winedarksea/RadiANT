@@ -709,6 +709,8 @@ ZTEST(radiant_profile_compat, test_power_keeps_the_interleave_and_its_own_pages)
 	zassert_true(count_page(RADIANT_PROFILE_COMPAT_PAGE_ATTEST_I) >= 4u);
 }
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+
 static bool never_claim(uint32_t m, uint8_t *body, void *user)
 {
 	ARG_UNUSED(m);
@@ -769,11 +771,16 @@ ZTEST(radiant_profile_compat, test_power_compat_then_provenance_is_refused_at_in
 			     "message %u", i);
 	}
 
-	/* Compat removed, the capped client installs. */
+	/* Compat removed, the capped client is still refused: no runtime
+	 * switch between the two until the next init. */
 	zassert_equal(0, radiant_profile_power_set_compat(&pw, NULL));
 	zassert_is_null(pw.compat);
+	zassert_equal(-EBUSY, radiant_profile_power_set_ext(&pw, &ext));
+	zassert_equal(0, radiant_profile_power_init(&pw, &cfg));
 	zassert_equal(0, radiant_profile_power_set_ext(&pw, &ext));
 }
+
+#endif /* CONFIG_RADIANT_SEC_PROVENANCE */
 
 /* ═══ The captures the Python gate reads ═════════════════════════════════ */
 

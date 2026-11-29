@@ -200,10 +200,13 @@ int radiant_profile_power_init(struct radiant_profile_power *pw,
 	sched_cfg.common_82_every = cfg->common_82_every;
 	sched_cfg.user = pw;
 
-	/* No client page has ever been on the air: the first permitted slot
-	 * is the first one offered. */
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	/* No client page and no page 82 has ever been on the air, and no
+	 * calibration exchange has started. */
 	pw->ext_age = UINT8_MAX;
 	pw->p82_age = UINT8_MAX;
+	pw->cal_since_start = UINT16_MAX;
+#endif
 
 	return radiant_profile_sched_init(&pw->sched, &sched_cfg);
 }
@@ -216,12 +219,14 @@ int radiant_profile_power_set_compat(struct radiant_profile_power *pw,
 	if (pw == NULL) {
 		return -EINVAL;
 	}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 	if (pw->in_next) {
 		return -EBUSY;
 	}
+#endif
 
 	if (compat == NULL) {
-		/* Removes a compat layer, never the capped client: that one
+		/* Removes a compat layer, never a capped client: that one
 		 * leaves through radiant_profile_power_set_ext(NULL). */
 		if (pw->compat == NULL) {
 			return 0;
@@ -230,11 +235,18 @@ int radiant_profile_power_set_compat(struct radiant_profile_power *pw,
 		return radiant_profile_sched_set_client(&pw->sched, NULL);
 	}
 
-	/* One client seam: a second client is refused, never swapped in. In
-	 * v1 compat and provenance on one channel are mutually exclusive. */
-	if (pw->compat != NULL || pw->have_ext) {
+	/* One client seam: a second client is refused, never swapped in. */
+	if (pw->compat != NULL) {
 		return -EBUSY;
 	}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	/* In v1 compat and provenance on one channel are mutually exclusive,
+	 * and there is no runtime switch between them: once a capped client
+	 * has been installed, compat is refused until the next init. */
+	if (pw->have_ext || pw->ext_used) {
+		return -EBUSY;
+	}
+#endif
 
 	/* No toggle on this device type: byte [0] is a whole page number and
 	 * bit 7 belongs to it, not a toggle. */
@@ -245,15 +257,20 @@ int radiant_profile_power_set_compat(struct radiant_profile_power *pw,
 		/* Only once attached: next() routes through the compat layer
 		 * whenever this is set. */
 		pw->compat = compat;
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+		pw->compat_used = true;
+#endif
 	}
 	return rc;
 }
 
-/* ── The capped client seam ─────────────────────────────────────────────── */
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+
+/* ── The capped client seam (docs/radiant-security.md 12.3.12) ──────────── */
 
 /*
  * The client the engine sees on this channel when a capped client is
- * installed. The cap lives here, so the real client is never asked about a
+ * installed. The rules live here, so the real client is never asked about a
  * slot it may not have, and nothing it returns can buy a second one.
  */
 static bool power_ext_claim(uint32_t m, uint8_t *body, void *user)
@@ -294,8 +311,8 @@ int radiant_profile_power_set_ext(struct radiant_profile_power *pw,
 
 	/* Whatever happens next, a claim still awaiting its result belongs
 	 * to the client that made it, not to a later one. The cap state
-	 * (ext_age, ext_on_air, slot_ext) stays: the page may be on the
-	 * air. */
+	 * (ext_age, ext_on_air, slot_ext, p82_age) stays: the page may be on
+	 * the air. */
 	if (ext == NULL) {
 		if (!pw->have_ext) {
 			return 0;
@@ -309,7 +326,10 @@ int radiant_profile_power_set_ext(struct radiant_profile_power *pw,
 	if (ext->claim == NULL || ext->sent == NULL) {
 		return -EINVAL;
 	}
-	if (pw->have_ext || pw->compat != NULL) {
+	/* One client seam; and no runtime switch from compat: the cap state
+	 * is not kept while compat drives the engine, so a channel that has
+	 * run compat since init never takes a capped client. */
+	if (pw->have_ext || pw->compat != NULL || pw->compat_used) {
 		return -EBUSY;
 	}
 	if (pw->cfg.n_pages != 1u ||
@@ -328,13 +348,15 @@ int radiant_profile_power_set_ext(struct radiant_profile_power *pw,
 	pw->slot_notify = false;
 	pw->ext = *ext;
 	pw->have_ext = true;
+	pw->ext_used = true;
 	return 0;
 }
 
 /*
  * The slot handed out last is over: the radio took its body or not. A body
  * not taken leaves the radio's buffer as it was, so the slot carried the
- * previous page again - a client page, if that is what the buffer held.
+ * previous page again - a client page, if that is what the buffer held, and
+ * 12.3.12 counts that repeat against C1.
  */
 static void power_ext_settle(struct radiant_profile_power *pw, bool transmitted)
 {
@@ -373,11 +395,11 @@ static bool power_ext_near_pair(uint32_t m)
  * C2 and C3 around page 82. With provenance off the engine asks
  * page_82_due() on every slot that is not page 80's or 81's, so page 82
  * falls on every common_82_every-th such slot. A client slot skips that
- * question, so the engine's count is advanced here for it (see
- * power_ext_next()), and a client is never offered the slot page 82 is due
- * in nor any slot within RADIANT_PROFILE_POWER_EXT_82_GUARD of one: page 82
- * keeps its provenance-off slot, and no window of four holds page 82 and a
- * client page together.
+ * question, so the engine's count is advanced for it in power_ext_next(),
+ * and a client is never offered the slot page 82 is due in nor any slot
+ * within RADIANT_PROFILE_POWER_EXT_82_GUARD of one: page 82 keeps its
+ * provenance-off slot, and no window of four holds page 82 and a client page
+ * together.
  */
 static bool power_ext_near_82(const struct radiant_profile_power *pw, uint32_t m)
 {
@@ -388,7 +410,7 @@ static bool power_ext_near_82(const struct radiant_profile_power *pw, uint32_t m
 	if (pw->sched.cfg.common_82 == NULL || every == 0u) {
 		return false;
 	}
-	/* One behind: p82_age slots since the last page 82. */
+	/* Behind: p82_age slots since the last page 82. */
 	if (pw->p82_age <= RADIANT_PROFILE_POWER_EXT_82_GUARD) {
 		return true;
 	}
@@ -413,16 +435,61 @@ static bool power_ext_near_82(const struct radiant_profile_power *pw, uint32_t m
 
 void radiant_profile_power_set_cal_pending(struct radiant_profile_power *pw, bool pending)
 {
-	if (pw == NULL) {
+	if (pw == NULL || pw->in_next) {
 		return;
 	}
 	if (pending) {
+		if (pw->cal_active) {
+			/* A repeat of the request: still the same exchange. */
+			return;
+		}
+		if (pw->cal_since_start < RADIANT_PROFILE_POWER_EXT_CAL_REOPEN_SLOTS) {
+			/* Within 10 s of the last exchange's start: opens
+			 * none, so a stream of requests denies provenance at
+			 * most 2 s in 10. */
+			return;
+		}
+		pw->cal_active = true;
 		pw->cal_pending = true;
+		pw->cal_slots = 0u;
+		pw->cal_hold = 0u;
+		pw->cal_since_start = 0u;
 		return;
 	}
-	/* A response page went out (each one restarts the hold). */
-	pw->cal_pending = false;
-	pw->cal_hold = RADIANT_PROFILE_POWER_EXT_CAL_HOLD;
+	if (pw->cal_active) {
+		/* A response page went out: three more slots, each one
+		 * restarting the count, within the 2 s bound. */
+		pw->cal_pending = false;
+		pw->cal_hold = RADIANT_PROFILE_POWER_EXT_CAL_HOLD;
+	}
+}
+
+/*
+ * C4, once per slot: whether this slot is inside the calibration exchange,
+ * and the exchange's end - three slots after the last response page or
+ * RADIANT_PROFILE_POWER_EXT_CAL_MAX_SLOTS after the request, the earlier.
+ */
+static bool power_ext_cal_slot(struct radiant_profile_power *pw)
+{
+	bool held = pw->cal_active;
+
+	if (pw->cal_since_start != UINT16_MAX) {
+		pw->cal_since_start++;
+	}
+	if (!pw->cal_active) {
+		return false;
+	}
+	pw->cal_slots++;
+	if (!pw->cal_pending && pw->cal_hold != 0u) {
+		pw->cal_hold--;
+	}
+	if ((!pw->cal_pending && pw->cal_hold == 0u) ||
+	    pw->cal_slots >= RADIANT_PROFILE_POWER_EXT_CAL_MAX_SLOTS) {
+		pw->cal_active = false;
+		pw->cal_pending = false;
+		pw->cal_hold = 0u;
+	}
+	return held;
 }
 
 void radiant_profile_power_tx_result(struct radiant_profile_power *pw, bool transmitted)
@@ -437,9 +504,9 @@ void radiant_profile_power_tx_result(struct radiant_profile_power *pw, bool tran
 }
 
 /*
- * One slot, with the cap. Every client callback runs with in_next set, so a
- * client that calls back into this module from claim() or sent() is refused
- * rather than handed a second slot or a half-updated state.
+ * One slot, with the rules. Every client callback runs with in_next set, so
+ * a client that calls back into this module from claim() or sent() is
+ * refused rather than handed a second slot or a half-updated state.
  */
 static enum radiant_profile_slot_kind power_ext_next(struct radiant_profile_power *pw,
 						     uint8_t *body)
@@ -458,16 +525,11 @@ static enum radiant_profile_slot_kind power_ext_next(struct radiant_profile_powe
 		power_ext_settle(pw, true);
 	}
 
-	/* C4: held while a calibration response is pending, and for the
-	 * slots after one. */
-	cal_held = pw->cal_pending || pw->cal_hold != 0u;
-	if (!pw->cal_pending && pw->cal_hold != 0u) {
-		pw->cal_hold--;
-	}
+	cal_held = power_ext_cal_slot(pw);
 
 	/* C1: ext_age settled slots since the last client page on the air,
 	 * so this slot is ext_age + 1 after it. C2: not beside the 80/81
-	 * pair. */
+	 * pair, nor near a page 82. C4: not in a calibration exchange. */
 	pw->ext_offer = pw->have_ext && !cal_held && !power_ext_near_pair(m) &&
 			!power_ext_near_82(pw, m) &&
 			(uint32_t)pw->ext_age + 1u >= RADIANT_PROFILE_POWER_EXT_SPACING;
@@ -483,9 +545,10 @@ static enum radiant_profile_slot_kind power_ext_next(struct radiant_profile_powe
 	}
 	if (pw->slot_ext && pw->sched.cfg.common_82 != NULL &&
 	    pw->sched.cfg.common_82_every != 0u) {
-		/* C3: the engine skipped page_82_due() for the client's slot;
-		 * count it as the provenance-off engine would have. Never the
-		 * due slot itself, which the client is not offered. */
+		/* C3. COUPLED TO radiant_profile_sched.c's page_82_due(): the
+		 * engine skipped that count for the client's slot, so it is
+		 * advanced here as the provenance-off engine would have. Never
+		 * on the due slot itself, which the client is not offered. */
 		pw->sched.data_since_82++;
 	}
 	pw->slot_notify = pw->slot_ext;
@@ -507,6 +570,8 @@ static enum radiant_profile_slot_kind power_ext_next(struct radiant_profile_powe
 	pw->in_next = false;
 	return kind;
 }
+
+#endif /* CONFIG_RADIANT_SEC_PROVENANCE */
 
 void radiant_profile_power_event(struct radiant_profile_power *pw, uint16_t watts,
 			 uint8_t cadence)
@@ -559,16 +624,22 @@ enum radiant_profile_slot_kind radiant_profile_power_next(struct radiant_profile
 	if (pw == NULL || body == NULL) {
 		return RADIANT_PROFILE_SLOT_IDLE;
 	}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 	if (pw->in_next) {
 		/* Called from inside a client's claim() or sent(). */
 		return RADIANT_PROFILE_SLOT_IDLE;
 	}
+#endif
 	if (pw->compat != NULL) {
 		return radiant_profile_compat_next(pw->compat, &pw->sched, now_us, body);
 	}
-	/* With or without a capped client: the cap counts every slot, so a
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	/* With or without a capped client: the rules count every slot, so a
 	 * client installed later, or reinstalled, starts from the truth. With
 	 * none installed the engine is asked exactly as before and the bytes
 	 * are the same. */
 	return power_ext_next(pw, body);
+#else
+	return radiant_profile_sched_next(&pw->sched, body);
+#endif
 }
