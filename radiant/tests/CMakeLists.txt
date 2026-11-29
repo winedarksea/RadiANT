@@ -51,6 +51,18 @@ if(NOT EXISTS "${RADIANT_TESTS_APPS_COMMON}/ant_serial_bridge.c")
   list(REMOVE_ITEM suite_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/test_bridge_trace.c"
                                 "${CMAKE_CURRENT_SOURCE_DIR}/src/test_bridge_trace_sec.c")
 endif()
+# The nRF54L15 DK hardware image (board conf boards/nrf54l15dk_nrf54l15_cpuapp.conf,
+# scripts/run_ztest_hw.ps1) leaves out the two provenance seam suites: the FE-C
+# slot-3 seam (test_profile_fec_tx_prov.c, package 2a) and the Bicycle Power
+# client (test_profile_power.c, package 2b). They are platform-independent
+# scheduler logic and run in full on native_sim in both provenance scenarios
+# (radiant.unit.provenance and radiant.unit.provenance_psa). The DK image exists
+# for the frozen vectors on CRACEN, and with both seam suites it overflows RAM
+# by 25 KB (provenance package 5, ruled 2026-11-29). Every other board keeps them.
+if(CONFIG_BOARD_NRF54L15DK)
+  list(REMOVE_ITEM suite_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/test_profile_fec_tx_prov.c"
+                                "${CMAKE_CURRENT_SOURCE_DIR}/src/test_profile_power.c")
+endif()
 target_sources(app PRIVATE ${suite_sources})
 
 # ── The mock radio ──────────────────────────────────────────────────────────
@@ -88,6 +100,21 @@ target_sources(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/fake_nvm.c")
 # definition, so linking this too would be a duplicate symbol.
 if(CONFIG_RADIANT_TEST_FAKE_RNG)
   target_sources(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/fake_rng.c")
+endif()
+
+# ── Device provenance's two seams ───────────────────────────────────────────
+#
+# With CONFIG_RADIANT_SEC_PROVENANCE the module compiles the core and the node
+# port. The node port takes api_lock through radiant_ant_provenance_locked(),
+# which lives in radiant_ant.c - not linked here - so fake_ant_lock.c supplies
+# it, counting every take. And unless the scenario builds the PSA backend
+# (radiant.unit.provenance_psa), fake_prov_crypto.c is the crypto seam:
+# deterministic, countable and failable, for the transport suites.
+if(CONFIG_RADIANT_SEC_PROVENANCE)
+  target_sources(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/fake_ant_lock.c")
+  if(NOT CONFIG_RADIANT_SEC_PROVENANCE_PSA)
+    target_sources(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/fake_prov_crypto.c")
+  endif()
 endif()
 
 # ── src/profiles ────────────────────────────────────────────────────────────

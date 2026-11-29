@@ -510,7 +510,16 @@ int radiant_sec_cmac(const struct radiant_sec_key *k, const uint8_t *msg,
 		     size_t len, uint8_t tag[16])
 {
 	struct radiant_sec_cmac_ctx c;
-	int rc = radiant_sec_cmac_init(&c, k);
+	int rc;
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	/* Provenance adds a caller from outside the adapter's own threads (the
+	 * session MACs, through radiant_ant_provenance_locked()); the shared key
+	 * schedule above is not re-entrant, so the lock is asserted here too.
+	 * Compiled only with provenance: every other image is unchanged. */
+	RADIANT_SEC_ASSERT_LOCKED();
+#endif
+	rc = radiant_sec_cmac_init(&c, k);
 
 	if (rc != RADIANT_SEC_OK) {
 		return rc;
@@ -561,6 +570,9 @@ int radiant_sec_kdf(const struct radiant_sec_key *root, const char *label,
 	size_t n = 0;
 	int rc;
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	RADIANT_SEC_ASSERT_LOCKED(); /* see radiant_sec_cmac() */
+#endif
 	if (label == NULL || out == NULL) {
 		return RADIANT_SEC_EINVAL;
 	}

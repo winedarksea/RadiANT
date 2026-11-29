@@ -177,13 +177,19 @@ tests:
       - CONFIG_RADIANT_BRIDGE_RULES_OUT_ZONE3=n
       - CONFIG_RADIANT_BRIDGE_RULES_OUT_AT_REST=n
 
-  # The same suites with device provenance COMPILED IN
-  # (CONFIG_RADIANT_SEC_PROVENANCE; prj.conf already has CONFIG_RADIANT_SEC=y).
-  # test_profile_fec_tx_prov.c's cases - the FE-C slot-3 seam against
-  # docs/radiant-security.md 12.3.11's F1 to F5 - exist only here. Every other
-  # case runs here too, test_profile_fec_tx.c's 264-message interleave runs
-  # among them unchanged, and that is what "compiled in with no client attached
-  # transmits as compiled out" means as a test.
+  # The same suites with DEVICE PROVENANCE compiled in (docs/radiant-security.md
+  # section 12; prj.conf already has CONFIG_RADIANT_SEC=y). Two groups of cases
+  # exist only here: test_profile_fec_tx_prov.c - the FE-C slot-3 seam against
+  # 12.3.11's F1 to F5 - and, against tests/fake_prov_crypto.c, the device core's
+  # transport suite (test_provenance.c - reassembly, RESEND, BUSY, pre-emption,
+  # rate limits, the session table, the boot check, no flash write under an
+  # open channel). Every other case runs here too, with the core, the node port
+  # and the lock assertion in radiant_sec_cmac()/radiant_sec_kdf() compiled in:
+  # test_profile_fec_tx.c's 264-message interleave runs unchanged, and
+  # test_provenance_idle.c's "compiled in, no verifier" script runs here and in
+  # radiant.unit with the same pinned transmitted-bytes digest. That is what
+  # "compiled in with no client attached transmits as compiled out" means as a
+  # test.
   radiant.unit.provenance:
     timeout: 300
     tags:
@@ -196,3 +202,24 @@ tests:
     extra_configs:
       - CONFIG_RADIANT_SEC=y
       - CONFIG_RADIANT_SEC_PROVENANCE=y
+      - CONFIG_RADIANT_SEC_PROVENANCE_PSA=n
+      - CONFIG_RADIANT_SEC_PROVENANCE_BOOT_INIT=n
+
+  # Provenance through mbedTLS's PSA Crypto (TF-PSA-Crypto) on native_sim:
+  # the real P-256, SHA-256 and HKDF behind the seam. No other test config in
+  # this repository enables PSA; the provider settings live in
+  # provenance_psa.conf. test_provenance_psa.c (published vectors: RFC 6979
+  # A.2.5, RFC 5869 A.1-A.3, FIPS 180-4; point validation; the core end to
+  # end with real signatures) exists only here. This proves our bytes on
+  # mbedTLS, not on Oberon or CRACEN: those are the hardware runs.
+  radiant.unit.provenance_psa:
+    timeout: 300
+    tags:
+      - radiant
+      - radiant_sec
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args:
+      - EXTRA_CONF_FILE=provenance_psa.conf
