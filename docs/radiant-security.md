@@ -3241,7 +3241,10 @@ chain):**
    hash or the batch key id, for the interval being judged (12.1.12), and the
    root is still in the verifier's pinned set.
 6. Competition mode rejects every chain through the RadiANT demo root, whatever
-   manufacturer id or assurance level it claims.
+   manufacturer id or assurance level it claims, and every chain in which any
+   key, at any position (root, batch or device), equals a published
+   development key: the demo root and demo batch keys, and every key in the
+   repository's development fixtures. Their private keys are public.
 
 - **Batch certificates are not sent on the air.** The registry delivers them;
   they are root-signed, so the registry is only the courier.
@@ -3963,7 +3966,7 @@ list    = header || entry x count || signature[64]
 | `kind` | Identifier | Revokes |
 |---|---|---|
 | 1 | device key fingerprint | every certificate for that key, including one reissued later |
-| 2 | certificate hash | that certificate only (superseded or misissued) |
+| 2 | certificate hash (device `cert_hash` or batch `batch_hash`) | that certificate only (superseded or misissued); a revoked batch certificate takes down no other batch certificate for the same key, and chains through it fail |
 | 3 | batch key id (8 B, then 24 zero bytes) | the batch key: every batch certificate for it and every device certificate whose issuer key id is it. A verifier that was never served that batch certificate applies it all the same |
 | 4 | root key id (8 B, then 24 zero bytes) | **reported, not applied by the list** (rule 4) |
 | 0, 5..255 | unknown: **the entry is skipped and reported**; the list's other entries still apply | |
@@ -3995,8 +3998,13 @@ malformed entry means a bad signer or a bug.
    holding the same lists and the same pin history agree, whatever order and
    whenever they applied them**.
    - **Withdrawal** is only an explicit, recorded platform action naming the
-     entries it lifts (a misissued revocation, say). Receipts record every
-     withdrawal they relied on.
+     entries it lifts (a misissued revocation, say). It names each entry by its
+     list (the hash of the list's signing input, without the signature) and
+     the entry's kind and identifier, and lifts only that entry: the same
+     identifier in any other list still applies. Receipts record every
+     withdrawal they relied on. A list's identity everywhere (state, receipts,
+     withdrawals) is the hash of its signing input, so a malleated signature is
+     the same list.
 4. **Roots are revoked only by the platform's pin set, never by a list.** A
    kind 4 entry is reported to the platform, which removes the root from its
    pins if it agrees (root compromise is the platform's to handle). So a stolen
