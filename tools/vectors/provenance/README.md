@@ -15,5 +15,9 @@ retransmission, every object and MAC input, and the candidate-generator cases.
 - The prose in section 12 is normative. An example that disagrees with it is
   a bug in the generator or in the prose, never a second definition.
 - No provisional value (ADR 0026, section 12.5) may appear inside a frozen
-  vector: provisional values are Kconfig defaults and verifier policy, never
-  wire fields.
+  vector as an implied default: provisional values are Kconfig defaults and
+  verifier policy, never wire fields. **A vector whose content depends on one**
+  (the reconstruction bound, the floor T and admission budget that decide a
+  granted T, `F`, a policy window) **names the value it was generated with as
+  an explicit input**, so phase C moving a default never changes a frozen
+  vector's content.
