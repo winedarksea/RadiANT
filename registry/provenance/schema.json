@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "radiant-provenance-registry/1",
+  "title": "RadiANT provenance issuer registry entry",
+  "description": "One file per ANT manufacturer id. Rules beyond structure (signatures, the demo root, rollovers): docs/provenance-registry.md, enforced by scripts/check_provenance_registry.py. Publishing an issuer grants no race eligibility.",
+  "type": "object",
+  "required": ["schema", "manufacturer_id", "manufacturer", "development_only", "roots", "batches", "revocations"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "radiant-provenance-registry/1"},
+    "manufacturer_id": {"type": "integer", "minimum": 0, "maximum": 65535},
+    "manufacturer": {"type": "string"},
+    "development_only": {"type": "boolean", "description": "true exactly for manufacturer 255 (ANT's development id)"},
+    "note": {"type": "string"},
+    "roots": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["key", "key_id", "not_before", "not_after"],
+        "additionalProperties": false,
+        "properties": {
+          "key": {"type": "string", "pattern": "^0[23][0-9a-f]{64}$", "description": "compressed SEC 1 P-256 public key"},
+          "key_id": {"type": "string", "pattern": "^[0-9a-f]{16}$", "description": "SHA-256(key)[0..7]"},
+          "not_before": {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "unix seconds, inclusive"},
+          "not_after": {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "unix seconds, inclusive"},
+          "rollover": {"type": "string", "pattern": "^[0-9a-f]{230}$", "description": "115-byte rollover (security 12.1.12) handing over to this root, signed by the outgoing root"},
+          "note": {"type": "string"}
+        }
+      }
+    },
+    "batches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["cert"],
+        "additionalProperties": false,
+        "properties": {
+          "cert": {"type": "string", "pattern": "^[0-9a-f]{240}$", "description": "120-byte batch certificate, signed by one of this entry's roots"},
+          "note": {"type": "string"}
+        }
+      }
+    },
+    "revocations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["list"],
+        "additionalProperties": false,
+        "properties": {
+          "list": {"type": "string", "pattern": "^([0-9a-f]{2})+$", "description": "signed revocation list (security 12.1.12), host copy"},
+          "note": {"type": "string"}
+        }
+      }
+    }
+  }
+}

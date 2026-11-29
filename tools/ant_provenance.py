@@ -18,14 +18,17 @@ them:
   * 12.1.6-12.1.7  statements (plain, session-opening, close, negative labels),
                    session-key derivation;
   * 12.1.9-12.1.11 MAC inputs, the full 128-bit tag, the close tail;
-  * 12.1.12        revocation list and root rollover;
+  * 12.1.12        revocation list, root rollover and the (reserved) re-key
+                   endorsement;
   * 12.3           pages 0xF5 (checkpoints and notices) and 0xF6 (request and
                    response frames, status frames, SESSION_CTL);
   * 12.4           the relay, scorer and race-server JSON Lines records.
 
 It has NO verifier rules, no session logic and no trust policy: no candidate
 generator, no budgets, no chain walk, no revocation set, no admission. Those
-are packages 4a and 4b, and they build on this module.
+are packages 4a and 4b, and they build on this module: the registry, policy,
+revocation set, chain check and statement check are in
+`tools/ant_provenance_trust.py` (package 4a-trust).
 
 Written from section 12 alone (an independent reading, as a check on the
 spec). The gaps that reading found are settled by the main session's rulings
@@ -2008,6 +2011,55 @@ class Rollover:
         data = _exact(data, ROLLOVER_LEN, "rollover")
         return cls(_rd(data, 0, 2), data[2:10], data[10:43], _rd(data, 43, 4),
                    _rd(data, 47, 4), data[51:115])
+
+
+REKEY_LEN = COMPRESSED_LEN + 4 + 8 + 4 + SIG_LEN       # 113
+
+
+@dataclass(frozen=True)
+class RekeyEndorsement:
+    """The re-key endorsement (12.1.12), RESERVED in v1.
+
+    The layout is pinned so the KMU phase adds nothing to v1. This class only
+    encodes and decodes it: a v1 verifier never accepts the object as anything
+    (12.1.13), which `ant_provenance_trust.check_rekey()` enforces."""
+
+    new_device_pub: bytes
+    serial: int
+    firmware: FirmwareId
+    rekey_counter: int
+    signature: bytes = b""
+
+    def __post_init__(self):
+        _compressed_key(self.new_device_pub, "new device key")
+        _uint(self.serial, 32, "serial")
+        if not isinstance(self.firmware, FirmwareId):
+            raise TypeError("firmware must be a FirmwareId")
+        _uint(self.rekey_counter, 32, "re-key counter")
+        if self.signature:
+            _exact(self.signature, SIG_LEN, "signature")
+
+    def fields_bytes(self) -> bytes:
+        return (bytes(self.new_device_pub) + _le(self.serial, 4)
+                + self.firmware.encode() + _le(self.rekey_counter, 4))
+
+    def signing_input(self) -> bytes:
+        return LABELS["label_rekey"] + self.fields_bytes()
+
+    def signed_by(self, endorsement_d: int) -> "RekeyEndorsement":
+        return _replace(self, signature=sign(endorsement_d,
+                                             self.signing_input()))
+
+    def encode(self) -> bytes:
+        if len(self.signature) != SIG_LEN:
+            raise MalformedError("re-key endorsement is not signed")
+        return self.fields_bytes() + bytes(self.signature)
+
+    @classmethod
+    def decode(cls, data) -> "RekeyEndorsement":
+        data = _exact(data, REKEY_LEN, "re-key endorsement")
+        return cls(data[0:33], _rd(data, 33, 4), FirmwareId.decode(data[37:45]),
+                   _rd(data, 45, 4), data[49:113])
 
 
 # ── 12.4 Reference host interfaces (JSON Lines records) ─────────────────────

@@ -1,0 +1,23 @@
+{
+  "schema": "radiant-provenance-registry/1",
+  "manufacturer_id": 255,
+  "manufacturer": "RadiANT development",
+  "development_only": true,
+  "note": "The RadiANT demo root. Its private key is PUBLISHED (docs/provenance-registry.md): every chain through it is a valid development signature in demo mode and is rejected in competition mode. Publishing an issuer here grants no race eligibility.",
+  "roots": [
+    {
+      "key": "024b4d5e716ee75fdb4f025a9c3cb82868aa4e358a3f4b715e4f35108eb4bab956",
+      "key_id": "10610083b1d39969",
+      "not_before": 1767225600,
+      "not_after": 4102444800,
+      "note": "demo root, DEVELOPMENT KEYS ONLY - every private key is published - NOT FOR PRODUCTION"
+    }
+  ],
+  "batches": [
+    {
+      "cert": "010010610083b1d39969ff00000000030100000019250002819abad54707440fcf91608ea1e06307305c319fa763e00ce52ade980b872df11c83f5df899fb08b65a6975c76ad9aeb1fb32519034127ea582ac3bffa259594a8697b1437a49289543dd50892414c9843076ffb9981344fd7230c14e2e3cb7f",
+      "note": "demo batch: assurance maximum 0, Bicycle Power and FE-C, any model and type"
+    }
+  ],
+  "revocations": []
+}
