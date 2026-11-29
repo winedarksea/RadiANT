@@ -2605,6 +2605,47 @@ static void core_cb_ed(struct radiant_ed_event *evt)
 }
 #endif
 
+#if !defined(CONFIG_RADIANT_NRF_LOW_POWER) && defined(CONFIG_CLOCK_CONTROL_NRF)
+/*
+ * The HFXO through the clock driver's onoff manager, held until reset. Used
+ * when the blocking clock_control_on() answers -EPERM: someone (the USB_NEXT
+ * device stack, which comes up before main() on an image with a CDC ACM
+ * console) already holds the HF clock through the manager, and the driver
+ * lets only one of the two interfaces control it. Seen on the Pro Micro with
+ * apps/trainer and a CDC console (2026-11-28); a dongle image starts USB after
+ * the radio and never meets it.
+ */
+static int hfxo_onoff_hold(void)
+{
+	static struct onoff_client cli;
+	static bool held;
+	struct onoff_manager *mgr;
+	int res;
+	int r;
+
+	if (held) {
+		return 0;
+	}
+	mgr = z_nrf_clock_control_get_onoff(CLOCK_CONTROL_NRF_SUBSYS_HF);
+	if (mgr == NULL) {
+		return -ENODEV;
+	}
+	sys_notify_init_spinwait(&cli.notify);
+	r = onoff_request(mgr, &cli);
+	if (r < 0) {
+		return r;
+	}
+	for (int i = 0; i < 1000; i++) {
+		if (sys_notify_fetch_result(&cli.notify, &res) == 0) {
+			held = (res >= 0);
+			return res;
+		}
+		k_msleep(1);
+	}
+	(void)onoff_cancel_or_release(mgr, &cli);
+	return -ETIMEDOUT;
+}
+#endif
 
 int radiant_radio_init(const struct radiant_radio_cbs *cbs, void *user)
 {
@@ -2660,6 +2701,11 @@ int radiant_radio_init(const struct radiant_radio_cbs *cbs, void *user)
 	err = lp_hfxo_boot();
 #else
 	err = clock_control_on(clk, CLOCK_CONTROL_NRF_SUBSYS_HF);
+#if defined(CONFIG_CLOCK_CONTROL_NRF)
+	if (err == -EPERM) {
+		err = hfxo_onoff_hold();
+	}
+#endif
 #endif
 	if (err < 0) {
 		POWER_DIAG(radiant_power_diag_hfxo(false));
