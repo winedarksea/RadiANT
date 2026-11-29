@@ -3103,7 +3103,8 @@ so phase C moving a default never changes a frozen vector's content.
 
 **Conventions used throughout 12.1 to 12.4.**
 
-- Integers in every object and MAC input are **little-endian** unless stated.
+- Integers in every object, MAC input and carriage frame (12.3: the page `u16`
+  fields, the RESEND mask) are **little-endian** unless stated.
   Public keys and signatures are big-endian, as SEC 1 encodes them.
 - `||` is concatenation. `u8`, `u16`, `u32` are unsigned; `s8` is two's
   complement. A field named *reserved* is zero when sent, and a receiver
@@ -3215,7 +3216,7 @@ signed by a root key, with these meanings:
 | manufacturer id | must equal the root's registered manufacturer id |
 | model | `0` = any model; otherwise every device certificate under it must carry this model |
 | hardware revision | reserved |
-| permitted-profile set | the profiles this batch may issue; a device certificate's set must be a subset |
+| permitted-profile set | the profiles this batch may issue; at least one bit set; a device certificate's set must be a subset |
 | serial | the manufacturer's batch number (informational) |
 | equipment type | `0` = any; otherwise every device certificate under it must carry this type |
 | device public key | the batch public key |
@@ -3404,7 +3405,10 @@ in one step (12.1.8). All fields travel.
   completes after it), so a lower counter arriving after a higher one is
   accepted if it is otherwise valid. Within one session, the opening statement's
   counter is the lowest and the close's the highest; an object outside that
-  order for its session is rejected.
+  order for its session is rejected. The counter restarts at every boot:
+  the first signed object after each boot carries counter 1. A failed
+  signature consumes its counter value, so gaps occur, and a verifier accepts
+  them.
 - **The firmware id is self-reported.** It blocklists unmodified firmware only;
   modified firmware can report any id.
 
@@ -3435,7 +3439,11 @@ in one step (12.1.8). All fields travel.
   auto crank length, so it is never a reported value and is rejected here.
 - **Unavailable is a sentinel, never zero:** `-128` for `dev_norm` and its
   reference, `0xFFFF` for calibration age and a gain, `0xFF` for crank length,
-  and status 2 for the gains and crank length.
+  and status 2 for the gains and crank length. **A sentinel and its status
+  agree:** a gain or the crank length carries its sentinel exactly when its
+  status is 2; disagreement is malformed.
+- **In the time and distance class the last column's fixed values are
+  required**; any other value is malformed.
 - **Calibration age** is defined on the clocks the device has, since it has no
   wall clock and its tick restarts at boot. Bit 15 selects the clock:
   - bit 15 = 0: a calibration in this boot; bits 14..0 are **ticks** since it,
@@ -3445,6 +3453,7 @@ in one step (12.1.8). All fields travel.
     calibration result), saturating at `0x7FFE`;
   - `0xFFFF` is unavailable. A device that keeps calibration in RAM only
     reports unavailable after a reboot.
+  - `0x7FFF` is reserved; a record carrying it is malformed.
   - The boot counter is stored with the calibration result the device already
     persists, so this costs no flash write under an open channel.
 - `dev_norm` and calibration age drift continuously, so statements report them
@@ -3716,15 +3725,19 @@ Each has a fixed-length MAC input starting with a domain byte and a direction
 byte.
 
 ```
-dom = 0x07                 provenance MAC (section 3.3's domain list)
+dom = 0x07                 provenance MAC, RADIANT_SEC_DOM_PROVENANCE_MAC
+                           (section 3.3's domain list)
 dir = 0x05                 device to verifier, under K_d2v
+                           (RADIANT_SEC_COMPAT_SUBTYPE_PROV_D2V)
 dir = 0x06                 verifier to device, under K_v2d
+                           (RADIANT_SEC_COMPAT_SUBTYPE_PROV_V2D)
 
 checkpoint  = dom || 0x05 || 0x00 || slot || tick[u32] || T_code[u8]
               || accumulator[u32] || epoch[u16]                        15 B
 state       = dom || 0x05 || 0x01 || slot || eff_tick[u32] || epoch[u16] 10 B
-t_change    = dom || 0x05 || 0x02 || slot || eff_tick[u32] || granted_T[u8]
-              || refused[u8] || end_reason[u8] || counter[u32]         15 B
+t_change    = dom || 0x05 || 0x02 || slot || eff_tick[u32]
+              || granted_T_code[u8] || refused[u8] || end_reason[u8]
+              || counter[u32]                                          15 B
 echo        = dom || 0x05 || 0x03 || slot || counter[u32]
               || device_time[u32]                                      12 B
 final       = dom || 0x05 || 0x04 || slot || counter[u32]
@@ -3735,7 +3748,8 @@ control     = dom || 0x06 || sub_op[u8] || slot || T_code[u8]
 tag = AES-128-CMAC(key, input)            the full 128-bit tag
 ```
 
-- `slot` is `0x00` or `0x01`. `refused` is `0x00` or `0x01`. `T_code` is 0..3.
+- `slot` is `0x00` or `0x01`. `refused` is `0x00` or `0x01`. `T_code` and
+  `granted_T_code` are 2-bit T codes, 0..3.
   `end_reason` is `0x00` except in a terminal notice (below).
 - **The tag is defined as the full 128-bit CMAC.** A carriage may send a
   prefix of it (its leftmost bits); 12.3.7 says what the ANT carriage keeps.
@@ -3766,8 +3780,8 @@ tag = AES-128-CMAC(key, input)            the full 128-bit tag
 - **T-change notice.** Answers a set T, granted or refused, with the effective
   tick (the first boundary of the new T after the request) and the full counter
   of the set T it answers. **Start notice:** the same layout, counter 0,
-  `refused = 0`, granted T = the session's T, effective tick = the tick of the
-  session's first checkpoint.
+  `refused = 0`, `granted_T_code` = the session's T code, effective tick = the
+  tick of the session's first checkpoint.
 - **Time echo.** Answers an accepted keepalive or close, with that frame's full
   counter and the device time at which it was accepted.
 - **Final page.** Answers a close: the close's counter, its device time, the
@@ -3775,10 +3789,10 @@ tag = AES-128-CMAC(key, input)            the full 128-bit tag
 - **Terminal notice.** Sent when a session ends other than by a close, so the
   server can tell the end from a relay dropout: the T-change layout with
   `end_reason` `0x01` (`F_dev` reached), `0x02` (idle timeout) or `0x03`
-  (8 h lifetime), `refused = 0`, granted T = the session's T, effective tick =
-  the last tick latched, and `counter = 0xFFFFFFFF`, which no control frame
-  carries. It is the session's last message; the device then destroys the
-  keys. `end_reason` values `0x04` to `0xFF` are reserved. A verified terminal
+  (8 h lifetime), `refused = 0`, `granted_T_code` = the session's T code,
+  effective tick = the last tick latched, and `counter = 0xFFFFFFFF`, which
+  no control frame carries. It is the session's last message; the device
+  then destroys the keys. `end_reason` values `0x04` to `0xFF` are reserved. A verified terminal
   notice with reason `0x01` gives the verdict "verification denied" from that
   instant; reasons `0x02` and `0x03` end the session with no finding. A notice
   carrying a reserved `end_reason` is not evaluated, costs nothing, and is
@@ -3895,9 +3909,9 @@ one that ends at a reboot sends nothing.
 would then exceed its checkpoint budget, raises T to the smallest code that
 fits; if T code 3 does not fit, the open is refused with SLOTS_FULL.
 `floor_T` and the budget are per carriage (12.3.11, 12.3.12). A set T is
-granted exactly or refused (`refused = 1`, granted T = the current T). **The
-granted T is signed** (opening statement) or MACed (T-change notice), so a
-relay cannot lower it unseen.
+granted exactly or refused (`refused = 1`, `granted_T_code` = the current T
+code). **The granted T is signed** (opening statement) or MACed (T-change
+notice), so a relay cannot lower it unseen.
 
 **Deterministic T change.** A granted T takes effect at the first boundary of
 the new T after the request; checkpoints at the old T continue until then.
@@ -3927,6 +3941,10 @@ the new T after the request; checkpoints at the old T continue until then.
   reports "negative state occurred, duration unknown".
 - **The `dev_norm` range is exact**; the unavailable flag keeps a sentinel from
   vanishing or replacing a real minimum.
+- **A verifier rejects a close as malformed** when exactly one end of its
+  `dev_norm` range is `-128`; when the lowest is above the highest; when both
+  are `-128` (never available) without the unavailable flag; or when a vouch
+  bit set in its manifest is not set in vouch since open.
 - **The close is the ECDSA anchor for the ride total.** With the opening
   statement it is checkable offline by a third party.
 
@@ -3949,6 +3967,11 @@ list    = header || entry x count || signature[64]
 | 3 | batch key id (8 B, then 24 zero bytes) | the batch key: every batch certificate for it and every device certificate whose issuer key id is it. A verifier that was never served that batch certificate applies it all the same |
 | 4 | root key id (8 B, then 24 zero bytes) | **reported, not applied by the list** (rule 4) |
 | 0, 5..255 | unknown: **the entry is skipped and reported**; the list's other entries still apply | |
+
+The 24 padding bytes after a kind 3 or kind 4 identifier are reserved and
+zero. Non-zero padding makes the entry malformed, and **a list holding a
+malformed entry is rejected whole and reported**: the list is signed, so a
+malformed entry means a bad signer or a bug.
 
 **Acceptance rules (a verifier shall apply every one):**
 
@@ -4461,10 +4484,12 @@ half-width `u`**, never a point.
 
 **Eligibility.**
 
-- **Eligibility is decided by three things only:** the certificate chain and
-  revocations; settings eligibility; and **sustained** energy disagreement over
+- **Eligibility is decided by four things only:** the certificate chain and
+  revocations; settings eligibility; **sustained** energy disagreement over
   a window at or above the **eligibility threshold** (reference, provisional:
-  5 min; 20 min and the whole ride are always above it).
+  5 min; 20 min and the whole ride are always above it); and unscored time.
+- **Unscored time fails closed.** A window that contains unscored time
+  (12.4.4) cannot be verified positive: it is ineligible, never a pass.
 - **Sustained, not one event.** A window at or above the threshold decides
   eligibility on its **sustained excess**: its excess (scored less verified)
   less a **set-aside amount**, counted from zero. It is ineligible when that
@@ -4479,10 +4504,10 @@ half-width `u`**, never a point.
     short windows. A large excess is set aside only up to the cap, so it still
     fails. Repeated bursts, each set aside in its own 5 min window, add up in
     the 20 min and whole-ride windows, which set aside only one.
-- **Below the threshold every discrepancy is "effort not verified"**, with its
-  joules and possible cause, and standing is unchanged. A platform may set a
-  lower threshold; the reference does not until the honest-ride gate shows its
-  false-ineligibility rate.
+- **Below the threshold every discrepancy other than unscored time is "effort
+  not verified"**, with its joules and possible cause, and standing is
+  unchanged. A platform may set a lower threshold; the reference does not
+  until the honest-ride gate shows its false-ineligibility rate.
 - **A span under a recoverable vouch bit or an unreported epoch costs that
   span**, from the last checkpoint verified under the clean epoch before it to
   the first affected tick of the clean epoch after it, as a positive statement
@@ -4636,7 +4661,8 @@ context hash preimage).
   token `RadiANT provenance` (section 11.8), are added by package 1c.
 - **The low nibble is the subtype**, as in section 11's `0x70 | sub`, and it
   equals the direction byte of the MAC input that the page carries (12.1.9):
-  `0x05` device to verifier, `0x06` verifier to device.
+  `0x05` device to verifier (`RADIANT_SEC_COMPAT_SUBTYPE_PROV_D2V`), `0x06`
+  verifier to device (`RADIANT_SEC_COMPAT_SUBTYPE_PROV_V2D`).
 - **Heart rate cannot carry these pages** (its page byte is 7-bit, section
   11.8) and is not a provenance target. **Weight scale `0x77`** is milestone 2.
 - **No bursts.** Requests are acknowledged frames; objects are broadcast
@@ -4657,7 +4683,8 @@ context hash preimage).
 - **The op and transfer id repeat in every frame**, so frames from interleaved
   requesters cannot be merged.
 - **The count must be the same in every frame of a request and must equal the
-  op's frame count** (12.3.3). A frame whose count disagrees is malformed.
+  op's frame count** (12.3.3). A frame whose count disagrees, or whose index
+  is not below the count, is malformed.
 - A requester uses a **new transfer id for every new request**.
 
 #### 12.3.3 Ops
@@ -4667,7 +4694,7 @@ context hash preimage).
 | 0 | reserved | | answered NOT_SUPPORTED (detail 0) |
 | 1 | GET_CERT | 1 | 5 reserved bytes. Also the probe (12.3.13) |
 | 2 | GET_STATEMENT | 4 | 4 reserved bytes, then the nonce (16 B), so the last frame carries 40 nonce bits |
-| 3 | RESEND | 1 | `[0]` kind (bits 7..6), transfer toggle (bit 5), slot (bit 4, closes only, else 0), reserved (bits 3..0); `[1..4]` missing-frame mask `u32`, bit `i` = frame `i` missing |
+| 3 | RESEND | 1 | `[0]` kind (bits 7..6), transfer toggle (bit 5), slot (bit 4: closes, and kind 1 with H = 1; else 0), H held opening statement (bit 3, kind 1 only), reserved (bits 2..0); `[1..4]` missing-frame mask `u32`, bit `i` = frame `i` missing |
 | 4 | OPEN_SESSION | 16 | verifier key `X || Y` (64 B), T byte (T code in bits 1..0, bits 7..2 reserved), context hash (15 B): exactly 80 bytes; the last frame carries context-hash bytes 10..14 (40 unpredictable bits, 12.1.6) |
 | 5 | SESSION_CTL | 1 | `[0]` slot (bit 7), sub-op (bits 6..5), T code (bits 4..3), counter low 3 (bits 2..0); `[1..4]` the tag's first four bytes (12.3.7) |
 | 6..15 | reserved | | answered NOT_SUPPORTED (detail 0), no other effect |
@@ -4678,8 +4705,17 @@ context hash preimage).
   the object by (kind, toggle), and a close also by slot, so a RESEND for a
   close can never be served from a statement with the same toggle, nor from
   another session's close (a slot is not reused while its close is held,
-  12.3.6). An exact repeat of a RESEND (same transfer id and payload, sent
+  12.3.6). **Kind 1 with H = 1** names that slot's held opening statement
+  (12.3.6), the slot bit being the slot number as for a close; **kind 1 with
+  H = 0** names the shared buffer's object. An exact repeat of a RESEND (same transfer id and payload, sent
   again after a lost ACK) is ignored and counts once toward the RESEND cap.
+  **A RESEND of a held close is outside the RESEND cap** (12.3.10), so four
+  unauthenticated frames cannot deny a signed close; it stays subject to the
+  request-frame bucket.
+- **A malformed RESEND** (NOT_SUPPORTED, detail 1, no other effect, so not
+  counted toward the RESEND cap): kind 2 (a status is not an object); H set
+  with a kind other than 1; the slot bit set with kind 0, or with kind 1 and
+  H = 0 (a reserved bit set); an empty missing-frame mask.
 
 #### 12.3.4 Reassembly (multi-frame requests)
 
@@ -4690,13 +4726,18 @@ context hash preimage).
   frame of a different (op, transfer id) arriving while it is open gets BUSY.
 - **One-frame requests (GET_CERT, RESEND, SESSION_CTL) never use the buffer**,
   so a half-sent OPEN_SESSION cannot refuse a keepalive or a close.
-- **A partial request is dropped after 10 s with no frame.**
+- **A partial request is dropped 10 s after its first frame.** A duplicate
+  frame does not restart the timer, so occupancy stays bounded.
 - **After a request completes**, frames with the same (op, transfer id) are
   acknowledged by the link layer and ignored for 10 s; a late repeat of the
-  final frame creates nothing.
+  final frame creates nothing. A request the device refuses enters this
+  ignore list too.
+- **BUSY in a transfer state (12.3.6) is decided when a request completes**,
+  not at its first frame.
 - **An exact repeat of the one-frame request that started the object being
   sent or held** (same op, transfer id and payload) is ignored; it never starts
-  a second transfer.
+  a second transfer. This holds for GET_CERT during HOLDING whoever sent the
+  repeat; a verifier recovers by its retry policy.
 
 #### 12.3.5 Response frames and status
 
@@ -4720,7 +4761,9 @@ context hash preimage).
   signed and a receiver ignores it. At most 32 frames (190 object bytes).
 - Sizes: certificate 21 frames, plain statement 20, close 22, session-opening
   statement 26.
-- **The transfer toggle flips for every new object** of kinds 0, 1 and 3.
+- **One transfer toggle is shared by kinds 0, 1 and 3.** The first object
+  after boot carries toggle 0, and each new object then flips it, never a
+  RESEND or a repeat of the same object.
 - **Each frame is sent once, in index order.** Loss is repaired by RESEND, which
   re-sends exactly the frames its mask names, in index order.
 
@@ -4731,13 +4774,17 @@ detail, `[5..7]` reserved.
 | Status | Name | Detail |
 |---|---|---|
 | 1 | BUSY | 0 |
-| 2 | NOT_SUPPORTED | 0 unknown op; 1 malformed (reserved bits, count mismatch, a verifier key off the curve or the identity); 2 object not held (RESEND) |
+| 2 | NOT_SUPPORTED | 0 unknown op; 1 malformed (reserved bits, count mismatch, an index not below the count, a malformed RESEND, a verifier key off the curve or the identity); 2 object not held (RESEND) |
 | 3 | SLOTS_FULL | 0 |
 | 4 | RATE_LIMITED | seconds until a retry can succeed, saturating at 255 |
 | 0, 5..255 | reserved | |
 
 **Status frames are unauthenticated and advisory.** A verifier never changes
 security state on one; it only retries or reports.
+
+**Detail values not listed are reserved.** A sender never sends one. A
+receiver acts on the status code alone and ignores an unknown detail (forward
+compatibility); the frame is not malformed.
 
 #### 12.3.6 Transfer states
 
@@ -4749,7 +4796,8 @@ security state on one; it only retries or reports.
   every RESEND emission restarts it), **with a hard cap of 5 min** from the
   object's first frame.
 - **A close is the exception, twice:**
-  - *Held:* each slot keeps its own close in its own buffer for 5 min, and a
+  - *Held:* each slot keeps its own close in its own buffer for 5 min from
+    the completion of its signing, and a
     RESEND naming that slot is served from there even after another object
     pre-empted it. One shared buffer would let a second session, which anyone
     can open, overwrite the first one's close. **The slot is not reused while
@@ -4758,6 +4806,12 @@ security state on one; it only retries or reports.
   - *Requested:* a session-control close is authenticated, so it is never
     BUSY. It pre-empts an object being sent, except another slot's close, which
     it queues behind; and its signature is outside the signature rate limit.
+- **The opening statement is also held per slot**, like a close, in a
+  statement buffer of its own. Another request does not evict it. It uses
+  the general hold above (30 s after its last emitted frame, capped at 5 min),
+  not the close's 5 min hold, and is also released when its slot's session
+  ends or the slot is released (12.1.10 rule 7). A RESEND with kind 1, H = 1
+  and that slot (12.3.3) is served from it.
 - **A pre-empted object is suspended, not dropped.** When a close pre-empts an
   object in SENDING (a certificate, a statement, or the other slot's opening
   statement), the device sends the close, then **resumes the suspended object
@@ -4794,7 +4848,7 @@ bits of `V`, `u16`; bytes `[4..7]` = tag.
 | Type | Notice | `V` (bit 19 first) |
 |---|---|---|
 | 0 | state change | epoch low 6 (19..14), effective tick low 14 (13..0) |
-| 1 | T change, start notice and terminal notice | refused (19), granted T (18..17), `end_reason` (16..14; 0 = T change or start notice, 1..3 = terminal notice, 4..7 reserved), effective tick low 14 (13..0) |
+| 1 | T change, start notice and terminal notice | refused (19), `granted_T_code` (18..17), `end_reason` (16..14; 0 = T change or start notice, 1..3 = terminal notice, 4..7 reserved), effective tick low 14 (13..0) |
 | 2 | time echo | counter low 3 (19..17), device time low 17 (16..0) |
 | 3 | final page | epoch low 4 (19..16), accumulator low 16 (15..0) |
 
@@ -4823,8 +4877,9 @@ claim racing the latch sends either the old page or the new one, whole.
   is pending it gets **at least one provenance slot in three**, so a close or a
   notice cannot starve behind checkpoints.
 - Within that share: first-time time echoes and final pages first, then other
-  first-time notices, then object frames, and **re-sent replies to duplicate
-  control frames last**, so a radio replaying a valid control frame can never
+  first-time notices, then a close's object frames, then status frames, then
+  the shared object's frames, and **re-sent replies to duplicate control
+  frames last**, so a radio replaying a valid control frame can never
   starve a transfer (and 12.3.10 caps those re-sends anyway).
 - **This does not fit beside T = 2 s on every carriage:** while a transfer or
   notice is pending, a 2 s session can merge some intervals. The server keeps
@@ -4858,12 +4913,19 @@ Provisional device defaults (Kconfig); none is a wire field.
 | request frames processed (**SESSION_CTL is exempt**, so a close is never refused) | token bucket, burst 16, refill 8 per second | the frame is ignored (the link layer has already acknowledged it) |
 | signatures (plain and session-opening statements) | at most one per 10 s; **a close is exempt** | RATE_LIMITED |
 | session opens | at most one per 30 s | RATE_LIMITED |
-| RESEND | at most 4 per object (an exact repeat counts once) | RATE_LIMITED |
+| RESEND | at most 4 per object (an exact repeat counts once); **a RESEND of a held close is exempt** (the request-frame bucket still applies) | RATE_LIMITED |
+| valid keepalives | at most 4 per second per slot | the excess is dropped before any CMAC work and counted; never a reason to end the session |
 | re-sent replies to duplicate keepalive, set T or close | at most one per 4 s per slot | the duplicate is ignored |
 | status frames | at most one per 2 s | the request is ignored, unanswered |
 
 A valid keepalive replayed at 4 Hz therefore costs at most one re-sent echo
 every 4 s; a radio replaying the last valid frame cannot hold provenance slots.
+
+**What spends a window.** An open that is malformed, or whose verifier key is
+off the curve or the identity, is refused before any ECDH or signature work
+and spends no window; the curve check comes before the manifest is taken. An
+open that reaches ECDH spends the open window. The signature window is spent
+only when a signature is computed.
 
 #### 12.3.11 FE-C (`0x11`) carriage
 
@@ -4894,7 +4956,20 @@ messages are transmitted after it becomes pending and before it is sent.
   with it compiled out.
 - **F3, round robin while provenance is pending.** Each available slot 3 goes
   to the first pending class after the class that took the previous available
-  slot 3, in the cyclic order page 71, on-request, provenance.
+  slot 3, in the cyclic order page 71, on-request, provenance. A slot whose
+  write the radio refuses counts as taken by the class it was given to; that
+  class's page stays pending. An available slot 3 that no class takes (the
+  equipment page, nothing pending) leaves the order where it was. After init
+  the first round starts with page 71. The order is kept while the provenance
+  source is detached and re-attached, and does not move while none is
+  attached (F2 applies then). A body handed to slot 3 as provenance that is not
+  a provenance page (byte 0 below `0xE0`) is refused and counts as nothing
+  pending for that slot.
+- **F1 is an on-air property.** A device meets it by running the slot choice,
+  the radio write and the write's verdict as one serialised step. A slot whose
+  write the radio refuses is rewritten with that slot's own page before the
+  next message leaves, so a refused slot 4 never repeats slot 3's provenance
+  page.
 - **F4, page 71's bound.** Page 71 waits at most 14 messages, not counting the
   five messages of an intervening common-page group (so at most 19 when one
   intervenes). Proof: in the worst case it becomes pending just after an
@@ -4915,13 +4990,17 @@ messages are transmitted after it becomes pending and before it is sent.
   messages (9, 2.25 s, across a common-page group) to 14 messages (3.5 s; 19,
   4.75 s, across a common-page group) while provenance is pending; a verifier's acknowledged frames collide
   with a second controller's about one time in four, and Zwift does not retry
-  a command.
+  a command. Under frequent commands while provenance is pending, some page 71
+  statuses are superseded by the next command before they are sent: the same
+  single status slot as with provenance off, only with a longer wait.
 - **What a test of F1 to F5 asserts** (2a): with no provenance pending, output
   byte-identical to provenance off over the existing 264-message test; with
   every available slot 3 claimed, every FE-C minimum held and no provenance
   page outside an available slot 3; page 71 never waiting more than 14
   messages (19 across a common group), under a command every 1.3 s; provenance
-  getting at least one of every three available slots 3 while pending.
+  getting at least one of every three available slots 3 while pending; a slot
+  whose write the radio refuses counted as taken by its class, with that page
+  still pending.
 
 #### 12.3.12 Bicycle Power (`0x0B`) carriage, and the interleave derivation
 
@@ -5091,6 +5170,18 @@ configuration. Every stream is UTF-8 JSON Lines (one JSON object per line,
 `{"dev":<u16>,"type":<u8>,"tt":<u8>}`, decimal integers, `type` without the
 pairing bit.
 
+**Record rules, every stream:**
+
+- Unknown keys are ignored (forward compatibility) and a duplicate key is
+  malformed, at every nesting level, including inside the `ch` channel
+  object.
+- The millisecond fields `rt`, `t0` and `dt` are JSON integers; `t0 >= 0`,
+  `dt > 0`, `w >= 0`.
+- Hex: writers emit lower case; readers accept either case for byte fields.
+  An odd-length hex token is malformed. The context-hash nonce is the one
+  exception (12.4.5).
+- **A malformed record is dropped, counted, and consumes no `seq`.**
+
 #### 12.4.1 Entrant binding
 
 The race server issues each entrant a **connection token**: a per-entrant
@@ -5107,7 +5198,10 @@ and to the scorer both use one.
   bound in that role **replaces** the old one: only the holder of the secret
   can rebind, and the server closes the old connection. The gap between them is
   a relay outage (12.2.6). An unknown token is refused.
-- Each `hello` starts a new sequence space.
+- Each `hello` starts a new sequence space: the sequence space belongs to the
+  connection. A refused `hello` (an unknown token, or one issued to another
+  entrant) leaves any existing binding and its sequence space untouched; only
+  a `hello` carrying the entrant's own token rebinds.
 
 #### 12.4.2 Relay to race server: provenance frames
 
@@ -5143,18 +5237,23 @@ separate connection to the scorer, opened with the same token and role
 
 ```
 {"rec":"hello","v":1,"role":"legacy","token":"<hex>","relay":"<free text>"}
-{"rec":"page","seq":<u32>,"ch":<channel>,"p":"<16 hex digits>","rt":<relay ms, optional>}
+{"rec":"page","seq":<u32>,"ch":<channel>,"p":"<16 hex digits>","rt":<relay ms u32, optional>}
 ```
 
 - `seq` starts at 0 after `hello` and increases by one per forwarded page. The
   scorer processes records in arrival order, **drops a record whose `seq` is
   not above the last one it processed** (counted as out of order), and records
-  a jump as relay-side loss.
+  a jump as relay-side loss. In Milestone 1 both counters are reported outside
+  the feed.
+- **One scorer per entrant.** A valid token issued to another entrant is
+  refused. Scoring and hold state belong to the entrant and survive
+  reconnects: each `hello` is a new connection and sequence space, but does
+  not reset them, and a reconnect emits no second `feed` record.
 - The scorer **stamps each page with the race server's monotonic clock at
   arrival**. The reference scorer runs on the race server's host and reads the
   same monotonic clock; a scorer elsewhere receives its clock offset from the
   race server over its authenticated input and states it in its `feed` record.
-  `rt` is never used to place a page in time.
+  `rt` is a `u32` and is never used to place a page in time.
 - Provenance pages are not part of this stream (12.4.2).
 - Nothing in this stream is evidence of origin. The reported channel is
   whatever the relay says.
@@ -5174,14 +5273,33 @@ authenticates.
  "fresh":true|false,"ch":<channel>}
 ```
 
-- A sample says the scorer scored `w` watts over `[t0, t0 + dt)` on the race
-  server's clock. `fresh` is false when the scorer held the last value. `ch` is
-  the reported channel.
-- **Reference scorer behaviour (not an allowance):** it holds the last value,
-  marked `fresh: false`, until the next fresh value, for at most 2 s, and then
-  scores 0 W, still `fresh: false`, as a game does when a sensor drops out.
-  The server takes no allowance from this; a hold is judged as over-credit
-  (12.2.7).
+- A sample says the scorer scored `w` watts over `[t0, t0 + dt)`, integer
+  milliseconds on the race server's clock. `fresh` is false when the scorer
+  held the last value. `ch` is the reported channel.
+- **Reference scorer behaviour (not an allowance):** a scored value is fresh
+  for one channel period of the scored channel after its arrival (250 ms
+  default); a page that arrives within one period plus the jitter tolerance
+  of the previous fresh value continues the fresh span, with no held sample
+  between. It then holds the last value, marked `fresh: false`, until the
+  next fresh value, for at most 2 s counted from the end of that fresh span,
+  and then scores 0 W, still `fresh: false`, as a game does when a sensor
+  drops out. (So case 9's 2 s dropout carries 1,600 J on held samples, and on
+  FE-C instantaneous the scheduled slot-3 gaps appear as held samples, as
+  expected.) The server takes no allowance from this; a hold is judged as
+  over-credit (12.2.7).
+- **The scorer advances on its own clock:** during a relay silence it emits
+  the held and 0 W samples without waiting for the next record.
+- **A span with no valid scored samples is unscored** (12.2.7: a window that
+  contains it is ineligible, never a pass).
+- **A fresh value** is a page whose event count changed. FE-C instantaneous
+  power `0xFFF` is a lost page; in accumulated mode it also drops the
+  baseline.
+- **Accumulated method:** the average power between two fresh pages (the
+  accumulated-power difference over the event-count difference) is assigned
+  back over the span between their arrivals, as fresh. A span longer
+  than one channel period plus the hold, or one with a lost baseline, is
+  scored as a hold instead. The hold is the instantaneous one: one fresh
+  period, then at most 2 s held, then 0 W.
 - **The two origin fields are set by the server's configuration of the input
   the feed arrives on, never read from the feed.** The server accepts a feed
   only when `declared` equals the production method configured for that input,
@@ -5195,15 +5313,19 @@ authenticates.
 
 ```
 context_hash = SHA-256(preimage)[0..14]
-preimage     = UTF-8 JSON, keys sorted, no whitespace:
+preimage     = RFC 8785 (JCS) JSON: keys sorted at every nesting level
+               (inside "channel" too), no whitespace, strings raw UTF-8
+               with only JCS's mandatory escapes:
                {"channel":<channel>,"entrant":"<id>","nonce":"<32 hex digits>",
                 "race":"<id>","server_time":<unix ms>}
 ```
 
 `nonce` is 16 fresh random bytes per open, so the context hash, and the open's
-last request frame, are unpredictable (12.1.6). The server keeps the preimage
-in the evidence bundle (12.2.9). A platform may use its own preimage, provided
-it holds at least 128 fresh random bits; the device never interprets it.
+last request frame, are unpredictable (12.1.6). It is written as 32 lower-case
+hex digits; a nonce with an upper-case digit is malformed. The server keeps
+the preimage in the evidence bundle (12.2.9). A platform may use its own
+preimage, provided it holds at least 128 fresh random bits; the device never
+interprets it.
 
 ### 12.5 Provisional values
 
@@ -5224,6 +5346,7 @@ was generated with (ADR 0026 lists which bench run settles each).
 | reconstruction bound | power: 2,000 W to 60 s, 1,500 W to 300 s, 1,000 W beyond; time and distance: 10 m/s | policy |
 | event power cap on `P_event`; set-aside span and cap | 2,000 W; 2 x granted T, at most 2 s x `P_event` | policy |
 | reference scorer's hold limit (behaviour, 12.4.4; not an allowance) | 2 s | reference scorer |
+| reference scorer's jitter tolerance on the fresh span (12.4.4) | 25 % of the channel period (62 ms at 4 Hz) | reference scorer policy |
 | `g_sched` per channel type and method | FE-C instantaneous 1.25 s, accumulated 0.25 s; Bicycle Power 0.75 s | policy |
 | eligibility threshold, windows, tolerance fraction, maximum gap, drift bound, boundary ceiling, revolution cap, late-delivery deadline | 5 min; 12.2.7; 2 %; set at the bench | policy |
 | hold time | 30 s after the last frame | Kconfig |
@@ -5261,6 +5384,7 @@ Stated so that no receipt claims more:
     (12.1.4), and the excluded-span cap (12.2.7) bounds what they cost the
     ride: they can make it "settings ineligible: excluded time", never
     verified with wrong settings;
-  - an established session's close is protected; an open, a re-anchor and a
+  - an established session's close is protected (a RESEND of a held close is
+    outside the RESEND cap, 12.3.10); an open, a re-anchor and a
     statement fetch are not, until authenticated admission exists. Nothing
     here removes plain RF interference.
