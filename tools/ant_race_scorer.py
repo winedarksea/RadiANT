@@ -17,11 +17,13 @@ takes over a server-side input it configures and authenticates.
 INDEPENDENCE. This module shares no code path with the verifier, the device
 model, the race server, the relay or any provenance codec. It imports nothing
 named `ant_provenance*`, `ant_race_server`, `ant_race_relay` or `prov_spike`,
-directly or through any module in tools/, loads nothing dynamically and
-launches no tool; tools/test_ant_race_scorer.py fails if it ever does, both
-from the source and at run time. Its only tools/ imports are ant_pages.py, the
-generic ANT+ page codec, and radiant_crypto.py, which ant_pages loads for an
-unrelated telemetry check: the one module the scorer shares with other tools,
+directly or through any module in tools/. tools/test_ant_race_scorer.py
+holds every module the scorer can reach to a fixed per-file list of imports
+and fails on dynamic loading, both from the source and at run time; it guards
+against accidental coupling to verifier code, not against an adversarial
+author. The only tools/ modules reached are ant_pages.py, the generic ANT+
+page codec, and radiant_crypto.py, which ant_pages loads for an unrelated
+telemetry check: the one module the scorer shares with other tools,
 allow-listed by name in that test.
 
 WHAT IS SCORED, AND WHO DECIDES. The channel to score is configuration
@@ -44,9 +46,7 @@ ignored and counted.
 A FRESH VALUE is a power page whose update event count differs from the
 previous power page's on the channel (R29). A page repeating its event count
 carries nothing new (a crank-event meter repeats its last page while
-coasting), so the scorer keeps holding; but when more than 255 periods have
-passed since the last fresh value the count may have wrapped all the way
-round, and the page is a fresh value.
+coasting), so the scorer keeps holding, however long the coast lasts.
 
 HOLDING (12.4.4; rulings R27, R36: reference behaviour, not an allowance). A
 value is fresh for one channel period after its arrival (`--fresh-ms`,
@@ -137,7 +137,9 @@ DEFAULT_HOLD_MS = 2000
 DEFAULT_FRESH_MS = 250          # one channel period (8182 or 8192 / 32768 s)
 DEFAULT_JITTER_PCT = 25         # provisional policy (R36)
 MIN_TOKEN_HEX = 32              # 128 bits
-EVENT_WRAP_PERIODS = 255        # past this, a repeated count may have wrapped
+MIN_FRESH_MS = 10               # configuration bounds: a period of 10 ms to
+MAX_FRESH_MS = 60_000           # 60 s, a hold of at most one hour
+MAX_HOLD_MS = 3_600_000
 
 METHOD_INSTANTANEOUS = "instantaneous"
 METHOD_ACCUMULATED = "accumulated"
@@ -221,10 +223,13 @@ class ScorerConfig:
             raise ValueError(f"method must be one of {METHODS}")
         if not isinstance(self.entrant, str) or not self.entrant:
             raise ValueError("entrant must be a non-empty string")
-        if not _is_int(self.hold_ms) or not 0 < self.hold_ms <= U32_MAX:
-            raise ValueError("hold_ms must be a positive u32")
-        if not _is_int(self.fresh_ms) or not 0 < self.fresh_ms <= U32_MAX:
-            raise ValueError("fresh_ms must be a positive u32")
+        if not _is_int(self.hold_ms) or \
+                not 0 < self.hold_ms <= MAX_HOLD_MS:
+            raise ValueError(f"hold_ms must be 1..{MAX_HOLD_MS}")
+        if not _is_int(self.fresh_ms) or \
+                not MIN_FRESH_MS <= self.fresh_ms <= MAX_FRESH_MS:
+            raise ValueError(
+                f"fresh_ms must be {MIN_FRESH_MS}..{MAX_FRESH_MS}")
         if self.jitter_ms is not None and (
                 not _is_int(self.jitter_ms) or
                 not 0 <= self.jitter_ms <= self.hold_ms):
@@ -321,7 +326,6 @@ class Scorer:
 
         # Scoring state, the entrant's: survives reconnects.
         self._last_evt: Optional[int] = None
-        self._t_last_fresh: Optional[int] = None
         self._emitted_to: Optional[int] = None
         # instantaneous: arrival and watts of the current value
         self._t_f: Optional[int] = None
@@ -387,6 +391,11 @@ class Scorer:
             s = self._emitted_to
 
     # --- time -------------------------------------------------------------
+
+    def server_now(self) -> int:
+        """The race server's clock now; a transport stamps arrivals with
+        it."""
+        return self._clock() + self.cfg.clock_offset_ms
 
     def _stamp(self, now: Optional[int]) -> int:
         if now is None:
@@ -517,14 +526,10 @@ class Scorer:
                 self._rebase = True
             return
         evt = d["event_count"]
-        wrapped = self._t_last_fresh is not None and \
-            now - self._t_last_fresh > EVENT_WRAP_PERIODS * self.cfg.fresh_ms
-        if evt == self._last_evt and not wrapped and \
-                not (accumulated and self._rebase):
+        if evt == self._last_evt and not (accumulated and self._rebase):
             self.stats["repeated_event"] += 1
             return
         self._last_evt = evt
-        self._t_last_fresh = now
         self._rebase = False
         self.stats["fresh_values"] += 1
         if accumulated:
@@ -569,14 +574,14 @@ class Scorer:
 
     def _fresh_accumulated(self, now: int, evt: int, acc: int) -> None:
         if self._t_b is not None:
-            if not self._acc_holding() and \
-                    now - self._t_b <= self.cfg.horizon_ms:
-                d_evt = (evt - self._base[0]) & 0xFF
+            d_evt = None if self._acc_holding() else \
+                (evt - self._base[0]) & 0xFF
+            if d_evt and now - self._t_b <= self.cfg.horizon_ms:
                 d_acc = (acc - self._base[1]) & 0xFFFF
                 avg = (2 * d_acc + d_evt) // (2 * d_evt)
                 self._sample(self._t_b, now, avg, True)
                 self._last_avg = avg
-            else:
+            else:                       # no average: hold instead
                 self._emit_hold(self._t_b, self._last_avg, now, final=True)
         self._t_b, self._base, self._expired = now, (evt, acc), False
         self._emitted_to = now
@@ -634,23 +639,26 @@ _TOO_LONG = object()
 _EOF = object()
 
 
-def read_lines(stream, put) -> None:
+def read_lines(stream, put, clock: Callable[[], int] = lambda: 0) -> None:
     """Read lines of at most MAX_LINE_BYTES without ever holding a longer
-    one: an over-long line is skipped to its newline and reported as
-    _TOO_LONG."""
+    one, and `put` each as (line, arrival stamp from `clock`), stamped here
+    on arrival rather than when it is dequeued. An over-long line is skipped
+    to its newline and reported as _TOO_LONG."""
     while True:
         line = stream.readline(MAX_LINE_BYTES + 1)
         if not line:
             break
         if len(line) > MAX_LINE_BYTES and not line.endswith(b"\n"):
+            stamp = clock()
             while line and not line.endswith(b"\n"):
                 line = stream.readline(MAX_LINE_BYTES)
-            put(_TOO_LONG)
+            put((_TOO_LONG, stamp))
             continue
+        stamp = clock()
         line = line.rstrip(b"\r\n")
         if line:
-            put(line)
-    put(_EOF)
+            put((line, stamp))
+    put((_EOF, clock()))
 
 
 def main(argv=None) -> int:
@@ -688,13 +696,14 @@ def main(argv=None) -> int:
         ap.error(str(e))
     scorer.start()
     lines: queue.Queue = queue.Queue()
-    threading.Thread(target=read_lines, args=(sys.stdin.buffer, lines.put),
+    threading.Thread(target=read_lines,
+                     args=(sys.stdin.buffer, lines.put, scorer.server_now),
                      daemon=True).start()
     idle_s = cfg.fresh_ms / 1000.0
     errors = 0
     while True:
         try:
-            item = lines.get(timeout=idle_s)
+            item, stamp = lines.get(timeout=idle_s)
         except queue.Empty:
             scorer.advance()
             continue
@@ -704,11 +713,11 @@ def main(argv=None) -> int:
             if item is _TOO_LONG:
                 scorer.malformed()
             else:
-                scorer.handle_line(item)
+                scorer.handle_line(item, now=stamp)
         except Exception as e:      # noqa: BLE001 - one bad record never
             errors += 1             # stops the feed
             print(f"ant_race_scorer: record failed: {e!r}", file=sys.stderr)
-    scorer.finish()
+    scorer.finish(stamp)
     stats = dict(scorer.stats, errors=errors)
     print(json.dumps(stats, separators=(",", ":")), file=sys.stderr)
     return 0

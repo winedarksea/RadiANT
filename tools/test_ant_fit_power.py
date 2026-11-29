@@ -248,6 +248,21 @@ class TestCompare(unittest.TestCase):
         self.assertEqual(fit_j, 100 * 2 + 300 * 3)
         self.assertEqual(trace_j, 110 * 2 + 290 * 3)
 
+    def test_spans_are_capped_and_never_negative(self):
+        # 1 s records, a 60 s pause, a repeated and a backward timestamp:
+        # positive spacings 1, 1, 60, 2 have median 1.5, so the pause
+        # counts 3 s; the repeated and backward ones count nothing.
+        recs = [fp.Record(T0, 100), fp.Record(T0 + 1, 100),
+                fp.Record(T0 + 2, 100), fp.Record(T0 + 62, 200),
+                fp.Record(T0 + 62, 300), fp.Record(T0 + 61, 400),
+                fp.Record(T0 + 63, 500)]
+        u = T0 + fp.FIT_EPOCH_UNIX
+        trace = [(u + r.timestamp - T0, 10.0) for r in recs]
+        _, fit_j, trace_j = fp.compare(recs, trace, max_skew_s=0.1)
+        # spans: 1, 1, 60->3, 0, -1->0, 2, last 0
+        self.assertEqual(fit_j, 100 + 100 + 100 * 3 + 400 * 2)
+        self.assertEqual(trace_j, 10 * (1 + 1 + 3 + 2))
+
     def test_cli(self):
         with tempfile.TemporaryDirectory() as d:
             path = pathlib.Path(d) / "a.fit"

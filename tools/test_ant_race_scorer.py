@@ -7,7 +7,10 @@ The pages are packed by hand here, not with ant_pages' encoders, so a byte
 order mistake shared by the scorer's decoder and an encoder cannot hide. The
 independence tests at the end keep the scorer apart from the verifier side
 (docs/radiant-security.md 12.4.4: it shares no code path with the verifier),
-both from the source of every module it can reach and at run time.
+both from the source of every module it can reach and at run time. They
+guard against accidental coupling to verifier code (an import added in
+passing, a helper reached through a shared module), not against an
+adversarial author: they are an allow-list over plain Python, not a sandbox.
 """
 
 from __future__ import annotations
@@ -181,6 +184,17 @@ class TestDecoding(unittest.TestCase):
         self.assertEqual(h.s.stats["repeated_event"], 0)
         self.assertEqual(h.triples()[-1], (750, 250, 100, True))
 
+    def test_zero_event_delta_never_divides(self):
+        # Unreachable through _page (a fresh value has a changed count), but
+        # the averaging guards it: no average, so the span is held.
+        h = Harness(FEC, method="accumulated")
+        h.hello()
+        h.page(0, fec_page(1, 0, 0))
+        h.page(250, fec_page(2, 100, 0))
+        h.s._fresh_accumulated(500, 2, 300)
+        self.assertEqual(h.triples(), [(0, 250, 100, True),
+                                       (250, 250, 100, True)])
+
     def test_other_pages_on_the_channel_are_ignored(self):
         h = Harness(BP)
         h.hello()
@@ -209,15 +223,20 @@ class TestDecoding(unittest.TestCase):
         self.assertEqual(h.triples(), [(0, 250, 500, True),
                                        (250, 250, 500, False)])
 
-    def test_repeated_count_after_255_periods_is_fresh(self):
-        # The count may have wrapped all the way round.
+    def test_repeated_count_after_a_70_s_coast_stays_not_fresh(self):
+        # 12.4.4: fresh means the event count changed, however long the
+        # coast. A stale 800 W page after 70 s scores nothing.
         h = Harness(BP)
         h.hello()
-        h.page(0, bp_page(7, 0, 500))
-        h.page(255 * 250, bp_page(7, 0, 600))
-        self.assertEqual(h.s.stats["repeated_event"], 1)
-        h.page(255 * 250 + 1, bp_page(7, 0, 700))
-        self.assertEqual(h.s.stats["fresh_values"], 2)
+        h.page(0, bp_page(7, 0, 800))
+        t = 250
+        while t <= 70_000:
+            h.page(t, bp_page(7, 0, 800))
+            t += 250
+        h.s.finish(t)
+        self.assertEqual(h.s.stats["fresh_values"], 1)
+        self.assertEqual(h.energy_j(), 800 * 0.25 + 800 * 2.0)
+        self.assertEqual(h.triples()[-1][2], 0)
 
     def test_bad_configuration_is_refused(self):
         bad = [
@@ -225,6 +244,9 @@ class TestDecoding(unittest.TestCase):
             dict(method="peak"),
             dict(fresh_ms=0),
             dict(hold_ms=0),
+            dict(fresh_ms=5),
+            dict(fresh_ms=60_001),
+            dict(hold_ms=3_600_001),
             dict(jitter_ms=-1),
             dict(issued={TOKEN_E2: "E2"}),             # none for E1
             dict(issued={"0011": "E1"}),               # under 128 bits
@@ -723,9 +745,15 @@ class TestMalformed(unittest.TestCase):
         got = []
         stream = io.BytesIO(b"a\n" + b"x" * 20000 + b"\nb\r\n\n" +
                             b"y" * 4096 + b"\n" + b"z" * 4097)
-        rs.read_lines(stream, got.append)
-        self.assertEqual(got, [b"a", rs._TOO_LONG, b"b", b"y" * 4096,
-                               rs._TOO_LONG, rs._EOF])
+        ticks = iter(range(100, 200))
+        rs.read_lines(stream, got.append, clock=lambda: next(ticks))
+        self.assertEqual([g[0] for g in got],
+                         [b"a", rs._TOO_LONG, b"b", b"y" * 4096,
+                          rs._TOO_LONG, rs._EOF])
+        # stamped in the reader, in arrival order
+        stamps = [g[1] for g in got]
+        self.assertEqual(stamps, sorted(stamps))
+        self.assertEqual(stamps[0], 100)
 
 
 def run_cli(lines, *extra, issued=ISSUED, timeout=60):
@@ -842,126 +870,153 @@ class TestOutputSchema(unittest.TestCase):
 
 
 # --- independence --------------------------------------------------------
+#
+# An allow-list, not a deny-list: every module the scorer can reach in tools/
+# is named here with the exact imports it may make, and the handful of lines
+# that touch the import machinery are allowed by their exact text. It guards
+# against accidental coupling to verifier code, not an adversarial author.
 
 FORBIDDEN = ("ant_provenance", "ant_race_server", "ant_race_relay",
              "prov_spike")
 
 # The one module the scorer shares with other tools, through ant_pages'
-# telemetry check: allowed by name, and the reachable set must be exactly
-# this plus the scorer and ant_pages.
+# telemetry check: allowed by name.
 SHARED_OVERLAP = {"radiant_crypto.py"}
+TOOLS_REACHABLE = {"ant_race_scorer.py", "ant_pages.py"} | SHARED_OVERLAP
 
-# Constructs the rules below would flag, allowed only in this file at this
-# exact source text.
-ALLOWED = {
-    ("ant_pages.py", "import importlib"),
-    ("ant_pages.py", 'importlib.import_module("radiant_crypto")'),
-    ("ant_pages.py", "sys.path.insert(0, here)"),
-    ("ant_race_scorer.py", "sys.path.insert(0, _HERE)"),
+ALLOWED_IMPORTS = {
+    "ant_race_scorer.py": {
+        "from __future__ import annotations", "import ant_pages",
+        "import argparse", "import dataclasses", "import hmac",
+        "import json", "import os", "import queue", "import re",
+        "import sys", "import threading", "import time",
+        "from typing import Callable", "from typing import Hashable",
+        "from typing import Mapping", "from typing import Optional",
+    },
+    "ant_pages.py": {
+        "from __future__ import annotations", "import dataclasses",
+        "import hmac", "import importlib", "import math", "import os",
+        "import sys",
+    },
+    "radiant_crypto.py": {
+        "from __future__ import annotations", "import hmac",
+    },
 }
 
-_DYNAMIC_MODULES = {"importlib", "runpy", "imp", "pkgutil", "zipimport",
-                    "subprocess", "multiprocessing", "ctypes", "builtins",
-                    "code", "codeop"}
-_DYNAMIC_CALLS = {"exec", "eval", "compile", "__import__", "execfile"}
-_LOADER_ATTRS = {"import_module", "run_module", "run_path", "load_module",
-                 "exec_module", "spec_from_file_location",
-                 "module_from_spec", "SourceFileLoader",
-                 "SourcelessFileLoader", "find_spec", "reload"}
-_OS_LAUNCH = {"system", "popen", "startfile", "posix_spawn",
-              "posix_spawnp"}
-_SYS_HOOKS = {"path", "meta_path", "path_hooks", "modules"}
+# Lines that reach the import machinery, allowed by exact (stripped) text.
+ALLOWED_LINES = {
+    "ant_race_scorer.py": {
+        "_HERE = os.path.dirname(os.path.abspath(__file__))",
+        "if _HERE not in sys.path:",
+        "sys.path.insert(0, _HERE)",
+    },
+    "ant_pages.py": {
+        "here = os.path.dirname(os.path.abspath(__file__))",
+        "if here not in sys.path:",
+        "sys.path.insert(0, here)",
+        'rc = importlib.import_module("radiant_crypto")',
+    },
+}
+
+REFERENCE_NAMES = {"exec", "eval", "compile", "__import__", "getattr",
+                   "setattr", "delattr", "globals", "vars", "locals",
+                   "__builtins__", "breakpoint"}
+DUNDER_ATTRS = {"__import__", "__builtins__", "__dict__", "__globals__",
+                "__subclasses__", "__loader__", "__spec__", "__code__"}
+HOOK_ATTRS = {"path", "meta_path", "path_hooks", "modules"}
+MODULE_ATTRS = {"os", "sys", "builtins", "importlib", "subprocess"}
+OS_ATTRS = {"path"}
+SYS_ATTRS = {"path", "stdin", "stdout", "stderr", "exit"}
 
 
-def _is_sys_hook(node) -> bool:
-    return isinstance(node, ast.Attribute) and node.attr in _SYS_HOOKS and \
-        isinstance(node.value, ast.Name) and node.value.id == "sys"
+def _import_texts(node):
+    if isinstance(node, ast.Import):
+        return [f"import {a.name}" + (f" as {a.asname}" if a.asname else "")
+                for a in node.names]
+    mod = "." * node.level + (node.module or "")
+    return [f"from {mod} import {a.name}" +
+            (f" as {a.asname}" if a.asname else "") for a in node.names]
 
 
-def scan_module(path: pathlib.Path):
-    """Return (imported module names, violations) for one module. A
+def scan_module(path: pathlib.Path, allowed_imports=None):
+    """Return (module names to follow, violations) for one module. A
     violation is (file name, source text, rule)."""
+    allowed_imports = ALLOWED_IMPORTS if allowed_imports is None \
+        else allowed_imports
     src = path.read_text(encoding="utf-8")
+    lines = src.splitlines()
     tree = ast.parse(src, str(path))
     names, bad = set(), []
+    allowed_lines = ALLOWED_LINES.get(path.name, set())
 
-    def flag(node, rule):
-        text = ast.get_source_segment(src, node) or ast.dump(node)
-        if (path.name, text) not in ALLOWED:
-            bad.append((path.name, text, rule))
-            return True
-        return False
+    def flag(node, rule, text=None):
+        line = lines[node.lineno - 1].strip()
+        if line in allowed_lines:
+            return
+        bad.append((path.name, text or ast.get_source_segment(src, node)
+                    or line, rule))
 
-    allowed_funcs = set()
+    if path.name not in allowed_imports:
+        bad.append((path.name, "", "file not allow-listed"))
+    file_imports = allowed_imports.get(path.name, set())
+
+    parent = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for a in node.names:
-                names.add(a.name)
-                if a.name.split(".")[0] in _DYNAMIC_MODULES or a.asname and \
-                        a.name.split(".")[0] in _DYNAMIC_MODULES:
-                    flag(node, "dynamic-loading module")
-        elif isinstance(node, ast.ImportFrom):
-            mod = node.module or ""
-            names.add(mod)
-            names.update(f"{mod}.{a.name}" if mod else a.name
-                         for a in node.names)
-            if mod.split(".")[0] in _DYNAMIC_MODULES:
-                flag(node, "dynamic-loading module")
-            if mod == "os" and any(a.name in _OS_LAUNCH or
-                                   a.name.startswith(("exec", "spawn"))
-                                   for a in node.names):
-                flag(node, "process launch")
+        for child in ast.iter_child_nodes(node):
+            parent[id(child)] = node
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            if isinstance(node, ast.Import):
+                mods = [a.name for a in node.names]
+            else:
+                mods = [node.module or ""]
+                names.update(f"{node.module}.{a.name}" for a in node.names
+                             if node.module)
+            names.update(mods)
+            for text in _import_texts(node):
+                if any(p.startswith(FORBIDDEN)
+                       for m in mods for p in m.split(".")):
+                    flag(node, "forbidden module", text)
+                if text.endswith(" import *"):
+                    flag(node, "import *", text)
+                root = mods[0].split(".")[0]
+                if root in ("os", "sys") and (
+                        isinstance(node, ast.ImportFrom) or " as " in text):
+                    flag(node, "os/sys alias", text)
+                if text not in file_imports:
+                    flag(node, "import not allowed", text)
+        elif isinstance(node, ast.Name):
+            if node.id in REFERENCE_NAMES:
+                flag(node, "dynamic reference")
+            elif node.id in ("os", "sys"):
+                up = parent.get(id(node))
+                if not (isinstance(up, ast.Attribute) and up.value is node):
+                    flag(node, "os/sys alias")
+        elif isinstance(node, ast.Attribute):
+            if node.attr in DUNDER_ATTRS:
+                flag(node, "dunder access")
+            if node.attr in HOOK_ATTRS:
+                flag(node, "import-hook attribute")
+            if node.attr in MODULE_ATTRS:
+                flag(node, "module through module")
+            base = node.value
+            if isinstance(base, ast.Name):
+                if base.id == "os" and node.attr not in OS_ATTRS or \
+                        base.id == "sys" and node.attr not in SYS_ATTRS:
+                    flag(node, "os/sys use")
+                if base.id == "importlib":
+                    flag(node, "importlib use")
         elif isinstance(node, ast.Call):
             fn = node.func
-            fname = fn.id if isinstance(fn, ast.Name) else \
-                fn.attr if isinstance(fn, ast.Attribute) else None
-            arg0 = node.args[0] if node.args else None
-            if isinstance(fn, ast.Name) and fname in _DYNAMIC_CALLS:
-                flag(node, "dynamic code")
-            elif fname in _LOADER_ATTRS:
-                if not flag(node, "dynamic import"):
-                    allowed_funcs.add(id(fn))
-                # a literal name is followed (and judged) either way
-                if isinstance(arg0, ast.Constant) and \
-                        isinstance(arg0.value, str):
-                    names.add(arg0.value)
-            elif fname == "getattr":
-                obj = arg0
-                attr = node.args[1] if len(node.args) > 1 else None
-                if not (isinstance(attr, ast.Constant) and
-                        isinstance(attr.value, str)) or \
-                        attr.value in _LOADER_ATTRS | _DYNAMIC_CALLS or \
-                        (isinstance(obj, ast.Name) and
-                         obj.id in _DYNAMIC_MODULES | {"sys", "os",
-                                                       "__builtins__"}):
-                    flag(node, "getattr import")
-            elif isinstance(fn, ast.Attribute) and \
-                    isinstance(fn.value, ast.Name) and fn.value.id == "os" \
-                    and (fname in _OS_LAUNCH or
-                         fname.startswith(("exec", "spawn"))):
-                flag(node, "process launch")
-            elif isinstance(fn, ast.Attribute) and _is_sys_hook(fn.value):
-                flag(node, "sys import-hook mutation")
-        elif isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign,
-                               ast.Delete)):
-            targets = node.targets if isinstance(node, (ast.Assign,
-                                                        ast.Delete)) \
-                else [node.target]
-            for t in targets:
-                base = t.value if isinstance(t, ast.Subscript) else t
-                if _is_sys_hook(base):
-                    flag(node, "sys import-hook mutation")
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Attribute) and id(node) not in allowed_funcs \
-                and isinstance(node.value, ast.Name) and \
-                node.value.id in _DYNAMIC_MODULES:
-            flag(node, "dynamic-loading module attribute")
-        elif isinstance(node, ast.Name) and node.id == "__builtins__":
-            flag(node, "builtins access")
+            if isinstance(fn, ast.Attribute) and fn.attr == "import_module" \
+                    and node.args and isinstance(node.args[0], ast.Constant) \
+                    and isinstance(node.args[0].value, str):
+                names.add(node.args[0].value)   # followed, and judged
     return names, bad
 
 
-def reachable(start: pathlib.Path, tools: pathlib.Path):
+def reachable(start: pathlib.Path, tools: pathlib.Path, allowed_imports=None):
     """Walk the import graph from `start` through modules found in `tools`.
     Returns (violations, files reached)."""
     seen, todo, bad = set(), [start], []
@@ -970,7 +1025,7 @@ def reachable(start: pathlib.Path, tools: pathlib.Path):
         if path in seen:
             continue
         seen.add(path)
-        names, violations = scan_module(path)
+        names, violations = scan_module(path, allowed_imports)
         bad.extend(violations)
         for name in names:
             parts = [p for p in name.split(".") if p]
@@ -985,6 +1040,23 @@ def reachable(start: pathlib.Path, tools: pathlib.Path):
     return bad, seen
 
 
+def runtime_violations(loaded: dict, tools: pathlib.Path = TOOLS):
+    """Module name -> file, as sys.modules held it. Any module named on the
+    verifier side, or loaded from a file anywhere under tools/ (a
+    subdirectory included, whatever bare name it was loaded under) other than
+    the allowed three, is a violation."""
+    allowed = {(tools / n).resolve() for n in TOOLS_REACHABLE}
+    bad = []
+    for name, f in loaded.items():
+        if any(p.startswith(FORBIDDEN) for p in name.split(".")):
+            bad.append(name)
+        elif f:
+            p = pathlib.Path(f).resolve()
+            if tools.resolve() in p.parents and p not in allowed:
+                bad.append(name)
+    return bad
+
+
 RUNTIME_DRIVER = r"""
 import json, pathlib, sys
 tools = pathlib.Path(sys.argv[1])
@@ -997,16 +1069,15 @@ pathlib.Path(sys.argv[2]).write_text(json.dumps(loaded))
 
 
 class TestIndependence(unittest.TestCase):
-    def test_scorer_reaches_nothing_from_the_verifier_side(self):
+    def test_scorer_reaches_only_allow_listed_code(self):
         bad, seen = reachable(TOOLS / "ant_race_scorer.py", TOOLS)
         self.assertEqual(bad, [])
-        self.assertEqual({p.name for p in seen},
-                         {"ant_race_scorer.py", "ant_pages.py"} |
-                         SHARED_OVERLAP)
+        self.assertEqual({p.name for p in seen}, TOOLS_REACHABLE)
 
     def test_the_rule_is_stated_in_the_module_docstring(self):
         doc = rs.__doc__
         self.assertIn("shares no code path with the verifier", doc)
+        self.assertIn("accidental coupling", doc)
         self.assertIn("radiant_crypto", doc)
         for name in FORBIDDEN:
             self.assertIn(name, doc)
@@ -1030,20 +1101,27 @@ class TestIndependence(unittest.TestCase):
         self.assertTrue(proc.stdout.startswith(b'{"rec":"feed"'))
         stats = json.loads(proc.stderr.decode().splitlines()[-1])
         self.assertEqual(stats["fresh_values"], 8)
-        for name in loaded:
-            self.assertFalse(any(p.startswith(FORBIDDEN)
-                                 for p in name.split(".")), name)
-        from_tools = {pathlib.Path(f).name for f in loaded.values()
-                      if f and pathlib.Path(f).resolve().parent == TOOLS}
-        self.assertLessEqual(from_tools, {"ant_race_scorer.py",
-                                          "ant_pages.py"} | SHARED_OVERLAP)
+        self.assertEqual(runtime_violations(loaded), [])
+        self.assertIn("ant_pages", loaded)
 
-    def _bad(self, src, name="middle.py"):
+    def test_runtime_check_catches_a_bare_name_from_a_subdirectory(self):
+        fake = {"json": None,
+                "helper": str(TOOLS / "prov_spike" / "helper.py"),
+                "codec": str(TOOLS / "vectors" / "deep" / "codec.py"),
+                "ant_pages": str(TOOLS / "ant_pages.py"),
+                "ant_provenance_model": None}
+        self.assertEqual(sorted(runtime_violations(fake)),
+                         ["ant_provenance_model", "codec", "helper"])
+
+    def _bad(self, src, imports=("import os", "import sys",
+                                 "import dataclasses")):
         with tempfile.TemporaryDirectory() as d:
             d = pathlib.Path(d)
-            (d / "top.py").write_text(f"import {name[:-3]}\n")
-            (d / name).write_text(src)
-            bad, _ = reachable(d / "top.py", d)
+            (d / "top.py").write_text("import middle\n")
+            (d / "middle.py").write_text(src)
+            allowed = {"top.py": {"import middle"},
+                       "middle.py": set(imports)}
+            bad, _ = reachable(d / "top.py", d, allowed)
             return bad
 
     def test_each_rule_catches_a_synthetic_case(self):
@@ -1055,58 +1133,68 @@ class TestIndependence(unittest.TestCase):
                 "import ant_race_server as s\n",
                 "from ant_race_relay import Relay\n",
             ],
-            "dynamic code": [
+            "import not allowed": [
+                "import importlib\n",
+                "import runpy\n",
+                "import subprocess\n",
+                "import builtins\n",
+                # reviewer routes 8 to 11
+                "import pickle\npickle.loads(b)\n",
+                "import pty\npty.spawn('sh')\n",
+                "import asyncio\nasyncio.create_subprocess_exec('x')\n",
+                "from concurrent.futures import ProcessPoolExecutor\n",
+            ],
+            "dynamic reference": [
                 "exec('import ant_provenance')\n",
                 "eval(src)\n",
                 "code = compile(src, 'x', 'exec')\n",
-                "__import__('ant_provenance')\n",
                 "m = __import__(name)\n",
-            ],
-            "dynamic-loading module": [
-                "import importlib\n",
-                "import importlib as il\n",
-                "from importlib import import_module\n",
-                "import importlib.util\n",
-                "import runpy\n",
-                "from runpy import run_module\n",
-                "import subprocess\n",
-                "import builtins\n",
-            ],
-            "dynamic import": [
-                "x.import_module('ant_race_server')\n",
-                "loader.load_module('m')\n",
-                "SourceFileLoader('m', 'p').load_module()\n",
-                "r.run_module('ant_race_relay')\n",
-                "spec_from_file_location('m', 'p')\n",
-            ],
-            "dynamic-loading module attribute": [
-                "importlib.import_module\n",
-                "f = importlib.util\n",
-            ],
-            "getattr import": [
                 "getattr(m, 'import_module')('x')\n",
-                "getattr(importlib, name)\n",
-                "getattr(__builtins__, '__import__')\n",
-                "getattr(m, name)\n",
+                "f = __builtins__\n",
+                "vars(m)\n",
+                "locals()['x']\n",
+                # reviewer routes 1 and 2
+                "e = exec\ne('x')\n",
+                "imp = __import__\nimp('ant_race_server')\n",
+                "globals()['__builtins__']\n",
             ],
-            "sys import-hook mutation": [
+            "import *": [
+                # reviewer route 4
+                "from os import *\nsystem('x')\n",
+                "from json import *\n",
+            ],
+            "os/sys alias": [
+                # reviewer routes 3, 5 and 6
+                "import os as o\no.system('x')\n",
+                "import sys as s\ns.path.insert(0, 'x')\n",
+                "from sys import path\npath.insert(0, 'x')\n",
+                "from os import system\n",
+                "import os\nx = os\n",
+                "import sys\nf(sys)\n",
+            ],
+            "module through module": [
+                # reviewer route 7
+                "import os\nos.sys.path.insert(0, 'x')\n",
+                "import os\nos.sys.modules['ant_pages'] = m\n",
+                "import dataclasses\ndataclasses.sys.path.append('x')\n",
+            ],
+            "import-hook attribute": [
                 "import sys\nsys.path.insert(0, '/x')\n",
-                "import sys\nsys.path.append('/x')\n",
                 "import sys\nsys.path = ['/x']\n",
-                "import sys\nsys.path[0] = '/x'\n",
-                "import sys\nsys.path += ['/x']\n",
                 "import sys\nsys.meta_path.insert(0, f)\n",
                 "import sys\nsys.modules['ant_pages'] = m\n",
+                "import os\np = os.path\n",
+                "import dataclasses\ndataclasses.sys.path_hooks\n",
             ],
-            "process launch": [
+            "os/sys use": [
                 "import os\nos.system('python tools/ant_race_server.py')\n",
                 "import os\nos.execv(p, a)\n",
-                "import os\nos.spawnl(0, p)\n",
                 "import os\nos.popen('x')\n",
-                "from os import system\n",
+                "import sys\nsys.modules\n",
             ],
-            "builtins access": [
-                "f = __builtins__\n",
+            "dunder access": [
+                "x = m.__dict__\n",
+                "c = ().__class__.__subclasses__()\n",
             ],
         }
         for rule, srcs in cases.items():
@@ -1115,19 +1203,34 @@ class TestIndependence(unittest.TestCase):
                     bad = self._bad(src)
                     self.assertIn(rule, [b[2] for b in bad], bad)
 
-    def test_allow_list_is_per_file_and_exact(self):
-        # ant_pages' allowed constructs are violations anywhere else ...
-        bad = self._bad('import importlib\n'
-                        'importlib.import_module("radiant_crypto")\n')
-        self.assertEqual({b[2] for b in bad},
-                         {"dynamic-loading module", "dynamic import",
-                          "dynamic-loading module attribute"})
-        # ... and in ant_pages.py itself, any other text is still flagged.
-        bad = self._bad('import importlib\n'
-                        'importlib.import_module("ant_race_server")\n',
-                        name="ant_pages.py")
+    def test_unlisted_file_and_unlisted_import_are_violations(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            (d / "top.py").write_text("import json\nimport helper\n")
+            (d / "helper.py").write_text("x = 1\n")
+            bad, _ = reachable(d / "top.py", d, {"top.py": {"import json"}})
+        self.assertIn(("top.py", "import helper", "import not allowed"), bad)
+        self.assertIn(("helper.py", "", "file not allow-listed"), bad)
+
+    def test_allowed_lines_are_per_file_and_exact(self):
+        src = ('import importlib\n'
+               'rc = importlib.import_module("radiant_crypto")\n')
+        # in another file both lines are violations ...
+        rules = {b[2] for b in self._bad(src, imports=("import importlib",))}
+        self.assertIn("importlib use", rules)
+        # ... and in ant_pages.py any other text is still one, and the
+        # literal name is followed.
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            (d / "top.py").write_text("import ant_pages\n")
+            (d / "ant_pages.py").write_text(
+                'import importlib\n'
+                'rc = importlib.import_module("ant_race_server")\n')
+            bad, _ = reachable(d / "top.py", d,
+                               {"top.py": {"import ant_pages"},
+                                "ant_pages.py": {"import importlib"}})
         rules = [b[2] for b in bad]
-        self.assertIn("dynamic import", rules)
+        self.assertIn("importlib use", rules)
         self.assertIn("forbidden module", rules)
 
     def test_walker_follows_a_transitive_import(self):
@@ -1136,9 +1239,11 @@ class TestIndependence(unittest.TestCase):
             (d / "top.py").write_text("import middle\n")
             (d / "middle.py").write_text("import bottom\n")
             (d / "bottom.py").write_text("import ant_provenance\n")
-            bad, seen = reachable(d / "top.py", d)
-            self.assertEqual(bad, [("bottom.py", "ant_provenance",
-                                    "forbidden module")])
+            allowed = {"top.py": {"import middle"},
+                       "middle.py": {"import bottom"},
+                       "bottom.py": {"import ant_provenance"}}
+            bad, seen = reachable(d / "top.py", d, allowed)
+            self.assertIn("forbidden module", [b[2] for b in bad])
             self.assertEqual(len(seen), 3)
 
 

@@ -33,6 +33,7 @@ import argparse
 import bisect
 import csv
 import dataclasses
+import statistics
 import struct
 import sys
 from typing import Iterable, List, Optional, Tuple
@@ -223,14 +224,22 @@ def compare(records: List[Record], trace: List[Tuple[float, float]],
     """Pair each FIT record (shifted by `offset_s`) with the trace sample
     nearest in time, within `max_skew_s`. Returns the rows and the two energy
     totals over the paired records, each record weighted by the time to the
-    next record (records need not be 1 s apart; the last one has no span).
-    Descriptive only: no verdict."""
+    next record (records need not be 1 s apart). A span is capped at twice
+    the median record spacing, so a pause in the recording is not credited
+    as one long sample, and a span that is not positive (the last record, a
+    repeated or backward timestamp) counts nothing. Descriptive only: no
+    verdict."""
+    trace = sorted(trace)
     times = [t for t, _ in trace]
+    spacings = [b.unix - a.unix for a, b in zip(records, records[1:])
+                if b.unix > a.unix]
+    cap = 2 * statistics.median(spacings) if spacings else 0
     rows = []
     fit_j = trace_j = 0.0
     for k, r in enumerate(records):
         t = r.unix + offset_s
         span = records[k + 1].unix - r.unix if k + 1 < len(records) else 0
+        span = min(span, cap) if span > 0 else 0
         i = bisect.bisect_left(times, t)
         best = None
         for j in (i - 1, i):
