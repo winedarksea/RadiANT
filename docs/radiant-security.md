@@ -3241,7 +3241,10 @@ chain):**
    hash or the batch key id, for the interval being judged (12.1.12), and the
    root is still in the verifier's pinned set.
 6. Competition mode rejects every chain through the RadiANT demo root, whatever
-   manufacturer id or assurance level it claims.
+   manufacturer id or assurance level it claims, and every chain in which any
+   key, at any position (root, batch or device), equals a published
+   development key: the demo root and demo batch keys, and every key in the
+   repository's development fixtures. Their private keys are public.
 
 - **Batch certificates are not sent on the air.** The registry delivers them;
   they are root-signed, so the registry is only the courier.
@@ -3963,7 +3966,7 @@ list    = header || entry x count || signature[64]
 | `kind` | Identifier | Revokes |
 |---|---|---|
 | 1 | device key fingerprint | every certificate for that key, including one reissued later |
-| 2 | certificate hash | that certificate only (superseded or misissued) |
+| 2 | certificate hash (device `cert_hash` or batch `batch_hash`) | that certificate only (superseded or misissued); a revoked batch certificate takes down no other batch certificate for the same key, and chains through it fail |
 | 3 | batch key id (8 B, then 24 zero bytes) | the batch key: every batch certificate for it and every device certificate whose issuer key id is it. A verifier that was never served that batch certificate applies it all the same |
 | 4 | root key id (8 B, then 24 zero bytes) | **reported, not applied by the list** (rule 4) |
 | 0, 5..255 | unknown: **the entry is skipped and reported**; the list's other entries still apply | |
@@ -3995,8 +3998,13 @@ malformed entry means a bad signer or a bug.
    holding the same lists and the same pin history agree, whatever order and
    whenever they applied them**.
    - **Withdrawal** is only an explicit, recorded platform action naming the
-     entries it lifts (a misissued revocation, say). Receipts record every
-     withdrawal they relied on.
+     entries it lifts (a misissued revocation, say). It names each entry by its
+     list (the hash of the list's signing input, without the signature) and
+     the entry's kind and identifier, and lifts only that entry: the same
+     identifier in any other list still applies. Receipts record every
+     withdrawal they relied on. A list's identity everywhere (state, receipts,
+     withdrawals) is the hash of its signing input, so a malleated signature is
+     the same list.
 4. **Roots are revoked only by the platform's pin set, never by a list.** A
    kind 4 entry is reported to the platform, which removes the root from its
    pins if it agrees (root compromise is the platform's to handle). So a stolen
@@ -4008,6 +4016,21 @@ malformed entry means a bad signer or a bug.
    sequence. A stolen root that publishes sequence `0xFFFFFFFF` cannot freeze
    later genuine lists; it can only add revocations, which is denial, not
    forgery.
+   - **Freshness** ("stale data" policy) is judged per manufacturer, and fails
+     closed. In competition mode the policy names a minimum sequence for
+     every pinned manufacturer. The data is fresh only when the verifier holds
+     **every** sequence number from 1 to at least that minimum, each from a
+     list that passed rule 1 and was signed by a root in the current pin set
+     whose validity has begun. Lists are not cumulative, so "the latest list"
+     alone proves nothing, and lists from an unpinned or not-yet-valid root
+     still revoke (rule 1) but never count toward freshness. A gap, or a
+     manufacturer with no minimum, is stale. The receipt records the sequences
+     held and any gap.
+   - In competition mode, a list the verifier was given (on the command line,
+     from the registry or from saved state) that is not applied (malformed,
+     ignored, or failing rule 1) makes the run fail with a recorded reason,
+     never a silent pass. Saved revocation state is never dropped or rewritten
+     away: a stored list that cannot be restored is a configuration error.
 6. **The demo root never signs a revocation list or a rollover in competition
    mode**: such an object is ignored.
 7. **Effective time is judged on race time, per interval.** A revocation
@@ -4793,7 +4816,11 @@ compatibility); the frame is not malformed.
 - **IDLE, SENDING, HOLDING.** One object at a time per device. HOLDING keeps a
   sent object for RESEND.
 - **A new request gets BUSY during SENDING and pre-empts HOLDING at once**, so a
-  session open never waits out the previous object's hold.
+  session open never waits out the previous object's hold. "A new request"
+  means one the device accepts (it completes reassembly and is not refused as
+  malformed, BUSY, RATE_LIMITED or SLOTS_FULL); the pre-emption happens at
+  acceptance, before any signing or ECDH work it starts. A refused request
+  leaves the held object.
 - **The hold ends 30 s after the object's last emitted frame** (provisional;
   every RESEND emission restarts it), **with a hard cap of 5 min** from the
   object's first frame.
@@ -4880,7 +4907,7 @@ claim racing the latch sends either the old page or the new one, whole.
   notice cannot starve behind checkpoints.
 - Within that share: first-time time echoes and final pages first, then other
   first-time notices, then a close's object frames, then status frames, then
-  the shared object's frames, and **re-sent replies to duplicate control
+  held opening statements' frames, then the shared object's frames, and **re-sent replies to duplicate control
   frames last**, so a radio replaying a valid control frame can never
   starve a transfer (and 12.3.10 caps those re-sends anyway).
 - **This does not fit beside T = 2 s on every carriage:** while a transfer or
