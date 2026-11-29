@@ -1534,6 +1534,7 @@ ZTEST(provenance, test_a_held_close_is_exempt_from_the_resend_cap)
 	zassert_equal(drain_all(), 22u);
 	toggle = (pages[0][1] >> 5) & 1u;
 	pl[0] = (uint8_t)((RADIANT_SEC_PROV_KIND_CLOSE << 6) | (toggle << 5));
+	k_sleep(K_SECONDS(3)); /* the open's 16 frames emptied the request bucket */
 	for (uint8_t t = 2u; t < 2u + CONFIG_RADIANT_SEC_PROVENANCE_RESEND_MAX + 4u; t++) {
 		pl[1] = (uint8_t)(1u << (t & 7u));
 		pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, t & 0x0Fu, pl);
