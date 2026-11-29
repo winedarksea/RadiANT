@@ -4694,7 +4694,7 @@ context hash preimage).
 | 0 | reserved | | answered NOT_SUPPORTED (detail 0) |
 | 1 | GET_CERT | 1 | 5 reserved bytes. Also the probe (12.3.13) |
 | 2 | GET_STATEMENT | 4 | 4 reserved bytes, then the nonce (16 B), so the last frame carries 40 nonce bits |
-| 3 | RESEND | 1 | `[0]` kind (bits 7..6), transfer toggle (bit 5), slot (bit 4, closes only, else 0), reserved (bits 3..0); `[1..4]` missing-frame mask `u32`, bit `i` = frame `i` missing |
+| 3 | RESEND | 1 | `[0]` kind (bits 7..6), transfer toggle (bit 5), slot (bit 4: closes, and kind 1 with H = 1; else 0), H held opening statement (bit 3, kind 1 only), reserved (bits 2..0); `[1..4]` missing-frame mask `u32`, bit `i` = frame `i` missing |
 | 4 | OPEN_SESSION | 16 | verifier key `X || Y` (64 B), T byte (T code in bits 1..0, bits 7..2 reserved), context hash (15 B): exactly 80 bytes; the last frame carries context-hash bytes 10..14 (40 unpredictable bits, 12.1.6) |
 | 5 | SESSION_CTL | 1 | `[0]` slot (bit 7), sub-op (bits 6..5), T code (bits 4..3), counter low 3 (bits 2..0); `[1..4]` the tag's first four bytes (12.3.7) |
 | 6..15 | reserved | | answered NOT_SUPPORTED (detail 0), no other effect |
@@ -4705,15 +4705,17 @@ context hash preimage).
   the object by (kind, toggle), and a close also by slot, so a RESEND for a
   close can never be served from a statement with the same toggle, nor from
   another session's close (a slot is not reused while its close is held,
-  12.3.6). An exact repeat of a RESEND (same transfer id and payload, sent
+  12.3.6). **Kind 1 with H = 1** names that slot's held opening statement
+  (12.3.6), the slot bit being the slot number as for a close; **kind 1 with
+  H = 0** names the shared buffer's object. An exact repeat of a RESEND (same transfer id and payload, sent
   again after a lost ACK) is ignored and counts once toward the RESEND cap.
   **A RESEND of a held close is outside the RESEND cap** (12.3.10), so four
   unauthenticated frames cannot deny a signed close; it stays subject to the
   request-frame bucket.
 - **A malformed RESEND** (NOT_SUPPORTED, detail 1, no other effect, so not
-  counted toward the RESEND cap): kind 2 (a status is not an object); the slot
-  bit set when kind is not 3 (a reserved bit set); an empty missing-frame
-  mask.
+  counted toward the RESEND cap): kind 2 (a status is not an object); H set
+  with a kind other than 1; the slot bit set with kind 0, or with kind 1 and
+  H = 0 (a reserved bit set); an empty missing-frame mask.
 
 #### 12.3.4 Reassembly (multi-frame requests)
 
@@ -4808,7 +4810,8 @@ compatibility); the frame is not malformed.
   statement buffer of its own. Another request does not evict it. It uses
   the general hold above (30 s after its last emitted frame, capped at 5 min),
   not the close's 5 min hold, and is also released when its slot's session
-  ends or the slot is released (12.1.10 rule 7).
+  ends or the slot is released (12.1.10 rule 7). A RESEND with kind 1, H = 1
+  and that slot (12.3.3) is served from it.
 - **A pre-empted object is suspended, not dropped.** When a close pre-empts an
   object in SENDING (a certificate, a statement, or the other slot's opening
   statement), the device sends the close, then **resumes the suspended object
