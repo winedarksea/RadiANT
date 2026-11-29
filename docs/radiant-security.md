@@ -4909,8 +4909,10 @@ compatibility); the frame is not malformed.
   every RESEND emission restarts it), **with a hard cap of 5 min** from the
   object's first frame.
 - **A close is the exception, twice:**
-  - *Held:* each slot keeps its own close in its own buffer for 5 min from
-    the completion of its signing, and a
+  - *Held:* each slot keeps its own close in its own buffer until 5 min
+    after its signing completes, or until its first pass ends if that is
+    later, so a signed close is never dropped before it has been sent whole.
+    A
     RESEND naming that slot is served from there even after another object
     pre-empted it. One shared buffer would let a second session, which anyone
     can open, overwrite the first one's close. **The slot is not reused while
