@@ -1,0 +1,128 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * radiant_node_provenance.h - device provenance's node port: the records,
+ * the boot sequence, the worker thread and the request intercept.
+ *
+ * Provenance: docs/radiant-security.md section 12 (12.1.8 "Boot check",
+ * 12.3.9 the request intercept) and docs/decisions/0026-*; the design's
+ * "Code structure" (Storage, Threading).
+ *
+ * The node port is the kernel half of src/radiant_sec_provenance.c:
+ *
+ *   - BOOT (radiant_node_provenance_init()), synchronous, before any channel
+ *     opens (at SYS_INIT APPLICATION with CONFIG_RADIANT_SEC_PROVENANCE_BOOT_INIT):
+ *     loads "atk", "atc", "atb"; on a first boot generates the device key and
+ *     writes "atk"; checks that the certificate's key is the stored key; and
+ *     increments "atb". "Certificate present, key absent" disables
+ *     provenance, never a silent re-roll. A disabled device behaves on the air
+ *     exactly as one with provenance compiled out, and says why on the console.
+ *   - THE WORKER (preemptible, CONFIG_RADIANT_SEC_PROVENANCE_PRIORITY, below
+ *     radiant's event thread) does the PSA work only: it snapshots the job
+ *     under api_lock, releases the lock for the signature, and publishes the
+ *     result under the lock in one step. It never writes flash.
+ *   - THE INTERCEPT (radiant_node_provenance_intercept()) is what an
+ *     application's radiant_ant_on_message() calls first for an acknowledged
+ *     data frame on its serving channel, before its control-page handling
+ *     (queue_control_page() in apps/trainer and apps/treadmill), so page 71
+ *     never sees a provenance request (12.3.9). True: the frame was a
+ *     provenance request and is consumed. False: handle it as before.
+ *
+ * FLASH. The only writes are at init (the key on a first boot, the boot
+ * counter) and radiant_node_provenance_cert_replace(), which refuses unless
+ * the application has declared every channel closed. No flash write happens
+ * under an open channel (12.1.8): on nRF52840 an NVS erase halts the CPU for
+ * about 85 ms.
+ */
+
+#ifndef RADIANT_NODE_PROVENANCE_H_
+#define RADIANT_NODE_PROVENANCE_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <radiant/radiant_sec_provenance.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*
+ * The glue's manifest source (radiant/src/profiles/): fill all 54 bytes as of
+ * the last latched tick, latching every crossed boundary first (12.1.8 point
+ * 3). Called on the worker under api_lock. RADIANT_SEC_EAGAIN asks to be
+ * called again shortly (the covering update is due).
+ */
+typedef int (*radiant_node_provenance_manifest_fn)(
+	uint8_t out[RADIANT_SEC_PROV_MANIFEST_BYTES], void *ctx);
+
+/* The boot sequence. Idempotent within a boot only in the sense that a second
+ * call re-runs it (the unit tests' reboot); an application calls it once,
+ * before opening any channel, or leaves it to SYS_INIT. Returns the state. */
+enum radiant_sec_prov_state radiant_node_provenance_init(void);
+
+enum radiant_sec_prov_state radiant_node_provenance_state(void);
+
+/*
+ * Serve provenance on channel `ch` (the radiant_ant channel number) with the
+ * carriage `cfg` and the glue's manifest source. From here on the radio is
+ * live as far as this port knows, so certificate replacement is refused until
+ * radiant_node_provenance_quiesce(). RADIANT_SEC_ESTATE unless ACTIVE;
+ * RADIANT_SEC_EINVAL for a device type outside the certificate's set.
+ */
+int radiant_node_provenance_serve(uint8_t ch, const struct radiant_sec_prov_serve_cfg *cfg,
+				  radiant_node_provenance_manifest_fn fn, void *ctx);
+
+/* The application has closed every channel (before a certificate write and
+ * the reboot that follows it). Stops serving. */
+void radiant_node_provenance_quiesce(void);
+
+/* See the header comment. `frame` is the 8-byte payload of an acknowledged
+ * (or extended acknowledged) data message on channel `ch`. Event-thread
+ * context, outside api_lock (it takes the lock itself only for a 0xF6 frame
+ * on the serving channel). */
+bool radiant_node_provenance_intercept(uint8_t ch, const uint8_t *frame, size_t len);
+
+/* The slot claim's side (the glue): the lock-free hint, then a locked peek
+ * and commit (radiant_sec_prov_tx_peek()/_commit()). */
+bool radiant_node_provenance_tx_pending(void);
+bool radiant_node_provenance_tx_peek(uint8_t out[RADIANT_SEC_PROV_PAGE_BYTES]);
+void radiant_node_provenance_tx_commit(void);
+
+/* The device public key (compressed), for provisioning. RADIANT_SEC_ENOKEY
+ * when no key is held. */
+int radiant_node_provenance_pubkey(uint8_t pub_c[RADIANT_SEC_PROV_PUB_C_BYTES]);
+
+/*
+ * Write a new "atc" (certificate replacement, key kept). Refused with
+ * RADIANT_SEC_ESTATE unless every channel is closed (no serve() since init,
+ * or quiesce() since), RADIANT_SEC_ENOKEY without a key, RADIANT_SEC_EINVAL
+ * for a malformed certificate and RADIANT_SEC_EBADMAC for one carrying another
+ * key - which the next boot would refuse anyway. Takes effect at the next
+ * boot; the caller reboots.
+ */
+int radiant_node_provenance_cert_replace(const uint8_t cert[RADIANT_SEC_PROV_CERT_BYTES]);
+
+struct radiant_node_provenance_stats {
+	uint32_t lock_takes;   /* radiant_ant_provenance_locked() calls */
+	uint32_t nvm_writes;   /* stores this port made */
+	uint32_t jobs;         /* jobs the worker ran */
+	uint32_t intercepted;  /* frames the intercept consumed */
+	uint32_t housekeeping; /* clocked passes the worker ran without a frame */
+	uint32_t ctl_offered;  /* session-control frames offered to the session
+				* layer (none takes them before package 7a) */
+	uint32_t slots_opened; /* OPENING -> OPEN notifications */
+};
+void radiant_node_provenance_get_stats(struct radiant_node_provenance_stats *out);
+
+#if defined(CONFIG_INIT_STACKS) && defined(CONFIG_THREAD_STACK_INFO)
+/* The worker stack's never-used bytes (the hardware ztest's stack-margin
+ * assert; phase C sizes CONFIG_RADIANT_SEC_PROVENANCE_STACK_SIZE from it). */
+int radiant_node_provenance_worker_stack_unused(size_t *unused);
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* RADIANT_NODE_PROVENANCE_H_ */
