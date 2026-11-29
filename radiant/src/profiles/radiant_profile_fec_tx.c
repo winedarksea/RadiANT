@@ -737,6 +737,138 @@ static uint8_t fec_specific_page(const struct radiant_profile_fec_tx *tx)
 		       : RADIANT_PROFILE_FEC_PAGE_TREADMILL;
 }
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+/*
+ * Slot 3 shared between page 71, the on-request page and the provenance
+ * client: docs/radiant-security.md 12.3.11, F1 to F5. Called only for an
+ * AVAILABLE slot 3 (group slot 3 of a group that is not the common-page group:
+ * fec_claim() takes the common group's slot 3 for page 80 before the rotation
+ * is asked), which is F1 by construction.
+ *
+ *   F2  The client is asked first, so this slot knows whether provenance is
+ *       pending. When it is not (claim() false, or a body this seam refuses),
+ *       the slot is chosen exactly as with no client: page 71, then the
+ *       on-request page, then the equipment page.
+ *   F3  When it is, the slot goes to the first pending class after the one
+ *       that took the previous available slot 3, cyclically page 71,
+ *       on-request, provenance. A slot 3 nobody took (the equipment page)
+ *       leaves that pointer where it was.
+ *
+ * F4 and F5 follow from F3 (the proofs are in 12.3.11). claim() is a PEEK:
+ * the client learns whether its page went out only through sent(), which is
+ * called exactly once for every claim() that returned true - false at once
+ * here when another class took the slot or the body was refused, otherwise
+ * from radiant_profile_fec_tx_result() or the next radiant_profile_fec_tx_next().
+ *
+ * *handled false means no class has anything pending and the caller falls
+ * through to the equipment page. Otherwise the return value is the slot's.
+ */
+static int fec_slot3_shared(struct radiant_profile_fec_tx *tx, uint8_t *body,
+			    bool *handled)
+{
+	uint8_t claimed[8];
+	bool    pending[RADIANT_PROFILE_FEC_TX_CLASSES];
+	bool    prov;
+	uint8_t take = RADIANT_PROFILE_FEC_TX_CLASSES;
+	int     rc;
+
+	pending[RADIANT_PROFILE_FEC_TX_CLASS_STATUS] = tx->status_pending;
+	pending[RADIANT_PROFILE_FEC_TX_CLASS_REQUEST] = (tx->on_request_left != 0u);
+
+	prov = tx->ext.claim(claimed, tx->ext.user);
+	if (prov && claimed[0] < RADIANT_PROFILE_FEC_TX_EXT_PAGE_FIRST) {
+		/* Never a page a legacy receiver would read as FE-C data, a
+		 * common page or a command status: the slot is chosen as if
+		 * the client had nothing. */
+		tx->ext.sent(claimed, false, tx->ext.user);
+		prov = false;
+	}
+	pending[RADIANT_PROFILE_FEC_TX_CLASS_EXT] = prov;
+
+	if (!prov) {
+		/* F2: the provenance-off order. */
+		if (pending[RADIANT_PROFILE_FEC_TX_CLASS_STATUS]) {
+			take = RADIANT_PROFILE_FEC_TX_CLASS_STATUS;
+		} else if (pending[RADIANT_PROFILE_FEC_TX_CLASS_REQUEST]) {
+			take = RADIANT_PROFILE_FEC_TX_CLASS_REQUEST;
+		}
+	} else {
+		/* F3: round robin from the class after the last taker. */
+		for (uint8_t k = 1u; k <= RADIANT_PROFILE_FEC_TX_CLASSES; k++) {
+			uint8_t c = (uint8_t)((tx->slot3_last + k) %
+					      RADIANT_PROFILE_FEC_TX_CLASSES);
+
+			if (pending[c]) {
+				take = c;
+				break;
+			}
+		}
+		if (take != RADIANT_PROFILE_FEC_TX_CLASS_EXT) {
+			/* Not provenance's turn: its page stays pending. */
+			tx->ext.sent(claimed, false, tx->ext.user);
+		}
+	}
+
+	switch (take) {
+	case RADIANT_PROFILE_FEC_TX_CLASS_STATUS:
+		*handled = true;
+		tx->status_pending = false;
+		tx->slot3_last = RADIANT_PROFILE_FEC_TX_CLASS_STATUS;
+		return fec_encode_page(tx, RADIANT_PROFILE_FEC_PAGE_CMD_STATUS, body);
+
+	case RADIANT_PROFILE_FEC_TX_CLASS_REQUEST:
+		*handled = true;
+		rc = fec_encode_page(tx, tx->on_request_page, body);
+		if (rc == 0) {
+			tx->on_request_left--;
+			tx->slot3_last = RADIANT_PROFILE_FEC_TX_CLASS_REQUEST;
+		}
+		return rc;
+
+	case RADIANT_PROFILE_FEC_TX_CLASS_EXT:
+		*handled = true;
+		memcpy(body, claimed, sizeof(claimed));
+		memcpy(tx->ext_body, claimed, sizeof(claimed));
+		/* Kept until the slot is settled: a refused transmit hands the
+		 * turn back (radiant_profile_fec_tx_result()). */
+		tx->slot3_before_ext = tx->slot3_last;
+		tx->slot3_last = RADIANT_PROFILE_FEC_TX_CLASS_EXT;
+		tx->ext_staged = true;
+		return 0;
+
+	default:
+		*handled = false;
+		return 0;
+	}
+}
+
+/* The open slot's verdict reaches the client: exactly once per slot that
+ * carried its page, and never for a client removed in between. */
+static void fec_ext_settle(struct radiant_profile_fec_tx *tx, bool transmitted)
+{
+	bool notify = tx->slot_notify;
+
+	if (!tx->slot_open) {
+		return;
+	}
+	tx->slot_open = false;
+	if (!tx->slot_ext) {
+		return;
+	}
+	tx->slot_ext = false;
+	tx->slot_notify = false;
+	if (!transmitted) {
+		/* No class took this slot 3 (12.3.11 F3 counts takers), so
+		 * provenance keeps the turn it had: a refused transmit costs
+		 * it neither its page nor its place. */
+		tx->slot3_last = tx->slot3_before_ext;
+	}
+	if (notify && tx->have_ext) {
+		tx->ext.sent(tx->ext_body, transmitted, tx->ext.user);
+	}
+}
+#endif /* CONFIG_RADIANT_SEC_PROVENANCE */
+
 /*
  * One data slot.
  *
@@ -757,6 +889,10 @@ static uint8_t fec_specific_page(const struct radiant_profile_fec_tx *tx)
  * messages (~2.25 s at 4 Hz) for the next one, and in a common group slot 3 is
  * the page 80. That is a deliberate trade of promptness for an interleave a
  * head unit will not complain about.
+ *
+ * With CONFIG_RADIANT_SEC_PROVENANCE and a client attached
+ * (radiant_profile_fec_tx_set_ext()), provenance is a third class on the same
+ * slot 3 and nowhere else: fec_slot3_shared().
  */
 static int fec_data_page(uint8_t page, uint8_t counter, uint8_t *body,
 			 void *user)
@@ -773,6 +909,19 @@ static int fec_data_page(uint8_t page, uint8_t counter, uint8_t *body,
 		return -EINVAL;
 	}
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	/* With a provenance client attached, slot 3 is shared three ways
+	 * (fec_slot3_shared()); with none, the block below, untouched. */
+	if (tx->group_slot == 3u && tx->have_ext) {
+		bool handled = false;
+		int  rc = fec_slot3_shared(tx, body, &handled);
+
+		if (handled) {
+			return rc;
+		}
+		/* No class has anything pending: the equipment page, below. */
+	} else
+#endif
 	if (tx->group_slot == 3u) {
 		if (tx->status_pending) {
 			tx->status_pending = false;
@@ -837,6 +986,11 @@ int radiant_profile_fec_tx_init(struct radiant_profile_fec_tx *tx,
 	memset(tx, 0, sizeof(*tx));
 	tx->cfg = *cfg;
 	tx->rotation[0] = RADIANT_PROFILE_FEC_PAGE_GENERAL;
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	/* As if provenance took the last slot 3, so the first round robin
+	 * starts at page 71 - the provenance-off order. */
+	tx->slot3_last = RADIANT_PROFILE_FEC_TX_CLASS_EXT;
+#endif
 
 	/* A master that has answered nothing yet still owes a well-formed page
 	 * 71 if one is requested, so the status starts at the document's
@@ -1097,7 +1251,35 @@ enum radiant_profile_slot_kind radiant_profile_fec_tx_next(struct radiant_profil
 		return RADIANT_PROFILE_SLOT_IDLE;
 	}
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	if (tx->in_ext) {
+		/* From inside claim() or sent(): no nested slot. */
+		return RADIANT_PROFILE_SLOT_IDLE;
+	}
+	tx->in_ext = true;
+	/* The caller reported nothing for the last slot: its bytes may be on
+	 * the air, so it counts as transmitted. */
+	fec_ext_settle(tx, true);
+	tx->ext_staged = false;
+#endif
+
 	kind = radiant_profile_sched_next(&tx->sched, body);
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	if (kind != RADIANT_PROFILE_SLOT_IDLE) {
+		tx->slot_open = true;
+		tx->slot_ext = tx->ext_staged;
+		tx->slot_notify = tx->ext_staged;
+	} else if (tx->ext_staged) {
+		/* Unreachable today (a staged page is a slot the engine
+		 * returns as DATA), kept so the exactly-once rule cannot
+		 * silently break: the page did not go out. */
+		tx->slot3_last = tx->slot3_before_ext;
+		tx->ext.sent(tx->ext_body, false, tx->ext.user);
+	}
+	tx->ext_staged = false;
+	tx->in_ext = false;
+#endif
 
 	/* The common pair comes back as a CLIENT slot because that is the seam
 	 * it rode. Translating here rather than leaving it to the caller keeps
@@ -1125,3 +1307,45 @@ uint32_t radiant_profile_fec_tx_messages(const struct radiant_profile_fec_tx *tx
 {
 	return (tx == NULL) ? 0u : tx->messages;
 }
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+int radiant_profile_fec_tx_set_ext(struct radiant_profile_fec_tx *tx,
+				   const struct radiant_profile_fec_tx_ext *ext)
+{
+	if (tx == NULL) {
+		return -EINVAL;
+	}
+	if (tx->in_ext) {
+		return -EBUSY;
+	}
+	if (ext == NULL) {
+		/* A slot the old client still has open is settled without
+		 * telling it: it asked to be removed. The fairness pointer
+		 * stays, so swapping clients cannot buy provenance a turn. */
+		tx->slot_notify = false;
+		tx->have_ext = false;
+		memset(&tx->ext, 0, sizeof(tx->ext));
+		return 0;
+	}
+	if (ext->claim == NULL || ext->sent == NULL) {
+		return -EINVAL;
+	}
+	if (tx->have_ext) {
+		return -EBUSY;
+	}
+	tx->ext = *ext;
+	tx->have_ext = true;
+	return 0;
+}
+
+void radiant_profile_fec_tx_result(struct radiant_profile_fec_tx *tx,
+				   bool transmitted)
+{
+	if (tx == NULL || tx->in_ext) {
+		return;
+	}
+	tx->in_ext = true;
+	fec_ext_settle(tx, transmitted);
+	tx->in_ext = false;
+}
+#endif /* CONFIG_RADIANT_SEC_PROVENANCE */
