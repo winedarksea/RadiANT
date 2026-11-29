@@ -7,10 +7,10 @@ the verifier session (tools/ant_provenance_verifier.py).
 
     python -m unittest tools.test_ant_provenance_verifier_rig
 
-The session layer is a parameter (`hooks`): by default the stand-in in
-tools/ant_provenance_standin.py; package 4b-device's session layer drops in
-for the cross-check (any `ant_provenance_model.SessionHooks` subclass with
-the same seam).
+The session layer is package 4b-device's `SessionLayer`
+(tools/ant_provenance_session.py), the real one, so these tests are the
+cross-check of the verifier against it. `hooks` takes any other
+`ant_provenance_model.SessionHooks` subclass with the same seam.
 
 Time: the device's 32,768 Hz count (`at`) drives the loop, one step per
 channel message; the server's monotonic clock in microseconds is derived
@@ -35,7 +35,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ant_provenance as pv  # noqa: E402
 import ant_provenance_model as model  # noqa: E402
-import ant_provenance_standin as standin  # noqa: E402
+import ant_provenance_session as session  # noqa: E402
 import ant_provenance_verifier as ver  # noqa: E402
 import gen_provenance_vectors as g1  # noqa: E402
 
@@ -150,13 +150,15 @@ class Rig:
         self.keepalive_s = keepalive_s
         self.pen_keepalives = pen_keepalives
         self.deterministic = deterministic_keys
-        floor = 0 if carriage == "0x0B" else 1
-        budget16 = 9 if carriage == "0x0B" else 4
+        params = (session.SessionParams.power() if carriage == "0x0B"
+                  else session.SessionParams.fec())
         eph = None
         if deterministic_keys:
-            eph = lambda slot: g1.vector_key("device-ephemeral-%d" % slot)
-        self.hooks = hooks or standin.StandinSessions(
-            floor_t_code=floor, budget16=budget16, ephemeral=eph)
+            # Published keys of the session module, one per accepted open.
+            names = iter(range(16))
+            eph = lambda slot, at: session.session_key(
+                "device-ephemeral-%d" % next(names))
+        self.hooks = hooks or session.SessionLayer(params, ephemeral=eph)
         ident = identity or g1.identity()
         self.cert = ident.certificate
         self.serving = ident.serving

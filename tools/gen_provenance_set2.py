@@ -24,13 +24,13 @@ docs/radiant-security.md section 12 does with what it receives:
                      inputs and must produce the outputs.
 
 The session inputs were produced by the model device
-(tools/ant_provenance_model.py) with the session stand-in
-(tools/ant_provenance_standin.py) on the rig (tools/ant_provenance_rig.py):
+(tools/ant_provenance_model.py) with package 4b-device's session layer
+(tools/ant_provenance_session.py) on the rig (tools/ant_provenance_rig.py):
 they are fixed input bytes here, not a claim about device behaviour (set 1
-and package 4b-device own that). Keys are set 1's published vector keys
-(registered in tools/ant_provenance_devkeys.py), so this generator publishes
-no private key of its own. Session MAC keys in the unit cases are fixed
-16-byte strings.
+and package 4b-device own that). Keys are published development keys: the
+verifier's and the device's from set 1, the device-ephemeral keys from the
+session module (all registered in tools/ant_provenance_devkeys.py). Session
+MAC keys in the unit cases are fixed 16-byte strings.
 
 THE SET IS FROZEN: set2/FROZEN holds the SHA-256 of every file and
 tools/test_provenance_set2.py fails when one no longer matches. A change to
@@ -72,13 +72,13 @@ def hx(b) -> str:
 
 # The session vectors name set 1's published keys (the verifier's ephemeral
 # key derives their session keys); registered in ant_provenance_devkeys.
-SESSION_KEY_NAMES = ("verifier-ephemeral-0", "device-ephemeral-0",
-                     "device")
+SESSION_KEY_NAMES = ("verifier-ephemeral-0", "device")
 
 
 def published_public_keys() -> dict:
-    """{compressed public key: name} for every private key a set 2 vector
-    relies on (all of them set 1's; 12.1.3 rule 6)."""
+    """{compressed public key: name} for set 1's private keys a set 2
+    vector relies on (12.1.3 rule 6); the device-ephemeral keys are the
+    session module's, published there."""
     return {pv.compressed_of(g1.vector_key(n)): "vector " + n
             for n in SESSION_KEY_NAMES}
 

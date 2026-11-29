@@ -593,7 +593,7 @@ class TestIndependence(unittest.TestCase):
                     if isinstance(n, ast.Import) for a in n.names}
         imported |= {n.module for n in ast.walk(tree)
                      if isinstance(n, ast.ImportFrom) and n.module}
-        for banned in ("ant_provenance_model", "ant_provenance_standin",
+        for banned in ("ant_provenance_model", "ant_provenance_session",
                        "ant_provenance_rig", "ant_race_scorer",
                        "ant_provenance_fixtures", "gen_provenance_vectors",
                        "gen_provenance_set2", "gen_provenance_examples"):
