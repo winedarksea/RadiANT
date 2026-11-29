@@ -225,6 +225,12 @@ def build() -> str:
     d("## 5. Plain statements (12.1.6)")
     d()
     d.hexblock("GET_STATEMENT nonce (example input)", nonce)
+    d("Each negative example in this file (here, in section 6 and in section "
+      "9) is an **alternative** to its positive object, not a second object "
+      "from the same boot: it carries the same statement counter, and a "
+      "verifier holding both from one device key and boot rejects both as a "
+      "device fault (12.1.5).")
+    d()
     plain_objects = {}
     for title, vouch in (("Positive (vouch 0, `label_stmt`)", 0),
                          ("Negative (vouch bit 0, simulated source, "
@@ -327,7 +333,8 @@ def build() -> str:
     d("### The same open from a simulated source (vouch bit 0, "
       "`label_stmt_neg`)")
     d()
-    d("Same inputs; only the manifest's vouch byte differs, so the label "
+    d("An alternative to the positive open, never both (12.1.5). Same "
+      "inputs; only the manifest's vouch byte differs, so the label "
       "and the signature change. The session keys below are the positive "
       "open's.")
     d()
@@ -467,7 +474,8 @@ def build() -> str:
     assert tbs_cn[:32] == pv.LABELS["label_close_neg"]
     d("### Negative close: vouch bit 3 set and cleared since open")
     d()
-    d("Same acceptance, but a calibration out of range was reported and "
+    d("An alternative to the positive close, never both (12.1.5). Same "
+      "acceptance, but a calibration out of range was reported and "
       "recovered during the session: the manifest's vouch is 0 and vouch "
       "since open is 0x08, so `label_close_neg`.")
     d()
