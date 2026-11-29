@@ -83,8 +83,10 @@ rule (Kconfig defaults set by section 12 where the design gave no figure):
 per second), the hold time (30 s), the device rate limits (12.3.10), the
 "no provenance" probe count (6), the reconstruction bound (2,000 W to 60 s,
 1,500 W to 300 s, 1,000 W beyond), the event power cap on `P_event` (2,000 W),
-the set-aside span (2 x the granted T, at most 2 s x `P_event`) and `g_sched`
-per channel type. Phase C confirms them with the same runs as rows 7 and 8.
+the set-aside span (2 x the granted T, at most 2 s x `P_event`), `g_sched`
+per channel type, the keepalive limit (4 per second per slot) and the
+reference scorer's jitter tolerance (25 % of the channel period). Phase C
+confirms them with the same runs as rows 7 and 8.
 
 **A vector whose content depends on a provisional value carries that value as
 an explicit input** (for example the reconstruction bound, or the floor T and

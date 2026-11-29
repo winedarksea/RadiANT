@@ -3405,9 +3405,10 @@ in one step (12.1.8). All fields travel.
   completes after it), so a lower counter arriving after a higher one is
   accepted if it is otherwise valid. Within one session, the opening statement's
   counter is the lowest and the close's the highest; an object outside that
-  order for its session is rejected. The first signed object after boot
-  carries counter 1. A failed signature consumes its counter value, so gaps
-  occur, and a verifier accepts them.
+  order for its session is rejected. The counter restarts at every boot:
+  the first signed object after each boot carries counter 1. A failed
+  signature consumes its counter value, so gaps occur, and a verifier accepts
+  them.
 - **The firmware id is self-reported.** It blocklists unmodified firmware only;
   modified firmware can report any id.
 
@@ -4483,10 +4484,12 @@ half-width `u`**, never a point.
 
 **Eligibility.**
 
-- **Eligibility is decided by three things only:** the certificate chain and
-  revocations; settings eligibility; and **sustained** energy disagreement over
+- **Eligibility is decided by four things only:** the certificate chain and
+  revocations; settings eligibility; **sustained** energy disagreement over
   a window at or above the **eligibility threshold** (reference, provisional:
-  5 min; 20 min and the whole ride are always above it).
+  5 min; 20 min and the whole ride are always above it); and unscored time.
+- **Unscored time fails closed.** A window that contains unscored time
+  (12.4.4) cannot be verified positive: it is ineligible, never a pass.
 - **Sustained, not one event.** A window at or above the threshold decides
   eligibility on its **sustained excess**: its excess (scored less verified)
   less a **set-aside amount**, counted from zero. It is ineligible when that
@@ -4501,10 +4504,10 @@ half-width `u`**, never a point.
     short windows. A large excess is set aside only up to the cap, so it still
     fails. Repeated bursts, each set aside in its own 5 min window, add up in
     the 20 min and whole-ride windows, which set aside only one.
-- **Below the threshold every discrepancy is "effort not verified"**, with its
-  joules and possible cause, and standing is unchanged. A platform may set a
-  lower threshold; the reference does not until the honest-ride gate shows its
-  false-ineligibility rate.
+- **Below the threshold every discrepancy other than unscored time is "effort
+  not verified"**, with its joules and possible cause, and standing is
+  unchanged. A platform may set a lower threshold; the reference does not
+  until the honest-ride gate shows its false-ineligibility rate.
 - **A span under a recoverable vouch bit or an unreported epoch costs that
   span**, from the last checkpoint verified under the clean epoch before it to
   the first affected tick of the clean epoch after it, as a positive statement
@@ -4756,9 +4759,9 @@ context hash preimage).
   signed and a receiver ignores it. At most 32 frames (190 object bytes).
 - Sizes: certificate 21 frames, plain statement 20, close 22, session-opening
   statement 26.
-- **One transfer toggle is shared by kinds 0, 1 and 3.** It starts at 0 after
-  boot and flips for each new object, never for a RESEND or a repeat of the
-  same object.
+- **One transfer toggle is shared by kinds 0, 1 and 3.** The first object
+  after boot carries toggle 0, and each new object then flips it, never a
+  RESEND or a repeat of the same object.
 - **Each frame is sent once, in index order.** Loss is repaired by RESEND, which
   re-sends exactly the frames its mask names, in index order.
 
@@ -4802,9 +4805,10 @@ compatibility); the frame is not malformed.
     BUSY. It pre-empts an object being sent, except another slot's close, which
     it queues behind; and its signature is outside the signature rate limit.
 - **The opening statement is also held per slot**, like a close, in a
-  statement buffer of its own. Another request does not evict it; it is
-  released by the hold timer above, or when its slot's session ends or the
-  slot is released (12.1.10 rule 7).
+  statement buffer of its own. Another request does not evict it. It uses
+  the general hold above (30 s after its last emitted frame, capped at 5 min),
+  not the close's 5 min hold, and is also released when its slot's session
+  ends or the slot is released (12.1.10 rule 7).
 - **A pre-empted object is suspended, not dropped.** When a close pre-empts an
   object in SENDING (a certificate, a statement, or the other slot's opening
   statement), the device sends the close, then **resumes the suspended object
@@ -5165,13 +5169,15 @@ pairing bit.
 
 **Record rules, every stream:**
 
-- Unknown keys are ignored (forward compatibility); a duplicate key is
-  malformed.
+- Unknown keys are ignored (forward compatibility) and a duplicate key is
+  malformed, at every nesting level, including inside the `ch` channel
+  object.
 - The millisecond fields `rt`, `t0` and `dt` are JSON integers; `t0 >= 0`,
   `dt > 0`, `w >= 0`.
 - Hex: writers emit lower case; readers accept either case for byte fields.
   An odd-length hex token is malformed. The context-hash nonce is the one
   exception (12.4.5).
+- **A malformed record is dropped, counted, and consumes no `seq`.**
 
 #### 12.4.1 Entrant binding
 
@@ -5189,7 +5195,10 @@ and to the scorer both use one.
   bound in that role **replaces** the old one: only the holder of the secret
   can rebind, and the server closes the old connection. The gap between them is
   a relay outage (12.2.6). An unknown token is refused.
-- Each `hello` starts a new sequence space.
+- Each `hello` starts a new sequence space: the sequence space belongs to the
+  connection. A refused `hello` (an unknown token, or one issued to another
+  entrant) leaves any existing binding and its sequence space untouched; only
+  a `hello` carrying the entrant's own token rebinds.
 
 #### 12.4.2 Relay to race server: provenance frames
 
@@ -5233,11 +5242,10 @@ separate connection to the scorer, opened with the same token and role
   not above the last one it processed** (counted as out of order), and records
   a jump as relay-side loss. In Milestone 1 both counters are reported outside
   the feed.
-- **A malformed record** (the record rules above, for keys and types) is
-  dropped and counted, and does not consume a `seq`.
 - **One scorer per entrant.** A valid token issued to another entrant is
-  refused. Each `hello` is a new connection and sequence space, but does not
-  reset the scoring or hold state.
+  refused. Scoring and hold state belong to the entrant and survive
+  reconnects: each `hello` is a new connection and sequence space, but does
+  not reset them, and a reconnect emits no second `feed` record.
 - The scorer **stamps each page with the race server's monotonic clock at
   arrival**. The reference scorer runs on the race server's host and reads the
   same monotonic clock; a scorer elsewhere receives its clock offset from the
@@ -5267,13 +5275,19 @@ authenticates.
   held the last value. `ch` is the reported channel.
 - **Reference scorer behaviour (not an allowance):** a scored value is fresh
   for one channel period of the scored channel after its arrival (250 ms
-  default). It then holds the last value, marked `fresh: false`, until the
+  default); a page that arrives within one period plus the jitter tolerance
+  of the previous fresh value continues the fresh span, with no held sample
+  between. It then holds the last value, marked `fresh: false`, until the
   next fresh value, for at most 2 s counted from the end of that fresh span,
   and then scores 0 W, still `fresh: false`, as a game does when a sensor
   drops out. (So case 9's 2 s dropout carries 1,600 J on held samples, and on
   FE-C instantaneous the scheduled slot-3 gaps appear as held samples, as
   expected.) The server takes no allowance from this; a hold is judged as
   over-credit (12.2.7).
+- **The scorer advances on its own clock:** during a relay silence it emits
+  the held and 0 W samples without waiting for the next record.
+- **A span with no valid scored samples is unscored** (12.2.7: a window that
+  contains it is ineligible, never a pass).
 - **A fresh value** is a page whose event count changed. FE-C instantaneous
   power `0xFFF` is a lost page; in accumulated mode it also drops the
   baseline.
@@ -5281,7 +5295,8 @@ authenticates.
   accumulated-power difference over the event-count difference) is assigned
   back over the span between their arrivals, as fresh. A span longer
   than one channel period plus the hold, or one with a lost baseline, is
-  scored as a hold instead.
+  scored as a hold instead. The hold is the instantaneous one: one fresh
+  period, then at most 2 s held, then 0 W.
 - **The two origin fields are set by the server's configuration of the input
   the feed arrives on, never read from the feed.** The server accepts a feed
   only when `declared` equals the production method configured for that input,
@@ -5328,6 +5343,7 @@ was generated with (ADR 0026 lists which bench run settles each).
 | reconstruction bound | power: 2,000 W to 60 s, 1,500 W to 300 s, 1,000 W beyond; time and distance: 10 m/s | policy |
 | event power cap on `P_event`; set-aside span and cap | 2,000 W; 2 x granted T, at most 2 s x `P_event` | policy |
 | reference scorer's hold limit (behaviour, 12.4.4; not an allowance) | 2 s | reference scorer |
+| reference scorer's jitter tolerance on the fresh span (12.4.4) | 25 % of the channel period (62 ms at 4 Hz) | reference scorer policy |
 | `g_sched` per channel type and method | FE-C instantaneous 1.25 s, accumulated 0.25 s; Bicycle Power 0.75 s | policy |
 | eligibility threshold, windows, tolerance fraction, maximum gap, drift bound, boundary ceiling, revolution cap, late-delivery deadline | 5 min; 12.2.7; 2 %; set at the bench | policy |
 | hold time | 30 s after the last frame | Kconfig |
