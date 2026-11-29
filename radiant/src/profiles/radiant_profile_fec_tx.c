@@ -813,8 +813,11 @@ static int fec_slot3_shared(struct radiant_profile_fec_tx *tx, uint8_t *body,
 	case RADIANT_PROFILE_FEC_TX_CLASS_STATUS:
 		*handled = true;
 		tx->status_pending = false;
-		tx->slot3_last = RADIANT_PROFILE_FEC_TX_CLASS_STATUS;
-		return fec_encode_page(tx, RADIANT_PROFILE_FEC_PAGE_CMD_STATUS, body);
+		rc = fec_encode_page(tx, RADIANT_PROFILE_FEC_PAGE_CMD_STATUS, body);
+		if (rc == 0) {
+			tx->slot3_last = RADIANT_PROFILE_FEC_TX_CLASS_STATUS;
+		}
+		return rc;
 
 	case RADIANT_PROFILE_FEC_TX_CLASS_REQUEST:
 		*handled = true;
@@ -829,8 +832,8 @@ static int fec_slot3_shared(struct radiant_profile_fec_tx *tx, uint8_t *body,
 		*handled = true;
 		memcpy(body, claimed, sizeof(claimed));
 		memcpy(tx->ext_body, claimed, sizeof(claimed));
-		/* Kept until the slot is settled: a refused transmit hands the
-		 * turn back (radiant_profile_fec_tx_result()). */
+		/* Kept only for a slot the engine then declines, which puts
+		 * nothing on the air (radiant_profile_fec_tx_next()). */
 		tx->slot3_before_ext = tx->slot3_last;
 		tx->slot3_last = RADIANT_PROFILE_FEC_TX_CLASS_EXT;
 		tx->ext_staged = true;
@@ -857,12 +860,11 @@ static void fec_ext_settle(struct radiant_profile_fec_tx *tx, bool transmitted)
 	}
 	tx->slot_ext = false;
 	tx->slot_notify = false;
-	if (!transmitted) {
-		/* No class took this slot 3 (12.3.11 F3 counts takers), so
-		 * provenance keeps the turn it had: a refused transmit costs
-		 * it neither its page nor its place. */
-		tx->slot3_last = tx->slot3_before_ext;
-	}
+	/* A refused write still costs provenance its TURN: the radio repeats
+	 * its old buffer, so the message goes out and counts toward page 71's
+	 * F4 wait, and handing the turn back would let refusals hold page 71
+	 * off indefinitely. It costs it nothing else: sent(false) leaves the
+	 * page the client's to send at its next turn. */
 	if (notify && tx->have_ext) {
 		tx->ext.sent(tx->ext_body, transmitted, tx->ext.user);
 	}
@@ -1320,8 +1322,8 @@ int radiant_profile_fec_tx_set_ext(struct radiant_profile_fec_tx *tx,
 	}
 	if (ext == NULL) {
 		/* A slot the old client still has open is settled without
-		 * telling it: it asked to be removed. The fairness pointer
-		 * stays, so swapping clients cannot buy provenance a turn. */
+		 * telling it: it asked to be removed. The F3 pointer is kept
+		 * (any value keeps F4 and F5). */
 		tx->slot_notify = false;
 		tx->have_ext = false;
 		memset(&tx->ext, 0, sizeof(tx->ext));

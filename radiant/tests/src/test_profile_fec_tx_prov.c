@@ -16,7 +16,8 @@
  *
  * Plus the seam's own contract: claim() is a peek and sent() settles each
  * true claim exactly once, a refused transmit costs provenance neither its
- * page nor its turn, the common group is never offered, and a claim made
+ * page (its turn is spent, so page 71 keeps F4's bound under refusals), the
+ * common group is never offered, and a claim made
  * while another thread publishes the page never pairs one page's payload with
  * another's MAC. Built only with CONFIG_RADIANT_SEC_PROVENANCE (scenario
  * radiant.unit.provenance); with the symbol off this file is empty and
@@ -401,6 +402,9 @@ static void wait71_sent(struct wait71 *w, uint32_t i)
 	}
 }
 
+/* Set by a test that wants every provenance write refused by the "radio". */
+static bool refuse_prov_writes;
+
 static uint8_t step(struct radiant_profile_fec_tx *tx, struct client *c,
 		    uint32_t i, bool transmitted)
 {
@@ -414,6 +418,9 @@ static uint8_t step(struct radiant_profile_fec_tx *tx, struct client *c,
 	zassert_equal(radiant_profile_fec_tx_messages(tx), i);
 	kind = radiant_profile_fec_tx_next(tx, body);
 	zassert_not_equal(kind, RADIANT_PROFILE_SLOT_IDLE, "message %u", i);
+	if (refuse_prov_writes && body[0] >= RADIANT_PROFILE_FEC_TX_EXT_PAGE_FIRST) {
+		transmitted = false;
+	}
 	radiant_profile_fec_tx_result(tx, transmitted);
 
 	if (i < LONG_RUN) {
@@ -892,6 +899,57 @@ ZTEST(radiant_profile_fec_tx_prov, test_f4_page_71_waits_at_most_14_messages)
 	assert_ledger(&c);
 }
 
+/*
+ * F4 under refusals: every provenance write refused by the radio, page 71
+ * armed at every distance, on-request pending throughout. A refused write
+ * still spends provenance's turn, so page 71's bound holds exactly as with
+ * accepted writes, and provenance's page is never consumed.
+ */
+ZTEST(radiant_profile_fec_tx_prov, test_f4_holds_when_every_provenance_write_is_refused)
+{
+	struct radiant_profile_fec_tx tx;
+	struct client                 c;
+	struct wait71                 w = { 0 };
+	uint32_t                      last_sent = 0u;
+	uint32_t                      n = 0u;
+	uint32_t                      dist = 0u;
+	uint32_t                      prov_slots = 0u;
+
+	init_trainer(&tx);
+	attach(&tx, &c, CLIENT_ALWAYS);
+	refuse_prov_writes = true;
+
+	for (uint32_t i = 0; i < 20000u; i++) {
+		uint8_t page;
+
+		keep_requesting(&tx);
+		if (!w.pending && (i - last_sent) >= dist) {
+			answer(&tx, (uint8_t)i);
+			wait71_arm(&w, i);
+		}
+		page = step(&tx, &c, i, true);
+		if (is_prov(page)) {
+			prov_slots++;
+		}
+		if (page == RADIANT_PROFILE_FEC_PAGE_CMD_STATUS) {
+			wait71_sent(&w, i);
+			last_sent = i;
+			n++;
+			dist = (n * 7u) % 25u;
+		}
+	}
+	refuse_prov_writes = false;
+
+	zassert_true(w.episodes > 500u);
+	zassert_equal(w.over, 0u, "worst %u / %u", w.max_plain, w.max_common);
+	zassert_true(prov_slots > 500u);
+	/* Every provenance slot refused: the client's first page is still
+	 * its to send. */
+	zassert_equal(c.seq, 0u);
+	zassert_equal(c.sent_true, 0u);
+	assert_ledger(&c);
+}
+
 /* With provenance idle the provenance-off bound holds (F2): page 71 goes in
  * the next available slot 3, at most 4 messages (9 across a common group). */
 ZTEST(radiant_profile_fec_tx_prov, test_f4_idle_provenance_keeps_the_four_message_bound)
@@ -1097,9 +1155,10 @@ ZTEST(radiant_profile_fec_tx_prov, test_t2s_session_with_a_transfer_active)
 
 /*
  * A refused transmit leaks no slot: the client's page is not consumed (sent()
- * false with the same body), and provenance keeps its turn - the next
- * available slot 3 is provenance's again with the same page, even with page
- * 71 and on-request pending, because no class took the refused slot (F3).
+ * false with the same body) and goes out, unchanged, at provenance's next
+ * turn. The turn itself is spent: the refused message still went out (the
+ * radio repeats its old buffer) and counts toward page 71's wait, so page 71
+ * goes next as with an accepted provenance page and F4 holds under refusals.
  */
 ZTEST(radiant_profile_fec_tx_prov, test_a_refused_transmit_leaks_no_slot)
 {
@@ -1110,7 +1169,7 @@ ZTEST(radiant_profile_fec_tx_prov, test_a_refused_transmit_leaks_no_slot)
 	init_trainer(&tx);
 	attach(&tx, &c, CLIENT_ALWAYS);
 
-	for (uint32_t i = 0; i < 24u; i++) {
+	for (uint32_t i = 0; i < 29u; i++) {
 		bool     refuse = (i == 13u);
 		uint32_t false_before = c.sent_false;
 
@@ -1128,10 +1187,14 @@ ZTEST(radiant_profile_fec_tx_prov, test_a_refused_transmit_leaks_no_slot)
 	zassert_equal(run_page[3], RADIANT_PROFILE_FEC_PAGE_CMD_STATUS);
 	zassert_equal(run_page[8], RADIANT_PROFILE_FEC_PAGE_CAPABILITIES);
 	zassert_true(is_prov(run_page[13]));
-	/* Its turn again, and the same page. */
-	zassert_true(is_prov(run_page[18]));
+	/* Page 71 and on-request go on in turn: page 71 waited 14 messages
+	 * (pending from message 4, sent at 18), not 19. */
+	zassert_equal(run_page[18], RADIANT_PROFILE_FEC_PAGE_CMD_STATUS);
+	zassert_equal(run_page[23], RADIANT_PROFILE_FEC_PAGE_CAPABILITIES);
+	/* Provenance's next turn carries the refused page, unchanged. */
+	zassert_true(is_prov(run_page[28]));
+	zassert_equal(run_body1[28], KIND_FILL);
 	zassert_equal(c.seq, seq_refused + 1u);
-	zassert_equal(run_page[23], RADIANT_PROFILE_FEC_PAGE_CMD_STATUS);
 	assert_ledger(&c);
 
 	/* A refused page 71 or on-request slot changes nothing for provenance:
@@ -1300,22 +1363,41 @@ static void cc_copy(uint8_t *out)
 	k_spin_unlock(&cc_lock, key);
 }
 
+/* The client's claim: one finished page, copied under the lock. */
+static bool cc_peek(uint8_t *body)
+{
+	cc_copy(body);
+	return body[0] != 0u;
+}
+
+/* What the seam last claimed and what the drivers put on the air, kept
+ * under the drivers' own serialisation (k_sched_lock()). */
+static uint8_t cc_last_claim[8];
+static uint8_t cc_last_written[8];
+static bool    cc_written_is_prov;
+
 static bool cc_claim(uint8_t *body, void *user)
 {
 	ARG_UNUSED(user);
-	cc_copy(body);
-	if (body[0] == 0u) {
+	if (!cc_peek(body)) {
 		return false;
 	}
+	memcpy(cc_last_claim, body, 8);
 	(void)atomic_inc(&cc_claims);
 	return true;
 }
 
+/* sent() must carry exactly the page it settles: the one claimed, and, when
+ * transmitted, the one written. A page the latch replaced in between must
+ * not be what sent() reports. */
 static void cc_sent(const uint8_t *body, bool transmitted, void *user)
 {
-	ARG_UNUSED(transmitted);
 	ARG_UNUSED(user);
-	if (!page_whole(body)) {
+	if (!page_whole(body) || memcmp(body, cc_last_claim, 8) != 0) {
+		(void)atomic_inc(&cc_bad_settle);
+	}
+	if (transmitted &&
+	    (!cc_written_is_prov || memcmp(body, cc_last_written, 8) != 0)) {
 		(void)atomic_inc(&cc_bad_settle);
 	}
 	(void)atomic_inc(&cc_settled);
@@ -1364,6 +1446,9 @@ static void cc_driver(void *p1, void *p2, void *p3)
 		k_sched_lock();
 		kind = radiant_profile_fec_tx_next(&cc_tx, body);
 		if (kind != RADIANT_PROFILE_SLOT_IDLE) {
+			/* The "write": what the radio now holds. */
+			memcpy(cc_last_written, body, 8);
+			cc_written_is_prov = is_prov(body[0]);
 			radiant_profile_fec_tx_result(&cc_tx, ((k + (uintptr_t)p1) % 11u) != 0u);
 		}
 		k_sched_unlock();
@@ -1388,8 +1473,7 @@ static void cc_direct_claimer(void *p1, void *p2, void *p3)
 	for (uint32_t k = 0; k < CC_LOOPS; k++) {
 		uint8_t body[8];
 
-		if (cc_claim(body, NULL)) {
-			(void)atomic_dec(&cc_claims); /* not a seam claim */
+		if (cc_peek(body)) {
 			(void)atomic_inc(&cc_direct);
 			if (!page_whole(body)) {
 				(void)atomic_inc(&cc_torn);
@@ -1407,6 +1491,9 @@ ZTEST(radiant_profile_fec_tx_prov, test_concurrent_claims_never_pair_payload_and
 	const int prio = K_PRIO_PREEMPT(5);
 
 	memset(cc_page, 0, sizeof(cc_page));
+	memset(cc_last_claim, 0, sizeof(cc_last_claim));
+	memset(cc_last_written, 0, sizeof(cc_last_written));
+	cc_written_is_prov = false;
 	atomic_clear(&cc_torn);
 	atomic_clear(&cc_seen);
 	atomic_clear(&cc_claims);
