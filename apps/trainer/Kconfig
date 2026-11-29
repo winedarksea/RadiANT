@@ -32,16 +32,18 @@ if TRAINER
 
 config TRAINER_POWER_CHANNEL
 	bool "second master channel: Bicycle Power (0x0B), same device number"
-	default n
+	default y
 	help
-	  A second master channel, device type 0x0B, page 0x10, with the
-	  FE-C channel's device number, fed from the same model tick (the
-	  provenance design's dual-profile trainer).
+	  A second master channel, device type 0x0B, page 0x10 (a power-only
+	  sensor), with the FE-C channel's device number, fed from the same
+	  model tick (the provenance design's dual-profile trainer): one
+	  measurement update credits energy once and both channels copy the
+	  same event count and accumulated power. It answers a Bicycle Power
+	  calibration request (page 0x01, manual zero) with success.
 
-	  NOT IMPLEMENTED YET: provenance package 6a adds the channel and
-	  flips this default to y. Until then it is default n, CMakeLists.txt
-	  refuses a build with it on, and TRAINER_PROVENANCE_SERVE below
-	  resolves to FE-C serving. instrument.conf keeps it off either way, so the ACK
+	  With it on, TRAINER_PROVENANCE_SERVE below defaults to serving
+	  provenance on this channel; with it off the trainer is an FE-C-only
+	  device and serves on FE-C. instrument.conf keeps it off, so the ACK
 	  fixture stays the characterised single-channel image.
 
 choice TRAINER_PROVENANCE_SERVE
