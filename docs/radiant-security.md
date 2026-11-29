@@ -5104,7 +5104,10 @@ checkpoint pages per second (provisional: a 2 s and a 16 s session together).
   previous exchange is answered as usual (C3 keeps the response's slot) but
   starts no new exchange. Calibration requests are unauthenticated, so this
   bounds what a stream of them can deny: provenance is silent at most 2 s in
-  every 10 s, which fails safe (verification denied, never given).
+  every 10 s, which fails safe (verification denied, never given). A device
+  may count both limits in whole slots from the first slot after the request
+  (8 slots for the 2 s, 41 slots for the 10 s); the difference is under one
+  slot.
 - The derivation covers a **power-only rotation** (page `0x10` is the main
   page). A device whose rotation includes the torque pages `0x11`, `0x12` or
   `0x20` shall not serve provenance on `0x0B` until a derivation for that
