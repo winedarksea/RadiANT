@@ -32,6 +32,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 GENERATORS = ("ant_provenance_fixtures", "gen_provenance_examples",
+              "gen_provenance_vectors",
               "test_radiant_p256")
 
 # BEGIN GENERATED TABLE
@@ -52,6 +53,8 @@ DEVELOPMENT_KEYS_HEX = {
         'ant_provenance_fixtures: demo root',
     "025ecbe4d1a6330a44c8f7ef951d4bf165e6c6b721efada985fb41661bc6e7fd6c":
         'test_radiant_p256: wycheproof ecdh 315',
+    "0261b2f96cc518ab167b78ef61f0d0c3b0e5246ec01947d15267ab875d5a41e5d8":
+        'gen_provenance_vectors: vector verifier-ephemeral-0',
     "0268fd2d68f977eb9535728608e856651e7180a8f024019d5d405d6eb5f3b948a1":
         'test_radiant_p256: wycheproof ecdh 349',
     "0274618cbaaf69ff590f5fb58551ce4a948b5c7251d40e595a18b1ba6bbee6ada5":
@@ -62,8 +65,12 @@ DEVELOPMENT_KEYS_HEX = {
         'ant_provenance_fixtures: test batch B3',
     "02819abad54707440fcf91608ea1e06307305c319fa763e00ce52ade980b872df1":
         'ant_provenance_fixtures: demo batch',
+    "02843ff9ed9c2fe5f3a539e1de6aaea7862f04b3cd482dd00500e693ef97304355":
+        'gen_provenance_vectors: vector treadmill-device',
     "0285b4c39594ca687d6fd10385e4e549d18738e3e24163be32c816ca0914777957":
         'ant_provenance_fixtures: test root A',
+    "02901f6734607b386946ad8827bfbced48cfbe57dbd9f2c85c03f5002081e1e193":
+        'gen_provenance_vectors: vector verifier-ephemeral-1',
     "029a24482ee68c21dc83f3e4999e814562fde21e096f1c26f42d31f0ee0bdecd21":
         'ant_provenance_fixtures: test device 3',
     "029aed02730f4b6925bf2c817cc2fe4240b4bf7fff2494ffff2ca644acdc662135":
@@ -74,6 +81,10 @@ DEVELOPMENT_KEYS_HEX = {
         'test_radiant_p256: cavp cdh 4 dIUT',
     "02b7c268d7623a85eea6fe62b78b075a2104189623b4cf5e88f78f9ee2071b7ab6":
         'ant_provenance_fixtures: demo device 1',
+    "02cbb62eb41f34766a82ebee8580ea9f86a676c6929d4a8bfe6cad337b68dc9889":
+        'gen_provenance_vectors: vector root',
+    "02d7797b212e3c453032db656cbe48fdf961cf9a4ffd8dc2e1c97a76c7dc37938d":
+        'gen_provenance_vectors: vector device',
     "02d9f2b79c172845bfdb560bbb01447ca5ecc0470a09513b6126902c6b4f8d1051":
         'test_radiant_p256: cavp cdh 2 dIUT',
     "02e53599178707f47847e05c32ac483585c51adf06041aad8359891159cc504de1":
@@ -98,6 +109,10 @@ DEVELOPMENT_KEYS_HEX = {
         'test_radiant_p256: wycheproof ecdh 352',
     "0360fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6":
         'test_radiant_p256: rfc6979 x',
+    "037334f70e7a13f7bccb5e021f6d355787c5cf2e004d488a0780165fea53e2999b":
+        'gen_provenance_vectors: vector device-ephemeral-0',
+    "038d69c9863dc75633816e7255a072ed373ae3a554916001a77fcfe380f8ed211e":
+        'gen_provenance_vectors: vector device-ephemeral-1',
     "0390ccbd26d4f5cea434b96395365691f8dc1a5399386e2404caedf252ac4c596c":
         'gen_provenance_examples: example treadmill-device',
     "0399b9c4a7f20b51bba53748437e98f3091943c6927fdd84216ba540a78eeee5aa":
@@ -108,6 +123,8 @@ DEVELOPMENT_KEYS_HEX = {
         'ant_provenance_fixtures: test root S',
     "03b59cc7671dd6a6b836e2cd9396ef5618b2ff3e8192dd7c9d36c27cb56ff91661":
         'test_radiant_p256: wycheproof ecdh 1',
+    "03dfb99c85d4889b89c5f3837e4a4c5e4e372328e24547e50d12deca7c6e53b4ad":
+        'gen_provenance_vectors: vector batch',
     "03ead218590119e8876b29146ff89ca61770c4edbbf97d38ce385ed281d8a6b230":
         'test_radiant_p256: cavp cdh 0 dIUT',
 }
