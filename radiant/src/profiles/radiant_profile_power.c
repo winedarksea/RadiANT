@@ -87,6 +87,43 @@ int radiant_profile_power_encode_torque_freq(uint8_t event_count,
 	return 0;
 }
 
+int radiant_profile_power_encode_cal_response(bool success, uint8_t auto_zero,
+					      int16_t data, uint8_t *out)
+{
+	uint16_t raw = (uint16_t)data;
+
+	if (out == NULL) {
+		return -EINVAL;
+	}
+
+	/* Table 14-5: broadcast, never acknowledged. */
+	out[0] = RADIANT_PROFILE_POWER_PAGE_CALIBRATION;
+	out[1] = success ? RADIANT_PROFILE_POWER_CAL_SUCCESS : RADIANT_PROFILE_POWER_CAL_FAILED;
+	out[2] = auto_zero;
+	out[3] = 0xFFu; /* reserved */
+	out[4] = 0xFFu;
+	out[5] = 0xFFu;
+	out[6] = (uint8_t)(raw & 0xFFu);        /* signed, little-endian */
+	out[7] = (uint8_t)((raw >> 8) & 0xFFu);
+	return 0;
+}
+
+int radiant_profile_power_decode_cal_request(const uint8_t *body, uint8_t *cal_id,
+					     uint8_t *auto_zero)
+{
+	if (body == NULL || cal_id == NULL || auto_zero == NULL ||
+	    body[0] != RADIANT_PROFILE_POWER_PAGE_CALIBRATION) {
+		return -EINVAL;
+	}
+	*cal_id = body[1];
+	/* Byte [2] means something only in an auto zero configuration
+	 * request (Table 14-4); 0xFF otherwise. */
+	*auto_zero = (body[1] == RADIANT_PROFILE_POWER_CAL_AUTO_ZERO_CFG)
+			     ? body[2]
+			     : RADIANT_PROFILE_POWER_AUTO_ZERO_NONE;
+	return 0;
+}
+
 /*
  * radiant_profile_power_decode_std() USED TO BE HERE and now lives in
  * radiant_profile_power_decode.c. It is not a tidying: this file is the master and
@@ -110,6 +147,15 @@ static int power_data_page(uint8_t page, uint8_t counter, uint8_t *body,
 
 	if (pw == NULL) {
 		return -EINVAL;
+	}
+
+	/* A calibration response copy replaces this slot's data page, in the
+	 * slot radiant_profile_power_next() allowed (power_slot_begin()). */
+	if (pw->cal_offer) {
+		pw->cal_offer = false;
+		pw->cal_sent = true;
+		memcpy(body, pw->cal_body, sizeof(pw->cal_body));
+		return 0;
 	}
 
 	switch (page) {
@@ -200,11 +246,13 @@ int radiant_profile_power_init(struct radiant_profile_power *pw,
 	sched_cfg.common_82_every = cfg->common_82_every;
 	sched_cfg.user = pw;
 
-#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
-	/* No client page and no page 82 has ever been on the air, and no
-	 * calibration exchange has started. */
-	pw->ext_age = UINT8_MAX;
+	/* No page 82 and no calibration response has been on the air. */
 	pw->p82_age = UINT8_MAX;
+	pw->cal_gap = UINT8_MAX;
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	/* No client page has been on the air, and no calibration exchange
+	 * has started. */
+	pw->ext_age = UINT8_MAX;
 	pw->cal_since_start = UINT16_MAX;
 #endif
 
@@ -262,6 +310,157 @@ int radiant_profile_power_set_compat(struct radiant_profile_power *pw,
 #endif
 	}
 	return rc;
+}
+
+/* ── Quiet slots: where neither a client page nor a calibration copy goes ── */
+
+/*
+ * Page 0x10 at least twice in any four slots (12.3.12 C2; the power-only rate
+ * of Table 7-2). Pages 80 and 81 sit at m = 119 and 120, so a page that is
+ * not 0x10 within two slots of the pair (m = 117, 118, 0, 1) would leave a
+ * window of four with one page 0x10 or none.
+ */
+static bool power_near_pair(uint32_t m)
+{
+	return (m + RADIANT_PROFILE_POWER_PAIR_GUARD >= RADIANT_PROFILE_TLM_SLOT_PAGE_80 &&
+		m < RADIANT_PROFILE_TLM_SLOT_PAGE_80) ||
+	       m < RADIANT_PROFILE_POWER_PAIR_GUARD;
+}
+
+/*
+ * The same around page 82 (12.3.12 C2 and C3). With no client the engine asks
+ * page_82_due() on every slot that is not page 80's or 81's, so page 82 falls
+ * on every common_82_every-th such slot. A client slot skips that question,
+ * so the engine's count is advanced for it in power_ext_next(), and neither a
+ * client page nor a calibration copy is put in the slot page 82 is due in nor
+ * any slot within RADIANT_PROFILE_POWER_82_GUARD of one: page 82 keeps its
+ * slot, and no window of four holds page 82 and another page that is not
+ * 0x10 together.
+ */
+static bool power_near_82(const struct radiant_profile_power *pw, uint32_t m)
+{
+	uint16_t every = pw->sched.cfg.common_82_every;
+	uint32_t left;
+	uint32_t count = 0u;
+
+	if (pw->sched.cfg.common_82 == NULL || every == 0u) {
+		return false;
+	}
+	/* Behind: p82_age slots since the last page 82. */
+	if (pw->p82_age <= RADIANT_PROFILE_POWER_82_GUARD) {
+		return true;
+	}
+	/* Ahead: page 82 is due on the left-th slot from here (this one
+	 * first) that is not page 80's or 81's. */
+	left = (pw->sched.data_since_82 < every) ? (uint32_t)(every - pw->sched.data_since_82)
+						 : 1u;
+	for (uint32_t i = 0u; i <= RADIANT_PROFILE_POWER_82_GUARD; i++) {
+		uint32_t mi = (m + i) % RADIANT_PROFILE_TLM_CYCLE;
+
+		if (mi == RADIANT_PROFILE_TLM_SLOT_PAGE_80 ||
+		    mi == RADIANT_PROFILE_TLM_SLOT_PAGE_81) {
+			continue;
+		}
+		count++;
+		if (count >= left) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* ── Page 0x01: the calibration response ──────────────────────────────────── */
+
+int radiant_profile_power_cal_request(struct radiant_profile_power *pw)
+{
+	if (pw == NULL) {
+		return -EINVAL;
+	}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	if (pw->in_next) {
+		return -EBUSY;
+	}
+	/* C4: the exchange opens at the request's arrival. A repeat inside an
+	 * open exchange, or any request within 10 s of the last exchange's
+	 * start, opens none (radiant_profile_power_set_cal_pending()). */
+	radiant_profile_power_set_cal_pending(pw, true);
+#endif
+	if (pw->cal_busy) {
+		/* The display repeats a request until it is acknowledged: the
+		 * same calibration, not a second one. */
+		return -EALREADY;
+	}
+	pw->cal_busy = true;
+	pw->cal_ready = false;
+	pw->cal_left = 0u;
+	return 0;
+}
+
+int radiant_profile_power_cal_respond(struct radiant_profile_power *pw, bool success,
+				      uint8_t auto_zero, int16_t data)
+{
+	if (pw == NULL) {
+		return -EINVAL;
+	}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	if (pw->in_next) {
+		return -EBUSY;
+	}
+#endif
+	if (!pw->cal_busy || pw->cal_ready) {
+		return -EALREADY;
+	}
+	(void)radiant_profile_power_encode_cal_response(success, auto_zero, data,
+							pw->cal_body);
+	pw->cal_ready = true;
+	pw->cal_left = RADIANT_PROFILE_POWER_CAL_REPEATS;
+	/* cal_gap is NOT reset: the spacing holds across responses too. */
+	return 0;
+}
+
+/*
+ * Every slot, whichever path builds it: page 82's age, and whether a
+ * calibration copy may replace this slot's data page - a result is in, the
+ * last copy is at least RADIANT_PROFILE_POWER_CAL_SPACING slots back, and the
+ * slot is not a quiet one. A provenance client is not offered that slot
+ * (power_ext_next()), so the copy goes out in it; only a compat layer, which
+ * excludes provenance, can claim it first, and the copy then waits.
+ */
+static void power_slot_begin(struct radiant_profile_power *pw)
+{
+	uint32_t m = radiant_profile_sched_m(&pw->sched);
+
+	if (pw->p82_age != UINT8_MAX) {
+		pw->p82_age++;
+	}
+	pw->cal_sent = false;
+	pw->cal_offer = pw->cal_ready && pw->cal_left != 0u &&
+			(uint32_t)pw->cal_gap + 1u >= RADIANT_PROFILE_POWER_CAL_SPACING &&
+			!power_near_pair(m) && !power_near_82(pw, m);
+}
+
+static void power_slot_end(struct radiant_profile_power *pw, enum radiant_profile_slot_kind kind)
+{
+	pw->cal_offer = false;
+	if (kind == RADIANT_PROFILE_SLOT_COMMON_82) {
+		pw->p82_age = 0u;
+	}
+	if (pw->cal_sent && kind == RADIANT_PROFILE_SLOT_DATA) {
+		pw->cal_gap = 0u;
+		pw->cal_left--;
+		if (pw->cal_left == 0u) {
+			pw->cal_busy = false;
+			pw->cal_ready = false;
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+			/* C4: the last copy is out; the exchange holds three
+			 * more slots, within its 2 s. */
+			radiant_profile_power_set_cal_pending(pw, false);
+#endif
+		}
+	} else if (pw->cal_gap != UINT8_MAX) {
+		pw->cal_gap++;
+	}
+	pw->cal_sent = false;
 }
 
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
@@ -379,60 +578,6 @@ static void power_ext_settle(struct radiant_profile_power *pw, bool transmitted)
 	}
 }
 
-/*
- * C2: page 0x10 at least twice in any four slots. Pages 80 and 81 sit at
- * m = 119 and 120, so a client page within two slots of the pair (m = 117,
- * 118, 0, 1) would leave a window of four with one page 0x10 or none.
- */
-static bool power_ext_near_pair(uint32_t m)
-{
-	return (m + RADIANT_PROFILE_POWER_EXT_PAIR_GUARD >= RADIANT_PROFILE_TLM_SLOT_PAGE_80 &&
-		m < RADIANT_PROFILE_TLM_SLOT_PAGE_80) ||
-	       m < RADIANT_PROFILE_POWER_EXT_PAIR_GUARD;
-}
-
-/*
- * C2 and C3 around page 82. With provenance off the engine asks
- * page_82_due() on every slot that is not page 80's or 81's, so page 82
- * falls on every common_82_every-th such slot. A client slot skips that
- * question, so the engine's count is advanced for it in power_ext_next(),
- * and a client is never offered the slot page 82 is due in nor any slot
- * within RADIANT_PROFILE_POWER_EXT_82_GUARD of one: page 82 keeps its
- * provenance-off slot, and no window of four holds page 82 and a client page
- * together.
- */
-static bool power_ext_near_82(const struct radiant_profile_power *pw, uint32_t m)
-{
-	uint16_t every = pw->sched.cfg.common_82_every;
-	uint32_t left;
-	uint32_t count = 0u;
-
-	if (pw->sched.cfg.common_82 == NULL || every == 0u) {
-		return false;
-	}
-	/* Behind: p82_age slots since the last page 82. */
-	if (pw->p82_age <= RADIANT_PROFILE_POWER_EXT_82_GUARD) {
-		return true;
-	}
-	/* Ahead: page 82 is due on the left-th slot from here (this one
-	 * first) that is not page 80's or 81's. */
-	left = (pw->sched.data_since_82 < every) ? (uint32_t)(every - pw->sched.data_since_82)
-						 : 1u;
-	for (uint32_t i = 0u; i <= RADIANT_PROFILE_POWER_EXT_82_GUARD; i++) {
-		uint32_t mi = (m + i) % RADIANT_PROFILE_TLM_CYCLE;
-
-		if (mi == RADIANT_PROFILE_TLM_SLOT_PAGE_80 ||
-		    mi == RADIANT_PROFILE_TLM_SLOT_PAGE_81) {
-			continue;
-		}
-		count++;
-		if (count >= left) {
-			return true;
-		}
-	}
-	return false;
-}
-
 void radiant_profile_power_set_cal_pending(struct radiant_profile_power *pw, bool pending)
 {
 	if (pw == NULL || pw->in_next) {
@@ -516,9 +661,6 @@ static enum radiant_profile_slot_kind power_ext_next(struct radiant_profile_powe
 	bool                           cal_held;
 
 	pw->in_next = true;
-	if (pw->p82_age != UINT8_MAX) {
-		pw->p82_age++;
-	}
 
 	/* The caller said nothing about the last slot: count it as sent. */
 	if (pw->slot_open) {
@@ -529,9 +671,13 @@ static enum radiant_profile_slot_kind power_ext_next(struct radiant_profile_powe
 
 	/* C1: ext_age settled slots since the last client page on the air,
 	 * so this slot is ext_age + 1 after it. C2: not beside the 80/81
-	 * pair, nor near a page 82. C4: not in a calibration exchange. */
-	pw->ext_offer = pw->have_ext && !cal_held && !power_ext_near_pair(m) &&
-			!power_ext_near_82(pw, m) &&
+	 * pair, nor near a page 82. C4: not in a calibration exchange - and,
+	 * outside one too, never the slot a calibration copy is due in
+	 * (power_slot_begin() decided it), so every copy keeps its
+	 * provenance-off slot whether or not its request opened an exchange:
+	 * zero delay where 12.3.12 proof 5 allows one slot. */
+	pw->ext_offer = pw->have_ext && !cal_held && !pw->cal_offer && !power_near_pair(m) &&
+			!power_near_82(pw, m) &&
 			(uint32_t)pw->ext_age + 1u >= RADIANT_PROFILE_POWER_EXT_SPACING;
 	pw->ext_claimed = false;
 	pw->ext_rejected = false;
@@ -540,9 +686,6 @@ static enum radiant_profile_slot_kind power_ext_next(struct radiant_profile_powe
 
 	pw->ext_offer = false;
 	pw->slot_ext = pw->ext_claimed && kind == RADIANT_PROFILE_SLOT_CLIENT;
-	if (kind == RADIANT_PROFILE_SLOT_COMMON_82) {
-		pw->p82_age = 0u;
-	}
 	if (pw->slot_ext && pw->sched.cfg.common_82 != NULL &&
 	    pw->sched.cfg.common_82_every != 0u) {
 		/* C3. COUPLED TO radiant_profile_sched.c's page_82_due(): the
@@ -573,15 +716,17 @@ static enum radiant_profile_slot_kind power_ext_next(struct radiant_profile_powe
 
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE */
 
-void radiant_profile_power_event(struct radiant_profile_power *pw, uint16_t watts,
-			 uint8_t cadence)
+void radiant_profile_power_event(struct radiant_profile_power *pw,
+				 const struct radiant_profile_energy *e, uint8_t cadence)
 {
-	if (pw == NULL) {
+	if (pw == NULL || e == NULL) {
 		return;
 	}
-	pw->event_count++;              /* wraps at 256, meant to */
-	pw->acc_power += watts;         /* wraps at 65536, meant to */
-	pw->inst_power = watts;
+	/* Copied, never accumulated here: the device's one accumulator owns
+	 * the event count and the running sum (radiant_profile_energy.h). */
+	pw->event_count = e->event_count;
+	pw->acc_power = e->acc_power_w;
+	pw->inst_power = e->last_power_w;
 	pw->cadence = cadence;
 }
 
@@ -621,6 +766,8 @@ void radiant_profile_power_set_pedal_balance(struct radiant_profile_power *pw, u
 enum radiant_profile_slot_kind radiant_profile_power_next(struct radiant_profile_power *pw,
 					  uint64_t now_us, uint8_t *body)
 {
+	enum radiant_profile_slot_kind kind;
+
 	if (pw == NULL || body == NULL) {
 		return RADIANT_PROFILE_SLOT_IDLE;
 	}
@@ -630,16 +777,20 @@ enum radiant_profile_slot_kind radiant_profile_power_next(struct radiant_profile
 		return RADIANT_PROFILE_SLOT_IDLE;
 	}
 #endif
+	power_slot_begin(pw);
 	if (pw->compat != NULL) {
-		return radiant_profile_compat_next(pw->compat, &pw->sched, now_us, body);
-	}
+		kind = radiant_profile_compat_next(pw->compat, &pw->sched, now_us, body);
+	} else {
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
-	/* With or without a capped client: the rules count every slot, so a
-	 * client installed later, or reinstalled, starts from the truth. With
-	 * none installed the engine is asked exactly as before and the bytes
-	 * are the same. */
-	return power_ext_next(pw, body);
+		/* With or without a capped client: the rules count every slot,
+		 * so a client installed later, or reinstalled, starts from the
+		 * truth. With none installed the engine is asked exactly as
+		 * before and the bytes are the same. */
+		kind = power_ext_next(pw, body);
 #else
-	return radiant_profile_sched_next(&pw->sched, body);
+		kind = radiant_profile_sched_next(&pw->sched, body);
 #endif
+	}
+	power_slot_end(pw, kind);
+	return kind;
 }
