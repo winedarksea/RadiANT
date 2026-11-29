@@ -794,7 +794,7 @@ class TestRequests(unittest.TestCase):
             pv.decode_get_cert_payload(bytes([0, 0, 0, 0, 1]))
         with self.assertRaises(MalformedError):
             pv.decode_get_statement_payload(bytes([1]) + bytes(19))
-        for bit in range(4):
+        for bit in range(3):
             raw = pv.Resend(1, 0, 0, 1).payload()
             raw = bytes([raw[0] | (1 << bit)]) + raw[1:]
             with self.subTest(bit=bit), self.assertRaises(MalformedError):
@@ -822,20 +822,32 @@ class TestRequests(unittest.TestCase):
         self.assertEqual(pv.Resend.decode(r.payload()), r)
         self.assertEqual(pv.Resend.decode(bytes([0xF0, 1, 0, 0, 0])).slot, 1)
 
-    def test_resend_rules_r6_r37(self):
+    def test_resend_rules_r6_r43(self):
         for payload in (bytes([0x80, 1, 0, 0, 0]),   # kind 2 (status)
                         bytes([0x10, 1, 0, 0, 0]),   # slot set, kind 0
                         bytes([0x30, 1, 0, 0, 0]),   # slot set, kind 0, tog 1
+                        bytes([0x50, 1, 0, 0, 0]),   # kind 1, slot, H = 0
+                        bytes([0x08, 1, 0, 0, 0]),   # H with kind 0
+                        bytes([0xC8, 1, 0, 0, 0]),   # H with kind 3
+                        bytes([0xD8, 1, 0, 0, 0]),   # H with kind 3, slot 1
+                        bytes([0x88, 1, 0, 0, 0]),   # H with kind 2
+                        bytes([0x4C, 1, 0, 0, 0]),   # H and reserved bit 2
                         bytes([0x40, 0, 0, 0, 0]),   # empty mask
+                        bytes([0x58, 0, 0, 0, 0]),   # empty mask, held open
                         bytes([0xD0, 0, 0, 0, 0])):  # empty mask, close
             with self.subTest(payload=payload.hex()), \
                     self.assertRaises(MalformedError):
                 pv.Resend.decode(payload)
-        for payload in (bytes([0xD0, 1, 0, 0, 0]),   # close, slot 1
-                        bytes([0xC0, 0, 0, 0, 0x80]),  # close, slot 0
-                        bytes([0x20, 1, 0, 0, 0]),   # certificate, toggle 1
-                        bytes([0x50, 1, 0, 0, 0]),   # held opening, slot 1 (R37)
-                        bytes([0x40, 1, 0, 0, 0])):  # shared statement (R37)
+        for payload, slot, held in (
+                (bytes([0xD0, 1, 0, 0, 0]), 1, 0),    # close, slot 1
+                (bytes([0xC0, 0, 0, 0, 0x80]), 0, 0),  # close, slot 0
+                (bytes([0x20, 1, 0, 0, 0]), 0, 0),    # certificate, toggle 1
+                (bytes([0x58, 1, 0, 0, 0]), 1, 1),    # held opening, slot 1
+                (bytes([0x48, 1, 0, 0, 0]), 0, 1),    # held opening, slot 0
+                (bytes([0x40, 1, 0, 0, 0]), 0, 0)):   # shared statement
+            with self.subTest(payload=payload.hex()):
+                r = pv.Resend.decode(payload)
+                self.assertEqual((r.slot, r.held_open), (slot, held))
             with self.subTest(payload=payload.hex()):
                 self.assertEqual(pv.Resend.decode(payload).payload(), payload)
 

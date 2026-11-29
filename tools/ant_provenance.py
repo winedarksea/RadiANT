@@ -1563,41 +1563,56 @@ def decode_get_statement_payload(payload) -> bytes:
 
 @dataclass(frozen=True)
 class Resend:
+    """RESEND payload: byte [0] = kind (7..6) | toggle (5) | slot (4) |
+    H, held opening statement (3, R43) | reserved (2..0); then the mask.
+
+    R43 (replacing R37): H may be set only with kind 1. Kind 1 with H = 1
+    names that slot's held opening statement (the slot bit is the slot);
+    kind 1 with H = 0 names the shared buffer's object and the slot bit is
+    reserved. A close (kind 3) uses the slot bit as before. On kind 0 the
+    slot bit is reserved (R6)."""
+
     kind: int
     toggle: int
     slot: int
     mask: int
+    held_open: int = 0
 
     def __post_init__(self):
         _uint(self.kind, 2, "RESEND kind")
         _bool_bit(self.toggle, "transfer toggle")
         _bool_bit(self.slot, "slot")
+        _bool_bit(self.held_open, "held opening statement bit")
         _uint(self.mask, 32, "missing-frame mask")
         if self.kind == KIND_STATUS:
             raise MalformedError("RESEND names kind 2, and a status frame is "
                                  "not an object (R6)")
-        # The slot bit names a held close (kind 3) or a slot's held opening
-        # statement (kind 1, R37); kind 1 without it names the shared
-        # buffer's object. On kind 0 it is a reserved bit (R6).
-        if self.kind not in (KIND_CLOSE, KIND_STATEMENT) and self.slot:
-            raise MalformedError("RESEND slot bit set for kind %d; it is a "
-                                 "reserved bit except on a close or a "
-                                 "statement (R6, R37)" % self.kind)
+        if self.held_open and self.kind != KIND_STATEMENT:
+            raise MalformedError("RESEND H bit set with kind %d; H is for kind "
+                                 "1 only (R43)" % self.kind)
+        slot_named = self.kind == KIND_CLOSE or \
+            (self.kind == KIND_STATEMENT and self.held_open)
+        if self.slot and not slot_named:
+            raise MalformedError("RESEND slot bit set for kind %d with H = %d; "
+                                 "it is reserved unless the RESEND names a "
+                                 "close or a held opening statement (R6, R43)"
+                                 % (self.kind, self.held_open))
         if self.mask == 0:
             raise MalformedError("RESEND with an empty missing-frame mask "
                                  "(R6; not counted against the RESEND cap)")
 
     def payload(self) -> bytes:
         return bytes([(self.kind << 6) | (self.toggle << 5)
-                      | (self.slot << 4)]) + _le(self.mask, 4)
+                      | (self.slot << 4) | (self.held_open << 3)]) + \
+            _le(self.mask, 4)
 
     @classmethod
     def decode(cls, payload) -> "Resend":
         payload = _exact(payload, 5, "RESEND payload")
-        if payload[0] & 0x0F:
-            raise MalformedError("RESEND byte 0 bits 3..0 are reserved")
+        if payload[0] & 0x07:
+            raise MalformedError("RESEND byte 0 bits 2..0 are reserved")
         return cls(payload[0] >> 6, (payload[0] >> 5) & 1, (payload[0] >> 4) & 1,
-                   _rd(payload, 1, 4))
+                   _rd(payload, 1, 4), (payload[0] >> 3) & 1)
 
     def frames(self) -> list:
         """The frame indices the mask names, in index order."""
