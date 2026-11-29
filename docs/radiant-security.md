@@ -3882,7 +3882,9 @@ close.
 
 - **The server stays at most six counters ahead** of the last one the device
   has confirmed by an echo, a T-change notice or a close. Past that it repeats
-  the pending frame. Eight unconfirmed advances would leave the device's window
+  **its most recently sent frame**, never an older unconfirmed one. The device
+  may already have accepted later counters, and an older frame would then
+  fail its MAC and be charged against `F_dev`. Eight unconfirmed advances would leave the device's window
   and lock the control channel until the idle timeout.
 - **One set T at a time.** The server sends no second set T while the first is
   unconfirmed (so T has at most two candidates), and sends no set T before the
