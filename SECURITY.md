@@ -140,8 +140,9 @@ scoped there. One release image carries it:
 `apps/dongle/security.conf`). It compiles `X_AUTH`, `X_CONF` and the
 `0xF1`-`0xF4` host messages, all off until a host configures a channel; it
 does not compile X25519 pairing, compat attestation or device provenance,
-and release CI asserts each of those off. Device provenance (`CONFIG_RADIANT_SEC_PROVENANCE`) is a node feature,
-default off, and is in no release image.
+and release CI asserts each of those off. Device provenance
+(`CONFIG_RADIANT_SEC_PROVENANCE`) is a node feature, default off, and is in
+no release image.
 
 Two things that are easy to assume and are not true:
 

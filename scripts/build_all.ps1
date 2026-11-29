@@ -603,6 +603,31 @@ try {
         if ($cfg | Where-Object { $_ -match '^CONFIG_RADIANT_SEC_PROVENANCE=' }) {
             throw "$($t.artifact): CONFIG_RADIANT_SEC_PROVENANCE is set in a dongle build"
         }
+        # And in the ELF: no defined symbol naming provenance; no psa_ or
+        # ocrypto symbol except on nRF54L, which links PSA by default. No debug
+        # lock; the release rows read back '# CONFIG_NRF_APPROTECT_LOCK is not
+        # set'. The same checks as release.yml's build-core step.
+        if (-not $script:nmTool) {
+            $found = Get-Command 'arm-zephyr-eabi-nm.exe' -ErrorAction SilentlyContinue
+            $script:nmTool = if ($found) { $found.Source } else {
+                @(Get-ChildItem 'C:\ncs\toolchains' -Recurse -Filter 'arm-zephyr-eabi-nm.exe' -ErrorAction SilentlyContinue | Select-Object -First 1)[0].FullName
+            }
+            if (-not $script:nmTool) { throw "cannot find arm-zephyr-eabi-nm.exe; run from an env.ps1 session" }
+        }
+        $elfPath = Join-Path $out "$imageName\zephyr\zephyr.elf"
+        $syms = @(& $script:nmTool --defined-only $elfPath | ForEach-Object { (-split $_)[-1] })
+        if ($syms.Count -eq 0) { throw "$($t.artifact): no symbols read from $elfPath" }
+        $bad = @($syms | Where-Object { $_ -match '(?i)provenance' })
+        if (-not ($cfg | Where-Object { $_ -ceq 'CONFIG_SOC_SERIES_NRF54L=y' })) {
+            $bad += @($syms | Where-Object { $_ -cmatch '^psa_|ocrypto' })
+        }
+        if ($bad) { throw "$($t.artifact): forbidden symbol(s) in a dongle image: $($bad -join ', ')" }
+        if ($cfg | Where-Object { $_ -match '^CONFIG_NRF_(SECURE_)?APPROTECT_LOCK=y' }) {
+            throw "$($t.artifact): a debug lock is enabled"
+        }
+        if ($t.release -and -not ($cfg | Where-Object { $_ -ceq '# CONFIG_NRF_APPROTECT_LOCK is not set' })) {
+            throw "$($t.artifact): expected '# CONFIG_NRF_APPROTECT_LOCK is not set' in .config"
+        }
 
         $halNote = if ($Backend -eq 'core') { ", $rowRadiant HAL" } else { '' }
         Write-Host ("  ok: links at 0x{0:x}, {1} transport, {2} radio{3}" -f $offset, $got, $Backend, $halNote)
