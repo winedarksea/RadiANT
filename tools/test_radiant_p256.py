@@ -1226,5 +1226,22 @@ class TestHkdf(unittest.TestCase):
             p256.hkdf_expand(bytes(31), b"", 32)
 
 
+def published_public_keys() -> dict:
+    """{compressed public key: name} for every private scalar this file
+    publishes (RFC 6979's x, CAVP CDH dIUT, Wycheproof ECDH private keys).
+    Registered in tools/ant_provenance_devkeys.py's generator list, so the
+    provenance verifier refuses every one of them in competition mode."""
+    scalars = [("rfc6979 x", RFC6979_X)]
+    scalars += [("cavp cdh %d dIUT" % row[0], int(row[3], 16))
+                for row in CAVP_CDH_P256]
+    scalars += [("wycheproof ecdh %d" % row[0], int(row[3], 16))
+                for row in WYCHEPROOF_ECDH_P256_ECPOINT]
+    out = {}
+    for name, d in scalars:
+        if 1 <= d < N:
+            out.setdefault(p256.encode_compressed(p256.public_key(d)), name)
+    return out
+
+
 if __name__ == "__main__":
     unittest.main()
