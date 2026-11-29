@@ -488,6 +488,34 @@ def schedules_c(s: dict) -> str:
     return "\n".join(out)
 
 
+# ── energy.json ────────────────────────────────────────────────────────────
+
+
+def energy_c(d: dict) -> str:
+    out = []
+    for i, c in enumerate(d["cases"]):
+        out.append("static const struct pv1_energy_seg pv1_en%d_seg[%d] PV1_UNUSED = {"
+                   % (i, len(c["segments"])))
+        for g in c["segments"]:
+            out.append("\t{ %du, %du, %du, %du }," % (
+                g["count"], g["dt"], g["value"], g.get("gap", 0)))
+        out.append("};")
+        out.append("static const struct pv1_energy_query pv1_en%d_q[%d] PV1_UNUSED = {"
+                   % (i, len(c["queries"])))
+        for x, e in c["queries"]:
+            out.append("\t{ %du, %du }," % (x, e))
+        out.append("};")
+    out.append("#define PV1_ENERGY_CASES %d" % len(d["cases"]))
+    out.append("static const struct pv1_energy_case pv1_energy_cases[PV1_ENERGY_CASES] "
+               "PV1_UNUSED = {")
+    for i, c in enumerate(d["cases"]):
+        out.append("\t{ \"%s\", pv1_en%d_seg, %d, pv1_en%d_q, %d, %duLL }," % (
+            c["name"], i, len(c["segments"]), i, len(c["queries"]),
+            c["raw_total"]))
+    out.append("};")
+    return "\n".join(out)
+
+
 # ── The header ─────────────────────────────────────────────────────────────
 
 HEAD = """/* SPDX-License-Identifier: Apache-2.0 */
@@ -520,7 +548,7 @@ def build() -> str:
     transport = load("transport.json")
     latch = load("latch.json")
     schedules = load("schedules.json")
-    load("energy.json")                      # frozen check only (6b)
+    energy = load("energy.json")
     parts = [HEAD]
     parts.append("enum pv1_op {\n%s\n};\n" % "\n".join(
         "\tPV1_%s = %d," % (n, i) for i, n in enumerate(OPS)))
@@ -594,6 +622,26 @@ struct pv1_mac {
 \tuint8_t  tag[16];
 };
 
+/* energy.json: `count` updates of `dt` ticks at `value`, after `gap`
+ * uncredited ticks; E(x) in whole joules (or centimetres). */
+struct pv1_energy_seg {
+\tuint32_t count, dt, value, gap;
+};
+
+struct pv1_energy_query {
+\tuint64_t x;
+\tuint32_t e;
+};
+
+struct pv1_energy_case {
+\tconst char *name;
+\tconst struct pv1_energy_seg *seg;
+\tuint8_t nseg;
+\tconst struct pv1_energy_query *q;
+\tuint8_t nq;
+\tuint64_t raw_total;
+};
+
 struct pv1_fec_case {
 \tuint32_t step_message;
 \tconst char *pages;
@@ -626,6 +674,10 @@ struct pv1_fec_case {
     parts.append("#if defined(PV1_WANT_SCHEDULES)")
     parts.append(schedules_c(schedules))
     parts.append("#endif /* PV1_WANT_SCHEDULES */")
+    parts.append("\n/* ── energy.json ── */\n")
+    parts.append("#if defined(PV1_WANT_ENERGY)")
+    parts.append(energy_c(energy))
+    parts.append("#endif /* PV1_WANT_ENERGY */")
     parts.append("\n#endif /* PROV_SET1_VECTORS_H_ */\n")
     return "\n".join(parts)
 
