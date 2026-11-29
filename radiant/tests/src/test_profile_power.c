@@ -603,6 +603,38 @@ ZTEST(radiant_profile_power, test_an_installed_client_that_declines_costs_nothin
 
 /* ═══ Every permitted slot claimed ══════════════════════════════════════ */
 
+/* Both neighbours of a client page are page 0x10, so a client page shares a
+ * window of four with page 80 (from m = 116) or page 81 (from m = 2) but
+ * never both, and never with page 82. */
+static void assert_client_neighbours_std(void)
+{
+	for (uint32_t s = 0u; s < r.n; s++) {
+		if (!is_client(s)) {
+			continue;
+		}
+		if (s > 0u) {
+			zassert_equal(PAGE_STD, r.body[s - 1u][0], "before client %u", s);
+		}
+		if (s + 1u < r.n) {
+			zassert_equal(PAGE_STD, r.body[s + 1u][0], "after client %u", s);
+		}
+		for (uint32_t w = (s >= 3u) ? s - 3u : 0u; w <= s && w + 3u < r.n; w++) {
+			bool p80 = false;
+			bool p81 = false;
+
+			for (uint32_t k = 0u; k < 4u; k++) {
+				uint8_t pg = r.body[w + k][0];
+
+				p80 = p80 || pg == RADIANT_PROFILE_COMMON_PAGE_80;
+				p81 = p81 || pg == RADIANT_PROFILE_COMMON_PAGE_81;
+				zassert_not_equal(RADIANT_PROFILE_COMMON_PAGE_82, pg,
+						  "client %u window %u", s, w);
+			}
+			zassert_false(p80 && p81, "client %u window %u", s, w);
+		}
+	}
+}
+
 /* Everything 12.3.12 asks of a saturated run, on one run. */
 static void assert_saturated(uint32_t start)
 {
@@ -610,6 +642,7 @@ static void assert_saturated(uint32_t start)
 	assert_twice_in_four();               /* C2 */
 	assert_common_pages_in_place();       /* C3 */
 	assert_rest_is_std();                 /* C5 */
+	assert_client_neighbours_std();
 	assert_exactly_one_in_four(start);
 	assert_sent_accounting();
 	zassert_true(worst_gap(PAGE_STD) <= RADIANT_PROFILE_POWER_EXT_MAX_GAP_STD);
@@ -856,20 +889,25 @@ static void assert_against_off_run(void)
 	}
 	assert_spacing_on_written();
 	assert_common_pages_in_place();
-	/* The gap: three slots, or the off run's own when page 82 lands
-	 * beside the 80/81 pair (0x10, 82, 80, 81, 0x10: four slots, 0.999 s,
-	 * on master today, 12.3.12's known issue). Provenance never widens it. */
+	/* 12.3.12's gap rule: no power-page gap above the provenance-off
+	 * run's longest, and none above three slots (so none above 1.00 s)
+	 * where that run has none above three. Page 82 beside the 80/81 pair
+	 * gives four on master today (0x10, 82, 80, 81, 0x10), which C3
+	 * keeps. */
 	{
 		uint32_t on = worst_gap(PAGE_STD);
 		uint32_t off = worst_gap_in(&r_off, PAGE_STD);
 
-		zassert_true(on <= MAX(RADIANT_PROFILE_POWER_EXT_MAX_GAP_STD, off),
-			     "gap %u, off run %u", on, off);
-		zassert_true(on * RADIANT_PROFILE_POWER_PERIOD <= ONE_SECOND_COUNTS);
-		if (p82_every == 0u) {
+		zassert_true(on <= off, "gap %u, off run %u", on, off);
+		if (off <= RADIANT_PROFILE_POWER_EXT_MAX_GAP_STD) {
 			zassert_true(on <= RADIANT_PROFILE_POWER_EXT_MAX_GAP_STD);
+			zassert_true(on * RADIANT_PROFILE_POWER_PERIOD <= ONE_SECOND_COUNTS);
+		}
+		if (p82_every == 0u) {
+			zassert_equal(RADIANT_PROFILE_POWER_EXT_MAX_GAP_STD, off);
 		}
 	}
+	assert_client_neighbours_std();
 }
 
 ZTEST(radiant_profile_power, test_page_82_keeps_its_slots_and_its_distance)
