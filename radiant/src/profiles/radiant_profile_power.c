@@ -203,6 +203,7 @@ int radiant_profile_power_init(struct radiant_profile_power *pw,
 	/* No client page has ever been on the air: the first permitted slot
 	 * is the first one offered. */
 	pw->ext_age = UINT8_MAX;
+	pw->p82_age = UINT8_MAX;
 
 	return radiant_profile_sched_init(&pw->sched, &sched_cfg);
 }
@@ -368,6 +369,48 @@ static bool power_ext_near_pair(uint32_t m)
 	       m < RADIANT_PROFILE_POWER_EXT_PAIR_GUARD;
 }
 
+/*
+ * C2 and C3 around page 82. With provenance off the engine asks
+ * page_82_due() on every slot that is not page 80's or 81's, so page 82
+ * falls on every common_82_every-th such slot. A client slot skips that
+ * question, so the engine's count is advanced here for it (see
+ * power_ext_next()), and a client is never offered the slot page 82 is due
+ * in nor any slot within RADIANT_PROFILE_POWER_EXT_82_GUARD of one: page 82
+ * keeps its provenance-off slot, and no window of four holds page 82 and a
+ * client page together.
+ */
+static bool power_ext_near_82(const struct radiant_profile_power *pw, uint32_t m)
+{
+	uint16_t every = pw->sched.cfg.common_82_every;
+	uint32_t left;
+	uint32_t count = 0u;
+
+	if (pw->sched.cfg.common_82 == NULL || every == 0u) {
+		return false;
+	}
+	/* One behind: p82_age slots since the last page 82. */
+	if (pw->p82_age <= RADIANT_PROFILE_POWER_EXT_82_GUARD) {
+		return true;
+	}
+	/* Ahead: page 82 is due on the left-th slot from here (this one
+	 * first) that is not page 80's or 81's. */
+	left = (pw->sched.data_since_82 < every) ? (uint32_t)(every - pw->sched.data_since_82)
+						 : 1u;
+	for (uint32_t i = 0u; i <= RADIANT_PROFILE_POWER_EXT_82_GUARD; i++) {
+		uint32_t mi = (m + i) % RADIANT_PROFILE_TLM_CYCLE;
+
+		if (mi == RADIANT_PROFILE_TLM_SLOT_PAGE_80 ||
+		    mi == RADIANT_PROFILE_TLM_SLOT_PAGE_81) {
+			continue;
+		}
+		count++;
+		if (count >= left) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void radiant_profile_power_set_cal_pending(struct radiant_profile_power *pw, bool pending)
 {
 	if (pw == NULL) {
@@ -406,6 +449,9 @@ static enum radiant_profile_slot_kind power_ext_next(struct radiant_profile_powe
 	bool                           cal_held;
 
 	pw->in_next = true;
+	if (pw->p82_age != UINT8_MAX) {
+		pw->p82_age++;
+	}
 
 	/* The caller said nothing about the last slot: count it as sent. */
 	if (pw->slot_open) {
@@ -423,6 +469,7 @@ static enum radiant_profile_slot_kind power_ext_next(struct radiant_profile_powe
 	 * so this slot is ext_age + 1 after it. C2: not beside the 80/81
 	 * pair. */
 	pw->ext_offer = pw->have_ext && !cal_held && !power_ext_near_pair(m) &&
+			!power_ext_near_82(pw, m) &&
 			(uint32_t)pw->ext_age + 1u >= RADIANT_PROFILE_POWER_EXT_SPACING;
 	pw->ext_claimed = false;
 	pw->ext_rejected = false;
@@ -431,6 +478,16 @@ static enum radiant_profile_slot_kind power_ext_next(struct radiant_profile_powe
 
 	pw->ext_offer = false;
 	pw->slot_ext = pw->ext_claimed && kind == RADIANT_PROFILE_SLOT_CLIENT;
+	if (kind == RADIANT_PROFILE_SLOT_COMMON_82) {
+		pw->p82_age = 0u;
+	}
+	if (pw->slot_ext && pw->sched.cfg.common_82 != NULL &&
+	    pw->sched.cfg.common_82_every != 0u) {
+		/* C3: the engine skipped page_82_due() for the client's slot;
+		 * count it as the provenance-off engine would have. Never the
+		 * due slot itself, which the client is not offered. */
+		pw->sched.data_since_82++;
+	}
 	pw->slot_notify = pw->slot_ext;
 	pw->slot_open = true;
 	pw->ext_claimed = false;

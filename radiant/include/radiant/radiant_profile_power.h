@@ -112,21 +112,27 @@ struct radiant_profile_power_cfg {
  *   C1  A client page in slot s means none in s+1, s+2 and s+3: at most one
  *       in any four consecutive slots, never two back to back. A SLIDING
  *       rule, not blocks of four, which would let two sit two slots apart.
- *   C2  Page 0x10 at least twice in any four consecutive slots (the
- *       profile's own rule). With pages 80 and 81 fixed, that means no
- *       client page at m = 117, 118, 0 or 1.
- *   C3  Pages 80 and 81 keep m = 119 and 120: the engine never offers them.
- *   C4  No client page while a calibration response is pending, nor for
- *       three slots after one (radiant_profile_power_set_cal_pending()), so a
- *       calibration response gets no added delay.
- *   C5  A slot the client declines, or may not have, goes to the rotation.
+ *   C2  A client page never leaves a window of four slots with fewer than
+ *       two page 0x10 where the provenance-off device has two: no client
+ *       page at m = 117, 118, 0 or 1 (beside pages 80 and 81), nor within
+ *       three slots before or after a page 82.
+ *   C3  Every other page keeps its provenance-off slot: pages 80 and 81 at
+ *       m = 119 and 120 (the engine never offers them), page 82 on the same
+ *       schedule (its count advances over client slots too), calibration
+ *       responses (C4). A client page only ever replaces a page 0x10.
+ *   C4  No client page during a calibration exchange: from the request
+ *       until three slots after the last response page
+ *       (radiant_profile_power_set_cal_pending()).
+ *   C5  A slot the client declines, or may not have, carries what it
+ *       carries with provenance off.
  *
  * What follows, with the only rotation the seam accepts (page 0x10 alone; a
  * torque rotation is refused at radiant_profile_power_set_ext(), 12.3.12): no
  * run of three slots without page 0x10, so the worst gap is three slots, the
  * 80/81 pair itself, as with no client: 3 x 8182 / 32768 s = 0.749 s, under
  * the decision gate's 1.00 s ceiling. At most 29 client pages a cycle
- * (m = 2, 6, ..., 114); page 0x10 at >= 2.98 Hz over a cycle.
+ * (m = 2, 6, ..., 114), fewer with page 82; page 0x10 at >= 2.979 Hz over a
+ * cycle without page 82, >= 2.913 Hz with it once every 61 messages.
  *
  * These are decisions, not tunables: no Kconfig.
  */
@@ -137,6 +143,9 @@ struct radiant_profile_power_cfg {
 /* C2: no client page this close to the 80/81 pair - m = 117 and 118 before
  * it, m = 0 and 1 after it. */
 #define RADIANT_PROFILE_POWER_EXT_PAIR_GUARD 2u
+
+/* C2: no client page within this many slots of a page 82. */
+#define RADIANT_PROFILE_POWER_EXT_82_GUARD 3u
 
 /* C4: slots after a calibration response in which no client page goes out. */
 #define RADIANT_PROFILE_POWER_EXT_CAL_HOLD 3u
@@ -224,6 +233,8 @@ struct radiant_profile_power {
 	 * after the last one. */
 	bool    cal_pending;
 	uint8_t cal_hold;
+	/* C2: slots since the last page 82, saturating. */
+	uint8_t p82_age;
 
 	/* Page 0x10. */
 	uint8_t  event_count;
