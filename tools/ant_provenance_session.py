@@ -49,6 +49,9 @@ WHAT IT DECIDES (device side only; the verifier's rules are 4b-verifier's):
   * R73 §12.1.10: when a slot is released or ends by a terminal notice,
     every queued page of that slot is dropped except the terminal notice's
     copies.
+  * R76 §12.1.9 / §12.3.8: a session holds at most one queued state
+    notice; a newer one replaces an older one still queued and gets its
+    full first-time copies.
 
 THE API FOR THE VERIFIER CROSS-CHECK (stable; 4b-verifier drives it):
 
@@ -119,6 +122,7 @@ THE API FOR THE VERIFIER CROSS-CHECK (stable; 4b-verifier drives it):
     checkpoint       [slot, tick, T code, accumulator, epoch]
     checkpoint_refused [slot, tick]          (the transport refused it)
     state            [slot, epoch, first affected tick]
+    state_replaced   [slot, older state notices dropped] (R76 §12.1.9)
     accepted         [slot, "keepalive" | "close", counter, device time]
                      or [slot, "set_t", counter, requested T code]
     t_change         [slot, counter, named T code, refused 0/1, eff tick]
@@ -523,6 +527,18 @@ class SessionLayer(model.SessionHooks):
                 s.epoch_seen = latched.epoch
                 eff = latched.settings.first_affected_tick
                 m = pv.StateInput(s.slot, eff, latched.epoch)
+                # R76 §12.1.9 / §12.3.8: a session holds at most one queued
+                # state notice. A newer one replaces an older one still
+                # queued (copies left to send), and gets its full set of
+                # first-time copies, so the backlog cannot grow however
+                # fast the epoch bumps.
+                old = [q for q in tr.queue
+                       if q.slot == s.slot and q.kind == "state"]
+                if old:
+                    tr.queue = [q for q in tr.queue
+                                if not any(q is o for o in old)]
+                    self._note(latched.at, "state_replaced",
+                               [s.slot, len(old)])
                 tr.queue_notice(s.slot, "state",
                                 pv.notice_page(s.keys.k_d2v, m), latched.at)
                 self._note(latched.at, "state", [s.slot, latched.epoch, eff])

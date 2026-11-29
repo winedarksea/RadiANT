@@ -969,6 +969,49 @@ class EpochAndLatch(unittest.TestCase):
         r.connect(c)
         return r, c
 
+    def test_state_notices_coalesce_under_rapid_calibrations(self):
+        """R76 §12.1.9 / §12.3.8: an over-the-air calibration every 2 s
+        (one epoch bump per boundary) with no provenance slot offered: the
+        session holds one queued state notice, the newest (epoch 10, first
+        affected tick 15 + 10), with all 4 copies still to send; when slots
+        come, only it goes out, 4 times."""
+        r, c = self.opened()
+        r.run_to(30 * S)                         # B(15); start notice done
+        m = r.mark()
+        for k in range(10):
+            r.dev.calibrate(r.t + 10, 3, over_air=True)
+            r.run_to((15 + k + 1) * TICK, offer=False)
+        q = [x for x in r.tr.queue if x.slot == 0 and x.kind == "state"]
+        newest = c.page(pv.StateInput(0, 25, 10))
+        self.assertEqual([(x.page, x.copies, x.sent) for x in q],
+                         [(newest, 4, 0)])
+        self.assertEqual(len(r.events("state")), 10)
+        self.assertEqual(len(r.events("state_replaced")), 9)
+        r.step(12)
+        notices = [p for p in r.sent(m) if p[0] == 0xF5
+                   and p[1] & 0xB0 == 0x80]          # type 0: state
+        self.assertEqual(notices, [newest] * 4)
+
+    def test_newer_state_notice_replaces_a_partly_sent_one(self):
+        """R76: one copy of the epoch-1 notice is sent, then epoch 2 is
+        seen; the epoch-1 notice sends no more copies and epoch 2 gets its
+        full 4."""
+        r, c = self.opened()
+        r.run_to(30 * S)
+        r.dev.change(r.t + 10, left_gain=10050)        # epoch 1 from 16
+        r.run_to(16 * TICK, offer=False)               # raised at B(16)
+        first = c.page(pv.StateInput(0, 16, 1))
+        m = r.mark()
+        while first not in r.sent(m):                  # its first copy
+            r.step()
+        self.assertEqual(r.sent(m).count(first), 1)
+        r.dev.change(r.t + 10, left_gain=10100)        # epoch 2 from 17
+        r.run_to(17 * TICK, offer=False)
+        r.step(12)
+        sent = r.sent(m)
+        second = c.page(pv.StateInput(0, 17, 2))
+        self.assertEqual((sent.count(first), sent.count(second)), (1, 4))
+
     def test_state_notice_at_first_affected_tick_one_per_boundary(self):
         """Two changes inside tick 33: one bump (epoch 1, first affected
         tick 34), one state notice raised at B(34); the checkpoint at 40
