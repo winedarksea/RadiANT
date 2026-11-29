@@ -4826,6 +4826,14 @@ context hash preimage).
   RESEND or a repeat of the same object.
 - **Each frame is sent once, in index order.** Loss is repaired by RESEND, which
   re-sends exactly the frames its mask names, in index order.
+- **A RESEND never delays a first pass.** While an object's first pass has
+  unsent frames, those frames go first, in index order. Frames a RESEND names
+  are sent after the first pass ends. When a RESEND arrives during the first
+  pass, the named frames already sent are queued behind the pass. The named
+  frames not yet sent are ignored, because the pass sends them anyway, and
+  they are not reordered.
+  Otherwise one unauthenticated RESEND per slot naming frame 0 would hold a
+  signed close in its first pass for ever, and its hold would never start.
 
 **Status frame** (kind 2, toggle 0, index 0): `[2]` status, `[3]` op and
 transfer id of the request answered (the request frame's byte `[2]`), `[4]`
@@ -4873,6 +4881,12 @@ compatibility); the frame is not malformed.
   - *Requested:* a session-control close is authenticated, so it is never
     BUSY. It pre-empts an object being sent, except another slot's close, which
     it queues behind; and its signature is outside the signature rate limit.
+  - *Two closes:* a close's first pass ranks before any RESEND frames of the
+    other slot's close. RESEND frames of the two held closes are sent
+    alternately, one frame from each, when both have frames waiting. So
+    unauthenticated RESENDs of one held close, which the RESEND cap does not
+    limit, can neither push the other close's first pass past its hold nor
+    starve its repair.
 - **The opening statement is also held per slot**, like a close, in a
   statement buffer of its own. Another request does not evict it. It uses
   the general hold above (30 s after its last emitted frame, capped at 5 min),
