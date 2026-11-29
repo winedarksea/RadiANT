@@ -2194,6 +2194,7 @@ ZTEST(provenance, test_an_off_curve_open_is_malformed_before_busy_or_rate_limite
 			       (RADIANT_SEC_PROV_OP_OPEN_SESSION << 4) | 2u,
 			       RADIANT_SEC_PROV_NS_MALFORMED));
 	/* Inside the open window: malformed, not RATE_LIMITED. */
+	k_sleep(K_SECONDS(3)); /* the refused open took the request bucket */
 	open_and_finish(3u, 0u);
 	k_sleep(K_SECONDS(3));
 	pt_open(4u, bad, 3u, ctx15);
