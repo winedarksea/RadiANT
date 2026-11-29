@@ -2324,12 +2324,16 @@ jobs:
               CONFIG_RADIANT_ACK_FAULTS=y
               # CONFIG_RADIANT_SEC_PROVENANCE is not set
               # CONFIG_TRAINER_POWER_CHANNEL is not set
+          # Device provenance is on by default in the plain trainer
+          # (provenance package 6b, ADR 0026, provisional), serving on 0x0B.
           - name: "trainer: FE-C + Bicycle Power sim, plain (nRF54L15)"
             board: nrf54l15dk/nrf54l15/cpuapp
             image_conf: ""
             assert_symbols: |
               # CONFIG_RADIANT_ACK_FAULTS is not set
-              # CONFIG_RADIANT_SEC_PROVENANCE is not set
+              CONFIG_RADIANT_SEC_PROVENANCE=y
+              CONFIG_RADIANT_SEC_PROVENANCE_PSA=y
+              CONFIG_TRAINER_PROVENANCE_SERVE_POWER=y
               CONFIG_TRAINER_POWER_CHANNEL=y
 
     steps:
@@ -2413,7 +2417,9 @@ jobs:
   # apps/power_meter: a simulated ANT+ Bicycle Power (0x0B) sensor with a
   # time-synchronous power-only mode and an event-synchronous crank torque
   # mode (provenance package 6a). Build-verified on both DKs: the nrf backend,
-  # no BLE and no MPSL gate, device provenance off by default.
+  # no BLE and no MPSL gate, device provenance ON by default (package 6b,
+  # ADR 0026, provisional) with its settings backend, and what provenance
+  # costs it reported against the same image built with no_provenance.conf.
   build-power-meter:
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
@@ -2478,7 +2484,39 @@ jobs:
             # CONFIG_BT is not set
             # CONFIG_MPSL is not set
             # CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL is not set
-            absent:CONFIG_RADIANT_SEC_PROVENANCE
+            CONFIG_RADIANT_SEC_PROVENANCE=y
+            CONFIG_RADIANT_SEC_PROVENANCE_PSA=y
+            CONFIG_RADIANT_NODE_NVM_SETTINGS=y
+            CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT=4
+
+      # What provenance costs the meter, reported (no ceiling yet: the
+      # trainer row in the zero-cost job carries the gated ceilings). The
+      # off build is the meter as it was before package 6b: no radiant_sec,
+      # no settings backend.
+      - name: Resolve arm-zephyr-eabi binutils
+        id: binutils
+        uses: ./app/.github/actions/arm-binutils
+
+      - name: Report what provenance costs the power meter
+        env:
+          BOARD: ${{ matrix.board }}
+          SIZE: ${{ steps.binutils.outputs.size }}
+        run: |
+          set -euo pipefail
+          west build app/apps/power_meter -b "${BOARD}" -d build-off -p always -- \
+            -DRADIANT_BACKEND=nrf -Dpower_meter_EXTRA_CONF_FILE=no_provenance.conf
+          cfg="$(find build-off -name .config -path '*/power_meter/*' -print -quit)"
+          if grep -q '^CONFIG_RADIANT_SEC_PROVENANCE=y' "${cfg}"; then
+            echo "::error::no_provenance.conf left provenance on"
+            exit 1
+          fi
+          sz() {
+            "${SIZE}" "$(find "$1" -name zephyr.elf -path '*/power_meter/*' -print -quit)" |
+              awk 'NR == 2 { print $1 + $2, $2 + $3 }'
+          }
+          read -r f0 r0 < <(sz build-off)
+          read -r f1 r1 < <(sz build)
+          echo "${BOARD}: provenance costs the power meter +$(( f1 - f0 )) B flash, +$(( r1 - r0 )) B RAM"
 
   # The governing constraint of the security feature, as a job rather than as a
   # claim in a comment.
