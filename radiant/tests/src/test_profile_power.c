@@ -169,6 +169,10 @@ static struct radiant_profile_power_ext tc_ext(struct test_client *c)
 
 /* ── The master and the runner ───────────────────────────────────────── */
 
+/* Page 82 every N messages (the profile's 0 = never), for the next
+ * power_cfg(); before_each() resets it to never. */
+static uint16_t p82_every;
+
 static void power_cfg(struct radiant_profile_power_cfg *cfg, bool torque)
 {
 	memset(cfg, 0, sizeof(*cfg));
@@ -180,6 +184,9 @@ static void power_cfg(struct radiant_profile_power_cfg *cfg, bool torque)
 	cfg->id.serial_number = RADIANT_PROFILE_COMMON_INVALID_U32;
 	cfg->pages[0] = PAGE_STD;
 	cfg->n_pages = 1u;
+	cfg->common_82_every = p82_every;
+	cfg->battery.operating_time = 0x123456u;
+	cfg->battery.coarse_voltage = 3u;
 	if (torque) {
 		cfg->pages[1] = RADIANT_PROFILE_POWER_PAGE_CRANK_TORQUE;
 		cfg->n_pages = 2u;
@@ -212,6 +219,7 @@ struct run {
 };
 
 static struct run r;
+static struct run r_off; /* the provenance-off run of the same length */
 static uint32_t refuse_until;
 
 static void run(struct radiant_profile_power *pw, uint32_t slots,
@@ -456,6 +464,7 @@ static void before_each(void *f)
 	cur_slot = 0u;
 	rng = 0x2B2Bu;
 	refuse_until = 0u;
+	p82_every = 0u;
 }
 
 ZTEST_SUITE(radiant_profile_power, NULL, NULL, before_each, NULL, NULL);
@@ -794,6 +803,140 @@ ZTEST(radiant_profile_power, test_a_torque_rotation_is_refused)
 
 	power_up(&pw, false);
 	zassert_ok(radiant_profile_power_set_ext(&pw, &ext));
+}
+
+/* ═══ Page 82: every other page keeps its provenance-off slot ════════════ */
+
+/*
+ * C2 and C3 with page 82 enabled, against a provenance-off run of the same
+ * length: every slot without a client page byte-identical to the off run
+ * (page 82 included, so its schedule is the off schedule); every client page
+ * where the off run has page 0x10; no client page within three slots of a
+ * page 82 or beside the 80/81 pair; every window of four with two pages
+ * 0x10 wherever the off run has two; C1 and the 1.00 s gap.
+ */
+static void assert_against_off_run(void)
+{
+	zassert_equal(r_off.n, r.n);
+	for (uint32_t s = 0u; s < r.n; s++) {
+		if (!is_client(s)) {
+			zassert_mem_equal(r_off.body[s], r.body[s], 8u, "slot %u", s);
+			zassert_equal(r_off.kind[s], r.kind[s], "slot %u", s);
+			continue;
+		}
+		zassert_equal(PAGE_STD, r_off.body[s][0], "slot %u", s);
+		zassert_true(offerable(s), "slot %u", s);
+		for (uint32_t k = 0u; k <= RADIANT_PROFILE_POWER_EXT_82_GUARD; k++) {
+			if (s >= k) {
+				zassert_not_equal(RADIANT_PROFILE_COMMON_PAGE_82,
+						  r_off.body[s - k][0], "client %u, 82 at %u", s, s - k);
+			}
+			if (s + k < r.n) {
+				zassert_not_equal(RADIANT_PROFILE_COMMON_PAGE_82,
+						  r_off.body[s + k][0], "client %u, 82 at %u", s, s + k);
+			}
+		}
+	}
+	for (uint32_t s = 0u; s + 3u < r.n; s++) {
+		uint32_t on = 0u;
+		uint32_t off = 0u;
+
+		for (uint32_t k = 0u; k < 4u; k++) {
+			on += (r.body[s + k][0] == PAGE_STD) ? 1u : 0u;
+			off += (r_off.body[s + k][0] == PAGE_STD) ? 1u : 0u;
+		}
+		if (off >= 2u) {
+			zassert_true(on >= 2u, "window %u: %u, off run %u", s, on, off);
+		}
+	}
+	assert_spacing_on_written();
+	assert_common_pages_in_place();
+	zassert_true(worst_gap(PAGE_STD) <= RADIANT_PROFILE_POWER_EXT_MAX_GAP_STD);
+	zassert_true(worst_gap(PAGE_STD) * RADIANT_PROFILE_POWER_PERIOD <= ONE_SECOND_COUNTS);
+}
+
+ZTEST(radiant_profile_power, test_page_82_keeps_its_slots_and_its_distance)
+{
+	static const uint16_t everies[] = { 0u, 61u, 30u, 13u };
+	struct radiant_profile_power     pw;
+	struct radiant_profile_power_ext ext;
+
+	for (size_t e = 0u; e < ARRAY_SIZE(everies); e++) {
+		uint32_t claimed_any = 0u;
+
+		p82_every = everies[e];
+		power_up(&pw, false);
+		run(&pw, LONG_RUN, TX_REPORT_OK);
+		memcpy(&r_off, &r, sizeof(r));
+		if (p82_every != 0u) {
+			uint32_t n82 = 0u;
+
+			for (uint32_t s = 0u; s < r_off.n; s++) {
+				n82 += (r_off.body[s][0] == RADIANT_PROFILE_COMMON_PAGE_82) ? 1u : 0u;
+			}
+			zassert_true(n82 > 0u);
+		}
+
+		/* Over more than 10,000 slots from slot 0, then from a sweep of
+		 * phases over a shorter run. */
+		power_up(&pw, false);
+		tc_reset(&tc, &pw, 0u);
+		ext = tc_ext(&tc);
+		zassert_ok(radiant_profile_power_set_ext(&pw, &ext));
+		run(&pw, LONG_RUN, TX_REPORT_OK);
+		assert_against_off_run();
+		for (uint32_t c = 0u; c < LONG_RUN / CYCLE; c++) {
+			uint32_t n = 0u;
+
+			for (uint32_t m = 0u; m < CYCLE; m++) {
+				n += is_client(c * CYCLE + m) ? 1u : 0u;
+			}
+			zassert_true(n <= RADIANT_PROFILE_POWER_EXT_MAX_PER_CYCLE);
+			if (p82_every == 0u) {
+				zassert_equal(RADIANT_PROFILE_POWER_EXT_MAX_PER_CYCLE, n);
+			}
+			claimed_any += n;
+		}
+		zassert_true(claimed_any > 0u, "every %u", p82_every);
+
+		for (uint32_t start = 0u; start < CYCLE; start += 7u) {
+			power_up(&pw, false);
+			run(&pw, RUN_SLOTS, TX_REPORT_OK);
+			memcpy(&r_off, &r, sizeof(r));
+
+			power_up(&pw, false);
+			tc_reset(&tc, &pw, start);
+			ext = tc_ext(&tc);
+			zassert_ok(radiant_profile_power_set_ext(&pw, &ext));
+			run(&pw, RUN_SLOTS, TX_REPORT_OK);
+			assert_against_off_run();
+		}
+	}
+}
+
+/* With a client claiming 70 % of its offers at random, page 82 still keeps
+ * every provenance-off slot: the count the engine skips on a client slot is
+ * made up, never doubled. */
+ZTEST(radiant_profile_power, test_page_82_keeps_its_slots_under_a_random_client)
+{
+	struct radiant_profile_power     pw;
+	struct radiant_profile_power_ext ext;
+
+	p82_every = 61u;
+	power_up(&pw, false);
+	run(&pw, LONG_RUN, TX_REPORT_OK);
+	memcpy(&r_off, &r, sizeof(r));
+
+	for (uint32_t seed = 1u; seed <= 4u; seed++) {
+		power_up(&pw, false);
+		tc_reset(&tc, &pw, 0u);
+		tc.permille = 700u;
+		ext = tc_ext(&tc);
+		zassert_ok(radiant_profile_power_set_ext(&pw, &ext));
+		rng = seed * 40503u;
+		run(&pw, LONG_RUN, TX_REPORT_OK);
+		assert_against_off_run();
+	}
 }
 
 /* ═══ sent() and the radio's verdict ═══════════════════════════════════ */
