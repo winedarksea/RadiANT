@@ -15,7 +15,9 @@ checker's provenance rule.
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -800,8 +802,10 @@ class TestResponses(unittest.TestCase):
                                  (kind, 1, subtype, obj))
 
     def test_padding_is_ignored(self):
-        kind, subtype, obj, _ = self.objects()[1]
+        # The certificate: 2 + 120 bytes in 21 frames leaves 4 padding bytes.
+        kind, subtype, obj, _ = self.objects()[0]
         frames = pv.split_object(kind, 0, subtype, obj)
+        self.assertEqual(frames[-1][4:8], bytes(4))
         last = bytearray(frames[-1])
         last[7] = 0xAA
         self.assertEqual(pv.join_object(frames[:-1] + [bytes(last)])[3], obj)
@@ -898,16 +902,12 @@ class TestRevocation(unittest.TestCase):
 
     def test_every_signed_field_flipped_breaks_the_signature(self):
         raw = revocation().encode()
-        for off in (0, 1, 3, 7, 11, 19, 21, 22, 26, 57, 58):
-            bad = flip(raw, off) if off != 19 else raw
-            if off == 19:
-                continue    # the count is checked by the length rule
+        # The count (bytes 19..20) is held by the length rule instead.
+        for off in (1, 3, 7, 11, 21, 22, 26, 57, 58):
+            bad = flip(raw, off)
             with self.subTest(off=off):
-                try:
-                    rl = pv.RevocationList.decode(bad)
-                except pv.ProvenanceError:
-                    continue
-                self.assertFalse(rl.verify(ROOT_PUB))
+                self.assertFalse(pv.RevocationList.decode(bad).verify(
+                    ROOT_PUB))
 
     def test_padded_identifiers_are_open(self):
         for kind in (3, 4):
@@ -1036,12 +1036,17 @@ class TestRecords(unittest.TestCase):
 # ── Generator ───────────────────────────────────────────────────────────────
 
 
+def quiet_main(argv):
+    with contextlib.redirect_stdout(io.StringIO()):
+        return gen.main(argv)
+
+
 class TestGenerator(unittest.TestCase):
     def test_deterministic(self):
         self.assertEqual(gen.build(), gen.build())
 
     def test_check_passes_on_the_committed_file(self):
-        self.assertEqual(gen.main(["--check"]), 0)
+        self.assertEqual(quiet_main(["--check"]), 0)
 
     def test_check_passes_on_a_crlf_copy_and_fails_when_edited(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1049,11 +1054,11 @@ class TestGenerator(unittest.TestCase):
             text = gen.build()
             with open(path, "wb") as fh:
                 fh.write(text.replace("\n", "\r\n").encode("utf-8"))
-            self.assertEqual(gen.main(["--check", "--output", path]), 0)
+            self.assertEqual(quiet_main(["--check", "--output", path]), 0)
             edited = text.replace("PROVISIONAL", "provisional", 1)
             with open(path, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write(edited)
-            self.assertEqual(gen.main(["--check", "--output", path]), 1)
+            self.assertEqual(quiet_main(["--check", "--output", path]), 1)
             # Change one hex digit of a signature line.
             lines = text.splitlines(True)
             idx = next(i for i, l in enumerate(lines)
@@ -1061,9 +1066,9 @@ class TestGenerator(unittest.TestCase):
             lines[idx] = lines[idx].replace("`f5", "`f4", 1)
             with open(path, "w", encoding="utf-8", newline="\n") as fh:
                 fh.write("".join(lines))
-            self.assertEqual(gen.main(["--check", "--output", path]), 1)
+            self.assertEqual(quiet_main(["--check", "--output", path]), 1)
             os.remove(path)
-            self.assertEqual(gen.main(["--check", "--output", path]), 1)
+            self.assertEqual(quiet_main(["--check", "--output", path]), 1)
 
     def test_provisional_values_are_explicit_inputs(self):
         text = gen.build()
