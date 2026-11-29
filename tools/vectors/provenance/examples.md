@@ -16,6 +16,7 @@ Every private key below is a **development example key** derived as `SHA-256("Ra
 | verifier-ephemeral | `5b8c7cafce1003744ca64185e63e455d4159c43aae41c3fb18b50b241c883045` | `0277099e779704fbceda14be61bac3b0d43e2f89aada9dcd54a15263d328131f85` | `5b33fa7a8464bba1` |
 | device-ephemeral | `8c6163a6d9312c327b2b4156d92e35074f611be250688818de506e2e4d7981af` | `0206e266ce591355a7f55f5ebebed9ea0947309837c7f7c200c234d846cf2a4447` | `6e52a91ac098f2b1` |
 | rollover-successor | `a409f475362ba7cf7064445fe96bb6f188095ebf3f207306caef81786f586b6a` | `02e53599178707f47847e05c32ac483585c51adf06041aad8359891159cc504de1` | `255d7818ad51dc45` |
+| treadmill-device | `cd6787fe19ed86aa897cbb81a18b99b3a1b27112f7d4a0388bcbb8b87bc2bb8d` | `0390ccbd26d4f5cea434b96395365691f8dc1a5399386e2404caedf252ac4c596c` | `e10dcc03052b3ee1` |
 
 ## 2. Domain labels (12.1.2)
 
@@ -182,6 +183,38 @@ b523a99f5c8b54518a94518f25cf34558009f2d3d3ceadeb37625722cfcaf903
 6a2b0af074d95149d3f380ec74a361b84b196a99ba1e
 ```
 
+### Treadmill (time and distance class), positive
+
+A separate device certificate (equipment type 3, FE-C only, serial 0x00BE1700, key `treadmill-device`) under the same batch; serving channel `77071105` (FE-C, device 0x0777).
+
+Treadmill device certificate (120 bytes):
+
+```
+01004dfd7e57c54c7955ff00010201020017be006426030390ccbd26d4f5cea4
+34b96395365691f8dc1a5399386e2404caedf252ac4c596c1792c0ce61126e2b
+5b8be5081d3b80416113e105f77e55ac3d94975f1ee8e460c4b47760b0e75aa6
+1a2388a8c9f83d2e0a77b7844fd62748ce5f12389efe9878
+```
+
+TBS_plain (140 bytes):
+
+```
+52616469414e54207076312073746174656d656e740000000000000000000000
+ce6c948ebdc72b41d9a71bbd2c07685310426ac322a5c790c436e154a0008236
+770711050002d5d89b37c0fba166ed181905f368e82603000907000000010000
+000104000101281126e803000090d0030000000000001027ffffff2804ffff80
+008000000000000000000000
+```
+
+Object (manifest || signature) (118 bytes):
+
+```
+03000907000000010000000104000101281126e803000090d003000000000000
+1027ffffff2804ffff8000800000000000000000000048e74df93730ca236c55
+a2f09567f9a6f2c23c95d08b478f3b8fd3c1039c6025c22ac38d52fa06c72f2b
+c2afafe1eea960ec1124c915a1402a807ad35b37b2b5
+```
+
 ## 6. Session open (12.1.6, 12.1.7)
 
 The granted T depends on provisional values (12.1.10 admission, 12.3.12); they are inputs to this example, not defaults it implies:
@@ -240,6 +273,33 @@ Object (manifest || device_eph_pub || session_byte || signature) (152 bytes):
 4c2fa2e059f4e3f77bda34e451d812d58d1639b7ff71e339
 ```
 
+### The same open from a simulated source (vouch bit 0, `label_stmt_neg`)
+
+Same inputs; only the manifest's vouch byte differs, so the label and the signature change. The session keys below are the positive open's.
+
+TBS_open (negative) (237 bytes):
+
+```
+52616469414e5420707631206e656761746976652073746174656d656e740000
+7d945a9c93b7c9b8aa5744e0645411992b70f537ba5eb6bc26b465da3ffaf58f
+34120b05010477099e779704fbceda14be61bac3b0d43e2f89aada9dcd54a152
+63d328131f8584809e8bff730fa9b458bf3563ad95b2f4769ecb0ed5f6790cb2
+48714c0147f4b58f986bd7b9a95981c9044f3c0fbd0101010700000006000000
+0104000101281126e903000060e4010034121105001027ffffff280b01800308
+02010000000000000000000206e266ce591355a7f55f5ebebed9ea0947309837
+c7f7c200c234d846cf2a444706
+```
+
+Object (negative) (152 bytes):
+
+```
+01010107000000060000000104000101281126e903000060e401003412110500
+1027ffffff280b0180030802010000000000000000000206e266ce591355a7f5
+5f5ebebed9ea0947309837c7f7c200c234d846cf2a4447064c3aa65cf7bad40a
+7b6639af4d42ec4e182a81127c874f14436667a4376ad21f4eb3ad6d48548e99
+07c7615ca10834ac7fe04698661e7bdf424bf6e53ed8f852
+```
+
 ### Derived keys
 
 Z = ECDH x-coordinate (32 bytes):
@@ -274,7 +334,7 @@ e6542bbe502d9f39b5ccd39e8d21871d
 
 ## 7. Checkpoints and notices (12.1.9, 12.3.7), slot 0, under K_d2v
 
-Each row: the MAC input, the full 128-bit tag, and the page `0xF5` (the tag's first four bytes in bytes [4..7]).
+One session in order: the start notice and first checkpoint, a state change, the answers to the control frames of section 8 (keepalive 1, set T 2 granted, set T 3 refused, close 4), then three alternative endings that would replace the close. Each row: the MAC input, the full 128-bit tag, and the page `0xF5` (the tag's first four bytes in bytes [4..7]).
 
 | Message | MAC input | Full tag | Page `0xF5` |
 |---|---|---|---|
@@ -282,12 +342,13 @@ Each row: the MAC input, the full 128-bit tag, and the page `0xF5` (the tag's fi
 | Start notice: counter 0, granted T code 3, effective tick 1008 | `07050200f003000003000000000000` | `07803720b6e75eb8cf2c3aed2c0e726a` | `f596f00307803720` |
 | State notice: epoch 2 from tick 1011 | `07050100f30300000200` | `6c7f33f0faf53fd3265b1722b427d37f` | `f580f3836c7f33f0` |
 | T-change notice, granted: counter 2, T code 2, effective tick 1016 | `07050200f803000002000002000000` | `a39c94892aebe1f2329868a6f1971a97` | `f594f803a39c9489` |
-| T-change notice, refused: counter 3, granted T = current code 2 | `07050200fc03000002010003000000` | `74cd14efc6d3403fbff213129f88467a` | `f59cfc0374cd14ef` |
+| T-change notice, refused: set T counter 3 (asked code 0), granted T = current code 2 | `07050200fc03000002010003000000` | `74cd14efc6d3403fbff213129f88467a` | `f59cfc0374cd14ef` |
 | Time echo: keepalive counter 1, device time 129189 | `0705030001000000a5f80100` | `185a457922df6fefb9ef093e9a2a1c8b` | `f5a3a5f8185a4579` |
+| Time echo: close counter 4, device time 135770 | `07050300040000005a120200` | `e0cfda9312ea9f4bbe8443fb0c7042c9` | `f5a85a12e0cfda93` |
 | Final page: close counter 4, device time 135770, 131,072 J, epoch 2 | `07050400040000005a120200000002000200` | `31295865e0271888d191515c6834275c` | `f5b2000031295865` |
-| Terminal notice, F_dev reached (end_reason 1), last tick 1100 | `070502004c040000020001ffffffff` | `0886e4d283cb96b7e541e045050a53e2` | `f5944c440886e4d2` |
-| Terminal notice, idle timeout (end_reason 2) | `070502004c040000020002ffffffff` | `718869b244ed691d98aeb671de2fc2b2` | `f5944c84718869b2` |
-| Terminal notice, 8 h lifetime (end_reason 3) | `070502004c040000020003ffffffff` | `f7f5db026dae38ab9b00e2ad85e4c86e` | `f5944cc4f7f5db02` |
+| Alternative ending, instead of the close: terminal notice, F_dev reached (end_reason 1), last tick 1056 | `0705020020040000020001ffffffff` | `bf42d92c1a7b1d37c40e91a9b66f2f88` | `f5942044bf42d92c` |
+| Alternative ending: terminal notice, idle timeout (end_reason 2) | `0705020020040000020002ffffffff` | `1b8623c1414ea108bb89e2cca4dde414` | `f59420841b8623c1` |
+| Alternative ending: terminal notice, 8 h lifetime (end_reason 3) | `0705020020040000020003ffffffff` | `51da6d1e563c606475f10ea0f9b8a8e7` | `f59420c451da6d1e` |
 
 ## 8. Session control (12.1.10, 12.3.3), slot 0, under K_v2d
 
@@ -297,7 +358,7 @@ Each row: the control MAC input, its full tag, and the SESSION_CTL request frame
 |---|---|---|---|---|
 | Keepalive, counter 1 | 4 | `070600000001000000` | `daf0375e5d89b3e631e9a93a13a42c1c` | `f6005401daf0375e` |
 | Set T to code 2, counter 2 | 5 | `070602000202000000` | `675a27b2d3cf4aa963cf609c2dd07df7` | `f6005552675a27b2` |
-| Keepalive, counter 3 | 6 | `070600000003000000` | `6e7ba61ff358a64587de7324fc6a0b9a` | `f60056036e7ba61f` |
+| Set T to code 0, counter 3 (refused) | 6 | `070602000003000000` | `9003478e30b40088560bda7d2f4fcbe8` | `f60056439003478e` |
 | Close, counter 4 | 7 | `070601000004000000` | `eca0fc476f5d3c41dc8f108ddfc5ec65` | `f6005724eca0fc47` |
 | Release (rule 7: a close frame), counter 5 | 8 | `070601000005000000` | `e01edabf305088ad85d21793b4c96fc6` | `f6005825e01edabf` |
 
@@ -335,6 +396,36 @@ Object (manifest || close_tail || signature) (127 bytes):
 1027ffffff280b01800308020200f303000000000000005a1202000105000070
 3512ff9b580f0f16ea1fcc1c97f1b436862283a38b37557a815132e656c68a36
 cfc52d2eaf56615838bbdb81e9c055c9887abd33387a4be741d373cc13a854
+```
+
+### Negative close: vouch bit 3 set and cleared since open
+
+Same acceptance, but a calibration out of range was reported and recovered during the session: the manifest's vouch is 0 and vouch since open is 0x08, so `label_close_neg`.
+
+close_tail (9 bytes):
+
+```
+005a12020001050008
+```
+
+TBS_close (165 bytes):
+
+```
+52616469414e5420707631206e6567617469766520636c6f7365000000000000
+7d945a9c93b7c9b8aa5744e0645411992b70f537ba5eb6bc26b465da3ffaf58f
+34120b05020511c5926d9958f15e951c5c93b14afe4c3f6179952523dcac1265
+cb75089de2450100010700000009000000010400010128112624040000000002
+0034121105001027ffffff280b01800308020200f303000000000000005a1202
+0001050008
+```
+
+Object (127 bytes):
+
+```
+0100010700000009000000010400010128112624040000000002003412110500
+1027ffffff280b01800308020200f303000000000000005a12020001050008f3
+4318250f049a8e2e5a28b97509d130870d0b0b948335bcf814e5c0de68207db2
+d730cd350e16c652927741be9b7ad0480f170cc36c7bc9c7c71d1b1fdaa7ef
 ```
 
 ## 10. Request and response frame sequences (12.3.2 to 12.3.5)
