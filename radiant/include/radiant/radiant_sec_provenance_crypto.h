@@ -16,8 +16,14 @@
  *
  * THREADING: the node port's worker calls the expensive ones (sign, the
  * ephemeral ECDH, HKDF) with no lock held; the boot sequence calls keygen
- * and key_load before any channel opens. The seam is not re-entrant: one
- * caller at a time (the worker, or boot before the worker exists).
+ * and key_load before any channel opens. peer_check() runs on the receive
+ * path (an open's curve check at reassembly, under api_lock) and MAY RUN
+ * CONCURRENTLY WITH THE WORKER's calls. An implementation must therefore be
+ * safe for two concurrent callers: the PSA seam relies on
+ * CONFIG_MBEDTLS_THREADING_C where the build has it (every node image) and
+ * serialises itself with a mutex where it does not (native_sim, the Pro
+ * Micro self-test); a backend that cannot do either must make peer_check()
+ * independent of the state the other calls use.
  *
  * Every function returns RADIANT_SEC_OK (0) or a negative RADIANT_SEC_*
  * code. Output buffers are zeroed on any failure.

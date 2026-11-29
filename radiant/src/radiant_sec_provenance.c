@@ -39,7 +39,13 @@
  * build with no sessions still compiles; every index is checked < NSLOT). */
 #define SLOT_ARRAY  ((NSLOT > 0) ? NSLOT : 1)
 #define REASM_BYTES 80u
-#define DONE_MAX    4u
+/* The 10 s ignore list (12.3.4) holds multi-frame requests only (ruling
+ * R50), and must never evict an entry younger than 10 s: within any 10 s the
+ * request-frame bucket passes at most burst + 10 x refill frames, and a
+ * multi-frame request needs at least 4 of them (GET_STATEMENT), so this many
+ * entries can all be live at once. 24 at the defaults (16 + 80, / 4). */
+#define DONE_MAX    ((CONFIG_RADIANT_SEC_PROVENANCE_REQ_BURST + \
+		      10u * CONFIG_RADIANT_SEC_PROVENANCE_REQ_REFILL + 3u) / 4u)
 #define QUEUE_MAX   8u
 
 /* The statement counter's first value after a boot (12.1.5: "signed objects
@@ -222,7 +228,10 @@ static struct {
 	uint8_t   peek_index;
 	uint8_t   peek_frame;
 	bool      peek_close_resend; /* the peeked close frame is a RESEND frame */
-	uint8_t   close_rr;          /* slot whose close RESEND frame went last */
+	/* Slot whose close RESEND frame went last, plus one; 0 = none yet, so
+	 * the first alternation starts at slot 0 (the model's
+	 * last_close_repair = None). */
+	uint8_t   close_rr;
 	bool      peek_other_pending;
 
 	struct slot slots[SLOT_ARRAY];
@@ -248,6 +257,9 @@ static struct {
 	bool     have_status;
 	uint32_t status_ms;
 	bool     ka_init[SLOT_ARRAY];
+	/* The last re-sent reply posted per slot (12.3.10). */
+	bool     have_dup[SLOT_ARRAY];
+	uint32_t dup_ms[SLOT_ARRAY];
 	uint32_t ka_milli[SLOT_ARRAY];
 	uint32_t ka_ms[SLOT_ARRAY];
 
@@ -379,6 +391,7 @@ static void slot_free(uint8_t i)
 	s.ck_wait_start[i] = false;
 	s.close_waiting[i] = false;
 	s.ka_init[i] = false;
+	s.have_dup[i] = false;
 	for (uint8_t q = 0u; q < QUEUE_MAX; q++) {
 		if (s.q[q].used && ((s.q[q].page[1] >> 6) & 1u) == (i & 1u)) {
 			memset(&s.q[q], 0, sizeof(s.q[q]));
@@ -779,7 +792,7 @@ static void housekeeping(uint32_t now)
 		radiant_sec_wipe(s.ra_buf, sizeof(s.ra_buf));
 		s.stats.partial_timeouts++;
 	}
-	for (uint8_t i = 0u; i < DONE_MAX; i++) {
+	for (uint16_t i = 0u; i < DONE_MAX; i++) {
 		if (s.done[i].used &&
 		    after_or_at(now, s.done[i].ms, RADIANT_SEC_PROV_DONE_IGNORE_MS)) {
 			s.done[i].used = false;
@@ -826,32 +839,91 @@ static void housekeeping(uint32_t now)
 		    s.close[i].live && s.close[i].first_pass == 0u &&
 		    after_or_at(now, s.close[i].created_ms, RADIANT_SEC_PROV_CLOSE_HOLD_MS)) {
 			slot_free(i);
+			/* The session layer drops its n_last for the slot. */
+			radiant_sec_prov_port_close_expired(i);
 		}
 	}
 }
 
 /* ── Session pages (12.3.7, 12.3.8) ────────────────────────────────────── */
 
+static int queue_put(uint8_t cls, const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
+		     uint8_t copies)
+{
+	int8_t free_i = -1;
+	int8_t dup_i = -1;
+
+	for (uint8_t i = 0u; i < QUEUE_MAX; i++) {
+		if (!s.q[i].used) {
+			if (free_i < 0) {
+				free_i = (int8_t)i;
+			}
+		} else if (s.q[i].cls == RADIANT_SEC_PROV_CLASS_DUP_REPLY &&
+			   (dup_i < 0 || (int32_t)(s.q[i].seq - s.q[(uint8_t)dup_i].seq) < 0)) {
+			dup_i = (int8_t)i;
+		}
+	}
+	if (free_i < 0 && cls != RADIANT_SEC_PROV_CLASS_DUP_REPLY && dup_i >= 0) {
+		/* Full: a higher class takes a re-sent reply's place (12.3.8
+		 * ranks those last; a duplicate's sender can repeat it). */
+		memset(&s.q[(uint8_t)dup_i], 0, sizeof(s.q[0]));
+		s.stats.dup_reply_evicted++;
+		free_i = dup_i;
+	}
+	if (free_i < 0) {
+		return RADIANT_SEC_EAGAIN;
+	}
+	s.q[(uint8_t)free_i].used = true;
+	s.q[(uint8_t)free_i].cls = cls;
+	s.q[(uint8_t)free_i].copies = copies;
+	s.q[(uint8_t)free_i].seq = ++s.q_seq;
+	memcpy(s.q[(uint8_t)free_i].page, page, RADIANT_SEC_PROV_PAGE_BYTES);
+	radiant_sec_prov_tx_hint = 1u;
+	return RADIANT_SEC_OK;
+}
+
 int radiant_sec_prov_page_post(enum radiant_sec_prov_page_class cls,
 			       const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
 			       uint8_t copies)
 {
+	/* Re-sent replies go through radiant_sec_prov_dup_reply_post(), which
+	 * enforces their limit. */
 	if (page == NULL || copies == 0u || page[0] != RADIANT_SEC_PROV_PAGE_SESSION ||
-	    (unsigned)cls > (unsigned)RADIANT_SEC_PROV_CLASS_DUP_REPLY) {
+	    (unsigned)cls >= (unsigned)RADIANT_SEC_PROV_CLASS_DUP_REPLY) {
 		return RADIANT_SEC_EINVAL;
 	}
+	return queue_put((uint8_t)cls, page, copies);
+}
+
+int radiant_sec_prov_dup_reply_post(uint32_t now_ms, uint8_t slot,
+				    const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
+				    uint8_t copies)
+{
+	const uint32_t iv = (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_DUP_REPLY_S * 1000u;
+
+	if (page == NULL || copies == 0u || slot >= NSLOT ||
+	    page[0] != RADIANT_SEC_PROV_PAGE_SESSION || ((page[1] >> 6) & 1u) != (slot & 1u)) {
+		return RADIANT_SEC_EINVAL;
+	}
+	/* At most one re-sent reply per DUP_REPLY_S per slot (12.3.10); one
+	 * exactly the interval after the last is allowed (R60). */
+	if (s.have_dup[slot] && !after_or_at(now_ms, s.dup_ms[slot], iv)) {
+		s.stats.dup_reply_refused++;
+		return RADIANT_SEC_PROV_ELIMIT;
+	}
+	/* One queued re-sent reply per slot: a newer one replaces it. */
 	for (uint8_t i = 0u; i < QUEUE_MAX; i++) {
-		if (!s.q[i].used) {
-			s.q[i].used = true;
-			s.q[i].cls = (uint8_t)cls;
-			s.q[i].copies = copies;
-			s.q[i].seq = ++s.q_seq;
-			memcpy(s.q[i].page, page, RADIANT_SEC_PROV_PAGE_BYTES);
-			radiant_sec_prov_tx_hint = 1u;
-			return RADIANT_SEC_OK;
+		if (s.q[i].used && s.q[i].cls == RADIANT_SEC_PROV_CLASS_DUP_REPLY &&
+		    ((s.q[i].page[1] >> 6) & 1u) == (slot & 1u)) {
+			memset(&s.q[i], 0, sizeof(s.q[i]));
 		}
 	}
-	return RADIANT_SEC_EAGAIN;
+	if (queue_put(RADIANT_SEC_PROV_CLASS_DUP_REPLY, page, copies) != RADIANT_SEC_OK) {
+		return RADIANT_SEC_EAGAIN;
+	}
+	s.have_dup[slot] = true;
+	s.dup_ms[slot] = now_ms;
+	return RADIANT_SEC_OK;
 }
 
 int radiant_sec_prov_start_notice_post(uint8_t slot,
@@ -935,7 +1007,9 @@ static bool pick_transfer(void)
 	s.peek_close_resend = false;
 	if (best == NULL) {
 		for (uint8_t k = 1u; k <= SLOT_ARRAY; k++) {
-			uint8_t i = (uint8_t)((s.close_rr + k) % SLOT_ARRAY);
+			/* close_rr is the last slot + 1 (0 = none), so this
+			 * starts at the slot after the last one, slot 0 first. */
+			uint8_t i = (uint8_t)((s.close_rr + k - 1u) % SLOT_ARRAY);
 
 			if (s.close[i].live && s.close[i].pending != 0u) {
 				best = &s.close[i];
@@ -1028,7 +1102,7 @@ static bool timers_due(void)
 {
 	bool due = s.ra_open || s.obj.live || s.have_sig || s.have_open || s.have_status;
 
-	for (uint8_t i = 0u; !due && i < DONE_MAX; i++) {
+	for (uint16_t i = 0u; !due && i < DONE_MAX; i++) {
 		due = s.done[i].used;
 	}
 	for (uint8_t i = 0u; !due && i < SLOT_ARRAY; i++) {
@@ -1213,7 +1287,7 @@ void radiant_sec_prov_tx_commit(uint32_t now_ms)
 	case PICK_CLOSE:
 		xfer_emitted(&s.close[s.peek_index], s.peek_frame, now_ms);
 		if (s.peek_close_resend) {
-			s.close_rr = s.peek_index;
+			s.close_rr = (uint8_t)(s.peek_index + 1u);
 		}
 		break;
 	default:
@@ -1240,7 +1314,7 @@ bool radiant_sec_prov_housekeeping(uint32_t now_ms)
 
 static bool done_recent(uint8_t key)
 {
-	for (uint8_t i = 0u; i < DONE_MAX; i++) {
+	for (uint16_t i = 0u; i < DONE_MAX; i++) {
 		if (s.done[i].used && s.done[i].key == key) {
 			return true;
 		}
@@ -1250,9 +1324,9 @@ static bool done_recent(uint8_t key)
 
 static void done_add(uint8_t key, uint32_t now)
 {
-	uint8_t victim = 0u;
+	uint16_t victim = 0u;
 
-	for (uint8_t i = 0u; i < DONE_MAX; i++) {
+	for (uint16_t i = 0u; i < DONE_MAX; i++) {
 		if (!s.done[i].used) {
 			victim = i;
 			break;
@@ -1507,8 +1581,11 @@ static void on_open_complete(uint32_t now, uint8_t req, const uint8_t *p)
 	s.slots[(uint8_t)slot].t = granted;
 	s.slots[(uint8_t)slot].open_ms = now;
 	/* Accepted: it pre-empts HOLDING now, before the manifest, ECDH or the
-	 * signature (12.3.6). */
+	 * signature (12.3.6), and the open window runs from now, not from
+	 * after the signing wait (frozen set 1, open-held-per-slot). */
 	preempt_holding();
+	s.have_open = true;
+	s.open_ms = now;
 	queue_job(RADIANT_SEC_PROV_JOB_OPEN, (uint8_t)slot, req, p, REASM_BYTES);
 }
 
@@ -1738,13 +1815,9 @@ int radiant_sec_prov_job_begin(uint32_t now_ms, struct radiant_sec_prov_job *job
 			return RADIANT_SEC_EINVAL;
 		}
 	}
-	/* An open that reaches ECDH spends the open window: ECDH runs next.
-	 * The signature window is spent only when a signature is computed,
-	 * at the finish (12.3.10). A close is outside both. */
-	if (kind == RADIANT_SEC_PROV_JOB_OPEN) {
-		s.have_open = true;
-		s.open_ms = now_ms;
-	}
+	/* The open window was spent at acceptance (on_open_complete). The
+	 * signature window is spent only when a signature is computed, at the
+	 * finish (12.3.10). A close is outside both. */
 	/* The counters this module owns. Assigned here, in signing order, one
 	 * per signed object and never reused (12.1.5): within a session the
 	 * open's is lowest and the close's highest. */
