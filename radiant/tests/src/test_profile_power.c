@@ -1929,8 +1929,8 @@ ZTEST(radiant_profile_power, test_a_repeated_request_is_the_same_calibration)
  * client claiming every slot it is offered, a request from every phase, the
  * result at once or a few slots on. Every copy lands in exactly the slot it
  * takes with no client - inside the exchange (C3, C4) and after its 2 s cap
- * too, since the slot a copy is due in is never offered (stronger than
- * 12.3.12 proof 5's one slot). No client page from the request until three
+ * too, since the slot a copy is due in is never offered (12.3.12 proof 5:
+ * zero slots of delay). No client page from the request until three
  * slots after the last copy or the cap; the client offered again in the slot
  * after, where C1 and C2 allow; page 0x10 twice in four on the air throughout.
  */
@@ -2055,6 +2055,103 @@ ZTEST(radiant_profile_power, test_a_response_outside_an_exchange_keeps_its_slot)
 		}
 	}
 	zassert_true(near > 0u, "no exchange, yet the client was never offered");
+}
+
+#endif /* CONFIG_RADIANT_SEC_PROVENANCE */
+
+/*
+ * A crank torque sensor (Table 7-3: page 0x12 the default broadcast, page 0x10
+ * at least once in every 9 messages): rotation 0x12, 0x12, 0x12, 0x10. A
+ * calibration copy replaces its slot WITHOUT moving the rotation, so the page
+ * it displaces goes out next and page 0x10 is never swallowed twice. From
+ * every phase of the cycle (so every cursor phase against the 80/81 pair) and
+ * with the result 0 to 3 slots on: page 0x10 in every 9 consecutive slots,
+ * and both copies out.
+ */
+ZTEST(radiant_profile_power, test_a_crank_rotation_keeps_page_0x10_one_in_nine_through_a_response)
+{
+	struct radiant_profile_power     pw;
+	struct radiant_profile_power_cfg cfg;
+
+	power_cfg(&cfg, false);
+	cfg.pages[0] = RADIANT_PROFILE_POWER_PAGE_CRANK_TORQUE;
+	cfg.pages[1] = RADIANT_PROFILE_POWER_PAGE_CRANK_TORQUE;
+	cfg.pages[2] = RADIANT_PROFILE_POWER_PAGE_CRANK_TORQUE;
+	cfg.pages[3] = PAGE_STD;
+	cfg.n_pages = 4u;
+
+	for (uint32_t d = 0u; d <= 3u; d++) {
+		for (uint32_t p = CYCLE; p < 2u * CYCLE; p++) {
+			uint32_t at[4];
+			uint32_t last_std = 0u;
+
+			zassert_ok(radiant_profile_power_init(&pw, &cfg));
+			radiant_profile_energy_init(&en);
+			cal_run(&pw, p + 40u, p, p + d);
+			zassert_equal(2u, cal_copies(&r, at, ARRAY_SIZE(at)), "p %u d %u", p, d);
+			for (uint32_t s = 0u; s < r.n; s++) {
+				if (r.body[s][0] == PAGE_STD) {
+					last_std = s;
+				}
+				if (s >= 8u) {
+					zassert_true(s - last_std < 9u,
+						     "p %u d %u: no page 0x10 in slots %u..%u", p, d,
+						     s - 8u, s);
+				}
+			}
+		}
+	}
+}
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+
+/*
+ * C3 and C5 for the calibration response with page 82 on (every 13 data
+ * slots, so page 82's guard often meets the copies and the client): a client
+ * claiming every offer, a request from every phase, the result at once or
+ * two slots on. Against the provenance-off run of the same script: every
+ * copy and every page 82 in the same slot, and every slot the client did not
+ * take byte-identical to the off run.
+ */
+ZTEST(radiant_profile_power, test_a_response_with_page_82_keeps_its_provenance_off_slot)
+{
+	struct radiant_profile_power     pw;
+	struct radiant_profile_power_ext ext;
+	uint32_t                         claimed = 0u;
+
+	p82_every = 13u;
+	for (uint32_t d = 0u; d <= 2u; d += 2u) {
+		for (uint32_t p = CYCLE; p < 2u * CYCLE; p++) {
+			uint32_t off_at[4];
+			uint32_t on_at[4];
+			uint32_t slots = p + 40u;
+
+			power_up(&pw, false);
+			cal_run(&pw, slots, p, p + d);
+			memcpy(&r_off, &r, sizeof(r));
+			zassert_equal(2u, cal_copies(&r_off, off_at, ARRAY_SIZE(off_at)));
+
+			power_up(&pw, false);
+			tc_reset(&tc, &pw, 0u);
+			ext = tc_ext(&tc);
+			zassert_ok(radiant_profile_power_set_ext(&pw, &ext));
+			cal_run(&pw, slots, p, p + d);
+			zassert_equal(2u, cal_copies(&r, on_at, ARRAY_SIZE(on_at)));
+
+			zassert_equal(off_at[0], on_at[0], "p %u d %u", p, d);
+			zassert_equal(off_at[1], on_at[1], "p %u d %u", p, d);
+			for (uint32_t s = 0u; s < slots; s++) {
+				if (r.kind[s] == RADIANT_PROFILE_SLOT_CLIENT) {
+					claimed++;
+					zassert_equal(PAGE_STD, r_off.body[s][0], "p %u slot %u", p, s);
+					continue;
+				}
+				zassert_mem_equal(r_off.body[s], r.body[s], 8u, "p %u d %u slot %u",
+						  p, d, s);
+			}
+		}
+	}
+	zassert_true(claimed > 0u);
 }
 
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE */

@@ -64,6 +64,22 @@ int radiant_profile_energy_update(struct radiant_profile_energy *e,
 	}
 #endif
 
+	if (u->dt == 0u) {
+		/* A zero-length update credits nothing, so nothing that is
+		 * derived from energy moves either: not the legacy pair (which
+		 * would otherwise count an event with no energy behind it and
+		 * drift from the signed stream) and not the remembered last
+		 * interval E(X) apportions. It can still be a clock start. */
+		if (!e->started) {
+			e->last_start = u->end;
+			e->last_end = u->end;
+			e->last_power_w = 0u;
+			e->started = true;
+		}
+		e->updates++;
+		return 0;
+	}
+
 	/* The one place energy advances. 16 x 32 bits fits 48. */
 	e->acc += (uint64_t)u->power_w * (uint64_t)u->dt;
 	e->last_start = start;
@@ -117,7 +133,6 @@ int radiant_profile_energy_at(const struct radiant_profile_energy *e,
 			      uint64_t x, uint64_t *acc_out)
 {
 	uint64_t acc;
-	int      rc = 0;
 
 	if (e == NULL || acc_out == NULL) {
 		return -EINVAL;
@@ -130,19 +145,18 @@ int radiant_profile_energy_at(const struct radiant_profile_energy *e,
 
 	/* The last processed update: only its part at or before x. */
 	if (x < e->last_end) {
-		uint64_t from = x;
-
 		if (x < e->last_start) {
 			/* Inside an earlier interval this accumulator no longer
-			 * remembers: report the value at last_start. */
-			from = e->last_start;
-			rc = -ERANGE;
+			 * remembers. No value is written: anything here would be
+			 * a ceiling, and a caller that used it would over-credit
+			 * the interval before X. */
+			return -ERANGE;
 		}
-		acc -= (uint64_t)e->last_power_w * (e->last_end - from);
+		acc -= (uint64_t)e->last_power_w * (e->last_end - x);
 	}
 
 	/* The update in hand, not yet credited. */
-	if (pending != NULL && rc == 0) {
+	if (pending != NULL) {
 		uint64_t start = pending->end - pending->dt;
 
 		if (x > start) {
@@ -153,7 +167,7 @@ int radiant_profile_energy_at(const struct radiant_profile_energy *e,
 	}
 
 	*acc_out = acc;
-	return rc;
+	return 0;
 }
 
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)

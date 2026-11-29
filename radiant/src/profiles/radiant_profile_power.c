@@ -446,6 +446,22 @@ static void power_slot_end(struct radiant_profile_power *pw, enum radiant_profil
 		pw->p82_age = 0u;
 	}
 	if (pw->cal_sent && kind == RADIANT_PROFILE_SLOT_DATA) {
+		/* The copy REPLACES this slot's data page, as a client slot
+		 * does: the rotation does not move. COUPLED TO
+		 * radiant_profile_sched.c's take_rotation(), which advanced
+		 * page_cursor before it asked for the page; stepping it back
+		 * means the page the copy displaced goes out in the next data
+		 * slot. Without it a copy in a torque rotation (0x12, 0x12,
+		 * 0x12, 0x10) could swallow page 0x10 twice and break Table
+		 * 7-3's one in nine. */
+		if (pw->sched.n_pages != 0u) {
+			pw->sched.page_cursor =
+				(uint8_t)((pw->sched.page_cursor + pw->sched.n_pages - 1u) %
+					  pw->sched.n_pages);
+		}
+		/* Counted when handed out, not when the radio confirms it: a
+		 * refused copy is not resent. That fails safe - the display
+		 * repeats its request, and C4's exchange still ends on time. */
 		pw->cal_gap = 0u;
 		pw->cal_left--;
 		if (pw->cal_left == 0u) {
@@ -675,7 +691,7 @@ static enum radiant_profile_slot_kind power_ext_next(struct radiant_profile_powe
 	 * outside one too, never the slot a calibration copy is due in
 	 * (power_slot_begin() decided it), so every copy keeps its
 	 * provenance-off slot whether or not its request opened an exchange:
-	 * zero delay where 12.3.12 proof 5 allows one slot. */
+	 * zero slots of delay (12.3.12 proof 5). */
 	pw->ext_offer = pw->have_ext && !cal_held && !pw->cal_offer && !power_near_pair(m) &&
 			!power_near_82(pw, m) &&
 			(uint32_t)pw->ext_age + 1u >= RADIANT_PROFILE_POWER_EXT_SPACING;

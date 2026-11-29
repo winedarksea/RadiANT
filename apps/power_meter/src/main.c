@@ -111,6 +111,25 @@ static uint64_t        cover_from;   /* where the next update's interval starts 
 static bool            coasting;     /* CRANK: no revolution in progress */
 static uint64_t        crank_ticks;  /* CRANK: revolution time, 1/32768 s, total */
 static uint64_t        crank_wt;     /* CRANK: watt-ticks credited by revolutions */
+static int             mode_pending = -1; /* a switch waiting for the close */
+
+/*
+ * The channel's state, as the EVENT_TX path sees it. EVENT_TX is acted on
+ * only while CH_OPEN. A close is asynchronous: it ends at EVENT_CHANNEL_CLOSED,
+ * and every EVENT_TX from before the close is delivered ahead of that event,
+ * so dropping EVENT_TX from the close request until the channel is open again
+ * drops exactly the stale ones. After an open, no page is written by hand:
+ * the first EVENT_TX writes the first page (the first slot carries the
+ * unwritten buffer, eight zero bytes, as apps/trainer's FE-C channel does at
+ * boot), so there is exactly one radiant_profile_power_next() per transmitted
+ * slot, never two.
+ */
+enum ch_state {
+	CH_CLOSED = 0,
+	CH_OPEN,
+	CH_CLOSING,
+};
+static atomic_t ch_state = ATOMIC_INIT(CH_CLOSED);
 
 /* From the shell. -1 = no change pending. */
 static atomic_t power_req = ATOMIC_INIT(-1);
@@ -162,10 +181,13 @@ static void calibration_request(const uint8_t *body)
 
 	k_mutex_lock(&pw_lock, K_FOREVER);
 	if (radiant_profile_power_cal_request(&pw) == 0) {
-		/* TODO(provenance 6b): a triggered calibration bumps the state
-		 * epoch (docs/radiant-security.md 12.1.8, epoch rule 2), after
-		 * the settings latch (point 4). The one place a calibration is
-		 * triggered in this image. */
+		if (cal_id == RADIANT_PROFILE_POWER_CAL_MANUAL_ZERO) {
+			/* TODO(provenance 6b): a triggered calibration bumps
+			 * the state epoch (docs/radiant-security.md 12.1.8,
+			 * epoch rule 2), after the settings latch (point 4). The
+			 * one place a calibration is triggered in this image; a
+			 * refused auto zero request (0xAB) changes nothing. */
+		}
 		(void)radiant_profile_power_cal_respond(
 			&pw, cal_id == RADIANT_PROFILE_POWER_CAL_MANUAL_ZERO,
 			RADIANT_PROFILE_POWER_AUTO_ZERO_NONE, 0);
@@ -183,8 +205,16 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 
 	if (msg->id == RADIANT_WIRE_MESG_RESPONSE_EVENT_ID &&
 	    msg->len >= RADIANT_WIRE_MESG_RESPONSE_EVENT_SIZE) {
-		if (msg->data[2] == RADIANT_WIRE_EVENT_TX && msg->data[0] == PWR_CHANNEL) {
+		if (msg->data[0] != PWR_CHANNEL) {
+			return;
+		}
+		if (msg->data[2] == RADIANT_WIRE_EVENT_TX &&
+		    atomic_get(&ch_state) == CH_OPEN) {
 			load_page();
+		} else if (msg->data[2] == RADIANT_WIRE_EVENT_CHANNEL_CLOSED &&
+			   atomic_cas(&ch_state, CH_CLOSING, CH_CLOSED)) {
+			/* The close is complete: the workqueue may reopen. */
+			(void)k_work_reschedule(&meter_work, K_NO_WAIT);
 		}
 		return;
 	}
@@ -221,14 +251,17 @@ static int channel_setup(uint16_t devnum)
 
 static int channel_open(void)
 {
-	radiant_ant_err_t rc = radiant_ant_channel_open(PWR_CHANNEL);
+	radiant_ant_err_t rc;
 
+	/* Open before the radio's first EVENT_TX can arrive, so it is not
+	 * dropped; the first EVENT_TX writes the first page (see ch_state). */
+	atomic_set(&ch_state, CH_OPEN);
+	rc = radiant_ant_channel_open(PWR_CHANNEL);
 	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
+		atomic_set(&ch_state, CH_CLOSED);
 		LOG_ERR("channel open: %d", (int)rc);
 		return -EIO;
 	}
-	/* The first broadcast carries a page; EVENT_TX loads every one after. */
-	load_page();
 	return 0;
 }
 
@@ -286,7 +319,7 @@ static int master_init(enum meter_mode m)
  * radiant_profile_energy_update(), through radiant_profile_energy_set_hook(),
  * before the update is credited.
  */
-static void meter_update(uint64_t now, uint32_t dt)
+static void meter_update(uint64_t now, uint32_t dt, bool revolution)
 {
 	struct radiant_profile_energy_update u = {
 		.end = now,
@@ -302,7 +335,7 @@ static void meter_update(uint64_t now, uint32_t dt)
 		k_mutex_unlock(&pw_lock);
 		return;
 	}
-	if (mode == METER_CRANK) {
+	if (mode == METER_CRANK && revolution) {
 		/* Page 0x12's accumulators, from the same revolution: the
 		 * period field is the revolution time in 1/2048 s and the
 		 * torque the revolution's energy over 2 pi. Both differences
@@ -323,30 +356,69 @@ static void meter_update(uint64_t now, uint32_t dt)
 	k_mutex_unlock(&pw_lock);
 }
 
-static void meter_switch(enum meter_mode m, uint64_t now)
+/*
+ * Energy is never lost (12.1.8): before the mode changes, the interval in
+ * progress is closed with an update - the time since the last TIME update, or
+ * the part of the revolution in progress - at the current power. It is not a
+ * revolution, so page 0x12 does not move.
+ */
+static void meter_close_interval(uint64_t now)
+{
+	bool riding = (mode == METER_TIME) || (!coasting && cadence_rpm != 0u);
+
+	if (riding && now > cover_from && now - cover_from <= UINT32_MAX) {
+		meter_update(now, (uint32_t)(now - cover_from), false);
+	}
+	cover_from = now;
+}
+
+/*
+ * A mode switch in two steps on the workqueue: close (the interval in
+ * progress credited first), then, once EVENT_CHANNEL_CLOSED has arrived,
+ * re-initialise and reopen. Close and open run outside pw_lock: the event
+ * thread takes pw_lock on EVENT_TX, and nothing here may wait on it while it
+ * waits on us. Returns true while the switch is in progress (no update then:
+ * the master is being replaced).
+ */
+static bool meter_switch_step(uint64_t now)
 {
 	radiant_ant_err_t rc;
 
-	if (m == mode) {
-		return;
+	if (mode_pending < 0) {
+		return false;
 	}
-	/* Close and open outside pw_lock: the event thread takes pw_lock on
-	 * EVENT_TX, and nothing here may wait on it while it waits on us. */
-	rc = radiant_ant_channel_close(PWR_CHANNEL);
-	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
-		LOG_ERR("mode %s: close refused: %d", mode_names[m], (int)rc);
-		return;
+	if ((enum meter_mode)mode_pending == mode && atomic_get(&ch_state) == CH_OPEN) {
+		mode_pending = -1;
+		return false;
 	}
-	mode = m;
-	if (master_init(mode) != 0) {
-		LOG_ERR("mode %s: init failed", mode_names[m]);
-		return;
+	switch (atomic_get(&ch_state)) {
+	case CH_OPEN:
+		meter_close_interval(now);
+		atomic_set(&ch_state, CH_CLOSING);
+		rc = radiant_ant_channel_close(PWR_CHANNEL);
+		if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
+			atomic_set(&ch_state, CH_OPEN);
+			LOG_ERR("mode %s: close refused: %d", mode_names[mode_pending], (int)rc);
+			mode_pending = -1;
+			return false;
+		}
+		return true;
+	case CH_CLOSING:
+		return true;
+	default: /* CH_CLOSED */
+		mode = (enum meter_mode)mode_pending;
+		mode_pending = -1;
+		if (master_init(mode) != 0) {
+			LOG_ERR("mode %s: init failed", mode_names[mode]);
+			return true;
+		}
+		/* TIME's first update covers from the closing update on; a
+		 * CRANK meter starts its first stroke at its next look. */
+		coasting = true;
+		(void)channel_open();
+		LOG_INF("mode %s", mode_names[mode]);
+		return false;
 	}
-	/* No update covers the switch itself. */
-	cover_from = now;
-	coasting = true;
-	(void)channel_open();
-	LOG_INF("mode %s", mode_names[m]);
 }
 
 static void meter_work_fn(struct k_work *w)
@@ -365,14 +437,20 @@ static void meter_work_fn(struct k_work *w)
 		cadence_rpm = (uint8_t)c;
 	}
 	if (m >= 0) {
-		meter_switch((enum meter_mode)m, now);
+		mode_pending = (int)m;
+	}
+	if (meter_switch_step(now)) {
+		/* Mid-switch: look again soon (EVENT_CHANNEL_CLOSED also
+		 * reschedules this work at once). */
+		(void)k_work_schedule(&meter_work, K_MSEC(TICK_MS));
+		return;
 	}
 
 	if (mode == METER_TIME) {
 		/* A power-only sensor: an update every tick, covering the time
 		 * since the last one, whatever the queue delay was. */
 		if (now > cover_from && now - cover_from <= UINT32_MAX) {
-			meter_update(now, (uint32_t)(now - cover_from));
+			meter_update(now, (uint32_t)(now - cover_from), false);
 		}
 		cover_from = now;
 		(void)k_work_schedule(&meter_work, K_MSEC(TICK_MS));
@@ -393,7 +471,7 @@ static void meter_work_fn(struct k_work *w)
 		coasting = false;
 	} else if (now > cover_from && now - cover_from <= UINT32_MAX) {
 		/* A revolution ended: P over its own duration. */
-		meter_update(now, (uint32_t)(now - cover_from));
+		meter_update(now, (uint32_t)(now - cover_from), true);
 	}
 	cover_from = now;
 	(void)k_work_schedule(&meter_work, K_USEC(60000000u / cadence_rpm));

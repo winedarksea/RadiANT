@@ -171,8 +171,8 @@ struct radiant_profile_power_cfg {
  *       a copy is due in is never offered to the client, inside an exchange
  *       or outside one, so every copy lands in its provenance-off slot
  *       (test_profile_power.c asserts it against the same run with no
- *       client): no delay, where 12.3.12 proof 5 allows one slot outside an
- *       exchange.
+ *       client): provenance adds zero slots of delay to a response
+ *       (12.3.12 proof 5).
  *   C5  A slot the client declines, or may not have, carries what it
  *       carries with provenance off.
  *
@@ -190,8 +190,9 @@ struct radiant_profile_power_cfg {
  * These are decisions, not tunables: no Kconfig.
  *
  * THREADING. radiant_profile_power_next(), _tx_result(), _set_ext(),
- * _set_compat(), _set_cal_pending() and _init() are called from one
- * serialised context, or all under one caller lock. The in_next flag guards
+ * _set_compat(), _set_cal_pending(), _cal_request(), _cal_respond(),
+ * radiant_profile_power_event() and _init() are called from one serialised
+ * context, or all under one caller lock. The in_next flag guards
  * re-entry from a client callback only; it is not a lock.
  *
  * ORDERING. _tx_result() reports the slot handed out by the most recent
