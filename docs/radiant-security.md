@@ -3946,8 +3946,8 @@ one that ends at a reboot sends nothing.
 - **A slot ended by a terminal notice** (idle timeout, lifetime, `F_dev`)
   stays unavailable until the notice's last copy has been sent, so a
   successor's verifier never receives it.
-- **Release and terminal notice drop the slot's queue.** When a slot is
-  released (rule 7) or its session ends by a terminal notice, the device drops
+- **Freeing a slot drops its queue.** When a slot is released (rule 7), its
+  held close expires, or its session ends by a terminal notice, the device drops
   every queued page of that slot except the terminal notice's remaining
   copies. No successor verifier receives the old session's pages.
 - **A server closes every session it abandons** (a rider who leaves, a
