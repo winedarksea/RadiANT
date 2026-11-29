@@ -17,9 +17,12 @@ takes over a server-side input it configures and authenticates.
 INDEPENDENCE. This module shares no code path with the verifier, the device
 model, the race server, the relay or any provenance codec. It imports nothing
 named `ant_provenance*`, `ant_race_server`, `ant_race_relay` or `prov_spike`,
-directly or through any module in tools/, and
-tools/test_ant_race_scorer.py fails if it ever does. Its only tools/ imports
-are ant_pages.py, the generic ANT+ page codec, and what that loads.
+directly or through any module in tools/, loads nothing dynamically and
+launches no tool; tools/test_ant_race_scorer.py fails if it ever does, both
+from the source and at run time. Its only tools/ imports are ant_pages.py, the
+generic ANT+ page codec, and radiant_crypto.py, which ant_pages loads for an
+unrelated telemetry check: the one module the scorer shares with other tools,
+allow-listed by name in that test.
 
 WHAT IS SCORED, AND WHO DECIDES. The channel to score is configuration
 (`--channel dev,type,tt`), never stream content: the relay's pages are
@@ -31,69 +34,77 @@ neither reads nor writes them.
 - Bicycle Power (device type 0x0B): page 0x10, Standard Power Only.
 - FE-C (device type 0x11): page 25 (0x19), Specific Trainer Data. A page whose
   instantaneous power is 0x0FFF (invalid, which condemns the accumulator too)
-  is not a value: it is treated like a lost page, and in accumulated mode it
-  also discards the accumulator baseline.
+  is a lost page, and in accumulated mode it also discards the accumulator
+  baseline; the next valid page is the new baseline even if its event count
+  repeats.
 
 Every other page on the scored channel, and every page on another channel, is
 ignored and counted.
 
 A FRESH VALUE is a power page whose update event count differs from the
-previous power page's on the channel. A page repeating its event count carries
-nothing new (a crank-event meter repeats its last page while coasting), so it
-neither refreshes nor extends anything: the scorer keeps holding.
+previous power page's on the channel (R29). A page repeating its event count
+carries nothing new (a crank-event meter repeats its last page while
+coasting), so the scorer keeps holding; but when more than 255 periods have
+passed since the last fresh value the count may have wrapped all the way
+round, and the page is a fresh value.
 
-HOLDING (12.4.4, reference scorer behaviour, not an allowance). A value is
-marked fresh for one channel period after its arrival (`--fresh-ms`, default
-250 ms: the time until the channel's next message). From then on the scorer is
-holding it: the value, marked `fresh: false`, until the next fresh value, for
-at most the hold limit (`--hold-ms`, 2,000 ms), and then 0 W, still
-`fresh: false`. 12.4.4 does not say where "fresh" ends; one channel period is
-this scorer's reading (it matches 12.2.7 case 9, where a 2 s dropout's held
-samples carry the full 2 s), so an FE-C trainer's scheduled slot-3 gaps are
-held samples even with nothing lost, as a game holding instantaneous watts
-there is holding.
+HOLDING (12.4.4; rulings R27, R36: reference behaviour, not an allowance). A
+value is fresh for one channel period after its arrival (`--fresh-ms`,
+default 250 ms). A next fresh value arriving within that period plus a jitter
+tolerance (`--jitter-ms`, provisional policy, default 25 % of the period)
+continues the fresh span with no held sample between. Otherwise the scorer
+holds the value from the end of its fresh period, marked `fresh: false`, for
+at most the hold limit (`--hold-ms`, 2,000 ms), and then scores 0 W, still
+`fresh: false`. On FE-C instantaneous the scheduled slot-3 gaps are therefore
+held samples, as expected.
 
 TWO METHODS (`--method`), stated in the feed record:
 
 - instantaneous (what most games do): each fresh value is scored from its
   arrival onward, fresh, then held, then 0 W, as above.
-- accumulated: each fresh value's average since the previous fresh value,
-  (delta accumulated power) / (delta event count), modulo 65536 and 256, is
-  scored back over the span between the two arrivals, marked fresh: the
-  accumulator carries what was lost inside the span. A span that cannot be
-  averaged, because it is longer than the fresh period plus the hold limit (an
-  instantaneous scorer would be scoring 0 W by then) or because the baseline
-  was lost (an invalid FE-C page), is scored as a hold instead: the last
-  average, `fresh: false`, until that same horizon after the baseline's
-  arrival, then 0 W, `fresh: false`. The horizon also keeps the deltas
+- accumulated (R28): each fresh value's average since the previous fresh
+  value, (delta accumulated power) / (delta event count), modulo 65536 and
+  256, rounded to the nearest watt, is scored back over the span between the
+  two arrivals, marked fresh: the accumulator carries what was lost inside the
+  span. A span longer than one period plus the hold limit, or one whose
+  baseline was lost, gets the same hold as instantaneous mode, from the
+  baseline's arrival: the last average fresh for one period, then held for at
+  most the hold limit, then 0 W. The horizon also keeps the deltas
   unambiguous: a few events pass in 2.25 s, far from either counter's wrap.
 
 Samples cover the server's time line contiguously from the first fresh value
-on, so the scored energy is the sum of w * dt. A sample is written once its
-end is known; the open 0 W tail of a dropout is written when the next fresh
-value arrives, or at the end of the input.
+on, so the scored energy is the sum of w * dt. Fresh samples are written once
+their end is known. Held and 0 W samples are written as the scorer's own clock
+passes them, in pieces of at most one period, so they flow during a relay
+silence (R36); the command line wakes on an idle timeout to do this.
 
 TIME. Every record is stamped on arrival with the race server's monotonic
 clock in milliseconds: this host's monotonic clock plus `--clock-offset-ms`
-(0 on the server's own host; 12.4.3). The relay's `rt` is never read.
+(0 on the server's own host; 12.4.3). An offset that would put a stamp below
+0 is refused. The relay's `rt` is never read.
 
-CONNECTIONS (12.4.1, 12.4.3). The scorer serves one entrant. `--issued` is
-the race server's issued set, a JSON object mapping each connection token
-(hex, at least 128 bits) to its entrant. A `hello` is accepted only with
-`v` 1, role `legacy`, and a token issued to this scorer's entrant; an unknown
-token, or one issued to another entrant, is refused, and pages are dropped
-until a hello is accepted. Every hello is a new connection that replaces the
-previous one and starts a new sequence space (it does not reset the scoring
-time line). The token is a secret: the transport that delivers this stream
-(stdin here) must be the TLS connection's plaintext side, terminated by
-whatever launches the scorer.
+CONNECTIONS (12.4.1, 12.4.3; R30, R35). The scorer serves one entrant; its
+scoring and hold state belong to the entrant. `--issued` is the race server's
+issued set, a JSON object mapping each connection token (hex, at least 128
+bits) to its entrant. Records arrive on numbered connections. A `hello` is
+accepted only with `v` 1, role `legacy`, and a token issued to this scorer's
+entrant; it binds its connection, replacing any previously bound one, and
+starts a new sequence space. A refused hello (unknown token, another
+entrant's, wrong role or version) changes nothing: an existing binding and its
+sequence space stay as they were. Pages on a connection that is not bound are
+dropped. A reconnect writes no second feed record. The token is a secret: the
+transport that delivers this stream (stdin here, a single connection) must be
+the TLS connection's plaintext side, terminated by whatever launches the
+scorer.
 
 INPUT HANDLING. Records are processed in arrival order. A page whose `seq` is
-not above the last processed is dropped and counted out of order; a jump is
-counted as relay-side loss. Malformed records (bad JSON or UTF-8, a duplicate
-key, a missing or ill-typed field, `p` not 16 hex digits, a field out of
-range, an unknown `rec`) are dropped and counted; they do not advance `seq`.
-The counts go to stderr at the end; the feed schema has no record for them.
+not above the last processed on the bound connection is dropped and counted
+out of order; a jump is counted as relay-side loss. Malformed records (bad
+JSON or UTF-8, a duplicate key at any level, nesting too deep to parse, a
+missing or ill-typed field, `p` not 16 hex digits, a field out of range, an
+unknown `rec`, a line over 4,096 bytes) are dropped and counted; they do not
+advance `seq`. Unknown keys are ignored at every level (R34). The counts go to
+stderr at the end; the feed schema has no record for them.
 
 Standard library only.
 """
@@ -104,13 +115,17 @@ import argparse
 import dataclasses
 import hmac
 import json
-import math
+import os
+import queue
 import re
 import sys
+import threading
 import time
-from typing import Callable, Mapping, Optional
+from typing import Callable, Hashable, Mapping, Optional
 
-sys.path.insert(0, __file__.rsplit("\\", 1)[0].rsplit("/", 1)[0])
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
 
 import ant_pages  # noqa: E402
 
@@ -120,7 +135,9 @@ HELLO_VERSION = 1
 HELLO_ROLE = "legacy"
 DEFAULT_HOLD_MS = 2000
 DEFAULT_FRESH_MS = 250          # one channel period (8182 or 8192 / 32768 s)
+DEFAULT_JITTER_PCT = 25         # provisional policy (R36)
 MIN_TOKEN_HEX = 32              # 128 bits
+EVENT_WRAP_PERIODS = 255        # past this, a repeated count may have wrapped
 
 METHOD_INSTANTANEOUS = "instantaneous"
 METHOD_ACCUMULATED = "accumulated"
@@ -137,6 +154,7 @@ POWER_PAGE = {
 
 MAX_LINE_BYTES = 4096
 U32_MAX = 0xFFFFFFFF
+INF = float("inf")
 _HEX16 = re.compile(r"[0-9A-Fa-f]{16}")
 _HEX = re.compile(r"(?:[0-9A-Fa-f]{2})+")
 
@@ -159,10 +177,11 @@ def _is_int(x) -> bool:
 
 
 def parse_channel_obj(obj) -> Optional[Channel]:
-    """A 12.4 channel object, or None when it is not one."""
-    if not isinstance(obj, dict) or set(obj) != {"dev", "type", "tt"}:
+    """A 12.4 channel object, or None when it is not one. Unknown keys are
+    ignored (R34)."""
+    if not isinstance(obj, dict):
         return None
-    dev, typ, tt = obj["dev"], obj["type"], obj["tt"]
+    dev, typ, tt = obj.get("dev"), obj.get("type"), obj.get("tt")
     if not (_is_int(dev) and _is_int(typ) and _is_int(tt)):
         return None
     if not (0 <= dev <= 0xFFFF and 0 <= typ <= 0x7F and 0 <= tt <= 0xFF):
@@ -191,6 +210,7 @@ class ScorerConfig:
     issued: Mapping[str, str]           # token hex -> entrant
     hold_ms: int = DEFAULT_HOLD_MS
     fresh_ms: int = DEFAULT_FRESH_MS
+    jitter_ms: Optional[int] = None     # None: DEFAULT_JITTER_PCT of fresh_ms
     clock_offset_ms: int = 0
 
     def __post_init__(self):
@@ -205,6 +225,10 @@ class ScorerConfig:
             raise ValueError("hold_ms must be a positive u32")
         if not _is_int(self.fresh_ms) or not 0 < self.fresh_ms <= U32_MAX:
             raise ValueError("fresh_ms must be a positive u32")
+        if self.jitter_ms is not None and (
+                not _is_int(self.jitter_ms) or
+                not 0 <= self.jitter_ms <= self.hold_ms):
+            raise ValueError("jitter_ms must be 0..hold_ms")
         if not _is_int(self.clock_offset_ms):
             raise ValueError("clock_offset_ms must be an integer")
         if not isinstance(self.issued, Mapping):
@@ -214,11 +238,16 @@ class ScorerConfig:
                     len(tok) < MIN_TOKEN_HEX or not isinstance(ent, str):
                 raise ValueError("issued tokens are hex of at least 128 bits, "
                                  "each mapped to an entrant id")
-        own = [t.lower() for t, e in self.issued.items() if e == self.entrant]
-        if not own:
+        if self.entrant not in self.issued.values():
             raise ValueError(f"no token issued to entrant {self.entrant!r}")
         if len({t.lower() for t in self.issued}) != len(self.issued):
             raise ValueError("a token appears twice in the issued set")
+
+    @property
+    def tolerance_ms(self) -> int:
+        if self.jitter_ms is not None:
+            return self.jitter_ms
+        return self.fresh_ms * DEFAULT_JITTER_PCT // 100
 
     @property
     def horizon_ms(self) -> int:
@@ -226,7 +255,7 @@ class ScorerConfig:
         return self.fresh_ms + self.hold_ms
 
 
-class _Malformed(Exception):
+class _Malformed(ValueError):
     pass
 
 
@@ -244,20 +273,21 @@ def _no_duplicate_keys(pairs):
 
 
 def _loads(line) -> object:
-    if isinstance(line, (bytes, bytearray)):
-        if len(line) > MAX_LINE_BYTES:
-            raise _Malformed("line too long")
-        try:
-            line = bytes(line).decode("utf-8")
-        except UnicodeDecodeError as e:
-            raise _Malformed("not UTF-8") from e
-    elif len(line.encode("utf-8", "surrogatepass")) > MAX_LINE_BYTES:
-        raise _Malformed("line too long")
+    """Parse one record; every failure, whatever its kind (a RecursionError
+    from deep nesting included), is a malformed record."""
     try:
+        if isinstance(line, (bytes, bytearray)):
+            if len(line) > MAX_LINE_BYTES:
+                raise _Malformed("line too long")
+            line = bytes(line).decode("utf-8")
+        elif len(line.encode("utf-8", "surrogatepass")) > MAX_LINE_BYTES:
+            raise _Malformed("line too long")
         return json.loads(line, parse_constant=_reject_constant,
                           object_pairs_hook=_no_duplicate_keys)
-    except ValueError as e:
-        raise _Malformed(str(e)) from e
+    except _Malformed:
+        raise
+    except Exception as e:      # noqa: BLE001 - any parse failure
+        raise _Malformed(type(e).__name__) from None
 
 
 def monotonic_ms() -> int:
@@ -265,7 +295,8 @@ def monotonic_ms() -> int:
 
 
 class Scorer:
-    """One entrant's scorer: records in, feed records out through `emit`.
+    """One entrant's scorer: records in on numbered connections, feed records
+    out through `emit`.
 
     `clock` returns this host's monotonic milliseconds; the configured clock
     offset is added to place records on the race server's clock. Callers that
@@ -277,26 +308,31 @@ class Scorer:
         self.cfg = config
         self._emit_record = emit
         self._clock = clock
+        if clock() + config.clock_offset_ms < 0:
+            raise ValueError("clock offset puts the server clock below 0")
         self._started = False
         self._sample_seq = 0
         self._last_now: Optional[int] = None
 
-        # Connection state (12.4.1, 12.4.3).
-        self._connected = False
+        # Connection state (12.4.1, 12.4.3, R35): the bound connection and
+        # its sequence space.
+        self._bound: Optional[Hashable] = None
         self._last_seq = -1
 
-        # Scoring state.
+        # Scoring state, the entrant's: survives reconnects.
         self._last_evt: Optional[int] = None
+        self._t_last_fresh: Optional[int] = None
         self._emitted_to: Optional[int] = None
         # instantaneous: arrival and watts of the current value
         self._t_f: Optional[int] = None
         self._w_f = 0
         # accumulated: baseline arrival, (event, accumulator) or None when
-        # the baseline is lost, last average, whether the hold was written
+        # lost, last average, whether the horizon passed, a pending rebase
         self._t_b: Optional[int] = None
         self._base: Optional[tuple] = None
         self._last_avg: Optional[int] = None
         self._expired = False
+        self._rebase = False
 
         self.stats = {
             "records": 0, "hellos": 0, "hello_refused": 0,
@@ -332,11 +368,31 @@ class Scorer:
         self.stats["samples"] += 1
         self._emitted_to = t1
 
+    def _emit_piece(self, start, end, w, fresh, limit, final) -> None:
+        """Write the part of [start, end) up to `limit`. A fresh piece goes
+        out whole once `limit` reaches its end; a held or 0 W piece goes out
+        in one-period pieces on a grid from its start. `final` also writes
+        the partial remainder up to `limit`."""
+        chunk = INF if fresh else self.cfg.fresh_ms
+        s = max(start, self._emitted_to)
+        stop = min(end, limit)
+        while s < stop:
+            e = min(start + ((s - start) // chunk + 1) * chunk, end) \
+                if chunk != INF else end
+            if e > limit:
+                if not final:
+                    return
+                e = limit
+            self._sample(s, int(e), w, fresh)
+            s = self._emitted_to
+
     # --- time -------------------------------------------------------------
 
     def _stamp(self, now: Optional[int]) -> int:
         if now is None:
             now = self._clock() + self.cfg.clock_offset_ms
+        if now < 0:
+            raise ValueError("server clock below 0")
         if self._last_now is not None and now < self._last_now:
             now = self._last_now        # a monotonic clock never steps back
         self._last_now = now
@@ -344,37 +400,47 @@ class Scorer:
 
     # --- input ------------------------------------------------------------
 
-    def handle_line(self, line, now: Optional[int] = None) -> None:
-        """One JSON Lines record, stamped on arrival."""
+    def handle_line(self, line, now: Optional[int] = None,
+                    conn: Hashable = 0) -> None:
+        """One JSON Lines record from connection `conn`, stamped on
+        arrival."""
         now = self._stamp(now)
         self.stats["records"] += 1
         self.start()
+        self._advance(now)
         try:
             obj = _loads(line)
-            self._handle(obj, now)
+            self._handle(obj, now, conn)
         except _Malformed:
             self.stats["malformed"] += 1
-        self.advance(now)
+        self._advance(now)
 
-    def handle_record(self, obj, now: Optional[int] = None) -> None:
+    def handle_record(self, obj, now: Optional[int] = None,
+                      conn: Hashable = 0) -> None:
         """An already-parsed record (tests, an in-process transport)."""
         now = self._stamp(now)
         self.stats["records"] += 1
         self.start()
+        self._advance(now)
         try:
-            self._handle(obj, now)
+            self._handle(obj, now, conn)
         except _Malformed:
             self.stats["malformed"] += 1
-        self.advance(now)
+        self._advance(now)
 
-    def _handle(self, obj, now: int) -> None:
+    def malformed(self) -> None:
+        """Count a record the transport already knows is malformed."""
+        self.stats["records"] += 1
+        self.stats["malformed"] += 1
+
+    def _handle(self, obj, now: int, conn: Hashable) -> None:
         if not isinstance(obj, dict):
             raise _Malformed("not an object")
         rec = obj.get("rec")
         if rec == "hello":
-            self._hello(obj)
+            self._hello(obj, conn)
         elif rec == "page":
-            self._page(obj, now)
+            self._page(obj, now, conn)
         else:
             raise _Malformed(f"unknown rec {rec!r}")
 
@@ -388,17 +454,13 @@ class Scorer:
                 found = entrant
         return found
 
-    def _hello(self, obj: dict) -> None:
+    def _hello(self, obj: dict, conn: Hashable) -> None:
         v, role = obj.get("v"), obj.get("role")
         token, relay = obj.get("token"), obj.get("relay")
         if not _is_int(v) or not isinstance(role, str) or \
                 not isinstance(token, str) or not isinstance(relay, str) or \
                 not _HEX.fullmatch(token):
             raise _Malformed("hello fields")
-        # Whatever happens next, this is a new connection: it replaces the
-        # old one, and the old sequence space is gone.
-        self._connected = False
-        self._last_seq = -1
         entrant = self._token_entrant(token)
         if entrant is None:
             self.stats["token_unknown"] += 1
@@ -407,11 +469,14 @@ class Scorer:
         if v != HELLO_VERSION or role != HELLO_ROLE or \
                 entrant != self.cfg.entrant:
             self.stats["hello_refused"] += 1
-            return
-        self._connected = True
+            return                      # the existing binding is untouched
+        # The holder of the secret binds this connection, replacing the old
+        # one; a new sequence space starts.
+        self._bound = conn
+        self._last_seq = -1
         self.stats["hellos"] += 1
 
-    def _page(self, obj: dict, now: int) -> None:
+    def _page(self, obj: dict, now: int, conn: Hashable) -> None:
         seq, p = obj.get("seq"), obj.get("p")
         ch = parse_channel_obj(obj.get("ch"))
         if not _is_int(seq) or not 0 <= seq <= U32_MAX or ch is None or \
@@ -421,7 +486,7 @@ class Scorer:
             rt = obj["rt"]
             if not _is_int(rt) or not 0 <= rt <= U32_MAX:
                 raise _Malformed("rt")
-        if not self._connected:
+        if self._bound is None or conn != self._bound:
             self.stats["no_connection"] += 1
             return
         if seq <= self._last_seq:
@@ -444,60 +509,67 @@ class Scorer:
         else:
             d = ant_pages.decode_fec_trainer(payload)
             valid = d["power_valid"]
-        self.advance(now)
+        accumulated = self.cfg.method == METHOD_ACCUMULATED
         if not valid:
             self.stats["invalid_power"] += 1
-            if self.cfg.method == METHOD_ACCUMULATED:
+            if accumulated:
                 self._base = None
+                self._rebase = True
             return
         evt = d["event_count"]
-        if evt == self._last_evt:
+        wrapped = self._t_last_fresh is not None and \
+            now - self._t_last_fresh > EVENT_WRAP_PERIODS * self.cfg.fresh_ms
+        if evt == self._last_evt and not wrapped and \
+                not (accumulated and self._rebase):
             self.stats["repeated_event"] += 1
             return
         self._last_evt = evt
+        self._t_last_fresh = now
+        self._rebase = False
         self.stats["fresh_values"] += 1
-        if self.cfg.method == METHOD_INSTANTANEOUS:
-            self._fresh_instantaneous(now, d["inst_power"])
-        else:
+        if accumulated:
             self._fresh_accumulated(now, evt, d["acc_power"])
+        else:
+            self._fresh_instantaneous(now, d["inst_power"])
+
+    # --- the hold, shared by both methods ---------------------------------
+
+    def _hold_pieces(self, t: int, w: Optional[int]):
+        """Fresh for one period from `t`, held for the hold limit, then 0 W.
+        With no value at all, the whole of it is 0 W, held."""
+        g, h = self.cfg.fresh_ms, self.cfg.horizon_ms
+        if w is None:
+            return ((t, INF, 0, False),)
+        return ((t, t + g, w, True), (t + g, t + h, w, False),
+                (t + h, INF, 0, False))
+
+    def _emit_hold(self, t: int, w: Optional[int], limit: int,
+                   final: bool) -> None:
+        for start, end, pw, fresh in self._hold_pieces(t, w):
+            self._emit_piece(start, end, pw, fresh, limit, final)
+            if self._emitted_to < min(end, limit):
+                return                  # this piece is not finished yet
 
     # --- instantaneous ----------------------------------------------------
 
-    def _inst_pieces(self):
-        t_f, g, h = self._t_f, self.cfg.fresh_ms, self.cfg.horizon_ms
-        return ((t_f, t_f + g, self._w_f, True),
-                (t_f + g, t_f + h, self._w_f, False),
-                (t_f + h, math.inf, 0, False))
-
-    def _emit_inst_until(self, limit: int, partial: bool) -> None:
-        for start, end, w, fresh in self._inst_pieces():
-            if end > limit and not partial:
-                return
-            s, e = max(start, self._emitted_to), min(end, limit)
-            if e > s:
-                self._sample(s, e, w, fresh)
-            if end >= limit:
-                return
-
     def _fresh_instantaneous(self, now: int, watts: int) -> None:
         if self._t_f is not None:
-            self._emit_inst_until(now, partial=True)
+            if self._emitted_to == self._t_f and \
+                    now <= self._t_f + self.cfg.fresh_ms + \
+                    self.cfg.tolerance_ms:
+                self._sample(self._t_f, now, self._w_f, True)
+            else:
+                self._emit_hold(self._t_f, self._w_f, now, final=True)
         self._t_f, self._w_f, self._emitted_to = now, watts, now
 
     # --- accumulated ------------------------------------------------------
 
-    def _acc_hold_until(self, limit: int) -> None:
-        """Score [emitted_to, limit) of a span that cannot be averaged."""
-        held = self._last_avg if self._last_avg is not None else 0
-        cap = self._t_b + self.cfg.horizon_ms
-        if self._emitted_to < cap:
-            self._sample(self._emitted_to, min(cap, limit), held, False)
-        if limit > cap:
-            self._sample(self._emitted_to, limit, 0, False)
+    def _acc_holding(self) -> bool:
+        return self._expired or self._base is None
 
     def _fresh_accumulated(self, now: int, evt: int, acc: int) -> None:
         if self._t_b is not None:
-            if self._base is not None and not self._expired and \
+            if not self._acc_holding() and \
                     now - self._t_b <= self.cfg.horizon_ms:
                 d_evt = (evt - self._base[0]) & 0xFF
                 d_acc = (acc - self._base[1]) & 0xFFFF
@@ -505,32 +577,41 @@ class Scorer:
                 self._sample(self._t_b, now, avg, True)
                 self._last_avg = avg
             else:
-                self._acc_hold_until(now)
+                self._emit_hold(self._t_b, self._last_avg, now, final=True)
         self._t_b, self._base, self._expired = now, (evt, acc), False
         self._emitted_to = now
 
     # --- the clock moving on ----------------------------------------------
 
-    def advance(self, now: int) -> None:
-        """Write every sample whose end is known by `now`."""
+    def advance(self, now: Optional[int] = None) -> None:
+        """Write every sample whose end the scorer's clock has passed: call
+        it during a relay silence (R36)."""
+        self._advance(self._stamp(now))
+
+    def _advance(self, now: int) -> None:
         if self.cfg.method == METHOD_INSTANTANEOUS:
-            if self._t_f is not None:
-                self._emit_inst_until(now, partial=False)
-        elif self._t_b is not None and not self._expired and \
-                now > self._t_b + self.cfg.horizon_ms:
-            self._acc_hold_until(self._t_b + self.cfg.horizon_ms)
-            self._expired = True
+            if self._t_f is None:
+                return
+            if self._emitted_to == self._t_f and now <= \
+                    self._t_f + self.cfg.fresh_ms + self.cfg.tolerance_ms:
+                return                  # a next value may still continue it
+            self._emit_hold(self._t_f, self._w_f, now, final=False)
+        elif self._t_b is not None:
+            if not self._expired and now > self._t_b + self.cfg.horizon_ms:
+                self._expired = True
+            if self._acc_holding():
+                self._emit_hold(self._t_b, self._last_avg, now, final=False)
 
     def finish(self, now: Optional[int] = None) -> None:
         """End of input: score up to `now`, the open tail included."""
         now = self._stamp(now)
         self.start()
-        self.advance(now)
+        self._advance(now)
         if self.cfg.method == METHOD_INSTANTANEOUS:
             if self._t_f is not None:
-                self._emit_inst_until(now, partial=True)
+                self._emit_hold(self._t_f, self._w_f, now, final=True)
         elif self._t_b is not None:
-            self._acc_hold_until(now)
+            self._emit_hold(self._t_b, self._last_avg, now, final=True)
 
 
 def load_issued(path: str) -> dict:
@@ -549,6 +630,29 @@ def _write_jsonl(stream) -> Callable[[dict], None]:
     return emit
 
 
+_TOO_LONG = object()
+_EOF = object()
+
+
+def read_lines(stream, put) -> None:
+    """Read lines of at most MAX_LINE_BYTES without ever holding a longer
+    one: an over-long line is skipped to its newline and reported as
+    _TOO_LONG."""
+    while True:
+        line = stream.readline(MAX_LINE_BYTES + 1)
+        if not line:
+            break
+        if len(line) > MAX_LINE_BYTES and not line.endswith(b"\n"):
+            while line and not line.endswith(b"\n"):
+                line = stream.readline(MAX_LINE_BYTES)
+            put(_TOO_LONG)
+            continue
+        line = line.rstrip(b"\r\n")
+        if line:
+            put(line)
+    put(_EOF)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         description="Reference scorer: relay pages (12.4.3) in on stdin, "
@@ -565,6 +669,9 @@ def main(argv=None) -> int:
     ap.add_argument("--fresh-ms", type=int, default=DEFAULT_FRESH_MS,
                     help="how long a value is fresh after its arrival "
                          "(one channel period)")
+    ap.add_argument("--jitter-ms", type=int, default=None,
+                    help="arrival jitter that still continues a fresh span "
+                         "(default 25%% of the period)")
     ap.add_argument("--clock-offset-ms", type=int, default=0,
                     help="race server clock minus this host's monotonic "
                          "clock (0 on the server's host)")
@@ -574,17 +681,36 @@ def main(argv=None) -> int:
                            entrant=args.entrant,
                            issued=load_issued(args.issued),
                            hold_ms=args.hold_ms, fresh_ms=args.fresh_ms,
+                           jitter_ms=args.jitter_ms,
                            clock_offset_ms=args.clock_offset_ms)
+        scorer = Scorer(cfg, _write_jsonl(sys.stdout))
     except (ValueError, OSError) as e:
         ap.error(str(e))
-    scorer = Scorer(cfg, _write_jsonl(sys.stdout))
     scorer.start()
-    for line in sys.stdin.buffer:
-        line = line.rstrip(b"\r\n")
-        if line:
-            scorer.handle_line(line)
+    lines: queue.Queue = queue.Queue()
+    threading.Thread(target=read_lines, args=(sys.stdin.buffer, lines.put),
+                     daemon=True).start()
+    idle_s = cfg.fresh_ms / 1000.0
+    errors = 0
+    while True:
+        try:
+            item = lines.get(timeout=idle_s)
+        except queue.Empty:
+            scorer.advance()
+            continue
+        if item is _EOF:
+            break
+        try:
+            if item is _TOO_LONG:
+                scorer.malformed()
+            else:
+                scorer.handle_line(item)
+        except Exception as e:      # noqa: BLE001 - one bad record never
+            errors += 1             # stops the feed
+            print(f"ant_race_scorer: record failed: {e!r}", file=sys.stderr)
     scorer.finish()
-    print(json.dumps(scorer.stats, separators=(",", ":")), file=sys.stderr)
+    stats = dict(scorer.stats, errors=errors)
+    print(json.dumps(stats, separators=(",", ":")), file=sys.stderr)
     return 0
 
 

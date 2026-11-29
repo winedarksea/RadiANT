@@ -5,8 +5,9 @@
 
 The pages are packed by hand here, not with ant_pages' encoders, so a byte
 order mistake shared by the scorer's decoder and an encoder cannot hide. The
-import-graph test at the end keeps the scorer apart from the verifier side
-(docs/radiant-security.md 12.4.4: it shares no code path with the verifier).
+independence tests at the end keep the scorer apart from the verifier side
+(docs/radiant-security.md 12.4.4: it shares no code path with the verifier),
+both from the source of every module it can reach and at run time.
 """
 
 from __future__ import annotations
@@ -66,23 +67,35 @@ class Harness:
         self.s = rs.Scorer(self.cfg, self.out.append, clock=lambda: 0)
         self.seq = 0
 
-    def hello(self, now=0, **kw):
+    def hello(self, now=0, conn=0, **kw):
         rec = dict(HELLO, **kw)
-        self.s.handle_record(rec, now=now)
+        self.s.handle_record(rec, now=now, conn=conn)
         self.seq = 0
 
-    def page(self, now, p, ch=None):
-        self.s.handle_record(page(self.seq, ch or self.cfg.channel, p), now=now)
+    def page(self, now, p, ch=None, conn=0):
+        self.s.handle_record(page(self.seq, ch or self.cfg.channel, p),
+                             now=now, conn=conn)
         self.seq += 1
 
     def samples(self):
         return [r for r in self.out if r["rec"] == "sample"]
 
     def triples(self):
-        return [(r["t0"], r["dt"], r["w"], r["fresh"]) for r in self.samples()]
+        """(t0, dt, w, fresh), with the one-period pieces of a held or 0 W
+        stretch joined back together (fresh samples are never split)."""
+        out = []
+        for r in self.samples():
+            t = (r["t0"], r["dt"], r["w"], r["fresh"])
+            if out and not t[3] and not out[-1][3] and out[-1][2] == t[2] \
+                    and out[-1][0] + out[-1][1] == t[0]:
+                p = out.pop()
+                t = (p[0], p[1] + t[1], t[2], False)
+            out.append(t)
+        return out
 
-    def energy_j(self):
-        return sum(r["w"] * r["dt"] for r in self.samples()) / 1000.0
+    def energy_j(self, fresh=None):
+        return sum(r["w"] * r["dt"] for r in self.samples()
+                   if fresh is None or r["fresh"] == fresh) / 1000.0
 
 
 class TestDecoding(unittest.TestCase):
@@ -133,7 +146,7 @@ class TestDecoding(unittest.TestCase):
         h.page(2250, bp_page(8, 2004, 0))  # 0.5 -> 1 (half up)
         self.assertEqual([t[2] for t in h.triples()], [333, 334, 1])
 
-    def test_fec_invalid_power_is_not_a_value(self):
+    def test_fec_invalid_power_is_a_lost_page(self):
         h = Harness(FEC)
         h.hello()
         h.page(0, fec_page(1, 0, 400))
@@ -153,8 +166,20 @@ class TestDecoding(unittest.TestCase):
         h.page(750, fec_page(4, 9999, 0))
         h.page(1000, fec_page(5, 10099, 0))   # 100 W
         self.assertEqual(h.triples(), [(0, 250, 50, True),
-                                       (250, 500, 50, False),
+                                       (250, 250, 50, True),
+                                       (500, 250, 50, False),
                                        (750, 250, 100, True)])
+
+    def test_rebaseline_after_invalid_page_even_on_a_repeated_count(self):
+        h = Harness(FEC, method="accumulated")
+        h.hello()
+        h.page(0, fec_page(1, 0, 0))
+        h.page(250, fec_page(2, 50, 0))
+        h.page(500, fec_page(2, 0, 0xFFF))
+        h.page(750, fec_page(2, 7000, 0))     # same count: still the base
+        h.page(1000, fec_page(3, 7100, 0))
+        self.assertEqual(h.s.stats["repeated_event"], 0)
+        self.assertEqual(h.triples()[-1], (750, 250, 100, True))
 
     def test_other_pages_on_the_channel_are_ignored(self):
         h = Harness(BP)
@@ -184,14 +209,26 @@ class TestDecoding(unittest.TestCase):
         self.assertEqual(h.triples(), [(0, 250, 500, True),
                                        (250, 250, 500, False)])
 
+    def test_repeated_count_after_255_periods_is_fresh(self):
+        # The count may have wrapped all the way round.
+        h = Harness(BP)
+        h.hello()
+        h.page(0, bp_page(7, 0, 500))
+        h.page(255 * 250, bp_page(7, 0, 600))
+        self.assertEqual(h.s.stats["repeated_event"], 1)
+        h.page(255 * 250 + 1, bp_page(7, 0, 700))
+        self.assertEqual(h.s.stats["fresh_values"], 2)
+
     def test_bad_configuration_is_refused(self):
         bad = [
             dict(channel=rs.Channel(1, 0x78, 1)),
             dict(method="peak"),
             dict(fresh_ms=0),
             dict(hold_ms=0),
+            dict(jitter_ms=-1),
             dict(issued={TOKEN_E2: "E2"}),             # none for E1
             dict(issued={"0011": "E1"}),               # under 128 bits
+            dict(issued={TOKEN + "0": "E1"}),          # odd length
             dict(issued={TOKEN: "E1", TOKEN.upper(): "E2"}),
         ]
         for kw in bad:
@@ -201,10 +238,21 @@ class TestDecoding(unittest.TestCase):
             with self.subTest(kw=kw), self.assertRaises(ValueError):
                 rs.ScorerConfig(**args)
 
+    def test_clock_offset_that_makes_t0_negative_is_refused(self):
+        cfg = rs.ScorerConfig(channel=BP, method="instantaneous",
+                              entrant="E1", issued=ISSUED,
+                              clock_offset_ms=-10)
+        with self.assertRaises(ValueError):
+            rs.Scorer(cfg, [].append, clock=lambda: 5)
+        rs.Scorer(cfg, [].append, clock=lambda: 10)     # 0 is fine
+        h = Harness(BP)
+        with self.assertRaises(ValueError):
+            h.s.handle_record(dict(HELLO), now=-1)
+
 
 class TestHold(unittest.TestCase):
-    """12.4.4: hold the last value, fresh: false, for at most 2 s, then
-    0 W, still fresh: false. A value is fresh for one channel period."""
+    """12.4.4, R27, R36: fresh for one period (plus jitter tolerance when the
+    next value arrives), held for at most 2 s, then 0 W, still held."""
 
     def test_instantaneous_dropout_fresh_held_then_zero(self):
         h = Harness(BP)
@@ -222,7 +270,7 @@ class TestHold(unittest.TestCase):
 
     def test_case_9_two_second_dropout_is_all_held(self):
         # 12.2.7 case 9: a 2 s dropout across a step from 800 W to 250 W;
-        # the held samples carry 1,600 J and the over-credit is 1,100 J.
+        # the held samples carry 1,600 J.
         h = Harness(BP)
         h.hello()
         t, evt = 0, 0
@@ -231,15 +279,35 @@ class TestHold(unittest.TestCase):
             h.page(t, bp_page(evt, 0, 800))
             t += 250
         t += 2000                               # 8 pages lost: 2 s held
-        evt += 8
+        evt += 9
         for _ in range(4):
             h.page(t, bp_page(evt, 0, 250))
             evt += 1
             t += 250
         h.s.finish(t)
-        held = [s for s in h.samples() if not s["fresh"]]
-        self.assertEqual([(s["dt"], s["w"]) for s in held], [(2000, 800)])
-        self.assertEqual(sum(s["w"] * s["dt"] for s in held) / 1000, 1600)
+        held = [x for x in h.triples() if not x[3]]
+        self.assertEqual([(x[1], x[2]) for x in held], [(2000, 800)])
+        self.assertEqual(h.energy_j(fresh=False), 1600)
+
+    def test_jitter_within_tolerance_continues_fresh(self):
+        h = Harness(BP)                         # tolerance 62 ms
+        h.hello()
+        h.page(0, bp_page(1, 0, 300))
+        h.page(312, bp_page(2, 0, 300))         # 62 ms late: still fresh
+        h.page(625, bp_page(3, 0, 300))         # 63 ms late: held 63 ms
+        h.s.finish(875)
+        self.assertEqual(h.triples(), [(0, 312, 300, True),
+                                       (312, 250, 300, True),
+                                       (562, 63, 300, False),
+                                       (625, 250, 300, True)])
+
+    def test_jitter_tolerance_is_configuration(self):
+        h = Harness(BP, jitter_ms=0)
+        h.hello()
+        h.page(0, bp_page(1, 0, 300))
+        h.page(260, bp_page(2, 0, 300))
+        self.assertEqual(h.triples(), [(0, 250, 300, True),
+                                       (250, 10, 300, False)])
 
     def test_instantaneous_short_dropout_held_not_zero(self):
         h = Harness(BP)
@@ -251,7 +319,7 @@ class TestHold(unittest.TestCase):
 
     def test_fec_instantaneous_scheduled_gap_is_held(self):
         # FE-C sends page 25 in slots 2 and 3 of five; across slots 4, 5 and
-        # 1 an instantaneous scorer holds, with nothing lost.
+        # 1 an instantaneous scorer holds, with nothing lost (R27).
         h = Harness(FEC)
         h.hello()
         h.page(0, fec_page(1, 0, 300))
@@ -259,21 +327,36 @@ class TestHold(unittest.TestCase):
         self.assertEqual(h.triples(), [(0, 250, 300, True),
                                        (250, 1000, 300, False)])
 
-    def test_held_samples_are_written_live_on_advance(self):
+    def test_held_and_zero_samples_flow_during_silence(self):
         h = Harness(BP)
         h.hello()
         h.page(0, bp_page(1, 0, 800))
-        h.s.advance(249)
+        h.s.advance(312)                        # within the tolerance
         self.assertEqual(h.triples(), [])
-        h.s.advance(1000)
+        h.s.advance(313)
         self.assertEqual(h.triples(), [(0, 250, 800, True)])
-        # A page on another channel moves the clock too.
-        h.page(2300, bp_page(5, 0, 100), ch=BP_OTHER)
+        h.s.advance(499)                        # held piece [250, 500) open
+        self.assertEqual(len(h.samples()), 1)
+        h.s.advance(1000)
+        self.assertEqual(h.samples()[-1]["t0"] + h.samples()[-1]["dt"], 1000)
+        self.assertTrue(all(s["dt"] <= 250 for s in h.samples()))
+        h.s.advance(3000)                       # 0 W flows with no record
         self.assertEqual(h.triples(), [(0, 250, 800, True),
-                                       (250, 2000, 800, False)])
-        # The open 0 W tail waits for the next value or the end.
-        h.s.finish(2600)
-        self.assertEqual(h.triples()[-1], (2250, 350, 0, False))
+                                       (250, 2000, 800, False),
+                                       (2250, 750, 0, False)])
+
+    def test_advance_without_now_uses_the_scorer_clock(self):
+        now = [0]
+        out = []
+        cfg = rs.ScorerConfig(channel=BP, method="instantaneous",
+                              entrant="E1", issued=ISSUED)
+        s = rs.Scorer(cfg, out.append, clock=lambda: now[0])
+        s.handle_record(dict(HELLO))
+        s.handle_record(page(0, BP, bp_page(1, 0, 500)))
+        now[0] = 3000
+        s.advance()
+        ends = [r["t0"] + r["dt"] for r in out if r["rec"] == "sample"]
+        self.assertEqual(ends[-1], 3000)
 
     def test_sticky_watts_case_17_shape(self):
         # Case 17: 1 s surges at 800 W, 3 s coasts with the meter repeating
@@ -296,6 +379,26 @@ class TestHold(unittest.TestCase):
                                             (3000, 1000, 0, False)])
         self.assertEqual(h.triples()[6][0], 4000)
 
+    def test_sticky_watts_case_17_with_a_3_s_hold(self):
+        # With a 3 s hold the scorer credits each 4 s cycle 3,200 J for
+        # 800 J ridden: 800 J fresh, 2,400 J held, no 0 W.
+        h = Harness(BP, hold_ms=3000)
+        h.hello()
+        evt, t = 0, 0
+        cycles = 3
+        for _ in range(cycles):
+            for _ in range(4):
+                evt += 1
+                h.page(t, bp_page(evt, 0, 800))
+                t += 250
+            for _ in range(12):
+                h.page(t, bp_page(evt, 0, 800))
+                t += 250
+        h.s.finish(t)
+        self.assertEqual(h.energy_j(), 3200 * cycles)
+        self.assertEqual(h.energy_j(fresh=True), 800 * cycles)
+        self.assertNotIn(0, [s["w"] for s in h.samples()])
+
     def test_accumulated_dropout_within_horizon_is_back_filled_fresh(self):
         h = Harness(FEC, method="accumulated")
         h.hello()
@@ -306,7 +409,7 @@ class TestHold(unittest.TestCase):
         self.assertEqual(h.triples(), [(0, 250, 800, True),
                                        (250, 2250, 250, True)])
 
-    def test_accumulated_dropout_beyond_horizon_is_held_then_zero(self):
+    def test_accumulated_dropout_beyond_horizon_holds_like_instantaneous(self):
         h = Harness(FEC, method="accumulated")
         h.hello()
         h.page(0, fec_page(0, 0, 0))
@@ -315,12 +418,13 @@ class TestHold(unittest.TestCase):
         h.page(3500, fec_page(14, 4250, 0))
         self.assertEqual(h.triples(), [
             (0, 250, 800, True),
-            (250, 2250, 800, False),     # the last average, held
+            (250, 250, 800, True),       # one fresh period (R36)
+            (500, 2000, 800, False),     # held for the 2 s limit
             (2500, 750, 0, False),       # then 0 W
             (3250, 250, 250, True),      # new baseline at 3250
         ])
 
-    def test_accumulated_hold_written_live_at_horizon(self):
+    def test_accumulated_hold_flows_once_the_horizon_passes(self):
         h = Harness(FEC, method="accumulated")
         h.hello()
         h.page(0, fec_page(0, 0, 0))
@@ -328,7 +432,10 @@ class TestHold(unittest.TestCase):
         h.s.advance(2500)
         self.assertEqual(len(h.triples()), 1)
         h.s.advance(2501)
-        self.assertEqual(h.triples()[-1], (250, 2250, 800, False))
+        self.assertEqual(h.triples()[1:], [(250, 250, 800, True),
+                                           (500, 2000, 800, False)])
+        h.s.advance(4000)
+        self.assertEqual(h.triples()[-1], (2500, 1500, 0, False))
 
     def test_hold_limit_is_configuration_not_on_the_feed(self):
         h = Harness(BP, hold_ms=1000)
@@ -378,8 +485,7 @@ class TestChannelSelection(unittest.TestCase):
     def test_scores_only_the_configured_channel(self):
         h = self._two_channel_stream(BP)
         self.assertEqual({s["w"] for s in h.samples()}, {250})
-        self.assertEqual({json.dumps(s["ch"]) for s in h.samples()},
-                         {json.dumps(BP.to_json())})
+        self.assertTrue(all(s["ch"] == BP.to_json() for s in h.samples()))
 
     def test_can_be_told_to_score_a_different_channel(self):
         h = self._two_channel_stream(BP_OTHER)
@@ -394,6 +500,16 @@ class TestChannelSelection(unittest.TestCase):
         h.page(0, bp_page(1, 0, 250), ch=rs.Channel(BP.dev, BP.type, 1))
         h.page(1, bp_page(1, 0, 250), ch=rs.Channel(BP.dev, 17, BP.tt))
         self.assertEqual(h.s.stats["other_channel"], 2)
+
+    def test_unknown_keys_in_the_channel_are_ignored(self):
+        # R34: unknown keys are ignored at every level.
+        h = Harness(BP)
+        h.hello()
+        rec = page(0, BP, bp_page(1, 0, 250))
+        rec["ch"]["pairing"] = True
+        h.s.handle_record(rec, now=0)
+        self.assertEqual(h.s.stats["malformed"], 0)
+        self.assertEqual(h.s.stats["fresh_values"], 1)
 
     def test_stream_content_cannot_pick_the_channel_or_label(self):
         h = Harness(BP)
@@ -459,27 +575,63 @@ class TestSequence(unittest.TestCase):
         h.hello(token=TOKEN.upper())               # same token, other case
         h.page(0, bp_page(1, 0, 100))
         self.assertEqual(h.s.stats["fresh_values"], 1)
-        for token, counter in ((TOKEN_UNKNOWN, "token_unknown"),
-                               (TOKEN_E2, "token_other_entrant")):
+        for conn, (token, counter) in enumerate(
+                ((TOKEN_UNKNOWN, "token_unknown"),
+                 (TOKEN_E2, "token_other_entrant")), start=1):
             with self.subTest(token=token):
                 before = h.s.stats["hello_refused"]
-                h.hello(token=token)   # a new connection replaces the old
-                h.page(250, bp_page(2, 0, 100))
+                h.s.handle_record(dict(HELLO, token=token), now=100,
+                                  conn=conn)
+                h.s.handle_record(page(0, BP, bp_page(9, 0, 999)), now=100,
+                                  conn=conn)
                 self.assertEqual(h.s.stats["hello_refused"], before + 1)
                 self.assertEqual(h.s.stats[counter], 1)
         self.assertEqual(h.s.stats["no_connection"], 2)
         self.assertEqual(h.s.stats["fresh_values"], 1)
-        # the holder of the secret rebinds
-        h.hello()
-        h.page(500, bp_page(3, 0, 100))
-        self.assertEqual(h.s.stats["fresh_values"], 2)
 
-    def test_role_other_than_legacy_refused(self):
+    def test_refused_hello_leaves_the_binding_and_its_seq_space(self):
+        # R35, on another connection and on the bound one itself.
         h = Harness(BP)
-        h.hello(role="provenance")
-        h.page(0, bp_page(1, 0, 100))
-        self.assertEqual(h.s.stats["hello_refused"], 1)
-        self.assertEqual(h.s.stats["no_connection"], 1)
+        s = h.s
+        s.handle_record(dict(HELLO), now=0, conn="A")
+        s.handle_record(page(0, BP, bp_page(1, 0, 100)), now=0, conn="A")
+        s.handle_record(dict(HELLO, token=TOKEN_UNKNOWN), now=10, conn="B")
+        s.handle_record(dict(HELLO, token=TOKEN_E2), now=20, conn="A")
+        s.handle_record(dict(HELLO, role="provenance"), now=30, conn="A")
+        s.handle_record(page(1, BP, bp_page(2, 0, 100)), now=250, conn="A")
+        self.assertEqual(s.stats["relay_lost"], 0)
+        self.assertEqual(s.stats["fresh_values"], 2)
+        s.handle_record(page(0, BP, bp_page(3, 0, 100)), now=300, conn="A")
+        self.assertEqual(s.stats["out_of_order"], 1)
+        s.handle_record(page(2, BP, bp_page(3, 0, 100)), now=300, conn="B")
+        self.assertEqual(s.stats["no_connection"], 1)
+        self.assertEqual(s.stats["hello_refused"], 3)
+
+    def test_own_token_on_a_new_connection_replaces_the_old(self):
+        h = Harness(BP)
+        s = h.s
+        s.handle_record(dict(HELLO), now=0, conn="A")
+        s.handle_record(page(0, BP, bp_page(1, 0, 100)), now=0, conn="A")
+        s.handle_record(dict(HELLO), now=100, conn="B")
+        s.handle_record(page(1, BP, bp_page(2, 0, 100)), now=200, conn="A")
+        self.assertEqual(s.stats["no_connection"], 1)
+        s.handle_record(page(0, BP, bp_page(2, 0, 100)), now=250, conn="B")
+        self.assertEqual(s.stats["fresh_values"], 2)
+        self.assertEqual(s.stats["out_of_order"], 0)
+
+    def test_hold_state_survives_a_reconnect_with_one_feed_record(self):
+        h = Harness(BP)
+        s = h.s
+        s.handle_record(dict(HELLO), now=0, conn="A")
+        s.handle_record(page(0, BP, bp_page(1, 0, 800)), now=0, conn="A")
+        s.handle_record(dict(HELLO), now=1000, conn="B")
+        s.handle_record(page(0, BP, bp_page(2, 0, 250)), now=3000, conn="B")
+        s.finish(3250)
+        self.assertEqual(h.triples(), [(0, 250, 800, True),
+                                       (250, 2000, 800, False),
+                                       (2250, 750, 0, False),
+                                       (3000, 250, 250, True)])
+        self.assertEqual([r["rec"] for r in h.out].count("feed"), 1)
 
     def test_hello_version_other_than_1_refused(self):
         h = Harness(BP)
@@ -489,6 +641,9 @@ class TestSequence(unittest.TestCase):
         self.assertEqual(h.s.stats["no_connection"], 1)
 
 
+GOOD_CH = b'"ch":{"dev":4660,"type":11,"tt":5}'
+
+
 class TestMalformed(unittest.TestCase):
     BAD = [
         b"not json",
@@ -496,38 +651,39 @@ class TestMalformed(unittest.TestCase):
         b"[1,2]",
         b'{"rec":"rx","seq":0}',
         b'{"seq":0}',
-        b'{"rec":"page","seq":1,"seq":2,"ch":{"dev":4660,"type":11,"tt":5},'
+        b"[" * 3000,                                     # RecursionError
+        b"[" * 2000 + b"]" * 2000,
+        b'{"a":' * 700 + b"1" + b"}" * 700,
+        b'{"rec":"page","seq":1,"seq":2,' + GOOD_CH +
+        b',"p":"1001FF5A00000000"}',
+        b'{"rec":"page","seq":1,"ch":{"dev":4660,"dev":1,"type":11,"tt":5},'
         b'"p":"1001FF5A00000000"}',
-        b'{"rec":"page","seq":-1,"ch":{"dev":4660,"type":11,"tt":5},'
-        b'"p":"1001FF5A00000000"}',
-        b'{"rec":"page","seq":4294967296,"ch":{"dev":4660,"type":11,"tt":5},'
-        b'"p":"1001FF5A00000000"}',
-        b'{"rec":"page","seq":true,"ch":{"dev":4660,"type":11,"tt":5},'
-        b'"p":"1001FF5A00000000"}',
-        b'{"rec":"page","seq":1.0,"ch":{"dev":4660,"type":11,"tt":5},'
-        b'"p":"1001FF5A00000000"}',
+        b'{"rec":"page","seq":-1,' + GOOD_CH + b',"p":"1001FF5A00000000"}',
+        b'{"rec":"page","seq":4294967296,' + GOOD_CH +
+        b',"p":"1001FF5A00000000"}',
+        b'{"rec":"page","seq":true,' + GOOD_CH + b',"p":"1001FF5A00000000"}',
+        b'{"rec":"page","seq":1.0,' + GOOD_CH + b',"p":"1001FF5A00000000"}',
         b'{"rec":"page","seq":1,"ch":{"dev":4660,"type":139,"tt":5},'
         b'"p":"1001FF5A00000000"}',
         b'{"rec":"page","seq":1,"ch":{"dev":65536,"type":11,"tt":5},'
         b'"p":"1001FF5A00000000"}',
         b'{"rec":"page","seq":1,"ch":{"dev":4660,"type":11},'
         b'"p":"1001FF5A00000000"}',
-        b'{"rec":"page","seq":1,"ch":{"dev":4660,"type":11,"tt":5,"x":1},'
-        b'"p":"1001FF5A00000000"}',
-        b'{"rec":"page","seq":1,"ch":{"dev":4660,"type":11,"tt":5},'
-        b'"p":"1001FF5A000000"}',
-        b'{"rec":"page","seq":1,"ch":{"dev":4660,"type":11,"tt":5},'
-        b'"p":"1001FF5A000000GG"}',
-        b'{"rec":"page","seq":1,"ch":{"dev":4660,"type":11,"tt":5},'
-        b'"p":"1001FF5A00000000","rt":NaN}',
-        b'{"rec":"page","seq":1,"ch":{"dev":4660,"type":11,"tt":5},'
-        b'"p":"1001FF5A00000000","rt":"soon"}',
+        b'{"rec":"page","seq":1,' + GOOD_CH + b',"p":"1001FF5A000000"}',
+        b'{"rec":"page","seq":1,' + GOOD_CH + b',"p":"1001FF5A000000GG"}',
+        b'{"rec":"page","seq":1,' + GOOD_CH +
+        b',"p":"1001FF5A00000000","rt":NaN}',
+        b'{"rec":"page","seq":1,' + GOOD_CH +
+        b',"p":"1001FF5A00000000","rt":"soon"}',
+        b'{"rec":"page","seq":1,' + GOOD_CH +
+        b',"p":"1001FF5A00000000","rt":1.5}',
         b'{"rec":"hello","v":1,"role":"legacy","relay":"x"}',
         b'{"rec":"hello","v":1,"role":"legacy","token":"xyz","relay":"x"}',
+        b'{"rec":"hello","v":1,"role":"legacy","token":"001","relay":"x"}',
         b'{"rec":"hello","v":1,"token":"00112233445566778899aabbccddeeff",'
         b'"relay":"x"}',
-        b'{"rec":"page","seq":1,"ch":{"dev":4660,"type":11,"tt":5},"p":"'
-        + b"0" * 5000 + b'"}',
+        b'{"rec":"page","seq":1,' + GOOD_CH + b',"p":"' + b"0" * 5000 +
+        b'"}',
     ]
 
     def test_each_malformed_record_is_dropped_and_counted(self):
@@ -543,7 +699,7 @@ class TestMalformed(unittest.TestCase):
     def test_malformed_record_does_not_advance_seq(self):
         h = Harness(BP)
         h.hello()
-        h.s.handle_line(self.BAD[7], now=0)
+        h.s.handle_line(self.BAD[11], now=0)
         good = json.dumps(page(0, BP, bp_page(1, 0, 100)))
         h.s.handle_line(good, now=0)
         self.assertEqual(h.s.stats["out_of_order"], 0)
@@ -561,6 +717,28 @@ class TestMalformed(unittest.TestCase):
             h.s.finish(750)
             return h.triples()
         self.assertEqual(run((None, None, None)), run((5, 999999, 3)))
+
+    def test_line_reader_never_holds_an_over_long_line(self):
+        import io
+        got = []
+        stream = io.BytesIO(b"a\n" + b"x" * 20000 + b"\nb\r\n\n" +
+                            b"y" * 4096 + b"\n" + b"z" * 4097)
+        rs.read_lines(stream, got.append)
+        self.assertEqual(got, [b"a", rs._TOO_LONG, b"b", b"y" * 4096,
+                               rs._TOO_LONG, rs._EOF])
+
+
+def run_cli(lines, *extra, issued=ISSUED, timeout=60):
+    with tempfile.TemporaryDirectory() as d:
+        path = pathlib.Path(d) / "issued.txt"
+        path.write_text(issued if isinstance(issued, str)
+                        else json.dumps(issued), encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, str(TOOLS / "ant_race_scorer.py"),
+             "--channel", "4660,11,5", "--method", "instantaneous",
+             "--entrant", "E1", "--issued", str(path), *extra],
+            input=b"".join(x + b"\n" for x in lines), capture_output=True,
+            timeout=timeout)
 
 
 class TestOutputSchema(unittest.TestCase):
@@ -583,7 +761,7 @@ class TestOutputSchema(unittest.TestCase):
         self.assertIs(type(s["fresh"]), bool)
 
     def test_stamped_on_the_server_clock_with_offset(self):
-        ticks = iter([100, 350, 600])
+        ticks = iter([100, 100, 350, 600])
         out = []
         cfg = rs.ScorerConfig(channel=BP, method="instantaneous",
                               entrant="E1", issued=ISSUED,
@@ -597,21 +775,70 @@ class TestOutputSchema(unittest.TestCase):
         self.assertEqual(out[1]["dt"], 250)
 
     def test_cli_round_trip(self):
-        lines = [json.dumps(HELLO)] + [
-            json.dumps(page(i, BP, bp_page(i + 1, 0, 200))) for i in range(3)]
-        with tempfile.TemporaryDirectory() as d:
-            issued = pathlib.Path(d) / "issued.json"
-            issued.write_text(json.dumps(ISSUED), encoding="utf-8")
-            proc = subprocess.run(
-                [sys.executable, str(TOOLS / "ant_race_scorer.py"),
-                 "--channel", "4660,11,5", "--method", "instantaneous",
-                 "--entrant", "E1", "--issued", str(issued)],
-                input=("\n".join(lines) + "\n").encode(), capture_output=True,
-                timeout=60, check=True)
+        lines = [json.dumps(HELLO).encode()] + [
+            json.dumps(page(i, BP, bp_page(i + 1, 0, 200))).encode()
+            for i in range(3)]
+        proc = run_cli(lines)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
         out = [json.loads(x) for x in proc.stdout.decode().splitlines()]
         self.assertEqual(out[0]["rec"], "feed")
         self.assertTrue(all(r["rec"] == "sample" for r in out[1:]))
-        self.assertEqual(json.loads(proc.stderr.decode())["fresh_values"], 3)
+        stats = json.loads(proc.stderr.decode().splitlines()[-1])
+        self.assertEqual(stats["fresh_values"], 3)
+
+    def test_cli_survives_hostile_lines(self):
+        lines = [json.dumps(HELLO).encode(), b"[" * 3000, b"{" * 100000,
+                 json.dumps(page(0, BP, bp_page(1, 0, 200))).encode()]
+        proc = run_cli(lines)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        stats = json.loads(proc.stderr.decode().splitlines()[-1])
+        self.assertEqual(stats["malformed"], 2)
+        self.assertEqual(stats["fresh_values"], 1)
+        self.assertEqual(stats["errors"], 0)
+
+    def test_cli_writes_held_samples_during_a_silence(self):
+        # R36: with stdin open and nothing arriving, the idle timeout still
+        # moves the feed on.
+        import threading
+        import time
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / "issued.json"
+            path.write_text(json.dumps(ISSUED), encoding="utf-8")
+            proc = subprocess.Popen(
+                [sys.executable, str(TOOLS / "ant_race_scorer.py"),
+                 "--channel", "4660,11,5", "--method", "instantaneous",
+                 "--entrant", "E1", "--issued", str(path)],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE)
+            got = []
+            reader = threading.Thread(
+                target=lambda: got.extend(iter(proc.stdout.readline, b"")),
+                daemon=True)
+            reader.start()
+            try:
+                for rec in (HELLO, page(0, BP, bp_page(1, 0, 300))):
+                    proc.stdin.write(json.dumps(rec).encode() + b"\n")
+                proc.stdin.flush()
+                deadline = time.monotonic() + 20
+                held = []
+                while time.monotonic() < deadline and not held:
+                    time.sleep(0.1)
+                    held = [json.loads(x) for x in list(got)
+                            if b'"fresh":false' in x]
+                self.assertTrue(held, got)
+                self.assertEqual(held[0]["w"], 300)
+            finally:
+                proc.stdin.close()
+                proc.wait(timeout=30)
+                proc.stdout.close()
+                proc.stderr.close()
+
+    def test_cli_refuses_a_duplicate_key_in_the_issued_file(self):
+        dup = '{"%s":"E1","%s":"E2"}' % (TOKEN, TOKEN)
+        proc = run_cli([], issued=dup)
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn(b"duplicate key", proc.stderr)
+        self.assertNotIn(b"Traceback", proc.stderr)
 
 
 # --- independence --------------------------------------------------------
@@ -619,92 +846,300 @@ class TestOutputSchema(unittest.TestCase):
 FORBIDDEN = ("ant_provenance", "ant_race_server", "ant_race_relay",
              "prov_spike")
 
+# The one module the scorer shares with other tools, through ant_pages'
+# telemetry check: allowed by name, and the reachable set must be exactly
+# this plus the scorer and ant_pages.
+SHARED_OVERLAP = {"radiant_crypto.py"}
 
-def _imported_names(path: pathlib.Path):
-    tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
-    names = set()
+# Constructs the rules below would flag, allowed only in this file at this
+# exact source text.
+ALLOWED = {
+    ("ant_pages.py", "import importlib"),
+    ("ant_pages.py", 'importlib.import_module("radiant_crypto")'),
+    ("ant_pages.py", "sys.path.insert(0, here)"),
+    ("ant_race_scorer.py", "sys.path.insert(0, _HERE)"),
+}
+
+_DYNAMIC_MODULES = {"importlib", "runpy", "imp", "pkgutil", "zipimport",
+                    "subprocess", "multiprocessing", "ctypes", "builtins",
+                    "code", "codeop"}
+_DYNAMIC_CALLS = {"exec", "eval", "compile", "__import__", "execfile"}
+_LOADER_ATTRS = {"import_module", "run_module", "run_path", "load_module",
+                 "exec_module", "spec_from_file_location",
+                 "module_from_spec", "SourceFileLoader",
+                 "SourcelessFileLoader", "find_spec", "reload"}
+_OS_LAUNCH = {"system", "popen", "startfile", "posix_spawn",
+              "posix_spawnp"}
+_SYS_HOOKS = {"path", "meta_path", "path_hooks", "modules"}
+
+
+def _is_sys_hook(node) -> bool:
+    return isinstance(node, ast.Attribute) and node.attr in _SYS_HOOKS and \
+        isinstance(node.value, ast.Name) and node.value.id == "sys"
+
+
+def scan_module(path: pathlib.Path):
+    """Return (imported module names, violations) for one module. A
+    violation is (file name, source text, rule)."""
+    src = path.read_text(encoding="utf-8")
+    tree = ast.parse(src, str(path))
+    names, bad = set(), []
+
+    def flag(node, rule):
+        text = ast.get_source_segment(src, node) or ast.dump(node)
+        if (path.name, text) not in ALLOWED:
+            bad.append((path.name, text, rule))
+            return True
+        return False
+
+    allowed_funcs = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            names.update(a.name for a in node.names)
+            for a in node.names:
+                names.add(a.name)
+                if a.name.split(".")[0] in _DYNAMIC_MODULES or a.asname and \
+                        a.name.split(".")[0] in _DYNAMIC_MODULES:
+                    flag(node, "dynamic-loading module")
         elif isinstance(node, ast.ImportFrom):
-            if node.module:
-                names.add(node.module)
-                names.update(f"{node.module}.{a.name}" for a in node.names)
-            else:
-                names.update(a.name for a in node.names)
+            mod = node.module or ""
+            names.add(mod)
+            names.update(f"{mod}.{a.name}" if mod else a.name
+                         for a in node.names)
+            if mod.split(".")[0] in _DYNAMIC_MODULES:
+                flag(node, "dynamic-loading module")
+            if mod == "os" and any(a.name in _OS_LAUNCH or
+                                   a.name.startswith(("exec", "spawn"))
+                                   for a in node.names):
+                flag(node, "process launch")
         elif isinstance(node, ast.Call):
             fn = node.func
-            fname = getattr(fn, "id", None) or getattr(fn, "attr", None)
-            if fname in ("__import__", "import_module", "run_path",
-                         "spec_from_file_location", "exec_module"):
-                # A literal module name is followed like an import; anything
-                # computed cannot be checked, so it fails the test.
-                arg = node.args[0] if node.args else None
-                if fname in ("__import__", "import_module") and \
-                        isinstance(arg, ast.Constant) and \
-                        isinstance(arg.value, str):
-                    names.add(arg.value)
-                else:
-                    names.add("<dynamic import>")
-    return names
+            fname = fn.id if isinstance(fn, ast.Name) else \
+                fn.attr if isinstance(fn, ast.Attribute) else None
+            arg0 = node.args[0] if node.args else None
+            if isinstance(fn, ast.Name) and fname in _DYNAMIC_CALLS:
+                flag(node, "dynamic code")
+            elif fname in _LOADER_ATTRS:
+                if not flag(node, "dynamic import"):
+                    allowed_funcs.add(id(fn))
+                # a literal name is followed (and judged) either way
+                if isinstance(arg0, ast.Constant) and \
+                        isinstance(arg0.value, str):
+                    names.add(arg0.value)
+            elif fname == "getattr":
+                obj = arg0
+                attr = node.args[1] if len(node.args) > 1 else None
+                if not (isinstance(attr, ast.Constant) and
+                        isinstance(attr.value, str)) or \
+                        attr.value in _LOADER_ATTRS | _DYNAMIC_CALLS or \
+                        (isinstance(obj, ast.Name) and
+                         obj.id in _DYNAMIC_MODULES | {"sys", "os",
+                                                       "__builtins__"}):
+                    flag(node, "getattr import")
+            elif isinstance(fn, ast.Attribute) and \
+                    isinstance(fn.value, ast.Name) and fn.value.id == "os" \
+                    and (fname in _OS_LAUNCH or
+                         fname.startswith(("exec", "spawn"))):
+                flag(node, "process launch")
+            elif isinstance(fn, ast.Attribute) and _is_sys_hook(fn.value):
+                flag(node, "sys import-hook mutation")
+        elif isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign,
+                               ast.Delete)):
+            targets = node.targets if isinstance(node, (ast.Assign,
+                                                        ast.Delete)) \
+                else [node.target]
+            for t in targets:
+                base = t.value if isinstance(t, ast.Subscript) else t
+                if _is_sys_hook(base):
+                    flag(node, "sys import-hook mutation")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and id(node) not in allowed_funcs \
+                and isinstance(node.value, ast.Name) and \
+                node.value.id in _DYNAMIC_MODULES:
+            flag(node, "dynamic-loading module attribute")
+        elif isinstance(node, ast.Name) and node.id == "__builtins__":
+            flag(node, "builtins access")
+    return names, bad
 
 
-def forbidden_imports(start: pathlib.Path, tools: pathlib.Path):
-    """Walk the import graph from `start` through modules found in `tools`;
-    return the offending (importer, name) pairs."""
+def reachable(start: pathlib.Path, tools: pathlib.Path):
+    """Walk the import graph from `start` through modules found in `tools`.
+    Returns (violations, files reached)."""
     seen, todo, bad = set(), [start], []
     while todo:
         path = todo.pop()
         if path in seen:
             continue
         seen.add(path)
-        for name in _imported_names(path):
-            parts = name.split(".")
-            if name == "<dynamic import>" or any(
-                    p.startswith(FORBIDDEN) for p in parts):
-                bad.append((path.name, name))
+        names, violations = scan_module(path)
+        bad.extend(violations)
+        for name in names:
+            parts = [p for p in name.split(".") if p]
+            if any(p.startswith(FORBIDDEN) for p in parts):
+                bad.append((path.name, name, "forbidden module"))
                 continue
             for i in range(1, len(parts) + 1):
-                cand = tools.joinpath(*parts[:i]).with_suffix(".py")
-                pkg = tools.joinpath(*parts[:i], "__init__.py")
-                for c in (cand, pkg):
+                for c in (tools.joinpath(*parts[:i]).with_suffix(".py"),
+                          tools.joinpath(*parts[:i], "__init__.py")):
                     if c.is_file():
                         todo.append(c)
     return bad, seen
 
 
+RUNTIME_DRIVER = r"""
+import json, pathlib, sys
+tools = pathlib.Path(sys.argv[1])
+sys.path.insert(0, str(tools))
+import ant_race_scorer
+ant_race_scorer.main(sys.argv[3:])
+loaded = {n: getattr(m, "__file__", None) for n, m in list(sys.modules.items())}
+pathlib.Path(sys.argv[2]).write_text(json.dumps(loaded))
+"""
+
+
 class TestIndependence(unittest.TestCase):
-    def test_scorer_imports_nothing_from_the_verifier_side(self):
-        bad, seen = forbidden_imports(TOOLS / "ant_race_scorer.py", TOOLS)
+    def test_scorer_reaches_nothing_from_the_verifier_side(self):
+        bad, seen = reachable(TOOLS / "ant_race_scorer.py", TOOLS)
         self.assertEqual(bad, [])
-        self.assertIn(TOOLS / "ant_pages.py", seen)
+        self.assertEqual({p.name for p in seen},
+                         {"ant_race_scorer.py", "ant_pages.py"} |
+                         SHARED_OVERLAP)
 
     def test_the_rule_is_stated_in_the_module_docstring(self):
         doc = rs.__doc__
         self.assertIn("shares no code path with the verifier", doc)
+        self.assertIn("radiant_crypto", doc)
         for name in FORBIDDEN:
             self.assertIn(name, doc)
 
-    def test_the_walker_catches_a_transitive_import(self):
+    def test_at_run_time_no_verifier_side_module_is_loaded(self):
+        lines = [json.dumps(HELLO)] + [
+            json.dumps(page(i, BP, bp_page(i + 1, 0, 200))) for i in range(8)]
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            (d / "issued.json").write_text(json.dumps(ISSUED))
+            report = d / "modules.json"
+            proc = subprocess.run(
+                [sys.executable, "-c", RUNTIME_DRIVER, str(TOOLS),
+                 str(report), "--channel", "4660,11,5",
+                 "--method", "accumulated", "--entrant", "E1",
+                 "--issued", str(d / "issued.json")],
+                input=("\n".join(lines) + "\n").encode(),
+                capture_output=True, timeout=60)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            loaded = json.loads(report.read_text())
+        self.assertTrue(proc.stdout.startswith(b'{"rec":"feed"'))
+        stats = json.loads(proc.stderr.decode().splitlines()[-1])
+        self.assertEqual(stats["fresh_values"], 8)
+        for name in loaded:
+            self.assertFalse(any(p.startswith(FORBIDDEN)
+                                 for p in name.split(".")), name)
+        from_tools = {pathlib.Path(f).name for f in loaded.values()
+                      if f and pathlib.Path(f).resolve().parent == TOOLS}
+        self.assertLessEqual(from_tools, {"ant_race_scorer.py",
+                                          "ant_pages.py"} | SHARED_OVERLAP)
+
+    def _bad(self, src, name="middle.py"):
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            (d / "top.py").write_text(f"import {name[:-3]}\n")
+            (d / name).write_text(src)
+            bad, _ = reachable(d / "top.py", d)
+            return bad
+
+    def test_each_rule_catches_a_synthetic_case(self):
+        cases = {
+            "forbidden module": [
+                "from ant_provenance_model import x\n",
+                "import prov_spike.relay\n",
+                "from prov_spike import relay\n",
+                "import ant_race_server as s\n",
+                "from ant_race_relay import Relay\n",
+            ],
+            "dynamic code": [
+                "exec('import ant_provenance')\n",
+                "eval(src)\n",
+                "code = compile(src, 'x', 'exec')\n",
+                "__import__('ant_provenance')\n",
+                "m = __import__(name)\n",
+            ],
+            "dynamic-loading module": [
+                "import importlib\n",
+                "import importlib as il\n",
+                "from importlib import import_module\n",
+                "import importlib.util\n",
+                "import runpy\n",
+                "from runpy import run_module\n",
+                "import subprocess\n",
+                "import builtins\n",
+            ],
+            "dynamic import": [
+                "x.import_module('ant_race_server')\n",
+                "loader.load_module('m')\n",
+                "SourceFileLoader('m', 'p').load_module()\n",
+                "r.run_module('ant_race_relay')\n",
+                "spec_from_file_location('m', 'p')\n",
+            ],
+            "dynamic-loading module attribute": [
+                "importlib.import_module\n",
+                "f = importlib.util\n",
+            ],
+            "getattr import": [
+                "getattr(m, 'import_module')('x')\n",
+                "getattr(importlib, name)\n",
+                "getattr(__builtins__, '__import__')\n",
+                "getattr(m, name)\n",
+            ],
+            "sys import-hook mutation": [
+                "import sys\nsys.path.insert(0, '/x')\n",
+                "import sys\nsys.path.append('/x')\n",
+                "import sys\nsys.path = ['/x']\n",
+                "import sys\nsys.path[0] = '/x'\n",
+                "import sys\nsys.path += ['/x']\n",
+                "import sys\nsys.meta_path.insert(0, f)\n",
+                "import sys\nsys.modules['ant_pages'] = m\n",
+            ],
+            "process launch": [
+                "import os\nos.system('python tools/ant_race_server.py')\n",
+                "import os\nos.execv(p, a)\n",
+                "import os\nos.spawnl(0, p)\n",
+                "import os\nos.popen('x')\n",
+                "from os import system\n",
+            ],
+            "builtins access": [
+                "f = __builtins__\n",
+            ],
+        }
+        for rule, srcs in cases.items():
+            for src in srcs:
+                with self.subTest(rule=rule, src=src):
+                    bad = self._bad(src)
+                    self.assertIn(rule, [b[2] for b in bad], bad)
+
+    def test_allow_list_is_per_file_and_exact(self):
+        # ant_pages' allowed constructs are violations anywhere else ...
+        bad = self._bad('import importlib\n'
+                        'importlib.import_module("radiant_crypto")\n')
+        self.assertEqual({b[2] for b in bad},
+                         {"dynamic-loading module", "dynamic import",
+                          "dynamic-loading module attribute"})
+        # ... and in ant_pages.py itself, any other text is still flagged.
+        bad = self._bad('import importlib\n'
+                        'importlib.import_module("ant_race_server")\n',
+                        name="ant_pages.py")
+        rules = [b[2] for b in bad]
+        self.assertIn("dynamic import", rules)
+        self.assertIn("forbidden module", rules)
+
+    def test_walker_follows_a_transitive_import(self):
         with tempfile.TemporaryDirectory() as d:
             d = pathlib.Path(d)
             (d / "top.py").write_text("import middle\n")
-            (d / "middle.py").write_text(
-                "from ant_provenance_model import x\n")
-            bad, _ = forbidden_imports(d / "top.py", d)
-            self.assertIn(("middle.py", "ant_provenance_model"), bad)
-            for src in ("import prov_spike.relay\n",
-                        "from prov_spike import relay\n",
-                        "import ant_race_server as s\n",
-                        "from ant_race_relay import Relay\n",
-                        "import importlib\nimportlib.import_module(n)\n",
-                        "import importlib\n"
-                        "importlib.import_module('ant_race_server')\n",
-                        "__import__('ant_provenance')\n"):
-                (d / "middle.py").write_text(src)
-                with self.subTest(src=src):
-                    bad, _ = forbidden_imports(d / "top.py", d)
-                    self.assertTrue(bad)
+            (d / "middle.py").write_text("import bottom\n")
+            (d / "bottom.py").write_text("import ant_provenance\n")
+            bad, seen = reachable(d / "top.py", d)
+            self.assertEqual(bad, [("bottom.py", "ant_provenance",
+                                    "forbidden module")])
+            self.assertEqual(len(seen), 3)
 
 
 if __name__ == "__main__":
