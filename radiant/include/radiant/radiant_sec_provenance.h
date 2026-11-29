@@ -1,0 +1,401 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * radiant_sec_provenance.h - the device-provenance core.
+ *
+ * Provenance: docs/radiant-security.md section 12 (12.1 objects, labels,
+ * statements, session keys and MAC inputs; 12.3 the ANT carriage: request
+ * and response frames, reassembly, transfer states, rate limits) and
+ * docs/decisions/0026-device-provenance-decision-gate.md. Public sources
+ * only: FIPS 186-5, SEC 1 v2, RFC 6979, RFC 5869, NIST SP 800-38B (CMAC).
+ *
+ * WHAT THIS IS. The kernel-free half of provenance: the certificate boot
+ * check, the statement builder (TBS layouts), idempotent request reassembly,
+ * frame segmentation, the transfer state machine (IDLE / SENDING / HOLDING,
+ * RESEND, BUSY, close pre-emption), the session table, the rate limits and
+ * the session MAC inputs. It holds no clock (every instant is an argument,
+ * in milliseconds of a monotonic 32-bit clock), no thread and no lock, and
+ * it names no profile field: the manifest is 54 opaque bytes the layer above
+ * fills, except the two counters this module owns (boot and statement).
+ *
+ * WHAT IT IS NOT. Not the node port (src/node/radiant_node_provenance.c:
+ * records, worker, intercept) and not the profile glue (manifest contents,
+ * latch, slot claims: radiant/src/profiles/). Session control verification,
+ * checkpoints, notices and the close's latch belong to the session layer
+ * (provenance package 7a); this module gives it the session table, the MAC
+ * input builders, the page queue and the close transport.
+ *
+ * THREADING. One instance (static state). Every function here runs under
+ * the port's lock (api_lock, through radiant_ant_provenance_locked()),
+ * EXCEPT radiant_sec_prov_job_run(), which touches only the job it is given
+ * and is called with the lock released so a signature never holds it.
+ */
+
+#ifndef RADIANT_SEC_PROVENANCE_H_
+#define RADIANT_SEC_PROVENANCE_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <radiant/radiant_sec.h>
+#include <radiant/radiant_sec_provenance_crypto.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ── Object sizes (12.1) ───────────────────────────────────────────────── */
+
+#define RADIANT_SEC_PROV_CERT_BYTES       120u
+#define RADIANT_SEC_PROV_CERT_SIGNED      56u
+#define RADIANT_SEC_PROV_CERT_PUB_OFF     23u
+#define RADIANT_SEC_PROV_LABEL_BYTES      32u
+#define RADIANT_SEC_PROV_MANIFEST_BYTES   54u
+#define RADIANT_SEC_PROV_CLOSE_TAIL_BYTES 9u
+#define RADIANT_SEC_PROV_NONCE_BYTES      16u
+#define RADIANT_SEC_PROV_CONTEXT_BYTES    15u
+#define RADIANT_SEC_PROV_CHANNEL_ID_BYTES 4u
+
+/* Manifest offsets this module writes or reads (12.1.5). The rest of the
+ * manifest is the glue's. */
+#define RADIANT_SEC_PROV_MAN_CLASS        0u
+#define RADIANT_SEC_PROV_MAN_VOUCH        1u
+#define RADIANT_SEC_PROV_MAN_BOOT_CTR     3u
+#define RADIANT_SEC_PROV_MAN_STMT_CTR     7u
+
+/* Statement objects (12.1.6) and the close (12.1.11). */
+#define RADIANT_SEC_PROV_OBJ_PLAIN_BYTES  118u
+#define RADIANT_SEC_PROV_OBJ_OPEN_BYTES   152u
+#define RADIANT_SEC_PROV_OBJ_CLOSE_BYTES  127u
+#define RADIANT_SEC_PROV_OBJ_MAX_BYTES    190u
+
+#define RADIANT_SEC_PROV_SUBTYPE_PLAIN    0x00u
+#define RADIANT_SEC_PROV_SUBTYPE_OPEN     0x01u
+#define RADIANT_SEC_PROV_SUBTYPE_CLOSE    0x02u
+
+/* TBS lengths (12.1.6). */
+#define RADIANT_SEC_PROV_TBS_PLAIN_BYTES  140u
+#define RADIANT_SEC_PROV_TBS_OPEN_BYTES   237u
+#define RADIANT_SEC_PROV_TBS_CLOSE_BYTES  165u
+#define RADIANT_SEC_PROV_TBS_MAX_BYTES    237u
+
+/* ── The ANT carriage (12.3) ───────────────────────────────────────────── */
+
+#define RADIANT_SEC_PROV_PAGE_SESSION     0xF5u
+#define RADIANT_SEC_PROV_PAGE_FRAME       0xF6u
+#define RADIANT_SEC_PROV_PAGE_BYTES       8u
+
+#define RADIANT_SEC_PROV_OP_GET_CERT      1u
+#define RADIANT_SEC_PROV_OP_GET_STATEMENT 2u
+#define RADIANT_SEC_PROV_OP_RESEND        3u
+#define RADIANT_SEC_PROV_OP_OPEN_SESSION  4u
+#define RADIANT_SEC_PROV_OP_SESSION_CTL   5u
+
+#define RADIANT_SEC_PROV_KIND_CERT        0u
+#define RADIANT_SEC_PROV_KIND_STATEMENT   1u
+#define RADIANT_SEC_PROV_KIND_STATUS      2u
+#define RADIANT_SEC_PROV_KIND_CLOSE       3u
+
+#define RADIANT_SEC_PROV_ST_BUSY          1u
+#define RADIANT_SEC_PROV_ST_NOT_SUPPORTED 2u
+#define RADIANT_SEC_PROV_ST_SLOTS_FULL    3u
+#define RADIANT_SEC_PROV_ST_RATE_LIMITED  4u
+
+#define RADIANT_SEC_PROV_NS_UNKNOWN_OP    0u
+#define RADIANT_SEC_PROV_NS_MALFORMED     1u
+#define RADIANT_SEC_PROV_NS_NOT_HELD      2u
+
+/* Fixed carriage timings (12.3.4, 12.3.6); not provisional. */
+#define RADIANT_SEC_PROV_PARTIAL_MS       10000u
+#define RADIANT_SEC_PROV_DONE_IGNORE_MS   10000u
+#define RADIANT_SEC_PROV_HOLD_CAP_MS      300000u
+#define RADIANT_SEC_PROV_CLOSE_HOLD_MS    300000u
+
+/* ── State ─────────────────────────────────────────────────────────────── */
+
+enum radiant_sec_prov_state {
+	RADIANT_SEC_PROV_OFF = 0,          /* not booted */
+	RADIANT_SEC_PROV_UNPROVISIONED,    /* key held, no certificate yet */
+	RADIANT_SEC_PROV_ACTIVE,           /* key and matching certificate */
+	RADIANT_SEC_PROV_DISABLED_MISMATCH,/* certificate's key is not ours */
+	RADIANT_SEC_PROV_DISABLED_NO_KEY,  /* certificate present, key absent */
+	RADIANT_SEC_PROV_DISABLED_BAD_CERT,/* stored certificate malformed */
+	RADIANT_SEC_PROV_DISABLED_STORAGE, /* a record failed to load/store */
+	RADIANT_SEC_PROV_DISABLED_CRYPTO,  /* the backend refused the key */
+};
+
+/* True for the states in which the device must behave on the air exactly
+ * as one with provenance compiled out (12.1.8 "Boot check", 12.3.9). */
+static inline bool radiant_sec_prov_state_is_disabled(enum radiant_sec_prov_state s)
+{
+	return s >= RADIANT_SEC_PROV_DISABLED_MISMATCH;
+}
+
+/* Wipe every RAM-only thing: sessions, keys, transfers, counters. A reboot.
+ * The crypto seam's loaded key is the port's to unload. */
+void radiant_sec_prov_reset(void);
+
+/*
+ * Structural certificate check against our own key (12.1.3, 12.1.4,
+ * 12.1.8 "Boot check"): version 1, assurance level <= 3, a non-empty
+ * permitted-profile set with no reserved bit (bit 2, the weight scale, is
+ * reserved in v1), a defined equipment type (1..3), a compressed key prefix,
+ * and the certificate's device public key byte-equal to `dev_pub_c`. The
+ * issuer signature is not checked: the device cannot, and a verifier does.
+ * RADIANT_SEC_OK, RADIANT_SEC_EINVAL (malformed) or RADIANT_SEC_EBADMAC
+ * (well-formed, another key).
+ */
+int radiant_sec_prov_cert_check(const uint8_t cert[RADIANT_SEC_PROV_CERT_BYTES],
+				const uint8_t dev_pub_c[RADIANT_SEC_PROV_PUB_C_BYTES]);
+
+/*
+ * The boot check. `cert` NULL when no "atc" record exists, `dev_pub_c` NULL
+ * when no "atk" record exists. Decides the state:
+ *   no key, no certificate      -> (the port generates a key first; never
+ *                                   reaches here that way)
+ *   key, no certificate         -> UNPROVISIONED
+ *   key, matching certificate   -> ACTIVE (cert_hash computed here)
+ *   key, mismatched certificate -> DISABLED_MISMATCH
+ *   key, malformed certificate  -> DISABLED_BAD_CERT
+ *   certificate, no key         -> DISABLED_NO_KEY (never a silent re-roll)
+ * Returns the state. Calls radiant_sec_prov_crypto_sha256() once.
+ */
+enum radiant_sec_prov_state radiant_sec_prov_boot(const uint8_t *cert,
+						  const uint8_t *dev_pub_c,
+						  uint32_t boot_counter);
+
+/* Force a disabled state (a storage or crypto failure the port saw). */
+void radiant_sec_prov_disable(enum radiant_sec_prov_state why);
+
+enum radiant_sec_prov_state radiant_sec_prov_state(void);
+
+/* The carriage this device serves on (12.3.11, 12.3.12). */
+struct radiant_sec_prov_serve_cfg {
+	/* devnum[u16 LE] || devtype (pairing bit clear) || txtype (12.1.1) */
+	uint8_t channel_id[RADIANT_SEC_PROV_CHANNEL_ID_BYTES];
+	uint8_t floor_t;  /* T code 0..3 */
+	uint8_t budget16; /* checkpoint budget, 1/16 page per second */
+};
+
+/* Start serving. Refused (RADIANT_SEC_ESTATE) unless ACTIVE, and
+ * (RADIANT_SEC_EINVAL) when the channel's device type is not in the
+ * certificate's permitted-profile set (12.1.5): such a device would sign
+ * statements every verifier rejects. */
+int radiant_sec_prov_serve(const struct radiant_sec_prov_serve_cfg *cfg);
+void radiant_sec_prov_unserve(void);
+bool radiant_sec_prov_serving(void);
+
+/* ── Requests in, pages out ────────────────────────────────────────────── */
+
+enum radiant_sec_prov_rx {
+	RADIANT_SEC_PROV_RX_NOT_MINE = 0, /* not page 0xF6, or not serving:
+					   * the application handles it */
+	RADIANT_SEC_PROV_RX_TAKEN,        /* consumed, whatever came of it */
+};
+
+/* One received acknowledged frame on the serving channel (8 bytes). */
+enum radiant_sec_prov_rx radiant_sec_prov_rx(uint32_t now_ms,
+					     const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES]);
+
+/* The next provenance page, without consuming it: true and `out` filled
+ * when one is due. Idempotent until radiant_sec_prov_tx_commit(), so a slot
+ * claim that is refused or withdrawn leaks nothing (12.3.12 C5). */
+bool radiant_sec_prov_tx_peek(uint32_t now_ms, uint8_t out[RADIANT_SEC_PROV_PAGE_BYTES]);
+
+/* The page last peeked was transmitted. */
+void radiant_sec_prov_tx_commit(uint32_t now_ms);
+
+/* Lock-free hint for a slot claim: nonzero while anything may be due. A
+ * plain word written under the lock, read without it; a stale read costs
+ * one locked peek or one slot. */
+extern volatile uint32_t radiant_sec_prov_tx_hint;
+
+/* ── Jobs: the signing work the worker does ────────────────────────────── */
+
+enum radiant_sec_prov_job_kind {
+	RADIANT_SEC_PROV_JOB_NONE = 0,
+	RADIANT_SEC_PROV_JOB_STATEMENT,
+	RADIANT_SEC_PROV_JOB_OPEN,
+	RADIANT_SEC_PROV_JOB_CLOSE,
+};
+
+struct radiant_sec_prov_job {
+	enum radiant_sec_prov_job_kind kind;
+	uint8_t  slot;
+	uint8_t  req;       /* byte [2] of the request answered */
+	int      rc;        /* job_run's result */
+	size_t   tbs_len;
+	uint8_t  tbs[RADIANT_SEC_PROV_TBS_MAX_BYTES];
+	uint8_t  peer_xy[RADIANT_SEC_PROV_PUB_XY_BYTES];
+	uint8_t  sig[RADIANT_SEC_PROV_SIG_BYTES];
+	uint8_t  eph_pub_c[RADIANT_SEC_PROV_PUB_C_BYTES];
+	uint8_t  open_hash[RADIANT_SEC_PROV_HASH_BYTES];
+	uint8_t  okm[32];
+	uint32_t generation; /* refuses a stale finish after a reset */
+};
+
+/* Is a job waiting for the worker? */
+bool radiant_sec_prov_job_ready(void);
+
+/*
+ * Under the lock: snapshot everything the job needs into `job` (the TBS
+ * with the manifest, via radiant_sec_prov_port_manifest()). RADIANT_SEC_OK
+ * with a job, RADIANT_SEC_ENOKEY with none waiting, RADIANT_SEC_EAGAIN when
+ * the manifest is not ready yet (the latch is waiting for the measurement
+ * update covering a boundary crossed less than U ago, 12.1.8 point 3):
+ * call again later.
+ */
+int radiant_sec_prov_job_begin(uint32_t now_ms, struct radiant_sec_prov_job *job);
+
+/* WITHOUT the lock: the crypto. Touches only `job`. */
+void radiant_sec_prov_job_run(struct radiant_sec_prov_job *job);
+
+/* Under the lock: publish the result in one step. Wipes `job`. */
+void radiant_sec_prov_job_finish(uint32_t now_ms, struct radiant_sec_prov_job *job);
+
+/* ── Port hooks (direct calls, implemented by the node port) ───────────── */
+
+/*
+ * Fill `out` with the manifest as of the last latched tick (12.1.8 point 3:
+ * latch every boundary already crossed first). Offsets 3..10 (boot and
+ * statement counters) are overwritten by this module. RADIANT_SEC_OK, or
+ * RADIANT_SEC_EAGAIN to be asked again (waiting at most U).
+ */
+int radiant_sec_prov_port_manifest(uint8_t out[RADIANT_SEC_PROV_MANIFEST_BYTES]);
+
+/* A job became ready: wake the worker. Called under the lock. */
+void radiant_sec_prov_port_job_signal(void);
+
+/* ── Sessions (the table; the session layer drives it) ─────────────────── */
+
+enum radiant_sec_prov_slot_state {
+	RADIANT_SEC_PROV_SLOT_FREE = 0,
+	RADIANT_SEC_PROV_SLOT_OPENING,   /* open accepted, statement signing
+					  * or in its first pass */
+	RADIANT_SEC_PROV_SLOT_OPEN,
+	RADIANT_SEC_PROV_SLOT_CLOSING,   /* close accepted, being signed */
+	RADIANT_SEC_PROV_SLOT_HELD,      /* close held (5 min) or released */
+	RADIANT_SEC_PROV_SLOT_TERMINAL,  /* ended by a terminal notice not
+					  * yet sent in full */
+};
+
+enum radiant_sec_prov_slot_state radiant_sec_prov_slot_state(uint8_t slot);
+
+/* The granted T code of an open slot (0..3), 0xFF otherwise. */
+uint8_t radiant_sec_prov_slot_t(uint8_t slot);
+
+/* The session keys of an OPEN slot, NULL otherwise. K_v2d stays readable
+ * while the slot's close is HELD (12.1.10 rule 7); K_d2v does not. */
+const struct radiant_sec_key *radiant_sec_prov_slot_k_d2v(uint8_t slot);
+const struct radiant_sec_key *radiant_sec_prov_slot_k_v2d(uint8_t slot);
+
+/*
+ * Accept a close for an OPEN slot (12.1.10 rule 5; the session layer has
+ * verified the control frame and latched): queue the signed close with
+ * `close_tail` (12.1.11). Never BUSY, outside the signature rate limit.
+ * The slot's K_d2v is destroyed now; K_v2d is kept while the close is held.
+ */
+int radiant_sec_prov_close_accept(uint32_t now_ms, uint8_t slot,
+				  const uint8_t close_tail[RADIANT_SEC_PROV_CLOSE_TAIL_BYTES]);
+
+/* Release a HELD slot (12.1.10 rule 7, after the session layer verified the
+ * release under K_v2d): drop the held close, destroy K_v2d, free the slot. */
+int radiant_sec_prov_slot_release(uint8_t slot);
+
+/* End an OPEN slot other than by a close (idle, lifetime, F_dev): every key
+ * destroyed; the slot stays TERMINAL until radiant_sec_prov_slot_terminal_sent(). */
+int radiant_sec_prov_slot_end(uint8_t slot);
+void radiant_sec_prov_slot_terminal_sent(uint8_t slot);
+
+/*
+ * Session pages (12.3.7, 12.3.8). `page` is a finished 8-byte page 0xF5.
+ * Classes in their order inside the non-checkpoint share: first-time echoes
+ * and final pages, other first-time notices, (object and status frames,
+ * which this module queues itself), re-sent replies to duplicate control
+ * frames. `copies` is how many times it goes out.
+ */
+enum radiant_sec_prov_page_class {
+	RADIANT_SEC_PROV_CLASS_ECHO_FINAL = 0,
+	RADIANT_SEC_PROV_CLASS_NOTICE,
+	RADIANT_SEC_PROV_CLASS_DUP_REPLY,
+};
+int radiant_sec_prov_page_post(enum radiant_sec_prov_page_class cls,
+			       const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
+			       uint8_t copies);
+
+/* A slot's checkpoint page. Replaces that slot's older checkpoint if it has
+ * not gone out yet (12.3.7: "the older checkpoint is dropped"). */
+int radiant_sec_prov_checkpoint_post(uint8_t slot,
+				     const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES]);
+
+/* ── Session MAC inputs (12.1.9); the full 128-bit tag ─────────────────── */
+
+int radiant_sec_prov_mac_checkpoint(const struct radiant_sec_key *k, uint8_t slot,
+				    uint32_t tick, uint8_t t_code, uint32_t acc,
+				    uint16_t epoch, uint8_t tag[RADIANT_SEC_BLOCK_BYTES]);
+int radiant_sec_prov_mac_state(const struct radiant_sec_key *k, uint8_t slot,
+			       uint32_t eff_tick, uint16_t epoch,
+			       uint8_t tag[RADIANT_SEC_BLOCK_BYTES]);
+int radiant_sec_prov_mac_t_change(const struct radiant_sec_key *k, uint8_t slot,
+				  uint32_t eff_tick, uint8_t granted_t,
+				  uint8_t refused, uint8_t end_reason,
+				  uint32_t counter, uint8_t tag[RADIANT_SEC_BLOCK_BYTES]);
+int radiant_sec_prov_mac_echo(const struct radiant_sec_key *k, uint8_t slot,
+			      uint32_t counter, uint32_t device_time,
+			      uint8_t tag[RADIANT_SEC_BLOCK_BYTES]);
+int radiant_sec_prov_mac_final(const struct radiant_sec_key *k, uint8_t slot,
+			       uint32_t counter, uint32_t device_time,
+			       uint32_t acc, uint16_t epoch,
+			       uint8_t tag[RADIANT_SEC_BLOCK_BYTES]);
+int radiant_sec_prov_mac_control(const struct radiant_sec_key *k, uint8_t sub_op,
+				 uint8_t slot, uint8_t t_code, uint32_t counter,
+				 uint8_t tag[RADIANT_SEC_BLOCK_BYTES]);
+
+/* ── Introspection (shell, tests) ──────────────────────────────────────── */
+
+struct radiant_sec_prov_stats {
+	uint32_t frames_in;       /* 0xF6 frames taken */
+	uint32_t frames_dropped;  /* token bucket */
+	uint32_t status_sent;
+	uint32_t status_suppressed;
+	uint32_t objects_started;
+	uint32_t signatures;
+	uint32_t job_failures;
+	uint32_t ctl_dropped;     /* session control with no session layer or
+				   * no open slot */
+	uint32_t partial_timeouts;
+	uint32_t pages_out;
+};
+void radiant_sec_prov_get_stats(struct radiant_sec_prov_stats *out);
+
+/* The certificate held (ACTIVE or UNPROVISIONED with none: false). */
+bool radiant_sec_prov_cert(uint8_t out[RADIANT_SEC_PROV_CERT_BYTES]);
+uint32_t radiant_sec_prov_boot_counter(void);
+uint32_t radiant_sec_prov_statement_counter(void);
+
+/* The 32-byte domain labels (12.1.2), for the session layer and tests. */
+enum radiant_sec_prov_label {
+	RADIANT_SEC_PROV_LABEL_CERT = 0,
+	RADIANT_SEC_PROV_LABEL_BATCH,
+	RADIANT_SEC_PROV_LABEL_STMT,
+	RADIANT_SEC_PROV_LABEL_STMT_NEG,
+	RADIANT_SEC_PROV_LABEL_CLOSE,
+	RADIANT_SEC_PROV_LABEL_CLOSE_NEG,
+	RADIANT_SEC_PROV_LABEL_REVOKE,
+	RADIANT_SEC_PROV_LABEL_KDF,
+	RADIANT_SEC_PROV_LABEL_REKEY,
+	RADIANT_SEC_PROV_LABEL_ROLLOVER,
+	RADIANT_SEC_PROV_LABEL_COUNT,
+};
+void radiant_sec_prov_label(enum radiant_sec_prov_label which,
+			    uint8_t out[RADIANT_SEC_PROV_LABEL_BYTES]);
+
+/* SEC 1 2.3.3 point compression of an uncompressed X || Y. */
+void radiant_sec_prov_compress(const uint8_t xy[RADIANT_SEC_PROV_PUB_XY_BYTES],
+			       uint8_t out[RADIANT_SEC_PROV_PUB_C_BYTES]);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* RADIANT_SEC_PROVENANCE_H_ */
