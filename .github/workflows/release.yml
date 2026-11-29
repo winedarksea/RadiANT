@@ -238,8 +238,9 @@ jobs:
           # THE PRO MICRO WITH PAYLOAD SECURITY: apps/dongle/security.conf on
           # the crystal Pro Micro, the sixth shipping image (provenance plan,
           # phase 3). It is the plain Pro Micro image plus CONFIG_RADIANT_SEC
-          # and its 0xF1-0xF5 host messages, so a host can configure X_AUTH and
-          # X_CONF channels without building firmware. Owner rulings: no
+          # and its 0xF1-0xF4 host messages, so a host can configure X_AUTH and
+          # X_CONF channels without building firmware (0xF5 pairing needs
+          # X25519, which is off). Owner rulings: no
           # synth-clock variant, and X25519 pairing and compat stay off, as in
           # the security build the Feather row below keeps compiling.
           - name: "core: promicro, security"
