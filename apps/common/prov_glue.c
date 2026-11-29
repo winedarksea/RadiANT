@@ -31,7 +31,9 @@
 
 static struct k_spinlock lock;
 static struct radiant_profile_prov g;
-static struct prov_glue_cfg cfg;
+/* What serving needs from the configuration (the rest went into `g`). */
+static struct radiant_sec_prov_serve_cfg serve_cfg;
+static uint8_t serve_ch;
 static volatile bool ready;
 static volatile bool served;
 
@@ -149,7 +151,10 @@ int prov_glue_init(const struct prov_glue_cfg *c, struct radiant_profile_energy 
 	if (rc != 0) {
 		return rc;
 	}
-	cfg = *c;
+	memcpy(serve_cfg.channel_id, c->channel_id, sizeof(serve_cfg.channel_id));
+	serve_cfg.floor_t = c->floor_t;
+	serve_cfg.budget16 = c->budget16;
+	serve_ch = c->serve_ch;
 	radiant_profile_energy_set_hook(e, energy_hook, NULL);
 	ready = true;
 	return 0;
@@ -162,16 +167,12 @@ bool prov_glue_ready(void)
 
 int prov_glue_serve(void)
 {
-	struct radiant_sec_prov_serve_cfg sc;
 	int rc;
 
 	if (!ready) {
 		return RADIANT_SEC_ESTATE;
 	}
-	memcpy(sc.channel_id, cfg.channel_id, sizeof(sc.channel_id));
-	sc.floor_t = cfg.floor_t;
-	sc.budget16 = cfg.budget16;
-	rc = radiant_node_provenance_serve(cfg.serve_ch, &sc, manifest_fn, NULL);
+	rc = radiant_node_provenance_serve(serve_ch, &serve_cfg, manifest_fn, NULL);
 	served = (rc == RADIANT_SEC_OK);
 	return rc;
 }
