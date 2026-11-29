@@ -2287,12 +2287,15 @@ jobs:
           path-filter: "*smart_trainer*"
           expect: ${{ matrix.assert_symbols }}
 
-  # apps/trainer: an FE-C bike trainer SIMULATOR with programmable ACK faults,
-  # for measuring a dongle's ACK window against known, injected behaviour. It
-  # is the one image in this tree that MUST carry CONFIG_RADIANT_ACK_FAULTS -
-  # the inverse of the assertion every dongle row makes - and it must NOT
-  # carry MPSL: the arbiter's follow-on reserve would move exactly the timing
-  # under test, so a trainer image with the gate in it measures the gate.
+  # apps/trainer: an FE-C bike trainer SIMULATOR, in two images. The
+  # INSTRUMENT rows (prj.conf + instrument.conf) carry programmable ACK faults,
+  # for measuring a dongle's ACK window against known, injected behaviour: the
+  # one image in this tree that MUST carry CONFIG_RADIANT_ACK_FAULTS - the
+  # inverse of the assertion every dongle row makes - and must keep device
+  # provenance off, so the fixture stays the characterised image. The PLAIN
+  # row (prj.conf alone) must carry neither. No row may carry MPSL: the
+  # arbiter's follow-on reserve would move exactly the timing under test, so
+  # a trainer image with the gate in it measures the gate.
   build-trainer:
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
@@ -2305,10 +2308,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: "trainer: FE-C sim (nRF54L15)"
+          - name: "trainer: FE-C sim, ACK-fault instrument (nRF54L15)"
             board: nrf54l15dk/nrf54l15/cpuapp
-          - name: "trainer: FE-C sim (nRF52840)"
+            image_conf: instrument.conf
+            assert_symbols: |
+              CONFIG_RADIANT_ACK_FAULTS=y
+              # CONFIG_RADIANT_SEC_PROVENANCE is not set
+              # CONFIG_TRAINER_POWER_CHANNEL is not set
+          - name: "trainer: FE-C sim, ACK-fault instrument (nRF52840)"
             board: nrf52840dk/nrf52840
+            image_conf: instrument.conf
+            assert_symbols: |
+              CONFIG_RADIANT_ACK_FAULTS=y
+              # CONFIG_RADIANT_SEC_PROVENANCE is not set
+              # CONFIG_TRAINER_POWER_CHANNEL is not set
+          - name: "trainer: FE-C sim, plain (nRF54L15)"
+            board: nrf54l15dk/nrf54l15/cpuapp
+            image_conf: ""
+            assert_symbols: |
+              # CONFIG_RADIANT_ACK_FAULTS is not set
+              # CONFIG_RADIANT_SEC_PROVENANCE is not set
 
     steps:
       - name: Checkout application
@@ -2337,13 +2356,27 @@ jobs:
       - name: Build
         env:
           BOARD: ${{ matrix.board }}
+          IMAGE_CONF: ${{ matrix.image_conf }}
         run: |
           set -euxo pipefail
+          extra=("-DRADIANT_BACKEND=nrf")
+          # IMAGE-SCOPED: the prefix is the application directory's basename
+          # (a plain -DEXTRA_CONF_FILE never reaches a sysbuild image).
+          if [[ -n "${IMAGE_CONF}" ]]; then
+            extra+=("-Dtrainer_EXTRA_CONF_FILE=${IMAGE_CONF}")
+          fi
           west build app/apps/trainer \
             -b "${BOARD}" \
             -d build \
             -p always \
-            -- -DRADIANT_BACKEND=nrf
+            -- "${extra[@]}"
+
+      # Which image this row is: the instrument or the plain trainer.
+      - name: Verify the image this row asked for
+        uses: ./app/.github/actions/assert-kconfig
+        with:
+          path-filter: "*trainer*"
+          expect: ${{ matrix.assert_symbols }}
 
       # The gate is "# ... is not set", not absent: it has no `depends on`,
       # so Kconfig writes it out on every nrf build. Checked against a real
@@ -2355,7 +2388,6 @@ jobs:
           path-filter: "*trainer*"
           expect: |
             CONFIG_RADIANT_BACKEND_NRF=y
-            CONFIG_RADIANT_ACK_FAULTS=y
             CONFIG_SHELL=y
             # CONFIG_BT is not set
             # CONFIG_MPSL is not set
