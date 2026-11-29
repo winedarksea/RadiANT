@@ -881,18 +881,20 @@ def _rollover_successors(entry, roots_by_id) -> dict:
 def _resign_problems(succ_of, a, entries_a, b, entries_b) -> list:
     """12.1.12 rule 5: a successor's re-signed sequence carries every entry
     of the list it re-signs. `a` and `b` are the two signers' key ids. With
-    no rollover between them the direction is unknown, so the check fails
-    closed: each must carry every entry of the other."""
-    if b in succ_of.get(a, ()):
+    no rollover between them, or with rollovers both ways (A to B and B to
+    A), the direction is unknown, so the check fails closed: each must carry
+    every entry of the other (R57)."""
+    forward, backward = b in succ_of.get(a, ()), a in succ_of.get(b, ())
+    if forward and not backward:
         old, old_entries, new, new_entries = a, entries_a, b, entries_b
-    elif a in succ_of.get(b, ()):
+    elif backward and not forward:
         old, old_entries, new, new_entries = b, entries_b, a, entries_a
     else:
         if entries_a != entries_b:
-            return ["is signed by roots %s and %s, with no rollover between "
-                    "them, and different entries: without a rollover to give "
-                    "the direction, both lists must carry the same entries"
-                    % (a.hex(), b.hex())]
+            why = "rollovers both ways" if forward else "no rollover"
+            return ["is signed by roots %s and %s, with %s between them, and "
+                    "different entries: without one direction, both lists "
+                    "must carry the same entries" % (a.hex(), b.hex(), why)]
         return []
     if not old_entries <= new_entries:
         return ["is re-signed by successor %s without every entry of the "
