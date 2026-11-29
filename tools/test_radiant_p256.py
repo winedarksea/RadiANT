@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Published vectors and refusals for tools/radiant_p256.py.
 
+    python -m unittest tools.test_radiant_p256          (from the repo root)
     python -m unittest discover -s tools -p "test_*.py"
 
 Sources, each embedded below with only the cases used:
@@ -13,6 +14,11 @@ Sources, each embedded below with only the cases used:
   * NIST CAVP, FIPS 186-4 ECDSA (186-4ecdsatestvectors.zip):
     SigVer.rsp [P-256,SHA-256], all 15 cases (CAVS 11.0), and
     PKV.rsp [P-256], all 12 public-key validation cases
+  * cross-checks (not published vectors): RFC 6979 with an all-0xFF digest,
+    which exercises the bits2octets reduction (bits2int(h1) >= n),
+    reproduced against OpenSSL by the package reviewer; and the step h.3
+    retry candidates 2 and 3 for the A.2.5 key and "sample", matched by
+    the reviewer against python-ecdsa's generate_k retry generator
   * Project Wycheproof (C2SP/wycheproof, Apache-2.0), testvectors_v1:
     ecdsa_secp256r1_sha256_p1363_test.json and
     ecdh_secp256r1_ecpoint_test.json, a subset chosen for malleability,
@@ -30,9 +36,14 @@ half belongs to the device model).
 from __future__ import annotations
 
 import hashlib
+import os
+import sys
 import unittest
+from unittest import mock
 
-import radiant_p256 as p256
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import radiant_p256 as p256  # noqa: E402
 from radiant_p256 import (
     G,
     N,
@@ -600,6 +611,19 @@ def _pt(x_hex: str, y_hex: str):
     return (int(x_hex, 16), int(y_hex, 16))
 
 
+class _Shifted:
+    """Iterates as `point` but indexes as (0, 0)."""
+
+    def __init__(self, point):
+        self.point = point
+
+    def __iter__(self):
+        return iter(self.point)
+
+    def __getitem__(self, i):
+        return (0, 0)[i]
+
+
 def _not_on_curve():
     # G with y nudged: both coordinates in range, the equation fails.
     return (G[0], (G[1] + 1) % P)
@@ -643,7 +667,48 @@ class TestDomain(unittest.TestCase):
         with self.assertRaises(NotOnCurveError):
             p256.point_add(G, _not_on_curve())
         with self.assertRaises(NotOnCurveError):
+            p256.point_add(_not_on_curve(), G)
+        with self.assertRaises(NotOnCurveError):
+            p256.point_add(_not_on_curve(), None)
+        with self.assertRaises(NotOnCurveError):
             p256.point_neg(_not_on_curve())
+        for encode in (p256.encode_compressed, p256.encode_uncompressed,
+                       p256.encode_raw):
+            with self.subTest(encode=encode.__name__):
+                with self.assertRaises(NotOnCurveError):
+                    encode(_not_on_curve())
+
+    def test_bool_scalar_refused(self):
+        for bad in (True, False, 2.0):
+            with self.subTest(k=bad):
+                with self.assertRaises(ScalarRangeError):
+                    p256.scalar_mult(bad, G)
+
+    def test_int_subclass_refused(self):
+        # validate_point's own tuple is what gets used; an int subclass is
+        # refused outright so it cannot change behaviour after validation.
+        class Sneaky(int):
+            pass
+        with self.assertRaises(CoordinateRangeError):
+            p256.validate_point((Sneaky(G[0]), G[1]))
+        with self.assertRaises(ScalarRangeError):
+            p256.scalar_mult(Sneaky(2), G)
+        with self.assertRaises(ScalarRangeError):
+            p256.ecdh(Sneaky(2), G)
+
+    def test_operations_use_the_validated_tuple(self):
+        # A sequence that yields G once and then garbage on indexing: if an
+        # operation validated by unpacking but then re-indexed the caller's
+        # object, it would compute with the garbage.
+        self.assertEqual(p256.point_neg(_Shifted(G)), (G[0], P - G[1]))
+        self.assertEqual(p256.point_add(_Shifted(G), None), G)
+        self.assertEqual(p256.point_add(G, _Shifted(G)), p256.scalar_mult(2, G))
+        self.assertEqual(p256.scalar_mult(2, _Shifted(G)),
+                         p256.scalar_mult(2, G))
+        self.assertEqual(p256.ecdh(3, _Shifted(G)), p256.ecdh(3, G))
+        sig = p256.ecdsa_sign(RFC6979_X, b"sample")
+        self.assertTrue(p256.ecdsa_verify(_Shifted((RFC6979_UX, RFC6979_UY)),
+                                          b"sample", sig))
 
 
 class TestPointValidation(unittest.TestCase):
@@ -672,6 +737,14 @@ class TestPointValidation(unittest.TestCase):
     def test_negative_coordinate_refused(self):
         with self.assertRaises(CoordinateRangeError):
             p256.validate_point((G[0], G[1] - P))
+        with self.assertRaises(CoordinateRangeError):
+            p256.validate_point((G[0] - P, G[1]))
+        self.assertFalse(p256.is_on_curve((G[0] - P, G[1])))
+
+    def test_is_on_curve_y_range(self):
+        for y in (G[1] + P, G[1] - P, P):
+            with self.subTest(y=hex(y)[:10]):
+                self.assertFalse(p256.is_on_curve((G[0], y)))
 
     def test_non_int_refused(self):
         for bad in ((True, G[1]), (float(G[0]), G[1]), (G[0],), "xy"):
@@ -802,9 +875,12 @@ class TestEncodings(unittest.TestCase):
                 p256.decode_compressed(b"\x02" + p256.int_to_bytes32(x))
 
     def test_compressed_x_without_point_refused(self):
-        x = 0
-        while p256._sqrt_p((x ** 3 - 3 * x + p256.B) % P) is not None:
-            x += 1
+        # x = 1 is the smallest x with no point: x^3 - 3x + b is a
+        # non-residue mod p (Euler's criterion, computed here without the
+        # module's own square root).
+        x = 1
+        rhs = (x ** 3 - 3 * x + p256.B) % P
+        self.assertEqual(pow(rhs, (P - 1) // 2, P), P - 1)
         for prefix in (b"\x02", b"\x03"):
             with self.assertRaises(NotOnCurveError):
                 p256.decode_compressed(prefix + p256.int_to_bytes32(x))
@@ -830,10 +906,24 @@ class TestKeys(unittest.TestCase):
         with self.assertRaises(P256Error):
             p256.private_key_from_bytes(bytes(33))
 
-    def test_generate(self):
-        d, q = p256.generate_keypair()
-        self.assertTrue(1 <= d < N)
-        self.assertEqual(p256.validate_point(q), q)
+    def test_generate_maps_randbelow_onto_1_to_n_minus_1(self):
+        # Deterministic: pin both ends of secrets.randbelow(n - 1) + 1.
+        for drawn, d_expected in ((0, 1), (N - 2, N - 1), (41, 42)):
+            with self.subTest(drawn=drawn):
+                with mock.patch.object(p256.secrets, "randbelow",
+                                       return_value=drawn) as randbelow:
+                    d, q = p256.generate_keypair()
+                randbelow.assert_called_once_with(N - 1)
+                self.assertEqual(d, d_expected)
+                self.assertEqual(q, p256.scalar_mult(d_expected, G))
+
+    def test_bytes32_to_int_length(self):
+        # 33 bytes whose value is in range: refused on length alone.
+        with self.assertRaises(P256Error):
+            p256.bytes32_to_int(b"\x00" + p256.int_to_bytes32(5))
+        with self.assertRaises(P256Error):
+            p256.bytes32_to_int(p256.int_to_bytes32(5)[1:])
+        self.assertEqual(p256.bytes32_to_int(p256.int_to_bytes32(5)), 5)
 
 
 class TestEcdsaRfc6979(unittest.TestCase):
@@ -853,10 +943,38 @@ class TestEcdsaRfc6979(unittest.TestCase):
                                               hashlib.sha256(msg).digest())
                 self.assertEqual(next(nonces), k)
 
+    def test_nonce_retry_sequence(self):
+        # RFC 6979 3.2 step h.3: K = HMAC_K(V || 0x00), V = HMAC_K(V), then
+        # the next candidate. Real signatures never reach it.
+        nonces = p256._rfc6979_nonces(RFC6979_X,
+                                      hashlib.sha256(b"sample").digest())
+        self.assertEqual(next(nonces), RFC6979_SHA256[0][1])
+        self.assertEqual(
+            next(nonces),
+            0x8E83DC490BC5FC4D5992BD63CD87F254ADFFCB930F8A8011702A88870F638FDB)
+        self.assertEqual(
+            next(nonces),
+            0x7B8DC9AD8CE159ABCA1B9915FC1470E91D5AD2443B3032557E78F47E180AB702)
+
+    def test_bits2octets_reduces_digest_mod_n(self):
+        # An all-0xFF digest is >= n, so bits2octets must reduce it once
+        # before it enters the HMAC_DRBG (RFC 6979 2.3.4). Cross-checked
+        # against OpenSSL by the reviewer.
+        self.assertGreaterEqual(int.from_bytes(b"\xff" * 32, "big"), N)
+        sig = p256.ecdsa_sign_digest(RFC6979_X, b"\xff" * 32)
+        self.assertEqual(sig, bytes.fromhex(
+            "1f2adbc54b88764c279f689fc9505959fc9e73e80dc20889a4e0be91865de75b"
+            "9d109b65e2fbfc0ae42ba0b2e5f03670cd458cff4882df6783f3d93d607d1755"))
+        self.assertTrue(p256.ecdsa_verify_digest((RFC6979_UX, RFC6979_UY),
+                                                 b"\xff" * 32, sig))
+
     def test_sign_does_not_normalise_s(self):
         # RFC 6979's "sample" s is in the high half: a low-s normalisation
         # would break the published vector, and the design requires none.
-        self.assertGreater(RFC6979_SHA256[0][3], N // 2)
+        sig = p256.ecdsa_sign(RFC6979_X, b"sample")
+        s = int.from_bytes(sig[32:], "big")
+        self.assertEqual(s, RFC6979_SHA256[0][3])
+        self.assertGreater(s, N // 2)
 
     def test_s_flipped_to_n_minus_s_still_verifies(self):
         q = (RFC6979_UX, RFC6979_UY)
@@ -873,7 +991,10 @@ class TestEcdsaRfc6979(unittest.TestCase):
         self.assertFalse(p256.ecdsa_verify(p256.public_key(2), msg, sig))
 
     def test_round_trip(self):
-        d, q = p256.generate_keypair()
+        # Fixed key: derived from a label so the run is repeatable.
+        d = int.from_bytes(hashlib.sha256(b"p256 round trip").digest(),
+                           "big") % (N - 1) + 1
+        q = p256.public_key(d)
         msg = b"radiant provenance round trip"
         sig = p256.ecdsa_sign(d, msg)
         self.assertEqual(len(sig), 64)
@@ -888,10 +1009,13 @@ class TestEcdsaRfc6979(unittest.TestCase):
                     p256.ecdsa_sign(RFC6979_X, b"sample", k=bad)
 
     def test_digest_length(self):
-        with self.assertRaises(P256Error):
-            p256.ecdsa_sign_digest(RFC6979_X, bytes(31))
-        with self.assertRaises(P256Error):
-            p256.ecdsa_verify_digest(G, bytes(33), bytes(64))
+        sig = p256.ecdsa_sign(RFC6979_X, b"sample")
+        for n in (31, 33):
+            with self.subTest(n=n):
+                with self.assertRaises(P256Error):
+                    p256.ecdsa_sign_digest(RFC6979_X, bytes(n))
+                with self.assertRaises(P256Error):
+                    p256.ecdsa_verify_digest(G, bytes(n), sig)
 
 
 class TestEcdsaRanges(unittest.TestCase):
@@ -929,6 +1053,37 @@ class TestEcdsaRanges(unittest.TestCase):
         for bad in (sig[:-1], sig + b"\x00", b"\x00" + sig, b""):
             with self.subTest(n=len(bad)):
                 self.assertFalse(p256.ecdsa_verify(self.q, self.msg, bad))
+
+    def test_length_aliasing(self):
+        # Forms that would decode to the right (r, s) under a parser that
+        # checked the length with < or > instead of !=.
+        sig = self._sig(self.r, self.s)
+        # 65 bytes: r || 00 || s (s read as the last 32 bytes still matches).
+        self.assertFalse(p256.ecdsa_verify(self.q, self.msg,
+                                           sig[:32] + b"\x00" + sig[32:]))
+        # 63 bytes: r || s without its leading zero byte. The A.2.5 key
+        # signs b"lz205" with s < 2^248 (the first such b"lz<i>" message).
+        msg = b"lz205"
+        good = p256.ecdsa_sign(RFC6979_X, msg)
+        self.assertEqual(good[32], 0)
+        self.assertTrue(p256.ecdsa_verify(self.q, msg, good))
+        self.assertFalse(p256.ecdsa_verify(self.q, msg,
+                                           good[:32] + good[33:]))
+
+    def test_non_bytes_signature_is_false(self):
+        sig = self._sig(self.r, self.s)
+        self.assertTrue(p256.ecdsa_verify(self.q, self.msg, bytearray(sig)))
+        self.assertTrue(p256.ecdsa_verify(self.q, self.msg, memoryview(sig)))
+        for bad in (None, sig.hex(), list(sig), (self.r, self.s), 0):
+            with self.subTest(kind=type(bad).__name__):
+                self.assertFalse(p256.ecdsa_verify(self.q, self.msg, bad))
+
+    def test_no_public_unchecked_signature_decoder(self):
+        self.assertFalse(hasattr(p256, "decode_signature"))
+        self.assertIsNone(p256._decode_signature(self._sig(N, self.s)))
+        self.assertIsNone(p256._decode_signature(self._sig(self.r, 0)))
+        self.assertEqual(p256._decode_signature(self._sig(self.r, self.s)),
+                         (self.r, self.s))
 
     def test_bad_key_raises(self):
         sig = self._sig(self.r, self.s)
@@ -972,9 +1127,16 @@ class TestEcdh(unittest.TestCase):
                                  bytes.fromhex(z))
 
     def test_symmetric(self):
-        da, qa = p256.generate_keypair()
-        db, qb = p256.generate_keypair()
+        da = int.from_bytes(hashlib.sha256(b"p256 ecdh a").digest(), "big")
+        db = int.from_bytes(hashlib.sha256(b"p256 ecdh b").digest(), "big")
+        da, db = da % (N - 1) + 1, db % (N - 1) + 1
+        qa, qb = p256.public_key(da), p256.public_key(db)
         self.assertEqual(p256.ecdh(da, qb), p256.ecdh(db, qa))
+
+    def test_x_only_output(self):
+        # ecdh(d, Q) == ecdh(d, -Q): why callers bind the key bytes in the KDF.
+        q = p256.public_key(RFC6979_X)
+        self.assertEqual(p256.ecdh(7, q), p256.ecdh(7, p256.point_neg(q)))
 
     def test_invalid_peer_refused(self):
         with self.assertRaises(IdentityPointError):
@@ -1016,8 +1178,13 @@ class TestHkdf(unittest.TestCase):
                                  bytes.fromhex(prk))
                 self.assertEqual(p256.hkdf_expand(bytes.fromhex(prk), info_b,
                                                   length), bytes.fromhex(okm))
-                self.assertEqual(p256.hkdf(ikm_b, salt_b, info_b, length),
+                self.assertEqual(p256.hkdf(ikm_b, salt=salt_b, info=info_b,
+                                           length=length),
                                  bytes.fromhex(okm))
+
+    def test_hkdf_salt_and_info_keyword_only(self):
+        with self.assertRaises(TypeError):
+            p256.hkdf(bytes(22), b"salt", b"info", 42)  # pylint: disable=E1121
 
     def test_absent_salt_is_zeros(self):
         ikm = bytes(22)
@@ -1025,6 +1192,13 @@ class TestHkdf(unittest.TestCase):
                          p256.hkdf_extract(bytes(32), ikm))
         self.assertEqual(p256.hkdf_extract(b"", ikm),
                          p256.hkdf_extract(bytes(32), ikm))
+
+    def test_non_bytes_salt_refused(self):
+        # An empty str/list/tuple/dict must not become the zero salt.
+        for bad in ("", [], (), {}, "salt"):
+            with self.subTest(salt=bad):
+                with self.assertRaises(TypeError):
+                    p256.hkdf_extract(bad, bytes(22))
 
     def test_limits(self):
         prk = bytes(32)

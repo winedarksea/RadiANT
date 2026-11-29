@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """NIST P-256, ECDSA, ECDH and HKDF-SHA256: the host reference for provenance.
 
-    python -m unittest tools.test_radiant_p256
+    python -m unittest tools.test_radiant_p256          (from the repo root)
+    python -m unittest discover -s tools -p "test_*.py"
 
 DEVELOPMENT-ONLY REFERENCE: NOT CONSTANT TIME, NEVER FOR PRODUCTION SIGNING.
 Every operation here branches and indexes on secret scalars and runs on
@@ -122,7 +123,9 @@ class ScalarRangeError(P256Error):
 
 
 def _is_int(value) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
+    # Exactly int: no bool, and no int subclass that could override
+    # comparison or arithmetic between validation and use.
+    return type(value) is int
 
 
 def _bytes(data, what: str) -> bytes:
@@ -275,16 +278,16 @@ def _jac_mul(k: int, jac):
 def point_neg(point):
     if point is None:
         return None
-    validate_point(point)
-    return (point[0], (-point[1]) % P)
+    x, y = validate_point(point)
+    return (x, (-y) % P)
 
 
 def point_add(p1, p2):
     """Group law. Each operand is the identity (None) or a valid point."""
     if p1 is not None:
-        validate_point(p1)
+        p1 = validate_point(p1)
     if p2 is not None:
-        validate_point(p2)
+        p2 = validate_point(p2)
     return _from_jac(_jac_add(_to_jac(p1), _to_jac(p2)))
 
 
@@ -302,7 +305,7 @@ def scalar_mult(k: int, point=G):
         raise ScalarRangeError("scalar must be a non-negative int")
     if point is None:
         return None
-    validate_point(point)
+    point = validate_point(point)
     return _from_jac(_jac_mul(k, _to_jac(point)))
 
 
@@ -443,7 +446,12 @@ def _bits2octets(data: bytes) -> bytes:
 
 
 def _rfc6979_nonces(d: int, digest: bytes):
-    """RFC 6979 3.2 steps b to h, yielding candidates k in [1, n-1]."""
+    """RFC 6979 3.2 steps b to h, yielding candidates k in [1, n-1].
+
+    The signer takes the first candidate that gives r != 0 and s != 0. The
+    later ones are the step h.3 retry sequence, which no real signature
+    reaches; the tests pin it through this generator.
+    """
     x = int_to_bytes32(d)
     h1 = _bits2octets(digest)
     v = b"\x01" * 32
@@ -511,12 +519,19 @@ def ecdsa_sign(d: int, message, *, k: int | None = None) -> bytes:
     return ecdsa_sign_digest(d, sha256(message), k=k)
 
 
-def decode_signature(sig):
-    """Raw r||s to (r, s); length is checked here, range in verify."""
-    sig = _bytes(sig, "signature")
+def _decode_signature(sig):
+    """Raw r||s to (r, s), or None for anything that is not a 64-byte
+    bytes-like value with r and s both in [1, n-1] (never reduced)."""
+    if not isinstance(sig, (bytes, bytearray, memoryview)):
+        return None
+    sig = bytes(sig)
     if len(sig) != SIGNATURE_LEN:
-        raise P256Error(f"signature is {SIGNATURE_LEN} bytes, got {len(sig)}")
-    return int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big")
+        return None
+    r = int.from_bytes(sig[:32], "big")
+    s = int.from_bytes(sig[32:], "big")
+    if not (1 <= r < N and 1 <= s < N):
+        return None
+    return r, s
 
 
 def ecdsa_verify_digest(public, digest, sig) -> bool:
@@ -524,19 +539,19 @@ def ecdsa_verify_digest(public, digest, sig) -> bool:
 
     `public` is a point tuple; it is validated and an invalid key raises
     InvalidPointError (a bad key is the caller's problem, not a bad
-    signature). Every signature-side failure returns False: a length other
-    than 64, r or s outside [1, n-1], or a mismatch. Both s and n - s verify.
+    signature), and a digest that is not 32 bytes raises P256Error. Every
+    signature-side failure returns False: a value that is not bytes,
+    bytearray or memoryview, a length other than 64, r or s outside
+    [1, n-1] (never reduced mod n), or a mismatch. Both s and n - s verify.
     """
-    validate_point(public)
+    public = validate_point(public)
     digest = _bytes(digest, "digest")
     if len(digest) != DIGEST_LEN:
         raise P256Error(f"digest must be {DIGEST_LEN} bytes, got {len(digest)}")
-    try:
-        r, s = decode_signature(sig)
-    except P256Error:
+    rs = _decode_signature(sig)
+    if rs is None:
         return False
-    if not (1 <= r < N and 1 <= s < N):
-        return False
+    r, s = rs
     e = _bits2int(digest)
     w = _inv_n(s)
     point = _mul_add(e * w % N, r * w % N, public)
@@ -556,12 +571,23 @@ def ecdsa_verify(public, message, sig) -> bool:
 def ecdh(d: int, peer) -> bytes:
     """Shared secret: the x coordinate of d * peer, 32 bytes big-endian.
 
+    NOT CONSTANT TIME. This is a secret-scalar operation wherever it runs,
+    a race server included: d leaks through timing. That is acceptable on a
+    host verifier only because its ECDH key is single-use (one fresh key
+    per OPEN_SESSION, design "Protocol summary"); never use this with a
+    long-lived key.
+
+    The output is the x coordinate only, so ecdh(d, Q) == ecdh(d, -Q): the
+    secret alone does not say which of the two points was used. Callers
+    must bind the exact public-key bytes as sent into the KDF input (the
+    design does so through the opening-statement hash used as HKDF info).
+
     The peer point is validated (InvalidPointError otherwise) and the
     private key must be in [1, n-1]. With both valid the product cannot be
     the identity, but it is checked anyway (SEC 1 3.3.1 step 2).
     """
     validate_private_key(d)
-    validate_point(peer)
+    peer = validate_point(peer)
     shared = _from_jac(_jac_mul(d, _to_jac(peer)))
     if shared is None:
         raise IdentityPointError("shared point is the identity")
@@ -574,9 +600,14 @@ HASH_LEN = 32
 
 
 def hkdf_extract(salt, ikm) -> bytes:
-    """PRK = HMAC-SHA256(salt, IKM); an empty or None salt is HashLen zeros."""
-    salt = b"\x00" * HASH_LEN if salt is None or len(salt) == 0 \
-        else _bytes(salt, "salt")
+    """PRK = HMAC-SHA256(salt, IKM); a None or empty salt is HashLen zeros.
+
+    The salt must be None or bytes-like: an empty str, list or dict raises
+    TypeError rather than becoming the zero salt.
+    """
+    salt = b"" if salt is None else _bytes(salt, "salt")
+    if not salt:
+        salt = b"\x00" * HASH_LEN
     return hmac.new(salt, _bytes(ikm, "ikm"), hashlib.sha256).digest()
 
 
@@ -599,6 +630,11 @@ def hkdf_expand(prk, info, length: int) -> bytes:
     return okm[:length]
 
 
-def hkdf(ikm, salt, info, length: int) -> bytes:
-    """HKDF-Expand(HKDF-Extract(salt, IKM), info, length)."""
+def hkdf(ikm, *, salt, info, length: int) -> bytes:
+    """HKDF-Expand(HKDF-Extract(salt, IKM), info, length).
+
+    salt, info and length are keyword-only: RFC 5869 and hkdf_extract take
+    the salt first, and a positional (ikm, salt) call would swap the two
+    silently.
+    """
     return hkdf_expand(hkdf_extract(salt, ikm), info, length)
