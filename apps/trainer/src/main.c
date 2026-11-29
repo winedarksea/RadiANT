@@ -287,6 +287,14 @@ static void queue_control_page(const uint8_t *body)
 /* Paced by EVENT_TX, as the treadmill's: the next page is staged exactly when
  * the last one went out. The encode is locked against the workqueue's
  * setters; the send is not, because it takes a mutex. */
+/*
+ * TODO(provenance 6b), BEFORE ANY radiant_profile_fec_tx_set_ext() CLIENT IS
+ * ATTACHED HERE: radiant_profile_fec_tx.h's caller obligations require the
+ * next(), this write and radiant_profile_fec_tx_result() as one serialised
+ * step (two threads reach this function, and the write is outside the lock
+ * today) and a result() report for every write. Harmless while no client is
+ * attached: nothing reaches slot 3 but page 71 and on-request pages.
+ */
 static void load_fec_page(void)
 {
 	uint8_t                body[8];
@@ -388,12 +396,15 @@ static int ant_master_start(uint8_t channel, uint16_t devnum)
 		LOG_ERR("ch%u rf freq: %d", channel, (int)rc);
 		return -EIO;
 	}
+#if defined(CONFIG_RADIANT_ACK_FAULTS)
 	/* The fault hook goes on BEFORE the channel opens, so no command is
-	 * ever answered half-registered. */
+	 * ever answered half-registered. Only in the instrument build
+	 * (instrument.conf); the plain trainer has no hook. */
 	if (trainer_ackfault_attach(channel) != 0) {
 		LOG_ERR("ch%u ack fault hook did not register", channel);
 		return -EIO;
 	}
+#endif
 	rc = radiant_ant_channel_open(channel);
 	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		LOG_ERR("ch%u open: %d", channel, (int)rc);
@@ -468,8 +479,12 @@ int main(void)
 	uint16_t                  devnum = CONFIG_TRAINER_DEVICE_NUMBER;
 	int                       err;
 
+#if defined(CONFIG_RADIANT_ACK_FAULTS)
 	LOG_INF("RadiANT trainer: ANT+ 0x11 FE-C, equipment type 25, "
 		"programmable ACK faults");
+#else
+	LOG_INF("RadiANT trainer: ANT+ 0x11 FE-C, equipment type 25");
+#endif
 
 	if (radiant_ant_init() != RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		LOG_ERR("radiant_ant_init failed");
