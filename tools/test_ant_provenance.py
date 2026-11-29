@@ -822,10 +822,10 @@ class TestRequests(unittest.TestCase):
         self.assertEqual(pv.Resend.decode(r.payload()), r)
         self.assertEqual(pv.Resend.decode(bytes([0xF0, 1, 0, 0, 0])).slot, 1)
 
-    def test_resend_rules_r6(self):
+    def test_resend_rules_r6_r37(self):
         for payload in (bytes([0x80, 1, 0, 0, 0]),   # kind 2 (status)
-                        bytes([0x50, 1, 0, 0, 0]),   # slot set, kind 1
                         bytes([0x10, 1, 0, 0, 0]),   # slot set, kind 0
+                        bytes([0x30, 1, 0, 0, 0]),   # slot set, kind 0, tog 1
                         bytes([0x40, 0, 0, 0, 0]),   # empty mask
                         bytes([0xD0, 0, 0, 0, 0])):  # empty mask, close
             with self.subTest(payload=payload.hex()), \
@@ -833,7 +833,9 @@ class TestRequests(unittest.TestCase):
                 pv.Resend.decode(payload)
         for payload in (bytes([0xD0, 1, 0, 0, 0]),   # close, slot 1
                         bytes([0xC0, 0, 0, 0, 0x80]),  # close, slot 0
-                        bytes([0x20, 1, 0, 0, 0])):  # certificate, toggle 1
+                        bytes([0x20, 1, 0, 0, 0]),   # certificate, toggle 1
+                        bytes([0x50, 1, 0, 0, 0]),   # held opening, slot 1 (R37)
+                        bytes([0x40, 1, 0, 0, 0])):  # shared statement (R37)
             with self.subTest(payload=payload.hex()):
                 self.assertEqual(pv.Resend.decode(payload).payload(), payload)
 
@@ -1168,8 +1170,11 @@ class TestRecords(unittest.TestCase):
 
     def test_transfer_toggle_r13(self):
         toggle = pv.TransferToggle()
+        # R13/R39: the first object after boot carries 0, then each new
+        # object flips it.
         self.assertEqual([toggle.next_object() for _ in range(5)],
                          [0, 1, 0, 1, 0])
+        self.assertEqual(pv.TransferToggle().next_object(), 0)
 
     def test_hex_case(self):
         rec = pv.parse_record('{"rec":"rx","seq":1,"ch":{"dev":1,"type":11,'

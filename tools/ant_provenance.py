@@ -741,7 +741,7 @@ class Manifest:
     source: int                  # bits 3..0 of byte 2
     upstream: int                # bits 5..4 of byte 2
     boot_counter: int
-    statement_counter: int       # 1 for the first signed object (R9)
+    statement_counter: int       # restarts at 1 every boot (R9, R41)
     firmware: FirmwareId
     tick: int
     accumulator: int
@@ -1168,9 +1168,7 @@ class StateInput:
 class TChangeInput:
     """T-change notice; also the start notice (counter 0) and the terminal
     notice (end_reason != 0, counter 0xFFFFFFFF). `granted_t_code` is the
-    2-bit granted T code (R4: "granted_T_code"):
-    12.1.9 names the field granted_T, and the carriage (12.3.7) gives it two
-    bits, so it is the code 0..3, as the session byte's 'granted T code'."""
+    2-bit granted T code (R4)."""
 
     slot: int
     eff_tick: int
@@ -1578,10 +1576,13 @@ class Resend:
         if self.kind == KIND_STATUS:
             raise MalformedError("RESEND names kind 2, and a status frame is "
                                  "not an object (R6)")
-        if self.kind != KIND_CLOSE and self.slot:
+        # The slot bit names a held close (kind 3) or a slot's held opening
+        # statement (kind 1, R37); kind 1 without it names the shared
+        # buffer's object. On kind 0 it is a reserved bit (R6).
+        if self.kind not in (KIND_CLOSE, KIND_STATEMENT) and self.slot:
             raise MalformedError("RESEND slot bit set for kind %d; it is a "
-                                 "reserved bit except on a close (R6)"
-                                 % self.kind)
+                                 "reserved bit except on a close or a "
+                                 "statement (R6, R37)" % self.kind)
         if self.mask == 0:
             raise MalformedError("RESEND with an empty missing-frame mask "
                                  "(R6; not counted against the RESEND cap)")
