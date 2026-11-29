@@ -808,6 +808,7 @@ def check_registry(*directories) -> list:
             elif not b.verify(root.key):
                 err(RULE_BATCH, "%s: signature does not verify under root %s "
                     "and label_batch" % (tag, root.key_id.hex()))
+        succ_of = _rollover_successors(e, roots_by_id)
         sequences = {}
         for i, raw in enumerate(e.revocations):
             tag = "%s: revocation list %d" % (where, i)
@@ -828,18 +829,77 @@ def check_registry(*directories) -> list:
                     "and label_revoke" % (tag, root.key_id.hex()))
             # 12.1.12 rule 5: after a rotation the successor re-signs the
             # earlier sequences, so a sequence may repeat under a DIFFERENT
-            # root of this manufacturer, never under the same one.
+            # root of this manufacturer, never under the same one. The
+            # direction comes from the rollover relationship, never from file
+            # order: the successor's list carries every entry of the outgoing
+            # root's list, whichever is written first.
             key = (lst.sequence, bytes(lst.signer_key_id))
             if key in sequences:
                 err(RULE_SEQUENCE, "%s: sequence %d repeats list %d from the "
                     "same signer" % (tag, lst.sequence, sequences[key][0]))
-            entries = {e.encode() for e in lst.entries}
-            for (seq, signer), (j, earlier) in sequences.items():
-                if seq == lst.sequence and signer != key[1] and                         not earlier <= entries:
-                    err(RULE_SEQUENCE, "%s: re-signs sequence %d of list %d "
-                        "without every one of its entries" % (tag, seq, j))
+            entries = {x.encode() for x in lst.entries}
+            for (seq, signer), (j, other) in sequences.items():
+                if seq != lst.sequence or signer == key[1]:
+                    continue
+                for problem in _resign_problems(succ_of, signer, other,
+                                                key[1], entries):
+                    err(RULE_SEQUENCE, "%s: sequence %d (lists %d and %d) %s"
+                        % (tag, seq, j, i, problem))
             sequences.setdefault(key, (i, entries))
     return errors
+
+
+def _rollover_successors(entry, roots_by_id) -> dict:
+    """{root key id: every root key id it hands over to, directly or through
+    a chain of rollovers} inside one registry entry. Only a rollover that
+    names a root of the entry and hands over to the root carrying it counts;
+    the [rollover] rule reports the rest."""
+    direct = {}
+    for r in entry.roots:
+        if not r.rollover:
+            continue
+        try:
+            ro = pv.Rollover.decode(r.rollover)
+        except pv.MalformedError:
+            continue
+        if ro.outgoing_key_id in roots_by_id and ro.successor_pub == r.key:
+            direct.setdefault(bytes(ro.outgoing_key_id), set()).add(
+                bytes(r.key_id))
+    out = {}
+    for start in direct:
+        seen, todo = set(), list(direct[start])
+        while todo:
+            k = todo.pop()
+            if k in seen:
+                continue
+            seen.add(k)
+            todo.extend(direct.get(k, ()))
+        out[start] = seen
+    return out
+
+
+def _resign_problems(succ_of, a, entries_a, b, entries_b) -> list:
+    """12.1.12 rule 5: a successor's re-signed sequence carries every entry
+    of the list it re-signs. `a` and `b` are the two signers' key ids. With
+    no rollover between them, or with rollovers both ways (A to B and B to
+    A), the direction is unknown, so the check fails closed: each must carry
+    every entry of the other (R57)."""
+    forward, backward = b in succ_of.get(a, ()), a in succ_of.get(b, ())
+    if forward and not backward:
+        old, old_entries, new, new_entries = a, entries_a, b, entries_b
+    elif backward and not forward:
+        old, old_entries, new, new_entries = b, entries_b, a, entries_a
+    else:
+        if entries_a != entries_b:
+            why = "rollovers both ways" if forward else "no rollover"
+            return ["is signed by roots %s and %s, with %s between them, and "
+                    "different entries: without one direction, both lists "
+                    "must carry the same entries" % (a.hex(), b.hex(), why)]
+        return []
+    if not old_entries <= new_entries:
+        return ["is re-signed by successor %s without every entry of the "
+                "outgoing root %s's list" % (new.hex(), old.hex())]
+    return []
 
 
 # ── Revocation set (12.1.12) ────────────────────────────────────────────────
@@ -903,8 +963,9 @@ def rollover_signers(pin_history, rollovers, mode: str) -> tuple:
     """12.1.12 rule 5: roots outside the pin history that a held rollover
     chain authenticates under a root in it. Each rollover must verify under
     label_rollover by an already-authenticated root of the same
-    manufacturer, hand over to a different key, and (in competition) not
-    come from the demo root. Returned as unpinned RootPins with the
+    manufacturer, hand over to a different key, and (in competition) have
+    no published development key on either side, the demo root included.
+    Returned as unpinned RootPins with the
     rollover's validity: they may sign revocation lists (revocation only
     denies) but trust no chain and count toward no freshness."""
     known = {p.key: p for p in pin_history}
@@ -925,7 +986,11 @@ def rollover_signers(pin_history, rollovers, mode: str) -> tuple:
                 if prev.key_id != ro.outgoing_key_id or \
                         prev.manufacturer_id != ro.manufacturer_id:
                     continue
-                if mode == MODE_COMPETITION and prev.demo:
+                # As check_rollover: in competition neither side may be a
+                # published development key (the demo root included).
+                if mode == MODE_COMPETITION and (
+                        prev.demo or is_development_key(prev.key)
+                        or is_development_key(ro.successor_pub)):
                     continue
                 if prev.key == ro.successor_pub or not ro.verify(prev.key):
                     continue
@@ -961,7 +1026,7 @@ class RevocationSet:
         self.pin_history = tuple(pin_history)
         self.rollover_signers = rollover_signers(self.pin_history,
                                                  rollovers, mode)
-        self._kept_state = []        # state lists of never-pinned makers
+        self._kept_state = []        # (data, mfr, when): never-pinned makers
         self._lists = {}             # list identity -> AppliedList
         self.reported = []           # human-readable reports, in order
         self.root_reports = []       # kind 4: (mfr, root key id, eff, seq)
@@ -1128,10 +1193,13 @@ class RevocationSet:
         return ApplyOutcome("applied", (), tuple(reported), applied, ident)
 
     def to_obj(self) -> dict:
-        lists = [{"list": a.data.hex(), "first_applied": a.first_applied}
-                 for a in self.lists]
-        lists += [{"list": data.hex(), "first_applied": when}
-                  for data, when in self._kept_state]
+        # Each list is stored with the manufacturer id it was filed under,
+        # so restoring never files it from its unauthenticated header alone.
+        lists = [{"list": a.data.hex(), "manufacturer_id": a.manufacturer_id,
+                  "first_applied": a.first_applied} for a in self.lists]
+        lists += [{"list": data.hex(), "manufacturer_id": mfr,
+                   "first_applied": when}
+                  for data, mfr, when in self._kept_state]
         return {"schema": STATE_SCHEMA, "mode": self.mode, "lists": lists}
 
     def restore(self, obj) -> list:
@@ -1140,7 +1208,10 @@ class RevocationSet:
         list for a manufacturer in the pin history that does not apply is a
         TrustConfigError; one for a manufacturer never pinned is kept in the
         state, ignored and reported. State saved in demo mode never loads
-        into competition mode."""
+        into competition mode. Each stored list carries the manufacturer id
+        it was saved under; a list whose header names another manufacturer
+        (or is too short to name one) is a TrustConfigError, so a list is
+        never filed as "never-pinned" from its unauthenticated header."""
         _keys(obj, "revocation state", ("schema", "mode", "lists"))
         if obj["schema"] != STATE_SCHEMA:
             raise TrustConfigError("state schema %r" % obj["schema"])
@@ -1154,15 +1225,21 @@ class RevocationSet:
         outcomes = []
         for i, item in enumerate(obj["lists"]):
             w = "state list %d" % i
-            _keys(item, w, ("list", "first_applied"))
+            _keys(item, w, ("list", "manufacturer_id", "first_applied"))
             when = _int(item, "first_applied", w)
+            mfr = _int(item, "manufacturer_id", w, hi=0xFFFF)
             data = _hex(item, "list", w)
+            head = _peek_header(data)
+            if head is None or head[1] != mfr:
+                raise TrustConfigError(
+                    "%s was saved under manufacturer %d but its header names "
+                    "%s: the state file is damaged or edited"
+                    % (w, mfr, "none" if head is None else head[1]))
             out = self.apply(data, when, source=SOURCE_STATE,
-                             first_applied=when)
+                             expected_mfr=mfr, first_applied=when)
             if not out.accepted:
-                head = _peek_header(data)
-                if head is not None and not self.in_history(head[1]):
-                    self._kept_state.append((data, when))
+                if not self.in_history(mfr):
+                    self._kept_state.append((data, mfr, when))
                 else:
                     raise TrustConfigError("%s cannot be restored (%s): saved "
                                            "revocation state is never dropped"
