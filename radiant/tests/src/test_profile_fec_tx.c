@@ -1441,4 +1441,71 @@ ZTEST(radiant_profile_fec_tx, test_page_54_on_request_carries_the_configured_cap
 				      RADIANT_PROFILE_FEC_CAP_SIMULATION);
 }
 
+/*
+ * F2 across builds (docs/radiant-security.md 12.3.11): a device with
+ * provenance compiled in and no client attached transmits exactly what it
+ * transmits with provenance compiled out. This case runs in radiant.unit
+ * (CONFIG_RADIANT_SEC_PROVENANCE off) and in radiant.unit.provenance (on, no
+ * client), and both must produce this one pinned digest of a 264-message
+ * trace - trainer and treadmill-with-page-18 masters, page 71 every 17
+ * messages, page 70 requests every 50 - so the two builds are compared by a
+ * test rather than by two runs that each only agree with themselves.
+ *
+ * FNV-1a 32 over every message's slot kind and eight bytes. If an intended
+ * change to the interleave moves it, re-pin it from the provenance-off
+ * scenario and say so in the commit; the provenance scenario must then agree
+ * without a change of its own.
+ */
+#define FEC_TRACE_DIGEST 0x50083c81u
+
+static uint32_t fnv1a(uint32_t h, const uint8_t *p, size_t n)
+{
+	for (size_t k = 0; k < n; k++) {
+		h ^= p[k];
+		h *= 16777619u;
+	}
+	return h;
+}
+
+static uint32_t trace_digest(struct radiant_profile_fec_tx *tx, uint32_t h)
+{
+	uint8_t echo[4] = { 0xFFu, 0x4Cu, 0x4Fu, 0xFFu };
+
+	for (uint32_t i = 0; i < RUN_MESSAGES; i++) {
+		uint8_t body[8];
+		uint8_t kind;
+
+		if ((i % 17u) == 0u) {
+			radiant_profile_fec_tx_command_answered(
+				tx, RADIANT_PROFILE_FEC_PAGE_TRACK_RESISTANCE,
+				(uint8_t)i, RADIANT_PROFILE_FEC_CMD_STATUS_PASS, echo);
+		}
+		if ((i % 50u) == 7u) {
+			zassert_equal(radiant_profile_fec_tx_request(
+					      tx, RADIANT_PROFILE_FEC_PAGE_CAPABILITIES, 2u),
+				      0);
+		}
+		kind = (uint8_t)radiant_profile_fec_tx_next(tx, body);
+		zassert_not_equal(kind, (uint8_t)RADIANT_PROFILE_SLOT_IDLE);
+		h = fnv1a(h, &kind, 1u);
+		h = fnv1a(h, body, sizeof(body));
+	}
+	return h;
+}
+
+ZTEST(radiant_profile_fec_tx, test_the_264_message_trace_digest_is_the_same_in_every_build)
+{
+	struct radiant_profile_fec_tx tx;
+	uint32_t              h = 2166136261u;
+
+	init_trainer_master(&tx);
+	h = trace_digest(&tx, h);
+	init_master(&tx, true);
+	h = trace_digest(&tx, h);
+
+	TC_PRINT("FE-C trace digest 0x%08x (provenance %s)\n", h,
+		 IS_ENABLED(CONFIG_RADIANT_SEC_PROVENANCE) ? "compiled in" : "compiled out");
+	zassert_equal(h, FEC_TRACE_DIGEST, "digest 0x%08x", h);
+}
+
 ZTEST_SUITE(radiant_profile_fec_tx, NULL, NULL, NULL, NULL, NULL);

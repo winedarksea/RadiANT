@@ -23,12 +23,55 @@ menuconfig TRAINER
 	  target power and simulation, and every control page answered with
 	  a page 71. The rider is simulated and set from the shell.
 
-	  It is also a TEST INSTRUMENT: with CONFIG_RADIANT_ACK_FAULTS its
-	  acknowledgements can be delayed, jittered, dropped or suppressed
-	  from the shell, and every command's ground truth is recorded. See
-	  docs/trainer-sim.md.
+	  It is also a TEST INSTRUMENT: built with instrument.conf
+	  (CONFIG_RADIANT_ACK_FAULTS) its acknowledgements can be delayed,
+	  jittered, dropped or suppressed from the shell, and every command's
+	  ground truth is recorded. See docs/trainer-sim.md.
 
 if TRAINER
+
+config TRAINER_POWER_CHANNEL
+	bool "second master channel: Bicycle Power (0x0B), same device number"
+	default n
+	help
+	  A second master channel, device type 0x0B, page 0x10, with the
+	  FE-C channel's device number, fed from the same model tick (the
+	  provenance design's dual-profile trainer).
+
+	  NOT IMPLEMENTED YET: provenance package 6a adds the channel and
+	  flips this default to y. Until then it is default n, CMakeLists.txt
+	  refuses a build with it on, and TRAINER_PROVENANCE_SERVE below
+	  resolves to FE-C serving. instrument.conf keeps it off either way, so the ACK
+	  fixture stays the characterised single-channel image.
+
+choice TRAINER_PROVENANCE_SERVE
+	prompt "channel that serves device provenance"
+	depends on RADIANT_SEC_PROVENANCE
+	default TRAINER_PROVENANCE_SERVE_POWER if TRAINER_POWER_CHANNEL
+	default TRAINER_PROVENANCE_SERVE_FEC
+	help
+	  Which channel carries provenance (docs/radiant-security.md 12.3.9,
+	  12.3.11, 12.3.12). The other channel carries no provenance page,
+	  takes no request intercept and stays byte-identical to the same
+	  device with provenance off. Both stay built so either can be
+	  measured. Only the choice: the wiring is provenance package 6b.
+
+config TRAINER_PROVENANCE_SERVE_POWER
+	bool "Bicycle Power (0x0B)"
+	depends on TRAINER_POWER_CHANNEL
+	help
+	  Serve on the second channel, through the 0x0B capped client seam
+	  (12.3.12). The default whenever the second channel is built.
+
+config TRAINER_PROVENANCE_SERVE_FEC
+	bool "FE-C (0x11), slot 3"
+	help
+	  Serve on FE-C through the slot-3 seam
+	  (radiant_profile_fec_tx_set_ext(), 12.3.11). Selected automatically
+	  when the second channel is off: the trainer is then an FE-C-only
+	  device.
+
+endchoice
 
 config TRAINER_DEVICE_NUMBER
 	int "the fixture's ANT device number"

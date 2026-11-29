@@ -23,7 +23,8 @@ void trainer_node_print(const struct shell *sh);
 int trainer_node_silence(uint32_t ms);
 
 /* Register the ACK fault hook on the FE-C channel. Call before the channel
- * opens. Returns 0 or -EIO. */
+ * opens. Returns 0 or -EIO. Instrument build only (CONFIG_RADIANT_ACK_FAULTS,
+ * instrument.conf). */
 int trainer_ackfault_attach(uint8_t channel);
 
 #endif /* TRAINER_NODE_H_ */

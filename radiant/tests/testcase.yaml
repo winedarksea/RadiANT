@@ -176,3 +176,23 @@ tests:
     extra_configs:
       - CONFIG_RADIANT_BRIDGE_RULES_OUT_ZONE3=n
       - CONFIG_RADIANT_BRIDGE_RULES_OUT_AT_REST=n
+
+  # The same suites with device provenance COMPILED IN
+  # (CONFIG_RADIANT_SEC_PROVENANCE; prj.conf already has CONFIG_RADIANT_SEC=y).
+  # test_profile_fec_tx_prov.c's cases - the FE-C slot-3 seam against
+  # docs/radiant-security.md 12.3.11's F1 to F5 - exist only here. Every other
+  # case runs here too, test_profile_fec_tx.c's 264-message interleave runs
+  # among them unchanged, and that is what "compiled in with no client attached
+  # transmits as compiled out" means as a test.
+  radiant.unit.provenance:
+    timeout: 300
+    tags:
+      - radiant
+      - radiant_sec
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_RADIANT_SEC=y
+      - CONFIG_RADIANT_SEC_PROVENANCE=y
