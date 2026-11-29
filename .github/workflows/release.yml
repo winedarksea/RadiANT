@@ -240,9 +240,9 @@ jobs:
           # phase 3). It is the plain Pro Micro image plus CONFIG_RADIANT_SEC
           # and its 0xF1-0xF4 host messages, so a host can configure X_AUTH and
           # X_CONF channels without building firmware (0xF5 pairing needs
-          # X25519, which is off). Owner rulings: no
-          # synth-clock variant, and X25519 pairing and compat stay off, as in
-          # the security build the Feather row below keeps compiling.
+          # X25519, which is off). Owner rulings: no synth-clock variant, and
+          # X25519 pairing and compat stay off, as in the security build the
+          # Feather row below keeps compiling.
           - name: "core: promicro, security"
             board: promicro_nrf52840/nrf52840/uf2
             radio: core
@@ -584,20 +584,58 @@ jobs:
       # PROVENANCE IS NEVER IN A DONGLE (provenance plan, design "CI gates").
       # CONFIG_RADIANT_SEC_PROVENANCE is a node feature: the device that signs
       # is the trainer or the meter, and a dongle only relays its frames as
-      # ordinary ANT messages. Every row, the stub ones included, so the form
-      # is "no =y line": the symbol lives inside `if RADIANT_SEC`, so it is
-      # absent on a plain build and `# ... is not set` on a security build.
-      # The security rows also assert the `# ` form, which is what catches a
-      # rename.
+      # ordinary ANT messages. Every row, the stub ones included:
+      #   * .config: no =y line. The symbol lives inside `if RADIANT_SEC`, so
+      #     it is absent on a plain build and `# ... is not set` on a security
+      #     build; the security rows also assert the `# ` form, which is what
+      #     catches a rename.
+      #   * the ELF: no defined symbol naming provenance, any case; and no
+      #     psa_ or ocrypto symbol except on nRF54L, which links PSA by
+      #     default (the design's gate is the nRF52840 security build, and
+      #     every nRF52840 row here is clean today).
+      #   * no debug lock: CONFIG_NRF_APPROTECT_LOCK and its secure twin are
+      #     never set (design "CI gates": nothing enables APPROTECT). The
+      #     release rows also assert `# CONFIG_NRF_APPROTECT_LOCK is not set`,
+      #     the form a real nRF52840 .config carries.
+      - name: Resolve arm-zephyr-eabi binutils
+        id: binutils
+        uses: ./app/.github/actions/arm-binutils
+
       - name: Provenance is not compiled in
+        env:
+          NM: ${{ steps.binutils.outputs.nm }}
+          RELEASE: ${{ matrix.release }}
         run: |
           set -euo pipefail
           cfg="$(find build -name .config -path '*/dongle/*' -print -quit)"
-          test -n "${cfg}"
+          elf="$(find build -name zephyr.elf -path '*/dongle/*' -print -quit)"
+          test -n "${cfg}" && test -n "${elf}"
+          fail=0
           if grep -q '^CONFIG_RADIANT_SEC_PROVENANCE=' "${cfg}"; then
             echo "::error::CONFIG_RADIANT_SEC_PROVENANCE is set in a dongle build"
-            exit 1
+            fail=1
           fi
+          syms="$("${NM}" --defined-only "${elf}" | awk '{print $NF}')"
+          test -n "${syms}"
+          if grep -i provenance <<<"${syms}"; then
+            echo "::error::a provenance symbol is defined in a dongle image"
+            fail=1
+          fi
+          if ! grep -qx 'CONFIG_SOC_SERIES_NRF54L=y' "${cfg}" &&
+             grep -E '^psa_|ocrypto' <<<"${syms}"; then
+            echo "::error::a psa_ or ocrypto symbol is defined in a dongle image off nRF54L"
+            fail=1
+          fi
+          if grep -Eq '^CONFIG_NRF_(SECURE_)?APPROTECT_LOCK=y' "${cfg}"; then
+            echo "::error::a debug lock is enabled"
+            fail=1
+          fi
+          if [[ "${RELEASE}" == "true" ]] &&
+             ! grep -qxF '# CONFIG_NRF_APPROTECT_LOCK is not set' "${cfg}"; then
+            echo "::error::a release image does not read back '# CONFIG_NRF_APPROTECT_LOCK is not set'"
+            fail=1
+          fi
+          exit "${fail}"
 
       # A fragment row that only proves "it still compiles" does not prove the
       # fragment did anything: a renamed symbol, a dropped file or a
@@ -1347,12 +1385,6 @@ jobs:
           # lever for apps/trainer and is never in a dongle - see build-core's
           # step of the same name for the `# ` form.
           grep -qxF '# CONFIG_RADIANT_ACK_FAULTS is not set' "${cfg}"
-          # Nor is device provenance: a node feature, never a dongle's (see
-          # build-core's "Provenance is not compiled in").
-          if grep -q '^CONFIG_RADIANT_SEC_PROVENANCE=' "${cfg}"; then
-            echo "::error::CONFIG_RADIANT_SEC_PROVENANCE is set in a dongle build"
-            exit 1
-          fi
 
           # THE NEGATIVE CHECK IS THE IMPORTANT ONE and it is not implied by
           # the positive one above. RADIANT_BACKEND is a CMake cache variable
@@ -1423,10 +1455,52 @@ jobs:
       # `arm-zephyr-eabi-nm` and died with `command not found` - and then
       # reported that as a missing linker fragment, which is the wrong fault
       # entirely. The tool is resolved once, by its own action, and passed in.
+      #
+      # Every row now, not only the symbol and sink rows: the provenance step
+      # below reads every image.
       - name: Resolve arm-zephyr-eabi binutils
-        if: matrix.assert_elf_symbols != '' || matrix.assert_sinks == 'true'
         id: binutils
         uses: ./app/.github/actions/arm-binutils
+
+      # PROVENANCE IS NEVER IN A DONGLE, on every row of this job (provenance
+      # plan, design "CI gates"; build-core has the same step). Not folded into
+      # "Verify backend": that step is gated on assert_symbol, and the plain
+      # dongle_thread row has none. Three checks:
+      #   * .config: no CONFIG_RADIANT_SEC_PROVENANCE= line (absent or
+      #     `# ... is not set`, never set);
+      #   * the ELF: no defined symbol naming provenance, any case;
+      #   * the ELF: no psa_ or ocrypto symbol, except on nRF54L, which links
+      #     PSA by default (every dongle_thread row is an nRF54L15; the TI rows
+      #     are checked).
+      - name: Provenance is not in the image
+        env:
+          NM: ${{ steps.binutils.outputs.nm }}
+          APP: ${{ matrix.app }}
+        run: |
+          set -euo pipefail
+          img="$(basename "${APP}")"
+          cfg="$(find build -name .config -path "*/${img}/*" -print -quit)"
+          [[ -n "${cfg}" ]] || cfg="$(find build -name .config -print -quit)"
+          elf="$(find build -name zephyr.elf -path "*/${img}/*" -print -quit)"
+          [[ -n "${elf}" ]] || elf="$(find build -name zephyr.elf -print -quit)"
+          test -n "${cfg}" && test -n "${elf}"
+          fail=0
+          if grep -q '^CONFIG_RADIANT_SEC_PROVENANCE=' "${cfg}"; then
+            echo "::error::CONFIG_RADIANT_SEC_PROVENANCE is set in a dongle build"
+            fail=1
+          fi
+          syms="$("${NM}" --defined-only "${elf}" | awk '{print $NF}')"
+          test -n "${syms}"
+          if grep -i provenance <<<"${syms}"; then
+            echo "::error::a provenance symbol is defined in a dongle image"
+            fail=1
+          fi
+          if ! grep -qx 'CONFIG_SOC_SERIES_NRF54L=y' "${cfg}" &&
+             grep -E '^psa_|ocrypto' <<<"${syms}"; then
+            echo "::error::a psa_ or ocrypto symbol is defined in a dongle image off nRF54L"
+            fail=1
+          fi
+          exit "${fail}"
 
       - name: Verify the linker kept the symbols that matter
         if: matrix.assert_elf_symbols != ''
@@ -2499,6 +2573,12 @@ jobs:
             echo "::error::provenance reached the disabled build"
             exit 1
           fi
+          #    And in the ELF: no symbol naming provenance, and no psa_ or
+          #    ocrypto symbol (this is an nRF52840).
+          if grep -i -E 'provenance|^psa_|ocrypto' head.syms; then
+            echo "::error::a provenance, psa_ or ocrypto symbol is in the disabled build"
+            exit 1
+          fi
 
       # THE SAME COMPARISON FOR THE ROWS A NODE FEATURE COULD LEAK INTO
       # (provenance plan, "No cost to ordinary users"). The plain Feather
@@ -2506,8 +2586,13 @@ jobs:
       # the other reference designs gets, and the security image, which is
       # the build closest to every RADIANT_SEC_* symbol. Each is built at
       # HEAD and at the merge base and compared exactly as above: allocated
-      # section sizes and the defined-symbol set. scripts/check_zero_cost.ps1
-      # carries the same rows locally.
+      # section sizes and the defined-symbol set. Each tree's .config must
+      # also hold the row's own line (CONFIG_RADIANT_BACKEND_NRF=y,
+      # CONFIG_RADIANT_SEC=y), so a -D that did not take cannot compare equal;
+      # provenance must be off in both; and HEAD's ELF may define no symbol
+      # naming provenance, nor psa_/ocrypto off nRF54L (which links PSA by
+      # default). The loop counts its rows and fails unless all three ran.
+      # scripts/check_zero_cost.ps1 carries the same rows locally.
       #   apps/treadmill and apps/smart_trainer: default configuration,
       #   nRF54L15, the board and backend their own jobs build;
       #   apps/dongle + security.conf: the Feather, as build-enabled above.
@@ -2526,17 +2611,33 @@ jobs:
             "${NM}" --defined-only "$1" | awk '{print $NF}' | sort -u
           }
           fail=0
-          # name | app | board | image (the .config/ELF directory) | extra -D
-          while IFS='|' read -r name app board image extra; do
+          ran=0
+          # name | app | board | image (the .config/ELF directory) | the line
+          # each tree's .config must hold (the row is what it claims: a -D
+          # that did not take builds green and compares equal) | extra -D
+          while IFS='|' read -r name app board image want extra; do
             [[ -z "${name}" ]] && continue
+            row_fail=0
             for tree in app base; do
               # ${extra} unquoted on purpose: it is zero or more -D words.
+              # </dev/null: west and CMake must not read the rows below off
+              # this loop's stdin.
               # shellcheck disable=SC2086
               west build "${tree}/${app}" \
                 -b "${board}" \
                 -d "zc-${name}-${tree}" \
                 -p always \
-                -- ${extra}
+                -- ${extra} </dev/null
+              cfg="$(find "zc-${name}-${tree}" -name .config -path "*/${image}/*" -print -quit)"
+              test -n "${cfg}"
+              if ! grep -qxF "${want}" "${cfg}"; then
+                echo "::error::${name} (${tree}): expected '${want}' in ${cfg}"
+                row_fail=1
+              fi
+              if grep -q '^CONFIG_RADIANT_SEC_PROVENANCE=' "${cfg}"; then
+                echo "::error::${name} (${tree}): provenance is compiled in"
+                row_fail=1
+              fi
             done
             head_elf="$(find "zc-${name}-app" -name zephyr.elf -path "*/${image}/*" -print -quit)"
             base_elf="$(find "zc-${name}-base" -name zephyr.elf -path "*/${image}/*" -print -quit)"
@@ -2549,23 +2650,39 @@ jobs:
             test -s "zc-${name}.head.syms"
             if ! diff -u "zc-${name}.base.size" "zc-${name}.head.size"; then
               echo "::error::${name}: section sizes changed against the merge base"
-              fail=1
+              row_fail=1
             fi
             if ! diff -u "zc-${name}.base.syms" "zc-${name}.head.syms"; then
               echo "::error::${name}: the defined-symbol set changed against the merge base"
-              fail=1
+              row_fail=1
+            fi
+            # No provenance symbol at HEAD, on any row. No PSA or Oberon
+            # symbol either, except on nRF54L, which links PSA by default.
+            if grep -i provenance "zc-${name}.head.syms"; then
+              echo "::error::${name}: a provenance symbol is defined"
+              row_fail=1
             fi
             head_cfg="$(find "zc-${name}-app" -name .config -path "*/${image}/*" -print -quit)"
-            if grep -q '^CONFIG_RADIANT_SEC_PROVENANCE=' "${head_cfg}"; then
-              echo "::error::${name}: provenance is compiled in"
-              fail=1
+            if ! grep -qx 'CONFIG_SOC_SERIES_NRF54L=y' "${head_cfg}" &&
+               grep -E '^psa_|ocrypto' "zc-${name}.head.syms"; then
+              echo "::error::${name}: a psa_ or ocrypto symbol is defined"
+              row_fail=1
             fi
-            echo "${name}: identical"
+            ran=$((ran + 1))
+            if (( row_fail )); then
+              fail=1
+            else
+              echo "${name}: identical"
+            fi
           done <<'ROWS'
-          treadmill|apps/treadmill|nrf54l15dk/nrf54l15/cpuapp|treadmill|-DRADIANT_BACKEND=nrf
-          smart_trainer|apps/smart_trainer|nrf54l15dk/nrf54l15/cpuapp|smart_trainer|-DRADIANT_BACKEND=nrf
-          dongle_security|apps/dongle|adafruit_feather_nrf52840/nrf52840/uf2|dongle|-DANT_RADIO=core -DEXTRA_CONF_FILE=security.conf
+          treadmill|apps/treadmill|nrf54l15dk/nrf54l15/cpuapp|treadmill|CONFIG_RADIANT_BACKEND_NRF=y|-DRADIANT_BACKEND=nrf
+          smart_trainer|apps/smart_trainer|nrf54l15dk/nrf54l15/cpuapp|smart_trainer|CONFIG_RADIANT_BACKEND_NRF=y|-DRADIANT_BACKEND=nrf
+          dongle_security|apps/dongle|adafruit_feather_nrf52840/nrf52840/uf2|dongle|CONFIG_RADIANT_SEC=y|-DANT_RADIO=core -DEXTRA_CONF_FILE=security.conf
           ROWS
+          if (( ran != 3 )); then
+            echo "::error::${ran} of 3 rows ran"
+            fail=1
+          fi
           exit "${fail}"
 
       # The seam, as a grep. radiant_sec.h says policy calls modes and modes

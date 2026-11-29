@@ -235,6 +235,11 @@ function Assert-Config([hashtable]$Row, [string]$Out, [string]$Tree) {
     if ($cfg | Where-Object { $_ -match '^CONFIG_RADIANT_SEC_PROVENANCE=' }) {
         throw "$($Row.name) ($Tree): CONFIG_RADIANT_SEC_PROVENANCE is set"
     }
+    # The security row is what it claims in both trees: a dropped fragment
+    # would build the plain Feather and compare equal.
+    if ($Row.conf -eq 'security.conf' -and -not ($cfg | Where-Object { $_ -ceq 'CONFIG_RADIANT_SEC=y' })) {
+        throw "$($Row.name) ($Tree): expected CONFIG_RADIANT_SEC=y in .config"
+    }
     if ($Row.conf -eq 'security.conf' -and $Tree -eq 'head' -and
         -not ($cfg | Where-Object { $_ -ceq '# CONFIG_RADIANT_SEC_PROVENANCE is not set' })) {
         throw "$($Row.name) ($Tree): expected '# CONFIG_RADIANT_SEC_PROVENANCE is not set' in .config"
@@ -268,6 +273,19 @@ foreach ($r in $rows) {
     $secDiff = @($hSec.Keys + $bSec.Keys | Sort-Object -Unique | Where-Object { $hSec[$_] -ne $bSec[$_] })
     $symOnlyHead = @($hSym | Where-Object { -not $bSym.Contains($_) })
     $symOnlyBase = @($bSym | Where-Object { -not $hSym.Contains($_) })
+
+    # No defined symbol naming provenance at HEAD, on any row; no psa_ or
+    # ocrypto symbol except on nRF54L, which links PSA by default (release.yml
+    # checks the same in build-core, build-new-apps and zero-cost).
+    $hCfg = Get-Content (Join-Path (Split-Path $hElf -Parent) '.config')
+    $badSym = @($hSym | Where-Object { $_ -match '(?i)provenance' })
+    if (-not ($hCfg | Where-Object { $_ -ceq 'CONFIG_SOC_SERIES_NRF54L=y' })) {
+        $badSym += @($hSym | Where-Object { $_ -cmatch '^psa_|ocrypto' })
+    }
+    if ($badSym) {
+        $failed += $r.name
+        foreach ($s in $badSym) { Write-Host "  forbidden symbol at head: $s" -ForegroundColor Red }
+    }
 
     $ok = ($secDiff.Count -eq 0 -and $symOnlyHead.Count -eq 0 -and $symOnlyBase.Count -eq 0)
     $hBin = Join-Path (Split-Path $hElf -Parent) 'zephyr.bin'
