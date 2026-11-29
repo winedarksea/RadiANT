@@ -30,8 +30,11 @@
 LOG_MODULE_REGISTER(radiant_provenance, LOG_LEVEL_INF);
 
 /* The signing wait (12.1.8 point 3) is at most min(U, 1 s); the worker polls
- * the glue at this period while it waits. */
-#define MANIFEST_RETRY_MS 20
+ * the glue at this period while it waits, and gives the request up after
+ * MANIFEST_GIVE_UP_MS (the 1 s bound and a margin), so a glue fault cannot
+ * leave the device BUSY for ever. */
+#define MANIFEST_RETRY_MS   20
+#define MANIFEST_GIVE_UP_MS 1500
 
 static struct {
 	enum radiant_sec_prov_state state;
@@ -93,6 +96,12 @@ static void finish_fn(void *arg)
 	radiant_sec_prov_job_finish(k_uptime_get_32(), &job);
 }
 
+static void abandon_fn(void *arg)
+{
+	ARG_UNUSED(arg);
+	radiant_sec_prov_job_abandon();
+}
+
 static void worker(void *a, void *b, void *c)
 {
 	ARG_UNUSED(a);
@@ -100,6 +109,8 @@ static void worker(void *a, void *b, void *c)
 	ARG_UNUSED(c);
 
 	for (;;) {
+		uint32_t waited = 0u;
+
 		(void)k_sem_take(&work_sem, K_FOREVER);
 		for (;;) {
 			struct begin_arg ba = { .rc = RADIANT_SEC_ENOKEY };
@@ -110,9 +121,16 @@ static void worker(void *a, void *b, void *c)
 				break;
 			}
 			if (ba.rc == RADIANT_SEC_EAGAIN) {
+				if (waited >= MANIFEST_GIVE_UP_MS) {
+					locked(abandon_fn, NULL);
+					waited = 0u;
+					continue;
+				}
 				k_sleep(K_MSEC(MANIFEST_RETRY_MS));
+				waited += MANIFEST_RETRY_MS;
 				continue;
 			}
+			waited = 0u;
 			if (ba.rc != RADIANT_SEC_OK) {
 				continue; /* the core dropped it; look again */
 			}
@@ -198,6 +216,14 @@ static enum radiant_sec_prov_state boot(void)
 		st = RADIANT_SEC_PROV_DISABLED_STORAGE;
 		goto out;
 	}
+	if (krc == RADIANT_NODE_NVM_OK && brc == RADIANT_NODE_NVM_ENOENT) {
+		/* The boot counter is written with the key at first boot, so a
+		 * key without one means the record was lost (Zephyr's NVS loader
+		 * reports a faulted record as absent). Restarting it at 1 would
+		 * repeat (boot, statement counter) pairs. */
+		st = RADIANT_SEC_PROV_DISABLED_STORAGE;
+		goto out;
+	}
 	if (krc == RADIANT_NODE_NVM_ENOENT) {
 		if (crc == RADIANT_NODE_NVM_OK) {
 			/* Certificate present, key absent: an error, never a
@@ -226,9 +252,10 @@ static enum radiant_sec_prov_state boot(void)
 
 	st = radiant_sec_prov_boot((crc == RADIANT_NODE_NVM_OK) ? cert : NULL, p.pub_c,
 				   (brc == RADIANT_NODE_NVM_OK) ? ctr + 1u : 1u);
-	if (st == RADIANT_SEC_PROV_ACTIVE) {
-		/* +1 at every boot before any channel opens (12.1.5). Only an
-		 * active device signs, so only it spends the write. */
+	if (st == RADIANT_SEC_PROV_ACTIVE || st == RADIANT_SEC_PROV_UNPROVISIONED) {
+		/* +1 at every boot before any channel opens (12.1.5), from the
+		 * first boot on (written beside the new key). A disabled device
+		 * signs nothing and spends no write. */
 		ctr = radiant_sec_prov_boot_counter();
 		if (ctr == 0u ||
 		    store_confirmed(RADIANT_NODE_NVM_KEY_PROV_BOOT, &ctr, sizeof(ctr),
@@ -250,6 +277,12 @@ out:
 	return st;
 }
 
+static void boot_fn(void *arg)
+{
+	ARG_UNUSED(arg);
+	p.state = boot();
+}
+
 enum radiant_sec_prov_state radiant_node_provenance_init(void)
 {
 	p.serving = false;
@@ -260,9 +293,10 @@ enum radiant_sec_prov_state radiant_node_provenance_init(void)
 	memset(&p.stats, 0, sizeof(p.stats));
 	radiant_sec_prov_crypto_key_unload();
 
-	/* Single-threaded: before main(), or (in the tests) with the worker
-	 * idle. The boot check touches no AES. */
-	p.state = boot();
+	/* Under api_lock, like every other core call (radiant_sec_prov_reset()
+	 * destroys session keys): before main() nothing else can hold it, so
+	 * the flash writes here still happen before any channel opens. */
+	locked(boot_fn, NULL);
 	p.quiet = true;
 	if (radiant_sec_prov_state_is_disabled(p.state)) {
 		LOG_ERR("provenance: %s; ANT channels run as normal", state_name(p.state));
@@ -425,9 +459,11 @@ int radiant_node_provenance_cert_replace(const uint8_t cert[RADIANT_SEC_PROV_CER
 	if (cert == NULL) {
 		return RADIANT_SEC_EINVAL;
 	}
-	/* Never under an open channel (12.1.8): the application closes them
-	 * and says so first. */
-	if (!p.quiet || p.serving) {
+	/* Never under an open channel (12.1.8): not while serving, and not
+	 * while the ANT layer has any channel open, whatever the application
+	 * says (in UNPROVISIONED and the disabled states nothing is served
+	 * but the legacy channels run). */
+	if (p.serving || !radiant_ant_provenance_radio_quiet()) {
 		return RADIANT_SEC_ESTATE;
 	}
 	if (!p.have_key) {

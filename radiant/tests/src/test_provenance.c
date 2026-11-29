@@ -32,6 +32,7 @@
 #include "prov_test_util.h"
 
 extern uint32_t fake_ant_lock_takes;
+extern bool fake_ant_radio_open;
 bool fake_ant_lock_held(void);
 
 static const uint8_t chan_bp[4] = { 0x34, 0x12, 0x0B, 0x05 };
@@ -106,6 +107,7 @@ static void prov_before(void *f)
 static void prov_after(void *f)
 {
 	ARG_UNUSED(f);
+	fake_ant_radio_open = false;
 	radiant_node_provenance_quiesce();
 }
 
@@ -1251,6 +1253,179 @@ ZTEST(provenance, test_a_failed_signature_answers_nothing_and_frees_the_device)
 	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 2u, NULL);
 	(void)pt_send(f);
 	zassert_equal(drain_all(), 21u, "a failed job left the device BUSY");
+}
+
+/* ── Review round 1 (Fable) regressions ──────────────────────────────── */
+
+ZTEST(provenance, test_a_state_change_between_peek_and_commit_voids_the_commit)
+{
+	uint8_t f[8];
+	uint8_t pl[5] = {0};
+	uint8_t page[8];
+	uint8_t toggle;
+
+	/* A held certificate with a RESEND frame due ... */
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 1u, NULL);
+	(void)pt_send(f);
+	(void)drain_all();
+	toggle = (pages[0][1] >> 5) & 1u;
+	pl[0] = (uint8_t)((RADIANT_SEC_PROV_KIND_CERT << 6) | (toggle << 5));
+	pl[1] = 0x01u;
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 2u, pl);
+	(void)pt_send(f);
+	/* ... is claimed, then an open is accepted before the commit. */
+	zassert_true(radiant_node_provenance_tx_peek(page));
+	k_sleep(K_SECONDS(3)); /* the request bucket refills */
+	open_session(3u, 3u);
+	radiant_node_provenance_tx_commit();
+	(void)drain_all();
+	/* The open was not corrupted by the stale commit: it ran to OPEN
+	 * with its keys. */
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPEN);
+	zassert_not_null(radiant_sec_prov_slot_k_d2v(0u));
+}
+
+ZTEST(provenance, test_a_resend_naming_no_frame_is_not_counted)
+{
+	uint8_t f[8];
+	uint8_t pl[5] = {0};
+	uint8_t toggle;
+	uint32_t n;
+
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 1u, NULL);
+	(void)pt_send(f);
+	(void)drain_all();
+	toggle = (pages[0][1] >> 5) & 1u;
+	pl[0] = (uint8_t)((RADIANT_SEC_PROV_KIND_CERT << 6) | (toggle << 5));
+	/* Ten empty or out-of-range RESENDs from "any radio" ... */
+	for (uint8_t t = 2u; t < 12u; t++) {
+		pl[4] = (t & 1u) ? 0x80u : 0x00u; /* bit 31: beyond 21 frames */
+		pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, t, pl);
+		(void)pt_send(f);
+	}
+	zassert_equal(drain_all(), 0u);
+	/* ... leave all four real ones. */
+	pl[4] = 0u;
+	for (uint8_t t = 12u; t < 16u; t++) {
+		pl[1] = (uint8_t)(1u << (t - 12u));
+		pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, t, pl);
+		(void)pt_send(f);
+		n = drain_all();
+		zassert_equal(n, 1u, "RESEND %u refused", t - 11u);
+		zassert_false(any_status(n));
+	}
+}
+
+ZTEST(provenance, test_a_malformed_open_refunds_its_rate_limits_and_keeps_the_held_object)
+{
+	uint8_t bad[64];
+	uint8_t f[8];
+	uint8_t pl[5] = {0};
+	uint8_t toggle;
+	uint32_t n;
+
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 1u, NULL);
+	(void)pt_send(f);
+	(void)drain_all();
+	toggle = (pages[0][1] >> 5) & 1u;
+	memset(bad, 0x12, sizeof(bad));
+	bad[63] = FAKE_PROV_OFF_CURVE;
+	k_sleep(K_SECONDS(3));
+	pt_open(2u, bad, 3u, ctx15);
+	settle();
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED,
+			       (RADIANT_SEC_PROV_OP_OPEN_SESSION << 4) | 2u,
+			       RADIANT_SEC_PROV_NS_MALFORMED));
+	/* The held certificate is still there for RESEND ... */
+	k_sleep(K_SECONDS(3));
+	pl[0] = (uint8_t)((RADIANT_SEC_PROV_KIND_CERT << 6) | (toggle << 5));
+	pl[1] = 0x01u;
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_RESEND, 3u, pl);
+	(void)pt_send(f);
+	zassert_equal(drain_all(), 1u, "a refused open evicted the held object");
+	/* ... and an honest open is not rate limited by the refused one. */
+	k_sleep(K_SECONDS(3));
+	open_and_finish(4u, 0u);
+}
+
+ZTEST(provenance, test_unserving_drops_every_transfer_and_session)
+{
+	open_and_finish(1u, 0u);
+	radiant_node_provenance_quiesce();
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_FREE);
+	zassert_is_null(radiant_sec_prov_slot_k_d2v(0u));
+	zassert_ok(serve(0u, 9u));
+	zassert_equal(drain_all(), 0u);
+}
+
+ZTEST(provenance, test_a_manifest_that_never_comes_is_abandoned_and_frees_the_device)
+{
+	static const uint8_t nonce[16] = { 6 };
+	uint8_t f[8];
+
+	man_eagain = 1000000u;
+	pt_get_statement(1u, nonce);
+	k_sleep(K_SECONDS(2));
+	man_eagain = 0u;
+	zassert_equal(drain_all(), 0u);
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 2u, NULL);
+	(void)pt_send(f);
+	zassert_equal(drain_all(), 21u, "the device stayed BUSY");
+}
+
+ZTEST(provenance, test_a_lost_boot_counter_beside_a_key_disables_and_never_restarts_it)
+{
+	fake_nvm_forget(RADIANT_NODE_NVM_KEY_PROV_BOOT);
+	fake_nvm_reboot();
+	zassert_equal(radiant_node_provenance_init(), RADIANT_SEC_PROV_DISABLED_STORAGE);
+}
+
+ZTEST(provenance, test_the_boot_counter_starts_at_the_first_boot)
+{
+	uint32_t b;
+
+	fake_nvm_wipe();
+	zassert_equal(radiant_node_provenance_init(), RADIANT_SEC_PROV_UNPROVISIONED);
+	zassert_true(fake_nvm_peek_u32(RADIANT_NODE_NVM_KEY_PROV_BOOT, &b));
+	zassert_equal(b, 1u);
+	fake_nvm_reboot();
+	zassert_equal(radiant_node_provenance_init(), RADIANT_SEC_PROV_UNPROVISIONED);
+	zassert_true(fake_nvm_peek_u32(RADIANT_NODE_NVM_KEY_PROV_BOOT, &b));
+	zassert_equal(b, 2u);
+}
+
+ZTEST(provenance, test_certificate_replacement_is_refused_while_any_channel_is_open)
+{
+	uint8_t pub[33];
+	uint8_t cert[120];
+	uint32_t stores;
+
+	/* UNPROVISIONED: nothing is served, but the legacy channel runs. */
+	fake_nvm_wipe();
+	zassert_equal(radiant_node_provenance_init(), RADIANT_SEC_PROV_UNPROVISIONED);
+	zassert_ok(radiant_node_provenance_pubkey(pub));
+	pt_cert(cert, pub, 0x03u, 1u);
+	stores = fake_nvm_store_count();
+	fake_ant_radio_open = true;
+	zassert_equal(radiant_node_provenance_cert_replace(cert), RADIANT_SEC_ESTATE);
+	zassert_equal(fake_nvm_store_count(), stores, "flash written under an open channel");
+	fake_ant_radio_open = false;
+	zassert_ok(radiant_node_provenance_cert_replace(cert));
+}
+
+ZTEST(provenance, test_a_released_slot_takes_its_queued_session_pages_with_it)
+{
+	uint8_t echo[8] = { 0xF5, 0xA0, 0x11 }; /* slot 0 (bit 6 clear) */
+
+	open_and_finish(1u, 0u);
+	accept_close(0u);
+	settle();
+	(void)drain_all();
+	zassert_ok(radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_ECHO_FINAL, echo, 3u));
+	zassert_equal(radiant_sec_prov_page_queued(0u), 3u);
+	zassert_ok(radiant_sec_prov_slot_release(0u));
+	zassert_equal(radiant_sec_prov_page_queued(0u), 0u);
 }
 
 /* ── No flash write under an open channel ────────────────────────────── */
