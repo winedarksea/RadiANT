@@ -37,6 +37,9 @@ reads.
 
 ### Fixed
 
+- **Matter factory reset recovers a bridge with a lost endpoint allocation
+  record.** The next boot clears the stored endpoints and allocation records
+  once CHIP has removed all fabrics.
 - **Acknowledged messages to Garmin radars were always reported failed.** The
   radars acknowledge with control byte `0xF3`, and RadiANT's frame decoder
   required bits 2:0 to be `010`. Receiving now ignores bit 0; what RadiANT

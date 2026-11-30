@@ -66,7 +66,9 @@
 
 #include "ant/ant_bridge.h"
 #include "ant/ant_matter.h"
+#include "bridge_storage_manager.h"
 
+#include "app/matter_event_handler.h"
 #include "app/matter_init.h"
 #include "app/task_executor.h"
 
@@ -124,6 +126,14 @@ static_assert(kMatterAppPriority > RADIANT_ANT_HOST_THREAD_PRIORITY,
 K_THREAD_STACK_DEFINE(sMatterAppStack, kMatterAppStackSize);
 k_thread sMatterAppThread;
 
+void MatterEventHandler(const ChipDeviceEvent *event, intptr_t arg)
+{
+	Nrf::Matter::DefaultEventHandler(event, arg);
+	if (event->Type == DeviceEventType::kFactoryReset) {
+		Nrf::BridgeStorageManager::Instance().MarkFactoryResetPending();
+	}
+}
+
 void MatterAppThreadFn(void *, void *, void *)
 {
 	/*
@@ -133,8 +143,10 @@ void MatterAppThreadFn(void *, void *, void *)
 	 * Server::Init(), which is the only legal moment to create a dynamic
 	 * endpoint - see ant/ant_bridge.h.
 	 */
-	CHIP_ERROR err = Nrf::Matter::PrepareServer(
-		Nrf::Matter::InitData{ .mPostServerInitClbk = [] { return RadiantMatter::PostServerInit(); } });
+	CHIP_ERROR err = Nrf::Matter::PrepareServer(Nrf::Matter::InitData{
+		.mEventHandler = MatterEventHandler,
+		.mPostServerInitClbk = RadiantMatter::PostServerInit,
+	});
 
 	if (err != CHIP_NO_ERROR) {
 		LOG_ERR("Matter PrepareServer failed: %" CHIP_ERROR_FORMAT, err.Format());

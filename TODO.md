@@ -385,17 +385,6 @@ replays fail, and FTMS Stop/Reset report actuator failures.
   JSON string encoder in `compose_discovery()` (`mqtt_sink.c`) and a round-trip
   test through a JSON parser.
 
-# Matter bridge
-
-- [ ] **A lost endpoint high-water mark never comes back** (owner call; from
-  the 2026-11-24 `br/brd_ep_mk` marker fix). Once the mark reads Unreadable,
-  new ids stay deferred, and nothing clears the bridge store short of a
-  settings-partition erase: CHIP's factory reset deletes only `mt/`,
-  `CONFIG_CHIP_FACTORY_RESET_ERASE_SETTINGS` is off, and
-  `BridgeStorageManager::FactoryReset()` has no caller. Wiring that call into
-  the Matter factory reset would give a recovery.
-
-
 # Backends: shared HAL contract layer
 
 From the 2026-11-18 TI vs nRF drift audit (item 6, refactor, ~200-300 lines).
@@ -738,6 +727,6 @@ group.
   `.github/dependabot.yml` (github-actions, monthly, grouped) added. Open:
   the lychee binary checksum.
 
-- A lost Matter endpoint allocation record can prevent adding sensors even after a Matter factory reset. Recovery requires clearing the settings partition. Device provenance defaults on in the separate trainer simulator and power meter, with hardware timing and the raised flash budgets still provisional. [Matter recovery (line 90)](apps/dongle_thread/src/matter/README.md) · [Provenance decision (line 66)](docs/decisions/0026-device-provenance-decision-gate.md) · [Flash budgets (line 2902)](.github/workflows/release.yml)
+- Device provenance defaults on in the separate trainer simulator and power meter, with hardware timing and the raised flash budgets still provisional. [Provenance decision (line 66)](docs/decisions/0026-device-provenance-decision-gate.md) · [Flash budgets (line 2902)](.github/workflows/release.yml)
 
 - Concerned that the device provenance (verified power for virtual racing) cuts power data transmission to too low
