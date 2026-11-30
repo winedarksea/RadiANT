@@ -2157,5 +2157,31 @@ class TestFixRound4StartStraddleAlignment(Base):
         self.assertFalse(rc["origin"]["scored_power_verified"])
 
 
+class TestFixRound4Eligibility(Base):
+    def test_R123_an_ineligible_ride_never_claims_spv(self):
+        """An honest, fully verified ride under a policy that requires a
+        verified start, where the entrant became ready only after the gun:
+        ineligible on that ground alone, so no SPV (claimed on 07b4cec5)."""
+        from unittest import mock
+        pki = sim.make_pki()
+        w = race([sim.RiderSpec("E1", identity=pki.device())], gun=200,
+                 finish=1000, run=1200, pki=pki,
+                 policy=srv.RacePolicy(require_verified_start=True))
+        rc = w.receipt("E1")
+        self.assertTrue(rc["origin"]["scored_power_verified"])
+        late = {"ready": True, "at": w.server.race.gun_us + US, "u_us": 0,
+                "before_gun": False}
+        with mock.patch.object(srv._Judge, "ready", return_value=late):
+            rc = w.receipt("E1")
+        self.assertEqual(rc["eligibility"]["start"],
+                         ["verified start required"])
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertTrue(all(x["verdict"] == srv.V_VERIFIED
+                            for x in rc["windows"] + rc["boundaries"]))
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+        self.assertIn("not eligible",
+                      rc["origin"]["not_scored_power_verified"])
+
+
 if __name__ == "__main__":
     unittest.main()
