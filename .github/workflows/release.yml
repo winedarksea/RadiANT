@@ -2940,6 +2940,11 @@ jobs:
       # notice kept in its own 8 B per slot), local builds:
       #   nRF54L15:  +52 464 / +9 955   (headroom 1 704 / 157)
       #   nRF52840:  +53 204 / +9 104   (headroom 1 748 / 112)
+      # Re-measured on the merge of 7a into master 8f00263e (with master's
+      # FE-C inbox, radiant_profile_fec_inbox.c, in both images), local
+      # builds:
+      #   nRF54L15:  +52 448 / +9 955   (headroom 1 720 / 157)
+      #   nRF52840:  +53 204 / +9 104   (headroom 1 748 / 112)
       - name: The provenance trainer row stays inside its ceilings
         env:
           SIZE: ${{ steps.binutils.outputs.size }}
