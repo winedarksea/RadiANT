@@ -20,12 +20,15 @@
  * have, where `provenance cert <240 hex>` would need 257 (and a larger buffer
  * costs 128 B of RAM the trainer's provenance row cannot spare).
  *
- * Test hooks, for the bench: these move signed state on a simulator whose
- * statements are negative anyway (vouch bit 0, 12.1.4).
+ * TEST IMAGES ONLY (CONFIG_PROV_GLUE_SHELL_TEST_HOOKS, default n, never in a
+ * shipping prj.conf; ruling R107): commands that move signed state, for
+ * bench tests of the latch and the epoch. Even there, no change can clear
+ * the vouch floor (a simulator's bit 0) or move a fixed source: the
+ * measurement side refuses it (radiant_profile_prov_change()).
  *
  *   provenance set <field> <value>   a settings change (latch point 4):
  *                                    kind lgain rgain crank status azsup azon
- *                                    threshold vouch source upstream
+ *                                    threshold vouch
  *   provenance cal <method> [air]    a triggered calibration (epoch rule 2)
  *   provenance devnorm <value>       a dev_norm sample (-128 unavailable)
  */
@@ -215,6 +218,7 @@ static int cmd_cert(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+#if defined(CONFIG_PROV_GLUE_SHELL_TEST_HOOKS)
 static const struct {
 	const char *name;
 	uint32_t    mask;
@@ -228,8 +232,6 @@ static const struct {
 	{ "azon",      RADIANT_PROFILE_PROV_F_AZ_ON },
 	{ "threshold", RADIANT_PROFILE_PROV_F_THRESHOLD },
 	{ "vouch",     RADIANT_PROFILE_PROV_F_VOUCH },
-	{ "source",    RADIANT_PROFILE_PROV_F_SOURCE },
-	{ "upstream",  RADIANT_PROFILE_PROV_F_UPSTREAM },
 };
 
 static int cmd_set(const struct shell *sh, size_t argc, char **argv)
@@ -260,7 +262,7 @@ static int cmd_set(const struct shell *sh, size_t argc, char **argv)
 	    (v > 0xFFu && mask != RADIANT_PROFILE_PROV_F_LGAIN &&
 	     mask != RADIANT_PROFILE_PROV_F_RGAIN)) {
 		shell_error(sh, "fields: kind lgain rgain crank status azsup azon threshold vouch "
-			    "source upstream (8-bit except the gains)");
+			    "(8-bit except the gains)");
 		return -EINVAL;
 	}
 	rc = prov_glue_change(&f, mask);
@@ -316,6 +318,8 @@ static int cmd_devnorm(const struct shell *sh, size_t argc, char **argv)
 	return 0;
 }
 
+#endif /* CONFIG_PROV_GLUE_SHELL_TEST_HOOKS */
+
 SHELL_STATIC_SUBCMD_SET_CREATE(sub_provenance,
 	SHELL_CMD_ARG(status, NULL, "state, serving, epoch, last latch", cmd_status, 1, 0),
 	SHELL_CMD_ARG(counters, NULL, "core and node counters", cmd_counters, 1, 0),
@@ -323,11 +327,13 @@ SHELL_STATIC_SUBCMD_SET_CREATE(sub_provenance,
 	SHELL_CMD_ARG(pubkey, NULL, "the device public key (compressed, hex)", cmd_pubkey, 1, 0),
 	SHELL_CMD_ARG(cert, NULL, "cert [<240 hex>]: print, or replace and reboot", cmd_cert,
 		      1, 1),
+#if defined(CONFIG_PROV_GLUE_SHELL_TEST_HOOKS)
 	SHELL_CMD_ARG(set, NULL, "set <field> <value>: a settings change (test hook)", cmd_set,
 		      3, 0),
 	SHELL_CMD_ARG(cal, NULL, "cal <method> [air]: a calibration (test hook)", cmd_cal, 2, 1),
 	SHELL_CMD_ARG(devnorm, NULL, "devnorm <value>: a dev_norm sample (test hook)",
 		      cmd_devnorm, 2, 0),
+#endif
 	SHELL_SUBCMD_SET_END);
 
 SHELL_CMD_REGISTER(provenance, &sub_provenance, "device provenance (docs/radiant-security.md 12)",

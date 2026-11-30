@@ -384,6 +384,9 @@ static void load_fec_page(void)
 	k_mutex_lock(&fec_step_lock, K_FOREVER);
 	/* 12.1.8 point 2: a transmit on the serving channel. */
 	prov_glue_transmit();
+	/* The slot client's page, fetched here - outside the scheduler lock -
+	 * so the claim inside next() never blocks (prov_glue.h). */
+	prov_glue_prefetch();
 	k_sched_lock();
 	kind = radiant_profile_fec_tx_next(&fec, body);
 	k_sched_unlock();
@@ -431,6 +434,8 @@ static void load_pwr_page(void)
 #if defined(TRAINER_PROV_PWR)
 	/* 12.1.8 point 2: a transmit on the serving channel. */
 	prov_glue_transmit();
+	/* The client's page, so its claim inside next() never blocks. */
+	prov_glue_prefetch();
 #endif
 	kind = radiant_profile_power_next(&pw, 0u, body);
 	if (kind != RADIANT_PROFILE_SLOT_IDLE) {
@@ -698,8 +703,8 @@ static void model_tick_fn(struct k_work *w)
 	 * and never sees it and page 0x10 from different updates. */
 	k_mutex_lock(&pw_lock, K_FOREVER);
 #endif
-	/* TODO(provenance 6b): latch point 1 runs inside this call, through
-	 * radiant_profile_energy_set_hook(), before the update is credited. */
+	/* With provenance, latch point 1 runs inside this call, through the
+	 * hook prov_glue_init() installed, before the update is credited. */
 	(void)radiant_profile_energy_periodic(&energy, model.power_w, now);
 #if defined(CONFIG_TRAINER_POWER_CHANNEL)
 	radiant_profile_power_event(&pw, &energy, model.cadence_rpm);
@@ -766,12 +771,18 @@ static void ident_boot_fn(void *arg)
 /*
  * The simulated trainer's measurement side (docs/radiant-security.md 12.1.4,
  * 12.1.5): class 1; source 2, trainer internal, modelled (the power comes
- * from trainer_model.h's physics, not a strain gauge); vouch bit 0, simulated,
- * so every statement is negative; reported as measured; one gain at unity
+ * from trainer_model.h's physics, not a strain gauge), fixed; vouch bit 0,
+ * simulated, as a floor no change can clear (ruling R107), so every
+ * statement is negative; reported-power kind 2, the setpoint, FIXED at boot
+ * (ruling R104: in ERG mode this trainer reports its target, so it signs 2
+ * in every mode and a control page never moves it); one gain at unity
  * (factory), no right gain and no crank length (status 2, their sentinels);
  * no auto-zero; no calibration yet, and the calibration kept in RAM only, so
- * after a reboot its age is unavailable; dev_norm unavailable. U is the
- * model tick's nominal period. The sibling is the other channel when the
+ * after a reboot its age is unavailable; dev_norm unavailable. U is twice
+ * the model tick's nominal 250 ms: the work item runs late by its own
+ * duration and by queue delay, and U is the LONGEST interval between updates
+ * (12.1.8), so a late tick still covers the boundary before the signing wait
+ * (min(U, 1 s)) gives up on it. The sibling is the other channel when the
  * trainer serves on 0x0B (12.1.5: it travels), none when FE-C serves alone.
  */
 static void trainer_provenance_start(uint16_t devnum)
@@ -785,7 +796,7 @@ static void trainer_provenance_start(uint16_t devnum)
 	}
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.prov.cls = RADIANT_PROFILE_PROV_CLASS_TRAINER;
-	cfg.prov.fields.reported_kind = 0u;
+	cfg.prov.fields.reported_kind = 2u; /* R104: the setpoint, fixed */
 	cfg.prov.fields.left_gain = RADIANT_PROFILE_PROV_GAIN_UNITY;
 	cfg.prov.fields.right_gain = RADIANT_PROFILE_PROV_GAIN_UNAVAILABLE;
 	cfg.prov.fields.crank_length = RADIANT_PROFILE_PROV_CRANK_UNAVAILABLE;
@@ -794,12 +805,14 @@ static void trainer_provenance_start(uint16_t devnum)
 		RADIANT_PROFILE_PROV_STATUS_UNAVAILABLE);
 	cfg.prov.fields.cal_method = RADIANT_PROFILE_PROV_CAL_NONE;
 	cfg.prov.fields.vouch = RADIANT_PROFILE_PROV_VOUCH_SIMULATED;
+	cfg.prov.vouch_floor = RADIANT_PROFILE_PROV_VOUCH_SIMULATED;
 	cfg.prov.fields.source = RADIANT_PROFILE_PROV_SOURCE_TRAINER_MODELLED;
+	cfg.prov.source_fixed = true;
 	cfg.prov.dev_norm = RADIANT_PROFILE_PROV_DEV_NORM_NONE;
 	cfg.prov.cal_age_boot = RADIANT_PROFILE_PROV_CAL_AGE_NONE;
-	cfg.prov.update_period = (MODEL_TICK_MS * NODE_CLOCK_HZ) / 1000u;
-	prov_glue_firmware_id(radiant_product_get()->version, PROV_GLUE_VARIANT_TRAINER,
-			      cfg.prov.firmware);
+	cfg.prov.update_period = (2u * MODEL_TICK_MS * NODE_CLOCK_HZ) / 1000u;
+	prov_glue_firmware_id(radiant_product_get()->version, RADIANT_PROFILE_PROV_VARIANT_TRAINER,
+			      CONFIG_PROV_GLUE_BUILD_ID, cfg.prov.firmware);
 #if defined(TRAINER_PROV_PWR)
 	cfg.prov.sibling[0] = (uint8_t)devnum;
 	cfg.prov.sibling[1] = (uint8_t)(devnum >> 8);

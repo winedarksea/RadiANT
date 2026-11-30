@@ -178,8 +178,10 @@ static void load_page(void)
 	k_mutex_lock(&pw_lock, K_FOREVER);
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 	/* 12.1.8 point 2: a transmit on the serving channel (nothing while no
-	 * session is open). */
+	 * session is open), and the client's page, fetched here so its claim
+	 * inside next() never blocks. */
 	prov_glue_transmit();
+	prov_glue_prefetch();
 #endif
 	kind = radiant_profile_power_next(&pw, 0u, body);
 	if (kind != RADIANT_PROFILE_SLOT_IDLE) {
@@ -385,8 +387,11 @@ static int master_init(enum meter_mode m)
  * other side unavailable); vouch bit 0, simulated, so every statement is
  * negative; reported as measured; crank length 172.5 mm, user-set as on any
  * crank meter (12.1.5); no auto-zero (its configuration request is refused);
- * no calibration yet, kept in RAM only; dev_norm unavailable. U is TIME
- * mode's nominal update period: provenance is served only in TIME mode.
+ * no calibration yet, kept in RAM only; dev_norm unavailable. Reported-power
+ * kind 0: it reports what it measures in both modes (ruling R104). The vouch
+ * floor is bit 0 and the source is fixed (ruling R107). U is twice TIME
+ * mode's nominal 250 ms, the margin for a late work item (provenance is
+ * served only in TIME mode).
  */
 static void meter_provenance_init(void)
 {
@@ -408,11 +413,14 @@ static void meter_provenance_init(void)
 		RADIANT_PROFILE_PROV_STATUS_USER);
 	cfg.prov.fields.cal_method = RADIANT_PROFILE_PROV_CAL_NONE;
 	cfg.prov.fields.vouch = RADIANT_PROFILE_PROV_VOUCH_SIMULATED;
+	cfg.prov.vouch_floor = RADIANT_PROFILE_PROV_VOUCH_SIMULATED;
 	cfg.prov.fields.source = RADIANT_PROFILE_PROV_SOURCE_CRANK_SINGLE;
+	cfg.prov.source_fixed = true;
 	cfg.prov.dev_norm = RADIANT_PROFILE_PROV_DEV_NORM_NONE;
 	cfg.prov.cal_age_boot = RADIANT_PROFILE_PROV_CAL_AGE_NONE;
-	cfg.prov.update_period = (TICK_MS * NODE_CLOCK_HZ) / 1000u;
-	prov_glue_firmware_id(radiant_product_get()->version, PROV_GLUE_VARIANT_POWER_METER,
+	cfg.prov.update_period = (2u * TICK_MS * NODE_CLOCK_HZ) / 1000u;
+	prov_glue_firmware_id(radiant_product_get()->version,
+			      RADIANT_PROFILE_PROV_VARIANT_POWER_METER, CONFIG_PROV_GLUE_BUILD_ID,
 			      cfg.prov.firmware);
 	/* No sibling: one channel. */
 	cfg.serve_ch = PWR_CHANNEL;
@@ -538,15 +546,19 @@ static bool meter_switch_step(uint64_t now)
 	switch (atomic_get(&ch_state)) {
 	case CH_OPEN:
 		meter_close_interval(now);
-#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
-		/* The channel goes off air with the master it served: nothing
-		 * queued or held for it survives (radiant_node_provenance_quiesce()),
-		 * and the client goes with the next init. Served again on the
-		 * reopen in TIME mode only. */
-		prov_glue_unserve();
-#endif
 		atomic_set(&ch_state, CH_CLOSING);
 		rc = radiant_ant_channel_close(PWR_CHANNEL);
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+		if (rc == RADIANT_WIRE_RESPONSE_NO_ERROR) {
+			/* The channel goes off air with the master it served:
+			 * nothing queued or held for it survives
+			 * (radiant_node_provenance_quiesce()), and the client
+			 * goes with the next init. Served again on the reopen in
+			 * TIME mode only. A refused close keeps serving, as the
+			 * channel stays open with its client (below). */
+			prov_glue_unserve();
+		}
+#endif
 		if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
 			/* The switch is abandoned and the channel stays as it
 			 * was. In CRANK mode the closing update above already

@@ -16,16 +16,25 @@
  * transmit path (radiant's event thread, at EVENT_TX), the node port's
  * worker (under api_lock, through the manifest source) and the shell. One
  * k_spinlock serialises them all, and nothing is called with it held but the
- * kernel-free radiant_profile_prov_*() calls and the session layer's hooks
- * (which must not block). So it nests inside every other lock and never
- * around one: pw_lock -> spinlock, api_lock -> spinlock, and no path takes a
- * mutex while holding it.
+ * kernel-free radiant_profile_prov_*() calls, the session layer's hooks
+ * (which must not block) and the clock read (node_clock_now(), whose
+ * k_uptime_ticks() takes the kernel's timer spinlock - a leaf lock that
+ * takes nothing else). So it nests inside every other lock and never around
+ * one: pw_lock -> spinlock, api_lock -> spinlock, and no path takes a mutex
+ * while holding it.
  *
- * The slot clients' claim() and sent() run inside the application's
- * next()/write/result step (pw_lock on 0x0B, the FE-C step lock on FE-C).
- * They do no AES and no PSA work: a lock-free hint, then a locked peek or
- * commit of a finished 8-byte page (radiant_node_provenance_tx_peek()/
- * _commit()), so a device with no verifier in range takes no lock at all.
+ * THE SLOT CLIENTS NEVER BLOCK. claim() and sent(false) run inside the
+ * application's next() - on FE-C under k_sched_lock(), where
+ * radiant_profile_fec_tx.h forbids blocking - so claim() only copies a page
+ * prov_glue_prefetch() fetched beforehand, under the glue's spinlock. The
+ * application calls prov_glue_prefetch() once per slot, BEFORE next() and
+ * outside any scheduler lock: it reads the lock-free hint and, only when
+ * something is pending, takes api_lock for one locked peek
+ * (radiant_node_provenance_tx_peek()). sent(true) - from the application's
+ * result() call, after the write and outside the scheduler lock - commits
+ * that peek (radiant_node_provenance_tx_commit()); the core voids a commit
+ * whose page was replaced meanwhile. A device with no verifier in range
+ * takes no lock at all.
  *
  * NO COST WHILE IDLE. With provenance compiled in, ACTIVE and no verifier,
  * the clients' claim() answers false from the hint, so the channel carries
@@ -51,10 +60,8 @@
 extern "C" {
 #endif
 
-/* Firmware id variants (12.1.5 byte 3 of the id): one per image family, so a
- * blocklist entry for one simulator never matches the other. */
-#define PROV_GLUE_VARIANT_TRAINER     1u
-#define PROV_GLUE_VARIANT_POWER_METER 2u
+/* Firmware id variants: RADIANT_PROFILE_PROV_VARIANT_* in
+ * radiant_profile_provenance.h, the one registry (ruling R108). */
 
 struct prov_glue_cfg {
 	struct radiant_profile_prov_cfg prov;
@@ -124,18 +131,24 @@ bool prov_glue_snapshot(struct radiant_profile_prov *out);
 bool prov_glue_settings_now(uint8_t out[RADIANT_PROFILE_PROV_SETTINGS_BYTES]);
 
 /* The slot clients. Install at most one, on the serving channel, after
- * prov_glue_serve() succeeds. */
+ * prov_glue_serve() succeeds, and call prov_glue_prefetch() once per slot
+ * before that channel's next() (see THE SLOT CLIENTS NEVER BLOCK above). */
+void prov_glue_prefetch(void);
+
 extern const struct radiant_profile_power_ext prov_glue_power_ext;
 extern const struct radiant_profile_fec_tx_ext prov_glue_fec_ext;
 
 /* 12.1.5's firmware id from a dotted "major.minor.patch" version (the
- * product record's DIS revision string): missing parts read 0, the build id
- * is 0 (no reproducible build id exists in this tree). */
-void prov_glue_firmware_id(const char *version, uint8_t variant,
+ * product record's DIS revision string; missing parts read 0), a variant
+ * from the registry and a build id (ruling R108: CONFIG_PROV_GLUE_BUILD_ID,
+ * default 0). */
+void prov_glue_firmware_id(const char *version, uint8_t variant, uint32_t build_id,
 			   uint8_t out[RADIANT_PROFILE_PROV_FIRMWARE_BYTES]);
 
 /*
- * Certificate replacement for the shell's `prov cert <hex>`: stop
+ * Certificate replacement for the shell's `prov cert <hex>`: check the
+ * certificate against the device key first (a malformed one or another
+ * device's is refused with every channel still running), then stop
  * serving, ask the application to close every channel
  * (prov_glue_app_close_channels()), wait for the radio to go quiet, and
  * write the record (radiant_node_provenance_cert_replace(), which refuses

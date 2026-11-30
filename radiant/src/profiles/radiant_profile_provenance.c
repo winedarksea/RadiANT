@@ -65,7 +65,7 @@ static bool source_permitted(uint8_t cls, uint8_t source)
 }
 
 static bool state_valid(uint8_t cls, const struct radiant_profile_prov_fields *f,
-			int8_t dev_norm, int8_t epoch_ref)
+			int8_t dev_norm, int8_t epoch_ref, uint8_t vouch_floor)
 {
 	uint8_t st = f->field_status;
 
@@ -74,6 +74,9 @@ static bool state_valid(uint8_t cls, const struct radiant_profile_prov_fields *f
 	}
 	if ((f->vouch & (uint8_t)~RADIANT_PROFILE_PROV_VOUCH_DEFINED) != 0u) {
 		return false; /* bits 5..7 are reserved; a v1 device never sets them */
+	}
+	if ((f->vouch & vouch_floor) != vouch_floor) {
+		return false; /* R107: the floor is never cleared */
 	}
 	if (f->source > 15u || !source_permitted(cls, f->source) || f->upstream > 2u) {
 		return false;
@@ -317,12 +320,22 @@ static void latch(struct radiant_profile_prov *p, uint64_t n, uint64_t at, uint8
 	}
 }
 
+/* RADIANT_PROFILE_PROV_LATCH_WALK: a walk to `last` starts no earlier than
+ * the last WALK boundaries; the ones before are skipped (see the header). */
+static void walk_from(struct radiant_profile_prov *p, uint64_t last)
+{
+	if (last >= p->next_n + RADIANT_PROFILE_PROV_LATCH_WALK) {
+		p->next_n = last - (RADIANT_PROFILE_PROV_LATCH_WALK - 1u);
+	}
+}
+
 /* Points 2, 3 and 4 and the close: boundaries [next_n, last] with the
  * energy the updates processed so far credit. */
 static int latch_to(struct radiant_profile_prov *p, uint64_t last, uint64_t at, uint8_t rule)
 {
 	uint64_t raw;
 
+	walk_from(p, last);
 	for (uint64_t n = p->next_n; n <= last; n++) {
 		if (energy_raw(&p->mirror, NULL, boundary(n), &raw) != 0) {
 			p->fault = true;
@@ -373,6 +386,14 @@ static void vouch_bit2(struct radiant_profile_prov *p)
 	}
 }
 
+/* Ruling R109: the state in effect at a boundary is folded into the
+ * history before a change overwrites it, so a value set before B(n) and
+ * still in force at B(n) is in the fold of "since B(n)" too. */
+static void fold_prior(struct radiant_profile_prov *p, uint64_t now)
+{
+	bins_fold(p, now);
+}
+
 static void changed(struct radiant_profile_prov *p, uint64_t now)
 {
 	bins_fold(p, now);
@@ -414,7 +435,9 @@ int radiant_profile_prov_init(struct radiant_profile_prov *p,
 	if (p == NULL || cfg == NULL || e == NULL) {
 		return -EINVAL;
 	}
-	if (!state_valid(cfg->cls, &cfg->fields, cfg->dev_norm, cfg->dev_norm) ||
+	if ((cfg->vouch_floor & (uint8_t)~RADIANT_PROFILE_PROV_VOUCH_DEFINED) != 0u ||
+	    !state_valid(cfg->cls, &cfg->fields, cfg->dev_norm, cfg->dev_norm,
+			 cfg->vouch_floor) ||
 	    cfg->update_period == 0u || cfg->update_period > RADIANT_PROFILE_PROV_TICK_COUNTS ||
 	    (cfg->cal_age_boot != RADIANT_PROFILE_PROV_CAL_AGE_NONE &&
 	     ((cfg->cal_age_boot & RADIANT_PROFILE_PROV_CAL_AGE_BOOTS) == 0u ||
@@ -426,6 +449,8 @@ int radiant_profile_prov_init(struct radiant_profile_prov *p,
 	p->update_period = cfg->update_period;
 	memcpy(p->firmware, cfg->firmware, sizeof(p->firmware));
 	memcpy(p->sibling, cfg->sibling, sizeof(p->sibling));
+	p->vouch_floor = cfg->vouch_floor;
+	p->source_fixed = cfg->source_fixed;
 	p->f = cfg->fields;
 	p->dev_norm = cfg->dev_norm;
 	/* The epoch starts at 0 with first affected tick 0 and the boot-time
@@ -481,7 +506,9 @@ int radiant_profile_prov_update(struct radiant_profile_prov *p,
 	}
 	/* Point 1: every unlatched boundary at or before the end of the
 	 * update's covered interval, before the update's own processing of
-	 * anything else, the straddling update apportioned (exact E(B(n))). */
+	 * anything else, the straddling update apportioned (exact E(B(n))) -
+	 * the last RADIANT_PROFILE_PROV_LATCH_WALK of them after a long gap. */
+	walk_from(p, tick_of(u->end));
 	for (uint64_t n = p->next_n; boundary(n) <= u->end; n++) {
 		if (energy_raw(e, u, boundary(n), &raw) != 0) {
 			/* E(B(n)) refused: never latch (or sign, or MAC) a
@@ -516,7 +543,11 @@ void radiant_profile_prov_transmit(struct radiant_profile_prov *p, uint64_t now)
 		return;
 	}
 	/* Point 2: every crossed boundary whose B(n) + U has passed with no
-	 * processed update covering it (one that had would have latched it). */
+	 * processed update covering it (one that had would have latched it),
+	 * the last RADIANT_PROFILE_PROV_LATCH_WALK of them after a long gap. */
+	if (now >= p->update_period) {
+		walk_from(p, tick_of(now - p->update_period));
+	}
 	for (uint64_t n = p->next_n; n <= tick_of(now); n++) {
 		if (now < boundary(n) + p->update_period) {
 			break;
@@ -574,6 +605,19 @@ int radiant_profile_prov_manifest(struct radiant_profile_prov *p, uint64_t now,
 	return 0;
 }
 
+static bool fields_equal(const struct radiant_profile_prov_fields *a,
+			 const struct radiant_profile_prov_fields *b)
+{
+	return a->reported_kind == b->reported_kind && a->left_gain == b->left_gain &&
+	       a->right_gain == b->right_gain && a->crank_length == b->crank_length &&
+	       a->field_status == b->field_status &&
+	       a->auto_zero_supported == b->auto_zero_supported &&
+	       a->auto_zero_on == b->auto_zero_on && a->cal_method == b->cal_method &&
+	       a->cal_over_air == b->cal_over_air &&
+	       a->dev_norm_threshold == b->dev_norm_threshold && a->vouch == b->vouch &&
+	       a->source == b->source && a->upstream == b->upstream;
+}
+
 int radiant_profile_prov_change(struct radiant_profile_prov *p, uint64_t now,
 				const struct radiant_profile_prov_fields *val,
 				uint32_t mask)
@@ -597,10 +641,13 @@ int radiant_profile_prov_change(struct radiant_profile_prov *p, uint64_t now,
 	if (mask & RADIANT_PROFILE_PROV_F_VOUCH)     { f.vouch = val->vouch; }
 	if (mask & RADIANT_PROFILE_PROV_F_SOURCE)    { f.source = val->source; }
 	if (mask & RADIANT_PROFILE_PROV_F_UPSTREAM)  { f.upstream = val->upstream; }
-	if (memcmp(&f, &p->f, sizeof(f)) == 0) {
+	if (fields_equal(&f, &p->f)) {
 		return 0; /* nothing changes: nothing to latch or bump */
 	}
-	if (!state_valid(p->cls, &f, p->dev_norm, p->epoch_ref)) {
+	if (p->source_fixed && (f.source != p->f.source || f.upstream != p->f.upstream)) {
+		return -EPERM; /* R107: no change moves a fixed source */
+	}
+	if (!state_valid(p->cls, &f, p->dev_norm, p->epoch_ref, p->vouch_floor)) {
 		return -EINVAL;
 	}
 	/* Point 4: latch first, then apply at once (never delayed), then
@@ -608,6 +655,7 @@ int radiant_profile_prov_change(struct radiant_profile_prov *p, uint64_t now,
 	if (latch_crossed(p, now, RADIANT_PROFILE_PROV_RULE_SETTINGS) != 0) {
 		return -EIO;
 	}
+	fold_prior(p, now);
 	p->f = f;
 	vouch_bit2(p);
 	bump(p, now);
@@ -618,7 +666,9 @@ int radiant_profile_prov_change(struct radiant_profile_prov *p, uint64_t now,
 int radiant_profile_prov_calibrate(struct radiant_profile_prov *p, uint64_t now,
 				   uint8_t method, bool over_air)
 {
-	if (p == NULL || method > RADIANT_PROFILE_PROV_CAL_AUTOMATIC) {
+	/* A triggered calibration has a method: 0 is "none or unknown". */
+	if (p == NULL || method == RADIANT_PROFILE_PROV_CAL_NONE ||
+	    method > RADIANT_PROFILE_PROV_CAL_AUTOMATIC) {
 		return -EINVAL;
 	}
 	if (p->cal_this_boot && now >= p->cal_at &&
@@ -629,6 +679,7 @@ int radiant_profile_prov_calibrate(struct radiant_profile_prov *p, uint64_t now,
 	if (latch_crossed(p, now, RADIANT_PROFILE_PROV_RULE_SETTINGS) != 0) {
 		return -EIO;
 	}
+	fold_prior(p, now);
 	p->f.cal_method = method;
 	p->f.cal_over_air = over_air ? 1u : 0u;
 	p->cal_this_boot = true;
@@ -682,11 +733,14 @@ int radiant_profile_prov_dev_norm(struct radiant_profile_prov *p, uint64_t now, 
 		if (latch_crossed(p, now, RADIANT_PROFILE_PROV_RULE_SETTINGS) != 0) {
 			return -EIO;
 		}
+		fold_prior(p, now);
 		p->dev_norm = value;
 		vouch_bit2(p);
 		bump(p, now);
 	} else {
-		/* Drift inside the threshold latches nothing (R54). */
+		/* Drift inside the threshold latches nothing (R54); the value
+		 * it replaces is folded first (R109). */
+		fold_prior(p, now);
 		p->dev_norm = value;
 	}
 	changed(p, now);

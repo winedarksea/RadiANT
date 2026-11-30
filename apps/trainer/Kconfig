@@ -6,6 +6,7 @@
 rsource "../../radiant/src/node/Kconfig"
 rsource "../../radiant/src/profiles/Kconfig"
 rsource "../common/Kconfig.ant_api"
+rsource "../common/Kconfig.prov_glue"
 
 # ── Device provenance on by default (provenance package 6b) ─────────────────
 #
