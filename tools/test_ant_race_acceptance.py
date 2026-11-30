@@ -278,7 +278,9 @@ def notice_type(page: bytes):
 
 def is_set_t(frame: bytes) -> bool:
     """A SESSION_CTL request frame whose sub-op is set T."""
-    return frame[0] == pv.PAGE_TRANSFER and         frame[2] >> 4 == pv.OP_SESSION_CTL and         (frame[3] >> 5) & 3 == pv.SUBOP_SET_T
+    return (frame[0] == pv.PAGE_TRANSFER and
+            frame[2] >> 4 == pv.OP_SESSION_CTL and
+            (frame[3] >> 5) & 3 == pv.SUBOP_SET_T)
 
 
 # ── Event-driven (crank) meters and the transmit schedules ─────────────────
@@ -1054,7 +1056,8 @@ class Case07RiderMadeGap(unittest.TestCase):
         race = srv.RaceConfig("race-1", unix_at_zero=sim.UNIX_AT_ZERO - 1000,
                               decisive=[(server_us_at(600), server_us_at(900),
                                          0)])
-        down = {"tamper": drop_down(lambda t, f: is_set_t(f))}             if withhold else {}
+        down = ({"tamper": drop_down(lambda t, f: is_set_t(f))}
+                if withhold else {})
         return receipt(ride([rider(down=down)], finish=1100, race=race))
 
     def test_withheld_set_t(self):
@@ -1973,7 +1976,8 @@ class Case25LateStart(unittest.TestCase):
                 for x in r.get(key, [])
                 if "from_d" in x and
                 rows_in([x], self.GUN, self.GUN + 20)]
-        marks = {x.get("verdict") for x in rows} |             {x.get("consequence") for x in rows}
+        marks = ({x.get("verdict") for x in rows} |
+                 {x.get("consequence") for x in rows})
         self.assertTrue(marks & {srv.V_EFFORT, srv.V_NOT_COVERED,
                                  "effort not verified"}, rows)
 
