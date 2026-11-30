@@ -3934,5 +3934,47 @@ class TestFixRound7cCloseBoundMutants(Base):
         self.assertEqual(server._close_slot(st, p), 1)
 
 
+class TestR150DevNormByClass(Base):
+    """R150: a dev_norm limit applies only to classes that carry dev_norm;
+    for class 3 (time and distance), which always reports it unavailable,
+    R148 clarified (b) does not apply. The ride is a trainer whose
+    dev_norm is unavailable throughout; the class 3 case relabels its
+    verified close (class 3, source 9), since the simulated carriage runs
+    power classes only."""
+
+    def ride(self):
+        import gen_provenance_vectors as gv
+        pki = sim.make_pki()
+        return race([sim.RiderSpec(
+            "E1", identity=pki.device(),
+            state=lambda: gv.trainer_state(
+                dev_norm=pv.DEV_NORM_UNAVAILABLE, dev_norm_threshold=0))],
+            gun=200, finish=700, pki=pki, policy=tight_policy(), run=900)
+
+    def test_R150_class_1_control_is_not_eligible(self):
+        rc = self.ride().receipt("E1")
+        self.assertEqual(rc["calibration"]["sessions"][0]["eligibility"],
+                         "unknown")
+        self.assertIn("calibration unknown: dev_norm unavailable",
+                      rc["eligibility"]["settings"])
+        self.assertFalse(rc["eligibility"]["eligible"])
+
+    def test_R150_class_3_under_a_dev_norm_limit_stays_eligible(self):
+        import dataclasses
+        w = self.ride()
+        vs = w.entrant("E1").sessions[0].vs
+        stmt = vs.close.statement
+        vs.close = dataclasses.replace(vs.close, statement=dataclasses.replace(
+            stmt, manifest=dataclasses.replace(
+                stmt.manifest, cls=pv.CLASS_TREADMILL, source=9,
+                settings=dataclasses.replace(stmt.manifest.settings,
+                                             cls=pv.CLASS_TREADMILL))))
+        rc = w.receipt("E1")
+        self.assertEqual(rc["calibration"]["sessions"][0]["eligibility"],
+                         "eligible")
+        self.assertEqual(rc["eligibility"]["settings"], [])
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+
+
 if __name__ == "__main__":
     unittest.main()
