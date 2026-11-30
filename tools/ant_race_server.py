@@ -2557,6 +2557,7 @@ class _Judge:
                 "detectable_j": round(tol + min(e, p.boundary_ceiling_w *
                                                 max(0, side) / US), 1),
                 "_pa": pa, "_pb": pb, "_e": e, "_tol": tol, "_sc": {},
+                "_bridge": any(q.kind == "bridge" for q in pts[i + 1:k + 1]),
                 "_wide": None in us or max(us) > p.resolution_u_s * US}
 
     def own_offsets(self, bd) -> list:
@@ -2656,6 +2657,10 @@ class _Judge:
         elif bd["seconds"] > p.boundary_resolution_s:
             bd["verdict"] = V_RESOLUTION
             bd["cause"] = "a straddling interval of %.0f s" % bd["seconds"]
+        elif bd["_bridge"]:
+            # 12.2.6: a merged interval's placement is "resolution not met".
+            bd["verdict"] = V_RESOLUTION
+            bd["cause"] = "placement (a session reopened in the same boot)"
         elif bd["_wide"]:
             bd["verdict"] = V_RESOLUTION
             bd["cause"] = "placement u"
