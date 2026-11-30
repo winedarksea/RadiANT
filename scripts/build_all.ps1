@@ -332,7 +332,8 @@ $nodeTargets = @(
 # select/default rather than sets directly.
 $treadmillProvAsserts = @('CONFIG_RADIANT_SEC_PROVENANCE=y', 'CONFIG_RADIANT_SEC_PROVENANCE_PSA=y',
     'CONFIG_TREADMILL_PROVENANCE_SOURCE_MOTOR=y', 'CONFIG_SHELL=y', 'CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT=4',
-    '# CONFIG_RADIANT_SEC_PROVENANCE_SIZE_STUB is not set')
+    '# CONFIG_RADIANT_SEC_PROVENANCE_SIZE_STUB is not set', '# CONFIG_DEVMEM_SHELL is not set',
+    '# CONFIG_KERNEL_SHELL is not set')
 $treadmillTargets = @(
     @{ dir='tread_l15';      board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf=$null;                  sdm=$true }
     # The other half of radiant/Kconfig's `SOC_COMPATIBLE_NRF52X ||
