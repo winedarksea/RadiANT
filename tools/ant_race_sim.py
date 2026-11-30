@@ -90,13 +90,24 @@ class Pki:
         return model.DeviceIdentity(d, cert, serving, sibling, g1.FIRMWARE,
                                     boot_counter)
 
-    def context(self, now=UNIX_AT_ZERO, mode=trust.MODE_COMPETITION):
-        return trust.TrustContext(mode, policy=self.policy,
-                                  extra_batches=(self.batch,), now=now)
+    def context(self, now=UNIX_AT_ZERO, mode=trust.MODE_COMPETITION,
+                revoke=()):
+        """`revoke`: [(kind, effective unix s, identifier)] in one list,
+        sequence 1, signed by the root."""
+        ctx = trust.TrustContext(mode, policy=self.policy,
+                                 extra_batches=(self.batch,), now=now)
+        if revoke:
+            lst = pv.RevocationList(
+                self.mfr, 1, now, pv.key_id(pv.compressed_of(self.root_d)),
+                tuple(pv.RevocationEntry(k, e, i) for k, e, i in revoke)
+            ).signed_by(self.root_d)
+            ctx.apply_revocations([lst.encode()], now=now)
+        return ctx
 
 
 def make_pki(mfr=0x0123, classes=(pv.CLASS_TRAINER, pv.CLASS_POWER_METER),
-             vouch_rules=None) -> Pki:
+             vouch_rules=None, root_not_after=0xFFFFFFFF,
+             min_sequence=0) -> Pki:
     root_d = pv.p256.generate_private_key()
     batch_d = pv.p256.generate_private_key()
     batch = pv.Certificate(
@@ -104,13 +115,13 @@ def make_pki(mfr=0x0123, classes=(pv.CLASS_TRAINER, pv.CLASS_POWER_METER),
         manufacturer_id=mfr, model=0, hw_revision=0, profiles=0b011,
         serial=2, issue_date=g1.ISSUE_DAY, equipment_type=0,
         public_key=pv.compressed_of(batch_d), batch=True).signed_by(root_d)
-    pin = trust.RootPin(mfr, pv.compressed_of(root_d), 0, 0xFFFFFFFF, True,
+    pin = trust.RootPin(mfr, pv.compressed_of(root_d), 0, root_not_after, True,
                         "run-time test root")
     kw = {}
     if vouch_rules is not None:
         kw["vouch_rules"] = vouch_rules
     policy = trust.Policy("race-sim", "1", (pin,), classes=tuple(classes),
-                          revocation_min_sequence=((mfr, 0),), **kw)
+                          revocation_min_sequence=((mfr, min_sequence),), **kw)
     return Pki(mfr, root_d, batch, batch_d, policy)
 
 
