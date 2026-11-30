@@ -1150,7 +1150,11 @@ class TestFixRound1Placement(Base):
                 fin = [bd for bd in rc["boundaries"]
                        if bd["line"] == "finish"]
                 self.assertEqual(len(fin), 1)
-                self.assertEqual(fin[0]["verdict"], srv.V_RESOLUTION)
+                # R113: judged at the chain's alignment, which the windows
+                # ending at the line narrowed, the straddle can now fail
+                # outright; it is never verified.
+                self.assertIn(fin[0]["verdict"], (srv.V_RESOLUTION,
+                                                  srv.V_MISMATCH))
                 rider = w.riders["E1"]
                 self.assertGreaterEqual(
                     rider.boot_T / sim.HZ + fin[0]["to_d"] / 64, 1000)
@@ -1590,6 +1594,104 @@ class TestFixRound1Policy(unittest.TestCase):
             self.assertIn(k, p.to_obj())
         self.assertNotIn("idle_s", p.to_obj())
         self.assertEqual(srv.IDLE_S, 300)
+
+
+# ── fix round 2 (rulings R110-R116) ────────────────────────────────────────
+
+
+def spike(watts, start_s, end_s):
+    """A legacy-hop tamper: the scorer sees `watts` on page 0x10 inside
+    [start_s, end_s) (relay time)."""
+    def tamper(line, t_s):
+        obj = json.loads(line)
+        if obj.get("rec") == "page" and start_s <= t_s < end_s:
+            p = bytearray.fromhex(obj["p"])
+            if p[0] == 0x10:
+                p[6], p[7] = watts & 0xFF, watts >> 8
+                obj["p"] = bytes(p).hex()
+                return [json.dumps(obj)]
+        return [line]
+    return tamper
+
+
+def boundary(rc, line):
+    return next(bd for bd in rc["boundaries"] if bd["line"] == line)
+
+
+def scored_j(w, eid, a_s, b_s):
+    """Scored energy the server accepted for `eid` between two simulated
+    times (seconds)."""
+    tr = srv.ScoredTrace(w.entrant(eid).feed.samples, True)
+    return tr.energy(sim.server_us(sim.counts(a_s)),
+                     sim.server_us(sim.counts(b_s)))
+
+
+class TestFixRound2LineOffsets(Base):
+    """R113 (security re-check HIGH 1): the straddle took its race-side
+    energy at one end of the line-side point's mapping interval while the
+    eligibility windows passed at whichever alignment offset worked, so up
+    to 2u of scored energy beside the line was judged by neither. A spike
+    on the legacy hop just after the last checkpoint before the finish (or
+    just before the first one after the gun) through a relay that delays
+    every rx record: the straddle and the windows that meet its line are
+    now judged at the same offsets, and the ride is ineligible."""
+
+    GUN, FIN = 200, 1000
+
+    def ride(self, pki, up, legacy=None):
+        return race([sim.RiderSpec("E1", identity=pki.device(), up=up,
+                                   legacy=legacy or {})],
+                    gun=self.GUN, finish=self.FIN, run=self.FIN + 200,
+                    pki=pki)
+
+    def attack(self, delay, line, dur, watts=30000):
+        pki = sim.make_pki()
+        up = {"delay_s": delay}
+        w0 = self.ride(pki, up)
+        rc0 = w0.receipt("E1")
+        self.assertTrue(rc0["eligibility"]["eligible"], rc0["eligibility"])
+        bd = boundary(rc0, line)
+        # The line-side point, in simulated time.
+        t = w0.riders["E1"].boot_T / sim.HZ + \
+            (bd["to_d"] if line == "start" else bd["from_d"]) / 64.0
+        w = self.ride(pki, up, {"tamper": spike(watts, t, t + dur)})
+        extra = scored_j(w, "E1", self.GUN, self.FIN) - \
+            scored_j(w0, "E1", self.GUN, self.FIN)
+        return w.receipt("E1"), extra
+
+    def test_R113_a_spike_beside_the_finish_line_at_u_1_3(self):
+        rc, extra = self.attack(2.0, "finish", 1.75)
+        self.assertGreater(extra, 50000)              # +52 kJ in 1.75 s
+        self.assertFalse(rc["eligibility"]["eligible"], extra)
+        self.assertTrue(rc["eligibility"]["energy"])
+        self.assertNotEqual(boundary(rc, "finish")["verdict"],
+                            srv.V_VERIFIED)
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R113_a_spike_beside_the_finish_line_at_u_0_55(self):
+        rc, extra = self.attack(0.5, "finish", 0.5)
+        self.assertGreater(extra, 14000)
+        self.assertFalse(rc["eligibility"]["eligible"], extra)
+
+    def test_R113_a_spike_beside_the_gun_at_u_1_4(self):
+        rc, extra = self.attack(2.0, "start", 1.75)
+        self.assertGreater(extra, 50000)
+        self.assertFalse(rc["eligibility"]["eligible"], extra)
+        self.assertNotEqual(boundary(rc, "start")["verdict"],
+                            srv.V_VERIFIED)
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R113_honest_rides_through_a_delaying_relay_stay_eligible(self):
+        for delay in (0.5, 1.0, 2.0):
+            with self.subTest(delay=delay):
+                rc = self.ride(sim.make_pki(),
+                               {"delay_s": delay}).receipt("E1")
+                self.assertTrue(rc["eligibility"]["eligible"],
+                                rc["eligibility"])
+                for bd in rc["boundaries"]:
+                    self.assertEqual(bd["verdict"], srv.V_VERIFIED, bd)
+                    self.assertEqual(bd["offsets"], "chain alignment")
+                    self.assertNotIn("_pa", bd)
 
 
 if __name__ == "__main__":

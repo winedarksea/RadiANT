@@ -1892,6 +1892,13 @@ def _ceil_div(a, b):
     return -(-a // b)
 
 
+def _public(row: dict) -> dict:
+    """Drop the judge's working fields (keys starting "_") from a row."""
+    for k in [k for k in row if k.startswith("_")]:
+        del row[k]
+    return row
+
+
 def _sample(js: list, cap: int) -> list:
     if len(js) <= cap:
         return js
@@ -2133,22 +2140,33 @@ class _Judge:
         falls, is decided on the certain side of each point's mapping
         interval (R92). A window that starts or ends at a line counts only
         race-side scored energy, takes no boundary gap, and its straddling
-        interval is checked on its own (R90, R94)."""
-        p, trace = self.p, self.trace
+        interval is checked on its own (R90, R94) at the same alignment
+        offsets as the windows that meet its line (R113)."""
         res = {"windows": [], "mismatch_at": [], "detectable": {},
                "boundary_detectable": {}, "eligibility": [],
                "alignment_resets": [], "segments": [], "decisive": [],
                "boundaries": []}
+        line_offs = {}
+        full = self._judge_windows(chain, settings, revoked_after, res,
+                                   line_offs)
+        for bd in res["boundaries"]:
+            self.judge_straddle(full, bd, line_offs.get(bd["line"]))
+            _public(bd)
+        return res
+
+    def _judge_windows(self, chain, settings, revoked_after, res,
+                       line_offs):
+        p, trace = self.p, self.trace
         pts_all = chain.points
         if trace is None or len(pts_all) < 2:
-            return res
+            return None
         a, b = self.race_span()
         full = self.context(chain, pts_all, settings, revoked_after)
         s0, e0 = 0, len(pts_all) - 1
         if a is not None:
             x, y = self.last_before(pts_all, a), self.first_after(pts_all, a)
             if y is None:
-                return res
+                return full
             s0 = y
             if x is not None and x < y:
                 res["boundaries"].append(self.straddle(full, pts_all, x, y,
@@ -2156,7 +2174,7 @@ class _Judge:
         if b is not None:
             x, y = self.last_before(pts_all, b), self.first_after(pts_all, b)
             if x is None:
-                return res
+                return full
             e0 = x
             if y is not None and x < y:
                 res["boundaries"].append(self.straddle(full, pts_all, x, y,
@@ -2169,9 +2187,10 @@ class _Judge:
         if len(pts) < 2:
             res["segments"] = self.segments(full, pts_all)
             res["decisive"] = self.decisive(full, pts_all)
-            return res
+            return full
         ctx = self.context(chain, pts, settings, revoked_after)
         thr = p.eligibility_threshold_s
+        last = len(pts) - 1
         feasible, prev = None, None
         for k in range(1, len(pts)):
             q = pts[k]
@@ -2205,7 +2224,7 @@ class _Judge:
                 cand = [i for i in range(k) if (q.d - pts[i].d) / 64.0 >= L]
                 if cand:
                     starts.append((L, cand[-1]))
-            if k == len(pts) - 1:
+            if k == last:
                 starts.append(("ride", 0))
             seen, alive = set(), set(offs)
             for L, i in starts:
@@ -2227,11 +2246,14 @@ class _Judge:
                 long_ = L == "ride" or win["seconds"] >= thr
                 win["consequence"] = self.consequence(win, long_)
                 if long_ and win["verdict"] != V_PENDING:
-                    extra = sum(bd.get("excess_j", 0.0)
-                                for bd in res["boundaries"]
-                                if (bd["line"] == "start" and i == 0) or
-                                (bd["line"] == "finish" and
-                                 k == len(pts) - 1))
+                    # R113: each straddle this window meets adds its
+                    # race-side excess at the window's own offset.
+                    extra = {}
+                    for bd in res["boundaries"]:
+                        if (bd["line"] == "start" and i == 0) or \
+                                (bd["line"] == "finish" and k == last):
+                            for o, v in self.side_excess(bd, offs).items():
+                                extra[o] = extra.get(o, 0.0) + v
                     sus = self.sustained(ctx, pts, i, k, win, t_s, extra)
                     win["sustained"] = sus
                     if sus["ineligible"]:
@@ -2243,6 +2265,13 @@ class _Judge:
                 res["detectable"][key] = max(res["detectable"].get(key, 0),
                                              det)
                 res["windows"].append(win)
+            # R113: a straddle is judged at the alignment its line's windows
+            # leave: the start at the first judged point, the finish at the
+            # last one.
+            here = sorted(alive) if alive else offs
+            line_offs.setdefault("start", here)
+            if k == last:
+                line_offs["finish"] = here
             # (S6) After the mismatch the alignment is judged afresh from
             # the mapping interval here, so later windows are still judged.
             if not alive:
@@ -2253,7 +2282,7 @@ class _Judge:
         full["offs"] = ctx["offs"]
         res["segments"] = self.segments(full, pts_all)
         res["decisive"] = self.decisive(full, pts_all)
-        return res
+        return full
 
     def context(self, chain, pts, settings, revoked_after) -> dict:
         p = self.p
@@ -2281,11 +2310,12 @@ class _Judge:
     def straddle(self, ctx, pts, i, k, line, name) -> dict:
         """R94: the interval [i, k] that holds a line. Race-side scored
         energy inside it may not exceed its verified total plus the
-        ordinary tolerance (a mismatch otherwise, judged first); a
-        straddling interval longer than the boundary resolution, or a
-        placement u above the resolution bound, is "resolution not met".
-        `excess_j` (race-side scored energy above the verified total) is
-        carried into the eligibility windows that meet this line."""
+        ordinary tolerance (a mismatch otherwise); a straddling interval
+        longer than the boundary resolution, or a placement u above the
+        resolution bound, is "resolution not met". Prepared here and judged
+        by judge_straddle at the chain's alignment offsets (R113): its
+        race-side excess at each offset is carried into the eligibility
+        windows that meet this line at that same offset."""
         p = self.p
         pa, pb = pts[i], pts[k]
         e = pb.acc - pa.acc
@@ -2295,52 +2325,92 @@ class _Judge:
             side = line - pa.place("lo")
         else:
             side = pb.place("hi") - line
-        out = {"line": name, "at": line, "from_d": pa.d, "to_d": pb.d,
-               "seconds": (pb.d - pa.d) / 64, "energy_j": e,
-               "tolerance_j": round(tol, 1),
-               # The most verified energy that can lie on the far side of
-               # the line: the bottom of the race-side range (12.2.7).
-               "far_max_j": round(min(e, p.boundary_ceiling_w *
-                                      max(0, side) / US), 1)}
-        # Race-side scored energy, at the offsets the line-side point
-        # allows; the least over them (the check fails at every offset).
-        q = pb if name == "start" else pa
-        best = worst = None
-        if q.lo is not None and q.hi is not None:
-            for o in _sample(list(range(_ceil_div(q.lo, US_PER_C64),
-                                        q.hi // US_PER_C64 + 1)),
-                             p.max_offsets):
-                j = o * US_PER_C64
-                if name == "start":
-                    a0, b0 = line, pb.d * US_PER_C64 + j
-                else:
-                    a0, b0 = pa.d * US_PER_C64 + j, line
-                sc = self.trace.energy(a0, b0) if b0 > a0 else 0.0
-                best = sc if best is None else min(best, sc)
-                worst = sc if worst is None else max(worst, sc)
-        best = best or 0.0
-        worst = worst or 0.0
         us = [self.u_us(pa), self.u_us(pb)]
-        wide = None in us or max(us) > p.resolution_u_s * US
-        out["race_side_scored_j"] = round(best, 1)
-        # R101: with u above the bound, the eligibility check takes the
-        # race-side scored energy at the largest feasible offset (fails
-        # closed: a rider-controlled u never hides energy from it).
-        out["excess_j"] = round(max(0.0, (worst if wide else best) - e), 1)
-        out["excess_at"] = ("largest offset (R101)" if wide
-                            else "least offset")
-        out["detectable_j"] = round(tol + out["far_max_j"], 1)
-        if best > e + tol:
-            out["verdict"] = V_MISMATCH
-        elif out["seconds"] > p.boundary_resolution_s:
-            out["verdict"] = V_RESOLUTION
-            out["cause"] = "a straddling interval of %.0f s" % out["seconds"]
-        elif None in us or max(us) > p.resolution_u_s * US:
-            out["verdict"] = V_RESOLUTION
-            out["cause"] = "placement u"
+        return {"line": name, "at": line, "from_d": pa.d, "to_d": pb.d,
+                "seconds": (pb.d - pa.d) / 64, "energy_j": e,
+                "tolerance_j": round(tol, 1),
+                # The most verified energy that can lie on the far side of
+                # the line: the bottom of the race-side range (12.2.7).
+                "far_max_j": round(min(e, p.boundary_ceiling_w *
+                                       max(0, side) / US), 1),
+                "detectable_j": round(tol + min(e, p.boundary_ceiling_w *
+                                                max(0, side) / US), 1),
+                "_pa": pa, "_pb": pb, "_e": e, "_tol": tol, "_sc": {},
+                "_wide": None in us or max(us) > p.resolution_u_s * US}
+
+    def own_offsets(self, bd) -> list:
+        """The line-side point's own mapping offsets: used only when the
+        chain holds no alignment that meets the line."""
+        q = bd["_pb"] if bd["line"] == "start" else bd["_pa"]
+        if q.lo is None or q.hi is None:
+            return []
+        return _sample(list(range(_ceil_div(q.lo, US_PER_C64),
+                                  q.hi // US_PER_C64 + 1)), self.p.max_offsets)
+
+    def side_span(self, bd, o) -> tuple:
+        """The straddle's race side at offset o: from the line to the first
+        point inside the race (start), or from the last point inside the
+        race to the line (finish). A window meeting the line at the same
+        offset starts or ends exactly there (R113)."""
+        j = o * US_PER_C64
+        if bd["line"] == "start":
+            a0, b0 = bd["at"], bd["_pb"].d * US_PER_C64 + j
         else:
-            out["verdict"] = V_VERIFIED
-        return out
+            a0, b0 = bd["_pa"].d * US_PER_C64 + j, bd["at"]
+        return a0, max(a0, b0)
+
+    def side_scored(self, bd, o) -> float:
+        sc = bd["_sc"]
+        if o not in sc:
+            sc[o] = self.trace.energy(*self.side_span(bd, o))
+        return sc[o]
+
+    def side_excess(self, bd, offs) -> dict:
+        """R113: per offset, the race-side scored energy above the
+        straddle's verified total (far-side energy is never counted, R94).
+        R101: with u above the bound, the largest over the offsets, at
+        every offset (fails closed on a rider-controlled u)."""
+        ex = {o: max(0.0, self.side_scored(bd, o) - bd["_e"]) for o in offs}
+        if bd["_wide"] and ex:
+            top = max(ex.values())
+            ex = {o: top for o in ex}
+        return ex
+
+    def judge_straddle(self, ctx, bd, offs) -> set:
+        """R113: the straddle judged at the chain's alignment offsets that
+        meet its line (the line-side point's own offsets only when the
+        chain has none there). A mismatch when it fails at every one; the
+        offsets at which it passes are returned for a joint judgement."""
+        p = self.p
+        src = "chain alignment"
+        if not offs:
+            offs, src = self.own_offsets(bd), "line-side point"
+        bd["offsets"] = src
+        if not offs:
+            bd["verdict"] = V_RESOLUTION
+            bd["cause"] = "no mapping"
+            return set()
+        e, tol = bd["_e"], bd["_tol"]
+        sc = {o: self.side_scored(bd, o) for o in offs}
+        passing = {o for o, v in sc.items() if v <= e + tol}
+        ex = self.side_excess(bd, offs)
+        bd["race_side_scored_j"] = round(min(sc.values()), 1)
+        bd["race_side_scored_range_j"] = [round(min(sc.values()), 1),
+                                          round(max(sc.values()), 1)]
+        bd["excess_j"] = round(min(ex.values()), 1)
+        bd["excess_at"] = ("largest offset (R101)" if bd["_wide"]
+                           else "least offset")
+        if not passing:
+            bd["verdict"] = V_MISMATCH
+        elif bd["seconds"] > p.boundary_resolution_s:
+            bd["verdict"] = V_RESOLUTION
+            bd["cause"] = "a straddling interval of %.0f s" % bd["seconds"]
+        elif bd["_wide"]:
+            bd["verdict"] = V_RESOLUTION
+            bd["cause"] = "placement u"
+        else:
+            bd["verdict"] = V_VERIFIED
+        return passing
 
     def window(self, ctx, pts, i, k) -> dict:
         p, trace = self.p, self.trace
@@ -2486,6 +2556,15 @@ class _Judge:
             row.update({"verdict": V_NOT_COVERED, "i": None})
             return row
         ib, ka = self.last_before(pts, x), self.first_after(pts, y)
+        sub = dict(ctx)
+        sub["boundaries"] = []
+        ev = pts[k].acc - pts[i].acc
+        pe = self.p_event(sub, i, k)
+        allowance = ctx["g_event"] / US * pe + self.p.tolerance_fraction * ev
+        win = self._judge_span(sub, pts, i, k, ev, pe, allowance, None, None)
+        # R113: the span and its two straddles are judged at the same
+        # alignment offsets; it passes only at an offset where all three do.
+        joint = win.pop("_pass")
         bds = []
         for lo_, hi_, line, name in ((ib, i, x, "start"),
                                      (k, ka, y, "finish")):
@@ -2494,20 +2573,16 @@ class _Judge:
                             "verdict": V_RESOLUTION,
                             "cause": "no verified point beyond the line"})
             else:
-                bds.append(self.straddle(ctx, pts, lo_, hi_, line, name))
-        sub = dict(ctx)
-        sub["boundaries"] = []
-        ev = pts[k].acc - pts[i].acc
-        pe = self.p_event(sub, i, k)
-        allowance = ctx["g_event"] / US * pe + self.p.tolerance_fraction * ev
-        win = self._judge_span(sub, pts, i, k, ev, pe, allowance, None, None)
-        win.pop("_pass")
+                bd = self.straddle(ctx, pts, lo_, hi_, line, name)
+                joint = joint & self.judge_straddle(ctx, bd, ctx["offs"])
+                bds.append(_public(bd))
         win.update(row)
         win["i"], win["k"] = i, k
         win["straddles"] = bds
         if win["verdict"] in (V_VERIFIED, V_LATE, V_UNVERIFIED_SOURCE,
                               V_UNDER, V_RESOLUTION):
-            if any(b_["verdict"] == V_MISMATCH for b_ in bds):
+            if any(b_["verdict"] == V_MISMATCH for b_ in bds) or \
+                    not joint:
                 win["verdict"] = V_MISMATCH
                 win["cause"] = ["straddle"]
             elif any(b_["verdict"] == V_RESOLUTION for b_ in bds):
@@ -2524,7 +2599,7 @@ class _Judge:
             return "ineligible"
         return "none"
 
-    def sustained(self, ctx, pts, i, k, win, t_s, extra=0.0) -> dict:
+    def sustained(self, ctx, pts, i, k, win, t_s, extra=None) -> dict:
         """12.2.7 eligibility over a window at or above the threshold (its
         actual length): its excess less the set-aside amount (the largest
         excess in any stretch no longer than 2 x the granted T, at most
@@ -2535,13 +2610,15 @@ class _Judge:
         allowance = win["allowance_j"]
         cap = p.set_aside_cap_s * win["p_event_w"]
         span = int(p.set_aside_t * t_s * 64)
+        extra = extra or {}
         best = None
         for o in ctx["offs"]:
             j = o * US_PER_C64
             a0, b0 = pts[i].d * US_PER_C64 + j, pts[k].d * US_PER_C64 + j
-            # `extra`: race-side scored energy above the verified total in
-            # a straddling interval this window meets (R94).
-            excess = self.trace.energy(a0, b0) - ev + extra
+            # `extra`: per offset, race-side scored energy above the
+            # verified total in the straddling intervals this window meets,
+            # at this same offset (R94, R113).
+            excess = self.trace.energy(a0, b0) - ev + extra.get(o, 0.0)
             if excess <= allowance:
                 return {"ineligible": False, "sustained_j": 0.0}
             if excess - cap > allowance:
