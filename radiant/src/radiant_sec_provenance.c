@@ -51,6 +51,7 @@
 /* struct qpage's mark bits. */
 #define MARK_START 0x01u  /* a slot's start notice whose first copy is not out */
 #define MARK_KA    0x02u  /* a keepalive echo (R131) */
+#define MARK_TCH   0x04u  /* a T-change notice (R144) */
 
 /* The statement counter's first value after a boot (12.1.5: "signed objects
  * since this boot, +1 each"). One define, so the frozen vectors can pin it. */
@@ -974,34 +975,47 @@ int radiant_sec_prov_state_notice_post(uint8_t slot,
 	return radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_NOTICE, page, copies);
 }
 
-int radiant_sec_prov_echo_post(uint8_t slot, const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
-			       uint8_t copies)
+/* A notice of `type` naming `slot`, of which a slot holds one queued: the
+ * slot's older one marked `mark`, if any of its copies is still queued, is
+ * dropped first, and the new one gets all of its own (R131, R144). */
+static int newest_post(uint8_t slot, const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
+		       uint8_t copies, uint8_t type, uint8_t cls, uint8_t mark)
 {
 	int rc;
 
-	/* A notice (byte [1] bit 7) of type 2 (bits 5..4) naming this slot. */
+	/* A notice (byte [1] bit 7) of `type` (bits 5..4) naming this slot. */
 	if (page == NULL || slot >= NSLOT || page[0] != RADIANT_SEC_PROV_PAGE_SESSION ||
-	    (page[1] & 0x80u) == 0u || ((page[1] >> 4) & 0x03u) != 2u ||
+	    (page[1] & 0x80u) == 0u || ((page[1] >> 4) & 0x03u) != type ||
 	    ((page[1] >> 6) & 1u) != (slot & 1u)) {
 		return RADIANT_SEC_EINVAL;
 	}
-	/* R131: one queued keepalive echo per slot, the newest, with all of
-	 * its copies. */
 	for (uint8_t i = 0u; i < QUEUE_MAX; i++) {
-		if (s.q[i].used && (s.q[i].mark & MARK_KA) != 0u &&
+		if (s.q[i].used && (s.q[i].mark & mark) != 0u &&
 		    ((s.q[i].page[1] >> 6) & 1u) == (slot & 1u)) {
 			memset(&s.q[i], 0, sizeof(s.q[i]));
 		}
 	}
-	rc = radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_ECHO_FINAL, page, copies);
+	rc = radiant_sec_prov_page_post((enum radiant_sec_prov_page_class)cls, page, copies);
 	if (rc == RADIANT_SEC_OK) {
 		for (uint8_t i = 0u; i < QUEUE_MAX; i++) {
 			if (s.q[i].used && s.q[i].seq == s.q_seq) {
-				s.q[i].mark = MARK_KA;
+				s.q[i].mark = mark;
 			}
 		}
 	}
 	return rc;
+}
+
+int radiant_sec_prov_echo_post(uint8_t slot, const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
+			       uint8_t copies)
+{
+	return newest_post(slot, page, copies, 2u, RADIANT_SEC_PROV_CLASS_ECHO_FINAL, MARK_KA);
+}
+
+int radiant_sec_prov_tchange_post(uint8_t slot, const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
+				  uint8_t copies)
+{
+	return newest_post(slot, page, copies, 1u, RADIANT_SEC_PROV_CLASS_NOTICE, MARK_TCH);
 }
 
 int radiant_sec_prov_dup_reply_post(uint32_t now_ms, uint8_t slot,
@@ -1640,13 +1654,13 @@ static void on_session_ctl(uint32_t now, const uint8_t f[8])
 		s.stats.ctl_dropped++;
 		return;
 	}
-	/* The per-slot keepalive limit (ruling R59) counts keepalives that
-	 * passed those keyless checks and are not an exact duplicate of the
-	 * last accepted keepalive - the session layer holds that frame and
+	/* The per-slot keepalive limit (ruling R59) counts keepalives and set
+	 * T frames (R144) that passed those keyless checks and are not an
+	 * exact duplicate of the last accepted frame - the session layer holds that frame and
 	 * answers without a CMAC (12.1.10 rule 3) - before any CMAC is
 	 * computed. The excess is dropped and counted, and never ends the
 	 * session. Bucket per slot, burst = one second's worth. */
-	if (st == RADIANT_SEC_PROV_SLOT_OPEN && sub_op == 0u &&
+	if (st == RADIANT_SEC_PROV_SLOT_OPEN && (sub_op == 0u || sub_op == 2u) &&
 	    !radiant_sec_prov_port_ctl_is_duplicate(slot, f)) {
 		const uint32_t cap = (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_KEEPALIVE_PER_S * 1000u;
 		uint64_t add;
