@@ -1770,6 +1770,73 @@ ZTEST(provenance, test_page_post_takes_session_pages_only_and_purge_checks_the_s
 	zassert_equal(radiant_sec_prov_page_queued(0u), 0u);
 }
 
+/* R76: a session holds at most one queued state notice. A newer one drops
+ * the copies of the older still queued and gets all of its own; another
+ * slot's is untouched; a page that is not a state notice naming the slot is
+ * refused. */
+ZTEST(provenance, test_r76_a_newer_state_notice_replaces_the_queued_one)
+{
+	const uint8_t s1[8] = { 0xF5, 0x80, 1 };   /* slot 0, type 0 */
+	const uint8_t s2[8] = { 0xF5, 0x80, 2 };
+	const uint8_t o1[8] = { 0xF5, 0xC0, 3 };   /* slot 1, type 0 */
+	const uint8_t tc[8] = { 0xF5, 0x90, 4 };   /* slot 0, type 1 */
+	const uint8_t ck[8] = { 0xF5, 0x00, 5 };   /* a checkpoint */
+	uint32_t n, c1 = 0u, c2 = 0u, c3 = 0u;
+
+	zassert_equal(radiant_sec_prov_state_notice_post(0u, tc, 4u), RADIANT_SEC_EINVAL);
+	zassert_equal(radiant_sec_prov_state_notice_post(0u, ck, 4u), RADIANT_SEC_EINVAL);
+	zassert_equal(radiant_sec_prov_state_notice_post(0u, o1, 4u), RADIANT_SEC_EINVAL);
+	zassert_ok(radiant_sec_prov_state_notice_post(0u, s1, 4u));
+	zassert_ok(radiant_sec_prov_state_notice_post(1u, o1, 1u));
+	zassert_equal(pt_drain(pages, 1u), 1u);
+	zassert_equal(pages[0][2], 1u, "one copy of the older");
+	zassert_ok(radiant_sec_prov_state_notice_post(0u, s2, 4u));
+	zassert_equal(radiant_sec_prov_page_queued(0u), 4u, "the older's three copies dropped");
+	n = drain_all();
+	for (uint32_t i = 0u; i < n; i++) {
+		c1 += (pages[i][2] == 1u) ? 1u : 0u;
+		c2 += (pages[i][2] == 2u) ? 1u : 0u;
+		c3 += (pages[i][2] == 3u) ? 1u : 0u;
+	}
+	zassert_equal(c1, 0u);
+	zassert_equal(c2, 4u);
+	zassert_equal(c3, 1u);
+}
+
+/* R131: one queued keepalive echo per slot, the newest with all of its
+ * copies; after a keepalive echo the next page goes to a waiting notice
+ * (alternation). A close's echo and final page (radiant_sec_prov_page_post)
+ * keep their rank and start no turn. */
+ZTEST(provenance, test_r131_one_keepalive_echo_per_slot_and_the_turn_after_it)
+{
+	const uint8_t e1[8] = { 0xF5, 0xA0, 1 };   /* slot 0, type 2 */
+	const uint8_t e2[8] = { 0xF5, 0xA0, 2 };
+	const uint8_t nt[8] = { 0xF5, 0xD0, 3 };   /* slot 1, type 1 */
+	const uint8_t fi[8] = { 0xF5, 0xB0, 4 };   /* slot 0, type 3 */
+	const uint8_t want1[] = { 2, 3, 2, 3, 2 };
+	const uint8_t want2[] = { 4, 4, 3 };
+	uint32_t n;
+
+	zassert_equal(radiant_sec_prov_echo_post(0u, nt, 3u), RADIANT_SEC_EINVAL);
+	zassert_equal(radiant_sec_prov_echo_post(1u, e1, 3u), RADIANT_SEC_EINVAL);
+	zassert_ok(radiant_sec_prov_echo_post(0u, e1, 3u));
+	zassert_ok(radiant_sec_prov_echo_post(0u, e2, 3u));
+	zassert_equal(radiant_sec_prov_page_queued(0u), 3u, "echo 1 replaced");
+	zassert_ok(radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_NOTICE, nt, 2u));
+	n = drain_all();
+	zassert_equal(n, ARRAY_SIZE(want1));
+	for (uint32_t i = 0u; i < n; i++) {
+		zassert_equal(pages[i][2], want1[i], "page %u", i);
+	}
+	zassert_ok(radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_ECHO_FINAL, fi, 2u));
+	zassert_ok(radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_NOTICE, nt, 1u));
+	n = drain_all();
+	zassert_equal(n, ARRAY_SIZE(want2));
+	for (uint32_t i = 0u; i < n; i++) {
+		zassert_equal(pages[i][2], want2[i], "page %u", i);
+	}
+}
+
 /* ── Conformance review fixes (package 5) ────────────────────────────── */
 
 /* The certificate's toggle, then a RESEND of its frame 0 under `tid`. */

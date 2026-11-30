@@ -344,17 +344,63 @@ static void mac(struct mac_arg *m)
 }
 
 /* One SESSION_CTL frame (12.3.3 op 5) under the slot's K_v2d. */
-static void ctl(uint8_t slot, uint8_t sub_op, uint8_t t, uint32_t counter, uint8_t tid)
+static void ctl_frame(uint8_t f[8], uint8_t slot, uint8_t sub_op, uint8_t t, uint32_t counter,
+		      uint8_t tid)
 {
 	struct mac_arg m = { .kind = 0u, .slot = slot, .a = sub_op, .b = t, .x = counter };
 	uint8_t pl[5];
-	uint8_t f[8];
 
 	mac(&m);
 	pl[0] = (uint8_t)((slot << 7) | (sub_op << 5) | (t << 3) | (counter & 7u));
 	memcpy(pl + 1, m.tag, 4u);
 	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_SESSION_CTL, tid, pl);
+}
+
+static void ctl(uint8_t slot, uint8_t sub_op, uint8_t t, uint32_t counter, uint8_t tid)
+{
+	uint8_t f[8];
+
+	ctl_frame(f, slot, sub_op, t, counter, tid);
 	zassert_true(pt_send(f));
+}
+
+/* A frame handed to the session layer's handler directly, under api_lock,
+ * with no housekeeping before it (the core runs one for every frame it
+ * receives). */
+struct direct_arg {
+	uint8_t f[8];
+	uint8_t slot;
+	bool    ret;
+};
+
+static void direct_fn(void *arg)
+{
+	struct direct_arg *a = arg;
+
+	a->ret = radiant_sec_prov_session_ctl(k_uptime_get_32(), a->slot,
+					      radiant_sec_prov_slot_state(a->slot), a->f);
+}
+
+static uint32_t count(uint32_t n, const uint8_t want[8])
+{
+	uint32_t c = 0u;
+
+	for (uint32_t i = 0u; i < n; i++) {
+		c += (memcmp(pages[i], want, 8u) == 0) ? 1u : 0u;
+	}
+	return c;
+}
+
+/* Pages of a session page type: byte [1] bits 7..4 (notice bit, slot,
+ * type). */
+static uint32_t count_kind(uint32_t n, uint8_t hi)
+{
+	uint32_t c = 0u;
+
+	for (uint32_t i = 0u; i < n; i++) {
+		c += (pages[i][0] == 0xF5u && (pages[i][1] & 0xF0u) == hi) ? 1u : 0u;
+	}
+	return c;
 }
 
 static uint32_t drain(void)
@@ -606,10 +652,11 @@ ZTEST(prov_session, test_the_grant_schedule_holds_two_and_refuses_a_third)
 ZTEST(prov_session, test_the_start_notice_is_retried_over_a_full_queue)
 {
 	struct mac_arg m = { .kind = 1u, .slot = 0u, .a = 3u, .x = 24u };
+	struct mac_arg ck = { .kind = 2u, .slot = 0u, .a = 3u, .x = 24u, .y = 0x777u };
 	uint8_t fill[8] = { 0xF5u, 0xC0u | (1u << 4), 0, 0, 1, 2, 3, 4 };
-	uint8_t want[8];
+	uint8_t want[8], want_ck[8];
 	uint8_t vkey[64];
-	uint32_t n, k;
+	uint32_t n, k, at_start = 0u, at_ck = 0u;
 
 	memset(vkey, 0x31, sizeof(vkey));
 	pt_open(1u, vkey, 3u, ctx15);
@@ -626,11 +673,32 @@ ZTEST(prov_session, test_the_start_notice_is_retried_over_a_full_queue)
 	}
 	radiant_node_provenance_tx_commit();
 	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPEN);
+	/* The first checkpoint's boundary latched meanwhile: its page waits for
+	 * the start notice's first copy. */
+	locked_by_port = true;
+	radiant_sec_prov_session_latched(24u, 0x777u, 0u, 0u);
+	locked_by_port = false;
 	n = drain();
-	zassert_true(n >= 9u, "the fill, then the start notice");
+	zassert_true(n >= 10u, "the fill, then the start notice and the checkpoint");
 	mac(&m);
+	mac(&ck);
 	notice(want, 0u, 1u, (3u << 17) | 24u, m.tag);
-	zassert_true(find(n, want), "the start notice, posted again once there was room");
+	want_ck[0] = 0xF5u;
+	want_ck[1] = 24u >> 3;
+	want_ck[2] = 0x77u;
+	want_ck[3] = 0x07u;
+	memcpy(want_ck + 4, ck.tag, 4u);
+	for (k = 0u; k < n; k++) {
+		if (at_start == 0u && memcmp(pages[k], want, 8u) == 0) {
+			at_start = k + 1u;
+		}
+		if (memcmp(pages[k], want_ck, 8u) == 0) {
+			at_ck = k + 1u;
+		}
+	}
+	zassert_true(at_start != 0u, "the start notice, posted again once there was room");
+	zassert_true(at_ck > at_start, "the checkpoint after the start notice (R58): %u, %u",
+		     at_ck, at_start);
 }
 
 /* 12.1.8 "One clock": the echo's device time is C64 mod 2^32 and the tick
@@ -651,9 +719,7 @@ ZTEST(prov_session, test_echo_time_and_tick_share_one_clock_across_the_wrap)
 	open_slot(0u, 3u, 1u);
 	ctl(0u, 0u, 0u, 1u, 2u);                    /* keepalive at C64 c64 */
 	ctl(0u, 2u, 2u, 2u, 3u);                    /* set T 2 in tick 0x1FFFFFF */
-	now_c = (c64 + 256u) << 9;                  /* device time wrapped: 128 */
-	ctl(0u, 0u, 0u, 3u, 4u);
-	n = drain();
+	n = drain();                                /* before echo 3 replaces it */
 	mac(&e1);
 	notice(want, 0u, 2u, (1u << 17) | (e1.y & 0x1FFFFu), e1.tag);
 	zassert_true(find(n, want), "the echo before the wrap");
@@ -661,10 +727,147 @@ ZTEST(prov_session, test_echo_time_and_tick_share_one_clock_across_the_wrap)
 	mac(&t2);
 	notice(want, 0u, 1u, (2u << 17) | (0x2000000u & 0x3FFFu), t2.tag);
 	zassert_true(find(n, want), "the grant at the first boundary of T 2 after the request");
+	now_c = (c64 + 256u) << 9;                  /* device time wrapped: 128 */
+	ctl(0u, 0u, 0u, 3u, 4u);
+	n = drain();
 	mac(&e3);
 	notice(want, 0u, 2u, (3u << 17) | 128u, e3.tag);
 	zassert_true(find(n, want), "the echo after the wrap");
 	zassert_equal(e3.y >> 7, 0x1FFFFFFu & (uint32_t)((c64 + 256u) >> 7));
+}
+
+/* ── Fix round 1 ─────────────────────────────────────────────────────── */
+
+/* R131 (the 7a security review's M1): slot 1's holder sends a valid
+ * keepalive before every provenance slot. Its echoes no longer hold off
+ * slot 0's signed close: one echo per slot is queued, and after each echo
+ * page the close takes the next. */
+ZTEST(prov_session, test_r131_keepalives_on_one_slot_do_not_starve_the_others_close)
+{
+	struct pt_obj o;
+	uint32_t ctr = 0u;
+	bool done = false;
+
+	open_slot(0u, 3u, 1u);
+	k_sleep(K_SECONDS(31));
+	open_slot(1u, 3u, 3u);
+	man_fill(close_man, 21u, 77u, 0u);
+	ctl(0u, 1u, 0u, 1u, 2u);
+	k_sleep(K_MSEC(20));            /* the close is signed */
+	pt_obj_init(&o, RADIANT_SEC_PROV_KIND_CLOSE);
+	for (uint32_t i = 0u; i < 120u && !done; i++) {
+		k_sleep(K_MSEC(250));   /* inside the keepalive limit */
+		ctr++;
+		ctl(1u, 0u, 0u, ctr, (uint8_t)(4u + (ctr & 7u)));
+		if (pt_drain(pages, 1u) == 1u) {
+			(void)pt_obj_feed(&o, pages[0]);
+		}
+		done = pt_obj_done(&o);
+	}
+	zassert_true(done, "slot 0's close went out between slot 1's echoes");
+	zassert_true(radiant_sec_prov_page_queued(1u) <= RADIANT_SEC_PROV_ECHO_COPIES,
+		     "one keepalive echo queued for slot 1");
+}
+
+/* R131: a newer keepalive echo replaces one not yet sent and gets its full
+ * copies. */
+ZTEST(prov_session, test_r131_a_newer_keepalive_echo_replaces_the_queued_one)
+{
+	uint32_t dt = (uint32_t)(now_c >> 9);
+	struct mac_arg e1 = { .kind = 4u, .slot = 0u, .x = 1u, .y = dt };
+	struct mac_arg e2 = { .kind = 4u, .slot = 0u, .x = 2u, .y = dt };
+	uint8_t w1[8], w2[8];
+	uint32_t n;
+
+	open_slot(0u, 3u, 1u);
+	ctl(0u, 0u, 0u, 1u, 2u);
+	ctl(0u, 0u, 0u, 2u, 3u);
+	n = drain();
+	mac(&e1);
+	mac(&e2);
+	notice(w1, 0u, 2u, (1u << 17) | (dt & 0x1FFFFu), e1.tag);
+	notice(w2, 0u, 2u, (2u << 17) | (dt & 0x1FFFFu), e2.tag);
+	zassert_equal(count(n, w1), 0u, "the replaced echo");
+	zassert_equal(count(n, w2), RADIANT_SEC_PROV_ECHO_COPIES, "the newer echo, every copy");
+}
+
+/* R132: a keepalive echo, a state notice, a T-change notice and a close's
+ * echo and final page that meet a full queue stay pending and go out once
+ * there is room; nothing is dropped. The fill is another slot's notices,
+ * which nothing evicts. */
+static void fill_queue(void)
+{
+	static const uint8_t fill[8] = { 0xF5u, 0xC0u | (1u << 4), 0, 0, 1, 2, 3, 4 };
+
+	for (uint32_t k = 0u; k < 8u; k++) {
+		zassert_ok(radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_NOTICE, fill, 1u));
+	}
+}
+
+ZTEST(prov_session, test_r132_replies_and_notices_wait_for_room_in_a_full_queue)
+{
+	uint32_t dt = (uint32_t)(now_c >> 9);
+	struct mac_arg e1 = { .kind = 4u, .slot = 0u, .x = 1u, .y = dt };
+	struct mac_arg st = { .kind = 3u, .slot = 0u, .x = 22u, .e = 1u };
+	/* now_c is in tick 20: T 2 takes effect at 24. */
+	struct mac_arg tc = { .kind = 1u, .slot = 0u, .a = 2u, .x = 24u, .y = 2u };
+	uint8_t want[8];
+	uint32_t n;
+
+	open_slot(0u, 3u, 1u);
+	mac(&st);
+	mac(&tc);
+	fill_queue();
+	ctl(0u, 0u, 0u, 1u, 2u);
+	locked_by_port = true;
+	radiant_sec_prov_session_latched(22u, 5u, 1u, 22u);
+	locked_by_port = false;
+	n = drain();
+	mac(&e1);
+	notice(want, 0u, 2u, (1u << 17) | (dt & 0x1FFFFu), e1.tag);
+	zassert_equal(count(n, want), RADIANT_SEC_PROV_ECHO_COPIES, "the keepalive echo");
+	notice(want, 0u, 0u, (1u << 14) | 22u, st.tag);
+	zassert_equal(count(n, want), RADIANT_SEC_PROV_NOTICE_COPIES, "the state notice");
+
+	fill_queue();
+	ctl(0u, 2u, 2u, 2u, 3u);
+	n = drain();
+	notice(want, 0u, 1u, (2u << 17) | 24u, tc.tag);
+	zassert_equal(count(n, want), RADIANT_SEC_PROV_NOTICE_COPIES, "the T-change notice");
+
+	man_fill(close_man, 22u, 9u, 1u);
+	fill_queue();
+	ctl(0u, 1u, 0u, 3u, 4u);
+	k_sleep(K_MSEC(20));
+	n = drain();
+	zassert_equal(count_kind(n, 0xA0u), RADIANT_SEC_PROV_ECHO_COPIES, "the close's echo");
+	zassert_equal(count_kind(n, 0xB0u), RADIANT_SEC_PROV_FINAL_COPIES, "the final page");
+}
+
+/* A boundary latched (on the measurement side's thread) just before a close
+ * is accepted keeps its page: the latch work still pending is finished
+ * before the close ends the session (the reference model queues it at the
+ * latch). */
+ZTEST(prov_session, test_a_boundary_latched_just_before_a_close_keeps_its_notice)
+{
+	struct mac_arg st = { .kind = 3u, .slot = 0u, .x = 22u, .e = 1u };
+	struct direct_arg a = { .slot = 0u };
+	uint8_t want[8];
+	uint32_t n;
+
+	open_slot(0u, 3u, 1u);
+	mac(&st);
+	ctl_frame(a.f, 0u, 1u, 0u, 1u, 2u);
+	man_fill(close_man, 22u, 9u, 1u);
+	locked_by_port = true;
+	radiant_sec_prov_session_latched(22u, 9u, 1u, 22u);
+	locked_by_port = false;
+	(void)radiant_ant_provenance_locked(direct_fn, &a);
+	zassert_true(a.ret);
+	k_sleep(K_MSEC(20));
+	n = drain();
+	notice(want, 0u, 0u, (1u << 14) | 22u, st.tag);
+	zassert_true(find(n, want), "the state notice of the boundary before the close");
 }
 
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE && !CONFIG_RADIANT_SEC_PROVENANCE_PSA */

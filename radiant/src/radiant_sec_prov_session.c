@@ -58,6 +58,8 @@
 #define F_START      0x02u   /* the start notice still to post */
 #define F_TERM       0x04u   /* the terminal notice (reply[0]) still to post */
 #define F_TERM_OUT   0x08u   /* the terminal notice posted; wait for its copies */
+#define F_R0         0x10u   /* reply[0] still to post (R132) */
+#define F_R1         0x20u   /* reply[1], the close's final page, still to post */
 
 /*
  * One slot's session. Fields above `flags` are shared with the latch side
@@ -387,7 +389,18 @@ static void drain(uint8_t i)
 	    radiant_sec_prov_mac_state(k, i, ns_eff, ns_epoch, tag) == RADIANT_SEC_OK) {
 		notice_page(page, i, NOTICE_STATE,
 			    ((uint32_t)(ns_epoch & 0x3Fu) << 14) | (ns_eff & 0x3FFFu), tag);
-		(void)radiant_sec_prov_state_notice_post(i, page, RADIANT_SEC_PROV_NOTICE_COPIES);
+		if (radiant_sec_prov_state_notice_post(i, page, RADIANT_SEC_PROV_NOTICE_COPIES) ==
+		    RADIANT_SEC_EAGAIN) {
+			/* R132: the queue is full; the notice stays pending for
+			 * the next poll (a newer epoch latched meanwhile
+			 * replaces it, R76). */
+			key = plock();
+			if (live(s)) {
+				s->pend |= PEND_NS;
+			}
+			punlock(key);
+			radiant_sec_prov_session_hint = 1u;
+		}
 	}
 	if ((pend & PEND_CK) != 0u &&
 	    radiant_sec_prov_mac_checkpoint(k, i, ck_tick, ck_t, ck_acc, ck_epoch, tag) ==
@@ -400,6 +413,50 @@ static void drain(uint8_t i)
 		(void)radiant_sec_prov_checkpoint_post(i, page);
 	}
 	radiant_sec_wipe(tag, sizeof(tag));
+}
+
+/* The stored reply pages still to post (R132): reply[0] - a T-change notice,
+ * a keepalive echo or a close's echo - then reply[1], the close's final
+ * page, in that order. A page that meets a full queue stays pending, and
+ * the next poll posts it. */
+static void replies_post(uint8_t i)
+{
+	struct sess *s = &ss[i];
+	int rc;
+
+	if ((s->flags & F_R0) != 0u) {
+		if (((s->reply[0][1] >> 4) & 3u) == NOTICE_TCH) {
+			rc = radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_NOTICE, s->reply[0],
+							RADIANT_SEC_PROV_NOTICE_COPIES);
+		} else if (s->st == RADIANT_SEC_PROV_SESS_HELD) {
+			rc = radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_ECHO_FINAL,
+							s->reply[0], RADIANT_SEC_PROV_ECHO_COPIES);
+		} else {
+			/* One queued keepalive echo per slot, the newest (R131). */
+			rc = radiant_sec_prov_echo_post(i, s->reply[0], RADIANT_SEC_PROV_ECHO_COPIES);
+		}
+		if (rc == RADIANT_SEC_EAGAIN) {
+			radiant_sec_prov_session_hint = 1u;
+			return;
+		}
+		s->flags &= (uint8_t)~F_R0;
+	}
+	if ((s->flags & F_R1) != 0u) {
+		if (radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_ECHO_FINAL, s->reply[1],
+					       RADIANT_SEC_PROV_FINAL_COPIES) == RADIANT_SEC_EAGAIN) {
+			radiant_sec_prov_session_hint = 1u;
+			return;
+		}
+		s->flags &= (uint8_t)~F_R1;
+	}
+}
+
+/* A new reply replaces the stored one: what of the old one still waits for
+ * room goes first, if there is room now. */
+static void reply_new(uint8_t i)
+{
+	replies_post(i);
+	ss[i].flags &= (uint8_t)~(F_R0 | F_R1);
 }
 
 /* ── Ends ──────────────────────────────────────────────────────────────── */
@@ -509,6 +566,9 @@ void radiant_sec_prov_session_poll(uint32_t now_ms)
 			} else if (rem_idle <= 0) {
 				terminal(i, RADIANT_SEC_PROV_END_IDLE);
 			}
+		}
+		if (s->st == RADIANT_SEC_PROV_SESS_OPEN || s->st == RADIANT_SEC_PROV_SESS_HELD) {
+			replies_post(i);
 		}
 		if (s->st == RADIANT_SEC_PROV_SESS_OPEN && (s->flags & F_START) != 0u) {
 			/* The start notice found the queue full: again, since the
@@ -700,10 +760,11 @@ static void keepalive(uint8_t i, uint32_t n, uint64_t now)
 {
 	struct sess *s = &ss[i];
 
+	reply_new(i);
 	if (echo_page(s->reply[0], i, n, device_time_of(now)) == RADIANT_SEC_OK) {
 		s->nreply = 1u;
-		(void)radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_ECHO_FINAL, s->reply[0],
-						 RADIANT_SEC_PROV_ECHO_COPIES);
+		s->flags |= F_R0;
+		replies_post(i);
 	}
 }
 
@@ -757,11 +818,12 @@ static void set_t(uint8_t i, uint8_t r, uint32_t n, uint64_t now)
 	punlock(key);
 
 	(void)radiant_sec_prov_slot_set_t(i, keep);
+	reply_new(i);
 	if (tch_page(s->reply[0], i, eff, code, refused, RADIANT_SEC_PROV_END_NONE, n) ==
 	    RADIANT_SEC_OK) {
 		s->nreply = 1u;
-		(void)radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_NOTICE, s->reply[0],
-						 RADIANT_SEC_PROV_NOTICE_COPIES);
+		s->flags |= F_R0;
+		replies_post(i);
 	}
 }
 
@@ -784,6 +846,10 @@ static void close_session(uint8_t i, uint32_t n, uint32_t now_ms)
 	unsigned int key;
 	int rc;
 
+	/* A boundary latched before acceptance keeps its pages: the latch work
+	 * still pending is finished first (the model queues it at the latch). */
+	drain(i);
+	reply_new(i);
 	key = plock();
 	s->st = RADIANT_SEC_PROV_SESS_HELD;
 	s->pend = 0u;
@@ -830,10 +896,8 @@ static void close_session(uint8_t i, uint32_t n, uint32_t now_ms)
 		return;
 	}
 	s->nreply = 2u;
-	(void)radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_ECHO_FINAL, s->reply[0],
-					 RADIANT_SEC_PROV_ECHO_COPIES);
-	(void)radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_ECHO_FINAL, s->reply[1],
-					 RADIANT_SEC_PROV_FINAL_COPIES);
+	s->flags |= F_R0 | F_R1;
+	replies_post(i);
 }
 
 /* Rules 6 and 7 for a slot whose close is held (R62, R68): only the exact
