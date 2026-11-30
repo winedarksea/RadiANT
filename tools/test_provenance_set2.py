@@ -48,6 +48,11 @@ class TestFrozen(unittest.TestCase):
     def test_generator_reproduces_the_set(self):
         self.assertEqual(gen.main(["--check"]), 0)
 
+    def test_capture_reproduces_the_frozen_inputs(self):
+        """R142: the capture recipe, pinned to the pre-R131 transport,
+        records the stored session inputs again (about 3 s)."""
+        self.assertEqual(gen.main(["--capture", "--check"]), 0)
+
     def test_every_vector_names_its_set_and_policy(self):
         for name in gen.FILES:
             doc = load(name)

@@ -330,6 +330,14 @@ jobs:
       # above, so a hand edit or a stale header fails here.
       - run: python tools/gen_provenance_c_vectors.py --check
 
+      # The session layer's differential vectors (radiant/tests/
+      # prov_session_vectors.h, provenance package 7a): the reference device
+      # (the model with tools/ant_provenance_session.py) recorded through
+      # honest lossy rides and scripted session cases. A change to the
+      # reference, or a hand edit, fails here; the C device replays the
+      # header in radiant.unit.provenance_psa.
+      - run: python tools/gen_prov_session_c_vectors.py --check
+
       # Provenance vector set 2 (FROZEN): the verifier's vectors, generated
       # from tools/ant_provenance_verifier.py over inputs from the device
       # model, the session stand-in and the rig. A stale or hand-edited file

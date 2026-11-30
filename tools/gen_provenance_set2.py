@@ -466,8 +466,12 @@ def _scenario(name, covers, seconds, *, close=True, setup=None,
         session_layer.SessionParams(**SESSION_PARAMS[carriage]),
         ephemeral=lambda slot, at: session_layer.session_key(
             "device-ephemeral-%d" % next(names)))
+    # R142: the capture recipe is pinned to the transport set 2 was
+    # captured under (4b-device's, before R131), so --capture --check
+    # reproduces the frozen inputs.
     r = rig.Rig(deterministic_keys=True, policy=POLICY, hooks=hooks,
-                carriage=carriage, seed=seed, t_code=t_code, **kw)
+                carriage=carriage, seed=seed, t_code=t_code,
+                transport=session_layer.PreR131Transport, **kw)
     r.open()
     if setup is not None:
         setup(r)

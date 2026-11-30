@@ -62,7 +62,15 @@ extern "C" {
 #define RADIANT_SEC_PROV_MAN_VOUCH        1u
 #define RADIANT_SEC_PROV_MAN_BOOT_CTR     3u
 #define RADIANT_SEC_PROV_MAN_STMT_CTR     7u
+#define RADIANT_SEC_PROV_MAN_TICK         19u
+#define RADIANT_SEC_PROV_MAN_ACC          23u
 #define RADIANT_SEC_PROV_MAN_SIBLING      27u
+/* The state epoch (u16 LE): byte 13 of the 19-byte record at offset 31.
+ * The session layer reads it from the opening and the close manifest. */
+#define RADIANT_SEC_PROV_MAN_EPOCH        44u
+/* dev_norm (s8, -128 unavailable): byte 10 of that record. The session layer
+ * folds it when the port has no R72 fold for the opening manifest. */
+#define RADIANT_SEC_PROV_MAN_DEV_NORM     41u
 
 /* Statement objects (12.1.6) and the close (12.1.11). */
 #define RADIANT_SEC_PROV_OBJ_PLAIN_BYTES  118u
@@ -186,6 +194,11 @@ int radiant_sec_prov_serve(const struct radiant_sec_prov_serve_cfg *cfg);
 void radiant_sec_prov_unserve(void);
 bool radiant_sec_prov_serving(void);
 
+/* The serving carriage's floor T code and checkpoint budget (1/16 page per
+ * second), for the session layer's set T admission (12.1.10); 0, 0 while
+ * not serving. */
+void radiant_sec_prov_serve_params(uint8_t *floor_t, uint8_t *budget16);
+
 /* ── Requests in, pages out ────────────────────────────────────────────── */
 
 enum radiant_sec_prov_rx {
@@ -231,6 +244,14 @@ extern volatile uint32_t radiant_sec_prov_job_hint;
  * one locked peek or one slot. */
 extern volatile uint32_t radiant_sec_prov_tx_hint;
 
+/* Set (with radiant_sec_prov_tx_hint) by the session layer's latch side,
+ * WITHOUT the lock, when a latch left work only the lock can finish (a
+ * checkpoint or state notice to MAC); cleared by the session layer under
+ * the lock when it takes that work. While it is set the core keeps
+ * radiant_sec_prov_tx_hint set, so the next slot claim takes the lock,
+ * whose housekeeping runs radiant_sec_prov_port_session_poll(). */
+extern volatile uint32_t radiant_sec_prov_session_hint;
+
 /* ── Jobs: the signing work the worker does ────────────────────────────── */
 
 enum radiant_sec_prov_job_kind {
@@ -246,8 +267,8 @@ struct radiant_sec_prov_job {
 	uint8_t  req;       /* byte [2] of the request answered */
 	int      rc;        /* job_run's result */
 	size_t   tbs_len;
+	/* An open's verifier key X || Y is tbs[70..133] (12.1.6), not a copy. */
 	uint8_t  tbs[RADIANT_SEC_PROV_TBS_MAX_BYTES];
-	uint8_t  peer_xy[RADIANT_SEC_PROV_PUB_XY_BYTES];
 	uint8_t  sig[RADIANT_SEC_PROV_SIG_BYTES];
 	uint8_t  eph_pub_c[RADIANT_SEC_PROV_PUB_C_BYTES];
 	uint8_t  open_hash[RADIANT_SEC_PROV_HASH_BYTES];
@@ -356,11 +377,33 @@ void radiant_sec_prov_port_close_expired(uint8_t slot, uint32_t expiry_ms);
  * Called under the lock. */
 void radiant_sec_prov_port_slot_open(uint32_t now_ms, uint8_t slot);
 
+/*
+ * The opening statement of an OPENING slot was signed and its keys are in
+ * place: the session exists from here (12.1.10 "When a session is open";
+ * the idle timeout, the lifetime and the state notices run from now).
+ * `manifest` is the signed manifest (counters filled in), `t_code` the
+ * granted T. Called under the lock from radiant_sec_prov_job_finish(), in
+ * the same hold as the signature's publication and so before anything can
+ * ask for another manifest (the R72 snapshot's contract,
+ * radiant_profile_prov_statement_hist()). Not called for a failed
+ * signature, so after an R83 retry it belongs to the retry's manifest.
+ */
+void radiant_sec_prov_port_session_signed(uint32_t now_ms, uint8_t slot,
+					  const uint8_t manifest[RADIANT_SEC_PROV_MANIFEST_BYTES],
+					  uint8_t t_code);
+
+/* The clocked part of the session layer (its latch work, the idle timeout,
+ * the lifetime, terminal notices): run by every housekeeping pass, under
+ * the lock. While any slot is not FREE the core asks the port for a
+ * housekeeping pass about once a second (radiant_sec_prov_housekeeping()). */
+void radiant_sec_prov_port_session_poll(uint32_t now_ms);
+
 /* The granted T code of an open slot (0..3), 0xFF otherwise. */
 uint8_t radiant_sec_prov_slot_t(uint8_t slot);
 
-/* The session keys of an OPEN slot, NULL otherwise. K_v2d stays readable
- * while the slot's close is HELD (12.1.10 rule 7); K_d2v does not. */
+/* The session keys of an OPENING (signed) or OPEN slot, NULL otherwise.
+ * K_v2d stays readable while the slot's close is HELD (12.1.10 rule 7);
+ * K_d2v does not. */
 const struct radiant_sec_key *radiant_sec_prov_slot_k_d2v(uint8_t slot);
 const struct radiant_sec_key *radiant_sec_prov_slot_k_v2d(uint8_t slot);
 
@@ -397,8 +440,9 @@ uint32_t radiant_sec_prov_page_queued(uint8_t slot);
  * release under K_v2d): drop the held close, destroy K_v2d, free the slot. */
 int radiant_sec_prov_slot_release(uint8_t slot);
 
-/* End an OPEN slot other than by a close (idle, lifetime, F_dev): every key
- * destroyed; the slot stays TERMINAL until radiant_sec_prov_slot_terminal_sent(). */
+/* End an OPEN or OPENING slot other than by a close (idle, lifetime, F_dev):
+ * every key destroyed, its held opening statement released; the slot stays
+ * TERMINAL until radiant_sec_prov_slot_terminal_sent(). */
 int radiant_sec_prov_slot_end(uint8_t slot);
 void radiant_sec_prov_slot_terminal_sent(uint8_t slot);
 
@@ -417,6 +461,48 @@ enum radiant_sec_prov_page_class {
 int radiant_sec_prov_page_post(enum radiant_sec_prov_page_class cls,
 			       const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
 			       uint8_t copies);
+
+/*
+ * A STATE NOTICE (12.1.9, 12.3.8; ruling R76): a notice page of type 0
+ * naming `slot`, posted as CLASS_NOTICE with `copies` copies. A session
+ * holds at most one queued state notice: the slot's older one, if any of
+ * its copies is still queued, is dropped first, and the new one gets its
+ * full set of first-time copies. RADIANT_SEC_EINVAL for a page that is not
+ * such a notice, RADIANT_SEC_EAGAIN when the queue is full.
+ */
+int radiant_sec_prov_state_notice_post(uint8_t slot,
+				       const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
+				       uint8_t copies);
+
+/*
+ * A KEEPALIVE ECHO (12.1.10, 12.3.7; ruling R131): a notice page of type 2
+ * naming `slot`, posted as CLASS_ECHO_FINAL with `copies` copies. A slot
+ * holds at most one queued keepalive echo: the slot's older one, if any of
+ * its copies is still queued, is dropped first, and the new one gets its
+ * full set of first-time copies. After a keepalive echo goes out while a
+ * keepalive echo is still queued, the next page of the share goes to a
+ * waiting notice, close, status or opening statement frame if one is queued
+ * (alternation), so valid keepalives on one slot cannot starve the other
+ * slot. A close's echo and final page go
+ * through radiant_sec_prov_page_post(CLASS_ECHO_FINAL) and keep their rank.
+ * RADIANT_SEC_EINVAL for a page that is not such a notice,
+ * RADIANT_SEC_EAGAIN when the queue is full.
+ */
+int radiant_sec_prov_echo_post(uint8_t slot, const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
+			       uint8_t copies);
+
+/*
+ * A T-CHANGE NOTICE (12.1.10, 12.3.7; ruling R144): a notice page of type 1
+ * naming `slot` that answers a set T, posted as CLASS_NOTICE with `copies`
+ * copies. A slot holds at most one queued T-change notice: the slot's older
+ * one, if any of its copies is still queued, is dropped first, and the new
+ * one gets its full set of first-time copies. The start notice and the
+ * terminal notice (also type 1) have their own entry points and are never
+ * replaced by it. RADIANT_SEC_EINVAL for a page that is not such a notice,
+ * RADIANT_SEC_EAGAIN when the queue is full.
+ */
+int radiant_sec_prov_tchange_post(uint8_t slot, const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
+				  uint8_t copies);
 
 /* A refused re-sent reply: the slot's per-interval limit (12.3.10). */
 #define RADIANT_SEC_PROV_ELIMIT (-32)

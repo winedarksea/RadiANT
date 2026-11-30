@@ -90,7 +90,11 @@ bool prov_glue_ready(void);
 
 /* Serve on the configured channel (radiant_node_provenance_serve()):
  * RADIANT_SEC_ESTATE unless the node port is ACTIVE. Install the slot client
- * after this succeeds. */
+ * after this succeeds. On success the session layer
+ * (radiant_sec_prov_session.h, package 7a) is attached too: its port is this
+ * glue's spinlock, clock, sessions-open flag, R72 fold, last latch and
+ * close latch; the measurement side's hooks hand it every latched boundary
+ * and state change; the node port's six session handlers are installed. */
 int prov_glue_serve(void);
 
 /* Stop serving (radiant_node_provenance_quiesce()): everything queued or
@@ -114,9 +118,11 @@ int prov_glue_calibrate(uint8_t method, bool over_air);
 int prov_glue_dev_norm(int8_t value);
 void prov_glue_settings_event(void);
 
-/* The session layer's seam (package 7a): latch point 2's input, the latch
- * and state-change hooks, the close's latch, and the R72 fold an opening
- * statement starts from. */
+/* The session layer's seam. Package 7a's session layer reaches the same
+ * state through the port prov_glue_serve() attaches (so it can act inside
+ * this glue's spinlock); these stay for a session layer of another kind and
+ * for tests. Calling set_sessions_open() or set_hooks() while serving would
+ * override the attached session layer. */
 void prov_glue_set_sessions_open(bool open);
 void prov_glue_set_hooks(const struct radiant_profile_prov_hooks *hooks);
 int prov_glue_close(uint8_t man[RADIANT_PROFILE_PROV_MANIFEST_BYTES], uint32_t *device_time,

@@ -382,7 +382,13 @@ min_scenarios: 37
 # smart_trainer.glue.
 # 2026-11-29: +5 smart_trainer.glue cases for pending FE-C control and status.
 # 2026-11-29: +2 for the treadmill grade burst and FE-C FIFO overflow ordering.
-min_testcases: 14979
+# 2026-11-29: 14977 (bluefin pv7ah): provenance 7a, +9 radiant.unit.provenance
+# and +6 radiant.unit.provenance_psa (see their notes); no other scenario moved.
+# 2026-11-29: 14990 (bluefin pv7aj): provenance 7a fix round 1, +13
+# radiant.unit.provenance (see its note); no other scenario moved.
+# 2026-11-29: 14995 (bluefin pv7al): provenance 7a fix round 2, +5
+# radiant.unit.provenance (see its note); no other scenario moved.
+min_testcases: 15012
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -818,7 +824,19 @@ min_cases.smart_trainer.glue: 37
 # round 1's cases (vouch floor and fixed source, the bounded latch walk,
 # R109, calibration method 0, the lock-free claim, a bad certificate refused
 # before quiescing).
-min_cases.radiant.unit.provenance: 1591
+# 2026-11-29: 1599 (pv7ah): +9, provenance 7a - test_prov_session.c's
+# session-layer seams on the fake backend (8) and test_prov_glue.c's session
+# through the glue (1).
+# 2026-11-29: 1612 (pv7aj): +13, 7a fix round 1 - test_prov_session.c (10:
+# R131 starvation and echo replacement, R132 over a full queue, a boundary
+# before a close, the spare sub-op, a core slot with no session, R125, R127,
+# R72 after an R83 retry, the fallback fold), test_provenance.c (2: R76 and
+# R131 on the core), test_prov_glue.c (1: serving twice, a re-init).
+# 2026-11-29: 1617 (pv7al): +5, 7a fix round 2 - test_prov_session.c (4:
+# the set T burst, set T in the keepalive limit, the close's 28 + 4 page
+# bound, a waiting T-change notice surviving a keepalive) and
+# test_provenance.c (1: tchange_post on the core).
+min_cases.radiant.unit.provenance: 1618
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. One
@@ -831,4 +849,7 @@ min_cases.radiant.unit.provenance: 1591
 # 2026-11-29: 1501 (pv6be): +19, provenance 6b - test_prov_glue.c's set 1
 # vectors (2) and measurement side (17); the glue-against-the-node-port
 # suite builds only against the fake crypto, so it is not in this scenario.
-min_cases.radiant.unit.provenance_psa: 1502
+# 2026-11-29: 1507 (pv7ah): +6, provenance 7a - test_prov_session.c's
+# differential session vectors (prov_session_vectors.h through the C device:
+# loss rides, session control, set T, closes, ends, notices).
+min_cases.radiant.unit.provenance_psa: 1508

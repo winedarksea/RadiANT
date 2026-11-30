@@ -2904,6 +2904,42 @@ jobs:
       # the RAM ceilings are unchanged (headroom 89 B and 44 B after fix
       # round 1).
       # RAISING A CEILING NEEDS THE OWNER, with the breakdown above updated.
+      #
+      # PACKAGE 7a (the session layer) measured 2026-11-29, local builds,
+      # flash / RAM over the provenance-off image:
+      #   nRF54L15:  +51 584 / +9 939   (flash ceiling 48 832: OVER by 2 752)
+      #   nRF52840:  +52 328 / +9 088   (flash ceiling 49 608: OVER by 2 720)
+      # RAM fell 84 B on both, inside its ceilings (headroom 173 B and 128 B):
+      # the session state (164 B, two slots of 80 B: counters, the two stored
+      # reply pages, the T schedule, the latch work, the R72 fold) is paid
+      # for by an accepted close waiting in its own close buffer (-126 B),
+      # the open's verifier key read from the TBS instead of a copy in the
+      # worker's job (-64 B) and the ignore list packed (-69 B). Flash over
+      # master, nRF54L15, by source file: radiant_sec_prov_session.c +3 366;
+      # radiant_sec_provenance.c +2 218 (package 5's session API, compiled
+      # since package 5 but discarded until a session layer called it:
+      # dup_reply_post, close_accept, start/state notice and checkpoint posts,
+      # slot_end/release/drop_v2d, page purge, the six MAC builders); the
+      # glue's session port +360; the close's latch in
+      # radiant_profile_provenance.c +278 (package 6b's, likewise discarded
+      # until now); the node port's handlers +176.
+      # FLASH CEILINGS RAISED, APPROVED BY THE OWNER 2026-11-29: the 7a
+      # measurement plus 5 % (48 832 -> 54 168, 49 608 -> 54 952); the RAM
+      # ceilings are unchanged.
+      # Re-measured after 7a's fix round 1 (R131 echo replacement and the
+      # turn after a keepalive echo, R132 pending replies and notices, the
+      # re-serve guard and the orphan-slot end, the session-layer nits),
+      # local builds:
+      #   nRF54L15:  +52 312 / +9 939   (flash +728; headroom 1 856 / 173)
+      #   nRF52840:  +53 052 / +9 088   (flash +724; headroom 1 900 / 128)
+      # RAM unchanged: the queue's start flag became the mark byte that also
+      # flags a keepalive echo, the turn bit sits in padding, and the pending
+      # replies are two more bits of the session's flags byte.
+      # Re-measured after 7a's fix round 2 (R144 one T-change notice per
+      # slot and set T in the keepalive limit, R132's waiting T-change
+      # notice kept in its own 8 B per slot), local builds:
+      #   nRF54L15:  +52 464 / +9 955   (headroom 1 704 / 157)
+      #   nRF52840:  +53 204 / +9 104   (headroom 1 748 / 112)
       - name: The provenance trainer row stays inside its ceilings
         env:
           SIZE: ${{ steps.binutils.outputs.size }}
@@ -2972,8 +3008,8 @@ jobs:
               fail=1
             fi
           done <<'ROWS'
-          nrf54l15dk/nrf54l15/cpuapp|48832|10112
-          nrf52840dk/nrf52840|49608|9216
+          nrf54l15dk/nrf54l15/cpuapp|54168|10112
+          nrf52840dk/nrf52840|54952|9216
           ROWS
           exit "${fail}"
 
@@ -3031,11 +3067,14 @@ jobs:
       # the same reasoning as the seam check above.
       # The provenance core (radiant_sec_provenance.c, docs/radiant-security.md
       # section 12) is held to the same rule: the manifest is 54 opaque bytes
-      # the profile glue fills, and the core is kernel-free besides.
+      # the profile glue fills, and the core is kernel-free besides. So is its
+      # session layer (radiant_sec_prov_session.c, package 7a): what it needs
+      # from the measurement side reaches it as plain integers.
       - name: The compat attestation and the provenance core name no page and no field
         run: |
           set -euo pipefail
-          for f in app/radiant/src/radiant_sec_compat.c app/radiant/src/radiant_sec_provenance.c; do
+          for f in app/radiant/src/radiant_sec_compat.c app/radiant/src/radiant_sec_provenance.c \
+                   app/radiant/src/radiant_sec_prov_session.c; do
             if [[ ! -f "${f}" ]]; then
               echo "${f} does not exist yet - nothing to check"
               continue
@@ -3052,12 +3091,14 @@ jobs:
               exit 1
             fi
           done
-          # The provenance core is kernel-free: no Zephyr header at all.
-          f=app/radiant/src/radiant_sec_provenance.c
-          if [[ -f "${f}" ]] && grep -nE '^[[:space:]]*#include[[:space:]]*<zephyr/' "${f}"; then
-            echo "::error::${f} includes a Zephyr header; the core is kernel-free"
-            exit 1
-          fi
+          # The provenance core and its session layer are kernel-free: no
+          # Zephyr header at all.
+          for f in app/radiant/src/radiant_sec_provenance.c app/radiant/src/radiant_sec_prov_session.c; do
+            if [[ -f "${f}" ]] && grep -nE '^[[:space:]]*#include[[:space:]]*<zephyr/' "${f}"; then
+              echo "::error::${f} includes a Zephyr header; the core is kernel-free"
+              exit 1
+            fi
+          done
 
       # The other end of the budget. A budget that is asserted stays a budget;
       # one that is written down in a design document becomes a historical note
