@@ -2884,18 +2884,25 @@ jobs:
       # builds, flash / RAM over the provenance-off image):
       #   nRF54L15:  +46 500 / +10 002
       #   nRF52840:  +47 244 /  +9 151
+      # Re-measured after 6b's fix round 1 (b8df6428 plus master dc2a575b; the
+      # bench test hooks moved behind PROV_GLUE_SHELL_TEST_HOOKS, off here,
+      # and the vouch floor, prefetched slot page and build id came in):
+      #   nRF54L15:  +45 172 / +10 023
+      #   nRF52840:  +45 916 /  +9 172
       # The extra flash over package 5's row is the glue the stub stood in
       # front of: the measurement side (radiant_profile_provenance.c, latch,
       # epoch, settings record, manifest) 3.4 KB, apps/common/prov_glue.c
       # 1.3 KB, the `provenance`/`prov` shell (status, counters, settings,
-      # pubkey, cert, and the bench test hooks) 3.9 KB, and the two slot seams
+      # pubkey, cert; the bench test hooks were in it until fix round 1)
+      # 3.9 KB, and the two slot seams
       # now referenced (radiant_profile_power_set_ext()'s cap). The extra RAM
       # is the glue's state (272 B) and the seam fields in the 0x0B and FE-C
       # masters and the accumulator (68 B); the shell's command buffer stays
       # 256 B (`prov cert <hex>` fits it).
       # FLASH CEILINGS RAISED by package 6b to the measurement plus about 5 %
       # (38 144 -> 48 832, 39 104 -> 49 608), PENDING THE OWNER'S APPROVAL;
-      # the RAM ceilings are unchanged (headroom 110 B and 65 B).
+      # the RAM ceilings are unchanged (headroom 89 B and 44 B after fix
+      # round 1).
       # RAISING A CEILING NEEDS THE OWNER, with the breakdown above updated.
       - name: The provenance trainer row stays inside its ceilings
         env:
