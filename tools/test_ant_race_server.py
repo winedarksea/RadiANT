@@ -2467,5 +2467,25 @@ class TestFixRound5Alignment(Base):
         self.assertEqual(R[0], list(range(0, 100)))
 
 
+class TestFixRound5Bridge(Base):
+    def test_a_straddle_over_a_reopened_session_is_resolution_not_met(self):
+        """12.2.6: a merged interval (a session closed and reopened in the
+        same boot) has its total verified and its placement "resolution
+        not met". Windows over one said so; a gun straddle over one did not
+        when it was shorter than the boundary resolution (raised here so
+        the length test does not decide it first)."""
+        def setup(w):
+            w.at_time(185, lambda: w.server.close_entrant("E1", w.now))
+            w.at_time(190, lambda: w.server.rejoin("E1", w.now))
+        w = race([sim.RiderSpec("E1")], gun=200, finish=900, setup=setup,
+                 policy=srv.RacePolicy(boundary_resolution_s=1000))
+        rc = w.receipt("E1")
+        st = boundary(rc, "start")
+        self.assertEqual(st["verdict"], srv.V_RESOLUTION)
+        self.assertEqual(st["cause"],
+                         "placement (a session reopened in the same boot)")
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+
 if __name__ == "__main__":
     unittest.main()
