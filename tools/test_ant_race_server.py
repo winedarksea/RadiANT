@@ -3407,6 +3407,32 @@ class TestFixRound7bR148Clarified(Base):
         self.assertFalse(rc["eligibility"]["eligible"])
         self.assertFalse(rc["origin"]["scored_power_verified"])
 
+    def test_R148b_close_reporting_dev_norm_unavailable(self):
+        """dev_norm unavailable from 400 s to 650 s: the close flags it,
+        so under a dev_norm limit its calibration is unknown."""
+        def setup(w):
+            r = w.riders["E1"]
+            w.at_time(400, lambda: r.device.dev_norm(
+                r.device_at(), pv.DEV_NORM_UNAVAILABLE))
+            w.at_time(650, lambda: r.device.dev_norm(r.device_at(), 3))
+        rcs = {}
+        for tight in (True, False):
+            pki = sim.make_pki()
+            pol = srv.RacePolicy(settings=srv.SettingsPolicy(
+                dev_norm_range=(0, 5))) if tight else None
+            rcs[tight] = race([sim.RiderSpec("E1", identity=pki.device())],
+                              gun=200, finish=700, pki=pki, policy=pol,
+                              run=900, setup=setup).receipt("E1")
+        cal = rcs[True]["calibration"]["sessions"][0]
+        self.assertTrue(cal["close"])
+        self.assertEqual(cal["eligibility"], "unknown")
+        self.assertIn("calibration unknown: dev_norm unavailable",
+                      rcs[True]["eligibility"]["settings"])
+        self.assertFalse(rcs[True]["eligibility"]["eligible"])
+        # Control: no dev_norm limit, the value is not needed.
+        self.assertTrue(rcs[False]["eligibility"]["eligible"],
+                        rcs[False]["eligibility"])
+
 
 if __name__ == "__main__":
     unittest.main()
