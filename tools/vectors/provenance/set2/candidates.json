@@ -1,0 +1,2361 @@
+{
+ "cases": [
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1 start notice sets b = t0 - 2^c; the first checkpoint verifies on its first candidate with the opening statement as energy base; nothing charged",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "counter": 0,
+       "eff_tick": 1016,
+       "end_reason": 0,
+       "granted_t_code": 3,
+       "refused": 0
+      },
+      "evaluations": 1,
+      "kind": "start",
+      "result": "verified",
+      "tried": [
+       [
+        1016,
+        0
+       ]
+      ]
+     },
+     {
+      "charged": false,
+      "detail": {
+       "accumulator": 54000,
+       "epoch": 4,
+       "t_code": 3,
+       "tick": 1016
+      },
+      "evaluations": 1,
+      "kind": "checkpoint",
+      "result": "verified",
+      "tried": [
+       [
+        3,
+        1016,
+        4,
+        54000
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 54000,
+     "b": 1016,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1016,
+     "t_sched": [
+      [
+       0,
+       3
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "first-checkpoint-at-start-notice-tick",
+   "pages": [
+    [
+     1000000000,
+     129344,
+     "f596f803c2873771"
+    ],
+    [
+     1016000000,
+     130240,
+     "f51ff0d2a4659844"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "any_checkpoint": false,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "start_verified": false,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      3
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1 step 2: n = 31 intervals yields a candidate",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "accumulator": 65500,
+       "epoch": 4,
+       "t_code": 0,
+       "tick": 1031
+      },
+      "evaluations": 1,
+      "kind": "checkpoint",
+      "result": "verified",
+      "tried": [
+       [
+        0,
+        1031,
+        4,
+        65500
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 65500,
+     "b": 1031,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1031,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "index-limit-31",
+   "pages": [
+    [
+     1000000000,
+     132032,
+     "f507dcff3e05f533"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1 step 2: n = 32 yields none; nothing evaluated; 12.2.3 re-anchor and buffer, no charge",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "reason": "reanchor"
+      },
+      "evaluations": 0,
+      "kind": "page",
+      "result": "buffered"
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": "reanchor",
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": true,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "index-limit-32-reanchor",
+   "pages": [
+    [
+     1000000000,
+     132160,
+     "f508d00170225b85"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1 step 2: t > L, no candidate, no charge",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "evaluations": 0,
+      "kind": "checkpoint",
+      "reason": "late",
+      "result": "no_candidate"
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "tick-later-than-L",
+   "pages": [
+    [
+     1000000000,
+     129216,
+     "f51238c739e68b4e"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1 step 3: two epoch changes between checkpoints verify on e2, no charge",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "accumulator": 52000,
+       "epoch": 6,
+       "t_code": 0,
+       "tick": 1004
+      },
+      "evaluations": 2,
+      "kind": "checkpoint",
+      "result": "verified",
+      "tried": [
+       [
+        0,
+        1004,
+        4,
+        52000
+       ],
+       [
+        0,
+        1004,
+        6,
+        52000
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 52000,
+     "b": 1004,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 6,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1004,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": true,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "second-epoch-candidate",
+   "pages": [
+    [
+     1000000000,
+     128576,
+     "f50c20cb49cac84c"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1 step 1: c then c'; verified under the new T clears 'unconfirmed' (12.1.10 event 2)",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "accumulator": 52000,
+       "epoch": 4,
+       "t_code": 2,
+       "tick": 1004
+      },
+      "evaluations": 5,
+      "kind": "checkpoint",
+      "result": "verified",
+      "tried": [
+       [
+        0,
+        1019,
+        4,
+        52000
+       ],
+       [
+        0,
+        1019,
+        4,
+        117536
+       ],
+       [
+        0,
+        1019,
+        6,
+        52000
+       ],
+       [
+        0,
+        1019,
+        6,
+        117536
+       ],
+       [
+        2,
+        1004,
+        4,
+        52000
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 52000,
+     "b": 1004,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": 5,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1004,
+     "t_sched": [
+      [
+       1004,
+       2
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "set-t-unconfirmed",
+   "pages": [
+    [
+     1000000000,
+     130624,
+     "f51b20cba276b1f0"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "next_counter": 6,
+    "pending_t": [
+     5,
+     2
+    ],
+    "sent": [
+     [
+      5,
+      "set_t",
+      1000000000
+     ]
+    ],
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1: C = 2 x 2 x 2 = 8, T outermost, then epoch, then accumulator; one charge",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": true,
+      "evaluations": 8,
+      "kind": "checkpoint",
+      "result": "failed",
+      "tried": [
+       [
+        1,
+        1016,
+        4,
+        50100
+       ],
+       [
+        1,
+        1016,
+        4,
+        115636
+       ],
+       [
+        1,
+        1016,
+        6,
+        50100
+       ],
+       [
+        1,
+        1016,
+        6,
+        115636
+       ],
+       [
+        2,
+        1008,
+        4,
+        50100
+       ],
+       [
+        2,
+        1008,
+        4,
+        115636
+       ],
+       [
+        2,
+        1008,
+        6,
+        50100
+       ],
+       [
+        2,
+        1008,
+        6,
+        115636
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 1,
+     "pending_t": [
+      3,
+      2
+     ],
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 990,
+     "t_sched": [
+      [
+       0,
+       1
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "eight-evaluations-in-order",
+   "pages": [
+    [
+     1000000000,
+     130112,
+     "f51cb4c38c3be665"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "next_counter": 4,
+    "pending_t": [
+     3,
+     2
+    ],
+    "sent": [
+     [
+      3,
+      "set_t",
+      1000000000
+     ]
+    ],
+    "slot": 0,
+    "t_a": 990,
+    "t_sched": [
+     [
+      0,
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1 step 4: A1 includes zero (a coast)",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "accumulator": 50000,
+       "epoch": 4,
+       "t_code": 0,
+       "tick": 1001
+      },
+      "evaluations": 1,
+      "kind": "checkpoint",
+      "result": "verified",
+      "tried": [
+       [
+        0,
+        1001,
+        4,
+        50000
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1001,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1001,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "zero-increase-first",
+   "pages": [
+    [
+     1000000000,
+     128192,
+     "f50950c3761a2da6"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1: a 2 s interval at 2,400 W verifies on its first candidate (the bound never removes A1)",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "accumulator": 54800,
+       "epoch": 4,
+       "t_code": 0,
+       "tick": 1001
+      },
+      "evaluations": 1,
+      "kind": "checkpoint",
+      "result": "verified",
+      "tried": [
+       [
+        0,
+        1001,
+        4,
+        54800
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 54800,
+     "b": 1001,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1001,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "2400-w-2-s-first",
+   "pages": [
+    [
+     1000000000,
+     128192,
+     "f50910d65992093b"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1: a 64 s gap averaging 1,100 W verifies on the wrap candidate A2 (1,500 W bound past 60 s)",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "accumulator": 120400,
+       "epoch": 4,
+       "t_code": 1,
+       "tick": 1032
+      },
+      "evaluations": 2,
+      "kind": "checkpoint",
+      "result": "verified",
+      "tried": [
+       [
+        1,
+        1032,
+        4,
+        54864
+       ],
+       [
+        1,
+        1032,
+        4,
+        120400
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 120400,
+     "b": 1032,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1032,
+     "t_sched": [
+      [
+       0,
+       1
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "64-s-gap-1100-w-wrap",
+   "pages": [
+    [
+     1000000000,
+     132160,
+     "f50450d635a45428"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1: a 4 s gap; A2 would be 16 kW and is not tried",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": true,
+      "evaluations": 2,
+      "kind": "checkpoint",
+      "result": "failed",
+      "tried": [
+       [
+        0,
+        1002,
+        4,
+        51000
+       ],
+       [
+        0,
+        1002,
+        6,
+        51000
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 1,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "bound-prunes-wrap",
+   "pages": [
+    [
+     1000000000,
+     128320,
+     "f50a38c7fc62e1ca"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.3: 88 s at the 1,500 W bound reaches 131,072 J: re-anchor before any evaluation",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "reason": "reanchor"
+      },
+      "evaluations": 0,
+      "kind": "page",
+      "result": "buffered"
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": "reanchor",
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       1
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": true,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "two-wraps-88-s",
+   "pages": [
+    [
+     1000000000,
+     133696,
+     "f50a60ea6bf6ba4e"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.3: 84 s is below the two-wrap test: evaluated",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "accumulator": 60000,
+       "epoch": 4,
+       "t_code": 1,
+       "tick": 1042
+      },
+      "evaluations": 1,
+      "kind": "checkpoint",
+      "result": "verified",
+      "tried": [
+       [
+        1,
+        1042,
+        4,
+        60000
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 60000,
+     "b": 1042,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1042,
+     "t_sched": [
+      [
+       0,
+       1
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "two-wraps-84-s-evaluated",
+   "pages": [
+    [
+     1000000000,
+     133440,
+     "f50960eaf713aa9e"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      1
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.1.9: the full tick is in the MAC; a page for tick 1000 judged as 1032 fails",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": true,
+      "evaluations": 2,
+      "kind": "checkpoint",
+      "result": "failed",
+      "tried": [
+       [
+        0,
+        1032,
+        4,
+        115536
+       ],
+       [
+        0,
+        1032,
+        6,
+        115536
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 55000,
+     "b": 1010,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 1,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1010,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "replay-one-index-wrap-later",
+   "pages": [
+    [
+     1000000000,
+     132160,
+     "f50850c3a6dad0c5"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 55000,
+    "b": 1010,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1010,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "a slot 0 page relabelled slot 1 fails",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": true,
+      "evaluations": 2,
+      "kind": "checkpoint",
+      "result": "failed",
+      "tried": [
+       [
+        0,
+        1001,
+        4,
+        50100
+       ],
+       [
+        0,
+        1001,
+        6,
+        50100
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 1,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "cross-slot-substitution",
+   "pages": [
+    [
+     1000000000,
+     128192,
+     "f549b4c37cbef9fb"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 1,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1 notices: a verified state notice raises e_b for ticks at or after its effective tick",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "accumulator": 51000,
+       "epoch": 5,
+       "t_code": 0,
+       "tick": 1004
+      },
+      "evaluations": 1,
+      "kind": "checkpoint",
+      "result": "verified",
+      "tried": [
+       [
+        0,
+        1004,
+        5,
+        51000
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 51000,
+     "b": 1004,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 5,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [
+      [
+       5,
+       1003
+      ]
+     ],
+     "t_a": 1004,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "state-notice-raises-epoch-base",
+   "pages": [
+    [
+     1000000000,
+     128576,
+     "f52c38c714f69fbe"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "state_notices": [
+     [
+      5,
+      1003
+     ]
+    ],
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.2: a byte-identical copy of a verified or failed page costs nothing; 12.2.3: two wholly failed pages in a row re-anchor",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "accumulator": 50500,
+       "epoch": 4,
+       "t_code": 0,
+       "tick": 1001
+      },
+      "evaluations": 1,
+      "kind": "checkpoint",
+      "result": "verified",
+      "tried": [
+       [
+        0,
+        1001,
+        4,
+        50500
+       ]
+      ]
+     },
+     {
+      "charged": false,
+      "evaluations": 0,
+      "kind": "checkpoint",
+      "result": "duplicate"
+     },
+     {
+      "charged": true,
+      "evaluations": 2,
+      "kind": "checkpoint",
+      "result": "failed",
+      "tried": [
+       [
+        0,
+        1002,
+        4,
+        115536
+       ],
+       [
+        0,
+        1002,
+        6,
+        115536
+       ]
+      ]
+     },
+     {
+      "charged": false,
+      "evaluations": 0,
+      "kind": "checkpoint",
+      "result": "duplicate"
+     },
+     {
+      "charged": true,
+      "evaluations": 2,
+      "kind": "checkpoint",
+      "result": "failed",
+      "tried": [
+       [
+        0,
+        1002,
+        4,
+        115536
+       ],
+       [
+        0,
+        1002,
+        6,
+        115536
+       ]
+      ]
+     },
+     {
+      "charged": false,
+      "detail": {
+       "reason": "reanchor"
+      },
+      "evaluations": 0,
+      "kind": "page",
+      "result": "buffered"
+     }
+    ],
+    "state": {
+     "a_b": 50500,
+     "b": 1001,
+     "buffering": "reanchor",
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 2,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1001,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": true,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "duplicates-and-two-failures",
+   "pages": [
+    [
+     1000000000,
+     128192,
+     "f50944c5ffb24e5b"
+    ],
+    [
+     1000000000,
+     128192,
+     "f50944c5ffb24e5b"
+    ],
+    [
+     1000000000,
+     128320,
+     "f50a50c301000000"
+    ],
+    [
+     1000000000,
+     128320,
+     "f50a50c301000000"
+    ],
+    [
+     1000000000,
+     128320,
+     "f50a50c302000000"
+    ],
+    [
+     1000000000,
+     128320,
+     "f50a50c303000000"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.2: F wholly failed pages end the session with 'verification denied' (F = 4 here)",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": true,
+      "evaluations": 2,
+      "kind": "checkpoint",
+      "result": "failed",
+      "tried": [
+       [
+        0,
+        1002,
+        4,
+        50000
+       ],
+       [
+        0,
+        1002,
+        6,
+        50000
+       ]
+      ]
+     },
+     {
+      "charged": true,
+      "evaluations": 2,
+      "kind": "checkpoint",
+      "result": "failed",
+      "tried": [
+       [
+        0,
+        1002,
+        4,
+        50000
+       ],
+       [
+        0,
+        1002,
+        6,
+        50000
+       ]
+      ]
+     },
+     {
+      "charged": true,
+      "evaluations": 2,
+      "kind": "checkpoint",
+      "result": "failed",
+      "tried": [
+       [
+        0,
+        1002,
+        4,
+        50000
+       ],
+       [
+        0,
+        1002,
+        6,
+        50000
+       ]
+      ]
+     },
+     {
+      "charged": true,
+      "evaluations": 2,
+      "kind": "checkpoint",
+      "result": "failed",
+      "tried": [
+       [
+        0,
+        1002,
+        4,
+        50000
+       ],
+       [
+        0,
+        1002,
+        6,
+        50000
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 4,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [
+      "verification denied"
+     ],
+     "wants": {
+      "fetch": true,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "f-exhausted",
+   "pages": [
+    [
+     1000000000,
+     128320,
+     "f50a50c30a000000"
+    ],
+    [
+     1000000000,
+     128320,
+     "f50a50c30b000000"
+    ],
+    [
+     1000000000,
+     128320,
+     "f50a50c30c000000"
+    ],
+    [
+     1000000000,
+     128320,
+     "f50a50c30d000000"
+    ]
+   ],
+   "policy": {
+    "F": 4,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   },
+   "unbuffer": true
+  },
+  {
+   "bounds": [
+    [
+     "lower",
+     -1080000000,
+     1000000000
+    ],
+    [
+     "upper",
+     -1000000000,
+     1000000000
+    ]
+   ],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.3: a mapping as wide as the index span is not a reason to re-anchor: tighten with a keepalive (V8: no checkpoint is evaluated meanwhile)",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "reason": "tighten"
+      },
+      "evaluations": 0,
+      "kind": "page",
+      "result": "buffered"
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": "tighten",
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": true
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "wide-mapping-tightens",
+   "pages": [
+    [
+     1100000000,
+     null,
+     "f50944c5ffb24e5b"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  }
+ ],
+ "name": "candidates",
+ "set": "radiant-provenance-vectors/2"
+}

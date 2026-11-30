@@ -33,6 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 GENERATORS = ("ant_provenance_fixtures", "ant_provenance_session",
               "gen_provenance_examples", "gen_provenance_vectors",
+              "gen_provenance_set2",
               "test_radiant_p256")
 
 # BEGIN GENERATED TABLE

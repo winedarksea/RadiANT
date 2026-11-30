@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The nRF52840 provenance self-test's own Kconfig. RADIANT_PROV_SELFTEST_IMAGE
+# exists only here, so radiant's promptless
+# RADIANT_SEC_PROVENANCE_TEST_HOOKS (default y if ZTEST ||
+# RADIANT_PROV_SELFTEST_IMAGE) is on in this image and in ztest images, and in
+# no other build: no prj.conf or board conf can name a symbol that is not
+# defined, and this file belongs to this application alone.
+
+config RADIANT_PROV_SELFTEST_IMAGE
+	def_bool y
+	help
+	  This is radiant/tests/prov_selftest (frozen vector set 1 on the Pro
+	  Micro): the provenance test hooks are compiled in.
+
+source "Kconfig.zephyr"

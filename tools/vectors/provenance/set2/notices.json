@@ -1,0 +1,1843 @@
+{
+ "cases": [
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1: state epoch in [e_b - 32, e_b + 31]; a verified notice asks for a statement (12.2.4)",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "eff_tick": 990,
+       "epoch": 9
+      },
+      "evaluations": 1,
+      "kind": "state",
+      "result": "verified",
+      "tried": [
+       [
+        990,
+        9
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 40,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [
+      [
+       9,
+       990
+      ]
+     ],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": true,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "state-late-copy-own-epoch",
+   "pages": [
+    [
+     1000000000,
+     128064,
+     "f582de43bafdd9b2"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 40,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1: effective tick in (L + 8 - 2^14, L + 8]",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "eff_tick": 1008,
+       "epoch": 5
+      },
+      "evaluations": 1,
+      "kind": "state",
+      "result": "verified",
+      "tried": [
+       [
+        1008,
+        5
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [
+      [
+       5,
+       1008
+      ]
+     ],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": true,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "state-eff-tick-eight-ahead",
+   "pages": [
+    [
+     1000000000,
+     128064,
+     "f581f0436bae6f48"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1: L + 9 resolves 2^14 earlier and fails",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": true,
+      "evaluations": 1,
+      "kind": "state",
+      "result": "failed",
+      "tried": [
+       [
+        3625,
+        65477
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 20000,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 1,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 20000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "state-eff-tick-nine-ahead-fails",
+   "pages": [
+    [
+     1000000000,
+     2560064,
+     "f581294e18fe007e"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 20000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 20000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "a flipped notice field fails its MAC",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": true,
+      "evaluations": 1,
+      "kind": "state",
+      "result": "failed",
+      "tried": [
+       [
+        1000,
+        65477
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 1,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "state-flipped-field-fails",
+   "pages": [
+    [
+     1000000000,
+     128192,
+     "f581e843de1036bb"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1: a delayed T-change notice for an earlier set T and the start notice never confirm a pending set T",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": true,
+      "evaluations": 2,
+      "kind": "t_change",
+      "result": "failed",
+      "tried": [
+       [
+        1004,
+        9
+       ],
+       [
+        1004,
+        0
+       ]
+      ]
+     },
+     {
+      "charged": false,
+      "detail": {
+       "counter": 0,
+       "eff_tick": 1004,
+       "end_reason": 0,
+       "granted_t_code": 0,
+       "refused": 0
+      },
+      "evaluations": 2,
+      "kind": "start",
+      "result": "verified",
+      "tried": [
+       [
+        1004,
+        9
+       ],
+       [
+        1004,
+        0
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 1,
+     "pending_t": [
+      9,
+      1
+     ],
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "delayed-t-change-and-start-never-confirm",
+   "pages": [
+    [
+     1000000000,
+     128192,
+     "f592ec03af92252c"
+    ],
+    [
+     1000000000,
+     128192,
+     "f590ec03e1b9b917"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "next_counter": 10,
+    "pending_t": [
+     9,
+     1
+    ],
+    "sent": [
+     [
+      4,
+      "set_t",
+      1000000000
+     ],
+     [
+      9,
+      "set_t",
+      1000000000
+     ]
+    ],
+    "slot": 0,
+    "start_verified": false,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.1.10: a refused set T leaves T unchanged and confirms the counter",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "counter": 9,
+       "eff_tick": 1004,
+       "end_reason": 0,
+       "granted_t_code": 2,
+       "refused": 1
+      },
+      "evaluations": 1,
+      "kind": "t_change",
+      "result": "verified",
+      "tried": [
+       [
+        1004,
+        9
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": null,
+     "confirmed": 9,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       2
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "t-change-refusal",
+   "pages": [
+    [
+     1000000000,
+     128192,
+     "f59cec033cbe84da"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "next_counter": 10,
+    "pending_t": [
+     9,
+     0
+    ],
+    "sent": [
+     [
+      9,
+      "set_t",
+      1000000000
+     ]
+    ],
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      2
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.1.10: a granted T takes effect at its effective tick; old-T checkpoints before it, new-T after",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "counter": 9,
+       "eff_tick": 1004,
+       "end_reason": 0,
+       "granted_t_code": 2,
+       "refused": 0
+      },
+      "evaluations": 1,
+      "kind": "t_change",
+      "result": "verified",
+      "tried": [
+       [
+        1004,
+        9
+       ]
+      ]
+     },
+     {
+      "charged": false,
+      "detail": {
+       "accumulator": 50800,
+       "epoch": 4,
+       "t_code": 0,
+       "tick": 1002
+      },
+      "evaluations": 1,
+      "kind": "checkpoint",
+      "result": "verified",
+      "tried": [
+       [
+        0,
+        1002,
+        4,
+        50800
+       ]
+      ]
+     },
+     {
+      "charged": false,
+      "detail": {
+       "accumulator": 51600,
+       "epoch": 4,
+       "t_code": 2,
+       "tick": 1004
+      },
+      "evaluations": 1,
+      "kind": "checkpoint",
+      "result": "verified",
+      "tried": [
+       [
+        2,
+        1004,
+        4,
+        51600
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 51600,
+     "b": 1004,
+     "buffering": null,
+     "confirmed": 9,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1004,
+     "t_sched": [
+      [
+       1004,
+       2
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "t-change-granted-schedule",
+   "pages": [
+    [
+     1000000000,
+     128192,
+     "f594ec038b692a9d"
+    ],
+    [
+     1000000000,
+     128320,
+     "f50a70c65e0fc49b"
+    ],
+    [
+     1000000000,
+     128576,
+     "f51b90c9c93c519a"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "next_counter": 10,
+    "pending_t": [
+     9,
+     2
+    ],
+    "sent": [
+     [
+      9,
+      "set_t",
+      1000000000
+     ]
+    ],
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1: the counter of a set T confirmed by a checkpoint stays a candidate until a T-change notice verifies",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "counter": 6,
+       "eff_tick": 1004,
+       "end_reason": 0,
+       "granted_t_code": 0,
+       "refused": 0
+      },
+      "evaluations": 1,
+      "kind": "t_change",
+      "result": "verified",
+      "tried": [
+       [
+        1004,
+        6
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": null,
+     "confirmed": 6,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "confirmed-without-notice-counter",
+   "pages": [
+    [
+     1000000000,
+     128192,
+     "f590ec03234a1497"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "confirmed_wo_notice": 6,
+    "e_b": 4,
+    "equipment": 1,
+    "next_counter": 7,
+    "sent": [
+     [
+      6,
+      "set_t",
+      1000000000
+     ]
+    ],
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.1.9: a verified terminal notice with reason 1 is 'verification denied'",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "counter": 4294967295,
+       "eff_tick": 1000,
+       "end_reason": 1,
+       "granted_t_code": 0,
+       "refused": 0
+      },
+      "evaluations": 1,
+      "kind": "terminal",
+      "result": "verified",
+      "tried": [
+       [
+        1000,
+        4294967295
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [
+      "verification denied"
+     ],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "terminal-f-dev-denied",
+   "pages": [
+    [
+     1000000000,
+     128192,
+     "f590e8430eb369d2"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.1.9: reason 2 ends the session with no finding",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "counter": 4294967295,
+       "eff_tick": 1000,
+       "end_reason": 2,
+       "granted_t_code": 0,
+       "refused": 0
+      },
+      "evaluations": 1,
+      "kind": "terminal",
+      "result": "verified",
+      "tried": [
+       [
+        1000,
+        4294967295
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [
+      "ended"
+     ],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "terminal-idle-no-finding",
+   "pages": [
+    [
+     1000000000,
+     128192,
+     "f590e883072288f7"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.1.13: a reserved end_reason is not evaluated and costs nothing",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "evaluations": 0,
+      "kind": "reserved",
+      "reason": "reserved end_reason",
+      "result": "not_evaluated"
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "terminal-reserved-end-reason",
+   "pages": [
+    [
+     1000000000,
+     128192,
+     "f591e9c324167a0f"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1: an echo for keepalive k that arrives after k + 1 was sent still verifies",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "detail": {
+       "counter": 1,
+       "device_time": 128010
+      },
+      "evaluations": 1,
+      "kind": "echo",
+      "result": "verified",
+      "tried": [
+       [
+        1,
+        128010
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": null,
+     "confirmed": 1,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "echo-after-the-next-keepalive",
+   "pages": [
+    [
+     1000100000,
+     128192,
+     "f5a30af4043d76a4"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "next_counter": 3,
+    "sent": [
+     [
+      1,
+      "keepalive",
+      1000000000
+     ],
+     [
+      2,
+      "keepalive",
+      1000000005
+     ]
+    ],
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1: counter bits select among the last eight sent; a replayed echo fails",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": true,
+      "evaluations": 1,
+      "kind": "echo",
+      "result": "failed",
+      "tried": [
+       [
+        9,
+        128000
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 1,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "echo-replayed-later-counter",
+   "pages": [
+    [
+     1000000000,
+     128192,
+     "f5a300f4d7938d15"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "next_counter": 11,
+    "sent": [
+     [
+      1,
+      "keepalive",
+      1000000000
+     ],
+     [
+      2,
+      "keepalive",
+      1000000000
+     ],
+     [
+      3,
+      "keepalive",
+      1000000000
+     ],
+     [
+      4,
+      "keepalive",
+      1000000000
+     ],
+     [
+      5,
+      "keepalive",
+      1000000000
+     ],
+     [
+      6,
+      "keepalive",
+      1000000000
+     ],
+     [
+      7,
+      "keepalive",
+      1000000000
+     ],
+     [
+      8,
+      "keepalive",
+      1000000000
+     ],
+     [
+      9,
+      "keepalive",
+      1000000000
+     ],
+     [
+      10,
+      "keepalive",
+      1000000000
+     ]
+    ],
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1: an echo naming a set T's counter is not evaluated",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "evaluations": 0,
+      "kind": "echo",
+      "reason": "counter is a set_t",
+      "result": "not_evaluated"
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": null,
+     "confirmed": 0,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "echo-for-set-t-not-evaluated",
+   "pages": [
+    [
+     1000000000,
+     128192,
+     "f5a300f4d7938d15"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "e_b": 4,
+    "equipment": 1,
+    "next_counter": 2,
+    "sent": [
+     [
+      1,
+      "set_t",
+      1000000000
+     ]
+    ],
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  },
+  {
+   "bounds": [],
+   "carriage": {
+    "bracket_widen_us": 2250000,
+    "k_a": 16,
+    "k_c": 3,
+    "k_d": 17,
+    "k_e": 1,
+    "k_f": 4,
+    "k_i": 5,
+    "k_n": 14,
+    "k_s": 6,
+    "k_t": 32
+   },
+   "covers": "12.2.1: the final page is evaluated only after the close's echo verifies, at most two evaluations",
+   "expect": {
+    "outcomes": [
+     {
+      "charged": false,
+      "evaluations": 0,
+      "kind": "final",
+      "reason": "waits for the close's echo",
+      "result": "held"
+     },
+     {
+      "charged": false,
+      "detail": {
+       "counter": 3,
+       "device_time": 128389
+      },
+      "evaluations": 1,
+      "kind": "echo",
+      "result": "verified",
+      "tried": [
+       [
+        3,
+        128389
+       ]
+      ]
+     },
+     {
+      "charged": false,
+      "detail": {
+       "accumulator": 51500,
+       "accumulator_unwrapped": 51500,
+       "arrival": 1000000010,
+       "device_time": 128389,
+       "epoch": 4
+      },
+      "evaluations": 1,
+      "kind": "final",
+      "result": "verified",
+      "tried": [
+       [
+        3,
+        128389,
+        51500,
+        4
+       ]
+      ]
+     }
+    ],
+    "state": {
+     "a_b": 50000,
+     "b": 1000,
+     "buffering": null,
+     "confirmed": 3,
+     "confirmed_wo_notice": null,
+     "e_b": 4,
+     "f_used": 0,
+     "pending_t": null,
+     "start_verified": true,
+     "state_notices": [],
+     "t_a": 1000,
+     "t_sched": [
+      [
+       0,
+       0
+      ]
+     ],
+     "verdicts": [],
+     "wants": {
+      "fetch": false,
+      "keepalive": false
+     }
+    }
+   },
+   "k_d2v": "000102030405060708090a0b0c0d0e0f",
+   "k_v2d": "101112131415161718191a1b1c1d1e1f",
+   "name": "final-waits-for-close-echo",
+   "pages": [
+    [
+     1000000010,
+     128448,
+     "f5b42cc9b3c1f8f9"
+    ],
+    [
+     1000000020,
+     null,
+     "f5a785f59f20492f"
+    ]
+   ],
+   "policy": {
+    "F": 16,
+    "R": 64,
+    "buffer_pages": 64,
+    "drift_ppm": 500,
+    "fetch_timeout_s": 150,
+    "power_bound": [
+     [
+      60,
+      2000
+     ],
+     [
+      300,
+      1500
+     ],
+     [
+      null,
+      1000
+     ]
+    ],
+    "td_bound": 1000
+   },
+   "state": {
+    "a_b": 50000,
+    "b": 1000,
+    "close_counter": 3,
+    "e_b": 4,
+    "equipment": 1,
+    "next_counter": 4,
+    "sent": [
+     [
+      3,
+      "close",
+      1000000000
+     ]
+    ],
+    "slot": 0,
+    "t_a": 1000,
+    "t_sched": [
+     [
+      0,
+      0
+     ]
+    ]
+   }
+  }
+ ],
+ "name": "notices",
+ "set": "radiant-provenance-vectors/2"
+}

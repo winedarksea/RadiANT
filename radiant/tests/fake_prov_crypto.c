@@ -227,6 +227,11 @@ int radiant_sec_prov_crypto_random(uint8_t *out, size_t len)
 	return RADIANT_SEC_OK;
 }
 
+void radiant_sec_prov_crypto_test_fail_signs(uint32_t n)
+{
+	fail_signs = n;
+}
+
 void radiant_sec_prov_crypto_test_next_eph(const uint8_t *priv)
 {
 	(void)priv;

@@ -3369,8 +3369,13 @@ factory, `2` spindown, `3` manual zero, `4` automatic, `5..7` reserved), bit 5
 ANT calibration page, from any radio), bits 7..6 reserved.
 
 - **A device keeps ANT's calibration behaviour** (follow the profile): it
-  honours a calibration request from any radio. It reports such a calibration
-  as over the air, so a verifier can tell a rider-triggered or foreign
+  honours a calibration request from any radio. **Over-the-air calibration is
+  rate-limited:** a request that arrives within 10 s of the last calibration
+  the device performed is answered with that calibration's stored result; it
+  performs no new calibration, changes no setting and bumps no epoch. So a
+  nearby radio can bump the epoch through calibration at most once per 10 s.
+  The device reports a calibration it performs on such a request as over the
+  air, so a verifier can tell a rider-triggered or foreign
   calibration from one made through the device's own controls, and policy can
   treat it differently. **A policy must never treat an over-the-air calibration
   more leniently than a local one**: the rider's own radio can send it. This is
@@ -3462,6 +3467,9 @@ in one step (12.1.8). All fields travel.
   - `0x7FFF` is reserved; a record carrying it is malformed.
   - The boot counter is stored with the calibration result the device already
     persists, so this costs no flash write under an open channel.
+  - A request answered from the stored result (12.1.4, within 10 s) is not a
+    calibration: the age and the calibration state keep running from the
+    calibration the device last performed.
 - `dev_norm` and calibration age drift continuously, so statements report them
   and the checkpoint MAC does not cover them (12.1.9). Movement is computed in
   16 bits (`-64` to `+64` is a step of 128) and a sentinel never enters the
@@ -3717,7 +3725,9 @@ tick as above and at most once per tick boundary, on:
 1. any change to a settings field (not `dev_norm` or calibration age, point 4
    above), the vouch byte or the measurement source;
 2. any triggered calibration (manual zero offset, spindown, calibration reset),
-   whether requested through the device's own controls or over the air;
+   whether requested through the device's own controls or over the air. An
+   over-the-air request answered from the stored result (within 10 s of the
+   last calibration performed, 12.1.4) performs none and bumps nothing;
 3. auto-zero switched on or off;
 4. `dev_norm` becoming unavailable, or available again;
 5. `dev_norm` moving more than the signed movement threshold from the epoch
@@ -3803,7 +3813,11 @@ tag = AES-128-CMAC(key, input)            the full 128-bit tag
   carriage only copies a finished page.
 - **State notice.** Raised at the latch where a new epoch is first seen, for
   every session open then (12.1.10): its effective tick is the epoch's first
-  affected tick.
+  affected tick. **State notices coalesce:** a session holds at most one
+  queued state notice. A newer one replaces the copies of an older one not
+  yet sent, and gets its full set of first-time copies (12.3.7). So the backlog cannot grow
+  without bound, and the verifier's epoch base never lags by more than its
+  epoch candidates cover.
 - **T-change notice.** Answers a set T, granted or refused, with the effective
   tick (for a grant, the first boundary of the new T after the request; for a
   refusal, 12.1.10 "Set T") and the full counter of the set T it answers. **Start notice:** the same layout, counter 0,
@@ -3873,8 +3887,10 @@ close.
    length. An accepted forgery ends or changes a session, which the server then
    sees fail; it cannot make an interval verify.
 5. **A close is never refused.** It is accepted in every transfer state, it
-   latches at acceptance (12.1.8), and it cancels a set T that has not yet
-   taken effect. Each session closes once.
+   latches at acceptance (12.1.8), and it cancels only the set T grants whose
+   effective tick `C64 >> 7` has not yet reached. A grant already reached
+   stays in force for the tail (the schedule rule below), and the verifier
+   keeps it as a candidate. Each session closes once.
 6. **A control frame naming a slot with no open session** is dropped before any
    MAC evaluation: no reply, no charge, nothing changes. **While that slot's
    close is held it evaluates only two frames:** an exact duplicate of the
@@ -3907,16 +3923,17 @@ close.
   fail its MAC and be charged against `F_dev`. Eight unconfirmed advances would leave the device's window
   and lock the control channel until the idle timeout.
 - **One set T at a time.** The server sends no second set T while the first is
-  unconfirmed (so T has at most two candidates), and sends no set T before the
-  session's first checkpoint verifies. It clears "unconfirmed" only on:
+  unconfirmed, sends no set T before the session's first checkpoint verifies,
+  and sends no set T while a granted T's effective tick is later than the
+  verifier's tick base `b` (12.2.1), so T has at most two candidates. It clears "unconfirmed" only on:
   1. a verified T-change notice for that counter, granted or refused;
   2. a checkpoint that verifies under the new T;
   3. a checkpoint that verifies under the old T at a tick more than one new-T
      interval after the device time in a verified echo for a *later* keepalive.
   An old-T checkpoint alone proves nothing: without the notice the server does
   not know the effective tick, and the relay can hold the frame past any
-  timeout. Until one of the three events the server may repeat the same set T,
-  and keepalives continue.
+  timeout. Until one of the three events the server may repeat the same set T
+  **while it is its most recently sent frame**, and keepalives continue.
 
 **Session lifetime (device):** at most `_SESSIONS` concurrent sessions
 (provisional default 2, at most 2: the slot is one bit). A session ends at its
@@ -4019,7 +4036,8 @@ the request (its effective tick); checkpoints at the old T continue until then.
 - **A verifier rejects a close as malformed** when exactly one end of its
   `dev_norm` range is `-128`; when the lowest is above the highest; when both
   are `-128` (never available) without the unavailable flag; or when a vouch
-  bit set in its manifest is not set in vouch since open.
+  bit set in its manifest is not set in vouch since open. 12.2.7 adds the
+  checks against the session ("The close").
 - **The close is the ECDSA anchor for the ride total.** With the opening
   statement it is checkable offline by a third party.
 
@@ -4249,8 +4267,10 @@ this order, and stops at the first that verifies**. It never evaluates more.
 
 **State it keeps per session:**
 
-- the **tick base** `b`: the tick of the last verified checkpoint, or the
-  start-notice base below; before either, the opening statement's tick;
+- the **tick base** `b`: the tick of the last verified checkpoint or plain
+  statement, whichever is later. A statement counts only when its tick is
+  later than `b` and not before `t_A`. Before either, `b` is the start-notice
+  base below, and before that the opening statement's tick;
 - the **accumulator base** (`t_A`, `A_b`): the tick and accumulator of the last
   verified checkpoint or statement, whichever is later. After the start notice
   `b` and `t_A` differ: `b` comes from the notice, (`t_A`, `A_b`) stay the
@@ -4258,13 +4278,17 @@ this order, and stops at the first that verifies**. It never evaluates more.
 - the **epoch base** `e_b`: the epoch of the last verified checkpoint or
   statement, raised by a verified state notice for ticks at or after its
   effective tick (below);
-- the granted T code `c` (and `c'` while a set T is unconfirmed), and the time
-  mapping (12.2.5).
+- the granted T code `c` (and `c'` while a set T is unconfirmed, or while a
+  verified grant's effective tick is later than `b`), and the time mapping
+  (12.2.5).
 
 The steps:
 
-1. **T, outermost.** `c`, then `c'` if a set T is unconfirmed. Each T gives its
-   own single tick, or none.
+1. **T, outermost.** `c`, then `c'` while there is one. Each T gives its
+   own single tick, or none. **After a verified grant** (a T-change notice
+   with `refused = 0`) the old T yields only ticks before the grant's
+   effective tick and the granted T only ticks at or after it. A grant that a
+   close did not cancel (12.1.10 rule 5) stays a candidate for the tail.
 2. **Tick, at most one per T.** Let `L` be the latest tick the page can carry:
    `floor(D_hi(arrival) / 128)`, where `D_hi` is the upper edge of the mapping
    at the page's arrival time. For T code `c`, let
@@ -4274,8 +4298,12 @@ The steps:
      `(t >> c) mod 2^k_i ==` the received index bits. If `t > L`, this T yields
      no candidate.
    - **If no T yields a candidate the page is not evaluated** and costs
-     nothing; if the reason was `n >= 2^k_i` for every T, the verifier
-     re-anchors (12.2.3) and buffers the page.
+     nothing; if at least one T reached its span (`n >= 2^k_i`), the verifier
+     re-anchors (12.2.3) and buffers the page. **The verifier also re-anchors
+     when one candidate T has reached its span and another still yields a
+     tick.** It buffers the page rather than evaluating it under the remaining T
+     alone. So a dropout of 64 s or more across a set T never stalls the session
+     or charges genuine pages.
 3. **Epoch.** `e1` = the smallest `e >= e_b` (modulo 2^16) with
    `e mod 2^k_e ==` the received epoch bits; then `e2 = e1 + 2^k_e`.
 4. **Accumulator.** `A1 = A_b + ((v - A_b) mod 2^k_a)` for received low bits
@@ -4320,16 +4348,21 @@ So **at most C = 2 x 2 x 2 = 8 evaluations per page**, by construction.
   notice, while no checkpoint of the session has verified, sets
   `b = t0 - 2^c` for its effective tick `t0`, so the announced tick is the
   first candidate and an honest first checkpoint verifies there on its first
-  try. It never moves `b` backwards, and a later copy changes nothing.
+  try. It never moves `b` backwards, and a later copy changes nothing. **A
+  start notice whose `granted_T_code` is not the opening statement's T code
+  sets nothing.**
 
 **Notices.**
 
 - **Effective tick:** the unique full tick congruent to the received `k_n` bits
   in `(L + 8 - 2^k_n, L + 8]` (a T change's or start notice's effective tick
   can be up to 8 ticks ahead of arrival).
-- **State notice epoch:** the unique value congruent to its `k_s` bits in
-  `[e_b - 32, e_b + 31]`, so a late copy that arrives after a newer epoch
-  verified still resolves to its own epoch. **A verified state notice** records
+- **State notice epoch:** the unique value congruent to its `k_s` bits in a
+  window chosen by the notice's own effective tick: `[e_b - 63, e_b]` when that
+  tick is at or before `t_A` (the tick `e_b` belongs to), otherwise
+  `[e_b - 32, e_b + 31]`. So a late copy
+  that arrives after a newer epoch verified still resolves to its own epoch,
+  never 64 too high. **A verified state notice** records
   (epoch `E`, effective tick `t_e`) and, for every checkpoint whose candidate
   tick is at or after `t_e`, raises `e_b` to `E` if it is below. It does not
   move `b` or the accumulator base.
@@ -4344,8 +4377,8 @@ So **at most C = 2 x 2 x 2 = 8 evaluations per page**, by construction.
   `0xFFFFFFFF`.
 - **Echo:** its `k_c` counter bits select one counter among the last eight the
   server sent in that session (eight consecutive counters are distinct modulo
-  8). If that counter was not a keepalive or a close, or is older than the
-  last eight, the echo is not evaluated. Each counter keeps its own first-send
+  8). If that counter was not a keepalive or a close (a release is neither),
+  or is older than the last eight, the echo is not evaluated. Each counter keeps its own first-send
   time, so an echo for keepalive `k` that arrives after `k + 1` was sent still
   verifies. Device time: the unique value congruent to its `k_d` bits in
   `(D_hi(arrival) - 2^k_d, D_hi(arrival)]`.
@@ -4353,7 +4386,11 @@ So **at most C = 2 x 2 x 2 = 8 evaluations per page**, by construction.
   echo for that counter, so it is evaluated only after that echo verifies;
   epoch = the unique value congruent to its `k_f` bits in `[e_b, e_b + 15]`;
   accumulator `A1`, then `A2` under the bound over the span from `t_A` to the
-  close's device time. At most two evaluations.
+  close's device time. At most two evaluations; a final page whose gap could
+  hold two wraps is not evaluated (12.2.7, "The close").
+- **A notice whose resolved fields form no MAC input of 12.1.9 is not
+  evaluated and costs nothing** (an effective tick outside 0 to 2^32 - 1, a
+  refused start notice, a terminal notice with `refused = 1`).
 
 #### 12.2.2 Failure budgets
 
@@ -4364,7 +4401,10 @@ So **at most C = 2 x 2 x 2 = 8 evaluations per page**, by construction.
   the verdict **"verification denied"**, never "mismatch": a nearby radio can
   cause it.
 - **Across reopens a race-wide cap `R` per entrant** (provisional reference 64)
-  replaces `F`, so reopening every 30 s buys nothing.
+  replaces `F`, so reopening every 30 s buys nothing. **`R` denies at once:**
+  when it is exhausted, every session of that entrant is "verification
+  denied", including sessions opened later and the entrant's other slot, and
+  no page of theirs is evaluated again.
 - **The bound.** Each wholly failed page gave a forger at most C tries, so the
   chance that any forged page is accepted is at most `F x C x 2^-k_t` per
   session and `R x C x 2^-k_t` per entrant per race (on ANT about 3.0e-8 and
@@ -4376,8 +4416,8 @@ So **at most C = 2 x 2 x 2 = 8 evaluations per page**, by construction.
   wholly failed is **not re-evaluated after a re-anchor**; it was charged once
   and stays failed.
 - **Pages the verifier does not evaluate cost nothing:** pages with no
-  candidate (12.2.1), pages buffered and later dropped as older than a new
-  base, and duplicates.
+  candidate (12.2.1), notices that form no MAC input (12.2.1), pages buffered
+  and later dropped as older than a new base, and duplicates.
 - **A relay's word buys nothing.** Every page the verifier evaluates is charged
   the same whatever the relay says about it. A "repaired" or "suspect" label
   from the rider's side never earns a free evaluation. A correctly repaired page
@@ -4386,22 +4426,33 @@ So **at most C = 2 x 2 x 2 = 8 evaluations per page**, by construction.
 #### 12.2.3 Re-anchor, buffering and fetches
 
 - **Re-anchor early.** After two consecutive wholly failed pages, or when no T
-  yields a tick because the gap reached the index span, or when the gap could
-  hold two accumulator wraps, the verifier fetches a fresh plain statement
-  instead of spending more budget. The two-wrap test uses the real accumulator
-  span: `(now_tick - t_A) x 2 s x reconstruction_bound(that gap) >=
-  2 x 2^k_a` (131,072 J on ANT). The statement's tick, accumulator and epoch
-  become the new bases.
+  yields a tick and at least one T reached the index span (12.2.1 step 2), or
+  when the gap could hold two accumulator wraps, the verifier fetches a fresh
+  plain statement instead of spending more budget. The two-wrap test uses the
+  real accumulator span: `(t - t_A) x 2 s x reconstruction_bound(that gap) >=
+  2 x 2^k_a` (131,072 J on ANT), with `t` the page's own candidate tick (the
+  largest over the T codes), never the latest tick at arrival. The statement's
+  tick, accumulator and epoch become the new bases. **A re-anchor may use a
+  statement already in flight**; its bracket is anchored on that fetch's first
+  send.
 - **A wide mapping is not a reason to re-anchor.** When the mapping interval
-  alone is as wide as the index span (64 s at T = 2 s on ANT), a fresh
-  statement changes nothing and would loop. The verifier tightens the mapping
-  with a keepalive; if it cannot, it stops evaluating and the intervals are
-  "resolution not met".
+  alone is as wide as the index span (64 s at T = 2 s on ANT, for the shortest
+  candidate T), a fresh statement changes nothing and would loop. **While the
+  mapping interval is as wide as the index span, the verifier evaluates no
+  checkpoint.** It buffers them and tightens once with a keepalive. If the
+  interval stays that wide, the pages are not evaluated and their intervals are
+  "resolution not met" until it narrows. That verdict applies per interval,
+  never to the whole ride.
 - **Buffering starts when the server sends the session open**, and again at
   every re-anchor. Arriving pages are kept with their arrival times (a few dozen
   pages) and replayed in arrival order once keys or the new base exist, start
-  notice first, each judged against its own arrival time. A buffered page that
-  cannot be later than the new base is dropped, at no cost.
+  notice first, each judged against its own arrival time. **While re-anchoring
+  or tightening, the verifier buffers every page except time echoes, which it
+  judges on arrival once the session keys exist.**
+- **Dropped as older than the base.** When a re-anchor statement becomes the
+  new base, a buffered page that arrived more than one tick plus one channel
+  period before the first send of its GET_STATEMENT's last frame is older than
+  the base. It is dropped at no cost.
 - **The relay must deliver pages in order.** A page that arrives after a later
   page from the same session has verified is judged like any other; it can
   only fail or be dropped as older than the base, never move a base back.
@@ -4461,7 +4512,9 @@ half-width `u`**, never a point.
   start notice's effective tick lies ahead of when the notice was sent, and a
   relay that held the open and released the start notice early would otherwise
   pull the mapping. The arrival of a notice bounds only the instant it was sent,
-  which the notice does not carry.
+  which the notice does not carry. **The arrival of a verified opening or
+  plain statement bounds the mapping from above:** the tick it names was
+  latched before the statement was sent.
 - **Lower side, the time echo:** the echoed device time lies between the
   server's **first send** of that keepalive and the echo's arrival. A repeat of
   keepalive `n` never moves the lower bound; a fresh bracket takes a new
@@ -4478,7 +4531,11 @@ half-width `u`**, never a point.
 - The server intersects the bounds and **widens each by the policy drift bound
   as it ages**, so an old bound loosens on its own.
 - **An empty interval is a fault, not a reset:** the verdict is **"clock out of
-  policy"** for the session. An honest delaying relay cannot produce one.
+  policy"** for the session. An honest delaying relay cannot produce one. A
+  device clock running slow past the drift bound empties it. **A device clock
+  running fast past the drift bound** cannot: nothing beyond `D_hi` verifies,
+  so it shows as echoes that fail on their only candidate and checkpoints with
+  no candidate, and the verdict is "verification denied" through `F`.
 - **A relay that delays either direction widens the interval. It cannot move
   it.**
 - **`u` too large:** when `u` is too large for a decisive window, the energy
@@ -4727,6 +4784,25 @@ reference policy; "allowance" is `E_event + f x E_verified`; "set aside" is
   energy that could hide there.
 - **Late delivery.** A policy deadline separates live standing from the final
   result; data arriving after it is "late".
+
+**The close.**
+
+- **Close checks.** Beyond the malformed checks of 12.1.11, a close is rejected
+  (and reported) if any of these holds:
+  - its `dev_norm` range excludes the opening manifest's or its own manifest's
+    `dev_norm`;
+  - its accumulator is below the last verified checkpoint's;
+  - its tick is past `D_hi`;
+  - its statement counter is not above the latest statement counter of that
+    boot verified in that session (a later statement of another session may
+    arrive first, 12.1.5);
+  - the server never sent a close for that session.
+- **A close is not evaluated on a session that is already denied or has a
+  clock fault.** Session verdicts combine as the worst verdict.
+- **A final page far from `t_A` is not evaluated.** A final page whose gap
+  from `t_A` could hold two wraps, by the 12.2.3 test, is not evaluated. Only
+  `A1` and `A2` exist, and evaluating it without charging would give free
+  tries. The finish is then "resolution not met", never a charge.
 
 #### 12.2.8 Verdicts, the power curve and the receipt
 
@@ -5061,6 +5137,8 @@ claim racing the latch sends either the old page or the new one, whole.
   starve a transfer (and 12.3.10 caps those re-sends anyway).
 - **A notice's repeats (12.3.7) are first-time copies**, not re-sent replies,
   and the copies of pending notices of one rank are sent round robin.
+- **One queued state notice per session** (12.1.9). A newer state notice
+  replaces the older one's unsent copies and is queued with all of its own.
 - **This does not fit beside T = 2 s on every carriage:** while a transfer or
   notice is pending, a 2 s session can merge some intervals. The server keeps
   its own transfers out of decisive windows.
@@ -5237,7 +5315,8 @@ checkpoint pages per second (provisional: a 2 s and a 16 s session together).
 - A **calibration exchange** lasts from a calibration request's arrival until
   three slots after the last calibration-response page, and at most 2 s after
   the request's arrival. A request arriving within 10 s of the start of the
-  previous exchange is answered as usual (C3 keeps the response's slot) but
+  previous exchange is answered as usual (C3 keeps the response's slot; within
+  10 s of the last calibration performed, with its stored result, 12.1.4) but
   starts no new exchange. Calibration requests are unauthenticated, so this
   bounds what a stream of them can deny: provenance is silent at most 2 s in
   every 10 s, which fails safe (verification denied, never given). A device
@@ -5609,14 +5688,24 @@ Stated so that no receipt claims more:
   - hold the transfer share within the rate limits, evict a held object, or
     spoof pages until a budget ends the session;
   - **send ANT calibration requests**, which the device honours as the profile
-    requires: each one bumps the epoch, costs a notice and a statement fetch,
-    and leaves a span "changed, settings pending" until a statement reports
-    it; a manual zero taken under load can move the reported power until the
-    next calibration. The device reports these calibrations as over the air
-    (12.1.4), and the excluded-span cap (12.2.7) bounds what they cost the
-    ride: they can make it "settings ineligible: excluded time", never
-    verified with wrong settings;
+    requires, at most one new calibration per 10 s (a request inside that
+    window gets the stored result, 12.1.4): each calibration bumps the epoch,
+    costs a notice and a statement fetch, and leaves a span "changed, settings
+    pending" until a statement reports it; a manual zero taken under load can
+    move the reported power until the next calibration. The device reports
+    these calibrations as over the air (12.1.4), and the excluded-span cap
+    (12.2.7) bounds what they cost the ride: they can make it "settings
+    ineligible: excluded time", never verified with wrong settings and never
+    "verification denied";
   - an established session's close is protected (a RESEND of a held close is
     outside the RESEND cap, 12.3.10); an open, a re-anchor and a
     statement fetch are not, until authenticated admission exists. Nothing
     here removes plain RF interference.
+- **Accepted verifier residuals** (vector set 2 states them with figures).
+  Each can charge an honest page once; neither can make a page verify:
+  - four or more epoch bumps inside one checkpoint interval with every copy
+    of their state notices lost; with state notices coalescing (12.1.9) and
+    over-the-air calibration rate-limited (12.1.4), an attacker cannot reach
+    it;
+  - a mapping width plus a relay hold that together reach the index span; only
+    the rider's own relay can cause it.
