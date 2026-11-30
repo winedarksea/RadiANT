@@ -2400,7 +2400,30 @@ class _Judge:
         bd["excess_j"] = round(min(ex.values()), 1)
         bd["excess_at"] = ("largest offset (R101)" if bd["_wide"]
                            else "least offset")
-        if not passing:
+        # R110: the race side takes the same unscored, pending, revoked,
+        # excluded-settings and late checks as a window.
+        pa, pb = bd["_pa"], bd["_pb"]
+        unscored_us, pending = 0, False
+        for o in offs:
+            un, pend = self.trace.unscored(*self.side_span(bd, o))
+            unscored_us = max(unscored_us, un)
+            pending = pending or pend
+        excl = [v for f, t, v in ctx["excl"] if f < pb.d and pa.d < t]
+        ra = ctx["revoked_after"]
+        late = self.late(pb)
+        if late:
+            bd["late"] = True
+        if pending and unscored_us == 0:
+            bd["verdict"] = V_PENDING
+        elif unscored_us > 0:
+            bd["verdict"] = V_UNSCORED
+            bd["unscored_s"] = unscored_us / US
+        elif ra is not None and pb.place("hi") is not None and \
+                pb.place("hi") >= ra:
+            bd["verdict"] = V_REVOKED
+        elif excl:
+            bd["verdict"] = excl[0]
+        elif not passing:
             bd["verdict"] = V_MISMATCH
         elif bd["seconds"] > p.boundary_resolution_s:
             bd["verdict"] = V_RESOLUTION
@@ -2409,7 +2432,7 @@ class _Judge:
             bd["verdict"] = V_RESOLUTION
             bd["cause"] = "placement u"
         else:
-            bd["verdict"] = V_VERIFIED
+            bd["verdict"] = V_LATE if late else V_VERIFIED
         return passing
 
     def window(self, ctx, pts, i, k) -> dict:
@@ -2579,16 +2602,33 @@ class _Judge:
         win.update(row)
         win["i"], win["k"] = i, k
         win["straddles"] = bds
-        if win["verdict"] in (V_VERIFIED, V_LATE, V_UNVERIFIED_SOURCE,
-                              V_UNDER, V_RESOLUTION):
-            if any(b_["verdict"] == V_MISMATCH for b_ in bds) or \
-                    not joint:
+        vs = [b_["verdict"] for b_ in bds]
+        judged = (V_VERIFIED, V_LATE, V_UNVERIFIED_SOURCE, V_UNDER,
+                  V_RESOLUTION)
+        # R110: a straddle's unscored, pending, revoked or excluded race
+        # side is the span's own.
+        if win["verdict"] in judged + (V_PENDING,) and V_UNSCORED in vs:
+            win["verdict"] = V_UNSCORED
+            win["cause"] = ["straddle"]
+            win["unscored_s"] = max(b_.get("unscored_s", 0) for b_ in bds)
+        elif win["verdict"] in judged and V_PENDING in vs:
+            win["verdict"] = V_PENDING
+        elif win["verdict"] in judged and V_REVOKED in vs:
+            win["verdict"] = V_REVOKED
+        elif win["verdict"] in judged and \
+                {V_SETTINGS, V_NOT_VOUCHED} & set(vs):
+            win["verdict"] = next(v for v in vs
+                                  if v in (V_SETTINGS, V_NOT_VOUCHED))
+        elif win["verdict"] in judged:
+            if V_MISMATCH in vs or not joint:
                 win["verdict"] = V_MISMATCH
                 win["cause"] = ["straddle"]
-            elif any(b_["verdict"] == V_RESOLUTION for b_ in bds):
+            elif V_RESOLUTION in vs:
                 win["verdict"] = V_RESOLUTION
                 win["cause"] = sorted(set(win.get("cause", []) +
                                           ["boundary"]))
+            elif V_LATE in vs and win["verdict"] == V_VERIFIED:
+                win["verdict"] = V_LATE
         return win
 
     def consequence(self, win, long_) -> str:
@@ -2893,24 +2933,47 @@ class _Judge:
         if self.trace is None:
             energy_reasons.append("no accepted scored feed" + (
                 ": " + feed.refused if feed.refused else ""))
-        unscored = sum(1 for w in windows + segments + decisive
-                       if w["verdict"] == V_UNSCORED)
+        # R110: a straddle counts toward `unscored` and `preliminary` like
+        # any window.
+        rows = windows + segments + decisive + boundaries
+        unscored = sum(1 for w in rows if w["verdict"] == V_UNSCORED)
         eligible = not (chain_reasons or settings_reasons or energy_reasons
                         or unscored or start_reasons or flags["one_key"]
                         or cov.get("insufficient") or not chains)
         judged = [w for w in windows + segments + decisive
                   if w["verdict"] != V_PENDING]
-        pending = any(w["verdict"] == V_PENDING
-                      for w in windows + segments + decisive)
-        # R95: claimed only when every judged window is verified, the
-        # settings satisfy policy and at least one window was judged (an
-        # accepted chain and feed are part of "the authenticated meter").
-        spv = bool(judged) and not pending and             all(w["verdict"] == V_VERIFIED
-                                   for w in judged) and \
-            all(bd["verdict"] == V_VERIFIED for bd in boundaries) and \
-            not settings_reasons and not chain_reasons and \
-            self.trace is not None and not flags["one_key"] and \
-            not flags["key_change"]
+        pending = any(w["verdict"] == V_PENDING for w in rows)
+        finish = self.finish_view(chains)
+        # R95, R102, R103, R110, R114: claimed only when every judged
+        # window and straddle is verified, at least one window was judged,
+        # the settings satisfy policy, the chain and the feed are accepted
+        # with no one-key or key-change flag, both lines are bounded by a
+        # verified point on their far side, and no race time is uncovered.
+        spv_why = []
+        if not judged:
+            spv_why.append("no judged window")
+        if pending:
+            spv_why.append("pending")
+        if any(w["verdict"] != V_VERIFIED for w in judged) or \
+                any(bd["verdict"] != V_VERIFIED for bd in boundaries):
+            spv_why.append("a window or straddle not verified")
+        if settings_reasons:
+            spv_why.append("settings")
+        if chain_reasons:
+            spv_why.append("chain")
+        if self.trace is None:
+            spv_why.append("no accepted scored feed")
+        if flags["one_key"] or flags["key_change"]:
+            spv_why.append("device key")
+        if cov.get("race_s") is None or cov.get("insufficient") or \
+                cov.get("not_covered_s"):
+            spv_why.append("not covered")
+        lines = {bd["line"] for bd in boundaries}
+        if "start" not in lines:
+            spv_why.append("start unbounded")
+        if "finish" not in lines or finish.get("finish") == "unbounded":
+            spv_why.append("finish unbounded")
+        spv = not spv_why
         return {
             "receipt": RECEIPT_SCHEMA, "race": s.race.race,
             "entrant": st.cfg.id, "mode": s.trust.mode,
@@ -2927,7 +2990,8 @@ class _Judge:
                        "refused": feed.refused,
                        "method": None if feed.header is None
                        else feed.header.method,
-                       "scored_power_verified": spv},
+                       "scored_power_verified": spv,
+                       "not_scored_power_verified": spv_why},
             "challenge": [{"session": r.index,
                            "preimage": r.preimage.decode("utf-8"),
                            "context_hash": r.context_hash.hex(),
@@ -2956,7 +3020,7 @@ class _Judge:
             "alignment_resets": resets,
             "detectable_j": {"windows": det, "boundary_windows": bdet},
             "power_curve": self.power_curve(chains, settings),
-            "finish": self.finish_view(chains),
+            "finish": finish,
             "reboots": list(st.reboots),
             "outages": [list(x) for x in st.outages],
             "flags": flags,
