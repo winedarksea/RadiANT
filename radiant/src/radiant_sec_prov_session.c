@@ -249,8 +249,19 @@ static void sess_clear(struct sess *s)
 
 void radiant_sec_prov_session_attach(const struct radiant_sec_prov_session_port *p)
 {
+	unsigned int key = 0u;
+
+	/* The latch side may be running on another thread: the sessions are
+	 * dropped under the lock of the port they were attached through. */
+	if (port != NULL) {
+		key = plock();
+	}
 	for (uint8_t i = 0u; i < SLOT_ARRAY; i++) {
 		sess_clear(&ss[i]);
+	}
+	if (port != NULL) {
+		port->sessions_open(false, port->user);
+		punlock(key);
 	}
 	radiant_sec_prov_session_hint = 0u;
 	port = p;
@@ -430,7 +441,9 @@ static void terminal(uint8_t i, uint8_t reason)
 		/* No key to MAC with (cannot happen for a live session): the
 		 * slot frees with nothing sent, as at a reboot. */
 		radiant_sec_prov_slot_terminal_sent(i);
+		key = plock();
 		sess_clear(s);
+		punlock(key);
 	}
 }
 
@@ -515,8 +528,11 @@ void radiant_sec_prov_session_poll(uint32_t now_ms)
 			}
 			if ((s->flags & F_TERM_OUT) != 0u && radiant_sec_prov_page_queued(i) == 0u) {
 				/* Its last copy is out: the slot is free (12.1.10). */
+				unsigned int key = plock();
+
 				radiant_sec_prov_slot_terminal_sent(i);
 				sess_clear(s);
+				punlock(key);
 			}
 		}
 	}
