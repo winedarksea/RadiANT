@@ -864,8 +864,12 @@ ZTEST(provenance, test_an_open_sends_the_opening_statement_then_the_slot_is_open
 
 	open_session(1u, 3u);
 	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPENING);
-	zassert_is_null(radiant_sec_prov_slot_k_d2v(0u),
-			"keys usable before the first pass ended");
+	/* The session exists from its signing (12.1.10): K_d2v MACs the state
+	 * notices raised during the first pass (R67), but no control frame is
+	 * taken until the slot is OPEN (rule 6), so K_v2d is not usable yet. */
+	zassert_not_null(radiant_sec_prov_slot_k_d2v(0u), "K_d2v from the signing");
+	zassert_is_null(radiant_sec_prov_slot_k_v2d(0u),
+			"K_v2d usable before the first pass ended");
 	n = pt_drain(pages, 25u);
 	zassert_equal(n, 25u);
 	/* No checkpoint before the verifier can check them: still OPENING

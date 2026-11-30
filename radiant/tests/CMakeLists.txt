@@ -62,11 +62,14 @@ endif()
 # The provenance glue's suite (test_prov_glue.c, package 6b: the latch, the
 # settings record and the frozen latch and energy vectors, all platform-
 # independent integer logic, and the application glue against the fake crypto
-# backend) is left out of that image for the same reason.
+# backend) is left out of that image for the same reason, and so is the
+# session layer's suite (test_prov_session.c, package 7a: its differential
+# vectors are 1.7 MB of data, and the logic is platform independent).
 if(CONFIG_BOARD_NRF54L15DK)
   list(REMOVE_ITEM suite_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/test_profile_fec_tx_prov.c"
                                 "${CMAKE_CURRENT_SOURCE_DIR}/src/test_profile_power.c"
-                                "${CMAKE_CURRENT_SOURCE_DIR}/src/test_prov_glue.c")
+                                "${CMAKE_CURRENT_SOURCE_DIR}/src/test_prov_glue.c"
+                                "${CMAKE_CURRENT_SOURCE_DIR}/src/test_prov_session.c")
 endif()
 target_sources(app PRIVATE ${suite_sources})
 
@@ -136,6 +139,12 @@ if(CONFIG_RADIANT_SEC_PROVENANCE)
   if(NOT CONFIG_BOARD_NRF54L15DK)
     target_sources(app PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_provenance.c")
+    # The session layer's differential vectors (package 7a,
+    # tools/gen_prov_session_c_vectors.py) need real signatures and the
+    # reference's ephemeral keys: the PSA backend with its test hooks.
+    if(CONFIG_RADIANT_SEC_PROVENANCE_PSA)
+      target_sources(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/prov_session_runner.c")
+    endif()
     if(EXISTS "${RADIANT_TESTS_APPS_COMMON}/prov_glue.c")
       target_sources(app PRIVATE "${RADIANT_TESTS_APPS_COMMON}/prov_glue.c")
       target_include_directories(app PRIVATE "${RADIANT_TESTS_APPS_COMMON}")
