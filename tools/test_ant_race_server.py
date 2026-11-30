@@ -2604,8 +2604,10 @@ def spike_bounds(w, rc, p=None):
 
 class TestFixRound5RandomRides(Base):
     """R124 over 50 randomised honest rides: the coverage invariant holds,
-    the fail-closed path never fires, every ride is eligible, and every
-    clean ride claims "scored power verified"."""
+    the fail-closed path never fires, every ride is eligible except that
+    each tenth one, which reopens after a long outage, is not (R148: the
+    lost session has no signed close), and every clean ride claims "scored
+    power verified"."""
 
     SEEDS = range(50)
 
@@ -2621,8 +2623,18 @@ class TestFixRound5RandomRides(Base):
                                  rc["eligibility"]["energy"])
                 self.assertNotIn("window coverage",
                                  rc["origin"]["not_scored_power_verified"])
-                self.assertTrue(rc["eligibility"]["eligible"],
-                                rc["eligibility"])
+                if seed % 10 == 9:
+                    # R148: the session lost in the long outage has no
+                    # signed close, and it covers race time.
+                    el = rc["eligibility"]
+                    self.assertEqual(
+                        (el["eligible"], el["settings"], el["energy"],
+                         el["chain"]),
+                        (False, ["calibration unknown: no signed close"],
+                         [], []), el)
+                else:
+                    self.assertTrue(rc["eligibility"]["eligible"],
+                                    rc["eligibility"])
                 if not clean_ride(cfg):
                     continue
                 clean += 1
@@ -3016,6 +3028,172 @@ class TestFixRound6SpanExcess(Base):
         self.assertTrue(seg["straddles"][0]["verdict"] == srv.V_VERIFIED)
         self.assertIn(seg["verdict"], (srv.V_MISMATCH, srv.V_HELD))
         self.assertGreater(seg["straddle_excess_j"], 150)
+
+
+# ── fix round 7 (ruling R148) ──────────────────────────────────────────────
+
+
+def close_frames():
+    """A relay tamper dropping every transfer frame of the signed close
+    (what a close starved by the other slot, R146, looks like)."""
+    return dropper(lambda p, t: response(p) is not None and
+                   response(p).kind == pv.KIND_CLOSE)
+
+
+def no_downlink_after(t_s):
+    """A downlink tamper: nothing from the server reaches the relay after
+    t_s, so the close command never reaches the device and the session
+    expires."""
+    def tamper(line, t):
+        return [] if t >= t_s else [line]
+    return tamper
+
+
+def excursion_ride(up=None, down=None, run=900, excursion=True,
+                   tight=True):
+    """Gun 200 s, finish 700 s. dev_norm 3 (threshold 8) in every
+    statement; with `excursion`, 9 from 400 s to 650 s, inside the
+    threshold, so no epoch bump and no notice: only the signed close's
+    dev_norm range shows it. `tight`: the policy permits (0, 5)."""
+    pki = sim.make_pki()
+    pol = srv.RacePolicy(settings=srv.SettingsPolicy(
+        dev_norm_range=(0, 5))) if tight else None
+
+    def setup(w):
+        if excursion:
+            r = w.riders["E1"]
+            w.at_time(400, lambda: r.device.dev_norm(r.device_at(), 9))
+            w.at_time(650, lambda: r.device.dev_norm(r.device_at(), 3))
+    spec = sim.RiderSpec("E1", identity=pki.device(),
+                         up={"tamper": up} if up else {},
+                         down={"tamper": down} if down else {})
+    return race([spec], gun=200, finish=700, pki=pki, policy=pol, run=run,
+                setup=setup).receipt("E1")
+
+
+def outage_ride(a_s, b_s, gun, fin):
+    """An honest ride with an outage long enough that the session is lost
+    (idle timeout) and reopens in the same boot."""
+    pki = sim.make_pki()
+
+    def setup(w):
+        r = w.riders["E1"]
+        w.at_time(a_s, r.disconnect)
+        w.at_time(b_s, r.connect)
+    return race([sim.RiderSpec("E1", identity=pki.device())], gun=gun,
+                finish=fin, pki=pki, run=fin + 200,
+                setup=setup).receipt("E1")
+
+
+class TestFixRound7NoSignedClose(Base):
+    """R148 (round-6 security review, HIGH: NoSignedClose). A session with
+    no verified signed close was credited as if closed: "eligible" and
+    "scored power verified" with calibration unknown. The signed close is
+    the only record of the session's dev_norm range and last-statement
+    fields, so a relay dropping its frames (or a radio on the other slot
+    starving it, R146) hid a calibration excursion. Now: not scored power
+    verified ("no signed close"), calibration "unknown", not eligible; and
+    "preliminary" while the close is still due within the close hold."""
+
+    WHY = "calibration unknown: no signed close"
+
+    def test_R148_control_the_close_reports_the_excursion(self):
+        rc = excursion_ride()
+        self.assertEqual(rc["calibration"]["sessions"][0]["range"], [3, 9])
+        self.assertIn("calibration ineligible",
+                      rc["eligibility"]["settings"])
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R148_close_dropped_is_not_spv(self):
+        """The relay drops the signed close's frames; its echo and the
+        final page verify, so the finish itself is "verified"."""
+        rc = excursion_ride(up=close_frames())
+        self.assertEqual(rc["sessions"][0]["closure"], srv.V_NO_CLOSURE)
+        self.assertEqual(rc["finish"]["finish"], "verified")
+        cal = rc["calibration"]["sessions"][0]
+        self.assertEqual((cal["eligibility"], cal.get("race")),
+                         ("unknown", True))
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+        self.assertIn("no signed close",
+                      rc["origin"]["not_scored_power_verified"])
+
+    def test_R148_close_dropped_is_not_eligible(self):
+        """Under the dev_norm limit the close would have shown the
+        excursion: unknown calibration is not eligible."""
+        rc = excursion_ride(up=close_frames())
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertIn(self.WHY, rc["eligibility"]["settings"])
+
+    def test_R148_default_policy_close_dropped_is_not_eligible_or_spv(self):
+        """No dev_norm limit and no excursion: still unknown, so neither
+        eligible nor scored power verified (the 7a acceptance condition:
+        a starved close denies verification, never yields it)."""
+        rc = excursion_ride(up=close_frames(), excursion=False, tight=False)
+        self.assertEqual(rc["sessions"][0]["closure"], srv.V_NO_CLOSURE)
+        self.assertTrue(rc["energy_coverage"][0]["tail_unverified"])
+        self.assertEqual(rc["eligibility"]["settings"], [self.WHY])
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R148_expired_session_is_final_not_eligible_not_spv(self):
+        """The close command never reaches the device; the session
+        expires and a later checkpoint bounds the finish. No close can
+        come, so the receipt is final."""
+        rc = excursion_ride(down=no_downlink_after(699), run=1200,
+                            excursion=False, tight=False)
+        self.assertEqual(rc["sessions"][0]["closure"], srv.V_NO_CLOSURE)
+        self.assertEqual(rc["sessions"][0]["state"], "ended")
+        self.assertEqual(rc["finish"]["finish"], "bounded by a checkpoint")
+        self.assertFalse(rc["preliminary"])
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+        self.assertIn("no signed close",
+                      rc["origin"]["not_scored_power_verified"])
+
+    def test_R148_a_close_still_due_is_preliminary(self):
+        """200 s after the close was sent the session is still active and
+        the device may still hold the close: preliminary."""
+        rc = excursion_ride(up=close_frames(), excursion=False, tight=False)
+        self.assertEqual(rc["sessions"][0]["state"], "active")
+        self.assertTrue(rc["calibration"]["sessions"][0].get("close_due"))
+        self.assertTrue(rc["preliminary"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R148_after_the_close_hold_the_receipt_is_final(self):
+        """400 s after the close was sent the hold has passed: final, and
+        still neither eligible nor scored power verified."""
+        rc = excursion_ride(up=close_frames(), excursion=False, tight=False,
+                            run=1100)
+        self.assertIs(rc["calibration"]["sessions"][0].get("close_due"),
+                      False)
+        self.assertFalse(rc["preliminary"])
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R148_a_reopened_sessions_unclosed_session_counts(self):
+        """The session lost in a 420 s outage inside the race has no
+        signed close: it covers race time, so the ride is not eligible."""
+        rc = outage_ride(500, 920, 200, 1500)
+        self.assertEqual([s["closure"] for s in rc["sessions"]],
+                         [srv.V_NO_CLOSURE, "closed"])
+        cal = rc["calibration"]["sessions"][0]
+        self.assertEqual((cal["eligibility"], cal.get("race")),
+                         ("unknown", True))
+        self.assertEqual(rc["eligibility"]["settings"], [self.WHY])
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R148_control_an_unclosed_session_before_the_gun_costs_nothing(
+            self):
+        """The session lost before the gun covers no race time."""
+        rc = outage_ride(80, 460, 700, 1200)
+        self.assertEqual([s["closure"] for s in rc["sessions"]],
+                         [srv.V_NO_CLOSURE, "closed"])
+        self.assertEqual(rc["calibration"]["sessions"][0]["eligibility"],
+                         "unknown")
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+        self.assertTrue(rc["origin"]["scored_power_verified"])
 
 
 if __name__ == "__main__":

@@ -3130,12 +3130,53 @@ class _Judge:
                 "label": "verified energy per T-second device interval; a "
                          "property of the authenticated device trace"}
 
+    def unclosed(self) -> dict:
+        """R148: the sessions with a verified opening statement and no
+        verified signed close that cover race time, as {index: a close is
+        still due}. A session's time runs from its creation to its
+        successor's creation or, with none, to now while it is live, else
+        to the latest arrival of its points (wide, so it fails closed).
+        With no gun the race starts with the ride; with no finish or end it
+        runs on (R121). A close is still due while the session is live and
+        either has not been sent its close or the close hold (5 min from
+        signing, which follows the last send) has not passed since the
+        last send."""
+        st = self.st
+        a, b = self.race_span()
+        rs = sorted(st.sessions, key=lambda x: x.created)
+        out = {}
+        for n, r in enumerate(rs):
+            vs = r.vs
+            if vs.opening is None or vs.close is not None:
+                continue
+            live = r.ended is None and vs.state != "ended"
+            if n + 1 < len(rs):
+                end = rs[n + 1].created
+            elif live:
+                end = self.now
+            else:
+                end = max([q.arrival for q in self.session_points(r)
+                           if q.arrival is not None] + [r.created])
+            if (b is not None and r.created >= b) or                     (a is not None and end < a):
+                continue
+            sent = [x for x in (r.close_sent_at, r.close_repeat_at)
+                    if x is not None]
+            out[r.index] = live and (
+                not sent or
+                self.now < max(sent) + ver.CLOSE_HOLD_US + st.rt_us)
+        return out
+
     def calibration(self) -> dict:
-        """12.2.4, 12.2.6 missing close: the close gives the exact dev_norm
-        range; without it the checkpoints bound dev_norm to each epoch's
-        signed reference plus or minus the threshold, and a policy limit
-        inside that band leaves calibration unknown for the session."""
+        """12.2.4: the close gives the exact dev_norm range. R148: without
+        a verified signed close the session's calibration is "unknown"
+        (the close manifest is the only record of its dev_norm range and
+        last-statement fields), unless its statements already show it
+        ineligible (each epoch's signed reference plus or minus the
+        threshold wholly outside the policy limit). `race`: the session
+        covers race time, so its unknown calibration makes the ride
+        ineligible; `close_due`: its close may still come (preliminary)."""
         rng = self.p.settings.dev_norm_range
+        unclosed = self.unclosed()
         out = []
         for r in self.st.sessions:
             vs = r.vs
@@ -3155,23 +3196,22 @@ class _Judge:
                             "negative_occurred": bool(vs.close.negative),
                             "eligibility": v})
                 continue
-            v = "eligible"
+            v = "unknown"
             if rng is not None:
                 for m in [vs.opening.manifest] + [x.manifest for _, x in
                                                   r.statements]:
                     s = m.settings
                     if s.dev_norm == pv.DEV_NORM_UNAVAILABLE:
-                        v = "unknown"
                         continue
                     band = (s.epoch_ref_dev_norm - s.dev_norm_threshold,
                             s.epoch_ref_dev_norm + s.dev_norm_threshold)
                     if band[1] < rng[0] or band[0] > rng[1]:
                         v = "ineligible"
                         break
-                    if band[0] < rng[0] or band[1] > rng[1]:
-                        v = "unknown"
             out.append({"session": r.index, "close": False,
-                        "eligibility": v})
+                        "eligibility": v, "reason": "no signed close",
+                        "race": r.index in unclosed,
+                        "close_due": unclosed.get(r.index, False)})
         return {"sessions": out}
 
     # ── the receipt ──────────────────────────────────────────────────────
@@ -3242,6 +3282,13 @@ class _Judge:
             settings_reasons.append("refused: %s" % st.refused)
         if any(x["eligibility"] == "ineligible" for x in cal["sessions"]):
             settings_reasons.append("calibration ineligible")
+        # R148: a session covering race time with no verified signed close
+        # has unknown calibration, which makes the ride ineligible.
+        no_close = [x["session"] for x in cal["sessions"]
+                    if not x["close"] and x["race"]]
+        close_due = any(x.get("close_due") for x in cal["sessions"])
+        if no_close:
+            settings_reasons.append("calibration unknown: no signed close")
         ready = self.ready()
         start_reasons = []
         if p.require_verified_start and not ready.get("before_gun"):
@@ -3277,7 +3324,8 @@ class _Judge:
                         or cov.get("insufficient") or not chains)
         judged = [w for w in windows + segments + decisive
                   if w["verdict"] != V_PENDING]
-        pending = any(w["verdict"] == V_PENDING for w in rows)
+        # R148: preliminary, not final, while a close is still due.
+        pending = any(w["verdict"] == V_PENDING for w in rows) or close_due
         finish = self.finish_view(chains)
         # R95, R102, R103, R110, R114: claimed only when every judged
         # window and straddle is verified, at least one window was judged,
@@ -3292,6 +3340,8 @@ class _Judge:
             spv_why.append("no judged window")
         if pending:
             spv_why.append("pending")
+        if no_close:
+            spv_why.append("no signed close")
         if coverage_violations:
             spv_why.append("window coverage")
         if any(w["verdict"] != V_VERIFIED for w in judged) or \
