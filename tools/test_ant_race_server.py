@@ -1998,5 +1998,66 @@ class TestFixRound2Hygiene(unittest.TestCase):
                                               pv.CLASS_TRAINER), want)
 
 
+# ── fix round 3 (rulings R115 amended, R117, R121) ─────────────────────────
+
+
+def steps_ride(pki, **kw):
+    """An honest ride stepping between 150 and 400 W every 10 s through a
+    relay with a 20 ms rx delay."""
+    return race([sim.RiderSpec("E1", identity=pki.device(),
+                               up={"delay_s": 0.02},
+                               power=lambda t: 400 if int(t // 10) % 2
+                               else 150)],
+                gun=200, finish=1000, run=1200, pki=pki, **kw)
+
+
+class TestFixRound3Timing(Base):
+    def test_R117_timing_outside_a_decisive_window_is_informational(self):
+        """The honest 10 s step ride at 20 ms: its 16 s windows fall short
+        of the detect fraction only on timing. They are reported and the
+        ride is "scored power verified" (15 windows "resolution not met"
+        and no SPV on 1ad51534)."""
+        rc = steps_ride(sim.make_pki()).receipt("E1")
+        info = [x for x in rc["windows"] if x.get("timing")]
+        self.assertTrue(info)
+        for x in info:
+            self.assertEqual(x["timing"], srv.V_TIMING_INFO)
+            self.assertEqual(x["verdict"], srv.V_VERIFIED, x)
+        self.assertNotIn(srv.V_RESOLUTION, verdicts(rc))
+        self.assertTrue(rc["eligibility"]["eligible"])
+        self.assertTrue(rc["origin"]["scored_power_verified"],
+                        rc["origin"]["not_scored_power_verified"])
+
+    def test_R117_a_decisive_window_that_fails_timing_blocks_spv(self):
+        """The same ride with one of those 16 s stretches marked decisive
+        (judged in the receipt, no required T): "resolution not met"
+        (timing) there, and no SPV. A decisive span is judged at the
+        chain's final alignment (R120), narrower than a sliding window's,
+        so the honest ride's decisive window clears 10 %; the policy here
+        asks for 8 %."""
+        w = steps_ride(sim.make_pki(),
+                       policy=srv.RacePolicy(detect_fraction=0.08))
+        rc = w.receipt("E1")
+        self.assertTrue(rc["origin"]["scored_power_verified"],
+                        rc["origin"]["not_scored_power_verified"])
+        st = w.entrant("E1")
+        j = srv._Judge(w.server, st, w.server.now)
+        pts = {q.d: q for q in j.chains()[0].points}
+        hit = None
+        for x in [x for x in rc["windows"] if x.get("timing") and
+                  x["length"] == 16]:
+            w.server.race.decisive = [(pts[x["from_d"]].place("lo"),
+                                       pts[x["to_d"]].place("hi"), None)]
+            rc2 = w.receipt("E1")
+            d = rc2["decisive"][0]
+            if d["verdict"] == srv.V_RESOLUTION and \
+                    "timing" in d.get("cause", []):
+                hit = rc2
+                break
+        self.assertIsNotNone(hit, "no decisive window failed on timing")
+        self.assertFalse(hit["origin"]["scored_power_verified"])
+        self.assertTrue(hit["eligibility"]["eligible"])
+
+
 if __name__ == "__main__":
     unittest.main()

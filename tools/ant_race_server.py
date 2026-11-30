@@ -130,6 +130,8 @@ V_NO_CLOSURE = "no closure"
 V_UNSCORED = "unscored"            # (S5) R42/R44: ineligible, never a pass
 V_PENDING = "pending"              # the feed has not reached the window yet
 V_NO_PROVENANCE = "no provenance"  # 12.3.13: six probes went unanswered
+# R117: a timing shortfall outside a decisive window, reported only
+V_TIMING_INFO = "resolution not met: timing (informational)"
 
 
 # ── Policy (provisional, 12.5) ─────────────────────────────────────────────
@@ -2475,7 +2477,7 @@ class _Judge:
                                 None)
 
     def _judge_span(self, ctx, pts, i, k, ev, pe, allowance, clip_a,
-                    clip_b) -> dict:
+                    clip_b, decisive=False) -> dict:
         p, trace = self.p, self.trace
         offs = ctx["offs"]
         pa, pb = pts[i], pts[k]
@@ -2553,7 +2555,13 @@ class _Judge:
         if None in us or max(us) > p.resolution_u_s * US:
             reasons.append("placement u")                       # R92
         if allowance + (smax - smin) > p.detect_fraction * ev:
-            reasons.append("timing")
+            # R117: the inflation policy must be able to detect is stated
+            # for decisive windows only; elsewhere a timing shortfall is
+            # reported and decides nothing.
+            if decisive:
+                reasons.append("timing")
+            else:
+                win["timing"] = V_TIMING_INFO
         if reasons:
             win["verdict"] = V_RESOLUTION
             win["cause"] = sorted(set(reasons))
@@ -2613,7 +2621,8 @@ class _Judge:
         ev = pts[k].acc - pts[i].acc
         pe = self.p_event(sub, i, k)
         allowance = ctx["g_event"] / US * pe + self.p.tolerance_fraction * ev
-        win = self._judge_span(sub, pts, i, k, ev, pe, allowance, None, None)
+        win = self._judge_span(sub, pts, i, k, ev, pe, allowance, None, None,
+                               decisive=kind == "decisive")
         # R113: the span and its two straddles are judged at the same
         # alignment offsets; it passes only at an offset where all three do.
         joint = win.pop("_pass")
