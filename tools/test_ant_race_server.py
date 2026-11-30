@@ -2696,5 +2696,140 @@ class TestFixRound5SpikeSweep(Base):
         self.assertEqual(done, self.RIDES)
 
 
+# ── fix round 6 (rulings R139-R141) ────────────────────────────────────────
+
+
+def srv_s(t):
+    return sim.server_us(sim.counts(t))
+
+
+def drop_checkpoints(a, b):
+    """A relay tamper dropping every checkpoint page received in [a, b) s."""
+    return dropper(lambda p, t: a <= t < b and p[0] == pv.PAGE_SESSION
+                   and not p[1] & 0x80)
+
+
+def moved_receipt(w, src, dst, joules, eid="E1"):
+    """(receipt, joules gained in `dst`) with `joules` of scored energy
+    moved from server span `src` to `dst` (seconds): the total over the
+    two is unchanged."""
+    fs = w.entrant(eid).feed
+    keep = fs.samples
+    (a, b), (c, d) = src, dst
+    s1 = with_spike(keep, srv_s(a), srv_s(b), -round(joules / (b - a)))
+    fs.samples = with_spike(s1, srv_s(c), srv_s(d), round(joules / (d - c)))
+    try:
+        rc = w.receipt(eid)
+        gain = srv.ScoredTrace(fs.samples, True).energy(srv_s(c), srv_s(d)) \
+            - srv.ScoredTrace(keep, True).energy(srv_s(c), srv_s(d))
+    finally:
+        fs.samples = keep
+    return rc, gain
+
+
+def line_ride(drop=None, power=None, decisive=None, lines=None, **kw):
+    pki = sim.make_pki()
+
+    def setup(w):
+        if decisive:
+            w.server.race.decisive = [(srv_s(a), srv_s(b), t)
+                                      for a, b, t in decisive]
+        if lines:
+            w.server.race.lines = [srv_s(x) for x in lines]
+    up = {"tamper": drop_checkpoints(*drop)} if drop else {}
+    return race([sim.RiderSpec("E1", identity=pki.device(), up=up,
+                               power=power, **kw)],
+                gun=200, finish=1000, pki=pki, run=1200, setup=setup)
+
+
+class TestFixRound6Decisive(Base):
+    """R139 (round-5 security review, HIGH): the relay drops the
+    checkpoints around a decisive line, so one 28 s interval holds it and
+    scored energy moved across the line inside it is seen by no window;
+    with no required T the honest 16 s grid does the same. A decisive
+    window's timing test now adds both straddles' far-side bound, the
+    required T covers the straddle intervals, and a decisive straddle over
+    2 x T is "resolution not met (boundary)"."""
+
+    def test_R139_6kJ_moved_into_the_decisive_window_is_not_verified(self):
+        w = line_ride(drop=(578, 603), decisive=[(600, 700, 1)])
+        rc, gain = moved_receipt(w, (577, 599), (600.6, 603.4), 6000)
+        self.assertGreater(gain, 5900)
+        self.assertNotEqual(rc["decisive"][0]["verdict"], srv.V_VERIFIED)
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R139_a_pre_line_effort_credited_inside_is_not_verified(self):
+        w = line_ride(drop=(578, 603), decisive=[(600, 700, 1)],
+                      power=lambda t: 900 if 576 <= t < 600 else 250)
+        rc, gain = moved_receipt(w, (576.5, 599.5), (600.6, 603.4), 17000)
+        self.assertGreater(gain, 16900)
+        self.assertNotEqual(rc["decisive"][0]["verdict"], srv.V_VERIFIED)
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R139_a_straddle_over_2T_is_resolution_boundary(self):
+        rc = line_ride(drop=(578, 603),
+                       decisive=[(600, 700, 1)]).receipt("E1")
+        d = rc["decisive"][0]
+        st = d["straddles"][0]
+        self.assertEqual(st["seconds"], 28.0)
+        self.assertEqual(st["verdict"], srv.V_RESOLUTION)
+        self.assertTrue(st["cause"].startswith("boundary"))
+        self.assertEqual(d["verdict"], srv.V_RESOLUTION)
+        self.assertIn("boundary", d["cause"])
+
+    def test_R139_no_required_T_pre_line_effort_is_not_verified(self):
+        """Through the real scorer: 900 W genuinely ridden in the 8 s
+        before the line, reported as 250 W there and x3.97 after it."""
+        def tamper(line, t_s):
+            out = [line]
+            for f in (inflate(250 / 900, 592, 600),
+                      inflate(3.97, 600.5, 607.5)):
+                out = [y for x in out for y in f(x, t_s)]
+            return out
+        w = line_ride(decisive=[(600, 700, None)],
+                      power=lambda t: 900 if 592 <= t < 600 else 250,
+                      legacy={"tamper": tamper})
+        rc = w.receipt("E1")
+        d = rc["decisive"][0]
+        self.assertNotEqual(d["verdict"], srv.V_VERIFIED, d["straddles"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R139_an_honest_window_at_T16_is_resolution_not_met(self):
+        """The accepted consequence: no required T, the 16 s grid's
+        straddles cannot meet the inflation a decisive window must
+        detect."""
+        rc = line_ride(decisive=[(600, 700, None)]).receipt("E1")
+        d = rc["decisive"][0]
+        self.assertEqual(d["verdict"], srv.V_RESOLUTION)
+        self.assertIn("timing", d["cause"])
+        self.assertGreater(d["boundary_gap_j"], 0)
+        self.assertTrue(rc["eligibility"]["eligible"])
+
+    def test_R139_an_honest_300s_window_at_required_T4_is_verified(self):
+        rc = line_ride(decisive=[(500, 800, 1)]).receipt("E1")
+        d = rc["decisive"][0]
+        self.assertEqual(d["verdict"], srv.V_VERIFIED, d.get("cause"))
+        self.assertTrue(rc["origin"]["scored_power_verified"])
+
+    def test_R139_the_required_T_covers_the_straddle_intervals(self):
+        """The first point inside the window still under the old T: the
+        inner-points check (from the second point on) missed it."""
+        from unittest import mock
+        w = line_ride(decisive=[(500, 800, 1)])
+        orig = srv._Judge.chains
+
+        def chains(judge):
+            cs = orig(judge)
+            for c in cs:
+                i = judge.first_after(c.points, srv_s(500))
+                c.points[i].t_code = 3
+            return cs
+        with mock.patch.object(srv._Judge, "chains", chains):
+            rc = w.receipt("E1")
+        d = rc["decisive"][0]
+        self.assertEqual(d["verdict"], srv.V_RESOLUTION)
+        self.assertTrue(any("required T" in c for c in d["cause"]))
+
+
 if __name__ == "__main__":
     unittest.main()

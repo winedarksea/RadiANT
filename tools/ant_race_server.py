@@ -2678,9 +2678,12 @@ class _Judge:
                                 None, extra=extra)
 
     def _judge_span(self, ctx, pts, i, k, ev, pe, allowance, clip_a,
-                    clip_b, decisive=False, extra=None) -> dict:
+                    clip_b, decisive=False, extra=None,
+                    boundary_gap=0.0) -> dict:
         """`extra`: per offset, the race-side excess of the straddles this
-        window meets at that offset (R113, R124), counted as scored."""
+        window meets at that offset (R113, R124), counted as scored.
+        `boundary_gap`: a decisive window's straddles' far-side bound,
+        which its timing test adds (R139)."""
         p, trace = self.p, self.trace
         offs = ctx["offs"]
         pa, pb = pts[i], pts[k]
@@ -2760,7 +2763,10 @@ class _Judge:
         us = [self.u_us(pa), self.u_us(pb)]
         if None in us or max(us) > p.resolution_u_s * US:
             reasons.append("placement u")                       # R92
-        if allowance + (smax - smin) > p.detect_fraction * ev:
+        if boundary_gap:
+            win["boundary_gap_j"] = round(boundary_gap, 1)
+        if allowance + (smax - smin) + boundary_gap > \
+                p.detect_fraction * ev:
             # R117: the inflation policy must be able to detect is stated
             # for decisive windows only; elsewhere a timing shortfall is
             # reported and decides nothing.
@@ -2789,7 +2795,9 @@ class _Judge:
         edges = [a] + lines + ([b] if b is not None else [])
         out = []
         for x, y in zip(edges, edges[1:]):
-            out.append(self.span_between(ctx, pts, x, y, "segment"))
+            row = self.span_between(ctx, pts, x, y, "segment")
+            row.pop("_t_span", None)
+            out.append(row)
         return out
 
     def decisive(self, ctx, pts) -> list:
@@ -2800,10 +2808,13 @@ class _Judge:
         if not ctx.get("offs"):
             return out
         for start, end, t_code in self.s.race.decisive:
-            row = self.span_between(ctx, pts, start, end, "decisive")
+            row = self.span_between(ctx, pts, start, end, "decisive", t_code)
             row["required_t_code"] = t_code
-            if t_code is not None and row.get("i") is not None:
-                codes = {q.t_code for q in pts[row["i"] + 1:row["k"] + 1]
+            lo_, hi_ = row.pop("_t_span", (None, None))
+            if t_code is not None and lo_ is not None:
+                # R139: the required T holds over the two straddle
+                # intervals as well as the points inside.
+                codes = {q.t_code for q in pts[lo_ + 1:hi_ + 1]
                          if q.t_code is not None}
                 if codes != {t_code}:
                     row["verdict"] = V_RESOLUTION
@@ -2812,10 +2823,14 @@ class _Judge:
             out.append(row)
         return out
 
-    def span_between(self, ctx, pts, x, y, kind) -> dict:
+    def span_between(self, ctx, pts, x, y, kind, t_code=None) -> dict:
         """A span between two lines (a segment, a decisive window): judged
         over the points certainly inside it, with the intervals holding its
-        two lines judged on their own (R90, R94)."""
+        two lines judged on their own (R90, R94). The span reports its
+        straddles' far-side bound. A decisive window's
+        timing test adds that bound, and a decisive straddle longer than
+        2 x the required T (the T in effect when none is required) is
+        "resolution not met" (R139)."""
         i, k = self.first_after(pts, x), self.last_before(pts, y)
         row = {"kind": kind, "from_us": x, "to_us": y}
         if i is None or k is None or k <= i:
@@ -2833,24 +2848,45 @@ class _Judge:
         ev = pts[k].acc - pts[i].acc
         pe = self.p_event(sub, i, k)
         allowance = ctx["g_event"] / US * pe + self.p.tolerance_fraction * ev
+        dec = kind == "decisive"
+        raw = []
+        for lo_, hi_, line, name in ((ib, i, x, "start"),
+                                     (k, ka, y, "finish")):
+            if lo_ is None or hi_ is None or lo_ >= hi_:
+                raw.append((None, {"line": name, "at": line,
+                                   "verdict": V_RESOLUTION,
+                                   "cause": "no verified point beyond the "
+                                   "line"}, hi_))
+            else:
+                raw.append((self.straddle(ctx, pts, lo_, hi_, line, name),
+                            None, hi_))
+        live = [bd for bd, _f, _h in raw if bd is not None]
+        far = sum(bd["far_max_j"] for bd in live)
         win = self._judge_span(sub, pts, i, k, ev, pe, allowance, None, None,
-                               decisive=kind == "decisive")
+                               decisive=dec,
+                               boundary_gap=far if dec else 0.0)
         # R113: the span and its two straddles are judged at the same
         # alignment offsets; it passes only at an offset where all three do.
         joint = win.pop("_pass")
         bds = []
-        for lo_, hi_, line, name in ((ib, i, x, "start"),
-                                     (k, ka, y, "finish")):
-            if lo_ is None or hi_ is None or lo_ >= hi_:
-                bds.append({"line": name, "at": line,
-                            "verdict": V_RESOLUTION,
-                            "cause": "no verified point beyond the line"})
-            else:
-                bd = self.straddle(ctx, pts, lo_, hi_, line, name)
-                joint = joint & self.judge_straddle(ctx, bd, offs)
-                bds.append(_public(bd))
+        for bd, fixed, hi_ in raw:
+            if bd is None:
+                bds.append(fixed)
+                continue
+            joint = joint & self.judge_straddle(ctx, bd, offs)
+            if dec:
+                t_s = pv.T_CODE_SECONDS[t_code if t_code is not None
+                                        else self.t_code_at(pts, hi_)]
+                if bd["seconds"] > 2 * t_s and bd["verdict"] in (
+                        V_VERIFIED, V_LATE, V_UNVERIFIED_SOURCE):
+                    bd["verdict"] = V_RESOLUTION
+                    bd["cause"] = ("boundary: a %.0f s straddle, over 2 x "
+                                   "T (%g s)" % (bd["seconds"], t_s))
+            bds.append(_public(bd))
         win.update(row)
         win["i"], win["k"] = i, k
+        win["_t_span"] = (ib if ib is not None else i,
+                          ka if ka is not None else k)
         win["straddles"] = bds
         vs = [b_["verdict"] for b_ in bds]
         judged = (V_VERIFIED, V_LATE, V_UNVERIFIED_SOURCE, V_UNDER,
