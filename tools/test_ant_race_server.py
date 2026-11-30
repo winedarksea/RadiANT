@@ -3509,5 +3509,127 @@ class TestFixRound7bR148Clarified(Base):
         self.assertFalse(rc["eligibility"]["eligible"])
 
 
+# ── fix round 7c (R148 clarified further, d-g) ─────────────────────────────
+
+
+def tight_policy(**kw):
+    return srv.RacePolicy(settings=srv.SettingsPolicy(dev_norm_range=(0, 5)),
+                          **kw)
+
+
+def dev_norm_excursion(w, a, b):
+    r = w.riders["E1"]
+    w.at_time(a, lambda: r.device.dev_norm(r.device_at(), 9))
+    w.at_time(b, lambda: r.device.dev_norm(r.device_at(), 3))
+
+
+def bridged_ride(out_a, out_b, gun, fin, exc=None, pol=None):
+    """An outage from out_a to out_b: the session is lost and a successor
+    joins the chain through a bridge (the round-7b security review's F1
+    ride)."""
+    pki = sim.make_pki()
+
+    def setup(w):
+        r = w.riders["E1"]
+        w.at_time(out_a, r.disconnect)
+        w.at_time(out_b, r.connect)
+        if exc:
+            dev_norm_excursion(w, *exc)
+    return race([sim.RiderSpec("E1", identity=pki.device())], gun=gun,
+                finish=fin, pki=pki, run=fin + 800, setup=setup,
+                policy=pol).receipt("E1")
+
+
+class TestFixRound7cBridgeAcrossTheGun(Base):
+    """R148 clarified (d) (round-7b security review, HIGH). The
+    predecessor's verified points all arrive before the gun (the relay
+    goes quiet), the device keeps that session alive into the race, it is
+    never closed, and the successor opens after the gun and joins by a
+    bridge that coverage() credits. race_cover() ended the predecessor at
+    its last arrival, so the ride stayed eligible with an in-race dev_norm
+    excursion hidden. Bridged race time now belongs to the predecessor,
+    and a lost session lives to the device-hold bound."""
+
+    def test_R148d_hidden_dev_norm_excursion_is_not_eligible(self):
+        rc = bridged_ride(190, 610, 200, 1500, exc=(205, 600),
+                          pol=tight_policy())
+        self.assertEqual([s["closure"] for s in rc["sessions"]],
+                         [srv.V_NO_CLOSURE, "closed"])
+        self.assertTrue(rc["calibration"]["sessions"][0]["race"])
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R148d_default_policy_is_not_eligible(self):
+        rc = bridged_ride(190, 610, 200, 1500)
+        self.assertFalse(rc["eligibility"]["eligible"])
+
+    def test_R148d_nearly_the_whole_race_bridged_is_not_eligible(self):
+        rc = bridged_ride(190, 1440, 200, 1500, exc=(205, 1400),
+                          pol=tight_policy())
+        self.assertFalse(rc["eligibility"]["eligible"])
+
+    def test_R148d_verified_start_required_is_not_eligible(self):
+        rc = bridged_ride(190, 610, 200, 1500, exc=(205, 600),
+                          pol=tight_policy(require_verified_start=True))
+        self.assertFalse(rc["eligibility"]["eligible"])
+
+    def test_R148d_slot_pages_dropped_device_session_alive(self):
+        """No outage: only slot 0's session pages are dropped uplink from
+        10 s before the gun, keepalives still reach the device, which
+        keeps that session alive into the race (the review's p51 B)."""
+        pki = sim.make_pki()
+
+        def drop0(p, t):
+            return t >= 190 and p[0] == pv.PAGE_SESSION and \
+                (p[1] >> 6) & 1 == 0
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                up={"tamper": dropper(drop0)})],
+                 gun=200, finish=1500, pki=pki, run=2300,
+                 setup=lambda w: dev_norm_excursion(w, 205, 480),
+                 policy=tight_policy())
+        rc = w.receipt("E1")
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R148d_the_bridge_alone_reaches_the_race(self):
+        """Lost at 80 s, so the device could hold that session only to
+        about 400 s; the successor opens after the 700 s gun. Only the
+        bridge reaches race time, and its race time is the
+        predecessor's."""
+        rc = bridged_ride(80, 760, 700, 1300)
+        self.assertEqual([s["closure"] for s in rc["sessions"]],
+                         [srv.V_NO_CLOSURE, "closed"])
+        self.assertTrue(rc["calibration"]["sessions"][0]["race"])
+        self.assertFalse(rc["eligibility"]["eligible"])
+
+    def test_R148d_a_lost_session_lives_to_the_device_hold_bound(self):
+        """No bridge: the device reboots in an outage from 180 s, so the
+        successor starts a new chain. The lost session's points end
+        before the 200 s gun, but the device could hold it ~300 s after
+        its last confirmed accept: it covers race time."""
+        pki = sim.make_pki()
+
+        def setup(w):
+            r = w.riders["E1"]
+            w.at_time(180, r.disconnect)
+            w.at_time(300, r.reboot)
+            w.at_time(330, r.connect)
+        rc = race([sim.RiderSpec("E1", identity=pki.device())], gun=200,
+                  finish=1000, pki=pki, run=1800, setup=setup).receipt("E1")
+        self.assertEqual(len(rc["chains"]), 2)
+        self.assertEqual(rc["sessions"][0]["closure"], srv.V_NO_CLOSURE)
+        self.assertTrue(rc["calibration"]["sessions"][0]["race"])
+        self.assertFalse(rc["eligibility"]["eligible"])
+
+    def test_R148d_control_lost_and_reopened_before_the_gun(self):
+        rc = bridged_ride(80, 460, 700, 1200)
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+        self.assertTrue(rc["origin"]["scored_power_verified"])
+
+    def test_R148d_control_outage_inside_the_race(self):
+        rc = bridged_ride(500, 920, 200, 1500)
+        self.assertFalse(rc["eligibility"]["eligible"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -3190,17 +3190,22 @@ class _Judge:
                          "property of the authenticated device trace"}
 
     def race_cover(self) -> dict:
-        """R148 (clarified a): {index: the session covers race time} for
+        """R148 (clarified a, d): {index: the session covers race time} for
         every session with a verified opening statement. A session's
         coverage is its own life: from the earliest placement of its own
         verified points (its creation when none is placed) to the latest
-        (or the latest arrival, which is no earlier), and to now while it
-        is live. It is never cut at another session's creation, so a
-        concurrent slot, an abandoned or decoy opening or a paced
-        re-opening cannot shorten it. With no gun the race starts with the
-        ride; with no finish or end it runs on (R121)."""
+        (or the latest arrival, which is no earlier). Without a verified
+        close it runs on to now while the session is live, and otherwise
+        to the latest moment the device could still hold it (the life
+        bound of device_hold_bounds); a closed session ends with its own
+        points. Race time a chain credits through a bridge belongs to the
+        session before the bridge, up to the bridge point. Coverage is
+        never cut at another session's creation, so a concurrent slot, an
+        abandoned or decoy opening or a paced re-opening cannot shorten
+        it. With no gun the race starts with the ride; with no finish or
+        end it runs on (R121)."""
         a, b = self.race_span()
-        out = {}
+        span = {}
         for r in self.st.sessions:
             vs = r.vs
             if vs.opening is None:
@@ -3212,11 +3217,22 @@ class _Judge:
             ends = [x for q in pts for x in (q.place("hi"), q.arrival)
                     if x is not None]
             end = max(ends + [start])
-            if r.ended is None and vs.state != "ended":
-                end = max(end, self.now)
-            out[r.index] = not ((b is not None and start >= b) or
-                                (a is not None and end < a))
-        return out
+            if vs.close is None:
+                if r.ended is None and vs.state != "ended":
+                    end = max(end, self.now)
+                else:
+                    end = max(end, device_hold_bounds(r, self.p,
+                                                      self.st.rt_us)[0])
+            span[r.index] = [start, end]
+        for c in self.chains():
+            for q0, q in zip(c.points, c.points[1:]):
+                if q.kind == "bridge" and q0.session in span:
+                    hi = q.place("hi")
+                    at = max(x for x in (hi, q.arrival) if x is not None)
+                    span[q0.session][1] = max(span[q0.session][1], at)
+        return {i: not ((b is not None and start >= b) or
+                        (a is not None and end < a))
+                for i, (start, end) in span.items()}
 
     def unclosed(self) -> dict:
         """R148: the sessions with a verified opening statement and no
