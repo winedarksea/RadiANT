@@ -129,6 +129,7 @@ V_CLOCK = "clock out of policy"
 V_NO_CLOSURE = "no closure"
 V_UNSCORED = "unscored"            # (S5) R42/R44: ineligible, never a pass
 V_PENDING = "pending"              # the feed has not reached the window yet
+V_NO_PROVENANCE = "no provenance"  # 12.3.13: six probes went unanswered
 
 
 # ── Policy (provisional, 12.5) ─────────────────────────────────────────────
@@ -512,6 +513,9 @@ class EntrantState:
         self.probe_at = None
         self.no_provenance = False
         self.no_provenance_at = 0
+        self.no_provenance_standing = False   # R116: the receipt's verdict
+        self.probe_failures = 0               # R116: failed probe results
+        self.probe_failed_at = None
         self.cert_wanted = cfg.cert is None
         self.partials = {}                    # (kind, toggle) -> Partial
         self.completed = {}                   # (kind, toggle) -> frames
@@ -660,8 +664,11 @@ class RaceServer:
         st.rx_last_seq = -1
         # R98: "no provenance" clears on a new hello.
         st.no_provenance = False
+        st.no_provenance_standing = False
         st.probes = 0
         st.probe_at = None
+        st.probe_failures = 0
+        st.probe_failed_at = None
         self._lost_sends(st, now)
         if st.outages and st.outages[-1][1] is None:
             st.outages[-1][1] = now
@@ -749,14 +756,18 @@ class RaceServer:
                              else now - req.issued)
         if rec.result == "acked":
             req.acked.add(idx)
+            if req.purpose == "cert":
+                st.probe_failures = 0
         else:
             req.failed[idx] = req.failed.get(idx, 0) + 1
             if req.purpose == "cert" and st.probes > 0 and \
                     not getattr(req, "uncounted", False):
                 # R98: a probe the link layer never delivered is not
-                # silence from the device.
+                # silence from the device. R116: it is paced, though.
                 req.uncounted = True
                 st.probes -= 1
+                st.probe_failures += 1
+                st.probe_failed_at = now
 
     # ── issuing frames ───────────────────────────────────────────────────
 
@@ -962,8 +973,16 @@ class RaceServer:
             else max(st.probe_at or 0, last.result_at)
         if since is not None and now - since < self.p.probe_gap_s * US:
             return
+        if st.probe_failures >= self.p.probe_count:
+            # R116: a round of probes the relay reports failed waits the
+            # policy's re-probe time, as a silent round does; never every
+            # 2 s.
+            if now - st.probe_failed_at < self.p.reprobe_s * US:
+                return
+            st.probe_failures = 0
         if st.probes >= self.p.probe_count:
             st.no_provenance = True
+            st.no_provenance_standing = True
             st.no_provenance_at = now
             st.note(now, "no provenance", st.probes)
             return
@@ -988,6 +1007,8 @@ class RaceServer:
         chain = self.trust.check_chain(obj, self.race.unix_s(now),
                                        serving=st.cfg.channel.channel_id())
         st.certs_seen.append((now, obj, chain))
+        st.no_provenance_standing = False
+        st.probe_failures = 0
         st.note(now, "certificate", (chain.accepted, chain.verdict))
         if st.obj_req is not None and st.obj_req.purpose == "cert":
             st.obj_req.done = True
@@ -3009,6 +3030,11 @@ class _Judge:
                         "revoked_after": revoked[c.fp.hex()]}
                        for c in chains],
             "ready": ready,
+            # R116: the "no provenance" verdict (12.3.13) while it stands.
+            "provenance": {"verdict": V_NO_PROVENANCE
+                           if st.no_provenance_standing else None,
+                           "at": st.no_provenance_at
+                           if st.no_provenance_standing else None},
             "coverage": cov,
             "energy_coverage": self.energy_coverage(),
             "calibration": cal,
