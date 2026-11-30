@@ -43,6 +43,7 @@
 #define SUB_KEEPALIVE 0u
 #define SUB_CLOSE     1u
 #define SUB_SET_T     2u
+#define SUB_SPARE     3u
 
 #define NOTICE_STATE  0u
 #define NOTICE_TCH    1u
@@ -97,21 +98,8 @@ struct sess {
 static struct sess ss[SLOT_ARRAY];
 static const struct radiant_sec_prov_session_port *port;
 
-#if defined(CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS)
-static uint32_t test_idle;
-static uint32_t test_life;
-#define IDLE_COUNTS (test_idle != 0u ? test_idle : RADIANT_SEC_PROV_IDLE_COUNTS)
-#define LIFE_COUNTS (test_life != 0u ? test_life : RADIANT_SEC_PROV_LIFETIME_COUNTS)
-
-void radiant_sec_prov_session_test_timeouts(uint32_t idle_counts, uint32_t lifetime_counts)
-{
-	test_idle = idle_counts;
-	test_life = lifetime_counts;
-}
-#else
 #define IDLE_COUNTS RADIANT_SEC_PROV_IDLE_COUNTS
 #define LIFE_COUNTS RADIANT_SEC_PROV_LIFETIME_COUNTS
-#endif
 
 /* ── Small helpers ─────────────────────────────────────────────────────── */
 
@@ -597,10 +585,12 @@ void radiant_sec_prov_session_poll(uint32_t now_ms)
 				s->flags = F_TERM_OUT;
 			}
 			if ((s->flags & F_TERM_OUT) != 0u && radiant_sec_prov_page_queued(i) == 0u) {
-				/* Its last copy is out: the slot is free (12.1.10). */
-				unsigned int key = plock();
+				/* Its last copy is out: the slot is free (12.1.10). The
+				 * core call stays outside the glue's spinlock. */
+				unsigned int key;
 
 				radiant_sec_prov_slot_terminal_sent(i);
+				key = plock();
 				sess_clear(s);
 				punlock(key);
 			}
@@ -638,10 +628,12 @@ void radiant_sec_prov_session_signed(uint32_t now_ms, uint8_t slot,
 	/* R72: vouch since open and the dev_norm range start from the fold of
 	 * this manifest's tick on, read in this api_lock hold. */
 	if (!port->statement_hist(&s->h, port->user)) {
-		s->h.vouch = man[RADIANT_SEC_PROV_MAN_VOUCH];
+		/* No fold from the port: the opening manifest's own state. */
+		s->h.vouch = 0u;
 		s->h.dn_low = -128;
 		s->h.dn_high = -128;
 		s->h.dn_unavailable = false;
+		fold(&s->h, man[RADIANT_SEC_PROV_MAN_VOUCH], (int8_t)man[RADIANT_SEC_PROV_MAN_DEV_NORM]);
 	}
 	/* A boundary latched while the statement was being signed, with an
 	 * epoch the manifest does not carry: the session exists from the
@@ -823,7 +815,6 @@ static void set_t(uint8_t i, uint8_t r, uint32_t n, uint64_t now)
 			eff = next_grid(now_tick, code);
 		}
 	}
-	code = (refused != 0u) ? code : r;
 	keep = min_code(s);
 	punlock(key);
 
@@ -852,7 +843,7 @@ static void close_session(uint8_t i, uint32_t n, uint32_t now_ms)
 	const struct radiant_sec_key *k = radiant_sec_prov_slot_k_d2v(i);
 	uint8_t tag[RADIANT_SEC_BLOCK_BYTES];
 	uint32_t dt = 0u, acc = 0u;
-	uint16_t epoch;
+	uint16_t epoch = 0u;
 	unsigned int key;
 	int rc;
 
@@ -877,9 +868,10 @@ static void close_session(uint8_t i, uint32_t n, uint32_t now_ms)
 	sessions_open_update();
 	punlock(key);
 
-	epoch = (uint16_t)(man[RADIANT_SEC_PROV_MAN_EPOCH] |
-			   (man[RADIANT_SEC_PROV_MAN_EPOCH + 1u] << 8));
 	if (rc == 0) {
+		/* The manifest is written only by a close latch that succeeded. */
+		epoch = (uint16_t)(man[RADIANT_SEC_PROV_MAN_EPOCH] |
+				   (man[RADIANT_SEC_PROV_MAN_EPOCH + 1u] << 8));
 		rc = echo_page(s->reply[0], i, n, dt);
 	}
 	if (rc == RADIANT_SEC_OK) {
@@ -962,6 +954,11 @@ bool radiant_sec_prov_session_ctl(uint32_t now_ms, uint8_t slot,
 	s = &ss[slot];
 	sub_op = (f[3] >> 5) & 0x03u;
 	t_code = (f[3] >> 3) & 0x03u;
+	if (sub_op == SUB_SPARE) {
+		/* The spare sub-op: dropped before any MAC, with no reply and no
+		 * charge (12.1.10), here as well as in the core. */
+		return false;
+	}
 	if (st == RADIANT_SEC_PROV_SLOT_HELD && s->st == RADIANT_SEC_PROV_SESS_HELD) {
 		held(now_ms, slot, f, sub_op, t_code);
 		return true;
@@ -977,7 +974,7 @@ bool radiant_sec_prov_session_ctl(uint32_t now_ms, uint8_t slot,
 	 * always within n_last + 8 for three bits; a candidate of 0xFFFFFFFF
 	 * or above is never evaluated (R69). */
 	n = s->n_last + 1u + ((uint32_t)((f[3] & K_C_MASK) - (s->n_last + 1u)) & K_C_MASK);
-	if (n < s->n_last || n > s->n_last + WINDOW || n >= COUNTER_TERMINAL) {
+	if (n < s->n_last || n - s->n_last > WINDOW || n >= COUNTER_TERMINAL) {
 		return true;
 	}
 	if (!verify(radiant_sec_prov_slot_k_v2d(slot), f, slot, sub_op, t_code, n)) {
