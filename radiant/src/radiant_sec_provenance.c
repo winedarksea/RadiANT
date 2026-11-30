@@ -52,6 +52,15 @@
  * since this boot, +1 each"). One define, so the frozen vectors can pin it. */
 #define STMT_CTR_FIRST 1u
 
+/* The RESEND cap (12.3.10). A test image may override it (the frozen
+ * vectors' params, radiant_sec_prov_test_resend_max()). */
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS)
+static uint32_t test_resend_max = CONFIG_RADIANT_SEC_PROVENANCE_RESEND_MAX;
+#define RESEND_MAX test_resend_max
+#else
+#define RESEND_MAX ((uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_RESEND_MAX)
+#endif
+
 /* ── Labels (12.1.2) ───────────────────────────────────────────────────── */
 
 static const char *const label_text[RADIANT_SEC_PROV_LABEL_COUNT] = {
@@ -238,6 +247,9 @@ static struct {
 
 	/* Jobs. */
 	bool     job_waiting;
+	/* The waiting job already failed once and is its own retry (ruling
+	 * R83): a second failure leaves the request unanswered. */
+	bool     job_retried;
 	bool     job_running;
 	struct job_req job;
 	bool     close_waiting[SLOT_ARRAY];
@@ -1384,6 +1396,7 @@ static void queue_job(enum radiant_sec_prov_job_kind kind, uint8_t slot, uint8_t
 	s.job.req = req;
 	memcpy(s.job.data, data, len);
 	s.job_waiting = true;
+	s.job_retried = false;
 	radiant_sec_prov_job_hint = 1u;
 	radiant_sec_prov_port_job_signal();
 }
@@ -1467,7 +1480,7 @@ static void on_resend(uint32_t now, const uint8_t f[8])
 	 * not be deniable by four unauthenticated frames. The request-frame
 	 * bucket still limits those RESENDs. */
 	if (x->kind != RADIANT_SEC_PROV_KIND_CLOSE &&
-	    x->resends >= CONFIG_RADIANT_SEC_PROVENANCE_RESEND_MAX) {
+	    x->resends >= RESEND_MAX) {
 		/* The detail is the seconds until a retry can succeed,
 		 * saturating at 255 (12.3.5). The cap is per object and never
 		 * refills, so no RESEND of this object can succeed again: 255. A
@@ -1820,6 +1833,7 @@ int radiant_sec_prov_job_begin(uint32_t now_ms, struct radiant_sec_prov_job *job
 				slot_free(slot);
 			}
 			s.job_waiting = false;
+			s.job_retried = false;
 			s.stats.job_failures++;
 			update_hint();
 			return rc;
@@ -1833,6 +1847,7 @@ int radiant_sec_prov_job_begin(uint32_t now_ms, struct radiant_sec_prov_job *job
 				slot_free(slot);
 			}
 			s.job_waiting = false;
+			s.job_retried = false;
 			s.stats.manifest_refused++;
 			update_hint();
 			return RADIANT_SEC_EINVAL;
@@ -1907,6 +1922,7 @@ void radiant_sec_prov_job_abandon(void)
 			slot_free(s.job.slot);
 		}
 		s.job_waiting = false;
+		s.job_retried = false;
 		s.stats.job_failures++;
 		update_hint();
 	}
@@ -2025,9 +2041,11 @@ static void finish_close(uint32_t now, struct radiant_sec_prov_job *job)
 	}
 	if (job->rc != RADIANT_SEC_OK) {
 		s.stats.job_failures++;
-		/* A close is never refused: try again, a bounded number of
-		 * times; then the slot is ended without one. */
-		if (++sl->close_retries < 3u) {
+		/* Ruling R83: the failed signature consumed its counter value;
+		 * the close is signed again once, at once, with the next value
+		 * (close_waiting stays set). If that fails too the slot is ended
+		 * without one. */
+		if (++sl->close_retries < 2u) {
 			radiant_sec_prov_port_job_signal();
 			return;
 		}
@@ -2068,12 +2086,23 @@ void radiant_sec_prov_job_finish(uint32_t now_ms, struct radiant_sec_prov_job *j
 	case RADIANT_SEC_PROV_JOB_STATEMENT: {
 		uint8_t obj[RADIANT_SEC_PROV_OBJ_PLAIN_BYTES];
 
-		s.job_waiting = false;
 		s.job_running = false;
 		if (job->rc != RADIANT_SEC_OK) {
 			s.stats.job_failures++;
+			if (!s.job_retried) {
+				/* Ruling R83: the failed signature consumed its
+				 * counter value; the same request is signed again
+				 * once, at once, with the next value. */
+				s.job_retried = true;
+				radiant_sec_prov_port_job_signal();
+				break;
+			}
+			s.job_waiting = false;
+			s.job_retried = false;
 			break;
 		}
+		s.job_waiting = false;
+		s.job_retried = false;
 		sig_spent(now_ms);
 		/* manifest || signature (12.1.6). */
 		memcpy(obj, job->tbs + TBS_PLAIN_MAN, RADIANT_SEC_PROV_MANIFEST_BYTES);
@@ -2085,8 +2114,21 @@ void radiant_sec_prov_job_finish(uint32_t now_ms, struct radiant_sec_prov_job *j
 		break;
 	}
 	case RADIANT_SEC_PROV_JOB_OPEN:
-		s.job_waiting = false;
 		s.job_running = false;
+		if (job->rc != RADIANT_SEC_OK && job->rc != RADIANT_SEC_EINVAL &&
+		    !s.job_retried &&
+		    s.slots[job->slot].state == RADIANT_SEC_PROV_SLOT_OPENING) {
+			/* Ruling R83, as a statement: once more, at once, with the
+			 * next counter value; the slot stays OPENING. (EINVAL is
+			 * the worker's curve check, a malformed key, not a failed
+			 * signature.) */
+			s.stats.job_failures++;
+			s.job_retried = true;
+			radiant_sec_prov_port_job_signal();
+			break;
+		}
+		s.job_waiting = false;
+		s.job_retried = false;
 		finish_open(now_ms, job);
 		break;
 	case RADIANT_SEC_PROV_JOB_CLOSE:
@@ -2430,5 +2472,17 @@ uint32_t radiant_sec_prov_statement_counter(void)
 {
 	return s.stmt_ctr;
 }
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS)
+void radiant_sec_prov_test_resend_max(uint32_t max)
+{
+	test_resend_max = max;
+}
+
+void radiant_sec_prov_test_statement_counter(uint32_t ctr)
+{
+	s.stmt_ctr = ctr;
+}
+#endif
 
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE */

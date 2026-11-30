@@ -48,7 +48,7 @@ static uint8_t      dev_priv[RADIANT_SEC_PROV_PRIV_BYTES];
 static bool         det = true;
 static bool         det_known;
 
-#if defined(CONFIG_ZTEST)
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS)
 static bool    test_eph_set;
 static uint8_t test_eph[RADIANT_SEC_PROV_PRIV_BYTES];
 
@@ -353,7 +353,7 @@ static int seam_eph_ecdh(const uint8_t peer_xy[RADIANT_SEC_PROV_PUB_XY_BYTES],
 		return RADIANT_SEC_EINVAL;
 	}
 	pair_attr(&a, PSA_ALG_ECDH, PSA_KEY_USAGE_DERIVE);
-#if defined(CONFIG_ZTEST)
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS)
 	if (test_eph_set) {
 		test_eph_set = false;
 		st = psa_import_key(&a, test_eph, sizeof(test_eph), &id);
@@ -529,12 +529,30 @@ void radiant_sec_prov_crypto_key_unload(void)
 	SEAM_UNLOCK();
 }
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS)
+static uint32_t test_fail_signs;
+
+void radiant_sec_prov_crypto_test_fail_signs(uint32_t n)
+{
+	test_fail_signs = n;
+}
+#endif
+
 int radiant_sec_prov_crypto_sign(const uint8_t *msg, size_t len,
 				 uint8_t sig[RADIANT_SEC_PROV_SIG_BYTES])
 {
 	int rc;
 
 	SEAM_LOCK();
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS)
+	if (test_fail_signs > 0u) {
+		/* A real failure, as a backend's would be: nothing signed. */
+		test_fail_signs--;
+		zero(sig, RADIANT_SEC_PROV_SIG_BYTES);
+		SEAM_UNLOCK();
+		return RADIANT_SEC_ESTATE;
+	}
+#endif
 	rc = seam_sign(msg, len, sig);
 	SEAM_UNLOCK();
 	return rc;

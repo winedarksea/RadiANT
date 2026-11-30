@@ -29,5 +29,7 @@ target_sources(app PRIVATE
   # self-test touches no flash and no radio.
   "${CMAKE_CURRENT_SOURCE_DIR}/../fake_nvm.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/../fake_radio.c"
+  # Frozen vector set 1 (generated prov_set1_vectors.h), as radiant/tests.
+  "${CMAKE_CURRENT_SOURCE_DIR}/../prov_set1_runner.c"
 )
 target_include_directories(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
