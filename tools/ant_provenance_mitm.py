@@ -7,29 +7,37 @@ directly: unaltered passes, +10 % power fails").
 
     python tools/ant_provenance_mitm.py --inflate 10 < in.txt > out.txt
 
-THIS IS THE MINIMAL VERSION: the message transforms and an offline filter.
-It sits where a rider-side attacker sits - on the serial stream between the
-ANT stick and the relay (docs/radiant-security.md 12.4: the relay and the
-game client are untrusted) - and can do exactly what such an attacker can:
+THIS IS THE MINIMAL VERSION (ruling R130): a few message transforms and an
+offline filter over a recorded serial stream, nothing live. It models the
+place a rider-side attacker sits - the serial stream between the ANT stick
+and the relay (docs/radiant-security.md 12.4: the relay and the game client
+are untrusted) - but implements only these transforms of what such an
+attacker could do:
 
   * inflate the legacy power the scorer reads (Bicycle Power page 0x10 and
     FE-C page 25: instantaneous power scaled, the accumulated power
     re-accumulated from scaled increments so the stream stays consistent);
-  * drop or alter provenance session pages (page 0xF5) and request frames
-    (page 0xF6) in either direction.
+  * drop every provenance session page (page 0xF5) the stick reports from
+    the device, or flip one bit of each one's tag;
+  * drop every request frame (page 0xF6) the host sends the stick.
 
-What it cannot do is the point of section 12: forge a checkpoint, notice,
-echo, final page or signed close (it holds no key), so the verified energy
-stays the device's while the scored energy is inflated, and the race
-server's comparison (12.2.7) finds the mismatch. A dropped or altered
-session page can only cost the rider verification (12.6), never give it.
+Nothing else: no replay, delay or reordering, no selective or partial
+drops, no forged or altered request frames, no change to pages in the other
+direction. The live stick-to-relay bridge and the bench item 7 scenario
+scripts are phase C's (package 7b), where hardware can test them.
+
+What no attacker on that stream can do is the point of section 12: forge a
+checkpoint, notice, echo, final page or signed close (it holds no key), so
+the verified energy stays the device's while the scored energy is inflated,
+and the race server's comparison (12.2.7) finds the mismatch. A dropped or
+altered session page can only cost the rider verification (12.6), never
+give it.
 
 Input and output: one ANT serial message per line, prefixed with its
 direction - "d <hex>" from the dongle to the host (what the stick reports
 it received from the device), "h <hex>" from the host to the dongle (what
 the relay sends, including the acknowledged request frames). Messages are
-re-framed with a fresh checksum when changed. A live bridge between a
-stick and a relay is not part of this version (see the package report).
+re-framed with a fresh checksum when changed.
 
 Standard library only, plus the sibling modules.
 """
