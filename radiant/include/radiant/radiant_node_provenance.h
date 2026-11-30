@@ -167,6 +167,32 @@ typedef void (*radiant_node_provenance_slot_open_fn)(uint32_t now_ms, uint8_t sl
 radiant_node_provenance_slot_open_fn
 radiant_node_provenance_set_slot_open_fn(radiant_node_provenance_slot_open_fn fn);
 
+/*
+ * The session layer's handlers behind radiant_sec_prov_port_session_signed()
+ * (the opening statement of a slot was signed: the session exists) and
+ * radiant_sec_prov_port_session_poll() (every housekeeping pass). Called
+ * under api_lock. NULL (the default) ignores them.
+ */
+typedef void (*radiant_node_provenance_session_signed_fn)(uint32_t now_ms, uint8_t slot,
+							   const uint8_t manifest[54],
+							   uint8_t t_code);
+radiant_node_provenance_session_signed_fn
+radiant_node_provenance_set_session_signed_fn(radiant_node_provenance_session_signed_fn fn);
+
+typedef void (*radiant_node_provenance_session_poll_fn)(uint32_t now_ms);
+radiant_node_provenance_session_poll_fn
+radiant_node_provenance_set_session_poll_fn(radiant_node_provenance_session_poll_fn fn);
+
+/*
+ * Install (true) or remove (false) the session layer
+ * (radiant_sec_prov_session.h, package 7a) behind all six handlers above:
+ * session control, the duplicate check, slot open, close expiry, signed and
+ * poll. The measurement side attaches its port to the session layer
+ * itself (radiant_sec_prov_session_attach(); apps/common/prov_glue.c does
+ * both when it starts serving).
+ */
+void radiant_node_provenance_use_session_layer(bool on);
+
 #if defined(CONFIG_INIT_STACKS) && defined(CONFIG_THREAD_STACK_INFO)
 /* The worker stack's never-used bytes (the hardware ztest's stack-margin
  * assert; phase C sizes CONFIG_RADIANT_SEC_PROVENANCE_STACK_SIZE from it). */

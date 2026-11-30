@@ -21,6 +21,7 @@
 #include <radiant/radiant_node_provenance.h>
 #include <radiant/radiant_profile_provenance.h>
 #include <radiant/radiant_sec.h>
+#include <radiant/radiant_sec_prov_session.h>
 
 #include "node_clock.h"
 #include "prov_glue.h"
@@ -180,6 +181,141 @@ const struct radiant_profile_fec_tx_ext prov_glue_fec_ext = {
 	.user = NULL,
 };
 
+/* ── The session layer (package 7a) ─────────────────────────────────────── */
+
+/* The measurement side's half of the session layer's port
+ * (radiant_sec_prov_session.h): this glue's spinlock, the device clock, and
+ * four calls the session layer makes with that lock held. */
+static unsigned int sess_lock(void *user)
+{
+	ARG_UNUSED(user);
+	return k_spin_lock(&lock).key;
+}
+
+static void sess_unlock(unsigned int k, void *user)
+{
+	k_spinlock_key_t key = { .key = k };
+
+	ARG_UNUSED(user);
+	k_spin_unlock(&lock, key);
+}
+
+static uint64_t sess_now(void *user)
+{
+	ARG_UNUSED(user);
+	return node_clock_now();
+}
+
+static void sess_open(bool open, void *user)
+{
+	ARG_UNUSED(user);
+	radiant_profile_prov_set_sessions_open(&g, open);
+}
+
+static bool sess_hist(struct radiant_sec_prov_hist *out, void *user)
+{
+	struct radiant_profile_prov_hist h;
+	bool ok;
+
+	ARG_UNUSED(user);
+	ok = radiant_profile_prov_statement_hist(&g, &h);
+	out->vouch = h.vouch;
+	out->dn_low = h.dn_low;
+	out->dn_high = h.dn_high;
+	out->dn_unavailable = h.dn_unavailable;
+	return ok;
+}
+
+static uint16_t set_epoch(const uint8_t *rec)
+{
+	return (uint16_t)(rec[RADIANT_PROFILE_PROV_SET_EPOCH] |
+			  (rec[RADIANT_PROFILE_PROV_SET_EPOCH + 1u] << 8));
+}
+
+static uint32_t set_first(const uint8_t *rec)
+{
+	const uint8_t *p = rec + RADIANT_PROFILE_PROV_SET_FIRST_TICK;
+
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+	       ((uint32_t)p[3] << 24);
+}
+
+static void sess_last(uint32_t *next_tick, uint16_t *epoch, uint32_t *first, void *user)
+{
+	const struct radiant_profile_prov_latched *lt = radiant_profile_prov_last(&g);
+
+	ARG_UNUSED(user);
+	*next_tick = (uint32_t)g.next_n;
+	*epoch = set_epoch(lt->settings);
+	*first = set_first(lt->settings);
+}
+
+static int sess_close(uint8_t man[RADIANT_SEC_PROV_MANIFEST_BYTES], uint32_t *dt,
+		      uint32_t *acc, void *user)
+{
+	ARG_UNUSED(user);
+	return radiant_profile_prov_close(&g, node_clock_now(), man, dt, acc);
+}
+
+static const struct radiant_sec_prov_session_port sess_port = {
+	.lock = sess_lock,
+	.unlock = sess_unlock,
+	.now = sess_now,
+	.sessions_open = sess_open,
+	.statement_hist = sess_hist,
+	.last_latch = sess_last,
+	.close_latch = sess_close,
+	.user = NULL,
+};
+
+/* The measurement side's hooks, called inside this glue's spinlock: they
+ * hand plain integers to the session layer's latch side, which only copies
+ * and decides (no lock, no AES). */
+static void hook_latched(const struct radiant_profile_prov_latched *lt, void *user)
+{
+	ARG_UNUSED(user);
+	radiant_sec_prov_session_latched(lt->tick, lt->energy, set_epoch(lt->settings),
+					 set_first(lt->settings));
+}
+
+static void hook_state(uint64_t at, uint8_t vouch, int8_t dev_norm, void *user)
+{
+	ARG_UNUSED(at);
+	ARG_UNUSED(user);
+	radiant_sec_prov_session_state_changed(vouch, dev_norm);
+}
+
+static const struct radiant_profile_prov_hooks sess_hooks = {
+	.latched = hook_latched,
+	.state_changed = hook_state,
+	.user = NULL,
+};
+
+static void session_attach_fn(void *arg)
+{
+	radiant_sec_prov_session_attach(arg);
+}
+
+/* Attach (or detach) the session layer: its port under api_lock, the
+ * measurement side's hooks under the spinlock, the node port's handlers. */
+static void session_layer(bool on)
+{
+	k_spinlock_key_t key;
+
+	if (!on) {
+		radiant_node_provenance_use_session_layer(false);
+	}
+	(void)radiant_ant_provenance_locked(session_attach_fn,
+					    on ? (void *)&sess_port : NULL);
+	key = k_spin_lock(&lock);
+	radiant_profile_prov_set_hooks(&g, on ? &sess_hooks : NULL);
+	radiant_profile_prov_set_sessions_open(&g, false);
+	k_spin_unlock(&lock, key);
+	if (on) {
+		radiant_node_provenance_use_session_layer(true);
+	}
+}
+
 /* ── Set-up and serving ─────────────────────────────────────────────────── */
 
 int prov_glue_init(const struct prov_glue_cfg *c, struct radiant_profile_energy *e)
@@ -222,13 +358,21 @@ int prov_glue_serve(void)
 	}
 	rc = radiant_node_provenance_serve(serve_ch, &serve_cfg, manifest_fn, NULL);
 	served = (rc == RADIANT_SEC_OK);
+	if (served) {
+		session_layer(true);
+	}
 	return rc;
 }
 
 void prov_glue_unserve(void)
 {
+	bool was = served;
+
 	served = false;
 	radiant_node_provenance_quiesce();
+	if (was) {
+		session_layer(false);
+	}
 }
 
 bool prov_glue_serving(void)
