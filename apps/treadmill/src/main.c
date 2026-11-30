@@ -17,10 +17,8 @@
  *   and FTMS control-point writes from a phone both land in treadmill_cmd.c -
  *   one module, one state, one motion rule (treadmill_session.h) - so a grade
  *   set over either transport is immediately visible on the other, and
- *   neither can move the machine around the rule. FE-C §8.8
- *   makes the page 71 command status an obligation, not a courtesy, which is
- *   why every branch of apply_control_page() - including refusals - ends in
- *   radiant_profile_fec_tx_command_answered().
+ *   neither can move the machine around the rule. FE-C page 71 reports the
+ *   outcome and echo of the latest supported control command.
  *
  *   NO SUPPRESSION RULE, BUT A COMMAND OWNER. Unlike apps/hrm_ble (which
  *   stops ANT+ while a phone is connected), a treadmill is expected to serve
@@ -58,6 +56,7 @@
 #include <radiant/radiant_profile_common.h>
 #include <radiant/radiant_profile_fec.h>
 #include <radiant/radiant_profile_fec_tx.h>
+#include <radiant/radiant_profile_fec_inbox.h>
 #include <radiant/radiant_profile_sdm.h>
 #include "treadmill_caps.h"
 #include "treadmill_cmd.h"
@@ -402,7 +401,6 @@ void treadmill_node_event(enum treadmill_source_event evt)
  * File scope rather than a function static because the drop path below also
  * owes an answer and that answer is a command received too.
  */
-static uint8_t fec_sequence;
 
 #if defined(CONFIG_TREADMILL_CTRL_POLICY_EXCLUSIVE)
 /*
@@ -421,23 +419,13 @@ _Static_assert(RADIANT_CTRL_PAGE_WIND_RESISTANCE ==
 	       "radiant_profile_fec_tx.h's");
 #endif
 
-/*
- * One acknowledged control page, ON THE SYSTEM WORKQUEUE.
- *
- * `body` is the eight-byte payload. EVERY path through this function ends in
- * radiant_profile_fec_tx_command_answered() - including the unrecognised-page path,
- * because §8.8 wants a page 71 saying NOT_SUPPORTED rather than a silence, and
- * silence is what a controller reports as a broken machine.
- *
- * It is reached from fec_cmd_work_fn() and never directly from the radio
- * callback; see queue_control_page() for why.
- */
-static void apply_control_page(const uint8_t *body, uint32_t rx_epoch)
+/* Apply one acknowledged FE-C page on the system workqueue. */
+static void apply_control_page(const struct radiant_profile_fec_inbox_entry *entry)
 {
-	uint8_t status = RADIANT_PROFILE_FEC_CMD_STATUS_NOT_SUPPORTED;
+	const uint8_t *body = entry->body;
+	uint32_t rx_epoch = entry->epoch;
+	uint8_t status = RADIANT_PROFILE_FEC_CMD_STATUS_FAIL;
 	uint8_t page = body[0];
-
-	fec_sequence++;
 
 	/*
 	 * THE TOKEN IS CLAIMED INSIDE treadmill_cmd.c, for pages 50 and 51 - the
@@ -508,106 +496,26 @@ static void apply_control_page(const uint8_t *body, uint32_t rx_epoch)
 
 		if (radiant_profile_fec_decode_user_config(body, &cmd) == 0 &&
 		    cmd.user_weight_valid) {
-			treadmill_state_set_user_mass(&state,
-						      cmd.user_weight_10g);
-			status = RADIANT_PROFILE_FEC_CMD_STATUS_PASS;
-		} else {
-			status = RADIANT_PROFILE_FEC_CMD_STATUS_FAIL;
+			treadmill_state_set_user_mass(&state, cmd.user_weight_10g);
 		}
-		break;
+		return;
 	}
 
-	case RADIANT_PROFILE_FEC_PAGE_REQUEST: {
-		struct radiant_profile_fec_cmd_request cmd;
-
-		if (radiant_profile_fec_decode_request(body, &cmd) == 0 &&
-		    radiant_profile_fec_tx_request(&fec, cmd.page, cmd.tx_count) == 0) {
-			status = RADIANT_PROFILE_FEC_CMD_STATUS_PASS;
-		}
-		break;
-	}
-
-	case RADIANT_PROFILE_FEC_PAGE_BASIC_RESISTANCE:
-	case RADIANT_PROFILE_FEC_PAGE_TARGET_POWER:
-		/* Page 54 declares neither Basic Resistance mode nor Target
-		 * Power mode, so a conforming controller never sends these -
-		 * and one that does gets the answer the declaration implies.
-		 * The pairing is the point: declaring a capability and
-		 * honouring its command page go together in both directions. */
-		status = RADIANT_PROFILE_FEC_CMD_STATUS_NOT_SUPPORTED;
-		break;
+	case RADIANT_PROFILE_FEC_PAGE_REQUEST:
+		(void)radiant_profile_fec_tx_handle_request(&fec, body);
+		return;
 
 	default:
-		status = RADIANT_PROFILE_FEC_CMD_STATUS_NOT_SUPPORTED;
-		break;
+		return;
 	}
 
-	/* Bytes [4..7] of the command, echoed position for position, so a
-	 * controller reads page 51's grade back at the offsets it wrote it. */
-	radiant_profile_fec_tx_command_answered(&fec, page, fec_sequence, status,
-					&body[4]);
+	radiant_profile_fec_tx_command_answered(&fec, page, entry->sequence, status, &body[4]);
 }
 
-/* ---------------------------------------------------------------------------
- * The thread hop, and why it is a queue rather than a call
- * ---------------------------------------------------------------------------
- *
- * radiant_ant_on_message() runs on radiant's event thread. apply_control_page() writes
- * `state`, and treadmill_state.h's lock-free design is only safe because
- * "everything that touches this struct runs on the system workqueue" - which
- * this path did not. Nor did the FTMS one; see treadmill_ble.c's cp_work.
- *
- * A WORKQUEUE HOP AND NOT A MUTEX, for two reasons. It restores the invariant
- * the code already documents rather than adding a second, weaker one beside
- * it; and once both control paths are on one thread, the ownership token in
- * the arbiter needs no lock either, which is most of why that module
- * can be kernel-free and therefore testable.
- *
- * THE HOP IS INVISIBLE ON AIR. Page 71 is not sent from here - it is staged
- * into radiant_profile_fec_tx and goes out on the next data slot, up to 250 ms later
- * either way. A workqueue turnaround is microseconds against that.
- *
- * IT ALSO DOES NOT CHANGE radiant_profile_fec_tx's CONTEXT RULES, which is worth
- * checking rather than assuming, because it moves a caller across a thread.
- * radiant_profile_fec_tx.h states them: "all plain stores: no locks, and reached only
- * from the system workqueue and the radio callback". Before this, the answer
- * and the request were made from the radio callback and the page setters from
- * the workqueue; now every setter is on the workqueue and only
- * radiant_profile_fec_tx_next() is on the callback. That is the same two contexts the
- * header allows, with the writers consolidated onto one of them rather than
- * split across both - strictly the tidier half of what was already sanctioned.
- * "Plain stores" is safe for the WRITERS only because the workqueue is
- * cooperative and the event thread cannot preempt it. The reverse is not
- * true: the workqueue can preempt the event thread mid-encode, so the READER
- * (load_fec_page()/load_sdm_page()) wraps its _next() in k_sched_lock().
- *
- * A RING AND NOT ONE SLOT. Commands arrive at most once per 250 ms slot and the
- * consumer runs in microseconds, so the depth is never reached in practice.
- * What the ring buys is that no COMMAND is lost or reordered on the way to
- * apply_control_page(). It does NOT buy one page 71 per command: page 71 is a
- * single "last received command" slot in radiant_profile_fec_tx, so two commands
- * answered before the next slot 3 put only the second answer on the air -
- * which is what that page means. Four entries costs 32 bytes. The drop path
- * below is kept anyway, and still answers, because a command that is dropped
- * in silence is exactly the "machine that ignores you" §8.8 is about.
+/* The ANT event thread records the current epoch. The system workqueue owns
+ * equipment state and applies the latest waiting page of each control type.
  */
-#define FEC_CMD_QUEUE_DEPTH 4u
-
-static struct {
-	uint8_t body[8];
-	/* The session epoch at receipt: a page that waited out a local Stop
-	 * or a safety-key event is refused at dequeue (treadmill_session.h). */
-	uint32_t epoch;
-} fec_cmd_q[FEC_CMD_QUEUE_DEPTH];
-
-static uint8_t fec_cmd_head; /* producer: the radiant_event thread */
-static uint8_t fec_cmd_tail; /* consumer: the system workqueue */
-static uint8_t fec_cmd_drop_page;
-static bool    fec_cmd_dropped;
-
-/* The handoff needs a lock even though the state does not: two threads, and
- * the producer may in principle be an interrupt. It covers the indices only,
- * never any application state, and is held for a memcpy of eight bytes. */
+static struct radiant_profile_fec_inbox fec_cmd_inbox;
 static struct k_spinlock fec_cmd_lock;
 
 static void fec_cmd_work_fn(struct k_work *w)
@@ -615,73 +523,33 @@ static void fec_cmd_work_fn(struct k_work *w)
 	ARG_UNUSED(w);
 
 	for (;;) {
-		k_spinlock_key_t key;
-		uint8_t          body[8];
-		uint32_t         epoch = 0u;
-		uint8_t          drop_page = 0u;
-		bool             have = false;
-		bool             dropped = false;
+		struct radiant_profile_fec_inbox_entry entry;
+		k_spinlock_key_t key = k_spin_lock(&fec_cmd_lock);
+		enum radiant_profile_fec_inbox_result result =
+			radiant_profile_fec_inbox_pop(&fec_cmd_inbox, &entry);
 
-		key = k_spin_lock(&fec_cmd_lock);
-		if (fec_cmd_tail != fec_cmd_head) {
-			memcpy(body, fec_cmd_q[fec_cmd_tail].body, sizeof(body));
-			epoch = fec_cmd_q[fec_cmd_tail].epoch;
-			fec_cmd_tail = (uint8_t)((fec_cmd_tail + 1u) %
-						 FEC_CMD_QUEUE_DEPTH);
-			have = true;
-		} else if (fec_cmd_dropped) {
-			/* Only once the ring is empty, so the answers stay in
-			 * the order the commands arrived. */
-			drop_page = fec_cmd_drop_page;
-			fec_cmd_dropped = false;
-			dropped = true;
-		}
 		k_spin_unlock(&fec_cmd_lock, key);
-
-		if (have) {
-			apply_control_page(body, epoch);
-			continue;
+		if (result != RADIANT_PROFILE_FEC_INBOX_PAGE) {
+			break;
 		}
-		if (dropped) {
-			static const uint8_t no_echo[4] = { 0u, 0u, 0u, 0u };
-
-			fec_sequence++;
-			LOG_WRN("FE-C page %u dropped: the command queue was "
-				"full", drop_page);
-			radiant_profile_fec_tx_command_answered(
-				&fec, drop_page, fec_sequence,
-				RADIANT_PROFILE_FEC_CMD_STATUS_FAIL, no_echo);
-			continue;
-		}
-		break;
+		apply_control_page(&entry);
 	}
 }
 
 static K_WORK_DEFINE(fec_cmd_work, fec_cmd_work_fn);
 
-/* Called from radiant_ant_on_message(), i.e. the radiant_event thread. Does no more
- * than it has to: copy eight bytes and wake the workqueue. */
 static void queue_control_page(const uint8_t *body)
 {
-	k_spinlock_key_t key;
-	uint8_t          next;
+	k_spinlock_key_t key = k_spin_lock(&fec_cmd_lock);
+	int rc = radiant_profile_fec_inbox_push(&fec_cmd_inbox, body,
+					      (uint32_t)atomic_get(&session_epoch));
 
-	key = k_spin_lock(&fec_cmd_lock);
-	next = (uint8_t)((fec_cmd_head + 1u) % FEC_CMD_QUEUE_DEPTH);
-	if (next == fec_cmd_tail) {
-		/* Keep the LAST page number rather than the first: a
-		 * controller that swamped the queue is most likely to be
-		 * waiting on its newest command. */
-		fec_cmd_dropped = true;
-		fec_cmd_drop_page = body[0];
-	} else {
-		memcpy(fec_cmd_q[fec_cmd_head].body, body, 8u);
-		fec_cmd_q[fec_cmd_head].epoch = (uint32_t)atomic_get(&session_epoch);
-		fec_cmd_head = next;
-	}
 	k_spin_unlock(&fec_cmd_lock, key);
-
-	(void)k_work_submit(&fec_cmd_work);
+	if (rc == 0) {
+		(void)k_work_submit(&fec_cmd_work);
+	} else if (rc == -ENOMEM) {
+		LOG_WRN("FE-C page %u dropped: the configuration and request queue is full", body[0]);
+	}
 }
 
 /* The session, for treadmill_ble.c's Training Status. Workqueue. */
@@ -1018,6 +886,7 @@ int main(void)
 	 * reach a set_incline() the source implements.
 	 */
 	fec_cfg.caps.capabilities = caps.fec_simulation ? RADIANT_PROFILE_FEC_CAP_SIMULATION : 0u;
+	radiant_profile_fec_inbox_init(&fec_cmd_inbox, fec_cfg.caps.capabilities, true);
 	fec_cfg.caps.max_resistance_valid = false;
 #if defined(CONFIG_TREADMILL_FEC_METABOLIC)
 	fec_cfg.metabolic = true;

@@ -8,7 +8,7 @@
  *
  *   A USABLE EXAMPLE. A spec-conformant controllable trainer: pages 16, 25 and
  *   17 in SS10.1's interleave, page 54 declaring basic resistance, target
- *   power and simulation, and every control page answered with a page 71.
+ *   power and simulation, with page 71 for the latest supported control.
  *   Zwift or any head unit pairs with it like a real one, and the simulated
  *   rider's power and cadence come from the shell.
  *
@@ -27,10 +27,8 @@
  * refuses the combination.
  *
  * It is apps/treadmill's FE-C skeleton - the EVENT_TX-paced page load, the
- * radiant_event-thread -> workqueue hop for control pages, and the rule that
- * every path through apply_control_page() ends in a page 71 - with the
- * treadmill's state and simulator replaced by trainer_model.h. The treadmill
- * itself is untouched.
+ * radiant_event-thread -> workqueue hop for control pages, with trainer_model.h
+ * driving the simulated equipment.
  *
  * DUAL-PROFILE (CONFIG_TRAINER_POWER_CHANNEL, default y; off in
  * instrument.conf): a second master, ANT+ Bicycle Power 0x0B, page 0x10, on
@@ -74,6 +72,7 @@
 #include <radiant/radiant_profile_energy.h>
 #include <radiant/radiant_profile_fec.h>
 #include <radiant/radiant_profile_fec_tx.h>
+#include <radiant/radiant_profile_fec_inbox.h>
 #if defined(CONFIG_TRAINER_POWER_CHANNEL)
 #include <radiant/radiant_profile_power.h>
 #endif
@@ -175,24 +174,16 @@ static void publish(void)
 
 /* FE-C control pages carry no sequence number, so page 71's is this FE's own
  * count of commands received - see apps/treadmill/src/main.c. */
-static uint8_t fec_sequence;
 
 /*
- * One acknowledged control page, ON THE SYSTEM WORKQUEUE. Every path ends in
- * radiant_profile_fec_tx_command_answered(), refusals included: SS8.8 makes page 71
- * an obligation, and silence is what a controller reports as broken.
- *
- * A command the fault model marked MUTE arrives here like any other - MUTE is
- * "applied, ACK lost" - so page 71 still advances for it. A DEAF one never
- * arrives at all. That difference is exactly what a controller can use to
- * tell the two apart from its side.
+ * A delivered MUTE command still reaches the model when the worker takes it.
+ * The ACK-fault instrument keeps FIFO execution for each queued command.
  */
-static void apply_control_page(const uint8_t *body)
+static void apply_control_page(const struct radiant_profile_fec_inbox_entry *entry)
 {
-	uint8_t status = RADIANT_PROFILE_FEC_CMD_STATUS_NOT_SUPPORTED;
+	const uint8_t *body = entry->body;
+	uint8_t status = RADIANT_PROFILE_FEC_CMD_STATUS_FAIL;
 	uint8_t page = body[0];
-
-	fec_sequence++;
 
 	switch (page) {
 	case RADIANT_PROFILE_FEC_PAGE_BASIC_RESISTANCE: {
@@ -247,45 +238,30 @@ static void apply_control_page(const uint8_t *body)
 		break;
 	}
 
-	case RADIANT_PROFILE_FEC_PAGE_REQUEST: {
-		struct radiant_profile_fec_cmd_request cmd;
-
-		if (radiant_profile_fec_decode_request(body, &cmd) == 0 &&
-		    radiant_profile_fec_tx_request(&fec, cmd.page, cmd.tx_count) == 0) {
-			status = RADIANT_PROFILE_FEC_CMD_STATUS_PASS;
-		}
-		break;
-	}
+	case RADIANT_PROFILE_FEC_PAGE_REQUEST:
+		(void)radiant_profile_fec_tx_handle_request(&fec, body);
+		return;
 
 	default:
-		status = RADIANT_PROFILE_FEC_CMD_STATUS_NOT_SUPPORTED;
-		break;
+		return;
 	}
 
 	/* The road changed, so the echo pages and page 17 change with it now
 	 * rather than at the next tick. */
 	publish();
 
-	radiant_profile_fec_tx_command_answered(&fec, page, fec_sequence, status,
-					&body[4]);
+	if (entry->sequence != RADIANT_PROFILE_FEC_CMD_NO_SEQ) {
+		radiant_profile_fec_tx_command_answered(&fec, page, entry->sequence, status,
+						       &body[4]);
+	}
 }
 
 /*
  * The thread hop, as apps/treadmill's: radiant_ant_on_message() runs on radiant's
- * event thread and the model is workqueue-only, so the command is copied into
- * a small ring and the workqueue applies it. Invisible on air - page 71 goes
- * out on the next data slot either way.
+ * event thread and the model is workqueue-only. The inbox keeps commands in
+ * receive order and counts every supported command, even at capacity.
  */
-#define FEC_CMD_QUEUE_DEPTH 4u
-
-static struct {
-	uint8_t body[8];
-} fec_cmd_q[FEC_CMD_QUEUE_DEPTH];
-
-static uint8_t fec_cmd_head;
-static uint8_t fec_cmd_tail;
-static uint8_t fec_cmd_drop_page;
-static bool    fec_cmd_dropped;
+static struct radiant_profile_fec_inbox fec_cmd_inbox;
 static struct k_spinlock fec_cmd_lock;
 
 static void fec_cmd_work_fn(struct k_work *w)
@@ -293,41 +269,22 @@ static void fec_cmd_work_fn(struct k_work *w)
 	ARG_UNUSED(w);
 
 	for (;;) {
-		k_spinlock_key_t key;
-		uint8_t          body[8];
-		uint8_t          drop_page = 0u;
-		bool             have = false;
-		bool             dropped = false;
+		struct radiant_profile_fec_inbox_entry entry;
+		k_spinlock_key_t key = k_spin_lock(&fec_cmd_lock);
+		enum radiant_profile_fec_inbox_result result =
+			radiant_profile_fec_inbox_pop(&fec_cmd_inbox, &entry);
 
-		key = k_spin_lock(&fec_cmd_lock);
-		if (fec_cmd_tail != fec_cmd_head) {
-			memcpy(body, fec_cmd_q[fec_cmd_tail].body, sizeof(body));
-			fec_cmd_tail = (uint8_t)((fec_cmd_tail + 1u) %
-						 FEC_CMD_QUEUE_DEPTH);
-			have = true;
-		} else if (fec_cmd_dropped) {
-			drop_page = fec_cmd_drop_page;
-			fec_cmd_dropped = false;
-			dropped = true;
-		}
 		k_spin_unlock(&fec_cmd_lock, key);
-
-		if (have) {
-			apply_control_page(body);
-			continue;
+		if (result == RADIANT_PROFILE_FEC_INBOX_EMPTY) {
+			break;
 		}
-		if (dropped) {
-			static const uint8_t no_echo[4] = { 0u, 0u, 0u, 0u };
-
-			fec_sequence++;
-			LOG_WRN("FE-C page %u dropped: the command queue was "
-				"full", drop_page);
-			radiant_profile_fec_tx_command_answered(
-				&fec, drop_page, fec_sequence,
-				RADIANT_PROFILE_FEC_CMD_STATUS_FAIL, no_echo);
-			continue;
+		if (result == RADIANT_PROFILE_FEC_INBOX_DROPPED) {
+			radiant_profile_fec_tx_command_answered(&fec, entry.body[0], entry.sequence,
+							       RADIANT_PROFILE_FEC_CMD_STATUS_FAIL,
+							       &entry.body[4]);
+		} else {
+			apply_control_page(&entry);
 		}
-		break;
 	}
 }
 
@@ -335,21 +292,16 @@ static K_WORK_DEFINE(fec_cmd_work, fec_cmd_work_fn);
 
 static void queue_control_page(const uint8_t *body)
 {
-	k_spinlock_key_t key;
-	uint8_t          next;
+	k_spinlock_key_t key = k_spin_lock(&fec_cmd_lock);
+	int rc = radiant_profile_fec_inbox_push(&fec_cmd_inbox, body, 0u);
 
-	key = k_spin_lock(&fec_cmd_lock);
-	next = (uint8_t)((fec_cmd_head + 1u) % FEC_CMD_QUEUE_DEPTH);
-	if (next == fec_cmd_tail) {
-		fec_cmd_dropped = true;
-		fec_cmd_drop_page = body[0];
-	} else {
-		memcpy(fec_cmd_q[fec_cmd_head].body, body, 8u);
-		fec_cmd_head = next;
-	}
 	k_spin_unlock(&fec_cmd_lock, key);
-
-	(void)k_work_submit(&fec_cmd_work);
+	if (rc == -ENOMEM) {
+		LOG_WRN("FE-C page %u dropped: the command queue was full", body[0]);
+	}
+	if (rc != -ENOTSUP) {
+		(void)k_work_submit(&fec_cmd_work);
+	}
 }
 
 /* ── The radio ──────────────────────────────────────────────────────────── */
@@ -946,6 +898,7 @@ int main(void)
 	fec_cfg.caps.capabilities = RADIANT_PROFILE_FEC_CAP_BASIC_RESISTANCE |
 				    RADIANT_PROFILE_FEC_CAP_TARGET_POWER |
 				    RADIANT_PROFILE_FEC_CAP_SIMULATION;
+	radiant_profile_fec_inbox_init(&fec_cmd_inbox, fec_cfg.caps.capabilities, false);
 	fec_cfg.caps.max_resistance_n = TRAINER_MAX_RESISTANCE_N;
 	fec_cfg.caps.max_resistance_valid = true;
 	fec_cfg.metabolic = false;

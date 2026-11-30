@@ -12,17 +12,17 @@
 #include <radiant/radiant_ble_ftms.h>
 #include <radiant/radiant_ctrl_arbiter.h>
 #include <radiant/radiant_profile_fec_tx.h>
+#include <radiant/radiant_profile_fec_inbox.h>
 
 #include "fake.h"
 #include "trainer_cmd.h"
 #include "trainer_equip.h"
-#include "trainer_fec_inbox.h"
 #include "trainer_inbox.h"
 #include "trainer_ble_svc.h"
 #include "trainer_logic.h"
 
 static struct trainer_equip equip;
-static struct trainer_fec_inbox fec_inbox;
+static struct radiant_profile_fec_inbox fec_inbox;
 static struct radiant_profile_fec_tx fec;
 
 static int session_calls;
@@ -80,7 +80,6 @@ static void setup(const struct trainer_source_ops *src)
 	c.ctrl_claim = radiant_ctrl_claim;
 	c.ctrl_gated = radiant_ctrl_fec_page_is_gated;
 	trainer_cmd_bind(&c);
-	trainer_fec_inbox_init(&fec_inbox);
 	radiant_ctrl_init(30000u, trainer_cmd_ctrl_gates());
 
 	memset(&fc, 0, sizeof(fc));
@@ -89,6 +88,7 @@ static void setup(const struct trainer_source_ops *src)
 	fc.id.sw_revision_supplemental = RADIANT_PROFILE_COMMON_INVALID_U8;
 	fc.equipment_type = RADIANT_PROFILE_FEC_TYPE_TRAINER;
 	fc.caps.capabilities = trainer_cmd_fec_capabilities();
+	radiant_profile_fec_inbox_init(&fec_inbox, fc.caps.capabilities, true);
 	fc.caps.max_resistance_n = equip.max_resistance_n;
 	fc.caps.max_resistance_valid = true;
 	zassert_equal(radiant_profile_fec_tx_init(&fec, &fc), 0);
@@ -125,14 +125,14 @@ static void request(uint8_t *b, uint8_t p)
 
 static void queue_page(const uint8_t *body)
 {
-	zassert_equal(trainer_fec_inbox_push(&fec_inbox, body, equip.epoch), 0);
+	zassert_equal(radiant_profile_fec_inbox_push(&fec_inbox, body, equip.epoch), 0);
 }
 
 static bool apply_next_page(uint32_t now_ms)
 {
-	struct trainer_fec_entry entry;
+	struct radiant_profile_fec_inbox_entry entry;
 
-	if (!trainer_fec_inbox_pop(&fec_inbox, &entry)) {
+	if (radiant_profile_fec_inbox_pop(&fec_inbox, &entry) != RADIANT_PROFILE_FEC_INBOX_PAGE) {
 		return false;
 	}
 	trainer_logic_fec_page(entry.body, entry.epoch, entry.sequence, now_ms);
@@ -275,9 +275,9 @@ ZTEST(trainer_logic, test_sequence_counts_supported_commands_only)
 
 	setup(&fake_erg_only);
 	page(b, RADIANT_PROFILE_FEC_PAGE_TRACK_RESISTANCE);
-	zassert_equal(trainer_fec_inbox_push(&fec_inbox, b, equip.epoch), -ENOTSUP);
+	zassert_equal(radiant_profile_fec_inbox_push(&fec_inbox, b, equip.epoch), -ENOTSUP);
 	page(b, 0xFEu);
-	zassert_equal(trainer_fec_inbox_push(&fec_inbox, b, equip.epoch), -ENOTSUP);
+	zassert_equal(radiant_profile_fec_inbox_push(&fec_inbox, b, equip.epoch), -ENOTSUP);
 	zassert_false(apply_next_page(0u));
 	zassert_equal(fec.status.sequence, RADIANT_PROFILE_FEC_CMD_NO_SEQ);
 	power_page(b);
@@ -381,7 +381,7 @@ ZTEST(trainer_logic, test_full_request_fifo_keeps_control_capacity_and_receive_o
 		RADIANT_PROFILE_FEC_PAGE_WIND_RESISTANCE,
 		RADIANT_PROFILE_FEC_PAGE_TRACK_RESISTANCE,
 	};
-	struct trainer_fec_entry entry;
+	struct radiant_profile_fec_inbox_entry entry;
 	uint8_t b[8];
 	uint8_t sequence = 0u;
 
@@ -392,10 +392,11 @@ ZTEST(trainer_logic, test_full_request_fifo_keeps_control_capacity_and_receive_o
 		queue_page(b);
 	}
 	request(b, RADIANT_PROFILE_FEC_PAGE_CAPABILITIES);
-	zassert_equal(trainer_fec_inbox_push(&fec_inbox, b, equip.epoch), -ENOMEM);
+	zassert_equal(radiant_profile_fec_inbox_push(&fec_inbox, b, equip.epoch), -ENOMEM);
 
 	for (size_t i = 0; i < ARRAY_SIZE(expected_order); i++) {
-		zassert_true(trainer_fec_inbox_pop(&fec_inbox, &entry));
+		zassert_equal(radiant_profile_fec_inbox_pop(&fec_inbox, &entry),
+		      RADIANT_PROFILE_FEC_INBOX_PAGE);
 		zassert_equal(entry.body[0], expected_order[i]);
 		zassert_equal(entry.body[7], i);
 		if (expected_order[i] == RADIANT_PROFILE_FEC_PAGE_USER_CONFIG ||
@@ -406,10 +407,51 @@ ZTEST(trainer_logic, test_full_request_fifo_keeps_control_capacity_and_receive_o
 			sequence++;
 		}
 	}
-	zassert_false(trainer_fec_inbox_pop(&fec_inbox, &entry));
+	zassert_equal(radiant_profile_fec_inbox_pop(&fec_inbox, &entry),
+		      RADIANT_PROFILE_FEC_INBOX_EMPTY);
 	queue_page(b);
-	zassert_true(trainer_fec_inbox_pop(&fec_inbox, &entry));
+	zassert_equal(radiant_profile_fec_inbox_pop(&fec_inbox, &entry),
+		      RADIANT_PROFILE_FEC_INBOX_PAGE);
 	zassert_mem_equal(entry.body, b, sizeof(b));
+}
+
+ZTEST(trainer_logic, test_fifo_reports_latest_drop_before_a_newer_accepted_command)
+{
+	struct radiant_profile_fec_inbox_entry entry;
+	uint8_t b[8];
+	uint8_t dropped[8];
+
+	radiant_profile_fec_inbox_init(&fec_inbox, RADIANT_PROFILE_FEC_CAP_TARGET_POWER, false);
+	power_page(b);
+	for (uint8_t i = 0u; i < 5u; i++) {
+		b[6] = 0x20u + i * 4u;
+		zassert_equal(radiant_profile_fec_inbox_push(&fec_inbox, b, 0u),
+			      i < 3u ? 0 : -ENOMEM);
+	}
+	memcpy(dropped, b, sizeof(dropped));
+	zassert_equal(radiant_profile_fec_inbox_pop(&fec_inbox, &entry),
+		      RADIANT_PROFILE_FEC_INBOX_PAGE);
+	zassert_equal(entry.sequence, 0u);
+	zassert_equal(entry.body[6], 0x20u);
+
+	b[6] += 4u;
+	zassert_equal(radiant_profile_fec_inbox_push(&fec_inbox, b, 0u), 0);
+	for (uint8_t i = 1u; i < 3u; i++) {
+		zassert_equal(radiant_profile_fec_inbox_pop(&fec_inbox, &entry),
+			      RADIANT_PROFILE_FEC_INBOX_PAGE);
+		zassert_equal(entry.sequence, i);
+		zassert_equal(entry.body[6], 0x20u + i * 4u);
+	}
+	zassert_equal(radiant_profile_fec_inbox_pop(&fec_inbox, &entry),
+		      RADIANT_PROFILE_FEC_INBOX_DROPPED);
+	zassert_equal(entry.sequence, 4u);
+	zassert_mem_equal(entry.body, dropped, sizeof(dropped));
+	zassert_equal(radiant_profile_fec_inbox_pop(&fec_inbox, &entry),
+		      RADIANT_PROFILE_FEC_INBOX_PAGE);
+	zassert_equal(entry.sequence, 5u);
+	zassert_mem_equal(entry.body, b, sizeof(b));
+	zassert_equal(radiant_profile_fec_inbox_pop(&fec_inbox, &entry),
+		      RADIANT_PROFILE_FEC_INBOX_EMPTY);
 }
 
 ZTEST(trainer_logic, test_pending_power_rejected_after_console_stop)

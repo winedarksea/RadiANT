@@ -381,7 +381,8 @@ min_scenarios: 37
 # FE-C reply fairness: one added case per radiant.unit scenario and one in
 # smart_trainer.glue.
 # 2026-11-29: +5 smart_trainer.glue cases for pending FE-C control and status.
-min_testcases: 14977
+# 2026-11-29: +2 for the treadmill grade burst and FE-C FIFO overflow ordering.
+min_testcases: 14979
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -612,7 +613,7 @@ min_cases.hrm_ble.publish: 31
 # 2026-11-28: 70 (mp3g), the review fixes: moving-not-running, incline at rest,
 # tokens, the real FE-C claim path, non-owner stop, one case per door, Reset order.
 # 2026-11-28: 73 (mp3h): refused stop ends moving, Reset while latched, refused page keeps no token.
-min_cases.treadmill.pages: 73
+min_cases.treadmill.pages: 74
 min_cases.treadmill.hr_rx: 3
 # 2026-11-20: +3 (HAL drift item 5, as radiant.unit).
 # 2026-11-20: +1 (the ETIME retry re-read, as radiant.unit).
@@ -787,7 +788,7 @@ min_cases.radiant.ftms: 27
 # passive Start, and the trainer_logic suite (round trips, sequence, drop
 # path, console and FTMS resets, inbox ordering, Service Data bytes).
 # 2026-11-29: 36 with FE-C inbox replacement, capacity, and status coverage.
-min_cases.smart_trainer.glue: 36
+min_cases.smart_trainer.glue: 37
 # radiant.unit.provenance (2026-11-29, pv2af): the unit suites with
 # CONFIG_RADIANT_SEC_PROVENANCE, observed 1417 - radiant.unit's 1397 plus the
 # 20 cases of test_profile_fec_tx_prov.c (12.3.11 F1-F5 and the seam contract).

@@ -144,6 +144,7 @@ target_sources(app PRIVATE
   ../../radiant/src/profiles/radiant_profile_schedule.c
   ../../radiant/src/profiles/radiant_profile_telemetry.c
   ../../radiant/src/profiles/radiant_profile_handoff.c
+  ../../radiant/src/profiles/radiant_profile_fec_inbox.c
   ../../radiant/src/profiles/radiant_profile_fec_tx.c
 )
 if(CONFIG_TREADMILL_ANT_SDM)

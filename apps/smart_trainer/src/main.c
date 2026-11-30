@@ -40,6 +40,7 @@
 #include <radiant/radiant_profile_common.h>
 #include <radiant/radiant_profile_fec.h>
 #include <radiant/radiant_profile_fec_tx.h>
+#include <radiant/radiant_profile_fec_inbox.h>
 #if defined(CONFIG_RADIANT_CTRL_ARBITER)
 #include <radiant/radiant_ctrl_arbiter.h>
 #endif
@@ -49,7 +50,6 @@
 
 #include "trainer_cmd.h"
 #include "trainer_equip.h"
-#include "trainer_fec_inbox.h"
 #include "trainer_logic.h"
 #include "trainer_node.h"
 #include "trainer_source.h"
@@ -224,7 +224,7 @@ void trainer_node_ftms_reset_done(void)
  * The ANT event thread saves each page with its receive-time epoch. The
  * workqueue applies it, refusing a control page that waited out a local stop.
  */
-static struct trainer_fec_inbox fec_cmd_inbox;
+static struct radiant_profile_fec_inbox fec_cmd_inbox;
 static struct k_spinlock fec_cmd_lock;
 
 static void fec_cmd_work_fn(struct k_work *w)
@@ -232,12 +232,13 @@ static void fec_cmd_work_fn(struct k_work *w)
 	ARG_UNUSED(w);
 
 	for (;;) {
-		struct trainer_fec_entry entry;
+		struct radiant_profile_fec_inbox_entry entry;
 		k_spinlock_key_t key = k_spin_lock(&fec_cmd_lock);
-		bool have = trainer_fec_inbox_pop(&fec_cmd_inbox, &entry);
+		enum radiant_profile_fec_inbox_result result =
+			radiant_profile_fec_inbox_pop(&fec_cmd_inbox, &entry);
 
 		k_spin_unlock(&fec_cmd_lock, key);
-		if (!have) {
+		if (result != RADIANT_PROFILE_FEC_INBOX_PAGE) {
 			break;
 		}
 		trainer_logic_fec_page(entry.body, entry.epoch, entry.sequence,
@@ -251,7 +252,7 @@ static K_WORK_DEFINE(fec_cmd_work, fec_cmd_work_fn);
 static void queue_control_page(const uint8_t *body)
 {
 	k_spinlock_key_t key = k_spin_lock(&fec_cmd_lock);
-	int rc = trainer_fec_inbox_push(&fec_cmd_inbox, body, trainer_node_epoch());
+	int rc = radiant_profile_fec_inbox_push(&fec_cmd_inbox, body, trainer_node_epoch());
 
 	k_spin_unlock(&fec_cmd_lock, key);
 
@@ -402,7 +403,6 @@ int main(void)
 	cmd_cfg.ctrl_gated = radiant_ctrl_fec_page_is_gated;
 #endif
 	trainer_cmd_bind(&cmd_cfg);
-	trainer_fec_inbox_init(&fec_cmd_inbox);
 	{
 		const struct trainer_logic_cfg lcfg = {
 			.equip = &equip,
@@ -425,6 +425,7 @@ int main(void)
 	 * whose page is refused, or the reverse, is a broken trainer to every
 	 * controller. */
 	fec_cfg.caps.capabilities = trainer_cmd_fec_capabilities();
+	radiant_profile_fec_inbox_init(&fec_cmd_inbox, fec_cfg.caps.capabilities, true);
 	fec_cfg.caps.max_resistance_n = equip.max_resistance_n;
 	fec_cfg.caps.max_resistance_valid = (equip.max_resistance_n != 0u);
 	fec_cfg.metabolic = false;
