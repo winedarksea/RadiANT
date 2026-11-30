@@ -3024,7 +3024,10 @@ class _Judge:
         # the settings satisfy policy, the chain and the feed are accepted
         # with no one-key or key-change flag, both lines are bounded by a
         # verified point on their far side, and no race time is uncovered.
+        # R123: an ineligible ride never claims it.
         spv_why = []
+        if not eligible:
+            spv_why.append("not eligible")
         if not judged:
             spv_why.append("no judged window")
         if pending:
