@@ -276,6 +276,11 @@ def notice_type(page: bytes):
     return (page[1] >> 4) & 3
 
 
+def is_set_t(frame: bytes) -> bool:
+    """A SESSION_CTL request frame whose sub-op is set T."""
+    return frame[0] == pv.PAGE_TRANSFER and         frame[2] >> 4 == pv.OP_SESSION_CTL and         (frame[3] >> 5) & 3 == pv.SUBOP_SET_T
+
+
 # ── Event-driven (crank) meters and the transmit schedules ─────────────────
 
 
@@ -1030,17 +1035,26 @@ class Case07RiderMadeGap(unittest.TestCase):
         self.assertFalse(spv(r))
 
     def decisive(self, withhold):
+        """A 300 s decisive window requiring T = 2 s. With `withhold`, the
+        rider's relay drops only the server's set-T request frames
+        (SESSION_CTL, sub-op 2: the sub-op is in the clear, 12.3.3);
+        keepalives, fetches and the close still pass, so the session lives
+        on at the default T = 16 s."""
         race = srv.RaceConfig("race-1", unix_at_zero=sim.UNIX_AT_ZERO - 1000,
                               decisive=[(server_us_at(600), server_us_at(900),
                                          0)])
-        down = {"tamper": drop_down(lambda t, p: 500 <= t < 900)} \
-            if withhold else {}
+        down = {"tamper": drop_down(lambda t, f: is_set_t(f))}             if withhold else {}
         return receipt(ride([rider(down=down)], finish=1100, race=race))
 
     def test_withheld_set_t(self):
         r = self.decisive(withhold=True)
+        self.assertEqual([(s["ended"], s["closure"]) for s in r["sessions"]],
+                         [("released", "closed")])
         self.assertEqual(len(r["decisive"]), 1)
-        self.assertEqual(r["decisive"][0]["verdict"], srv.V_RESOLUTION)
+        d = r["decisive"][0]
+        self.assertEqual(d["verdict"], srv.V_RESOLUTION)
+        self.assertTrue(any(str(c).startswith("required T not in effect")
+                            for c in d["cause"]), d["cause"])
         self.assertFalse(spv(r))
 
     def test_delivered_set_t_control(self):
