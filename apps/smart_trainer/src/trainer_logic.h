@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
  * trainer_logic.h - the node's decisions, kernel-free: what main.c does with
- * an FE-C control page, a dropped one, a driver report or event, and a
- * successful FTMS Reset. main.c keeps only the threads, the radio and the
- * BLE glue; tests/glue drives this file against the real FE-C master.
+ * an FE-C page, a driver report or event, and a successful FTMS Reset.
+ * main.c keeps only the threads, the radio and the BLE glue. tests/glue
+ * drives this file against the real FE-C master.
  *
  * Everything here runs on the system workqueue.
  */
@@ -39,22 +39,14 @@ struct trainer_logic_cfg {
 void trainer_logic_init(const struct trainer_logic_cfg *cfg);
 
 /*
- * One FE-C page received under `rx_epoch`:
+ * One FE-C page with its receive-time epoch and sequence:
  *   70           radiant_profile_fec_tx_handle_request(); no page 71
  *   48..51, 55   trainer_cmd_fec(); a page 71 and the sequence number only
  *                when it owes one (a supported control page)
  *   anything else ignored
  */
-void trainer_logic_fec_page(const uint8_t *body, uint32_t rx_epoch, uint32_t now_ms);
-
-/* A control page the receive ring had no room for. Answered FAIL - and the
- * sequence advanced - only for a page the trainer supports, as the live path
- * would have answered it; anything else is ignored as the live path would. */
-void trainer_logic_fec_dropped(uint8_t page);
-
-/* Page 71's sequence number now (FE-C SS8.12.3.2: 255 until the first
- * supported command, then counted per supported command, 0..254). */
-uint8_t trainer_logic_sequence(void);
+void trainer_logic_fec_page(const uint8_t *body, uint32_t rx_epoch, uint8_t sequence,
+			    uint32_t now_ms);
 
 /* A driver report and event (pairing and bond events excluded: main.c's). A
  * console reset also releases the brake (trainer_cmd_release_brake());

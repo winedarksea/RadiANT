@@ -49,6 +49,7 @@
 
 #include "trainer_cmd.h"
 #include "trainer_equip.h"
+#include "trainer_fec_inbox.h"
 #include "trainer_logic.h"
 #include "trainer_node.h"
 #include "trainer_source.h"
@@ -219,29 +220,11 @@ void trainer_node_ftms_reset_done(void)
 
 /* ── FE-C: acknowledged control pages in, page 71 out ───────────────────── */
 
-static void apply_control_page(const uint8_t *body, uint32_t rx_epoch)
-{
-	trainer_logic_fec_page(body, rx_epoch, (uint32_t)k_uptime_get_32());
-	publish();
-}
-
 /*
- * The thread hop, as apps/treadmill's: radiant_ant_on_message() runs on
- * radiant's event thread and the equipment state is workqueue-only, so a
- * control page is copied into a small ring WITH THE EPOCH AT RECEIPT, and the
- * workqueue applies it. A page that waited out a local stop is refused.
+ * The ANT event thread saves each page with its receive-time epoch. The
+ * workqueue applies it, refusing a control page that waited out a local stop.
  */
-#define FEC_CMD_QUEUE_DEPTH 4u
-
-static struct {
-	uint8_t  body[8];
-	uint32_t epoch;
-} fec_cmd_q[FEC_CMD_QUEUE_DEPTH];
-
-static uint8_t fec_cmd_head;
-static uint8_t fec_cmd_tail;
-static uint8_t fec_cmd_drop_page;
-static bool    fec_cmd_dropped;
+static struct trainer_fec_inbox fec_cmd_inbox;
 static struct k_spinlock fec_cmd_lock;
 
 static void fec_cmd_work_fn(struct k_work *w)
@@ -249,36 +232,17 @@ static void fec_cmd_work_fn(struct k_work *w)
 	ARG_UNUSED(w);
 
 	for (;;) {
-		k_spinlock_key_t key;
-		uint8_t          body[8];
-		uint32_t         epoch = 0u;
-		uint8_t          drop_page = 0u;
-		bool             have = false;
-		bool             dropped = false;
+		struct trainer_fec_entry entry;
+		k_spinlock_key_t key = k_spin_lock(&fec_cmd_lock);
+		bool have = trainer_fec_inbox_pop(&fec_cmd_inbox, &entry);
 
-		key = k_spin_lock(&fec_cmd_lock);
-		if (fec_cmd_tail != fec_cmd_head) {
-			memcpy(body, fec_cmd_q[fec_cmd_tail].body, sizeof(body));
-			epoch = fec_cmd_q[fec_cmd_tail].epoch;
-			fec_cmd_tail = (uint8_t)((fec_cmd_tail + 1u) % FEC_CMD_QUEUE_DEPTH);
-			have = true;
-		} else if (fec_cmd_dropped) {
-			drop_page = fec_cmd_drop_page;
-			fec_cmd_dropped = false;
-			dropped = true;
-		}
 		k_spin_unlock(&fec_cmd_lock, key);
-
-		if (have) {
-			apply_control_page(body, epoch);
-			continue;
+		if (!have) {
+			break;
 		}
-		if (dropped) {
-			LOG_WRN("FE-C page %u dropped: the command queue was full", drop_page);
-			trainer_logic_fec_dropped(drop_page);
-			continue;
-		}
-		break;
+		trainer_logic_fec_page(entry.body, entry.epoch, entry.sequence,
+				       (uint32_t)k_uptime_get_32());
+		publish();
 	}
 }
 
@@ -286,22 +250,16 @@ static K_WORK_DEFINE(fec_cmd_work, fec_cmd_work_fn);
 
 static void queue_control_page(const uint8_t *body)
 {
-	k_spinlock_key_t key;
-	uint8_t          next;
+	k_spinlock_key_t key = k_spin_lock(&fec_cmd_lock);
+	int rc = trainer_fec_inbox_push(&fec_cmd_inbox, body, trainer_node_epoch());
 
-	key = k_spin_lock(&fec_cmd_lock);
-	next = (uint8_t)((fec_cmd_head + 1u) % FEC_CMD_QUEUE_DEPTH);
-	if (next == fec_cmd_tail) {
-		fec_cmd_dropped = true;
-		fec_cmd_drop_page = body[0];
-	} else {
-		memcpy(fec_cmd_q[fec_cmd_head].body, body, 8u);
-		fec_cmd_q[fec_cmd_head].epoch = (uint32_t)atomic_get(&session_epoch);
-		fec_cmd_head = next;
-	}
 	k_spin_unlock(&fec_cmd_lock, key);
 
-	(void)k_work_submit(&fec_cmd_work);
+	if (rc == 0) {
+		(void)k_work_submit(&fec_cmd_work);
+	} else if (rc == -ENOMEM) {
+		LOG_WRN("FE-C page %u dropped: the configuration and request queue is full", body[0]);
+	}
 }
 
 /* ── The radio ──────────────────────────────────────────────────────────── */
@@ -444,6 +402,7 @@ int main(void)
 	cmd_cfg.ctrl_gated = radiant_ctrl_fec_page_is_gated;
 #endif
 	trainer_cmd_bind(&cmd_cfg);
+	trainer_fec_inbox_init(&fec_cmd_inbox);
 	{
 		const struct trainer_logic_cfg lcfg = {
 			.equip = &equip,

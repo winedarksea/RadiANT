@@ -3,30 +3,14 @@
  * trainer_logic.c - see trainer_logic.h. No Zephyr header.
  */
 
-#include <string.h>
-
 #include "trainer_cmd.h"
 #include "trainer_logic.h"
 
 static struct trainer_logic_cfg cfg;
-static uint8_t fec_sequence = RADIANT_PROFILE_FEC_CMD_NO_SEQ;
 
 void trainer_logic_init(const struct trainer_logic_cfg *c)
 {
 	cfg = *c;
-	fec_sequence = RADIANT_PROFILE_FEC_CMD_NO_SEQ;
-}
-
-uint8_t trainer_logic_sequence(void)
-{
-	return fec_sequence;
-}
-
-/* SS8.12.3.2: 255 means "none yet"; the count runs 0..254. */
-static uint8_t next_sequence(void)
-{
-	fec_sequence = (fec_sequence >= 254u) ? 0u : (uint8_t)(fec_sequence + 1u);
-	return fec_sequence;
 }
 
 static void session(enum trainer_run prev, bool notify)
@@ -36,7 +20,8 @@ static void session(enum trainer_run prev, bool notify)
 	}
 }
 
-void trainer_logic_fec_page(const uint8_t *body, uint32_t rx_epoch, uint32_t now_ms)
+void trainer_logic_fec_page(const uint8_t *body, uint32_t rx_epoch, uint8_t sequence,
+			    uint32_t now_ms)
 {
 	struct trainer_fec_answer a;
 
@@ -53,21 +38,12 @@ void trainer_logic_fec_page(const uint8_t *body, uint32_t rx_epoch, uint32_t now
 	if (a.answer) {
 		/* Bytes [4..7] of the command go back position for position
 		 * (Table 8-49). */
-		radiant_profile_fec_tx_command_answered(cfg.fec, body[0], next_sequence(),
+		radiant_profile_fec_tx_command_answered(cfg.fec, body[0], sequence,
 							a.status, &body[4]);
 	}
 	if (a.ftms_status_len != 0u && cfg.ftms_status != NULL) {
 		cfg.ftms_status(a.ftms_status, a.ftms_status_len, cfg.ctx);
 	}
-}
-
-void trainer_logic_fec_dropped(uint8_t page)
-{
-	if (cfg.fec == NULL || !trainer_cmd_fec_page_supported(page)) {
-		return; /* the live path would have ignored it too */
-	}
-	radiant_profile_fec_tx_command_answered(cfg.fec, page, next_sequence(),
-						RADIANT_PROFILE_FEC_CMD_STATUS_FAIL, NULL);
 }
 
 void trainer_logic_report(const struct trainer_report *r)
