@@ -342,21 +342,43 @@ class UsbLink(Link):
 # ── Command line ──────────────────────────────────────────────────────────
 
 
-def is_loopback(addr: str) -> bool:
-    """host:port names a loopback address (127.0.0.0/8, ::1, localhost)."""
+def _ip_loopback(ip: str) -> bool | None:
+    """True or False for an IP address literal, None for a name."""
     import ipaddress
-    host = addr.rsplit(":", 1)[0].strip("[]")
-    if host == "localhost":
-        return True
     try:
-        return ipaddress.ip_address(host).is_loopback
+        return ipaddress.ip_address(ip.split("%", 1)[0]).is_loopback
     except ValueError:
+        return None
+
+
+def is_loopback(addr: str) -> bool:
+    """host:port names a loopback address (127.0.0.0/8, ::1). R112: a name
+    (even "localhost") is resolved and every address it resolves to must
+    be loopback; a name that does not resolve is not."""
+    host, port = addr.rsplit(":", 1)
+    host = host.strip("[]")
+    literal = _ip_loopback(host)
+    if literal is not None:
+        return literal
+    try:
+        infos = socket.getaddrinfo(host, int(port), type=socket.SOCK_STREAM)
+    except (OSError, ValueError):
         return False
+    return bool(infos) and all(_ip_loopback(i[4][0]) is True for i in infos)
 
 
 def _connect(addr: str, use_tls: bool, cafile):
     host, port = addr.rsplit(":", 1)
+    host = host.strip("[]")
     sock = socket.create_connection((host, int(port)))
+    if not use_tls:
+        # R112: plaintext carries the token only to a loopback peer, checked
+        # on the connection itself (the name may resolve differently now).
+        peer = sock.getpeername()[0]
+        if _ip_loopback(peer) is not True:
+            sock.close()
+            raise ConnectionError("plaintext refused: %s connected to %s, "
+                                  "not a loopback address" % (addr, peer))
     if use_tls:
         ctx = ssl.create_default_context(cafile=cafile)
         sock = ctx.wrap_socket(sock, server_hostname=host)
