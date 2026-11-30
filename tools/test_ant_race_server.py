@@ -456,6 +456,9 @@ class TestHonestLoss(Base):
                     gun=200, finish=1500, pki=pki)
                 rc = self.honest(w, "E1", eligible=True)
                 self.assertFalse(rc["coverage"]["insufficient"])
+                # Steady power: not even a short window disagrees.
+                self.assertFalse({srv.V_MISMATCH, srv.V_HELD} &
+                                 set(verdicts(rc)), verdicts(rc))
 
     def test_clustered_at_crossings_and_on_a_sprint_end_and_a_coast(self):
         pki = sim.make_pki()
@@ -844,15 +847,18 @@ class TestScoredWindows(Base):
         self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
 
     def test_one_alignment_a_shifted_stream_is_a_mismatch(self):
-        """Power alternating every 8 s; the scored stream 4 s late, far
-        outside the mapping interval: no offset clears every window."""
+        """At T = 2 s, power alternating every 8 s; the scored stream 4 s
+        late, far outside the mapping interval: no offset clears every
+        window."""
         def power(t):
             return 400 if int(t // 8) % 2 else 100
-        ok = race([sim.RiderSpec("E1", power=power)], gun=200, finish=900)
+        policy = srv.RacePolicy(default_t_code=0)
+        ok = race([sim.RiderSpec("E1", power=power)], gun=200, finish=600,
+                  policy=policy)
         self.assertNotIn(srv.V_MISMATCH, verdicts(ok.receipt("E1")))
         late = race([sim.RiderSpec("E1", power=power,
                                    legacy={"delay_s": 4.0})],
-                    gun=200, finish=900)
+                    gun=200, finish=600, policy=policy)
         rc = late.receipt("E1")
         self.assertTrue(rc["mismatch_at"])
         self.assertIn(srv.V_MISMATCH, verdicts(rc))
@@ -871,10 +877,11 @@ class TestScoredWindows(Base):
             return 800 if 500 <= t < 515 else 250
         w = race([sim.RiderSpec("E1", power=power)], gun=200, finish=1000)
         rc = w.receipt("E1")
-        b = [i["boundary"] for i in rc["intervals"] if "boundary" in i]
+        b = rc["boundaries"]
         self.assertEqual(sorted(x["line"] for x in b), ["finish", "start"])
         for x in b:
-            self.assertLessEqual(x["gap_j"], x["energy_j"])
+            self.assertLessEqual(x["far_max_j"], x["energy_j"])
+            self.assertEqual(x["verdict"], srv.V_VERIFIED)
         self.assertEqual(rc["finish"]["bounded_by"], "final")
         lo, hi = rc["power_curve"]["curve"]["60"]
         self.assertLessEqual(lo, hi)
@@ -1082,6 +1089,471 @@ class TestIndependence(unittest.TestCase):
         keys = [r.vs.verifier_d for r in w.entrant("E1").sessions]
         self.assertEqual(len(keys), len(set(keys)))
         self.assertEqual(len(keys), len(w.server.used_keys))
+
+
+# ── fix round 1: the reviewers' reproduced attacks and findings ────────────
+
+
+def device_swap(w, identity_b, at_s, back_s=None, preload_w=667):
+    """The relay answers from a second genuine device (another key, the
+    same serving channel ID and boot counter) from `at_s`, back to the
+    first at `back_s`. The second device runs from boot, preloaded."""
+    import ant_provenance_session as session
+    r = w.riders["E1"]
+    hooks_a, dev_a = r.hooks, r.device
+    hooks_b = session.SessionLayer(session.SessionParams.power())
+    dev_b = type(r.device)(identity_b, g1.trainer_state(),
+                           update_period=r.period, hooks=hooks_b)
+    orig = r.step
+    state = {"on": "A"}
+
+    def step():
+        at = r.device_at(r.next_T)
+        if state["on"] == "A":
+            dev_b.update(at, preload_w, r.period)
+            dev_b.transmit(at)
+        orig()
+    r.step = step
+
+    def to_b():
+        state["on"] = "B"
+        r.device, r.hooks = dev_b, hooks_b
+        r.link.q.clear()
+
+    def to_a():
+        state["on"] = "A"
+        r.device, r.hooks = dev_a, hooks_a
+        r.link.q.clear()
+    w.at_time(at_s, to_b)
+    if back_s is not None:
+        w.at_time(back_s, to_a)
+
+
+class TestFixRound1Placement(Base):
+    def test_R92_an_asymmetric_rx_delay_never_ends_verified(self):
+        """Security HIGH 1 (probe_a): the relay delays every rx record by
+        40 s or 120 s and the scored stream triples in the last seconds.
+        The race span is decided on the certain side of each point's
+        mapping, and u above the bound is "resolution not met": never
+        verified, never eligible."""
+        for delay, infl in ((40, (985, 1000)), (120, (950, 1000))):
+            with self.subTest(delay=delay):
+                pki = sim.make_pki()
+                w = race([sim.RiderSpec(
+                    "E1", identity=pki.device(), up={"delay_s": delay},
+                    legacy={"tamper": inflate(3.0, *infl)})],
+                    gun=200, finish=1000, run=1200, pki=pki)
+                rc = w.receipt("E1")
+                self.assertFalse(rc["origin"]["scored_power_verified"])
+                # The judged span reaches the finish: the interval that
+                # holds it is judged on its own, never cut out unmarked.
+                fin = [bd for bd in rc["boundaries"]
+                       if bd["line"] == "finish"]
+                self.assertEqual(len(fin), 1)
+                self.assertEqual(fin[0]["verdict"], srv.V_RESOLUTION)
+                rider = w.riders["E1"]
+                self.assertGreaterEqual(
+                    rider.boot_T / sim.HZ + fin[0]["to_d"] / 64, 1000)
+                self.assertTrue(all(x["verdict"] == srv.V_RESOLUTION
+                                    for x in rc["windows"]))
+                self.assertTrue([x for x in rc["windows"] if
+                                 "placement u" in x.get("cause", [])])
+
+    def test_R92_honest_placement_is_within_the_bound(self):
+        pki = sim.make_pki()
+        w = race([sim.RiderSpec("E1", identity=pki.device())], gun=200,
+                 finish=900, pki=pki)
+        rc = w.receipt("E1")
+        self.assertTrue(rc["origin"]["scored_power_verified"], verdicts(rc))
+        self.assertFalse(rc["preliminary"])
+        self.assertEqual(rc["alignment_resets"], [])
+
+
+class TestFixRound1Chains(Base):
+    def test_R93_a_device_key_change_is_its_own_chain(self):
+        """Security HIGH 2 (probe_b2): A -> B -> A, B preloaded with
+        +250 kJ and the scored stream inflated while B answers. Chains join
+        only under one key and boot with a consistent tick; the change is
+        flagged and ineligible in competition mode; no accumulator is
+        unwrapped across keys."""
+        pki = sim.make_pki()
+        a, b = pki.device(serial=1), pki.device(serial=2)
+        w = race([sim.RiderSpec("E1", identity=a,
+                                legacy={"tamper": inflate(3.5, 610, 900)})],
+                 gun=200, finish=1700, run=1900, pki=pki,
+                 setup=lambda w: device_swap(w, b, 600, 1000))
+        rc = w.receipt("E1")
+        self.assertEqual(len(rc["flags"]["key_change"]), 2)
+        self.assertIn("device key changed", rc["eligibility"]["chain"])
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+        keys = {c["key"] for c in rc["chains"]}
+        self.assertEqual(len(keys), 2)
+        for iv in rc["intervals"]:
+            self.assertLess(iv["energy_j"], 1 << 31, iv)
+        for x in rc["windows"]:
+            self.assertLess(x["verified_j"], 1 << 31)
+
+    def test_R93_a_swap_in_one_boot_never_merges(self):
+        pki = sim.make_pki()
+        a, b = pki.device(serial=1), pki.device(serial=2)
+        w = race([sim.RiderSpec("E1", identity=a)], gun=200, finish=1500,
+                 run=1700, pki=pki,
+                 setup=lambda w: device_swap(w, b, 600))
+        rc = w.receipt("E1")
+        self.assertEqual(len({c["key"] for c in rc["chains"]}), 2)
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertFalse([i for i in rc["intervals"]
+                          if "placement" in i.get("cause", "")])
+
+    def test_one_key_check_is_independent_of_receipt_order(self):
+        """Conformance HIGH 2 (probe_key): the key usage is recorded as
+        pages verify, so the first receipt asked for flags too, in either
+        connection order."""
+        pki = sim.make_pki()
+        d = pv.p256.generate_private_key()
+        for first, second in ((60, 1), (1, 60)):
+            with self.subTest(e1=first, e2=second):
+                a = pki.device(device_d=d, serial=1)
+                b = pki.device(device_d=d, serial=2, serving=pv.ChannelId(
+                    0x2346, 0x0B, 5))
+                w = race([sim.RiderSpec("E1", identity=a, connect_s=first),
+                          sim.RiderSpec("E2", identity=b,
+                                        connect_s=second)],
+                         gun=200, finish=700, pki=pki)
+                for eid in ("E1", "E2"):
+                    rc = w.receipt(eid)
+                    self.assertTrue(rc["flags"]["one_key"], eid)
+                    self.assertFalse(rc["eligibility"]["eligible"])
+
+
+class TestFixRound1Lines(Base):
+    def test_R90_intermediate_lines_never_hide_a_sustained_inflation(self):
+        """Conformance MEDIUM 3 (probe_bound): case 22 (5 % for 5 min) with
+        four intermediate lines inside it stays ineligible; a window that
+        contains a line takes nothing from it."""
+        pki = sim.make_pki()
+
+        def setup(w):
+            w.server.race.lines = [sim.server_us(sim.counts(x))
+                                   for x in (650, 720, 790, 860)]
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                legacy={"tamper": inflate(1.05, 600, 900)})],
+                 gun=200, finish=1400, pki=pki, setup=setup)
+        rc = w.receipt("E1")
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertTrue(rc["eligibility"]["energy"])
+        self.assertEqual(len(rc["segments"]), 5)
+        for x in rc["windows"]:
+            self.assertNotIn("gap_j", x)
+
+    def test_R94_a_long_straddling_interval_at_the_gun(self):
+        """Security MEDIUM 3 (probe_c): the relay drops the checkpoints so
+        one 64 s interval holds the gun, and the first 20 s are scored at
+        x12 (pre-gun 0 W) or x7 (pre-gun honest). Neither is verified or
+        eligible: far-side scored energy is not counted, the straddling
+        interval is too long to resolve, and race-side scored energy above
+        its verified total is a mismatch."""
+        def power(t):
+            return 600 if 256 <= t < 300 else 250
+
+        def both(*fs):
+            def t(line, t_s):
+                lines = [line]
+                for f in fs:
+                    lines = [y for x in lines for y in f(x, t_s)]
+                return lines
+            return t
+        for pre, post in ((0.0, 12.0), (1.0, 7.0)):
+            with self.subTest(pre=pre, post=post):
+                pki = sim.make_pki()
+                drop = dropper(lambda p, t: 262 <= t < 318 and
+                               p[0] == pv.PAGE_SESSION and not p[1] & 0x80)
+                w = race([sim.RiderSpec(
+                    "E1", identity=pki.device(), power=power,
+                    up={"tamper": drop},
+                    legacy={"tamper": both(inflate(pre, 256, 300),
+                                           inflate(post, 300, 320))})],
+                    gun=300, finish=1500, run=1650, pki=pki)
+                rc = w.receipt("E1")
+                self.assertFalse(rc["origin"]["scored_power_verified"])
+                self.assertFalse(rc["eligibility"]["eligible"])
+                start = [bd for bd in rc["boundaries"]
+                         if bd["line"] == "start"]
+                self.assertIn(start[0]["verdict"], (srv.V_MISMATCH,
+                                                    srv.V_RESOLUTION))
+
+    def test_R94_race_side_energy_above_the_straddle_total_is_a_mismatch(
+            self):
+        """A short straddling interval: the first seconds after the gun are
+        scored above the whole interval's verified energy."""
+        pki = sim.make_pki()
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                legacy={"tamper": inflate(10.0, 300, 304)})],
+                 gun=300, finish=1000, pki=pki)
+        rc = w.receipt("E1")
+        start = [bd for bd in rc["boundaries"] if bd["line"] == "start"]
+        self.assertEqual(start[0]["verdict"], srv.V_MISMATCH, start)
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_boundary_windows_are_reported_apart_and_honest_is_clean(self):
+        """Conformance LOW 7: detectable_j holds boundary windows apart;
+        an honest ride's boundary windows are not under-scored."""
+        w = race([sim.RiderSpec("E1")], gun=200, finish=900)
+        rc = w.receipt("E1")
+        self.assertIn("windows", rc["detectable_j"])
+        self.assertIn("boundary_windows", rc["detectable_j"])
+        self.assertTrue(rc["detectable_j"]["boundary_windows"])
+        self.assertNotIn(srv.V_UNDER, verdicts(rc))
+        for bd in rc["boundaries"]:
+            self.assertEqual(bd["verdict"], srv.V_VERIFIED, bd)
+
+
+class TestFixRound1Receipt(Base):
+    def test_R95_scored_power_verified_needs_every_window_verified(self):
+        """Conformance HIGH 1: an ineligible-free ride with an
+        under-scored stretch is not "scored power verified"; a receipt
+        whose feed has not caught up is preliminary and claims nothing."""
+        pki = sim.make_pki()
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                legacy={"tamper": inflate(0.8, 400, 500)})],
+                 gun=200, finish=900, pki=pki)
+        rc = w.receipt("E1")
+        self.assertIn(srv.V_UNDER, verdicts(rc))
+        self.assertTrue(rc["eligibility"]["eligible"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+        w = race([sim.RiderSpec("E1", identity=pki.device())], gun=200,
+                 finish=None, run=600, pki=pki, feeds=False)
+        fs = w.entrant("E1").feed
+        cut = fs.samples[-1][1] - 30 * US       # the feed lags 30 s behind
+        fs.samples = [x for x in fs.samples if x[1] <= cut]
+        rc = w.receipt("E1")
+        self.assertTrue(rc["preliminary"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R96_decisive_windows_are_judged(self):
+        """Conformance MEDIUM 4, security MEDIUM 5: a decisive window that
+        requires T = 4 s; with every set T frame dropped by the relay it
+        is "resolution not met", delivered it is judged."""
+        def is_set_t(line, t_s):
+            obj = json.loads(line)
+            if obj.get("rec") == "send":
+                p = bytes.fromhex(obj["p"])
+                if (p[2] >> 4) == pv.OP_SESSION_CTL and \
+                        (p[3] >> 5) & 3 == pv.SUBOP_SET_T:
+                    return []
+            return [line]
+
+        def setup(w):
+            w.server.race.decisive = [(sim.server_us(sim.counts(600)),
+                                       sim.server_us(sim.counts(700)), 1)]
+        for down, want in (({"tamper": is_set_t}, srv.V_RESOLUTION),
+                           ({}, None)):
+            with self.subTest(dropped=bool(down)):
+                w = race([sim.RiderSpec("E1", down=dict(down))], gun=200,
+                         finish=900, setup=setup)
+                rc = w.receipt("E1")
+                self.assertEqual(len(rc["decisive"]), 1)
+                d = rc["decisive"][0]
+                if want:
+                    self.assertEqual(d["verdict"], want)
+                    self.assertTrue(any("required T" in c
+                                        for c in d["cause"]))
+                else:
+                    self.assertFalse(any("required T" in c for c in
+                                         d.get("cause", [])), d)
+
+    def test_R91_the_close_bounds_the_finish_without_its_final_page(self):
+        w = race([sim.RiderSpec("E1", up={"tamper": dropper(
+            lambda p, t: is_final(p))})], gun=100, finish=500)
+        f = w.receipt("E1")["finish"]
+        self.assertEqual(f["finish"], "verified (bounded by close)")
+        self.assertEqual(f["final_page"], srv.V_RESOLUTION)
+        f = race([sim.RiderSpec("E1")], gun=100,
+                 finish=500).receipt("E1")["finish"]
+        self.assertEqual((f["finish"], f["final_page"]),
+                         ("verified", "verified"))
+
+    def test_low5_the_sustained_test_uses_the_actual_window_length(self):
+        """A 16 s window that, across a dropped run of checkpoints, really
+        spans more than the threshold is judged on sustained excess."""
+        w = race([sim.RiderSpec("E1", up={"tamper": dropper(
+            lambda p, t: 400 <= t < 720 and p[0] == pv.PAGE_SESSION and
+            not p[1] & 0x80)})], gun=200, finish=1000)
+        rc = w.receipt("E1")
+        long_short = [x for x in rc["windows"] if x["length"] != "ride" and
+                      x["length"] < 300 and x["seconds"] >= 300]
+        self.assertTrue(long_short)
+        for x in long_short:
+            self.assertIn("sustained", x)
+
+    def test_low8_power_curve_upper_bound_takes_the_two_largest_gaps(self):
+        j = srv._Judge.__new__(srv._Judge)
+        j.p = srv.RacePolicy()
+        c = srv.Chain(b"k", 1, b"")
+        d, acc = 0, 0
+        for step_s, w_ in ((16, 250), (16, 250), (48, 800), (16, 250)):
+            c.points.append(srv.Point("cp", 0, 1, d, acc, 0, 0, 3))
+            d += step_s * 64
+            acc += step_s * w_
+        c.points.append(srv.Point("cp", 0, 1, d, acc, 0, 0, 3))
+        curve = j.power_curve([c], [{"spans": []}])["curve"]
+        lo, hi = curve["60"]
+        # The whole 96 s run lies within D + the two largest intervals
+        # (60 + 48 + 16 = 124 s); a bound on the run's last interval alone
+        # (60 + 2 x 16 = 92 s) would cut it.
+        self.assertAlmostEqual(hi, (48 * 800 + 3 * 16 * 250) / 60, 1)
+        self.assertLessEqual(lo, hi)
+
+
+class TestFixRound1Statuses(Base):
+    def test_R97_a_forged_status_never_abandons_an_open(self):
+        """Security LOW 6: the relay injects SLOTS_FULL statuses for every
+        transfer id of OPEN_SESSION while the opening statement comes: the
+        open still completes."""
+        def setup(w):
+            r = w.riders["E1"]
+            for t in range(25, 70, 2):
+                for tid in range(16):
+                    st = pv.StatusFrame(pv.STATUS_SLOTS_FULL,
+                                        (pv.OP_OPEN_SESSION << 4) | tid, 0)
+                    r.injected_pages.append((sim.counts(t), st.encode()))
+            r.injected_pages.sort(key=lambda x: x[0])
+        w = race([sim.RiderSpec("E1")], gun=None, run=300, setup=setup,
+                 feeds=False)
+        st = w.entrant("E1")
+        self.assertIsNotNone(st.sessions[0].vs.opening, st.notes)
+        self.assertFalse([n for n in st.notes if n[1] == "open abandoned"])
+
+    def test_R97_a_rate_limited_wait_is_capped(self):
+        def setup(w):
+            r = w.riders["E1"]
+            for tid in range(16):
+                st = pv.StatusFrame(pv.STATUS_RATE_LIMITED,
+                                    (pv.OP_GET_CERT << 4) | tid, 255)
+                r.injected_pages.append((sim.counts(1.5), st.encode()))
+        w = race([sim.RiderSpec("E1")], gun=None, run=150, setup=setup,
+                 feeds=False)
+        st = w.entrant("E1")
+        self.assertTrue(st.certs_seen)
+        self.assertLess(st.certs_seen[0][0], sim.server_us(sim.counts(120)))
+
+    def test_R98_no_provenance_clears_and_failed_probes_are_not_silence(
+            self):
+        def setup(w):
+            r = w.riders["E1"]
+            orig = r.relay.handle_server_line
+
+            def gated(line):
+                if w.T < sim.counts(40):
+                    rec = pv.parse_record(line)
+                    r.relay.server_out(pv.format_record(pv.Sent(
+                        rec.id, "acked", 0)))
+                    return
+                orig(line)
+            r.relay.handle_server_line = gated
+        w = race([sim.RiderSpec("E1")], gun=None, run=400, setup=setup,
+                 feeds=False)
+        st = w.entrant("E1")
+        self.assertTrue(any(n[1] == "no provenance" for n in st.notes))
+        self.assertIsNotNone(st.sessions[0].vs.opening)
+
+        def failing(w):
+            r = w.riders["E1"]
+
+            def fail(line):
+                rec = pv.parse_record(line)
+                r.relay.server_out(pv.format_record(pv.Sent(rec.id, "failed",
+                                                            0)))
+            r.relay.handle_server_line = fail
+        w = race([sim.RiderSpec("E1")], gun=None, run=120, setup=failing,
+                 feeds=False)
+        self.assertFalse(w.entrant("E1").no_provenance)
+
+    def test_R98_a_new_hello_clears_no_provenance(self):
+        w = sim.World([sim.RiderSpec("E1")], seed=1)
+        st = w.entrant("E1")
+        st.no_provenance = True
+        st.probes = 6
+        w.run(5)
+        self.assertFalse(st.no_provenance)
+
+    def test_R99_plaintext_only_to_loopback(self):
+        import contextlib
+        import io
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+            relay.main(["--token-file", __file__, "--server", "192.0.2.1:1",
+                        "--insecure-plaintext", "--chan", "0x0B:9029"])
+        self.assertIn("loopback", err.getvalue())
+        self.assertTrue(relay.is_loopback("127.0.0.1:47100"))
+        self.assertTrue(relay.is_loopback("[::1]:47100"))
+        self.assertTrue(relay.is_loopback("localhost:1"))
+        self.assertFalse(relay.is_loopback("race.example:1"))
+
+
+class TestFixRound1Settings(Base):
+    def test_low8_every_statement_of_an_epoch_is_checked(self):
+        policy = srv.RacePolicy(settings=srv.SettingsPolicy(
+            gain_range=(9800, 10200)))
+        w = race([sim.RiderSpec("E1")], gun=200, finish=600, policy=policy)
+        st = w.entrant("E1")
+        key = next(iter(st.statements_by_epoch))
+        rows = st.statements_by_epoch[key]
+        import dataclasses
+        m = rows[0][1]
+        bad = dataclasses.replace(m, settings=dataclasses.replace(
+            m.settings, left_gain=11000))
+        rows.insert(0, (rows[0][0], bad, pv.STATEMENT_PLAIN))
+        rc = w.receipt("E1")
+        self.assertEqual(rc["settings"]["fields"][0]["value"], 11000)
+
+    def test_low8_calibration_ineligible_costs_eligibility(self):
+        pki = sim.make_pki()
+        policy = srv.RacePolicy(settings=srv.SettingsPolicy(
+            dev_norm_range=(-2, 2)))
+        w = race([sim.RiderSpec("E1", identity=pki.device())], gun=200,
+                 finish=700, pki=pki, policy=policy)
+        rc = w.receipt("E1")
+        self.assertEqual(rc["calibration"]["sessions"][0]["eligibility"],
+                         "ineligible")
+        self.assertIn("calibration ineligible", rc["eligibility"]["settings"])
+        self.assertFalse(rc["eligibility"]["eligible"])
+
+
+class TestFixRound1Revocation(Base):
+    def test_low9_revocation_with_no_gun_and_at_a_root_edge(self):
+        pki = sim.make_pki(min_sequence=1)
+        dev = pki.device()
+        fp = pv.key_fingerprint(dev.certificate.public_key)
+        ctx = pki.context(revoke=[(pv.REVOKE_FINGERPRINT,
+                                   sim.UNIX_AT_ZERO + 400, fp)])
+        w = race([sim.RiderSpec("E1", identity=dev)], gun=None, run=700,
+                 trust_ctx=ctx)
+        rc = w.receipt("E1")
+        self.assertIn(srv.V_REVOKED, rc["eligibility"]["chain"])
+        self.assertIsNotNone(rc["chains"][0]["revoked_after"])
+        self.assertIn(srv.V_REVOKED, [i["verdict"] for i in
+                                      rc["intervals"]])
+        pki = sim.make_pki(root_not_after=sim.UNIX_AT_ZERO + 500)
+        w = race([sim.RiderSpec("E1", identity=pki.device())], gun=200,
+                 finish=800, pki=pki)
+        rc = w.receipt("E1")
+        self.assertIn(srv.V_REVOKED, rc["eligibility"]["chain"])
+        ra = rc["chains"][0]["revoked_after"]
+        self.assertEqual(ra, sim.server_us(sim.counts(501)))
+        self.assertIn(srv.V_REVOKED, verdicts(rc))
+
+
+class TestFixRound1Policy(unittest.TestCase):
+    def test_nit12_timers_are_policy_and_idle_is_normative(self):
+        p = srv.RacePolicy()
+        for k in ("open_after_close_s", "ctl_repeat_s",
+                  "open_timeout_extra_s", "status_wait_cap_s", "reprobe_s",
+                  "resolution_u_s", "boundary_resolution_s"):
+            self.assertIn(k, p.to_obj())
+        self.assertNotIn("idle_s", p.to_obj())
+        self.assertEqual(srv.IDLE_S, 300)
 
 
 if __name__ == "__main__":
