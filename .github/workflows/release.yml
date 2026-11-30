@@ -2907,15 +2907,15 @@ jobs:
       #
       # PACKAGE 7a (the session layer) measured 2026-11-29, local builds,
       # flash / RAM over the provenance-off image:
-      #   nRF54L15:  +51 534 / +9 939   (flash ceiling 48 832: OVER by 2 702)
-      #   nRF52840:  +52 276 / +9 088   (flash ceiling 49 608: OVER by 2 668)
+      #   nRF54L15:  +51 584 / +9 939   (flash ceiling 48 832: OVER by 2 752)
+      #   nRF52840:  +52 328 / +9 088   (flash ceiling 49 608: OVER by 2 720)
       # RAM fell 84 B on both, inside its ceilings (headroom 173 B and 128 B):
       # the session state (164 B, two slots of 80 B: counters, the two stored
       # reply pages, the T schedule, the latch work, the R72 fold) is paid
       # for by an accepted close waiting in its own close buffer (-126 B),
       # the open's verifier key read from the TBS instead of a copy in the
       # worker's job (-64 B) and the ignore list packed (-69 B). Flash over
-      # master, nRF54L15, by source file: radiant_sec_prov_session.c +3 314;
+      # master, nRF54L15, by source file: radiant_sec_prov_session.c +3 366;
       # radiant_sec_provenance.c +2 218 (package 5's session API, compiled
       # since package 5 but discarded until a session layer called it:
       # dup_reply_post, close_accept, start/state notice and checkpoint posts,
