@@ -52,6 +52,12 @@ WHAT IT DECIDES (device side only; the verifier's rules are 4b-verifier's):
   * R76 §12.1.9 / §12.3.8: a session holds at most one queued state
     notice; a newer one replaces an older one still queued and gets its
     full first-time copies.
+  * R131 §12.3.10 / §12.3.6 (SessionTransport, installed through the
+    frozen Device's transport_factory): a slot holds at most one queued
+    keepalive echo, the newest, with its full first-time copies; after a
+    keepalive echo page the next share page goes to a waiting notice,
+    close, status or opening-statement frame (alternation), so valid
+    keepalives on one slot cannot starve the other slot.
 
 THE API FOR THE VERIFIER CROSS-CHECK (stable; 4b-verifier drives it):
 
@@ -123,6 +129,7 @@ THE API FOR THE VERIFIER CROSS-CHECK (stable; 4b-verifier drives it):
     checkpoint_refused [slot, tick]          (the transport refused it)
     state            [slot, epoch, first affected tick]
     state_replaced   [slot, older state notices dropped] (R76 §12.1.9)
+    echo_replaced    [slot, older keepalive echoes dropped] (R131)
     accepted         [slot, "keepalive" | "close", counter, device time]
                      or [slot, "set_t", counter, requested T code]
     t_change         [slot, counter, named T code, refused 0/1, eff tick]
@@ -353,6 +360,94 @@ class Session:
             self.dn_high
         return pv.CloseTail(self.slot, device_time, low, high,
                             self.dn_unavailable, self.vouch_since_open)
+
+
+# ── The transport's session-layer rules ─────────────────────────────────────
+
+
+class SessionTransport(model.Transport):
+    """The frozen transport with R131 (§12.3.10 / §12.3.6) on top, through
+    Device's transport_factory (the frozen module is not edited):
+
+      * a slot holds at most one queued first-time keepalive echo: a newer
+        one replaces an older one with copies left (as R76 for state
+        notices) and gets its full first-time copies
+        (`queue_keepalive_echo`);
+      * after a keepalive echo page goes out, the next page of the share
+        goes to a waiting notice, close frame, status frame or opening
+        statement frame if one is queued (alternation), so valid keepalives
+        on one slot cannot hold off the other slot's start notice, notices,
+        signed close or opening statement. A checkpoint between the two
+        leaves the turn as it was; a slot offered with nothing to send ends
+        it.
+
+    A close's echo and final page keep their rank and start no alternation:
+    they are one bounded reply per session, and set 1's ranking vector pins
+    them before every other notice."""
+
+    def __init__(self, device, params):
+        super().__init__(device, params)
+        self.after_echo = False          # the last share page: a keepalive echo
+
+    def queue_keepalive_echo(self, slot: int, page: bytes, at: int) -> int:
+        """Queue the slot's newest keepalive echo; returns how many older
+        ones it replaced (0 or 1)."""
+        old = [q for q in self.queue
+               if q.slot == slot and getattr(q, "keepalive", False)]
+        if old:
+            self.queue = [q for q in self.queue
+                          if not any(q is o for o in old)]
+        self.queue_notice(slot, "echo", page, at)
+        self.queue[-1].keepalive = True
+        return len(old)
+
+    def _share_candidate(self):
+        if self.after_echo:
+            notices = [q for q in self.queue if q.rank == model.RANK_NOTICE]
+            if notices:
+                return "page", min(notices, key=lambda q: q.seq)
+            close = self._close_candidate()
+            if close is not None:
+                return "object", close
+            if self.status_page is not None:
+                return "status", self.status_page
+            opens = [o for o in self.opens.values() if o and o.pending]
+            if opens:
+                return "object", min(opens, key=lambda o: o.seq)
+        return super()._share_candidate()
+
+    def claim(self, at: int):
+        page = super().claim(at)
+        if page is None:
+            # A slot with nothing to send: nothing waited behind the echo,
+            # so the alternation has nothing left to protect.
+            self.after_echo = False
+        return page
+
+    def sent(self, transmitted: bool, at: int) -> None:
+        c = self._claim
+        mark = None
+        if c is not None and transmitted and c[0] != "ckpt":
+            if c[0] == "page":
+                mark = c[1].sent
+            elif c[0] == "status":
+                mark = self.status_page
+            else:
+                mark = set(c[1].pending)
+        super().sent(transmitted, at)
+        if mark is None:
+            return
+        # Only a page that counted as sent moves the alternation; a
+        # checkpoint leaves it as it was.
+        if c[0] == "page":
+            done = c[1].sent != mark
+        elif c[0] == "status":
+            done = mark[0] == c[1] and self.status_page is None
+        else:
+            done = c[2] in mark and c[2] not in c[1].pending
+        if done:
+            self.after_echo = c[0] == "page" and \
+                getattr(c[1], "keepalive", False)
 
 
 # ── The session layer ───────────────────────────────────────────────────────
@@ -637,9 +732,13 @@ class SessionLayer(model.SessionHooks):
     def _keepalive(self, device, s: Session, n: int, at: int) -> None:
         dt = device.device_time(at)
         page = pv.notice_page(s.keys.k_d2v, pv.EchoInput(s.slot, n, dt))
-        device.transport.queue_notice(s.slot, "echo", page, at)
+        # R131: one queued keepalive echo per slot, the newest (needs
+        # SessionTransport, which SessionBench and the rig install).
+        old = device.transport.queue_keepalive_echo(s.slot, page, at)
         s.last_reply = [page]
         self._note(at, "accepted", [s.slot, "keepalive", n, dt])
+        if old:
+            self._note(at, "echo_replaced", [s.slot, old])
 
     def _set_t(self, device, s: Session, r: int, n: int, at: int) -> None:
         """Granted exactly (r at or above the floor, and the other sessions'
@@ -854,7 +953,8 @@ class SessionBench:
         self.layer = SessionLayer(session_params, ephemeral)
         self.device = model.Device(
             identity or gen.identity(), state or gen.trainer_state(),
-            update_period=update_period, params=params, hooks=self.layer)
+            update_period=update_period, params=params, hooks=self.layer,
+            transport_factory=SessionTransport)
         self.offers = []
 
     @property

@@ -267,7 +267,7 @@ class SessionControl(unittest.TestCase):
         r, c = self.r, self.c
         f1 = c.control(KA, 1, 1)
         r.rx(f1)
-        r.rx(c.control(KA, 2, 2), dt=200)
+        at2 = r.rx(c.control(KA, 2, 2), dt=200)
         m = r.mark()
         r.rx(f1, dt=300)          # candidate 9 (bits 1), tag is for 1
         s = r.session(0)
@@ -275,7 +275,8 @@ class SessionControl(unittest.TestCase):
         r.step(8)
         echoes = [p for p in r.sent(m) if p[0] == 0xF5
                   and p[1] & 0xB0 == 0xA0]
-        self.assertEqual(len(echoes), 6)            # 3 for 1, 3 for 2
+        # R131: echo 2 replaced echo 1 before any copy went; 3 for 2.
+        self.assertEqual(echoes, [self.echo(2, at2)] * 3)
 
     def test_duplicate_resends_stored_echo_once_per_4_s(self):
         """Rule 3 (a lost ACK): the repeat has no effect but re-sending the
@@ -873,6 +874,85 @@ class TwoSlots(unittest.TestCase):
         r.step(8)                     # the request-frame bucket refills
         r.connect(c3, tid=7)
         self.assertEqual(c3.slot, 1)
+
+
+def notice_type(page: bytes):
+    """A session page's notice type (byte [1] bits 5..4), None for a
+    checkpoint or any other page."""
+    if page[0] != 0xF5 or not page[1] & 0x80:
+        return None
+    return (page[1] >> 4) & 3
+
+
+class EchoStarvation(unittest.TestCase):
+    """R131 (§12.3.10 / §12.3.6): valid keepalives on one slot cannot hold
+    off the other slot's pages (the 7a security review's M1 probe)."""
+
+    def setUp(self):
+        self.r = Rig(ps.SessionParams.power())
+        self.a, self.b = client(0, 3), client(1, 3)
+        self.r.run_to(T0)
+        self.r.connect(self.a)
+        self.r.run_to(T0 + 40 * S)
+        self.r.connect(self.b, tid=2)
+        self.r.run_to(T0 + 60 * S)
+
+    def test_keepalive_flood_on_one_slot_does_not_starve_the_others_close(
+            self):
+        """Slot 1's holder sends four valid keepalives a second; one
+        provenance slot a second (FE-C under load). Slot 0's close, echo
+        and final page still all go out, and slot 1 never has more than
+        one keepalive echo queued."""
+        r, a, b = self.r, self.a, self.b
+        n = 0
+        deepest = 0
+        close_at = r.t + 10 * S
+        closed = False
+        for step in range(4 * 90):
+            n += 1
+            r.rx(b.control(KA, n, n & 15), dt=10)
+            if not closed and r.t >= close_at:
+                r.rx(a.control(CLOSE, 1, 3), dt=20)
+                closed = True
+            r.step(offer=step % 4 == 3)
+            deepest = max(deepest, sum(
+                1 for q in r.tr.queue
+                if q.slot == 1 and q.kind == "echo"))
+        self.assertTrue(r.events("echo_replaced"))
+        self.assertEqual(deepest, 1)
+        self.assertEqual(r.session(0).state, ps.HELD)
+        self.assertEqual(r.tr.closes[0].pending, set())
+        self.assertEqual([q.kind for q in r.tr.queue if q.slot == 0], [])
+
+    def test_newer_keepalive_echo_replaces_a_partly_sent_one(self):
+        """One copy of echo 1 goes, then echo 2 is accepted: echo 1 sends
+        no more copies and echo 2 gets its full 3."""
+        r, b = self.r, self.b
+        at1 = r.rx(b.control(KA, 1, 3))
+        e1 = b.page(pv.EchoInput(1, 1, dtime(at1)))
+        m = r.mark()
+        while e1 not in r.sent(m):
+            r.step()
+        at2 = r.rx(b.control(KA, 2, 4))
+        e2 = b.page(pv.EchoInput(1, 2, dtime(at2)))
+        r.step(12)
+        sent = r.sent(m)
+        self.assertEqual((sent.count(e1), sent.count(e2)), (1, 3))
+        self.assertEqual(r.events("echo_replaced")[-1][2], [1, 1])
+
+    def test_after_a_keepalive_echo_a_waiting_notice_goes_next(self):
+        """Slot 1's echo (3 copies) and slot 0's T-change notice (4) queue
+        together: they alternate, where rank alone would send the three
+        echoes first."""
+        r, a, b = self.r, self.a, self.b
+        r.rx(b.control(KA, 1, 3))
+        r.rx(a.control(SET_T, 1, 4, t_code=2), dt=200)
+        m = r.mark()
+        r.step(12)
+        kinds = [notice_type(p) for p in r.sent(m)]
+        kinds = [k for k in kinds if k is not None]
+        echo, tch = 2, 1
+        self.assertEqual(kinds, [echo, tch, echo, tch, echo, tch, tch])
 
 
 class Lifetime(unittest.TestCase):

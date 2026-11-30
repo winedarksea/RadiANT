@@ -192,7 +192,8 @@ class Rig:
             device_cls = type("Limited", (CalibrationLimitedDevice,),
                               {"limit": int(calibration_limit_s * S)})
         self.device = device_cls(ident, st, update_period=self.period,
-                                 hooks=self.hooks)
+                                 hooks=self.hooks,
+                                 transport_factory=session.SessionTransport)
         self.budget = ver.EntrantBudget(self.policy.R)
         self.dv = ver.DeviceVerifier(self.budget)
         self.at = 0
