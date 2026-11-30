@@ -1507,10 +1507,12 @@ class RaceServer:
         as the session's pages verify, so the one-key check never depends
         on the order receipts are asked for. R111: in race time only, from
         the gun to this entrant's finish (or the race end); a session used
-        only in the pen or after the finish records nothing."""
+        only in the pen or after the finish records nothing. R121: with no
+        gun the span is the whole ride (fails closed); with no finish and no
+        race end it runs to the last verified point."""
         vs = r.vs
         gun = self.race.gun_us
-        if vs.opening is None or r.opened_at is None or gun is None:
+        if vs.opening is None or r.opened_at is None:
             return
         last = r.opened_at
         if vs.checkpoints:
@@ -1518,7 +1520,7 @@ class RaceServer:
         if r.close_verified_at is not None:
             last = max(last, r.close_verified_at)
         end = st.finished if st.finished is not None else self.race.end_us
-        a = max(r.opened_at, gun)
+        a = r.opened_at if gun is None else max(r.opened_at, gun)
         b = last if end is None else min(last, end)
         if b < a or r.__dict__.get("key_noted") == (a, b):
             return
