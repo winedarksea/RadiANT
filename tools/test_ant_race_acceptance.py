@@ -1876,9 +1876,8 @@ class Case25LateStart(unittest.TestCase):
     five-message group, where page 71 shares slot 3 with provenance.
 
     The receipt has no row for the start effort: it lies in the
-    'not covered' span, which no window judges; 12.2.6 makes efforts there
-    'effort not verified'. The test checks that no window judges it and
-    that standing is unchanged."""
+    'not covered' span, which no window judges. test_start_effort_marked
+    records that as a finding."""
 
     GUN = 600.0
 
@@ -1907,6 +1906,23 @@ class Case25LateStart(unittest.TestCase):
                           t_of_d(x["to_d"]) > self.GUN])
         self.assertTrue(eligible(r), r["eligibility"])
         self.assertFalse(spv(r))
+
+    @unittest.expectedFailure
+    def test_start_effort_marked(self):
+        """FINDING (case 25; 12.2.6 'Efforts inside it are effort not
+        verified'). The start effort (700 W for 20 s from the gun) lies in
+        the not-covered span. The receipt reports the span's seconds but
+        has no row for the effort: no window, interval or effort entry
+        marks it 'effort not verified' (or 'not covered')."""
+        r = self.start(self.GUN - 60)
+        rows = [x for key in ("windows", "intervals", "segments",
+                              "decisive", "efforts")
+                for x in r.get(key, [])
+                if "from_d" in x and
+                rows_in([x], self.GUN, self.GUN + 20)]
+        marks = {x.get("verdict") for x in rows} |             {x.get("consequence") for x in rows}
+        self.assertTrue(marks & {srv.V_EFFORT, srv.V_NOT_COVERED,
+                                 "effort not verified"}, rows)
 
     def test_warm_up_control(self):
         r = self.start(30)
@@ -1944,10 +1960,10 @@ class Case26TransientFault(unittest.TestCase):
     state occurred, duration unknown." (12.1.4 vouch bit 2, recoverable;
     12.2.7 excluded spans; 12.1.11 vouch since open.)
 
-    'One sample' is one dev_norm sample period, taken here as 4 s, so the
-    excursion and the recovery fall on different tick boundaries. (Inside
-    one 2 s tick both changes are one epoch bump whose reported state is
-    clean, and only the close shows the excursion.)"""
+    'One sample' is one dev_norm sample period. The passing tests take it
+    as 4 s, so the excursion and the recovery fall on different tick
+    boundaries. A sub-second excursion is test_sub_second_excursion, a
+    finding."""
 
     AT = 500.3
 
@@ -1996,6 +2012,22 @@ class Case26TransientFault(unittest.TestCase):
                       r["eligibility"]["settings"])
         self.assertFalse(eligible(r))
         return sp
+
+    @unittest.expectedFailure
+    def test_sub_second_excursion(self):
+        """FINDING (case 26; 12.1.8 one epoch bump per tick boundary and
+        'an interval is clean under epoch e only if both ends carry e').
+        A dev_norm excursion of 0.5 s or 1 s, crossing and returning inside
+        one 2 s tick, is a single epoch bump whose reported state is clean:
+        the receipt has no excluded span at all. Only the close shows the
+        excursion (negative, vouch since open bit 2). The design expects
+        one excluded span of about one checkpoint interval."""
+        for dur in (0.5, 1.0):
+            r = self.fault(dur, drop=False)
+            self.assertTrue(r["calibration"]["sessions"][0]
+                            ["negative_occurred"])
+            self.assertEqual(len(rows_in(r["settings"]["spans"], self.AT,
+                                         self.AT + dur)), 1, dur)
 
     def test_brief(self):
         a = self.check_brief(self.fault(4.0, drop=False))
