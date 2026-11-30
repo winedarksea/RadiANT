@@ -185,6 +185,15 @@ target_sources(app PRIVATE
 # says how such a device fills the field, provenance and SDM are refused
 # together here rather than one reading being picked in code.
 if(CONFIG_RADIANT_SEC_PROVENANCE)
+  # Ruling R152: no generic memory shell in a provenance image. `devmem`
+  # writes any address, so it could move what R107 says no shell command
+  # can (the vouch floor, a fixed source, the latched state).
+  if(CONFIG_DEVMEM_SHELL)
+    message(FATAL_ERROR
+      "treadmill: CONFIG_DEVMEM_SHELL with CONFIG_RADIANT_SEC_PROVENANCE.\n"
+      "  A provenance image carries no generic memory shell (ruling R152): "
+      "set CONFIG_DEVMEM_SHELL=n.")
+  endif()
   if(CONFIG_TREADMILL_ANT_SDM)
     message(FATAL_ERROR
       "treadmill: CONFIG_RADIANT_SEC_PROVENANCE with CONFIG_TREADMILL_ANT_SDM.\n"

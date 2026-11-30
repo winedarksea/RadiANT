@@ -2493,6 +2493,9 @@ jobs:
       # trainer row in the zero-cost job carries the gated ceilings). The
       # off build is the meter as it was before package 6b: no radiant_sec,
       # no settings backend.
+      # Measured after provenance 9's fix round 1 (ruling R152: devmem,
+      # date, device and kernel shells off in the provenance image), local
+      # builds: nRF54L15 +62 036 / +17 362, nRF52840 +60 304 / +16 316.
       - name: Resolve arm-zephyr-eabi binutils
         id: binutils
         uses: ./app/.github/actions/arm-binutils
@@ -2514,6 +2517,14 @@ jobs:
             echo "::error::${BOARD}: a provenance test hook is configured in"
             exit 1
           fi
+          # Ruling R152: no generic memory or kernel shell (DEVMEM_SHELL
+          # absent or not set), while the provisioning commands stay built.
+          for s in DEVMEM_SHELL DATE_SHELL DEVICE_SHELL KERNEL_SHELL; do
+            if grep -qx "CONFIG_${s}=y" "${on_cfg}"; then
+              echo "::error::${BOARD}: CONFIG_${s} is on in a provenance image"
+              exit 1
+            fi
+          done
           on_elf="$(find build -name zephyr.elf -path '*/power_meter/*' -print -quit)"
           on_syms="$("${NM}" --defined-only "${on_elf}" | awk '{print $NF}')"
           test -n "${on_syms}"
@@ -2522,6 +2533,12 @@ jobs:
             echo "::error::${BOARD}: a provenance test-hook symbol is linked"
             exit 1
           fi
+          for s in cmd_pubkey cmd_cert; do
+            if ! grep -qx "${s}" <<<"${on_syms}"; then
+              echo "::error::${BOARD}: the provisioning command ${s} is not built"
+              exit 1
+            fi
+          done
           west build app/apps/power_meter -b "${BOARD}" -d build-off -p always -- \
             -DRADIANT_BACKEND=nrf -Dpower_meter_EXTRA_CONF_FILE=no_provenance.conf
           cfg="$(find build-off -name .config -path '*/power_meter/*' -print -quit)"
@@ -2945,6 +2962,13 @@ jobs:
       # builds:
       #   nRF54L15:  +52 448 / +9 955   (headroom 1 720 / 157)
       #   nRF52840:  +53 204 / +9 104   (headroom 1 748 / 112)
+      # Re-measured after provenance 9's fix round 1 (ruling R152: the
+      # generic devmem, date, device and kernel shells off in the provenance
+      # image only, by Kconfig defaults that the no_provenance.conf image
+      # does not take; the shell's class unit), local builds:
+      #   nRF54L15:  +42 008 / +9 662   (headroom 12 160 / 450)
+      #   nRF52840:  +42 692 / +8 811   (headroom 12 260 / 405)
+      # Ceilings unchanged.
       - name: The provenance trainer row stays inside its ceilings
         env:
           SIZE: ${{ steps.binutils.outputs.size }}
@@ -2986,6 +3010,15 @@ jobs:
               echo "::error::${board}: the provenance test hooks are configured in"
               fail=1
             fi
+            # Ruling R152: no generic memory or kernel shell in a provenance
+            # image (DEVMEM_SHELL absent or not set; date, device and kernel
+            # off too), while the provisioning commands stay built (below).
+            for s in DEVMEM_SHELL DATE_SHELL DEVICE_SHELL KERNEL_SHELL; do
+              if grep -qx "CONFIG_${s}=y" "${cfg}"; then
+                echo "::error::${board}: CONFIG_${s} is on in a provenance image"
+                fail=1
+              fi
+            done
             elf_on="$(find "pv-${tag}-on" -name zephyr.elf -path '*/trainer/*' -print -quit)"
             # nm into a variable first, so an nm failure trips set -e
             # instead of reading as "no such symbol".
@@ -2996,6 +3029,12 @@ jobs:
               echo "::error::${board}: a provenance test-hook symbol is linked"
               fail=1
             fi
+            for s in cmd_pubkey cmd_cert; do
+              if ! grep -qx "${s}" <<<"${syms_on}"; then
+                echo "::error::${board}: the provisioning command ${s} is not built"
+                fail=1
+              fi
+            done
             sz() {
               "${SIZE}" "$(find "$1" -name zephyr.elf -path '*/trainer/*' -print -quit)" |
                 awk 'NR == 2 { print $1 + $2, $2 + $3 }'
@@ -3036,6 +3075,10 @@ jobs:
       #   nRF52840 (Oberon, CC310): +83 072 / +14 946
       #     of which the shell       +30 312 /  +5 926
       #     and provenance           +52 760 /  +9 020
+      # Re-measured after fix round 1 (ruling R152: devmem, date, device and
+      # kernel shells off in provision.conf; R153's kind), local builds:
+      #   nRF54L15:                 +71 424 / +12 968 (headroom 14 600 / 896)
+      #   nRF52840:                 +72 500 / +14 713 (headroom 14 732 / 983)
       # Provenance's own share is the trainer row's less its two-channel
       # glue, plus the centimetre update (treadmill_prov.c) and the
       # accumulator and measurement side the plain treadmill did not link.
@@ -3082,6 +3125,15 @@ jobs:
               echo "::error::${board}: the provenance test hooks are configured in"
               fail=1
             fi
+            # Ruling R152: no generic memory or kernel shell in a provenance
+            # image (DEVMEM_SHELL absent or not set; date, device and kernel
+            # off too), while the provisioning commands stay built (below).
+            for s in DEVMEM_SHELL DATE_SHELL DEVICE_SHELL KERNEL_SHELL; do
+              if grep -qx "CONFIG_${s}=y" "${cfg}"; then
+                echo "::error::${board}: CONFIG_${s} is on in a provenance image"
+                fail=1
+              fi
+            done
             elf_on="$(find "pt-${tag}-on" -name zephyr.elf -path '*/treadmill/*' -print -quit)"
             # nm into a variable first, so an nm failure trips set -e
             # instead of reading as "no such symbol".
@@ -3092,6 +3144,12 @@ jobs:
               echo "::error::${board}: a provenance test-hook symbol is linked"
               fail=1
             fi
+            for s in cmd_pubkey cmd_cert; do
+              if ! grep -qx "${s}" <<<"${syms_on}"; then
+                echo "::error::${board}: the provisioning command ${s} is not built"
+                fail=1
+              fi
+            done
             # The glue and the class 3 side are really in it.
             for s in prov_glue_fec_ext treadmill_prov_distance_update treadmill_prov_cfg; do
               if ! grep -qx "${s}" <<<"${syms_on}"; then
