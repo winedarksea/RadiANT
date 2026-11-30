@@ -1861,5 +1861,61 @@ class TestFixRound2KeyUse(Base):
             self.assertEqual(w.receipt(eid)["flags"]["one_key"], [], eid)
 
 
+class TestFixRound2Loopback(unittest.TestCase):
+    """R112: the plaintext check never trusts the name "localhost": every
+    address a name resolves to must be loopback, and the connected peer is
+    checked too."""
+
+    @staticmethod
+    def infos(*ips):
+        import socket
+        return [(socket.AF_INET6 if ":" in ip else socket.AF_INET,
+                 socket.SOCK_STREAM, 6, "", (ip, 1)) for ip in ips]
+
+    def test_R112_a_name_is_loopback_only_if_every_address_is(self):
+        from unittest import mock
+        cases = ((("127.0.0.1", "::1"), True),
+                 (("192.0.2.7",), False),
+                 (("127.0.0.1", "192.0.2.7"), False),
+                 ((), False))
+        for ips, want in cases:
+            with self.subTest(ips=ips), mock.patch.object(
+                    relay.socket, "getaddrinfo",
+                    return_value=self.infos(*ips)):
+                self.assertEqual(relay.is_loopback("localhost:47100"), want)
+        with mock.patch.object(relay.socket, "getaddrinfo",
+                               side_effect=OSError("no such name")):
+            self.assertFalse(relay.is_loopback("localhost:47100"))
+        self.assertTrue(relay.is_loopback("127.0.0.1:47100"))
+        self.assertTrue(relay.is_loopback("[::1]:47100"))
+        self.assertFalse(relay.is_loopback("192.0.2.1:47100"))
+
+    def test_R112_plaintext_checks_the_connected_peer(self):
+        from unittest import mock
+
+        class Sock:
+            closed = False
+
+            def __init__(self, peer):
+                self.peer = peer
+
+            def getpeername(self):
+                return (self.peer, 47100)
+
+            def close(self):
+                self.closed = True
+        bad = Sock("192.0.2.7")
+        with mock.patch.object(relay.socket, "create_connection",
+                               return_value=bad):
+            with self.assertRaises(ConnectionError):
+                relay._connect("localhost:47100", False, None)
+        self.assertTrue(bad.closed)
+        good = Sock("127.0.0.1")
+        with mock.patch.object(relay.socket, "create_connection",
+                               return_value=good):
+            self.assertIs(relay._connect("localhost:47100", False, None),
+                          good)
+
+
 if __name__ == "__main__":
     unittest.main()
