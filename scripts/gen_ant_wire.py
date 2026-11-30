@@ -37,8 +37,8 @@ Determinism
 -----------
 
 Output order is YAML document order; there are no timestamps, no hostnames and
-no dict re-ordering. Every file is written with LF endings whatever the
-platform, so ``--check`` is idempotent on Windows and in Linux CI alike.
+no dict re-ordering. The generator writes LF endings on every platform and
+normalizes line endings on read so ``--check`` also accepts CRLF checkouts.
 
 Dependencies: the standard library, plus PyYAML - which the NCS toolchain's
 interpreter above already has (verified: PyYAML 6.0.3).
@@ -1275,8 +1275,7 @@ def splice_doc(existing: str, region: str) -> str:
 def read_text(path: Path) -> str:
     if not path.exists():
         return ""
-    with open(path, "r", encoding="utf-8", newline="") as handle:
-        return handle.read()
+    return path.read_text(encoding="utf-8")
 
 
 def write_text(path: Path, text: str) -> None:
