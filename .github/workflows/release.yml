@@ -2881,6 +2881,7 @@ jobs:
       - name: The provenance trainer row stays inside its ceilings
         env:
           SIZE: ${{ steps.binutils.outputs.size }}
+          NM: ${{ steps.binutils.outputs.nm }}
         run: |
           set -euo pipefail
           fail=0
@@ -2906,6 +2907,22 @@ jobs:
             grep -qx 'CONFIG_RADIANT_SEC_PROVENANCE_STACK_SIZE=4096' "${cfg}"
             if grep -q '^CONFIG_RADIANT_SEC_HAS_RNG=y' "${cfg}"; then
               echo "::error::${board}: provenance selected RADIANT_SEC_HAS_RNG"
+              fail=1
+            fi
+            # The frozen-vector test hooks (a predictable ephemeral key,
+            # injected signature failures, counter and RESEND-cap overrides)
+            # are never in a product image. The symbol has no prompt and is
+            # n here, so Kconfig writes no line for it at all: any
+            # CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS= line is the failure.
+            # And none of its symbols may be linked.
+            if grep -q '^CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS=' "${cfg}"; then
+              echo "::error::${board}: the provenance test hooks are configured in"
+              fail=1
+            fi
+            elf_on="$(find "pv-${tag}-on" -name zephyr.elf -path '*/trainer/*' -print -quit)"
+            if "${NM}" --defined-only "${elf_on}" | awk '{print $NF}' |
+                 grep -E 'test_eph|test_fail_signs|radiant_sec_prov_test_'; then
+              echo "::error::${board}: a provenance test-hook symbol is linked"
               fail=1
             fi
             sz() {

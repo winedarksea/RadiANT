@@ -522,6 +522,27 @@ bool radiant_sec_prov_cert(uint8_t out[RADIANT_SEC_PROV_CERT_BYTES]);
 uint32_t radiant_sec_prov_boot_counter(void);
 uint32_t radiant_sec_prov_statement_counter(void);
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS)
+/*
+ * Test images only (CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS): what the
+ * frozen-vector harness (radiant/tests/prov_set1_runner.c) needs to apply a
+ * vector's inputs that are not Kconfig values of this build.
+ *
+ * radiant_sec_prov_test_resend_max(): the RESEND cap in place of
+ * CONFIG_RADIANT_SEC_PROVENANCE_RESEND_MAX until the next call (vector
+ * holds-and-refused-writes raises it to 100). Survives a reset.
+ *
+ * radiant_sec_prov_test_statement_counter(): set the statement counter
+ * (the last value assigned). A scripted vector's close is opaque bytes the
+ * session layer hands over and consumes no device counter value; this
+ * core signs closes itself, so the harness gives that one value back.
+ * (A vector's failed signatures are injected as real backend failures,
+ * radiant_sec_prov_crypto_test_fail_signs(), never emulated here.)
+ */
+void radiant_sec_prov_test_resend_max(uint32_t max);
+void radiant_sec_prov_test_statement_counter(uint32_t ctr);
+#endif
+
 /* The 32-byte domain labels (12.1.2), for the session layer and tests. */
 enum radiant_sec_prov_label {
 	RADIANT_SEC_PROV_LABEL_CERT = 0,

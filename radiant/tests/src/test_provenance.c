@@ -1263,18 +1263,95 @@ ZTEST(provenance, test_the_worker_waits_for_the_manifest_then_signs)
 	zassert_equal(drain_all(), 20u);
 }
 
+/* Ruling R83: a failed signature and its one retry both failed - the
+ * request goes unanswered, both counter values are spent, and the device is
+ * free for the next request. */
 ZTEST(provenance, test_a_failed_signature_answers_nothing_and_frees_the_device)
 {
 	static const uint8_t nonce[16] = { 8 };
+	uint32_t ctr = radiant_sec_prov_statement_counter();
 	uint8_t f[8];
+
+	fake_prov_crypto_fail_signs(2u);
+	pt_get_statement(1u, nonce);
+	settle();
+	zassert_equal(drain_all(), 0u);
+	zassert_equal(radiant_sec_prov_statement_counter(), ctr + 2u,
+		      "a failed signature and its retry each spend a counter value");
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 2u, NULL);
+	(void)pt_send(f);
+	zassert_equal(drain_all(), 21u, "a failed job left the device BUSY");
+}
+
+/* Ruling R83 (12.1.5 gap; frozen set 1 calibration-age-and-counter): a
+ * failed signature consumes its counter value and the worker signs the same
+ * request again at once with the next value, which answers it. */
+ZTEST(provenance, test_a_failed_signature_leaves_a_counter_gap)
+{
+	static const uint8_t nonce[16] = { 9 };
+	struct pt_obj o;
+	uint32_t n;
+	uint32_t ctr = radiant_sec_prov_statement_counter();
 
 	fake_prov_crypto_fail_signs(1u);
 	pt_get_statement(1u, nonce);
 	settle();
-	zassert_equal(drain_all(), 0u);
-	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 2u, NULL);
-	(void)pt_send(f);
-	zassert_equal(drain_all(), 21u, "a failed job left the device BUSY");
+	n = drain_all();
+	zassert_equal(n, 20u, "the retry did not answer the request");
+	pt_obj_init(&o, RADIANT_SEC_PROV_KIND_STATEMENT);
+	for (uint32_t i = 0u; i < n; i++) {
+		zassert_true(pt_obj_feed(&o, pages[i]));
+	}
+	expect_plain_statement(&o, nonce, 0u, ctr + 2u);
+	zassert_equal(radiant_sec_prov_statement_counter(), ctr + 2u);
+}
+
+/* Ruling R83 for a session open: one failed signature is retried at once
+ * (the slot stays OPENING and opens); a failed retry frees the slot and
+ * sends nothing. */
+ZTEST(provenance, test_r83_a_failed_open_signature_is_retried_once)
+{
+	uint32_t ctr = radiant_sec_prov_statement_counter();
+
+	fake_prov_crypto_fail_signs(1u);
+	open_session(1u, 3u);
+	zassert_equal(drain_all(), 26u, "the retried opening statement was not sent");
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPEN);
+	zassert_equal(radiant_sec_prov_statement_counter(), ctr + 2u);
+
+	k_sleep(K_SECONDS(CONFIG_RADIANT_SEC_PROVENANCE_OPEN_INTERVAL_S + 1));
+	ctr = radiant_sec_prov_statement_counter();
+	fake_prov_crypto_fail_signs(2u);
+	open_session(2u, 3u);
+	zassert_equal(drain_all(), 0u, "an open whose retry failed was answered");
+	zassert_equal(radiant_sec_prov_slot_state(1u), RADIANT_SEC_PROV_SLOT_FREE);
+	zassert_equal(radiant_sec_prov_statement_counter(), ctr + 2u);
+}
+
+/* Ruling R83 for a close: one failed signature is retried at once and the
+ * close goes out; a failed retry ends the slot without one. */
+ZTEST(provenance, test_r83_a_failed_close_signature_is_retried_once)
+{
+	uint32_t ctr;
+
+	open_and_finish(1u, 0u);
+	ctr = radiant_sec_prov_statement_counter();
+	fake_prov_crypto_fail_signs(1u);
+	accept_close(0u);
+	settle();
+	zassert_equal(drain_all(), 22u, "the retried close was not sent");
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_HELD);
+	zassert_equal(radiant_sec_prov_statement_counter(), ctr + 2u);
+
+	k_sleep(K_SECONDS(CONFIG_RADIANT_SEC_PROVENANCE_OPEN_INTERVAL_S + 1));
+	open_and_finish(2u, 1u);
+	ctr = radiant_sec_prov_statement_counter();
+	fake_prov_crypto_fail_signs(2u);
+	accept_close(1u);
+	settle();
+	zassert_equal(drain_all(), 0u, "a close whose retry failed was sent");
+	zassert_equal(radiant_sec_prov_slot_state(1u), RADIANT_SEC_PROV_SLOT_FREE);
+	zassert_equal(radiant_sec_prov_statement_counter(), ctr + 2u);
 }
 
 /* ── Review round 1 (Fable) regressions ──────────────────────────────── */

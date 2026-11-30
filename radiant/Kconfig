@@ -2019,6 +2019,26 @@ config RADIANT_SEC_PROVENANCE_SIZE_STUB
 	  runs, and the image's size includes the transport. Never in a
 	  shipping image.
 
+config RADIANT_SEC_PROVENANCE_TEST_HOOKS
+	bool
+	default y if ZTEST || RADIANT_PROV_SELFTEST_IMAGE
+	depends on RADIANT_SEC_PROVENANCE
+	help
+	  Test images only, and no prompt, so no configuration fragment can
+	  turn it on: it follows ZTEST (radiant/tests) or
+	  RADIANT_PROV_SELFTEST_IMAGE, a symbol defined only in the nRF52840
+	  self-test's own Kconfig (radiant/tests/prov_selftest/Kconfig). It
+	  carries a fixed ephemeral key for the next session open
+	  (radiant_sec_prov_crypto_test_next_eph()), injected signature
+	  failures (radiant_sec_prov_crypto_test_fail_signs()) and the two
+	  overrides the frozen-vector harness (radiant/tests/prov_set1_runner.c)
+	  needs to apply a vector's inputs to the core - the RESEND cap and the
+	  statement counter (radiant_sec_prov_test_resend_max(),
+	  radiant_sec_prov_test_statement_counter()). Never in a shipping
+	  image: it makes the ephemeral key predictable. release.yml's
+	  provenance row asserts it is off and that none of its symbols is
+	  linked.
+
 config RADIANT_SEC_PROVENANCE_HOLD_S
 	int "hold a sent object for RESEND this long after its last frame (s, provisional)"
 	default 30

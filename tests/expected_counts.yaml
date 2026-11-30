@@ -367,10 +367,15 @@ min_scenarios: 37
 # 2026-11-29: 14890 (cassandra pv6ag): provenance 6a on master 74e4be38, +135
 # (see the per-scenario notes for package 6a).
 # 2026-11-29: 14905 (pv6ag): +15, package 6a fix round 2.
-# 2026-11-29: 14940 (cassandra pv6bc): +35, provenance 6b's test_prov_glue.c -
-# 20 cases in radiant.unit.provenance, 15 in radiant.unit.provenance_psa (no
-# node suite there: it needs the fake crypto backend).
-min_testcases: 14940
+# 2026-11-29: 14915 (cassandra pv5cf): provenance 5c - frozen vector set 1
+# (test_provenance_vectors.c: objects, transport and latch scenarios in
+# radiant.unit.provenance_psa, replacing the frozen-vectors placeholder; the
+# two schedules and energy.json in both provenance scenarios) and a failed
+# signature's counter gap in radiant.unit.provenance; the rest of the rise is
+# scenarios already above their floors.
+# 2026-11-29: 14917 (cassandra pv5ch): 5c fix round 1, +2 radiant.unit.provenance
+# (ruling R83: a failed open and a failed close signature retried once).
+min_testcases: 14917
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -795,16 +800,18 @@ min_cases.smart_trainer.glue: 30
 # energy latch-hook case, the two calibration-against-the-client cases and
 # fix round 1's crank-rotation and page-82-with-client calibration cases.
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
-# 2026-11-29: 1578 (pv6bc): +20, package 6b - the set 1 latch and energy
-# replays, 13 measurement-side rule cases and 5 glue-against-the-node-port cases.
-min_cases.radiant.unit.provenance: 1578
+# 2026-11-29: 1562 (pv5cf): +4, provenance 5c - schedules.json's FE-C case 23
+# and saturated 0x0B runs, energy.json on the one accumulator, and a failed
+# signature's counter gap.
+# 2026-11-29: 1564 (pv5ch): +2, 5c fix round 1 - R83 for an open and a close.
+min_cases.radiant.unit.provenance: 1564
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
-# slots); test_provenance_psa.c's published vectors and end-to-end cases. Two
-# cases skip here by design: the frozen vectors (pending, package 4a-model)
-# and the worker stack-margin assert (hardware only).
+# slots); test_provenance_psa.c's published vectors and end-to-end cases. One
+# case skips here by design: the worker stack-margin assert (hardware only).
 # 2026-11-29: 1473 (pv6ac): +16, package 6a, as radiant.unit.provenance.
 # 2026-11-29 (pv6af): +2, package 6a fix round 1 - the crank-rotation calibration case and the page-82-with-client calibration case.
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
-# 2026-11-29: 1491 (pv6bc): +15, package 6b - the set 1 replays and the 13 rule cases.
-min_cases.radiant.unit.provenance_psa: 1491
+# 2026-11-29: 1482 (pv5cf): provenance 5c, frozen vector set 1
+# (test_provenance_vectors.c's six cases replace the skipped placeholder).
+min_cases.radiant.unit.provenance_psa: 1482

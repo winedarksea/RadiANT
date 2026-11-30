@@ -107,6 +107,29 @@ class TestReplay(unittest.TestCase):
                 self.assertEqual(got, v["expect"], v["name"])
 
 
+class TestCHarness(unittest.TestCase):
+    """The C harness's inputs (radiant/tests/prov_set1_vectors.h) are
+    generated from the frozen set by tools/gen_provenance_c_vectors.py."""
+
+    def test_c_header_is_generated_from_the_frozen_set(self):
+        import gen_provenance_c_vectors as genc
+        self.assertEqual(genc.main(["--check"]), 0)
+
+    def test_the_recorded_dispatch_is_run_script(self):
+        """The generator's copy of run_script's dispatch, which records the
+        signing instants, reproduces every scripted vector, and records one
+        signature per signed statement the vector sends."""
+        import gen_provenance_c_vectors as genc
+        for file in ("latch.json", "transport.json"):
+            for v in load(file)["scenarios"]:
+                got, signs = genc.replay(v)
+                self.assertEqual(json.loads(json.dumps(got)), v["expect"],
+                                 v["name"])
+                opened = sum(1 for c in v["expect"]["calls"]
+                             if c[1] == "session_opened")
+                self.assertGreaterEqual(len(signs), opened, v["name"])
+
+
 class TestObjects(unittest.TestCase):
     def setUp(self):
         self.o = load("objects.json")

@@ -1,0 +1,8 @@
+# Vector set 2, frozen by provenance package 4b-verifier. SHA-256 of each file
+# with line endings normalised to LF. A change to any frozen byte needs the owner.
+# Regenerate only with: python tools/gen_provenance_set2.py --freeze
+ed915e9df75b53af4c0cf7ec4655ee8c799e4534cd5ed9e3f7000956df5c46b0  candidates.json
+16e7f89dc78352d0f401ca33301601c7fae54f7dd309f668d9fcb4d86a2b4ca8  notices.json
+704efb8f63bc8afb6406cfc8f5ed059c5a0bd4593f74eb088cc468225e8eed9a  mapping.json
+c5341a89e2ca745f453cb6ae8cc8aa7b60a8be22d33bbc2e95c4d72360017de4  sessions.json
+e9dd0f1f6ba14e56af176bcffbd1edec97f648c1d910fb2ccc8796e94684fcd4  README.md
