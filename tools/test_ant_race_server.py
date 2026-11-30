@@ -1694,5 +1694,118 @@ class TestFixRound2LineOffsets(Base):
                     self.assertNotIn("_pa", bd)
 
 
+class TestFixRound2Straddles(Base):
+    """R110, R114 (conformance re-check HIGH): the straddles skipped the
+    unscored, pending, excluded-settings and late checks a window takes,
+    and "scored power verified" did not ask for coverage or bounded
+    lines."""
+
+    def test_R110_an_unscored_tail_beside_the_finish_is_unscored(self):
+        """probe_unsc: every scored sample after finish - 8 s is deleted on
+        an honest ride. Closed feed: the finish straddle's race side is
+        unscored, the ride ineligible. Open feed: preliminary. Never
+        "scored power verified" (both were on 1efc7bbe)."""
+        fin = 1007
+        for closed in (True, False):
+            with self.subTest(closed=closed):
+                pki = sim.make_pki()
+                w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                        loss=sim.Loss(seed=fin,
+                                                      scattered=0.08,
+                                                      crossings=True))],
+                         seed=fin, gun=203, finish=fin, pki=pki,
+                         feeds=False)
+                st = w.entrant("E1")
+                cut = st.finished - 8 * US
+                st.feed.samples = [x for x in st.feed.samples
+                                   if x[1] <= cut]
+                if closed:
+                    w.server.close_feed(st.cfg.feed.name)
+                rc = w.receipt("E1")
+                self.assertFalse(rc["origin"]["scored_power_verified"])
+                if closed:
+                    self.assertGreater(rc["eligibility"]["unscored"], 0)
+                    self.assertFalse(rc["eligibility"]["eligible"])
+                    self.assertIn(srv.V_UNSCORED,
+                                  [x["verdict"] for x in rc["windows"] +
+                                   rc["boundaries"]])
+                else:
+                    self.assertTrue(rc["preliminary"])
+                    self.assertIn("pending",
+                                  rc["origin"]["not_scored_power_verified"])
+
+    def test_R110_a_straddle_over_an_excluded_span_is_not_verified(self):
+        """A straddle over an excluded settings span takes the span's
+        verdict, as a window does."""
+        pki = sim.make_pki()
+        w = race([sim.RiderSpec("E1", identity=pki.device())], gun=200,
+                 finish=900, pki=pki)
+        j = srv._Judge(w.server, w.entrant("E1"), w.server.now)
+        c = j.chains()[0]
+        sv = j.settings_view(c)
+        fin = [bd for bd in j.judge_chain(c, sv, None)["boundaries"]
+               if bd["line"] == "finish"][0]
+        self.assertEqual(fin["verdict"], srv.V_VERIFIED)
+        sv["spans"].append({"from_d": fin["from_d"], "to_d": fin["to_d"],
+                            "epochs": [0, 0], "verdict": srv.V_SETTINGS})
+        res = j.judge_chain(c, sv, None)
+        fin = [bd for bd in res["boundaries"] if bd["line"] == "finish"][0]
+        self.assertEqual(fin["verdict"], srv.V_SETTINGS)
+
+    def withheld_tail(self, t_cut, factor):
+        """The rider's relay withholds every provenance page from t_cut on
+        (no verified point after the finish) while the scored stream is
+        scaled from t_cut + 2 s to the finish."""
+        pki = sim.make_pki()
+
+        def up_t(line, t):
+            return [] if t >= t_cut and rx_page(line) is not None \
+                else [line]
+        return race([sim.RiderSpec("E1", identity=pki.device(),
+                                   up={"tamper": up_t},
+                                   legacy={"tamper": inflate(factor,
+                                                             t_cut + 2,
+                                                             1000)})],
+                    gun=200, finish=1000, run=1200, pki=pki).receipt("E1")
+
+    def test_R114_insufficient_coverage_is_not_scored_power_verified(self):
+        rc = self.withheld_tail(700, 3.0)
+        self.assertTrue(rc["coverage"]["insufficient"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R114_an_unbounded_finish_is_not_scored_power_verified(self):
+        """x3 for the last 58 s, which no verified point bounds: under the
+        coverage threshold, but the finish is unbounded and race time is
+        not covered."""
+        rc = self.withheld_tail(940, 3.0)
+        self.assertGreater(rc["coverage"]["not_covered_s"], 60)
+        self.assertFalse(rc["coverage"]["insufficient"])
+        self.assertEqual(rc["finish"]["finish"], "unbounded")
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+        why = rc["origin"]["not_scored_power_verified"]
+        self.assertIn("finish unbounded", why)
+        self.assertIn("not covered", why)
+
+    def test_R114_an_uncovered_start_is_not_scored_power_verified(self):
+        """The relay connects 30 s after the gun and the scorer sees x3 for
+        the first 80 s of the race: no verified point bounds the start."""
+        pki = sim.make_pki()
+        rc = race([sim.RiderSpec("E1", identity=pki.device(), connect_s=230,
+                                 legacy={"tamper": inflate(3.0, 200, 280)})],
+                  gun=200, finish=1000, run=1200, pki=pki).receipt("E1")
+        self.assertGreater(rc["coverage"]["not_covered_s"], 80)
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+        self.assertIn("start unbounded",
+                      rc["origin"]["not_scored_power_verified"])
+
+    def test_R114_an_honest_ride_is_scored_power_verified(self):
+        pki = sim.make_pki()
+        rc = race([sim.RiderSpec("E1", identity=pki.device())], gun=200,
+                  finish=1000, run=1200, pki=pki).receipt("E1")
+        self.assertTrue(rc["origin"]["scored_power_verified"],
+                        rc["origin"]["not_scored_power_verified"])
+        self.assertEqual(rc["coverage"]["not_covered_s"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
