@@ -342,6 +342,14 @@ def spare(at, counter, tid, slot=0, tag=bytes((0x5A, 0xA5, 0x5A, 0xA5))):
     return {"at": at, "op": "frame", "frame": frame.hex()}
 
 
+def resend(at, *, slot, toggle, mask, tid, kind=pv.KIND_CLOSE):
+    """A RESEND request (12.3.3 op 3): kind, toggle, slot, the frame mask."""
+    b3 = (kind << 6) | (toggle << 5) | (slot << 4)
+    frame = bytes([pv.PAGE_TRANSFER, 0x00, (pv.OP_RESEND << 4) | tid, b3])
+    frame += mask.to_bytes(4, "little")
+    return {"at": at, "op": "frame", "frame": frame.hex()}
+
+
 def rules():
     """The scripted SESSION_CTL and notice scenarios."""
     KA, CL, ST = pv.SUBOP_KEEPALIVE, pv.SUBOP_CLOSE, pv.SUBOP_SET_T
@@ -433,18 +441,23 @@ def rules():
     # for a held slot are dropped before any MAC; a wrong release counter
     # is dropped; a forged release is charged; the true release frees the
     # slot; slot 1's close expires after its 5 min hold.
+    # (RESENDs of both held closes after their first passes: the repairs
+    # alternate, one frame from each, R46. The objects so far are the two
+    # opening statements and the two closes: transfer toggles 0, 1, 0, 1.)
     two = merge(ride_events(P, 460 * S, P), [
         opened(), opened(w, tid=2, verifier="B"),
         ctl(w + 40 * S, KA, 1, tid=3), ctl(w + 41 * S, KA, 1, tid=4,
                                            verifier="B"),
         ctl(w + 50 * S, CL, 2, tid=5), ctl(w + 50 * S + 2000, CL, 2, tid=6,
                                            verifier="B"),
-        ctl(w + 60 * S, CL, 2, tid=7),
-        ctl(w + 61 * S, KA, 3, tid=8), ctl(w + 62 * S, ST, 3, tid=9,
-                                           t_code=1),
-        ctl(w + 63 * S, CL, 4, tid=10),
-        ctl(w + 64 * S, CL, 3, tid=11, tag="01020304"),
-        ctl(w + 70 * S, CL, 3, tid=12)])
+        resend(w + 105 * S, slot=0, toggle=0, mask=0b111, tid=7),
+        resend(w + 105 * S + 1000, slot=1, toggle=1, mask=0b111, tid=8),
+        ctl(w + 110 * S, CL, 2, tid=9),
+        ctl(w + 111 * S, KA, 3, tid=10), ctl(w + 112 * S, ST, 3, tid=11,
+                                             t_code=1),
+        ctl(w + 113 * S, CL, 4, tid=12),
+        ctl(w + 114 * S, CL, 3, tid=13, tag="01020304"),
+        ctl(w + 120 * S, CL, 3, tid=14)])
     out.append(script("close-two-slots-release-and-expiry", two,
                       verifiers={"A": {"t_code": 1},
                                  "B": {"key": "verifier-1", "t_code": 1}},
@@ -453,6 +466,22 @@ def rules():
                               ("duplicate", [0, 2]), ("dropped", [0, "held"]),
                               ("failed", [0, 1, 3, 1]), ("released", [0, 3]),
                               ("close_expired", [1])]))
+
+    # F_dev spans the close (R68): failed releases while the close is held
+    # count with the session's earlier failures; at F_dev K_v2d goes, the
+    # close stays held, a duplicate of the close is still answered from the
+    # stored echo and final page, and a true release is no longer possible.
+    pre = [ctl(w + 2 * S + i * 9830, KA, 2, tid=i % 16, tag="%08x" % (
+        0xBAD00000 + i)) for i in range(10)]
+    rel = [ctl(w + 20 * S + i * 2000, CL, 3, tid=i % 16, tag="%08x" % (
+        0xFEED0000 + i)) for i in range(54)]
+    tail = w + 20 * S + 54 * 2000
+    out.append(script("close-held-f-dev", merge(ride_events(P, 200 * S, P), [
+        opened(), ctl(w, KA, 1, tid=1)], pre, [ctl(w + 10 * S, CL, 2, tid=2)],
+        rel, [ctl(tail + 5 * S, CL, 2, tid=2), ctl(tail + 10 * S, CL, 3,
+                                                   tid=3)]),
+        expect=[("failed", [0, 1, 3, 64]), ("keys_destroyed", [0]),
+                ("duplicate", [0, 2])]))
 
     # The idle timeout: no control frame for 300 s ends the session with a
     # terminal notice (end_reason 2) whose effective tick is the last tick

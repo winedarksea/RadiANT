@@ -77,8 +77,9 @@ ZTEST(prov_session_vectors, test_set_t_matches_the_reference)
 	run_named("set-t-");
 }
 
-/* Two-slot closes, the duplicate close, the held close's drops, a forged
- * and a true release, the 5 min expiry. */
+/* Two-slot closes and their alternating repairs (R46), the duplicate
+ * close, the held close's drops, a forged and a true release, the 5 min
+ * expiry; F_dev reached by failed releases while the close is held (R68). */
 ZTEST(prov_session_vectors, test_closes_match_the_reference)
 {
 	run_named("close-");
