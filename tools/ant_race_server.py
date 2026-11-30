@@ -3148,40 +3148,56 @@ class _Judge:
                 "label": "verified energy per T-second device interval; a "
                          "property of the authenticated device trace"}
 
+    def race_cover(self) -> dict:
+        """R148 (clarified a): {index: the session covers race time} for
+        every session with a verified opening statement. A session's
+        coverage is its own life: from the earliest placement of its own
+        verified points (its creation when none is placed) to the latest
+        (or the latest arrival, which is no earlier), and to now while it
+        is live. It is never cut at another session's creation, so a
+        concurrent slot, an abandoned or decoy opening or a paced
+        re-opening cannot shorten it. With no gun the race starts with the
+        ride; with no finish or end it runs on (R121)."""
+        a, b = self.race_span()
+        out = {}
+        for r in self.st.sessions:
+            vs = r.vs
+            if vs.opening is None:
+                continue
+            pts = self.session_points(r)
+            los = [q.place("lo") for q in pts]
+            los = [x for x in los if x is not None]
+            start = min(los) if los else r.created
+            ends = [x for q in pts for x in (q.place("hi"), q.arrival)
+                    if x is not None]
+            end = max(ends + [start])
+            if r.ended is None and vs.state != "ended":
+                end = max(end, self.now)
+            out[r.index] = not ((b is not None and start >= b) or
+                                (a is not None and end < a))
+        return out
+
     def unclosed(self) -> dict:
         """R148: the sessions with a verified opening statement and no
-        verified signed close that cover race time, as {index: a close is
-        still due}. A session's time runs from its creation to its
-        successor's creation or, with none, to now while it is live, else
-        to the latest arrival of its points (wide, so it fails closed).
-        With no gun the race starts with the ride; with no finish or end it
-        runs on (R121). A close is still due while the session is live and
-        either has not been sent its close or the close hold (5 min from
-        signing, which follows the last send) has not passed since the
-        last send."""
+        verified signed close that cover race time (race_cover), as
+        {index: a close is still due}. A close is still due while the
+        session is live and either has not been sent its close or the
+        close hold (5 min from signing, which follows the last send) has
+        not passed since the last send."""
         st = self.st
-        a, b = self.race_span()
-        rs = sorted(st.sessions, key=lambda x: x.created)
+        cover = self.race_cover()
         out = {}
-        for n, r in enumerate(rs):
+        for r in st.sessions:
             vs = r.vs
-            if vs.opening is None or vs.close is not None:
+            if vs.opening is None or vs.close is not None or \
+                    not cover.get(r.index):
                 continue
             live = r.ended is None and vs.state != "ended"
-            if n + 1 < len(rs):
-                end = rs[n + 1].created
-            elif live:
-                end = self.now
-            else:
-                end = max([q.arrival for q in self.session_points(r)
-                           if q.arrival is not None] + [r.created])
-            if (b is not None and r.created >= b) or                     (a is not None and end < a):
-                continue
             sent = [x for x in (r.close_sent_at, r.close_repeat_at)
                     if x is not None]
-            out[r.index] = live and (
-                not sent or
-                self.now < max(sent) + ver.CLOSE_HOLD_US + st.rt_us)
+            hold_end = 0 if not sent else \
+                max(sent) + ver.CLOSE_HOLD_US + st.rt_us
+            out[r.index] = live and (not sent or self.now < hold_end)
         return out
 
     def calibration(self) -> dict:
@@ -3195,6 +3211,7 @@ class _Judge:
         ineligible; `close_due`: its close may still come (preliminary)."""
         rng = self.p.settings.dev_norm_range
         unclosed = self.unclosed()
+        cover = self.race_cover()
         out = []
         for r in self.st.sessions:
             vs = r.vs
@@ -3212,7 +3229,8 @@ class _Judge:
                 out.append({"session": r.index, "close": True,
                             "range": [t.dev_norm_low, t.dev_norm_high],
                             "negative_occurred": bool(vs.close.negative),
-                            "eligibility": v})
+                            "eligibility": v,
+                            "race": cover.get(r.index, False)})
                 continue
             v = "unknown"
             if rng is not None:

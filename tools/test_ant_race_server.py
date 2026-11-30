@@ -3295,5 +3295,118 @@ class TestFixRound7Reporting(Base):
                                    "far_max_j": 900.0})
 
 
+# ── fix round 7b (R148 clarified) ──────────────────────────────────────────
+
+
+def drop_down_close(slot):
+    """A downlink tamper dropping the server's close (and release) for
+    one slot: that session never signs a close."""
+    def tamper(line, t):
+        try:
+            rec = pv.parse_record(line)
+        except (pv.MalformedError, ValueError):
+            return [line]
+        if isinstance(rec, pv.Send):
+            f = rec.p
+            if len(f) >= 4 and f[0] == pv.PAGE_TRANSFER and \
+                    (f[2] >> 4) == pv.OP_SESSION_CTL and \
+                    (f[3] >> 5) & 3 == pv.SUBOP_CLOSE and \
+                    (f[3] >> 7) & 1 == slot:
+                return []
+        return [line]
+    return tamper
+
+
+def gate_later_openings(until_s, first=26):
+    """An uplink tamper passing the first `first` opening-statement
+    frames (slot 0's opening) and dropping every later one received
+    before `until_s`: slot 1's openings are abandoned until then."""
+    seen = {"n": 0}
+
+    def tamper(line, t):
+        p = rx_page(line)
+        if p is not None and t < until_s:
+            r = response(p)
+            if r is not None and r.kind == pv.KIND_STATEMENT:
+                if seen["n"] < first:
+                    seen["n"] += 1
+                    return [line]
+                return []
+        return [line]
+    return tamper
+
+
+def two_slot_ride(up=None, down=None, excursion=None, tight=False,
+                  setup2=None):
+    """Two concurrent slots opened in the pen (gun 200 s, finish 1100 s).
+    `excursion`: (a, b) seconds of dev_norm 9 inside the threshold of 3,
+    which only a close reports; `tight` limits dev_norm to (0, 5)."""
+    pki = sim.make_pki()
+    pol = srv.RacePolicy(settings=srv.SettingsPolicy(
+        dev_norm_range=(0, 5))) if tight else None
+
+    def setup(w):
+        w.server.request_sessions("E1", 2)
+        r = w.riders["E1"]
+        if excursion:
+            w.at_time(excursion[0],
+                      lambda: r.device.dev_norm(r.device_at(), 9))
+            w.at_time(excursion[1],
+                      lambda: r.device.dev_norm(r.device_at(), 3))
+        if setup2:
+            setup2(w)
+    spec = sim.RiderSpec("E1", identity=pki.device(),
+                         up={"tamper": up} if up else {},
+                         down={"tamper": down} if down else {})
+    return race([spec], gun=200, finish=1100, pki=pki, policy=pol,
+                setup=setup, run=1500).receipt("E1")
+
+
+class TestFixRound7bR148Clarified(Base):
+    """R148 clarified (round-7 re-checks, HIGH). unclosed() ended a
+    session at its successor's creation, so with two concurrent slots (or
+    an abandoned or decoy second opening) created before the gun the
+    first session counted as covering no race time and dropping its close
+    left the ride eligible and SPV, hiding a dev_norm excursion only that
+    close would report. Coverage is now the session's own verified life.
+    Also (b) a close reporting dev_norm unavailable is not eligible under
+    a dev_norm limit, and (c) a close stays due until a relay-held close's
+    hold could have ended."""
+
+    def test_R148a_two_slots_the_earlier_sessions_close_dropped(self):
+        rc = two_slot_ride(down=drop_down_close(0))
+        cal = rc["calibration"]["sessions"][0]
+        self.assertEqual((cal["close"], cal["race"]), (False, True))
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R148a_hidden_calibration_excursion_is_not_eligible(self):
+        """Slot 1's opening held off until 600 s, after an excursion at
+        205-235 s, so its own close is clean; slot 0's close dropped."""
+        rc = two_slot_ride(up=gate_later_openings(600),
+                           down=drop_down_close(0), excursion=(205, 235),
+                           tight=True)
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R148a_control_the_excursion_with_both_closes(self):
+        rc = two_slot_ride(excursion=(205, 235), tight=True)
+        self.assertIn("calibration ineligible",
+                      rc["eligibility"]["settings"])
+        self.assertFalse(rc["eligibility"]["eligible"])
+
+    def test_R148a_abandoned_openings_do_not_shorten_coverage(self):
+        """Every later opening is dropped for the whole ride: only
+        abandoned openings follow slot 0, whose close is dropped."""
+        rc = two_slot_ride(up=gate_later_openings(10 ** 6),
+                           down=drop_down_close(0))
+        self.assertGreater(len(rc["sessions"]), 1)
+        self.assertEqual([c["session"] for c in
+                          rc["calibration"]["sessions"]], [0])
+        self.assertTrue(rc["calibration"]["sessions"][0]["race"])
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+
 if __name__ == "__main__":
     unittest.main()
