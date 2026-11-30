@@ -2501,8 +2501,27 @@ jobs:
         env:
           BOARD: ${{ matrix.board }}
           SIZE: ${{ steps.binutils.outputs.size }}
+          NM: ${{ steps.binutils.outputs.nm }}
         run: |
           set -euo pipefail
+          # The default-on image carries no provenance test hook (as the
+          # trainer's size row checks): no configuration line for the
+          # promptless symbol, no shell test hooks, and none of their
+          # symbols linked. nm into a variable so its failure trips set -e.
+          on_cfg="$(find build -name .config -path '*/power_meter/*' -print -quit)"
+          if grep -q -E '^CONFIG_(RADIANT_SEC_PROVENANCE_TEST_HOOKS|PROV_GLUE_SHELL_TEST_HOOKS)=' \
+               "${on_cfg}"; then
+            echo "::error::${BOARD}: a provenance test hook is configured in"
+            exit 1
+          fi
+          on_elf="$(find build -name zephyr.elf -path '*/power_meter/*' -print -quit)"
+          on_syms="$("${NM}" --defined-only "${on_elf}" | awk '{print $NF}')"
+          test -n "${on_syms}"
+          if grep -E 'test_eph|test_fail_signs|radiant_sec_prov_test_|radiant_sec_prov_crypto_test_|^cmd_(set|cal|devnorm)$' \
+               <<<"${on_syms}"; then
+            echo "::error::${BOARD}: a provenance test-hook symbol is linked"
+            exit 1
+          fi
           west build app/apps/power_meter -b "${BOARD}" -d build-off -p always -- \
             -DRADIANT_BACKEND=nrf -Dpower_meter_EXTRA_CONF_FILE=no_provenance.conf
           cfg="$(find build-off -name .config -path '*/power_meter/*' -print -quit)"
@@ -2915,13 +2934,17 @@ jobs:
             # n here, so Kconfig writes no line for it at all: any
             # CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS= line is the failure.
             # And none of its symbols may be linked.
-            if grep -q '^CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS=' "${cfg}"; then
+            if grep -q -E '^CONFIG_(RADIANT_SEC_PROVENANCE_TEST_HOOKS|PROV_GLUE_SHELL_TEST_HOOKS)=' "${cfg}"; then
               echo "::error::${board}: the provenance test hooks are configured in"
               fail=1
             fi
             elf_on="$(find "pv-${tag}-on" -name zephyr.elf -path '*/trainer/*' -print -quit)"
-            if "${NM}" --defined-only "${elf_on}" | awk '{print $NF}' |
-                 grep -E 'test_eph|test_fail_signs|radiant_sec_prov_test_'; then
+            # nm into a variable first, so an nm failure trips set -e
+            # instead of reading as "no such symbol".
+            syms_on="$("${NM}" --defined-only "${elf_on}" | awk '{print $NF}')"
+            test -n "${syms_on}"
+            if grep -E 'test_eph|test_fail_signs|radiant_sec_prov_test_|radiant_sec_prov_crypto_test_|^cmd_(set|cal|devnorm)$' \
+                 <<<"${syms_on}"; then
               echo "::error::${board}: a provenance test-hook symbol is linked"
               fail=1
             fi
