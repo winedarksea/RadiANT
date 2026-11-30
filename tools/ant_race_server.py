@@ -2827,7 +2827,7 @@ class _Judge:
         """A span between two lines (a segment, a decisive window): judged
         over the points certainly inside it, with the intervals holding its
         two lines judged on their own (R90, R94). The span reports its
-        straddles' far-side bound. A decisive window's
+        straddles' far-side bound, far_max_j (R140). A decisive window's
         timing test adds that bound, and a decisive straddle longer than
         2 x the required T (the T in effect when none is required) is
         "resolution not met" (R139)."""
@@ -2888,6 +2888,7 @@ class _Judge:
         win["_t_span"] = (ib if ib is not None else i,
                           ka if ka is not None else k)
         win["straddles"] = bds
+        win["far_max_j"] = round(far, 1)
         vs = [b_["verdict"] for b_ in bds]
         judged = (V_VERIFIED, V_LATE, V_UNVERIFIED_SOURCE, V_UNDER,
                   V_RESOLUTION)
@@ -3336,6 +3337,7 @@ class _Judge:
             "alignment_resets": resets,
             "window_coverage": {"holds": not coverage_violations,
                                 "violations": coverage_violations},
+            "line_residuals": self.line_residuals(boundaries, segments),
             "detectable_j": {"windows": det, "boundary_windows": bdet},
             "power_curve": self.power_curve(chains, settings),
             "finish": finish,
@@ -3354,6 +3356,23 @@ class _Judge:
             "feed_counts": dict(feed.stats),
             "evidence": self.evidence(),
         }
+
+    def line_residuals(self, boundaries, segments) -> list:
+        """R140 (accepted residual for M1): per line (gun, each
+        intermediate line, finish), the most verified energy that can lie
+        on its far side (far_max_j), which a scored stream may move across
+        it unseen; per segment the sum is on the segment row."""
+        out = {}
+        for bd in boundaries:
+            out[(bd["line"], bd["at"])] = bd.get("far_max_j")
+        lines = set(self.s.race.lines)
+        for row in segments:
+            for bd in row.get("straddles", []):
+                if bd["at"] in lines and bd.get("far_max_j") is not None:
+                    key = ("intermediate", bd["at"])
+                    out[key] = max(out.get(key) or 0, bd["far_max_j"])
+        return [{"line": k[0], "at": k[1], "far_max_j": v}
+                for k, v in sorted(out.items(), key=lambda x: x[0][1])]
 
     def _clip(self, c, sp, a, b) -> float:
         """Excluded time in race time, at its widest placement (fails
