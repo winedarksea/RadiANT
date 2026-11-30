@@ -892,6 +892,7 @@ ZTEST_SUITE(prov_glue, NULL, NULL, glue_unit_before, glue_unit_after, NULL);
 #include <radiant/radiant_profile_fec.h>
 #include <radiant/radiant_profile_fec_tx.h>
 #include <radiant/radiant_profile_power.h>
+#include <radiant/radiant_sec_prov_session.h>
 #include <radiant/radiant_sec_provenance.h>
 
 #include "fake_nvm.h"
@@ -1284,20 +1285,11 @@ static void ride_ms(uint32_t ms)
 	}
 }
 
-/* 12.1.8, 12.1.10, 12.1.11 through the glue, as the trainer runs it: the
- * session layer is attached when serving starts; the signing of the
- * opening statement turns latch point 2's input on, the close turns it
- * off; the close is latched at acceptance on the device's one clock - its
- * tick is bits 7..31 of the acceptance device time, its accumulator is E
- * at that instant from the updates processed so far, and the final page
- * and the echo carry the same instant and energy. */
-ZTEST(prov_glue_node, test_a_session_through_the_glue)
+/* An OPEN_SESSION on 0x0B, then provenance slots until slot 0 is OPEN. */
+static void glue_open(void)
 {
 	struct radiant_profile_prov snap;
 	uint8_t pl[80];
-	struct pt_obj o;
-	uint32_t tick, dt, accm, j, echo_v = 0u, final_v = 0u;
-	bool have_echo = false, have_final = false;
 
 	ride_ms(3000u);
 	for (uint32_t i = 0u; i < 64u; i++) {
@@ -1314,6 +1306,23 @@ ZTEST(prov_glue_node, test_a_session_through_the_glue)
 		power_slots(&gpw, 1u);
 	}
 	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPEN);
+}
+
+/* 12.1.8, 12.1.10, 12.1.11 through the glue, as the trainer runs it: the
+ * session layer is attached when serving starts; the signing of the
+ * opening statement turns latch point 2's input on, the close turns it
+ * off; the close is latched at acceptance on the device's one clock - its
+ * tick is bits 7..31 of the acceptance device time, its accumulator is E
+ * at that instant from the updates processed so far, and the final page
+ * and the echo carry the same instant and energy. */
+ZTEST(prov_glue_node, test_a_session_through_the_glue)
+{
+	struct radiant_profile_prov snap;
+	struct pt_obj o;
+	uint32_t tick, dt, accm, j, echo_v = 0u, final_v = 0u;
+	bool have_echo = false, have_final = false;
+
+	glue_open();
 	ride_ms(5000u);
 	glue_ctl(0u, 1u, 2u);           /* keepalive */
 	ride_ms(1000u);
@@ -1354,6 +1363,27 @@ ZTEST(prov_glue_node, test_a_session_through_the_glue)
 	zassert_true(accm <= j, "the close's energy %u after E %u", accm, j);
 	zassert_ok(radiant_profile_prov_energy_at(&snap, NULL, NULL, (uint64_t)dt << 9, &j));
 	zassert_true(accm >= j, "the close's energy %u before E %u", accm, j);
+}
+
+/* A second prov_glue_serve() while serving changes nothing: the session
+ * and its core slot stay together. A re-init while serving stops serving
+ * first, so both go together. */
+ZTEST(prov_glue_node, test_serving_twice_keeps_the_session_and_a_re_init_ends_both)
+{
+	struct radiant_sec_prov_session_info info;
+	struct prov_glue_cfg c;
+
+	glue_open();
+	zassert_ok(prov_glue_serve());
+	zassert_true(prov_glue_serving());
+	zassert_true(radiant_sec_prov_session_info(0u, &info));
+	zassert_equal(info.state, RADIANT_SEC_PROV_SESS_OPEN, "the session kept");
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPEN);
+	glue_cfg(&c, false);
+	zassert_ok(prov_glue_init(&c, &nacc));
+	zassert_false(prov_glue_serving());
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_FREE);
+	zassert_false(radiant_sec_prov_session_info(0u, &info), "the session layer detached");
 }
 
 ZTEST_SUITE(prov_glue_node, NULL, NULL, glue_node_before, glue_node_after, NULL);

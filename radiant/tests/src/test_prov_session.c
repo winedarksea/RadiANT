@@ -870,4 +870,16 @@ ZTEST(prov_session, test_a_boundary_latched_just_before_a_close_keeps_its_notice
 	zassert_true(find(n, want), "the state notice of the boundary before the close");
 }
 
+/* The session layer re-attached without the core reset beside it: no core
+ * slot outlives its session. The next housekeeping ends it. */
+ZTEST(prov_session, test_a_core_slot_with_no_session_is_ended)
+{
+	open_slot(0u, 3u, 1u);
+	(void)radiant_ant_provenance_locked(attach_fn, (void *)&sport);
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPEN);
+	(void)radiant_sec_prov_housekeeping(k_uptime_get_32());
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_FREE);
+	zassert_equal(radiant_sec_prov_page_queued(0u), 0u);
+}
+
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE && !CONFIG_RADIANT_SEC_PROVENANCE_PSA */

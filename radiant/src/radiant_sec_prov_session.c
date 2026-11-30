@@ -527,6 +527,16 @@ static void reconcile(uint8_t i)
 		stale = cs != RADIANT_SEC_PROV_SLOT_TERMINAL;
 		break;
 	default:
+		/* No session, but the core holds a signed slot (the session
+		 * layer re-attached without the core reset beside it): end it as
+		 * at a reboot, with nothing sent, so no slot outlives its
+		 * session. */
+		if (cs == RADIANT_SEC_PROV_SLOT_OPEN ||
+		    (cs == RADIANT_SEC_PROV_SLOT_OPENING && radiant_sec_prov_slot_k_d2v(i) != NULL)) {
+			(void)radiant_sec_prov_slot_end(i);
+			radiant_sec_prov_page_purge(i);
+			radiant_sec_prov_slot_terminal_sent(i);
+		}
 		stale = false;
 		break;
 	}

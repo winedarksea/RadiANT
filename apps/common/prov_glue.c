@@ -326,8 +326,10 @@ int prov_glue_init(const struct prov_glue_cfg *c, struct radiant_profile_energy 
 	if (c == NULL || e == NULL) {
 		return -EINVAL;
 	}
+	/* A re-init while serving stops serving first: the sessions and the
+	 * core's slots go together, never one without the other. */
+	prov_glue_unserve();
 	ready = false;
-	served = false;
 	radiant_profile_energy_set_hook(e, NULL, NULL);
 	key = k_spin_lock(&lock);
 	rc = radiant_profile_prov_init(&g, &c->prov, e);
@@ -356,10 +358,17 @@ int prov_glue_serve(void)
 	if (!ready) {
 		return RADIANT_SEC_ESTATE;
 	}
+	if (served) {
+		/* Serving already: a second call would drop the sessions and
+		 * keep the core's slots. */
+		return RADIANT_SEC_OK;
+	}
+	/* The session layer is attached before the first frame can be served. */
+	session_layer(true);
 	rc = radiant_node_provenance_serve(serve_ch, &serve_cfg, manifest_fn, NULL);
 	served = (rc == RADIANT_SEC_OK);
-	if (served) {
-		session_layer(true);
+	if (!served) {
+		session_layer(false);
 	}
 	return rc;
 }
