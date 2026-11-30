@@ -1964,15 +1964,16 @@ class TestFixRound2NoProvenance(Base):
                  feeds=False)
         st = w.entrant("E1")
         self.assertFalse(st.no_provenance)
-        self.assertIsNone(w.receipt("E1")["provenance"]["verdict"])
         p = srv.RacePolicy()
         rounds = 1 + int(150 // p.reprobe_s)
-        self.assertLessEqual(len(sends), rounds * p.probe_count, sends)
+        self.assertLessEqual(len(sends), rounds * p.probe_count,
+                             [t for t, _ in sends])
         self.assertGreaterEqual(len(sends), p.probe_count)
         # Between rounds: at least reprobe_s - one probe gap of quiet.
         gaps = [b[0] - a[0] for a, b in zip(sends, sends[1:])]
         self.assertGreaterEqual(max(gaps),
                                 sim.counts(p.reprobe_s - p.probe_gap_s))
+        self.assertIsNone(w.receipt("E1")["provenance"]["verdict"])
 
 
 class TestFixRound2Hygiene(unittest.TestCase):
