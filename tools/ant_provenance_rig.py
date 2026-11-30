@@ -155,7 +155,8 @@ class Rig:
                  power=None, state=None, prov_every=None, keepalive_s=120,
                  pen_keepalives=3, deterministic_keys=False,
                  identity=None, cls=pv.CLASS_TRAINER,
-                 calibration_limit_s=None, release_settle_s=10):
+                 calibration_limit_s=None, release_settle_s=10,
+                 transport=None):
         self.rng = random.Random(seed ^ 0x5EED)
         self.t_code = t_code
         self.period = POWER_PERIOD if carriage == "0x0B" else FEC_PERIOD
@@ -191,9 +192,13 @@ class Rig:
         else:
             device_cls = type("Limited", (CalibrationLimitedDevice,),
                               {"limit": int(calibration_limit_s * S)})
+        # `transport`: the device's Transport class (default the session
+        # layer's SessionTransport; set 2's capture pins PreR131Transport,
+        # ruling R142).
         self.device = device_cls(ident, st, update_period=self.period,
                                  hooks=self.hooks,
-                                 transport_factory=session.SessionTransport)
+                                 transport_factory=transport or
+                                 session.SessionTransport)
         self.budget = ver.EntrantBudget(self.policy.R)
         self.dv = ver.DeviceVerifier(self.budget)
         self.at = 0

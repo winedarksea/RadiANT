@@ -457,6 +457,19 @@ class SessionTransport(model.Transport):
                 any(getattr(q, "keepalive", False) for q in self.queue)
 
 
+class PreR131Transport(model.Transport):
+    """The transport set 2 was captured under (package 4b-device, before
+    R131): the frozen transport unchanged, every keepalive echo queued with
+    its copies, no replacement and no alternation. Ruling R142 pins
+    tools/gen_provenance_set2.py's --capture recipe to it, so a re-capture
+    reproduces the frozen inputs; the device's current carriage is
+    SessionTransport, which the 7a session vectors exercise."""
+
+    def queue_keepalive_echo(self, slot: int, page: bytes, at: int) -> int:
+        self.queue_notice(slot, "echo", page, at)
+        return 0
+
+
 # ── The session layer ───────────────────────────────────────────────────────
 
 
