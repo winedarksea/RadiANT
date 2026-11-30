@@ -19,7 +19,10 @@
  *                    fake crypto backend: the certificate and a statement on
  *                    air through the Bicycle Power capped seam and the FE-C
  *                    slot-3 seam, and "compiled in, no verifier": the channel
- *                    byte-identical to no client, no lock taken.
+ *                    byte-identical to no client, no lock taken; a session
+ *                    through the glue (package 7a): latch point 2's input
+ *                    follows the session, the close's tick, device time and
+ *                    energy on the one clock.
  *
  * Provenance: docs/radiant-security.md 12.1.4, 12.1.5, 12.1.8, 12.1.11,
  * 12.3.5, 12.3.11, 12.3.12; tools/vectors/provenance/set1/README.md (the C
@@ -882,6 +885,7 @@ ZTEST_SUITE(prov_glue, NULL, NULL, glue_unit_before, glue_unit_after, NULL);
 
 #if defined(RADIANT_TESTS_HAVE_PROV_GLUE) && !defined(CONFIG_RADIANT_SEC_PROVENANCE_PSA)
 
+#include <radiant/radiant_ant.h>
 #include <radiant/radiant_node_nvm.h>
 #include <radiant/radiant_node_provenance.h>
 #include <radiant/radiant_profile_common.h>
@@ -1239,6 +1243,117 @@ ZTEST(prov_glue_node, test_bad_certificate_refused_before_quiescing)
 	bad[24] ^= 0x01u; /* another key */
 	zassert_not_equal(prov_glue_cert_write(bad), 0);
 	zassert_true(prov_glue_serving(), "still serving");
+}
+
+/* ── The session layer through the glue (package 7a) ────────────────────── */
+
+struct ctl_arg {
+	uint8_t sub_op;
+	uint32_t counter;
+	uint8_t tag[16];
+	int rc;
+};
+
+static void ctl_mac_fn(void *arg)
+{
+	struct ctl_arg *a = arg;
+
+	a->rc = radiant_sec_prov_mac_control(radiant_sec_prov_slot_k_v2d(0u), a->sub_op, 0u, 0u,
+					     a->counter, a->tag);
+}
+
+/* A SESSION_CTL frame for slot 0 under its K_v2d, through the intercept. */
+static void glue_ctl(uint8_t sub_op, uint32_t counter, uint8_t tid)
+{
+	struct ctl_arg a = { .sub_op = sub_op, .counter = counter };
+	uint8_t pl[5];
+
+	(void)radiant_ant_provenance_locked(ctl_mac_fn, &a);
+	zassert_ok(a.rc);
+	pl[0] = (uint8_t)((sub_op << 5) | (counter & 7u));
+	memcpy(pl + 1, a.tag, 4u);
+	glue_request(G_PWR_CH, RADIANT_SEC_PROV_OP_SESSION_CTL, tid, 1u, pl);
+}
+
+static void ride_ms(uint32_t ms)
+{
+	for (uint32_t t = 0u; t < ms; t += 250u) {
+		k_sleep(K_MSEC(250));
+		zassert_ok(radiant_profile_energy_periodic(&nacc, 200u, node_clock_now()));
+		prov_glue_transmit();
+	}
+}
+
+/* 12.1.8, 12.1.10, 12.1.11 through the glue, as the trainer runs it: the
+ * session layer is attached when serving starts; the signing of the
+ * opening statement turns latch point 2's input on, the close turns it
+ * off; the close is latched at acceptance on the device's one clock - its
+ * tick is bits 7..31 of the acceptance device time, its accumulator is E
+ * at that instant from the updates processed so far, and the final page
+ * and the echo carry the same instant and energy. */
+ZTEST(prov_glue_node, test_a_session_through_the_glue)
+{
+	struct radiant_profile_prov snap;
+	uint8_t pl[80];
+	struct pt_obj o;
+	uint32_t tick, dt, accm, j, echo_v = 0u, final_v = 0u;
+	bool have_echo = false, have_final = false;
+
+	ride_ms(3000u);
+	for (uint32_t i = 0u; i < 64u; i++) {
+		pl[i] = (uint8_t)(0x51u + i);
+	}
+	pl[64] = 3u;
+	memset(pl + 65, 0xA7, 15u);
+	glue_request(G_PWR_CH, RADIANT_SEC_PROV_OP_OPEN_SESSION, 1u, 16u, pl);
+	ride_ms(1500u);                 /* the signing wait and the signature */
+	zassert_true(prov_glue_snapshot(&snap));
+	zassert_true(snap.sessions_open, "latch point 2 from the signing");
+	for (uint32_t i = 0u; i < 400u && radiant_sec_prov_slot_state(0u) !=
+					      RADIANT_SEC_PROV_SLOT_OPEN; i++) {
+		power_slots(&gpw, 1u);
+	}
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_OPEN);
+	ride_ms(5000u);
+	glue_ctl(0u, 1u, 2u);           /* keepalive */
+	ride_ms(1000u);
+	glue_ctl(1u, 2u, 3u);           /* close */
+	zassert_true(prov_glue_snapshot(&snap));
+	zassert_false(snap.sessions_open, "a held close is not a session");
+	k_sleep(K_MSEC(50));            /* the close is signed */
+	power_slots(&gpw, 600u);
+	pt_obj_init(&o, RADIANT_SEC_PROV_KIND_CLOSE);
+	for (uint32_t i = 0u; i < 600u; i++) {
+		const uint8_t *p = gpages[i];
+		uint32_t v = ((p[1] & 0x0Fu) << 16) | p[2] | (p[3] << 8);
+
+		(void)pt_obj_feed(&o, p);
+		if (p[0] == 0xF5u && (p[1] & 0xF0u) == 0xA0u && (v >> 17) == 2u) {
+			echo_v = v;            /* type 2, slot 0, counter 2 */
+			have_echo = true;
+		}
+		if (p[0] == 0xF5u && (p[1] & 0xF0u) == 0xB0u) {
+			final_v = v;           /* type 3, slot 0 */
+			have_final = true;
+		}
+	}
+	zassert_true(pt_obj_done(&o), "the signed close");
+	zassert_true(have_echo && have_final, "the close's echo and final page");
+	tick = o.b[19] | (o.b[20] << 8) | (o.b[21] << 16) | ((uint32_t)o.b[22] << 24);
+	accm = o.b[23] | (o.b[24] << 8) | (o.b[25] << 16) | ((uint32_t)o.b[26] << 24);
+	dt = o.b[55] | (o.b[56] << 8) | (o.b[57] << 16) | ((uint32_t)o.b[58] << 24);
+	zassert_equal(tick & 0x01FFFFFFu, dt >> 7, "one clock: tick = device time >> 7");
+	zassert_equal(echo_v & 0x1FFFFu, dt & 0x1FFFFu, "the echo carries the same instant");
+	zassert_equal(final_v & 0xFFFFu, accm & 0xFFFFu, "the final page carries the same energy");
+	zassert_equal((final_v >> 16) & 0xFu, o.b[RADIANT_SEC_PROV_MAN_EPOCH] & 0xFu);
+	/* E at the acceptance instant from the updates processed so far: the
+	 * update in progress falls after the close. */
+	zassert_true(prov_glue_snapshot(&snap));
+	zassert_ok(radiant_profile_prov_energy_at(&snap, NULL, NULL, ((uint64_t)dt << 9) + 511u,
+						  &j));
+	zassert_true(accm <= j, "the close's energy %u after E %u", accm, j);
+	zassert_ok(radiant_profile_prov_energy_at(&snap, NULL, NULL, (uint64_t)dt << 9, &j));
+	zassert_true(accm >= j, "the close's energy %u before E %u", accm, j);
 }
 
 ZTEST_SUITE(prov_glue_node, NULL, NULL, glue_node_before, glue_node_after, NULL);
