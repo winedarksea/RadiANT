@@ -1,0 +1,4111 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Reference race server for verified race power (docs/radiant-security.md
+12.1.10 server rules, 12.2, 12.4; provenance package 4c-server).
+
+    python -m unittest tools.test_ant_race_server        (from the repo root)
+    python tools/ant_race_server.py --config race.json   (TCP/TLS service)
+
+The server holds the verifier side of every provenance session. It talks to
+each entrant's UNTRUSTED relay (tools/ant_race_relay.py) in 12.4.2 records,
+takes the scored feed (12.4.4) from the reference scorer
+(tools/ant_race_scorer.py) over an input it configures, and writes one
+receipt per entrant. What it does, by section:
+
+  * 12.4.1  entrant binding: one connection token per entrant, one
+            connection per (token, role), a new hello replaces the old one,
+            an unknown token or another entrant's is refused and changes
+            nothing; the server stamps every `rx` and `sent` record with its
+            own monotonic clock at arrival; `seq` not above the last is
+            dropped and counted, a jump is relay-side loss;
+  * 12.1.10 the server's counter rules, through the verifier (at most six
+            ahead, repeat only the most recently sent frame, one set T at a
+            time; R81: a set T is repeated only while it is that frame); a
+            close at the line; the RELEASE (R86) once the close echo and the
+            final page have verified, or `settle_s` (10 s) after the close
+            verified, whichever is first; every abandoned session closed and
+            released;
+  * 12.2.3-12.2.5 driving the verifier (tools/ant_provenance_verifier.py,
+            whose API this file uses and never changes): opens with a fresh
+            verifier key per session (never reused), statement fetches it
+            wants (coalesced by the verifier), keepalives (several in the
+            pen, then every 120 s, once before a decisive window, at once
+            when a relay returns, and whenever the verifier asks to tighten);
+  * 12.3    the transport around objects: GET_CERT as the probe (six probes,
+            "no provenance"), reassembly of response frames, RESEND of
+            missing frames (early, during the first pass, R45), and recovery
+            when a RESEND cannot arrive inside the device's hold (a slow
+            relay): the object is requested again, never charged;
+  * 12.2.6  sessions, coverage and recovery: ready for verified start,
+            "not covered", outages inside the idle timeout, a session lost
+            in the same boot reopened as one merged interval, a reboot
+            flagged, a standing vouch bit refused in competition mode;
+  * 12.2.7  scored-stream rules: origin fields from configuration, sliding
+            windows with the allowance, ONE alignment per ride, resolution
+            not met, held values, sustained excess and eligibility, unscored
+            time failing closed, boundary intervals at the lines, the close
+            checks (the verifier's);
+  * 12.2.8  verdicts, the verified power curve and the receipt;
+  * 12.2.9  one device key, one entrant (EventRegistry), revocations judged
+            on race time per interval, demo and competition mode.
+
+INDEPENDENCE. This module never imports the reference scorer, the device
+model, the session layer or the rig; tools/test_ant_race_server.py keeps it
+so. The scored feed is parsed with the 12.4 record codec in
+tools/ant_provenance.py.
+
+TIME. The server's clock is an integer count of MICROSECONDS on its
+monotonic clock (the verifier's unit); feed records are milliseconds on the
+same clock. `RaceConfig.unix_at_zero` anchors it to wall time once
+(12.2.5), for the context hash and for revocations.
+
+PROVISIONAL VALUES (ADR 0026, section 12.5) live only in RacePolicy,
+SettingsPolicy and the verifier's VerifierPolicy. None is a wire field.
+
+Where section 12 left a choice the code takes the reading that fails closed
+and marks it "(S<n>)"; the module's test file lists them.
+
+Standard library only, plus the sibling provenance modules.
+"""
+
+from __future__ import annotations
+
+import argparse
+import bisect
+import collections
+import json
+import math
+import os
+import secrets
+import sys
+from dataclasses import dataclass, field
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import ant_provenance as pv  # noqa: E402
+import ant_provenance_trust as trust  # noqa: E402
+import ant_provenance_verifier as ver  # noqa: E402
+
+US = 1_000_000
+MS = 1_000
+IDLE_S = 300            # normative device idle timeout (12.1.10), not policy
+US_PER_C64 = ver.US_PER_C64
+C64_PER_TICK = ver.C64_PER_TICK
+US_PER_TICK = ver.US_PER_TICK
+U32 = 1 << 32
+RECEIPT_SCHEMA = "radiant-race-receipt/1"
+
+# Response object lengths in frames (12.3.5), for a RESEND whose frame 0 is
+# missing.
+EXPECTED_FRAMES = {"cert": 21, "plain": 20, "close": 22, "open": 26}
+
+# Production methods of a scored stream (12.2.7). Only the first is scored in
+# Milestone 1; every other is refused by name.
+PRODUCED_LIVE = "live scoring feed"
+PRODUCED_EXPORT = "confirmed export"
+PRODUCED_RECORDING = "client recording"
+PRODUCED_AGGREGATES = "aggregates"
+PRODUCED_UNKNOWN = "unknown"
+PRODUCTION_METHODS = (PRODUCED_LIVE, PRODUCED_EXPORT, PRODUCED_RECORDING,
+                      PRODUCED_AGGREGATES, PRODUCED_UNKNOWN)
+OBTAINED_PLATFORM = "platform"
+OBTAINED_RIDER = "rider"
+
+# Interval and window verdicts (12.2.8).
+V_VERIFIED = "verified"
+V_UNVERIFIED_SOURCE = "unverified source"
+V_MISMATCH = "mismatch"
+V_UNDER = "under-scored"
+V_SETTINGS = "changed or unknown settings"
+V_NOT_VOUCHED = "settings not vouched"
+V_NOT_COVERED = "not covered"
+V_RESOLUTION = "resolution not met"
+V_HELD = "held-value over-credit"
+V_EFFORT = "effort not verified"
+V_LATE = "late"
+V_DENIED = "verification denied"
+V_REVOKED = "revoked"
+V_CLOCK = "clock out of policy"
+V_NO_CLOSURE = "no closure"
+# R150: classes that carry no dev_norm (class 3, time and distance, always
+# reports it unavailable); a dev_norm limit does not apply to them.
+NO_DEV_NORM_CLASSES = (pv.CLASS_TREADMILL,)
+V_LATE_CLOSE = "late close"     # R148 (f): after the device-hold bound
+V_UNSCORED = "unscored"            # (S5) R42/R44: ineligible, never a pass
+V_PENDING = "pending"              # the feed has not reached the window yet
+V_NO_PROVENANCE = "no provenance"  # 12.3.13: six probes went unanswered
+# R117: a timing shortfall outside a decisive window, reported only
+V_TIMING_INFO = "resolution not met: timing (informational)"
+
+
+# ── Policy (provisional, 12.5) ─────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class SettingsPolicy:
+    """The signed settings fields a race permits (12.2.4). None means the
+    field is not constrained. Ranges are inclusive. Every value here is a
+    policy value, never a wire field. `sources` maps a class to the
+    measurement sources it permits; `required` names fields that may not be
+    marked unavailable."""
+
+    gain_range: tuple | None = None            # (lo, hi), 10000 = unity
+    crank_range: tuple | None = None
+    sources: tuple | None = None               # ((class, (source, ...)), ...)
+    reported_kinds: tuple = (0, 1)
+    cal_methods: tuple | None = None
+    cal_max_age: int | None = None             # raw age field, if limited
+    cal_over_air: bool = True
+    dev_norm_range: tuple | None = None        # (lo, hi)
+    required: tuple = ()                       # "left_gain", "right_gain",
+    #                                            "crank_length", "dev_norm"
+
+    def check(self, m: pv.Manifest) -> list:
+        """[(field, value, permitted)] for every field out of policy."""
+        s = m.settings
+        out = []
+        avail = {"left_gain": s.left_gain != pv.GAIN_UNAVAILABLE,
+                 "right_gain": s.right_gain != pv.GAIN_UNAVAILABLE,
+                 "crank_length": s.crank_length != pv.CRANK_UNAVAILABLE,
+                 "dev_norm": s.dev_norm != pv.DEV_NORM_UNAVAILABLE}
+        for name in self.required:
+            if not avail.get(name, True):
+                out.append((name, "unavailable", "required"))
+        if self.gain_range is not None:
+            lo, hi = self.gain_range
+            for name in ("left_gain", "right_gain"):
+                v = getattr(s, name)
+                if avail[name] and not lo <= v <= hi:
+                    out.append((name, v, [lo, hi]))
+        if self.crank_range is not None and avail["crank_length"]:
+            lo, hi = self.crank_range
+            if not lo <= s.crank_length <= hi:
+                out.append(("crank_length", s.crank_length, [lo, hi]))
+        if self.sources is not None:
+            allowed = dict(self.sources).get(m.cls, ())
+            if m.source not in allowed:
+                out.append(("source", m.source, list(allowed)))
+        if s.reported_kind not in self.reported_kinds:
+            out.append(("reported_kind", s.reported_kind,
+                        list(self.reported_kinds)))
+        if self.cal_methods is not None and \
+                s.cal_method not in self.cal_methods:
+            out.append(("cal_method", s.cal_method, list(self.cal_methods)))
+        if self.cal_max_age is not None and \
+                (s.cal_age == pv.CAL_AGE_UNAVAILABLE or
+                 (s.cal_age & 0x7FFF) > self.cal_max_age):
+            out.append(("cal_age", s.cal_age, self.cal_max_age))
+        if not self.cal_over_air and s.cal_over_air:
+            out.append(("cal_over_air", 1, 0))
+        if self.dev_norm_range is not None and avail["dev_norm"]:
+            lo, hi = self.dev_norm_range
+            if not lo <= s.dev_norm <= hi:
+                out.append(("dev_norm", s.dev_norm, [lo, hi]))
+        return out
+
+    def to_obj(self) -> dict:
+        return {"gain_range": self.gain_range,
+                "crank_range": self.crank_range,
+                "sources": None if self.sources is None else
+                {str(c): list(v) for c, v in self.sources},
+                "reported_kinds": list(self.reported_kinds),
+                "cal_methods": self.cal_methods,
+                "cal_max_age": self.cal_max_age,
+                "cal_over_air": self.cal_over_air,
+                "dev_norm_range": self.dev_norm_range,
+                "required": list(self.required)}
+
+
+@dataclass(frozen=True)
+class RacePolicy:
+    """Every provisional race-server value (12.5, ADR 0026). A platform's
+    policy may change a value; it may not drop a rule.
+
+    Times are seconds unless named otherwise; energies joules; powers
+    watts. `g_sched_ms` is keyed by (channel type, scorer method);
+    `rev_cap_ms` by measurement source (0 for a trainer: no revolution
+    term). `detect_fraction` is the inflation each window must be able to
+    detect, as a fraction of its verified energy (12.2.7 "resolution not
+    met")."""
+
+    name: str = "reference"
+    version: str = "m1-provisional"
+    default_t_code: int = 3                    # T = 16 s (12.2.7)
+    sessions_per_entrant: int = 1
+    keepalive_s: int = 120                     # 12.2.5 reference
+    pen_keepalives: int = 3
+    pen_keepalive_gap_s: int = 5
+    decisive_lead_s: int = 20
+    settle_s: int = 10                         # R86
+    echo_retry_s: int = 3
+    echo_retries: int = 2
+    close_retry_s: int = 4
+    release_repeats: int = 3                   # only after a failed result
+    frame_retries: int = 3                     # a request frame not acked
+    last_frame_wait_s: float = 2.0
+    resend_gap_s: float = 3.0                  # a frame gap during a pass
+    resend_quiet_s: float = 20.0
+    resend_cap: int = 4                        # 12.3.10
+    close_resend_cap: int = 12                 # exempt on the device
+    object_timeout_s: float = 90.0
+    probe_count: int = 6                       # 12.3.13 reference
+    probe_gap_s: float = 2.0
+    open_retry_s: float = 32.0                 # the open window is 30 s
+    open_timeout_extra_s: float = 120.0        # an opening statement late
+    open_after_close_s: float = 60.0           # a settling close first
+    ctl_repeat_s: float = 3.0                  # a pending frame repeated
+    status_wait_cap_s: int = 60                # R97: RATE_LIMITED honoured
+    reprobe_s: float = 60.0                    # R98: "no provenance" again
+    resolution_u_s: float = 1.5                # R92: placement u bound
+    boundary_resolution_s: float = 32.0        # R94: straddling interval
+    idle_margin_s: int = 15
+    eligibility_threshold_s: int = 300         # 12.2.7, provisional
+    tolerance_fraction: float = 0.02           # f
+    g_sched_ms: tuple = (((0x11, "instantaneous"), 1250),
+                         ((0x11, "accumulated"), 250),
+                         ((0x0B, "instantaneous"), 750),
+                         ((0x0B, "accumulated"), 750))
+    rev_cap_ms: tuple = ((3, 1200), (4, 1200), (5, 1200), (6, 1200),
+                         (7, 1200))
+    event_power_cap_w: int = 2000
+    set_aside_t: int = 2                       # 2 x the granted T
+    set_aside_cap_s: int = 2                   # at most 2 s x P_event
+    max_gap_s: int = 64
+    boundary_ceiling_w: int = 2500
+    detect_fraction: float = 0.10
+    late_deadline_s: int = 600
+    window_extra_s: tuple = (300, 1200)
+    window_doubling_max_s: int = 64
+    grid_c64: int = 16                         # 0.25 s stretch grid
+    max_offsets: int = 1025
+    require_verified_start: bool = False
+    accept_standing_vouch: bool = False        # bench: accept-negative
+    verifier: ver.VerifierPolicy = field(default_factory=ver.VerifierPolicy)
+    settings: SettingsPolicy = field(default_factory=SettingsPolicy)
+
+    def g_sched_us(self, devtype: int, method: str) -> int:
+        return dict(self.g_sched_ms).get((devtype, method), 1250) * MS
+
+    def g_rev_us(self, source: int) -> int:
+        return dict(self.rev_cap_ms).get(source, 0) * MS
+
+    def to_obj(self) -> dict:
+        obj = {}
+        for k in self.__dataclass_fields__:
+            v = getattr(self, k)
+            if k == "verifier":
+                v = v.to_obj()
+            elif k == "settings":
+                v = v.to_obj()
+            elif k in ("g_sched_ms", "rev_cap_ms"):
+                v = [[list(a) if isinstance(a, tuple) else a, b]
+                     for a, b in v]
+            elif isinstance(v, tuple):
+                v = list(v)
+            obj[k] = v
+        return obj
+
+
+# ── Configuration ──────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class FeedInput:
+    """A server-side input for one entrant's scored stream. The origin
+    fields are THIS configuration, never read from the stream (12.2.7)."""
+
+    name: str
+    obtained_from: str = OBTAINED_PLATFORM
+    produced_as: str = PRODUCED_LIVE
+    declared: str = pv.REFERENCE_FEED        # what a feed on it must declare
+    clock_offset_ms: int = 0
+
+    def __post_init__(self):
+        if self.obtained_from not in (OBTAINED_PLATFORM, OBTAINED_RIDER):
+            raise ValueError("obtained_from is platform or rider")
+        if self.produced_as not in PRODUCTION_METHODS:
+            raise ValueError("produced_as is one of %s"
+                             % (PRODUCTION_METHODS,))
+
+
+@dataclass(frozen=True)
+class EntrantConfig:
+    """One entrant. `channel` is the provenance serving channel the relay
+    sends requests on; `declared` the power-source channel bound into the
+    challenge (12.4.5) and scored (default: the serving channel). `cert`
+    is a kept certificate (a returning device skips the fetch, 12.2.6)."""
+
+    id: str
+    token: bytes
+    channel: pv.Channel
+    feed: FeedInput
+    declared: pv.Channel | None = None
+    cert: bytes | None = None
+
+    def __post_init__(self):
+        if len(self.token) < 16:
+            raise ValueError("a connection token has at least 128 bits "
+                             "(12.4.1)")
+
+    @property
+    def power_channel(self) -> pv.Channel:
+        return self.declared or self.channel
+
+
+@dataclass
+class RaceConfig:
+    """A race. `gun_us` and `end_us` are server times (None until known);
+    `decisive` is [(start us, end us, required T code or None)];
+    `lines` intermediate lines in server time; `event` the EventRegistry
+    shared by the races of one event (12.2.9)."""
+
+    race: str
+    unix_at_zero: int = 1_796_000_000          # unix s at server time 0
+    gun_us: int | None = None
+    end_us: int | None = None
+    decisive: list = field(default_factory=list)
+    lines: list = field(default_factory=list)
+
+    def unix_s(self, t_us: int) -> int:
+        return self.unix_at_zero + t_us // US
+
+    def unix_ms(self, t_us: int) -> int:
+        return self.unix_at_zero * 1000 + t_us // MS
+
+
+class EventRegistry:
+    """One device key, one entrant (12.2.9): every (race, entrant, span) a
+    device key served, keyed on its fingerprint, so a superseded and a
+    reissued certificate for one key count as one device."""
+
+    def __init__(self):
+        # fp -> [[race, eid, a, b, session]]
+        self.uses = collections.defaultdict(list)
+
+    def note(self, fingerprint: bytes, race: str, entrant: str, a: int,
+             b: int, session=None) -> None:
+        """The span one session served, replacing what that session noted
+        before (its race span changes when the gun or the finish comes,
+        R111, R121)."""
+        for u in self.uses[fingerprint]:
+            if u[0] == race and u[1] == entrant and u[4] == session:
+                u[2], u[3] = a, b
+                return
+        self.uses[fingerprint].append([race, entrant, a, b, session])
+
+    def forget(self, fingerprint: bytes, race: str, entrant: str,
+               session) -> None:
+        self.uses[fingerprint] = [
+            u for u in self.uses[fingerprint]
+            if not (u[0] == race and u[1] == entrant and u[4] == session)]
+
+    def flags(self, fingerprint: bytes, race: str, entrant: str) -> list:
+        """The other entrants this key served in overlapping race time in
+        this event (spans are server time, one clock per event)."""
+        mine = [u for u in self.uses.get(fingerprint, ())
+                if u[0] == race and u[1] == entrant]
+        out = []
+        for u in self.uses.get(fingerprint, ()):
+            if u[1] == entrant:
+                continue
+            for m in mine:
+                if u[2] <= m[3] and m[2] <= u[3]:
+                    out.append({"entrant": u[1], "race": u[0],
+                                "fingerprint": fingerprint.hex()})
+                    break
+        return out
+
+
+# ── Requests and objects (12.3) ────────────────────────────────────────────
+
+
+@dataclass
+class Request:
+    """One request the server issued: a probe, an open, a fetch, a RESEND
+    or a control frame. `frames` are the request frames in order."""
+
+    op: int
+    tid: int
+    frames: list
+    purpose: str                  # cert, open, fetch, resend, ctl
+    issued: int
+    session: object = None
+    nonce: bytes | None = None
+    sent_ids: dict = field(default_factory=dict)   # index -> [ids]
+    acked: set = field(default_factory=set)
+    failed: dict = field(default_factory=dict)     # index -> count
+    next_index: int = 0
+    last_issued_at: int | None = None
+    result_at: int | None = None
+    done: bool = False
+
+
+@dataclass
+class Partial:
+    """A response object being reassembled."""
+
+    kind: int
+    toggle: int
+    parts: dict = field(default_factory=dict)
+    first_seen: int = 0
+    last_seen: int = 0
+    resends: int = 0
+    last_resend: int | None = None
+    lost: bool = False
+    held_slot: int | None = None   # kind 1 H = 1 guesses, tried in order
+    not_held: set = field(default_factory=set)  # R156: close slots refused
+    refetches: int = 0             # R156: refetched after a bad signature
+
+    def count(self, expect: int | None) -> int | None:
+        if 0 in self.parts:
+            length = self.parts[0][0]
+            return pv.object_frame_count(length) if length else None
+        return expect
+
+    def missing(self, count: int) -> list:
+        return [i for i in range(count) if i not in self.parts]
+
+
+@dataclass
+class SessionRecord:
+    """The server's side of one verifier session."""
+
+    vs: ver.VerifierSession
+    index: int
+    nonce: bytes
+    preimage: bytes
+    context_hash: bytes
+    requested_t: int
+    created: int
+    open_req: Request | None = None
+    opened_at: int | None = None
+    opening_obj: bytes | None = None
+    statements: list = field(default_factory=list)  # [(arrival, result)]
+    close_obj: bytes | None = None
+    ka_due: int | None = None
+    ka_wait: list | None = None   # [counter, sent at, repeats]
+    last_confirm: int | None = None
+    close_wanted: int | None = None
+    crossing: int | None = None
+    close_sent_at: int | None = None
+    close_repeat_at: int | None = None
+    close_verified_at: int | None = None
+    release_sent_at: int | None = None
+    release_failed: int = 0
+    ended: str | None = None
+    refused: str | None = None
+    late_close_at: int | None = None
+    ready_at: int | None = None
+    pen_sent: int = 0
+    want_t: int | None = None
+    set_t_at: int | None = None
+    reboot_end: int | None = None   # R155: a later boot's opening created
+    latched: tuple | None = None    # R157: (life, close) once one passed
+    confirmed_seen: int = 0         # the confirmed counter last_confirm saw
+
+    @property
+    def live(self) -> bool:
+        return self.ended is None and self.vs.state in ("opening", "active")
+
+
+def device_hold_bounds(r: SessionRecord, policy, rt_us: int) -> tuple:
+    """R148 clarified (d), (e): (life, close), the latest server times the
+    device could still hold the session, and could still hold a signed
+    close, anchored on device-accept evidence, never on the server's own
+    repeats. The anchor is the arrival of the last confirmed accept (no
+    earlier than the accept itself; the opening before any). The server
+    may be up to six counters ahead (12.1.10): a relay holding each
+    unconfirmed command until just before the idle timeout lets the
+    device accept the n-th one IDLE_S x n after the anchor. So the
+    session lives to anchor + (ahead + 1) x IDLE_S, and a close (counter
+    c) is signed by anchor + (c - confirmed) x IDLE_S and held 5 min.
+    Both add the idle margin and the larger of the round trip and
+    close_retry_s. `close` is None until a close has been sent.
+
+    R155: a verified opening under the same key with a higher boot
+    counter proves the device no longer holds this session: both bounds
+    end at that later session's creation (`reboot_end`), also once
+    latched (it only shortens them, and in practice comes in the pen).
+    R157: once the bound has passed it is latched (`latched`): no later
+    echo, close or reconnection re-anchors or lengthens it."""
+    cap = getattr(r, "reboot_end", None)
+    latched = getattr(r, "latched", None)
+    if latched is not None:
+        life, close = latched
+        if cap is not None:
+            life = min(life, cap)
+            close = None if close is None else min(close, cap)
+        return life, close
+    vs = r.vs
+    anchor = r.last_confirm if r.last_confirm is not None else \
+        r.opened_at if r.opened_at is not None else r.created
+    slack = policy.idle_margin_s * US + max(policy.close_retry_s * US, rt_us)
+    # The confirmed counter the anchor belongs to: one confirmed since the
+    # last poll has not moved the anchor yet (R157 tests the bound first).
+    confirmed = getattr(r, "confirmed_seen", vs.confirmed)
+    ahead = max(0, vs.next_counter - 1 - confirmed)
+    life = anchor + (ahead + 1) * IDLE_S * US + slack
+    close = None
+    if vs.close_counter is not None:
+        n = max(0, vs.close_counter - confirmed)
+        close = anchor + n * IDLE_S * US + ver.CLOSE_HOLD_US + slack
+    if cap is not None:
+        life = min(life, cap)
+        close = None if close is None else min(close, cap)
+    return life, close
+
+
+def bound_of(bounds: tuple) -> int:
+    """The device-hold bound that ends a session with no signed close: the
+    close bound once a close was sent, else the life bound."""
+    life, close = bounds
+    return life if close is None else close
+
+
+class EntrantState:
+    """Everything the server holds for one entrant."""
+
+    def __init__(self, cfg: EntrantConfig, policy: RacePolicy):
+        self.cfg = cfg
+        self.budget = ver.EntrantBudget(policy.verifier.R)
+        self.dv = ver.DeviceVerifier(self.budget)
+        self.sessions: list = []
+        self.cert = None if cfg.cert is None else pv.Certificate.decode(
+            cfg.cert)
+        self.cert_bytes = cfg.cert
+        self.chain = None                     # trust.ChainResult at fetch
+        self.certs_seen = []                  # [(at, cert bytes, chain)]
+        self.conn = None                      # provenance connection
+        self.rx_last_seq = -1
+        self.conn_seen = None
+        self.outages = []                     # [[start, end or None]]
+        self.next_id = 1
+        self.issues = {}                      # send id -> (Request, index)
+        self.tid = 0
+        self.requests_by_tid = {}
+        self.obj_req = None                   # the one object request
+        self.probes = 0
+        self.probe_at = None
+        self.no_provenance = False
+        self.no_provenance_at = 0
+        self.no_provenance_standing = False   # R116: the receipt's verdict
+        self.probe_failures = 0               # R116: failed probe results
+        self.probe_failed_at = None
+        self.cert_wanted = cfg.cert is None
+        self.partials = {}                    # (kind, toggle) -> Partial
+        self.completed = {}                   # (kind, toggle) -> frames
+        self.next_open_at = 0
+        self.want_sessions = 0
+        self.rt_samples = collections.deque(maxlen=8)
+        self.stats = collections.Counter()
+        self.feed = None                      # FeedState
+        self.finished = None                  # crossing time
+        self.left = False
+        self.fetch_after = 0
+        self.refused = None
+        self.statements_by_epoch = {}
+        self.reboots = []
+        self.notes = []
+
+    @property
+    def rt_us(self) -> int:
+        """The relay round trip: the least of the recent send-to-sent
+        times (queueing behind other frames only adds to it)."""
+        return min(self.rt_samples) if self.rt_samples else 0
+
+    def note(self, at, what, detail=None):
+        if len(self.notes) < 5000:
+            self.notes.append((at, what, detail))
+
+
+# ── The scored feed (12.4.4) ───────────────────────────────────────────────
+
+
+class FeedState:
+    """One entrant's scored feed on its configured input."""
+
+    def __init__(self, inp: FeedInput):
+        self.input = inp
+        self.header = None
+        self.refused = None
+        self.samples = []                     # (t0 us, t1 us, w, fresh, ch)
+        self.last_seq = -1
+        self.closed = False
+        self.stats = collections.Counter()
+
+
+# ── The server ─────────────────────────────────────────────────────────────
+
+
+class RaceServer:
+    """The reference race server. Transport-free: records come in through
+    `handle_line` (relay connections) and `handle_feed_line` (feed inputs)
+    with the server's arrival time, and `emit(conn, line)` sends a JSON
+    Lines record to a relay connection. `poll(now)` runs the timers.
+
+    `trust_ctx` is the trust context (tools/ant_provenance_trust.py):
+    demo or competition mode, the policy file, revocations."""
+
+    def __init__(self, race: RaceConfig, entrants, *, trust_ctx,
+                 policy: RacePolicy | None = None, emit=None,
+                 event: EventRegistry | None = None, rng=None):
+        self.race = race
+        self.p = policy or RacePolicy()
+        self.trust = trust_ctx
+        self.emit = emit or (lambda conn, line: None)
+        self.event = event or EventRegistry()
+        self.rng = rng or secrets.SystemRandom()
+        self.entrants = {}
+        self.by_token = {}
+        self.by_feed = {}
+        for cfg in entrants:
+            if cfg.id in self.entrants:
+                raise ValueError("entrant %r twice" % cfg.id)
+            st = EntrantState(cfg, self.p)
+            st.feed = FeedState(cfg.feed)
+            self.entrants[cfg.id] = st
+            key = cfg.token.hex()
+            if key in self.by_token:
+                raise ValueError("a token is issued twice")
+            self.by_token[key] = cfg.id
+            if cfg.feed.name in self.by_feed:
+                raise ValueError("feed input %r twice" % cfg.feed.name)
+            self.by_feed[cfg.feed.name] = cfg.id
+        self.conns = {}                       # conn -> (eid, role)
+        self.used_keys = set()                # verifier keys never reused
+        self.now = 0
+        self.stats = collections.Counter()
+
+    # ── 12.4.1 connections ───────────────────────────────────────────────
+
+    def issued(self) -> dict:
+        """The issued set the scorer checks tokens against: token hex ->
+        entrant (12.4.1)."""
+        return dict(self.by_token)
+
+    def handle_line(self, conn, line, now: int) -> None:
+        """One JSON Lines record on relay connection `conn`, stamped with
+        the server's monotonic clock at arrival (12.4.2)."""
+        self._clock(now)
+        self.stats["records"] += 1
+        try:
+            rec = pv.parse_record(line)
+        except (pv.MalformedError, UnicodeDecodeError, ValueError,
+                RecursionError):
+            self.stats["malformed"] += 1
+            return
+        self.handle_record(conn, rec, now)
+
+    def handle_record(self, conn, rec, now: int) -> None:
+        self._clock(now)
+        if isinstance(rec, pv.Hello):
+            self._hello(conn, rec, now)
+            return
+        bound = self.conns.get(conn)
+        if bound is None:
+            self.stats["unbound"] += 1
+            return
+        st = self.entrants[bound[0]]
+        if isinstance(rec, pv.Rx):
+            self._rx(st, rec, now)
+        elif isinstance(rec, pv.Sent):
+            self._sent(st, rec, now)
+        else:
+            self.stats["ignored"] += 1
+
+    def _clock(self, now: int) -> None:
+        if now < self.now:
+            raise ValueError("the server clock is monotonic")
+        self.now = now
+
+    def _hello(self, conn, h: pv.Hello, now: int) -> None:
+        eid = None
+        tok = h.token.hex()
+        for issued, e in self.by_token.items():
+            if secrets.compare_digest(issued, tok):
+                eid = e
+        if eid is None or h.role != "provenance":
+            # Refused: an existing binding and its sequence space stay
+            # untouched (12.4.1, R35).
+            self.stats["hello_refused"] += 1
+            return
+        st = self.entrants[eid]
+        old = st.conn
+        if old is not None and old != conn:
+            self.conns.pop(old, None)
+            self.stats["replaced"] += 1
+        self.conns[conn] = (eid, "provenance")
+        st.conn = conn
+        st.rx_last_seq = -1
+        # R98: "no provenance" clears on a new hello.
+        st.no_provenance = False
+        st.no_provenance_standing = False
+        st.probes = 0
+        st.probe_at = None
+        st.probe_failures = 0
+        st.probe_failed_at = None
+        self._lost_sends(st, now)
+        if st.outages and st.outages[-1][1] is None:
+            st.outages[-1][1] = now
+        elif old is not None and old != conn:
+            st.outages.append([now, now])
+        st.note(now, "relay connected", conn)
+        # 12.2.6: a keepalive as soon as the relay returns.
+        for r in st.sessions:
+            if r.live and r.vs.state == "active":
+                r.ka_due = now
+        if st.want_sessions == 0 and not st.left:
+            st.want_sessions = self.p.sessions_per_entrant
+
+    def disconnect(self, conn, now: int) -> None:
+        """The relay connection closed: a relay outage starts (12.2.6)."""
+        self._clock(now)
+        bound = self.conns.pop(conn, None)
+        if bound is None:
+            return
+        st = self.entrants[bound[0]]
+        if st.conn == conn:
+            st.conn = None
+            st.outages.append([now, None])
+            self._lost_sends(st, now)
+            st.note(now, "relay disconnected", conn)
+
+    def _lost_sends(self, st: EntrantState, now: int) -> None:
+        """Sends whose result will never come back count as failed."""
+        for sid, (req, idx) in list(st.issues.items()):
+            st.issues.pop(sid)
+            if not req.done and idx not in req.acked:
+                req.failed[idx] = req.failed.get(idx, 0) + 1
+                req.sent_ids.get(idx, []).clear()
+
+    def _rx(self, st: EntrantState, rec: pv.Rx, now: int) -> None:
+        if rec.seq <= st.rx_last_seq:
+            st.stats["rx_out_of_order"] += 1
+            return
+        st.stats["rx_relay_lost"] += rec.seq - st.rx_last_seq - 1
+        st.rx_last_seq = rec.seq
+        st.stats["rx"] += 1
+        if rec.ch != st.cfg.channel:
+            st.stats["rx_other_channel"] += 1
+            return
+        if rec.p[0] == pv.PAGE_SESSION:
+            if self._predecessor_terminal(st, rec.p):
+                st.stats["terminal_before_open"] += 1
+                return
+            st.dv.on_page(rec.p, now)
+        else:
+            self._response(st, rec.p, now)
+
+    def _predecessor_terminal(self, st: EntrantState, page: bytes) -> bool:
+        """(S4) A terminal notice that would reach only a session still
+        opening belongs to the slot's previous occupant: a session the
+        device ended (idle timeout) whose opening statement the server never
+        received. The device sends its last copy before it admits a
+        successor in that slot (12.1.10), but the verifier buffers from the
+        server's send of the open, which can precede that admission, and
+        would charge the copy to the new session on replay. A session still
+        opening has accepted no control frame, so no terminal notice of its
+        own can exist; such a page is not passed on and costs nothing."""
+        if len(page) != 8 or not page[1] & 0x80 or \
+                (page[1] >> 4) & 3 != pv.NOTICE_T_CHANGE:
+            return False
+        value = ((page[1] & 0x0F) << 16) | page[2] | (page[3] << 8)
+        if (value >> 14) & 7 == 0:
+            return False
+        slot = (page[1] >> 6) & 1
+        for r in st.sessions:
+            vs = r.vs
+            if vs.slot == slot and vs.state in ("active", "closed"):
+                return False
+        return any(r.vs.state == "opening" for r in st.sessions)
+
+    def _sent(self, st: EntrantState, rec: pv.Sent, now: int) -> None:
+        item = st.issues.pop(rec.id, None)
+        if item is None:
+            st.stats["sent_unknown"] += 1
+            return
+        req, idx = item
+        req.result_at = now
+        st.rt_samples.append(now - req.last_issued_at
+                             if req.op == pv.OP_SESSION_CTL
+                             else now - req.issued)
+        if rec.result == "acked":
+            req.acked.add(idx)
+            if req.purpose == "cert":
+                st.probe_failures = 0
+        else:
+            req.failed[idx] = req.failed.get(idx, 0) + 1
+            if req.purpose == "cert" and st.probes > 0 and \
+                    not getattr(req, "uncounted", False):
+                # R98: a probe the link layer never delivered is not
+                # silence from the device. R116: it is paced, though.
+                req.uncounted = True
+                st.probes -= 1
+                st.probe_failures += 1
+                st.probe_failed_at = now
+
+    # ── issuing frames ───────────────────────────────────────────────────
+
+    def _send(self, st: EntrantState, frame: bytes, req: Request, idx: int,
+              now: int) -> bool:
+        if st.conn is None:
+            return False
+        sid = st.next_id
+        st.next_id = (st.next_id + 1) % U32
+        st.issues[sid] = (req, idx)
+        req.sent_ids.setdefault(idx, []).append(sid)
+        req.last_issued_at = now
+        self.emit(st.conn, pv.format_record(pv.Send(sid, st.cfg.channel,
+                                                    frame)))
+        st.stats["sends"] += 1
+        return True
+
+    def _new_tid(self, st: EntrantState) -> int:
+        st.tid = (st.tid + 1) % 16
+        return st.tid
+
+    def _request(self, st, op, payload, purpose, now, session=None,
+                 nonce=None) -> Request:
+        tid = self._new_tid(st)
+        frames = pv.split_request(op, tid, payload)
+        req = Request(op, tid, frames, purpose, now, session, nonce)
+        st.requests_by_tid[tid] = req
+        if purpose in ("cert", "open", "fetch") or (
+                op == pv.OP_SESSION_CTL and payload and
+                (payload[0] >> 5) & 3 == pv.SUBOP_CLOSE):
+            # A new object is coming: the transfer toggle repeats every two
+            # objects, so a completed object no longer marks late repeats.
+            st.completed.clear()
+        return req
+
+    def _pump_request(self, st: EntrantState, req: Request, now: int):
+        """Issue a multi-frame request: every frame but the last at once,
+        then the last once the others are acked or `last_frame_wait_s`
+        after, so its first send (the bracket anchor, 12.2.5) is close to
+        when the device can take it. Failed frames are re-issued with the
+        same bytes. Returns the time the last frame was first issued, the
+        first time that happens."""
+        n = len(req.frames)
+        first_last = None
+        while req.next_index < n - 1:
+            if not self._send(st, req.frames[req.next_index], req,
+                              req.next_index, now):
+                return None
+            req.next_index += 1
+        if req.next_index == n - 1:
+            earlier = set(range(n - 1))
+            if earlier <= req.acked or req.last_issued_at is None or \
+                    now - req.last_issued_at >= self.p.last_frame_wait_s * US:
+                if self._send(st, req.frames[-1], req, n - 1, now):
+                    req.next_index = n
+                    first_last = now
+        for idx, count in list(req.failed.items()):
+            if idx in req.acked or idx >= req.next_index:
+                continue
+            if req.sent_ids.get(idx) and any(s in st.issues
+                                             for s in req.sent_ids[idx]):
+                continue                     # a result is still on its way
+            if count > self.p.frame_retries:
+                continue
+            self._send(st, req.frames[idx], req, idx, now)
+        return first_last
+
+    def _ctl(self, st: EntrantState, r: SessionRecord, payload: bytes,
+             purpose: str, now: int) -> Request:
+        req = self._request(st, pv.OP_SESSION_CTL, payload, purpose, now,
+                            r.vs)
+        self._send(st, req.frames[0], req, 0, now)
+        return req
+
+    # ── public race control ──────────────────────────────────────────────
+
+    def gun(self, now: int) -> None:
+        self._clock(now)
+        if self.race.gun_us is None:
+            self.race.gun_us = now
+
+    def end_race(self, now: int) -> None:
+        """The race is over: every open session is closed and released
+        (12.1.10: a server closes every session it abandons)."""
+        self._clock(now)
+        if self.race.end_us is None:
+            self.race.end_us = now
+        for st in self.entrants.values():
+            self.close_entrant(st.cfg.id, now)
+
+    def finish(self, eid: str, crossing_us: int, now: int) -> None:
+        """The scored crossing of the finish line (12.2.6 close at the
+        line): the close is sent at once."""
+        self._clock(now)
+        st = self.entrants[eid]
+        st.finished = crossing_us
+        self.close_entrant(eid, now, crossing_us)
+
+    def close_entrant(self, eid: str, now: int, crossing=None) -> None:
+        """Close every live session of the entrant (the rider leaves)."""
+        st = self.entrants[eid]
+        st.left = True
+        st.want_sessions = 0
+        for r in st.sessions:
+            if r.ended is None and r.close_wanted is None:
+                r.close_wanted = now
+                r.crossing = crossing
+            if r.vs.state == "opening":
+                self._abandon_opening(st, r, now, "the rider left")
+
+    def rejoin(self, eid: str, now: int, sessions: int | None = None):
+        """The entrant comes back (a reopen after a close)."""
+        self._clock(now)
+        st = self.entrants[eid]
+        st.left = False
+        st.want_sessions = sessions or self.p.sessions_per_entrant
+
+    def request_sessions(self, eid: str, count: int) -> None:
+        """Ask for `count` concurrent sessions (two slots)."""
+        self.entrants[eid].want_sessions = count
+
+    def request_t(self, eid: str, t_code: int) -> None:
+        """Ask every active session of the entrant for T code `t_code`."""
+        for r in self.entrants[eid].sessions:
+            if r.live:
+                r.want_t = t_code
+
+    # ── the timers ───────────────────────────────────────────────────────
+
+    def poll(self, now: int) -> None:
+        self._clock(now)
+        for st in self.entrants.values():
+            self._poll_entrant(st, now)
+
+    def _poll_entrant(self, st: EntrantState, now: int) -> None:
+        for r in st.sessions:
+            r.vs.poll(now)
+            self._session_progress(st, r, now)
+            self._note_key_use(st, r)
+            # R157: the device-hold bounds are evaluated on every poll,
+            # whether or not the relay is connected.
+            self._expire(st, r, now)
+        if st.conn is None:
+            return
+        self._decisive(st, now)
+        self._objects(st, now)
+        if st.obj_req is not None and st.obj_req.purpose != "resend":
+            first_last = self._pump_request(st, st.obj_req, now)
+            if first_last is not None:
+                self._last_frame_issued(st, st.obj_req, first_last)
+        for r in list(st.sessions):
+            if r.ended is None:
+                self._drive_session(st, r, now)
+        self._maybe_probe(st, now)
+        self._maybe_open(st, now)
+        self._maybe_fetch(st, now)
+
+    def _last_frame_issued(self, st, req: Request, at: int) -> None:
+        if req.purpose == "open":
+            req.session.open_sent(at)
+        elif req.purpose == "fetch":
+            try:
+                req.session.fetch_sent(req.nonce, at)
+            except ver.SessionError:
+                req.done = True
+
+    def _decisive(self, st, now) -> None:
+        """A keepalive (and the required T) shortly before each decisive
+        window (12.2.5, 12.2.7)."""
+        for start, end, t_code in self.race.decisive:
+            if start - self.p.decisive_lead_s * US <= now < start:
+                for r in st.sessions:
+                    if not (r.live and r.vs.state == "active"):
+                        continue
+                    key = ("decisive", start)
+                    if key not in r.__dict__.setdefault("_marks", set()):
+                        r._marks.add(key)
+                        r.ka_due = now
+                        if t_code is not None:
+                            r.want_t = t_code
+
+    # ── certificate and probe (12.3.13) ──────────────────────────────────
+
+    def _maybe_probe(self, st: EntrantState, now: int) -> None:
+        if st.no_provenance and not st.left and \
+                now - st.no_provenance_at >= self.p.reprobe_s * US:
+            # R98: re-probed while the rider is in the pen or the race.
+            st.no_provenance = False
+            st.probes = 0
+            st.probe_at = None
+        if not st.cert_wanted or st.no_provenance or st.left:
+            return
+        if st.obj_req is not None and st.obj_req.purpose != "cert":
+            return
+        if any(p.kind == pv.KIND_CERT and not p.lost
+               for p in st.partials.values()):
+            return                           # a certificate is arriving
+        last = st.obj_req if st.obj_req is not None and \
+            st.obj_req.purpose == "cert" else None
+        if last is not None and last.result_at is None and \
+                now - last.issued < self.p.object_timeout_s * US:
+            return                  # its link-layer result is still coming
+        # Six probes 2 s apart (12.3.13), each counted from its own result,
+        # so a slow relay is not taken for a silent device.
+        since = st.probe_at if last is None or last.result_at is None \
+            else max(st.probe_at or 0, last.result_at)
+        if since is not None and now - since < self.p.probe_gap_s * US:
+            return
+        if st.probe_failures >= self.p.probe_count:
+            # R116: a round of probes the relay reports failed waits the
+            # policy's re-probe time, as a silent round does; never every
+            # 2 s.
+            if now - st.probe_failed_at < self.p.reprobe_s * US:
+                return
+            st.probe_failures = 0
+        if st.probes >= self.p.probe_count:
+            st.no_provenance = True
+            st.no_provenance_standing = True
+            st.no_provenance_at = now
+            st.note(now, "no provenance", st.probes)
+            return
+        req = self._request(st, pv.OP_GET_CERT, pv.get_cert_payload(),
+                            "cert", now)
+        if self._send(st, req.frames[0], req, 0, now):
+            st.obj_req = req
+            st.probes += 1
+            st.probe_at = now
+
+    def _on_cert(self, st: EntrantState, obj: bytes, now: int) -> None:
+        if not st.cert_wanted:
+            # Nobody asked: a certificate the server did not request never
+            # replaces the kept one (a relay could inject another device's).
+            st.stats["cert_unwanted"] += 1
+            return
+        try:
+            cert = pv.Certificate.decode(obj)
+        except pv.MalformedError:
+            st.stats["cert_malformed"] += 1
+            return
+        chain = self.trust.check_chain(obj, self.race.unix_s(now),
+                                       serving=st.cfg.channel.channel_id())
+        st.certs_seen.append((now, obj, chain))
+        st.no_provenance_standing = False
+        st.probe_failures = 0
+        st.note(now, "certificate", (chain.accepted, chain.verdict))
+        if st.obj_req is not None and st.obj_req.purpose == "cert":
+            st.obj_req.done = True
+            st.obj_req = None
+        st.probes = 0
+        if not chain.accepted:
+            st.cert_wanted = False
+            st.refused = "certificate rejected: " + ",".join(chain.reasons)
+            return
+        old = st.cert
+        st.cert, st.cert_bytes, st.chain = cert, obj, chain
+        st.cert_wanted = False
+        if old is not None and old.public_key != cert.public_key:
+            st.note(now, "device key changed", pv.key_fingerprint(
+                cert.public_key).hex())
+        # A kept certificate the opening statement did not verify under:
+        # verify the statement again under the fetched one (12.2.6).
+        for r in st.sessions:
+            if r.vs.state == "opening" and r.opening_obj is not None:
+                self._reverify_opening(st, r, now)
+
+    def _reverify_opening(self, st, r: SessionRecord, now: int) -> None:
+        old = r.vs
+        vs = ver.VerifierSession(cert=st.cert,
+                                 serving=st.cfg.channel.channel_id(),
+                                 verifier_d=old.verifier_d,
+                                 context_hash=old.context_hash,
+                                 requested_t=old.requested_t,
+                                 policy=self.p.verifier, budget=st.budget)
+        old.state = "ended"
+        st.dv.add(vs)
+        vs.open_sent(old.open_send)
+        r.vs = vs
+        vs.on_opening_statement(r.opening_obj, r.__dict__.get(
+            "opening_arrival", now))
+        if vs.state == "active":
+            self._opened(st, r, now)
+
+    # ── opening a session (12.1.6, 12.4.5) ───────────────────────────────
+
+    def _live_sessions(self, st) -> list:
+        return [r for r in st.sessions if r.live]
+
+    def _maybe_open(self, st: EntrantState, now: int) -> None:
+        if st.left or st.refused or st.no_provenance or st.cert_wanted or \
+                st.cert is None or st.budget.exhausted:
+            return
+        if st.obj_req is not None or now < st.next_open_at:
+            return
+        opening = [r for r in st.sessions
+                   if r.vs.state == "opening" and r.ended is None]
+        if opening and (len(opening) >= 3 or any(
+                now < r.__dict__.get("open_paced_until", U32 * US)
+                for r in opening)):
+            return              # an open still runs, or its retry is paced
+        if any(p.kind == pv.KIND_STATEMENT and not p.lost
+               for p in st.partials.values()) and opening:
+            return
+        if len([r for r in self._live_sessions(st)
+                if r.vs.state != "opening"]) >= st.want_sessions:
+            return
+        if any(r.release_sent_at is None and r.close_sent_at is not None and
+               r.vs.release_counter is None and r.ended is None and
+               now - r.close_sent_at < self.p.open_after_close_s * US
+               for r in st.sessions):
+            return                # a close is settling: open after release
+        self._open(st, now)
+
+    def _fresh_key(self) -> int:
+        while True:
+            d = self.rng.randrange(1, pv.p256.N)
+            if d not in self.used_keys:
+                self.used_keys.add(d)
+                return d
+
+    def _open(self, st: EntrantState, now: int) -> SessionRecord:
+        d = self._fresh_key()
+        nonce = bytes(self.rng.randrange(256) for _ in range(16))
+        preimage = pv.context_preimage(st.cfg.power_channel, st.cfg.id, nonce,
+                                       self.race.race, self.race.unix_ms(now))
+        chash = pv.context_hash(st.cfg.power_channel, st.cfg.id, nonce,
+                                self.race.race, self.race.unix_ms(now))
+        t_code = self.p.default_t_code
+        vs = ver.VerifierSession(cert=st.cert,
+                                 serving=st.cfg.channel.channel_id(),
+                                 verifier_d=d, context_hash=chash,
+                                 requested_t=t_code, policy=self.p.verifier,
+                                 budget=st.budget)
+        st.dv.add(vs)
+        r = SessionRecord(vs, len(st.sessions), nonce, preimage, chash,
+                          t_code, now)
+        st.sessions.append(r)
+        req = self._request(st, pv.OP_OPEN_SESSION,
+                            pv.OpenSession(pv.raw_of(d), t_code,
+                                           chash).payload(), "open", now, vs)
+        r.open_req = req
+        st.obj_req = req
+        first_last = self._pump_request(st, req, now)
+        if first_last is not None:
+            self._last_frame_issued(st, req, first_last)
+        st.note(now, "open", r.index)
+        return r
+
+    def _abandon_opening(self, st, r: SessionRecord, now: int, why: str,
+                         retry_s: float | None = None) -> None:
+        if r.vs.state == "opening":
+            r.vs.state = "ended"
+        r.ended = "open failed: " + why
+        if st.obj_req is r.open_req and st.obj_req is not None:
+            st.obj_req.done = True
+            st.obj_req = None
+        st.next_open_at = now + int((retry_s if retry_s is not None
+                                     else self.p.open_retry_s) * US)
+        st.note(now, "open abandoned", why)
+
+    def _on_opening(self, st: EntrantState, obj: bytes, now: int) -> None:
+        opening = [x for x in st.sessions if x.vs.state == "opening" and
+                   x.ended is None]
+        if not opening:
+            st.stats["opening_unwanted"] += 1
+            return
+        for x in reversed(opening):
+            # The statement is bound to one open's key and context hash:
+            # offer it to the open it answers (a cheap check first).
+            res = trust.check_statement(
+                x.vs.cert, st.cfg.channel.channel_id(), pv.STATEMENT_OPEN,
+                obj, verifier_pub_xy=x.vs.verifier_xy,
+                context_hash=x.vs.context_hash)
+            if res.valid:
+                r = x
+                break
+        else:
+            r = opening[-1]
+        r.opening_obj = obj
+        r.opening_arrival = now
+        r.vs.on_opening_statement(obj, now)
+        if r.vs.state == "active":
+            self._opened(st, r, now)
+            return
+        if r.vs.state == "ended":
+            r.ended = "R exhausted"
+            if st.obj_req is r.open_req:
+                st.obj_req = None
+            return
+        # Not verified under the kept certificate: fetch the certificate
+        # and verify again (12.2.6). A forged object buys nothing.
+        res = trust.check_statement(st.cert, st.cfg.channel.channel_id(),
+                                    pv.STATEMENT_OPEN, obj,
+                                    verifier_pub_xy=r.vs.verifier_xy,
+                                    context_hash=r.vs.context_hash)
+        if trust.R_SIGNATURE in res.reasons and not st.cert_wanted:
+            st.cert_wanted = True
+            st.probes = 0
+            st.probe_at = None
+            if st.obj_req is r.open_req:
+                st.obj_req = None
+            st.note(now, "opening statement refused: fetch the certificate")
+
+    def _opened(self, st: EntrantState, r: SessionRecord, now: int) -> None:
+        r.opened_at = now
+        if st.obj_req is r.open_req:
+            st.obj_req.done = True
+            st.obj_req = None
+        r.ka_due = now
+        m = r.vs.opening.manifest
+        self._statement_seen(st, r, now, m, pv.STATEMENT_OPEN)
+        # 12.2.6: a session lost in the same boot is reopened; a reboot is
+        # flagged when the boot counter rose between two sessions.
+        prev = [x for x in st.sessions if x is not r and x.vs.opening]
+        if prev and prev[-1].vs.opening.manifest.boot_counter != \
+                m.boot_counter:
+            st.reboots.append({"at": now, "from": prev[-1].vs.opening.manifest
+                               .boot_counter, "to": m.boot_counter})
+        self._reboot_ends(st, r)
+        self._note_key_use(st, r)                       # R111: race time
+        # 12.1.4, 12.2.6: a standing vouch bit refuses the session in
+        # competition mode; the server closes and releases it.
+        rules = self.trust.policy.vouch_rules if self.trust.policy \
+            else trust.DEFAULT_VOUCH_RULES
+        standing = [b for b, rule in rules if rule == trust.VOUCH_REFUSE
+                    and m.vouch & (1 << b)]
+        if standing and self.trust.competition and \
+                not self.p.accept_standing_vouch:
+            r.refused = "standing vouch bit %s" % standing
+            st.refused = r.refused
+            r.close_wanted = now
+            st.want_sessions = 0
+        st.note(now, "opened", (r.vs.slot, r.vs.opening.t_code))
+
+    @staticmethod
+    def _reboot_ends(st, r: SessionRecord) -> None:
+        """R155: a verified opening under the same device key with a higher
+        boot counter proves that every earlier boot's session is over: its
+        life and close bounds end at that opening's earliest possible time,
+        taken as the later session's creation (the device signed it after
+        the open request, so no later than that). Applied whichever of the
+        two openings verifies last; only to a session created before the
+        later one."""
+        fp = pv.key_fingerprint(r.vs.cert.public_key)
+        boot = r.vs.opening.manifest.boot_counter
+        for x in st.sessions:
+            if x is r or x.vs.opening is None or \
+                    pv.key_fingerprint(x.vs.cert.public_key) != fp:
+                continue
+            xb = x.vs.opening.manifest.boot_counter
+            old, new = (x, r) if xb < boot else (r, x) if xb > boot \
+                else (None, None)
+            if old is None or old.created >= new.created:
+                continue
+            if old.reboot_end is None or new.created < old.reboot_end:
+                old.reboot_end = new.created
+
+    def _statement_seen(self, st, r, now, m: pv.Manifest, subtype) -> None:
+        e = m.settings.epoch
+        fp = pv.key_fingerprint(r.vs.cert.public_key)
+        st.statements_by_epoch.setdefault((fp, m.boot_counter, e),
+                                          []).append((now, m, subtype))
+
+    # ── statement fetches (12.2.3, 12.2.4) ───────────────────────────────
+
+    def _maybe_fetch(self, st: EntrantState, now: int) -> None:
+        req = st.obj_req
+        if req is not None and req.purpose == "fetch" and \
+                req.session.fetch_inflight is None and \
+                req.next_index >= len(req.frames):
+            st.obj_req = None        # the verifier gave the fetch up
+        if st.obj_req is not None or now < st.fetch_after:
+            return
+        for r in st.sessions:
+            if r.ended is not None or r.vs.state != "active":
+                continue
+            if r.vs.wants()["fetch"] and r.close_wanted is None:
+                nonce = bytes(self.rng.randrange(256) for _ in range(16))
+                req = self._request(st, pv.OP_GET_STATEMENT,
+                                    pv.get_statement_payload(nonce), "fetch",
+                                    now, r.vs, nonce)
+                st.obj_req = req
+                first_last = self._pump_request(st, req, now)
+                if first_last is not None:
+                    self._last_frame_issued(st, req, first_last)
+                return
+
+    def _on_plain(self, st: EntrantState, obj: bytes, now: int) -> None:
+        for r in st.sessions:
+            f = r.vs.fetch_inflight
+            if f is None:
+                continue
+            before = r.vs.last_statement
+            r.vs.on_statement(obj, now)
+            if r.vs.last_statement is not before:
+                m = r.vs.last_statement.manifest
+                r.statements.append((now, r.vs.last_statement))
+                self._statement_seen(st, r, now, m, pv.STATEMENT_PLAIN)
+                if st.obj_req is not None and st.obj_req.purpose == "fetch":
+                    st.obj_req.done = True
+                    st.obj_req = None
+                return
+        st.stats["statement_unwanted"] += 1
+
+    # ── response frames, objects and RESEND (12.3.5, 12.3.6) ─────────────
+
+    def _response(self, st: EntrantState, page: bytes, now: int) -> None:
+        try:
+            f = pv.decode_response_frame(page)
+        except pv.MalformedError:
+            st.stats["response_malformed"] += 1
+            return
+        if f.kind == pv.KIND_STATUS:
+            try:
+                status = pv.StatusFrame.decode(page)
+            except pv.MalformedError:
+                st.stats["status_malformed"] += 1
+                return
+            self._status(st, status, now)
+            return
+        key = (f.kind, f.toggle)
+        done = st.completed.get(key)
+        if done is not None and done.get(f.index) == f.data:
+            st.stats["frame_of_completed_object"] += 1
+            return                   # a late repeat of an object we hold
+        p = st.partials.get(key)
+        if p is not None and f.index in p.parts and \
+                p.parts[f.index] != f.data:
+            # Same kind and toggle, other bytes: a new object.
+            p = None
+        if p is None or p.lost:
+            p = Partial(f.kind, f.toggle, first_seen=now)
+            st.partials[key] = p
+        p.parts[f.index] = f.data
+        p.last_seen = now
+        count = p.count(None)
+        if count is None or any(i not in p.parts for i in range(count)):
+            return
+        try:
+            kind, toggle, subtype, obj = pv.join_object(
+                [pv.ResponseFrame(kind=p.kind, toggle=p.toggle, index=i,
+                                  data=p.parts[i]) for i in range(count)])
+        except pv.MalformedError:
+            st.stats["object_malformed"] += 1
+            del st.partials[key]
+            if p.kind == pv.KIND_CLOSE:
+                self._refetch_close(st, key, p, now, "malformed")
+            return
+        del st.partials[key]
+        st.completed[key] = dict(p.parts)
+        if kind == pv.KIND_CLOSE:
+            st.stats["objects"] += 1
+            self._on_close(st, obj, now, key, p)
+            return
+        self._object(st, kind, subtype, obj, now)
+
+    def _object(self, st, kind, subtype, obj, now) -> None:
+        st.stats["objects"] += 1
+        if kind == pv.KIND_CERT:
+            self._on_cert(st, obj, now)
+        elif kind == pv.KIND_STATEMENT and subtype == pv.STATEMENT_OPEN:
+            self._on_opening(st, obj, now)
+        elif kind == pv.KIND_STATEMENT and subtype == pv.STATEMENT_PLAIN:
+            self._on_plain(st, obj, now)
+        elif kind == pv.KIND_CLOSE:
+            self._on_close(st, obj, now)
+
+    def _expect(self, st, p: Partial) -> int | None:
+        if p.kind == pv.KIND_CERT:
+            return EXPECTED_FRAMES["cert"]
+        if p.kind == pv.KIND_CLOSE:
+            return EXPECTED_FRAMES["close"]
+        if any(r.vs.state == "opening" and r.ended is None
+               for r in st.sessions):
+            return EXPECTED_FRAMES["open"]
+        return EXPECTED_FRAMES["plain"]
+
+    def _objects(self, st: EntrantState, now: int) -> None:
+        """RESEND what an object is missing (12.3.5): early, when a gap
+        appears behind later frames (R45 queues it behind the first pass),
+        when the last frame was seen, or after a quiet spell; at most the
+        RESEND cap. An object the device no longer holds is requested again
+        (a slow relay: the RESEND came back after the hold)."""
+        wait = max(self.p.resend_gap_s * US, 2 * st.rt_us + 2 * US)
+        for key, p in list(st.partials.items()):
+            if p.lost:
+                continue
+            count = p.count(self._expect(st, p))
+            missing = p.missing(count)
+            if not missing:
+                continue
+            # R156: a close refetched after a bad signature holds no frame.
+            last = max(p.parts) if p.parts else -1
+            behind = [i for i in missing if i < last]
+            cap = self.p.close_resend_cap if p.kind == pv.KIND_CLOSE \
+                else self.p.resend_cap
+            quiet = now - p.last_seen
+            # One early RESEND while the first pass runs (R45 queues the
+            # named frames behind it, so the hold restarts after it); then
+            # one each time the frames stop coming. Never while frames are
+            # still arriving: each RESEND counts toward the device's cap.
+            gap = self.p.resend_gap_s * US
+            early = p.resends == 0 and behind and last - behind[0] >= 2
+            due = early or (quiet >= gap and (behind or last == count - 1
+                                              or not p.parts)) \
+                or quiet >= self.p.resend_quiet_s * US
+            if p.last_resend is not None and \
+                    now - max(p.last_resend, p.last_seen) < wait:
+                continue
+            if p.kind == pv.KIND_CLOSE and self._close_fetch_open(st, now):
+                # R148 clarified (g): a close fetch is not given up while
+                # a waiting session could still hold its close; past the
+                # cap (the device exempts close RESENDs) it is paced.
+                if p.resends >= cap and now - (p.last_resend or
+                                               p.last_seen) < \
+                        self.p.resend_quiet_s * US:
+                    continue
+                due = due or p.resends >= cap
+            elif p.resends >= cap:
+                if now - (p.last_resend or p.last_seen) >= max(
+                        self.p.object_timeout_s * US, wait):
+                    self._object_lost(st, p, now, "RESEND cap")
+                continue
+            if not due:
+                continue
+            if quiet >= self.p.object_timeout_s * US + 2 * st.rt_us and \
+                    not (p.kind == pv.KIND_CLOSE and
+                         self._close_fetch_open(st, now)):
+                self._object_lost(st, p, now, "no frame")
+                continue
+            mask = 0
+            for i in missing:
+                mask |= 1 << i
+            slot, held = 0, 0
+            if p.kind == pv.KIND_CLOSE:
+                slot = self._close_slot(st, p, now)
+            elif p.kind == pv.KIND_STATEMENT and any(
+                    r.vs.state == "opening" and r.ended is None
+                    for r in st.sessions):
+                held = 1
+                slot = self._open_slot_guess(st, p)
+            req = self._request(st, pv.OP_RESEND, pv.Resend(
+                p.kind, p.toggle, slot, mask, held).payload(), "resend", now)
+            req.partial = key
+            req.resend_slot = slot
+            if self._send(st, req.frames[0], req, 0, now):
+                p.resends += 1
+                p.last_resend = now
+                st.stats["resends"] += 1
+
+    def _closes_due(self, st, now) -> list:
+        """R148 clarified (g), R156: our sessions waiting for a close that
+        the device could still hold: a close was sent, none has verified
+        and none arrived late, and the device-hold bound has not passed.
+        Oldest first."""
+        out = []
+        for r in st.sessions:
+            vs = r.vs
+            if vs.close_counter is None or vs.close is not None or \
+                    vs.close_signed or r.late_close_at is not None:
+                continue
+            if now >= bound_of(device_hold_bounds(r, self.p, st.rt_us)):
+                continue
+            out.append(r)
+        return out
+
+    def _close_waiting(self, st, now=None) -> list:
+        """The slots of the sessions whose close is due (_closes_due)."""
+        return [r.vs.slot for r in self._closes_due(
+            st, self.now if now is None else now) if r.vs.slot is not None]
+
+    def _close_fetch_open(self, st, now) -> bool:
+        """R148 clarified (g): some session waiting for its close could
+        still hold it (inside its device-hold bound)."""
+        return bool(self._closes_due(st, now))
+
+    def _close_slot(self, st, p: Partial, now=None) -> int:
+        """R148 clarified (g), R156: the slot that holds this close. Its
+        session byte is close-object byte 54, frame 9 byte 2 (12.3.5),
+        named first when that slot is waiting; then the other waiting
+        slots, oldest first. A slot that answered NOT_HELD for this object
+        is skipped (the next RESEND names the other waiting slot), and
+        once every one has, the order starts again: an unauthenticated
+        frame 9 or status never pins the fetch to one slot."""
+        waiting = self._close_waiting(st, now)
+        order = []
+        if 9 in p.parts:
+            s9 = p.parts[9][2] & 1
+            if s9 in waiting or not waiting:
+                order.append(s9)
+        order += [x for x in dict.fromkeys(waiting) if x not in order]
+        if not order:
+            return 0
+        fresh = [x for x in order if x not in p.not_held]
+        if not fresh:
+            p.not_held.clear()
+            fresh = order
+        return fresh[0]
+
+    def _open_slot_guess(self, st, p: Partial) -> int:
+        """The slot of a held opening statement: its session byte is object
+        byte 87, frame 14 (12.3.5); else the lowest slot no live session of
+        ours holds, then the other one."""
+        if 14 in p.parts:
+            return p.parts[14][87 - 4 - 6 * 13] & 1
+        if p.held_slot is None:
+            used = {r.vs.slot for r in st.sessions if r.vs.slot is not None
+                    and (r.live or (r.vs.close_counter is not None and
+                                    r.vs.release_counter is None))}
+            p.held_slot = 0 if 0 not in used else 1
+        return p.held_slot
+
+    def _object_lost(self, st: EntrantState, p: Partial, now: int,
+                     why: str) -> None:
+        """The device no longer holds the object: request it again. Never a
+        charge and never a verdict (a status is advisory, 12.3.5)."""
+        p.lost = True
+        st.note(now, "object lost", (p.kind, p.toggle, why))
+        st.stats["objects_lost"] += 1
+        if p.kind == pv.KIND_CERT:
+            if st.obj_req is not None and st.obj_req.purpose == "cert":
+                st.obj_req = None
+            st.probes = 0
+            st.probe_at = None
+        elif p.kind == pv.KIND_STATEMENT:
+            for r in st.sessions:
+                if r.vs.state == "opening" and r.ended is None:
+                    self._abandon_opening(st, r, now, "opening statement "
+                                          "lost (%s)" % why, retry_s=2)
+                    return
+                f = r.vs.fetch_inflight
+                if f is not None:
+                    r.vs.fetch_failed(f["nonce"], now)
+                    if st.obj_req is not None and \
+                            st.obj_req.purpose == "fetch":
+                        st.obj_req = None
+                    return
+        # A close that cannot be fetched: the session ends without a
+        # signed close ("no closure"); its slot frees on the device's hold.
+
+    def _status(self, st: EntrantState, s: pv.StatusFrame, now: int) -> None:
+        """R97: a status is unauthenticated and advisory (12.3.5). It never
+        ends or abandons an opening, a fetch or a session; it only paces
+        retries, a RATE_LIMITED detail being honoured up to the policy cap.
+        Only timeouts abandon."""
+        op, tid = s.request_op_byte >> 4, s.request_op_byte & 0x0F
+        st.stats["status_%d" % s.status] += 1
+        req = st.requests_by_tid.get(tid)
+        if req is None or req.op != op:
+            return
+        cap = self.p.status_wait_cap_s
+        wait = min(s.detail, cap) if s.status == pv.STATUS_RATE_LIMITED \
+            else None
+        if op == pv.OP_OPEN_SESSION and req.purpose == "open":
+            for r in st.sessions:
+                if r.open_req is req and r.vs.state == "opening":
+                    # Another open may go after the paced wait; this one
+                    # stays open until its own timeout.
+                    r.open_paced_until = now + int(
+                        (self.p.open_retry_s if wait is None
+                         else max(wait, 2)) * US)
+                    if st.obj_req is req:
+                        st.obj_req = None
+        elif op == pv.OP_GET_STATEMENT and req.purpose == "fetch":
+            st.fetch_after = now + (wait if wait is not None else 3) * US
+        elif op == pv.OP_GET_CERT and req.purpose == "cert":
+            if st.obj_req is req:
+                st.obj_req = None
+            st.probe_at = now + ((wait or 3) * US) - \
+                int(self.p.probe_gap_s * US)
+        elif op == pv.OP_RESEND:
+            key = getattr(req, "partial", None)
+            p = st.partials.get(key)
+            if p is None:
+                return
+            if p.kind == pv.KIND_CLOSE and self._close_fetch_open(st, now):
+                # R148 clarified (g), R97, R156: never given up on a status
+                # before the bound. NOT_HELD for the slot that RESEND named
+                # makes the next RESEND name the other waiting slot (frame
+                # 9's session byte included: it is unauthenticated). The
+                # pacing is never shortened by a status.
+                if s.status == pv.STATUS_NOT_SUPPORTED and \
+                        s.detail == pv.DETAIL_NOT_HELD:
+                    named = getattr(req, "resend_slot", None)
+                    if named is None:
+                        named = self._close_slot(st, p, now)
+                    p.not_held.add(named)
+                return
+            if s.status == pv.STATUS_NOT_SUPPORTED and \
+                    s.detail == pv.DETAIL_NOT_HELD:
+                if p.kind == pv.KIND_STATEMENT and p.held_slot is not None \
+                        and 14 not in p.parts and not \
+                        getattr(p, "other_tried", False):
+                    p.held_slot ^= 1             # try the other slot once
+                    p.other_tried = True
+                    p.last_resend = None
+                    return
+                p.resends = max(p.resends, self._cap(p))
+            elif s.status == pv.STATUS_RATE_LIMITED and s.detail == 255:
+                p.resends = max(p.resends, self._cap(p))
+
+    def _cap(self, p) -> int:
+        return self.p.close_resend_cap if p.kind == pv.KIND_CLOSE \
+            else self.p.resend_cap
+
+    # ── sessions: keepalives, set T, close, release ──────────────────────
+
+    def _session_progress(self, st, r: SessionRecord, now: int) -> None:
+        vs = r.vs
+        if vs.confirmed > r.confirmed_seen:
+            # The device accepted that counter no later than now: its idle
+            # timer (12.1.10) restarted by then. R157: the bound is tested
+            # on the old anchor first; an echo arriving past it (a relay
+            # that held it) re-anchors nothing.
+            if not self._latch(st, r, now):
+                r.last_confirm = now
+            r.confirmed_seen = vs.confirmed
+        elif r.last_confirm is None and r.opened_at is not None:
+            r.last_confirm = r.opened_at
+        if r.ready_at is None and self._ready(st, r):
+            r.ready_at = now
+        if vs.close is not None or vs.close_signed:
+            if r.close_verified_at is None:
+                r.close_verified_at = now
+        if r.ended is None and vs.state == "ended" and \
+                vs.release_counter is None and vs.close is None and \
+                not vs.close_signed and vs.opening is not None:
+            r.ended = vs.verdict() or "ended"
+            st.note(now, "session ended", r.ended)
+        if vs.denied or vs.clock_fault:
+            if r.ended is None and r.close_wanted is None:
+                # A denied session is closed and released like any other
+                # it abandons (12.1.10); the verifier judges nothing more.
+                r.close_wanted = now
+
+    def _note_key_use(self, st, r: SessionRecord) -> None:
+        """12.2.9: the race time a device key served this entrant, recorded
+        as the session's pages verify, so the one-key check never depends
+        on the order receipts are asked for. R111: in race time only, from
+        the gun to this entrant's finish (or the race end); a session used
+        only in the pen or after the finish records nothing. R121: with no
+        gun the span is the whole ride (fails closed); with no finish and no
+        race end it runs to the last verified point. Until the gun the
+        span is the whole ride so far; when the gun comes the session's
+        entry is replaced by its race span, or removed if it has none."""
+        vs = r.vs
+        gun = self.race.gun_us
+        if vs.opening is None or r.opened_at is None:
+            return
+        last = r.opened_at
+        if vs.checkpoints:
+            last = max(last, vs.checkpoints[-1].arrival)
+        if r.close_verified_at is not None:
+            last = max(last, r.close_verified_at)
+        end = st.finished if st.finished is not None else self.race.end_us
+        a = r.opened_at if gun is None else max(r.opened_at, gun)
+        b = last if end is None else min(last, end)
+        span = (a, b) if b >= a else None
+        if r.__dict__.get("key_noted", False) == span:
+            return
+        r.key_noted = span
+        fp = pv.key_fingerprint(vs.cert.public_key)
+        if span is None:
+            self.event.forget(fp, self.race.race, st.cfg.id, r.index)
+        else:
+            self.event.note(fp, self.race.race, st.cfg.id, a, b, r.index)
+
+    def _ready(self, st, r: SessionRecord) -> bool:
+        """Ready for verified start (12.2.6): the opening statement verified
+        under an accepted certificate; its settings in policy and no vouch
+        bit (or a later positive statement); a checkpoint verified; and a
+        keepalive echo gave a tight bracket. (S1) "Tight" is read as a
+        verified echo of a keepalive: the first one closes the coarse
+        opening bracket; its half-width u is recorded beside it."""
+        vs = r.vs
+        if vs.opening is None or vs.denied or vs.clock_fault:
+            return False
+        if st.chain is None and st.cert_bytes is not None:
+            st.chain = self.trust.check_chain(
+                st.cert_bytes, self.race.unix_s(self.now),
+                serving=st.cfg.channel.channel_id())
+        if st.chain is None or not st.chain.accepted:
+            return False
+        latest = vs.last_statement or vs.opening
+        m = latest.manifest
+        if m.vouch or self.p.settings.check(m):
+            return False
+        if not vs.checkpoints:
+            return False
+        return any(vs.sent[c].kind == "keepalive" for c in vs.echo_time)
+
+    def _latch(self, st, r: SessionRecord, now: int) -> bool:
+        """R157: True once the session's device-hold bound has passed with
+        no signed close; the bounds are then latched (device_hold_bounds
+        returns them from then on), so no later echo, close or
+        reconnection re-anchors them."""
+        vs = r.vs
+        if vs.close is not None or vs.close_signed:
+            return False
+        if r.latched is not None:
+            return True
+        bounds = device_hold_bounds(r, self.p, st.rt_us)
+        if now >= bound_of(bounds):
+            r.latched = bounds
+            st.note(now, "device-hold bound latched", r.index)
+            return True
+        return False
+
+    def _expire(self, st, r: SessionRecord, now: int) -> None:
+        """Every poll, connected or not (R157). R148 clarified (e): past the
+        device-hold bound a closing session ends; no endless repeat keeps
+        it open (before its close is sent, the life bound applies). 12.2.6:
+        an active session whose device has passed its idle timeout with no
+        terminal notice is ended; the entrant reopens."""
+        vs = r.vs
+        if vs.opening is None:
+            return
+        passed = self._latch(st, r, now)
+        if r.ended is not None or vs.state == "opening":
+            return
+        if r.close_wanted is not None:
+            if passed and vs.state != "ended":
+                hold = device_hold_bounds(r, self.p, st.rt_us)[1]
+                vs.end("past the device-hold bound with no signed close",
+                       now)
+                r.ended = "lost: no signed close by the device-hold bound" \
+                    if hold is not None else "lost: idle timeout"
+                st.note(now, "session lost", r.index)
+            return
+        if vs.state == "active" and passed:
+            # Past the life bound (R155: a later boot opened under the key).
+            vs.end("past the device-hold bound", now)
+            r.ended = "lost: past the device-hold bound" if \
+                r.reboot_end is None else "lost: the device rebooted"
+            st.note(now, "session lost", r.index)
+            return
+        if vs.state == "active" and r.last_confirm is not None and \
+                now - r.last_confirm > (IDLE_S + self.p.idle_margin_s) * US \
+                + st.rt_us:
+            vs.end("idle timeout passed with no echo", now)
+            r.ended = "lost: idle timeout"
+            st.note(now, "session lost", r.index)
+
+    def _drive_session(self, st: EntrantState, r: SessionRecord, now: int):
+        vs = r.vs
+        if vs.state == "opening":
+            if now - r.created > (self.p.object_timeout_s +
+                                  self.p.open_timeout_extra_s) * US + \
+                    4 * st.rt_us and not any(
+                        p.kind == pv.KIND_STATEMENT and not p.lost
+                        for p in st.partials.values()):
+                self._abandon_opening(st, r, now, "no opening statement")
+            return
+        # The device-hold bound and the idle end are applied by _expire on
+        # every poll (R157), before this.
+        if r.close_wanted is not None:
+            self._drive_close(st, r, now)
+            return
+        if vs.state != "active":
+            return
+        w = vs.wants()
+        if r.ka_wait is not None:
+            counter, at, n = r.ka_wait
+            if vs.confirmed >= counter:
+                r.ka_wait = None
+            elif now - at > max(self.p.echo_retry_s * US,
+                                2 * st.rt_us + 2 * US):
+                p = vs.pending_frame()
+                if n < self.p.echo_retries and p is not None and \
+                        p.counter == counter:
+                    self._ctl(st, r, vs.repeat(counter, now), "ctl", now)
+                    r.ka_wait = [counter, now, n + 1]
+                else:
+                    r.ka_wait = None
+                    self._keepalive(st, r, now)
+                return
+        if r.ka_wait is None and (w["keepalive"] or (
+                r.ka_due is not None and now >= r.ka_due)):
+            self._keepalive(st, r, now)
+            if r.ka_due is not None and now >= r.ka_due:
+                r.pen_sent += 1
+                gap = self.p.pen_keepalive_gap_s if \
+                    r.pen_sent < self.p.pen_keepalives else self.p.keepalive_s
+                r.ka_due = now + gap * US
+            return
+        self._drive_set_t(st, r, now)
+
+    def _keepalive(self, st, r: SessionRecord, now: int) -> None:
+        """A new keepalive when the counter rules allow, else a repeat of
+        the most recently sent frame (12.1.10)."""
+        vs = r.vs
+        if vs.can_advance():
+            s = vs.control(pv.SUBOP_KEEPALIVE, 0, now)
+            self._ctl(st, r, s.payload, "ctl", now)
+            r.ka_wait = [s.counter, now, 0]
+        else:
+            p = vs.pending_frame()
+            if p is not None:
+                self._ctl(st, r, vs.repeat(p.counter, now), "ctl", now)
+                r.ka_wait = [p.counter, now, 0]
+
+    def _drive_set_t(self, st, r: SessionRecord, now: int) -> None:
+        """One set T at a time (12.1.10). R81: while it is unconfirmed the
+        same set T is repeated only while it is the most recently sent
+        frame; keepalives continue."""
+        vs = r.vs
+        if r.want_t is None:
+            return
+        if vs.pending_t is not None:
+            p = vs.pending_frame()
+            if p is not None and p.kind == "set_t" and r.set_t_at is not None \
+                    and now - r.set_t_at > max(self.p.echo_retry_s * US,
+                                               2 * st.rt_us + 2 * US):
+                self._ctl(st, r, vs.repeat(p.counter, now), "ctl", now)
+                r.set_t_at = now
+            return
+        if vs.t_at(vs.b) == r.want_t:
+            r.want_t = None
+            return
+        if vs.may_set_t():
+            s = vs.control(pv.SUBOP_SET_T, r.want_t, now)
+            self._ctl(st, r, s.payload, "ctl", now)
+            r.set_t_at = now
+
+    def _drive_close(self, st, r: SessionRecord, now: int) -> None:
+        """Close at once (12.2.6), repeat the close while its echo has not
+        come, then the release (R86): once the close echo and the final
+        page have verified, or `settle_s` after the close verified,
+        whichever is first. A release has no reply: it is repeated only
+        after the relay reports it failed."""
+        vs = r.vs
+        if vs.keys is None:
+            r.ended = "closed before it opened"
+            return
+        if vs.release_counter is not None:
+            req = r.__dict__.get("release_req")
+            if req is not None and req.failed.get(0) and 0 not in req.acked \
+                    and not any(s in st.issues for s in req.sent_ids[0]) \
+                    and r.release_failed < self.p.release_repeats:
+                # Not acknowledged at the link layer: the same bytes again.
+                # Never on a timer, so a repeat cannot reach a successor
+                # session in the slot unasked (12.1.10 rule 7).
+                r.release_failed += 1
+                req.failed[0] = 0
+                self._send(st, req.frames[0], req, 0, now)
+            return
+        if vs.state == "ended" and vs.close_counter is None:
+            r.ended = vs.verdict() or "ended"
+            return
+        if vs.close_counter is None:
+            if vs.can_advance():
+                s = vs.control(pv.SUBOP_CLOSE, 0, now)
+                self._ctl(st, r, s.payload, "ctl", now)
+                r.close_sent_at = r.close_repeat_at = now
+            else:
+                # The pending keepalive repeated until the close can go:
+                # paced on its own clock, never counted as a close send.
+                p = vs.pending_frame()
+                at = r.__dict__.get("pre_close_repeat_at")
+                if p is not None and (at is None or now - at >
+                                      self.p.ctl_repeat_s * US):
+                    self._ctl(st, r, vs.repeat(p.counter, now), "ctl", now)
+                    r.pre_close_repeat_at = now
+            return
+        closed = vs.close is not None or vs.close_signed
+        if closed:
+            echo = vs.close_counter in vs.echo_time
+            if not (echo and vs.final is not None) and \
+                    now - r.close_repeat_at > max(self.p.close_retry_s * US,
+                                                  2 * st.rt_us + 2 * US) and \
+                    now - r.close_verified_at < self.p.settle_s * US:
+                # A duplicate close re-sends the stored echo and final page
+                # (12.1.10 rule 3): pull a lost one inside the R86 wait.
+                self._ctl(st, r, vs.repeat(vs.close_counter, now), "ctl", now)
+                r.close_repeat_at = now
+            if (echo and vs.final is not None) or \
+                    now - r.close_verified_at >= self.p.settle_s * US:
+                s = vs.control(pv.SUBOP_CLOSE, 0, now)      # the release
+                r.release_req = self._ctl(st, r, s.payload, "release", now)
+                r.release_sent_at = now
+                r.ended = "released"
+                st.note(now, "release", (r.index, now - r.close_verified_at))
+            return
+        if vs.close_counter not in vs.echo_time and vs.final is None and \
+                vs.pending_frame() is not None and \
+                vs.pending_frame().counter == vs.close_counter and \
+                now - r.close_repeat_at > max(self.p.close_retry_s * US,
+                                              2 * st.rt_us + 2 * US):
+            self._ctl(st, r, vs.repeat(vs.close_counter, now), "ctl", now)
+            r.close_repeat_at = now
+
+    @staticmethod
+    def _close_signed_for(r: SessionRecord, obj: bytes) -> bool:
+        """R156: the close's signature verifies under the session's device
+        key with that session's opening hash (12.1.11). Only then is the
+        object this session's close."""
+        vs = r.vs
+        if vs.opening is None or getattr(vs, "open_hash", None) is None:
+            return False
+        res = trust.check_statement(vs.cert, vs.serving, pv.STATEMENT_CLOSE,
+                                    obj, open_hash=vs.open_hash)
+        return not (trust.R_SIGNATURE in res.reasons or
+                    trust.R_MALFORMED in res.reasons)
+
+    def _refetch_close(self, st, key, old: Partial | None, now: int,
+                       why: str) -> bool:
+        """R156: a close object that fails its signature (or does not
+        decode) is discarded and its frames fetched again while some close
+        is still due inside its bound: a forged frame cannot end the fetch.
+        The pacing and RESEND count carry over (never shortened)."""
+        if key is None or not self._close_fetch_open(st, now):
+            return False
+        st.completed.pop(key, None)
+        p = Partial(key[0], key[1], first_seen=now, last_seen=now)
+        if old is not None:
+            p.resends, p.last_resend = old.resends, old.last_resend
+            p.not_held = set(old.not_held)
+            p.refetches = old.refetches + 1
+        st.partials[key] = p
+        st.stats["close_refetched"] += 1
+        st.note(now, "close refetched", (key, why))
+        return True
+
+    def _on_close(self, st: EntrantState, obj: bytes, now: int, key=None,
+                  part: Partial | None = None) -> None:
+        """The signed close. R156: attributed to a session only once its
+        signature verifies against that session's opening hash, so a stale
+        session of the slot never takes a newer session's close; a late
+        close (R148 f) is likewise recorded only when it verifies, against
+        its own session. An object no session's key and opening hash
+        verify is discarded and refetched inside the bound."""
+        try:
+            slot = pv.CloseStatement.decode(obj).tail.slot
+        except pv.MalformedError:
+            st.stats["close_malformed"] += 1
+            self._refetch_close(st, key, part, now, "malformed")
+            return
+        for r in st.sessions:
+            vs = r.vs
+            if not (vs.slot == slot and vs.close_counter is not None and
+                    vs.close is None and not vs.close_signed and
+                    vs.release_counter is None):
+                continue
+            if not self._close_signed_for(r, obj):
+                continue                    # R156: not this session's close
+            if now >= bound_of(device_hold_bounds(r, self.p, st.rt_us)):
+                # R148 clarified (f), R157: a final receipt never changes.
+                # A close arriving after the device-hold bound (a relay
+                # that recorded it) is kept as evidence and reported late;
+                # it is not evaluated, so it lifts nothing.
+                self._latch(st, r, now)
+                if r.late_close_at is None:
+                    r.late_close_at = now
+                    r.close_obj = obj
+                    st.note(now, "late close", r.index)
+                st.stats["close_late"] += 1
+                return
+            vs.on_close_object(obj, now)
+            if vs.close is not None or vs.close_signed:
+                r.close_obj = obj
+                r.close_verified_at = now
+                m = vs.close.statement.manifest if vs.close else None
+                if m is not None:
+                    self._statement_seen(st, r, now, m, pv.STATEMENT_CLOSE)
+            else:
+                # Signed by the device for this session but refused (its
+                # checks against the opening, echo or final page).
+                st.stats["close_refused"] += 1
+            return
+        if not any(self._close_signed_for(r, obj) for r in st.sessions) and                 self._refetch_close(st, key, part, now, "signature"):
+            return
+        st.stats["close_unwanted"] += 1
+
+    # ── the scored feed (12.4.4) ─────────────────────────────────────────
+
+    def handle_feed_line(self, input_name: str, line, now: int) -> None:
+        """One record of the scored feed on the configured input."""
+        self._clock(now)
+        eid = self.by_feed.get(input_name)
+        if eid is None:
+            self.stats["feed_unknown_input"] += 1
+            return
+        fs = self.entrants[eid].feed
+        try:
+            rec = pv.parse_record(line)
+        except (pv.MalformedError, UnicodeDecodeError, ValueError,
+                RecursionError):
+            fs.stats["malformed"] += 1
+            return
+        self.feed_record(input_name, rec, now)
+
+    def feed_record(self, input_name: str, rec, now: int) -> None:
+        eid = self.by_feed[input_name]
+        st = self.entrants[eid]
+        fs = st.feed
+        inp = fs.input
+        if isinstance(rec, pv.Feed):
+            if fs.header is not None:
+                fs.stats["feed_repeated"] += 1
+                return
+            fs.header = rec
+            fs.refused = self._feed_refusal(st, rec)
+            return
+        if not isinstance(rec, pv.Sample):
+            fs.stats["ignored"] += 1
+            return
+        if fs.header is None or fs.refused:
+            fs.stats["unaccepted"] += 1
+            return
+        if rec.seq <= fs.last_seq:
+            fs.stats["out_of_order"] += 1
+            return
+        fs.stats["feed_lost"] += rec.seq - fs.last_seq - 1
+        fs.last_seq = rec.seq
+        # The scorer stamps on the race server's clock (12.4.3); the offset
+        # it states was checked against this input's at the header.
+        t0 = rec.t0 * MS
+        fs.samples.append((t0, t0 + rec.dt * MS, rec.w, rec.fresh, rec.ch))
+        fs.stats["samples"] += 1
+
+    def close_feed(self, input_name: str) -> None:
+        """The feed input ended: time it never scored is unscored."""
+        self.entrants[self.by_feed[input_name]].feed.closed = True
+
+    def _feed_refusal(self, st, rec: pv.Feed):
+        """12.2.7, 12.4.4: origin is configuration. Only the reference live
+        scoring feed, obtained from the platform, is scored in M1."""
+        inp = st.feed.input
+        if rec.entrant != st.cfg.id:
+            return "the feed names another entrant"
+        if rec.clock_offset_ms != inp.clock_offset_ms:
+            return "the feed states a clock offset the server did not give"
+        if rec.declared == pv.REFERENCE_FEED and \
+                inp.obtained_from == OBTAINED_RIDER:
+            return "a stream labelled the reference feed on a rider-side " \
+                "input"
+        if inp.produced_as != PRODUCED_LIVE:
+            return "production method %r is not scored in milestone 1" \
+                % inp.produced_as
+        if rec.declared != inp.declared:
+            return "declared %r, configured %r" % (rec.declared, inp.declared)
+        if inp.obtained_from == OBTAINED_RIDER and self.trust.competition:
+            return "obtained through the rider (competition mode)"
+        if inp.obtained_from == OBTAINED_RIDER:
+            return "obtained through the rider: not evidence"
+        return None
+
+
+# ── Receipt: the scored trace (12.4.4) ─────────────────────────────────────
+
+
+class ScoredTrace:
+    """The accepted samples of one feed as piecewise-constant power on the
+    server's clock: cumulative scored and held energy by time, the spans
+    with no valid sample (unscored, R42), and the reported channels."""
+
+    def __init__(self, samples, closed: bool):
+        rows = sorted(samples, key=lambda x: x[0])
+        self.t0, self.t1, self.w, self.fresh, self.ch = [], [], [], [], []
+        last = None
+        for t0, t1, w, fresh, ch in rows:
+            if last is not None and t0 < last:
+                t0 = last                    # overlap: never counted twice
+            if t1 <= t0:
+                continue
+            self.t0.append(t0)
+            self.t1.append(t1)
+            self.w.append(w)
+            self.fresh.append(fresh)
+            self.ch.append(ch)
+            last = t1
+        self.cum_e = [0.0]
+        self.cum_h = [0.0]
+        self.cum_hs = [0.0]
+        self.cum_t = [0]
+        for i in range(len(self.t0)):
+            d = self.t1[i] - self.t0[i]
+            self.cum_t.append(self.cum_t[-1] + d)
+            held = not self.fresh[i] and self.w[i] > 0
+            self.cum_e.append(self.cum_e[-1] + self.w[i] * d / US)
+            self.cum_h.append(self.cum_h[-1] + (self.w[i] * d / US
+                                                if held else 0.0))
+            self.cum_hs.append(self.cum_hs[-1] + (d if held else 0))
+        self.closed = closed
+        self.end = self.t1[-1] if self.t1 else None
+
+    def _at(self, cum, per, t: int) -> float:
+        i = bisect.bisect_right(self.t0, t) - 1
+        if i < 0:
+            return 0.0
+        return cum[i] + per(i) * (min(t, self.t1[i]) - self.t0[i])
+
+    def e_at(self, t: int) -> float:
+        return self._at(self.cum_e, lambda i: self.w[i] / US, t)
+
+    def energy(self, a: int, b: int) -> float:
+        return self.e_at(b) - self.e_at(a)
+
+    def _held(self, i) -> bool:
+        return not self.fresh[i] and self.w[i] > 0
+
+    def held(self, a: int, b: int) -> tuple:
+        """(held seconds, held joules) in [a, b): samples marked held that
+        carry a value; 0 W after the hold limit carries nothing."""
+        pj = lambda i: self.w[i] / US if self._held(i) else 0.0
+        ps = lambda i: 1.0 if self._held(i) else 0.0
+        hj = self._at(self.cum_h, pj, b) - self._at(self.cum_h, pj, a)
+        hs = self._at(self.cum_hs, ps, b) - self._at(self.cum_hs, ps, a)
+        return hs / US, hj
+
+    def unscored(self, a: int, b: int) -> tuple:
+        """(unscored us in [a, b), pending): pending when the feed is still
+        open and has not reached b yet."""
+        pending = not self.closed and (self.end is None or b > self.end)
+        if pending:
+            b = a if self.end is None else min(b, max(a, self.end))
+        if b <= a:
+            return 0, pending
+        one = lambda i: 1
+        covered = self._at(self.cum_t, one, b) - self._at(self.cum_t, one, a)
+        return (b - a) - covered, pending
+
+    def channels(self, a: int, b: int) -> set:
+        out = set()
+        i = max(0, bisect.bisect_right(self.t0, a) - 1)
+        while i < len(self.t0) and self.t0[i] < b:
+            if self.t1[i] > a:
+                out.add(self.ch[i])
+            i += 1
+        return out
+
+
+# ── Receipt: verified points and chains (12.2.6) ───────────────────────────
+
+
+@dataclass
+class Point:
+    """A verified energy observation on the device clock: an opening or
+    plain statement's tick, a checkpoint, the final page or the close."""
+
+    kind: str
+    session: int
+    boot: int
+    d: int                 # device time, C64
+    acc: int               # accumulator, unwrapped in its boot
+    epoch: int
+    arrival: int
+    t_code: int | None
+    lo: int | None = None  # offset bounds (server us - device us)
+    hi: int | None = None
+    after: int | None = None   # server time it certainly follows
+
+    def place(self, which="mid"):
+        """Server time of this point: earliest, latest or midpoint."""
+        if self.lo is None or self.hi is None:
+            return None
+        base = self.d * US_PER_C64
+        if which == "lo":
+            # A close latches at acceptance, after the server's send.
+            return max(base + self.lo, self.after or 0)
+        if which == "hi":
+            return base + self.hi
+        return base + (self.lo + self.hi) // 2
+
+
+def _ceil_div(a, b):
+    return -(-a // b)
+
+
+def _public(row: dict) -> dict:
+    """Drop the judge's working fields (keys starting "_") from a row."""
+    for k in [k for k in row if k.startswith("_")]:
+        del row[k]
+    return row
+
+
+def _sample(js: list, cap: int) -> list:
+    if len(js) <= cap:
+        return js
+    step = (len(js) - 1) / (cap - 1)
+    return sorted({js[round(i * step)] for i in range(cap)})
+
+
+class Chain:
+    """Verified points that one device key served in one boot, joined
+    across sessions only where the tick advanced consistently with the
+    mapping (R93)."""
+
+    def __init__(self, fingerprint: bytes, boot: int, cert: bytes):
+        self.fp = fingerprint
+        self.boot = boot
+        self.cert = cert
+        self.points = []
+        self.notes = []
+
+    def __len__(self):
+        return len(self.points)
+
+
+class _Judge:
+    """One entrant's receipt, built fresh on every call: a pure function of
+    what the server holds."""
+
+    def __init__(self, server: "RaceServer", st: EntrantState, now: int):
+        self.s = server
+        self.p = server.p
+        self.st = st
+        self.now = now
+        fs = st.feed
+        self.trace = ScoredTrace(fs.samples, fs.closed) \
+            if fs.header is not None and fs.refused is None else None
+        self.notes = []
+
+    # ── points ───────────────────────────────────────────────────────────
+
+    def session_points(self, r: SessionRecord) -> list:
+        vs = r.vs
+        if vs.opening is None:
+            return []
+        om = vs.opening.manifest
+        raw = [("open", om.tick * C64_PER_TICK, om.accumulator,
+                om.settings.epoch, r.opened_at, vs.opening.t_code)]
+        for cp in vs.checkpoints:
+            raw.append(("cp", cp.tick * C64_PER_TICK, cp.accumulator,
+                        cp.epoch, cp.arrival, cp.t_code))
+        for arrival, stmt in r.statements:
+            m = stmt.manifest
+            raw.append(("stmt", m.tick * C64_PER_TICK, m.accumulator,
+                        m.settings.epoch, arrival, None))
+        if vs.final is not None:
+            f = vs.final
+            raw.append(("final", f["device_time"], f["accumulator"],
+                        f["epoch"], f["arrival"], None))
+        elif vs.close is not None:
+            # R91: the signed close is latched at acceptance, the same
+            # instant as the final page, and bounds the finish without it.
+            m, tail = vs.close.statement.manifest, vs.close.statement.tail
+            raw.append(("close", tail.close_device_time, m.accumulator,
+                        m.settings.epoch, r.close_verified_at, None))
+        raw.sort(key=lambda x: (x[1], x[0] != "open"))
+        out, prev = [], None
+        for kind, d, acc, epoch, arrival, t_code in raw:
+            if out and out[-1].d == d:
+                continue
+            un = acc if prev is None else prev + ((acc - prev) % U32)
+            prev = un
+            out.append(Point(kind, r.index, om.boot_counter, d, un, epoch,
+                             arrival, t_code, vs.mapping.lo(arrival),
+                             vs.mapping.hi(arrival),
+                             r.close_sent_at if kind in ("final", "close")
+                             else None))
+        return out
+
+    def consistent(self, last: Point, first: Point, cls: int) -> str:
+        """R93: the tick advanced consistently with the mapping, and the
+        energy between the two by no more than the reconstruction bound
+        allows. '' when consistent, else why not."""
+        if None in (last.lo, last.hi, first.lo, first.hi):
+            return "no mapping"
+        dev = (first.d - last.d) * US_PER_C64
+        lo_gap = first.place("lo") - last.place("hi")
+        hi_gap = first.place("hi") - last.place("lo")
+        slack = _ceil_div(self.p.verifier.drift_ppm * max(abs(hi_gap), dev),
+                          US) + US
+        if not lo_gap - slack <= dev <= hi_gap + slack:
+            return "tick inconsistent with the mapping"
+        gap_c64 = first.d - last.d
+        # `last.acc` is unwrapped along the chain, `first.acc` only in its
+        # own session: unwrap it onto the chain before comparing.
+        de = (first.acc - last.acc) % U32
+        if gap_c64 > 0 and de * 64 > \
+                self.p.verifier.bound(cls, gap_c64) * gap_c64:
+            return "energy above the reconstruction bound"
+        return ""
+
+    def chains(self) -> list:
+        """Covered runs (12.2.6, R93). A chain holds one device key and one
+        boot counter. (S2) It starts at the first verified checkpoint of its
+        first session; a later session of the same key and boot joins
+        through its opening statement (one merged interval, placement
+        "resolution not met") only when the tick advanced consistently with
+        the mapping. Otherwise, or under another key, a new chain starts:
+        an accumulator is never unwrapped across a key change. (S3) A denied
+        session, or one whose clock is out of policy, contributes nothing."""
+        chains = []
+        for r in sorted(self.st.sessions, key=lambda x: x.created):
+            vs = r.vs
+            if vs.opening is None or vs.verdict() in (ver.VERDICT_DENIED,
+                                                      ver.VERDICT_CLOCK):
+                continue
+            pts = self.session_points(r)
+            fp = pv.key_fingerprint(vs.cert.public_key)
+            boot = vs.opening.manifest.boot_counter
+            joined = None
+            for c in reversed(chains):
+                if c.fp == fp and c.boot == boot:
+                    joined = c
+                    break
+            if joined is not None:
+                last = joined.points[-1]
+                rest = [q for q in pts if q.d > last.d]
+                why = "no later point" if not rest else \
+                    self.consistent(last, rest[0], vs.opening.manifest.cls)
+                if not why:
+                    un = last.acc
+                    for q in rest:
+                        q.acc = un + ((q.acc - un) % U32)
+                        un = q.acc
+                    rest[0].kind = "bridge"
+                    joined.points.extend(rest)
+                    continue
+                joined.notes.append("session %d not joined: %s"
+                                    % (r.index, why))
+            cps = [i for i, q in enumerate(pts) if q.kind == "cp"]
+            if not cps:
+                continue
+            c = Chain(fp, boot, vs.cert.encode())
+            c.points = pts[cps[0]:]
+            chains.append(c)
+        return chains
+
+    # ── race span and lines (R90, R92, R94) ──────────────────────────────
+
+    def race_span(self):
+        return self.s.race.gun_us, self.st.finished or self.s.race.end_us
+
+    def u_us(self, q: Point):
+        return None if q.lo is None or q.hi is None else (q.hi - q.lo) // 2
+
+    def last_before(self, pts, t) -> int | None:
+        """The last point certainly at or before t: its interval's high
+        side is (R92)."""
+        out = None
+        for i, q in enumerate(pts):
+            hi = q.place("hi")
+            if hi is not None and hi <= t:
+                out = i
+        return out
+
+    def first_after(self, pts, t) -> int | None:
+        """The first point certainly at or after t: its low side is."""
+        for i, q in enumerate(pts):
+            lo = q.place("lo")
+            if lo is not None and lo >= t:
+                return i
+        return None
+
+    # ── settings (12.2.4, 12.2.7, R54) ───────────────────────────────────
+
+    def settings_view(self, chain: Chain) -> dict:
+        """Per epoch, reported by a statement or not; the excluded spans
+        (unreported epochs, recoverable vouch bits) in device time, from
+        the last point verified under the clean epoch before to the first
+        affected tick a positive statement reports after; the fields out of
+        policy in EVERY statement of the chain's boot (dev_norm and the
+        calibration age move inside an epoch, R54)."""
+        pts = chain.points
+        epochs = sorted({q.epoch for q in pts})
+        rep = collections.defaultdict(list)
+        for (fp, b, e), rows in self.st.statements_by_epoch.items():
+            if fp == chain.fp and b == chain.boot:
+                rep[e].extend(m for _at, m, _sub in rows)
+        status, fields_out = {}, []
+        for e in sorted(rep):
+            for m in rep[e]:
+                for f in self.p.settings.check(m):
+                    row = {"epoch": e, "field": f[0], "value": f[1],
+                           "permitted": f[2]}
+                    if row not in fields_out:
+                        fields_out.append(row)
+        for e in range(epochs[0], epochs[-1] + 1):
+            ms = rep.get(e % 65536)
+            if not ms:
+                status[e] = "unknown"
+                continue
+            status[e] = "clean" if all(m.vouch == 0 for m in ms) \
+                else "not vouched"
+        spans = []
+        e = epochs[0]
+        while e <= epochs[-1]:
+            if status[e] == "clean":
+                e += 1
+                continue
+            e1 = e
+            while e <= epochs[-1] and status[e] != "clean":
+                e += 1
+            before = [q.d for q in pts if q.epoch < e1]
+            start = max(before) if before else pts[0].d
+            if e <= epochs[-1]:
+                end = min(m.settings.first_affected_tick for m in rep[e]) \
+                    * C64_PER_TICK
+            else:
+                end = pts[-1].d
+            kinds = {status[x] for x in range(e1, e)}
+            spans.append({"from_d": start, "to_d": max(start, end),
+                          "epochs": [e1, e - 1],
+                          "verdict": V_SETTINGS if "unknown" in kinds
+                          else V_NOT_VOUCHED})
+        return {"status": status, "spans": spans, "fields": fields_out}
+
+    # ── windows and the one alignment (12.2.7) ───────────────────────────
+
+    def window_lengths(self, t_s: float) -> list:
+        out, L = [], t_s
+        while L <= self.p.window_doubling_max_s:
+            out.append(L)
+            L *= 2
+        out += [x for x in self.p.window_extra_s if x > t_s and x not in out]
+        return out
+
+    def window_plan(self, pts) -> tuple:
+        """R124: the windows judged over the race points `pts`, anchored at
+        every point. Interval j (from pts[j] to pts[j+1]) takes the lengths
+        of the T in effect at its end. For each point and each of those
+        lengths L: the window STARTING there, to the first point at least L
+        later, and the window ENDING there, from the latest point at least
+        L earlier; at the last point, the windows ending there for every
+        length used on the chain, and the whole ride. Returns ({k: {i:
+        classes}}, the lengths per interval end, their union)."""
+        last = len(pts) - 1
+        ds = [q.d for q in pts]
+        lens = [()] + [tuple(self.window_lengths(
+            pv.T_CODE_SECONDS[self.t_code_at(pts, k)]))
+            for k in range(1, last + 1)]
+        union = sorted({L for ls in lens for L in ls})
+        plan = collections.defaultdict(dict)
+
+        def add(i, k, L):
+            plan[k].setdefault(i, set()).add(L)
+
+        def end_at(k, L):
+            i = bisect.bisect_right(ds, ds[k] - L * 64, 0, k) - 1
+            if i >= 0:
+                add(i, k, L)
+
+        for k in range(1, last + 1):
+            for L in lens[k]:
+                end_at(k, L)
+        for i in range(last):
+            for L in lens[i + 1]:
+                k = bisect.bisect_left(ds, ds[i] + L * 64, i + 1)
+                if k <= last:
+                    add(i, k, L)
+        for L in union:
+            end_at(last, L)
+        add(0, last, "ride")
+        return plan, lens, union
+
+    def window_coverage(self, pts, judged, lens, union, bds) -> list:
+        """R124, asserted on the windows actually judged (never on the
+        plan): for each window length L no longer than the race points'
+        span, every interval between consecutive race points lies inside a
+        judged window of length L, and the race side of each straddle is
+        judged with a window of length L that meets its line (starting at
+        the first race point for the gun, ending at the last for the
+        finish). An empty list when it holds."""
+        last = len(pts) - 1
+        span = (pts[-1].d - pts[0].d) / 64.0
+        by_len = collections.defaultdict(list)
+        for i, k, classes in judged:
+            for L in classes:
+                by_len[L].append((i, k))
+        lines = {bd["line"] for bd in bds}
+        out = []
+        for L in union:
+            if L > span:
+                continue                  # the ride window is the longest
+            mark = [0] * (last + 2)
+            for i, k in by_len[L]:
+                mark[i] += 1
+                mark[k] -= 1
+            run = 0
+            for j in range(last):
+                run += mark[j]
+                if run <= 0 and L in lens[j + 1]:
+                    out.append({"length": L, "from_d": pts[j].d,
+                                "to_d": pts[j + 1].d})
+            if "start" in lines and L in lens[1] and \
+                    not any(i == 0 for i, _k in by_len[L]):
+                out.append({"length": L, "line": "start"})
+            if "finish" in lines and \
+                    not any(k == last for _i, k in by_len[L]):
+                out.append({"length": L, "line": "finish"})
+        return out
+
+    def drift_c64(self, d0: int, d1: int) -> int:
+        """The drift bound over the device time between two points, in
+        offset units (1/64 s), rounded up."""
+        return _ceil_div(self.p.verifier.drift_ppm *
+                         max(0, abs(d1 - d0) * US_PER_C64),
+                         US * US_PER_C64)
+
+    @staticmethod
+    def widen(offs, w: int, within=None) -> set:
+        out = set()
+        for o in offs:
+            out.update(range(o - w, o + w + 1))
+        return out if within is None else out & set(within)
+
+    def own_range(self, q: Point) -> list:
+        if q.lo is None or q.hi is None:
+            return []
+        return list(range(_ceil_div(q.lo, US_PER_C64),
+                          q.hi // US_PER_C64 + 1))
+
+    def judge_chain(self, chain: Chain, settings, revoked_after) -> dict:
+        """Sliding windows bounded by verified points and ONE alignment per
+        chain: the feasible offsets, widened by the drift bound over the
+        device time between points and intersected with the mapping
+        interval there, lose every offset at which a window ending there
+        fails; an empty set is the mismatch, reported at the window that
+        emptied it. Which points are inside the race, and where a line
+        falls, is decided on the certain side of each point's mapping
+        interval (R92). A window that starts or ends at a line counts only
+        race-side scored energy, takes no boundary gap, and its straddling
+        interval is checked on its own (R90, R94) at the same alignment
+        offsets as the windows that meet its line (R113). Windows are
+        anchored at every race point, starting and ending there, and the
+        coverage that gives is asserted (R124)."""
+        res = {"windows": [], "mismatch_at": [], "detectable": {},
+               "boundary_detectable": {}, "eligibility": [],
+               "alignment_resets": [], "segments": [], "decisive": [],
+               "boundaries": [], "coverage_violations": []}
+        full = self._judge_windows(chain, settings, revoked_after, res)
+        for bd in res["boundaries"]:
+            if "verdict" not in bd:
+                # No race window meets the line: its own point's offsets.
+                self.judge_straddle(full, bd, None)
+            _public(bd)
+        return res
+
+    def _judge_windows(self, chain, settings, revoked_after, res):
+        p, trace = self.p, self.trace
+        pts_all = chain.points
+        if trace is None or len(pts_all) < 2:
+            return None
+        a, b = self.race_span()
+        full = self.context(chain, pts_all, settings, revoked_after)
+        s0, e0 = 0, len(pts_all) - 1
+        if a is not None:
+            x, y = self.last_before(pts_all, a), self.first_after(pts_all, a)
+            if y is None:
+                return full
+            s0 = y
+            if x is not None and x < y:
+                res["boundaries"].append(self.straddle(full, pts_all, x, y,
+                                                       a, "start"))
+        if b is not None:
+            x, y = self.last_before(pts_all, b), self.first_after(pts_all, b)
+            if x is None:
+                return full
+            e0 = x
+            if y is not None and x < y:
+                res["boundaries"].append(self.straddle(full, pts_all, x, y,
+                                                       b, "finish"))
+        for bd in res["boundaries"]:
+            res["boundary_detectable"][bd["line"]] = bd.get("detectable_j")
+        # Sliding windows run over the points certainly inside the race;
+        # the interval that holds a line is judged on its own (R94).
+        pts = pts_all[s0:e0 + 1]
+        if len(pts) < 2:
+            res["segments"] = self.segments(full, pts_all)
+            res["decisive"] = self.decisive(full, pts_all)
+            return full
+        ctx = self.context(chain, pts, settings, revoked_after)
+        thr = p.eligibility_threshold_s
+        last = len(pts) - 1
+        plan, lens, union = self.window_plan(pts)
+        judged = []
+        # F[k]: the alignment after the windows ending at point k; `breaks`
+        # the points where it restarted from the mapping interval (S6).
+        F, breaks = {}, set()
+        # R120 (amended): the offsets surviving every window STARTING at
+        # the first race point, each widened for drift back to it.
+        start_pass = None
+        feasible, prev = None, None
+        J0 = self.own_range(pts[0])
+        if J0:
+            F[0], feasible, prev = J0, J0, pts[0]
+        for k in range(1, len(pts)):
+            q = pts[k]
+            J = self.own_range(q)
+            if not J:
+                continue
+            if feasible is None:
+                feasible = J
+            else:
+                # Widened over the device time between the two points.
+                wide = self.widen(feasible, self.drift_c64(prev.d, q.d), J)
+                if not wide:
+                    res["alignment_resets"].append(
+                        {"at_d": q.d, "why": "the drift-widened feasible "
+                         "set does not meet the mapping interval"})
+                    breaks.add(k)
+                feasible = sorted(wide) or J
+            prev = q
+            offs = _sample(feasible, p.max_offsets)
+            ctx["offs"] = offs
+            t_s = pv.T_CODE_SECONDS[self.t_code_at(pts, k)]
+            alive = set(offs)
+            for i in sorted(plan.get(k, {}), reverse=True):
+                classes = plan[k][i]
+                nums = [c for c in classes if c != "ride"]
+                L = min(nums) if nums else "ride"
+                # R113, R124: a window meeting a line carries, at each
+                # offset, that line's straddle race-side excess at the same
+                # offset, so the straddle's race side is judged inside a
+                # window of every length.
+                extra = self.line_excess(res["boundaries"], offs, i == 0,
+                                         k == last)
+                win = self.window(ctx, pts, i, k, extra)
+                win["length"] = L
+                passing = win.pop("_pass")
+                if i == 0 and win["verdict"] != V_PENDING:
+                    ok = self.widen(passing, self.drift_c64(pts[0].d, q.d))
+                    start_pass = ok if start_pass is None \
+                        else start_pass & ok
+                if win["verdict"] != V_PENDING and alive:
+                    alive &= passing
+                    if not alive:
+                        if win["verdict"] in (V_VERIFIED, V_LATE,
+                                              V_UNVERIFIED_SOURCE,
+                                              V_RESOLUTION, V_UNDER):
+                            win["verdict"] = V_MISMATCH
+                        win["emptied"] = True
+                        res["mismatch_at"].append([pts[i].d, q.d])
+                long_ = L == "ride" or win["seconds"] >= thr
+                win["consequence"] = self.consequence(win, long_)
+                if long_ and win["verdict"] != V_PENDING:
+                    sus = self.sustained(ctx, pts, i, k, win, t_s, extra)
+                    win["sustained"] = sus
+                    if sus["ineligible"]:
+                        res["eligibility"].append(
+                            "sustained excess over a %s window ending at "
+                            "device time %d" % (L, q.d))
+                det = round(win["allowance_j"] + win["absorb_j"], 1)
+                key = str(L)
+                res["detectable"][key] = max(res["detectable"].get(key, 0),
+                                             det)
+                res["windows"].append(win)
+                judged.append((i, k, classes))
+            # (S6) After the mismatch the alignment is judged afresh from
+            # the mapping interval here, so later windows are still judged.
+            if not alive:
+                res["alignment_resets"].append({"at_d": q.d,
+                                                "why": "mismatch"})
+                breaks.add(k + 0.5)
+            feasible = sorted(alive) if alive else J
+            F[k] = feasible
+        # R124: asserted on what was judged; a violation fails closed in
+        # the receipt ("window coverage").
+        res["coverage_violations"] = self.window_coverage(
+            pts, judged, lens, union, res["boundaries"])
+        R = self.joint_alignment(pts, F, breaks, res["boundaries"], full,
+                                 start_pass, (last + 0.5) in breaks)
+        offs_at = {}
+        for k in range(len(pts)):
+            near = min(R, key=lambda x: abs(x - k)) if R else None
+            offs_at[s0 + k] = R[near] if near is not None else None
+        full["offs_at"] = offs_at
+        full["offs"] = R[max(R)] if R else (feasible or ctx.get("offs"))
+        res["segments"] = self.segments(full, pts_all)
+        res["decisive"] = self.decisive(full, pts_all)
+        return full
+
+    def joint_alignment(self, pts, F, breaks, bds, full, start_pass,
+                        finish_emptied) -> dict:
+        """One alignment per chain (12.2.7, R113, R120 amended), with no
+        seam at a line: the forward sets F are smoothed backward, so the
+        set at each point holds only offsets some drift-bounded path through
+        EVERY window keeps (S); the gun straddle is judged at the first race
+        point's set; the offsets it passes at are carried forward through S
+        (R), and the finish straddle is judged at the last point's. A
+        straddle failing at every offset it is judged at is the mismatch,
+        and so is one with no offset left: the gun's when the windows
+        starting at the first race point leave none (`start_pass`), the
+        finish's when the windows ending at the last point emptied the
+        alignment (R120 amended). R141: the finish straddle's narrowing is
+        then carried backward through R by the same drift-bounded
+        smoothing (stopping at a break or where it would empty a set), so
+        a segment or decisive span ending at an intermediate line is
+        judged at the fully constrained set. Returns R, the per-point sets
+        segment and decisive spans are judged at."""
+        K = sorted(F)
+        if not K:
+            return {}
+        S = {K[-1]: F[K[-1]]}
+        for a_, b_ in zip(reversed(K[:-1]), reversed(K[1:])):
+            if b_ in breaks or (a_ + 0.5) in breaks:
+                S[a_] = F[a_]
+                continue
+            cand = self.widen(S[b_], self.drift_c64(pts[a_].d, pts[b_].d),
+                              F[a_])
+            S[a_] = sorted(cand) or F[a_]
+        start = next((bd for bd in bds if bd["line"] == "start"), None)
+        finish = next((bd for bd in bds if bd["line"] == "finish"), None)
+        first = S[K[0]]
+        if K[0] != 0:
+            first = sorted(self.widen(first, self.drift_c64(pts[0].d,
+                                                            pts[K[0]].d)))
+        if start_pass is not None:
+            first = sorted(set(first) & start_pass)
+        R = {}
+        passing = set()
+        if start is not None:
+            passing = self.judge_straddle(full, start,
+                                          _sample(first, self.p.max_offsets))
+        R[K[0]] = sorted(passing & set(S[K[0]])) or S[K[0]]
+        for a_, b_ in zip(K, K[1:]):
+            if b_ in breaks or (a_ + 0.5) in breaks:
+                R[b_] = S[b_]
+                continue
+            cand = self.widen(R[a_], self.drift_c64(pts[a_].d, pts[b_].d),
+                              S[b_])
+            R[b_] = sorted(cand) or S[b_]
+        if finish is not None:
+            last = len(pts) - 1
+            offs = R[K[-1]]
+            if K[-1] != last:
+                offs = sorted(self.widen(offs, self.drift_c64(
+                    pts[K[-1]].d, pts[last].d)))
+            if finish_emptied:
+                offs = []
+            fp = self.judge_straddle(full, finish,
+                                     _sample(offs, self.p.max_offsets))
+            narrowed = sorted(fp & set(R[K[-1]]))
+            if narrowed:
+                # R141: carried back through the joint sets, so a span
+                # ending anywhere sees the finish straddle's constraint.
+                R[K[-1]] = narrowed
+                for a_, b_ in zip(reversed(K[:-1]), reversed(K[1:])):
+                    if b_ in breaks or (a_ + 0.5) in breaks:
+                        break
+                    cand = self.widen(R[b_], self.drift_c64(pts[a_].d,
+                                                            pts[b_].d),
+                                      R[a_])
+                    if not cand:
+                        break
+                    R[a_] = sorted(cand)
+        return R
+
+    def line_excess(self, bds, offs, at_start, at_finish) -> dict:
+        """Per offset, the race-side excess of the straddles a window meets
+        (the gun's when it starts at the first race point, the finish's
+        when it ends at the last), at that same offset (R94, R113)."""
+        extra = {}
+        for bd in bds:
+            if (bd["line"] == "start" and at_start) or \
+                    (bd["line"] == "finish" and at_finish):
+                for o, v in self.side_excess(bd, offs).items():
+                    extra[o] = extra.get(o, 0.0) + v
+        return extra
+
+    def context(self, chain, pts, settings, revoked_after) -> dict:
+        p = self.p
+        power = []
+        for k in range(1, len(pts)):
+            dt = (pts[k].d - pts[k - 1].d) / 64.0
+            power.append((pts[k].acc - pts[k - 1].acc) / dt if dt > 0
+                         else 0.0)
+        return {"g_event": max(p.g_sched_us(self.scored_type(),
+                                            self.st.feed.header.method),
+                               p.g_rev_us(self.session_source())),
+                "excl": [(sp["from_d"], sp["to_d"], sp["verdict"])
+                         for sp in settings["spans"]],
+                "revoked_after": revoked_after, "power": power,
+                "pts": pts, "boundaries": []}
+
+    def t_code_at(self, pts, k) -> int:
+        return next((x.t_code for x in reversed(pts[:k + 1])
+                     if x.t_code is not None), self.p.default_t_code)
+
+    def p_event(self, ctx, i, k) -> float:
+        pw = ctx["power"][i:k] if ctx["pts"] is not None else []
+        return min(self.p.event_power_cap_w, max(pw) if pw else 0.0)
+
+    def straddle(self, ctx, pts, i, k, line, name) -> dict:
+        """R94: the interval [i, k] that holds a line. Race-side scored
+        energy inside it may not exceed its verified total plus the
+        ordinary tolerance (a mismatch otherwise); a straddling interval
+        longer than the boundary resolution, or a placement u above the
+        resolution bound, is "resolution not met". Prepared here and judged
+        by judge_straddle at the chain's alignment offsets (R113): its
+        race-side excess at each offset is carried into the eligibility
+        windows that meet this line at that same offset."""
+        p = self.p
+        pa, pb = pts[i], pts[k]
+        e = pb.acc - pa.acc
+        pe = self.p_event(ctx, i, k)
+        tol = ctx["g_event"] / US * pe + p.tolerance_fraction * e
+        if name == "start":
+            side = line - pa.place("lo")
+        else:
+            side = pb.place("hi") - line
+        us = [self.u_us(pa), self.u_us(pb)]
+        return {"line": name, "at": line, "from_d": pa.d, "to_d": pb.d,
+                "seconds": (pb.d - pa.d) / 64, "energy_j": e,
+                "tolerance_j": round(tol, 1),
+                # The most verified energy that can lie on the far side of
+                # the line: the bottom of the race-side range (12.2.7).
+                "far_max_j": round(min(e, p.boundary_ceiling_w *
+                                       max(0, side) / US), 1),
+                "detectable_j": round(tol + min(e, p.boundary_ceiling_w *
+                                                max(0, side) / US), 1),
+                "_pa": pa, "_pb": pb, "_e": e, "_tol": tol, "_sc": {},
+                "_bridge": any(q.kind == "bridge" for q in pts[i + 1:k + 1]),
+                "_wide": None in us or max(us) > p.resolution_u_s * US}
+
+    def own_offsets(self, bd) -> list:
+        """The line-side point's own mapping offsets: used only when the
+        chain holds no alignment that meets the line."""
+        q = bd["_pb"] if bd["line"] == "start" else bd["_pa"]
+        if q.lo is None or q.hi is None:
+            return []
+        return _sample(list(range(_ceil_div(q.lo, US_PER_C64),
+                                  q.hi // US_PER_C64 + 1)), self.p.max_offsets)
+
+    def side_span(self, bd, o) -> tuple:
+        """The straddle's race side at offset o: from the line to the first
+        point inside the race (start), or from the last point inside the
+        race to the line (finish). A window meeting the line at the same
+        offset starts or ends exactly there (R113)."""
+        j = o * US_PER_C64
+        if bd["line"] == "start":
+            a0, b0 = bd["at"], bd["_pb"].d * US_PER_C64 + j
+        else:
+            a0, b0 = bd["_pa"].d * US_PER_C64 + j, bd["at"]
+        return a0, max(a0, b0)
+
+    def side_scored(self, bd, o) -> float:
+        sc = bd["_sc"]
+        if o not in sc:
+            sc[o] = self.trace.energy(*self.side_span(bd, o))
+        return sc[o]
+
+    def side_excess(self, bd, offs) -> dict:
+        """R113: per offset, the race-side scored energy above the
+        straddle's verified total (far-side energy is never counted, R94).
+        R101: with u above the bound, the largest over the offsets, at
+        every offset (fails closed on a rider-controlled u)."""
+        ex = {o: max(0.0, self.side_scored(bd, o) - bd["_e"]) for o in offs}
+        if bd["_wide"] and ex:
+            top = max(ex.values())
+            ex = {o: top for o in ex}
+        return ex
+
+    def judge_straddle(self, ctx, bd, offs) -> set:
+        """R113: the straddle judged at the chain's alignment offsets that
+        meet its line (the line-side point's own offsets only when the
+        chain has none there). A mismatch when it fails at every one; the
+        offsets at which it passes are returned for a joint judgement.
+        R120: an empty alignment (the windows meeting the line left no
+        offset) is a mismatch; the remaining checks then run at the
+        line-side point's own offsets."""
+        p = self.p
+        src = "chain alignment"
+        emptied = offs is not None and not offs
+        if not offs:
+            offs, src = self.own_offsets(bd), "line-side point"
+        if emptied:
+            src = "none survive the windows meeting the line"
+        bd["offsets"] = src
+        if not offs:
+            bd["verdict"] = V_RESOLUTION
+            bd["cause"] = "no mapping"
+            return set()
+        e, tol = bd["_e"], bd["_tol"]
+        sc = {o: self.side_scored(bd, o) for o in offs}
+        passing = set() if emptied else \
+            {o for o, v in sc.items() if v <= e + tol}
+        ex = self.side_excess(bd, offs)
+        bd["race_side_scored_j"] = round(min(sc.values()), 1)
+        bd["race_side_scored_range_j"] = [round(min(sc.values()), 1),
+                                          round(max(sc.values()), 1)]
+        bd["excess_j"] = round(min(ex.values()), 1)
+        bd["excess_at"] = ("largest offset (R101)" if bd["_wide"]
+                           else "least offset")
+        # R110: the race side takes the same unscored, pending, revoked,
+        # excluded-settings and late checks as a window.
+        pa, pb = bd["_pa"], bd["_pb"]
+        unscored_us, pending = 0, False
+        chs = set()
+        for o in offs:
+            un, pend = self.trace.unscored(*self.side_span(bd, o))
+            unscored_us = max(unscored_us, un)
+            pending = pending or pend
+            chs |= self.trace.channels(*self.side_span(bd, o))
+        # R141: the race side's reported channel takes a window's source
+        # check (only the authenticated channel or its signed sibling).
+        bd["source"] = self.source_check(chs)
+        excl = [v for f, t, v in ctx["excl"] if f < pb.d and pa.d < t]
+        ra = ctx["revoked_after"]
+        late = self.late(pb)
+        if late:
+            bd["late"] = True
+        if pending and unscored_us == 0:
+            bd["verdict"] = V_PENDING
+        elif unscored_us > 0:
+            bd["verdict"] = V_UNSCORED
+            bd["unscored_s"] = unscored_us / US
+        elif ra is not None and pb.place("hi") is not None and \
+                pb.place("hi") >= ra:
+            bd["verdict"] = V_REVOKED
+        elif excl:
+            bd["verdict"] = excl[0]
+        elif not passing:
+            bd["verdict"] = V_MISMATCH
+        elif bd["seconds"] > p.boundary_resolution_s:
+            bd["verdict"] = V_RESOLUTION
+            bd["cause"] = "a straddling interval of %.0f s" % bd["seconds"]
+        elif bd["_bridge"]:
+            # 12.2.6: a merged interval's placement is "resolution not met".
+            bd["verdict"] = V_RESOLUTION
+            bd["cause"] = "placement (a session reopened in the same boot)"
+        elif bd["_wide"]:
+            bd["verdict"] = V_RESOLUTION
+            bd["cause"] = "placement u"
+        elif bd["source"] == V_UNVERIFIED_SOURCE:
+            bd["verdict"] = V_UNVERIFIED_SOURCE
+        else:
+            bd["verdict"] = V_LATE if late else V_VERIFIED
+        return passing
+
+    def window(self, ctx, pts, i, k, extra=None) -> dict:
+        p = self.p
+        pa, pb = pts[i], pts[k]
+        ev = pb.acc - pa.acc
+        pe = self.p_event(ctx, i, k)
+        allowance = ctx["g_event"] / US * pe + p.tolerance_fraction * ev
+        return self._judge_span(ctx, pts, i, k, ev, pe, allowance, None,
+                                None, extra=extra)
+
+    def _judge_span(self, ctx, pts, i, k, ev, pe, allowance, clip_a,
+                    clip_b, decisive=False, extra=None,
+                    boundary_gap=0.0) -> dict:
+        """`extra`: per offset, the race-side excess of the straddles this
+        window meets at that offset (R113, R124), counted as scored.
+        `boundary_gap`: a decisive window's straddles' far-side bound,
+        which its timing test adds (R139)."""
+        p, trace = self.p, self.trace
+        offs = ctx["offs"]
+        pa, pb = pts[i], pts[k]
+        extra = extra or {}
+        scored, passing = {}, set()
+        unscored_us, pending = 0, False
+        spans = {}
+        for o in offs:
+            j = o * US_PER_C64
+            a0, b0 = pa.d * US_PER_C64 + j, pb.d * US_PER_C64 + j
+            if clip_a is not None:
+                a0 = max(a0, clip_a)
+            if clip_b is not None:
+                b0 = min(b0, clip_b)
+            b0 = max(a0, b0)
+            spans[o] = (a0, b0)
+            sc = trace.energy(a0, b0) + extra.get(o, 0.0)
+            scored[o] = sc
+            un, pend = trace.unscored(a0, b0)
+            unscored_us = max(unscored_us, un)
+            pending = pending or pend
+            if sc - ev <= allowance:
+                passing.add(o)
+        smin, smax = min(scored.values()), max(scored.values())
+        best = min(scored, key=lambda o: scored[o])
+        excess = scored[best] - ev
+        held_s, held_j = trace.held(*spans[best])
+        fresh_j = scored[best] - held_j
+        win = {"from_d": pa.d, "to_d": pb.d, "seconds": (pb.d - pa.d) / 64,
+               "verified_j": ev,
+               "scored_j": [round(smin, 1), round(smax, 1)],
+               "allowance_j": round(allowance, 1),
+               "absorb_j": round(smax - smin, 1),
+               "excess_j": round(excess, 1), "p_event_w": round(pe, 1),
+               "held": {"seconds": round(held_s, 3),
+                        "joules": round(held_j, 1),
+                        "range_j": [round(max(0.0, excess - fresh_j), 1),
+                                    round(min(max(excess, 0.0), held_j), 1)]},
+               "_pass": passing}
+        if any(extra.values()):
+            win["straddle_excess_j"] = round(extra.get(best, 0.0), 1)
+        lo_t, hi_t = pa.place("lo"), pb.place("hi")
+        win["source"] = self.source_check(trace.channels(lo_t, hi_t))
+        if pending and unscored_us == 0:
+            win["verdict"] = V_PENDING
+            return win
+        if unscored_us > 0:
+            win["verdict"] = V_UNSCORED
+            win["unscored_s"] = unscored_us / US
+            return win
+        ra = ctx["revoked_after"]
+        if ra is not None and pb.place("hi") is not None and \
+                pb.place("hi") >= ra:
+            win["verdict"] = V_REVOKED
+            return win
+        for f, t, v in ctx["excl"]:
+            if f < pb.d and pa.d < t:
+                win["verdict"] = v
+                return win
+        late = self.late(pb)
+        if not passing:
+            over = excess - allowance
+            win["verdict"] = V_HELD if held_j >= over else V_MISMATCH
+            win["over_allowance_j"] = round(over, 1)
+            if late:
+                win["late"] = True
+            return win
+        if all(ev - sc > allowance for sc in scored.values()):
+            win["verdict"] = V_UNDER
+            return win
+        reasons = []
+        for x in range(i, k):
+            if (pts[x + 1].d - pts[x].d) / 64 > p.max_gap_s:
+                reasons.append("gap")
+            if pts[x + 1].kind == "bridge":
+                reasons.append("placement")
+        us = [self.u_us(pa), self.u_us(pb)]
+        if None in us or max(us) > p.resolution_u_s * US:
+            reasons.append("placement u")                       # R92
+        if boundary_gap:
+            win["boundary_gap_j"] = round(boundary_gap, 1)
+        if allowance + (smax - smin) + boundary_gap > \
+                p.detect_fraction * ev:
+            # R117: the inflation policy must be able to detect is stated
+            # for decisive windows only; elsewhere a timing shortfall is
+            # reported and decides nothing.
+            if decisive:
+                reasons.append("timing")
+            else:
+                win["timing"] = V_TIMING_INFO
+        if reasons:
+            win["verdict"] = V_RESOLUTION
+            win["cause"] = sorted(set(reasons))
+            return win
+        if win["source"] == V_UNVERIFIED_SOURCE:
+            win["verdict"] = V_UNVERIFIED_SOURCE
+            if late:
+                win["late"] = True           # a secondary field
+            return win
+        win["verdict"] = V_LATE if late else V_VERIFIED
+        return win
+
+    def segments(self, ctx, pts) -> list:
+        """R90: an intermediate line bounds the segments on either side of
+        it; each segment is judged with its straddling intervals (R94).
+        A window that merely contains a line takes nothing from it."""
+        a, b = self.race_span()
+        lines = sorted(self.s.race.lines)
+        if not lines or a is None or not ctx.get("offs"):
+            return []
+        edges = [a] + lines + ([b] if b is not None else [])
+        out = []
+        for x, y in zip(edges, edges[1:]):
+            row = self.span_between(ctx, pts, x, y, "segment")
+            row.pop("_t_span", None)
+            out.append(row)
+        return out
+
+    def decisive(self, ctx, pts) -> list:
+        """R96: a decisive window is judged in the receipt: an undelivered
+        or refused required T change, or u above the bound, is "resolution
+        not met"."""
+        out = []
+        if not ctx.get("offs"):
+            return out
+        for start, end, t_code in self.s.race.decisive:
+            row = self.span_between(ctx, pts, start, end, "decisive", t_code)
+            row["required_t_code"] = t_code
+            lo_, hi_ = row.pop("_t_span", (None, None))
+            if t_code is not None and lo_ is not None:
+                # R139: the required T holds over the two straddle
+                # intervals as well as the points inside.
+                codes = {q.t_code for q in pts[lo_ + 1:hi_ + 1]
+                         if q.t_code is not None}
+                if codes != {t_code}:
+                    # Never relabels a worse verdict (a mismatch, unscored,
+                    # pending, revoked or excluded row keeps it); the
+                    # cause is added either way.
+                    if row["verdict"] in (V_VERIFIED, V_LATE,
+                                          V_UNVERIFIED_SOURCE, V_UNDER,
+                                          V_RESOLUTION):
+                        row["verdict"] = V_RESOLUTION
+                    row.setdefault("cause", []).append(
+                        "required T not in effect (%s)" % sorted(codes))
+            out.append(row)
+        return out
+
+    def span_between(self, ctx, pts, x, y, kind, t_code=None) -> dict:
+        """A span between two lines (a segment, a decisive window): judged
+        over the points certainly inside it, with the intervals holding its
+        two lines judged on their own (R90, R94) and their race-side excess
+        carried into the span at each offset (R135). The span reports its
+        straddles' far-side bound, far_max_j (R140). A decisive window's
+        timing test adds that bound, and a decisive straddle longer than
+        2 x the required T (the T in effect when none is required) is
+        "resolution not met" (R139)."""
+        i, k = self.first_after(pts, x), self.last_before(pts, y)
+        row = {"kind": kind, "from_us": x, "to_us": y}
+        if i is None or k is None or k <= i:
+            row.update({"verdict": V_NOT_COVERED, "i": None})
+            return row
+        ib, ka = self.last_before(pts, x), self.first_after(pts, y)
+        sub = dict(ctx)
+        sub["boundaries"] = []
+        # R113, R120: the span and its straddles are judged at the chain's
+        # one alignment where the span ends (the per-point sets carried
+        # through every window and both race straddles), never at another
+        # point's offsets.
+        offs = (ctx.get("offs_at") or {}).get(k) or ctx["offs"]
+        sub["offs"] = offs
+        ev = pts[k].acc - pts[i].acc
+        pe = self.p_event(sub, i, k)
+        allowance = ctx["g_event"] / US * pe + self.p.tolerance_fraction * ev
+        dec = kind == "decisive"
+        raw = []
+        for lo_, hi_, line, name in ((ib, i, x, "start"),
+                                     (k, ka, y, "finish")):
+            if lo_ is None or hi_ is None or lo_ >= hi_:
+                raw.append((None, {"line": name, "at": line,
+                                   "verdict": V_RESOLUTION,
+                                   "cause": "no verified point beyond the "
+                                   "line"}, hi_))
+            else:
+                raw.append((self.straddle(ctx, pts, lo_, hi_, line, name),
+                            None, hi_))
+        live = [bd for bd, _f, _h in raw if bd is not None]
+        far = sum(bd["far_max_j"] for bd in live)
+        # R135 (conformance LOW-2): the span carries its straddles'
+        # race-side excess at each offset, as a window meeting a line does.
+        extra = self.line_excess(live, offs, True, True)
+        win = self._judge_span(sub, pts, i, k, ev, pe, allowance, None, None,
+                               decisive=dec, extra=extra,
+                               boundary_gap=far if dec else 0.0)
+        # R113: the span and its two straddles are judged at the same
+        # alignment offsets; it passes only at an offset where all three do.
+        joint = win.pop("_pass")
+        bds = []
+        for bd, fixed, hi_ in raw:
+            if bd is None:
+                bds.append(fixed)
+                continue
+            joint = joint & self.judge_straddle(ctx, bd, offs)
+            if dec:
+                t_s = pv.T_CODE_SECONDS[t_code if t_code is not None
+                                        else self.t_code_at(pts, hi_)]
+                if bd["seconds"] > 2 * t_s and bd["verdict"] in (
+                        V_VERIFIED, V_LATE, V_UNVERIFIED_SOURCE):
+                    bd["verdict"] = V_RESOLUTION
+                    bd["cause"] = ("boundary: a %.0f s straddle, over 2 x "
+                                   "T (%g s)" % (bd["seconds"], t_s))
+            bds.append(_public(bd))
+        win.update(row)
+        win["i"], win["k"] = i, k
+        win["_t_span"] = (ib if ib is not None else i,
+                          ka if ka is not None else k)
+        win["straddles"] = bds
+        win["far_max_j"] = round(far, 1)
+        # The joint alignment the span was judged at (R137), in 1/64 s.
+        win["offsets_c64"] = [min(offs), max(offs)] if offs else None
+        vs = [b_["verdict"] for b_ in bds]
+        judged = (V_VERIFIED, V_LATE, V_UNVERIFIED_SOURCE, V_UNDER,
+                  V_RESOLUTION)
+        # R110: a straddle's unscored, pending, revoked or excluded race
+        # side is the span's own.
+        if win["verdict"] in judged + (V_PENDING,) and V_UNSCORED in vs:
+            win["verdict"] = V_UNSCORED
+            win["cause"] = ["straddle"]
+            win["unscored_s"] = max(b_.get("unscored_s", 0) for b_ in bds)
+        elif win["verdict"] in judged and V_PENDING in vs:
+            win["verdict"] = V_PENDING
+        elif win["verdict"] in judged and V_REVOKED in vs:
+            win["verdict"] = V_REVOKED
+        elif win["verdict"] in judged and \
+                {V_SETTINGS, V_NOT_VOUCHED} & set(vs):
+            win["verdict"] = next(v for v in vs
+                                  if v in (V_SETTINGS, V_NOT_VOUCHED))
+        elif win["verdict"] in judged:
+            if V_MISMATCH in vs or not joint:
+                win["verdict"] = V_MISMATCH
+                win["cause"] = ["straddle"]
+            elif V_RESOLUTION in vs:
+                win["verdict"] = V_RESOLUTION
+                win["cause"] = sorted(set(win.get("cause", []) +
+                                          ["boundary"]))
+            elif V_UNVERIFIED_SOURCE in vs and \
+                    win["verdict"] in (V_VERIFIED, V_LATE):
+                win["verdict"] = V_UNVERIFIED_SOURCE        # R141
+            elif V_LATE in vs and win["verdict"] == V_VERIFIED:
+                win["verdict"] = V_LATE
+        # Secondary fields: a straddle's source problem or lateness shows
+        # on the span whatever its verdict.
+        if any(b_.get("source") == V_UNVERIFIED_SOURCE for b_ in bds):
+            win["source"] = V_UNVERIFIED_SOURCE
+        if V_LATE in vs or any(b_.get("late") for b_ in bds):
+            win["late"] = True
+        return win
+
+    def consequence(self, win, long_) -> str:
+        v = win["verdict"]
+        if v in (V_MISMATCH, V_HELD):
+            return "judged on sustained excess" if long_ else V_EFFORT
+        if v == V_UNSCORED:
+            return "ineligible"
+        return "none"
+
+    def sustained(self, ctx, pts, i, k, win, t_s, extra=None) -> dict:
+        """12.2.7 eligibility over a window at or above the threshold (its
+        actual length): its excess less the set-aside amount (the largest
+        excess in any stretch no longer than 2 x the granted T, at most
+        2 s x P_event), against its allowance, which never takes a
+        boundary gap (R90), at every feasible offset."""
+        p = self.p
+        ev = pts[k].acc - pts[i].acc
+        allowance = win["allowance_j"]
+        cap = p.set_aside_cap_s * win["p_event_w"]
+        span = int(p.set_aside_t * t_s * 64)
+        extra = extra or {}
+        best = None
+        for o in ctx["offs"]:
+            j = o * US_PER_C64
+            a0, b0 = pts[i].d * US_PER_C64 + j, pts[k].d * US_PER_C64 + j
+            # `extra`: per offset, race-side scored energy above the
+            # verified total in the straddling intervals this window meets,
+            # at this same offset (R94, R113).
+            excess = self.trace.energy(a0, b0) - ev + extra.get(o, 0.0)
+            if excess <= allowance:
+                return {"ineligible": False, "sustained_j": 0.0}
+            if excess - cap > allowance:
+                sus = excess - cap          # fails whatever the stretch
+            else:
+                sus = max(0.0, excess - min(cap, self.stretch(pts, i, k, j,
+                                                              span)))
+            if sus <= allowance:
+                return {"ineligible": False, "sustained_j": round(sus, 1)}
+            best = sus if best is None else min(best, sus)
+        return {"ineligible": True, "sustained_j": round(best, 1)}
+
+    def stretch(self, pts, i, k, j, span) -> float:
+        """The largest excess in a stretch of at most `span` device units
+        inside the window, verified energy spread evenly inside each
+        checkpoint interval (12.2.4: power is energy over the interval)."""
+        g = self.p.grid_c64
+        xs = list(range(pts[i].d, pts[k].d, g)) + [pts[k].d]
+        ds = [q.d for q in pts[i:k + 1]]
+        accs = [q.acc for q in pts[i:k + 1]]
+
+        def v(x):
+            n = min(max(bisect.bisect_right(ds, x) - 1, 0), len(ds) - 2)
+            return accs[n] + (accs[n + 1] - accs[n]) * (x - ds[n]) / \
+                (ds[n + 1] - ds[n])
+        X = [self.trace.e_at(x * US_PER_C64 + j) - v(x) for x in xs]
+        m = max(1, span // g)
+        dq, best = collections.deque(), 0.0
+        for c in range(len(X)):
+            while dq and dq[0] < c - m:
+                dq.popleft()
+            if dq:
+                best = max(best, X[c] - X[dq[0]])
+            while dq and X[dq[-1]] >= X[c]:
+                dq.pop()
+            dq.append(c)
+        return best
+
+    def late(self, q: Point) -> bool:
+        """12.2.7: data arriving after the policy deadline is late."""
+        end = self.st.finished or self.s.race.end_us
+        return end is not None and \
+            q.arrival > end + self.p.late_deadline_s * US
+
+    def scored_type(self) -> int:
+        """(S7) g_sched follows the authenticated session: the configured
+        power channel's type when the session authenticates it (serving
+        channel or signed sibling), else the serving channel's; never a
+        sample's reported channel."""
+        cfg = self.st.cfg
+        pc = cfg.power_channel
+        if pc == cfg.channel:
+            return pc.type
+        for r in self.st.sessions:
+            if r.vs.opening is not None and \
+                    r.vs.opening.manifest.sibling == pc.channel_id():
+                return pc.type
+        return cfg.channel.type
+
+    def session_source(self) -> int:
+        for r in self.st.sessions:
+            if r.vs.opening is not None:
+                return r.vs.opening.manifest.source
+        return 0
+
+    def source_check(self, chs: set) -> str:
+        """12.2.7: three source fields; the reported channel is never
+        evidence of origin."""
+        ok = {self.st.cfg.channel}
+        for r in self.st.sessions:
+            if r.vs.opening is not None:
+                sib = r.vs.opening.manifest.sibling
+                if not sib.is_zero():
+                    ok.add(pv.Channel(sib.devnum, sib.devtype, sib.txtype))
+        if not chs:
+            return "no samples"
+        return "reported source matches" if chs <= ok \
+            else V_UNVERIFIED_SOURCE
+
+    # ── coverage, curve, calibration ─────────────────────────────────────
+
+    def race_points(self, chain: Chain) -> int:
+        """The chain's judged race points: those certainly inside the race
+        span (R92), as the sliding windows take them."""
+        a, b = self.race_span()
+        pts = chain.points
+        s0, e0 = 0, len(pts) - 1
+        if a is not None:
+            s0 = self.first_after(pts, a)
+            if s0 is None:
+                return 0
+        if b is not None:
+            e0 = self.last_before(pts, b)
+            if e0 is None:
+                return 0
+        return max(0, e0 - s0 + 1)
+
+    def overlaps_race(self, chain: Chain) -> bool:
+        """The chain's points reach into the race span (on the generous
+        side of their placement, so a chain that might cover race time
+        counts)."""
+        a, b = self.race_span()
+        q0, q1 = chain.points[0], chain.points[-1]
+        lo = q0.place("lo") if q0.place("lo") is not None else q0.arrival
+        hi = q1.place("hi") if q1.place("hi") is not None else q1.arrival
+        return (a is None or hi > a) and (b is None or lo < b)
+
+    def session_cover(self) -> dict:
+        """R154: race time covered by sessions. A session (verified opening,
+        not denied, clock in policy) exists, for certain, from its first
+        point's latest placement to its last point's earliest, or to now
+        while it is live. Time with no session at all, including between a
+        close and a rejoin, is not covered whatever a bridge credits."""
+        a, b = self.race_span()
+        if a is None:
+            return {"not_covered_s": None, "spans": []}
+        end = b if b is not None else self.now
+        spans = []
+        for r in self.st.sessions:
+            vs = r.vs
+            if vs.opening is None or vs.verdict() in (ver.VERDICT_DENIED,
+                                                      ver.VERDICT_CLOCK):
+                continue
+            pts = self.session_points(r)
+            x = pts[0].place("hi") if pts else None
+            x = r.opened_at if x is None else x
+            y = pts[-1].place("lo") if pts else None
+            y = x if y is None else y
+            if vs.close is None and r.ended is None and vs.state != "ended":
+                y = max(y, self.now)
+            if x is not None and y > x:
+                spans.append([x, y])
+        cov, cur = 0, a
+        for x, y in sorted(spans):
+            x, y = max(x, cur), min(y, end)
+            if y > x:
+                cov += y - x
+                cur = y
+        nc = max(0, end - a - cov)
+        return {"not_covered_s": nc / US, "spans": spans,
+                "insufficient": nc >= self.p.eligibility_threshold_s * US}
+
+    def coverage(self, chains) -> dict:
+        """12.2.6: race time with no verified session is "not covered"; at
+        the eligibility threshold the ride is "not verified: coverage
+        insufficient". A chain covers only what it covers for certain:
+        from its first point's latest placement to its last point's
+        earliest (R92)."""
+        a, b = self.race_span()
+        spans = []
+        for c in chains:
+            x, y = c.points[0].place("hi"), c.points[-1].place("lo")
+            if x is not None and y is not None and y > x:
+                spans.append([x, y])
+        if a is None:
+            return {"race_s": None, "spans": spans}
+        end = b if b is not None else self.now
+        cov, cur = 0, a
+        for x, y in sorted(spans):
+            x, y = max(x, cur), min(y, end)
+            if y > x:
+                cov += y - x
+                cur = y
+        race_us = max(0, end - a)
+        nc = max(0, race_us - cov)
+        return {"race_s": race_us / US, "covered_s": cov / US,
+                "not_covered_s": nc / US, "spans": spans,
+                "insufficient": nc >= self.p.eligibility_threshold_s * US}
+
+    def power_curve(self, chains, settings_by_chain) -> dict:
+        """12.2.8: lower and upper bounds per duration from verified energy
+        alone, over runs that cross no long gap, settings span, bridge or
+        session boundary. The upper bound takes runs from D to D plus the
+        run's two largest intervals."""
+        out, excluded, runs = {}, False, []
+        for c, sv in zip(chains, settings_by_chain):
+            cur = [c.points[0]]
+            for q in c.points[1:]:
+                prev = cur[-1]
+                bad = (q.d - prev.d) / 64 > self.p.max_gap_s or \
+                    q.kind == "bridge" or q.session != prev.session or \
+                    any(sp["from_d"] < q.d and prev.d < sp["to_d"]
+                        for sp in sv["spans"])
+                if bad:
+                    excluded = True
+                    runs.append(cur)
+                    cur = [q]
+                else:
+                    cur.append(q)
+            runs.append(cur)
+        for D in (5, 15, 60, 300, 1200):
+            lo = hi = None
+            for run in runs:
+                if len(run) < 2:
+                    continue
+                ivs = sorted(((run[x + 1].d - run[x].d) / 64
+                              for x in range(len(run) - 1)), reverse=True)
+                if min(ivs) > D:
+                    continue                 # shorter than one interval
+                top = D + sum(ivs[:2])
+                for x in range(len(run) - 1):
+                    for y in range(x + 1, len(run)):
+                        L = (run[y].d - run[x].d) / 64
+                        e = run[y].acc - run[x].acc
+                        if L <= D:
+                            lo = max(lo or 0.0, e / D)
+                        if D <= L <= top:
+                            hi = max(hi or 0.0, e / D)
+                        if L > top:
+                            break
+            if lo is not None or hi is not None:
+                out[str(D)] = [None if lo is None else round(lo, 1),
+                               None if hi is None else round(hi, 1)]
+        return {"curve": out, "span_excluded": excluded,
+                "label": "verified energy per T-second device interval; a "
+                         "property of the authenticated device trace"}
+
+    def race_cover(self) -> dict:
+        """R148 (clarified a, d): {index: the session covers race time} for
+        every session with a verified opening statement. A session's
+        coverage is its own life: from the earliest placement of its own
+        verified points (its creation when none is placed) to the latest
+        (or the latest arrival, which is no earlier). Without a verified
+        close it runs on to now while the session is live, and otherwise
+        to the latest moment the device could still hold it (the life
+        bound of device_hold_bounds); a closed session ends with its own
+        points. Race time a chain credits through a bridge belongs to the
+        session before the bridge, up to the bridge point. Coverage is
+        never cut at another session's creation, so a concurrent slot, an
+        abandoned or decoy opening or a paced re-opening cannot shorten
+        it. With no gun the race starts with the ride; with no finish or
+        end it runs on (R121)."""
+        a, b = self.race_span()
+        span = {}
+        for r in self.st.sessions:
+            vs = r.vs
+            if vs.opening is None:
+                continue
+            pts = self.session_points(r)
+            los = [q.place("lo") for q in pts]
+            los = [x for x in los if x is not None]
+            start = min(los) if los else r.created
+            ends = [x for q in pts for x in (q.place("hi"), q.arrival)
+                    if x is not None]
+            end = max(ends + [start])
+            if vs.close is None:
+                if r.ended is None and vs.state != "ended":
+                    end = max(end, self.now)
+                else:
+                    end = max(end, device_hold_bounds(r, self.p,
+                                                      self.st.rt_us)[0])
+            span[r.index] = [start, end]
+        for c in self.chains():
+            for q0, q in zip(c.points, c.points[1:]):
+                if q.kind == "bridge" and q0.session in span:
+                    hi = q.place("hi")
+                    at = max(x for x in (hi, q.arrival) if x is not None)
+                    span[q0.session][1] = max(span[q0.session][1], at)
+        return {i: not ((b is not None and start >= b) or
+                        (a is not None and end < a))
+                for i, (start, end) in span.items()}
+
+    def unclosed(self) -> dict:
+        """R148: the sessions with a verified opening statement and no
+        verified signed close that cover race time (race_cover), as
+        {index: a close is still due}. R148 (clarified c, e): a close is
+        due while the session is live and either has not been sent its
+        close, or the device could still hold a signed close: the bound of
+        device_hold_bounds, anchored on the last confirmed accept, never
+        on the server's latest repeat, so endless repeats cannot keep the
+        receipt preliminary."""
+        st = self.st
+        cover = self.race_cover()
+        out = {}
+        for r in st.sessions:
+            vs = r.vs
+            if vs.opening is None or vs.close is not None or \
+                    not cover.get(r.index):
+                continue
+            live = r.ended is None and vs.state != "ended"
+            _life, hold_end = device_hold_bounds(r, self.p, st.rt_us)
+            out[r.index] = live and (hold_end is None or
+                                     self.now < hold_end)
+        return out
+
+    def calibration(self) -> dict:
+        """12.2.4: the close gives the exact dev_norm range. R148: without
+        a verified signed close the session's calibration is "unknown"
+        (the close manifest is the only record of its dev_norm range and
+        last-statement fields), unless its statements already show it
+        ineligible (each epoch's signed reference plus or minus the
+        threshold wholly outside the policy limit). `race`: the session
+        covers race time, so its unknown calibration makes the ride
+        ineligible; `close_due`: its close may still come (preliminary)."""
+        rng = self.p.settings.dev_norm_range
+        unclosed = self.unclosed()
+        cover = self.race_cover()
+        out = []
+        for r in self.st.sessions:
+            vs = r.vs
+            if vs.opening is None:
+                continue
+            if vs.close is not None:
+                t = vs.close.statement.tail
+                cls = vs.close.statement.manifest.cls
+                if rng is None or cls in NO_DEV_NORM_CLASSES:
+                    # R150: a dev_norm limit applies only to classes that
+                    # carry dev_norm.
+                    v = "eligible"
+                elif t.dev_norm_low != pv.DEV_NORM_UNAVAILABLE and \
+                        not (rng[0] <= t.dev_norm_low and
+                             t.dev_norm_high <= rng[1]):
+                    v = "ineligible"
+                elif t.dev_norm_low == pv.DEV_NORM_UNAVAILABLE or \
+                        t.dev_norm_was_unavailable:
+                    # R148 (clarified b): the policy needs the value and
+                    # the close does not give it for the whole session.
+                    v = "unknown"
+                else:
+                    v = "eligible"
+                out.append({"session": r.index, "close": True,
+                            "range": [t.dev_norm_low, t.dev_norm_high],
+                            "negative_occurred": bool(vs.close.negative),
+                            "eligibility": v,
+                            "race": cover.get(r.index, False)})
+                continue
+            v = "unknown"
+            if rng is not None:
+                for m in [vs.opening.manifest] + [x.manifest for _, x in
+                                                  r.statements]:
+                    s = m.settings
+                    if s.dev_norm == pv.DEV_NORM_UNAVAILABLE:
+                        continue
+                    band = (s.epoch_ref_dev_norm - s.dev_norm_threshold,
+                            s.epoch_ref_dev_norm + s.dev_norm_threshold)
+                    if band[1] < rng[0] or band[0] > rng[1]:
+                        v = "ineligible"
+                        break
+            out.append({"session": r.index, "close": False,
+                        "eligibility": v, "reason": "no signed close",
+                        "race": r.index in unclosed,
+                        "close_due": unclosed.get(r.index, False)})
+        return {"sessions": out}
+
+    # ── the receipt ──────────────────────────────────────────────────────
+
+    def receipt(self) -> dict:
+        s, st, p = self.s, self.st, self.p
+        chains = self.chains()
+        settings = [self.settings_view(c) for c in chains]
+        windows, mism, det, bdet, elig_energy, intervals = \
+            [], [], {}, {}, [], []
+        segments, decisive, boundaries, resets = [], [], [], []
+        coverage_violations = []
+        revoked = {}
+        for c, sv in zip(chains, settings):
+            ra = self.revoked_after(c)
+            revoked[c.fp.hex()] = ra
+            res = self.judge_chain(c, sv, ra)
+            windows += res["windows"]
+            mism += res["mismatch_at"]
+            for k2, v in res["detectable"].items():
+                det[k2] = max(det.get(k2, 0), v)
+            for k2, v in res["boundary_detectable"].items():
+                if v is not None:
+                    bdet[k2] = max(bdet.get(k2, 0), v)
+            elig_energy += res["eligibility"]
+            segments += res["segments"]
+            decisive += res["decisive"]
+            boundaries += res["boundaries"]
+            resets += res["alignment_resets"]
+            coverage_violations += [dict(v, key=c.fp.hex()[:16])
+                                    for v in res["coverage_violations"]]
+            pts = c.points
+            for k in range(1, len(pts)):
+                iv = {"from_d": pts[k - 1].d, "to_d": pts[k].d,
+                      "energy_j": pts[k].acc - pts[k - 1].acc,
+                      "t0_us": pts[k - 1].place(), "t1_us": pts[k].place(),
+                      "session": pts[k].session, "key": c.fp.hex()[:16],
+                      "verdict": V_VERIFIED}
+                if pts[k].kind == "bridge":
+                    iv["verdict"] = V_RESOLUTION
+                    iv["cause"] = "placement (a session reopened in the " \
+                        "same boot)"
+                elif (pts[k].d - pts[k - 1].d) / 64 > p.max_gap_s:
+                    iv["verdict"] = V_RESOLUTION
+                    iv["cause"] = "gap"
+                for sp in sv["spans"]:
+                    if sp["from_d"] < pts[k].d and pts[k - 1].d < sp["to_d"]:
+                        iv["verdict"] = sp["verdict"]
+                if ra is not None and pts[k].place("hi") is not None and \
+                        pts[k].place("hi") >= ra:
+                    iv["verdict"] = V_REVOKED
+                intervals.append(iv)
+        cov = self.coverage(chains)
+        a, b = self.race_span()
+        # R154: thin race evidence fails closed. A chain reaching into the
+        # race with fewer than two judged race points has no window judged
+        # (so neither the energy nor the R124 invariant was checked), and
+        # race time with no session at all is not covered whatever a bridge
+        # credits: both make the ride not eligible ("race not covered").
+        thin = [c.fp.hex()[:16] for c in chains
+                if self.overlaps_race(c) and self.race_points(c) < 2]
+        scov = self.session_cover()
+        cov["session_not_covered_s"] = scov["not_covered_s"]
+        cov["thin_chains"] = thin
+        race_reasons = []
+        if thin or scov.get("insufficient"):
+            race_reasons.append("race not covered")
+        excluded_s = sum(self._clip(c, sp, a, b)
+                         for c, sv in zip(chains, settings)
+                         for sp in sv["spans"])
+        fields_out = [f for sv in settings for f in sv["fields"]]
+        flags = self.flags(chains)
+        chain_reasons = self.chain_reasons(chains, revoked, flags)
+        cal = self.calibration()
+        settings_reasons = []
+        if fields_out:
+            settings_reasons.append("energy agrees, settings ineligible")
+        if excluded_s >= p.eligibility_threshold_s:
+            settings_reasons.append("settings ineligible: excluded time")
+        if st.refused:
+            settings_reasons.append("refused: %s" % st.refused)
+        if any(x["eligibility"] == "ineligible" for x in cal["sessions"]):
+            settings_reasons.append("calibration ineligible")
+        # R148: a session covering race time with no verified signed close
+        # has unknown calibration, which makes the ride ineligible.
+        no_close = [x["session"] for x in cal["sessions"]
+                    if not x["close"] and x["race"]]
+        close_due = any(x.get("close_due") for x in cal["sessions"])
+        if no_close:
+            settings_reasons.append("calibration unknown: no signed close")
+        # R148 (clarified b): unknown is never eligible where the policy
+        # needs the value.
+        if any(x["close"] and x["race"] and x["eligibility"] == "unknown"
+               for x in cal["sessions"]):
+            settings_reasons.append("calibration unknown: dev_norm "
+                                    "unavailable")
+        ready = self.ready()
+        start_reasons = []
+        if p.require_verified_start and not ready.get("before_gun"):
+            start_reasons.append("verified start required")
+        feed = st.feed
+        if windows:
+            # R124: every segment and decisive window the race defines is
+            # judged (a row with a verdict), or the judge has a hole.
+            want = []
+            if s.race.lines and a is not None:
+                edges = [a] + sorted(s.race.lines) + \
+                    ([b] if b is not None else [])
+                want = [(x, y, "segment") for x, y in zip(edges, edges[1:])]
+            want += [(x, y, "decisive") for x, y, _t in s.race.decisive]
+            have = {(w["from_us"], w["to_us"], w["kind"])
+                    for w in segments + decisive}
+            coverage_violations += [{"kind": k3, "from_us": x, "to_us": y}
+                                    for x, y, k3 in want
+                                    if (x, y, k3) not in have]
+        energy_reasons = list(dict.fromkeys(elig_energy))
+        if coverage_violations:
+            # R124: an internal error that fails closed.
+            energy_reasons.append("window coverage")
+        if self.trace is None:
+            energy_reasons.append("no accepted scored feed" + (
+                ": " + feed.refused if feed.refused else ""))
+        # R154: a straddle "mismatch" (race-side scored energy above the
+        # straddle's verified total at every offset) is an eligibility
+        # reason.
+        for bd in boundaries:
+            if bd["verdict"] == V_MISMATCH:
+                energy_reasons.append("straddle mismatch at the %s line"
+                                      % bd["line"])
+        energy_reasons = list(dict.fromkeys(energy_reasons))
+        # R110: a straddle counts toward `unscored` and `preliminary` like
+        # any window.
+        rows = windows + segments + decisive + boundaries
+        unscored = sum(1 for w in rows if w["verdict"] == V_UNSCORED)
+        eligible = not (chain_reasons or settings_reasons or energy_reasons
+                        or unscored or start_reasons or flags["one_key"]
+                        or cov.get("insufficient") or race_reasons
+                        or not chains)
+        judged = [w for w in windows + segments + decisive
+                  if w["verdict"] != V_PENDING]
+        # R148: preliminary, not final, while a close is still due.
+        pending = any(w["verdict"] == V_PENDING for w in rows) or close_due
+        finish = self.finish_view(chains)
+        # R95, R102, R103, R110, R114: claimed only when every judged
+        # window and straddle is verified, at least one window was judged,
+        # the settings satisfy policy, the chain and the feed are accepted
+        # with no one-key or key-change flag, both lines are bounded by a
+        # verified point on their far side, and no race time is uncovered.
+        # R123: an ineligible ride never claims it.
+        spv_why = []
+        if not eligible:
+            spv_why.append("not eligible")
+        if not judged:
+            spv_why.append("no judged window")
+        if pending:
+            spv_why.append("pending")
+        if no_close:
+            spv_why.append("no signed close")
+        if coverage_violations:
+            spv_why.append("window coverage")
+        if any(w["verdict"] != V_VERIFIED for w in judged) or \
+                any(bd["verdict"] != V_VERIFIED for bd in boundaries):
+            spv_why.append("a window or straddle not verified")
+        if settings_reasons:
+            spv_why.append("settings")
+        if chain_reasons:
+            spv_why.append("chain")
+        if self.trace is None:
+            spv_why.append("no accepted scored feed")
+        if flags["one_key"] or flags["key_change"]:
+            spv_why.append("device key")
+        if cov.get("race_s") is None or cov.get("insufficient") or \
+                cov.get("not_covered_s"):
+            spv_why.append("not covered")
+        if race_reasons:
+            spv_why.append("race not covered")
+        lines = {bd["line"] for bd in boundaries}
+        if "start" not in lines:
+            spv_why.append("start unbounded")
+        if "finish" not in lines or finish.get("finish") == "unbounded":
+            spv_why.append("finish unbounded")
+        spv = not spv_why
+        return {
+            "receipt": RECEIPT_SCHEMA, "race": s.race.race,
+            "entrant": st.cfg.id, "mode": s.trust.mode,
+            "preliminary": pending,
+            "policy": {"race": {"name": p.name, "version": p.version},
+                       "trust": None if s.trust.policy is None else
+                       {"name": s.trust.policy.name,
+                        "version": s.trust.policy.version,
+                        "digest": s.trust.policy.digest().hex()},
+                       "values": p.to_obj()},
+            "origin": {"obtained_from": feed.input.obtained_from,
+                       "produced_as": feed.input.produced_as,
+                       "accepted": self.trace is not None,
+                       "refused": feed.refused,
+                       "method": None if feed.header is None
+                       else feed.header.method,
+                       "scored_power_verified": spv,
+                       "not_scored_power_verified": spv_why},
+            "challenge": [{"session": r.index,
+                           "preimage": r.preimage.decode("utf-8"),
+                           "context_hash": r.context_hash.hex(),
+                           "channel": st.cfg.power_channel.to_obj()}
+                          for r in st.sessions],
+            "trust": None if st.chain is None else st.chain.to_obj(),
+            "sessions": [self.session_summary(r) for r in st.sessions],
+            "chains": [{"key": c.fp.hex(), "boot": c.boot,
+                        "points": len(c.points), "notes": c.notes,
+                        "revoked_after": revoked[c.fp.hex()]}
+                       for c in chains],
+            "ready": ready,
+            # R116: the "no provenance" verdict (12.3.13) while it stands.
+            "provenance": {"verdict": V_NO_PROVENANCE
+                           if st.no_provenance_standing else None,
+                           "at": st.no_provenance_at
+                           if st.no_provenance_standing else None},
+            "coverage": cov,
+            "energy_coverage": self.energy_coverage(),
+            "calibration": cal,
+            "settings": {"spans": [sp for sv in settings
+                                   for sp in sv["spans"]],
+                         "excluded_s": round(excluded_s, 3),
+                         "fields": fields_out},
+            "intervals": intervals,
+            "windows": windows,
+            "boundaries": boundaries,
+            "segments": segments,
+            "decisive": decisive,
+            "mismatch_at": mism,
+            "alignment_resets": resets,
+            "window_coverage": {"holds": not coverage_violations,
+                                "violations": coverage_violations},
+            "line_residuals": self.line_residuals(boundaries, segments),
+            "detectable_j": {"windows": det, "boundary_windows": bdet},
+            "power_curve": self.power_curve(chains, settings),
+            "finish": finish,
+            "reboots": list(st.reboots),
+            "outages": [list(x) for x in st.outages],
+            "flags": flags,
+            "eligibility": {"eligible": eligible, "chain": chain_reasons,
+                            "settings": settings_reasons,
+                            "energy": energy_reasons, "unscored": unscored,
+                            "coverage": None if cov.get("race_s") is None
+                            else "not verified: coverage insufficient"
+                            if cov["insufficient"] else "sufficient",
+                            "start": start_reasons,
+                            "race": race_reasons,
+                            "one_key": flags["one_key"]},
+            "counts": dict(st.stats),
+            "feed_counts": dict(feed.stats),
+            "evidence": self.evidence(),
+        }
+
+    def line_residuals(self, boundaries, segments) -> list:
+        """R140 (accepted residual for M1): per line (gun, each
+        intermediate line, finish), the most verified energy that can lie
+        on its far side (far_max_j), which a scored stream may move across
+        it unseen; per segment the sum is on the segment row. Every line
+        the race defines is listed: one with no judged straddle is
+        unbounded (null); a line judged in more than one chain takes the
+        largest."""
+        a, b = self.race_span()
+        out = {}
+        if a is not None:
+            out[("start", a)] = None
+        for x in self.s.race.lines:
+            out[("intermediate", x)] = None
+        if b is not None:
+            out[("finish", b)] = None
+
+        def put(key, v):
+            if v is not None:
+                out[key] = v if out.get(key) is None else max(out[key], v)
+            else:
+                out.setdefault(key, None)
+        for bd in boundaries:
+            put((bd["line"], bd["at"]), bd.get("far_max_j"))
+        lines = set(self.s.race.lines)
+        for row in segments:
+            for bd in row.get("straddles", []):
+                if bd["at"] in lines:
+                    put(("intermediate", bd["at"]), bd.get("far_max_j"))
+        return [{"line": k[0], "at": k[1], "far_max_j": v}
+                for k, v in sorted(out.items(), key=lambda x: x[0][1])]
+
+    def _clip(self, c, sp, a, b) -> float:
+        """Excluded time in race time, at its widest placement (fails
+        closed: more excluded time, never less)."""
+        q = c.points[0]
+        if q.lo is None:
+            return (sp["to_d"] - sp["from_d"]) / 64
+        t0 = sp["from_d"] * US_PER_C64 + q.lo
+        t1 = sp["to_d"] * US_PER_C64 + q.hi
+        if a is not None:
+            t0 = max(t0, a)
+        if b is not None:
+            t1 = min(t1, b)
+        return max(0, t1 - t0) / US
+
+    def revoked_after(self, chain: Chain):
+        """12.2.9, R93: revocations and root validity judged on race time,
+        per certificate, for the intervals that certificate served. The
+        chain is checked at the start of what it served and at every
+        revocation effective time and root validity edge inside it; the
+        server time from which it is rejected, or None. With no gun the
+        span is the chain's own."""
+        race = self.s.race
+        a, b = self.race_span()
+        pts = chain.points
+        a = a if a is not None else pts[0].place("lo")
+        b = b if b is not None else pts[-1].place("hi") or self.now
+        if a is None:
+            return None
+        try:
+            cert = pv.Certificate.decode(chain.cert)
+        except pv.MalformedError:
+            return a
+        times = [a]
+        tr = self.s.trust
+        for _k, eff, _i, _ap in tr.revocations.entries_for(
+                cert.manufacturer_id):
+            times.append((eff - race.unix_at_zero) * US)
+        for pin in tr.pins:
+            times.append((pin.not_before - race.unix_at_zero) * US)
+            times.append((pin.not_after + 1 - race.unix_at_zero) * US)
+        for t in sorted(set(times)):
+            if not a <= t <= b:
+                continue
+            ch = tr.check_chain(chain.cert, max(0, race.unix_s(t)),
+                                serving=self.st.cfg.channel.channel_id())
+            if not ch.accepted:
+                return t
+        return None
+
+    def chain_reasons(self, chains, revoked, flags) -> list:
+        """The trust layer's eligibility (12.2.9) for the chain and the
+        opening statement. A recoverable vouch bit costs its span, not the
+        ride (12.2.7), so the trust layer's "exclude" reason is not one.
+        R93: a device key change is ineligible in competition mode."""
+        st = self.st
+        if st.chain is None:
+            return ["no accepted certificate"]
+        r = next((x for x in st.sessions if x.vs.opening is not None), None)
+        stmt = None
+        if r is not None and r.opening_obj is not None:
+            stmt = trust.check_statement(
+                r.vs.cert, st.cfg.channel.channel_id(), pv.STATEMENT_OPEN,
+                r.opening_obj, verifier_pub_xy=r.vs.verifier_xy,
+                context_hash=r.vs.context_hash)
+        out = [x for x in self.s.trust.eligibility(st.chain, stmt)
+               if not x.endswith("-" + trust.VOUCH_EXCLUDE) and
+               not (self.p.accept_standing_vouch and
+                    x.endswith("-" + trust.VOUCH_REFUSE))]
+        if any(v is not None for v in revoked.values()):
+            out.append(V_REVOKED)
+        if flags["key_change"] and self.s.trust.competition:
+            out.append("device key changed")
+        return out
+
+    def ready(self) -> dict:
+        at = [r.ready_at for r in self.st.sessions if r.ready_at is not None]
+        gun = self.s.race.gun_us
+        if not at:
+            return {"ready": False, "at": None,
+                    "before_gun": None if gun is None else False}
+        first = min(at)
+        r = next(x for x in self.st.sessions if x.ready_at == first)
+        return {"ready": True, "at": first,
+                "u_us": r.vs.mapping.u_us(first),
+                "before_gun": None if gun is None else first <= gun}
+
+    def energy_coverage(self) -> list:
+        """12.2.6 missing close: energy verified up to the last valid
+        checkpoint, the tail unverified."""
+        out = []
+        for r in self.st.sessions:
+            vs = r.vs
+            if vs.opening is None:
+                continue
+            out.append({"session": r.index,
+                        "verified_to_tick": vs.checkpoints[-1].tick
+                        if vs.checkpoints else None,
+                        "close": vs.close is not None,
+                        "tail_unverified": vs.close is None,
+                        "ride_total_j": vs.ride_total()})
+        return out
+
+    def finish_view(self, chains) -> dict:
+        """A finish is bounded only by a latch after the line: the final
+        page, or a checkpoint if the close never arrives (12.2.7). R91: a
+        verified close bounds the finish; the final page's own status is a
+        separate field."""
+        t = self.st.finished
+        if t is None:
+            return {"crossing": None}
+        sent = {r.index: r.close_sent_at for r in self.st.sessions}
+        closes = [r for r in self.st.sessions if r.vs.close is not None]
+        final = closes[-1].vs.finish() if closes else None
+        after = [q for c in chains for q in c.points
+                 if (q.kind in ("final", "close") and
+                     sent.get(q.session) is not None and
+                     sent[q.session] >= t) or
+                 (q.place("lo") is not None and q.place("lo") >= t)]
+        if after:
+            q = after[0]
+            if q.kind == "final":
+                fin = "verified"
+            elif q.kind == "close":
+                fin = "verified (bounded by close)"
+            else:
+                fin = "bounded by a checkpoint"
+            return {"crossing": t, "bounded_by": q.kind, "finish": fin,
+                    "final_page": final}
+        # R115 (amended, fail closed): unverified from the last point not
+        # certainly after the line, at its LOW placement (the longest span
+        # it allows), to the line, however long, never just T; with no
+        # such point, from the gun.
+        ls = [q.place("lo") for c in chains for q in c.points]
+        ls = [x for x in ls if x is not None and x < t]
+        frm = max(ls) if ls else self.s.race.gun_us
+        span_s = 0.0 if frm is None else max(0, t - frm) / US
+        return {"crossing": t, "bounded_by": None, "finish": "unbounded",
+                "final_page": final, "unverified_from": frm,
+                "unverified_s": round(span_s, 3),
+                "max_hidden_j": round(self.p.boundary_ceiling_w * span_s,
+                                      1)}
+
+    def flags(self, chains) -> dict:
+        """12.2.9 one device key, one entrant, from the key usage the server
+        recorded as checkpoints arrived (never from receipt order); R93 a
+        device key change; the reboot flag (12.2.6)."""
+        st = self.st
+        keys = []
+        for r in st.sessions:
+            if r.vs.opening is not None:
+                k = r.vs.cert.public_key
+                if k not in keys:
+                    keys.append(k)
+        out = {"one_key": [], "reboot": bool(st.reboots),
+               "key_change": [pv.key_fingerprint(k).hex() for k in keys]
+               if len(keys) > 1 else []}
+        for key in keys:
+            for f in self.s.event.flags(pv.key_fingerprint(key),
+                                        self.s.race.race, st.cfg.id):
+                if f not in out["one_key"]:
+                    out["one_key"].append(f)
+        return out
+
+    def session_summary(self, r: SessionRecord) -> dict:
+        vs = r.vs
+        return {"index": r.index, "slot": vs.slot, "state": vs.state,
+                "ended": r.ended, "verdict": vs.verdict(),
+                "closure": "closed" if vs.close is not None
+                else V_LATE_CLOSE if r.late_close_at is not None
+                else V_NO_CLOSURE,
+                "late_close_at": r.late_close_at,
+                "opened_at": r.opened_at, "ready_at": r.ready_at,
+                "checkpoints": len(vs.checkpoints), "f_used": vs.f_used,
+                "r_used": vs.budget.used,
+                "close_verified_at": r.close_verified_at,
+                "final_page": vs.finish(),
+                "release_sent_at": r.release_sent_at,
+                "refused": r.refused,
+                "key": None if vs.cert is None else
+                pv.key_fingerprint(vs.cert.public_key).hex(),
+                "boot_counter": None if vs.opening is None
+                else vs.opening.manifest.boot_counter,
+                "unresolved": vs.unresolved_pages}
+
+    def evidence(self) -> dict:
+        """12.2.9: what was signed but never sent, for a third party."""
+        st = self.st
+        return {"certificate": None if st.cert_bytes is None
+                else st.cert_bytes.hex(),
+                "batch": None if st.chain is None or st.chain.batch is None
+                else st.chain.batch.encode().hex(),
+                "sessions": [{"certificate": None if r.vs.cert is None
+                              else r.vs.cert.encode().hex(),
+                              "opening": None if r.opening_obj is None
+                              else r.opening_obj.hex(),
+                              "close": None if r.close_obj is None
+                              else r.close_obj.hex(),
+                              "verifier_pub": r.vs.verifier_xy.hex(),
+                              "context_hash": r.context_hash.hex(),
+                              "preimage": r.preimage.decode("utf-8"),
+                              "serving": st.cfg.channel.to_obj(),
+                              "sibling": None if r.vs.opening is None
+                              else r.vs.opening.manifest.sibling.encode()
+                              .hex()}
+                             for r in st.sessions]}
+
+
+def _receipt(self, eid: str, now: int | None = None) -> dict:
+    """The receipt for one entrant (12.2.8): a pure function of what the
+    server holds."""
+    return _Judge(self, self.entrants[eid],
+                  self.now if now is None else now).receipt()
+
+
+RaceServer.receipt = _receipt
