@@ -12,7 +12,9 @@
  *                        the class 3 configuration (12.1.4, 12.1.5): the
  *                        settings record's time and distance column, the
  *                        vouch floor and the fixed source (R107), firmware
- *                        id variant 3 (R108), no sibling.
+ *                        id variant 3 (R108), no sibling, the reported-speed
+ *                        kind by source (R153); and the legacy distance of
+ *                        treadmill_state.c against the signed one (R151).
  *   prov_treadmill_node  apps/common/prov_glue.c with that configuration,
  *                        against the node port and the fake crypto backend,
  *                        on a treadmill FE-C master (equipment type 19,
@@ -56,6 +58,7 @@
 
 #include "prov_glue.h"
 #include "treadmill_prov.h"
+#include "treadmill_state.h"
 
 #define TICK 65536u
 #define S    32768u
@@ -228,12 +231,13 @@ static void t_hook(const struct radiant_profile_energy *e,
 }
 
 /* 12.1.5's time and distance column, in the record a verifier decodes: kind
- * 2 for the simulator's source 10 (ruling R153), the belt gain at unity (factory), right gain 0xFFFF and crank 0xFF with
- * status 2 for both, no calibration (state 0, age unavailable), dev_norm,
- * its threshold and the epoch reference at their fixed values, epoch 0 from
- * tick 0. The same column as examples.md's treadmill manifest, except its
- * calibration state (that example declares a factory calibration, method 1;
- * this machine performs none). */
+ * 2 for the simulator's source 10 (ruling R153), the belt gain at unity
+ * (factory), right gain 0xFFFF and crank 0xFF with status 2 for both, no
+ * calibration (state 0, age unavailable), dev_norm, its threshold and the
+ * epoch reference at their fixed values, epoch 0 from tick 0. The same
+ * column as examples.md's treadmill manifest, except its kind (that example
+ * is belt measured, source 9, kind 0) and its calibration state (it declares
+ * a factory calibration, method 1; this machine performs none). */
 ZTEST(prov_treadmill, test_cfg_is_the_time_and_distance_column)
 {
 	static const uint8_t want_settings[19] = {
@@ -356,6 +360,58 @@ ZTEST(prov_treadmill, test_the_latch_takes_centimetres_at_each_boundary)
 		zassert_equal(tlatched[i].settings[RADIANT_PROFILE_PROV_SET_KIND], 2u,
 			      "source 10 latches kind 2 (R153)");
 	}
+}
+
+/* Ruling R151: the legacy page 16 distance and the signed distance come
+ * from the same measured update. apps/treadmill's node tick reads the device
+ * clock once, credits the accumulator over (last, now] and hands the state
+ * the same interval in milliseconds of that clock (node_clock_ms(), absolute
+ * and so telescoping). Driven the same way here, through the real
+ * treadmill_state.c, over a run of jittered ticks and speed steps: the
+ * state's distance_mm / 10 tracks the accumulator's centimetres, within
+ * 2 cm plus what a speed step can move across a millisecond boundary
+ * (|dv| x 1 ms per step). */
+ZTEST(prov_treadmill, test_legacy_distance_tracks_the_signed_one)
+{
+	static struct treadmill_state st;
+	uint64_t now = 777u;
+	uint64_t ms_prev = (now * 1000u) / S;
+	uint64_t bound_um = 20000u; /* 2 cm */
+	uint32_t prev_speed = 0u;
+
+	rng_state = 0x5151u;
+	treadmill_state_init(&st);
+	radiant_profile_energy_init(&tacc);
+	zassert_ok(radiant_profile_energy_start(&tacc, now));
+	treadmill_prov_distance_init(&tcarry);
+	for (uint32_t i = 0u; i < 36000u; i++) {
+		uint64_t ms;
+		int64_t diff_um;
+
+		if (i % 300u == 0u) {
+			treadmill_state_set_speed(&st, rnd() % 6000u);
+			bound_um += (uint64_t)((st.belt_speed_mm_s > prev_speed)
+						       ? st.belt_speed_mm_s - prev_speed
+						       : prev_speed - st.belt_speed_mm_s);
+			prev_speed = st.belt_speed_mm_s;
+		}
+		now += NODE_TICK + rnd() % 983u;
+		ms = (now * 1000u) / S;
+		/* The node tick's order: the accumulator, then the state. */
+		zassert_ok(treadmill_prov_distance_update(&tcarry, &tacc, st.belt_speed_mm_s,
+							  now));
+		treadmill_state_tick(&st, (uint32_t)(ms - ms_prev));
+		ms_prev = ms;
+		diff_um = (int64_t)st.distance_mm * 1000 -
+			  (int64_t)radiant_profile_energy_joules(&tacc) * 10000;
+		if (diff_um < 0) {
+			diff_um = -diff_um;
+		}
+		zassert_true((uint64_t)diff_um <= bound_um,
+			     "tick %u: page 16 distance %llu mm, signed %u cm", i,
+			     (unsigned long long)st.distance_mm, radiant_profile_energy_joules(&tacc));
+	}
+	zassert_true(st.distance_mm > 100000u, "a run worth comparing");
 }
 
 /* Ruling R153 (R104 by analogy): the reported-speed kind follows the
@@ -930,6 +986,15 @@ ZTEST(prov_treadmill_node, test_a_session_on_fec_carries_centimetres)
 	zassert_true(pt_obj_done(&o), "the signed close");
 	zassert_true(have_final, "the close's final page");
 	zassert_equal(o.b[0], 3u, "class 3 in the close's manifest");
+	/* 12.1.11's close tail for the time and distance class: slot 0, its
+	 * dev_norm range never available (low and high -128, the unavailable
+	 * flag set: the class fixes dev_norm at -128), and vouch since open the
+	 * simulator's floor alone. */
+	zassert_equal(o.b[54], 0u, "session byte: slot 0, reserved bits clear");
+	zassert_equal(o.b[59], 0x80u, "lowest dev_norm since open: never available");
+	zassert_equal(o.b[60], 0x80u, "highest dev_norm since open: never available");
+	zassert_equal(o.b[61], 0x01u, "flags: dev_norm unavailable since open");
+	zassert_equal(o.b[62], RADIANT_PROFILE_PROV_VOUCH_SIMULATED, "vouch since open");
 	tick = o.b[19] | (o.b[20] << 8) | (o.b[21] << 16) | ((uint32_t)o.b[22] << 24);
 	accm = o.b[23] | (o.b[24] << 8) | (o.b[25] << 16) | ((uint32_t)o.b[26] << 24);
 	dt = o.b[55] | (o.b[56] << 8) | (o.b[57] << 16) | ((uint32_t)o.b[58] << 24);
