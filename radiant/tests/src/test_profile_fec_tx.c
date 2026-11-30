@@ -1441,6 +1441,63 @@ ZTEST(radiant_profile_fec_tx, test_page_54_on_request_carries_the_configured_cap
 				      RADIANT_PROFILE_FEC_CAP_SIMULATION);
 }
 
+ZTEST(radiant_profile_fec_tx, test_slot3_alternates_pending_replies_across_common_pages)
+{
+	struct radiant_profile_fec_tx tx;
+	uint8_t body[8];
+	uint8_t request[8];
+	unsigned int copies = 0u;
+
+	init_trainer_master(&tx);
+	/* The last two normal slot 3s before the common group are 53 and 58.
+	 * Start with an initial tie at 53, then keep status pending. */
+	for (unsigned int i = 0u; i < 53u; i++) {
+		zassert_not_equal(radiant_profile_fec_tx_next(&tx, body),
+				  RADIANT_PROFILE_SLOT_IDLE);
+	}
+	page70(request, RADIANT_PROFILE_FEC_PAGE_CAPABILITIES, 3u,
+	       RADIANT_PROFILE_FEC_REQUEST_CMD_DATA_PAGE);
+	zassert_equal(radiant_profile_fec_tx_handle_request(&tx, request), 0);
+
+	for (unsigned int i = 53u; i <= 93u; i++) {
+		static const uint8_t regular[] = { 16u, 16u, 25u, 25u, 17u };
+		uint8_t expected = regular[i % ARRAY_SIZE(regular)];
+		enum radiant_profile_slot_kind kind = RADIANT_PROFILE_SLOT_DATA;
+
+		radiant_profile_fec_tx_command_answered(&tx,
+			RADIANT_PROFILE_FEC_PAGE_TRACK_RESISTANCE, (uint8_t)i,
+			RADIANT_PROFILE_FEC_CMD_STATUS_PASS, NULL);
+		switch (i) {
+		case 58u:
+		case 73u:
+		case 83u:
+			expected = RADIANT_PROFILE_FEC_PAGE_CAPABILITIES;
+			break;
+		case 63u:
+			expected = RADIANT_PROFILE_COMMON_PAGE_80;
+			kind = RADIANT_PROFILE_SLOT_COMMON_80;
+			break;
+		case 64u:
+			expected = RADIANT_PROFILE_COMMON_PAGE_81;
+			kind = RADIANT_PROFILE_SLOT_COMMON_81;
+			break;
+		default:
+			if (i % ARRAY_SIZE(regular) == 3u) {
+				expected = RADIANT_PROFILE_FEC_PAGE_CMD_STATUS;
+			}
+			break;
+		}
+		zassert_equal(radiant_profile_fec_tx_next(&tx, body), kind, "message %u", i);
+		zassert_equal(body[0], expected, "message %u", i);
+		if (body[0] == RADIANT_PROFILE_FEC_PAGE_CAPABILITIES) {
+			copies++;
+		} else if (body[0] == RADIANT_PROFILE_FEC_PAGE_CMD_STATUS) {
+			zassert_equal(body[2], i, "latest status at message %u", i);
+		}
+	}
+	zassert_equal(copies, 3u);
+}
+
 /*
  * F2 across builds (docs/radiant-security.md 12.3.11): a device with
  * provenance compiled in and no client attached transmits exactly what it
@@ -1456,7 +1513,7 @@ ZTEST(radiant_profile_fec_tx, test_page_54_on_request_carries_the_configured_cap
  * scenario and say so in the commit; the provenance scenario must then agree
  * without a change of its own.
  */
-#define FEC_TRACE_DIGEST 0x50083c81u
+#define FEC_TRACE_DIGEST 0x3c7b63bdu
 
 static uint32_t fnv1a(uint32_t h, const uint8_t *p, size_t n)
 {

@@ -737,6 +737,37 @@ static uint8_t fec_specific_page(const struct radiant_profile_fec_tx *tx)
 		       : RADIANT_PROFILE_FEC_PAGE_TREADMILL;
 }
 
+/* With only the two FE-C reply classes eligible, give a tie to the class
+ * whose previous turn was earlier. */
+static bool fec_slot3_choose_status(const struct radiant_profile_fec_tx *tx)
+{
+	return tx->status_pending &&
+	       (tx->on_request_left == 0u || !tx->slot3_last_reply_was_status);
+}
+
+static int fec_slot3_reply(struct radiant_profile_fec_tx *tx, uint8_t *body,
+			   bool status)
+{
+	uint8_t page = status ? RADIANT_PROFILE_FEC_PAGE_CMD_STATUS : tx->on_request_page;
+	int rc = fec_encode_page(tx, page, body);
+
+	if (rc == 0) {
+		if (status) {
+			tx->status_pending = false;
+		} else {
+			tx->on_request_left--;
+		}
+		tx->slot3_last_reply_was_status = status;
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+		if (tx->have_ext) {
+			tx->slot3_last = status ? RADIANT_PROFILE_FEC_TX_CLASS_STATUS
+						: RADIANT_PROFILE_FEC_TX_CLASS_REQUEST;
+		}
+#endif
+	}
+	return rc;
+}
+
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 /*
  * Slot 3 shared between page 71, the on-request page and the provenance
@@ -747,8 +778,7 @@ static uint8_t fec_specific_page(const struct radiant_profile_fec_tx *tx)
  *
  *   F2  The client is asked first, so this slot knows whether provenance is
  *       pending. When it is not (claim() false, or a body this seam refuses),
- *       the slot is chosen exactly as with no client: page 71, then the
- *       on-request page, then the equipment page.
+ *       the slot uses the same two-way arbitration as with no client.
  *   F3  When it is, the slot goes to the first pending class after the one
  *       that took the previous available slot 3, cyclically page 71,
  *       on-request, provenance. A slot 3 nobody took (the equipment page)
@@ -770,7 +800,6 @@ static int fec_slot3_shared(struct radiant_profile_fec_tx *tx, uint8_t *body,
 	bool    pending[RADIANT_PROFILE_FEC_TX_CLASSES];
 	bool    prov;
 	uint8_t take = RADIANT_PROFILE_FEC_TX_CLASSES;
-	int     rc;
 
 	pending[RADIANT_PROFILE_FEC_TX_CLASS_STATUS] = tx->status_pending;
 	pending[RADIANT_PROFILE_FEC_TX_CLASS_REQUEST] = (tx->on_request_left != 0u);
@@ -787,7 +816,7 @@ static int fec_slot3_shared(struct radiant_profile_fec_tx *tx, uint8_t *body,
 
 	if (!prov) {
 		/* F2: the provenance-off order. */
-		if (pending[RADIANT_PROFILE_FEC_TX_CLASS_STATUS]) {
+		if (fec_slot3_choose_status(tx)) {
 			take = RADIANT_PROFILE_FEC_TX_CLASS_STATUS;
 		} else if (pending[RADIANT_PROFILE_FEC_TX_CLASS_REQUEST]) {
 			take = RADIANT_PROFILE_FEC_TX_CLASS_REQUEST;
@@ -813,21 +842,11 @@ static int fec_slot3_shared(struct radiant_profile_fec_tx *tx, uint8_t *body,
 	switch (take) {
 	case RADIANT_PROFILE_FEC_TX_CLASS_STATUS:
 		*handled = true;
-		tx->status_pending = false;
-		rc = fec_encode_page(tx, RADIANT_PROFILE_FEC_PAGE_CMD_STATUS, body);
-		if (rc == 0) {
-			tx->slot3_last = RADIANT_PROFILE_FEC_TX_CLASS_STATUS;
-		}
-		return rc;
+		return fec_slot3_reply(tx, body, true);
 
 	case RADIANT_PROFILE_FEC_TX_CLASS_REQUEST:
 		*handled = true;
-		rc = fec_encode_page(tx, tx->on_request_page, body);
-		if (rc == 0) {
-			tx->on_request_left--;
-			tx->slot3_last = RADIANT_PROFILE_FEC_TX_CLASS_REQUEST;
-		}
-		return rc;
+		return fec_slot3_reply(tx, body, false);
 
 	case RADIANT_PROFILE_FEC_TX_CLASS_EXT:
 		*handled = true;
@@ -892,10 +911,9 @@ static void fec_ext_settle(struct radiant_profile_fec_tx *tx, bool transmitted)
  *     "at least once every 5 messages" holds no matter what pre-empts;
  *   - slot 4 is the pages 17/18 budget, which is 20 messages and already
  *     spends 10 of them.
- * The cost is latency: a command answered just after slot 3 waits up to nine
- * messages (~2.25 s at 4 Hz) for the next one, and in a common group slot 3 is
- * the page 80. That is a deliberate trade of promptness for an interleave a
- * head unit will not complain about.
+ * A lone pending reply takes the next available slot 3. Under contention,
+ * each FE-C reply class gets a turn within two available slots (three when
+ * provenance is pending). In a common group slot 3 carries page 80.
  *
  * With CONFIG_RADIANT_SEC_PROVENANCE and a client attached
  * (radiant_profile_fec_tx_set_ext()), provenance is a third class on the same
@@ -918,7 +936,7 @@ static int fec_data_page(uint8_t page, uint8_t counter, uint8_t *body,
 
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 	/* With a provenance client attached, slot 3 is shared three ways
-	 * (fec_slot3_shared()); with none, the block below, untouched. */
+	 * (fec_slot3_shared()); with none, use the two FE-C classes below. */
 	if (tx->group_slot == 3u && tx->have_ext) {
 		bool handled = false;
 		int  rc = fec_slot3_shared(tx, body, &handled);
@@ -930,18 +948,11 @@ static int fec_data_page(uint8_t page, uint8_t counter, uint8_t *body,
 	} else
 #endif
 	if (tx->group_slot == 3u) {
-		if (tx->status_pending) {
-			tx->status_pending = false;
-			return fec_encode_page(tx, RADIANT_PROFILE_FEC_PAGE_CMD_STATUS,
-					       body);
+		if (fec_slot3_choose_status(tx)) {
+			return fec_slot3_reply(tx, body, true);
 		}
 		if (tx->on_request_left != 0u) {
-			int rc = fec_encode_page(tx, tx->on_request_page, body);
-
-			if (rc == 0) {
-				tx->on_request_left--;
-			}
-			return rc;
+			return fec_slot3_reply(tx, body, false);
 		}
 	}
 
@@ -995,7 +1006,7 @@ int radiant_profile_fec_tx_init(struct radiant_profile_fec_tx *tx,
 	tx->rotation[0] = RADIANT_PROFILE_FEC_PAGE_GENERAL;
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 	/* As if provenance took the last slot 3, so the first round robin
-	 * starts at page 71 - the provenance-off order. */
+	 * starts at page 71. */
 	tx->slot3_last = RADIANT_PROFILE_FEC_TX_CLASS_EXT;
 #endif
 

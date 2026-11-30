@@ -5223,10 +5223,11 @@ messages are transmitted after it becomes pending and before it is sent.
   page. A provenance page appears only in an available slot 3, where it
   replaces the equipment page as page 71 does. Every FE-C interleave minimum
   then holds with every available slot 3 taken.
-- **F2, unchanged when idle.** While provenance has nothing pending, slot 3 is
-  chosen exactly as with provenance off (page 71 first, then on-request), so a
-  device with provenance compiled in and no verifier transmits exactly as one
-  with it compiled out.
+- **F2, two-way sharing when idle.** While provenance has nothing pending, a
+  sole FE-C reply gets the next available slot 3. If both replies are pending,
+  the slot goes to the class that took the earlier turn, with page 71 winning
+  the initial tie. Track the last FE-C reply independently of provenance so a
+  device with no verifier transmits exactly as one with provenance compiled out.
 - **F3, round robin while provenance is pending.** Each available slot 3 goes
   to the first pending class after the class that took the previous available
   slot 3, in the cyclic order page 71, on-request, provenance. A slot whose
@@ -5245,13 +5246,14 @@ messages are transmitted after it becomes pending and before it is sent.
   write the radio refuses is rewritten with that slot's own page before the
   next message leaves, so a refused slot 4 never repeats slot 3's provenance
   page.
-- **F4, page 71's bound.** Page 71 waits at most 14 messages, not counting the
-  five messages of an intervening common-page group (so at most 19 when one
-  intervenes). Proof: in the worst case it becomes pending just after an
-  available slot 3; the next available slots 3 are 5, 10 and 15 messages later;
-  by F3 the other two classes take at most the first two, so page 71 goes in
-  the 15th message, after 14. With provenance idle, F2 sends it in the next
-  available slot 3 (at most 4 waiting messages, plus a common group).
+- **F4, FE-C reply bounds.** Each continuously pending FE-C reply class waits
+  at most 14 messages, plus five for an intervening common-page group. In the
+  worst case it becomes pending just after an available slot 3. The next
+  available slots 3 are 5, 10 and 15 messages later.
+  by F3 the other two classes take at most the first two, so the reply goes in
+  the 15th message, after 14. With provenance idle, F2 gives each reply class
+  at most 9 waiting messages under contention and 4 when it is the sole pending
+  class, plus five for an intervening common group in either case.
 - **F5, provenance's share.** While provenance is pending it gets at least one
   of every three consecutive available slots 3 (F3). Under a controller
   commanding about once every 1.3 s (Zwift, measured 2026-11-28) page 71 is
@@ -5261,10 +5263,10 @@ messages are transmitted after it becomes pending and before it is sent.
   second (provisional), counted as `sum over sessions of 1 / 2^(c+1)`. A
   session at T = 2 s needs 12.5 % of slots, more than FE-C can give under 1 Hz
   commands.
-- **Costs** (FE-C serving only): page 71's worst wait rises from 4
-  messages (9, 2.25 s, across a common-page group) to 14 messages (3.5 s; 19,
-  4.75 s, across a common-page group) while provenance is pending; a verifier's acknowledged frames collide
-  with a second controller's about one time in four, and Zwift does not retry
+- **Costs** (FE-C serving only): under contention, page 71's worst wait rises
+  from 9 messages (14 across a common-page group) to 14 messages (19 across a
+  common-page group) while provenance is pending. A verifier's acknowledged
+  frames collide with a second controller's about one time in four, and Zwift does not retry
   a command. Under frequent commands while provenance is pending, some page 71
   statuses are superseded by the next command before they are sent: the same
   single status slot as with provenance off, only with a longer wait.

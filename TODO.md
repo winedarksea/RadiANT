@@ -746,4 +746,6 @@ group.
   `.github/dependabot.yml` (github-actions, monthly, grouped) added. Open:
   the lychee binary checksum.
 
+- A lost Matter endpoint allocation record can prevent adding sensors even after a Matter factory reset. Recovery requires clearing the settings partition. Device provenance defaults on in the separate trainer simulator and power meter, with hardware timing and the raised flash budgets still provisional. [Matter recovery (line 90)](C:/Users/Colin/ant_dongle/apps/dongle_thread/src/matter/README.md:90) · [Provenance decision (line 66)](C:/Users/Colin/ant_dongle/docs/decisions/0026-device-provenance-decision-gate.md:66) · [Flash budgets (line 2902)](C:/Users/Colin/ant_dongle/.github/workflows/release.yml:2902)
+
 - Concerned that the device provenance (verified power for virtual racing) cuts power data transmission to too low
