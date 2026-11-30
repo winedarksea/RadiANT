@@ -3347,6 +3347,67 @@ class _Judge:
 
     # ── coverage, curve, calibration ─────────────────────────────────────
 
+    def race_points(self, chain: Chain) -> int:
+        """The chain's judged race points: those certainly inside the race
+        span (R92), as the sliding windows take them."""
+        a, b = self.race_span()
+        pts = chain.points
+        s0, e0 = 0, len(pts) - 1
+        if a is not None:
+            s0 = self.first_after(pts, a)
+            if s0 is None:
+                return 0
+        if b is not None:
+            e0 = self.last_before(pts, b)
+            if e0 is None:
+                return 0
+        return max(0, e0 - s0 + 1)
+
+    def overlaps_race(self, chain: Chain) -> bool:
+        """The chain's points reach into the race span (on the generous
+        side of their placement, so a chain that might cover race time
+        counts)."""
+        a, b = self.race_span()
+        q0, q1 = chain.points[0], chain.points[-1]
+        lo = q0.place("lo") if q0.place("lo") is not None else q0.arrival
+        hi = q1.place("hi") if q1.place("hi") is not None else q1.arrival
+        return (a is None or hi > a) and (b is None or lo < b)
+
+    def session_cover(self) -> dict:
+        """R154: race time covered by sessions. A session (verified opening,
+        not denied, clock in policy) exists, for certain, from its first
+        point's latest placement to its last point's earliest, or to now
+        while it is live. Time with no session at all, including between a
+        close and a rejoin, is not covered whatever a bridge credits."""
+        a, b = self.race_span()
+        if a is None:
+            return {"not_covered_s": None, "spans": []}
+        end = b if b is not None else self.now
+        spans = []
+        for r in self.st.sessions:
+            vs = r.vs
+            if vs.opening is None or vs.verdict() in (ver.VERDICT_DENIED,
+                                                      ver.VERDICT_CLOCK):
+                continue
+            pts = self.session_points(r)
+            x = pts[0].place("hi") if pts else None
+            x = r.opened_at if x is None else x
+            y = pts[-1].place("lo") if pts else None
+            y = x if y is None else y
+            if vs.close is None and r.ended is None and vs.state != "ended":
+                y = max(y, self.now)
+            if x is not None and y > x:
+                spans.append([x, y])
+        cov, cur = 0, a
+        for x, y in sorted(spans):
+            x, y = max(x, cur), min(y, end)
+            if y > x:
+                cov += y - x
+                cur = y
+        nc = max(0, end - a - cov)
+        return {"not_covered_s": nc / US, "spans": spans,
+                "insufficient": nc >= self.p.eligibility_threshold_s * US}
+
     def coverage(self, chains) -> dict:
         """12.2.6: race time with no verified session is "not covered"; at
         the eligibility threshold the ride is "not verified: coverage
@@ -3601,6 +3662,19 @@ class _Judge:
                 intervals.append(iv)
         cov = self.coverage(chains)
         a, b = self.race_span()
+        # R154: thin race evidence fails closed. A chain reaching into the
+        # race with fewer than two judged race points has no window judged
+        # (so neither the energy nor the R124 invariant was checked), and
+        # race time with no session at all is not covered whatever a bridge
+        # credits: both make the ride not eligible ("race not covered").
+        thin = [c.fp.hex()[:16] for c in chains
+                if self.overlaps_race(c) and self.race_points(c) < 2]
+        scov = self.session_cover()
+        cov["session_not_covered_s"] = scov["not_covered_s"]
+        cov["thin_chains"] = thin
+        race_reasons = []
+        if thin or scov.get("insufficient"):
+            race_reasons.append("race not covered")
         excluded_s = sum(self._clip(c, sp, a, b)
                          for c, sv in zip(chains, settings)
                          for sp in sv["spans"])
@@ -3656,13 +3730,22 @@ class _Judge:
         if self.trace is None:
             energy_reasons.append("no accepted scored feed" + (
                 ": " + feed.refused if feed.refused else ""))
+        # R154: a straddle "mismatch" (race-side scored energy above the
+        # straddle's verified total at every offset) is an eligibility
+        # reason.
+        for bd in boundaries:
+            if bd["verdict"] == V_MISMATCH:
+                energy_reasons.append("straddle mismatch at the %s line"
+                                      % bd["line"])
+        energy_reasons = list(dict.fromkeys(energy_reasons))
         # R110: a straddle counts toward `unscored` and `preliminary` like
         # any window.
         rows = windows + segments + decisive + boundaries
         unscored = sum(1 for w in rows if w["verdict"] == V_UNSCORED)
         eligible = not (chain_reasons or settings_reasons or energy_reasons
                         or unscored or start_reasons or flags["one_key"]
-                        or cov.get("insufficient") or not chains)
+                        or cov.get("insufficient") or race_reasons
+                        or not chains)
         judged = [w for w in windows + segments + decisive
                   if w["verdict"] != V_PENDING]
         # R148: preliminary, not final, while a close is still due.
@@ -3699,6 +3782,8 @@ class _Judge:
         if cov.get("race_s") is None or cov.get("insufficient") or \
                 cov.get("not_covered_s"):
             spv_why.append("not covered")
+        if race_reasons:
+            spv_why.append("race not covered")
         lines = {bd["line"] for bd in boundaries}
         if "start" not in lines:
             spv_why.append("start unbounded")
@@ -3770,6 +3855,7 @@ class _Judge:
                             else "not verified: coverage insufficient"
                             if cov["insufficient"] else "sufficient",
                             "start": start_reasons,
+                            "race": race_reasons,
                             "one_key": flags["one_key"]},
             "counts": dict(st.stats),
             "feed_counts": dict(feed.stats),
