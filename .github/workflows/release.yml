@@ -3041,10 +3041,9 @@ jobs:
       # accumulator and measurement side the plain treadmill did not link.
       # On nRF54L15 its RAM is about 2.6 KB under the trainer's because the
       # treadmill already links CRACEN for its entropy source (ADR 0020).
-      # CEILINGS PROPOSED at the measurement plus 5 % (rounded up to 8 B),
-      # PENDING THE OWNER'S APPROVAL: nRF54L15 86 024 / 13 864, nRF52840
-      # 87 232 / 15 696. RAISING A CEILING NEEDS THE OWNER, with this
-      # breakdown updated.
+      # Ceilings at the measurement plus 5 % (rounded up to 8 B), owner-approved
+      # 2026-11-30: nRF54L15 86 024 / 13 864, nRF52840 87 232 / 15 696.
+      # RAISING A CEILING NEEDS THE OWNER, with this breakdown updated.
       - name: The provenance treadmill row stays inside its ceilings
         env:
           SIZE: ${{ steps.binutils.outputs.size }}
