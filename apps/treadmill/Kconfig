@@ -11,6 +11,10 @@
 rsource "../../radiant/src/node/Kconfig"
 rsource "../../radiant/src/profiles/Kconfig"
 rsource "../common/Kconfig.ant_api"
+# Device provenance's application glue (apps/common/prov_glue.c): every symbol
+# in it depends on CONFIG_RADIANT_SEC_PROVENANCE, which only provision.conf
+# turns on here, so a build without it sees none of them.
+rsource "../common/Kconfig.prov_glue"
 
 # ── Defaults this application imposes on symbols it does not own ────────────
 #
@@ -557,6 +561,37 @@ config TREADMILL_HR_RX
 	  Off by default: it is the third channel on a radio that is already
 	  running two masters and possibly BLE, and it should be turned on
 	  deliberately.
+
+# ── Device provenance (provision.conf; provenance package 9) ────────────────
+
+choice TREADMILL_PROVENANCE_SOURCE
+	prompt "measurement source a provenance statement declares"
+	depends on RADIANT_SEC_PROVENANCE
+	default TREADMILL_PROVENANCE_SOURCE_MOTOR
+	help
+	  Manifest byte 2 (docs/radiant-security.md 12.1.4): how the belt
+	  speed this machine reports, and so the distance it signs, is
+	  obtained. Fixed at boot; no command or shell can move it (ruling
+	  R107). Pick the one your treadmill_source driver really is: a
+	  verifier's policy may treat the two differently, and declaring a
+	  measurement the machine does not make is the one lie this field
+	  exists to prevent.
+
+config TREADMILL_PROVENANCE_SOURCE_BELT
+	bool "9: belt measured (an encoder on the belt or roller)"
+
+config TREADMILL_PROVENANCE_SOURCE_MOTOR
+	bool "10: modelled from the motor command"
+	help
+	  The default, and the honest answer for the reference simulator,
+	  which ramps a modelled belt towards the commanded speed and
+	  measures nothing. The simulator also signs every statement negative
+	  (vouch bit 0, simulated: 12.1.4), whichever source is picked here.
+	  The reported-speed kind follows the source (ruling R153): 10 signs
+	  kind 2, the setpoint reported in place of a measurement; 9 signs
+	  kind 0, as measured.
+
+endchoice
 
 module = TREADMILL
 module-str = treadmill

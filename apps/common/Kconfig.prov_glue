@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # apps/common/prov_glue.c and prov_shell.c: device provenance's application
-# glue for the power nodes (apps/trainer, apps/power_meter). rsource'd by
-# both applications; every symbol depends on provenance, so a build with it
-# off sees none of them.
+# glue for the measuring nodes (apps/trainer, apps/power_meter, and
+# apps/treadmill with provision.conf). rsource'd by all three; every symbol
+# depends on provenance, so a build with it off sees none of them.
 
 config PROV_GLUE_BUILD_ID
 	hex "provenance firmware id: build id"

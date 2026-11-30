@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * prov_glue.h - device provenance's application glue for a power node
- * (apps/trainer, apps/power_meter): the one measurement-side instance
+ * prov_glue.h - device provenance's application glue for a measuring node
+ * (apps/trainer, apps/power_meter, and apps/treadmill with provision.conf,
+ * whose accumulator counts centimetres: src/treadmill_prov.h): the one
+ * measurement-side instance
  * (radiant_profile_provenance.h) under a lock, the energy accumulator's
  * latch hook, the node port's manifest source, and the two slot clients -
  * Bicycle Power's capped seam (radiant_profile_power_set_ext()) and FE-C's
