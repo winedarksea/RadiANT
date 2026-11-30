@@ -479,10 +479,11 @@ int radiant_sec_prov_state_notice_post(uint8_t slot,
  * naming `slot`, posted as CLASS_ECHO_FINAL with `copies` copies. A slot
  * holds at most one queued keepalive echo: the slot's older one, if any of
  * its copies is still queued, is dropped first, and the new one gets its
- * full set of first-time copies. After a keepalive echo goes out, the next
- * page of the share goes to a waiting notice, close, status or opening
- * statement frame if one is queued (alternation), so valid keepalives on one
- * slot cannot starve the other slot. A close's echo and final page go
+ * full set of first-time copies. After a keepalive echo goes out while a
+ * keepalive echo is still queued, the next page of the share goes to a
+ * waiting notice, close, status or opening statement frame if one is queued
+ * (alternation), so valid keepalives on one slot cannot starve the other
+ * slot. A close's echo and final page go
  * through radiant_sec_prov_page_post(CLASS_ECHO_FINAL) and keep their rank.
  * RADIANT_SEC_EINVAL for a page that is not such a notice,
  * RADIANT_SEC_EAGAIN when the queue is full.
