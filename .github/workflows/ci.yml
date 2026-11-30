@@ -47,8 +47,11 @@ jobs:
   host-tests:
     name: host tests
     runs-on: ubuntu-24.04
-    # Sub-minute in practice. The timeout is here because a hung job with no
-    # ceiling burns a runner for six hours and reports nothing.
+    # A few minutes in practice: the provenance race server tests and the race
+    # acceptance cases (tools/test_ant_race_acceptance.py, with its seeded
+    # 20 ride-hour honest corpus spread over the runner's CPUs) are the bulk.
+    # The timeout is here because a hung job with no ceiling burns a runner
+    # for six hours and reports nothing.
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -64,9 +67,12 @@ jobs:
       # The pattern already covers what is coming: tools/test_ant_wire.py
       # (golden frame vectors from Garmin's own Device0.txt) and
       # tools/test_ant_golden.py (the .antser capture replays) match test_*.py,
-      # so both land in this job without touching this line. Those two are the
-      # third implementation that catches rule-level drift - the kind of bug a
-      # constant-for-constant cross-check would have passed straight through.
+      # so both land in this job without touching this line, as do the
+      # provenance race acceptance cases (tools/test_ant_race_acceptance.py:
+      # race cases 1 to 27 on the model, 12 and 14 deferred). The wire and
+      # golden tests are the third implementation that catches rule-level
+      # drift - the kind of bug a constant-for-constant cross-check would
+      # have passed straight through.
       - run: python -m unittest discover -s tools -p "test_*.py" -v
 
       # docs/profile-registry.md is a coordination point - the place third
