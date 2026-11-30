@@ -5249,8 +5249,8 @@ messages are transmitted after it becomes pending and before it is sent.
 - **F4, FE-C reply bounds.** Each continuously pending FE-C reply class waits
   at most 14 messages, plus five for an intervening common-page group. In the
   worst case it becomes pending just after an available slot 3. The next
-  available slots 3 are 5, 10 and 15 messages later.
-  by F3 the other two classes take at most the first two, so the reply goes in
+  available slots 3 are 5, 10 and 15 messages later; by F3
+  the other two classes take at most the first two, so the reply goes in
   the 15th message, after 14. With provenance idle, F2 gives each reply class
   at most 9 waiting messages under contention and 4 when it is the sole pending
   class, plus five for an intervening common group in either case.
