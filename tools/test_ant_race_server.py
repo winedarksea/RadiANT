@@ -3434,15 +3434,64 @@ class TestFixRound7bR148Clarified(Base):
         self.assertTrue(rcs[False]["eligibility"]["eligible"],
                         rcs[False]["eligibility"])
 
-    def test_R148c_a_close_held_by_the_relay_could_still_come(self):
-        """450 s after the close was sent: past a hold counted from the
-        send, but a relay may hold the close until the session's idle
-        timeout, and the device then holds it 5 min. Still preliminary."""
-        rc = excursion_ride(up=close_frames(), excursion=False, tight=False,
-                            run=1150)
+    def test_R148e_endless_close_repeats_do_not_keep_it_preliminary(self):
+        """Conformance MEDIUM 1, R148 clarified (e): the uplink goes silent
+        just after the finish, so no echo of the close ever comes and the
+        server repeats it. While the device could still hold a signed
+        close the receipt is preliminary; past the bound anchored on the
+        last confirmed accept the closing session ends and the receipt is
+        final, not eligible, not SPV."""
+        pki = sim.make_pki()
+        w = sim.World([sim.RiderSpec(
+            "E1", identity=pki.device(),
+            up={"tamper": lambda line, t: [] if t >= 701 else [line]})],
+            seed=1, trust_ctx=pki.context())
+        w.gun_at(200)
+        w.finish_at("E1", 700)
+        w.run(900)
+        r = w.entrant("E1").sessions[0]
+        life, hold = srv.device_hold_bounds(r, w.server.p,
+                                            w.entrant("E1").rt_us)
+        self.assertEqual(hold - r.last_confirm,
+                         (srv.IDLE_S + w.server.p.idle_margin_s +
+                          w.server.p.close_retry_s) * srv.US +
+                         srv.ver.CLOSE_HOLD_US)
+        rc = w.receipt("E1")
         self.assertTrue(rc["calibration"]["sessions"][0]["close_due"])
         self.assertTrue(rc["preliminary"])
+        w.run(1600)
+        self.assertGreater(w.now, hold)
+        self.assertIn("device-hold bound", r.ended or "")
+        rc = w.receipt("E1")
+        self.assertFalse(rc["calibration"]["sessions"][0]["close_due"])
+        self.assertFalse(rc["preliminary"])
+        self.assertFalse(rc["eligibility"]["eligible"])
         self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R148e_the_bound_counts_every_counter_ahead(self):
+        """Conformance MEDIUM 2: the server may be up to six counters
+        ahead of the last confirmed accept (12.1.10); a relay holding each
+        until just before the idle timeout delays the device's accept of
+        the n-th by n x IDLE_S. The bounds count each one."""
+        import types
+        p = srv.RacePolicy()
+        vs = types.SimpleNamespace(next_counter=11, confirmed=4,
+                                   close_counter=10)
+        r = types.SimpleNamespace(vs=vs, last_confirm=1000 * srv.US,
+                                  opened_at=10, created=0)
+        life, hold = srv.device_hold_bounds(r, p, 2 * srv.US)
+        slack = (p.idle_margin_s + max(p.close_retry_s, 2)) * srv.US
+        self.assertEqual(life, 1000 * srv.US + 7 * srv.IDLE_S * srv.US +
+                         slack)
+        self.assertEqual(hold, 1000 * srv.US + 6 * srv.IDLE_S * srv.US +
+                         srv.ver.CLOSE_HOLD_US + slack)
+        vs.close_counter = None
+        self.assertIsNone(srv.device_hold_bounds(r, p, 0)[1])
+        # With no confirmed accept yet, the opening is the anchor.
+        r.last_confirm = None
+        self.assertEqual(srv.device_hold_bounds(r, p, 0)[0],
+                         10 + 7 * srv.IDLE_S * srv.US +
+                         (p.idle_margin_s + p.close_retry_s) * srv.US)
 
     def test_R148_a_live_session_with_no_close_sent_is_preliminary(self):
         """Mid-race, before the finish: no close has been sent, so one is
