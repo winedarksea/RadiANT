@@ -1917,5 +1917,63 @@ class TestFixRound2Loopback(unittest.TestCase):
                           good)
 
 
+class TestFixRound2NoProvenance(Base):
+    def test_R116_the_receipt_shows_no_provenance(self):
+        """The relay acks every probe and the device never answers until
+        40 s: the receipt shows "no provenance" while it stands, and not
+        once a certificate has come."""
+        def setup(w):
+            r = w.riders["E1"]
+            orig = r.relay.handle_server_line
+
+            def gated(line):
+                if w.T < sim.counts(40):
+                    rec = pv.parse_record(line)
+                    r.relay.server_out(pv.format_record(pv.Sent(
+                        rec.id, "acked", 0)))
+                    return
+                orig(line)
+            r.relay.handle_server_line = gated
+        w = sim.World([sim.RiderSpec("E1")], seed=1)
+        setup(w)
+        w.run(35)
+        rc = w.receipt("E1")
+        self.assertEqual(rc["provenance"]["verdict"], srv.V_NO_PROVENANCE)
+        self.assertIsNotNone(rc["provenance"]["at"])
+        w.run(200)
+        self.assertTrue(w.entrant("E1").certs_seen)
+        self.assertIsNone(w.receipt("E1")["provenance"]["verdict"])
+
+    def test_R116_failed_probe_results_are_paced_by_policy(self):
+        """A relay that reports every send "failed": the probes are not
+        silence (R98), and a round of them waits reprobe_s before the
+        next, never one every 2 s (about 55 probes in 120 s on 1efc7bbe)."""
+        sends = []
+
+        def setup(w):
+            r = w.riders["E1"]
+
+            def fail(line):
+                rec = pv.parse_record(line)
+                if not sends or sends[-1][1] != rec.p:
+                    sends.append((w.T, rec.p))   # a new probe, not a retry
+                r.relay.server_out(pv.format_record(pv.Sent(rec.id, "failed",
+                                                            0)))
+            r.relay.handle_server_line = fail
+        w = race([sim.RiderSpec("E1")], gun=None, run=150, setup=setup,
+                 feeds=False)
+        st = w.entrant("E1")
+        self.assertFalse(st.no_provenance)
+        self.assertIsNone(w.receipt("E1")["provenance"]["verdict"])
+        p = srv.RacePolicy()
+        rounds = 1 + int(150 // p.reprobe_s)
+        self.assertLessEqual(len(sends), rounds * p.probe_count, sends)
+        self.assertGreaterEqual(len(sends), p.probe_count)
+        # Between rounds: at least reprobe_s - one probe gap of quiet.
+        gaps = [b[0] - a[0] for a, b in zip(sends, sends[1:])]
+        self.assertGreaterEqual(max(gaps),
+                                sim.counts(p.reprobe_s - p.probe_gap_s))
+
+
 if __name__ == "__main__":
     unittest.main()
