@@ -2016,7 +2016,10 @@ class _Judge:
         if not lo_gap - slack <= dev <= hi_gap + slack:
             return "tick inconsistent with the mapping"
         gap_c64 = first.d - last.d
-        if gap_c64 > 0 and (first.acc - last.acc) * 64 > \
+        # `last.acc` is unwrapped along the chain, `first.acc` only in its
+        # own session: unwrap it onto the chain before comparing.
+        de = (first.acc - last.acc) % U32
+        if gap_c64 > 0 and de * 64 > \
                 self.p.verifier.bound(cls, gap_c64) * gap_c64:
             return "energy above the reconstruction bound"
         return ""
