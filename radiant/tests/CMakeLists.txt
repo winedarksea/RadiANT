@@ -64,12 +64,14 @@ endif()
 # independent integer logic, and the application glue against the fake crypto
 # backend) is left out of that image for the same reason, and so is the
 # session layer's suite (test_prov_session.c, package 7a: its differential
-# vectors are 1.7 MB of data, and the logic is platform independent).
+# vectors are 1.7 MB of data, and the logic is platform independent), and so
+# is the treadmill's (test_prov_treadmill.c, package 9: the same glue).
 if(CONFIG_BOARD_NRF54L15DK)
   list(REMOVE_ITEM suite_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/test_profile_fec_tx_prov.c"
                                 "${CMAKE_CURRENT_SOURCE_DIR}/src/test_profile_power.c"
                                 "${CMAKE_CURRENT_SOURCE_DIR}/src/test_prov_glue.c"
-                                "${CMAKE_CURRENT_SOURCE_DIR}/src/test_prov_session.c")
+                                "${CMAKE_CURRENT_SOURCE_DIR}/src/test_prov_session.c"
+                                "${CMAKE_CURRENT_SOURCE_DIR}/src/test_prov_treadmill.c")
 endif()
 target_sources(app PRIVATE ${suite_sources})
 
@@ -149,6 +151,15 @@ if(CONFIG_RADIANT_SEC_PROVENANCE)
       target_sources(app PRIVATE "${RADIANT_TESTS_APPS_COMMON}/prov_glue.c")
       target_include_directories(app PRIVATE "${RADIANT_TESTS_APPS_COMMON}")
       target_compile_definitions(app PRIVATE RADIANT_TESTS_HAVE_PROV_GLUE=1)
+      # The treadmill's half (package 9): its distance update and its class 3
+      # configuration, kernel-free, which test_prov_treadmill.c drives
+      # through the same glue on the FE-C slot-3 seam.
+      set(RADIANT_TESTS_APPS_TREADMILL "${CMAKE_CURRENT_SOURCE_DIR}/../../apps/treadmill/src")
+      if(EXISTS "${RADIANT_TESTS_APPS_TREADMILL}/treadmill_prov.c")
+        target_sources(app PRIVATE "${RADIANT_TESTS_APPS_TREADMILL}/treadmill_prov.c")
+        target_include_directories(app PRIVATE "${RADIANT_TESTS_APPS_TREADMILL}")
+        target_compile_definitions(app PRIVATE RADIANT_TESTS_HAVE_TREADMILL_PROV=1)
+      endif()
     endif()
   endif()
 endif()
