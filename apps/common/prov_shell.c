@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * prov_shell.c - the `provenance` shell command for a power node with device
- * provenance (apps/trainer, apps/power_meter).
+ * prov_shell.c - the `provenance` shell command for a node with device
+ * provenance (apps/trainer, apps/power_meter, apps/treadmill's provision.conf).
  *
  * Provenance: docs/radiant-security.md section 12; the design's "Code
  * structure" row for apps/common/provenance_shell.c.
@@ -96,8 +96,10 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 		    "sessions_open %u fault %u",
 		    s.cls, s.f.vouch, s.f.source, s.f.upstream, s.epoch,
 		    (unsigned int)s.first_affected, s.sessions_open ? 1u : 0u, s.fault ? 1u : 0u);
-	shell_print(sh, "last latch: tick %u energy %u J rule %s at %u/32768 s",
+	/* The accumulator's unit is the class's (12.1.5 field 23). */
+	shell_print(sh, "last latch: tick %u accumulator %u %s rule %s at %u/32768 s",
 		    (unsigned int)s.last.tick, (unsigned int)s.last.energy,
+		    s.cls == RADIANT_PROFILE_PROV_CLASS_TREADMILL ? "cm" : "J",
 		    s.last.rule < ARRAY_SIZE(rule_names) ? rule_names[s.last.rule] : "?",
 		    (unsigned int)s.last.at);
 	return 0;

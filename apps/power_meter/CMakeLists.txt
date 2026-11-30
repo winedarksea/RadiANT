@@ -56,6 +56,15 @@ target_sources(app PRIVATE
 # command in apps/common. The core, the node port and the PSA seam come from
 # the radiant module itself.
 if(CONFIG_RADIANT_SEC_PROVENANCE)
+  # Ruling R152: no generic memory shell in a provenance image. `devmem`
+  # writes any address, so it could move what R107 says no shell command
+  # can (the vouch floor, a fixed source, the latched state).
+  if(CONFIG_DEVMEM_SHELL)
+    message(FATAL_ERROR
+      "power_meter: CONFIG_DEVMEM_SHELL with CONFIG_RADIANT_SEC_PROVENANCE.\n"
+      "  A provenance image carries no generic memory shell (ruling R152): "
+      "set CONFIG_DEVMEM_SHELL=n.")
+  endif()
   target_sources(app PRIVATE
     ../../radiant/src/node/radiant_node_nvm_settings.c
     ../../radiant/src/profiles/radiant_profile_provenance.c

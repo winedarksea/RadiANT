@@ -42,6 +42,29 @@ config MBEDTLS_PSA_KEY_SLOT_COUNT
 	default 4
 	depends on RADIANT_SEC_PROVENANCE
 
+# Ruling R152: no generic memory or kernel shell in a provenance image. R107
+# says no shell command can clear the vouch floor or move a fixed source, and
+# Zephyr's `devmem` writes any address (the measurement side's state among
+# them); `date`, `device` and `kernel` are off too, since nothing here needs
+# them (`prov cert` reboots by itself). Defaults only, conditional on
+# provenance, so the builds without it are exactly as before;
+# CMakeLists.txt refuses CONFIG_DEVMEM_SHELL=y with provenance.
+config DEVMEM_SHELL
+	bool
+	default n if RADIANT_SEC_PROVENANCE
+
+config DATE_SHELL
+	bool
+	default n if RADIANT_SEC_PROVENANCE
+
+config DEVICE_SHELL
+	bool
+	default n if RADIANT_SEC_PROVENANCE
+
+config KERNEL_SHELL
+	bool
+	default n if RADIANT_SEC_PROVENANCE
+
 source "Kconfig.zephyr"
 
 menuconfig POWER_METER

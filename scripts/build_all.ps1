@@ -330,6 +330,10 @@ $nodeTargets = @(
 # coexistence fallback still configures - a fallback nobody compiles is not a
 # fallback), and on BLE rows, TREADMILL_BLE plus the four symbols it
 # select/default rather than sets directly.
+$treadmillProvAsserts = @('CONFIG_RADIANT_SEC_PROVENANCE=y', 'CONFIG_RADIANT_SEC_PROVENANCE_PSA=y',
+    'CONFIG_TREADMILL_PROVENANCE_SOURCE_MOTOR=y', 'CONFIG_SHELL=y', 'CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT=4',
+    '# CONFIG_RADIANT_SEC_PROVENANCE_SIZE_STUB is not set', '# CONFIG_DEVMEM_SHELL is not set',
+    '# CONFIG_KERNEL_SHELL is not set')
 $treadmillTargets = @(
     @{ dir='tread_l15';      board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf=$null;                  sdm=$true }
     # The other half of radiant/Kconfig's `SOC_COMPATIBLE_NRF52X ||
@@ -363,6 +367,17 @@ $treadmillTargets = @(
         # Equipment bonding.
         'CONFIG_RADIANT_BLE_PAIRING_WINDOW=y') }
     @{ dir='tread_dual_fail';  board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='dual.conf'; sdm=$true; expect_fail='CONFIG_RADIANT_PRODUCT_STRICT refuses this product identity' }
+    # Device provenance, the time and distance class (provision.conf, provenance
+    # package 9): FE-C only - section 12 has no manifest sibling for SDM's 0x7C -
+    # serving through the slot-3 seam, with the shell `prov cert` needs. Both
+    # target SoCs, as release.yml's zero-cost job builds them for its size row.
+    @{ dir='tread_prov_l15';   board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='provision.conf'; sdm=$false; assert_config=$treadmillProvAsserts }
+    @{ dir='tread_prov_52840'; board='nrf52840dk/nrf52840';        source='SIMULATED'; conf='provision.conf'; sdm=$false; assert_config=$treadmillProvAsserts }
+    # And the two combinations apps/treadmill/CMakeLists.txt refuses with it: SDM
+    # back on (ruling R149: FE-C only in milestone 1) and BLE (its SMP keys do not
+    # fit provision.conf's four PSA key slots).
+    @{ dir='tread_prov_sdm_fail'; board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='provision.conf;tests/provision_sdm.conf'; sdm=$true; expect_fail='CONFIG_RADIANT_SEC_PROVENANCE with CONFIG_TREADMILL_ANT_SDM' }
+    @{ dir='tread_prov_ble_fail'; board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='provision.conf;ble.conf'; sdm=$false; ble=$true; expect_fail='CONFIG_RADIANT_SEC_PROVENANCE with CONFIG_TREADMILL_BLE' }
 )
 
 $trainerDualAsserts = @('CONFIG_RADIANT_PRODUCT_STRICT=y', 'CONFIG_RADIANT_BLE=y', 'CONFIG_BT_DIS=y',

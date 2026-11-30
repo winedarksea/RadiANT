@@ -109,7 +109,7 @@ extern "C" {
  * another. */
 #define RADIANT_PROFILE_PROV_VARIANT_TRAINER     1u
 #define RADIANT_PROFILE_PROV_VARIANT_POWER_METER 2u
-#define RADIANT_PROFILE_PROV_VARIANT_TREADMILL   3u  /* reserved (package 9) */
+#define RADIANT_PROFILE_PROV_VARIANT_TREADMILL   3u  /* apps/treadmill (package 9) */
 
 /* Manifest offsets (12.1.5). */
 #define RADIANT_PROFILE_PROV_MAN_CLASS      0u
@@ -143,11 +143,13 @@ extern "C" {
 #define RADIANT_PROFILE_PROV_CLASS_POWER_METER 2u
 #define RADIANT_PROFILE_PROV_CLASS_TREADMILL   3u
 
-/* Measurement sources (12.1.4) the simulators use. */
+/* Measurement sources (12.1.4) the simulators and the treadmill use. */
 #define RADIANT_PROFILE_PROV_SOURCE_TRAINER_MEASURED 1u
 #define RADIANT_PROFILE_PROV_SOURCE_TRAINER_MODELLED 2u
 #define RADIANT_PROFILE_PROV_SOURCE_CRANK_SINGLE     4u
 #define RADIANT_PROFILE_PROV_SOURCE_RELAYED          8u
+#define RADIANT_PROFILE_PROV_SOURCE_TREADMILL_BELT   9u  /* belt measured */
+#define RADIANT_PROFILE_PROV_SOURCE_TREADMILL_MOTOR  10u /* modelled from the motor command */
 
 /* Vouch bits (12.1.4). Bits 5..7 are reserved and never set by a v1 device. */
 #define RADIANT_PROFILE_PROV_VOUCH_SIMULATED  0x01u

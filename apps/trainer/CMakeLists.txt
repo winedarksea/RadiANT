@@ -102,6 +102,15 @@ target_sources(app PRIVATE
 # Power client's type even on an FE-C-only trainer; nothing on FE-C calls into
 # radiant_profile_power.c, which is linked only with the second channel.
 if(CONFIG_RADIANT_SEC_PROVENANCE)
+  # Ruling R152: no generic memory shell in a provenance image. `devmem`
+  # writes any address, so it could move what R107 says no shell command
+  # can (the vouch floor, a fixed source, the latched state).
+  if(CONFIG_DEVMEM_SHELL)
+    message(FATAL_ERROR
+      "trainer: CONFIG_DEVMEM_SHELL with CONFIG_RADIANT_SEC_PROVENANCE.\n"
+      "  A provenance image carries no generic memory shell (ruling R152): "
+      "set CONFIG_DEVMEM_SHELL=n.")
+  endif()
   target_sources(app PRIVATE
     ../../radiant/src/profiles/radiant_profile_provenance.c
     ../common/prov_glue.c
