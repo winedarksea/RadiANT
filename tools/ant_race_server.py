@@ -3208,12 +3208,13 @@ class _Judge:
                 fin = "bounded by a checkpoint"
             return {"crossing": t, "bounded_by": q.kind, "finish": fin,
                     "final_page": final}
-        # R115: unverified from the last point certainly before the line
-        # (its high placement) to the line, however long, never just T;
-        # with no such point, from the gun.
-        hs = [q.place("hi") for c in chains for q in c.points]
-        hs = [h for h in hs if h is not None and h <= t]
-        frm = max(hs) if hs else self.s.race.gun_us
+        # R115 (amended, fail closed): unverified from the last point not
+        # certainly after the line, at its LOW placement (the longest span
+        # it allows), to the line, however long, never just T; with no
+        # such point, from the gun.
+        ls = [q.place("lo") for c in chains for q in c.points]
+        ls = [x for x in ls if x is not None and x < t]
+        frm = max(ls) if ls else self.s.race.gun_us
         span_s = 0.0 if frm is None else max(0, t - frm) / US
         return {"crossing": t, "bounded_by": None, "finish": "unbounded",
                 "final_page": final, "unverified_from": frm,

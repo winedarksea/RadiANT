@@ -2059,5 +2059,30 @@ class TestFixRound3Timing(Base):
         self.assertTrue(hit["eligibility"]["eligible"])
 
 
+class TestFixRound3Finish(Base):
+    def test_R115_amended_the_unbounded_span_runs_from_the_low_placement(
+            self):
+        """Fail closed: from the last point not certainly after the line,
+        at its LOW placement (it ran from the high placement on
+        1ad51534)."""
+        pki = sim.make_pki()
+
+        def up_t(line, t):
+            return [] if t >= 940 and rx_page(line) is not None else [line]
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                up={"tamper": up_t})],
+                 gun=200, finish=1000, run=1200, pki=pki)
+        f = w.receipt("E1")["finish"]
+        self.assertEqual(f["finish"], "unbounded")
+        j = srv._Judge(w.server, w.entrant("E1"), w.server.now)
+        q = max((q for c in j.chains() for q in c.points
+                 if q.place("lo") < f["crossing"]),
+                key=lambda q: q.place("lo"))
+        self.assertLess(q.place("lo"), q.place("hi"))
+        self.assertEqual(f["unverified_from"], q.place("lo"))
+        self.assertAlmostEqual(f["unverified_s"],
+                               (f["crossing"] - q.place("lo")) / US, 3)
+
+
 if __name__ == "__main__":
     unittest.main()
