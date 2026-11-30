@@ -1159,6 +1159,37 @@ class TestFixRound1Placement(Base):
                 self.assertTrue([x for x in rc["windows"] if
                                  "placement u" in x.get("cause", [])])
 
+    def test_R101_a_wide_u_never_hides_a_finish_inflation(self):
+        """R101: probe_a with a 40 s rx delay and a 7.5 kJ inflation in the
+        last 15 s before the finish. The finish straddle's u is above the
+        bound, so its race-side scored energy for eligibility is taken at
+        the largest feasible offset: ineligible (it was eligible on
+        ba871d77, which took the least)."""
+        pki = sim.make_pki()
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                up={"delay_s": 40},
+                                legacy={"tamper": inflate(3.0, 985, 1000)})],
+                 gun=200, finish=1000, run=1200, pki=pki)
+        rc = w.receipt("E1")
+        fin = [bd for bd in rc["boundaries"] if bd["line"] == "finish"][0]
+        self.assertEqual(fin["excess_at"], "largest offset (R101)")
+        self.assertGreater(fin["excess_j"], 0)
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertTrue(rc["eligibility"]["energy"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R101_honest_u_under_the_bound_stays_eligible(self):
+        pki = sim.make_pki()
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                loss=sim.Loss(seed=7, scattered=0.06))],
+                 gun=200, finish=1000, pki=pki)
+        rc = w.receipt("E1")
+        for bd in rc["boundaries"]:
+            self.assertEqual(bd["excess_at"], "least offset")
+            self.assertEqual(bd["excess_j"], 0)
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+        self.assertTrue(rc["origin"]["scored_power_verified"], verdicts(rc))
+
     def test_R92_honest_placement_is_within_the_bound(self):
         pki = sim.make_pki()
         w = race([sim.RiderSpec("E1", identity=pki.device())], gun=200,

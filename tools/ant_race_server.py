@@ -2305,7 +2305,7 @@ class _Judge:
         # Race-side scored energy, at the offsets the line-side point
         # allows; the least over them (the check fails at every offset).
         q = pb if name == "start" else pa
-        best = None
+        best = worst = None
         if q.lo is not None and q.hi is not None:
             for o in _sample(list(range(_ceil_div(q.lo, US_PER_C64),
                                         q.hi // US_PER_C64 + 1)),
@@ -2317,11 +2317,19 @@ class _Judge:
                     a0, b0 = pa.d * US_PER_C64 + j, line
                 sc = self.trace.energy(a0, b0) if b0 > a0 else 0.0
                 best = sc if best is None else min(best, sc)
+                worst = sc if worst is None else max(worst, sc)
         best = best or 0.0
-        out["race_side_scored_j"] = round(best, 1)
-        out["excess_j"] = round(max(0.0, best - e), 1)
-        out["detectable_j"] = round(tol + out["far_max_j"], 1)
+        worst = worst or 0.0
         us = [self.u_us(pa), self.u_us(pb)]
+        wide = None in us or max(us) > p.resolution_u_s * US
+        out["race_side_scored_j"] = round(best, 1)
+        # R101: with u above the bound, the eligibility check takes the
+        # race-side scored energy at the largest feasible offset (fails
+        # closed: a rider-controlled u never hides energy from it).
+        out["excess_j"] = round(max(0.0, (worst if wide else best) - e), 1)
+        out["excess_at"] = ("largest offset (R101)" if wide
+                            else "least offset")
+        out["detectable_j"] = round(tol + out["far_max_j"], 1)
         if best > e + tol:
             out["verdict"] = V_MISMATCH
         elif out["seconds"] > p.boundary_resolution_s:
