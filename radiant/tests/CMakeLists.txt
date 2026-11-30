@@ -153,10 +153,13 @@ if(CONFIG_RADIANT_SEC_PROVENANCE)
       target_compile_definitions(app PRIVATE RADIANT_TESTS_HAVE_PROV_GLUE=1)
       # The treadmill's half (package 9): its distance update and its class 3
       # configuration, kernel-free, which test_prov_treadmill.c drives
-      # through the same glue on the FE-C slot-3 seam.
+      # through the same glue on the FE-C slot-3 seam; and its state module
+      # (also kernel-free), whose legacy distance must track the signed one
+      # (ruling R151).
       set(RADIANT_TESTS_APPS_TREADMILL "${CMAKE_CURRENT_SOURCE_DIR}/../../apps/treadmill/src")
       if(EXISTS "${RADIANT_TESTS_APPS_TREADMILL}/treadmill_prov.c")
-        target_sources(app PRIVATE "${RADIANT_TESTS_APPS_TREADMILL}/treadmill_prov.c")
+        target_sources(app PRIVATE "${RADIANT_TESTS_APPS_TREADMILL}/treadmill_prov.c"
+                                   "${RADIANT_TESTS_APPS_TREADMILL}/treadmill_state.c")
         target_include_directories(app PRIVATE "${RADIANT_TESTS_APPS_TREADMILL}")
         target_compile_definitions(app PRIVATE RADIANT_TESTS_HAVE_TREADMILL_PROV=1)
       endif()
