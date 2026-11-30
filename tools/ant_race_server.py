@@ -2253,6 +2253,26 @@ class _Judge:
                 out.append({"length": L, "line": "finish"})
         return out
 
+    def drift_c64(self, d0: int, d1: int) -> int:
+        """The drift bound over the device time between two points, in
+        offset units (1/64 s), rounded up."""
+        return _ceil_div(self.p.verifier.drift_ppm *
+                         max(0, abs(d1 - d0) * US_PER_C64),
+                         US * US_PER_C64)
+
+    @staticmethod
+    def widen(offs, w: int, within=None) -> set:
+        out = set()
+        for o in offs:
+            out.update(range(o - w, o + w + 1))
+        return out if within is None else out & set(within)
+
+    def own_range(self, q: Point) -> list:
+        if q.lo is None or q.hi is None:
+            return []
+        return list(range(_ceil_div(q.lo, US_PER_C64),
+                          q.hi // US_PER_C64 + 1))
+
     def judge_chain(self, chain: Chain, settings, revoked_after) -> dict:
         """Sliding windows bounded by verified points and ONE alignment per
         chain: the feasible offsets, widened by the drift bound over the
@@ -2271,16 +2291,15 @@ class _Judge:
                "boundary_detectable": {}, "eligibility": [],
                "alignment_resets": [], "segments": [], "decisive": [],
                "boundaries": [], "coverage_violations": []}
-        line_offs = {}
-        full = self._judge_windows(chain, settings, revoked_after, res,
-                                   line_offs)
+        full = self._judge_windows(chain, settings, revoked_after, res)
         for bd in res["boundaries"]:
-            self.judge_straddle(full, bd, line_offs.get(bd["line"]))
+            if "verdict" not in bd:
+                # No race window meets the line: its own point's offsets.
+                self.judge_straddle(full, bd, None)
             _public(bd)
         return res
 
-    def _judge_windows(self, chain, settings, revoked_after, res,
-                       line_offs):
+    def _judge_windows(self, chain, settings, revoked_after, res):
         p, trace = self.p, self.trace
         pts_all = chain.points
         if trace is None or len(pts_all) < 2:
@@ -2318,29 +2337,31 @@ class _Judge:
         last = len(pts) - 1
         plan, lens, union = self.window_plan(pts)
         judged = []
-        feasible, prev, start_s = None, None, None
+        # F[k]: the alignment after the windows ending at point k; `breaks`
+        # the points where it restarted from the mapping interval (S6).
+        F, breaks = {}, set()
+        # R120 (amended): the offsets surviving every window STARTING at
+        # the first race point, each widened for drift back to it.
+        start_pass = None
+        feasible, prev = None, None
+        J0 = self.own_range(pts[0])
+        if J0:
+            F[0], feasible, prev = J0, J0, pts[0]
         for k in range(1, len(pts)):
             q = pts[k]
-            if q.lo is None or q.hi is None:
-                continue
-            J = list(range(_ceil_div(q.lo, US_PER_C64),
-                           q.hi // US_PER_C64 + 1))
+            J = self.own_range(q)
             if not J:
                 continue
             if feasible is None:
                 feasible = J
             else:
                 # Widened over the device time between the two points.
-                w = _ceil_div(p.verifier.drift_ppm *
-                              max(0, (q.d - prev.d) * US_PER_C64),
-                              US * US_PER_C64)
-                wide = set()
-                for j in feasible:
-                    wide.update(range(max(J[0], j - w), min(J[-1], j + w) + 1))
+                wide = self.widen(feasible, self.drift_c64(prev.d, q.d), J)
                 if not wide:
                     res["alignment_resets"].append(
                         {"at_d": q.d, "why": "the drift-widened feasible "
                          "set does not meet the mapping interval"})
+                    breaks.add(k)
                 feasible = sorted(wide) or J
             prev = q
             offs = _sample(feasible, p.max_offsets)
@@ -2361,17 +2382,9 @@ class _Judge:
                 win["length"] = L
                 passing = win.pop("_pass")
                 if i == 0 and win["verdict"] != V_PENDING:
-                    # R120 (amended): the gun straddle's offsets are those
-                    # that survive EVERY window starting at the first race
-                    # point, each widened for drift back to that point.
-                    wd = _ceil_div(p.verifier.drift_ppm *
-                                   max(0, (q.d - pts[0].d) * US_PER_C64),
-                                   US * US_PER_C64)
-                    ok = set()
-                    for o in passing:
-                        ok.update(range(o - wd, o + wd + 1))
-                    start_s = (set(offs) if start_s is None
-                               else start_s) & ok
+                    ok = self.widen(passing, self.drift_c64(pts[0].d, q.d))
+                    start_pass = ok if start_pass is None \
+                        else start_pass & ok
                 if win["verdict"] != V_PENDING and alive:
                     alive &= passing
                     if not alive:
@@ -2396,30 +2409,89 @@ class _Judge:
                                              det)
                 res["windows"].append(win)
                 judged.append((i, k, classes))
-            # R113, R120: the finish straddle is judged at the offsets that
-            # survive every window ending at the last point; none left is
-            # its mismatch, never a fall-back to the set before them.
-            if k == last:
-                line_offs["finish"] = sorted(alive)
             # (S6) After the mismatch the alignment is judged afresh from
             # the mapping interval here, so later windows are still judged.
             if not alive:
                 res["alignment_resets"].append({"at_d": q.d,
                                                 "why": "mismatch"})
+                breaks.add(k + 0.5)
             feasible = sorted(alive) if alive else J
+            F[k] = feasible
         # R124: asserted on what was judged; a violation fails closed in
         # the receipt ("window coverage").
         res["coverage_violations"] = self.window_coverage(
             pts, judged, lens, union, res["boundaries"])
-        if start_s is not None:
-            # An empty set (every surviving offset gone) is a mismatch of
-            # the straddle, never a fall-back to its own mapping interval.
-            line_offs["start"] = sorted(start_s)
-        ctx["offs"] = feasible or ctx.get("offs")
-        full["offs"] = ctx["offs"]
+        R = self.joint_alignment(pts, F, breaks, res["boundaries"], full,
+                                 start_pass, (last + 0.5) in breaks)
+        offs_at = {}
+        for k in range(len(pts)):
+            near = min(R, key=lambda x: abs(x - k)) if R else None
+            offs_at[s0 + k] = R[near] if near is not None else None
+        full["offs_at"] = offs_at
+        full["offs"] = R[max(R)] if R else (feasible or ctx.get("offs"))
         res["segments"] = self.segments(full, pts_all)
         res["decisive"] = self.decisive(full, pts_all)
         return full
+
+    def joint_alignment(self, pts, F, breaks, bds, full, start_pass,
+                        finish_emptied) -> dict:
+        """One alignment per chain (12.2.7, R113, R120 amended), with no
+        seam at a line: the forward sets F are smoothed backward, so the
+        set at each point holds only offsets some drift-bounded path through
+        EVERY window keeps (S); the gun straddle is judged at the first race
+        point's set; the offsets it passes at are carried forward through S
+        (R), and the finish straddle is judged at the last point's. A
+        straddle failing at every offset it is judged at is the mismatch,
+        and so is one with no offset left: the gun's when the windows
+        starting at the first race point leave none (`start_pass`), the
+        finish's when the windows ending at the last point emptied the
+        alignment (R120 amended). Returns R, the per-point sets segment and
+        decisive spans are judged at."""
+        K = sorted(F)
+        if not K:
+            return {}
+        S = {K[-1]: F[K[-1]]}
+        for a_, b_ in zip(reversed(K[:-1]), reversed(K[1:])):
+            if b_ in breaks or (a_ + 0.5) in breaks:
+                S[a_] = F[a_]
+                continue
+            cand = self.widen(S[b_], self.drift_c64(pts[a_].d, pts[b_].d),
+                              F[a_])
+            S[a_] = sorted(cand) or F[a_]
+        start = next((bd for bd in bds if bd["line"] == "start"), None)
+        finish = next((bd for bd in bds if bd["line"] == "finish"), None)
+        first = S[K[0]]
+        if K[0] != 0:
+            first = sorted(self.widen(first, self.drift_c64(pts[0].d,
+                                                            pts[K[0]].d)))
+        if start_pass is not None:
+            first = sorted(set(first) & start_pass)
+        R = {}
+        passing = set()
+        if start is not None:
+            passing = self.judge_straddle(full, start,
+                                          _sample(first, self.p.max_offsets))
+        R[K[0]] = sorted(passing & set(S[K[0]])) or S[K[0]]
+        for a_, b_ in zip(K, K[1:]):
+            if b_ in breaks or (a_ + 0.5) in breaks:
+                R[b_] = S[b_]
+                continue
+            cand = self.widen(R[a_], self.drift_c64(pts[a_].d, pts[b_].d),
+                              S[b_])
+            R[b_] = sorted(cand) or S[b_]
+        if finish is not None:
+            last = len(pts) - 1
+            offs = R[K[-1]]
+            if K[-1] != last:
+                offs = sorted(self.widen(offs, self.drift_c64(
+                    pts[K[-1]].d, pts[last].d)))
+            if finish_emptied:
+                offs = []
+            fp = self.judge_straddle(full, finish,
+                                     _sample(offs, self.p.max_offsets))
+            if fp:
+                R[K[-1]] = sorted(fp & set(R[K[-1]])) or R[K[-1]]
+        return R
 
     def line_excess(self, bds, offs, at_start, at_finish) -> dict:
         """Per offset, the race-side excess of the straddles a window meets
@@ -2747,6 +2819,12 @@ class _Judge:
         ib, ka = self.last_before(pts, x), self.first_after(pts, y)
         sub = dict(ctx)
         sub["boundaries"] = []
+        # R113, R120: the span and its straddles are judged at the chain's
+        # one alignment where the span ends (the per-point sets carried
+        # through every window and both race straddles), never at another
+        # point's offsets.
+        offs = (ctx.get("offs_at") or {}).get(k) or ctx["offs"]
+        sub["offs"] = offs
         ev = pts[k].acc - pts[i].acc
         pe = self.p_event(sub, i, k)
         allowance = ctx["g_event"] / US * pe + self.p.tolerance_fraction * ev
@@ -2764,7 +2842,7 @@ class _Judge:
                             "cause": "no verified point beyond the line"})
             else:
                 bd = self.straddle(ctx, pts, lo_, hi_, line, name)
-                joint = joint & self.judge_straddle(ctx, bd, ctx["offs"])
+                joint = joint & self.judge_straddle(ctx, bd, offs)
                 bds.append(_public(bd))
         win.update(row)
         win["i"], win["k"] = i, k

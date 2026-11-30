@@ -2445,5 +2445,27 @@ class TestFixRound5FinishNoOffset(Base):
         self.assertFalse(rc["origin"]["scored_power_verified"])
 
 
+class TestFixRound5Alignment(Base):
+    """One alignment per chain with no seam at a line (R113, R120
+    amended): the forward sets are smoothed back through every window, the
+    gun straddle is judged at the first race point's set and the offsets
+    it passes at are carried to the finish straddle; segment and decisive
+    spans are judged at the set where they end."""
+
+    def test_smoothing_keeps_only_offsets_every_window_allows(self):
+        j = bare_judge()
+        pts = plain_points([208, 224, 240, 256])       # 1 unit drift a step
+        F = {0: list(range(0, 100)), 1: list(range(0, 100)),
+             2: list(range(0, 100)), 3: list(range(90, 101))}
+        R = j.joint_alignment(pts, F, set(), [], None, None, False)
+        self.assertEqual(R[3], list(range(90, 101)))
+        self.assertEqual(R[2], list(range(89, 100)))
+        self.assertEqual(R[0], list(range(87, 100)))
+        # An alignment restarted after a mismatch (S6) is not carried back
+        # across the restart.
+        R = j.joint_alignment(pts, F, {2.5}, [], None, None, False)
+        self.assertEqual(R[0], list(range(0, 100)))
+
+
 if __name__ == "__main__":
     unittest.main()
