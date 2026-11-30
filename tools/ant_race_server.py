@@ -2178,6 +2178,81 @@ class _Judge:
         out += [x for x in self.p.window_extra_s if x > t_s and x not in out]
         return out
 
+    def window_plan(self, pts) -> tuple:
+        """R124: the windows judged over the race points `pts`, anchored at
+        every point. Interval j (from pts[j] to pts[j+1]) takes the lengths
+        of the T in effect at its end. For each point and each of those
+        lengths L: the window STARTING there, to the first point at least L
+        later, and the window ENDING there, from the latest point at least
+        L earlier; at the last point, the windows ending there for every
+        length used on the chain, and the whole ride. Returns ({k: {i:
+        classes}}, the lengths per interval end, their union)."""
+        last = len(pts) - 1
+        ds = [q.d for q in pts]
+        lens = [()] + [tuple(self.window_lengths(
+            pv.T_CODE_SECONDS[self.t_code_at(pts, k)]))
+            for k in range(1, last + 1)]
+        union = sorted({L for ls in lens for L in ls})
+        plan = collections.defaultdict(dict)
+
+        def add(i, k, L):
+            plan[k].setdefault(i, set()).add(L)
+
+        def end_at(k, L):
+            i = bisect.bisect_right(ds, ds[k] - L * 64, 0, k) - 1
+            if i >= 0:
+                add(i, k, L)
+
+        for k in range(1, last + 1):
+            for L in lens[k]:
+                end_at(k, L)
+        for i in range(last):
+            for L in lens[i + 1]:
+                k = bisect.bisect_left(ds, ds[i] + L * 64, i + 1)
+                if k <= last:
+                    add(i, k, L)
+        for L in union:
+            end_at(last, L)
+        add(0, last, "ride")
+        return plan, lens, union
+
+    def window_coverage(self, pts, judged, lens, union, bds) -> list:
+        """R124, asserted on the windows actually judged (never on the
+        plan): for each window length L no longer than the race points'
+        span, every interval between consecutive race points lies inside a
+        judged window of length L, and the race side of each straddle is
+        judged with a window of length L that meets its line (starting at
+        the first race point for the gun, ending at the last for the
+        finish). An empty list when it holds."""
+        last = len(pts) - 1
+        span = (pts[-1].d - pts[0].d) / 64.0
+        by_len = collections.defaultdict(list)
+        for i, k, classes in judged:
+            for L in classes:
+                by_len[L].append((i, k))
+        lines = {bd["line"] for bd in bds}
+        out = []
+        for L in union:
+            if L > span:
+                continue                  # the ride window is the longest
+            mark = [0] * (last + 2)
+            for i, k in by_len[L]:
+                mark[i] += 1
+                mark[k] -= 1
+            run = 0
+            for j in range(last):
+                run += mark[j]
+                if run <= 0 and L in lens[j + 1]:
+                    out.append({"length": L, "from_d": pts[j].d,
+                                "to_d": pts[j + 1].d})
+            if "start" in lines and L in lens[1] and \
+                    not any(i == 0 for i, _k in by_len[L]):
+                out.append({"length": L, "line": "start"})
+            if "finish" in lines and \
+                    not any(k == last for _i, k in by_len[L]):
+                out.append({"length": L, "line": "finish"})
+        return out
+
     def judge_chain(self, chain: Chain, settings, revoked_after) -> dict:
         """Sliding windows bounded by verified points and ONE alignment per
         chain: the feasible offsets, widened by the drift bound over the
@@ -2189,11 +2264,13 @@ class _Judge:
         interval (R92). A window that starts or ends at a line counts only
         race-side scored energy, takes no boundary gap, and its straddling
         interval is checked on its own (R90, R94) at the same alignment
-        offsets as the windows that meet its line (R113)."""
+        offsets as the windows that meet its line (R113). Windows are
+        anchored at every race point, starting and ending there, and the
+        coverage that gives is asserted (R124)."""
         res = {"windows": [], "mismatch_at": [], "detectable": {},
                "boundary_detectable": {}, "eligibility": [],
                "alignment_resets": [], "segments": [], "decisive": [],
-               "boundaries": []}
+               "boundaries": [], "coverage_violations": []}
         line_offs = {}
         full = self._judge_windows(chain, settings, revoked_after, res,
                                    line_offs)
@@ -2239,6 +2316,8 @@ class _Judge:
         ctx = self.context(chain, pts, settings, revoked_after)
         thr = p.eligibility_threshold_s
         last = len(pts) - 1
+        plan, lens, union = self.window_plan(pts)
+        judged = []
         feasible, prev, start_s = None, None, None
         for k in range(1, len(pts)):
             q = pts[k]
@@ -2267,19 +2346,18 @@ class _Judge:
             offs = _sample(feasible, p.max_offsets)
             ctx["offs"] = offs
             t_s = pv.T_CODE_SECONDS[self.t_code_at(pts, k)]
-            starts = []
-            for L in self.window_lengths(t_s):
-                cand = [i for i in range(k) if (q.d - pts[i].d) / 64.0 >= L]
-                if cand:
-                    starts.append((L, cand[-1]))
-            if k == last:
-                starts.append(("ride", 0))
-            seen, alive = set(), set(offs)
-            for L, i in starts:
-                if i in seen:
-                    continue
-                seen.add(i)
-                win = self.window(ctx, pts, i, k)
+            alive = set(offs)
+            for i in sorted(plan.get(k, {}), reverse=True):
+                classes = plan[k][i]
+                nums = [c for c in classes if c != "ride"]
+                L = min(nums) if nums else "ride"
+                # R113, R124: a window meeting a line carries, at each
+                # offset, that line's straddle race-side excess at the same
+                # offset, so the straddle's race side is judged inside a
+                # window of every length.
+                extra = self.line_excess(res["boundaries"], offs, i == 0,
+                                         k == last)
+                win = self.window(ctx, pts, i, k, extra)
                 win["length"] = L
                 passing = win.pop("_pass")
                 if i == 0 and win["verdict"] != V_PENDING:
@@ -2306,14 +2384,6 @@ class _Judge:
                 long_ = L == "ride" or win["seconds"] >= thr
                 win["consequence"] = self.consequence(win, long_)
                 if long_ and win["verdict"] != V_PENDING:
-                    # R113: each straddle this window meets adds its
-                    # race-side excess at the window's own offset.
-                    extra = {}
-                    for bd in res["boundaries"]:
-                        if (bd["line"] == "start" and i == 0) or \
-                                (bd["line"] == "finish" and k == last):
-                            for o, v in self.side_excess(bd, offs).items():
-                                extra[o] = extra.get(o, 0.0) + v
                     sus = self.sustained(ctx, pts, i, k, win, t_s, extra)
                     win["sustained"] = sus
                     if sus["ineligible"]:
@@ -2325,16 +2395,22 @@ class _Judge:
                 res["detectable"][key] = max(res["detectable"].get(key, 0),
                                              det)
                 res["windows"].append(win)
+                judged.append((i, k, classes))
             # R113, R120: the finish straddle is judged at the offsets that
-            # survive every window ending at the last point.
+            # survive every window ending at the last point; none left is
+            # its mismatch, never a fall-back to the set before them.
             if k == last:
-                line_offs["finish"] = sorted(alive) if alive else offs
+                line_offs["finish"] = sorted(alive)
             # (S6) After the mismatch the alignment is judged afresh from
             # the mapping interval here, so later windows are still judged.
             if not alive:
                 res["alignment_resets"].append({"at_d": q.d,
                                                 "why": "mismatch"})
             feasible = sorted(alive) if alive else J
+        # R124: asserted on what was judged; a violation fails closed in
+        # the receipt ("window coverage").
+        res["coverage_violations"] = self.window_coverage(
+            pts, judged, lens, union, res["boundaries"])
         if start_s is not None:
             # An empty set (every surviving offset gone) is a mismatch of
             # the straddle, never a fall-back to its own mapping interval.
@@ -2344,6 +2420,18 @@ class _Judge:
         res["segments"] = self.segments(full, pts_all)
         res["decisive"] = self.decisive(full, pts_all)
         return full
+
+    def line_excess(self, bds, offs, at_start, at_finish) -> dict:
+        """Per offset, the race-side excess of the straddles a window meets
+        (the gun's when it starts at the first race point, the finish's
+        when it ends at the last), at that same offset (R94, R113)."""
+        extra = {}
+        for bd in bds:
+            if (bd["line"] == "start" and at_start) or \
+                    (bd["line"] == "finish" and at_finish):
+                for o, v in self.side_excess(bd, offs).items():
+                    extra[o] = extra.get(o, 0.0) + v
+        return extra
 
     def context(self, chain, pts, settings, revoked_after) -> dict:
         p = self.p
@@ -2503,21 +2591,23 @@ class _Judge:
             bd["verdict"] = V_LATE if late else V_VERIFIED
         return passing
 
-    def window(self, ctx, pts, i, k) -> dict:
-        p, trace = self.p, self.trace
-        offs = ctx["offs"]
+    def window(self, ctx, pts, i, k, extra=None) -> dict:
+        p = self.p
         pa, pb = pts[i], pts[k]
         ev = pb.acc - pa.acc
         pe = self.p_event(ctx, i, k)
         allowance = ctx["g_event"] / US * pe + p.tolerance_fraction * ev
         return self._judge_span(ctx, pts, i, k, ev, pe, allowance, None,
-                                None)
+                                None, extra=extra)
 
     def _judge_span(self, ctx, pts, i, k, ev, pe, allowance, clip_a,
-                    clip_b, decisive=False) -> dict:
+                    clip_b, decisive=False, extra=None) -> dict:
+        """`extra`: per offset, the race-side excess of the straddles this
+        window meets at that offset (R113, R124), counted as scored."""
         p, trace = self.p, self.trace
         offs = ctx["offs"]
         pa, pb = pts[i], pts[k]
+        extra = extra or {}
         scored, passing = {}, set()
         unscored_us, pending = 0, False
         spans = {}
@@ -2530,7 +2620,7 @@ class _Judge:
                 b0 = min(b0, clip_b)
             b0 = max(a0, b0)
             spans[o] = (a0, b0)
-            sc = trace.energy(a0, b0)
+            sc = trace.energy(a0, b0) + extra.get(o, 0.0)
             scored[o] = sc
             un, pend = trace.unscored(a0, b0)
             unscored_us = max(unscored_us, un)
@@ -2553,6 +2643,8 @@ class _Judge:
                         "range_j": [round(max(0.0, excess - fresh_j), 1),
                                     round(min(max(excess, 0.0), held_j), 1)]},
                "_pass": passing}
+        if any(extra.values()):
+            win["straddle_excess_j"] = round(extra.get(best, 0.0), 1)
         lo_t, hi_t = pa.place("lo"), pb.place("hi")
         win["source"] = self.source_check(trace.channels(lo_t, hi_t))
         if pending and unscored_us == 0:
@@ -2943,6 +3035,7 @@ class _Judge:
         windows, mism, det, bdet, elig_energy, intervals = \
             [], [], {}, {}, [], []
         segments, decisive, boundaries, resets = [], [], [], []
+        coverage_violations = []
         revoked = {}
         for c, sv in zip(chains, settings):
             ra = self.revoked_after(c)
@@ -2960,6 +3053,8 @@ class _Judge:
             decisive += res["decisive"]
             boundaries += res["boundaries"]
             resets += res["alignment_resets"]
+            coverage_violations += [dict(v, key=c.fp.hex()[:16])
+                                    for v in res["coverage_violations"]]
             pts = c.points
             for k in range(1, len(pts)):
                 iv = {"from_d": pts[k - 1].d, "to_d": pts[k].d,
@@ -3004,7 +3099,24 @@ class _Judge:
         if p.require_verified_start and not ready.get("before_gun"):
             start_reasons.append("verified start required")
         feed = st.feed
+        if windows:
+            # R124: every segment and decisive window the race defines is
+            # judged (a row with a verdict), or the judge has a hole.
+            want = []
+            if s.race.lines and a is not None:
+                edges = [a] + sorted(s.race.lines) + \
+                    ([b] if b is not None else [])
+                want = [(x, y, "segment") for x, y in zip(edges, edges[1:])]
+            want += [(x, y, "decisive") for x, y, _t in s.race.decisive]
+            have = {(w["from_us"], w["to_us"], w["kind"])
+                    for w in segments + decisive}
+            coverage_violations += [{"kind": k3, "from_us": x, "to_us": y}
+                                    for x, y, k3 in want
+                                    if (x, y, k3) not in have]
         energy_reasons = list(dict.fromkeys(elig_energy))
+        if coverage_violations:
+            # R124: an internal error that fails closed.
+            energy_reasons.append("window coverage")
         if self.trace is None:
             energy_reasons.append("no accepted scored feed" + (
                 ": " + feed.refused if feed.refused else ""))
@@ -3032,6 +3144,8 @@ class _Judge:
             spv_why.append("no judged window")
         if pending:
             spv_why.append("pending")
+        if coverage_violations:
+            spv_why.append("window coverage")
         if any(w["verdict"] != V_VERIFIED for w in judged) or \
                 any(bd["verdict"] != V_VERIFIED for bd in boundaries):
             spv_why.append("a window or straddle not verified")
@@ -3101,6 +3215,8 @@ class _Judge:
             "decisive": decisive,
             "mismatch_at": mism,
             "alignment_resets": resets,
+            "window_coverage": {"holds": not coverage_violations,
+                                "violations": coverage_violations},
             "detectable_j": {"windows": det, "boundary_windows": bdet},
             "power_curve": self.power_curve(chains, settings),
             "finish": finish,
