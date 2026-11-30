@@ -3165,14 +3165,18 @@ class _Judge:
                 fin = "bounded by a checkpoint"
             return {"crossing": t, "bounded_by": q.kind, "finish": fin,
                     "final_page": final}
-        t_s = pv.T_CODE_SECONDS[self.p.default_t_code]
-        tc = [q.t_code for c in chains for q in c.points
-              if q.t_code is not None]
-        if tc:
-            t_s = pv.T_CODE_SECONDS[tc[-1]]
+        # R115: unverified from the last point certainly before the line
+        # (its high placement) to the line, however long, never just T;
+        # with no such point, from the gun.
+        hs = [q.place("hi") for c in chains for q in c.points]
+        hs = [h for h in hs if h is not None and h <= t]
+        frm = max(hs) if hs else self.s.race.gun_us
+        span_s = 0.0 if frm is None else max(0, t - frm) / US
         return {"crossing": t, "bounded_by": None, "finish": "unbounded",
-                "final_page": final, "unverified_s": t_s,
-                "max_hidden_j": self.p.boundary_ceiling_w * t_s}
+                "final_page": final, "unverified_from": frm,
+                "unverified_s": round(span_s, 3),
+                "max_hidden_j": round(self.p.boundary_ceiling_w * span_s,
+                                      1)}
 
     def flags(self, chains) -> dict:
         """12.2.9 one device key, one entrant, from the key usage the server

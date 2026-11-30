@@ -1807,5 +1807,22 @@ class TestFixRound2Straddles(Base):
         self.assertEqual(rc["coverage"]["not_covered_s"], 0)
 
 
+class TestFixRound2Finish(Base):
+    def test_R115_an_unbounded_finish_states_the_real_unverified_span(self):
+        """The relay withholds every provenance page from 940 s on, finish
+        at 1000 s: the unverified span runs from the last point's high
+        placement to the line (about 60 s), not T (16 s), and the most
+        energy that could hide there scales with it."""
+        rc = TestFixRound2Straddles.withheld_tail(self, 940, 1.0)
+        f = rc["finish"]
+        self.assertEqual(f["finish"], "unbounded")
+        self.assertGreaterEqual(f["unverified_s"], 60)
+        self.assertLess(f["unverified_s"], 80)
+        self.assertAlmostEqual(f["unverified_s"],
+                               (f["crossing"] - f["unverified_from"]) / US, 3)
+        self.assertAlmostEqual(f["max_hidden_j"], srv.RacePolicy()
+                               .boundary_ceiling_w * f["unverified_s"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
