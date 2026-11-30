@@ -3221,11 +3221,17 @@ class _Judge:
                 t = vs.close.statement.tail
                 if rng is None:
                     v = "eligible"
-                elif t.dev_norm_low == pv.DEV_NORM_UNAVAILABLE:
+                elif t.dev_norm_low != pv.DEV_NORM_UNAVAILABLE and \
+                        not (rng[0] <= t.dev_norm_low and
+                             t.dev_norm_high <= rng[1]):
+                    v = "ineligible"
+                elif t.dev_norm_low == pv.DEV_NORM_UNAVAILABLE or \
+                        t.dev_norm_was_unavailable:
+                    # R148 (clarified b): the policy needs the value and
+                    # the close does not give it for the whole session.
                     v = "unknown"
                 else:
-                    v = "eligible" if rng[0] <= t.dev_norm_low and \
-                        t.dev_norm_high <= rng[1] else "ineligible"
+                    v = "eligible"
                 out.append({"session": r.index, "close": True,
                             "range": [t.dev_norm_low, t.dev_norm_high],
                             "negative_occurred": bool(vs.close.negative),
@@ -3325,6 +3331,12 @@ class _Judge:
         close_due = any(x.get("close_due") for x in cal["sessions"])
         if no_close:
             settings_reasons.append("calibration unknown: no signed close")
+        # R148 (clarified b): unknown is never eligible where the policy
+        # needs the value.
+        if any(x["close"] and x["race"] and x["eligibility"] == "unknown"
+               for x in cal["sessions"]):
+            settings_reasons.append("calibration unknown: dev_norm "
+                                    "unavailable")
         ready = self.ready()
         start_reasons = []
         if p.require_verified_start and not ready.get("before_gun"):
