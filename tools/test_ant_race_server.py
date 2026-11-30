@@ -3479,8 +3479,10 @@ class TestFixRound7bR148Clarified(Base):
                                    close_counter=10)
         r = types.SimpleNamespace(vs=vs, last_confirm=1000 * srv.US,
                                   opened_at=10, created=0)
-        life, hold = srv.device_hold_bounds(r, p, 2 * srv.US)
-        slack = (p.idle_margin_s + max(p.close_retry_s, 2)) * srv.US
+        # A slow relay: the round trip (10 s) is over close_retry_s and
+        # counts.
+        life, hold = srv.device_hold_bounds(r, p, 10 * srv.US)
+        slack = (p.idle_margin_s + max(p.close_retry_s, 10)) * srv.US
         self.assertEqual(life, 1000 * srv.US + 7 * srv.IDLE_S * srv.US +
                          slack)
         self.assertEqual(hold, 1000 * srv.US + 6 * srv.IDLE_S * srv.US +
@@ -3706,6 +3708,230 @@ class TestFixRound7cTwoSlotCloses(Base):
                 bad.append((lossp, lseed, closes,
                             rc["eligibility"]["settings"]))
         self.assertEqual(bad, [])
+
+
+class _FakeRace:
+    def __init__(self, gun, finish):
+        self.gun_us, self.end_us = gun * US, None
+        self.lines, self.decisive = [], []
+        self._finish = finish * US
+
+
+def cover_judge(sessions, points, now_s, gun=200, finish=1000):
+    """A judge over hand-made sessions and points (seconds), for
+    race_cover() alone: `points` maps a session index to [(lo, hi,
+    arrival)] (None for no placement)."""
+    import types
+    j = srv._Judge.__new__(srv._Judge)
+    j.p = srv.RacePolicy()
+    j.s = types.SimpleNamespace(race=_FakeRace(gun, finish))
+    j.st = types.SimpleNamespace(sessions=sessions, finished=finish * US,
+                                 rt_us=0)
+    j.now = now_s * US
+
+    def session_points(r):
+        out = []
+        for lo, hi, arr in points.get(r.index, []):
+            q = srv.Point("cp", r.index, 0, 0, 0, 0, arr * US, None,
+                          None if lo is None else lo * US,
+                          None if hi is None else hi * US)
+            out.append(q)
+        return out
+    j.session_points = session_points
+    j.chains = lambda: []
+    return j
+
+
+def cover_session(index, created_s, closed=False, live=False,
+                  last_confirm_s=None):
+    import types
+    vs = types.SimpleNamespace(
+        opening=object(), close=object() if closed else None,
+        state="active" if live else "ended", next_counter=5, confirmed=4,
+        close_counter=None)
+    return types.SimpleNamespace(
+        index=index, vs=vs, created=created_s * US, opened_at=None,
+        ended=None if live else "lost", last_confirm=None
+        if last_confirm_s is None else last_confirm_s * US)
+
+
+class TestFixRound7cCoverMutants(unittest.TestCase):
+    """Conformance LOW (round-7b test gaps): race_cover()'s start, end,
+    arrival fallback and live extension, each pinned (mutants M2, M3,
+    M4, M4b, M20), and the (b) race filter (M11). Points carry
+    placement offsets relative to device time 0, so a point's placement
+    is its lo/hi directly."""
+
+    def test_a_live_session_runs_to_now(self):
+        """M2: points end before the gun; the session is still live."""
+        r = cover_session(0, 100, live=True, last_confirm_s=150)
+        j = cover_judge([r], {0: [(140, 150, 150)]}, now_s=300)
+        self.assertEqual(j.race_cover(), {0: True})
+
+    def test_a_closed_session_falls_back_to_arrivals(self):
+        """M3: points with no placement; their arrival is in the race."""
+        r = cover_session(0, 100, closed=True)
+        j = cover_judge([r], {0: [(None, None, 150), (None, None, 500)]},
+                        now_s=2000)
+        self.assertEqual(j.race_cover(), {0: True})
+
+    def test_start_is_the_earliest_placed_point(self):
+        """M4, M20: created before the finish, but every verified point
+        is placed after it: the closed session covers no race time."""
+        r = cover_session(0, 900, closed=True)
+        j = cover_judge([r], {0: [(1100, 1101, 1101), (1200, 1201, 1201)]},
+                        now_s=2000)
+        self.assertEqual(j.race_cover(), {0: False})
+
+    def test_start_falls_back_to_creation(self):
+        """M4b: no placed point; the session started at its creation
+        (inside the race), never at now."""
+        r = cover_session(0, 500, closed=True)
+        j = cover_judge([r], {0: [(None, None, 600)]}, now_s=2000)
+        self.assertEqual(j.race_cover(), {0: True})
+
+    def test_closed_unknown_outside_the_race_costs_nothing(self):
+        """M11: a closed session whose close reports dev_norm
+        unavailable, under a dev_norm limit, makes the ride ineligible
+        only when it covers race time."""
+        def setup(w):
+            r = w.riders["E1"]
+            w.at_time(400, lambda: r.device.dev_norm(
+                r.device_at(), pv.DEV_NORM_UNAVAILABLE))
+            w.at_time(650, lambda: r.device.dev_norm(r.device_at(), 3))
+        pki = sim.make_pki()
+        w = race([sim.RiderSpec("E1", identity=pki.device())], gun=200,
+                 finish=700, pki=pki, policy=tight_policy(), run=900,
+                 setup=setup)
+        from unittest import mock
+        with mock.patch.object(srv._Judge, "race_cover",
+                               lambda j: {0: False}):
+            rc = w.receipt("E1")
+        self.assertEqual(rc["calibration"]["sessions"][0]["eligibility"],
+                         "unknown")
+        self.assertNotIn("calibration unknown: dev_norm unavailable",
+                         rc["eligibility"]["settings"])
+
+
+class TestFixRound7cCloseBoundMutants(Base):
+    """Conformance LOW (round-7b test gaps), the close bound and the (g)
+    fetch: the due window ends at the bound even before the server has
+    ended the session (receipts are pure functions of what it holds); a
+    forged NOT_HELD never gives a close fetch up; the RESEND names the
+    slot the close's own bytes carry."""
+
+    def test_the_close_is_due_only_inside_the_bound(self):
+        pki = sim.make_pki()
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                up={"tamper": close_frames()})],
+                 gun=200, finish=700, pki=pki, run=900)
+        st = w.entrant("E1")
+        r = st.sessions[0]
+        self.assertIsNone(r.ended)
+        _life, hold = srv.device_hold_bounds(r, w.server.p, st.rt_us)
+        self.assertGreater(hold, w.now)
+        for now, due in ((hold - US, True), (hold + US, False)):
+            rc = srv._Judge(w.server, st, now).receipt()
+            self.assertIs(rc["calibration"]["sessions"][0]["close_due"],
+                          due)
+            self.assertIs(rc["preliminary"], due)
+
+    def test_a_forged_not_held_never_gives_a_close_fetch_up(self):
+        """A nearby radio answers every RESEND for the close with an
+        (unauthenticated) NOT_HELD status before the device's frames
+        come; the relay also loses frame 5 of the close twice, so a
+        second RESEND is needed (R97, R148 clarified g)."""
+        from unittest import mock
+        drop5 = dropper(lambda p, t: response(p) is not None and
+                        response(p).kind == pv.KIND_CLOSE and
+                        response(p).index == 5, limit=2)
+        orig = srv.RaceServer._send
+
+        def send(self, st, frame, req, idx, now):
+            ok = orig(self, st, frame, req, idx, now)
+            p = st.partials.get(getattr(req, "partial", None))
+            if ok and req.purpose == "resend" and p is not None and \
+                    p.kind == pv.KIND_CLOSE:
+                self._status(st, pv.StatusFrame(
+                    pv.STATUS_NOT_SUPPORTED, frame[2],
+                    pv.DETAIL_NOT_HELD), now)
+            return ok
+        pki = sim.make_pki()
+        with mock.patch.object(srv.RaceServer, "_send", send):
+            w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                    up={"tamper": drop5})],
+                     gun=200, finish=700, pki=pki, run=900)
+        rc = w.receipt("E1")
+        self.assertEqual(drop5.state["n"], 2)
+        self.assertEqual(rc["sessions"][0]["closure"], "closed")
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+
+    def test_the_resend_names_the_slot_the_close_carries(self):
+        """Two slots, and the relay loses every status frame, so a wrong
+        slot guess is never corrected by NOT_HELD: only the close's own
+        session byte names the right slot."""
+        def no_status(p, t):
+            return p[0] == pv.PAGE_TRANSFER and \
+                (p[1] >> 6) == pv.KIND_STATUS
+        bad = []
+        for lossp, lseed in TestFixRound7cTwoSlotCloses.SEEDS:
+            pki = sim.make_pki()
+            w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                    loss=sim.Loss(seed=lseed,
+                                                  scattered=lossp),
+                                    up={"tamper": dropper(no_status)})],
+                     gun=200, finish=700, pki=pki, run=1400, seed=lseed,
+                     setup=lambda w: w.server.request_sessions("E1", 2))
+            closes = [c["close"] for c in
+                      w.receipt("E1")["calibration"]["sessions"]]
+            if closes != [True, True]:
+                bad.append((lossp, lseed, closes))
+        self.assertEqual(bad, [])
+
+    @staticmethod
+    def two_waiting():
+        """A server and an entrant with two sessions waiting for their
+        closes at once (slots 0 then 1), and a close partial."""
+        import collections
+        import types
+        w = sim.World([sim.RiderSpec("E1")], seed=1)
+        now = 5000 * US
+
+        def sess(slot):
+            vs = types.SimpleNamespace(slot=slot, close_counter=5,
+                                       close=None, close_signed=False,
+                                       next_counter=6, confirmed=4)
+            return types.SimpleNamespace(vs=vs, late_close_at=None,
+                                         last_confirm=now, opened_at=None,
+                                         created=0)
+        p = srv.Partial(pv.KIND_CLOSE, 0)
+        req = types.SimpleNamespace(op=pv.OP_RESEND, purpose="resend",
+                                    partial=(pv.KIND_CLOSE, 0))
+        st = types.SimpleNamespace(
+            sessions=[sess(0), sess(1)], partials={(pv.KIND_CLOSE, 0): p},
+            requests_by_tid={3: req}, stats=collections.Counter(), rt_us=0)
+        return w.server, st, p, now
+
+    def test_the_close_slot_comes_from_its_session_byte(self):
+        """Mutant M27: frame 9 byte 2 (close-object byte 54) is the
+        slot; it wins over the oldest waiting slot."""
+        server, st, p, _now = self.two_waiting()
+        self.assertEqual(server._close_slot(st, p), 0)
+        p.parts[9] = bytes([0, 0, 1, 0, 0, 0])
+        self.assertEqual(server._close_slot(st, p), 1)
+
+    def test_not_held_moves_the_guess_and_gives_nothing_up(self):
+        """Mutant M28: with both slots waiting and the session byte not
+        yet seen, NOT_HELD moves the guess to the other slot and never
+        caps the fetch."""
+        server, st, p, now = self.two_waiting()
+        self.assertEqual(server._close_slot(st, p), 0)
+        server._status(st, pv.StatusFrame(
+            pv.STATUS_NOT_SUPPORTED, (pv.OP_RESEND << 4) | 3,
+            pv.DETAIL_NOT_HELD), now)
+        self.assertEqual(p.resends, 0)
+        self.assertFalse(p.lost)
+        self.assertEqual(server._close_slot(st, p), 1)
 
 
 if __name__ == "__main__":
