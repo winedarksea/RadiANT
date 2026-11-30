@@ -1837,6 +1837,34 @@ ZTEST(provenance, test_r131_one_keepalive_echo_per_slot_and_the_turn_after_it)
 	}
 }
 
+/* R144: one queued T-change notice per slot, the newest with all of its
+ * copies; the slot's start notice and terminal notice (also type 1, their
+ * own entry points) are never replaced by it. */
+ZTEST(provenance, test_r144_one_t_change_notice_per_slot)
+{
+	const uint8_t t1[8] = { 0xF5, 0x90, 1 };   /* slot 0, type 1 */
+	const uint8_t t2[8] = { 0xF5, 0x90, 2 };
+	const uint8_t te[8] = { 0xF5, 0x90, 3 };   /* a terminal notice */
+	const uint8_t ec[8] = { 0xF5, 0xA0, 4 };   /* type 2 */
+	uint32_t n, c1 = 0u, c2 = 0u, c3 = 0u;
+
+	zassert_equal(radiant_sec_prov_tchange_post(0u, ec, 4u), RADIANT_SEC_EINVAL);
+	zassert_equal(radiant_sec_prov_tchange_post(1u, t1, 4u), RADIANT_SEC_EINVAL);
+	zassert_ok(radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_NOTICE, te, 1u));
+	zassert_ok(radiant_sec_prov_tchange_post(0u, t1, 4u));
+	zassert_ok(radiant_sec_prov_tchange_post(0u, t2, 4u));
+	zassert_equal(radiant_sec_prov_page_queued(0u), 1u + 4u, "t1 replaced, te kept");
+	n = drain_all();
+	for (uint32_t i = 0u; i < n; i++) {
+		c1 += (pages[i][2] == 1u) ? 1u : 0u;
+		c2 += (pages[i][2] == 2u) ? 1u : 0u;
+		c3 += (pages[i][2] == 3u) ? 1u : 0u;
+	}
+	zassert_equal(c1, 0u);
+	zassert_equal(c2, 4u);
+	zassert_equal(c3, 1u);
+}
+
 /* ── Conformance review fixes (package 5) ────────────────────────────── */
 
 /* The certificate's toggle, then a RESEND of its frame 0 under `tid`. */

@@ -491,6 +491,19 @@ int radiant_sec_prov_state_notice_post(uint8_t slot,
 int radiant_sec_prov_echo_post(uint8_t slot, const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
 			       uint8_t copies);
 
+/*
+ * A T-CHANGE NOTICE (12.1.10, 12.3.7; ruling R144): a notice page of type 1
+ * naming `slot` that answers a set T, posted as CLASS_NOTICE with `copies`
+ * copies. A slot holds at most one queued T-change notice: the slot's older
+ * one, if any of its copies is still queued, is dropped first, and the new
+ * one gets its full set of first-time copies. The start notice and the
+ * terminal notice (also type 1) have their own entry points and are never
+ * replaced by it. RADIANT_SEC_EINVAL for a page that is not such a notice,
+ * RADIANT_SEC_EAGAIN when the queue is full.
+ */
+int radiant_sec_prov_tchange_post(uint8_t slot, const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
+				  uint8_t copies);
+
 /* A refused re-sent reply: the slot's per-interval limit (12.3.10). */
 #define RADIANT_SEC_PROV_ELIMIT (-32)
 

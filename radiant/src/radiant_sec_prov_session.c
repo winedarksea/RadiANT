@@ -61,12 +61,16 @@
 #define F_TERM_OUT   0x08u   /* the terminal notice posted; wait for its copies */
 #define F_R0         0x10u   /* reply[0] still to post (R132) */
 #define F_R1         0x20u   /* reply[1], the close's final page, still to post */
+#define F_TP         0x40u   /* tch, a T-change notice replaced as the stored
+			      * reply, still to post (R132) */
 
 /*
  * One slot's session. Fields above `flags` are shared with the latch side
  * and written only with the port's lock held; the rest are api_lock's.
  * Fixed size, per slot, no buffer beyond the two stored reply pages (a
- * duplicate close's echo and final page, 12.1.10 rule 3).
+ * duplicate close's echo and final page, 12.1.10 rule 3) and one T-change
+ * notice that met a full queue and has since stopped being the stored reply
+ * (R132: only a keepalive echo may be dropped unsent).
  */
 struct sess {
 	uint8_t  st;                  /* enum radiant_sec_prov_sess_state */
@@ -93,6 +97,7 @@ struct sess {
 	uint32_t last_at;             /* counts, low 32 bits: the idle timer */
 	uint32_t open_at;             /* counts, low 32 bits: the lifetime */
 	uint8_t  reply[2][RADIANT_SEC_PROV_PAGE_BYTES];
+	uint8_t  tch[RADIANT_SEC_PROV_PAGE_BYTES];
 };
 
 static struct sess ss[SLOT_ARRAY];
@@ -403,19 +408,28 @@ static void drain(uint8_t i)
 	radiant_sec_wipe(tag, sizeof(tag));
 }
 
-/* The stored reply pages still to post (R132): reply[0] - a T-change notice,
- * a keepalive echo or a close's echo - then reply[1], the close's final
- * page, in that order. A page that meets a full queue stays pending, and
- * the next poll posts it. */
+/* The reply pages still to post (R132): an older T-change notice (tch),
+ * then reply[0] - a T-change notice, a keepalive echo or a close's echo -
+ * then reply[1], the close's final page, in that order. A page that meets a
+ * full queue stays pending, and the next poll posts it. A slot holds one
+ * queued T-change notice (R144). */
 static void replies_post(uint8_t i)
 {
 	struct sess *s = &ss[i];
 	int rc;
 
+	if ((s->flags & F_TP) != 0u) {
+		if (radiant_sec_prov_tchange_post(i, s->tch, RADIANT_SEC_PROV_NOTICE_COPIES) ==
+		    RADIANT_SEC_EAGAIN) {
+			radiant_sec_prov_session_hint = 1u;
+			return;
+		}
+		s->flags &= (uint8_t)~F_TP;
+	}
 	if ((s->flags & F_R0) != 0u) {
 		if (((s->reply[0][1] >> 4) & 3u) == NOTICE_TCH) {
-			rc = radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_NOTICE, s->reply[0],
-							RADIANT_SEC_PROV_NOTICE_COPIES);
+			rc = radiant_sec_prov_tchange_post(i, s->reply[0],
+							   RADIANT_SEC_PROV_NOTICE_COPIES);
 		} else if (s->st == RADIANT_SEC_PROV_SESS_HELD) {
 			rc = radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_ECHO_FINAL,
 							s->reply[0], RADIANT_SEC_PROV_ECHO_COPIES);
@@ -440,11 +454,20 @@ static void replies_post(uint8_t i)
 }
 
 /* A new reply replaces the stored one: what of the old one still waits for
- * room goes first, if there is room now. */
+ * room goes first, if there is room now. Only a keepalive echo may be
+ * dropped unsent (R132): a T-change notice still waiting moves to tch. (A
+ * close's echo and final page are never replaced: no reply follows a
+ * close.) */
 static void reply_new(uint8_t i)
 {
+	struct sess *s = &ss[i];
+
 	replies_post(i);
-	ss[i].flags &= (uint8_t)~(F_R0 | F_R1);
+	if ((s->flags & F_R0) != 0u && ((s->reply[0][1] >> 4) & 3u) == NOTICE_TCH) {
+		memcpy(s->tch, s->reply[0], sizeof(s->tch));
+		s->flags |= F_TP;
+	}
+	s->flags &= (uint8_t)~(F_R0 | F_R1);
 }
 
 /* ── Ends ──────────────────────────────────────────────────────────────── */
@@ -823,7 +846,8 @@ static void set_t(uint8_t i, uint8_t r, uint32_t n, uint64_t now)
 	if (tch_page(s->reply[0], i, eff, code, refused, RADIANT_SEC_PROV_END_NONE, n) ==
 	    RADIANT_SEC_OK) {
 		s->nreply = 1u;
-		s->flags |= F_R0;
+		/* The newest T-change notice replaces one still waiting (R144). */
+		s->flags = (uint8_t)((s->flags & ~F_TP) | F_R0);
 		replies_post(i);
 	}
 }

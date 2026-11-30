@@ -999,4 +999,92 @@ ZTEST(prov_session, test_no_port_fold_starts_from_the_opening_manifest)
 	zassert_false(info.hist.dn_unavailable);
 }
 
+/* ── Fix round 2 (R144, R132) ──────────────────────────────────────────── */
+
+/* Slots 0 and 1 open at T code 3. */
+static void open_two(void)
+{
+	open_slot(0u, 3u, 1u);
+	k_sleep(K_SECONDS(31));
+	open_slot(1u, 3u, 3u);
+}
+
+static void set_t_burst(uint8_t slot, uint32_t n)
+{
+	for (uint32_t k = 0u; k < n; k++) {
+		ctl(slot, 2u, (uint8_t)(2u + (k & 1u)), k + 1u, (uint8_t)((k + 4u) & 15u));
+	}
+}
+
+/* R144 (probe_beat.py's set T rows): a set T burst on one slot leaves one
+ * T-change notice queued for it, with its full copies. */
+ZTEST(prov_session, test_r144_a_set_t_burst_queues_one_t_change_notice)
+{
+	open_two();
+	set_t_burst(1u, 3u);
+	zassert_equal(radiant_sec_prov_page_queued(1u), RADIANT_SEC_PROV_NOTICE_COPIES,
+		      "one T-change notice, every copy");
+}
+
+/* R144: set T frames count toward the per-slot keepalive limit (burst one
+ * second's worth), before any MAC. */
+ZTEST(prov_session, test_r144_set_t_counts_toward_the_keepalive_limit)
+{
+	struct radiant_sec_prov_stats st0, st1;
+	struct radiant_sec_prov_session_info info;
+
+	open_two();
+	radiant_sec_prov_get_stats(&st0);
+	set_t_burst(1u, CONFIG_RADIANT_SEC_PROVENANCE_KEEPALIVE_PER_S + 2u);
+	radiant_sec_prov_get_stats(&st1);
+	zassert_equal(st1.keepalive_limited, st0.keepalive_limited + 2u);
+	zassert_true(radiant_sec_prov_session_info(1u, &info));
+	zassert_equal(info.n_last, CONFIG_RADIANT_SEC_PROVENANCE_KEEPALIVE_PER_S);
+}
+
+/* R144's bound: slot 0's close alone is out in 28 pages (its echo and final
+ * page 3 each, 22 frames); beside a burst of four set T on slot 1 it is out
+ * within 28 + 4 (one T-change notice), where each set T used to add four. */
+ZTEST(prov_session, test_r144_a_set_t_burst_holds_the_others_close_back_by_one_notice)
+{
+	struct pt_obj o;
+	uint32_t k;
+
+	open_two();
+	man_fill(close_man, 21u, 77u, 0u);
+	set_t_burst(1u, 4u);
+	ctl(0u, 1u, 0u, 1u, 2u);
+	k_sleep(K_MSEC(20));            /* the close is signed */
+	pt_obj_init(&o, RADIANT_SEC_PROV_KIND_CLOSE);
+	for (k = 0u; k < 28u + 4u && !pt_obj_done(&o); k++) {
+		zassert_equal(pt_drain(pages, 1u), 1u);
+		(void)pt_obj_feed(&o, pages[0]);
+	}
+	zassert_true(pt_obj_done(&o), "slot 0's close within 32 pages");
+}
+
+/* R132 (the re-check's LOW 3): a T-change notice that met a full queue is
+ * not dropped by the next accepted keepalive; both go out. */
+ZTEST(prov_session, test_r132_a_pending_t_change_notice_survives_a_keepalive)
+{
+	uint32_t dt = (uint32_t)(now_c >> 9);
+	/* now_c is in tick 20: T 2 takes effect at 24. */
+	struct mac_arg tc = { .kind = 1u, .slot = 0u, .a = 2u, .x = 24u, .y = 1u };
+	struct mac_arg e2 = { .kind = 4u, .slot = 0u, .x = 2u, .y = dt };
+	uint8_t want[8];
+	uint32_t n;
+
+	open_slot(0u, 3u, 1u);
+	mac(&tc);
+	mac(&e2);
+	fill_queue();
+	ctl(0u, 2u, 2u, 1u, 2u);        /* its T-change notice waits for room */
+	ctl(0u, 0u, 0u, 2u, 3u);        /* then a keepalive */
+	n = drain();
+	notice(want, 0u, 1u, (2u << 17) | 24u, tc.tag);
+	zassert_equal(count(n, want), RADIANT_SEC_PROV_NOTICE_COPIES, "the T-change notice");
+	notice(want, 0u, 2u, (2u << 17) | (dt & 0x1FFFFu), e2.tag);
+	zassert_equal(count(n, want), RADIANT_SEC_PROV_ECHO_COPIES, "the keepalive echo");
+}
+
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE && !CONFIG_RADIANT_SEC_PROVENANCE_PSA */
