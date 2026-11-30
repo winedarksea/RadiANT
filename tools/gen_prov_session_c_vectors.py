@@ -396,15 +396,26 @@ def rules():
     # frees once the notice's copies are out and a new open succeeds.
     # 300 ms apart: inside the per-slot keepalive limit (4 per second),
     # which would otherwise drop the excess before any CMAC.
-    flood = [ctl(w + i * 9830, KA, 1 + (i % 8), tid=i % 16, tag="%08x" % (
-        0xDEAD0000 + i)) for i in range(64)]
-    tail = 64 * 9830 + w
+    # Every eighth frame is a genuine keepalive, and each verifies until
+    # the cap (the design's "forged SESSION_CTL frames at 4 Hz: every
+    # genuine frame sent before the cap still verifies").
+    flood, n = [], 0
+    for i in range(64 + 8):
+        at = w + i * 9830
+        if i % 9 == 8:
+            n += 1
+            flood.append(ctl(at, KA, n, tid=i % 16))
+        else:
+            flood.append(ctl(at, KA, n + 1 + (i % 5), tid=i % 16,
+                             tag="%08x" % (0xDEAD0000 + i)))
+    tail = (64 + 8) * 9830 + w
     out.append(script("ctl-forged-flood-to-f-dev", merge(
         ride_events(P, tail + 80 * S, P), [opened()], flood,
         [ctl(tail + 4 * S, KA, 1, tid=1), opened(tail + 40 * S, tid=7,
                                                    verifier="B")]),
         verifiers={"A": {}, "B": {"key": "verifier-1"}},
-        expect=[("failed", [0, 0, 8, 64]), ("terminal", [0, 1, 29]),
+        expect=[("accepted", [0, "keepalive", 7, 3750]),
+                ("failed", [0, 0, 8, 64]), ("terminal", [0, 1, 30]),
                 ("opened", [0, 3, 2])]))
 
     # Set T: granted (takes effect at the first boundary of the new T),
@@ -546,6 +557,51 @@ def rules():
                       expect=[("state", [0, 1, 22]), ("state_replaced", [0, 1]),
                               ("state", [0, 4, 33]), ("state", [0, 6, 43]),
                               ("closed", [0, 1, 50, 19975, 7, 2, 1])]))
+
+    # A close is never refused (rule 5): accepted while a certificate is
+    # being sent (it pre-empts it, which then resumes), while another
+    # verifier's half-sent OPEN_SESSION holds the reassembly buffer, and
+    # 5 s after a statement signature; and a close while a set T is pending
+    # cancels it (R80) and latches at acceptance.
+    other = session.VerifierClient(session.session_key("verifier-2"), 3)
+    half = pv.split_request(pv.OP_OPEN_SESSION, 9, other.request().payload())
+    nonce = bytes(range(0x30, 0x40))
+    stmt = pv.split_request(pv.OP_GET_STATEMENT, 11,
+                            pv.get_statement_payload(nonce))
+    cert = bytes([pv.PAGE_TRANSFER, 0x00, (pv.OP_GET_CERT << 4) | 5]) + \
+        bytes(5)
+    tr = merge(ride_events(P, 300 * S, P), [
+        opened(), opened(w, tid=2, verifier="B"),
+        ctl(w + 40 * S, KA, 1, tid=3), ctl(w + 41 * S, KA, 1, tid=4,
+                                           verifier="B"),
+        {"at": w + 50 * S, "op": "frame", "frame": cert.hex()},
+        ctl(w + 54 * S, CL, 2, tid=6)] + [
+        {"at": w + 100 * S + i * 1000, "op": "frame", "frame": f.hex()}
+        for i, f in enumerate(half[:8])] + [
+        ctl(w + 101 * S, ST, 2, tid=7, t_code=1, verifier="B"),
+        ctl(w + 101 * S + 3000, CL, 3, tid=8, verifier="B")] + [
+        {"at": w + 150 * S + i * 1000, "op": "frame", "frame": f.hex()}
+        for i, f in enumerate(stmt)])
+    out.append(script("close-during-transfers-and-a-pending-set-t", tr,
+                      verifiers={"A": {"t_code": 3},
+                                 "B": {"key": "verifier-1", "t_code": 3}},
+                      expect=[("closed", [0, 2, 47, 18777, 0, 3, 0]),
+                              ("t_change", [1, 2, 1, 0, 72]),
+                              ("closed", [1, 3, 70, 28215, 0, 4, 0])]))
+
+    # dev_norm unavailable for part of a session: the epoch bumps at each
+    # change of availability (rule 4), and the close reports the range of
+    # the available values with the unavailable bit (12.1.11).
+    dn = merge(ride_events(P, 120 * S, P), [
+        opened(), ctl(w, KA, 1, tid=1),
+        {"at": w + 10 * S, "op": "dev_norm", "value": -128},
+        {"at": w + 20 * S, "op": "dev_norm", "value": 5},
+        {"at": w + 30 * S, "op": "dev_norm", "value": -2},
+        ctl(w + 40 * S, CL, 2, tid=2)])
+    out.append(script("dev-norm-unavailable-range", dn,
+                      verifiers={"A": {"t_code": 1}},
+                      expect=[("state", [0, 1, 26]), ("state", [0, 2, 31]),
+                              ("closed", [0, 2, 40, 15980, 2, 2, 0])]))
 
     # Vouch set and cleared between the opening manifest's tick and the
     # open's acceptance: it reaches the close's vouch since open (R72).

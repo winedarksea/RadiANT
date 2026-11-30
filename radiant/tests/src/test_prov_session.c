@@ -18,7 +18,8 @@
  *       closing session (R71), a refused close manifest ends the session
  *       with a terminal notice, the R83 close retry and a close whose two
  *       signatures fail, the bounded grant schedule, the start notice
- *       retried over a full queue.
+ *       retried over a full queue, the echo's device time and the tick on
+ *       one clock across the 32-bit wrap.
  *
  * Provenance: docs/radiant-security.md 12.1.7-12.1.11, 12.3.6-12.3.8;
  * the expected pages come from the reference model, never from the code
@@ -77,7 +78,9 @@ ZTEST(prov_session_vectors, test_set_t_matches_the_reference)
 	run_named("set-t-");
 }
 
-/* Two-slot closes and their alternating repairs (R46), the duplicate
+/* A close accepted while a certificate is being sent, while a half-sent
+ * open holds the reassembly buffer, and cancelling a pending set T (R80);
+ * two-slot closes and their alternating repairs (R46), the duplicate
  * close, the held close's drops, a forged and a true release, the 5 min
  * expiry; F_dev reached by failed releases while the close is held (R68). */
 ZTEST(prov_session_vectors, test_closes_match_the_reference)
@@ -85,11 +88,13 @@ ZTEST(prov_session_vectors, test_closes_match_the_reference)
 	run_named("close-");
 }
 
-/* The idle timeout through a coast and the 8 h lifetime. */
+/* The idle timeout through a coast and the 8 h lifetime; dev_norm
+ * unavailable for part of a session (the close's range and flag). */
 ZTEST(prov_session_vectors, test_session_ends_match_the_reference)
 {
 	run_named("idle-");
 	run_named("lifetime-");
+	run_named("dev-norm-");
 }
 
 /* State notices and R76 coalescing; the close's own latch (R71); vouch
@@ -293,7 +298,8 @@ ZTEST_SUITE(prov_session, NULL, NULL, sess_before, sess_after, NULL);
 
 /* A full CMAC under api_lock (radiant_sec_cmac() asserts it). */
 struct mac_arg {
-	uint8_t kind;      /* 0 control, 1 t_change, 2 checkpoint, 3 state */
+	uint8_t kind;      /* 0 control, 1 t_change, 2 checkpoint, 3 state,
+			    * 4 echo */
 	uint8_t slot;
 	uint8_t a, b, c;
 	uint32_t x, y;
@@ -321,6 +327,9 @@ static void mac_fn(void *arg)
 	case 2:
 		m->rc = radiant_sec_prov_mac_checkpoint(k, m->slot, m->x, m->a, m->y, m->e,
 							m->tag);
+		break;
+	case 4:
+		m->rc = radiant_sec_prov_mac_echo(k, m->slot, m->x, m->y, m->tag);
 		break;
 	default:
 		m->rc = radiant_sec_prov_mac_state(k, m->slot, m->x, m->e, m->tag);
@@ -622,6 +631,40 @@ ZTEST(prov_session, test_the_start_notice_is_retried_over_a_full_queue)
 	mac(&m);
 	notice(want, 0u, 1u, (3u << 17) | 24u, m.tag);
 	zassert_true(find(n, want), "the start notice, posted again once there was room");
+}
+
+/* 12.1.8 "One clock": the echo's device time is C64 mod 2^32 and the tick
+ * C64 >> 7, both from the one clock, so bits 7..31 of every echoed time
+ * equal the low 25 bits of the tick at that instant - here across the
+ * 32-bit wrap of device time, with a set T's effective tick on the same
+ * grid. */
+ZTEST(prov_session, test_echo_time_and_tick_share_one_clock_across_the_wrap)
+{
+	const uint64_t c64 = (1ull << 32) - 128u;   /* tick 0x1FFFFFF */
+	struct mac_arg e1 = { .kind = 4u, .slot = 0u, .x = 1u, .y = (uint32_t)c64 };
+	struct mac_arg t2 = { .kind = 1u, .slot = 0u, .a = 2u, .x = 0x2000000u, .y = 2u };
+	struct mac_arg e3 = { .kind = 4u, .slot = 0u, .x = 3u, .y = 128u };
+	uint8_t want[8];
+	uint32_t n;
+
+	now_c = c64 << 9;
+	open_slot(0u, 3u, 1u);
+	ctl(0u, 0u, 0u, 1u, 2u);                    /* keepalive at C64 c64 */
+	ctl(0u, 2u, 2u, 2u, 3u);                    /* set T 2 in tick 0x1FFFFFF */
+	now_c = (c64 + 256u) << 9;                  /* device time wrapped: 128 */
+	ctl(0u, 0u, 0u, 3u, 4u);
+	n = drain();
+	mac(&e1);
+	notice(want, 0u, 2u, (1u << 17) | (e1.y & 0x1FFFFu), e1.tag);
+	zassert_true(find(n, want), "the echo before the wrap");
+	zassert_equal(e1.y >> 7, 0x1FFFFFFu & (uint32_t)(c64 >> 7));
+	mac(&t2);
+	notice(want, 0u, 1u, (2u << 17) | (0x2000000u & 0x3FFFu), t2.tag);
+	zassert_true(find(n, want), "the grant at the first boundary of T 2 after the request");
+	mac(&e3);
+	notice(want, 0u, 2u, (3u << 17) | 128u, e3.tag);
+	zassert_true(find(n, want), "the echo after the wrap");
+	zassert_equal(e3.y >> 7, 0x1FFFFFFu & (uint32_t)((c64 + 256u) >> 7));
 }
 
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE && !CONFIG_RADIANT_SEC_PROVENANCE_PSA */
