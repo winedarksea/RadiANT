@@ -2445,8 +2445,12 @@ class _Judge:
         and so is one with no offset left: the gun's when the windows
         starting at the first race point leave none (`start_pass`), the
         finish's when the windows ending at the last point emptied the
-        alignment (R120 amended). Returns R, the per-point sets segment and
-        decisive spans are judged at."""
+        alignment (R120 amended). R141: the finish straddle's narrowing is
+        then carried backward through R by the same drift-bounded
+        smoothing (stopping at a break or where it would empty a set), so
+        a segment or decisive span ending at an intermediate line is
+        judged at the fully constrained set. Returns R, the per-point sets
+        segment and decisive spans are judged at."""
         K = sorted(F)
         if not K:
             return {}
@@ -2799,6 +2803,8 @@ class _Judge:
             return win
         if win["source"] == V_UNVERIFIED_SOURCE:
             win["verdict"] = V_UNVERIFIED_SOURCE
+            if late:
+                win["late"] = True           # a secondary field
             return win
         win["verdict"] = V_LATE if late else V_VERIFIED
         return win
@@ -2836,7 +2842,13 @@ class _Judge:
                 codes = {q.t_code for q in pts[lo_ + 1:hi_ + 1]
                          if q.t_code is not None}
                 if codes != {t_code}:
-                    row["verdict"] = V_RESOLUTION
+                    # Never relabels a worse verdict (a mismatch, unscored,
+                    # pending, revoked or excluded row keeps it); the
+                    # cause is added either way.
+                    if row["verdict"] in (V_VERIFIED, V_LATE,
+                                          V_UNVERIFIED_SOURCE, V_UNDER,
+                                          V_RESOLUTION):
+                        row["verdict"] = V_RESOLUTION
                     row.setdefault("cause", []).append(
                         "required T not in effect (%s)" % sorted(codes))
             out.append(row)
@@ -2940,10 +2952,16 @@ class _Judge:
                 win["cause"] = sorted(set(win.get("cause", []) +
                                           ["boundary"]))
             elif V_UNVERIFIED_SOURCE in vs and \
-                    win["verdict"] == V_VERIFIED:
+                    win["verdict"] in (V_VERIFIED, V_LATE):
                 win["verdict"] = V_UNVERIFIED_SOURCE        # R141
             elif V_LATE in vs and win["verdict"] == V_VERIFIED:
                 win["verdict"] = V_LATE
+        # Secondary fields: a straddle's source problem or lateness shows
+        # on the span whatever its verdict.
+        if any(b_.get("source") == V_UNVERIFIED_SOURCE for b_ in bds):
+            win["source"] = V_UNVERIFIED_SOURCE
+        if V_LATE in vs or any(b_.get("late") for b_ in bds):
+            win["late"] = True
         return win
 
     def consequence(self, win, long_) -> str:
@@ -3439,16 +3457,31 @@ class _Judge:
         """R140 (accepted residual for M1): per line (gun, each
         intermediate line, finish), the most verified energy that can lie
         on its far side (far_max_j), which a scored stream may move across
-        it unseen; per segment the sum is on the segment row."""
+        it unseen; per segment the sum is on the segment row. Every line
+        the race defines is listed: one with no judged straddle is
+        unbounded (null); a line judged in more than one chain takes the
+        largest."""
+        a, b = self.race_span()
         out = {}
+        if a is not None:
+            out[("start", a)] = None
+        for x in self.s.race.lines:
+            out[("intermediate", x)] = None
+        if b is not None:
+            out[("finish", b)] = None
+
+        def put(key, v):
+            if v is not None:
+                out[key] = v if out.get(key) is None else max(out[key], v)
+            else:
+                out.setdefault(key, None)
         for bd in boundaries:
-            out[(bd["line"], bd["at"])] = bd.get("far_max_j")
+            put((bd["line"], bd["at"]), bd.get("far_max_j"))
         lines = set(self.s.race.lines)
         for row in segments:
             for bd in row.get("straddles", []):
-                if bd["at"] in lines and bd.get("far_max_j") is not None:
-                    key = ("intermediate", bd["at"])
-                    out[key] = max(out.get(key) or 0, bd["far_max_j"])
+                if bd["at"] in lines:
+                    put(("intermediate", bd["at"]), bd.get("far_max_j"))
         return [{"line": k[0], "at": k[1], "far_max_j": v}
                 for k, v in sorted(out.items(), key=lambda x: x[0][1])]
 

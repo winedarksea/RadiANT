@@ -3247,5 +3247,53 @@ class TestFixRound7NoSignedClose(Base):
         self.assertTrue(rc["origin"]["scored_power_verified"])
 
 
+class TestFixRound7Reporting(Base):
+    """Round-6 review nits: a decisive row's worse verdict is never
+    relabelled "resolution not met" (security LOW); line_residuals lists
+    every line, null when unbounded, the largest across chains."""
+
+    def test_decisive_mismatch_is_not_relabelled_by_the_required_T(self):
+        from unittest import mock
+        w = line_ride(decisive=[(500, 800, 1)])
+        orig = srv._Judge.chains
+
+        def chains(judge):
+            cs = orig(judge)
+            for c in cs:
+                i = judge.first_after(c.points, srv_s(500))
+                c.points[i].t_code = 3
+            return cs
+        fs = w.entrant("E1").feed
+        keep = fs.samples
+        fs.samples = with_spike(keep, srv_s(600), srv_s(660), 400)
+        try:
+            with mock.patch.object(srv._Judge, "chains", chains):
+                rc = w.receipt("E1")
+        finally:
+            fs.samples = keep
+        d = rc["decisive"][0]
+        self.assertIn(d["verdict"], (srv.V_MISMATCH, srv.V_HELD))
+        self.assertTrue(any("required T" in c for c in d["cause"]))
+
+    def test_line_residuals_list_every_line_null_when_unbounded(self):
+        w = line_ride(lines=[600, 660])
+        j = srv._Judge(w.server, w.entrant("E1"), w.now)
+        rows = j.line_residuals([], [])
+        self.assertEqual([(r["line"], r["far_max_j"]) for r in rows],
+                         [("start", None), ("intermediate", None),
+                          ("intermediate", None), ("finish", None)])
+
+    def test_line_residuals_take_the_largest_across_chains(self):
+        w = line_ride()
+        j = srv._Judge(w.server, w.entrant("E1"), w.now)
+        g = w.server.race.gun_us
+        rows = j.line_residuals([{"line": "start", "at": g,
+                                  "far_max_j": 900.0},
+                                 {"line": "start", "at": g,
+                                  "far_max_j": 100.0}], [])
+        self.assertEqual(rows[0], {"line": "start", "at": g,
+                                   "far_max_j": 900.0})
+
+
 if __name__ == "__main__":
     unittest.main()
