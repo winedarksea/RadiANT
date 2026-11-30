@@ -568,7 +568,7 @@ struct radiant_profile_fec_tx_cfg {
  *       Slots 0, 1, 2 and 4 never carry its page, so every interleave rule
  *       above holds with every available slot 3 taken.
  *   F2  While the client has nothing pending, slot 3 is chosen exactly as
- *       with no client: page 71, then the on-request page.
+ *       with no client: alternate page 71 and on-request when both are pending.
  *   F3  While it has, each available slot 3 goes to the first pending class
  *       after the class that took the previous available slot 3, cyclically
  *       page 71, on-request, provenance. A slot 3 no class took leaves that
@@ -697,15 +697,16 @@ struct radiant_profile_fec_tx {
 	/* Alternates the settings slot between pages 17 and 18. */
 	bool settings_slot_is_metabolic;
 
-	/* A page 70 asked for something; deliver it in the next data slot,
+	/* A page 70 asked for something; deliver it on its slot 3 turns,
 	 * `on_request_left` times. */
 	uint8_t on_request_page;
 	uint8_t on_request_left;
 
-	/* Set when a control page has been answered and page 71 has not gone
-	 * out yet. SS8.8: the status page follows the command promptly, so it
-	 * pre-empts the rotation exactly once. */
+	/* Set when a control page has been answered and page 71 is still owed. */
 	bool status_pending;
+	/* Last status/request turn, used to break ties while provenance is idle
+	 * or absent. False at init gives the first tie to status. */
+	bool slot3_last_reply_was_status;
 
 	uint8_t rotation[1];
 
@@ -775,16 +776,16 @@ void radiant_profile_fec_tx_set_user(struct radiant_profile_fec_tx *tx,
  * PROFILE_FEC_CMD_STATUS_* value and `data4` the command's own bytes [4..7],
  * which go back out unchanged. `data4` may be NULL, which sends four 0xFF.
  *
- * The status page pre-empts the next data slot once. It does not displace a
- * common page or a page-16 slot, so the interleave assertions above still hold
- * while commands are arriving.
+ * The status page takes one available slot 3 and shares those slots with
+ * requested pages. Further answers refresh the pending status payload.
  */
 void radiant_profile_fec_tx_command_answered(struct radiant_profile_fec_tx *tx,
 				     uint8_t command_page, uint8_t sequence,
 				     uint8_t status, const uint8_t *data4);
 
 /*
- * A page 70 arrived. Deliver `page` in the next `count` data slots.
+ * A page 70 arrived. Deliver `page` on the next `count` request turns in
+ * available slots 3, sharing those slots with command status.
  *
  * Returns 0, or -ENOTSUP for a page this master cannot produce on request.
  * Supported: 17, 50, 51, 54, 71, 80 and 81, and 55 once the node has called

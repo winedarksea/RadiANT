@@ -185,6 +185,51 @@ ZTEST(trainer_logic, test_page_70_round_trips_report_the_trainer)
 	zassert_equal((got[4] >> 4) | (got[5] << 4), 180);
 }
 
+ZTEST(trainer_logic, test_capabilities_request_is_served_during_grade_stream)
+{
+	uint8_t cmd[8];
+	uint8_t req[8];
+	uint8_t body[8];
+	unsigned int requests_served = 0u;
+	unsigned int statuses = 0u;
+
+	setup(&fake_full);
+	page(cmd, RADIANT_PROFILE_FEC_PAGE_TRACK_RESISTANCE);
+	request(req, RADIANT_PROFILE_FEC_PAGE_CAPABILITIES);
+
+	for (unsigned int slot = 0u; slot < 60u * 4u; slot++) {
+		if (slot % 4u == 0u) {
+			uint16_t grade = 20000u + slot / 4u;
+
+			cmd[5] = (uint8_t)grade;
+			cmd[6] = (uint8_t)(grade >> 8);
+			trainer_logic_fec_page(cmd, equip.epoch, slot * 250u);
+			zassert_equal(trainer_logic_sequence(), slot / 4u);
+		}
+		if (slot == 4u) {
+			/* Page 71 just had the previous eligible slot, at slot 3. */
+			trainer_logic_fec_page(req, equip.epoch, slot * 250u);
+			zassert_equal(trainer_logic_sequence(), 1u);
+		}
+		zassert_not_equal(radiant_profile_fec_tx_next(&fec, body),
+				  RADIANT_PROFILE_SLOT_IDLE);
+		if (body[0] == RADIANT_PROFILE_FEC_PAGE_CAPABILITIES) {
+			zassert_equal(slot, 8u);
+			zassert_equal(body[5] | (body[6] << 8), 2000);
+			zassert_equal(body[7], 0x07u);
+			requests_served++;
+		} else if (body[0] == RADIANT_PROFILE_FEC_PAGE_CMD_STATUS) {
+			zassert_equal(body[1], cmd[0]);
+			zassert_equal(body[2], slot / 4u);
+			zassert_equal(body[3], RADIANT_PROFILE_FEC_CMD_STATUS_PASS);
+			zassert_mem_equal(&body[4], &cmd[4], 4u);
+			statuses++;
+		}
+	}
+	zassert_equal(requests_served, 1u);
+	zassert_true(statuses > 1u);
+}
+
 /* ── Sequence and the drop path (R10) ───────────────────────────────────── */
 
 ZTEST(trainer_logic, test_sequence_counts_supported_commands_only)

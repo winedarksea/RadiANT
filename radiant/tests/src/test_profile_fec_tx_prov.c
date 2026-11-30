@@ -1085,39 +1085,33 @@ ZTEST(radiant_profile_fec_tx_prov, test_f4_holds_when_every_provenance_write_is_
 	assert_ledger(&c);
 }
 
-/* With provenance idle the provenance-off bound holds (F2): page 71 goes in
- * the next available slot 3, at most 4 messages (9 across a common group). */
-ZTEST(radiant_profile_fec_tx_prov, test_f4_idle_provenance_keeps_the_four_message_bound)
+/* With provenance idle and both FE-C classes pending, each gets every other
+ * available slot 3, even across the common-page group. */
+ZTEST(radiant_profile_fec_tx_prov, test_f4_idle_provenance_alternates_status_and_request)
 {
 	struct radiant_profile_fec_tx tx;
 	struct client                 c;
-	struct wait71                 w = { 0 };
-	uint32_t                      max_plain = 0u;
-	uint32_t                      max_common = 0u;
+	uint8_t                       expected = RADIANT_PROFILE_FEC_PAGE_CMD_STATUS;
+	uint32_t                      turns = 0u;
 
 	init_trainer(&tx);
 	attach(&tx, &c, CLIENT_IDLE);
 
-	for (uint32_t i = 0; i < 2000u; i++) {
-		keep_requesting(&tx);
-		if (!w.pending && (i % 3u) == 0u) {
-			answer(&tx, (uint8_t)i);
-			wait71_arm(&w, i);
-		}
-		if (step(&tx, &c, i, true) == RADIANT_PROFILE_FEC_PAGE_CMD_STATUS) {
-			uint32_t since = w.since;
+	for (uint32_t i = 0; i < F3_RUN; i++) {
+		uint8_t page;
 
-			wait71_sent(&w, i);
-			if (common_groups_between(since, i) == 0u) {
-				max_plain = MAX(max_plain, i - since);
-			} else {
-				max_common = MAX(max_common, i - since);
-			}
+		keep_requesting(&tx);
+		answer(&tx, (uint8_t)i);
+		page = step(&tx, &c, i, true);
+		if (available_slot3_at(i)) {
+			zassert_equal(page, expected, "slot 3 #%u at %u", turns, i);
+			expected = (expected == RADIANT_PROFILE_FEC_PAGE_CMD_STATUS)
+				? RADIANT_PROFILE_FEC_PAGE_CAPABILITIES
+				: RADIANT_PROFILE_FEC_PAGE_CMD_STATUS;
+			turns++;
 		}
 	}
-	/* On-request is pending throughout and still loses to page 71. */
-	zassert_true(max_plain <= 4u, "%u", max_plain);
-	zassert_true(max_common <= 9u, "%u", max_common);
+	zassert_equal(turns, available_slots3(F3_RUN));
 	assert_ledger(&c);
 }
 
