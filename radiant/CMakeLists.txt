@@ -176,6 +176,7 @@ if(CONFIG_RADIANT_PROFILES)
     src/profiles/radiant_profile_enrol.c
     src/profiles/radiant_profile_env.c
     src/profiles/radiant_profile_fec.c
+    src/profiles/radiant_profile_fec_inbox.c
     src/profiles/radiant_profile_fec_tx.c
     src/profiles/radiant_profile_freq.c
     src/profiles/radiant_profile_handoff.c

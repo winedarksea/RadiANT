@@ -248,18 +248,10 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
 
 # FE-C coverage
 
-- [ ] **apps/trainer and apps/treadmill still answer page 70 with a page 71**,
-  which SS8.12.3.1 forbids ("shall NOT be set to the value of a request
-  message data page"), and it overwrites the status a controller asks page 71
-  for. Both also answer an unsupported control page with NOT_SUPPORTED (2),
-  which Table 8-48 says the FE "shall not use" (SS8.12.3.1: ignore it), and
-  count page 55 and page 70 in the page-71 sequence number (SS8.12.3.2 counts
-  supported commands). The shared FE-C TX code was fixed 2026-11-28
-  (wip/mixed-p4) and apps/smart_trainer uses it. Fix: call
-  `radiant_profile_fec_tx_handle_request()` and
-  skip the answer and the sequence for 70 (and 55). Left alone in Phase 4:
-  changing apps/trainer's behaviour was out of scope (owner call), and the
-  treadmill's main.c was outside Phase 4's files.
+- [x] **Correct page 71 status in apps/trainer and apps/treadmill.** The shared
+  inbox counts supported controls only. Page 55 applies configuration, and
+  page 70 uses `radiant_profile_fec_tx_handle_request()`. Both leave the
+  command status and sequence intact.
 - [ ] **Never run on air:** 0x31 ERG, 0x30 and 0x32; page 70 -> 54/55/71 round
   trips; acked replies from the master; Zwift against the sim; a commercial
   trainer's page 71.

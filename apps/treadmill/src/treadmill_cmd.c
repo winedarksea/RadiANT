@@ -109,9 +109,6 @@ static uint8_t fec_status_for(int rc)
 	if (rc == 0) {
 		return RADIANT_PROFILE_FEC_CMD_STATUS_PASS;
 	}
-	if (rc == -ENOTSUP) {
-		return RADIANT_PROFILE_FEC_CMD_STATUS_NOT_SUPPORTED;
-	}
 	if (rc == -EACCES || rc == -ECANCELED) {
 		return RADIANT_PROFILE_FEC_CMD_STATUS_REJECTED;
 	}
@@ -132,8 +129,8 @@ static uint8_t fec_front(int32_t grade_centi, uint32_t rx_epoch)
 	int rc;
 
 	if (!cfg.incline_cmd) {
-		/* Page 54 does not declare Simulation mode: the answer the
-		 * declaration implies, and the page is ungated. */
+		/* The inbox filters this before dispatch. Keep the capability
+		 * check here for direct calls. */
 		return RADIANT_PROFILE_FEC_CMD_STATUS_NOT_SUPPORTED;
 	}
 	if (rx_epoch != cfg.session->epoch) {

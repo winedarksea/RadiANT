@@ -125,9 +125,6 @@ int trainer_cmd_ftms_set_target(struct radiant_ble_ftms_target *t, uint32_t epoc
 int trainer_cmd_ftms_workout(enum radiant_ble_ftms_workout w, uint32_t epoch, void *ctx);
 int trainer_cmd_ftms_reset(bool motion_ok, uint32_t epoch, void *ctx);
 
-/* Is this FE-C control page (48..51) one the trainer declares? */
-bool trainer_cmd_fec_page_supported(uint8_t page);
-
 /*
  * Return the brake to its default state, for FTMS Reset and a console reset,
  * chosen from the DECLARED capabilities: simulation -> set_sim(flat road),

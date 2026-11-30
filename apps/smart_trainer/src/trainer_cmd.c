@@ -500,24 +500,6 @@ int trainer_cmd_ftms_workout(enum radiant_ble_ftms_workout w, uint32_t epoch, vo
 	return cfg.src->workout(map[w]);
 }
 
-bool trainer_cmd_fec_page_supported(uint8_t page)
-{
-	struct trainer_caps c;
-
-	trainer_cmd_caps(&c);
-	switch (page) {
-	case RADIANT_PROFILE_FEC_PAGE_BASIC_RESISTANCE:
-		return c.resistance;
-	case RADIANT_PROFILE_FEC_PAGE_TARGET_POWER:
-		return c.erg;
-	case RADIANT_PROFILE_FEC_PAGE_WIND_RESISTANCE:
-	case RADIANT_PROFILE_FEC_PAGE_TRACK_RESISTANCE:
-		return c.sim;
-	default:
-		return false;
-	}
-}
-
 int trainer_cmd_release_brake(void)
 {
 	struct trainer_equip *e = cfg.equip;

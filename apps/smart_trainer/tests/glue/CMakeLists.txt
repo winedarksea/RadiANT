@@ -17,7 +17,6 @@ target_sources(app PRIVATE
   src/logic.c
   ../../src/trainer_equip.c
   ../../src/trainer_cmd.c
-  ../../src/trainer_fec_inbox.c
   ../../src/trainer_logic.c
   ../../src/trainer_inbox.c
   ../../src/trainer_sim_model.c
@@ -27,6 +26,7 @@ target_sources(app PRIVATE
   ${R}/src/ble/radiant_ctrl_arbiter.c
   # The FE-C master, for the decoders and the page-70/71 round trips.
   ${R}/src/profiles/radiant_profile_fec_tx.c
+  ${R}/src/profiles/radiant_profile_fec_inbox.c
   ${R}/src/profiles/radiant_profile_sched.c
   ${R}/src/profiles/radiant_profile_schedule.c
   ${R}/src/profiles/radiant_profile_telemetry.c

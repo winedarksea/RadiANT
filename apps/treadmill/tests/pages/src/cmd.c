@@ -24,6 +24,7 @@
 
 #include <radiant/radiant_ble_ftms.h>
 #include <radiant/radiant_ctrl_arbiter.h>
+#include <radiant/radiant_profile_fec_inbox.h>
 #include <radiant/radiant_profile_fec_tx.h>
 
 #include "fake_source.h"
@@ -520,16 +521,66 @@ ZTEST(treadmill_cmd, test_queued_fec_page_51_refused_after_a_local_stop)
 
 ZTEST(treadmill_cmd, test_queued_fec_page_51_refused_after_a_safety_key_event)
 {
-	uint32_t rx;
+	struct radiant_profile_fec_inbox inbox;
+	struct radiant_profile_fec_inbox_entry entry;
+	uint8_t body[8] = { RADIANT_PROFILE_FEC_PAGE_TRACK_RESISTANCE };
+	uint32_t rx = ses.epoch;
 
 	radiant_ctrl_release(RADIANT_CTRL_BLE);
-	rx = ses.epoch;
+	radiant_profile_fec_inbox_init(&inbox, RADIANT_PROFILE_FEC_CAP_SIMULATION, true);
+	for (uint8_t i = 0u; i < 5u; i++) {
+		body[5] = i;
+		zassert_equal(radiant_profile_fec_inbox_push(&inbox, body, rx), 0);
+	}
 	(void)treadmill_session_input(&ses, TREADMILL_SESSION_KEY_OUT);
 	(void)treadmill_session_input(&ses, TREADMILL_SESSION_KEY_IN);
 	(void)treadmill_session_input(&ses, TREADMILL_SESSION_CONSOLE_START);
-	zassert_equal(treadmill_cmd_fec_track_resistance(300, rx),
+	zassert_equal(radiant_profile_fec_inbox_pop(&inbox, &entry),
+		      RADIANT_PROFILE_FEC_INBOX_PAGE);
+	zassert_equal(entry.epoch, rx);
+	zassert_equal(entry.sequence, 4u);
+	zassert_mem_equal(entry.body, body, sizeof(body));
+	zassert_equal(treadmill_cmd_fec_track_resistance(300, entry.epoch),
 		      RADIANT_PROFILE_FEC_CMD_STATUS_REJECTED, NULL);
 	zassert_equal(fake.incline_calls, 0, NULL);
+	zassert_equal(radiant_ctrl_owner(), RADIANT_CTRL_NONE);
+	zassert_equal(radiant_profile_fec_inbox_pop(&inbox, &entry),
+		      RADIANT_PROFILE_FEC_INBOX_EMPTY);
+}
+
+ZTEST(treadmill_cmd, test_fec_grade_burst_applies_latest_grade_after_wind)
+{
+	struct radiant_profile_fec_inbox inbox;
+	struct radiant_profile_fec_inbox_entry entry;
+	uint8_t wind[8] = { RADIANT_PROFILE_FEC_PAGE_WIND_RESISTANCE };
+	uint8_t grade[8] = { RADIANT_PROFILE_FEC_PAGE_TRACK_RESISTANCE };
+
+	radiant_ctrl_release(RADIANT_CTRL_BLE);
+	radiant_profile_fec_inbox_init(&inbox, RADIANT_PROFILE_FEC_CAP_SIMULATION, true);
+	zassert_equal(radiant_profile_fec_inbox_push(&inbox, grade, ses.epoch), 0);
+	zassert_equal(radiant_profile_fec_inbox_push(&inbox, wind, ses.epoch), 0);
+	for (uint8_t i = 0u; i < 4u; i++) {
+		grade[5] = 0x20u + i * 10u; /* 0.00 through 0.30 percent */
+		grade[6] = 0x4Eu;
+		zassert_equal(radiant_profile_fec_inbox_push(&inbox, grade, ses.epoch), 0);
+	}
+	zassert_equal(radiant_profile_fec_inbox_pop(&inbox, &entry),
+		      RADIANT_PROFILE_FEC_INBOX_PAGE);
+	zassert_equal(entry.sequence, 1u);
+	zassert_mem_equal(entry.body, wind, sizeof(wind));
+	zassert_equal(treadmill_cmd_fec_wind(entry.epoch), RADIANT_PROFILE_FEC_CMD_STATUS_PASS);
+	zassert_equal(fake.incline_calls, 0);
+
+	zassert_equal(radiant_profile_fec_inbox_pop(&inbox, &entry),
+		      RADIANT_PROFILE_FEC_INBOX_PAGE);
+	zassert_equal(entry.sequence, 5u);
+	zassert_mem_equal(entry.body, grade, sizeof(grade));
+	zassert_equal(treadmill_cmd_fec_track_resistance(30, entry.epoch),
+		      RADIANT_PROFILE_FEC_CMD_STATUS_PASS);
+	zassert_equal(fake.incline_calls, 1);
+	zassert_equal(st.target_incline_centi_pct, 30);
+	zassert_equal(radiant_profile_fec_inbox_pop(&inbox, &entry),
+		      RADIANT_PROFILE_FEC_INBOX_EMPTY);
 }
 
 /* ── Stopping always passes authorisation ───────────────────────────────── */
