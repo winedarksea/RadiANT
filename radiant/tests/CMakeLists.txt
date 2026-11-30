@@ -110,10 +110,19 @@ endif()
 # it, counting every take. And unless the scenario builds the PSA backend
 # (radiant.unit.provenance_psa), fake_prov_crypto.c is the crypto seam:
 # deterministic, countable and failable, for the transport suites.
+#
+# With the PSA backend, prov_set1_runner.c replays frozen vector set 1
+# (tools/vectors/provenance/set1/, generated into prov_set1_vectors.h by
+# tools/gen_provenance_c_vectors.py) through the core for
+# src/test_provenance_vectors.c; the nRF52840 self-test (prov_selftest) runs
+# its objects half too. It needs real signatures, so it is not built against
+# the fake backend.
 if(CONFIG_RADIANT_SEC_PROVENANCE)
   target_sources(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/fake_ant_lock.c")
   if(NOT CONFIG_RADIANT_SEC_PROVENANCE_PSA)
     target_sources(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/fake_prov_crypto.c")
+  else()
+    target_sources(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/prov_set1_runner.c")
   endif()
 endif()
 

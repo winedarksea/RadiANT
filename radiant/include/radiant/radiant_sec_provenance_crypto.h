@@ -109,11 +109,16 @@ int radiant_sec_prov_crypto_hkdf(const uint8_t *salt, size_t salt_len,
 
 int radiant_sec_prov_crypto_random(uint8_t *out, size_t len);
 
-#if defined(CONFIG_ZTEST)
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS)
 /* Test images only: the next radiant_sec_prov_crypto_eph_ecdh() imports
  * `priv` instead of generating a key, once, so a session-opening statement
  * can be checked against fixed vectors. NULL cancels. */
 void radiant_sec_prov_crypto_test_next_eph(const uint8_t *priv);
+
+/* Test images only: the next `n` radiant_sec_prov_crypto_sign() calls fail
+ * (RADIANT_SEC_ESTATE, nothing signed), so a test injects real signature
+ * failures (ruling R83's retry). 0 cancels. */
+void radiant_sec_prov_crypto_test_fail_signs(uint32_t n);
 #endif
 
 #ifdef __cplusplus

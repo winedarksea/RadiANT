@@ -325,6 +325,11 @@ jobs:
       # when a file no longer matches set1/FROZEN.
       - run: python tools/gen_provenance_vectors.py --check
 
+      # The frozen set as the C harness's input (radiant/tests/
+      # prov_set1_vectors.h, provenance package 5c): generated from the JSON
+      # above, so a hand edit or a stale header fails here.
+      - run: python tools/gen_provenance_c_vectors.py --check
+
       # Provenance vector set 2 (FROZEN): the verifier's vectors, generated
       # from tools/ant_provenance_verifier.py over inputs from the device
       # model, the session stand-in and the rig. A stale or hand-edited file
