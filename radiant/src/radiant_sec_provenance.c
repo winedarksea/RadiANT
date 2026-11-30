@@ -48,6 +48,10 @@
 		      10u * CONFIG_RADIANT_SEC_PROVENANCE_REQ_REFILL + 3u) / 4u)
 #define QUEUE_MAX   8u
 
+/* struct qpage's mark bits. */
+#define MARK_START 0x01u  /* a slot's start notice whose first copy is not out */
+#define MARK_KA    0x02u  /* a keepalive echo (R131) */
+
 /* The statement counter's first value after a boot (12.1.5: "signed objects
  * since this boot, +1 each"). One define, so the frozen vectors can pin it. */
 #define STMT_CTR_FIRST 1u
@@ -148,7 +152,7 @@ struct slot {
 
 struct qpage {
 	bool     used;
-	bool     start;   /* a slot's start notice whose first copy is not out */
+	uint8_t  mark;    /* MARK_START, MARK_KA */
 	uint8_t  cls;
 	uint8_t  copies;
 	uint32_t seq;
@@ -242,6 +246,9 @@ static struct {
 	 * last_close_repair = None). */
 	uint8_t   close_rr;
 	bool      peek_other_pending;
+	/* The last share page sent was a keepalive echo: the next one goes to
+	 * a waiting notice, close, status or opening frame (R131). */
+	bool      after_echo;
 
 	struct slot slots[SLOT_ARRAY];
 
@@ -967,6 +974,36 @@ int radiant_sec_prov_state_notice_post(uint8_t slot,
 	return radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_NOTICE, page, copies);
 }
 
+int radiant_sec_prov_echo_post(uint8_t slot, const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
+			       uint8_t copies)
+{
+	int rc;
+
+	/* A notice (byte [1] bit 7) of type 2 (bits 5..4) naming this slot. */
+	if (page == NULL || slot >= NSLOT || page[0] != RADIANT_SEC_PROV_PAGE_SESSION ||
+	    (page[1] & 0x80u) == 0u || ((page[1] >> 4) & 0x03u) != 2u ||
+	    ((page[1] >> 6) & 1u) != (slot & 1u)) {
+		return RADIANT_SEC_EINVAL;
+	}
+	/* R131: one queued keepalive echo per slot, the newest, with all of
+	 * its copies. */
+	for (uint8_t i = 0u; i < QUEUE_MAX; i++) {
+		if (s.q[i].used && (s.q[i].mark & MARK_KA) != 0u &&
+		    ((s.q[i].page[1] >> 6) & 1u) == (slot & 1u)) {
+			memset(&s.q[i], 0, sizeof(s.q[i]));
+		}
+	}
+	rc = radiant_sec_prov_page_post(RADIANT_SEC_PROV_CLASS_ECHO_FINAL, page, copies);
+	if (rc == RADIANT_SEC_OK) {
+		for (uint8_t i = 0u; i < QUEUE_MAX; i++) {
+			if (s.q[i].used && s.q[i].seq == s.q_seq) {
+				s.q[i].mark = MARK_KA;
+			}
+		}
+	}
+	return rc;
+}
+
 int radiant_sec_prov_dup_reply_post(uint32_t now_ms, uint8_t slot,
 				    const uint8_t pages[][RADIANT_SEC_PROV_PAGE_BYTES],
 				    uint8_t npages, uint8_t copies)
@@ -1037,7 +1074,7 @@ int radiant_sec_prov_start_notice_post(uint8_t slot,
 	if (rc == RADIANT_SEC_OK) {
 		for (uint8_t i = 0u; i < QUEUE_MAX; i++) {
 			if (s.q[i].used && s.q[i].seq == s.q_seq) {
-				s.q[i].start = true;
+				s.q[i].mark = MARK_START;
 			}
 		}
 	}
@@ -1077,7 +1114,9 @@ static int8_t queue_pick(uint8_t cls)
 	return best;
 }
 
-static bool pick_transfer(void)
+/* Closes, the status frame, the opening statements and, with `shared`, the
+ * shared object. */
+static bool pick_transfer(bool shared)
 {
 	struct xfer *best = NULL;
 	uint8_t best_i = 0u;
@@ -1140,7 +1179,7 @@ static bool pick_transfer(void)
 		s.peek_frame = next_frame(best);
 		return true;
 	}
-	if (s.obj.live && s.obj.pending != 0u) {
+	if (shared && s.obj.live && s.obj.pending != 0u) {
 		s.peek_kind = PICK_XFER;
 		s.peek_frame = next_frame(&s.obj);
 		return true;
@@ -1150,9 +1189,19 @@ static bool pick_transfer(void)
 
 static bool pick_other(void)
 {
-	int8_t q;
+	int8_t q = -1;
 
-	q = queue_pick(RADIANT_SEC_PROV_CLASS_ECHO_FINAL);
+	if (s.after_echo) {
+		/* R131: after a keepalive echo, a waiting notice, close, status
+		 * or opening frame goes before the echoes and finals. */
+		q = queue_pick(RADIANT_SEC_PROV_CLASS_NOTICE);
+		if (q < 0 && pick_transfer(false)) {
+			return true;
+		}
+	}
+	if (q < 0) {
+		q = queue_pick(RADIANT_SEC_PROV_CLASS_ECHO_FINAL);
+	}
 	if (q < 0) {
 		q = queue_pick(RADIANT_SEC_PROV_CLASS_NOTICE);
 	}
@@ -1161,7 +1210,7 @@ static bool pick_other(void)
 		s.peek_index = (uint8_t)q;
 		return true;
 	}
-	if (pick_transfer()) {
+	if (pick_transfer(true)) {
 		return true;
 	}
 	q = queue_pick(RADIANT_SEC_PROV_CLASS_DUP_REPLY);
@@ -1274,6 +1323,8 @@ bool radiant_sec_prov_tx_peek(uint32_t now_ms, uint8_t out[RADIANT_SEC_PROV_PAGE
 		xfer_frame(&s.opening[s.peek_index], s.peek_frame, out);
 		break;
 	default:
+		/* Nothing waits behind an echo: the R131 turn ends. */
+		s.after_echo = false;
 		update_hint();
 		return false;
 	}
@@ -1329,6 +1380,8 @@ static bool peek_still_valid(void)
 
 void radiant_sec_prov_tx_commit(uint32_t now_ms)
 {
+	bool echo = false;
+
 	if (!peek_still_valid()) {
 		/* The peeked item was dropped or replaced between the claim and
 		 * its transmission (an object pre-empted or re-published, a
@@ -1349,12 +1402,13 @@ void radiant_sec_prov_tx_commit(uint32_t now_ms)
 	case PICK_QUEUE: {
 		struct qpage *q = &s.q[s.peek_index];
 
-		if (q->start) {
+		if ((q->mark & MARK_START) != 0u) {
 			/* The start notice's first copy is out: the slot's
 			 * checkpoints may follow (12.3.6). */
-			q->start = false;
+			q->mark = 0u;
 			s.ck_wait_start[(q->page[1] >> 6) & 1u] = false;
 		}
+		echo = (q->mark & MARK_KA) != 0u;
 		if (q->copies > 1u) {
 			q->copies--;
 			q->seq = ++s.q_seq;
@@ -1390,9 +1444,11 @@ void radiant_sec_prov_tx_commit(uint32_t now_ms)
 		return;
 	}
 	if (s.peek_kind == PICK_CKPT) {
+		/* A checkpoint leaves the R131 turn as it was. */
 		s.ck_run = s.peek_other_pending ? (uint8_t)(s.ck_run + 1u) : 0u;
 	} else {
 		s.ck_run = 0u;
+		s.after_echo = echo;
 	}
 	s.peek_kind = PICK_NONE;
 	s.stats.pages_out++;
