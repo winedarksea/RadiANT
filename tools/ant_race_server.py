@@ -497,6 +497,9 @@ class SessionRecord:
     pen_sent: int = 0
     want_t: int | None = None
     set_t_at: int | None = None
+    reboot_end: int | None = None   # R155: a later boot's opening created
+    latched: tuple | None = None    # R157: (life, close) once one passed
+    confirmed_seen: int = 0         # the confirmed counter last_confirm saw
 
     @property
     def live(self) -> bool:
@@ -515,18 +518,46 @@ def device_hold_bounds(r: SessionRecord, policy, rt_us: int) -> tuple:
     session lives to anchor + (ahead + 1) x IDLE_S, and a close (counter
     c) is signed by anchor + (c - confirmed) x IDLE_S and held 5 min.
     Both add the idle margin and the larger of the round trip and
-    close_retry_s. `close` is None until a close has been sent."""
+    close_retry_s. `close` is None until a close has been sent.
+
+    R155: a verified opening under the same key with a higher boot
+    counter proves the device no longer holds this session: both bounds
+    end at that later session's creation (`reboot_end`), also once
+    latched (it only shortens them, and in practice comes in the pen).
+    R157: once the bound has passed it is latched (`latched`): no later
+    echo, close or reconnection re-anchors or lengthens it."""
+    cap = getattr(r, "reboot_end", None)
+    latched = getattr(r, "latched", None)
+    if latched is not None:
+        life, close = latched
+        if cap is not None:
+            life = min(life, cap)
+            close = None if close is None else min(close, cap)
+        return life, close
     vs = r.vs
     anchor = r.last_confirm if r.last_confirm is not None else \
         r.opened_at if r.opened_at is not None else r.created
     slack = policy.idle_margin_s * US + max(policy.close_retry_s * US, rt_us)
-    ahead = max(0, vs.next_counter - 1 - vs.confirmed)
+    # The confirmed counter the anchor belongs to: one confirmed since the
+    # last poll has not moved the anchor yet (R157 tests the bound first).
+    confirmed = getattr(r, "confirmed_seen", vs.confirmed)
+    ahead = max(0, vs.next_counter - 1 - confirmed)
     life = anchor + (ahead + 1) * IDLE_S * US + slack
     close = None
     if vs.close_counter is not None:
-        n = max(0, vs.close_counter - vs.confirmed)
+        n = max(0, vs.close_counter - confirmed)
         close = anchor + n * IDLE_S * US + ver.CLOSE_HOLD_US + slack
+    if cap is not None:
+        life = min(life, cap)
+        close = None if close is None else min(close, cap)
     return life, close
+
+
+def bound_of(bounds: tuple) -> int:
+    """The device-hold bound that ends a session with no signed close: the
+    close bound once a close was sent, else the life bound."""
+    life, close = bounds
+    return life if close is None else close
 
 
 class EntrantState:
@@ -949,6 +980,9 @@ class RaceServer:
             r.vs.poll(now)
             self._session_progress(st, r, now)
             self._note_key_use(st, r)
+            # R157: the device-hold bounds are evaluated on every poll,
+            # whether or not the relay is connected.
+            self._expire(st, r, now)
         if st.conn is None:
             return
         self._decisive(st, now)
@@ -1224,6 +1258,7 @@ class RaceServer:
                 m.boot_counter:
             st.reboots.append({"at": now, "from": prev[-1].vs.opening.manifest
                                .boot_counter, "to": m.boot_counter})
+        self._reboot_ends(st, r)
         self._note_key_use(st, r)                       # R111: race time
         # 12.1.4, 12.2.6: a standing vouch bit refuses the session in
         # competition mode; the server closes and releases it.
@@ -1238,6 +1273,29 @@ class RaceServer:
             r.close_wanted = now
             st.want_sessions = 0
         st.note(now, "opened", (r.vs.slot, r.vs.opening.t_code))
+
+    @staticmethod
+    def _reboot_ends(st, r: SessionRecord) -> None:
+        """R155: a verified opening under the same device key with a higher
+        boot counter proves that every earlier boot's session is over: its
+        life and close bounds end at that opening's earliest possible time,
+        taken as the later session's creation (the device signed it after
+        the open request, so no later than that). Applied whichever of the
+        two openings verifies last; only to a session created before the
+        later one."""
+        fp = pv.key_fingerprint(r.vs.cert.public_key)
+        boot = r.vs.opening.manifest.boot_counter
+        for x in st.sessions:
+            if x is r or x.vs.opening is None or \
+                    pv.key_fingerprint(x.vs.cert.public_key) != fp:
+                continue
+            xb = x.vs.opening.manifest.boot_counter
+            old, new = (x, r) if xb < boot else (r, x) if xb > boot \
+                else (None, None)
+            if old is None or old.created >= new.created:
+                continue
+            if old.reboot_end is None or new.created < old.reboot_end:
+                old.reboot_end = new.created
 
     def _statement_seen(self, st, r, now, m: pv.Manifest, subtype) -> None:
         e = m.settings.epoch
@@ -1567,11 +1625,14 @@ class RaceServer:
 
     def _session_progress(self, st, r: SessionRecord, now: int) -> None:
         vs = r.vs
-        if vs.confirmed > r.__dict__.get("confirmed_seen", 0):
+        if vs.confirmed > r.confirmed_seen:
             # The device accepted that counter no later than now: its idle
-            # timer (12.1.10) restarted by then.
+            # timer (12.1.10) restarted by then. R157: the bound is tested
+            # on the old anchor first; an echo arriving past it (a relay
+            # that held it) re-anchors nothing.
+            if not self._latch(st, r, now):
+                r.last_confirm = now
             r.confirmed_seen = vs.confirmed
-            r.last_confirm = now
         elif r.last_confirm is None and r.opened_at is not None:
             r.last_confirm = r.opened_at
         if r.ready_at is None and self._ready(st, r):
@@ -1646,6 +1707,58 @@ class RaceServer:
             return False
         return any(vs.sent[c].kind == "keepalive" for c in vs.echo_time)
 
+    def _latch(self, st, r: SessionRecord, now: int) -> bool:
+        """R157: True once the session's device-hold bound has passed with
+        no signed close; the bounds are then latched (device_hold_bounds
+        returns them from then on), so no later echo, close or
+        reconnection re-anchors them."""
+        vs = r.vs
+        if vs.close is not None or vs.close_signed:
+            return False
+        if r.latched is not None:
+            return True
+        bounds = device_hold_bounds(r, self.p, st.rt_us)
+        if now >= bound_of(bounds):
+            r.latched = bounds
+            st.note(now, "device-hold bound latched", r.index)
+            return True
+        return False
+
+    def _expire(self, st, r: SessionRecord, now: int) -> None:
+        """Every poll, connected or not (R157). R148 clarified (e): past the
+        device-hold bound a closing session ends; no endless repeat keeps
+        it open (before its close is sent, the life bound applies). 12.2.6:
+        an active session whose device has passed its idle timeout with no
+        terminal notice is ended; the entrant reopens."""
+        vs = r.vs
+        if vs.opening is None:
+            return
+        passed = self._latch(st, r, now)
+        if r.ended is not None or vs.state == "opening":
+            return
+        if r.close_wanted is not None:
+            if passed and vs.state != "ended":
+                hold = device_hold_bounds(r, self.p, st.rt_us)[1]
+                vs.end("past the device-hold bound with no signed close",
+                       now)
+                r.ended = "lost: no signed close by the device-hold bound" \
+                    if hold is not None else "lost: idle timeout"
+                st.note(now, "session lost", r.index)
+            return
+        if vs.state == "active" and passed:
+            # Past the life bound (R155: a later boot opened under the key).
+            vs.end("past the device-hold bound", now)
+            r.ended = "lost: past the device-hold bound" if \
+                r.reboot_end is None else "lost: the device rebooted"
+            st.note(now, "session lost", r.index)
+            return
+        if vs.state == "active" and r.last_confirm is not None and \
+                now - r.last_confirm > (IDLE_S + self.p.idle_margin_s) * US \
+                + st.rt_us:
+            vs.end("idle timeout passed with no echo", now)
+            r.ended = "lost: idle timeout"
+            st.note(now, "session lost", r.index)
+
     def _drive_session(self, st: EntrantState, r: SessionRecord, now: int):
         vs = r.vs
         if vs.state == "opening":
@@ -1656,31 +1769,12 @@ class RaceServer:
                         for p in st.partials.values()):
                 self._abandon_opening(st, r, now, "no opening statement")
             return
+        # The device-hold bound and the idle end are applied by _expire on
+        # every poll (R157), before this.
         if r.close_wanted is not None:
-            # R148 clarified (e): past the device-hold bound the closing
-            # session ends; no endless repeat keeps it open. Before its
-            # close is sent, the idle end still applies.
-            life, hold = device_hold_bounds(r, self.p, st.rt_us)
-            if vs.close is None and not vs.close_signed and \
-                    vs.state != "ended" and now >= (life if hold is None
-                                                    else hold):
-                vs.end("past the device-hold bound with no signed close",
-                       now)
-                r.ended = "lost: no signed close by the device-hold bound" \
-                    if hold is not None else "lost: idle timeout"
-                st.note(now, "session lost", r.index)
-                return
             self._drive_close(st, r, now)
             return
         if vs.state != "active":
-            return
-        # 12.2.6: a session whose device has passed its idle timeout with
-        # no terminal notice is ended; the entrant reopens.
-        if r.last_confirm is not None and now - r.last_confirm > \
-                (IDLE_S + self.p.idle_margin_s) * US + st.rt_us:
-            vs.end("idle timeout passed with no echo", now)
-            r.ended = "lost: idle timeout"
-            st.note(now, "session lost", r.index)
             return
         w = vs.wants()
         if r.ka_wait is not None:
