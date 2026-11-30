@@ -3976,5 +3976,614 @@ class TestR150DevNormByClass(Base):
         self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
 
 
+# ── fix round 8 ────────────────────────────────────────────────────────────
+
+
+def thin_ride(drop=None, infl=None, keep=(), pol=None, gun=200, fin=1500):
+    """Gun 200 s, finish 1500 s. `drop`: (a, b) seconds in which every
+    checkpoint page is dropped uplink except inside the `keep` spans (the
+    echoes, the final page and the signed close pass); `infl`: the
+    rider's own relay scales the scored power (factor, a, b)."""
+    pki = sim.make_pki()
+    up = {}
+    if drop is not None:
+        up = {"tamper": dropper(
+            lambda p, t: drop[0] <= t < drop[1] and
+            p[0] == pv.PAGE_SESSION and not p[1] & 0x80 and
+            not any(a <= t < b for a, b in keep))}
+    legacy = {"tamper": inflate(*infl)} if infl else {}
+    return race([sim.RiderSpec("E1", identity=pki.device(), up=up,
+                               legacy=legacy)], gun=gun, finish=fin,
+                pki=pki, run=fin + 800, policy=pol).receipt("E1")
+
+
+def leave_rejoin_ride(leave, back, infl=None, gun=200, fin=1500, pol=None,
+                      exc=None):
+    """The entrant leaves at `leave` (its session closes properly, the
+    signed close verifies) and rejoins at `back`: in between the device
+    runs with no session; the successor joins the chain through a
+    bridge."""
+    pki = sim.make_pki()
+
+    def setup(w):
+        w.at_time(leave, lambda: w.server.close_entrant("E1", w.now))
+        w.at_time(back, lambda: w.server.rejoin("E1", w.now))
+        if exc:
+            dev_norm_excursion(w, *exc)
+    legacy = {"tamper": inflate(*infl)} if infl else {}
+    return race([sim.RiderSpec("E1", identity=pki.device(), legacy=legacy)],
+                gun=gun, finish=fin, pki=pki, run=fin + 800, setup=setup,
+                policy=pol).receipt("E1")
+
+
+class TestFixRound8ThinRaceEvidence(Base):
+    """R154 (round-7c security HIGH F1 and MEDIUM F2). With every race
+    checkpoint dropped uplink and the session closed properly, no window
+    was judged (fewer than two race points) and the ride was eligible at
+    three times its verified energy; a closed predecessor's bridge
+    credited race time in which the device held no session at all. Both
+    are now "race not covered" (not eligible), and a straddle mismatch is
+    an eligibility reason."""
+
+    def test_R154_every_race_checkpoint_dropped_x3_is_not_eligible(self):
+        rc = thin_ride(drop=(180, 1600), infl=(3.0, 210, 1490))
+        self.assertEqual({b["verdict"] for b in rc["boundaries"]},
+                         {srv.V_MISMATCH})
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertEqual(rc["eligibility"]["race"], ["race not covered"])
+        self.assertIn("straddle mismatch at the start line",
+                      rc["eligibility"]["energy"])
+        self.assertIn("straddle mismatch at the finish line",
+                      rc["eligibility"]["energy"])
+        self.assertTrue(rc["coverage"]["thin_chains"])
+        self.assertIn("race not covered",
+                      rc["origin"]["not_scored_power_verified"])
+
+    def test_R154_one_race_point_is_not_eligible(self):
+        rc = thin_ride(drop=(180, 1600), keep=((800, 815),),
+                       infl=(3.0, 210, 1490))
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertEqual(rc["eligibility"]["race"], ["race not covered"])
+
+    def test_R154_thin_evidence_fails_closed_without_inflation(self):
+        """No straddle mismatch at all (both are "resolution not met"):
+        the thin evidence alone makes the ride not eligible."""
+        rc = thin_ride(drop=(180, 1600))
+        self.assertNotIn(srv.V_MISMATCH,
+                         {b["verdict"] for b in rc["boundaries"]})
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertEqual(rc["eligibility"]["race"], ["race not covered"])
+
+    def test_R154_control_two_race_points_are_judged(self):
+        rc = thin_ride(drop=(180, 1600), keep=((800, 831),),
+                       infl=(3.0, 210, 1490))
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertEqual(rc["coverage"]["thin_chains"], [])
+        self.assertTrue(rc["windows"])
+
+    def test_R154_900_s_with_no_session_is_not_eligible(self):
+        rc = leave_rejoin_ride(500, 1400)
+        self.assertEqual([c["close"] for c in rc["calibration"]["sessions"]],
+                         [True, True])
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertEqual(rc["eligibility"]["race"], ["race not covered"])
+        self.assertGreaterEqual(rc["coverage"]["session_not_covered_s"],
+                                srv.RacePolicy().eligibility_threshold_s)
+
+    def test_R154_a_hidden_excursion_with_no_session_is_not_eligible(self):
+        rc = leave_rejoin_ride(500, 1400, exc=(520, 1380),
+                               pol=tight_policy())
+        self.assertEqual([c["range"] for c in rc["calibration"]["sessions"]],
+                         [[3, 3], [3, 3]])
+        self.assertFalse(rc["eligibility"]["eligible"])
+
+    def test_R154_left_in_the_pen_rejoined_at_the_end_x3(self):
+        rc = leave_rejoin_ride(190, 1460, infl=(3.0, 210, 1440))
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertEqual(rc["eligibility"]["race"], ["race not covered"])
+
+    def test_R154_control_a_short_gap_stays_eligible(self):
+        """Below the absolute coverage threshold the gap costs nothing."""
+        rc = leave_rejoin_ride(500, 720)
+        self.assertLess(rc["coverage"]["session_not_covered_s"],
+                        srv.RacePolicy().eligibility_threshold_s)
+        self.assertEqual(rc["eligibility"]["race"], [])
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+
+
+def recorded_close(store):
+    """The signed close reassembled from recorded transfer frames
+    {(kind, toggle, index): data}."""
+    kind, toggle = next(iter(store))[:2]
+    parts = {i: d for (k, t, i), d in store.items()
+             if (k, t) == (kind, toggle)}
+    return pv.join_object([pv.ResponseFrame(kind, toggle, i, parts[i])
+                           for i in sorted(parts)])[3]
+
+
+def close_recorder():
+    """An uplink tamper that drops every close transfer frame and records
+    it as {(kind, toggle, index): data}."""
+    store = {}
+
+    def tamper(line, t):
+        p = rx_page(line)
+        r = response(p) if p is not None else None
+        if r is not None and r.kind == pv.KIND_CLOSE:
+            store.setdefault((r.kind, r.toggle, r.index), r.data)
+            return []
+        return [line]
+    tamper.store = store
+    return tamper
+
+
+class TestFixRound8CloseAttribution(Base):
+    """R156 (round-7c conformance H1 / security finding 6, a regression of
+    round 7c): _on_close took a slot's newer close as the stale lost
+    session's "late close", so the honest successor lost eligibility. A
+    close is now attributed only once its signature verifies against that
+    session's opening hash; a late close likewise (conformance M1)."""
+
+    def test_R156_slot_reuse_after_a_lost_close(self):
+        pki = sim.make_pki()
+
+        def setup(w):
+            w.at_time(200, lambda: w.server.close_entrant("E1", w.now))
+            w.at_time(1150, lambda: w.server.rejoin("E1", w.now))
+        w = race([sim.RiderSpec("E1", identity=pki.device(), up={
+            "tamper": lambda line, t: [] if 195 <= t < 1100 else [line]})],
+            gun=1400, finish=1900, pki=pki, run=2800, setup=setup)
+        rc = w.receipt("E1")
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+        self.assertEqual(rc["sessions"][-1]["closure"], "closed")
+
+    def test_R156_a_pen_close_lost_costs_the_successor_nothing(self):
+        pki = sim.make_pki()
+        drop = dropper(lambda p, t: t < 1200 and response(p) is not None
+                       and response(p).kind == pv.KIND_CLOSE)
+
+        def setup(w):
+            w.at_time(120, lambda: w.server.close_entrant("E1", w.now))
+            w.at_time(1300, lambda: w.server.rejoin("E1", w.now))
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                up={"tamper": drop})],
+                 gun=1500, finish=2000, pki=pki, run=2800, setup=setup)
+        st = w.entrant("E1")
+        rc = w.receipt("E1")
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+        self.assertIsNone(st.sessions[0].late_close_at)
+        self.assertIsNotNone(st.sessions[1].vs.close)
+
+    def test_R156_a_forged_late_close_is_not_recorded(self):
+        pki = sim.make_pki()
+        rec = close_recorder()
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                up={"tamper": rec})],
+                 gun=200, finish=700, pki=pki, run=2200)
+        st = w.entrant("E1")
+        r = st.sessions[0]
+        self.assertIsNone(r.vs.close)
+        self.assertGreater(w.now, srv.bound_of(srv.device_hold_bounds(
+            r, w.server.p, st.rt_us)))
+        obj = bytearray(recorded_close(rec.store))
+        obj[60] ^= 0x01
+        key = (pv.KIND_CLOSE, next(iter(rec.store))[1])
+        w.server._on_close(st, bytes(obj), w.now, key)
+        self.assertIsNone(r.late_close_at)
+        self.assertEqual(st.stats.get("close_late", 0), 0)
+        # Past the bound a bad object is not fetched again.
+        self.assertEqual(st.stats.get("close_refetched", 0), 0)
+        self.assertNotIn(key, st.partials)
+        w.server._on_close(st, recorded_close(rec.store), w.now)
+        self.assertIsNotNone(r.late_close_at)
+        self.assertIsNone(r.vs.close)
+        self.assertEqual(w.receipt("E1")["sessions"][0]["closure"],
+                         "late close")
+
+    def test_R156_a_close_is_attributed_by_its_signature(self):
+        """Two sessions of one slot waiting at once (unit): a stale one,
+        first in the list and past its bound, whose opening hash does not
+        verify the close, takes nothing; the close goes to its own
+        session."""
+        import copy
+        pki = sim.make_pki()
+        rec = close_recorder()
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                up={"tamper": rec})],
+                 gun=200, finish=700, pki=pki, run=760)
+        st = w.entrant("E1")
+        r = st.sessions[0]
+        self.assertIsNone(r.vs.close)
+        obj = recorded_close(rec.store)
+        self.assertTrue(w.server._close_signed_for(r, obj))
+        # Inside the bound a forged object is discarded and refetched.
+        key = (pv.KIND_CLOSE, next(iter(rec.store))[1])
+        bad = bytearray(obj)
+        bad[60] ^= 0x01
+        w.server._on_close(st, bytes(bad), w.now, key)
+        self.assertIsNone(r.vs.close)
+        self.assertEqual(st.stats.get("close_refetched", 0), 1)
+        self.assertEqual(st.partials[key].parts, {})
+        stale = copy.copy(r)
+        stale.vs = copy.copy(r.vs)
+        stale.vs.open_hash = bytes(32)
+        stale.latched = (0, 0)              # past its bound
+        st.sessions.insert(0, stale)
+        self.assertFalse(w.server._close_signed_for(stale, obj))
+        w.server._on_close(st, obj, w.now)
+        self.assertIsNone(stale.late_close_at)
+        self.assertEqual(st.stats.get("close_late", 0), 0)
+        self.assertIsNotNone(r.vs.close)
+
+
+class TestFixRound8CloseFetch(Base):
+    """R156 (round-7c security F3, conformance L2/L3): one forged close
+    frame cost an honest ride its close. A frame 9 with the slot bit
+    flipped pinned every RESEND on the wrong slot (endless NOT_HELD); a
+    forged other frame completed the object, its signature failed and
+    nothing was fetched again. NOT_HELD now names the other waiting slot,
+    a bad object is refetched inside the bound, and no status shortens the
+    RESEND pacing. Clustered loss past the RESEND cap and the object
+    timeout keeps the fetch alive inside the bound (R148 g)."""
+
+    @staticmethod
+    def forge(index, byte, bit):
+        """One forged copy of close frame `index` (byte `byte` xor `bit`)
+        added after the genuine one, rx sequence numbers kept rising."""
+        state = {"n": 0, "off": 0}
+
+        def tamper(line, t):
+            try:
+                obj = json.loads(line)
+            except ValueError:
+                return [line]
+            if obj.get("rec") != "rx":
+                return [line]
+            obj["seq"] += state["off"]
+            line = json.dumps(obj)
+            r = response(bytes.fromhex(obj["p"]))
+            if r is None or r.kind != pv.KIND_CLOSE or state["n"] or \
+                    r.index != index:
+                return [line]
+            d = bytearray(r.data)
+            d[byte] ^= bit
+            state["n"] += 1
+            state["off"] += 1
+            o = dict(obj)
+            o["seq"] += 1
+            o["p"] = pv.ResponseFrame(r.kind, r.toggle, index,
+                                      bytes(d)).encode().hex()
+            return [line, json.dumps(o)]
+        tamper.state = state
+        return tamper
+
+    def forged_ride(self, index, byte, bit, slots):
+        pki = sim.make_pki()
+        tam = self.forge(index, byte, bit)
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                up={"tamper": tam})],
+                 gun=200, finish=700, pki=pki, run=1500,
+                 setup=(lambda w: w.server.request_sessions("E1", 2))
+                 if slots == 2 else None)
+        self.assertEqual(tam.state["n"], 1)
+        return w.receipt("E1")
+
+    def test_R156_a_forged_frame_9_slot_bit_one_slot(self):
+        rc = self.forged_ride(9, 2, 1, 1)
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+
+    def test_R156_a_forged_frame_9_slot_bit_two_slots(self):
+        rc = self.forged_ride(9, 2, 1, 2)
+        self.assertEqual([c["close"] for c in
+                          rc["calibration"]["sessions"]], [True, True])
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+
+    def test_R156_a_forged_other_frame_is_refetched_one_slot(self):
+        rc = self.forged_ride(3, 5, 0x10, 1)
+        self.assertGreaterEqual(rc["counts"].get("close_refetched", 0), 1)
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+
+    def test_R156_a_forged_other_frame_is_refetched_two_slots(self):
+        rc = self.forged_ride(3, 5, 0x10, 2)
+        self.assertEqual([c["close"] for c in
+                          rc["calibration"]["sessions"]], [True, True])
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+
+    def test_R156_not_held_names_the_other_slot_over_frame_9(self):
+        server, st, p, now = TestFixRound7cCloseBoundMutants.two_waiting()
+        p.parts[9] = bytes([0, 0, 1, 0, 0, 0])
+        self.assertEqual(server._close_slot(st, p, now), 1)
+        st.requests_by_tid[3].resend_slot = 1
+        server._status(st, pv.StatusFrame(
+            pv.STATUS_NOT_SUPPORTED, (pv.OP_RESEND << 4) | 3,
+            pv.DETAIL_NOT_HELD), now)
+        self.assertEqual(server._close_slot(st, p, now), 0)
+        # Both slots refused: the order starts again from frame 9's slot,
+        # and a further NOT_HELD moves it on again.
+        st.requests_by_tid[3].resend_slot = 0
+        server._status(st, pv.StatusFrame(
+            pv.STATUS_NOT_SUPPORTED, (pv.OP_RESEND << 4) | 3,
+            pv.DETAIL_NOT_HELD), now)
+        self.assertEqual(server._close_slot(st, p, now), 1)
+        st.requests_by_tid[3].resend_slot = 1
+        server._status(st, pv.StatusFrame(
+            pv.STATUS_NOT_SUPPORTED, (pv.OP_RESEND << 4) | 3,
+            pv.DETAIL_NOT_HELD), now)
+        self.assertEqual(server._close_slot(st, p, now), 0)
+
+    def test_R156_frame_9_never_names_a_slot_not_waiting(self):
+        """One slot waiting: frame 9's (unauthenticated) session byte
+        naming the other slot is ignored."""
+        server, st, p, now = TestFixRound7cCloseBoundMutants.two_waiting()
+        st.sessions[1].late_close_at = now
+        p.parts[9] = bytes([0, 0, 1, 0, 0, 0])
+        self.assertEqual(server._close_slot(st, p, now), 0)
+
+    def test_R156_a_status_never_shortens_the_resend_pacing(self):
+        server, st, p, now = TestFixRound7cCloseBoundMutants.two_waiting()
+        p.last_resend = now - US
+        server._status(st, pv.StatusFrame(
+            pv.STATUS_NOT_SUPPORTED, (pv.OP_RESEND << 4) | 3,
+            pv.DETAIL_NOT_HELD), now)
+        self.assertEqual(p.last_resend, now - US)
+        self.assertEqual(p.resends, 0)
+
+    def test_R156_late_and_past_bound_sessions_are_not_waiting(self):
+        """Mutants M17, M26: a session whose close arrived late, or whose
+        bound has passed, is no longer waiting and holds no close fetch
+        open."""
+        server, st, p, now = TestFixRound7cCloseBoundMutants.two_waiting()
+        self.assertEqual(server._close_waiting(st, now), [0, 1])
+        st.sessions[0].late_close_at = now
+        self.assertEqual(server._close_waiting(st, now), [1])
+        st.sessions[1].late_close_at = now
+        self.assertEqual(server._close_waiting(st, now), [])
+        self.assertFalse(server._close_fetch_open(st, now))
+        st.sessions[1].late_close_at = None
+        self.assertTrue(server._close_fetch_open(st, now))
+        st.sessions[1].last_confirm = now - 3000 * US
+        self.assertEqual(server._close_waiting(st, now), [])
+        self.assertFalse(server._close_fetch_open(st, now))
+
+    def test_R148g_a_close_fetch_outlasts_the_cap_and_the_timeout(self):
+        """Mutants M09, M10 (conformance L3): clustered loss takes every
+        close frame but the first and the last for 160 s after the
+        finish, past close_resend_cap RESENDs and object_timeout_s with
+        no frame, yet inside the device-hold bound: the fetch goes on and
+        the close verifies."""
+        pki = sim.make_pki()
+        drop = dropper(lambda p, t: 700 <= t < 860 and
+                       response(p) is not None and
+                       response(p).kind == pv.KIND_CLOSE and
+                       response(p).index not in (0, 21))
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                up={"tamper": drop})],
+                 gun=200, finish=700, pki=pki, run=1300)
+        st = w.entrant("E1")
+        self.assertGreater(st.stats["resends"], w.server.p.close_resend_cap)
+        rc = w.receipt("E1")
+        self.assertEqual(rc["sessions"][0]["closure"], "closed")
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+
+
+class _Blackout:
+    """A loss model: the ANT link is dead from a to b seconds."""
+
+    def __init__(self, a, b):
+        self.a, self.b = a, b
+
+    def lost(self, t):
+        return self.a <= t < self.b
+
+
+def reboot_ride(kind, gun):
+    """The trainer power-cycled at 100 s in the pen (`reboot`), or its
+    ANT link dead from 100 s to 460 s with no reboot (`rf`)."""
+    pki = sim.make_pki()
+    kw = {"loss": _Blackout(100, 460)} if kind == "rf" else {}
+
+    def setup(w):
+        if kind == "reboot":
+            w.at_time(100, w.riders["E1"].reboot)
+    return race([sim.RiderSpec("E1", identity=pki.device(), **kw)],
+                gun=gun, finish=gun + 500, pki=pki, run=gun + 1200,
+                setup=setup)
+
+
+class TestFixRound8Reboot(Base):
+    """R155 (round-7c security F4): a verified opening under the same key
+    with a higher boot counter ends the earlier boot's sessions at that
+    opening, so an honest power-cycle in the pen costs nothing (it cost
+    eligibility for about 35 minutes)."""
+
+    def test_R155_power_cycled_500_s_before_the_gun(self):
+        w = reboot_ride("reboot", 600)
+        rc = w.receipt("E1")
+        self.assertEqual(len(rc["reboots"]), 1)
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+        st = w.entrant("E1")
+        old = st.sessions[0]
+        new = next(r for r in st.sessions if r.vs.opening is not None and
+                   r.vs.opening.manifest.boot_counter >
+                   old.vs.opening.manifest.boot_counter)
+        self.assertEqual(old.reboot_end, new.created)
+        self.assertLessEqual(srv.device_hold_bounds(
+            old, w.server.p, st.rt_us)[0], new.created)
+
+    def test_R155_power_cycled_1400_s_before_the_gun(self):
+        rc = reboot_ride("reboot", 1500).receipt("E1")
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+
+    def test_R155_an_rf_dropout_without_a_reboot_keeps_the_life_bound(self):
+        """No later boot opened, so nothing proves the session over: its
+        life bound stands (the accepted cost of an RF-only pen dropout);
+        a gun past that bound costs nothing."""
+        w = reboot_ride("rf", 1500)
+        self.assertIsNone(w.entrant("E1").sessions[0].reboot_end)
+        self.assertFalse(w.receipt("E1")["eligibility"]["eligible"])
+        rc = reboot_ride("rf", 2300).receipt("E1")
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+
+    def test_R155_only_an_earlier_session_of_a_lower_boot_ends(self):
+        import types
+        from unittest import mock
+
+        def sess(boot, created, fp=b"k"):
+            m = types.SimpleNamespace(boot_counter=boot)
+            vs = types.SimpleNamespace(
+                opening=types.SimpleNamespace(manifest=m),
+                cert=types.SimpleNamespace(public_key=fp))
+            return types.SimpleNamespace(vs=vs, created=created * US,
+                                         reboot_end=None)
+        # a: an earlier boot; b, c: the later boot; d: another key;
+        # e: a lower boot created after b (never ended by it).
+        a, b, c, d, e = sess(3, 10), sess(4, 50), sess(4, 60), \
+            sess(2, 5, fp=b"other"), sess(1, 80)
+        st = types.SimpleNamespace(sessions=[a, b, c, d, e])
+        with mock.patch.object(pv, "key_fingerprint", lambda k: k):
+            for x in (c, b, d, e):
+                srv.RaceServer._reboot_ends(st, x)
+        self.assertEqual(a.reboot_end, 50 * US)
+        self.assertEqual((b.reboot_end, c.reboot_end, d.reboot_end,
+                          e.reboot_end), (None, None, None, None))
+
+
+class TestFixRound8BoundsLatched(Base):
+    """R157 (round-7c security F5, conformance L1): the device-hold bound
+    is evaluated on every poll whether or not the relay is connected, and
+    once passed it is latched: a relay away across the bound that comes
+    back with the recorded close echo, then the close, no longer turns a
+    final, not eligible receipt eligible; a relay that never returns no
+    longer keeps the receipt preliminary for good."""
+
+    def held_ride(self, disc, back, samples):
+        pki = sim.make_pki()
+        held = {"echo": [], "final": [], "close": []}
+
+        def tamper(line, t):
+            p = rx_page(line)
+            if p is None or t < 700:
+                return [line]
+            if p[0] == pv.PAGE_SESSION and is_echo(p):
+                held["echo"].append(line)
+                return []
+            if p[0] == pv.PAGE_SESSION and is_final(p):
+                held["final"].append(line)
+                return []
+            r = response(p)
+            if r is not None and r.kind == pv.KIND_CLOSE:
+                held["close"].append(line)
+                return []
+            return [line]
+        w = sim.World([sim.RiderSpec("E1", identity=pki.device(),
+                                     up={"tamper": tamper})], seed=1,
+                      trust_ctx=pki.context())
+        w.gun_at(200)
+        w.finish_at("E1", 700)
+        r = w.riders["E1"]
+
+        def push(kind):
+            st = w.entrant("E1")
+            seq = st.rx_last_seq + 1
+            for line in dict.fromkeys(held[kind]):
+                obj = json.loads(line)
+                obj["seq"] = seq
+                seq += 1
+                w.server.handle_line(r.conn, json.dumps(obj), w.now)
+
+        def reconnect():
+            # The hello and the recorded echo in one write: both handled
+            # before the server's next poll.
+            r.conn_n += 1
+            r.conn = "E1#%d" % r.conn_n
+            r.connected = True
+            r.up.clear()
+            r.down.clear()
+            w.server.handle_line(r.conn, pv.format_record(pv.Hello(
+                "provenance", r.token, r.relay.name)), w.now)
+            push("echo")
+        w.at_time(disc, r.disconnect)
+        w.at_time(back, reconnect)
+        w.at_time(back + 3, lambda: push("final"))
+        w.at_time(back + 3, lambda: push("close"))
+        out, last = [], 0
+        for t in samples:
+            w.run(t - last)
+            last = t
+            if t == samples[0]:
+                w.finish_feeds()
+            rc = w.receipt("E1")
+            out.append((t, rc["preliminary"], rc["eligibility"]["eligible"],
+                        rc["origin"]["scored_power_verified"]))
+        return w, out
+
+    def test_R157_a_held_echo_after_the_bound_changes_nothing(self):
+        w, out = self.held_ride(730, 1600, [900, 1300, 1590, 1700])
+        final = [o for o in out if not o[1]]
+        self.assertEqual(len(final), 3, out)
+        self.assertEqual({(o[2], o[3]) for o in final}, {(False, False)},
+                         out)
+        r = w.entrant("E1").sessions[0]
+        self.assertIsNotNone(r.latched)
+        self.assertIsNotNone(r.late_close_at)
+
+    def test_R157_after_the_echo_wraps_it_changes_nothing(self):
+        _w, out = self.held_ride(730, 2600, [900, 1500, 2590, 2700])
+        self.assertEqual({(o[2], o[3]) for o in out if not o[1]},
+                         {(False, False)}, out)
+
+    def test_R157_a_relay_that_never_returns(self):
+        pki = sim.make_pki()
+        w = sim.World([sim.RiderSpec("E1", identity=pki.device())], seed=1,
+                      trust_ctx=pki.context())
+        w.gun_at(200)
+        w.finish_at("E1", 700)
+        w.at_time(680, w.riders["E1"].disconnect)
+        w.run(900)
+        w.finish_feeds()
+        w.run(5100)
+        st = w.entrant("E1")
+        rc = w.receipt("E1")
+        self.assertFalse(rc["preliminary"])
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertIsNotNone(st.sessions[0].ended)
+        self.assertIsNotNone(st.sessions[0].latched)
+
+    def test_R157_the_latched_bound_ignores_a_later_echo(self):
+        """Conformance L1: the bound is tested on the old anchor before
+        a newly confirmed counter re-anchors it."""
+        pki = sim.make_pki()
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                up={"tamper": close_frames()})],
+                 gun=200, finish=700, pki=pki, run=2200)
+        st = w.entrant("E1")
+        r = st.sessions[0]
+        bounds = srv.device_hold_bounds(r, w.server.p, st.rt_us)
+        self.assertEqual(r.latched, bounds)
+        r.vs.confirmed += 1
+        w.server._session_progress(st, r, w.now + US)
+        self.assertEqual(srv.device_hold_bounds(r, w.server.p, st.rt_us),
+                         bounds)
+
+    def test_R157_an_echo_past_the_bound_is_tested_before_it_anchors(self):
+        """Mutant: re-anchor first. A session inside its bound until the
+        poll that sees a newly confirmed counter past it latches on the
+        old anchor."""
+        pki = sim.make_pki()
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                up={"tamper": close_frames()})],
+                 gun=200, finish=700, pki=pki, run=760)
+        st = w.entrant("E1")
+        r = st.sessions[0]
+        self.assertIsNone(r.latched)
+        bound = srv.bound_of(srv.device_hold_bounds(r, w.server.p,
+                                                    st.rt_us))
+        r.vs.confirmed += 1
+        w.server._session_progress(st, r, bound + US)
+        self.assertIsNotNone(r.latched)
+        self.assertEqual(srv.bound_of(srv.device_hold_bounds(
+            r, w.server.p, st.rt_us)), bound)
+
+
 if __name__ == "__main__":
     unittest.main()
