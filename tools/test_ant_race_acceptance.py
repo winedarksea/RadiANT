@@ -716,10 +716,25 @@ class Case02SprintOrder(unittest.TestCase):
         self.assertNotIn(srv.V_MISMATCH, verdicts(inside))
         self.assertIn("16", r["detectable_j"]["windows"])
 
+    def first_half(self, r):
+        """Windows lying inside the first 8 s of the sprint."""
+        return [x for x in r["windows"]
+                if t_of_d(x["from_d"]) >= self.S - 0.01 and
+                t_of_d(x["to_d"]) <= self.S + 8 + 0.01]
+
     def test_t8_distinguishes(self):
-        r = self.sprint(2)
-        rows = rows_in(r["windows"], self.S, self.S + 8)
-        self.assertIn(srv.V_MISMATCH, verdicts(rows))
+        """The swap moves 3,200 J into the first 8 s (0 W verified there):
+        a mismatch carrying about that excess. The honest run's own
+        windows there stay far below it (the honest step artefact of
+        test_honest_pair_verified_at_t8_and_t2 is under 200 J), so the
+        detection is the swap's, not the artefact's."""
+        swap = self.first_half(self.sprint(2))
+        honest = self.first_half(self.sprint(2, swap=False))
+        self.assertTrue(swap)
+        hit = [x for x in swap if x["verdict"] == srv.V_MISMATCH]
+        self.assertTrue(hit)
+        self.assertGreaterEqual(max(x["excess_j"] for x in hit), 2500)
+        self.assertLess(max(x["excess_j"] for x in honest), 500)
 
     def test_detected_t2_u01(self):
         r = self.sprint(0)
@@ -729,6 +744,8 @@ class Case02SprintOrder(unittest.TestCase):
                  t_of_d(x["from_d"]) >= self.S - 0.01]
         self.assertTrue(first)
         self.assertEqual(set(verdicts(first)), {srv.V_MISMATCH})
+        # The swap's joules, not the honest step artefact (under 500 J).
+        self.assertGreaterEqual(max(x["excess_j"] for x in first), 2500)
         self.assertFalse(spv(r))
 
     def test_u4_never_verified(self):
