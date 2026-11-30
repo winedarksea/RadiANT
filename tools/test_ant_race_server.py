@@ -1824,5 +1824,42 @@ class TestFixRound2Finish(Base):
                                .boundary_ceiling_w * f["unverified_s"], 0)
 
 
+class TestFixRound2KeyUse(Base):
+    def test_R111_key_use_is_recorded_in_race_time(self):
+        """The span a key served an entrant runs from the gun to the
+        entrant's finish, never from the session's opening in the pen."""
+        pki = sim.make_pki()
+        dev = pki.device()
+        w = race([sim.RiderSpec("E1", identity=dev)], gun=200, finish=700,
+                 pki=pki)
+        st = w.entrant("E1")
+        uses = w.server.event.uses[pv.key_fingerprint(
+            dev.certificate.public_key)]
+        self.assertEqual(len(uses), 1)
+        _race, eid, a, b = uses[0]
+        self.assertEqual(eid, "E1")
+        self.assertEqual(a, w.server.race.gun_us)
+        self.assertLessEqual(b, st.finished)
+        self.assertLess(st.sessions[0].opened_at, a)
+
+    def test_R111_a_key_used_only_in_the_pen_is_not_flagged(self):
+        """One key on two entrants' setups while both are in the pen; E1's
+        relay leaves before the gun, so the key serves only E2 in race
+        time: no one-key flag (both were flagged on 1efc7bbe)."""
+        pki = sim.make_pki()
+        d = pv.p256.generate_private_key()
+        a = pki.device(device_d=d, serial=1)
+        b = pki.device(device_d=d, serial=2, serving=pv.ChannelId(
+            0x2346, 0x0B, 5))
+        w = race([sim.RiderSpec("E1", identity=a, connect_s=1),
+                  sim.RiderSpec("E2", identity=b, connect_s=60)],
+                 gun=200, finish=700, pki=pki,
+                 setup=lambda w: w.at_time(
+                     190, w.riders["E1"].disconnect))
+        self.assertIsNotNone(w.entrant("E1").sessions[0].vs.opening)
+        for eid in ("E1", "E2"):
+            self.assertEqual(w.receipt(eid)["flags"]["one_key"], [], eid)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1161,8 +1161,7 @@ class RaceServer:
                 m.boot_counter:
             st.reboots.append({"at": now, "from": prev[-1].vs.opening.manifest
                                .boot_counter, "to": m.boot_counter})
-        fp = pv.key_fingerprint(r.vs.cert.public_key)
-        self.event.note(fp, self.race.race, st.cfg.id, now, now)
+        self._note_key_use(st, r)                       # R111: race time
         # 12.1.4, 12.2.6: a standing vouch bit refuses the session in
         # competition mode; the server closes and releases it.
         rules = self.trust.policy.vouch_rules if self.trust.policy \
@@ -1483,20 +1482,26 @@ class RaceServer:
     def _note_key_use(self, st, r: SessionRecord) -> None:
         """12.2.9: the race time a device key served this entrant, recorded
         as the session's pages verify, so the one-key check never depends
-        on the order receipts are asked for."""
+        on the order receipts are asked for. R111: in race time only, from
+        the gun to this entrant's finish (or the race end); a session used
+        only in the pen or after the finish records nothing."""
         vs = r.vs
-        if vs.opening is None or r.opened_at is None:
+        gun = self.race.gun_us
+        if vs.opening is None or r.opened_at is None or gun is None:
             return
         last = r.opened_at
         if vs.checkpoints:
             last = max(last, vs.checkpoints[-1].arrival)
         if r.close_verified_at is not None:
             last = max(last, r.close_verified_at)
-        if r.__dict__.get("key_noted") == last:
+        end = st.finished if st.finished is not None else self.race.end_us
+        a = max(r.opened_at, gun)
+        b = last if end is None else min(last, end)
+        if b < a or r.__dict__.get("key_noted") == (a, b):
             return
-        r.key_noted = last
+        r.key_noted = (a, b)
         self.event.note(pv.key_fingerprint(vs.cert.public_key),
-                        self.race.race, st.cfg.id, r.opened_at, last)
+                        self.race.race, st.cfg.id, a, b)
 
     def _ready(self, st, r: SessionRecord) -> bool:
         """Ready for verified start (12.2.6): the opening statement verified
