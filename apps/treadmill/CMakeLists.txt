@@ -194,6 +194,18 @@ if(CONFIG_RADIANT_SEC_PROVENANCE)
       "  A provenance image carries no generic memory shell (ruling R152): "
       "set CONFIG_DEVMEM_SHELL=n.")
   endif()
+  # NOT WITH BLE. provision.conf sizes the PSA key store for provenance alone
+  # (four slots: the device key, one transient key, two spare), and BLE's SMP
+  # keeps its own keys in the same store, so ble.conf on top of it would run
+  # one or the other out of slots at run time. Refused until a BLE provenance
+  # build is sized and measured as its own row.
+  if(CONFIG_TREADMILL_BLE)
+    message(FATAL_ERROR
+      "treadmill: CONFIG_RADIANT_SEC_PROVENANCE with CONFIG_TREADMILL_BLE.\n"
+      "  provision.conf sizes the PSA key store for provenance alone "
+      "(CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT=4), and BLE's SMP keeps its keys in "
+      "the same store. Build provision.conf without ble.conf.")
+  endif()
   if(CONFIG_TREADMILL_ANT_SDM)
     message(FATAL_ERROR
       "treadmill: CONFIG_RADIANT_SEC_PROVENANCE with CONFIG_TREADMILL_ANT_SDM.\n"
