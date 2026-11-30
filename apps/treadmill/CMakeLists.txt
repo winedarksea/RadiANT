@@ -167,3 +167,40 @@ target_sources(app PRIVATE
   ../../radiant/src/node/radiant_node_ident.c
   ../../radiant/src/node/radiant_node_nvm_settings.c
 )
+
+# ── Device provenance (provision.conf) ──────────────────────────────────────
+#
+# docs/radiant-security.md section 12, the time and distance class: the
+# treadmill signs the belt distance it credits at each node tick, serving on
+# FE-C through the slot-3 seam (12.3.11). Off unless provision.conf turns it
+# on, and every line of main.c that serves it is under the same symbol, so a
+# build without it is the build before it (scripts/check_zero_cost.ps1's
+# treadmill row).
+#
+# FE-C ONLY. A provenance manifest names the device's other channel in its
+# sibling field (12.1.5), and that field may only name a device type the
+# certificate can permit - 0x0B or 0x11 (12.1.4). The SDM master is 0x7C,
+# which no certificate can permit, so a treadmill with both masters has no
+# manifest a verifier accepts and none that says what it is. Until section 12
+# says how such a device fills the field, provenance and SDM are refused
+# together here rather than one reading being picked in code.
+if(CONFIG_RADIANT_SEC_PROVENANCE)
+  if(CONFIG_TREADMILL_ANT_SDM)
+    message(FATAL_ERROR
+      "treadmill: CONFIG_RADIANT_SEC_PROVENANCE with CONFIG_TREADMILL_ANT_SDM.\n"
+      "  A provenance manifest's sibling field can name only a 0x0B or 0x11 "
+      "channel (docs/radiant-security.md 12.1.4, 12.1.5), and the SDM master "
+      "is 0x7C. Build the provenance treadmill FE-C only: provision.conf sets "
+      "CONFIG_TREADMILL_ANT_SDM=n.")
+  endif()
+  target_sources(app PRIVATE
+    src/treadmill_prov.c
+    # The one accumulator (radiant_profile_energy.h), here in centimetres
+    # (speed x dt, 12.1.8), and the measurement side that latches it.
+    ../../radiant/src/profiles/radiant_profile_energy.c
+    ../../radiant/src/profiles/radiant_profile_provenance.c
+    ../common/prov_glue.c
+  )
+  # `prov cert <hex>` is how a certificate reaches the device.
+  target_sources_ifdef(CONFIG_SHELL app PRIVATE ../common/prov_shell.c)
+endif()
