@@ -4584,6 +4584,81 @@ class TestFixRound8BoundsLatched(Base):
         self.assertEqual(srv.bound_of(srv.device_hold_bounds(
             r, w.server.p, st.rt_us)), bound)
 
+    def test_R157_an_unpolled_confirm_does_not_move_the_bound(self):
+        """Mutant N23: until a poll re-anchors it, the bound counts from
+        the confirmed counter its anchor belongs to, not a newer one."""
+        import types
+        p = srv.RacePolicy()
+        vs = types.SimpleNamespace(next_counter=11, confirmed=4,
+                                   close_counter=10)
+        r = types.SimpleNamespace(vs=vs, last_confirm=1000 * US,
+                                  opened_at=10, created=0, confirmed_seen=4)
+        bounds = srv.device_hold_bounds(r, p, 0)
+        vs.confirmed = 8                     # echoed, not yet polled
+        self.assertEqual(srv.device_hold_bounds(r, p, 0), bounds)
+        r.confirmed_seen = 8                 # the poll re-anchors
+        self.assertLess(srv.device_hold_bounds(r, p, 0)[1], bounds[1])
+
+
+class TestFixRound8MutantGaps(Base):
+    """Round-8 mutants that survived the first pass (N20, N21, N22,
+    N26)."""
+
+    def test_R154_a_live_session_covers_to_now(self):
+        """N20: a live session covers race time up to now, however long
+        since its last verified point."""
+        pki = sim.make_pki()
+        w = race([sim.RiderSpec("E1", identity=pki.device())], gun=200,
+                 pki=pki, run=1000, feeds=False)
+        st = w.entrant("E1")
+        self.assertIsNone(st.sessions[0].ended)
+        cov = srv._Judge(w.server, st, w.now + 400 * US).session_cover()
+        self.assertFalse(cov["insufficient"], cov)
+
+    def test_R155_a_reboot_shortens_a_latched_bound(self):
+        """N21: the reboot end also caps bounds already latched."""
+        import types
+        r = types.SimpleNamespace(latched=(900 * US, 1200 * US),
+                                  reboot_end=500 * US)
+        self.assertEqual(srv.device_hold_bounds(r, srv.RacePolicy(), 0),
+                         (500 * US, 500 * US))
+
+    def test_R155_a_session_of_an_earlier_boot_is_ended(self):
+        """N22: an active session past its (reboot-capped) life bound is
+        ended at the next poll."""
+        pki = sim.make_pki()
+        w = race([sim.RiderSpec("E1", identity=pki.device())], gun=None,
+                 pki=pki, run=150, feeds=False)
+        st = w.entrant("E1")
+        r = st.sessions[0]
+        self.assertEqual(r.vs.state, "active")
+        r.reboot_end = w.now - US
+        w.server._expire(st, r, w.now)
+        self.assertEqual(r.ended, "lost: the device rebooted")
+        self.assertIsNotNone(r.latched)
+
+    def test_R156_a_close_that_does_not_join_is_refetched(self):
+        """N26: frames that do not join into an object are discarded and
+        refetched inside the bound."""
+        from unittest import mock
+        pki = sim.make_pki()
+        rec = close_recorder()
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                up={"tamper": rec})],
+                 gun=200, finish=700, pki=pki, run=760)
+        st = w.entrant("E1")
+        key = (pv.KIND_CLOSE, next(iter(rec.store))[1])
+        st.partials.pop(key, None)
+
+        def bad(_frames):
+            raise pv.MalformedError("test")
+        with mock.patch.object(pv, "join_object", bad):
+            for (k, t, i), d in sorted(rec.store.items()):
+                w.server._response(st, pv.ResponseFrame(k, t, i, d).encode(),
+                                   w.now)
+        self.assertEqual(st.stats.get("close_refetched", 0), 1)
+        self.assertEqual(st.partials[key].parts, {})
+
 
 if __name__ == "__main__":
     unittest.main()
