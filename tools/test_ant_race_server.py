@@ -2487,5 +2487,214 @@ class TestFixRound5Bridge(Base):
         self.assertFalse(rc["origin"]["scored_power_verified"])
 
 
+# Randomised rides (R124). Each is a pure function of its seed.
+
+def random_ride_cfg(seed):
+    """Gun and finish at random phases of the checkpoint grid (the device
+    boots at a random time), settings changes at random times and just
+    before or after each line, scattered or clustered loss, relay delay
+    0 to 2 s, intermediate lines, an outage, and on every tenth seed an
+    outage long enough that the session reopens in the same boot."""
+    rng = random.Random(seed)
+    reopen = seed % 10 == 9
+    gun = 150 + rng.uniform(0, 16)
+    fin = gun + (1000 if reopen else rng.choice((420, 520, 640))) + \
+        rng.uniform(0, 16)
+    lines = sorted(rng.uniform(gun + 60, fin - 60)
+                   for _ in range(rng.choice((0, 1, 2))))
+    edges = [gun] + lines + [fin]
+    changes = sorted(rng.choice(edges) + rng.uniform(-3, 3)
+                     if rng.random() < 0.6 else
+                     rng.uniform(gun - 10, fin - 5)
+                     for _ in range(rng.choice((0, 1, 2, 3))))
+    outage = None
+    if reopen:
+        t = rng.uniform(gun + 100, gun + 250)
+        outage = (t, t + rng.uniform(330, 400))
+    elif rng.random() < 0.2:
+        t = rng.uniform(gun + 40, fin - 200)
+        outage = (t, t + rng.uniform(20, 150))
+    lk = rng.choice(("none", "scattered", "crossings", "cluster"))
+    if lk == "scattered":
+        loss = sim.Loss(seed=seed, scattered=rng.uniform(0.03, 0.08))
+    elif lk == "crossings":
+        loss = sim.Loss(seed=seed, scattered=0.03, crossings=True,
+                        crossing_phase_s=rng.uniform(0, 200))
+    elif lk == "cluster":
+        loss = sim.Loss(seed=seed, clusters=((rng.choice(edges) - 6, 12.0,
+                                               0.7),))
+    else:
+        loss = sim.Loss(seed=seed)
+    return {"seed": seed, "gun": gun, "fin": fin,
+            "boot": rng.uniform(0, 16),
+            "delay": rng.choice((0.0, 0.02, rng.uniform(0, 2))),
+            "loss_kind": lk, "loss": loss, "lines": lines,
+            "changes": changes, "outage": outage}
+
+
+def clean_ride(cfg):
+    """Nothing in the ride stops "scored power verified" on its own: no
+    outage, no two settings changes close enough that an epoch goes
+    unreported, and no segment too short to hold two points."""
+    ch, edges = cfg["changes"], [cfg["gun"]] + cfg["lines"] + [cfg["fin"]]
+    return cfg["outage"] is None and \
+        all(b - a > 10 for a, b in zip(ch, ch[1:])) and \
+        all(b - a > 40 for a, b in zip(edges, edges[1:]))
+
+
+_RIDES = {}
+
+
+def random_ride(seed):
+    if seed not in _RIDES:
+        cfg = random_ride_cfg(seed)
+        pki = sim.make_pki()
+
+        def setup(w):
+            settings_changes(cfg["changes"])(w)
+            r = w.riders["E1"]
+            w.server.race.lines = [sim.server_us(sim.counts(t))
+                                   for t in cfg["lines"]]
+            if cfg["outage"]:
+                w.at_time(cfg["outage"][0], r.disconnect)
+                w.at_time(cfg["outage"][1], r.connect)
+        spec = sim.RiderSpec("E1", identity=pki.device(), loss=cfg["loss"],
+                             up={"delay_s": cfg["delay"]},
+                             boot_s=cfg["boot"], connect_s=cfg["boot"] + 1)
+        w = race([spec], gun=cfg["gun"], finish=cfg["fin"], pki=pki,
+                 run=cfg["fin"] + 120, setup=setup, seed=seed)
+        _RIDES[seed] = (cfg, w)
+    return _RIDES[seed]
+
+
+def spike_bounds(w, rc, p=None):
+    """The most a spike may add with "scored power verified" still
+    claimed: away from the gun and finish, the allowance of the shortest
+    window holding it (E_event + f x its verified energy, at the highest
+    verified interval power and twice the longest interval) plus 100 J;
+    on a gun or finish straddle's race side, also the straddle's
+    tolerance and the verified energy on the line's far side (R94: the
+    race side may carry the straddle's whole total). Returns (interior
+    bound, {line: (race side [a, b) us, bound)})."""
+    p = p or srv.RacePolicy()
+    ivs = [x for x in rc["intervals"] if x["to_d"] > x["from_d"]]
+    pw = max(x["energy_j"] / ((x["to_d"] - x["from_d"]) / 64) for x in ivs)
+    longest = max((x["to_d"] - x["from_d"]) / 64 for x in ivs
+                  if x["t0_us"] is not None and
+                  w.server.race.gun_us <= x["t0_us"] <=
+                  w.entrant("E1").finished)
+    g = p.g_sched_us(0x0B, "instantaneous") / US
+    inner = g * pw + p.tolerance_fraction * pw * max(32, 2 * longest) + 100
+    j = srv._Judge(w.server, w.entrant("E1"), w.now)
+    at = {q.d: q for c in j.chains() for q in c.points}
+    lines = {}
+    for bd in rc["boundaries"]:
+        far = bd["energy_j"] - bd["race_side_scored_j"]
+        lo, hi = bd["race_side_scored_range_j"]
+        if bd["line"] == "start":
+            side = (bd["at"], at[bd["to_d"]].place("hi"))
+        else:
+            side = (at[bd["from_d"]].place("lo"), bd["at"])
+        lines[bd["line"]] = (side, inner + bd["tolerance_j"] + far +
+                             (hi - lo))
+    return inner, lines
+
+
+class TestFixRound5RandomRides(Base):
+    """R124 over 50 randomised honest rides: the coverage invariant holds,
+    the fail-closed path never fires, every ride is eligible, and every
+    clean ride claims "scored power verified"."""
+
+    SEEDS = range(50)
+
+    def test_R124_coverage_holds_on_honest_rides(self):
+        clean = spv = 0
+        for seed in self.SEEDS:
+            cfg, w = random_ride(seed)
+            with self.subTest(seed=seed):
+                rc = w.receipt("E1")
+                cov = rc["window_coverage"]
+                self.assertTrue(cov["holds"], cov["violations"][:4])
+                self.assertNotIn("window coverage",
+                                 rc["eligibility"]["energy"])
+                self.assertNotIn("window coverage",
+                                 rc["origin"]["not_scored_power_verified"])
+                self.assertTrue(rc["eligibility"]["eligible"],
+                                rc["eligibility"])
+                if not clean_ride(cfg):
+                    continue
+                clean += 1
+                if rc["origin"]["scored_power_verified"]:
+                    spv += 1
+                    continue
+                # Only an honest under-scored window (loss at the scorer)
+                # may stop it.
+                self.assertEqual(rc["origin"]["not_scored_power_verified"],
+                                 ["a window or straddle not verified"])
+                rows = rc["windows"] + rc["segments"] + rc["decisive"] + \
+                    rc["boundaries"]
+                self.assertEqual({x["verdict"] for x in rows} -
+                                 {srv.V_VERIFIED}, {srv.V_UNDER})
+        self.assertGreaterEqual(clean, 25)
+        self.assertGreaterEqual(spv, clean - 3)
+
+
+class TestFixRound5SpikeSweep(Base):
+    """R124, adversarial: on randomised honest rides that claim "scored
+    power verified", a short spike (1 to 5 s) is injected into the feed at
+    positions next to every race point near a line, beside every line and
+    statement, and at random; whenever the extra scored energy exceeds the
+    shortest window's allowance (plus, on a gun or finish straddle's race
+    side, that straddle's far-side energy, the R94 residual), the ride is
+    not "scored power verified"."""
+
+    SEEDS = range(50)
+    RIDES = 14
+
+    def positions(self, w, rc, rng):
+        j = srv._Judge(w.server, w.entrant("E1"), w.now)
+        pts = [q for c in j.chains() for q in c.points]
+        a, b = w.server.race.gun_us, w.entrant("E1").finished
+        inside = [q.place() for q in pts if q.place() is not None and
+                  a <= q.place() <= b]
+        marks = [a, b, inside[0], inside[-1]] + list(w.server.race.lines) + \
+            [q.place() for q in pts if q.kind == "stmt" and
+             a - 20 * US <= q.place() <= b + 20 * US] + \
+            [rng.uniform(a, b) for _ in range(2)]
+        out = []
+        for m in marks:
+            dur = round(rng.uniform(1, 5) * US)
+            out += [(m - dur, m), (m, m + dur), (m - dur // 2, m + dur // 2)]
+        return [(max(a, x), min(b, y)) for x, y in out if min(b, y) >
+                max(a, x)]
+
+    def test_R124_a_spike_above_the_bound_is_never_spv(self):
+        rng = random.Random(5)
+        done = 0
+        for seed in self.SEEDS:
+            if done >= self.RIDES:
+                break
+            cfg, w = random_ride(seed)
+            rc0 = w.receipt("E1")
+            if not (clean_ride(cfg) and
+                    rc0["origin"]["scored_power_verified"]):
+                continue
+            done += 1
+            inner, lines = spike_bounds(w, rc0)
+            for x, y in self.positions(w, rc0, rng):
+                bound = inner
+                for (s0, s1), lb in lines.values():
+                    if x < s1 and s0 < y:
+                        bound = max(bound, lb)
+                for dw in (1.1 * bound / ((y - x) / US),
+                           rng.choice((1000, 2500, 4000))):
+                    rc, extra = spiked_receipt(w, x, y, round(dw))
+                    spv = rc["origin"]["scored_power_verified"]
+                    with self.subTest(seed=seed, x=x, y=y, dw=round(dw)):
+                        self.assertFalse(spv and extra > bound,
+                                         (extra, bound))
+        self.assertEqual(done, self.RIDES)
+
+
 if __name__ == "__main__":
     unittest.main()
