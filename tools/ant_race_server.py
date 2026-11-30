@@ -2845,7 +2845,8 @@ class _Judge:
     def span_between(self, ctx, pts, x, y, kind, t_code=None) -> dict:
         """A span between two lines (a segment, a decisive window): judged
         over the points certainly inside it, with the intervals holding its
-        two lines judged on their own (R90, R94). The span reports its
+        two lines judged on their own (R90, R94) and their race-side excess
+        carried into the span at each offset (R135). The span reports its
         straddles' far-side bound, far_max_j (R140). A decisive window's
         timing test adds that bound, and a decisive straddle longer than
         2 x the required T (the T in effect when none is required) is
@@ -2881,8 +2882,11 @@ class _Judge:
                             None, hi_))
         live = [bd for bd, _f, _h in raw if bd is not None]
         far = sum(bd["far_max_j"] for bd in live)
+        # R135 (conformance LOW-2): the span carries its straddles'
+        # race-side excess at each offset, as a window meeting a line does.
+        extra = self.line_excess(live, offs, True, True)
         win = self._judge_span(sub, pts, i, k, ev, pe, allowance, None, None,
-                               decisive=dec,
+                               decisive=dec, extra=extra,
                                boundary_gap=far if dec else 0.0)
         # R113: the span and its two straddles are judged at the same
         # alignment offsets; it passes only at an offset where all three do.

@@ -2983,5 +2983,37 @@ class TestFixRound6Alignment(Base):
         self.assertGreater(rc["segments"][0]["offsets_c64"][0], lo0 + 40)
 
 
+class TestFixRound6SpanExcess(Base):
+    """Conformance LOW-2 (R135 for spans): a segment starting at the gun
+    carries the gun straddle's race-side excess. Here the straddle passes
+    on its own (excess under its tolerance) and the segment's own excess is
+    under its allowance; together they are over it."""
+
+    def test_R135_a_segment_from_the_gun_carries_the_straddle_excess(self):
+        w = line_ride(lines=[300])
+        rc0 = w.receipt("E1")
+        st = boundary(rc0, "start")
+        seg0 = rc0["segments"][0]
+        self.assertEqual(seg0["verdict"], srv.V_VERIFIED)
+        add = st["energy_j"] - st["race_side_scored_range_j"][0] + 200
+        fs = w.entrant("E1").feed
+        keep = fs.samples
+        g = w.server.race.gun_us
+        s1 = with_spike(keep, g + 2 * US, g + 6 * US, round(add / 4))
+        span_excess = seg0["allowance_j"] - 120
+        fs.samples = with_spike(s1, srv_s(250), srv_s(252),
+                                round(span_excess / 2))
+        try:
+            rc = w.receipt("E1")
+        finally:
+            fs.samples = keep
+        st = boundary(rc, "start")
+        self.assertLessEqual(st["excess_j"], st["tolerance_j"])
+        seg = rc["segments"][0]
+        self.assertTrue(seg["straddles"][0]["verdict"] == srv.V_VERIFIED)
+        self.assertIn(seg["verdict"], (srv.V_MISMATCH, srv.V_HELD))
+        self.assertGreater(seg["straddle_excess_j"], 150)
+
+
 if __name__ == "__main__":
     unittest.main()
