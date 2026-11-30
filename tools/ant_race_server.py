@@ -375,16 +375,25 @@ class EventRegistry:
     reissued certificate for one key count as one device."""
 
     def __init__(self):
-        self.uses = collections.defaultdict(list)   # fp -> [[race, eid, a, b]]
+        # fp -> [[race, eid, a, b, session]]
+        self.uses = collections.defaultdict(list)
 
     def note(self, fingerprint: bytes, race: str, entrant: str, a: int,
-             b: int) -> None:
+             b: int, session=None) -> None:
+        """The span one session served, replacing what that session noted
+        before (its race span changes when the gun or the finish comes,
+        R111, R121)."""
         for u in self.uses[fingerprint]:
-            if u[0] == race and u[1] == entrant:
-                u[2] = min(u[2], a)
-                u[3] = max(u[3], b)
+            if u[0] == race and u[1] == entrant and u[4] == session:
+                u[2], u[3] = a, b
                 return
-        self.uses[fingerprint].append([race, entrant, a, b])
+        self.uses[fingerprint].append([race, entrant, a, b, session])
+
+    def forget(self, fingerprint: bytes, race: str, entrant: str,
+               session) -> None:
+        self.uses[fingerprint] = [
+            u for u in self.uses[fingerprint]
+            if not (u[0] == race and u[1] == entrant and u[4] == session)]
 
     def flags(self, fingerprint: bytes, race: str, entrant: str) -> list:
         """The other entrants this key served in overlapping race time in
@@ -1509,7 +1518,9 @@ class RaceServer:
         the gun to this entrant's finish (or the race end); a session used
         only in the pen or after the finish records nothing. R121: with no
         gun the span is the whole ride (fails closed); with no finish and no
-        race end it runs to the last verified point."""
+        race end it runs to the last verified point. Until the gun the
+        span is the whole ride so far; when the gun comes the session's
+        entry is replaced by its race span, or removed if it has none."""
         vs = r.vs
         gun = self.race.gun_us
         if vs.opening is None or r.opened_at is None:
@@ -1522,11 +1533,15 @@ class RaceServer:
         end = st.finished if st.finished is not None else self.race.end_us
         a = r.opened_at if gun is None else max(r.opened_at, gun)
         b = last if end is None else min(last, end)
-        if b < a or r.__dict__.get("key_noted") == (a, b):
+        span = (a, b) if b >= a else None
+        if r.__dict__.get("key_noted", False) == span:
             return
-        r.key_noted = (a, b)
-        self.event.note(pv.key_fingerprint(vs.cert.public_key),
-                        self.race.race, st.cfg.id, a, b)
+        r.key_noted = span
+        fp = pv.key_fingerprint(vs.cert.public_key)
+        if span is None:
+            self.event.forget(fp, self.race.race, st.cfg.id, r.index)
+        else:
+            self.event.note(fp, self.race.race, st.cfg.id, a, b, r.index)
 
     def _ready(self, st, r: SessionRecord) -> bool:
         """Ready for verified start (12.2.6): the opening statement verified

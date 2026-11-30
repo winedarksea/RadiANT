@@ -1821,7 +1821,8 @@ class TestFixRound2Finish(Base):
         self.assertAlmostEqual(f["unverified_s"],
                                (f["crossing"] - f["unverified_from"]) / US, 3)
         self.assertAlmostEqual(f["max_hidden_j"], srv.RacePolicy()
-                               .boundary_ceiling_w * f["unverified_s"], 0)
+                               .boundary_ceiling_w * f["unverified_s"],
+                               delta=2)    # unverified_s is rounded to ms
 
 
 class TestFixRound2KeyUse(Base):
@@ -1836,7 +1837,7 @@ class TestFixRound2KeyUse(Base):
         uses = w.server.event.uses[pv.key_fingerprint(
             dev.certificate.public_key)]
         self.assertEqual(len(uses), 1)
-        _race, eid, a, b = uses[0]
+        _race, eid, a, b, _session = uses[0]
         self.assertEqual(eid, "E1")
         self.assertEqual(a, w.server.race.gun_us)
         self.assertLessEqual(b, st.finished)
