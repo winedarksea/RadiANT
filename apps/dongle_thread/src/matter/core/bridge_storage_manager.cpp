@@ -10,12 +10,17 @@
 #include "bridge_storage_codec.h"
 #include "platform/ConfigurationManager.h"
 
+#include <app/server/Server.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/settings/settings.h>
 
 LOG_MODULE_DECLARE(app, CONFIG_CHIP_APP_LOG_LEVEL);
 
 namespace
 {
+/* RadiANT: outside br/ so an interrupted subtree delete can be retried. */
+constexpr char kFactoryResetPendingKey[] = "br_reset";
+
 template <class T> bool LoadDataToObject(Nrf::PersistentStorageNode *node, T &data)
 {
 	size_t readSize = 0;
@@ -80,13 +85,49 @@ bool BridgeStorageManager::Init()
 		return false;
 	}
 
+	/* RadiANT: CHIP posts kFactoryReset before deleting fabrics. Wait until
+	 * boot has loaded an empty fabric table before allowing endpoint reuse.
+	 * This runs before the high-water mark or any bridged devices are read. */
+	if (chip::Server::GetInstance().GetFabricTable().FabricCount() == 0) {
+		const ssize_t pending = settings_get_val_len(kFactoryResetPendingKey);
+		if (pending < 0) {
+			LOG_ERR("Could not check pending Matter bridge reset: %zd", pending);
+			return false;
+		}
+		if (pending > 0 && !FactoryReset()) {
+			return false;
+		}
+	}
+
 	/* Perform data migration from previous data structure versions if needed. */
 	return MigrateData();
 }
 
-void BridgeStorageManager::FactoryReset()
+void BridgeStorageManager::MarkFactoryResetPending()
 {
-	Nrf::GetPersistentStorage().NonSecureFactoryReset();
+	/* RadiANT: keep the request through the CHIP reboot. */
+	const uint8_t pending = 1;
+	const int err = settings_save_one(kFactoryResetPendingKey, &pending, sizeof(pending));
+	if (err != 0) {
+		LOG_ERR("Could not record pending Matter bridge reset: %d", err);
+	}
+}
+
+bool BridgeStorageManager::FactoryReset()
+{
+	/* RadiANT: keep the request until the bridge subtree has been cleared. */
+	if (Nrf::GetPersistentStorage().NonSecureFactoryReset() != PSErrorCode::Success) {
+		LOG_ERR("Could not clear Matter bridge settings");
+		return false;
+	}
+
+	const int err = settings_delete(kFactoryResetPendingKey);
+	if (err != 0) {
+		LOG_ERR("Could not retire pending Matter bridge reset: %d", err);
+		return false;
+	}
+	LOG_INF("Matter bridge settings cleared by factory reset");
+	return true;
 }
 
 #ifdef CONFIG_BRIDGE_MIGRATE_PRE_2_7_0

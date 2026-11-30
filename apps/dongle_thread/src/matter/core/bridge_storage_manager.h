@@ -131,9 +131,9 @@ public:
 	bool Init();
 
 	/**
-	 * @brief Factory reset the storage.
+	 * @brief RadiANT: record a Matter factory reset before CHIP deletes the fabrics.
 	 */
-	void FactoryReset();
+	void MarkFactoryResetPending();
 
 	/**
 	 * @brief Store bridged devices count into settings
@@ -241,6 +241,9 @@ public:
 	RadiantMatter::EndpointHighWater::MarkLoad LoadEndpointHighWater(uint16_t &next);
 
 private:
+	/* RadiANT: clear bridge storage and then retire the pending reset key. */
+	bool FactoryReset();
+
 	/**
 	 * @brief Provides backward compatibility between non-compatible data scheme versions.
 	 *
