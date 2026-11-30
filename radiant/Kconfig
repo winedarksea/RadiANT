@@ -2023,6 +2023,7 @@ config RADIANT_SEC_PROVENANCE_TEST_HOOKS
 	bool
 	default y if ZTEST || RADIANT_PROV_SELFTEST_IMAGE
 	depends on RADIANT_SEC_PROVENANCE
+	depends on ZTEST || RADIANT_PROV_SELFTEST_IMAGE
 	help
 	  Test images only, and no prompt, so no configuration fragment can
 	  turn it on: it follows ZTEST (radiant/tests) or

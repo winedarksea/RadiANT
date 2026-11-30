@@ -33,9 +33,17 @@
  * configuration request fails, auto zero not supported. The response goes out
  * through the power master's own schedule.
  *
- * Device provenance (12.3.12) can serve on 0x0B only in TIME mode: no
+ * Device provenance (12.3.12; CONFIG_RADIANT_SEC_PROVENANCE, on by default
+ * here, apps/power_meter/Kconfig) serves on 0x0B only in TIME mode: no
  * derivation exists for a torque rotation, and radiant_profile_power_set_ext()
- * refuses one. Package 6b wires it; see the TODO(provenance 6b) notes.
+ * refuses one, so in CRANK mode the meter serves nothing and a verifier's
+ * probe reports "no provenance" (12.3.13). A simulated meter, class 2,
+ * source "crank, single-sided doubled", negative (vouch bit 0, 12.1.4). The
+ * wiring is apps/common/prov_glue.c: the intercept before the calibration
+ * handling (12.3.9), the capped client installed after every
+ * radiant_profile_power_init() in TIME mode, and the latch on meter_update()
+ * (12.1.8 point 1), at EVENT_TX (point 2), at a calibration and at a mode
+ * switch (point 4).
  */
 
 #include <errno.h>
@@ -54,6 +62,11 @@
 #include <radiant/radiant_profile_energy.h>
 #include <radiant/radiant_profile_power.h>
 #include "node_clock.h"
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+#include <radiant/radiant_node_provenance.h>
+#include <radiant/radiant_profile_provenance.h>
+#include "prov_glue.h"
+#endif
 
 LOG_MODULE_REGISTER(power_meter, CONFIG_POWER_METER_LOG_LEVEL);
 
@@ -163,6 +176,13 @@ static void load_page(void)
 	radiant_ant_err_t              rc;
 
 	k_mutex_lock(&pw_lock, K_FOREVER);
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	/* 12.1.8 point 2: a transmit on the serving channel (nothing while no
+	 * session is open), and the client's page, fetched here so its claim
+	 * inside next() never blocks. */
+	prov_glue_transmit();
+	prov_glue_prefetch();
+#endif
 	kind = radiant_profile_power_next(&pw, 0u, body);
 	if (kind != RADIANT_PROFILE_SLOT_IDLE) {
 		rc = radiant_ant_broadcast_message_tx(PWR_CHANNEL, sizeof(body), body);
@@ -190,13 +210,34 @@ static void calibration_request(const uint8_t *body)
 
 	k_mutex_lock(&pw_lock, K_FOREVER);
 	if (radiant_profile_power_cal_request(&pw) == 0) {
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 		if (cal_id == RADIANT_PROFILE_POWER_CAL_MANUAL_ZERO) {
-			/* TODO(provenance 6b): a triggered calibration bumps
-			 * the state epoch (docs/radiant-security.md 12.1.8,
-			 * epoch rule 2), after the settings latch (point 4). The
-			 * one place a calibration is triggered in this image; a
-			 * refused auto zero request (0xAB) changes nothing. */
+			/* A triggered calibration (docs/radiant-security.md
+			 * 12.1.8, epoch rule 2): the settings latch (point 4),
+			 * then method 3 (manual zero), calibration state bit 5
+			 * (over the air: an unauthenticated page from any radio,
+			 * 12.1.4), the calibration age restarted, and an epoch
+			 * bump; within 10 s of the last calibration performed
+			 * none of that (ruling R77, below), so a request stream
+			 * bumps at most once per 10 s. The one place a
+			 * calibration is triggered in this image; a refused auto
+			 * zero request (0xAB) and a repeat (-EALREADY) change
+			 * nothing. Recorded in CRANK mode too: the measurement
+			 * state is the device's, whichever rotation it sends. */
+			if (prov_glue_calibrate(RADIANT_PROFILE_PROV_CAL_MANUAL, true) ==
+			    -EALREADY) {
+				/* Ruling R77: within 10 s of the last
+				 * calibration performed, the request is
+				 * answered with that calibration's stored
+				 * result and performs none - no setting, no
+				 * epoch bump. This simulator's result is
+				 * always the same (success, data 0, no auto
+				 * zero), so the response below IS the stored
+				 * one. */
+				LOG_INF("calibration within 10 s of the last: stored result");
+			}
 		}
+#endif
 		(void)radiant_profile_power_cal_respond(
 			&pw, cal_id == RADIANT_PROFILE_POWER_CAL_MANUAL_ZERO,
 			RADIANT_PROFILE_POWER_AUTO_ZERO_NONE, 0);
@@ -231,6 +272,14 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	if ((msg->id == RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID ||
 	     msg->id == RADIANT_WIRE_MESG_EXT_ACKNOWLEDGED_DATA_ID) &&
 	    msg->len >= 9u && msg->data[0] == PWR_CHANNEL) {
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+		/* 12.3.9: taken first. Not serving (CRANK mode, or not active),
+		 * the intercept answers false without a lock, and a page 0xF6
+		 * is not page 0x01: nothing is sent (12.3.13). */
+		if (prov_glue_intercept(PWR_CHANNEL, &msg->data[1], msg->len - 1u)) {
+			return;
+		}
+#endif
 		calibration_request(&msg->data[1]);
 	}
 }
@@ -282,11 +331,12 @@ static int channel_open(void)
  * accumulator's and carries on across a switch; page 0x12's series starts
  * again, as a different sensor's would.
  *
- * TODO(provenance 6b): an init clears any capped client, so a switch back to
- * TIME re-installs it here; in CRANK mode radiant_profile_power_set_ext()
- * returns -ENOTSUP (12.3.12: no derivation for a torque rotation) and the
- * meter serves no provenance - a verifier probing 0x0B then reports "no
- * provenance" (12.3.13).
+ * An init clears any capped client, so with provenance served (TIME mode
+ * only, meter_provenance_serve()) the client is installed again here, after
+ * the init and under the same lock. In CRANK mode there is none:
+ * radiant_profile_power_set_ext() would answer -ENOTSUP (12.3.12: no
+ * derivation for a torque rotation), the meter serves no provenance, and a
+ * verifier probing 0x0B reports "no provenance" (12.3.13).
  */
 static int master_init(enum meter_mode m)
 {
@@ -313,20 +363,113 @@ static int master_init(enum meter_mode m)
 	err = radiant_profile_power_init(&pw, &cfg);
 	if (err == 0) {
 		radiant_profile_power_event(&pw, &energy, cadence_rpm);
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+		if (m == METER_TIME && prov_glue_serving()) {
+			err = radiant_profile_power_set_ext(&pw, &prov_glue_power_ext);
+			if (err != 0) {
+				/* The meter still runs, serving nothing. */
+				LOG_ERR("provenance: the capped client was refused (%d)", err);
+				k_mutex_unlock(&pw_lock);
+				prov_glue_unserve();
+				return 0;
+			}
+		}
+#endif
 	}
 	k_mutex_unlock(&pw_lock);
 	return err;
 }
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+/*
+ * The simulated meter's measurement side (docs/radiant-security.md 12.1.4,
+ * 12.1.5): class 2; source 4, crank, single-sided doubled (one gain, the
+ * other side unavailable); vouch bit 0, simulated, so every statement is
+ * negative; reported as measured; crank length 172.5 mm, user-set as on any
+ * crank meter (12.1.5); no auto-zero (its configuration request is refused);
+ * no calibration yet, kept in RAM only; dev_norm unavailable. Reported-power
+ * kind 0: it reports what it measures in both modes (ruling R104). The vouch
+ * floor is bit 0 and the source is fixed (ruling R107). U is twice TIME
+ * mode's nominal 250 ms, the margin for a late work item (provenance is
+ * served only in TIME mode).
+ */
+static void meter_provenance_init(void)
+{
+	struct prov_glue_cfg cfg;
+	uint16_t             devnum = CONFIG_POWER_METER_DEVICE_NUMBER;
+	int                  err;
+
+	if (radiant_node_provenance_state() != RADIANT_SEC_PROV_ACTIVE) {
+		LOG_INF("provenance: not active (see `provenance status`); nothing served");
+		return;
+	}
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.prov.cls = RADIANT_PROFILE_PROV_CLASS_POWER_METER;
+	cfg.prov.fields.left_gain = RADIANT_PROFILE_PROV_GAIN_UNITY;
+	cfg.prov.fields.right_gain = RADIANT_PROFILE_PROV_GAIN_UNAVAILABLE;
+	cfg.prov.fields.crank_length = 125u; /* (172.5 mm - 110 mm) / 0.5 mm */
+	cfg.prov.fields.field_status = RADIANT_PROFILE_PROV_STATUS(
+		RADIANT_PROFILE_PROV_STATUS_FACTORY, RADIANT_PROFILE_PROV_STATUS_UNAVAILABLE,
+		RADIANT_PROFILE_PROV_STATUS_USER);
+	cfg.prov.fields.cal_method = RADIANT_PROFILE_PROV_CAL_NONE;
+	cfg.prov.fields.vouch = RADIANT_PROFILE_PROV_VOUCH_SIMULATED;
+	cfg.prov.vouch_floor = RADIANT_PROFILE_PROV_VOUCH_SIMULATED;
+	cfg.prov.fields.source = RADIANT_PROFILE_PROV_SOURCE_CRANK_SINGLE;
+	cfg.prov.source_fixed = true;
+	cfg.prov.dev_norm = RADIANT_PROFILE_PROV_DEV_NORM_NONE;
+	cfg.prov.cal_age_boot = RADIANT_PROFILE_PROV_CAL_AGE_NONE;
+	cfg.prov.update_period = (2u * TICK_MS * NODE_CLOCK_HZ) / 1000u;
+	prov_glue_firmware_id(radiant_product_get()->version,
+			      RADIANT_PROFILE_PROV_VARIANT_POWER_METER, CONFIG_PROV_GLUE_BUILD_ID,
+			      cfg.prov.firmware);
+	/* No sibling: one channel. */
+	cfg.serve_ch = PWR_CHANNEL;
+	cfg.channel_id[0] = (uint8_t)devnum;
+	cfg.channel_id[1] = (uint8_t)(devnum >> 8);
+	cfg.channel_id[2] = RADIANT_PROFILE_POWER_DEVICE_TYPE;
+	cfg.channel_id[3] = ANT_TRANS_TYPE;
+	cfg.floor_t = CONFIG_RADIANT_SEC_PROVENANCE_BP_FLOOR_T;
+	cfg.budget16 = CONFIG_RADIANT_SEC_PROVENANCE_BP_BUDGET;
+	/* The accumulator is quiescent: the meter work is not scheduled yet. */
+	err = prov_glue_init(&cfg, &energy);
+	if (err != 0) {
+		LOG_ERR("provenance: set-up refused (%d)", err);
+	}
+}
+
+/* Serve in TIME mode, with the channel closed (before master_init(), which
+ * installs the client). */
+static void meter_provenance_serve(enum meter_mode m)
+{
+	int err;
+
+	if (m != METER_TIME || !prov_glue_ready()) {
+		return;
+	}
+	err = prov_glue_serve();
+	if (err != 0) {
+		LOG_ERR("provenance: not served (%d)", err);
+	}
+}
+
+/* `prov cert <hex>`: the channel closes before the record is written
+ * (12.1.8: no flash write under an open channel); the device then reboots. */
+int prov_glue_app_close_channels(void)
+{
+	atomic_set(&ch_state, CH_CLOSING);
+	(void)radiant_ant_channel_close(PWR_CHANNEL);
+	return 0;
+}
+#endif /* CONFIG_RADIANT_SEC_PROVENANCE */
+
 /* ── The measurement update ─────────────────────────────────────────────── */
 
 /*
  * THE ONE PLACE THIS DEVICE CREDITS ENERGY (docs/radiant-security.md 12.1.8):
- * P over (now - dt, now], then page 0x10 copies the legacy pair.
- *
- * TODO(provenance 6b): latch point 1 runs inside
- * radiant_profile_energy_update(), through radiant_profile_energy_set_hook(),
- * before the update is credited.
+ * P over (now - dt, now], then page 0x10 copies the legacy pair. With
+ * provenance, latch point 1 runs inside radiant_profile_energy_update(),
+ * through the hook prov_glue_init() installed, before the update is credited
+ * (under pw_lock, here).
  */
 static void meter_update(uint64_t now, uint32_t dt, bool revolution)
 {
@@ -405,6 +548,17 @@ static bool meter_switch_step(uint64_t now)
 		meter_close_interval(now);
 		atomic_set(&ch_state, CH_CLOSING);
 		rc = radiant_ant_channel_close(PWR_CHANNEL);
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+		if (rc == RADIANT_WIRE_RESPONSE_NO_ERROR) {
+			/* The channel goes off air with the master it served:
+			 * nothing queued or held for it survives
+			 * (radiant_node_provenance_quiesce()), and the client
+			 * goes with the next init. Served again on the reopen in
+			 * TIME mode only. A refused close keeps serving, as the
+			 * channel stays open with its client (below). */
+			prov_glue_unserve();
+		}
+#endif
 		if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
 			/* The switch is abandoned and the channel stays as it
 			 * was. In CRANK mode the closing update above already
@@ -423,6 +577,16 @@ static bool meter_switch_step(uint64_t now)
 	default: /* CH_CLOSED */
 		mode = (enum meter_mode)mode_pending;
 		mode_pending = -1;
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+		/* A switch changes how the reported watts are computed (a
+		 * power-only update every 250 ms, or one per revolution) though
+		 * no settings-record field moves: a settings change all the
+		 * same (latch point 4, then an epoch bump), failing closed
+		 * where 12.1.8's epoch rules do not name it (package 6b's G1).
+		 * The interval in progress was credited at the close. */
+		prov_glue_settings_event();
+		meter_provenance_serve(mode);
+#endif
 		/* Unassign and set up again, so the reopened channel starts
 		 * from the unwritten buffer (see ch_state). */
 		rc = radiant_ant_channel_unassign(PWR_CHANNEL);
@@ -610,6 +774,12 @@ int main(void)
 	cover_from = now;
 	coasting = true;
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	/* Before the master's init, which installs the client when served, and
+	 * before the channel opens. */
+	meter_provenance_init();
+	meter_provenance_serve(mode);
+#endif
 	if (master_init(mode) != 0) {
 		LOG_ERR("radiant_profile_power_init failed");
 		return 0;

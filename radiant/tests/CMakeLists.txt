@@ -59,9 +59,14 @@ endif()
 # (radiant.unit.provenance and radiant.unit.provenance_psa). The DK image exists
 # for the frozen vectors on CRACEN, and with both seam suites it overflows RAM
 # by 25 KB (provenance package 5, ruled 2026-11-29). Every other board keeps them.
+# The provenance glue's suite (test_prov_glue.c, package 6b: the latch, the
+# settings record and the frozen latch and energy vectors, all platform-
+# independent integer logic, and the application glue against the fake crypto
+# backend) is left out of that image for the same reason.
 if(CONFIG_BOARD_NRF54L15DK)
   list(REMOVE_ITEM suite_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/test_profile_fec_tx_prov.c"
-                                "${CMAKE_CURRENT_SOURCE_DIR}/src/test_profile_power.c")
+                                "${CMAKE_CURRENT_SOURCE_DIR}/src/test_profile_power.c"
+                                "${CMAKE_CURRENT_SOURCE_DIR}/src/test_prov_glue.c")
 endif()
 target_sources(app PRIVATE ${suite_sources})
 
@@ -123,6 +128,19 @@ if(CONFIG_RADIANT_SEC_PROVENANCE)
     target_sources(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/fake_prov_crypto.c")
   else()
     target_sources(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/prov_set1_runner.c")
+  endif()
+  # The provenance glue (package 6b): the measurement side in src/profiles,
+  # kernel-free, and the power nodes' application glue in apps/common, which
+  # test_prov_glue.c drives against the node port and the two slot seams.
+  # Not on the nRF54L15 DK image (see the suite list above).
+  if(NOT CONFIG_BOARD_NRF54L15DK)
+    target_sources(app PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_provenance.c")
+    if(EXISTS "${RADIANT_TESTS_APPS_COMMON}/prov_glue.c")
+      target_sources(app PRIVATE "${RADIANT_TESTS_APPS_COMMON}/prov_glue.c")
+      target_include_directories(app PRIVATE "${RADIANT_TESTS_APPS_COMMON}")
+      target_compile_definitions(app PRIVATE RADIANT_TESTS_HAVE_PROV_GLUE=1)
+    endif()
   endif()
 endif()
 

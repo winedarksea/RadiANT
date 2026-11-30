@@ -375,7 +375,10 @@ min_scenarios: 37
 # scenarios already above their floors.
 # 2026-11-29: 14917 (cassandra pv5ch): 5c fix round 1, +2 radiant.unit.provenance
 # (ruling R83: a failed open and a failed close signature retried once).
-min_testcases: 14917
+# 2026-11-29: 14962 (bluefin pv6be; cassandra unreachable): provenance 6b
+# with its fix round 1 on master dc2a575b, +26 radiant.unit.provenance and
+# +19 radiant.unit.provenance_psa (see their notes); no other scenario moved.
+min_testcases: 14962
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -804,7 +807,13 @@ min_cases.smart_trainer.glue: 30
 # and saturated 0x0B runs, energy.json on the one accumulator, and a failed
 # signature's counter gap.
 # 2026-11-29: 1564 (pv5ch): +2, 5c fix round 1 - R83 for an open and a close.
-min_cases.radiant.unit.provenance: 1564
+# 2026-11-29: 1590 (pv6be): +26, provenance 6b - test_prov_glue.c: set 1's
+# latch and energy vectors (2), the measurement side (17: latch, epoch,
+# record, R72 history) and the glue against the node port (7), with fix
+# round 1's cases (vouch floor and fixed source, the bounded latch walk,
+# R109, calibration method 0, the lock-free claim, a bad certificate refused
+# before quiescing).
+min_cases.radiant.unit.provenance: 1590
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. One
@@ -814,4 +823,7 @@ min_cases.radiant.unit.provenance: 1564
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
 # 2026-11-29: 1482 (pv5cf): provenance 5c, frozen vector set 1
 # (test_provenance_vectors.c's six cases replace the skipped placeholder).
-min_cases.radiant.unit.provenance_psa: 1482
+# 2026-11-29: 1501 (pv6be): +19, provenance 6b - test_prov_glue.c's set 1
+# vectors (2) and measurement side (17); the glue-against-the-node-port
+# suite builds only against the fake crypto, so it is not in this scenario.
+min_cases.radiant.unit.provenance_psa: 1501
