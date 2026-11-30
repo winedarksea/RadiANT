@@ -4,6 +4,7 @@
  * master, and trainer_inbox's ordering rule.
  */
 
+#include <errno.h>
 #include <string.h>
 
 #include <zephyr/ztest.h>
@@ -15,11 +16,13 @@
 #include "fake.h"
 #include "trainer_cmd.h"
 #include "trainer_equip.h"
+#include "trainer_fec_inbox.h"
 #include "trainer_inbox.h"
 #include "trainer_ble_svc.h"
 #include "trainer_logic.h"
 
 static struct trainer_equip equip;
+static struct trainer_fec_inbox fec_inbox;
 static struct radiant_profile_fec_tx fec;
 
 static int session_calls;
@@ -77,6 +80,7 @@ static void setup(const struct trainer_source_ops *src)
 	c.ctrl_claim = radiant_ctrl_claim;
 	c.ctrl_gated = radiant_ctrl_fec_page_is_gated;
 	trainer_cmd_bind(&c);
+	trainer_fec_inbox_init(&fec_inbox);
 	radiant_ctrl_init(30000u, trainer_cmd_ctrl_gates());
 
 	memset(&fc, 0, sizeof(fc));
@@ -119,6 +123,29 @@ static void request(uint8_t *b, uint8_t p)
 	b[7] = RADIANT_PROFILE_FEC_REQUEST_CMD_DATA_PAGE;
 }
 
+static void queue_page(const uint8_t *body)
+{
+	zassert_equal(trainer_fec_inbox_push(&fec_inbox, body, equip.epoch), 0);
+}
+
+static bool apply_next_page(uint32_t now_ms)
+{
+	struct trainer_fec_entry entry;
+
+	if (!trainer_fec_inbox_pop(&fec_inbox, &entry)) {
+		return false;
+	}
+	trainer_logic_fec_page(entry.body, entry.epoch, entry.sequence, now_ms);
+	publish();
+	return true;
+}
+
+static void receive_page(const uint8_t *body, uint32_t now_ms)
+{
+	queue_page(body);
+	zassert_true(apply_next_page(now_ms));
+}
+
 static bool find_page(uint8_t want, uint8_t *got)
 {
 	for (int i = 0; i < 40; i++) {
@@ -143,8 +170,8 @@ ZTEST(trainer_logic, test_page_70_round_trips_report_the_trainer)
 	setup(&fake_full);
 
 	request(b, RADIANT_PROFILE_FEC_PAGE_CAPABILITIES);
-	trainer_logic_fec_page(b, equip.epoch, 0u);
-	zassert_equal(trainer_logic_sequence(), RADIANT_PROFILE_FEC_CMD_NO_SEQ,
+	receive_page(b, 0u);
+	zassert_equal(fec.status.sequence, RADIANT_PROFILE_FEC_CMD_NO_SEQ,
 		      "a request is not a command");
 	zassert_true(find_page(RADIANT_PROFILE_FEC_PAGE_CAPABILITIES, got));
 	zassert_equal(got[7], 0x07u);
@@ -152,13 +179,13 @@ ZTEST(trainer_logic, test_page_70_round_trips_report_the_trainer)
 
 	/* A page 49; then 71 on request reports 49, not the request. */
 	power_page(b);
-	trainer_logic_fec_page(b, equip.epoch, 0u);
-	zassert_equal(trainer_logic_sequence(), 0u, "255 -> 0 at the first command");
+	receive_page(b, 0u);
+	zassert_equal(fec.status.sequence, 0u, "255 -> 0 at the first command");
 	zassert_equal(status_calls, 1, "FTMS subscribers hear the new target");
 	zassert_equal(last_status[0], RADIANT_BLE_FTMS_STATUS_TARGET_POWER);
 	zassert_true(find_page(RADIANT_PROFILE_FEC_PAGE_CMD_STATUS, got));
 	request(b, RADIANT_PROFILE_FEC_PAGE_CMD_STATUS);
-	trainer_logic_fec_page(b, equip.epoch, 0u);
+	receive_page(b, 0u);
 	zassert_true(find_page(RADIANT_PROFILE_FEC_PAGE_CMD_STATUS, got));
 	zassert_equal(got[1], RADIANT_PROFILE_FEC_PAGE_TARGET_POWER);
 	zassert_equal(got[2], 0u);
@@ -174,11 +201,10 @@ ZTEST(trainer_logic, test_page_70_round_trips_report_the_trainer)
 	b[5] = 0x0Bu; /* bike 9.00 kg */
 	b[6] = 70u;
 	b[7] = 0x00u;
-	trainer_logic_fec_page(b, equip.epoch, 0u);
-	zassert_equal(trainer_logic_sequence(), 0u);
-	publish();
+	receive_page(b, 0u);
+	zassert_equal(fec.status.sequence, 0u);
 	request(b, RADIANT_PROFILE_FEC_PAGE_USER_CONFIG);
-	trainer_logic_fec_page(b, equip.epoch, 0u);
+	receive_page(b, 0u);
 	zassert_true(find_page(RADIANT_PROFILE_FEC_PAGE_USER_CONFIG, got));
 	zassert_equal(got[1] | (got[2] << 8), 8000);
 	zassert_equal(got[6], 70u);
@@ -203,13 +229,13 @@ ZTEST(trainer_logic, test_capabilities_request_is_served_during_grade_stream)
 
 			cmd[5] = (uint8_t)grade;
 			cmd[6] = (uint8_t)(grade >> 8);
-			trainer_logic_fec_page(cmd, equip.epoch, slot * 250u);
-			zassert_equal(trainer_logic_sequence(), slot / 4u);
+			receive_page(cmd, slot * 250u);
+			zassert_equal(fec.status.sequence, slot / 4u);
 		}
 		if (slot == 4u) {
 			/* Page 71 just had the previous eligible slot, at slot 3. */
-			trainer_logic_fec_page(req, equip.epoch, slot * 250u);
-			zassert_equal(trainer_logic_sequence(), 1u);
+			receive_page(req, slot * 250u);
+			zassert_equal(fec.status.sequence, 1u);
 		}
 		zassert_not_equal(radiant_profile_fec_tx_next(&fec, body),
 				  RADIANT_PROFILE_SLOT_IDLE);
@@ -230,7 +256,18 @@ ZTEST(trainer_logic, test_capabilities_request_is_served_during_grade_stream)
 	zassert_true(statuses > 1u);
 }
 
-/* ── Sequence and the drop path (R10) ───────────────────────────────────── */
+/* ── FE-C inbox and command status ─────────────────────────────────────── */
+
+static void assert_command_status(const uint8_t *cmd, uint8_t sequence, uint8_t status)
+{
+	uint8_t got[8];
+
+	zassert_true(find_page(RADIANT_PROFILE_FEC_PAGE_CMD_STATUS, got));
+	zassert_equal(got[1], cmd[0]);
+	zassert_equal(got[2], sequence);
+	zassert_equal(got[3], status);
+	zassert_mem_equal(&got[4], &cmd[4], 4u);
+}
 
 ZTEST(trainer_logic, test_sequence_counts_supported_commands_only)
 {
@@ -238,32 +275,173 @@ ZTEST(trainer_logic, test_sequence_counts_supported_commands_only)
 
 	setup(&fake_erg_only);
 	page(b, RADIANT_PROFILE_FEC_PAGE_TRACK_RESISTANCE);
-	trainer_logic_fec_page(b, equip.epoch, 0u);
-	zassert_equal(trainer_logic_sequence(), RADIANT_PROFILE_FEC_CMD_NO_SEQ,
-		      "an unsupported page is ignored, not counted");
+	zassert_equal(trainer_fec_inbox_push(&fec_inbox, b, equip.epoch), -ENOTSUP);
+	page(b, 0xFEu);
+	zassert_equal(trainer_fec_inbox_push(&fec_inbox, b, equip.epoch), -ENOTSUP);
+	zassert_false(apply_next_page(0u));
+	zassert_equal(fec.status.sequence, RADIANT_PROFILE_FEC_CMD_NO_SEQ);
 	power_page(b);
-	for (int i = 0; i < 256; i++) {
-		trainer_logic_fec_page(b, equip.epoch, (uint32_t)i);
+	receive_page(b, 0u);
+	assert_command_status(b, 0u, RADIANT_PROFILE_FEC_CMD_STATUS_PASS);
+	for (int i = 0; i < 254; i++) {
+		queue_page(b);
 	}
-	zassert_equal(trainer_logic_sequence(), 0u, "0..254 then back to 0, never 255");
+	zassert_true(apply_next_page(0u));
+	assert_command_status(b, 254u, RADIANT_PROFILE_FEC_CMD_STATUS_PASS);
+	receive_page(b, 0u);
+	assert_command_status(b, 0u, RADIANT_PROFILE_FEC_CMD_STATUS_PASS);
 }
 
-ZTEST(trainer_logic, test_dropped_page_answered_only_when_supported)
+ZTEST(trainer_logic, test_power_burst_applies_only_the_newest_target)
 {
-	uint8_t got[8];
+	uint8_t b[8];
 
 	setup(&fake_erg_only);
-	trainer_logic_fec_dropped(RADIANT_PROFILE_FEC_PAGE_TRACK_RESISTANCE);
-	trainer_logic_fec_dropped(RADIANT_PROFILE_FEC_PAGE_USER_CONFIG);
-	trainer_logic_fec_dropped(RADIANT_PROFILE_FEC_PAGE_REQUEST);
-	zassert_equal(trainer_logic_sequence(), RADIANT_PROFILE_FEC_CMD_NO_SEQ);
-	zassert_false(find_page(RADIANT_PROFILE_FEC_PAGE_CMD_STATUS, got));
+	power_page(b);
+	for (uint8_t i = 0u; i < 5u; i++) {
+		b[6] = 0x20u + i * 4u;
+		queue_page(b);
+	}
 
-	trainer_logic_fec_dropped(RADIANT_PROFILE_FEC_PAGE_TARGET_POWER);
-	zassert_equal(trainer_logic_sequence(), 0u);
-	zassert_true(find_page(RADIANT_PROFILE_FEC_PAGE_CMD_STATUS, got));
-	zassert_equal(got[1], RADIANT_PROFILE_FEC_PAGE_TARGET_POWER);
-	zassert_equal(got[3], RADIANT_PROFILE_FEC_CMD_STATUS_FAIL);
+	zassert_equal(fake.n_power, 0);
+	zassert_true(apply_next_page(0u));
+	zassert_false(apply_next_page(0u));
+	zassert_equal(fake.n_power, 1);
+	zassert_equal(fake.power_w, 204u);
+	assert_command_status(b, 4u, RADIANT_PROFILE_FEC_CMD_STATUS_PASS);
+}
+
+ZTEST(trainer_logic, test_power_burst_wraps_and_echoes_failed_target)
+{
+	uint8_t b[8];
+
+	setup(&fake_erg_only);
+	power_page(b);
+	for (int i = 0; i < 253; i++) {
+		queue_page(b);
+	}
+	zassert_true(apply_next_page(0u));
+	assert_command_status(b, 252u, RADIANT_PROFILE_FEC_CMD_STATUS_PASS);
+	fake.rc = -EIO;
+	for (uint8_t i = 0u; i < 5u; i++) {
+		b[6] = 0x20u + i * 4u;
+		queue_page(b);
+	}
+	zassert_true(apply_next_page(0u));
+	zassert_false(apply_next_page(0u));
+	zassert_equal(fake.n_power, 2);
+	zassert_equal(fake.power_w, 204u);
+	zassert_equal(equip.target_power_w, 200u);
+	assert_command_status(b, 2u, RADIANT_PROFILE_FEC_CMD_STATUS_FAIL);
+}
+
+ZTEST(trainer_logic, test_simulation_updates_are_independent_and_keep_receive_order)
+{
+	uint8_t wind[8];
+	uint8_t track[8];
+	uint8_t power[8];
+
+	setup(&fake_full);
+	page(wind, RADIANT_PROFILE_FEC_PAGE_WIND_RESISTANCE);
+	page(track, RADIANT_PROFILE_FEC_PAGE_TRACK_RESISTANCE);
+	power_page(power);
+	queue_page(wind);
+	queue_page(track);
+	queue_page(power);
+	wind[6] = RADIANT_PROFILE_FEC_WIND_SPEED_BIAS + 10u;
+	queue_page(wind);
+	track[5] = 0x4Cu; /* 20300 wire units: 3% grade. */
+	track[6] = 0x4Fu;
+	queue_page(track);
+
+	zassert_true(apply_next_page(0u));
+	zassert_equal(equip.mode, TRAINER_EQUIP_ERG);
+	zassert_equal(fake.n_sim, 0);
+	zassert_true(apply_next_page(0u));
+	zassert_equal(fake.n_sim, 1);
+	zassert_equal(fake.sim.wind_mm_s, 2778);
+	zassert_equal(fake.sim.grade_centi_pct, 0);
+	zassert_true(apply_next_page(0u));
+	zassert_equal(fake.n_sim, 2);
+	zassert_equal(fake.sim.wind_mm_s, 2778);
+	zassert_equal(fake.sim.grade_centi_pct, 300);
+	zassert_equal(equip.mode, TRAINER_EQUIP_SIM);
+	zassert_false(apply_next_page(0u));
+	assert_command_status(track, 4u, RADIANT_PROFILE_FEC_CMD_STATUS_PASS);
+}
+
+ZTEST(trainer_logic, test_full_request_fifo_keeps_control_capacity_and_receive_order)
+{
+	static const uint8_t expected_order[] = {
+		RADIANT_PROFILE_FEC_PAGE_USER_CONFIG,
+		RADIANT_PROFILE_FEC_PAGE_TARGET_POWER,
+		RADIANT_PROFILE_FEC_PAGE_REQUEST,
+		RADIANT_PROFILE_FEC_PAGE_USER_CONFIG,
+		RADIANT_PROFILE_FEC_PAGE_BASIC_RESISTANCE,
+		RADIANT_PROFILE_FEC_PAGE_WIND_RESISTANCE,
+		RADIANT_PROFILE_FEC_PAGE_TRACK_RESISTANCE,
+	};
+	struct trainer_fec_entry entry;
+	uint8_t b[8];
+	uint8_t sequence = 0u;
+
+	setup(&fake_full);
+	for (size_t i = 0; i < ARRAY_SIZE(expected_order); i++) {
+		page(b, expected_order[i]);
+		b[7] = (uint8_t)i;
+		queue_page(b);
+	}
+	request(b, RADIANT_PROFILE_FEC_PAGE_CAPABILITIES);
+	zassert_equal(trainer_fec_inbox_push(&fec_inbox, b, equip.epoch), -ENOMEM);
+
+	for (size_t i = 0; i < ARRAY_SIZE(expected_order); i++) {
+		zassert_true(trainer_fec_inbox_pop(&fec_inbox, &entry));
+		zassert_equal(entry.body[0], expected_order[i]);
+		zassert_equal(entry.body[7], i);
+		if (expected_order[i] == RADIANT_PROFILE_FEC_PAGE_USER_CONFIG ||
+		    expected_order[i] == RADIANT_PROFILE_FEC_PAGE_REQUEST) {
+			zassert_equal(entry.sequence, RADIANT_PROFILE_FEC_CMD_NO_SEQ);
+		} else {
+			zassert_equal(entry.sequence, sequence);
+			sequence++;
+		}
+	}
+	zassert_false(trainer_fec_inbox_pop(&fec_inbox, &entry));
+	queue_page(b);
+	zassert_true(trainer_fec_inbox_pop(&fec_inbox, &entry));
+	zassert_mem_equal(entry.body, b, sizeof(b));
+}
+
+ZTEST(trainer_logic, test_pending_power_rejected_after_console_stop)
+{
+	uint8_t b[8];
+
+	setup(&fake_full);
+	power_page(b);
+	queue_page(b);
+	b[6] += 4u;
+	queue_page(b);
+	zassert_equal(trainer_logic_event(TRAINER_EVT_CONSOLE_STOP), 0);
+	zassert_true(apply_next_page(0u));
+	zassert_false(apply_next_page(0u));
+	zassert_equal(fake.n_power, 0);
+	assert_command_status(b, 1u, RADIANT_PROFILE_FEC_CMD_STATUS_REJECTED);
+}
+
+ZTEST(trainer_logic, test_pending_power_rejected_when_ftms_takes_control)
+{
+	uint8_t b[8];
+
+	setup(&fake_full);
+	power_page(b);
+	queue_page(b);
+	b[6] += 4u;
+	queue_page(b);
+	zassert_equal(radiant_ctrl_claim(RADIANT_CTRL_BLE, true, 0u), 0);
+	zassert_true(apply_next_page(0u));
+	zassert_false(apply_next_page(0u));
+	zassert_equal(fake.n_power, 0);
+	assert_command_status(b, 1u, RADIANT_PROFILE_FEC_CMD_STATUS_REJECTED);
 }
 
 /* ── Resets ─────────────────────────────────────────────────────────────── */
@@ -274,7 +452,7 @@ ZTEST(trainer_logic, test_console_reset_releases_the_brake)
 
 	setup(&fake_full);
 	power_page(b);
-	trainer_logic_fec_page(b, equip.epoch, 0u);
+	receive_page(b, 0u);
 	zassert_equal(equip.mode, TRAINER_EQUIP_ERG);
 
 	zassert_equal(trainer_logic_event(TRAINER_EVT_CONSOLE_RESET), 0);
@@ -284,7 +462,7 @@ ZTEST(trainer_logic, test_console_reset_releases_the_brake)
 	zassert_equal(equip.run, TRAINER_RUN_IDLE);
 
 	/* A brake that refuses: the error comes back, the mode is kept. */
-	trainer_logic_fec_page(b, equip.epoch, 0u);
+	receive_page(b, 0u);
 	fake.rc = -EIO;
 	zassert_equal(trainer_logic_event(TRAINER_EVT_CONSOLE_RESET), -EIO);
 	zassert_equal(equip.mode, TRAINER_EQUIP_ERG);
@@ -304,6 +482,8 @@ ZTEST(trainer_logic, test_ftms_reset_is_quiet_and_moves_the_epoch)
 
 	/* A page 49 received before the Reset, applied after it. */
 	rx = equip.epoch;
+	power_page(b);
+	queue_page(b);
 	trainer_logic_ftms_reset_done();
 	zassert_equal(equip.run, TRAINER_RUN_IDLE);
 	zassert_equal(last_next, TRAINER_RUN_IDLE);
@@ -311,10 +491,10 @@ ZTEST(trainer_logic, test_ftms_reset_is_quiet_and_moves_the_epoch)
 		      "no Stopped/Idle from here: the core sends Reset (0x01) and Idle");
 	zassert_equal(equip.epoch, rx + 1u);
 
-	power_page(b);
-	trainer_logic_fec_page(b, rx, 0u);
+	zassert_true(apply_next_page(0u));
 	zassert_equal(fake.n_power, 0, "the queued page does not re-apply a target");
-	zassert_equal(trainer_logic_sequence(), 0u, "but it is answered (REJECTED)");
+	zassert_equal(fec.status.sequence, 0u);
+	zassert_equal(fec.status.status, RADIANT_PROFILE_FEC_CMD_STATUS_REJECTED);
 }
 
 /* ── The inbox (R2) ─────────────────────────────────────────────────────── */

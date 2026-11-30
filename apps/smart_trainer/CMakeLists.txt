@@ -54,6 +54,7 @@ target_sources(app PRIVATE
   # Kernel-free: tests/glue compiles all of these.
   src/trainer_equip.c
   src/trainer_cmd.c
+  src/trainer_fec_inbox.c
   src/trainer_logic.c
   src/trainer_inbox.c
   src/trainer_sim_model.c
