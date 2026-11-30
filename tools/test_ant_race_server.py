@@ -3444,6 +3444,21 @@ class TestFixRound7bR148Clarified(Base):
         self.assertTrue(rc["preliminary"])
         self.assertFalse(rc["origin"]["scored_power_verified"])
 
+    def test_R148_a_live_session_with_no_close_sent_is_preliminary(self):
+        """Mid-race, before the finish: no close has been sent, so one is
+        still due (conformance L1)."""
+        pki = sim.make_pki()
+        w = sim.World([sim.RiderSpec("E1", identity=pki.device())], seed=1,
+                      trust_ctx=pki.context())
+        w.gun_at(200)
+        w.finish_at("E1", 700)
+        w.run(600)
+        self.assertIsNone(w.entrant("E1").sessions[0].close_sent_at)
+        rc = w.receipt("E1")
+        self.assertTrue(rc["calibration"]["sessions"][0]["close_due"])
+        self.assertTrue(rc["preliminary"])
+        self.assertFalse(rc["eligibility"]["eligible"])
+
 
 if __name__ == "__main__":
     unittest.main()
