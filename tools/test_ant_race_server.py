@@ -3631,5 +3631,52 @@ class TestFixRound7cBridgeAcrossTheGun(Base):
         self.assertFalse(rc["eligibility"]["eligible"])
 
 
+class TestFixRound7cLateClose(Base):
+    """R148 clarified (f) (round-7b security LOW): a relay that recorded
+    the signed close's frames off the air forwards them after the receipt
+    went final. The receipt changed to eligible and SPV with no late
+    mark; now the close is reported "late close" and lifts nothing."""
+
+    def test_R148f_a_final_receipt_does_not_change(self):
+        pki = sim.make_pki()
+        held = []
+
+        def tamper(line, t):
+            p = rx_page(line)
+            r = response(p) if p is not None else None
+            if r is not None and r.kind == pv.KIND_CLOSE:
+                held.append(line)
+                return []
+            return [line]
+        w = sim.World([sim.RiderSpec("E1", identity=pki.device(),
+                                     up={"tamper": tamper})], seed=1,
+                      trust_ctx=pki.context())
+        w.gun_at(200)
+        w.finish_at("E1", 700)
+
+        def deliver():
+            st = w.entrant("E1")
+            seq = st.rx_last_seq + 1
+            for line in dict.fromkeys(held):
+                obj = json.loads(line)
+                obj["seq"] = seq
+                seq += 1
+                w.server.handle_line(w.riders["E1"].conn, json.dumps(obj),
+                                     w.now)
+        w.at_time(2200, deliver)
+        w.run(2100)
+        w.finish_feeds()
+        before = w.receipt("E1")
+        self.assertFalse(before["preliminary"])
+        self.assertFalse(before["eligibility"]["eligible"])
+        w.run(200)
+        after = w.receipt("E1")
+        self.assertEqual((after["eligibility"]["eligible"],
+                          after["origin"]["scored_power_verified"],
+                          after["preliminary"]), (False, False, False))
+        self.assertEqual(after["sessions"][0]["closure"], "late close")
+        self.assertIsNotNone(after["sessions"][0].get("late_close_at"))
+
+
 if __name__ == "__main__":
     unittest.main()

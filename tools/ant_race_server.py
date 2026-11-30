@@ -127,6 +127,7 @@ V_DENIED = "verification denied"
 V_REVOKED = "revoked"
 V_CLOCK = "clock out of policy"
 V_NO_CLOSURE = "no closure"
+V_LATE_CLOSE = "late close"     # R148 (f): after the device-hold bound
 V_UNSCORED = "unscored"            # (S5) R42/R44: ineligible, never a pass
 V_PENDING = "pending"              # the feed has not reached the window yet
 V_NO_PROVENANCE = "no provenance"  # 12.3.13: six probes went unanswered
@@ -488,6 +489,7 @@ class SessionRecord:
     release_failed: int = 0
     ended: str | None = None
     refused: str | None = None
+    late_close_at: int | None = None
     ready_at: int | None = None
     pen_sent: int = 0
     want_t: int | None = None
@@ -1771,6 +1773,18 @@ class RaceServer:
             if vs.slot == slot and vs.close_counter is not None and \
                     vs.close is None and not vs.close_signed and \
                     vs.release_counter is None:
+                _life, hold = device_hold_bounds(r, self.p, st.rt_us)
+                if now >= hold:
+                    # R148 clarified (f): a final receipt never changes. A
+                    # close arriving after the device-hold bound (a relay
+                    # that recorded it) is kept as evidence and reported
+                    # late; it is not evaluated, so it lifts nothing.
+                    if r.late_close_at is None:
+                        r.late_close_at = now
+                        r.close_obj = obj
+                        st.note(now, "late close", r.index)
+                    st.stats["close_late"] += 1
+                    return
                 vs.on_close_object(obj, now)
                 if vs.close is not None or vs.close_signed:
                     r.close_obj = obj
@@ -3740,7 +3754,9 @@ class _Judge:
         return {"index": r.index, "slot": vs.slot, "state": vs.state,
                 "ended": r.ended, "verdict": vs.verdict(),
                 "closure": "closed" if vs.close is not None
+                else V_LATE_CLOSE if r.late_close_at is not None
                 else V_NO_CLOSURE,
+                "late_close_at": r.late_close_at,
                 "opened_at": r.opened_at, "ready_at": r.ready_at,
                 "checkpoints": len(vs.checkpoints), "f_used": vs.f_used,
                 "r_used": vs.budget.used,
