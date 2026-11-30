@@ -3031,11 +3031,14 @@ jobs:
       # the same reasoning as the seam check above.
       # The provenance core (radiant_sec_provenance.c, docs/radiant-security.md
       # section 12) is held to the same rule: the manifest is 54 opaque bytes
-      # the profile glue fills, and the core is kernel-free besides.
+      # the profile glue fills, and the core is kernel-free besides. So is its
+      # session layer (radiant_sec_prov_session.c, package 7a): what it needs
+      # from the measurement side reaches it as plain integers.
       - name: The compat attestation and the provenance core name no page and no field
         run: |
           set -euo pipefail
-          for f in app/radiant/src/radiant_sec_compat.c app/radiant/src/radiant_sec_provenance.c; do
+          for f in app/radiant/src/radiant_sec_compat.c app/radiant/src/radiant_sec_provenance.c \
+                   app/radiant/src/radiant_sec_prov_session.c; do
             if [[ ! -f "${f}" ]]; then
               echo "${f} does not exist yet - nothing to check"
               continue
@@ -3052,12 +3055,14 @@ jobs:
               exit 1
             fi
           done
-          # The provenance core is kernel-free: no Zephyr header at all.
-          f=app/radiant/src/radiant_sec_provenance.c
-          if [[ -f "${f}" ]] && grep -nE '^[[:space:]]*#include[[:space:]]*<zephyr/' "${f}"; then
-            echo "::error::${f} includes a Zephyr header; the core is kernel-free"
-            exit 1
-          fi
+          # The provenance core and its session layer are kernel-free: no
+          # Zephyr header at all.
+          for f in app/radiant/src/radiant_sec_provenance.c app/radiant/src/radiant_sec_prov_session.c; do
+            if [[ -f "${f}" ]] && grep -nE '^[[:space:]]*#include[[:space:]]*<zephyr/' "${f}"; then
+              echo "::error::${f} includes a Zephyr header; the core is kernel-free"
+              exit 1
+            fi
+          done
 
       # The other end of the budget. A budget that is asserted stays a budget;
       # one that is written down in a design document becomes a historical note
