@@ -130,6 +130,7 @@ THE API FOR THE VERIFIER CROSS-CHECK (stable; 4b-verifier drives it):
     state            [slot, epoch, first affected tick]
     state_replaced   [slot, older state notices dropped] (R76 §12.1.9)
     echo_replaced    [slot, older keepalive echoes dropped] (R131)
+    t_change_replaced [slot, older T-change notices dropped] (R144)
     accepted         [slot, "keepalive" | "close", counter, device time]
                      or [slot, "set_t", counter, requested T code]
     t_change         [slot, counter, named T code, refused 0/1, eff tick]
@@ -382,7 +383,11 @@ class SessionTransport(model.Transport):
         between leaves it as it was;
       * a slot holds at most one queued re-sent reply to a duplicate: a
         newer one replaces the older's pages (as the C core's
-        radiant_sec_prov_dup_reply_post()).
+        radiant_sec_prov_dup_reply_post());
+      * R144: a slot holds at most one queued T-change notice, the newest
+        with its full copies (`queue_t_change`), and a set T frame is
+        charged to the slot's keepalive limit (R59) like a keepalive, before
+        any MAC.
 
     A close's echo and final page keep their rank and start no alternation:
     they are one bounded reply per session, and set 1's ranking vector pins
@@ -418,6 +423,32 @@ class SessionTransport(model.Transport):
             if opens:
                 return "object", min(opens, key=lambda o: o.seq)
         return super()._share_candidate()
+
+    def queue_t_change(self, slot: int, page: bytes, at: int) -> int:
+        """Queue the slot's newest T-change notice (R144); returns how many
+        older ones it replaced (0 or 1)."""
+        old = [q for q in self.queue if q.slot == slot and q.kind == "t_change"]
+        if old:
+            self.queue = [q for q in self.queue
+                          if not any(q is o for o in old)]
+        self.queue_notice(slot, "t_change", page, at)
+        return len(old)
+
+    def _session_ctl(self, rf, at: int) -> None:
+        """The frozen filter, with R144: a set T for an open slot that is
+        not an exact duplicate is charged to the keepalive bucket too."""
+        ctl = pv.SessionCtl.decode(rf.payload, allow_spare=True)
+        hooks = self.device.hooks
+        st = hooks.slot_state(self.device, ctl.slot)
+        if ctl.sub_op == pv.SUBOP_SPARE or st not in ("open", "held"):
+            self._note(at, "control dropped", rf.payload.hex())
+            return
+        if st == "open" and \
+                ctl.sub_op in (pv.SUBOP_KEEPALIVE, pv.SUBOP_SET_T) and \
+                not hooks.is_duplicate(self.device, ctl, at) and \
+                not self.keepalive_allowed(ctl.slot, at):
+            return
+        hooks.session_ctl(self.device, rf, ctl, at)
 
     def queue_duplicate_reply(self, slot: int, pages, at: int) -> bool:
         if not self.duplicate_reply_allowed(slot, at):
@@ -467,6 +498,10 @@ class PreR131Transport(model.Transport):
 
     def queue_keepalive_echo(self, slot: int, page: bytes, at: int) -> int:
         self.queue_notice(slot, "echo", page, at)
+        return 0
+
+    def queue_t_change(self, slot: int, page: bytes, at: int) -> int:
+        self.queue_notice(slot, "t_change", page, at)
         return 0
 
 
@@ -788,10 +823,13 @@ class SessionLayer(model.SessionHooks):
                 last.eff_tick > now_tick else next_grid_tick(now_tick, code)
         m = pv.TChangeInput(s.slot, eff % U32, code, refused, pv.END_NONE, n)
         page = pv.notice_page(s.keys.k_d2v, m)
-        device.transport.queue_notice(s.slot, "t_change", page, at)
+        # R144: one queued T-change notice per slot, the newest.
+        old = device.transport.queue_t_change(s.slot, page, at)
         s.last_reply = [page]
         self._note(at, "accepted", [s.slot, "set_t", n, r])
         self._note(at, "t_change", [s.slot, n, code, refused, eff])
+        if old:
+            self._note(at, "t_change_replaced", [s.slot, old])
 
     def _close(self, device, s: Session, n: int, at: int) -> None:
         """Rule 5 and 12.1.8 "Close": latch every crossed boundary with no
