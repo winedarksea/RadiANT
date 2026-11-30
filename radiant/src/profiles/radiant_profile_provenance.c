@@ -240,7 +240,9 @@ static void bins_fold(struct radiant_profile_prov *p, uint64_t at)
 	/* Both bins hold earlier unlatched intervals (two or more boundaries
 	 * crossed and not latched, with changes in each). Merge the older into
 	 * the younger, which keeps it until the younger's interval is latched:
-	 * the fold can only grow (fail safe), never lose a change. */
+	 * no change since the last latched boundary is lost, but the merged
+	 * bin can also hold values from before it, so the fold is then wider
+	 * than 12.1.11's exact range (G3; see RADIANT_PROFILE_PROV_HIST_BINS). */
 	old = (p->bins[0].kmax <= p->bins[1].kmax) ? 0u : 1u;
 	young = (uint8_t)(1u - old);
 	hist_merge(&p->bins[young].h, &p->bins[old].h);

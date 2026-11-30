@@ -29,6 +29,7 @@ config PROV_GLUE_SHELL_TEST_HOOKS
 	  exist only in a test image (ruling R107): default n, never set in a
 	  shipping prj.conf, and only selectable where
 	  RADIANT_SEC_PROVENANCE_TEST_HOOKS is on - a ZTEST or provenance
-	  self-test image (radiant/Kconfig), which no application image is. Even with them, no command can clear the vouch
-	  floor (the simulators' bit 0) or move a fixed source. `prov status`,
+	  self-test image (radiant/Kconfig), which no application image is.
+	  Even with them, no command can clear the vouch floor (the
+	  simulators' bit 0) or move a fixed source. `prov status`,
 	  `counters`, `settings`, `pubkey` and `cert` are always built.
