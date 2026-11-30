@@ -1280,6 +1280,12 @@ static void update_hint(void)
 		any = s.q[i].used;
 	}
 	radiant_sec_prov_tx_hint = any ? 1u : 0u;
+	if (!any && radiant_sec_prov_session_hint != 0u) {
+		/* The latch side sets the session hint, then the tx hint, with
+		 * no lock: one set between the read above and the store would
+		 * be lost, so the session hint is read again after it. */
+		radiant_sec_prov_tx_hint = 1u;
+	}
 	radiant_sec_prov_job_hint = radiant_sec_prov_job_ready() ? 1u : 0u;
 	timers_update();
 }
