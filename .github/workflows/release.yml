@@ -2922,8 +2922,10 @@ jobs:
       # slot_end/release/drop_v2d, page purge, the six MAC builders); the
       # glue's session port +360; the close's latch in
       # radiant_profile_provenance.c +278 (package 6b's, likewise discarded
-      # until now); the node port's handlers +176. THE FLASH CEILINGS ARE NOT
-      # RAISED HERE: that is the owner's call, with this breakdown.
+      # until now); the node port's handlers +176.
+      # FLASH CEILINGS RAISED, APPROVED BY THE OWNER 2026-11-29: the 7a
+      # measurement plus 5 % (48 832 -> 54 168, 49 608 -> 54 952); the RAM
+      # ceilings are unchanged.
       - name: The provenance trainer row stays inside its ceilings
         env:
           SIZE: ${{ steps.binutils.outputs.size }}
@@ -2992,8 +2994,8 @@ jobs:
               fail=1
             fi
           done <<'ROWS'
-          nrf54l15dk/nrf54l15/cpuapp|48832|10112
-          nrf52840dk/nrf52840|49608|9216
+          nrf54l15dk/nrf54l15/cpuapp|54168|10112
+          nrf52840dk/nrf52840|54952|9216
           ROWS
           exit "${fail}"
 
