@@ -93,15 +93,22 @@ stick. To confirm the radio itself is hearing sensors, see
 ### Other boards
 
 The **[Nordic nRF52840 Dongle](https://www.nordicsemi.com/Products/Development-hardware/nRF52840-Dongle)**
-(PCA10059, about $10) also works, and is already a USB stick if you would rather
-not have a Feather hanging off the port. It has the 32.768 kHz crystal ANT
-needs. Flashing is less convenient — there is no drag-and-drop drive, so it
-takes the Nordic DFU package `radiant_dongle_nrf52840dongle.zip`:
+(PCA10059, about $10) has the 32.768 kHz crystal ANT needs. Flash
+`radiant_dongle_nrf52840dongle.zip` with nRF Util. Get the ZIP from the
+[latest release](https://github.com/winedarksea/RadiANT/releases/latest).
 
-1. Insert the dongle and press the small side RESET button. The red LED pulses
-   slowly: that is the bootloader waiting.
-2. [nRF Connect for Desktop](https://www.nordicsemi.com/Products/Development-tools/nrf-connect-for-desktop)
-   → **Programmer** → select the device → **Add file** → **Write**.
+1. Install [nRF Util](https://www.nordicsemi.com/Products/Development-tools/nRF-Util)
+   and the [nrf-device-lib driver](https://docs.nordicsemi.com/r/bundle/nrfutil/page/guides/installing.html/prerequisites),
+   then run `nrfutil install device`.
+2. Plug in the dongle and press its small side RESET button. The red LED pulses
+   slowly when the bootloader is ready.
+3. Run `nrfutil device list --traits nordicDfu` and copy the dongle's serial number.
+4. From the folder containing the ZIP, run the command below with your dongle's
+   serial number in place of `YOUR_DONGLE_SERIAL`.
+
+   ```sh
+   nrfutil device program --firmware radiant_dongle_nrf52840dongle.zip --serial-number YOUR_DONGLE_SERIAL
+   ```
 
 The **Pro Micro nRF52840** footprint — nice!nano and the unbranded "SuperMini"
 clones, a few dollars on AliExpress — works too, and takes
@@ -341,7 +348,7 @@ artifact is older than the source it was built from.
 | Linked where it is written | Asserted per target by `build_all.ps1`: `0x26000` Feather and Pro Micro, `0x1000` dongle, `0x0` nRF54 DKs |
 | Right transport compiled | Asserted per target by `build_all.ps1`; the choice is defaulted from devicetree, so it can drift silently |
 | UF2 loads | Copies to `FTHR840BOOT`; drive auto-ejects, board re-enumerates |
-| DFU package loads | `scripts\package_dfu.ps1` exits 0; Programmer writes the zip and the dongle re-enumerates |
+| DFU package loads | `scripts\package_dfu.ps1` exits 0; `nrfutil device program` writes the ZIP and the dongle re-enumerates |
 | Correct identity | `Get-PnpDevice` shows `USB\VID_0FCF&PID_1009`, and the compatible IDs contain no `MS_COMP_WINUSB` |
 | Driver binds | After installing libusb-win32, `DEVPKEY_Device_Service` reads `libusb0` and problem code is 0 |
 | Protocol handshake | `tools/ant_probe.py` — reset → startup → capabilities → version |
