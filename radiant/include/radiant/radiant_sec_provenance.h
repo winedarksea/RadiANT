@@ -68,6 +68,9 @@ extern "C" {
 /* The state epoch (u16 LE): byte 13 of the 19-byte record at offset 31.
  * The session layer reads it from the opening and the close manifest. */
 #define RADIANT_SEC_PROV_MAN_EPOCH        44u
+/* dev_norm (s8, -128 unavailable): byte 10 of that record. The session layer
+ * folds it when the port has no R72 fold for the opening manifest. */
+#define RADIANT_SEC_PROV_MAN_DEV_NORM     41u
 
 /* Statement objects (12.1.6) and the close (12.1.11). */
 #define RADIANT_SEC_PROV_OBJ_PLAIN_BYTES  118u

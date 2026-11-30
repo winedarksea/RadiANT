@@ -144,6 +144,7 @@ static uint16_t nb_epoch;
 static uint32_t nb_first;
 static bool     open_in;
 static struct radiant_sec_prov_hist hist0;
+static bool     hist_ok;
 static uint8_t  close_man[54];
 static uint32_t close_dt;
 static uint32_t close_acc;
@@ -204,7 +205,7 @@ static bool s_hist(struct radiant_sec_prov_hist *out, void *u)
 	ARG_UNUSED(u);
 	zassert_true(locked_by_port);
 	*out = hist0;
-	return true;
+	return hist_ok;
 }
 
 static void s_last(uint32_t *next, uint16_t *epoch, uint32_t *first, void *u)
@@ -276,6 +277,7 @@ static void sess_before(void *f)
 	nb_first = 0u;
 	open_in = false;
 	hist0 = (struct radiant_sec_prov_hist){ .vouch = 0u, .dn_low = 3, .dn_high = 3 };
+	hist_ok = true;
 	close_rc = 0;
 	latch_inside_close = false;
 	locked_by_port = false;
@@ -870,6 +872,23 @@ ZTEST(prov_session, test_a_boundary_latched_just_before_a_close_keeps_its_notice
 	zassert_true(find(n, want), "the state notice of the boundary before the close");
 }
 
+/* The spare sub-op is dropped by the session layer itself before any MAC,
+ * even with a tag that verifies, should the core ever pass one. */
+ZTEST(prov_session, test_the_session_layer_drops_the_spare_sub_op)
+{
+	struct radiant_sec_prov_session_info info;
+	struct direct_arg a = { .slot = 0u };
+
+	open_slot(0u, 3u, 1u);
+	ctl_frame(a.f, 0u, 3u, 0u, 1u, 2u);
+	(void)radiant_ant_provenance_locked(direct_fn, &a);
+	zassert_false(a.ret, "dropped");
+	zassert_true(radiant_sec_prov_session_info(0u, &info));
+	zassert_equal(info.state, RADIANT_SEC_PROV_SESS_OPEN);
+	zassert_equal(info.n_last, 0u);
+	zassert_equal(info.fails, 0u);
+}
+
 /* The session layer re-attached without the core reset beside it: no core
  * slot outlives its session. The next housekeeping ends it. */
 ZTEST(prov_session, test_a_core_slot_with_no_session_is_ended)
@@ -880,6 +899,22 @@ ZTEST(prov_session, test_a_core_slot_with_no_session_is_ended)
 	(void)radiant_sec_prov_housekeeping(k_uptime_get_32());
 	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_FREE);
 	zassert_equal(radiant_sec_prov_page_queued(0u), 0u);
+}
+
+/* A port with no R72 fold for the opening manifest: the fold starts from
+ * that manifest's own vouch byte and dev_norm. */
+ZTEST(prov_session, test_no_port_fold_starts_from_the_opening_manifest)
+{
+	struct radiant_sec_prov_session_info info;
+
+	hist_ok = false;
+	open_slot(0u, 3u, 1u);
+	zassert_true(radiant_sec_prov_session_info(0u, &info));
+	zassert_equal(info.hist.vouch, 0u);
+	/* man_fill() leaves 0x40 in every byte it does not set. */
+	zassert_equal(info.hist.dn_low, 0x40);
+	zassert_equal(info.hist.dn_high, 0x40);
+	zassert_false(info.hist.dn_unavailable);
 }
 
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE && !CONFIG_RADIANT_SEC_PROVENANCE_PSA */

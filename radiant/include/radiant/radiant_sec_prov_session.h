@@ -165,13 +165,6 @@ struct radiant_sec_prov_session_info {
 };
 bool radiant_sec_prov_session_info(uint8_t slot, struct radiant_sec_prov_session_info *out);
 
-#if defined(CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS)
-/* Test images only: the idle timeout and the lifetime in counts in place
- * of the normative 300 s and 8 h, until the next call (0, 0 restores
- * them). Survives attach. */
-void radiant_sec_prov_session_test_timeouts(uint32_t idle_counts, uint32_t lifetime_counts);
-#endif
-
 #ifdef __cplusplus
 }
 #endif
