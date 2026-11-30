@@ -3018,6 +3018,110 @@ jobs:
           ROWS
           exit "${fail}"
 
+      # THE PROVENANCE TREADMILL ROW (provenance package 9): apps/treadmill
+      # with provision.conf - the time and distance class served on FE-C
+      # through the slot-3 seam - against the same FE-C-only image without it
+      # (fec_only.conf: provision.conf turns SDM off, because section 12 has
+      # no sibling for a 0x7C channel). What provision.conf adds is reported
+      # as one figure: the provenance core, node port, PSA seam, glue and
+      # treadmill_prov.c, AND the shell on the console that `prov cert`
+      # needs (the plain treadmill has none; the trainer row's images both
+      # carry one, which is why its figures are smaller). Measured
+      # 2026-11-30 (package 9, local builds), flash (text + data) / RAM
+      # (data + bss) over the FE-C-only image:
+      #   nRF54L15 (CRACEN):        +81 924 / +13 201
+      #     of which the shell       +29 808 /  +5 826 (an FE-C-only image
+      #                                                 with the shell alone)
+      #     and provenance           +52 116 /  +7 375
+      #   nRF52840 (Oberon, CC310): +83 072 / +14 946
+      #     of which the shell       +30 312 /  +5 926
+      #     and provenance           +52 760 /  +9 020
+      # Provenance's own share is the trainer row's less its two-channel
+      # glue, plus the centimetre update (treadmill_prov.c) and the
+      # accumulator and measurement side the plain treadmill did not link.
+      # On nRF54L15 its RAM is about 2.6 KB under the trainer's because the
+      # treadmill already links CRACEN for its entropy source (ADR 0020).
+      # CEILINGS PROPOSED at the measurement plus 5 % (rounded up to 8 B),
+      # PENDING THE OWNER'S APPROVAL: nRF54L15 86 024 / 13 864, nRF52840
+      # 87 232 / 15 696. RAISING A CEILING NEEDS THE OWNER, with this
+      # breakdown updated.
+      - name: The provenance treadmill row stays inside its ceilings
+        env:
+          SIZE: ${{ steps.binutils.outputs.size }}
+          NM: ${{ steps.binutils.outputs.nm }}
+        run: |
+          set -euo pipefail
+          fail=0
+          # board | flash ceiling | RAM ceiling (bytes over the same FE-C-only
+          # image without provenance)
+          while IFS='|' read -r board fceil rceil; do
+            [[ -z "${board}" ]] && continue
+            tag="$(echo "${board}" | tr '/' '_')"
+            west build app/apps/treadmill -b "${board}" -d "pt-${tag}-off" -p always \
+              -- -DRADIANT_BACKEND=nrf -Dtreadmill_EXTRA_CONF_FILE=fec_only.conf
+            west build app/apps/treadmill -b "${board}" -d "pt-${tag}-on" -p always \
+              -- -DRADIANT_BACKEND=nrf -Dtreadmill_EXTRA_CONF_FILE=provision.conf
+            off="$(find "pt-${tag}-off" -name .config -path '*/treadmill/*' -print -quit)"
+            grep -qx '# CONFIG_RADIANT_SEC_PROVENANCE is not set' "${off}"
+            grep -qx '# CONFIG_TREADMILL_ANT_SDM is not set' "${off}"
+            cfg="$(find "pt-${tag}-on" -name .config -path '*/treadmill/*' -print -quit)"
+            grep -qx 'CONFIG_RADIANT_SEC_PROVENANCE=y' "${cfg}"
+            grep -qx 'CONFIG_RADIANT_SEC_PROVENANCE_PSA=y' "${cfg}"
+            # FE-C only, serving through the slot-3 seam; the simulator's
+            # declared source; the shell that provisions it.
+            grep -qx '# CONFIG_TREADMILL_ANT_SDM is not set' "${cfg}"
+            grep -qx 'CONFIG_TREADMILL_PROVENANCE_SOURCE_MOTOR=y' "${cfg}"
+            grep -qx 'CONFIG_TREADMILL_SOURCE_SIMULATED=y' "${cfg}"
+            grep -qx 'CONFIG_SHELL=y' "${cfg}"
+            grep -qx '# CONFIG_RADIANT_SEC_PROVENANCE_SIZE_STUB is not set' "${cfg}"
+            grep -qx 'CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT=4' "${cfg}"
+            grep -qx 'CONFIG_RADIANT_SEC_PROVENANCE_STACK_SIZE=4096' "${cfg}"
+            # The frozen-vector and shell test hooks are never in a product
+            # image: no CONFIG_*_TEST_HOOKS= line at all (both are n here and
+            # one has no prompt), and none of their symbols linked.
+            if grep -q -E '^CONFIG_(RADIANT_SEC_PROVENANCE_TEST_HOOKS|PROV_GLUE_SHELL_TEST_HOOKS)=' "${cfg}"; then
+              echo "::error::${board}: the provenance test hooks are configured in"
+              fail=1
+            fi
+            elf_on="$(find "pt-${tag}-on" -name zephyr.elf -path '*/treadmill/*' -print -quit)"
+            # nm into a variable first, so an nm failure trips set -e
+            # instead of reading as "no such symbol".
+            syms_on="$("${NM}" --defined-only "${elf_on}" | awk '{print $NF}')"
+            test -n "${syms_on}"
+            if grep -E 'test_eph|test_fail_signs|radiant_sec_prov_test_|radiant_sec_prov_crypto_test_|^cmd_(set|cal|devnorm)$' \
+                 <<<"${syms_on}"; then
+              echo "::error::${board}: a provenance test-hook symbol is linked"
+              fail=1
+            fi
+            # The glue and the class 3 side are really in it.
+            for s in prov_glue_fec_ext treadmill_prov_distance_update treadmill_prov_cfg; do
+              if ! grep -qx "${s}" <<<"${syms_on}"; then
+                echo "::error::${board}: ${s} is not linked"
+                fail=1
+              fi
+            done
+            sz() {
+              "${SIZE}" "$(find "$1" -name zephyr.elf -path '*/treadmill/*' -print -quit)" |
+                awk 'NR == 2 { print $1 + $2, $2 + $3 }'
+            }
+            read -r f0 r0 < <(sz "pt-${tag}-off")
+            read -r f1 r1 < <(sz "pt-${tag}-on")
+            df=$(( f1 - f0 )); dr=$(( r1 - r0 ))
+            echo "${board}: treadmill provenance costs +${df} B flash (ceiling ${fceil}), +${dr} B RAM (ceiling ${rceil})"
+            if (( df > fceil )); then
+              echo "::error::${board}: treadmill provenance flash +${df} B over its ceiling ${fceil}"
+              fail=1
+            fi
+            if (( dr > rceil )); then
+              echo "::error::${board}: treadmill provenance RAM +${dr} B over its ceiling ${rceil}"
+              fail=1
+            fi
+          done <<'ROWS'
+          nrf54l15dk/nrf54l15/cpuapp|86024|13864
+          nrf52840dk/nrf52840|87232|15696
+          ROWS
+          exit "${fail}"
+
       # The seam, as a grep. radiant_sec.h says policy calls modes and modes
       # call blocks, so that a mode-level accelerator - CRACEN on nRF54L is
       # reachable no other way - can be attached without touching policy. The
