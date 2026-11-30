@@ -1380,14 +1380,25 @@ class RaceServer:
             if p.last_resend is not None and \
                     now - max(p.last_resend, p.last_seen) < wait:
                 continue
-            if p.resends >= cap:
+            if p.kind == pv.KIND_CLOSE and self._close_fetch_open(st, now):
+                # R148 clarified (g): a close fetch is not given up while
+                # a waiting session could still hold its close; past the
+                # cap (the device exempts close RESENDs) it is paced.
+                if p.resends >= cap and now - (p.last_resend or
+                                               p.last_seen) < \
+                        self.p.resend_quiet_s * US:
+                    continue
+                due = due or p.resends >= cap
+            elif p.resends >= cap:
                 if now - (p.last_resend or p.last_seen) >= max(
                         self.p.object_timeout_s * US, wait):
                     self._object_lost(st, p, now, "RESEND cap")
                 continue
             if not due:
                 continue
-            if quiet >= self.p.object_timeout_s * US + 2 * st.rt_us:
+            if quiet >= self.p.object_timeout_s * US + 2 * st.rt_us and \
+                    not (p.kind == pv.KIND_CLOSE and
+                         self._close_fetch_open(st, now)):
                 self._object_lost(st, p, now, "no frame")
                 continue
             mask = 0
@@ -1409,15 +1420,39 @@ class RaceServer:
                 p.last_resend = now
                 st.stats["resends"] += 1
 
+    def _close_waiting(self, st) -> list:
+        """The slots of our sessions whose close was sent and has not
+        verified, oldest first."""
+        return [r.vs.slot for r in st.sessions
+                if r.vs.close_counter is not None and r.vs.close is None
+                and not r.vs.close_signed and r.vs.slot is not None
+                and r.late_close_at is None]
+
+    def _close_fetch_open(self, st, now) -> bool:
+        """R148 clarified (g): some session waiting for its close could
+        still hold it (inside its device-hold bound)."""
+        for r in st.sessions:
+            vs = r.vs
+            if vs.close_counter is not None and vs.close is None and \
+                    not vs.close_signed and r.late_close_at is None:
+                _life, hold = device_hold_bounds(r, self.p, st.rt_us)
+                if now < hold:
+                    return True
+        return False
+
     def _close_slot(self, st, p: Partial) -> int:
-        if 14 in p.parts or 0 in p.parts:
-            pass
-        waiting = [r.vs.slot for r in st.sessions
-                   if r.vs.close_counter is not None and r.vs.close is None
-                   and r.vs.slot is not None]
-        if p.held_slot is not None:
-            return p.held_slot
-        return waiting[0] if waiting else 0
+        """R148 clarified (g): the slot that holds this close. Its session
+        byte is close-object byte 54, frame 9 byte 2 (12.3.5); without it,
+        the one waiting slot, or a guess among the waiting slots that a
+        NOT_HELD status moves to the other one."""
+        if 9 in p.parts:
+            return p.parts[9][2] & 1
+        waiting = self._close_waiting(st)
+        if len(set(waiting)) == 1:
+            return waiting[0]
+        if p.held_slot is None or (waiting and p.held_slot not in waiting):
+            p.held_slot = waiting[0] if waiting else 0
+        return p.held_slot
 
     def _open_slot_guess(self, st, p: Partial) -> int:
         """The slot of a held opening statement: its session byte is object
@@ -1494,6 +1529,19 @@ class RaceServer:
             key = getattr(req, "partial", None)
             p = st.partials.get(key)
             if p is None:
+                return
+            if p.kind == pv.KIND_CLOSE and self._close_fetch_open(st, now):
+                # R148 clarified (g), R97: never given up on a status
+                # before the bound. NOT_HELD with the slot unknown moves
+                # the guess to the other waiting slot, at once.
+                if s.status == pv.STATUS_NOT_SUPPORTED and \
+                        s.detail == pv.DETAIL_NOT_HELD and \
+                        9 not in p.parts:
+                    waiting = [x for x in self._close_waiting(st)
+                               if x != p.held_slot]
+                    if waiting:
+                        p.held_slot = waiting[0]
+                        p.last_resend = None
                 return
             if s.status == pv.STATUS_NOT_SUPPORTED and \
                     s.detail == pv.DETAIL_NOT_HELD:
