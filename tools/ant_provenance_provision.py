@@ -18,7 +18,7 @@ Every issuer here is a named development key from
 tools/ant_provenance_fixtures.py whose PRIVATE KEY IS PUBLISHED. The default
 issuer is the RadiANT demo batch under the demo root, which competition mode
 rejects whatever the certificate claims. A certificate printed here is the
-120-byte hex a device takes with `provenance cert <hex>` (device shell, later
+120-byte hex a device takes with `prov cert <hex>` (device shell, later
 package); `--device-pub` takes the 33-byte compressed key `provenance pubkey`
 prints, or a 65-byte uncompressed / 64-byte X||Y key, validated either way.
 
@@ -132,7 +132,7 @@ def describe(cert: pv.Certificate, issuer: str) -> dict:
     return {"warning": fx.NOT_FOR_PRODUCTION, "issuer": issuer,
             "cert": cert.encode().hex(), "cert_hash": cert.hash().hex(),
             "key_fingerprint": pv.key_fingerprint(cert.public_key).hex(),
-            "device_shell": "provenance cert %s" % cert.encode().hex()}
+            "device_shell": "prov cert %s" % cert.encode().hex()}
 
 
 def revoke(args) -> dict:

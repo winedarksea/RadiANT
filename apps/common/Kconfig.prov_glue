@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# apps/common/prov_glue.c and prov_shell.c: device provenance's application
+# glue for the power nodes (apps/trainer, apps/power_meter). rsource'd by
+# both applications; every symbol depends on provenance, so a build with it
+# off sees none of them.
+
+config PROV_GLUE_BUILD_ID
+	hex "provenance firmware id: build id"
+	default 0x0
+	range 0x0 0xffffffff
+	depends on RADIANT_SEC_PROVENANCE
+	help
+	  Bytes 4..7 of the firmware id every manifest carries
+	  (docs/radiant-security.md 12.1.5; ruling R108). A blocklist compares
+	  the id byte for byte, so a release process that can name a build
+	  sets this; 0 means "no build id". The variant byte comes from the one
+	  registry, RADIANT_PROFILE_PROV_VARIANT_* in
+	  radiant/include/radiant/radiant_profile_provenance.h.
+
+config PROV_GLUE_SHELL_TEST_HOOKS
+	bool "TEST ONLY: provenance shell commands that change signed state"
+	default n
+	depends on RADIANT_SEC_PROVENANCE_TEST_HOOKS && SHELL
+	help
+	  `prov set`, `prov cal` and `prov devnorm`: a settings change, a
+	  calibration and a dev_norm sample from the shell, for bench tests of
+	  the latch and the epoch. They move what a statement signs, so they
+	  exist only in a test image (ruling R107): default n, never set in a
+	  shipping prj.conf, and only selectable where
+	  RADIANT_SEC_PROVENANCE_TEST_HOOKS is on - a ZTEST or provenance
+	  self-test image (radiant/Kconfig), which no application image is.
+	  Even with them, no command can clear the vouch floor (the
+	  simulators' bit 0) or move a fixed source. `prov status`,
+	  `counters`, `settings`, `pubkey` and `cert` are always built.

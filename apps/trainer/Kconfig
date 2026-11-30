@@ -6,6 +6,29 @@
 rsource "../../radiant/src/node/Kconfig"
 rsource "../../radiant/src/profiles/Kconfig"
 rsource "../common/Kconfig.ant_api"
+rsource "../common/Kconfig.prov_glue"
+
+# ── Device provenance on by default (provenance package 6b) ─────────────────
+#
+# ADR 0026's decision gate: default-on in apps/trainer and apps/power_meter,
+# on both the nRF54L15 and the nRF52840, PROVISIONAL (phase C's timings can
+# move it to the nRF54L15 only). These definitions only add defaults to
+# symbols defined elsewhere, and each depends on provenance so that a build
+# with it off (instrument.conf, no_provenance.conf) is exactly the build
+# before them. Parsed before Kconfig.zephyr, so these defaults come first.
+config RADIANT_SEC_PROVENANCE
+	bool
+	default y
+	depends on RADIANT_SEC
+	# `prov cert <hex>` reboots once the record is written.
+	select REBOOT
+
+# radiant/conf/provenance.conf's PSA key slot count, measured with: the
+# device key plus one transient key, and two spare (about 100 B each).
+config MBEDTLS_PSA_KEY_SLOT_COUNT
+	int
+	default 4
+	depends on RADIANT_SEC_PROVENANCE
 
 source "Kconfig.zephyr"
 
@@ -56,7 +79,7 @@ choice TRAINER_PROVENANCE_SERVE
 	  12.3.11, 12.3.12). The other channel carries no provenance page,
 	  takes no request intercept and stays byte-identical to the same
 	  device with provenance off. Both stay built so either can be
-	  measured. Only the choice: the wiring is provenance package 6b.
+	  measured (apps/common/prov_glue.c is the wiring).
 
 config TRAINER_PROVENANCE_SERVE_POWER
 	bool "Bicycle Power (0x0B)"
