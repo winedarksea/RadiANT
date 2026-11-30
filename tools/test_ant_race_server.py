@@ -1975,5 +1975,27 @@ class TestFixRound2NoProvenance(Base):
                                 sim.counts(p.reprobe_s - p.probe_gap_s))
 
 
+class TestFixRound2Hygiene(unittest.TestCase):
+    def test_consistent_unwraps_the_later_session_onto_the_chain(self):
+        """The chain's last point is unwrapped past 2^32; the next
+        session's opening carries its raw accumulator. The energy test
+        compares them after unwrapping, so a jump far above the
+        reconstruction bound is caught (it compared a negative difference
+        on 1efc7bbe and joined)."""
+        j = srv._Judge.__new__(srv._Judge)
+        j.p = srv.RacePolicy()
+        u32 = 1 << 32
+        last = srv.Point("cp", 0, 1, 0, u32 + 100, 0, 0, 3, 0, 0)
+        d = 16 * 64
+        for gained, want in ((16 * 250, ""),
+                             (10 ** 6, "energy above the reconstruction "
+                                       "bound")):
+            with self.subTest(gained=gained):
+                first = srv.Point("open", 1, 1, d, 100 + gained, 0, 0, None,
+                                  0, 0)
+                self.assertEqual(j.consistent(last, first,
+                                              pv.CLASS_TRAINER), want)
+
+
 if __name__ == "__main__":
     unittest.main()
