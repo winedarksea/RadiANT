@@ -2084,5 +2084,29 @@ class TestFixRound3Finish(Base):
                                (f["crossing"] - q.place("lo")) / US, 3)
 
 
+class TestFixRound3KeyUse(Base):
+    def test_R121_with_no_gun_the_whole_ride_counts(self):
+        """One key on two entrants with no gun and no finish: the span is
+        the whole ride, so the overlap is flagged (nothing was recorded on
+        1ad51534)."""
+        pki = sim.make_pki()
+        d = pv.p256.generate_private_key()
+        a = pki.device(device_d=d, serial=1)
+        b = pki.device(device_d=d, serial=2, serving=pv.ChannelId(
+            0x2346, 0x0B, 5))
+        w = race([sim.RiderSpec("E1", identity=a),
+                  sim.RiderSpec("E2", identity=b, connect_s=30)],
+                 gun=None, finish=None, run=400, pki=pki, feeds=False)
+        for eid in ("E1", "E2"):
+            self.assertTrue(w.receipt(eid)["flags"]["one_key"], eid)
+        uses = w.server.event.uses[pv.key_fingerprint(
+            a.certificate.public_key)]
+        r = w.entrant("E1").sessions[0]
+        row = next(u for u in uses if u[1] == "E1")
+        self.assertEqual(row[2], r.opened_at)
+        self.assertEqual(row[3], max(r.opened_at,
+                                     r.vs.checkpoints[-1].arrival))
+
+
 if __name__ == "__main__":
     unittest.main()
