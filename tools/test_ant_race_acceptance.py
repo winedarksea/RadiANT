@@ -2086,24 +2086,44 @@ class Case27RepeatedSettingsChanges(unittest.TestCase):
                  gun=300, finish=1000, setup=setup)
         return w, receipt(w), fetches
 
+    def fetch_record(self, w, fetches):
+        """Statement arrivals (world seconds) and, for each fetch but the
+        last, whether a statement answered it before the next began."""
+        arrivals = sorted(a / 1e6 - 1000 for s in w.entrant("A").sessions
+                          for a, _res in s.statements)
+        answered = [any(t0 < a <= t1 for a in arrivals)
+                    for (t0, _a), (t1, _b) in zip(fetches, fetches[1:])]
+        return arrivals, answered
+
     def test_repeated_changes(self):
         w, r, fetches = self.changes()
         last_change = self.FIRST + self.EVERY * (self.COUNT - 1)
-        # One fetch in flight at a time: the next one starts only after a
-        # statement arrived or the previous one ran out its object timeout
-        # (abandoned, then asked again). Coalesced: fewer fetches than
-        # changes.
-        arrivals = sorted(a / 1e6 - 1000 for s in w.entrant("A").sessions
-                          for a, _res in s.statements)
+        arrivals, answered = self.fetch_record(w, fetches)
         timeout = srv.RacePolicy().object_timeout_s
-        abandoned = 0
-        for (t0, _a), (t1, _b) in zip(fetches, fetches[1:]):
-            answered = any(t0 < a <= t1 for a in arrivals)
-            if not answered:
-                abandoned += 1
-                self.assertGreaterEqual(t1 - t0, timeout, (fetches,
-                                                           arrivals))
-        self.assertLess(len(fetches), self.COUNT)
+        # One fetch in flight: the next starts only after a statement
+        # answered the last one, or after the last one ran out its object
+        # timeout (abandoned; see test_no_fetch_abandoned).
+        for ok, (t0, _a), (t1, _b) in zip(answered, fetches, fetches[1:]):
+            if not ok:
+                self.assertGreaterEqual(t1 - t0, timeout,
+                                        (fetches, arrivals))
+        abandoned = answered.count(False)
+        # One queued: every change made while a fetch is in flight waits
+        # behind it in ONE queued fetch. So between two statement arrivals
+        # (or after the last change) the server starts at most one fetch
+        # that a statement then answers, and changes that arrive while one
+        # is in flight never add a second: the fetches started after the
+        # last change and before settings are known again are at most one.
+        learned_at = min(a for a in arrivals if a > last_change)
+        self.assertLessEqual(sum(1 for t, _ in fetches
+                                 if last_change < t < learned_at), 1,
+                             (fetches, arrivals))
+        for a, b in zip([0.0] + arrivals, arrivals):
+            started = [t for t, _ in fetches if a < t <= b]
+            # Fetches started between two answers: one answered plus any
+            # abandoned at the timeout before it, never two live at once.
+            live = [t for t in started if b - t < timeout]
+            self.assertLessEqual(len(live), 1, (fetches, arrivals))
         # Spans under unreported epochs are changed or unknown, and cover
         # every change.
         spans = r["settings"]["spans"]
@@ -2121,7 +2141,7 @@ class Case27RepeatedSettingsChanges(unittest.TestCase):
         # Settings are known again when a statement reporting the last
         # epoch arrives (the span itself ends earlier, at that epoch's first
         # affected tick).
-        learned = min(a for a in arrivals if a > last_change) - last_change
+        learned = learned_at - last_change
         span_end = max(t_of_d(s["to_d"]) for s in spans) - last_change
         sys.stderr.write("\ncase 27: longest checkpoint gap %.1f s; settings "
                          "known again %.1f s after the last change (span "
@@ -2133,12 +2153,25 @@ class Case27RepeatedSettingsChanges(unittest.TestCase):
         self.assertTrue(eligible(r))
 
     @unittest.expectedFailure
+    def test_no_fetch_abandoned(self):
+        """FINDING (case 27; phase B finding 1, goal gate 3). On FE-C under
+        1 Hz commands at T = 16 s, two of the three statement fetches run
+        out the 90 s object timeout and are asked again, so settings are
+        known again only about 218 s after the last change. The same
+        carriage loses the opening statement in the named case 24 ride."""
+        w, _r, fetches = self.changes()
+        _arrivals, answered = self.fetch_record(w, fetches)
+        self.assertNotIn(False, answered, fetches)
+
+    @unittest.expectedFailure
     def test_every_transition_on_the_receipt(self):
-        """FINDING (case 27, and case 4's 'still flagged'): the receipt
-        carries the excluded spans (an epoch range per span) and the
-        out-of-policy fields, but no per-epoch transition list; the
-        server's settings view has a per-epoch status that the receipt
-        drops. A transition into a reported clean epoch leaves no trace."""
+        """DESIGN GAP (case 27, and case 4's 'still flagged'), not a server
+        defect: 'every transition is on the receipt' needs a receipt field
+        that neither the design nor section 12.2.8 defines. The receipt
+        carries the excluded spans (an epoch range each) and out-of-policy
+        fields; a transition into a reported clean epoch leaves no trace.
+        A per-epoch transition list would have to be specified first (the
+        server already computes a per-epoch status internally)."""
         w, r, _ = self.changes()
         epochs = set()
         for s in r["settings"]["spans"]:
