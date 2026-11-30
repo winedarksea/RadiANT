@@ -2489,8 +2489,20 @@ class _Judge:
                 offs = []
             fp = self.judge_straddle(full, finish,
                                      _sample(offs, self.p.max_offsets))
-            if fp:
-                R[K[-1]] = sorted(fp & set(R[K[-1]])) or R[K[-1]]
+            narrowed = sorted(fp & set(R[K[-1]]))
+            if narrowed:
+                # R141: carried back through the joint sets, so a span
+                # ending anywhere sees the finish straddle's constraint.
+                R[K[-1]] = narrowed
+                for a_, b_ in zip(reversed(K[:-1]), reversed(K[1:])):
+                    if b_ in breaks or (a_ + 0.5) in breaks:
+                        break
+                    cand = self.widen(R[b_], self.drift_c64(pts[a_].d,
+                                                            pts[b_].d),
+                                      R[a_])
+                    if not cand:
+                        break
+                    R[a_] = sorted(cand)
         return R
 
     def line_excess(self, bds, offs, at_start, at_finish) -> dict:
@@ -2633,10 +2645,15 @@ class _Judge:
         # excluded-settings and late checks as a window.
         pa, pb = bd["_pa"], bd["_pb"]
         unscored_us, pending = 0, False
+        chs = set()
         for o in offs:
             un, pend = self.trace.unscored(*self.side_span(bd, o))
             unscored_us = max(unscored_us, un)
             pending = pending or pend
+            chs |= self.trace.channels(*self.side_span(bd, o))
+        # R141: the race side's reported channel takes a window's source
+        # check (only the authenticated channel or its signed sibling).
+        bd["source"] = self.source_check(chs)
         excl = [v for f, t, v in ctx["excl"] if f < pb.d and pa.d < t]
         ra = ctx["revoked_after"]
         late = self.late(pb)
@@ -2664,6 +2681,8 @@ class _Judge:
         elif bd["_wide"]:
             bd["verdict"] = V_RESOLUTION
             bd["cause"] = "placement u"
+        elif bd["source"] == V_UNVERIFIED_SOURCE:
+            bd["verdict"] = V_UNVERIFIED_SOURCE
         else:
             bd["verdict"] = V_LATE if late else V_VERIFIED
         return passing
@@ -2889,6 +2908,8 @@ class _Judge:
                           ka if ka is not None else k)
         win["straddles"] = bds
         win["far_max_j"] = round(far, 1)
+        # The joint alignment the span was judged at (R137), in 1/64 s.
+        win["offsets_c64"] = [min(offs), max(offs)] if offs else None
         vs = [b_["verdict"] for b_ in bds]
         judged = (V_VERIFIED, V_LATE, V_UNVERIFIED_SOURCE, V_UNDER,
                   V_RESOLUTION)
@@ -2914,6 +2935,9 @@ class _Judge:
                 win["verdict"] = V_RESOLUTION
                 win["cause"] = sorted(set(win.get("cause", []) +
                                           ["boundary"]))
+            elif V_UNVERIFIED_SOURCE in vs and \
+                    win["verdict"] == V_VERIFIED:
+                win["verdict"] = V_UNVERIFIED_SOURCE        # R141
             elif V_LATE in vs and win["verdict"] == V_VERIFIED:
                 win["verdict"] = V_LATE
         return win

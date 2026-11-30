@@ -2854,5 +2854,134 @@ class TestFixRound6LineResiduals(Base):
         self.assertEqual(len(res), 4)
 
 
+class TestFixRound6Source(Base):
+    """R141: a straddle's race side takes a window's source check. The
+    round-5 conformance review relabelled the scored samples on the gun
+    side of an honest race as device 4242: SPV stayed true."""
+
+    def test_R141_a_foreign_channel_on_the_gun_side_is_not_spv(self):
+        w = line_ride()
+        rc0 = w.receipt("E1")
+        self.assertTrue(rc0["origin"]["scored_power_verified"])
+        j = srv._Judge(w.server, w.entrant("E1"), w.now)
+        pts = j.chains()[0].points
+        first = pts[j.first_after(pts, w.server.race.gun_us)]
+        a, b = w.server.race.gun_us, first.place("lo")
+        fs = w.entrant("E1").feed
+        keep = fs.samples
+        alien = pv.Channel(4242, 0x0B, 5)
+        fs.samples = [(t0, t1, w_, fr, alien if t0 < b and a < t1 else ch)
+                      for t0, t1, w_, fr, ch in keep]
+        try:
+            rc = w.receipt("E1")
+        finally:
+            fs.samples = keep
+        st = boundary(rc, "start")
+        self.assertEqual(st["source"], srv.V_UNVERIFIED_SOURCE)
+        self.assertEqual(st["verdict"], srv.V_UNVERIFIED_SOURCE)
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+
+class TestFixRound6Alignment(Base):
+    """Receipt-level checks of the one alignment (conformance LOW-4, R137,
+    R141). A spike split across a point at about 400 s narrows the
+    alignment there. The segment ending just before (at the 300 s line) is
+    judged at the set smoothed back to it from that point: far narrower
+    than its own forward set, and narrower than the set at the finish,
+    which drift has widened over the 600 s since. Removing the backward
+    smoothing, or judging spans at the chain's final set instead of where
+    they end, fails it. (The gun-to-finish carry is shadowed here: with
+    R135 a gun straddle that fails at an offset also fails the windows
+    from the first race point there.)"""
+
+    def test_R137_segments_are_judged_at_the_smoothed_set_where_they_end(
+            self):
+        pki = sim.make_pki()
+
+        def setup(w):
+            w.server.race.lines = [srv_s(300)]
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                up={"delay_s": 2.0}, power=lambda t: 1000)],
+                 gun=200, finish=1000, run=1200, pki=pki, setup=setup)
+        rc0 = w.receipt("E1")
+        j = srv._Judge(w.server, w.entrant("E1"), w.now)
+        pts = j.chains()[0].points
+        m = min(pts, key=lambda q: abs(q.place() - srv_s(400))).place()
+        rc, _extra = spiked_receipt(w, m - US // 2, m + US // 2, 1350)
+        self.assertTrue(rc["origin"]["scored_power_verified"])
+
+        def width(row):
+            lo, hi = row["offsets_c64"]
+            return hi - lo
+        s0, s1 = rc["segments"]
+        # Smoothed back through every window: far narrower than the
+        # honest (unconstrained) set at the same point ...
+        self.assertLess(width(s0), width(rc0["segments"][0]) - 50)
+        # ... and judged where it ends: narrower than the set at the
+        # finish, 600 s of drift from the spike.
+        self.assertLess(width(s0), width(s1) - 30)
+
+    def test_R137_a_live_receipt_smooths_back_without_a_finish(self):
+        """With no finish yet there is no finish straddle to carry back:
+        the segment still sees the spike's narrowing, through the backward
+        smoothing alone (to within the drift from 300 s to 400 s)."""
+        pki = sim.make_pki()
+
+        def setup(w):
+            w.server.race.lines = [srv_s(300)]
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                up={"delay_s": 2.0}, power=lambda t: 1000)],
+                 gun=200, finish=None, run=900, pki=pki, setup=setup)
+        rc0 = w.receipt("E1")
+        j = srv._Judge(w.server, w.entrant("E1"), w.now)
+        pts = j.chains()[0].points
+        m = min(pts, key=lambda q: abs(q.place() - srv_s(400))).place()
+        fs = w.entrant("E1").feed
+        keep = fs.samples
+        fs.samples = with_spike(keep, m - US // 2, m + US // 2, 1350)
+        try:
+            rc = w.receipt("E1")
+        finally:
+            fs.samples = keep
+        self.assertNotIn("finish", {b["line"] for b in rc["boundaries"]})
+        lo0, hi0 = rc0["segments"][0]["offsets_c64"]
+        lo, hi = rc["segments"][0]["offsets_c64"]
+        self.assertLess(hi - lo, (hi0 - lo0) // 2 - 20)
+
+    def test_R141_the_finish_straddles_narrowing_reaches_earlier_spans(
+            self):
+        """Scored energy moved from early in the last interval to just
+        after the last race point: the finish straddle passes only at the
+        offsets that put it in the last window; a segment ending before
+        that point sees those offsets."""
+        pki = sim.make_pki()
+
+        def setup(w):
+            w.server.race.lines = [srv_s(975)]
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                up={"delay_s": 2.0})],
+                 gun=200, finish=1000, run=1200, pki=pki, setup=setup)
+        rc0 = w.receipt("E1")
+        fin = boundary(rc0, "finish")
+        j = srv._Judge(w.server, w.entrant("E1"), w.now)
+        pts = j.chains()[0].points
+        k = j.last_before(pts, w.entrant("E1").finished)
+        q, qp = pts[k], pts[k - 1]
+        S = fin["energy_j"] - fin["race_side_scored_range_j"][1] + \
+            fin["tolerance_j"] + 300
+        fs = w.entrant("E1").feed
+        keep = fs.samples
+        s1 = with_spike(keep, q.place() - US // 5, q.place() + US // 5,
+                        round(S / 0.4))
+        fs.samples = with_spike(s1, qp.place() + 3 * US,
+                                qp.place() + 8 * US, -round(S / 5))
+        try:
+            rc = w.receipt("E1")
+        finally:
+            fs.samples = keep
+        lo0 = rc0["segments"][0]["offsets_c64"][0]
+        self.assertGreater(rc["segments"][0]["offsets_c64"][0], lo0 + 40)
+
+
 if __name__ == "__main__":
     unittest.main()
