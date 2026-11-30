@@ -2492,9 +2492,11 @@ class TestFixRound5Bridge(Base):
 def random_ride_cfg(seed):
     """Gun and finish at random phases of the checkpoint grid (the device
     boots at a random time), settings changes at random times and just
-    before or after each line, scattered or clustered loss, relay delay
-    0 to 2 s, intermediate lines, an outage, and on every tenth seed an
-    outage long enough that the session reopens in the same boot."""
+    before or after each line, scattered or clustered loss, an uplink
+    (relay to server) delay of 0 to 2 s (the downlink and the legacy hop
+    keep their defaults), intermediate lines, an outage, and on every
+    tenth seed an outage long enough that the session reopens in the same
+    boot."""
     rng = random.Random(seed)
     reopen = seed % 10 == 9
     gun = 150 + rng.uniform(0, 16)
@@ -2641,12 +2643,13 @@ class TestFixRound5RandomRides(Base):
 
 class TestFixRound5SpikeSweep(Base):
     """R124, adversarial: on randomised honest rides that claim "scored
-    power verified", a short spike (1 to 5 s) is injected into the feed at
-    positions next to every race point near a line, beside every line and
-    statement, and at random; whenever the extra scored energy exceeds the
-    shortest window's allowance (plus, on a gun or finish straddle's race
-    side, that straddle's far-side energy, the R94 residual), the ride is
-    not "scored power verified"."""
+    power verified", a short spike (1 to 5 s) is injected into the feed
+    ending at, starting at and centred on each of: the gun, the finish, the
+    first and last race points, every intermediate line, every statement
+    within 20 s of the race, and two random times; whenever the extra
+    scored energy exceeds the shortest window's allowance (plus, on a gun
+    or finish straddle's race side, that straddle's far-side energy, the
+    R94 residual), the ride is not "scored power verified"."""
 
     SEEDS = range(50)
     RIDES = 14
