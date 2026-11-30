@@ -2239,7 +2239,7 @@ class _Judge:
         ctx = self.context(chain, pts, settings, revoked_after)
         thr = p.eligibility_threshold_s
         last = len(pts) - 1
-        feasible, prev = None, None
+        feasible, prev, start_s = None, None, None
         for k in range(1, len(pts)):
             q = pts[k]
             if q.lo is None or q.hi is None:
@@ -2282,6 +2282,18 @@ class _Judge:
                 win = self.window(ctx, pts, i, k)
                 win["length"] = L
                 passing = win.pop("_pass")
+                if i == 0 and win["verdict"] != V_PENDING:
+                    # R120 (amended): the gun straddle's offsets are those
+                    # that survive EVERY window starting at the first race
+                    # point, each widened for drift back to that point.
+                    wd = _ceil_div(p.verifier.drift_ppm *
+                                   max(0, (q.d - pts[0].d) * US_PER_C64),
+                                   US * US_PER_C64)
+                    ok = set()
+                    for o in passing:
+                        ok.update(range(o - wd, o + wd + 1))
+                    start_s = (set(offs) if start_s is None
+                               else start_s) & ok
                 if win["verdict"] != V_PENDING and alive:
                     alive &= passing
                     if not alive:
@@ -2313,19 +2325,20 @@ class _Judge:
                 res["detectable"][key] = max(res["detectable"].get(key, 0),
                                              det)
                 res["windows"].append(win)
-            # R113: a straddle is judged at the alignment its line's windows
-            # leave: the start at the first judged point, the finish at the
-            # last one.
-            here = sorted(alive) if alive else offs
-            line_offs.setdefault("start", here)
+            # R113, R120: the finish straddle is judged at the offsets that
+            # survive every window ending at the last point.
             if k == last:
-                line_offs["finish"] = here
+                line_offs["finish"] = sorted(alive) if alive else offs
             # (S6) After the mismatch the alignment is judged afresh from
             # the mapping interval here, so later windows are still judged.
             if not alive:
                 res["alignment_resets"].append({"at_d": q.d,
                                                 "why": "mismatch"})
             feasible = sorted(alive) if alive else J
+        if start_s is not None:
+            # An empty set (every surviving offset gone) is a mismatch of
+            # the straddle, never a fall-back to its own mapping interval.
+            line_offs["start"] = sorted(start_s)
         ctx["offs"] = feasible or ctx.get("offs")
         full["offs"] = ctx["offs"]
         res["segments"] = self.segments(full, pts_all)
@@ -2428,11 +2441,17 @@ class _Judge:
         """R113: the straddle judged at the chain's alignment offsets that
         meet its line (the line-side point's own offsets only when the
         chain has none there). A mismatch when it fails at every one; the
-        offsets at which it passes are returned for a joint judgement."""
+        offsets at which it passes are returned for a joint judgement.
+        R120: an empty alignment (the windows meeting the line left no
+        offset) is a mismatch; the remaining checks then run at the
+        line-side point's own offsets."""
         p = self.p
         src = "chain alignment"
+        emptied = offs is not None and not offs
         if not offs:
             offs, src = self.own_offsets(bd), "line-side point"
+        if emptied:
+            src = "none survive the windows meeting the line"
         bd["offsets"] = src
         if not offs:
             bd["verdict"] = V_RESOLUTION
@@ -2440,7 +2459,8 @@ class _Judge:
             return set()
         e, tol = bd["_e"], bd["_tol"]
         sc = {o: self.side_scored(bd, o) for o in offs}
-        passing = {o for o, v in sc.items() if v <= e + tol}
+        passing = set() if emptied else \
+            {o for o, v in sc.items() if v <= e + tol}
         ex = self.side_excess(bd, offs)
         bd["race_side_scored_j"] = round(min(sc.values()), 1)
         bd["race_side_scored_range_j"] = [round(min(sc.values()), 1),

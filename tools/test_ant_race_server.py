@@ -1810,8 +1810,9 @@ class TestFixRound2Straddles(Base):
 class TestFixRound2Finish(Base):
     def test_R115_an_unbounded_finish_states_the_real_unverified_span(self):
         """The relay withholds every provenance page from 940 s on, finish
-        at 1000 s: the unverified span runs from the last point's high
-        placement to the line (about 60 s), not T (16 s), and the most
+        at 1000 s: the unverified span runs from the last point's low
+        placement (R115 amended) to the line (about 60 s), not T (16 s),
+        and the most
         energy that could hide there scales with it."""
         rc = TestFixRound2Straddles.withheld_tail(self, 940, 1.0)
         f = rc["finish"]
@@ -2107,6 +2108,53 @@ class TestFixRound3KeyUse(Base):
         self.assertEqual(row[2], r.opened_at)
         self.assertEqual(row[3], max(r.opened_at,
                                      r.vs.checkpoints[-1].arrival))
+
+
+# ── fix round 4 (rulings R120 amended, R123) ───────────────────────────────
+
+
+class TestFixRound4StartStraddleAlignment(Base):
+    """Security re-check of round 3 (HIGH): the rider changes a trainer
+    setting 1 s after the first checkpoint past the gun (208 s). The server
+    fetches a statement whose point lands less than T later, so no window
+    ends there and the gun straddle was judged over that point's whole
+    mapping interval (relay delay 2 s, u about 1.4 s). It passed at the low
+    offsets that the windows from 208 s later reject. The straddle is now
+    judged at the offsets surviving every window that starts at the first
+    race point (R120 amended)."""
+
+    GUN, FIN = 200, 1000
+
+    def attack(self, watts, change=True):
+        pki = sim.make_pki()
+
+        def setup(w):
+            if change:
+                r = w.riders["E1"]
+                w.at_time(209, lambda: r.device.change(r.device_at(),
+                                                       left_gain=10100))
+        return race([sim.RiderSpec("E1", identity=pki.device(),
+                                   up={"delay_s": 2.0},
+                                   legacy={"tamper": spike(watts, 208.0,
+                                                           209.75)})],
+                    gun=self.GUN, finish=self.FIN, pki=pki,
+                    run=self.FIN + 200, setup=setup).receipt("E1")
+
+    def test_control_without_the_change_is_a_mismatch(self):
+        rc = self.attack(2100, change=False)
+        self.assertEqual(boundary(rc, "start")["verdict"], srv.V_MISMATCH)
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R120_a_settings_change_buys_no_spv_eligible_spike(self):
+        rc = self.attack(2100)                         # +3.2 kJ in 1.75 s
+        self.assertEqual(boundary(rc, "start")["verdict"], srv.V_MISMATCH)
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R120_a_settings_change_buys_no_spv_large_spike(self):
+        rc = self.attack(30000)                        # +52 kJ in 1.75 s
+        self.assertEqual(boundary(rc, "start")["verdict"], srv.V_MISMATCH)
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
 
 
 if __name__ == "__main__":
