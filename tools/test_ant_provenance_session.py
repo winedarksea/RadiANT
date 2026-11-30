@@ -955,6 +955,50 @@ class EchoStarvation(unittest.TestCase):
         self.assertEqual(kinds, [echo, tch, echo, tch, echo, tch, tch])
 
 
+class SetTFlood(unittest.TestCase):
+    """R144 (the 7a security re-check's MEDIUM 1, probe_beat.py's set T
+    rows): a slot holds one queued T-change notice, and set T frames count
+    toward the per-slot keepalive limit. The other slot's close is then held
+    back by at most one T-change notice's four copies per set T accepted
+    after it (R146: a set T stream at the limit is a jamming-equivalent
+    residual)."""
+
+    setUp = EchoStarvation.setUp
+
+    def burst(self, n, dt=10):
+        for k in range(n):
+            self.r.rx(self.b.control(SET_T, k + 1, (k + 3) & 15,
+                                     t_code=2 + (k & 1)), dt=dt + k)
+
+    def test_one_queued_t_change_notice_per_slot(self):
+        r = self.r
+        self.burst(3)
+        tch = [q for q in r.tr.queue if q.slot == 1 and q.kind == "t_change"]
+        self.assertEqual(len(tch), 1)
+        self.assertEqual((tch[0].copies, tch[0].sent), (4, 0))
+        self.assertEqual(tch[0].page, r.session(1).last_reply[0], "the newest")
+        self.assertEqual(len(r.events("t_change_replaced")), 2)
+
+    def test_set_t_frames_count_toward_the_keepalive_limit(self):
+        r = self.r
+        self.burst(6, dt=10)          # one instant's worth: burst 4
+        self.assertEqual(r.tr.keepalive_dropped[1], 2)
+        self.assertEqual(r.session(1).n_last, 4)
+
+    def test_a_set_t_burst_holds_the_others_close_back_by_one_notice(self):
+        """Slot 0's close alone is out in 28 pages (echo and final 3 each,
+        22 frames); beside a burst of four set T on slot 1 it is out within
+        28 + 4, where each set T used to add its own four copies (45)."""
+        r = self.r
+        self.burst(4)
+        r.rx(self.a.control(CLOSE, 1, 2), dt=50)
+        m = r.mark()
+        for _ in range(28 + 4):
+            r.step()
+        self.assertEqual(r.tr.closes[0].pending, set())
+        self.assertEqual([notice_type(p) for p in r.sent(m)].count(1), 4)
+
+
 class Lifetime(unittest.TestCase):
     """12.1.10 session lifetime: 300 s idle, 8 h, the terminal notice and
     the slot it holds."""
