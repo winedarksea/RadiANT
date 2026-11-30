@@ -3212,10 +3212,11 @@ class TestFixRound7NoSignedClose(Base):
         self.assertFalse(rc["origin"]["scored_power_verified"])
 
     def test_R148_after_the_close_hold_the_receipt_is_final(self):
-        """400 s after the close was sent the hold has passed: final, and
+        """700 s after the close was sent even a close held by the relay
+        until the session's idle timeout would be past its hold: final, and
         still neither eligible nor scored power verified."""
         rc = excursion_ride(up=close_frames(), excursion=False, tight=False,
-                            run=1100)
+                            run=1400)
         self.assertIs(rc["calibration"]["sessions"][0].get("close_due"),
                       False)
         self.assertFalse(rc["preliminary"])
@@ -3432,6 +3433,16 @@ class TestFixRound7bR148Clarified(Base):
         # Control: no dev_norm limit, the value is not needed.
         self.assertTrue(rcs[False]["eligibility"]["eligible"],
                         rcs[False]["eligibility"])
+
+    def test_R148c_a_close_held_by_the_relay_could_still_come(self):
+        """450 s after the close was sent: past a hold counted from the
+        send, but a relay may hold the close until the session's idle
+        timeout, and the device then holds it 5 min. Still preliminary."""
+        rc = excursion_ride(up=close_frames(), excursion=False, tight=False,
+                            run=1150)
+        self.assertTrue(rc["calibration"]["sessions"][0]["close_due"])
+        self.assertTrue(rc["preliminary"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
 
 
 if __name__ == "__main__":

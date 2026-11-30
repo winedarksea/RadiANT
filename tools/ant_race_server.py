@@ -3180,11 +3180,15 @@ class _Judge:
     def unclosed(self) -> dict:
         """R148: the sessions with a verified opening statement and no
         verified signed close that cover race time (race_cover), as
-        {index: a close is still due}. A close is still due while the
-        session is live and either has not been sent its close or the
-        close hold (5 min from signing, which follows the last send) has
-        not passed since the last send."""
-        st = self.st
+        {index: a close is still due}. R148 (clarified c): a close is due
+        while the session is live and either has not been sent its close,
+        or the device's close hold could still be running: the hold
+        (5 min from signing) counted from the latest moment the device
+        could have signed, the last close send plus the allowed relay hold
+        (the device's idle timeout and the server's idle margin: a close
+        held longer finds the session expired), plus a margin of the
+        larger of close_retry_s and the round trip."""
+        st, p = self.st, self.p
         cover = self.race_cover()
         out = {}
         for r in st.sessions:
@@ -3196,7 +3200,8 @@ class _Judge:
             sent = [x for x in (r.close_sent_at, r.close_repeat_at)
                     if x is not None]
             hold_end = 0 if not sent else \
-                max(sent) + ver.CLOSE_HOLD_US + st.rt_us
+                max(sent) + (IDLE_S + p.idle_margin_s) * US + \
+                ver.CLOSE_HOLD_US + max(p.close_retry_s * US, st.rt_us)
             out[r.index] = live and (not sent or self.now < hold_end)
         return out
 
