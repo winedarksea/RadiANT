@@ -450,17 +450,23 @@ def make_power_scheduled(r: sim.Rider) -> list:
 # ── The honest-ride corpus (case 24) ───────────────────────────────────────
 
 CORPUS_GUN_S = 240.0     # FE-C under 1 Hz commands opens in about 140 s
-CORPUS_SEEDS = tuple(range(1, 21))       # 20 rides of one hour: 20 ride-h
-CORPUS_RACE_S = 3600.0
+CORPUS_SOURCES = ("trainer", "fec", "crank")
+CORPUS_LOSSES = ("scattered", "crossings", "clusters")
+CORPUS_KINDS = ("steady", "intervals")
+# One ride per source x loss model x effort kind: 18 rides of 70 min each,
+# 21 ride-hours.
+CORPUS_SEEDS = tuple(range(len(CORPUS_SOURCES) * len(CORPUS_LOSSES) *
+                           len(CORPUS_KINDS)))
+CORPUS_RACE_S = 4200.0
 
 
-def corpus_profile(rng, kind):
+def corpus_profile(rng, kind, race_s=CORPUS_RACE_S):
     """(power(t), cadence(t), sprint_ends, coasts) for one honest ride."""
     base = rng.randrange(170, 290)
     segs = []                                  # (start, end, watts)
     sprints, coasts = [], []
     t = CORPUS_GUN_S + rng.uniform(60, 240)
-    end = CORPUS_GUN_S + CORPUS_RACE_S - 60
+    end = CORPUS_GUN_S + race_s - 60
     while t < end:
         pick = rng.random()
         if kind == "steady":
@@ -499,27 +505,32 @@ def corpus_profile(rng, kind):
 
 
 def corpus_ride_spec(seed):
-    """The deterministic description of honest ride `seed`."""
+    """The deterministic description of honest ride `seed`: its source,
+    loss model and effort kind are the seed's own combination (each of
+    the 18 appears once); delay, loss level and slots come from its seeded
+    generator, with two slots on every third ride."""
     rng = random.Random(0x24_0000 + seed)
-    source = ("trainer", "fec", "crank")[seed % 3]
-    kind = ("steady", "intervals")[(seed // 3) % 2]
-    loss_model = ("scattered", "crossings", "clusters")[(seed // 2) % 3]
+    source = CORPUS_SOURCES[seed % 3]
+    loss_model = CORPUS_LOSSES[(seed // 3) % 3]
+    kind = CORPUS_KINDS[(seed // 9) % 2]
     scattered = rng.uniform(0.05, 0.08)
     delay = rng.choice((0.02, 0.05, 0.1, 0.25))
-    slots = 2 if seed % 4 == 0 else 1
+    slots = 2 if seed % 3 == (seed // 3) % 3 else 1
     return {"seed": seed, "source": source, "kind": kind,
             "loss": loss_model, "scattered": round(scattered, 4),
             "delay_s": delay, "slots": slots}
 
 
-def run_corpus_ride(seed, thresholds=(300, 60)):
-    """Ride one honest hour; return its outcome under each eligibility
+def run_corpus_ride(seed, thresholds=(300, 60), spec=None,
+                    race_s=CORPUS_RACE_S):
+    """Ride one honest race; return its outcome under each eligibility
     threshold (the receipt is a pure function of what the server holds, so
-    the lower threshold is judged on the same ride)."""
-    d = corpus_ride_spec(seed)
+    the lower threshold is judged on the same ride). `spec` overrides the
+    corpus description of `seed` (a named ride outside the corpus)."""
+    d = spec or corpus_ride_spec(seed)
     rng = random.Random(0x24_1000 + seed)
     kind = "steady" if d["kind"] == "steady" else "intervals"
-    power, cadence, sprints, coasts = corpus_profile(rng, kind)
+    power, cadence, sprints, coasts = corpus_profile(rng, kind, race_s)
     if d["loss"] == "scattered":
         loss = sim.Loss(seed=seed, scattered=d["scattered"])
     elif d["loss"] == "crossings":
@@ -538,7 +549,7 @@ def run_corpus_ride(seed, thresholds=(300, 60)):
                  power=power, loss=loss, delay_s=d["delay_s"],
                  up={"jitter_s": jitter}, down={"jitter_s": jitter},
                  connect_s=1.0)
-    end = CORPUS_GUN_S + CORPUS_RACE_S
+    end = CORPUS_GUN_S + race_s
 
     def setup(w):
         r = w.riders["A"]
@@ -554,7 +565,7 @@ def run_corpus_ride(seed, thresholds=(300, 60)):
              policy=policy, tail=150 if d["slots"] == 2 else TAIL_S,
              seed=seed)
     out = dict(d)
-    hours = CORPUS_RACE_S / 3600
+    hours = race_s / 3600
     for th in thresholds:
         w.server.p = dataclasses.replace(policy, eligibility_threshold_s=th)
         r = receipt(w)
@@ -1745,11 +1756,13 @@ class Case24HonestRideGate(unittest.TestCase):
     lower threshold would cost. Also reported: how many honest rides exceed
     the coverage cap or the excluded-span cap."
 
-    Corpus: 20 seeded one-hour races (20 ride-hours): time-synchronous
-    trainers on 0x0B, FE-C trainers on the five-message group with 1 Hz
-    commands, crank-event power meters; steady and interval profiles with
-    sprints and coasts; relay delays 20-250 ms each way with jitter; one
-    and two session slots. The gate: every ride eligible at the reference
+    Corpus: 18 seeded 70-minute races (21 ride-hours), one for each
+    combination of source (time-synchronous trainer on 0x0B, FE-C trainer
+    on the five-message group with 1 Hz commands, crank-event power meter),
+    loss model (the three above, scattered at a seeded 5-8 % and 5 % under
+    the clustered models) and effort kind (steady, intervals with sprints
+    and coasts); relay delays 20-250 ms each way with jitter; one and two
+    session slots. The gate: every ride eligible at the reference
     threshold. The two on-air hours are hardware (phase C, package 7b)."""
 
     results = None
@@ -1763,41 +1776,45 @@ class Case24HonestRideGate(unittest.TestCase):
     def test_corpus_covers_the_design(self):
         res = self.corpus()
         self.assertGreaterEqual(len(res) * CORPUS_RACE_S / 3600, 20)
-        self.assertEqual({o["source"] for o in res},
-                         {"trainer", "fec", "crank"})
-        self.assertEqual({o["loss"] for o in res},
-                         {"scattered", "crossings", "clusters"})
-        self.assertEqual({o["kind"] for o in res}, {"steady", "intervals"})
-        self.assertEqual({o["slots"] for o in res}, {1, 2})
+        every = {(a, b, c) for a in CORPUS_SOURCES for b in CORPUS_LOSSES
+                 for c in CORPUS_KINDS}
+        self.assertEqual(len(every), 18)
+        self.assertEqual({(o["source"], o["loss"], o["kind"]) for o in res},
+                         every)
+        self.assertEqual({(o["source"], o["slots"]) for o in res},
+                         {(a, n) for a in CORPUS_SOURCES for n in (1, 2)})
+        self.assertTrue(all(0.05 <= o["scattered"] <= 0.08 for o in res))
 
-    # Corpus rides that lose eligibility today: findings for phase B, each
-    # named. A ride not listed here that loses eligibility fails the test.
-    KNOWN = {
-        7: "FE-C, 1 Hz commands, 6 % scattered loss: the opening statement "
-           "is lost at the RESEND cap, the second open completes after the "
-           "gun and a later statement is lost the same way, so the entrant "
-           "is ready 474 s after the gun: 400 s not covered, coverage "
-           "insufficient (12.2.6, R154)",
-    }
-
-    def test_honest_rides_eligible_but_known_findings(self):
+    def test_no_honest_ride_loses_eligibility(self):
         res = self.corpus()
         report(res)
-        lost = {o["seed"]: o[300]["reasons"] for o in res
-                if not o[300]["eligible"]}
-        self.assertLessEqual(set(lost), set(self.KNOWN), lost)
-        self.assertFalse([o["seed"] for o in res
-                          if o[300]["excluded_over_cap"]])
-
-    @unittest.expectedFailure
-    def test_no_honest_ride_loses_eligibility(self):
-        """FINDING (case 24 gate, goal gate 3 'tolerant of real loss'):
-        see KNOWN. The design's target is that no honest ride loses
-        eligibility."""
-        res = self.corpus()
         lost = [(o["seed"], o[300]["reasons"]) for o in res
                 if not o[300]["eligible"]]
         self.assertEqual(lost, [])
+        self.assertFalse([o["seed"] for o in res
+                          if o[300]["coverage_insufficient"]])
+        self.assertFalse([o["seed"] for o in res
+                          if o[300]["excluded_over_cap"]])
+
+    # Round 0's corpus ride 7, kept by name: an honest FE-C hour under
+    # 1 Hz commands at 7.1 % scattered loss.
+    FEC_LATE = {"seed": 7, "source": "fec", "kind": "steady",
+                "loss": "scattered", "scattered": 0.0714, "delay_s": 0.02,
+                "slots": 1}
+
+    @unittest.expectedFailure
+    def test_honest_fec_ride_opened_in_warm_up(self):
+        """FINDING (case 24 gate, goal gate 3 'tolerant of real loss';
+        12.2.6, R154; phase B). The rider connects 239 s before the gun.
+        The opening statement is lost at the RESEND cap (resend_cap 4), the
+        second open completes after the gun, and a later statement is lost
+        the same way, so the entrant is ready 474 s after the gun: 400 s
+        not covered, coverage insufficient, NOT eligible. Case 27 shows the
+        same carriage losing 2 of 3 statement fetches at the object
+        timeout."""
+        o = run_corpus_ride(7, thresholds=(300,), spec=self.FEC_LATE,
+                            race_s=3600.0)
+        self.assertTrue(o[300]["eligible"], o[300]["reasons"])
 
     @unittest.skip("deferred to phase C (7b): at least two honest on-air "
                    "hours in this room against same-window controls")
@@ -1815,10 +1832,16 @@ def report(res) -> None:
         spv_n = sum(1 for o in res if o[th]["spv"])
         cov = sum(1 for o in res if o[th]["coverage_insufficient"])
         exc = sum(1 for o in res if o[th]["excluded_over_cap"])
+        # 'Effort not verified' counts windows shorter than the threshold
+        # that failed (12.2.7: standing unchanged). At 60 s the windows of
+        # 64 s and longer are judged on sustained excess instead, so the
+        # count falls; what the lower threshold costs is the eligibility
+        # column.
         lines.append("race corpus %.0f ride-h, threshold %d s: %d/%d lose "
-                     "eligibility, %.2f 'effort not verified' windows per "
-                     "hour, %d/%d scored power verified, %d over the "
-                     "coverage cap, %d over the excluded-span cap"
+                     "eligibility, %.2f 'effort not verified' windows "
+                     "(below the threshold) per hour, %d/%d scored power "
+                     "verified, %d over the coverage cap, %d over the "
+                     "excluded-span cap"
                      % (hours, th, lost, len(res), env, spv_n, len(res),
                         cov, exc))
     if os.environ.get("RADIANT_RACE_CORPUS_REPORT"):
