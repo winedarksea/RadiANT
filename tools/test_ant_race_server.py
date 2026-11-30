@@ -2845,6 +2845,26 @@ class TestFixRound6Decisive(Base):
         self.assertEqual(d["verdict"], srv.V_RESOLUTION)
         self.assertTrue(any("required T" in c for c in d["cause"]))
 
+    def test_R139_the_required_T_covers_the_finish_straddle_interval(self):
+        """The finish-side twin (round-6 conformance LOW 1): the required
+        T has lapsed at the first point after the window's end, the far
+        point of its finish straddle."""
+        from unittest import mock
+        w = line_ride(decisive=[(500, 800, 1)])
+        orig = srv._Judge.chains
+
+        def chains(judge):
+            cs = orig(judge)
+            for c in cs:
+                ka = judge.first_after(c.points, srv_s(800))
+                c.points[ka].t_code = 3
+            return cs
+        with mock.patch.object(srv._Judge, "chains", chains):
+            rc = w.receipt("E1")
+        d = rc["decisive"][0]
+        self.assertEqual(d["verdict"], srv.V_RESOLUTION)
+        self.assertTrue(any("required T" in c for c in d["cause"]))
+
 
 class TestFixRound6LineResiduals(Base):
     """R140 (accepted residual for M1): the far-side move across a gun,
@@ -2894,6 +2914,37 @@ class TestFixRound6Source(Base):
         st = boundary(rc, "start")
         self.assertEqual(st["source"], srv.V_UNVERIFIED_SOURCE)
         self.assertEqual(st["verdict"], srv.V_UNVERIFIED_SOURCE)
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R141_a_foreign_channel_at_an_intermediate_line_marks_the_segment(
+            self):
+        """Segment level (round-6 conformance LOW 2): the scored samples
+        between the 600 s line and the first point certainly after it, the
+        race side of the second segment's start straddle, relabelled as
+        device 4242. The segment's own span starts at that point, so only
+        its straddle sees them: the segment row is "unverified source"."""
+        w = line_ride(lines=[600])
+        rc0 = w.receipt("E1")
+        self.assertEqual(rc0["segments"][1]["verdict"], srv.V_VERIFIED)
+        j = srv._Judge(w.server, w.entrant("E1"), w.now)
+        pts = j.chains()[0].points
+        a = srv_s(600)
+        b = pts[j.first_after(pts, a)].place("lo")
+        fs = w.entrant("E1").feed
+        keep = fs.samples
+        alien = pv.Channel(4242, 0x0B, 5)
+        # Only samples ending by b: none reaches the segment's own span.
+        fs.samples = [(t0, t1, w_, fr, alien if a < t1 <= b else ch)
+                      for t0, t1, w_, fr, ch in keep]
+        try:
+            rc = w.receipt("E1")
+        finally:
+            fs.samples = keep
+        seg = rc["segments"][1]
+        self.assertEqual(seg["from_us"], a)
+        self.assertEqual(seg["straddles"][0]["verdict"],
+                         srv.V_UNVERIFIED_SOURCE)
+        self.assertEqual(seg["verdict"], srv.V_UNVERIFIED_SOURCE)
         self.assertFalse(rc["origin"]["scored_power_verified"])
 
 
