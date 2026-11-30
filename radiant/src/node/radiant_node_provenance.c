@@ -24,6 +24,7 @@
 #include <radiant/radiant_node_nvm.h>
 #include <radiant/radiant_node_provenance.h>
 #include <radiant/radiant_sec.h>
+#include <radiant/radiant_sec_prov_session.h>
 #include <radiant/radiant_sec_provenance.h>
 #include <radiant/radiant_sec_provenance_crypto.h>
 
@@ -157,6 +158,49 @@ void radiant_sec_prov_port_slot_open(uint32_t now_ms, uint8_t slot)
 	if (fn != NULL) {
 		fn(now_ms, slot);
 	}
+}
+
+static radiant_node_provenance_session_signed_fn session_signed_fn;
+HANDLER_SWAP(session_signed_fn, radiant_node_provenance_session_signed_fn, session_signed_fn)
+
+void radiant_sec_prov_port_session_signed(uint32_t now_ms, uint8_t slot,
+					  const uint8_t manifest[RADIANT_SEC_PROV_MANIFEST_BYTES],
+					  uint8_t t_code)
+{
+	radiant_node_provenance_session_signed_fn fn = session_signed_fn;
+
+	if (fn != NULL) {
+		fn(now_ms, slot, manifest, t_code);
+	}
+}
+
+static radiant_node_provenance_session_poll_fn session_poll_fn;
+HANDLER_SWAP(session_poll_fn, radiant_node_provenance_session_poll_fn, session_poll_fn)
+
+void radiant_sec_prov_port_session_poll(uint32_t now_ms)
+{
+	radiant_node_provenance_session_poll_fn fn = session_poll_fn;
+
+	if (fn != NULL) {
+		fn(now_ms);
+	}
+}
+
+static void use_session_fn(void *arg)
+{
+	bool on = *(bool *)arg;
+
+	session_ctl_fn = on ? radiant_sec_prov_session_ctl : NULL;
+	ctl_dup_fn = on ? radiant_sec_prov_session_is_duplicate : NULL;
+	slot_open_fn = on ? radiant_sec_prov_session_slot_open : NULL;
+	close_expired_fn = on ? radiant_sec_prov_session_close_expired : NULL;
+	session_signed_fn = on ? radiant_sec_prov_session_signed : NULL;
+	session_poll_fn = on ? radiant_sec_prov_session_poll : NULL;
+}
+
+void radiant_node_provenance_use_session_layer(bool on)
+{
+	locked(use_session_fn, &on);
 }
 
 /* ── The worker ────────────────────────────────────────────────────────── */
