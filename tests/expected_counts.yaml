@@ -391,7 +391,10 @@ min_scenarios: 37
 # 2026-11-30: 15030 (bluefin pv9h): provenance 9 (the treadmill), +12
 # radiant.unit.provenance and +6 radiant.unit.provenance_psa (see their
 # notes); no other scenario moved.
-min_testcases: 15030
+# 2026-11-30: 15036 (bluefin pv9i): provenance 9 fix round 1, +3
+# radiant.unit.provenance and +3 radiant.unit.provenance_psa (see their
+# notes); no other scenario moved.
+min_testcases: 15036
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -843,7 +846,10 @@ min_cases.smart_trainer.glue: 37
 # distance update and class 3 configuration (6) and the glue on a treadmill
 # FE-C master (6: intercept, certificate, statement, idle, F4/F5 under
 # Zwift-rate commands, a session).
-min_cases.radiant.unit.provenance: 1630
+# 2026-11-30: 1633 (pv9i): +3, provenance 9 fix round 1 - test_prov_treadmill.c:
+# the reported-speed kind per source (2, R153) and the legacy distance
+# tracking the signed one (1, R151).
+min_cases.radiant.unit.provenance: 1633
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. One
@@ -861,4 +867,6 @@ min_cases.radiant.unit.provenance: 1630
 # loss rides, session control, set T, closes, ends, notices).
 # 2026-11-30: 1514 (pv9h): +6, provenance 9 - test_prov_treadmill.c's
 # kernel-free suite (its node suite needs the fake crypto, as 6b's).
-min_cases.radiant.unit.provenance_psa: 1514
+# 2026-11-30: 1517 (pv9i): +3, provenance 9 fix round 1, as
+# radiant.unit.provenance (R153 per source, R151).
+min_cases.radiant.unit.provenance_psa: 1517
