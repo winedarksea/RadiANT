@@ -127,6 +127,9 @@ V_DENIED = "verification denied"
 V_REVOKED = "revoked"
 V_CLOCK = "clock out of policy"
 V_NO_CLOSURE = "no closure"
+# R150: classes that carry no dev_norm (class 3, time and distance, always
+# reports it unavailable); a dev_norm limit does not apply to them.
+NO_DEV_NORM_CLASSES = (pv.CLASS_TREADMILL,)
 V_LATE_CLOSE = "late close"     # R148 (f): after the device-hold bound
 V_UNSCORED = "unscored"            # (S5) R42/R44: ineligible, never a pass
 V_PENDING = "pending"              # the feed has not reached the window yet
@@ -3338,7 +3341,10 @@ class _Judge:
                 continue
             if vs.close is not None:
                 t = vs.close.statement.tail
-                if rng is None:
+                cls = vs.close.statement.manifest.cls
+                if rng is None or cls in NO_DEV_NORM_CLASSES:
+                    # R150: a dev_norm limit applies only to classes that
+                    # carry dev_norm.
                     v = "eligible"
                 elif t.dev_norm_low != pv.DEV_NORM_UNAVAILABLE and \
                         not (rng[0] <= t.dev_norm_low and
