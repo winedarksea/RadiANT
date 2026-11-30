@@ -2831,5 +2831,28 @@ class TestFixRound6Decisive(Base):
         self.assertTrue(any("required T" in c for c in d["cause"]))
 
 
+class TestFixRound6LineResiduals(Base):
+    """R140 (accepted residual for M1): the far-side move across a gun,
+    finish or intermediate line is reported per line and per segment as
+    far_max_j. Ported from the round-5 security review's SegmentLineDrop,
+    which asserted "not verified": under R140 the segment stays verified
+    and its reported bound covers the energy moved."""
+
+    def test_R140_a_segments_far_max_bounds_the_moved_energy(self):
+        w = line_ride(drop=(578, 603), lines=[600, 660])
+        rc, gain = moved_receipt(w, (577, 599), (600.6, 603.4), 6000)
+        self.assertGreater(gain, 5900)
+        seg = rc["segments"][1]
+        self.assertEqual((seg["from_us"], seg["to_us"]),
+                         (srv_s(600), srv_s(660)))
+        self.assertGreaterEqual(seg["far_max_j"], gain)
+        res = {(r["line"], r["at"]): r["far_max_j"]
+               for r in rc["line_residuals"]}
+        self.assertGreaterEqual(res[("intermediate", srv_s(600))], gain)
+        self.assertEqual({k[0] for k in res},
+                         {"start", "intermediate", "finish"})
+        self.assertEqual(len(res), 4)
+
+
 if __name__ == "__main__":
     unittest.main()
