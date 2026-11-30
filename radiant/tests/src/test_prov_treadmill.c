@@ -228,7 +228,7 @@ static void t_hook(const struct radiant_profile_energy *e,
 }
 
 /* 12.1.5's time and distance column, in the record a verifier decodes: kind
- * 0, the belt gain at unity (factory), right gain 0xFFFF and crank 0xFF with
+ * 2 for the simulator's source 10 (ruling R153), the belt gain at unity (factory), right gain 0xFFFF and crank 0xFF with
  * status 2 for both, no calibration (state 0, age unavailable), dev_norm,
  * its threshold and the epoch reference at their fixed values, epoch 0 from
  * tick 0. The same column as examples.md's treadmill manifest, except its
@@ -237,7 +237,7 @@ static void t_hook(const struct radiant_profile_energy *e,
 ZTEST(prov_treadmill, test_cfg_is_the_time_and_distance_column)
 {
 	static const uint8_t want_settings[19] = {
-		0x00u, 0x10u, 0x27u, 0xFFu, 0xFFu, 0xFFu, 0x28u, 0x00u, 0xFFu, 0xFFu,
+		0x02u, 0x10u, 0x27u, 0xFFu, 0xFFu, 0xFFu, 0x28u, 0x00u, 0xFFu, 0xFFu,
 		0x80u, 0x00u, 0x80u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
 	};
 	static const uint8_t want_fw[8] = { 1u, 3u, 0u, 3u, 0x0Du, 0x0Cu, 0x0Bu, 0x0Au };
@@ -353,8 +353,47 @@ ZTEST(prov_treadmill, test_the_latch_takes_centimetres_at_each_boundary)
 		zassert_equal(tlatched[i].energy, 600u * (i + 1u), "E(B(%u)) = %u cm",
 			      (unsigned int)(i + 1u), tlatched[i].energy);
 		zassert_equal(tlatched[i].rule, RADIANT_PROFILE_PROV_RULE_UPDATE);
-		zassert_equal(tlatched[i].settings[RADIANT_PROFILE_PROV_SET_KIND], 0u);
+		zassert_equal(tlatched[i].settings[RADIANT_PROFILE_PROV_SET_KIND], 2u,
+			      "source 10 latches kind 2 (R153)");
 	}
+}
+
+/* Ruling R153 (R104 by analogy): the reported-speed kind follows the
+ * source and is fixed at boot. Source 10 (modelled from the motor command)
+ * signs kind 2, the setpoint reported in place of a measurement, whether or
+ * not the build is the simulator; source 9 (belt measured) signs kind 0. */
+ZTEST(prov_treadmill, test_kind_2_for_a_motor_modelled_source)
+{
+	struct treadmill_prov_params p = tparams();
+	struct prov_glue_cfg c;
+	uint8_t settings[19];
+
+	p.simulated = false;
+	treadmill_prov_cfg(&p, &c);
+	zassert_equal(c.prov.fields.source, 10u);
+	zassert_equal(c.prov.fields.reported_kind, 2u);
+	radiant_profile_energy_init(&tacc);
+	zassert_ok(radiant_profile_energy_start(&tacc, 0u));
+	zassert_ok(radiant_profile_prov_init(&tprov, &c.prov, &tacc));
+	radiant_profile_prov_settings_now(&tprov, 0u, settings);
+	zassert_equal(settings[RADIANT_PROFILE_PROV_SET_KIND], 2u);
+}
+
+ZTEST(prov_treadmill, test_kind_0_for_a_belt_measured_source)
+{
+	struct treadmill_prov_params p = tparams();
+	struct prov_glue_cfg c;
+	uint8_t settings[19];
+
+	p.source = RADIANT_PROFILE_PROV_SOURCE_TREADMILL_BELT;
+	treadmill_prov_cfg(&p, &c);
+	zassert_equal(c.prov.fields.source, 9u);
+	zassert_equal(c.prov.fields.reported_kind, 0u);
+	radiant_profile_energy_init(&tacc);
+	zassert_ok(radiant_profile_energy_start(&tacc, 0u));
+	zassert_ok(radiant_profile_prov_init(&tprov, &c.prov, &tacc));
+	radiant_profile_prov_settings_now(&tprov, 0u, settings);
+	zassert_equal(settings[RADIANT_PROFILE_PROV_SET_KIND], 0u);
 }
 
 ZTEST_SUITE(prov_treadmill, NULL, NULL, NULL, NULL, NULL);
@@ -623,6 +662,7 @@ ZTEST(prov_treadmill_node, test_statement_carries_centimetres)
 		      tm_e((uint64_t)tick * TICK));
 	zassert_true(cm > 0u);
 	zassert_mem_equal(o.b + 27, ((const uint8_t[]){ 0u, 0u, 0u, 0u }), 4u, "no sibling");
+	zassert_equal(o.b[31 + RADIANT_PROFILE_PROV_SET_KIND], 2u, "source 10 signs kind 2 (R153)");
 	zassert_equal(o.b[31 + RADIANT_PROFILE_PROV_SET_RGAIN], 0xFFu);
 	zassert_equal(o.b[31 + RADIANT_PROFILE_PROV_SET_CRANK], 0xFFu);
 	zassert_equal(o.b[31 + RADIANT_PROFILE_PROV_SET_DEV_NORM], 0x80u);

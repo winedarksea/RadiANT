@@ -587,6 +587,9 @@ config TREADMILL_PROVENANCE_SOURCE_MOTOR
 	  which ramps a modelled belt towards the commanded speed and
 	  measures nothing. The simulator also signs every statement negative
 	  (vouch bit 0, simulated: 12.1.4), whichever source is picked here.
+	  The reported-speed kind follows the source (ruling R153): 10 signs
+	  kind 2, the setpoint reported in place of a measurement; 9 signs
+	  kind 0, as measured.
 
 endchoice
 

@@ -77,7 +77,11 @@ void treadmill_prov_cfg(const struct treadmill_prov_params *p, struct prov_glue_
 
 	memset(out, 0, sizeof(*out));
 	c->cls = RADIANT_PROFILE_PROV_CLASS_TREADMILL;
-	c->fields.reported_kind = 0u;
+	/* Ruling R153: a speed modelled from the motor command is the setpoint
+	 * reported in place of a measurement (kind 2), fixed at boot like the
+	 * modelled trainer's (R104); a belt-measured speed is kind 0. */
+	c->fields.reported_kind =
+		(p->source == RADIANT_PROFILE_PROV_SOURCE_TREADMILL_MOTOR) ? 2u : 0u;
 	c->fields.left_gain = RADIANT_PROFILE_PROV_GAIN_UNITY;
 	c->fields.right_gain = RADIANT_PROFILE_PROV_GAIN_UNAVAILABLE;
 	c->fields.crank_length = RADIANT_PROFILE_PROV_CRANK_UNAVAILABLE;

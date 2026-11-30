@@ -83,8 +83,10 @@ struct treadmill_prov_params {
 /*
  * The glue configuration of a treadmill serving on FE-C (12.1.4, 12.1.5):
  * class 3; the source given, fixed (a change can never move it, R107);
- * vouch bit 0 as a floor when simulated, else 0; reported-speed kind 0 (as
- * measured: the reported speed is the belt's, never the commanded target);
+ * vouch bit 0 as a floor when simulated, else 0; reported-speed kind by the
+ * source, fixed at boot (ruling R153, R104 by analogy): 2 (the setpoint
+ * reported in place of a measurement) for source 10, modelled from the motor
+ * command - the simulator's - and 0 (as measured) for source 9, belt measured;
  * the belt gain at unity, factory; the time and distance column's fixed
  * values (no right gain, no crank length, status 2 for both; dev_norm,
  * its threshold and the epoch reference unavailable); no auto-zero and no
