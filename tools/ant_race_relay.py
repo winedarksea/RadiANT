@@ -342,6 +342,18 @@ class UsbLink(Link):
 # ── Command line ──────────────────────────────────────────────────────────
 
 
+def is_loopback(addr: str) -> bool:
+    """host:port names a loopback address (127.0.0.0/8, ::1, localhost)."""
+    import ipaddress
+    host = addr.rsplit(":", 1)[0].strip("[]")
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def _connect(addr: str, use_tls: bool, cafile):
     host, port = addr.rsplit(":", 1)
     sock = socket.create_connection((host, int(port)))
@@ -391,6 +403,11 @@ def main(argv=None) -> int:
     if not args.tls and not args.insecure_plaintext:
         ap.error("the connection token is a secret: use --tls (12.4.1), or "
                  "--insecure-plaintext on a bench loopback")
+    if not args.tls and not all(is_loopback(a) for a in
+                                (args.server, args.scorer) if a):
+        # R99: plaintext carries the secret token only over loopback.
+        ap.error("--insecure-plaintext is accepted for a loopback address "
+                 "only")
     with open(args.token_file, encoding="ascii") as f:
         token = bytes.fromhex(f.read().strip())
     specs = [parse_chan(c, i) for i, c in enumerate(args.chan)]
