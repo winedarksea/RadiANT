@@ -767,6 +767,115 @@ ZTEST(prov_glue, test_dev_norm_vouch_bit)
 	zassert_equal(prov.epoch_ref, 64);
 }
 
+/* Ruling R107: a simulator's vouch floor (bit 0) survives every change, and
+ * its fixed source never moves - the shell's `prov set vouch 0` and
+ * `prov set source 1` could otherwise make it sign positive, "measured"
+ * statements. */
+ZTEST(prov_glue, test_vouch_floor_and_fixed_source)
+{
+	static struct radiant_profile_prov_cfg c;
+	struct radiant_profile_prov_fields f;
+
+	c = base_cfg;
+	c.vouch_floor = RADIANT_PROFILE_PROV_VOUCH_SIMULATED;
+	c.source_fixed = true;
+	start(&c, 0u);
+	memset(&f, 0, sizeof(f));
+	f.vouch = 0u;
+	zassert_equal(radiant_profile_prov_change(&prov, 100u, &f, RADIANT_PROFILE_PROV_F_VOUCH),
+		      -EINVAL, "the floor cannot be cleared");
+	f.vouch = RADIANT_PROFILE_PROV_VOUCH_FAULT;
+	zassert_equal(radiant_profile_prov_change(&prov, 100u, &f, RADIANT_PROFILE_PROV_F_VOUCH),
+		      -EINVAL, "nor replaced by another bit");
+	f.vouch = RADIANT_PROFILE_PROV_VOUCH_SIMULATED | RADIANT_PROFILE_PROV_VOUCH_FAULT;
+	zassert_equal(radiant_profile_prov_change(&prov, 100u, &f, RADIANT_PROFILE_PROV_F_VOUCH),
+		      1, "bits above the floor still come and go");
+	zassert_equal(prov.f.vouch & RADIANT_PROFILE_PROV_VOUCH_SIMULATED,
+		      RADIANT_PROFILE_PROV_VOUCH_SIMULATED);
+	f.source = RADIANT_PROFILE_PROV_SOURCE_TRAINER_MEASURED;
+	zassert_equal(radiant_profile_prov_change(&prov, 200u, &f, RADIANT_PROFILE_PROV_F_SOURCE),
+		      -EPERM, "a fixed source never moves");
+	f.upstream = 1u;
+	zassert_equal(radiant_profile_prov_change(&prov, 200u, &f,
+						  RADIANT_PROFILE_PROV_F_UPSTREAM), -EPERM);
+	zassert_equal(prov.f.source, RADIANT_PROFILE_PROV_SOURCE_TRAINER_MODELLED);
+	zassert_equal(prov.epoch, 1u, "only the accepted change bumped");
+	/* A boot state that does not carry its own floor is refused. */
+	c.fields.vouch = 0u;
+	zassert_equal(radiant_profile_prov_init(&prov, &c, &acc), -EINVAL);
+	c.fields.vouch = 0x21u;
+	c.vouch_floor = 0x21u;
+	zassert_equal(radiant_profile_prov_init(&prov, &c, &acc), -EINVAL, "a reserved floor bit");
+	start(&base_cfg, 0u);
+}
+
+/* RADIANT_PROFILE_PROV_LATCH_WALK: a 12 h gap (21 600 boundaries) costs at
+ * most 8 latches at each latch point, and the last one is still exact. */
+ZTEST(prov_glue, test_long_gap_walk_is_bounded)
+{
+	const uint64_t gap = 12u * 3600u * S;
+	uint8_t man[54];
+
+	ride(0u, TICK, 100u);
+	zassert_equal(n_got, 1u);
+	/* Point 1: one update ending 12 h later (a coast, then one stroke). */
+	update(TICK + gap, 8192u, 300u, TICK + gap);
+	zassert_true(n_got - 1u <= RADIANT_PROFILE_PROV_LATCH_WALK, "%u latches",
+		     (unsigned int)(n_got - 1u));
+	zassert_equal(prov.last.tick, (uint32_t)((TICK + gap) >> 16));
+	zassert_equal(prov.last.energy, (TICK * 100u) / S + (8192u * 300u) / S,
+		      "the last boundary's E(B(n)) is exact");
+	zassert_equal(prov.next_n, ((TICK + gap) >> 16) + 1u);
+
+	/* Point 3: a statement 12 h after that, no update. */
+	n_got = 0u;
+	zassert_ok(radiant_profile_prov_manifest(&prov, TICK + 2u * gap + S, man, NULL));
+	zassert_true(n_got <= RADIANT_PROFILE_PROV_LATCH_WALK + 1u, "%u latches",
+		     (unsigned int)n_got);
+
+	/* Point 2, with a session open: 12 h of no updates, one transmit. */
+	n_got = 0u;
+	radiant_profile_prov_set_sessions_open(&prov, true);
+	radiant_profile_prov_transmit(&prov, TICK + 3u * gap);
+	zassert_true(n_got >= 1u && n_got <= RADIANT_PROFILE_PROV_LATCH_WALK, "%u latches",
+		     (unsigned int)n_got);
+	zassert_equal(prov.last.rule, RADIANT_PROFILE_PROV_RULE_TRANSMIT);
+
+	/* Point 4: a settings event 12 h later. */
+	n_got = 0u;
+	radiant_profile_prov_settings_event(&prov, TICK + 4u * gap);
+	zassert_true(n_got >= 1u && n_got <= RADIANT_PROFILE_PROV_LATCH_WALK);
+	zassert_equal(prov.last.tick, (uint32_t)((TICK + 4u * gap) >> 16));
+	/* The kept walk holds a tick divisible by 8, so every T code's
+	 * checkpoint tick is among the latches. */
+	zassert_false(prov.fault);
+}
+
+/* Ruling R109: the dev_norm in effect at a boundary is folded before a
+ * non-bumping sample overwrites it. */
+ZTEST(prov_glue, test_value_at_boundary_folded)
+{
+	struct radiant_profile_prov_hist h;
+
+	zassert_ok(radiant_profile_prov_dev_norm(&prov, 100u, 5));
+	ride(0u, TICK + 8192u, 100u);
+	zassert_equal(prov.last.tick, 1u);
+	/* 5 was in force at B(1); a sample of 3 replaces it after. */
+	zassert_ok(radiant_profile_prov_dev_norm(&prov, TICK + 9000u, 3));
+	radiant_profile_prov_latch_hist(&prov, &h);
+	zassert_equal(h.dn_low, 3);
+	zassert_equal(h.dn_high, 5, "the value at B(1) is in the fold since B(1)");
+}
+
+/* A triggered calibration has a method: 0 (none or unknown) is refused. */
+ZTEST(prov_glue, test_calibration_needs_a_method)
+{
+	zassert_equal(radiant_profile_prov_calibrate(&prov, 100u, RADIANT_PROFILE_PROV_CAL_NONE,
+						     true), -EINVAL);
+	zassert_equal(prov.epoch, 0u);
+	zassert_false(prov.cal_this_boot);
+}
+
 ZTEST_SUITE(prov_glue, NULL, NULL, glue_unit_before, glue_unit_after, NULL);
 
 /* ── apps/common/prov_glue.c against the node port ─────────────────────── */
@@ -888,6 +997,7 @@ static void glue_request(uint8_t ch, uint8_t op, uint8_t tid, uint8_t count,
 static void power_slots(struct radiant_profile_power *pw, uint32_t n)
 {
 	for (uint32_t i = 0u; i < n; i++) {
+		prov_glue_prefetch();
 		(void)radiant_profile_power_next(pw, 0u, gpages[i]);
 		radiant_profile_power_tx_result(pw, true);
 	}
@@ -986,6 +1096,7 @@ ZTEST(prov_glue_node, test_idle_identical_and_lockless)
 			zassert_ok(radiant_profile_energy_periodic(&nacc, 200u, node_clock_now() + i));
 		}
 		prov_glue_transmit();
+		prov_glue_prefetch();
 		(void)radiant_profile_power_next(&gpw, 0u, gpages[i]);
 		radiant_profile_power_tx_result(&gpw, true);
 		(void)radiant_profile_power_next(&gpw_ref, 0u, ref);
@@ -1033,6 +1144,7 @@ ZTEST(prov_glue_node, test_certificate_on_fec_slot3)
 	while (msg < ARRAY_SIZE(gpages)) {
 		uint8_t body[8];
 
+		prov_glue_prefetch();
 		if (radiant_profile_fec_tx_next(&gfec, body) == RADIANT_PROFILE_SLOT_IDLE) {
 			continue;
 		}
@@ -1062,6 +1174,71 @@ ZTEST(prov_glue_node, test_calibration_through_glue)
 	zassert_true(prov_glue_snapshot(&snap));
 	zassert_equal(snap.epoch, 1u);
 	zassert_equal(snap.f.cal_over_air, 1u);
+}
+
+/* The FE-C slot-3 claim runs under k_sched_lock() inside next(), where it
+ * must not block: it copies the page prov_glue_prefetch() fetched and takes
+ * no lock itself, so 30 messages with a page pending and no prefetch take
+ * no lock at all (on f5597a8d every available slot 3 took api_lock). With a
+ * prefetch per message, the certificate flows. */
+ZTEST(prov_glue_node, test_claim_never_takes_a_lock)
+{
+	static const uint8_t zero5[5];
+	struct radiant_profile_fec_tx_cfg cfg;
+	struct prov_glue_cfg c;
+	uint32_t takes;
+	bool seen = false;
+
+	prov_glue_unserve();
+	glue_cfg(&c, true);
+	zassert_ok(prov_glue_init(&c, &nacc));
+	zassert_ok(prov_glue_serve());
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.id.hw_revision = 1u;
+	cfg.id.manufacturer_id = 255u;
+	cfg.id.model_number = 1u;
+	cfg.id.sw_revision_main = 13u;
+	cfg.id.sw_revision_supplemental = RADIANT_PROFILE_COMMON_INVALID_U8;
+	cfg.id.serial_number = RADIANT_PROFILE_COMMON_INVALID_U32;
+	cfg.equipment_type = RADIANT_PROFILE_FEC_TYPE_TRAINER;
+	zassert_ok(radiant_profile_fec_tx_init(&gfec, &cfg));
+	zassert_ok(radiant_profile_fec_tx_set_ext(&gfec, &prov_glue_fec_ext));
+	glue_request(G_FEC_CH, RADIANT_SEC_PROV_OP_GET_CERT, 1u, 1u, zero5);
+	/* A page is pending and prefetched once; the claims after copy it
+	 * without a lock, and refused writes keep it pending. */
+	prov_glue_prefetch();          /* this step's page ... */
+	(void)radiant_profile_fec_tx_next(&gfec, gpages[0]);
+	radiant_profile_fec_tx_result(&gfec, false); /* ... refused: still pending */
+	takes = fake_ant_lock_takes;
+	for (uint32_t i = 1u; i < 30u; i++) {
+		(void)radiant_profile_fec_tx_next(&gfec, gpages[i]);
+		zassert_equal(fake_ant_lock_takes, takes, "next() took a lock at message %u",
+			      (unsigned int)i);
+		radiant_profile_fec_tx_result(&gfec, false);
+	}
+	for (uint32_t i = 30u; i < 60u; i++) {
+		prov_glue_prefetch();
+		(void)radiant_profile_fec_tx_next(&gfec, gpages[i]);
+		radiant_profile_fec_tx_result(&gfec, true);
+		seen = seen || is_prov(gpages[i]);
+	}
+	zassert_true(seen, "with the prefetch the certificate flows");
+}
+
+/* A certificate the write would refuse costs no channel: it is checked
+ * before serving stops and before the application is asked to close. */
+ZTEST(prov_glue_node, test_bad_certificate_refused_before_quiescing)
+{
+	uint8_t bad[120];
+
+	memcpy(bad, g_cert, sizeof(bad));
+	bad[0] = 2u; /* version 2: malformed */
+	zassert_not_equal(prov_glue_cert_write(bad), 0);
+	zassert_true(prov_glue_serving(), "still serving");
+	memcpy(bad, g_cert, sizeof(bad));
+	bad[24] ^= 0x01u; /* another key */
+	zassert_not_equal(prov_glue_cert_write(bad), 0);
+	zassert_true(prov_glue_serving(), "still serving");
 }
 
 ZTEST_SUITE(prov_glue_node, NULL, NULL, glue_node_before, glue_node_after, NULL);

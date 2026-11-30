@@ -83,8 +83,33 @@ extern "C" {
 /* Ruling R77: a calibration request within 10 s of the last calibration the
  * device performed performs none (it is answered with the stored result). */
 #define RADIANT_PROFILE_PROV_CAL_REPEAT     (10u * 32768u)
-/* 12.1.8 point 3: the signing wait is at most min(U, 1 s). */
+/* 12.1.8 point 3: the signing wait is at most min(U, 1 s). Ruling R106: a
+ * caller that polls (the node port's worker, every 20 ms) may overrun it by
+ * its scheduling granularity, never as far as the next boundary. */
 #define RADIANT_PROFILE_PROV_SIGN_WAIT_MAX  32768u
+
+/*
+ * The longest walk one event makes over crossed, unlatched boundaries. After
+ * a longer gap (a long coast, paused updates, a stall) only the LAST this
+ * many are latched; the ones before them are skipped, never latched with a
+ * value. That loses nothing a verifier can see: nothing changes state inside
+ * one walk (a change latches first), so every skipped latch would carry the
+ * same epoch as the first kept one (no state notice is lost), a slot keeps
+ * only its newest checkpoint anyway (12.3.7), and 8 = 2^3 boundaries always
+ * hold a tick divisible by every checkpoint interval (2^c, c = 0..3), so
+ * each open session still gets the checkpoint its T makes due. It bounds the
+ * work done under the caller's lock (apps/common/prov_glue.c: a spinlock)
+ * to 8 latches, whether or not a session is open. Every frozen latch vector
+ * walks at most 7.
+ */
+#define RADIANT_PROFILE_PROV_LATCH_WALK     8u
+
+/* Firmware id variants (12.1.5 byte 3 of the id; ruling R108): the one
+ * registry, so a blocklist entry for one image family never matches
+ * another. */
+#define RADIANT_PROFILE_PROV_VARIANT_TRAINER     1u
+#define RADIANT_PROFILE_PROV_VARIANT_POWER_METER 2u
+#define RADIANT_PROFILE_PROV_VARIANT_TREADMILL   3u  /* reserved (package 9) */
 
 /* Manifest offsets (12.1.5). */
 #define RADIANT_PROFILE_PROV_MAN_CLASS      0u
@@ -217,6 +242,10 @@ struct radiant_profile_prov_cfg {
 	uint32_t update_period;
 	uint8_t  firmware[RADIANT_PROFILE_PROV_FIRMWARE_BYTES]; /* 12.1.5 */
 	uint8_t  sibling[RADIANT_PROFILE_PROV_CHANNEL_BYTES];   /* zero: none */
+	/* Ruling R107: vouch bits no change can ever clear (a simulator sets
+	 * bit 0, simulated), and a source no change can move. */
+	uint8_t  vouch_floor;
+	bool     source_fixed;
 };
 
 /* One latched boundary: tick n, E(B(n)) and the manifest state, taken in
@@ -262,9 +291,15 @@ struct radiant_profile_prov_hooks {
 };
 
 /* R72 bins: changes since the last latched boundary, by the tick interval
- * they happened in. Two cover every case where at most one boundary is
- * crossed and unlatched; beyond that two bins merge, which can only widen
- * the fold (fail safe), never narrow it. */
+ * they happened in. Two are exact whenever at most one boundary is crossed
+ * and unlatched with changes on both sides of it. Beyond that two bins
+ * merge, and the merged bin is kept until the later interval is latched: the
+ * fold can then also hold values from BEFORE the last latched boundary, so
+ * radiant_profile_prov_latch_hist() and _statement_hist() are inexact in
+ * that case - wider, never narrower (no value since the boundary is lost).
+ * 12.1.11 asks for the exact range; the case needs non-bumping dev_norm
+ * samples in two or more unlatched intervals, which no simulator here has
+ * (their dev_norm is unavailable). Package 6b's G3. */
 #define RADIANT_PROFILE_PROV_HIST_BINS 2u
 
 struct radiant_profile_prov {
@@ -273,6 +308,8 @@ struct radiant_profile_prov {
 	uint32_t update_period;
 	uint8_t  firmware[RADIANT_PROFILE_PROV_FIRMWARE_BYTES];
 	uint8_t  sibling[RADIANT_PROFILE_PROV_CHANNEL_BYTES];
+	uint8_t  vouch_floor;         /* R107 */
+	bool     source_fixed;        /* R107 */
 
 	/* The measurement state (12.1.5, 12.1.8). */
 	struct radiant_profile_prov_fields f;
@@ -314,7 +351,8 @@ struct radiant_profile_prov {
  * -EINVAL for a configuration a verifier would reject as malformed (12.1.4,
  * 12.1.5): a class outside 1..3, a source its class does not permit, a
  * reserved vouch bit, a record whose sentinels and statuses disagree, a
- * treadmill whose fixed fields are not fixed, U outside 1 .. 2 s.
+ * treadmill whose fixed fields are not fixed, U outside 1 .. 2 s, a vouch
+ * floor with a reserved bit or one the boot vouch does not carry (R107).
  */
 int radiant_profile_prov_init(struct radiant_profile_prov *p,
 			      const struct radiant_profile_prov_cfg *cfg,
@@ -338,7 +376,8 @@ int radiant_profile_prov_update(struct radiant_profile_prov *p,
 				uint64_t now);
 
 /* Latch point 2: a transmit on the serving channel at `now`. Nothing while
- * no session is open (radiant_profile_prov_set_sessions_open()). */
+ * no session is open (radiant_profile_prov_set_sessions_open()). Like every
+ * latch, it walks at most RADIANT_PROFILE_PROV_LATCH_WALK boundaries. */
 void radiant_profile_prov_transmit(struct radiant_profile_prov *p, uint64_t now);
 
 /* Latch point 2's input: true from the signing of a session's opening
@@ -367,7 +406,8 @@ int radiant_profile_prov_manifest(struct radiant_profile_prov *p, uint64_t now,
  * vouch bit 2 follows dev_norm, and the epoch bumps (once per tick
  * boundary). Returns 1 when something changed, 0 when nothing did, -EINVAL
  * (nothing latched, nothing changed) for a value a verifier would reject as
- * malformed.
+ * malformed or one that clears a bit of the vouch floor, -EPERM for a
+ * source or upstream change when the source is fixed (R107).
  */
 int radiant_profile_prov_change(struct radiant_profile_prov *p, uint64_t now,
 				const struct radiant_profile_prov_fields *val,
@@ -384,7 +424,7 @@ int radiant_profile_prov_change(struct radiant_profile_prov *p, uint64_t now,
  * no setting, no bump: the device answers the request with that
  * calibration's stored result and performs none. So a nearby radio bumps the
  * epoch through calibration at most once per 10 s. (A request exactly 10 s
- * after is a new calibration.) -EINVAL for a reserved method.
+ * after is a new calibration.) -EINVAL for method 0 (none) or a reserved one.
  */
 int radiant_profile_prov_calibrate(struct radiant_profile_prov *p, uint64_t now,
 				   uint8_t method, bool over_air);
@@ -425,6 +465,15 @@ int radiant_profile_prov_close(struct radiant_profile_prov *p, uint64_t now,
  * and the state now. A session layer reads it when the opening statement's
  * signature completes and folds every later change from state_changed().
  * False (out zeroed) when no manifest has been produced this boot.
+ *
+ * THE CONTRACT (package 7a): the snapshot belongs to the LAST manifest
+ * produced. Read it at the opening statement's job finish, in the same
+ * api_lock hold as radiant_sec_prov_job_finish(), before anything can ask
+ * for another manifest - including the core's one immediate retry after a
+ * failed signature (ruling R83), whose manifest restarts the snapshot. Lock
+ * order for a caller of the glue: pw_lock (an application's) -> api_lock ->
+ * the glue's spinlock; the worker already holds api_lock when it asks for a
+ * manifest, so a session layer never takes pw_lock from there.
  */
 bool radiant_profile_prov_statement_hist(const struct radiant_profile_prov *p,
 					 struct radiant_profile_prov_hist *out);

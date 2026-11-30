@@ -37,6 +37,11 @@ static uint8_t serve_ch;
 static volatile bool ready;
 static volatile bool served;
 
+/* THE SLOT CLIENTS NEVER BLOCK (prov_glue.h): the page prov_glue_prefetch()
+ * peeked, under the spinlock, for the claim to copy. */
+static uint8_t pf_page[RADIANT_SEC_PROV_PAGE_BYTES];
+static bool    pf_valid;
+
 /* ── The latch hook (12.1.8 point 1) ───────────────────────────────────── */
 
 static void energy_hook(const struct radiant_profile_energy *e,
@@ -82,24 +87,69 @@ static int manifest_fn(uint8_t out[RADIANT_SEC_PROV_MANIFEST_BYTES], void *ctx)
 
 /* ── The slot clients ───────────────────────────────────────────────────── */
 
+void prov_glue_prefetch(void)
+{
+	uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES];
+	bool got = false;
+	k_spinlock_key_t key;
+
+	/* The hint first, with no lock: idle costs nothing. */
+	if (served && radiant_node_provenance_tx_pending()) {
+		got = radiant_node_provenance_tx_peek(page);
+	}
+	key = k_spin_lock(&lock);
+	pf_valid = got;
+	if (got) {
+		memcpy(pf_page, page, sizeof(pf_page));
+	}
+	k_spin_unlock(&lock, key);
+}
+
+/* The claim: a copy of the prefetched page, never a lock that blocks. The
+ * core keeps the page until it is committed (a peek consumes nothing). */
+static bool claim_copy(uint8_t *body)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+	bool got = pf_valid;
+
+	if (got) {
+		memcpy(body, pf_page, sizeof(pf_page));
+	}
+	k_spin_unlock(&lock, key);
+	return got;
+}
+
+static void sent_commit(bool transmitted)
+{
+	k_spinlock_key_t key;
+
+	/* A refused write leaves the page the core's to send again; the
+	 * commit checks the page it peeked is still the one held, so a page
+	 * replaced between the peek and the transmit is not accounted. Only
+	 * true commits (from the application's result(), outside any scheduler
+	 * lock): a false sent() comes from inside next() and takes no lock. */
+	if (!transmitted) {
+		return;
+	}
+	key = k_spin_lock(&lock);
+	pf_valid = false;
+	k_spin_unlock(&lock, key);
+	radiant_node_provenance_tx_commit();
+}
+
 /* Bicycle Power (12.3.12): the seam asks only on a slot C1, C2 and C4
- * permit; the core picks the page (12.3.8) and keeps it until committed. */
+ * permit; the core picks the page (12.3.8). */
 static bool pw_claim(uint32_t m, uint8_t *body, void *user)
 {
 	ARG_UNUSED(m);
 	ARG_UNUSED(user);
-	return radiant_node_provenance_tx_peek(body);
+	return claim_copy(body);
 }
 
 static void pw_sent(bool transmitted, void *user)
 {
 	ARG_UNUSED(user);
-	/* A refused write leaves the page the core's to send again; the
-	 * commit checks the page it peeked is still the one held, so a page
-	 * replaced between claim and transmit is not accounted. */
-	if (transmitted) {
-		radiant_node_provenance_tx_commit();
-	}
+	sent_commit(transmitted);
 }
 
 const struct radiant_profile_power_ext prov_glue_power_ext = {
@@ -114,16 +164,14 @@ const struct radiant_profile_power_ext prov_glue_power_ext = {
 static bool fec_claim(uint8_t *body, void *user)
 {
 	ARG_UNUSED(user);
-	return radiant_node_provenance_tx_peek(body);
+	return claim_copy(body);
 }
 
 static void fec_sent(const uint8_t *body, bool transmitted, void *user)
 {
 	ARG_UNUSED(body);
 	ARG_UNUSED(user);
-	if (transmitted) {
-		radiant_node_provenance_tx_commit();
-	}
+	sent_commit(transmitted);
 }
 
 const struct radiant_profile_fec_tx_ext prov_glue_fec_ext = {
@@ -340,7 +388,7 @@ bool prov_glue_settings_now(uint8_t out[RADIANT_PROFILE_PROV_SETTINGS_BYTES])
 
 /* ── Identity and certificate ──────────────────────────────────────────── */
 
-void prov_glue_firmware_id(const char *version, uint8_t variant,
+void prov_glue_firmware_id(const char *version, uint8_t variant, uint32_t build_id,
 			   uint8_t out[RADIANT_PROFILE_PROV_FIRMWARE_BYTES])
 {
 	uint32_t part[3] = { 0u, 0u, 0u };
@@ -363,7 +411,10 @@ void prov_glue_firmware_id(const char *version, uint8_t variant,
 	out[1] = (uint8_t)part[1];
 	out[2] = (uint8_t)part[2];
 	out[3] = variant;
-	/* out[4..7]: build id 0. */
+	out[4] = (uint8_t)build_id;
+	out[5] = (uint8_t)(build_id >> 8);
+	out[6] = (uint8_t)(build_id >> 16);
+	out[7] = (uint8_t)(build_id >> 24);
 }
 
 __weak int prov_glue_app_close_channels(void)
@@ -375,8 +426,19 @@ int prov_glue_cert_write(const uint8_t cert[RADIANT_SEC_PROV_CERT_BYTES])
 {
 	int rc;
 
+	uint8_t pub[RADIANT_SEC_PROV_PUB_C_BYTES];
+
 	if (cert == NULL) {
 		return -EINVAL;
+	}
+	/* Refuse a certificate the write would refuse anyway BEFORE anything
+	 * stops: a malformed one, or one for another key, costs no channel. */
+	rc = radiant_node_provenance_pubkey(pub);
+	if (rc == RADIANT_SEC_OK) {
+		rc = radiant_sec_prov_cert_check(cert, pub);
+	}
+	if (rc != RADIANT_SEC_OK) {
+		return rc;
 	}
 	prov_glue_unserve();
 	rc = prov_glue_app_close_channels();
