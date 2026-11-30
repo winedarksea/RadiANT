@@ -2926,6 +2926,15 @@ jobs:
       # FLASH CEILINGS RAISED, APPROVED BY THE OWNER 2026-11-29: the 7a
       # measurement plus 5 % (48 832 -> 54 168, 49 608 -> 54 952); the RAM
       # ceilings are unchanged.
+      # Re-measured after 7a's fix round 1 (R131 echo replacement and the
+      # turn after a keepalive echo, R132 pending replies and notices, the
+      # re-serve guard and the orphan-slot end, the session-layer nits),
+      # local builds:
+      #   nRF54L15:  +52 312 / +9 939   (flash +728; headroom 1 856 / 173)
+      #   nRF52840:  +53 052 / +9 088   (flash +724; headroom 1 900 / 128)
+      # RAM unchanged: the queue's start flag became the mark byte that also
+      # flags a keepalive echo, the turn bit sits in padding, and the pending
+      # replies are two more bits of the session's flags byte.
       - name: The provenance trainer row stays inside its ceilings
         env:
           SIZE: ${{ steps.binutils.outputs.size }}
