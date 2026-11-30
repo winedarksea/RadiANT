@@ -1158,7 +1158,14 @@ class TestFixRound1Placement(Base):
                 rider = w.riders["E1"]
                 self.assertGreaterEqual(
                     rider.boot_T / sim.HZ + fin[0]["to_d"] / 64, 1000)
-                self.assertTrue(all(x["verdict"] == srv.V_RESOLUTION
+                # R124 (fix round 5): the finish straddle's race side is
+                # judged inside every window that meets the line, so the
+                # windows ending at the last point carry the inflation and
+                # show it as a mismatch; every other window is resolution
+                # not met. None is verified.
+                self.assertTrue(all(x["verdict"] == srv.V_RESOLUTION or
+                                    (x["verdict"] in BAD and
+                                     x.get("straddle_excess_j"))
                                     for x in rc["windows"]))
                 self.assertTrue([x for x in rc["windows"] if
                                  "placement u" in x.get("cause", [])])
@@ -2181,6 +2188,261 @@ class TestFixRound4Eligibility(Base):
         self.assertFalse(rc["origin"]["scored_power_verified"])
         self.assertIn("not eligible",
                       rc["origin"]["not_scored_power_verified"])
+
+
+# ── fix round 5 (ruling R124) ──────────────────────────────────────────────
+
+
+def settings_changes(times):
+    """A setup changing a trainer setting (left gain, in policy) at each
+    of `times` (simulated seconds), alternating two values."""
+    def setup(w):
+        r = w.riders["E1"]
+        for n, t in enumerate(times):
+            w.at_time(t, lambda n=n: r.device.change(
+                r.device_at(), left_gain=10100 if n % 2 == 0 else 10000))
+    return setup
+
+
+class TestFixRound5StatementAsFirstRacePoint(Base):
+    """Round-4 security re-check (HIGH, R124): an honest-latency relay. The
+    rider changes a trainer setting 1 s before the gun, so the fetched
+    statement (tick 202 s) is the first point certainly inside the race and
+    the next point is the grid checkpoint at 208 s. Windows started only
+    at "the latest point at least L before" each end point, and no point
+    ever falls in [202+L, 208+L) on the 16 s grid, so the 6 s from 202 s
+    to 208 s was judged by the RIDE window alone, whose allowance grows
+    with the whole race. Windows are now anchored at every point, starting
+    and ending there. Without the change, the same spike is a gun straddle
+    mismatch and, in the 1 h race, a 300 s sustained excess."""
+
+    GUN = 200
+
+    def attack(self, watts, fin, change=True):
+        pki = sim.make_pki()
+        return race([sim.RiderSpec("E1", identity=pki.device(),
+                                   legacy={"tamper": spike(watts, 202.5,
+                                                           207.5)})],
+                    gun=self.GUN, finish=fin, pki=pki, run=fin + 200,
+                    setup=settings_changes([199] if change else []))
+
+    def test_control_without_the_change(self):
+        rc = self.attack(3000, 3800, change=False).receipt("E1")
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R124_800s_race_4kJ_in_5s_is_not_spv(self):
+        rc = self.attack(1000, 1000).receipt("E1")      # +4.1 kJ
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+        self.assertTrue(rc["window_coverage"]["holds"])
+
+    def test_R124_1h_race_15kJ_in_5s_is_ineligible(self):
+        rc = self.attack(3000, 3800).receipt("E1")      # +15.1 kJ
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+
+    def test_R124_a_window_of_every_length_starts_at_the_statement(self):
+        w = self.attack(250, 1000)                      # honest power
+        rc = w.receipt("E1")
+        j = srv._Judge(w.server, w.entrant("E1"), w.now)
+        pts = j.chains()[0].points
+        first = pts[j.first_after(pts, w.server.race.gun_us)]
+        self.assertEqual(first.kind, "stmt")
+        starts = {x["length"] for x in rc["windows"]
+                  if x["from_d"] == first.d}
+        self.assertLessEqual({16, 32, 64, 300}, starts)
+        self.assertTrue(rc["eligibility"]["eligible"])
+        self.assertTrue(rc["origin"]["scored_power_verified"],
+                        rc["origin"]["not_scored_power_verified"])
+
+
+def bare_judge(policy=None):
+    """A judge with only a policy: enough for the window plan."""
+    j = srv._Judge.__new__(srv._Judge)
+    j.p = policy or srv.RacePolicy()
+    return j
+
+
+def plain_points(seconds):
+    return [srv.Point("cp", 0, 0, round(s * 64), 0, 0, 0, None)
+            for s in seconds]
+
+
+class TestFixRound5WindowPlan(unittest.TestCase):
+    """R124 on the plan alone: every interval between consecutive race
+    points, for every window length, lies inside a window of that length,
+    over random point sets (a 16 s grid at a random phase, statements at
+    random ticks, lost checkpoints, a long gap)."""
+
+    def test_R124_every_interval_lies_in_a_window_of_every_length(self):
+        rng = random.Random(124)
+        j = bare_judge()
+        for n in range(200):
+            phase = rng.uniform(0, 16)
+            grid = [phase + 16 * x for x in range(rng.randrange(3, 90))]
+            grid = [t for t in grid if rng.random() > 0.08]
+            stmts = [rng.uniform(grid[0], grid[-1]) // 2 * 2
+                     for _ in range(rng.randrange(0, 6))]
+            if rng.random() < 0.5:
+                stmts.append(grid[0] - rng.choice((2, 4, 6, 10)))
+            if rng.random() < 0.3 and len(grid) > 8:
+                cut = rng.randrange(2, len(grid) - 4)
+                grid = grid[:cut] + grid[cut + rng.randrange(1, 10):]
+            secs = sorted(set(round(t, 4) for t in grid + stmts))
+            pts = plain_points(secs)
+            plan, lens, union = j.window_plan(pts)
+            judged = [(i, k, c) for k in plan for i, c in plan[k].items()]
+            self.assertEqual(j.window_coverage(pts, judged, lens, union,
+                                               []), [], (n, secs))
+            for i, k, _c in judged:
+                self.assertLess(i, k)
+
+    def test_R124_the_end_anchored_windows_alone_left_the_first_gap(self):
+        """The round-4 hole on the plan: a statement 6 s before the first
+        grid checkpoint. Only the ride window met it before."""
+        j = bare_judge()
+        pts = plain_points([202] + [208 + 16 * x for x in range(50)])
+        plan, lens, union = j.window_plan(pts)
+        old = []
+        for k in range(1, len(pts)):
+            for L in lens[k]:
+                cand = [i for i in range(k)
+                        if (pts[k].d - pts[i].d) / 64.0 >= L]
+                if cand:
+                    old.append((cand[-1], k, {L}))
+        holes = j.window_coverage(pts, old, lens, union, [])
+        self.assertTrue([h for h in holes if h.get("from_d") == pts[0].d])
+        judged = [(i, k, c) for k in plan for i, c in plan[k].items()]
+        self.assertEqual(j.window_coverage(pts, judged, lens, union, []),
+                         [])
+        firsts = {L for k in plan for i, c in plan[k].items() if i == 0
+                  for L in c}
+        self.assertLessEqual({16, 32, 64, 300}, firsts)
+
+    def test_R124_the_check_reports_a_missing_window(self):
+        j = bare_judge()
+        pts = plain_points([208 + 16 * x for x in range(30)])
+        plan, lens, union = j.window_plan(pts)
+        judged = [(i, k, c) for k in plan for i, c in plan[k].items()]
+        bds = [{"line": "start"}, {"line": "finish"}]
+        self.assertEqual(j.window_coverage(pts, judged, lens, union, bds),
+                         [])
+        less = [(i, k, c) for i, k, c in judged if not (i <= 7 < k)]
+        holes = j.window_coverage(pts, less, lens, union, bds)
+        self.assertIn({"length": 16, "from_d": pts[7].d,
+                       "to_d": pts[8].d}, holes)
+        self.assertEqual([h for h in holes if h["length"] == 16],
+                         [{"length": 16, "from_d": pts[7].d,
+                           "to_d": pts[8].d}])
+        less = [(i, k, c) for i, k, c in judged if i != 0]
+        holes = j.window_coverage(pts, less, lens, union, bds)
+        self.assertIn({"length": 16, "line": "start"}, holes)
+        less = [(i, k, c) for i, k, c in judged if k != len(pts) - 1]
+        holes = j.window_coverage(pts, less, lens, union, bds)
+        self.assertIn({"length": 16, "line": "finish"}, holes)
+
+
+class TestFixRound5FailClosed(Base):
+    """R124: the server asserts the invariant on every receipt; a violation
+    is an internal error that fails closed."""
+
+    def honest_ride(self, **kw):
+        pki = sim.make_pki()
+        return race([sim.RiderSpec("E1", identity=pki.device())], gun=200,
+                    finish=1000, run=1200, pki=pki, **kw)
+
+    def assert_fails_closed(self, rc):
+        self.assertFalse(rc["window_coverage"]["holds"])
+        self.assertIn("window coverage", rc["eligibility"]["energy"])
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertFalse(rc["origin"]["scored_power_verified"])
+        self.assertIn("window coverage",
+                      rc["origin"]["not_scored_power_verified"])
+
+    def test_R124_a_coverage_violation_fails_closed(self):
+        from unittest import mock
+        w = self.honest_ride()
+        rc = w.receipt("E1")
+        self.assertTrue(rc["window_coverage"]["holds"])
+        self.assertTrue(rc["origin"]["scored_power_verified"])
+        bad = [{"length": 16, "from_d": 0, "to_d": 1024}]
+        with mock.patch.object(srv._Judge, "window_coverage",
+                               return_value=bad):
+            self.assert_fails_closed(w.receipt("E1"))
+
+    def test_R124_an_unjudged_segment_fails_closed(self):
+        from unittest import mock
+
+        def setup(w):
+            w.server.race.lines = [sim.server_us(sim.counts(600))]
+        w = self.honest_ride(setup=setup)
+        rc = w.receipt("E1")
+        self.assertEqual(len(rc["segments"]), 2)
+        self.assertTrue(rc["origin"]["scored_power_verified"])
+        with mock.patch.object(srv._Judge, "segments", return_value=[]):
+            self.assert_fails_closed(w.receipt("E1"))
+
+
+def with_spike(samples, a_us, b_us, dw):
+    """The feed's samples with `dw` watts more scored, fresh, in [a, b):
+    what a scorer stream shaped by the rider can carry."""
+    out = []
+    for t0, t1, w_, fresh, ch in samples:
+        if t1 <= a_us or t0 >= b_us:
+            out.append((t0, t1, w_, fresh, ch))
+            continue
+        if t0 < a_us:
+            out.append((t0, a_us, w_, fresh, ch))
+        out.append((max(t0, a_us), min(t1, b_us), w_ + dw, True, ch))
+        if t1 > b_us:
+            out.append((b_us, t1, w_, fresh, ch))
+    return out
+
+
+def spiked_receipt(w, a_us, b_us, dw, eid="E1"):
+    """(receipt, extra race-span scored joules) with a spike injected into
+    the feed the server holds; the receipt is a pure function of it."""
+    fs = w.entrant(eid).feed
+    keep = fs.samples
+    fs.samples = with_spike(keep, a_us, b_us, dw)
+    try:
+        rc = w.receipt(eid)
+        a, b = w.server.race.gun_us, w.entrant(eid).finished
+        extra = srv.ScoredTrace(fs.samples, True).energy(a, b) - \
+            srv.ScoredTrace(keep, True).energy(a, b)
+    finally:
+        fs.samples = keep
+    return rc, extra
+
+
+class TestFixRound5FinishNoOffset(Base):
+    """R120 (amended), made reachable by R124: once the finish straddle's
+    race side is judged inside the windows ending at the last race point,
+    those windows can empty the alignment; the straddle is then judged at
+    no offset (a mismatch), never at the wider set before them."""
+
+    def test_R120_no_offset_left_at_the_finish_is_a_straddle_mismatch(self):
+        """The windows ending at the last race point fail at every offset
+        (a spike inside the last interval, clear of the finish line): the
+        finish straddle has no offset left and is a mismatch, never a
+        fall-back to a wider set (it was judged verified at the set before
+        those windows)."""
+        pki = sim.make_pki()
+        w = race([sim.RiderSpec("E1", identity=pki.device())], gun=200,
+                 finish=1000, run=1200, pki=pki)
+        self.assertEqual(boundary(w.receipt("E1"), "finish")["verdict"],
+                         srv.V_VERIFIED)
+        j = srv._Judge(w.server, w.entrant("E1"), w.now)
+        pts = j.chains()[0].points
+        k = j.last_before(pts, w.entrant("E1").finished)
+        mid = (pts[k - 1].place("hi") + pts[k].place("lo")) // 2
+        rc, extra = spiked_receipt(w, mid - 2 * US, mid + 2 * US, 3000)
+        self.assertGreater(extra, 10000)
+        fin = boundary(rc, "finish")
+        self.assertEqual(fin["verdict"], srv.V_MISMATCH)
+        self.assertEqual(fin["offsets"],
+                         "none survive the windows meeting the line")
+        self.assertFalse(rc["origin"]["scored_power_verified"])
 
 
 if __name__ == "__main__":
