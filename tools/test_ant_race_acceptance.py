@@ -1363,12 +1363,15 @@ class Case15DelayingRelay(unittest.TestCase):
 
     def test_short_delay_control(self):
         w, r = self.delayed(0.02)
+        self.assertLess(r["ready"]["u_us"], 600_000)
         self.assertEqual(r["decisive"][0]["verdict"], srv.V_VERIFIED)
         self.check_mapping(r, w.riders["A"])
 
     def test_three_second_relay(self):
         w, r = self.delayed(3.0)
+        # u grows to about the 3 s hold, no further.
         self.assertGreater(r["ready"]["u_us"], 2_500_000)
+        self.assertLess(r["ready"]["u_us"], 3_600_000)
         self.assertEqual(set(verdicts(r["intervals"])), {srv.V_VERIFIED})
         self.assertEqual(r["decisive"][0]["verdict"], srv.V_RESOLUTION)
         self.assertIn("placement u", r["decisive"][0]["cause"])
@@ -1388,12 +1391,49 @@ class Case16OneKeyTwoEntrants(unittest.TestCase):
     sibling FE-C and Bicycle Power channels of one trainer is not modelled
     (noted in the package report)."""
 
-    def two_entrants(self, reissue):
+    def same_certificate(self):
         d = pv.p256.generate_private_key()
-        a = rider("A", identity=pki().device(device_d=d, serial=1))
-        b = rider("B", identity=pki().device(device_d=d,
-                                             serial=2 if reissue else 1))
-        return ride([a, b], finish=700)
+        return ride([rider("A", identity=pki().device(device_d=d, serial=1)),
+                     rider("B", identity=pki().device(device_d=d, serial=1))],
+                    finish=700)
+
+    def reissued(self):
+        """The design's reissued-certificate fixture: the same device key
+        certified again under a new batch, the old batch revoked (kind 3,
+        batch key id). A superseded certificate (old batch) serves entrant
+        A and the reissued one (new batch) entrant B. The revocation takes
+        effect mid-race at 400 s, so the old certificate still serves race
+        time before it (a batch revoked before the race refuses A's session
+        outright, which leaves nothing to flag)."""
+        P = sim.make_pki(min_sequence=1)
+        d = pv.p256.generate_private_key()
+        nb_d = pv.p256.generate_private_key()
+        new_batch = pv.Certificate(
+            assurance=0, issuer_key_id=pv.key_id(pv.compressed_of(P.root_d)),
+            manufacturer_id=P.mfr, model=0, hw_revision=0, profiles=0b011,
+            serial=3, issue_date=g1.ISSUE_DAY, equipment_type=0,
+            public_key=pv.compressed_of(nb_d), batch=True).signed_by(P.root_d)
+        cert = pv.Certificate(
+            assurance=0, issuer_key_id=pv.key_id(new_batch.public_key),
+            manufacturer_id=P.mfr, model=0x0102, hw_revision=3,
+            profiles=0b011, serial=1, issue_date=g1.ISSUE_DAY + 1,
+            equipment_type=pv.CLASS_TRAINER,
+            public_key=pv.compressed_of(d)).signed_by(nb_d)
+        old = P.device(device_d=d, serial=1)
+        new = model.DeviceIdentity(d, cert, g1.SERVING, g1.SIBLING,
+                                   g1.FIRMWARE, 12)
+        ctx = sim.trust.TrustContext(
+            sim.trust.MODE_COMPETITION, policy=P.policy,
+            extra_batches=(P.batch, new_batch), now=sim.UNIX_AT_ZERO)
+        lst = pv.RevocationList(
+            P.mfr, 1, sim.UNIX_AT_ZERO, pv.key_id(pv.compressed_of(P.root_d)),
+            (pv.RevocationEntry(pv.REVOKE_BATCH_KEY_ID,
+                                sim.UNIX_AT_ZERO + 400,
+                                pv.key_id(P.batch.public_key) + bytes(24)),)
+        ).signed_by(P.root_d)
+        ctx.apply_revocations([lst.encode()], now=sim.UNIX_AT_ZERO)
+        return ride([rider("A", identity=old), rider("B", identity=new)],
+                    finish=700, trust=ctx)
 
     def check_both_flagged(self, w):
         for eid, other in (("A", "B"), ("B", "A")):
@@ -1404,10 +1444,13 @@ class Case16OneKeyTwoEntrants(unittest.TestCase):
             self.assertFalse(spv(r))
 
     def test_one_certificate(self):
-        self.check_both_flagged(self.two_entrants(reissue=False))
+        self.check_both_flagged(self.same_certificate())
 
     def test_superseded_and_reissued(self):
-        self.check_both_flagged(self.two_entrants(reissue=True))
+        w = self.reissued()
+        self.check_both_flagged(w)
+        self.assertIn("revoked", receipt(w, "A")["eligibility"]["chain"])
+        self.assertNotIn("revoked", receipt(w, "B")["eligibility"]["chain"])
 
     def test_two_sessions_one_entrant_accepted(self):
         r = receipt(ride([rider()], finish=700, tail=150,
@@ -1612,6 +1655,7 @@ class Case21PowerCurve(unittest.TestCase):
         self.assertLessEqual(lo, 800)
         self.assertGreaterEqual(hi, 800)
         elo, ehi = curve_bounds(r["intervals"], 15)
+        self.assertAlmostEqual(lo, elo, delta=0.2)
         self.assertAlmostEqual(hi, ehi, delta=0.2)
 
     def test_gap_removes_effort(self):
@@ -1898,6 +1942,15 @@ class Case25LateStart(unittest.TestCase):
         self.assertFalse(r["ready"]["before_gun"])
         cov = r["coverage"]
         self.assertGreater(cov["not_covered_s"], 0)
+        # 'Not covered' runs from the gun to the first verified checkpoint:
+        # the first interval placed after the gun, within its placement u
+        # (R92 places on the certain side).
+        gun_us = server_us_at(self.GUN)
+        first_us = min(x["t0_us"] for x in r["intervals"]
+                       if x["t0_us"] >= gun_us)
+        self.assertAlmostEqual(cov["not_covered_s"],
+                               (first_us - gun_us) / 1e6,
+                               delta=r["ready"]["u_us"] / 1e6 + 0.05)
         first = min(t_of_d(x["from_d"]) for x in r["intervals"]
                     if t_of_d(x["from_d"]) >= self.GUN - 16)
         self.assertGreater(first, self.GUN)
@@ -1971,6 +2024,7 @@ class Case26TransientFault(unittest.TestCase):
         back = self.AT + dur
 
         def setup(w):
+            self.world = w
             r = w.riders["A"]
             w.at_time(self.AT, lambda: r.device.dev_norm(r.device_at(), 80))
             w.at_time(back, lambda: r.device.dev_norm(r.device_at(), 3))
@@ -2029,14 +2083,32 @@ class Case26TransientFault(unittest.TestCase):
             self.assertEqual(len(rows_in(r["settings"]["spans"], self.AT,
                                          self.AT + dur)), 1, dur)
 
+    def ends_at_positive_statement(self, sp, back):
+        """The span ends at the first affected tick of the clean epoch
+        after it, as a verified positive statement reports it, and that
+        statement arrived after the recovery."""
+        clean = sp["epochs"][1] + 1
+        reports = [(a / 1e6 - 1000, m)
+                   for v in self.world.entrant("A").statements_by_epoch
+                   .values() for a, m, _ in v
+                   if m.settings.epoch == clean and m.vouch == 0]
+        self.assertTrue(reports, sp)
+        arrival, m = min(reports, key=lambda x: x[0])
+        self.assertGreater(arrival, back)
+        self.assertEqual(sp["to_d"], m.settings.first_affected_tick * 128)
+
     def test_brief(self):
         a = self.check_brief(self.fault(4.0, drop=False))
+        self.ends_at_positive_statement(a, self.AT + 4.0)
         b = self.check_brief(self.fault(4.0, drop=True))
+        self.ends_at_positive_statement(b, self.AT + 4.0)
         self.assertGreaterEqual(b["to_d"], a["to_d"])
 
     def test_sustained(self):
         a = self.check_sustained(self.fault(600.0, drop=False))
+        self.ends_at_positive_statement(a, self.AT + 600.0)
         b = self.check_sustained(self.fault(600.0, drop=True))
+        self.ends_at_positive_statement(b, self.AT + 600.0)
         self.assertGreaterEqual(b["to_d"], a["to_d"])
 
     def test_offline_checker_same_for_both(self):
