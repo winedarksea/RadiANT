@@ -498,6 +498,32 @@ class SessionRecord:
         return self.ended is None and self.vs.state in ("opening", "active")
 
 
+def device_hold_bounds(r: SessionRecord, policy, rt_us: int) -> tuple:
+    """R148 clarified (d), (e): (life, close), the latest server times the
+    device could still hold the session, and could still hold a signed
+    close, anchored on device-accept evidence, never on the server's own
+    repeats. The anchor is the arrival of the last confirmed accept (no
+    earlier than the accept itself; the opening before any). The server
+    may be up to six counters ahead (12.1.10): a relay holding each
+    unconfirmed command until just before the idle timeout lets the
+    device accept the n-th one IDLE_S x n after the anchor. So the
+    session lives to anchor + (ahead + 1) x IDLE_S, and a close (counter
+    c) is signed by anchor + (c - confirmed) x IDLE_S and held 5 min.
+    Both add the idle margin and the larger of the round trip and
+    close_retry_s. `close` is None until a close has been sent."""
+    vs = r.vs
+    anchor = r.last_confirm if r.last_confirm is not None else \
+        r.opened_at if r.opened_at is not None else r.created
+    slack = policy.idle_margin_s * US + max(policy.close_retry_s * US, rt_us)
+    ahead = max(0, vs.next_counter - 1 - vs.confirmed)
+    life = anchor + (ahead + 1) * IDLE_S * US + slack
+    close = None
+    if vs.close_counter is not None:
+        n = max(0, vs.close_counter - vs.confirmed)
+        close = anchor + n * IDLE_S * US + ver.CLOSE_HOLD_US + slack
+    return life, close
+
+
 class EntrantState:
     """Everything the server holds for one entrant."""
 
@@ -1578,6 +1604,19 @@ class RaceServer:
                 self._abandon_opening(st, r, now, "no opening statement")
             return
         if r.close_wanted is not None:
+            # R148 clarified (e): past the device-hold bound the closing
+            # session ends; no endless repeat keeps it open. Before its
+            # close is sent, the idle end still applies.
+            life, hold = device_hold_bounds(r, self.p, st.rt_us)
+            if vs.close is None and not vs.close_signed and \
+                    vs.state != "ended" and now >= (life if hold is None
+                                                    else hold):
+                vs.end("past the device-hold bound with no signed close",
+                       now)
+                r.ended = "lost: no signed close by the device-hold bound" \
+                    if hold is not None else "lost: idle timeout"
+                st.note(now, "session lost", r.index)
+                return
             self._drive_close(st, r, now)
             return
         if vs.state != "active":
@@ -1685,12 +1724,14 @@ class RaceServer:
                 self._ctl(st, r, s.payload, "ctl", now)
                 r.close_sent_at = r.close_repeat_at = now
             else:
+                # The pending keepalive repeated until the close can go:
+                # paced on its own clock, never counted as a close send.
                 p = vs.pending_frame()
-                if p is not None and (r.close_repeat_at is None or now -
-                                      r.close_repeat_at >
+                at = r.__dict__.get("pre_close_repeat_at")
+                if p is not None and (at is None or now - at >
                                       self.p.ctl_repeat_s * US):
                     self._ctl(st, r, vs.repeat(p.counter, now), "ctl", now)
-                    r.close_repeat_at = now
+                    r.pre_close_repeat_at = now
             return
         closed = vs.close is not None or vs.close_signed
         if closed:
@@ -3180,15 +3221,13 @@ class _Judge:
     def unclosed(self) -> dict:
         """R148: the sessions with a verified opening statement and no
         verified signed close that cover race time (race_cover), as
-        {index: a close is still due}. R148 (clarified c): a close is due
-        while the session is live and either has not been sent its close,
-        or the device's close hold could still be running: the hold
-        (5 min from signing) counted from the latest moment the device
-        could have signed, the last close send plus the allowed relay hold
-        (the device's idle timeout and the server's idle margin: a close
-        held longer finds the session expired), plus a margin of the
-        larger of close_retry_s and the round trip."""
-        st, p = self.st, self.p
+        {index: a close is still due}. R148 (clarified c, e): a close is
+        due while the session is live and either has not been sent its
+        close, or the device could still hold a signed close: the bound of
+        device_hold_bounds, anchored on the last confirmed accept, never
+        on the server's latest repeat, so endless repeats cannot keep the
+        receipt preliminary."""
+        st = self.st
         cover = self.race_cover()
         out = {}
         for r in st.sessions:
@@ -3197,12 +3236,9 @@ class _Judge:
                     not cover.get(r.index):
                 continue
             live = r.ended is None and vs.state != "ended"
-            sent = [x for x in (r.close_sent_at, r.close_repeat_at)
-                    if x is not None]
-            hold_end = 0 if not sent else \
-                max(sent) + (IDLE_S + p.idle_margin_s) * US + \
-                ver.CLOSE_HOLD_US + max(p.close_retry_s * US, st.rt_us)
-            out[r.index] = live and (not sent or self.now < hold_end)
+            _life, hold_end = device_hold_bounds(r, self.p, st.rt_us)
+            out[r.index] = live and (hold_end is None or
+                                     self.now < hold_end)
         return out
 
     def calibration(self) -> dict:
