@@ -1426,14 +1426,19 @@ class TestFixRound1Statuses(Base):
         self.assertFalse([n for n in st.notes if n[1] == "open abandoned"])
 
     def test_R97_a_rate_limited_wait_is_capped(self):
+        """The first certificate never reaches the server and a forged
+        RATE_LIMITED 255 answers every GET_CERT transfer id: the next probe
+        waits the policy cap (60 s), not 255 s."""
         def setup(w):
             r = w.riders["E1"]
             for tid in range(16):
                 st = pv.StatusFrame(pv.STATUS_RATE_LIMITED,
                                     (pv.OP_GET_CERT << 4) | tid, 255)
-                r.injected_pages.append((sim.counts(1.5), st.encode()))
-        w = race([sim.RiderSpec("E1")], gun=None, run=150, setup=setup,
-                 feeds=False)
+                r.injected_pages.append((sim.counts(3), st.encode()))
+        drop = dropper(lambda p, t: t < 30 and response(p) is not None and
+                       response(p).kind == pv.KIND_CERT)
+        w = race([sim.RiderSpec("E1", up={"tamper": drop})], gun=None,
+                 run=150, setup=setup, feeds=False)
         st = w.entrant("E1")
         self.assertTrue(st.certs_seen)
         self.assertLess(st.certs_seen[0][0], sim.server_us(sim.counts(120)))
