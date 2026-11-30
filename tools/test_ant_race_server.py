@@ -3678,5 +3678,35 @@ class TestFixRound7cLateClose(Base):
         self.assertIsNotNone(after["sessions"][0].get("late_close_at"))
 
 
+class TestFixRound7cTwoSlotCloses(Base):
+    """R148 clarified (g) (round-7b security MEDIUM, goal gate 3). With
+    two slots the second close's RESEND named the first waiting slot;
+    once that slot was released the device's NOT_HELD made the server
+    give the close up for good, and R148 then cost an honest ride its
+    eligibility (9 of 20 rides at 5-8 % loss). The RESEND now names the
+    slot that holds that close, and no status gives a close fetch up
+    before the device-hold bound. The seeds are the nine that failed."""
+
+    SEEDS = ((0.05, 1), (0.05, 3), (0.05, 5), (0.05, 6), (0.05, 8),
+             (0.05, 9), (0.08, 1), (0.08, 6), (0.08, 10))
+
+    def test_R148g_honest_two_slot_rides_keep_both_closes(self):
+        bad = []
+        for lossp, lseed in self.SEEDS:
+            pki = sim.make_pki()
+            w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                    loss=sim.Loss(seed=lseed,
+                                                  scattered=lossp))],
+                     gun=200, finish=700, pki=pki, run=1400, seed=lseed,
+                     setup=lambda w: w.server.request_sessions("E1", 2))
+            rc = w.receipt("E1")
+            closes = [c["close"] for c in rc["calibration"]["sessions"]]
+            if not (rc["eligibility"]["eligible"] and all(closes) and
+                    len(closes) == 2):
+                bad.append((lossp, lseed, closes,
+                            rc["eligibility"]["settings"]))
+        self.assertEqual(bad, [])
+
+
 if __name__ == "__main__":
     unittest.main()
