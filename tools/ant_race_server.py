@@ -453,6 +453,8 @@ class Partial:
     last_resend: int | None = None
     lost: bool = False
     held_slot: int | None = None   # kind 1 H = 1 guesses, tried in order
+    not_held: set = field(default_factory=set)  # R156: close slots refused
+    refetches: int = 0             # R156: refetched after a bad signature
 
     def count(self, expect: int | None) -> int | None:
         if 0 in self.parts:
@@ -1385,9 +1387,15 @@ class RaceServer:
         except pv.MalformedError:
             st.stats["object_malformed"] += 1
             del st.partials[key]
+            if p.kind == pv.KIND_CLOSE:
+                self._refetch_close(st, key, p, now, "malformed")
             return
         del st.partials[key]
         st.completed[key] = dict(p.parts)
+        if kind == pv.KIND_CLOSE:
+            st.stats["objects"] += 1
+            self._on_close(st, obj, now, key, p)
+            return
         self._object(st, kind, subtype, obj, now)
 
     def _object(self, st, kind, subtype, obj, now) -> None:
@@ -1425,7 +1433,8 @@ class RaceServer:
             missing = p.missing(count)
             if not missing:
                 continue
-            last = max(p.parts)
+            # R156: a close refetched after a bad signature holds no frame.
+            last = max(p.parts) if p.parts else -1
             behind = [i for i in missing if i < last]
             cap = self.p.close_resend_cap if p.kind == pv.KIND_CLOSE \
                 else self.p.resend_cap
@@ -1436,7 +1445,8 @@ class RaceServer:
             # still arriving: each RESEND counts toward the device's cap.
             gap = self.p.resend_gap_s * US
             early = p.resends == 0 and behind and last - behind[0] >= 2
-            due = early or (quiet >= gap and (behind or last == count - 1)) \
+            due = early or (quiet >= gap and (behind or last == count - 1
+                                              or not p.parts)) \
                 or quiet >= self.p.resend_quiet_s * US
             if p.last_resend is not None and \
                     now - max(p.last_resend, p.last_seen) < wait:
@@ -1467,7 +1477,7 @@ class RaceServer:
                 mask |= 1 << i
             slot, held = 0, 0
             if p.kind == pv.KIND_CLOSE:
-                slot = self._close_slot(st, p)
+                slot = self._close_slot(st, p, now)
             elif p.kind == pv.KIND_STATEMENT and any(
                     r.vs.state == "opening" and r.ended is None
                     for r in st.sessions):
@@ -1476,44 +1486,60 @@ class RaceServer:
             req = self._request(st, pv.OP_RESEND, pv.Resend(
                 p.kind, p.toggle, slot, mask, held).payload(), "resend", now)
             req.partial = key
+            req.resend_slot = slot
             if self._send(st, req.frames[0], req, 0, now):
                 p.resends += 1
                 p.last_resend = now
                 st.stats["resends"] += 1
 
-    def _close_waiting(self, st) -> list:
-        """The slots of our sessions whose close was sent and has not
-        verified, oldest first."""
-        return [r.vs.slot for r in st.sessions
-                if r.vs.close_counter is not None and r.vs.close is None
-                and not r.vs.close_signed and r.vs.slot is not None
-                and r.late_close_at is None]
+    def _closes_due(self, st, now) -> list:
+        """R148 clarified (g), R156: our sessions waiting for a close that
+        the device could still hold: a close was sent, none has verified
+        and none arrived late, and the device-hold bound has not passed.
+        Oldest first."""
+        out = []
+        for r in st.sessions:
+            vs = r.vs
+            if vs.close_counter is None or vs.close is not None or \
+                    vs.close_signed or r.late_close_at is not None:
+                continue
+            if now >= bound_of(device_hold_bounds(r, self.p, st.rt_us)):
+                continue
+            out.append(r)
+        return out
+
+    def _close_waiting(self, st, now=None) -> list:
+        """The slots of the sessions whose close is due (_closes_due)."""
+        return [r.vs.slot for r in self._closes_due(
+            st, self.now if now is None else now) if r.vs.slot is not None]
 
     def _close_fetch_open(self, st, now) -> bool:
         """R148 clarified (g): some session waiting for its close could
         still hold it (inside its device-hold bound)."""
-        for r in st.sessions:
-            vs = r.vs
-            if vs.close_counter is not None and vs.close is None and \
-                    not vs.close_signed and r.late_close_at is None:
-                _life, hold = device_hold_bounds(r, self.p, st.rt_us)
-                if now < hold:
-                    return True
-        return False
+        return bool(self._closes_due(st, now))
 
-    def _close_slot(self, st, p: Partial) -> int:
-        """R148 clarified (g): the slot that holds this close. Its session
-        byte is close-object byte 54, frame 9 byte 2 (12.3.5); without it,
-        the one waiting slot, or a guess among the waiting slots that a
-        NOT_HELD status moves to the other one."""
+    def _close_slot(self, st, p: Partial, now=None) -> int:
+        """R148 clarified (g), R156: the slot that holds this close. Its
+        session byte is close-object byte 54, frame 9 byte 2 (12.3.5),
+        named first when that slot is waiting; then the other waiting
+        slots, oldest first. A slot that answered NOT_HELD for this object
+        is skipped (the next RESEND names the other waiting slot), and
+        once every one has, the order starts again: an unauthenticated
+        frame 9 or status never pins the fetch to one slot."""
+        waiting = self._close_waiting(st, now)
+        order = []
         if 9 in p.parts:
-            return p.parts[9][2] & 1
-        waiting = self._close_waiting(st)
-        if len(set(waiting)) == 1:
-            return waiting[0]
-        if p.held_slot is None or (waiting and p.held_slot not in waiting):
-            p.held_slot = waiting[0] if waiting else 0
-        return p.held_slot
+            s9 = p.parts[9][2] & 1
+            if s9 in waiting or not waiting:
+                order.append(s9)
+        order += [x for x in dict.fromkeys(waiting) if x not in order]
+        if not order:
+            return 0
+        fresh = [x for x in order if x not in p.not_held]
+        if not fresh:
+            p.not_held.clear()
+            fresh = order
+        return fresh[0]
 
     def _open_slot_guess(self, st, p: Partial) -> int:
         """The slot of a held opening statement: its session byte is object
@@ -1592,17 +1618,17 @@ class RaceServer:
             if p is None:
                 return
             if p.kind == pv.KIND_CLOSE and self._close_fetch_open(st, now):
-                # R148 clarified (g), R97: never given up on a status
-                # before the bound. NOT_HELD with the slot unknown moves
-                # the guess to the other waiting slot, at once.
+                # R148 clarified (g), R97, R156: never given up on a status
+                # before the bound. NOT_HELD for the slot that RESEND named
+                # makes the next RESEND name the other waiting slot (frame
+                # 9's session byte included: it is unauthenticated). The
+                # pacing is never shortened by a status.
                 if s.status == pv.STATUS_NOT_SUPPORTED and \
-                        s.detail == pv.DETAIL_NOT_HELD and \
-                        9 not in p.parts:
-                    waiting = [x for x in self._close_waiting(st)
-                               if x != p.held_slot]
-                    if waiting:
-                        p.held_slot = waiting[0]
-                        p.last_resend = None
+                        s.detail == pv.DETAIL_NOT_HELD:
+                    named = getattr(req, "resend_slot", None)
+                    if named is None:
+                        named = self._close_slot(st, p, now)
+                    p.not_held.add(named)
                 return
             if s.status == pv.STATUS_NOT_SUPPORTED and \
                     s.detail == pv.DETAIL_NOT_HELD:
@@ -1907,38 +1933,86 @@ class RaceServer:
             self._ctl(st, r, vs.repeat(vs.close_counter, now), "ctl", now)
             r.close_repeat_at = now
 
-    def _on_close(self, st: EntrantState, obj: bytes, now: int) -> None:
+    @staticmethod
+    def _close_signed_for(r: SessionRecord, obj: bytes) -> bool:
+        """R156: the close's signature verifies under the session's device
+        key with that session's opening hash (12.1.11). Only then is the
+        object this session's close."""
+        vs = r.vs
+        if vs.opening is None or getattr(vs, "open_hash", None) is None:
+            return False
+        res = trust.check_statement(vs.cert, vs.serving, pv.STATEMENT_CLOSE,
+                                    obj, open_hash=vs.open_hash)
+        return not (trust.R_SIGNATURE in res.reasons or
+                    trust.R_MALFORMED in res.reasons)
+
+    def _refetch_close(self, st, key, old: Partial | None, now: int,
+                       why: str) -> bool:
+        """R156: a close object that fails its signature (or does not
+        decode) is discarded and its frames fetched again while some close
+        is still due inside its bound: a forged frame cannot end the fetch.
+        The pacing and RESEND count carry over (never shortened)."""
+        if key is None or not self._close_fetch_open(st, now):
+            return False
+        st.completed.pop(key, None)
+        p = Partial(key[0], key[1], first_seen=now, last_seen=now)
+        if old is not None:
+            p.resends, p.last_resend = old.resends, old.last_resend
+            p.not_held = set(old.not_held)
+            p.refetches = old.refetches + 1
+        st.partials[key] = p
+        st.stats["close_refetched"] += 1
+        st.note(now, "close refetched", (key, why))
+        return True
+
+    def _on_close(self, st: EntrantState, obj: bytes, now: int, key=None,
+                  part: Partial | None = None) -> None:
+        """The signed close. R156: attributed to a session only once its
+        signature verifies against that session's opening hash, so a stale
+        session of the slot never takes a newer session's close; a late
+        close (R148 f) is likewise recorded only when it verifies, against
+        its own session. An object no session's key and opening hash
+        verify is discarded and refetched inside the bound."""
         try:
             slot = pv.CloseStatement.decode(obj).tail.slot
         except pv.MalformedError:
             st.stats["close_malformed"] += 1
+            self._refetch_close(st, key, part, now, "malformed")
             return
         for r in st.sessions:
             vs = r.vs
-            if vs.slot == slot and vs.close_counter is not None and \
-                    vs.close is None and not vs.close_signed and \
-                    vs.release_counter is None:
-                _life, hold = device_hold_bounds(r, self.p, st.rt_us)
-                if now >= hold:
-                    # R148 clarified (f): a final receipt never changes. A
-                    # close arriving after the device-hold bound (a relay
-                    # that recorded it) is kept as evidence and reported
-                    # late; it is not evaluated, so it lifts nothing.
-                    if r.late_close_at is None:
-                        r.late_close_at = now
-                        r.close_obj = obj
-                        st.note(now, "late close", r.index)
-                    st.stats["close_late"] += 1
-                    return
-                vs.on_close_object(obj, now)
-                if vs.close is not None or vs.close_signed:
+            if not (vs.slot == slot and vs.close_counter is not None and
+                    vs.close is None and not vs.close_signed and
+                    vs.release_counter is None):
+                continue
+            if not self._close_signed_for(r, obj):
+                continue                    # R156: not this session's close
+            if now >= bound_of(device_hold_bounds(r, self.p, st.rt_us)):
+                # R148 clarified (f), R157: a final receipt never changes.
+                # A close arriving after the device-hold bound (a relay
+                # that recorded it) is kept as evidence and reported late;
+                # it is not evaluated, so it lifts nothing.
+                self._latch(st, r, now)
+                if r.late_close_at is None:
+                    r.late_close_at = now
                     r.close_obj = obj
-                    r.close_verified_at = now
-                    m = vs.close.statement.manifest if vs.close else None
-                    if m is not None:
-                        self._statement_seen(st, r, now, m,
-                                             pv.STATEMENT_CLOSE)
-                    return
+                    st.note(now, "late close", r.index)
+                st.stats["close_late"] += 1
+                return
+            vs.on_close_object(obj, now)
+            if vs.close is not None or vs.close_signed:
+                r.close_obj = obj
+                r.close_verified_at = now
+                m = vs.close.statement.manifest if vs.close else None
+                if m is not None:
+                    self._statement_seen(st, r, now, m, pv.STATEMENT_CLOSE)
+            else:
+                # Signed by the device for this session but refused (its
+                # checks against the opening, echo or final page).
+                st.stats["close_refused"] += 1
+            return
+        if not any(self._close_signed_for(r, obj) for r in st.sessions) and                 self._refetch_close(st, key, part, now, "signature"):
+            return
         st.stats["close_unwanted"] += 1
 
     # ── the scored feed (12.4.4) ─────────────────────────────────────────
