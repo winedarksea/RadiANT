@@ -19,7 +19,11 @@
  *       with a terminal notice, the R83 close retry and a close whose two
  *       signatures fail, the bounded grant schedule, the start notice
  *       retried over a full queue, the echo's device time and the tick on
- *       one clock across the 32-bit wrap.
+ *       one clock across the 32-bit wrap; fix round 1: one keepalive echo
+ *       per slot and the turn after it (R131), replies and notices that
+ *       meet a full queue (R132), a boundary latched just before a close,
+ *       a re-attach without the core reset, the spare sub-op, a close latch
+ *       fault (R125), frames while a close is being signed (R127).
  *
  * Provenance: docs/radiant-security.md 12.1.7-12.1.11, 12.3.6-12.3.8;
  * the expected pages come from the reference model, never from the code
@@ -593,14 +597,21 @@ ZTEST(prov_session, test_the_close_retry_and_a_close_that_never_signs)
 	zassert_equal(o.b[7] | (o.b[8] << 8), (ctr + 2u) & 0xFFFFu, "the next counter value");
 	zassert_mem_equal(o.b + 19, close_man + 19, 8u, "the manifest stored at acceptance");
 
-	/* A second session in the other slot, whose close never signs. */
+	/* A second session in the other slot, whose close never signs: R129,
+	 * the slot frees with no terminal notice and no close. */
 	k_sleep(K_SECONDS(31));
 	open_slot(1u, 3u, 3u);
 	fake_prov_crypto_fail_signs(2u);
 	ctl(1u, 1u, 0u, 1u, 4u);
 	k_sleep(K_MSEC(50));
-	(void)drain();
+	n = drain();
+	pt_obj_init(&o, RADIANT_SEC_PROV_KIND_CLOSE);
+	for (uint32_t i = 0u; i < n; i++) {
+		zassert_false(pt_obj_feed(&o, pages[i]), "a close object frame (R129)");
+	}
+	zassert_equal(count_kind(n, 0xD0u), 0u, "a terminal notice for slot 1 (R129)");
 	(void)radiant_sec_prov_housekeeping(k_uptime_get_32());
+	zassert_equal(count_kind(drain(), 0xD0u), 0u, "a terminal notice for slot 1 (R129)");
 	zassert_equal(radiant_sec_prov_slot_state(1u), RADIANT_SEC_PROV_SLOT_FREE);
 	zassert_true(radiant_sec_prov_session_info(1u, &info));
 	zassert_equal(info.state, RADIANT_SEC_PROV_SESS_FREE);
@@ -899,6 +910,77 @@ ZTEST(prov_session, test_a_core_slot_with_no_session_is_ended)
 	(void)radiant_sec_prov_housekeeping(k_uptime_get_32());
 	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_FREE);
 	zassert_equal(radiant_sec_prov_page_queued(0u), 0u);
+}
+
+/* R125: a close whose latch faults on the measurement side is not signed;
+ * the slot ends with a terminal notice, end_reason 1. */
+ZTEST(prov_session, test_r125_a_close_latch_fault_ends_with_a_terminal_notice)
+{
+	struct mac_arg m = { .kind = 1u, .slot = 0u, .a = 0u, .b = 0u, .c = 1u, .x = 20u,
+			     .y = 0xFFFFFFFFu };
+	uint8_t want[8];
+	uint32_t n;
+
+	open_slot(0u, 0u, 1u);
+	mac(&m);                        /* while K_d2v exists */
+	man_fill(close_man, 21u, 1u, 0u);
+	close_rc = -5;
+	ctl(0u, 1u, 0u, 1u, 2u);
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_TERMINAL);
+	n = drain();
+	notice(want, 0u, 1u, (1u << 14) | 20u, m.tag);
+	zassert_true(find(n, want), "terminal notice: end_reason 1, the last tick latched");
+	zassert_equal(count_kind(n, 0xA0u), 0u, "no echo for a close never signed");
+	(void)radiant_sec_prov_housekeeping(k_uptime_get_32());
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_FREE);
+}
+
+/* R127: between a close's acceptance and its signature, control frames for
+ * the slot - the close again included - are dropped at no charge. */
+ZTEST(prov_session, test_r127_frames_while_a_close_is_signed_are_dropped)
+{
+	struct radiant_sec_prov_stats st0, st1;
+	struct radiant_sec_prov_session_info info;
+	uint8_t f[8];
+	uint32_t n;
+
+	open_slot(0u, 3u, 1u);
+	man_fill(close_man, 21u, 77u, 0u);
+	ctl_frame(f, 0u, 1u, 0u, 1u, 2u);
+	zassert_true(pt_send(f));
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_CLOSING,
+		      "the close waits for the worker");
+	radiant_sec_prov_get_stats(&st0);
+	f[2] = (uint8_t)((f[2] & 0xF0u) | 3u);  /* the same content, another tid */
+	zassert_true(pt_send(f));
+	ctl(0u, 0u, 0u, 2u, 4u);
+	radiant_sec_prov_get_stats(&st1);
+	zassert_equal(st1.ctl_dropped, st0.ctl_dropped + 2u);
+	zassert_true(radiant_sec_prov_session_info(0u, &info));
+	zassert_equal(info.fails, 0u);
+	zassert_equal(info.n_last, 1u);
+	k_sleep(K_MSEC(50));
+	n = drain();
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_HELD);
+	zassert_equal(count_kind(n, 0xA0u), RADIANT_SEC_PROV_ECHO_COPIES,
+		      "the close's echo only: no re-sent reply, no keepalive echo");
+}
+
+/* R72 after an R83 open retry: the fold starts from the manifest of the
+ * signature that succeeded. */
+ZTEST(prov_session, test_r72_fold_after_an_r83_open_retry)
+{
+	struct radiant_sec_prov_session_info info;
+
+	hist0 = (struct radiant_sec_prov_hist){ .vouch = 0x04u, .dn_low = -2, .dn_high = 6,
+						.dn_unavailable = true };
+	fake_prov_crypto_fail_signs(1u);
+	open_slot(0u, 3u, 1u);
+	zassert_true(radiant_sec_prov_session_info(0u, &info));
+	zassert_equal(info.hist.vouch, 0x04u);
+	zassert_equal(info.hist.dn_low, -2);
+	zassert_equal(info.hist.dn_high, 6);
+	zassert_true(info.hist.dn_unavailable);
 }
 
 /* A port with no R72 fold for the opening manifest: the fold starts from
