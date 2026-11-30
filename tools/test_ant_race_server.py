@@ -1103,7 +1103,8 @@ def device_swap(w, identity_b, at_s, back_s=None, preload_w=667):
     hooks_a, dev_a = r.hooks, r.device
     hooks_b = session.SessionLayer(session.SessionParams.power())
     dev_b = type(r.device)(identity_b, g1.trainer_state(),
-                           update_period=r.period, hooks=hooks_b)
+                           update_period=r.period, hooks=hooks_b,
+                           transport_factory=session.SessionTransport)
     orig = r.step
     state = {"on": "A"}
 

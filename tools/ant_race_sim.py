@@ -311,7 +311,8 @@ class Rider:
             type("Limited", (rig.CalibrationLimitedDevice,),
                  {"limit": int(self.spec.calibration_limit_s * HZ)})
         self.device = cls(identity, st, update_period=self.period,
-                          hooks=self.hooks)
+                          hooks=self.hooks,
+                          transport_factory=session.SessionTransport)
         self.identity = identity
 
     def reboot(self) -> None:
