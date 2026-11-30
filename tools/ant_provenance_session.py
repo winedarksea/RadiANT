@@ -377,9 +377,12 @@ class SessionTransport(model.Transport):
         goes to a waiting notice, close frame, status frame or opening
         statement frame if one is queued (alternation), so valid keepalives
         on one slot cannot hold off the other slot's start notice, notices,
-        signed close or opening statement. A checkpoint between the two
-        leaves the turn as it was; a slot offered with nothing to send ends
-        it.
+        signed close or opening statement. The turn lasts while a keepalive
+        echo is still queued (copies left, or a newer one); a checkpoint
+        between leaves it as it was;
+      * a slot holds at most one queued re-sent reply to a duplicate: a
+        newer one replaces the older's pages (as the C core's
+        radiant_sec_prov_dup_reply_post()).
 
     A close's echo and final page keep their rank and start no alternation:
     they are one bounded reply per session, and set 1's ranking vector pins
@@ -416,13 +419,16 @@ class SessionTransport(model.Transport):
                 return "object", min(opens, key=lambda o: o.seq)
         return super()._share_candidate()
 
-    def claim(self, at: int):
-        page = super().claim(at)
-        if page is None:
-            # A slot with nothing to send: nothing waited behind the echo,
-            # so the alternation has nothing left to protect.
-            self.after_echo = False
-        return page
+    def queue_duplicate_reply(self, slot: int, pages, at: int) -> bool:
+        if not self.duplicate_reply_allowed(slot, at):
+            return False
+        self.queue = [q for q in self.queue
+                      if not (q.slot == slot and q.kind == "duplicate")]
+        for page in pages:
+            self.queue.append(model.QueuedPage(
+                model.RANK_DUPLICATE, bytes(page), 1, slot, "duplicate",
+                self._next_seq()))
+        return True
 
     def sent(self, transmitted: bool, at: int) -> None:
         c = self._claim
@@ -447,7 +453,8 @@ class SessionTransport(model.Transport):
             done = c[2] in mark and c[2] not in c[1].pending
         if done:
             self.after_echo = c[0] == "page" and \
-                getattr(c[1], "keepalive", False)
+                getattr(c[1], "keepalive", False) and \
+                any(getattr(q, "keepalive", False) for q in self.queue)
 
 
 # ── The session layer ───────────────────────────────────────────────────────

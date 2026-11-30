@@ -1329,8 +1329,6 @@ bool radiant_sec_prov_tx_peek(uint32_t now_ms, uint8_t out[RADIANT_SEC_PROV_PAGE
 		xfer_frame(&s.opening[s.peek_index], s.peek_frame, out);
 		break;
 	default:
-		/* Nothing waits behind an echo: the R131 turn ends. */
-		s.after_echo = false;
 		update_hint();
 		return false;
 	}
@@ -1453,8 +1451,13 @@ void radiant_sec_prov_tx_commit(uint32_t now_ms)
 		/* A checkpoint leaves the R131 turn as it was. */
 		s.ck_run = s.peek_other_pending ? (uint8_t)(s.ck_run + 1u) : 0u;
 	} else {
+		/* The R131 turn: a keepalive echo went, and one is still queued
+		 * (copies left, or a newer one). */
 		s.ck_run = 0u;
-		s.after_echo = echo;
+		s.after_echo = false;
+		for (uint8_t i = 0u; echo && !s.after_echo && i < QUEUE_MAX; i++) {
+			s.after_echo = s.q[i].used && (s.q[i].mark & MARK_KA) != 0u;
+		}
 	}
 	s.peek_kind = PICK_NONE;
 	s.stats.pages_out++;
