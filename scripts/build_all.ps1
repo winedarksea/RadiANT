@@ -373,9 +373,11 @@ $treadmillTargets = @(
     # target SoCs, as release.yml's zero-cost job builds them for its size row.
     @{ dir='tread_prov_l15';   board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='provision.conf'; sdm=$false; assert_config=$treadmillProvAsserts }
     @{ dir='tread_prov_52840'; board='nrf52840dk/nrf52840';        source='SIMULATED'; conf='provision.conf'; sdm=$false; assert_config=$treadmillProvAsserts }
-    # And SDM back on, which apps/treadmill/CMakeLists.txt refuses with it
-    # (ruling R149: FE-C only in milestone 1).
+    # And the two combinations apps/treadmill/CMakeLists.txt refuses with it: SDM
+    # back on (ruling R149: FE-C only in milestone 1) and BLE (its SMP keys do not
+    # fit provision.conf's four PSA key slots).
     @{ dir='tread_prov_sdm_fail'; board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='provision.conf;tests/provision_sdm.conf'; sdm=$true; expect_fail='CONFIG_RADIANT_SEC_PROVENANCE with CONFIG_TREADMILL_ANT_SDM' }
+    @{ dir='tread_prov_ble_fail'; board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='provision.conf;ble.conf'; sdm=$false; ble=$true; expect_fail='CONFIG_RADIANT_SEC_PROVENANCE with CONFIG_TREADMILL_BLE' }
 )
 
 $trainerDualAsserts = @('CONFIG_RADIANT_PRODUCT_STRICT=y', 'CONFIG_RADIANT_BLE=y', 'CONFIG_BT_DIS=y',
