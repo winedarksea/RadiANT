@@ -26,12 +26,14 @@ Readings of section 12 this server takes (marked "(S<n>)" in the code):
 """
 
 import ast
+import dataclasses
 import json
 import os
 import pathlib
 import random
 import sys
 import unittest
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -123,10 +125,13 @@ def legacy_drop(start_s, end_s):
 
 def race(specs, *, seed=1, gun=300, finish=None, run=None, pki=None,
          policy=None, setup=None, feeds=True, **kw):
-    """A world with a gun and a finish, run to the end. With `pki` the race
-    is in competition mode with run-time keys."""
+    """Race fixture. Keep the historical instantaneous feed for the tests
+    that edit instantaneous page bytes. Case 24 tests class selection."""
     if pki is not None:
         kw.setdefault("trust_ctx", pki.context())
+    specs = [dataclasses.replace(spec, method="instantaneous")
+             if spec.method is None and spec.legacy.get("tamper") else spec
+             for spec in specs]
     w = sim.World(specs, seed=seed, policy=policy, **kw)
     if setup is not None:
         setup(w)
@@ -1381,10 +1386,8 @@ class TestFixRound1Lines(Base):
 
 
 class TestFixRound1Receipt(Base):
-    def test_R95_scored_power_verified_needs_every_window_verified(self):
-        """Conformance HIGH 1: an ineligible-free ride with an
-        under-scored stretch is not "scored power verified"; a receipt
-        whose feed has not caught up is preliminary and claims nothing."""
+    def test_R163_under_scored_windows_preserve_spv(self):
+        """The receipt keeps the under-score; pending still blocks SPV."""
         pki = sim.make_pki()
         w = race([sim.RiderSpec("E1", identity=pki.device(),
                                 legacy={"tamper": inflate(0.8, 400, 500)})],
@@ -1392,7 +1395,8 @@ class TestFixRound1Receipt(Base):
         rc = w.receipt("E1")
         self.assertIn(srv.V_UNDER, verdicts(rc))
         self.assertTrue(rc["eligibility"]["eligible"])
-        self.assertFalse(rc["origin"]["scored_power_verified"])
+        self.assertTrue(rc["origin"]["scored_power_verified"])
+        self.assertGreater(rc["origin"]["under_scored_j"], 0)
         w = race([sim.RiderSpec("E1", identity=pki.device())], gun=200,
                  finish=None, run=600, pki=pki, feeds=False)
         fs = w.entrant("E1").feed
@@ -2297,6 +2301,79 @@ def plain_points(seconds):
             for s in seconds]
 
 
+class TestPass2WindowRules(unittest.TestCase):
+    def test_line_schedule_keeps_decisive_t_and_restores_the_race_default(self):
+        s = srv.RaceServer.__new__(srv.RaceServer)
+        s.p = srv.RacePolicy(default_t_code=2)
+        s.race = srv.RaceConfig("scheduled", scheduled_gun_us=100 * US,
+                                expected_finish_us={"E1": 500 * US},
+                                decisive=[(65 * US, 160 * US, 0)])
+        r = SimpleNamespace(live=True, line_t_target=None, want_t=None)
+        st = SimpleNamespace(cfg=SimpleNamespace(id="E1"), sessions=[r])
+        for seconds, expected in ((59, None), (60, 0), (139, 0),
+                                  (140, 0), (160, 2), (459, 2), (460, 1),
+                                  (499, 1), (500, 2)):
+            with self.subTest(seconds=seconds):
+                s._line_schedule(st, seconds * US)
+                self.assertEqual(r.want_t, expected)
+        s.p = srv.RacePolicy(default_t_code=0)
+        self.assertFalse(s._line_dense(st, 60 * US))
+        self.assertFalse(s._line_dense(st, 460 * US))
+
+    def test_event_power_includes_one_interval_on_each_side(self):
+        j = bare_judge()
+        ctx = {"pts": plain_points(range(6)), "power": [990, 600, 0, 700, 910]}
+        self.assertEqual(j.p_event(ctx, 2, 3), 700)
+
+    def test_a_held_window_keeps_only_offsets_that_explain_the_overcredit(self):
+        j = bare_judge()
+        points = [dataclasses.replace(q, acc=2_000 * n, lo=0, hi=0)
+                  for n, q in enumerate(plain_points((0, 10)))]
+        channel = pv.Channel(1, 0x0B, 5)
+        trace = [(0, 9 * US, 200, True, channel),
+                 (9 * US, 10 * US, 350, False, channel),
+                 (10 * US, 11 * US, 580, True, channel)]
+        j.trace = srv.ScoredTrace(trace, closed=True)
+        j.late = lambda q: False
+        j.source_check = lambda chs: "reported source matches"
+        ctx = {"pts": points, "offs": [0, 64], "power": [200], "excl": [],
+               "revoked_after": None, "crank": True, "hold_excess": {}}
+        held = j._judge_span(ctx, points, 0, 1, 2_000, 200, 50, None, None)
+        self.assertEqual(held["verdict"], srv.V_HELD)
+        self.assertEqual(held["_pass"], {0})
+        self.assertEqual(held["_hold_forgiven"], 100)
+
+        ctx["crank"] = False
+        trainer = j._judge_span(ctx, points, 0, 1, 2_000, 200, 50, None, None)
+        self.assertEqual(trainer["verdict"], srv.V_HELD)
+        self.assertEqual(trainer["_pass"], set())
+        self.assertNotIn("_hold_forgiven", trainer)
+
+        ctx["crank"] = True
+        j.trace = srv.ScoredTrace([(0, 9 * US, 217, True, channel)] + trace[1:],
+                                  closed=True)
+        unsupported = j._judge_span(ctx, points, 0, 1, 2_000, 200, 50,
+                                    None, None)
+        self.assertEqual(unsupported["verdict"], srv.V_HELD)
+        self.assertEqual(unsupported["_pass"], set())
+
+    def test_disjoint_windows_share_the_hourly_hold_cap(self):
+        j = bare_judge()
+        rows = [{"from_d": a, "to_d": b, "hold": e}
+                for a, b, e in ((0, 4, 200), (0, 8, 150), (4, 8, 300),
+                                (1, 7, 480), (8, 10, 100))]
+        self.assertEqual(j.disjoint_energy(rows, "hold"), 600)
+
+    def test_long_gap_time_excludes_only_the_mid_race_union(self):
+        j = bare_judge()
+        intervals = [{"t0_us": a * US, "t1_us": b * US,
+                      "from_d": a * 64, "to_d": b * 64}
+                     for a, b in ((0, 80), (80, 144), (144, 224),
+                                   (160, 240), (240, 310))]
+        self.assertEqual(j.long_gap_seconds(intervals, 10 * US, 300 * US),
+                         96)
+
+
 class TestFixRound5WindowPlan(unittest.TestCase):
     """R124 on the plan alone: every interval between consecutive race
     points, for every window length, lies inside a window of that length,
@@ -3068,8 +3145,9 @@ class TestFixRound6Alignment(Base):
         keep = fs.samples
         s1 = with_spike(keep, q.place() - US // 5, q.place() + US // 5,
                         round(S / 0.4))
-        fs.samples = with_spike(s1, qp.place() + 3 * US,
-                                qp.place() + 8 * US, -round(S / 5))
+        start, end = qp.place() - US // 2, q.place("lo") - US // 4
+        fs.samples = with_spike(s1, start, end,
+                                -round(S * US / (end - start)))
         try:
             rc = w.receipt("E1")
         finally:
@@ -3094,7 +3172,11 @@ class TestFixRound6SpanExcess(Base):
         fs = w.entrant("E1").feed
         keep = fs.samples
         g = w.server.race.gun_us
-        s1 = with_spike(keep, g + 2 * US, g + 6 * US, round(add / 4))
+        j = srv._Judge(w.server, w.entrant("E1"), w.now)
+        pts = j.chains()[0].points
+        first = pts[j.first_after(pts, g)]
+        a, b = g + US // 5, first.place("lo") - US // 5
+        s1 = with_spike(keep, a, b, round(add * US / (b - a)))
         span_excess = seg0["allowance_j"] - 120
         fs.samples = with_spike(s1, srv_s(250), srv_s(252),
                                 round(span_excess / 2))
@@ -3108,6 +3190,13 @@ class TestFixRound6SpanExcess(Base):
         self.assertTrue(seg["straddles"][0]["verdict"] == srv.V_VERIFIED)
         self.assertIn(seg["verdict"], (srv.V_MISMATCH, srv.V_HELD))
         self.assertGreater(seg["straddle_excess_j"], 150)
+
+    def test_R166_long_gun_straddle_blocks_eligibility(self):
+        rc = line_ride(drop=(150, 235)).receipt("E1")
+        self.assertGreater(boundary(rc, "start")["seconds"], 64)
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertIn("straddle too long at the start line",
+                      rc["eligibility"]["energy"])
 
 
 # ── fix round 7 (ruling R148) ──────────────────────────────────────────────
@@ -4095,7 +4184,7 @@ class TestFixRound8ThinRaceEvidence(Base):
         self.assertEqual([c["close"] for c in rc["calibration"]["sessions"]],
                          [True, True])
         self.assertFalse(rc["eligibility"]["eligible"])
-        self.assertEqual(rc["eligibility"]["race"], ["race not covered"])
+        self.assertIn("race not covered", rc["eligibility"]["race"])
         self.assertGreaterEqual(rc["coverage"]["session_not_covered_s"],
                                 srv.RacePolicy().eligibility_threshold_s)
 

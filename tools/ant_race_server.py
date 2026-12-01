@@ -2692,6 +2692,8 @@ class _Judge:
             res["decisive"] = self.decisive(full, pts_all)
             return full
         ctx = self.context(chain, pts, settings, revoked_after)
+        ctx["prior_power"] = full["power"][s0 - 1] if s0 else 0.0
+        ctx["next_power"] = full["power"][e0] if e0 < len(pts_all) - 1 else 0.0
         thr = p.eligibility_threshold_s
         last = len(pts) - 1
         plan, lens, union = self.window_plan(pts)
@@ -2905,9 +2907,15 @@ class _Judge:
                      if x.t_code is not None), self.p.default_t_code)
 
     def p_event(self, ctx, i, k) -> float:
-        pw = ctx["power"][max(0, i - 1):k + 1] \
-            if ctx["pts"] is not None else []
-        return min(self.p.event_power_cap_w, max(pw) if pw else 0.0)
+        if ctx["pts"] is None:
+            return 0.0
+        power = ctx["power"]
+        peak = max(power[max(0, i - 1):k + 1], default=0.0)
+        if i == 0:
+            peak = max(peak, ctx.get("prior_power", 0.0))
+        if k == len(power):
+            peak = max(peak, ctx.get("next_power", 0.0))
+        return min(self.p.event_power_cap_w, peak)
 
     def held_excess(self, ctx, i, k, offset, a, b) -> float:
         """Held energy above the verified mean, split at checkpoint edges."""
@@ -2917,6 +2925,8 @@ class _Judge:
         for n in range(i, k):
             lo = max(a, pts[n].d * US_PER_C64 + shift)
             hi = min(b, pts[n + 1].d * US_PER_C64 + shift)
+            if hi <= lo:
+                continue
             key = (n, lo, hi)
             if key not in ctx["hold_excess"]:
                 energy = 0.0
@@ -3994,6 +4004,8 @@ class _Judge:
                        "method": None if feed.header is None
                        else feed.header.method,
                        "scored_power_verified": spv,
+                       # R163 and R164 totals use disjoint judged windows
+                       # within each chain to avoid counting nested rows twice.
                        "under_scored_j": round(under_scored_j, 1),
                        "hold_forgiven_j": round(hold_forgiven_j, 1),
                        "hold_forgiven_j_per_hour": None if hold_rate is None

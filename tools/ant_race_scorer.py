@@ -206,6 +206,7 @@ def parse_channel_arg(text: str) -> Channel:
 
 # Equipment class values from the verifier's platform interface (§12.1.4).
 METHOD_BY_CLASS = {1: METHOD_ACCUMULATED, 2: METHOD_INSTANTANEOUS}
+DEFAULT_ACCUMULATED_HORIZON_MS = 20_000
 
 
 @dataclasses.dataclass(frozen=True)
@@ -218,17 +219,15 @@ class ScorerConfig:
     fresh_ms: int = DEFAULT_FRESH_MS
     jitter_ms: Optional[int] = None     # None: DEFAULT_JITTER_PCT of fresh_ms
     clock_offset_ms: int = 0
-    accumulated_horizon_ms: Optional[int] = None
+    accumulated_horizon_ms: Optional[int] = DEFAULT_ACCUMULATED_HORIZON_MS
 
     @classmethod
-    def for_source(cls, channel, equipment_class, entrant, issued, *,
-                   accumulated_horizon_ms=20_000, **kwargs):
+    def for_source(cls, channel, equipment_class, entrant, issued, **kwargs):
         """Use the class from an authenticated opening or certificate."""
         if equipment_class not in METHOD_BY_CLASS:
             raise ValueError("scoring requires an authenticated power device class")
         return cls(channel, METHOD_BY_CLASS[equipment_class], entrant,
-                   issued, accumulated_horizon_ms=accumulated_horizon_ms,
-                   **kwargs)
+                   issued, **kwargs)
 
     def __post_init__(self):
         if self.channel.type not in POWER_PAGE:
@@ -698,7 +697,8 @@ def main(argv=None) -> int:
                     help="channel to score: dev,type,tt (type 11 or 17)")
     method = ap.add_mutually_exclusive_group(required=True)
     method.add_argument("--equipment-class", type=int, choices=METHOD_BY_CLASS,
-                        help="authenticated equipment class from the verifier")
+                        help="equipment_type from the server receipt's "
+                             "accepted trust record")
     method.add_argument("--method", choices=METHODS,
                         help="explicit scoring method")
     ap.add_argument("--entrant", required=True)
@@ -707,6 +707,9 @@ def main(argv=None) -> int:
                          "token hex to entrant")
     ap.add_argument("--hold-ms", type=int, default=DEFAULT_HOLD_MS,
                     help="longest hold before 0 W (reference 2000)")
+    ap.add_argument("--accumulated-horizon-ms", type=int,
+                    default=DEFAULT_ACCUMULATED_HORIZON_MS,
+                    help="longest span scored using counter deltas")
     ap.add_argument("--fresh-ms", type=int, default=DEFAULT_FRESH_MS,
                     help="how long a value is fresh after its arrival "
                          "(one channel period)")
@@ -719,6 +722,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     try:
         timing = dict(hold_ms=args.hold_ms, fresh_ms=args.fresh_ms,
+                      accumulated_horizon_ms=args.accumulated_horizon_ms,
                       jitter_ms=args.jitter_ms,
                       clock_offset_ms=args.clock_offset_ms)
         issued = load_issued(args.issued)
