@@ -24,8 +24,8 @@ hours and case 27's "controller commands lost". Their tests say so.
 
 Case 24 (the honest-ride gate) runs a seeded corpus of honest rides, built at
 test time from seeds (nothing large is committed), across worker processes.
-RADIANT_RACE_CORPUS_WORKERS sets the pool size (default: CPUs, at most 4);
-RADIANT_RACE_CORPUS_REPORT=1 prints the per-ride table.
+RADIANT_RACE_CORPUS_WORKERS sets the pool size (default: CPUs, at most 16);
+the per-ride table is always printed on stderr.
 
 Time base: a device boots at world time 0 with no clock error unless a case
 says otherwise, so device time in 1/64 s (`from_d`, `to_d` in the receipt)
@@ -964,10 +964,16 @@ class Case06LateAndMissingClose(unittest.TestCase):
         return receipt(ride([rider(down=down)], finish=900, tail=400, **kw))
 
     def test_late_delivery(self):
-        up = {"holds": ((877.0, 940.0),)}
+        """The relay holds every relay->server line from 800 s to 1000 s
+        (finish 900 s). F5: the finish window opens into that stall, so
+        the server does not densify until the relay is heard again (a
+        finer T granted into the stall would shorten the index span and
+        lose the stalled checkpoints to a re-anchor)."""
+        up = {"holds": ((800.0, 1000.0),)}
         r = receipt(ride([rider(up=up)], finish=900, tail=200,
                          policy=srv.RacePolicy(late_deadline_s=30)))
         self.assertIn(srv.V_LATE, verdicts(r["windows"]))
+        self.assertTrue(eligible(r))
         self.assertFalse(spv(r))
 
     def test_missing_close(self):
@@ -1797,8 +1803,10 @@ class Case24HonestRideGate(unittest.TestCase):
     loss model (the three above, scattered at a seeded 5-8 % and 5 % under
     the clustered models) and effort kind (steady, intervals with sprints
     and coasts); relay delays 20-250 ms each way with jitter; one and two
-    session slots. The gate: every ride eligible at the reference
-    threshold. The two on-air hours are hardware (phase C, package 7b)."""
+    session slots, judged after a 400 s tail. The gate (R158): every ride
+    eligible at the 300 s and 60 s thresholds, and at least
+    MIN_CORPUS_SPV_FRACTION (80 %) of the rides scored power verified at
+    each. The two on-air hours are hardware (phase C, package 7b)."""
 
     results = None
 
@@ -1833,18 +1841,17 @@ class Case24HonestRideGate(unittest.TestCase):
                 self.assertGreaterEqual(verified / len(res),
                                         MIN_CORPUS_SPV_FRACTION)
 
-    def test_crank_hold_hourly_cap_keeps_the_ride_eligible(self):
+    def test_crank_holds_fit_the_hourly_cap(self):
+        """R164, R170: the honest crank rides' forgiven over-credit (1a's
+        measure) stays under 2 kJ per race hour, so their held windows do
+        not cost SPV. Exceeding the cap: Pass2SpvRules."""
         cap = srv.RacePolicy().crank_hold_j_per_hour
         rows = [o[300] for o in self.corpus() if o["source"] == "crank"]
-        self.assertTrue(any(0 < row["hold_j_per_hour"] < cap and row["spv"]
-                            for row in rows))
-        over = [row for row in rows if row["hold_j_per_hour"] > cap]
-        self.assertTrue(over)
-        for row in over:
-            self.assertTrue(row["eligible"])
-            self.assertFalse(row["spv"])
-            self.assertGreater(row["verdicts"].get(srv.V_HELD, 0), 0)
-            self.assertIn("crank hold allowance exceeded", row["not_spv"])
+        held = [row for row in rows if row["hold_j_per_hour"]]
+        self.assertTrue(held)
+        for row in held:
+            self.assertLess(row["hold_j_per_hour"], cap)
+            self.assertTrue(row["spv"], row["not_spv"])
 
     # Round 0's corpus ride 7, kept by name: an honest FE-C hour under
     # 1 Hz commands at 7.1 % scattered loss.
@@ -1903,6 +1910,342 @@ def report(res) -> None:
                          if k != srv.V_VERIFIED},
                         o[300]["not_verified_lines"]))
     sys.stderr.write("\n" + "\n".join(lines) + "\n")
+
+
+
+
+# ── Pass 2 SPV rules (R160-R171): honest cases and the attacks on them ──────
+
+
+def inflate_legacy(factor, start_s, end_s):
+    """A legacy-hop tamper scaling the instantaneous power on page 0x10
+    inside [start_s, end_s) (relay time): what an instantaneous scorer
+    reads (a crank power meter, R160)."""
+    def tamper(line, t_s):
+        obj = json.loads(line)
+        if obj.get("rec") == "page" and start_s <= t_s < end_s:
+            p = bytearray.fromhex(obj["p"])
+            if p[0] == 0x10:
+                w = int((p[6] | p[7] << 8) * factor)
+                p[6], p[7] = w & 0xFF, w >> 8
+                obj["p"] = bytes(p).hex()
+                return [json.dumps(obj)]
+        return [line]
+    return tamper
+
+
+def crank_ride(power=None, *, finish, gun=GUN_S, tail=TAIL_S, policy=None,
+               **kw):
+    """A crank power meter (class 2, scored instantaneous by R160) on
+    0x0B, crank events every 2 s."""
+    power = power or (lambda t: 250)
+
+    def cadence(t):
+        return min(130, 60 + power(t) // 25)
+
+    spec = rider("A", power=power, state=power_meter,
+                 equipment=pv.CLASS_POWER_METER, **kw)
+
+    def setup(w):
+        make_event_driven(w.riders["A"], revolutions(
+            0.0, finish + tail + 30, cadence, power), update_period_s=2.0)
+    return ride([spec], gun=gun, finish=finish, setup=setup, policy=policy,
+                tail=tail)
+
+
+def edit_feed(w, fn, eid="A"):
+    """The receipt with the scored feed edited by `fn` (the receipt is a
+    pure function of the feed the server holds), and the scored joules
+    the edit added over the race."""
+    fs = w.entrant(eid).feed
+    keep = fs.samples
+    fs.samples = fn(list(keep))
+    try:
+        r = w.receipt(eid)
+        a, b = w.server.race.gun_us, w.entrant(eid).finished
+        gain = srv.ScoredTrace(fs.samples, True).energy(a, b) - \
+            srv.ScoredTrace(keep, True).energy(a, b)
+    finally:
+        fs.samples = keep
+    return r, gain
+
+
+def set_samples(samples, a_us, b_us, watts=None, add=0.0, fresh=True):
+    """The feed with [a_us, b_us) scored at `watts` (or `add` W more),
+    marked fresh or held."""
+    out = []
+    for t0, t1, w_, fr, ch in samples:
+        if t1 <= a_us or t0 >= b_us:
+            out.append((t0, t1, w_, fr, ch))
+            continue
+        if t0 < a_us:
+            out.append((t0, a_us, w_, fr, ch))
+        nw = watts if watts is not None else max(0, round(w_ + add))
+        out.append((max(t0, a_us), min(t1, b_us), nw, fresh, ch))
+        if t1 > b_us:
+            out.append((b_us, t1, w_, fr, ch))
+    return out
+
+
+def race_intervals(r):
+    """The receipt's checkpoint intervals inside the race, in order."""
+    return [iv for iv in r["intervals"]
+            if iv["t0_us"] is not None and iv["t1_us"] is not None]
+
+
+def spread(a_us, b_us, joules):
+    """A feed edit adding `joules` (fresh) evenly over [a_us, b_us)."""
+    return lambda s: set_samples(s, a_us, b_us,
+                                 add=joules * srv.US / (b_us - a_us))
+
+
+def smallest_window(r, iv):
+    """The shortest judged window holding the interval `iv`."""
+    return min((x for x in r["windows"] if x["from_d"] <= iv["from_d"] and
+                iv["to_d"] <= x["to_d"]), key=lambda x: x["to_d"] - x["from_d"])
+
+
+class Pass2SpvRules(unittest.TestCase):
+    """Pass 2 (rulings R158-R171): for each new SPV allowance an honest case
+    that verifies and the attack that must still fail, on the class each
+    rule is for (R171 binds the scoring method to the class, so a crank
+    power meter is scored instantaneous and a trainer accumulated).
+
+    R166 fallback check (1b fix round 1, stated here as the ruling asks):
+    the hybrid bound (a line straddle over 64 s makes the ride ineligible;
+    over-long mid-race intervals count as excluded time against the 300 s
+    threshold) leaves every probe that must be ineligible ineligible (p80
+    b-e, p84b 1-4, p86 a/b; 4cs_sec8), the server's random-outage rides
+    pass, and the 54-ride corpus is 54/54 eligible at 300 s and 60 s. So
+    the hybrid is kept and the loose fallback (intervals <= 128 s,
+    straddles <= 64 s, uncovered <= 60 s) is not used. The R166 unit cases
+    are in test_ant_race_server (TestFixRound6SpanExcess)."""
+
+    FIN = GUN_S + 900
+
+    # R164 / R170: the crank hold allowance and its hourly cap.
+
+    def held_ride(self):
+        return crank_ride(finish=GUN_S + 1800)
+
+    def test_R164_held_windows_inside_the_cap_verify(self):
+        w = self.held_ride()
+        r = receipt(w)
+        self.assertTrue(spv(r))
+        ivs = [iv for iv in race_intervals(r)
+               if iv["t0_us"] >= w.server.race.gun_us + 60 * srv.US]
+
+        def holds(n):
+            def edit(s):
+                for iv in ivs[:25 * n:25]:
+                    a = iv["t0_us"] + srv.US // 2
+                    s = set_samples(s, a, a + 2 * srv.US, watts=600,
+                                    fresh=False)
+                return s
+            return edit
+        r1, gain = edit_feed(w, holds(1))
+        self.assertTrue(eligible(r1))
+        self.assertTrue(spv(r1), r1["origin"]["not_scored_power_verified"])
+        self.assertIn(srv.V_HELD, verdicts(r1["windows"]))
+        # R170: charged 1a's measure, the over-credit beyond the allowance,
+        # never the whole held excess.
+        self.assertGreater(r1["origin"]["hold_forgiven_j"], 0)
+        self.assertLess(r1["origin"]["hold_forgiven_j"], gain)
+        # Four of them in half an hour pass 2 kJ per race hour.
+        r4, gain4 = edit_feed(w, holds(4))
+        self.assertTrue(eligible(r4))
+        self.assertFalse(spv(r4))
+        self.assertGreater(r4["origin"]["hold_forgiven_j_per_hour"],
+                           srv.RacePolicy().crank_hold_j_per_hour)
+        self.assertIn("crank hold allowance exceeded",
+                      r4["origin"]["not_scored_power_verified"])
+
+    def test_R164_fresh_overcredit_is_never_forgiven(self):
+        w = self.held_ride()
+        r = receipt(w)
+        iv = [iv for iv in race_intervals(r)
+              if iv["t0_us"] >= w.server.race.gun_us + 600 * srv.US][0]
+        a = iv["t0_us"] + srv.US // 2
+        r1, _ = edit_feed(w, lambda s: set_samples(
+            s, a, a + 2 * srv.US, watts=600, fresh=True))
+        self.assertFalse(spv(r1))
+        self.assertEqual(r1["origin"]["hold_forgiven_j"], 0)
+
+    def test_R167a_held_window_at_the_first_race_point_keeps_the_gun(self):
+        """R164, R167 (a) (conformance M3, 1a's seed 25): a held window at
+        the first race point keeps the gun alignment and the start pass,
+        so the ride stays eligible and verified; the same over-credit
+        scored fresh empties the start alignment (a start straddle
+        mismatch, R154: not eligible)."""
+        w = self.held_ride()
+        r = receipt(w)
+        first = next(iv for iv in race_intervals(r)
+                     if iv["t0_us"] >= w.server.race.gun_us)
+        a = first["t0_us"] + srv.US // 2
+        held, _ = edit_feed(w, lambda s: set_samples(
+            s, a, a + 2 * srv.US, watts=600, fresh=False))
+        self.assertTrue(eligible(held), held["eligibility"])
+        self.assertTrue(spv(held), held["origin"]["not_scored_power_verified"])
+        self.assertEqual(boundary_verdicts(held)["start"], srv.V_VERIFIED)
+        self.assertTrue(any(x.get("hold_forgiven_j") and
+                            x["from_d"] == first["from_d"]
+                            for x in held["windows"]))
+        fresh, _ = edit_feed(w, lambda s: set_samples(
+            s, a, a + 2 * srv.US, watts=600, fresh=True))
+        self.assertFalse(eligible(fresh))
+        self.assertEqual(boundary_verdicts(fresh)["start"], srv.V_MISMATCH)
+
+    # R161 / R168 / R169: the line schedule and the finish straddle bound.
+
+    def finish_hold(self, hold_s, drop_set_t=False, post_w=900, race_w=250):
+        """The relay holds the server's close `hold_s` s from just before
+        the line and drops the checkpoints after it while the rider rides
+        `post_w` W past the line; the scored power just before the line
+        claims 96 % of that effort (p86 generalised, the security review's
+        F1). With `drop_set_t` the relay also drops every set T, so the
+        line schedule never takes effect."""
+        fin = self.FIN
+
+        def power(t):
+            return post_w if t >= fin else race_w
+        up = {"tamper": drop_up(lambda t, p: fin <= t < fin + hold_s + 60
+                                and is_checkpoint(p))}
+        down = {"holds": ((fin - 1, fin + hold_s),)} if hold_s else {}
+        if drop_set_t:
+            down["tamper"] = drop_down(lambda t, f: is_set_t(f))
+        span = 3.5
+        factor = 0.96 * (span * race_w + hold_s * post_w) / (span * race_w)
+        legacy = {"tamper": inflate_legacy(factor, fin - span + 0.5,
+                                           fin - 0.5)} if hold_s else None
+        w = crank_ride(power, finish=fin, up=up, down=down, legacy=legacy,
+                       tail=TAIL_S + hold_s + 60)
+        return w, receipt(w)
+
+    def test_R168_held_close_at_the_finish_is_not_spv(self):
+        """R168 (security F1; conformance M3, "a held close surviving the
+        set-T refresh"): with the R161 schedule granted at the finish the
+        SPV straddle bound is 2 x 4 s + 4 s = 12 s, so a close held 20 s
+        or 27 s (12-18 kJ claimed before the line) is resolution not met.
+        R133's residual at the old 32 s bound was 12 kJ."""
+        for hold_s in (20, 27):
+            with self.subTest(hold_s=hold_s):
+                w, r = self.finish_hold(hold_s)
+                bd = boundary_row(r, "finish")
+                self.assertEqual(bd["bound_s"], 12.0)
+                self.assertGreater(bd["seconds"], 12.0)
+                self.assertEqual(bd["verdict"], srv.V_RESOLUTION)
+                self.assertFalse(spv(r))
+
+    def test_R168_honest_finish_straddle_still_verifies(self):
+        w, r = self.finish_hold(0)
+        bd = boundary_row(r, "finish")
+        self.assertEqual(bd["bound_s"], 12.0)
+        self.assertTrue(eligible(r))
+        self.assertTrue(spv(r), r["origin"]["not_scored_power_verified"])
+
+    def test_R168_without_the_schedule_the_old_bound_stands(self):
+        """The relay dropping every set T keeps T = 16 s at the finish: the
+        bound is boundary_resolution_s again (R168 "outside densification
+        the old bound stands"), never looser than before R161; the far
+        side is reported as far_max_j (R140)."""
+        w, r = self.finish_hold(20, drop_set_t=True)
+        bd = boundary_row(r, "finish")
+        self.assertEqual(bd["bound_s"], srv.RacePolicy().boundary_resolution_s)
+        self.assertGreater(bd["far_max_j"], 0)
+
+    def test_R169_two_slot_fec_densifies_at_the_finest_admitted_t(self):
+        """R169 (conformance H1): FE-C with two slots wanted. The device
+        budget (0.25 page/s) admits T = 8 s for two sessions, so that is
+        what the line schedule asks for: no session ever asks for T = 4 s
+        (the device would refuse it), no refused set T is repeated, the
+        second slot opens before the line schedule, and the ride verifies."""
+        def setup(w):
+            make_fec_scheduled(w.riders["A"])
+        w = ride([rider(carriage="fec", loss=sim.Loss(seed=2,
+                                                      scattered=0.06))],
+                 gun=CORPUS_GUN_S, finish=CORPUS_GUN_S + 600, setup=setup,
+                 policy=srv.RacePolicy(sessions_per_entrant=2),
+                 tail=CORPUS_TAIL_S, seed=2)
+        r = receipt(w)
+        st = w.entrant("A")
+        g = w.server.race.gun_us
+        sets = [(s.index, det[2], det[1] in s.vs.t_refused)
+                for s in st.sessions for at, what, det in s.vs.log
+                if what == "control" and det[0] == "set_t"]
+        self.assertTrue(sets)
+        self.assertNotIn(1, {code for _, code, _ in sets})
+        self.assertFalse([x for x in sets if x[2]])
+        opened = sorted(at for s in st.sessions for at, what, _ in s.vs.log
+                        if what == "opened")
+        self.assertEqual(len(opened), 2)
+        self.assertLess(opened[1], g + 60 * srv.US)
+        self.assertEqual(boundary_row(r, "finish")["bound_s"], 20.0)
+        self.assertTrue(eligible(r))
+        self.assertTrue(spv(r), r["origin"]["not_scored_power_verified"])
+
+    # R163: under-scored windows count toward SPV, unless a neighbour pays.
+
+    def test_R163_underscore_one_window_overscore_its_neighbour(self):
+        """Energy moved from one checkpoint interval into the next: the
+        first window is under-scored (allowed by R163) but the neighbour
+        over-credits beyond its allowance, so the ride is not verified
+        even though the window holding both balances."""
+        w = ride([rider()], finish=self.FIN)
+        r = receipt(w)
+        self.assertEqual(r["origin"]["method"], "accumulated")
+        ivs = race_intervals(r)
+        k = next(n for n, iv in enumerate(ivs)
+                 if iv["t0_us"] >= server_us_at(400))
+        a, b = ivs[k], ivs[k + 1]
+        allowance = smallest_window(r, b)["allowance_j"]
+
+        def move(x):
+            def edit(s):
+                s = spread(a["t0_us"] + srv.US, a["t1_us"] - srv.US, -x)(s)
+                return spread(b["t0_us"] + srv.US, b["t1_us"] - srv.US, x)(s)
+            return edit
+        small, _ = edit_feed(w, move(0.5 * allowance))
+        self.assertTrue(spv(small))
+        big, gain = edit_feed(w, move(2 * allowance))
+        self.assertAlmostEqual(gain, 0, delta=1)
+        self.assertIn(srv.V_UNDER, verdicts(big["windows"]))
+        self.assertIn(srv.V_MISMATCH, verdicts(big["windows"]))
+        self.assertTrue(eligible(big))
+        self.assertFalse(spv(big))
+
+    # R162: the edge allowance.
+
+    def test_R162_spike_at_a_window_edge_beyond_the_allowance(self):
+        """R162 raises a window's P_event from the interval on each side
+        (here a 900 W sprint just before it): the most a spike at the
+        window's edge gains is that allowance (plus the alignment's
+        absorb). A spike at the edge of twice the allowance is caught; half
+        of it is not."""
+        def power(t):
+            return 900 if 600 <= t < 616 else 250
+        w = ride([rider(power=power)], finish=self.FIN)
+        r = receipt(w)
+        self.assertTrue(spv(r))
+        ivs = race_intervals(r)
+        iv = next(iv for iv in ivs if iv["t0_us"] >= server_us_at(616))
+        row = smallest_window(r, iv)
+        self.assertGreater(row["p_event_w"], 500)       # raised by R162
+        a = iv["t0_us"] + srv.US // 4
+        small, _ = edit_feed(w, spread(a, a + srv.US // 2,
+                                       0.5 * row["allowance_j"]))
+        self.assertTrue(spv(small))
+        big, _ = edit_feed(w, spread(a, a + srv.US // 2,
+                                     2 * row["allowance_j"]))
+        self.assertIn(srv.V_MISMATCH, verdicts(big["windows"]))
+        self.assertFalse(spv(big))
+
+
+def boundary_row(r, line):
+    return next(b for b in r["boundaries"] if b["line"] == line)
+
+
+def boundary_verdicts(r):
+    return {b["line"]: b["verdict"] for b in r["boundaries"]}
 
 
 class Case25LateStart(unittest.TestCase):
