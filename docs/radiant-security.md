@@ -4573,10 +4573,12 @@ repairs by RESEND, 12.3.5):
   one's queued frames may still be draining: (queued + 1) x interval + two
   round trips. On FE-C under 1 Hz commands a frame takes about 2.7 s
   (12.3.14), so a RESEND every 3 s would outrun the device.
-- **Fetch timeout.** The reference race server's policy gives a fetch 330 s
-  (provisional) before abandoning it; the verifier library's default stays
-  150 s (vector set 2 pins it). On FE-C under 1 Hz commands and loss, an
-  honest fetch can outlast 150 s.
+- **Fetch timeout.** The reference race server sets the verifier's fetch
+  timeout to 330 s (provisional); the verifier library's default stays 150 s
+  (vector set 2 pins it). On FE-C under 1 Hz commands and loss, an honest
+  fetch can outlast 150 s. An object that gets no new frame for
+  `object_timeout_s` (reference 90 s, provisional), or for 90 s after its
+  RESEND cap is reached, is still abandoned.
 - **A status never ends a fetch.** An unauthenticated status (12.3.5) never
   ends or abandons an opening, a session or a fetch; it only paces retries,
   with a RATE_LIMITED detail honoured up to a policy cap (reference 60 s,
@@ -4727,7 +4729,8 @@ half-width `u`**, never a point.
   and released like any session the server abandons, and contributes nothing
   to any chain: no point of it is credited. A session the server ends because
   the device's idle timeout has passed with no echo (the last confirmation
-  plus the idle timeout, an idle margin and a round trip) is lost. Either
+  plus the idle timeout, an idle margin of `idle_margin_s`, reference 15 s,
+  and a round trip) is lost. Either
   way the entrant then has fewer live sessions than the server wants, and the
   server opens a new one, subject to the same conditions as any open: not
   once `R` is exhausted, not while the entrant is refused, left, has no
@@ -4786,7 +4789,8 @@ half-width `u`**, never a point.
     "preliminary", not final. The bound is anchored on device-accept
     evidence, not on the server's latest repeat: last confirmed accept +
     (close counter - last confirmed counter) x the idle timeout + an idle
-    margin + the close hold (5 min) + a round trip. Past it the closing
+    margin (`idle_margin_s`, reference 15 s) + the close hold (5 min) + a
+    round trip. Past it the closing
     session ends; no endless repeat keeps a receipt preliminary.
   - **Bounds are evaluated on every poll**, whether or not the relay is
     connected, and a session past its bound ends.
@@ -4804,7 +4808,8 @@ half-width `u`**, never a point.
   than two judged race points in any session chain is not eligible, reason
   "race not covered", not only not "scored power verified". Race time with no
   session at all (including between a close and a rejoin) counts against the
-  same eligibility budget as excluded time (12.2.7). A straddle "mismatch" at
+  same eligibility budget as excluded time (12.2.7); beyond it the ride is not
+  eligible, reason "race not covered". A straddle "mismatch" at
   the gun or finish is an eligibility reason.
 - **Close at the line.** The server sends the close the moment the rider
   finishes. The echo and final page bound the finish, a second or two later;
@@ -5116,11 +5121,12 @@ reference policy; "allowance" is `E_event + f x E_verified`; "set aside" is
     scored energy for the eligibility check is the largest over the feasible
     offsets, not the least. A `u` that large needs a relay delay no honest
     relay produces.
-  - **A line's boundary gap applies only where the line bounds the compared
-    span:** a window, effort or segment that starts or ends at that line. A
-    window that merely contains an intermediate line takes nothing from it
-    (the reference feed scores straight across it), and the sustained-excess
-    allowance never takes a boundary gap. The literal reading let four
+  - **A line's far-side bound (`far_max_j`) enters a window's timing test
+    only where the line bounds the compared span:** a window, effort or
+    segment that starts or ends at that line. A window that merely contains
+    an intermediate line takes nothing from it (the reference feed scores
+    straight across it), and the sustained-excess allowance never takes a
+    line's far-side bound. The literal reading let four
     intermediate lines hide a 5 % five-minute inflation.
   - **The far-side move is an accepted residual for Milestone 1.** Energy
     may move across a gun, finish or intermediate line by up to the
@@ -6126,6 +6132,9 @@ was generated with (ADR 0026 lists which bench run settles each).
 | crank hold allowance | per window min(1 kJ, 2.5 s x `P_event`); 2 kJ per race hour | policy |
 | RESEND pacing (12.2.3) | quiet gap max(3 s, 2 x frame interval); tail max(20 s, 3 x interval); drain (queued + 1) x interval + 2 round trips | policy |
 | race server fetch timeout | 330 s (verifier library default 150 s, pinned in set 2) | policy |
+| object timeout (no new frame, or after the RESEND cap) `object_timeout_s` | 90 s | policy |
+| open after an unreleased close `open_after_close_s` | 60 s | policy |
+| idle margin `idle_margin_s` (12.2.6 bounds) | 15 s | policy |
 | release settle wait (12.1.10) | 10 s | policy |
 | RATE_LIMITED honoured up to | 60 s | policy |
 | "no provenance" re-probe wait | 60 s | policy |
@@ -6204,7 +6213,9 @@ Stated so that no receipt claims more:
     `far_max_j` (12.2.7). Measured: 19 kJ across the gun after a genuine
     900 W pre-gun effort and one dropped checkpoint, 6 kJ into a 60 s
     segment, and 12.0 kJ across the finish with the relay holding the close
-    20 s at 900 W (reported `far_max_j` 18.9 kJ). A server-requested short T
+    20 s at 900 W (reported `far_max_j` 18.9 kJ), before line
+    densification; with it, a held close moves at most 9.9 kJ at T = 4 s
+    (at most 15.9 kJ for two-slot FE-C at T = 8 s). A server-requested short T
     ahead of every line is a follow-up after Milestone 1;
   - **at the gun**, before the boundary ceiling, a bad phase moved +17.3 to
     +23.9 kJ (inside the gun straddle's `far_max_j`); the post-ceiling figure
