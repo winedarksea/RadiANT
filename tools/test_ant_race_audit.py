@@ -501,6 +501,54 @@ class H2OneExcludedTimeBudget(unittest.TestCase):
             cov["not_covered_s"], delta=1e-6)
 
 
+# ── M2 / R178: one-key flag usable for griefing (no code change) ───────────
+
+
+class M2OneKeyFlagPinned(unittest.TestCase):
+    """Audit M2 (reproducer r03), R178: an accepted denial. A second
+    entrant whose relay hears the victim's certified trainer opens its own
+    genuine session in the trainer's second slot; the one-key flag names
+    BOTH entrants and the victim's ride is not eligible. The server does
+    not pick a winner: the platform resolves the flag (both receipts name
+    each other). This pins that behaviour; a change to it is a ruling."""
+
+    def test_R178_both_receipts_name_each_other(self):
+        pki = sim.make_pki()
+        ident = pki.device()
+        specs = [sim.RiderSpec("V", identity=ident),
+                 sim.RiderSpec("X", identity=ident, connect_s=20.0)]
+        w = sim.World(specs, seed=11, trust_ctx=pki.context())
+        V, X = w.riders["V"], w.riders["X"]
+        heard = V.link.on_broadcast
+
+        def both(ch, page):
+            heard(ch, page)
+            X.link.on_broadcast(ch, page)
+        V.link.on_broadcast = both
+
+        def x_step():
+            T = X.next_T
+            X.next_T += X.period
+            at = V.device_at(T)
+            X.link.attempt(lambda f: V.device.receive(f, at), X.loss.lost,
+                           X.t_s(T))
+        X.step = x_step
+        w.gun_at(90)
+        w.finish_at("V", 330)
+        w.finish_at("X", 330)
+        w.run(460)
+        w.finish_feeds()
+        rv, rx = w.receipt("V"), w.receipt("X")
+        self.assertEqual([f["entrant"] for f in rv["flags"]["one_key"]],
+                         ["X"])
+        self.assertEqual([f["entrant"] for f in rx["flags"]["one_key"]],
+                         ["V"])
+        self.assertFalse(rv["eligibility"]["eligible"])
+        self.assertFalse(rx["eligibility"]["eligible"])
+        self.assertEqual(rv["eligibility"]["chain"], [])
+        self.assertEqual(rv["eligibility"]["energy"], [])
+
+
 # ── M3 / R179: gun residual larger than R167b's figure ─────────────────────
 
 
