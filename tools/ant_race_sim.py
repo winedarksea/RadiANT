@@ -238,7 +238,7 @@ class RiderSpec:
     up: dict = dataclasses.field(default_factory=dict)     # relay->server
     down: dict = dataclasses.field(default_factory=dict)   # server->relay
     legacy: dict = dataclasses.field(default_factory=dict)  # relay->scorer
-    method: str = "instantaneous"
+    method: str | None = None
     feed: object = None                # srv.FeedInput
     kept_cert: bool = False
     ppm: int = 0
@@ -427,9 +427,15 @@ class World:
         issued = self.server.issued()
         for eid, r in self.riders.items():
             ch = r.spec.declared or r.channel
-            cfg = scorer.ScorerConfig(
-                channel=scorer.Channel(ch.dev, ch.type, ch.tt),
-                method=r.spec.method, entrant=eid, issued=issued)
+            channel = scorer.Channel(ch.dev, ch.type, ch.tt)
+            if r.spec.method is None:
+                cfg = scorer.ScorerConfig.for_source(
+                    channel, r.identity.certificate.equipment_type, eid,
+                    issued, accumulated_horizon_ms=self.policy.accumulated_horizon_ms)
+            else:
+                cfg = scorer.ScorerConfig(
+                    channel, r.spec.method, eid, issued,
+                    accumulated_horizon_ms=self.policy.accumulated_horizon_ms)
             name = self.server.entrants[eid].cfg.feed.name
             self.scorers[eid] = scorer.Scorer(
                 cfg, lambda rec, name=name: self._feed(name, rec),
@@ -495,9 +501,11 @@ class World:
 
     # race helpers
     def gun_at(self, t_s: float) -> None:
+        self.race.scheduled_gun_us = server_us(counts(t_s))
         self.at_time(t_s, lambda: self.server.gun(self.now))
 
     def finish_at(self, eid: str, t_s: float) -> None:
+        self.race.expected_finish_us[eid] = server_us(counts(t_s))
         self.at_time(t_s, lambda: self.server.finish(eid, self.now,
                                                      self.now))
 
