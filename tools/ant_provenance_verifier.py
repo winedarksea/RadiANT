@@ -498,6 +498,7 @@ class VerifierSession:
         self.sent = {}                # counter -> Sent
         self.confirmed = 0
         self.pending_t = None         # (counter, T code) unconfirmed set T
+        self.t_refused = set()        # counters of set T frames refused
         self.confirmed_wo_notice = None   # counter (12.2.1 notices)
         self.echo_time = {}           # counter -> unwrapped device time
         self.close_counter = None
@@ -1442,7 +1443,9 @@ class VerifierSession:
         self._confirm(mi.counter)
         if self.pending_t is not None and mi.counter == self.pending_t[0]:
             self.pending_t = None
-            if not mi.refused:
+            if mi.refused:
+                self.t_refused.add(mi.counter)
+            else:
                 # V4: the code the device granted, from its effective tick.
                 self.t_sched = [x for x in self._live_sched()
                                 if x[0] < mi.eff_tick]

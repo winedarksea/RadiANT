@@ -428,10 +428,18 @@ class World:
         for eid, r in self.riders.items():
             ch = r.spec.declared or r.channel
             channel = scorer.Channel(ch.dev, ch.type, ch.tt)
-            if r.spec.method is None:
+            cls = r.identity.certificate.equipment_type
+            if r.spec.method is None and cls in scorer.METHOD_BY_CLASS:
                 cfg = scorer.ScorerConfig.for_source(
-                    channel, r.identity.certificate.equipment_type, eid,
+                    channel, cls, eid,
                     issued, accumulated_horizon_ms=self.policy.accumulated_horizon_ms)
+            elif r.spec.method is None:
+                # A class with no power scoring method (class 3): scored
+                # instantaneous as before R160; the server's receipt then
+                # refuses SPV for the method mismatch (R171).
+                cfg = scorer.ScorerConfig(
+                    channel, scorer.METHOD_INSTANTANEOUS, eid, issued,
+                    accumulated_horizon_ms=self.policy.accumulated_horizon_ms)
             else:
                 cfg = scorer.ScorerConfig(
                     channel, r.spec.method, eid, issued,
@@ -506,8 +514,12 @@ class World:
 
     def finish_at(self, eid: str, t_s: float) -> None:
         self.race.expected_finish_us[eid] = server_us(counts(t_s))
-        self.at_time(t_s, lambda: self.server.finish(eid, self.now,
-                                                     self.now))
+
+        def cross():
+            # The platform tells its scorer where the line is (R167d).
+            self.scorers[eid].finish_line(self.now // 1000)
+            self.server.finish(eid, self.now, self.now)
+        self.at_time(t_s, cross)
 
     def receipt(self, eid: str) -> dict:
         return self.server.receipt(eid, self.now)

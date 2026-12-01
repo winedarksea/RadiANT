@@ -73,7 +73,6 @@ from __future__ import annotations
 import argparse
 import bisect
 import collections
-import heapq
 import json
 import math
 import os
@@ -217,6 +216,20 @@ class SettingsPolicy:
                 "required": list(self.required)}
 
 
+# The device's checkpoint budget by carriage (serving channel type): the
+# floor T code and the budget in sixteenths of a page per second, where one
+# session at T code c loads 8 >> c (12.3.11 FE-C, 12.3.12 Bicycle Power).
+# Spec values the device enforces, not policy: R169 asks for a T the device
+# can grant instead of one it will refuse.
+CARRIAGE_T_BUDGET = {0x11: (1, 4), 0x0B: (0, 9)}
+
+# R160, R171: the reference scoring method each authenticated class implies
+# (tools/ant_race_scorer.py METHOD_BY_CLASS); a class with none (class 3,
+# time and distance) is never scored power verified.
+SCORING_METHOD_BY_CLASS = {pv.CLASS_TRAINER: "accumulated",
+                           pv.CLASS_POWER_METER: "instantaneous"}
+
+
 @dataclass(frozen=True)
 class RacePolicy:
     """Every provisional race-server value (12.5, ADR 0026). A platform's
@@ -235,6 +248,9 @@ class RacePolicy:
     line_t_code: int = 1                       # R161, T = 4 s
     line_lead_s: float = 40.0
     gun_dense_tail_s: float = 40.0
+    # F5: a line window is not densified while the relay has been silent
+    # for over 2 x the session's T + this.
+    line_silence_margin_s: float = 4.0
     sessions_per_entrant: int = 1
     keepalive_s: int = 120                     # 12.2.5 reference
     pen_keepalives: int = 3
@@ -266,6 +282,9 @@ class RacePolicy:
     reprobe_s: float = 60.0                    # R98: "no provenance" again
     resolution_u_s: float = 1.5                # R92: placement u bound
     boundary_resolution_s: float = 32.0        # R94: straddling interval
+    # R168: where the R161 schedule was in effect at the finish, the SPV
+    # finish straddle bound is 2 x the line T granted + this (12 s at 4 s).
+    dense_finish_margin_s: float = 4.0
     eligibility_straddle_s: float = 64.0       # R166
     idle_margin_s: int = 15
     eligibility_threshold_s: int = 300         # 12.2.7, provisional
@@ -527,6 +546,12 @@ class SessionRecord:
     latched: tuple | None = None    # R157: (life, close) once one passed
     confirmed_seen: int = 0         # the confirmed counter last_confirm saw
     line_t_target: int | None = None
+    # R169: the line or decisive window in effect at the last poll, the set
+    # T last sent as (counter, T code, window), and per window the T codes
+    # the device refused there (never requested again in that window).
+    t_window: tuple | None = None
+    set_t_sent: tuple | None = None
+    t_refused: dict = field(default_factory=dict)
 
     @property
     def live(self) -> bool:
@@ -625,6 +650,8 @@ class EntrantState:
         self.stats = collections.Counter()
         self.feed = None                      # FeedState
         self.finished = None                  # crossing time
+        self.finish_dense = False             # R168: R161 finish window ran
+        self.rx_at = None                     # the last relay record (F5)
         self.left = False
         self.fetch_after = 0
         self.refused = None
@@ -810,6 +837,7 @@ class RaceServer:
         st.stats["rx_relay_lost"] += rec.seq - st.rx_last_seq - 1
         st.rx_last_seq = rec.seq
         st.stats["rx"] += 1
+        st.rx_at = now
         if rec.ch != st.cfg.channel:
             st.stats["rx_other_channel"] += 1
             return
@@ -995,30 +1023,95 @@ class RaceServer:
             if r.live:
                 r.want_t = t_code
 
-    def _line_dense(self, st, now: int) -> bool:
+    def _line_window(self, st, now: int) -> tuple | None:
+        """R161, R169: the line window `now` lies in, ("gun",) or
+        ("finish",), else None. The finish window opens `line_lead_s`
+        before the expected finish and lasts until the rider's finish is
+        recorded (L4), not only to the expected time."""
         p, race = self.p, self.race
         if p.line_t_code >= p.default_t_code:
-            return False
+            return None
         gun = race.gun_us if race.gun_us is not None else race.scheduled_gun_us
+        if gun is not None and \
+                gun - p.line_lead_s * US <= now < gun + p.gun_dense_tail_s * US:
+            return ("gun",)
         finish = race.expected_finish_us.get(st.cfg.id)
-        return (gun is not None and
-                gun - p.line_lead_s * US <= now < gun + p.gun_dense_tail_s * US
-                or finish is not None and
-                finish - p.line_lead_s * US <= now < finish)
+        if finish is not None and st.finished is None and \
+                race.end_us is None and finish - p.line_lead_s * US <= now:
+            return ("finish",)
+        return None
+
+    def _line_dense(self, st, now: int) -> bool:
+        return self._line_window(st, now) is not None
+
+    def _line_code(self, st) -> int:
+        """R169: the finest T code, from the line T up to the race's own,
+        whose checkpoint load the device budget admits for every session
+        the entrant holds or wants (12.3.11, 12.3.12): T = 4 s for one FE-C
+        slot, T = 8 s for two."""
+        p = self.p
+        floor, budget16 = CARRIAGE_T_BUDGET.get(st.cfg.channel.type,
+                                                (0, 16))
+        n = max(st.want_sessions, len(self._live_sessions(st)), 1)
+        code = max(p.line_t_code, floor)
+        while code < p.default_t_code and n * (8 >> code) > budget16:
+            code += 1
+        return min(code, p.default_t_code)
+
+    def _t_window(self, st, now: int) -> tuple | None:
+        """The window a set T belongs to for R169: the line window, else the
+        decisive window whose lead `now` is in."""
+        window = self._line_window(st, now)
+        if window is not None:
+            return window
+        return min((("decisive", start) for start, end, code
+                    in self.race.decisive if code is not None and
+                    start - self.p.decisive_lead_s * US <= now < end),
+                   default=None)
 
     def _line_schedule(self, st, now: int) -> None:
-        dense = self._line_dense(st, now)
+        window = self._line_window(st, now)
         decisive_t = self._decisive_t(now)
+        t_window = self._t_window(st, now)
+        if window == ("finish",):
+            st.finish_dense = True
         for r in self._live_sessions(st):
-            if not dense and r.line_t_target is None:
+            r.t_window = t_window
+            if window is None and r.line_t_target is None:
                 continue
-            line_t = self.p.line_t_code if dense else self.p.default_t_code
+            if window is not None and r.line_t_target is None and (
+                    self._uplink_silent(st, r, now) or any(
+                        x.vs.state == "opening"
+                        for x in self._live_sessions(st))):
+                # Densifying waits (the T in effect stays, as before R161;
+                # never coarser than the race's T, so never looser):
+                # F5: while nothing has come from the relay for over 2 T. A
+                # finer T granted into a stall shortens the index span and
+                # the stalled checkpoints are lost to a re-anchor.
+                # H1: while another of the entrant's sessions is opening.
+                # Its opening statement ranks below the T-change notices
+                # (R146), and on FE-C the extra notices pushed a second
+                # slot's opening statement past its RESEND cap.
+                continue
+            line_t = self._line_code(st) if window else self.p.default_t_code
             target = line_t if decisive_t is None else min(line_t, decisive_t)
+            # R169: a T the device refused in this window is never asked
+            # for again here; the next coarser one is.
+            refused = r.t_refused.get(t_window, ()) if t_window else ()
+            while target in refused and target < self.p.default_t_code:
+                target += 1
             if r.line_t_target != target:
                 r.want_t = target
             elif r.want_t is not None:
                 r.want_t = min(r.want_t, target)
-            r.line_t_target = target if dense or decisive_t is not None else None
+            r.line_t_target = target if window or decisive_t is not None \
+                else None
+
+    def _uplink_silent(self, st, r: SessionRecord, now: int) -> bool:
+        code = r.vs.t_at(r.vs.b) if r.vs.state == "active" and \
+            r.vs.b is not None else r.requested_t
+        quiet = 2 * pv.T_CODE_SECONDS[code] + self.p.line_silence_margin_s
+        return st.rx_at is None or now - st.rx_at > quiet * US
 
     def _decisive_t(self, now: int) -> int | None:
         return min((code for start, end, code in self.race.decisive
@@ -1228,7 +1321,7 @@ class RaceServer:
         chash = pv.context_hash(st.cfg.power_channel, st.cfg.id, nonce,
                                 self.race.race, self.race.unix_ms(now))
         dense = self._line_dense(st, now)
-        t_code = self.p.line_t_code if dense else self.p.default_t_code
+        t_code = self._line_code(st) if dense else self.p.default_t_code
         decisive_t = self._decisive_t(now)
         if dense and decisive_t is not None:
             t_code = min(t_code, decisive_t)
@@ -1932,7 +2025,18 @@ class RaceServer:
         same set T is repeated only while it is the most recently sent
         frame; keepalives continue."""
         vs = r.vs
+        sent = r.set_t_sent
+        if sent is not None and (vs.pending_t is None or
+                                 vs.pending_t[0] != sent[0]):
+            r.set_t_sent = None
+            if sent[0] in vs.t_refused and sent[2] is not None:
+                # R169: remembered for the rest of that window.
+                r.t_refused.setdefault(sent[2], set()).add(sent[1])
         if r.want_t is None:
+            return
+        if r.t_window is not None and \
+                r.want_t in r.t_refused.get(r.t_window, ()):
+            r.want_t = None
             return
         if vs.pending_t is not None:
             p = vs.pending_frame()
@@ -1949,6 +2053,7 @@ class RaceServer:
             s = vs.control(pv.SUBOP_SET_T, r.want_t, now)
             self._ctl(st, r, s.payload, "ctl", now)
             r.set_t_at = now
+            r.set_t_sent = (s.counter, r.want_t, r.t_window)
 
     def _drive_close(self, st, r: SessionRecord, now: int) -> None:
         """Close at once (12.2.6), repeat the close while its echo has not
@@ -2699,7 +2804,6 @@ class _Judge:
             return full
         ctx = self.context(chain, pts, settings, revoked_after)
         ctx["prior_power"] = full["power"][s0 - 1] if s0 else 0.0
-        ctx["next_power"] = full["power"][e0] if e0 < len(pts_all) - 1 else 0.0
         thr = p.eligibility_threshold_s
         last = len(pts) - 1
         plan, lens, union = self.window_plan(pts)
@@ -2919,15 +3023,33 @@ class _Judge:
                      if x.t_code is not None), self.p.default_t_code)
 
     def p_event(self, ctx, i, k) -> float:
+        """12.2.7 P_event over the span's intervals and, R162, the one on
+        each side. R167c: never raised from the interval holding the finish
+        line (the rider's effort beyond the line); the gun's interval may
+        raise it (R167 (c))."""
         if ctx["pts"] is None:
             return 0.0
         power = ctx["power"]
-        peak = max(power[max(0, i - 1):k + 1], default=0.0)
+        fin = self.finish_intervals(ctx)
+        peak = max((power[n] for n in range(max(0, i - 1),
+                                            min(k + 1, len(power)))
+                    if i <= n < k or n not in fin), default=0.0)
         if i == 0:
             peak = max(peak, ctx.get("prior_power", 0.0))
-        if k == len(power):
-            peak = max(peak, ctx.get("next_power", 0.0))
         return min(self.p.event_power_cap_w, peak)
+
+    def finish_intervals(self, ctx) -> range:
+        """R167c: the indices of ctx's intervals that hold the finish line
+        (between the last point certainly before it and the first point
+        certainly after it); empty when ctx has none."""
+        if "finish_iv" not in ctx:
+            b, pts, out = self.race_span()[1], ctx["pts"], range(0)
+            if b is not None and pts:
+                x, y = self.last_before(pts, b), self.first_after(pts, b)
+                if x is not None and y is not None and x < y:
+                    out = range(x, y)
+            ctx["finish_iv"] = out
+        return ctx["finish_iv"]
 
     def held_excess(self, ctx, i, k, offset, a, b) -> list:
         """Positive held excess fragments, split at verified point edges."""
@@ -2965,7 +3087,13 @@ class _Judge:
         p = self.p
         pa, pb = pts[i], pts[k]
         e = pb.acc - pa.acc
-        pe = self.p_event(ctx, i, k)
+        if line == self.race_span()[1] and ctx["pts"] is not None:
+            # R167c: the finish straddle's own interval only (as before
+            # R162); no neighbour beyond the line raises it.
+            pe = min(p.event_power_cap_w,
+                     max(ctx["power"][i:k], default=0.0))
+        else:
+            pe = self.p_event(ctx, i, k)
         tol = ctx["g_event"] / US * pe + p.tolerance_fraction * e
         if name == "start":
             side = line - pa.place("lo")
@@ -2982,8 +3110,21 @@ class _Judge:
                 "detectable_j": round(tol + min(e, p.boundary_ceiling_w *
                                                 max(0, side) / US), 1),
                 "_pa": pa, "_pb": pb, "_e": e, "_tol": tol, "_sc": {},
+                "_t_code": self.t_code_at(pts, k),
                 "_bridge": any(q.kind == "bridge" for q in pts[i + 1:k + 1]),
                 "_wide": None in us or max(us) > p.resolution_u_s * US}
+
+    def straddle_bound(self, bd) -> float:
+        """The SPV straddle bound (R94 `boundary_resolution_s`). R168: at
+        the finish, where the R161 schedule was in effect, 2 x the T the
+        device granted there + `dense_finish_margin_s` (12 s at T = 4 s),
+        never above the old bound. The gun keeps the old bound (R167 (b))."""
+        p = self.p
+        if bd["at"] != self.race_span()[1] or not self.st.finish_dense:
+            return p.boundary_resolution_s
+        dense = 2 * pv.T_CODE_SECONDS[bd["_t_code"]] + p.dense_finish_margin_s
+        bd["bound_s"] = min(p.boundary_resolution_s, dense)
+        return bd["bound_s"]
 
     def own_offsets(self, bd) -> list:
         """The line-side point's own mapping offsets: used only when the
@@ -3084,7 +3225,7 @@ class _Judge:
             bd["verdict"] = excl[0]
         elif not passing:
             bd["verdict"] = V_MISMATCH
-        elif bd["seconds"] > p.boundary_resolution_s:
+        elif bd["seconds"] > self.straddle_bound(bd):
             bd["verdict"] = V_RESOLUTION
             bd["cause"] = "a straddling interval of %.0f s" % bd["seconds"]
         elif bd["_bridge"]:
@@ -3206,7 +3347,7 @@ class _Judge:
                     ctx.get("allow_hold", True) and \
                     not (late or reasons or win["source"] == V_UNVERIFIED_SOURCE):
                 cap = min(p.crank_hold_window_j, p.crank_hold_window_s * pe)
-                forgiven, supports, held_passing = [], set(), set()
+                forgiven, held_passing = [], set()
                 for o, sc in scored.items():
                     needed = sc - ev - allowance
                     if needed > cap:
@@ -3215,10 +3356,8 @@ class _Judge:
                     if needed <= sum((b - a) * w / US for a, b, w in parts):
                         held_passing.add(o)
                         forgiven.append(needed)
-                        supports.update(parts)
                 if forgiven:
                     win["_hold_forgiven"] = max(forgiven)
-                    win["_hold_support"] = supports
                     win["_hold_pass"] = held_passing
             return win
         if all(ev - sc > allowance for sc in scored.values()):
@@ -3786,41 +3925,36 @@ class _Judge:
             totals.append(max(totals[-1], totals[before] + energy))
         return totals[-1]
 
-    @staticmethod
-    def held_capacity(parts) -> float:
-        """Integrate the largest eligible excess at each trace instant."""
-        events = sorted((t, add, watts) for a, b, watts in parts
-                        for t, add in ((a, 1), (b, -1)))
-        active, highest = collections.Counter(), []
-        total, last, watts = 0.0, 0, 0.0
-        for t, add, rate in events:
-            total += (t - last) * watts / US
-            active[rate] += add
-            if add == 1:
-                heapq.heappush(highest, -rate)
-            while highest and active[-highest[0]] == 0:
-                heapq.heappop(highest)
-            last, watts = t, -highest[0] if highest else 0.0
-        return total
+    def method_mismatch(self, chains, feed) -> str | None:
+        """R171: the scoring method the authenticated class implies (R160:
+        a trainer accumulated, a power meter instantaneous) must be the
+        feed's. A class with no power method (class 3), sessions of
+        different classes, or no feed header fail closed."""
+        classes = {self.st.sessions[q.session].vs.opening.manifest.cls
+                   for c in chains for q in c.points
+                   if self.st.sessions[q.session].vs.opening is not None}
+        want = {SCORING_METHOD_BY_CLASS.get(c) for c in classes}
+        got = None if feed is None or feed.header is None \
+            else feed.header.method
+        if not classes or got is None or want != {got}:
+            return "scoring method %s, the device class (%s) implies %s" % (
+                got, ", ".join(str(c) for c in sorted(classes)) or "none",
+                ", ".join(sorted(str(m) for m in want)) or "none")
+        return None
 
-    def hold_charge(self, rows) -> float:
-        """Upper bound on distinct forgiven joules across qualifying rows."""
-        windows = []
+    def hold_charge(self, rows) -> dict:
+        """R170: the forgiven joules R164's hourly cap is charged, 1a's
+        measure: per window length, the largest total of the over-credit
+        beyond the window's normal allowance (`over_allowance_j`) over
+        disjoint forgiven windows of that length in one chain. The receipt
+        charges the largest over lengths (nested windows of other lengths
+        hold the same joules and are not added on top)."""
+        by_len = collections.defaultdict(list)
         for row in rows:
             if row["verdict"] == V_HELD and "_hold_forgiven" in row:
-                parts = row["_hold_support"]
-                windows.append((min(a for a, _, _ in parts),
-                                max(b for _, b, _ in parts),
-                                row["_hold_forgiven"], parts))
-        total, end, demand, support = 0.0, None, 0.0, set()
-        for a, b, needed, parts in sorted(windows, key=lambda w: (w[0], w[1])):
-            if end is not None and a >= end:
-                total += min(demand, self.held_capacity(support))
-                demand, support = 0.0, set()
-            end = b if end is None else max(end, b)
-            demand += needed
-            support.update(parts)
-        return total + min(demand, self.held_capacity(support))
+                by_len[str(row.get("length"))].append(row)
+        return {length: self.disjoint_energy(ws, "over_allowance_j")
+                for length, ws in by_len.items()}
 
     def long_gap_spans(self, chains, start, end) -> list:
         """R166: certainly interior gaps, with at least their signed time."""
@@ -3857,7 +3991,8 @@ class _Judge:
         eligibility_rows, eligibility_boundaries = [], []
         coverage_violations = []
         revoked = {}
-        under_scored_j = hold_forgiven_j = 0.0
+        under_scored_j = 0.0
+        hold_by_length = collections.Counter()
         for c, sv in zip(chains, settings):
             ra = self.revoked_after(c)
             revoked[c.fp.hex()] = ra
@@ -3878,7 +4013,7 @@ class _Judge:
             under_scored_j += self.disjoint_energy(
                 [w for w in chain_rows if w["verdict"] == V_UNDER],
                 "_under_scored")
-            hold_forgiven_j += self.hold_charge(chain_rows)
+            hold_by_length.update(self.hold_charge(chain_rows))
             windows += res["windows"]
             mism += res["mismatch_at"]
             for k2, v in res["detectable"].items():
@@ -4040,12 +4175,17 @@ class _Judge:
             spv_why.append("no signed close")
         if coverage_violations:
             spv_why.append("window coverage")
+        method_why = self.method_mismatch(chains, feed)
+        if method_why:
+            spv_why.append(method_why)
         if any(w["verdict"] != V_VERIFIED and
                not (w["verdict"] == V_UNDER and w.get("_spv_under") or
                     w["verdict"] == V_HELD and "_hold_forgiven" in w)
                for w in judged) or \
                 any(bd["verdict"] != V_VERIFIED for bd in boundaries):
             spv_why.append("a window or straddle not verified")
+        # R170: the largest length's total, the chains' totals added.
+        hold_forgiven_j = max(hold_by_length.values(), default=0.0)
         race_hours = (b - a) / US / 3600 if a is not None and b is not None \
             and b > a else None
         hold_rate = hold_forgiven_j / race_hours if race_hours else None
@@ -4055,7 +4195,6 @@ class _Judge:
         for w in judged:
             if "_hold_forgiven" in w:
                 w["hold_forgiven_j"] = round(w.pop("_hold_forgiven"), 1)
-            w.pop("_hold_support", None)
             w.pop("_under_scored", None)
             w.pop("_spv_under", None)
         if settings_reasons:
@@ -4094,8 +4233,8 @@ class _Judge:
                        "method": None if feed.header is None
                        else feed.header.method,
                        "scored_power_verified": spv,
-                       # R163 uses disjoint windows. R164 bounds distinct
-                       # supported held energy across overlapping windows.
+                       # R163 and R170: disjoint windows (R170: of one
+                       # length, the largest length's total).
                        "under_scored_j": round(under_scored_j, 1),
                        "hold_forgiven_j": round(hold_forgiven_j, 1),
                        "hold_forgiven_j_per_hour": None if hold_rate is None
