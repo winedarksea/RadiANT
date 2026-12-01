@@ -3336,6 +3336,10 @@ class _Judge:
                 "_pa": pa, "_pb": pb, "_e": e, "_tol": tol, "_sc": {},
                 "bound_s": self.straddle_bound(line, self.t_code_at(pts, k)),
                 "_bridge": any(q.kind == "bridge" for q in pts[i + 1:k + 1]),
+                # R180: a start straddle whose near point is not certainly
+                # before the gun (R183: its race side starts at that point).
+                "_ambiguous": name == "start" and
+                pa.place("hi") is not None and pa.place("hi") > line,
                 "_wide": None in us or max(us) > p.resolution_u_s * US}
 
     def straddle_bound(self, line, t_code) -> float:
@@ -3366,10 +3370,15 @@ class _Judge:
         """The straddle's race side at offset o: from the line to the first
         point inside the race (start), or from the last point inside the
         race to the line (finish). A window meeting the line at the same
-        offset starts or ends exactly there (R113)."""
+        offset starts or ends exactly there (R113). R183: when the near
+        point is ambiguous about the gun (R180), the race side starts at
+        max(gun, the near point placed at o); the time before it is
+        already uncovered (R180 coverage)."""
         j = o * US_PER_C64
         if bd["line"] == "start":
             a0, b0 = bd["at"], bd["_pb"].d * US_PER_C64 + j
+            if bd.get("_ambiguous"):
+                a0 = max(a0, bd["_pa"].d * US_PER_C64 + j)
         else:
             a0, b0 = bd["_pa"].d * US_PER_C64 + j, bd["at"]
         return a0, max(a0, b0)
@@ -4344,6 +4353,13 @@ class _Judge:
         fields_out = [f for sv in settings for f in sv["fields"]]
         flags = self.flags(chains)
         chain_reasons = self.chain_reasons(chains, revoked, flags)
+        if not chains:
+            # R183: a ride with no verified session names why, never an
+            # empty reason list; an unproven certificate refusal (R181)
+            # is named when it is the blocker.
+            if st.cert_refused_unproven:
+                chain_reasons.append("certificate refused (unproven)")
+            race_reasons.append("no verified session")
         cal = self.calibration()
         settings_reasons = []
         if fields_out:
