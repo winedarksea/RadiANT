@@ -585,12 +585,13 @@ def run_corpus_ride(seed, thresholds=(300, 60), spec=None,
             "sessions_ended": [s["ended"] for s in r["sessions"]],
             "spv": spv(r),
             "not_spv": r["origin"]["not_scored_power_verified"],
+            "hold_j_per_hour": r["origin"]["hold_forgiven_j_per_hour"],
             "effort_not_verified_per_h": round(sum(
                 1 for x in win if x.get("consequence") ==
                 "effort not verified") / hours, 1),
             "verdicts": dict(verdicts(win)),
             "coverage_insufficient": bool(r["coverage"].get("insufficient")),
-            "excluded_over_cap": r["settings"]["excluded_s"] >=
+            "excluded_over_cap": r["eligibility"]["excluded_s"] >=
             th,
             "f_used": [s["f_used"] for s in r["sessions"]],
         }
@@ -1832,6 +1833,19 @@ class Case24HonestRideGate(unittest.TestCase):
                 self.assertGreaterEqual(verified / len(res),
                                         MIN_CORPUS_SPV_FRACTION)
 
+    def test_crank_hold_hourly_cap_keeps_the_ride_eligible(self):
+        cap = srv.RacePolicy().crank_hold_j_per_hour
+        rows = [o[300] for o in self.corpus() if o["source"] == "crank"]
+        self.assertTrue(any(0 < row["hold_j_per_hour"] < cap and row["spv"]
+                            for row in rows))
+        over = [row for row in rows if row["hold_j_per_hour"] > cap]
+        self.assertTrue(over)
+        for row in over:
+            self.assertTrue(row["eligible"])
+            self.assertFalse(row["spv"])
+            self.assertGreater(row["verdicts"].get(srv.V_HELD, 0), 0)
+            self.assertIn("crank hold allowance exceeded", row["not_spv"])
+
     # Round 0's corpus ride 7, kept by name: an honest FE-C hour under
     # 1 Hz commands at 7.1 % scattered loss.
     FEC_LATE = {"seed": 7, "source": "fec", "kind": "steady",
@@ -1877,13 +1891,14 @@ def report(res) -> None:
                         cov, exc))
     for o in res:
         lines.append("  seed %2d %-7s %-9s %-9s slots %d delay %.2f: "
-                     "eligible %s/%s spv %s/%s env/h %s/%s windows %s "
+                     "eligible %s/%s spv %s/%s env/h %s/%s hold J/h %s windows %s "
                      "lines %s"
                      % (o["seed"], o["source"], o["kind"], o["loss"],
                         o["slots"], o["delay_s"], o[300]["eligible"],
                         o[60]["eligible"], o[300]["spv"], o[60]["spv"],
                         o[300]["effort_not_verified_per_h"],
                         o[60]["effort_not_verified_per_h"],
+                        o[300]["hold_j_per_hour"],
                         {k: v for k, v in o[300]["verdicts"].items()
                          if k != srv.V_VERIFIED},
                         o[300]["not_verified_lines"]))
