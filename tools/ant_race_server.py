@@ -2735,6 +2735,19 @@ class _Judge:
                 return i
         return None
 
+    def start_before(self, pts, t, y) -> int | None:
+        """The near point of the interval holding line t whose far point
+        is y (first_after): the last point certainly before t, or (R180)
+        when there is none, the placed point just before y, which is
+        ambiguous about t (lo < t < hi). Its interval to y is the line's
+        straddle, never race time left unjudged."""
+        x = self.last_before(pts, t)
+        if x is None and y is not None and y > 0:
+            q = pts[y - 1]
+            if q.place("lo") is not None and q.place("hi") is not None:
+                return y - 1
+        return x
+
     # ── settings (12.2.4, 12.2.7, R54) ───────────────────────────────────
 
     def settings_view(self, chain: Chain) -> dict:
@@ -2933,7 +2946,8 @@ class _Judge:
         full["allow_hold"] = hold_for_spv
         s0, e0 = 0, len(pts_all) - 1
         if a is not None:
-            x, y = self.last_before(pts_all, a), self.first_after(pts_all, a)
+            y = self.first_after(pts_all, a)
+            x = self.start_before(pts_all, a, y)
             if y is None:
                 return full
             s0 = y
@@ -3611,7 +3625,7 @@ class _Judge:
         if i is None or k is None or k <= i:
             row.update({"verdict": V_NOT_COVERED, "i": None})
             return row
-        ib, ka = self.last_before(pts, x), self.first_after(pts, y)
+        ib, ka = self.start_before(pts, x, i), self.first_after(pts, y)
         sub = dict(ctx)
         sub["boundaries"] = []
         # R113, R120: the span and its straddles are judged at the chain's
@@ -3887,11 +3901,19 @@ class _Judge:
         the eligibility threshold the ride is "not verified: coverage
         insufficient". A chain covers only what it covers for certain:
         from its first point's latest placement to its last point's
-        earliest (R92)."""
+        earliest (R92). R180: a chain with no point certainly before the
+        gun covers from the first point certainly after it (an ambiguous
+        first point covers nothing in the race), so that time counts in
+        the R176 budget."""
         a, b = self.race_span()
         spans = []
         for c in chains:
-            x, y = c.points[0].place("hi"), c.points[-1].place("lo")
+            first = c.points[0]
+            if a is not None and self.last_before(c.points, a) is None:
+                y0 = self.first_after(c.points, a)
+                first = None if y0 is None else c.points[y0]
+            x = None if first is None else first.place("hi")
+            y = c.points[-1].place("lo")
             if x is not None and y is not None and y > x:
                 spans.append([x, y])
         if a is None:
