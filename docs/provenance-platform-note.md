@@ -151,6 +151,13 @@ cheat into a verified ride beyond the figure given.
   `certificate_refused_unproven` and `vouch_refused` separately.
 - **One crank hold at the first race point** (R167a) may decide eligibility,
   at most once per ride, within min(1 kJ, 2.5 s x `P_event`).
+- **Honest cost, open** (R183). An honest 900 W sprint from the gun on a relay
+  with 4 s or more of up-link delay is a start straddle mismatch, so the ride
+  is not eligible. It comes from the wide-placement rule (R101: a wide straddle
+  takes the largest race-side energy over the feasible offsets). Relaxing it
+  at the start line loosens a security rule, so it waits for an owner
+  decision after the bench. Late joiners on 3 to 6 s relays riding flat, and a
+  sprint at 3 s delay, are eligible.
 - **A short burst in the last 4 s before the finish** keeps SPV with +0.4 to
   +0.9 kJ over a race judged at T = 16 s, once per ride (trainer 738 to 844 J
   against 346 to 539 J; crank 1.2 to 1.5 kJ against 0.76 to 1.1 kJ): a
