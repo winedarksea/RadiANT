@@ -244,7 +244,11 @@ class RacePolicy:
     frame_retries: int = 3                     # a request frame not acked
     last_frame_wait_s: float = 2.0
     resend_gap_s: float = 3.0                  # a frame gap during a pass
-    resend_quiet_s: float = 20.0
+    resend_quiet_s: float = 20.0              # minimum wait for a tail
+    resend_interval_min_s: float = 0.5         # R159 pacing estimate bounds
+    resend_interval_max_s: float = 8.0
+    resend_gap_intervals: float = 2.0
+    resend_tail_intervals: float = 3.0
     resend_cap: int = 4                        # 12.3.10
     close_resend_cap: int = 12                 # exempt on the device
     object_timeout_s: float = 90.0
@@ -280,7 +284,8 @@ class RacePolicy:
     max_offsets: int = 1025
     require_verified_start: bool = False
     accept_standing_vouch: bool = False        # bench: accept-negative
-    verifier: ver.VerifierPolicy = field(default_factory=ver.VerifierPolicy)
+    verifier: ver.VerifierPolicy = field(
+        default_factory=lambda: ver.VerifierPolicy(fetch_timeout_s=330))
     settings: SettingsPolicy = field(default_factory=SettingsPolicy)
 
     def g_sched_us(self, devtype: int, method: str) -> int:
@@ -451,6 +456,10 @@ class Partial:
     last_seen: int = 0
     resends: int = 0
     last_resend: int | None = None
+    resend_queued: int = 0
+    resend_interval_us: float = 0
+    first_pass_frames: int = 0
+    first_pass_at: int = 0
     lost: bool = False
     held_slot: int | None = None   # kind 1 H = 1 guesses, tried in order
     not_held: set = field(default_factory=set)  # R156: close slots refused
@@ -1373,8 +1382,13 @@ class RaceServer:
             # Same kind and toggle, other bytes: a new object.
             p = None
         if p is None or p.lost:
-            p = Partial(f.kind, f.toggle, first_seen=now)
+            p = Partial(f.kind, f.toggle)
             st.partials[key] = p
+        if not p.parts:
+            p.first_seen = now
+        if f.index > max(p.parts, default=-1):
+            p.first_pass_frames += 1
+            p.first_pass_at = now
         p.parts[f.index] = f.data
         p.last_seen = now
         count = p.count(None)
@@ -1425,7 +1439,7 @@ class RaceServer:
         when the last frame was seen, or after a quiet spell; at most the
         RESEND cap. An object the device no longer holds is requested again
         (a slow relay: the RESEND came back after the hold)."""
-        wait = max(self.p.resend_gap_s * US, 2 * st.rt_us + 2 * US)
+        min_wait = max(self.p.resend_gap_s * US, 2 * st.rt_us + 2 * US)
         for key, p in list(st.partials.items()):
             if p.lost:
                 continue
@@ -1434,47 +1448,56 @@ class RaceServer:
             if not missing:
                 continue
             # R156: a close refetched after a bad signature holds no frame.
-            last = max(p.parts) if p.parts else -1
+            last = max(p.parts, default=-1)
             behind = [i for i in missing if i < last]
             cap = self.p.close_resend_cap if p.kind == pv.KIND_CLOSE \
                 else self.p.resend_cap
             quiet = now - p.last_seen
-            # One early RESEND while the first pass runs (R45 queues the
-            # named frames behind it, so the hold restarts after it); then
-            # one each time the frames stop coming. Never while frames are
-            # still arriving: each RESEND counts toward the device's cap.
-            gap = self.p.resend_gap_s * US
-            early = p.resends == 0 and behind and last - behind[0] >= 2
-            due = early or (quiet >= gap and (behind or last == count - 1
-                                              or not p.parts)) \
-                or quiet >= self.p.resend_quiet_s * US
-            if p.last_resend is not None and \
-                    now - max(p.last_resend, p.last_seen) < wait:
-                continue
-            if p.kind == pv.KIND_CLOSE and self._close_fetch_open(st, now):
-                # R148 clarified (g): a close fetch is not given up while
-                # a waiting session could still hold its close; past the
-                # cap (the device exempts close RESENDs) it is paced.
-                if p.resends >= cap and now - (p.last_resend or
-                                               p.last_seen) < \
-                        self.p.resend_quiet_s * US:
+            # Repair frames can arrive much later and below the highest
+            # index already seen. Exclude them from the first-pass estimate.
+            interval = self.p.resend_gap_s * US
+            if p.first_pass_frames >= 3:
+                interval = (p.first_pass_at - p.first_seen) / (
+                    p.first_pass_frames - 1)
+            interval = min(max(interval, self.p.resend_interval_min_s * US),
+                           self.p.resend_interval_max_s * US)
+            gap = max(self.p.resend_gap_s * US,
+                      self.p.resend_gap_intervals * interval)
+            tail = max(self.p.resend_quiet_s * US,
+                       self.p.resend_tail_intervals * interval)
+            if p.last_resend is not None:
+                drain_interval = max(interval, p.resend_interval_us)
+                drain = (p.resend_queued + 1) * drain_interval + 2 * st.rt_us
+                if now - p.last_resend < drain or \
+                        now - max(p.last_resend, p.last_seen) < min_wait:
                     continue
-                due = due or p.resends >= cap
+            early = p.resends == 0 and behind and last - behind[0] >= 2
+            tail_due = quiet >= tail
+            gap_due = quiet >= gap and (behind or last == count - 1
+                                        or not p.parts)
+            if p.kind == pv.KIND_CLOSE and self._close_fetch_open(st, now):
+                # R148(g): continue while the device could hold the close.
+                # Past the normal cap, use the tail pacing even for gaps.
+                if p.resends >= cap:
+                    if now - (p.last_resend or p.last_seen) < tail:
+                        continue
+                    gap_due = True
             elif p.resends >= cap:
                 if now - (p.last_resend or p.last_seen) >= max(
-                        self.p.object_timeout_s * US, wait):
+                        self.p.object_timeout_s * US, min_wait):
                     self._object_lost(st, p, now, "RESEND cap")
                 continue
-            if not due:
+            if not (early or gap_due or tail_due):
                 continue
             if quiet >= self.p.object_timeout_s * US + 2 * st.rt_us and \
                     not (p.kind == pv.KIND_CLOSE and
                          self._close_fetch_open(st, now)):
                 self._object_lost(st, p, now, "no frame")
                 continue
-            mask = 0
-            for i in missing:
-                mask |= 1 << i
+            # The tail may still be on its first pass. R159: before a
+            # tail timeout, spend the RESEND budget on confirmed gaps only.
+            named = behind if early or (behind and not tail_due) else missing
+            mask = sum(1 << i for i in named)
             slot, held = 0, 0
             if p.kind == pv.KIND_CLOSE:
                 slot = self._close_slot(st, p, now)
@@ -1490,6 +1513,8 @@ class RaceServer:
             if self._send(st, req.frames[0], req, 0, now):
                 p.resends += 1
                 p.last_resend = now
+                p.resend_queued = len(named)
+                p.resend_interval_us = interval
                 st.stats["resends"] += 1
 
     def _closes_due(self, st, now) -> list:
@@ -1637,7 +1662,6 @@ class RaceServer:
                         getattr(p, "other_tried", False):
                     p.held_slot ^= 1             # try the other slot once
                     p.other_tried = True
-                    p.last_resend = None
                     return
                 p.resends = max(p.resends, self._cap(p))
             elif s.status == pv.STATUS_RATE_LIMITED and s.detail == 255:
@@ -1955,9 +1979,11 @@ class RaceServer:
         if key is None or not self._close_fetch_open(st, now):
             return False
         st.completed.pop(key, None)
-        p = Partial(key[0], key[1], first_seen=now, last_seen=now)
+        p = Partial(key[0], key[1], last_seen=now)
         if old is not None:
             p.resends, p.last_resend = old.resends, old.last_resend
+            p.resend_queued = old.resend_queued
+            p.resend_interval_us = old.resend_interval_us
             p.not_held = set(old.not_held)
             p.refetches = old.refetches + 1
         st.partials[key] = p
