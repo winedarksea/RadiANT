@@ -90,26 +90,36 @@ class Listener(threading.Thread):
         self.error = None
         self.t_open = None
 
+    def setup(self):
+        """Open and reset the stick, in the caller's thread: libusb0 opens
+        of two sticks racing in threads left both deaf (2026-12-01)."""
+        try:
+            if self.kind == "usb":
+                self.d = open_device(False, serial=self.val)
+            else:
+                self.d = open_device(False, port=self.val, baud=self.baud)
+            self.rd = FrameReader(self.d)
+            if not reset_stack(self.d, self.rd):
+                raise RuntimeError("no startup message")
+            command(self.d, self.rd, w.MESG_ANTLIB_CONFIG_ID,
+                    bytes([0x00, 0xE0]), "extended messages")
+            if not command(self.d, self.rd, w.MESG_NETWORK_KEY_ID,
+                           bytes([0]) + ANT_PLUS_KEY, "network key"):
+                raise RuntimeError("network key refused")
+        except Exception as exc:  # noqa: BLE001
+            self.error = "%s: %s" % (type(exc).__name__, exc)
+
     def run(self):
+        if self.error:
+            return
         try:
             self._run()
         except Exception as exc:  # noqa: BLE001
             self.error = "%s: %s" % (type(exc).__name__, exc)
 
     def _run(self):
-        if self.kind == "usb":
-            d = open_device(False, serial=self.val)
-        else:
-            d = open_device(False, port=self.val, baud=self.baud)
+        d, rd = self.d, self.rd
         try:
-            rd = FrameReader(d)
-            if not reset_stack(d, rd):
-                raise RuntimeError("no startup message")
-            command(d, rd, w.MESG_ANTLIB_CONFIG_ID, bytes([0x00, 0xE0]),
-                    "extended messages")
-            if not command(d, rd, w.MESG_NETWORK_KEY_ID,
-                           bytes([0]) + ANT_PLUS_KEY, "network key"):
-                raise RuntimeError("network key refused")
             time.sleep(self.delay)
             if not open_slave(d, rd, 0, self.dtype, PERIOD[self.dtype],
                               self.dev, self.tt):
@@ -143,12 +153,17 @@ def analyse(rows, events, dtype):
     radio = rows[0][1] is not None
     for (t0, r0, _, _), (t1, r1, _, _) in zip(rows, rows[1:]):
         host = (t1 - t0) * 32768
+        ticks = host
         if r0 is not None and r1 is not None:
             g = (r1 - r0) & 0xFFFF
             m = round((host - g) / 65536)
-            ticks = g + 65536 * max(m, 0)
-        else:
-            ticks = host
+            cand = g + 65536 * max(m, 0)
+            # A stick whose timestamp does not move (the Garmin USB-m
+            # reports a constant) falls back to the host clock.
+            if abs(cand - host) < period * 0.6:
+                ticks = cand
+            else:
+                radio = False
         slots = max(1, round(ticks / period))
         missed += slots - 1
     n = len(rows)
@@ -223,6 +238,8 @@ def main(argv=None):
             delay = rng.uniform(0.0, 2 * PERIOD[args.type] / 32768)
             ls.append(Listener(name, kind, val, baud, args.dev, args.type,
                                args.tt, args.seconds, delay))
+        for x in ls:
+            x.setup()
         for x in ls:
             x.start()
         for x in ls:
