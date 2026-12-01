@@ -5106,8 +5106,8 @@ reference policy; "allowance" is `E_event + f x E_verified`; "set aside" is
 - **Straddles.** The interval holding a line (the gun, an intermediate line,
   the finish) is a **straddle**, judged only as its own boundary window. Its
   race-side scored energy may not exceed the interval's verified total plus
-  the ordinary tolerance; exceeding it is a mismatch. No boundary gap is
-  added on top of the full interval total, and scored energy on the far side
+  the ordinary tolerance; exceeding it is a mismatch. No further
+  allowance is added on top of the full interval total, and scored energy on the far side
   of the line is not counted. The race side is also capped at the physical
   **boundary ceiling** (`boundary_ceiling_w`, reference 2,500 W, provisional)
   x its race-side seconds; energy above the cap is a straddle mismatch. **The
