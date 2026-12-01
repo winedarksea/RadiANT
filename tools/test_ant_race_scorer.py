@@ -65,6 +65,7 @@ class Harness:
     def __init__(self, channel=BP, method="instantaneous", **kw):
         self.out = []
         kw.setdefault("issued", ISSUED)
+        kw.setdefault("accumulated_horizon_ms", None)
         self.cfg = rs.ScorerConfig(channel=channel, method=method,
                                    entrant="E1", **kw)
         self.s = rs.Scorer(self.cfg, self.out.append, clock=lambda: 0)
@@ -191,7 +192,7 @@ class TestDecoding(unittest.TestCase):
         h.hello()
         h.page(0, fec_page(1, 0, 0))
         h.page(250, fec_page(2, 100, 0))
-        h.s._fresh_accumulated(500, 2, 300)
+        h.s._fresh_accumulated(500, 2, 300, 150)
         self.assertEqual(h.triples(), [(0, 250, 100, True),
                                        (250, 250, 100, True)])
 
@@ -275,6 +276,50 @@ class TestDecoding(unittest.TestCase):
 class TestHold(unittest.TestCase):
     """12.4.4, R27, R36: fresh for one period (plus jitter tolerance when the
     next value arrives), held for at most 2 s, then 0 W, still held."""
+
+    def test_authenticated_class_selects_method_and_trainer_horizon(self):
+        for channel in (BP, FEC):
+            cfg = rs.ScorerConfig.for_source(channel, 1, "E1", ISSUED)
+            self.assertEqual(cfg.method, "accumulated")
+            self.assertEqual(cfg.accumulator_span_ms, 20_000)
+        cfg = rs.ScorerConfig.for_source(BP, 2, "E1", ISSUED)
+        self.assertEqual(cfg.method, "instantaneous")
+
+    def test_rebase_uses_current_watts_for_the_next_hold(self):
+        h = Harness(method="accumulated", accumulated_horizon_ms=20_000)
+        h.hello()
+        h.page(0, bp_page(1, 500, 500))
+        h.page(500, bp_page(2, 1000, 500))
+        h.page(10_500, bp_page(22, 5000, 50))
+        self.assertIn((500, 10_000, 200, True), h.triples())
+        h.page(31_000, bp_page(63, 5050, 0))
+        h.s.finish(34_000)
+        self.assertTrue(all(w == 0 for t, _, w, _ in h.triples()
+                            if t >= 31_000))
+
+    def test_R167d_no_average_spans_the_finish_line(self):
+        """Across the finish line the accumulated method keeps only the
+        hold horizon: a relay silence over the line is held then 0 W, never
+        back-filled with an average that includes effort after the line.
+        Before the line the 20 s horizon still applies."""
+        def run(line):
+            h = Harness(method="accumulated", accumulated_horizon_ms=20_000)
+            h.hello()
+            h.page(0, bp_page(1, 500, 500))
+            h.page(500, bp_page(2, 1000, 500))
+            if line is not None:
+                h.s.finish_line(line)
+            h.page(10_500, bp_page(22, 5000, 50))
+            h.s.finish(12_000)
+            return h.triples()
+        self.assertIn((500, 10_000, 200, True), run(None))
+        self.assertIn((500, 10_000, 200, True), run(20_000))
+        crossed = run(1_000)
+        self.assertNotIn((500, 10_000, 200, True), crossed)
+        self.assertTrue(all(w in (0, 500) for t, _, w, _ in crossed
+                            if t < 10_500))
+        self.assertTrue(all(w == 0 for t, _, w, _ in crossed
+                            if 500 + 2_250 <= t < 10_500))
 
     def test_instantaneous_dropout_fresh_held_then_zero(self):
         h = Harness(BP)
@@ -767,6 +812,17 @@ def run_cli(lines, *extra, issued=ISSUED, timeout=60):
              "--entrant", "E1", "--issued", str(path), *extra],
             input=b"".join(x + b"\n" for x in lines), capture_output=True,
             timeout=timeout)
+
+
+class TestFinishLineCli(unittest.TestCase):
+    def test_finish_ms_is_taken_and_checked(self):
+        """R167 (d), R173 (c): the command line passes the finish to
+        Scorer.finish_line(); a negative time is refused."""
+        proc = run_cli([], "--finish-ms", "5000")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        proc = run_cli([], "--finish-ms", "-1")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn(b"--finish-ms", proc.stderr)
 
 
 class TestOutputSchema(unittest.TestCase):

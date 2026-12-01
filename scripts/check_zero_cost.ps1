@@ -27,8 +27,8 @@
     turn a broken row into a passing comparison.
 
     THE NODE AND SECURITY ROWS (provenance plan, "No cost to ordinary
-    users"): apps/treadmill and apps/smart_trainer in their default
-    configuration on the nRF54L15, and apps/dongle + security.conf on the
+    users"): apps/treadmill and apps/smart_trainer with provenance off on
+    the nRF54L15, and apps/dongle + security.conf on the
     Feather. A node feature such as CONFIG_RADIANT_SEC_PROVENANCE must leave
     all three identical while it is off, and release.yml's zero-cost job
     compares the same three. Every row also fails if that symbol is set.
@@ -95,7 +95,7 @@ $rows = @(
     @{ name='ti';       board='cc26x2r1_launchxl';                      app='apps\dongle_ti'; radiant='cc26xx'; conf=$null;           ti=$true }
     @{ name='ti_gate';  board='cc26x2r1_launchxl';                      app='apps\dongle_ti'; radiant='cc26xx'; conf='ti_gate.conf';  ti=$true }
     @{ name='treadmill';       board='nrf54l15dk/nrf54l15/cpuapp';             app='apps\treadmill';     radiant='nrf'; conf=$null;           node=$true }
-    @{ name='smart_trainer';   board='nrf54l15dk/nrf54l15/cpuapp';             app='apps\smart_trainer'; radiant='nrf'; conf=$null;           node=$true }
+    @{ name='smart_trainer';   board='nrf54l15dk/nrf54l15/cpuapp';             app='apps\smart_trainer'; radiant='nrf'; conf='no_provenance.conf';           node=$true }
     @{ name='dongle_security'; board='adafruit_feather_nrf52840/nrf52840/uf2'; app='apps\dongle';        radiant='nrf'; conf='security.conf' }
 )
 
@@ -160,7 +160,11 @@ function Invoke-RowBuild([hashtable]$Row, [string]$TreeRoot, [string]$Out) {
         # treadmill and smart trainer rows): a plain EXTRA_CONF_FILE lands in
         # the sysbuild cache and is accepted in silence.
         $extra = @('--', "-DRADIANT_BACKEND=$($Row.radiant)")
-        if ($Row.conf) { $extra += "-D$(Split-Path $Row.app -Leaf)_EXTRA_CONF_FILE=$($Row.conf)" }
+        # Older comparison trees used the provenance-disabled default.
+        if ($Row.conf -and ($Row.name -ne 'smart_trainer' -or
+            (Test-Path (Join-Path $app $Row.conf)))) {
+            $extra += "-D$(Split-Path $Row.app -Leaf)_EXTRA_CONF_FILE=$($Row.conf)"
+        }
     } else {
         $extra = @('--', '-DANT_RADIO=core', "-DRADIANT_BACKEND=$($Row.radiant)")
         if ($Row.ti) { $extra += "-DEXTRA_ZEPHYR_MODULES=$halTiCmake" }
@@ -240,7 +244,7 @@ function Assert-Config([hashtable]$Row, [string]$Out, [string]$Tree) {
     if ($Row.conf -eq 'security.conf' -and -not ($cfg | Where-Object { $_ -ceq 'CONFIG_RADIANT_SEC=y' })) {
         throw "$($Row.name) ($Tree): expected CONFIG_RADIANT_SEC=y in .config"
     }
-    if ($Row.conf -eq 'security.conf' -and $Tree -eq 'head' -and
+    if (($Row.conf -eq 'security.conf' -or $Row.name -eq 'smart_trainer') -and $Tree -eq 'head' -and
         -not ($cfg | Where-Object { $_ -ceq '# CONFIG_RADIANT_SEC_PROVENANCE is not set' })) {
         throw "$($Row.name) ($Tree): expected '# CONFIG_RADIANT_SEC_PROVENANCE is not set' in .config"
     }

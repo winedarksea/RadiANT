@@ -194,17 +194,19 @@ if(CONFIG_RADIANT_SEC_PROVENANCE)
       "  A provenance image carries no generic memory shell (ruling R152): "
       "set CONFIG_DEVMEM_SHELL=n.")
   endif()
-  # NOT WITH BLE. provision.conf sizes the PSA key store for provenance alone
-  # (four slots: the device key, one transient key, two spare), and BLE's SMP
-  # keeps its own keys in the same store, so ble.conf on top of it would run
-  # one or the other out of slots at run time. Refused until a BLE provenance
-  # build is sized and measured as its own row.
-  if(CONFIG_TREADMILL_BLE)
+  # Nor a shell over the storage that holds the device key: the flash shell
+  # reads and writes it, the flash map, settings and file system shells read
+  # it. None of them defaults on.
+  if(CONFIG_FLASH_SHELL OR CONFIG_FLASH_MAP_SHELL OR CONFIG_SETTINGS_SHELL OR CONFIG_FILE_SYSTEM_SHELL)
     message(FATAL_ERROR
-      "treadmill: CONFIG_RADIANT_SEC_PROVENANCE with CONFIG_TREADMILL_BLE.\n"
-      "  provision.conf sizes the PSA key store for provenance alone "
-      "(CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT=4), and BLE's SMP keeps its keys in "
-      "the same store. Build provision.conf without ble.conf.")
+      "treadmill: a flash, flash map, settings or file system shell with "
+      "CONFIG_RADIANT_SEC_PROVENANCE.
+"
+      "  A provenance image carries no shell over the device key's storage "
+      "(ruling R152).")
+  endif()
+  if(CONFIG_BT_SMP AND CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT LESS 20)
+    message(FATAL_ERROR "treadmill: shared provenance and BLE SMP require at least 20 PSA key slots")
   endif()
   if(CONFIG_TREADMILL_ANT_SDM)
     message(FATAL_ERROR

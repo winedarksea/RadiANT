@@ -1391,6 +1391,14 @@ and a household with one strap and one trainer shows four entities in Home
 Assistant rather than sixteen — unchanged from the per-binding-kind version this
 replaces, because the *outcome* was never the problem.
 
+**A bridge carries no device provenance in Milestone 1.** A power meter or
+trainer with provenance (`docs/radiant-security.md` section 12) is bridged
+like any other: the bridge is a receiver, it neither verifies nor forwards the
+`0xF5`/`0xF6` provenance pages, and nothing on the Matter or MQTT plane
+(an occupancy endpoint, the energy accumulator behind "Bike in use", a
+published power reading) is verified power. Verification needs the race server's session through a relay
+(section 12.4), which a bridge is not.
+
 **The earlier draft hardcoded the endpoint set per binding kind** — "a
 heart-rate binding instantiates 1, 3 and 4; a power meter instantiates 2" — with
 endpoint numbers as fixed identities. That is a switch statement per sink per
