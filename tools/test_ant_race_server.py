@@ -2337,7 +2337,7 @@ class TestPass2WindowRules(unittest.TestCase):
               for _ in range(sessions)]
         st = SimpleNamespace(cfg=SimpleNamespace(
             id="E1", channel=pv.Channel(1, devtype, 5)), sessions=rs,
-            want_sessions=want, finished=None, finish_dense=False, rx_at=0)
+            want_sessions=want, finished=None, rx_at=0)
         return st, rs
 
     def test_line_schedule_keeps_decisive_t_and_restores_the_race_default(self):
@@ -2354,7 +2354,6 @@ class TestPass2WindowRules(unittest.TestCase):
         st.finished = 530 * US
         s._line_schedule(st, 531 * US)
         self.assertEqual(r.want_t, 2)
-        self.assertTrue(st.finish_dense)
         s.p = srv.RacePolicy(default_t_code=0)
         self.assertFalse(s._line_dense(st, 60 * US))
         self.assertFalse(s._line_dense(st, 460 * US))
@@ -2477,11 +2476,13 @@ class TestPass2WindowRules(unittest.TestCase):
                                 (1, 7, 480), (8, 10, 100))]
         self.assertEqual(j.disjoint_energy(rows, "hold"), 600)
 
-    def test_R170_hold_charge_is_disjoint_windows_of_one_length(self):
-        """1a's measure: the over-credit beyond each window's allowance,
-        summed over disjoint forgiven windows of one length, per length
-        (the receipt charges the largest). Nested windows of another
-        length are not added on top; a held row not forgiven is free."""
+    def test_R170_hold_charge_is_disjoint_windows_of_any_length(self):
+        """R170 as amended by R173 (b): the over-credit beyond each
+        window's allowance, summed over forgiven windows of any length that
+        are disjoint in device time. Nested windows are not added on top
+        (no device time twice), but a hold over the allowance only at
+        another length elsewhere is charged too; a held row not forgiven
+        is free."""
         j = bare_judge()
 
         def row(a, b, length, over, forgiven=True):
@@ -2492,9 +2493,12 @@ class TestPass2WindowRules(unittest.TestCase):
             return out
         rows = [row(0, 4, 16, 300), row(4, 8, 16, 200), row(2, 6, 16, 450),
                 row(0, 8, 32, 400), row(8, 16, 32, 100, forgiven=False),
+                row(16, 24, 32, 250), row(16, 32, 64, 180),
                 {"verdict": srv.V_VERIFIED, "from_d": 0, "to_d": 9,
                  "length": 64}]
-        self.assertEqual(j.hold_charge(rows), {"16": 500, "32": 400})
+        # 300 + 200 (16) and 250 (32, elsewhere); the 32 and 64 windows
+        # over the same device time are not added.
+        self.assertEqual(j.hold_charge(rows), 750)
 
     def test_required_t_blocks_spv_for_a_held_decisive_window(self):
         j = bare_judge()
