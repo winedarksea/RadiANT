@@ -501,5 +501,73 @@ class H2OneExcludedTimeBudget(unittest.TestCase):
             cov["not_covered_s"], delta=1e-6)
 
 
+# ── M3 / R179: gun residual larger than R167b's figure ─────────────────────
+
+
+class M3StraddleCeiling(unittest.TestCase):
+    """Audit M3 (reproducer p03): with the relay dropping checkpoints
+    around the gun, a 32.0 s gun straddle kept SPV and eligibility with its
+    3.8 s race side scored at 6,528 W (+23.9 kJ over 250 W): R140's
+    verified total bounds the energy, not its race-side share. R179: the
+    race side's scored energy is capped at boundary_ceiling_w (2,500 W) x
+    its seconds; above it is a straddle mismatch (an eligibility reason).
+
+    Residual re-measured on this tree (p03, binary search for the largest
+    import keeping SPV and eligibility, 900 W in the pen, trainer 0x0B):
+    a 32 s straddle with a 3.8 s race side now keeps at most +9.7 kJ
+    (2,812 W over the 3.6 s span the probe edits; was +23.9 kJ); with a
+    7.8 s race side +18.7 kJ (was +19.6 kJ, the cap binds), 11.8 s
+    +15.9 to +17.3 kJ and 15.8 s +12.3 kJ (the verified total binds there,
+    unchanged). At the finish (R173a bound, 31.4 s straddle, 11.8 s race
+    side) +17.6 kJ, unchanged. So R179 removes the short-race-side peak;
+    the worst gun residual over the splits measured is +18.7 kJ (7.8 s
+    race side), inside R140's bound."""
+
+    GUN, FIN = 200.0, 1100.0
+
+    def gun_ride(self, pre, after):
+        def power(t):
+            return 900 if self.GUN - pre <= t < self.GUN else 250
+        up = {"tamper": A.drop_up(
+            lambda t, p: self.GUN - pre - 1 <= t < self.GUN + after and
+            A.is_checkpoint(p))}
+        return A.ride([A.rider("A", power=power, up=up)], gun=self.GUN,
+                      finish=self.FIN)
+
+    def test_R179_short_race_side_import_is_a_mismatch(self):
+        w = self.gun_ride(25, 2)
+        r = w.receipt("A")
+        bd = [b for b in r["boundaries"] if b["line"] == "start"][0]
+        self.assertEqual(bd["seconds"], 32.0)
+        self.assertEqual(bd["verdict"], srv.V_VERIFIED)
+        self.assertTrue(r["eligibility"]["eligible"], r["eligibility"])
+        a_us = S(self.GUN) + US // 10
+        b_us = S(bd["to_d"] / 64) - US // 10
+        joules = 23_857.0          # the audit's figure (6,528 W)
+        r2 = edited_receipt(w, lambda s: set_feed(
+            s, a_us, b_us, add_w=joules * US / (b_us - a_us)))
+        bd2 = [b for b in r2["boundaries"] if b["line"] == "start"][0]
+        self.assertEqual(bd2["verdict"], srv.V_MISMATCH)
+        self.assertIn("straddle mismatch at the start line",
+                      r2["eligibility"]["energy"])
+        self.assertFalse(r2["eligibility"]["eligible"])
+        self.assertFalse(r2["origin"]["scored_power_verified"])
+        # Under the ceiling (2,000 W over the same span) it still passes.
+        r3 = edited_receipt(w, lambda s: set_feed(s, a_us, b_us,
+                                                  watts=2000))
+        bd3 = [b for b in r3["boundaries"] if b["line"] == "start"][0]
+        self.assertEqual(bd3["verdict"], srv.V_VERIFIED)
+        self.assertTrue(r3["eligibility"]["eligible"], r3["eligibility"])
+
+    def test_R179_side_cap_is_the_ceiling_over_the_race_side(self):
+        j = srv._Judge.__new__(srv._Judge)
+        j.p = srv.RacePolicy()
+        bd = {"line": "start", "at": 10 * US,
+              "_pb": SimpleNamespace(d=64 * 14)}
+        # Offset 0: the point at device 14 s, so 4 s of race side.
+        self.assertEqual(j.side_cap(bd, 0),
+                         4 * j.p.boundary_ceiling_w)
+
+
 if __name__ == "__main__":
     unittest.main()

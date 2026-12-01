@@ -3258,12 +3258,21 @@ class _Judge:
             sc[o] = self.trace.energy(*self.side_span(bd, o))
         return sc[o]
 
+    def side_cap(self, bd, o) -> float:
+        """R179: the most scored energy the race side can hold at offset o,
+        `boundary_ceiling_w` over its seconds (a physical ceiling, far
+        above an honest start spike)."""
+        a0, b0 = self.side_span(bd, o)
+        return self.p.boundary_ceiling_w * (b0 - a0) / US
+
     def side_excess(self, bd, offs) -> dict:
         """R113: per offset, the race-side scored energy above the
-        straddle's verified total (far-side energy is never counted, R94).
-        R101: with u above the bound, the largest over the offsets, at
-        every offset (fails closed on a rider-controlled u)."""
-        ex = {o: max(0.0, self.side_scored(bd, o) - bd["_e"]) for o in offs}
+        straddle's verified total (far-side energy is never counted, R94),
+        or above the R179 ceiling where that is lower. R101: with u above
+        the bound, the largest over the offsets, at every offset (fails
+        closed on a rider-controlled u)."""
+        ex = {o: max(0.0, self.side_scored(bd, o) -
+                     min(bd["_e"], self.side_cap(bd, o))) for o in offs}
         if bd["_wide"] and ex:
             top = max(ex.values())
             ex = {o: top for o in ex}
@@ -3291,8 +3300,11 @@ class _Judge:
             return set()
         e, tol = bd["_e"], bd["_tol"]
         sc = {o: self.side_scored(bd, o) for o in offs}
+        # R179: race-side scored energy above the ceiling over the race
+        # side's seconds is a mismatch at that offset.
         passing = set() if emptied else \
-            {o for o, v in sc.items() if v <= e + tol}
+            {o for o, v in sc.items()
+             if v <= e + tol and v <= self.side_cap(bd, o)}
         ex = self.side_excess(bd, offs)
         bd["race_side_scored_j"] = round(min(sc.values()), 1)
         bd["race_side_scored_range_j"] = [round(min(sc.values()), 1),
