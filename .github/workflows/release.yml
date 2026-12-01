@@ -1960,6 +1960,14 @@ jobs:
               CONFIG_TREADMILL_CAP_INCLINE_TARGET=y
               # CONFIG_TREADMILL_REMOTE_START is not set
               CONFIG_RADIANT_BLE_PAIRING_WINDOW=y
+          # Measured 2026-12-01 (NCS v3.4.0; flash = text + data, RAM = data +
+          # bss, from `size`), dual.conf + provision.conf + product_test.conf
+          # against dual.conf + product_test.conf:
+          #   nRF54L15  339676 / 96620 against 284284 / 83584: +55392 / +13036
+          #   nRF52840  334832 / 96207 against 277976 / 82971: +56856 / +13236
+          # The delta also drops SDM (provision.conf turns it off, R149), so it
+          # is slightly under provenance's own cost. No ceiling: the treadmill
+          # stays opt-in, and these rows assert configuration only.
           - name: "treadmill: FE-C provenance and BLE SMP (nrf54l15dk)"
             board: nrf54l15dk/nrf54l15/cpuapp
             image_conf: "dual.conf;provision.conf;../../tests/product_test.conf"
