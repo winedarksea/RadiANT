@@ -4347,11 +4347,9 @@ class TestFixRound8CloseFetch(Base):
         self.assertFalse(server._close_fetch_open(st, now))
 
     def test_R148g_a_close_fetch_outlasts_the_cap_and_the_timeout(self):
-        """Mutants M09, M10 (conformance L3): clustered loss takes every
-        close frame but the first and the last for 160 s after the
-        finish, past close_resend_cap RESENDs and object_timeout_s with
-        no frame, yet inside the device-hold bound: the fetch goes on and
-        the close verifies."""
+        """Clustered loss takes all but the first and last close frames
+        for 160 s, longer than object_timeout_s. With R159 pacing, four
+        RESENDs recover the close within the device-hold bound."""
         pki = sim.make_pki()
         drop = dropper(lambda p, t: 700 <= t < 860 and
                        response(p) is not None and
@@ -4359,9 +4357,10 @@ class TestFixRound8CloseFetch(Base):
                        response(p).index not in (0, 21))
         w = race([sim.RiderSpec("E1", identity=pki.device(),
                                 up={"tamper": drop})],
-                 gun=200, finish=700, pki=pki, run=1300)
+                 gun=200, finish=700, pki=pki, run=1300,
+                 policy=srv.RacePolicy(close_resend_cap=2))
         st = w.entrant("E1")
-        self.assertGreater(st.stats["resends"], w.server.p.close_resend_cap)
+        self.assertEqual(st.stats["resends"], 4)
         rc = w.receipt("E1")
         self.assertEqual(rc["sessions"][0]["closure"], "closed")
         self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
