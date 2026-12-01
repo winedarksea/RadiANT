@@ -457,6 +457,15 @@ CORPUS_LOSSES = ("scattered", "crossings", "clusters")
 CORPUS_KINDS = ("steady", "intervals")
 # Three rides per source x loss model x effort kind, 63 ride-hours.
 SEEDS54 = tuple(range(54))
+# The CI subset: one ride per combination (seeds 0..17, 21 ride-hours, one
+# and two slots for every source). ci.yml sets RADIANT_RACE_CORPUS=ci;
+# release.yml and a local run gate all 54.
+SEEDS18 = tuple(range(18))
+
+
+def corpus_seeds():
+    return SEEDS18 if os.environ.get("RADIANT_RACE_CORPUS") == "ci" \
+        else SEEDS54
 MIN_CORPUS_SPV_FRACTION = 0.80
 CORPUS_TAIL_S = 400
 CORPUS_RACE_S = 4200.0
@@ -1797,7 +1806,9 @@ class Case24HonestRideGate(unittest.TestCase):
     lower threshold would cost. Also reported: how many honest rides exceed
     the coverage cap or the excluded-span cap."
 
-    Corpus: 54 seeded 70-minute races (63 ride-hours), three for each
+    Corpus: 54 seeded 70-minute races (63 ride-hours; CI runs the 18-ride
+    subset SEEDS18, one per combination, and release.yml all 54), three
+    for each
     combination of source (time-synchronous trainer on 0x0B, FE-C trainer
     on the five-message group with 1 Hz commands, crank-event power meter),
     loss model (the three above, scattered at a seeded 5-8 % and 5 % under
@@ -1813,7 +1824,7 @@ class Case24HonestRideGate(unittest.TestCase):
     @classmethod
     def corpus(cls):
         if cls.results is None:
-            cls.results = run_corpus()
+            cls.results = run_corpus(corpus_seeds())
         return cls.results
 
     def test_corpus_covers_the_design(self):
@@ -1824,7 +1835,7 @@ class Case24HonestRideGate(unittest.TestCase):
         self.assertEqual(len(every), 18)
         self.assertEqual(collections.Counter(
             (o["source"], o["loss"], o["kind"]) for o in res),
-            {combo: 3 for combo in every})
+            {combo: len(res) // 18 for combo in every})
         self.assertEqual({(o["source"], o["slots"]) for o in res},
                          {(a, n) for a in CORPUS_SOURCES for n in (1, 2)})
         self.assertTrue(all(0.05 <= o["scattered"] <= 0.08 for o in res))
