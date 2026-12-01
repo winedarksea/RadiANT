@@ -269,6 +269,7 @@ class RacePolicy:
     # F5: a line window is not densified while the relay has been silent
     # for over 2 x the session's T + this.
     line_silence_margin_s: float = 4.0
+    line_silence_t_multiple: int = 2           # the 2 in "2 x T + margin"
     sessions_per_entrant: int = 1
     keepalive_s: int = 120                     # 12.2.5 reference
     pen_keepalives: int = 3
@@ -280,6 +281,10 @@ class RacePolicy:
     close_retry_s: int = 4
     release_repeats: int = 3                   # only after a failed result
     frame_retries: int = 3                     # a request frame not acked
+    # A retry or RESEND waits at least this many relay round trips plus
+    # this margin (the relay's own latency never reads as a loss).
+    retry_round_trips: int = 2
+    retry_margin_s: int = 2
     last_frame_wait_s: float = 2.0
     resend_gap_s: float = 3.0                  # a frame gap during a pass
     resend_quiet_s: float = 20.0              # minimum wait for a tail
@@ -287,26 +292,48 @@ class RacePolicy:
     resend_interval_max_s: float = 8.0
     resend_gap_intervals: float = 2.0
     resend_tail_intervals: float = 3.0
+    # R159: advancing first-pass frames before their interval is trusted
+    # (two intervals), and how far a gap must lie behind the last frame
+    # received before the early RESEND names it.
+    resend_estimate_frames: int = 3
+    resend_early_lead_frames: int = 2
+    # R159: round trips added to a RESEND's drain time, and to the object
+    # timeout before an object with no frame is taken as lost.
+    resend_drain_round_trips: int = 2
     resend_cap: int = 4                        # 12.3.10
     close_resend_cap: int = 12                 # exempt on the device
     object_timeout_s: float = 90.0
     probe_count: int = 6                       # 12.3.13 reference
     probe_gap_s: float = 2.0
     open_retry_s: float = 32.0                 # the open window is 30 s
+    open_lost_retry_s: float = 2.0             # opening statement lost
     open_timeout_extra_s: float = 120.0        # an opening statement late
+    open_timeout_round_trips: int = 4
+    opens_in_flight_max: int = 3               # concurrent opens
     open_after_close_s: float = 60.0           # a settling close first
     ctl_repeat_s: float = 3.0                  # a pending frame repeated
     status_wait_cap_s: int = 60                # R97: RATE_LIMITED honoured
+    # R97 pacing after a status: an open waits at least this (with a
+    # RATE_LIMITED detail); a fetch or a certificate probe waits this
+    # without one.
+    status_open_wait_min_s: int = 2
+    status_fetch_wait_s: int = 3
+    status_cert_wait_s: int = 3
     reprobe_s: float = 60.0                    # R98: "no provenance" again
     resolution_u_s: float = 1.5                # R92: placement u bound
     boundary_resolution_s: float = 32.0        # R94: straddling interval
     # R168: where the R161 schedule was in effect at the finish, the SPV
     # finish straddle bound is 2 x the line T granted + this (12 s at 4 s).
     dense_finish_margin_s: float = 4.0
+    dense_finish_t_multiple: int = 2           # the 2 in "2 x T + margin"
+    # R139: a straddle at a decisive window over this many x T is
+    # "resolution not met".
+    decisive_straddle_t_multiple: int = 2
     eligibility_straddle_s: float = 64.0       # R166
     idle_margin_s: int = 15
     eligibility_threshold_s: int = 300         # 12.2.7, provisional
     tolerance_fraction: float = 0.02           # f
+    g_sched_default_ms: int = 1250             # a type the table lacks
     g_sched_ms: tuple = (((0x11, "instantaneous"), 1250),
                          ((0x11, "accumulated"), 1250),
                          ((0x0B, "instantaneous"), 750),
@@ -327,6 +354,7 @@ class RacePolicy:
     window_extra_s: tuple = (300, 1200)
     window_doubling_max_s: int = 64
     grid_c64: int = 16                         # 0.25 s stretch grid
+    consistency_slack_s: int = 1               # a chain link's tick slack
     max_offsets: int = 1025
     require_verified_start: bool = False
     accept_standing_vouch: bool = False        # bench: accept-negative
@@ -335,7 +363,13 @@ class RacePolicy:
     settings: SettingsPolicy = field(default_factory=SettingsPolicy)
 
     def g_sched_us(self, devtype: int, method: str) -> int:
-        return dict(self.g_sched_ms).get((devtype, method), 1250) * MS
+        return dict(self.g_sched_ms).get((devtype, method),
+                                         self.g_sched_default_ms) * MS
+
+    def retry_floor_us(self, rt_us: int) -> int:
+        """The least wait before a retry or RESEND: `retry_round_trips`
+        relay round trips plus `retry_margin_s`."""
+        return self.retry_round_trips * rt_us + self.retry_margin_s * US
 
     def g_rev_us(self, source: int) -> int:
         return dict(self.rev_cap_ms).get(source, 0) * MS
@@ -1148,7 +1182,8 @@ class RaceServer:
     def _uplink_silent(self, st, r: SessionRecord, now: int) -> bool:
         code = r.vs.t_at(r.vs.b) if r.vs.state == "active" and \
             r.vs.b is not None else r.requested_t
-        quiet = 2 * pv.T_CODE_SECONDS[code] + self.p.line_silence_margin_s
+        quiet = self.p.line_silence_t_multiple * pv.T_CODE_SECONDS[code] + \
+            self.p.line_silence_margin_s
         return st.rx_at is None or now - st.rx_at > quiet * US
 
     def _decisive_t(self, now: int) -> int | None:
@@ -1377,7 +1412,7 @@ class RaceServer:
             return
         opening = [r for r in st.sessions
                    if r.vs.state == "opening" and r.ended is None]
-        if opening and (len(opening) >= 3 or any(
+        if opening and (len(opening) >= self.p.opens_in_flight_max or any(
                 now < r.__dict__.get("open_paced_until", U32 * US)
                 for r in opening)):
             return              # an open still runs, or its retry is paced
@@ -1686,7 +1721,8 @@ class RaceServer:
         when the last frame was seen, or after a quiet spell; at most the
         RESEND cap. An object the device no longer holds is requested again
         (a slow relay: the RESEND came back after the hold)."""
-        min_wait = max(self.p.resend_gap_s * US, 2 * st.rt_us + 2 * US)
+        min_wait = max(self.p.resend_gap_s * US,
+                       self.p.retry_floor_us(st.rt_us))
         for key, p in list(st.partials.items()):
             if p.lost:
                 continue
@@ -1710,7 +1746,7 @@ class RaceServer:
             # Use the 1a provisional bounds and fall back to the gap floor
             # until three advancing frames give at least two intervals.
             interval = self.p.resend_gap_s * US
-            if p.first_pass_frames >= 3:
+            if p.first_pass_frames >= self.p.resend_estimate_frames:
                 interval = (p.first_pass_at - p.first_seen) / (
                     p.first_pass_frames - 1)
             interval = min(max(interval, self.p.resend_interval_min_s * US),
@@ -1721,11 +1757,13 @@ class RaceServer:
                        self.p.resend_tail_intervals * interval)
             if p.last_resend is not None:
                 drain_interval = max(interval, p.resend_interval_us)
-                drain = (p.resend_queued + 1) * drain_interval + 2 * st.rt_us
+                drain = (p.resend_queued + 1) * drain_interval + \
+                    self.p.resend_drain_round_trips * st.rt_us
                 if now - p.last_resend < drain or \
                         now - max(p.last_resend, p.last_seen) < min_wait:
                     continue
-            early = p.resends == 0 and behind and last - behind[0] >= 2
+            early = p.resends == 0 and behind and \
+                last - behind[0] >= self.p.resend_early_lead_frames
             tail_due = quiet >= tail
             gap_due = quiet >= gap and (behind or last == count - 1
                                         or not p.parts)
@@ -1743,7 +1781,8 @@ class RaceServer:
                 continue
             if not (early or gap_due or tail_due):
                 continue
-            if quiet >= self.p.object_timeout_s * US + 2 * st.rt_us and \
+            if quiet >= self.p.object_timeout_s * US + \
+                    self.p.resend_drain_round_trips * st.rt_us and \
                     not (p.kind == pv.KIND_CLOSE and
                          self._close_fetch_open(st, now)):
                 self._object_lost(st, p, now, "no frame")
@@ -1849,7 +1888,8 @@ class RaceServer:
             for r in st.sessions:
                 if r.vs.state == "opening" and r.ended is None:
                     self._abandon_opening(st, r, now, "opening statement "
-                                          "lost (%s)" % why, retry_s=2)
+                                          "lost (%s)" % why,
+                                          retry_s=self.p.open_lost_retry_s)
                     return
                 f = r.vs.fetch_inflight
                 if f is not None:
@@ -1881,15 +1921,17 @@ class RaceServer:
                     # stays open until its own timeout.
                     r.open_paced_until = now + int(
                         (self.p.open_retry_s if wait is None
-                         else max(wait, 2)) * US)
+                         else max(wait, self.p.status_open_wait_min_s))
+                        * US)
                     if st.obj_req is req:
                         st.obj_req = None
         elif op == pv.OP_GET_STATEMENT and req.purpose == "fetch":
-            st.fetch_after = now + (wait if wait is not None else 3) * US
+            st.fetch_after = now + (wait if wait is not None
+                                    else self.p.status_fetch_wait_s) * US
         elif op == pv.OP_GET_CERT and req.purpose == "cert":
             if st.obj_req is req:
                 st.obj_req = None
-            st.probe_at = now + ((wait or 3) * US) - \
+            st.probe_at = now + ((wait or self.p.status_cert_wait_s) * US) - \
                 int(self.p.probe_gap_s * US)
         elif op == pv.OP_RESEND:
             key = getattr(req, "partial", None)
@@ -2077,7 +2119,7 @@ class RaceServer:
         if vs.state == "opening":
             if now - r.created > (self.p.object_timeout_s +
                                   self.p.open_timeout_extra_s) * US + \
-                    4 * st.rt_us and not any(
+                    self.p.open_timeout_round_trips * st.rt_us and not any(
                         p.kind == pv.KIND_STATEMENT and not p.lost
                         for p in st.partials.values()):
                 self._abandon_opening(st, r, now, "no opening statement")
@@ -2095,7 +2137,7 @@ class RaceServer:
             if vs.confirmed >= counter:
                 r.ka_wait = None
             elif now - at > max(self.p.echo_retry_s * US,
-                                2 * st.rt_us + 2 * US):
+                                self.p.retry_floor_us(st.rt_us)):
                 p = vs.pending_frame()
                 if n < self.p.echo_retries and p is not None and \
                         p.counter == counter:
@@ -2152,7 +2194,8 @@ class RaceServer:
             p = vs.pending_frame()
             if p is not None and p.kind == "set_t" and r.set_t_at is not None \
                     and now - r.set_t_at > max(self.p.echo_retry_s * US,
-                                               2 * st.rt_us + 2 * US):
+                                               self.p.retry_floor_us(
+                                                   st.rt_us)):
                 self._ctl(st, r, vs.repeat(p.counter, now), "ctl", now)
                 r.set_t_at = now
             return
@@ -2210,7 +2253,8 @@ class RaceServer:
             echo = vs.close_counter in vs.echo_time
             if not (echo and vs.final is not None) and \
                     now - r.close_repeat_at > max(self.p.close_retry_s * US,
-                                                  2 * st.rt_us + 2 * US) and \
+                                                  self.p.retry_floor_us(
+                                                      st.rt_us)) and \
                     now - r.close_verified_at < self.p.settle_s * US:
                 # A duplicate close re-sends the stored echo and final page
                 # (12.1.10 rule 3): pull a lost one inside the R86 wait.
@@ -2228,7 +2272,8 @@ class RaceServer:
                 vs.pending_frame() is not None and \
                 vs.pending_frame().counter == vs.close_counter and \
                 now - r.close_repeat_at > max(self.p.close_retry_s * US,
-                                              2 * st.rt_us + 2 * US):
+                                              self.p.retry_floor_us(
+                                                  st.rt_us)):
             self._ctl(st, r, vs.repeat(vs.close_counter, now), "ctl", now)
             r.close_repeat_at = now
 
@@ -2606,7 +2651,7 @@ class _Judge:
         lo_gap = first.place("lo") - last.place("hi")
         hi_gap = first.place("hi") - last.place("lo")
         slack = _ceil_div(self.p.verifier.drift_ppm * max(abs(hi_gap), dev),
-                          US) + US
+                          US) + self.p.consistency_slack_s * US
         if not lo_gap - slack <= dev <= hi_gap + slack:
             return "tick inconsistent with the mapping"
         gap_c64 = first.d - last.d
@@ -3238,7 +3283,8 @@ class _Judge:
         if line != self.race_span()[1]:
             return p.boundary_resolution_s
         return min(p.boundary_resolution_s,
-                   2 * pv.T_CODE_SECONDS[t_code] + p.dense_finish_margin_s)
+                   p.dense_finish_t_multiple * pv.T_CODE_SECONDS[t_code] +
+                   p.dense_finish_margin_s)
 
     def own_offsets(self, bd) -> list:
         """The line-side point's own mapping offsets: used only when the
@@ -3610,11 +3656,12 @@ class _Judge:
             if dec:
                 t_s = pv.T_CODE_SECONDS[t_code if t_code is not None
                                         else self.t_code_at(pts, hi_)]
-                if bd["seconds"] > 2 * t_s and bd["verdict"] in (
+                mult = self.p.decisive_straddle_t_multiple
+                if bd["seconds"] > mult * t_s and bd["verdict"] in (
                         V_VERIFIED, V_LATE, V_UNVERIFIED_SOURCE):
                     bd["verdict"] = V_RESOLUTION
-                    bd["cause"] = ("boundary: a %.0f s straddle, over 2 x "
-                                   "T (%g s)" % (bd["seconds"], t_s))
+                    bd["cause"] = ("boundary: a %.0f s straddle, over %g x "
+                                   "T (%g s)" % (bd["seconds"], mult, t_s))
             bds.append(_public(bd))
         win.update(row)
         win["i"], win["k"] = i, k
