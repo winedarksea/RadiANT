@@ -16,6 +16,13 @@ rsource "../common/Kconfig.ant_api"
 # turns on here, so a build without it sees none of them.
 rsource "../common/Kconfig.prov_glue"
 
+# Preserve the SDK's 16 SMP slots and add four for provenance.
+config MBEDTLS_PSA_KEY_SLOT_COUNT
+	int
+	default 20 if BT_SMP
+	default 4
+	depends on RADIANT_SEC_PROVENANCE
+
 # ── Defaults this application imposes on symbols it does not own ────────────
 #
 # BEFORE `source "Kconfig.zephyr"`, and that placement is the whole mechanism.
