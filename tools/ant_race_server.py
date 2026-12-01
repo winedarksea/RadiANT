@@ -3085,10 +3085,12 @@ class _Judge:
         pa, pb = pts[i], pts[k]
         e = pb.acc - pa.acc
         if line == self.race_span()[1] and ctx["pts"] is not None:
-            # R167c: the finish straddle's own interval only (as before
-            # R162); no neighbour beyond the line raises it.
+            # R167c: no neighbour beyond the line raises it. The race-side
+            # neighbour counts (R174): on a short straddle a crank's event
+            # accumulator under-reads its own interval, and an honest
+            # finish just after a checkpoint went "straddle mismatch".
             pe = min(p.event_power_cap_w,
-                     max(ctx["power"][i:k], default=0.0))
+                     max(ctx["power"][max(0, i - 1):k], default=0.0))
         else:
             pe = self.p_event(ctx, i, k)
         tol = ctx["g_event"] / US * pe + p.tolerance_fraction * e
