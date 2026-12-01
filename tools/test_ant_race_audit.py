@@ -850,6 +850,98 @@ class R180AmbiguousFirstPoint(unittest.TestCase):
                 self.assert_long_start_straddle(r, 270)
 
 
+class R183HonestLateJoiner(unittest.TestCase):
+    """Round-2 re-check H1 (q13 h3/h4, q14), R183: an honest rider on a
+    slow relay (3-6 s up-link delay) whose chain starts on a checkpoint
+    ambiguous about the gun. With R180 alone the start straddle's race side
+    ran from the gun at every offset; at the latest offsets it outgrew the
+    straddle's own device interval and R101 put the largest excess at every
+    offset: an honest "straddle mismatch at the start line". R183: the
+    race side starts at max(gun, the near point placed at that offset)."""
+
+    FIN = 1320.0
+
+    def late_joiner(self, delay, gun, sprint):
+        def power(t):
+            return 900 if sprint and gun <= t < gun + 10 else 250
+        pred = (lambda t, p: A.is_checkpoint(p) and t < 128.5)
+        return A.ride([A.rider("A", power=power, connect_s=50.0,
+                               up={"delay_s": delay,
+                                   "tamper": A.drop_up(pred)})],
+                      gun=gun, finish=self.FIN, tail=400).receipt("A")
+
+    def test_R183_slow_relay_late_joiner_is_eligible(self):
+        for delay, gun, sprint in ((3.0, 130.0, False), (3.0, 130.0, True),
+                                   (4.0, 130.5, False), (6.0, 131.0, False),
+                                   (6.0, 133.0, False)):
+            with self.subTest(delay=delay, gun=gun, sprint=sprint):
+                r = self.late_joiner(delay, gun, sprint)
+                bd = _start_row(r)
+                self.assertIsNotNone(bd)
+                self.assertNotEqual(bd["verdict"], srv.V_MISMATCH)
+                self.assertTrue(r["eligibility"]["eligible"],
+                                r["eligibility"])
+
+    @unittest.expectedFailure
+    def test_R183_open_sprint_at_the_gun_on_a_4_to_6_s_relay(self):
+        """OPEN (reported to the main session, not a reading taken here):
+        a 900 W sprint from the gun on a 4 s or 6 s up-link delay is still
+        a start straddle mismatch. Every placement is about 4.8 s wide, so
+        R101 applies the largest race-side excess at every offset; at the
+        late offsets the whole 8 s interval maps into the sprint (7,200 J
+        against 5,678 J verified at 4 s). The same ride with nothing
+        dropped (a certainly-before near point) already fails at 4 s on
+        3f801886, so the cause is R101 at the gun under a slow relay, not
+        R180; R180 extends it to the 6 s case (eligible on 3f801886
+        because the ambiguous interval went unjudged)."""
+        for delay, gun in ((4.0, 130.5), (6.0, 131.0)):
+            r = self.late_joiner(delay, gun, True)
+            self.assertTrue(r["eligibility"]["eligible"], r["eligibility"])
+
+    def test_R183_bypass_probes_stay_not_eligible(self):
+        """q13 t3: the ambiguous first point then a 60 s straddle (inside
+        R166) with 1,000 W scored in it: not eligible."""
+        def pred(t, p):
+            return A.is_checkpoint(p) and (t < 128.5 or 129.2 <= t < 185)
+        w = A.ride([A.rider("A", power=lambda t: 250, connect_s=50.0,
+                            up={"tamper": A.drop_up(pred)})],
+                   gun=128.0, finish=self.FIN, tail=400)
+        r = edited_receipt(w, lambda s: set_feed(s, S(129), S(183),
+                                                 watts=1000))
+        self.assertFalse(r["eligibility"]["eligible"])
+        self.assertIn("straddle mismatch at the start line",
+                      r["eligibility"]["energy"])
+
+    def test_R183_no_session_names_a_reason(self):
+        """An entrant with no verified session (here an unproven pen
+        refusal, R181) is not eligible with named reasons."""
+        pki = sim.make_pki()
+        ch = pv.Channel(1000, 0x11, 5)
+        s = srv.RaceServer(srv.RaceConfig("race-1"), [srv.EntrantConfig(
+            "A", b"\x01" * 16, ch, srv.FeedInput("feed-A"))],
+            trust_ctx=pki.context())
+        now = 10 * US
+        s.handle_line("connA", json.dumps({
+            "rec": "hello", "v": 1, "role": "provenance",
+            "token": (b"\x01" * 16).hex(), "relay": "x"}), now)
+        s.poll(now)
+        st = s.entrants["A"]
+        d = pv.p256.generate_private_key()
+        import gen_provenance_vectors as g1
+        cert = pv.Certificate(
+            assurance=0, issuer_key_id=pv.key_id(pki.batch.public_key),
+            manufacturer_id=pki.mfr, model=0x0102, hw_revision=3,
+            profiles=0b001, serial=8, issue_date=g1.ISSUE_DAY,
+            equipment_type=pv.CLASS_TRAINER,
+            public_key=pv.compressed_of(d)).signed_by(pki.batch_d).encode()
+        s._on_cert(st, cert, now)
+        rc = s.receipt("A", now)
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertIn("certificate refused (unproven)",
+                      rc["eligibility"]["chain"])
+        self.assertIn("no verified session", rc["eligibility"]["race"])
+
+
 # ── Audit LOWs taken in the fix package ────────────────────────────────────
 
 
@@ -946,7 +1038,8 @@ class LowNamedPolicyValues(unittest.TestCase):
         self.assertEqual(p.g_sched_us(0x77, "instantaneous"), 1250 * 1000)
 
     def test_LOW_no_bare_round_trip_literal_is_left(self):
-        src = open(srv.__file__, encoding="utf-8").read()
+        with open(srv.__file__, encoding="utf-8") as f:
+            src = f.read()
         for bare in ("2 * st.rt_us", "4 * st.rt_us", "retry_s=2)",
                      "max(wait, 2)", "len(opening) >= 3",
                      "first_pass_frames >= 3", "behind[0] >= 2",
