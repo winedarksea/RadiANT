@@ -690,5 +690,37 @@ class LowRelayLines(unittest.TestCase):
         self.assertEqual(got, [good.rstrip(b"\n"), None])
 
 
+class LowNamedPolicyValues(unittest.TestCase):
+    """The bare literals the audit listed in ant_race_server.py are named
+    RacePolicy fields, with their values unchanged."""
+
+    NAMED = {"line_silence_t_multiple": 2, "retry_round_trips": 2,
+             "retry_margin_s": 2, "resend_estimate_frames": 3,
+             "resend_early_lead_frames": 2, "resend_drain_round_trips": 2,
+             "open_lost_retry_s": 2.0, "open_timeout_round_trips": 4,
+             "opens_in_flight_max": 3, "status_open_wait_min_s": 2,
+             "status_fetch_wait_s": 3, "status_cert_wait_s": 3,
+             "dense_finish_t_multiple": 2,
+             "decisive_straddle_t_multiple": 2,
+             "g_sched_default_ms": 1250, "consistency_slack_s": 1}
+
+    def test_LOW_named_fields_keep_their_values(self):
+        p = srv.RacePolicy()
+        obj = p.to_obj()
+        for k, v in self.NAMED.items():
+            self.assertEqual(getattr(p, k), v, k)
+            self.assertEqual(obj[k], v, k)
+        self.assertEqual(p.retry_floor_us(250_000), 2 * 250_000 + 2 * US)
+        self.assertEqual(p.g_sched_us(0x77, "instantaneous"), 1250 * 1000)
+
+    def test_LOW_no_bare_round_trip_literal_is_left(self):
+        src = open(srv.__file__, encoding="utf-8").read()
+        for bare in ("2 * st.rt_us", "4 * st.rt_us", "retry_s=2)",
+                     "max(wait, 2)", "len(opening) >= 3",
+                     "first_pass_frames >= 3", "behind[0] >= 2",
+                     "(devtype, method), 1250)"):
+            self.assertNotIn(bare, src)
+
+
 if __name__ == "__main__":
     unittest.main()
