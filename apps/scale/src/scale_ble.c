@@ -18,13 +18,17 @@ static struct bt_conn *indication_conn;
 static bool subscribed;
 static bool have_stable_reading;
 static bool indication_pending;
-static bool measurement_delivered;
 static uint16_t latest_weight_kg_100;
 static uint32_t stable_time_ms;
+static uint32_t reading_generation;
+static uint32_t indication_generation;
+static uint32_t delivered_generation;
 static uint8_t measurement[3];
 static struct bt_gatt_indicate_params indication;
 static void advertise_work_fn(struct k_work *work);
 static K_WORK_DELAYABLE_DEFINE(advertise_work, advertise_work_fn);
+static void retry_indication_fn(struct k_work *work);
+static K_WORK_DEFINE(retry_indication_work, retry_indication_fn);
 static void try_indicate_locked(void);
 static void ccc_changed(const struct bt_gatt_attr *attr, uint16_t value);
 static ssize_t read_feature(struct bt_conn *conn, const struct bt_gatt_attr *attr,
@@ -48,7 +52,7 @@ static void indicate_done(struct bt_conn *conn,
 		LOG_WRN("WSS indication failed: %u", err);
 	} else {
 		k_mutex_lock(&state_lock, K_FOREVER);
-		measurement_delivered = true;
+		delivered_generation = indication_generation;
 		k_mutex_unlock(&state_lock);
 	}
 }
@@ -60,11 +64,17 @@ static void indicate_destroy(struct bt_gatt_indicate_params *params)
 	ARG_UNUSED(params);
 	k_mutex_lock(&state_lock, K_FOREVER);
 	indication_pending = false;
+	bool newer_reading_waiting = have_stable_reading &&
+		reading_generation != indication_generation &&
+		reading_generation != delivered_generation;
 	if (indication_conn != NULL) {
 		bt_conn_unref(indication_conn);
 		indication_conn = NULL;
 	}
 	k_mutex_unlock(&state_lock);
+	if (newer_reading_waiting) {
+		(void)k_work_submit(&retry_indication_work);
+	}
 }
 
 static void try_indicate_locked(void)
@@ -76,7 +86,7 @@ static void try_indicate_locked(void)
 		have_stable_reading = false;
 	}
 	if (active_conn == NULL || !subscribed || !have_stable_reading ||
-	    indication_pending || measurement_delivered ||
+	    indication_pending || reading_generation == delivered_generation ||
 	    bt_conn_get_security(active_conn) < BT_SECURITY_L2) {
 		return;
 	}
@@ -96,6 +106,7 @@ static void try_indicate_locked(void)
 	};
 	indication_conn = bt_conn_ref(active_conn);
 	indication_pending = true;
+	indication_generation = reading_generation;
 	int rc = bt_gatt_indicate(active_conn, &indication);
 	if (rc != 0) {
 		indication_pending = false;
@@ -103,6 +114,14 @@ static void try_indicate_locked(void)
 		indication_conn = NULL;
 		LOG_WRN("could not send WSS indication: %d", rc);
 	}
+}
+
+static void retry_indication_fn(struct k_work *work)
+{
+	ARG_UNUSED(work);
+	k_mutex_lock(&state_lock, K_FOREVER);
+	try_indicate_locked();
+	k_mutex_unlock(&state_lock);
 }
 
 static void ccc_changed(const struct bt_gatt_attr *attr, uint16_t value)
@@ -217,7 +236,10 @@ void scale_ble_indicate(uint16_t weight_kg_100)
 	k_mutex_lock(&state_lock, K_FOREVER);
 	latest_weight_kg_100 = weight_kg_100;
 	have_stable_reading = true;
-	measurement_delivered = false;
+	reading_generation++;
+	if (reading_generation == 0u) {
+		reading_generation = 1u;
+	}
 	stable_time_ms = k_uptime_get_32();
 	try_indicate_locked();
 	k_mutex_unlock(&state_lock);
@@ -227,6 +249,9 @@ void scale_ble_clear_reading(void)
 {
 	k_mutex_lock(&state_lock, K_FOREVER);
 	have_stable_reading = false;
-	measurement_delivered = false;
+	reading_generation++;
+	if (reading_generation == 0u) {
+		reading_generation = 1u;
+	}
 	k_mutex_unlock(&state_lock);
 }

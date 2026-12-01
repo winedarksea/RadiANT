@@ -572,7 +572,7 @@ int radiant_profile_prov_manifest(struct radiant_profile_prov *p, uint64_t now,
 				  uint64_t *wait_until)
 {
 	const struct radiant_profile_prov_latched *lt;
-	uint64_t last = tick_of(p, now);
+	uint64_t last;
 	uint64_t wait;
 
 	if (p == NULL || out == NULL) {
@@ -581,6 +581,7 @@ int radiant_profile_prov_manifest(struct radiant_profile_prov *p, uint64_t now,
 	if (p->fault) {
 		return -EIO;
 	}
+	last = tick_of(p, now);
 	if (p->next_n <= last) {
 		/* Point 3: every crossed boundary but the last now ... */
 		if (latch_to(p, last - 1u, now, RADIANT_PROFILE_PROV_RULE_SIGN) != 0) {
@@ -591,7 +592,7 @@ int radiant_profile_prov_manifest(struct radiant_profile_prov *p, uint64_t now,
 		 * the next boundary. */
 		wait = (p->update_period < RADIANT_PROFILE_PROV_SIGN_WAIT_MAX)
 			       ? p->update_period : RADIANT_PROFILE_PROV_SIGN_WAIT_MAX;
-	if (now < boundary(p, last) + wait) {
+		if (now < boundary(p, last) + wait) {
 			if (wait_until != NULL) {
 			*wait_until = boundary(p, last) + wait;
 			}
@@ -769,11 +770,12 @@ int radiant_profile_prov_close(struct radiant_profile_prov *p, uint64_t now,
 {
 	uint8_t  rec[RADIANT_PROFILE_PROV_SETTINGS_BYTES];
 	uint64_t raw;
-	uint64_t n = tick_of(p, now);
+	uint64_t n;
 
 	if (p == NULL || man == NULL || device_time == NULL || acc == NULL) {
 		return -EINVAL;
 	}
+	n = tick_of(p, now);
 	/* Every crossed boundary, with no wait, then E(now) from the updates
 	 * processed so far: a later update falls after the close. */
 	if (latch_crossed(p, now, RADIANT_PROFILE_PROV_RULE_CLOSE) != 0) {

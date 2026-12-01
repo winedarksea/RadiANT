@@ -27,6 +27,12 @@ config DEVMEM_SHELL
 	bool
 	default n if RADIANT_SEC_PROVENANCE
 
+# The ANT MPSL gate needs its base slot plus the optional D2 slot. The flash
+# sync session is added by NCS separately.
+config MPSL_TIMESLOT_SESSION_COUNT
+	default 2 if SCALE_BLE && RADIANT_GATE_MPSL_D2
+	default 1 if SCALE_BLE
+
 source "Kconfig.zephyr"
 
 menuconfig SCALE

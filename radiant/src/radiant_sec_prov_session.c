@@ -102,10 +102,6 @@ struct sess {
 
 static struct sess ss[SLOT_ARRAY];
 static const struct radiant_sec_prov_session_port *port;
-#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
-static uint8_t ble_ck[SLOT_ARRAY][RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES];
-static bool ble_ck_pending[SLOT_ARRAY];
-#endif
 
 #define IDLE_COUNTS RADIANT_SEC_PROV_IDLE_COUNTS
 #define LIFE_COUNTS RADIANT_SEC_PROV_LIFETIME_COUNTS
@@ -267,10 +263,6 @@ void radiant_sec_prov_session_attach(const struct radiant_sec_prov_session_port 
 	}
 	for (uint8_t i = 0u; i < SLOT_ARRAY; i++) {
 		sess_clear(&ss[i]);
-#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
-		memset(ble_ck[i], 0, sizeof(ble_ck[i]));
-		ble_ck_pending[i] = false;
-#endif
 	}
 	if (port != NULL) {
 		port->sessions_open(false, port->user);
@@ -417,23 +409,23 @@ static void drain(uint8_t i)
 	    radiant_sec_prov_mac_checkpoint(k, i, ck_tick, ck_t, ck_acc, ck_epoch, tag) ==
 		    RADIANT_SEC_OK) {
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
-		/* Preserve the semantic inputs and a 64-bit verifier tag for BLE.
-		 * The ANT copy below remains byte-for-byte unchanged and truncated. */
-		ble_ck[i][0] = 1u;
-		ble_ck[i][1] = i;
-		ble_ck[i][2] = ck_t;
-		put32(ble_ck[i] + 3, ck_tick);
-		put16(ble_ck[i] + 7, ck_epoch);
-		put32(ble_ck[i] + 9, ck_acc);
-		memcpy(ble_ck[i] + 13, tag, 8u);
-		ble_ck_pending[i] = true;
+		uint8_t full[RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES] = { 1u, i, ck_t };
+
+		put32(full + 3, ck_tick);
+		put16(full + 7, ck_epoch);
+		put32(full + 9, ck_acc);
+		memcpy(full + 13, tag, 8u);
 #endif
 		page[0] = RADIANT_SEC_PROV_PAGE_SESSION;
 		page[1] = (uint8_t)(((i & 1u) << 6) | ((ck_epoch & 1u) << 5) |
 				    ((ck_tick >> ck_t) & 0x1Fu));
 		put16(page + 2, (uint16_t)ck_acc);
 		memcpy(page + 4, tag, 4u);
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+		(void)radiant_sec_prov_ble_checkpoint_post(i, page, full);
+#else
 		(void)radiant_sec_prov_checkpoint_post(i, page);
+#endif
 	}
 	radiant_sec_wipe(tag, sizeof(tag));
 }
@@ -1077,24 +1069,5 @@ bool radiant_sec_prov_session_info(uint8_t slot, struct radiant_sec_prov_session
 	punlock(key);
 	return true;
 }
-
-#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
-bool radiant_sec_prov_session_ble_checkpoint_pop(
-	uint8_t out[RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES])
-{
-	if (out == NULL) {
-		return false;
-	}
-	for (uint8_t i = 0u; i < NSLOT; i++) {
-		if (ble_ck_pending[i]) {
-			memcpy(out, ble_ck[i], RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES);
-			memset(ble_ck[i], 0, sizeof(ble_ck[i]));
-			ble_ck_pending[i] = false;
-			return true;
-		}
-	}
-	return false;
-}
-#endif
 
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE */

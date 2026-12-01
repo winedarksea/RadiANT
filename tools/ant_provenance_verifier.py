@@ -103,13 +103,19 @@ class Carriage:
     k_t: int = pv.K_T
     c64_per_tick: int = C64_PER_TICK
     bracket_widen_us: int = US_PER_TICK + 250_000      # 2 s + 0.25 s on ANT
+    full_checkpoints: bool = False
 
     def to_obj(self) -> dict:
-        return {k: getattr(self, k) for k in self.__dataclass_fields__}
+        obj = {k: getattr(self, k) for k in self.__dataclass_fields__
+               if k not in ("c64_per_tick", "full_checkpoints")}
+        if self.c64_per_tick != C64_PER_TICK or self.full_checkpoints:
+            obj.update(c64_per_tick=self.c64_per_tick,
+                       full_checkpoints=self.full_checkpoints)
+        return obj
 
 
 ANT = Carriage()
-BLE = Carriage(c64_per_tick=64,
+BLE = Carriage(c64_per_tick=64, full_checkpoints=True,
                bracket_widen_us=US_PER_C64 * 64 + 250_000)
 
 
@@ -922,6 +928,10 @@ class VerifierSession:
         the outcomes of every page judged now (a replay can judge several)."""
         page = bytes(page)
         ble_cp = len(page) == 21 and page[0] == 1
+        if _is_checkpoint_page(page) and ble_cp != self.k.full_checkpoints:
+            reason = ("BLE requires full semantic checkpoint" if self.k.full_checkpoints
+                      else "ANT requires compact checkpoint")
+            return [Outcome("checkpoint", NO_CANDIDATE, reason=reason)]
         if self.state in ("active", "closed", "opening"):
             self._r_check(arrival)
         if self.state in ("new", "ended") or self.denied or self.clock_fault:
@@ -1252,7 +1262,7 @@ class VerifierSession:
         latest = self.latest_tick(arrival)
         if latest is None or dec.tick > latest:
             return [], ["late"], [], latest
-        if dec.tick <= self.t_a or dec.tick % (1 << dec.t_code):
+        if dec.tick <= self.b or dec.tick % (1 << dec.t_code):
             return [], ["outside its schedule"], [], latest
         if not any(c == dec.t_code and (start is None or dec.tick >= start)
                    and (end is None or dec.tick < end)
@@ -1263,10 +1273,11 @@ class VerifierSession:
             (dec.t_code, dec.tick)], latest
 
     def _checkpoint(self, page, dec, arrival) -> Outcome:
-        if self.wide(arrival):
+        ble_cp = isinstance(dec, BLECheckpoint)
+        if not ble_cp and self.wide(arrival):
             return self._wide(page, arrival)
         self.tighten_failed = False
-        if isinstance(dec, BLECheckpoint):
+        if ble_cp:
             cands, reasons, ticks, latest = self.ble_checkpoint_candidates(
                 dec, arrival)
         else:
@@ -1285,7 +1296,9 @@ class VerifierSession:
         # 12.2.3 two-wrap test on the real accumulator span (V5: the gap is
         # the candidate's own tick less t_A, the largest over the T codes).
         gap = max(t for _, t in ticks) - self.t_a
-        if holds_two_wraps(self.p, self.k, self.cls, gap * self.c64_per_tick):
+        gap_c64 = gap * self.c64_per_tick
+        if (self.p.bound(self.cls, gap_c64) * gap_c64 >= 2 * U32 * 64 if ble_cp
+                else holds_two_wraps(self.p, self.k, self.cls, gap_c64)):
             self._reanchor(arrival, "the gap could hold two wraps")
             return self._buffer(page, arrival)
         tag = dec.tag
@@ -1294,7 +1307,7 @@ class VerifierSession:
             mi = pv.CheckpointInput(self.slot, t, code, a % U32, e)
             tried.append([code, t, e, a % U32])
             if ((pv.full_tag(self.keys.k_d2v, mi)[:8] == tag)
-                    if isinstance(dec, BLECheckpoint)
+                    if ble_cp
                     else pv.ant_tag(self.keys.k_d2v, mi) == tag):
                 return self._checkpoint_verified(code, t, e, a, arrival,
                                                  tried)
@@ -1661,8 +1674,8 @@ class VerifierSession:
             out.append("close first affected tick")
         if om.vouch & ~tail.vouch_since_open:
             out.append("close vouch since open")
-        if m.tick != (tail.close_device_time >> 7) % U32 and \
-                (tail.close_device_time >> 7) != m.tick % (1 << 25):
+        if tail.close_device_time // self.c64_per_tick != \
+                m.tick % (U32 // self.c64_per_tick):
             out.append("close tick and device time")
         d = self.echo_time.get(self.close_counter) \
             if self.close_counter is not None else None
@@ -1784,13 +1797,6 @@ class DeviceVerifier:
     def on_page(self, page: bytes, arrival: int) -> list:
         page = bytes(page)
         ble_cp = len(page) == 21 and page[0] == 1
-        if self.carriage is not None and self.carriage.c64_per_tick == 64 and \
-                len(page) == 8 and page[0] == pv.PAGE_SESSION and \
-                not page[1] & 0x80:
-            # A BLE relay cannot downgrade the full-field/full-tag checkpoint
-            # to the ANT 32-bit carriage encoding.
-            return [Outcome("checkpoint", NO_CANDIDATE,
-                            reason="BLE requires full semantic checkpoint")]
         if not ble_cp and (len(page) != 8 or page[0] != pv.PAGE_SESSION):
             return []
         slot = page[1] if ble_cp else (page[1] >> 6) & 1

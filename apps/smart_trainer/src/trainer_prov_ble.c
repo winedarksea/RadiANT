@@ -24,17 +24,17 @@ LOG_MODULE_DECLARE(smart_trainer, CONFIG_SMART_TRAINER_LOG_LEVEL);
 
 /* Bluetooth little-endian UUID byte order. */
 static struct bt_uuid_128 prov_svc_uuid = {
-	.uuid = BT_UUID_TYPE_128,
+	.uuid = { .type = BT_UUID_TYPE_128 },
 	.val = { 0x00, 0x00, 0x3d, 0x6b, 0x4a, 0x1e, 0x72, 0x9c,
 		 0x8f, 0x4d, 0x5a, 0x6b, 0x10, 0x2e, 0x3c, 0x8f },
 };
 static struct bt_uuid_128 prov_req_uuid = {
-	.uuid = BT_UUID_TYPE_128,
+	.uuid = { .type = BT_UUID_TYPE_128 },
 	.val = { 0x01, 0x00, 0x3d, 0x6b, 0x4a, 0x1e, 0x72, 0x9c,
 		 0x8f, 0x4d, 0x5a, 0x6b, 0x10, 0x2e, 0x3c, 0x8f },
 };
 static struct bt_uuid_128 prov_obj_uuid = {
-	.uuid = BT_UUID_TYPE_128,
+	.uuid = { .type = BT_UUID_TYPE_128 },
 	.val = { 0x02, 0x00, 0x3d, 0x6b, 0x4a, 0x1e, 0x72, 0x9c,
 		 0x8f, 0x4d, 0x5a, 0x6b, 0x10, 0x2e, 0x3c, 0x8f },
 };
@@ -76,8 +76,9 @@ static ssize_t write_request(struct bt_conn *conn, const struct bt_gatt_attr *at
 			     const void *buf, uint16_t len, uint16_t offset, uint8_t flags)
 {
 	const uint8_t *v = buf;
-	uint8_t op, tid, index, count, chunk, expected_count;
-	size_t total, off, n;
+	uint8_t op, tid, index, count, expected_count;
+	uint16_t mtu, max_chunk;
+	size_t total, off, n, chunk;
 	uint8_t full[BLE_REQ_MAX];
 	bool complete = false;
 	k_spinlock_key_t key;
@@ -92,7 +93,8 @@ static ssize_t write_request(struct bt_conn *conn, const struct bt_gatt_attr *at
 		return BT_GATT_ERR(BT_ATT_ERR_UNLIKELY);
 	}
 	k_spin_unlock(&conn_lock, conn_key);
-	if (offset != 0u || len < BLE_HEADER || len > bt_gatt_get_mtu(conn) - 3u) {
+	mtu = bt_gatt_get_mtu(conn);
+	if (offset != 0u || len < BLE_HEADER || mtu <= BLE_HEADER + 3u || len > mtu - 3u) {
 		return BT_GATT_ERR(BT_ATT_ERR_INVALID_ATTRIBUTE_LEN);
 	}
 	op = v[0];
@@ -100,13 +102,12 @@ static ssize_t write_request(struct bt_conn *conn, const struct bt_gatt_attr *at
 	index = v[2];
 	count = v[3];
 	total = request_size(op);
-	chunk = (uint8_t)(bt_gatt_get_mtu(conn) - 7u);
-	if (total == 0u || tid > 0x0fu || chunk == 0u || len == BLE_HEADER || count == 0u ||
-	    count > 8u || index >= count || len - BLE_HEADER > chunk) {
+	max_chunk = mtu - BLE_HEADER - 3u;
+	n = len - BLE_HEADER;
+	if (total == 0u || tid > 0x0fu || n == 0u || n > total || n > max_chunk ||
+	    count == 0u || count > 8u || index >= count) {
 		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
 	}
-	n = len - BLE_HEADER;
-
 	key = k_spin_lock(&req_lock);
 	if (req_rx.active && (uint32_t)(k_uptime_get_32() - req_rx.updated_ms) > 10000u) {
 		memset(&req_rx, 0, sizeof(req_rx));
@@ -122,7 +123,7 @@ static ssize_t write_request(struct bt_conn *conn, const struct bt_gatt_attr *at
 		req_rx.tid = tid;
 		req_rx.count = count;
 		req_rx.chunk = (uint8_t)n;
-	} else if (req_rx.count != count || req_rx.chunk > chunk) {
+	} else if (req_rx.count != count || req_rx.chunk > max_chunk) {
 		k_spin_unlock(&req_lock, key);
 		return BT_GATT_ERR(BT_ATT_ERR_VALUE_NOT_ALLOWED);
 	}

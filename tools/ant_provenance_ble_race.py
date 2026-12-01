@@ -175,6 +175,7 @@ class Link:
             self.receive(received, fragment)
             for session in self.summaries():
                 if session["released"] and session["close_verified"]:
+                    await self.send_requests()
                     return
                 if not finished and len(session["checkpoints"]) >= 4 and \
                         session["keepalive_echoes"]:
@@ -189,7 +190,7 @@ async def bench(args):
     except ImportError as exc:
         raise RuntimeError("install the optional Bleak package for the BLE bench") from exc
 
-    device = await BleakScanner.find_device_by_address(args.address, timeout=8)
+    device = await BleakScanner.find_device_by_address(args.address, timeout=20)
     if device is None:
         raise RuntimeError("BLE trainer not found")
     channel = pv.Channel(args.device_number, 0x11, args.transmission_type)
@@ -197,7 +198,8 @@ async def bench(args):
     date = int(time.time())
     context = trust.TrustContext(trust.MODE_DEMO, now=date,
                                  extra_batches=(fixtures.Fixtures().demo_batch,))
-    async with BleakClient(device, winrt={"use_cached_services": False}) as client:
+    async with BleakClient(device, services=[ble.SERVICE_UUID], timeout=30,
+                           winrt={"use_cached_services": False}) as client:
         link = Link(client, channel, token, context)
         await client.start_notify(ble.OBJECT_UUID, link._notification)
         cert = await link.fetch(pv.OP_GET_CERT, 13, pv.get_cert_payload(), pv.KIND_CERT)
@@ -212,9 +214,10 @@ async def bench(args):
         await link.run(token, args.timeout)
         sessions = link.summaries()
         passed = not link.entrant.faults and any(
-            session["close_verified"] and session["final_verified"]
+            session["close_verified"] and session["final_verified"] and session["released"]
             and session["keepalive_echoes"] and not session["failure_budget_used"]
-            and any(right[0] == left[0] + 1 and right[1] == left[1] == 0
+                    and any(right[0] == left[0] + 1 and right[1] == left[1] == 0
+                            and right[2] > left[2]
                     for left, right in pairwise(session["checkpoints"]))
             for session in sessions
         )

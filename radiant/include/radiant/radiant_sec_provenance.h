@@ -581,6 +581,16 @@ int radiant_sec_prov_start_notice_post(uint8_t slot,
 int radiant_sec_prov_checkpoint_post(uint8_t slot,
 				     const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES]);
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+/* Couple the full BLE tuple with the same slot and queue sequence as its
+ * compact representation. Bytes are subtype, slot, T, tick, epoch,
+ * accumulator and the first eight bytes of CMAC. */
+#define RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES 21u
+int radiant_sec_prov_ble_checkpoint_post(
+	uint8_t slot, const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
+	const uint8_t full[RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES]);
+#endif
+
 /* ── Session MAC inputs (12.1.9); the full 128-bit tag ─────────────────── */
 
 int radiant_sec_prov_mac_checkpoint(const struct radiant_sec_key *k, uint8_t slot,

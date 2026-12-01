@@ -321,7 +321,7 @@ static void load_fec_page(void)
 	enum radiant_profile_slot_kind kind;
 
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
-	if (provenance_active) {
+	if (provenance_active && !IS_ENABLED(CONFIG_SMART_TRAINER_BLE_PROVENANCE)) {
 		load_fec_provenance_page();
 		return;
 	}
@@ -490,8 +490,8 @@ static void smart_trainer_provenance_start(uint16_t devnum)
 #if defined(CONFIG_SMART_TRAINER_BLE_PROVENANCE)
 	/* The ANT FE-C stream remains live, but the optional provenance service
 	 * is exclusively carried over BLE in this image. */
-	provenance_active = false;
-	LOG_INF("provenance: serving over BLE; ANT FE-C pages unchanged");
+	provenance_active = true;
+	LOG_INF("provenance: serving over BLE");
 #else
 	err = radiant_profile_fec_tx_set_ext(&fec, &prov_glue_fec_ext);
 	if (err != 0) {

@@ -891,35 +891,25 @@ class RaceServer:
             return
         st = self.entrants[bound[0]]
         if st.cfg.provenance_carriage != "ble":
-            self._fault(st, now, "ble-page",
-                        ValueError("BLE page on non-BLE entrant"))
+            st.stats["rx_other_carriage"] += 1
             return
+        page = bytes(payload)
+        if len(page) == 8 and page[0] < 4 and page[1] & 0x80 and \
+                ((page[1] >> 4) & 3) == page[0]:
+            page = bytes((pv.PAGE_SESSION,)) + page[1:]
+        elif len(page) != 21 or page[0] != 1:
+            st.stats["rx_ble_malformed"] += 1
+            return
+        st.stats["rx"] += 1
+        st.rx_at = now
         try:
-            page = bytes(payload)
-            if len(page) == 21 and page[0] == 1:
-                pass
-            elif len(page) == 8 and page[0] in range(4):
-                subtype = page[0]
-                page = bytes((pv.PAGE_SESSION,)) + page[1:]
-                if not page[1] & 0x80 or ((page[1] >> 4) & 3) != subtype:
-                    raise ValueError("BLE notice subtype does not match page")
-            else:
-                raise ValueError("malformed BLE page payload")
-            st.dv.on_page(page, now)
+            self._session_page(st, page, now)
         except Exception as exc:  # noqa: BLE001
             self._fault(st, now, "ble-page", exc)
 
     def handle_ble_checkpoint(self, conn, body: bytes, now: int) -> None:
         """Deliver the checkpoint semantic tuple (without subtype byte)."""
-        body = bytes(body)
-        if len(body) != 20:
-            self._clock(now)
-            bound = self.conns.get(conn)
-            if bound is not None:
-                self._fault(self.entrants[bound[0]], now, "ble-checkpoint",
-                            ValueError("BLE checkpoint body must be 20 bytes"))
-            return
-        self.handle_ble_page(conn, b"\x01" + body, now)
+        self.handle_ble_page(conn, b"\x01" + bytes(body), now)
 
     def handle_record(self, conn, rec, now: int) -> None:
         self._clock(now)
@@ -1049,12 +1039,15 @@ class RaceServer:
             st.stats["rx_other_channel"] += 1
             return
         if rec.p[0] == pv.PAGE_SESSION:
-            if self._predecessor_terminal(st, rec.p):
-                st.stats["terminal_before_open"] += 1
-                return
-            st.dv.on_page(rec.p, now)
+            self._session_page(st, rec.p, now)
         else:
             self._response(st, rec.p, now)
+
+    def _session_page(self, st: EntrantState, page: bytes, now: int) -> None:
+        if self._predecessor_terminal(st, page):
+            st.stats["terminal_before_open"] += 1
+            return
+        st.dv.on_page(page, now)
 
     def _predecessor_terminal(self, st: EntrantState, page: bytes) -> bool:
         """(S4) A terminal notice that would reach only a session still
@@ -2903,10 +2896,13 @@ class _Judge:
     """One entrant's receipt, built fresh on every call: a pure function of
     what the server holds."""
 
+    c64_per_tick = C64_PER_TICK
+
     def __init__(self, server: "RaceServer", st: EntrantState, now: int):
         self.s = server
         self.p = server.p
         self.st = st
+        self.c64_per_tick = st.dv.carriage.c64_per_tick
         self.now = now
         fs = st.feed
         self.trace = ScoredTrace(fs.samples, fs.closed) \
@@ -2915,9 +2911,7 @@ class _Judge:
 
     def t_seconds(self, code: int) -> float:
         """T duration from the trusted carriage fixed for this entrant."""
-        vs = self.st.sessions[-1].vs if self.st.sessions else None
-        return pv.T_CODE_SECONDS[code] if vs is None else \
-            (1 << code) * (vs.c64_per_tick / 64)
+        return (1 << code) * (self.c64_per_tick / 64)
 
     # ── points ───────────────────────────────────────────────────────────
 
@@ -3109,7 +3103,7 @@ class _Judge:
             start = max(before) if before else pts[0].d
             if e <= epochs[-1]:
                 end = min(m.settings.first_affected_tick for m in rep[e]) \
-                    * (64 if self.st.cfg.provenance_carriage == "ble" else 128)
+                    * self.c64_per_tick
             else:
                 end = pts[-1].d
             kinds = {status[x] for x in range(e1, e)}

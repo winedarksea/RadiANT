@@ -657,7 +657,7 @@ bool radiant_node_provenance_ble_object_take(struct radiant_sec_prov_ble_object 
 {
 	struct ble_peek_arg a = { .out = out, .got = false };
 
-	if (!p.serving || out == NULL || !radiant_sec_prov_tx_pending()) {
+	if (!radiant_node_provenance_tx_pending() || out == NULL) {
 		return false;
 	}
 	locked(ble_peek_fn, &a);
