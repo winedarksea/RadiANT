@@ -2174,14 +2174,24 @@ jobs:
       run:
         shell: bash
 
+    # provenance_flash_limit / provenance_ram_limit bound what default-on
+    # provenance adds over the same preset with no_provenance.conf (flash =
+    # text + data, RAM = data + bss, from `size`). Each is the delta measured
+    # locally on 2026-11-30 (NCS v3.4.0) plus 5 %, rounded up to 8 B:
+    #   nRF54L15 ANT-only  +71032 flash  +13081 RAM
+    #   nRF52840 ANT-only  +72212 flash  +14954 RAM
+    #   nRF54L15 dual      +56360 flash  +13429 RAM
+    #   nRF52840 dual      +57848 flash  +13757 RAM
+    # (dual is cheaper in flash because BLE already links PSA and SHA-256).
+    # A breach means provenance grew: measure again and justify a raise.
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: "smart_trainer: ANT+ FE-C"
             board: nrf54l15dk/nrf54l15/cpuapp
-            provenance_flash_limit: 86016
-            provenance_ram_limit: 14592
+            provenance_flash_limit: 74584
+            provenance_ram_limit: 13736
             assert_symbols: |
               CONFIG_RADIANT_SEC_PROVENANCE=y
               CONFIG_RADIANT_SEC_PROVENANCE_PSA=y
@@ -2202,8 +2212,8 @@ jobs:
               absent:CONFIG_SMART_TRAINER_BLE
           - name: "smart_trainer: ANT+ FE-C (nRF52840)"
             board: nrf52840dk/nrf52840
-            provenance_flash_limit: 87552
-            provenance_ram_limit: 15872
+            provenance_flash_limit: 75824
+            provenance_ram_limit: 15704
             assert_symbols: |
               CONFIG_RADIANT_SEC_PROVENANCE=y
               CONFIG_RADIANT_SEC_PROVENANCE_PSA=y
@@ -2225,8 +2235,8 @@ jobs:
           - name: "smart_trainer: dual preset, test identity"
             board: nrf54l15dk/nrf54l15/cpuapp
             image_conf: "dual.conf;../../tests/product_test.conf"
-            provenance_flash_limit: 81920
-            provenance_ram_limit: 14592
+            provenance_flash_limit: 59184
+            provenance_ram_limit: 14104
             assert_symbols: |
               CONFIG_RADIANT_SEC_PROVENANCE=y
               CONFIG_RADIANT_SEC_PROVENANCE_PSA=y
@@ -2260,8 +2270,8 @@ jobs:
           - name: "smart_trainer: dual preset, test identity (nRF52840)"
             board: nrf52840dk/nrf52840
             image_conf: "dual.conf;../../tests/product_test.conf"
-            provenance_flash_limit: 78848
-            provenance_ram_limit: 14592
+            provenance_flash_limit: 60744
+            provenance_ram_limit: 14448
             assert_symbols: |
               CONFIG_RADIANT_SEC_PROVENANCE=y
               CONFIG_RADIANT_SEC_PROVENANCE_PSA=y
@@ -2381,11 +2391,19 @@ jobs:
           FLASH_LIMIT: ${{ matrix.provenance_flash_limit }}
           RAM_LIMIT: ${{ matrix.provenance_ram_limit }}
           SIZE: ${{ steps.binutils.outputs.size }}
+          NM: ${{ steps.binutils.outputs.nm }}
         run: |
           off_conf="${IMAGE_CONF:+${IMAGE_CONF};}no_provenance.conf"
           west build app/apps/smart_trainer -b "${BOARD}" -d build-off -p always \
             -- -DRADIANT_BACKEND=nrf "-Dsmart_trainer_EXTRA_CONF_FILE=${off_conf}"
           grep -qxF '# CONFIG_RADIANT_SEC_PROVENANCE is not set' build-off/smart_trainer/zephyr/.config
+          symbols="$("${NM}" --defined-only build/smart_trainer/zephyr/zephyr.elf | awk '{print $NF}')"
+          grep -qxF cmd_pubkey <<<"${symbols}"
+          grep -qxF cmd_cert <<<"${symbols}"
+          if grep -xE 'cmd_(set|cal|devnorm)' <<<"${symbols}"; then
+            echo "::error::smart trainer links a provenance test shell command"
+            exit 1
+          fi
           sizes() {
             "${SIZE}" "$1/smart_trainer/zephyr/zephyr.elf" |
               awk 'NR == 2 { print $1 + $2, $2 + $3 }'
