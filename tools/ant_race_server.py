@@ -1377,12 +1377,16 @@ class RaceServer:
             st.stats["frame_of_completed_object"] += 1
             return                   # a late repeat of an object we hold
         p = st.partials.get(key)
-        if p is not None and f.index in p.parts and \
-                p.parts[f.index] != f.data:
-            # Same kind and toggle, other bytes: a new object.
-            p = None
         if p is None or p.lost:
             p = Partial(f.kind, f.toggle)
+            st.partials[key] = p
+        elif f.index in p.parts and p.parts[f.index] != f.data:
+            # A reused kind and toggle starts a fresh object. A RESEND
+            # already on the wire can still generate frames during its
+            # drain interval, so carry the cooldown across the change.
+            p = Partial(f.kind, f.toggle, last_resend=p.last_resend,
+                        resend_queued=p.resend_queued,
+                        resend_interval_us=p.resend_interval_us)
             st.partials[key] = p
         if not p.parts:
             p.first_seen = now
@@ -1455,6 +1459,8 @@ class RaceServer:
             quiet = now - p.last_seen
             # Repair frames can arrive much later and below the highest
             # index already seen. Exclude them from the first-pass estimate.
+            # Use the 1a provisional bounds and fall back to the gap floor
+            # until three advancing frames give at least two intervals.
             interval = self.p.resend_gap_s * US
             if p.first_pass_frames >= 3:
                 interval = (p.first_pass_at - p.first_seen) / (

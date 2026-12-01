@@ -597,6 +597,34 @@ class TestSlowRelay(Base):
         self.assertGreater(len(st.sessions[0].vs.checkpoints), 10)
 
 
+    def test_reused_transfer_toggle_keeps_the_resend_cooldown(self):
+        from unittest import mock
+
+        world = sim.World([sim.RiderSpec("E1")], seed=1)
+        server, st = world.server, world.entrant("E1")
+        key = (pv.KIND_CERT, 0)
+        resend_at = 100 * US
+        old_frame = pv.ResponseFrame(*key, 3, b"before").encode()
+        server._response(st, old_frame, resend_at - US)
+        part = st.partials[key]
+        part.resends = 3
+        part.last_resend = resend_at
+        part.resend_queued = 2
+        part.resend_interval_us = 5 * US
+
+        new_frame = pv.ResponseFrame(*key, 3, b"update").encode()
+        server._response(st, new_frame, resend_at + US)
+        part = st.partials[key]
+        self.assertEqual(part.parts, {3: b"update"})
+        self.assertEqual(part.resends, 0)
+        self.assertEqual(part.first_pass_frames, 1)
+        with mock.patch.object(server, "_send", return_value=True) as send:
+            server._objects(st, resend_at + 14 * US)
+            send.assert_not_called()
+            server._objects(st, resend_at + 15 * US)
+            send.assert_called_once()
+
+
 # ── two slots, reopen after close, outages ─────────────────────────────────
 
 
