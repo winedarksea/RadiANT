@@ -102,6 +102,10 @@ struct sess {
 
 static struct sess ss[SLOT_ARRAY];
 static const struct radiant_sec_prov_session_port *port;
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+static uint8_t ble_ck[SLOT_ARRAY][RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES];
+static bool ble_ck_pending[SLOT_ARRAY];
+#endif
 
 #define IDLE_COUNTS RADIANT_SEC_PROV_IDLE_COUNTS
 #define LIFE_COUNTS RADIANT_SEC_PROV_LIFETIME_COUNTS
@@ -180,6 +184,16 @@ static void put16(uint8_t *p, uint16_t v)
 	p[1] = (uint8_t)(v >> 8);
 }
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+static void put32(uint8_t *p, uint32_t v)
+{
+	p[0] = (uint8_t)v;
+	p[1] = (uint8_t)(v >> 8);
+	p[2] = (uint8_t)(v >> 16);
+	p[3] = (uint8_t)(v >> 24);
+}
+#endif
+
 /* A notice page (12.3.7): kind 1, slot, type, a 20-bit value, the tag. */
 static void notice_page(uint8_t page[8], uint8_t slot, uint8_t type, uint32_t v,
 			const uint8_t tag[RADIANT_SEC_BLOCK_BYTES])
@@ -253,6 +267,10 @@ void radiant_sec_prov_session_attach(const struct radiant_sec_prov_session_port 
 	}
 	for (uint8_t i = 0u; i < SLOT_ARRAY; i++) {
 		sess_clear(&ss[i]);
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+		memset(ble_ck[i], 0, sizeof(ble_ck[i]));
+		ble_ck_pending[i] = false;
+#endif
 	}
 	if (port != NULL) {
 		port->sessions_open(false, port->user);
@@ -398,6 +416,18 @@ static void drain(uint8_t i)
 	if ((pend & PEND_CK) != 0u &&
 	    radiant_sec_prov_mac_checkpoint(k, i, ck_tick, ck_t, ck_acc, ck_epoch, tag) ==
 		    RADIANT_SEC_OK) {
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+		/* Preserve the semantic inputs and a 64-bit verifier tag for BLE.
+		 * The ANT copy below remains byte-for-byte unchanged and truncated. */
+		ble_ck[i][0] = 1u;
+		ble_ck[i][1] = i;
+		ble_ck[i][2] = ck_t;
+		put32(ble_ck[i] + 3, ck_tick);
+		put16(ble_ck[i] + 7, ck_epoch);
+		put32(ble_ck[i] + 9, ck_acc);
+		memcpy(ble_ck[i] + 13, tag, 8u);
+		ble_ck_pending[i] = true;
+#endif
 		page[0] = RADIANT_SEC_PROV_PAGE_SESSION;
 		page[1] = (uint8_t)(((i & 1u) << 6) | ((ck_epoch & 1u) << 5) |
 				    ((ck_tick >> ck_t) & 0x1Fu));
@@ -803,7 +833,7 @@ static void keepalive(uint8_t i, uint32_t n, uint64_t now)
 static void set_t(uint8_t i, uint8_t r, uint32_t n, uint64_t now)
 {
 	struct sess *s = &ss[i];
-	uint32_t now_tick = (uint32_t)(now >> 16);
+	uint32_t now_tick = (uint32_t)(now >> (port->one_second_ticks ? 15u : 16u));
 	uint8_t floor_t = 0u, budget = 0u;
 	uint32_t load = 0u, eff;
 	uint8_t code, refused, keep;
@@ -1047,5 +1077,24 @@ bool radiant_sec_prov_session_info(uint8_t slot, struct radiant_sec_prov_session
 	punlock(key);
 	return true;
 }
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+bool radiant_sec_prov_session_ble_checkpoint_pop(
+	uint8_t out[RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES])
+{
+	if (out == NULL) {
+		return false;
+	}
+	for (uint8_t i = 0u; i < NSLOT; i++) {
+		if (ble_ck_pending[i]) {
+			memcpy(out, ble_ck[i], RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES);
+			memset(ble_ck[i], 0, sizeof(ble_ck[i]));
+			ble_ck_pending[i] = false;
+			return true;
+		}
+	}
+	return false;
+}
+#endif
 
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE */

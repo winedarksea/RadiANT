@@ -33,6 +33,9 @@
 #include "trainer_cmd.h"
 #include "trainer_equip.h"
 #include "trainer_node.h"
+#if defined(CONFIG_SMART_TRAINER_BLE_PROVENANCE)
+#include "trainer_prov_ble.h"
+#endif
 
 LOG_MODULE_DECLARE(smart_trainer, CONFIG_SMART_TRAINER_LOG_LEVEL);
 
@@ -119,6 +122,9 @@ void trainer_ble_tick(void)
 	uint32_t now;
 
 	radiant_ble_adv_watchdog();
+#if defined(CONFIG_SMART_TRAINER_BLE_PROVENANCE)
+	trainer_prov_ble_tick();
+#endif
 	if (atomic_get(&connections) == 0) {
 		return;
 	}

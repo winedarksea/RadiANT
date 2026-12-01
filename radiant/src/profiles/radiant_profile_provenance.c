@@ -24,14 +24,14 @@
 
 /* ── The clock (12.1.8) ─────────────────────────────────────────────────── */
 
-static inline uint64_t tick_of(uint64_t at)
+static inline uint64_t tick_of(const struct radiant_profile_prov *p, uint64_t at)
 {
-	return at >> 16; /* (C64 = at >> 9) >> 7 */
+	return at >> p->tick_shift;
 }
 
-static inline uint64_t boundary(uint64_t n)
+static inline uint64_t boundary(const struct radiant_profile_prov *p, uint64_t n)
 {
-	return n << 16;
+	return n << p->tick_shift;
 }
 
 static void put_u16le(uint8_t *p, uint16_t v)
@@ -176,7 +176,7 @@ void radiant_profile_prov_settings_now(const struct radiant_profile_prov *p, uin
 				       uint8_t out[RADIANT_PROFILE_PROV_SETTINGS_BYTES])
 {
 	if (p != NULL && out != NULL) {
-		record_at(p, tick_of(now), out);
+		record_at(p, tick_of(p, now), out);
 	}
 }
 
@@ -220,7 +220,7 @@ static void hist_merge(struct radiant_profile_prov_hist *h,
 /* A state change at `at`: into the bin of its tick interval. */
 static void bins_fold(struct radiant_profile_prov *p, uint64_t at)
 {
-	uint64_t k = tick_of(at);
+	uint64_t k = tick_of(p, at);
 	uint8_t  old;
 	uint8_t  young;
 
@@ -341,7 +341,7 @@ static int latch_to(struct radiant_profile_prov *p, uint64_t last, uint64_t at, 
 
 	walk_from(p, last);
 	for (uint64_t n = p->next_n; n <= last; n++) {
-		if (energy_raw(&p->mirror, NULL, boundary(n), &raw) != 0) {
+		if (energy_raw(&p->mirror, NULL, boundary(p, n), &raw) != 0) {
 			p->fault = true;
 			return -EIO;
 		}
@@ -355,7 +355,7 @@ static int latch_crossed(struct radiant_profile_prov *p, uint64_t now, uint8_t r
 	if (p->fault) {
 		return -EIO;
 	}
-	return latch_to(p, tick_of(now), now, rule);
+	return latch_to(p, tick_of(p, now), now, rule);
 }
 
 /* At most one bump per tick boundary (12.1.8): every change between B(k)
@@ -363,7 +363,7 @@ static int latch_crossed(struct radiant_profile_prov *p, uint64_t now, uint8_t r
  * dev_norm is the value at the last change a bump absorbs (R54). */
 static void bump(struct radiant_profile_prov *p, uint64_t now)
 {
-	uint64_t k = tick_of(now);
+	uint64_t k = tick_of(p, now);
 
 	if (!p->bumped || p->bump_interval != k) {
 		p->epoch++;
@@ -439,10 +439,12 @@ int radiant_profile_prov_init(struct radiant_profile_prov *p,
 	if (p == NULL || cfg == NULL || e == NULL) {
 		return -EINVAL;
 	}
+	uint8_t tick_shift = cfg->one_second_ticks ? 15u : 16u;
+
 	if ((cfg->vouch_floor & (uint8_t)~RADIANT_PROFILE_PROV_VOUCH_DEFINED) != 0u ||
 	    !state_valid(cfg->cls, &cfg->fields, cfg->dev_norm, cfg->dev_norm,
 			 cfg->vouch_floor) ||
-	    cfg->update_period == 0u || cfg->update_period > RADIANT_PROFILE_PROV_TICK_COUNTS ||
+	    cfg->update_period == 0u || cfg->update_period > (1u << tick_shift) ||
 	    (cfg->cal_age_boot != RADIANT_PROFILE_PROV_CAL_AGE_NONE &&
 	     ((cfg->cal_age_boot & RADIANT_PROFILE_PROV_CAL_AGE_BOOTS) == 0u ||
 	      (cfg->cal_age_boot & 0x7FFFu) > RADIANT_PROFILE_PROV_CAL_AGE_MAX))) {
@@ -450,6 +452,7 @@ int radiant_profile_prov_init(struct radiant_profile_prov *p,
 	}
 	memset(p, 0, sizeof(*p));
 	p->cls = cfg->cls;
+	p->tick_shift = tick_shift;
 	p->update_period = cfg->update_period;
 	memcpy(p->firmware, cfg->firmware, sizeof(p->firmware));
 	memcpy(p->sibling, cfg->sibling, sizeof(p->sibling));
@@ -512,9 +515,9 @@ int radiant_profile_prov_update(struct radiant_profile_prov *p,
 	 * update's covered interval, before the update's own processing of
 	 * anything else, the straddling update apportioned (exact E(B(n))) -
 	 * the last RADIANT_PROFILE_PROV_LATCH_WALK of them after a long gap. */
-	walk_from(p, tick_of(u->end));
-	for (uint64_t n = p->next_n; boundary(n) <= u->end; n++) {
-		if (energy_raw(e, u, boundary(n), &raw) != 0) {
+	walk_from(p, tick_of(p, u->end));
+	for (uint64_t n = p->next_n; boundary(p, n) <= u->end; n++) {
+		if (energy_raw(e, u, boundary(p, n), &raw) != 0) {
 			/* E(B(n)) refused: never latch (or sign, or MAC) a
 			 * value that is not the accumulator at B(n). */
 			p->fault = true;
@@ -550,13 +553,13 @@ void radiant_profile_prov_transmit(struct radiant_profile_prov *p, uint64_t now)
 	 * processed update covering it (one that had would have latched it),
 	 * the last RADIANT_PROFILE_PROV_LATCH_WALK of them after a long gap. */
 	if (now >= p->update_period) {
-		walk_from(p, tick_of(now - p->update_period));
+		walk_from(p, tick_of(p, now - p->update_period));
 	}
-	for (uint64_t n = p->next_n; n <= tick_of(now); n++) {
-		if (now < boundary(n) + p->update_period) {
+	for (uint64_t n = p->next_n; n <= tick_of(p, now); n++) {
+		if (now < boundary(p, n) + p->update_period) {
 			break;
 		}
-		if (energy_raw(&p->mirror, NULL, boundary(n), &raw) != 0) {
+		if (energy_raw(&p->mirror, NULL, boundary(p, n), &raw) != 0) {
 			p->fault = true;
 			return;
 		}
@@ -569,7 +572,7 @@ int radiant_profile_prov_manifest(struct radiant_profile_prov *p, uint64_t now,
 				  uint64_t *wait_until)
 {
 	const struct radiant_profile_prov_latched *lt;
-	uint64_t last = tick_of(now);
+	uint64_t last = tick_of(p, now);
 	uint64_t wait;
 
 	if (p == NULL || out == NULL) {
@@ -588,9 +591,9 @@ int radiant_profile_prov_manifest(struct radiant_profile_prov *p, uint64_t now,
 		 * the next boundary. */
 		wait = (p->update_period < RADIANT_PROFILE_PROV_SIGN_WAIT_MAX)
 			       ? p->update_period : RADIANT_PROFILE_PROV_SIGN_WAIT_MAX;
-		if (now < boundary(last) + wait) {
+	if (now < boundary(p, last) + wait) {
 			if (wait_until != NULL) {
-				*wait_until = boundary(last) + wait;
+			*wait_until = boundary(p, last) + wait;
 			}
 			return -EAGAIN;
 		}
@@ -687,7 +690,7 @@ int radiant_profile_prov_calibrate(struct radiant_profile_prov *p, uint64_t now,
 	p->f.cal_method = method;
 	p->f.cal_over_air = over_air ? 1u : 0u;
 	p->cal_this_boot = true;
-	p->cal_tick = tick_of(now);
+	p->cal_tick = tick_of(p, now);
 	p->cal_at = now;
 	bump(p, now); /* epoch rule 2 */
 	changed(p, now);
@@ -766,7 +769,7 @@ int radiant_profile_prov_close(struct radiant_profile_prov *p, uint64_t now,
 {
 	uint8_t  rec[RADIANT_PROFILE_PROV_SETTINGS_BYTES];
 	uint64_t raw;
-	uint64_t n = tick_of(now);
+	uint64_t n = tick_of(p, now);
 
 	if (p == NULL || man == NULL || device_time == NULL || acc == NULL) {
 		return -EINVAL;

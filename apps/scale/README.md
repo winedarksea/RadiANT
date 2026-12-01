@@ -1,5 +1,26 @@
 # ANT+ scale simulator
 
+## Optional Bluetooth Weight Scale Service
+
+The optional BLE build adds the SIG Weight Scale Service (WSS, `0x181D`) and
+Device Information Service alongside ANT+. It advertises `0x181D`; the feature
+characteristic reports the configured weight resolution and no optional
+fields, and each completed stable reading is sent once as an encrypted Weight
+Measurement indication (`0x2A9D`) in SI units. The field's wire unit is
+0.005 kg; the Feature value reflects the configured scale resolution (0.1 kg
+by default). The reading is unchanged by BLE; an
+indication is sent only when a bonded/encrypted central has enabled indications.
+
+Build with the optional overlay:
+
+```text
+west build -b nrf54l15dk/nrf54l15/cpuapp -s <repo>/apps/scale --no-sysbuild -- -DEXTRA_CONF_FILE=ble.conf
+```
+
+The image is bondable and stores bonds/CCCD state in settings. BLE pairing,
+reconnection behavior beyond that basic persistence, and multi-central operation
+have not been characterized.
+
 The simulator broadcasts the ANT+ Weight Scale profile on device type `0x77`
 at 4 Hz. Its default device number is 4250. Provenance is enabled in the
 default build. The simulator marks its statements with the simulated-source

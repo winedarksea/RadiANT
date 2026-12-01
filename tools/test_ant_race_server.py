@@ -2394,6 +2394,12 @@ class TestPass2WindowRules(unittest.TestCase):
                 s._line_schedule(st, 70 * US)
                 self.assertEqual({r.want_t for r in rs}, {code})
 
+    def test_ble_carriage_admits_one_second_floor(self):
+        s = self.line_server(default_t_code=0)
+        st, _ = self.line_entrant(0x11)
+        st.cfg.provenance_carriage = "ble"
+        self.assertEqual(s._line_code(st), 0)
+
     def test_R169_a_refused_line_t_is_never_requested_again_there(self):
         s = self.line_server(default_t_code=3)
         st, (r,) = self.line_entrant(0x11)

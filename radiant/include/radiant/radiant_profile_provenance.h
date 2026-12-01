@@ -42,7 +42,8 @@
  * KERNEL-FREE, like the codecs beside it: no lock, no clock, no thread. Every
  * instant is an argument in counts of the device's one 32,768 Hz clock (the
  * clock the measurement updates are timed on, apps/common/node_clock.h), and
- * C64 = count >> 9, tick = C64 >> 7 = count >> 16. THE CALLER SERIALISES
+ * C64 = count >> 9. The tick is C64 >> 7 for ANT and C64 >> 6 for the
+ * BLE provenance carriage. THE CALLER SERIALISES
  * every call on one instance (apps/common/prov_glue.c does it with a
  * spinlock, because the update hook, the transmit path, the worker's
  * manifest and the shell reach it from four threads).
@@ -78,7 +79,7 @@ extern "C" {
 #define RADIANT_PROFILE_PROV_FIRMWARE_BYTES 8u
 #define RADIANT_PROFILE_PROV_CHANNEL_BYTES  4u
 
-/* 12.1.8: one tick boundary every 128 C64 steps of 512 counts. */
+/* 12.1.8: by default one tick boundary every 128 C64 steps of 512 counts. */
 #define RADIANT_PROFILE_PROV_TICK_COUNTS    65536u
 /* Ruling R77: a calibration request within 10 s of the last calibration the
  * device performed performs none (it is answered with the stored result). */
@@ -265,7 +266,7 @@ struct radiant_profile_prov_cfg {
 	 * 0x8000 | boots since it (saturating at 0x7FFE), or 0xFFFF when there
 	 * is none or it was kept in RAM only. */
 	uint16_t cal_age_boot;
-	/* U, the nominal update period (12.1.8), in counts: 1 .. 65536 (2 s). */
+	/* U, the nominal update period (12.1.8), in counts, at most one tick. */
 	uint32_t update_period;
 	uint8_t  firmware[RADIANT_PROFILE_PROV_FIRMWARE_BYTES]; /* 12.1.5 */
 	uint8_t  sibling[RADIANT_PROFILE_PROV_CHANNEL_BYTES];   /* zero: none */
@@ -273,6 +274,7 @@ struct radiant_profile_prov_cfg {
 	 * bit 0, simulated), and a source no change can move. */
 	uint8_t  vouch_floor;
 	bool     source_fixed;
+	bool     one_second_ticks;  /* BLE carriage, with the ANT cadence by default */
 };
 
 /* One latched boundary: tick n, E(B(n)) and the manifest state, taken in
@@ -332,6 +334,7 @@ struct radiant_profile_prov_hooks {
 struct radiant_profile_prov {
 	/* Constant for the boot. */
 	uint8_t  cls;
+	uint8_t  tick_shift;
 	uint32_t update_period;
 	uint8_t  firmware[RADIANT_PROFILE_PROV_FIRMWARE_BYTES];
 	uint8_t  sibling[RADIANT_PROFILE_PROV_CHANNEL_BYTES];
@@ -475,7 +478,7 @@ void radiant_profile_prov_settings_event(struct radiant_profile_prov *p, uint64_
 /*
  * The close's latch (12.1.8 "Close", 12.1.11), for the session layer: latch
  * every crossed boundary with no wait, then the manifest in effect at `now`
- * (tick = C64 >> 7, accumulator E(now) from the updates processed so far,
+ * (tick = floor(C64 / C64 steps per tick), accumulator E(now) from updates so far,
  * settings, vouch and epoch including every change applied before now;
  * counters zero), the device time C64 mod 2^32 and that accumulator.
  * -EIO when faulted, nothing written.

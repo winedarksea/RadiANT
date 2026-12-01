@@ -1943,6 +1943,14 @@ config RADIANT_SEC_PROVENANCE
 
 if RADIANT_SEC_PROVENANCE
 
+config RADIANT_SEC_PROVENANCE_BLE
+	bool "BLE carriage for device provenance"
+	default n
+	help
+	  Compile the optional transport-neutral BLE adapter and preserve one
+	  full semantic checkpoint per active session. Disabled builds retain
+	  the original ANT-only footprint and behavior.
+
 config RADIANT_SEC_PROVENANCE_PSA
 	bool "P-256, SHA-256 and HKDF through the PSA Crypto API"
 	default y

@@ -107,6 +107,7 @@ struct radiant_sec_prov_session_port {
 			   void *user);
 	int (*close_latch)(uint8_t man[RADIANT_SEC_PROV_MANIFEST_BYTES], uint32_t *device_time,
 			   uint32_t *acc, void *user);
+	bool one_second_ticks; /* Bluetooth carriage grid; false keeps ANT's 2 s tick */
 	void *user;
 };
 
@@ -164,6 +165,16 @@ struct radiant_sec_prov_session_info {
 	struct radiant_sec_prov_hist hist;
 };
 bool radiant_sec_prov_session_info(uint8_t slot, struct radiant_sec_prov_session_info *out);
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+/* Bluetooth-only full-semantic checkpoint. The byte string is
+ * [subtype=1,slot,T,tick:u32le,epoch:u16le,accumulator:u32le,tag[0:8]].
+ * One newest checkpoint per slot is retained, matching the ANT queue's
+ * replacement rule while leaving its compact page intact. */
+#define RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES 21u
+bool radiant_sec_prov_session_ble_checkpoint_pop(
+	uint8_t out[RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES]);
+#endif
 
 #ifdef __cplusplus
 }

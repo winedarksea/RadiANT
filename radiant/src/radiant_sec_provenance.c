@@ -31,6 +31,9 @@
 #include <radiant/radiant_sec_compat.h>
 #include <radiant/radiant_sec_provenance.h>
 #include <radiant/radiant_sec_provenance_crypto.h>
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+#include <radiant/radiant_sec_prov_session.h>
+#endif
 
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 
@@ -1909,6 +1912,111 @@ enum radiant_sec_prov_rx radiant_sec_prov_rx(uint32_t now_ms,
 	update_hint();
 	return RADIANT_SEC_PROV_RX_TAKEN;
 }
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+int radiant_sec_prov_ble_request(uint32_t now_ms, uint8_t op, uint8_t transfer_id,
+				 const uint8_t *payload, size_t len)
+{
+	uint8_t count = op_frames(op);
+	size_t expected;
+
+	if (count == 0u || payload == NULL || transfer_id > 0x0fu) {
+		return RADIANT_SEC_EINVAL;
+	}
+	switch (op) {
+	case RADIANT_SEC_PROV_OP_GET_CERT:
+	case RADIANT_SEC_PROV_OP_SESSION_CTL: expected = 5u; break;
+	case RADIANT_SEC_PROV_OP_GET_STATEMENT: expected = 20u; break;
+	case RADIANT_SEC_PROV_OP_OPEN_SESSION: expected = 80u; break;
+	default: return RADIANT_SEC_EINVAL;
+	}
+	if (len != expected) {
+		return RADIANT_SEC_EINVAL;
+	}
+	for (uint8_t i = 0u; i < count; i++) {
+		uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES] = {0};
+		size_t off = (size_t)i * 5u;
+		size_t n = (len - off < 5u) ? len - off : 5u;
+
+		frame[0] = RADIANT_SEC_PROV_PAGE_FRAME;
+		frame[1] = (uint8_t)((i << 4) | (count - 1u));
+		frame[2] = (uint8_t)((op << 4) | transfer_id);
+		memcpy(frame + 3, payload + off, n);
+		(void)radiant_sec_prov_rx(now_ms, frame);
+	}
+	return RADIANT_SEC_OK;
+}
+
+bool radiant_sec_prov_ble_object_peek(uint32_t now_ms,
+				      struct radiant_sec_prov_ble_object *out)
+{
+	uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES];
+	uint8_t full_ck[RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES];
+	size_t cap;
+	const uint8_t *src = NULL;
+	struct xfer *x = NULL;
+
+	if (out == NULL || !radiant_sec_prov_tx_peek(now_ms, page)) {
+		return false;
+	}
+	memset(out, 0, sizeof(*out));
+	if (s.peek_kind == PICK_CKPT &&
+	    radiant_sec_prov_session_ble_checkpoint_pop(full_ck)) {
+		out->kind = 3u;
+		out->subtype = 1u;
+		out->transfer_id = (uint8_t)(full_ck[1] & 0x0fu);
+		out->len = sizeof(full_ck);
+		memcpy(out->bytes, full_ck, sizeof(full_ck));
+		memset(full_ck, 0, sizeof(full_ck));
+		return true;
+	}
+	switch (s.peek_kind) {
+	case PICK_XFER: x = &s.obj; break;
+	case PICK_OPENING: x = &s.opening[s.peek_index]; break;
+	case PICK_CLOSE: x = &s.close[s.peek_index]; break;
+	default:
+		/* Session pages and status use a typed payload; these stay in the
+		 * 8-byte form unless a dedicated full-semantic session item exists. */
+		out->kind = (page[0] == RADIANT_SEC_PROV_PAGE_SESSION) ? 3u :
+			    RADIANT_SEC_PROV_KIND_STATUS;
+		out->subtype = (page[0] == RADIANT_SEC_PROV_PAGE_SESSION) ?
+			       (uint8_t)((page[1] >> 4) & 3u) : 0u;
+		out->transfer_id = (uint8_t)(page[1] & 0x0fu);
+		if (page[0] == RADIANT_SEC_PROV_PAGE_SESSION) {
+			out->bytes[0] = out->subtype;
+			memcpy(out->bytes + 1, page + 1, 7u);
+			out->len = 8u;
+		} else {
+			/* Do not put ANT page markers on the Bluetooth link. */
+			memcpy(out->bytes, page + 1, 7u);
+			out->len = 7u;
+		}
+		return true;
+	}
+	src = xfer_buf(x, &cap);
+	if (src == NULL || x->len > cap || x->len > sizeof(out->bytes)) {
+		s.peek_kind = PICK_NONE;
+		return false;
+	}
+	/* BLE reserves kind 3 for live session pages; the transport maps §12's
+	 * ANT close kind 3 to its own carriage kind 4. */
+	out->kind = (x->kind == RADIANT_SEC_PROV_KIND_CLOSE) ? 4u : x->kind;
+	out->subtype = x->subtype;
+	out->transfer_id = x->toggle;
+	out->len = x->len;
+	memcpy(out->bytes, src, x->len);
+	/* A Bluetooth notification carries the canonical object in one logical
+	 * transfer. It takes the place of this xfer's ANT first pass. */
+	x->pending = 1u << s.peek_frame;
+	x->first_pass = 0u;
+	return true;
+}
+
+void radiant_sec_prov_ble_object_commit(uint32_t now_ms)
+{
+	radiant_sec_prov_tx_commit(now_ms);
+}
+#endif
 
 /* ── Jobs ──────────────────────────────────────────────────────────────── */
 
