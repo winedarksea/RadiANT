@@ -373,9 +373,10 @@ $treadmillTargets = @(
     # target SoCs, as release.yml's zero-cost job builds them for its size row.
     @{ dir='tread_prov_l15';   board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='provision.conf'; sdm=$false; assert_config=$treadmillProvAsserts }
     @{ dir='tread_prov_52840'; board='nrf52840dk/nrf52840';        source='SIMULATED'; conf='provision.conf'; sdm=$false; assert_config=$treadmillProvAsserts }
-    # And the two combinations apps/treadmill/CMakeLists.txt refuses with it: SDM
-    # back on (ruling R149: FE-C only in milestone 1) and BLE (its SMP keys do not
-    # fit provision.conf's four PSA key slots).
+    # The combination apps/treadmill/CMakeLists.txt refuses with it: SDM back on
+    # (ruling R149: FE-C only in milestone 1). And provenance with BLE, which
+    # builds since the key store keeps the SDK's 16 PSA slots for SMP and adds
+    # provenance's four (MBEDTLS_PSA_KEY_SLOT_COUNT=20, apps/treadmill/Kconfig).
     @{ dir='tread_prov_sdm_fail'; board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='provision.conf;tests/provision_sdm.conf'; sdm=$true; expect_fail='CONFIG_RADIANT_SEC_PROVENANCE with CONFIG_TREADMILL_ANT_SDM' }
     @{ dir='tread_prov_ble'; board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='provision.conf;ble.conf'; sdm=$false; ble=$true; assert_config=@('CONFIG_RADIANT_SEC_PROVENANCE=y', 'CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT=20', '# CONFIG_DEVMEM_SHELL is not set') }
 )
