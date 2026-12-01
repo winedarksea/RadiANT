@@ -194,6 +194,17 @@ if(CONFIG_RADIANT_SEC_PROVENANCE)
       "  A provenance image carries no generic memory shell (ruling R152): "
       "set CONFIG_DEVMEM_SHELL=n.")
   endif()
+  # Nor a shell over the storage that holds the device key: the flash shell
+  # reads and writes it, the flash map, settings and file system shells read
+  # it. None of them defaults on.
+  if(CONFIG_FLASH_SHELL OR CONFIG_FLASH_MAP_SHELL OR CONFIG_SETTINGS_SHELL OR CONFIG_FILE_SYSTEM_SHELL)
+    message(FATAL_ERROR
+      "treadmill: a flash, flash map, settings or file system shell with "
+      "CONFIG_RADIANT_SEC_PROVENANCE.
+"
+      "  A provenance image carries no shell over the device key's storage "
+      "(ruling R152).")
+  endif()
   if(CONFIG_BT_SMP AND CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT LESS 20)
     message(FATAL_ERROR "treadmill: shared provenance and BLE SMP require at least 20 PSA key slots")
   endif()

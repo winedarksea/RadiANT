@@ -102,6 +102,11 @@ if(CONFIG_RADIANT_SEC_PROVENANCE)
   if(CONFIG_DEVMEM_SHELL OR CONFIG_DATE_SHELL OR CONFIG_DEVICE_SHELL OR CONFIG_KERNEL_SHELL)
     message(FATAL_ERROR "smart_trainer: generic memory, date, device and kernel shells are refused with provenance (R152)")
   endif()
+  # Flash, flash map, settings and file system shells read (and the flash
+  # shell writes) the storage that holds the device key. None defaults on.
+  if(CONFIG_FLASH_SHELL OR CONFIG_FLASH_MAP_SHELL OR CONFIG_SETTINGS_SHELL OR CONFIG_FILE_SYSTEM_SHELL)
+    message(FATAL_ERROR "smart_trainer: flash, flash map, settings and file system shells are refused with provenance (R152)")
+  endif()
   if(CONFIG_BT_SMP AND CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT LESS 20)
     message(FATAL_ERROR "smart_trainer: shared provenance and BLE SMP require at least 20 PSA key slots")
   endif()
