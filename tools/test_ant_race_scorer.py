@@ -65,6 +65,7 @@ class Harness:
     def __init__(self, channel=BP, method="instantaneous", **kw):
         self.out = []
         kw.setdefault("issued", ISSUED)
+        kw.setdefault("accumulated_horizon_ms", None)
         self.cfg = rs.ScorerConfig(channel=channel, method=method,
                                    entrant="E1", **kw)
         self.s = rs.Scorer(self.cfg, self.out.append, clock=lambda: 0)
@@ -273,6 +274,26 @@ class TestDecoding(unittest.TestCase):
 
 
 class TestHold(unittest.TestCase):
+    def test_authenticated_class_selects_method_and_trainer_horizon(self):
+        for channel in (BP, FEC):
+            cfg = rs.ScorerConfig.for_source(channel, 1, "E1", ISSUED)
+            self.assertEqual(cfg.method, "accumulated")
+            self.assertEqual(cfg.accumulator_span_ms, 20_000)
+        cfg = rs.ScorerConfig.for_source(BP, 2, "E1", ISSUED)
+        self.assertEqual(cfg.method, "instantaneous")
+
+    def test_rebase_uses_current_watts_for_the_next_hold(self):
+        h = Harness(method="accumulated", accumulated_horizon_ms=20_000)
+        h.hello()
+        h.page(0, bp_page(1, 500, 500))
+        h.page(500, bp_page(2, 1000, 500))
+        h.page(10_500, bp_page(22, 5000, 50))
+        self.assertIn((500, 10_000, 200, True), h.triples())
+        h.page(31_000, bp_page(63, 5050, 0))
+        h.s.finish(34_000)
+        self.assertTrue(all(w == 0 for t, _, w, _ in h.triples()
+                            if t >= 31_000))
+
     """12.4.4, R27, R36: fresh for one period (plus jitter tolerance when the
     next value arrives), held for at most 2 s, then 0 W, still held."""
 

@@ -607,7 +607,7 @@ def run_corpus(seeds=SEEDS54):
     except ValueError:
         workers = 0
     if workers <= 0:
-        workers = min(4, os.cpu_count() or 1)
+        workers = min(16, os.cpu_count() or 1)
     if workers > 1:
         try:
             import concurrent.futures as cf
@@ -1582,7 +1582,7 @@ class Case20HeldFlagFlipped(unittest.TestCase):
         def setup(w):
             if flip:
                 flip_marks(w, "A", 1000.0, 1003.0, to_fresh=True)
-        return receipt(ride([rider(power=pw, loss=sim.Loss(
+        return receipt(ride([rider(power=pw, method="instantaneous", loss=sim.Loss(
             seed=3, clusters=((1000.0, 2.0, 1.0),)))], finish=1500,
             setup=setup))
 

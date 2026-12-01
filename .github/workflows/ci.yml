@@ -49,11 +49,8 @@ jobs:
     runs-on: ubuntu-24.04
     # About nine minutes on a desktop (2026-11-30, 2321 tests): the provenance
     # race server tests (about 6.5 min) and the race acceptance cases
-    # (tools/test_ant_race_acceptance.py, about 3 min, with its seeded
-    # 21 ride-hour honest corpus spread over the runner's CPUs) are the bulk.
-    # The corpus gate passes, but one known honest FE-C ride that loses
-    # eligibility (abandoned statement fetches under 1 Hz commands) runs
-    # outside it as a named expected failure for the phase B audit.
+    # (tools/test_ant_race_acceptance.py, including a seeded 63 ride-hour
+    # honest corpus spread over the runner's CPUs) are the bulk.
     # The timeout is here because a hung job with no ceiling burns a runner
     # for six hours and reports nothing; 30 leaves room for a 2-vCPU runner.
     timeout-minutes: 30
