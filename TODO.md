@@ -457,6 +457,19 @@ Details and reproducers are in the phase B audit report (outside the repo).
   the entrant by the R98 re-probe (60 s) each time; repeated, it can hold the
   entrant out of a session. A certificate flood is bounded at 8 chain checks
   per fetch window (R182).
+- [ ] R183 accepted residual: `cert_checks_per_fetch` resets with each
+  forged opening statement that starts a refetch (own relay only; the
+  transport rate limit is the real bound).
+- [ ] R183 accepted residual: a holder of a revoked device's private key can
+  sign an opening statement and so make a sticky (proven, R181) refusal on a
+  victim's first open.
+- [ ] OPEN (round 3): a 900 W sprint from the gun on a 4-6 s up-link delay
+  is a start straddle mismatch, not eligible. Every placement is about 4.8 s
+  wide, so R101 puts the largest race-side excess at every offset; at the
+  late offsets the whole interval maps into the sprint. Pre-existing for a
+  certainly-before near point at 4 s (3f801886); R180 extends it to the
+  ambiguous 6 s case. Pinned as an expectedFailure in
+  tools/test_ant_race_audit.py (R183HonestLateJoiner).
 - [ ] R179 residual at the gun after the ceiling: up to +18.7 kJ imported
   into a 32 s straddle with a 7.8 s race side (p03, 900 W in the pen), inside
   R140's bound; the 3.8 s race side case dropped from +23.9 kJ to +9.7 kJ.
