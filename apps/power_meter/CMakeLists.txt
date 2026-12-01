@@ -65,6 +65,17 @@ if(CONFIG_RADIANT_SEC_PROVENANCE)
       "  A provenance image carries no generic memory shell (ruling R152): "
       "set CONFIG_DEVMEM_SHELL=n.")
   endif()
+  # Nor a shell over the storage that holds the device key: the flash shell
+  # reads and writes it, the flash map, settings and file system shells read
+  # it. None of them defaults on.
+  if(CONFIG_FLASH_SHELL OR CONFIG_FLASH_MAP_SHELL OR CONFIG_SETTINGS_SHELL OR CONFIG_FILE_SYSTEM_SHELL)
+    message(FATAL_ERROR
+      "power_meter: a flash, flash map, settings or file system shell with "
+      "CONFIG_RADIANT_SEC_PROVENANCE.
+"
+      "  A provenance image carries no shell over the device key's storage "
+      "(ruling R152).")
+  endif()
   target_sources(app PRIVATE
     ../../radiant/src/node/radiant_node_nvm_settings.c
     ../../radiant/src/profiles/radiant_profile_provenance.c
