@@ -17,9 +17,17 @@ For a legacy-only build, append `-- -DCONFIG_RADIANT_SEC_PROVENANCE=n`.
 
 On the device shell, `scale` reports the simulator state. Set the load in
 kilograms, step on, and start the two-second stability check. `scale step off`
-unloads the platform. `scale stable no` makes the reading unstable. `scale zero`
-records a zero or a loaded tare, depending on the load. `scale calibrate
-manual` records a settings change and advances the calibration epoch.
+unloads the platform; a completed reading keeps broadcasting and stays
+signable, with its stable duration ended at the step-off (stepping off before
+a reading completed broadcasts "measurement failed"). `scale stable no` makes
+the reading unstable. `scale zero` records a zero or a loaded tare, depending
+on the load. `scale calibrate factory|manual|automatic` records a calibration
+and advances the settings epoch. A zero or a calibration ends the held
+reading. Calibration lives in RAM, so after a reboot the age is unavailable
+and a verifier refuses the reading until the scale is calibrated again.
+
+`tools/ant_scale_bench.py` runs the relay and the race server against the
+scale on the air (see its docstring).
 
 ```text
 scale load=75.00

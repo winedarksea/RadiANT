@@ -54,6 +54,11 @@ class WeighInReceipt:
     nonce: bytes
     cert_fingerprint: str | None
 
+    @property
+    def calibration_clock(self) -> str | None:
+        """Which clock the calibration age is on: "ticks", "boots" or None."""
+        return None if self.calibration_age is None else _cal_clock(self.calibration_age)
+
     def to_obj(self):
         return {"authenticated": self.authenticated, "verified": self.verified,
                 "verdict": self.verdict, "reasons": list(self.reasons),
@@ -65,6 +70,7 @@ class WeighInReceipt:
                 "weighing_counter": self.weighing_counter,
                 "settings_epoch": self.settings_epoch,
                 "calibration_age": self.calibration_age,
+                "calibration_clock": self.calibration_clock,
                 "nonce": self.nonce.hex(), "cert_fingerprint": self.cert_fingerprint}
 
 
@@ -130,8 +136,14 @@ def verify_weigh_in(cert, statement_bytes, *, trust, nonce: bytes,
         reasons.append("reading stability duration is below policy")
     if not ws.unloaded_between and ws.weighing_counter != 1:
         reasons.append("scale was not unloaded between readings")
-    if ws.cal_age > policy.max_calibration_age:
-        reasons.append("calibration age exceeds policy")
+    clock = _cal_clock(ws.cal_age)
+    if clock is None:
+        reasons.append("calibration age unavailable")
+    elif clock == "boots":
+        if (ws.cal_age & 0x7FFF) > policy.max_calibration_age_boots:
+            reasons.append("calibration age (boots since) exceeds policy")
+    elif ws.cal_age > policy.max_calibration_age_ticks:
+        reasons.append("calibration age (ticks since) exceeds policy")
     if ws.resolution not in policy.allowed_resolution:
         reasons.append("resolution outside policy")
     if ws.empty_threshold > policy.max_empty_threshold:
@@ -160,3 +172,10 @@ def _signed_age(request_time: int, stable_time: int) -> int:
     """Signed request-minus-reading delta in modulo-u32 C64 ticks."""
     delta = (request_time - stable_time) & 0xFFFFFFFF
     return delta if delta < (1 << 31) else delta - U32
+
+
+def _cal_clock(cal_age: int) -> str | None:
+    """12.1.5: 0xFFFF unavailable; bit 15 set, boots; clear, ticks."""
+    if cal_age == pv.CAL_AGE_UNAVAILABLE:
+        return None
+    return "boots" if cal_age & 0x8000 else "ticks"

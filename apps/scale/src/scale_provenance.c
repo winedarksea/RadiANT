@@ -168,6 +168,17 @@ void scale_provenance_invalidate(void)
 	k_spin_unlock(&scale_lock, key);
 }
 
+void scale_provenance_unloaded(uint32_t at_c64)
+{
+	k_spinlock_key_t key;
+	if (!ready) {
+		return;
+	}
+	key = k_spin_lock(&scale_lock);
+	radiant_profile_prov_scale_unloaded(&scale_state, at_c64);
+	k_spin_unlock(&scale_lock, key);
+}
+
 int scale_provenance_calibrate(uint8_t method)
 {
 	k_spinlock_key_t key;

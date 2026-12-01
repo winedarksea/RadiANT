@@ -95,6 +95,7 @@ int radiant_profile_scale_init(struct radiant_profile_scale *s,
 	s->legacy.muscle_kg_100 = 0xFFFFu;
 	s->legacy.bone_kg_10 = 0xFFu;
 	s->common_page = RADIANT_PROFILE_SCALE_PAGE_80;
+	s->legacy_next = 2u;
 	return 0;
 }
 
@@ -112,35 +113,88 @@ void radiant_profile_scale_set_legacy_data(struct radiant_profile_scale *s,
 	if (s != NULL && data != NULL) s->legacy = *data;
 }
 
+/* Page 1 is forced once three other messages have passed (it is then the
+ * fourth). The common page is due one message early, at 19, so that when
+ * page 1 takes that slot the common page still lands by the 21st. */
+#define SINCE_PAGE1_FORCE  3u
+#define SINCE_COMMON_DUE   19u
+#define SINCE_LEGACY_DUE   3u
+
+static uint8_t inc_sat(uint8_t v)
+{
+	return v == UINT8_MAX ? v : (uint8_t)(v + 1u);
+}
+
+static bool profile_in_use(const struct radiant_profile_scale *s)
+{
+	return s->profile_received && s->user_profile.user_id != 0xFFFFu &&
+	       (s->weight.capabilities & RADIANT_PROFILE_SCALE_CAP_EXCHANGE) != 0u;
+}
+
+static bool legacy_enabled(const struct radiant_profile_scale *s)
+{
+	/* Only a display that sent a real user profile can use pages 2..4
+	 * (profile §6.4.2.4/§6.4.2.5); they are never part of a signed
+	 * object. */
+	return profile_in_use(s) &&
+	       (s->weight.capabilities & RADIANT_PROFILE_SCALE_CAP_USER_DATA_MASK) ==
+		       RADIANT_PROFILE_SCALE_CAP_USER_DATA_SEND;
+}
+
+bool radiant_profile_scale_slot_free(const struct radiant_profile_scale *s)
+{
+	return s != NULL && s->since_page1 < SINCE_PAGE1_FORCE &&
+	       s->since_common < SINCE_COMMON_DUE;
+}
+
+void radiant_profile_scale_note_foreign(struct radiant_profile_scale *s)
+{
+	if (s == NULL) return;
+	s->since_page1 = inc_sat(s->since_page1);
+	s->since_common = inc_sat(s->since_common);
+	s->since_legacy = inc_sat(s->since_legacy);
+}
+
 int radiant_profile_scale_next(struct radiant_profile_scale *s, uint8_t body[8])
 {
-	uint8_t pos;
+	enum { K_PAGE1, K_COMMON, K_LEGACY } kind;
 	int rc;
 	if (s == NULL || body == NULL) return -EINVAL;
-	pos = s->cycle_pos;
-	if (pos == 18u || pos == 20u) {
+	if (s->since_page1 >= SINCE_PAGE1_FORCE) {
+		kind = K_PAGE1;
+	} else if (s->since_common >= SINCE_COMMON_DUE) {
+		kind = K_COMMON;
+	} else if (legacy_enabled(s) && s->since_legacy >= SINCE_LEGACY_DUE) {
+		kind = K_LEGACY;
+	} else {
+		kind = K_PAGE1;
+	}
+	if (kind == K_COMMON) {
 		rc = (s->common_page == RADIANT_PROFILE_SCALE_PAGE_80) ?
 			radiant_profile_common_80(&s->common_id, body) :
 			radiant_profile_common_81(&s->common_id, body);
 		if (rc == 0) s->common_page = (uint8_t)(s->common_page ==
 			RADIANT_PROFILE_SCALE_PAGE_80 ? RADIANT_PROFILE_SCALE_PAGE_81 :
 			RADIANT_PROFILE_SCALE_PAGE_80);
-	} else if (s->profile_received && s->user_profile.user_id != 0xFFFFu &&
-		   (s->weight.capabilities & RADIANT_PROFILE_SCALE_CAP_EXCHANGE) != 0u &&
-		   (s->weight.capabilities & RADIANT_PROFILE_SCALE_CAP_USER_DATA_MASK) ==
-			RADIANT_PROFILE_SCALE_CAP_USER_DATA_SEND &&
-		   (pos == 3u || pos == 7u || pos == 11u || pos == 15u)) {
-		/* Only classic displays that provide a real user profile can make
-		 * use of body-composition/metabolic pages. The signed product path
-		 * must consume page 1 only. */
-		uint8_t legacy_page = (uint8_t)(2u + ((pos / 4u) % 3u));
-		scale_encode_legacy(s, legacy_page, body);
+	} else if (kind == K_LEGACY) {
+		scale_encode_legacy(s, s->legacy_next, body);
+		s->legacy_next = (uint8_t)(s->legacy_next == 4u ? 2u : s->legacy_next + 1u);
 		rc = 0;
 	} else {
-		rc = radiant_profile_scale_encode_weight(&s->weight, body);
+		/* §6.4.1: page 1 names the profile in use, so a display can
+		 * associate the data with its user. */
+		struct radiant_profile_scale_weight w = s->weight;
+		if (profile_in_use(s)) {
+			w.user_id = s->user_profile.user_id;
+		}
+		rc = radiant_profile_scale_encode_weight(&w, body);
 	}
-	if (rc == 0) { s->cycle_pos = (uint8_t)((pos + 1u) % 21u); s->messages++; }
-	return rc;
+	if (rc != 0) return rc;
+	s->since_page1 = kind == K_PAGE1 ? 0u : inc_sat(s->since_page1);
+	s->since_common = kind == K_COMMON ? 0u : inc_sat(s->since_common);
+	s->since_legacy = kind == K_LEGACY ? 0u : inc_sat(s->since_legacy);
+	s->messages++;
+	return 0;
 }
 
 int radiant_profile_scale_on_message(struct radiant_profile_scale *s, const uint8_t body[8])

@@ -55,6 +55,7 @@ int radiant_profile_prov_scale_reading(struct radiant_profile_prov_scale *p,
 		    (zeroed_unloaded ? RADIANT_PROFILE_PROV_SCALE_F_ZEROED_UNLOADED : 0u) |
 		    (loaded_tare ? RADIANT_PROFILE_PROV_SCALE_F_LOADED_TARE : 0u);
 	p->have_reading = true;
+	p->stable_ended = false;
 	return 0;
 }
 
@@ -62,6 +63,15 @@ void radiant_profile_prov_scale_invalidate(struct radiant_profile_prov_scale *p)
 {
 	if (p != NULL && p->initialized) {
 		p->have_reading = false;
+	}
+}
+
+void radiant_profile_prov_scale_unloaded(struct radiant_profile_prov_scale *p,
+					 uint32_t at_c64)
+{
+	if (p != NULL && p->initialized && p->have_reading && !p->stable_ended) {
+		p->stable_end_c64 = at_c64;
+		p->stable_ended = true;
 	}
 }
 
@@ -139,7 +149,7 @@ int radiant_profile_prov_scale_manifest(const struct radiant_profile_prov_scale 
 		cal_age = age >= RADIANT_PROFILE_PROV_CAL_AGE_MAX ?
 			RADIANT_PROFILE_PROV_CAL_AGE_MAX : (uint16_t)age;
 	}
-	uint32_t stable_age = now_c64 - p->stable_c64;
+	uint32_t stable_age = (p->stable_ended ? p->stable_end_c64 : now_c64) - p->stable_c64;
 	stability = stable_age > UINT16_MAX ? UINT16_MAX : (uint16_t)stable_age;
 	memset(out, 0, RADIANT_SEC_PROV_MANIFEST_BYTES);
 	out[RADIANT_PROFILE_PROV_MAN_CLASS] = RADIANT_PROFILE_PROV_CLASS_SCALE;

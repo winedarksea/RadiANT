@@ -50,6 +50,7 @@ static bool stable;
 static bool unloaded_between = true;
 static bool loaded_tare;
 static bool zeroed_unloaded_boot = true;
+static bool have_reading; /* a stable reading is held for broadcast */
 static uint16_t load_kg_100;
 static uint64_t stepped_at;
 static uint64_t stable_at;
@@ -255,6 +256,7 @@ static void reading_work_fn(struct k_work *work)
 	}
 #endif
 	profile_weight_update(load_kg_100);
+	have_reading = true;
 	unloaded_between = false;
 	LOG_INF("stable reading %u.%02u kg at C64=%u after %u ms",
 		load_kg_100 / 100u, load_kg_100 % 100u, stable_c64, STABILITY_HOLD_MS);
@@ -263,17 +265,23 @@ static void reading_work_fn(struct k_work *work)
 static void transmit_slot(void)
 {
 	uint8_t body[8];
-	bool provenance_slot = (tx_slots & 1u) == 0u;
 	bool sent_provenance = false;
 	radiant_ant_err_t rc;
 
-	/* Two provenance opportunities in each four-message window. A profile
-	 * page is sent in the other two slots; common pages are protected because
-	 * the profile's 21-message counter advances only on its own transmissions. */
+	/* Provenance may use every second slot, and only one the profile says
+	 * is free: it counts on-air messages, so page 1 stays at least every
+	 * fourth message and a common page at least every 21st (profile §6.3,
+	 * docs/radiant-security.md 12.3.15). */
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
-	if (provenance_slot && radiant_node_provenance_tx_pending() &&
-	    radiant_node_provenance_tx_peek(body)) {
-		sent_provenance = true;
+	bool provenance_slot = (tx_slots & 1u) == 0u;
+
+	if (provenance_slot && radiant_node_provenance_tx_pending()) {
+		k_spinlock_key_t key = k_spin_lock(&profile_lock);
+		bool free_slot = radiant_profile_scale_slot_free(&profile);
+		k_spin_unlock(&profile_lock, key);
+		if (free_slot && radiant_node_provenance_tx_peek(body)) {
+			sent_provenance = true;
+		}
 	}
 #endif
 	if (!sent_provenance) {
@@ -288,6 +296,9 @@ static void transmit_slot(void)
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 	if (sent_provenance && rc == RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		radiant_node_provenance_tx_commit();
+		k_spinlock_key_t key = k_spin_lock(&profile_lock);
+		radiant_profile_scale_note_foreign(&profile);
+		k_spin_unlock(&profile_lock, key);
 	}
 #else
 	ARG_UNUSED(sent_provenance);
@@ -358,6 +369,7 @@ static int cmd_scale(const struct shell *sh, size_t argc, char **argv)
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 			scale_provenance_invalidate();
 #endif
+			have_reading = false;
 			profile_weight_update(RADIANT_PROFILE_PROV_SCALE_WEIGHT_COMPUTING);
 		}
 		shell_print(sh, "load set to %u.%02u kg", load_kg_100 / 100u, load_kg_100 % 100u);
@@ -379,32 +391,45 @@ static int cmd_scale(const struct shell *sh, size_t argc, char **argv)
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 			scale_provenance_invalidate();
 #endif
+			have_reading = false;
 			profile_weight_update(RADIANT_PROFILE_PROV_SCALE_WEIGHT_COMPUTING);
-		} else {
+		} else if (was_on) {
 			/* The simulator models stepping fully off the platform, so
-			 * the empty threshold is crossed here. */
+			 * the empty threshold is crossed here. A completed reading is
+			 * held: the scale keeps broadcasting its result after the
+			 * rider steps off (profile §3.3), and it stays signable with
+			 * its stable duration ended now. Stepping off before a
+			 * reading completed is a failed measurement. */
 			unloaded_between = true;
 			load_kg_100 = 0u;
 			stable = false;
 			(void)k_work_cancel_delayable(&reading_work);
+			if (have_reading) {
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
-			scale_provenance_invalidate();
+				scale_provenance_unloaded((uint32_t)(node_clock_now() >> 9));
 #endif
-			profile_weight_update(RADIANT_PROFILE_PROV_SCALE_WEIGHT_FAILED);
+			} else {
+				profile_weight_update(RADIANT_PROFILE_PROV_SCALE_WEIGHT_FAILED);
+			}
 		}
 		shell_print(sh, "step %s", stepped_on ? "on" : "off");
 		return 0;
 	}
 	if (argc == 3u && strcmp(argv[1], "stable") == 0 &&
 	    (strcmp(argv[2], "yes") == 0 || strcmp(argv[2], "no") == 0)) {
+		if (!stepped_on) {
+			/* Nothing is on the platform: a held reading stands. */
+			shell_print(sh, "nothing on the scale; step on first");
+			return 0;
+		}
 		stable = strcmp(argv[2], "yes") == 0;
-		if (!stable || !stepped_on) {
+		if (!stable) {
 			(void)k_work_cancel_delayable(&reading_work);
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 			scale_provenance_invalidate();
 #endif
-			profile_weight_update(stepped_on ? RADIANT_PROFILE_PROV_SCALE_WEIGHT_COMPUTING :
-					      RADIANT_PROFILE_PROV_SCALE_WEIGHT_FAILED);
+			have_reading = false;
+			profile_weight_update(RADIANT_PROFILE_PROV_SCALE_WEIGHT_COMPUTING);
 			shell_print(sh, "reading unstable");
 			return 0;
 		}
@@ -430,8 +455,10 @@ static int cmd_scale(const struct shell *sh, size_t argc, char **argv)
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 		scale_provenance_invalidate();
 #endif
-		profile_weight_update(stepped_on ? RADIANT_PROFILE_PROV_SCALE_WEIGHT_COMPUTING :
-				      RADIANT_PROFILE_PROV_SCALE_WEIGHT_FAILED);
+		have_reading = false;
+		/* 0xFFFE is "computing/idle" (profile 6.4): nothing was measured
+		 * and nothing failed. */
+		profile_weight_update(RADIANT_PROFILE_PROV_SCALE_WEIGHT_COMPUTING);
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 		(void)scale_provenance_zero((uint32_t)(zero_at >> 9), unloaded);
 #endif
@@ -444,12 +471,16 @@ static int cmd_scale(const struct shell *sh, size_t argc, char **argv)
 		stable = false;
 		(void)k_work_cancel_delayable(&reading_work);
 		scale_provenance_invalidate();
+		have_reading = false;
+		/* The held reading was measured under the old calibration: stop
+		 * broadcasting it, as a zero does. */
+		profile_weight_update(RADIANT_PROFILE_PROV_SCALE_WEIGHT_COMPUTING);
 #endif
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 		uint8_t method = (strcmp(argv[2], "factory") == 0) ? RADIANT_PROFILE_PROV_CAL_FACTORY :
 			(strcmp(argv[2], "manual") == 0) ? RADIANT_PROFILE_PROV_CAL_MANUAL :
-			(strcmp(argv[2], "automatic") == 0) ? RADIANT_PROFILE_PROV_CAL_AUTOMATIC :
-			(strcmp(argv[2], "spindown") == 0) ? RADIANT_PROFILE_PROV_CAL_SPINDOWN : 0u;
+			(strcmp(argv[2], "automatic") == 0) ? RADIANT_PROFILE_PROV_CAL_AUTOMATIC : 0u;
+		/* No spin-down: a scale has nothing to spin. */
 		int rc = scale_provenance_calibrate(method);
 		if (rc != 0) {
 			shell_error(sh, "calibration method refused");

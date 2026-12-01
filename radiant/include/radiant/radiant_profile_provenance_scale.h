@@ -31,6 +31,7 @@ struct radiant_profile_prov_scale_cfg {
 struct radiant_profile_prov_scale {
 	struct radiant_profile_prov_scale_cfg cfg;
 	uint32_t stable_c64;
+	uint32_t stable_end_c64; /* valid while stable_ended */
 	uint32_t request_c64;
 	uint32_t zero_c64;
 	uint32_t weighing_counter;
@@ -39,6 +40,7 @@ struct radiant_profile_prov_scale {
 	uint32_t calibration_c64;
 	uint8_t flags;
 	bool have_reading;
+	bool stable_ended;
 	bool calibrated_this_boot;
 	bool initialized;
 };
@@ -54,6 +56,11 @@ int radiant_profile_prov_scale_reading(struct radiant_profile_prov_scale *p,
 				       bool unloaded_between, bool zeroed_unloaded,
 				       bool loaded_tare);
 void radiant_profile_prov_scale_invalidate(struct radiant_profile_prov_scale *p);
+/* The load left the platform at `at_c64`. The reading is held and stays
+ * signable (profile §3.3: the scale keeps broadcasting its result after the
+ * rider steps off), but its stable duration ends here. */
+void radiant_profile_prov_scale_unloaded(struct radiant_profile_prov_scale *p,
+					 uint32_t at_c64);
 
 /* Update zero record, calibration and resolution/empty settings. Only a
  * calibration bumps the epoch (12.1.5), saturating at the u16 limit. An

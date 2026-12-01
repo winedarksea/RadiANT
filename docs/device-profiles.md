@@ -1873,9 +1873,13 @@ has low nibble 5. The page number occupies all of byte 0.
 | `0x50`, `0x51` | Common manufacturer and product pages, alternating. |
 | `0xF6` | Optional signed weigh-in transport, described in [the security specification](radiant-security.md#12315-weight-scale-0x77-carriage). |
 
-Page 1 is scheduled at least every fourth message. The two common pages
-alternate, with a common page scheduled within every 21 main pages. Pages
-2–4 remain display data. The signed statement carries the scale reading,
+The schedule follows the profile's section 6.3, counted in messages on the
+air, including provenance `0xF6` frames: page 1 at least every fourth
+message, and a common page at least once in every 21, alternating 80 and 81.
+While a display's valid user profile is in use, page 1 carries its profile
+ID and pages 2–4 rotate in every fourth message; they remain display data.
+A completed reading keeps broadcasting after the rider steps off (section
+3.3). The signed statement carries the scale reading,
 timing, and settings described in [section 12](radiant-security.md#1215-the-manifest-and-the-measurement-settings-record).
 
 ## 4. Two vocabulary types this document allocates

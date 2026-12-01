@@ -5506,14 +5506,32 @@ leaves the scale's provenance state untouched. The scale receives
 acknowledged requests and broadcasts every response. Status travels on
 `0xF6`. The exchange uses no session traffic or command status page.
 
-The scale has four 250 ms slots per second. Reserve at least one slot in
-each group of four for page 1. Keep the alternating common pages in the
-legacy schedule, with a common page within every 21 main pages. The
-remaining schedule can allocate up to every second slot for `0xF6`, giving
-two object frames per second when all candidate slots are available. A
+The scale has four 250 ms slots per second. The Weight Scale profile's
+pattern (`D00000961` section 6.3) is counted in messages on the air, `0xF6`
+frames included: page 1 at least every fourth message, and a common page
+at least once in every 21, alternating 80 and 81 so that each is sent once
+in 42. `0xF6` may use up to every second slot, and only a slot the profile
+schedule reports free (`radiant_profile_scale_slot_free`), giving close to
+two object frames per second. A
 20-frame statement takes about 10 s and a 21-frame certificate takes about
 10.5 s before the effects of common-page reservations, signing, request
 frames and RESEND. The profile has no controller traffic.
+
+**Waiting for a reading.** A GET_STATEMENT accepted with no stable
+reading held is not refused: the device records the acceptance time
+(manifest offset 31) and waits up to 20 s for a reading before it signs,
+answering other requests BUSY meanwhile, as during any signing. This is
+what lets strict freshness work: the rider steps on after the challenge.
+The reference simulator also waits until a reading has been stable for 2 s.
+It is a class-4 rule, separate from the energy latch wait of 12.1.8,
+which a scale does not have.
+
+**A held reading.** A completed reading stays held after the rider steps
+off, as the profile requires (`D00000961` section 3.3: the scale keeps
+broadcasting its result for a developer-chosen time), and stays signable.
+Its stable duration (offset 43) ends at the step-off. A new step-on, a load
+change, an unstable reading, a zero or a calibration ends the held reading;
+stepping off before a reading completed broadcasts `0xFFFF`.
 
 The scale extends its awake period when it accepts a provenance request
 and while an object is queued for transmission. The reference simulator
@@ -5702,7 +5720,13 @@ is the first 16 digest bytes. Server times are monotonic microseconds.
 
 `weigh_in_receipt(entrant)` reports whether the current challenge's reading
 authenticated and satisfied policy. It carries the reading, device timing,
-calibration epoch, and server receipt time. The league accepts a verified
+calibration epoch, calibration age with the clock it is on, and server
+receipt time. Calibration age has a limit per clock (owner, 2026-12-01):
+`max_calibration_age_ticks` for a calibration in this boot and
+`max_calibration_age_boots` for one before it; both default to the
+saturated value, so any age verifies, and an unavailable age (`0xFFFF`)
+never does. The empty threshold policy defaults to at most 0.10 kg. The
+league accepts a verified
 receipt completed within its window. For readings stable before the request,
 the server uses the first send time and the signed stable-to-request delta
 to bound whether stability could predate the window. The event registry

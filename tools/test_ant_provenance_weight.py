@@ -205,6 +205,47 @@ class TestWeightModel(unittest.TestCase):
         with self.assertRaises(pv.MalformedError):
             replace(m, sibling=pv.ChannelId(1, 0x0B, 5))
 
+    def test_step_off_holds_the_reading_and_ends_its_duration(self):
+        scale, cert = prepared_scale()           # stable at 6410
+        scale.step_off(6600)
+        obj = scale.request_statement(NONCE, 6700)
+        self.assertIsNotNone(obj, "a held reading is signable after step-off")
+        ws = pv.PlainStatement.decode(obj).manifest.settings
+        self.assertEqual(ws.stable_duration, 190)   # ends at the step-off
+        self.assertFalse(ws.unloaded_between)    # snapshot from the reading
+        r = verify.verify_weigh_in(cert, obj, trust=Trust(), nonce=NONCE,
+            serving=SERVING, now_us=1000, unix_s=100)
+        self.assertTrue(r.verified, r.reasons)
+        # The next reading carries the unload.
+        scale.step_on(7400, 6700)
+        scale.set_stable(True, 6800)
+        ws2 = pv.PlainStatement.decode(
+            scale.request_statement(NONCE, 6900)).manifest.settings
+        self.assertTrue(ws2.unloaded_between)
+        self.assertEqual(ws2.weighing_counter, 2)
+
+    def test_calibration_age_two_clocks(self):
+        def receipt(cal_age, **policy):
+            scale, cert = prepared_scale()
+            scale.calibration_age = cal_age
+            obj = scale.request_statement(NONCE, 6600)
+            return verify.verify_weigh_in(cert, obj, trust=Trust(), nonce=NONCE,
+                serving=SERVING, policy=weight.WeightPolicy(**policy),
+                now_us=1000, unix_s=100)
+        r = receipt(0x8005)                      # five boots since: accepted
+        self.assertTrue(r.verified, r.reasons)
+        self.assertEqual(r.to_obj()["calibration_clock"], "boots")
+        r = receipt(0x8005, max_calibration_age_boots=4)
+        self.assertIn("calibration age (boots since) exceeds policy", r.reasons)
+        r = receipt(300, max_calibration_age_ticks=299)
+        self.assertIn("calibration age (ticks since) exceeds policy", r.reasons)
+        self.assertEqual(r.to_obj()["calibration_clock"], "ticks")
+        r = receipt(300, max_calibration_age_boots=0)   # other clock's limit
+        self.assertTrue(r.verified, r.reasons)
+        r = receipt(pv.CAL_AGE_UNAVAILABLE)
+        self.assertIn("calibration age unavailable", r.reasons)
+        self.assertIsNone(r.to_obj()["calibration_clock"])
+
     def test_calibration_epoch_advances(self):
         scale, _ = prepared_scale()
         before = scale.settings_epoch
