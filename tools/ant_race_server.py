@@ -73,6 +73,7 @@ from __future__ import annotations
 import argparse
 import bisect
 import collections
+import heapq
 import json
 import math
 import os
@@ -2632,7 +2633,8 @@ class _Judge:
         return list(range(_ceil_div(q.lo, US_PER_C64),
                           q.hi // US_PER_C64 + 1))
 
-    def judge_chain(self, chain: Chain, settings, revoked_after) -> dict:
+    def judge_chain(self, chain: Chain, settings, revoked_after, *,
+                    hold_for_spv=True) -> dict:
         """Sliding windows bounded by verified points and ONE alignment per
         chain: the feasible offsets, widened by the drift bound over the
         device time between points and intersected with the mapping
@@ -2649,8 +2651,10 @@ class _Judge:
         res = {"windows": [], "mismatch_at": [], "detectable": {},
                "boundary_detectable": {}, "eligibility": [],
                "alignment_resets": [], "segments": [], "decisive": [],
-               "boundaries": [], "coverage_violations": []}
-        full = self._judge_windows(chain, settings, revoked_after, res)
+               "boundaries": [], "coverage_violations": [],
+               "used_hold_alignment": False}
+        full = self._judge_windows(chain, settings, revoked_after, res,
+                                   hold_for_spv)
         for bd in res["boundaries"]:
             if "verdict" not in bd:
                 # No race window meets the line: its own point's offsets.
@@ -2658,13 +2662,15 @@ class _Judge:
             _public(bd)
         return res
 
-    def _judge_windows(self, chain, settings, revoked_after, res):
+    def _judge_windows(self, chain, settings, revoked_after, res,
+                       hold_for_spv):
         p, trace = self.p, self.trace
         pts_all = chain.points
         if trace is None or len(pts_all) < 2:
             return None
         a, b = self.race_span()
         full = self.context(chain, pts_all, settings, revoked_after)
+        full["allow_hold"] = hold_for_spv
         s0, e0 = 0, len(pts_all) - 1
         if a is not None:
             x, y = self.last_before(pts_all, a), self.first_after(pts_all, a)
@@ -2739,13 +2745,19 @@ class _Judge:
                 # window of every length.
                 extra = self.line_excess(res["boundaries"], offs, i == 0,
                                          k == last)
+                ctx["allow_hold"] = hold_for_spv or i == 0
                 win = self.window(ctx, pts, i, k, extra)
                 win["length"] = L
                 passing = win.pop("_pass")
+                held_passing = win.pop("_hold_pass", set())
                 if i == 0 and win["verdict"] != V_PENDING:
-                    ok = self.widen(passing, self.drift_c64(pts[0].d, q.d))
+                    ok = self.widen(passing | held_passing,
+                                    self.drift_c64(pts[0].d, q.d))
                     start_pass = ok if start_pass is None \
                         else start_pass & ok
+                if hold_for_spv and held_passing:
+                    res["used_hold_alignment"] = True
+                    passing |= held_passing
                 if win["verdict"] != V_PENDING and alive:
                     alive &= passing
                     if not alive:
@@ -2917,11 +2929,11 @@ class _Judge:
             peak = max(peak, ctx.get("next_power", 0.0))
         return min(self.p.event_power_cap_w, peak)
 
-    def held_excess(self, ctx, i, k, offset, a, b) -> float:
-        """Held energy above the verified mean, split at checkpoint edges."""
+    def held_excess(self, ctx, i, k, offset, a, b) -> list:
+        """Positive held excess fragments, split at verified point edges."""
         trace, pts = self.trace, ctx["pts"]
         shift = offset * US_PER_C64
-        total = 0.0
+        fragments = []
         for n in range(i, k):
             lo = max(a, pts[n].d * US_PER_C64 + shift)
             hi = min(b, pts[n + 1].d * US_PER_C64 + shift)
@@ -2929,16 +2941,17 @@ class _Judge:
                 continue
             key = (n, lo, hi)
             if key not in ctx["hold_excess"]:
-                energy = 0.0
+                parts = []
                 h = max(0, bisect.bisect_right(trace.t1, lo))
                 while h < len(trace.t0) and trace.t0[h] < hi:
-                    if trace._held(h):
-                        dt = min(hi, trace.t1[h]) - max(lo, trace.t0[h])
-                        energy += max(0, trace.w[h] - ctx["power"][n]) * dt / US
+                    watts = trace.w[h] - ctx["power"][n]
+                    if trace._held(h) and watts > 0:
+                        parts.append((max(lo, trace.t0[h]),
+                                      min(hi, trace.t1[h]), watts))
                     h += 1
-                ctx["hold_excess"][key] = energy
-            total += ctx["hold_excess"][key]
-        return total
+                ctx["hold_excess"][key] = parts
+            fragments.extend(ctx["hold_excess"][key])
+        return fragments
 
     def straddle(self, ctx, pts, i, k, line, name) -> dict:
         """R94: the interval [i, k] that holds a line. Race-side scored
@@ -3190,17 +3203,23 @@ class _Judge:
             if late:
                 win["late"] = True
             if win["verdict"] == V_HELD and ctx.get("crank") and \
+                    ctx.get("allow_hold", True) and \
                     not (late or reasons or win["source"] == V_UNVERIFIED_SOURCE):
                 cap = min(p.crank_hold_window_j, p.crank_hold_window_s * pe)
-                forgiven = []
+                forgiven, supports, held_passing = [], set(), set()
                 for o, sc in scored.items():
                     needed = sc - ev - allowance
-                    if needed <= cap and needed <= self.held_excess(
-                            ctx, i, k, o, *spans[o]):
-                        passing.add(o)
+                    if needed > cap:
+                        continue
+                    parts = self.held_excess(ctx, i, k, o, *spans[o])
+                    if needed <= sum((b - a) * w / US for a, b, w in parts):
+                        held_passing.add(o)
                         forgiven.append(needed)
+                        supports.update(parts)
                 if forgiven:
                     win["_hold_forgiven"] = max(forgiven)
+                    win["_hold_support"] = supports
+                    win["_hold_pass"] = held_passing
             return win
         if all(ev - sc > allowance for sc in scored.values()):
             win["verdict"] = V_UNDER
@@ -3253,6 +3272,8 @@ class _Judge:
                 codes = {q.t_code for q in pts[lo_ + 1:hi_ + 1]
                          if q.t_code is not None}
                 if codes != {t_code}:
+                    row.pop("_hold_forgiven", None)
+                    row.pop("_spv_under", None)
                     # Never relabels a worse verdict (a mismatch, unscored,
                     # pending, revoked or excluded row keeps it); the
                     # cause is added either way.
@@ -3314,6 +3335,7 @@ class _Judge:
         # R113: the span and its two straddles are judged at the same
         # alignment offsets; it passes only at an offset where all three do.
         joint = win.pop("_pass")
+        joint |= win.pop("_hold_pass", set())
         bds = []
         for bd, fixed, hi_ in raw:
             if bd is None:
@@ -3764,21 +3786,66 @@ class _Judge:
             totals.append(max(totals[-1], totals[before] + energy))
         return totals[-1]
 
-    def long_gap_seconds(self, intervals, start, end) -> float:
+    @staticmethod
+    def held_capacity(parts) -> float:
+        """Integrate the largest eligible excess at each trace instant."""
+        events = sorted((t, add, watts) for a, b, watts in parts
+                        for t, add in ((a, 1), (b, -1)))
+        active, highest = collections.Counter(), []
+        total, last, watts = 0.0, 0, 0.0
+        for t, add, rate in events:
+            total += (t - last) * watts / US
+            active[rate] += add
+            if add == 1:
+                heapq.heappush(highest, -rate)
+            while highest and active[-highest[0]] == 0:
+                heapq.heappop(highest)
+            last, watts = t, -highest[0] if highest else 0.0
+        return total
+
+    def hold_charge(self, rows) -> float:
+        """Upper bound on distinct forgiven joules across qualifying rows."""
+        windows = []
+        for row in rows:
+            if row["verdict"] == V_HELD and "_hold_forgiven" in row:
+                parts = row["_hold_support"]
+                windows.append((min(a for a, _, _ in parts),
+                                max(b for _, b, _ in parts),
+                                row["_hold_forgiven"], parts))
+        total, end, demand, support = 0.0, None, 0.0, set()
+        for a, b, needed, parts in sorted(windows, key=lambda w: (w[0], w[1])):
+            if end is not None and a >= end:
+                total += min(demand, self.held_capacity(support))
+                demand, support = 0.0, set()
+            end = b if end is None else max(end, b)
+            demand += needed
+            support.update(parts)
+        return total + min(demand, self.held_capacity(support))
+
+    def long_gap_spans(self, chains, start, end) -> list:
+        """R166: certainly interior gaps, with at least their signed time."""
         if start is None:
-            return 0.0
+            return []
         end = self.now if end is None else end
-        spans = sorted((iv["t0_us"], iv["t1_us"]) for iv in intervals
-                       if iv["t0_us"] is not None and iv["t1_us"] is not None
-                       and start <= iv["t0_us"] < iv["t1_us"] <= end
-                       and iv["to_d"] - iv["from_d"] > self.p.max_gap_s * 64)
-        seconds = 0.0
-        cursor = start
-        for a, b in spans:
-            if b > max(a, cursor):
-                seconds += (b - max(a, cursor)) / US
-                cursor = b
-        return seconds
+        spans = []
+        for c in chains:
+            for p, q in zip(c.points, c.points[1:]):
+                if q.d - p.d <= self.p.max_gap_s * 64:
+                    continue
+                a, b = p.place("lo"), q.place("hi")
+                if a is not None and b is not None and start <= a < b <= end:
+                    spans.append((a, max(b, a + (q.d - p.d) * US_PER_C64)))
+        return spans
+
+    @staticmethod
+    def excluded_seconds(spans) -> float:
+        total_us, cursor = 0, None
+        for start, end in sorted(spans):
+            start = max(start, cursor) if cursor is not None else start
+            if end > start:
+                total_us += end - start
+                cursor = end
+        return total_us / US
 
     def receipt(self) -> dict:
         s, st, p = self.s, self.st, self.p
@@ -3787,6 +3854,7 @@ class _Judge:
         windows, mism, det, bdet, elig_energy, intervals = \
             [], [], {}, {}, [], []
         segments, decisive, boundaries, resets = [], [], [], []
+        eligibility_rows, eligibility_boundaries = [], []
         coverage_violations = []
         revoked = {}
         under_scored_j = hold_forgiven_j = 0.0
@@ -3795,12 +3863,22 @@ class _Judge:
             revoked[c.fp.hex()] = ra
             res = self.judge_chain(c, sv, ra)
             chain_rows = res["windows"] + res["segments"] + res["decisive"]
+            eligibility = res
+            if res["used_hold_alignment"]:
+                eligibility = self.judge_chain(c, sv, ra, hold_for_spv=False)
+                sustained = {(w["from_d"], w["to_d"]): w["sustained"]
+                             for w in eligibility["windows"]
+                             if "sustained" in w}
+                for w in res["windows"]:
+                    if (w["from_d"], w["to_d"]) in sustained:
+                        w["sustained"] = sustained[w["from_d"], w["to_d"]]
+            eligibility_boundaries += eligibility["boundaries"]
+            eligibility_rows += eligibility["windows"] + eligibility["segments"] \
+                + eligibility["decisive"] + eligibility["boundaries"]
             under_scored_j += self.disjoint_energy(
                 [w for w in chain_rows if w["verdict"] == V_UNDER],
                 "_under_scored")
-            hold_forgiven_j += self.disjoint_energy(
-                [w for w in chain_rows if w["verdict"] == V_HELD],
-                "_hold_forgiven")
+            hold_forgiven_j += self.hold_charge(chain_rows)
             windows += res["windows"]
             mism += res["mismatch_at"]
             for k2, v in res["detectable"].items():
@@ -3808,7 +3886,7 @@ class _Judge:
             for k2, v in res["boundary_detectable"].items():
                 if v is not None:
                     bdet[k2] = max(bdet.get(k2, 0), v)
-            elig_energy += res["eligibility"]
+            elig_energy += eligibility["eligibility"]
             segments += res["segments"]
             decisive += res["decisive"]
             boundaries += res["boundaries"]
@@ -3851,12 +3929,22 @@ class _Judge:
         race_reasons = []
         if thin or scov.get("insufficient"):
             race_reasons.append("race not covered")
-        excluded_s = sum(self._clip(c, sp, a, b)
-                         for c, sv in zip(chains, settings)
-                         for sp in sv["spans"])
-        long_gap_s = self.long_gap_seconds(intervals, a, b)
+        settings_spans, unplaced_s = [], 0.0
+        for chain, view in zip(chains, settings):
+            for sp in view["spans"]:
+                placed = self.settings_span(chain, sp, a, b)
+                if placed is None:
+                    unplaced_s += (sp["to_d"] - sp["from_d"]) / 64
+                else:
+                    settings_spans.append(placed)
+        excluded_s = unplaced_s + sum((hi - lo) / US
+                                      for lo, hi in settings_spans)
+        gap_spans = self.long_gap_spans(chains, a, b)
+        long_gap_s = self.excluded_seconds(gap_spans)
+        combined_excluded_s = unplaced_s + self.excluded_seconds(
+            settings_spans + gap_spans)
         cov["long_gap_excluded_s"] = round(long_gap_s, 3)
-        if long_gap_s and excluded_s + long_gap_s >= p.eligibility_threshold_s:
+        if long_gap_s and combined_excluded_s >= p.eligibility_threshold_s:
             race_reasons.append("long gaps: excluded time")
         fields_out = [f for sv in settings for f in sv["fields"]]
         flags = self.flags(chains)
@@ -3913,7 +4001,7 @@ class _Judge:
         # R154: a straddle "mismatch" (race-side scored energy above the
         # straddle's verified total at every offset) is an eligibility
         # reason.
-        for bd in boundaries:
+        for bd in eligibility_boundaries:
             if bd["verdict"] == V_MISMATCH:
                 energy_reasons.append("straddle mismatch at the %s line"
                                       % bd["line"])
@@ -3924,7 +4012,7 @@ class _Judge:
         # R110: a straddle counts toward `unscored` and `preliminary` like
         # any window.
         rows = windows + segments + decisive + boundaries
-        unscored = sum(1 for w in rows if w["verdict"] == V_UNSCORED)
+        unscored = sum(w["verdict"] == V_UNSCORED for w in eligibility_rows)
         eligible = not (chain_reasons or settings_reasons or energy_reasons
                         or unscored or start_reasons or flags["one_key"]
                         or cov.get("insufficient") or race_reasons
@@ -3932,7 +4020,8 @@ class _Judge:
         judged = [w for w in windows + segments + decisive
                   if w["verdict"] != V_PENDING]
         # R148: preliminary, not final, while a close is still due.
-        pending = any(w["verdict"] == V_PENDING for w in rows) or close_due
+        pending = close_due or any(w["verdict"] == V_PENDING
+                                   for w in rows + eligibility_rows)
         finish = self.finish_view(chains)
         # R95, R102, R103, R110, R114: claimed only when every judged
         # window and straddle is verified, at least one window was judged,
@@ -3966,6 +4055,7 @@ class _Judge:
         for w in judged:
             if "_hold_forgiven" in w:
                 w["hold_forgiven_j"] = round(w.pop("_hold_forgiven"), 1)
+            w.pop("_hold_support", None)
             w.pop("_under_scored", None)
             w.pop("_spv_under", None)
         if settings_reasons:
@@ -4004,8 +4094,8 @@ class _Judge:
                        "method": None if feed.header is None
                        else feed.header.method,
                        "scored_power_verified": spv,
-                       # R163 and R164 totals use disjoint judged windows
-                       # within each chain to avoid counting nested rows twice.
+                       # R163 uses disjoint windows. R164 bounds distinct
+                       # supported held energy across overlapping windows.
                        "under_scored_j": round(under_scored_j, 1),
                        "hold_forgiven_j": round(hold_forgiven_j, 1),
                        "hold_forgiven_j_per_hour": None if hold_rate is None
@@ -4054,6 +4144,7 @@ class _Judge:
             "eligibility": {"eligible": eligible, "chain": chain_reasons,
                             "settings": settings_reasons,
                             "energy": energy_reasons, "unscored": unscored,
+                            "excluded_s": round(combined_excluded_s, 3),
                             "coverage": None if cov.get("race_s") is None
                             else "not verified: coverage insufficient"
                             if cov["insufficient"] else "sufficient",
@@ -4097,19 +4188,19 @@ class _Judge:
         return [{"line": k[0], "at": k[1], "far_max_j": v}
                 for k, v in sorted(out.items(), key=lambda x: x[0][1])]
 
-    def _clip(self, c, sp, a, b) -> float:
+    def settings_span(self, c, sp, a, b) -> tuple | None:
         """Excluded time in race time, at its widest placement (fails
         closed: more excluded time, never less)."""
         q = c.points[0]
         if q.lo is None:
-            return (sp["to_d"] - sp["from_d"]) / 64
+            return None
         t0 = sp["from_d"] * US_PER_C64 + q.lo
         t1 = sp["to_d"] * US_PER_C64 + q.hi
         if a is not None:
             t0 = max(t0, a)
         if b is not None:
             t1 = min(t1, b)
-        return max(0, t1 - t0) / US
+        return t0, max(t0, t1)
 
     def revoked_after(self, chain: Chain):
         """12.2.9, R93: revocations and root validity judged on race time,

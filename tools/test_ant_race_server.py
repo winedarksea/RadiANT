@@ -2340,7 +2340,8 @@ class TestPass2WindowRules(unittest.TestCase):
                "revoked_after": None, "crank": True, "hold_excess": {}}
         held = j._judge_span(ctx, points, 0, 1, 2_000, 200, 50, None, None)
         self.assertEqual(held["verdict"], srv.V_HELD)
-        self.assertEqual(held["_pass"], {0})
+        self.assertEqual(held["_pass"], set())
+        self.assertEqual(held["_hold_pass"], {0})
         self.assertEqual(held["_hold_forgiven"], 100)
 
         ctx["crank"] = False
@@ -2357,21 +2358,53 @@ class TestPass2WindowRules(unittest.TestCase):
         self.assertEqual(unsupported["verdict"], srv.V_HELD)
         self.assertEqual(unsupported["_pass"], set())
 
-    def test_disjoint_windows_share_the_hourly_hold_cap(self):
+    def test_under_score_totals_skip_nested_double_counting(self):
         j = bare_judge()
         rows = [{"from_d": a, "to_d": b, "hold": e}
                 for a, b, e in ((0, 4, 200), (0, 8, 150), (4, 8, 300),
                                 (1, 7, 480), (8, 10, 100))]
         self.assertEqual(j.disjoint_energy(rows, "hold"), 600)
 
+    def test_overlapping_windows_charge_two_distinct_held_portions(self):
+        j = bare_judge()
+        first = (0, US, 800)
+        second = (US, 2 * US, 800)
+        rows = [{"verdict": srv.V_HELD, "_hold_forgiven": 800,
+                 "_hold_support": parts}
+                for parts in ({first}, {second}, {first, second})]
+        self.assertEqual(j.hold_charge(rows), 1_600)
+
+    def test_required_t_blocks_spv_for_a_held_decisive_window(self):
+        j = bare_judge()
+        j.s = SimpleNamespace(race=SimpleNamespace(decisive=[(0, 10 * US, 1)]))
+        j.span_between = lambda *args: {
+            "verdict": srv.V_HELD, "_hold_forgiven": 100, "_t_span": (0, 2)}
+        ctx = {"offs": [0]}
+        points = [dataclasses.replace(q, t_code=3)
+                  for q in plain_points((0, 5, 10))]
+        bad = j.decisive(ctx, points)[0]
+        self.assertEqual(bad["verdict"], srv.V_HELD)
+        self.assertNotIn("_hold_forgiven", bad)
+        self.assertEqual(bad["cause"], ["required T not in effect ([3])"])
+
+        points = [dataclasses.replace(q, t_code=1) for q in points]
+        shown = j.decisive(ctx, points)[0]
+        self.assertEqual(shown["_hold_forgiven"], 100)
+
     def test_long_gap_time_excludes_only_the_mid_race_union(self):
         j = bare_judge()
-        intervals = [{"t0_us": a * US, "t1_us": b * US,
-                      "from_d": a * 64, "to_d": b * 64}
-                     for a, b in ((0, 80), (80, 144), (144, 224),
-                                   (160, 240), (240, 310))]
-        self.assertEqual(j.long_gap_seconds(intervals, 10 * US, 300 * US),
-                         96)
+        chains = [SimpleNamespace(points=[
+            dataclasses.replace(q, lo=0, hi=0) for q in plain_points((a, b))])
+            for a, b in ((0, 80), (80, 144), (144, 224), (160, 240), (240, 310))]
+        gaps = j.long_gap_spans(chains, 10 * US, 300 * US)
+        self.assertEqual(j.excluded_seconds(gaps), 96)
+        self.assertEqual(j.excluded_seconds(gaps + [(220 * US, 290 * US)]),
+                         146)
+        p, q = plain_points((100, 400))
+        shifted = SimpleNamespace(points=[dataclasses.replace(p, lo=0, hi=0),
+            dataclasses.replace(q, lo=-1, hi=-1)])
+        self.assertEqual(j.excluded_seconds(
+            j.long_gap_spans([shifted], 0, 500 * US)), 300)
 
 
 class TestFixRound5WindowPlan(unittest.TestCase):
@@ -3197,6 +3230,15 @@ class TestFixRound6SpanExcess(Base):
         self.assertFalse(rc["eligibility"]["eligible"])
         self.assertIn("straddle too long at the start line",
                       rc["eligibility"]["energy"])
+
+    def test_R166_an_interior_gap_counts_against_eligibility(self):
+        rc = line_ride(drop=(320, 660)).receipt("E1")
+        self.assertTrue(all(b["seconds"] < 64 for b in rc["boundaries"]))
+        self.assertTrue(all(row["close"] for row in rc["calibration"]["sessions"]))
+        self.assertEqual(rc["coverage"]["not_covered_s"], 0)
+        self.assertGreater(rc["eligibility"]["excluded_s"], 300)
+        self.assertEqual(rc["eligibility"]["race"], ["long gaps: excluded time"])
+        self.assertFalse(rc["eligibility"]["eligible"])
 
 
 # ── fix round 7 (ruling R148) ──────────────────────────────────────────────
