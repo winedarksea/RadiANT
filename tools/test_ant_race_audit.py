@@ -618,6 +618,97 @@ class M3StraddleCeiling(unittest.TestCase):
                          4 * j.p.boundary_ceiling_w)
 
 
+# ── Re-check F1 / R180: an ambiguous first point leaves race time unjudged ─
+
+
+def _start_row(r):
+    return next((b for b in r["boundaries"] if b["line"] == "start"), None)
+
+
+class R180AmbiguousFirstPoint(unittest.TestCase):
+    """Re-check F1 (reproducers q04, q05): the chain's first kept point is
+    ambiguous about the gun (lo < gun < hi), so it was neither the start
+    straddle's near point nor a race point; the interval to the next point
+    escaped coverage, the long-gap count and the straddle bounds, and the
+    ride stayed eligible with +203 to +535 kJ scored in it. R180: that
+    interval is the start straddle (R166: over 64 s it is "straddle too
+    long", not eligible), and with no point certainly before the gun the
+    time to the first point certainly after it is uncovered (R176)."""
+
+    FIN = 1320.0
+    DROP = [(0, 128.5), (129.2, 400)]
+
+    def q04(self, gun, drops, policy=None):
+        def pred(t, p):
+            return A.is_checkpoint(p) and any(a <= t < b for a, b in drops)
+        return A.ride([A.rider("A", power=lambda t: 250, connect_s=50.0,
+                               up={"tamper": A.drop_up(pred)})],
+                      gun=gun, finish=self.FIN, tail=400,
+                      policy=policy).receipt("A")
+
+    def assert_long_start_straddle(self, r, seconds):
+        bd = _start_row(r)
+        self.assertIsNotNone(bd)
+        self.assertGreater(bd["seconds"], seconds)
+        self.assertIn("straddle too long at the start line",
+                      r["eligibility"]["energy"])
+        self.assertFalse(r["eligibility"]["eligible"])
+
+    def test_R180_ambiguous_first_point_is_the_start_straddle(self):
+        """q04 b (gun 128.0 on the tick-128 checkpoint, then nothing to
+        400 s), f (to 700 s) and h (to 1200 s): not eligible."""
+        for until, seconds in ((400, 270), (700, 570), (1200, 1070)):
+            with self.subTest(until=until):
+                r = self.q04(128.0, [(0, 128.5), (129.2, until)])
+                self.assert_long_start_straddle(r, seconds)
+                # Gun to the first certainly-after point is uncovered.
+                self.assertGreater(r["coverage"]["not_covered_s"],
+                                   seconds)
+
+    def test_R180_with_an_interior_gap(self):
+        """q04 c: as b plus an interior gap; the shared budget holds the
+        uncovered start and the gap once each."""
+        r = self.q04(128.0, self.DROP + [(700, 980)])
+        self.assert_long_start_straddle(r, 270)
+        cov = r["coverage"]
+        self.assertAlmostEqual(r["eligibility"]["excluded_s"],
+                               cov["not_covered_s"] +
+                               cov["long_gap_excluded_s"], delta=1.0)
+        self.assertIn("long gaps: excluded time", r["eligibility"]["race"])
+
+    def test_R180_controls_unchanged(self):
+        """q04 d (the kept point certainly before the gun: already a long
+        straddle), e (certainly after: a long gap, eligible under 300 s
+        on the honest feed) and g (c at a 60 s threshold)."""
+        d = self.q04(129.0, self.DROP)
+        self.assert_long_start_straddle(d, 270)
+        self.assertEqual(d["coverage"]["not_covered_s"], 0)
+        e = self.q04(127.0, self.DROP)
+        self.assertIsNone(_start_row(e))
+        self.assertTrue(e["eligibility"]["eligible"], e["eligibility"])
+        self.assertLess(e["coverage"]["not_covered_s"], 2)
+        g = self.q04(128.0, self.DROP + [(700, 980)],
+                     policy=srv.RacePolicy(eligibility_threshold_s=60))
+        self.assertFalse(g["eligibility"]["eligible"])
+        a = self.q04(128.0, [])
+        self.assertTrue(a["eligibility"]["eligible"], a["eligibility"])
+        self.assertTrue(a["origin"]["scored_power_verified"])
+
+    def test_R180_relay_delay_makes_the_point_ambiguous(self):
+        """q05: a 6 s up-link delay widens the placements, so the checkpoint
+        kept before an off-grid gun is ambiguous about it."""
+        for gun in (130.0, 133.0):
+            with self.subTest(gun=gun):
+                def pred(t, p):
+                    return A.is_checkpoint(p) and (t < 128 or
+                                                   130 <= t < 400)
+                r = A.ride([A.rider("A", power=lambda t: 250, connect_s=50.0,
+                                    up={"delay_s": 6.0,
+                                        "tamper": A.drop_up(pred)})],
+                           gun=gun, finish=self.FIN, tail=400).receipt("A")
+                self.assert_long_start_straddle(r, 270)
+
+
 # ── Audit LOWs taken in the fix package ────────────────────────────────────
 
 
