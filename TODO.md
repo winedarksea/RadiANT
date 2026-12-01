@@ -434,6 +434,10 @@ Remove an item when it lands or when a later pass takes it.
 - [ ] **An up-link stall starting exactly at the finish window's start loses
   the stalled checkpoints** (F5 residue; honest cost, stays eligible with a
   52 s straddle).
+- [ ] **A short burst inflated in the last 4 s interval before the finish
+  keeps SPV with +0.4 to +0.9 kJ over master** (LOW, once per ride; the
+  densified intervals see the burst's full power where a 16 s interval
+  averaged it). 20 s sprints through the line gain nothing.
 
 ### Pass 2 SPV rules (1b, R158-R173)
 
