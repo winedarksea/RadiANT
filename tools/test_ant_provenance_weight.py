@@ -175,6 +175,36 @@ class TestWeightModel(unittest.TestCase):
         self.assertTrue(strict.verified)
         self.assertEqual(strict.signed_age_c64, -1)
 
+    def test_loaded_tare_keeps_unloaded_zero_time_and_flag(self):
+        scale, _ = prepared_scale()
+        scale.set_load(7000, 6500)
+        scale.zero(6501)
+        self.assertEqual(scale.zero_time, 6000)
+        self.assertTrue(scale.zeroed_unloaded)
+        self.assertTrue(scale.loaded_tare)
+        self.assertEqual(scale.settings_epoch, 0)
+
+    def test_loaded_tare_with_sentinel_keeps_fault_bit(self):
+        scale, _ = prepared_scale()
+        scale.set_load(7000, 6500)
+        scale.zero(6501)
+        scale.set_stable(True, 6510)
+        scale.weight = weight.WEIGHT_FAILED
+        st = pv.PlainStatement.decode(scale.request_statement(NONCE, 6600))
+        self.assertTrue(st.manifest.vouch & pv.VOUCH_WEIGHT_LOADED_TARE)
+        self.assertTrue(st.manifest.vouch & pv.VOUCH_SENSOR_FAULT)
+
+    def test_class4_manifest_rules(self):
+        scale, _ = prepared_scale()
+        m = pv.PlainStatement.decode(scale.request_statement(NONCE, 6600)).manifest
+        with self.assertRaises(pv.MalformedError):
+            replace(m, accumulator=weight.WEIGHT_COMPUTING)
+        with self.assertRaises(pv.MalformedError):
+            replace(m, accumulator=weight.WEIGHT_FAILED)
+        replace(m, accumulator=weight.WEIGHT_FAILED, vouch=pv.VOUCH_SENSOR_FAULT)
+        with self.assertRaises(pv.MalformedError):
+            replace(m, sibling=pv.ChannelId(1, 0x0B, 5))
+
     def test_calibration_epoch_advances(self):
         scale, _ = prepared_scale()
         before = scale.settings_epoch

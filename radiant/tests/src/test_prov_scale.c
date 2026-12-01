@@ -58,7 +58,24 @@ ZTEST(prov_scale, test_loaded_tare_sets_negative_vouch_and_epoch_bumps)
 					 RADIANT_PROFILE_PROV_SCALE_F_ZEROED_UNLOADED);
 	zassert_mem_equal(&man[47], ((uint8_t[]){2,0}), 2u);
 	zassert_equal(man[50], 40u);
-	zassert_mem_equal(&man[51], ((uint8_t[]){3,0,0}), 3u);
+	/* Only the calibration bumps the epoch; the zero and the settings
+	 * change do not (12.1.5, "incremented for each calibration"). */
+	zassert_mem_equal(&man[51], ((uint8_t[]){1,0,0}), 3u);
+	/* Offset 39 names the unloaded zero; the loaded tare does not move it. */
+	zassert_mem_equal(&man[39], ((uint8_t[]){0,0,0,0}), 4u);
+}
+
+ZTEST(prov_scale, test_unloaded_zero_records_time_without_epoch)
+{
+	uint8_t man[RADIANT_SEC_PROV_MANIFEST_BYTES];
+
+	zassert_ok(radiant_profile_prov_scale_zero(&scale, 0x200u, true));
+	zassert_ok(radiant_profile_prov_scale_zero(&scale, 0x300u, false));
+	zassert_ok(radiant_profile_prov_scale_reading(&scale, 0x400u, 7000u,
+						      1u, true, true, true));
+	zassert_ok(radiant_profile_prov_scale_manifest(&scale, 0x480u, man));
+	zassert_mem_equal(&man[39], ((uint8_t[]){0x00,0x02,0,0}), 4u);
+	zassert_mem_equal(&man[51], ((uint8_t[]){0,0,0}), 3u);
 }
 ZTEST(prov_scale, test_invalid_channel_and_weight_sentinels)
 {

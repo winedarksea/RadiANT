@@ -55,8 +55,9 @@ int radiant_profile_prov_scale_reading(struct radiant_profile_prov_scale *p,
 				       bool loaded_tare);
 void radiant_profile_prov_scale_invalidate(struct radiant_profile_prov_scale *p);
 
-/* Update zero record, calibration and resolution/empty settings. Settings
- * changes bump the epoch, saturating only at the manifest's u16 limit. */
+/* Update zero record, calibration and resolution/empty settings. Only a
+ * calibration bumps the epoch (12.1.5), saturating at the u16 limit. An
+ * unloaded zero records its time; a loaded one sets the loaded-tare flag. */
 int radiant_profile_prov_scale_zero(struct radiant_profile_prov_scale *p,
 				     uint32_t zero_c64, bool unloaded);
 int radiant_profile_prov_scale_calibrate(struct radiant_profile_prov_scale *p,

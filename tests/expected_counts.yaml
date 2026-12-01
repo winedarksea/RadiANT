@@ -396,8 +396,10 @@ min_scenarios: 37
 # notes); no other scenario moved.
 # 2026-12-01: five weight-scale profile cases in each radiant.unit scenario,
 # three weight manifest cases in both provenance scenarios, and the scale's
-# unsupported-session-ops case in radiant.unit.provenance.
-min_testcases: 15088
+# unsupported-session-ops case in radiant.unit.provenance. Review fix: +1
+# prov_scale case (unloaded zero time, no epoch bump) in both provenance
+# scenarios.
+min_testcases: 15090
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -852,7 +854,7 @@ min_cases.smart_trainer.glue: 37
 # 2026-11-30: 1633 (pv9i): +3, provenance 9 fix round 1 - test_prov_treadmill.c:
 # the reported-speed kind per source (2, R153) and the legacy distance
 # tracking the signed one (1, R151).
-min_cases.radiant.unit.provenance: 1642
+min_cases.radiant.unit.provenance: 1643
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. One
@@ -872,4 +874,4 @@ min_cases.radiant.unit.provenance: 1642
 # kernel-free suite (its node suite needs the fake crypto, as 6b's).
 # 2026-11-30: 1517 (pv9i): +3, provenance 9 fix round 1, as
 # radiant.unit.provenance (R153 per source, R151).
-min_cases.radiant.unit.provenance_psa: 1525
+min_cases.radiant.unit.provenance_psa: 1526
