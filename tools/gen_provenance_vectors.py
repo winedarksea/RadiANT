@@ -314,7 +314,16 @@ TICK = model.TICK
 FEC = model.FEC_PERIOD
 NONCE = bytes(range(0x30, 0x40))
 CONTEXT = bytes(range(0xA0, 0xAF))
-DEFAULT_PARAMS = model.ModelParams()
+# Every provisional device value a set 1 vector depends on is a literal here
+# (and in the vector), never a ModelParams default that phase C may move (as
+# set 2 pins its policy; phase B audit LOW).
+DEFAULT_PARAMS = model.ModelParams(
+    hold=30 * S, hold_cap=300 * S, close_hold=300 * S,
+    partial_timeout=10 * S, ignore_window=10 * S, bucket_burst=16,
+    bucket_refill_per_s=8, sign_window=10 * S, open_window=30 * S,
+    resend_cap=4, keepalives_per_s=4, dup_reply_interval=4 * S,
+    status_interval=2 * S, notice_repeats=4, echo_repeats=3,
+    final_repeats=3)
 
 
 def seconds_(x):

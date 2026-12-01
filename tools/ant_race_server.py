@@ -74,6 +74,7 @@ import argparse
 import bisect
 import collections
 import json
+import logging
 import math
 import os
 import secrets
@@ -98,6 +99,23 @@ RECEIPT_SCHEMA = "radiant-race-receipt/1"
 # Response object lengths in frames (12.3.5), for a RESEND whose frame 0 is
 # missing.
 EXPECTED_FRAMES = {"cert": 21, "plain": 20, "close": 22, "open": 26}
+# R175: the most frames any defined object of a kind has, and the frames a
+# RESEND mask can name (a u32).
+MAX_FRAMES = {k: max(pv.object_frame_count(n)
+                     for (kk, _sub), n in pv.OBJECT_SHAPES.items() if kk == k)
+              for k in {kk for kk, _sub in pv.OBJECT_SHAPES}}
+RESEND_MASK_FRAMES = 32
+
+LOG = logging.getLogger("ant_race_server")
+
+
+def header_count(kind: int, data: bytes) -> int | None:
+    """R175: the frame count a frame 0 header gives, or None unless its
+    kind, subtype and length are a defined object (12.3.5)."""
+    length, subtype = data[0], data[1]
+    if pv.OBJECT_SHAPES.get((kind, subtype)) != length:
+        return None
+    return pv.object_frame_count(length)
 
 # Production methods of a scored stream (12.2.7). Only the first is scored in
 # Milestone 1; every other is refused by name.
@@ -251,6 +269,7 @@ class RacePolicy:
     # F5: a line window is not densified while the relay has been silent
     # for over 2 x the session's T + this.
     line_silence_margin_s: float = 4.0
+    line_silence_t_multiple: int = 2           # the 2 in "2 x T + margin"
     sessions_per_entrant: int = 1
     keepalive_s: int = 120                     # 12.2.5 reference
     pen_keepalives: int = 3
@@ -262,6 +281,10 @@ class RacePolicy:
     close_retry_s: int = 4
     release_repeats: int = 3                   # only after a failed result
     frame_retries: int = 3                     # a request frame not acked
+    # A retry or RESEND waits at least this many relay round trips plus
+    # this margin (the relay's own latency never reads as a loss).
+    retry_round_trips: int = 2
+    retry_margin_s: int = 2
     last_frame_wait_s: float = 2.0
     resend_gap_s: float = 3.0                  # a frame gap during a pass
     resend_quiet_s: float = 20.0              # minimum wait for a tail
@@ -269,26 +292,49 @@ class RacePolicy:
     resend_interval_max_s: float = 8.0
     resend_gap_intervals: float = 2.0
     resend_tail_intervals: float = 3.0
+    # R159: advancing first-pass frames before their interval is trusted
+    # (two intervals), and how far a gap must lie behind the last frame
+    # received before the early RESEND names it.
+    resend_estimate_frames: int = 3
+    resend_early_lead_frames: int = 2
+    # R159: round trips added to a RESEND's drain time, and to the object
+    # timeout before an object with no frame is taken as lost.
+    resend_drain_round_trips: int = 2
     resend_cap: int = 4                        # 12.3.10
     close_resend_cap: int = 12                 # exempt on the device
     object_timeout_s: float = 90.0
     probe_count: int = 6                       # 12.3.13 reference
     probe_gap_s: float = 2.0
     open_retry_s: float = 32.0                 # the open window is 30 s
+    open_lost_retry_s: float = 2.0             # opening statement lost
     open_timeout_extra_s: float = 120.0        # an opening statement late
+    open_timeout_round_trips: int = 4
+    opens_in_flight_max: int = 3               # concurrent opens
     open_after_close_s: float = 60.0           # a settling close first
     ctl_repeat_s: float = 3.0                  # a pending frame repeated
     status_wait_cap_s: int = 60                # R97: RATE_LIMITED honoured
+    cert_checks_per_fetch: int = 8             # R182: chain checks a window
+    # R97 pacing after a status: an open waits at least this (with a
+    # RATE_LIMITED detail); a fetch or a certificate probe waits this
+    # without one.
+    status_open_wait_min_s: int = 2
+    status_fetch_wait_s: int = 3
+    status_cert_wait_s: int = 3
     reprobe_s: float = 60.0                    # R98: "no provenance" again
     resolution_u_s: float = 1.5                # R92: placement u bound
     boundary_resolution_s: float = 32.0        # R94: straddling interval
     # R168: where the R161 schedule was in effect at the finish, the SPV
     # finish straddle bound is 2 x the line T granted + this (12 s at 4 s).
     dense_finish_margin_s: float = 4.0
+    dense_finish_t_multiple: int = 2           # the 2 in "2 x T + margin"
+    # R139: a straddle at a decisive window over this many x T is
+    # "resolution not met".
+    decisive_straddle_t_multiple: int = 2
     eligibility_straddle_s: float = 64.0       # R166
     idle_margin_s: int = 15
     eligibility_threshold_s: int = 300         # 12.2.7, provisional
     tolerance_fraction: float = 0.02           # f
+    g_sched_default_ms: int = 1250             # a type the table lacks
     g_sched_ms: tuple = (((0x11, "instantaneous"), 1250),
                          ((0x11, "accumulated"), 1250),
                          ((0x0B, "instantaneous"), 750),
@@ -309,6 +355,7 @@ class RacePolicy:
     window_extra_s: tuple = (300, 1200)
     window_doubling_max_s: int = 64
     grid_c64: int = 16                         # 0.25 s stretch grid
+    consistency_slack_s: int = 1               # a chain link's tick slack
     max_offsets: int = 1025
     require_verified_start: bool = False
     accept_standing_vouch: bool = False        # bench: accept-negative
@@ -317,7 +364,13 @@ class RacePolicy:
     settings: SettingsPolicy = field(default_factory=SettingsPolicy)
 
     def g_sched_us(self, devtype: int, method: str) -> int:
-        return dict(self.g_sched_ms).get((devtype, method), 1250) * MS
+        return dict(self.g_sched_ms).get((devtype, method),
+                                         self.g_sched_default_ms) * MS
+
+    def retry_floor_us(self, rt_us: int) -> int:
+        """The least wait before a retry or RESEND: `retry_round_trips`
+        relay round trips plus `retry_margin_s`."""
+        return self.retry_round_trips * rt_us + self.retry_margin_s * US
 
     def g_rev_us(self, source: int) -> int:
         return dict(self.rev_cap_ms).get(source, 0) * MS
@@ -500,9 +553,12 @@ class Partial:
     refetches: int = 0             # R156: refetched after a bad signature
 
     def count(self, expect: int | None) -> int | None:
+        """R175: frame 0's count when it is a defined header (one that is
+        not was dropped on receipt), else the expected count."""
         if 0 in self.parts:
-            length = self.parts[0][0]
-            return pv.object_frame_count(length) if length else None
+            n = header_count(self.kind, self.parts[0])
+            if n is not None:
+                return n
         return expect
 
     def missing(self, count: int) -> list:
@@ -642,6 +698,8 @@ class EntrantState:
         self.probe_failures = 0               # R116: failed probe results
         self.probe_failed_at = None
         self.cert_wanted = cfg.cert is None
+        self.cert_failed_since = None         # R177: a failed fetch's start
+        self.refused_after_verified = False   # R177: verified sessions kept
         self.partials = {}                    # (kind, toggle) -> Partial
         self.completed = {}                   # (kind, toggle) -> frames
         self.next_open_at = 0
@@ -653,10 +711,21 @@ class EntrantState:
         self.rx_at = None                     # the last relay record (F5)
         self.left = False
         self.fetch_after = 0
-        self.refused = None
+        # R182: a certificate refusal and a standing-vouch refusal are kept
+        # apart (`refused` is either, for the open gate).
+        self.cert_refused = None
+        self.vouch_refused = None
+        self.cert_refused_unproven = None     # R181: not final, re-probed
+        self.cert_checks = 0                  # R182: in this fetch window
+        self.faults = 0                       # R175: exceptions contained
         self.statements_by_epoch = {}
         self.reboots = []
         self.notes = []
+
+    @property
+    def refused(self) -> str | None:
+        """A final refusal of either kind: no new session opens."""
+        return self.cert_refused or self.vouch_refused
 
     @property
     def rt_us(self) -> int:
@@ -757,12 +826,29 @@ class RaceServer:
             self.stats["unbound"] += 1
             return
         st = self.entrants[bound[0]]
-        if isinstance(rec, pv.Rx):
-            self._rx(st, rec, now)
-        elif isinstance(rec, pv.Sent):
-            self._sent(st, rec, now)
-        else:
-            self.stats["ignored"] += 1
+        try:
+            if isinstance(rec, pv.Rx):
+                self._rx(st, rec, now)
+            elif isinstance(rec, pv.Sent):
+                self._sent(st, rec, now)
+            else:
+                self.stats["ignored"] += 1
+        except Exception as exc:          # noqa: BLE001 (R175)
+            self._fault(st, now, "record", exc)
+
+    def _fault(self, st: EntrantState, now: int, where: str,
+               exc: BaseException) -> None:
+        """R175: an exception while handling one entrant fails closed for
+        that entrant only (its receipt is not eligible) and is logged; the
+        other entrants are still served."""
+        st.faults += 1
+        st.stats["fault_" + where] += 1
+        self.stats["faults"] += 1
+        st.note(now, "fault", (where, type(exc).__name__, str(exc)[:200]))
+        if st.faults == 1:
+            LOG.warning("entrant %s: %s while handling a %s; the entrant "
+                        "fails closed", st.cfg.id, type(exc).__name__, where,
+                        exc_info=exc)
 
     def _clock(self, now: int) -> None:
         if now < self.now:
@@ -1107,7 +1193,8 @@ class RaceServer:
     def _uplink_silent(self, st, r: SessionRecord, now: int) -> bool:
         code = r.vs.t_at(r.vs.b) if r.vs.state == "active" and \
             r.vs.b is not None else r.requested_t
-        quiet = 2 * pv.T_CODE_SECONDS[code] + self.p.line_silence_margin_s
+        quiet = self.p.line_silence_t_multiple * pv.T_CODE_SECONDS[code] + \
+            self.p.line_silence_margin_s
         return st.rx_at is None or now - st.rx_at > quiet * US
 
     def _decisive_t(self, now: int) -> int | None:
@@ -1121,7 +1208,11 @@ class RaceServer:
     def poll(self, now: int) -> None:
         self._clock(now)
         for st in self.entrants.values():
-            self._poll_entrant(st, now)
+            # R175: one entrant's exception never stops the others' timers.
+            try:
+                self._poll_entrant(st, now)
+            except Exception as exc:      # noqa: BLE001 (R175)
+                self._fault(st, now, "poll", exc)
 
     def _poll_entrant(self, st: EntrantState, now: int) -> None:
         for r in st.sessions:
@@ -1181,7 +1272,12 @@ class RaceServer:
             st.no_provenance = False
             st.probes = 0
             st.probe_at = None
+            st.cert_checks = 0                # R182: a new fetch window
         if not st.cert_wanted or st.no_provenance or st.left:
+            return
+        if st.cert_failed_since is not None and \
+                now - st.cert_failed_since >= self.p.object_timeout_s * US:
+            self._cert_unavailable(st, now)
             return
         if st.obj_req is not None and st.obj_req.purpose != "cert":
             return
@@ -1230,6 +1326,12 @@ class RaceServer:
         except pv.MalformedError:
             st.stats["cert_malformed"] += 1
             return
+        if st.cert_checks >= self.p.cert_checks_per_fetch:
+            # R182: at most this many chain checks per fetch window; later
+            # objects are dropped unchecked (the fetch timeout ends it).
+            st.stats["cert_unchecked"] += 1
+            return
+        st.cert_checks += 1
         chain = self.trust.check_chain(obj, self.race.unix_s(now),
                                        serving=st.cfg.channel.channel_id())
         st.certs_seen.append((now, obj, chain))
@@ -1240,13 +1342,46 @@ class RaceServer:
             st.obj_req.done = True
             st.obj_req = None
         st.probes = 0
+        if not chain.accepted and not self._cert_genuine(cert):
+            # R177: a certificate that is not the genuine object (no batch
+            # we hold for its claimed issuer verifies it: a forgery, a
+            # corrupted or mixed frame) is a failed fetch: discarded and
+            # fetched again, given up only on the fetch timeout.
+            st.stats["cert_failed"] += 1
+            if st.cert_failed_since is None:
+                st.cert_failed_since = now
+            return
+        st.cert_failed_since = None
         if not chain.accepted:
+            why = "certificate rejected: " + ",".join(chain.reasons)
+            if not self._cert_proven(st, cert):
+                # R181: a genuine refusal is final only once an opening
+                # statement has verified under that certificate's key (a
+                # recorded certificate of another device proves nothing
+                # about this channel). Until then: as a failed fetch, the
+                # kept certificate if there is one, else re-probed under
+                # R98.
+                st.cert_refused_unproven = why
+                st.stats["cert_refused_unproven"] += 1
+                st.note(now, "certificate refused, not proven", why)
+                if st.cert is not None:
+                    st.cert_wanted = False
+                else:
+                    st.no_provenance = True
+                    st.no_provenance_at = now
+                return
+            # R177, R181: final. It stops new sessions; it never marks
+            # sessions already verified.
             st.cert_wanted = False
-            st.refused = "certificate rejected: " + ",".join(chain.reasons)
+            st.cert_refused = why
+            st.refused_after_verified = any(
+                r.vs.opening is not None for r in st.sessions)
             return
         old = st.cert
         st.cert, st.cert_bytes, st.chain = cert, obj, chain
         st.cert_wanted = False
+        st.cert_refused_unproven = None
+        st.cert_checks = 0
         if old is not None and old.public_key != cert.public_key:
             st.note(now, "device key changed", pv.key_fingerprint(
                 cert.public_key).hex())
@@ -1255,6 +1390,49 @@ class RaceServer:
         for r in st.sessions:
             if r.vs.state == "opening" and r.opening_obj is not None:
                 self._reverify_opening(st, r, now)
+
+    def _cert_proven(self, st: EntrantState, cert: pv.Certificate) -> bool:
+        """R181: an opening statement of one of our sessions verifies under
+        this certificate's key (bound to that open's verifier key and
+        context hash)."""
+        serving = st.cfg.channel.channel_id()
+        for r in st.sessions:
+            if r.opening_obj is None:
+                continue
+            res = trust.check_statement(
+                cert, serving, pv.STATEMENT_OPEN, r.opening_obj,
+                verifier_pub_xy=r.vs.verifier_xy,
+                context_hash=r.vs.context_hash)
+            if res.valid:
+                return True
+        return False
+
+    def _cert_genuine(self, cert: pv.Certificate) -> bool:
+        """R177: a decodable certificate whose signature verifies under a
+        batch certificate we hold for its claimed issuer."""
+        return any(pv.key_id(b.public_key) == cert.issuer_key_id and
+                   cert.verify(b.public_key)
+                   for b in getattr(self.trust, "batches", ()))
+
+    def _cert_unavailable(self, st: EntrantState, now: int) -> None:
+        """R177: a certificate fetch that only ever failed, given up at
+        the fetch timeout: "certificate unavailable", as an absent
+        certificate. With no kept certificate that is "no provenance"
+        (re-probed under R98); with a kept one, its sessions go on under
+        it (a new open is verified under it again)."""
+        st.cert_failed_since = None
+        st.cert_wanted = False
+        st.probes = 0
+        st.probe_at = None
+        if st.obj_req is not None and st.obj_req.purpose == "cert":
+            st.obj_req = None
+        st.stats["cert_unavailable"] += 1
+        st.note(now, "certificate unavailable")
+        if st.cert is None:
+            st.cert_wanted = True
+            st.no_provenance = True
+            st.no_provenance_standing = True
+            st.no_provenance_at = now
 
     def _reverify_opening(self, st, r: SessionRecord, now: int) -> None:
         old = r.vs
@@ -1286,7 +1464,7 @@ class RaceServer:
             return
         opening = [r for r in st.sessions
                    if r.vs.state == "opening" and r.ended is None]
-        if opening and (len(opening) >= 3 or any(
+        if opening and (len(opening) >= self.p.opens_in_flight_max or any(
                 now < r.__dict__.get("open_paced_until", U32 * US)
                 for r in opening)):
             return              # an open still runs, or its retry is paced
@@ -1392,6 +1570,7 @@ class RaceServer:
                                     context_hash=r.vs.context_hash)
         if trust.R_SIGNATURE in res.reasons and not st.cert_wanted:
             st.cert_wanted = True
+            st.cert_checks = 0                # R182: a new fetch window
             st.probes = 0
             st.probe_at = None
             if st.obj_req is r.open_req:
@@ -1424,7 +1603,7 @@ class RaceServer:
         if standing and self.trust.competition and \
                 not self.p.accept_standing_vouch:
             r.refused = "standing vouch bit %s" % standing
-            st.refused = r.refused
+            st.vouch_refused = r.refused
             r.close_wanted = now
             st.want_sessions = 0
         st.note(now, "opened", (r.vs.slot, r.vs.opening.t_code))
@@ -1515,6 +1694,14 @@ class RaceServer:
                 return
             self._status(st, status, now)
             return
+        # R175: a frame no defined object can hold (an index past the
+        # kind's largest object, or a frame 0 whose kind, subtype and
+        # length are not a defined object) is dropped like any
+        # unauthenticated frame, never kept in a partial.
+        if f.index >= MAX_FRAMES.get(f.kind, 0) or \
+                (f.index == 0 and header_count(f.kind, f.data) is None):
+            st.stats["response_frame_undefined"] += 1
+            return
         key = (f.kind, f.toggle)
         done = st.completed.get(key)
         if done is not None and done.get(f.index) == f.data:
@@ -1587,11 +1774,17 @@ class RaceServer:
         when the last frame was seen, or after a quiet spell; at most the
         RESEND cap. An object the device no longer holds is requested again
         (a slow relay: the RESEND came back after the hold)."""
-        min_wait = max(self.p.resend_gap_s * US, 2 * st.rt_us + 2 * US)
+        min_wait = max(self.p.resend_gap_s * US,
+                       self.p.retry_floor_us(st.rt_us))
         for key, p in list(st.partials.items()):
             if p.lost:
                 continue
             count = p.count(self._expect(st, p))
+            if count is None or count > RESEND_MASK_FRAMES:
+                # R175: never a RESEND naming a frame the mask cannot hold.
+                st.stats["object_malformed"] += 1
+                del st.partials[key]
+                continue
             missing = p.missing(count)
             if not missing:
                 continue
@@ -1606,7 +1799,7 @@ class RaceServer:
             # Use the 1a provisional bounds and fall back to the gap floor
             # until three advancing frames give at least two intervals.
             interval = self.p.resend_gap_s * US
-            if p.first_pass_frames >= 3:
+            if p.first_pass_frames >= self.p.resend_estimate_frames:
                 interval = (p.first_pass_at - p.first_seen) / (
                     p.first_pass_frames - 1)
             interval = min(max(interval, self.p.resend_interval_min_s * US),
@@ -1617,11 +1810,13 @@ class RaceServer:
                        self.p.resend_tail_intervals * interval)
             if p.last_resend is not None:
                 drain_interval = max(interval, p.resend_interval_us)
-                drain = (p.resend_queued + 1) * drain_interval + 2 * st.rt_us
+                drain = (p.resend_queued + 1) * drain_interval + \
+                    self.p.resend_drain_round_trips * st.rt_us
                 if now - p.last_resend < drain or \
                         now - max(p.last_resend, p.last_seen) < min_wait:
                     continue
-            early = p.resends == 0 and behind and last - behind[0] >= 2
+            early = p.resends == 0 and behind and \
+                last - behind[0] >= self.p.resend_early_lead_frames
             tail_due = quiet >= tail
             gap_due = quiet >= gap and (behind or last == count - 1
                                         or not p.parts)
@@ -1639,7 +1834,8 @@ class RaceServer:
                 continue
             if not (early or gap_due or tail_due):
                 continue
-            if quiet >= self.p.object_timeout_s * US + 2 * st.rt_us and \
+            if quiet >= self.p.object_timeout_s * US + \
+                    self.p.resend_drain_round_trips * st.rt_us and \
                     not (p.kind == pv.KIND_CLOSE and
                          self._close_fetch_open(st, now)):
                 self._object_lost(st, p, now, "no frame")
@@ -1745,7 +1941,8 @@ class RaceServer:
             for r in st.sessions:
                 if r.vs.state == "opening" and r.ended is None:
                     self._abandon_opening(st, r, now, "opening statement "
-                                          "lost (%s)" % why, retry_s=2)
+                                          "lost (%s)" % why,
+                                          retry_s=self.p.open_lost_retry_s)
                     return
                 f = r.vs.fetch_inflight
                 if f is not None:
@@ -1777,15 +1974,17 @@ class RaceServer:
                     # stays open until its own timeout.
                     r.open_paced_until = now + int(
                         (self.p.open_retry_s if wait is None
-                         else max(wait, 2)) * US)
+                         else max(wait, self.p.status_open_wait_min_s))
+                        * US)
                     if st.obj_req is req:
                         st.obj_req = None
         elif op == pv.OP_GET_STATEMENT and req.purpose == "fetch":
-            st.fetch_after = now + (wait if wait is not None else 3) * US
+            st.fetch_after = now + (wait if wait is not None
+                                    else self.p.status_fetch_wait_s) * US
         elif op == pv.OP_GET_CERT and req.purpose == "cert":
             if st.obj_req is req:
                 st.obj_req = None
-            st.probe_at = now + ((wait or 3) * US) - \
+            st.probe_at = now + ((wait or self.p.status_cert_wait_s) * US) - \
                 int(self.p.probe_gap_s * US)
         elif op == pv.OP_RESEND:
             key = getattr(req, "partial", None)
@@ -1813,6 +2012,15 @@ class RaceServer:
                     p.held_slot ^= 1             # try the other slot once
                     p.other_tried = True
                     return
+            # Phase B audit LOW: a status is unauthenticated (12.3.5, R97),
+            # so for a certificate or statement it never jumps the partial
+            # to its RESEND cap (a forged status would end the repair
+            # early); the cap and the object timeout still bound it. A
+            # close past its device-hold bound keeps the jump.
+            if p.kind != pv.KIND_CLOSE:
+                return
+            if s.status == pv.STATUS_NOT_SUPPORTED and \
+                    s.detail == pv.DETAIL_NOT_HELD:
                 p.resends = max(p.resends, self._cap(p))
             elif s.status == pv.STATUS_RATE_LIMITED and s.detail == 255:
                 p.resends = max(p.resends, self._cap(p))
@@ -1964,7 +2172,7 @@ class RaceServer:
         if vs.state == "opening":
             if now - r.created > (self.p.object_timeout_s +
                                   self.p.open_timeout_extra_s) * US + \
-                    4 * st.rt_us and not any(
+                    self.p.open_timeout_round_trips * st.rt_us and not any(
                         p.kind == pv.KIND_STATEMENT and not p.lost
                         for p in st.partials.values()):
                 self._abandon_opening(st, r, now, "no opening statement")
@@ -1982,7 +2190,7 @@ class RaceServer:
             if vs.confirmed >= counter:
                 r.ka_wait = None
             elif now - at > max(self.p.echo_retry_s * US,
-                                2 * st.rt_us + 2 * US):
+                                self.p.retry_floor_us(st.rt_us)):
                 p = vs.pending_frame()
                 if n < self.p.echo_retries and p is not None and \
                         p.counter == counter:
@@ -2039,7 +2247,8 @@ class RaceServer:
             p = vs.pending_frame()
             if p is not None and p.kind == "set_t" and r.set_t_at is not None \
                     and now - r.set_t_at > max(self.p.echo_retry_s * US,
-                                               2 * st.rt_us + 2 * US):
+                                               self.p.retry_floor_us(
+                                                   st.rt_us)):
                 self._ctl(st, r, vs.repeat(p.counter, now), "ctl", now)
                 r.set_t_at = now
             return
@@ -2097,7 +2306,8 @@ class RaceServer:
             echo = vs.close_counter in vs.echo_time
             if not (echo and vs.final is not None) and \
                     now - r.close_repeat_at > max(self.p.close_retry_s * US,
-                                                  2 * st.rt_us + 2 * US) and \
+                                                  self.p.retry_floor_us(
+                                                      st.rt_us)) and \
                     now - r.close_verified_at < self.p.settle_s * US:
                 # A duplicate close re-sends the stored echo and final page
                 # (12.1.10 rule 3): pull a lost one inside the R86 wait.
@@ -2115,7 +2325,8 @@ class RaceServer:
                 vs.pending_frame() is not None and \
                 vs.pending_frame().counter == vs.close_counter and \
                 now - r.close_repeat_at > max(self.p.close_retry_s * US,
-                                              2 * st.rt_us + 2 * US):
+                                              self.p.retry_floor_us(
+                                                  st.rt_us)):
             self._ctl(st, r, vs.repeat(vs.close_counter, now), "ctl", now)
             r.close_repeat_at = now
 
@@ -2493,7 +2704,7 @@ class _Judge:
         lo_gap = first.place("lo") - last.place("hi")
         hi_gap = first.place("hi") - last.place("lo")
         slack = _ceil_div(self.p.verifier.drift_ppm * max(abs(hi_gap), dev),
-                          US) + US
+                          US) + self.p.consistency_slack_s * US
         if not lo_gap - slack <= dev <= hi_gap + slack:
             return "tick inconsistent with the mapping"
         gap_c64 = first.d - last.d
@@ -2576,6 +2787,19 @@ class _Judge:
             if lo is not None and lo >= t:
                 return i
         return None
+
+    def start_before(self, pts, t, y) -> int | None:
+        """The near point of the interval holding line t whose far point
+        is y (first_after): the last point certainly before t, or (R180)
+        when there is none, the placed point just before y, which is
+        ambiguous about t (lo < t < hi). Its interval to y is the line's
+        straddle, never race time left unjudged."""
+        x = self.last_before(pts, t)
+        if x is None and y is not None and y > 0:
+            q = pts[y - 1]
+            if q.place("lo") is not None and q.place("hi") is not None:
+                return y - 1
+        return x
 
     # ── settings (12.2.4, 12.2.7, R54) ───────────────────────────────────
 
@@ -2775,7 +2999,8 @@ class _Judge:
         full["allow_hold"] = hold_for_spv
         s0, e0 = 0, len(pts_all) - 1
         if a is not None:
-            x, y = self.last_before(pts_all, a), self.first_after(pts_all, a)
+            y = self.first_after(pts_all, a)
+            x = self.start_before(pts_all, a, y)
             if y is None:
                 return full
             s0 = y
@@ -3111,6 +3336,10 @@ class _Judge:
                 "_pa": pa, "_pb": pb, "_e": e, "_tol": tol, "_sc": {},
                 "bound_s": self.straddle_bound(line, self.t_code_at(pts, k)),
                 "_bridge": any(q.kind == "bridge" for q in pts[i + 1:k + 1]),
+                # R180: a start straddle whose near point is not certainly
+                # before the gun (R183: its race side starts at that point).
+                "_ambiguous": name == "start" and
+                pa.place("hi") is not None and pa.place("hi") > line,
                 "_wide": None in us or max(us) > p.resolution_u_s * US}
 
     def straddle_bound(self, line, t_code) -> float:
@@ -3125,7 +3354,8 @@ class _Judge:
         if line != self.race_span()[1]:
             return p.boundary_resolution_s
         return min(p.boundary_resolution_s,
-                   2 * pv.T_CODE_SECONDS[t_code] + p.dense_finish_margin_s)
+                   p.dense_finish_t_multiple * pv.T_CODE_SECONDS[t_code] +
+                   p.dense_finish_margin_s)
 
     def own_offsets(self, bd) -> list:
         """The line-side point's own mapping offsets: used only when the
@@ -3140,10 +3370,15 @@ class _Judge:
         """The straddle's race side at offset o: from the line to the first
         point inside the race (start), or from the last point inside the
         race to the line (finish). A window meeting the line at the same
-        offset starts or ends exactly there (R113)."""
+        offset starts or ends exactly there (R113). R183: when the near
+        point is ambiguous about the gun (R180), the race side starts at
+        max(gun, the near point placed at o); the time before it is
+        already uncovered (R180 coverage)."""
         j = o * US_PER_C64
         if bd["line"] == "start":
             a0, b0 = bd["at"], bd["_pb"].d * US_PER_C64 + j
+            if bd.get("_ambiguous"):
+                a0 = max(a0, bd["_pa"].d * US_PER_C64 + j)
         else:
             a0, b0 = bd["_pa"].d * US_PER_C64 + j, bd["at"]
         return a0, max(a0, b0)
@@ -3154,12 +3389,21 @@ class _Judge:
             sc[o] = self.trace.energy(*self.side_span(bd, o))
         return sc[o]
 
+    def side_cap(self, bd, o) -> float:
+        """R179: the most scored energy the race side can hold at offset o,
+        `boundary_ceiling_w` over its seconds (a physical ceiling, far
+        above an honest start spike)."""
+        a0, b0 = self.side_span(bd, o)
+        return self.p.boundary_ceiling_w * (b0 - a0) / US
+
     def side_excess(self, bd, offs) -> dict:
         """R113: per offset, the race-side scored energy above the
-        straddle's verified total (far-side energy is never counted, R94).
-        R101: with u above the bound, the largest over the offsets, at
-        every offset (fails closed on a rider-controlled u)."""
-        ex = {o: max(0.0, self.side_scored(bd, o) - bd["_e"]) for o in offs}
+        straddle's verified total (far-side energy is never counted, R94),
+        or above the R179 ceiling where that is lower. R101: with u above
+        the bound, the largest over the offsets, at every offset (fails
+        closed on a rider-controlled u)."""
+        ex = {o: max(0.0, self.side_scored(bd, o) -
+                     min(bd["_e"], self.side_cap(bd, o))) for o in offs}
         if bd["_wide"] and ex:
             top = max(ex.values())
             ex = {o: top for o in ex}
@@ -3187,8 +3431,11 @@ class _Judge:
             return set()
         e, tol = bd["_e"], bd["_tol"]
         sc = {o: self.side_scored(bd, o) for o in offs}
+        # R179: race-side scored energy above the ceiling over the race
+        # side's seconds is a mismatch at that offset.
         passing = set() if emptied else \
-            {o for o, v in sc.items() if v <= e + tol}
+            {o for o, v in sc.items()
+             if v <= e + tol and v <= self.side_cap(bd, o)}
         ex = self.side_excess(bd, offs)
         bd["race_side_scored_j"] = round(min(sc.values()), 1)
         bd["race_side_scored_range_j"] = [round(min(sc.values()), 1),
@@ -3440,7 +3687,7 @@ class _Judge:
         if i is None or k is None or k <= i:
             row.update({"verdict": V_NOT_COVERED, "i": None})
             return row
-        ib, ka = self.last_before(pts, x), self.first_after(pts, y)
+        ib, ka = self.start_before(pts, x, i), self.first_after(pts, y)
         sub = dict(ctx)
         sub["boundaries"] = []
         # R113, R120: the span and its straddles are judged at the chain's
@@ -3485,11 +3732,12 @@ class _Judge:
             if dec:
                 t_s = pv.T_CODE_SECONDS[t_code if t_code is not None
                                         else self.t_code_at(pts, hi_)]
-                if bd["seconds"] > 2 * t_s and bd["verdict"] in (
+                mult = self.p.decisive_straddle_t_multiple
+                if bd["seconds"] > mult * t_s and bd["verdict"] in (
                         V_VERIFIED, V_LATE, V_UNVERIFIED_SOURCE):
                     bd["verdict"] = V_RESOLUTION
-                    bd["cause"] = ("boundary: a %.0f s straddle, over 2 x "
-                                   "T (%g s)" % (bd["seconds"], t_s))
+                    bd["cause"] = ("boundary: a %.0f s straddle, over %g x "
+                                   "T (%g s)" % (bd["seconds"], mult, t_s))
             bds.append(_public(bd))
         win.update(row)
         win["i"], win["k"] = i, k
@@ -3715,26 +3963,39 @@ class _Judge:
         the eligibility threshold the ride is "not verified: coverage
         insufficient". A chain covers only what it covers for certain:
         from its first point's latest placement to its last point's
-        earliest (R92)."""
+        earliest (R92). R180: a chain with no point certainly before the
+        gun covers from the first point certainly after it (an ambiguous
+        first point covers nothing in the race), so that time counts in
+        the R176 budget."""
         a, b = self.race_span()
         spans = []
         for c in chains:
-            x, y = c.points[0].place("hi"), c.points[-1].place("lo")
+            first = c.points[0]
+            if a is not None and self.last_before(c.points, a) is None:
+                y0 = self.first_after(c.points, a)
+                first = None if y0 is None else c.points[y0]
+            x = None if first is None else first.place("hi")
+            y = c.points[-1].place("lo")
             if x is not None and y is not None and y > x:
                 spans.append([x, y])
         if a is None:
             return {"race_s": None, "spans": spans}
         end = b if b is not None else self.now
-        cov, cur = 0, a
+        cov, cur, uncovered = 0, a, []
         for x, y in sorted(spans):
             x, y = max(x, cur), min(y, end)
             if y > x:
+                if x > cur:
+                    uncovered.append([cur, x])
                 cov += y - x
                 cur = y
+        if end > cur:
+            uncovered.append([cur, end])
         race_us = max(0, end - a)
         nc = max(0, race_us - cov)
         return {"race_s": race_us / US, "covered_s": cov / US,
                 "not_covered_s": nc / US, "spans": spans,
+                "uncovered": uncovered,
                 "insufficient": nc >= self.p.eligibility_threshold_s * US}
 
     def power_curve(self, chains, settings_by_chain) -> dict:
@@ -4076,22 +4337,45 @@ class _Judge:
                                       for lo, hi in settings_spans)
         gap_spans = self.long_gap_spans(chains, a, b)
         long_gap_s = self.excluded_seconds(gap_spans)
+        # R176: uncovered race time, settings-excluded time and long-gap
+        # excluded time share ONE budget against the eligibility
+        # threshold, as a union in race time (no time counted twice).
+        uncovered_spans = [tuple(x) for x in cov.get("uncovered", ())]
         combined_excluded_s = unplaced_s + self.excluded_seconds(
-            settings_spans + gap_spans)
+            settings_spans + gap_spans + uncovered_spans)
         cov["long_gap_excluded_s"] = round(long_gap_s, 3)
-        if long_gap_s and combined_excluded_s >= p.eligibility_threshold_s:
+        over = combined_excluded_s >= p.eligibility_threshold_s
+        if over and long_gap_s:
             race_reasons.append("long gaps: excluded time")
+        elif over and not cov.get("insufficient") and \
+                excluded_s < p.eligibility_threshold_s:
+            race_reasons.append("excluded time: not covered and settings")
         fields_out = [f for sv in settings for f in sv["fields"]]
         flags = self.flags(chains)
         chain_reasons = self.chain_reasons(chains, revoked, flags)
+        if not chains:
+            # R183: a ride with no verified session names why, never an
+            # empty reason list; an unproven certificate refusal (R181)
+            # is named when it is the blocker.
+            if st.cert_refused_unproven:
+                chain_reasons.append("certificate refused (unproven)")
+            race_reasons.append("no verified session")
         cal = self.calibration()
         settings_reasons = []
         if fields_out:
             settings_reasons.append("energy agrees, settings ineligible")
         if excluded_s >= p.eligibility_threshold_s:
             settings_reasons.append("settings ineligible: excluded time")
-        if st.refused:
-            settings_reasons.append("refused: %s" % st.refused)
+        if st.cert_refused and not st.refused_after_verified:
+            # R177: a later refusal stops new sessions; it never marks
+            # sessions already verified.
+            settings_reasons.append("refused: %s" % st.cert_refused)
+        if st.vouch_refused:
+            # R182: shown beside a certificate refusal, never masked by it.
+            settings_reasons.append("refused: %s" % st.vouch_refused)
+        if st.faults:
+            # R175: an exception while serving this entrant fails closed.
+            race_reasons.append("server fault while serving this entrant")
         if any(x["eligibility"] == "ineligible" for x in cal["sessions"]):
             settings_reasons.append("calibration ineligible")
         # R148: a session covering race time with no verified signed close
@@ -4253,7 +4537,12 @@ class _Judge:
             "provenance": {"verdict": V_NO_PROVENANCE
                            if st.no_provenance_standing else None,
                            "at": st.no_provenance_at
-                           if st.no_provenance_standing else None},
+                           if st.no_provenance_standing else None,
+                           # R181, R182: refusals, kept apart.
+                           "certificate_refused": st.cert_refused,
+                           "certificate_refused_unproven":
+                           st.cert_refused_unproven,
+                           "vouch_refused": st.vouch_refused},
             "coverage": cov,
             "energy_coverage": self.energy_coverage(),
             "calibration": cal,

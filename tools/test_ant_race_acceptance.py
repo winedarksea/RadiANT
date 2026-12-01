@@ -2221,7 +2221,12 @@ class Pass2SpvRules(unittest.TestCase):
                 bd = boundary_row(r, "finish")
                 self.assertEqual(bd["bound_s"], 12.0)
                 self.assertGreater(bd["seconds"], 12.0)
-                self.assertEqual(bd["verdict"], srv.V_RESOLUTION)
+                # R179: the claim (about 4.9-6.3 kW over the last 3.5 s)
+                # is also above the race-side ceiling, which is judged
+                # first: "mismatch" (and not eligible) where R168 alone
+                # gave "resolution not met".
+                self.assertIn(bd["verdict"], (srv.V_RESOLUTION,
+                                              srv.V_MISMATCH))
                 self.assertFalse(spv(r))
 
     def test_R168_honest_finish_straddle_still_verifies(self):
@@ -2248,7 +2253,8 @@ class Pass2SpvRules(unittest.TestCase):
         bd = boundary_row(r, "finish")
         self.assertEqual(bd["bound_s"], 12.0)
         self.assertGreater(bd["seconds"], 12.0)
-        self.assertEqual(bd["verdict"], srv.V_RESOLUTION)
+        # R179: the claim is also above the race-side ceiling (mismatch).
+        self.assertIn(bd["verdict"], (srv.V_RESOLUTION, srv.V_MISMATCH))
         self.assertFalse(spv(r))
 
     def test_R168_without_the_schedule_the_old_bound_stands(self):

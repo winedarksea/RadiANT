@@ -596,7 +596,11 @@ class TestSlowRelay(Base):
         # The RESEND reached the device after its hold: "object not held",
         # the open is abandoned (no charge) and a new one succeeds.
         self.assertEqual(st.stats["objects_lost"], 1, st.notes)
-        self.assertEqual(st.stats["status_2"], 1)
+        # Phase B audit LOW: the unauthenticated NOT_HELD no longer jumps
+        # the statement to its RESEND cap; the server spends its RESENDs
+        # (each answered NOT_HELD) and the object timeout ends the open,
+        # about 128 s later than the jump did on this 34 s round trip.
+        self.assertGreaterEqual(st.stats["status_2"], 1)
         self.assertEqual(len(st.sessions), 2)
         active = [r for r in st.sessions if r.vs.state == "active"]
         self.assertTrue(active, st.notes)
