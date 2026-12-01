@@ -17,14 +17,51 @@ import json
 import os
 import sys
 import unittest
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ant_provenance as pv  # noqa: E402
 import ant_race_server as srv  # noqa: E402
 import ant_race_sim as sim  # noqa: E402
+import test_ant_race_acceptance as A  # noqa: E402
 
 US = srv.US
+# Legacy pages: the relay passes these up-link whatever it withholds.
+LEGACY = (0x10, 0x19, 0x11, 0x12, 0x50, 0x51)
+
+
+def S(t_s: float) -> int:
+    """Server time of world second t_s."""
+    return sim.server_us(sim.counts(t_s))
+
+
+def set_feed(samples, a_us, b_us, *, watts=None, add_w=0.0):
+    """Scored samples with [a_us, b_us) set to `watts` (or raised by
+    `add_w`) and marked fresh."""
+    out = []
+    for t0, t1, w_, fr, ch in samples:
+        if t1 <= a_us or t0 >= b_us:
+            out.append((t0, t1, w_, fr, ch))
+            continue
+        if t0 < a_us:
+            out.append((t0, a_us, w_, fr, ch))
+        nw = watts if watts is not None else max(0, w_ + add_w)
+        out.append((max(t0, a_us), min(t1, b_us), nw, True, ch))
+        if t1 > b_us:
+            out.append((b_us, t1, w_, fr, ch))
+    return out
+
+
+def edited_receipt(w, fn, eid="A"):
+    """The receipt with the scored feed edited by fn (restored after)."""
+    fs = w.entrant(eid).feed
+    keep = fs.samples
+    fs.samples = fn(list(keep))
+    try:
+        return w.receipt(eid)
+    finally:
+        fs.samples = keep
 
 
 # ── H1 / R175: one malformed page stops polling other entrants ─────────────
@@ -363,6 +400,105 @@ class M1CertificateRefusal(unittest.TestCase):
         rc = s.receipt("A", now)
         self.assertTrue([x for x in rc["eligibility"]["settings"]
                          if x.startswith("refused")])
+
+
+# ── H2 / R176: separate budgets (residue 2, pass 2 F2) ─────────────────────
+
+
+class H2OneExcludedTimeBudget(unittest.TestCase):
+    """Audit H2 (reproducers p01, p02): uncovered race time, excluded
+    settings time and long-gap excluded time each had their own 300 s
+    budget, so one eligible ride could hold a 280 s start hole and a 291 s
+    interior gap (p01 d), or the hole and a 288 s unreported epoch (p02 b),
+    with x1.7 to x2.6 scored energy. R176: one budget, no time counted
+    twice; require_verified_start keeps its default."""
+
+    GUN, FIN = 120.0, 1320.0
+
+    def hole_ride(self, t0=336.0, gap=None):
+        """The relay passes no provenance page before t0 (the first
+        session opens after the gun: a start hole) and drops every
+        checkpoint in `gap`."""
+        def pred(t, p):
+            if t0 is not None and t < t0 and p[0] not in LEGACY:
+                return True
+            return bool(gap and gap[0] <= t < gap[1] and
+                        A.is_checkpoint(p))
+        spec = A.rider("A", power=lambda t: 250,
+                       up={"tamper": A.drop_up(pred)})
+        return A.ride([spec], gun=self.GUN, finish=self.FIN, tail=400)
+
+    def test_R176_start_hole_and_interior_gap_share_one_budget(self):
+        r = self.hole_ride(gap=(700, 972)).receipt("A")
+        cov = r["coverage"]
+        self.assertGreater(cov["not_covered_s"], 270)
+        self.assertLess(cov["not_covered_s"], 300)
+        self.assertGreater(cov["long_gap_excluded_s"], 280)
+        self.assertLess(cov["long_gap_excluded_s"], 300)
+        self.assertGreaterEqual(r["eligibility"]["excluded_s"], 300)
+        self.assertIn("long gaps: excluded time", r["eligibility"]["race"])
+        self.assertFalse(r["eligibility"]["eligible"])
+
+    def test_R176_start_hole_alone_under_the_threshold_stays_eligible(self):
+        """The residual R176 leaves: a 280 s hole alone is under the one
+        budget (SPV stays false: "not covered")."""
+        r = self.hole_ride().receipt("A")
+        self.assertAlmostEqual(r["eligibility"]["excluded_s"],
+                               r["coverage"]["not_covered_s"], delta=0.01)
+        self.assertTrue(r["eligibility"]["eligible"], r["eligibility"])
+        self.assertFalse(r["origin"]["scored_power_verified"])
+
+    def test_R176_start_hole_and_unreported_epoch_share_one_budget(self):
+        """p02 b: a 280 s start hole, then 275 s under an unreported x2
+        gain epoch (statement fetches withheld, gain restored)."""
+        blip = (700.5, 975.5)
+        fin = 1620.0
+
+        def power(t):
+            return 500 if blip[0] <= t < blip[1] else 250
+
+        def up(t, p):
+            return t < 336 and p[0] not in LEGACY
+
+        def down(t, f):
+            return (blip[0] - 1 <= t < blip[1] and f[0] == pv.PAGE_TRANSFER
+                    and f[2] >> 4 == pv.OP_GET_STATEMENT)
+
+        def setup(w):
+            r = w.riders["A"]
+            w.at_time(blip[0], lambda: r.device.change(
+                r.device_at(), left_gain=20000))
+            w.at_time(blip[1], lambda: r.device.change(
+                r.device_at(), left_gain=10000))
+        spec = A.rider("A", power=power, up={"tamper": A.drop_up(up)},
+                       down={"tamper": A.drop_down(down)})
+        r = A.ride([spec], gun=self.GUN, finish=fin, tail=400,
+                   setup=setup).receipt("A")
+        nc = r["coverage"]["not_covered_s"]
+        settings_s = r["settings"]["excluded_s"]
+        self.assertLess(nc, 300)
+        self.assertLess(settings_s, 300)
+        self.assertEqual(r["coverage"]["long_gap_excluded_s"], 0)
+        # Disjoint here: the union is the sum.
+        self.assertAlmostEqual(r["eligibility"]["excluded_s"],
+                               nc + settings_s, delta=1.0)
+        self.assertIn("excluded time: not covered and settings",
+                      r["eligibility"]["race"])
+        self.assertFalse(r["eligibility"]["eligible"])
+
+    def test_R176_no_time_counted_twice(self):
+        """Overlapping spans (a settings span inside uncovered time, a gap
+        meeting it) are a union in race time."""
+        spans = [(0, 100 * US), (50 * US, 150 * US), (140 * US, 160 * US),
+                 (200 * US, 210 * US)]
+        self.assertEqual(srv._Judge.excluded_seconds(spans), 170.0)
+
+    def test_R176_uncovered_spans_sum_to_not_covered(self):
+        r = self.hole_ride(gap=(700, 972)).receipt("A")
+        cov = r["coverage"]
+        self.assertAlmostEqual(
+            sum(y - x for x, y in cov["uncovered"]) / US,
+            cov["not_covered_s"], delta=1e-6)
 
 
 if __name__ == "__main__":

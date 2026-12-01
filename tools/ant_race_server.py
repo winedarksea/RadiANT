@@ -3829,16 +3829,21 @@ class _Judge:
         if a is None:
             return {"race_s": None, "spans": spans}
         end = b if b is not None else self.now
-        cov, cur = 0, a
+        cov, cur, uncovered = 0, a, []
         for x, y in sorted(spans):
             x, y = max(x, cur), min(y, end)
             if y > x:
+                if x > cur:
+                    uncovered.append([cur, x])
                 cov += y - x
                 cur = y
+        if end > cur:
+            uncovered.append([cur, end])
         race_us = max(0, end - a)
         nc = max(0, race_us - cov)
         return {"race_s": race_us / US, "covered_s": cov / US,
                 "not_covered_s": nc / US, "spans": spans,
+                "uncovered": uncovered,
                 "insufficient": nc >= self.p.eligibility_threshold_s * US}
 
     def power_curve(self, chains, settings_by_chain) -> dict:
@@ -4180,11 +4185,19 @@ class _Judge:
                                       for lo, hi in settings_spans)
         gap_spans = self.long_gap_spans(chains, a, b)
         long_gap_s = self.excluded_seconds(gap_spans)
+        # R176: uncovered race time, settings-excluded time and long-gap
+        # excluded time share ONE budget against the eligibility
+        # threshold, as a union in race time (no time counted twice).
+        uncovered_spans = [tuple(x) for x in cov.get("uncovered", ())]
         combined_excluded_s = unplaced_s + self.excluded_seconds(
-            settings_spans + gap_spans)
+            settings_spans + gap_spans + uncovered_spans)
         cov["long_gap_excluded_s"] = round(long_gap_s, 3)
-        if long_gap_s and combined_excluded_s >= p.eligibility_threshold_s:
+        over = combined_excluded_s >= p.eligibility_threshold_s
+        if over and long_gap_s:
             race_reasons.append("long gaps: excluded time")
+        elif over and not cov.get("insufficient") and \
+                excluded_s < p.eligibility_threshold_s:
+            race_reasons.append("excluded time: not covered and settings")
         fields_out = [f for sv in settings for f in sv["fields"]]
         flags = self.flags(chains)
         chain_reasons = self.chain_reasons(chains, revoked, flags)
