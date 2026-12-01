@@ -1917,6 +1917,15 @@ class RaceServer:
                     p.held_slot ^= 1             # try the other slot once
                     p.other_tried = True
                     return
+            # Phase B audit LOW: a status is unauthenticated (12.3.5, R97),
+            # so for a certificate or statement it never jumps the partial
+            # to its RESEND cap (a forged status would end the repair
+            # early); the cap and the object timeout still bound it. A
+            # close past its device-hold bound keeps the jump.
+            if p.kind != pv.KIND_CLOSE:
+                return
+            if s.status == pv.STATUS_NOT_SUPPORTED and \
+                    s.detail == pv.DETAIL_NOT_HELD:
                 p.resends = max(p.resends, self._cap(p))
             elif s.status == pv.STATUS_RATE_LIMITED and s.detail == 255:
                 p.resends = max(p.resends, self._cap(p))
