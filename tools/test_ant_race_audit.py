@@ -22,6 +22,7 @@ from types import SimpleNamespace
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ant_provenance as pv  # noqa: E402
+import ant_race_relay as relay  # noqa: E402
 import ant_race_server as srv  # noqa: E402
 import ant_race_sim as sim  # noqa: E402
 import test_ant_race_acceptance as A  # noqa: E402
@@ -647,6 +648,46 @@ class LowStatusOnResend(unittest.TestCase):
                 s._status(st, pv.StatusFrame(
                     status, (pv.OP_RESEND << 4) | req.tid, detail), now)
                 self.assertEqual(p.resends, 0)
+
+
+class LowRelayLines(unittest.TestCase):
+    """The relay raised RecursionError on a deeply nested server line, and
+    its socket reader held an unterminated line without bound."""
+
+    def setUp(self):
+        self.out = []
+        self.link = sim.SimLink(pv.Channel(7, 0x0B, 5))
+        self.relay = relay.Relay(bytes(16), self.link, self.out.append,
+                                 None, clock=lambda: 1)
+
+    def test_LOW_deeply_nested_line_is_malformed(self):
+        self.relay.handle_server_line("[" * 4000)        # RecursionError
+        self.relay.handle_server_line("[" * 100_000)     # over the bound
+        self.assertEqual(self.relay.stats.malformed, 2)
+
+    def test_LOW_reader_bounds_an_unterminated_line(self):
+        good = pv.format_record(pv.Sent(1, "acked", 0)).encode()
+        chunks = [b"x" * 4096] * 50 + [b"\n" + good + b"\n"]
+
+        class Sock:
+            def recv(self, n):
+                return chunks.pop(0) if chunks else b""
+        got = []
+        relay._reader(Sock(), got.append)
+        # The 200 KiB unterminated line is skipped to its newline; the
+        # next record still arrives.
+        self.assertEqual(got, [good.rstrip(b"\n"), None])
+
+    def test_LOW_reader_drops_an_over_long_terminated_line(self):
+        good = pv.format_record(pv.Sent(1, "acked", 0)).encode()
+        chunks = [b"y" * 5000 + b"\n" + good + b"\n"]
+
+        class Sock:
+            def recv(self, n):
+                return chunks.pop(0) if chunks else b""
+        got = []
+        relay._reader(Sock(), got.append)
+        self.assertEqual(got, [good.rstrip(b"\n"), None])
 
 
 if __name__ == "__main__":
