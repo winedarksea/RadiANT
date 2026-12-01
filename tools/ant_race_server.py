@@ -74,6 +74,7 @@ import argparse
 import bisect
 import collections
 import json
+import logging
 import math
 import os
 import secrets
@@ -98,6 +99,23 @@ RECEIPT_SCHEMA = "radiant-race-receipt/1"
 # Response object lengths in frames (12.3.5), for a RESEND whose frame 0 is
 # missing.
 EXPECTED_FRAMES = {"cert": 21, "plain": 20, "close": 22, "open": 26}
+# R175: the most frames any defined object of a kind has, and the frames a
+# RESEND mask can name (a u32).
+MAX_FRAMES = {k: max(pv.object_frame_count(n)
+                     for (kk, _sub), n in pv.OBJECT_SHAPES.items() if kk == k)
+              for k in {kk for kk, _sub in pv.OBJECT_SHAPES}}
+RESEND_MASK_FRAMES = 32
+
+LOG = logging.getLogger("ant_race_server")
+
+
+def header_count(kind: int, data: bytes) -> int | None:
+    """R175: the frame count a frame 0 header gives, or None unless its
+    kind, subtype and length are a defined object (12.3.5)."""
+    length, subtype = data[0], data[1]
+    if pv.OBJECT_SHAPES.get((kind, subtype)) != length:
+        return None
+    return pv.object_frame_count(length)
 
 # Production methods of a scored stream (12.2.7). Only the first is scored in
 # Milestone 1; every other is refused by name.
@@ -500,9 +518,12 @@ class Partial:
     refetches: int = 0             # R156: refetched after a bad signature
 
     def count(self, expect: int | None) -> int | None:
+        """R175: frame 0's count when it is a defined header (one that is
+        not was dropped on receipt), else the expected count."""
         if 0 in self.parts:
-            length = self.parts[0][0]
-            return pv.object_frame_count(length) if length else None
+            n = header_count(self.kind, self.parts[0])
+            if n is not None:
+                return n
         return expect
 
     def missing(self, count: int) -> list:
@@ -654,6 +675,7 @@ class EntrantState:
         self.left = False
         self.fetch_after = 0
         self.refused = None
+        self.faults = 0                       # R175: exceptions contained
         self.statements_by_epoch = {}
         self.reboots = []
         self.notes = []
@@ -757,12 +779,29 @@ class RaceServer:
             self.stats["unbound"] += 1
             return
         st = self.entrants[bound[0]]
-        if isinstance(rec, pv.Rx):
-            self._rx(st, rec, now)
-        elif isinstance(rec, pv.Sent):
-            self._sent(st, rec, now)
-        else:
-            self.stats["ignored"] += 1
+        try:
+            if isinstance(rec, pv.Rx):
+                self._rx(st, rec, now)
+            elif isinstance(rec, pv.Sent):
+                self._sent(st, rec, now)
+            else:
+                self.stats["ignored"] += 1
+        except Exception as exc:          # noqa: BLE001 (R175)
+            self._fault(st, now, "record", exc)
+
+    def _fault(self, st: EntrantState, now: int, where: str,
+               exc: BaseException) -> None:
+        """R175: an exception while handling one entrant fails closed for
+        that entrant only (its receipt is not eligible) and is logged; the
+        other entrants are still served."""
+        st.faults += 1
+        st.stats["fault_" + where] += 1
+        self.stats["faults"] += 1
+        st.note(now, "fault", (where, type(exc).__name__, str(exc)[:200]))
+        if st.faults == 1:
+            LOG.warning("entrant %s: %s while handling a %s; the entrant "
+                        "fails closed", st.cfg.id, type(exc).__name__, where,
+                        exc_info=exc)
 
     def _clock(self, now: int) -> None:
         if now < self.now:
@@ -1121,7 +1160,11 @@ class RaceServer:
     def poll(self, now: int) -> None:
         self._clock(now)
         for st in self.entrants.values():
-            self._poll_entrant(st, now)
+            # R175: one entrant's exception never stops the others' timers.
+            try:
+                self._poll_entrant(st, now)
+            except Exception as exc:      # noqa: BLE001 (R175)
+                self._fault(st, now, "poll", exc)
 
     def _poll_entrant(self, st: EntrantState, now: int) -> None:
         for r in st.sessions:
@@ -1515,6 +1558,14 @@ class RaceServer:
                 return
             self._status(st, status, now)
             return
+        # R175: a frame no defined object can hold (an index past the
+        # kind's largest object, or a frame 0 whose kind, subtype and
+        # length are not a defined object) is dropped like any
+        # unauthenticated frame, never kept in a partial.
+        if f.index >= MAX_FRAMES.get(f.kind, 0) or \
+                (f.index == 0 and header_count(f.kind, f.data) is None):
+            st.stats["response_frame_undefined"] += 1
+            return
         key = (f.kind, f.toggle)
         done = st.completed.get(key)
         if done is not None and done.get(f.index) == f.data:
@@ -1592,6 +1643,11 @@ class RaceServer:
             if p.lost:
                 continue
             count = p.count(self._expect(st, p))
+            if count is None or count > RESEND_MASK_FRAMES:
+                # R175: never a RESEND naming a frame the mask cannot hold.
+                st.stats["object_malformed"] += 1
+                del st.partials[key]
+                continue
             missing = p.missing(count)
             if not missing:
                 continue
@@ -4092,6 +4148,9 @@ class _Judge:
             settings_reasons.append("settings ineligible: excluded time")
         if st.refused:
             settings_reasons.append("refused: %s" % st.refused)
+        if st.faults:
+            # R175: an exception while serving this entrant fails closed.
+            race_reasons.append("server fault while serving this entrant")
         if any(x["eligibility"] == "ineligible" for x in cal["sessions"]):
             settings_reasons.append("calibration ineligible")
         # R148: a session covering race time with no verified signed close
