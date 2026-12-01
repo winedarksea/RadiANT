@@ -1960,6 +1960,28 @@ jobs:
               CONFIG_TREADMILL_CAP_INCLINE_TARGET=y
               # CONFIG_TREADMILL_REMOTE_START is not set
               CONFIG_RADIANT_BLE_PAIRING_WINDOW=y
+          - name: "treadmill: FE-C provenance and BLE SMP (nrf54l15dk)"
+            board: nrf54l15dk/nrf54l15/cpuapp
+            image_conf: "dual.conf;provision.conf;../../tests/product_test.conf"
+            assert_symbols: |
+              CONFIG_RADIANT_SEC_PROVENANCE=y
+              CONFIG_RADIANT_SEC_PROVENANCE_PSA=y
+              CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y
+              CONFIG_BT_SMP=y
+              CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT=20
+              # CONFIG_TREADMILL_ANT_SDM is not set
+              # CONFIG_DEVMEM_SHELL is not set
+          - name: "treadmill: FE-C provenance and BLE SMP (nrf52840dk)"
+            board: nrf52840dk/nrf52840
+            image_conf: "dual.conf;provision.conf;../../tests/product_test.conf"
+            assert_symbols: |
+              CONFIG_RADIANT_SEC_PROVENANCE=y
+              CONFIG_RADIANT_SEC_PROVENANCE_PSA=y
+              CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y
+              CONFIG_BT_SMP=y
+              CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT=20
+              # CONFIG_TREADMILL_ANT_SDM is not set
+              # CONFIG_DEVMEM_SHELL is not set
           - name: "treadmill: dual preset without an identity is refused"
             board: nrf54l15dk/nrf54l15/cpuapp
             image_conf: dual.conf
@@ -2158,7 +2180,21 @@ jobs:
         include:
           - name: "smart_trainer: ANT+ FE-C"
             board: nrf54l15dk/nrf54l15/cpuapp
+            provenance_flash_limit: 86016
+            provenance_ram_limit: 14592
             assert_symbols: |
+              CONFIG_RADIANT_SEC_PROVENANCE=y
+              CONFIG_RADIANT_SEC_PROVENANCE_PSA=y
+              CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT=4
+              CONFIG_SHELL_BACKEND_SERIAL=y
+              CONFIG_SHELL_CMD_BUFF_SIZE=256
+              # CONFIG_DEVMEM_SHELL is not set
+              # CONFIG_DATE_SHELL is not set
+              # CONFIG_DEVICE_SHELL is not set
+              # CONFIG_KERNEL_SHELL is not set
+              # CONFIG_RADIANT_SEC_PROVENANCE_SIZE_STUB is not set
+              absent:CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS
+              absent:CONFIG_PROV_GLUE_SHELL_TEST_HOOKS
               CONFIG_RADIANT_BACKEND_NRF=y
               CONFIG_SMART_TRAINER_SOURCE_SIMULATED=y
               CONFIG_RADIANT_NODE_IDENT_SELF_PROVISION=y
@@ -2166,7 +2202,21 @@ jobs:
               absent:CONFIG_SMART_TRAINER_BLE
           - name: "smart_trainer: ANT+ FE-C (nRF52840)"
             board: nrf52840dk/nrf52840
+            provenance_flash_limit: 87552
+            provenance_ram_limit: 15872
             assert_symbols: |
+              CONFIG_RADIANT_SEC_PROVENANCE=y
+              CONFIG_RADIANT_SEC_PROVENANCE_PSA=y
+              CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT=4
+              CONFIG_SHELL_BACKEND_SERIAL=y
+              CONFIG_SHELL_CMD_BUFF_SIZE=256
+              # CONFIG_DEVMEM_SHELL is not set
+              # CONFIG_DATE_SHELL is not set
+              # CONFIG_DEVICE_SHELL is not set
+              # CONFIG_KERNEL_SHELL is not set
+              # CONFIG_RADIANT_SEC_PROVENANCE_SIZE_STUB is not set
+              absent:CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS
+              absent:CONFIG_PROV_GLUE_SHELL_TEST_HOOKS
               CONFIG_RADIANT_BACKEND_NRF=y
               CONFIG_SMART_TRAINER_SOURCE_SIMULATED=y
               # CONFIG_BT is not set
@@ -2175,7 +2225,21 @@ jobs:
           - name: "smart_trainer: dual preset, test identity"
             board: nrf54l15dk/nrf54l15/cpuapp
             image_conf: "dual.conf;../../tests/product_test.conf"
+            provenance_flash_limit: 81920
+            provenance_ram_limit: 14592
             assert_symbols: |
+              CONFIG_RADIANT_SEC_PROVENANCE=y
+              CONFIG_RADIANT_SEC_PROVENANCE_PSA=y
+              CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT=20
+              CONFIG_SHELL_BACKEND_SERIAL=y
+              CONFIG_SHELL_CMD_BUFF_SIZE=256
+              # CONFIG_DEVMEM_SHELL is not set
+              # CONFIG_DATE_SHELL is not set
+              # CONFIG_DEVICE_SHELL is not set
+              # CONFIG_KERNEL_SHELL is not set
+              # CONFIG_RADIANT_SEC_PROVENANCE_SIZE_STUB is not set
+              absent:CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS
+              absent:CONFIG_PROV_GLUE_SHELL_TEST_HOOKS
               CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y
               CONFIG_MPSL_TIMESLOT_SESSION_COUNT=2
               CONFIG_SMART_TRAINER_BLE=y
@@ -2196,7 +2260,21 @@ jobs:
           - name: "smart_trainer: dual preset, test identity (nRF52840)"
             board: nrf52840dk/nrf52840
             image_conf: "dual.conf;../../tests/product_test.conf"
+            provenance_flash_limit: 78848
+            provenance_ram_limit: 14592
             assert_symbols: |
+              CONFIG_RADIANT_SEC_PROVENANCE=y
+              CONFIG_RADIANT_SEC_PROVENANCE_PSA=y
+              CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT=20
+              CONFIG_SHELL_BACKEND_SERIAL=y
+              CONFIG_SHELL_CMD_BUFF_SIZE=256
+              # CONFIG_DEVMEM_SHELL is not set
+              # CONFIG_DATE_SHELL is not set
+              # CONFIG_DEVICE_SHELL is not set
+              # CONFIG_KERNEL_SHELL is not set
+              # CONFIG_RADIANT_SEC_PROVENANCE_SIZE_STUB is not set
+              absent:CONFIG_RADIANT_SEC_PROVENANCE_TEST_HOOKS
+              absent:CONFIG_PROV_GLUE_SHELL_TEST_HOOKS
               CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y
               CONFIG_MPSL_TIMESLOT_SESSION_COUNT=2
               CONFIG_SMART_TRAINER_BLE=y
@@ -2222,6 +2300,7 @@ jobs:
             board: nrf54l15dk/nrf54l15/cpuapp
             image_conf: source_custom.conf
             assert_symbols: |
+              # CONFIG_RADIANT_SEC_PROVENANCE is not set
               CONFIG_SMART_TRAINER_SOURCE_CUSTOM=y
               # CONFIG_SMART_TRAINER_SOURCE_SIMULATED is not set
 
@@ -2288,6 +2367,38 @@ jobs:
         with:
           path-filter: "*smart_trainer*"
           expect: ${{ matrix.assert_symbols }}
+
+      - name: Resolve arm-zephyr-eabi binutils
+        if: matrix.provenance_flash_limit != ''
+        id: binutils
+        uses: ./app/.github/actions/arm-binutils
+
+      - name: Bound the flash and RAM cost of default-on provenance
+        if: matrix.provenance_flash_limit != ''
+        env:
+          BOARD: ${{ matrix.board }}
+          IMAGE_CONF: ${{ matrix.image_conf }}
+          FLASH_LIMIT: ${{ matrix.provenance_flash_limit }}
+          RAM_LIMIT: ${{ matrix.provenance_ram_limit }}
+          SIZE: ${{ steps.binutils.outputs.size }}
+        run: |
+          off_conf="${IMAGE_CONF:+${IMAGE_CONF};}no_provenance.conf"
+          west build app/apps/smart_trainer -b "${BOARD}" -d build-off -p always \
+            -- -DRADIANT_BACKEND=nrf "-Dsmart_trainer_EXTRA_CONF_FILE=${off_conf}"
+          grep -qxF '# CONFIG_RADIANT_SEC_PROVENANCE is not set' build-off/smart_trainer/zephyr/.config
+          sizes() {
+            "${SIZE}" "$1/smart_trainer/zephyr/zephyr.elf" |
+              awk 'NR == 2 { print $1 + $2, $2 + $3 }'
+          }
+          read -r flash_off ram_off < <(sizes build-off)
+          read -r flash_on ram_on < <(sizes build)
+          flash=$(( flash_on - flash_off ))
+          ram=$(( ram_on - ram_off ))
+          echo "${BOARD}: provenance costs +${flash} B flash (limit ${FLASH_LIMIT}), +${ram} B RAM (limit ${RAM_LIMIT})"
+          if (( flash > FLASH_LIMIT || ram > RAM_LIMIT )); then
+            echo "::error::smart trainer provenance exceeds its size budget"
+            exit 1
+          fi
 
   # apps/trainer: an FE-C bike trainer SIMULATOR, in two images. The
   # INSTRUMENT rows (prj.conf + instrument.conf) carry programmable ACK faults,
@@ -2774,7 +2885,7 @@ jobs:
       # naming provenance, nor psa_/ocrypto off nRF54L (which links PSA by
       # default). The loop counts its rows and fails unless all three ran.
       # scripts/check_zero_cost.ps1 carries the same rows locally.
-      #   apps/treadmill and apps/smart_trainer: default configuration,
+      #   apps/treadmill and apps/smart_trainer: provenance-disabled configuration,
       #   nRF54L15, the board and backend their own jobs build;
       #   apps/dongle + security.conf: the Feather, as build-enabled above.
       - name: The other rows are identical against the merge base
@@ -2800,7 +2911,11 @@ jobs:
             [[ -z "${name}" ]] && continue
             row_fail=0
             for tree in app base; do
-              # ${extra} unquoted on purpose: it is zero or more -D words.
+              row_extra="${extra}"
+              if [[ "${name}" == smart_trainer && -f "${tree}/${app}/no_provenance.conf" ]]; then
+                row_extra+=" -Dsmart_trainer_EXTRA_CONF_FILE=no_provenance.conf"
+              fi
+              # ${row_extra} unquoted on purpose: it is zero or more -D words.
               # </dev/null: west and CMake must not read the rows below off
               # this loop's stdin.
               # shellcheck disable=SC2086
@@ -2808,12 +2923,15 @@ jobs:
                 -b "${board}" \
                 -d "zc-${name}-${tree}" \
                 -p always \
-                -- ${extra} </dev/null
+                -- ${row_extra} </dev/null
               cfg="$(find "zc-${name}-${tree}" -name .config -path "*/${image}/*" -print -quit)"
               test -n "${cfg}"
               if ! grep -qxF "${want}" "${cfg}"; then
                 echo "::error::${name} (${tree}): expected '${want}' in ${cfg}"
                 row_fail=1
+              fi
+              if [[ "${tree}" == app && "${name}" == smart_trainer ]]; then
+                grep -qxF '# CONFIG_RADIANT_SEC_PROVENANCE is not set' "${cfg}"
               fi
               if grep -q '^CONFIG_RADIANT_SEC_PROVENANCE=' "${cfg}"; then
                 echo "::error::${name} (${tree}): provenance is compiled in"
