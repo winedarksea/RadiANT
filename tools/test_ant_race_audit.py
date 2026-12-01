@@ -328,19 +328,45 @@ class M1CertificateRefusal(unittest.TestCase):
         self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
         self.assertTrue(rc["origin"]["scored_power_verified"])
 
-    def test_R177_genuine_refusal_never_marks_verified_sessions(self):
-        """A genuine chain refused for a policy reason (here another
-        device's revoked certificate, replayed) is final: it stops new
-        sessions, but the sessions already verified keep their verdicts
-        and the ride is not "refused"."""
+    def test_R181_replayed_refused_certificate_mid_race_is_not_final(self):
+        """Another device's genuine revoked certificate, replayed mid-race
+        (R177's residual): no opening statement of ours verifies under its
+        key, so it is not final (R181); the kept certificate goes on and
+        the ride is unaffected."""
         w = self._mid_race(lambda other: other.cert_bytes)
         st = w.entrant("V")
         rc = w.receipt("V")
-        self.assertIn("revoked", st.refused or "")
-        self.assertTrue(st.refused_after_verified)
+        self.assertIsNone(st.refused)
+        self.assertIn("revoked", st.cert_refused_unproven or "")
         self.assertEqual(rc["eligibility"]["settings"], [])
         self.assertEqual(len(st.sessions[0].vs.checkpoints), 40)
         self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+        self.assertTrue(rc["origin"]["scored_power_verified"])
+
+    def test_R181_proven_refusal_is_final_and_keeps_verified_sessions(self):
+        """The device's OWN certificate refused on a refetch: its key
+        verified our opening statement, so the refusal is final. It stops
+        new sessions; the verified session is not marked (R177)."""
+        pki = sim.make_pki()
+        w = sim.World([sim.RiderSpec("V", identity=pki.device())], seed=21,
+                      trust_ctx=pki.context())
+        w.run(60)
+        s, st = w.server, w.entrant("V")
+        self.assertIsNotNone(st.sessions[0].vs.opening)
+        rejected = s.trust.check_chain(_forged_cert(), s.race.unix_s(w.now))
+        self.assertFalse(rejected.accepted)
+        s.trust.check_chain = lambda *a, **k: rejected
+        st.cert_wanted = True
+        st.cert_checks = 0
+        s._on_cert(st, w.riders["V"].identity.cert_bytes, w.now)
+        self.assertIn("certificate rejected", st.cert_refused or "")
+        self.assertTrue(st.refused_after_verified)
+        self.assertIsNone(st.cert_refused_unproven)
+        rc = s.receipt("V", w.now)
+        self.assertFalse([x for x in rc["eligibility"]["settings"]
+                          if x.startswith("refused")])
+        self.assertEqual(rc["provenance"]["certificate_refused"],
+                         st.cert_refused)
 
     def _bare(self):
         pki = sim.make_pki()
@@ -387,20 +413,135 @@ class M1CertificateRefusal(unittest.TestCase):
         self.assertIsNone(st.cert_failed_since)
         self.assertEqual(st.cert_bytes, ident.cert_bytes)
 
-    def test_R177_genuine_refused_chain_in_the_pen_is_final(self):
-        """The published development device key under a real batch: a
-        genuine certificate refused for a policy reason (12.1.3 rule 6)."""
+    def test_R181_genuine_refusal_in_the_pen_is_reprobed(self):
+        """q10 b, b2, c: another device's genuine certificate refused for
+        any reason (a serving type it does not permit, revoked, the
+        published development key) injected in the pen is not final: no
+        opening statement has verified under it. Re-probed under R98; the
+        genuine certificate is kept when it comes."""
         import gen_provenance_vectors as g1
+        pki = sim.make_pki(min_sequence=1)
+        other = pki.device(serial=0x4444)
+        rev = [(pv.REVOKE_FINGERPRINT, sim.UNIX_AT_ZERO,
+                pv.key_fingerprint(other.certificate.public_key))]
+
+        def cert_with(profiles, serial):
+            d = pv.p256.generate_private_key()
+            return pv.Certificate(
+                assurance=0, issuer_key_id=pv.key_id(pki.batch.public_key),
+                manufacturer_id=pki.mfr, model=0x0102, hw_revision=3,
+                profiles=profiles, serial=serial, issue_date=g1.ISSUE_DAY,
+                equipment_type=pv.CLASS_TRAINER,
+                public_key=pv.compressed_of(d)).signed_by(
+                    pki.batch_d).encode()
+        cases = (("b", 0x11, cert_with(0b001, 8)),
+                 ("b2", 0x0B, cert_with(0b010, 9)),
+                 ("c", 0x0B, other.cert_bytes),
+                 ("dev", 0x0B, pki.device(
+                     device_d=g1.vector_key("device")).cert_bytes))
+        for name, devtype, cert in cases:
+            with self.subTest(case=name):
+                ch = pv.Channel(1000, devtype, 5)
+                s = srv.RaceServer(srv.RaceConfig("race-1"), [
+                    srv.EntrantConfig("A", b"\x01" * 16, ch,
+                                      srv.FeedInput("feed-A"))],
+                    trust_ctx=pki.context(revoke=rev))
+                now = 10 * US
+                s.handle_line("connA", json.dumps({
+                    "rec": "hello", "v": 1, "role": "provenance",
+                    "token": (b"\x01" * 16).hex(), "relay": "x"}), now)
+                s.poll(now)
+                st = s.entrants["A"]
+                chain = s.trust.check_chain(cert, s.race.unix_s(now),
+                                            serving=ch.channel_id())
+                self.assertFalse(chain.accepted)
+                s._on_cert(st, cert, now)
+                self.assertIsNone(st.refused)
+                self.assertIsNotNone(st.cert_refused_unproven)
+                self.assertTrue(st.no_provenance)
+                self.assertTrue(st.cert_wanted)
+                rc = s.receipt("A", now)
+                self.assertFalse([x for x in rc["eligibility"]["settings"]
+                                  if x.startswith("refused")])
+                # R98: probed again after reprobe_s.
+                t = now + int(s.p.reprobe_s * US) + US
+                s.poll(t)
+                self.assertFalse(st.no_provenance)
+                own = pki.device(serving=ch.channel_id())
+                if devtype == 0x0B:
+                    s._on_cert(st, own.cert_bytes, t + US)
+                    self.assertEqual(st.cert_bytes, own.cert_bytes)
+                    self.assertIsNone(st.cert_refused_unproven)
+
+
+class R182RefusalStateAndCertCap(unittest.TestCase):
+    """Re-check LOWs F3 and F5 (R182)."""
+
+    def _bare(self):
+        pki = sim.make_pki()
+        ch = pv.Channel(1000, 0x0B, 5)
+        s = srv.RaceServer(srv.RaceConfig("race-1"), [srv.EntrantConfig(
+            "A", b"\x01" * 16, ch, srv.FeedInput("feed-A"))],
+            trust_ctx=pki.context())
+        now = 10 * US
+        s.handle_line("connA", json.dumps({
+            "rec": "hello", "v": 1, "role": "provenance",
+            "token": (b"\x01" * 16).hex(), "relay": "x"}), now)
+        s.poll(now)
+        return s, pki, ch, now
+
+    def test_R182_vouch_and_certificate_refusals_both_show(self):
+        """F3: a standing-vouch refusal is never masked by a later
+        certificate refusal (they were one field)."""
+        s, _pki, _ch, now = self._bare()
+        st = s.entrants["A"]
+        st.vouch_refused = "standing vouch bit [0]"
+        st.cert_refused = "certificate rejected: revoked-device-key"
+        rc = s.receipt("A", now)
+        self.assertIn("refused: standing vouch bit [0]",
+                      rc["eligibility"]["settings"])
+        self.assertIn("refused: certificate rejected: revoked-device-key",
+                      rc["eligibility"]["settings"])
+        # A certificate refusal after verified sessions drops only its own
+        # line (R177); the vouch refusal stays.
+        st.refused_after_verified = True
+        rc = s.receipt("A", now)
+        self.assertEqual([x for x in rc["eligibility"]["settings"]
+                          if x.startswith("refused")],
+                         ["refused: standing vouch bit [0]"])
+        self.assertEqual(rc["provenance"]["vouch_refused"],
+                         st.vouch_refused)
+        self.assertEqual(st.refused, st.cert_refused)
+
+    def test_R182_certificate_checks_are_capped_per_fetch_window(self):
+        """F5: at most cert_checks_per_fetch (8) chain checks per fetch
+        window; later objects are dropped unchecked; the R98 re-probe
+        opens a new window."""
         s, pki, ch, now = self._bare()
         st = s.entrants["A"]
-        ident = pki.device(device_d=g1.vector_key("device"),
-                           serving=ch.channel_id())
-        s._on_cert(st, ident.cert_bytes, now)
-        self.assertIn("certificate rejected", st.refused or "")
-        self.assertFalse(st.refused_after_verified)
-        rc = s.receipt("A", now)
-        self.assertTrue([x for x in rc["eligibility"]["settings"]
-                         if x.startswith("refused")])
+        self.assertEqual(s.p.cert_checks_per_fetch, 8)
+        calls = []
+        real = s.trust.check_chain
+
+        def counting(*a, **k):
+            calls.append(1)
+            return real(*a, **k)
+        s.trust.check_chain = counting
+        for i in range(12):
+            s._on_cert(st, _forged_cert(), now + i)
+        self.assertEqual(len(calls), 8)
+        self.assertEqual(st.stats["cert_unchecked"], 4)
+        own = pki.device(serving=ch.channel_id())
+        s._on_cert(st, own.cert_bytes, now + 20)
+        self.assertIsNone(st.cert)          # dropped unchecked
+        # The fetch window ends (timeout, then R98), and a new one opens.
+        t = now + int((s.p.object_timeout_s + s.p.reprobe_s) * US) + 5 * US
+        s.poll(now + int(s.p.object_timeout_s * US) + 2 * US)
+        s.poll(t)
+        self.assertEqual(st.cert_checks, 0)
+        s._on_cert(st, own.cert_bytes, t + US)
+        self.assertEqual(st.cert_bytes, own.cert_bytes)
+        self.assertEqual(len(calls), 9)
 
 
 # ── H2 / R176: separate budgets (residue 2, pass 2 F2) ─────────────────────
