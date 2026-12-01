@@ -2147,6 +2147,31 @@ class Pass2SpvRules(unittest.TestCase):
         self.assertFalse(eligible(fresh))
         self.assertEqual(boundary_verdicts(fresh)["start"], srv.V_MISMATCH)
 
+    def test_R174_honest_crank_finish_just_after_a_checkpoint(self):
+        """R167c, R174 (security re-check of fix round 2): an honest crank
+        ride whose finish falls about 1 s after a 4 s checkpoint. The finish
+        straddle is short, its own interval's crank-event power under-reads,
+        and with only that interval in P_event the honest excess beat the
+        tolerance (straddle mismatch, not eligible). The race-side neighbour
+        restores it; nothing beyond the line is counted."""
+        for fin in (1001.0, 1002.0):
+            with self.subTest(finish=fin):
+                spec = rider("A", state=power_meter,
+                             equipment=pv.CLASS_POWER_METER,
+                             loss=sim.Loss(seed=2, scattered=0.06))
+                w = ride([spec], gun=200.0, finish=fin, tail=200,
+                         setup=lambda w: make_event_driven(
+                             w.riders["A"],
+                             revolutions(0.0, fin + 400, lambda t: 70,
+                                         lambda t: 250),
+                             update_period_s=2.0))
+                r = receipt(w)
+                self.assertTrue(eligible(r), r["eligibility"])
+                self.assertTrue(spv(r),
+                                r["origin"]["not_scored_power_verified"])
+                self.assertEqual(boundary_verdicts(r)["finish"],
+                                 srv.V_VERIFIED)
+
     # R161 / R168 / R169: the line schedule and the finish straddle bound.
 
     def finish_hold(self, hold_s, drop_set_t=False, post_w=900, race_w=250,
