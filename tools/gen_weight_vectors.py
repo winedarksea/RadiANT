@@ -60,9 +60,10 @@ def vectors():
             empty_threshold=5)
         scale.zero(6000)
         scale.step_on(weight_centi, stable_at - 10)
-        scale.set_stable(True, stable_at)
         if tare:
-            scale.zero(stable_at + 1)
+            # A tare under load, then the reading it shifts.
+            scale.zero(stable_at - 5)
+        scale.set_stable(True, stable_at)
         if unload:
             scale.step_off(stable_at + 2)
             scale.step_on(weight_centi, stable_at + 3)

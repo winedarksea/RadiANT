@@ -21,7 +21,13 @@ class WeightPolicy:
     max_reading_age: int = 30 * 64       # C64 device time units
     min_stability: int = 2 * 64
     strict_after_request: bool = False
-    max_calibration_age: int = 0x7FFE
+    # Calibration age has two clocks (12.1.5): bit 15 clear, ticks since a
+    # calibration in this boot; bit 15 set, boots since an earlier one.
+    # Each has its own limit (owner, 2026-12-01); 0xFFFF (unavailable)
+    # never verifies. 0x7FFE is the saturated value, so the defaults accept
+    # any age on either clock.
+    max_calibration_age_ticks: int = 0x7FFE
+    max_calibration_age_boots: int = 0x7FFE
     max_empty_threshold: int = 10       # 0.01 kg
     allowed_resolution: tuple = (1, 2, 5, 10)
 
@@ -55,7 +61,9 @@ class WeightScaleModel:
         self.load = 0
         self.weight = WEIGHT_FAILED
         self.stable_since = None
+        self.stable_end = None        # set when the rider steps off a held reading
         self.stable = False
+        self.reading_flags = 0        # flags snapshot taken with the reading
         self.zero_time = 0
         self.zeroed_unloaded = False
         self.loaded_tare = False
@@ -71,33 +79,54 @@ class WeightScaleModel:
         self.load = centi_kg
         if centi_kg <= self.empty_threshold and self.ever_reading:
             self.unloaded_between = True
+        self._invalidate()
+
+    def _invalidate(self) -> None:
         self.stable = False
         self.stable_since = None
+        self.stable_end = None
 
     def step_on(self, centi_kg: int, at: int) -> None:
         self.set_load(centi_kg, at)
-        self.weighing_counter = (self.weighing_counter + 1) & 0xFFFFFFFF
         self.weight = centi_kg
 
     def step_off(self, at: int) -> None:
-        self.set_load(0, at)
+        """As apps/scale: a completed reading is held and stays signable
+        after the rider steps off (profile 3.3); its stable duration ends."""
+        self.load = 0
+        if self.ever_reading:
+            self.unloaded_between = True
+        if self.stable and self.stable_end is None:
+            self.stable_end = at
 
     def set_stable(self, stable: bool, at: int) -> None:
-        self.stable = bool(stable)
-        if stable:
-            self.stable_since = at
-            self.weight = self.load
-            self.ever_reading = True
+        """A new stable reading: as the device, the counter advances per
+        reading and the flags are taken now, not at the request."""
+        if not stable:
+            self._invalidate()
+            return
+        self.stable = True
+        self.stable_since = at
+        self.stable_end = None
+        self.weight = self.load
+        self.ever_reading = True
+        self.weighing_counter = (self.weighing_counter + 1) & 0xFFFFFFFF
+        self.reading_flags = (int(self.unloaded_between) |
+                              (int(self.zeroed_unloaded) << 1) |
+                              (int(self.loaded_tare) << 2))
+        self.unloaded_between = False
 
     def zero(self, at: int) -> None:
         # As the device (radiant_profile_provenance_scale.c): offset 39 is
         # the unloaded zero's time, so a loaded tare sets the tare flag and
         # moves neither the zero time nor the power-on zero flag.
+        # A zero ends the current reading, as on the device.
         unloaded = self.load <= self.empty_threshold
         self.loaded_tare = not unloaded
         if unloaded:
             self.zero_time = at & 0xFFFFFFFF
             self.zeroed_unloaded = True
+        self._invalidate()
 
     def calibrate(self, *, method: int, age: int = 0) -> None:
         self.calibration_method = method
@@ -134,9 +163,10 @@ class WeightScaleModel:
         cap = self.awake_started + self.max_awake_duration
         self.awake_until = min(at + self.wake_window, cap)
         self.last_request = at & 0xFFFFFFFF
-        duration = 0 if self.stable_since is None else max(0, at-self.stable_since)
-        flags = (int(self.unloaded_between) | (int(self.zeroed_unloaded) << 1)
-                 | (int(self.loaded_tare) << 2))
+        end = at if self.stable_end is None else self.stable_end
+        duration = max(0, end - self.stable_since)
+        flags = self.reading_flags
+        loaded_tare = bool(flags & 4)
         settings = pv.WeightSettingsRecord(
             request_time=at & 0xFFFFFFFF, weighing_counter=self.weighing_counter,
             zero_time=self.zero_time, stable_duration=min(duration, 0xFFFF),
@@ -146,7 +176,7 @@ class WeightScaleModel:
         sentinel = self.weight in (WEIGHT_COMPUTING, WEIGHT_FAILED)
         manifest = pv.Manifest(
             cls=pv.CLASS_WEIGHT_SCALE,
-            vouch=(pv.VOUCH_WEIGHT_LOADED_TARE if self.loaded_tare else 0) |
+            vouch=(pv.VOUCH_WEIGHT_LOADED_TARE if loaded_tare else 0) |
                   (pv.VOUCH_SENSOR_FAULT if sentinel else 0) |
                   (pv.VOUCH_SIMULATED if self.simulated else 0), source=11,
             upstream=0, boot_counter=self.boot_counter,
@@ -159,7 +189,6 @@ class WeightScaleModel:
             pv.tbs_plain(self.identity.cert_hash, self.identity.serving,
                          nonce, manifest))
         st = pv.PlainStatement(manifest, signature)
-        self.unloaded_between = False
         return st.encode()
 
     @staticmethod

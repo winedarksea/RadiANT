@@ -32,6 +32,7 @@
       "receipt": {
         "authenticated": true,
         "calibration_age": 0,
+        "calibration_clock": "ticks",
         "cert_fingerprint": "82086814a9be5493c59d628d7d9731abe89d4880618e5700bdd075071f23b431",
         "issued_at_us": 1800000000,
         "nonce": "00112233445566778899aabbccddeeff",
@@ -87,6 +88,7 @@
       "receipt": {
         "authenticated": true,
         "calibration_age": 0,
+        "calibration_clock": "ticks",
         "cert_fingerprint": "82086814a9be5493c59d628d7d9731abe89d4880618e5700bdd075071f23b431",
         "issued_at_us": 1800000000,
         "nonce": "00112233445566778899aabbccddeeff",
@@ -145,6 +147,7 @@
       "receipt": {
         "authenticated": true,
         "calibration_age": 0,
+        "calibration_clock": "ticks",
         "cert_fingerprint": "82086814a9be5493c59d628d7d9731abe89d4880618e5700bdd075071f23b431",
         "issued_at_us": 1800000000,
         "nonce": "00112233445566778899aabbccddeeff",
@@ -203,6 +206,7 @@
       "receipt": {
         "authenticated": true,
         "calibration_age": 0,
+        "calibration_clock": "ticks",
         "cert_fingerprint": "82086814a9be5493c59d628d7d9731abe89d4880618e5700bdd075071f23b431",
         "issued_at_us": 1800000000,
         "nonce": "00112233445566778899aabbccddeeff",
@@ -258,6 +262,7 @@
       "receipt": {
         "authenticated": true,
         "calibration_age": 0,
+        "calibration_clock": "ticks",
         "cert_fingerprint": "82086814a9be5493c59d628d7d9731abe89d4880618e5700bdd075071f23b431",
         "issued_at_us": 1800000000,
         "nonce": "00112233445566778899aabbccddeeff",

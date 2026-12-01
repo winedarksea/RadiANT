@@ -57,7 +57,12 @@ struct radiant_profile_scale {
 	struct radiant_profile_common_id common_id;
 	struct radiant_profile_scale_weight weight;
 	uint32_t messages;
-	uint8_t cycle_pos;
+	/* On-air messages since the last page of each kind, counting slots
+	 * another sender used (radiant_profile_scale_note_foreign), saturating. */
+	uint8_t since_page1;
+	uint8_t since_common;
+	uint8_t since_legacy;
+	uint8_t legacy_next; /* 2..4 */
 	uint8_t common_page; /* alternates 80/81 */
 	bool profile_received;
 	struct radiant_profile_scale_user_profile user_profile;
@@ -80,9 +85,18 @@ void radiant_profile_scale_set_weight(struct radiant_profile_scale *scale,
 				      uint16_t weight_kg_100);
 void radiant_profile_scale_set_legacy_data(struct radiant_profile_scale *scale,
 					   const struct radiant_profile_scale_legacy_data *data);
-/* One broadcast slot. Page 1 occurs at least every fourth message; both common
- * pages occur once in each 21-message window and alternate their order. */
+/* One broadcast slot (profile §6.3, counted in on-air messages): page 1 at
+ * least every fourth message, and a common page at least once in every 21,
+ * alternating 80 and 81 so each is sent once in 42. With a valid display
+ * profile, pages 2..4 rotate in every fourth message. Page 1 carries the
+ * received profile's ID while one is in use. */
 int radiant_profile_scale_next(struct radiant_profile_scale *scale, uint8_t body[8]);
+/* True when the next slot may go to another sender (provenance 0xF6)
+ * without breaking either rule above; false when page 1 or a common page is
+ * due. */
+bool radiant_profile_scale_slot_free(const struct radiant_profile_scale *scale);
+/* Record that another sender used one broadcast slot. */
+void radiant_profile_scale_note_foreign(struct radiant_profile_scale *scale);
 /* Route an acknowledged/broadcast received data body here. Page 58 is retained;
  * page 70 and other pages are intentionally ignored (no ANT-FS support). */
 int radiant_profile_scale_on_message(struct radiant_profile_scale *scale,

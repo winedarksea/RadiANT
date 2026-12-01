@@ -94,4 +94,22 @@ ZTEST(prov_scale, test_invalid_channel_and_weight_sentinels)
 	zassert_ok(radiant_profile_prov_scale_manifest(&scale, 129u, man));
 	zassert_equal(man[RADIANT_PROFILE_PROV_MAN_VOUCH], RADIANT_PROFILE_PROV_VOUCH_FAULT);
 }
+
+ZTEST(prov_scale, test_held_reading_after_step_off_freezes_stable_duration)
+{
+	uint8_t man[RADIANT_SEC_PROV_MANIFEST_BYTES];
+
+	zassert_ok(radiant_profile_prov_scale_reading(&scale, 1000u, 7500u,
+						      1u, true, true, false));
+	radiant_profile_prov_scale_unloaded(&scale, 1300u);
+	radiant_profile_prov_scale_unloaded(&scale, 1400u); /* first one stands */
+	zassert_ok(radiant_profile_prov_scale_manifest(&scale, 2000u, man));
+	zassert_mem_equal(&man[43], ((uint8_t[]){0x2C,0x01}), 2u); /* 300 */
+	zassert_mem_equal(&man[23], ((uint8_t[]){0x4C,0x1D,0,0}), 4u);
+	/* A new reading runs its own duration again. */
+	zassert_ok(radiant_profile_prov_scale_reading(&scale, 3000u, 7400u,
+						      2u, true, true, false));
+	zassert_ok(radiant_profile_prov_scale_manifest(&scale, 3200u, man));
+	zassert_mem_equal(&man[43], ((uint8_t[]){0xC8,0x00}), 2u); /* 200 */
+}
 #endif

@@ -3179,6 +3179,36 @@ jobs:
           ROWS
           exit "${fail}"
 
+      # THE WEIGHT SCALE SIMULATOR (provenance milestone 2): apps/scale, the
+      # class-4 weigh-in served on 0x77. Nothing else builds it, so without
+      # this a compile break there goes unseen. Built as its README does
+      # (--no-sysbuild), with provenance on (the default) on both SoCs, and
+      # off on nRF54L15 (the legacy-only build). The .config read-back is
+      # the check that matters: a -D that did not take still builds green.
+      - name: The weight scale simulator builds, with and without provenance
+        run: |
+          set -euo pipefail
+          # board | dir | extra -D | line the .config must hold
+          while IFS='|' read -r board dir extra want; do
+            [[ -z "${board}" ]] && continue
+            # shellcheck disable=SC2086
+            west build app/apps/scale -b "${board}" -d "${dir}" -p always --no-sysbuild \
+              -- -DRADIANT_BACKEND=nrf ${extra}
+            cfg="${dir}/zephyr/.config"
+            grep -qx 'CONFIG_RADIANT_BACKEND_NRF=y' "${cfg}"
+            grep -qx 'CONFIG_SCALE=y' "${cfg}"
+            grep -qx "${want}" "${cfg}"
+            # Ruling R152: no generic memory shell in a provenance image.
+            if grep -qx 'CONFIG_DEVMEM_SHELL=y' "${cfg}"; then
+              echo "::error::${dir}: CONFIG_DEVMEM_SHELL is on"
+              exit 1
+            fi
+          done <<'ROWS'
+          nrf54l15dk/nrf54l15/cpuapp|scale-l15||CONFIG_RADIANT_SEC_PROVENANCE=y
+          nrf52840dk/nrf52840|scale-52840||CONFIG_RADIANT_SEC_PROVENANCE=y
+          nrf54l15dk/nrf54l15/cpuapp|scale-l15-off|-DCONFIG_RADIANT_SEC_PROVENANCE=n|# CONFIG_RADIANT_SEC_PROVENANCE is not set
+          ROWS
+
       # The seam, as a grep. radiant_sec.h says policy calls modes and modes
       # call blocks, so that a mode-level accelerator - CRACEN on nRF54L is
       # reachable no other way - can be attached without touching policy. The

@@ -44,7 +44,11 @@ config SCALE_DEVICE_NUMBER
 config SCALE_EMPTY_THRESHOLD
 	int "Empty threshold (0.01 kg)"
 	range 1 255
-	default 50
+	default 10
+	help
+	  Load at or below which the platform counts as empty. The default
+	  matches the weigh-in verifier's default policy limit
+	  (WeightPolicy.max_empty_threshold, tools/ant_provenance_weight.py).
 
 config SCALE_RESOLUTION
 	int "Resolution (0.01 kg)"
