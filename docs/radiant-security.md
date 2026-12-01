@@ -4600,14 +4600,20 @@ repairs by RESEND, 12.3.5):
   refusal** is one where a batch the server holds verifies the certificate
   under its claimed issuer and the chain is refused for any policy reason
   (revoked, withdrawn, a development key, or any other). **It is final only
-  once an opening statement has verified under that certificate's key.**
-  Before that the entrant is re-probed after `reprobe_s` (60 s, as for "no
-  provenance", 12.3.13), so a certificate a nearby radio injects in the pen
-  cannot refuse the rider. After a session has verified, a genuine refusal
-  stops new sessions but does not mark the receipt refused.
-- **At most 8 certificate objects are checked per fetch window**
-  (a named policy field, provisional); further ones are dropped
+  once proven:** one of the server's stored opening statements (each bound to
+  its open's verifier key and context hash) verifies under the refused
+  certificate's key. Until then the entrant is re-probed every `reprobe_s`
+  (60 s, as for "no provenance", 12.3.13), so a certificate a nearby radio
+  injects in the pen cannot refuse the rider. An honest device whose
+  certificate is revoked is therefore never final in the pen either: it is
+  re-probed every 60 s, never opens a session, and its receipt reads "no
+  accepted certificate" (not eligible). After a session has verified, a
+  genuine refusal stops new sessions but does not mark the receipt refused.
+- **At most `cert_checks_per_fetch` certificate objects are checked per
+  fetch window** (reference 8, provisional); further ones are dropped
   unchecked, so injected certificates cannot buy unbounded signature work.
+  The window resets when a certificate is accepted, on a "no provenance"
+  re-probe, and on a refetch after a refused opening statement.
 - **One entrant's fault stays with that entrant.** An exception while
   handling one entrant fails closed for that entrant only, and is logged; it
   never stops the server polling the others.
@@ -5231,8 +5237,10 @@ its line, and "window coverage"), "scored power verified" (12.2.7),
 `preliminary`, the per-line and per-segment `far_max_j`, the under-scored
 joules, the crank hold allowance's forgiven joules and joules per hour, and
 the "no provenance" verdict when it applies (12.3.13). A standing-vouch
-refusal and a certificate refusal are kept and shown separately; the receipt
-shows both when both apply.
+refusal and a certificate refusal are kept separately: the receipt's
+provenance block shows `certificate_refused` (a proven refusal, 12.2.3),
+`certificate_refused_unproven` (a genuine refusal not yet proven) and
+`vouch_refused`, each when it applies.
 
 **The verified power curve** is stated for 5 s, 15 s, 1 min, 5 min and
 20 min, each as a range, from verified energy alone, and labelled a property
@@ -6158,7 +6166,7 @@ was generated with (ADR 0026 lists which bench run settles each).
 | object timeout (no new frame, or after the RESEND cap) `object_timeout_s` | 90 s | policy |
 | open after an unreleased close `open_after_close_s` | 60 s | policy |
 | idle margin `idle_margin_s` (12.2.6 bounds) | 15 s | policy |
-| certificate objects checked per fetch window | 8 | policy |
+| certificate objects checked per fetch window `cert_checks_per_fetch` | 8 | policy |
 | release settle wait (12.1.10) | 10 s | policy |
 | RATE_LIMITED honoured up to | 60 s | policy |
 | "no provenance" re-probe wait | 60 s | policy |
@@ -6213,10 +6221,13 @@ Stated so that no receipt claims more:
     verified close is never eligible (12.2.6), it denies verification and
     never yields it. Carriage fairness is revisited after Milestone 1;
   - **inject another device's genuine but refused certificate** while the
-    server fetches the victim's certificate. In the pen this only delays the
-    victim by a re-probe (60 s): a refusal is final only once an opening
-    statement verifies under that certificate's key, which needs that other
-    device's key (12.2.3). Mid-race it only stops new sessions;
+    server fetches the victim's certificate. It never refuses the victim for
+    good: a refusal is final only once a stored opening statement verifies
+    under that certificate's key, which needs that other device's key
+    (12.2.3). But replaying a refused certificate in the pen can hold the
+    victim out of a session, a 60 s re-probe each time, bounded at
+    `cert_checks_per_fetch` (8) chain checks per window. Mid-race it only
+    stops new sessions;
   - **flag a rider's device as used by two entrants** (12.2.9): an attacker
     within radio range of the victim's trainer, with a genuine session of
     their own on it, makes both receipts carry the one-key flag. In a remote
