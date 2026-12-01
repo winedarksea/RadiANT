@@ -26,6 +26,17 @@ page codec, and radiant_crypto.py, which ant_pages loads for an unrelated
 telemetry check: the one module the scorer shares with other tools,
 allow-listed by name in that test.
 
+THE FINISH LINE (R167 (d)). The accumulated method may average over a
+relay silence of up to its 20 s horizon, but never across the entrant's
+finish line, where it keeps only the hold horizon: an average spanning the
+line would back-fill effort from beyond it into the race. The scorer cannot
+see the line, so this works only if the platform tells it: call
+`Scorer.finish_line(t)` with the crossing on the server clock as soon as it
+is known (the simulator does, at the finish). The command line takes it as
+`--finish-ms` for scoring a recorded ride offline; a live command-line feed
+has no input for it yet (TODO.md). Without the call the 20 s horizon applies
+across the line as well.
+
 WHAT IS SCORED, AND WHO DECIDES. The channel to score is configuration
 (`--channel dev,type,tt`), never stream content: the relay's pages are
 unjudged and the channel each one names is whatever the relay says. The feed
@@ -204,6 +215,11 @@ def parse_channel_arg(text: str) -> Channel:
     return ch
 
 
+# Equipment class values from the verifier's platform interface (§12.1.4).
+METHOD_BY_CLASS = {1: METHOD_ACCUMULATED, 2: METHOD_INSTANTANEOUS}
+DEFAULT_ACCUMULATED_HORIZON_MS = 20_000
+
+
 @dataclasses.dataclass(frozen=True)
 class ScorerConfig:
     channel: Channel
@@ -214,6 +230,15 @@ class ScorerConfig:
     fresh_ms: int = DEFAULT_FRESH_MS
     jitter_ms: Optional[int] = None     # None: DEFAULT_JITTER_PCT of fresh_ms
     clock_offset_ms: int = 0
+    accumulated_horizon_ms: Optional[int] = DEFAULT_ACCUMULATED_HORIZON_MS
+
+    @classmethod
+    def for_source(cls, channel, equipment_class, entrant, issued, **kwargs):
+        """Use the class from an authenticated opening or certificate."""
+        if equipment_class not in METHOD_BY_CLASS:
+            raise ValueError("scoring requires an authenticated power device class")
+        return cls(channel, METHOD_BY_CLASS[equipment_class], entrant,
+                   issued, **kwargs)
 
     def __post_init__(self):
         if self.channel.type not in POWER_PAGE:
@@ -236,6 +261,10 @@ class ScorerConfig:
             raise ValueError("jitter_ms must be 0..hold_ms")
         if not _is_int(self.clock_offset_ms):
             raise ValueError("clock_offset_ms must be an integer")
+        if self.accumulated_horizon_ms is not None and (
+                not _is_int(self.accumulated_horizon_ms) or
+                self.accumulated_horizon_ms <= 0):
+            raise ValueError("accumulated_horizon_ms must be positive")
         if not isinstance(self.issued, Mapping):
             raise ValueError("issued must map token to entrant")
         for tok, ent in self.issued.items():
@@ -258,6 +287,10 @@ class ScorerConfig:
     def horizon_ms(self) -> int:
         """From a value's arrival to the start of 0 W."""
         return self.fresh_ms + self.hold_ms
+
+    @property
+    def accumulator_span_ms(self) -> int:
+        return self.accumulated_horizon_ms or self.horizon_ms
 
 
 class _Malformed(ValueError):
@@ -337,6 +370,7 @@ class Scorer:
         self._last_avg: Optional[int] = None
         self._expired = False
         self._rebase = False
+        self._finish_ms: Optional[int] = None
 
         self.stats = {
             "records": 0, "hellos": 0, "hello_refused": 0,
@@ -533,7 +567,7 @@ class Scorer:
         self._rebase = False
         self.stats["fresh_values"] += 1
         if accumulated:
-            self._fresh_accumulated(now, evt, d["acc_power"])
+            self._fresh_accumulated(now, evt, d["acc_power"], d["inst_power"])
         else:
             self._fresh_instantaneous(now, d["inst_power"])
 
@@ -572,19 +606,41 @@ class Scorer:
     def _acc_holding(self) -> bool:
         return self._expired or self._base is None
 
-    def _fresh_accumulated(self, now: int, evt: int, acc: int) -> None:
+    def _fresh_accumulated(self, now: int, evt: int, acc: int,
+                           watts: int) -> None:
         if self._t_b is not None:
             d_evt = None if self._acc_holding() else \
                 (evt - self._base[0]) & 0xFF
-            if d_evt and now - self._t_b <= self.cfg.horizon_ms:
+            if d_evt and self._emitted_to == self._t_b and \
+                    now - self._t_b <= self._acc_span(now):
                 d_acc = (acc - self._base[1]) & 0xFFFF
                 avg = (2 * d_acc + d_evt) // (2 * d_evt)
                 self._sample(self._t_b, now, avg, True)
                 self._last_avg = avg
             else:                       # no average: hold instead
                 self._emit_hold(self._t_b, self._last_avg, now, final=True)
+                self._last_avg = watts
+        else:
+            self._last_avg = watts
         self._t_b, self._base, self._expired = now, (evt, acc), False
         self._emitted_to = now
+
+    def _acc_span(self, now: int) -> int:
+        """The longest span an average may cover: the accumulated horizon,
+        but only the hold horizon across the finish line (R167d), so a
+        relay silence there never back-fills effort from beyond the line
+        into the race."""
+        line = self._finish_ms
+        if line is not None and self._t_b is not None and \
+                self._t_b < line <= now:
+            return self.cfg.horizon_ms
+        return self.cfg.accumulator_span_ms
+
+    def finish_line(self, t: Optional[int] = None) -> None:
+        """The entrant crossed the finish line at server time `t` (ms; now
+        when None). R167d: no accumulated average spans the line beyond
+        the hold horizon. The gun needs no call (R167 (d))."""
+        self._finish_ms = self.server_now() if t is None else t
 
     # --- the clock moving on ----------------------------------------------
 
@@ -602,7 +658,8 @@ class Scorer:
                 return                  # a next value may still continue it
             self._emit_hold(self._t_f, self._w_f, now, final=False)
         elif self._t_b is not None:
-            if not self._expired and now > self._t_b + self.cfg.horizon_ms:
+            if not self._expired and \
+                    now > self._t_b + self._acc_span(now):
                 self._expired = True
             if self._acc_holding():
                 self._emit_hold(self._t_b, self._last_avg, now, final=False)
@@ -667,13 +724,21 @@ def main(argv=None) -> int:
                     "scored feed (12.4.4) out on stdout.")
     ap.add_argument("--channel", required=True, type=parse_channel_arg,
                     help="channel to score: dev,type,tt (type 11 or 17)")
-    ap.add_argument("--method", required=True, choices=METHODS)
+    method = ap.add_mutually_exclusive_group(required=True)
+    method.add_argument("--equipment-class", type=int, choices=METHOD_BY_CLASS,
+                        help="equipment_type from the server receipt's "
+                             "accepted trust record")
+    method.add_argument("--method", choices=METHODS,
+                        help="explicit scoring method")
     ap.add_argument("--entrant", required=True)
     ap.add_argument("--issued", required=True,
                     help="the race server's issued set: JSON object mapping "
                          "token hex to entrant")
     ap.add_argument("--hold-ms", type=int, default=DEFAULT_HOLD_MS,
                     help="longest hold before 0 W (reference 2000)")
+    ap.add_argument("--accumulated-horizon-ms", type=int,
+                    default=DEFAULT_ACCUMULATED_HORIZON_MS,
+                    help="longest span scored using counter deltas")
     ap.add_argument("--fresh-ms", type=int, default=DEFAULT_FRESH_MS,
                     help="how long a value is fresh after its arrival "
                          "(one channel period)")
@@ -683,17 +748,30 @@ def main(argv=None) -> int:
     ap.add_argument("--clock-offset-ms", type=int, default=0,
                     help="race server clock minus this host's monotonic "
                          "clock (0 on the server's host)")
+    ap.add_argument("--finish-ms", type=int, default=None,
+                    help="the entrant's finish crossing on the race server "
+                         "clock, when known in advance (offline scoring): "
+                         "no accumulated average spans it (R167 (d))")
     args = ap.parse_args(argv)
+    if args.finish_ms is not None and args.finish_ms < 0:
+        ap.error("--finish-ms must be at least 0")
     try:
-        cfg = ScorerConfig(channel=args.channel, method=args.method,
-                           entrant=args.entrant,
-                           issued=load_issued(args.issued),
-                           hold_ms=args.hold_ms, fresh_ms=args.fresh_ms,
-                           jitter_ms=args.jitter_ms,
-                           clock_offset_ms=args.clock_offset_ms)
+        timing = dict(hold_ms=args.hold_ms, fresh_ms=args.fresh_ms,
+                      accumulated_horizon_ms=args.accumulated_horizon_ms,
+                      jitter_ms=args.jitter_ms,
+                      clock_offset_ms=args.clock_offset_ms)
+        issued = load_issued(args.issued)
+        if args.equipment_class is None:
+            cfg = ScorerConfig(args.channel, args.method, args.entrant,
+                               issued, **timing)
+        else:
+            cfg = ScorerConfig.for_source(args.channel, args.equipment_class,
+                                          args.entrant, issued, **timing)
         scorer = Scorer(cfg, _write_jsonl(sys.stdout))
     except (ValueError, OSError) as e:
         ap.error(str(e))
+    if args.finish_ms is not None:
+        scorer.finish_line(args.finish_ms)
     scorer.start()
     lines: queue.Queue = queue.Queue()
     threading.Thread(target=read_lines,
