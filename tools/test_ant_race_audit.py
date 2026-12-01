@@ -193,5 +193,177 @@ class H1MalformedFrameZero(unittest.TestCase):
             self.assertTrue(rc["origin"]["scored_power_verified"], order)
 
 
+# ── M1 / R177: one bad certificate is sticky ───────────────────────────────
+
+
+def _forged_cert() -> bytes:
+    """A well-formed certificate signed by an attacker's own key (no batch
+    the server holds verifies it)."""
+    d = pv.p256.generate_private_key()
+    return pv.Certificate(
+        assurance=0, issuer_key_id=bytes(8), manufacturer_id=0x0123,
+        model=1, hw_revision=1, profiles=0b011, serial=1, issue_date=1,
+        equipment_type=pv.CLASS_TRAINER,
+        public_key=pv.compressed_of(d)).signed_by(d).encode()
+
+
+def _replay_then_cert(w, eid, cert_bytes, replay_at=112.0, cert_at=116.0):
+    """r02b: a replay of the rider's own opening statement (its signature
+    fails under the new open's key, so the server fetches the certificate
+    again), then a certificate object on both toggles."""
+    rider = w.riders[eid]
+
+    def replay_opening():
+        obj = w.entrant(eid).sessions[0].opening_obj
+        for tog in (0, 1):
+            rider.injected_pages += [(0, f) for f in pv.split_object(
+                pv.KIND_STATEMENT, tog, pv.STATEMENT_OPEN, obj)]
+
+    def inject_cert():
+        for tog in (0, 1):
+            rider.injected_pages += [(0, f) for f in pv.split_object(
+                pv.KIND_CERT, tog, 0, cert_bytes)]
+    w.at_time(replay_at, replay_opening)
+    w.at_time(cert_at, inject_cert)
+
+
+class M1CertificateRefusal(unittest.TestCase):
+    """Audit M1 (reproducers r02, r02b): an unauthenticated certificate
+    object injected while the server fetched the certificate set
+    EntrantState.refused for good; mid-race (after a replayed opening made
+    the server fetch again) the whole ride became "refused" although its
+    first session stayed verified."""
+
+    def _pen(self, inject):
+        w = sim.World([sim.RiderSpec("A")], seed=7)
+        r = w.riders["A"]
+        if inject == "object":
+            r.injected_pages = [(sim.counts(1.5), f) for f in
+                                pv.split_object(pv.KIND_CERT, 1, 0,
+                                                _forged_cert())]
+        else:
+            # One corrupted copy of the genuine certificate's last frame,
+            # arriving before the genuine frame 20 does.
+            genuine = pv.split_object(pv.KIND_CERT, 0, 0x00,
+                                      r.identity.cert_bytes)
+            bad = bytearray(genuine[20])
+            bad[3] ^= 0x01
+            r.injected_pages = [(sim.counts(1.5), bytes(bad))]
+        w.run(120)
+        return w
+
+    def test_R177_forged_certificate_in_the_pen_is_a_failed_fetch(self):
+        for inject in ("object", "one-frame"):
+            with self.subTest(inject=inject):
+                w = self._pen(inject)
+                st = w.entrant("A")
+                self.assertIsNone(st.refused)
+                self.assertGreaterEqual(st.stats["cert_failed"], 1)
+                self.assertIsNotNone(st.cert)
+                self.assertTrue(any(v.state == "active"
+                                    for v in w.sessions("A")))
+                rc = w.receipt("A")
+                self.assertFalse([x for x in rc["eligibility"]["settings"]
+                                  if x.startswith("refused")])
+
+    def _mid_race(self, cert_of):
+        # Fresh revocation data: a list revoking another device's key.
+        pki = sim.make_pki(min_sequence=1)
+        other = pki.device(serial=0x4444)
+        rev = [(pv.REVOKE_FINGERPRINT, sim.UNIX_AT_ZERO,
+                pv.key_fingerprint(other.certificate.public_key))]
+        w = sim.World([sim.RiderSpec("V", identity=pki.device())], seed=21,
+                      trust_ctx=pki.context(revoke=rev))
+        w.gun_at(90)
+        w.finish_at("V", 330)
+        w.at_time(100.0, lambda: w.server.request_sessions("V", 2))
+        _replay_then_cert(w, "V", cert_of(other))
+        w.run(460)
+        w.finish_feeds()
+        return w
+
+    def test_R177_forged_certificate_mid_race_costs_nothing(self):
+        w = self._mid_race(lambda other: _forged_cert())
+        st = w.entrant("V")
+        rc = w.receipt("V")
+        self.assertIsNone(st.refused)
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+        self.assertTrue(rc["origin"]["scored_power_verified"])
+
+    def test_R177_genuine_refusal_never_marks_verified_sessions(self):
+        """A genuine chain refused for a policy reason (here another
+        device's revoked certificate, replayed) is final: it stops new
+        sessions, but the sessions already verified keep their verdicts
+        and the ride is not "refused"."""
+        w = self._mid_race(lambda other: other.cert_bytes)
+        st = w.entrant("V")
+        rc = w.receipt("V")
+        self.assertIn("revoked", st.refused or "")
+        self.assertTrue(st.refused_after_verified)
+        self.assertEqual(rc["eligibility"]["settings"], [])
+        self.assertEqual(len(st.sessions[0].vs.checkpoints), 40)
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+
+    def _bare(self):
+        pki = sim.make_pki()
+        ch = pv.Channel(1000, 0x0B, 5)
+        s = srv.RaceServer(srv.RaceConfig("race-1"), [srv.EntrantConfig(
+            "A", b"\x01" * 16, ch, srv.FeedInput("feed-A"))],
+            trust_ctx=pki.context())
+        now = 10 * US
+        s.handle_line("connA", json.dumps({
+            "rec": "hello", "v": 1, "role": "provenance",
+            "token": (b"\x01" * 16).hex(), "relay": "x"}), now)
+        s.poll(now)
+        return s, pki, ch, now
+
+    def test_R177_only_failed_fetches_give_certificate_unavailable(self):
+        """Given up only on the fetch timeout (the object timeout), then as
+        an absent certificate: "no provenance", re-probed under R98; never
+        a refusal."""
+        s, _pki, _ch, now = self._bare()
+        st = s.entrants["A"]
+        s._on_cert(st, _forged_cert(), now)
+        self.assertIsNone(st.refused)
+        self.assertTrue(st.cert_wanted)
+        t = now
+        while t < now + int(s.p.object_timeout_s * US) - US:
+            t += US
+            s.poll(t)
+        self.assertFalse(st.no_provenance)
+        for _ in range(3):
+            t += US
+            s.poll(t)
+        self.assertTrue(st.no_provenance)
+        self.assertTrue(st.no_provenance_standing)
+        self.assertIsNone(st.refused)
+        self.assertIn("certificate unavailable", [n[1] for n in st.notes])
+
+    def test_R177_genuine_certificate_after_a_forged_one_is_kept(self):
+        s, pki, ch, now = self._bare()
+        st = s.entrants["A"]
+        s._on_cert(st, _forged_cert(), now)
+        ident = pki.device(serving=ch.channel_id())
+        s._on_cert(st, ident.cert_bytes, now + US)
+        self.assertIsNone(st.refused)
+        self.assertIsNone(st.cert_failed_since)
+        self.assertEqual(st.cert_bytes, ident.cert_bytes)
+
+    def test_R177_genuine_refused_chain_in_the_pen_is_final(self):
+        """The published development device key under a real batch: a
+        genuine certificate refused for a policy reason (12.1.3 rule 6)."""
+        import gen_provenance_vectors as g1
+        s, pki, ch, now = self._bare()
+        st = s.entrants["A"]
+        ident = pki.device(device_d=g1.vector_key("device"),
+                           serving=ch.channel_id())
+        s._on_cert(st, ident.cert_bytes, now)
+        self.assertIn("certificate rejected", st.refused or "")
+        self.assertFalse(st.refused_after_verified)
+        rc = s.receipt("A", now)
+        self.assertTrue([x for x in rc["eligibility"]["settings"]
+                         if x.startswith("refused")])
+
+
 if __name__ == "__main__":
     unittest.main()

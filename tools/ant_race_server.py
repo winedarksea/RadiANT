@@ -663,6 +663,8 @@ class EntrantState:
         self.probe_failures = 0               # R116: failed probe results
         self.probe_failed_at = None
         self.cert_wanted = cfg.cert is None
+        self.cert_failed_since = None         # R177: a failed fetch's start
+        self.refused_after_verified = False   # R177: verified sessions kept
         self.partials = {}                    # (kind, toggle) -> Partial
         self.completed = {}                   # (kind, toggle) -> frames
         self.next_open_at = 0
@@ -1226,6 +1228,10 @@ class RaceServer:
             st.probe_at = None
         if not st.cert_wanted or st.no_provenance or st.left:
             return
+        if st.cert_failed_since is not None and \
+                now - st.cert_failed_since >= self.p.object_timeout_s * US:
+            self._cert_unavailable(st, now)
+            return
         if st.obj_req is not None and st.obj_req.purpose != "cert":
             return
         if any(p.kind == pv.KIND_CERT and not p.lost
@@ -1283,9 +1289,24 @@ class RaceServer:
             st.obj_req.done = True
             st.obj_req = None
         st.probes = 0
+        if not chain.accepted and not self._cert_genuine(cert):
+            # R177: a certificate that is not the genuine object (no batch
+            # we hold for its claimed issuer verifies it: a forgery, a
+            # corrupted or mixed frame) is a failed fetch: discarded and
+            # fetched again, given up only on the fetch timeout.
+            st.stats["cert_failed"] += 1
+            if st.cert_failed_since is None:
+                st.cert_failed_since = now
+            return
+        st.cert_failed_since = None
         if not chain.accepted:
+            # R177: final only for the genuine chain refused for a policy
+            # reason (revoked, withdrawn, development key). It stops new
+            # sessions; it never marks sessions already verified.
             st.cert_wanted = False
             st.refused = "certificate rejected: " + ",".join(chain.reasons)
+            st.refused_after_verified = any(
+                r.vs.opening is not None for r in st.sessions)
             return
         old = st.cert
         st.cert, st.cert_bytes, st.chain = cert, obj, chain
@@ -1298,6 +1319,33 @@ class RaceServer:
         for r in st.sessions:
             if r.vs.state == "opening" and r.opening_obj is not None:
                 self._reverify_opening(st, r, now)
+
+    def _cert_genuine(self, cert: pv.Certificate) -> bool:
+        """R177: a decodable certificate whose signature verifies under a
+        batch certificate we hold for its claimed issuer."""
+        return any(pv.key_id(b.public_key) == cert.issuer_key_id and
+                   cert.verify(b.public_key)
+                   for b in getattr(self.trust, "batches", ()))
+
+    def _cert_unavailable(self, st: EntrantState, now: int) -> None:
+        """R177: a certificate fetch that only ever failed, given up at
+        the fetch timeout: "certificate unavailable", as an absent
+        certificate. With no kept certificate that is "no provenance"
+        (re-probed under R98); with a kept one, its sessions go on under
+        it (a new open is verified under it again)."""
+        st.cert_failed_since = None
+        st.cert_wanted = False
+        st.probes = 0
+        st.probe_at = None
+        if st.obj_req is not None and st.obj_req.purpose == "cert":
+            st.obj_req = None
+        st.stats["cert_unavailable"] += 1
+        st.note(now, "certificate unavailable")
+        if st.cert is None:
+            st.cert_wanted = True
+            st.no_provenance = True
+            st.no_provenance_standing = True
+            st.no_provenance_at = now
 
     def _reverify_opening(self, st, r: SessionRecord, now: int) -> None:
         old = r.vs
@@ -4146,7 +4194,9 @@ class _Judge:
             settings_reasons.append("energy agrees, settings ineligible")
         if excluded_s >= p.eligibility_threshold_s:
             settings_reasons.append("settings ineligible: excluded time")
-        if st.refused:
+        if st.refused and not st.refused_after_verified:
+            # R177: a later refusal stops new sessions; it never marks
+            # sessions already verified.
             settings_reasons.append("refused: %s" % st.refused)
         if st.faults:
             # R175: an exception while serving this entrant fails closed.
