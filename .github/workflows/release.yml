@@ -2393,15 +2393,52 @@ jobs:
           SIZE: ${{ steps.binutils.outputs.size }}
           NM: ${{ steps.binutils.outputs.nm }}
         run: |
+          set -euo pipefail
+          on_cfg=build/smart_trainer/zephyr/.config
+          # The worker stack must not move away from what the ceilings were
+          # measured with (as the trainer and treadmill rows check).
+          if ! grep -qx 'CONFIG_RADIANT_SEC_PROVENANCE_STACK_SIZE=4096' "${on_cfg}"; then
+            echo "::error::${BOARD}: the provenance worker stack is not 4096 B"
+            exit 1
+          fi
+          # The frozen-vector and shell test hooks are never in a product
+          # image: the promptless symbols write no line at all when n.
+          if grep -q -E '^CONFIG_(RADIANT_SEC_PROVENANCE_TEST_HOOKS|PROV_GLUE_SHELL_TEST_HOOKS)=' \
+               "${on_cfg}"; then
+            echo "::error::${BOARD}: a provenance test hook is configured in"
+            exit 1
+          fi
+          # Ruling R152: no generic memory, kernel or storage shell
+          # (apps/smart_trainer/CMakeLists.txt refuses each of these).
+          for s in DEVMEM_SHELL DATE_SHELL DEVICE_SHELL KERNEL_SHELL \
+                   FLASH_SHELL FLASH_MAP_SHELL SETTINGS_SHELL FILE_SYSTEM_SHELL; do
+            if grep -qx "CONFIG_${s}=y" "${on_cfg}"; then
+              echo "::error::${BOARD}: CONFIG_${s} is on in a provenance image"
+              exit 1
+            fi
+          done
+          # nm into a variable first, so an nm failure trips set -e instead
+          # of reading as "no such symbol". The same symbol test as the
+          # trainer and power meter rows: no hook symbol linked, and the
+          # two provisioning command handlers built.
+          symbols="$("${NM}" --defined-only build/smart_trainer/zephyr/zephyr.elf | awk '{print $NF}')"
+          test -n "${symbols}"
+          if grep -E 'test_eph|test_fail_signs|radiant_sec_prov_test_|radiant_sec_prov_crypto_test_|^cmd_(set|cal|devnorm)$' \
+               <<<"${symbols}"; then
+            echo "::error::${BOARD}: a provenance test-hook symbol is linked"
+            exit 1
+          fi
+          for s in cmd_pubkey cmd_cert; do
+            if ! grep -qx "${s}" <<<"${symbols}"; then
+              echo "::error::${BOARD}: the provisioning command ${s} is not built"
+              exit 1
+            fi
+          done
           off_conf="${IMAGE_CONF:+${IMAGE_CONF};}no_provenance.conf"
           west build app/apps/smart_trainer -b "${BOARD}" -d build-off -p always \
             -- -DRADIANT_BACKEND=nrf "-Dsmart_trainer_EXTRA_CONF_FILE=${off_conf}"
-          grep -qxF '# CONFIG_RADIANT_SEC_PROVENANCE is not set' build-off/smart_trainer/zephyr/.config
-          symbols="$("${NM}" --defined-only build/smart_trainer/zephyr/zephyr.elf | awk '{print $NF}')"
-          grep -qxF cmd_pubkey <<<"${symbols}"
-          grep -qxF cmd_cert <<<"${symbols}"
-          if grep -xE 'cmd_(set|cal|devnorm)' <<<"${symbols}"; then
-            echo "::error::smart trainer links a provenance test shell command"
+          if ! grep -qxF '# CONFIG_RADIANT_SEC_PROVENANCE is not set' build-off/smart_trainer/zephyr/.config; then
+            echo "::error::${BOARD}: no_provenance.conf left provenance on"
             exit 1
           fi
           sizes() {
@@ -2948,8 +2985,10 @@ jobs:
                 echo "::error::${name} (${tree}): expected '${want}' in ${cfg}"
                 row_fail=1
               fi
-              if [[ "${tree}" == app && "${name}" == smart_trainer ]]; then
-                grep -qxF '# CONFIG_RADIANT_SEC_PROVENANCE is not set' "${cfg}"
+              if [[ "${tree}" == app && "${name}" == smart_trainer ]] &&
+                 ! grep -qxF '# CONFIG_RADIANT_SEC_PROVENANCE is not set' "${cfg}"; then
+                echo "::error::${name} (${tree}): expected '# CONFIG_RADIANT_SEC_PROVENANCE is not set' in ${cfg}"
+                row_fail=1
               fi
               if grep -q '^CONFIG_RADIANT_SEC_PROVENANCE=' "${cfg}"; then
                 echo "::error::${name} (${tree}): provenance is compiled in"
