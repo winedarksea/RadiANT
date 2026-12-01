@@ -693,7 +693,8 @@ void radiant_sec_prov_serve_params(uint8_t *floor_t, uint8_t *budget16)
 
 /* ── Rate limits (12.3.10) ─────────────────────────────────────────────── */
 
-static bool bucket_take(uint32_t now)
+/* Take `n` request-frame tokens, all or none. */
+static bool bucket_take_n(uint32_t now, uint32_t n)
 {
 	const uint32_t cap = (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_REQ_BURST * 1000u;
 
@@ -712,12 +713,17 @@ static bool bucket_take(uint32_t now)
 			s.bucket_milli += (uint32_t)add;
 		}
 	}
-	if (s.bucket_milli < 1000u) {
+	if (s.bucket_milli < n * 1000u) {
 		s.stats.frames_dropped++;
 		return false;
 	}
-	s.bucket_milli -= 1000u;
+	s.bucket_milli -= n * 1000u;
 	return true;
+}
+
+static bool bucket_take(uint32_t now)
+{
+	return bucket_take_n(now, 1u);
 }
 
 /* Seconds until an interval limit allows again (0 = allowed now). */
@@ -1885,8 +1891,11 @@ static void on_multi(uint32_t now, const uint8_t f[8], uint8_t idx, uint8_t coun
 	radiant_sec_wipe(s.ra_buf, sizeof(s.ra_buf));
 }
 
-enum radiant_sec_prov_rx radiant_sec_prov_rx(uint32_t now_ms,
-					     const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES])
+/* One request frame. `charge` false: the caller already charged the
+ * request-frame bucket for the whole logical request (Bluetooth carriage). */
+static enum radiant_sec_prov_rx rx_frame(uint32_t now_ms,
+					 const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES],
+					 bool charge)
 {
 	uint8_t idx;
 	uint8_t count;
@@ -1906,7 +1915,7 @@ enum radiant_sec_prov_rx radiant_sec_prov_rx(uint32_t now_ms,
 
 	/* SESSION_CTL is exempt from the request-frame limit, so a close is
 	 * never refused (12.3.10). */
-	if (op != RADIANT_SEC_PROV_OP_SESSION_CTL && !bucket_take(now_ms)) {
+	if (charge && op != RADIANT_SEC_PROV_OP_SESSION_CTL && !bucket_take(now_ms)) {
 		update_hint();
 		return RADIANT_SEC_PROV_RX_TAKEN;
 	}
@@ -1946,6 +1955,12 @@ enum radiant_sec_prov_rx radiant_sec_prov_rx(uint32_t now_ms,
 	return RADIANT_SEC_PROV_RX_TAKEN;
 }
 
+enum radiant_sec_prov_rx radiant_sec_prov_rx(uint32_t now_ms,
+					     const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES])
+{
+	return rx_frame(now_ms, frame, true);
+}
+
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
 int radiant_sec_prov_ble_request(uint32_t now_ms, uint8_t op, uint8_t transfer_id,
 				 const uint8_t *payload, size_t len)
@@ -1966,6 +1981,26 @@ int radiant_sec_prov_ble_request(uint32_t now_ms, uint8_t op, uint8_t transfer_i
 	if (len != expected) {
 		return RADIANT_SEC_EINVAL;
 	}
+	if (!radiant_sec_prov_serving()) {
+		return RADIANT_SEC_ESTATE;
+	}
+	/* The bucket is charged per logical request, not per synthesised ANT
+	 * frame: the frames below arrive in one instant, and a 16-frame OPEN
+	 * charged frame by frame overruns the burst and is dropped silently
+	 * mid-reassembly. A multi-frame request still costs 4 tokens (no fewer
+	 * than GET_STATEMENT on ANT), which keeps DONE_MAX's bound on completed
+	 * multi-frame requests per 10 s. SESSION_CTL stays exempt (12.3.10). */
+	if (op != RADIANT_SEC_PROV_OP_SESSION_CTL) {
+		uint32_t cost = (count > 1u) ? 4u : 1u;
+
+		if (cost > (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_REQ_BURST) {
+			cost = (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_REQ_BURST;
+		}
+		if (!bucket_take_n(now_ms, cost)) {
+			update_hint();
+			return RADIANT_SEC_EAGAIN;
+		}
+	}
 	for (uint8_t i = 0u; i < count; i++) {
 		uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES] = {0};
 		size_t off = (size_t)i * 5u;
@@ -1975,7 +2010,7 @@ int radiant_sec_prov_ble_request(uint32_t now_ms, uint8_t op, uint8_t transfer_i
 		frame[1] = (uint8_t)((i << 4) | (count - 1u));
 		frame[2] = (uint8_t)((op << 4) | transfer_id);
 		memcpy(frame + 3, payload + off, n);
-		(void)radiant_sec_prov_rx(now_ms, frame);
+		(void)rx_frame(now_ms, frame, false);
 	}
 	return RADIANT_SEC_OK;
 }
@@ -2022,6 +2057,12 @@ bool radiant_sec_prov_ble_object_peek(uint32_t now_ms,
 			out->bytes[0] = out->subtype;
 			memcpy(out->bytes + 1, page + 1, 7u);
 			out->len = 8u;
+			/* Repeat copies cover ANT broadcast loss; the Bluetooth
+			 * link layer retransmits, so one copy goes out and the
+			 * commit frees the entry (start/echo marks as usual). */
+			if (s.peek_kind == PICK_QUEUE) {
+				s.q[s.peek_index].copies = 1u;
+			}
 		} else {
 			/* Do not put ANT page markers on the Bluetooth link. */
 			memcpy(out->bytes, page + 1, 7u);

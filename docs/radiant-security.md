@@ -6427,5 +6427,11 @@ accumulator and epoch, and the first eight bytes of the CMAC. The verifier
 has one candidate for each complete field. ATT MTU limits segment the
 transfer independently of the ANT slot schedule and recovery bitmask.
 
+A complete request costs the 12.3.10 request-frame bucket once. A
+multi-frame request costs four tokens, a single-frame request one, and
+SESSION_CTL none. A refused request fails at the link and changes no device
+state. The device sends each queued session notice once, without ANT's
+repeat copies.
+
 The [BLE carriage reference](provenance-ble-carriage.md) gives the wire
 layout, manufacturer integration and bench procedure.

@@ -22,7 +22,8 @@ import ant_race_server as race
 class Link:
     """GATT framing and the existing server relay records."""
 
-    def __init__(self, client, channel, token, context, *, now=time.monotonic_ns):
+    def __init__(self, client, channel, token, context, *, now=time.perf_counter_ns):
+        # perf_counter: Python 3.12 monotonic() ticks at 15.625 ms on Windows.
         self.client = client
         self.channel = channel
         self.clock = now
@@ -190,7 +191,8 @@ async def bench(args):
     except ImportError as exc:
         raise RuntimeError("install the optional Bleak package for the BLE bench") from exc
 
-    device = await BleakScanner.find_device_by_address(args.address, timeout=20)
+    device = await BleakScanner.find_device_by_address(args.address,
+                                                     timeout=args.scan_timeout)
     if device is None:
         raise RuntimeError("BLE trainer not found")
     channel = pv.Channel(args.device_number, 0x11, args.transmission_type)
@@ -240,6 +242,9 @@ def main(argv=None):
     parser.add_argument("--device-number", type=int, required=True, help="ANT FE-C device number")
     parser.add_argument("--transmission-type", type=int, default=5)
     parser.add_argument("--timeout", type=float, default=45.0, help="race loop timeout in seconds")
+    parser.add_argument("--scan-timeout", type=float, default=60.0,
+                        help="seconds to look for the trainer's advertising (it advertises "
+                             "once a second beside the ANT gate; 20 s scans missed it)")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     result = asyncio.run(bench(args))

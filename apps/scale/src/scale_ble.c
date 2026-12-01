@@ -192,8 +192,8 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 	if (active_conn == conn) {
 		bt_conn_unref(active_conn);
 		active_conn = NULL;
+		subscribed = false;
 	}
-	subscribed = false;
 	k_mutex_unlock(&state_lock);
 	(void)k_work_reschedule(&advertise_work, K_MSEC(100));
 }

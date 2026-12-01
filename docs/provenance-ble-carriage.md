@@ -49,6 +49,18 @@ from a checkpoint. The compact control and notice layouts keep their
 existing four-byte tags. Object transfer IDs identify groups of fragments
 and have no authentication role.
 
+A complete request costs the request-frame token bucket once. GET_STATEMENT
+and OPEN_SESSION cost four tokens and GET_CERT one. SESSION_CTL costs none,
+so a close is never refused. A request the bucket refuses fails its last GATT
+write with ATT error `0x0E` and is not processed. The relay may retry it. On
+ANT each 8-byte frame costs one token as it arrives. The device sends a
+queued session notice once, because the link layer already retransmits;
+ANT repeats notices to cover broadcast loss.
+
+The trainer sends up to 16 notifications on each 250 ms node tick and stops
+early when the stack has no buffer. An object waits up to one tick before
+its first fragment.
+
 The proof uses a one-second base tick. T codes 0 to 3 represent 1, 2, 4
 and 8 seconds respectively. Device time in echoes and closes still counts
 1/64-second steps. The verifier selects the tick duration from the entrant's
@@ -88,6 +100,69 @@ from the first request write to the last notification of each measured object.
 The simulator's demo trust and source settings limit the result to a
 provenance carriage proof.
 
+Two Windows traps cost the first bench sitting its connection:
+
+- **Stale bond.** Windows keeps a bond per address. The scale's WSS bonds,
+  and every `-Erase` flash gives the DK new keys at the same factory
+  address. Windows then fails the encrypted reconnect, and Bleak reports
+  "Could not get GATT services: Unreachable". Remove the device from
+  Windows Bluetooth settings before the run and again after a WSS test. The
+  provenance service itself needs no pairing.
+- **Discovery.** The trainer advertises once a second beside the ANT gate.
+  Three of ten 20-second scans missed it while it was advertising. The
+  bench now scans for 60 seconds by default (`--scan-timeout`).
+
+## Bench result, 2026-12-01
+
+The device under test was an nRF54L15 DK running the `provenance_ble.conf`
+image, with a class 1 demo certificate and the simulated rider at 200 W. The
+central was Bleak 3.1.0 on Windows 11 with an RZ616 adapter. The verifier
+used demo trust. Windows negotiated a 65-byte ATT MTU, which gives 58-byte
+fragments. The trainer's ANT coexistence policy moves the link from 13 to
+43 ms intervals during discovery to 1000 ms five seconds after it connects
+(`RADIANT_BLE_CONN_MIN_INTERVAL_UNITS`).
+
+Each object's time runs from the first request write to the last
+notification of the object.
+
+| Object | Bytes | Notifications | Connection interval | Three runs |
+| --- | --- | --- | --- | --- |
+| Certificate | 120 | 3 | 13 to 43 ms | 54, 193, 234 ms |
+| Nonce-bound statement | 118 | 3 | 13 to 43 ms | 247, 247, 261 ms |
+| Session opening statement | 152 | 3 | 1000 ms | 3.33, 3.50, 3.53 s |
+| Signed close | 127 | 3 | 1000 ms | 3.00, 4.00, 5.00 s |
+
+At the 1000 ms interval a write with response takes about two connection
+events. The 80-byte open needs two writes. The open and close times are
+dominated by the coexistence interval and fall near whole seconds. The
+earlier ANT sitting on the same trainer held the certificate after 28.5 s,
+opened the session 40.0 s after the request, and verified the close 37.2 s
+after the finish. [ANT bench results](provenance-bench-results-20261201.md#appssmart_trainer-serving-fe-c-carriage)
+
+All three runs passed with the same session outcome. The certificate chain
+and statement verified, with only the demo chain's development reasons. Each
+run's race server accepted five consecutive one-second checkpoints at T code
+0, one authenticated keepalive echo and the signed close. The server verified
+the final value and released the session without using the failure budget.
+Every run's first open came back RATE_LIMITED for 10 s, because the bench
+had fetched a nonce-bound statement 0.2 s earlier and the device signs at
+most one statement every 10 s. The server opened a second slot when the wait
+ended.
+
+Two firmware defects surfaced on the bench and are fixed:
+
+- The adapter fed OPEN_SESSION to the core as 16 ANT frames in one instant.
+  Each frame cost a bucket token, so the burst ran out mid-request and the
+  core dropped the rest without a status. The session never opened.
+  `radiant.unit.provenance_ble` now covers the single charge.
+- Every compact notice went out three times, and the node tick sent one
+  fragment per 250 ms.
+
+The scale image passed a WSS smoke test against the same central. Windows
+bonded over an encrypted link and found DIS. It read the feature value
+`0x00000018` (0.1 kg resolution). A 70.00 kg stable reading arrived as the
+indication `00 b0 36`.
+
 ## Manufacturer integration
 
 Implement the provenance service on the same GATT server as the fitness
@@ -110,7 +185,22 @@ payload uses 0.005 kg units. Its signed weigh-in remains on ANT. [Scale build an
 
 ## Scope of the proof
 
-Follow-up work includes loss and reconnection characterization, multiple
-centrals, stock-app compatibility, a link-layer pairing and bonding policy
-for the provenance service, power cost, an iOS or Apple TV relay, signed
-weight over BLE, and release image qualification.
+The host verifier and race server keep every acceptance rule. They gain a
+carriage setting that the entrant's configuration fixes, `ant` or `ble`. The
+`ble` setting selects the one-second tick and the full-field checkpoint, and
+it admits T code 0 at the line.
+
+The proof ran on one DK and one Windows central over a short session.
+Follow-up work includes:
+
+- loss and reconnection characterization;
+- discovery reliability;
+- multiple centrals;
+- stock-app compatibility;
+- a link-layer pairing and bonding policy for the provenance service;
+- a connection interval chosen for provenance rather than for ANT
+  coexistence;
+- power cost;
+- an iOS or Apple TV relay;
+- signed weight over BLE;
+- release image qualification.
