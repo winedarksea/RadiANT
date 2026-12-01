@@ -136,14 +136,19 @@ cheat into a verified ride beyond the figure given.
   stays at most 9.9 kJ (T = 4 s) or 15.9 kJ (two-slot FE-C, T = 8 s).
 - **Certificate injection** (R177, R181, R182). A nearby radio that injects
   another device's genuine but refused certificate while the server fetches
-  the rider's certificate only delays the rider: in the pen a refusal is
-  final only once an opening statement verifies under that certificate's
-  key (which needs the other device's key), so the entrant is re-probed after
-  60 s; mid-race it only stops new sessions. A certificate that merely fails
-  its chain is a failed fetch: fetched again, and after 90 s the entrant is
-  "no provenance" and probed again. At most 8 certificates are checked per
-  fetch window. The receipt shows a certificate refusal and a standing-vouch
-  refusal separately.
+  the rider's certificate cannot refuse the rider for good: a refusal is
+  final only once one of the server's stored opening statements verifies
+  under that certificate's key (which needs the other device's key). Until
+  then the entrant is re-probed every 60 s, so replaying the certificate in
+  the pen can hold the rider out of a session, a 60 s re-probe each time,
+  bounded at 8 chain checks per fetch window (`cert_checks_per_fetch`);
+  mid-race it only stops new sessions. An honest device whose certificate is
+  revoked is never final in the pen either: it is re-probed every 60 s, never
+  opens, and its receipt reads "no accepted certificate" (not eligible). A
+  certificate that merely fails its chain is a failed fetch: fetched again,
+  and after 90 s the entrant is "no provenance" and probed again. The
+  receipt's provenance block shows `certificate_refused`,
+  `certificate_refused_unproven` and `vouch_refused` separately.
 - **One crank hold at the first race point** (R167a) may decide eligibility,
   at most once per ride, within min(1 kJ, 2.5 s x `P_event`).
 - **A short burst in the last 4 s before the finish** keeps SPV with +0.4 to
