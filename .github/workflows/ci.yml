@@ -47,13 +47,17 @@ jobs:
   host-tests:
     name: host tests
     runs-on: ubuntu-24.04
-    # About nine minutes on a desktop (2026-11-30, 2321 tests): the provenance
-    # race server tests (about 6.5 min) and the race acceptance cases
-    # (tools/test_ant_race_acceptance.py, about 3 min, with its seeded
-    # 21 ride-hour honest corpus spread over the runner's CPUs) are the bulk.
-    # The corpus gate passes, but one known honest FE-C ride that loses
-    # eligibility (abandoned statement fetches under 1 Hz commands) runs
-    # outside it as a named expected failure for the phase B audit.
+    # Measured 2026-12-01 on a 16-thread desktop: the whole suite (2353 tests)
+    # 16.6 min with the 54-ride honest corpus on 16 workers (46 s); without
+    # the corpus about 15.9 min single-threaded (race server tests 7.4 min,
+    # race acceptance cases the most of the rest). The 54 rides take 222 s on
+    # two workers, so all 54 here would be about 19.6 min at desktop speed,
+    # 25 min or more on a 2-vCPU runner: too close to the ceiling. So this
+    # job gates case 24 on the 18-ride subset (RADIANT_RACE_CORPUS=ci: one
+    # ride per source x loss x effort combination, 21 ride-hours, about 75 s
+    # on two workers) and release.yml's honest-corpus job gates all 54
+    # (R158: every ride eligible at 300 s and 60 s, at least 80 % scored
+    # power verified).
     # The timeout is here because a hung job with no ceiling burns a runner
     # for six hours and reports nothing; 30 leaves room for a 2-vCPU runner.
     timeout-minutes: 30
@@ -78,6 +82,8 @@ jobs:
       # drift - the kind of bug a constant-for-constant cross-check would
       # have passed straight through.
       - run: python -m unittest discover -s tools -p "test_*.py" -v
+        env:
+          RADIANT_RACE_CORPUS: ci
 
       # docs/profile-registry.md is a coordination point - the place third
       # parties claim a device type by PR - and an unvalidated coordination

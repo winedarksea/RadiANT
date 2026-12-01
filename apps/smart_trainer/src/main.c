@@ -53,6 +53,12 @@
 #include "trainer_logic.h"
 #include "trainer_node.h"
 #include "trainer_source.h"
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+#include <radiant/radiant_node_provenance.h>
+
+#include "node_clock.h"
+#include "prov_glue.h"
+#endif
 #if defined(CONFIG_SMART_TRAINER_BLE)
 #include "trainer_ble.h"
 #endif
@@ -83,6 +89,11 @@ _Static_assert(RADIANT_CTRL_PAGE_BASIC_RESISTANCE == RADIANT_PROFILE_FEC_PAGE_BA
 static struct trainer_equip equip;
 static struct radiant_profile_fec_tx fec;
 static atomic_t session_epoch;
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+static struct radiant_profile_energy energy;
+/* Set before source work or ANT events can run. */
+static bool provenance_active;
+#endif
 
 static void node_tick_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(node_tick, node_tick_fn);
@@ -99,6 +110,13 @@ static void publish(void)
 	struct radiant_profile_fec_cmd_user_config      u;
 
 	trainer_equip_pages(&equip, &g, &s, &t);
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	if (provenance_active) {
+		/* Page 25 uses the same update that feeds the signed accumulator. */
+		t.event_count = energy.event_count;
+		t.acc_power_w = energy.acc_power_w;
+	}
+#endif
 	trainer_equip_echo(&equip, &w, &tr, &u);
 
 	/* The encode runs on the radio callback; the workqueue can preempt
@@ -265,12 +283,49 @@ static void queue_control_page(const uint8_t *body)
 
 /* ── The radio ──────────────────────────────────────────────────────────── */
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+/* Stage the slot and report its radio write as one serialized step. */
+static K_MUTEX_DEFINE(fec_step_lock);
+
+static void load_fec_provenance_page(void)
+{
+	uint8_t                        body[8];
+	enum radiant_profile_slot_kind kind;
+	radiant_ant_err_t              rc;
+
+	k_mutex_lock(&fec_step_lock, K_FOREVER);
+	/* 12.1.8 point 2: a transmit on the serving channel. */
+	prov_glue_transmit();
+	/* The slot client's page, fetched here - outside the scheduler lock -
+	 * so the claim inside next() never blocks (prov_glue.h). */
+	prov_glue_prefetch();
+	k_sched_lock();
+	kind = radiant_profile_fec_tx_next(&fec, body);
+	k_sched_unlock();
+	if (kind != RADIANT_PROFILE_SLOT_IDLE) {
+		rc = radiant_ant_broadcast_message_tx(FEC_CHANNEL, sizeof(body), body);
+		if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
+			/* The slot's own page again, before the next message. */
+			rc = radiant_ant_broadcast_message_tx(FEC_CHANNEL, sizeof(body), body);
+		}
+		radiant_profile_fec_tx_result(&fec, rc == RADIANT_WIRE_RESPONSE_NO_ERROR);
+	}
+	k_mutex_unlock(&fec_step_lock);
+}
+#endif
+
 /* Paced by EVENT_TX: the next page is staged when the last one went out. */
 static void load_fec_page(void)
 {
 	uint8_t                        body[8];
 	enum radiant_profile_slot_kind kind;
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	if (provenance_active) {
+		load_fec_provenance_page();
+		return;
+	}
+#endif
 	k_sched_lock();
 	kind = radiant_profile_fec_tx_next(&fec, body);
 	k_sched_unlock();
@@ -299,6 +354,11 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	if ((msg->id == RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID ||
 	     msg->id == RADIANT_WIRE_MESG_EXT_ACKNOWLEDGED_DATA_ID) &&
 	    msg->len >= 9u && msg->data[0] == FEC_CHANNEL) {
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+		if (prov_glue_intercept(FEC_CHANNEL, &msg->data[1], msg->len - 1u)) {
+			return;
+		}
+#endif
 		queue_control_page(&msg->data[1]);
 	}
 }
@@ -343,6 +403,13 @@ static void node_tick_fn(struct k_work *w)
 	ARG_UNUSED(w);
 
 	trainer_equip_tick(&equip, NODE_TICK_MS);
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	if (provenance_active) {
+		uint16_t power = equip.rep.power_valid ? equip.rep.power_w : 0u;
+
+		(void)radiant_profile_energy_periodic(&energy, power, node_clock_now());
+	}
+#endif
 #if defined(CONFIG_RADIANT_CTRL_ARBITER)
 	/* ANT+ is connectionless: an idle FE-C claim lapses only here. */
 	radiant_ctrl_tick((uint32_t)k_uptime_get_32());
@@ -353,6 +420,79 @@ static void node_tick_fn(struct k_work *w)
 	publish();
 	k_work_schedule(&node_tick, K_MSEC(NODE_TICK_MS));
 }
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+static void unit_boot_fn(void *arg)
+{
+	(void)radiant_product_unit_boot(CONFIG_SMART_TRAINER_DEVICE_NUMBER, arg);
+}
+
+/* The simulated source reports the setpoint in ERG. Keep the reported kind
+ * and simulated vouch floor fixed regardless of which radio controls it. */
+static void smart_trainer_provenance_start(uint16_t devnum)
+{
+	struct prov_glue_cfg cfg;
+	int                  err;
+
+	if (radiant_node_provenance_state() != RADIANT_SEC_PROV_ACTIVE) {
+		LOG_INF("provenance: not active (see `provenance status`); nothing served");
+		return;
+	}
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.prov.cls = RADIANT_PROFILE_PROV_CLASS_TRAINER;
+	cfg.prov.fields.reported_kind = 2u; /* R104: the setpoint, fixed */
+	cfg.prov.fields.left_gain = RADIANT_PROFILE_PROV_GAIN_UNITY;
+	cfg.prov.fields.right_gain = RADIANT_PROFILE_PROV_GAIN_UNAVAILABLE;
+	cfg.prov.fields.crank_length = RADIANT_PROFILE_PROV_CRANK_UNAVAILABLE;
+	cfg.prov.fields.field_status = RADIANT_PROFILE_PROV_STATUS(
+		RADIANT_PROFILE_PROV_STATUS_FACTORY, RADIANT_PROFILE_PROV_STATUS_UNAVAILABLE,
+		RADIANT_PROFILE_PROV_STATUS_UNAVAILABLE);
+	cfg.prov.fields.cal_method = RADIANT_PROFILE_PROV_CAL_NONE;
+	cfg.prov.fields.vouch = RADIANT_PROFILE_PROV_VOUCH_SIMULATED;
+	cfg.prov.vouch_floor = RADIANT_PROFILE_PROV_VOUCH_SIMULATED;
+	cfg.prov.fields.source = RADIANT_PROFILE_PROV_SOURCE_TRAINER_MODELLED;
+	cfg.prov.source_fixed = true;
+	cfg.prov.dev_norm = RADIANT_PROFILE_PROV_DEV_NORM_NONE;
+	cfg.prov.cal_age_boot = RADIANT_PROFILE_PROV_CAL_AGE_NONE;
+	cfg.prov.update_period = (2u * NODE_TICK_MS * NODE_CLOCK_HZ) / 1000u;
+	prov_glue_firmware_id(radiant_product_get()->version, RADIANT_PROFILE_PROV_VARIANT_SMART_TRAINER,
+			      CONFIG_PROV_GLUE_BUILD_ID, cfg.prov.firmware);
+	cfg.serve_ch = FEC_CHANNEL;
+	cfg.channel_id[2] = RADIANT_PROFILE_FEC_DEVICE_TYPE;
+	cfg.floor_t = CONFIG_RADIANT_SEC_PROVENANCE_FEC_FLOOR_T;
+	cfg.budget16 = CONFIG_RADIANT_SEC_PROVENANCE_FEC_BUDGET;
+	cfg.channel_id[0] = (uint8_t)devnum;
+	cfg.channel_id[1] = (uint8_t)(devnum >> 8);
+	cfg.channel_id[3] = ANT_TRANS_TYPE;
+
+	/* The accumulator is quiescent: the model tick is not scheduled yet. */
+	radiant_profile_energy_init(&energy);
+	(void)radiant_profile_energy_start(&energy, node_clock_now());
+	err = prov_glue_init(&cfg, &energy);
+	if (err == 0) {
+		err = prov_glue_serve();
+	}
+	if (err != 0) {
+		LOG_ERR("provenance: not served (%d)", err);
+		return;
+	}
+	err = radiant_profile_fec_tx_set_ext(&fec, &prov_glue_fec_ext);
+	if (err != 0) {
+		prov_glue_unserve();
+		LOG_ERR("provenance: the slot client was refused (%d); not served", err);
+		return;
+	}
+	provenance_active = true;
+	LOG_INF("provenance: serving on FE-C");
+}
+
+/* Close the ANT channel before replacing the certificate. */
+int prov_glue_app_close_channels(void)
+{
+	(void)radiant_ant_channel_close(FEC_CHANNEL);
+	return 0;
+}
+#endif
 
 int main(void)
 {
@@ -374,7 +514,11 @@ int main(void)
 	/* Per-unit device number and serial from the identity record (ADR
 	 * 0009/0020). A strict build does not return until it boots; a
 	 * development build falls back to the Kconfig number, logged. */
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	(void)radiant_ant_provenance_locked(unit_boot_fn, &unit);
+#else
 	(void)radiant_product_unit_boot(CONFIG_SMART_TRAINER_DEVICE_NUMBER, &unit);
+#endif
 
 	if (src == NULL) {
 		LOG_ERR("no trainer source registered: FE-C goes out with every "
@@ -446,6 +590,11 @@ int main(void)
 			LOG_ERR("trainer source did not start: %d", err);
 		}
 	}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	if (src != NULL && err == 0) {
+		smart_trainer_provenance_start(unit.devnum);
+	}
+#endif
 	if (err == 0) {
 		trainer_source_ready();
 	}

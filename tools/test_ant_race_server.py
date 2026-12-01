@@ -26,12 +26,14 @@ Readings of section 12 this server takes (marked "(S<n>)" in the code):
 """
 
 import ast
+import dataclasses
 import json
 import os
 import pathlib
 import random
 import sys
 import unittest
+from types import SimpleNamespace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -96,19 +98,33 @@ def dropper(pred, limit=None):
     return tamper
 
 
-def inflate(factor, start_s, end_s):
+def inflate(factor, start_s, end_s, accumulated=False):
     """A legacy-hop tamper scaling the instantaneous power the scorer sees
-    on page 0x10 inside [start_s, end_s) (relay time)."""
+    on page 0x10 inside [start_s, end_s) (relay time). `accumulated` also
+    scales the accumulated power's increments there (and carries the
+    offset on), so the accumulated method (R160, a class 1 trainer) reads
+    the same inflation."""
+    acc = {}
+
     def tamper(line, t_s):
         obj = json.loads(line)
-        if obj.get("rec") == "page" and start_s <= t_s < end_s:
-            p = bytearray.fromhex(obj["p"])
-            if p[0] == 0x10:
-                w = int((p[6] | p[7] << 8) * factor)
-                p[6], p[7] = w & 0xFF, w >> 8
-                obj["p"] = bytes(p).hex()
-                return [json.dumps(obj)]
-        return [line]
+        if obj.get("rec") != "page":
+            return [line]
+        p = bytearray.fromhex(obj["p"])
+        if p[0] != 0x10:
+            return [line]
+        inside = start_s <= t_s < end_s
+        if accumulated:
+            raw = p[4] | p[5] << 8
+            out = raw if not acc else (acc["out"] + round(
+                ((raw - acc["raw"]) & 0xFFFF) * (factor if inside else 1)))
+            acc.update(raw=raw, out=out & 0xFFFF)
+            p[4], p[5] = acc["out"] & 0xFF, acc["out"] >> 8
+        if inside:
+            w = int((p[6] | p[7] << 8) * factor)
+            p[6], p[7] = w & 0xFF, w >> 8
+        obj["p"] = bytes(p).hex()
+        return [json.dumps(obj)]
     return tamper
 
 
@@ -123,10 +139,13 @@ def legacy_drop(start_s, end_s):
 
 def race(specs, *, seed=1, gun=300, finish=None, run=None, pki=None,
          policy=None, setup=None, feeds=True, **kw):
-    """A world with a gun and a finish, run to the end. With `pki` the race
-    is in competition mode with run-time keys."""
+    """Race fixture. Keep the historical instantaneous feed for the tests
+    that edit instantaneous page bytes. Case 24 tests class selection."""
     if pki is not None:
         kw.setdefault("trust_ctx", pki.context())
+    specs = [dataclasses.replace(spec, method="instantaneous")
+             if spec.method is None and spec.legacy.get("tamper") else spec
+             for spec in specs]
     w = sim.World(specs, seed=seed, policy=policy, **kw)
     if setup is not None:
         setup(w)
@@ -577,7 +596,11 @@ class TestSlowRelay(Base):
         # The RESEND reached the device after its hold: "object not held",
         # the open is abandoned (no charge) and a new one succeeds.
         self.assertEqual(st.stats["objects_lost"], 1, st.notes)
-        self.assertEqual(st.stats["status_2"], 1)
+        # Phase B audit LOW: the unauthenticated NOT_HELD no longer jumps
+        # the statement to its RESEND cap; the server spends its RESENDs
+        # (each answered NOT_HELD) and the object timeout ends the open,
+        # about 128 s later than the jump did on this 34 s round trip.
+        self.assertGreaterEqual(st.stats["status_2"], 1)
         self.assertEqual(len(st.sessions), 2)
         active = [r for r in st.sessions if r.vs.state == "active"]
         self.assertTrue(active, st.notes)
@@ -1381,18 +1404,19 @@ class TestFixRound1Lines(Base):
 
 
 class TestFixRound1Receipt(Base):
-    def test_R95_scored_power_verified_needs_every_window_verified(self):
-        """Conformance HIGH 1: an ineligible-free ride with an
-        under-scored stretch is not "scored power verified"; a receipt
-        whose feed has not caught up is preliminary and claims nothing."""
+    def test_R163_under_scored_windows_preserve_spv(self):
+        """The receipt keeps the under-score; pending still blocks SPV."""
         pki = sim.make_pki()
         w = race([sim.RiderSpec("E1", identity=pki.device(),
-                                legacy={"tamper": inflate(0.8, 400, 500)})],
+                                method="accumulated",
+                                legacy={"tamper": inflate(
+                                    0.8, 400, 500, accumulated=True)})],
                  gun=200, finish=900, pki=pki)
         rc = w.receipt("E1")
         self.assertIn(srv.V_UNDER, verdicts(rc))
         self.assertTrue(rc["eligibility"]["eligible"])
-        self.assertFalse(rc["origin"]["scored_power_verified"])
+        self.assertTrue(rc["origin"]["scored_power_verified"])
+        self.assertGreater(rc["origin"]["under_scored_j"], 0)
         w = race([sim.RiderSpec("E1", identity=pki.device())], gun=200,
                  finish=None, run=600, pki=pki, feeds=False)
         fs = w.entrant("E1").feed
@@ -2249,9 +2273,10 @@ class TestFixRound5StatementAsFirstRacePoint(Base):
 
     def attack(self, watts, fin, change=True):
         pki = sim.make_pki()
+        legacy = {} if watts is None else {"tamper": spike(watts, 202.5,
+                                                           207.5)}
         return race([sim.RiderSpec("E1", identity=pki.device(),
-                                   legacy={"tamper": spike(watts, 202.5,
-                                                           207.5)})],
+                                   legacy=legacy)],
                     gun=self.GUN, finish=fin, pki=pki, run=fin + 200,
                     setup=settings_changes([199] if change else []))
 
@@ -2271,7 +2296,7 @@ class TestFixRound5StatementAsFirstRacePoint(Base):
         self.assertFalse(rc["origin"]["scored_power_verified"])
 
     def test_R124_a_window_of_every_length_starts_at_the_statement(self):
-        w = self.attack(250, 1000)                      # honest power
+        w = self.attack(None, 1000)                     # honest power
         rc = w.receipt("E1")
         j = srv._Judge(w.server, w.entrant("E1"), w.now)
         pts = j.chains()[0].points
@@ -2295,6 +2320,305 @@ def bare_judge(policy=None):
 def plain_points(seconds):
     return [srv.Point("cp", 0, 0, round(s * 64), 0, 0, 0, None)
             for s in seconds]
+
+
+class TestPass2WindowRules(unittest.TestCase):
+    @staticmethod
+    def line_server(default_t_code=2, decisive=()):
+        s = srv.RaceServer.__new__(srv.RaceServer)
+        s.p = srv.RacePolicy(default_t_code=default_t_code)
+        s.race = srv.RaceConfig("scheduled", scheduled_gun_us=100 * US,
+                                expected_finish_us={"E1": 500 * US},
+                                decisive=list(decisive))
+        return s
+
+    @staticmethod
+    def line_entrant(devtype=0x0B, sessions=1, want=1):
+        rs = [SimpleNamespace(live=True, line_t_target=None, want_t=None,
+                              t_window=None, t_refused={}, requested_t=3,
+                              vs=SimpleNamespace(state="active", b=0,
+                                                 t_at=lambda b: 3))
+              for _ in range(sessions)]
+        st = SimpleNamespace(cfg=SimpleNamespace(
+            id="E1", channel=pv.Channel(1, devtype, 5)), sessions=rs,
+            want_sessions=want, finished=None, rx_at=0)
+        return st, rs
+
+    def test_line_schedule_keeps_decisive_t_and_restores_the_race_default(self):
+        s = self.line_server(decisive=[(65 * US, 160 * US, 0)])
+        st, (r,) = self.line_entrant()
+        for seconds, expected in ((59, None), (60, 0), (139, 0),
+                                  (140, 0), (160, 2), (459, 2), (460, 1),
+                                  (499, 1), (500, 1)):
+            with self.subTest(seconds=seconds):
+                st.rx_at = seconds * US
+                s._line_schedule(st, seconds * US)
+                self.assertEqual(r.want_t, expected)
+        # R169 (L4): the finish window lasts until the finish is recorded.
+        st.finished = 530 * US
+        s._line_schedule(st, 531 * US)
+        self.assertEqual(r.want_t, 2)
+        s.p = srv.RacePolicy(default_t_code=0)
+        self.assertFalse(s._line_dense(st, 60 * US))
+        self.assertFalse(s._line_dense(st, 460 * US))
+
+    def test_R169_line_t_is_the_finest_the_device_budget_admits(self):
+        s = self.line_server(default_t_code=3)
+        for devtype, sessions, want, code in (
+                (0x11, 1, 1, 1),        # FE-C, one slot: T = 4 s
+                (0x11, 1, 2, 2),        # FE-C, a second slot wanted: 8 s
+                (0x11, 2, 2, 2),        # FE-C, two slots: 8 s
+                (0x0B, 2, 2, 1)):       # Bicycle Power, two slots: 4 s
+            with self.subTest(devtype=devtype, sessions=sessions):
+                st, rs = self.line_entrant(devtype, sessions, want)
+                self.assertEqual(s._line_code(st), code)
+                st.rx_at = 70 * US
+                s._line_schedule(st, 70 * US)
+                self.assertEqual({r.want_t for r in rs}, {code})
+
+    def test_R169_a_refused_line_t_is_never_requested_again_there(self):
+        s = self.line_server(default_t_code=3)
+        st, (r,) = self.line_entrant(0x11)
+        st.rx_at = 70 * US
+        s._line_schedule(st, 70 * US)
+        self.assertEqual(r.want_t, 1)
+        r.t_refused[("gun",)] = {1}
+        s._line_schedule(st, 72 * US)
+        self.assertEqual(r.want_t, 2)       # the next coarser, once
+        r.t_refused[("gun",)] = {1, 2}
+        r.want_t = None
+        s._line_schedule(st, 74 * US)
+        self.assertEqual(r.want_t, 3)       # back to the race's own T
+        # A new window starts afresh.
+        st.rx_at = 470 * US
+        s._line_schedule(st, 470 * US)
+        self.assertEqual(r.want_t, 1)
+
+    def test_F5_a_line_window_opening_into_a_relay_silence_waits(self):
+        s = self.line_server(default_t_code=3)
+        st, (r,) = self.line_entrant(0x11)
+        st.rx_at = 20 * US                  # silent for 50 s at T = 16 s
+        s._line_schedule(st, 70 * US)
+        self.assertIsNone(r.want_t)
+        self.assertIsNone(r.line_t_target)
+        st.rx_at = 71 * US                  # heard again: densified
+        s._line_schedule(st, 72 * US)
+        self.assertEqual(r.want_t, 1)
+        st.rx_at = 0                        # a later silence changes nothing
+        r.want_t = None
+        s._line_schedule(st, 100 * US)
+        self.assertIsNone(r.want_t)
+        self.assertEqual(r.line_t_target, 1)
+
+    def test_H1_densifying_waits_while_another_slot_is_opening(self):
+        s = self.line_server(default_t_code=3)
+        st, (r, other) = self.line_entrant(0x11, sessions=2, want=2)
+        other.vs = SimpleNamespace(state="opening")
+        st.rx_at = 70 * US
+        s._line_schedule(st, 70 * US)
+        self.assertIsNone(r.want_t)
+        other.vs = SimpleNamespace(state="active", b=0, t_at=lambda b: 3)
+        s._line_schedule(st, 71 * US)
+        self.assertEqual((r.want_t, other.want_t), (2, 2))
+
+    def test_event_power_includes_one_interval_on_each_side(self):
+        j = bare_judge()
+        ctx = {"pts": plain_points(range(6)), "power": [990, 600, 0, 700, 910],
+               "finish_iv": range(0)}
+        self.assertEqual(j.p_event(ctx, 2, 3), 700)
+
+    def test_R167c_the_finish_interval_never_raises_event_power(self):
+        """The interval holding the finish line (effort beyond the line)
+        is not a neighbour for R162; a window's own intervals still
+        count. The gun's interval may raise it (R167 (c))."""
+        j = bare_judge()
+        ctx = {"pts": plain_points(range(6)), "power": [990, 600, 0, 700, 910],
+               "finish_iv": range(3, 4)}
+        self.assertEqual(j.p_event(ctx, 2, 3), 600)     # 700 not taken
+        ctx["finish_iv"] = range(0, 1)
+        self.assertEqual(j.p_event(ctx, 1, 2), 600)     # 990 not taken
+        ctx["finish_iv"] = range(0)
+        self.assertEqual(j.p_event(ctx, 1, 2), 990)
+
+    def test_a_held_window_keeps_only_offsets_that_explain_the_overcredit(self):
+        j = bare_judge()
+        points = [dataclasses.replace(q, acc=2_000 * n, lo=0, hi=0)
+                  for n, q in enumerate(plain_points((0, 10)))]
+        channel = pv.Channel(1, 0x0B, 5)
+        trace = [(0, 9 * US, 200, True, channel),
+                 (9 * US, 10 * US, 350, False, channel),
+                 (10 * US, 11 * US, 580, True, channel)]
+        j.trace = srv.ScoredTrace(trace, closed=True)
+        j.late = lambda q: False
+        j.source_check = lambda chs: "reported source matches"
+        ctx = {"pts": points, "offs": [0, 64], "power": [200], "excl": [],
+               "revoked_after": None, "crank": True, "hold_excess": {}}
+        held = j._judge_span(ctx, points, 0, 1, 2_000, 200, 50, None, None)
+        self.assertEqual(held["verdict"], srv.V_HELD)
+        self.assertEqual(held["_pass"], set())
+        self.assertEqual(held["_hold_pass"], {0})
+        self.assertEqual(held["_hold_forgiven"], 100)
+
+        ctx["crank"] = False
+        trainer = j._judge_span(ctx, points, 0, 1, 2_000, 200, 50, None, None)
+        self.assertEqual(trainer["verdict"], srv.V_HELD)
+        self.assertEqual(trainer["_pass"], set())
+        self.assertNotIn("_hold_forgiven", trainer)
+
+        ctx["crank"] = True
+        j.trace = srv.ScoredTrace([(0, 9 * US, 217, True, channel)] + trace[1:],
+                                  closed=True)
+        unsupported = j._judge_span(ctx, points, 0, 1, 2_000, 200, 50,
+                                    None, None)
+        self.assertEqual(unsupported["verdict"], srv.V_HELD)
+        self.assertEqual(unsupported["_pass"], set())
+
+    def test_under_score_totals_skip_nested_double_counting(self):
+        j = bare_judge()
+        rows = [{"from_d": a, "to_d": b, "hold": e}
+                for a, b, e in ((0, 4, 200), (0, 8, 150), (4, 8, 300),
+                                (1, 7, 480), (8, 10, 100))]
+        self.assertEqual(j.disjoint_energy(rows, "hold"), 600)
+
+    def test_R170_hold_charge_is_disjoint_windows_of_any_length(self):
+        """R170 as amended by R173 (b): the over-credit beyond each
+        window's allowance, summed over forgiven windows of any length that
+        are disjoint in device time. Nested windows are not added on top
+        (no device time twice), but a hold over the allowance only at
+        another length elsewhere is charged too; a held row not forgiven
+        is free."""
+        j = bare_judge()
+
+        def row(a, b, length, over, forgiven=True):
+            out = {"verdict": srv.V_HELD, "from_d": a, "to_d": b,
+                   "length": length, "over_allowance_j": over}
+            if forgiven:
+                out["_hold_forgiven"] = over + 50
+            return out
+        rows = [row(0, 4, 16, 300), row(4, 8, 16, 200), row(2, 6, 16, 450),
+                row(0, 8, 32, 400), row(8, 16, 32, 100, forgiven=False),
+                row(16, 24, 32, 250), row(16, 32, 64, 180),
+                {"verdict": srv.V_VERIFIED, "from_d": 0, "to_d": 9,
+                 "length": 64}]
+        # 300 + 200 (16) and 250 (32, elsewhere); the 32 and 64 windows
+        # over the same device time are not added.
+        self.assertEqual(j.hold_charge(rows), 750)
+
+    def test_required_t_blocks_spv_for_a_held_decisive_window(self):
+        j = bare_judge()
+        j.s = SimpleNamespace(race=SimpleNamespace(decisive=[(0, 10 * US, 1)]))
+        j.span_between = lambda *args: {
+            "verdict": srv.V_HELD, "_hold_forgiven": 100, "_t_span": (0, 2)}
+        ctx = {"offs": [0]}
+        points = [dataclasses.replace(q, t_code=3)
+                  for q in plain_points((0, 5, 10))]
+        bad = j.decisive(ctx, points)[0]
+        self.assertEqual(bad["verdict"], srv.V_HELD)
+        self.assertNotIn("_hold_forgiven", bad)
+        self.assertEqual(bad["cause"], ["required T not in effect ([3])"])
+
+        points = [dataclasses.replace(q, t_code=1) for q in points]
+        shown = j.decisive(ctx, points)[0]
+        self.assertEqual(shown["_hold_forgiven"], 100)
+
+    def test_long_gap_time_excludes_only_the_mid_race_union(self):
+        j = bare_judge()
+        chains = [SimpleNamespace(points=[
+            dataclasses.replace(q, lo=0, hi=0) for q in plain_points((a, b))])
+            for a, b in ((0, 80), (80, 144), (144, 224), (160, 240), (240, 310))]
+        gaps = j.long_gap_spans(chains, 10 * US, 300 * US)
+        self.assertEqual(j.excluded_seconds(gaps), 96)
+        self.assertEqual(j.excluded_seconds(gaps + [(220 * US, 290 * US)]),
+                         146)
+        p, q = plain_points((100, 400))
+        shifted = SimpleNamespace(points=[dataclasses.replace(p, lo=0, hi=0),
+            dataclasses.replace(q, lo=-1, hi=-1)])
+        self.assertEqual(j.excluded_seconds(
+            j.long_gap_spans([shifted], 0, 500 * US)), 300)
+
+
+class TestPass2ScoringMethod(Base):
+    """R171: the scoring method is bound to the authenticated class (R160:
+    a trainer accumulated, a power meter instantaneous); a feed scored
+    otherwise is never scored power verified."""
+
+    def test_R171_a_trainer_scored_instantaneous_is_not_spv(self):
+        pki = sim.make_pki()
+        for method, ok in (("accumulated", True), ("instantaneous", False)):
+            with self.subTest(method=method):
+                w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                        method=method)],
+                         gun=200, finish=700, pki=pki)
+                rc = w.receipt("E1")
+                self.assertTrue(rc["eligibility"]["eligible"])
+                self.assertEqual(rc["origin"]["method"], method)
+                self.assertEqual(rc["origin"]["scored_power_verified"], ok)
+                why = rc["origin"]["not_scored_power_verified"]
+                self.assertEqual(any("scoring method" in x for x in why),
+                                 not ok, why)
+
+    def test_R171_a_class_3_device_fails_closed_without_a_crash(self):
+        """p65 (b), (c): a class 3 (time and distance) certificate and
+        statements. The world builds (the scorer has no power method for
+        class 3, so it scores as before R160) and the receipt refuses SPV
+        for the method, never raising."""
+        for classes in ((1, 2), (1, 2, 3)):
+            with self.subTest(classes=classes):
+                pki = sim.make_pki(classes=classes)
+
+                def state():
+                    return g1.trainer_state(
+                        cls=pv.CLASS_TREADMILL, source=9,
+                        dev_norm=pv.DEV_NORM_UNAVAILABLE,
+                        dev_norm_threshold=0)
+                w = race([sim.RiderSpec(
+                    "E1", identity=pki.device(equipment=pv.CLASS_TREADMILL),
+                    state=state)], gun=200, finish=700, pki=pki, run=900)
+                rc = w.receipt("E1")
+                self.assertFalse(rc["origin"]["scored_power_verified"])
+                if 3 in classes:
+                    self.assertTrue(any(
+                        "scoring method" in x for x in
+                        rc["origin"]["not_scored_power_verified"]))
+
+    def test_R171_the_scorer_refuses_a_class_with_no_power_method(self):
+        import ant_race_scorer as scorer
+        with self.assertRaises(ValueError):
+            scorer.ScorerConfig.for_source(
+                scorer.Channel(1, 0x0B, 5), pv.CLASS_TREADMILL, "E1", {})
+
+
+class TestPass2FinishHorizon(Base):
+    """R167 (d): the accumulated method's 20 s horizon never carries
+    effort from beyond the finish line into the race. The relay only
+    withholds legacy pages from 2 s before the line while the rider
+    sprints after it (no page forged): the honest ride stays eligible
+    and verified, with nothing moved into the race."""
+
+    def test_R167d_finish_dropout_does_not_back_fill(self):
+        gun, fin = 302.0, 1202.0
+        for carriage in ("0x0B", "fec"):
+            with self.subTest(carriage=carriage):
+                import test_ant_race_acceptance as acc
+                power = (lambda t: 1200 if fin <= t < fin + 16 else 250)
+                spec = acc.rider("A", power=power, carriage=carriage,
+                                 legacy={"tamper": legacy_drop(fin - 2,
+                                                               fin + 16)})
+
+                def setup(w):
+                    if carriage == "fec":
+                        acc.make_fec_scheduled(w.riders["A"])
+                w = acc.ride([spec], gun=gun, finish=fin, setup=setup,
+                             tail=400 if carriage == "fec" else acc.TAIL_S)
+                rc = w.receipt("A")
+                j = srv._Judge(w.server, w.entrant("A"), w.now)
+                moved = j.trace.energy(srv_s(gun), srv_s(fin)) - \
+                    250 * (fin - gun)
+                self.assertEqual(rc["origin"]["method"], "accumulated")
+                self.assertTrue(rc["eligibility"]["eligible"])
+                self.assertTrue(rc["origin"]["scored_power_verified"],
+                                rc["origin"]["not_scored_power_verified"])
+                self.assertLessEqual(moved, 0)
 
 
 class TestFixRound5WindowPlan(unittest.TestCase):
@@ -3068,8 +3392,9 @@ class TestFixRound6Alignment(Base):
         keep = fs.samples
         s1 = with_spike(keep, q.place() - US // 5, q.place() + US // 5,
                         round(S / 0.4))
-        fs.samples = with_spike(s1, qp.place() + 3 * US,
-                                qp.place() + 8 * US, -round(S / 5))
+        start, end = qp.place() - US // 2, q.place("lo") - US // 4
+        fs.samples = with_spike(s1, start, end,
+                                -round(S * US / (end - start)))
         try:
             rc = w.receipt("E1")
         finally:
@@ -3094,7 +3419,11 @@ class TestFixRound6SpanExcess(Base):
         fs = w.entrant("E1").feed
         keep = fs.samples
         g = w.server.race.gun_us
-        s1 = with_spike(keep, g + 2 * US, g + 6 * US, round(add / 4))
+        j = srv._Judge(w.server, w.entrant("E1"), w.now)
+        pts = j.chains()[0].points
+        first = pts[j.first_after(pts, g)]
+        a, b = g + US // 5, first.place("lo") - US // 5
+        s1 = with_spike(keep, a, b, round(add * US / (b - a)))
         span_excess = seg0["allowance_j"] - 120
         fs.samples = with_spike(s1, srv_s(250), srv_s(252),
                                 round(span_excess / 2))
@@ -3108,6 +3437,22 @@ class TestFixRound6SpanExcess(Base):
         self.assertTrue(seg["straddles"][0]["verdict"] == srv.V_VERIFIED)
         self.assertIn(seg["verdict"], (srv.V_MISMATCH, srv.V_HELD))
         self.assertGreater(seg["straddle_excess_j"], 150)
+
+    def test_R166_long_gun_straddle_blocks_eligibility(self):
+        rc = line_ride(drop=(150, 235)).receipt("E1")
+        self.assertGreater(boundary(rc, "start")["seconds"], 64)
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertIn("straddle too long at the start line",
+                      rc["eligibility"]["energy"])
+
+    def test_R166_an_interior_gap_counts_against_eligibility(self):
+        rc = line_ride(drop=(320, 660)).receipt("E1")
+        self.assertTrue(all(b["seconds"] < 64 for b in rc["boundaries"]))
+        self.assertTrue(all(row["close"] for row in rc["calibration"]["sessions"]))
+        self.assertEqual(rc["coverage"]["not_covered_s"], 0)
+        self.assertGreater(rc["eligibility"]["excluded_s"], 300)
+        self.assertEqual(rc["eligibility"]["race"], ["long gaps: excluded time"])
+        self.assertFalse(rc["eligibility"]["eligible"])
 
 
 # ── fix round 7 (ruling R148) ──────────────────────────────────────────────
@@ -4095,7 +4440,7 @@ class TestFixRound8ThinRaceEvidence(Base):
         self.assertEqual([c["close"] for c in rc["calibration"]["sessions"]],
                          [True, True])
         self.assertFalse(rc["eligibility"]["eligible"])
-        self.assertEqual(rc["eligibility"]["race"], ["race not covered"])
+        self.assertIn("race not covered", rc["eligibility"]["race"])
         self.assertGreaterEqual(rc["coverage"]["session_not_covered_s"],
                                 srv.RacePolicy().eligibility_threshold_s)
 

@@ -111,6 +111,7 @@ extern "C" {
 #define RADIANT_PROFILE_PROV_VARIANT_POWER_METER 2u
 #define RADIANT_PROFILE_PROV_VARIANT_TREADMILL   3u  /* apps/treadmill (package 9) */
 #define RADIANT_PROFILE_PROV_VARIANT_SCALE       4u  /* apps/scale */
+#define RADIANT_PROFILE_PROV_VARIANT_SMART_TRAINER 5u  /* apps/smart_trainer */
 
 /* Manifest offsets (12.1.5). */
 #define RADIANT_PROFILE_PROV_MAN_CLASS      0u

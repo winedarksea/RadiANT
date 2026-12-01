@@ -363,6 +363,20 @@ Section 4.1.2 and Tables 7-2/7-3, facts only:
 `apps/power_meter` runs as either: `time` (power-only, page `0x10` alone) or
 `crank` (event-synchronous crank torque: `0x12, 0x12, 0x12, 0x10`).
 
+**Device provenance is on by default in `apps/power_meter`** (ADR 0026,
+provisional; nRF54L15 and nRF52840), off with
+`-Dpower_meter_EXTRA_CONF_FILE=no_provenance.conf`. It serves on `0x0B` in
+`time` mode only: a crank-torque rotation carries no provenance page in
+Milestone 1 (`docs/radiant-security.md` 12.3.12). It signs class 2 (power
+meter) with the simulated vouch floor, so it is a bench device. Each unit is
+provisioned once (`provenance pubkey`, then `prov cert <240 hex>`); until then
+it serves nothing and transmits as with provenance off. Default-on costs
++62,036 B flash and +17,362 B RAM on nRF54L15 (+60,304 B / +16,316 B on
+nRF52840), measured against the meter with no `radiant_sec` and no settings
+backend. The race server scores it with the instantaneous method and may
+forgive a bounded crank hold for "scored power verified" (12.2.7). See
+[`provenance-manufacturer-guide.md`](provenance-manufacturer-guide.md).
+
 ---
 
 ### 3.2 Heart Rate, device type `0x78`

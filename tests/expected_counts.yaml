@@ -94,7 +94,11 @@
 # cases, test_profile_fec_tx_prov.c, exist; provenance package 2a).
 # 2026-11-29: 37, radiant.unit.provenance_psa (provenance package 5: the unit
 # suites with device provenance through mbedTLS's PSA, provenance_psa.conf).
-min_scenarios: 37
+# 2026-11-30: 39, smart_trainer.node and smart_trainer.node_unprovisioned
+# (apps/smart_trainer/tests/node: the production main.c against a fake radio,
+# provenance off and compiled in without a certificate; both must transmit
+# the same FE-C digest), reached through `-T app/apps/smart_trainer/tests`.
+min_scenarios: 39
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -400,7 +404,12 @@ min_scenarios: 37
 # prov_scale case (unloaded zero time, no epoch bump) in both provenance
 # scenarios.
 # 2026-12-01 (bluefin rv48d): 15101, the weight scale follow-up round (+9 profile, +2 prov_scale).
-min_testcases: 15101
+# 2026-11-30: 15038 (Bluefin): unprovisioned FE-C byte identity adds one
+# case each to radiant.unit.provenance and radiant.unit.provenance_psa.
+# 2026-11-30: 15040 (Bluefin pvstf1, 39 scenarios): one case in each of
+# smart_trainer.node and smart_trainer.node_unprovisioned.
+# 2026-12-01: 15105, the merge of the two above (weight scale on master +65, provenance pass 2 +4).
+min_testcases: 15105
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -814,6 +823,10 @@ min_cases.radiant.ftms: 27
 # path, console and FTMS resets, inbox ordering, Service Data bytes).
 # 2026-11-29: 36 with FE-C inbox replacement, capacity, and status coverage.
 min_cases.smart_trainer.glue: 37
+# smart_trainer.node and smart_trainer.node_unprovisioned (2026-11-30, Bluefin
+# pvstf1): one FE-C trace case each, pinned to the same digest.
+min_cases.smart_trainer.node: 1
+min_cases.smart_trainer.node_unprovisioned: 1
 # radiant.unit.provenance (2026-11-29, pv2af): the unit suites with
 # CONFIG_RADIANT_SEC_PROVENANCE, observed 1417 - radiant.unit's 1397 plus the
 # 20 cases of test_profile_fec_tx_prov.c (12.3.11 F1-F5 and the seam contract).
@@ -863,7 +876,9 @@ min_cases.smart_trainer.glue: 37
 # the reported-speed kind per source (2, R153) and the legacy distance
 # tracking the signed one (1, R151).
 # 2026-12-01 (bluefin rv48d, 15101/37): +1 radiant_profile_scale case (page rules with provenance on air) and +1 prov_scale case (held reading after step-off).
-min_cases.radiant.unit.provenance: 1645
+# 2026-11-30: 1634 (Bluefin): unprovisioned FE-C transmits the off-build digest.
+# 2026-12-01: 1646, the merge of the two above (+12 scale, +1 pass 2).
+min_cases.radiant.unit.provenance: 1646
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. One
@@ -884,4 +899,6 @@ min_cases.radiant.unit.provenance: 1645
 # 2026-11-30: 1517 (pv9i): +3, provenance 9 fix round 1, as
 # radiant.unit.provenance (R153 per source, R151).
 # 2026-12-01 (bluefin rv48d, 15101/37): +1 radiant_profile_scale case (page rules with provenance on air) and +1 prov_scale case (held reading after step-off).
-min_cases.radiant.unit.provenance_psa: 1528
+# 2026-11-30: 1518 (Bluefin): the same unprovisioned FE-C byte-identity case.
+# 2026-12-01: 1529, the merge of the two above (+11 scale, +1 pass 2).
+min_cases.radiant.unit.provenance_psa: 1529

@@ -66,6 +66,10 @@ SCALE_NO_PROFILE = bytes.fromhex("3a ff ff 80 ff 00 00 00")
 # Page 1 arrives at least once a second while the scale is broadcasting.
 SCALE_WAKE_GAP_MS = 3_000
 SCALE_PROFILE_RETRY_MS = 1_000
+# The longest server line the relay holds (a `send` record is far shorter);
+# a longer or unterminated one is discarded to its newline, as the
+# scorer's reader does (phase B audit LOW).
+MAX_LINE_BYTES = 4096
 LINK_ATTEMPTS = 3          # a transfer is written at most this many times
 TERMINAL_TIMEOUT_S = 2.0   # eight 4 Hz periods with no terminal event
 
@@ -149,9 +153,15 @@ class Relay:
         """One record from the race server. Only `send` is acted on; a
         malformed line is dropped and counted (12.4)."""
         self.stats.server_records += 1
+        if len(line) > MAX_LINE_BYTES:
+            self.stats.malformed += 1
+            return
         try:
             rec = pv.parse_record(line)
-        except (pv.MalformedError, UnicodeDecodeError, ValueError):
+        except (pv.MalformedError, UnicodeDecodeError, ValueError,
+                RecursionError):
+            # A deeply nested line raises RecursionError in the JSON
+            # decoder: dropped like any malformed line (audit LOW).
             self.stats.malformed += 1
             return
         if not isinstance(rec, pv.Send):
@@ -417,7 +427,10 @@ def _connect(addr: str, use_tls: bool, cafile):
 
 
 def _reader(sock, put) -> None:
-    buf = b""
+    """Lines from the server socket to `put` (None at the end). Never holds
+    more than MAX_LINE_BYTES of one line: a longer one is discarded to its
+    newline (phase B audit LOW: an unterminated line grew without bound)."""
+    buf, skipping = b"", False
     while True:
         try:
             data = sock.recv(4096)
@@ -429,8 +442,12 @@ def _reader(sock, put) -> None:
         buf += data
         while b"\n" in buf:
             line, buf = buf.split(b"\n", 1)
-            if line:
+            if skipping:
+                skipping = False
+            elif line and len(line) <= MAX_LINE_BYTES:
                 put(line)
+        if len(buf) > MAX_LINE_BYTES:
+            buf, skipping = b"", True
 
 
 def main(argv=None) -> int:
