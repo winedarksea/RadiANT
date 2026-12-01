@@ -4582,9 +4582,9 @@ repairs by RESEND, 12.3.5):
 - **A status never ends a fetch.** An unauthenticated status (12.3.5) never
   ends or abandons an opening, a session or a fetch; it only paces retries,
   with a RATE_LIMITED detail honoured up to a policy cap (reference 60 s,
-  provisional). Only timeouts abandon. A NOT_HELD or RATE_LIMITED reply to a
-  RESEND for anything but a close does not move that fetch's RESEND count to
-  its cap unless it authenticates.
+  provisional). Only timeouts abandon. An unauthenticated NOT_HELD or
+  RATE_LIMITED reply to a RESEND for anything but a close never moves that
+  repair to its RESEND cap; a close past its bound (12.2.6) keeps that jump.
 - **A close fetch.** A close object that fails its signature is discarded and
   its frames fetched again while inside the close bound (12.2.6): a forged
   frame cannot end the fetch. With two slots, a close RESEND names the slot
@@ -4592,12 +4592,16 @@ repairs by RESEND, 12.3.5):
   the other waiting slot, and a status never shortens the RESEND pacing. A
   close is attributed to a session only after its signature verifies against
   that session's opening (its open hash).
-- **A certificate that fails its chain is a failed fetch:** discarded,
-  fetched again, and given up only at the fetch timeout (then "certificate
-  unavailable", as for an absent certificate). It never marks sessions that
-  already verified. A refusal is final only when the genuine chain is
-  refused for a policy reason (revoked, withdrawn, a development key): a
-  decodable object whose signature verifies under its claimed issuer.
+- **A certificate that fails its chain is a failed fetch:** discarded and
+  fetched again. After `object_timeout_s` (90 s) with none accepted it is
+  given up and treated as no certificate: the entrant is "no provenance" and
+  is probed again (12.3.13). A certificate the server already keeps resumes.
+  A failed chain never marks sessions that already verified. A **genuine
+  refusal** is one where a batch the server holds verifies the certificate
+  under its claimed issuer and the chain is refused for a policy reason
+  (revoked, withdrawn, a development key). Before any session has verified
+  it refuses the entrant; after one has, it stops new sessions but does not
+  mark the receipt refused. (12.6 states the residual.)
 - **One entrant's fault stays with that entrant.** An exception while
   handling one entrant fails closed for that entrant only, and is logged; it
   never stops the server polling the others.
@@ -5039,7 +5043,9 @@ half-width `u`**, never a point.
   excluded time share one budget against the eligibility threshold (300 s,
   and 60 s where a platform sets that), with no device time counted twice.
   Separate budgets let a 264 s hole at the start stay eligible beside other
-  excluded time. `require_verified_start` keeps its default (off).
+  excluded time. `require_verified_start` keeps its default (off). The
+  reason is "long gaps: excluded time" when long gaps are part of it, and
+  "excluded time: not covered and settings" when there are none.
 
 **Worked checks** (Bicycle Power trainer source, `g_sched` 0.75 s, `f` 2 %,
 reference policy; "allowance" is `E_event + f x E_verified`; "set aside" is
@@ -6188,6 +6194,10 @@ Stated so that no receipt claims more:
     stronger than jamming the return slots, and since a session without a
     verified close is never eligible (12.2.6), it denies verification and
     never yields it. Carriage fairness is revisited after Milestone 1;
+  - **inject another device's genuine but revoked or withdrawn certificate**
+    while the server fetches the victim's certificate in the pen, which
+    refuses the victim (12.2.3). Mid-race the same injection only stops new
+    sessions;
   - **flag a rider's device as used by two entrants** (12.2.9): an attacker
     within radio range of the victim's trainer, with a genuine session of
     their own on it, makes both receipts carry the one-key flag. In a remote
@@ -6218,8 +6228,15 @@ Stated so that no receipt claims more:
     (at most 15.9 kJ for two-slot FE-C at T = 8 s). A server-requested short T
     ahead of every line is a follow-up after Milestone 1;
   - **at the gun**, before the boundary ceiling, a bad phase moved +17.3 to
-    +23.9 kJ (inside the gun straddle's `far_max_j`); the post-ceiling figure
-    is [PLACEHOLDER: re-measured by the phase B audit fix package];
+    +23.9 kJ (inside the gun straddle's `far_max_j`). With the 2,500 W
+    ceiling, the most that keeps "scored power verified" is +18.7 kJ (7.8 s
+    race side); +15.9 to 17.3 kJ at 11.8 s, +12.3 kJ at 15.8 s, +9.7 kJ at
+    3.8 s, where 6.5 kW scored is now a straddle mismatch;
+  - **at the finish with set T withheld** (so the 32 s bound stands),
+    +17.6 kJ (a 31.4 s straddle, 11.8 s race side). Where densification ran
+    the finish stays at most 9.9 kJ (T = 4 s) or 15.9 kJ (two-slot FE-C,
+    T = 8 s). The gun and finish figures are each once per ride and inside
+    the straddle's `far_max_j`;
   - **one crank hold at the first race point** may decide eligibility, at
     most once per ride within min(1 kJ, 2.5 s x `P_event`) (12.2.7);
   - **a short burst inflated in the last 4 s interval before the finish**

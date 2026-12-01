@@ -31,7 +31,9 @@ A receipt answers two separate questions about one entrant's ride.
   no gun or finish straddle longer than 64 s (R166);
 - **one budget** of 300 s (and 60 s where you set it) shared by uncovered
   race time, settings-excluded time and time in intervals longer than the
-  maximum gap, with no second counted twice (R176);
+  maximum gap, with no second counted twice (R176; reason "long gaps:
+  excluded time", or "excluded time: not covered and settings" when there
+  are no long gaps);
 - no one-key flag (12.2.9) and, in competition mode, no change of device key.
 
 **Scored power verified** (SPV) answers "did the power you scored agree with
@@ -118,9 +120,20 @@ cheat into a verified ride beyond the figure given.
 - **The gun** (R167b, R179). The gun keeps the 32 s bound by owner decision:
   800 W start spikes are honest. Before the boundary ceiling (race side capped
   at 2,500 W x race-side seconds, provisional), a bad phase moved +17.3 to
-  +23.9 kJ, inside the gun straddle's `far_max_j`. After the ceiling:
-  **[PLACEHOLDER: post-cap gun residual, re-measured by the phase B audit fix
-  package]**.
+  +23.9 kJ, inside the gun straddle's `far_max_j`. After the ceiling, the
+  most that keeps SPV is **+18.7 kJ** (7.8 s race side); +15.9 to 17.3 kJ at
+  11.8 s, +12.3 kJ at 15.8 s, and +9.7 kJ at 3.8 s, where 6.5 kW scored is now
+  a straddle mismatch. Once per ride, inside R140's bound.
+- **The finish without densification** (R179). A relay that withholds set T
+  keeps the 32 s finish bound: +17.6 kJ (31.4 s straddle, 11.8 s race side),
+  once per ride, inside R140's bound. Where densification ran the finish
+  stays at most 9.9 kJ (T = 4 s) or 15.9 kJ (two-slot FE-C, T = 8 s).
+- **Certificate injection in the pen** (R177). A nearby radio that injects
+  another device's genuine but revoked or withdrawn certificate while the
+  server fetches the rider's certificate in the pen gets the rider refused.
+  Mid-race the same injection only stops new sessions. A certificate that
+  merely fails its chain is a failed fetch: it is fetched again, and after
+  90 s the entrant is treated as "no provenance" and probed again.
 - **One crank hold at the first race point** (R167a) may decide eligibility,
   at most once per ride, within min(1 kJ, 2.5 s x `P_event`).
 - **A short burst in the last 4 s before the finish** keeps SPV with +0.4 to
