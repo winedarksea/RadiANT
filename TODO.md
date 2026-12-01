@@ -487,6 +487,22 @@ Remove an item when it lands or when a later pass takes it.
   meter have.
 - [ ] SDM sibling channel for the treadmill (milestone 2; R149).
 
+### Weight scale, milestone 2 (apps/scale, class 4)
+
+Bench 2026-12-01 on the L15 DK (results: docs/scale-bench-results-20261201.md):
+certificate and nonce-bound statement fetched over the air through the
+Garmin USB-m relay; strict freshness, held reading after step-off, a
+20-frame statement in 10.0 s. Open:
+
+- [ ] Stock head-unit check (phase 11): untestable here. The Edge 1040,
+  Forerunner 965 and Garmin Connect offer no ANT+ weight scale search any
+  more (the profile is deprecated); the only stock evidence is the Garmin
+  USB-m stack hearing the broadcasts and acknowledging page 58. Retry if an
+  older scale-capable head unit turns up.
+- [ ] scripts/build_all.ps1 has no apps/scale row; release.yml builds it.
+- [ ] Bench at a second loss level: the four runs here needed 1 to 4
+  RESENDs and never ran past the 30 s wake hold.
+
 # Backends: shared HAL contract layer
 
 From the 2026-11-18 TI vs nRF drift audit (item 6, refactor, ~200-300 lines).
