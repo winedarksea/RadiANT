@@ -26,6 +26,17 @@ page codec, and radiant_crypto.py, which ant_pages loads for an unrelated
 telemetry check: the one module the scorer shares with other tools,
 allow-listed by name in that test.
 
+THE FINISH LINE (R167 (d)). The accumulated method may average over a
+relay silence of up to its 20 s horizon, but never across the entrant's
+finish line, where it keeps only the hold horizon: an average spanning the
+line would back-fill effort from beyond it into the race. The scorer cannot
+see the line, so this works only if the platform tells it: call
+`Scorer.finish_line(t)` with the crossing on the server clock as soon as it
+is known (the simulator does, at the finish). The command line takes it as
+`--finish-ms` for scoring a recorded ride offline; a live command-line feed
+has no input for it yet (TODO.md). Without the call the 20 s horizon applies
+across the line as well.
+
 WHAT IS SCORED, AND WHO DECIDES. The channel to score is configuration
 (`--channel dev,type,tt`), never stream content: the relay's pages are
 unjudged and the channel each one names is whatever the relay says. The feed
@@ -737,7 +748,13 @@ def main(argv=None) -> int:
     ap.add_argument("--clock-offset-ms", type=int, default=0,
                     help="race server clock minus this host's monotonic "
                          "clock (0 on the server's host)")
+    ap.add_argument("--finish-ms", type=int, default=None,
+                    help="the entrant's finish crossing on the race server "
+                         "clock, when known in advance (offline scoring): "
+                         "no accumulated average spans it (R167 (d))")
     args = ap.parse_args(argv)
+    if args.finish_ms is not None and args.finish_ms < 0:
+        ap.error("--finish-ms must be at least 0")
     try:
         timing = dict(hold_ms=args.hold_ms, fresh_ms=args.fresh_ms,
                       accumulated_horizon_ms=args.accumulated_horizon_ms,
@@ -753,6 +770,8 @@ def main(argv=None) -> int:
         scorer = Scorer(cfg, _write_jsonl(sys.stdout))
     except (ValueError, OSError) as e:
         ap.error(str(e))
+    if args.finish_ms is not None:
+        scorer.finish_line(args.finish_ms)
     scorer.start()
     lines: queue.Queue = queue.Queue()
     threading.Thread(target=read_lines,
