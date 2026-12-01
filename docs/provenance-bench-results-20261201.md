@@ -186,7 +186,7 @@ Results: `captures/prov-bench-20261201/ab_4c.json` (local).
    reasons still read "energy agrees, settings ineligible" beside 19–22
    energy reasons for sustained excess. The string is emitted whenever a
    settings field is out of policy (`tools/ant_race_server.py` ~4570),
-   whatever the energy verdict. Cosmetic but misleading on a receipt.
+   whatever the energy verdict. Cosmetic but misleading on a receipt. **Fixed after the sitting (R184):** beside an energy reason the settings reason now reads "settings ineligible" alone.
 2. **Window verdicts mask a mismatch under unvouched settings.** With
    settings not vouched, every window's `verdict` is "settings not vouched"
    even when its excess is 10 % and `sustained.ineligible` is true; the

@@ -4667,7 +4667,8 @@ repairs by RESEND, 12.3.5):
   later statement. A field out of policy before the session opened produces no
   notice and no epoch change; the receipt still reports **"energy agrees,
   settings ineligible"** with the field, its signed value and the permitted
-  range. A field the policy requires that the device marks unavailable is
+  range. When the receipt also carries an energy reason, the settings reason
+  reads **"settings ineligible"** alone (R184). A field the policy requires that the device marks unavailable is
   ineligible for that reason. A class the policy does not permit is
   ineligible, and its accumulator is never compared with scored watts.
 - **Calibration bound without a close:** checkpoints bound `dev_norm` to the

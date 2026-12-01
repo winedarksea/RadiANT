@@ -122,6 +122,8 @@ MAX_FRAMES = {k: max(pv.object_frame_count(n)
 RESEND_MASK_FRAMES = 32
 
 LOG = logging.getLogger("ant_race_server")
+# The settings reason when energy agrees (12.2.4); R184.
+AGREES = "energy agrees, settings ineligible"
 
 
 def header_count(kind: int, data: bytes) -> int | None:
@@ -4568,7 +4570,7 @@ class _Judge:
         cal = self.calibration()
         settings_reasons = []
         if fields_out:
-            settings_reasons.append("energy agrees, settings ineligible")
+            settings_reasons.append(AGREES)
         if excluded_s >= p.eligibility_threshold_s:
             settings_reasons.append("settings ineligible: excluded time")
         if st.cert_refused and not st.refused_after_verified:
@@ -4633,6 +4635,11 @@ class _Judge:
                 energy_reasons.append("straddle too long at the %s line"
                                       % bd["line"])
         energy_reasons = list(dict.fromkeys(energy_reasons))
+        if energy_reasons and AGREES in settings_reasons:
+            # R184: "energy agrees" (12.2.4) only when it does; beside an
+            # energy reason the settings reason is named alone.
+            settings_reasons[settings_reasons.index(AGREES)] = \
+                "settings ineligible"
         # R110: a straddle counts toward `unscored` and `preliminary` like
         # any window.
         rows = windows + segments + decisive + boundaries
