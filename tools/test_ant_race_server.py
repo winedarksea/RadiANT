@@ -1038,6 +1038,24 @@ class TestSettings(Base):
         self.assertEqual(rc["eligibility"]["energy"], [])
         self.assertNotIn(srv.V_MISMATCH, verdicts(rc))
 
+    def test_R184_settings_out_of_policy_beside_an_energy_reason(self):
+        """Found on the bench (2026-12-01, +10 % replay): "energy agrees"
+        is not printed beside sustained excess; the settings reason is
+        named alone."""
+        pki = sim.make_pki()
+        policy = srv.RacePolicy(settings=srv.SettingsPolicy(
+            gain_range=(9800, 10200)))
+        w = race([sim.RiderSpec("E1", identity=pki.device(),
+                                state=lambda: g1.trainer_state(
+                                    left_gain=11000),
+                                legacy={"tamper": inflate(1.1, 300, 900)})],
+                 gun=200, finish=900, pki=pki, policy=policy)
+        rc = w.receipt("E1")
+        self.assertTrue(rc["eligibility"]["energy"])
+        self.assertEqual(rc["eligibility"]["settings"],
+                         ["settings ineligible"])
+        self.assertEqual(rc["settings"]["fields"][0]["field"], "left_gain")
+
     def test_a_change_and_restore_with_notices_lost_is_a_short_span(self):
         """12.2.4: a change and restore between two checkpoints with every
         state notice lost: the epoch no statement reported is "changed or
