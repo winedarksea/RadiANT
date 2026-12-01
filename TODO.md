@@ -414,7 +414,7 @@ Remove an item when it lands or when a later pass takes it.
   platform, the levers are the transfer share (C1, C2), T, and the
   densification span.
 
-### Phase B residue the audit may take (pass 2 workstream 3)
+### Phase B residue still open after the audit (pass 2 workstream 3)
 
 - [ ] **A power-cycle less than about 5 min before the gun costs
   eligibility** (MEDIUM, honest cost). R155 caps the old session at the later
@@ -428,9 +428,6 @@ Remove an item when it lands or when a later pass takes it.
 - [ ] **A later-boot opening can shorten a latched life** (owner note; R155
   read literally against R157).
 
-- [ ] **Uncovered time and long gaps have separate 300 s budgets** (pass 2
-  security F2, residue 2; owner: phase B). A 264 s uncovered hole at the start
-  is still eligible (+197 kJ at x4 scoring inside the hole).
 - [ ] **An up-link stall starting exactly at the finish window's start loses
   the stalled checkpoints** (F5 residue; honest cost, stays eligible with a
   52 s straddle).
@@ -438,6 +435,32 @@ Remove an item when it lands or when a later pass takes it.
   keeps SPV with +0.4 to +0.9 kJ over master** (LOW, once per ride; the
   densified intervals see the burst's full power where a 16 s interval
   averaged it). 20 s sprints through the line gain nothing.
+
+### Phase B audit LOWs (R175-R179; the fix package took the rest)
+
+Details and reproducers are in the phase B audit report (outside the repo).
+
+- [ ] R88, verifier side.
+- [ ] `revoked` in the receipt is keyed by key fingerprint.
+- [ ] The hold charge (R164, R170) and its offset.
+- [ ] The scored feed's accumulated horizon (R160) is not checked: document
+  it.
+- [ ] Device: PSA key re-import after a wipe on NOT_SUPPORTED.
+- [ ] A no-gun ride also skips R166's interval and straddle bounds (as it
+  skips R154 coverage, R121).
+- [ ] §12.6 (phase D): a sentence on a relay forwarding a different
+  certified device's pages (the one-key flag and the channel binding are the
+  defence).
+- [ ] R177 residual: a GENUINE certificate refused on policy (for example
+  another device's revoked certificate, recorded off the air) injected while
+  the pen fetch runs is still a final refusal for that entrant (R177's
+  definition of genuine). After sessions have verified it only stops new
+  sessions.
+- [ ] R179 residual at the gun after the ceiling: up to +18.7 kJ imported
+  into a 32 s straddle with a 7.8 s race side (p03, 900 W in the pen), inside
+  R140's bound; the 3.8 s race side case dropped from +23.9 kJ to +9.7 kJ.
+- [ ] A ride with no session chain at all is not eligible with every reason
+  list empty; name a reason ("no verified session").
 
 ### Pass 2 SPV rules (1b, R158-R173)
 
@@ -462,6 +485,9 @@ Remove an item when it lands or when a later pass takes it.
 - [ ] Test gaps: X4 (refetch pacing), X7 (certain-side placement).
 - [ ] The cM14 equivalence depends on `CLOSE_HOLD_US == IDLE_S`; assert it or
   stop relying on it.
+- [ ] Case 2 (spec): P_event from overlapping 0 W intervals gives about 0 J
+  allowance after a power drop at T = 8 / T = 2, an honest mismatch (SPV
+  only); at u = 4 s R92 gives mismatch rather than "resolution not met".
 - [ ] Case 8 (spec): on 0x0B the reference scorer holds about 25 % of samples,
   so inflation reads "held-value over-credit" rather than "mismatch" (same
   consequence). Say so in the spec.
