@@ -28,6 +28,10 @@ prefix is wrong, the build accepts it silently and the image has no BLE. See
 configure until `product.conf` (copied from `product.conf.example`) supplies a
 real manufacturer ID, names and BLE name.
 
+Every simulated-source preset above builds **with device provenance on**
+(section 7a); add `no_provenance.conf` to the list to turn it off. The custom
+source builds without it.
+
 ## 2. The seam: `src/trainer_source.h`
 
 A driver fills in `struct trainer_source_ops` and registers it from a
@@ -211,6 +215,49 @@ Bonding uses the pairing window (`CONFIG_RADIANT_BLE_PAIRING_WINDOW`):
 The simulator's DK buttons: sw0 pairing, sw1 rider on/off, sw2 console stop,
 sw3 console reset.
 
+## 7a. Device provenance (verified race power)
+
+**On by default in every preset with the simulated source**, ANT-only and
+dual alike, on nRF54L15 and nRF52840 (ADR 0026, provisional). Off:
+`no_provenance.conf`. Normative text: `docs/radiant-security.md` section 12;
+the manufacturer's steps: [`provenance-manufacturer-guide.md`](provenance-manufacturer-guide.md).
+
+- **What it serves.** Provenance on the FE-C channel through the slot-3 seam
+  (12.3.11): page 71 waits at most 14 messages, provenance gets at least one
+  available slot 3 in three while it has something to send, and nothing
+  changes while it has not. Serving starts at boot, before the FE-C channel
+  opens. The simulator signs class 1 (trainer), source 2 (modelled),
+  reported-power kind 2 fixed at boot (ERG reports the setpoint, whichever
+  radio controls it), firmware variant 4, and vouch bit 0 ("simulated
+  source") as a floor no change or shell command can clear: a
+  competition-mode verifier refuses it.
+- **Unprovisioned is invisible.** Until a certificate is written the unit
+  serves nothing and transmits exactly as a `no_provenance.conf` build, on
+  ANT and on BLE.
+- **Provisioning, once per unit, at the factory console:** `provenance
+  pubkey` prints the device key generated at first boot; issue a certificate
+  for it; `prov cert <240 hex>` checks it against the key, closes every
+  channel, writes it and reboots; `provenance status` then reports `active`.
+- **Cost of default-on** (against the same preset with `no_provenance.conf`,
+  NCS v3.4.0, gated in `release.yml` at the measurement plus 5 %):
+
+  | Preset | nRF54L15 flash / RAM | nRF52840 flash / RAM |
+  |---|---|---|
+  | ANT-only | +71,032 B / +13,081 B | +72,212 B / +14,954 B |
+  | `dual.conf` | +56,360 B / +13,429 B | +57,848 B / +13,757 B |
+
+  Dual costs less flash because BLE already links PSA and SHA-256.
+- **BLE and the key store.** Provenance and SMP share PSA's key store: a BLE
+  build has 20 key slots (Zephyr's generic default 16 plus provenance's 4),
+  and the build refuses provenance with SMP and fewer than 20. Pairing during
+  a provenance session has not run on hardware yet (phase C step 4b-BLE).
+- **Refused with provenance:** the `devmem`, `date`, `device` and `kernel`
+  shells are off; the flash, flash map, settings and file system shells fail
+  the build (R152). Provenance with a custom source fails the build too: the
+  simulator's signed metadata is not a product's, and a product driver must
+  supply its own measurement source and vouch policy (manufacturer guide,
+  section 4) before it can serve provenance.
+
 ## 8. Production checklist
 
 1. Write the brake driver. Implement exactly the hooks the brake honours,
@@ -223,6 +270,9 @@ sw3 console reset.
 5. Add a pairing control, then drop `RADIANT_BLE_PAIRING_WINDOW_AT_BOOT_S`.
 6. Run `scripts/ble_central.ps1 -Mode ftms-conformance -Machine bike` and the
    FE-C bench tools against the unit.
+7. Provenance: either supply the brake driver's measurement source and vouch
+   policy and provision each unit at the factory (section 7a), or build with
+   `no_provenance.conf`.
 
 ## 9. Tests
 
