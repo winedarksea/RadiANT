@@ -5029,7 +5029,10 @@ half-width `u`**, never a point.
   first kept point may lie on either side of the gun (its mapping interval's
   low side is before the gun and its high side after), the interval from that
   point to the next is judged as the start straddle, with every straddle
-  bound (over 64 s: "straddle too long", not eligible). Where no point is
+  bound (over 64 s: "straddle too long", not eligible). At each offset its
+  race side begins at max(gun, the near point placed at that offset), not at
+  the gun: the time before that is already uncovered (below), so honest late
+  joiners on a slow relay stay eligible. Where no point is
   certainly before the gun, the time from the gun to the first point
   certainly after it also counts in the shared budget below, with no second
   counted twice. This is not a start gate against honest spikes: it closes an
@@ -5232,8 +5235,10 @@ uncertainty), held-value over-credit, effort not verified, late, verification
 denied, revoked (12.1.12), clock out of policy, or no closure. Two ride-level
 fields sit beside them: energy coverage and calibration eligibility. Beside
 those the receipt carries "eligible" with its reasons (among them "no signed
-close", "race not covered", a straddle mismatch or over-long straddle naming
-its line, and "window coverage"), "scored power verified" (12.2.7),
+close", "race not covered", "no verified session" (race evidence),
+"certificate refused (unproven)" (chain: a pen entrant whose refusal is not
+yet proven, 12.2.3), a straddle mismatch or over-long straddle naming its
+line, and "window coverage"), "scored power verified" (12.2.7),
 `preliminary`, the per-line and per-segment `far_max_j`, the under-scored
 joules, the crank hold allowance's forgiven joules and joules per hour, and
 the "no provenance" verdict when it applies (12.3.13). A standing-vouch
@@ -6272,6 +6277,13 @@ Stated so that no receipt claims more:
     the straddle's `far_max_j`;
   - **one crank hold at the first race point** may decide eligibility, at
     most once per ride within min(1 kJ, 2.5 s x `P_event`) (12.2.7);
+  - **an honest cost, open for a later decision:** an honest 900 W sprint
+    from the gun on a relay with an up-link delay of 4 s or more is a start
+    straddle mismatch (not eligible). It comes from the wide-placement rule
+    (a straddle whose `u` is above the bound takes the largest race-side
+    energy over the feasible offsets, 12.2.7). Relaxing that at the start
+    line loosens a security rule, so it is left for the owner after the
+    bench;
   - **a short burst inflated in the last 4 s interval before the finish**
     keeps "scored power verified" with +0.4 to +0.9 kJ over a race run at
     T = 16 s, once per ride (densified intervals see a burst's full power
