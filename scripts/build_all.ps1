@@ -373,11 +373,13 @@ $treadmillTargets = @(
     # target SoCs, as release.yml's zero-cost job builds them for its size row.
     @{ dir='tread_prov_l15';   board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='provision.conf'; sdm=$false; assert_config=$treadmillProvAsserts }
     @{ dir='tread_prov_52840'; board='nrf52840dk/nrf52840';        source='SIMULATED'; conf='provision.conf'; sdm=$false; assert_config=$treadmillProvAsserts }
-    # And the two combinations apps/treadmill/CMakeLists.txt refuses with it: SDM
-    # back on (ruling R149: FE-C only in milestone 1) and BLE (its SMP keys do not
-    # fit provision.conf's four PSA key slots).
+    # The combination apps/treadmill/CMakeLists.txt refuses with it: SDM back on
+    # (ruling R149: FE-C only in milestone 1). And provenance with BLE, which
+    # builds: the key store keeps Zephyr's generic PSA-core default of 16 slots
+    # (SMP peaks at one or two transient keys) and adds provenance's four
+    # (MBEDTLS_PSA_KEY_SLOT_COUNT=20, apps/treadmill/Kconfig).
     @{ dir='tread_prov_sdm_fail'; board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='provision.conf;tests/provision_sdm.conf'; sdm=$true; expect_fail='CONFIG_RADIANT_SEC_PROVENANCE with CONFIG_TREADMILL_ANT_SDM' }
-    @{ dir='tread_prov_ble_fail'; board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='provision.conf;ble.conf'; sdm=$false; ble=$true; expect_fail='CONFIG_RADIANT_SEC_PROVENANCE with CONFIG_TREADMILL_BLE' }
+    @{ dir='tread_prov_ble'; board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='provision.conf;ble.conf'; sdm=$false; ble=$true; assert_config=@('CONFIG_RADIANT_SEC_PROVENANCE=y', 'CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT=20', '# CONFIG_DEVMEM_SHELL is not set') }
 )
 
 $trainerDualAsserts = @('CONFIG_RADIANT_PRODUCT_STRICT=y', 'CONFIG_RADIANT_BLE=y', 'CONFIG_BT_DIS=y',
@@ -1009,6 +1011,17 @@ try {
             }
 
             $cfg = Get-Content (Join-Path $out 'smart_trainer\zephyr\.config')
+            if ($t.source -eq 'SIMULATED') {
+                $slots = if ($t.ble) { 20 } else { 4 }
+                foreach ($line in @('CONFIG_RADIANT_SEC_PROVENANCE=y',
+                    "CONFIG_MBEDTLS_PSA_KEY_SLOT_COUNT=$slots", '# CONFIG_DEVMEM_SHELL is not set')) {
+                    if ($cfg -cnotcontains $line) {
+                        throw "smart_trainer $($t.dir): expected '$line' in .config"
+                    }
+                }
+            } elseif ($cfg -ccontains 'CONFIG_RADIANT_SEC_PROVENANCE=y') {
+                throw "smart_trainer $($t.dir): custom source must define its measurement policy before serving provenance"
+            }
 
             $want = "CONFIG_RADIANT_BACKEND_$($RadiantBackend.ToUpper())=y"
             if (-not ($cfg | Where-Object { $_ -eq $want })) {
