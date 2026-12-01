@@ -251,6 +251,7 @@ class RiderSpec:
     prov_every: int | None = None
     calibration_limit_s: float | None = 10.0
     token: bytes | None = None
+    provenance_carriage: str = "ant"
 
 
 class Rider:
@@ -303,9 +304,14 @@ class Rider:
         return server_us(self.w.T) // 1000 + 777
 
     def _boot(self, identity) -> None:
-        params = self.spec.session_params or (
-            session.SessionParams.power() if self.spec.carriage == "0x0B"
-            else session.SessionParams.fec())
+        ble = self.spec.provenance_carriage == "ble"
+        if self.spec.session_params is not None:
+            params = self.spec.session_params
+        elif ble:
+            params = session.SessionParams(floor_t_code=0, budget16=16)
+        else:
+            params = (session.SessionParams.power() if self.spec.carriage == "0x0B"
+                      else session.SessionParams.fec())
         self.hooks = session.SessionLayer(params)
         st = self.state_template() if callable(self.state_template) else \
             (self.state_template or g1.trainer_state())
@@ -314,7 +320,8 @@ class Rider:
                  {"limit": int(self.spec.calibration_limit_s * HZ)})
         self.device = cls(identity, st, update_period=self.period,
                           hooks=self.hooks,
-                          transport_factory=session.SessionTransport)
+                          transport_factory=session.SessionTransport,
+                          one_second_ticks=ble)
         self.identity = identity
 
     def reboot(self) -> None:
@@ -420,7 +427,8 @@ class World:
             declared = s.declared
             cfgs.append(srv.EntrantConfig(
                 eid, r.token, r.channel, feed, declared,
-                r.identity.cert_bytes if s.kept_cert else None))
+                r.identity.cert_bytes if s.kept_cert else None,
+                provenance_carriage=s.provenance_carriage))
         self.server = srv.RaceServer(
             self.race, cfgs, trust_ctx=self.trust, policy=self.policy,
             emit=self._emit, event=event,

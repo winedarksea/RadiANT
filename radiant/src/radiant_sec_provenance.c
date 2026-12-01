@@ -230,6 +230,10 @@ static struct {
 	struct qpage q[QUEUE_MAX];
 	uint32_t q_seq;
 	bool     ck_pending[SLOT_ARRAY];
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+	bool     ck_full[SLOT_ARRAY];
+	uint8_t  ck_ble[SLOT_ARRAY][RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES];
+#endif
 	/* A slot's checkpoints wait for the first emitted copy of its start
 	 * notice (12.3.6, ruling R58): set when the slot goes OPEN, cleared
 	 * when radiant_sec_prov_start_notice_post()'s page first goes out. */
@@ -416,6 +420,14 @@ static void slot_wipe_keys(struct slot *sl, bool keep_v2d)
 	radiant_sec_wipe(sl->open_hash, sizeof(sl->open_hash));
 }
 
+static void checkpoint_clear(uint8_t slot)
+{
+	s.ck_pending[slot] = false;
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+	s.ck_full[slot] = false;
+#endif
+}
+
 static void slot_free(uint8_t i)
 {
 	struct slot *sl = &s.slots[i];
@@ -428,7 +440,7 @@ static void slot_free(uint8_t i)
 	if (s.obj.open_slot == i) {
 		s.obj.open_slot = 0xFFu;
 	}
-	s.ck_pending[i] = false;
+	checkpoint_clear(i);
 	s.ck_wait_start[i] = false;
 	s.close_waiting[i] = false;
 	/* A close accepted but never signed left its manifest here. */
@@ -1121,11 +1133,32 @@ int radiant_sec_prov_checkpoint_post(uint8_t slot,
 		return RADIANT_SEC_ESTATE;
 	}
 	memcpy(s.ck[slot], page, RADIANT_SEC_PROV_PAGE_BYTES);
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+	s.ck_full[slot] = false;
+#endif
 	s.ck_pending[slot] = true;
 	s.ck_seq[slot] = ++s.q_seq;
 	radiant_sec_prov_tx_hint = 1u;
 	return RADIANT_SEC_OK;
 }
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+int radiant_sec_prov_ble_checkpoint_post(
+	uint8_t slot, const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
+	const uint8_t full[RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES])
+{
+	if (full == NULL || full[0] != 1u || full[1] != slot) {
+		return RADIANT_SEC_EINVAL;
+	}
+	int rc = radiant_sec_prov_checkpoint_post(slot, page);
+
+	if (rc == RADIANT_SEC_OK) {
+		memcpy(s.ck_ble[slot], full, sizeof(s.ck_ble[slot]));
+		s.ck_full[slot] = true;
+	}
+	return rc;
+}
+#endif
 
 /* The oldest queued page of `cls`, by the sequence of its last emission,
  * so repeated copies interleave with other pages of the class. */
@@ -1429,7 +1462,7 @@ void radiant_sec_prov_tx_commit(uint32_t now_ms)
 		s.stats.status_sent++;
 		break;
 	case PICK_CKPT:
-		s.ck_pending[s.peek_index] = false;
+		checkpoint_clear(s.peek_index);
 		break;
 	case PICK_QUEUE: {
 		struct qpage *q = &s.q[s.peek_index];
@@ -1951,7 +1984,6 @@ bool radiant_sec_prov_ble_object_peek(uint32_t now_ms,
 				      struct radiant_sec_prov_ble_object *out)
 {
 	uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES];
-	uint8_t full_ck[RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES];
 	size_t cap;
 	const uint8_t *src = NULL;
 	struct xfer *x = NULL;
@@ -1960,14 +1992,18 @@ bool radiant_sec_prov_ble_object_peek(uint32_t now_ms,
 		return false;
 	}
 	memset(out, 0, sizeof(*out));
-	if (s.peek_kind == PICK_CKPT &&
-	    radiant_sec_prov_session_ble_checkpoint_pop(full_ck)) {
+	if (s.peek_kind == PICK_CKPT) {
+		uint8_t slot = s.peek_index;
+
+		if (!s.ck_full[slot]) {
+			radiant_sec_prov_tx_commit(now_ms);
+			return false;
+		}
 		out->kind = 3u;
 		out->subtype = 1u;
-		out->transfer_id = (uint8_t)(full_ck[1] & 0x0fu);
-		out->len = sizeof(full_ck);
-		memcpy(out->bytes, full_ck, sizeof(full_ck));
-		memset(full_ck, 0, sizeof(full_ck));
+		out->transfer_id = slot;
+		out->len = sizeof(s.ck_ble[slot]);
+		memcpy(out->bytes, s.ck_ble[slot], out->len);
 		return true;
 	}
 	switch (s.peek_kind) {
@@ -2483,7 +2519,7 @@ int radiant_sec_prov_close_accept(uint32_t now_ms, uint8_t slot,
 	memcpy(s.close_buf[slot] + RADIANT_SEC_PROV_MANIFEST_BYTES, close_tail,
 	       RADIANT_SEC_PROV_CLOSE_TAIL_BYTES);
 	s.close_req[slot] = (uint8_t)((RADIANT_SEC_PROV_OP_SESSION_CTL << 4));
-	s.ck_pending[slot] = false;
+	checkpoint_clear(slot);
 	/* The session ends here: its held opening statement is released with
 	 * it (12.3.6). */
 	if (s.opening[slot].live) {
@@ -2537,7 +2573,7 @@ void radiant_sec_prov_page_purge(uint8_t slot)
 		}
 	}
 	if (slot < SLOT_ARRAY) {
-		s.ck_pending[slot] = false;
+		checkpoint_clear(slot);
 	}
 	update_hint();
 }
@@ -2583,7 +2619,7 @@ int radiant_sec_prov_slot_end(uint8_t slot)
 		return RADIANT_SEC_ESTATE;
 	}
 	slot_wipe_keys(sl, false);
-	s.ck_pending[slot] = false;
+	checkpoint_clear(slot);
 	if (s.opening[slot].live) {
 		xfer_wipe(&s.opening[slot]);
 	}

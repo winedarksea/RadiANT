@@ -71,8 +71,9 @@ provenance. [Factory provisioning steps](provenance-manufacturer-guide.md#3-prov
 
 ## Host proof
 
-Install the optional `bleak` Python package for the BLE central. With the
-trainer powered and provisioned, use its BLE address and FE-C device number.
+Install the optional `bleak` Python package for the BLE central. The trainer's
+simulated rider supplies power during the bench run. With the trainer powered
+and provisioned, use its BLE address and FE-C device number.
 
 ```text
 python tools/ant_provenance_ble_race.py --address <ble-address> --device-number <fec-number> --output ble-race.json

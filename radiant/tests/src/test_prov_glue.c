@@ -369,6 +369,9 @@ ZTEST(prov_glue, test_ble_tick_latches_energy_every_second)
 	const uint64_t close_at = 2u * S + 8192u;
 
 	cfg.one_second_ticks = true;
+	zassert_equal(radiant_profile_prov_manifest(NULL, close_at, manifest, NULL), -EINVAL);
+	zassert_equal(radiant_profile_prov_close(NULL, close_at, manifest, &device_time, &energy),
+		      -EINVAL);
 	start(&cfg, 0u);
 	ride(0u, close_at, 200u);
 	zassert_equal(n_got, 2u);
