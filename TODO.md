@@ -451,14 +451,17 @@ Details and reproducers are in the phase B audit report (outside the repo).
 - [ ] §12.6 (phase D): a sentence on a relay forwarding a different
   certified device's pages (the one-key flag and the channel binding are the
   defence).
-- [ ] R177 residual: a GENUINE certificate refused on policy (for example
-  another device's revoked certificate, recorded off the air) injected while
-  the pen fetch runs is still a final refusal for that entrant (R177's
-  definition of genuine). After sessions have verified it only stops new
-  sessions.
+- [ ] R181 residual (was R177's): a genuine certificate refused for any
+  reason (for example another device's revoked certificate, recorded off the
+  air) injected while the pen fetch runs is no longer final, but it delays
+  the entrant by the R98 re-probe (60 s) each time; repeated, it can hold the
+  entrant out of a session. A certificate flood is bounded at 8 chain checks
+  per fetch window (R182).
 - [ ] R179 residual at the gun after the ceiling: up to +18.7 kJ imported
   into a 32 s straddle with a 7.8 s race side (p03, 900 W in the pen), inside
   R140's bound; the 3.8 s race side case dropped from +23.9 kJ to +9.7 kJ.
+  With relay delay (R182 F4, docs): +19.3 kJ with SPV kept at 2.2 s up-link
+  delay; eligible-only with 6 s delay +20.9 kJ.
 - [ ] A ride with no session chain at all is not eligible with every reason
   list empty; name a reason ("no verified session").
 
