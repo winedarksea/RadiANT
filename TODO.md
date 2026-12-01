@@ -385,6 +385,108 @@ replays fail, and FTMS Stop/Reset report actuator failures.
   JSON string encoder in `compose_discovery()` (`mqtt_sink.c`) and a round-trip
   test through a JSON parser.
 
+## Device provenance follow-ups
+
+Carried from provenance Milestone 1 phase A (merged to local master 2bae612c,
+2026-11-30) and not taken by pass 2 (`prov-m1-pass2.md`, outside the repo).
+Rulings R1-R166 live in the plan's rulings file until the §12 errata lands.
+Remove an item when it lands or when a later pass takes it.
+
+### Owner notes
+
+- [ ] **Default-on is provisional.** Device provenance defaults on in the
+  separate trainer simulator (apps/trainer) and the power meter, with hardware
+  timing and the raised flash budgets still provisional (pass 2 adds
+  apps/smart_trainer if it fits). [Provenance decision (line 66)](docs/decisions/0026-device-provenance-decision-gate.md)
+  · [Flash budgets (line 2902)](.github/workflows/release.yml)
+- [ ] **Does provenance cut the power data rate too low?** (owner concern.)
+  With no verifier it sends nothing: the build-level zero-cost check
+  (2026-11-30) and byte-identity tests show a device with provenance compiled
+  in and no verifier transmits exactly as one without. With a verifier, by
+  `docs/radiant-security.md` 12.3.14 (computed, not measured): one session at
+  T = 16 s takes 1.6 % of airtime; a statement, close or certificate transfer
+  takes up to 24 % on Bicycle Power (C1, C2; worst gap between power pages
+  0.749 s) and up to 18.5 % of FE-C's slot 3 only; pass 2's line
+  densification (R161) takes about 7.2 % for 40 s around the gun and the
+  finish. Answered by pass 2 bench step 4c: the power page rate, loss and
+  latency at the receiver with no verifier, in a session and during a
+  transfer, against same-window controls. If the rate is too low for a
+  platform, the levers are the transfer share (C1, C2), T, and the
+  densification span.
+
+### Phase B residue the audit may take (pass 2 workstream 3)
+
+- [ ] **A power-cycle less than about 5 min before the gun costs
+  eligibility** (MEDIUM, honest cost). R155 caps the old session at the later
+  session's creation; it could use the new boot's signed tick zero instead.
+  Probes p85, p83.
+- [ ] **The relay can postpone finality through the uncapped round-trip term
+  `rt_us`** (LOW). Probes p88, p88b.
+- [ ] **A replayed genuine close of another session ends a pending fetch**
+  (LOW, denial).
+- [ ] **A no-gun ride skips R154 coverage** (LOW; inconsistent with R121).
+- [ ] **A later-boot opening can shorten a latched life** (owner note; R155
+  read literally against R157).
+
+### Race server and tools (4c-server, 4c-cases)
+
+- [ ] Localhost/loopback NIT in the race server.
+- [ ] Server CLI and the TCP/TLS service: its own package.
+- [ ] R138 segments shorter than 2T.
+- [ ] Policy note on the absolute coverage threshold.
+- [ ] Test gaps: X4 (refetch pacing), X7 (certain-side placement).
+- [ ] The cM14 equivalence depends on `CLOSE_HOLD_US == IDLE_S`; assert it or
+  stop relying on it.
+- [ ] Case 8 (spec): on 0x0B the reference scorer holds about 25 % of samples,
+  so inflation reads "held-value over-credit" rather than "mismatch" (same
+  consequence). Say so in the spec.
+- [ ] Cases 4 and 27: the receipt has no per-epoch transition list; an epoch
+  change into a clean reported epoch (an auto-zero step) leaves no trace
+  without a close.
+- [ ] Case 21: the server reports 5 s/15 s ranges at T = 16 (matches the
+  design reading; document it). Case 25: no "effort not verified" row for a
+  start effort in not-covered time. Case 6: only the wider-limit ride shows
+  the dev_norm field. Case 26: a sub-tick excursion is visible only in the
+  close.
+- [ ] Scorer: accumulated mode asserts on a page after `finish()`. The
+  simulator gives one channel per rider (case 16 sibling channels not
+  modelled).
+
+### Device session layer (7a)
+
+- [ ] Stale "keepalive" wording in comments and Kconfig help.
+- [ ] Port contract docs in `radiant_sec_provenance.h`.
+- [ ] C tests for the T-change notice paths (`tchange_post`, MARK_TCH, the
+  per-slot buffer).
+- [ ] The start notice can be lost before a close (R132, pre-existing).
+- [ ] The verifier must order T-change notices by counter.
+- [ ] R132 errata wording.
+
+### Measurement glue (6b)
+
+- [ ] Prefetch lock on idle.
+- [ ] Vouch floor: refuse bit 2.
+- [ ] Claimed-this-step flag.
+- [ ] `gen_prov_glue_vectors.py --check` is not in ci.yml.
+- [ ] No test pins the apps' provenance config.
+- [ ] The `statement_hist` contract is undocumented.
+
+### Device statements and vectors (5c)
+
+- [ ] The Python model's `_counter_for_signature` loops on any number of
+  failures, against R83; the generator should reject fails > 1.
+- [ ] Test the EINVAL → MALFORMED open branch.
+- [ ] `prov_selftest` is not built in CI.
+- [ ] Frozen-vs-frozen failure strings.
+
+### Treadmill and images (9)
+
+- [ ] release.yml: an allow-list of the linked `shell_cmd_*` symbols for each
+  provenance image.
+- [ ] Treadmill Kconfig: conditional shell defaults, as the trainer and power
+  meter have.
+- [ ] SDM sibling channel for the treadmill (milestone 2; R149).
+
 # Backends: shared HAL contract layer
 
 From the 2026-11-18 TI vs nRF drift audit (item 6, refactor, ~200-300 lines).
@@ -726,7 +828,3 @@ group.
   *2026-11-24:* attestation (v4.2.2, SHA-pinned, before the attach step) and
   `.github/dependabot.yml` (github-actions, monthly, grouped) added. Open:
   the lychee binary checksum.
-
-- Device provenance defaults on in the separate trainer simulator and power meter, with hardware timing and the raised flash budgets still provisional. [Provenance decision (line 66)](docs/decisions/0026-device-provenance-decision-gate.md) · [Flash budgets (line 2902)](.github/workflows/release.yml)
-
-- Concerned that the device provenance (verified power for virtual racing) cuts power data transmission to too low
