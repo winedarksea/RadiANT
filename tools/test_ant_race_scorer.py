@@ -814,6 +814,17 @@ def run_cli(lines, *extra, issued=ISSUED, timeout=60):
             timeout=timeout)
 
 
+class TestFinishLineCli(unittest.TestCase):
+    def test_finish_ms_is_taken_and_checked(self):
+        """R167 (d), R173 (c): the command line passes the finish to
+        Scorer.finish_line(); a negative time is refused."""
+        proc = run_cli([], "--finish-ms", "5000")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        proc = run_cli([], "--finish-ms", "-1")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn(b"--finish-ms", proc.stderr)
+
+
 class TestOutputSchema(unittest.TestCase):
     def test_feed_record_first_then_samples(self):
         h = Harness(FEC, method="accumulated", clock_offset_ms=0)
