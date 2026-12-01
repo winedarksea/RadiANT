@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Exercise a certified scale through the relay and race server."""
+
+import collections
+import os
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import ant_provenance as pv  # noqa: E402
+import ant_provenance_weight as weight  # noqa: E402
+import ant_race_relay as relay  # noqa: E402
+import ant_race_server as srv  # noqa: E402
+import ant_race_sim as sim  # noqa: E402
+
+
+class TestScaleRelay(unittest.TestCase):
+    def test_weight_only_display_and_provenance_forwarding(self):
+        ch = relay.parse_chan("0x77:42", 0).channel
+        link = sim.SimLink(ch)
+        now, sent, server, scorer = [0], [], [], []
+        relay.Relay(bytes(16), link, server.append, scorer.append,
+                    clock=lambda: now[0])
+        weight_page = bytes.fromhex("01 ff ff 0a ff ff 4c 1d")
+        link.on_broadcast(ch, weight_page)
+        link.on_broadcast(ch, weight_page)
+        link.attempt(sent.append, lambda _: False, 0)
+        self.assertEqual(sent, [bytes.fromhex("3a ff ff 80 ff 00 00 00")])
+        self.assertFalse(link.q)
+        link.on_broadcast(ch, bytes.fromhex("02 01 00 ff 00 00 00 00"))
+        link.on_broadcast(ch, bytes([pv.PAGE_SESSION]) + bytes(7))
+        self.assertFalse(server)
+        self.assertFalse(scorer)
+        link.on_broadcast(ch, bytes([pv.PAGE_TRANSFER]) + bytes(7))
+        self.assertEqual(pv.parse_record(server[0]).ch, ch)
+        now[0] += relay.SCALE_WAKE_GAP_MS
+        link.on_broadcast(ch, weight_page)
+        self.assertEqual(len(link.q), 1)
+
+
+class TestRaceWeighIn(unittest.TestCase):
+    def setUp(self):
+        self.ch = pv.Channel(42, relay.SCALE_TYPE, 5)
+        pki = sim.make_pki(classes=(pv.CLASS_TRAINER, pv.CLASS_WEIGHT_SCALE))
+        ident = pki.device(self.ch.channel_id(), pv.NO_SIBLING,
+                           equipment=pv.CLASS_WEIGHT_SCALE)
+        self.scale = weight.WeightScaleModel(ident)
+        self.scale.zero(0)
+        self.scale.step_on(7500, 2 * 64)
+        self.scale.set_stable(True, 2 * 64)
+        self.scale.wake(2 * 64)
+        self.entrant = srv.EntrantConfig("E1", bytes(16), pv.Channel(7, 0x0B, 5),
+                                         srv.FeedInput("scorer"), scale_channel=self.ch)
+        self.outgoing, self.incoming = collections.deque(), collections.deque()
+        self.now = 5 * srv.US
+        self.server = srv.RaceServer(
+            srv.RaceConfig("race", weigh_in_window_us=(srv.US, 40 * srv.US)),
+            [self.entrant], trust_ctx=pki.context(),
+            emit=lambda _, line: self.outgoing.append(line),
+            policy=srv.RacePolicy(sessions_per_entrant=0))
+        # Prevent the independent power channel's probe from taking slots in
+        # this test's one-channel simulated radio.
+        self.server.entrants["E1"].cert_wanted = False
+        self.link = sim.SimLink(self.ch)
+        self.relay = relay.Relay(self.entrant.token, self.link, self.incoming.append,
+                                 clock=lambda: self.now // 1000)
+        self.relay.hello_server()
+
+    def fetch(self):
+        nonce = self.server.request_weigh_in("E1", self.now)
+        self.link.on_broadcast(self.ch, bytes.fromhex("01 ff ff 0a ff ff 4c 1d"))
+        self.on_air, self.active, self.request_frames = collections.deque(), [], []
+        self.gap_dropped = False
+        for slot in range(128):
+            while self.incoming:
+                self.server.handle_line("relay", self.incoming.popleft(), self.now)
+            if self.server.weigh_in_receipt("E1") is not None:
+                break
+            self.server.poll(self.now)
+            while self.outgoing:
+                self.relay.handle_server_line(self.outgoing.popleft())
+            self.link.attempt(self.receive, lambda _: False, self.now / srv.US)
+            if slot % 2 == 1 and self.on_air:
+                page = self.on_air.popleft()
+                f = pv.decode_response_frame(page)
+                if f.kind == pv.KIND_STATEMENT and f.index == 4 and not self.gap_dropped:
+                    self.gap_dropped = True
+                else:
+                    self.link.on_broadcast(self.ch, page)
+            self.now += srv.US // 4
+        return nonce, self.server.weigh_in_receipt("E1")
+
+    def receive(self, page):
+        if page == relay.SCALE_NO_PROFILE:
+            return
+        f = pv.decode_request_frame(page)
+        self.request_frames.append(page)
+        if len(self.request_frames) != f.count:
+            return
+        op, _, payload = pv.join_request(self.request_frames)
+        self.request_frames.clear()
+        if op == pv.OP_GET_CERT:
+            self.active = pv.split_object(pv.KIND_CERT, 0, 0,
+                                          self.scale.identity.cert_bytes)
+        elif op == pv.OP_GET_STATEMENT:
+            nonce = pv.decode_get_statement_payload(payload)
+            obj = self.scale.request_statement(nonce, self.now * 64 // srv.US)
+            self.active = self.scale.statement_frames(obj, toggle=1)
+        elif op == pv.OP_RESEND:
+            want = pv.Resend.decode(payload)
+            self.on_air.extend(frame for i, frame in enumerate(self.active)
+                               if want.mask & (1 << i))
+            return
+        else:
+            self.fail(f"unexpected scale request {op}")
+        self.on_air.extend(self.active)
+
+    def test_signed_weight_with_loss_and_platform_weight(self):
+        nonce, reading = self.fetch()
+        self.assertTrue(self.gap_dropped)
+        self.assertGreater(self.server.scales["E1"].stats["resends"], 0)
+        self.assertTrue(reading["verified"], reading)
+        self.assertEqual(reading["nonce"], nonce.hex())
+        self.assertEqual(reading["weight_kg"], 75)
+
+        race = {"race": "race", "entrant": "E1", "preliminary": False,
+                "eligibility": {"eligible": True},
+                "origin": {"scored_power_verified": True},
+                "decisive": [{"verdict": srv.V_VERIFIED, "verified_j": 4800,
+                              "seconds": 16}]}
+        with patch.object(self.server, "receipt", return_value=race):
+            claim = self.server.wkg_receipt("E1")
+            self.assertEqual(claim["verdict"], srv.WKG_CALCULATED)
+            self.assertEqual(claim["w_per_kg"], 4.0)
+            self.server.record_platform_weight("E1", 6500)
+            claim = self.server.wkg_receipt("E1")
+            self.assertEqual(claim["verdict"], srv.WKG_BELOW)
+            self.assertEqual((claim["weight_kg"], claim["platform_weight_kg"]), (75, 65))
+            self.server.record_platform_weight("E1", 7500)
+            self.assertEqual(self.server.wkg_receipt("E1")["verdict"], srv.WKG_VERIFIED)
+            self.server.race.weigh_in_window_us = (0, 1)
+            self.assertEqual(self.server.wkg_receipt("E1")["verdict"], srv.WKG_UNVERIFIED)
+            self.server.race.weigh_in_window_us = (0, 40 * srv.US)
+            race["origin"]["scored_power_verified"] = False
+            self.assertEqual(self.server.wkg_receipt("E1")["verdict"], srv.WKG_UNVERIFIED)

@@ -477,11 +477,15 @@ int radiant_sec_prov_cert_check(const uint8_t cert[RADIANT_SEC_PROV_CERT_BYTES],
 	if (cert[1] > 3u) {                          /* assurance level */
 		return RADIANT_SEC_EINVAL;
 	}
-	if (cert[15] == 0u || (cert[15] & 0xFCu) != 0u) { /* permitted set */
+	if (cert[15] == 0u || (cert[15] & 0xF8u) != 0u) { /* permitted set */
 		return RADIANT_SEC_EINVAL;
 	}
-	if (cert[22] < 1u || cert[22] > 3u) {        /* equipment type */
+	if (cert[22] < 1u || cert[22] > 4u) {        /* equipment type */
 		return RADIANT_SEC_EINVAL;
+	}
+	if ((cert[22] == 4u && cert[15] != 0x04u) ||
+	    (cert[22] != 4u && (cert[15] & 0x04u) != 0u)) {
+		return RADIANT_SEC_EINVAL; /* scale class/profile is exclusive */
 	}
 	if (pub[0] != 0x02u && pub[0] != 0x03u) {
 		return RADIANT_SEC_EINVAL;
@@ -559,6 +563,7 @@ static uint8_t permitted_bit(uint8_t devtype)
 	switch (devtype) {
 	case 0x0Bu: return 0x01u;
 	case 0x11u: return 0x02u;
+	case 0x77u: return 0x04u;
 	default:    return 0u;
 	}
 }
@@ -600,8 +605,14 @@ int radiant_sec_prov_serve(const struct radiant_sec_prov_serve_cfg *cfg)
 	if (bit == 0u || (s.cert[15] & bit) == 0u) {
 		return RADIANT_SEC_EINVAL;
 	}
+	if ((devtype == 0x77u) != (s.cert[22] == 4u)) {
+		return RADIANT_SEC_EINVAL;
+	}
 	s.cfg = *cfg;
 	s.cfg.channel_id[2] = devtype;
+	/* The weight-scale carriage has no session pages by definition; keep
+	 * that invariant even when a caller forgets the transport flag. */
+	s.cfg.no_sessions = cfg->no_sessions || devtype == 0x77u;
 	s.serving = true;
 	return RADIANT_SEC_OK;
 }
@@ -1784,6 +1795,9 @@ static void on_statement_complete(uint32_t now, uint8_t req, const uint8_t *p)
 		return;
 	}
 	preempt_holding();
+	if (s.cfg.statement_accepted != NULL) {
+		s.cfg.statement_accepted(now, s.cfg.statement_user);
+	}
 	queue_job(RADIANT_SEC_PROV_JOB_STATEMENT, 0u, req, p + 4,
 		  RADIANT_SEC_PROV_NONCE_BYTES);
 }
@@ -1867,6 +1881,12 @@ enum radiant_sec_prov_rx radiant_sec_prov_rx(uint32_t now_ms,
 		 * (12.1.13). */
 		status(now_ms, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, frame[2],
 		       RADIANT_SEC_PROV_NS_UNKNOWN_OP);
+	} else if (s.cfg.no_sessions &&
+		   (op == RADIANT_SEC_PROV_OP_OPEN_SESSION ||
+		    op == RADIANT_SEC_PROV_OP_SESSION_CTL)) {
+		/* Scales have no session or keepalive carriage. Refuse before
+		 * parsing, authentication or changing any session state. */
+		status(now_ms, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, frame[2], 0u);
 	} else if (count != want || idx >= count) {
 		status(now_ms, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, frame[2],
 		       RADIANT_SEC_PROV_NS_MALFORMED);

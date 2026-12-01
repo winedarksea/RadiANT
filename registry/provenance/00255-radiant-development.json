@@ -15,8 +15,8 @@
   ],
   "batches": [
     {
-      "cert": "010010610083b1d39969ff00000000030100000019250002819abad54707440fcf91608ea1e06307305c319fa763e00ce52ade980b872df11c83f5df899fb08b65a6975c76ad9aeb1fb32519034127ea582ac3bffa259594a8697b1437a49289543dd50892414c9843076ffb9981344fd7230c14e2e3cb7f",
-      "note": "demo batch: assurance maximum 0, Bicycle Power and FE-C, any model and type"
+      "cert": "010010610083b1d39969ff00000000070100000019250002819abad54707440fcf91608ea1e06307305c319fa763e00ce52ade980b872df127c866c3f6a527adfed73d35d6c62df53f244064535f6a03ba9dcfb80b0f666e31911311fbd5ffce225c468430e8ed8caaa3d44340f24cf980970c39853ad49b",
+      "note": "demo batch: assurance maximum 0, Bicycle Power, FE-C and weight scale, any model and type"
     }
   ],
   "revocations": []

@@ -73,18 +73,25 @@ from __future__ import annotations
 import argparse
 import bisect
 import collections
+import hashlib
 import json
 import math
 import os
 import secrets
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import ant_provenance as pv  # noqa: E402
 import ant_provenance_trust as trust  # noqa: E402
 import ant_provenance_verifier as ver  # noqa: E402
+from ant_provenance_weight import WeightPolicy  # noqa: E402
+from ant_provenance_weight_verify import (  # noqa: E402
+    WeighInReceipt,
+    WeightReplayState,
+    verify_weigh_in,
+)
 
 US = 1_000_000
 MS = 1_000
@@ -94,10 +101,17 @@ C64_PER_TICK = ver.C64_PER_TICK
 US_PER_TICK = ver.US_PER_TICK
 U32 = 1 << 32
 RECEIPT_SCHEMA = "radiant-race-receipt/1"
+SCALE_TYPE = 0x77
+WKG_UNVERIFIED = "not verified W/kg"
+WKG_CALCULATED = "W/kg calculated from the signed weigh-in"
+WKG_BELOW = "in-game weight below weigh-in"
+WKG_VERIFIED = "verified W/kg"
 
 # Response object lengths in frames (12.3.5), for a RESEND whose frame 0 is
 # missing.
 EXPECTED_FRAMES = {"cert": 21, "plain": 20, "close": 22, "open": 26}
+SCALE_CERT_FIRST_PASS_S = 15
+SCALE_EXCHANGE_TIMEOUT_S = 60
 
 # Production methods of a scored stream (12.2.7). Only the first is scored in
 # Milestone 1; every other is refused by name.
@@ -338,7 +352,8 @@ class EntrantConfig:
     """One entrant. `channel` is the provenance serving channel the relay
     sends requests on; `declared` the power-source channel bound into the
     challenge (12.4.5) and scored (default: the serving channel). `cert`
-    is a kept certificate (a returning device skips the fetch, 12.2.6)."""
+    is a kept certificate (a returning device skips the fetch, 12.2.6).
+    `scale_channel` and `scale_cert` configure the separate weigh-in link."""
 
     id: str
     token: bytes
@@ -346,11 +361,17 @@ class EntrantConfig:
     feed: FeedInput
     declared: pv.Channel | None = None
     cert: bytes | None = None
+    scale_channel: pv.Channel | None = None
+    scale_cert: bytes | None = None
 
     def __post_init__(self):
         if len(self.token) < 16:
             raise ValueError("a connection token has at least 128 bits "
                              "(12.4.1)")
+        if self.scale_channel is not None and self.scale_channel.type != SCALE_TYPE:
+            raise ValueError("scale_channel must be a weight scale")
+        if self.scale_cert is not None and self.scale_channel is None:
+            raise ValueError("scale_cert requires a scale channel")
 
     @property
     def power_channel(self) -> pv.Channel:
@@ -362,7 +383,8 @@ class RaceConfig:
     """A race. `gun_us` and `end_us` are server times (None until known);
     `decisive` is [(start us, end us, required T code or None)];
     `lines` intermediate lines in server time; `event` the EventRegistry
-    shared by the races of one event (12.2.9)."""
+    shared by the races of one event (12.2.9). `weigh_in_window_us` is the
+    league's inclusive window on the same server clock."""
 
     race: str
     unix_at_zero: int = 1_796_000_000          # unix s at server time 0
@@ -370,6 +392,16 @@ class RaceConfig:
     end_us: int | None = None
     decisive: list = field(default_factory=list)
     lines: list = field(default_factory=list)
+    weigh_in_window_us: tuple[int, int] | None = None
+    weight_tolerance_centi_kg: int = 0
+
+    def __post_init__(self):
+        if self.weigh_in_window_us is not None:
+            start, end = self.weigh_in_window_us
+            if start >= end:
+                raise ValueError("weigh-in window must have increasing bounds")
+        if self.weight_tolerance_centi_kg < 0:
+            raise ValueError("weight tolerance must be non-negative")
 
     def unix_s(self, t_us: int) -> int:
         return self.unix_at_zero + t_us // US
@@ -384,6 +416,7 @@ class EventRegistry:
     reissued certificate for one key count as one device."""
 
     def __init__(self):
+        self.weight_replay = WeightReplayState()
         # fp -> [[race, eid, a, b, session]]
         self.uses = collections.defaultdict(list)
 
@@ -432,7 +465,7 @@ class Request:
     op: int
     tid: int
     frames: list
-    purpose: str                  # cert, open, fetch, resend, ctl
+    purpose: str                  # cert, open, fetch, weigh-in, resend, ctl
     issued: int
     session: object = None
     nonce: bytes | None = None
@@ -627,6 +660,21 @@ class EntrantState:
             self.notes.append((at, what, detail))
 
 
+class ScaleState(EntrantState):
+    """Independent object-transfer state on the entrant's scale channel."""
+
+    def __init__(self, cfg: EntrantConfig, policy: RacePolicy):
+        super().__init__(replace(cfg, channel=cfg.scale_channel, declared=None,
+                                 cert=cfg.scale_cert, scale_channel=None,
+                                 scale_cert=None), policy)
+        self.challenge: bytes | None = None
+        self.deadline_us = 0
+        self.policy: WeightPolicy | None = None
+        self.latest: WeighInReceipt | None = None
+        self.accepted: WeighInReceipt | None = None
+        self.platform_weight_centi_kg: int | None = None
+
+
 # ── The scored feed (12.4.4) ───────────────────────────────────────────────
 
 
@@ -665,14 +713,19 @@ class RaceServer:
         self.event = event or EventRegistry()
         self.rng = rng or secrets.SystemRandom()
         self.entrants = {}
+        self.scales: dict[str, ScaleState] = {}
         self.by_token = {}
         self.by_feed = {}
         for cfg in entrants:
             if cfg.id in self.entrants:
                 raise ValueError("entrant %r twice" % cfg.id)
+            if cfg.channel.type == SCALE_TYPE or cfg.power_channel.type == SCALE_TYPE:
+                raise ValueError("a weight scale cannot supply race power")
             st = EntrantState(cfg, self.p)
             st.feed = FeedState(cfg.feed)
             self.entrants[cfg.id] = st
+            if cfg.scale_channel is not None:
+                self.scales[cfg.id] = ScaleState(cfg, self.p)
             key = cfg.token.hex()
             if key in self.by_token:
                 raise ValueError("a token is issued twice")
@@ -718,7 +771,9 @@ class RaceServer:
         if isinstance(rec, pv.Rx):
             self._rx(st, rec, now)
         elif isinstance(rec, pv.Sent):
-            self._sent(st, rec, now)
+            scale = self.scales.get(st.cfg.id)
+            dest = scale if scale is not None and rec.id in scale.issues else st
+            self._sent(dest, rec, now)
         else:
             self.stats["ignored"] += 1
 
@@ -754,6 +809,10 @@ class RaceServer:
         st.probe_failures = 0
         st.probe_failed_at = None
         self._lost_sends(st, now)
+        scale = self.scales.get(eid)
+        if scale is not None:
+            scale.conn = conn
+            self._lost_sends(scale, now)
         if st.outages and st.outages[-1][1] is None:
             st.outages[-1][1] = now
         elif old is not None and old != conn:
@@ -778,6 +837,10 @@ class RaceServer:
             st.outages.append([now, None])
             self._lost_sends(st, now)
             st.note(now, "relay disconnected", conn)
+            scale = self.scales.get(bound[0])
+            if scale is not None:
+                scale.conn = None
+                self._lost_sends(scale, now)
 
     def _lost_sends(self, st: EntrantState, now: int) -> None:
         """Sends whose result will never come back count as failed."""
@@ -794,6 +857,12 @@ class RaceServer:
         st.stats["rx_relay_lost"] += rec.seq - st.rx_last_seq - 1
         st.rx_last_seq = rec.seq
         st.stats["rx"] += 1
+        scale = self.scales.get(st.cfg.id)
+        if scale is not None and rec.ch == scale.cfg.channel:
+            if scale.challenge is not None and now <= scale.deadline_us and \
+                    rec.p[0] == pv.PAGE_TRANSFER:
+                self._response(scale, rec.p, now)
+            return
         if rec.ch != st.cfg.channel:
             st.stats["rx_other_channel"] += 1
             return
@@ -859,8 +928,9 @@ class RaceServer:
               now: int) -> bool:
         if st.conn is None:
             return False
-        sid = st.next_id
-        st.next_id = (st.next_id + 1) % U32
+        owner = self.entrants[st.cfg.id]
+        sid = owner.next_id
+        owner.next_id = (owner.next_id + 1) % U32
         st.issues[sid] = (req, idx)
         req.sent_ids.setdefault(idx, []).append(sid)
         req.last_issued_at = now
@@ -879,7 +949,7 @@ class RaceServer:
         frames = pv.split_request(op, tid, payload)
         req = Request(op, tid, frames, purpose, now, session, nonce)
         st.requests_by_tid[tid] = req
-        if purpose in ("cert", "open", "fetch") or (
+        if purpose in ("cert", "open", "fetch", "weigh-in") or (
                 op == pv.OP_SESSION_CTL and payload and
                 (payload[0] >> 5) & 3 == pv.SUBOP_CLOSE):
             # A new object is coming: the transfer toggle repeats every two
@@ -985,6 +1055,101 @@ class RaceServer:
         self._clock(now)
         for st in self.entrants.values():
             self._poll_entrant(st, now)
+        for scale in self.scales.values():
+            self._poll_scale(scale, now)
+
+    def request_weigh_in(self, eid: str, now: int, *,
+                         policy: WeightPolicy | None = None) -> bytes:
+        """Start a server-authorized weigh-in on this entrant's scale."""
+        self._clock(now)
+        scale = self.scales[eid]
+        window = self.race.weigh_in_window_us
+        if window is None or not window[0] <= now < window[1]:
+            raise ValueError("weigh-in is outside the league window")
+        if scale.challenge is not None and now <= scale.deadline_us:
+            raise ValueError("a weigh-in is already in progress")
+        self._clear_weigh_in(scale)
+        context = json.dumps([self.race.race, eid, now], ensure_ascii=True,
+                             separators=(",", ":")).encode("ascii")
+        random = bytes(self.rng.randrange(256) for _ in range(32))
+        scale.challenge = hashlib.sha256(b"radiant-weigh-in/1\0" +
+                                         random + context).digest()[:16]
+        scale.deadline_us = min(window[1], now + SCALE_EXCHANGE_TIMEOUT_S * US)
+        scale.policy = policy
+        scale.latest = None
+        scale.no_provenance = False
+        scale.probes = scale.probe_failures = 0
+        scale.probe_at = None
+        scale.cert_wanted = scale.cert is None
+        return scale.challenge
+
+    @staticmethod
+    def _clear_weigh_in(scale: ScaleState) -> None:
+        scale.challenge = None
+        scale.obj_req = None
+        scale.issues.clear()
+        scale.partials.clear()
+        scale.completed.clear()
+        scale.requests_by_tid.clear()
+
+    def _poll_scale(self, scale: ScaleState, now: int) -> None:
+        if scale.challenge is None:
+            return
+        if now > scale.deadline_us:
+            self._clear_weigh_in(scale)
+            return
+        if scale.conn is None:
+            return
+        self._objects(scale, now)
+        if scale.cert_wanted:
+            if scale.obj_req is not None:
+                if now - scale.obj_req.issued < SCALE_CERT_FIRST_PASS_S * US or any(
+                        not partial.lost for partial in scale.partials.values()):
+                    return
+                scale.obj_req = None
+            self._maybe_probe(scale, now)
+            return
+        if scale.cert is None:
+            return
+        if scale.obj_req is None:
+            scale.obj_req = self._request(
+                scale, pv.OP_GET_STATEMENT,
+                pv.get_statement_payload(scale.challenge), "weigh-in", now,
+                nonce=scale.challenge)
+        self._pump_request(scale, scale.obj_req, now)
+
+    def weigh_in_receipt(self, eid: str) -> dict | None:
+        """Return the latest authenticated weigh-in result for the entrant."""
+        scale = self.scales[eid]
+        return None if scale.latest is None else scale.latest.to_obj()
+
+    def record_platform_weight(self, eid: str, effective_centi_kg: int) -> None:
+        """Record the effective weight reported by this race's platform.
+
+        A platform that applies the accepted weigh-in can report that same
+        value here after applying it. This is a server-side input.
+        """
+        if type(effective_centi_kg) is not int or not 0 < effective_centi_kg < 0xFFFE:
+            raise ValueError("effective weight must be positive centi-kg")
+        self.scales[eid].platform_weight_centi_kg = effective_centi_kg
+
+    def wkg_receipt(self, eid: str, *, kind: str = "decisive", index: int = 0,
+                    now: int | None = None) -> dict:
+        """Combine an accepted weigh-in with one race receipt interval."""
+        if kind not in ("windows", "segments", "decisive") or index < 0:
+            raise ValueError("select a race window, segment or decisive interval")
+        at = self.now if now is None else now
+        race = self.receipt(eid, at)
+        scale = self.scales.get(eid)
+        weigh_in = None if scale is None else scale.accepted
+        if weigh_in is not None and weigh_in.issued_at_us > at:
+            weigh_in = None
+        rows = race[kind]
+        return _combine_wkg(race, rows[index] if index < len(rows) else None,
+                            weigh_in,
+                            self.race.weigh_in_window_us,
+                            None if scale is None else scale.platform_weight_centi_kg,
+                            self.race.weight_tolerance_centi_kg)
 
     def _poll_entrant(self, st: EntrantState, now: int) -> None:
         for r in st.sessions:
@@ -1339,6 +1504,9 @@ class RaceServer:
                 return
 
     def _on_plain(self, st: EntrantState, obj: bytes, now: int) -> None:
+        if isinstance(st, ScaleState):
+            self._on_weigh_in(st, obj, now)
+            return
         for r in st.sessions:
             f = r.vs.fetch_inflight
             if f is None:
@@ -1354,6 +1522,26 @@ class RaceServer:
                     st.obj_req = None
                 return
         st.stats["statement_unwanted"] += 1
+
+    def _on_weigh_in(self, scale: ScaleState, obj: bytes, now: int) -> None:
+        req = scale.obj_req
+        if (req is None or req.purpose != "weigh-in" or
+                req.next_index < len(req.frames)):
+            return
+        receipt = verify_weigh_in(
+            scale.cert_bytes, obj, trust=self.trust, nonce=req.nonce,
+            serving=scale.cfg.channel.channel_id(), policy=scale.policy,
+            now_us=now, unix_s=self.race.unix_s(now), replay=self.event.weight_replay)
+        if not receipt.authenticated:
+            scale.completed.clear()
+            return
+        scale.latest = receipt
+        if receipt.verified:
+            age = receipt.signed_age_c64
+            before_sending_us = (age + 1) * US_PER_C64 if age >= 0 else 0
+            if req.issued - before_sending_us >= self.race.weigh_in_window_us[0]:
+                scale.accepted = receipt
+        self._clear_weigh_in(scale)
 
     # ── response frames, objects and RESEND (12.3.5, 12.3.6) ─────────────
 
@@ -1371,6 +1559,11 @@ class RaceServer:
                 return
             self._status(st, status, now)
             return
+        if isinstance(st, ScaleState):
+            req = st.obj_req
+            if req is None or f.kind != (pv.KIND_CERT if st.cert_wanted else
+                                        pv.KIND_STATEMENT):
+                return
         key = (f.kind, f.toggle)
         done = st.completed.get(key)
         if done is not None and done.get(f.index) == f.data:
@@ -1421,7 +1614,8 @@ class RaceServer:
         if kind == pv.KIND_CERT:
             self._on_cert(st, obj, now)
         elif kind == pv.KIND_STATEMENT and subtype == pv.STATEMENT_OPEN:
-            self._on_opening(st, obj, now)
+            if not isinstance(st, ScaleState):
+                self._on_opening(st, obj, now)
         elif kind == pv.KIND_STATEMENT and subtype == pv.STATEMENT_PLAIN:
             self._on_plain(st, obj, now)
         elif kind == pv.KIND_CLOSE:
@@ -1469,7 +1663,9 @@ class RaceServer:
                            self.p.resend_interval_max_s * US)
             gap = max(self.p.resend_gap_s * US,
                       self.p.resend_gap_intervals * interval)
-            tail = max(self.p.resend_quiet_s * US,
+            tail_floor = self.p.resend_gap_s if isinstance(st, ScaleState) else \
+                self.p.resend_quiet_s
+            tail = max(tail_floor * US,
                        self.p.resend_tail_intervals * interval)
             if p.last_resend is not None:
                 drain_interval = max(interval, p.resend_interval_us)
@@ -1620,6 +1816,8 @@ class RaceServer:
         Only timeouts abandon."""
         op, tid = s.request_op_byte >> 4, s.request_op_byte & 0x0F
         st.stats["status_%d" % s.status] += 1
+        if isinstance(st, ScaleState):
+            return
         req = st.requests_by_tid.get(tid)
         if req is None or req.op != op:
             return
@@ -4138,6 +4336,40 @@ def _receipt(self, eid: str, now: int | None = None) -> dict:
     server holds."""
     return _Judge(self, self.entrants[eid],
                   self.now if now is None else now).receipt()
+
+
+def _combine_wkg(race: dict, interval: dict | None,
+                 weigh_in: WeighInReceipt | None,
+                 league_window: tuple[int, int] | None,
+                 platform_weight: int | None, tolerance: int) -> dict:
+    result = {"verdict": WKG_UNVERIFIED,
+              "race": race["race"], "entrant": race["entrant"],
+              "weight_kg": None,
+              "platform_weight_kg": None if platform_weight is None
+              else platform_weight / 100,
+              "w_per_kg": None, "platform_w_per_kg": None}
+    if (weigh_in is None or not weigh_in.verified or league_window is None or
+            not league_window[0] <= weigh_in.issued_at_us <= league_window[1]):
+        result["reason"] = "no verified weigh-in within the league window"
+        return result
+    result["weight_kg"] = weigh_in.weight_kg
+    result["weigh_in_at_us"] = weigh_in.issued_at_us
+    if (race["preliminary"] or not race["eligibility"]["eligible"] or
+            not race["origin"]["scored_power_verified"] or interval is None or
+            interval["verdict"] != V_VERIFIED or interval["seconds"] <= 0):
+        result["reason"] = "race interval power is not verified"
+        return result
+    watts = interval["verified_j"] / interval["seconds"]
+    result["w_per_kg"] = watts / weigh_in.weight_kg
+    result["verified_j"] = interval["verified_j"]
+    result["device_seconds"] = interval["seconds"]
+    if platform_weight is None:
+        result["verdict"] = WKG_CALCULATED
+    else:
+        result["platform_w_per_kg"] = watts * 100 / platform_weight
+        result["verdict"] = WKG_BELOW if platform_weight + tolerance < \
+            weigh_in.weight_centi_kg else WKG_VERIFIED
+    return result
 
 
 RaceServer.receipt = _receipt

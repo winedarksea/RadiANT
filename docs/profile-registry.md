@@ -196,6 +196,7 @@ window and costs nothing extra.
 | `0x60` | RadiANT Generic Telemetry | radiant | RadiANT project | 2026-08-08 | per-node | per-node | per-node | The envelope in `docs/radiant-telemetry.md`; period is announced in descriptor frame 0. Implemented in `src/profiles/` and mirrored in `tools/ant_pages.py`. `LR PHY` is `per-node` from ADR 0007: a `0x60` node may run LE Coded S=8, and announces the rate in its schedule block. `Adaptive freq` is `per-node` from ADR 0012: a `0x60` node may move to a quieter RF index, announcing it in page `0x13` first. A node that switched to private mode is exactly this type |
 | `0x61` | RadiANT Continuous Glucose Monitor | radiant | RadiANT project | 2026-08-11 | 65535 | no | no | The `0x60` envelope with a pinned schema; `docs/device-profiles.md` 5.1. **`X_AUTH` is mandatory** — a forged reading has a physiological consequence, so an unverified reading is reported as no reading. Not implemented. **Claimed knowing an ANT+ Glucose profile existed as a 2013 members-only beta whose device type could not be verified** |
 | `0x62` | RadiANT Smart Fan | radiant | RadiANT project | 2026-08-11 | 8192 | no | no | The `0x60` envelope with a pinned schema; `docs/device-profiles.md` 5.2. Period is 4 Hz because commands land near the node's own slot, so the period is the command latency. Not implemented |
+| `0x77` | Weight Scale | ant-plus-reserved | Garmin / ANT+ | 2025-06-30 | 8192 | no | no | Implemented in `radiant/src/profiles/radiant_profile_scale.c`. `docs/device-profiles.md` 3.19 |
 | `0x78` | Heart Rate | ant-plus-reserved | Garmin / ANT+ | 2025-06-30 | 8070 | no | no | Implemented in `tools/ant_pages.py`; pages `0x00`-`0x04`. Half and quarter rates below. **Byte 0 bit 7 is a page-change toggle, so page numbers here are 7-bit** |
 | `0x79` | Bike Speed and Cadence, combined | ant-plus-reserved | Garmin / ANT+ | 2025-06-30 | 8086 | no | no | Implemented in `tools/ant_pages.py`. **No page-number byte** |
 | `0x7A` | Bike Cadence | ant-plus-reserved | Garmin / ANT+ | 2025-06-30 | 8102 | no | no | Period defined in `tools/ant_pages.py`; pages not implemented there |
@@ -275,9 +276,9 @@ has no page-number byte at all. See
 that the two-number rule does not cover: pages `0xF5` and `0xF6`, the base
 `0xF0` bitwise-or subtype 5 (device to verifier) or 6 (verifier to device), in
 the manufacturer-specific range `0xE0`-`0xFF` that only a **non-toggle** device
-type can express, and only on `0x0B` and `0x11` in v1 (`0x77` is milestone 2).
-The checker asserts the range, the non-toggle type, the v1 types and that
-every such type claims exactly the two pages.
+type can express. Bicycle Power (`0x0B`) and FE-C (`0x11`) carry both pages.
+Weight Scale (`0x77`) carries only the request and response page `0xF6`.
+The checker enforces the range and exact allocation per device type.
 
 ### The compat allocation, and why these numbers
 
@@ -392,6 +393,11 @@ rule this registry already states for device types.
 | `0x11` | `0x51` | Common page 81, product | `ant_pages.encode_common_81` | The second of the consecutive pair |
 | `0x11` | `0xF5` | RadiANT provenance session page | `ant_provenance.session_page` | Outbound broadcast: checkpoints and notices, MAC under the session key, 32-bit tag. Subtype nibble 5 = MAC direction byte device to verifier. Slot 3 only, FE-C-only devices (F1-F5). `docs/radiant-security.md` 12.3.7 |
 | `0x11` | `0xF6` | RadiANT provenance request and response | `ant_provenance.split_request` | Inbound acknowledged request frames and outbound broadcast response frames (objects, status). Subtype nibble 6 = MAC direction byte verifier to device. No bursts. `docs/radiant-security.md` 12.3.2-12.3.5 |
+| `0x77` | `0x01` | Body weight | `docs/device-profiles.md` 3.19 | Main page, `u16` centi-kg |
+| `0x77` | `0x02-0x04` | User-specific measurements | `docs/device-profiles.md` 3.19 | Optional legacy display pages |
+| `0x77` | `0x3A` | User profile | `docs/device-profiles.md` 3.19 | Profile exchange with legacy displays |
+| `0x77` | `0x50-0x51` | Common manufacturer and product pages | `docs/device-profiles.md` 3.19 | Alternating background pages |
+| `0x77` | `0xF6` | RadiANT provenance request and response | `ant_provenance.split_request` | Certificate, plain weigh-in statement, RESEND and status. `docs/radiant-security.md` 12.3.15 |
 | `0x14` | `0x01` | Speed & System Information 1 | `src/profiles/radiant_profile_lev.c` | Main page, 1 Hz. Temperature state, travel mode, system state, gear state, error code, and the 12-bit speed split byte `[6]` plus byte `[7]`'s low nibble |
 | `0x14` | `0x02` | Speed & Distance Information | `src/profiles/radiant_profile_lev.c` | Main page, 1 Hz. u24 odometer in 0.01 km, 12-bit remaining range in km |
 | `0x14` | `0x03` | Speed & System Information 2 | `src/profiles/radiant_profile_lev.c` | Main page, 1 Hz. Battery state of charge with an empty-warning bit 7, and % assist whose unknown value is `0xFF` rather than 0 |

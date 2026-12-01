@@ -355,6 +355,10 @@ jobs:
       # file no longer matches set2/FROZEN.
       - run: python tools/gen_provenance_set2.py --check
 
+      # Class-4 weigh-in vectors cover the signed manifest and 20-frame
+      # transfer. The model and race-server tests consume them in host-tests.
+      - run: python tools/gen_weight_vectors.py --check
+
       # The provenance trust fixtures and the published development registry
       # entry: deterministic development keys and RFC 6979 signatures, so a
       # hand edit to either fails here.

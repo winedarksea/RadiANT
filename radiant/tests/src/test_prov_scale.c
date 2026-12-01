@@ -1,0 +1,80 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE) && !defined(CONFIG_BOARD_NRF54L15DK)
+#include <zephyr/ztest.h>
+
+#include <radiant/radiant_profile_provenance_scale.h>
+
+static struct radiant_profile_prov_scale scale;
+
+static void scale_before(void *fixture)
+{
+	struct radiant_profile_prov_scale_cfg cfg = {
+		.channel_id = { 0x34u, 0x12u, 0x77u, 5u },
+		.resolution = 10u,
+		.empty_threshold = 50u,
+		.calibration_age = RADIANT_PROFILE_PROV_CAL_AGE_NONE,
+		.simulated = true,
+	};
+	ARG_UNUSED(fixture);
+	zassert_ok(radiant_profile_prov_scale_init(&scale, &cfg));
+}
+
+ZTEST_SUITE(prov_scale, NULL, NULL, scale_before, NULL, NULL);
+
+ZTEST(prov_scale, test_manifest_weight_time_settings_and_no_body_composition)
+{
+	uint8_t man[RADIANT_SEC_PROV_MANIFEST_BYTES];
+
+	zassert_ok(radiant_profile_prov_scale_reading(&scale, 0x12345678u, 7523u,
+							  7u, true, true, false));
+	radiant_profile_prov_scale_request(&scale, 0x12345000u);
+	zassert_ok(radiant_profile_prov_scale_manifest(&scale, 0x123456F8u, man));
+	zassert_equal(man[0], RADIANT_PROFILE_PROV_CLASS_SCALE);
+	zassert_equal(man[1], RADIANT_PROFILE_PROV_VOUCH_SIMULATED);
+	zassert_equal(man[2], RADIANT_PROFILE_PROV_SOURCE_SCALE_SIMULATED);
+	zassert_mem_equal(&man[19], ((uint8_t[]){0x78,0x56,0x34,0x12}), 4u);
+	zassert_mem_equal(&man[23], ((uint8_t[]){0x63,0x1D,0x00,0x00}), 4u);
+	zassert_mem_equal(&man[31], ((uint8_t[]){0x00,0x50,0x34,0x12}), 4u);
+	zassert_mem_equal(&man[43], ((uint8_t[]){0x80,0x00}), 2u);
+	zassert_equal(man[45], RADIANT_PROFILE_PROV_SCALE_F_UNLOADED_BETWEEN |
+					 RADIANT_PROFILE_PROV_SCALE_F_ZEROED_UNLOADED);
+	zassert_equal(man[50], 50u);
+	zassert_mem_equal(&man[51], ((uint8_t[]){0,0,0}), 3u);
+}
+
+ZTEST(prov_scale, test_loaded_tare_sets_negative_vouch_and_epoch_bumps)
+{
+	uint8_t man[RADIANT_SEC_PROV_MANIFEST_BYTES];
+
+	zassert_ok(radiant_profile_prov_scale_zero(&scale, 128u, false));
+	zassert_ok(radiant_profile_prov_scale_settings(&scale, 5u, 40u));
+	zassert_ok(radiant_profile_prov_scale_calibrate(&scale, RADIANT_PROFILE_PROV_CAL_MANUAL, 128u));
+	zassert_ok(radiant_profile_prov_scale_reading(&scale, 256u, 6500u,
+							  1u, false, true, true));
+	zassert_ok(radiant_profile_prov_scale_manifest(&scale, 384u, man));
+	zassert_equal(man[1], RADIANT_PROFILE_PROV_VOUCH_SIMULATED |
+					 RADIANT_PROFILE_PROV_VOUCH_LOADED_TARE);
+	zassert_equal(man[45], RADIANT_PROFILE_PROV_SCALE_F_LOADED_TARE |
+					 RADIANT_PROFILE_PROV_SCALE_F_ZEROED_UNLOADED);
+	zassert_mem_equal(&man[47], ((uint8_t[]){2,0}), 2u);
+	zassert_equal(man[50], 40u);
+	zassert_mem_equal(&man[51], ((uint8_t[]){3,0,0}), 3u);
+}
+ZTEST(prov_scale, test_invalid_channel_and_weight_sentinels)
+{
+	struct radiant_profile_prov_scale_cfg cfg = { .resolution = 1u, .empty_threshold = 1u };
+	uint8_t man[RADIANT_SEC_PROV_MANIFEST_BYTES];
+
+	zassert_equal(radiant_profile_prov_scale_init(&scale, &cfg), -EINVAL);
+	zassert_ok(radiant_profile_prov_scale_init(&scale, &(struct radiant_profile_prov_scale_cfg){
+		.channel_id = { 1u, 0u, 0x77u, 5u }, .resolution = 1u, .empty_threshold = 1u,
+		.calibration_age = RADIANT_PROFILE_PROV_CAL_AGE_NONE,
+	}));
+	zassert_equal(radiant_profile_prov_scale_reading(&scale, 1u,
+		RADIANT_PROFILE_PROV_SCALE_WEIGHT_COMPUTING, 1u, false, false, false), -EINVAL);
+	zassert_ok(radiant_profile_prov_scale_reading(&scale, 1u,
+		RADIANT_PROFILE_PROV_SCALE_WEIGHT_FAILED, 1u, false, false, false));
+	zassert_ok(radiant_profile_prov_scale_manifest(&scale, 129u, man));
+	zassert_equal(man[RADIANT_PROFILE_PROV_MAN_VOUCH], RADIANT_PROFILE_PROV_VOUCH_FAULT);
+}
+#endif

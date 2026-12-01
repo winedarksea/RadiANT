@@ -59,6 +59,8 @@ static bool source_permitted(uint8_t cls, uint8_t source)
 		return source >= 3u && source <= 7u;
 	case RADIANT_PROFILE_PROV_CLASS_TREADMILL:
 		return source == 9u || source == 10u;
+	case RADIANT_PROFILE_PROV_CLASS_SCALE:
+		return source == RADIANT_PROFILE_PROV_SOURCE_SCALE_SIMULATED;
 	default:
 		return false;
 	}
@@ -69,7 +71,7 @@ static bool state_valid(uint8_t cls, const struct radiant_profile_prov_fields *f
 {
 	uint8_t st = f->field_status;
 
-	if (cls < RADIANT_PROFILE_PROV_CLASS_TRAINER || cls > RADIANT_PROFILE_PROV_CLASS_TREADMILL) {
+	if (cls < RADIANT_PROFILE_PROV_CLASS_TRAINER || cls > RADIANT_PROFILE_PROV_CLASS_SCALE) {
 		return false;
 	}
 	if ((f->vouch & (uint8_t)~RADIANT_PROFILE_PROV_VOUCH_DEFINED) != 0u) {

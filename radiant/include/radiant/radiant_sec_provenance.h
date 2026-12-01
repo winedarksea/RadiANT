@@ -147,8 +147,8 @@ void radiant_sec_prov_reset(void);
 /*
  * Structural certificate check against our own key (12.1.3, 12.1.4,
  * 12.1.8 "Boot check"): version 1, assurance level <= 3, a non-empty
- * permitted-profile set with no reserved bit (bit 2, the weight scale, is
- * reserved in v1), a defined equipment type (1..3), a compressed key prefix,
+ * permitted-profile set with no reserved bit (bits 0..2 name 0x0B, 0x11,
+ * and 0x77), a defined equipment type (1..4), a compressed key prefix,
  * and the certificate's device public key byte-equal to `dev_pub_c`. The
  * issuer signature is not checked: the device cannot, and a verifier does.
  * RADIANT_SEC_OK, RADIANT_SEC_EINVAL (malformed) or RADIANT_SEC_EBADMAC
@@ -184,6 +184,15 @@ struct radiant_sec_prov_serve_cfg {
 	uint8_t channel_id[RADIANT_SEC_PROV_CHANNEL_ID_BYTES];
 	uint8_t floor_t;  /* T code 0..3 */
 	uint8_t budget16; /* checkpoint budget, 1/16 page per second */
+	/* Weight scales support only stateless plain statements. */
+	bool no_sessions;
+	/* Optional manifest wait override for devices whose measurement needs
+	 * a longer stabilization interval; zero keeps the core's default. */
+	uint32_t manifest_wait_ms;
+	/* Called at GET_STATEMENT acceptance (the nonce is valid and the
+	 * signing job is queued), in the radio event thread. Must not block. */
+	void (*statement_accepted)(uint32_t now_ms, void *user);
+	void *statement_user;
 };
 
 /* Start serving. Refused (RADIANT_SEC_ESTATE) unless ACTIVE, and
