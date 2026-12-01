@@ -4722,6 +4722,20 @@ half-width `u`**, never a point.
   the session with no finding. A session that stops with no terminal notice
   and no close is treated as a relay outage until the idle timeout has passed,
   then as ended.
+- **Reopen after a denial or an idle end.** A session that is "verification
+  denied" (`F_dev` reached, or `F` exhausted) or has a clock fault is closed
+  and released like any session the server abandons, and contributes nothing
+  to any chain: no point of it is credited. A session the server ends because
+  the device's idle timeout has passed with no echo (the last confirmation
+  plus the idle timeout, an idle margin and a round trip) is lost. Either
+  way the entrant then has fewer live sessions than the server wants, and the
+  server opens a new one, subject to the same conditions as any open: not
+  once `R` is exhausted, not while the entrant is refused, left, has no
+  certificate or is "no provenance", not while another object request is in
+  flight or an opening is still running, and not while a close is settling
+  (the next open waits for the release, at most the policy's
+  `open_after_close_s`, reference 60 s). The new session joins the old one's
+  chain only by the chain rule above.
 - **A session lost in the same boot is reopened.** The old session's last
   verified checkpoint and the new opening statement bracket one merged
   interval: its total is verified, its placement is "resolution not met", and it
@@ -5148,7 +5162,14 @@ reference policy; "allowance" is `E_event + f x E_verified`; "set aside" is
   to the line as unverified, and scales the most energy that could hide
   there with that span, never with T alone.
 - **Late delivery.** A policy deadline separates live standing from the final
-  result; data arriving after it is "late".
+  result; data arriving after it is "late". The deadline is
+  `late_deadline_s` (reference 600 s, provisional) after the rider's finish,
+  or after the race end when the rider has none. A window or straddle whose
+  points would otherwise verify, and one of which arrived after the deadline,
+  gets the verdict "late" instead of "verified" (on other verdicts lateness
+  is a secondary field). A late window does not count as verified, so the
+  ride is not "scored power verified"; lateness alone never changes
+  eligibility.
 
 **The close.**
 
@@ -6037,6 +6058,19 @@ authenticates.
   only when `declared` equals the production method configured for that input,
   and refuses any other with that reason. A feed declaring itself the reference
   feed on a rider-side input is refused.
+- **Feed refusal, in order.** The first header on an input is judged; a
+  repeated header is ignored and counted. It is refused, with the first
+  reason that applies, when: it names another entrant; its
+  `clock_offset_ms` differs from the offset the server configured for that
+  input (the scorer must state the offset the server gave it, 0 on the
+  server's host); it labels itself the reference feed on a rider-side input;
+  the input's production method is not the live scoring feed (not scored in
+  Milestone 1); `declared` differs from the input's configured method; the
+  input is obtained through the rider, in competition mode; the input is
+  obtained through the rider at all (not evidence). Samples on an input
+  whose header is missing or refused are dropped and counted. A refused feed
+  scores nothing: the receipt names the reason, the ride is not "scored
+  power verified" and not eligible.
 - **The event term follows the server's configuration** of the input and the
   authenticated session: the channel type used for `g_sched` is the session's,
   never a sample's `ch`, and `P_event` is verified-side (12.2.7).
