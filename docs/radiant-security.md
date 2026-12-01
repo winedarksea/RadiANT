@@ -4598,10 +4598,16 @@ repairs by RESEND, 12.3.5):
   is probed again (12.3.13). A certificate the server already keeps resumes.
   A failed chain never marks sessions that already verified. A **genuine
   refusal** is one where a batch the server holds verifies the certificate
-  under its claimed issuer and the chain is refused for a policy reason
-  (revoked, withdrawn, a development key). Before any session has verified
-  it refuses the entrant; after one has, it stops new sessions but does not
-  mark the receipt refused. (12.6 states the residual.)
+  under its claimed issuer and the chain is refused for any policy reason
+  (revoked, withdrawn, a development key, or any other). **It is final only
+  once an opening statement has verified under that certificate's key.**
+  Before that the entrant is re-probed after `reprobe_s` (60 s, as for "no
+  provenance", 12.3.13), so a certificate a nearby radio injects in the pen
+  cannot refuse the rider. After a session has verified, a genuine refusal
+  stops new sessions but does not mark the receipt refused.
+- **At most 8 certificate objects are checked per fetch window**
+  (a named policy field, provisional); further ones are dropped
+  unchecked, so injected certificates cannot buy unbounded signature work.
 - **One entrant's fault stays with that entrant.** An exception while
   handling one entrant fails closed for that entrant only, and is logged; it
   never stops the server polling the others.
@@ -5013,6 +5019,15 @@ half-width `u`**, never a point.
   excluded time against the eligibility threshold. Without this, a long
   straddle or gap imported far-side or hidden energy into an eligible ride
   (a 224 s finish straddle moved 27 kJ).
+- **An ambiguous first point leaves no race time unjudged.** When a chain's
+  first kept point may lie on either side of the gun (its mapping interval's
+  low side is before the gun and its high side after), the interval from that
+  point to the next is judged as the start straddle, with every straddle
+  bound (over 64 s: "straddle too long", not eligible). Where no point is
+  certainly before the gun, the time from the gun to the first point
+  certainly after it also counts in the shared budget below, with no second
+  counted twice. This is not a start gate against honest spikes: it closes an
+  eligibility gap of 200 to 535 kJ.
 - **Unscored time fails closed.** A window that contains unscored time
   (12.4.4) cannot be verified positive: it is ineligible, never a pass.
 - **Sustained, not one event.** A window at or above the threshold decides
@@ -5215,7 +5230,9 @@ close", "race not covered", a straddle mismatch or over-long straddle naming
 its line, and "window coverage"), "scored power verified" (12.2.7),
 `preliminary`, the per-line and per-segment `far_max_j`, the under-scored
 joules, the crank hold allowance's forgiven joules and joules per hour, and
-the "no provenance" verdict when it applies (12.3.13).
+the "no provenance" verdict when it applies (12.3.13). A standing-vouch
+refusal and a certificate refusal are kept and shown separately; the receipt
+shows both when both apply.
 
 **The verified power curve** is stated for 5 s, 15 s, 1 min, 5 min and
 20 min, each as a range, from verified energy alone, and labelled a property
@@ -6141,6 +6158,7 @@ was generated with (ADR 0026 lists which bench run settles each).
 | object timeout (no new frame, or after the RESEND cap) `object_timeout_s` | 90 s | policy |
 | open after an unreleased close `open_after_close_s` | 60 s | policy |
 | idle margin `idle_margin_s` (12.2.6 bounds) | 15 s | policy |
+| certificate objects checked per fetch window | 8 | policy |
 | release settle wait (12.1.10) | 10 s | policy |
 | RATE_LIMITED honoured up to | 60 s | policy |
 | "no provenance" re-probe wait | 60 s | policy |
@@ -6194,10 +6212,11 @@ Stated so that no receipt claims more:
     stronger than jamming the return slots, and since a session without a
     verified close is never eligible (12.2.6), it denies verification and
     never yields it. Carriage fairness is revisited after Milestone 1;
-  - **inject another device's genuine but revoked or withdrawn certificate**
-    while the server fetches the victim's certificate in the pen, which
-    refuses the victim (12.2.3). Mid-race the same injection only stops new
-    sessions;
+  - **inject another device's genuine but refused certificate** while the
+    server fetches the victim's certificate. In the pen this only delays the
+    victim by a re-probe (60 s): a refusal is final only once an opening
+    statement verifies under that certificate's key, which needs that other
+    device's key (12.2.3). Mid-race it only stops new sessions;
   - **flag a rider's device as used by two entrants** (12.2.9): an attacker
     within radio range of the victim's trainer, with a genuine session of
     their own on it, makes both receipts carry the one-key flag. In a remote
@@ -6231,7 +6250,10 @@ Stated so that no receipt claims more:
     +23.9 kJ (inside the gun straddle's `far_max_j`). With the 2,500 W
     ceiling, the most that keeps "scored power verified" is +18.7 kJ (7.8 s
     race side); +15.9 to 17.3 kJ at 11.8 s, +12.3 kJ at 15.8 s, +9.7 kJ at
-    3.8 s, where 6.5 kW scored is now a straddle mismatch;
+    3.8 s, where 6.5 kW scored is now a straddle mismatch. With a delaying
+    relay the worst gun figure that keeps "scored power verified" is
+    +19.3 kJ at 2.2 s up-link delay (+14.2 kJ at 3.8 s race side), and
+    +20.9 kJ at 6 s delay keeps the ride eligible but not verified;
   - **at the finish with set T withheld** (so the 32 s bound stands),
     +17.6 kJ (a 31.4 s straddle, 11.8 s race side). Where densification ran
     the finish stays at most 9.9 kJ (T = 4 s) or 15.9 kJ (two-slot FE-C,

@@ -28,7 +28,10 @@ A receipt answers two separate questions about one entrant's ride.
 - the race evidence: a verified signed close for every session covering race
   time (a session without one has unknown calibration, so the ride is not
   eligible, R148); at least two judged race points per session chain (R154);
-  no gun or finish straddle longer than 64 s (R166);
+  no gun or finish straddle longer than 64 s (R166), where a first point that
+  may lie on either side of the gun opens the start straddle, and time from
+  the gun to the first point certainly after it counts in the budget below
+  when no point is certainly before it (R180);
 - **one budget** of 300 s (and 60 s where you set it) shared by uncovered
   race time, settings-excluded time and time in intervals longer than the
   maximum gap, with no second counted twice (R176; reason "long gaps:
@@ -123,17 +126,24 @@ cheat into a verified ride beyond the figure given.
   +23.9 kJ, inside the gun straddle's `far_max_j`. After the ceiling, the
   most that keeps SPV is **+18.7 kJ** (7.8 s race side); +15.9 to 17.3 kJ at
   11.8 s, +12.3 kJ at 15.8 s, and +9.7 kJ at 3.8 s, where 6.5 kW scored is now
-  a straddle mismatch. Once per ride, inside R140's bound.
+  a straddle mismatch. With a delaying relay (R182): +19.3 kJ with SPV kept at
+  2.2 s up-link delay (+14.2 kJ at 3.8 s race side), and +20.9 kJ at 6 s
+  delay with the ride eligible but not SPV. Once per ride, inside R140's
+  bound.
 - **The finish without densification** (R179). A relay that withholds set T
   keeps the 32 s finish bound: +17.6 kJ (31.4 s straddle, 11.8 s race side),
   once per ride, inside R140's bound. Where densification ran the finish
   stays at most 9.9 kJ (T = 4 s) or 15.9 kJ (two-slot FE-C, T = 8 s).
-- **Certificate injection in the pen** (R177). A nearby radio that injects
-  another device's genuine but revoked or withdrawn certificate while the
-  server fetches the rider's certificate in the pen gets the rider refused.
-  Mid-race the same injection only stops new sessions. A certificate that
-  merely fails its chain is a failed fetch: it is fetched again, and after
-  90 s the entrant is treated as "no provenance" and probed again.
+- **Certificate injection** (R177, R181, R182). A nearby radio that injects
+  another device's genuine but refused certificate while the server fetches
+  the rider's certificate only delays the rider: in the pen a refusal is
+  final only once an opening statement verifies under that certificate's
+  key (which needs the other device's key), so the entrant is re-probed after
+  60 s; mid-race it only stops new sessions. A certificate that merely fails
+  its chain is a failed fetch: fetched again, and after 90 s the entrant is
+  "no provenance" and probed again. At most 8 certificates are checked per
+  fetch window. The receipt shows a certificate refusal and a standing-vouch
+  refusal separately.
 - **One crank hold at the first race point** (R167a) may decide eligibility,
   at most once per ride, within min(1 kJ, 2.5 s x `P_event`).
 - **A short burst in the last 4 s before the finish** keeps SPV with +0.4 to
