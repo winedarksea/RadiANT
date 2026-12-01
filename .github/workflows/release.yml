@@ -4112,6 +4112,7 @@ jobs:
       - build-trainer
       - build-power-meter
       - zero-cost
+      - honest-corpus
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: release
@@ -4206,3 +4207,27 @@ jobs:
           fail_on_unmatched_files: true
           overwrite_files: false
           files: ${{ steps.verify.outputs.files }}
+
+  # THE FULL HONEST-RIDE GATE (provenance R158). ci.yml's host-tests job runs
+  # case 24 on the 18-ride subset (one ride per source x loss x effort
+  # combination) to stay inside its 30-minute ceiling on a 2-vCPU runner; a
+  # release runs all 54 rides (63 ride-hours): every ride eligible at 300 s
+  # and 60 s, at least 80 % scored power verified. About 4 minutes on two
+  # workers (2026-12-01, desktop), plain Python, pyusb only.
+  honest-corpus:
+    name: provenance honest-ride corpus (54 rides)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - run: pip install pyusb
+
+      - run: python -m unittest -v test_ant_race_acceptance.Case24HonestRideGate
+        working-directory: tools
