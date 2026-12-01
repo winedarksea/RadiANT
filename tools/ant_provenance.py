@@ -858,6 +858,13 @@ class Manifest:
             raise MalformedError("loaded-tare vouch bit and weight flag disagree")
         if self.cls == CLASS_WEIGHT_SCALE and self.accumulator > 0xFFFF:
             raise MalformedError("weight accumulator contains 0.01 kg in u16")
+        # 12.1.5 class 4: "The sibling channel ID is all zero", and the
+        # computing/failed sentinels "require a negative label".
+        if self.cls == CLASS_WEIGHT_SCALE and self.sibling != NO_SIBLING:
+            raise MalformedError("a weight-scale manifest has no sibling channel")
+        if (self.cls == CLASS_WEIGHT_SCALE and self.vouch == 0 and
+                self.accumulator in (0xFFFE, 0xFFFF)):
+            raise MalformedError("a weight sentinel requires a negative label")
 
     @property
     def negative(self) -> bool:

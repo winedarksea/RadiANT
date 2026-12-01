@@ -212,6 +212,9 @@ ZTEST(provenance, test_scale_rejects_open_and_session_ctl_without_session_state)
 	n = drain_all();
 	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2], 0u));
 	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_FREE);
+	/* One status per interval (R56/R60): without this wait the second
+	 * refusal is suppressed by the limit, not by the scale rule. */
+	k_sleep(K_SECONDS(CONFIG_RADIANT_SEC_PROVENANCE_STATUS_INTERVAL_S));
 	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_SESSION_CTL, 5u, NULL);
 	zassert_true(pt_send(f));
 	n = drain_all();

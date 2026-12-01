@@ -418,12 +418,13 @@ static int cmd_scale(const struct shell *sh, size_t argc, char **argv)
 		activity();
 		bool unloaded = !stepped_on || load_kg_100 < CONFIG_SCALE_EMPTY_THRESHOLD;
 		zero_at = node_clock_now();
+		/* Flag bit 1 is the power-on zero (12.1.5): a later loaded tare
+		 * sets bit 2 and leaves it alone; an unloaded re-zero clears the
+		 * tare offset and is an unloaded zero again. */
+		loaded_tare = !unloaded;
 		if (unloaded) {
-			loaded_tare = false;
-		} else {
-			loaded_tare = true;
+			zeroed_unloaded_boot = true;
 		}
-		zeroed_unloaded_boot = unloaded;
 		stable = false;
 		(void)k_work_cancel_delayable(&reading_work);
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)

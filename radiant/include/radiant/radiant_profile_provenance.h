@@ -173,7 +173,8 @@ extern "C" {
 #define RADIANT_PROFILE_PROV_SCALE_F_ZEROED_UNLOADED  0x02u
 #define RADIANT_PROFILE_PROV_SCALE_F_LOADED_TARE      0x04u
 
-/* Vouch bits (12.1.4). Bits 5..7 are reserved and never set by a v1 device. */
+/* Vouch bits (12.1.4). Bits 6..7 are reserved. Bit 5 is defined for class 4
+ * only, so VOUCH_DEFINED (the classes 1..3 mask) leaves it out. */
 #define RADIANT_PROFILE_PROV_VOUCH_SIMULATED  0x01u
 #define RADIANT_PROFILE_PROV_VOUCH_UNDECLARED 0x02u
 #define RADIANT_PROFILE_PROV_VOUCH_DEV_NORM   0x04u

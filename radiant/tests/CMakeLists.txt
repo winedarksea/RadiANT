@@ -223,6 +223,10 @@ target_sources(app PRIVATE
   # radiant_profile_rd.c line below records - the suites are globbed and the
   # implementations are not.
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_radar.c"
+  # Weight Scale (0x77): page codecs plus a master. Listed for the reason the
+  # radiant_profile_rd.c line below records - test_profile_scale.c is globbed
+  # into every unit image, and without this line all of them fail to link.
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_scale.c"
   # Running dynamics. Listed here for the same reason as its two neighbours -
   # src/test_profile_rd.c is in this application's test sources, so leaving the
   # implementation out is a link error, not a missing test. It was exactly that

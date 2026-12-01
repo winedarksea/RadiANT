@@ -71,14 +71,15 @@ int radiant_profile_prov_scale_zero(struct radiant_profile_prov_scale *p,
 	if (p == NULL || !p->initialized) {
 		return -EINVAL;
 	}
-	p->zero_c64 = zero_c64;
-	/* A zero taken under load is recorded as a loaded tare on the next
-	 * reading; zeroed_unloaded is an at-power-on property, so is not changed. */
-	if (!unloaded) {
+	/* Manifest offset 39 is the time of the UNLOADED zero (12.1.5), so a
+	 * loaded tare never moves it. A zero taken under load is recorded as a
+	 * loaded tare on the next reading; zeroed_unloaded is an at-power-on
+	 * property, so is not changed. A zero is not a calibration and does
+	 * not bump the settings epoch ("incremented for each calibration"). */
+	if (unloaded) {
+		p->zero_c64 = zero_c64;
+	} else {
 		p->flags |= RADIANT_PROFILE_PROV_SCALE_F_LOADED_TARE;
-	}
-	if (p->settings_epoch != UINT16_MAX) {
-		p->settings_epoch++;
 	}
 	return 0;
 }
@@ -105,13 +106,10 @@ int radiant_profile_prov_scale_settings(struct radiant_profile_prov_scale *p,
 	if (p == NULL || !p->initialized || resolution == 0u || empty_threshold == 0u) {
 		return -EINVAL;
 	}
-	if (p->cfg.resolution != resolution || p->cfg.empty_threshold != empty_threshold) {
-		p->cfg.resolution = resolution;
-		p->cfg.empty_threshold = empty_threshold;
-		if (p->settings_epoch != UINT16_MAX) {
-			p->settings_epoch++;
-		}
-	}
+	/* Both values travel in every manifest, so a verifier sees a change
+	 * directly; the epoch counts calibrations only (12.1.5). */
+	p->cfg.resolution = resolution;
+	p->cfg.empty_threshold = empty_threshold;
 	return 0;
 }
 

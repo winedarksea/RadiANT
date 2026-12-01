@@ -90,9 +90,14 @@ class WeightScaleModel:
             self.ever_reading = True
 
     def zero(self, at: int) -> None:
-        self.zero_time = at & 0xFFFFFFFF
-        self.zeroed_unloaded = self.load <= self.empty_threshold
-        self.loaded_tare = not self.zeroed_unloaded
+        # As the device (radiant_profile_provenance_scale.c): offset 39 is
+        # the unloaded zero's time, so a loaded tare sets the tare flag and
+        # moves neither the zero time nor the power-on zero flag.
+        unloaded = self.load <= self.empty_threshold
+        self.loaded_tare = not unloaded
+        if unloaded:
+            self.zero_time = at & 0xFFFFFFFF
+            self.zeroed_unloaded = True
 
     def calibrate(self, *, method: int, age: int = 0) -> None:
         self.calibration_method = method
@@ -141,8 +146,8 @@ class WeightScaleModel:
         sentinel = self.weight in (WEIGHT_COMPUTING, WEIGHT_FAILED)
         manifest = pv.Manifest(
             cls=pv.CLASS_WEIGHT_SCALE,
-            vouch=(pv.VOUCH_WEIGHT_LOADED_TARE if self.loaded_tare else
-                   (pv.VOUCH_SENSOR_FAULT if sentinel else 0)) |
+            vouch=(pv.VOUCH_WEIGHT_LOADED_TARE if self.loaded_tare else 0) |
+                  (pv.VOUCH_SENSOR_FAULT if sentinel else 0) |
                   (pv.VOUCH_SIMULATED if self.simulated else 0), source=11,
             upstream=0, boot_counter=self.boot_counter,
             statement_counter=self.signer.next_counter(),
