@@ -205,6 +205,26 @@ tests:
       - CONFIG_RADIANT_SEC_PROVENANCE_PSA=n
       - CONFIG_RADIANT_SEC_PROVENANCE_BOOT_INIT=n
 
+  # The same with the experimental Bluetooth carriage compiled in (12.7,
+  # docs/provenance-ble-carriage.md): every ANT transport case must pass
+  # unchanged beside it, and test_provenance.c's BLE request case (one bucket
+  # charge per logical request) exists only here.
+  radiant.unit.provenance_ble:
+    timeout: 300
+    tags:
+      - radiant
+      - radiant_sec
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_RADIANT_SEC=y
+      - CONFIG_RADIANT_SEC_PROVENANCE=y
+      - CONFIG_RADIANT_SEC_PROVENANCE_BLE=y
+      - CONFIG_RADIANT_SEC_PROVENANCE_PSA=n
+      - CONFIG_RADIANT_SEC_PROVENANCE_BOOT_INIT=n
+
   # Provenance through mbedTLS's PSA Crypto (TF-PSA-Crypto) on native_sim:
   # the real P-256, SHA-256 and HKDF behind the seam. No other test config in
   # this repository enables PSA; the provider settings live in

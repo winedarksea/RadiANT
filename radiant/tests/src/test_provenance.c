@@ -848,6 +848,56 @@ ZTEST(provenance, test_the_request_frame_bucket_drops_a_flood_but_never_session_
 	(void)drain_all();
 }
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+/* 12.7: a Bluetooth request is one charge to the request-frame bucket (four
+ * tokens for a multi-frame request, one otherwise, session control free).
+ * Charged per synthesised ANT frame, a 16-frame OPEN arriving in one instant
+ * overran the burst and was dropped mid-reassembly with no status (bench
+ * 2026-12-01: the session never opened). */
+ZTEST(provenance, test_ble_request_is_one_bucket_charge)
+{
+	struct radiant_sec_prov_stats a;
+	struct radiant_sec_prov_stats b;
+	uint8_t f[8];
+	uint8_t body[80] = { 0 };
+
+	BUILD_ASSERT(CONFIG_RADIANT_SEC_PROVENANCE_REQ_BURST >= 8,
+		     "the case needs room for four spare tokens");
+	/* Leave four tokens: the OPEN's 16 frames charged one by one would
+	 * need sixteen. */
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 1u, NULL);
+	for (uint32_t i = 0u; i < CONFIG_RADIANT_SEC_PROVENANCE_REQ_BURST - 4u; i++) {
+		(void)pt_send(f);
+	}
+	radiant_sec_prov_get_stats(&a);
+	zassert_equal(radiant_node_provenance_ble_request(RADIANT_SEC_PROV_OP_OPEN_SESSION,
+							  2u, body, 80u),
+		      RADIANT_SEC_OK);
+	radiant_sec_prov_get_stats(&b);
+	zassert_equal(b.frames_dropped, a.frames_dropped, "no synthesised frame dropped");
+	zassert_equal(b.frames_in - a.frames_in, 16u, "all 16 frames reached the parser");
+
+	/* The bucket is empty: the next request is refused whole, and the
+	 * caller is told (the GATT write fails) instead of a silent drop. */
+	zassert_equal(radiant_node_provenance_ble_request(RADIANT_SEC_PROV_OP_GET_CERT,
+							  3u, body, 5u),
+		      RADIANT_SEC_EAGAIN);
+	radiant_sec_prov_get_stats(&a);
+	zassert_equal(a.frames_in, b.frames_in);
+	zassert_equal(a.frames_dropped, b.frames_dropped + 1u);
+
+	/* Session control is never charged, so a close is never refused
+	 * (12.3.10). */
+	zassert_equal(radiant_node_provenance_ble_request(RADIANT_SEC_PROV_OP_SESSION_CTL,
+							  4u, body, 5u),
+		      RADIANT_SEC_OK);
+	radiant_sec_prov_get_stats(&b);
+	zassert_equal(b.frames_in, a.frames_in + 1u);
+	zassert_equal(b.frames_dropped, a.frames_dropped);
+	(void)drain_all();
+}
+#endif
+
 /* ── Sessions ────────────────────────────────────────────────────────── */
 
 static uint8_t vkey[64];

@@ -233,7 +233,8 @@ BT_CONN_CB_DEFINE(trainer_prov_ble_conn_cb) = {
 	.disconnected = on_disconnected,
 };
 
-void trainer_prov_ble_tick(void)
+/* One notification: true when a fragment went out and another may follow. */
+static bool send_one(void)
 {
 	uint8_t wire[RADIANT_SEC_PROV_OBJ_MAX_BYTES + BLE_HEADER];
 	uint16_t max_chunk, n;
@@ -247,11 +248,11 @@ void trainer_prov_ble_tick(void)
 	generation = atomic_get(&conn_generation);
 	k_spin_unlock(&conn_lock, key);
 	if (conn == NULL) {
-		return;
+		return false;
 	}
 	if (!bt_gatt_is_subscribed(conn, PROV_OBJECT_ATTR, BT_GATT_CCC_NOTIFY)) {
 		bt_conn_unref(conn);
-		return;
+		return false;
 	}
 	if (pending_valid && pending_generation != generation) {
 		memset(&pending, 0, sizeof(pending));
@@ -268,7 +269,7 @@ void trainer_prov_ble_tick(void)
 	}
 	if (!pending_valid) {
 		bt_conn_unref(conn);
-		return;
+		return false;
 	}
 	max_chunk = pending_chunk;
 	n = (uint16_t)(pending.len - pending_offset);
@@ -283,7 +284,7 @@ void trainer_prov_ble_tick(void)
 	rc = bt_gatt_notify(conn, PROV_OBJECT_ATTR, wire, BLE_HEADER + n);
 	bt_conn_unref(conn);
 	if (generation != atomic_get(&conn_generation)) {
-		return;
+		return false;
 	}
 	if (rc == 0) {
 		pending_offset = (uint16_t)(pending_offset + n);
@@ -293,7 +294,22 @@ void trainer_prov_ble_tick(void)
 			pending_offset = 0u;
 			pending_chunk = 0u;
 		}
-	} else if (rc != -ENOMEM && rc != -EAGAIN) {
+		return true;
+	}
+	if (rc != -ENOMEM && rc != -EAGAIN) {
 		LOG_WRN("BLE provenance notify failed: %d", rc);
+	}
+	return false;
+}
+
+/* Called from the node tick on the system work queue, where an ATT buffer
+ * allocation never blocks: -ENOMEM ends the burst and the next tick resumes.
+ * Without the burst the 250 ms node tick, not the link, would set the object
+ * transfer time (one fragment per tick). */
+#define PROV_BLE_BURST 16u
+
+void trainer_prov_ble_tick(void)
+{
+	for (uint8_t i = 0u; i < PROV_BLE_BURST && send_one(); i++) {
 	}
 }

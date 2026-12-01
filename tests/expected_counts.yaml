@@ -98,7 +98,9 @@
 # (apps/smart_trainer/tests/node: the production main.c against a fake radio,
 # provenance off and compiled in without a certificate; both must transmit
 # the same FE-C digest), reached through `-T app/apps/smart_trainer/tests`.
-min_scenarios: 39
+# 2026-12-01: 40, radiant.unit.provenance_ble (the unit suites with the
+# experimental Bluetooth carriage compiled in, CONFIG_RADIANT_SEC_PROVENANCE_BLE).
+min_scenarios: 40
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -902,3 +904,8 @@ min_cases.radiant.unit.provenance: 1646
 # 2026-11-30: 1518 (Bluefin): the same unprovisioned FE-C byte-identity case.
 # 2026-12-01: 1529, the merge of the two above (+11 scale, +1 pass 2).
 min_cases.radiant.unit.provenance_psa: 1529
+# radiant.unit.provenance_ble (2026-12-01, bluefin m3ble, 16755/40): the unit
+# suites with the Bluetooth carriage compiled in (12.7). Every case of
+# radiant.unit.provenance (1647 on this run, with test_prov_glue.c's
+# one-second-tick case) plus test_provenance.c's BLE request bucket case.
+min_cases.radiant.unit.provenance_ble: 1648

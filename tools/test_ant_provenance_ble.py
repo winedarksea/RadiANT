@@ -27,13 +27,13 @@ class BleCarriageTests(unittest.TestCase):
         self.assertEqual(ble.Checkpoint.decode(encoded), cp)
 
     def test_ble_carriage_is_one_second_and_ant_default_is_unchanged(self):
-        from tools import ant_provenance_verifier as verifier
+        import ant_provenance_verifier as verifier
         self.assertEqual(verifier.ANT.c64_per_tick, 128)
         self.assertEqual(verifier.BLE.c64_per_tick, 64)
         self.assertEqual(verifier.BLE.bracket_widen_us, 1_250_000)
 
     def test_ble_checkpoint_uses_session_dispatcher(self):
-        from tools import ant_provenance_verifier as verifier
+        import ant_provenance_verifier as verifier
         class Session:
             state, slot = "active", 1
             denied = clock_fault = False
@@ -45,8 +45,8 @@ class BleCarriageTests(unittest.TestCase):
         self.assertEqual(dv.on_page(page, 123), [(page, 123)])
 
     def test_device_verifier_default_preserves_explicit_session_carriage(self):
-        from tools import ant_provenance as pv
-        from tools import ant_provenance_verifier as verifier
+        import ant_provenance as pv
+        import ant_provenance_verifier as verifier
         vs = verifier.VerifierSession(cert=None, serving=pv.Channel(1, 0x0B, 5),
                                       verifier_d=1, context_hash=bytes(15),
                                       requested_t=0, carriage=verifier.BLE)
@@ -54,8 +54,8 @@ class BleCarriageTests(unittest.TestCase):
         self.assertEqual(vs.c64_per_tick, 64)
 
     def test_ble_rejects_truncated_ant_checkpoint(self):
-        from tools import ant_provenance as pv
-        from tools import ant_provenance_verifier as verifier
+        import ant_provenance as pv
+        import ant_provenance_verifier as verifier
         vs = verifier.VerifierSession(cert=None, serving=pv.Channel(1, 0x0B, 5),
                                       verifier_d=1, context_hash=bytes(15),
                                       requested_t=0, carriage=verifier.BLE)
@@ -69,8 +69,8 @@ class BleCarriageTests(unittest.TestCase):
                              "BLE requires full semantic checkpoint")
 
     def test_full_field_checkpoint_is_one_candidate_and_verifies(self):
-        from tools import ant_provenance as pv
-        from tools import ant_provenance_verifier as verifier
+        import ant_provenance as pv
+        import ant_provenance_verifier as verifier
         arrival = 1_000_000_000
         s = verifier.VerifierSession.restored(
             k_d2v=bytes(range(16)), slot=0, equipment=pv.CLASS_TRAINER,
