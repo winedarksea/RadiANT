@@ -617,5 +617,37 @@ class M3StraddleCeiling(unittest.TestCase):
                          4 * j.p.boundary_ceiling_w)
 
 
+# ── Audit LOWs taken in the fix package ────────────────────────────────────
+
+
+class LowStatusOnResend(unittest.TestCase):
+    """A NOT_HELD or RATE_LIMITED (255) status answering a RESEND for a
+    certificate or statement used to jump the partial to its RESEND cap:
+    an unauthenticated status ended the repair early. It no longer does
+    (no status authenticates, 12.3.5)."""
+
+    def _server_with_resend(self, kind):
+        s, _out, now = _two_entrants()
+        st = s.entrants["A"]
+        key = (kind, 0)
+        p = srv.Partial(kind, 0, first_seen=now, last_seen=now)
+        p.parts[0] = pv.split_object(pv.KIND_CERT, 0, 0, bytes(
+            pv.CERT_LEN))[0][2:] if kind == pv.KIND_CERT else bytes(6)
+        st.partials[key] = p
+        req = s._request(st, pv.OP_RESEND, pv.Resend(
+            kind, 0, 0, 0b10, 0).payload(), "resend", now)
+        req.partial = key
+        return s, st, p, req, now
+
+    def test_LOW_a_status_never_jumps_a_certificate_to_its_cap(self):
+        for status, detail in ((pv.STATUS_NOT_SUPPORTED, pv.DETAIL_NOT_HELD),
+                               (pv.STATUS_RATE_LIMITED, 255)):
+            with self.subTest(status=status):
+                s, st, p, req, now = self._server_with_resend(pv.KIND_CERT)
+                s._status(st, pv.StatusFrame(
+                    status, (pv.OP_RESEND << 4) | req.tid, detail), now)
+                self.assertEqual(p.resends, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
