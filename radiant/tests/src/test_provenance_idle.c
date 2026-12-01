@@ -64,7 +64,7 @@ static int idle_manifest(uint8_t out[RADIANT_SEC_PROV_MANIFEST_BYTES], void *ctx
 	return RADIANT_SEC_OK;
 }
 
-static void idle_boot(void)
+static void idle_boot(bool provisioned)
 {
 	uint8_t pub[33];
 	uint8_t cert[120];
@@ -74,6 +74,11 @@ static void idle_boot(void)
 
 	fake_nvm_wipe();
 	zassert_equal(radiant_node_provenance_init(), RADIANT_SEC_PROV_UNPROVISIONED);
+	if (!provisioned) {
+		zassert_equal(radiant_node_provenance_serve(PT_CH, &cfg, idle_manifest, NULL),
+			      RADIANT_SEC_ESTATE);
+		return;
+	}
 	zassert_ok(radiant_node_provenance_pubkey(pub));
 	pt_cert(cert, pub, 0x03u, 1u);
 	zassert_ok(radiant_node_provenance_cert_replace(cert));
@@ -83,7 +88,7 @@ static void idle_boot(void)
 }
 #endif
 
-ZTEST(provenance_idle, test_compiled_in_with_no_verifier_transmits_as_compiled_out)
+static void assert_legacy_transmit_digest(bool provisioned)
 {
 	struct radiant_profile_fec_tx tx;
 	struct radiant_profile_fec_tx_cfg cfg;
@@ -102,7 +107,7 @@ ZTEST(provenance_idle, test_compiled_in_with_no_verifier_transmits_as_compiled_o
 	uint32_t aes;
 #endif
 
-	idle_boot();
+	idle_boot(provisioned);
 	/* The window starts after init: init's own writes (key, boot counter)
 	 * happen before any channel opens and are not "after init". */
 	stores = fake_nvm_store_count();
@@ -114,6 +119,8 @@ ZTEST(provenance_idle, test_compiled_in_with_no_verifier_transmits_as_compiled_o
 #if defined(CONFIG_RADIANT_SEC_LOCK_CHECK)
 	aes = sec_lock_hook_calls_total;
 #endif
+#else
+	ARG_UNUSED(provisioned);
 #endif
 
 	memset(&cfg, 0, sizeof(cfg));
@@ -169,5 +176,17 @@ ZTEST(provenance_idle, test_compiled_in_with_no_verifier_transmits_as_compiled_o
 	radiant_node_provenance_quiesce();
 #endif
 }
+
+ZTEST(provenance_idle, test_compiled_in_with_no_verifier_transmits_as_compiled_out)
+{
+	assert_legacy_transmit_digest(true);
+}
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+ZTEST(provenance_idle, test_unprovisioned_transmits_as_compiled_out)
+{
+	assert_legacy_transmit_digest(false);
+}
+#endif
 
 ZTEST_SUITE(provenance_idle, NULL, NULL, NULL, NULL, NULL);

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# apps/smart_trainer's production main.c on native_sim with a fake radio:
+# the FE-C byte stream it transmits. smart_trainer.node is the provenance-off
+# build; smart_trainer.node_unprovisioned compiles provenance in with no
+# certificate, and must transmit the same digest (the "no cost to ordinary
+# users" gate: an unprovisioned unit behaves on air as one without
+# provenance). CI discovers it through ci.yml -T app/apps/smart_trainer/tests.
+common:
+  tags:
+    - radiant
+    - smart_trainer
+  platform_allow:
+    - native_sim
+  integration_platforms:
+    - native_sim
+tests:
+  smart_trainer.node: {}
+  smart_trainer.node_unprovisioned:
+    extra_args:
+      - TEST_PROVENANCE=ON
