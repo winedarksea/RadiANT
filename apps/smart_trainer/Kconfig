@@ -14,7 +14,11 @@ config RADIANT_SEC_PROVENANCE
 	# `prov cert <hex>` reboots once the record is written.
 	select REBOOT
 
-# Preserve the SDK's 16 SMP slots and add four for provenance.
+# Zephyr's generic PSA-core default is 16 key slots (Kconfig.tf-psa-crypto,
+# which takes precedence over nrf_security's 32); a BLE build keeps that
+# whole default and adds provenance's four. SMP itself holds one or two
+# transient keys at a peak (its P-256 key pair and an AES-CMAC key), so
+# the 16 are a margin, not an SMP requirement.
 # Saved bonds are kept in settings, outside PSA's transient key slots.
 config MBEDTLS_PSA_KEY_SLOT_COUNT
 	int
