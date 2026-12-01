@@ -313,6 +313,7 @@ class RacePolicy:
     open_after_close_s: float = 60.0           # a settling close first
     ctl_repeat_s: float = 3.0                  # a pending frame repeated
     status_wait_cap_s: int = 60                # R97: RATE_LIMITED honoured
+    cert_checks_per_fetch: int = 8             # R182: chain checks a window
     # R97 pacing after a status: an open waits at least this (with a
     # RATE_LIMITED detail); a fetch or a certificate probe waits this
     # without one.
@@ -710,11 +711,21 @@ class EntrantState:
         self.rx_at = None                     # the last relay record (F5)
         self.left = False
         self.fetch_after = 0
-        self.refused = None
+        # R182: a certificate refusal and a standing-vouch refusal are kept
+        # apart (`refused` is either, for the open gate).
+        self.cert_refused = None
+        self.vouch_refused = None
+        self.cert_refused_unproven = None     # R181: not final, re-probed
+        self.cert_checks = 0                  # R182: in this fetch window
         self.faults = 0                       # R175: exceptions contained
         self.statements_by_epoch = {}
         self.reboots = []
         self.notes = []
+
+    @property
+    def refused(self) -> str | None:
+        """A final refusal of either kind: no new session opens."""
+        return self.cert_refused or self.vouch_refused
 
     @property
     def rt_us(self) -> int:
@@ -1261,6 +1272,7 @@ class RaceServer:
             st.no_provenance = False
             st.probes = 0
             st.probe_at = None
+            st.cert_checks = 0                # R182: a new fetch window
         if not st.cert_wanted or st.no_provenance or st.left:
             return
         if st.cert_failed_since is not None and \
@@ -1314,6 +1326,12 @@ class RaceServer:
         except pv.MalformedError:
             st.stats["cert_malformed"] += 1
             return
+        if st.cert_checks >= self.p.cert_checks_per_fetch:
+            # R182: at most this many chain checks per fetch window; later
+            # objects are dropped unchecked (the fetch timeout ends it).
+            st.stats["cert_unchecked"] += 1
+            return
+        st.cert_checks += 1
         chain = self.trust.check_chain(obj, self.race.unix_s(now),
                                        serving=st.cfg.channel.channel_id())
         st.certs_seen.append((now, obj, chain))
@@ -1335,17 +1353,35 @@ class RaceServer:
             return
         st.cert_failed_since = None
         if not chain.accepted:
-            # R177: final only for the genuine chain refused for a policy
-            # reason (revoked, withdrawn, development key). It stops new
-            # sessions; it never marks sessions already verified.
+            why = "certificate rejected: " + ",".join(chain.reasons)
+            if not self._cert_proven(st, cert):
+                # R181: a genuine refusal is final only once an opening
+                # statement has verified under that certificate's key (a
+                # recorded certificate of another device proves nothing
+                # about this channel). Until then: as a failed fetch, the
+                # kept certificate if there is one, else re-probed under
+                # R98.
+                st.cert_refused_unproven = why
+                st.stats["cert_refused_unproven"] += 1
+                st.note(now, "certificate refused, not proven", why)
+                if st.cert is not None:
+                    st.cert_wanted = False
+                else:
+                    st.no_provenance = True
+                    st.no_provenance_at = now
+                return
+            # R177, R181: final. It stops new sessions; it never marks
+            # sessions already verified.
             st.cert_wanted = False
-            st.refused = "certificate rejected: " + ",".join(chain.reasons)
+            st.cert_refused = why
             st.refused_after_verified = any(
                 r.vs.opening is not None for r in st.sessions)
             return
         old = st.cert
         st.cert, st.cert_bytes, st.chain = cert, obj, chain
         st.cert_wanted = False
+        st.cert_refused_unproven = None
+        st.cert_checks = 0
         if old is not None and old.public_key != cert.public_key:
             st.note(now, "device key changed", pv.key_fingerprint(
                 cert.public_key).hex())
@@ -1354,6 +1390,22 @@ class RaceServer:
         for r in st.sessions:
             if r.vs.state == "opening" and r.opening_obj is not None:
                 self._reverify_opening(st, r, now)
+
+    def _cert_proven(self, st: EntrantState, cert: pv.Certificate) -> bool:
+        """R181: an opening statement of one of our sessions verifies under
+        this certificate's key (bound to that open's verifier key and
+        context hash)."""
+        serving = st.cfg.channel.channel_id()
+        for r in st.sessions:
+            if r.opening_obj is None:
+                continue
+            res = trust.check_statement(
+                cert, serving, pv.STATEMENT_OPEN, r.opening_obj,
+                verifier_pub_xy=r.vs.verifier_xy,
+                context_hash=r.vs.context_hash)
+            if res.valid:
+                return True
+        return False
 
     def _cert_genuine(self, cert: pv.Certificate) -> bool:
         """R177: a decodable certificate whose signature verifies under a
@@ -1518,6 +1570,7 @@ class RaceServer:
                                     context_hash=r.vs.context_hash)
         if trust.R_SIGNATURE in res.reasons and not st.cert_wanted:
             st.cert_wanted = True
+            st.cert_checks = 0                # R182: a new fetch window
             st.probes = 0
             st.probe_at = None
             if st.obj_req is r.open_req:
@@ -1550,7 +1603,7 @@ class RaceServer:
         if standing and self.trust.competition and \
                 not self.p.accept_standing_vouch:
             r.refused = "standing vouch bit %s" % standing
-            st.refused = r.refused
+            st.vouch_refused = r.refused
             r.close_wanted = now
             st.want_sessions = 0
         st.note(now, "opened", (r.vs.slot, r.vs.opening.t_code))
@@ -4297,10 +4350,13 @@ class _Judge:
             settings_reasons.append("energy agrees, settings ineligible")
         if excluded_s >= p.eligibility_threshold_s:
             settings_reasons.append("settings ineligible: excluded time")
-        if st.refused and not st.refused_after_verified:
+        if st.cert_refused and not st.refused_after_verified:
             # R177: a later refusal stops new sessions; it never marks
             # sessions already verified.
-            settings_reasons.append("refused: %s" % st.refused)
+            settings_reasons.append("refused: %s" % st.cert_refused)
+        if st.vouch_refused:
+            # R182: shown beside a certificate refusal, never masked by it.
+            settings_reasons.append("refused: %s" % st.vouch_refused)
         if st.faults:
             # R175: an exception while serving this entrant fails closed.
             race_reasons.append("server fault while serving this entrant")
@@ -4465,7 +4521,12 @@ class _Judge:
             "provenance": {"verdict": V_NO_PROVENANCE
                            if st.no_provenance_standing else None,
                            "at": st.no_provenance_at
-                           if st.no_provenance_standing else None},
+                           if st.no_provenance_standing else None,
+                           # R181, R182: refusals, kept apart.
+                           "certificate_refused": st.cert_refused,
+                           "certificate_refused_unproven":
+                           st.cert_refused_unproven,
+                           "vouch_refused": st.vouch_refused},
             "coverage": cov,
             "energy_coverage": self.energy_coverage(),
             "calibration": cal,
