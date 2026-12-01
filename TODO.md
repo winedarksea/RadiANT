@@ -389,7 +389,8 @@ replays fail, and FTMS Stop/Reset report actuator failures.
 
 Carried from provenance Milestone 1 phase A (merged to local master 2bae612c,
 2026-11-30) and not taken by pass 2 (`prov-m1-pass2.md`, outside the repo).
-Rulings R1-R166 live in the plan's rulings file until the §12 errata lands.
+Rulings R1-R179 are written into §12 (phase D errata, 2026-12-01); the
+plan's rulings files stay as the history.
 Remove an item when it lands or when a later pass takes it.
 
 ### Owner notes
@@ -527,7 +528,6 @@ Details and reproducers are in the phase B audit report (outside the repo).
   per-slot buffer).
 - [ ] The start notice can be lost before a close (R132, pre-existing).
 - [ ] The verifier must order T-change notices by counter.
-- [ ] R132 errata wording.
 
 ### Measurement glue (6b)
 

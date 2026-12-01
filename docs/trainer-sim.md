@@ -73,6 +73,31 @@ port moves between sessions (it was COM3 on 2026-11-04), so find it by sending
 sniffer calibration measures the real trainer: its data→ACK `dt` distribution
 and the share of commands that get an ACK on the air.
 
+## Device provenance
+
+**On by default in the plain trainer** (`prj.conf`; ADR 0026, provisional, on
+nRF54L15 and nRF52840), off in `instrument.conf`, and off with
+`-Dtrainer_EXTRA_CONF_FILE=no_provenance.conf`. It serves on the `0x0B`
+channel; the FE-C channel stays byte-identical to a provenance-off build
+(`docs/radiant-security.md` 12.3.9). The trainer signs class 1, source 2
+(modelled), reported-power kind 2 fixed at boot (it reports the ERG setpoint),
+and vouch bit 0 ("simulated source") as a floor nothing can clear, so a
+competition-mode verifier refuses its sessions: it is a bench device.
+
+- **Provisioning, once per unit:** `provenance pubkey` prints the device key
+  (generated at first boot), a certificate is issued for it, and
+  `prov cert <240 hex>` writes it (channels close, the record is written, the
+  device reboots). `provenance status` then reports `active`. Until then the
+  unit is unprovisioned, serves nothing, and transmits exactly as with
+  provenance off. The steps are in
+  [`provenance-manufacturer-guide.md`](provenance-manufacturer-guide.md).
+- **Cost of default-on:** about +52 KB flash and +10 KB RAM, gated in
+  `release.yml` at 54,168 B flash and 10,112 B RAM on nRF54L15 and 54,952 B
+  and 9,216 B on nRF52840. Nothing changes on air without a verifier.
+- **Refused with provenance:** the `devmem`, `date`, `device` and `kernel`
+  shells are off, and the flash, flash map, settings and file system shells
+  fail the build (R152).
+
 ## The fault model
 
 The trainer makes one decision per received acknowledged packet, in radio
