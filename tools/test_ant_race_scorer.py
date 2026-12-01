@@ -274,6 +274,9 @@ class TestDecoding(unittest.TestCase):
 
 
 class TestHold(unittest.TestCase):
+    """12.4.4, R27, R36: fresh for one period (plus jitter tolerance when the
+    next value arrives), held for at most 2 s, then 0 W, still held."""
+
     def test_authenticated_class_selects_method_and_trainer_horizon(self):
         for channel in (BP, FEC):
             cfg = rs.ScorerConfig.for_source(channel, 1, "E1", ISSUED)
@@ -294,8 +297,29 @@ class TestHold(unittest.TestCase):
         self.assertTrue(all(w == 0 for t, _, w, _ in h.triples()
                             if t >= 31_000))
 
-    """12.4.4, R27, R36: fresh for one period (plus jitter tolerance when the
-    next value arrives), held for at most 2 s, then 0 W, still held."""
+    def test_R167d_no_average_spans_the_finish_line(self):
+        """Across the finish line the accumulated method keeps only the
+        hold horizon: a relay silence over the line is held then 0 W, never
+        back-filled with an average that includes effort after the line.
+        Before the line the 20 s horizon still applies."""
+        def run(line):
+            h = Harness(method="accumulated", accumulated_horizon_ms=20_000)
+            h.hello()
+            h.page(0, bp_page(1, 500, 500))
+            h.page(500, bp_page(2, 1000, 500))
+            if line is not None:
+                h.s.finish_line(line)
+            h.page(10_500, bp_page(22, 5000, 50))
+            h.s.finish(12_000)
+            return h.triples()
+        self.assertIn((500, 10_000, 200, True), run(None))
+        self.assertIn((500, 10_000, 200, True), run(20_000))
+        crossed = run(1_000)
+        self.assertNotIn((500, 10_000, 200, True), crossed)
+        self.assertTrue(all(w in (0, 500) for t, _, w, _ in crossed
+                            if t < 10_500))
+        self.assertTrue(all(w == 0 for t, _, w, _ in crossed
+                            if 500 + 2_250 <= t < 10_500))
 
     def test_instantaneous_dropout_fresh_held_then_zero(self):
         h = Harness(BP)
