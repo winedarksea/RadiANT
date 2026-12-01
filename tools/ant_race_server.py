@@ -650,7 +650,6 @@ class EntrantState:
         self.stats = collections.Counter()
         self.feed = None                      # FeedState
         self.finished = None                  # crossing time
-        self.finish_dense = False             # R168: R161 finish window ran
         self.rx_at = None                     # the last relay record (F5)
         self.left = False
         self.fetch_after = 0
@@ -1073,8 +1072,6 @@ class RaceServer:
         window = self._line_window(st, now)
         decisive_t = self._decisive_t(now)
         t_window = self._t_window(st, now)
-        if window == ("finish",):
-            st.finish_dense = True
         for r in self._live_sessions(st):
             r.t_window = t_window
             if window is None and r.line_t_target is None:
@@ -3110,21 +3107,23 @@ class _Judge:
                 "detectable_j": round(tol + min(e, p.boundary_ceiling_w *
                                                 max(0, side) / US), 1),
                 "_pa": pa, "_pb": pb, "_e": e, "_tol": tol, "_sc": {},
-                "_t_code": self.t_code_at(pts, k),
+                "bound_s": self.straddle_bound(line, self.t_code_at(pts, k)),
                 "_bridge": any(q.kind == "bridge" for q in pts[i + 1:k + 1]),
                 "_wide": None in us or max(us) > p.resolution_u_s * US}
 
-    def straddle_bound(self, bd) -> float:
-        """The SPV straddle bound (R94 `boundary_resolution_s`). R168: at
-        the finish, where the R161 schedule was in effect, 2 x the T the
-        device granted there + `dense_finish_margin_s` (12 s at T = 4 s),
-        never above the old bound. The gun keeps the old bound (R167 (b))."""
+    def straddle_bound(self, line, t_code) -> float:
+        """The SPV straddle bound (R94 `boundary_resolution_s`). R168 as
+        amended by R173 (a): at the finish, always 2 x the T in effect at
+        the far point + `dense_finish_margin_s` (12 s at T = 4 s), never
+        above the old bound (32 s at the race default T = 16 s, as before),
+        whether or not the finish window ran: a relay that keeps an earlier
+        fine T in effect gets the fine T's bound. The gun keeps the old
+        bound (R167 (b))."""
         p = self.p
-        if bd["at"] != self.race_span()[1] or not self.st.finish_dense:
+        if line != self.race_span()[1]:
             return p.boundary_resolution_s
-        dense = 2 * pv.T_CODE_SECONDS[bd["_t_code"]] + p.dense_finish_margin_s
-        bd["bound_s"] = min(p.boundary_resolution_s, dense)
-        return bd["bound_s"]
+        return min(p.boundary_resolution_s,
+                   2 * pv.T_CODE_SECONDS[t_code] + p.dense_finish_margin_s)
 
     def own_offsets(self, bd) -> list:
         """The line-side point's own mapping offsets: used only when the
@@ -3225,7 +3224,7 @@ class _Judge:
             bd["verdict"] = excl[0]
         elif not passing:
             bd["verdict"] = V_MISMATCH
-        elif bd["seconds"] > self.straddle_bound(bd):
+        elif bd["seconds"] > bd["bound_s"]:
             bd["verdict"] = V_RESOLUTION
             bd["cause"] = "a straddling interval of %.0f s" % bd["seconds"]
         elif bd["_bridge"]:
@@ -3942,19 +3941,18 @@ class _Judge:
                 ", ".join(sorted(str(m) for m in want)) or "none")
         return None
 
-    def hold_charge(self, rows) -> dict:
-        """R170: the forgiven joules R164's hourly cap is charged, 1a's
-        measure: per window length, the largest total of the over-credit
-        beyond the window's normal allowance (`over_allowance_j`) over
-        disjoint forgiven windows of that length in one chain. The receipt
-        charges the largest over lengths (nested windows of other lengths
-        hold the same joules and are not added on top)."""
-        by_len = collections.defaultdict(list)
-        for row in rows:
-            if row["verdict"] == V_HELD and "_hold_forgiven" in row:
-                by_len[str(row.get("length"))].append(row)
-        return {length: self.disjoint_energy(ws, "over_allowance_j")
-                for length, ws in by_len.items()}
+    def hold_charge(self, rows) -> float:
+        """R170 as amended by R173 (b): the forgiven joules R164's hourly
+        cap is charged in one chain: the largest total of the over-credit
+        beyond each window's normal allowance (`over_allowance_j`) over
+        forgiven windows of ANY length (segments and decisive windows
+        included) that are disjoint in device time. No device time is
+        counted twice, and holds that are over the allowance only at
+        different lengths in different places are all charged."""
+        return self.disjoint_energy(
+            [row for row in rows
+             if row["verdict"] == V_HELD and "_hold_forgiven" in row],
+            "over_allowance_j")
 
     def long_gap_spans(self, chains, start, end) -> list:
         """R166: certainly interior gaps, with at least their signed time."""
@@ -3992,7 +3990,7 @@ class _Judge:
         coverage_violations = []
         revoked = {}
         under_scored_j = 0.0
-        hold_by_length = collections.Counter()
+        hold_forgiven_j = 0.0
         for c, sv in zip(chains, settings):
             ra = self.revoked_after(c)
             revoked[c.fp.hex()] = ra
@@ -4013,7 +4011,7 @@ class _Judge:
             under_scored_j += self.disjoint_energy(
                 [w for w in chain_rows if w["verdict"] == V_UNDER],
                 "_under_scored")
-            hold_by_length.update(self.hold_charge(chain_rows))
+            hold_forgiven_j += self.hold_charge(chain_rows)
             windows += res["windows"]
             mism += res["mismatch_at"]
             for k2, v in res["detectable"].items():
@@ -4184,8 +4182,6 @@ class _Judge:
                for w in judged) or \
                 any(bd["verdict"] != V_VERIFIED for bd in boundaries):
             spv_why.append("a window or straddle not verified")
-        # R170: the largest length's total, the chains' totals added.
-        hold_forgiven_j = max(hold_by_length.values(), default=0.0)
         race_hours = (b - a) / US / 3600 if a is not None and b is not None \
             and b > a else None
         hold_rate = hold_forgiven_j / race_hours if race_hours else None
@@ -4233,8 +4229,7 @@ class _Judge:
                        "method": None if feed.header is None
                        else feed.header.method,
                        "scored_power_verified": spv,
-                       # R163 and R170: disjoint windows (R170: of one
-                       # length, the largest length's total).
+                       # R163, R170/R173 (b): disjoint windows, any length.
                        "under_scored_j": round(under_scored_j, 1),
                        "hold_forgiven_j": round(hold_forgiven_j, 1),
                        "hold_forgiven_j_per_hour": None if hold_rate is None
