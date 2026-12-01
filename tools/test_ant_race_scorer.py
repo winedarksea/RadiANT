@@ -191,7 +191,7 @@ class TestDecoding(unittest.TestCase):
         h.hello()
         h.page(0, fec_page(1, 0, 0))
         h.page(250, fec_page(2, 100, 0))
-        h.s._fresh_accumulated(500, 2, 300)
+        h.s._fresh_accumulated(500, 2, 300, 150)
         self.assertEqual(h.triples(), [(0, 250, 100, True),
                                        (250, 250, 100, True)])
 

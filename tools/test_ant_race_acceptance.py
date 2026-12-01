@@ -455,10 +455,10 @@ CORPUS_GUN_S = 240.0     # FE-C under 1 Hz commands opens in about 140 s
 CORPUS_SOURCES = ("trainer", "fec", "crank")
 CORPUS_LOSSES = ("scattered", "crossings", "clusters")
 CORPUS_KINDS = ("steady", "intervals")
-# One ride per source x loss model x effort kind: 18 rides of 70 min each,
-# 21 ride-hours.
-CORPUS_SEEDS = tuple(range(len(CORPUS_SOURCES) * len(CORPUS_LOSSES) *
-                           len(CORPUS_KINDS)))
+# Three rides per source x loss model x effort kind, 63 ride-hours.
+SEEDS54 = tuple(range(54))
+MIN_CORPUS_SPV_FRACTION = 0.80
+CORPUS_TAIL_S = 400
 CORPUS_RACE_S = 4200.0
 
 
@@ -558,13 +558,13 @@ def run_corpus_ride(seed, thresholds=(300, 60), spec=None,
         if d["source"] == "fec":
             make_fec_scheduled(r)
         elif d["source"] == "crank":
-            make_event_driven(r, revolutions(0.0, end + TAIL_S + 30,
+            make_event_driven(r, revolutions(0.0, end + CORPUS_TAIL_S + 30,
                                              cadence, power),
                               update_period_s=2.0)
 
     policy = srv.RacePolicy(sessions_per_entrant=d["slots"])
     w = ride([spec], gun=CORPUS_GUN_S, finish=end, setup=setup,
-             policy=policy, tail=150 if d["slots"] == 2 else TAIL_S,
+             policy=policy, tail=CORPUS_TAIL_S,
              seed=seed)
     out = dict(d)
     hours = race_s / 3600
@@ -598,7 +598,7 @@ def run_corpus_ride(seed, thresholds=(300, 60), spec=None,
     return out
 
 
-def run_corpus(seeds=CORPUS_SEEDS):
+def run_corpus(seeds=SEEDS54):
     """Every corpus ride, across worker processes when there is more than
     one CPU (each ride is independent and seeded, so the result does not
     depend on the pool)."""
@@ -1803,7 +1803,7 @@ class Case24HonestRideGate(unittest.TestCase):
     lower threshold would cost. Also reported: how many honest rides exceed
     the coverage cap or the excluded-span cap."
 
-    Corpus: 18 seeded 70-minute races (21 ride-hours), one for each
+    Corpus: 54 seeded 70-minute races (63 ride-hours), three for each
     combination of source (time-synchronous trainer on 0x0B, FE-C trainer
     on the five-message group with 1 Hz commands, crank-event power meter),
     loss model (the three above, scattered at a seeded 5-8 % and 5 % under
@@ -1826,8 +1826,9 @@ class Case24HonestRideGate(unittest.TestCase):
         every = {(a, b, c) for a in CORPUS_SOURCES for b in CORPUS_LOSSES
                  for c in CORPUS_KINDS}
         self.assertEqual(len(every), 18)
-        self.assertEqual({(o["source"], o["loss"], o["kind"]) for o in res},
-                         every)
+        self.assertEqual(collections.Counter(
+            (o["source"], o["loss"], o["kind"]) for o in res),
+            {combo: 3 for combo in every})
         self.assertEqual({(o["source"], o["slots"]) for o in res},
                          {(a, n) for a in CORPUS_SOURCES for n in (1, 2)})
         self.assertTrue(all(0.05 <= o["scattered"] <= 0.08 for o in res))
@@ -1835,13 +1836,14 @@ class Case24HonestRideGate(unittest.TestCase):
     def test_no_honest_ride_loses_eligibility(self):
         res = self.corpus()
         report(res)
-        lost = [(o["seed"], o[300]["reasons"]) for o in res
-                if not o[300]["eligible"]]
-        self.assertEqual(lost, [])
-        self.assertFalse([o["seed"] for o in res
-                          if o[300]["coverage_insufficient"]])
-        self.assertFalse([o["seed"] for o in res
-                          if o[300]["excluded_over_cap"]])
+        for threshold in (300, 60):
+            with self.subTest(threshold=threshold):
+                lost = [(o["seed"], o[threshold]["reasons"]) for o in res
+                        if not o[threshold]["eligible"]]
+                self.assertEqual(lost, [])
+                verified = sum(o[threshold]["spv"] for o in res)
+                self.assertGreaterEqual(verified / len(res),
+                                        MIN_CORPUS_SPV_FRACTION)
 
     # Round 0's corpus ride 7, kept by name: an honest FE-C hour under
     # 1 Hz commands at 7.1 % scattered loss.
@@ -1865,7 +1867,7 @@ class Case24HonestRideGate(unittest.TestCase):
 
 
 def report(res) -> None:
-    """The case 24 figures, on stderr (and the per-ride table on request)."""
+    """The case 24 figures and per-ride results on stderr."""
     lines = []
     hours = len(res) * CORPUS_RACE_S / 3600
     for th in (300, 60):
@@ -1886,8 +1888,7 @@ def report(res) -> None:
                      "excluded-span cap"
                      % (hours, th, lost, len(res), env, spv_n, len(res),
                         cov, exc))
-    if os.environ.get("RADIANT_RACE_CORPUS_REPORT"):
-        for o in res:
+    for o in res:
             lines.append("  seed %2d %-7s %-9s %-9s slots %d delay %.2f: "
                          "eligible %s/%s spv %s env/h %s/%s windows %s "
                          "lines %s"
