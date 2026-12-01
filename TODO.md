@@ -396,8 +396,8 @@ Remove an item when it lands or when a later pass takes it.
 
 - [ ] **Default-on is provisional.** Device provenance defaults on in the
   separate trainer simulator (apps/trainer) and the power meter, with hardware
-  timing and the raised flash budgets still provisional (pass 2 adds
-  apps/smart_trainer if it fits). [Provenance decision (line 66)](docs/decisions/0026-device-provenance-decision-gate.md)
+  timing and the raised flash budgets still provisional (pass 2 added
+  apps/smart_trainer, all presets, both SoCs). [Provenance decision (line 66)](docs/decisions/0026-device-provenance-decision-gate.md)
   · [Flash budgets (line 2902)](.github/workflows/release.yml)
 - [ ] **Does provenance cut the power data rate too low?** (owner concern.)
   With no verifier it sends nothing: the build-level zero-cost check
@@ -427,6 +427,27 @@ Remove an item when it lands or when a later pass takes it.
 - [ ] **A no-gun ride skips R154 coverage** (LOW; inconsistent with R121).
 - [ ] **A later-boot opening can shorten a latched life** (owner note; R155
   read literally against R157).
+
+- [ ] **Uncovered time and long gaps have separate 300 s budgets** (pass 2
+  security F2, residue 2; owner: phase B). A 264 s uncovered hole at the start
+  is still eligible (+197 kJ at x4 scoring inside the hole).
+- [ ] **An up-link stall starting exactly at the finish window's start loses
+  the stalled checkpoints** (F5 residue; honest cost, stays eligible with a
+  52 s straddle).
+
+### Pass 2 SPV rules (1b, R158-R173)
+
+- [ ] Race-server test fixture: tampers should be accumulated-aware, so
+  attacks are tested under each class's own scoring method (R171 makes
+  tampered class-1 fixtures fail SPV on the method alone).
+- [ ] Reference scorer: a live command-line feed has no input for the finish
+  time (`--finish-ms` covers recorded rides only); without
+  `Scorer.finish_line()` the 20 s accumulated horizon spans the finish (R167d,
+  R173c).
+- [ ] R161 needs the platform to give the scheduled gun and an expected
+  finish (`RaceConfig.scheduled_gun_us`, `expected_finish_us`); only the
+  simulator sets them today. Without them no densification happens and the
+  finish bound falls back to the race T (R173a).
 
 ### Race server and tools (4c-server, 4c-cases)
 
