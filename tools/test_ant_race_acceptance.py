@@ -786,16 +786,8 @@ class Case02SprintOrder(unittest.TestCase):
         rows = rows_in(r["windows"], self.S, self.S + 8)
         self.assertNotIn(srv.V_MISMATCH, verdicts(rows))
 
-    @unittest.expectedFailure
     def test_honest_pair_verified_at_t8_and_t2(self):
-        """FINDING (case 2, 12.2.7 P_event): the honest traces themselves
-        (scored stream = device) get 'mismatch' at T = 8 s and T = 2 s in
-        the window that starts where power drops to 0 W. P_event is the
-        highest verified average of a checkpoint interval OVERLAPPING the
-        window, which is 0 W there, so the allowance is ~0 J and the
-        scorer's last fresh value carried across the step (latency plus the
-        scheduled gap g_sched) is excess. Eligibility is unchanged; SPV is
-        lost on an honest ride. A spec reading, not picked here."""
+        """R162 includes the interval beside the zero-watt window."""
         for t_code in (2, 0):
             for hi_first in (True, False):
                 r = self.sprint(t_code, device_hi_first=hi_first, swap=False)
@@ -971,7 +963,7 @@ class Case06LateAndMissingClose(unittest.TestCase):
         return receipt(ride([rider(down=down)], finish=900, tail=400, **kw))
 
     def test_late_delivery(self):
-        up = {"holds": ((800.0, 1000.0),)}
+        up = {"holds": ((877.0, 940.0),)}
         r = receipt(ride([rider(up=up)], finish=900, tail=200,
                          policy=srv.RacePolicy(late_deadline_s=30)))
         self.assertIn(srv.V_LATE, verdicts(r["windows"]))
@@ -1111,16 +1103,8 @@ class Case08ShortBurst(unittest.TestCase):
         self.assertTrue(any(900 <= x["excess_j"] <= 1500 for x in bad))
         self.assertFalse(spv(r))
 
-    @unittest.expectedFailure
     def test_short_windows_say_mismatch(self):
-        """FINDING (case 8 and its 12.2.7 worked check, 'mismatch with
-        1,200 J'; 12.2.7 held values). On 0x0B the provenance slot (one in
-        four) leaves a scheduled gap after which the reference scorer holds
-        the last value (12.4.4), so about a quarter of all samples are held.
-        The held rule compares ALL energy scored on held samples (mostly
-        honest) with the excess beyond the allowance, so a uniform 10 %
-        inflation is labelled 'held-value over-credit', not 'mismatch'. The
-        consequence is the same ('the mark never decides standing')."""
+        """With accumulated scoring, the fresh inflated windows mismatch."""
         r = self.burst(0, GUN_S + 1260)
         short = [x for x in rows_in(r["windows"], self.A, self.B)
                  if x["length"] != "ride" and x["length"] <= 16 and
@@ -1154,18 +1138,19 @@ class Case09HonestLoss(unittest.TestCase):
             self.assertTrue(spv(r), (seed, p,
                                      r["origin"]["not_scored_power_verified"]))
 
-    @unittest.expectedFailure
     def test_one_lost_checkpoint_before_the_line(self):
-        """FINDING (case 9 and the goal gate on honest loss; R94, R140
-        boundary_resolution_s, provisional 32 s). One checkpoint lost just
-        before a finish that falls on a tick boundary makes the finish
-        straddle 2T plus the close latch delay (about 32.3 s at T = 16 s),
-        just over the 32 s bound: 'resolution not met (boundary)', so the
-        honest ride is not scored power verified (eligibility unchanged).
-        Seen in the corpus (ride 6). 7c tunes the bound."""
-        up = {"tamper": drop_up(lambda t, p: 880.0 <= t < 884.0 and
-                                is_checkpoint(p))}
+        """R161 keeps a single lost checkpoint within the finish bound."""
+        lost = []
+
+        def omit(t, p):
+            if 892.0 <= t < 896.0 and is_checkpoint(p):
+                lost.append(t)
+                return True
+            return False
+
+        up = {"tamper": drop_up(omit)}
         r = receipt(ride([rider(up=up)], finish=896.0))
+        self.assertEqual(len(lost), 1)
         self.assertTrue(eligible(r))
         self.assertTrue(spv(r), [(b["line"], b["verdict"], b.get("cause"),
                                   b["seconds"]) for b in r["boundaries"]])
@@ -1173,7 +1158,7 @@ class Case09HonestLoss(unittest.TestCase):
     def test_dropout_across_step_is_held(self):
         def pw(t):
             return 800 if 900 <= t < 1000 else 250
-        r = receipt(ride([rider(power=pw, loss=sim.Loss(
+        r = receipt(ride([rider(power=pw, method="instantaneous", loss=sim.Loss(
             seed=3, scattered=0.06, clusters=((1000.0, 2.0, 1.0),)))],
             finish=GUN_S + 3600))
         self.assertTrue(eligible(r))
@@ -1201,6 +1186,8 @@ class Case10UnderScored(unittest.TestCase):
         self.assertIn(srv.V_UNDER, v)
         self.assertNotIn(srv.V_MISMATCH, v)
         self.assertTrue(eligible(r))
+        self.assertTrue(spv(r))
+        self.assertGreater(r["origin"]["under_scored_j"], 0)
 
 
 class Case11OriginGate(unittest.TestCase):
@@ -1740,9 +1727,8 @@ class Case23SchedulePosition(unittest.TestCase):
     g_sched by the session's channel type and the scorer's method.)
 
     The event term is read back from each window as (allowance - f x
-    verified) / P_event. The accumulated method's g_sched is 0.25 s by
-    policy (12.5), so there the event term is 0.25 s, not the 1.25 s page
-    gap."""
+    verified) / P_event. R160 uses the observed 1.25 s page gap for
+    both methods."""
 
     def position(self, pos, method="instantaneous", carriage="fec"):
         step_t = 600.0 + pos * 0.25
@@ -1779,7 +1765,8 @@ class Case23SchedulePosition(unittest.TestCase):
             with self.subTest(position=pos):
                 r, gap, terms = self.position(pos, method="accumulated")
                 self.assertTrue(eligible(r), r["eligibility"])
-                self.assertEqual(terms, {0.25})
+                self.assertAlmostEqual(gap, 1.25, delta=0.01)
+                self.assertEqual(terms, {round(gap, 2)})
 
     def test_bicycle_power(self):
         for method in ("instantaneous", "accumulated"):
@@ -1889,17 +1876,17 @@ def report(res) -> None:
                      % (hours, th, lost, len(res), env, spv_n, len(res),
                         cov, exc))
     for o in res:
-            lines.append("  seed %2d %-7s %-9s %-9s slots %d delay %.2f: "
-                         "eligible %s/%s spv %s env/h %s/%s windows %s "
-                         "lines %s"
-                         % (o["seed"], o["source"], o["kind"], o["loss"],
-                            o["slots"], o["delay_s"], o[300]["eligible"],
-                            o[60]["eligible"], o[300]["spv"],
-                            o[300]["effort_not_verified_per_h"],
-                            o[60]["effort_not_verified_per_h"],
-                            {k: v for k, v in o[300]["verdicts"].items()
-                             if k != srv.V_VERIFIED},
-                            o[300]["not_verified_lines"]))
+        lines.append("  seed %2d %-7s %-9s %-9s slots %d delay %.2f: "
+                     "eligible %s/%s spv %s/%s env/h %s/%s windows %s "
+                     "lines %s"
+                     % (o["seed"], o["source"], o["kind"], o["loss"],
+                        o["slots"], o["delay_s"], o[300]["eligible"],
+                        o[60]["eligible"], o[300]["spv"], o[60]["spv"],
+                        o[300]["effort_not_verified_per_h"],
+                        o[60]["effort_not_verified_per_h"],
+                        {k: v for k, v in o[300]["verdicts"].items()
+                         if k != srv.V_VERIFIED},
+                        o[300]["not_verified_lines"]))
     sys.stderr.write("\n" + "\n".join(lines) + "\n")
 
 
