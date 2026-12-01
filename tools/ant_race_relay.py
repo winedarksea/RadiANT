@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Reference relay for verified race power (docs/radiant-security.md 12.4.1
+"""Reference relay for verified race power and weigh-ins (docs/radiant-security.md 12.4.1
 to 12.4.3; provenance package 4c-server).
 
     # the trainer's 0x0B channel carries provenance; its pages are also
@@ -9,16 +9,17 @@ to 12.4.3; provenance package 4c-server).
         --server race.example:47100 --scorer race.example:47101 \\
         --chan 0x0B:9029:5 --serial 006
 
-The relay runs on the RIDER's side and is untrusted. It does three things and
-judges nothing:
+The relay runs on the RIDER's side and is untrusted.
 
   * carries the race server's request frames to the device: each `send`
     record (12.4.2) becomes one acknowledged ANT frame on the named channel,
     and the link layer's result comes back as a `sent` record;
   * forwards every received broadcast page `0xF5` or `0xF6` to the race
     server as an `rx` record (12.4.2), numbered from 0 after `hello`;
-  * forwards every other broadcast page it hears to the scorer as a `page`
-    record (12.4.3), numbered from 0 after its own `hello`.
+  * forwards other broadcasts from power channels to the scorer as `page`
+    records (12.4.3), numbered from 0 after its own `hello`;
+  * answers a scale's profile exchange with a weight-only display profile
+    and forwards the scale's `0xF6` frames to the server.
 
 Both connections open with the entrant's connection token and a role
 (12.4.1). The token is a secret: the transports must be confidential and
@@ -59,6 +60,12 @@ ACKED = "acked"
 FAILED = "failed"
 U32 = 1 << 32
 PROVENANCE_PAGES = (pv.PAGE_SESSION, pv.PAGE_TRANSFER)     # 0xF5, 0xF6
+SCALE_TYPE = 0x77
+SCALE_PROFILE_EXCHANGE = 0x02
+SCALE_NO_PROFILE = bytes.fromhex("3a ff ff 80 ff 00 00 00")
+# Page 1 arrives at least once a second while the scale is broadcasting.
+SCALE_WAKE_GAP_MS = 3_000
+SCALE_PROFILE_RETRY_MS = 1_000
 LINK_ATTEMPTS = 3          # a transfer is written at most this many times
 TERMINAL_TIMEOUT_S = 2.0   # eight 4 Hz periods with no terminal event
 
@@ -116,6 +123,8 @@ class Relay:
         self.rx_seq = 0
         self.page_seq = 0
         self.stats = RelayStats()
+        self.scale_seen: dict[pv.Channel, int] = {}
+        self.scale_profile_after: dict[pv.Channel, int | None] = {}
         link.on_broadcast = self.on_broadcast
 
     def rt(self) -> int:
@@ -167,6 +176,11 @@ class Relay:
         page = bytes(page)
         if len(page) != 8:
             return
+        if ch.type == SCALE_TYPE:
+            if page[0] == 1:
+                self._scale_page(ch, page)
+            if page[0] != pv.PAGE_TRANSFER:
+                return
         if page[0] in PROVENANCE_PAGES:
             self.server_out(pv.format_record(pv.Rx(self.rx_seq % U32, ch,
                                                    page, self.rt())))
@@ -177,6 +191,23 @@ class Relay:
                                                      page, self.rt())))
             self.page_seq += 1
             self.stats.pages += 1
+
+    def _scale_page(self, ch: pv.Channel, page: bytes) -> None:
+        now = self.clock()
+        last = self.scale_seen.get(ch)
+        self.scale_seen[ch] = now
+        if last is None or now - last >= SCALE_WAKE_GAP_MS:
+            self.scale_profile_after[ch] = now
+        retry_at = self.scale_profile_after[ch]
+        if not page[3] & SCALE_PROFILE_EXCHANGE or retry_at is None or now < retry_at:
+            return
+        self.scale_profile_after[ch] = None
+
+        def done(result):
+            if result != ACKED:
+                self.scale_profile_after[ch] = self.clock() + SCALE_PROFILE_RETRY_MS
+
+        self.link.send_acked(ch, SCALE_NO_PROFILE, done)
 
 
 # ── A real dongle ─────────────────────────────────────────────────────────
@@ -189,7 +220,7 @@ class ChanSpec:
     period: int
 
 
-PERIODS = {0x0B: 8182, 0x11: 8192}
+PERIODS = {0x0B: 8182, 0x11: 8192, SCALE_TYPE: 8192}
 
 
 def parse_chan(spec: str, ch: int) -> ChanSpec:

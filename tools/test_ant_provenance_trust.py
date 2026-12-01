@@ -1089,7 +1089,6 @@ class TestReservedValues(unittest.TestCase):
         b2 = scalar(F.B2)
         cases = {"version 2": (0, 2), "version 0": (0, 0),
                  "assurance 4": (1, 4), "assurance 255": (1, 255),
-                 "profile bit 2 (0x77)": (15, 0b111),
                  "profile bit 3": (15, 0b1011), "profile bit 7": (15, 0x81),
                  "empty profile set": (15, 0), "equipment 0": (22, 0),
                  "equipment 4 (scale)": (22, 4), "equipment 5": (22, 5)}
@@ -1105,9 +1104,7 @@ class TestReservedValues(unittest.TestCase):
     def test_reserved_batch_values_never_load(self):
         root = scalar(F.ROOT_A)
         for name, (off, value) in {"hw revision": (14, 1),
-                                   "equipment 4": (22, 4),
                                    "equipment 5": (22, 5),
-                                   "profile bit 2": (15, 0b111),
                                    "profile bit 4": (15, 0b10011),
                                    "empty profile set": (15, 0),
                                    "version 2": (0, 2),

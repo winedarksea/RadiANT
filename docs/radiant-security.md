@@ -3014,8 +3014,9 @@ unit, not a documentation question**.
 **Provenance (section 12) is a separate allocation and the two-number rule does
 not cover it.** It uses `0xF5` and `0xF6` (`0xF0 | sub`, subtypes 5 and 6), in
 the manufacturer-specific range `0xE0`-`0xFF` that only **non-toggle** device
-types can express, and only on `0x0B` and `0x11` in v1 (`0x77` is reserved for
-milestone 2). Heart rate cannot carry them and is not a provenance target.
+types can express. Bicycle Power (`0x0B`) and FE-C (`0x11`) carry both pages.
+Weight Scale (`0x77`) carries `0xF6` for standalone objects. Heart rate's
+page byte cannot carry these allocations.
 Their registry rows carry the token **`RadiANT provenance`** rather than
 `RadiANT compat`, and the checker's rule for them is the range and the
 non-toggle type, not the 7-bit bound. A provenance channel and a compat channel
@@ -3235,8 +3236,7 @@ chain):**
    of the batch's; model and equipment type match where the batch names them.
 4. Every reserved value (12.1.13) is rejected: a version other than 1, an
    assurance level above 3, a permitted-profile bit that is not defined, an
-   equipment type that is not defined, and the **reserved weight-scale bit and
-   equipment type** until milestone 2 defines them.
+   equipment type that is not defined.
 5. No revocation in force names the device key fingerprint, the device or
    batch certificate hash, or the batch key id, for the interval being judged (12.1.12), and the
    root is still in the verifier's pinned set.
@@ -3278,7 +3278,7 @@ sign a channel ID for):
 |---|---|
 | 0 | `0x0B` Bicycle Power |
 | 1 | `0x11` Fitness Equipment (FE-C; trainers and treadmills) |
-| 2 | `0x77` Weight Scale. **Reserved for milestone 2; a v1 verifier rejects a certificate with it set** |
+| 2 | `0x77` Weight Scale |
 | 3..7 | reserved, rejected |
 
 **Equipment type** (certificate) and **class** (manifest byte 0) share one
@@ -3289,10 +3289,12 @@ numbering:
 | 1 | trainer | power class (12.1.5) |
 | 2 | power meter | power class (12.1.5) |
 | 3 | treadmill | time and distance class (12.1.5) |
-| 4 | weight scale | **reserved for milestone 2**, rejected by a v1 verifier |
+| 4 | weight scale | weight class (12.1.5) |
 | 0, 5..255 | reserved, rejected | |
 
 A statement's class shall equal its certificate's equipment type.
+An equipment certificate for class 4 permits only `0x77`. A mixed batch may
+issue both scale and power-class certificates.
 
 **Measurement source** (manifest byte 2). Bits 3..0 are the source; bits 5..4
 are upstream provenance for a relayed source; bits 7..6 are reserved.
@@ -3309,7 +3311,8 @@ are upstream provenance for a relayed source; bits 7..6 are reserved.
 | 8 | external meter relayed by a trainer |
 | 9 | treadmill, belt measured |
 | 10 | treadmill, modelled from the motor command |
-| 0, 11..15 | reserved, rejected |
+| 11 | scale, directly measured (vouch bit 0 identifies a simulator) |
+| 0, 12..15 | reserved, rejected |
 
 Upstream provenance (bits 5..4): `0` not relayed (every source but 8), `1`
 relayed, upstream has no provenance, `2` relayed, unknown. `3` is reserved. In
@@ -3323,6 +3326,7 @@ class's row is rejected as malformed, whatever the policy says:
 | 1 trainer | 1, 2, 8 | joules |
 | 2 power meter | 3, 4, 5, 6, 7 | joules |
 | 3 treadmill | 9, 10 | centimetres |
+| 4 weight scale | 11 | centi-kg in the low 16 bits |
 
 **A verifier interprets the accumulator by class and never otherwise.** A
 policy names the classes it permits (a power race permits 1 and 2), and a
@@ -3344,18 +3348,17 @@ is negative** and is signed under the negative label.
 | 2 | `dev_norm` outside the manufacturer's limit (beyond +/-64) | recoverable |
 | 3 | a triggered calibration produced a value outside the manufacturer's range | recoverable |
 | 4 | sensor fault that can clear | recoverable |
-| 5 | **reserved for milestone 2** (tare taken while loaded, weight class only) | |
+| 5 | tare taken while loaded (weight class only) | standing |
 | 6, 7 | reserved | |
 
 - The policy file gives each bit its rule. **Reference: a recoverable bit
   excludes the span (12.2.7); a standing bit refuses the session in
   competition mode.**
-- **Bits 5 to 7 are reserved and rejected.** A v1 verifier rejects any
-  statement or close with one of them set in the vouch byte or in "vouch since
-  open" (12.1.13), and a v1 device never sets them.
+- Bits 6 and 7 are reserved. Bit 5 is reserved on all other classes and in
+  session close tails.
 - A device with vouch != 0 still serves statements and opens sessions; they
   carry the negative label. Bench work needs that, and the simulated apps
-  (`apps/trainer`, `apps/power_meter`) always set bit 0.
+  (`apps/trainer`, `apps/power_meter`, `apps/scale`) always set bit 0.
 
 **Per-field status** (settings record byte 6), two bits per field, field 0 in
 bits 1..0: field 0 left gain, field 1 right gain, field 2 crank length, field
@@ -3394,11 +3397,11 @@ in one step (12.1.8). All fields travel.
 | 3 | 4 | provenance boot counter | `u32`, persisted; +1 at every boot before any channel opens |
 | 7 | 4 | statement counter | `u32`, signed objects (statements and closes) since this boot, +1 each |
 | 11 | 8 | firmware id | major `u8`, minor `u8`, patch `u8`, variant `u8`, build id `u32`; compared byte for byte by a blocklist |
-| 19 | 4 | tick | `u32`, the tick this manifest is latched at (12.1.8) |
-| 23 | 4 | accumulator | `u32` modulo 2^32: energy in joules (power class) or distance in centimetres (time and distance class), as latched at the tick, or at acceptance for a close |
+| 19 | 4 | tick | `u32`, the tick this manifest is latched at (12.1.8). In class 4, the device time at which the reading became stable, in 1/64-second units (C64) |
+| 23 | 4 | accumulator or reading | `u32` modulo 2^32 for energy in joules or distance in centimetres. In class 4, weight in centi-kg (`u16`), followed by two zero bytes |
 | 27 | 4 | sibling channel ID | `channel_id` of the device's other channel; all zero when there is none |
-| 31 | 19 | measurement settings record | below |
-| 50 | 4 | class tail | reserved in every v1 class |
+| 31 | 19 | measurement settings record | below. Class 4 uses bytes 31–53 as one record |
+| 50 | 4 | class tail | reserved in classes 1–3 |
 
 - **The serving channel's device type shall be in the certificate's
   permitted-profile set**; a statement served on any other type is rejected.
@@ -3423,7 +3426,7 @@ in one step (12.1.8). All fields travel.
 - **The firmware id is self-reported.** It blocklists unmodified firmware only;
   modified firmware can report any id.
 
-**Measurement settings record**, 19 bytes, one layout for every v1 class:
+**Measurement settings record**, 19 bytes for classes 1–3:
 
 | Offset | Size | Field | Power class | Time and distance class |
 |---|---|---|---|---|
@@ -3482,8 +3485,33 @@ vector. Checkpoints and the final page carry its accumulator exactly as the
 power class carries energy (12.1.9; on ANT the low 16 bits cover 655.36 m);
 the reconstruction bound (12.2.1) for this class is a speed, not a power.
 
-**The weight scale class is reserved.** Milestone 2 pins its layout inside
-the 54 bytes; a v1 verifier rejects class 4.
+**Weight scale (class 4)** uses the following little-endian fields in plain
+statements. The sibling channel ID is all zero. The weight uses the page 1
+encoding. `0xFFFE` (computing) and `0xFFFF` (failed) require a negative label.
+
+| Manifest offset | Size | Field |
+|---|---|---|
+| 31 | 4 | C64 device time at acceptance of the nonce-bearing request |
+| 35 | 4 | Weighing counter since power-on, starting at 1 for the first reading |
+| 39 | 4 | C64 device time of the unloaded power-on zero |
+| 43 | 2 | Stable duration in C64 at signing, saturating at `0xFFFF` |
+| 45 | 1 | Flags. Bit 0 records unloading between readings. Bit 1 records unloaded zero at power-on. Bit 2 records loaded tare. Bits 3–7 are reserved |
+| 46 | 1 | Calibration method |
+| 47 | 2 | Calibration age using the calibration age encoding above |
+| 49 | 1 | Resolution in centi-kg |
+| 50 | 1 | Empty threshold in centi-kg |
+| 51 | 2 | Settings epoch, incremented for each calibration |
+| 53 | 1 | Reserved, zero |
+
+Class 4 signs weight, timing and settings. The legacy body composition
+pages are outside the signed object. The verifier checks the certified
+channel, signature and challenge nonce, along with the reading's stability,
+unloaded zero, loaded tare, weighing counter, unloading between readings
+(except the first after boot), and calibration settings. The signed reading
+must exceed the empty threshold. Under age-cap policy the reading may be
+stable before the request. Under strict policy it must become stable after
+the device accepts the request. Device time differences use modular C64
+arithmetic within half a wrap.
 
 #### 12.1.6 Statements
 
@@ -4211,10 +4239,7 @@ defines it. Each costs nothing now and needs no version change later.
 
 | Value | Where | Defined by |
 |---|---|---|
-| permitted-profile bit 2 (`0x77` weight scale) | certificate, batch | milestone 2 |
-| equipment type 4 (weight scale) | certificate, batch | milestone 2 |
-| class 4 (weight scale) | manifest | milestone 2 |
-| vouch bits 5 (loaded tare), 6, 7 | manifest, close tail | bit 5 milestone 2; 6 and 7 later |
+| vouch bits 6, 7 | manifest, close tail | a later revision |
 | `end_reason` `0x04`..`0xFF` | terminal notice | a later revision |
 | `label_rekey` | any signature | KMU phase |
 | `label_rollover` on anything but a rollover object | any signature | (registry use only) |
@@ -4870,8 +4895,8 @@ context hash preimage).
   equals the direction byte of the MAC input that the page carries (12.1.9):
   `0x05` device to verifier (`RADIANT_SEC_COMPAT_SUBTYPE_PROV_D2V`), `0x06`
   verifier to device (`RADIANT_SEC_COMPAT_SUBTYPE_PROV_V2D`).
-- **Heart rate cannot carry these pages** (its page byte is 7-bit, section
-  11.8) and is not a provenance target. **Weight scale `0x77`** is milestone 2.
+- **Weight Scale (`0x77`) carries only `0xF6`** (12.3.15). Heart rate's
+  7-bit page number cannot carry either page (11.8).
 - **No bursts.** Requests are acknowledged frames; objects are broadcast
   frames. Neither FE-C application handles inbound bursts, and a burst fails
   whole.
@@ -5473,6 +5498,31 @@ Verifiers discover by probe; there is no beacon bit.
 The `0x0B` column is with no session active. A pending notice or a checkpoint
 share lengthens each row (12.3.8). Phase C measures every figure.
 
+#### 12.3.15 Weight Scale (`0x77`) carriage
+
+A scale serves GET_CERT, GET_STATEMENT and RESEND over `0xF6`. A valid
+OPEN_SESSION or SESSION_CTL receives `NOT_SUPPORTED` with detail zero and
+leaves the scale's provenance state untouched. The scale receives
+acknowledged requests and broadcasts every response. Status travels on
+`0xF6`. The exchange uses no session traffic or command status page.
+
+The scale has four 250 ms slots per second. Reserve at least one slot in
+each group of four for page 1. Keep the alternating common pages in the
+legacy schedule, with a common page within every 21 main pages. The
+remaining schedule can allocate up to every second slot for `0xF6`, giving
+two object frames per second when all candidate slots are available. A
+20-frame statement takes about 10 s and a 21-frame certificate takes about
+10.5 s before the effects of common-page reservations, signing, request
+frames and RESEND. The profile has no controller traffic.
+
+The scale extends its awake period when it accepts a provenance request
+and while an object is queued for transmission. The reference simulator
+holds the channel awake for 30 s after recent activity and caps one wake
+at 120 s. The hold accommodates RESEND.
+The relay sends page 58 as an acknowledged frame once per observed wake
+when page 1 advertises user profile exchange. Its `0xFFFF` profile ID and
+display capability bit 7 request weight-only operation.
+
 ### 12.4 Reference host interfaces
 
 Nothing on the air depends on this section. It pins what the reference relay,
@@ -5639,6 +5689,45 @@ hex digits; a nonce with an upper-case digit is malformed. The server keeps
 the preimage in the evidence bundle (12.2.9). A platform may use its own
 preimage, provided it holds at least 128 fresh random bits; the device never
 interprets it.
+
+#### 12.4.6 Weigh-in and W/kg receipts
+
+Configure an entrant's `scale_channel` and the race's
+`weigh_in_window_us`. The race server's `request_weigh_in(entrant, now)`
+starts a one-off exchange on that channel. An optional `scale_cert` skips
+the initial certificate fetch. The server derives the 16-byte challenge from
+SHA-256 over `radiant-weigh-in/1` followed by a zero byte, 32 random bytes,
+and the compact JSON array `[race, entrant, server_time_us]`. The challenge
+is the first 16 digest bytes. Server times are monotonic microseconds.
+
+`weigh_in_receipt(entrant)` reports whether the current challenge's reading
+authenticated and satisfied policy. It carries the reading, device timing,
+calibration epoch, and server receipt time. The league accepts a verified
+receipt completed within its window. For readings stable before the request,
+the server uses the first send time and the signed stable-to-request delta
+to bound whether stability could predate the window. The event registry
+tracks accepted weighing counters per device key and boot.
+
+`wkg_receipt(entrant, kind=..., index=...)` combines an accepted weigh-in with one
+window, segment, or decisive interval from the final, eligible race receipt.
+Power is the interval's verified joules divided by its elapsed device
+seconds. The receipt includes weight and watts per kilogram from the
+signed weigh-in.
+
+- **W/kg calculated from the signed weigh-in** when the platform supplies
+  no effective race weight.
+- **in-game weight below weigh-in** when the platform's weight is below the
+  weigh-in by more than the race's configured centi-kg tolerance. The
+  receipt reports both weights and their ratios.
+- **verified W/kg** when both receipts pass and the platform evidence meets
+  the weight comparison. `record_platform_weight` accepts the platform's own
+  record for this race, including confirmation that it directly applied the
+  accepted weigh-in. Relay messages carry no platform weight input.
+
+A signed weigh-in attests to the certified scale's reading. A league's
+video can provide rider identity and show the weighing conditions, including
+the floor, support, clothing and any objects held. The signed receipt makes
+no body-composition claims.
 
 ### 12.5 Provisional values
 

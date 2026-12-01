@@ -33,7 +33,8 @@ LOG_MODULE_REGISTER(radiant_provenance, LOG_LEVEL_INF);
 /* The signing wait (12.1.8 point 3) is at most min(U, 1 s); the worker polls
  * the glue at this period while it waits, and gives the request up after
  * MANIFEST_GIVE_UP_MS (the 1 s bound and a margin), so a glue fault cannot
- * leave the device BUSY for ever. */
+ * leave the device BUSY for ever. Slow profiles can request a bounded
+ * override in the serving configuration (maximum 30 s). */
 #define MANIFEST_RETRY_MS   20
 #define MANIFEST_GIVE_UP_MS 1500
 
@@ -50,6 +51,7 @@ static struct {
 	uint8_t  pub_c[RADIANT_SEC_PROV_PUB_C_BYTES];
 	volatile bool serving;
 	uint8_t  ch;
+	uint32_t manifest_wait_ms;
 	radiant_node_provenance_manifest_fn fn;
 	void    *fn_ctx;
 	struct radiant_node_provenance_stats stats;
@@ -278,7 +280,8 @@ static void worker(void *a, void *b, void *c)
 					waiting = true;
 					since = k_uptime_get_32();
 				} else if ((uint32_t)(k_uptime_get_32() - since) >=
-					   MANIFEST_GIVE_UP_MS) {
+					   (p.manifest_wait_ms != 0u ? p.manifest_wait_ms :
+					    MANIFEST_GIVE_UP_MS)) {
 					locked(abandon_fn, NULL);
 					waiting = false;
 					continue;
@@ -501,7 +504,7 @@ int radiant_node_provenance_serve(uint8_t ch, const struct radiant_sec_prov_serv
 {
 	struct serve_arg a = { .cfg = cfg, .rc = RADIANT_SEC_EINVAL };
 
-	if (cfg == NULL || fn == NULL) {
+	if (cfg == NULL || fn == NULL || cfg->manifest_wait_ms > 30000u) {
 		return RADIANT_SEC_EINVAL;
 	}
 	if (p.state != RADIANT_SEC_PROV_ACTIVE) {
@@ -512,6 +515,7 @@ int radiant_node_provenance_serve(uint8_t ch, const struct radiant_sec_prov_serv
 	locked(serve_fn, &a);
 	if (a.rc == RADIANT_SEC_OK) {
 		p.ch = ch;
+		p.manifest_wait_ms = cfg->manifest_wait_ms;
 		p.serving = true;
 	}
 	return a.rc;

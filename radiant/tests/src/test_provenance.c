@@ -76,26 +76,44 @@ static void settle(void)
 
 /* A factory-fresh device to ACTIVE: first boot generates the key, the
  * certificate is written with the radio quiet, and the reboot finds both. */
-static void boot_active(uint8_t permitted)
+static void boot_active_type(uint8_t permitted, uint8_t equipment)
 {
 	uint8_t pub[33];
 
 	fake_nvm_wipe();
 	zassert_equal(radiant_node_provenance_init(), RADIANT_SEC_PROV_UNPROVISIONED);
 	zassert_ok(radiant_node_provenance_pubkey(pub));
-	pt_cert(cert_held, pub, permitted, 1u);
+	pt_cert(cert_held, pub, permitted, equipment);
 	zassert_ok(radiant_node_provenance_cert_replace(cert_held));
 	fake_nvm_reboot();
 	zassert_equal(radiant_node_provenance_init(), RADIANT_SEC_PROV_ACTIVE);
+}
+
+static void boot_active(uint8_t permitted)
+{
+	boot_active_type(permitted, 1u);
 }
 
 static int serve(uint8_t floor_t, uint8_t budget16)
 {
 	struct radiant_sec_prov_serve_cfg cfg;
 
+	memset(&cfg, 0, sizeof(cfg));
 	memcpy(cfg.channel_id, chan_bp, 4u);
 	cfg.floor_t = floor_t;
 	cfg.budget16 = budget16;
+	return radiant_node_provenance_serve(PT_CH, &cfg, manifest_fn, NULL);
+}
+
+static int serve_stateless_scale(void)
+{
+	struct radiant_sec_prov_serve_cfg cfg;
+
+	memset(&cfg, 0, sizeof(cfg));
+	memcpy(cfg.channel_id, (const uint8_t[]){0x34u, 0x12u, 0x77u, 5u}, 4u);
+	cfg.floor_t = 0u;
+	cfg.budget16 = 9u;
+	/* Omit no_sessions: device type 0x77 is intrinsically stateless. */
 	return radiant_node_provenance_serve(PT_CH, &cfg, manifest_fn, NULL);
 }
 
@@ -179,6 +197,26 @@ ZTEST(provenance, test_first_boot_generates_the_key_and_writes_atk_synchronously
 	fake_nvm_reboot();
 	zassert_equal(radiant_node_provenance_init(), RADIANT_SEC_PROV_UNPROVISIONED);
 	zassert_equal(fake_prov_crypto_keygens(), 1u, "a second boot re-rolled the key");
+}
+
+ZTEST(provenance, test_scale_rejects_open_and_session_ctl_without_session_state)
+{
+	uint8_t f[8];
+	uint32_t n;
+
+	radiant_node_provenance_quiesce();
+	boot_active_type(0x04u, 4u);
+	zassert_ok(serve_stateless_scale());
+	pt_frame(f, 0u, 16u, RADIANT_SEC_PROV_OP_OPEN_SESSION, 4u, NULL);
+	zassert_true(pt_send(f));
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2], 0u));
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_FREE);
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_SESSION_CTL, 5u, NULL);
+	zassert_true(pt_send(f));
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2], 0u));
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_FREE);
 }
 
 ZTEST(provenance, test_the_boot_counter_advances_at_every_active_boot)

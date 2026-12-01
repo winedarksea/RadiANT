@@ -84,7 +84,8 @@ class Pki:
         cert = pv.Certificate(
             assurance=0, issuer_key_id=pv.key_id(self.batch.public_key),
             manufacturer_id=self.mfr, model=0x0102, hw_revision=3,
-            profiles=0b011, serial=serial, issue_date=issue_day,
+            profiles=0b100 if equipment == pv.CLASS_WEIGHT_SCALE else 0b011,
+            serial=serial, issue_date=issue_day,
             equipment_type=equipment,
             public_key=pv.compressed_of(d)).signed_by(self.batch_d)
         return model.DeviceIdentity(d, cert, serving, sibling, g1.FIRMWARE,
@@ -112,7 +113,8 @@ def make_pki(mfr=0x0123, classes=(pv.CLASS_TRAINER, pv.CLASS_POWER_METER),
     batch_d = pv.p256.generate_private_key()
     batch = pv.Certificate(
         assurance=0, issuer_key_id=pv.key_id(pv.compressed_of(root_d)),
-        manufacturer_id=mfr, model=0, hw_revision=0, profiles=0b011,
+        manufacturer_id=mfr, model=0, hw_revision=0,
+        profiles=0b111 if pv.CLASS_WEIGHT_SCALE in classes else 0b011,
         serial=2, issue_date=g1.ISSUE_DAY, equipment_type=0,
         public_key=pv.compressed_of(batch_d), batch=True).signed_by(root_d)
     pin = trust.RootPin(mfr, pv.compressed_of(root_d), 0, root_not_after, True,

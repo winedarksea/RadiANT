@@ -140,7 +140,8 @@ if(CONFIG_RADIANT_SEC_PROVENANCE)
   # Not on the nRF54L15 DK image (see the suite list above).
   if(NOT CONFIG_BOARD_NRF54L15DK)
     target_sources(app PRIVATE
-      "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_provenance.c")
+      "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_provenance.c"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_provenance_scale.c")
     # The session layer's differential vectors (package 7a,
     # tools/gen_prov_session_c_vectors.py) need real signatures and the
     # reference's ephemeral keys: the PSA backend with its test hooks.

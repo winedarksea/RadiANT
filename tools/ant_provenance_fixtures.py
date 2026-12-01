@@ -169,7 +169,10 @@ class Fixtures:
 
     def __init__(self):
         # Fixture 1: the demo root, its batch and one demo device.
-        self.demo_batch = batch_cert(self.DEMO_BATCH, self.DEMO_ROOT, 1)
+        # The published development batch may issue demo 0x77 scale
+        # certificates as well as the original power-profile fixtures.
+        self.demo_batch = batch_cert(self.DEMO_BATCH, self.DEMO_ROOT, 1,
+                                     profiles=0b111)
         self.devices = {}
         self.notes = {}
         self._dev("DD1", "demo device 1", self.DEMO_BATCH, 1, (2026, 1, 1),
@@ -287,7 +290,8 @@ class Fixtures:
                                  "demo root, " + NOT_FOR_PRODUCTION)],
             "batches": [{"cert": self.demo_batch.encode().hex(),
                          "note": "demo batch: assurance maximum 0, Bicycle "
-                                 "Power and FE-C, any model and type"}],
+                                 "Power, FE-C and weight scale, any model "
+                                 "and type"}],
             "revocations": [],
         }
 
