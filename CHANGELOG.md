@@ -18,9 +18,22 @@ reads.
   RadiANT's `X_AUTH`/`X_CONF` channels over `0xF1`–`0xF4` without building
   firmware. It keeps USB reboot to the bootloader; X25519 pairing and compat
   attestation are not compiled in. A tag now attaches six images.
-- **`CONFIG_RADIANT_SEC_PROVENANCE`, default n:** the Kconfig symbol for
-  device provenance (verified race power). Nothing compiles under it yet, and
-  CI asserts it is off in every dongle build.
+- **Device provenance (verified race power), Milestone 1.** A device with a
+  manufacturer-certified P-256 key signs what it measured, and a race server
+  verifies it through the rider's untrusted relay (`docs/radiant-security.md`
+  section 12, rulings R1-R179 written in). On by default in `apps/trainer`,
+  `apps/power_meter` and `apps/smart_trainer` (every preset, ANT-only and
+  dual, nRF54L15 and nRF52840); opt-in on `apps/treadmill` (`provision.conf`,
+  FE-C only, BLE allowed). `no_provenance.conf` turns it off. An
+  unprovisioned unit transmits exactly as with provenance off; the factory
+  step is `provenance pubkey`, then `prov cert <hex>`. smart_trainer costs
+  +71 KB flash / +13 KB RAM ANT-only and about +57 KB / +13-14 KB dual
+  (ceilings in `release.yml`); BLE builds size the PSA key store at 20 slots
+  (Zephyr's generic 16 plus provenance's 4). Every image is development
+  grade: the demo root's key is public and the example devices sign
+  "simulated source". The dongle builds keep it off. Guides:
+  [`provenance-manufacturer-guide.md`](docs/provenance-manufacturer-guide.md),
+  [`provenance-platform-note.md`](docs/provenance-platform-note.md).
 - **ANT+ Bike Radar (device type 0x28).** Codecs and a radar master
   (`radiant_profile_radar.c`), a bridge adapter publishing nearest-target
   range, closing speed, side, threat, target count and availability with the
@@ -35,7 +48,33 @@ reads.
   --replay`, and `tools/promisc_log.py` for the promiscuous sniffer, which
   now takes its device numbers from the build line.
 
+### Changed
+
+- **Honest rides reach "scored power verified".** The reference scorer's
+  method follows the authenticated class (FE-C and the `0x0B` trainer
+  accumulated with a 20 s horizon, crank meters instantaneous; FE-C
+  accumulated `g_sched` 1.25 s), the server densifies to T = 4 s around the
+  gun and finish, windows get an edge allowance, under-scored windows count,
+  crank holds are forgiven up to min(1 kJ, 2.5 s x `P_event`) per window and
+  2 kJ per race hour, and the finish straddle bound tightens. Eligibility
+  gains bounds: a straddle over 64 s is not eligible and long gaps count as
+  excluded time. On the 54-ride honest corpus every ride is eligible and at
+  least 80 % verify (gated in release; 18 rides in CI). All values
+  provisional until the bench settles them (R158, R160-R174).
+
 ### Fixed
+
+- **FE-C provenance fetches no longer cost honest rides eligibility.** The
+  race server's early RESEND names only frames already passed, RESENDs are
+  paced to the device's drain, and a fetch gets 330 s (provisional): the FE-C
+  ride at 1 Hz commands and 7 % loss is eligible again (R159).
+- **Race server hardening from the provenance audit.** One malformed page no
+  longer stops polling of other entrants (R175); uncovered, settings-excluded
+  and long-gap time share one eligibility budget (R176); a certificate that
+  fails its chain is fetched again rather than refused for good (R177);
+  straddle race-side energy is capped at the 2,500 W boundary ceiling (R179).
+  A one-key flag raised by a rider in radio range is accepted denial that the
+  platform resolves (R178).
 
 - **Matter factory reset recovers a bridge with a lost endpoint allocation
   record.** The next boot clears the stored endpoints and allocation records
