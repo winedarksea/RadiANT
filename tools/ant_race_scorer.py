@@ -359,6 +359,7 @@ class Scorer:
         self._last_avg: Optional[int] = None
         self._expired = False
         self._rebase = False
+        self._finish_ms: Optional[int] = None
 
         self.stats = {
             "records": 0, "hellos": 0, "hello_refused": 0,
@@ -600,7 +601,7 @@ class Scorer:
             d_evt = None if self._acc_holding() else \
                 (evt - self._base[0]) & 0xFF
             if d_evt and self._emitted_to == self._t_b and \
-                    now - self._t_b <= self.cfg.accumulator_span_ms:
+                    now - self._t_b <= self._acc_span(now):
                 d_acc = (acc - self._base[1]) & 0xFFFF
                 avg = (2 * d_acc + d_evt) // (2 * d_evt)
                 self._sample(self._t_b, now, avg, True)
@@ -612,6 +613,23 @@ class Scorer:
             self._last_avg = watts
         self._t_b, self._base, self._expired = now, (evt, acc), False
         self._emitted_to = now
+
+    def _acc_span(self, now: int) -> int:
+        """The longest span an average may cover: the accumulated horizon,
+        but only the hold horizon across the finish line (R167d), so a
+        relay silence there never back-fills effort from beyond the line
+        into the race."""
+        line = self._finish_ms
+        if line is not None and self._t_b is not None and \
+                self._t_b < line <= now:
+            return self.cfg.horizon_ms
+        return self.cfg.accumulator_span_ms
+
+    def finish_line(self, t: Optional[int] = None) -> None:
+        """The entrant crossed the finish line at server time `t` (ms; now
+        when None). R167d: no accumulated average spans the line beyond
+        the hold horizon. The gun needs no call (R167 (d))."""
+        self._finish_ms = self.server_now() if t is None else t
 
     # --- the clock moving on ----------------------------------------------
 
@@ -630,7 +648,7 @@ class Scorer:
             self._emit_hold(self._t_f, self._w_f, now, final=False)
         elif self._t_b is not None:
             if not self._expired and \
-                    now > self._t_b + self.cfg.accumulator_span_ms:
+                    now > self._t_b + self._acc_span(now):
                 self._expired = True
             if self._acc_holding():
                 self._emit_hold(self._t_b, self._last_avg, now, final=False)
