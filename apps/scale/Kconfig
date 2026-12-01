@@ -55,4 +55,19 @@ config SCALE_RESOLUTION
 	range 1 255
 	default 10
 
+config SCALE_BLE
+	bool "Bluetooth Weight Scale Service (WSS)"
+	default n
+	select BT
+	select BT_PERIPHERAL
+	select BT_SMP
+	select BT_SETTINGS
+	select BT_LL_SOFTDEVICE
+	select RADIANT_BACKEND_NRF_GATE_MPSL
+	select BT_DIS
+	help
+	  Advertise the standard Bluetooth SIG Weight Scale Service beside ANT+.
+	  Measurements are indicated only after a stable simulator reading and
+	  require an encrypted, bondable Bluetooth connection.
+
 endif

@@ -10,6 +10,9 @@
 #include <zephyr/spinlock.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/reboot.h>
+#if defined(CONFIG_SCALE_BLE)
+#include "scale_ble.h"
+#endif
 
 #include <radiant/radiant_ant.h>
 #include <radiant/radiant_product.h>
@@ -257,6 +260,9 @@ static void reading_work_fn(struct k_work *work)
 #endif
 	profile_weight_update(load_kg_100);
 	have_reading = true;
+#if defined(CONFIG_SCALE_BLE)
+	scale_ble_indicate(load_kg_100);
+#endif
 	unloaded_between = false;
 	LOG_INF("stable reading %u.%02u kg at C64=%u after %u ms",
 		load_kg_100 / 100u, load_kg_100 % 100u, stable_c64, STABILITY_HOLD_MS);
@@ -370,6 +376,9 @@ static int cmd_scale(const struct shell *sh, size_t argc, char **argv)
 			scale_provenance_invalidate();
 #endif
 			have_reading = false;
+#if defined(CONFIG_SCALE_BLE)
+			scale_ble_clear_reading();
+#endif
 			profile_weight_update(RADIANT_PROFILE_PROV_SCALE_WEIGHT_COMPUTING);
 		}
 		shell_print(sh, "load set to %u.%02u kg", load_kg_100 / 100u, load_kg_100 % 100u);
@@ -392,6 +401,9 @@ static int cmd_scale(const struct shell *sh, size_t argc, char **argv)
 			scale_provenance_invalidate();
 #endif
 			have_reading = false;
+#if defined(CONFIG_SCALE_BLE)
+			scale_ble_clear_reading();
+#endif
 			profile_weight_update(RADIANT_PROFILE_PROV_SCALE_WEIGHT_COMPUTING);
 		} else if (was_on) {
 			/* The simulator models stepping fully off the platform, so
@@ -429,6 +441,9 @@ static int cmd_scale(const struct shell *sh, size_t argc, char **argv)
 			scale_provenance_invalidate();
 #endif
 			have_reading = false;
+#if defined(CONFIG_SCALE_BLE)
+			scale_ble_clear_reading();
+#endif
 			profile_weight_update(RADIANT_PROFILE_PROV_SCALE_WEIGHT_COMPUTING);
 			shell_print(sh, "reading unstable");
 			return 0;
@@ -456,6 +471,9 @@ static int cmd_scale(const struct shell *sh, size_t argc, char **argv)
 		scale_provenance_invalidate();
 #endif
 		have_reading = false;
+#if defined(CONFIG_SCALE_BLE)
+		scale_ble_clear_reading();
+#endif
 		/* 0xFFFE is "computing/idle" (profile 6.4): nothing was measured
 		 * and nothing failed. */
 		profile_weight_update(RADIANT_PROFILE_PROV_SCALE_WEIGHT_COMPUTING);
@@ -472,6 +490,9 @@ static int cmd_scale(const struct shell *sh, size_t argc, char **argv)
 		(void)k_work_cancel_delayable(&reading_work);
 		scale_provenance_invalidate();
 		have_reading = false;
+#if defined(CONFIG_SCALE_BLE)
+		scale_ble_clear_reading();
+#endif
 		/* The held reading was measured under the old calibration: stop
 		 * broadcasting it, as a zero does. */
 		profile_weight_update(RADIANT_PROFILE_PROV_SCALE_WEIGHT_COMPUTING);
@@ -544,6 +565,11 @@ int main(void)
 	if (channel_configure() != 0 || channel_wake() != 0) {
 		return 0;
 	}
+#if defined(CONFIG_SCALE_BLE)
+	if (scale_ble_start() != 0) {
+		LOG_ERR("BLE WSS startup failed");
+	}
+#endif
 	activity();
 	LOG_INF("transmitting ANT+ Weight Scale; shell: scale, scale load=75.20, scale step on");
 	return 0;

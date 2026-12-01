@@ -72,6 +72,10 @@ if(CONFIG_SMART_TRAINER_BLE)
   target_sources(app PRIVATE src/trainer_ble.c)
 endif()
 
+if(CONFIG_SMART_TRAINER_BLE_PROVENANCE)
+  target_sources(app PRIVATE src/trainer_prov_ble.c)
+endif()
+
 include("${CMAKE_CURRENT_SOURCE_DIR}/../common/sources.cmake")
 
 # radiant/src/profiles: the FE-C master and what the slot engine needs - the

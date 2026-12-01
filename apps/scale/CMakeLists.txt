@@ -13,6 +13,9 @@ project(radiant_scale)
 radiant_assert_backend("scale")
 
 target_sources(app PRIVATE src/main.c)
+if(CONFIG_SCALE_BLE)
+  target_sources(app PRIVATE src/scale_ble.c)
+endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/../common/sources.cmake")
 target_sources(app PRIVATE
   ../../radiant/src/profiles/radiant_profile_bits.c

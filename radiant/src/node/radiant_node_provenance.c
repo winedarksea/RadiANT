@@ -606,6 +606,65 @@ void radiant_node_provenance_tx_commit(void)
 	locked(commit_fn, NULL);
 }
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+struct ble_request_arg {
+	uint8_t op;
+	uint8_t tid;
+	const uint8_t *payload;
+	size_t len;
+	int rc;
+};
+
+static void ble_request_fn(void *arg)
+{
+	struct ble_request_arg *a = arg;
+
+	a->rc = radiant_sec_prov_ble_request(k_uptime_get_32(), a->op, a->tid,
+					     a->payload, a->len);
+}
+
+int radiant_node_provenance_ble_request(uint8_t op, uint8_t transfer_id,
+					const uint8_t *payload, size_t len)
+{
+	struct ble_request_arg a = {
+		.op = op, .tid = transfer_id, .payload = payload, .len = len,
+		.rc = RADIANT_SEC_ESTATE,
+	};
+
+	if (!p.serving || payload == NULL) {
+		return RADIANT_SEC_ESTATE;
+	}
+	locked(ble_request_fn, &a);
+	return a.rc;
+}
+
+struct ble_peek_arg {
+	struct radiant_sec_prov_ble_object *out;
+	bool got;
+};
+
+static void ble_peek_fn(void *arg)
+{
+	struct ble_peek_arg *a = arg;
+
+	a->got = radiant_sec_prov_ble_object_peek(k_uptime_get_32(), a->out);
+	if (a->got) {
+		radiant_sec_prov_ble_object_commit(k_uptime_get_32());
+	}
+}
+
+bool radiant_node_provenance_ble_object_take(struct radiant_sec_prov_ble_object *out)
+{
+	struct ble_peek_arg a = { .out = out, .got = false };
+
+	if (!p.serving || out == NULL || !radiant_sec_prov_tx_pending()) {
+		return false;
+	}
+	locked(ble_peek_fn, &a);
+	return a.got;
+}
+#endif
+
 /* ── Provisioning ──────────────────────────────────────────────────────── */
 
 int radiant_node_provenance_pubkey(uint8_t pub_c[RADIANT_SEC_PROV_PUB_C_BYTES])

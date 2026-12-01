@@ -355,9 +355,11 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	     msg->id == RADIANT_WIRE_MESG_EXT_ACKNOWLEDGED_DATA_ID) &&
 	    msg->len >= 9u && msg->data[0] == FEC_CHANNEL) {
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	if (!IS_ENABLED(CONFIG_SMART_TRAINER_BLE_PROVENANCE)) {
 		if (prov_glue_intercept(FEC_CHANNEL, &msg->data[1], msg->len - 1u)) {
 			return;
 		}
+	}
 #endif
 		queue_control_page(&msg->data[1]);
 	}
@@ -455,12 +457,21 @@ static void smart_trainer_provenance_start(uint16_t devnum)
 	cfg.prov.dev_norm = RADIANT_PROFILE_PROV_DEV_NORM_NONE;
 	cfg.prov.cal_age_boot = RADIANT_PROFILE_PROV_CAL_AGE_NONE;
 	cfg.prov.update_period = (2u * NODE_TICK_MS * NODE_CLOCK_HZ) / 1000u;
+#if defined(CONFIG_SMART_TRAINER_BLE_PROVENANCE)
+	cfg.prov.one_second_ticks = true;
+#endif
 	prov_glue_firmware_id(radiant_product_get()->version, RADIANT_PROFILE_PROV_VARIANT_SMART_TRAINER,
 			      CONFIG_PROV_GLUE_BUILD_ID, cfg.prov.firmware);
 	cfg.serve_ch = FEC_CHANNEL;
 	cfg.channel_id[2] = RADIANT_PROFILE_FEC_DEVICE_TYPE;
+#if defined(CONFIG_SMART_TRAINER_BLE_PROVENANCE)
+	/* BLE has no ANT airtime constraint: allow the one-second T code. */
+	cfg.floor_t = 0u;
+	cfg.budget16 = 16u;
+#else
 	cfg.floor_t = CONFIG_RADIANT_SEC_PROVENANCE_FEC_FLOOR_T;
 	cfg.budget16 = CONFIG_RADIANT_SEC_PROVENANCE_FEC_BUDGET;
+#endif
 	cfg.channel_id[0] = (uint8_t)devnum;
 	cfg.channel_id[1] = (uint8_t)(devnum >> 8);
 	cfg.channel_id[3] = ANT_TRANS_TYPE;
@@ -476,6 +487,12 @@ static void smart_trainer_provenance_start(uint16_t devnum)
 		LOG_ERR("provenance: not served (%d)", err);
 		return;
 	}
+#if defined(CONFIG_SMART_TRAINER_BLE_PROVENANCE)
+	/* The ANT FE-C stream remains live, but the optional provenance service
+	 * is exclusively carried over BLE in this image. */
+	provenance_active = false;
+	LOG_INF("provenance: serving over BLE; ANT FE-C pages unchanged");
+#else
 	err = radiant_profile_fec_tx_set_ext(&fec, &prov_glue_fec_ext);
 	if (err != 0) {
 		prov_glue_unserve();
@@ -484,6 +501,7 @@ static void smart_trainer_provenance_start(uint16_t devnum)
 	}
 	provenance_active = true;
 	LOG_INF("provenance: serving on FE-C");
+#endif
 }
 
 /* Close the ANT channel before replacing the certificate. */

@@ -447,6 +447,7 @@ class EntrantConfig:
     cert: bytes | None = None
     scale_channel: pv.Channel | None = None
     scale_cert: bytes | None = None
+    provenance_carriage: str = "ant"
 
     def __post_init__(self):
         if len(self.token) < 16:
@@ -456,6 +457,8 @@ class EntrantConfig:
             raise ValueError("scale_channel must be a weight scale")
         if self.scale_cert is not None and self.scale_channel is None:
             raise ValueError("scale_cert requires a scale channel")
+        if self.provenance_carriage not in ("ant", "ble"):
+            raise ValueError("provenance_carriage is ant or ble")
 
     @property
     def power_channel(self) -> pv.Channel:
@@ -710,7 +713,8 @@ class EntrantState:
     def __init__(self, cfg: EntrantConfig, policy: RacePolicy):
         self.cfg = cfg
         self.budget = ver.EntrantBudget(policy.verifier.R)
-        self.dv = ver.DeviceVerifier(self.budget)
+        self.dv = ver.DeviceVerifier(
+            self.budget, ver.BLE if cfg.provenance_carriage == "ble" else ver.ANT)
         self.sessions: list = []
         self.cert = None if cfg.cert is None else pv.Certificate.decode(
             cfg.cert)
@@ -871,6 +875,51 @@ class RaceServer:
             self.stats["malformed"] += 1
             return
         self.handle_record(conn, rec, now)
+
+    def handle_ble_page(self, conn, payload: bytes, now: int) -> None:
+        """Trusted transport adapter for one reassembled BLE page payload.
+
+        The relay connection remains untrusted and is bound exactly as the
+        ANT JSON-line relay is. Payload subtype 1 plus 20 bytes is the full
+        BLE semantic checkpoint; the four notice subtypes carry the existing
+        compact 7-byte ANT notice body and are reconstructed before dispatch.
+        """
+        self._clock(now)
+        bound = self.conns.get(conn)
+        if bound is None or bound[1] != "provenance":
+            self.stats["unbound"] += 1
+            return
+        st = self.entrants[bound[0]]
+        if st.cfg.provenance_carriage != "ble":
+            self._fault(st, now, "ble-page",
+                        ValueError("BLE page on non-BLE entrant"))
+            return
+        try:
+            page = bytes(payload)
+            if len(page) == 21 and page[0] == 1:
+                pass
+            elif len(page) == 8 and page[0] in range(4):
+                subtype = page[0]
+                page = bytes((pv.PAGE_SESSION,)) + page[1:]
+                if not page[1] & 0x80 or ((page[1] >> 4) & 3) != subtype:
+                    raise ValueError("BLE notice subtype does not match page")
+            else:
+                raise ValueError("malformed BLE page payload")
+            st.dv.on_page(page, now)
+        except Exception as exc:  # noqa: BLE001
+            self._fault(st, now, "ble-page", exc)
+
+    def handle_ble_checkpoint(self, conn, body: bytes, now: int) -> None:
+        """Deliver the checkpoint semantic tuple (without subtype byte)."""
+        body = bytes(body)
+        if len(body) != 20:
+            self._clock(now)
+            bound = self.conns.get(conn)
+            if bound is not None:
+                self._fault(self.entrants[bound[0]], now, "ble-checkpoint",
+                            ValueError("BLE checkpoint body must be 20 bytes"))
+            return
+        self.handle_ble_page(conn, b"\x01" + body, now)
 
     def handle_record(self, conn, rec, now: int) -> None:
         self._clock(now)
@@ -1209,8 +1258,9 @@ class RaceServer:
         the entrant holds or wants (12.3.11, 12.3.12): T = 4 s for one FE-C
         slot, T = 8 s for two."""
         p = self.p
-        floor, budget16 = CARRIAGE_T_BUDGET.get(st.cfg.channel.type,
-                                                (0, 16))
+        floor, budget16 = (0, 16) if getattr(
+            st.cfg, "provenance_carriage", "ant") == "ble" else \
+            CARRIAGE_T_BUDGET.get(st.cfg.channel.type, (0, 16))
         n = max(st.want_sessions, len(self._live_sessions(st)), 1)
         code = max(p.line_t_code, floor)
         while code < p.default_t_code and n * (8 >> code) > budget16:
@@ -1267,7 +1317,9 @@ class RaceServer:
     def _uplink_silent(self, st, r: SessionRecord, now: int) -> bool:
         code = r.vs.t_at(r.vs.b) if r.vs.state == "active" and \
             r.vs.b is not None else r.requested_t
-        quiet = self.p.line_silence_t_multiple * pv.T_CODE_SECONDS[code] + \
+        t_seconds = (1 << code) * (
+            getattr(r.vs, "c64_per_tick", 128) / 64)
+        quiet = self.p.line_silence_t_multiple * t_seconds + \
             self.p.line_silence_margin_s
         return st.rx_at is None or now - st.rx_at > quiet * US
 
@@ -2861,6 +2913,12 @@ class _Judge:
             if fs.header is not None and fs.refused is None else None
         self.notes = []
 
+    def t_seconds(self, code: int) -> float:
+        """T duration from the trusted carriage fixed for this entrant."""
+        vs = self.st.sessions[-1].vs if self.st.sessions else None
+        return pv.T_CODE_SECONDS[code] if vs is None else \
+            (1 << code) * (vs.c64_per_tick / 64)
+
     # ── points ───────────────────────────────────────────────────────────
 
     def session_points(self, r: SessionRecord) -> list:
@@ -2868,14 +2926,14 @@ class _Judge:
         if vs.opening is None:
             return []
         om = vs.opening.manifest
-        raw = [("open", om.tick * C64_PER_TICK, om.accumulator,
+        raw = [("open", om.tick * vs.c64_per_tick, om.accumulator,
                 om.settings.epoch, r.opened_at, vs.opening.t_code)]
         for cp in vs.checkpoints:
-            raw.append(("cp", cp.tick * C64_PER_TICK, cp.accumulator,
+            raw.append(("cp", cp.tick * vs.c64_per_tick, cp.accumulator,
                         cp.epoch, cp.arrival, cp.t_code))
         for arrival, stmt in r.statements:
             m = stmt.manifest
-            raw.append(("stmt", m.tick * C64_PER_TICK, m.accumulator,
+            raw.append(("stmt", m.tick * vs.c64_per_tick, m.accumulator,
                         m.settings.epoch, arrival, None))
         if vs.final is not None:
             f = vs.final
@@ -3051,7 +3109,7 @@ class _Judge:
             start = max(before) if before else pts[0].d
             if e <= epochs[-1]:
                 end = min(m.settings.first_affected_tick for m in rep[e]) \
-                    * C64_PER_TICK
+                    * (64 if self.st.cfg.provenance_carriage == "ble" else 128)
             else:
                 end = pts[-1].d
             kinds = {status[x] for x in range(e1, e)}
@@ -3083,7 +3141,7 @@ class _Judge:
         last = len(pts) - 1
         ds = [q.d for q in pts]
         lens = [()] + [tuple(self.window_lengths(
-            pv.T_CODE_SECONDS[self.t_code_at(pts, k)]))
+            self.t_seconds(self.t_code_at(pts, k))))
             for k in range(1, last + 1)]
         union = sorted({L for ls in lens for L in ls})
         plan = collections.defaultdict(dict)
@@ -3266,7 +3324,7 @@ class _Judge:
             prev = q
             offs = _sample(feasible, p.max_offsets)
             ctx["offs"] = offs
-            t_s = pv.T_CODE_SECONDS[self.t_code_at(pts, k)]
+            t_s = self.t_seconds(self.t_code_at(pts, k))
             alive = set(offs)
             for i in sorted(plan.get(k, {}), reverse=True):
                 classes = plan[k][i]
@@ -3561,7 +3619,7 @@ class _Judge:
         if line != self.race_span()[1]:
             return p.boundary_resolution_s
         return min(p.boundary_resolution_s,
-                   p.dense_finish_t_multiple * pv.T_CODE_SECONDS[t_code] +
+                   p.dense_finish_t_multiple * self.t_seconds(t_code) +
                    p.dense_finish_margin_s)
 
     def own_offsets(self, bd) -> list:
@@ -3937,8 +3995,8 @@ class _Judge:
                 continue
             joint = joint & self.judge_straddle(ctx, bd, offs)
             if dec:
-                t_s = pv.T_CODE_SECONDS[t_code if t_code is not None
-                                        else self.t_code_at(pts, hi_)]
+                t_s = self.t_seconds(t_code if t_code is not None
+                                     else self.t_code_at(pts, hi_))
                 mult = self.p.decisive_straddle_t_multiple
                 if bd["seconds"] > mult * t_s and bd["verdict"] in (
                         V_VERIFIED, V_LATE, V_UNVERIFIED_SOURCE):

@@ -14,6 +14,15 @@ config RADIANT_SEC_PROVENANCE
 	# `prov cert <hex>` reboots once the record is written.
 	select REBOOT
 
+config SMART_TRAINER_BLE_PROVENANCE
+	bool "Experimental device provenance over BLE"
+	default n
+	depends on SMART_TRAINER_BLE && RADIANT_SEC_PROVENANCE
+	select RADIANT_SEC_PROVENANCE_BLE
+	help
+	  Expose the device provenance protocol on a custom GATT service beside
+	  FTMS. This carriage is experimental and disabled by default.
+
 # Zephyr's generic PSA-core default is 16 key slots (Kconfig.tf-psa-crypto,
 # which takes precedence over nrf_security's 32); a BLE build keeps that
 # whole default and adds provenance's four. SMP itself holds one or two

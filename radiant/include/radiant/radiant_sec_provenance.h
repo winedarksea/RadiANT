@@ -220,6 +220,24 @@ enum radiant_sec_prov_rx {
 enum radiant_sec_prov_rx radiant_sec_prov_rx(uint32_t now_ms,
 					     const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES]);
 
+/* Optional Bluetooth carriage. Logical requests use the same op payloads as
+ * §12, but bypass ANT frame reassembly. Object reads return canonical signed
+ * object bytes, not ANT F6 fragments. This API is serialized by api_lock. */
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+struct radiant_sec_prov_ble_object {
+	uint8_t kind;
+	uint8_t subtype;
+	uint8_t transfer_id;
+	uint16_t len;
+	uint8_t bytes[RADIANT_SEC_PROV_OBJ_MAX_BYTES];
+};
+int radiant_sec_prov_ble_request(uint32_t now_ms, uint8_t op, uint8_t transfer_id,
+				const uint8_t *payload, size_t len);
+bool radiant_sec_prov_ble_object_peek(uint32_t now_ms,
+				      struct radiant_sec_prov_ble_object *out);
+void radiant_sec_prov_ble_object_commit(uint32_t now_ms);
+#endif
+
 /* The next provenance page, without consuming it: true and `out` filled
  * when one is due. Idempotent until radiant_sec_prov_tx_commit(), so a slot
  * claim that is refused or withdrawn leaks nothing (12.3.12 C5). */

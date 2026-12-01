@@ -3078,6 +3078,8 @@ attestation tiers and `RADIANT_ATTEST_ID` already own that word.
   Bicycle Power slot rules, and airtime.
 - **12.4 is the reference host interfaces** (relay to scorer, scorer to race
   server), which nothing on the air depends on.
+- **12.7 is the Bluetooth LE carriage.** The GATT link carries the same
+  signed objects and supplies whole checkpoint fields to the verifier.
 
 **Device timing rules are stated as observable behaviour** (when a value is
 latched, when a time is taken), never in terms of RadiANT's scheduler, so a
@@ -6410,3 +6412,20 @@ Stated so that no receipt claims more:
     it;
   - a mapping width plus a relay hold that together reach the index span; only
     the rider's own relay can cause it.
+
+### 12.7 Bluetooth LE carriage
+
+The BLE peripheral exposes one provenance GATT service. The central writes
+requests with response and subscribes to object notifications. The service
+can share a connection with the equipment's fitness profile. The central
+acts as the untrusted relay and forwards objects to the verifier.
+
+Certificates, statements and signed closes use the encodings and signature
+domains in 12.1. Session keys, the MAC inputs, the time echo and the close
+latch follow the same rules. The BLE checkpoint carries the complete tick,
+accumulator and epoch, and the first eight bytes of the CMAC. The verifier
+has one candidate for each complete field. ATT MTU limits segment the
+transfer independently of the ANT slot schedule and recovery bitmask.
+
+The [BLE carriage reference](provenance-ble-carriage.md) gives the wire
+layout, manufacturer integration and bench procedure.

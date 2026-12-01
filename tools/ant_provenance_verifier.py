@@ -101,6 +101,7 @@ class Carriage:
     k_d: int = pv.K_D
     k_c: int = pv.K_C
     k_t: int = pv.K_T
+    c64_per_tick: int = C64_PER_TICK
     bracket_widen_us: int = US_PER_TICK + 250_000      # 2 s + 0.25 s on ANT
 
     def to_obj(self) -> dict:
@@ -108,6 +109,8 @@ class Carriage:
 
 
 ANT = Carriage()
+BLE = Carriage(c64_per_tick=64,
+               bracket_widen_us=US_PER_C64 * 64 + 250_000)
 
 
 # ── Provisional verifier policy (12.5) ─────────────────────────────────────
@@ -421,6 +424,16 @@ class SessionError(ValueError):
 # ── The session ────────────────────────────────────────────────────────────
 
 
+@dataclass(frozen=True)
+class BLECheckpoint:
+    slot: int
+    t_code: int
+    tick: int
+    epoch: int
+    accumulator: int
+    tag: bytes
+
+
 class VerifierSession:
     """One verifier session with one device slot. See the module docstring.
 
@@ -444,6 +457,8 @@ class VerifierSession:
         self.p = policy or VerifierPolicy()
         self.budget = budget or EntrantBudget(self.p.R)
         self.k = carriage
+        self.c64_per_tick = carriage.c64_per_tick
+        self.us_per_tick = US_PER_C64 * self.c64_per_tick
         self.mapping = TimeMapping(self.p.drift_ppm)
 
         self.state = "new"            # new, opening, active, ended
@@ -710,7 +725,7 @@ class VerifierSession:
         """An opening or re-anchor bracket (12.2.5): the tick's boundary at
         server time no earlier than the first send less one tick plus one
         channel period, and (V1) no later than the statement's arrival."""
-        d = tick * C64_PER_TICK
+        d = tick * self.c64_per_tick
         self.mapping.add_lower(first_send - self.k.bracket_widen_us
                                - d * US_PER_C64, first_send)
         self.mapping.add_upper(arrival - d * US_PER_C64, arrival)
@@ -906,6 +921,7 @@ class VerifierSession:
         """A page 0xF5 for this session's slot, with its arrival. Returns
         the outcomes of every page judged now (a replay can judge several)."""
         page = bytes(page)
+        ble_cp = len(page) == 21 and page[0] == 1
         if self.state in ("active", "closed", "opening"):
             self._r_check(arrival)
         if self.state in ("new", "ended") or self.denied or self.clock_fault:
@@ -919,7 +935,7 @@ class VerifierSession:
             if self._hold_check(arrival):
                 return [Outcome(_page_kind(page), IGNORED,
                                 reason="the close hold has passed")]
-            if self._closed_wants(page):
+            if not ble_cp and self._closed_wants(page):
                 out = self._judge(page, arrival)
                 self._maybe_end_closed(arrival)
                 return out
@@ -975,7 +991,7 @@ class VerifierSession:
                 break
             if self.b is not None and _is_checkpoint_page(page):
                 d_hi = self.mapping.d_hi(arrival)
-                if (d_hi is not None and d_hi // C64_PER_TICK <= self.b) or \
+                if (d_hi is not None and d_hi // self.c64_per_tick <= self.b) or \
                         arrival < self.stale_before:
                     self.dropped_pages += 1
                     out.append(Outcome("checkpoint", DROPPED,
@@ -1054,7 +1070,14 @@ class VerifierSession:
         if page in self.seen_verified or page in self.seen_failed:
             return [Outcome(_page_kind(page), DUPLICATE)]
         try:
-            dec = pv.decode_session_page(page)
+            if len(page) == 21 and page[0] == 1:
+                dec = BLECheckpoint(page[1], page[2],
+                                    int.from_bytes(page[3:7], "little"),
+                                    int.from_bytes(page[7:9], "little"),
+                                    int.from_bytes(page[9:13], "little"),
+                                    page[13:21])
+            else:
+                dec = pv.decode_session_page(page)
         except pv.ReservedNoticeError:
             self._note(arrival, "reserved end_reason", page.hex())
             return [Outcome("reserved", NOT_EVALUATED,
@@ -1064,7 +1087,7 @@ class VerifierSession:
         if dec.slot != self.slot:
             return [Outcome(_page_kind(page), IGNORED,
                             reason="another slot's page")]
-        if isinstance(dec, pv.CheckpointPage):
+        if isinstance(dec, (pv.CheckpointPage, BLECheckpoint)):
             out = self._checkpoint(page, dec, arrival)
         elif dec.type == pv.NOTICE_STATE:
             out = self._state_notice(page, dec, arrival)
@@ -1159,7 +1182,7 @@ class VerifierSession:
 
     def latest_tick(self, arrival: int):
         d = self.mapping.d_hi(arrival)
-        return None if d is None else d // C64_PER_TICK
+        return None if d is None else d // self.c64_per_tick
 
     def t_candidates(self) -> list:
         """12.2.1 step 1: the T codes, outermost, in order. The confirmed
@@ -1215,7 +1238,7 @@ class VerifierSession:
             a1 = self.a_b + ((dec.accumulator_bits - self.a_b)
                              % (1 << self.k.k_a))
             a2 = a1 + (1 << self.k.k_a)
-            gap = (t - self.t_a) * C64_PER_TICK
+            gap = (t - self.t_a) * self.c64_per_tick
             accs = [a1]
             if below_bound(self.p, self.cls, a2 - self.a_b, gap):
                 accs.append(a2)
@@ -1224,12 +1247,31 @@ class VerifierSession:
                     cands.append((code, t, e, a))
         return cands, reasons, ticks, latest
 
+    def ble_checkpoint_candidates(self, dec: BLECheckpoint, arrival: int):
+        """Exact-field BLE carriage makes the pinned candidate set a singleton."""
+        latest = self.latest_tick(arrival)
+        if latest is None or dec.tick > latest:
+            return [], ["late"], [], latest
+        if dec.tick <= self.t_a or dec.tick % (1 << dec.t_code):
+            return [], ["outside its schedule"], [], latest
+        if not any(c == dec.t_code and (start is None or dec.tick >= start)
+                   and (end is None or dec.tick < end)
+                   for c, start, end in self.t_candidates()):
+            return [], ["outside its schedule"], [], latest
+        accum = self.a_b + ((dec.accumulator - self.a_b) % U32)
+        return [(dec.t_code, dec.tick, dec.epoch, accum)], [], [
+            (dec.t_code, dec.tick)], latest
+
     def _checkpoint(self, page, dec, arrival) -> Outcome:
         if self.wide(arrival):
             return self._wide(page, arrival)
         self.tighten_failed = False
-        cands, reasons, ticks, latest = self.checkpoint_candidates(dec,
-                                                                   arrival)
+        if isinstance(dec, BLECheckpoint):
+            cands, reasons, ticks, latest = self.ble_checkpoint_candidates(
+                dec, arrival)
+        else:
+            cands, reasons, ticks, latest = self.checkpoint_candidates(dec,
+                                                                       arrival)
         if "span" in reasons:
             # R75: no candidate T yields a tick and at least one candidate T
             # has reached its span: re-anchor. V13: also when another T does
@@ -1243,7 +1285,7 @@ class VerifierSession:
         # 12.2.3 two-wrap test on the real accumulator span (V5: the gap is
         # the candidate's own tick less t_A, the largest over the T codes).
         gap = max(t for _, t in ticks) - self.t_a
-        if holds_two_wraps(self.p, self.k, self.cls, gap * C64_PER_TICK):
+        if holds_two_wraps(self.p, self.k, self.cls, gap * self.c64_per_tick):
             self._reanchor(arrival, "the gap could hold two wraps")
             return self._buffer(page, arrival)
         tag = dec.tag
@@ -1251,7 +1293,9 @@ class VerifierSession:
         for code, t, e, a in cands:
             mi = pv.CheckpointInput(self.slot, t, code, a % U32, e)
             tried.append([code, t, e, a % U32])
-            if pv.ant_tag(self.keys.k_d2v, mi) == tag:
+            if ((pv.full_tag(self.keys.k_d2v, mi)[:8] == tag)
+                    if isinstance(dec, BLECheckpoint)
+                    else pv.ant_tag(self.keys.k_d2v, mi) == tag):
                 return self._checkpoint_verified(code, t, e, a, arrival,
                                                  tried)
         return Outcome("checkpoint", FAILED, len(tried), True, tried)
@@ -1266,7 +1310,7 @@ class VerifierSession:
         if width is None:
             return False
         code = min(c for c, _, _ in self.t_candidates())
-        return width >= ((1 << self.k.k_i) << code) * US_PER_TICK
+        return width >= ((1 << self.k.k_i) << code) * self.us_per_tick
 
     def _wide(self, page, arrival) -> Outcome:
         """A fresh statement changes nothing and would loop: tighten with a
@@ -1302,7 +1346,7 @@ class VerifierSession:
         self.checkpoints.append(cp)
         # 12.2.5: the tick's boundary was latched no earlier than B(t) and
         # sent after; its arrival bounds the mapping from above.
-        self.mapping.add_upper(arrival - t * US_PER_TICK, arrival)
+        self.mapping.add_upper(arrival - t * self.us_per_tick, arrival)
         self._check_mapping(arrival)
         if self.pending_t is not None:
             counter, new = self.pending_t
@@ -1335,7 +1379,7 @@ class VerifierSession:
         keepalive sent after the set T."""
         for c, d in self.echo_time.items():
             if c > counter and self.sent[c].kind == "keepalive" and \
-                    tick * C64_PER_TICK > d + (C64_PER_TICK << new):
+                    tick * self.c64_per_tick > d + (self.c64_per_tick << new):
                 return True
         return False
 
@@ -1507,7 +1551,7 @@ class VerifierSession:
             return Outcome("final", HELD,
                            reason="waits for the close's echo")
         if holds_two_wraps(self.p, self.k, self.cls,
-                           d - self.t_a * C64_PER_TICK):
+                           d - self.t_a * self.c64_per_tick):
             # R82: more than two wraps after t_A neither A1 nor A2 can be
             # the device's value: "resolution not met" for the finish,
             # never a charge.
@@ -1515,7 +1559,7 @@ class VerifierSession:
             return Outcome("final", NOT_EVALUATED,
                            reason=VERDICT_RESOLUTION)
         f = dec.fields
-        close_tick = d // C64_PER_TICK
+        close_tick = d // self.c64_per_tick
         epoch = epoch_in_window(self.epoch_base_at(close_tick),
                                 f["epoch_bits"], self.k.k_f)
         a1 = self.a_b + ((f["accumulator_bits"] - self.a_b)
@@ -1523,7 +1567,7 @@ class VerifierSession:
         a2 = a1 + (1 << self.k.k_a)
         accs = [a1]
         if below_bound(self.p, self.cls, a2 - self.a_b,
-                       d - self.t_a * C64_PER_TICK):
+                       d - self.t_a * self.c64_per_tick):
             accs.append(a2)
         tried = []
         for a in accs:
@@ -1637,7 +1681,7 @@ class VerifierSession:
             out.append("close accumulator below the last checkpoint")  # R79
         if arrival is not None:
             d_hi = self.mapping.d_hi(arrival)
-            if d_hi is not None and m.tick * C64_PER_TICK > d_hi:
+            if d_hi is not None and m.tick * self.c64_per_tick > d_hi:
                 out.append("close tick past D_hi")                  # R79
         low, high = tail.dev_norm_low, tail.dev_norm_high
         for dn in (om.settings.dev_norm, m.settings.dev_norm):      # R79
@@ -1678,8 +1722,8 @@ class VerifierSession:
 
 
 def _is_checkpoint_page(page: bytes) -> bool:
-    return len(page) == 8 and page[0] == pv.PAGE_SESSION and \
-        not page[1] & 0x80
+    return ((len(page) == 8 and page[0] == pv.PAGE_SESSION and
+             not page[1] & 0x80) or (len(page) == 21 and page[0] == 1))
 
 
 def _is_t_change_page(page: bytes) -> bool:
@@ -1704,6 +1748,8 @@ def _is_final_page(page: bytes) -> bool:
 
 
 def _page_kind(page: bytes) -> str:
+    if len(page) == 21 and page[0] == 1:
+        return "checkpoint"
     if _is_checkpoint_page(page):
         return "checkpoint"
     if len(page) == 8 and page[0] == pv.PAGE_SESSION:
@@ -1719,20 +1765,35 @@ class DeviceVerifier:
     opening statement names its slot, pages go to every opening session's
     buffer; on replay a session ignores another slot's pages at no cost."""
 
-    def __init__(self, budget: EntrantBudget):
+    def __init__(self, budget: EntrantBudget, carriage: Carriage | None = None):
         self.budget = budget
+        self.carriage = carriage
         self.sessions = []
 
     def add(self, session: VerifierSession) -> VerifierSession:
         session.budget = self.budget
+        # An explicit carriage is trusted verifier configuration, fixed for
+        # the session. Otherwise preserve the session's constructor choice.
+        if self.carriage is not None:
+            session.k = self.carriage
+            session.c64_per_tick = self.carriage.c64_per_tick
+            session.us_per_tick = US_PER_C64 * session.c64_per_tick
         self.sessions.append(session)
         return session
 
     def on_page(self, page: bytes, arrival: int) -> list:
         page = bytes(page)
-        if len(page) != 8 or page[0] != pv.PAGE_SESSION:
+        ble_cp = len(page) == 21 and page[0] == 1
+        if self.carriage is not None and self.carriage.c64_per_tick == 64 and \
+                len(page) == 8 and page[0] == pv.PAGE_SESSION and \
+                not page[1] & 0x80:
+            # A BLE relay cannot downgrade the full-field/full-tag checkpoint
+            # to the ANT 32-bit carriage encoding.
+            return [Outcome("checkpoint", NO_CANDIDATE,
+                            reason="BLE requires full semantic checkpoint")]
+        if not ble_cp and (len(page) != 8 or page[0] != pv.PAGE_SESSION):
             return []
-        slot = (page[1] >> 6) & 1
+        slot = page[1] if ble_cp else (page[1] >> 6) & 1
         live = [s for s in self.sessions
                 if s.state in ("opening", "active", "closed")
                 and not s.denied and not s.clock_fault]
