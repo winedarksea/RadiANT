@@ -16,7 +16,11 @@ rsource "../common/Kconfig.ant_api"
 # turns on here, so a build without it sees none of them.
 rsource "../common/Kconfig.prov_glue"
 
-# Preserve the SDK's 16 SMP slots and add four for provenance.
+# Zephyr's generic PSA-core default is 16 key slots (Kconfig.tf-psa-crypto,
+# which takes precedence over nrf_security's 32); a BLE build keeps that
+# whole default and adds provenance's four. SMP itself holds one or two
+# transient keys at a peak (its P-256 key pair and an AES-CMAC key), so
+# the 16 are a margin, not an SMP requirement.
 config MBEDTLS_PSA_KEY_SLOT_COUNT
 	int
 	default 20 if BT_SMP
