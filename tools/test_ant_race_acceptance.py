@@ -1946,7 +1946,7 @@ def inflate_legacy(factor, start_s, end_s):
 
 
 def crank_ride(power=None, *, finish, gun=GUN_S, tail=TAIL_S, policy=None,
-               **kw):
+               then=None, **kw):
     """A crank power meter (class 2, scored instantaneous by R160) on
     0x0B, crank events every 2 s."""
     power = power or (lambda t: 250)
@@ -1960,6 +1960,8 @@ def crank_ride(power=None, *, finish, gun=GUN_S, tail=TAIL_S, policy=None,
     def setup(w):
         make_event_driven(w.riders["A"], revolutions(
             0.0, finish + tail + 30, cadence, power), update_period_s=2.0)
+        if then is not None:
+            then(w)
     return ride([spec], gun=gun, finish=finish, setup=setup, policy=policy,
                 tail=tail)
 
@@ -2071,6 +2073,45 @@ class Pass2SpvRules(unittest.TestCase):
         self.assertIn("crank hold allowance exceeded",
                       r4["origin"]["not_scored_power_verified"])
 
+    def test_R173b_holds_over_the_allowance_at_different_lengths(self):
+        """R173 (b) (security F2 of the round-1 re-check): three isolated
+        holds over the 16 s allowance plus two pairs of adjacent smaller
+        holds, each pair over the allowance only at 32 s. Charged per
+        length (the largest length's total) that is under 2 kJ per race
+        hour; the distinct over-credit across all lengths is over it, and
+        that is what the cap is charged."""
+        w = self.held_ride()
+        r = receipt(w)
+        ivs = [iv for iv in race_intervals(r)
+               if iv["t0_us"] >= w.server.race.gun_us + 60 * srv.US]
+
+        def hold(s, iv, watts):
+            a = iv["t0_us"] + srv.US // 2
+            return set_samples(s, a, a + 2 * srv.US, watts=watts,
+                               fresh=False)
+
+        def edit(s):
+            for k in (0, 25, 50):
+                s = hold(s, ivs[k], 600)
+            for k in (75, 90):
+                s = hold(hold(s, ivs[k], 380), ivs[k + 1], 380)
+            return s
+        r2, _ = edit_feed(w, edit)
+        j = srv._Judge(w.server, w.entrant("A"), w.now)
+        forgiven = [x for x in r2["windows"] if x.get("hold_forgiven_j")]
+        per_length = max(j.disjoint_energy(
+            [x for x in forgiven if x["length"] == n], "over_allowance_j")
+            for n in {x["length"] for x in forgiven})
+        hours = 1800 / 3600
+        cap = srv.RacePolicy().crank_hold_j_per_hour
+        self.assertLess(per_length / hours, cap)
+        self.assertGreater(r2["origin"]["hold_forgiven_j"], per_length)
+        self.assertGreater(r2["origin"]["hold_forgiven_j_per_hour"], cap)
+        self.assertTrue(eligible(r2))
+        self.assertFalse(spv(r2))
+        self.assertIn("crank hold allowance exceeded",
+                      r2["origin"]["not_scored_power_verified"])
+
     def test_R164_fresh_overcredit_is_never_forgiven(self):
         w = self.held_ride()
         r = receipt(w)
@@ -2108,13 +2149,17 @@ class Pass2SpvRules(unittest.TestCase):
 
     # R161 / R168 / R169: the line schedule and the finish straddle bound.
 
-    def finish_hold(self, hold_s, drop_set_t=False, post_w=900, race_w=250):
+    def finish_hold(self, hold_s, drop_set_t=False, post_w=900, race_w=250,
+                    keep_gun_t=False, no_estimate=False):
         """The relay holds the server's close `hold_s` s from just before
         the line and drops the checkpoints after it while the rider rides
         `post_w` W past the line; the scored power just before the line
         claims 96 % of that effort (p86 generalised, the security review's
         F1). With `drop_set_t` the relay also drops every set T, so the
-        line schedule never takes effect."""
+        line schedule never takes effect. With `keep_gun_t` it drops only
+        the set T after the gun's window opens (the gun's T = 4 s stays in
+        effect to the finish); with `no_estimate` the platform gives no
+        finish estimate, so the finish window never runs."""
         fin = self.FIN
 
         def power(t):
@@ -2124,12 +2169,19 @@ class Pass2SpvRules(unittest.TestCase):
         down = {"holds": ((fin - 1, fin + hold_s),)} if hold_s else {}
         if drop_set_t:
             down["tamper"] = drop_down(lambda t, f: is_set_t(f))
+        if keep_gun_t:
+            down["tamper"] = drop_down(lambda t, f: t > GUN_S + 20 and
+                                       is_set_t(f))
+
+        def then(w):
+            if no_estimate:
+                w.at_time(GUN_S + 1, w.race.expected_finish_us.clear)
         span = 3.5
         factor = 0.96 * (span * race_w + hold_s * post_w) / (span * race_w)
         legacy = {"tamper": inflate_legacy(factor, fin - span + 0.5,
                                            fin - 0.5)} if hold_s else None
         w = crank_ride(power, finish=fin, up=up, down=down, legacy=legacy,
-                       tail=TAIL_S + hold_s + 60)
+                       tail=TAIL_S + hold_s + 60, then=then)
         return w, receipt(w)
 
     def test_R168_held_close_at_the_finish_is_not_spv(self):
@@ -2151,8 +2203,28 @@ class Pass2SpvRules(unittest.TestCase):
         w, r = self.finish_hold(0)
         bd = boundary_row(r, "finish")
         self.assertEqual(bd["bound_s"], 12.0)
+        # Every straddle row states its bound; the gun keeps the old one.
+        self.assertEqual(boundary_row(r, "start")["bound_s"],
+                         srv.RacePolicy().boundary_resolution_s)
         self.assertTrue(eligible(r))
         self.assertTrue(spv(r), r["origin"]["not_scored_power_verified"])
+
+    def test_R173a_a_kept_gun_t_bounds_the_finish_without_its_window(self):
+        """R173 (a) (security F1 of the round-1 re-check): the relay lets
+        the gun's set T = 4 s through and drops every later one, and the
+        platform gives no finish estimate, so the finish window never runs
+        and T = 4 s is still in effect at the line. The finish bound follows
+        the T in effect at the far point (12 s), not whether the window
+        ran: a close held 27 s is resolution not met (it was SPV with
+        about +25 kJ moved before the line when the bound followed the
+        window)."""
+        w, r = self.finish_hold(27, keep_gun_t=True, no_estimate=True)
+        self.assertNotIn("A", w.race.expected_finish_us)
+        bd = boundary_row(r, "finish")
+        self.assertEqual(bd["bound_s"], 12.0)
+        self.assertGreater(bd["seconds"], 12.0)
+        self.assertEqual(bd["verdict"], srv.V_RESOLUTION)
+        self.assertFalse(spv(r))
 
     def test_R168_without_the_schedule_the_old_bound_stands(self):
         """The relay dropping every set T keeps T = 16 s at the finish: the
@@ -2193,6 +2265,38 @@ class Pass2SpvRules(unittest.TestCase):
         self.assertEqual(boundary_row(r, "finish")["bound_s"], 20.0)
         self.assertTrue(eligible(r))
         self.assertTrue(spv(r), r["origin"]["not_scored_power_verified"])
+
+    # R166: the hybrid eligibility bound.
+
+    def outage_ride(self, a_s, b_s):
+        """The relay drops every checkpoint in [a_s, b_s)."""
+        up = {"tamper": drop_up(lambda t, p: a_s <= t < b_s and
+                                is_checkpoint(p))}
+        return receipt(ride([rider(up=up)], finish=self.FIN))
+
+    def test_R166_honest_outages_stay_eligible(self):
+        """A 60 s mid-race outage and a 40 s outage over the gun cost no
+        eligibility (the interval stays under the 64 s bounds)."""
+        for a_s, b_s in ((500, 560), (GUN_S - 20, GUN_S + 20)):
+            with self.subTest(outage=(a_s, b_s)):
+                r = self.outage_ride(a_s, b_s)
+                self.assertTrue(eligible(r), r["eligibility"])
+                self.assertEqual(r["eligibility"]["race"], [])
+
+    def test_R166_long_line_straddle_and_long_gaps_are_ineligible(self):
+        """Phase B residue 1-3 (p80, p84b, p86): a gun straddle over 64 s
+        is not eligible whatever the energy shows, and interior intervals
+        over the SPV interval bound count as excluded time against the
+        300 s threshold."""
+        r = self.outage_ride(GUN_S - 40, GUN_S + 40)
+        self.assertGreater(boundary_row(r, "start")["seconds"], 64)
+        self.assertIn("straddle too long at the start line",
+                      r["eligibility"]["energy"])
+        self.assertFalse(eligible(r))
+        r = self.outage_ride(300, 640)
+        self.assertGreater(r["eligibility"]["excluded_s"], 300)
+        self.assertIn("long gaps: excluded time", r["eligibility"]["race"])
+        self.assertFalse(eligible(r))
 
     # R163: under-scored windows count toward SPV, unless a neighbour pays.
 
