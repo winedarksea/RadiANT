@@ -308,17 +308,18 @@ the Matter configuration changes, NCS v3.4.0 at
 linked with 848,872 B of flash and 260,052 B of RAM. The generated Matter
 configuration passed the CI assertions. A Thread-only configure retained
 automatic startup and dataset initialization.
-[Build configuration](../archive/benchmarks/2026-11-30-l15-matter-onboarding/build-config.txt)
+[Bench record](../archive/benchmarks/2026-11-30-l15-matter-onboarding/README.md)
 
 | Acceptance step | Result |
 |---|---|
 | Clean boot and ANT transport | Fresh settings after J-Link erase and flash. The ANT VCOM answered reset, capabilities, version, and serial commands before any Thread attachment. |
 | BLE discovery | The DK opened its commissioning window and the Mac saw the Matter service UUID `FFF6`. After the failed commissioning attempt, a reset without an erase reopened the window with the same setup payload. |
-| BLE setup | The Mac Python CHIP controller did not complete PASE. A direct CoreBluetooth probe discovered the service and characteristics, then received `CBErrorDomain 8` on the Matter characteristic write. On the second flash, Apple's native Matter framework connected over BLE and timed out before PASE completed. |
-| Thread routing and live endpoint read | Pending. Bluefin's OTBR with the nRF5340 RCP was running on November 30. Its SSH address did not respond during the December 1 retest, so the attached TI kit could not be inspected or used as a BLE controller. |
-| Power cycle on an existing fabric | Pending first commissioning. |
-| Last fabric removal and recommissioning | Pending first commissioning. |
+| BLE setup | **macOS:** The Mac Python CHIP controller did not complete PASE. A direct CoreBluetooth probe discovered the service and characteristics, then received `CBErrorDomain 8` on the Matter characteristic write. On the second flash, Apple's native Matter framework connected over BLE and timed out before PASE completed; the DK logged GAP reason `0x13` (remote user terminated) about 0.8 s after connecting. The Mac had no "Bluetooth Central Matter Client Developer Mode" profile installed, which macOS requires for writes to `FFF6`. **Linux, December 1, PASS:** Bluefin's Python CHIP controller (`home-assistant-chip-core` 2025.7.0, BlueZ) used an nRF52840 Dongle running NCS v3.4.0 Zephyr `hci_usb` as its adapter. After a reset without an erase, it established PASE over BLE in 7.8 s, with BTP version 4 and 244-byte fragments. Over that session it read VID `0xFFF1`, PID `0x8000` and NetworkCommissioning FeatureMap `2` (Thread). The first two BlueZ connection attempts ended with `le-connection-abort-by-local`, and the third connected. The probe armed no fail-safe and the DK stayed uncommissioned. |
+| Thread dataset delivery and routing | **PASS (Linux).** The nRF5340 RCP's network core no longer held its `ipc_radio` image, so it was reprogrammed (code flash only; UICR APPROTECT read `0x50FA50FA` before and after) and the OTBR was started. The controller then commissioned the DK over BLE in 12–15 s: PASE, attestation against the test PAA, NOC, the Thread dataset, `ThreadNetworkEnable`, operational discovery over SRP, and `CommissioningComplete` with no errors. The DK went from DETACHED to CHILD 1.7 s after the dataset arrived and registered its off-mesh-routable address with the SRP server. The controller read the root node and the aggregator (endpoint 1) over CASE. The Mac received 4/4 IPv6 echo replies from the DK's routable address (24–35 ms) through Bluefin's advertised route. |
+| Reset on an existing fabric | **PASS.** The DK was reset without an erase, which is not a power removal. It was a Thread CHILD again 0.3 s after start, did not advertise over BLE, and served a CASE read about 25 s after the reset. |
+| Live sensor endpoint read | Pending. It needs an ANT+ strap and a `sw0` press at the bench. Both runs ended with the aggregator's parts list empty. |
+| Last fabric removal and recommissioning | **PASS.** `RemoveFabric` on the current fabric returned `kOk`. The DK deleted the fabric, rebooted, logged `Matter bridge settings cleared by factory reset`, left Thread and reopened BLE commissioning with the same setup payload. It used a new BLE address. A fresh controller store commissioned it again in 12.3 s, and it joined with a new Thread extended address. |
 
 The Matter HEX from the bench build has SHA-256
 `eeac0db35f4feefa4749167a31c6ae674c0aa719161046ef4856d6f088a4f10d`.
-[Hardware excerpts](../archive/benchmarks/2026-11-30-l15-matter-onboarding/hardware-summary.txt)
+The log excerpts are in the bench record linked above.

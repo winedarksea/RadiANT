@@ -38,17 +38,22 @@ Checks and decisions left over from work that has otherwise landed.
   gives none), and `SECURITY.md`'s documented check must be fixed.
 - [ ] **Release notes.** `publish` creates the release with no body: paste the
   `[1.3.0]` section of `CHANGELOG.md` into the GitHub release by hand.
-- [ ] **Matter onboarding and off-mesh reachability.** Define how an owner
-  opens the commissioning window on each supported board and configure
-  SLAAC for routed Thread. From a clean device, verify BLE discovery, dataset
-  delivery, attachment, and a controller read over the border router. Power
-  cycle and verify Thread reattachment and CASE with the existing fabric,
-  then remove that fabric and verify recommissioning. Use the
-  [Feather bench result](docs/g-hardware-bringup.md#feather-matter-over-thread-commissioning)
-  as the on-network reference. The
-  [nRF54L15 DK bench run](docs/g-hardware-bringup.md#nrf54l15-dk-first-time-matter-onboarding)
-  verified the generated configuration, ANT transport, and BLE discovery.
-  Acceptance resumes at BLE PASE with a working commissioner.
+- [ ] **Matter onboarding: what is left after the nRF54L15 DK run.** On
+  December 1 the
+  [nRF54L15 DK](docs/g-hardware-bringup.md#nrf54l15-dk-first-time-matter-onboarding)
+  passed BLE PASE, Thread dataset delivery, off-mesh reachability from the
+  Mac, CASE after a reset, and last-fabric removal with recommissioning. The
+  commissioner was Bluefin's Python CHIP controller over BlueZ, using the
+  nRF52840 Dongle reflashed with Zephyr `hci_usb`. Still open:
+  1. Read a live sensor endpoint: wear the strap, press `sw0`, and read
+     `Reachable` and occupancy over CASE.
+  2. Repeat the reattach check with a real power removal, not a reset.
+  3. Define how an owner opens the commissioning window on each supported
+     board. Today the window opens automatically, and only while the fabric
+     table is empty.
+  4. Optional, for a macOS commissioner: install Apple's "Bluetooth Central
+     Matter Client Developer Mode" profile. macOS rejects `FFF6` writes
+     without it, which caused the Mac failures.
 - [ ] **Matter/ANT+ coexistence with an attached Thread peer.** Repeat a
   same-rig ANT-only / Matter / ANT-only comparison with a fixed transmitter
   and RF setup. In the Matter leg measure idle Thread, commissioning and
@@ -108,6 +113,29 @@ Checks and decisions left over from work that has otherwise landed.
   frame should be dropped after a gap (a few ms at USB rates). Still a
   CHANGELOG known issue. Not measured: whether the command after the
   swallowed one is answered.
+
+# Matter bridge
+
+- [ ] **Keep a sleeping sensor reachable** (owner decision 2026-12-01, from an
+  outside review). `ant_matter_note_sample()` in
+  `apps/dongle_thread/src/matter/ant/ant_bridge.cpp` sets `Reachable=false` on
+  any stale sample, so Apple Home shows "No Response" whenever a trainer or
+  strap sleeps. Keep a bound sensor's `Reachable` true while it is quiet, and
+  let the derived endpoints carry absence (`Worn`/`Active` and occupancy
+  cleared, measured values left at their last value or set to null). Decide
+  whether anything should still report unreachable, such as a binding that has
+  stayed silent for days. Check the restored-endpoint path, which builds
+  endpoints unreachable until heard, against the same rule. Verify on a
+  controller that a sleeping sensor shows as idle, not offline.
+- [ ] **ANT+ Discovery switch** (owner decision 2026-12-01, from an outside
+  review). Add a permanent On/Off endpoint on the bridge, labelled for example
+  "ANT+ Discovery", that opens the same pairing window as a short press of
+  `sw0`, using the same window length, opt-in rule and binding path. The
+  switch turns itself off when the window closes. This lets a dongle on a
+  wall charger pair sensors from Apple Home or Home Assistant without a
+  button. Decide which fabrics' administrators may toggle it, give it a stable
+  endpoint id outside the dynamic range, and keep it out of the 16-endpoint
+  bridged quota. Measure flash and RAM against the Matter image budgets.
 
 # MPSL
 

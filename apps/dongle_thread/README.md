@@ -60,6 +60,9 @@ Use a test controller configured to trust the corresponding test PAA.
    setup code. macOS CHIP Tool needs Apple's Bluetooth Central Matter Client
    Developer Mode profile for BLE writes. A Linux host on the same LAN with
    a BlueZ adapter can run CHIP Tool built from the pinned CHIP revision.
+   The December 1 bench run used the `home-assistant-chip-core` Python
+   controller instead. Its BlueZ adapter was an nRF52840 Dongle running
+   Zephyr's `samples/bluetooth/hci_usb`.
    [CHIP Tool commissioning guide](https://project-chip.github.io/connectedhomeip-doc/development_controllers/chip-tool/chip_tool_guide.html)
    and [macOS BLE setup](https://project-chip.github.io/connectedhomeip-doc/guides/darwin.html).
 3. Once commissioning completes, put on and wake the ANT+ heart-rate strap
