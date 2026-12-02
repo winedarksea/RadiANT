@@ -8,10 +8,10 @@ Nordic's vendored bridge core, and the ANT-to-Matter glue — on
 this repository's own application with CHIP turned on inside it, which is the
 shipping arrangement.
 
-Every number below is a linker figure, a `.map` attribution, an `nm` read-back
-or a generated `.config`. Unless a section says otherwise **no board was flashed
-and no serial port was opened**; `docs/g-hardware-bringup.md` is where this image
-first ran on real hardware.
+The build measurements below come from linker figures, `.map` attributions,
+`nm` read-back and generated `.config` files. The
+[hardware bring-up](g-hardware-bringup.md) records the DK run and the
+[later Feather commissioning run](g-hardware-bringup.md#feather-matter-over-thread-commissioning).
 
 ---
 
@@ -1220,16 +1220,10 @@ they are command-line flags: `-DSB_CONFIG_NETCORE_IPC_RADIO=y`,
    non-question. **A shipping nRF52840 bridge needs an external flash chip on the
    board.** That is a BOM decision, and the one place where the nRF52840 is the
    worse part.
-4. **The nRF52840's radio backend has never been on the air.**
-   `radiant/Kconfig`'s nrf arm says so: the address arithmetic and packet
-   configuration are measured on nRF54L15 (Spike A) and the nRF52840 is
-   *predicted* to behave identically. §8.1's fix removes a whole per-grant
-   endpoint-swap layer on that part — correctly, since the registers do not exist
-   — but that reasoning has never been checked against a running nRF52840 beside
-   a second stack. There is no nRF52840 DK on this bench (the attached nRF52840
-   devices are a dongle and a Feather), so the board files in §2.3 have never
-   booted, the `timer4` choice has never been exercised, and the `uart1` pinout is
-   whatever the DK's own DTS routes.
+4. **The nRF52840 DK target in §2.3 still needs a hardware run.** The later
+   Feather run exercised the nRF52840 `timer4` backend alongside Thread and
+   Matter. The DK's `uart1` transport still needs verification on that board.
+   See the [Feather results](g-hardware-bringup.md#feather-matter-over-thread-commissioning).
 5. **Trap 5 and trap 19 are read off source, not observed** — that every
    dynamic-endpoint attribute is external storage, and that declaring
    `OccupancySensing` in the ZAP is a trap rather than a help.
@@ -1239,5 +1233,3 @@ they are command-line flags: `-DSB_CONFIG_NETCORE_IPC_RADIO=y`,
 7. **Factory reset is untouched.** Both boards put OpenThread's dataset, Matter's
    fabrics and (if `CONFIG_RADIANT_NODE_NVM_SETTINGS` is ever on) radiant's node
    identity in one settings partition.
-8. **On-air behaviour is `docs/g-hardware-bringup.md`'s subject.** Everything
-   above is a build, a symbol table and a host-independent test suite.

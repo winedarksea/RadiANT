@@ -38,6 +38,29 @@ Checks and decisions left over from work that has otherwise landed.
   gives none), and `SECURITY.md`'s documented check must be fixed.
 - [ ] **Release notes.** `publish` creates the release with no body: paste the
   `[1.3.0]` section of `CHANGELOG.md` into the GitHub release by hand.
+- [ ] **Matter onboarding and off-mesh reachability.** Define how an owner
+  opens the commissioning window on each supported board and configure
+  SLAAC for routed Thread. From a clean device, verify BLE discovery, dataset
+  delivery, attachment, and a controller read over the border router. Power
+  cycle and verify Thread reattachment and CASE with the existing fabric,
+  then remove that fabric and verify recommissioning. Use the
+  [Feather bench result](docs/g-hardware-bringup.md#feather-matter-over-thread-commissioning)
+  as the on-network reference. The
+  [nRF54L15 DK bench run](docs/g-hardware-bringup.md#nrf54l15-dk-first-time-matter-onboarding)
+  verified the generated configuration, ANT transport, and BLE discovery.
+  Acceptance resumes at BLE PASE with a working commissioner.
+- [ ] **Matter/ANT+ coexistence with an attached Thread peer.** Repeat a
+  same-rig ANT-only / Matter / ANT-only comparison with a fixed transmitter
+  and RF setup. In the Matter leg measure idle Thread, commissioning and
+  steady subscriptions. Compare ANT+ loss, jitter and MPSL gate counters.
+  The [live-strap runs](docs/g-hardware-bringup.md#ant-reception) motivate the
+  test and leave the cause open.
+- [ ] **Feather Matter firmware budget.** If UF2 Feather support is intended,
+  add a board build with a recovery path and usable startup diagnostics.
+  Measure stack and heap peaks during cold commissioning and sustained
+  subscriptions before setting flash and RAM budgets. The working
+  [bench image](docs/g-hardware-bringup.md#bench-image-and-diagnostic-sequence)
+  used reduced logging and profile coverage to fit.
 - [ ] **Matter endpoint ids, on an L15 Matter image** (sec reviews 2026-11-20,
   2026-11-21):
   1. Bind 3 sensors, unbind the newest, reboot, bind one: it must get a new id.

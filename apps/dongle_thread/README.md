@@ -28,6 +28,53 @@ and why the flags above are not optional.
 end to end, including the backend read-back that catches a silent fallback to
 the null radio. `scripts/p4_bench.ps1` flashes and captures a run.
 
+## Matter onboarding on the nRF54L15 DK
+
+Build the Matter image with the pinned NCS workspace and both configuration
+fragments:
+
+```sh
+west build --sysbuild -s apps/dongle_thread -d build/l15_matter \
+    -b nrf54l15dk/nrf54l15/cpuapp -- \
+    -DANT_RADIO=core -DRADIANT_BACKEND=nrf \
+    '-DEXTRA_CONF_FILE=thread.conf;matter.conf' \
+    -DSB_EXTRA_CONF_FILE=matter_sysbuild.conf
+```
+
+Use a disposable DK with empty settings and a fresh controller store for a
+clean bench run. The image uses the SDK's development attestation credentials.
+Use a test controller configured to trust the corresponding test PAA.
+
+1. Open the DK's log VCOM at 115200 baud before booting the bridge. Look for
+   `SetupQRCode` (the `MT:…` payload), the QR code URL, or
+   `Manual pairing code` in the Matter startup log. The ANT transport is on
+   the other VCOM.
+2. With an empty fabric table, the bridge advertises over BLE for 15 minutes.
+   Scan the QR code or enter the manual code in a Matter controller that can
+   supply the border router's active Thread dataset. For a CHIP Tool bench
+   run, use `chip-tool pairing code-thread <node-id> hex:<dataset> <setup-code>`
+   with the QR payload or manual code. Add `--storage-directory <private-dir>`
+   to each command to reuse the same controller store. Keep the dataset and
+   controller store in private bench storage. If the window expires before
+   setup finishes, power-cycle the uncommissioned bridge and use the same
+   setup code. macOS CHIP Tool needs Apple's Bluetooth Central Matter Client
+   Developer Mode profile for BLE writes. A Linux host on the same LAN with
+   a BlueZ adapter can run CHIP Tool built from the pinned CHIP revision.
+   [CHIP Tool commissioning guide](https://project-chip.github.io/connectedhomeip-doc/development_controllers/chip-tool/chip_tool_guide.html)
+   and [macOS BLE setup](https://project-chip.github.io/connectedhomeip-doc/guides/darwin.html).
+3. Once commissioning completes, put on and wake the ANT+ heart-rate strap
+   near the bridge. Briefly press Button 1 (`sw0`) to open the separate 60 s
+   ANT+ pairing window. Find the `Worn` endpoint under the bridge and read
+   its `Reachable` and `Occupancy` attributes from the LAN controller.
+4. After a power cycle, the bridge rejoins Thread with its saved dataset and
+   serves the existing fabric. To start over, remove the bridge from its
+   last Matter fabric using that fabric's administrator. With CHIP Tool,
+   run `operationalcredentials read current-fabric-index <node-id> 0` and pass
+   the result to `operationalcredentials remove-fabric <fabric-index> <node-id> 0`
+   using the same controller store. The bridge erases its Matter and Thread
+   state, reboots, and opens a new BLE window. Commission again with the
+   console code and pair the sensor if its binding needs to be recreated.
+
 ## Boards
 
 `boards/` carries the nRF54L15 DK and nRF5340 DK fragments the P4 gate runs
