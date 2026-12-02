@@ -1079,7 +1079,9 @@ jobs:
             # still produces a working build - CONFIG_CHIP is trap 1, CONFIG_BT
             # is trap 3's arrival, and the two ANT_DONGLE_MATTER symbols are
             # what decide whether radiant_matter.c is compiled at all. The
-            # mandatory-but-noisy lines (STD_CPP17, EVENTFD,
+            # onboarding settings cover the BLE window, Thread provisioning
+            # and routing, and the factory reset after the last fabric leaves.
+            # The mandatory-but-noisy lines (STD_CPP17, EVENTFD,
             # CHIP_FACTORY_DATA_NONE, MPSL_TIMESLOT_SESSION_COUNT) are NOT here:
             # each of those fails the build or a BUILD_ASSERT when wrong, so
             # asserting them would only couple this file to matter.conf's exact
@@ -1089,6 +1091,12 @@ jobs:
               CONFIG_BT=y
               CONFIG_ANT_DONGLE_MATTER=y
               CONFIG_ANT_DONGLE_MATTER_MAP=y
+              CONFIG_CHIP_ENABLE_PAIRING_AUTOSTART=y
+              CONFIG_CHIP_BLE_ADVERTISING_DURATION=15
+              CONFIG_CHIP_LAST_FABRIC_REMOVED_ERASE_AND_REBOOT=y
+              CONFIG_OPENTHREAD_MANUAL_START=y
+              # CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT is not set
+              CONFIG_OPENTHREAD_SLAAC=y
             assert_elf_symbols: |
               radiant_radio_init
               radiant_sched_tick

@@ -1,4 +1,10 @@
-# Package G: hardware bring-up, on the nRF54L15 DK
+# Package G: Matter hardware bring-up
+
+Checked by: nothing — treat as narrative.
+
+Items 1–6 record the original nRF54L15 DK session. The
+[Feather commissioning run](#feather-matter-over-thread-commissioning) below
+used an external controller and a live ANT+ strap.
 
 nRF54L15 DK, NCS v3.4.0, Matter arm (`thread.conf;matter.conf`,
 `-DANT_RADIO=core -DRADIANT_BACKEND=nrf -DSB_EXTRA_CONF_FILE=matter_sysbuild.conf`).
@@ -220,3 +226,99 @@ percentage is quoted, deliberately. The `blocked` counts across the four loaded
 runs (7, 7, 5, 4) and the two idle runs (0, 6) are the closest thing to a
 same-image-repeat variance figure this bench can honestly offer - small,
 single-digit, and not trending with load or with MED-vs-SED.
+
+## Feather Matter-over-Thread commissioning
+
+**2026-11-30, RadiANT `3d9617ec`, NCS v3.4.0 (`99553055`).** An Adafruit Feather
+nRF52840 Express ran `apps/dongle_thread` and received a live ANT+ heart-rate
+strap (`0x78`, device #8265). Bluefin ran OpenThread Border Router (OTBR) with
+an nRF5340 DK radio coprocessor over J-Link RTT. The test Thread network was
+`RadiANT-Test` on channel 25. A macOS Python CHIP controller
+(`home-assistant-chip-core` 2025.7.0) commissioned the Feather from the LAN.
+
+### Results
+
+| Check | Observed |
+|---|---|
+| Router discovery and SRP proxy | The Mac discovered Bluefin via `_meshcop._udp` and resolved a temporary service registered with the SRP server. The test service was removed afterward. |
+| Thread attachment and routing | Bluefin listed the Feather as a child. With OpenThread SLAAC enabled, the child acquired an off-mesh-routable address. The Mac received 4/4 IPv6 echo replies from that address (28.5–57.3 ms). |
+| Matter commissioning | The Mac discovered the commissionable service and completed on-network commissioning as node 42. Bluefin's SRP server registered the node's operational `_matter._tcp` service, which the Mac resolved over mDNS. |
+| Live heart rate | Endpoint 3 (`Heart Rate 8265`) reported `Reachable=true`. Its initial `FlowMeasurement.MeasuredValue` was 750, which the opt-in raw-HR mapping encodes as 75 bpm. |
+| Live derived state | `Worn` and `Active` each read as asserted. A fresh controller process established a CASE session and subscribed for 48 s. Endpoint 3 reported 81, 78, 75, 79, 83 and 86 bpm. The `At Rest` occupancy endpoint reported `0 → 1 → 0`. |
+
+The passing path used a preloaded Thread dataset and on-network Matter
+commissioning. BLE dataset delivery, post-commissioning reboot persistence,
+and fabric removal remain open. The Zone 2 and Zone 3 endpoints were present,
+with both reading `0` during the initial read.
+
+### Bench image and diagnostic sequence
+
+The scratch build targeted `adafruit_feather_nrf52840/nrf52840/uf2`. It reused
+the Feather USB/UF2 board files from `apps/dongle`, with the `core` ANT radio,
+the `nrf` backend, `thread.conf;matter.conf`, and `matter_sysbuild.conf`. A
+build with the full profile set and logging plus the raw-HR option exceeded
+the linker's Feather partition by 51,180 B of flash and 1,880 B of RAM. The
+passing image disabled logging and extra ANT+ profile decoding. It linked at
+766,368 B of flash and 257,240 B of RAM, leaving 4,904 B of linker RAM headroom.
+It enabled `CONFIG_ANT_DONGLE_MATTER_HR_PASSENGER` and the 180 s bench ANT+
+pairing window at boot.
+
+1. A scratch image that switched to the test dataset after starting Matter
+   repeatedly reset before Bluefin saw a child. The passing image selected
+   `CONFIG_OPENTHREAD_MANUAL_START=y` and disabled
+   `CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT`. It installed the active
+   dataset after OpenThread initialization and before starting Matter, then
+   enabled Thread. The scratch Matter application thread stack grew from 2 KiB
+   to 4 KiB. The run did not isolate the cause of the earlier resets.
+2. The Feather first joined with only a mesh-local address.
+   `CONFIG_OPENTHREAD_SLAAC=y` let it acquire an off-mesh-routable address
+   from Bluefin's advertised prefix. The Mac then sent a PASE request and
+   received a standalone acknowledgment. The commissioner timed out waiting
+   for the pairing response.
+3. The image had `CONFIG_CHIP_ENABLE_PAIRING_AUTOSTART` disabled. Enabling it
+   opened the uncommissioned node's Matter window at boot. The next attempt
+   discovered the node and completed PASE, attestation, fabric setup and CASE.
+   The Matter window is separate from the ANT+ sensor pairing window.
+
+### ANT+ reception
+
+`tools/ant_verify.py` received the live strap in both the prior ANT-only image
+and the lean Matter image, before the successful Thread attachment. The 1.5%
+loss limit failed in all four runs.
+
+| Image | Capture | Received / expected | Loss |
+|---|---:|---:|---:|
+| ANT-only | 45.1 s | 181 / 184 | 1.63% |
+| ANT-only | 75.1 s | 299 / 306 | 2.28% |
+| Lean Matter | 44.6 s | 155 / 182 | 14.83% |
+| Lean Matter | 59.6 s | 215 / 243 | 11.52% |
+
+The lean Matter runs also missed the jitter limit. Sensor position and RF
+conditions were uncontrolled, and the application changed its self-channel
+behavior as well as adding the second stack. Isolating the cause and measuring
+loss while attached and serving Matter require a controlled comparison. See the
+[open Matter bench work](../TODO.md#owner-steps).
+
+## nRF54L15 DK first-time Matter onboarding
+
+The November 30 and December 1, 2026 bench runs used RadiANT `3d9617ec` plus
+the Matter configuration changes, NCS v3.4.0 at
+`99553055607b2e9885fbc80ccd11fa9da81c2df0`, and CHIP at
+`1206d45da3271670e676f2371670a30154d4429e`. The nRF54L15 DK Matter image
+linked with 848,872 B of flash and 260,052 B of RAM. The generated Matter
+configuration passed the CI assertions. A Thread-only configure retained
+automatic startup and dataset initialization.
+[Build configuration](../archive/benchmarks/2026-11-30-l15-matter-onboarding/build-config.txt)
+
+| Acceptance step | Result |
+|---|---|
+| Clean boot and ANT transport | Fresh settings after J-Link erase and flash. The ANT VCOM answered reset, capabilities, version, and serial commands before any Thread attachment. |
+| BLE discovery | The DK opened its commissioning window and the Mac saw the Matter service UUID `FFF6`. After the failed commissioning attempt, a reset without an erase reopened the window with the same setup payload. |
+| BLE setup | The Mac Python CHIP controller did not complete PASE. A direct CoreBluetooth probe discovered the service and characteristics, then received `CBErrorDomain 8` on the Matter characteristic write. On the second flash, Apple's native Matter framework connected over BLE and timed out before PASE completed. |
+| Thread routing and live endpoint read | Pending. Bluefin's OTBR with the nRF5340 RCP was running on November 30. Its SSH address did not respond during the December 1 retest, so the attached TI kit could not be inspected or used as a BLE controller. |
+| Power cycle on an existing fabric | Pending first commissioning. |
+| Last fabric removal and recommissioning | Pending first commissioning. |
+
+The Matter HEX from the bench build has SHA-256
+`eeac0db35f4feefa4749167a31c6ae674c0aa719161046ef4856d6f088a4f10d`.
+[Hardware excerpts](../archive/benchmarks/2026-11-30-l15-matter-onboarding/hardware-summary.txt)

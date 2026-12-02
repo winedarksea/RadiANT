@@ -85,7 +85,7 @@ Nordic Connect SDK.
 
 | Hardware | Backend | Status |
 |---|---|---|
-| nRF52840 | `nrf` | Used on air by the RadiANT dongle on three boards. Samples build for the nRF52840 DK; the transmitter also for the Pro Micro |
+| nRF52840 | `nrf` | Used on air by the RadiANT dongle on three boards. Samples build for the nRF52840 DK; the transmitter also for the Pro Micro and NRF52840 dongle |
 | nRF54L15, nRF54LM20 | `nrf` | nRF54L15 on-air verified, including both samples on the nRF54L15 DK |
 | nRF5340 network core | `nrf` | On-air verified, with TIMER1 named by an overlay; the TIMER2 default is build-checked only |
 | TI CC13x2 / CC26x2 | `cc26xx` | On-air verified on the CC2652P. Needs the `hal_ti` module. No sample overlay |
@@ -94,7 +94,7 @@ Builds are verified on Nordic Connect SDK v3.4.0 and on stock Zephyr v4.4.0, whe
 CI compiles both samples. On-air testing has been on the Nordic Connect SDK.
 
 Sharing the radio with Bluetooth or 802.15.4 on nRF needs Nordic's MPSL
-(`CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL`), so it is only available on that SDK.
+(`CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL`), so it is only available on that SDK (for now).
 
 The nRF backend's ramp-up figures come from the datasheet and its timing
 calibration is seeded from Zephyr's per-SoC BLE chain delays, not measured with
@@ -102,6 +102,8 @@ the wired two-board trigger the HAL contract asks for. Expect timing to be
 approximately calibrated rather than exact. The header of
 [`src/radiant_radio_nrf.c`](src/radiant_radio_nrf.c) says what is measured and
 what is not.
+
+Other boards are likely possible to configure, fairly easily in the case of other nordic or TI boards, harder in the case of other manufacturers.
 
 ## What's in the module
 
