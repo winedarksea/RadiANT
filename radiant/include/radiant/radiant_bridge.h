@@ -112,7 +112,7 @@ extern "C" {
 /* struct radiant_sample::flags */
 #define RADIANT_SAMPLE_ACCUMULATING (1u << 0) /* raw is a monotone counter, not an instant */
 #define RADIANT_SAMPLE_DERIVED      (1u << 1) /* produced by a rule (section 6), not decoded */
-#define RADIANT_SAMPLE_STALE        (1u << 2) /* liveness heartbeat missed 3x its interval */
+#define RADIANT_SAMPLE_STALE        (1u << 2) /* liveness heartbeat missed 8x its interval */
 /*
  * ROTATED: this field is not on every message of its channel - it rides a page
  * the master interleaves, so its own repeat interval is the page rotation's,

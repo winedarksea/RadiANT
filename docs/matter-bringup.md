@@ -383,66 +383,66 @@ it is CHIP's singletons retained through the reference graph those two `.data`
 statics root. **The root is 24 bytes and the tree is 61 KB**, which is why
 "delete the roots" is not a strategy and "size the singletons" is.
 
-### 2.7 The On/Off Light endpoint is zero bytes of RAM, and must not be deleted
+### 2.7 Endpoint 2 is the ANT+ Discovery switch
 
-**Zero bytes today.** The whole ember attribute store is discarded.
-`attribute-storage.cpp.obj` in `libmatter-data-model.a` carries 8 213 B text /
-684 B data / 823 B bss in the archive and contributes **0 B to the final image**,
-because `emberAfEndpointConfigure()` is called from `Server::Init()`.
+**Until 2026-12-01 endpoint 2 was upstream's disabled placeholder**, an On/Off
+Light (`0x0100`) carrying `Identify, Groups, OnOff, Descriptor, Binding,
+BridgedDeviceBasicInformation, Switch, TemperatureMeasurement,
+RelativeHumidityMeasurement`. This section used to argue it had to stay as a
+"palette template" for the dynamic endpoints' clusters. That argument did not
+hold: the Pressure and Flow dynamic endpoints already worked with no ZAP
+declaration at all, because every dynamic-endpoint attribute is external
+storage served by the device class, and cluster ids come from CHIP's complete
+`Clusters.h`, not from the ZAP.
 
-**What it would be worth once `Server::Init()` runs**, read off
-`src/matter/default_zap/zap-generated/endpoint_config.h`:
+**Now** (owner decision 2026-12-01) endpoint 2 is the ANT+ Discovery switch
+(`src/matter/ant/discovery_switch.cpp`): **On/Off Plug-in Unit (`0x010A`) plus
+Bridged Node (`0x0013`), parent endpoint 1**, so the Aggregator's PartsList
+lists it and controllers show it as a switch or outlet named by NodeLabel.
+Servers: `Identify`, `Groups` (mandatory for the device type), `OnOff` (no
+Lighting feature; `Off`/`On`/`Toggle`; `OnOff` in RAM, default false),
+`Descriptor`, `Binding` (see below), and `BridgedDeviceBasicInformation` with only `NodeLabel`
+(`ANT+ Discovery`), `Reachable` (1) and `UniqueID` (`radiant-ant-discovery`),
+all in RAM. They must be RAM: an external attribute on a fixed endpoint goes to
+`BridgeManager::HandleRead()`, which knows only dynamic endpoints and fails
+the read. Removed: `Switch`, both measurement clusters, all client
+clusters and the On/Off Lighting attributes and commands.
+`CONFIG_ANT_DONGLE_MATTER_DISCOVERY_SWITCH=n` brings back the old behaviour of
+disabling the endpoint at boot (`src/matter/README.md`, patched files).
+
+**`Binding` stays**, as the endpoint's sixth server. It was the only Binding
+server in the data model, and NCS's `binding_handler.cpp` (which
+`BridgeManager::Init()` calls) links against the Binding cluster's
+`Manager` and `Table`: without it the image fails to link.
+
+Read back from the regenerated `zap-generated/endpoint_config.h`:
 
 ```
 GENERATED_ENDPOINT_TYPES  { ZAP_CLUSTER_INDEX(0), 14,  19 },   <- endpoint 0
                           { ZAP_CLUSTER_INDEX(14), 2,   0 },   <- endpoint 1, aggregator
-                          { ZAP_CLUSTER_INDEX(16), 11, 702 }   <- endpoint 2
-ATTRIBUTE_MAX_SIZE (721)             ZAP_FIXED_ENDPOINT_DATA_VERSION_COUNT 24
+                          { ZAP_CLUSTER_INDEX(16), 6,  87 }    <- endpoint 2, the switch
+ATTRIBUTE_MAX_SIZE (106)             ZAP_FIXED_ENDPOINT_DATA_VERSION_COUNT 21
 ```
 
-Endpoint 2 owns 702 of the 721 bytes of `attributeData[]` and 11 of the 24
-`DataVersion` slots, so deleting it would be worth about 702 + 44 = **746 B of
-bss**, plus ~112 B across the three `CodegenIntegration.cpp` `gServers[]` arrays
-(sized `FIXED_ENDPOINT_COUNT + dynamic` = 3 + 16, at 25-44 B a slot), plus
-`on-off-server.cpp`'s 148 B of bss. Call it **~1 KB of RAM and ~4.2 KB of flash**
-(`on-off-server.cpp` 2 621 B + `groups-server.cpp` 1 560 B of text).
+Endpoint 2's attribute data fell from 702 B to 87 B (the placeholder's
+`BridgedDeviceBasicInformation` strings dominated it) and its `DataVersion`
+slots (one per server cluster) from 9 to 6.
 
-**And it must not be deleted, because it is the bridged-device template.**
-`bridge.matter:2394` onwards, endpoint 2 declares `binding: Identify, OnOff` and
-`server: Identify, Groups, OnOff, Descriptor, Binding,
-BridgedDeviceBasicInformation, Switch, TemperatureMeasurement,
-RelativeHumidityMeasurement`. Six of those are exactly the clusters the dynamic
-endpoints expose, and they are compiled into the image **because this endpoint
-declares them** — the generated `Accessors.cpp` (126 141 B) and
-`cluster-objects.cpp` (130 572 B) are keyed on the ZAP's cluster set, not on
-which endpoint uses them. Device type `0x0100` On/Off Light is upstream's way of
-getting ZAP to accept that palette on one endpoint. The 702 bytes are not
-On/Off's either: they are dominated by `BridgedDeviceBasicInformation`'s string
-attributes (`NodeLabel`, `VendorName`, `ProductName`, `SerialNumber`…), while
-`OnOff` + `Groups` + `Switch` are a few tens of bytes between them.
+**Measured, 2026-12-02** (NCS v3.4.0, the README recipe, linker
+`Memory region / Used Size`), HEAD `d3edf322` against the same tree with the
+switch, the reachability change and the null values:
 
-**A future ZAP session must therefore do this, and not "remove endpoint 2":**
+| Board | FLASH before | after | Δ | RAM before | after | Δ |
+|---|---:|---:|---:|---:|---:|---:|
+| `nrf54l15dk/nrf54l15/cpuapp` | 848 908 B | 848 236 B | −672 B | 260 052 B | 259 300 B | −752 B |
+| `nrf52840dk/nrf52840` | 841 640 B | 841 000 B | −640 B | 251 544 B | 250 776 B | −768 B |
 
-1. **Open `src/matter/default_zap/bridge.zap` in the ZAP GUI**, which is not in
-   the `dcbdc366a1` toolchain bundle (trap 14). `zap_download.py` /
-   `zap_bootstrap.sh` under `modules/lib/matter/scripts/tools/zap/` fetch it;
-   there is no `west zap` in NCS v3.4.0.
-2. **On endpoint 2, remove only `OnOff`, `Groups` and `Switch`** (server and
-   binding). Keep the other six. **The device type will then have to change** —
-   `0x0100` no longer validates. Upstream's own answer is to leave the endpoint
-   as a template.
-3. **Do NOT add `OccupancySensing` to the ZAP** (trap 19). If it is declared,
-   `occupancy-sensor-server.cpp` compiles and its init callback runs on every
-   dynamic endpoint, calling `emberAfWriteAttribute`, which routes straight back
-   into the application's own external-storage write callback. `Occupancy`,
-   `OccupancySensorType` and `OccupancySensorTypeBitmap` are served from the
-   shadow instead.
-4. **Regenerate `.zap`, `.matter` AND `zap-generated/` together** (trap 13) and
-   re-read `FIXED_ENDPOINT_ARRAY`, `FIXED_DEVICE_TYPES`, `ATTRIBUTE_MAX_SIZE` and
-   `ZAP_FIXED_ENDPOINT_DATA_VERSION_COUNT` out of the new `endpoint_config.h`.
-   Expect `ATTRIBUTE_MAX_SIZE` to fall by a few tens of bytes, not by 702.
-
-**Budget honestly: a flash job worth ~4 KB, not a RAM job.**
+So bringing endpoint 2 alive costs nothing: dropping the placeholder's
+clusters pays for the switch with RAM to spare. The nRF54L15 now has 2 844 B of
+RAM free. (The nRF52840 figures in §2.3 are from an older tree; on this one
+the baseline is 841 640 B / 251 544 B.) Still **do not add `OccupancySensing` to the ZAP**
+(trap 19): its server's init callback runs on every dynamic endpoint and writes
+back into the application's external-storage callback.
 
 ---
 
@@ -550,12 +550,13 @@ from the `.zap`:
 
 ```
 FIXED_ENDPOINT_ARRAY  { 0x0000, 0x0001, 0x0002 }
-FIXED_DEVICE_TYPES    { 0x12, 1 }, { 0x16, 4 }, { 0x0E, 2 }, { 0x0100, 3 }
+FIXED_DEVICE_TYPES    { 0x12, 1 }, { 0x16, 4 }, { 0x0E, 2 }, { 0x13, 3 }, { 0x010A, 3 }
+FIXED_PARENT_ENDPOINTS { kInvalidEndpointId, kInvalidEndpointId, 1 }
 ```
 
 Endpoint 0 = OTA Requestor + Root Node, **endpoint 1 = Aggregator (`0x000E`)**,
-endpoint 2 = the bridged-device template of §2.7, which `BridgeManager::Init()`
-disables.
+endpoint 2 = the ANT+ Discovery switch of §2.7 (Bridged Node + On/Off Plug-in
+Unit, under the Aggregator). Dynamic endpoints start at 3 either way.
 
 ---
 
@@ -993,12 +994,31 @@ settings/ZMS store as the Matter fabric data (key prefix `radiant/bind/`,
 separate from the glue's `br/`). `CONFIG_ANT_DONGLE_PAIRING_WINDOW_AT_BOOT` is
 therefore needed once, to pair, and not on every boot of a bench image.
 
-Once a restored sensor is heard, every occupancy output it feeds posts its
-current value straight away (normally `false`: the rules announce each output
-on its first input), so a restored endpoint becomes Reachable on the sensor's
-first sample rather than at its next state change. Before 2026-11-26 an idle
-trainer had no In Use endpoint at all until it was first ridden, and a restored
-one stayed unreachable until then. An eviction also erases the strap's
+**Reachable means bound** (owner decision 2026-12-01). A bridged endpoint is
+Reachable exactly while its sensor has a binding: the bind sets it, the unbind
+clears it, and nothing else writes it. A sensor that goes quiet (a strap on the
+hook, a trainer in standby) is asleep, not gone, and Apple Home shows an
+unreachable bridged node as "No Response", so absence is carried by the values
+instead. At the liveness stale edge (8x the channel period) the rules engine
+posts every occupancy output `false`, and `radiant_matter.c` writes each
+measured row (temperature, humidity, pressure and its ScaledValue, flow) as
+`RADIANT_MATTER_VALUE_NULL`, which the device serves as the attribute's null.
+The value stays null until the next fresh sample, which the reset deadband lets
+through at once; pressure's constant `Scale` is never nulled. Before this, any
+STALE sample set Reachable false, and the rules engine's DERIVED Worn/Active=0
+sample at the same edge flipped it straight back, so reachability was
+effectively random.
+
+Restored endpoints follow the same rule. They are built unreachable, because
+their binding may not have come back, and the first flush after the restore
+turns every unclaimed one reachable whose key a bound source has; a binding
+restored later arms the same check through its bind. Its
+occupancy endpoints then read `false` and its measured endpoints null until
+the sensor is heard and adopts them. An unbind turns them unreachable again
+until the purge retires them. Once a restored sensor is heard, every occupancy
+output it feeds posts its current value straight away (normally `false`: the
+rules announce each output on its first input). Before 2026-11-26 an idle
+trainer had no In Use endpoint at all until it was first ridden. An eviction also erases the strap's
 heart-rate profile (`radiant/hrp/<uuid>`, `docs/radiant-bridge.md` §6.5), and a
 bind or unbind resets the slot's rule and liveness state, so a different
 sensor paired into the slot reports its first occupancy rather than inheriting
@@ -1019,7 +1039,7 @@ comparing before conversion would make it depend on whichever exponent a decoder
 happened to pick. The heartbeat is not optional: without one a sensor whose
 reading never changes stops writing forever, and "unchanged" becomes
 indistinguishable from "gone" to anything reading timestamps rather than
-`Reachable`. The heartbeat is checked only when a sample arrives, so it fires
+the null a stale edge writes. The heartbeat is checked only when a sample arrives, so it fires
 on streaming rows; the occupancy row is change-only and needs none, because the
 CHIP attribute holds its last value.
 

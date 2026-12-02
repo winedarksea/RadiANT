@@ -13,6 +13,18 @@ reads.
 
 ### Added
 
+- **ANT+ Discovery switch on the Matter bridge.** A permanent On/Off switch
+  on fixed endpoint 2 (On/Off Plug-in Unit under the Aggregator, named "ANT+
+  Discovery") opens the same 60 s pairing window as a short press of `sw0`,
+  so a dongle on a wall charger can pair sensors from Apple Home or Home
+  Assistant. Turning it off closes the window early, and it turns itself off
+  when the window closes. Any fabric may operate it (spec-default Operate
+  privilege). It sits outside the 16-endpoint bridged quota, and dynamic
+  endpoints still start at 3. Replacing upstream's placeholder clusters on
+  endpoint 2 leaves both Matter images smaller: nRF54L15 −672 B flash / −752 B
+  RAM, nRF52840 −640 B / −768 B. `CONFIG_ANT_DONGLE_MATTER_DISCOVERY_SWITCH`
+  (default y).
+
 - **A Pro Micro security image, `radiant_dongle_promicro_security.uf2`:** the
   crystal Pro Micro image built with `security.conf`, so a host can configure
   RadiANT's `X_AUTH`/`X_CONF` channels over `0xF1`–`0xF4` without building
@@ -50,6 +62,13 @@ reads.
 
 ### Changed
 
+- **A sleeping sensor stays reachable on the Matter bridge.** `Reachable` now
+  means bound: only a bind or an unbind changes it, so a strap on the hook or
+  a trainer in standby shows as idle rather than "No Response". At the stale
+  edge the occupancy outputs clear and measured values (temperature,
+  humidity, pressure, flow) go null until the next fresh sample. Restored
+  endpoints read reachable once their sensor's binding is back, and their
+  measured values read null until the sensor is heard.
 - **Honest rides reach "scored power verified".** The reference scorer's
   method follows the authenticated class (FE-C and the `0x0B` trainer
   accumulated with a 20 s horizon, crank meters instantaneous; FE-C
@@ -64,6 +83,12 @@ reads.
 
 ### Fixed
 
+- **Matter reachability no longer flips at random.** A STALE sample set
+  `Reachable` false, and the rules engine's Worn/Active=0 sample at the same
+  edge set it straight back to true.
+- **Host tests.** The race receipt keys integral window lengths as `"16"`, not
+  `"16.0"`, which a race acceptance test expected. `test_ant_verify`'s four
+  compat classes skip without pyusb, as the rest of the file does.
 - **FE-C provenance fetches no longer cost honest rides eligibility.** The
   race server's early RESEND names only frames already passed, RESENDs are
   paced to the device's drain, and a fetch gets 330 s (provisional): the FE-C

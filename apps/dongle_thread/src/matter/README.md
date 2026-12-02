@@ -16,7 +16,7 @@ Aggregator endpoint and the dynamic-endpoint machinery.
 | Upstream licence | `LicenseRef-Nordic-5-Clause` (the `core/` files) and Apache-2.0 (the ZAP output, which is Project CHIP's) |
 
 **Every upstream file below is byte-for-byte identical to its source, except
-the three marked PATCHED** (see the paragraphs after the list). Nothing was
+the three marked PATCHED and the regenerated data model** (see the paragraphs after the list). Nothing was
 reformatted, retagged or "tidied". If a future reader needs to diff against a
 newer NCS, the copy is a straight `Copy-Item`:
 
@@ -28,9 +28,9 @@ core/bridged_device_data_provider.{h,cpp}  <- src/core/
 core/bridge_storage_manager.h              <- src/core/, PATCHED (below)
 core/bridge_storage_manager.cpp            <- src/core/, PATCHED (below)
 core/util/bridge_util.h                    <- src/core/util/
-default_zap/bridge.zap                     <- src/default_zap/
-default_zap/bridge.matter                  <- src/default_zap/
-default_zap/zap-generated/*                <- src/default_zap/zap-generated/
+default_zap/bridge.zap                     <- src/default_zap/, EDITED (endpoint 2)
+default_zap/bridge.matter                  <- regenerated from bridge.zap
+default_zap/zap-generated/*                <- regenerated from bridge.zap
 ```
 
 **`core/bridge_storage_manager.cpp` is patched** (security review 2026-11-20
@@ -137,6 +137,14 @@ cannot be retried, so erasing there is right). Upstream note drafted in
 `archive/upstream/ncs-matter-bridge-endpoint-exists-retry.md`. Re-check on an
 NCS re-copy: drop the patch if upstream's loop stops erasing on SENTINEL.
 
+**`core/bridge_manager.cpp` is patched for the ANT+ Discovery switch**
+(2026-12-01). `Init()` disables the last fixed endpoint as a placeholder.
+With `CONFIG_ANT_DONGLE_MATTER_DISCOVERY_SWITCH=y` (the default) that call is
+compiled out, because endpoint 2 is the switch
+(`ant/discovery_switch.cpp`). `mFirstDynamicEndpointId` is still computed as
+last fixed + 1 = 3, so persisted endpoint ids do not move. Re-apply it on a
+re-copy; drop it only if the switch moves off the last fixed endpoint.
+
 **What the tests cover, and what they do not.** The counter arithmetic
 (upstream's raise and wrap guard included), the stored value's codec, the
 load classification, the unknown-mark rules and the provider bookkeeping live
@@ -235,36 +243,44 @@ regenerated automatically.
 `bridge.matter` but not in `zap-generated/endpoint_config.h` gets metadata with
 no init callback — enumerable, wrong, and no error anywhere.
 
-Therefore: `bridge.zap`, `bridge.matter` and `zap-generated/` move **together
-and unmodified**, which is how they arrived here. If the data model has to
-change, that is a ZAP-GUI job, and **the ZAP GUI is not in the `dcbdc366a1`
-toolchain bundle** (trap 14) — `modules/lib/matter/scripts/tools/zap/zap_download.py`
-fetches it and there is no `west zap` in NCS v3.4.0. Stop and set that up; do
-not hand-edit generated output.
+Therefore: `bridge.zap`, `bridge.matter` and `zap-generated/` move **together**,
+and the generated two are never hand-edited. **The ZAP tool is not in the
+toolchain bundle** (trap 14). The 2026-12-01 regeneration (endpoint 2 became
+the Discovery switch) fetched the pinned ZAP
+(`scripts/setup/zap.version`, v2025.10.23-nightly) with
+`modules/lib/matter/scripts/tools/zap/zap_download.py` from the v3.4.0
+toolchain's Python, then ran the two passes `west zap-generate` runs:
+`scripts/tools/zap/generate.py bridge.zap -t src/app/zap-templates/app-templates.json -o zap-generated`,
+then `generate.py bridge.zap -o zap-generated` (which writes `bridge.matter`),
+then `scripts/west/zap_common.py`'s post-processing. It ran in a staging copy,
+because `bridge.zap`'s relative package paths assume the file sits inside the
+NCS tree. `west zap-generate` itself also works but installs ZAP into the SDK
+tree. The local clang-format was not Pigweed's pinned one, so that
+regeneration rewrapped lines it did not change.
 
 ## The data model this ZAP describes
 
 Endpoint 0 is the Matter root node. **Endpoint 1 is the Aggregator (device type
 `0x000E`)** — `CONFIG_BRIDGE_AGGREGATOR_ENDPOINT_ID` names it and
 `BridgeManager::CreateEndpoint()` passes it as every dynamic endpoint's parent.
-Endpoint 2 is a placeholder carrying the **On/Off Light** device type
-(`0x0100`), which `BridgeManager::Init()` immediately
-`emberAfEndpointEnableDisable(..., false)`s; its only job is to tell
-`emberAfFixedEndpointCount()` where the dynamic range starts. Read back from
+Endpoint 2 is the **ANT+ Discovery switch** (2026-12-01): On/Off Plug-in Unit
+(`0x010A`) plus Bridged Node (`0x0013`), parent endpoint 1, served by
+`ant/discovery_switch.cpp` (`docs/matter-bringup.md` §2.7). It was upstream's
+disabled On/Off Light placeholder until then; `BridgeManager::Init()` still
+disables it when `CONFIG_ANT_DONGLE_MATTER_DISCOVERY_SWITCH=n` (patched files
+above). Either way it tells `emberAfFixedEndpointCount()` where the dynamic
+range starts, so dynamic endpoints begin at 3. Read back from
 `zap-generated/endpoint_config.h`:
 
 ```
 FIXED_ENDPOINT_ARRAY  { 0x0000, 0x0001, 0x0002 }
-FIXED_DEVICE_TYPES    { 0x12, 1 }, { 0x16, 4 }, { 0x0E, 2 }, { 0x0100, 3 }
+FIXED_DEVICE_TYPES    { 0x12, 1 }, { 0x16, 4 }, { 0x0E, 2 }, { 0x13, 3 }, { 0x010A, 3 }
 ```
 
 endpoint 0 = OTA Requestor (`0x12`) + Root Node (`0x16`), endpoint 1 =
-Aggregator (`0x0E`), endpoint 2 = On/Off Light (`0x0100`). **The On/Off Light
-is not a device this product has** — it is scaffolding, and its presence in the
-data model drags `on-off-server.cpp` and `groups-server.cpp` into the build. It
-is left alone because removing it needs the ZAP GUI (trap 14) and because
-`BridgeManager::Init()`'s "disable the last fixed endpoint" logic is written
-against exactly this shape.
+Aggregator (`0x0E`), endpoint 2 = Bridged Node (`0x13`) + On/Off Plug-in Unit
+(`0x010A`). Do not add a new fixed endpoint at 3: it would collide with a
+persisted dynamic endpoint id 3.
 
 **This is trap 6 in the plan, and it is now a fact rather than a prediction:**
 `radiant_matter.c`'s `RADIANT_MATTER_ENDPOINT_FIRST` is `1u`, and CHIP endpoint 1 is the

@@ -3363,7 +3363,9 @@ class _Judge:
                             "sustained excess over a %s window ending at "
                             "device time %d" % (L, q.d))
                 det = round(win["allowance_j"] + win["absorb_j"], 1)
-                key = str(L)
+                # Integral lengths key as "16", not "16.0", so the
+                # receipt reads alike whatever type T arrived as.
+                key = L if L == "ride" else "%g" % L
                 res["detectable"][key] = max(res["detectable"].get(key, 0),
                                              det)
                 res["windows"].append(win)

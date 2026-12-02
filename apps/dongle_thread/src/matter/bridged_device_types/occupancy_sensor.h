@@ -37,10 +37,9 @@
  * <app-common/zap-generated/ids/Clusters.h>, which is CHIP's complete cluster
  * list and is not filtered by the ZAP; the encoding of an external attribute
  * is driven by the EmberAfAttributeMetadata in this file. The same is true of
- * TemperatureMeasurement and RelativeHumidityMeasurement, which ARE in the ZAP
- * (they ride on endpoint 2's bridged-device cluster template - see
- * docs/matter-bringup.md) and which have no server sources in the tree
- * either way.
+ * every measurement cluster measurement_sensor.cpp serves: none is in the ZAP
+ * since endpoint 2 became the ANT+ Discovery switch (2026-12-01,
+ * docs/matter-bringup.md section 2.7), and none needs to be.
  *
  * ---------------------------------------------------------------------------
  * TRAP 16: OccupancySensorType IS A CONSTANT AND SOMEBODY HAS TO WRITE IT

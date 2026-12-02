@@ -14,11 +14,11 @@
  *     (trap 8) and a label to put in NodeLabel - and a sink is the only way
  *     radiant_bridge_binding_changed() reaches anything.
  *
- *   - STALENESS. RADIANT_SAMPLE_STALE is a per-sample flag on ANY field,
- *     including fields the Matter plane declines (heart rate is the obvious
- *     one, and on a heart-rate strap it is the field that expires first). A
- *     `want` filtered to mapped types would miss it. So this sink's want()
- *     accepts everything and its publish() reads nothing but the flags.
+ *   - THE FE-C EQUIPMENT TYPE, a field the Matter plane declines (it maps
+ *     to no cluster) but the endpoint names need. A `want` filtered to mapped
+ *     types would miss it, so this sink's want() accepts everything.
+ *     (It used to read RADIANT_SAMPLE_STALE for Reachable as well; Reachable
+ *     now follows the binding, owner decision 2026-12-01.)
  *
  * WHY IT IS C. See ant_matter.h's header comment: RADIANT_SINK_DEFINE() is
  * STRUCT_SECTION_ITERABLE plus a designated initialiser, and neither is

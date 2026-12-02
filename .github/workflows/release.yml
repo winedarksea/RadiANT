@@ -1078,7 +1078,9 @@ jobs:
             # Deliberately short. Every line here is a symbol whose WRONG value
             # still produces a working build - CONFIG_CHIP is trap 1, CONFIG_BT
             # is trap 3's arrival, and the two ANT_DONGLE_MATTER symbols are
-            # what decide whether radiant_matter.c is compiled at all. The
+            # what decide whether radiant_matter.c is compiled at all.
+            # DISCOVERY_SWITCH decides whether endpoint 2 is the ANT+ Discovery
+            # switch or a disabled placeholder; both build. The
             # onboarding settings cover the BLE window, Thread provisioning
             # and routing, and the factory reset after the last fabric leaves.
             # The mandatory-but-noisy lines (STD_CPP17, EVENTFD,
@@ -1091,6 +1093,7 @@ jobs:
               CONFIG_BT=y
               CONFIG_ANT_DONGLE_MATTER=y
               CONFIG_ANT_DONGLE_MATTER_MAP=y
+              CONFIG_ANT_DONGLE_MATTER_DISCOVERY_SWITCH=y
               CONFIG_CHIP_ENABLE_PAIRING_AUTOSTART=y
               CONFIG_CHIP_BLE_ADVERTISING_DURATION=15
               CONFIG_CHIP_LAST_FABRIC_REMOVED_ERASE_AND_REBOOT=y
@@ -1106,12 +1109,13 @@ jobs:
               radiant_matter_sink
             # FOUR, not three, and the fourth is the one that is easy to lose.
             # radiant_matter.c's sink carries the VALUES; src/matter/ant/
-            # ant_matter_sink.c carries the BINDINGS and RADIANT_SAMPLE_STALE,
-            # because radiant_matter.c passes NULL for binding_changed and its
-            # want() is filtered to mapped field types. An image that linked
-            # the first and dropped the second would publish measurements to
-            # endpoints that never got created and would never mark a sensor
-            # unreachable - and every other check in this row would stay green.
+            # ant_matter_sink.c carries the BINDINGS and the FE-C equipment
+            # type, because radiant_matter.c passes NULL for binding_changed and
+            # its want() is filtered to mapped field types. An image that
+            # linked the first and dropped the second would publish
+            # measurements to endpoints that never got created and would never
+            # mark a sensor reachable or unbound - and every other check in
+            # this row would stay green.
             assert_sink_names: |
               radiant_liveness_sink
               radiant_matter_glue_sink

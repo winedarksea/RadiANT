@@ -117,6 +117,9 @@ static struct radiant_sample mk(uint32_t source, uint8_t field_id,
 	return s;
 }
 
+/* Defined with the deadband tests below; the stale-null tests use it too. */
+static void post_drain(const struct radiant_sample *s);
+
 /* ---------------------------------------------------------------------------
  * The table itself
  * ---------------------------------------------------------------------------
@@ -429,21 +432,111 @@ ZTEST(radiant_matter, test_a_heart_rate_binding_shows_three_and_a_power_meter_on
 		      (unsigned int)radiant_matter_endpoint_count());
 }
 
-ZTEST(radiant_matter, test_a_stale_sample_is_still_written)
+ZTEST(radiant_matter, test_a_stale_measured_sample_writes_null)
 {
 	struct radiant_sample s;
+	int64_t v = 0;
 
-	/* Matter has no "this value is old" on these clusters. Not writing
-	 * leaves the last good value in place, indistinguishable from a live
-	 * sensor - worse than writing the value we have. Staleness belongs in
-	 * reachability. */
+	/* Owner decision 2026-12-01. Reachable now means bound, so a sleeping
+	 * sensor stays reachable and the VALUE has to say it is no longer to be
+	 * believed: these clusters have no "old value" flag, but MeasuredValue
+	 * is nullable. The liveness burst re-posts the last value with STALE. */
 	s = mk(5u, 0u, RADIANT_FIELD_HUMIDITY, 400, -1);
 	s.flags = RADIANT_SAMPLE_STALE;
 	radiant_bridge_post(&s);
 	radiant_bridge_drain();
 
 	zassert_equal(last.writes, 1u);
-	zassert_equal(last.value, 4000);
+	zassert_equal(last.attribute, RADIANT_MATTER_ATTR_MEASURED_VALUE);
+	zassert_equal(last.value, RADIANT_MATTER_VALUE_NULL, "%lld", (long long)last.value);
+
+	/* Pressure: MeasuredValue and ScaledValue go null, the constant Scale
+	 * is not written again (it was written once, at creation). */
+	s = mk(9u, 0u, RADIANT_FIELD_PRESSURE, 101325, 0);
+	post_drain(&s);
+	zassert_equal(find_write(RADIANT_MATTER_CLUSTER_PRESSURE_MEASUREMENT, RADIANT_MATTER_ATTR_SCALE,
+				 NULL, NULL),
+		      1);
+
+	memset(writes, 0, sizeof(writes));
+	n_writes = 0u;
+	s.flags = RADIANT_SAMPLE_STALE;
+	s.t_us = 2000u;
+	post_drain(&s);
+
+	zassert_equal(n_writes, 2u, "got %u", (unsigned int)n_writes);
+	zassert_equal(find_write(RADIANT_MATTER_CLUSTER_PRESSURE_MEASUREMENT,
+				 RADIANT_MATTER_ATTR_MEASURED_VALUE, &v, NULL),
+		      1);
+	zassert_equal(v, RADIANT_MATTER_VALUE_NULL);
+	zassert_equal(find_write(RADIANT_MATTER_CLUSTER_PRESSURE_MEASUREMENT,
+				 RADIANT_MATTER_ATTR_SCALED_VALUE, &v, NULL),
+		      1);
+	zassert_equal(v, RADIANT_MATTER_VALUE_NULL);
+	zassert_equal(find_write(RADIANT_MATTER_CLUSTER_PRESSURE_MEASUREMENT, RADIANT_MATTER_ATTR_SCALE,
+				 NULL, NULL),
+		      0, "Scale was rewritten by a stale sample");
+}
+
+ZTEST(radiant_matter, test_occupancy_and_derived_rows_are_not_nulled)
+{
+	struct radiant_sample s;
+
+	/* The rules engine forces its outputs false at the stale edge; a
+	 * stale occupancy sample is written as it stands, never as null. */
+	s = mk(1u, 0u, RADIANT_FIELD_OCCUPANCY, 0, 0);
+	s.flags = RADIANT_SAMPLE_DERIVED | RADIANT_SAMPLE_STALE;
+	post_drain(&s);
+
+	zassert_equal(find_write(RADIANT_MATTER_CLUSTER_OCCUPANCY_SENSING,
+				 RADIANT_MATTER_ATTR_OCCUPANCY, NULL, NULL),
+		      1);
+	zassert_equal(last.cluster, RADIANT_MATTER_CLUSTER_OCCUPANCY_SENSING);
+	zassert_equal(last.value, 0, "%lld", (long long)last.value);
+
+	s = mk(2u, 0u, RADIANT_FIELD_OCCUPANCY, 1, 0);
+	s.flags = RADIANT_SAMPLE_STALE;
+	post_drain(&s);
+	zassert_equal(last.value, 1, "%lld", (long long)last.value);
+
+	for (uint32_t i = 0u; i < n_writes; i++) {
+		zassert_not_equal(writes[i].value, RADIANT_MATTER_VALUE_NULL, "write %u nulled",
+				  (unsigned int)i);
+	}
+}
+
+ZTEST(radiant_matter, test_the_first_fresh_sample_after_stale_republishes_despite_the_deadband)
+{
+	struct radiant_sample s;
+
+	/* 25.00 C, written. */
+	s = mk(10u, 0u, RADIANT_FIELD_TEMPERATURE, 29815, -2);
+	s.t_us = 1000000u;
+	post_drain(&s);
+	zassert_equal(last.writes, 1u);
+	zassert_equal(last.value, 2500);
+
+	/* Asleep: null. */
+	s.flags = RADIANT_SAMPLE_STALE;
+	s.t_us = 2000000u;
+	post_drain(&s);
+	zassert_equal(last.writes, 2u);
+	zassert_equal(last.value, RADIANT_MATTER_VALUE_NULL);
+
+	/* Awake again with the SAME reading, inside the deadband of the value
+	 * before the null and long before the heartbeat. It must be written:
+	 * the attribute holds null, not 25.00 C. */
+	s.flags = 0u;
+	s.t_us = 3000000u;
+	post_drain(&s);
+	zassert_equal(last.writes, 3u);
+	zassert_equal(last.value, 2500);
+
+	/* And the deadband is back in force after it. */
+	s = mk(10u, 0u, RADIANT_FIELD_TEMPERATURE, 29825, -2);
+	s.t_us = 4000000u;
+	post_drain(&s);
+	zassert_equal(last.writes, 3u);
 }
 
 /* ---------------------------------------------------------------------------

@@ -66,9 +66,13 @@ Use a test controller configured to trust the corresponding test PAA.
    [CHIP Tool commissioning guide](https://project-chip.github.io/connectedhomeip-doc/development_controllers/chip-tool/chip_tool_guide.html)
    and [macOS BLE setup](https://project-chip.github.io/connectedhomeip-doc/guides/darwin.html).
 3. Once commissioning completes, put on and wake the ANT+ heart-rate strap
-   near the bridge. Briefly press Button 1 (`sw0`) to open the separate 60 s
-   ANT+ pairing window. Find the `Worn` endpoint under the bridge and read
-   its `Reachable` and `Occupancy` attributes from the LAN controller.
+   near the bridge. Briefly press Button 1 (`sw0`), or turn on the bridge's
+   `ANT+ Discovery` switch (On/Off on endpoint 2) from the controller, to
+   open the separate 60 s ANT+ pairing window. The switch turns itself off
+   when the window closes. Find the `Worn` endpoint under the bridge and
+   read its `Reachable` and `Occupancy` attributes from the LAN controller.
+   `Reachable` stays true while the strap is paired, even when it sleeps;
+   `Occupancy` goes to 0 and any measured value reads null instead.
 4. After a power cycle, the bridge rejoins Thread with its saved dataset and
    serves the existing fabric. To start over, remove the bridge from its
    last Matter fabric using that fabric's administrator. With CHIP Tool,

@@ -568,6 +568,36 @@ template <class T> int RestoredToPurgeForKey(const T *restored, size_t count, si
 }
 
 /*
+ * REACHABLE MEANS BOUND (owner decision 2026-12-01). A sensor that is asleep
+ * is still the user's sensor, so a restored endpoint nobody has claimed yet
+ * reads Reachable exactly when some bound source has its key: the sensor's
+ * binding came back at boot (src/binding_store.c), and the first sample will
+ * adopt the endpoint. An endpoint whose binding is gone stays unreachable
+ * until it is purged, collected, or the sensor is paired again.
+ *
+ * True when `uniqueID` parses (either form) and its key is one of the
+ * `boundCount` keys. An unparseable id, a null id or a null key list is
+ * false. Whether the entry is used or claimed is the caller's business: a
+ * claimed entry's reachability follows its row.
+ */
+inline bool RestoredReachable(const char *uniqueID, const uint64_t *boundKeys, size_t boundCount)
+{
+	uint64_t key;
+	uint8_t fieldId;
+	bool derived;
+
+	if (boundKeys == nullptr || !UniqueId::Parse(uniqueID, &key, &fieldId, &derived)) {
+		return false;
+	}
+	for (size_t i = 0; i < boundCount; i++) {
+		if (boundKeys[i] == key) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
  * The keys of sources unbound since the last flush, whose unclaimed restored
  * entries the flush retires (RestoredToPurgeForKey). Written under
  * ant_bridge.cpp's shadow lock by the unbind (self-channel thread), drained by

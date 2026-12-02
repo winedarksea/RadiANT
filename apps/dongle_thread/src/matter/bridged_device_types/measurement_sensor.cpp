@@ -22,9 +22,9 @@ using namespace Nrf;
 /* ── Temperature Measurement (0x0402) ───────────────────────────────────── */
 
 DECLARE_DYNAMIC_ATTRIBUTE_LIST_BEGIN(tempSensorAttrs)
-DECLARE_DYNAMIC_ATTRIBUTE(Clusters::TemperatureMeasurement::Attributes::MeasuredValue::Id, INT16S, 2, 0),
-	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::TemperatureMeasurement::Attributes::MinMeasuredValue::Id, INT16S, 2, 0),
-	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::TemperatureMeasurement::Attributes::MaxMeasuredValue::Id, INT16S, 2, 0),
+DECLARE_DYNAMIC_ATTRIBUTE(Clusters::TemperatureMeasurement::Attributes::MeasuredValue::Id, INT16S, 2, ZAP_ATTRIBUTE_MASK(NULLABLE)),
+	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::TemperatureMeasurement::Attributes::MinMeasuredValue::Id, INT16S, 2, ZAP_ATTRIBUTE_MASK(NULLABLE)),
+	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::TemperatureMeasurement::Attributes::MaxMeasuredValue::Id, INT16S, 2, ZAP_ATTRIBUTE_MASK(NULLABLE)),
 	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::TemperatureMeasurement::Attributes::FeatureMap::Id, BITMAP32, 4, 0),
 	DECLARE_DYNAMIC_ATTRIBUTE_LIST_END();
 
@@ -48,11 +48,11 @@ static constexpr EmberAfDeviceType kBridgedTempDeviceTypes[] = {
 /* ── Relative Humidity Measurement (0x0405) ─────────────────────────────── */
 
 DECLARE_DYNAMIC_ATTRIBUTE_LIST_BEGIN(humiSensorAttrs)
-DECLARE_DYNAMIC_ATTRIBUTE(Clusters::RelativeHumidityMeasurement::Attributes::MeasuredValue::Id, INT16U, 2, 0),
+DECLARE_DYNAMIC_ATTRIBUTE(Clusters::RelativeHumidityMeasurement::Attributes::MeasuredValue::Id, INT16U, 2, ZAP_ATTRIBUTE_MASK(NULLABLE)),
 	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::RelativeHumidityMeasurement::Attributes::MinMeasuredValue::Id, INT16U, 2,
-				  0),
+				  ZAP_ATTRIBUTE_MASK(NULLABLE)),
 	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::RelativeHumidityMeasurement::Attributes::MaxMeasuredValue::Id, INT16U, 2,
-				  0),
+				  ZAP_ATTRIBUTE_MASK(NULLABLE)),
 	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::RelativeHumidityMeasurement::Attributes::FeatureMap::Id, BITMAP32, 4, 0),
 	DECLARE_DYNAMIC_ATTRIBUTE_LIST_END();
 
@@ -76,12 +76,12 @@ static constexpr EmberAfDeviceType kBridgedHumidityDeviceTypes[] = {
 /* ── Pressure Measurement (0x0403) ──────────────────────────────────────── */
 
 DECLARE_DYNAMIC_ATTRIBUTE_LIST_BEGIN(pressureSensorAttrs)
-DECLARE_DYNAMIC_ATTRIBUTE(Clusters::PressureMeasurement::Attributes::MeasuredValue::Id, INT16S, 2, 0),
-	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::PressureMeasurement::Attributes::MinMeasuredValue::Id, INT16S, 2, 0),
-	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::PressureMeasurement::Attributes::MaxMeasuredValue::Id, INT16S, 2, 0),
-	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::PressureMeasurement::Attributes::ScaledValue::Id, INT16S, 2, 0),
-	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::PressureMeasurement::Attributes::MinScaledValue::Id, INT16S, 2, 0),
-	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::PressureMeasurement::Attributes::MaxScaledValue::Id, INT16S, 2, 0),
+DECLARE_DYNAMIC_ATTRIBUTE(Clusters::PressureMeasurement::Attributes::MeasuredValue::Id, INT16S, 2, ZAP_ATTRIBUTE_MASK(NULLABLE)),
+	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::PressureMeasurement::Attributes::MinMeasuredValue::Id, INT16S, 2, ZAP_ATTRIBUTE_MASK(NULLABLE)),
+	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::PressureMeasurement::Attributes::MaxMeasuredValue::Id, INT16S, 2, ZAP_ATTRIBUTE_MASK(NULLABLE)),
+	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::PressureMeasurement::Attributes::ScaledValue::Id, INT16S, 2, ZAP_ATTRIBUTE_MASK(NULLABLE)),
+	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::PressureMeasurement::Attributes::MinScaledValue::Id, INT16S, 2, ZAP_ATTRIBUTE_MASK(NULLABLE)),
+	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::PressureMeasurement::Attributes::MaxScaledValue::Id, INT16S, 2, ZAP_ATTRIBUTE_MASK(NULLABLE)),
 	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::PressureMeasurement::Attributes::Scale::Id, INT8S, 1, 0),
 	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::PressureMeasurement::Attributes::FeatureMap::Id, BITMAP32, 4, 0),
 	DECLARE_DYNAMIC_ATTRIBUTE_LIST_END();
@@ -108,9 +108,9 @@ static constexpr EmberAfDeviceType kBridgedPressureDeviceTypes[] = {
 /* MeasuredValue, Min and Max only: Tolerance is optional and there is no
  * honest tolerance for a mislabelled quantity. All three are int16u. */
 DECLARE_DYNAMIC_ATTRIBUTE_LIST_BEGIN(flowSensorAttrs)
-DECLARE_DYNAMIC_ATTRIBUTE(Clusters::FlowMeasurement::Attributes::MeasuredValue::Id, INT16U, 2, 0),
-	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::FlowMeasurement::Attributes::MinMeasuredValue::Id, INT16U, 2, 0),
-	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::FlowMeasurement::Attributes::MaxMeasuredValue::Id, INT16U, 2, 0),
+DECLARE_DYNAMIC_ATTRIBUTE(Clusters::FlowMeasurement::Attributes::MeasuredValue::Id, INT16U, 2, ZAP_ATTRIBUTE_MASK(NULLABLE)),
+	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::FlowMeasurement::Attributes::MinMeasuredValue::Id, INT16U, 2, ZAP_ATTRIBUTE_MASK(NULLABLE)),
+	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::FlowMeasurement::Attributes::MaxMeasuredValue::Id, INT16U, 2, ZAP_ATTRIBUTE_MASK(NULLABLE)),
 	DECLARE_DYNAMIC_ATTRIBUTE(Clusters::FlowMeasurement::Attributes::FeatureMap::Id, BITMAP32, 4, 0),
 	DECLARE_DYNAMIC_ATTRIBUTE_LIST_END();
 
@@ -131,6 +131,24 @@ static constexpr EmberAfDeviceType kBridgedFlowDeviceTypes[] = {
 };
 
 /* ── The class ──────────────────────────────────────────────────────────── */
+
+/*
+ * THE NULLS (owner decision 2026-12-01). MeasuredValue (and pressure's
+ * ScaledValue) is nullable in every one of these clusters, and the ember
+ * metadata above says so, so the two bytes copied out by HandleRead*() are
+ * read as null when they hold the type's null: 0x8000 for an int16s, 0xFFFF
+ * for an int16u. A value starts null - a restored endpoint nobody has heard
+ * since boot has no reading - and goes null again whenever radiant_matter.c
+ * writes RadiantMatter::kValueNull, at its sensor's stale edge.
+ * Min/MaxMeasuredValue are nullable in the spec too and are marked so, but
+ * are constants here and never null.
+ */
+namespace
+{
+constexpr int16_t kNullInt16s = INT16_MIN;			   /* 0x8000 */
+constexpr int16_t kNullInt16uBits = static_cast<int16_t>(0xFFFF); /* int16u null, as stored */
+constexpr uint16_t kNullInt16u = UINT16_MAX;
+} /* namespace */
 
 MeasurementSensorDevice::MeasurementSensorDevice(uint16_t deviceType, const char *uniqueID, const char *nodeLabel)
 	: RadiantMatter::RadiantBridgedDevice(uniqueID, nodeLabel), mDeviceType(deviceType)
@@ -192,6 +210,11 @@ MeasurementSensorDevice::MeasurementSensorDevice(uint16_t deviceType, const char
 		/* mEp stays null. See the header: CreateEndpoint() rejects it. */
 		return;
 	}
+
+	/* Null until heard; see THE NULLS above. Humidity is the int16u one. */
+	mMeasuredValue = (deviceType == RadiantMatter::kDeviceTypeHumiditySensor) ? kNullInt16uBits : kNullInt16s;
+	mScaledValue = kNullInt16s;
+	mFlowMeasuredValue = kNullInt16u;
 
 	mDataVersion = static_cast<DataVersion *>(chip::Platform::MemoryAlloc(sizeof(DataVersion) * mDataVersionSize));
 }
@@ -323,11 +346,22 @@ CHIP_ERROR MeasurementSensorDevice::HandleAttributeChange(chip::ClusterId cluste
 		return HandleWriteDeviceBasicInformation(clusterId, attributeId, data, dataSize);
 	}
 
+	/* The null, BEFORE the narrowing, which would refuse it: INT64_MIN fits
+	 * no attribute (radiant_bridged_device.h's IsNull()). Only the
+	 * per-sample values go null, never Scale. */
+	const bool isNull = IsNull(data, dataSize);
+
 	/* Flow's MeasuredValue is a nullable int16u: 0xFFFF is null, so the
 	 * largest storable reading is 0xFFFE. Refused, not clamped. */
 	if (clusterId == Clusters::FlowMeasurement::Id) {
-		if (attributeId != Clusters::FlowMeasurement::Attributes::MeasuredValue::Id ||
-		    !Narrow(data, dataSize, 0, UINT16_MAX - 1, v)) {
+		if (attributeId != Clusters::FlowMeasurement::Attributes::MeasuredValue::Id) {
+			return CHIP_ERROR_INVALID_ARGUMENT;
+		}
+		if (isNull) {
+			mFlowMeasuredValue = kNullInt16u;
+			return CHIP_NO_ERROR;
+		}
+		if (!Narrow(data, dataSize, 0, UINT16_MAX - 1, v)) {
 			return CHIP_ERROR_INVALID_ARGUMENT;
 		}
 		mFlowMeasuredValue = static_cast<uint16_t>(v);
@@ -336,7 +370,7 @@ CHIP_ERROR MeasurementSensorDevice::HandleAttributeChange(chip::ClusterId cluste
 
 	if (clusterId == Clusters::PressureMeasurement::Id &&
 	    attributeId == Clusters::PressureMeasurement::Attributes::Scale::Id) {
-		if (!Narrow(data, dataSize, INT8_MIN, INT8_MAX, v)) {
+		if (isNull || !Narrow(data, dataSize, INT8_MIN, INT8_MAX, v)) {
 			return CHIP_ERROR_INVALID_ARGUMENT;
 		}
 		mScale = static_cast<int8_t>(v);
@@ -356,7 +390,12 @@ CHIP_ERROR MeasurementSensorDevice::HandleAttributeChange(chip::ClusterId cluste
 	 */
 	const bool isUnsigned = (mDeviceType == RadiantMatter::kDeviceTypeHumiditySensor);
 
-	if (!Narrow(data, dataSize, isUnsigned ? 0 : INT16_MIN, isUnsigned ? UINT16_MAX : INT16_MAX, v)) {
+	/* Each type's null is excluded from its range: 0x8000 for int16s,
+	 * 0xFFFF for int16u, so no reading can be stored as null. */
+	if (isNull) {
+		v = isUnsigned ? kNullInt16uBits : kNullInt16s;
+	} else if (!Narrow(data, dataSize, isUnsigned ? 0 : INT16_MIN + 1, isUnsigned ? UINT16_MAX - 1 : INT16_MAX,
+			   v)) {
 		return CHIP_ERROR_INVALID_ARGUMENT;
 	}
 
@@ -368,7 +407,7 @@ CHIP_ERROR MeasurementSensorDevice::HandleAttributeChange(chip::ClusterId cluste
 	}
 	if (clusterId == Clusters::PressureMeasurement::Id &&
 	    attributeId == Clusters::PressureMeasurement::Attributes::ScaledValue::Id) {
-		mScaledValue = static_cast<int16_t>(v);
+		mScaledValue = isNull ? kNullInt16s : static_cast<int16_t>(v);
 		return CHIP_NO_ERROR;
 	}
 

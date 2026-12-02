@@ -954,6 +954,7 @@ class SealedTelemetryDescriptor(unittest.TestCase):
                          summary["violations"]["first"])
 
 
+@unittest.skipIf(ant_verify is None, "pyusb is not installed")
 class TestCompatTierIILateWindow(unittest.TestCase):
     """A tag due on message 119 or 120 is owed past them (radiant_sec_compat.c,
     COMPAT_WIN_EXTRA): a window may hold N-1, N or N+1 covered messages."""
@@ -990,6 +991,7 @@ class TestCompatTierIILateWindow(unittest.TestCase):
                                  ant_verify.ATTEST_LOST)
 
 
+@unittest.skipIf(ant_verify is None, "pyusb is not installed")
 class TestCompatTierIIReplayFloor(unittest.TestCase):
     """Tier II's replay floor and its 32-bit window index (radiant_sec_compat.c
     rx_t2_last, review 2026-11-13 item 8)."""
@@ -1056,6 +1058,7 @@ class TestCompatTierIIReplayFloor(unittest.TestCase):
         self.assertEqual(v.summary()["tier_ii"]["replays"], 1)
 
 
+@unittest.skipIf(ant_verify is None, "pyusb is not installed")
 class TestCompatTierIAuthenticatedFloor(unittest.TestCase):
     """Tier I's replay floor moves only on a VERIFIED page, as rx_t1_last in
     radiant_sec_compat.c rx_tier1() (review 2026-11-17 item 6). Arrival
@@ -1163,6 +1166,7 @@ class TestCompatTierIAuthenticatedFloor(unittest.TestCase):
                          ant_verify.ATTEST_UNVERIFIED)
 
 
+@unittest.skipIf(ant_verify is None, "pyusb is not installed")
 class TestCompatTierICounterWrap(unittest.TestCase):
     """The 16-bit Tier I counter wraps after 65536 intervals and the wrap
     advances the epoch by 1 on both sides (docs/radiant-security.md 3.5). As

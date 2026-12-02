@@ -16,6 +16,11 @@ nRF52840 Dongle over DFU.
 
 Checks and decisions left over from work that has otherwise landed.
 
+- [ ] **Matter in Apple Home and Home Assistant** (2026-12-02). Multi-admin
+  the bridge into both: open a commissioning window from the Bluefin
+  controller. Confirm that a sleeping sensor shows idle, not "No Response",
+  and that "ANT+ Discovery" appears as a switch or outlet and pairs a sensor.
+
 - [ ] **Release workflow.** One `workflow_dispatch` run of `release.yml` before
   the next tag. It is the first real Linux run of the pinned nrfutil bootstrap
   and of the hash-locked Matter gate install (sec review 2026-11-20 item 8,
@@ -116,26 +121,16 @@ Checks and decisions left over from work that has otherwise landed.
 
 # Matter bridge
 
-- [ ] **Keep a sleeping sensor reachable** (owner decision 2026-12-01, from an
-  outside review). `ant_matter_note_sample()` in
-  `apps/dongle_thread/src/matter/ant/ant_bridge.cpp` sets `Reachable=false` on
-  any stale sample, so Apple Home shows "No Response" whenever a trainer or
-  strap sleeps. Keep a bound sensor's `Reachable` true while it is quiet, and
-  let the derived endpoints carry absence (`Worn`/`Active` and occupancy
-  cleared, measured values left at their last value or set to null). Decide
-  whether anything should still report unreachable, such as a binding that has
-  stayed silent for days. Check the restored-endpoint path, which builds
-  endpoints unreachable until heard, against the same rule. Verify on a
-  controller that a sleeping sensor shows as idle, not offline.
-- [ ] **ANT+ Discovery switch** (owner decision 2026-12-01, from an outside
-  review). Add a permanent On/Off endpoint on the bridge, labelled for example
-  "ANT+ Discovery", that opens the same pairing window as a short press of
-  `sw0`, using the same window length, opt-in rule and binding path. The
-  switch turns itself off when the window closes. This lets a dongle on a
-  wall charger pair sensors from Apple Home or Home Assistant without a
-  button. Decide which fabrics' administrators may toggle it, give it a stable
-  endpoint id outside the dynamic range, and keep it out of the 16-endpoint
-  bridged quota. Measure flash and RAM against the Matter image budgets.
+- [ ] **Bench checks for the reachability change and the Discovery switch**
+  (2026-12-02). The switch is verified on the nRF54L15 DK from the Bluefin
+  controller (`l15_commission.py switch-test`): On opens the 60 s window, the
+  switch reports false at expiry, and Off closes the window early. Still to
+  run by hand: a `sw0` press reports OnOff true, then false; pair the HR strap
+  through the switch (Worn appears, Reachable true, Occupancy 1); take it off
+  (Reachable stays true, Occupancy 0 about 2 s after STALE); reboot with it off
+  (restored endpoints Reachable true, Occupancy 0, measured values null); a
+  long-press unbind removes the endpoints. `l15_commission.py subscribe`
+  covers all of these attributes.
 
 # MPSL
 
