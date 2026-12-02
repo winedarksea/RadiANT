@@ -42,7 +42,8 @@
  * KERNEL-FREE, like the codecs beside it: no lock, no clock, no thread. Every
  * instant is an argument in counts of the device's one 32,768 Hz clock (the
  * clock the measurement updates are timed on, apps/common/node_clock.h), and
- * C64 = count >> 9, tick = C64 >> 7 = count >> 16. THE CALLER SERIALISES
+ * C64 = count >> 9. The tick is C64 >> 7 for ANT and C64 >> 6 for the
+ * BLE provenance carriage. THE CALLER SERIALISES
  * every call on one instance (apps/common/prov_glue.c does it with a
  * spinlock, because the update hook, the transmit path, the worker's
  * manifest and the shell reach it from four threads).
@@ -78,7 +79,7 @@ extern "C" {
 #define RADIANT_PROFILE_PROV_FIRMWARE_BYTES 8u
 #define RADIANT_PROFILE_PROV_CHANNEL_BYTES  4u
 
-/* 12.1.8: one tick boundary every 128 C64 steps of 512 counts. */
+/* 12.1.8: by default one tick boundary every 128 C64 steps of 512 counts. */
 #define RADIANT_PROFILE_PROV_TICK_COUNTS    65536u
 /* Ruling R77: a calibration request within 10 s of the last calibration the
  * device performed performs none (it is answered with the stored result). */
@@ -109,7 +110,9 @@ extern "C" {
  * another. */
 #define RADIANT_PROFILE_PROV_VARIANT_TRAINER     1u
 #define RADIANT_PROFILE_PROV_VARIANT_POWER_METER 2u
-#define RADIANT_PROFILE_PROV_VARIANT_TREADMILL   3u  /* reserved (package 9) */
+#define RADIANT_PROFILE_PROV_VARIANT_TREADMILL   3u  /* apps/treadmill (package 9) */
+#define RADIANT_PROFILE_PROV_VARIANT_SCALE       4u  /* apps/scale */
+#define RADIANT_PROFILE_PROV_VARIANT_SMART_TRAINER 5u  /* apps/smart_trainer */
 
 /* Manifest offsets (12.1.5). */
 #define RADIANT_PROFILE_PROV_MAN_CLASS      0u
@@ -142,19 +145,44 @@ extern "C" {
 #define RADIANT_PROFILE_PROV_CLASS_TRAINER     1u
 #define RADIANT_PROFILE_PROV_CLASS_POWER_METER 2u
 #define RADIANT_PROFILE_PROV_CLASS_TREADMILL   3u
+#define RADIANT_PROFILE_PROV_CLASS_SCALE       4u
 
-/* Measurement sources (12.1.4) the simulators use. */
+/* Measurement sources (12.1.4) the simulators and the treadmill use. */
 #define RADIANT_PROFILE_PROV_SOURCE_TRAINER_MEASURED 1u
 #define RADIANT_PROFILE_PROV_SOURCE_TRAINER_MODELLED 2u
 #define RADIANT_PROFILE_PROV_SOURCE_CRANK_SINGLE     4u
 #define RADIANT_PROFILE_PROV_SOURCE_RELAYED          8u
+#define RADIANT_PROFILE_PROV_SOURCE_TREADMILL_BELT   9u  /* belt measured */
+#define RADIANT_PROFILE_PROV_SOURCE_TREADMILL_MOTOR  10u /* modelled from the motor command */
+#define RADIANT_PROFILE_PROV_SOURCE_SCALE_SIMULATED 11u
 
-/* Vouch bits (12.1.4). Bits 5..7 are reserved and never set by a v1 device. */
+/* Weight scale settings (class 4, manifest bytes 31..53). */
+#define RADIANT_PROFILE_PROV_SCALE_SET_REQUEST_TICK 0u /* u32 C64 */
+#define RADIANT_PROFILE_PROV_SCALE_SET_COUNTER       4u /* u32 since boot */
+#define RADIANT_PROFILE_PROV_SCALE_SET_ZERO_TICK     8u /* u32 C64 */
+#define RADIANT_PROFILE_PROV_SCALE_SET_STABILITY     12u /* u16 C64 */
+#define RADIANT_PROFILE_PROV_SCALE_SET_FLAGS         14u
+#define RADIANT_PROFILE_PROV_SCALE_SET_CAL_METHOD    15u
+#define RADIANT_PROFILE_PROV_SCALE_SET_CAL_AGE       16u /* u16 */
+#define RADIANT_PROFILE_PROV_SCALE_SET_RESOLUTION    18u
+#define RADIANT_PROFILE_PROV_SCALE_SET_EMPTY         19u /* manifest byte 50 */
+#define RADIANT_PROFILE_PROV_SCALE_SET_EPOCH         20u /* manifest bytes 51..52 */
+#define RADIANT_PROFILE_PROV_SCALE_SET_RESERVED       22u /* manifest byte 53 */
+#define RADIANT_PROFILE_PROV_SCALE_SETTINGS_BYTES    23u
+#define RADIANT_PROFILE_PROV_SCALE_WEIGHT_COMPUTING  0xFFFEu
+#define RADIANT_PROFILE_PROV_SCALE_WEIGHT_FAILED     0xFFFFu
+#define RADIANT_PROFILE_PROV_SCALE_F_UNLOADED_BETWEEN 0x01u
+#define RADIANT_PROFILE_PROV_SCALE_F_ZEROED_UNLOADED  0x02u
+#define RADIANT_PROFILE_PROV_SCALE_F_LOADED_TARE      0x04u
+
+/* Vouch bits (12.1.4). Bits 6..7 are reserved. Bit 5 is defined for class 4
+ * only, so VOUCH_DEFINED (the classes 1..3 mask) leaves it out. */
 #define RADIANT_PROFILE_PROV_VOUCH_SIMULATED  0x01u
 #define RADIANT_PROFILE_PROV_VOUCH_UNDECLARED 0x02u
 #define RADIANT_PROFILE_PROV_VOUCH_DEV_NORM   0x04u
 #define RADIANT_PROFILE_PROV_VOUCH_CAL_RANGE  0x08u
 #define RADIANT_PROFILE_PROV_VOUCH_FAULT      0x10u
+#define RADIANT_PROFILE_PROV_VOUCH_LOADED_TARE 0x20u /* class 4, loaded zero */
 #define RADIANT_PROFILE_PROV_VOUCH_DEFINED    0x1Fu
 
 /* Sentinels (12.1.5): unavailable is never zero. */
@@ -238,7 +266,7 @@ struct radiant_profile_prov_cfg {
 	 * 0x8000 | boots since it (saturating at 0x7FFE), or 0xFFFF when there
 	 * is none or it was kept in RAM only. */
 	uint16_t cal_age_boot;
-	/* U, the nominal update period (12.1.8), in counts: 1 .. 65536 (2 s). */
+	/* U, the nominal update period (12.1.8), in counts, at most one tick. */
 	uint32_t update_period;
 	uint8_t  firmware[RADIANT_PROFILE_PROV_FIRMWARE_BYTES]; /* 12.1.5 */
 	uint8_t  sibling[RADIANT_PROFILE_PROV_CHANNEL_BYTES];   /* zero: none */
@@ -246,6 +274,7 @@ struct radiant_profile_prov_cfg {
 	 * bit 0, simulated), and a source no change can move. */
 	uint8_t  vouch_floor;
 	bool     source_fixed;
+	bool     one_second_ticks;  /* BLE carriage, with the ANT cadence by default */
 };
 
 /* One latched boundary: tick n, E(B(n)) and the manifest state, taken in
@@ -305,6 +334,7 @@ struct radiant_profile_prov_hooks {
 struct radiant_profile_prov {
 	/* Constant for the boot. */
 	uint8_t  cls;
+	uint8_t  tick_shift;
 	uint32_t update_period;
 	uint8_t  firmware[RADIANT_PROFILE_PROV_FIRMWARE_BYTES];
 	uint8_t  sibling[RADIANT_PROFILE_PROV_CHANNEL_BYTES];
@@ -448,7 +478,7 @@ void radiant_profile_prov_settings_event(struct radiant_profile_prov *p, uint64_
 /*
  * The close's latch (12.1.8 "Close", 12.1.11), for the session layer: latch
  * every crossed boundary with no wait, then the manifest in effect at `now`
- * (tick = C64 >> 7, accumulator E(now) from the updates processed so far,
+ * (tick = floor(C64 / C64 steps per tick), accumulator E(now) from updates so far,
  * settings, vouch and epoch including every change applied before now;
  * counters zero), the device time C64 mod 2^32 and that accumulator.
  * -EIO when faulted, nothing written.

@@ -76,26 +76,44 @@ static void settle(void)
 
 /* A factory-fresh device to ACTIVE: first boot generates the key, the
  * certificate is written with the radio quiet, and the reboot finds both. */
-static void boot_active(uint8_t permitted)
+static void boot_active_type(uint8_t permitted, uint8_t equipment)
 {
 	uint8_t pub[33];
 
 	fake_nvm_wipe();
 	zassert_equal(radiant_node_provenance_init(), RADIANT_SEC_PROV_UNPROVISIONED);
 	zassert_ok(radiant_node_provenance_pubkey(pub));
-	pt_cert(cert_held, pub, permitted, 1u);
+	pt_cert(cert_held, pub, permitted, equipment);
 	zassert_ok(radiant_node_provenance_cert_replace(cert_held));
 	fake_nvm_reboot();
 	zassert_equal(radiant_node_provenance_init(), RADIANT_SEC_PROV_ACTIVE);
+}
+
+static void boot_active(uint8_t permitted)
+{
+	boot_active_type(permitted, 1u);
 }
 
 static int serve(uint8_t floor_t, uint8_t budget16)
 {
 	struct radiant_sec_prov_serve_cfg cfg;
 
+	memset(&cfg, 0, sizeof(cfg));
 	memcpy(cfg.channel_id, chan_bp, 4u);
 	cfg.floor_t = floor_t;
 	cfg.budget16 = budget16;
+	return radiant_node_provenance_serve(PT_CH, &cfg, manifest_fn, NULL);
+}
+
+static int serve_stateless_scale(void)
+{
+	struct radiant_sec_prov_serve_cfg cfg;
+
+	memset(&cfg, 0, sizeof(cfg));
+	memcpy(cfg.channel_id, (const uint8_t[]){0x34u, 0x12u, 0x77u, 5u}, 4u);
+	cfg.floor_t = 0u;
+	cfg.budget16 = 9u;
+	/* Omit no_sessions: device type 0x77 is intrinsically stateless. */
 	return radiant_node_provenance_serve(PT_CH, &cfg, manifest_fn, NULL);
 }
 
@@ -179,6 +197,29 @@ ZTEST(provenance, test_first_boot_generates_the_key_and_writes_atk_synchronously
 	fake_nvm_reboot();
 	zassert_equal(radiant_node_provenance_init(), RADIANT_SEC_PROV_UNPROVISIONED);
 	zassert_equal(fake_prov_crypto_keygens(), 1u, "a second boot re-rolled the key");
+}
+
+ZTEST(provenance, test_scale_rejects_open_and_session_ctl_without_session_state)
+{
+	uint8_t f[8];
+	uint32_t n;
+
+	radiant_node_provenance_quiesce();
+	boot_active_type(0x04u, 4u);
+	zassert_ok(serve_stateless_scale());
+	pt_frame(f, 0u, 16u, RADIANT_SEC_PROV_OP_OPEN_SESSION, 4u, NULL);
+	zassert_true(pt_send(f));
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2], 0u));
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_FREE);
+	/* One status per interval (R56/R60): without this wait the second
+	 * refusal is suppressed by the limit, not by the scale rule. */
+	k_sleep(K_SECONDS(CONFIG_RADIANT_SEC_PROVENANCE_STATUS_INTERVAL_S));
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_SESSION_CTL, 5u, NULL);
+	zassert_true(pt_send(f));
+	n = drain_all();
+	zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2], 0u));
+	zassert_equal(radiant_sec_prov_slot_state(0u), RADIANT_SEC_PROV_SLOT_FREE);
 }
 
 ZTEST(provenance, test_the_boot_counter_advances_at_every_active_boot)
@@ -806,6 +847,56 @@ ZTEST(provenance, test_the_request_frame_bucket_drops_a_flood_but_never_session_
 	zassert_equal(a.ctl_dropped, b.ctl_dropped + 1u);
 	(void)drain_all();
 }
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+/* 12.7: a Bluetooth request is one charge to the request-frame bucket (four
+ * tokens for a multi-frame request, one otherwise, session control free).
+ * Charged per synthesised ANT frame, a 16-frame OPEN arriving in one instant
+ * overran the burst and was dropped mid-reassembly with no status (bench
+ * 2026-12-01: the session never opened). */
+ZTEST(provenance, test_ble_request_is_one_bucket_charge)
+{
+	struct radiant_sec_prov_stats a;
+	struct radiant_sec_prov_stats b;
+	uint8_t f[8];
+	uint8_t body[80] = { 0 };
+
+	BUILD_ASSERT(CONFIG_RADIANT_SEC_PROVENANCE_REQ_BURST >= 8,
+		     "the case needs room for four spare tokens");
+	/* Leave four tokens: the OPEN's 16 frames charged one by one would
+	 * need sixteen. */
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 1u, NULL);
+	for (uint32_t i = 0u; i < CONFIG_RADIANT_SEC_PROVENANCE_REQ_BURST - 4u; i++) {
+		(void)pt_send(f);
+	}
+	radiant_sec_prov_get_stats(&a);
+	zassert_equal(radiant_node_provenance_ble_request(RADIANT_SEC_PROV_OP_OPEN_SESSION,
+							  2u, body, 80u),
+		      RADIANT_SEC_OK);
+	radiant_sec_prov_get_stats(&b);
+	zassert_equal(b.frames_dropped, a.frames_dropped, "no synthesised frame dropped");
+	zassert_equal(b.frames_in - a.frames_in, 16u, "all 16 frames reached the parser");
+
+	/* The bucket is empty: the next request is refused whole, and the
+	 * caller is told (the GATT write fails) instead of a silent drop. */
+	zassert_equal(radiant_node_provenance_ble_request(RADIANT_SEC_PROV_OP_GET_CERT,
+							  3u, body, 5u),
+		      RADIANT_SEC_EAGAIN);
+	radiant_sec_prov_get_stats(&a);
+	zassert_equal(a.frames_in, b.frames_in);
+	zassert_equal(a.frames_dropped, b.frames_dropped + 1u);
+
+	/* Session control is never charged, so a close is never refused
+	 * (12.3.10). */
+	zassert_equal(radiant_node_provenance_ble_request(RADIANT_SEC_PROV_OP_SESSION_CTL,
+							  4u, body, 5u),
+		      RADIANT_SEC_OK);
+	radiant_sec_prov_get_stats(&b);
+	zassert_equal(b.frames_in, a.frames_in + 1u);
+	zassert_equal(b.frames_dropped, a.frames_dropped);
+	(void)drain_all();
+}
+#endif
 
 /* ── Sessions ────────────────────────────────────────────────────────── */
 

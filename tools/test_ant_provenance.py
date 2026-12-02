@@ -179,7 +179,6 @@ class TestCertificate(unittest.TestCase):
             "profile bit 3": dict(profiles=0b1001),
             "empty profile set": dict(profiles=0),
             "equipment 0": dict(equipment_type=0),
-            "equipment 4 (weight scale)": dict(equipment_type=4),
             "equipment 5": dict(equipment_type=5),
             "issuer key id length": dict(issuer_key_id=bytes(7)),
             "uncompressed prefix": dict(public_key=b"\x04" + bytes(32)),
@@ -189,11 +188,12 @@ class TestCertificate(unittest.TestCase):
             with self.subTest(case=name), self.assertRaises(MalformedError):
                 make_cert(**kw)
         for name, kw in {"batch hw revision": dict(hw_revision=1),
-                         "batch equipment 4": dict(equipment_type=4),
                          "batch equipment 9": dict(equipment_type=9)}.items():
             with self.subTest(case=name), self.assertRaises(MalformedError):
                 make_batch(**kw)
         make_batch(equipment_type=0, model=0)       # 0 = any, accepted
+        self.assertEqual(make_cert(equipment_type=4, profiles=0x04)
+                         .equipment_type, pv.CLASS_WEIGHT_SCALE)
 
     def test_off_curve_and_wrong_length_decode(self):
         raw = bytearray(CERT.encode())
@@ -1278,15 +1278,21 @@ class TestRegistryRule(unittest.TestCase):
         return problems.items
 
     def good(self, device_type):
+        if device_type == 0x77:
+            return [(device_type, "0xF6", "RadiANT provenance request and response")]
         return [(device_type, "0xF5", "RadiANT provenance session page"),
                 (device_type, "0xF6", "RadiANT provenance request and response")]
 
     def test_good_rows_pass(self):
-        self.assertEqual(self.run_rule(self.good(0x0B) + self.good(0x11)), [])
+        self.assertEqual(self.run_rule(self.good(0x0B) + self.good(0x11)
+                                       + self.good(0x77)), [])
+        self.assertEqual(self.run_rule(self.good(0x0B) + self.good(0x11)
+                                       + [(0x77, "0xF6", "RadiANT provenance request and response")]), [])
         self.assertEqual(self.run_rule([(0x11, "0xF5-0xF6",
                                          "RadiANT provenance pages"),
                                         (0x0B, "0xF5-0xF6",
-                                         "RadiANT provenance pages")]), [])
+                                         "RadiANT provenance pages")]
+                                       + self.good(0x77)), [])
         self.assertEqual(self.run_rule([]), [])
         self.assertEqual(self.run_rule([(0x78, "0x70", "RadiANT compat beacon")]),
                          [])
@@ -1304,17 +1310,18 @@ class TestRegistryRule(unittest.TestCase):
                             for p in problems), problems)
 
     def test_untokened_provenance_page_fails(self):
-        rows = self.good(0x0B) + self.good(0x11)
+        rows = self.good(0x0B) + self.good(0x11) + self.good(0x77)
         rows[3] = (0x11, "0xF6", "Vendor private page")
         problems = self.run_rule(rows)
         self.assertTrue(any("must carry the token" in p for p in problems),
                         problems)
         # 0xF6 on a type that is not a provenance carrier is not policed.
         self.assertEqual(self.run_rule(self.good(0x0B) + self.good(0x11)
+                                       + self.good(0x77)
                                        + [(0x1E, "0xF6", "Vendor page")]), [])
 
     def test_other_types_fail(self):
-        problems = self.run_rule(self.good(0x77))
+        problems = self.run_rule(self.good(0x7E))
         self.assertTrue(any("v1 serves provenance only" in p
                             for p in problems), problems)
 

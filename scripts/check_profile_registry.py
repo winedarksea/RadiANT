@@ -1339,8 +1339,9 @@ PROVENANCE_PAGES = frozenset(PROVENANCE_PAGE_BASE | sub
 # Device types whose byte 0 carries a page-change toggle in bit 7 (heart rate
 # and the legacy speed and cadence sensors); 0x79 has no page byte.
 TOGGLE_PAGE_TYPES = frozenset({0x78, 0x7A, 0x7B})
-# v1 serves provenance on these only; 0x77 (weight scale) is milestone 2.
-PROVENANCE_V1_TYPES = frozenset({0x0B, 0x11})
+PROVENANCE_V1_ALLOCATIONS = {0x0B: PROVENANCE_PAGES,
+                            0x11: PROVENANCE_PAGES,
+                            0x77: frozenset({0xF6})}
 PROVENANCE_MODULE = REPO / "tools" / "ant_provenance.py"
 PROVENANCE_MODULE_CONSTANTS = (
     ("DOM_PROVENANCE", PROVENANCE_DOM_BYTE),
@@ -1353,7 +1354,7 @@ PROVENANCE_MODULE_CONSTANTS = (
 
 def check_provenance_allocation(per_type_rows, problems, path=REGISTRY) -> None:
     """Every `RadiANT provenance` row: range, non-toggle type, v1 type, and
-    exactly the two pages on every type that has any."""
+    the exact page allocation for each type."""
     claimed = {}
     for device_type, rows in sorted(per_type_rows.items()):
         for row in rows:
@@ -1361,7 +1362,7 @@ def check_provenance_allocation(per_type_rows, problems, path=REGISTRY) -> None:
                 # A provenance page number on a provenance type must carry
                 # the token, or renaming the row would escape every check.
                 kind, values = parse_page_cell(row.get("page"))
-                if device_type in PROVENANCE_V1_TYPES and \
+                if device_type in PROVENANCE_V1_ALLOCATIONS and \
                         set(values) & PROVENANCE_PAGES:
                     problems.add(path, row.line,
                                  "page %s on device type 0x%02X is a "
@@ -1376,13 +1377,13 @@ def check_provenance_allocation(per_type_rows, problems, path=REGISTRY) -> None:
                              "has no 8-bit page number (a page-change toggle "
                              "in bit 7, or no page byte); provenance pages "
                              "need a non-toggle device type" % device_type)
-            elif device_type not in PROVENANCE_V1_TYPES:
+            elif device_type not in PROVENANCE_V1_ALLOCATIONS:
                 problems.add(path, row.line,
                              "provenance page on device type 0x%02X; v1 "
                              "serves provenance only on %s"
                              % (device_type, ", ".join(
                                  "0x%02X" % t
-                                 for t in sorted(PROVENANCE_V1_TYPES))))
+                                 for t in PROVENANCE_V1_ALLOCATIONS)))
             kind, values = parse_page_cell(row.get("page"))
             if kind not in ("single", "range"):
                 problems.add(path, row.line,
@@ -1398,22 +1399,20 @@ def check_provenance_allocation(per_type_rows, problems, path=REGISTRY) -> None:
                              % (outside[0], low, high))
             claimed.setdefault(device_type, set()).update(values)
     if claimed:
-        # 12.3.1: the same two numbers on 0x11 and 0x0B, so a receiver has
-        # one rule. Zero rows anywhere is the only other acceptable state.
-        for device_type in sorted(PROVENANCE_V1_TYPES - set(claimed)):
+        for device_type in sorted(PROVENANCE_V1_ALLOCATIONS.keys() - claimed.keys()):
             problems.add(path, 0,
                          "device type 0x%02X has no provenance page rows; "
-                         "section 12.3.1 puts 0xF5 and 0xF6 on both 0x0B and "
-                         "0x11" % device_type)
+                         "see section 12.3.1" % device_type)
     for device_type, values in sorted(claimed.items()):
-        if values != PROVENANCE_PAGES:
+        expected = PROVENANCE_V1_ALLOCATIONS.get(device_type)
+        if expected is not None and values != expected:
             problems.add(path, 0,
                          "device type 0x%02X claims provenance pages %s; the "
-                         "allocation is exactly %s (0xF0 | subtype 5 and 6)"
+                         "allocation is exactly %s"
                          % (device_type,
                             ", ".join("0x%02X" % v for v in sorted(values)),
                             ", ".join("0x%02X" % v
-                                      for v in sorted(PROVENANCE_PAGES))))
+                                      for v in sorted(expected))))
 
 
 def check_provenance_constants(problems) -> None:

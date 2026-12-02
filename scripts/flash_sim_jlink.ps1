@@ -39,6 +39,16 @@
 .PARAMETER Speed
     SWD clock in kHz.
 
+.PARAMETER ReadbackPath
+    Instead of flashing, save the whole application-core flash (nRF54L15:
+    1524 KB of RRAM from 0x0) to this .bin, behind the same guard, and leave
+    the board running. Restore it later with -HexPath <that .bin>: a .bin is
+    programmed at address 0 (loadbin). Take one before borrowing a board whose
+    image is not on disk.
+
+.PARAMETER ReadbackBytes
+    How much to save with -ReadbackPath. Default 0x17D000 (nRF54L15 RRAM).
+
 .PARAMETER Serial
     Probe serial number, for when more than one J-Link is attached. With two
     DKs on the bench J-Link cannot choose and fails every command with
@@ -50,6 +60,8 @@
     .\scripts\flash_sim_jlink.ps1
     .\scripts\flash_sim_jlink.ps1 -HexPath build\sim_l15\merged.hex
     .\scripts\flash_sim_jlink.ps1 -HexPath build\l15dbg\merged.hex -Serial 001057737173
+    .\scripts\flash_sim_jlink.ps1 -ReadbackPath build\l15_backup.bin -Serial 1057737173
+    .\scripts\flash_sim_jlink.ps1 -HexPath build\l15_backup.bin -Serial 1057737173
 
 .NOTES
     Afterwards the simulator logs on the DK's first VCOM (COM7 here) and
@@ -63,12 +75,18 @@ param(
     [string]$Device = 'nRF54L15_M33',
     [int]$Speed = 4000,
     [string]$Serial,
-    [switch]$Erase
+    [switch]$Erase,
+    [string]$ReadbackPath,
+    [int]$ReadbackBytes = 0x17D000
 )
 
 $ErrorActionPreference = 'Stop'
 
-if (-not $HexPath) {
+if ($ReadbackPath) {
+    if ($HexPath -or $Erase) {
+        throw "-ReadbackPath reads the board; it takes neither -HexPath nor -Erase."
+    }
+} elseif (-not $HexPath) {
     # sysbuild writes merged.hex at the top of the build directory and
     # zephyr.hex one level further in. merged.hex is the one to program: it
     # carries every image sysbuild produced, not just the application.
@@ -94,10 +112,12 @@ No merged.hex found under $buildRoot for a sim build. Build first:
     Write-Host "Using newest image: $HexPath"
 }
 
-if (-not (Test-Path $HexPath)) {
-    throw "No image at $HexPath. Build first (see README.md)."
+if (-not $ReadbackPath) {
+    if (-not (Test-Path $HexPath)) {
+        throw "No image at $HexPath. Build first (see README.md)."
+    }
+    $HexPath = (Resolve-Path $HexPath).Path
 }
-$HexPath = (Resolve-Path $HexPath).Path
 
 if (-not (Test-Path $JLinkExe)) {
     throw @"
@@ -141,17 +161,34 @@ if ($Erase) {
     $lines += 'erase'
 }
 
-$lines += @(
-    "loadfile $HexPath",
-    'r',
-    'g',
-    'q'
-)
+if ($ReadbackPath) {
+    $ReadbackPath = [System.IO.Path]::GetFullPath($ReadbackPath)
+    $lines += @(
+        ('savebin {0} 0x0 0x{1:X}' -f $ReadbackPath, $ReadbackBytes),
+        'r',
+        'g',
+        'q'
+    )
+} elseif ($HexPath -like '*.bin') {
+    # A readback (above) restores at address 0.
+    $lines += @("loadbin $HexPath 0x0", 'r', 'g', 'q')
+} else {
+    $lines += @(
+        "loadfile $HexPath",
+        'r',
+        'g',
+        'q'
+    )
+}
 
 Set-Content -Path $script -Value $lines -Encoding ascii
 
-$sizeKb = [math]::Round((Get-Item $HexPath).Length / 1KB, 1)
-Write-Host "Flashing $HexPath ($sizeKb KB) to $Device at $Speed kHz"
+if ($ReadbackPath) {
+    Write-Host ('Reading 0x{0:X} bytes of {1} into {2}' -f $ReadbackBytes, $Device, $ReadbackPath)
+} else {
+    $sizeKb = [math]::Round((Get-Item $HexPath).Length / 1KB, 1)
+    Write-Host "Flashing $HexPath ($sizeKb KB) to $Device at $Speed kHz"
+}
 
 & $JLinkExe -NoGui 1 -CommanderScript $script
 $code = $LASTEXITCODE
@@ -167,6 +204,14 @@ If it reported a firmware update, the probe is now in its bootloader
 replugged. That should not happen - the script disables the auto-update - but
 it is what the symptom looks like.
 "@
+}
+
+if ($ReadbackPath) {
+    if (-not (Test-Path $ReadbackPath) -or (Get-Item $ReadbackPath).Length -ne $ReadbackBytes) {
+        throw "J-Link exited 0 but $ReadbackPath is missing or short; read the J-Link lines above."
+    }
+    Write-Host "Saved $ReadbackPath; the board was reset and is running."
+    return
 }
 
 Write-Host ''

@@ -107,6 +107,7 @@ struct radiant_sec_prov_session_port {
 			   void *user);
 	int (*close_latch)(uint8_t man[RADIANT_SEC_PROV_MANIFEST_BYTES], uint32_t *device_time,
 			   uint32_t *acc, void *user);
+	bool one_second_ticks; /* Bluetooth carriage grid; false keeps ANT's 2 s tick */
 	void *user;
 };
 

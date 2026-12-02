@@ -6,6 +6,9 @@
         --serial N [--batch "demo batch"] [--model M] [--hw-rev R]
         [--profiles 0x03] [--equipment 1] [--assurance 0]
         [--issue-date YYYY-MM-DD]
+    # Development 0x77 scale certificate (demo batch grants profile bit 2):
+    python tools/ant_provenance_provision.py issue --device-pub <hex>
+        --serial N --equipment 4 --profiles 0x04
     python tools/ant_provenance_provision.py reissue --cert <hex> --batch NAME
         [--issue-date YYYY-MM-DD]
     python tools/ant_provenance_provision.py revoke --signer NAME --sequence N

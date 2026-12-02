@@ -91,6 +91,38 @@ west flash
 | `hr_rx.conf` | The ANT+ heart-rate slave (layer it on top of `ble.conf`) |
 | `fec_only.conf` | **One** ANT+ master. The coexistence fallback — see §7 |
 | `source_custom.conf` | No source at all: the integrator's starting point |
+| `provision.conf` | Device provenance (opt-in, below). FE-C only: it turns SDM off |
+
+### Device provenance (opt-in)
+
+The treadmill signs belt distance as provenance class 3 (time and distance,
+`docs/radiant-security.md` section 12) when built with `provision.conf`. It is
+**opt-in**: no preset turns it on.
+
+- **FE-C only.** A provenance manifest's sibling field can name only a `0x0B`
+  or `0x11` channel, and the SDM master is `0x7C`, so `provision.conf` turns
+  SDM off and the build refuses provenance with SDM (R149). The cost: anything
+  that pairs only with a foot pod (Zwift Run, most watches) does not see this
+  image. An SDM sibling is reserved for Milestone 2.
+- **BLE is allowed.** `provision.conf` combines with `dual.conf` and a product
+  identity (FTMS and RSC over BLE). Provenance and SMP share PSA's key store;
+  a BLE build has 20 key slots (Zephyr's generic 16 plus provenance's 4), and
+  the build refuses fewer. Measured, `dual.conf;provision.conf` against
+  `dual.conf` (both with the test identity): +55,392 B flash / +13,036 B RAM on
+  nRF54L15, +56,856 B / +13,236 B on nRF52840, slightly under provenance's own
+  cost because the delta also drops SDM.
+- **What it signs.** The simulator's source is 10 (modelled from the motor
+  command), so it signs reported-speed kind 2 (R153), with vouch bit 0
+  ("simulated source") as a floor; a competition-mode verifier refuses it.
+  The legacy page 16 distance and elapsed time come from the same update as
+  the signed distance (R151); the build without provenance is byte-identical.
+- **Provisioning, once per unit:** `provenance pubkey`, then
+  `prov cert <240 hex>` on the console (the device reboots). Unprovisioned,
+  nothing is served and FE-C transmits as without provenance. See
+  [`provenance-manufacturer-guide.md`](provenance-manufacturer-guide.md).
+- **Refused with provenance:** the `devmem`, `date`, `device` and `kernel`
+  shells are off; the flash, flash map, settings and file system shells fail
+  the build (R152).
 
 ### The one flag people get wrong
 

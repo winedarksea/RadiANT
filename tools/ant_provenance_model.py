@@ -300,12 +300,12 @@ class MeasurementState:
         else:
             self.vouch &= ~0x04
 
-    def bump(self, at: int) -> None:
+    def bump(self, at: int, *, c64_per_tick: int = 128) -> None:
         """One epoch bump per tick boundary (12.1.8): every change applied
         between B(k) and B(k + 1) is the same bump, first affected tick
         k + 1. The reference dev_norm becomes the value at the last change
         the bump absorbs (P8)."""
-        k = c64(at) >> 7
+        k = c64(at) // c64_per_tick
         if self._bump_interval != k:
             self.epoch = (self.epoch + 1) % (1 << 16)
             self.first_affected_tick = (k + 1) % U32
@@ -1324,10 +1324,12 @@ class Device:
 
     def __init__(self, identity: DeviceIdentity, state: MeasurementState,
                  *, update_period: int, params: ModelParams | None = None,
-                 hooks: SessionHooks | None = None, transport_factory=None):
-        if update_period <= 0 or update_period > 2 * SECOND:
+                 hooks: SessionHooks | None = None, transport_factory=None,
+                 one_second_ticks: bool = False):
+        self.c64_per_tick = 64 if one_second_ticks else 128
+        if not 0 < update_period <= self.boundary(1):
             raise ValueError("12.1.8: the nominal update period U is "
-                             "positive, at most 2 s for an event-driven meter")
+                             "positive and at most one tick")
         self.identity = identity
         self.signer = Signer(identity)
         self.state = state
@@ -1377,6 +1379,12 @@ class Device:
     def device_time(self, at: int) -> int:
         return device_time(at)
 
+    def tick_at(self, at: int) -> int:
+        return c64(at) // self.c64_per_tick
+
+    def boundary(self, tick: int) -> int:
+        return tick * self.c64_per_tick * C64_DIV
+
     def energy_at(self, x: int) -> int:
         return self.energy.at(x)
 
@@ -1384,7 +1392,7 @@ class Device:
 
     def _capture(self, n: int, at: int, rule: str) -> Latched:
         s = self.state
-        return Latched(n % U32, self.energy.at(boundary(n)), at, rule, s.cls,
+        return Latched(n % U32, self.energy.at(self.boundary(n)), at, rule, s.cls,
                        s.vouch, s.source, s.upstream, s.record(n % U32))
 
     def _latch(self, n: int, at: int, rule: str) -> None:
@@ -1396,7 +1404,7 @@ class Device:
 
     def crossed(self, at: int) -> list:
         """Boundaries crossed by `at` and not yet latched, in order."""
-        last = c64(at) >> 7
+        last = self.tick_at(at)
         return list(range(self.next_n, last + 1))
 
     def latch_crossed(self, at: int, rule: str = "settings") -> None:
@@ -1416,7 +1424,7 @@ class Device:
             raise ValueError("an update is processed after its interval ends")
         self.energy.credit(Update(at, end, dt, value))
         for n in self.crossed(at):
-            if boundary(n) > end:
+            if self.boundary(n) > end:
                 break
             self._latch(n, at, "update")
         self._sign_ready(at)
@@ -1429,7 +1437,7 @@ class Device:
         if not self.hooks.sessions_open(self):
             return
         for n in self.crossed(at):
-            if at < boundary(n) + self.U:
+            if at < self.boundary(n) + self.U:
                 break
             self._latch(n, at, "transmit")
         self._sign_ready(at)
@@ -1448,7 +1456,7 @@ class Device:
         last = crossed[-1]
         for n in crossed[:-1]:
             self._latch(n, at, "sign")
-        deadline = boundary(last) + min(self.U, SECOND)
+        deadline = self.boundary(last) + min(self.U, SECOND)
         if at >= deadline:
             self._latch(last, at, "sign")
             self._sign_now(at, expired=False)
@@ -1494,8 +1502,8 @@ class Device:
         for k, v in changed.items():
             setattr(s, k, tuple(v) if k == "field_status" else v)
         s._vouch_bit2()
-        s.bump(at)
-        s.record(c64(at) >> 7)           # validates the new state
+        s.bump(at, c64_per_tick=self.c64_per_tick)
+        s.record(self.tick_at(at))       # validates the new state
         self.hooks.on_state_change(self, at)
         self._sign_ready(at)
 
@@ -1508,9 +1516,9 @@ class Device:
         s = self.state
         s.cal_method = method
         s.cal_over_air = 1 if over_air else 0
-        s.calibration = Calibration(tick=c64(at) >> 7, persisted=persisted)
-        s.bump(at)
-        s.record(c64(at) >> 7)
+        s.calibration = Calibration(tick=self.tick_at(at), persisted=persisted)
+        s.bump(at, c64_per_tick=self.c64_per_tick)
+        s.record(self.tick_at(at))
         self.hooks.on_state_change(self, at)
         self._sign_ready(at)
 
@@ -1525,7 +1533,7 @@ class Device:
             self.latch_crossed(at, "settings")
             s.dev_norm = value
             s._vouch_bit2()
-            s.bump(at)
+            s.bump(at, c64_per_tick=self.c64_per_tick)
         else:
             s.dev_norm = value
         self.hooks.on_state_change(self, at)
@@ -1533,9 +1541,9 @@ class Device:
 
     def state_manifest(self, at: int) -> Latched:
         """The state in effect at `at` (for a close, 12.1.8 "Close"): call
-        latch_crossed(at, 'close') first. Tick = C64 >> 7 at that instant,
+        latch_crossed(at, 'close') first. Use the device's tick at that instant,
         energy E(at)."""
-        n = c64(at) >> 7
+        n = self.tick_at(at)
         s = self.state
         return Latched(n % U32, self.energy.at(at), at, "close", s.cls,
                        s.vouch, s.source, s.upstream, s.record(n % U32))

@@ -94,7 +94,13 @@
 # cases, test_profile_fec_tx_prov.c, exist; provenance package 2a).
 # 2026-11-29: 37, radiant.unit.provenance_psa (provenance package 5: the unit
 # suites with device provenance through mbedTLS's PSA, provenance_psa.conf).
-min_scenarios: 37
+# 2026-11-30: 39, smart_trainer.node and smart_trainer.node_unprovisioned
+# (apps/smart_trainer/tests/node: the production main.c against a fake radio,
+# provenance off and compiled in without a certificate; both must transmit
+# the same FE-C digest), reached through `-T app/apps/smart_trainer/tests`.
+# 2026-12-01: 40, radiant.unit.provenance_ble (the unit suites with the
+# experimental Bluetooth carriage compiled in, CONFIG_RADIANT_SEC_PROVENANCE_BLE).
+min_scenarios: 40
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -388,7 +394,24 @@ min_scenarios: 37
 # radiant.unit.provenance (see its note); no other scenario moved.
 # 2026-11-29: 14995 (bluefin pv7al): provenance 7a fix round 2, +5
 # radiant.unit.provenance (see its note); no other scenario moved.
-min_testcases: 15012
+# 2026-11-30: 15030 (bluefin pv9h): provenance 9 (the treadmill), +12
+# radiant.unit.provenance and +6 radiant.unit.provenance_psa (see their
+# notes); no other scenario moved.
+# 2026-11-30: 15036 (bluefin pv9i): provenance 9 fix round 1, +3
+# radiant.unit.provenance and +3 radiant.unit.provenance_psa (see their
+# notes); no other scenario moved.
+# 2026-12-01: five weight-scale profile cases in each radiant.unit scenario,
+# three weight manifest cases in both provenance scenarios, and the scale's
+# unsupported-session-ops case in radiant.unit.provenance. Review fix: +1
+# prov_scale case (unloaded zero time, no epoch bump) in both provenance
+# scenarios.
+# 2026-12-01 (bluefin rv48d): 15101, the weight scale follow-up round (+9 profile, +2 prov_scale).
+# 2026-11-30: 15038 (Bluefin): unprovisioned FE-C byte identity adds one
+# case each to radiant.unit.provenance and radiant.unit.provenance_psa.
+# 2026-11-30: 15040 (Bluefin pvstf1, 39 scenarios): one case in each of
+# smart_trainer.node and smart_trainer.node_unprovisioned.
+# 2026-12-01: 15105, the merge of the two above (weight scale on master +65, provenance pass 2 +4).
+min_testcases: 15105
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -453,7 +476,8 @@ min_testcases: 15012
 # test_profile_power.c's five page 0x01 calibration-response cases.
 # 2026-11-29 (pv6af): +1, package 6a fix round 1 - the crank-rotation calibration case.
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
-min_cases.radiant.unit: 1387
+# 2026-12-01 (bluefin rv48d, 15101/37): +1 radiant_profile_scale case (page rules with provenance on air).
+min_cases.radiant.unit: 1393
 # 2026-11-24: raised to the observed count on 430562b (was 1163).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -476,7 +500,8 @@ min_cases.radiant.unit: 1387
 # test_profile_power.c's five page 0x01 calibration-response cases.
 # 2026-11-29 (pv6af): +1, package 6a fix round 1 - the crank-rotation calibration case.
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
-min_cases.radiant.unit.sec_modes: 1387
+# 2026-12-01 (bluefin rv48d, 15101/37): +1 radiant_profile_scale case (page rules with provenance on air).
+min_cases.radiant.unit.sec_modes: 1393
 # 2026-11-24: raised to the observed count on 430562b (was 1099).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -499,7 +524,8 @@ min_cases.radiant.unit.sec_modes: 1387
 # test_profile_power.c's five page 0x01 calibration-response cases.
 # 2026-11-29 (pv6af): +1, package 6a fix round 1 - the crank-rotation calibration case.
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
-min_cases.radiant.unit.no_pairing: 1310
+# 2026-12-01 (bluefin rv48d, 15101/37): +1 radiant_profile_scale case (page rules with provenance on air).
+min_cases.radiant.unit.no_pairing: 1316
 # radiant.unit.pairing_no_rng: 1218, the observed count on sec/item8-pair-rng
 # (2026-11-20), including test_pair_begin_without_an_rng_uses_the_kdf_scalar.
 # +4 (HAL drift item 5 settled, as radiant.unit).
@@ -531,7 +557,8 @@ min_cases.radiant.unit.no_pairing: 1310
 # test_profile_power.c's five page 0x01 calibration-response cases.
 # 2026-11-29 (pv6af): +1, package 6a fix round 1 - the crank-rotation calibration case.
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
-min_cases.radiant.unit.pairing_no_rng: 1374
+# 2026-12-01 (bluefin rv48d, 15101/37): +1 radiant_profile_scale case (page rules with provenance on air).
+min_cases.radiant.unit.pairing_no_rng: 1380
 # 2026-11-24: raised to the observed count on 430562b (was 91).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
@@ -655,7 +682,8 @@ min_cases.treadmill.hr_rx: 3
 # test_profile_power.c's five page 0x01 calibration-response cases.
 # 2026-11-29 (pv6af): +1, package 6a fix round 1 - the crank-rotation calibration case.
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
-min_cases.radiant.unit.ack_faults: 1368
+# 2026-12-01 (bluefin rv48d, 15101/37): +1 radiant_profile_scale case (page rules with provenance on air).
+min_cases.radiant.unit.ack_faults: 1374
 # radiant.unit.diag: the unit suites with CONFIG_RADIANT_DIAG_COUNTERS.
 # 1127 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the four page-9/page-12 scheduler cases.
@@ -693,7 +721,8 @@ min_cases.radiant.unit.ack_faults: 1368
 # test_profile_power.c's five page 0x01 calibration-response cases.
 # 2026-11-29 (pv6af): +1, package 6a fix round 1 - the crank-rotation calibration case.
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
-min_cases.radiant.unit.diag: 1370
+# 2026-12-01 (bluefin rv48d, 15101/37): +1 radiant_profile_scale case (page rules with provenance on air).
+min_cases.radiant.unit.diag: 1376
 # 2026-11-29: 15 (pv6ac): package 6a - a late model tick credits the time
 # that passed (page 25 copied from the energy accumulator).
 min_cases.trainer.model: 15
@@ -773,7 +802,8 @@ min_cases.dongle_thread.binding_store: 6
 # test_profile_power.c's five page 0x01 calibration-response cases.
 # 2026-11-29 (pv6af): +1, package 6a fix round 1 - the crank-rotation calibration case.
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - the zero-length-update overlap-floor case.
-min_cases.radiant.unit.rules_outputs_off: 1381
+# 2026-12-01 (bluefin rv48d, 15101/37): +1 radiant_profile_scale case (page rules with provenance on air).
+min_cases.radiant.unit.rules_outputs_off: 1387
 # radiant.ble (2026-11-27): radiant/tests/ble - advertising restart, backoff
 # and watchdog, the connection-parameter rule, the per-unit name, the pairing
 # window, pages 80/81 and the DIS strings from radiant_product, the strict
@@ -795,6 +825,10 @@ min_cases.radiant.ftms: 27
 # path, console and FTMS resets, inbox ordering, Service Data bytes).
 # 2026-11-29: 36 with FE-C inbox replacement, capacity, and status coverage.
 min_cases.smart_trainer.glue: 37
+# smart_trainer.node and smart_trainer.node_unprovisioned (2026-11-30, Bluefin
+# pvstf1): one FE-C trace case each, pinned to the same digest.
+min_cases.smart_trainer.node: 1
+min_cases.smart_trainer.node_unprovisioned: 1
 # radiant.unit.provenance (2026-11-29, pv2af): the unit suites with
 # CONFIG_RADIANT_SEC_PROVENANCE, observed 1417 - radiant.unit's 1397 plus the
 # 20 cases of test_profile_fec_tx_prov.c (12.3.11 F1-F5 and the seam contract).
@@ -836,7 +870,17 @@ min_cases.smart_trainer.glue: 37
 # the set T burst, set T in the keepalive limit, the close's 28 + 4 page
 # bound, a waiting T-change notice surviving a keepalive) and
 # test_provenance.c (1: tchange_post on the core).
-min_cases.radiant.unit.provenance: 1618
+# 2026-11-30: 1630 (pv9h): +12, provenance 9 - test_prov_treadmill.c: the
+# distance update and class 3 configuration (6) and the glue on a treadmill
+# FE-C master (6: intercept, certificate, statement, idle, F4/F5 under
+# Zwift-rate commands, a session).
+# 2026-11-30: 1633 (pv9i): +3, provenance 9 fix round 1 - test_prov_treadmill.c:
+# the reported-speed kind per source (2, R153) and the legacy distance
+# tracking the signed one (1, R151).
+# 2026-12-01 (bluefin rv48d, 15101/37): +1 radiant_profile_scale case (page rules with provenance on air) and +1 prov_scale case (held reading after step-off).
+# 2026-11-30: 1634 (Bluefin): unprovisioned FE-C transmits the off-build digest.
+# 2026-12-01: 1646, the merge of the two above (+12 scale, +1 pass 2).
+min_cases.radiant.unit.provenance: 1646
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. One
@@ -852,4 +896,16 @@ min_cases.radiant.unit.provenance: 1618
 # 2026-11-29: 1507 (pv7ah): +6, provenance 7a - test_prov_session.c's
 # differential session vectors (prov_session_vectors.h through the C device:
 # loss rides, session control, set T, closes, ends, notices).
-min_cases.radiant.unit.provenance_psa: 1508
+# 2026-11-30: 1514 (pv9h): +6, provenance 9 - test_prov_treadmill.c's
+# kernel-free suite (its node suite needs the fake crypto, as 6b's).
+# 2026-11-30: 1517 (pv9i): +3, provenance 9 fix round 1, as
+# radiant.unit.provenance (R153 per source, R151).
+# 2026-12-01 (bluefin rv48d, 15101/37): +1 radiant_profile_scale case (page rules with provenance on air) and +1 prov_scale case (held reading after step-off).
+# 2026-11-30: 1518 (Bluefin): the same unprovisioned FE-C byte-identity case.
+# 2026-12-01: 1529, the merge of the two above (+11 scale, +1 pass 2).
+min_cases.radiant.unit.provenance_psa: 1529
+# radiant.unit.provenance_ble (2026-12-01, bluefin m3ble, 16755/40): the unit
+# suites with the Bluetooth carriage compiled in (12.7). Every case of
+# radiant.unit.provenance (1647 on this run, with test_prov_glue.c's
+# one-second-tick case) plus test_provenance.c's BLE request bucket case.
+min_cases.radiant.unit.provenance_ble: 1648

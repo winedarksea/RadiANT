@@ -3014,8 +3014,9 @@ unit, not a documentation question**.
 **Provenance (section 12) is a separate allocation and the two-number rule does
 not cover it.** It uses `0xF5` and `0xF6` (`0xF0 | sub`, subtypes 5 and 6), in
 the manufacturer-specific range `0xE0`-`0xFF` that only **non-toggle** device
-types can express, and only on `0x0B` and `0x11` in v1 (`0x77` is reserved for
-milestone 2). Heart rate cannot carry them and is not a provenance target.
+types can express. Bicycle Power (`0x0B`) and FE-C (`0x11`) carry both pages.
+Weight Scale (`0x77`) carries `0xF6` for standalone objects. Heart rate's
+page byte cannot carry these allocations.
 Their registry rows carry the token **`RadiANT provenance`** rather than
 `RadiANT compat`, and the checker's rule for them is the range and the
 non-toggle type, not the 7-bit bound. A provenance channel and a compat channel
@@ -3077,6 +3078,8 @@ attestation tiers and `RADIANT_ATTEST_ID` already own that word.
   Bicycle Power slot rules, and airtime.
 - **12.4 is the reference host interfaces** (relay to scorer, scorer to race
   server), which nothing on the air depends on.
+- **12.7 is the Bluetooth LE carriage.** The GATT link carries the same
+  signed objects and supplies whole checkpoint fields to the verifier.
 
 **Device timing rules are stated as observable behaviour** (when a value is
 latched, when a time is taken), never in terms of RadiANT's scheduler, so a
@@ -3235,8 +3238,7 @@ chain):**
    of the batch's; model and equipment type match where the batch names them.
 4. Every reserved value (12.1.13) is rejected: a version other than 1, an
    assurance level above 3, a permitted-profile bit that is not defined, an
-   equipment type that is not defined, and the **reserved weight-scale bit and
-   equipment type** until milestone 2 defines them.
+   equipment type that is not defined.
 5. No revocation in force names the device key fingerprint, the device or
    batch certificate hash, or the batch key id, for the interval being judged (12.1.12), and the
    root is still in the verifier's pinned set.
@@ -3278,7 +3280,7 @@ sign a channel ID for):
 |---|---|
 | 0 | `0x0B` Bicycle Power |
 | 1 | `0x11` Fitness Equipment (FE-C; trainers and treadmills) |
-| 2 | `0x77` Weight Scale. **Reserved for milestone 2; a v1 verifier rejects a certificate with it set** |
+| 2 | `0x77` Weight Scale |
 | 3..7 | reserved, rejected |
 
 **Equipment type** (certificate) and **class** (manifest byte 0) share one
@@ -3289,10 +3291,12 @@ numbering:
 | 1 | trainer | power class (12.1.5) |
 | 2 | power meter | power class (12.1.5) |
 | 3 | treadmill | time and distance class (12.1.5) |
-| 4 | weight scale | **reserved for milestone 2**, rejected by a v1 verifier |
+| 4 | weight scale | weight class (12.1.5) |
 | 0, 5..255 | reserved, rejected | |
 
 A statement's class shall equal its certificate's equipment type.
+An equipment certificate for class 4 permits only `0x77`. A mixed batch may
+issue both scale and power-class certificates.
 
 **Measurement source** (manifest byte 2). Bits 3..0 are the source; bits 5..4
 are upstream provenance for a relayed source; bits 7..6 are reserved.
@@ -3309,7 +3313,8 @@ are upstream provenance for a relayed source; bits 7..6 are reserved.
 | 8 | external meter relayed by a trainer |
 | 9 | treadmill, belt measured |
 | 10 | treadmill, modelled from the motor command |
-| 0, 11..15 | reserved, rejected |
+| 11 | scale, directly measured (vouch bit 0 identifies a simulator) |
+| 0, 12..15 | reserved, rejected |
 
 Upstream provenance (bits 5..4): `0` not relayed (every source but 8), `1`
 relayed, upstream has no provenance, `2` relayed, unknown. `3` is reserved. In
@@ -3323,6 +3328,7 @@ class's row is rejected as malformed, whatever the policy says:
 | 1 trainer | 1, 2, 8 | joules |
 | 2 power meter | 3, 4, 5, 6, 7 | joules |
 | 3 treadmill | 9, 10 | centimetres |
+| 4 weight scale | 11 | centi-kg in the low 16 bits |
 
 **A verifier interprets the accumulator by class and never otherwise.** A
 policy names the classes it permits (a power race permits 1 and 2), and a
@@ -3334,6 +3340,18 @@ smoothed by a user-switchable setting, `2` the control setpoint reported in
 place of a measurement, `3..255` reserved. A change is a settings change and
 bumps the epoch (12.1.8).
 
+- **The kind is a fixed configuration value, set at boot.** A device that in
+  any mode can report the control setpoint in place of a measurement (a
+  trainer whose ERG mode reports the target) signs kind `2` at all times; a
+  device that measures power in every mode signs kind `0`. A control-mode
+  change never toggles it, so no over-the-air control page can bump the
+  epoch through it. (`apps/trainer` and `apps/smart_trainer`: kind `2`,
+  fixed.)
+- **The time and distance class follows its source the same way:** a
+  treadmill whose source is `10` (modelled from the motor command) signs
+  reported-speed kind `2`; source `9` (belt measured) signs kind `0`. The
+  treadmill simulator therefore signs kind `2`.
+
 **Vouch** (manifest byte 1). One bit per reason. **A statement with any bit set
 is negative** and is signed under the negative label.
 
@@ -3344,18 +3362,33 @@ is negative** and is signed under the negative label.
 | 2 | `dev_norm` outside the manufacturer's limit (beyond +/-64) | recoverable |
 | 3 | a triggered calibration produced a value outside the manufacturer's range | recoverable |
 | 4 | sensor fault that can clear | recoverable |
-| 5 | **reserved for milestone 2** (tare taken while loaded, weight class only) | |
+| 5 | tare taken while loaded (weight class only) | standing |
 | 6, 7 | reserved | |
 
 - The policy file gives each bit its rule. **Reference: a recoverable bit
   excludes the span (12.2.7); a standing bit refuses the session in
   competition mode.**
-- **Bits 5 to 7 are reserved and rejected.** A v1 verifier rejects any
-  statement or close with one of them set in the vouch byte or in "vouch since
-  open" (12.1.13), and a v1 device never sets them.
+- Bits 6 and 7 are reserved. Bit 5 is reserved on all other classes and in
+  session close tails.
 - A device with vouch != 0 still serves statements and opens sessions; they
   carry the negative label. Bench work needs that, and the simulated apps
-  (`apps/trainer`, `apps/power_meter`) always set bit 0.
+  (`apps/trainer`, `apps/power_meter`, `apps/smart_trainer`, `apps/scale`, and
+  `apps/treadmill` with provenance) always set bit 0.
+- **A vouch floor.** A simulated device carries bit 0 as a floor that no
+  settings change, shell command or hook can clear, and its measurement
+  source is fixed: nothing at run time can change it. Commands that alter
+  signed state (a settings change, a calibration, a `dev_norm` sample) exist
+  only in test images, under a test-only Kconfig that defaults to n and is
+  never set in a shipping configuration.
+- **No generic memory, kernel or key-storage shell in a provenance image.**
+  The floor covers Zephyr's generic shells too: every provenance image sets
+  `CONFIG_DEVMEM_SHELL=n` (it writes any address, the measurement side's
+  state among them), and turns `DATE_SHELL`, `DEVICE_SHELL` and
+  `KERNEL_SHELL` off unless the image needs one and says why. The flash,
+  flash map, settings and file system shells, which read (and the flash
+  shell writes) the storage that holds the device key, are refused at build
+  time with provenance. The release build asserts `DEVMEM_SHELL` is not set
+  in every provenance row.
 
 **Per-field status** (settings record byte 6), two bits per field, field 0 in
 bits 1..0: field 0 left gain, field 1 right gain, field 2 crank length, field
@@ -3394,11 +3427,11 @@ in one step (12.1.8). All fields travel.
 | 3 | 4 | provenance boot counter | `u32`, persisted; +1 at every boot before any channel opens |
 | 7 | 4 | statement counter | `u32`, signed objects (statements and closes) since this boot, +1 each |
 | 11 | 8 | firmware id | major `u8`, minor `u8`, patch `u8`, variant `u8`, build id `u32`; compared byte for byte by a blocklist |
-| 19 | 4 | tick | `u32`, the tick this manifest is latched at (12.1.8) |
-| 23 | 4 | accumulator | `u32` modulo 2^32: energy in joules (power class) or distance in centimetres (time and distance class), as latched at the tick, or at acceptance for a close |
+| 19 | 4 | tick | `u32`, the tick this manifest is latched at (12.1.8). In class 4, the device time at which the reading became stable, in 1/64-second units (C64) |
+| 23 | 4 | accumulator or reading | `u32` modulo 2^32 for energy in joules or distance in centimetres. In class 4, weight in centi-kg (`u16`), followed by two zero bytes |
 | 27 | 4 | sibling channel ID | `channel_id` of the device's other channel; all zero when there is none |
-| 31 | 19 | measurement settings record | below |
-| 50 | 4 | class tail | reserved in every v1 class |
+| 31 | 19 | measurement settings record | below. Class 4 uses bytes 31–53 as one record |
+| 50 | 4 | class tail | reserved in classes 1–3 |
 
 - **The serving channel's device type shall be in the certificate's
   permitted-profile set**; a statement served on any other type is rejected.
@@ -3420,10 +3453,26 @@ in one step (12.1.8). All fields travel.
   the first signed object after each boot carries counter 1. A failed
   signature consumes its counter value, so gaps occur, and a verifier accepts
   them.
+- **A failed signature is retried once, at once.** The device signs the same
+  request again with the next counter value. If the retry also fails, the
+  request goes unanswered, and the verifier's next request carries the next
+  value (set 1's calibration-age-and-counter scenario shows the retry). A
+  close whose signature fails twice frees its slot with no terminal notice
+  and no close (12.1.10).
 - **The firmware id is self-reported.** It blocklists unmodified firmware only;
   modified firmware can report any id.
+- **Variant and build id.** The variant byte comes from one central registry
+  (`RADIANT_PROFILE_PROV_VARIANT_*`: trainer 1, power meter 2, treadmill 3,
+  weight scale 4, smart trainer 5). The build id is a Kconfig value
+  (`CONFIG_PROV_GLUE_BUILD_ID`, default 0).
+- **A sibling can name only a type a certificate can permit** (`0x0B` or
+  `0x11`, 12.1.4). A treadmill with an SDM master (`0x7C`) therefore has no
+  manifest a verifier accepts: Milestone 1's treadmill provenance build is FE-C
+  only, and provenance together with SDM is refused at build time. An SDM
+  sibling is reserved for Milestone 2. The cost is that a receiver which
+  pairs only with a foot pod does not see the provenance treadmill.
 
-**Measurement settings record**, 19 bytes, one layout for every v1 class:
+**Measurement settings record**, 19 bytes for classes 1–3:
 
 | Offset | Size | Field | Power class | Time and distance class |
 |---|---|---|---|---|
@@ -3482,8 +3531,33 @@ vector. Checkpoints and the final page carry its accumulator exactly as the
 power class carries energy (12.1.9; on ANT the low 16 bits cover 655.36 m);
 the reconstruction bound (12.2.1) for this class is a speed, not a power.
 
-**The weight scale class is reserved.** Milestone 2 pins its layout inside
-the 54 bytes; a v1 verifier rejects class 4.
+**Weight scale (class 4)** uses the following little-endian fields in plain
+statements. The sibling channel ID is all zero. The weight uses the page 1
+encoding. `0xFFFE` (computing) and `0xFFFF` (failed) require a negative label.
+
+| Manifest offset | Size | Field |
+|---|---|---|
+| 31 | 4 | C64 device time at acceptance of the nonce-bearing request |
+| 35 | 4 | Weighing counter since power-on, starting at 1 for the first reading |
+| 39 | 4 | C64 device time of the unloaded power-on zero |
+| 43 | 2 | Stable duration in C64 at signing, saturating at `0xFFFF` |
+| 45 | 1 | Flags. Bit 0 records unloading between readings. Bit 1 records unloaded zero at power-on. Bit 2 records loaded tare. Bits 3–7 are reserved |
+| 46 | 1 | Calibration method |
+| 47 | 2 | Calibration age using the calibration age encoding above |
+| 49 | 1 | Resolution in centi-kg |
+| 50 | 1 | Empty threshold in centi-kg |
+| 51 | 2 | Settings epoch, incremented for each calibration |
+| 53 | 1 | Reserved, zero |
+
+Class 4 signs weight, timing and settings. The legacy body composition
+pages are outside the signed object. The verifier checks the certified
+channel, signature and challenge nonce, along with the reading's stability,
+unloaded zero, loaded tare, weighing counter, unloading between readings
+(except the first after boot), and calibration settings. The signed reading
+must exceed the empty threshold. Under age-cap policy the reading may be
+stable before the request. Under strict policy it must become stable after
+the device accepts the request. Device time differences use modular C64
+arithmetic within half a wrap.
 
 #### 12.1.6 Statements
 
@@ -3569,6 +3643,10 @@ K_v2d  = OKM[16..31]    verifier to device: session control
   flipping `s` to `n - s` on the air yields the same keys.
 - **The two directions have separate keys**, so nothing the device sends can
   be replayed to it as a control frame.
+- **When each key is usable.** `K_d2v` is usable from the signing of the
+  opening statement (the slot is still opening), so state notices raised
+  during the opening statement's first pass can be sent. `K_v2d` stays
+  unusable until the session is open (the first pass has ended).
 - **Session keys and session state are RAM only.** A reboot ends every session.
 - `device_eph_priv` is fresh per session and is destroyed when the session
   ends. Every key is destroyed then, except that `K_v2d` is kept, alone, while
@@ -3607,7 +3685,9 @@ accumulator divided by 32768) only when it latches.
 - The legacy profile accumulators (FE-C page 25, Bicycle Power page `0x10`)
   are fed by the same update, so the verified and legacy streams cannot
   diverge. On a dual-profile device one update feeds both channels and energy
-  advances once.
+  advances once. A treadmill's legacy page 16 distance and elapsed time come
+  from the same measured update as its signed distance (the build without
+  provenance stays byte-identical).
 - A time and distance device credits distance the same way (speed x `dt`, in
   centimetres x 1/32768 s).
 
@@ -3638,6 +3718,8 @@ latch instant for boundary `B(n)` is **the earliest of**:
    covered it yet, the device waits for the covering update **for at most
    `min(U, 1 s)` after `B(n)`**, so the wait never reaches the next boundary;
    if none arrives by then it latches `B(n)` with the energy credited so far.
+   The wait may overrun `min(U, 1 s)` by the device's scheduling granularity
+   (at most 20 ms on RadiANT's devices); it never reaches the next boundary.
    **A close never waits:** it latches at acceptance (owner, ninth round),
    below;
 4. **a settings change**: before applying a change to any settings field,
@@ -3664,8 +3746,15 @@ latch instant for boundary `B(n)` is **the earliest of**:
   energy, `P x U` (**the setting is applied at once, never delayed** for the
   latch); on any device, nothing while it is coasting, since its power is zero.
   That energy is credited to the next interval, never lost; totals are exact.
-  12.2.1 states the verifier's bound.
+  12.2.1 states the verifier's bound. **A close is a latch point of the same
+  kind** (below): it latches every crossed boundary without a wait, so the
+  other slot's checkpoint at that boundary may be short by up to one update's
+  energy, with no epoch bump. That is inside the same `g_event >= U` bound.
 - If one event crosses several boundaries, each is latched in order.
+- **The walk is bounded.** Every latch point walks at most the last 8 crossed
+  boundaries (`RADIANT_PROFILE_PROV_LATCH_WALK`), whether or not a session is
+  open. Boundaries skipped in a gap with no updates carry flat energy; an open
+  session sees them as lost checkpoints.
 - **Free with no verifier.** Point 2 does nothing while no session is open,
   point 3 happens only on a request, and point 4 is an event the device already
   has. A device with provenance compiled in and no verifier present therefore
@@ -3723,7 +3812,9 @@ transmit time.
 tick as above and at most once per tick boundary, on:
 
 1. any change to a settings field (not `dev_norm` or calibration age, point 4
-   above), the vouch byte or the measurement source;
+   above), the vouch byte or the measurement source. A change to how the
+   device derives its reported power (for example its update mode) is a
+   settings change even when no record field changes;
 2. any triggered calibration (manual zero offset, spindown, calibration reset),
    whether requested through the device's own controls or over the air. An
    over-the-air request answered from the stored result (within 10 s of the
@@ -3820,11 +3911,18 @@ tag = AES-128-CMAC(key, input)            the full 128-bit tag
   epoch candidates cover.
 - **T-change notice.** Answers a set T, granted or refused, with the effective
   tick (for a grant, the first boundary of the new T after the request; for a
-  refusal, 12.1.10 "Set T") and the full counter of the set T it answers. **Start notice:** the same layout, counter 0,
+  refusal, 12.1.10 "Set T") and the full counter of the set T it answers.
+  **A slot holds at most one queued T-change notice:** a newer one replaces
+  an older one not yet sent and gets its full set of copies. A pending
+  T-change notice is never cleared until posted. **Start notice:** the same layout, counter 0,
   `refused = 0`, `granted_T_code` = the session's T code, effective tick = the
   tick of the session's first checkpoint.
 - **Time echo.** Answers an accepted keepalive or close, with that frame's full
-  counter and the device time at which it was accepted.
+  counter and the device time at which it was accepted. **A slot holds at
+  most one queued first-time keepalive echo:** a newer echo replaces an older
+  one not yet sent and gets its full first-time copies. Only a keepalive
+  echo replaces a pending reply; a close's echo and final page are never
+  replaced.
 - **Final page.** Answers a close: the close's counter, its device time, the
   accumulator latched at acceptance and the epoch in force then.
 - **Terminal notice.** Sent when a session ends other than by a close, so the
@@ -3896,15 +3994,20 @@ close.
    close is held it evaluates only two frames:** an exact duplicate of the
    close that ended the session (rule 3), and a close frame carrying the
    release's counter bits (rule 7). Every other frame naming that slot is
-   dropped before any MAC, with no charge.
+   dropped before any MAC, with no charge. **Between a close's acceptance
+   and its signature** every control frame for that slot is dropped at no
+   charge, a duplicate of the close included; once the close is held, the
+   two exceptions above apply.
 7. **Release.** While its close is held the device keeps that session's
    `K_v2d`, `n_last`, the close's carried content, its stored echo and final
    page, and its failure count (and nothing else). A close frame for that slot
    whose counter is **exactly the close's counter plus one** (no window),
    verifying under `K_v2d`, **releases the slot**: the held close is dropped
    and the slot is free at once. It has no reply. The server sends a release
-   once the close has been received complete, and **never sends a close under
-   a new counter except as that release**.
+   once the close has been received complete and its echo and final page have
+   verified, or a short settle wait (reference 10 s) after the close verified,
+   whichever comes first, and **never sends a close under a new counter except
+   as that release**.
    - **`F_dev` spans the close.** Failed releases count against `F_dev`
      (rule 4) together with the session's failures before its close. When the
      count reaches `F_dev`, the close stays held, `K_v2d` is destroyed, and
@@ -3941,6 +4044,12 @@ close, at **300 s idle** (since the last accepted control frame, or since the
 open), at **8 h** after the open, at `F_dev`, or at reboot. A session that ends
 at the idle timeout, the lifetime or `F_dev` sends a terminal notice (12.1.9);
 one that ends at a reboot sends nothing.
+
+- **A close that cannot be signed fails closed.** When the device's close
+  check refuses the close's manifest (a class or sibling fault) or its close
+  latch faults, nothing is signed: the slot ends with a terminal notice,
+  `end_reason` `0x01` ("verification denied"). A close whose signature fails
+  twice (12.1.5) frees the slot with no terminal notice and no close.
 
 - **When a session is open.** A session is open from the signing of its
   opening statement until it ends; a held close is not a session. This is
@@ -3997,6 +4106,9 @@ the request (its effective tick); checkpoints at the old T continue until then.
   reached. A grant whose effective tick has passed but which has not yet been
   latched still applies, as announced, to the boundaries it covers. **The
   device never breaks an announced grant.**
+- **The schedule holds at most two grants:** the reached-but-unlatched grant
+  and one pending. A set T that would need a third is refused, naming the
+  latest grant's code; no announced grant is broken.
 - **A refusal names the current T code**: the code of the latest grant,
   whether in effect or pending. Its effective tick is that grant's own
   effective tick while the grant is pending; otherwise it is the first
@@ -4032,14 +4144,18 @@ the request (its effective tick); checkpoints at the old T continue until then.
   close sees a negative state that came and went, but not for how long: it
   reports "negative state occurred, duration unknown".
 - **The `dev_norm` range is exact**; the unavailable flag keeps a sentinel from
-  vanishing or replacing a real minimum.
+  vanishing or replacing a real minimum. The `dev_norm` value in effect at a
+  boundary is folded into the range before a sample that bumps no epoch
+  overwrites it.
 - **A verifier rejects a close as malformed** when exactly one end of its
   `dev_norm` range is `-128`; when the lowest is above the highest; when both
   are `-128` (never available) without the unavailable flag; or when a vouch
   bit set in its manifest is not set in vouch since open. 12.2.7 adds the
   checks against the session ("The close").
 - **The close is the ECDSA anchor for the ride total.** With the opening
-  statement it is checkable offline by a third party.
+  statement it is checkable offline by a third party. It is also the only
+  record of the session's calibration, `dev_norm` range and vouch since open,
+  so a session without a verified close is never eligible (12.2.6).
 
 #### 12.1.12 Revocation lists, root rollover, re-key endorsement
 
@@ -4211,10 +4327,7 @@ defines it. Each costs nothing now and needs no version change later.
 
 | Value | Where | Defined by |
 |---|---|---|
-| permitted-profile bit 2 (`0x77` weight scale) | certificate, batch | milestone 2 |
-| equipment type 4 (weight scale) | certificate, batch | milestone 2 |
-| class 4 (weight scale) | manifest | milestone 2 |
-| vouch bits 5 (loaded tare), 6, 7 | manifest, close tail | bit 5 milestone 2; 6 and 7 later |
+| vouch bits 6, 7 | manifest, close tail | a later revision |
 | `end_reason` `0x04`..`0xFF` | terminal notice | a later revision |
 | `label_rekey` | any signature | KMU phase |
 | `label_rollover` on anything but a rollover object | any signature | (registry use only) |
@@ -4374,7 +4487,10 @@ So **at most C = 2 x 2 x 2 = 8 evaluations per page**, by construction.
   With none of the three the notice is not evaluated. A delayed notice for an
   earlier set T therefore never confirms the pending one (its counter differs).
 - **Terminal notice** (`end_reason != 0`): one candidate, counter
-  `0xFFFFFFFF`.
+  `0xFFFFFFFF`. A terminal notice buffered before the session's opening
+  statement has verified is not evaluated and costs nothing: before
+  admission it can only be the slot predecessor's (the device never sends a
+  successor its predecessor's terminal notice once admitted, 12.1.10).
 - **Echo:** its `k_c` counter bits select one counter among the last eight the
   server sent in that session (eight consecutive counters are distinct modulo
   8). If that counter was not a keepalive or a close (a release is neither),
@@ -4404,7 +4520,11 @@ So **at most C = 2 x 2 x 2 = 8 evaluations per page**, by construction.
   replaces `F`, so reopening every 30 s buys nothing. **`R` denies at once:**
   when it is exhausted, every session of that entrant is "verification
   denied", including sessions opened later and the entrant's other slot, and
-  no page of theirs is evaluated again.
+  no page of theirs is evaluated again. **The scope is every session open or
+  not yet closed when `R` is exhausted, and every later one.** A session
+  whose close had already verified keeps its verdict and ride total: its
+  segments were verified with genuine CMACs, and erasing them would let a
+  nearby radio wipe a finished ride.
 - **The bound.** Each wholly failed page gave a forger at most C tries, so the
   chance that any forged page is accepted is at most `F x C x 2^-k_t` per
   session and `R x C x 2^-k_t` per entrant per race (on ANT about 3.0e-8 and
@@ -4460,6 +4580,70 @@ So **at most C = 2 x 2 x 2 = 8 evaluations per page**, by construction.
   verifies under an epoch above the one the last statement reported, and no
   verified state notice announced it (every copy was lost), the server queues a
   statement fetch exactly as for a notice (12.2.4).
+- **Bookkeeping is bounded.** The verifier's list of unresolved pages keeps
+  one entry per distinct page on every path, is bounded, and exposes an
+  overflow flag; its record of unresolved pages seen is bounded the same way.
+
+**Object fetches** (statements, certificates and closes, over a carriage that
+repairs by RESEND, 12.3.5):
+
+- **A received frame 0 is checked at once:** its kind, subtype and length.
+  A bad frame 0 is dropped like any unauthenticated frame, never kept as a
+  partial object. A frame count the server cannot compute is guarded, and no
+  RESEND names a frame index of 32 or more (an object over 32 frames is
+  malformed and dropped).
+- **RESEND naming and pacing.** An early RESEND names only frames behind the
+  last frame received, never unsent first-pass frames (the device counts
+  every RESEND toward its cap, 12.3.10). A gap is quiet only after
+  max(3 s, 2 x the observed frame interval); a tail RESEND waits
+  max(20 s, 3 x the interval). No new RESEND goes out while the previous
+  one's queued frames may still be draining: (queued + 1) x interval + two
+  round trips. On FE-C under 1 Hz commands a frame takes about 2.7 s
+  (12.3.14), so a RESEND every 3 s would outrun the device.
+- **Fetch timeout.** The reference race server sets the verifier's fetch
+  timeout to 330 s (provisional); the verifier library's default stays 150 s
+  (vector set 2 pins it). On FE-C under 1 Hz commands and loss, an honest
+  fetch can outlast 150 s. An object that gets no new frame for
+  `object_timeout_s` (reference 90 s, provisional), or for 90 s after its
+  RESEND cap is reached, is still abandoned.
+- **A status never ends a fetch.** An unauthenticated status (12.3.5) never
+  ends or abandons an opening, a session or a fetch; it only paces retries,
+  with a RATE_LIMITED detail honoured up to a policy cap (reference 60 s,
+  provisional). Only timeouts abandon. An unauthenticated NOT_HELD or
+  RATE_LIMITED reply to a RESEND for anything but a close never moves that
+  repair to its RESEND cap; a close past its bound (12.2.6) keeps that jump.
+- **A close fetch.** A close object that fails its signature is discarded and
+  its frames fetched again while inside the close bound (12.2.6): a forged
+  frame cannot end the fetch. With two slots, a close RESEND names the slot
+  that holds that close; NOT_HELD for a named slot makes the next RESEND name
+  the other waiting slot, and a status never shortens the RESEND pacing. A
+  close is attributed to a session only after its signature verifies against
+  that session's opening (its open hash).
+- **A certificate that fails its chain is a failed fetch:** discarded and
+  fetched again. After `object_timeout_s` (90 s) with none accepted it is
+  given up and treated as no certificate: the entrant is "no provenance" and
+  is probed again (12.3.13). A certificate the server already keeps resumes.
+  A failed chain never marks sessions that already verified. A **genuine
+  refusal** is one where a batch the server holds verifies the certificate
+  under its claimed issuer and the chain is refused for any policy reason
+  (revoked, withdrawn, a development key, or any other). **It is final only
+  once proven:** one of the server's stored opening statements (each bound to
+  its open's verifier key and context hash) verifies under the refused
+  certificate's key. Until then the entrant is re-probed every `reprobe_s`
+  (60 s, as for "no provenance", 12.3.13), so a certificate a nearby radio
+  injects in the pen cannot refuse the rider. An honest device whose
+  certificate is revoked is therefore never final in the pen either: it is
+  re-probed every 60 s, never opens a session, and its receipt reads "no
+  accepted certificate" (not eligible). After a session has verified, a
+  genuine refusal stops new sessions but does not mark the receipt refused.
+- **At most `cert_checks_per_fetch` certificate objects are checked per
+  fetch window** (reference 8, provisional); further ones are dropped
+  unchecked, so injected certificates cannot buy unbounded signature work.
+  The window resets when a certificate is accepted, on a "no provenance"
+  re-probe, and on a refetch after a refused opening statement.
+- **One entrant's fault stays with that entrant.** An exception while
+  handling one entrant fails closed for that entrant only, and is logged; it
+  never stops the server polling the others.
 
 #### 12.2.4 Settings, notices and statement fetches
 
@@ -4485,13 +4669,19 @@ So **at most C = 2 x 2 x 2 = 8 evaluations per page**, by construction.
   later statement. A field out of policy before the session opened produces no
   notice and no epoch change; the receipt still reports **"energy agrees,
   settings ineligible"** with the field, its signed value and the permitted
-  range. A field the policy requires that the device marks unavailable is
+  range. When the receipt also carries an energy reason, the settings reason
+  reads **"settings ineligible"** alone (R184). A field the policy requires that the device marks unavailable is
   ineligible for that reason. A class the policy does not permit is
   ineligible, and its accumulator is never compared with scored watts.
 - **Calibration bound without a close:** checkpoints bound `dev_norm` to the
   epoch's signed reference value plus or minus the signed threshold. Where the
   policy limit needs the exact extrema, or is tighter than that band,
   calibration is **unknown for the session** unless the close arrives.
+- **Unknown is never eligible where policy needs the value.** Under a policy
+  that limits `dev_norm`, a closed session whose close reports `dev_norm`
+  unavailable is not eligible. **A `dev_norm` limit applies only to classes
+  that carry `dev_norm`:** class 3 (time and distance) always reports it
+  unavailable, and this rule does not apply to it.
 - **Power is `delta_accumulator / delta_t` between verified checkpoints**,
   never an instantaneous field. The receipt says "verified energy per T-second
   device interval" and never claims shape inside an interval; for an
@@ -4540,6 +4730,13 @@ half-width `u`**, never a point.
   it.**
 - **`u` too large:** when `u` is too large for a decisive window, the energy
   result stands and its placement in race time is "resolution not met".
+- **Placement in the race span is decided on the certain side** of each
+  point's mapping interval, never its midpoint. A point counts as at or after
+  the finish only if its interval's low side is at or after the finish, and
+  as at or before the gun only if its high side is at or before the gun. A
+  window or boundary whose placement `u` exceeds the policy's resolution
+  bound (`resolution_u_s`, provisional) is "resolution not met". An
+  asymmetric relay delay moves a midpoint; it cannot move the certain side.
 - **Keepalives:** every 120 s (reference), several in the pen before the gun,
   and once more shortly before a decisive window.
 
@@ -4558,8 +4755,9 @@ half-width `u`**, never a point.
   verify on their first candidate.
 - **Not covered.** Race time with no verified session is "not covered", with
   its seconds. Efforts inside it are "effort not verified" and standing is
-  unchanged until the uncovered time totals the eligibility threshold; the ride
-  is then **"not verified: coverage insufficient"**, which is not a finding
+  unchanged until the uncovered time, together with excluded time (12.2.7:
+  one budget), totals the eligibility threshold; the ride is then **"not
+  verified: coverage insufficient"** and not eligible, which is not a finding
   against the rider. Energy since boot in an opening statement is not placed in
   time.
 - **A relay outage shorter than the idle timeout** keeps the session (with a
@@ -4570,6 +4768,21 @@ half-width `u`**, never a point.
   the session with no finding. A session that stops with no terminal notice
   and no close is treated as a relay outage until the idle timeout has passed,
   then as ended.
+- **Reopen after a denial or an idle end.** A session that is "verification
+  denied" (`F_dev` reached, or `F` exhausted) or has a clock fault is closed
+  and released like any session the server abandons, and contributes nothing
+  to any chain: no point of it is credited. A session the server ends because
+  the device's idle timeout has passed with no echo (the last confirmation
+  plus the idle timeout, an idle margin of `idle_margin_s`, reference 15 s,
+  and a round trip) is lost. Either
+  way the entrant then has fewer live sessions than the server wants, and the
+  server opens a new one, subject to the same conditions as any open: not
+  once `R` is exhausted, not while the entrant is refused, left, has no
+  certificate or is "no provenance", not while another object request is in
+  flight or an opening is still running, and not while a close is settling
+  (the next open waits for the release, at most the policy's
+  `open_after_close_s`, reference 60 s). The new session joins the old one's
+  chain only by the chain rule above.
 - **A session lost in the same boot is reopened.** The old session's last
   verified checkpoint and the new opening statement bracket one merged
   interval: its total is verified, its placement is "resolution not met", and it
@@ -4578,13 +4791,70 @@ half-width `u`**, never a point.
 - **A reboot** restarts the accumulator. The span is "not covered" and the
   **reboot is flagged** (the boot counter rose between two sessions of one
   entrant in one race).
+- **A seen reboot ends the old session.** A verified opening under the same
+  key with a higher boot counter proves the earlier boot's sessions are over:
+  their life and close bounds end at that opening's earliest possible time,
+  no later than its creation. An honest power-cycle in the pen then costs
+  nothing.
+- **Chains.** Sessions join one chain only when they share the device key
+  (its fingerprint), the boot counter, and a tick that advanced consistently
+  with the mapping. A different key for the same entrant starts a new chain,
+  is flagged on the receipt, and in competition mode makes the ride
+  ineligible. An accumulator is never unwrapped across a key change.
+  Revocation is applied per certificate, to the intervals that certificate
+  served. The server keeps one alignment per chain (12.2.7).
 - **A recoverable vouch bit at open:** the session opens, the entrant is not
   ready, and becomes ready at the first positive statement. **A standing vouch
   bit:** the session is refused in competition mode.
 - **The server closes every session it abandons** (12.1.10).
-- **Missing close: two answers.** Energy coverage is verified up to the last
-  valid checkpoint and the tail is unverified; calibration eligibility follows
-  12.2.4.
+- **Missing close: fail closed.** For energy accounting, coverage is verified
+  up to the last valid checkpoint and the tail is unverified. For eligibility
+  and "scored power verified", a session without a verified signed close
+  (the close never delivered, the session expired, the close transfer
+  truncated or absent while its echo and final page verified) gives: not
+  scored power verified, reason "no signed close"; calibration "unknown";
+  and, since unknown calibration is never eligible (the close manifest is the
+  only record of the session's calibration, `dev_norm` range and last
+  statement fields), **the ride is not eligible**. Starving or dropping a
+  close can therefore deny verification but never yield it. In detail:
+  - **A session's race coverage is its own life:** its verified point
+    placements, credited as coverage credits them, and while live up to now.
+    It is never cut at another session's creation, so concurrent slots,
+    abandoned or decoy openings and paced re-openings do not shorten it. Race
+    time credited through a bridge (a reopened session's merged interval)
+    belongs to the session before the bridge: an unclosed predecessor whose
+    bridge or own life reaches race time counts. A session that is not live
+    extends to the latest moment the device could still hold it (its last
+    confirmed accept plus the idle timeout for each counter the server was
+    ahead), not only to its last point's arrival. A reopened session's
+    earlier, unclosed session counts the same way for the race time it
+    covers.
+  - **Close still due.** While a close could still arrive, the receipt is
+    "preliminary", not final. The bound is anchored on device-accept
+    evidence, not on the server's latest repeat: last confirmed accept +
+    (close counter - last confirmed counter) x the idle timeout + an idle
+    margin (`idle_margin_s`, reference 15 s) + the close hold (5 min) + a
+    round trip. Past it the closing
+    session ends; no endless repeat keeps a receipt preliminary.
+  - **Bounds are evaluated on every poll**, whether or not the relay is
+    connected, and a session past its bound ends.
+  - **A final receipt never changes.** It is latched: no later echo, close or
+    reconnection re-anchors a bound already passed. A signed close arriving
+    after the bound is reported "late" (and recorded only if it verifies
+    against its own session's opening); it lifts neither eligibility nor
+    "scored power verified".
+- **A closed session** judges only its own close echo and final page. A
+  budget charge in that state ends its judging without changing its verdict
+  (the finish is then "resolution not met"), and a page it does not want
+  falls through to the slot's opening session. A closed session also ends
+  when the close hold (5 min from signing) has passed.
+- **Thin race evidence is not eligible.** A ride whose race span has fewer
+  than two judged race points in any session chain is not eligible, reason
+  "race not covered", not only not "scored power verified". Race time with no
+  session at all (including between a close and a rejoin) counts against the
+  same eligibility budget as excluded time (12.2.7); beyond it the ride is not
+  eligible, reason "race not covered". A straddle "mismatch" at
+  the gun or finish is an eligibility reason.
 - **Close at the line.** The server sends the close the moment the rider
   finishes. The echo and final page bound the finish, a second or two later;
   the signed close follows.
@@ -4604,6 +4874,34 @@ half-width `u`**, never a point.
   the authenticated meter within the stated tolerance in every window, and the
   meter's signed settings satisfy the policy. It is an agreement claim, not a
   claim about which device produced each scored sample.
+- **What "scored power verified" requires, all of it** (the receipt field;
+  eligibility is a separate field):
+  - the ride is eligible (an ineligible receipt never claims it);
+  - at least one judged window, and every judged window in the race
+    "verified", except as the next two points allow;
+  - a window whose only discrepancy is "under-scored" counts toward it,
+    provided no window of any length or nesting over-credits beyond its
+    allowance (the verdict and the ride's total under-scored joules stay on
+    the receipt);
+  - a crank-meter window within the crank hold allowance (below, "Held
+    values") counts toward it;
+  - no window "pending": while any is, the field is false and the receipt is
+    marked `preliminary`;
+  - an accepted, unrevoked chain, an accepted feed, and no one-key or
+    key-change flag (12.2.6, 12.2.9);
+  - coverage not insufficient; start and finish each bounded by a verified
+    point on the far side (no unbounded line, so a live receipt with no
+    finish or no gun claims it false); no not-covered span inside the race
+    span; and a verified signed close for every session covering race time
+    (12.2.6);
+  - every straddle's race side passes the same unscored, pending,
+    excluded-settings, source and late checks as a window, and counts toward
+    `unscored` and `preliminary`;
+  - the feed's scoring method is the one the authenticated class implies
+    (12.4.4).
+  A timing "resolution not met" on a window that is not decisive is reported
+  but does not block it (below). The short-window set-aside of the
+  eligibility rule never applies to it.
 - **Milestone 1 scores only the reference live scoring feed.** Every other
   production method is refused by name, and competition mode refuses anything
   obtained through the rider. A stream that labels itself the reference feed
@@ -4629,31 +4927,85 @@ half-width `u`**, never a point.
   - `g_event = max(g_sched, g_rev)`. `g_sched` is the scorer's longest
     scheduled gap between fresh values for the session's authenticated channel
     type and the scorer's `method` (reference: FE-C instantaneous 1.25 s, FE-C
-    accumulated 0.25 s, Bicycle Power 0.75 s); it follows the authenticated
+    accumulated 1.25 s, since page 25 comes every 1.25 s under 1 Hz
+    commands; Bicycle Power 0.75 s); it follows the authenticated
     session and the server's configuration, **never the channel type the relay
     reported**. `g_rev` is one revolution on a crank-event meter, **capped by
     policy per source class** (the verified stream carries no cadence, so an
     uncapped term would take it from the untrusted side). **A hold is never
     part of the allowance.**
   - `P_event` is a **verified-side figure**: the highest verified average power
-    of any checkpoint interval overlapping the window, never above the policy's
-    event power cap (reference 2,000 W). Nothing the scored side reports can
+    of any checkpoint interval overlapping the window **or adjacent to it on
+    either side** (the edge allowance), never above the policy's
+    event power cap (reference 2,000 W). At the finish nothing beyond the
+    line raises it: no race window takes the finish straddle's interval as
+    its edge neighbour, and the finish straddle's own `P_event` takes its own
+    interval and its race-side neighbour (an honest crank finish just after a
+    checkpoint under-reads a 1.3 s interval). At the gun the straddle
+    interval may serve as a neighbour. Nothing the scored side reports can
     raise it, so a single forged sample of 2,000 W or 14 kW enlarges no
     allowance: it is excess, reported in every window that holds it.
-- **One alignment per ride:** the server carries the set of offsets still
-  feasible from checkpoint to checkpoint, widened by the drift bound and
+- **One alignment per chain** (12.2.6): the server carries the set of offsets
+  still feasible from checkpoint to checkpoint, widened by the drift bound and
   intersected with the mapping interval, and removes every offset at which a
   window ending there fails. An empty set is the mismatch, reported at the
   window that emptied it. What the offset can absorb in a window is the
   highest scored energy over the feasible offsets less the lowest.
+  - **Straddles are judged at the chain's alignment, jointly with the windows
+    that meet their line:** at each offset, that offset's straddle excess is
+    added and the straddle's mismatch is judged at the same offset. Judging a
+    straddle and its windows at opposite ends of the alignment is forbidden.
+  - **The gun straddle** is judged at the offsets that survive every window
+    starting at the first point inside the race, widened for drift back to
+    that point: the alignment is intersected with the straddle's passing
+    offsets, and a later empty set is a mismatch (even when the emptying
+    window also meets the finish). When no window meets the line at the
+    first point, the alignment comes from the first point that has one.
+    **The finish straddle** uses the offsets surviving every window ending at
+    the last point; its narrowing is smoothed backward, so segments at
+    intermediate lines use the fully constrained alignment.
+  - **Segment and decisive spans** are judged at the joint, drift-bounded
+    alignment where they end (the smoothed one-alignment path), not at the
+    chain's final alignment.
+- **Window coverage invariant.** For each window length `L` not longer than
+  the race, every interval between consecutive race points, and the race side
+  of each straddle, lies inside at least one judged window of length `L` (or
+  of the shortest length at least the interval, when the interval itself
+  exceeds `L`; an interval longer than `L` counts as its own window of length
+  `L`). Windows are anchored at every point, both starting and ending there,
+  the first and last race points included. Sliding windows contain only
+  points certainly inside the race. The server asserts this on every receipt;
+  a violation is an internal error that fails closed (not eligible, not
+  "scored power verified", reason "window coverage").
 - **Resolution not met.** Policy states the inflation each decisive window
-  must be able to detect. When the allowance, plus what the offset can absorb,
-  plus any boundary gap, exceeds it, the window is "resolution not met", never
+  must be able to detect (`detect_fraction` x `E_verified`, reference 10 %,
+  provisional). When the allowance, plus what the offset can absorb, plus
+  both straddles' far-side bounds (`far_max_j`, "Gaps, lines and deadlines"
+  below), exceeds it, the window is "resolution not met (timing)", never
   verified. **The receipt states the smallest inflation the tolerances can
   detect at each window length.**
+  - **The timing test applies to decisive windows only.** Every other
+    window is still judged for pending, unscored, revoked, excluded
+    settings, mismatch, placement `u` and late; a timing "resolution not
+    met" on a window that is not decisive is reported, does not block
+    "scored power verified" and never affects eligibility. (With timing on
+    every 16 s window, honest variable-power rides never verify.)
+  - **A decisive window also fails** with "resolution not met" when a
+    required T change was undelivered or refused (the check covers its two
+    straddle intervals as well as its inner points), when `u` is above the
+    bound, or when a decisive straddle is longer than 2 x the required T
+    (2 x the T in effect when none is required): "resolution not met
+    (boundary)".
+  - **The cost, accepted for Milestone 1:** an honest decisive window shorter
+    than about 300 s is "resolution not met (timing)" at the default
+    T = 16 s, and a 100 s window still is at a required T = 4 s (8 s
+    straddles, `far_max_j` about 4 kJ against a 10 % budget). A 300 s
+    decisive window at a required T = 4 s verifies. A race that wants a
+    short decisive window requires T = 2 s or uses a longer window. Phase C
+    tunes `detect_fraction` and the minimum decisive window.
 - **Under-scored.** Scored energy below verified energy by more than the
   allowance is "under-scored", reported for leagues with category ceilings,
-  never a mismatch.
+  never a mismatch. It does not block "scored power verified" (above).
 
 **Held values.**
 
@@ -4669,6 +5021,21 @@ half-width `u`**, never a point.
   establishes a hold from records the rider cannot shape may exempt it; the
   reference scorer's pages come through the rider's relay, so the reference
   never grants that exception.
+- **Crank hold allowance (for "scored power verified" only).** On an
+  event-driven source (the power meter class) only, a "held-value
+  over-credit" window counts toward "scored power verified" when its
+  over-credit is at most min(1 kJ, 2.5 s x `P_event`) and the ride's total
+  forgiven over-credit is at most 2 kJ per race hour (all provisional). The
+  joules charged against the hourly cap are the distinct over-allowance
+  joules across all window lengths, with no device time counted twice; the
+  receipt reports that figure and the joules per hour. The window's verdict
+  stays "held-value over-credit" with its joules, never relabelled
+  "verified", and eligibility rules are unchanged. The alignment and the
+  start pass keep the offsets the allowance accepts, so a held window at the
+  first race point does not empty the gun alignment; it may therefore decide
+  eligibility at the first race point (crank only, at most once per ride
+  within the per-window limit, an accepted residual: race starts are
+  honestly spiky). Honest crank rides in the corpus needed 43 to 1,366 J/h.
 
 **Eligibility.**
 
@@ -4676,6 +5043,28 @@ half-width `u`**, never a point.
   revocations; settings eligibility; **sustained** energy disagreement over
   a window at or above the **eligibility threshold** (reference, provisional:
   5 min; 20 min and the whole ride are always above it); and unscored time.
+  The race evidence rules of 12.2.6 (a verified signed close, two judged
+  race points per chain, coverage) and the line and gap bounds below are
+  conditions on all four.
+- **Bounds on intervals (eligibility).** A gun or finish straddle longer
+  than 64 s (`eligibility_straddle_s`, provisional) makes the ride not
+  eligible, with a reason that names the line. Inside the race, time in an
+  interval between verified points longer than the maximum gap counts as
+  excluded time against the eligibility threshold. Without this, a long
+  straddle or gap imported far-side or hidden energy into an eligible ride
+  (a 224 s finish straddle moved 27 kJ).
+- **An ambiguous first point leaves no race time unjudged.** When a chain's
+  first kept point may lie on either side of the gun (its mapping interval's
+  low side is before the gun and its high side after), the interval from that
+  point to the next is judged as the start straddle, with every straddle
+  bound (over 64 s: "straddle too long", not eligible). At each offset its
+  race side begins at max(gun, the near point placed at that offset), not at
+  the gun: the time before that is already uncovered (below), so honest late
+  joiners on a slow relay stay eligible. Where no point is
+  certainly before the gun, the time from the gun to the first point
+  certainly after it also counts in the shared budget below, with no second
+  counted twice. This is not a start gate against honest spikes: it closes an
+  eligibility gap of 200 to 535 kJ.
 - **Unscored time fails closed.** A window that contains unscored time
   (12.4.4) cannot be verified positive: it is ineligible, never a pass.
 - **Sustained, not one event.** A window at or above the threshold decides
@@ -4701,8 +5090,14 @@ half-width `u`**, never a point.
   the first affected tick of the clean epoch after it, as a positive statement
   reports it. A lost recovery notice cannot shorten it. The ride is
   settings-ineligible on this ground only when excluded time totals the
-  eligibility threshold. Uncovered and excluded time are counted apart; a
-  platform may sum them.
+  eligibility threshold.
+- **One budget.** Uncovered race time, settings-excluded time and long-gap
+  excluded time share one budget against the eligibility threshold (300 s,
+  and 60 s where a platform sets that), with no device time counted twice.
+  Separate budgets let a 264 s hole at the start stay eligible beside other
+  excluded time. `require_verified_start` keeps its default (off). The
+  reason is "long gaps: excluded time" when long gaps are part of it, and
+  "excluded time: not covered and settings" when there are none.
 
 **Worked checks** (Bicycle Power trainer source, `g_sched` 0.75 s, `f` 2 %,
 reference policy; "allowance" is `E_event + f x E_verified`; "set aside" is
@@ -4766,24 +5161,79 @@ reference policy; "allowance" is `E_event + f x E_verified`; "set aside" is
   windows with a required T; an undelivered or refused T change there gets the
   same verdict. **T = 16 s is the default**; a lower T is offered only on a
   topology and serving channel that passed the radio regression gate.
-- **Boundary intervals.** Race-side energy in the interval holding a line is a
-  range: the top is the whole total; the bottom is the total less the time after
-  the line (at its latest allowed placement) times the boundary ceiling, and
-  the amount subtracted never exceeds the interval's own energy. **The time
-  after the line runs from the scored crossing**, not from the server's send.
-  The gap is added to the window's allowance; when the sum exceeds the
-  inflation policy must detect, the verdict is "resolution not met", never
-  verified. The boundary ceiling is a short-duration figure, separate from the
+- **Straddles.** The interval holding a line (the gun, an intermediate line,
+  the finish) is a **straddle**, judged only as its own boundary window. Its
+  race-side scored energy may not exceed the interval's verified total plus
+  the ordinary tolerance; exceeding it is a mismatch. No further
+  allowance is added on top of the full interval total, and scored energy on the far side
+  of the line is not counted. The race side is also capped at the physical
+  **boundary ceiling** (`boundary_ceiling_w`, reference 2,500 W, provisional)
+  x its race-side seconds; energy above the cap is a straddle mismatch. **The
+  time after the line runs from the scored crossing**, not from the server's
+  send. The boundary ceiling is a short-duration figure, separate from the
   reconstruction bound.
-- **The same boundary rule applies at the start line and at every line inside
-  the race.** Those latches are on the tick grid, so their gap can be a whole
-  interval.
+  - **Its race-side excess is carried** (clipped at 0) into every window
+    that meets its line, at every length, at each offset of the alignment
+    (above).
+  - **When the straddle's `u` is above `resolution_u_s`**, its race-side
+    scored energy for the eligibility check is the largest over the feasible
+    offsets, not the least. A `u` that large needs a relay delay no honest
+    relay produces.
+  - **A line's far-side bound (`far_max_j`) enters a window's timing test
+    only where the line bounds the compared span:** a window, effort or
+    segment that starts or ends at that line. A window that merely contains
+    an intermediate line takes nothing from it (the reference feed scores
+    straight across it), and the sustained-excess allowance never takes a
+    line's far-side bound. The literal reading let four
+    intermediate lines hide a 5 % five-minute inflation.
+  - **The far-side move is an accepted residual for Milestone 1.** Energy
+    may move across a gun, finish or intermediate line by up to the
+    straddle's verified total, bounded by the straddle length times the
+    rider's power there, and the receipt reports it per line and per segment
+    as `far_max_j`. 12.6 and the platform note give the measured figures.
+- **Straddle length bounds.** For "scored power verified" a straddle longer
+  than `boundary_resolution_s` (reference 32 s, provisional) is "resolution
+  not met (boundary)". At the finish the bound is tighter:
+  min(`boundary_resolution_s`, 2 x the T in effect at the far point +
+  `dense_finish_margin_s`), the margin 4 s (provisional), so 12 s at
+  T = 4 s and 32 s, as before, at T = 16 s. The gun keeps
+  `boundary_resolution_s` (race starts are honestly spiky; the boundary
+  ceiling bounds the gun). For eligibility, a straddle over 64 s makes the
+  ride not eligible (above).
+- **Line densification.** The server requests T = 4 s (`line_t_code` 1,
+  provisional) from 40 s before the gun to 40 s after it, and from 40 s
+  before the expected finish until the rider's finish is recorded, through
+  the ordinary set-T schedule (12.1.10). It never requests a T coarser than
+  the race's own, and returns to the race's default T afterwards (not to
+  16 s). If the device refuses the line T (FE-C with two slots open, for
+  instance), the server requests the finest T the device budget admits
+  (T = 8 s for two-slot FE-C) and never re-requests a refused T in the same
+  line window. Densification waits while another of the entrant's sessions
+  is opening (an opening statement must not queue behind T-change notices)
+  and while the relay has been silent for more than 2 x the session's T +
+  `line_silence_margin_s` (4 s, provisional). Each of these only leaves the
+  race's own T in place, so the outcome is never looser than without
+  densification: a relay that drops set T or silences the uplink to dodge it
+  lands on the 32 s bound. The platform supplies the scheduled gun and
+  expected finish times.
 - **A finish is bounded only by a latch after the line:** the final page, or an
-  ordinary checkpoint if the close never arrives. Without one the receipt
-  marks up to T seconds before the line as unverified and states the most
-  energy that could hide there.
+  ordinary checkpoint if the close never arrives. When the final page did not
+  verify but the signed close did, **the close bounds the finish**: its tick
+  and accumulator are latched at acceptance, the same instant as the final
+  page, and the receipt says "verified (bounded by close)", reporting the
+  final page's own status apart. Without any bound the receipt marks the
+  span from the last point's **low** placement (the longest possible span)
+  to the line as unverified, and scales the most energy that could hide
+  there with that span, never with T alone.
 - **Late delivery.** A policy deadline separates live standing from the final
-  result; data arriving after it is "late".
+  result; data arriving after it is "late". The deadline is
+  `late_deadline_s` (reference 600 s, provisional) after the rider's finish,
+  or after the race end when the rider has none. A window or straddle whose
+  points would otherwise verify, and one of which arrived after the deadline,
+  gets the verdict "late" instead of "verified" (on other verdicts lateness
+  is a secondary field). A late window does not count as verified, so the
+  ride is not "scored power verified"; lateness alone never changes
+  eligibility.
 
 **The close.**
 
@@ -4811,7 +5261,19 @@ under-scored, changed or unknown settings, settings not vouched, not covered,
 resolution not met (with its cause: interval length, gap, boundary or timing
 uncertainty), held-value over-credit, effort not verified, late, verification
 denied, revoked (12.1.12), clock out of policy, or no closure. Two ride-level
-fields sit beside them: energy coverage and calibration eligibility.
+fields sit beside them: energy coverage and calibration eligibility. Beside
+those the receipt carries "eligible" with its reasons (among them "no signed
+close", "race not covered", "no verified session" (race evidence),
+"certificate refused (unproven)" (chain: a pen entrant whose refusal is not
+yet proven, 12.2.3), a straddle mismatch or over-long straddle naming its
+line, and "window coverage"), "scored power verified" (12.2.7),
+`preliminary`, the per-line and per-segment `far_max_j`, the under-scored
+joules, the crank hold allowance's forgiven joules and joules per hour, and
+the "no provenance" verdict when it applies (12.3.13). A standing-vouch
+refusal and a certificate refusal are kept separately: the receipt's
+provenance block shows `certificate_refused` (a proven refusal, 12.2.3),
+`certificate_refused_unproven` (a genuine refusal not yet proven) and
+`vouch_refused`, each when it applies.
 
 **The verified power curve** is stated for 5 s, 15 s, 1 min, 5 min and
 20 min, each as a range, from verified energy alone, and labelled a property
@@ -4839,7 +5301,13 @@ context hash preimage).
   serves different entrants in overlapping race time **within one event** (the
   set of races the server is configured to treat as one event), whichever
   certificate each session presented. Several sessions for one entrant (both
-  slots, or a trainer's two channels) are accepted.
+  slots, or a trainer's two channels) are accepted. **The overlap is judged in
+  race time** (gun to finish), not session time; with no gun the race span
+  is the whole ride (fail closed), and with no finish and no end it runs to
+  the last verified point. A one-key flag blocks "scored power verified" and
+  makes the ride ineligible; both entrants' receipts
+  name each other, and the platform resolves the flag (12.6), the server
+  picks no winner.
 - **Revocations and root validity are judged on race time**, the server's
   time, per interval (12.1.12).
 - **Demo mode** may report "valid development signature". **Competition mode**
@@ -4870,8 +5338,8 @@ context hash preimage).
   equals the direction byte of the MAC input that the page carries (12.1.9):
   `0x05` device to verifier (`RADIANT_SEC_COMPAT_SUBTYPE_PROV_D2V`), `0x06`
   verifier to device (`RADIANT_SEC_COMPAT_SUBTYPE_PROV_V2D`).
-- **Heart rate cannot carry these pages** (its page byte is 7-bit, section
-  11.8) and is not a provenance target. **Weight scale `0x77`** is milestone 2.
+- **Weight Scale (`0x77`) carries only `0xF6`** (12.3.15). Heart rate's
+  7-bit page number cannot carry either page (11.8).
 - **No bursts.** Requests are acknowledged frames; objects are broadcast
   frames. Neither FE-C application handles inbound bursts, and a burst fails
   whole.
@@ -5010,7 +5478,9 @@ posted one gets none.
 | 0, 5..255 | reserved | |
 
 **Status frames are unauthenticated and advisory.** A verifier never changes
-security state on one; it only retries or reports.
+security state on one; it only retries or reports. It never ends or abandons
+an opening, a session or a fetch on one, and honours a RATE_LIMITED detail
+only up to a policy cap (12.2.3).
 
 **Detail values not listed are reserved.** A sender never sends one. A
 receiver acts on the status code alone and ignores an unknown detail (forward
@@ -5139,6 +5609,23 @@ claim racing the latch sends either the old page or the new one, whole.
   and the copies of pending notices of one rank are sent round robin.
 - **One queued state notice per session** (12.1.9). A newer state notice
   replaces the older one's unsent copies and is queued with all of its own.
+  Likewise one queued first-time keepalive echo and one queued T-change
+  notice per slot (12.1.9).
+- **Keepalive echoes do not starve the rest.** After a keepalive echo page,
+  the next provenance page from the echo, notice and transfer ranks goes to a
+  waiting notice, close, status or opening-statement frame if one is queued
+  (alternation), so a session holder's valid keepalives on one slot cannot
+  hold off the other slot's start notice, notices, signed close or opening
+  statement. The turn lasts while a keepalive echo is still queued; a
+  checkpoint in between leaves it unchanged. During a turn a waiting notice,
+  close, status or opening frame may go ahead of a queued close echo or final
+  page (one page per keepalive echo). A close's own echo and final page
+  never start a turn and rank first outside one: they are one bounded reply
+  per session. (A full round robin over slots was withdrawn for Milestone 1,
+  since it would change frozen set 1 vectors; 12.6 states the residual.)
+- **Nothing is dropped at a full queue.** A state notice, T-change notice,
+  echo, or close echo or final page that meets a full queue stays pending and
+  is posted at the next poll, as the start notice already is.
 - **This does not fit beside T = 2 s on every carriage:** while a transfer or
   notice is pending, a 2 s session can merge some intervals. The server keeps
   its own transfers out of decisive windows.
@@ -5178,6 +5665,7 @@ Provisional device defaults (Kconfig); none is a wire field.
 
 A valid keepalive replayed at 4 Hz therefore costs at most one re-sent echo
 every 4 s; a radio replaying the last valid frame cannot hold provenance slots.
+**Accepted set T frames count toward the same per-slot limit** as keepalives.
 
 **A limit written "at most one per `t`"** allows the next event at exactly
 `t` after the previous one.
@@ -5454,6 +5942,14 @@ Verifiers discover by probe; there is no beacon bit.
 - A provenance-off `0x0B` device sends nothing. The verifier sends **6
   probes, 2 s apart (reference)**, and with no answer reports "no
   provenance".
+- **Through the reference relay, FE-C is judged by the six probes alone:**
+  page 71 is not forwarded as a 12.4.2 `rx` record, so the "not supported"
+  answer is not visible there.
+- **The verdict is not permanent.** It clears on a new `hello` and is probed
+  again while the rider is in the pen or the race. A probe the relay reports
+  as link-layer "failed" is not silence; after six failed probes in a row the
+  server waits `reprobe_s` (reference 60 s, provisional) before the next
+  round. The receipt shows the verdict when it applies.
 
 #### 12.3.14 Airtime (computed, not measured)
 
@@ -5472,6 +5968,49 @@ Verifiers discover by probe; there is no beacon bit.
 
 The `0x0B` column is with no session active. A pending notice or a checkpoint
 share lengthens each row (12.3.8). Phase C measures every figure.
+
+#### 12.3.15 Weight Scale (`0x77`) carriage
+
+A scale serves GET_CERT, GET_STATEMENT and RESEND over `0xF6`. A valid
+OPEN_SESSION or SESSION_CTL receives `NOT_SUPPORTED` with detail zero and
+leaves the scale's provenance state untouched. The scale receives
+acknowledged requests and broadcasts every response. Status travels on
+`0xF6`. The exchange uses no session traffic or command status page.
+
+The scale has four 250 ms slots per second. The Weight Scale profile's
+pattern (`D00000961` section 6.3) is counted in messages on the air, `0xF6`
+frames included: page 1 at least every fourth message, and a common page
+at least once in every 21, alternating 80 and 81 so that each is sent once
+in 42. `0xF6` may use up to every second slot, and only a slot the profile
+schedule reports free (`radiant_profile_scale_slot_free`), giving close to
+two object frames per second. A
+20-frame statement takes about 10 s and a 21-frame certificate takes about
+10.5 s before the effects of common-page reservations, signing, request
+frames and RESEND. The profile has no controller traffic.
+
+**Waiting for a reading.** A GET_STATEMENT accepted with no stable
+reading held is not refused: the device records the acceptance time
+(manifest offset 31) and waits up to 20 s for a reading before it signs,
+answering other requests BUSY meanwhile, as during any signing. This is
+what lets strict freshness work: the rider steps on after the challenge.
+The reference simulator also waits until a reading has been stable for 2 s.
+It is a class-4 rule, separate from the energy latch wait of 12.1.8,
+which a scale does not have.
+
+**A held reading.** A completed reading stays held after the rider steps
+off, as the profile requires (`D00000961` section 3.3: the scale keeps
+broadcasting its result for a developer-chosen time), and stays signable.
+Its stable duration (offset 43) ends at the step-off. A new step-on, a load
+change, an unstable reading, a zero or a calibration ends the held reading;
+stepping off before a reading completed broadcasts `0xFFFF`.
+
+The scale extends its awake period when it accepts a provenance request
+and while an object is queued for transmission. The reference simulator
+holds the channel awake for 30 s after recent activity and caps one wake
+at 120 s. The hold accommodates RESEND.
+The relay sends page 58 as an acknowledged frame once per observed wake
+when page 1 advertises user profile exchange. Its `0xFFFF` profile ID and
+display capability bit 7 request weight-only operation.
 
 ### 12.4 Reference host interfaces
 
@@ -5501,7 +6040,10 @@ The race server issues each entrant a **connection token**: a per-entrant
 secret of at least 128 random bits, given out of band at registration. It is a
 secret, so it travels **only over a confidential, server-authenticated
 transport** (TLS or equivalent); the relay's connections to the race server
-and to the scorer both use one.
+and to the scorer both use one. The reference relay's plaintext option
+(`--insecure-plaintext`) is accepted only for loopback: every resolved
+address must be loopback (or the connected peer is checked), never the name
+`localhost` alone.
 
 - Every relay connection opens with the token and a **role**: `provenance`
   (to the race server, 12.4.2) or `legacy` (to the scorer, 12.4.3). The token
@@ -5610,14 +6152,38 @@ authenticates.
 - **Accumulated method:** the average power between two fresh pages (the
   accumulated-power difference over the event-count difference) is assigned
   back over the span between their arrivals, as fresh. A span longer
-  than one channel period plus the hold, or one with a lost baseline, is
-  scored as a hold instead. The hold is the instantaneous one: one fresh
-  period, then at most 2 s held, then 0 W.
+  than the accumulated horizon (reference 20 s, provisional), or one with a
+  lost baseline, is scored as a hold instead. The hold is the instantaneous
+  one: one fresh period, then at most 2 s held, then 0 W. **After a span with
+  no average, the new baseline is held at the new page's instantaneous
+  power**, never at a stale earlier average marked fresh. **No accumulated
+  average spans the finish line** beyond the hold: the platform tells the
+  scorer when the entrant crossed it (`Scorer.finish_line()` in the
+  reference); across the gun an average may span the line (inside the gun
+  straddle's `far_max_j`).
+- **The method follows the authenticated class.** Time-synchronous sources
+  (FE-C class 1 and the `0x0B` trainer) are scored with the accumulated
+  method; crank-event sources (the power meter class) stay instantaneous. A
+  feed whose method differs from the one the authenticated class implies
+  never gets "scored power verified" (12.2.7).
 - **The two origin fields are set by the server's configuration of the input
   the feed arrives on, never read from the feed.** The server accepts a feed
   only when `declared` equals the production method configured for that input,
   and refuses any other with that reason. A feed declaring itself the reference
   feed on a rider-side input is refused.
+- **Feed refusal, in order.** The first header on an input is judged; a
+  repeated header is ignored and counted. It is refused, with the first
+  reason that applies, when: it names another entrant; its
+  `clock_offset_ms` differs from the offset the server configured for that
+  input (the scorer must state the offset the server gave it, 0 on the
+  server's host); it labels itself the reference feed on a rider-side input;
+  the input's production method is not the live scoring feed (not scored in
+  Milestone 1); `declared` differs from the input's configured method; the
+  input is obtained through the rider, in competition mode; the input is
+  obtained through the rider at all (not evidence). Samples on an input
+  whose header is missing or refused are dropped and counted. A refused feed
+  scores nothing: the receipt names the reason, the ride is not "scored
+  power verified" and not eligible.
 - **The event term follows the server's configuration** of the input and the
   authenticated session: the channel type used for `g_sched` is the session's,
   never a sample's `ch`, and `P_event` is verified-side (12.2.7).
@@ -5640,6 +6206,51 @@ the preimage in the evidence bundle (12.2.9). A platform may use its own
 preimage, provided it holds at least 128 fresh random bits; the device never
 interprets it.
 
+#### 12.4.6 Weigh-in and W/kg receipts
+
+Configure an entrant's `scale_channel` and the race's
+`weigh_in_window_us`. The race server's `request_weigh_in(entrant, now)`
+starts a one-off exchange on that channel. An optional `scale_cert` skips
+the initial certificate fetch. The server derives the 16-byte challenge from
+SHA-256 over `radiant-weigh-in/1` followed by a zero byte, 32 random bytes,
+and the compact JSON array `[race, entrant, server_time_us]`. The challenge
+is the first 16 digest bytes. Server times are monotonic microseconds.
+
+`weigh_in_receipt(entrant)` reports whether the current challenge's reading
+authenticated and satisfied policy. It carries the reading, device timing,
+calibration epoch, calibration age with the clock it is on, and server
+receipt time. Calibration age has a limit per clock (owner, 2026-12-01):
+`max_calibration_age_ticks` for a calibration in this boot and
+`max_calibration_age_boots` for one before it; both default to the
+saturated value, so any age verifies, and an unavailable age (`0xFFFF`)
+never does. The empty threshold policy defaults to at most 0.10 kg. The
+league accepts a verified
+receipt completed within its window. For readings stable before the request,
+the server uses the first send time and the signed stable-to-request delta
+to bound whether stability could predate the window. The event registry
+tracks accepted weighing counters per device key and boot.
+
+`wkg_receipt(entrant, kind=..., index=...)` combines an accepted weigh-in with one
+window, segment, or decisive interval from the final, eligible race receipt.
+Power is the interval's verified joules divided by its elapsed device
+seconds. The receipt includes weight and watts per kilogram from the
+signed weigh-in.
+
+- **W/kg calculated from the signed weigh-in** when the platform supplies
+  no effective race weight.
+- **in-game weight below weigh-in** when the platform's weight is below the
+  weigh-in by more than the race's configured centi-kg tolerance. The
+  receipt reports both weights and their ratios.
+- **verified W/kg** when both receipts pass and the platform evidence meets
+  the weight comparison. `record_platform_weight` accepts the platform's own
+  record for this race, including confirmation that it directly applied the
+  accepted weigh-in. Relay messages carry no platform weight input.
+
+A signed weigh-in attests to the certified scale's reading. A league's
+video can provide rider identity and show the weighing conditions, including
+the floor, support, clothing and any objects held. The signed receipt makes
+no body-composition claims.
+
 ### 12.5 Provisional values
 
 Each is a Kconfig default or a verifier policy value, never a wire field or a
@@ -5648,7 +6259,8 @@ was generated with (ADR 0026 lists which bench run settles each).
 
 | Value | Default | Kind |
 |---|---|---|
-| default-on in `apps/trainer` and `apps/power_meter` | nRF54L15 and nRF52840 | Kconfig |
+| default-on in `apps/trainer`, `apps/power_meter` and `apps/smart_trainer` (every preset, BLE included) | nRF54L15 and nRF52840 | Kconfig |
+| PSA key slots in a provenance image | 4; 20 with BLE SMP (Zephyr's generic 16 plus provenance's 4) | Kconfig |
 | FE-C floor T | 4 s | Kconfig |
 | `0x0B` floor T | 2 s | Kconfig |
 | default T requested by the server | 16 s | policy |
@@ -5660,8 +6272,26 @@ was generated with (ADR 0026 lists which bench run settles each).
 | event power cap on `P_event`; set-aside span and cap | 2,000 W; 2 x granted T, at most 2 s x `P_event` | policy |
 | reference scorer's hold limit (behaviour, 12.4.4; not an allowance) | 2 s | reference scorer |
 | reference scorer's jitter tolerance on the fresh span (12.4.4) | 25 % of the channel period (62 ms at 4 Hz) | reference scorer policy |
-| `g_sched` per channel type and method | FE-C instantaneous 1.25 s, accumulated 0.25 s; Bicycle Power 0.75 s | policy |
-| eligibility threshold, windows, tolerance fraction, maximum gap, drift bound, boundary ceiling, revolution cap, late-delivery deadline | 5 min; 12.2.7; 2 %; set at the bench | policy |
+| `g_sched` per channel type and method | FE-C instantaneous 1.25 s, accumulated 1.25 s; Bicycle Power 0.75 s | policy |
+| reference scorer's accumulated horizon (12.4.4) | 20 s | reference scorer policy |
+| eligibility threshold, windows, tolerance fraction, maximum gap, drift bound, revolution cap, late-delivery deadline | 5 min; 12.2.7; 2 %; 64 s; set at the bench; 1.2 s per crank source; 600 s | policy |
+| boundary ceiling (straddle race-side cap, 12.2.7) | 2,500 W | policy |
+| `detect_fraction` and the minimum decisive window | 10 %; set at the bench | policy |
+| placement bound `resolution_u_s`; straddle bound `boundary_resolution_s` | 1.5 s; 32 s | policy |
+| finish straddle bound under a finer T: `dense_finish_margin_s` | 4 s (bound 2 x T + 4 s, at most 32 s) | policy |
+| eligibility straddle bound | 64 s | policy |
+| line densification: T, span, silence margin | 4 s; gun - 40 s to gun + 40 s, expected finish - 40 s to the recorded finish; 2 x T + 4 s | policy |
+| crank hold allowance | per window min(1 kJ, 2.5 s x `P_event`); 2 kJ per race hour | policy |
+| RESEND pacing (12.2.3) | quiet gap max(3 s, 2 x frame interval); tail max(20 s, 3 x interval); drain (queued + 1) x interval + 2 round trips | policy |
+| race server fetch timeout | 330 s (verifier library default 150 s, pinned in set 2) | policy |
+| object timeout (no new frame, or after the RESEND cap) `object_timeout_s` | 90 s | policy |
+| open after an unreleased close `open_after_close_s` | 60 s | policy |
+| idle margin `idle_margin_s` (12.2.6 bounds) | 15 s | policy |
+| certificate objects checked per fetch window `cert_checks_per_fetch` | 8 | policy |
+| release settle wait (12.1.10) | 10 s | policy |
+| RATE_LIMITED honoured up to | 60 s | policy |
+| "no provenance" re-probe wait | 60 s | policy |
+| honest-ride corpus gate (54 rides; every ride eligible at 300 s and 60 s) | at least 80 % "scored power verified" | release test constant |
 | hold time | 30 s after the last frame | Kconfig |
 | rate limits | 12.3.10 | Kconfig |
 | "no provenance" probe count | 6, 2 s apart | policy |
@@ -5702,7 +6332,78 @@ Stated so that no receipt claims more:
   - an established session's close is protected (a RESEND of a held close is
     outside the RESEND cap, 12.3.10); an open, a re-anchor and a
     statement fetch are not, until authenticated admission exists. Nothing
-    here removes plain RF interference.
+    here removes plain RF interference;
+  - hold the other session slot (valid keepalives or set T within the
+    per-slot limit), or send a RESEND stream for a held close, and so delay
+    this slot's certificate, plain statements and other lower-ranked pages
+    under the strict rank (12.3.8); a steady set T stream within the limit
+    can keep the other slot's close and opening statement unsent. No
+    stronger than jamming the return slots, and since a session without a
+    verified close is never eligible (12.2.6), it denies verification and
+    never yields it. Carriage fairness is revisited after Milestone 1;
+  - **inject another device's genuine but refused certificate** while the
+    server fetches the victim's certificate. It never refuses the victim for
+    good: a refusal is final only once a stored opening statement verifies
+    under that certificate's key, which needs that other device's key
+    (12.2.3). But replaying a refused certificate in the pen can hold the
+    victim out of a session, a 60 s re-probe each time, bounded at
+    `cert_checks_per_fetch` (8) chain checks per window. Mid-race it only
+    stops new sessions;
+  - **flag a rider's device as used by two entrants** (12.2.9): an attacker
+    within radio range of the victim's trainer, with a genuine session of
+    their own on it, makes both receipts carry the one-key flag. In a remote
+    race that needs a shared room. Accepted as denial: the flag protects
+    against two entrants scoring one device, both receipts name each other,
+    and **the platform resolves the flag**; the server picks no winner.
+- **A hostile relay can deny, too.** The rider's own relay can hold a signed
+  session so the device answers SLOTS_FULL for up to 300 s (the idle
+  timeout); denial only. An RF-only dropout in the pen is carried as a live
+  session up to its life bound (12.2.6, about 35 min) before the session
+  ends; accepted.
+- **Which certified device the rider pedals.** A relay can carry the
+  provenance of a different certified device than the one the rider is
+  using: provenance proves what a genuine device measured and that the
+  scored stream agreed with it, not that the rider was the one producing it
+  (the first bullet of this list), and the agreement check limits what the
+  scored stream can claim to what that device verified.
+- **Accepted scoring residuals, with measured figures** (the platform note,
+  `docs/provenance-platform-note.md`, gives each with its source):
+  - **energy across a line.** The race side of a gun, finish or
+    intermediate straddle may carry up to the straddle's verified total,
+    bounded by the straddle length times the rider's power and reported as
+    `far_max_j` (12.2.7). Measured: 19 kJ across the gun after a genuine
+    900 W pre-gun effort and one dropped checkpoint, 6 kJ into a 60 s
+    segment, and 12.0 kJ across the finish with the relay holding the close
+    20 s at 900 W (reported `far_max_j` 18.9 kJ), before line
+    densification; with it, a held close moves at most 9.9 kJ at T = 4 s
+    (at most 15.9 kJ for two-slot FE-C at T = 8 s). A server-requested short T
+    ahead of every line is a follow-up after Milestone 1;
+  - **at the gun**, before the boundary ceiling, a bad phase moved +17.3 to
+    +23.9 kJ (inside the gun straddle's `far_max_j`). With the 2,500 W
+    ceiling, the most that keeps "scored power verified" is +18.7 kJ (7.8 s
+    race side); +15.9 to 17.3 kJ at 11.8 s, +12.3 kJ at 15.8 s, +9.7 kJ at
+    3.8 s, where 6.5 kW scored is now a straddle mismatch. With a delaying
+    relay the worst gun figure that keeps "scored power verified" is
+    +19.3 kJ at 2.2 s up-link delay (+14.2 kJ at 3.8 s race side), and
+    +20.9 kJ at 6 s delay keeps the ride eligible but not verified;
+  - **at the finish with set T withheld** (so the 32 s bound stands),
+    +17.6 kJ (a 31.4 s straddle, 11.8 s race side). Where densification ran
+    the finish stays at most 9.9 kJ (T = 4 s) or 15.9 kJ (two-slot FE-C,
+    T = 8 s). The gun and finish figures are each once per ride and inside
+    the straddle's `far_max_j`;
+  - **one crank hold at the first race point** may decide eligibility, at
+    most once per ride within min(1 kJ, 2.5 s x `P_event`) (12.2.7);
+  - **an honest cost, open for a later decision:** an honest 900 W sprint
+    from the gun on a relay with an up-link delay of 4 s or more is a start
+    straddle mismatch (not eligible). It comes from the wide-placement rule
+    (a straddle whose `u` is above the bound takes the largest race-side
+    energy over the feasible offsets, 12.2.7). Relaxing that at the start
+    line loosens a security rule, so it is left for the owner after the
+    bench;
+  - **a short burst inflated in the last 4 s interval before the finish**
+    keeps "scored power verified" with +0.4 to +0.9 kJ over a race run at
+    T = 16 s, once per ride (densified intervals see a burst's full power
+    where a 16 s interval averaged it).
 - **Accepted verifier residuals** (vector set 2 states them with figures).
   Each can charge an honest page once; neither can make a page verify:
   - four or more epoch bumps inside one checkpoint interval with every copy
@@ -5711,3 +6412,26 @@ Stated so that no receipt claims more:
     it;
   - a mapping width plus a relay hold that together reach the index span; only
     the rider's own relay can cause it.
+
+### 12.7 Bluetooth LE carriage
+
+The BLE peripheral exposes one provenance GATT service. The central writes
+requests with response and subscribes to object notifications. The service
+can share a connection with the equipment's fitness profile. The central
+acts as the untrusted relay and forwards objects to the verifier.
+
+Certificates, statements and signed closes use the encodings and signature
+domains in 12.1. Session keys, the MAC inputs, the time echo and the close
+latch follow the same rules. The BLE checkpoint carries the complete tick,
+accumulator and epoch, and the first eight bytes of the CMAC. The verifier
+has one candidate for each complete field. ATT MTU limits segment the
+transfer independently of the ANT slot schedule and recovery bitmask.
+
+A complete request costs the 12.3.10 request-frame bucket once. A
+multi-frame request costs four tokens, a single-frame request one, and
+SESSION_CTL none. A refused request fails at the link and changes no device
+state. The device sends each queued session notice once, without ANT's
+repeat copies.
+
+The [BLE carriage reference](provenance-ble-carriage.md) gives the wire
+layout, manufacturer integration and bench procedure.

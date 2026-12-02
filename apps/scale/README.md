@@ -1,0 +1,70 @@
+# ANT+ scale simulator
+
+## Optional Bluetooth Weight Scale Service
+
+The optional BLE build adds the SIG Weight Scale Service (WSS, `0x181D`) and
+Device Information Service alongside ANT+. It advertises `0x181D`; the feature
+characteristic reports the configured weight resolution and no optional
+fields, and each completed stable reading is sent once as an encrypted Weight
+Measurement indication (`0x2A9D`) in SI units. The field's wire unit is
+0.005 kg; the Feature value reflects the configured scale resolution (0.1 kg
+by default). The reading is unchanged by BLE; an
+indication is sent only when a bonded/encrypted central has enabled indications.
+
+Build with the optional overlay:
+
+```text
+west build -b nrf54l15dk/nrf54l15/cpuapp -s <repo>/apps/scale --no-sysbuild -- -DEXTRA_CONF_FILE=ble.conf
+```
+
+The image is bondable and stores bonds/CCCD state in settings. BLE pairing,
+reconnection behavior beyond that basic persistence, and multi-central operation
+have not been characterized.
+
+The simulator broadcasts the ANT+ Weight Scale profile on device type `0x77`
+at 4 Hz. Its default device number is 4250. Provenance is enabled in the
+default build. The simulator marks its statements with the simulated-source
+vouch bit so a verifier can authenticate the device and reading during a bench
+test without accepting the reading for competition.
+
+Build for the nRF54L15 DK from the Zephyr workspace using the repository's
+absolute path in place of `<repo>`.
+
+```text
+west build -b nrf54l15dk/nrf54l15/cpuapp -s <repo>/apps/scale --no-sysbuild
+```
+
+For a legacy-only build, append `-- -DCONFIG_RADIANT_SEC_PROVENANCE=n`.
+
+On the device shell, `scale` reports the simulator state. Set the load in
+kilograms, step on, and start the two-second stability check. `scale step off`
+unloads the platform; a completed reading keeps broadcasting and stays
+signable, with its stable duration ended at the step-off (stepping off before
+a reading completed broadcasts "measurement failed"). `scale stable no` makes
+the reading unstable. `scale zero` records a zero or a loaded tare, depending
+on the load. `scale calibrate factory|manual|automatic` records a calibration
+and advances the settings epoch. A zero or a calibration ends the held
+reading. Calibration lives in RAM, so after a reboot the age is unavailable
+and a verifier refuses the reading until the scale is calibrated again.
+
+`tools/ant_scale_bench.py` runs the relay and the race server against the
+scale on the air (see its docstring).
+
+```text
+scale load=75.00
+scale step on
+scale stable yes
+```
+
+To provision a bench certificate, read the device's compressed public key
+with `prov pubkey`. Issue a demo class-4 certificate using the host tool and
+paste its `device_shell` command into the scale's shell.
+
+```text
+python tools/ant_provenance_provision.py issue --device-pub <public-key> --serial 4250 --equipment 4 --profiles 0x04
+```
+
+Open the relay channel with `--chan 0x77:4250:5`. The relay exchanges an
+empty display profile with the scale and forwards provenance frames to the
+race server. The race server can fetch the certificate and a nonce-bound
+statement while the scale is awake. [Weigh-in and W/kg receipts](../../docs/radiant-security.md#1246-weigh-in-and-wkg-receipts)

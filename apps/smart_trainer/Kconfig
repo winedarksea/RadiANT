@@ -5,6 +5,84 @@
 rsource "../../radiant/src/node/Kconfig"
 rsource "../../radiant/src/profiles/Kconfig"
 rsource "../common/Kconfig.ant_api"
+rsource "../common/Kconfig.prov_glue"
+
+config RADIANT_SEC_PROVENANCE
+	bool
+	default y
+	depends on RADIANT_SEC && SMART_TRAINER_SOURCE_SIMULATED
+	# `prov cert <hex>` reboots once the record is written.
+	select REBOOT
+
+config SMART_TRAINER_BLE_PROVENANCE
+	bool "Experimental device provenance over BLE"
+	default n
+	depends on SMART_TRAINER_BLE && RADIANT_SEC_PROVENANCE
+	select RADIANT_SEC_PROVENANCE_BLE
+	help
+	  Expose the device provenance protocol on a custom GATT service beside
+	  FTMS. This carriage is experimental and disabled by default.
+
+# Zephyr's generic PSA-core default is 16 key slots (Kconfig.tf-psa-crypto,
+# which takes precedence over nrf_security's 32); a BLE build keeps that
+# whole default and adds provenance's four. SMP itself holds one or two
+# transient keys at a peak (its P-256 key pair and an AES-CMAC key), so
+# the 16 are a margin, not an SMP requirement.
+# Saved bonds are kept in settings, outside PSA's transient key slots.
+config MBEDTLS_PSA_KEY_SLOT_COUNT
+	int
+	default 20 if BT_SMP
+	default 4
+	depends on RADIANT_SEC_PROVENANCE
+
+# Ruling R152: no generic memory or kernel shell in a provenance image. R107
+# says no shell command can clear the vouch floor or move a fixed source, and
+# Zephyr's `devmem` writes any address (the measurement side's state among
+# them); `date`, `device` and `kernel` are off too, since nothing here needs
+# them (`prov cert` reboots by itself). Defaults only, conditional on
+# provenance, so the builds without it are exactly as before;
+# CMake rejects any of those shells with provenance.
+config DEVMEM_SHELL
+	bool
+	default n if RADIANT_SEC_PROVENANCE
+
+config DATE_SHELL
+	bool
+	default n if RADIANT_SEC_PROVENANCE
+
+config DEVICE_SHELL
+	bool
+	default n if RADIANT_SEC_PROVENANCE
+
+config KERNEL_SHELL
+	bool
+	default n if RADIANT_SEC_PROVENANCE
+
+# The factory shell reads the key and accepts a 240-character certificate.
+config SHELL
+	bool
+	default y if RADIANT_SEC_PROVENANCE
+
+config LOG_BACKEND_UART
+	bool
+	default n if RADIANT_SEC_PROVENANCE
+	default y
+
+config SHELL_VT100_COLORS
+	bool
+	default n if RADIANT_SEC_PROVENANCE
+
+config SHELL_CMD_BUFF_SIZE
+	int
+	default 256 if RADIANT_SEC_PROVENANCE
+
+config SHELL_BACKEND_SERIAL_RX_RING_BUFFER_SIZE
+	int
+	default 256 if RADIANT_SEC_PROVENANCE
+
+config SHELL_STACK_SIZE
+	int
+	default 3072 if RADIANT_SEC_PROVENANCE
 
 # Redeclared defaults go BEFORE Kconfig.zephyr, or they are silently dead.
 config MPSL_TIMESLOT_SESSION_COUNT

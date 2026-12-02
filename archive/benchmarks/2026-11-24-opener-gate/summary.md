@@ -65,6 +65,10 @@ This rig sends no slave 0x02 replies (`--slave-replies` exists but was not run).
 
 ## Files
 
+Everything under `raw/` is local only. The `.jsonl` files (1.5 MB) were
+committed at first and untracked on 2026-12-01 to bring `archive/` back under
+its 10 MB budget (`docs/preservation.md`). The counts above are the record.
+
 - `raw/{A1_old,B_new,A2_old}.jsonl` hold one record per trial, with every
   post (time, kind, rx timestamp, payload bytes 1-3) and every RX_FAIL /
   GO_TO_SEARCH event. The `.txt` consoles sit beside them locally only
