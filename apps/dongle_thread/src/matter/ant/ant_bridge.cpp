@@ -109,6 +109,9 @@
 #include "ant_data_provider.h"
 
 #include "bridged_device_types/measurement_sensor.h"
+#ifdef CONFIG_ANT_DONGLE_MATTER_DISCOVERY_SWITCH
+#include "discovery_switch.h"
+#endif
 #include "bridged_device_types/occupancy_sensor.h"
 
 #include "bridge_manager.h"
@@ -157,6 +160,9 @@ static_assert(RadiantMatter::kDeviceTypeTemperatureSensor == RADIANT_MATTER_DEVT
 static_assert(RadiantMatter::kDeviceTypeHumiditySensor == RADIANT_MATTER_DEVTYPE_HUMIDITY_SENSOR, "");
 static_assert(RadiantMatter::kDeviceTypePressureSensor == RADIANT_MATTER_DEVTYPE_PRESSURE_SENSOR, "");
 static_assert(RadiantMatter::kDeviceTypeFlowSensor == RADIANT_MATTER_DEVTYPE_FLOW_SENSOR, "");
+/* The null reading crosses the same boundary (bridged_device_types/
+ * measurement_sensor.cpp stores it as the attribute's own null). */
+static_assert(RadiantMatter::kValueNull == RADIANT_MATTER_VALUE_NULL, "");
 
 /*
  * Attribute slots per endpoint. THREE, and the number is the pressure row:
@@ -276,6 +282,9 @@ struct RestoredDevice {
 	 * from the record - not a stored field - so adoption can seed the row
 	 * and an unchanged name is not rewritten every boot. */
 	uint32_t labelHash;
+	/* The Reachable this entry last sent while UNCLAIMED
+	 * (FlushRestoredReachable()). Built false, as the device is. */
+	bool reachableSent;
 };
 
 RestoredDevice sRestored[Nrf::BridgeManager::kMaxBridgedDevices];
@@ -290,6 +299,11 @@ K_MUTEX_DEFINE(sShadowLock);
  * unbinds a different sensor within one flush period.
  */
 RadiantMatter::Orphans::PurgeKeys<RADIANT_BINDING_MAX> sPurgeKeys;
+
+/* Set when unclaimed restored endpoints may need a Reachable update: at the end
+ * of the restore and on every bind or unbind (FlushRestoredReachable()). Under
+ * sShadowLock. */
+bool sRestoredReachDirty;
 
 /* Single-in-flight. The flush handler clears it FIRST, so a write that lands
  * while a flush is running arms the next one rather than being swallowed. */
@@ -961,6 +975,55 @@ void PurgeEvictedRestored()
 	}
 }
 
+/*
+ * REACHABLE MEANS BOUND, FOR THE ENDPOINTS NO ROW HAS CLAIMED YET (owner
+ * decision 2026-12-01; bridge_storage_codec.h's RestoredReachable). A restored
+ * endpoint is built unreachable, because its binding may not have come back.
+ * When the binding did come back, the sensor is the user's and is only asleep,
+ * so its endpoints read Reachable, with occupancy cleared and measured values
+ * null (MeasurementSensorDevice starts null), until the first sample adopts
+ * them. An unbind turns them unreachable again until the purge retires them.
+ *
+ * Armed by sRestoredReachDirty. Sends only changes, through the same batched
+ * NotifyUpdateState() path the rows use. A claimed entry is skipped: its row
+ * owns its Reachable. CHIP thread; takes the shadow lock itself.
+ */
+void FlushRestoredReachable()
+{
+	uint64_t bound[RADIANT_BINDING_MAX];
+	size_t boundCount = 0;
+
+	k_mutex_lock(&sShadowLock, K_FOREVER);
+	if (!sRestoredReachDirty) {
+		k_mutex_unlock(&sShadowLock);
+		return;
+	}
+	sRestoredReachDirty = false;
+	for (const SourceState &src : sSources) {
+		if (src.bound) {
+			bound[boundCount++] = src.key;
+		}
+	}
+	k_mutex_unlock(&sShadowLock);
+
+	for (RestoredDevice &rd : sRestored) {
+		if (!rd.used || rd.claimed || rd.provider == nullptr) {
+			continue;
+		}
+		bool r = RadiantMatter::Orphans::RestoredReachable(rd.uniqueID, bound, boundCount);
+
+		if (r == rd.reachableSent) {
+			continue;
+		}
+		rd.reachableSent = r;
+		rd.provider->NotifyUpdateState(Clusters::BridgedDeviceBasicInformation::Id,
+					       Clusters::BridgedDeviceBasicInformation::Attributes::Reachable::Id, &r,
+					       sizeof(r));
+		LOG_INF("matter: stored endpoint %u %s", rd.endpointId,
+			r ? "reachable (its sensor is bound, not yet heard)" : "unreachable (its sensor is not bound)");
+	}
+}
+
 void FlushHandler(intptr_t)
 {
 	/* Cleared first: a write landing during this pass must arm the next
@@ -1033,6 +1096,7 @@ void FlushHandler(intptr_t)
 	/* Then the unbound sources' restored endpoints, beside their rows'
 	 * removal and before any creation below wants the slots. */
 	PurgeEvictedRestored();
+	FlushRestoredReachable();
 
 	for (Row &row : sRows) {
 		AttrCell pending[kMaxAttrsPerEndpoint];
@@ -1090,6 +1154,16 @@ void FlushHandler(intptr_t)
 		bool reachable = snap[source].reachable;
 		bool reachableDirty = snap[source].reachableDirty;
 		bool labelDirty = snap[source].labelDirty;
+		if (needCreate && !adopted && provider != nullptr) {
+			/* A FRESH CREATE sends Reachable too, for this row only. The
+			 * device's own initial state is whatever its constructor chose,
+			 * and the bind-time flag has usually been consumed by an
+			 * earlier pass, so nothing else would correct a device that
+			 * starts out of step with the binding (a retried create, or
+			 * a bind racing the create). */
+			reachable = sSources[source].reachable;
+			reachableDirty = true;
+		}
 		k_mutex_unlock(&sShadowLock);
 
 		if (provider == nullptr) {
@@ -1122,9 +1196,15 @@ void FlushHandler(intptr_t)
 			 * runs end to end" was not a measurement. One line per
 			 * write, at the 1 Hz flush pace (post-deadband/heartbeat),
 			 * not per sample - see docs/g-hardware-bringup.md. */
-			LOG_INF("matter: chip endpoint %u cluster 0x%04x attr 0x%04x <- %lld",
-				row.chipEndpoint, static_cast<unsigned int>(cell.cluster),
-				static_cast<unsigned int>(cell.attribute), static_cast<long long>(value));
+			if (value == RADIANT_MATTER_VALUE_NULL) {
+				LOG_INF("matter: chip endpoint %u cluster 0x%04x attr 0x%04x <- null (stale)",
+					row.chipEndpoint, static_cast<unsigned int>(cell.cluster),
+					static_cast<unsigned int>(cell.attribute));
+			} else {
+				LOG_INF("matter: chip endpoint %u cluster 0x%04x attr 0x%04x <- %lld",
+					row.chipEndpoint, static_cast<unsigned int>(cell.cluster),
+					static_cast<unsigned int>(cell.attribute), static_cast<long long>(value));
+			}
 
 			/* int64_t and sizeof(int64_t), always. The device
 			 * narrows and refuses what does not fit - see
@@ -1239,7 +1319,7 @@ bool AnythingDirty()
 			break;
 		}
 	}
-	if (!dirty && sPurgeKeys.Pending()) {
+	if (!dirty && (sPurgeKeys.Pending() || sRestoredReachDirty)) {
 		dirty = true;
 	}
 	if (!dirty) {
@@ -1273,6 +1353,11 @@ void FlushTimerHandler(struct k_work *work)
 			atomic_set(&sFlushPending, 0);
 		}
 	}
+
+#ifdef CONFIG_ANT_DONGLE_MATTER_DISCOVERY_SWITCH
+	/* The ANT+ Discovery switch follows the pairing window at this pace. */
+	RadiantMatter::DiscoverySwitchTick();
+#endif
 
 	/* The three counters, once a minute and only when non-zero. Each one is
 	 * a thing a user would otherwise experience as "an entity that never
@@ -1342,10 +1427,11 @@ CHIP_ERROR RestoreBridgedDevices()
 			continue;
 		}
 
-		/* UNREACHABLE UNTIL A PACKET IS HEARD. The endpoint has to come
-		 * back - Matter forbids reusing its id for a different device -
-		 * but the value in it is from before the reboot and nothing has
-		 * confirmed the sensor is still in the room. */
+		/* UNREACHABLE UNTIL ITS BINDING IS CONFIRMED. The endpoint has
+		 * to come back - Matter forbids reusing its id for a different
+		 * device - but the binding it belonged to may not have. The
+		 * flush's FlushRestoredReachable() turns it reachable once a
+		 * bound source has its key (reachable means bound, 2026-12-01). */
 		static_cast<RadiantMatter::RadiantBridgedDevice *>(device)->SetReachable(false);
 
 		Nrf::MatterBridgedDevice *devices[] = { device };
@@ -1373,9 +1459,10 @@ CHIP_ERROR RestoreBridgedDevices()
 		/* The decoder NUL-terminated mNodeLabel and capped its length
 		 * below the array, so this hashes exactly the stored bytes. */
 		rd.labelHash = RadiantMatter::LabelPersist::Hash(stored.mNodeLabel, stored.mNodeLabelLength);
+		rd.reachableSent = false;
 
-		LOG_INF("matter: restored endpoint %u (%s, type 0x%04x), unreachable until heard", rd.endpointId,
-			rd.uniqueID, rd.deviceType);
+		LOG_INF("matter: restored endpoint %u (%s, type 0x%04x)", rd.endpointId, rd.uniqueID,
+			rd.deviceType);
 	}
 
 	/*
@@ -1411,6 +1498,12 @@ CHIP_ERROR RestoreBridgedDevices()
 			PersistIndexesKeeping(skipped, skippedCount);
 		}
 	}
+
+	/* The restored bindings may already be loaded: the first flush decides
+	 * which restored endpoints read reachable. */
+	k_mutex_lock(&sShadowLock, K_FOREVER);
+	sRestoredReachDirty = true;
+	k_mutex_unlock(&sShadowLock);
 
 	return CHIP_NO_ERROR;
 }
@@ -1539,7 +1632,8 @@ constexpr uint8_t kFecDeviceType = 0x11u;
 extern "C" void ant_matter_note_sample(uint32_t source, uint8_t flags, uint8_t field_type, uint8_t field_id,
 				       int64_t raw)
 {
-	bool stale = (flags & RADIANT_SAMPLE_STALE) != 0u;
+	/* The STALE flag is not read here any more: see the end of this function. */
+	ARG_UNUSED(flags);
 
 	if (source >= RADIANT_BINDING_MAX) {
 		return;
@@ -1569,17 +1663,18 @@ extern "C" void ant_matter_note_sample(uint32_t source, uint8_t flags, uint8_t f
 	}
 
 	/*
-	 * REACHABILITY IS PER SENSOR, NOT PER FIELD, and the flag is per
-	 * sample. So any STALE sample marks the sensor unreachable and any
-	 * fresh one marks it reachable again. That is coarser than the liveness
-	 * table, deliberately: Bridged Device Basic Information's Reachable
-	 * describes the bridged NODE, and a strap whose heart-rate field has
-	 * expired is not half-present.
+	 * NO REACHABILITY HERE (owner decision 2026-12-01). Reachable means
+	 * BOUND, and only ant_matter_binding_changed() writes it. A STALE sample
+	 * is a sensor asleep, not a sensor gone: Apple Home shows an unreachable
+	 * bridged node as "No Response", which a strap on the hook or a
+	 * trainer in standby is not. Absence is carried by the values instead -
+	 * the rules engine clears the occupancy outputs at the stale edge, and
+	 * radiant_matter.c writes measured values null.
+	 *
+	 * (This also retired a bug: the rules engine's DERIVED Worn/Active=0
+	 * sample at the stale edge is not itself STALE, so it used to flip
+	 * Reachable straight back to true.)
 	 */
-	if (sSources[source].reachable != !stale) {
-		sSources[source].reachable = !stale;
-		sSources[source].reachableDirty = true;
-	}
 	k_mutex_unlock(&sShadowLock);
 }
 
@@ -1620,6 +1715,7 @@ extern "C" void ant_matter_binding_changed(uint32_t source, const struct radiant
 		sSources[source].bound = false;
 		sSources[source].reachable = false;
 		sSources[source].reachableDirty = false;
+		sRestoredReachDirty = true;
 		sSources[source].labelDirty = false;
 		sSources[source].subtype = 0u;
 		for (Row &r : sRows) {
@@ -1637,6 +1733,7 @@ extern "C" void ant_matter_binding_changed(uint32_t source, const struct radiant
 		strncpy(sSources[source].label, b->label, sizeof(sSources[source].label) - 1);
 		sSources[source].reachable = true;
 		sSources[source].reachableDirty = true;
+		sRestoredReachDirty = true;
 
 		/* The naming inputs the BINDING carries. The subtype does not
 		 * come from here - it is learned from page 16 - and is cleared

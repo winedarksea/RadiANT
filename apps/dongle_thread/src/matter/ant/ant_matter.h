@@ -54,11 +54,14 @@ int ant_matter_start(void);
  *
  * An unbind is the ONLY thing that removes a live row's Matter endpoint (it
  * also queues the purge of the sensor's unclaimed restored endpoints; the
- * other ways a restored endpoint goes are in ant_bridge.cpp). A sensor going
- * quiet sets Reachable = false and keeps its endpoint, because Matter forbids
- * reusing an endpoint id for a different device and a controller that saw the
- * endpoint disappear would remove the entity, the automations bound to it and
- * the history behind it.
+ * other ways a restored endpoint goes are in ant_bridge.cpp). It is also the
+ * only writer of Reachable: REACHABLE MEANS BOUND (owner decision 2026-12-01).
+ * A sensor going quiet keeps its endpoint and stays reachable, with its
+ * occupancy outputs cleared and its measured values null, because Matter
+ * forbids reusing an endpoint id for a different device, a controller that saw
+ * the endpoint disappear would remove the entity, the automations bound to it
+ * and the history behind it, and one that sees it unreachable shows the sensor
+ * as "No Response" when it is only asleep.
  */
 void ant_matter_binding_changed(uint32_t source, const struct radiant_binding *b);
 
@@ -67,7 +70,8 @@ void ant_matter_binding_changed(uint32_t source, const struct radiant_binding *b
  * its own seam; what this call is for is the two things that are not
  * measurements:
  *
- *   flags       RADIANT_SAMPLE_STALE, which drives Reachable.
+ *   flags       RADIANT_SAMPLE_STALE. Not read any more: Reachable follows
+ *               the binding, not the sample (ant_matter_binding_changed()).
  *   the rest    the FE-C equipment type (RADIANT_POWER_FIELD_FEC_TYPE), which
  *               is what names an endpoint "Treadmill 51234 In Use" instead of
  *               "Fitness Equip 51234 In Use". It is a decoded fact that

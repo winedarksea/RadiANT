@@ -1741,6 +1741,34 @@ ZTEST(matter_storage, test_restored_purge_picks_only_unclaimed_with_the_key)
 		      Orphans::kNone);
 }
 
+ZTEST(matter_storage, test_restored_reachable_follows_the_bound_keys)
+{
+	constexpr uint64_t kOther = 0x00000000000000aaULL;
+	const uint64_t bound[] = { kOther, kKey };
+	ModelRestored worn = EntryFor(false, kKey, kFieldWorn, kTypeOccupancy, true);
+	ModelRestored temp = EntryFor(false, kKey, 0, kTypeTemperature, false);
+	ModelRestored near = EntryFor(false, kKey ^ 1u, kFieldWorn, kTypeOccupancy, true);
+
+	/* Either form of a bound sensor's id is reachable, wherever its key
+	 * sits in the list. */
+	zassert_true(Orphans::RestoredReachable(worn.uniqueID, bound, ARRAY_SIZE(bound)));
+	zassert_true(Orphans::RestoredReachable(temp.uniqueID, bound, ARRAY_SIZE(bound)));
+	zassert_true(Orphans::RestoredReachable(worn.uniqueID, &bound[1], 1));
+
+	/* Not bound: another key, a key one bit off, or nothing bound at all. */
+	zassert_false(Orphans::RestoredReachable(worn.uniqueID, bound, 1));
+	zassert_false(Orphans::RestoredReachable(near.uniqueID, bound, ARRAY_SIZE(bound)));
+	zassert_false(Orphans::RestoredReachable(worn.uniqueID, bound, 0));
+	zassert_false(Orphans::RestoredReachable(worn.uniqueID, nullptr, 2));
+
+	/* An unparseable id never matches, not even a bound key 0. */
+	const uint64_t zero[] = { 0 };
+
+	zassert_false(Orphans::RestoredReachable("", zero, 1));
+	zassert_false(Orphans::RestoredReachable("zz", zero, 1));
+	zassert_false(Orphans::RestoredReachable(nullptr, zero, 1));
+}
+
 ZTEST(matter_storage, test_purge_keys_dedup_cancel_and_overflow)
 {
 	Orphans::PurgeKeys<3> set = {};

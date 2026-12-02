@@ -78,6 +78,18 @@ void ant_bridge_radar_tick(uint64_t now_us);
  */
 void self_channels_open_pairing_window(void);
 
+/*
+ * Whether the pairing window is open now, and closing it early. Both are a
+ * single atomic and callable from any thread, including CHIP's: the Matter
+ * ANT+ Discovery switch (src/matter/ant/discovery_switch.cpp) mirrors the
+ * first and turns the second on when a controller switches it off. Closing
+ * ends the window as expiry does; the poll logs "pairing window closed".
+ *
+ * Compiled only when CONFIG_ANT_DONGLE_SELF_CHANNELS > 0.
+ */
+bool self_channels_pairing_window_open(void);
+void self_channels_close_pairing_window(void);
+
 #ifdef __cplusplus
 }
 #endif

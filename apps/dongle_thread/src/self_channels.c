@@ -299,6 +299,19 @@ void self_channels_open_pairing_window(void)
 		CONFIG_ANT_DONGLE_PAIRING_WINDOW_S);
 }
 
+bool self_channels_pairing_window_open(void)
+{
+	return window_open_at((uint32_t)atomic_get(&window_until),
+			      k_uptime_get_32());
+}
+
+void self_channels_close_pairing_window(void)
+{
+	/* 0 is "closed" (window_until). The poll sees it on its next pass,
+	 * logs the close and ends a long press's evictions, as at expiry. */
+	(void)atomic_set(&window_until, 0);
+}
+
 /* -- The button ---------------------------------------------------- */
 
 #if DT_NODE_HAS_STATUS(DT_ALIAS(sw0), okay)
@@ -1047,7 +1060,7 @@ static bool try_bind(uint8_t ch)
 	 * The period comes off the channel, not from the table row this channel
 	 * happens to be searching on: the row is a statement of what was ASKED
 	 * FOR rather than of what the channel settled on. This is the number
-	 * radiant_liveness.c multiplies by 3 to decide the sensor has gone away,
+	 * radiant_liveness.c multiplies by 8 to decide the sensor has gone away,
 	 * and the one the pinned channel is reopened at. A read that fails leaves
 	 * period 0, which the liveness table treats as "no honest expiry" and
 	 * counts - see radiant_liveness.h.
@@ -1286,6 +1299,7 @@ static void self_thread_fn(void *a, void *b, void *c)
 	struct radiant_self_evict_in evict[SELF_N];
 	enum radiant_self_radio radio[SELF_N];
 	uint32_t last_window = 0u;
+	bool was_open = false;
 	bool opened;
 	bool booting = true;
 #if defined(CONFIG_ANT_DONGLE_PAIRING_WINDOW_BENCH_REPEAT_S) && \
@@ -1422,6 +1436,13 @@ static void self_thread_fn(void *a, void *b, void *c)
 			last_window = until;
 			opened = win;
 		}
+		/* The close, however it came: expiry, or
+		 * self_channels_close_pairing_window() (the Matter ANT+ Discovery
+		 * switch turned off). */
+		if (was_open && !win) {
+			LOG_INF("pairing window closed");
+		}
+		was_open = win;
 		/* A long press's evictions last until the window closes. */
 		if (!win) {
 			evicted_n = 0u;

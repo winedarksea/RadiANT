@@ -54,9 +54,16 @@ CHIP_ERROR BridgeManager::Init(LoadStoredBridgedDevicesCallback loadStoredBridge
 
 	mCurrentDynamicEndpointId = mFirstDynamicEndpointId;
 
+#ifndef CONFIG_ANT_DONGLE_MATTER_DISCOVERY_SWITCH
 	/* Disable the placeholder endpoint */
 	emberAfEndpointEnableDisable(emberAfEndpointFromIndex(static_cast<uint16_t>(emberAfFixedEndpointCount() - 1)),
 				     false);
+#endif
+	/* RadiANT: with CONFIG_ANT_DONGLE_MATTER_DISCOVERY_SWITCH the last fixed
+	 * endpoint (2) is not a placeholder but the ANT+ Discovery switch
+	 * (src/matter/ant/discovery_switch.cpp), so it stays enabled. The first
+	 * dynamic id is still last fixed + 1 = 3 either way, so persisted
+	 * endpoint ids do not move. */
 
 	if (!Nrf::BridgeStorageManager::Instance().Init()) {
 		LOG_INF("BridgeStorageManager initialization failed.");

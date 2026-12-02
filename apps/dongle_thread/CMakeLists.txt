@@ -282,6 +282,10 @@ if(CONFIG_CHIP)
       # Trap 15's static_assert. Same include-path reason as the four above;
       # not a statement that the assertion is optional.
       "${CMAKE_CURRENT_SOURCE_DIR}/src/matter/bridge_core_asserts.cpp")
+    # The ANT+ Discovery switch on fixed endpoint 2 (2026-12-01). It defines
+    # MatterPostAttributeChangeCallback(), which nothing else in the image does.
+    target_sources_ifdef(CONFIG_ANT_DONGLE_MATTER_DISCOVERY_SWITCH app PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/src/matter/ant/discovery_switch.cpp")
   endif()
 
   # Compiles src/matter/default_zap/zap-generated/ into the matter-data-model

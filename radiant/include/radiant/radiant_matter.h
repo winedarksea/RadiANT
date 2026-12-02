@@ -176,6 +176,18 @@ struct radiant_matter_type_map {
 #define RADIANT_MATTER_ATTR_SCALE                   0x0014u
 #define RADIANT_MATTER_PRESSURE_SCALE               (-1) /* 10 Pa per step */
 
+/*
+ * The NULL reading (owner decision 2026-12-01). A STALE sample on a measured
+ * row (temperature, humidity, pressure, flow) is written as this value to the
+ * row's primary attribute and to its per-sample extras (pressure's
+ * ScaledValue), never to a constant (Scale). The glue encodes it as the
+ * attribute's own null (int16s 0x8000, int16u 0xFFFF): the sensor is asleep, so
+ * its last reading is no longer to be believed, while the endpoint itself stays
+ * reachable. No conversion can produce it - every converted value fits an
+ * int16 - so it cannot be mistaken for a reading.
+ */
+#define RADIANT_MATTER_VALUE_NULL                   INT64_MIN
+
 /* The row for a vocabulary type, or NULL if the Matter plane declines it
  * (a normal answer - see header comment). */
 const struct radiant_matter_type_map *radiant_matter_row(uint8_t field_type);

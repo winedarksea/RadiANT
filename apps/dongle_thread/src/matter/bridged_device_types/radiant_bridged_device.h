@@ -12,11 +12,13 @@
  *  1. `SetReachable()`. The base declares SetIsReachable() protected, and a
  *     device RESTORED from persistent storage at boot must start unreachable:
  *     the endpoint is real (Matter forbids reusing an id for a different
- *     device, so it has to come back), but no ANT+ packet has been heard yet
- *     and reporting the last value from before a reboot as live would be a
- *     lie. There is no path to that through the vendored API, and editing the
- *     vendored file would break the "byte-for-byte identical to its source"
- *     claim the README makes.
+ *     device, so it has to come back), but its binding may not have come
+ *     back with it. Reachable means bound (owner decision 2026-12-01), so the
+ *     flush turns it reachable once a bound source has its key, and its
+ *     measured values read null until the sensor is heard. There is no path
+ *     to that through the vendored API, and editing the vendored file would
+ *     break the "byte-for-byte identical to its source" claim the README
+ *     makes.
  *
  *  2. `HandleAttributeChange()`'s ARGUMENT CONTRACT, stated in one place.
  *     Upstream's device types each interpret `data`/`dataSize` for themselves
@@ -79,6 +81,15 @@ constexpr uint8_t kHumiditySensorDeviceVersion = 2;
 constexpr uint8_t kPressureSensorDeviceVersion = 2;
 constexpr uint8_t kFlowSensorDeviceVersion = 2;
 
+/*
+ * The null reading, as it arrives in the int64_t contract (reason 2 above):
+ * radiant/include/radiant/radiant_matter.h's RADIANT_MATTER_VALUE_NULL, equal
+ * by assertion in ant/ant_bridge.cpp. A device that serves a nullable
+ * attribute stores its type's own null on it; one that does not refuses it,
+ * which Narrow() already does because no attribute's range reaches it.
+ */
+constexpr int64_t kValueNull = INT64_MIN;
+
 class RadiantBridgedDevice : public Nrf::MatterBridgedDevice {
 public:
 	explicit RadiantBridgedDevice(const char *uniqueID, const char *nodeLabel)
@@ -87,8 +98,10 @@ public:
 	}
 
 	/* See reason 1 in the header comment. Public on purpose and used from
-	 * exactly one place - the restore path in ant/ant_bridge.cpp, before
-	 * Server::Init() has anything to report to. */
+	 * exactly one place - the restore path in ant/ant_bridge.cpp, inside
+	 * BridgeManager::Init(), before the device is added. Afterwards
+	 * Reachable changes only through NotifyUpdateState() (reachable means
+	 * bound, 2026-12-01). */
 	void SetReachable(bool reachable) { SetIsReachable(reachable); }
 
 	/* ANT+ sensors in this product are receive-only: there is no path from
@@ -118,6 +131,19 @@ public:
 	}
 
 protected:
+	/* True for the null reading (kValueNull), checked before Narrow(),
+	 * which would refuse it. Same size check as Narrow(). */
+	static bool IsNull(const void *data, size_t dataSize)
+	{
+		int64_t v;
+
+		if (data == nullptr || dataSize != sizeof(int64_t)) {
+			return false;
+		}
+		memcpy(&v, data, sizeof(v));
+		return v == kValueNull;
+	}
+
 	/*
 	 * The narrowing, in one place, refusing rather than saturating. `min`
 	 * and `max` are the attribute's own representable range, not the

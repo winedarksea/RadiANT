@@ -753,6 +753,39 @@ static bool matter_want(const struct radiant_sample *s)
 	return radiant_matter_row(s->field_type) != NULL;
 }
 
+/* True for a row whose value is a measurement (temperature, humidity,
+ * pressure, the flow passenger): those go null when their sensor goes quiet.
+ * Occupancy is not one - the rules engine posts the outputs false at the
+ * stale edge - and Power Source is declined by the glue anyway. */
+static bool row_is_measured(const struct radiant_matter_type_map *row)
+{
+	switch (row->cluster) {
+	case RADIANT_MATTER_CLUSTER_TEMP_MEASUREMENT:
+	case RADIANT_MATTER_CLUSTER_REL_HUMIDITY:
+	case RADIANT_MATTER_CLUSTER_PRESSURE_MEASUREMENT:
+	case RADIANT_MATTER_CLUSTER_FLOW_MEASUREMENT:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/* Drops this (source, field_id, field_type)'s deadband and heartbeat state, so
+ * the next sample - the first fresh one after a null - is written at once
+ * however close it is to the value before the null. */
+static void deadband_forget(const struct radiant_sample *s)
+{
+	size_t i;
+
+	for (i = 0u; i < ARRAY_SIZE(published); i++) {
+		if (published[i].valid && published[i].source == s->source &&
+		    published[i].field_id == s->field_id &&
+		    published[i].field_type == s->field_type) {
+			published[i].valid = false;
+		}
+	}
+}
+
 static void matter_publish(const struct radiant_sample *s)
 {
 	const struct radiant_matter_type_map *row;
@@ -780,6 +813,38 @@ static void matter_publish(const struct radiant_sample *s)
 	if (row == NULL) {
 		return;
 	}
+
+	/*
+	 * A STALE MEASUREMENT GOES NULL (owner decision 2026-12-01). The
+	 * liveness burst re-posts the last value with STALE set, once per field
+	 * at the edge. These clusters have no "old value" flag, and Reachable now
+	 * means bound rather than heard, so the value itself has to say the
+	 * reading is no longer believed: MeasuredValue (and pressure's
+	 * ScaledValue) null until the next fresh sample, which the forgotten
+	 * deadband then lets through at once. Constants (Scale) are untouched.
+	 * Not converted first: the null is not a reading, and a stale value
+	 * that would not convert must still clear the last good one.
+	 */
+	if ((s->flags & RADIANT_SAMPLE_STALE) != 0u && row_is_measured(row)) {
+		e = endpoint_get_or_add(s, row);
+		if (e == NULL) {
+			return;
+		}
+		deadband_forget(s);
+		radiant_matter_attr_write(e->endpoint_id, row->cluster,
+					  row->attribute,
+					  RADIANT_MATTER_VALUE_NULL);
+		for (i = 0u; i < row->n_extra; i++) {
+			if (row->extra[i].mul == 0) {
+				continue; /* constant */
+			}
+			radiant_matter_attr_write(e->endpoint_id, row->cluster,
+						  row->extra[i].attribute,
+						  RADIANT_MATTER_VALUE_NULL);
+		}
+		return;
+	}
+
 	if (!radiant_matter_convert(s, &value)) {
 		LOG_WRN("source %u field %u: %lld x 10^%d does not fit "
 			"cluster 0x%04x", (unsigned int)s->source,
@@ -811,9 +876,9 @@ static void matter_publish(const struct radiant_sample *s)
 		return;
 	}
 
-	/* A stale sample is still written, deliberately: these clusters have
-	 * no "old value" flag, and staleness is a node-level (reachability)
-	 * concern, not this table's. */
+	/* A STALE occupancy sample is written as it is: the rules engine has
+	 * already forced the outputs false at the edge. A stale measurement
+	 * never reaches here (nulled above). */
 	radiant_matter_attr_write(e->endpoint_id, row->cluster, row->attribute,
 				  value);
 
