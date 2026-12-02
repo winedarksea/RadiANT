@@ -100,3 +100,16 @@ tools/zwift_shim/build.bat
 
 # Gate G4 raw per-leg output stays on the bench machine (README says so).
 archive/benchmarks/2026-11-19-power-g4/runs/
+
+# 2026-12-01 budget cleanup (archive/ had reached 15.8 MB): raw output that was
+# committed past the 10 MB budget, untracked and kept on the bench machine.
+# The opener-gate summary.md and analyse.py stay; the Varia .txt summaries stay,
+# and the distinct frames are in tools/vectors/varia-*.antcap.
+archive/benchmarks/2026-11-24-opener-gate/raw/
+archive/captures/radio/2026-11-25-varia-*.antcap
+
+# Local-only bench output (owner, 2026-12-01): kept on disk, never committed.
+# The 2026-12-01 results docs and TODO.md cite some of these as "(local)".
+captures/*-bench-*/
+captures/zwift-shim-*.log
+captures/zwift-2026112*.pcap

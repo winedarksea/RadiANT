@@ -214,8 +214,11 @@ Driven by `tools/ant_ack_pair.py` (device 14871). Analysis and counts are in
 
 **Genuine third-party captures** (three Garmin units the owner has), recorded
 for the Bike Radar profile (`docs/device-profiles.md` §3.18, where each finding
-is tagged with the capture name below). Committable as golden vectors under
-this README's rules; the distinct frames are in `tools/vectors/varia-*.antcap`.
+is tagged with the capture name below). The distinct frames are committed in
+`tools/vectors/varia-*.antcap`. The full `varia-*.antcap` recordings (6.4 MB)
+were untracked on 2026-12-01 to bring `archive/` back under its 10 MB budget
+(`docs/preservation.md`). They stay on the bench machine; their `.txt`
+summaries and the `gate4-*` and `ack*` files are still committed.
 
 Rig: Pro Micro `EE6986854FD72803` (RadiANT, master 93b8079; from the ack-fix
 captures on, master 93b8079 + the 0xF3 fix, sha256 c57d82da…) and the Garmin
