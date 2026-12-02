@@ -363,6 +363,20 @@ Section 4.1.2 and Tables 7-2/7-3, facts only:
 `apps/power_meter` runs as either: `time` (power-only, page `0x10` alone) or
 `crank` (event-synchronous crank torque: `0x12, 0x12, 0x12, 0x10`).
 
+**Device provenance is on by default in `apps/power_meter`** (ADR 0026,
+provisional; nRF54L15 and nRF52840), off with
+`-Dpower_meter_EXTRA_CONF_FILE=no_provenance.conf`. It serves on `0x0B` in
+`time` mode only: a crank-torque rotation carries no provenance page in
+Milestone 1 (`docs/radiant-security.md` 12.3.12). It signs class 2 (power
+meter) with the simulated vouch floor, so it is a bench device. Each unit is
+provisioned once (`provenance pubkey`, then `prov cert <240 hex>`); until then
+it serves nothing and transmits as with provenance off. Default-on costs
++62,036 B flash and +17,362 B RAM on nRF54L15 (+60,304 B / +16,316 B on
+nRF52840), measured against the meter with no `radiant_sec` and no settings
+backend. The race server scores it with the instantaneous method and may
+forgive a bounded crank hold for "scored power verified" (12.2.7). See
+[`provenance-manufacturer-guide.md`](provenance-manufacturer-guide.md).
+
 ---
 
 ### 3.2 Heart Rate, device type `0x78`
@@ -1856,6 +1870,32 @@ paired with the simulated radar and showed approaching vehicles (2026-11-25).
 
 ---
 
+### 3.19 Weight Scale, device type `0x77`
+
+[The scale profile](../radiant/src/profiles/radiant_profile_scale.c) runs as a
+bidirectional master on RF 57 with period 8192 (4 Hz). The transmission type
+has low nibble 5. The page number occupies all of byte 0.
+
+| Page | Contents and behavior |
+|---|---|
+| `0x01` | Body weight. Bytes 1–2 are the user profile ID, byte 3 is the capability field, bytes 4–5 are `FF FF`, and bytes 6–7 are the weight in centi-kg. Multibyte values are little-endian. `FFFE` means computing, `FFFF` means measurement failed. |
+| `0x02` | Legacy body composition. Bytes 1–2 identify the profile, byte 3 is `FF`, and bytes 4–7 carry hydration and body fat in hundredths of a percent. |
+| `0x03` | Legacy metabolic information. Bytes 1–2 identify the profile, byte 3 is `FF`, and bytes 4–7 carry active and basal metabolic rates in quarter kcal. |
+| `0x04` | Legacy body composition. Bytes 1–2 identify the profile, bytes 3–4 are `FF FF`, bytes 5–6 carry muscle mass in centi-kg, and byte 7 carries bone mass in tenths of a kg. |
+| `0x3A` | User profile exchange. Bytes 1–2 are the profile ID, byte 3 is the capability field, byte 4 is `FF`, byte 5 is gender in bit 7 and age in bits 0–6, byte 6 is height in cm, and byte 7 is the activity and athlete field. The relay sends `3A FF FF 80 FF 00 00 00` to request a weight-only exchange. |
+| `0x46` | The scale ignores common page 70 requests. Page 1 advertises ANT-FS as disabled in capability bit 2. |
+| `0x50`, `0x51` | Common manufacturer and product pages, alternating. |
+| `0xF6` | Optional signed weigh-in transport, described in [the security specification](radiant-security.md#12315-weight-scale-0x77-carriage). |
+
+The schedule follows the profile's section 6.3, counted in messages on the
+air, including provenance `0xF6` frames: page 1 at least every fourth
+message, and a common page at least once in every 21, alternating 80 and 81.
+While a display's valid user profile is in use, page 1 carries its profile
+ID and pages 2–4 rotate in every fourth message; they remain display data.
+A completed reading keeps broadcasting after the rider steps off (section
+3.3). The signed statement carries the scale reading,
+timing, and settings described in [section 12](radiant-security.md#1215-the-manifest-and-the-measurement-settings-record).
+
 ## 4. Two vocabulary types this document allocates
 
 Both recipes and both device types below need quantities the section 7
@@ -2413,6 +2453,7 @@ is not recycled.
 | `src/profiles/radiant_profile_fec.c` | ANT+ fitness equipment `0x11`, pages 16 and 25, decode only (§3.16) |
 | `src/profiles/radiant_profile_fec_tx.c` | ANT+ fitness equipment `0x11`, the **transmit** half: a treadmill's pages 16, 17, 18, 19, 54 and 71, plus decoders for control pages 48–51, 55 and 70 (§3.16) |
 | `src/profiles/radiant_profile_sdm.c` | ANT+ stride-based speed and distance `0x7C`, pages 1, 2, 3, 16 and 22 (§3.17) |
+| `src/profiles/radiant_profile_scale.c` | ANT+ weight scale `0x77`, legacy page codecs and broadcast schedule (§3.19) |
 | `src/profiles/radiant_profile_env.c` | ANT+ Environment `0x19`, pages 0 and 1, decode only (§3.7) |
 | `src/profiles/radiant_profile_common.c` | Common pages 80, 81, 82 (encode) and 84 (decode) — two provenances, kept separate (§3.4) |
 | `src/profiles/radiant_profile_rd.c` | ANT+ running dynamics `0x1E` (§3.13) |
@@ -2474,7 +2515,6 @@ is the change that matters more than the depth column did.
 | `0x28` | Bike Radar | Implemented (codecs, master, adapter), §3.18 | primary spec + on-air verified (three Garmin units) |
 | `0x30` | Tire Pressure Monitor | Not implemented | open-source only |
 | `0x73` | Dropper Seatpost | Not implemented | open-source, name matches the official list exactly |
-| `0x77` | Weight Scale | Not implemented. `docs/profile-registry.md`'s claim-range table already excludes this as part of a dense band — this row is cross-reference, not new information | community + open-source |
 | `0x78` | Heart Rate | Implemented, §3.2 | — |
 | `0x79`/`0x7A`/`0x7B` | Bike Speed and Cadence family | Implemented (combined) / period-only (cadence, speed), §3.3 | — |
 | `0x7C` | Stride-Based Speed and Distance | Implemented (encode)|

@@ -180,22 +180,28 @@ LABELS = {name: label(name) for name in LABEL_TEXTS}
 
 # 12.1.4 enumerations.
 ASSURANCE_MAX = 3
-PROFILE_BITS = {0: 0x0B, 1: 0x11}          # bit -> device type
-PROFILE_BIT_RESERVED_M2 = 2                # 0x77 weight scale, milestone 2
+PROFILE_BITS = {0: 0x0B, 1: 0x11, 2: 0x77}  # bit -> device type
+PROFILE_BIT_WEIGHT_SCALE = 2               # 0x77
+PROFILE_BIT_RESERVED_M2 = PROFILE_BIT_WEIGHT_SCALE  # compatibility name
 PROFILE_DEVICE_TYPES = {0x0B: 0, 0x11: 1, 0x77: 2}
 CLASS_TRAINER = 1
 CLASS_POWER_METER = 2
 CLASS_TREADMILL = 3
-CLASS_WEIGHT_SCALE = 4                     # reserved for milestone 2
-DEFINED_CLASSES = (CLASS_TRAINER, CLASS_POWER_METER, CLASS_TREADMILL)
+CLASS_WEIGHT_SCALE = 4
+DEFINED_CLASSES = (CLASS_TRAINER, CLASS_POWER_METER, CLASS_TREADMILL,
+                   CLASS_WEIGHT_SCALE)
 POWER_CLASSES = (CLASS_TRAINER, CLASS_POWER_METER)
 SOURCES_PER_CLASS = {
     CLASS_TRAINER: (1, 2, 8),
     CLASS_POWER_METER: (3, 4, 5, 6, 7),
     CLASS_TREADMILL: (9, 10),
+    CLASS_WEIGHT_SCALE: (11,),
 }
 SOURCE_RELAYED = 8
-VOUCH_DEFINED_MASK = 0x1F                  # bits 5..7 reserved
+VOUCH_DEFINED_MASK = 0x1F                  # bits 5..7 reserved outside class 4
+VOUCH_SIMULATED = 0x01
+VOUCH_SENSOR_FAULT = 0x10
+VOUCH_WEIGHT_LOADED_TARE = 0x20            # class 4 only
 REPORTED_KIND_MAX = 2
 CRANK_MAX = 253
 CRANK_UNAVAILABLE = 0xFF
@@ -499,15 +505,12 @@ class Certificate:
         if self.signature:
             _exact(self.signature, SIG_LEN, "signature")
 
-        if self.profiles & (1 << PROFILE_BIT_RESERVED_M2):
-            raise MalformedError("permitted-profile bit 2 (0x77 weight scale) "
-                                 "is reserved for milestone 2")
+        if (self.profiles & (1 << PROFILE_BIT_RESERVED_M2) and
+                self.equipment_type not in (0, CLASS_WEIGHT_SCALE)):
+            raise MalformedError("permitted-profile bit 2 requires weight-scale class")
         if self.profiles & 0xF8:
             raise MalformedError("permitted-profile bits 3..7 are reserved "
                                  "(set 0x%02X)" % self.profiles)
-        if self.equipment_type == CLASS_WEIGHT_SCALE:
-            raise MalformedError("equipment type 4 (weight scale) is reserved "
-                                 "for milestone 2")
         if self.batch:
             if self.hw_revision != 0:
                 raise MalformedError("a batch certificate's hardware revision "
@@ -526,6 +529,9 @@ class Certificate:
             if self.profiles == 0:
                 raise MalformedError("permitted-profile set is empty; 12.1.3 "
                                      "requires at least one bit")
+            if (self.equipment_type == CLASS_WEIGHT_SCALE and
+                    self.profiles != (1 << PROFILE_BIT_RESERVED_M2)):
+                raise MalformedError("weight-scale device certificate permits exactly profile 0x77")
 
     @property
     def label_name(self) -> str:
@@ -736,6 +742,64 @@ class FirmwareId:
 
 
 @dataclass(frozen=True)
+class WeightSettingsRecord:
+    """The class-4 23-byte weight-scale extension occupying settings and tail."""
+    request_time: int
+    weighing_counter: int
+    zero_time: int
+    stable_duration: int
+    flags: int
+    cal_method: int
+    cal_age: int
+    resolution: int
+    empty_threshold: int
+    epoch: int
+
+    @property
+    def cls(self): return CLASS_WEIGHT_SCALE
+
+    def __post_init__(self):
+        for n, v in (("request time", self.request_time),
+                     ("weighing counter", self.weighing_counter),
+                     ("zero time", self.zero_time), ("stable duration", self.stable_duration),
+                     ("calibration age", self.cal_age), ("epoch", self.epoch)):
+            _uint(v, 32 if n in ("request time", "weighing counter", "zero time") else 16, n)
+        _uint(self.flags, 8, "weight flags")
+        if self.flags & 0xF8:
+            raise MalformedError("weight flags bits 3..7 are reserved")
+        _uint(self.cal_method, 8, "calibration method")
+        if self.cal_method > CAL_METHOD_MAX:
+            raise MalformedError("weight calibration method is reserved")
+        _uint(self.cal_age, 16, "calibration age")
+        if self.cal_age != CAL_AGE_UNAVAILABLE and (self.cal_age & 0x7FFF) > CAL_AGE_SATURATED:
+            raise MalformedError("weight calibration age 0x7FFF is reserved")
+        _uint(self.resolution, 8, "weight resolution")
+        if self.resolution == 0:
+            raise MalformedError("weight resolution must be nonzero")
+        _uint(self.empty_threshold, 8, "empty threshold")
+
+    @property
+    def unloaded_between(self): return bool(self.flags & 1)
+    @property
+    def zeroed_unloaded(self): return bool(self.flags & 2)
+    @property
+    def loaded_tare(self): return bool(self.flags & 4)
+
+    def encode(self):
+        return (_le(self.request_time, 4) + _le(self.weighing_counter, 4) +
+                _le(self.zero_time, 4) + _le(self.stable_duration, 2) +
+                bytes([self.flags, self.cal_method]) + _le(self.cal_age, 2) +
+                bytes([self.resolution, self.empty_threshold]) + _le(self.epoch, 2) + b"\0")
+
+    @classmethod
+    def decode(cls, data):
+        data = _exact(data, 23, "weight settings")
+        if data[22]: raise MalformedError("weight settings reserved byte is nonzero")
+        return cls(_rd(data,0,4), _rd(data,4,4), _rd(data,8,4), _rd(data,12,2),
+                   data[14], data[15], _rd(data,16,2), data[18], data[19], _rd(data,20,2))
+
+
+@dataclass(frozen=True)
 class Manifest:
     """The 54-byte manifest every statement and close carries (12.1.5)."""
 
@@ -753,13 +817,12 @@ class Manifest:
 
     def __post_init__(self):
         _uint(self.cls, 8, "class")
-        if self.cls == CLASS_WEIGHT_SCALE:
-            raise MalformedError("class 4 (weight scale) is reserved for "
-                                 "milestone 2")
         if self.cls not in DEFINED_CLASSES:
             raise MalformedError("class %d is reserved" % self.cls)
-        if _uint(self.vouch, 8, "vouch") & ~VOUCH_DEFINED_MASK:
-            raise MalformedError("vouch bits 5..7 are reserved (vouch 0x%02X)"
+        vouch_mask = (VOUCH_DEFINED_MASK | VOUCH_WEIGHT_LOADED_TARE
+                      if self.cls == CLASS_WEIGHT_SCALE else VOUCH_DEFINED_MASK)
+        if _uint(self.vouch, 8, "vouch") & ~vouch_mask:
+            raise MalformedError("vouch contains class-reserved bits (0x%02X)"
                                  % self.vouch)
         _uint(self.source, 4, "measurement source")
         _uint(self.upstream, 2, "upstream provenance")
@@ -781,12 +844,27 @@ class Manifest:
         _uint(self.accumulator, 32, "accumulator")
         if not isinstance(self.sibling, ChannelId):
             raise TypeError("sibling must be a ChannelId")
-        if not isinstance(self.settings, SettingsRecord):
+        if self.cls == CLASS_WEIGHT_SCALE:
+            if not isinstance(self.settings, WeightSettingsRecord):
+                raise TypeError("weight-scale settings must be WeightSettingsRecord")
+        elif not isinstance(self.settings, SettingsRecord):
             raise TypeError("settings must be a SettingsRecord")
         if self.settings.cls != self.cls:
             raise MalformedError("settings record built for class %d inside a "
                                  "class %d manifest"
                                  % (self.settings.cls, self.cls))
+        if self.cls == CLASS_WEIGHT_SCALE and bool(
+                self.vouch & VOUCH_WEIGHT_LOADED_TARE) != self.settings.loaded_tare:
+            raise MalformedError("loaded-tare vouch bit and weight flag disagree")
+        if self.cls == CLASS_WEIGHT_SCALE and self.accumulator > 0xFFFF:
+            raise MalformedError("weight accumulator contains 0.01 kg in u16")
+        # 12.1.5 class 4: "The sibling channel ID is all zero", and the
+        # computing/failed sentinels "require a negative label".
+        if self.cls == CLASS_WEIGHT_SCALE and self.sibling != NO_SIBLING:
+            raise MalformedError("a weight-scale manifest has no sibling channel")
+        if (self.cls == CLASS_WEIGHT_SCALE and self.vouch == 0 and
+                self.accumulator in (0xFFFE, 0xFFFF)):
+            raise MalformedError("a weight sentinel requires a negative label")
 
     @property
     def negative(self) -> bool:
@@ -798,7 +876,8 @@ class Manifest:
                + _le(self.boot_counter, 4) + _le(self.statement_counter, 4)
                + self.firmware.encode() + _le(self.tick, 4)
                + _le(self.accumulator, 4) + self.sibling.encode()
-               + self.settings.encode() + bytes(4))
+               + (self.settings.encode() if self.cls == CLASS_WEIGHT_SCALE else
+                  self.settings.encode() + bytes(4)))
         assert len(out) == MANIFEST_LEN
         return out
 
@@ -807,16 +886,12 @@ class Manifest:
         data = _exact(data, MANIFEST_LEN, "manifest")
         if data[2] & 0xC0:
             raise MalformedError("measurement source bits 7..6 are reserved")
-        if any(data[50:54]):
+        if any(data[50:54]) and data[0] != CLASS_WEIGHT_SCALE:
             raise MalformedError("manifest class tail (bytes 50..53) is "
                                  "reserved in every v1 class")
         klass = data[0]
         if klass not in DEFINED_CLASSES:
-            # Let the constructor name the reason before the settings record
-            # is parsed against a class it has no column for.
-            raise MalformedError("class %d is %s" % (
-                klass, "reserved for milestone 2" if klass == CLASS_WEIGHT_SCALE
-                else "reserved"))
+            raise MalformedError("class %d is reserved" % klass)
         return cls(cls=klass, vouch=data[1], source=data[2] & 0x0F,
                    upstream=(data[2] >> 4) & 3,
                    boot_counter=_rd(data, 3, 4),
@@ -824,7 +899,9 @@ class Manifest:
                    firmware=FirmwareId.decode(data[11:19]),
                    tick=_rd(data, 19, 4), accumulator=_rd(data, 23, 4),
                    sibling=ChannelId.decode(data[27:31]),
-                   settings=SettingsRecord.decode(data[31:50], klass))
+                   settings=(WeightSettingsRecord.decode(data[31:54])
+                             if klass == CLASS_WEIGHT_SCALE else
+                             SettingsRecord.decode(data[31:50], klass)))
 
 
 # ── 12.1.6 Statements ───────────────────────────────────────────────────────
@@ -2280,9 +2357,9 @@ class Page:
     """relay -> scorer: one forwarded legacy broadcast page, unjudged.
 
     TODO(spec 12.4.3): "provenance pages are not part of this stream", but a
-    0xF5/0xF6 byte is a provenance page only on 0x0B and 0x11 (on heart rate
-    it is page 0x75/0x76 with the toggle set); no record-level rule is stated,
-    so none is applied here."""
+    0xF5/0xF6 byte is a provenance page on 0x0B and 0x11, and only 0xF6 on
+    0x77 (on heart rate it is page 0x75/0x76 with the toggle set); no
+    record-level rule is stated, so none is applied here."""
 
     seq: int
     ch: Channel

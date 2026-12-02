@@ -64,12 +64,14 @@ endif()
 # independent integer logic, and the application glue against the fake crypto
 # backend) is left out of that image for the same reason, and so is the
 # session layer's suite (test_prov_session.c, package 7a: its differential
-# vectors are 1.7 MB of data, and the logic is platform independent).
+# vectors are 1.7 MB of data, and the logic is platform independent), and so
+# is the treadmill's (test_prov_treadmill.c, package 9: the same glue).
 if(CONFIG_BOARD_NRF54L15DK)
   list(REMOVE_ITEM suite_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/test_profile_fec_tx_prov.c"
                                 "${CMAKE_CURRENT_SOURCE_DIR}/src/test_profile_power.c"
                                 "${CMAKE_CURRENT_SOURCE_DIR}/src/test_prov_glue.c"
-                                "${CMAKE_CURRENT_SOURCE_DIR}/src/test_prov_session.c")
+                                "${CMAKE_CURRENT_SOURCE_DIR}/src/test_prov_session.c"
+                                "${CMAKE_CURRENT_SOURCE_DIR}/src/test_prov_treadmill.c")
 endif()
 target_sources(app PRIVATE ${suite_sources})
 
@@ -138,7 +140,8 @@ if(CONFIG_RADIANT_SEC_PROVENANCE)
   # Not on the nRF54L15 DK image (see the suite list above).
   if(NOT CONFIG_BOARD_NRF54L15DK)
     target_sources(app PRIVATE
-      "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_provenance.c")
+      "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_provenance.c"
+      "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_provenance_scale.c")
     # The session layer's differential vectors (package 7a,
     # tools/gen_prov_session_c_vectors.py) need real signatures and the
     # reference's ephemeral keys: the PSA backend with its test hooks.
@@ -149,6 +152,18 @@ if(CONFIG_RADIANT_SEC_PROVENANCE)
       target_sources(app PRIVATE "${RADIANT_TESTS_APPS_COMMON}/prov_glue.c")
       target_include_directories(app PRIVATE "${RADIANT_TESTS_APPS_COMMON}")
       target_compile_definitions(app PRIVATE RADIANT_TESTS_HAVE_PROV_GLUE=1)
+      # The treadmill's half (package 9): its distance update and its class 3
+      # configuration, kernel-free, which test_prov_treadmill.c drives
+      # through the same glue on the FE-C slot-3 seam; and its state module
+      # (also kernel-free), whose legacy distance must track the signed one
+      # (ruling R151).
+      set(RADIANT_TESTS_APPS_TREADMILL "${CMAKE_CURRENT_SOURCE_DIR}/../../apps/treadmill/src")
+      if(EXISTS "${RADIANT_TESTS_APPS_TREADMILL}/treadmill_prov.c")
+        target_sources(app PRIVATE "${RADIANT_TESTS_APPS_TREADMILL}/treadmill_prov.c"
+                                   "${RADIANT_TESTS_APPS_TREADMILL}/treadmill_state.c")
+        target_include_directories(app PRIVATE "${RADIANT_TESTS_APPS_TREADMILL}")
+        target_compile_definitions(app PRIVATE RADIANT_TESTS_HAVE_TREADMILL_PROV=1)
+      endif()
     endif()
   endif()
 endif()
@@ -208,6 +223,10 @@ target_sources(app PRIVATE
   # radiant_profile_rd.c line below records - the suites are globbed and the
   # implementations are not.
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_radar.c"
+  # Weight Scale (0x77): page codecs plus a master. Listed for the reason the
+  # radiant_profile_rd.c line below records - test_profile_scale.c is globbed
+  # into every unit image, and without this line all of them fail to link.
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_scale.c"
   # Running dynamics. Listed here for the same reason as its two neighbours -
   # src/test_profile_rd.c is in this application's test sources, so leaving the
   # implementation out is a link error, not a missing test. It was exactly that

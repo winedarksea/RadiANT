@@ -594,7 +594,7 @@ class SessionLayer(model.SessionHooks):
         # R72 §12.1.11: every vouch bit and dev_norm value since the manifest's
         # tick, including any set and cleared again before this open was
         # accepted.
-        since = model.boundary(m.tick)
+        since = device.boundary(m.tick)
         for t, vouch, dev_norm in self.state_log:
             if t >= since:
                 s.fold(vouch, dev_norm)
@@ -668,7 +668,7 @@ class SessionLayer(model.SessionHooks):
 
     def on_latch(self, device, latched):
         tr = device.transport
-        since = model.boundary(latched.tick)
+        since = device.boundary(latched.tick)
         self.state_log = [e for e in self.state_log if e[0] >= since]
         for s in self.live():
             if latched.epoch != s.epoch_seen:
@@ -800,7 +800,7 @@ class SessionLayer(model.SessionHooks):
         load plus this one at r within the budget, R65 §12.1.10) or refused.
 
         Granted (R64 §12.1.10): effective at the first boundary of code r after
-        the request; it replaces only the grants whose effective tick C64 >> 7
+        the request; it replaces only the grants whose effective tick the clock
         has not reached. A grant already reached, even if its boundary is not
         latched yet, still applies to the boundaries it covers.
 
@@ -808,7 +808,7 @@ class SessionLayer(model.SessionHooks):
         pending); its effective tick is that grant's real one while it is
         pending, otherwise the first boundary of that code after the
         request (R61 §12.1.10, R64 §12.1.10)."""
-        now_tick = model.c64(at) >> 7
+        now_tick = device.tick_at(at)
         grant = r >= self.p.floor_t_code and \
             self._load(exclude=s.slot) + load16(r) <= self.p.budget16
         if grant:

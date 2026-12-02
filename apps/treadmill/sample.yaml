@@ -106,6 +106,26 @@ tests:
       - RADIANT_BACKEND=nrf
       - treadmill_EXTRA_CONF_FILE=source_custom.conf
 
+  # DEVICE PROVENANCE, the time and distance class (provision.conf;
+  # docs/radiant-security.md section 12, provenance package 9): FE-C only,
+  # serving through the slot-3 seam, with the shell that provisions the
+  # certificate. Both target SoCs, as release.yml's zero-cost job builds them
+  # for the provenance treadmill size row. Its behaviour is tested on
+  # native_sim by radiant/tests' test_prov_treadmill.c.
+  treadmill.provision:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - treadmill_EXTRA_CONF_FILE=provision.conf
+
+  treadmill.provision_nrf52840:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - treadmill_EXTRA_CONF_FILE=provision.conf
+
 # Deliberately not here, so the absence is a recorded decision rather than an
 # oversight:
 #

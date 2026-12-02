@@ -180,6 +180,16 @@ static void put16(uint8_t *p, uint16_t v)
 	p[1] = (uint8_t)(v >> 8);
 }
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+static void put32(uint8_t *p, uint32_t v)
+{
+	p[0] = (uint8_t)v;
+	p[1] = (uint8_t)(v >> 8);
+	p[2] = (uint8_t)(v >> 16);
+	p[3] = (uint8_t)(v >> 24);
+}
+#endif
+
 /* A notice page (12.3.7): kind 1, slot, type, a 20-bit value, the tag. */
 static void notice_page(uint8_t page[8], uint8_t slot, uint8_t type, uint32_t v,
 			const uint8_t tag[RADIANT_SEC_BLOCK_BYTES])
@@ -398,12 +408,24 @@ static void drain(uint8_t i)
 	if ((pend & PEND_CK) != 0u &&
 	    radiant_sec_prov_mac_checkpoint(k, i, ck_tick, ck_t, ck_acc, ck_epoch, tag) ==
 		    RADIANT_SEC_OK) {
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+		uint8_t full[RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES] = { 1u, i, ck_t };
+
+		put32(full + 3, ck_tick);
+		put16(full + 7, ck_epoch);
+		put32(full + 9, ck_acc);
+		memcpy(full + 13, tag, 8u);
+#endif
 		page[0] = RADIANT_SEC_PROV_PAGE_SESSION;
 		page[1] = (uint8_t)(((i & 1u) << 6) | ((ck_epoch & 1u) << 5) |
 				    ((ck_tick >> ck_t) & 0x1Fu));
 		put16(page + 2, (uint16_t)ck_acc);
 		memcpy(page + 4, tag, 4u);
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+		(void)radiant_sec_prov_ble_checkpoint_post(i, page, full);
+#else
 		(void)radiant_sec_prov_checkpoint_post(i, page);
+#endif
 	}
 	radiant_sec_wipe(tag, sizeof(tag));
 }
@@ -803,7 +825,7 @@ static void keepalive(uint8_t i, uint32_t n, uint64_t now)
 static void set_t(uint8_t i, uint8_t r, uint32_t n, uint64_t now)
 {
 	struct sess *s = &ss[i];
-	uint32_t now_tick = (uint32_t)(now >> 16);
+	uint32_t now_tick = (uint32_t)(now >> (port->one_second_ticks ? 15u : 16u));
 	uint8_t floor_t = 0u, budget = 0u;
 	uint32_t load = 0u, eff;
 	uint8_t code, refused, keep;

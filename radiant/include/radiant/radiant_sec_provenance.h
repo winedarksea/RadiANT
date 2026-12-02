@@ -147,8 +147,8 @@ void radiant_sec_prov_reset(void);
 /*
  * Structural certificate check against our own key (12.1.3, 12.1.4,
  * 12.1.8 "Boot check"): version 1, assurance level <= 3, a non-empty
- * permitted-profile set with no reserved bit (bit 2, the weight scale, is
- * reserved in v1), a defined equipment type (1..3), a compressed key prefix,
+ * permitted-profile set with no reserved bit (bits 0..2 name 0x0B, 0x11,
+ * and 0x77), a defined equipment type (1..4), a compressed key prefix,
  * and the certificate's device public key byte-equal to `dev_pub_c`. The
  * issuer signature is not checked: the device cannot, and a verifier does.
  * RADIANT_SEC_OK, RADIANT_SEC_EINVAL (malformed) or RADIANT_SEC_EBADMAC
@@ -184,6 +184,15 @@ struct radiant_sec_prov_serve_cfg {
 	uint8_t channel_id[RADIANT_SEC_PROV_CHANNEL_ID_BYTES];
 	uint8_t floor_t;  /* T code 0..3 */
 	uint8_t budget16; /* checkpoint budget, 1/16 page per second */
+	/* Weight scales support only stateless plain statements. */
+	bool no_sessions;
+	/* Optional manifest wait override for devices whose measurement needs
+	 * a longer stabilization interval; zero keeps the core's default. */
+	uint32_t manifest_wait_ms;
+	/* Called at GET_STATEMENT acceptance (the nonce is valid and the
+	 * signing job is queued), in the radio event thread. Must not block. */
+	void (*statement_accepted)(uint32_t now_ms, void *user);
+	void *statement_user;
 };
 
 /* Start serving. Refused (RADIANT_SEC_ESTATE) unless ACTIVE, and
@@ -210,6 +219,24 @@ enum radiant_sec_prov_rx {
 /* One received acknowledged frame on the serving channel (8 bytes). */
 enum radiant_sec_prov_rx radiant_sec_prov_rx(uint32_t now_ms,
 					     const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES]);
+
+/* Optional Bluetooth carriage. Logical requests use the same op payloads as
+ * §12, but bypass ANT frame reassembly. Object reads return canonical signed
+ * object bytes, not ANT F6 fragments. This API is serialized by api_lock. */
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+struct radiant_sec_prov_ble_object {
+	uint8_t kind;
+	uint8_t subtype;
+	uint8_t transfer_id;
+	uint16_t len;
+	uint8_t bytes[RADIANT_SEC_PROV_OBJ_MAX_BYTES];
+};
+int radiant_sec_prov_ble_request(uint32_t now_ms, uint8_t op, uint8_t transfer_id,
+				const uint8_t *payload, size_t len);
+bool radiant_sec_prov_ble_object_peek(uint32_t now_ms,
+				      struct radiant_sec_prov_ble_object *out);
+void radiant_sec_prov_ble_object_commit(uint32_t now_ms);
+#endif
 
 /* The next provenance page, without consuming it: true and `out` filled
  * when one is due. Idempotent until radiant_sec_prov_tx_commit(), so a slot
@@ -553,6 +580,16 @@ int radiant_sec_prov_start_notice_post(uint8_t slot,
  * opening statement's first pass ends, 12.3.6, nor after the session). */
 int radiant_sec_prov_checkpoint_post(uint8_t slot,
 				     const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES]);
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+/* Couple the full BLE tuple with the same slot and queue sequence as its
+ * compact representation. Bytes are subtype, slot, T, tick, epoch,
+ * accumulator and the first eight bytes of CMAC. */
+#define RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES 21u
+int radiant_sec_prov_ble_checkpoint_post(
+	uint8_t slot, const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
+	const uint8_t full[RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES]);
+#endif
 
 /* ── Session MAC inputs (12.1.9); the full 128-bit tag ─────────────────── */
 

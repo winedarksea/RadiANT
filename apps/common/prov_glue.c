@@ -257,7 +257,7 @@ static int sess_close(uint8_t man[RADIANT_SEC_PROV_MANIFEST_BYTES], uint32_t *dt
 	return radiant_profile_prov_close(&g, node_clock_now(), man, dt, acc);
 }
 
-static const struct radiant_sec_prov_session_port sess_port = {
+static struct radiant_sec_prov_session_port sess_port = {
 	.lock = sess_lock,
 	.unlock = sess_unlock,
 	.now = sess_now,
@@ -302,6 +302,7 @@ static void session_layer(bool on)
 {
 	k_spinlock_key_t key;
 
+	sess_port.one_second_ticks = (g.tick_shift == 15u);
 	if (!on) {
 		radiant_node_provenance_use_session_layer(false);
 	}

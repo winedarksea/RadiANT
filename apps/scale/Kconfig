@@ -1,0 +1,79 @@
+# RadiANT ANT+ Weight Scale simulator.
+rsource "../../radiant/src/node/Kconfig"
+rsource "../../radiant/src/profiles/Kconfig"
+rsource "../common/Kconfig.ant_api"
+
+config RADIANT_SEC
+	bool
+	default y
+
+config RADIANT_SEC_PROVENANCE
+	bool
+	default y
+	depends on RADIANT_SEC
+	select REBOOT
+
+config RADIANT_NODE_NVM_SETTINGS
+	bool
+	default y
+	depends on RADIANT_SEC_PROVENANCE
+
+config MBEDTLS_PSA_KEY_SLOT_COUNT
+	int
+	default 4
+	depends on RADIANT_SEC_PROVENANCE
+
+config DEVMEM_SHELL
+	bool
+	default n if RADIANT_SEC_PROVENANCE
+
+# The ANT MPSL gate needs its base slot plus the optional D2 slot. The flash
+# sync session is added by NCS separately.
+config MPSL_TIMESLOT_SESSION_COUNT
+	default 2 if SCALE_BLE && RADIANT_GATE_MPSL_D2
+	default 1 if SCALE_BLE
+
+source "Kconfig.zephyr"
+
+menuconfig SCALE
+	bool "RadiANT ANT+ Weight Scale simulator"
+	default y
+	select RADIANT_PRODUCT
+
+if SCALE
+
+config SCALE_DEVICE_NUMBER
+	int "ANT device number"
+	range 1 65535
+	default 4250
+
+config SCALE_EMPTY_THRESHOLD
+	int "Empty threshold (0.01 kg)"
+	range 1 255
+	default 10
+	help
+	  Load at or below which the platform counts as empty. The default
+	  matches the weigh-in verifier's default policy limit
+	  (WeightPolicy.max_empty_threshold, tools/ant_provenance_weight.py).
+
+config SCALE_RESOLUTION
+	int "Resolution (0.01 kg)"
+	range 1 255
+	default 10
+
+config SCALE_BLE
+	bool "Bluetooth Weight Scale Service (WSS)"
+	default n
+	select BT
+	select BT_PERIPHERAL
+	select BT_SMP
+	select BT_SETTINGS
+	select BT_LL_SOFTDEVICE
+	select RADIANT_BACKEND_NRF_GATE_MPSL
+	select BT_DIS
+	help
+	  Advertise the standard Bluetooth SIG Weight Scale Service beside ANT+.
+	  Measurements are indicated only after a stable simulator reading and
+	  require an encrypted, bondable Bluetooth connection.
+
+endif

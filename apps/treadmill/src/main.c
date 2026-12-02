@@ -41,6 +41,20 @@
  * production checklist and the bench procedure; src/treadmill_source.h for
  * the one seam a manufacturer implements; and src/treadmill_state.h for why
  * there is exactly one copy of the physics.
+ *
+ * DEVICE PROVENANCE (CONFIG_RADIANT_SEC_PROVENANCE, provision.conf only;
+ * docs/radiant-security.md section 12): the time and distance class, class
+ * 3. The node tick is the measurement update: it measures the time since the
+ * last tick on the device clock (node_clock.h), and credits the belt speed
+ * over exactly that interval once - into the treadmill state, which feeds the
+ * legacy distance on every page, and into the one accumulator
+ * (src/treadmill_prov.h, centimetres), whose latch hook takes 12.1.8's point
+ * 1. Once the node port is ACTIVE (a certificate provisioned with `prov
+ * cert`), the treadmill serves on FE-C through apps/common/prov_glue.c: the
+ * request intercept before any control-page handling (12.3.9), the slot-3
+ * client (12.3.11), and latch point 2 at FE-C's EVENT_TX. Unprovisioned or
+ * disabled, nothing is served and FE-C transmits as with provenance compiled
+ * out. FE-C only: CMakeLists.txt says why SDM is refused with it.
  */
 
 #include <errno.h>
@@ -75,6 +89,14 @@
 #endif
 #if defined(CONFIG_TREADMILL_HR_RX)
 #include "treadmill_hr_rx.h"
+#endif
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+#include <radiant/radiant_node_provenance.h>
+#include <radiant/radiant_profile_energy.h>
+#include <radiant/radiant_profile_provenance.h>
+#include "node_clock.h"
+#include "prov_glue.h"
+#include "treadmill_prov.h"
 #endif
 
 LOG_MODULE_REGISTER(treadmill, CONFIG_TREADMILL_LOG_LEVEL);
@@ -137,6 +159,20 @@ static struct radiant_profile_sdm      sdm;
 
 static void node_tick_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(node_tick, node_tick_fn);
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+/*
+ * The device's one distance accumulator (docs/radiant-security.md 12.1.8:
+ * speed x dt in centimetres x 1/32768 s), its carry of the millimetres not
+ * yet credited as whole cm/s, and the device clock in milliseconds at the
+ * last node tick. Written by the node tick on the system workqueue only;
+ * apps/common/prov_glue.c reads it only inside the latch hook that update
+ * runs, and keeps its own copy for every other latch.
+ */
+static struct radiant_profile_energy distance;
+static struct treadmill_prov_distance distance_carry;
+static uint64_t                      node_ms;
+#endif
 
 /* ---------------------------------------------------------------------------
  * State -> pages. The one place the SI-unit truth becomes wire fields.
@@ -598,6 +634,54 @@ void treadmill_node_heart_rate(uint8_t bpm)
  * against the channel period and, under an arbiter, stage for slots never
  * granted.
  */
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+/*
+ * FE-C SERVES PROVENANCE (12.3.11), as on apps/trainer's FE-C-serving build:
+ * once the slot-3 client is attached, radiant_profile_fec_tx.h's caller
+ * obligations hold - next(), the radio write of exactly that body and
+ * radiant_profile_fec_tx_result() as ONE serialised step under fec_step_lock,
+ * and a result() for every write. F1 is an on-air property: a refused write
+ * leaves the radio's buffer as it was - possibly slot 3's provenance page -
+ * so the slot is rewritten with its own page before the next message leaves.
+ * The write's final verdict is the one reported (F3: a refused provenance
+ * page stays pending). Only the radiant event thread calls this (EVENT_TX);
+ * the mutex is for the attach in treadmill_provenance_start(). Lock order:
+ * fec_step_lock -> api_lock (the write, the claim's peek) -> the glue's
+ * spinlock; nothing takes them the other way. The only refusals here are a
+ * closed channel, where the retry is moot, and a transfer in flight, which
+ * this master never starts. With no client attached (unprovisioned) next()
+ * asks for no claim, so FE-C carries exactly what it carries with provenance
+ * compiled out (F2).
+ */
+static K_MUTEX_DEFINE(fec_step_lock);
+
+static void load_fec_page(void)
+{
+	uint8_t                        body[8];
+	enum radiant_profile_slot_kind kind;
+	radiant_ant_err_t              rc;
+
+	k_mutex_lock(&fec_step_lock, K_FOREVER);
+	/* 12.1.8 point 2: a transmit on the serving channel. */
+	prov_glue_transmit();
+	/* The slot client's page, fetched here - outside the scheduler lock -
+	 * so the claim inside next() never blocks (prov_glue.h). */
+	prov_glue_prefetch();
+	/* The encode is locked against publish() on the workqueue, as below. */
+	k_sched_lock();
+	kind = radiant_profile_fec_tx_next(&fec, body);
+	k_sched_unlock();
+	if (kind != RADIANT_PROFILE_SLOT_IDLE) {
+		rc = radiant_ant_broadcast_message_tx(FEC_CHANNEL, sizeof(body), body);
+		if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
+			/* The slot's own page again, before the next message. */
+			rc = radiant_ant_broadcast_message_tx(FEC_CHANNEL, sizeof(body), body);
+		}
+		radiant_profile_fec_tx_result(&fec, rc == RADIANT_WIRE_RESPONSE_NO_ERROR);
+	}
+	k_mutex_unlock(&fec_step_lock);
+}
+#else
 static void load_fec_page(void)
 {
 	uint8_t body[8];
@@ -615,6 +699,7 @@ static void load_fec_page(void)
 	}
 	(void)radiant_ant_broadcast_message_tx(FEC_CHANNEL, sizeof(body), body);
 }
+#endif /* CONFIG_RADIANT_SEC_PROVENANCE */
 
 #if defined(CONFIG_TREADMILL_ANT_SDM)
 static void load_sdm_page(void)
@@ -684,6 +769,13 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	if ((msg->id == RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID ||
 	     msg->id == RADIANT_WIRE_MESG_EXT_ACKNOWLEDGED_DATA_ID) &&
 	    msg->len >= 9u && msg->data[0] == FEC_CHANNEL) {
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+		/* 12.3.9: a provenance request never reaches page 71. Nothing is
+		 * taken while provenance is not served. */
+		if (prov_glue_intercept(FEC_CHANNEL, &msg->data[1], msg->len - 1u)) {
+			return;
+		}
+#endif
 		queue_control_page(&msg->data[1]);
 	}
 }
@@ -743,9 +835,31 @@ static void node_tick_fn(struct k_work *w)
 {
 	ARG_UNUSED(w);
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	/*
+	 * THE MEASUREMENT UPDATE (docs/radiant-security.md 12.1.8): the one
+	 * place this device credits distance. The interval is MEASURED on the
+	 * device clock - the work item runs late by its own duration and by any
+	 * queue delay, so the nominal 100 ms would read low - and the belt speed
+	 * now covers it, once: into the accumulator first (its latch hook takes
+	 * point 1 before the update is credited), then into the state the pages'
+	 * legacy distance comes from, so the signed and the broadcast distance
+	 * come from the same update and cannot drift apart.
+	 */
+	{
+		uint64_t now = node_clock_now();
+		uint64_t ms = node_clock_ms(now);
+
+		(void)treadmill_prov_distance_update(&distance_carry, &distance,
+						     state.belt_speed_mm_s, now);
+		treadmill_state_tick(&state, (uint32_t)(ms - node_ms));
+		node_ms = ms;
+	}
+#else
 	/* The physics. Told how much time passed rather than reading a clock,
 	 * which is what lets the same function run inside a ztest. */
 	treadmill_state_tick(&state, NODE_TICK_MS);
+#endif
 
 	/* The slow, level-valued things a source may want a thread context
 	 * for. Never stride events; see the seam. */
@@ -771,6 +885,82 @@ static void node_tick_fn(struct k_work *w)
 
 	k_work_schedule(&node_tick, K_MSEC(NODE_TICK_MS));
 }
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+static void unit_boot_fn(void *arg)
+{
+	struct radiant_product_unit *unit = arg;
+
+	(void)radiant_product_unit_boot(CONFIG_TREADMILL_DEVICE_NUMBER, unit);
+}
+
+/*
+ * The treadmill's measurement side (docs/radiant-security.md 12.1.4, 12.1.5;
+ * src/treadmill_prov.h): class 3, the source TREADMILL_PROVENANCE_SOURCE
+ * names (fixed), vouch bit 0 as a floor on the simulator (ruling R107), the
+ * time and distance column's fixed values, firmware id variant 3, no
+ * sibling. U is twice the node tick's nominal 100 ms: the work item runs late
+ * by its own duration and by queue delay, and U is the LONGEST interval
+ * between updates (12.1.8), so a late tick still covers its boundary before
+ * the signing wait (min(U, 1 s)) gives up on it. Served on FE-C, the only
+ * channel, with the FE-C carriage's floor T and checkpoint budget.
+ */
+static void treadmill_provenance_start(uint16_t devnum)
+{
+	const struct treadmill_prov_params params = {
+		.devnum = devnum,
+		.trans_type = ANT_TRANS_TYPE,
+		.serve_ch = FEC_CHANNEL,
+		.source = IS_ENABLED(CONFIG_TREADMILL_PROVENANCE_SOURCE_BELT)
+				  ? RADIANT_PROFILE_PROV_SOURCE_TREADMILL_BELT
+				  : RADIANT_PROFILE_PROV_SOURCE_TREADMILL_MOTOR,
+		.simulated = IS_ENABLED(CONFIG_TREADMILL_SOURCE_SIMULATED),
+		.update_period = (2u * NODE_TICK_MS * NODE_CLOCK_HZ) / 1000u,
+		.version = radiant_product_get()->version,
+		.build_id = CONFIG_PROV_GLUE_BUILD_ID,
+		.floor_t = CONFIG_RADIANT_SEC_PROVENANCE_FEC_FLOOR_T,
+		.budget16 = CONFIG_RADIANT_SEC_PROVENANCE_FEC_BUDGET,
+	};
+	struct prov_glue_cfg cfg;
+	int                  err;
+
+	if (radiant_node_provenance_state() != RADIANT_SEC_PROV_ACTIVE) {
+		LOG_INF("provenance: not active (see `provenance status`); nothing served");
+		return;
+	}
+	treadmill_prov_cfg(&params, &cfg);
+	/* The accumulator is quiescent: the node tick is not scheduled yet. */
+	err = prov_glue_init(&cfg, &distance);
+	if (err == 0) {
+		err = prov_glue_serve();
+	}
+	if (err != 0) {
+		LOG_ERR("provenance: not served (%d)", err);
+		return;
+	}
+	k_mutex_lock(&fec_step_lock, K_FOREVER);
+	err = radiant_profile_fec_tx_set_ext(&fec, &prov_glue_fec_ext);
+	k_mutex_unlock(&fec_step_lock);
+	if (err != 0) {
+		prov_glue_unserve();
+		LOG_ERR("provenance: the slot client was refused (%d); not served", err);
+		return;
+	}
+	LOG_INF("provenance: serving on FE-C, class 3 (time and distance)");
+}
+
+/* `prov cert <hex>`: every channel closes before the record is written
+ * (12.1.8: no flash write under an open channel); the device then reboots.
+ * The heart-rate slave is a channel too. */
+int prov_glue_app_close_channels(void)
+{
+	(void)radiant_ant_channel_close(FEC_CHANNEL);
+#if defined(CONFIG_TREADMILL_HR_RX)
+	(void)radiant_ant_channel_close(HR_RX_CHANNEL);
+#endif
+	return 0;
+}
+#endif /* CONFIG_RADIANT_SEC_PROVENANCE */
 
 int main(void)
 {
@@ -821,7 +1011,16 @@ int main(void)
 	 * too) and the unit's 32-bit serial; production checklist item 2 in
 	 * docs/treadmill-reference-design.md.
 	 */
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	/* Under api_lock: with provenance, radiant_sec_kdf() and _cmac() assert
+	 * it (the shared AES key schedule is not re-entrant, and provenance's
+	 * worker reaches it too), and the identity derivation inside the unit
+	 * boot is a caller like any other. Nothing is on the air yet, so a
+	 * strict build's retry loop holding it delays nothing. */
+	(void)radiant_ant_provenance_locked(unit_boot_fn, &unit);
+#else
 	(void)radiant_product_unit_boot(CONFIG_TREADMILL_DEVICE_NUMBER, &unit);
+#endif
 	devnum = unit.devnum;
 
 	treadmill_state_init(&state);
@@ -956,6 +1155,22 @@ int main(void)
 		LOG_ERR("network key");
 		return 0;
 	}
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	/* The device clock starts: the first node tick's update covers the time
+	 * from here, for the accumulator and the state alike. Then provenance,
+	 * before FE-C opens, so the first slot already has its client and the
+	 * first acknowledged frame its intercept. */
+	radiant_profile_energy_init(&distance);
+	treadmill_prov_distance_init(&distance_carry);
+	{
+		uint64_t now = node_clock_now();
+
+		(void)radiant_profile_energy_start(&distance, now);
+		node_ms = node_clock_ms(now);
+	}
+	treadmill_provenance_start(devnum);
+#endif
 
 	if (ant_master_start(FEC_CHANNEL, devnum, RADIANT_PROFILE_FEC_DEVICE_TYPE,
 			     RADIANT_PROFILE_FEC_PERIOD) != 0) {

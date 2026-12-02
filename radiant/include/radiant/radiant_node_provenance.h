@@ -89,6 +89,16 @@ bool radiant_node_provenance_tx_pending(void);
 bool radiant_node_provenance_tx_peek(uint8_t out[RADIANT_SEC_PROV_PAGE_BYTES]);
 void radiant_node_provenance_tx_commit(void);
 
+/* Bluetooth carriage adapter. The request is a complete logical §12
+ * payload; the core maps it to its request parser under api_lock. */
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+int radiant_node_provenance_ble_request(uint8_t op, uint8_t transfer_id,
+				       const uint8_t *payload, size_t len);
+/* Copy and commit atomically under api_lock. A failed BLE notification may
+ * lose this best-effort proof packet; it cannot commit a newer ANT object. */
+bool radiant_node_provenance_ble_object_take(struct radiant_sec_prov_ble_object *out);
+#endif
+
 /* The device public key (compressed), for provisioning. RADIANT_SEC_ENOKEY
  * when no key is held. */
 int radiant_node_provenance_pubkey(uint8_t pub_c[RADIANT_SEC_PROV_PUB_C_BYTES]);

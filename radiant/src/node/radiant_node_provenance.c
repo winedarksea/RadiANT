@@ -33,7 +33,8 @@ LOG_MODULE_REGISTER(radiant_provenance, LOG_LEVEL_INF);
 /* The signing wait (12.1.8 point 3) is at most min(U, 1 s); the worker polls
  * the glue at this period while it waits, and gives the request up after
  * MANIFEST_GIVE_UP_MS (the 1 s bound and a margin), so a glue fault cannot
- * leave the device BUSY for ever. */
+ * leave the device BUSY for ever. Slow profiles can request a bounded
+ * override in the serving configuration (maximum 30 s). */
 #define MANIFEST_RETRY_MS   20
 #define MANIFEST_GIVE_UP_MS 1500
 
@@ -50,6 +51,7 @@ static struct {
 	uint8_t  pub_c[RADIANT_SEC_PROV_PUB_C_BYTES];
 	volatile bool serving;
 	uint8_t  ch;
+	uint32_t manifest_wait_ms;
 	radiant_node_provenance_manifest_fn fn;
 	void    *fn_ctx;
 	struct radiant_node_provenance_stats stats;
@@ -278,7 +280,8 @@ static void worker(void *a, void *b, void *c)
 					waiting = true;
 					since = k_uptime_get_32();
 				} else if ((uint32_t)(k_uptime_get_32() - since) >=
-					   MANIFEST_GIVE_UP_MS) {
+					   (p.manifest_wait_ms != 0u ? p.manifest_wait_ms :
+					    MANIFEST_GIVE_UP_MS)) {
 					locked(abandon_fn, NULL);
 					waiting = false;
 					continue;
@@ -501,7 +504,7 @@ int radiant_node_provenance_serve(uint8_t ch, const struct radiant_sec_prov_serv
 {
 	struct serve_arg a = { .cfg = cfg, .rc = RADIANT_SEC_EINVAL };
 
-	if (cfg == NULL || fn == NULL) {
+	if (cfg == NULL || fn == NULL || cfg->manifest_wait_ms > 30000u) {
 		return RADIANT_SEC_EINVAL;
 	}
 	if (p.state != RADIANT_SEC_PROV_ACTIVE) {
@@ -512,6 +515,7 @@ int radiant_node_provenance_serve(uint8_t ch, const struct radiant_sec_prov_serv
 	locked(serve_fn, &a);
 	if (a.rc == RADIANT_SEC_OK) {
 		p.ch = ch;
+		p.manifest_wait_ms = cfg->manifest_wait_ms;
 		p.serving = true;
 	}
 	return a.rc;
@@ -601,6 +605,65 @@ void radiant_node_provenance_tx_commit(void)
 {
 	locked(commit_fn, NULL);
 }
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+struct ble_request_arg {
+	uint8_t op;
+	uint8_t tid;
+	const uint8_t *payload;
+	size_t len;
+	int rc;
+};
+
+static void ble_request_fn(void *arg)
+{
+	struct ble_request_arg *a = arg;
+
+	a->rc = radiant_sec_prov_ble_request(k_uptime_get_32(), a->op, a->tid,
+					     a->payload, a->len);
+}
+
+int radiant_node_provenance_ble_request(uint8_t op, uint8_t transfer_id,
+					const uint8_t *payload, size_t len)
+{
+	struct ble_request_arg a = {
+		.op = op, .tid = transfer_id, .payload = payload, .len = len,
+		.rc = RADIANT_SEC_ESTATE,
+	};
+
+	if (!p.serving || payload == NULL) {
+		return RADIANT_SEC_ESTATE;
+	}
+	locked(ble_request_fn, &a);
+	return a.rc;
+}
+
+struct ble_peek_arg {
+	struct radiant_sec_prov_ble_object *out;
+	bool got;
+};
+
+static void ble_peek_fn(void *arg)
+{
+	struct ble_peek_arg *a = arg;
+
+	a->got = radiant_sec_prov_ble_object_peek(k_uptime_get_32(), a->out);
+	if (a->got) {
+		radiant_sec_prov_ble_object_commit(k_uptime_get_32());
+	}
+}
+
+bool radiant_node_provenance_ble_object_take(struct radiant_sec_prov_ble_object *out)
+{
+	struct ble_peek_arg a = { .out = out, .got = false };
+
+	if (!radiant_node_provenance_tx_pending() || out == NULL) {
+		return false;
+	}
+	locked(ble_peek_fn, &a);
+	return a.got;
+}
+#endif
 
 /* ── Provisioning ──────────────────────────────────────────────────────── */
 

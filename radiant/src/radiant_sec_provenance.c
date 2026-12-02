@@ -31,6 +31,9 @@
 #include <radiant/radiant_sec_compat.h>
 #include <radiant/radiant_sec_provenance.h>
 #include <radiant/radiant_sec_provenance_crypto.h>
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+#include <radiant/radiant_sec_prov_session.h>
+#endif
 
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 
@@ -227,6 +230,10 @@ static struct {
 	struct qpage q[QUEUE_MAX];
 	uint32_t q_seq;
 	bool     ck_pending[SLOT_ARRAY];
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+	bool     ck_full[SLOT_ARRAY];
+	uint8_t  ck_ble[SLOT_ARRAY][RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES];
+#endif
 	/* A slot's checkpoints wait for the first emitted copy of its start
 	 * notice (12.3.6, ruling R58): set when the slot goes OPEN, cleared
 	 * when radiant_sec_prov_start_notice_post()'s page first goes out. */
@@ -413,6 +420,14 @@ static void slot_wipe_keys(struct slot *sl, bool keep_v2d)
 	radiant_sec_wipe(sl->open_hash, sizeof(sl->open_hash));
 }
 
+static void checkpoint_clear(uint8_t slot)
+{
+	s.ck_pending[slot] = false;
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+	s.ck_full[slot] = false;
+#endif
+}
+
 static void slot_free(uint8_t i)
 {
 	struct slot *sl = &s.slots[i];
@@ -425,7 +440,7 @@ static void slot_free(uint8_t i)
 	if (s.obj.open_slot == i) {
 		s.obj.open_slot = 0xFFu;
 	}
-	s.ck_pending[i] = false;
+	checkpoint_clear(i);
 	s.ck_wait_start[i] = false;
 	s.close_waiting[i] = false;
 	/* A close accepted but never signed left its manifest here. */
@@ -477,11 +492,15 @@ int radiant_sec_prov_cert_check(const uint8_t cert[RADIANT_SEC_PROV_CERT_BYTES],
 	if (cert[1] > 3u) {                          /* assurance level */
 		return RADIANT_SEC_EINVAL;
 	}
-	if (cert[15] == 0u || (cert[15] & 0xFCu) != 0u) { /* permitted set */
+	if (cert[15] == 0u || (cert[15] & 0xF8u) != 0u) { /* permitted set */
 		return RADIANT_SEC_EINVAL;
 	}
-	if (cert[22] < 1u || cert[22] > 3u) {        /* equipment type */
+	if (cert[22] < 1u || cert[22] > 4u) {        /* equipment type */
 		return RADIANT_SEC_EINVAL;
+	}
+	if ((cert[22] == 4u && cert[15] != 0x04u) ||
+	    (cert[22] != 4u && (cert[15] & 0x04u) != 0u)) {
+		return RADIANT_SEC_EINVAL; /* scale class/profile is exclusive */
 	}
 	if (pub[0] != 0x02u && pub[0] != 0x03u) {
 		return RADIANT_SEC_EINVAL;
@@ -559,6 +578,7 @@ static uint8_t permitted_bit(uint8_t devtype)
 	switch (devtype) {
 	case 0x0Bu: return 0x01u;
 	case 0x11u: return 0x02u;
+	case 0x77u: return 0x04u;
 	default:    return 0u;
 	}
 }
@@ -600,8 +620,14 @@ int radiant_sec_prov_serve(const struct radiant_sec_prov_serve_cfg *cfg)
 	if (bit == 0u || (s.cert[15] & bit) == 0u) {
 		return RADIANT_SEC_EINVAL;
 	}
+	if ((devtype == 0x77u) != (s.cert[22] == 4u)) {
+		return RADIANT_SEC_EINVAL;
+	}
 	s.cfg = *cfg;
 	s.cfg.channel_id[2] = devtype;
+	/* The weight-scale carriage has no session pages by definition; keep
+	 * that invariant even when a caller forgets the transport flag. */
+	s.cfg.no_sessions = cfg->no_sessions || devtype == 0x77u;
 	s.serving = true;
 	return RADIANT_SEC_OK;
 }
@@ -667,7 +693,8 @@ void radiant_sec_prov_serve_params(uint8_t *floor_t, uint8_t *budget16)
 
 /* ── Rate limits (12.3.10) ─────────────────────────────────────────────── */
 
-static bool bucket_take(uint32_t now)
+/* Take `n` request-frame tokens, all or none. */
+static bool bucket_take_n(uint32_t now, uint32_t n)
 {
 	const uint32_t cap = (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_REQ_BURST * 1000u;
 
@@ -686,12 +713,17 @@ static bool bucket_take(uint32_t now)
 			s.bucket_milli += (uint32_t)add;
 		}
 	}
-	if (s.bucket_milli < 1000u) {
+	if (s.bucket_milli < n * 1000u) {
 		s.stats.frames_dropped++;
 		return false;
 	}
-	s.bucket_milli -= 1000u;
+	s.bucket_milli -= n * 1000u;
 	return true;
+}
+
+static bool bucket_take(uint32_t now)
+{
+	return bucket_take_n(now, 1u);
 }
 
 /* Seconds until an interval limit allows again (0 = allowed now). */
@@ -1107,11 +1139,32 @@ int radiant_sec_prov_checkpoint_post(uint8_t slot,
 		return RADIANT_SEC_ESTATE;
 	}
 	memcpy(s.ck[slot], page, RADIANT_SEC_PROV_PAGE_BYTES);
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+	s.ck_full[slot] = false;
+#endif
 	s.ck_pending[slot] = true;
 	s.ck_seq[slot] = ++s.q_seq;
 	radiant_sec_prov_tx_hint = 1u;
 	return RADIANT_SEC_OK;
 }
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+int radiant_sec_prov_ble_checkpoint_post(
+	uint8_t slot, const uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES],
+	const uint8_t full[RADIANT_SEC_PROV_BLE_CHECKPOINT_BYTES])
+{
+	if (full == NULL || full[0] != 1u || full[1] != slot) {
+		return RADIANT_SEC_EINVAL;
+	}
+	int rc = radiant_sec_prov_checkpoint_post(slot, page);
+
+	if (rc == RADIANT_SEC_OK) {
+		memcpy(s.ck_ble[slot], full, sizeof(s.ck_ble[slot]));
+		s.ck_full[slot] = true;
+	}
+	return rc;
+}
+#endif
 
 /* The oldest queued page of `cls`, by the sequence of its last emission,
  * so repeated copies interleave with other pages of the class. */
@@ -1415,7 +1468,7 @@ void radiant_sec_prov_tx_commit(uint32_t now_ms)
 		s.stats.status_sent++;
 		break;
 	case PICK_CKPT:
-		s.ck_pending[s.peek_index] = false;
+		checkpoint_clear(s.peek_index);
 		break;
 	case PICK_QUEUE: {
 		struct qpage *q = &s.q[s.peek_index];
@@ -1784,6 +1837,9 @@ static void on_statement_complete(uint32_t now, uint8_t req, const uint8_t *p)
 		return;
 	}
 	preempt_holding();
+	if (s.cfg.statement_accepted != NULL) {
+		s.cfg.statement_accepted(now, s.cfg.statement_user);
+	}
 	queue_job(RADIANT_SEC_PROV_JOB_STATEMENT, 0u, req, p + 4,
 		  RADIANT_SEC_PROV_NONCE_BYTES);
 }
@@ -1835,8 +1891,11 @@ static void on_multi(uint32_t now, const uint8_t f[8], uint8_t idx, uint8_t coun
 	radiant_sec_wipe(s.ra_buf, sizeof(s.ra_buf));
 }
 
-enum radiant_sec_prov_rx radiant_sec_prov_rx(uint32_t now_ms,
-					     const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES])
+/* One request frame. `charge` false: the caller already charged the
+ * request-frame bucket for the whole logical request (Bluetooth carriage). */
+static enum radiant_sec_prov_rx rx_frame(uint32_t now_ms,
+					 const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES],
+					 bool charge)
 {
 	uint8_t idx;
 	uint8_t count;
@@ -1856,7 +1915,7 @@ enum radiant_sec_prov_rx radiant_sec_prov_rx(uint32_t now_ms,
 
 	/* SESSION_CTL is exempt from the request-frame limit, so a close is
 	 * never refused (12.3.10). */
-	if (op != RADIANT_SEC_PROV_OP_SESSION_CTL && !bucket_take(now_ms)) {
+	if (charge && op != RADIANT_SEC_PROV_OP_SESSION_CTL && !bucket_take(now_ms)) {
 		update_hint();
 		return RADIANT_SEC_PROV_RX_TAKEN;
 	}
@@ -1867,6 +1926,12 @@ enum radiant_sec_prov_rx radiant_sec_prov_rx(uint32_t now_ms,
 		 * (12.1.13). */
 		status(now_ms, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, frame[2],
 		       RADIANT_SEC_PROV_NS_UNKNOWN_OP);
+	} else if (s.cfg.no_sessions &&
+		   (op == RADIANT_SEC_PROV_OP_OPEN_SESSION ||
+		    op == RADIANT_SEC_PROV_OP_SESSION_CTL)) {
+		/* Scales have no session or keepalive carriage. Refuse before
+		 * parsing, authentication or changing any session state. */
+		status(now_ms, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, frame[2], 0u);
 	} else if (count != want || idx >= count) {
 		status(now_ms, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, frame[2],
 		       RADIANT_SEC_PROV_NS_MALFORMED);
@@ -1889,6 +1954,146 @@ enum radiant_sec_prov_rx radiant_sec_prov_rx(uint32_t now_ms,
 	update_hint();
 	return RADIANT_SEC_PROV_RX_TAKEN;
 }
+
+enum radiant_sec_prov_rx radiant_sec_prov_rx(uint32_t now_ms,
+					     const uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES])
+{
+	return rx_frame(now_ms, frame, true);
+}
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+int radiant_sec_prov_ble_request(uint32_t now_ms, uint8_t op, uint8_t transfer_id,
+				 const uint8_t *payload, size_t len)
+{
+	uint8_t count = op_frames(op);
+	size_t expected;
+
+	if (count == 0u || payload == NULL || transfer_id > 0x0fu) {
+		return RADIANT_SEC_EINVAL;
+	}
+	switch (op) {
+	case RADIANT_SEC_PROV_OP_GET_CERT:
+	case RADIANT_SEC_PROV_OP_SESSION_CTL: expected = 5u; break;
+	case RADIANT_SEC_PROV_OP_GET_STATEMENT: expected = 20u; break;
+	case RADIANT_SEC_PROV_OP_OPEN_SESSION: expected = 80u; break;
+	default: return RADIANT_SEC_EINVAL;
+	}
+	if (len != expected) {
+		return RADIANT_SEC_EINVAL;
+	}
+	if (!radiant_sec_prov_serving()) {
+		return RADIANT_SEC_ESTATE;
+	}
+	/* The bucket is charged per logical request, not per synthesised ANT
+	 * frame: the frames below arrive in one instant, and a 16-frame OPEN
+	 * charged frame by frame overruns the burst and is dropped silently
+	 * mid-reassembly. A multi-frame request still costs 4 tokens (no fewer
+	 * than GET_STATEMENT on ANT), which keeps DONE_MAX's bound on completed
+	 * multi-frame requests per 10 s. SESSION_CTL stays exempt (12.3.10). */
+	if (op != RADIANT_SEC_PROV_OP_SESSION_CTL) {
+		uint32_t cost = (count > 1u) ? 4u : 1u;
+
+		if (cost > (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_REQ_BURST) {
+			cost = (uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_REQ_BURST;
+		}
+		if (!bucket_take_n(now_ms, cost)) {
+			update_hint();
+			return RADIANT_SEC_EAGAIN;
+		}
+	}
+	for (uint8_t i = 0u; i < count; i++) {
+		uint8_t frame[RADIANT_SEC_PROV_PAGE_BYTES] = {0};
+		size_t off = (size_t)i * 5u;
+		size_t n = (len - off < 5u) ? len - off : 5u;
+
+		frame[0] = RADIANT_SEC_PROV_PAGE_FRAME;
+		frame[1] = (uint8_t)((i << 4) | (count - 1u));
+		frame[2] = (uint8_t)((op << 4) | transfer_id);
+		memcpy(frame + 3, payload + off, n);
+		(void)rx_frame(now_ms, frame, false);
+	}
+	return RADIANT_SEC_OK;
+}
+
+bool radiant_sec_prov_ble_object_peek(uint32_t now_ms,
+				      struct radiant_sec_prov_ble_object *out)
+{
+	uint8_t page[RADIANT_SEC_PROV_PAGE_BYTES];
+	size_t cap;
+	const uint8_t *src = NULL;
+	struct xfer *x = NULL;
+
+	if (out == NULL || !radiant_sec_prov_tx_peek(now_ms, page)) {
+		return false;
+	}
+	memset(out, 0, sizeof(*out));
+	if (s.peek_kind == PICK_CKPT) {
+		uint8_t slot = s.peek_index;
+
+		if (!s.ck_full[slot]) {
+			radiant_sec_prov_tx_commit(now_ms);
+			return false;
+		}
+		out->kind = 3u;
+		out->subtype = 1u;
+		out->transfer_id = slot;
+		out->len = sizeof(s.ck_ble[slot]);
+		memcpy(out->bytes, s.ck_ble[slot], out->len);
+		return true;
+	}
+	switch (s.peek_kind) {
+	case PICK_XFER: x = &s.obj; break;
+	case PICK_OPENING: x = &s.opening[s.peek_index]; break;
+	case PICK_CLOSE: x = &s.close[s.peek_index]; break;
+	default:
+		/* Session pages and status use a typed payload; these stay in the
+		 * 8-byte form unless a dedicated full-semantic session item exists. */
+		out->kind = (page[0] == RADIANT_SEC_PROV_PAGE_SESSION) ? 3u :
+			    RADIANT_SEC_PROV_KIND_STATUS;
+		out->subtype = (page[0] == RADIANT_SEC_PROV_PAGE_SESSION) ?
+			       (uint8_t)((page[1] >> 4) & 3u) : 0u;
+		out->transfer_id = (uint8_t)(page[1] & 0x0fu);
+		if (page[0] == RADIANT_SEC_PROV_PAGE_SESSION) {
+			out->bytes[0] = out->subtype;
+			memcpy(out->bytes + 1, page + 1, 7u);
+			out->len = 8u;
+			/* Repeat copies cover ANT broadcast loss; the Bluetooth
+			 * link layer retransmits, so one copy goes out and the
+			 * commit frees the entry (start/echo marks as usual). */
+			if (s.peek_kind == PICK_QUEUE) {
+				s.q[s.peek_index].copies = 1u;
+			}
+		} else {
+			/* Do not put ANT page markers on the Bluetooth link. */
+			memcpy(out->bytes, page + 1, 7u);
+			out->len = 7u;
+		}
+		return true;
+	}
+	src = xfer_buf(x, &cap);
+	if (src == NULL || x->len > cap || x->len > sizeof(out->bytes)) {
+		s.peek_kind = PICK_NONE;
+		return false;
+	}
+	/* BLE reserves kind 3 for live session pages; the transport maps §12's
+	 * ANT close kind 3 to its own carriage kind 4. */
+	out->kind = (x->kind == RADIANT_SEC_PROV_KIND_CLOSE) ? 4u : x->kind;
+	out->subtype = x->subtype;
+	out->transfer_id = x->toggle;
+	out->len = x->len;
+	memcpy(out->bytes, src, x->len);
+	/* A Bluetooth notification carries the canonical object in one logical
+	 * transfer. It takes the place of this xfer's ANT first pass. */
+	x->pending = 1u << s.peek_frame;
+	x->first_pass = 0u;
+	return true;
+}
+
+void radiant_sec_prov_ble_object_commit(uint32_t now_ms)
+{
+	radiant_sec_prov_tx_commit(now_ms);
+}
+#endif
 
 /* ── Jobs ──────────────────────────────────────────────────────────────── */
 
@@ -2355,7 +2560,7 @@ int radiant_sec_prov_close_accept(uint32_t now_ms, uint8_t slot,
 	memcpy(s.close_buf[slot] + RADIANT_SEC_PROV_MANIFEST_BYTES, close_tail,
 	       RADIANT_SEC_PROV_CLOSE_TAIL_BYTES);
 	s.close_req[slot] = (uint8_t)((RADIANT_SEC_PROV_OP_SESSION_CTL << 4));
-	s.ck_pending[slot] = false;
+	checkpoint_clear(slot);
 	/* The session ends here: its held opening statement is released with
 	 * it (12.3.6). */
 	if (s.opening[slot].live) {
@@ -2409,7 +2614,7 @@ void radiant_sec_prov_page_purge(uint8_t slot)
 		}
 	}
 	if (slot < SLOT_ARRAY) {
-		s.ck_pending[slot] = false;
+		checkpoint_clear(slot);
 	}
 	update_hint();
 }
@@ -2455,7 +2660,7 @@ int radiant_sec_prov_slot_end(uint8_t slot)
 		return RADIANT_SEC_ESTATE;
 	}
 	slot_wipe_keys(sl, false);
-	s.ck_pending[slot] = false;
+	checkpoint_clear(slot);
 	if (s.opening[slot].live) {
 		xfer_wipe(&s.opening[slot]);
 	}

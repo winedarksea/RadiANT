@@ -49,6 +49,7 @@
 
 #include <radiant/radiant_profile_energy.h>
 #include <radiant/radiant_profile_provenance.h>
+#include <radiant/radiant_sec_provenance.h>
 
 #include "prov_glue_vectors.h"
 
@@ -358,6 +359,31 @@ static void ride(uint64_t from, uint64_t to, uint16_t w)
 	for (uint64_t t = from + 8192u; t <= to; t += 8192u) {
 		update(t, 8192u, w, t);
 	}
+}
+
+ZTEST(prov_glue, test_ble_tick_latches_energy_every_second)
+{
+	struct radiant_profile_prov_cfg cfg = base_cfg;
+	uint8_t manifest[RADIANT_PROFILE_PROV_MANIFEST_BYTES];
+	uint32_t device_time, energy;
+	const uint64_t close_at = 2u * S + 8192u;
+
+	cfg.one_second_ticks = true;
+	zassert_equal(radiant_profile_prov_manifest(NULL, close_at, manifest, NULL), -EINVAL);
+	zassert_equal(radiant_profile_prov_close(NULL, close_at, manifest, &device_time, &energy),
+		      -EINVAL);
+	start(&cfg, 0u);
+	ride(0u, close_at, 200u);
+	zassert_equal(n_got, 2u);
+	zassert_equal(got[0].tick, 1u);
+	zassert_equal(got[0].energy, 200u);
+	zassert_equal(got[1].tick, 2u);
+	zassert_equal(got[1].energy, 400u);
+	zassert_ok(radiant_profile_prov_close(&prov, close_at, manifest, &device_time, &energy));
+	zassert_mem_equal(&manifest[RADIANT_SEC_PROV_MAN_TICK],
+			  ((uint8_t[]){2u, 0u, 0u, 0u}), 4u);
+	zassert_equal(device_time >> 6, 2u);
+	zassert_equal(energy, 450u);
 }
 
 /* 12.1.4, 12.1.5: a value a verifier would reject as malformed is refused,

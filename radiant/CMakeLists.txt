@@ -189,6 +189,7 @@ if(CONFIG_RADIANT_PROFILES)
     src/profiles/radiant_profile_radar.c
     src/profiles/radiant_profile_rd.c
     src/profiles/radiant_profile_sched.c
+    src/profiles/radiant_profile_scale.c
     src/profiles/radiant_profile_schedule.c
     src/profiles/radiant_profile_sdm.c
     src/profiles/radiant_profile_telemetry.c
