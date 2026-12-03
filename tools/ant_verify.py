@@ -548,6 +548,12 @@ class CompatVerifier:
         verified within STALE_INTERVALS * N * period - the firmware judges
         freshness on Tier I alone when both tiers are on, and would pass a
         stream whose Tier II pages were all lost or stripped.
+
+        A Tier II-only sender (no Tier I page ever seen) under
+        --attest-window is judged on Tier II alone, as the firmware's Tier
+        II-only branch: its last verified window within STALE_INTERVALS * N
+        * period. Without --attest-window it stays "no tier I". Once any
+        Tier I page has been seen, the rules above apply.
         """
         now = self._now(now)
         if self.sender_changes:
@@ -559,6 +565,17 @@ class CompatVerifier:
             return REASON_FAILED
         # A key is installed and attestation was expected. Nothing arrived,
         # or nothing recent did: a downgrade, not a clear stream.
+        tier1_seen = (self.tier1[ATTEST_VERIFIED]
+                      or self.tier1[ATTEST_UNVERIFIED])
+        if not tier1_seen and self.window is not None:
+            # Tier II only: its own last window, and only while the next one
+            # could still be on its way (radiant_sec_compat.c, D2-2).
+            if self.t2_last_ok_t is None:
+                return REASON_NO_TIER_II
+            if not self._fresh(self.t2_last_ok_t, self.tier2_horizon_s(),
+                               now):
+                return REASON_STALE
+            return None
         if self.t1_last_ok_t is None:
             return REASON_NO_TIER_I
         if not self._fresh(self.t1_last_ok_t, self.tier1_horizon_s(), now):
@@ -2554,7 +2571,11 @@ def main() -> int:
                              "judges freshness on Tier I alone when both "
                              "tiers are on, because asking for Tier II here "
                              "means a stream with none is not what was asked "
-                             "for")
+                             "for. A Tier II-only sender (no Tier I page ever "
+                             "seen) is judged on that Tier II freshness alone, "
+                             "as the firmware's Tier II-only branch; without "
+                             "this option such a stream is UNVERIFIED (no "
+                             "tier I)")
     parser.add_argument("--attest-interval", type=float, metavar="T",
                         default=ap.COMPAT_DEFAULT_TIER_I_INTERVAL_S,
                         help="the sensor's Tier I interval in SECONDS, as "
