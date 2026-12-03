@@ -4930,7 +4930,7 @@ class TestFixRound8Reboot(Base):
             mapping=srv.ver.TimeMapping(500))
         return types.SimpleNamespace(
             vs=vs, created=created * US, reboot_end=None, statements=[],
-            index=boot, ended=None, points_seen=0,
+            index=boot, ended=None,
             boot_hi=None if boot_hi is None else boot_hi * US)
 
     def alive_at_100_s(self, r):
