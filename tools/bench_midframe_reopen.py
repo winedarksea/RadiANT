@@ -35,9 +35,20 @@ phase of whatever the dongle is doing and reports that phase as the result).
 arm: the child still dies without releasing anything, but leaves no partial
 frame behind. A failure there is the process death, not the partial frame.
 
+--gap-ms G is a same-process arm with no child and no reopen: each iteration
+opens the device, writes the partial frame, sleeps G ms, then writes the
+complete request on the same handle and waits for its reply. It brackets the
+firmware's idle-gap rule (CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS, default 20):
+below the threshold the request is still glued onto the partial frame and
+goes unanswered (G=5 fails), above it the partial frame is dropped and the
+request answered (G=40 passes). A host sleep overshoots by up to one
+scheduler tick (15.6 ms on Windows), so keep G well clear of the threshold.
+
     python tools/bench_midframe_reopen.py --serial EE6986854FD72803 \\
         --count 200 --json midframe.json
     python tools/bench_midframe_reopen.py --serial ... --partial-bytes 6  # control
+    python tools/bench_midframe_reopen.py --serial ... --gap-ms 40   # answered
+    python tools/bench_midframe_reopen.py --serial ... --gap-ms 5    # swallowed
 
 Prints N/M answered and a summary, writes the full result to --json, and
 exits 0 only if every iteration's child wrote its partial frame and every
@@ -143,6 +154,10 @@ def build_parser() -> argparse.ArgumentParser:
                              "(default: 0.75)")
     parser.add_argument("--seed", type=int, default=None,
                         help="seed for the delays, for a repeatable run")
+    parser.add_argument("--gap-ms", type=float, default=None,
+                        help="same-process arm: write the partial frame, "
+                             "sleep this many ms, then the full request on "
+                             "the same handle (no dying child, no reopen)")
     parser.add_argument("--json", default=None, help="write the result here")
     # Internal: the dying child. Not for interactive use.
     parser.add_argument("--child", action="store_true",
@@ -162,6 +177,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--reply-timeout must be positive")
     if args.delay_min < 0 or args.delay_max < args.delay_min:
         parser.error("need 0 <= --delay-min <= --delay-max")
+    if args.gap_ms is not None and args.gap_ms < 0:
+        parser.error("--gap-ms must be 0 or more")
     return args
 
 
@@ -266,14 +283,18 @@ def drain_stale(dev, reader_cls, quiet_s: float = DRAIN_QUIET_S,
 
 
 def request_capabilities(args: argparse.Namespace,
-                         info: dict | None = None) -> float | None:
+                         info: dict | None = None,
+                         gap_ms: float | None = None) -> float | None:
     """Open fresh, drain stale frames, send one capabilities request, close.
 
     Returns the round trip in ms, or None if no 0x54 came back within
     --reply-timeout. Frames other than 0x54 are read past. A failed open
     (open_device() calls sys.exit) or a USB error is NOT caught here; the
     caller records it as a failed iteration. `info`, if given, receives
-    "drained": the stale frames discarded before the request.
+    "drained": the stale frames discarded before the request. With `gap_ms`
+    (the --gap-ms arm), the partial frame goes first on the same handle,
+    then a sleep of gap_ms; `info` also receives "gap_ms_actual", the
+    measured time from the partial write to the request write.
     """
     from ant_probe import EP_OUT, FrameReader, close_device, open_device
 
@@ -284,7 +305,13 @@ def request_capabilities(args: argparse.Namespace,
         if info is not None:
             info["drained"] = drained
         reader = FrameReader(dev)
+        if gap_ms is not None:
+            dev.write(EP_OUT, partial_frame(args.partial_bytes))
+            tp = time.perf_counter()
+            time.sleep(gap_ms / 1000.0)
         t0 = time.perf_counter()
+        if gap_ms is not None and info is not None:
+            info["gap_ms_actual"] = round((t0 - tp) * 1000.0, 3)
         dev.write(EP_OUT, CAPABILITIES_REQUEST)
         deadline = time.monotonic() + args.reply_timeout
         while True:
@@ -354,18 +381,34 @@ def main(argv: list[str] | None = None) -> int:
 
     rng = random.Random(args.seed)
     rows: list[dict] = []
-    print(f"\n{args.count} iterations, child writes "
-          f"{report['partial_frame']} then dies")
+    gap_arm = args.gap_ms is not None
+    report["gap_ms"] = args.gap_ms
+    if gap_arm:
+        print(f"\n{args.count} iterations, same process: "
+              f"{report['partial_frame']}, {args.gap_ms:g} ms, then the "
+              "request")
+    else:
+        print(f"\n{args.count} iterations, child writes "
+              f"{report['partial_frame']} then dies")
     try:
         for i in range(args.count):
             delay = pick_delay(rng, args.delay_min, args.delay_max)
             time.sleep(delay)
-            child_rc = spawn_child(args)
+            # The gap arm has no child; its partial write is part of the
+            # request, so it counts as written.
+            child_rc = CHILD_WROTE if gap_arm else spawn_child(args)
             row = {"i": i, "delay_s": delay, "child_rc": child_rc,
                    "ok": False, "round_trip_ms": None}
             if child_rc == CHILD_WROTE:
                 info: dict = {}
-                rtt, err = guarded_request(args, info)
+                if gap_arm:
+                    rtt, err = guarded_request(
+                        args, info,
+                        lambda a, inf: request_capabilities(
+                            a, inf, gap_ms=a.gap_ms))
+                    row["gap_ms_actual"] = info.get("gap_ms_actual")
+                else:
+                    rtt, err = guarded_request(args, info)
                 row["round_trip_ms"] = rtt
                 row["ok"] = rtt is not None
                 row["drained"] = info.get("drained")
@@ -374,8 +417,10 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"  iteration {i}: REOPEN FAILED: {err}",
                           flush=True)
                 elif rtt is None:
+                    what = (f"a {args.gap_ms:g} ms gap" if gap_arm
+                            else "the mid-frame death")
                     print(f"  iteration {i}: NO REPLY within "
-                          f"{args.reply_timeout} s after the mid-frame death",
+                          f"{args.reply_timeout} s after {what}",
                           flush=True)
             else:
                 print(f"  iteration {i}: child did not write its partial "

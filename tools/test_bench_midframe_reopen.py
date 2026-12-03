@@ -19,7 +19,9 @@ import io
 import os
 import random
 import sys
+import types
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -87,6 +89,11 @@ class Arguments(unittest.TestCase):
         self.parse_error(["--reply-timeout", "0"])
         self.parse_error(["--delay-min", "1", "--delay-max", "0.5"])
         self.parse_error(["--delay-min", "-0.1"])
+        self.parse_error(["--gap-ms", "-1"])
+
+    def test_gap_arm_is_off_by_default(self):
+        self.assertIsNone(b.parse_args([]).gap_ms)
+        self.assertEqual(b.parse_args(["--gap-ms", "40"]).gap_ms, 40.0)
 
     def test_child_inherits_the_device_selection(self):
         args = b.parse_args(["--serial", "EE6986854FD72803",
@@ -220,6 +227,55 @@ class TheDrain(unittest.TestCase):
         endless = [(0x40, b"")] * 500
         self.assertEqual(b.drain_stale(None, self.reader_of(endless), cap=5),
                          5)
+
+
+class TheGapArm(unittest.TestCase):
+    """--gap-ms: the partial frame, a sleep, then the whole request, all on
+    one handle. A fake ant_probe records the writes."""
+
+    def run_request(self, gap_ms, answer=True):
+        writes = []
+
+        class Dev:
+            def write(self, ep, data):
+                writes.append(bytes(data))
+
+        class Reader:
+            def __init__(self, dev, timeout_ms=0):
+                self.left = [(b.MESG_CAPABILITIES_ID, b"")] if answer else []
+
+            def next_frame(self, deadline):
+                return self.left.pop(0) if self.left else None
+
+        probe = types.ModuleType("ant_probe")
+        probe.EP_OUT = 1
+        probe.FrameReader = Reader
+        probe.open_device = lambda *a, **k: Dev()
+        probe.close_device = lambda dev: None
+        args = b.parse_args(["--partial-bytes", "4"])
+        info = {}
+        with (mock.patch.dict(sys.modules, {"ant_probe": probe}),
+              mock.patch.object(b, "drain_stale", lambda dev, r: 0),
+              mock.patch.object(b.time, "sleep") as slept):
+            rtt = b.request_capabilities(args, info, gap_ms=gap_ms)
+        return writes, info, slept, rtt
+
+    def test_the_partial_frame_then_the_gap_then_the_request(self):
+        writes, info, slept, rtt = self.run_request(40.0)
+        self.assertEqual(writes, [b.partial_frame(4), b.CAPABILITIES_REQUEST])
+        slept.assert_called_once_with(0.04)
+        self.assertIn("gap_ms_actual", info)
+        self.assertIsNotNone(rtt)
+
+    def test_without_the_arm_only_the_request_is_written(self):
+        writes, info, slept, rtt = self.run_request(None)
+        self.assertEqual(writes, [b.CAPABILITIES_REQUEST])
+        slept.assert_not_called()
+        self.assertNotIn("gap_ms_actual", info)
+
+    def test_no_answer_is_none(self):
+        _, _, _, rtt = self.run_request(5.0, answer=False)
+        self.assertIsNone(rtt)
 
 
 if __name__ == "__main__":

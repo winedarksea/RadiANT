@@ -2,11 +2,18 @@
 #
 # The serial bridge thread's own symbols, rsourced by apps/dongle,
 # apps/dongle_thread and apps/dongle_ti (every application that compiles
-# apps/common/ant_serial_bridge.c) and by radiant/tests/api, whose
+# apps/common/ant_serial_bridge.c) and by radiant/tests/api.
+#
+# ANT_DONGLE_BRIDGE_STACK_SIZE: radiant/tests/api's
 # test_sec_host_pairing_runs_on_the_bridge_stack runs a whole 0xF5 exchange on
-# a thread of exactly this size. One symbol, so the test cannot drift from the
-# image it stands in for. radiant/tests/api/Kconfig carries a fallback copy of
-# the default for CI's radiant/-only build; change both together.
+# a thread of exactly this size, so the test cannot drift from the image it
+# stands in for. radiant/tests/api/Kconfig carries a fallback copy of the
+# default for CI's radiant/-only build; change both together.
+#
+# ANT_DONGLE_HOST_FRAME_GAP_MS: read by the three transports, which compile
+# only where the bridge does. It has NO tests/api fallback and needs none:
+# nothing under radiant/ reads it, and the bridge_rx_boundary ztest suite
+# passes the gap as a parameter instead.
 
 config ANT_DONGLE_BRIDGE_STACK_SIZE
 	int "Serial bridge thread stack size"
@@ -24,3 +31,48 @@ config ANT_DONGLE_BRIDGE_STACK_SIZE
 	  high-water after each 0xF5 command when CONFIG_INIT_STACKS is on.
 	  scripts/check_stack_budget.py measures the chains themselves from the
 	  compiler's .su files in CI.
+
+config ANT_DONGLE_HOST_FRAME_GAP_MS
+	int "Host silence that abandons a partial frame (ms)"
+	default 20
+	range 0 1000
+	help
+	  A host frame part way through when the host falls silent for longer
+	  than this is abandoned: the first byte after the silence starts the
+	  parser clean, and the abandoned frame counts once as HOST_DESYNC in
+	  the 0xF6 health reply. 0 disables the rule.
+
+	  The case it exists for: a host program that dies mid-write (a crash,
+	  a Ctrl-C, a killed process) leaves a partial frame in the parser.
+	  Windows does not reset the device when the next program opens it,
+	  and a UART has no reset at all, so without this the next program's
+	  first command - typically RESET_SYSTEM - is eaten as the tail of the
+	  dead program's frame and never answered.
+
+	  Silence is stamped by each transport when its receive callback or
+	  ISR runs and when it re-arms reception, never when the bridge thread
+	  gets round to the bytes, so a busy bridge or USB backpressure cannot
+	  fake it. A stalled CPU can: a flash page erase (~85 ms without MPSL)
+	  or a long interrupts-off region between two chunks of one frame
+	  delays the second chunk's stamp and shows a gap the host never left.
+	  So a gap only resets the parser at a SYNC (0xA4): the byte after
+	  the gap, or the first SYNC in the 4 bytes after it while the frame
+	  open at the gap is still unfinished. A new host's first frame always
+	  starts with SYNC; a frame's continuation byte is 0xA4 only by
+	  chance. A USB session boundary resets unconditionally. Same value on
+	  every transport.
+
+	  Not covered: a host that dies mid-frame while the dongle is holding
+	  it off with backpressure (the bridge blocked in a burst wait, the
+	  ring nearly full). The re-arm after the drain restamps the silence
+	  away, and the next program's first command is still eaten.
+
+	  Why 20: every known host sends a frame in one transfer, so the pause
+	  inside a frame is normally zero; 20 ms is above one 15.6 ms Windows
+	  scheduler tick, for a host that does split a frame; CC26xx UART
+	  chunks arrive at most about 5 ms apart; and it is still at least
+	  2.5 times below the shortest real reopen, about 50 ms plus the open
+	  itself. The ANT documents give no number - they mention only a
+	  serial error for a frame that arrived too slowly - and this firmware
+	  sends no such error, it drops the partial frame silently.
+	  docs/ant-serial-protocol.md "Framing" is the host-side statement.

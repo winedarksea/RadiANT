@@ -29,6 +29,7 @@
 
 #include "ant_transport.h"
 #include "ant_health.h"
+#include "ant_rx_boundary.h"
 
 LOG_MODULE_REGISTER(ant_uart, LOG_LEVEL_INF);
 
@@ -92,6 +93,18 @@ static K_MUTEX_DEFINE(tx_mutex);
 static K_SEM_DEFINE(tx_space_sem, 0, 1);
 static volatile bool transport_up;
 static volatile uint32_t rx_dropped;
+
+/* ant_transport_rx_boundary()'s state - see ant_transport.h and
+ * ant_rx_boundary.h. A UART has no bus reset, so every boundary here is an
+ * idle gap. rx_put_total counts the bytes rx_service() actually put into
+ * ant_rx_ring_buf since boot (never the bytes read: a dropped byte has no
+ * stream index), and is written and read only in the ISR, which makes each
+ * boundary snapshot exact and the ISR the boundary FIFO's single producer.
+ * Reception is never re-armed, so silence runs from the previous chunk's ISR
+ * pass alone.
+ */
+static uint32_t rx_put_total;
+static struct ant_rx_boundary rx_bnd;
 
 /* ── The CC13xx/CC26xx UART: hardware FIFO on ───────────────────────────────
  *
@@ -192,8 +205,22 @@ static int rx_service(const struct device *dev)
 	int n = uart_fifo_read(dev, chunk, sizeof(chunk));
 
 	if (n > 0) {
+		/* Stamped before the put, and even if the put drops the whole
+		 * chunk: the host was not silent, whatever became of its
+		 * bytes. A gap is published only if at least the chunk's first
+		 * byte will be stored, and then at that byte (rx_put_total).
+		 * Only this ISR puts and the bridge only frees space, so room
+		 * seen here is still there at the put. */
+		bool stores = ring_buf_space_get(&ant_rx_ring_buf) > 0u;
+
+		(void)ant_rx_boundary_chunk(&rx_bnd, k_uptime_get_32(),
+					    rx_put_total,
+					    CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS,
+					    stores);
+
 		uint32_t put = ring_buf_put(&ant_rx_ring_buf, chunk, (uint32_t)n);
 
+		rx_put_total += put;
 		if (put < (uint32_t)n) {
 			rx_dropped += (uint32_t)n - put;
 		}
@@ -531,13 +558,7 @@ void usb_ant_resume_rx(void)
 	}
 }
 
-uint32_t ant_transport_session(uint32_t *rx_boundary)
+struct ant_rx_boundary *ant_transport_rx_boundary(void)
 {
-	/* Constant: a UART has no bus reset and no SET_CONFIGURATION, so
-	 * there is no session boundary for the bridge to see. A host that
-	 * reopens the port mid-frame is resynchronised the way it always was,
-	 * by the parser hunting for the next SYNC.
-	 */
-	*rx_boundary = 0;
-	return 0;
+	return &rx_bnd;
 }
