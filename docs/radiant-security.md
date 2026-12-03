@@ -4814,13 +4814,18 @@ half-width `u`**, never a point.
   already latched (R157; the latched bounds are kept uncapped, so a cap
   withdrawn later gives them back). A later boot whose clock goes out of
   policy has no `boot_hi` (the bound trusts the drift bound), so its cap is
-  withdrawn. A cap is not applied to an earlier session with a verified
-  point placed after it: the earlier boot was still running, so two devices
-  share the key (R111), not a reboot. Once the entrant's receipt has been
-  served final, caps no longer change (a final receipt never changes, R157):
-  a reboot proof that verifies later is logged and not applied. An open
-  keeps the first opening object that passes the cheap check, at its first
-  arrival, so a replayed or forged object never moves `A`. An honest
+  withdrawn. A cap is not applied, or is withdrawn, while any session of the
+  earlier boot under the key has a verified point placed after it on a
+  mapping in policy: the earlier boot was still running, so two devices
+  share the key (R111), not a reboot. Withdrawals run before any session is
+  ended in a poll; a session already ended under a withdrawn cap is
+  relabelled. Once the entrant's receipt has been served final (at a time
+  no later than the server's clock), caps no longer change (a final
+  receipt never changes, R157): a reboot proof that verifies later is
+  logged and not applied. The entrant keeps each distinct opening object
+  (up to 16) with its first arrival, and an open keeps the first object
+  that passes the cheap check, so a replayed or forged object never moves
+  `A`; objects that fail under a fetched certificate are dropped. An honest
   power-cycle more than about a minute
   before the gun then costs nothing. **Cost that remains:** a power-cycle
   sends no terminal notice, so the entrant reopens only at the old session's
