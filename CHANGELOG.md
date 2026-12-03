@@ -91,9 +91,11 @@ reads.
   never resolved. A keyed replay stream recorded as `#0` is a run fault. The
   attestation verdict now needs fresh evidence, as the firmware's
   `radiant_sec_compat_stream_verdict()`: a Tier I page verified within 2 x T
-  (new `--attest-interval T`, default 20 s) and, with `--attest-window N`, a
-  Tier II window verified within 2 x N periods. Before, a run passed on stale
-  or Tier I-only evidence. The summary gains `fresh`, `reason` and `sender`.
+  (new `--attest-interval T`, default 20 s), judged at the end of the listen
+  window or capture. With `--attest-window N`, at least one Tier II window
+  must also have verified; a Tier II-only sender is judged on a window
+  verified within 2 x N periods instead. Before, a run passed on stale or
+  Tier I-only evidence. The summary gains `fresh`, `reason` and `sender`.
 - **Matter reachability no longer flips at random.** A STALE sample set
   `Reachable` false, and the rules engine's Worn/Active=0 sample at the same
   edge set it straight back to true.

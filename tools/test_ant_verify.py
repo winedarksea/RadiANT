@@ -1580,6 +1580,67 @@ class TestAttestationNeedsFreshEvidence(unittest.TestCase):
 
 
 @unittest.skipIf(ant_verify is None, "pyusb is not installed")
+class TestFreshnessIsJudgedAtTheEndOfTheRun(unittest.TestCase):
+    """A sensor that falls silent must go stale: freshness is judged at the
+    end of the listen window or capture, not at the channel's last packet."""
+
+    def analyzer(self):
+        v = ant_verify.CompatVerifier(COMPAT_ROOT, COMPAT_EPOCH, COMPAT_DEVNUM,
+                                      interval_s=20.0)
+        analyzer = ant_verify.ChannelAnalyzer(
+            "heart_rate", ap.HRM_DEVICE_TYPE, 8070, None, None, 2.105,
+            compat=v)
+        tag = ant_verify.rc.compat_tier1_tag(v.k_auth, COMPAT_EPOCH,
+                                             COMPAT_DEVNUM, 0)
+        analyzer.feed(0.0, ap.encode_compat_attest_tier1(0, tag))
+        data = ap.encode_hr_default(event_time=0, beat_count=0,
+                                    computed_hr=120, toggle=False)
+        t = 0.25
+        while t <= 15.0:
+            analyzer.feed(t, data)
+            t += 0.25
+        return analyzer
+
+    def test_silence_until_300_s_is_stale(self):
+        att = self.analyzer().summary(100.0, 10.0, None,
+                                      now=300.0)["attestation"]
+        self.assertEqual(att["verdict"], ant_verify.ATTEST_UNVERIFIED)
+        self.assertEqual(att["reason"], ant_verify.REASON_STALE)
+        self.assertFalse(att["fresh"])
+        self.assertEqual(att["now_s"], 300.0)
+
+    def test_without_an_end_time_the_last_packet_is_used(self):
+        att = self.analyzer().summary(100.0, 10.0, None)["attestation"]
+        self.assertEqual(att["verdict"], ant_verify.ATTEST_VERIFIED)
+
+    def test_a_replay_is_judged_at_the_end_of_the_capture(self):
+        # The attested strap stops at 15 s; another sensor runs on to 300 s.
+        records = [r for r in ap.read_capture(COMPAT_HR) if r[0] <= 15.0]
+        other = ap.encode_hr_default(event_time=0, beat_count=0,
+                                     computed_hr=90, toggle=False)
+        records += [(float(t), ap.HRM_DEVICE_TYPE, 0x1111, other)
+                    for t in range(0, 301, 4)]
+        records.sort(key=lambda r: r[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "silent.antcap")
+            ap.write_capture(path, records)
+            _, result = run_main(*COMPAT_KEY_ARGS, path=path)
+        strap = next(c for c in result["channels"]
+                     if c["profile"].endswith(f"#{COMPAT_DEVNUM}"))
+        att = strap["attestation"]
+        self.assertEqual(att["reason"], ant_verify.REASON_STALE)
+        self.assertEqual(att["now_s"], 300.0)
+
+    def test_listen_reports_when_it_stopped(self):
+        class Silent:
+            def next_frame(self, deadline):
+                return None
+        extra = ant_verify.listen(None, Silent(), {}, 0.2, False, [])
+        self.assertGreaterEqual(extra["listen_s"], 0.2)
+        self.assertLess(extra["listen_s"], 5.0)
+
+
+@unittest.skipIf(ant_verify is None, "pyusb is not installed")
 class TestTierIIOnlySender(unittest.TestCase):
     """A sender with Tier I off: under --attest-window the verdict is judged
     on Tier II alone, as radiant_sec_compat_stream_verdict()'s Tier II-only
