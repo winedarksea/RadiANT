@@ -1128,5 +1128,95 @@ class TestTxPowerOption(unittest.TestCase):
         self.assertEqual(sent[at][1], bytes([0, 3]))
 
 
+
+class TestPage84Encoder(unittest.TestCase):
+    """encode_common_84() is decode_common_84()'s inverse."""
+
+    def test_round_trip(self):
+        cases = [
+            ((ap.SUBPAGE_TEMPERATURE, 21.5), (ap.SUBPAGE_HUMIDITY, 45.0)),
+            ((ap.SUBPAGE_TEMPERATURE, -5.0), (ap.SUBPAGE_PRESSURE, 101.33)),
+            ((ap.SUBPAGE_WIND_SPEED, 12.34), (ap.SUBPAGE_WIND_DIRECTION, 270.0)),
+            ((ap.SUBPAGE_CHARGE_CYCLES, 42), None),
+        ]
+        for slot0, slot1 in cases:
+            with self.subTest(slot0=slot0, slot1=slot1):
+                body = ap.encode_common_84(slot0, slot1)
+                self.assertEqual(len(body), 8)
+                self.assertEqual(body[0], 0x54)
+                decoded = ap.decode_common_84(body)["slots"]
+                for got, want in zip(decoded, (slot0, slot1)):
+                    if want is None:
+                        self.assertEqual(got["subpage"], ap.SUBPAGE_INVALID)
+                        self.assertIsNone(got["value"])
+                    else:
+                        self.assertEqual(got["subpage"], want[0])
+                        self.assertAlmostEqual(got["value"], want[1], places=6)
+
+    def test_the_documents_worked_example(self):
+        # ANT+ Common Pages Figure 6-8: [54][FF][01][03][6B][0A][EA][19],
+        # 26.67 degC and 66.34 %RH - the vector radiant's C test also uses.
+        self.assertEqual(
+            ap.encode_common_84((ap.SUBPAGE_TEMPERATURE, 26.67),
+                                (ap.SUBPAGE_HUMIDITY, 66.34)),
+            bytes([0x54, 0xFF, 0x01, 0x03, 0x6B, 0x0A, 0xEA, 0x19]))
+
+    def test_a_value_that_does_not_fit_raises(self):
+        with self.assertRaises(ValueError):
+            ap.encode_common_84((ap.SUBPAGE_HUMIDITY, -1.0), None)
+        with self.assertRaises(ValueError):
+            ap.encode_common_84((ap.SUBPAGE_TEMPERATURE, 400.0), None)
+        with self.assertRaises(ValueError):
+            ap.encode_common_84((ap.SUBPAGE_TEMP_MIN + 5, 1.0), None)
+
+
+@unittest.skipIf(ant_sim is None, "pyusb is not installed")
+class TestPage84Injection(unittest.TestCase):
+    """--page84 puts exactly one page-84 frame on air per offset."""
+
+    def _page84_slots(self, offsets, seconds=900.0):
+        sensor = build("heart-rate")
+        sensor.page84_at = sorted(offsets)
+        records = ant_sim.dry_run([sensor], seconds)
+        return sensor, [(t, payload) for t, _dt, _dn, payload in records
+                        if payload[0] == 0x54]
+
+    def test_one_frame_per_offset_in_the_nearest_slot(self):
+        offsets = [60.0, 720.0]
+        sensor, frames = self._page84_slots(offsets)
+        self.assertEqual(len(frames), len(offsets))
+        for (t, payload), want in zip(frames, offsets):
+            # The nearest slot: within half a period of the offset.
+            self.assertLessEqual(abs(t - want), sensor.period_s / 2 + 1e-9)
+            slots = ap.decode_common_84(payload)["slots"]
+            self.assertEqual(slots[0]["subpage"], ap.SUBPAGE_TEMPERATURE)
+            self.assertAlmostEqual(slots[0]["value"],
+                                   sensor.PAGE84_TEMPERATURE_C)
+            self.assertEqual(slots[1]["subpage"], ap.SUBPAGE_HUMIDITY)
+            self.assertAlmostEqual(slots[1]["value"],
+                                   sensor.PAGE84_HUMIDITY_PCT)
+        self.assertEqual(sensor.page84_at, [])
+
+    def test_one_slot_only(self):
+        # The slot before and after carry the strap's own pages: one frame,
+        # not a run of them, which is what the receiver's gate must see.
+        sensor = build("heart-rate")
+        sensor.page84_at = [60.0]
+        stream = ant_sim.dry_run([sensor], 120.0)
+        hits = [i for i, r in enumerate(stream) if r[3][0] == 0x54]
+        self.assertEqual(len(hits), 1)
+        for neighbour in (stream[hits[0] - 1], stream[hits[0] + 1]):
+            self.assertNotEqual(neighbour[3][0], 0x54)
+            self.assertIn(neighbour[3][0] & 0x7F,
+                          (ap.PAGE_HR_PREVIOUS_BEAT, ap.PAGE_HR_DEFAULT,
+                           ap.PAGE_HR_CUMULATIVE_TIME, ap.PAGE_HR_MANUFACTURER,
+                           ap.PAGE_HR_PRODUCT, ap.PAGE_COMMON_MANUFACTURER,
+                           ap.PAGE_COMMON_PRODUCT))
+
+    def test_no_offsets_means_no_page_84(self):
+        _sensor, frames = self._page84_slots([])
+        self.assertEqual(frames, [])
+
+
 if __name__ == "__main__":
     unittest.main()

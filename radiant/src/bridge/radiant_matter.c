@@ -425,6 +425,32 @@ struct publish_state {
 
 static struct publish_state published[RADIANT_MATTER_DEADBAND_SLOTS];
 
+/*
+ * Measured fields seen but not yet confirmed - see create_confirmed() and the
+ * note on RADIANT_MATTER_CREATE_AFTER_DEFAULT in the header. Same key as an
+ * endpoint. An entry is freed when its field is confirmed, when its source is
+ * forgotten, or when a newer candidate needs the slot (oldest `last_us` goes).
+ */
+struct pending_candidate {
+	bool     valid;
+	uint32_t source;
+	uint8_t  field_id;
+	uint8_t  field_type;
+	uint8_t  count;   /* sightings so far, each within the window of the last */
+	uint64_t last_us; /* ...the most recent of them */
+};
+
+static struct pending_candidate candidates[RADIANT_MATTER_PENDING_SLOTS];
+
+/* Sightings needed before a measured endpoint is created. Read on the sink's
+ * thread, set from whichever thread runs the app's init. */
+static atomic_t create_after = ATOMIC_INIT(RADIANT_MATTER_CREATE_AFTER_DEFAULT);
+
+void radiant_matter_set_create_after(uint8_t n)
+{
+	(void)atomic_set(&create_after, (n == 0u) ? 1 : (atomic_val_t)n);
+}
+
 /* Sources to forget, one bit each, set from any thread by
  * radiant_matter_forget_source() and applied on the sink's thread. 32 bits
  * covers RADIANT_BINDING_MAX (8) with room; a source past 31 cannot be
@@ -439,6 +465,7 @@ void radiant_matter_reset(void)
 {
 	memset(endpoints, 0, sizeof(endpoints));
 	memset(published, 0, sizeof(published));
+	memset(candidates, 0, sizeof(candidates));
 	endpoint_used = 0u;
 	atomic_clear(&forget_pending);
 	atomic_clear(&forgotten);
@@ -484,6 +511,14 @@ static void apply_forgets(void)
 		if (published[i].valid && published[i].source < 32u &&
 		    (pending & BIT(published[i].source)) != 0) {
 			published[i].valid = false;
+		}
+	}
+	/* A departed sensor's partial count must not carry over to the next
+	 * binding at its index. */
+	for (i = 0u; i < ARRAY_SIZE(candidates); i++) {
+		if (candidates[i].valid && candidates[i].source < 32u &&
+		    (pending & BIT(candidates[i].source)) != 0) {
+			candidates[i].valid = false;
 		}
 	}
 }
@@ -536,8 +571,98 @@ static const struct radiant_matter_endpoint *endpoint_primary_for(uint32_t sourc
 }
 
 /*
- * Instantiates on first sight of a (source, field_id, field_type) whose type
- * has a row. Keyed on field_id (section 8.1): the four derived booleans of
+ * The "seen N times" check (TODO.md, Matter endpoint creation). True when this
+ * sample confirms its (source, field_id, field_type) and an endpoint may be
+ * created for it; false, and the sample is counted, when it does not yet.
+ *
+ * A sighting counts only when it is strictly later than the last one and no
+ * more than RADIANT_MATTER_CREATE_WINDOW_S after it. A larger gap - or a clock
+ * that went backwards - starts the count again at 1. An EQUAL t_us is not a
+ * second sighting: one decode can post several samples with the same stamp,
+ * and two fields of one frame are one frame.
+ *
+ * Exempt: a DERIVED sample (radiant_rules.c announces each output exactly
+ * once, so holding it back would lose the endpoint for good; the rules engine
+ * filters its own inputs). Never counted: a STALE sample, which is a re-post
+ * of an old value at the liveness edge, not a new sighting.
+ *
+ * Full table: the candidate heard least recently is evicted. A real stream
+ * refreshes its own entry with every sample, so junk keys can delay it at
+ * worst; they cannot keep it out.
+ *
+ * WHAT THIS DOES NOT DO: it stops a one-off frame - noise, a stray from a
+ * sensor sharing the ID, a single injected frame. A transmitter that keeps
+ * sending page 84 on a bound ID is a stream as far as this can tell, and
+ * gets its endpoint.
+ */
+static bool create_confirmed(const struct radiant_sample *s)
+{
+	const uint64_t window_us = (uint64_t)RADIANT_MATTER_CREATE_WINDOW_S * 1000000ULL;
+	atomic_val_t need = atomic_get(&create_after);
+	struct pending_candidate *c = NULL;
+	struct pending_candidate *victim = NULL;
+	size_t i;
+
+	if (need <= 1 || (s->flags & RADIANT_SAMPLE_DERIVED) != 0u) {
+		return true;
+	}
+	if ((s->flags & RADIANT_SAMPLE_STALE) != 0u) {
+		return false;
+	}
+
+	for (i = 0u; i < ARRAY_SIZE(candidates); i++) {
+		struct pending_candidate *p = &candidates[i];
+
+		if (p->valid && p->source == s->source &&
+		    p->field_id == s->field_id && p->field_type == s->field_type) {
+			c = p;
+			break;
+		}
+		if (!p->valid) {
+			if (victim == NULL || victim->valid) {
+				victim = p;
+			}
+		} else if (victim == NULL ||
+			   (victim->valid && p->last_us < victim->last_us)) {
+			victim = p;
+		}
+	}
+
+	if (c == NULL) {
+		/* victim cannot be NULL: the table has at least one slot. */
+		c = victim;
+		c->valid = true;
+		c->source = s->source;
+		c->field_id = s->field_id;
+		c->field_type = s->field_type;
+		c->count = 1u;
+		c->last_us = s->t_us;
+	} else if (s->t_us == c->last_us) {
+		return false; /* the same moment again - not a second sighting */
+	} else if (s->t_us > c->last_us && (s->t_us - c->last_us) <= window_us) {
+		if (c->count < UINT8_MAX) {
+			c->count++;
+		}
+		c->last_us = s->t_us;
+	} else {
+		c->count = 1u;
+		c->last_us = s->t_us;
+	}
+
+	if ((atomic_val_t)c->count >= need) {
+		c->valid = false;
+		return true;
+	}
+	LOG_DBG("source %u field %u type 0x%02x: sighting %u of %u - no endpoint "
+		"yet", (unsigned int)s->source, (unsigned int)s->field_id,
+		s->field_type, (unsigned int)c->count, (unsigned int)need);
+	return false;
+}
+
+/*
+ * Instantiates a (source, field_id, field_type) whose type has a row once
+ * create_confirmed() says it has been seen enough (a derived output: on first
+ * sight). Keyed on field_id (section 8.1): the four derived booleans of
  * section 6 are all type 0x02, and keying on type alone would collapse them
  * into one contested endpoint instead of four instances of one row. And on
  * field_type as well, because a field_id is unique only within one producer:
@@ -585,6 +710,12 @@ static const struct radiant_matter_endpoint *endpoint_get_or_add(
 				(unsigned int)s->field_id);
 		}
 		return primary;
+	}
+
+	/* Not confirmed yet: no endpoint, no glue record, no slot, and the
+	 * caller writes nothing. */
+	if (!create_confirmed(s)) {
+		return NULL;
 	}
 
 	/* A slot a forgotten source released, first; its endpoint_id goes with
@@ -824,9 +955,14 @@ static void matter_publish(const struct radiant_sample *s)
 	 * deadband then lets through at once. Constants (Scale) are untouched.
 	 * Not converted first: the null is not a reading, and a stale value
 	 * that would not convert must still clear the last good one.
+	 *
+	 * LOOKED UP, NOT CREATED: a stale sample for a field with no endpoint
+	 * has nothing to clear, and creating one just to write null to it is
+	 * how an unconfirmed field used to get a slot.
 	 */
 	if ((s->flags & RADIANT_SAMPLE_STALE) != 0u && row_is_measured(row)) {
-		e = endpoint_get_or_add(s, row);
+		e = radiant_matter_endpoint_for(s->source, s->field_id,
+						s->field_type);
 		if (e == NULL) {
 			return;
 		}
