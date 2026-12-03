@@ -429,7 +429,7 @@ static struct publish_state published[RADIANT_MATTER_DEADBAND_SLOTS];
  * Measured fields seen but not yet confirmed - see create_confirmed() and the
  * note on RADIANT_MATTER_CREATE_AFTER_DEFAULT in the header. Same key as an
  * endpoint. An entry is freed when its field is confirmed, when its source is
- * forgotten, or when a newer candidate needs the slot (oldest `last_us` goes).
+ * forgotten, or when it has expired and a newer candidate needs the slot.
  */
 struct pending_candidate {
 	bool     valid;
@@ -586,9 +586,13 @@ static const struct radiant_matter_endpoint *endpoint_primary_for(uint32_t sourc
  * filters its own inputs). Never counted: a STALE sample, which is a re-post
  * of an old value at the liveness edge, not a new sighting.
  *
- * Full table: the candidate heard least recently is evicted. A real stream
- * refreshes its own entry with every sample, so junk keys can delay it at
- * worst; they cannot keep it out.
+ * Full table: only an EXPIRED candidate (last heard more than the window ago)
+ * is evicted, the oldest first. When every slot is live the new key is not
+ * counted and tries again on its next sample. A live candidate leaves on its
+ * next sighting (it is confirmed) or by expiring, so the wait is at most one
+ * window. Evicting live candidates instead (least recently heard) livelocked:
+ * more keys than slots, heard in a fixed rotation, each evicted the next
+ * before its second sighting, and none was ever confirmed.
  *
  * WHAT THIS DOES NOT DO: it stops a one-off frame - noise, a stray from a
  * sensor sharing the ID, a single injected frame. A transmitter that keeps
@@ -622,14 +626,25 @@ static bool create_confirmed(const struct radiant_sample *s)
 			if (victim == NULL || victim->valid) {
 				victim = p;
 			}
-		} else if (victim == NULL ||
-			   (victim->valid && p->last_us < victim->last_us)) {
+		} else if (s->t_us > p->last_us && (s->t_us - p->last_us) > window_us &&
+			   (victim == NULL ||
+			    (victim->valid && p->last_us < victim->last_us))) {
+			/* Expired: its next sighting would restart at 1 anyway. */
 			victim = p;
 		}
 	}
 
 	if (c == NULL) {
-		/* victim cannot be NULL: the table has at least one slot. */
+		if (victim == NULL) {
+			/* Every slot holds a live candidate. Not counted: this key
+			 * gets in once one of them confirms or expires. Evicting a
+			 * live one instead lets nine keys heard in rotation evict
+			 * each other forever, none ever seen twice. */
+			LOG_DBG("source %u field %u type 0x%02x: candidate table full "
+				"- not counted yet", (unsigned int)s->source,
+				(unsigned int)s->field_id, s->field_type);
+			return false;
+		}
 		c = victim;
 		c->valid = true;
 		c->source = s->source;

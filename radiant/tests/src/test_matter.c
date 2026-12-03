@@ -1399,31 +1399,75 @@ ZTEST(radiant_matter, test_a_forgotten_sources_partial_count_does_not_carry_over
 	zassert_not_null(radiant_matter_endpoint_for(3u, 0u, RADIANT_FIELD_TEMPERATURE));
 }
 
-ZTEST(radiant_matter, test_a_full_table_evicts_the_oldest_and_a_stream_still_gets_in)
+ZTEST(radiant_matter, test_more_fields_than_slots_in_rotation_all_get_in)
+{
+	/* The reviewer's case: five sensors with two fields each, heard in a
+	 * fixed order. Ten keys, eight slots, all ten fit the endpoint table.
+	 * With least-recently-heard eviction each key evicted the next before
+	 * its second sighting and nothing was ever confirmed. */
+	static const uint8_t types[2] = {RADIANT_FIELD_TEMPERATURE,
+					 RADIANT_FIELD_HUMIDITY};
+	struct radiant_sample s;
+	uint32_t src;
+	uint8_t k;
+	uint8_t pass;
+	uint64_t t = S_US(10);
+
+	BUILD_ASSERT(5u * 2u > RADIANT_MATTER_PENDING_SLOTS);
+	BUILD_ASSERT(5u * 2u <= RADIANT_MATTER_MAX_ENDPOINTS);
+	gate_default();
+
+	/* Pass 1 seats eight; pass 2 confirms them and seats the last two;
+	 * pass 3 confirms those. */
+	for (pass = 0u; pass < 3u; pass++) {
+		for (src = 1u; src <= 5u; src++) {
+			for (k = 0u; k < 2u; k++) {
+				t += S_US(1);
+				s = mk_at(src, 0u, types[k], 400, -1, t);
+				post_drain(&s);
+			}
+		}
+	}
+	for (src = 1u; src <= 5u; src++) {
+		for (k = 0u; k < 2u; k++) {
+			zassert_not_null(radiant_matter_endpoint_for(src, 0u, types[k]),
+					 "source %u type 0x%02x never confirmed",
+					 (unsigned int)src, types[k]);
+		}
+	}
+}
+
+ZTEST(radiant_matter, test_a_full_table_makes_a_new_key_wait_until_one_expires)
 {
 	struct radiant_sample s;
 	uint8_t f;
 	uint64_t t = S_US(10);
+	uint64_t junk_last;
 
 	gate_default();
 
-	/* A real stream's first sighting... */
-	s = mk_at(1u, 0u, RADIANT_FIELD_TEMPERATURE, 29815, -2, t);
-	post_drain(&s);
-
-	/* ...then a burst of junk keys, each heard once, enough to fill every
-	 * slot and evict the stream's candidate (the oldest). */
+	/* A burst of junk keys, each heard once, fills every slot. */
 	for (f = 0u; f < RADIANT_MATTER_PENDING_SLOTS; f++) {
 		t += 1000u;
 		s = mk_at(2u, f, RADIANT_FIELD_HUMIDITY, 400, -1, t);
 		post_drain(&s);
 	}
-	zassert_equal(radiant_matter_endpoint_count(), 0u);
+	junk_last = t;
 
-	/* The stream's next sample starts again (its candidate was evicted)
-	 * and the one after confirms it: delayed by one sample, not shut out. */
+	/* A real stream arriving now is not counted while every slot is live:
+	 * two sightings, still no endpoint. */
 	t += S_US(1);
 	s = mk_at(1u, 0u, RADIANT_FIELD_TEMPERATURE, 29815, -2, t);
+	post_drain(&s);
+	t += S_US(1);
+	s.t_us = t;
+	post_drain(&s);
+	zassert_equal(radiant_matter_endpoint_count(), 0u);
+
+	/* Once the junk has expired the stream's next sample takes a slot and
+	 * the one after confirms it: delayed by at most one window. */
+	t = junk_last + S_US(RADIANT_MATTER_CREATE_WINDOW_S) + 1u;
+	s.t_us = t;
 	post_drain(&s);
 	zassert_is_null(radiant_matter_endpoint_for(1u, 0u, RADIANT_FIELD_TEMPERATURE));
 	t += S_US(1);
@@ -1431,17 +1475,38 @@ ZTEST(radiant_matter, test_a_full_table_evicts_the_oldest_and_a_stream_still_get
 	post_drain(&s);
 	zassert_not_null(radiant_matter_endpoint_for(1u, 0u, RADIANT_FIELD_TEMPERATURE));
 
-	/* And the oldest junk key is the one that went to make room: heard
-	 * again it is a first sighting, while the most recent junk key is
-	 * still one sighting from confirmed. */
+	/* The oldest junk key was the one evicted: heard again it is a first
+	 * sighting. (Its gap is past the window, so it would restart anyway;
+	 * this checks the stream did not take a still-live slot.) */
 	s = mk_at(2u, 0u, RADIANT_FIELD_HUMIDITY, 400, -1, t + 500u);
 	post_drain(&s);
 	zassert_is_null(radiant_matter_endpoint_for(2u, 0u, RADIANT_FIELD_HUMIDITY));
-	s = mk_at(2u, RADIANT_MATTER_PENDING_SLOTS - 1u, RADIANT_FIELD_HUMIDITY, 400, -1,
-		  t + 1000u);
+}
+
+ZTEST(radiant_matter, test_a_live_candidate_is_not_evicted)
+{
+	struct radiant_sample s;
+	uint8_t f;
+	uint64_t t = S_US(10);
+
+	gate_default();
+
+	/* A stream's first sighting, then enough junk to fill the rest and
+	 * one more: the extra key must wait, not evict the stream. */
+	s = mk_at(1u, 0u, RADIANT_FIELD_TEMPERATURE, 29815, -2, t);
 	post_drain(&s);
-	zassert_not_null(radiant_matter_endpoint_for(2u, RADIANT_MATTER_PENDING_SLOTS - 1u,
-						     RADIANT_FIELD_HUMIDITY));
+	for (f = 0u; f < RADIANT_MATTER_PENDING_SLOTS; f++) {
+		t += 1000u;
+		s = mk_at(2u, f, RADIANT_FIELD_HUMIDITY, 400, -1, t);
+		post_drain(&s);
+	}
+
+	/* One more sighting confirms the stream: its count survived. */
+	t += S_US(1);
+	s = mk_at(1u, 0u, RADIANT_FIELD_TEMPERATURE, 29815, -2, t);
+	post_drain(&s);
+	zassert_not_null(radiant_matter_endpoint_for(1u, 0u, RADIANT_FIELD_TEMPERATURE),
+			 "the full table evicted a live candidate");
 }
 
 ZTEST(radiant_matter, test_create_after_one_is_the_old_first_sight_behaviour)
