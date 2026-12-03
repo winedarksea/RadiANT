@@ -81,6 +81,31 @@ static_assert(Nrf::BridgeManager::kAggregatorEndpointId != 0,
 	      "endpoint in default_zap/bridge.zap.");
 
 /* ---------------------------------------------------------------------------
+ * Every dynamic attribute fits the ember IO buffer.
+ * ------------------------------------------------------------------------- */
+
+/* emberAfSetDynamicEndpoint() refuses an endpoint any of whose attributes is
+ * declared larger than gEmberAttributeIOBufferSpan (ATTRIBUTE_LARGEST, floor 8:
+ * ember-io-storage.cpp). That failure is runtime-only - AddBridgedDevices()
+ * returns CHIP_ERROR_INTERNAL and no bridged endpoint is ever created - and a
+ * ZAP regeneration moves ATTRIBUTE_LARGEST without touching any file here: on
+ * 2026-12-02 it fell from 259 to 66 and silenced the whole bridge until a bench
+ * console showed it. The largest attributes the bridged device types declare
+ * are matter_bridged_device.h's: the Descriptor lists and the two 32-byte
+ * strings (the measurement and occupancy attributes are 1-4 bytes). */
+#include "matter_bridged_device.h"
+
+constexpr size_t kEmberIOBufferSize = (ATTRIBUTE_LARGEST >= 8) ? ATTRIBUTE_LARGEST : 8;
+
+static_assert(Nrf::MatterBridgedDevice::kDescriptorAttributeArraySize <= kEmberIOBufferSize,
+	      "A bridged device's Descriptor list attribute is declared larger than the ember IO buffer "
+	      "(ATTRIBUTE_LARGEST): every AddBridgedDevices() would fail at runtime.");
+static_assert(Nrf::MatterBridgedDevice::kNodeLabelSize <= kEmberIOBufferSize && 32 <= kEmberIOBufferSize,
+	      "NodeLabel or UniqueID (32 bytes, matter_bridged_device.h) no longer fits the ember IO buffer "
+	      "(ATTRIBUTE_LARGEST from the generated endpoint_config.h): every AddBridgedDevices() would "
+	      "fail at runtime. Give the ZAP a larger attribute or shrink the declarations.");
+
+/* ---------------------------------------------------------------------------
  * Security review 2026-11-20 item 2: the record decoder's test mirror.
  * ------------------------------------------------------------------------- */
 
