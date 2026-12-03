@@ -2,12 +2,18 @@
 #
 # The serial bridge thread's own symbols, rsourced by apps/dongle,
 # apps/dongle_thread and apps/dongle_ti (every application that compiles
-# apps/common/ant_serial_bridge.c) and by radiant/tests/api, whose
+# apps/common/ant_serial_bridge.c) and by radiant/tests/api.
+#
+# ANT_DONGLE_BRIDGE_STACK_SIZE: radiant/tests/api's
 # test_sec_host_pairing_runs_on_the_bridge_stack runs a whole 0xF5 exchange on
-# a thread of exactly this size. One symbol, so the test cannot drift from the
-# image it stands in for. Also the host-frame gap below, which every transport
-# reads (the transports compile only where the bridge does). radiant/tests/api/Kconfig carries a fallback copy of
-# the default for CI's radiant/-only build; change both together.
+# a thread of exactly this size, so the test cannot drift from the image it
+# stands in for. radiant/tests/api/Kconfig carries a fallback copy of the
+# default for CI's radiant/-only build; change both together.
+#
+# ANT_DONGLE_HOST_FRAME_GAP_MS: read by the three transports, which compile
+# only where the bridge does. It has NO tests/api fallback and needs none:
+# nothing under radiant/ reads it, and the bridge_rx_boundary ztest suite
+# passes the gap as a parameter instead.
 
 config ANT_DONGLE_BRIDGE_STACK_SIZE
 	int "Serial bridge thread stack size"
@@ -43,10 +49,21 @@ config ANT_DONGLE_HOST_FRAME_GAP_MS
 	  first command - typically RESET_SYSTEM - is eaten as the tail of the
 	  dead program's frame and never answered.
 
-	  Silence is measured by each transport at the moment it receives a
-	  chunk or re-arms reception, never by when the bridge thread gets
-	  round to the bytes, so a busy bridge or USB backpressure cannot
-	  fake it. Same value on every transport.
+	  Silence is stamped by each transport when its receive callback or
+	  ISR runs and when it re-arms reception, never when the bridge thread
+	  gets round to the bytes, so a busy bridge or USB backpressure cannot
+	  fake it. A stalled CPU can: a flash page erase (~85 ms without MPSL)
+	  or a long interrupts-off region between two chunks of one frame
+	  delays the second chunk's stamp and shows a gap the host never left.
+	  So a gap only resets the parser when the byte after it is SYNC
+	  (0xA4), which a new host's first frame always starts with and a
+	  frame's continuation byte is only by chance. A USB session boundary
+	  resets unconditionally. Same value on every transport.
+
+	  Not covered: a host that dies mid-frame while the dongle is holding
+	  it off with backpressure (the bridge blocked in a burst wait, the
+	  ring nearly full). The re-arm after the drain restamps the silence
+	  away, and the next program's first command is still eaten.
 
 	  Why 20: every known host sends a frame in one transfer, so the pause
 	  inside a frame is normally zero; 20 ms is above one 15.6 ms Windows

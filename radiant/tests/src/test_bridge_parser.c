@@ -355,7 +355,14 @@ static void host_rearm(uint32_t now)
 
 static void host_session(void)
 {
-	ant_rx_boundary_publish(&fk_bnd, fk_put_total);
+	ant_rx_boundary_publish(&fk_bnd, fk_put_total, ANT_RX_BOUNDARY_SESSION);
+}
+
+/* Entries still waiting in the FIFO. */
+static uint32_t fk_pending(void)
+{
+	return (uint32_t)atomic_get(&fk_bnd.head) -
+	       (uint32_t)atomic_get(&fk_bnd.tail);
 }
 
 /* Get and parse up to @p max queued bytes, as bridge_thread_fn() does. */
@@ -363,10 +370,8 @@ static void bridge_drain_max(size_t max)
 {
 	while (max-- > 0 && fk_cur.got != fk_put_total) {
 		uint8_t b = fk_ring[fk_cur.got % FK_RING];
-		uint32_t at;
-		uint32_t seq = ant_rx_boundary_read(&fk_bnd, &at);
 
-		rx_cursor_step(&fk_cur, seq, at);
+		rx_cursor_step(&fk_cur, &fk_bnd, b);
 		process_byte(b);
 	}
 }
@@ -386,14 +391,9 @@ static size_t reset_frame(uint8_t *out)
 /* Start both counts at @p start, as if that many bytes had already passed. */
 static void fk_start_at(uint32_t start)
 {
-	uint32_t at;
-	uint32_t seq;
-
 	fk_put_total = start;
-	seq = ant_rx_boundary_read(&fk_bnd, &at);
-	rx_cursor_init(&fk_cur, seq, at);
+	rx_cursor_init(&fk_cur);
 	fk_cur.got = start;
-	fk_cur.pending = false;
 }
 
 static void boundary_before(void *f)
@@ -470,7 +470,8 @@ ZTEST(bridge_rx_boundary, test_gap_ms_zero_disables_the_rule)
 	host_chunk(60000u, f, nf);
 	bridge_drain();
 	zassert_equal(0u, n_dispatched);
-	zassert_equal(0, atomic_get(&fk_bnd.seq), "a boundary was published");
+	zassert_equal(0u, (uint32_t)atomic_get(&fk_bnd.head),
+		      "a boundary was published");
 }
 
 /* A host that splits one frame across two writes 15 ms apart (one Windows
@@ -606,13 +607,13 @@ ZTEST(bridge_rx_boundary, test_a_boundary_stays_pending_across_drains)
 	host_chunk(1000u, stale4, sizeof(stale4));
 	host_chunk(1100u, f, nf);
 	bridge_drain_max(2);
-	zassert_true(fk_cur.pending, "the boundary was not noticed");
+	zassert_equal(1u, fk_pending(), "the boundary was consumed early");
 	zassert_equal(S_ID, parser.state);
 	bridge_drain_max(2);
-	zassert_true(fk_cur.pending);
+	zassert_equal(1u, fk_pending());
 	zassert_equal(S_BODY, parser.state, "reset before reaching the boundary");
 	bridge_drain();
-	zassert_false(fk_cur.pending);
+	zassert_equal(0u, fk_pending());
 	zassert_equal(1u, n_dispatched);
 	zassert_equal(1u, n_desync);
 }
@@ -677,4 +678,156 @@ ZTEST(bridge_rx_boundary, test_a_cut_key_frame_is_wiped_at_the_boundary)
 	zassert_equal(1u, n_dispatched);
 	zassert_mem_equal(zero, parser.msg_body, sizeof(zero),
 			  "key bytes outlived the cut frame");
+}
+
+/* ── Review round: boundary FIFO, SYNC filter, start path ─────────────────── */
+
+static size_t freq_frame(uint8_t *out, uint8_t mhz)
+{
+	const uint8_t body[] = { 0x00u, mhz };
+
+	return frame(out, RADIANT_WIRE_MESG_CHANNEL_RADIO_FREQ_ID, body,
+		     sizeof(body));
+}
+
+/* A bridge blocked through a dead tool's partial frame, the next tool's
+ * RESET 100 ms later and its next command 700 ms after that: two gap
+ * boundaries queued. With one latest-value slot only the second was seen
+ * and the RESET was eaten; the FIFO honours both, in order. */
+ZTEST(bridge_rx_boundary, test_two_queued_gaps_are_both_honoured)
+{
+	uint8_t r[8], q[8];
+	size_t nr = reset_frame(r);
+	size_t nq = freq_frame(q, 0x39u);
+
+	host_chunk(1000u, stale4, sizeof(stale4));
+	host_chunk(1100u, r, nr);
+	host_chunk(1800u, q, nq);
+	bridge_drain();
+	zassert_equal(2u, n_dispatched, "the RESET behind the partial was eaten");
+	zassert_equal(1u, n_desync);
+	zassert_equal(0u, n_csum);
+}
+
+/* A session boundary not yet reached when a later gap is published: the gap
+ * must not overwrite it. The new session's RESET follows the configure with
+ * no gap, so only the session entry marks where it starts. */
+ZTEST(bridge_rx_boundary, test_a_gap_does_not_overwrite_a_pending_session)
+{
+	uint8_t r[8], q[8];
+	size_t nr = reset_frame(r);
+	size_t nq = freq_frame(q, 0x39u);
+
+	host_chunk(1000u, stale4, sizeof(stale4));
+	host_session();
+	host_rearm(1050u);
+	host_chunk(1055u, r, nr);
+	host_chunk(1800u, q, nq);
+	bridge_drain();
+	zassert_equal(2u, n_dispatched, "the new session's RESET was eaten");
+	zassert_equal(RADIANT_WIRE_MESG_CHANNEL_RADIO_FREQ_ID, last_id);
+	zassert_equal(1u, n_desync);
+}
+
+/* More boundaries than the FIFO holds while the bridge is blocked: the
+ * EARLIEST are kept (the first is the one that ends the partial frame), the
+ * newest are dropped and counted, and the FIFO works again once drained. */
+ZTEST(bridge_rx_boundary, test_a_full_fifo_keeps_the_earliest_boundaries)
+{
+	uint8_t r[8];
+	size_t nr = reset_frame(r);
+	uint32_t t = 1000u;
+
+	/* The partial's own gap (from boot) plus ten frames: 11 entries. */
+	host_chunk(t, stale4, sizeof(stale4));
+	for (int i = 0; i < 10; i++) {
+		t += 100u;
+		host_chunk(t, r, nr);
+	}
+	zassert_equal(ANT_RX_BOUNDARY_FIFO, fk_pending());
+	zassert_equal(11 - ANT_RX_BOUNDARY_FIFO,
+		      (uint32_t)atomic_get(&fk_bnd.overflow));
+
+	bridge_drain();
+	zassert_equal(10u, n_dispatched, "the first RESET was eaten");
+	zassert_equal(1u, n_desync);
+	zassert_equal(0u, fk_pending());
+
+	host_chunk(t + 1000u, stale4, sizeof(stale4));
+	host_chunk(t + 1100u, r, nr);
+	bridge_drain();
+	zassert_equal(11u, n_dispatched);
+	zassert_equal(2u, n_desync);
+}
+
+/* A CPU stall between the two chunks of one healthy frame delays the second
+ * chunk's callback past the gap, so its stamp shows a gap the host never
+ * left. The byte there is a continuation byte, not SYNC: the frame is kept. */
+ZTEST(bridge_rx_boundary, test_a_stalled_callback_mid_frame_does_not_cut_it)
+{
+	uint8_t f[8];
+	size_t nf = reset_frame(f);
+
+	host_chunk(1000u, f, 2);		/* SYNC, LEN */
+	bridge_drain();
+	host_chunk(1100u, &f[2], nf - 2);	/* id 0x4A ... after a stall */
+	zassert_equal(1u, fk_pending(), "the stall published no gap");
+	bridge_drain();
+	zassert_equal(1u, n_dispatched, "a stalled callback cut the frame");
+	zassert_equal(0u, n_desync + n_csum);
+	zassert_equal(0u, fk_pending());
+}
+
+/* The filter's known limit, pinned: a false gap right before a continuation
+ * byte that happens to be 0xA4 still cuts the frame (1 in 256). */
+ZTEST(bridge_rx_boundary, test_a_false_gap_before_a_continuation_a4_still_cuts)
+{
+	uint8_t q[8];
+	size_t nq = freq_frame(q, RADIANT_WIRE_SYNC_TX);
+
+	host_chunk(1000u, q, 4);		/* SYNC LEN ID 00 */
+	host_chunk(1100u, &q[4], nq - 4);	/* 0xA4, checksum */
+	bridge_drain();
+	zassert_equal(0u, n_dispatched);
+	/* The cut frame, then its checksum (0x47) refused as a LEN. */
+	zassert_equal(2u, n_desync);
+}
+
+/* A session boundary resets whatever byte it lands on: no SYNC filter. */
+ZTEST(bridge_rx_boundary, test_a_session_boundary_resets_at_any_byte)
+{
+	uint8_t r[8];
+	size_t nr = reset_frame(r);
+	static const uint8_t junk[] = { 0x4Au };
+
+	host_chunk(1000u, stale4, sizeof(stale4));
+	host_session();
+	host_rearm(1050u);
+	host_chunk(1051u, junk, sizeof(junk));
+	host_chunk(1052u, r, nr);
+	bridge_drain();
+	zassert_equal(1u, n_dispatched);
+	/* One for the abandoned frame, one for the junk byte hunted past. */
+	zassert_equal(2u, n_desync);
+}
+
+/* The production start path: rx_cursor_init() as bridge_thread_fn() calls
+ * it, with a session (the host configured us before the thread ran), a
+ * partial frame and a gapped frame all queued before the first drain. */
+ZTEST(bridge_rx_boundary, test_boundaries_queued_before_the_first_drain_count)
+{
+	uint8_t r[8];
+	size_t nr = reset_frame(r);
+
+	rx_cursor_init(&fk_cur);
+	host_session();
+	host_rearm(900u);
+	host_chunk(1000u, stale4, sizeof(stale4));
+	host_chunk(1100u, r, nr);
+	zassert_equal(3u, fk_pending());
+	bridge_drain();
+	zassert_equal(1u, n_dispatched);
+	zassert_equal(RADIANT_WIRE_MESG_SYSTEM_RESET_ID, last_id);
+	zassert_equal(1u, n_desync);
+	zassert_equal(0u, fk_pending());
 }

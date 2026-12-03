@@ -94,7 +94,7 @@ enum ant_health_counter {
 	 * through when it reached a stream boundary (rx_cursor_step(), from
 	 * ant_transport_rx_boundary()): a USB host session ended, or the host
 	 * fell silent mid-frame for more than
-	 * CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS before sending again (a tool
+	 * CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS before sending a SYNC (a tool
 	 * that died mid-frame, then the next one's first command) - framing
 	 * lost the same way, at a bus reset or an idle gap instead of on
 	 * noise. The abandoned frame's own bytes are not counted again. */

@@ -103,9 +103,10 @@ static bool tx_thread_started;
  * nRF driver's usbd_workq (bulk-OUT completions are delivered inline from its
  * endpoint events, and SET_CONFIGURATION is handled from the same queue's EP0
  * events), so every snapshot is exact: no put can land between reading the
- * total and publishing it. rx_put_total is read nowhere else, so it needs no
- * atomic; rx_bnd is read by the bridge thread, and its ready stamp is also
- * written from the bridge thread's usb_ant_resume_rx() re-arm.
+ * total and publishing it, and that one queue is the boundary FIFO's single
+ * producer. rx_put_total is read nowhere else, so it needs no atomic; rx_bnd
+ * is consumed by the bridge thread, and its ready stamp is also written from
+ * the bridge thread's usb_ant_resume_rx() re-arm.
  */
 static uint32_t rx_put_total;
 static struct ant_rx_boundary rx_bnd;
@@ -672,12 +673,11 @@ static void ant_status_cb(struct usb_cfg_data *cfg,
 		rx_backpressured = false;
 		/* A new host session: the bridge drops whatever half-frame its
 		 * parser was holding from the old one, at exactly the stream
-		 * position published here. Boundary first, counter second, so
-		 * a bridge that sees the new counter reads a boundary at least
-		 * this new. Both BEFORE arm_rx(), which is what lets the new
-		 * session's first byte into the ring - so every new-session
-		 * byte sits at or past the boundary, and was put after the
-		 * bump was visible.
+		 * position published here (a session entry in the boundary
+		 * FIFO, which the bridge always honours). BEFORE arm_rx(),
+		 * which is what lets the new session's first byte into the
+		 * ring - so every new-session byte sits at or past the
+		 * boundary, and was put after the entry was visible.
 		 *
 		 * Also fires for SET_CONFIGURATION(0) and for a repeat of the
 		 * current configuration, both of which usb_device.c reports
@@ -685,7 +685,8 @@ static void ant_status_cb(struct usb_cfg_data *cfg,
 		 * deconfiguring us, or re-selecting the configuration it
 		 * already has, is harmless, so neither is filtered.
 		 */
-		ant_rx_boundary_publish(&rx_bnd, rx_put_total);
+		ant_rx_boundary_publish(&rx_bnd, rx_put_total,
+				ANT_RX_BOUNDARY_SESSION);
 		arm_rx();
 		LOG_INF("USB configured");
 		break;
@@ -910,7 +911,7 @@ void usb_ant_resume_rx(void)
 	}
 }
 
-uint32_t ant_transport_rx_boundary(uint32_t *rx_boundary)
+struct ant_rx_boundary *ant_transport_rx_boundary(void)
 {
-	return ant_rx_boundary_read(&rx_bnd, rx_boundary);
+	return &rx_bnd;
 }

@@ -105,7 +105,8 @@ static volatile bool rx_backpressured;
  * ant_rx_boundary.h and the same block in usb_ant_class.c. Here ant_request()
  * (the put and the gap check) and ant_class_enable() (the session bump) both
  * run on the cooperative USBD thread, which gives the snapshot the same
- * exactness. rx_put_total is read nowhere else.
+ * exactness and the boundary FIFO a single producer. rx_put_total is read
+ * nowhere else.
  */
 static uint32_t rx_put_total;
 static struct ant_rx_boundary rx_bnd;
@@ -360,8 +361,8 @@ static void ant_class_enable(struct usbd_class_data *const c_data)
 	was_configured = true;
 	rx_armed = false;
 	rx_backpressured = false;
-	/* A new host session - see the same lines in usb_ant_class.c. Boundary
-	 * before counter, both before arm_rx(), for the same reasons.
+	/* A new host session - see the same lines in usb_ant_class.c. The
+	 * session entry goes in before arm_rx(), for the same reasons.
 	 *
 	 * Fewer bumps than the legacy stack, and that is USBD's doing, not
 	 * this file's: .enable is only called for a SET_CONFIGURATION that
@@ -372,7 +373,7 @@ static void ant_class_enable(struct usbd_class_data *const c_data)
 	 * configuration 0 on reset, so the next SET_CONFIGURATION is a change.
 	 * Not in USBD_MSG_RESUME below, which is the old session continuing.
 	 */
-	ant_rx_boundary_publish(&rx_bnd, rx_put_total);
+	ant_rx_boundary_publish(&rx_bnd, rx_put_total, ANT_RX_BOUNDARY_SESSION);
 	arm_rx();
 	LOG_INF("USB configured");
 }
@@ -882,7 +883,7 @@ void usb_ant_resume_rx(void)
 	}
 }
 
-uint32_t ant_transport_rx_boundary(uint32_t *rx_boundary)
+struct ant_rx_boundary *ant_transport_rx_boundary(void)
 {
-	return ant_rx_boundary_read(&rx_bnd, rx_boundary);
+	return &rx_bnd;
 }
