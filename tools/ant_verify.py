@@ -520,40 +520,65 @@ class CompatVerifier:
         # As the firmware: stale once now >= last + horizon.
         return last_ok_t is not None and now < last_ok_t + horizon_s
 
+    @property
+    def tier1_seen(self) -> bool:
+        """Any Tier I page delivered, verified or not. A sender with Tier I
+        off sends none, and is then judged on Tier II alone."""
+        return bool(self.tier1[ATTEST_VERIFIED]
+                    or self.tier1[ATTEST_UNVERIFIED])
+
+    def fresh(self, now: float | None = None) -> bool:
+        """The freshness half of the verdict only, as the firmware's: a Tier
+        I page verified within STALE_INTERVALS * T, or - for a Tier II-only
+        sender under --attest-window - a window within STALE_INTERVALS * N *
+        period. Failures, the sender and the requested tier are reason()'s."""
+        now = self._now(now)
+        if not self.resolved:
+            return False
+        if self.tier1_seen:
+            return self._fresh(self.t1_last_ok_t, self.tier1_horizon_s(), now)
+        if self.window is not None:
+            return self._fresh(self.t2_last_ok_t, self.tier2_horizon_s(), now)
+        return False
+
     def tier_verdict(self, tier: int, now: float | None = None) -> str:
-        """One tier on its own: any explicit failure, or no fresh verified
-        page within its horizon, is UNVERIFIED. Tier II without a window
-        was not asked for: CLEAR."""
+        """One tier on its own: any explicit failure is UNVERIFIED. Tier I
+        then needs a fresh verified page. Tier II without a window was not
+        asked for (CLEAR); with one it needs a verified window - fresh only
+        for a Tier II-only sender, as in reason()."""
         now = self._now(now)
         if tier == 1:
-            counts, last, horizon = (self.tier1, self.t1_last_ok_t,
-                                     self.tier1_horizon_s())
-        else:
-            if self.window is None:
-                return ATTEST_CLEAR
-            counts, last, horizon = (self.tier2, self.t2_last_ok_t,
-                                     self.tier2_horizon_s())
-        if counts[ATTEST_UNVERIFIED]:
-            return ATTEST_UNVERIFIED
-        return (ATTEST_VERIFIED if self._fresh(last, horizon, now)
+            if self.tier1[ATTEST_UNVERIFIED]:
+                return ATTEST_UNVERIFIED
+            return (ATTEST_VERIFIED if self._fresh(
+                self.t1_last_ok_t, self.tier1_horizon_s(), now)
                 else ATTEST_UNVERIFIED)
+        if self.window is None:
+            return ATTEST_CLEAR
+        if self.tier2[ATTEST_UNVERIFIED] or self.t2_last_ok_t is None:
+            return ATTEST_UNVERIFIED
+        if self.tier1_seen:
+            return ATTEST_VERIFIED
+        return (ATTEST_VERIFIED if self._fresh(
+            self.t2_last_ok_t, self.tier2_horizon_s(), now)
+            else ATTEST_UNVERIFIED)
 
     def reason(self, now: float | None = None) -> str | None:
         """Why the stream is not VERIFIED, or None when it is.
 
         Mirrors radiant_sec_compat_stream_verdict() (radiant_sec_compat.c):
         UNVERIFIED unless a Tier I page verified within STALE_INTERVALS * T
-        of `now`. The host goes one step further: given --attest-window N,
-        the user asked for Tier II, so a Tier II window must also have
-        verified within STALE_INTERVALS * N * period - the firmware judges
-        freshness on Tier I alone when both tiers are on, and would pass a
-        stream whose Tier II pages were all lost or stripped.
+        of `now`. Freshness is Tier I's alone when both tiers are on, as the
+        firmware's: a window verifies only if at most one of its N messages
+        is lost, so at bench loss the last windows of an honest run are often
+        LOST, and requiring a recent one would fail it. The host adds one
+        rule: given --attest-window N, the user asked for Tier II, so at
+        least one window must have verified during the run.
 
         A Tier II-only sender (no Tier I page ever seen) under
         --attest-window is judged on Tier II alone, as the firmware's Tier
         II-only branch: its last verified window within STALE_INTERVALS * N
-        * period. Without --attest-window it stays "no tier I". Once any
-        Tier I page has been seen, the rules above apply.
+        * period. Without --attest-window it stays "no tier I".
         """
         now = self._now(now)
         if self.sender_changes:
@@ -565,27 +590,20 @@ class CompatVerifier:
             return REASON_FAILED
         # A key is installed and attestation was expected. Nothing arrived,
         # or nothing recent did: a downgrade, not a clear stream.
-        tier1_seen = (self.tier1[ATTEST_VERIFIED]
-                      or self.tier1[ATTEST_UNVERIFIED])
-        if not tier1_seen and self.window is not None:
+        if not self.tier1_seen:
+            if self.window is None:
+                return REASON_NO_TIER_I
             # Tier II only: its own last window, and only while the next one
             # could still be on its way (radiant_sec_compat.c, D2-2).
             if self.t2_last_ok_t is None:
                 return REASON_NO_TIER_II
-            if not self._fresh(self.t2_last_ok_t, self.tier2_horizon_s(),
-                               now):
-                return REASON_STALE
-            return None
+            return None if self.fresh(now) else REASON_STALE
         if self.t1_last_ok_t is None:
             return REASON_NO_TIER_I
-        if not self._fresh(self.t1_last_ok_t, self.tier1_horizon_s(), now):
+        if not self.fresh(now):
             return REASON_STALE
-        if self.window is not None:
-            if self.t2_last_ok_t is None:
-                return REASON_NO_TIER_II
-            if not self._fresh(self.t2_last_ok_t, self.tier2_horizon_s(),
-                               now):
-                return REASON_STALE
+        if self.window is not None and self.t2_last_ok_t is None:
+            return REASON_NO_TIER_II
         return None
 
     def verdict(self, now: float | None = None) -> str:
@@ -599,9 +617,10 @@ class CompatVerifier:
         return {
             "verdict": ATTEST_VERIFIED if reason is None
             else ATTEST_UNVERIFIED,
-            # The counters below are cumulative and historical; these two
-            # are about `now` - whether recent evidence backs the verdict.
-            "fresh": reason is None,
+            # The counters below are cumulative and historical. `fresh` is
+            # the freshness rule alone at `now`; `reason` is the whole
+            # verdict's (failures, sender, requested tier, freshness).
+            "fresh": self.fresh(now),
             "reason": reason,
             "now_s": now,
             "interval_s": self.interval_s,
@@ -2564,18 +2583,20 @@ def main() -> int:
                         help="expect Tier II data attestation with this "
                              "window. Announced in the beacon; give it here to "
                              "check a stream before a beacon has arrived. "
-                             "Given, the verdict also needs a Tier II window "
-                             "verified within 2 x N channel periods of the "
-                             "stream's end - stricter than the firmware's "
-                             "radiant_sec_compat_stream_verdict(), which "
-                             "judges freshness on Tier I alone when both "
-                             "tiers are on, because asking for Tier II here "
-                             "means a stream with none is not what was asked "
-                             "for. A Tier II-only sender (no Tier I page ever "
-                             "seen) is judged on that Tier II freshness alone, "
-                             "as the firmware's Tier II-only branch; without "
-                             "this option such a stream is UNVERIFIED (no "
-                             "tier I)")
+                             "Given, the verdict also needs at least one "
+                             "Tier II window verified during the run "
+                             "(asking for Tier II means a stream with none is "
+                             "not what was asked for). Freshness stays Tier "
+                             "I's, as the firmware's "
+                             "radiant_sec_compat_stream_verdict(): a window "
+                             "verifies only if at most one of its N messages "
+                             "is lost, so at bench loss the last windows of "
+                             "an honest run are often lost. A Tier II-only "
+                             "sender (no Tier I page ever seen) is judged on "
+                             "Tier II alone - a window verified within 2 x N "
+                             "channel periods of the end - as the firmware's "
+                             "Tier II-only branch; without this option such "
+                             "a stream is UNVERIFIED (no tier I)")
     parser.add_argument("--attest-interval", type=float, metavar="T",
                         default=ap.COMPAT_DEFAULT_TIER_I_INTERVAL_S,
                         help="the sensor's Tier I interval in SECONDS, as "
