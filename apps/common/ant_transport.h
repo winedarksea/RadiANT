@@ -122,8 +122,8 @@ void usb_ant_resume_rx(void);
  *            runs and at each re-arm of reception, never when the bridge
  *            gets the bytes, so a busy bridge or a backpressured transport
  *            cannot fake one. A stalled CPU can (a late callback looks like a
- *            gap), which is why the bridge acts on a gap boundary only when
- *            the byte there is SYNC.
+ *            gap), which is why the bridge acts on a gap boundary only at a
+ *            SYNC (at the boundary or within a few bytes after it).
  *
  * Without the reset the bridge's parser, still half way through the old
  * frame, would eat the new frame's first bytes - typically the next tool's
@@ -137,8 +137,9 @@ void usb_ant_resume_rx(void);
  * its own gets from 0 at boot, the same way) is the first of the fresh
  * frame. Both counts are uint32_t and wrap; compare them by difference,
  * never by magnitude. Entries are published in stream order, each before the
- * byte it marks is put, and consumed in that order; a full FIFO drops the
- * newest entry, never an earlier one.
+ * byte it marks is put, and consumed in that order; a full FIFO
+ * overwrites its newest entry (a gap never overwrites a session), so the
+ * earliest entries and the latest survive.
  *
  * Returns a pointer to the transport's static state, valid for the life of
  * the image. The bridge thread is its only consumer.

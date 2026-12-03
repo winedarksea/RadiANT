@@ -83,9 +83,11 @@ on every transport; UART and USB share `process_byte()` in
 **A partial host frame is abandoned after 20 ms of silence** (unreleased, on
 every transport; `CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS`, default 20, range
 0-1000, 0 turns it off). If the host stops part way through a frame and its
-next byte arrives more than 20 ms later and is a SYNC (`0xA4`), that byte
-starts a fresh frame: the partial one is dropped without an answer and counted
-once in 0xF6 `host_desync`. The case this exists for is a host program that dies mid-write.
+next byte arrives more than 20 ms later and is a SYNC (`0xA4`) - or a SYNC
+arrives within the 4 bytes after it, while the partial frame is still open -
+that SYNC starts a fresh frame: the partial one is dropped without an answer
+and counted once in 0xF6 `host_desync`. The case this exists for is a host
+program that dies mid-write.
 Windows does not reset the device when the next program opens it, and a UART
 has no reset at all, so without the rule the next program's first command
 (typically `RESET_SYSTEM`) was eaten as the tail of the dead program's frame
@@ -100,8 +102,8 @@ interrupt handles each chunk, so a dongle that is busy parsing, or is holding
 the host off with USB NAKs while its buffer drains, never takes queued bytes or
 its own refusal for host silence. A stalled dongle CPU (a flash erase) can
 delay a stamp and fake a gap inside one frame; the SYNC condition is what keeps
-that from cutting the frame, since a continuation byte is `0xA4` only by
-chance. Not covered: a host that dies mid-frame while the dongle is holding it
+that from cutting the frame, unless one of the next 4 continuation bytes
+happens to be `0xA4`. Not covered: a host that dies mid-frame while the dongle is holding it
 off with NAKs; the re-arm after the drain hides its silence. The ANT documents give no number for this. They mention a serial
 error (0xAE) for a frame that arrived too slowly; this firmware sends none and
 drops the partial frame silently.

@@ -316,7 +316,8 @@ static int ant_request(struct usbd_class_data *const c_data,
 				(void)ant_rx_boundary_chunk(
 					&rx_bnd, k_uptime_get_32(),
 					rx_put_total,
-					CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS);
+					CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS,
+					true);
 				rx_put_total += ring_buf_put(&ant_rx_ring_buf,
 							     buf->data,
 							     buf->len);
