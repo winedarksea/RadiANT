@@ -83,6 +83,16 @@ reads.
 
 ### Fixed
 
+- **A host tool that dies mid-frame no longer swallows the next tool's first
+  command.** A partial host frame is now dropped when the host has been silent
+  for more than 20 ms before its next byte, on every transport (legacy USB,
+  USB_NEXT, UART); the silence is measured when each chunk arrives, so a busy
+  dongle or USB backpressure cannot fake it. The dropped frame counts once in
+  0xF6 `host_desync`. `CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS` (default 20, 0
+  turns it off). A host that splits one frame across writes must keep the
+  pieces under 20 ms apart. `tools/bench_midframe_reopen.py`, frame cut inside
+  the payload: before BENCH-BEFORE, after BENCH-AFTER (placeholder: bench
+  figures to come).
 - **Matter reachability no longer flips at random.** A STALE sample set
   `Reachable` false, and the rules engine's Worn/Active=0 sample at the same
   edge set it straight back to true.

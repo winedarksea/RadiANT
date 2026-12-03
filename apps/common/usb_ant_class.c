@@ -25,6 +25,7 @@
 #include <zephyr/logging/log.h>
 
 #include "ant_health.h"
+#include "ant_rx_boundary.h"
 #include "ant_transport.h"
 
 LOG_MODULE_REGISTER(usb_ant, LOG_LEVEL_INF);
@@ -93,20 +94,21 @@ static K_MUTEX_DEFINE(tx_mutex);
 static struct usb_ep_cfg_data ant_ep_data[];
 static bool tx_thread_started;
 
-/* ant_transport_session()'s state - see ant_transport.h.
+/* ant_transport_rx_boundary()'s state - see ant_transport.h and
+ * ant_rx_boundary.h.
  *
  * rx_put_total counts every byte ep_out_cb() has put into ant_rx_ring_buf
- * since boot; session_boundary is its value when the current session began.
- * ep_out_cb() and ant_status_cb() both run on the nRF driver's usbd_workq
- * (bulk-OUT completions are delivered inline from its endpoint events, and
- * SET_CONFIGURATION is handled from the same queue's EP0 events), so the
- * snapshot taken at the bump is exact: no put can land between reading the
+ * since boot; a boundary is its value when a session began or when a chunk
+ * arrived after an idle gap. ep_out_cb() and ant_status_cb() both run on the
+ * nRF driver's usbd_workq (bulk-OUT completions are delivered inline from its
+ * endpoint events, and SET_CONFIGURATION is handled from the same queue's EP0
+ * events), so every snapshot is exact: no put can land between reading the
  * total and publishing it. rx_put_total is read nowhere else, so it needs no
- * atomic; the other two are read by the bridge thread.
+ * atomic; rx_bnd is read by the bridge thread, and its ready stamp is also
+ * written from the bridge thread's usb_ant_resume_rx() re-arm.
  */
 static uint32_t rx_put_total;
-static atomic_t session_boundary;
-static atomic_t session;
+static struct ant_rx_boundary rx_bnd;
 
 #if defined(CONFIG_ANT_DONGLE_MSOS_DESCRIPTORS)
 
@@ -609,6 +611,11 @@ static void arm_rx(void)
 		return;
 	}
 
+	/* Host silence is measured from here (and from each chunk), so time
+	 * spent NAKing the host under backpressure, above, never counts as an
+	 * idle gap. Before the arm: the completion it enables reads this. */
+	ant_rx_boundary_ready(&rx_bnd, k_uptime_get_32());
+
 	int ret = usb_transfer(ant_ep_data[ANT_EP_OUT_IDX].ep_addr,
 			       ep_out_buf, sizeof(ep_out_buf),
 			       USB_TRANS_READ, ep_out_cb, NULL);
@@ -632,6 +639,11 @@ static void ep_out_cb(uint8_t ep, int tsize, void *priv)
 			ant_health_note(ANT_HEALTH_RX_BACKPRESSURE);
 			LOG_WRN("RX buffer full, delaying re-arm");
 		} else {
+			/* Stamped at receipt, before the put: a host idle
+			 * past the gap starts a fresh frame here. */
+			(void)ant_rx_boundary_chunk(
+				&rx_bnd, k_uptime_get_32(), rx_put_total,
+				CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS);
 			rx_put_total += ring_buf_put(&ant_rx_ring_buf,
 						     ep_out_buf, (uint32_t)tsize);
 			k_sem_give(&ant_rx_sem);
@@ -673,8 +685,7 @@ static void ant_status_cb(struct usb_cfg_data *cfg,
 		 * deconfiguring us, or re-selecting the configuration it
 		 * already has, is harmless, so neither is filtered.
 		 */
-		atomic_set(&session_boundary, (atomic_val_t)rx_put_total);
-		atomic_inc(&session);
+		ant_rx_boundary_publish(&rx_bnd, rx_put_total);
 		arm_rx();
 		LOG_INF("USB configured");
 		break;
@@ -899,11 +910,7 @@ void usb_ant_resume_rx(void)
 	}
 }
 
-uint32_t ant_transport_session(uint32_t *rx_boundary)
+uint32_t ant_transport_rx_boundary(uint32_t *rx_boundary)
 {
-	/* Counter first, boundary second - the reverse of the writer. */
-	uint32_t s = (uint32_t)atomic_get(&session);
-
-	*rx_boundary = (uint32_t)atomic_get(&session_boundary);
-	return s;
+	return ant_rx_boundary_read(&rx_bnd, rx_boundary);
 }

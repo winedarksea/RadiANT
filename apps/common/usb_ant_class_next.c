@@ -47,6 +47,7 @@
 #endif
 
 #include "ant_health.h"
+#include "ant_rx_boundary.h"
 #include "ant_transport.h"
 
 LOG_MODULE_REGISTER(usb_ant, LOG_LEVEL_INF);
@@ -100,14 +101,14 @@ static volatile bool was_configured;
 static volatile bool rx_armed;
 static volatile bool rx_backpressured;
 
-/* ant_transport_session()'s state - see ant_transport.h and the same block in
- * usb_ant_class.c. Here ant_request() (the put) and ant_class_enable() (the
- * bump) both run on the cooperative USBD thread, which gives the snapshot the
- * same exactness. rx_put_total is read nowhere else.
+/* ant_transport_rx_boundary()'s state - see ant_transport.h,
+ * ant_rx_boundary.h and the same block in usb_ant_class.c. Here ant_request()
+ * (the put and the gap check) and ant_class_enable() (the session bump) both
+ * run on the cooperative USBD thread, which gives the snapshot the same
+ * exactness. rx_put_total is read nowhere else.
  */
 static uint32_t rx_put_total;
-static atomic_t session_boundary;
-static atomic_t session;
+static struct ant_rx_boundary rx_bnd;
 
 static K_MUTEX_DEFINE(tx_mutex);
 static K_SEM_DEFINE(tx_done_sem, 0, 1);
@@ -277,6 +278,11 @@ static void arm_rx(void)
 		return;
 	}
 
+	/* Host silence is measured from here (and from each chunk), so time
+	 * spent NAKing the host under backpressure, above, never counts as an
+	 * idle gap. Before the enqueue: the completion it enables reads this. */
+	ant_rx_boundary_ready(&rx_bnd, k_uptime_get_32());
+
 	ret = usbd_ep_enqueue(ant_c_data, buf);
 	if (ret) {
 		LOG_WRN("Failed to arm USB RX: %d", ret);
@@ -304,6 +310,12 @@ static int ant_request(struct usbd_class_data *const c_data,
 				ant_health_note(ANT_HEALTH_RX_BACKPRESSURE);
 				LOG_WRN("RX buffer full, delaying re-arm");
 			} else {
+				/* Stamped at receipt, before the put: a host
+				 * idle past the gap starts a fresh frame. */
+				(void)ant_rx_boundary_chunk(
+					&rx_bnd, k_uptime_get_32(),
+					rx_put_total,
+					CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS);
 				rx_put_total += ring_buf_put(&ant_rx_ring_buf,
 							     buf->data,
 							     buf->len);
@@ -360,8 +372,7 @@ static void ant_class_enable(struct usbd_class_data *const c_data)
 	 * configuration 0 on reset, so the next SET_CONFIGURATION is a change.
 	 * Not in USBD_MSG_RESUME below, which is the old session continuing.
 	 */
-	atomic_set(&session_boundary, (atomic_val_t)rx_put_total);
-	atomic_inc(&session);
+	ant_rx_boundary_publish(&rx_bnd, rx_put_total);
 	arm_rx();
 	LOG_INF("USB configured");
 }
@@ -871,11 +882,7 @@ void usb_ant_resume_rx(void)
 	}
 }
 
-uint32_t ant_transport_session(uint32_t *rx_boundary)
+uint32_t ant_transport_rx_boundary(uint32_t *rx_boundary)
 {
-	/* Counter first, boundary second - the reverse of the writer. */
-	uint32_t s = (uint32_t)atomic_get(&session);
-
-	*rx_boundary = (uint32_t)atomic_get(&session_boundary);
-	return s;
+	return ant_rx_boundary_read(&rx_bnd, rx_boundary);
 }
