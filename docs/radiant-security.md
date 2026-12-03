@@ -3670,6 +3670,10 @@ tick        = (C64 >> 7) mod 2^32   (2 s units)
 - Bits 7..31 of every device time equal the low 25 bits of the tick at that
   instant, across the 32-bit wrap of device time. A device with two separate
   timers fails this, and the echo and the tick grid drift apart.
+- `C64` restarts at 0 at every boot, no earlier than the previous boot
+  stopped: the server ends the previous boot's sessions from the opening's
+  tick (R185, 12.2.6). A hardware counter that survives a reset must be
+  rebased at boot.
 - A **tick boundary** `B(n)` is the instant `C64` reaches `128 x n`.
 
 **Energy.** The device credits energy in exactly one place: each
@@ -4791,11 +4795,27 @@ half-width `u`**, never a point.
 - **A reboot** restarts the accumulator. The span is "not covered" and the
   **reboot is flagged** (the boot counter rose between two sessions of one
   entrant in one race).
-- **A seen reboot ends the old session.** A verified opening under the same
-  key with a higher boot counter proves the earlier boot's sessions are over:
-  their life and close bounds end at that opening's earliest possible time,
-  no later than its creation. An honest power-cycle in the pen then costs
-  nothing.
+- **A seen reboot ends the old session (R155, R185).** A verified opening
+  under the same key with a higher boot counter proves the earlier boot's
+  sessions are over once that boot began. Their life and close bounds end at
+  the later boot's latest possible start, `boot_hi = A - D + widen(D)`: `A`
+  is the later opening's arrival on the server's clock, `D = tick x
+  us_per_tick` the span its signed tick has counted since boot (the tick
+  restarts at 0, 12.1.8), and `widen(D)` the drift bound over that span
+  (12.2.5). A relay that delays the opening only moves `boot_hi` later. Never
+  use the later session's creation: the server reopens only at the old
+  session's idle end, so creation can fall after the gun, and the device can
+  reboot while an open request is in flight. The cap applies to every
+  session of a lower boot counter under the key that was created before it,
+  takes the earliest of several later boots, and also shortens bounds
+  already latched (R157). An honest power-cycle more than about a minute
+  before the gun then costs nothing. **Cost that remains:** a power-cycle
+  sends no terminal notice, so the entrant reopens only at the old session's
+  idle end, up to about 315 s after the reboot, and coverage resumes at the
+  new session's first verified point some 35 s later. A power-cycle in about
+  the last minute before the gun (52 s in the reference simulation, at the
+  worst echo phase), or during the race, can still leave more race time
+  uncovered than the R154 budget.
 - **Chains.** Sessions join one chain only when they share the device key
   (its fingerprint), the boot counter, and a tick that advanced consistently
   with the mapping. A different key for the same entrant starts a new chain,

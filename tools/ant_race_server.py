@@ -637,7 +637,8 @@ class SessionRecord:
     pen_sent: int = 0
     want_t: int | None = None
     set_t_at: int | None = None
-    reboot_end: int | None = None   # R155: a later boot's opening created
+    reboot_end: int | None = None   # R155: a later boot's boot_hi (R185)
+    boot_hi: int | None = None      # R185: this boot started no later
     latched: tuple | None = None    # R157: (life, close) once one passed
     confirmed_seen: int = 0         # the confirmed counter last_confirm saw
     line_t_target: int | None = None
@@ -667,12 +668,16 @@ def device_hold_bounds(r: SessionRecord, policy, rt_us: int) -> tuple:
     Both add the idle margin and the larger of the round trip and
     close_retry_s. `close` is None until a close has been sent.
 
-    R155: a verified opening under the same key with a higher boot
-    counter proves the device no longer holds this session: both bounds
-    end at that later session's creation (`reboot_end`), also once
-    latched (it only shortens them, and in practice comes in the pen).
-    R157: once the bound has passed it is latched (`latched`): no later
-    echo, close or reconnection re-anchors or lengthens it."""
+    R155, R185: a verified opening under the same key with a higher boot
+    counter proves the device no longer holds this session once that boot
+    began: both bounds end at that later boot's latest possible start
+    (`reboot_end`, the later opening's boot_hi: its arrival less its
+    signed tick's span plus the drift bound), never at the later session's
+    creation. The cap applies also once latched: it only shortens the
+    bounds, and it must, because the old session usually latches (at its
+    idle end, which is when the entrant reopens) before the later opening
+    verifies. R157: once the bound has passed it is latched (`latched`):
+    no later echo, close or reconnection re-anchors or lengthens it."""
     cap = getattr(r, "reboot_end", None)
     latched = getattr(r, "latched", None)
     if latched is not None:
@@ -1811,6 +1816,9 @@ class RaceServer:
                 m.boot_counter:
             st.reboots.append({"at": now, "from": prev[-1].vs.opening.manifest
                                .boot_counter, "to": m.boot_counter})
+        # R185: from the original arrival, so a re-verification under a
+        # fetched certificate gives the same bound.
+        r.boot_hi = r.vs.boot_hi()
         self._reboot_ends(st, r)
         self._note_key_use(st, r)                       # R111: race time
         # 12.1.4, 12.2.6: a standing vouch bit refuses the session in
@@ -1829,13 +1837,26 @@ class RaceServer:
 
     @staticmethod
     def _reboot_ends(st, r: SessionRecord) -> None:
-        """R155: a verified opening under the same device key with a higher
-        boot counter proves that every earlier boot's session is over: its
-        life and close bounds end at that opening's earliest possible time,
-        taken as the later session's creation (the device signed it after
-        the open request, so no later than that). Applied whichever of the
-        two openings verifies last; only to a session created before the
-        later one."""
+        """R155, R185: a verified opening under the same device key with a
+        higher boot counter proves that every earlier boot's session is
+        over by the time that boot began: its life and close bounds end at
+        the later boot's latest possible start, `boot_hi` (the later
+        opening's arrival less its signed tick's span plus the drift
+        bound; VerifierSession.boot_hi). The device holds one boot at a
+        time and keeps no session across a reboot, so nothing of the
+        earlier boot is held after that instant.
+
+        Never the later session's creation: that can land well after the
+        reboot (the entrant reopens only at the old session's idle end),
+        so it carried a closeless old session into race time, and the
+        device can reboot while an open request is in flight, so creation
+        is not even an upper bound on the reboot (the in-flight inversion:
+        an earlier boot's session created after the later boot's open).
+
+        Applied whichever of the two openings verifies last, to every
+        session of a lower boot counter under the same key that was
+        created before the cap (one created after it cannot be the earlier
+        boot's); with several later boots, the earliest cap wins."""
         fp = pv.key_fingerprint(r.vs.cert.public_key)
         boot = r.vs.opening.manifest.boot_counter
         for x in st.sessions:
@@ -1845,10 +1866,13 @@ class RaceServer:
             xb = x.vs.opening.manifest.boot_counter
             old, new = (x, r) if xb < boot else (r, x) if xb > boot \
                 else (None, None)
-            if old is None or old.created >= new.created:
+            if old is None:
                 continue
-            if old.reboot_end is None or new.created < old.reboot_end:
-                old.reboot_end = new.created
+            cap = new.boot_hi
+            if cap is None or old.created >= cap:
+                continue
+            if old.reboot_end is None or cap < old.reboot_end:
+                old.reboot_end = cap
 
     def _statement_seen(self, st, r, now, m: pv.Manifest, subtype) -> None:
         e = m.settings.epoch
@@ -2387,9 +2411,15 @@ class RaceServer:
     def _expire(self, st, r: SessionRecord, now: int) -> None:
         """Every poll, connected or not (R157). R148 clarified (e): past the
         device-hold bound a closing session ends; no endless repeat keeps
-        it open (before its close is sent, the life bound applies). 12.2.6:
-        an active session whose device has passed its idle timeout with no
-        terminal notice is ended; the entrant reopens."""
+        it open (before its close is sent, the life bound applies). An
+        active session past its life bound ends too; R155, R185: that
+        bound is capped at a later boot's boot_hi once that boot's opening
+        verifies, so a rebooted device's earlier session ends at the poll
+        after that opening ("the device rebooted") and covers no race time
+        past the reboot. 12.2.6: an active session whose device has passed
+        its idle timeout with no terminal notice is ended; the entrant
+        reopens (a power-cycle sends no terminal notice, so this idle end
+        is also when the server first opens the later boot's session)."""
         vs = r.vs
         if vs.opening is None:
             return

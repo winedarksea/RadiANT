@@ -4773,18 +4773,36 @@ class _Blackout:
         return self.a <= t < self.b
 
 
-def reboot_ride(kind, gun):
-    """The trainer power-cycled at 100 s in the pen (`reboot`), or its
-    ANT link dead from 100 s to 460 s with no reboot (`rf`)."""
+def reboot_ride(kind, gun, at=100, **spec):
+    """The trainer power-cycled at `at` s (default 100 s, in the pen;
+    `reboot`), or its ANT link dead from 100 s to 460 s with no reboot
+    (`rf`). `spec` goes to the RiderSpec (up=, ppm=)."""
     pki = sim.make_pki()
     kw = {"loss": _Blackout(100, 460)} if kind == "rf" else {}
+    kw.update(spec)
 
     def setup(w):
         if kind == "reboot":
-            w.at_time(100, w.riders["E1"].reboot)
+            w.at_time(at, w.riders["E1"].reboot)
     return race([sim.RiderSpec("E1", identity=pki.device(), **kw)],
                 gun=gun, finish=gun + 500, pki=pki, run=gun + 1200,
                 setup=setup)
+
+
+def rebooted(w):
+    """(entrant, the first session, the first session of a later boot)."""
+    st = w.entrant("E1")
+    old = st.sessions[0]
+    new = next(r for r in st.sessions if r.vs.opening is not None and
+               r.vs.opening.manifest.boot_counter >
+               old.vs.opening.manifest.boot_counter)
+    return st, old, new
+
+
+def at_us(t_s):
+    """The server time of simulated second `t_s` (the true reboot instant
+    of reboot_ride(at=t_s))."""
+    return sim.server_us(sim.counts(t_s))
 
 
 class TestFixRound8Reboot(Base):
@@ -4803,9 +4821,13 @@ class TestFixRound8Reboot(Base):
         new = next(r for r in st.sessions if r.vs.opening is not None and
                    r.vs.opening.manifest.boot_counter >
                    old.vs.opening.manifest.boot_counter)
-        self.assertEqual(old.reboot_end, new.created)
+        # R185: capped at the later boot's latest start, which is no
+        # earlier than the true reboot and before the later creation.
+        self.assertLessEqual(at_us(100), old.reboot_end)
+        self.assertEqual(old.reboot_end, new.boot_hi)
+        self.assertLess(new.boot_hi, new.created)
         self.assertLessEqual(srv.device_hold_bounds(
-            old, w.server.p, st.rt_us)[0], new.created)
+            old, w.server.p, st.rt_us)[0], new.boot_hi)
 
     def test_R155_power_cycled_1400_s_before_the_gun(self):
         rc = reboot_ride("reboot", 1500).receipt("E1")
@@ -4825,24 +4847,133 @@ class TestFixRound8Reboot(Base):
         import types
         from unittest import mock
 
-        def sess(boot, created, fp=b"k"):
+        def sess(boot, created, boot_hi=None, fp=b"k"):
             m = types.SimpleNamespace(boot_counter=boot)
             vs = types.SimpleNamespace(
                 opening=types.SimpleNamespace(manifest=m),
                 cert=types.SimpleNamespace(public_key=fp))
-            return types.SimpleNamespace(vs=vs, created=created * US,
-                                         reboot_end=None)
-        # a: an earlier boot; b, c: the later boot; d: another key;
-        # e: a lower boot created after b (never ended by it).
-        a, b, c, d, e = sess(3, 10), sess(4, 50), sess(4, 60), \
-            sess(2, 5, fp=b"other"), sess(1, 80)
+            return types.SimpleNamespace(
+                vs=vs, created=created * US, reboot_end=None,
+                boot_hi=None if boot_hi is None else boot_hi * US)
+        # a: an earlier boot; b, c: the later boot, b's boot_hi below its
+        # creation (R185: the cap is boot_hi, never creation, and the
+        # minimum over later boots); d: another key; e: a lower boot
+        # created after every cap (never ended by them).
+        a, b, c, d, e = sess(3, 10, 8), sess(4, 50, 40), sess(4, 60, 55), \
+            sess(2, 5, 4, fp=b"other"), sess(1, 80, 70)
         st = types.SimpleNamespace(sessions=[a, b, c, d, e])
         with mock.patch.object(pv, "key_fingerprint", lambda k: k):
             for x in (c, b, d, e):
                 srv.RaceServer._reboot_ends(st, x)
-        self.assertEqual(a.reboot_end, 50 * US)
+        self.assertEqual(a.reboot_end, 40 * US)
         self.assertEqual((b.reboot_end, c.reboot_end, d.reboot_end,
                           e.reboot_end), (None, None, None, None))
+        # The in-flight inversion: the device rebooted while the later
+        # boot's open request (created at 90) was in flight, so the earlier
+        # boot's session created at 100 still ends, at the later boot_hi,
+        # whichever opening verifies last.
+        for order in ((0, 1), (1, 0)):
+            p, q = sess(6, 100, 95), sess(7, 90, 120)
+            st = types.SimpleNamespace(sessions=[p, q])
+            with mock.patch.object(pv, "key_fingerprint", lambda k: k):
+                srv.RaceServer._reboot_ends(st, (p, q)[order[0]])
+            self.assertEqual((p.reboot_end, q.reboot_end), (120 * US, None),
+                             order)
+        # A lower boot created after the cap is never ended by it.
+        p, q = sess(6, 130, 125), sess(7, 90, 120)
+        st = types.SimpleNamespace(sessions=[p, q])
+        with mock.patch.object(pv, "key_fingerprint", lambda k: k):
+            srv.RaceServer._reboot_ends(st, q)
+        self.assertIsNone(p.reboot_end)
+
+
+class TestR185RebootTickZero(Base):
+    """R185: the earlier boot ends at the later boot's tick zero, bounded
+    from above by the later opening's arrival less its signed tick's span
+    plus the drift bound (boot_hi), never by the later session's creation.
+    With one session per entrant the server reopens only at the old
+    session's idle end, up to about 315 s after the last echo, so before
+    R185 a power-cycle in the last ~5 min before the gun carried the
+    closeless old session into race time ("calibration unknown: no signed
+    close"). Every case asserts the precondition new.created > gun, the
+    case the creation cap got wrong."""
+
+    def pre_gun(self, gun, at):
+        w = reboot_ride("reboot", gun, at=at)
+        st, old, new = rebooted(w)
+        self.assertGreater(new.created, at_us(gun))        # precondition
+        self.assertLessEqual(at_us(at), old.reboot_end)
+        self.assertEqual(old.reboot_end, new.boot_hi)
+        self.assertLess(old.reboot_end, at_us(gun))
+        rc = w.receipt("E1")
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+        self.assertNotIn("calibration unknown: no signed close",
+                         rc["eligibility"]["settings"])
+        return w, old, new
+
+    def test_R185_power_cycled_60_s_before_the_gun(self):
+        self.pre_gun(700, 640)
+
+    def test_R185_power_cycled_200_s_before_the_gun(self):
+        self.pre_gun(700, 500)
+
+    def test_R185_power_cycled_299_s_before_the_gun_after_a_keepalive(self):
+        """Just after an echo, so the idle end (and the reopen) is as late
+        as it gets: about 315 s after the reboot, past the gun."""
+        w, old, new = self.pre_gun(723, 424)
+        self.assertLessEqual(old.last_confirm, at_us(424))
+        self.assertLess(at_us(424) - old.last_confirm, 2 * US)
+
+    def test_R185_boot_hi_is_the_opening_bracket_at_tick_zero(self):
+        w = reboot_ride("reboot", 700, at=500)
+        st, old, new = rebooted(w)
+        vs = new.vs
+        self.assertEqual(vs.open_arrival, new.opening_arrival)
+        d = vs.opening.manifest.tick * vs.us_per_tick
+        self.assertEqual(new.boot_hi,
+                         vs.open_arrival - d + vs.mapping.widen(d))
+
+    def test_R185_power_cycled_after_the_gun_stays_ineligible(self):
+        """The old boot's session really did cover race time up to the
+        reboot with no signed close: R185 does not excuse that."""
+        w = reboot_ride("reboot", 700, at=750)
+        st, old, new = rebooted(w)
+        self.assertGreater(new.created, at_us(700))        # precondition
+        self.assertEqual(old.reboot_end, new.boot_hi)
+        self.assertLessEqual(at_us(750), old.reboot_end)
+        rc = w.receipt("E1")
+        self.assertFalse(rc["eligibility"]["eligible"])
+        self.assertIn("calibration unknown: no signed close",
+                      rc["eligibility"]["settings"])
+
+    def test_R185_a_relay_delaying_the_opening_only_moves_the_cap_later(self):
+        """The bound is taken on the server's own clock at the opening's
+        arrival: a relay holding every line 40 s moves it later, never
+        before the true reboot."""
+        w = reboot_ride("reboot", 700, at=500, up={"delay_s": 40})
+        st, old, new = rebooted(w)
+        self.assertGreater(new.created, at_us(700))        # precondition
+        self.assertLessEqual(at_us(500), old.reboot_end)
+        self.assertLessEqual(old.reboot_end, new.vs.open_arrival)
+        self.assertEqual(old.reboot_end, new.boot_hi)
+        self.assertLess(old.reboot_end, at_us(700))
+        rc = w.receipt("E1")
+        self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])
+
+    def test_R185_drift_at_the_policy_bound(self):
+        """+-500 ppm (the policy's drift bound): never before the reboot.
+        The slack above it is the opening's signing-to-arrival time (the
+        open request and the object transfer) plus under one tick: 25.5 s
+        at +500 ppm and 27.5 s at -500 ppm, measured 2026-12-02."""
+        slack = 30 * US
+        for ppm in (500, -500):
+            with self.subTest(ppm=ppm):
+                w = reboot_ride("reboot", 700, at=500, ppm=ppm)
+                st, old, new = rebooted(w)
+                self.assertGreater(new.created, at_us(700))  # precondition
+                self.assertLessEqual(at_us(500), old.reboot_end)
+                self.assertLessEqual(old.reboot_end, at_us(500) + slack)
+                self.assertTrue(w.receipt("E1")["eligibility"]["eligible"])
 
 
 class TestFixRound8BoundsLatched(Base):

@@ -476,6 +476,29 @@ class TestTimeMapping(unittest.TestCase):
         self.assertEqual(out[0].result, ver.VERIFIED)
         self.assertFalse(s.clock_fault)
 
+    def test_R185_boot_hi_is_the_opening_bracket_at_tick_zero(self):
+        """R185: the boot began no later than the opening's arrival less
+        its signed tick's span, plus the drift bound over that span."""
+        from types import SimpleNamespace
+        for carriage, us_per_tick in ((ver.ANT, 2_000_000),
+                                      (ver.BLE, 1_000_000)):
+            with self.subTest(us_per_tick=us_per_tick):
+                s = session(carriage=carriage)
+                self.assertIsNone(s.boot_hi())
+                s.opening = SimpleNamespace(
+                    manifest=SimpleNamespace(tick=150))
+                s.open_arrival = T0
+                d = 150 * us_per_tick
+                widen = -(-d * 500 // 10 ** 6)          # 500 ppm, rounded up
+                self.assertEqual(widen, d // 2000)
+                self.assertEqual(s.mapping.widen(d), widen)
+                self.assertEqual(s.boot_hi(), T0 - d + widen)
+                # The sound bound: a device running 500 ppm fast that
+                # counted exactly d by T0 booted at T0 - d / (1 + 500e-6),
+                # no later than boot_hi.
+                self.assertLessEqual(T0 - d * 10 ** 6 // (10 ** 6 + 500),
+                                     s.boot_hi())
+
     def test_a_notice_effective_tick_never_bounds_the_mapping(self):
         s = session(start_verified=False, any_checkpoint=False)
         s.set_d_hi(T0, 1000 * 128)
