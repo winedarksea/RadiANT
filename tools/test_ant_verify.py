@@ -1554,5 +1554,65 @@ class TestAttestationNeedsFreshEvidence(unittest.TestCase):
         self.assertEqual(v.reason(), ant_verify.REASON_NO_TIER_I)
 
 
+@unittest.skipIf(ant_verify is None, "pyusb is not installed")
+class TestTierIIOnlySender(unittest.TestCase):
+    """A sender with Tier I off: under --attest-window the verdict is judged
+    on Tier II alone, as radiant_sec_compat_stream_verdict()'s Tier II-only
+    branch. Without the window, or once a Tier I page was seen, it is not."""
+
+    N = 8
+    PERIOD_S = 8192 / 32768
+
+    def verifier(self, window: int | None) -> "ant_verify.CompatVerifier":
+        return ant_verify.CompatVerifier(COMPAT_ROOT, COMPAT_EPOCH,
+                                         COMPAT_DEVNUM, window=window,
+                                         period_s=self.PERIOD_S)
+
+    def send_window(self, v, index: int, t: float) -> str:
+        msgs = [bytes([0x04, i, index & 0xFF, 0, 0, 0, 0, 0])
+                for i in range(self.N - 1)]
+        k_auth = ant_verify.rc.derive_keys(
+            COMPAT_ROOT, COMPAT_EPOCH, COMPAT_DEVNUM)[ant_verify.rc.LABEL_AUTH]
+        tag = ant_verify.rc.compat_tier2_tag(k_auth, COMPAT_EPOCH,
+                                             COMPAT_DEVNUM, index, msgs)
+        for m in msgs:
+            v.feed(m, t)
+        return v.feed(ap.encode_compat_attest_tier2(index, tag), t)
+
+    def horizon(self) -> float:
+        return ant_verify.STALE_INTERVALS * self.N * self.PERIOD_S
+
+    def test_with_the_window_tier_ii_freshness_alone_decides(self):
+        v = self.verifier(self.N)
+        self.assertEqual(v.reason(1.0), ant_verify.REASON_NO_TIER_II)
+        self.assertEqual(self.send_window(v, 0, 1.0),
+                         ant_verify.ATTEST_VERIFIED)
+        self.assertEqual(v.verdict(1.0 + self.horizon() - 0.01),
+                         ant_verify.ATTEST_VERIFIED)
+        self.assertIsNone(v.reason(1.0 + self.horizon() - 0.01))
+        self.assertEqual(v.verdict(1.0 + self.horizon()),
+                         ant_verify.ATTEST_UNVERIFIED)
+        self.assertEqual(v.reason(1.0 + self.horizon()),
+                         ant_verify.REASON_STALE)
+
+    def test_without_the_window_it_stays_no_tier_i(self):
+        v = self.verifier(None)
+        self.send_window(v, 0, 1.0)
+        self.assertEqual(v.verdict(1.0), ant_verify.ATTEST_UNVERIFIED)
+        self.assertEqual(v.reason(1.0), ant_verify.REASON_NO_TIER_I)
+
+    def test_once_a_tier_i_page_was_seen_tier_i_freshness_applies(self):
+        v = self.verifier(self.N)
+        tag = ant_verify.rc.compat_tier1_tag(v.k_auth, COMPAT_EPOCH,
+                                             COMPAT_DEVNUM, 0)
+        v.feed(ap.encode_compat_attest_tier1(0, tag), 0.0)
+        v.pending = []
+        late = 2 * v.interval_s + 1.0      # Tier I is stale by now
+        self.assertEqual(self.send_window(v, 0, late),
+                         ant_verify.ATTEST_VERIFIED)
+        self.assertEqual(v.verdict(late), ant_verify.ATTEST_UNVERIFIED)
+        self.assertEqual(v.reason(late), ant_verify.REASON_STALE)
+
+
 if __name__ == "__main__":
     unittest.main()
