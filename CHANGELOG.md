@@ -83,6 +83,15 @@ reads.
 
 ### Fixed
 
+- **Security: `decode_pcap.py` no longer prints keys.** The default and `-o`
+  text exports showed every byte of network keys, encryption keys, the RNG
+  seed, NVM crypto keys, RadiANT root keys and the pairing private scalar.
+  Key bytes are now `..` in both directions, by the firmware trace's and the
+  shim's rule (new `tools/ant_key_msgs.py`, pinned to both C tables by a
+  test). Frames recovered at EOF, or found inside a corrupt key frame, show
+  only name and length. `--raw` is the explicit unredacted mode: it warns on
+  stderr and its output starts with a `# SENSITIVE` line.
+
 - **Matter reachability no longer flips at random.** A STALE sample set
   `Reachable` false, and the rules engine's Worn/Active=0 sample at the same
   edge set it straight back to true.
