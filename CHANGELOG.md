@@ -105,6 +105,19 @@ reads.
   must also have verified; a Tier II-only sender is judged on a window
   verified within 2 x N periods instead. Before, a run passed on stale or
   Tier I-only evidence. The summary gains `fresh`, `reason` and `sender`.
+
+- **A host tool that dies mid-frame no longer swallows the next tool's first
+  command.** A partial host frame is now dropped when the host has been silent
+  for more than 20 ms and then sends a SYNC, on every transport (legacy USB,
+  USB_NEXT, UART); the silence is stamped as each chunk is handled, so a busy
+  bridge or USB backpressure cannot fake it, and the SYNC condition keeps a
+  stalled CPU from cutting a frame. The dropped frame counts once in
+  0xF6 `host_desync`. `CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS` (default 20, 0
+  turns it off). A host that splits one frame across writes must keep the
+  pieces under 20 ms apart. `tools/bench_midframe_reopen.py` on the Pro Micro,
+  frame cut inside the payload: 0/50 answered before at 2-4 bytes, 50/50 after
+  at 2-6 bytes.
+
 - **Matter reachability no longer flips at random.** A STALE sample set
   `Reachable` false, and the rules engine's Worn/Active=0 sample at the same
   edge set it straight back to true.
