@@ -8,7 +8,7 @@ for a required board image and pass a count-based check. Here that case, an
 extra file, a missing row and a bad sum each run against fake download
 directories laid out the way download-artifact (merge-multiple off) writes
 them, and the real release.yml is parsed so the expected set tracks the
-matrix rather than a list in this file.
+shipping jobs rather than a list in this file.
 
 Here rather than beside the script because host-tests runs
 `python -m unittest discover -s tools -p "test_*.py"`.
@@ -16,6 +16,7 @@ Here rather than beside the script because host-tests runs
 
 import hashlib
 import io
+import re
 import sys
 import tempfile
 import unittest
@@ -32,24 +33,18 @@ WORKFLOW = REPO / ".github" / "workflows" / "release.yml"
 MINI = """\
 name: x
 jobs:
+  ship-a:
+    env:
+      ARTIFACT: a.uf2
+      ASSERT_CONFIG: |
+        CONFIG_X=y
   build-core:
-    strategy:
-      matrix:
-        include:
-          - name: "a"
-            artifact: a.uf2
-            release: true
-            assert_config: |
-              # release: true inside a block scalar is not a key
-              CONFIG_X=y
-          - name: "b, not shipped"
-            artifact: b.uf2
-          - name: "c"
-            board: foo
-            artifact: "c.zip"
-            release: true
-    steps:
-      - run: true
+    env:
+      ARTIFACT: b.uf2
+  ship-c:
+    env:
+      BOARD: foo
+      ARTIFACT: "c.zip"
   publish:
     steps:
       - run: true
@@ -73,7 +68,7 @@ def make_artifact(root, name, data=None, files=None):
 
 
 class ParseTest(unittest.TestCase):
-    def test_real_workflow_has_the_six_shipping_rows(self):
+    def test_real_workflow_has_the_six_shipping_jobs(self):
         names = cra.release_artifacts(WORKFLOW.read_text(encoding="utf-8"))
         self.assertEqual(names, [
             "radiant_dongle.uf2",
@@ -84,18 +79,25 @@ class ParseTest(unittest.TestCase):
             "radiant_dongle_promicro_security.uf2",
         ])
 
+    def test_publisher_downloads_only_the_shipping_job_outputs(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        shipping_jobs = set(cra.shipping_jobs(workflow))
+        publish = workflow.split("\n  publish:\n", 1)[1].split("\n  honest-corpus:\n", 1)[0]
+        dependencies = set(re.findall(r"^      - (ship-[\w-]+)$", publish, re.M))
+        sources = re.findall(r"\$\{\{ needs\.([\w-]+)\.outputs\.artifact-id \}\}", publish)
+        self.assertEqual(dependencies, shipping_jobs)
+        self.assertCountEqual(sources, shipping_jobs)
+        download = publish.split("uses: actions/download-artifact@", 1)[1]
+        download = download.split("\n      - ", 1)[0]
+        self.assertIn("artifact-ids: ${{ steps.shipping.outputs.artifact-ids }}", download)
+        self.assertNotRegex(download, r"(?m)^          (name|pattern):")
+
     def test_mini(self):
         self.assertEqual(cra.release_artifacts(MINI), ["a.uf2", "c.zip"])
 
-    def test_release_row_without_artifact(self):
-        bad = MINI.replace('            artifact: "c.zip"\n', "")
-        with self.assertRaisesRegex(cra.CheckError, "has no artifact"):
-            cra.release_artifacts(bad)
-
-    def test_release_not_true(self):
-        bad = MINI.replace("            artifact: a.uf2\n            release: true",
-                           "            artifact: a.uf2\n            release: yes")
-        with self.assertRaisesRegex(cra.CheckError, "release must be"):
+    def test_shipping_job_without_artifact(self):
+        bad = MINI.replace('      ARTIFACT: "c.zip"\n', "")
+        with self.assertRaisesRegex(cra.CheckError, "expected exactly one ARTIFACT"):
             cra.release_artifacts(bad)
 
     def test_duplicate_name(self):
@@ -108,22 +110,15 @@ class ParseTest(unittest.TestCase):
         with self.assertRaisesRegex(cra.CheckError, "plain file name"):
             cra.release_artifacts(bad)
 
-    def test_release_row_outside_build_core_fails_the_cross_check(self):
-        bad = MINI.replace("  publish:\n",
-                           "  other:\n    strategy:\n      matrix:\n        include:\n"
-                           "          - artifact: d.uf2\n            release: true\n"
-                           "  publish:\n")
-        with self.assertRaisesRegex(cra.CheckError, "3 `release: true` line"):
+    def test_shipping_job_with_two_artifact_settings(self):
+        bad = MINI.replace('      ARTIFACT: "c.zip"\n',
+                           '      ARTIFACT: "c.zip"\n      ARTIFACT: d.uf2\n')
+        with self.assertRaisesRegex(cra.CheckError, "expected exactly one ARTIFACT"):
             cra.release_artifacts(bad)
 
-    def test_layout_the_parser_misses_fails_rather_than_shrinking(self):
-        # A row written flow-style is valid YAML the line parser does not
-        # read; the whole-file count catches it.
-        bad = MINI.replace("          - name: \"b, not shipped\"\n            artifact: b.uf2\n",
-                           "          - {name: b, artifact: b.uf2,\n"
-                           "            release: true}\n")
-        with self.assertRaises(cra.CheckError):
-            cra.release_artifacts(bad)
+    def test_no_shipping_jobs(self):
+        with self.assertRaisesRegex(cra.CheckError, "no shipping jobs"):
+            cra.release_artifacts(MINI.replace("ship-", "build-"))
 
 
 class VerifyTest(unittest.TestCase):

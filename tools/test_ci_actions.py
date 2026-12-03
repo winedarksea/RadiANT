@@ -367,7 +367,7 @@ class TheWorkflowsThemselvesAreWellFormed(unittest.TestCase):
                     continue
                 indent = None
             stripped = line.strip()
-            if stripped.startswith("assert_") and stripped.endswith(": |"):
+            if stripped.lower().startswith("assert_") and stripped.endswith(": |"):
                 indent = len(line) - len(line.lstrip())
 
     def test_no_assertion_omits_kconfigs_leading_hash(self):
@@ -495,7 +495,7 @@ class TheWorkflowsThemselvesAreWellFormed(unittest.TestCase):
         i = 0
         while i < len(body):
             ln = body[i]
-            if ln.rstrip() == "    steps:":
+            if re.fullmatch(r"    steps:(?: &\S+)?", ln.rstrip()):
                 in_steps = True
                 i += 1
                 continue
@@ -642,7 +642,7 @@ class TheWorkflowsThemselvesAreWellFormed(unittest.TestCase):
                 if key.startswith("cache"):
                     offenders.append(f"{self.where(step)}: with {key}:")
         self.assertEqual(offenders, [],
-                         "build-core cuts the shipping images and must not "
+                         "The shared shipping build steps must not "
                          "restore what master CI runs wrote:\n  "
                          + "\n  ".join(offenders))
 

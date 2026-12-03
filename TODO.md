@@ -853,14 +853,10 @@ group.
   and page-84 temperature/humidity/pressure): their old records stay as
   unreachable orphans until the bridge fills. Owner call whether to add a
   legacy-ID migration.
-- [ ] **Release: any job in the tag run can replace a `release-*` artifact**
-  (widens the known residual under Owner steps). Artifacts are matched by name
-  and checked only against the sidecar inside the same artifact, and 35 of the
-  40 build jobs do not ship (the Matter and TI rows have the largest
-  third-party surface). Fix: each shipping row exports its sha256 or
-  `artifact-id` as a job output, `publish` compares against
-  `needs.<job>.outputs`, and the six shipping rows move into a job of their
-  own.
+- [x] **Release: tie published firmware to the six shipping build jobs.**
+  Each shipping job exports its upload's artifact ID. The publisher requires
+  all six IDs and downloads those exact uploads before checking the images
+  and their SHA-256 sidecars.
 - [ ] **Release: a published release can be replaced, and nothing ties a tag to
   master.** `softprops/action-gh-release` is used without
   `overwrite_files: false` (its default overwrites), `publish` has no
