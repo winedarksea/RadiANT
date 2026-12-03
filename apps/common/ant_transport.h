@@ -25,8 +25,8 @@
  *
  * The names below are the ones usb_ant_class.c already exported, kept exactly
  * as they were so that file did not have to be touched to gain a sibling -
- * all but ant_transport_session() and ant_transport_tx_fence(), added later,
- * which every one of the three defines.
+ * all but ant_transport_rx_boundary() and ant_transport_tx_fence(), added
+ * later, which every one of the three defines.
  */
 
 #ifndef ANT_TRANSPORT_H_
@@ -101,31 +101,48 @@ int ant_transport_tx_fence(k_timeout_t timeout);
 void usb_ant_resume_rx(void);
 
 /**
- * The host session counter, and where in the byte stream the current session
- * began. The bridge resets its parser at exactly that byte.
+ * The parser-boundary counter, and where in the byte stream the latest
+ * boundary lies. The bridge resets its parser at exactly that byte.
  *
- * The one name here that usb_ant_class.c did not already export. A USB host
- * that resets the bus mid-frame - a port reset, a re-plug the device survives
- * on its own power, a driver reload - starts its new session with a fresh
- * frame, but the bridge's parser is still half way through the old one and
- * would eat the new session's first command as the tail of it. The counter
- * is how the bridge learns that a boundary happened without the transport
- * reaching into the parser or the ring buffer from its own callback context.
+ * A boundary is any point where the host's previous frame, if unfinished,
+ * can no longer be finished, and the next byte starts a fresh one. Two
+ * kinds are published through this one counter (apps/common/ant_rx_boundary.h
+ * holds the shared state and the rules):
  *
- * Returns the session counter. Starts at 0 and only its changes mean
- * anything; it wraps after 2^32 configurations, which a host will not reach.
+ *   session  A USB host that resets the bus mid-frame - a port reset, a
+ *            re-plug the device survives on its own power, a driver reload -
+ *            starts its new session with a fresh frame. USB transports only.
+ *   gap      No host byte for more than CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS
+ *            (0 disables). A host program that dies mid-frame and the next
+ *            one that opens the port share one USB session (Windows does
+ *            not reset the device on reopen) or one UART line, so only the
+ *            silence between them marks the cut. Every transport. The
+ *            silence is measured from each chunk's receipt and from each
+ *            re-arm of reception, never from when the bridge gets the bytes,
+ *            so a busy bridge or a backpressured transport cannot fake one.
  *
- * *rx_boundary receives the session's first byte as a position in the
- * stream: the number of bytes the transport had put into ant_rx_ring_buf, in
- * total since boot, when the session began - so the byte the bridge gets
- * with that index (counting its own gets from 0 at boot, the same way) is
- * the session's first. Both counts are uint32_t and wrap; compare them by
+ * Without the reset the bridge's parser, still half way through the old
+ * frame, would eat the new frame's first bytes - typically the next tool's
+ * RESET_SYSTEM - as the tail of the old one. The counter is how the bridge
+ * learns of a boundary without the transport reaching into the parser or the
+ * ring buffer from its own callback context.
+ *
+ * Returns the counter. Starts at 0 and only its changes mean anything; it
+ * wraps, which is harmless because only inequality is tested.
+ *
+ * *rx_boundary receives the boundary as a position in the stream: the
+ * number of bytes the transport had put into ant_rx_ring_buf, in total since
+ * boot, when the boundary happened - so the byte the bridge gets with that
+ * index (counting its own gets from 0 at boot, the same way) is the first of
+ * the fresh frame. Both counts are uint32_t and wrap; compare them by
  * difference, never by magnitude. The transport stores the boundary BEFORE
  * it bumps the counter, and this reads the counter first, so a caller that
- * sees a new counter value always gets a boundary at least that new.
+ * sees a new counter value always gets a boundary at least that new. Only
+ * the latest boundary is held: two published before the bridge reaches the
+ * first collapse into the later one.
  *
- * When it bumps, per stack - not "every SET_CONFIGURATION", which is true of
- * neither in full:
+ * When a session boundary is published, per stack - not "every
+ * SET_CONFIGURATION", which is true of neither in full:
  *
  *   usb_ant_class.c       every SET_CONFIGURATION, including a repeat of the
  *                         current value and SET_CONFIGURATION(0): Zephyr's
@@ -138,11 +155,11 @@ void usb_ant_resume_rx(void);
  *                         bump. A bus reset still does: USBD drops back to
  *                         configuration 0 on reset, so the host's next
  *                         SET_CONFIGURATION is a change.
+ *   ant_uart_transport.c  never: a UART has no bus reset. Gap boundaries
+ *                         only.
  *
- * Never on resume, on either: that is the same session continuing. A
- * transport with no bus reset (a UART) returns a constant counter and a
- * boundary of 0.
+ * Never on resume, on either USB stack: that is the same session continuing.
  */
-uint32_t ant_transport_session(uint32_t *rx_boundary);
+uint32_t ant_transport_rx_boundary(uint32_t *rx_boundary);
 
 #endif /* ANT_TRANSPORT_H_ */

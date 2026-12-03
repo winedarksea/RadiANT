@@ -108,16 +108,6 @@ Checks and decisions left over from work that has otherwise landed.
   Nordic's ESB timeslot code.
 - [ ] **Hardware test round on a Mac.** Most host testing runs on Windows here
   and Linux (Bluefin); repeat the device tests from macOS.
-- [ ] **Windows: a host tool that dies mid-frame swallowing the next tool's
-  first command** (low, firmware). Re-tested 2026-11-25
-  (`tools/bench_midframe_reopen.py`,
-  `archive/benchmarks/2026-11-25-release-1.3.0/`): a stale frame cut at its
-  checksum byte is fixed by the `0xA4` resync (1.3.0 10/10, v1.2.0 0/10), but
-  one cut inside the payload (4 bytes, LEN 2) still swallows the next command
-  on both (0/10). The host parser has no inter-byte timeout; a stale partial
-  frame should be dropped after a gap (a few ms at USB rates). Still a
-  CHANGELOG known issue. Not measured: whether the command after the
-  swallowed one is answered.
 
 # Matter bridge
 
