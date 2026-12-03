@@ -9,6 +9,15 @@
  * apps/trainer and apps/power_meter: the kernel's uptime, which on the nRF
  * targets is the low-frequency timer, scaled to 32,768 Hz.
  *
+ * It starts at 0 on every boot, which the race server relies on (12.1.8,
+ * R185: a later boot's opening tick bounds when the earlier boot ended).
+ * No rebase is needed here: the kernel's tick count is zeroed RAM
+ * (kernel/timeout.c curr_tick), the nRF52 RTC driver clears the RTC at init
+ * (drivers/timer/nrf_rtc_timer.c), and the nRF54L GRTC driver, whose
+ * SYSCOUNTER software does not clear, takes its value at init as zero
+ * (drivers/timer/nrf_grtc_timer.c; include/zephyr/drivers/timer/
+ * nrf_grtc_timer.h: "the system tick starts counting from zero").
+ *
  * The conversion scales the ABSOLUTE count, never a difference, so the
  * differences of successive readings telescope: no rounding accumulates
  * however many updates are taken. Exact (a plain copy) where the kernel
