@@ -99,7 +99,18 @@ public:
 	static constexpr uint8_t kDefaultDynamicEndpointVersion = 3;
 	static constexpr uint8_t kNodeLabelSize = 32;
 	static constexpr uint8_t kUniqueIDSize = chip::DeviceLayer::ConfigurationManager::kMaxUniqueIDLength;
-	static constexpr uint8_t kDescriptorAttributeArraySize = 254;
+	/*
+	 * RadiANT: upstream's 254, capped at ATTRIBUTE_LARGEST (the generated
+	 * endpoint_config.h). emberAfSetDynamicEndpoint() refuses any dynamic
+	 * attribute declared larger than the ember IO buffer, which is sized from
+	 * ATTRIBUTE_LARGEST, so with a fixed 254 every bridged endpoint failed
+	 * ("Attribute size 254 exceeds max size 66", cluster 0x001D) once the
+	 * 2026-12-02 ZAP regeneration dropped ATTRIBUTE_LARGEST from 259 to 66.
+	 * For these list attributes the size is only that check: the Descriptor
+	 * cluster encodes them from endpoint metadata, never through the buffer.
+	 * bridge_core_asserts.cpp holds every dynamic attribute to the buffer.
+	 */
+	static constexpr uint8_t kDescriptorAttributeArraySize = (ATTRIBUTE_LARGEST < 254) ? ATTRIBUTE_LARGEST : 254;
 
 	explicit MatterBridgedDevice(const char *uniqueID, const char *nodeLabel)
 	{
