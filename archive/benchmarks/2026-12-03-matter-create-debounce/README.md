@@ -1,4 +1,8 @@
-# Matter confirm-before-create: on-air bench (2026-12-03), INCONCLUSIVE
+# Matter confirm-before-create: on-air bench (2026-12-03)
+
+**Rerun in the evening: PASS** (see "Rerun" at the end). The morning run below
+was inconclusive, because no bridged endpoint was ever created. The cause was
+the 2026-12-02 ZAP regeneration, fixed in 44244664.
 
 On-target check of the confirm-before-create gate (merges dbf71eb0 and
 58e370fe) on the nRF54L15 DK, commissioned to a real controller. Connection
@@ -64,9 +68,66 @@ test". Next step: rerun with a working console and read the `endpoint`,
 
 - All CDC ports on the Windows host are in problem code 19 (registry
   configuration damaged): the L15 VCOMs COM3/COM4 and the TI COM10/COM11.
-  Needs an administrator to reinstall the devices. No L15 console this run.
+  Cause, found in the evening: the `usbser` service key
+  (`HKLM\SYSTEM\CurrentControlSet\Services\usbser`) is missing, probably
+  removed during the 2026-12-01 18:53 `pnputil /delete-driver /force`
+  cleanup. Recreating it needs an administrator. No L15 console this run.
 - A stale SRP host keeps a node id unusable after an erase until its lease
   (7200 s) runs out. Use a fresh node id.
 
 The L15 was restored to apps/scale from a readback taken before the bench
 (`build/l15_restore_scale_1203/`, byte-identical on verify).
+
+## Rerun (evening): PASS
+
+**Console.** The CDC ports were still dead (cause: the `usbser` service key
+is missing, see Bench faults), so the log went over J-Link RTT instead. The
+bench fragment added `CONFIG_USE_SEGGER_RTT=y`, `CONFIG_LOG_BACKEND_RTT=y`,
+an up buffer of 1024 and a down buffer of 16 (RAM 261 060 B, 99.59 %). The
+log was read from a guarded J-Link Commander session: `exec
+DisableAutoUpdateFW`, `SelectEmuBySN`, `exec SetRTTAddr <_SEGGER_RTT>`,
+`connect`, `sleep`, with a TCP reader on port 19021. JLinkRTTLogger and
+JLinkGDBServer connect without the guard: one of them dropped the probe into
+its bootloader (`PID_0101`), and it recovered by itself after 60 s.
+
+**Root cause of the empty bridge.** Every create failed with:
+
+    <err> chip: [DMG]Attribute size 254 exceeds max size 66, (attrId=0x0000_0000, clusterId=0x0000_001D)
+    <err> app: Failed to add dynamic endpoint: Internal error!
+    <err> app: matter: AddBridgedDevices failed for 872fb6a1e71cd0f500: ac
+
+`emberAfSetDynamicEndpoint()` refuses a dynamic attribute larger than the
+ember IO buffer, which is sized from the generated `ATTRIBUTE_LARGEST`.
+f9b15e88 regenerated the ZAP for the Discovery switch and dropped that value
+from 259 to 66, while `kDescriptorAttributeArraySize` stayed at 254. Each
+retry also used up an endpoint id: the first endpoint that succeeded was 2591.
+
+**Fix (44244664).** Cap the Descriptor list size at `ATTRIBUTE_LARGEST`.
+Static-assert that every dynamic attribute fits the buffer. Do not advance
+the endpoint id after a hard create failure.
+
+Image: `build/bm_rtt` (bench_rtt.conf: window 600 s, INF logs, prox bin 0,
+RTT). Erased, commissioned as node 0x56 on the first try (0x55's SRP record
+was still live), Discovery switch on, strap bound. Strap
+#21101 with page 84 at 150, 830 and 860 s; sim t=0 is 16:37:18.
+
+| Step | Observed | Verdict |
+|---|---|---|
+| Derived outputs created | strap At Rest/Zone 2/Zone 3/Worn/Active = 2591-2595, ambient trainer #52233 Worn/Active = 2596/2597; read by the controller with labels, Reachable, occupancy values | **PASS** |
+| One page-84 frame (150 s) creates nothing | no temperature/humidity endpoint | **PASS** |
+| Frame at 830 s (680 s after the first) creates nothing | no endpoint: the window had expired | **PASS** |
+| Frame at 860 s (30 s later) creates temperature + humidity | `endpoint 8 ... cluster 0x0402`, `endpoint 9 ... 0x0405`, CHIP 2598 = 2150 (21.50 °C), 2599 = 4500 (45.00 %) at device 01:04:33.8 | **PASS** |
+| Restart (reflash without erase, 44244664 image) | all 9 restored, the 7 occupancy endpoints adopted on the same ids; 2598/2599 read Null until page 84 is heard | **PASS** |
+
+Timing argument for the 860 s row. Strap Worn first went to 1 at device
+00:50:20.1, which cannot be earlier than sim t=0 plus the 2 s WORN dwell
+(16:37:20). The create at 01:04:33.8 is therefore at 16:51:33.7 or later:
+at least 25 s after the 830 s frame (16:51:08), and the 860 s frame
+(16:51:38) is the only later one.
+
+Not exercised on air: the endpoint-id fix itself. That needs a create that
+fails persistently; it is covered by code reading only.
+
+Restore: apps/scale from the same readback. The verify readback differs
+from it only in 188 bytes at 0x178200-0x178B4F (the settings area, written
+by the scale app after boot). RTT log: `build/l15_rtt_1203_fix.log`.

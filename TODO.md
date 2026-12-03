@@ -850,7 +850,9 @@ group.
   `radiant_matter_set_create_after(1)` is the old behaviour. Stops a one-off
   frame, not a persistent transmitter. Not covered: a derived announce caused
   by a stray frame on a bound source (rules-engine input filtering, not this
-  table). **Still open:** the CHIP-side
+  table). On-air PASS 2026-12-03 evening, after 44244664 fixed the empty
+  bridge (Descriptor list size vs the regenerated `ATTRIBUTE_LARGEST`):
+  `archive/benchmarks/2026-12-03-matter-create-debounce/`. **Still open:** the CHIP-side
   wiring in `ant_bridge.cpp` (`RetireRestored()`, the collector and the
   duplicate retirement against BridgeManager) has no native_sim test
   (compile-checked only); an on-air Matter check (fill 16, replace a sensor,
