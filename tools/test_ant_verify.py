@@ -1641,6 +1641,69 @@ class TestFreshnessIsJudgedAtTheEndOfTheRun(unittest.TestCase):
 
 
 @unittest.skipIf(ant_verify is None, "pyusb is not installed")
+class TestAttestIntervalMustBePositive(unittest.TestCase):
+
+    def test_zero_and_negative_are_refused(self):
+        for value in ("0", "-5"):
+            with self.subTest(value=value), \
+                    contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as caught:
+                run_main(*COMPAT_KEY_ARGS, "--attest-interval", value,
+                         path=COMPAT_HR)
+            self.assertEqual(caught.exception.code, 2)
+
+
+@unittest.skipIf(ant_verify is None, "pyusb is not installed")
+class TestNoExtendedIdIsNamed(unittest.TestCase):
+    """A keyed wildcard on a receiver that never sends the channel id says
+    so plainly, and still keeps every payload out of the analysis."""
+
+    def summary(self, fields):
+        v = ant_verify.CompatVerifier(COMPAT_ROOT, COMPAT_EPOCH, None)
+        analyzer = ant_verify.ChannelAnalyzer(
+            "heart_rate", ap.HRM_DEVICE_TYPE, 8070, None, None, 2.105,
+            compat=v)
+        data = ap.encode_hr_default(event_time=0, beat_count=0,
+                                    computed_hr=120, toggle=False)
+        for i in range(8):
+            analyzer.feed(i * 0.25, data, fields)
+        self.assertEqual(sum(analyzer.pages.values()), 0)
+        return analyzer.summary(100.0, 10.0, None)
+
+    def test_the_check_and_the_report_name_the_missing_channel_id(self):
+        summary = self.summary({"rssi_dbm": -60})
+        self.assertEqual(summary["attestation"]["sender"]["no_channel_id"], 8)
+        self.assertIn(ant_verify.NO_CHANNEL_ID_TEXT,
+                      attestation_check(summary)["detail"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ant_verify.report({"channels": [summary]})
+        self.assertIn(ant_verify.NO_CHANNEL_ID_TEXT, out.getvalue())
+
+    def test_a_wrong_device_type_is_not_called_a_missing_id(self):
+        summary = self.summary({"device_number": 7,
+                                "device_type": ap.BPWR_DEVICE_TYPE})
+        self.assertEqual(summary["attestation"]["sender"]["no_channel_id"], 0)
+        self.assertNotIn(ant_verify.NO_CHANNEL_ID_TEXT,
+                         attestation_check(summary)["detail"])
+
+    def test_a_refused_extended_messages_command_warns(self):
+        class Dev:
+            def write(self, *_):
+                pass
+
+        class Refuses:
+            def next_frame(self, deadline):
+                return (ant_verify.MESG_RESPONSE_EVENT_ID,
+                        bytes([0, ant_verify.MESG_ANTLIB_CONFIG_ID, 0x28]))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ok = ant_verify.enable_extended_messages(Dev(), Refuses())
+        self.assertFalse(ok)
+        self.assertIn("sender", out.getvalue())
+
+
+@unittest.skipIf(ant_verify is None, "pyusb is not installed")
 class TestTierIIOnlySender(unittest.TestCase):
     """A sender with Tier I off: under --attest-window the verdict is judged
     on Tier II alone, as radiant_sec_compat_stream_verdict()'s Tier II-only

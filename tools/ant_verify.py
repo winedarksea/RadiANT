@@ -158,6 +158,13 @@ REASON_NO_TIER_I = "no tier I"
 REASON_STALE = "stale"
 REASON_NO_TIER_II = "tier II never verified"
 
+#: A keyed wildcard whose every payload arrived without the extended channel
+#: id: the receiver is not sending it (or refused LIB_CONFIG), so no sender
+#: can ever be resolved. Said plainly, since "never resolved" alone reads
+#: like a quiet sensor.
+NO_CHANNEL_ID_TEXT = ("receiver delivered no extended channel id (sender "
+                      "unresolvable)")
+
 # A 0x60 node's descriptor authentication frame (docs/radiant-telemetry.md
 # section 6), judged only when the node announces X_CONF or X_AUTH. "no key"
 # is this run having nothing to check with, the same distinction CLEAR draws
@@ -240,6 +247,8 @@ class CompatVerifier:
         # Payloads a keyed wildcard could not attribute to a sender (no
         # extended channel id, or the wrong device type): not accepted.
         self.unattributed = 0
+        # The part of `unattributed` that carried no channel id at all.
+        self.no_channel_id = 0
         # Payloads from a second sender after the bind: the wildcard
         # reacquired another sensor. Fatal to the verdict.
         self.sender_changes = 0
@@ -628,6 +637,7 @@ class CompatVerifier:
                 "wildcard": self.wildcard,
                 "device_number": self.devnum,
                 "unattributed": self.unattributed,
+                "no_channel_id": self.no_channel_id,
                 "changes": self.sender_changes,
                 "other_senders": sorted(self.other_senders),
             },
@@ -674,6 +684,37 @@ class CompatVerifier:
                 "unverified": self.announce_unverified,
             },
         }
+
+
+def no_channel_id_at_all(attestation: dict) -> bool:
+    """A keyed wildcard that never resolved because not one payload carried
+    the extended channel id (as opposed to a wrong device type)."""
+    sender = attestation.get("sender") or {}
+    return bool(sender.get("wildcard")
+                and sender.get("device_number") is None
+                and sender.get("unattributed")
+                and sender.get("no_channel_id") == sender.get("unattributed"))
+
+
+def enable_extended_messages(dev, reader) -> bool:
+    """0x6E LIB_CONFIG for every extended field; warns if refused.
+
+    0x80 ENABLE_CHANNEL_ID, 0x40 ENABLE_RSSI, 0x20 ENABLE_RX_TIMESTAMP.
+    Without the channel id, broadcasts arrive anonymous - and a keyed
+    wildcard can never learn its sender. The other two cost this project a
+    lot by not being asked for: RSSI tells a collision from a fade, and the
+    receive timestamp is the radio's own 32 kHz clock, the only one here
+    that isn't Windows'. Not worth aborting over - every measurement has a
+    host-clock fallback, and a keyed wildcard fails closed on its own.
+    """
+    ok = command(dev, reader, MESG_ANTLIB_CONFIG_ID,
+                 bytes([0x00, LIB_CONFIG_ALL_EXT_FIELDS]),
+                 "extended messages")
+    if not ok:
+        print("  ! receiver refused extended messages: broadcasts will "
+              "arrive without a channel id, so a --compat-key wildcard "
+              "channel cannot resolve its sender and will be UNVERIFIED")
+    return ok
 
 
 def reacquire_from_intervals(intervals: list[float],
@@ -991,9 +1032,12 @@ class ChannelAnalyzer:
         """
         compat = self.compat
         if compat.wildcard:
-            sender = (radio or {}).get("device_number")
-            if (not sender or (radio or {}).get("device_type")
-                    != (self.device_type & 0x7F)):
+            radio = radio or {}
+            if "device_number" not in radio:
+                compat.no_channel_id += 1
+            sender = radio.get("device_number")
+            if (not sender
+                    or radio.get("device_type") != (self.device_type & 0x7F)):
                 compat.unattributed += 1
                 return False
             if not compat.resolved:
@@ -1735,6 +1779,8 @@ class ChannelAnalyzer:
                      "; wildcard, sender never resolved")
             if sender["unattributed"]:
                 heard += f", {sender['unattributed']} unattributed"
+            if no_channel_id_at_all(attestation):
+                heard += f"; {NO_CHANNEL_ID_TEXT}"
             if sender["changes"]:
                 heard += (f", {sender['changes']} from other sender(s) "
                           + ", ".join(f"#{n}"
@@ -2436,6 +2482,8 @@ def report(result: dict) -> None:
                   + (f" - Tier I {rate * 100:.1f}% of delivered pages verified"
                      if rate is not None else " - no Tier I page delivered")
                   + f", {tier1['lost']} never arrived")
+            if no_channel_id_at_all(attestation):
+                print(f"  ! {NO_CHANNEL_ID_TEXT}")
             if attestation["tier_ii"]["verdict"] != ATTEST_CLEAR:
                 tier2 = attestation["tier_ii"]
                 print(f"  Tier II (N={tier2['window']}): "
@@ -2695,6 +2743,9 @@ def main() -> int:
     parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument("-q", "--quiet", action="store_true")
     args = parser.parse_args()
+    if not args.attest_interval > 0:
+        # NaN too: a horizon that compares false makes every page stale.
+        parser.error("--attest-interval must be a positive number of seconds")
 
     # How many channels: the most-repeated of the two arguments that can name
     # one. --profile alone (several sensor kinds, the Zwift shape) and
@@ -2847,14 +2898,7 @@ def main() -> int:
             print("  FAIL: no startup message after reset")
             return 1
 
-        # 0x80 ENABLE_CHANNEL_ID, 0x40 ENABLE_RSSI, 0x20 ENABLE_RX_TIMESTAMP.
-        # Without the channel id, broadcasts arrive anonymous. The other two
-        # cost this project a lot by not being asked for: RSSI tells a
-        # collision from a fade, and the receive timestamp is the radio's own
-        # 32 kHz clock, the only one here that isn't Windows'. Not worth
-        # aborting over - every measurement has a host-clock fallback.
-        command(dev, reader, MESG_ANTLIB_CONFIG_ID,
-                bytes([0x00, LIB_CONFIG_ALL_EXT_FIELDS]), "extended messages")
+        enable_extended_messages(dev, reader)
         if not command(dev, reader, MESG_NETWORK_KEY_ID,
                        bytes([ap.ANT_PLUS_NETWORK_NUM]) + ANT_PLUS_KEY,
                        "ANT+ network key"):
