@@ -254,7 +254,9 @@ class TheGapArm(unittest.TestCase):
         probe.close_device = lambda dev: None
         args = b.parse_args(["--partial-bytes", "4"])
         info = {}
-        with mock.patch.dict(sys.modules, {"ant_probe": probe}),                 mock.patch.object(b, "drain_stale", lambda dev, r: 0),                 mock.patch.object(b.time, "sleep") as slept:
+        with (mock.patch.dict(sys.modules, {"ant_probe": probe}),
+              mock.patch.object(b, "drain_stale", lambda dev, r: 0),
+              mock.patch.object(b.time, "sleep") as slept):
             rtt = b.request_capabilities(args, info, gap_ms=gap_ms)
         return writes, info, slept, rtt
 
