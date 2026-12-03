@@ -843,7 +843,14 @@ group.
   the same UniqueID (`Orphans::NextDuplicate`), which older builds stored on
   the mismatch path. Policy (`Orphans::Needed`/`PickOldest`/`NextDuplicate`)
   is in `bridge_storage_codec.h`, tested in `dongle_thread.matter_storage`.
-  **Still open:** the "seen N times" debounce (the spoof half). The CHIP-side
+  *Debounce half done 2026-12-03 (wip/matter-create-debounce):*
+  `endpoint_get_or_add()` creates a measured endpoint only on its second
+  sighting within 600 s (`create_confirmed()`, 8-slot candidate table, oldest
+  evicted); derived outputs exempt; the stale path only looks up;
+  `radiant_matter_set_create_after(1)` is the old behaviour. Stops a one-off
+  frame, not a persistent transmitter. Not covered: a derived announce caused
+  by a stray frame on a bound source (rules-engine input filtering, not this
+  table). **Still open:** the CHIP-side
   wiring in `ant_bridge.cpp` (`RetireRestored()`, the collector and the
   duplicate retirement against BridgeManager) has no native_sim test
   (compile-checked only); an on-air Matter check (fill 16, replace a sensor,

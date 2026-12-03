@@ -1391,6 +1391,24 @@ and a household with one strap and one trainer shows four entities in Home
 Assistant rather than sixteen — unchanged from the per-binding-kind version this
 replaces, because the *outcome* was never the problem.
 
+**A measured field gets its endpoint on its second sighting, not its first.**
+Common page 84 is decoded on every bound channel, so one stray or spoofed
+page-84 frame on a heart-rate strap's ID would otherwise add Temperature,
+Humidity and Pressure endpoints that persist in every controller and take
+slots in the 16-endpoint table. `radiant_matter.c` therefore creates a measured
+endpoint only once the same (source, field id, field type) has been heard
+twice, the second time no more than 600 s after the first (a longer gap starts
+the count again). ANT+ requires a common page at least once every 121
+messages, about 30 s on a 4 Hz channel and 240 s on a 0.5 Hz one, so a real
+page-84 sensor appears on its second page 84, and a main-page field such as a
+Tempe temperature one message later than before. A stale sample never creates
+or counts. Derived occupancy outputs are exempt: `radiant_rules.c` announces
+each one exactly once, and the rules engine filters its own inputs. **The
+limit:** this stops a one-off frame — noise, a stray from a sensor sharing the
+ID, a single injected frame. A transmitter that keeps sending page 84 on a
+bound ID is indistinguishable from a sensor and gets its endpoints.
+`radiant_matter_set_create_after(1)` restores first-sight creation.
+
 **A bridge carries no device provenance in Milestone 1.** A power meter or
 trainer with provenance (`docs/radiant-security.md` section 12) is bridged
 like any other: the bridge is a receiver, it neither verifies nor forwards the
