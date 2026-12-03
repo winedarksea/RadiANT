@@ -103,7 +103,9 @@ from 259 to 66, while `kDescriptorAttributeArraySize` stayed at 254. Each
 retry also used up an endpoint id: the first endpoint that succeeded was 2591.
 
 **Fix (44244664).** Cap the Descriptor list size at `ATTRIBUTE_LARGEST`.
-Static-assert that every dynamic attribute fits the buffer. Do not advance
+Static-assert the Descriptor lists and the two 32-byte strings (NodeLabel,
+UniqueID) against the buffer; the strings' assert is the one a ZAP shrink
+below 32 trips. Do not advance
 the endpoint id after a hard create failure.
 
 Image: `build/bm_rtt` (bench_rtt.conf: window 600 s, INF logs, prox bin 0,

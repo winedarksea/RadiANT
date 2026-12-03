@@ -1475,12 +1475,9 @@ ZTEST(radiant_matter, test_a_full_table_makes_a_new_key_wait_until_one_expires)
 	post_drain(&s);
 	zassert_not_null(radiant_matter_endpoint_for(1u, 0u, RADIANT_FIELD_TEMPERATURE));
 
-	/* The oldest junk key was the one evicted: heard again it is a first
-	 * sighting. (Its gap is past the window, so it would restart anyway;
-	 * this checks the stream did not take a still-live slot.) */
-	s = mk_at(2u, 0u, RADIANT_FIELD_HUMIDITY, 400, -1, t + 500u);
-	post_drain(&s);
-	zassert_is_null(radiant_matter_endpoint_for(2u, 0u, RADIANT_FIELD_HUMIDITY));
+	/* Which slot the stream took is not checked here: by now every junk key
+	 * has expired, so any of them restarts at 1 when heard again.
+	 * test_a_live_candidate_is_not_evicted covers the live-slot case. */
 }
 
 ZTEST(radiant_matter, test_a_live_candidate_is_not_evicted)
