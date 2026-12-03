@@ -463,17 +463,26 @@ Remove an item when it lands or when a later pass takes it.
 
 ### Phase B residue still open after the audit (pass 2 workstream 3)
 
-- [ ] **A power-cycle less than about 5 min before the gun costs
-  eligibility** (MEDIUM, honest cost). R155 caps the old session at the later
-  session's creation; it could use the new boot's signed tick zero instead.
-  Probes p85, p83.
+- [ ] **A power-cycle in about the last minute before the gun, or during
+  the race, can still cost eligibility** (honest cost; residual of R185).
+  R185 ends the old boot at the new boot's tick zero, but a power-cycle sends
+  no terminal notice, so the server reopens only at the old session's idle
+  end, up to about 315 s after the reboot, and coverage resumes at the new
+  session's first verified point some 35 s later. In the simulator a reboot
+  just after an echo is eligible 55 s before the gun and not 52 s before:
+  the race time uncovered then passes the 300 s R154 budget. Closing it needs an
+  earlier reopen trigger (for example, open a second session when the old
+  one misses an echo).
 - [ ] **The relay can postpone finality through the uncapped round-trip term
   `rt_us`** (LOW). Probes p88, p88b.
 - [ ] **A replayed genuine close of another session ends a pending fetch**
   (LOW, denial).
 - [ ] **A no-gun ride skips R154 coverage** (LOW; inconsistent with R121).
-- [ ] **A later-boot opening can shorten a latched life** (owner note; R155
-  read literally against R157).
+- [ ] **May a reboot proof change a final receipt?** (owner question; R155/
+  R185 against R157 and "a final receipt never changes"). The R185 cap must
+  shorten latched bounds, because the old session normally latches at its
+  idle end before the later opening verifies. Open: whether a later opening
+  that verifies after a receipt already went final may still change it.
 
 - [ ] **An up-link stall starting exactly at the finish window's start loses
   the stalled checkpoints** (F5 residue; honest cost, stays eligible with a
