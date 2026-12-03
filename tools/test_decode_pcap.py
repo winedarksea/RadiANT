@@ -553,10 +553,30 @@ REPO = Path(__file__).resolve().parent.parent
 
 def leaks(text):
     """Every run of two consecutive key bytes found in `text`, as hex in any
-    case: the decoded body, the raw URBs and the header all spell bytes so."""
+    case (the decoded body, the raw URBs and the header all spell bytes so),
+    and every single key byte the header spells as a field (``0xC8``)."""
     low = text.lower()
-    return sorted({KEY16[i:i + 2].hex() for i in range(len(KEY16) - 1)
-                   if KEY16[i:i + 2].hex() in low})
+    found = {KEY16[i:i + 2].hex() for i in range(len(KEY16) - 1)
+             if KEY16[i:i + 2].hex() in low}
+    found |= set(re.findall(r'0x(?:c[1-9a-f]|d0)(?![0-9a-f])', low))
+    return sorted(found)
+
+
+REDACTED_TAIL = '  ' + 'REDACTED' + '  ' + '[ambiguous: inside a corrupt key frame]'
+
+
+def lucky(key, inner_id, inner_body):
+    """A corrupt 0x7E carrying `key`'s first four bytes, then a frame that
+    checks by luck: `inner_id` with a body built from the rest of the key by
+    `inner_body`. Everything after the 0x7E is key bytes in reality, so no
+    output may depend on `key`."""
+    outer = bytes([0xA4, 0x05, aw.MESG_SET_ENCRYPT_KEY_ID, 0x00]) + key[:4]
+    chk = 0
+    for b in outer:
+        chk ^= b
+    assert chk != 0xA4, 'outer candidate must fail its checksum'
+    assert 0xA4 not in key
+    return outer + aw.frame(inner_id, inner_body(key[4:]))
 
 
 class KeyRedactionTests(unittest.TestCase):
@@ -631,14 +651,83 @@ class KeyRedactionTests(unittest.TestCase):
 
     def test_frame_inside_a_corrupt_key_candidate_is_not_printed(self):
         """The LUCKY case: the BROADCAST_DATA that checks by luck inside a
-        corrupt 0x7E is still counted, but only its name and length show."""
+        corrupt 0x7E shows neither name nor length (its id and length are
+        key bytes too) and is not counted. The real frame after it falls in
+        the same window: a LEN byte could have claimed it."""
         header, lines = self.decode(pcap(usb(LUCKY + PLAIN)))
         self.assertIn('bad_checksum_candidates=1', header)
-        self.assertEqual(lines, [
-            '     0.000  dev->host  BROADCAST_DATA len=2  ' + dp.AMBIGUOUS_MARK,
-            '     0.000  dev->host  RESPONSE_EVENT 004600'])
-        self.assertIn('ch=5: broadcasts=1', header)   # counting is unchanged
+        self.assertIn('ambiguous_messages=2', header)
+        self.assertEqual(lines, ['     0.000  dev->host' + REDACTED_TAIL] * 2)
+        self.assertNotIn('broadcasts=', header)
         self.assertEqual(leaks(header + '\n'.join(lines)), [])
+
+    def assert_key_independent(self, make):
+        """decode() of make(key) gives the same header and lines for two
+        different keys, and spells no byte of the 0xC1.. one."""
+        outs = []
+        for key in (KEY16, bytes(range(0x31, 0x41))):
+            header, lines = self.decode(make(key))
+            outs.append((header, lines))
+        self.assertEqual(outs[0], outs[1])
+        self.assertEqual(leaks(outs[0][0] + '\n'.join(outs[0][1])), [])
+        return outs[0]
+
+    def test_lucky_frames_leave_nothing_in_the_header(self):
+        """A frame that checks by luck inside a corrupt key frame feeds no
+        response count, period, FE-C ledger, broadcast count or slot timing."""
+        cases = {
+            'response': lambda k: pcap(usb(lucky(
+                k, aw.MESG_RESPONSE_EVENT_ID, lambda r: bytes([1]) + r[:2]))),
+            'event': lambda k: pcap(usb(lucky(
+                k, aw.MESG_RESPONSE_EVENT_ID,
+                lambda r: bytes([r[0], aw.MESG_EVENT_ID, r[1]])))),
+            'period': lambda k: pcap(
+                usb(lucky(k, aw.MESG_CHANNEL_MESG_PERIOD_ID,
+                          lambda r: bytes([1]) + r[:2]), endpoint=0x01),
+                *[rx(1, 1000 + n * 8192) for n in range(12)],
+                times=[0.5] + [1.0 + n * 0.25 for n in range(12)]),
+            'fec page': lambda k: pcap(
+                host(aw.MESG_CHANNEL_ID_ID, [1, 0x34, 0x12, ap.FEC_DEVICE_TYPE, 5]),
+                host(aw.MESG_ASSIGN_CHANNEL_ID, [1, 0, 0]),
+                usb(lucky(k, aw.MESG_ACKNOWLEDGED_DATA_ID,
+                          lambda r: bytes([1]) + r[:8]), endpoint=0x01)),
+            'broadcast': lambda k: pcap(usb(lucky(
+                k, aw.MESG_BROADCAST_DATA_ID, lambda r: r[:9]))),
+        }
+        for name, make in cases.items():
+            with self.subTest(case=name):
+                header, lines = self.assert_key_independent(make)
+                self.assertIn('ambiguous_messages=1', header)
+
+    def test_corrupt_len_byte_does_not_shrink_the_window(self):
+        # A 0x46 whose LEN reads 1: the candidate claims 5 bytes and fails,
+        # but the real key runs on, and a frame that checks by luck starts
+        # past the claimed end.
+        data = (bytes([0xA4, 0x01, aw.MESG_NETWORK_KEY_ID, 0x00]) + KEY8[:3]
+                + aw.frame(aw.MESG_RESPONSE_EVENT_ID, bytes([1, 0xC7, 0xC8])))
+        header, lines = self.decode(pcap(usb(data)))
+        self.assertIn('bad_checksum_candidates=1', header)
+        self.assertEqual(lines, ['     0.000  dev->host' + REDACTED_TAIL])
+        self.assertEqual(leaks(header + '\n'.join(lines)), [])
+
+    def test_failed_urb_keeps_a_key_frame_it_cut_tainted(self):
+        # A 0x46 begun in a URB that then fails: the rest of the key arrives
+        # in the next URB, and holds a frame that checks by luck.
+        header, lines = self.decode(pcap(
+            usb(NETKEY[:4]), usb(b'', status=1),
+            usb(b'\xc1\xc2' + aw.frame(aw.MESG_RESPONSE_EVENT_ID,
+                                        bytes([1, 0xC7, 0xC8])))))
+        self.assertEqual(lines, ['     0.002  dev->host' + REDACTED_TAIL])
+        self.assertEqual(leaks(header + '\n'.join(lines)), [])
+
+    def test_failed_urb_without_a_key_frame_clears_the_taint(self):
+        # A corrupt 0x7E leaves "a4 03" waiting; a failed URB discards it,
+        # so the clean frame after it is no longer near any key candidate.
+        header, lines = self.decode(pcap(
+            usb(bytes([0xA4, 0x05, aw.MESG_SET_ENCRYPT_KEY_ID, 0x00, 0xC1, 0xC2,
+                       0xC3, 0xC4, 0xA4, 0x03])),
+            usb(b'\x00\x00', status=1), usb(PLAIN)))
+        self.assertEqual(lines, ['     0.002  dev->host  RESPONSE_EVENT 004600'])
 
     def test_corrupt_non_key_candidate_taints_nothing(self):
         inner = aw.frame(aw.MESG_STARTUP_MESG_ID, b'\x01')
@@ -648,8 +737,7 @@ class KeyRedactionTests(unittest.TestCase):
 
     def test_taint_survives_a_urb_boundary(self):
         _, lines = self.decode(pcap(usb(LUCKY[:9]), usb(LUCKY[9:] + PLAIN)))
-        self.assertEqual(lines[0], '     0.001  dev->host  BROADCAST_DATA len=2  '
-                         + dp.AMBIGUOUS_MARK)
+        self.assertEqual(lines[0], '     0.001  dev->host' + REDACTED_TAIL)
         self.assertEqual(leaks('\n'.join(lines)), [])
 
     def all_keys_pcap(self):
@@ -689,6 +777,8 @@ class KeyRedactionTests(unittest.TestCase):
 
         stdout, stderr, body = self.main_text(data, '--raw', '-o', '{out}')
         self.assertEqual(body.splitlines()[0], dp.SENSITIVE_LINE)
+        # The count is of decoded lines, not the SENSITIVE header.
+        self.assertIn(f'({len(body.splitlines()) - 1} lines)', stdout)
         self.assertIn('may contain keys', stderr)
         self.assertIn(KEY16.hex(), body)
         self.assertEqual(leaks(stdout), [])   # the header carries no bytes
