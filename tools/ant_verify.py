@@ -1509,7 +1509,11 @@ class ChannelAnalyzer:
     # -- results ---------------------------------------------------------
 
     def summary(self, max_loss_pct: float, jitter_factor: float,
-                max_error: float | None) -> dict:
+                max_error: float | None, now: float | None = None) -> dict:
+        """`now` is when the run ended, on the feed clock: the end of the
+        listen window or of the capture. Attestation freshness is judged
+        there, so a sensor that fell silent goes stale; without it, at this
+        channel's last packet."""
         elapsed = ((self.last_t - self.first_t)
                    if self.first_t is not None and self.last_t is not None
                    else 0.0)
@@ -1571,10 +1575,11 @@ class ChannelAnalyzer:
 
         # CLEAR means "no key here" and nothing else. A channel with a key
         # installed never reports it, however clean the stream looks.
-        # Freshness is judged at the stream's last packet, so a sensor that
-        # stopped attesting while its data carried on is stale.
+        # Freshness is judged at the end of the run (`now`), so a sensor
+        # that stopped attesting - or stopped altogether - is stale.
         attestation = ({"verdict": ATTEST_CLEAR} if self.compat is None
-                       else dict(self.compat.summary(self.last_t),
+                       else dict(self.compat.summary(
+                           self.last_t if now is None else now),
                                  outcomes=dict(self.attest_outcomes)))
 
         checks = []
@@ -2031,7 +2036,12 @@ def listen(dev, reader, analyzers: dict, seconds: float, verbose: bool,
             print("  " + ", ".join(
                 f"ch{ch} {a.packets} pkts" for ch, a in analyzers.items()))
 
-    out = {"events": {EVENT_CODES_BY_VALUE.get(code, str(code)): count
+    # When listening actually stopped, on the clock the packets were
+    # stamped with: the window's end, or the port's death. Attestation
+    # freshness is judged here, not at a channel's last packet.
+    listen_s = time.monotonic() - start
+    out = {"listen_s": listen_s,
+           "events": {EVENT_CODES_BY_VALUE.get(code, str(code)): count
                       for code, count in sorted(events.items())},
            "identities": {str(ch): {"device_number": ident[0],
                                     "device_type": ident[1]}
@@ -2762,6 +2772,9 @@ def main() -> int:
 
     extra: dict = {}
     records: list = []
+    # The end of the run on the feed clock, where attestation freshness is
+    # judged: the listen window's actual stop, or the capture's last packet.
+    judge_at: float | None = None
     # Faults the run itself establishes, joined to window_faults() below.
     run_faults: list[str] = []
 
@@ -2785,6 +2798,9 @@ def main() -> int:
         for t, device_type, device_number, payload in ap.read_capture(args.replay):
             streams.setdefault((device_type, device_number), []).append(
                 (t, payload))
+            # .antcap records no duration: the last packet of ANY stream is
+            # the latest the capture is known to have been listening.
+            judge_at = t if judge_at is None else max(judge_at, t)
 
         ordered = []
         for (device_type, device_number), packets in sorted(streams.items()):
@@ -2870,6 +2886,7 @@ def main() -> int:
         # on one time axis (ant_multi_verify.py --record-dir).
         t_listen_unix = time.time()
         extra = listen(dev, reader, analyzers, args.seconds, verbose, records)
+        judge_at = extra.pop("listen_s", None)
 
         if "port_death" in extra:
             # Nothing to close on a port that is gone; trying would raise
@@ -2928,7 +2945,8 @@ def main() -> int:
 
     result = {
         "channels": [a.summary(args.max_loss, args.jitter_factor,
-                               args.max_error) for a in ordered],
+                               args.max_error, now=judge_at)
+                     for a in ordered],
     }
     result.update(extra)
     accounting = loss_accounting(result)
