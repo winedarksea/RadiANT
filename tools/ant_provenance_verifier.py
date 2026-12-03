@@ -471,6 +471,7 @@ class VerifierSession:
         self.verdicts = []            # [(server time, verdict, why)]
         self.log = collections.deque(maxlen=LOG_MAX)  # (at, event, detail)
         self.open_send = None
+        self.open_arrival = None      # the verified opening's arrival
         self.slot = None
         self.keys = None
         self.opening = None           # OpeningStatement
@@ -709,6 +710,7 @@ class VerifierSession:
             self.buffer = []
             return []
         self.opening = st
+        self.open_arrival = arrival
         self.open_hash = res.statement_hash
         self.cls = m.cls
         self.keys = pv.derive_session_keys(
@@ -726,6 +728,42 @@ class VerifierSession:
                                        m.accumulator, m.settings.epoch))
         self._bracket(self.open_send, arrival, m.tick)
         return self._end_buffering(arrival)
+
+    def boot_hi(self):
+        """R185: the latest server time at which the device's current boot
+        can have started, from the verified opening alone; None before it.
+
+        The tick restarts at 0 at boot (12.1.8). On the RadiANT nodes
+        node_clock scales Zephyr's kernel uptime, which starts at 0 on every
+        boot: the kernel's tick count lives in zeroed RAM, the nRF52 RTC
+        driver clears the RTC at init, and the nRF54L GRTC driver takes the
+        running SYSCOUNTER (which software does not clear at startup) as
+        its zero at init. The opening's signed tick t says the device had
+        counted D = t x us_per_tick of its own time when it signed. The
+        statement arrived at A = `open_arrival` (the server's own clock),
+        so at least D of device time passed between the boot B and A.
+        Device time runs at most drift_ppm faster than server time, so
+        (A - B)(1 + ppm / 1e6) >= D, that is
+        B <= A - D + D x ppm / (1e6 + ppm) <= A - D + widen(D).
+        That is the bound returned: the opening bracket's upper offset
+        bound (12.2.5) carried back to device time 0.
+
+        A relay that delays the opening only moves A, and with it the
+        bound, later (never before the true boot). The tick is signed, so
+        nobody but the device chooses D. A wrapped tick (32 bits of ticks:
+        decades) would only give a later bound. BLE's 1 s ticks come in
+        through us_per_tick. Never the session's creation: the device can
+        reboot while the open request is in flight, so a later boot's
+        opening can answer an open created before that boot started.
+
+        None once the session's clock is out of policy (VERDICT_CLOCK): the
+        derivation trusts the drift bound, and a mapping that went empty
+        shows this device's clock broke it."""
+        if self.opening is None or self.open_arrival is None or \
+                self.clock_fault:
+            return None
+        d = self.opening.manifest.tick * self.us_per_tick
+        return self.open_arrival - d + self.mapping.widen(d)
 
     def _bracket(self, first_send: int, arrival: int, tick: int) -> None:
         """An opening or re-anchor bracket (12.2.5): the tick's boundary at

@@ -371,7 +371,9 @@ class Rider:
             dev.receive(self.air_injected.pop(0)[1], at)
         self.link.attempt(lambda f: dev.receive(f, at), self.loss.lost, t)
         watts = int(self.power(t))
-        dev.update(at, watts, self.period)
+        # The update covers the device time since the previous step: the
+        # period at ppm 0, and never an overlap when the clock runs slow.
+        dev.update(at, watts, at - self.device_at(T - self.period))
         dev.transmit(at)
         self.msg += 1
         page = None
