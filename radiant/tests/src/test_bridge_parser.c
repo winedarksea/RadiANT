@@ -341,7 +341,8 @@ static const uint8_t stale4[] = { RADIANT_WIRE_SYNC_TX, 0x02u,
 
 static void host_chunk(uint32_t now, const uint8_t *b, size_t n)
 {
-	(void)ant_rx_boundary_chunk(&fk_bnd, now, fk_put_total, fk_gap_ms);
+	(void)ant_rx_boundary_chunk(&fk_bnd, now, fk_put_total, fk_gap_ms,
+				    n > 0);
 	for (size_t i = 0; i < n; i++) {
 		fk_ring[(fk_put_total + i) % FK_RING] = b[i];
 	}
@@ -731,32 +732,33 @@ ZTEST(bridge_rx_boundary, test_a_gap_does_not_overwrite_a_pending_session)
 
 /* More boundaries than the FIFO holds while the bridge is blocked: the
  * EARLIEST are kept (the first is the one that ends the partial frame), the
- * newest are dropped and counted, and the FIFO works again once drained. */
+ * middle ones are lost and counted, and the FIFO works again once drained. */
 ZTEST(bridge_rx_boundary, test_a_full_fifo_keeps_the_earliest_boundaries)
 {
 	uint8_t r[8];
 	size_t nr = reset_frame(r);
 	uint32_t t = 1000u;
+	const uint32_t frames = ANT_RX_BOUNDARY_FIFO + 4u;
 
-	/* The partial's own gap (from boot) plus ten frames: 11 entries. */
+	/* The partial's own gap (from boot) plus a frame per gap. */
 	host_chunk(t, stale4, sizeof(stale4));
-	for (int i = 0; i < 10; i++) {
+	for (uint32_t i = 0; i < frames; i++) {
 		t += 100u;
 		host_chunk(t, r, nr);
 	}
 	zassert_equal(ANT_RX_BOUNDARY_FIFO, fk_pending());
-	zassert_equal(11 - ANT_RX_BOUNDARY_FIFO,
+	zassert_equal(frames + 1u - ANT_RX_BOUNDARY_FIFO,
 		      (uint32_t)atomic_get(&fk_bnd.overflow));
 
 	bridge_drain();
-	zassert_equal(10u, n_dispatched, "the first RESET was eaten");
+	zassert_equal(frames, n_dispatched, "the first RESET was eaten");
 	zassert_equal(1u, n_desync);
 	zassert_equal(0u, fk_pending());
 
 	host_chunk(t + 1000u, stale4, sizeof(stale4));
 	host_chunk(t + 1100u, r, nr);
 	bridge_drain();
-	zassert_equal(11u, n_dispatched);
+	zassert_equal(frames + 1u, n_dispatched);
 	zassert_equal(2u, n_desync);
 }
 
@@ -830,4 +832,189 @@ ZTEST(bridge_rx_boundary, test_boundaries_queued_before_the_first_drain_count)
 	zassert_equal(RADIANT_WIRE_MESG_SYSTEM_RESET_ID, last_id);
 	zassert_equal(1u, n_desync);
 	zassert_equal(0u, fk_pending());
+}
+
+/* ── Review round 2: overflow policy, SYNC window, dropped chunks, wrap ──── */
+
+/* A host polling more than 20 ms apart while the bridge is blocked fills the
+ * FIFO with no-op gaps between whole frames. A dead tool's partial frame and
+ * the next tool's RESET then arrive: the RESET's boundary (the latest) must
+ * survive, or the RESET is eaten. */
+ZTEST(bridge_rx_boundary, test_polled_gaps_then_a_partial_keep_the_latest)
+{
+	uint8_t q[8], r[8];
+	size_t nq = freq_frame(q, 0x39u);
+	size_t nr = reset_frame(r);
+	uint32_t t = 1000u;
+
+	for (int i = 0; i < 20; i++) {
+		host_chunk(t, q, nq);
+		t += 50u;
+	}
+	host_chunk(t, stale4, sizeof(stale4));
+	host_chunk(t + 100u, r, nr);
+	bridge_drain();
+	zassert_equal(21u, n_dispatched, "the RESET after the partial was eaten");
+	zassert_equal(RADIANT_WIRE_MESG_SYSTEM_RESET_ID, last_id);
+	zassert_equal(1u, n_desync);
+}
+
+/* On a full FIFO a session entry takes the newest slot, and a later gap does
+ * not displace it. */
+ZTEST(bridge_rx_boundary, test_a_session_survives_a_full_fifo)
+{
+	uint8_t q[8], r[8];
+	size_t nq = freq_frame(q, 0x39u);
+	size_t nr = reset_frame(r);
+	uint32_t t = 1000u;
+
+	for (int i = 0; i < 20; i++) {
+		host_chunk(t, q, nq);
+		t += 50u;
+	}
+	host_chunk(t, stale4, sizeof(stale4));
+	host_session();
+	host_rearm(t + 50u);
+	host_chunk(t + 51u, r, nr);		/* no gap: the session marks it */
+	host_chunk(t + 200u, q, nq);		/* a gap, dropped */
+	zassert_equal(ANT_RX_BOUNDARY_FIFO, fk_pending());
+	bridge_drain();
+	zassert_equal(22u, n_dispatched, "the new session's RESET was eaten");
+	zassert_equal(RADIANT_WIRE_MESG_CHANNEL_RADIO_FREQ_ID, last_id);
+	zassert_equal(1u, n_desync);
+}
+
+/* A noise or padding byte ahead of the new host's first SYNC: the gap lands
+ * on it, and the SYNC one byte later still ends the dead partial frame. */
+ZTEST(bridge_rx_boundary, test_a_noise_byte_before_the_reset_is_tolerated)
+{
+	uint8_t buf[16];
+	size_t n;
+
+	buf[0] = 0x00u;
+	n = 1u + reset_frame(&buf[1]);
+
+	host_chunk(1000u, stale4, sizeof(stale4));
+	host_chunk(1100u, buf, n);
+	bridge_drain();
+	zassert_equal(1u, n_dispatched, "one noise byte left the partial in place");
+	zassert_equal(RADIANT_WIRE_MESG_SYSTEM_RESET_ID, last_id);
+	zassert_equal(1u, n_desync);
+}
+
+/* An 8-byte body: SYNC LEN ID, then 1..5, then the given byte, then 7, 8. */
+static size_t long_frame(uint8_t *out, uint8_t sixth)
+{
+	const uint8_t body[] = { 1u, 2u, 3u, 4u, 5u, sixth, 7u, 8u };
+
+	return frame(out, 0x4Eu, body, sizeof(body));
+}
+
+/* A stalled callback mid-frame with no SYNC in the 4 bytes after the false
+ * gap: the window closes, and an 0xA4 later in the same frame (the sixth body
+ * byte, 6 bytes past the gap) does not cut it. */
+ZTEST(bridge_rx_boundary, test_a_stall_with_no_sync_in_the_window_is_intact)
+{
+	uint8_t f[16];
+	size_t nf = long_frame(f, RADIANT_WIRE_SYNC_TX);
+
+	host_chunk(1000u, f, 3);		/* SYNC LEN ID */
+	host_chunk(1100u, &f[3], nf - 3);	/* 1 2 3 4 5 A4 7 8 cs */
+	bridge_drain();
+	zassert_equal(1u, n_dispatched, "the window reached past 4 bytes");
+	zassert_equal(0u, n_desync + n_csum);
+}
+
+/* The window's residual, pinned: an 0xA4 within 4 bytes of a false gap
+ * cuts the frame. */
+ZTEST(bridge_rx_boundary, test_a_sync_inside_the_window_cuts_a_stalled_frame)
+{
+	uint8_t f[16];
+	const uint8_t body[] = { 1u, RADIANT_WIRE_SYNC_TX, 3u, 4u, 5u, 6u, 7u, 8u };
+	size_t nf = frame(f, 0x4Eu, body, sizeof(body));
+
+	host_chunk(1000u, f, 3);
+	host_chunk(1100u, &f[3], nf - 3);
+	bridge_drain();
+	zassert_equal(0u, n_dispatched);
+	zassert_true(n_desync >= 1u);
+}
+
+/* The window closes when the frame open at the gap completes: a stall before
+ * the checksum, then the next frame's SYNC right after, costs nothing. */
+ZTEST(bridge_rx_boundary, test_the_window_closes_when_its_frame_completes)
+{
+	uint8_t r[8];
+	size_t nr = reset_frame(r);
+
+	host_chunk(1000u, r, nr - 1);
+	host_chunk(1100u, &r[nr - 1], 1);	/* the checksum, late */
+	host_chunk(1101u, r, nr);		/* next frame, no gap */
+	bridge_drain();
+	zassert_equal(2u, n_dispatched);
+	zassert_equal(0u, n_desync + n_csum);
+}
+
+/* A UART chunk dropped whole (ring full) has no stream index to mark: no
+ * boundary, but the silence still ends. And chunk() reports only a boundary
+ * actually stored. */
+ZTEST(bridge_rx_boundary, test_a_chunk_dropped_whole_publishes_nothing)
+{
+	zassert_false(ant_rx_boundary_chunk(&fk_bnd, 1000u, 0u, 20u, false));
+	zassert_equal(0u, fk_pending());
+	zassert_false(ant_rx_boundary_chunk(&fk_bnd, 1010u, 0u, 20u, true),
+		      "the dropped chunk did not end the silence");
+	zassert_true(ant_rx_boundary_chunk(&fk_bnd, 2000u, 0u, 20u, true));
+	zassert_equal(1u, fk_pending());
+
+	/* Full FIFO with a session newest: a gap is refused, and says so. */
+	for (uint32_t i = 1u; i < ANT_RX_BOUNDARY_FIFO; i++) {
+		(void)ant_rx_boundary_publish(&fk_bnd, i, ANT_RX_BOUNDARY_GAP);
+	}
+	zassert_true(ant_rx_boundary_publish(&fk_bnd, 99u,
+					     ANT_RX_BOUNDARY_SESSION));
+	zassert_false(ant_rx_boundary_chunk(&fk_bnd, 3000u, 100u, 20u, true));
+}
+
+/* The FIFO's running head and tail wrap: entries publish and consume across
+ * 2^32, full and overwriting included, in order. */
+ZTEST(bridge_rx_boundary, test_the_fifo_counters_wrap)
+{
+	uint32_t at;
+	enum ant_rx_boundary_kind kind;
+
+	atomic_set(&fk_bnd.head, (atomic_val_t)0xFFFFFFFEu);
+	atomic_set(&fk_bnd.tail, (atomic_val_t)0xFFFFFFFEu);
+
+	for (uint32_t i = 0u; i < 4u; i++) {
+		zassert_true(ant_rx_boundary_publish(&fk_bnd, 10u + i,
+						     ANT_RX_BOUNDARY_GAP));
+	}
+	for (uint32_t i = 0u; i < 4u; i++) {
+		zassert_true(ant_rx_boundary_peek(&fk_bnd, &at, &kind));
+		zassert_equal(10u + i, at);
+		ant_rx_boundary_pop(&fk_bnd);
+	}
+	zassert_false(ant_rx_boundary_peek(&fk_bnd, &at, &kind));
+	zassert_equal(2u, (uint32_t)atomic_get(&fk_bnd.head));
+
+	/* Fill across the next wrap, then two more: the newest slot is
+	 * overwritten twice, the earliest entries stay. */
+	atomic_set(&fk_bnd.head, (atomic_val_t)0xFFFFFFF8u);
+	atomic_set(&fk_bnd.tail, (atomic_val_t)0xFFFFFFF8u);
+	for (uint32_t i = 0u; i < ANT_RX_BOUNDARY_FIFO + 2u; i++) {
+		zassert_true(ant_rx_boundary_publish(&fk_bnd, 100u + i,
+						     ANT_RX_BOUNDARY_GAP));
+	}
+	zassert_equal(ANT_RX_BOUNDARY_FIFO, fk_pending());
+	zassert_equal(2u, (uint32_t)atomic_get(&fk_bnd.overflow));
+	for (uint32_t i = 0u; i < ANT_RX_BOUNDARY_FIFO; i++) {
+		uint32_t want = (i < ANT_RX_BOUNDARY_FIFO - 1u)
+				? 100u + i : 100u + ANT_RX_BOUNDARY_FIFO + 1u;
+
+		zassert_true(ant_rx_boundary_peek(&fk_bnd, &at, &kind));
+		zassert_equal(want, at, "entry %u", i);
+		ant_rx_boundary_pop(&fk_bnd);
+	}
+	zassert_false(ant_rx_boundary_peek(&fk_bnd, &at, &kind));
 }

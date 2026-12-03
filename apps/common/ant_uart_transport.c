@@ -207,11 +207,16 @@ static int rx_service(const struct device *dev)
 	if (n > 0) {
 		/* Stamped before the put, and even if the put drops the whole
 		 * chunk: the host was not silent, whatever became of its
-		 * bytes. A boundary published here sits at the next byte that
-		 * is actually put. */
+		 * bytes. A gap is published only if at least the chunk's first
+		 * byte will be stored, and then at that byte (rx_put_total).
+		 * Only this ISR puts and the bridge only frees space, so room
+		 * seen here is still there at the put. */
+		bool stores = ring_buf_space_get(&ant_rx_ring_buf) > 0u;
+
 		(void)ant_rx_boundary_chunk(&rx_bnd, k_uptime_get_32(),
 					    rx_put_total,
-					    CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS);
+					    CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS,
+					    stores);
 
 		uint32_t put = ring_buf_put(&ant_rx_ring_buf, chunk, (uint32_t)n);
 

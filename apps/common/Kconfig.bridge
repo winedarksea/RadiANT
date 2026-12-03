@@ -55,10 +55,12 @@ config ANT_DONGLE_HOST_FRAME_GAP_MS
 	  fake it. A stalled CPU can: a flash page erase (~85 ms without MPSL)
 	  or a long interrupts-off region between two chunks of one frame
 	  delays the second chunk's stamp and shows a gap the host never left.
-	  So a gap only resets the parser when the byte after it is SYNC
-	  (0xA4), which a new host's first frame always starts with and a
-	  frame's continuation byte is only by chance. A USB session boundary
-	  resets unconditionally. Same value on every transport.
+	  So a gap only resets the parser at a SYNC (0xA4): the byte after
+	  the gap, or the first SYNC in the 4 bytes after it while the frame
+	  open at the gap is still unfinished. A new host's first frame always
+	  starts with SYNC; a frame's continuation byte is 0xA4 only by
+	  chance. A USB session boundary resets unconditionally. Same value on
+	  every transport.
 
 	  Not covered: a host that dies mid-frame while the dongle is holding
 	  it off with backpressure (the bridge blocked in a burst wait, the

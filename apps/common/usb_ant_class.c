@@ -644,7 +644,7 @@ static void ep_out_cb(uint8_t ep, int tsize, void *priv)
 			 * past the gap starts a fresh frame here. */
 			(void)ant_rx_boundary_chunk(
 				&rx_bnd, k_uptime_get_32(), rx_put_total,
-				CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS);
+				CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS, true);
 			rx_put_total += ring_buf_put(&ant_rx_ring_buf,
 						     ep_out_buf, (uint32_t)tsize);
 			k_sem_give(&ant_rx_sem);
