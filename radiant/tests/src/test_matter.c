@@ -14,6 +14,7 @@
 
 #include <radiant/radiant_binding.h>
 #include <radiant/radiant_bridge.h>
+#include <radiant/radiant_common_adapter.h>
 #include <radiant/radiant_env_adapter.h>
 #include <radiant/radiant_hr_adapter.h>
 #include <radiant/radiant_matter.h>
@@ -98,6 +99,11 @@ static void matter_before(void *f)
 	/* Not part of reset (see radiant_matter.h), so every case starts
 	 * from the shipped default explicitly. */
 	radiant_matter_set_hr_passenger(false);
+	/* First-sight creation, so the single-sample cases below keep testing
+	 * what they were written for. The confirmation gate has its own cases
+	 * (which set the shipped default), and radiant_matter_combo runs the
+	 * whole path at the shipped default. */
+	radiant_matter_set_create_after(1u);
 }
 
 ZTEST_SUITE(radiant_matter, NULL, NULL, matter_before, NULL, NULL);
@@ -440,9 +446,16 @@ ZTEST(radiant_matter, test_a_stale_measured_sample_writes_null)
 	/* Owner decision 2026-12-01. Reachable now means bound, so a sleeping
 	 * sensor stays reachable and the VALUE has to say it is no longer to be
 	 * believed: these clusters have no "old value" flag, but MeasuredValue
-	 * is nullable. The liveness burst re-posts the last value with STALE. */
+	 * is nullable. The liveness burst re-posts the last value with STALE.
+	 * A fresh sample first: a stale one only clears an endpoint that
+	 * exists, it never creates one. */
 	s = mk(5u, 0u, RADIANT_FIELD_HUMIDITY, 400, -1);
+	post_drain(&s);
+	zassert_equal(last.writes, 1u);
+	memset(&last, 0, sizeof(last));
+
 	s.flags = RADIANT_SAMPLE_STALE;
+	s.t_us = 2000u;
 	radiant_bridge_post(&s);
 	radiant_bridge_drain();
 
@@ -1236,6 +1249,224 @@ ZTEST(radiant_matter, test_a_forgotten_source_creates_nothing_until_admitted)
 }
 
 /* ---------------------------------------------------------------------------
+ * Confirm before creating (TODO.md, Matter endpoint creation)
+ *
+ * Page 84 is decoded on every bound channel, so one stray or spoofed frame on
+ * a heart-rate strap's ID used to create persistent Temperature/Humidity/
+ * Pressure endpoints. A measured field now needs a second sighting within
+ * RADIANT_MATTER_CREATE_WINDOW_S. These run at the shipped default; the rest of
+ * this suite runs at 1 (see matter_before()).
+ * ---------------------------------------------------------------------------
+ */
+
+#define S_US(s) ((uint64_t)(s) * 1000000ULL)
+
+/* Defined with the field_id cases below. */
+static void post_worn(uint32_t source, bool worn, uint64_t t_us);
+
+static void gate_default(void)
+{
+	radiant_matter_set_create_after(RADIANT_MATTER_CREATE_AFTER_DEFAULT);
+}
+
+ZTEST(radiant_matter, test_one_sighting_creates_nothing_and_the_second_creates)
+{
+	struct radiant_sample s;
+	int64_t v = 0;
+
+	gate_default();
+
+	s = mk_at(4u, 0u, RADIANT_FIELD_TEMPERATURE, 29815, -2, S_US(10));
+	post_drain(&s);
+	zassert_is_null(radiant_matter_endpoint_for(4u, 0u, RADIANT_FIELD_TEMPERATURE));
+	zassert_equal(radiant_matter_endpoint_count(), 0u);
+	zassert_equal(n_writes, 0u, "an unconfirmed sample was written");
+
+	/* 21.50 C, 30 s later - inside the window. Created, and this value is
+	 * the one written. */
+	s = mk_at(4u, 0u, RADIANT_FIELD_TEMPERATURE, 29465, -2, S_US(40));
+	post_drain(&s);
+	zassert_not_null(radiant_matter_endpoint_for(4u, 0u, RADIANT_FIELD_TEMPERATURE));
+	zassert_equal(find_write(RADIANT_MATTER_CLUSTER_TEMP_MEASUREMENT,
+				 RADIANT_MATTER_ATTR_MEASURED_VALUE, &v, NULL),
+		      1);
+	zassert_equal(v, 2150, "%lld", (long long)v);
+}
+
+ZTEST(radiant_matter, test_a_gap_past_the_window_starts_the_count_again)
+{
+	struct radiant_sample s;
+
+	gate_default();
+
+	s = mk_at(4u, 0u, RADIANT_FIELD_HUMIDITY, 400, -1, S_US(10));
+	post_drain(&s);
+	s.t_us = S_US(10) + S_US(RADIANT_MATTER_CREATE_WINDOW_S) + 1u;
+	post_drain(&s);
+	zassert_is_null(radiant_matter_endpoint_for(4u, 0u, RADIANT_FIELD_HUMIDITY),
+			"two sightings a window apart confirmed a field");
+	zassert_equal(n_writes, 0u);
+
+	/* That second sighting is now the first of a new count. Exactly the
+	 * window later still counts. */
+	s.t_us += S_US(RADIANT_MATTER_CREATE_WINDOW_S);
+	post_drain(&s);
+	zassert_not_null(radiant_matter_endpoint_for(4u, 0u, RADIANT_FIELD_HUMIDITY));
+}
+
+ZTEST(radiant_matter, test_an_equal_timestamp_is_not_a_second_sighting)
+{
+	struct radiant_sample s;
+
+	gate_default();
+
+	/* One decode can post several samples with one stamp; one frame is
+	 * one sighting however many times it is posted. */
+	s = mk_at(4u, 0u, RADIANT_FIELD_HUMIDITY, 400, -1, S_US(10));
+	post_drain(&s);
+	post_drain(&s);
+	post_drain(&s);
+	zassert_is_null(radiant_matter_endpoint_for(4u, 0u, RADIANT_FIELD_HUMIDITY));
+	zassert_equal(n_writes, 0u);
+
+	s.t_us = S_US(11);
+	post_drain(&s);
+	zassert_not_null(radiant_matter_endpoint_for(4u, 0u, RADIANT_FIELD_HUMIDITY));
+}
+
+ZTEST(radiant_matter, test_a_stale_sample_creates_nothing_and_is_not_counted)
+{
+	struct radiant_sample s;
+
+	/* At 1 as well as at the default: the stale path only looks up. */
+	s = mk_at(4u, 0u, RADIANT_FIELD_TEMPERATURE, 29815, -2, S_US(10));
+	s.flags = RADIANT_SAMPLE_STALE;
+	post_drain(&s);
+	zassert_equal(radiant_matter_endpoint_count(), 0u);
+	zassert_equal(n_writes, 0u, "a stale sample created an endpoint to null");
+
+	gate_default();
+	s.t_us = S_US(20);
+	post_drain(&s);
+	s.t_us = S_US(30);
+	post_drain(&s);
+	zassert_equal(radiant_matter_endpoint_count(), 0u);
+
+	/* Not counted: one fresh sample after two stale ones is still the
+	 * first sighting. */
+	s.flags = 0u;
+	s.t_us = S_US(40);
+	post_drain(&s);
+	zassert_equal(radiant_matter_endpoint_count(), 0u);
+	zassert_equal(n_writes, 0u);
+}
+
+ZTEST(radiant_matter, test_a_derived_sample_creates_on_first_sight)
+{
+	gate_default();
+
+	/* radiant_rules.c announces each output once; held back, it would
+	 * never appear. */
+	post_worn(6u, false, S_US(10));
+	zassert_not_null(radiant_matter_endpoint_for(6u, 0u, RADIANT_FIELD_OCCUPANCY));
+	zassert_equal(find_write(RADIANT_MATTER_CLUSTER_OCCUPANCY_SENSING,
+				 RADIANT_MATTER_ATTR_OCCUPANCY, NULL, NULL),
+		      1);
+}
+
+ZTEST(radiant_matter, test_a_forgotten_sources_partial_count_does_not_carry_over)
+{
+	struct radiant_sample s;
+
+	gate_default();
+
+	/* The departed sensor's one sighting... */
+	s = mk_at(3u, 0u, RADIANT_FIELD_TEMPERATURE, 29815, -2, S_US(10));
+	post_drain(&s);
+
+	/* ...and the next sensor bound to index 3 is heard once. Its first
+	 * sample must not complete the old sensor's count. The forget is
+	 * applied by the next drained sample, from any source. */
+	radiant_matter_forget_source(3u);
+	radiant_matter_admit_source(3u);
+	s.t_us = S_US(20);
+	post_drain(&s);
+	zassert_is_null(radiant_matter_endpoint_for(3u, 0u, RADIANT_FIELD_TEMPERATURE));
+	zassert_equal(n_writes, 0u);
+
+	s.t_us = S_US(30);
+	post_drain(&s);
+	zassert_not_null(radiant_matter_endpoint_for(3u, 0u, RADIANT_FIELD_TEMPERATURE));
+}
+
+ZTEST(radiant_matter, test_a_full_table_evicts_the_oldest_and_a_stream_still_gets_in)
+{
+	struct radiant_sample s;
+	uint8_t f;
+	uint64_t t = S_US(10);
+
+	gate_default();
+
+	/* A real stream's first sighting... */
+	s = mk_at(1u, 0u, RADIANT_FIELD_TEMPERATURE, 29815, -2, t);
+	post_drain(&s);
+
+	/* ...then a burst of junk keys, each heard once, enough to fill every
+	 * slot and evict the stream's candidate (the oldest). */
+	for (f = 0u; f < RADIANT_MATTER_PENDING_SLOTS; f++) {
+		t += 1000u;
+		s = mk_at(2u, f, RADIANT_FIELD_HUMIDITY, 400, -1, t);
+		post_drain(&s);
+	}
+	zassert_equal(radiant_matter_endpoint_count(), 0u);
+
+	/* The stream's next sample starts again (its candidate was evicted)
+	 * and the one after confirms it: delayed by one sample, not shut out. */
+	t += S_US(1);
+	s = mk_at(1u, 0u, RADIANT_FIELD_TEMPERATURE, 29815, -2, t);
+	post_drain(&s);
+	zassert_is_null(radiant_matter_endpoint_for(1u, 0u, RADIANT_FIELD_TEMPERATURE));
+	t += S_US(1);
+	s.t_us = t;
+	post_drain(&s);
+	zassert_not_null(radiant_matter_endpoint_for(1u, 0u, RADIANT_FIELD_TEMPERATURE));
+
+	/* And the oldest junk key is the one that went to make room: heard
+	 * again it is a first sighting, while the most recent junk key is
+	 * still one sighting from confirmed. */
+	s = mk_at(2u, 0u, RADIANT_FIELD_HUMIDITY, 400, -1, t + 500u);
+	post_drain(&s);
+	zassert_is_null(radiant_matter_endpoint_for(2u, 0u, RADIANT_FIELD_HUMIDITY));
+	s = mk_at(2u, RADIANT_MATTER_PENDING_SLOTS - 1u, RADIANT_FIELD_HUMIDITY, 400, -1,
+		  t + 1000u);
+	post_drain(&s);
+	zassert_not_null(radiant_matter_endpoint_for(2u, RADIANT_MATTER_PENDING_SLOTS - 1u,
+						     RADIANT_FIELD_HUMIDITY));
+}
+
+ZTEST(radiant_matter, test_create_after_one_is_the_old_first_sight_behaviour)
+{
+	struct radiant_sample s;
+
+	radiant_matter_set_create_after(1u);
+	s = mk_at(4u, 0u, RADIANT_FIELD_TEMPERATURE, 29815, -2, S_US(10));
+	post_drain(&s);
+	zassert_not_null(radiant_matter_endpoint_for(4u, 0u, RADIANT_FIELD_TEMPERATURE));
+
+	/* 0 means 1, not "never". */
+	radiant_matter_set_create_after(0u);
+	s = mk_at(5u, 0u, RADIANT_FIELD_TEMPERATURE, 29815, -2, S_US(10));
+	post_drain(&s);
+	zassert_not_null(radiant_matter_endpoint_for(5u, 0u, RADIANT_FIELD_TEMPERATURE));
+
+	/* And reset() does not put it back to the default. */
+	radiant_matter_reset();
+	s = mk_at(6u, 0u, RADIANT_FIELD_TEMPERATURE, 29815, -2, S_US(10));
+	post_drain(&s);
+	zassert_not_null(radiant_matter_endpoint_for(6u, 0u, RADIANT_FIELD_TEMPERATURE));
+}
+
+/* ---------------------------------------------------------------------------
  * One field_id, two series (TODO 2026-11-24)
  *
  * A field_id is unique per source only within one producer. An Environment
@@ -1410,6 +1641,8 @@ static void combo_reset(void *f)
 	radiant_binding_init();
 	radiant_rules_reset();
 	matter_before(NULL);
+	/* The real gate: a measured endpoint appears on its second sighting. */
+	radiant_matter_set_create_after(RADIANT_MATTER_CREATE_AFTER_DEFAULT);
 }
 
 ZTEST_SUITE(radiant_matter_combo, NULL, NULL, combo_reset, combo_reset, NULL);
@@ -1502,3 +1735,68 @@ ZTEST(radiant_matter_combo, test_a_bound_heart_rate_strap_still_gets_worn)
 	zassert_equal(v, RADIANT_MATTER_OCCUPANCY_TYPE_PHYSICAL_CONTACT);
 }
 
+/*
+ * The spoof: a bound heart-rate strap, and ONE common-page-84 frame on its ID -
+ * the document's own worked example, 26.67 C and 66.34 %RH (ANT+ Common Pages
+ * Figure 6-8). Common page 84 is decoded on every bound channel, so before the
+ * confirmation gate this one frame created Temperature and Humidity endpoints
+ * that persisted in every controller. A second frame inside the window is a
+ * sensor that really carries page 84, and does create them.
+ */
+static const uint8_t spoof_84[8] = { 0x54u, 0xFFu, 0x01u, 0x03u, 0x6Bu, 0x0Au, 0xEAu, 0x19u };
+
+ZTEST(radiant_matter_combo, test_one_page_84_frame_on_a_strap_creates_no_weather_endpoints)
+{
+	struct radiant_hr_adapter hr;
+	struct radiant_common_adapter common;
+	uint8_t body[8] = { 0 };
+	uint32_t source = RADIANT_BINDING_NONE;
+	uint16_t before;
+	uint8_t i;
+	int64_t v = 0;
+
+	zassert_equal(radiant_binding_bind(1234u, 0x78u, 1u, NULL, &source), 0);
+	radiant_hr_adapter_init(&hr);
+	radiant_common_adapter_init(&common);
+
+	for (i = 0u; i < 6u; i++) {
+		uint16_t beat_time = (uint16_t)(i * 1024u);
+
+		body[0] = 0x00u;
+		body[4] = (uint8_t)(beat_time & 0xFFu);
+		body[5] = (uint8_t)(beat_time >> 8);
+		body[6] = i;
+		body[7] = 60u;
+		(void)radiant_hr_adapter_decode(&hr, source, body, (uint64_t)i * 1000000u);
+		radiant_bridge_drain();
+	}
+	before = radiant_matter_endpoint_count();
+	zassert_not_null(find_endpoint(source, RADIANT_RULE_FIELD_WORN,
+				       RADIANT_MATTER_DEVTYPE_OCCUPANCY_SENSOR));
+
+	zassert_equal(radiant_common_adapter_decode(&common, source, spoof_84, 7000000u), 2u);
+	radiant_bridge_drain();
+
+	zassert_equal(radiant_matter_endpoint_count(), before, "got %u, had %u",
+		      (unsigned int)radiant_matter_endpoint_count(), (unsigned int)before);
+	zassert_equal(find_write(RADIANT_MATTER_CLUSTER_TEMP_MEASUREMENT,
+				 RADIANT_MATTER_ATTR_MEASURED_VALUE, NULL, NULL),
+		      0, "one page-84 frame wrote a temperature");
+	zassert_equal(find_write(RADIANT_MATTER_CLUSTER_REL_HUMIDITY,
+				 RADIANT_MATTER_ATTR_MEASURED_VALUE, NULL, NULL),
+		      0, "one page-84 frame wrote a humidity");
+
+	/* The second frame, 30 s later: a sensor that really carries page 84. */
+	zassert_equal(radiant_common_adapter_decode(&common, source, spoof_84, 37000000u), 2u);
+	radiant_bridge_drain();
+
+	zassert_equal(radiant_matter_endpoint_count(), before + 2u);
+	zassert_equal(find_write(RADIANT_MATTER_CLUSTER_TEMP_MEASUREMENT,
+				 RADIANT_MATTER_ATTR_MEASURED_VALUE, &v, NULL),
+		      1);
+	zassert_equal(v, 2667, "%lld", (long long)v);
+	zassert_equal(find_write(RADIANT_MATTER_CLUSTER_REL_HUMIDITY,
+				 RADIANT_MATTER_ATTR_MEASURED_VALUE, &v, NULL),
+		      1);
+	zassert_equal(v, 6634, "%lld", (long long)v);
+}
