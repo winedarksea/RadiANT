@@ -2,14 +2,11 @@
 """Check the shipping images handed to release.yml's `publish` job, and stage
 exactly those files for the release.
 
-The expected names come from one place: the `build-core` matrix rows in
-.github/workflows/release.yml that carry `release: true`, read from the same
-checkout the run was started from. Each such row uploads one artifact named
-`release-<artifact>` holding `<artifact>` and `<artifact>.sha256`. This
-script requires that, for every row and for nothing else:
+The expected names come from the shipping jobs in .github/workflows/release.yml.
+The publisher downloads the exact uploads by ID. This script requires that:
 
   - the downloads directory holds exactly one `release-<artifact>` directory
-    per release row, and no other entry;
+    per shipping job, and no other entry;
   - each of those holds exactly `<artifact>` and `<artifact>.sha256`, as
     regular files, and nothing else;
   - the sidecar is one sha256sum line naming `<artifact>` by its bare name,
@@ -18,16 +15,8 @@ script requires that, for every row and for nothing else:
 Then it copies those files, and only those, into the output directory and
 (with --github-output) publishes the list of paths for the release action.
 
-Why the names and not only a count (security review 2026-11-21): the old
-check merged every `release-*` artifact into one directory and counted the
-sidecars. A differently named image with a matching sidecar could stand in
-for a required board image and pass every check.
-
-Standard library only: the publish job runs it on a bare setup-python, with
-nothing installed, so the matrix is read with a narrow line parser rather
-than PyYAML. The parser is cross-checked against a plain count of
-`release: true` lines in the whole file, so a layout it does not understand
-fails instead of shrinking the expected set.
+The publish job runs with only the standard library, so this script reads
+the shipping jobs' literal ARTIFACT settings with a narrow line parser.
 """
 
 import argparse
@@ -39,7 +28,6 @@ import shutil
 import sys
 from pathlib import Path
 
-JOB = "build-core"
 PREFIX = "release-"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 SUM_RE = re.compile(r"^([0-9a-f]{64}) [ *](.+)$")
@@ -56,81 +44,29 @@ def _value(raw):
     return v
 
 
-def release_artifacts(workflow_text):
-    """The `artifact` of every build-core matrix row with `release: true`,
-    in file order."""
-    lines = workflow_text.splitlines()
-    job_re = re.compile(r"^  ([A-Za-z0-9_-]+):\s*$")
-    start = None
-    end = len(lines)
-    for i, line in enumerate(lines):
-        m = job_re.match(line)
-        if not m:
+def shipping_jobs(workflow_text):
+    """Return the artifact name declared by each ship-* job, in file order."""
+    jobs = re.split(r"^  ([A-Za-z0-9_-]+):[ \t]*$", workflow_text, flags=re.M)
+    names = {}
+    for job, body in zip(jobs[1::2], jobs[2::2]):
+        if not job.startswith("ship-"):
             continue
-        if start is None and m.group(1) == JOB:
-            start = i
-        elif start is not None:
-            end = i
-            break
-    if start is None:
-        raise CheckError(f"no `{JOB}` job in the workflow")
-
-    body = lines[start:end]
-    try:
-        inc = next(i for i, l in enumerate(body) if re.match(r"^\s+include:\s*$", l))
-    except StopIteration:
-        raise CheckError(f"`{JOB}` has no matrix include list") from None
-    base = len(body[inc]) - len(body[inc].lstrip())
-
-    rows = []
-    row = None
-    row_indent = None
-    key_indent = None
-    for line in body[inc + 1:]:
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        indent = len(line) - len(line.lstrip())
-        if indent <= base:
-            break  # left the include list
-        if stripped.startswith("- "):
-            if row_indent is None:
-                row_indent = indent
-                key_indent = indent + 2
-            if indent == row_indent:
-                row = {}
-                rows.append(row)
-                stripped = stripped[2:]
-                indent = key_indent
-        if row is None or indent != key_indent:
-            continue  # nested value (a block scalar, a list) - not ours
-        m = re.match(r"^([A-Za-z0-9_]+):(.*)$", stripped)
-        if m:
-            row[m.group(1)] = _value(m.group(2))
-
-    names = []
-    for r in rows:
-        if "release" not in r:
-            continue
-        if r["release"] != "true":
-            raise CheckError(f"row {r.get('name', '?')!r}: release must be "
-                             f"`true` or absent, got {r['release']!r}")
-        art = r.get("artifact", "")
-        if not art:
-            raise CheckError(f"release row {r.get('name', '?')!r} has no artifact")
-        if not NAME_RE.match(art) or art.endswith(".sha256"):
-            raise CheckError(f"release artifact name {art!r} is not a plain file name")
-        if art in names:
-            raise CheckError(f"release artifact {art!r} appears twice")
-        names.append(art)
-
-    flat = len(re.findall(r"^ +release: true\s*$", workflow_text, re.M))
-    if flat != len(names):
-        raise CheckError(f"{flat} `release: true` line(s) in the file but "
-                         f"{len(names)} release row(s) parsed from `{JOB}`")
+        env = re.search(r"^    env:[ \t]*\n((?:^ {6}[^\n]*\n)*)", body, re.M)
+        artifacts = re.findall(r"^      ARTIFACT:[ \t]*(.*)$", env[1], re.M) if env else []
+        if len(artifacts) != 1 or not (name := _value(artifacts[0])):
+            raise CheckError(f"{job}: expected exactly one ARTIFACT setting")
+        if not NAME_RE.fullmatch(name) or name.endswith(".sha256"):
+            raise CheckError(f"release artifact name {name!r} is not a plain file name")
+        if name in names.values():
+            raise CheckError(f"release artifact {name!r} appears twice")
+        names[job] = name
     if not names:
-        raise CheckError("no release rows found")
+        raise CheckError("no shipping jobs found")
     return names
+
+
+def release_artifacts(workflow_text):
+    return list(shipping_jobs(workflow_text).values())
 
 
 def _sha256(path):
@@ -216,7 +152,7 @@ def stage(pairs, out_dir):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--workflow", required=True, help="release.yml to read the matrix from")
+    ap.add_argument("--workflow", required=True, help="release.yml to read the shipping jobs from")
     ap.add_argument("--downloads", required=True,
                     help="directory download-artifact wrote the release-* artifacts into, "
                          "one subdirectory each (merge-multiple off)")
@@ -225,7 +161,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     try:
         names = release_artifacts(Path(args.workflow).read_text(encoding="utf-8"))
-        print(f"release rows: {len(names)}: {' '.join(names)}")
+        print(f"shipping jobs: {len(names)}: {' '.join(names)}")
         staged = stage(verify(names, args.downloads), args.out)
     except (CheckError, OSError) as e:
         print(f"::error::{e}")

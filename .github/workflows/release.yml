@@ -57,226 +57,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # THE JOB THAT SHIPS. No secret of any kind and no sdk-ant checkout: with
-  # -DANT_RADIO=core or =stub the module is never appended to
-  # ZEPHYR_EXTRA_MODULES, CONFIG_ANT never exists, and nothing in the tree
-  # includes an sdk-ant header - so there is nothing for a token to unlock.
-  #
-  # This job used to build the same boards and deliberately upload NOTHING,
-  # because release images stayed on the proprietary backend until the Tier 3
-  # Zwift acceptance passed for radiant. It passed (a 30-minute ride, recorded
-  # in docs/decisions/0001-backend-selection-and-release-default.md), so the
-  # shipping images are cut here now, and the `build-sdk-ant` job that
-  # used to cut them is gone from this file entirely.
-  #
-  # WHAT THAT MOVED IN WITH IT: the rows carrying `artifact` also carry
-  # `offset`, and the link-address assertion that used to live only on the
-  # publishing job came along with them. It is not decoration. Partition
-  # Manager decides where the application links and does NOT fail when that
-  # disagrees with CONFIG_FLASH_LOAD_OFFSET - the image installs cleanly and
-  # boots into nothing.
-  #
-  # The ANT_RADIO cache variable and the CONFIG_ANT_DONGLE_RADIO_* choice this
-  # job asserts on are the CMake/Kconfig backend seam, and it IS in the tree -
-  # see apps/dongle/CMakeLists.txt, which turns -DANT_RADIO into a Kconfig
-  # fragment merged last so that the backend compiled and the backend recorded
-  # cannot disagree. This job is therefore expected to pass; a FATAL_ERROR here
-  # is a real fault.
+  # The compile-only dongle matrix shares its build steps with the shipping
+  # jobs below. Every row asserts the transport selected from devicetree.
   build-core:
     name: ${{ matrix.name }}
-    runs-on: ubuntu-24.04
+    runs-on: &core-runner ubuntu-24.04
     timeout-minutes: 45
-    defaults:
+    defaults: &core-defaults
       run:
         shell: bash
+    env:
+      BOARD: ${{ matrix.board }}
+      RADIO: ${{ matrix.radio }}
+      EXTRA_CONF: ${{ matrix.extra_conf }}
+      MODULE_DIR: ${{ matrix.module_dir }}
+      TRANSPORT: ${{ matrix.transport }}
+      ASSERT_CONFIG: ${{ matrix.assert_config }}
 
-    # Every board, because "the whole project builds with zero sdk-ant present"
-    # is a claim about all of them, not about a representative one. transport
-    # is asserted on all of them: the choice is defaulted from devicetree, so a
-    # board whose USB node moved would silently compile a different transport
-    # and still build green.
-    #
-    # SIX ROWS CARRY `release: true` and they are the shipping images. A row
-    # with `artifact` is packaged and uploaded from the run; a row that ALSO
-    # has `release: true` is attached to a `v*` tag with its SHA-256. Every
-    # other row exists to keep something compiling and is downloadable from the
-    # run at most.
     strategy:
       fail-fast: false
       matrix:
         include:
-          # ── THE SIX SHIPPING IMAGES ──────────────────────────────────────
-          #
-          # THE FEATHER SHIPS AS TWO IMAGES, and they differ only in the LED:
-          # this one (NeoPixel activity indicator plus the red led0 heartbeat)
-          # and "core: feather, quiet (no led)" below it, which drives no LED at
-          # all. Owner ruling 2026-11-17: those two and no other LED
-          # combinations. This row keeps the file name radiant_dongle.uf2 so
-          # existing download links still work.
-          #
-          # The assertions are the reason that row existed and they are kept
-          # verbatim. CONFIG_WS2812_STRIP_SPI is `default y` gated purely on a
-          # devicetree compatible, so it is exactly the kind of symbol that can
-          # silently stop being selected when an overlay or a board file moves -
-          # and the module would then fail to LINK rather than fail to work,
-          # which is only obvious if something builds it. They matter more now
-          # that this is the image users get, not less.
-          - name: "core: feather, rgb activity led"
-            board: adafruit_feather_nrf52840/nrf52840/uf2
-            radio: core
-            extra_conf: rgb.conf
-            extra_overlay: rgb_feather.overlay
-            transport: USB_LEGACY
-            artifact: radiant_dongle.uf2
-            package: uf2
-            offset: "0x26000"
-            release: true
-            assert_config: |
-              CONFIG_ANT_DONGLE_RGB_LED=y
-              # The driver the no-cost-to-the-radio argument depends on. If
-              # this is absent the LED is being driven some other way - the
-              # GPIO bit-bang holds irq_lock() for ~30 us per pixel against a
-              # maskable priority-0 radio ISR - and the row must fail.
-              CONFIG_WS2812_STRIP_SPI=y
-              CONFIG_LED_STRIP=y
-              # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
-              # 2026-11-15). PROFILE_SANITY is its third refutation and
-              # must travel with it.
-              CONFIG_RADIANT_CRC_REPAIR=y
-              CONFIG_RADIANT_PROFILE_SANITY=y
-              # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
-              # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
-              CONFIG_RADIANT_HOT_PATH_O2=y
-          # THE SECOND FEATHER IMAGE: NO LED AT ALL, for users who find a
-          # blinking light annoying. The Feather ships as exactly these two
-          # LED variants (owner ruling 2026-11-17); no other LED combination
-          # is released. No rgb_feather.overlay here, so the ws2812 node,
-          # driver and SPI never enter the image - see apps/dongle/quiet.conf.
-          - name: "core: feather, quiet (no led)"
-            board: adafruit_feather_nrf52840/nrf52840/uf2
-            radio: core
-            extra_conf: quiet.conf
-            transport: USB_LEGACY
-            artifact: radiant_dongle_feather_quiet.uf2
-            package: uf2
-            offset: "0x26000"
-            release: true
-            assert_config: |
-              # The whole off-switch. If this stops reading back as unset,
-              # the board blinks again and the row must fail.
-              # CONFIG_ANT_DONGLE_HEARTBEAT_LED is not set
-              # CONFIG_ANT_DONGLE_RGB_LED is not set
-              # CONFIG_LED_STRIP is not set
-              # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
-              # 2026-11-15). PROFILE_SANITY is its third refutation and
-              # must travel with it.
-              CONFIG_RADIANT_CRC_REPAIR=y
-              CONFIG_RADIANT_PROFILE_SANITY=y
-              # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
-              # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
-              CONFIG_RADIANT_HOT_PATH_O2=y
-          - name: "core: nrf52840dongle"
-            board: nrf52840dongle/nrf52840
-            radio: core
-            transport: USB_LEGACY
-            artifact: radiant_dongle_nrf52840dongle.zip
-            package: dfu
-            offset: "0x1000"
-            release: true
-            assert_config: |
-              # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
-              # 2026-11-15). PROFILE_SANITY is its third refutation and
-              # must travel with it.
-              CONFIG_RADIANT_CRC_REPAIR=y
-              CONFIG_RADIANT_PROFILE_SANITY=y
-              # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
-              # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
-              CONFIG_RADIANT_HOT_PATH_O2=y
-          - name: "core: promicro"
-            board: promicro_nrf52840/nrf52840/uf2
-            radio: core
-            transport: USB_LEGACY
-            artifact: radiant_dongle_promicro.uf2
-            package: uf2
-            offset: "0x26000"
-            release: true
-            assert_config: |
-              # Most of these boards have no RESET button. Without this
-              # every reflash means shorting RST to GND twice.
-              CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y
-              # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
-              # 2026-11-15). PROFILE_SANITY is its third refutation and
-              # must travel with it.
-              CONFIG_RADIANT_CRC_REPAIR=y
-              CONFIG_RADIANT_PROFILE_SANITY=y
-              # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
-              # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
-              CONFIG_RADIANT_HOT_PATH_O2=y
-          # The Pro Micro sold without the 32.768 kHz crystal. Same image, a
-          # synthesized low-frequency clock.
-          - name: "core: promicro, synth clock"
-            board: promicro_nrf52840/nrf52840/uf2
-            radio: core
-            extra_conf: synth.conf
-            transport: USB_LEGACY
-            artifact: radiant_dongle_promicro_synth.uf2
-            package: uf2
-            offset: "0x26000"
-            release: true
-            assert_config: |
-              # Most of these boards have no RESET button. Without this
-              # every reflash means shorting RST to GND twice.
-              CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y
-              # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
-              # 2026-11-15). PROFILE_SANITY is its third refutation and
-              # must travel with it.
-              CONFIG_RADIANT_CRC_REPAIR=y
-              CONFIG_RADIANT_PROFILE_SANITY=y
-              # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
-              # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
-              CONFIG_RADIANT_HOT_PATH_O2=y
-          # THE PRO MICRO WITH PAYLOAD SECURITY: apps/dongle/security.conf on
-          # the crystal Pro Micro, the sixth shipping image (provenance plan,
-          # phase 3). It is the plain Pro Micro image plus CONFIG_RADIANT_SEC
-          # and its 0xF1-0xF4 host messages, so a host can configure X_AUTH and
-          # X_CONF channels without building firmware (0xF5 pairing needs
-          # X25519, which is off). Owner rulings: no synth-clock variant, and
-          # X25519 pairing and compat stay off, as in the security build the
-          # Feather row below keeps compiling.
-          - name: "core: promicro, security"
-            board: promicro_nrf52840/nrf52840/uf2
-            radio: core
-            extra_conf: security.conf
-            transport: USB_LEGACY
-            artifact: radiant_dongle_promicro_security.uf2
-            package: uf2
-            offset: "0x26000"
-            release: true
-            assert_config: |
-              # Most of these boards have no RESET button. Without this
-              # every reflash means shorting RST to GND twice.
-              CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y
-              # The reason this image exists. HOST_MESSAGES has no default of
-              # its own in radiant/Kconfig; apps/common/Kconfig.ant_api turns
-              # it on wherever the adapter and RADIANT_SEC both are, and a
-              # security image a host cannot configure is a plain image.
-              CONFIG_RADIANT_SEC=y
-              CONFIG_RADIANT_SEC_HOST_MESSAGES=y
-              # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
-              # 2026-11-15). PROFILE_SANITY is its third refutation and
-              # must travel with it.
-              CONFIG_RADIANT_CRC_REPAIR=y
-              CONFIG_RADIANT_PROFILE_SANITY=y
-              # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
-              # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
-              CONFIG_RADIANT_HOT_PATH_O2=y
-              # Off, and visible (the parent is on), so the `# ` form: a
-              # rename fails here instead of passing as absent. Provenance is
-              # a node feature and no dongle carries it; pairing and compat
-              # stay off by owner ruling.
-              # CONFIG_RADIANT_SEC_PROVENANCE is not set
-              # CONFIG_RADIANT_SEC_PAIRING_X25519 is not set
-              # CONFIG_RADIANT_SEC_COMPAT is not set
           # ── Everything below is built to keep it compiling ────────────────
           #
           # Not a shipping image. The nRF54 targets can only use the new USB
@@ -336,7 +137,7 @@ jobs:
           # C2, then turned round. crc_repair.conf was the B leg of the S3
           # sensitivity A/B and this row its build. Since the owner accepted
           # the nRF bench gate (2026-11-15) repair ships on from prj.conf and
-          # every shipping row above asserts it, so a repair-on row here would
+          # every shipping job below asserts it, so a repair-on row here would
           # duplicate them. This row is now the repair-OFF dongle, so the
           # library default (radiant/Kconfig: default n) keeps a build behind
           # it - the hole the comment above records for encryption.conf.
@@ -366,8 +167,7 @@ jobs:
               CONFIG_ANT_DONGLE_HEALTH_COUNTERS=y
           # The activity-rate NeoPixel indicator does NOT have a row of its own
           # here any more. It is not that it stopped being built - it is that it
-          # became the shipping Feather image, so its build is the first entry
-          # in this matrix and its assertions went with it.
+          # became the shipping Feather image, and its assertions went with it.
           #
           # The stub is the cheapest proof the backend seam holds - it builds
           # in seconds and is the one configuration that exercises the seam
@@ -388,7 +188,7 @@ jobs:
             module_dir: /nonexistent
             transport: USB_LEGACY
 
-    steps:
+    steps: &core-steps
       - name: Checkout application
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -410,10 +210,8 @@ jobs:
       # the latest west, and installed Zephyr's open-range requirements
       # unhashed.
       #
-      # So this job restores no cache of any kind (it is the whole job, not
-      # just the six `release: true` rows - one setup for 17 rows is cheaper
-      # to keep honest than a per-row branch), and every input below is pinned
-      # by digest or commit:
+      # The compile-only and shipping builds share these steps. They restore
+      # no caches, and the inputs below are pinned by digest or commit:
       #   * Python packages: .github/release-build-requirements.txt, hashes;
       #   * sources: .github/west-release-frozen.yml, every project by SHA;
       #   * Zephyr SDK and arm-zephyr-eabi: release URLs plus sha256 here.
@@ -422,8 +220,7 @@ jobs:
       # says the same. tools/test_ci_actions.py fails if a cache, the setup
       # action, an unhashed download or an unhashed pip install comes back.
       #
-      # The other jobs in this file still use action-zephyr-setup and their
-      # caches. None of them ships an artifact.
+      # The other build recipes still use action-zephyr-setup and its caches.
       - name: Install the hash-locked Python packages
         run: |
           set -euxo pipefail
@@ -507,15 +304,10 @@ jobs:
       - name: Build
         env:
           CCACHE_DISABLE: "1"
-          BOARD: ${{ matrix.board }}
-          RADIO: ${{ matrix.radio }}
-          EXTRA_CONF: ${{ matrix.extra_conf }}
-          EXTRA_OVERLAY: ${{ matrix.extra_overlay }}
-          MODULE_DIR: ${{ matrix.module_dir }}
         run: |
           set -euxo pipefail
           extra=()
-          if [[ -n "${EXTRA_CONF}" ]]; then
+          if [[ -n "${EXTRA_CONF:-}" ]]; then
             extra+=("-DEXTRA_CONF_FILE=${EXTRA_CONF}")
           fi
           # A devicetree overlay applied on top of the board's own, for a
@@ -523,14 +315,14 @@ jobs:
           # the board has. The shipping Feather image now applies one - see
           # apps/dongle/rgb_feather.overlay for why the node still cannot
           # simply live in boards/ even though it does ship.
-          if [[ -n "${EXTRA_OVERLAY}" ]]; then
+          if [[ -n "${EXTRA_OVERLAY:-}" ]]; then
             extra+=("-DEXTRA_DTC_OVERLAY_FILE=${EXTRA_OVERLAY}")
           fi
           # Left unset for the ordinary core and stub entries so the build
           # exercises the default resolution path - no SDK_ANT_DIR in the
           # environment, no sibling checkout - which is what a fresh clone on
           # a fork actually sees.
-          if [[ -n "${MODULE_DIR}" ]]; then
+          if [[ -n "${MODULE_DIR:-}" ]]; then
             extra+=("-DANT_MODULE_DIR=${MODULE_DIR}")
           fi
           west build app/apps/dongle \
@@ -548,8 +340,6 @@ jobs:
       # precisely so this assertion is possible: without it a -DANT_RADIO
       # typo falls back to a default and ships the wrong backend green.
       - name: Verify backend
-        env:
-          RADIO: ${{ matrix.radio }}
         run: |
           set -euo pipefail
           cfg="$(find build -name .config -path '*/dongle/*' -print -quit)"
@@ -559,7 +349,7 @@ jobs:
 
       - name: Verify transport
         env:
-          EXPECTED: ${{ matrix.transport }}
+          EXPECTED: ${{ env.TRANSPORT }}
         run: |
           set -euo pipefail
           cfg="$(find build -name .config -path '*/dongle/*' -print -quit)"
@@ -575,7 +365,7 @@ jobs:
       # and `grep -qxF` against a bare "CONFIG_X is not set" can never match.
       # Not on the stub rows: no radiant there, so the symbol is absent.
       - name: The ACK fault instrument is not compiled in
-        if: matrix.radio == 'core'
+        if: env.RADIO == 'core'
         run: |
           set -euo pipefail
           cfg="$(find build -name .config -path '*/dongle/*' -print -quit)"
@@ -605,7 +395,6 @@ jobs:
       - name: Provenance is not compiled in
         env:
           NM: ${{ steps.binutils.outputs.nm }}
-          RELEASE: ${{ matrix.release }}
         run: |
           set -euo pipefail
           cfg="$(find build -name .config -path '*/dongle/*' -print -quit)"
@@ -632,7 +421,7 @@ jobs:
             echo "::error::a debug lock is enabled"
             fail=1
           fi
-          if [[ "${RELEASE}" == "true" ]] &&
+          if [[ -n "${ARTIFACT:-}" ]] &&
              ! grep -qxF '# CONFIG_NRF_APPROTECT_LOCK is not set' "${cfg}"; then
             echo "::error::a release image does not read back '# CONFIG_NRF_APPROTECT_LOCK is not set'"
             fail=1
@@ -657,18 +446,18 @@ jobs:
       # the workspace root, and every job in this file checks this repository
       # out into app/.
       - name: Verify fragment symbols
-        if: matrix.assert_config != ''
+        if: env.ASSERT_CONFIG != ''
         uses: ./app/.github/actions/assert-kconfig
         with:
           path-filter: "*/dongle/*"
-          expect: ${{ matrix.assert_config }}
+          expect: ${{ env.ASSERT_CONFIG }}
 
       # ── PACKAGING AND PUBLISHING ─────────────────────────────────────────
       #
       # These steps moved here from the deleted `build-sdk-ant` job when the
       # release default switched to the clean-room backend
       # (docs/decisions/0001, 2026-08-20). They are unchanged from that job
-      # apart from being gated on `matrix.artifact` instead of on a secret.
+      # apart from being gated on `env.ARTIFACT` instead of on a secret.
       #
       # An image linked for one address and written to another installs cleanly
       # and boots into nothing. Partition Manager, when it is on, decides the
@@ -687,9 +476,9 @@ jobs:
       # back, its check comes back with it, and the hex check catches a
       # mislinked image either way.
       - name: Verify link address
-        if: matrix.offset != ''
+        if: env.OFFSET != ''
         env:
-          EXPECTED: ${{ matrix.offset }}
+          EXPECTED: ${{ env.OFFSET }}
         run: |
           set -euo pipefail
           cfg="$(find build -name .config -path '*/dongle/*' -print -quit)"
@@ -729,7 +518,7 @@ jobs:
           fi
 
       - name: Collect UF2
-        if: matrix.package == 'uf2'
+        if: env.PACKAGE == 'uf2'
         run: |
           set -euxo pipefail
           # sysbuild nests the image under <build>/dongle/zephyr/ (the sysbuild
@@ -738,20 +527,20 @@ jobs:
           uf2="$(find build -name zephyr.uf2 -print -quit)"
           test -n "${uf2}"
           mkdir -p dist
-          cp "${uf2}" "dist/${{ matrix.artifact }}"
+          cp "${uf2}" "dist/${ARTIFACT}"
           ls -l dist/
 
       # The nRF54 DKs have neither a mass-storage bootloader nor a DFU one -
       # they are flashed at 0 through the onboard debugger - so the artifact is
       # just the image.
       - name: Collect hex
-        if: matrix.package == 'hex'
+        if: env.PACKAGE == 'hex'
         run: |
           set -euxo pipefail
           hex="$(find build -name zephyr.hex -path '*/dongle/*' -print -quit)"
           test -n "${hex}"
           mkdir -p dist
-          cp "${hex}" "dist/${{ matrix.artifact }}"
+          cp "${hex}" "dist/${ARTIFACT}"
           ls -l dist/
 
       # The dongle has no mass-storage bootloader; its onboard USB bootloader
@@ -787,7 +576,7 @@ jobs:
       # `--version | head`: under pipefail, head closing the pipe early makes
       # the Rust binary panic on EPIPE (exit 101) at random.
       - name: Collect DFU package
-        if: matrix.package == 'dfu'
+        if: env.PACKAGE == 'dfu'
         env:
           NRFUTIL_URL: https://files.nordicsemi.com/artifactory/swtools/external/nrfutil/executables/x86_64-unknown-linux-gnu/nrfutil-x86_64-unknown-linux-gnu-1.4.2-8a9090a
           NRFUTIL_SHA256: a14996288928a92081cadeefd2dd37fcb54ee99a568fd4eaa6fb9586a51fba57
@@ -852,7 +641,7 @@ jobs:
             --sd-req 0x00 \
             --application "${hex}" \
             --application-version "${appver}" \
-            "dist/${{ matrix.artifact }}"
+            "dist/${ARTIFACT}"
           ls -l dist/
 
       # UF2 targets cannot be signed at all - the bootloader takes any image on
@@ -868,58 +657,260 @@ jobs:
       # with an artifact gets one (it costs nothing), and it travels in the
       # uploaded artifact; the publish job re-checks it before attaching.
       - name: Publish SHA-256 of the artifact
-        if: matrix.artifact != ''
+        if: env.ARTIFACT != ''
         working-directory: dist
         run: |
           set -euo pipefail
-          sha256sum "${{ matrix.artifact }}" | tee "${{ matrix.artifact }}.sha256"
+          sha256sum "${ARTIFACT}" | tee "${ARTIFACT}.sha256"
           {
-            echo "### ${{ matrix.artifact }}"
+            echo "### ${ARTIFACT}"
             echo ''
             echo '```'
-            cat "${{ matrix.artifact }}.sha256"
+            cat "${ARTIFACT}.sha256"
             echo '```'
           } >> "${GITHUB_STEP_SUMMARY}"
 
       - name: Upload artifact
-        if: matrix.artifact != ''
+        if: env.ARTIFACT != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ matrix.artifact }}
+          name: ${{ env.ARTIFACT }}
           if-no-files-found: error
           path: |
-            dist/${{ matrix.artifact }}
-            dist/${{ matrix.artifact }}.sha256
+            dist/${{ env.ARTIFACT }}
+            dist/${{ env.ARTIFACT }}.sha256
 
-      # A tag that disagrees with VERSION produces a DFU package whose declared
-      # version does not match the release it hangs off. Checked here as well
-      # as in `verify-tag` (which `publish` needs) so a bad tag fails the row
-      # that built the image, not only the gate before the job at the end.
+      # Check the tag against VERSION in each shipping job and in verify-tag.
       - name: Tag agrees with VERSION
-        if: matrix.release && startsWith(github.ref, 'refs/tags/v')
+        if: env.ARTIFACT != '' && startsWith(github.ref, 'refs/tags/v')
         run: python app/scripts/version_int.py --check-tag "${GITHUB_REF_NAME}"
 
-      # NOTHING IN THIS JOB WRITES TO THE RELEASE ANY MORE. The six shipping
-      # images are handed to the `publish` job under a `release-` name; it
-      # attaches them only after every build job and zero-cost have passed,
-      # and it is the only job holding contents: write. Every other row in
-      # this matrix is built to keep it compiling and is downloadable from the
-      # run, not handed to anyone as a release.
-      #
-      # THE NAME AND THE CONTENTS ARE A CONTRACT with
-      # scripts/check_release_artifacts.py in `publish`: artifact
-      # `release-<matrix.artifact>` holding exactly `<matrix.artifact>` and
-      # `<matrix.artifact>.sha256` at its root (both paths sit in dist/, so
-      # upload-artifact strips that). Add a file here and publish refuses it.
+      # Keep the tag-only upload separate from the run download. The
+      # shipping jobs expose this upload's ID to publish.
       - name: Hand the image to the publish job
-        if: matrix.release && startsWith(github.ref, 'refs/tags/v')
+        id: release-upload
+        if: env.ARTIFACT != '' && startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: release-${{ matrix.artifact }}
+          name: release-${{ env.ARTIFACT }}
           if-no-files-found: error
           path: |
-            dist/${{ matrix.artifact }}
-            dist/${{ matrix.artifact }}.sha256
+            dist/${{ env.ARTIFACT }}
+            dist/${{ env.ARTIFACT }}.sha256
+
+  # Each shipping build owns one job output and runs on tags and dispatches.
+  # THE FEATHER SHIPS AS TWO IMAGES, and they differ only in the LED:
+  # this one (NeoPixel activity indicator plus the red led0 heartbeat)
+  # and "core: feather, quiet (no led)" below it, which drives no LED at
+  # all. Owner ruling 2026-11-17: those two and no other LED
+  # combinations. This row keeps the file name radiant_dongle.uf2 so
+  # existing download links still work.
+  #
+  # The assertions are the reason that row existed and they are kept
+  # verbatim. CONFIG_WS2812_STRIP_SPI is `default y` gated purely on a
+  # devicetree compatible, so it is exactly the kind of symbol that can
+  # silently stop being selected when an overlay or a board file moves -
+  # and the module would then fail to LINK rather than fail to work,
+  # which is only obvious if something builds it. They matter more now
+  # that this is the image users get, not less.
+  ship-feather:
+    name: "core: feather, rgb activity led"
+    runs-on: *core-runner
+    timeout-minutes: 45
+    defaults: *core-defaults
+    outputs: &shipping-outputs
+      artifact-id: ${{ steps.release-upload.outputs.artifact-id }}
+    env:
+      BOARD: adafruit_feather_nrf52840/nrf52840/uf2
+      RADIO: core
+      EXTRA_CONF: rgb.conf
+      EXTRA_OVERLAY: rgb_feather.overlay
+      TRANSPORT: USB_LEGACY
+      ARTIFACT: radiant_dongle.uf2
+      PACKAGE: uf2
+      OFFSET: "0x26000"
+      ASSERT_CONFIG: |
+        CONFIG_ANT_DONGLE_RGB_LED=y
+        # The driver the no-cost-to-the-radio argument depends on. If
+        # this is absent the LED is being driven some other way - the
+        # GPIO bit-bang holds irq_lock() for ~30 us per pixel against a
+        # maskable priority-0 radio ISR - and the row must fail.
+        CONFIG_WS2812_STRIP_SPI=y
+        CONFIG_LED_STRIP=y
+        # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
+        # 2026-11-15). PROFILE_SANITY is its third refutation and
+        # must travel with it.
+        CONFIG_RADIANT_CRC_REPAIR=y
+        CONFIG_RADIANT_PROFILE_SANITY=y
+        # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
+        # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
+        CONFIG_RADIANT_HOT_PATH_O2=y
+    steps: *core-steps
+
+  # THE SECOND FEATHER IMAGE: NO LED AT ALL, for users who find a
+  # blinking light annoying. The Feather ships as exactly these two
+  # LED variants (owner ruling 2026-11-17); no other LED combination
+  # is released. No rgb_feather.overlay here, so the ws2812 node,
+  # driver and SPI never enter the image - see apps/dongle/quiet.conf.
+  ship-feather-quiet:
+    name: "core: feather, quiet (no led)"
+    runs-on: *core-runner
+    timeout-minutes: 45
+    defaults: *core-defaults
+    outputs: *shipping-outputs
+    env:
+      BOARD: adafruit_feather_nrf52840/nrf52840/uf2
+      RADIO: core
+      EXTRA_CONF: quiet.conf
+      TRANSPORT: USB_LEGACY
+      ARTIFACT: radiant_dongle_feather_quiet.uf2
+      PACKAGE: uf2
+      OFFSET: "0x26000"
+      ASSERT_CONFIG: |
+        # The whole off-switch. If this stops reading back as unset,
+        # the board blinks again and the row must fail.
+        # CONFIG_ANT_DONGLE_HEARTBEAT_LED is not set
+        # CONFIG_ANT_DONGLE_RGB_LED is not set
+        # CONFIG_LED_STRIP is not set
+        # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
+        # 2026-11-15). PROFILE_SANITY is its third refutation and
+        # must travel with it.
+        CONFIG_RADIANT_CRC_REPAIR=y
+        CONFIG_RADIANT_PROFILE_SANITY=y
+        # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
+        # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
+        CONFIG_RADIANT_HOT_PATH_O2=y
+    steps: *core-steps
+
+  ship-nrf52840dongle:
+    name: "core: nrf52840dongle"
+    runs-on: *core-runner
+    timeout-minutes: 45
+    defaults: *core-defaults
+    outputs: *shipping-outputs
+    env:
+      BOARD: nrf52840dongle/nrf52840
+      RADIO: core
+      TRANSPORT: USB_LEGACY
+      ARTIFACT: radiant_dongle_nrf52840dongle.zip
+      PACKAGE: dfu
+      OFFSET: "0x1000"
+      ASSERT_CONFIG: |
+        # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
+        # 2026-11-15). PROFILE_SANITY is its third refutation and
+        # must travel with it.
+        CONFIG_RADIANT_CRC_REPAIR=y
+        CONFIG_RADIANT_PROFILE_SANITY=y
+        # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
+        # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
+        CONFIG_RADIANT_HOT_PATH_O2=y
+    steps: *core-steps
+
+  ship-promicro:
+    name: "core: promicro"
+    runs-on: *core-runner
+    timeout-minutes: 45
+    defaults: *core-defaults
+    outputs: *shipping-outputs
+    env:
+      BOARD: promicro_nrf52840/nrf52840/uf2
+      RADIO: core
+      TRANSPORT: USB_LEGACY
+      ARTIFACT: radiant_dongle_promicro.uf2
+      PACKAGE: uf2
+      OFFSET: "0x26000"
+      ASSERT_CONFIG: |
+        # Most of these boards have no RESET button. Without this
+        # every reflash means shorting RST to GND twice.
+        CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y
+        # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
+        # 2026-11-15). PROFILE_SANITY is its third refutation and
+        # must travel with it.
+        CONFIG_RADIANT_CRC_REPAIR=y
+        CONFIG_RADIANT_PROFILE_SANITY=y
+        # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
+        # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
+        CONFIG_RADIANT_HOT_PATH_O2=y
+    steps: *core-steps
+
+  # The Pro Micro sold without the 32.768 kHz crystal. Same image, a
+  # synthesized low-frequency clock.
+  ship-promicro-synth:
+    name: "core: promicro, synth clock"
+    runs-on: *core-runner
+    timeout-minutes: 45
+    defaults: *core-defaults
+    outputs: *shipping-outputs
+    env:
+      BOARD: promicro_nrf52840/nrf52840/uf2
+      RADIO: core
+      EXTRA_CONF: synth.conf
+      TRANSPORT: USB_LEGACY
+      ARTIFACT: radiant_dongle_promicro_synth.uf2
+      PACKAGE: uf2
+      OFFSET: "0x26000"
+      ASSERT_CONFIG: |
+        # Most of these boards have no RESET button. Without this
+        # every reflash means shorting RST to GND twice.
+        CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y
+        # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
+        # 2026-11-15). PROFILE_SANITY is its third refutation and
+        # must travel with it.
+        CONFIG_RADIANT_CRC_REPAIR=y
+        CONFIG_RADIANT_PROFILE_SANITY=y
+        # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
+        # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
+        CONFIG_RADIANT_HOT_PATH_O2=y
+    steps: *core-steps
+
+  # THE PRO MICRO WITH PAYLOAD SECURITY: apps/dongle/security.conf on
+  # the crystal Pro Micro, the sixth shipping image (provenance plan,
+  # phase 3). It is the plain Pro Micro image plus CONFIG_RADIANT_SEC
+  # and its 0xF1-0xF4 host messages, so a host can configure X_AUTH and
+  # X_CONF channels without building firmware (0xF5 pairing needs
+  # X25519, which is off). Owner rulings: no synth-clock variant, and
+  # X25519 pairing and compat stay off, as in the security build the
+  # Feather row below keeps compiling.
+  ship-promicro-security:
+    name: "core: promicro, security"
+    runs-on: *core-runner
+    timeout-minutes: 45
+    defaults: *core-defaults
+    outputs: *shipping-outputs
+    env:
+      BOARD: promicro_nrf52840/nrf52840/uf2
+      RADIO: core
+      EXTRA_CONF: security.conf
+      TRANSPORT: USB_LEGACY
+      ARTIFACT: radiant_dongle_promicro_security.uf2
+      PACKAGE: uf2
+      OFFSET: "0x26000"
+      ASSERT_CONFIG: |
+        # Most of these boards have no RESET button. Without this
+        # every reflash means shorting RST to GND twice.
+        CONFIG_ANT_DONGLE_UF2_REBOOT_REQUEST=y
+        # The reason this image exists. HOST_MESSAGES has no default of
+        # its own in radiant/Kconfig; apps/common/Kconfig.ant_api turns
+        # it on wherever the adapter and RADIANT_SEC both are, and a
+        # security image a host cannot configure is a plain image.
+        CONFIG_RADIANT_SEC=y
+        CONFIG_RADIANT_SEC_HOST_MESSAGES=y
+        # CRC repair ships on (apps/dongle/prj.conf, owner acceptance
+        # 2026-11-15). PROFILE_SANITY is its third refutation and
+        # must travel with it.
+        CONFIG_RADIANT_CRC_REPAIR=y
+        CONFIG_RADIANT_PROFILE_SANITY=y
+        # The hot files at -O2 (apps/dongle/prj.conf, owner ruling
+        # 2026-11-16, step C2: pass-to-arm 289 us at -Os, 255 at -O2).
+        CONFIG_RADIANT_HOT_PATH_O2=y
+        # Off, and visible (the parent is on), so the `# ` form: a
+        # rename fails here instead of passing as absent. Provenance is
+        # a node feature and no dongle carries it; pairing and compat
+        # stay off by owner ruling.
+        # CONFIG_RADIANT_SEC_PROVENANCE is not set
+        # CONFIG_RADIANT_SEC_PAIRING_X25519 is not set
+        # CONFIG_RADIANT_SEC_COMPAT is not set
+    steps: *core-steps
 
   # apps/dongle_thread and apps/dongle_ti - the two products Stage 6 of the
   # reorg plan adds. Neither needs sdk-ant (both build -DANT_RADIO=core), so
@@ -4086,27 +4077,12 @@ jobs:
       - name: Tag agrees with VERSION
         run: python app/scripts/version_int.py --check-tag "${GITHUB_REF_NAME}"
 
-  # THE ONLY JOB THAT PUBLISHES, and the only one that can write. It used to be
-  # a step inside each shipping build-core row, which meant each row attached
-  # its own image the moment it finished - with no regard for the other build
-  # jobs or for zero-cost - and every job in the workflow held contents: write
-  # to make that possible. Now a release appears only when the whole lane is
-  # green, and all six images go up together or not at all.
+  # THE ONLY JOB THAT PUBLISHES, and the only one that can write. It runs after
+  # all build jobs and release gates pass.
   #
-  # What it trusts: the `release-*` artifacts from this run, and only by the
-  # names this file gives them. scripts/check_release_artifacts.py reads the
-  # `artifact` of every build-core row with `release: true` (one source: the
-  # matrix above, at the commit this run checked out), requires one
-  # `release-<artifact>` artifact per row and no other, requires each to hold
-  # exactly `<artifact>` and `<artifact>.sha256`, re-checks the image against
-  # that sidecar, and stages only those files for the release action. A seventh
-  # shipping row cannot be added and silently left out, and an image under
-  # another name cannot stand in for a board's (security review 2026-11-21:
-  # the old check merged every artifact into one directory and counted sums).
-  # Not covered, by construction: a row whose `release: true` is removed in
-  # the tagged commit itself just shrinks the expected set (any commit that
-  # can do that can also edit the checker). Read the "release rows:" line the
-  # checker prints before announcing a release.
+  # The shipping jobs pass their upload IDs directly to publish. The
+  # checker verifies the directory, image and SHA-256 sidecar declared for
+  # each shipping job and stages the verified release assets.
   #
   # TRUST ORDER. Git-only checks come before any repository script: the
   # tagged commit is on master (also checked in `verify-tag`, kept here as
@@ -4147,6 +4123,12 @@ jobs:
     needs:
       - verify-tag
       - build-core
+      - ship-feather
+      - ship-feather-quiet
+      - ship-nrf52840dongle
+      - ship-promicro
+      - ship-promicro-synth
+      - ship-promicro-security
       - build-new-apps
       - build-node
       - build-treadmill
@@ -4190,12 +4172,34 @@ jobs:
         with:
           python-version: "3.12"
 
-      # One directory per artifact (merge-multiple off), so a file cannot
-      # arrive under one artifact's name and be counted under another's.
+      - name: Require all six shipping upload IDs
+        id: shipping
+        env:
+          ARTIFACT_IDS: >-
+            ${{ needs.ship-feather.outputs.artifact-id }},
+            ${{ needs.ship-feather-quiet.outputs.artifact-id }},
+            ${{ needs.ship-nrf52840dongle.outputs.artifact-id }},
+            ${{ needs.ship-promicro.outputs.artifact-id }},
+            ${{ needs.ship-promicro-synth.outputs.artifact-id }},
+            ${{ needs.ship-promicro-security.outputs.artifact-id }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${ARTIFACT_IDS}" =~ ^([1-9][0-9]*,\ ){5}[1-9][0-9]*$ ]]; then
+            echo "::error::Expected one numeric artifact ID from each of the six shipping jobs"
+            exit 1
+          fi
+          IFS=', ' read -r -a ids <<< "${ARTIFACT_IDS}"
+          if [[ "$(printf '%s\n' "${ids[@]}" | sort -u | wc -l)" -ne 6 ]]; then
+            echo "::error::The six shipping upload IDs must be distinct"
+            exit 1
+          fi
+          echo "artifact-ids=${ARTIFACT_IDS}" >> "${GITHUB_OUTPUT}"
+
+      # Keep one directory per upload for the exact file and checksum checks.
       - name: Download the shipping images
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: release-*
+          artifact-ids: ${{ steps.shipping.outputs.artifact-ids }}
           path: dist
 
       # Asked of the remote, not of the checkout: this job may have waited
@@ -4223,7 +4227,7 @@ jobs:
           fi
           echo "${ref} still names ${GITHUB_SHA}"
 
-      - name: Verify the images against the matrix and their sums
+      - name: Verify the shipping images and their sums
         id: verify
         run: |
           set -euo pipefail
