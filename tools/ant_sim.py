@@ -611,6 +611,12 @@ class HeartRateSensor(Sensor):
         # ONE common page 84 on the air, in the data slot nearest it (see
         # data_page()). Not a common-page rotation: the point is a single
         # frame, as a stray or spoofed one would be.
+        # A non-finite offset never comes due and, sorted to the front (or
+        # anywhere: NaN does not order), would block every offset behind it.
+        for t in page84_at or []:
+            if not math.isfinite(t) or t < 0:
+                raise ValueError(f"page 84 offset {t!r}: must be a finite "
+                                 "number of seconds >= 0")
         self.page84_at = sorted(page84_at or [])
         self.page84_sent: list[float] = []
         # Called with the simulated time as each frame is built; main() sets
@@ -661,7 +667,8 @@ class HeartRateSensor(Sensor):
         # Ahead of the common-page rotation, so the frame lands in the nearest
         # slot even when 80/81 were due there (they move one slot later). Not
         # ahead of a compat Tier II page, which must land on its exact message.
-        if not (self.compat is not None and self.compat.tier2_due())                 and self._page84_due():
+        if not (self.compat is not None and self.compat.tier2_due()) \
+                and self._page84_due():
             # A displaced data page, as the compat pages are counted.
             self.data_pages_since_common += 1
             return ap.encode_common_84(
@@ -1435,6 +1442,24 @@ def dry_run(sensors: list[Sensor], seconds: float) -> list:
     return records
 
 
+def _page84_offsets(value: str) -> list[float]:
+    """--page84 T[,T...]: finite offsets in seconds, >= 0. float() accepts
+    'nan' and 'inf', which never come due and would hold back every offset
+    queued after them, so they are refused here rather than silently sent
+    as nothing."""
+    out = []
+    for part in value.split(","):
+        try:
+            t = float(part)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{part!r} is not a number")
+        if not math.isfinite(t) or t < 0:
+            raise argparse.ArgumentTypeError(
+                f"{part!r}: offsets must be finite seconds >= 0")
+        out.append(t)
+    return out
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -1531,7 +1556,7 @@ def main() -> int:
                         help=f"heart rate to simulate, in beats per minute "
                              f"(default: {DEFAULT_BPM:.0f})")
     parser.add_argument(
-        "--page84", type=lambda v: [float(t) for t in v.split(",")],
+        "--page84", type=_page84_offsets,
         metavar="T[,T...]",
         help="heart-rate only: at each offset (seconds from start), replace "
              "the data page in the one nearest slot with a common page 84 "
