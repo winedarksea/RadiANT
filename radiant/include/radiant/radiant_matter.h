@@ -236,9 +236,11 @@ void radiant_matter_set_hr_passenger(bool on);
  * filters its own inputs. A STALE sample never counts as a sighting and never
  * creates an endpoint.
  *
- * Candidates are held in RADIANT_MATTER_PENDING_SLOTS entries; a full table
- * evicts the one heard least recently, so a burst of junk keys can delay a
- * real stream (which refreshes its own entry) but cannot shut it out.
+ * Candidates are held in RADIANT_MATTER_PENDING_SLOTS entries. A full table
+ * evicts only an expired candidate; with every slot live a new key waits (it
+ * is not counted) until one confirms or expires, at most one window. A burst
+ * of one-off junk keys can delay a real stream by that much, not shut it out.
+ * More fields than slots, heard in rotation, all get in over a few passes.
  */
 #define RADIANT_MATTER_CREATE_AFTER_DEFAULT 2u
 #define RADIANT_MATTER_CREATE_WINDOW_S      600u

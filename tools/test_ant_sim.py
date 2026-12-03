@@ -1217,6 +1217,23 @@ class TestPage84Injection(unittest.TestCase):
         _sensor, frames = self._page84_slots([])
         self.assertEqual(frames, [])
 
+    def test_the_cli_refuses_an_offset_that_never_comes_due(self):
+        # 'nan' parsed by float() never satisfied the due check and held
+        # back every offset behind it: --page84 nan,1 sent nothing.
+        import argparse
+        for bad in ("nan,1", "1,inf", "-inf", "-5", "1,x"):
+            with self.assertRaises(argparse.ArgumentTypeError, msg=bad):
+                ant_sim._page84_offsets(bad)
+        self.assertEqual(ant_sim._page84_offsets("60,720.5"), [60.0, 720.5])
+
+    def test_the_sensor_refuses_a_non_finite_offset(self):
+        with self.assertRaises(ValueError):
+            rng = random.Random(7)
+            ant_sim.HeartRateSensor(
+                0, 1, 5, ant_sim.Signal(WATTS, 0.0, rng),
+                ant_sim.Signal(RPM, 0.0, rng),
+                page84_at=[float("nan"), 1.0])
+
 
 if __name__ == "__main__":
     unittest.main()
