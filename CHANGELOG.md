@@ -118,6 +118,14 @@ reads.
   frame cut inside the payload: 0/50 answered before at 2-4 bytes, 50/50 after
   at 2-6 bytes.
 
+- **A trainer power-cycled in the last 5 min before the gun no longer costs
+  eligibility.** The race server ended the earlier boot's session at the
+  later session's creation, which can fall after the gun, so the closeless
+  old session covered race time ("calibration unknown: no signed close").
+  It now ends it at the later boot's latest possible start, from the signed
+  opening tick, the opening's arrival and the drift bound (R185). A
+  power-cycle in about the last minute before the gun still costs it.
+
 - **Matter reachability no longer flips at random.** A STALE sample set
   `Reachable` false, and the rules engine's Worn/Active=0 sample at the same
   edge set it straight back to true.
