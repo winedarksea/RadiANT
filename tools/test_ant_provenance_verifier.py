@@ -498,6 +498,9 @@ class TestTimeMapping(unittest.TestCase):
                 # no later than boot_hi.
                 self.assertLessEqual(T0 - d * 10 ** 6 // (10 ** 6 + 500),
                                      s.boot_hi())
+                # A clock out of policy broke the drift bound: no bound.
+                s.verdicts.append((T0, ver.VERDICT_CLOCK, "test"))
+                self.assertIsNone(s.boot_hi())
 
     def test_a_notice_effective_tick_never_bounds_the_mapping(self):
         s = session(start_verified=False, any_checkpoint=False)

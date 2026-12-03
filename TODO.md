@@ -478,11 +478,14 @@ Remove an item when it lands or when a later pass takes it.
 - [ ] **A replayed genuine close of another session ends a pending fetch**
   (LOW, denial).
 - [ ] **A no-gun ride skips R154 coverage** (LOW; inconsistent with R121).
-- [ ] **May a reboot proof change a final receipt?** (owner question; R155/
-  R185 against R157 and "a final receipt never changes"). The R185 cap must
-  shorten latched bounds, because the old session normally latches at its
-  idle end before the later opening verifies. Open: whether a later opening
-  that verifies after a receipt already went final may still change it.
+- [ ] **May a late reboot proof amend a final receipt?** (owner question;
+  R155/R185 against R157). Current behaviour: no, per the spec ("a final
+  receipt never changes"): once a receipt has been served final, a later
+  boot's opening that verifies afterwards is logged ("reboot cap not
+  applied") and moves no bound. The R185 cap still shortens latched bounds
+  before that, because the old session normally latches at its idle end
+  before the later opening verifies. Open: whether such a late proof should
+  instead issue an amended receipt.
 
 - [ ] **An up-link stall starting exactly at the finish window's start loses
   the stalled checkpoints** (F5 residue; honest cost, stays eligible with a
