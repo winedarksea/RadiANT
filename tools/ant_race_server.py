@@ -604,6 +604,9 @@ class Partial:
         return [i for i in range(count) if i not in self.parts]
 
 
+OPENING_CANDS_MAX = 4
+
+
 @dataclass
 class SessionRecord:
     """The server's side of one verifier session."""
@@ -618,6 +621,10 @@ class SessionRecord:
     open_req: Request | None = None
     opened_at: int | None = None
     opening_obj: bytes | None = None
+    opening_ok: bool = False        # opening_obj passed check_statement
+    # Each distinct opening object offered to this open with its FIRST
+    # arrival (at most OPENING_CANDS_MAX): a replay never moves an arrival.
+    opening_cands: list = field(default_factory=list)
     statements: list = field(default_factory=list)  # [(arrival, result)]
     close_obj: bytes | None = None
     ka_due: int | None = None
@@ -654,6 +661,20 @@ class SessionRecord:
         return self.ended is None and self.vs.state in ("opening", "active")
 
 
+def _opening_candidates(r: SessionRecord) -> list:
+    """[(object, first arrival)]: the open's kept object first, then the
+    other objects offered to it, in arrival order."""
+    out = []
+    if r.opening_obj is not None:
+        out.append((r.opening_obj, r.__dict__.get("opening_arrival")))
+    out += [(o, a) for o, a in r.opening_cands if o != r.opening_obj]
+    return out
+
+
+def _opening_objects(r: SessionRecord) -> list:
+    return [o for o, _ in _opening_candidates(r)]
+
+
 def device_hold_bounds(r: SessionRecord, policy, rt_us: int) -> tuple:
     """R148 clarified (d), (e): (life, close), the latest server times the
     device could still hold the session, and could still hold a signed
@@ -677,15 +698,24 @@ def device_hold_bounds(r: SessionRecord, policy, rt_us: int) -> tuple:
     bounds, and it must, because the old session usually latches (at its
     idle end, which is when the entrant reopens) before the later opening
     verifies. R157: once the bound has passed it is latched (`latched`):
-    no later echo, close or reconnection re-anchors or lengthens it."""
+    no later echo, close or reconnection re-anchors or lengthens it. The
+    latched pair is the uncapped one, so a cap that is later withdrawn
+    (R185: the later boot's clock went out of policy, or the earlier boot
+    proved alive after it) gives the uncapped bound back."""
+    life, close = uncapped_hold_bounds(r, policy, rt_us)
     cap = getattr(r, "reboot_end", None)
+    if cap is not None:
+        life = min(life, cap)
+        close = None if close is None else min(close, cap)
+    return life, close
+
+
+def uncapped_hold_bounds(r: SessionRecord, policy, rt_us: int) -> tuple:
+    """device_hold_bounds without the R155/R185 reboot cap: the latched
+    pair once latched, else the pair from the accept anchor."""
     latched = getattr(r, "latched", None)
     if latched is not None:
-        life, close = latched
-        if cap is not None:
-            life = min(life, cap)
-            close = None if close is None else min(close, cap)
-        return life, close
+        return latched
     vs = r.vs
     anchor = r.last_confirm if r.last_confirm is not None else \
         r.opened_at if r.opened_at is not None else r.created
@@ -699,10 +729,32 @@ def device_hold_bounds(r: SessionRecord, policy, rt_us: int) -> tuple:
     if vs.close_counter is not None:
         n = max(0, vs.close_counter - confirmed)
         close = anchor + n * IDLE_S * US + ver.CLOSE_HOLD_US + slack
-    if cap is not None:
-        life = min(life, cap)
-        close = None if close is None else min(close, cap)
     return life, close
+
+
+def proven_alive(r: SessionRecord):
+    """R185: the latest server time at which this session's device was
+    certainly running, from its own verified points (checkpoints, plain
+    statements, the final page): each point's device time placed at the
+    mapping's lower offset bound at its arrival. None without one. An
+    arrival alone proves nothing (a relay can hold a page)."""
+    vs = r.vs
+    best = None
+    cands = []
+    if vs.checkpoints:
+        cp = vs.checkpoints[-1]
+        cands.append((cp.tick * vs.c64_per_tick, cp.arrival))
+    if r.statements:
+        arrival, stmt = r.statements[-1]
+        cands.append((stmt.manifest.tick * vs.c64_per_tick, arrival))
+    if vs.final is not None:
+        cands.append((vs.final["device_time"], vs.final["arrival"]))
+    for d, arrival in cands:
+        lo = vs.mapping.lo(arrival)
+        if lo is not None:
+            t = d * US_PER_C64 + lo
+            best = t if best is None else max(best, t)
+    return best
 
 
 def bound_of(bounds: tuple) -> int:
@@ -753,6 +805,7 @@ class EntrantState:
         self.stats = collections.Counter()
         self.feed = None                      # FeedState
         self.finished = None                  # crossing time
+        self.final_at = None                  # first final receipt served
         self.rx_at = None                     # the last relay record (F5)
         self.left = False
         self.fetch_after = 0
@@ -1621,14 +1674,13 @@ class RaceServer:
         context hash)."""
         serving = st.cfg.channel.channel_id()
         for r in st.sessions:
-            if r.opening_obj is None:
-                continue
-            res = trust.check_statement(
-                cert, serving, pv.STATEMENT_OPEN, r.opening_obj,
-                verifier_pub_xy=r.vs.verifier_xy,
-                context_hash=r.vs.context_hash)
-            if res.valid:
-                return True
+            for obj in _opening_objects(r):
+                res = trust.check_statement(
+                    cert, serving, pv.STATEMENT_OPEN, obj,
+                    verifier_pub_xy=r.vs.verifier_xy,
+                    context_hash=r.vs.context_hash)
+                if res.valid:
+                    return True
         return False
 
     def _cert_genuine(self, cert: pv.Certificate) -> bool:
@@ -1659,6 +1711,19 @@ class RaceServer:
             st.no_provenance_at = now
 
     def _reverify_opening(self, st, r: SessionRecord, now: int) -> None:
+        """Verify the open again under the fetched certificate, with the
+        first offered object that passes the cheap check under it, at that
+        object's first arrival (so boot_hi, R185, is the same whenever the
+        opening verifies)."""
+        serving = st.cfg.channel.channel_id()
+        for obj, arrival in _opening_candidates(r):
+            if trust.check_statement(
+                    st.cert, serving, pv.STATEMENT_OPEN, obj,
+                    verifier_pub_xy=r.vs.verifier_xy,
+                    context_hash=r.vs.context_hash).valid:
+                r.opening_obj, r.opening_arrival = obj, arrival
+                r.opening_ok = True
+                break
         old = r.vs
         vs = ver.VerifierSession(cert=st.cert,
                                  serving=st.cfg.channel.channel_id(),
@@ -1774,11 +1839,25 @@ class RaceServer:
                 r = x
                 break
         else:
-            r = opening[-1]
-        r.opening_obj = obj
-        r.opening_arrival = now
-        r.vs.on_opening_statement(obj, now)
+            r, res = opening[-1], None
+        valid = res is not None and res.valid
+        # A replay of an object already offered keeps its first arrival.
+        arrival = next((a for o, a in r.opening_cands if o == obj), None)
+        if arrival is None:
+            arrival = now
+            if len(r.opening_cands) < OPENING_CANDS_MAX:
+                r.opening_cands.append((obj, now))
+        # The open's object is the first that passes the cheap check (at
+        # its first arrival); until one does, the first offered. A failing
+        # or replayed object never replaces it, so a re-verification and
+        # boot_hi (R185) always use the same object and arrival.
+        if r.opening_obj is None or (valid and not r.opening_ok):
+            r.opening_obj, r.opening_arrival = obj, arrival
+            r.opening_ok = valid
+        r.vs.on_opening_statement(obj, arrival)
         if r.vs.state == "active":
+            r.opening_obj, r.opening_arrival = obj, arrival
+            r.opening_ok = True
             self._opened(st, r, now)
             return
         if r.vs.state == "ended":
@@ -1819,7 +1898,7 @@ class RaceServer:
         # R185: from the original arrival, so a re-verification under a
         # fetched certificate gives the same bound.
         r.boot_hi = r.vs.boot_hi()
-        self._reboot_ends(st, r)
+        self._reboot_ends(st, r, now)
         self._note_key_use(st, r)                       # R111: race time
         # 12.1.4, 12.2.6: a standing vouch bit refuses the session in
         # competition mode; the server closes and releases it.
@@ -1836,7 +1915,7 @@ class RaceServer:
         st.note(now, "opened", (r.vs.slot, r.vs.opening.t_code))
 
     @staticmethod
-    def _reboot_ends(st, r: SessionRecord) -> None:
+    def _reboot_ends(st, r: SessionRecord, now: int | None = None) -> None:
         """R155, R185: a verified opening under the same device key with a
         higher boot counter proves that every earlier boot's session is
         over by the time that boot began: its life and close bounds end at
@@ -1856,23 +1935,37 @@ class RaceServer:
         Applied whichever of the two openings verifies last, to every
         session of a lower boot counter under the same key that was
         created before the cap (one created after it cannot be the earlier
-        boot's); with several later boots, the earliest cap wins."""
+        boot's); with several later boots, the earliest cap wins. Not
+        applied when the earlier session has a verified point placed after
+        the cap (proven_alive): the earlier boot was then still running,
+        so two devices share the key (R111), not a reboot. Each affected
+        session's cap is recomputed from scratch, so a later boot whose
+        boot_hi is withdrawn (its clock went out of policy) gives up its
+        cap. R157: once the entrant's receipt has gone final
+        (`final_at`) the caps are frozen, so a reboot proof that verifies
+        later never changes it."""
         fp = pv.key_fingerprint(r.vs.cert.public_key)
         boot = r.vs.opening.manifest.boot_counter
-        for x in st.sessions:
-            if x is r or x.vs.opening is None or \
-                    pv.key_fingerprint(x.vs.cert.public_key) != fp:
+        same = [x for x in st.sessions if x.vs.opening is not None and
+                pv.key_fingerprint(x.vs.cert.public_key) == fp]
+        olds = [x for x in same if x is r or
+                x.vs.opening.manifest.boot_counter < boot]
+        final_at = getattr(st, "final_at", None)
+        for old in olds:
+            ob = old.vs.opening.manifest.boot_counter
+            caps = [x.boot_hi for x in same
+                    if x.vs.opening.manifest.boot_counter > ob and
+                    x.boot_hi is not None and old.created < x.boot_hi]
+            alive = proven_alive(old) if caps else None
+            caps = [c for c in caps if alive is None or alive <= c]
+            cap = min(caps) if caps else None
+            if cap == old.reboot_end:
                 continue
-            xb = x.vs.opening.manifest.boot_counter
-            old, new = (x, r) if xb < boot else (r, x) if xb > boot \
-                else (None, None)
-            if old is None:
+            if final_at is not None:
+                st.note(now, "reboot cap not applied: the receipt is final "
+                        "(R157)", (old.index, cap))
                 continue
-            cap = new.boot_hi
-            if cap is None or old.created >= cap:
-                continue
-            if old.reboot_end is None or cap < old.reboot_end:
-                old.reboot_end = cap
+            old.reboot_end = cap
 
     def _statement_seen(self, st, r, now, m: pv.Manifest, subtype) -> None:
         e = m.settings.epoch
@@ -2403,7 +2496,9 @@ class RaceServer:
             return True
         bounds = device_hold_bounds(r, self.p, st.rt_us)
         if now >= bound_of(bounds):
-            r.latched = bounds
+            # Latch the uncapped pair: the cap is applied on top, and a cap
+            # withdrawn later (R185) must not stay frozen into it.
+            r.latched = uncapped_hold_bounds(r, self.p, st.rt_us)
             st.note(now, "device-hold bound latched", r.index)
             return True
         return False
@@ -2423,6 +2518,12 @@ class RaceServer:
         vs = r.vs
         if vs.opening is None:
             return
+        # R185: a later boot whose clock went out of policy withdraws its
+        # cap from the earlier boots (the minimum over the rest stands).
+        if r.boot_hi is not None and vs.boot_hi() is None:
+            r.boot_hi = None
+            st.note(now, "reboot cap withdrawn: clock out of policy", r.index)
+            self._reboot_ends(st, r, now)
         passed = self._latch(st, r, now)
         if r.ended is not None or vs.state == "opening":
             return
@@ -2436,10 +2537,13 @@ class RaceServer:
                 st.note(now, "session lost", r.index)
             return
         if vs.state == "active" and passed:
-            # Past the life bound (R155: a later boot opened under the key).
+            # Past the life bound; "rebooted" only when the R155/R185 cap is
+            # what ended it (earlier than the uncapped life bound).
             vs.end("past the device-hold bound", now)
-            r.ended = "lost: past the device-hold bound" if \
-                r.reboot_end is None else "lost: the device rebooted"
+            rebooted = r.reboot_end is not None and r.reboot_end < \
+                uncapped_hold_bounds(r, self.p, st.rt_us)[0]
+            r.ended = "lost: the device rebooted" if rebooted else \
+                "lost: past the device-hold bound"
             st.note(now, "session lost", r.index)
             return
         if vs.state == "active" and r.last_confirm is not None and \
@@ -5118,9 +5222,16 @@ class _Judge:
 
 def _receipt(self, eid: str, now: int | None = None) -> dict:
     """The receipt for one entrant (12.2.8): a pure function of what the
-    server holds."""
-    return _Judge(self, self.entrants[eid],
-                  self.now if now is None else now).receipt()
+    server holds. The first one served final (not preliminary) is
+    recorded (`final_at`): R157, a final receipt never changes, so from
+    then on a reboot proof no longer moves any bound (_reboot_ends)."""
+    st = self.entrants[eid]
+    at = self.now if now is None else now
+    rc = _Judge(self, st, at).receipt()
+    if not rc["preliminary"] and st.final_at is None:
+        st.final_at = at
+        st.note(at, "receipt final")
+    return rc
 
 
 def _combine_wkg(race: dict, interval: dict | None,

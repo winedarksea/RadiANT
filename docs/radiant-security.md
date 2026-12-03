@@ -3673,7 +3673,10 @@ tick        = (C64 >> 7) mod 2^32   (2 s units)
 - `C64` restarts at 0 at every boot, no earlier than the previous boot
   stopped: the server ends the previous boot's sessions from the opening's
   tick (R185, 12.2.6). A hardware counter that survives a reset must be
-  rebased at boot.
+  rebased at boot. RadiANT's nodes derive `C64` from Zephyr's kernel
+  uptime, which starts at 0 on every boot: the nRF52 RTC driver clears the
+  RTC at init, and the nRF54L GRTC, which software does not clear, is
+  rebased by its driver at init.
 - A **tick boundary** `B(n)` is the instant `C64` reaches `128 x n`.
 
 **Energy.** The device credits energy in exactly one place: each
@@ -4808,7 +4811,17 @@ half-width `u`**, never a point.
   reboot while an open request is in flight. The cap applies to every
   session of a lower boot counter under the key that was created before it,
   takes the earliest of several later boots, and also shortens bounds
-  already latched (R157). An honest power-cycle more than about a minute
+  already latched (R157; the latched bounds are kept uncapped, so a cap
+  withdrawn later gives them back). A later boot whose clock goes out of
+  policy has no `boot_hi` (the bound trusts the drift bound), so its cap is
+  withdrawn. A cap is not applied to an earlier session with a verified
+  point placed after it: the earlier boot was still running, so two devices
+  share the key (R111), not a reboot. Once the entrant's receipt has been
+  served final, caps no longer change (a final receipt never changes, R157):
+  a reboot proof that verifies later is logged and not applied. An open
+  keeps the first opening object that passes the cheap check, at its first
+  arrival, so a replayed or forged object never moves `A`. An honest
+  power-cycle more than about a minute
   before the gun then costs nothing. **Cost that remains:** a power-cycle
   sends no terminal notice, so the entrant reopens only at the old session's
   idle end, up to about 315 s after the reboot, and coverage resumes at the
