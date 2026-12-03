@@ -4966,18 +4966,89 @@ class TestFixRound8Reboot(Base):
         from unittest import mock
         old, sib, later = self.stub(3, 10), self.stub(3, 70), \
             self.stub(4, 50, 60)
-        st = types.SimpleNamespace(sessions=[old, sib, later],
-                                   note=lambda *a: None, final_at=None)
-        server = types.SimpleNamespace(
-            _reboot_ends=srv.RaceServer._reboot_ends)
-        later.vs.boot_hi = lambda: 60 * US
+        st = self.stub_entrant(old, sib, later)
         with mock.patch.object(pv, "key_fingerprint", lambda k: k):
-            srv.RaceServer._reboot_ends(st, later)
+            self.caps(st)
             self.assertEqual(old.reboot_end, 60 * US)
             self.alive_at_100_s(sib)                 # sib's point verifies
-            for x in st.sessions:
-                srv.RaceServer._reboot_recheck(server, st, x, 200 * US)
+            self.caps(st)
         self.assertIsNone(old.reboot_end)
+
+    def stub_entrant(self, *sessions):
+        import types
+        return types.SimpleNamespace(sessions=list(sessions), rt_us=0,
+                                     note=lambda *a: None, final_at=None)
+
+    def caps(self, st):
+        """The poll's cap step (_caps) on stub sessions."""
+        import types
+        server = types.SimpleNamespace(
+            p=srv.RacePolicy(), _reboot_ends=srv.RaceServer._reboot_ends)
+        srv.RaceServer._caps(server, st, 200 * US)
+
+    def test_R185_a_cap_returns_when_the_proving_clock_faults(self):
+        from unittest import mock
+        old, sib, later = self.stub(3, 10), self.stub(3, 70), \
+            self.stub(4, 50, 60)
+        self.alive_at_100_s(sib)
+        st = self.stub_entrant(old, sib, later)
+        with mock.patch.object(pv, "key_fingerprint", lambda k: k):
+            self.caps(st)
+            self.assertIsNone(old.reboot_end)
+            sib.vs.clock_fault = True
+            self.caps(st)
+        self.assertEqual(old.reboot_end, 60 * US)
+
+    def test_R185_a_tighter_mapping_withdraws_a_cap_with_no_new_point(self):
+        """An echo raising the lower offset bound places the same point
+        later, past the cap: withdrawn with no new point."""
+        import types
+        from unittest import mock
+        old, later = self.stub(3, 10), self.stub(4, 50, 60)
+        old.vs.checkpoints.append(types.SimpleNamespace(tick=50,
+                                                        arrival=101 * US))
+        old.vs.mapping.add_lower(-50 * US, 101 * US)      # placed at 50 s
+        st = self.stub_entrant(old, later)
+        with mock.patch.object(pv, "key_fingerprint", lambda k: k):
+            self.caps(st)
+            self.assertEqual(old.reboot_end, 60 * US)
+            old.vs.mapping.add_lower(0, 101 * US)         # now at 100 s
+            self.caps(st)
+        self.assertIsNone(old.reboot_end)
+
+    def test_R185_points_after_a_reverify_count(self):
+        """A session whose verifier session is rebuilt (re-verified under
+        a fetched certificate) proves alive from the new one's points."""
+        from unittest import mock
+        old, sib, later = self.stub(3, 10), self.stub(3, 70), \
+            self.stub(4, 50, 60)
+        st = self.stub_entrant(old, sib, later)
+        with mock.patch.object(pv, "key_fingerprint", lambda k: k):
+            self.caps(st)
+            self.assertEqual(old.reboot_end, 60 * US)
+            fresh = self.stub(3, 70)
+            self.alive_at_100_s(fresh)
+            sib.vs = fresh.vs                      # the rebuilt session
+            self.caps(st)
+        self.assertIsNone(old.reboot_end)
+
+    def test_R185_a_min_cap_withdrawn_while_a_later_cap_stands(self):
+        """The earliest cap ended the session as rebooted; it is withdrawn
+        while a later cap stands that no longer ends it (past its uncapped
+        bound): relabelled."""
+        from unittest import mock
+        old, l1, l2 = self.stub(3, 10), self.stub(4, 50, 60), \
+            self.stub(5, 110, 120)
+        old.latched = (100 * US, None)
+        st = self.stub_entrant(old, l1, l2)
+        with mock.patch.object(pv, "key_fingerprint", lambda k: k):
+            self.caps(st)
+            self.assertEqual(old.reboot_end, 60 * US)
+            old.ended = "lost: the device rebooted"
+            l1.vs.clock_fault = True
+            self.caps(st)
+        self.assertEqual(old.reboot_end, 120 * US)
+        self.assertEqual(old.ended, "lost: reboot cap withdrawn")
 
     def test_R185_a_later_boot_whose_clock_faults_withdraws_its_cap(self):
         """boot_hi trusts the drift bound: once the later boot's mapping is
@@ -4991,7 +5062,6 @@ class TestFixRound8Reboot(Base):
         new.vs.verdicts.append((w.now, srv.ver.VERDICT_CLOCK, "test"))
         self.assertIsNone(new.vs.boot_hi())
         w.server._poll_entrant(st, w.now)
-        self.assertIsNone(new.boot_hi)
         self.assertIsNone(old.reboot_end)
         self.assertEqual(srv.device_hold_bounds(old, w.server.p, st.rt_us),
                          uncapped)
@@ -5053,7 +5123,7 @@ class TestFixRound8Reboot(Base):
         w.server._on_opening(st, obj, at)
         w.server._on_opening(st, forged, at + US)
         self.assertEqual((r.opening_obj, r.opening_arrival), (obj, first))
-        self.assertEqual(list(st.opening_objs.values()),
+        self.assertEqual([(e[0], e[1]) for e in st.opening_objs.values()],
                          [(obj, first), (forged, at)])
         w.run(300)
         self.assertIsNotNone(r.vs.opening)
@@ -5068,7 +5138,7 @@ class TestFixRound8Reboot(Base):
         w, st, r, obj, first = self.stale_cert_open()
         forged = bytearray(obj)
         forged[-1] ^= 1
-        r.opening_obj = None                        # forged arrives first
+        r.opening_obj, r.opening_firsts = None, {}  # forged arrives first
         st.opening_objs.clear()
         t1 = w.now + US
         w.server._on_opening(st, bytes(forged), w.now)
@@ -5104,7 +5174,7 @@ class TestFixRound8Reboot(Base):
         """Five distinct forged objects offered first still leave room for
         the genuine one, which then verifies at its own first arrival."""
         w, st, r, obj, first = self.stale_cert_open()
-        r.opening_obj = None
+        r.opening_obj, r.opening_firsts = None, {}
         st.opening_objs.clear()
         for n in range(5):
             forged = bytearray(obj)
@@ -5116,6 +5186,66 @@ class TestFixRound8Reboot(Base):
         self.assertIsNotNone(r.vs.opening)
         self.assertEqual((r.opening_obj, r.opening_arrival), (obj, t1))
         self.assertEqual(st.opening_objs, {})
+
+    def test_R185_a_store_full_of_finished_opens_takes_the_genuine(self):
+        """Sixteen objects kept for opens no longer in flight make room
+        for an object offered to an open in flight, which then verifies
+        its open from the store (here filed under another open)."""
+        w, st, r, obj, first = self.stale_cert_open()
+        st.opening_objs.clear()
+        for n in range(srv.OPENING_OBJS_MAX):
+            st.opening_objs[bytes([n]) * 32] = [b"junk%d" % n, w.now,
+                                               {1000 + n}]
+        r.opening_obj, r.opening_firsts = None, {}
+        t1 = w.now + US
+        w.server._on_opening(st, obj, t1)
+        r.opening_obj = None              # as if filed under another open
+        w.run(300)
+        self.assertIsNotNone(r.vs.opening)
+        self.assertEqual((r.opening_obj, r.opening_arrival), (obj, t1))
+
+    def test_R185_an_open_that_verifies_gives_up_its_objects(self):
+        pki = sim.make_pki()
+        w = race([sim.RiderSpec("E1", identity=pki.device())], gun=None,
+                 pki=pki, run=150, feeds=False)
+        st = w.entrant("E1")
+        self.assertIsNotNone(st.sessions[0].vs.opening)     # precondition
+        self.assertEqual(st.opening_objs, {})
+        self.assertEqual(st.sessions[0].opening_firsts, {})
+
+    def test_R185_a_reverify_with_nothing_passing_keeps_the_open(self):
+        w, st, r, obj, first = self.stale_cert_open()
+        vs = r.vs
+        w.server._reverify_opening(st, r, w.now)      # still the stale cert
+        self.assertIs(r.vs, vs)
+        self.assertEqual(vs.state, "opening")
+
+    def test_R185_an_unstored_object_replayed_after_the_fetch(self):
+        """The genuine object could not be stored (the store full of
+        objects of the open in flight) and the open kept a forged one, so
+        the re-verification after the fetch finds nothing and the open
+        waits. A replay of the genuine object then verifies it, at the
+        object's first arrival for that open, never the replay's."""
+        w, st, r, obj, first = self.stale_cert_open()
+        forged = bytearray(obj)
+        forged[-1] ^= 1
+        r.opening_obj, r.opening_firsts = bytes(forged), {}
+        r.opening_arrival, r.opening_ok = w.now, False
+        st.opening_objs.clear()
+        for n in range(srv.OPENING_OBJS_MAX):
+            st.opening_objs[bytes([n]) * 32] = [b"junk%d" % n, w.now,
+                                               {r.index}]
+        t1 = w.now + US
+        w.server._on_opening(st, obj, t1)
+        self.assertNotIn(srv._digest(obj), st.opening_objs)  # not stored
+        r.opening_obj = bytes(forged)          # the open kept the forged
+        while st.cert_wanted:                  # the fetch completes
+            self.assertLess(w.T, sim.counts(900))
+            w.run(1)
+        self.assertEqual(r.vs.state, "opening")           # still waiting
+        w.server._on_opening(st, obj, w.now)              # the replay
+        self.assertIsNotNone(r.vs.opening)
+        self.assertEqual((r.opening_obj, r.opening_arrival), (obj, t1))
 
     def test_R185_an_object_filed_under_another_open_still_verifies(self):
         """An object that failed every open's cheap check is filed under

@@ -4817,15 +4817,19 @@ half-width `u`**, never a point.
   withdrawn. A cap is not applied, or is withdrawn, while any session of the
   earlier boot under the key has a verified point placed after it on a
   mapping in policy: the earlier boot was still running, so two devices
-  share the key (R111), not a reboot. Withdrawals run before any session is
-  ended in a poll; a session already ended under a withdrawn cap is
+  share the key (R111), not a reboot. The caps are recomputed from the
+  evidence held at every poll, before any session is ended, so a cap comes
+  and goes with that evidence (a clock fault, a mapping that tightens); a
+  session ended as rebooted that its current cap no longer ends is
   relabelled. Once the entrant's receipt has been served final (at a time
   no later than the server's clock), caps no longer change (a final
   receipt never changes, R157): a reboot proof that verifies later is
-  logged and not applied. The entrant keeps each distinct opening object
-  (up to 16) with its first arrival, and an open keeps the first object
-  that passes the cheap check, so a replayed or forged object never moves
-  `A`; objects that fail under a fetched certificate are dropped. An honest
+  logged and not applied. Each open in flight records the first arrival of
+  every distinct opening object offered to it, the entrant keeps up to 16
+  objects (making room from opens no longer in flight), and an open keeps
+  the first object that passes the cheap check, so a replayed or forged
+  object never moves `A`. Objects that fail under a fetched certificate,
+  and those of opens that verified or ended, are dropped. An honest
   power-cycle more than about a minute
   before the gun then costs nothing. **Cost that remains:** a power-cycle
   sends no terminal notice, so the entrant reopens only at the old session's

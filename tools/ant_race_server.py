@@ -608,6 +608,7 @@ class Partial:
 # arrival (EntrantState.opening_objs), and the cheap-check results it keeps
 # (EntrantState.stmt_checks).
 OPENING_OBJS_MAX = 16
+OPEN_FIRSTS_MAX = 256       # per open in flight: digest -> first arrival
 STMT_CHECKS_MAX = 1024
 
 
@@ -630,7 +631,10 @@ class SessionRecord:
     opened_at: int | None = None
     opening_obj: bytes | None = None
     opening_ok: bool = False        # opening_obj passed check_statement
-    points_seen: int = 0            # R185: verified points last counted
+    # R185, while the open is in flight: digest -> the first arrival of
+    # each distinct object offered (kept even when the entrant's object
+    # store is full, so a replay never moves an arrival that matters).
+    opening_firsts: dict = field(default_factory=dict)
     statements: list = field(default_factory=list)  # [(arrival, result)]
     close_obj: bytes | None = None
     ka_due: int | None = None
@@ -802,8 +806,9 @@ class EntrantState:
         self.feed = None                      # FeedState
         self.finished = None                  # crossing time
         self.final_at = None                  # first final receipt served
-        # R185: digest -> (opening object, first arrival), and
-        # (object, certificate, verifier key, context hash) -> cheap check.
+        # R185: digest -> [opening object, first arrival, the opens in
+        # flight it was offered to], and (object, certificate, verifier
+        # key, context hash) -> cheap check.
         self.opening_objs = {}
         self.stmt_checks = {}
         self.rx_at = None                     # the last relay record (F5)
@@ -1492,10 +1497,10 @@ class RaceServer:
                             self.race.weight_tolerance_centi_kg)
 
     def _poll_entrant(self, st: EntrantState, now: int) -> None:
-        # R185: every cap withdrawal first, so no session is ended this
-        # poll under a cap that this poll withdraws.
-        for r in st.sessions:
-            self._reboot_recheck(st, r, now)
+        # R185: the reboot caps are recomputed first, so no session is
+        # ended this poll under a cap that this poll withdraws.
+        self._prune_openings(st)
+        self._caps(st, now)
         for r in st.sessions:
             r.vs.poll(now)
             self._session_progress(st, r, now)
@@ -1519,29 +1524,55 @@ class RaceServer:
         self._maybe_open(st, now)
         self._maybe_fetch(st, now)
 
-    def _reboot_recheck(self, st, r: SessionRecord, now: int) -> None:
-        """R185, every poll: a later boot whose clock went out of policy
-        withdraws its cap (the minimum over the rest stands); a session
-        that gained a verified point re-runs the caps of its boot, which
-        that point may prove alive past one (two devices, R111)."""
-        vs = r.vs
-        if vs.opening is None:
+    def _caps(self, st, now: int) -> None:
+        """R185, every poll and at every opening: the reboot caps
+        recomputed from what the server holds now (_reboot_ends), then the
+        end reason made to match them: a session ended "lost: the device
+        rebooted" that its current cap no longer ends (no cap, or one no
+        earlier than its uncapped bound) is "lost: reboot cap withdrawn"."""
+        self._reboot_ends(st, None, now)
+        for r in st.sessions:
+            if r.ended == "lost: the device rebooted" and (
+                    r.reboot_end is None or r.reboot_end >= bound_of(
+                        uncapped_hold_bounds(r, self.p, st.rt_us))):
+                r.ended = "lost: reboot cap withdrawn"
+
+    @staticmethod
+    def _inflight(st) -> list:
+        return [x for x in st.sessions
+                if x.vs.state == "opening" and x.ended is None]
+
+    def _prune_openings(self, st) -> None:
+        """R185: an open that became active or ended gives up its objects:
+        its first arrivals, and every stored object no open in flight was
+        offered."""
+        live = {x.index for x in self._inflight(st)}
+        for x in st.sessions:
+            if x.index not in live and x.opening_firsts:
+                x.opening_firsts = {}
+        for dg, ent in list(st.opening_objs.items()):
+            if not ent[2] & live:
+                del st.opening_objs[dg]
+
+    def _store_opening(self, st, dg: bytes, obj: bytes, now: int,
+                       owners: set) -> None:
+        """Keep an opening object (by digest, with its first arrival and
+        the opens in flight it was offered to). When the store is full the
+        oldest object no open in flight was offered makes room; if every
+        one belongs to an open in flight, the new object is not kept (its
+        first arrival still is, per open: opening_firsts)."""
+        ent = st.opening_objs.get(dg)
+        if ent is not None:
+            ent[2] |= owners
             return
-        if r.boot_hi is not None and vs.boot_hi() is None:
-            r.boot_hi = None
-            st.note(now, "reboot cap withdrawn: clock out of policy", r.index)
-            self._reboot_ends(st, r, now)
-        n = len(vs.checkpoints) + len(r.statements) + (vs.final is not None)
-        if n == r.points_seen:
-            return
-        r.points_seen = n
-        fp = pv.key_fingerprint(vs.cert.public_key)
-        boot = vs.opening.manifest.boot_counter
-        if any(x.reboot_end is not None and x.vs.opening is not None and
-               x.vs.opening.manifest.boot_counter == boot and
-               pv.key_fingerprint(x.vs.cert.public_key) == fp
-               for x in st.sessions):
-            self._reboot_ends(st, r, now)
+        if len(st.opening_objs) >= OPENING_OBJS_MAX:
+            live = {x.index for x in self._inflight(st)}
+            victim = next((k for k, e in st.opening_objs.items()
+                           if not e[2] & live), None)
+            if victim is None:
+                return
+            del st.opening_objs[victim]
+        st.opening_objs[dg] = [obj, now, set(owners)]
 
     def _last_frame_issued(self, st, req: Request, at: int) -> None:
         if req.purpose == "open":
@@ -1699,10 +1730,10 @@ class RaceServer:
         # Objects that pass for no open still in flight are known to fail
         # under the fetched certificate (or are done with): evicted, so
         # forged objects cannot fill the store for good.
-        inflight = [r for r in st.sessions
-                    if r.vs.state == "opening" and r.ended is None]
-        for dg, (o, _) in list(st.opening_objs.items()):
-            if not any(self._open_ok(st, st.cert, o, r) for r in inflight):
+        inflight = self._inflight(st)
+        for dg, ent in list(st.opening_objs.items()):
+            if not any(self._open_ok(st, st.cert, ent[0], r)
+                       for r in inflight):
                 del st.opening_objs[dg]
 
     def _open_ok(self, st: EntrantState, cert: pv.Certificate, obj: bytes,
@@ -1733,7 +1764,8 @@ class RaceServer:
         out = []
         if r.opening_obj is not None:
             out.append((r.opening_obj, r.__dict__.get("opening_arrival")))
-        out += [(o, a) for o, a in st.opening_objs.values()
+        out += [(o, r.opening_firsts.get(dg, a))
+                for dg, (o, a, _) in st.opening_objs.items()
                 if o != r.opening_obj]
         return out
 
@@ -1741,7 +1773,7 @@ class RaceServer:
         """R181: an opening statement of one of our sessions verifies under
         this certificate's key (bound to that open's verifier key and
         context hash)."""
-        objs = [o for o, _ in st.opening_objs.values()]
+        objs = [ent[0] for ent in st.opening_objs.values()]
         objs += [r.opening_obj for r in st.sessions
                  if r.opening_obj is not None and r.opening_obj not in objs]
         return any(self._open_ok(st, cert, o, r)
@@ -1779,13 +1811,14 @@ class RaceServer:
         first offered object that passes the cheap check under it, at that
         object's first arrival (so boot_hi, R185, is the same whenever the
         opening verifies)."""
+        found = False
         for obj, arrival in self._opening_candidates(st, r):
             if self._open_ok(st, st.cert, obj, r):
                 r.opening_obj, r.opening_arrival = obj, arrival
-                r.opening_ok = True
+                r.opening_ok = found = True
                 break
-        if r.opening_obj is None:
-            return
+        if not found:
+            return              # nothing passes: the open keeps waiting
         old = r.vs
         vs = ver.VerifierSession(cert=st.cert,
                                  serving=st.cfg.channel.channel_id(),
@@ -1890,20 +1923,44 @@ class RaceServer:
         if not opening:
             st.stats["opening_unwanted"] += 1
             return
-        # Each distinct object keeps its first arrival (per entrant, by
-        # digest, at most OPENING_OBJS_MAX): a replay never moves it.
+        # Each distinct object keeps its first arrival per open in flight
+        # (a replay never moves it) and, room permitting, its bytes in the
+        # entrant's store for a re-verification.
         dg = _digest(obj)
-        seen = st.opening_objs.get(dg)
-        arrival = now if seen is None else seen[1]
-        if seen is None and len(st.opening_objs) < OPENING_OBJS_MAX:
-            st.opening_objs[dg] = (obj, now)
+        for x in opening:
+            if dg not in x.opening_firsts and \
+                    len(x.opening_firsts) < OPEN_FIRSTS_MAX:
+                x.opening_firsts[dg] = now
+        self._store_opening(st, dg, obj, now, {x.index for x in opening})
         # The statement is bound to one open's key and context hash:
         # offer it to the open it answers (a cheap check first).
         r = next((x for x in reversed(opening)
                   if self._open_ok(st, x.vs.cert, obj, x)), None)
         valid = r is not None
+        if r is None and st.cert is not None:
+            # An open left waiting under an older certificate (nothing
+            # passed at its re-verification): an object that passes under
+            # the entrant's current one re-verifies it now, at the
+            # object's first arrival for that open.
+            x = next((x for x in reversed(opening)
+                      if x.vs.cert is not None and
+                      x.vs.cert.encode() != st.cert.encode() and
+                      self._open_ok(st, st.cert, obj, x)), None)
+            if x is not None:
+                if x.opening_obj != obj:
+                    x.opening_obj = obj
+                    x.opening_arrival = x.opening_firsts.get(dg, now)
+                x.opening_ok = True
+                self._reverify_opening(st, x, now)
+                return
         if r is None:
             r = opening[-1]
+        # The earliest arrival known for this object: the server held it
+        # then, so a later copy (a replay) never moves it.
+        ent = st.opening_objs.get(dg)
+        arrival = min(a for a in (now, r.opening_firsts.get(dg),
+                                  None if ent is None else ent[1])
+                      if a is not None)
         if r.opening_obj == obj:
             arrival = r.opening_arrival
         # The open's object is the first that passes the cheap check (at
@@ -1958,7 +2015,7 @@ class RaceServer:
         # R185: from the original arrival, so a re-verification under a
         # fetched certificate gives the same bound.
         r.boot_hi = r.vs.boot_hi()
-        self._reboot_ends(st, r, now)
+        self._caps(st, now)
         self._note_key_use(st, r)                       # R111: race time
         # 12.1.4, 12.2.6: a standing vouch bit refuses the session in
         # competition mode; the server closes and releases it.
@@ -1975,7 +2032,8 @@ class RaceServer:
         st.note(now, "opened", (r.vs.slot, r.vs.opening.t_code))
 
     @staticmethod
-    def _reboot_ends(st, r: SessionRecord, now: int | None = None) -> None:
+    def _reboot_ends(st, r: SessionRecord | None = None,
+                     now: int | None = None) -> None:
         """R155, R185: a verified opening under the same device key with a
         higher boot counter proves that every earlier boot's session is
         over by the time that boot began: its life and close bounds end at
@@ -1996,43 +2054,46 @@ class RaceServer:
         session of a lower boot counter under the same key that was
         created before the cap (one created after it cannot be the earlier
         boot's); with several later boots, the earliest cap wins. Not
-        applied when the earlier session has a verified point placed after
-        the cap (proven_alive): the earlier boot was then still running,
-        so two devices share the key (R111), not a reboot. Each affected
-        session's cap is recomputed from scratch, so a later boot whose
-        boot_hi is withdrawn (its clock went out of policy) gives up its
-        cap, and so does a cap that a session of the earlier boot (any
-        session under the key with that boot counter) is later proved
-        alive past; a session it had ended as "the device rebooted" is
-        relabelled. R157: once the entrant's receipt has gone final
-        (`final_at`) the caps are frozen, so a reboot proof that verifies
-        later never changes it."""
-        fp = pv.key_fingerprint(r.vs.cert.public_key)
-        boot = r.vs.opening.manifest.boot_counter
-        same = [x for x in st.sessions if x.vs.opening is not None and
-                pv.key_fingerprint(x.vs.cert.public_key) == fp]
-        olds = [x for x in same if x.vs.opening.manifest.boot_counter <= boot]
+        applied while any session of the earlier boot (same key, same boot
+        counter) has a verified point placed after the cap (proven_alive):
+        the earlier boot was then still running, so two devices share the
+        key (R111), not a reboot. A later boot whose clock is out of policy
+        gives no cap (boot_hi trusts the drift bound).
+
+        A pure recompute of every session's cap from what the server holds
+        now (`r` is unused), run at every opening and every poll before any
+        session is ended, so a cap comes and goes with its evidence: a
+        later boot's clock fault, a mapping that tightens or faults, a
+        re-verified session. R157: once the entrant's receipt has gone
+        final (`final_at`) no cap changes, so a reboot proof that verifies
+        later never changes it (noted once per would-be cap)."""
+        opened = [x for x in st.sessions if x.vs.opening is not None]
+        fps = [pv.key_fingerprint(x.vs.cert.public_key) for x in opened]
+        boots = [x.vs.opening.manifest.boot_counter for x in opened]
         final_at = getattr(st, "final_at", None)
-        for old in olds:
-            ob = old.vs.opening.manifest.boot_counter
-            caps = [x.boot_hi for x in same
-                    if x.vs.opening.manifest.boot_counter > ob and
-                    x.boot_hi is not None and old.created < x.boot_hi]
+        for i, old in enumerate(opened):
+            caps = [x.boot_hi for j, x in enumerate(opened)
+                    if fps[j] == fps[i] and boots[j] > boots[i] and
+                    x.boot_hi is not None and
+                    not getattr(x.vs, "clock_fault", False) and
+                    old.created < x.boot_hi]
             if caps:
-                alive = [a for a in (proven_alive(x) for x in same
-                         if x.vs.opening.manifest.boot_counter == ob)
+                alive = [a for a in (proven_alive(x)
+                                     for j, x in enumerate(opened)
+                                     if fps[j] == fps[i] and
+                                     boots[j] == boots[i])
                          if a is not None]
                 caps = [c for c in caps if not alive or max(alive) <= c]
             cap = min(caps) if caps else None
             if cap == old.reboot_end:
                 continue
             if final_at is not None:
-                st.note(now, "reboot cap not applied: the receipt is final "
-                        "(R157)", (old.index, cap))
+                if old.__dict__.get("frozen_cap_noted", -1) != cap:
+                    old.frozen_cap_noted = cap
+                    st.note(now, "reboot cap not applied: the receipt is "
+                            "final (R157)", (old.index, cap))
                 continue
             old.reboot_end = cap
-            if cap is None and old.ended == "lost: the device rebooted":
-                old.ended = "lost: reboot cap withdrawn"
 
     def _statement_seen(self, st, r, now, m: pv.Manifest, subtype) -> None:
         e = m.settings.epoch
