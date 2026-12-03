@@ -316,22 +316,6 @@ replays fail, and FTMS Stop/Reset report actuator failures.
 
 ### Opt-in firmware and host verification
 
-- [ ] **Keep a supplied key mandatory on wildcard verifier channels.**
-  Live verification defaults the device number to zero (`ant_verify.py:2446`).
-  With a key, `make_verifier()` prints a note and returns `None` for that
-  channel (line 2477). The analyzer then takes a plain telemetry descriptor
-  through the keyless path (line 805), reports CLEAR and omits the attestation
-  check. This reopens the host side of the plain-descriptor issue for wildcard
-  runs. Reject a keyed wildcard before opening the device, or wait for the
-  resolved sender ID before accepting or reporting any schema or samples.
-- [ ] **Require fresh evidence for the host's attestation verdict.**
-  `CompatVerifier.verdict()` (`ant_verify.py:435`) accepts a previous Tier I
-  or Tier II success as long as no explicit failure was counted. Continued
-  traffic after attestations cease can still pass. With `--attest-window`,
-  even a run with zero verified data windows can pass its attestation check
-  on Tier I identity alone (line 1502). Enforce the requested tier and use
-  sample times to apply the firmware freshness horizon
-  (`radiant_sec_compat.c:805`). Keep historical successes in the counters.
 - [ ] **Bound the host's Tier II receive buffer.** `CompatVerifier.feed()`
   appends every non-tag payload to `pending` (`ant_verify.py:253`). Only
   receipt of a Tier II tag clears it (line 378), even when Tier II is disabled.
