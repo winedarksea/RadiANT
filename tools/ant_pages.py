@@ -57,7 +57,7 @@ BSC_COMBINED_PERIOD = 0x1F96   # 8086, ~4.05 Hz
 PAGE_COMMON_MANUFACTURER = 0x50   # page 80
 PAGE_COMMON_PRODUCT = 0x51        # page 81
 PAGE_COMMON_BATTERY = 0x52        # page 82
-PAGE_COMMON_SUBFIELD = 0x54       # page 84, decode-only - see decode_common_84
+PAGE_COMMON_SUBFIELD = 0x54       # page 84; encoder is bench-only (ant_sim --page84)
 # Data pages between common-page pairs. 120 rather than the 64 this used to
 # use, because 64 is not what a real sensor does: sdk-ant's certified bicycle
 # power profile interleaves page 80 at 119 and page 81 at 120, commented
@@ -2296,8 +2296,9 @@ def decode_common_84(payload: bytes) -> dict:
     not an error - the other slot may still carry something useful - so the
     slot comes back with `name` and `value` of None rather than raising.
 
-    Note there is no `encode_common_84`: nothing in this project is a weather
-    station, so an encoder here would be untested code that looks shipped.
+    The encoder, encode_common_84(), exists for one bench use: ant_sim.py's
+    --page84 puts single page-84 frames on a simulated strap's channel to test
+    the Matter plane's confirm-before-create gate.
     """
     slots = []
     for subpage, offset in ((payload[2], 4), (payload[3], 6)):
@@ -2329,6 +2330,48 @@ def decode_common_84(payload: bytes) -> dict:
         "page": payload[0],
         "slots": slots,
     }
+
+
+def encode_common_84(slot0: tuple[int, float] | None,
+                     slot1: tuple[int, float] | None) -> bytes:
+    """Page 84, Subfield Data - the inverse of decode_common_84().
+
+    Each slot is `(subpage, value)` with `value` in the subpage's own unit, as
+    decode_common_84() returns it (degC, kPa, %, km/h, degrees, cycles), or
+    None for an unused slot (subpage 0xFF, data 0xFFFF). Only the subpages
+    decode_common_84() scales are accepted; a value that does not fit the
+    16-bit field raises rather than wrapping into a plausible wrong reading.
+
+    Bench use only (ant_sim.py --page84): nothing in this project is a weather
+    station.
+    """
+    out = bytearray([PAGE_COMMON_SUBFIELD, INVALID_U8, SUBPAGE_INVALID,
+                     SUBPAGE_INVALID, 0xFF, 0xFF, 0xFF, 0xFF])
+    for index, slot in enumerate((slot0, slot1)):
+        if slot is None:
+            continue
+        subpage, value = slot
+        if subpage in _SUBPAGE_SIGNED:
+            raw = int(round(value * 100.0))
+            lo, hi = -0x8000, 0x7FFF
+        elif subpage in (SUBPAGE_PRESSURE, SUBPAGE_HUMIDITY,
+                         SUBPAGE_WIND_SPEED):
+            raw = int(round(value * 100.0))
+            lo, hi = 0, 0xFFFF
+        elif subpage == SUBPAGE_WIND_DIRECTION:
+            raw = int(round(value / 0.05))
+            lo, hi = 0, 0xFFFF
+        elif subpage == SUBPAGE_CHARGE_CYCLES:
+            raw = int(value)
+            lo, hi = 0, 0xFFFF
+        else:
+            raise ValueError(f"page 84 subpage {subpage} has no encoder")
+        if not lo <= raw <= hi:
+            raise ValueError(f"page 84 subpage {subpage}: {value} does not "
+                             f"fit the 16-bit field")
+        out[2 + index] = subpage
+        out[4 + 2 * index:6 + 2 * index] = (raw & 0xFFFF).to_bytes(2, "little")
+    return bytes(out)
 
 
 # ---------------------------------------------------------------------------

@@ -597,8 +597,26 @@ class HeartRateSensor(Sensor):
     BACKGROUND_PAGES = (ap.PAGE_HR_DEFAULT, ap.PAGE_HR_CUMULATIVE_TIME,
                         ap.PAGE_HR_MANUFACTURER, ap.PAGE_HR_PRODUCT)
 
-    def __init__(self, *args, bpm: float = DEFAULT_BPM, **kwargs):
+    # What --page84 injects: subpage 1 (temperature) and subpage 3 (humidity),
+    # so the Matter plane's Temperature and Humidity endpoints are what a
+    # bench run looks for. Fixed rather than flags: a run checks that
+    # MeasuredValue reads 2150 and 4500, and nothing else varies.
+    PAGE84_TEMPERATURE_C = 21.5
+    PAGE84_HUMIDITY_PCT = 45.0
+
+    def __init__(self, *args, bpm: float = DEFAULT_BPM,
+                 page84_at: list[float] | None = None, **kwargs):
         super().__init__(*args, **kwargs)
+        # Offsets in seconds from the start of the run. Each one puts exactly
+        # ONE common page 84 on the air, in the data slot nearest it (see
+        # data_page()). Not a common-page rotation: the point is a single
+        # frame, as a stray or spoofed one would be.
+        self.page84_at = sorted(page84_at or [])
+        self.page84_sent: list[float] = []
+        # Called with the simulated time as each frame is built; main() sets
+        # it on the live path so the console has a wall-clock line to line
+        # up against the receiver's log.
+        self.page84_announce = None
         # The heart rate reuses the cadence signal's noise and generator so that
         # --seed still makes the whole run reproducible; a second rng would make
         # one seeded stream depend on how many others were built first.
@@ -625,6 +643,31 @@ class HeartRateSensor(Sensor):
     @property
     def toggle(self) -> bool:
         return bool((self.messages // self.TOGGLE_INTERVAL) & 1)
+
+    def _page84_due(self) -> bool:
+        # The slot nearest the offset: the first one at or after half a period
+        # before it. One frame per offset - two offsets inside one slot go out
+        # in consecutive slots rather than being merged. ant_sim refills the
+        # buffer on every EVENT_TX, so the frame occupies exactly one slot.
+        if self.page84_at and self.t >= self.page84_at[0] - self.period_s / 2:
+            self.page84_sent.append(self.t)
+            self.page84_at.pop(0)
+            if self.page84_announce is not None:
+                self.page84_announce(self.t)
+            return True
+        return False
+
+    def _choose_payload(self) -> bytes:
+        # Ahead of the common-page rotation, so the frame lands in the nearest
+        # slot even when 80/81 were due there (they move one slot later). Not
+        # ahead of a compat Tier II page, which must land on its exact message.
+        if not (self.compat is not None and self.compat.tier2_due())                 and self._page84_due():
+            # A displaced data page, as the compat pages are counted.
+            self.data_pages_since_common += 1
+            return ap.encode_common_84(
+                (ap.SUBPAGE_TEMPERATURE, self.PAGE84_TEMPERATURE_C),
+                (ap.SUBPAGE_HUMIDITY, self.PAGE84_HUMIDITY_PCT))
+        return super()._choose_payload()
 
     def data_page(self) -> bytes:
         self.data_pages += 1
@@ -1487,6 +1530,14 @@ def main() -> int:
     parser.add_argument("--bpm", type=float, default=DEFAULT_BPM,
                         help=f"heart rate to simulate, in beats per minute "
                              f"(default: {DEFAULT_BPM:.0f})")
+    parser.add_argument(
+        "--page84", type=lambda v: [float(t) for t in v.split(",")],
+        metavar="T[,T...]",
+        help="heart-rate only: at each offset (seconds from start), replace "
+             "the data page in the one nearest slot with a common page 84 "
+             f"(temperature {HeartRateSensor.PAGE84_TEMPERATURE_C} degC, "
+             f"humidity {HeartRateSensor.PAGE84_HUMIDITY_PCT} %%) - one frame "
+             "per offset, to test the Matter confirm-before-create gate")
     parser.add_argument("--trans-type", type=int, default=5,
                         help="transmission type (default: 5, matching the "
                              "aerosense master path and sim/)")
@@ -1565,6 +1616,8 @@ def main() -> int:
 
     profiles = args.profile or ["power"]
     verbose = not args.quiet
+    if args.page84 and "heart-rate" not in profiles:
+        sys.exit("--page84 needs --profile heart-rate")
 
     # Identity provisioning. Without --identity-file, a fixed number from the
     # command line (existing invocations and captures unchanged). With it, the
@@ -1607,7 +1660,7 @@ def main() -> int:
                 kwargs = dict(wheel_circ_m=args.wheel_circ,
                               speed_kph=args.speed)
             elif name == "heart-rate":
-                kwargs = dict(bpm=args.bpm)
+                kwargs = dict(bpm=args.bpm, page84_at=args.page84)
             elif name == "radar":
                 kwargs = dict(scenario=args.radar_scenario)
             sensor = SENSORS[name](
@@ -1696,6 +1749,10 @@ def main() -> int:
               f"device #{sensor.device_number} type 0x{sensor.device_type:02X} "
               f"trans {sensor.trans_type}, {sensor.period} ticks "
               f"({1.0 / sensor.period_s:.2f} Hz)")
+        if getattr(sensor, "page84_at", None):
+            sensor.page84_announce = lambda t, ch=sensor.channel: print(
+                f"  ch{ch}: page 84 on air at t={t:.1f} s "
+                f"({time.strftime('%H:%M:%S')})", flush=True)
         sensors.append(sensor)
 
     print(f"\nTransmitting for {args.seconds:.0f} s "

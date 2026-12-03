@@ -212,6 +212,46 @@ const struct radiant_matter_type_map *radiant_matter_row(uint8_t field_type);
  */
 void radiant_matter_set_hr_passenger(bool on);
 
+/*
+ * CONFIRM BEFORE CREATING. A measured (source, field_id, field_type) gets an
+ * endpoint only once it has been seen RADIANT_MATTER_CREATE_AFTER_DEFAULT
+ * times, each sighting no more than RADIANT_MATTER_CREATE_WINDOW_S after the
+ * one before it (a larger gap starts the count again at 1). Below the count the
+ * sample is not written, and no endpoint, glue record or table slot is used.
+ *
+ * Why: common page 84 is decoded on every bound channel, so one stray or
+ * spoofed page-84 frame on, say, a heart-rate strap's ID would otherwise create
+ * persistent Temperature/Humidity/Pressure endpoints. The window is 600 s
+ * because ANT+ only requires a common page once every 121 messages - about
+ * 30 s on a 4 Hz channel, about 240 s on a 0.5 Hz one - so a real page-84
+ * sensor appears on its second page 84.
+ *
+ * THE LIMIT, STATED PLAINLY: this stops a ONE-OFF frame (noise, a stray from a
+ * sensor sharing the ID, a single injected frame). A transmitter that keeps
+ * sending gets past it.
+ *
+ * Not applied to RADIANT_SAMPLE_DERIVED samples: radiant_rules.c posts each
+ * output once when first heard and then only on change, so holding back that
+ * one announce would mean the endpoint never appeared. The rules engine
+ * filters its own inputs. A STALE sample never counts as a sighting and never
+ * creates an endpoint.
+ *
+ * Candidates are held in RADIANT_MATTER_PENDING_SLOTS entries; a full table
+ * evicts the one heard least recently, so a burst of junk keys can delay a
+ * real stream (which refreshes its own entry) but cannot shut it out.
+ */
+#define RADIANT_MATTER_CREATE_AFTER_DEFAULT 2u
+#define RADIANT_MATTER_CREATE_WINDOW_S      600u
+#define RADIANT_MATTER_PENDING_SLOTS        8u
+
+/*
+ * The sighting count above, at runtime. 1 restores first-sight creation; 0 is
+ * treated as 1. A runtime switch for the same reason as the passenger's, and
+ * like it NOT cleared by radiant_matter_reset(). Safe from any thread; meant
+ * to be set at init.
+ */
+void radiant_matter_set_create_after(uint8_t n);
+
 /* Converts a sample into its cluster's unit. Returns false when the type
  * has no row or the arithmetic doesn't fit the attribute - a saturating
  * cast would put a plausible wrong number in front of a user. */
@@ -235,7 +275,9 @@ bool radiant_matter_convert_with(const struct radiant_sample *s,
 /*
  * 16: room for section 8.1's worked example plus temperature/humidity/
  * pressure/battery rows. Compile-time constant, not Kconfig, like the rest of
- * src/bridge. Overrunning it logs a warning; the sensor just doesn't
+ * src/bridge. A measured field takes a slot only once it is confirmed
+ * (radiant_matter_set_create_after() above), so a one-off stray frame does
+ * not use one. Overrunning it logs a warning; the sensor just doesn't
  * appear (see endpoint_get_or_add()) - never a silent drop.
  *
  * THE BUDGET DOES NOT CLOSE IN THE WORST CASE, AND THAT IS ACCEPTED RATHER

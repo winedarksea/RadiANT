@@ -152,6 +152,15 @@ reads.
   required bits 2:0 to be `010`. Receiving now ignores bit 0; what RadiANT
   transmits is unchanged. Before: 0 of 24 completed; after: 6 of 6.
 
+### Security
+
+- **Matter: one stray or spoofed page-84 frame no longer creates endpoints.**
+  A measured field (temperature, humidity, pressure, the bpm passenger) gets
+  its Matter endpoint on its second sighting within 600 s instead of its first,
+  so a single common-page-84 frame on a heart-rate strap's ID no longer adds
+  persistent weather endpoints. Occupancy outputs still appear at once. A
+  transmitter that keeps sending still gets through.
+
 ## [1.3.0] - 2026-11-25
 
 ### Added
