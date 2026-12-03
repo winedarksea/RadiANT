@@ -1521,31 +1521,56 @@ class TestAttestationNeedsFreshEvidence(unittest.TestCase):
         self.assertEqual(att["tier_i"]["verdict"],
                          ant_verify.ATTEST_UNVERIFIED)
 
-    def test_a_stale_tier_ii_window_is_unverified(self):
-        n, period_s = 8, 8192 / 32768
+    def tier1_page(self, v, counter: int) -> bytes:
+        tag = ant_verify.rc.compat_tier1_tag(v.k_auth, COMPAT_EPOCH,
+                                             COMPAT_DEVNUM, counter)
+        return ap.encode_compat_attest_tier1(counter, tag)
+
+    def window(self, v, n: int, index: int, t: float, lose: int = 0) -> str:
+        """One Tier II window at `t`, with `lose` of its messages lost."""
+        msgs = [bytes([0x04, i, index & 0xFF, 0, 0, 0, 0, 0])
+                for i in range(n - 1)]
+        tag = ant_verify.rc.compat_tier2_tag(v.k_auth, COMPAT_EPOCH,
+                                             COMPAT_DEVNUM, index, msgs)
+        for m in msgs[lose:]:
+            v.feed(m, t)
+        return v.feed(ap.encode_compat_attest_tier2(index, tag), t)
+
+    def test_tier_ii_needs_no_freshness_while_tier_i_is_fresh(self):
+        # As the firmware: with both tiers on, freshness is Tier I's. A
+        # window verifies only if at most one of its N messages is lost, so
+        # at bench loss the last windows of an honest run are often LOST.
+        n, period_s = 32, 8192 / 32768
         v = ant_verify.CompatVerifier(COMPAT_ROOT, COMPAT_EPOCH,
                                       COMPAT_DEVNUM, window=n,
-                                      period_s=period_s)
-        tag = ant_verify.rc.compat_tier1_tag(v.k_auth, COMPAT_EPOCH,
-                                             COMPAT_DEVNUM, 0)
-        v.feed(ap.encode_compat_attest_tier1(0, tag), 0.0)
+                                      period_s=period_s, interval_s=20.0)
+        v.feed(self.tier1_page(v, 0), 0.0)
         v.pending = []
-        msgs = [bytes([0x04, i, 0, 0, 0, 0, 0, 0]) for i in range(n - 1)]
-        for m in msgs:
-            v.feed(m, 0.0)
-        tag2 = ant_verify.rc.compat_tier2_tag(v.k_auth, COMPAT_EPOCH,
-                                              COMPAT_DEVNUM, 0, msgs)
-        self.assertEqual(v.feed(ap.encode_compat_attest_tier2(0, tag2), 1.0),
-                         ant_verify.ATTEST_VERIFIED)
-        horizon = 2 * n * period_s
-        self.assertEqual(v.verdict(1.0 + horizon - 0.01),
-                         ant_verify.ATTEST_VERIFIED)
-        self.assertEqual(v.verdict(1.0 + horizon), ant_verify.ATTEST_UNVERIFIED)
-        self.assertEqual(v.reason(1.0 + horizon), ant_verify.REASON_STALE)
-        self.assertEqual(v.tier_verdict(2, 1.0 + horizon),
-                         ant_verify.ATTEST_UNVERIFIED)
-        self.assertEqual(v.tier_verdict(1, 1.0 + horizon),
-                         ant_verify.ATTEST_VERIFIED)
+        self.assertEqual(self.window(v, n, 0, 1.0), ant_verify.ATTEST_VERIFIED)
+        self.assertEqual(self.window(v, n, 1, 9.0), ant_verify.ATTEST_VERIFIED)
+        self.assertEqual(self.window(v, n, 2, 17.0, lose=3),
+                         ant_verify.ATTEST_LOST)
+        v.feed(self.tier1_page(v, 1), 20.0)
+        self.assertEqual(self.window(v, n, 3, 25.0, lose=3),
+                         ant_verify.ATTEST_LOST)
+        now = 30.0          # 21 s past the last verified window: > 2 x N x P
+        self.assertGreater(now - 9.0, 2 * n * period_s)
+        self.assertEqual(v.verdict(now), ant_verify.ATTEST_VERIFIED)
+        self.assertIsNone(v.reason(now))
+        self.assertEqual(v.tier_verdict(2, now), ant_verify.ATTEST_VERIFIED)
+        self.assertTrue(v.summary(now)["fresh"])
+
+    def test_fresh_reports_freshness_only(self):
+        # A forged page fails the stream; the evidence is still recent.
+        v = ant_verify.CompatVerifier(COMPAT_ROOT, COMPAT_EPOCH, COMPAT_DEVNUM)
+        v.feed(self.tier1_page(v, 0), 0.0)
+        good = self.tier1_page(v, 1)
+        v.feed(good[:-1] + bytes([good[-1] ^ 1]), 1.0)
+        summary = v.summary(2.0)
+        self.assertEqual(summary["verdict"], ant_verify.ATTEST_UNVERIFIED)
+        self.assertEqual(summary["reason"], ant_verify.REASON_FAILED)
+        self.assertTrue(summary["fresh"])
+        self.assertFalse(v.summary(40.0)["fresh"])
 
     def test_no_tier_i_at_all_is_unverified(self):
         v = ant_verify.CompatVerifier(COMPAT_ROOT, COMPAT_EPOCH, COMPAT_DEVNUM)
