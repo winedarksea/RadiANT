@@ -113,3 +113,9 @@ archive/captures/radio/2026-11-25-varia-*.antcap
 captures/*-bench-*/
 captures/zwift-shim-*.log
 captures/zwift-2026112*.pcap
+
+# Retired provenance branches (2026-12-03): only the README and results/report
+# are tracked; run sheets and the 1a scratch harness stay on disk. Code is in
+# the local tags archive/prov-spike and archive/prov-spa.
+archive/benchmarks/2026-11-28-prov-spike/run-sheets/
+archive/benchmarks/2026-11-30-prov-spa/local/
