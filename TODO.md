@@ -376,13 +376,6 @@ replays fail, and FTMS Stop/Reset report actuator failures.
   omitted. A capture intended for one dongle can record unrelated devices'
   USB traffic. Use the same addressable-device test as automatic discovery
   and stop on a missing or ambiguous match unless the caller requested `-All`.
-- [ ] **Redact private keys in decoded USB traces.** The default text export
-  writes the entire body of every valid frame, including root-key and
-  private-scalar provisioning messages (`tools/decode_pcap.py:876,879`).
-  Sharing the decoded text can disclose keys even without sharing the pcap
-  or selecting `--raw`. Apply the shim's key-message rules to both directions
-  and suppress ambiguous recovered bytes. Distinguish sensitive raw output
-  from a shareable export and check both with synthetic key material.
 - [ ] **Accept private compat roots outside the command line.** Both
   `ant_verify.py:2325` and `ant_sim.py:1289` accept a custom root as literal
   hex in `--compat-key`. A real group root can remain in shell history or be
