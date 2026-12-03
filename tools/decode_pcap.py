@@ -15,8 +15,11 @@ Key material is redacted by default, in both directions, so the text export
 can be shared: a message that carries a key (ant_key_msgs: network keys,
 encryption keys, the RNG seed, NVM crypto keys, RadiANT root keys, pairing)
 shows its leading non-key bytes and ``..`` for every other body byte. A frame
-whose bytes are ambiguous - recovered at EOF, or starting inside a key-bearing
-candidate that failed its checksum - shows its name and ``len=N`` only.
+recovered at EOF shows its name and ``len=N`` only. A frame that starts within
+a maximum frame length of a key-bearing candidate that failed its checksum (or
+was abandoned at EOF, or cut off by a failed URB) may be key bytes that framed
+by luck, its id and length included: it prints as ``REDACTED`` and stays out
+of every header count (``ambiguous_messages`` counts it).
 ``--raw`` is the explicit sensitive mode: it adds every URB's payload, redacts
 nothing, warns on stderr and starts the output with a ``# SENSITIVE`` line.
 
@@ -102,7 +105,9 @@ SYNC = 0xA4
 
 # Suffix on a frame recovered at EOF from inside an abandoned candidate.
 HEURISTIC_MARK = "[heuristic: recovered at EOF]"
-# Suffix on a frame that starts inside a corrupt key-bearing candidate.
+# A frame that starts inside a corrupt key-bearing candidate: its name and
+# suffix (the name stands in for the id byte, which may be a key byte).
+AMBIGUOUS_NAME = "REDACTED"
 AMBIGUOUS_MARK = "[ambiguous: inside a corrupt key frame]"
 # First output line of --raw, which does not redact.
 SENSITIVE_LINE = "# SENSITIVE: unredacted raw USB payloads (may contain keys)"
@@ -259,6 +264,26 @@ def _skip(diagnostics, skipped) -> None:
         diagnostics['discarded_bytes'] += len(skipped)
 
 
+# The longest frame a LEN byte can claim: sync + LEN + id + 255 + checksum.
+# Bytes this far from a corrupt key-bearing candidate's sync are tainted.
+KEY_TAINT_BYTES = 0xFF + 4
+
+
+def discard_taint(discarded: bytes) -> int:
+    """How many bytes after `discarded` (dropped unframed, as after a failed
+    or truncated URB) may still belong to a key-bearing frame begun inside
+    it: an 0xA4 followed two bytes later by a key-bearing id, or too near the
+    end to tell, taints up to KEY_TAINT_BYTES from that 0xA4."""
+    n = len(discarded)
+    taint = 0
+    for i, byte in enumerate(discarded):
+        if byte != SYNC:
+            continue
+        if i + 2 >= n or discarded[i + 2] in ant_key_msgs.KEY_MSG_IDS:
+            taint = max(taint, i + KEY_TAINT_BYTES - n)
+    return taint
+
+
 def reframe(stream: bytearray, diagnostics=None, *, final=False, taint=None):
     """Yield (msg_id, payload, checksum_ok, recovered, ambiguous) for frame
     candidates.
@@ -273,13 +298,16 @@ def reframe(stream: bytearray, diagnostics=None, *, final=False, taint=None):
     truncated message. A checksum cannot tell the two apart, so the caller
     must keep recovered frames out of anything it reports as a count.
 
-    A frame is ``ambiguous`` when it starts inside the claimed length of an
-    earlier candidate that failed its checksum and has a key-bearing id
-    (ant_key_msgs.KEY_MSG_IDS): its bytes may be key material that framed by
-    luck. It is still counted (the one-byte resync is unchanged), but the
-    caller must not print its bytes. `taint` is a one-element list that
-    carries the number of such leading bytes in `stream` from one call to the
-    next; pass the same list with the same stream every time.
+    A frame is ``ambiguous`` when it starts within KEY_TAINT_BYTES after the
+    sync of an earlier candidate with a key-bearing id (ant_key_msgs.
+    KEY_MSG_IDS) that failed its checksum or was abandoned at EOF: every byte
+    of it, sync, length and id included, may be key material that framed by
+    luck. The window is the longest frame any LEN byte could claim, not the
+    candidate's own LEN, which may be the corrupt byte. The caller must keep
+    an ambiguous frame's bytes, name, length and fields out of its output
+    and out of everything the header reports. `taint` is a one-element list
+    that carries the number of such leading bytes in `stream` from one call
+    to the next; pass the same list with the same stream every time.
     """
     diagnostics = diagnostics if diagnostics is not None else Counter()
     taint = taint if taint is not None else [0]
@@ -293,8 +321,7 @@ def reframe(stream: bytearray, diagnostics=None, *, final=False, taint=None):
         start = stream.find(SYNC)
         if start < 0:
             _skip(diagnostics, stream)
-            stream.clear()
-            taint[0] = 0
+            drop(len(stream))
             return
         if start:
             _skip(diagnostics, stream[:start])
@@ -317,6 +344,8 @@ def reframe(stream: bytearray, diagnostics=None, *, final=False, taint=None):
                     if checksum == 0:
                         diagnostics['incomplete_candidates_resynchronized'] += 1
                         diagnostics['discarded_bytes'] += offset
+                        if stream[2] in ant_key_msgs.KEY_MSG_IDS:
+                            taint[0] = max(taint[0], KEY_TAINT_BYTES)
                         drop(offset)
                         recovered = True
                         break
@@ -333,9 +362,9 @@ def reframe(stream: bytearray, diagnostics=None, *, final=False, taint=None):
         if not ok:
             # Not a real frame - the 0xA4 was data. Drop just that byte and
             # resynchronise rather than swallowing the whole candidate.
-            drop(1)
             if msg[2] in ant_key_msgs.KEY_MSG_IDS:
-                taint[0] = max(taint[0], total - 1)
+                taint[0] = max(taint[0], KEY_TAINT_BYTES)
+            drop(1)
             diagnostics['discarded_bytes'] += 1
             diagnostics['bad_checksum_candidates'] += 1
             yield msg[2], msg[3:-1], False, recovered, ambiguous
@@ -829,9 +858,10 @@ def decode(path: Path, raw: bool = False, only_device: int | None = None,
     channel to a period that overrides CHANNEL_PERIOD and inference.
 
     Without `raw` the body is shareable: key-message bytes are masked
-    (body_text()), and a frame whose bytes are ambiguous (recovered at EOF,
-    or starting inside a corrupt key-bearing candidate) shows its name and
-    length only. `raw` adds every URB's payload and redacts nothing."""
+    (body_text()), a frame recovered at EOF
+    shows its name and length only, and one starting inside a corrupt
+    key-bearing candidate shows neither and is left out of the header.
+    `raw` adds every URB's payload and redacts nothing."""
     diagnostics: Counter[str] = Counter()
     reader = PcapReader(path, diagnostics)
     devices: Counter[int] = Counter()
@@ -921,11 +951,19 @@ def decode(path: Path, raw: bool = False, only_device: int | None = None,
                 warnings.append(f"warning: {rel:.3f}s bus={bus} device={device} "
                                 f"endpoint=0x{endpoint:02x}: bad checksum candidate")
                 continue
+            if ambiguous and not raw:
+                # Every byte of it, its id and length too, may be key material
+                # that framed by luck: no name, no length, and nothing of it
+                # in the header (no timing, ledger, channel or event counts).
+                diagnostics['ambiguous_messages'] += 1
+                lines.append(f"{rel:10.3f}  {direction}  {AMBIGUOUS_NAME}"
+                             f"  {AMBIGUOUS_MARK}")
+                continue
             name = MESSAGE_NAMES.get(msg_id, f"MSG_{msg_id:02X}")
-            # A frame whose bytes may be someone else's (key) payload: name and
-            # length only, unless --raw asked for everything.
+            # Possibly payload of a truncated message: name and length only,
+            # unless --raw asked for everything.
             shown = (body.hex() if raw else f"len={len(body)}") if (
-                recovered or ambiguous) else body_text(msg_id, body, redact=not raw)
+                recovered) else body_text(msg_id, body, redact=not raw)
             if recovered:
                 # Possibly bytes of a truncated real message: shown, never
                 # counted, never annotated.
@@ -934,8 +972,6 @@ def decode(path: Path, raw: bool = False, only_device: int | None = None,
                              f"  {HEURISTIC_MARK}")
                 continue
             line = f"{rel:10.3f}  {direction}  {name} {shown}"
-            if ambiguous and not raw:
-                line += '  ' + AMBIGUOUS_MARK
             if from_device:
                 timing.note_dev(rel, msg_id, body)
                 note_bunch((bus, device), rel, msg_id, body)
@@ -961,8 +997,7 @@ def decode(path: Path, raw: bool = False, only_device: int | None = None,
                                     else msg_id == ant_wire.MESG_ACKNOWLEDGED_DATA_ID)
                     and is_fec(key, body, from_device)):
                 fec_channels.add(key)
-                if raw or not ambiguous:
-                    line += '  ' + fec_annotation(bytes(body[1:9]))
+                line += '  ' + fec_annotation(bytes(body[1:9]))
             lines.append(line)
 
             if not from_device:
@@ -1005,11 +1040,15 @@ def decode(path: Path, raw: bool = False, only_device: int | None = None,
             diagnostics['truncated_usb_payloads'] += 1
         if transfer != TRANSFER_BULK:
             continue
-        stream = streams.setdefault((parsed.bus, device, parsed.endpoint, from_device),
-                                    bytearray())
+        stream_key = (parsed.bus, device, parsed.endpoint, from_device)
+        stream = streams.setdefault(stream_key, bytearray())
         if parsed.status or parsed.truncated:
             # A failed zero-length completion also breaks an existing stream.
             diagnostics['discarded_bytes'] += len(stream) + len(payload)
+            # A key frame begun in the discarded bytes may finish in the next
+            # URB; anything older is gone with them.
+            taints.setdefault(stream_key, [0])[0] = discard_taint(
+                bytes(stream) + bytes(payload))
             stream.clear()
             bulk_payloads += bool(payload)
             continue
@@ -1023,7 +1062,6 @@ def decode(path: Path, raw: bool = False, only_device: int | None = None,
         if raw:
             lines.append(f"{rel:10.3f}  {direction}  raw {payload.hex()}")
         stream.extend(payload)
-        stream_key = (parsed.bus, device, parsed.endpoint, from_device)
         stream_times[stream_key] = rel
         consume(stream_key, rel)
 
@@ -1048,7 +1086,7 @@ def decode(path: Path, raw: bool = False, only_device: int | None = None,
     diagnostic_names = ('bad_checksum_candidates', 'discarded_bytes', 'padding_bytes',
                         'incomplete_ant_streams', 'incomplete_ant_bytes',
                         'incomplete_candidates_resynchronized',
-                        'heuristic_messages',
+                        'heuristic_messages', 'ambiguous_messages',
                         'truncated_pcap_records', 'snaplen_truncated_records',
                         'malformed_usb_records', 'truncated_usb_payloads',
                         'nonzero_usb_statuses')
@@ -1220,7 +1258,7 @@ def main(argv=None) -> int:
     if args.out:
         sys.stdout.write("\n".join(head) + "\n" if head else "")
         args.out.write_text("\n".join(body) + "\n" if body else "", encoding="utf-8")
-        print(f"wrote {args.out} ({len(body)} lines)")
+        print(f"wrote {args.out} ({len(body) - bool(args.raw)} lines)")
     else:
         sys.stdout.write("\n".join(head + body) + "\n")
     return 0
