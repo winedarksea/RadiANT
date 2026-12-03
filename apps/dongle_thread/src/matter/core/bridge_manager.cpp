@@ -385,8 +385,23 @@ CHIP_ERROR BridgeManager::AddSingleDevice(MatterBridgedDevice *device, BridgedDe
 						}
 
 						/* Handle wrap condition (RadiANT: upstream's, in
-						 * EndpointHighWater::Advance(), computed above) */
-						mCurrentDynamicEndpointId = nextEndpointId;
+						 * EndpointHighWater::Advance(), computed above).
+						 *
+						 * RadiANT: only past an id that was used or found
+						 * taken. Upstream advanced after a hard failure too,
+						 * and ant_bridge.cpp retries a failed create every
+						 * second, so a persistent failure burned 7 ids a second
+						 * and rewrote the stored mark at each one: the
+						 * 2026-12-03 bench came back at endpoint 2591 after
+						 * ~2600 failed creates ("Attribute size 254 exceeds
+						 * max size 66"). A hard failure never made the id
+						 * visible - emberAfSetDynamicEndpoint() fails before
+						 * enabling the endpoint and CreateEndpoint() removes
+						 * the device - so the retry may reuse it, and the mark
+						 * already covers it. */
+						if (err == CHIP_NO_ERROR || err == CHIP_ERROR_SENTINEL) {
+							mCurrentDynamicEndpointId = nextEndpointId;
+						}
 					} while (err == CHIP_ERROR_SENTINEL);
 
 					if (err == CHIP_NO_ERROR) {
