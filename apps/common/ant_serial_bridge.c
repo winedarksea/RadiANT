@@ -36,6 +36,7 @@
 #include <zephyr/logging/log.h>
 
 #include "ant_transport.h"
+#include "ant_rx_boundary.h"
 
 #include "ant_activity.h"
 #include "ant_health.h"
@@ -2046,7 +2047,7 @@ static void process_byte(uint8_t b)
 			 * Nor a key frame that never reaches this state: one
 			 * cut off part way stays in the buffer until a
 			 * boundary's parser_reset() wipes it (rx_cursor_step():
-			 * a new USB session, or host bytes after more than
+			 * a new USB session, or a SYNC after more than
 			 * CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS of silence),
 			 * which happens only when the bridge gets the first
 			 * byte after the boundary, or until later frames
@@ -2077,54 +2078,66 @@ static void process_byte(uint8_t b)
 }
 
 /*
- * The bridge's position in the host byte stream, and the parser boundary it
- * is waiting to reach - see ant_transport_rx_boundary() and the comment in
- * bridge_thread_fn(). Bridge thread only, like the parser.
+ * The bridge's position in the host byte stream - see
+ * ant_transport_rx_boundary() and the comment in bridge_thread_fn(). Bridge
+ * thread only, like the parser. The boundaries themselves wait in the
+ * transport's FIFO until this position reaches them.
  */
 struct rx_cursor {
 	uint32_t got;		/* bytes got from ant_rx_ring_buf since boot */
-	uint32_t seen;		/* the transport counter last acted on */
-	uint32_t boundary;	/* stream index of the pending boundary */
-	bool pending;
 };
 
 /*
- * Start a cursor at stream index 0 with the transport's current (seq, at).
- * That boundary is taken as pending, not as already reached: it is at or
- * past index 0, and a reset there finds the parser idle and costs nothing,
- * while bytes queued before this thread first ran may sit on either side of
- * a gap boundary published meanwhile.
+ * Start a cursor at stream index 0. Entries the transport published before
+ * this thread first ran stay in its FIFO and are honoured like any other:
+ * they are at or past index 0, and one that finds the parser idle costs
+ * nothing.
  */
-static inline void rx_cursor_init(struct rx_cursor *c, uint32_t seq,
-				  uint32_t at)
+static inline void rx_cursor_init(struct rx_cursor *c)
 {
 	c->got = 0u;
-	c->seen = seq;
-	c->boundary = at;
-	c->pending = true;
 }
 
 /*
- * Account for the next byte got from the ring, BEFORE process_byte() sees
- * it, given the transport's (seq, at) read after that get. Resets the parser
- * if this byte is the pending boundary (or past it). A reset that finds the
- * parser part way through a frame counts one HOST_DESYNC for that frame; one
- * that finds it idle - the usual case, a command after an idle gap - counts
- * nothing.
+ * Account for byte @p b, just got from the ring, BEFORE process_byte() sees
+ * it. Consumes every FIFO entry of @p bnd whose index this byte reaches, in
+ * order, and resets the parser if any of them says so:
+ *
+ *   a session entry  always;
+ *   a gap entry      only if @p b is SYNC (0xA4). A host's fresh frame always
+ *                    starts with SYNC. A gap entry at any other byte is a
+ *                    stamp taken late - the transport's callback or ISR held
+ *                    off by a CPU stall between two chunks of one healthy
+ *                    frame - and resetting there would cut that frame.
+ *
+ * A reset that finds the parser part way through a frame counts one
+ * HOST_DESYNC for that frame; one that finds it idle - the usual case, a
+ * command after an idle gap - counts nothing. Several entries at one index
+ * (a session and a gap together) make one reset.
+ *
+ * An entry is reached exactly at its index: it is published before the byte
+ * it marks is put, and this runs after every get. An entry already behind
+ * the cursor cannot happen; if one did, it is applied at the current byte,
+ * by the same rule, rather than lost.
  */
-static inline void rx_cursor_step(struct rx_cursor *c, uint32_t seq,
-				  uint32_t at)
+static inline void rx_cursor_step(struct rx_cursor *c,
+				  struct ant_rx_boundary *bnd, uint8_t b)
 {
 	uint32_t idx = c->got++;
+	uint32_t at;
+	enum ant_rx_boundary_kind kind;
+	bool reset = false;
 
-	if (seq != c->seen) {
-		c->seen = seq;
-		c->boundary = at;
-		c->pending = true;
+	while (ant_rx_boundary_peek(bnd, &at, &kind)
+	       && (int32_t)(idx - at) >= 0) {
+		ant_rx_boundary_pop(bnd);
+		if (kind == ANT_RX_BOUNDARY_SESSION
+		    || b == RADIANT_WIRE_SYNC_TX) {
+			reset = true;
+		}
 	}
 
-	if (c->pending && (int32_t)(idx - c->boundary) >= 0) {
-		c->pending = false;
+	if (reset) {
 		/* Captured before the reset, which puts it back to S_SYNC: a
 		 * frame abandoned part way is framing lost, counted with the
 		 * bytes the S_SYNC hunt discards. */
@@ -2158,18 +2171,35 @@ static void bridge_thread_fn(void *p1, void *p2, void *p3)
 	 * opens it, in the SAME USB session on Windows (no reset on reopen) or
 	 * on the same UART line - so the transports also publish a boundary at
 	 * the first byte after more than CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS of
-	 * silence, measured at receipt. Either way the new frame's SYNC would
+	 * silence, stamped when the transport's receive callback or ISR runs.
+	 * Either way the new frame's SYNC would
 	 * be taken by a parser still holding the old half-frame as its next
 	 * body byte, eating the new first command (typically RESET_SYSTEM)
 	 * whole. So the parser is reset at the boundary, here on its own
 	 * thread (rx_cursor_step()); the transport only publishes where the
 	 * boundary is and never touches the parser or the ring, which this
-	 * thread may be inside at that very moment. The rest of this comment
-	 * says "session" but holds for a gap boundary word for word.
+	 * thread may be inside at that very moment. Most of this comment says
+	 * "session" but holds for a gap boundary word for word; the two
+	 * differences are the SYNC filter and the uncovered case below.
 	 *
-	 * AT the boundary in the byte stream, not at the moment the bump is
+	 * A gap boundary resets the parser only if the byte at it is SYNC.
+	 * The stamp is taken when the transport's callback or ISR runs, so a
+	 * CPU stall longer than the gap between two chunks of ONE healthy
+	 * frame (an ~85 ms flash page erase without MPSL, a long irq-off
+	 * region) shows a gap the host never left. The byte after such a false
+	 * gap is a continuation byte, 0xA4 only by chance; a real new frame
+	 * always starts with SYNC. A session boundary resets unconditionally.
+	 *
+	 * Uncovered: a host that died mid-frame while the ring was nearly full
+	 * (this thread blocked in a burst wait, the transport backpressured).
+	 * The transport's re-arm after the drain stamps "ready", which erases
+	 * the dead host's silence, so the next tool's first byte shows no gap
+	 * and its first command is still eaten, as before the gap rule.
+	 *
+	 * AT the boundary in the byte stream, not at the moment it is
 	 * noticed. The transport publishes the session's first byte as a
-	 * stream index (its running put count at the bump); this thread counts
+	 * stream index (its running put count at that moment) in a FIFO entry;
+	 * this thread counts
 	 * its own gets the same way, in cur.got, and resets the parser
 	 * immediately before processing the byte whose index equals it. Reset
 	 * on noticing instead and a bridge that was blocked when the host
@@ -2179,13 +2209,13 @@ static void bridge_thread_fn(void *p1, void *p2, void *p3)
 	 * half-frame from its own SYNC, and eat the new session's SYNC
 	 * exactly as before the fix.
 	 *
-	 * The change is always seen in time. Checked after every get: a byte
-	 * at index >= the boundary was put after the boundary was published
-	 * and the counter bumped (a session bump precedes the transport's
-	 * arm_rx(); a gap bump precedes the put of the chunk it marks), and
-	 * this thread got it after it was put, so the check that follows its
-	 * get sees the new counter. The comparison is by uint32_t difference,
-	 * so the two running counts may wrap.
+	 * An entry is always seen in time. Checked after every get: a byte at
+	 * index >= the boundary was put after the entry was published (a
+	 * session entry precedes the transport's arm_rx(); a gap entry
+	 * precedes the put of the chunk it marks), and this thread got it
+	 * after it was put, so the check that follows its get sees the entry.
+	 * The comparison is by uint32_t difference, so the two running counts
+	 * may wrap.
 	 *
 	 * What the old session's bytes still in the ring get: they run
 	 * through the OLD parser state, as if no boundary had happened. A
@@ -2197,32 +2227,24 @@ static void bridge_thread_fn(void *p1, void *p2, void *p3)
 	 * counted once as HOST_DESYNC, and none of its bytes reach the reset
 	 * parser, so nothing more is counted for it.
 	 *
-	 * Two bumps before the first boundary is reached: the latest wins.
-	 * This thread only ever holds one pending boundary, and the transport
-	 * only publishes the latest, so if both are noticed before the
-	 * earlier one is reached, the parser is reset at the later boundary
-	 * only. The intermediate session's bytes then run through the old
-	 * parser state - its first command can be eaten by an old half-frame,
-	 * exactly the pre-fix behaviour, confined to that one short-lived
-	 * session - and the latest session still starts clean. A second bump
-	 * noticed after the first boundary was reached is simply a new
-	 * pending boundary and is handled exactly. Gap boundaries make
-	 * several bumps queued behind a blocked bridge common (a host sending
-	 * one command every 50 ms during a 1000 ms burst wait), but between
-	 * whole frames each of those finds the parser idle anyway; only a
-	 * partial frame queued behind two or more later gaps is still eaten.
+	 * Several boundaries before the first is reached: each is honoured,
+	 * in order. A blocked bridge falls behind several gap boundaries
+	 * routinely (a dead tool's partial frame, the next tool's RESET 100 ms
+	 * later, its next command 600 ms after that, all during one 1000 ms
+	 * burst wait), and it is the EARLIEST that ends the partial frame, so
+	 * the transport keeps them in a FIFO (ANT_RX_BOUNDARY_FIFO entries)
+	 * rather than one latest-value slot. A full FIFO drops the NEWEST
+	 * entry; past eight boundaries behind, the later ones almost always
+	 * fall between whole frames, where a reset changes nothing.
 	 *
-	 * Seeded from the transport rather than assumed to be 0: the host may
-	 * already have configured us before this thread first ran. That
-	 * boundary is left pending (rx_cursor_init()): a reset on reaching it
-	 * finds the parser in S_SYNC unless bytes before it really were a
-	 * partial frame, so it costs nothing either way.
+	 * No seeding: entries the transport published before this thread
+	 * first ran (the host may already have configured us) simply wait in
+	 * the FIFO, and one reached with the parser in S_SYNC costs nothing.
 	 */
 	struct rx_cursor cur;
-	uint32_t at;
-	uint32_t seq = ant_transport_rx_boundary(&at);
+	struct ant_rx_boundary *bnd = ant_transport_rx_boundary();
 
-	rx_cursor_init(&cur, seq, at);
+	rx_cursor_init(&cur);
 
 	while (1) {
 		/* Block until the USB OUT callback signals new data */
@@ -2231,9 +2253,8 @@ static void bridge_thread_fn(void *p1, void *p2, void *p3)
 		/* Drain the ring buffer completely before sleeping again */
 		uint8_t b;
 		while (ring_buf_get(&ant_rx_ring_buf, &b, 1) == 1) {
-			/* Read AFTER the get; see above. */
-			seq = ant_transport_rx_boundary(&at);
-			rx_cursor_step(&cur, seq, at);
+			/* The FIFO is checked AFTER the get; see above. */
+			rx_cursor_step(&cur, bnd, b);
 			process_byte(b);
 		}
 

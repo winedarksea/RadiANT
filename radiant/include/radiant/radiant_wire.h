@@ -1900,7 +1900,7 @@
  * outstanding that could not get on the air; [22..23] bytes discarded by the
  * host-frame parser while hunting for SYNC (0xA4), i.e. framing lost
  * outright, plus one per partial frame abandoned at a stream boundary (a new
- * USB session, or host silence mid-frame longer than
+ * USB session, or a SYNC after host silence mid-frame longer than
  * CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS, default 20 ms); [24..25] frames that
  * reached a full, in-range XOR checksum and failed it - framed but corrupt,
  * kept apart from [22..23] on purpose (one points at a host out of step, the

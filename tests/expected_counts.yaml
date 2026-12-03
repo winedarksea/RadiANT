@@ -418,7 +418,10 @@ min_scenarios: 40
 # 2026-12-02: 16926 (bluefin tw_sec_mfr, 40 scenarios, wip/midframe-gap): +15
 # bridge_rx_boundary cases (idle-gap parser reset) in each of the ten
 # radiant.unit scenarios.
-min_testcases: 16926
+# 2026-12-02: 16996 (bluefin tw_sec_mfr, 40 scenarios, review round): +7
+# bridge_rx_boundary cases (boundary FIFO, SYNC filter, start path) in each of
+# the ten radiant.unit scenarios.
+min_testcases: 16996
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -486,7 +489,7 @@ min_testcases: 16926
 # 2026-12-01 (bluefin rv48d, 15101/37): +1 radiant_profile_scale case (page rules with provenance on air).
 # 1424 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
-min_cases.radiant.unit: 1439
+min_cases.radiant.unit: 1446
 # 2026-11-24: raised to the observed count on 430562b (was 1163).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -512,7 +515,7 @@ min_cases.radiant.unit: 1439
 # 2026-12-01 (bluefin rv48d, 15101/37): +1 radiant_profile_scale case (page rules with provenance on air).
 # 1424 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
-min_cases.radiant.unit.sec_modes: 1439
+min_cases.radiant.unit.sec_modes: 1446
 # 2026-11-24: raised to the observed count on 430562b (was 1099).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -538,7 +541,7 @@ min_cases.radiant.unit.sec_modes: 1439
 # 2026-12-01 (bluefin rv48d, 15101/37): +1 radiant_profile_scale case (page rules with provenance on air).
 # 1347 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
-min_cases.radiant.unit.no_pairing: 1362
+min_cases.radiant.unit.no_pairing: 1369
 # radiant.unit.pairing_no_rng: 1218, the observed count on sec/item8-pair-rng
 # (2026-11-20), including test_pair_begin_without_an_rng_uses_the_kdf_scalar.
 # +4 (HAL drift item 5 settled, as radiant.unit).
@@ -573,7 +576,7 @@ min_cases.radiant.unit.no_pairing: 1362
 # 2026-12-01 (bluefin rv48d, 15101/37): +1 radiant_profile_scale case (page rules with provenance on air).
 # 1411 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
-min_cases.radiant.unit.pairing_no_rng: 1426
+min_cases.radiant.unit.pairing_no_rng: 1433
 # 2026-11-24: raised to the observed count on 430562b (was 91).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
@@ -700,7 +703,7 @@ min_cases.treadmill.hr_rx: 3
 # 2026-12-01 (bluefin rv48d, 15101/37): +1 radiant_profile_scale case (page rules with provenance on air).
 # 1433 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
-min_cases.radiant.unit.ack_faults: 1448
+min_cases.radiant.unit.ack_faults: 1455
 # radiant.unit.diag: the unit suites with CONFIG_RADIANT_DIAG_COUNTERS.
 # 1127 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the four page-9/page-12 scheduler cases.
@@ -741,7 +744,7 @@ min_cases.radiant.unit.ack_faults: 1448
 # 2026-12-01 (bluefin rv48d, 15101/37): +1 radiant_profile_scale case (page rules with provenance on air).
 # 1435 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
-min_cases.radiant.unit.diag: 1450
+min_cases.radiant.unit.diag: 1457
 # 2026-11-29: 15 (pv6ac): package 6a - a late model tick credits the time
 # that passed (page 25 copied from the energy accumulator).
 min_cases.trainer.model: 15
@@ -825,7 +828,7 @@ min_cases.dongle_thread.binding_store: 6
 # 2026-12-01 (bluefin rv48d, 15101/37): +1 radiant_profile_scale case (page rules with provenance on air).
 # 1418 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
-min_cases.radiant.unit.rules_outputs_off: 1433
+min_cases.radiant.unit.rules_outputs_off: 1440
 # radiant.ble (2026-11-27): radiant/tests/ble - advertising restart, backoff
 # and watchdog, the connection-parameter rule, the per-unit name, the pairing
 # window, pages 80/81 and the DIS strings from radiant_product, the strict
@@ -904,7 +907,7 @@ min_cases.smart_trainer.node_unprovisioned: 1
 # 2026-12-01: 1646, the merge of the two above (+12 scale, +1 pass 2).
 # 1649 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
-min_cases.radiant.unit.provenance: 1664
+min_cases.radiant.unit.provenance: 1671
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. One
@@ -929,11 +932,11 @@ min_cases.radiant.unit.provenance: 1664
 # 2026-12-01: 1529, the merge of the two above (+11 scale, +1 pass 2).
 # 1532 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
-min_cases.radiant.unit.provenance_psa: 1547
+min_cases.radiant.unit.provenance_psa: 1554
 # radiant.unit.provenance_ble (2026-12-01, bluefin m3ble, 16755/40): the unit
 # suites with the Bluetooth carriage compiled in (12.7). Every case of
 # radiant.unit.provenance (1647 on this run, with test_prov_glue.c's
 # one-second-tick case) plus test_provenance.c's BLE request bucket case.
 # 1650 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
-min_cases.radiant.unit.provenance_ble: 1665
+min_cases.radiant.unit.provenance_ble: 1672

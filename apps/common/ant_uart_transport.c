@@ -99,8 +99,9 @@ static volatile uint32_t rx_dropped;
  * idle gap. rx_put_total counts the bytes rx_service() actually put into
  * ant_rx_ring_buf since boot (never the bytes read: a dropped byte has no
  * stream index), and is written and read only in the ISR, which makes each
- * boundary snapshot exact. Reception is never re-armed, so silence runs from
- * the previous chunk's receipt alone.
+ * boundary snapshot exact and the ISR the boundary FIFO's single producer.
+ * Reception is never re-armed, so silence runs from the previous chunk's ISR
+ * pass alone.
  */
 static uint32_t rx_put_total;
 static struct ant_rx_boundary rx_bnd;
@@ -552,11 +553,7 @@ void usb_ant_resume_rx(void)
 	}
 }
 
-uint32_t ant_transport_rx_boundary(uint32_t *rx_boundary)
+struct ant_rx_boundary *ant_transport_rx_boundary(void)
 {
-	/* Gap boundaries only: a UART has no bus reset and no
-	 * SET_CONFIGURATION, so a host that reopens the port mid-frame is
-	 * marked only by the silence before its first byte (rx_service()).
-	 */
-	return ant_rx_boundary_read(&rx_bnd, rx_boundary);
+	return &rx_bnd;
 }

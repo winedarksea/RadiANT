@@ -101,13 +101,14 @@ int ant_transport_tx_fence(k_timeout_t timeout);
 void usb_ant_resume_rx(void);
 
 /**
- * The parser-boundary counter, and where in the byte stream the latest
- * boundary lies. The bridge resets its parser at exactly that byte.
+ * The transport's parser-boundary FIFO: where in the byte stream the host's
+ * frames were cut. The bridge consumes it (rx_cursor_step()) and resets its
+ * parser at exactly those bytes.
  *
  * A boundary is any point where the host's previous frame, if unfinished,
  * can no longer be finished, and the next byte starts a fresh one. Two
- * kinds are published through this one counter (apps/common/ant_rx_boundary.h
- * holds the shared state and the rules):
+ * kinds are published (apps/common/ant_rx_boundary.h holds the shared state,
+ * the FIFO and the rules):
  *
  *   session  A USB host that resets the bus mid-frame - a port reset, a
  *            re-plug the device survives on its own power, a driver reload -
@@ -117,29 +118,30 @@ void usb_ant_resume_rx(void);
  *            one that opens the port share one USB session (Windows does
  *            not reset the device on reopen) or one UART line, so only the
  *            silence between them marks the cut. Every transport. The
- *            silence is measured from each chunk's receipt and from each
- *            re-arm of reception, never from when the bridge gets the bytes,
- *            so a busy bridge or a backpressured transport cannot fake one.
+ *            silence is stamped when each chunk's receive callback or ISR
+ *            runs and at each re-arm of reception, never when the bridge
+ *            gets the bytes, so a busy bridge or a backpressured transport
+ *            cannot fake one. A stalled CPU can (a late callback looks like a
+ *            gap), which is why the bridge acts on a gap boundary only when
+ *            the byte there is SYNC.
  *
  * Without the reset the bridge's parser, still half way through the old
  * frame, would eat the new frame's first bytes - typically the next tool's
- * RESET_SYSTEM - as the tail of the old one. The counter is how the bridge
+ * RESET_SYSTEM - as the tail of the old one. The FIFO is how the bridge
  * learns of a boundary without the transport reaching into the parser or the
  * ring buffer from its own callback context.
  *
- * Returns the counter. Starts at 0 and only its changes mean anything; it
- * wraps, which is harmless because only inequality is tested.
+ * Each entry's index is a position in the stream: the number of bytes the
+ * transport had put into ant_rx_ring_buf, in total since boot, when the
+ * boundary happened - so the byte the bridge gets with that index (counting
+ * its own gets from 0 at boot, the same way) is the first of the fresh
+ * frame. Both counts are uint32_t and wrap; compare them by difference,
+ * never by magnitude. Entries are published in stream order, each before the
+ * byte it marks is put, and consumed in that order; a full FIFO drops the
+ * newest entry, never an earlier one.
  *
- * *rx_boundary receives the boundary as a position in the stream: the
- * number of bytes the transport had put into ant_rx_ring_buf, in total since
- * boot, when the boundary happened - so the byte the bridge gets with that
- * index (counting its own gets from 0 at boot, the same way) is the first of
- * the fresh frame. Both counts are uint32_t and wrap; compare them by
- * difference, never by magnitude. The transport stores the boundary BEFORE
- * it bumps the counter, and this reads the counter first, so a caller that
- * sees a new counter value always gets a boundary at least that new. Only
- * the latest boundary is held: two published before the bridge reaches the
- * first collapse into the later one.
+ * Returns a pointer to the transport's static state, valid for the life of
+ * the image. The bridge thread is its only consumer.
  *
  * When a session boundary is published, per stack - not "every
  * SET_CONFIGURATION", which is true of neither in full:
@@ -160,6 +162,7 @@ void usb_ant_resume_rx(void);
  *
  * Never on resume, on either USB stack: that is the same session continuing.
  */
-uint32_t ant_transport_rx_boundary(uint32_t *rx_boundary);
+struct ant_rx_boundary;
+struct ant_rx_boundary *ant_transport_rx_boundary(void);
 
 #endif /* ANT_TRANSPORT_H_ */
