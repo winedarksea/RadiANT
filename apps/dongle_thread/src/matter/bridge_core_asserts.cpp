@@ -81,7 +81,7 @@ static_assert(Nrf::BridgeManager::kAggregatorEndpointId != 0,
 	      "endpoint in default_zap/bridge.zap.");
 
 /* ---------------------------------------------------------------------------
- * Every dynamic attribute fits the ember IO buffer.
+ * The bridged devices' largest dynamic attributes fit the ember IO buffer.
  * ------------------------------------------------------------------------- */
 
 /* emberAfSetDynamicEndpoint() refuses an endpoint any of whose attributes is
@@ -92,15 +92,21 @@ static_assert(Nrf::BridgeManager::kAggregatorEndpointId != 0,
  * 2026-12-02 it fell from 259 to 66 and silenced the whole bridge until a bench
  * console showed it. The largest attributes the bridged device types declare
  * are matter_bridged_device.h's: the Descriptor lists and the two 32-byte
- * strings (the measurement and occupancy attributes are 1-4 bytes). */
+ * strings (the measurement and occupancy attributes are 1-4 bytes, not
+ * asserted here). */
 #include "matter_bridged_device.h"
 
 constexpr size_t kEmberIOBufferSize = (ATTRIBUTE_LARGEST >= 8) ? ATTRIBUTE_LARGEST : 8;
 
+/* Holds by construction while kDescriptorAttributeArraySize is capped at
+ * ATTRIBUTE_LARGEST, so a ZAP shrink cannot trip it (the string assert below
+ * is the one that does). It guards the declaration: going back to a fixed
+ * size, as upstream's 254, fails here instead of at runtime. */
 static_assert(Nrf::MatterBridgedDevice::kDescriptorAttributeArraySize <= kEmberIOBufferSize,
 	      "A bridged device's Descriptor list attribute is declared larger than the ember IO buffer "
 	      "(ATTRIBUTE_LARGEST): every AddBridgedDevices() would fail at runtime.");
-static_assert(Nrf::MatterBridgedDevice::kNodeLabelSize <= kEmberIOBufferSize && 32 <= kEmberIOBufferSize,
+static_assert(Nrf::MatterBridgedDevice::kNodeLabelSize <= kEmberIOBufferSize &&
+		      Nrf::MatterBridgedDevice::kUniqueIDSize <= kEmberIOBufferSize,
 	      "NodeLabel or UniqueID (32 bytes, matter_bridged_device.h) no longer fits the ember IO buffer "
 	      "(ATTRIBUTE_LARGEST from the generated endpoint_config.h): every AddBridgedDevices() would "
 	      "fail at runtime. Give the ZAP a larger attribute or shrink the declarations.");
