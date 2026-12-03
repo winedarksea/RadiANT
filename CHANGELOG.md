@@ -92,6 +92,19 @@ reads.
   only name and length. `--raw` is the explicit unredacted mode: it warns on
   stderr and its output starts with a `# SENSITIVE` line.
 
+- **`ant_verify.py` honours the verification it was asked for.** A
+  `--compat-key` run on a wildcard channel (device number 0) used to drop to
+  CLEAR. It now binds to the sender's device number from the extended channel
+  id (checking the device type), refuses payloads it cannot attribute
+  (counted as `unattributed`), and is UNVERIFIED if the sender changes or is
+  never resolved. A keyed replay stream recorded as `#0` is a run fault. The
+  attestation verdict now needs fresh evidence, as the firmware's
+  `radiant_sec_compat_stream_verdict()`: a Tier I page verified within 2 x T
+  (new `--attest-interval T`, default 20 s), judged at the end of the listen
+  window or capture. With `--attest-window N`, at least one Tier II window
+  must also have verified; a Tier II-only sender is judged on a window
+  verified within 2 x N periods instead. Before, a run passed on stale or
+  Tier I-only evidence. The summary gains `fresh`, `reason` and `sender`.
 - **Matter reachability no longer flips at random.** A STALE sample set
   `Reachable` false, and the rules engine's Worn/Active=0 sample at the same
   edge set it straight back to true.
