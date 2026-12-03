@@ -143,6 +143,28 @@ ATTEST_VERIFIED = "verified"
 ATTEST_UNVERIFIED = "unverified"
 ATTEST_LOST = "lost"
 
+#: Evidence older than this many intervals no longer counts: Tier I's
+#: interval T, or Tier II's window of N messages. As
+#: RADIANT_SEC_COMPAT_STALE_INTERVALS in radiant_sec_compat.h.
+STALE_INTERVALS = 2
+
+# Why a keyed stream is not VERIFIED (CompatVerifier.reason()). Explicit
+# failures first, then a wildcard that never learned who it heard, then the
+# freshness rules of radiant_sec_compat_stream_verdict().
+REASON_SENDER_CHANGED = "sender changed"
+REASON_SENDER_UNRESOLVED = "sender never resolved"
+REASON_FAILED = "failed"
+REASON_NO_TIER_I = "no tier I"
+REASON_STALE = "stale"
+REASON_NO_TIER_II = "tier II never verified"
+
+#: A keyed wildcard whose every payload arrived without the extended channel
+#: id: the receiver is not sending it (or refused LIB_CONFIG), so no sender
+#: can ever be resolved. Said plainly, since "never resolved" alone reads
+#: like a quiet sensor.
+NO_CHANNEL_ID_TEXT = ("receiver delivered no extended channel id (sender "
+                      "unresolvable)")
+
 # A 0x60 node's descriptor authentication frame (docs/radiant-telemetry.md
 # section 6), judged only when the node announces X_CONF or X_AUTH. "no key"
 # is this run having nothing to check with, the same distinction CLEAR draws
@@ -196,21 +218,49 @@ class CompatVerifier:
     delivery rate no matter what else is lost. Tier II's does not.
     """
 
-    def __init__(self, root: bytes, epoch: int, devnum: int,
-                 window: int | None = None):
-        keys = rc.derive_keys(root, epoch, devnum)
+    def __init__(self, root: bytes, epoch: int, devnum: int | None,
+                 window: int | None = None,
+                 interval_s: float = ap.COMPAT_DEFAULT_TIER_I_INTERVAL_S,
+                 period_s: float | None = None):
         # The root too: a 0x60 node's descriptor authentication frame derives
         # its own K_auth per trial epoch (ChannelAnalyzer._tlm_take()).
         self.root = root
-        # K_auth for the epoch now: base epoch + Tier I counter wraps, as
-        # compat_ctx's base_epoch/wraps/epoch. `epoch` stays the one given.
-        self.k_auth = keys[rc.LABEL_AUTH]
-        self.k_id = keys[rc.LABEL_ID]
         self.epoch = epoch
         self.wraps = 0
-        self.devnum = devnum
         self.window = window
-        self.expected_hint = rc.compat_key_group_hint(self.k_id, epoch)
+        # Tier I's interval T: not in the beacon, so the run states it
+        # (--attest-interval). Tier II's horizon needs the channel period,
+        # which the analyser fills in (ChannelAnalyzer.__init__).
+        self.interval_s = interval_s
+        self.period_s = period_s
+
+        # devnum None is a KEYED WILDCARD: the device number is inside every
+        # nonce, so nothing can be checked until the sender is known. The
+        # analyser binds it from the extended channel id on the first payload
+        # that carries one (bind()); until then the stream is pending, and a
+        # pending stream is UNVERIFIED - never CLEAR.
+        self.wildcard = devnum is None
+        self.devnum: int | None = None
+        self.k_auth: bytes | None = None
+        self.k_id: bytes | None = None
+        self.expected_hint: int | None = None
+        # Payloads a keyed wildcard could not attribute to a sender (no
+        # extended channel id, or the wrong device type): not accepted.
+        self.unattributed = 0
+        # The part of `unattributed` that carried no channel id at all.
+        self.no_channel_id = 0
+        # Payloads from a second sender after the bind: the wildcard
+        # reacquired another sensor. Fatal to the verdict.
+        self.sender_changes = 0
+        self.other_senders: set[int] = set()
+        if devnum is not None:
+            self.bind(devnum)
+
+        # When a page last VERIFIED, on the caller's clock: the freshness
+        # half of the verdict (radiant_sec_compat.c rx_t1_us / rx_t2_us).
+        self.last_t: float | None = None
+        self.t1_last_ok_t: float | None = None
+        self.t2_last_ok_t: float | None = None
 
         self.tier1 = Counter()
         self.tier2 = Counter()
@@ -239,20 +289,54 @@ class CompatVerifier:
 
     # -- ingestion --------------------------------------------------------
 
-    def feed(self, payload: bytes) -> str | None:
-        """One delivered message. Returns its attestation outcome, or None."""
+    def bind(self, devnum: int) -> None:
+        """Derive the keys for one sender. Once only: a sender is not
+        swapped under a running verifier (see sender_changed())."""
+        if self.devnum is not None:
+            raise ValueError("verifier already bound to a sender")
+        keys = rc.derive_keys(self.root, self.epoch, devnum)
+        # K_auth for the epoch now: base epoch + Tier I counter wraps, as
+        # compat_ctx's base_epoch/wraps/epoch. `epoch` stays the one given.
+        self.k_auth = keys[rc.LABEL_AUTH]
+        self.k_id = keys[rc.LABEL_ID]
+        self.devnum = devnum
+        self.expected_hint = rc.compat_key_group_hint(self.k_id, self.epoch)
+
+    @property
+    def resolved(self) -> bool:
+        return self.devnum is not None
+
+    def sender_changed(self, devnum: int) -> str:
+        """A payload from another sender than the one bound: refused, and
+        the stream can no longer verify."""
+        self.sender_changes += 1
+        self.other_senders.add(devnum)
+        return ATTEST_UNVERIFIED
+
+    def feed(self, payload: bytes, t: float = 0.0) -> str | None:
+        """One delivered message at time `t`. Returns its attestation
+        outcome, or None. Only a bound verifier is fed."""
+        if self.devnum is None:
+            raise ValueError("a keyed wildcard is fed only after bind()")
+        self.last_t = t
         page = payload[0] & ap.HR_PAGE_NUMBER_MASK
 
         if page == ap.COMPAT_PAGE_ATTEST_TIER_II:
             # The tag page is the N-th message of its own window, not the first
             # of the next one.
-            return self._feed_tier2(payload)
+            outcome = self._feed_tier2(payload)
+            if outcome == ATTEST_VERIFIED:
+                self.t2_last_ok_t = t
+            return outcome
 
         # Everything else is covered by whatever Tier II window is open (see
         # the class docstring).
         self.pending.append(bytes(payload))
         if page == ap.COMPAT_PAGE_ATTEST_TIER_I:
-            return self._feed_tier1(payload)
+            outcome = self._feed_tier1(payload)
+            if outcome == ATTEST_VERIFIED:
+                self.t1_last_ok_t = t
+            return outcome
         if page == ap.COMPAT_PAGE_BEACON:
             return self._feed_beacon(payload)
         return None
@@ -423,29 +507,140 @@ class CompatVerifier:
 
     # -- results ----------------------------------------------------------
 
-    def tier_verdict(self, counts: Counter, enabled: bool) -> str:
-        if not enabled:
-            return ATTEST_CLEAR
-        if counts[ATTEST_UNVERIFIED]:
-            return ATTEST_UNVERIFIED
-        if counts[ATTEST_VERIFIED]:
-            return ATTEST_VERIFIED
-        return ATTEST_UNVERIFIED
+    def _now(self, now: float | None) -> float:
+        """The instant freshness is judged at: the caller's, else the time
+        of the last message fed (the end of the stream)."""
+        if now is not None:
+            return now
+        return self.last_t if self.last_t is not None else 0.0
 
-    def verdict(self) -> str:
+    def tier1_horizon_s(self) -> float:
+        return STALE_INTERVALS * self.interval_s
+
+    def tier2_horizon_s(self) -> float | None:
+        """None without a window; 0 without a period, which then can never
+        be fresh - an unknown period proves nothing recent."""
+        if self.window is None:
+            return None
+        return STALE_INTERVALS * self.window * (self.period_s or 0.0)
+
+    @staticmethod
+    def _fresh(last_ok_t: float | None, horizon_s: float, now: float) -> bool:
+        # As the firmware: stale once now >= last + horizon.
+        return last_ok_t is not None and now < last_ok_t + horizon_s
+
+    @property
+    def tier1_seen(self) -> bool:
+        """Any Tier I page delivered, verified or not. A sender with Tier I
+        off sends none, and is then judged on Tier II alone."""
+        return bool(self.tier1[ATTEST_VERIFIED]
+                    or self.tier1[ATTEST_UNVERIFIED])
+
+    def fresh(self, now: float | None = None) -> bool:
+        """The freshness half of the verdict only, as the firmware's: a Tier
+        I page verified within STALE_INTERVALS * T, or - for a Tier II-only
+        sender under --attest-window - a window within STALE_INTERVALS * N *
+        period. Failures, the sender and the requested tier are reason()'s."""
+        now = self._now(now)
+        if not self.resolved:
+            return False
+        if self.tier1_seen:
+            return self._fresh(self.t1_last_ok_t, self.tier1_horizon_s(), now)
+        if self.window is not None:
+            return self._fresh(self.t2_last_ok_t, self.tier2_horizon_s(), now)
+        return False
+
+    def tier_verdict(self, tier: int, now: float | None = None) -> str:
+        """One tier on its own: any explicit failure is UNVERIFIED. Tier I
+        then needs a fresh verified page. Tier II without a window was not
+        asked for (CLEAR); with one it needs a verified window - fresh only
+        for a Tier II-only sender, as in reason()."""
+        now = self._now(now)
+        if tier == 1:
+            if self.tier1[ATTEST_UNVERIFIED]:
+                return ATTEST_UNVERIFIED
+            return (ATTEST_VERIFIED if self._fresh(
+                self.t1_last_ok_t, self.tier1_horizon_s(), now)
+                else ATTEST_UNVERIFIED)
+        if self.window is None:
+            return ATTEST_CLEAR
+        if self.tier2[ATTEST_UNVERIFIED] or self.t2_last_ok_t is None:
+            return ATTEST_UNVERIFIED
+        if self.tier1_seen:
+            return ATTEST_VERIFIED
+        return (ATTEST_VERIFIED if self._fresh(
+            self.t2_last_ok_t, self.tier2_horizon_s(), now)
+            else ATTEST_UNVERIFIED)
+
+    def reason(self, now: float | None = None) -> str | None:
+        """Why the stream is not VERIFIED, or None when it is.
+
+        Mirrors radiant_sec_compat_stream_verdict() (radiant_sec_compat.c):
+        UNVERIFIED unless a Tier I page verified within STALE_INTERVALS * T
+        of `now`. Freshness is Tier I's alone when both tiers are on, as the
+        firmware's: a window verifies only if at most one of its N messages
+        is lost, so at bench loss the last windows of an honest run are often
+        LOST, and requiring a recent one would fail it. The host adds one
+        rule: given --attest-window N, the user asked for Tier II, so at
+        least one window must have verified during the run.
+
+        A Tier II-only sender (no Tier I page ever seen) under
+        --attest-window is judged on Tier II alone, as the firmware's Tier
+        II-only branch: its last verified window within STALE_INTERVALS * N
+        * period. Without --attest-window it stays "no tier I".
+        """
+        now = self._now(now)
+        if self.sender_changes:
+            return REASON_SENDER_CHANGED
+        if not self.resolved:
+            return REASON_SENDER_UNRESOLVED
         if (self.tier1[ATTEST_UNVERIFIED] or self.tier2[ATTEST_UNVERIFIED]
                 or self.beacon_malformed or self.announce_unverified):
-            return ATTEST_UNVERIFIED
-        if self.tier1[ATTEST_VERIFIED] or self.tier2[ATTEST_VERIFIED]:
-            return ATTEST_VERIFIED
-        # A key is installed and attestation was expected. Nothing arrived, so
-        # this is a downgrade, not a clear stream.
-        return ATTEST_UNVERIFIED
+            return REASON_FAILED
+        # A key is installed and attestation was expected. Nothing arrived,
+        # or nothing recent did: a downgrade, not a clear stream.
+        if not self.tier1_seen:
+            if self.window is None:
+                return REASON_NO_TIER_I
+            # Tier II only: its own last window, and only while the next one
+            # could still be on its way (radiant_sec_compat.c, D2-2).
+            if self.t2_last_ok_t is None:
+                return REASON_NO_TIER_II
+            return None if self.fresh(now) else REASON_STALE
+        if self.t1_last_ok_t is None:
+            return REASON_NO_TIER_I
+        if not self.fresh(now):
+            return REASON_STALE
+        if self.window is not None and self.t2_last_ok_t is None:
+            return REASON_NO_TIER_II
+        return None
 
-    def summary(self) -> dict:
+    def verdict(self, now: float | None = None) -> str:
+        return ATTEST_VERIFIED if self.reason(now) is None \
+            else ATTEST_UNVERIFIED
+
+    def summary(self, now: float | None = None) -> dict:
         delivered = self.tier1[ATTEST_VERIFIED] + self.tier1[ATTEST_UNVERIFIED]
+        now = self._now(now)
+        reason = self.reason(now)
         return {
-            "verdict": self.verdict(),
+            "verdict": ATTEST_VERIFIED if reason is None
+            else ATTEST_UNVERIFIED,
+            # The counters below are cumulative and historical. `fresh` is
+            # the freshness rule alone at `now`; `reason` is the whole
+            # verdict's (failures, sender, requested tier, freshness).
+            "fresh": self.fresh(now),
+            "reason": reason,
+            "now_s": now,
+            "interval_s": self.interval_s,
+            "sender": {
+                "wildcard": self.wildcard,
+                "device_number": self.devnum,
+                "unattributed": self.unattributed,
+                "no_channel_id": self.no_channel_id,
+                "changes": self.sender_changes,
+                "other_senders": sorted(self.other_senders),
+            },
             "epoch": self.epoch,
             "epoch_wraps": self.wraps,
             "beacon_frames": self.beacon_frames,
@@ -463,7 +658,8 @@ class CompatVerifier:
                 "target_period": self.beacon.target_period,
             },
             "tier_i": {
-                "verdict": self.tier_verdict(self.tier1, True),
+                "verdict": self.tier_verdict(1, now),
+                "last_verified_s": self.t1_last_ok_t,
                 "verified": self.tier1[ATTEST_VERIFIED],
                 "unverified": self.tier1[ATTEST_UNVERIFIED],
                 "lost": self.tier1[ATTEST_LOST],
@@ -475,8 +671,8 @@ class CompatVerifier:
                     if delivered else None),
             },
             "tier_ii": {
-                "verdict": self.tier_verdict(self.tier2,
-                                             self.window is not None),
+                "verdict": self.tier_verdict(2, now),
+                "last_verified_s": self.t2_last_ok_t,
                 "window": self.window,
                 "verified": self.tier2[ATTEST_VERIFIED],
                 "unverified": self.tier2[ATTEST_UNVERIFIED],
@@ -488,6 +684,37 @@ class CompatVerifier:
                 "unverified": self.announce_unverified,
             },
         }
+
+
+def no_channel_id_at_all(attestation: dict) -> bool:
+    """A keyed wildcard that never resolved because not one payload carried
+    the extended channel id (as opposed to a wrong device type)."""
+    sender = attestation.get("sender") or {}
+    return bool(sender.get("wildcard")
+                and sender.get("device_number") is None
+                and sender.get("unattributed")
+                and sender.get("no_channel_id") == sender.get("unattributed"))
+
+
+def enable_extended_messages(dev, reader) -> bool:
+    """0x6E LIB_CONFIG for every extended field; warns if refused.
+
+    0x80 ENABLE_CHANNEL_ID, 0x40 ENABLE_RSSI, 0x20 ENABLE_RX_TIMESTAMP.
+    Without the channel id, broadcasts arrive anonymous - and a keyed
+    wildcard can never learn its sender. The other two cost this project a
+    lot by not being asked for: RSSI tells a collision from a fade, and the
+    receive timestamp is the radio's own 32 kHz clock, the only one here
+    that isn't Windows'. Not worth aborting over - every measurement has a
+    host-clock fallback, and a keyed wildcard fails closed on its own.
+    """
+    ok = command(dev, reader, MESG_ANTLIB_CONFIG_ID,
+                 bytes([0x00, LIB_CONFIG_ALL_EXT_FIELDS]),
+                 "extended messages")
+    if not ok:
+        print("  ! receiver refused extended messages: broadcasts will "
+              "arrive without a channel id, so a --compat-key wildcard "
+              "channel cannot resolve its sender and will be UNVERIFIED")
+    return ok
 
 
 def reacquire_from_intervals(intervals: list[float],
@@ -549,6 +776,9 @@ class ChannelAnalyzer:
 
         # None means no key, which is the state that must keep reporting CLEAR.
         self.compat = compat
+        if compat is not None and compat.period_s is None:
+            # Tier II's freshness horizon is N messages at this period.
+            compat.period_s = self.period_s
         self.attest_outcomes = Counter()
 
         # Device type 0x78 byte 0's high bit is the page-change toggle, not
@@ -733,13 +963,14 @@ class ChannelAnalyzer:
             self._feed_csc(payload)
             return
 
+        if self.compat is not None and not self._compat_feed(t, payload,
+                                                             radio):
+            # Not attributable to the keyed sender: counted as a packet
+            # above, and nothing more - no schema, no samples.
+            return
+
         page = payload[0] & self.page_mask
         self.pages[page] += 1
-
-        if self.compat is not None:
-            outcome = self.compat.feed(payload)
-            if outcome is not None:
-                self.attest_outcomes[outcome] += 1
 
         if page in (ap.PAGE_COMMON_MANUFACTURER, ap.PAGE_COMMON_PRODUCT):
             self.common_pages_seen[page] += 1
@@ -785,6 +1016,39 @@ class ChannelAnalyzer:
                 self._feed_power_torque(payload)
             elif page == ap.PAGE_POWER_TORQUE_FREQ:
                 self._feed_power_torque_freq(payload)
+
+    def _compat_feed(self, t: float, payload: bytes,
+                     radio: dict | None) -> bool:
+        """Feed the verifier; False when the payload is not accepted.
+
+        A keyed wildcard learns its sender from the extended channel id that
+        arrives with each payload (listen() asks for it with
+        LIB_CONFIG_ALL_EXT_FIELDS). It binds to the first payload carrying
+        one of this channel's device type, and from then on accepts only that
+        sender. A payload with no channel id cannot be attributed, so it is
+        refused rather than guessed at; one from a second sender (the
+        wildcard reacquired another sensor) is refused and fails the stream.
+        A pinned channel's verifier is bound from the start.
+        """
+        compat = self.compat
+        if compat.wildcard:
+            radio = radio or {}
+            if "device_number" not in radio:
+                compat.no_channel_id += 1
+            sender = radio.get("device_number")
+            if (not sender
+                    or radio.get("device_type") != (self.device_type & 0x7F)):
+                compat.unattributed += 1
+                return False
+            if not compat.resolved:
+                compat.bind(sender)
+            elif sender != compat.devnum:
+                self.attest_outcomes[compat.sender_changed(sender)] += 1
+                return False
+        outcome = compat.feed(payload, t)
+        if outcome is not None:
+            self.attest_outcomes[outcome] += 1
+        return True
 
     # -- the RadiANT telemetry envelope, device type 0x60 -----------------
 
@@ -1289,7 +1553,11 @@ class ChannelAnalyzer:
     # -- results ---------------------------------------------------------
 
     def summary(self, max_loss_pct: float, jitter_factor: float,
-                max_error: float | None) -> dict:
+                max_error: float | None, now: float | None = None) -> dict:
+        """`now` is when the run ended, on the feed clock: the end of the
+        listen window or of the capture. Attestation freshness is judged
+        there, so a sensor that fell silent goes stale; without it, at this
+        channel's last packet."""
         elapsed = ((self.last_t - self.first_t)
                    if self.first_t is not None and self.last_t is not None
                    else 0.0)
@@ -1351,8 +1619,11 @@ class ChannelAnalyzer:
 
         # CLEAR means "no key here" and nothing else. A channel with a key
         # installed never reports it, however clean the stream looks.
+        # Freshness is judged at the end of the run (`now`), so a sensor
+        # that stopped attesting - or stopped altogether - is stale.
         attestation = ({"verdict": ATTEST_CLEAR} if self.compat is None
-                       else dict(self.compat.summary(),
+                       else dict(self.compat.summary(
+                           self.last_t if now is None else now),
                                  outcomes=dict(self.attest_outcomes)))
 
         checks = []
@@ -1499,8 +1770,23 @@ class ChannelAnalyzer:
         if self.compat is not None:
             tier1 = attestation["tier_i"]
             tier2 = attestation["tier_ii"]
+            sender = attestation["sender"]
+            why = (f" ({attestation['reason']})" if attestation["reason"]
+                   else "")
+            heard = ("" if not sender["wildcard"] else
+                     f"; wildcard bound to #{sender['device_number']}"
+                     if sender["device_number"] is not None else
+                     "; wildcard, sender never resolved")
+            if sender["unattributed"]:
+                heard += f", {sender['unattributed']} unattributed"
+            if no_channel_id_at_all(attestation):
+                heard += f"; {NO_CHANNEL_ID_TEXT}"
+            if sender["changes"]:
+                heard += (f", {sender['changes']} from other sender(s) "
+                          + ", ".join(f"#{n}"
+                                      for n in sender["other_senders"]))
             check("attestation", attestation["verdict"] == ATTEST_VERIFIED,
-                  f"{attestation['verdict']}; Tier I "
+                  f"{attestation['verdict']}{why}{heard}; Tier I "
                   f"{tier1['verified']} verified, {tier1['unverified']} "
                   f"unverified, {tier1['lost']} lost, {tier1['replays']} "
                   f"replay(s); Tier II ({tier2['verdict']}) "
@@ -1796,7 +2082,12 @@ def listen(dev, reader, analyzers: dict, seconds: float, verbose: bool,
             print("  " + ", ".join(
                 f"ch{ch} {a.packets} pkts" for ch, a in analyzers.items()))
 
-    out = {"events": {EVENT_CODES_BY_VALUE.get(code, str(code)): count
+    # When listening actually stopped, on the clock the packets were
+    # stamped with: the window's end, or the port's death. Attestation
+    # freshness is judged here, not at a channel's last packet.
+    listen_s = time.monotonic() - start
+    out = {"listen_s": listen_s,
+           "events": {EVENT_CODES_BY_VALUE.get(code, str(code)): count
                       for code, count in sorted(events.items())},
            "identities": {str(ch): {"device_number": ident[0],
                                     "device_type": ident[1]}
@@ -2186,9 +2477,13 @@ def report(result: dict) -> None:
             # "of delivered", not "of expected": Tier I's rate equals its page
             # DELIVERY rate, independent of loss - mixing loss in would hide it.
             print(f"  attestation: {attestation['verdict']}"
+                  + (f" ({attestation['reason']})"
+                     if attestation.get("reason") else "")
                   + (f" - Tier I {rate * 100:.1f}% of delivered pages verified"
                      if rate is not None else " - no Tier I page delivered")
                   + f", {tier1['lost']} never arrived")
+            if no_channel_id_at_all(attestation):
+                print(f"  ! {NO_CHANNEL_ID_TEXT}")
             if attestation["tier_ii"]["verdict"] != ATTEST_CLEAR:
                 tier2 = attestation["tier_ii"]
                 print(f"  Tier II (N={tier2['window']}): "
@@ -2329,7 +2624,10 @@ def main() -> int:
                              "delivers no attestation at all reports "
                              "'unverified' rather than falling back to clear - "
                              "which is the whole of receiver-side downgrade "
-                             "protection. It applies to EVERY channel, so a "
+                             "protection. A wildcard channel (device number "
+                             "0) binds to the first sender whose channel id "
+                             "it hears and fails if the sender changes or "
+                             "is never resolved. It applies to EVERY channel, so a "
                              "0x60 telemetry node sending a plain descriptor "
                              "set is refused and flagged (PLAIN under a key); "
                              "analyse a plain node in a run without it")
@@ -2342,7 +2640,30 @@ def main() -> int:
                         choices=ap.COMPAT_WINDOW_SIZES, default=None,
                         help="expect Tier II data attestation with this "
                              "window. Announced in the beacon; give it here to "
-                             "check a stream before a beacon has arrived")
+                             "check a stream before a beacon has arrived. "
+                             "Given, the verdict also needs at least one "
+                             "Tier II window verified during the run "
+                             "(asking for Tier II means a stream with none is "
+                             "not what was asked for). Freshness stays Tier "
+                             "I's, as the firmware's "
+                             "radiant_sec_compat_stream_verdict(): a window "
+                             "verifies only if at most one of its N messages "
+                             "is lost, so at bench loss the last windows of "
+                             "an honest run are often lost. A Tier II-only "
+                             "sender (no Tier I page ever seen) is judged on "
+                             "Tier II alone - a window verified within 2 x N "
+                             "channel periods of the end - as the firmware's "
+                             "Tier II-only branch; without this option such "
+                             "a stream is UNVERIFIED (no tier I)")
+    parser.add_argument("--attest-interval", type=float, metavar="T",
+                        default=ap.COMPAT_DEFAULT_TIER_I_INTERVAL_S,
+                        help="the sensor's Tier I interval in SECONDS, as "
+                             "ant_sim.py --attest-interval. Not in the "
+                             "beacon. The verdict needs a Tier I page "
+                             "verified within 2 x T of the stream's end, as "
+                             "the firmware's; older evidence is stale "
+                             f"(default: "
+                             f"{ap.COMPAT_DEFAULT_TIER_I_INTERVAL_S:.0f})")
     parser.add_argument("--max-error", type=float,
                         help="mean absolute error allowed against those "
                              "expectations (default: 10 %% of the expected "
@@ -2422,6 +2743,9 @@ def main() -> int:
     parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument("-q", "--quiet", action="store_true")
     args = parser.parse_args()
+    if not args.attest_interval > 0:
+        # NaN too: a horizon that compares false makes every page stale.
+        parser.error("--attest-interval must be a positive number of seconds")
 
     # How many channels: the most-repeated of the two arguments that can name
     # one. --profile alone (several sensor kinds, the Zwift shape) and
@@ -2467,19 +2791,20 @@ def main() -> int:
         stack.enter_context(contextlib.redirect_stdout(sys.stderr))
 
     def make_verifier(device_number: int) -> CompatVerifier | None:
-        """A verifier per stream, or None - which is what CLEAR means.
+        """A verifier per stream, or None - which is what CLEAR means, and
+        only ever without a key.
 
-        The device number is inside the nonce, so a wildcard can't check a
-        tag: 0 pairs with anything, and a tag is computed against one sensor.
+        The device number is inside the nonce, so a wildcard (0) cannot check
+        a tag until it knows whom it heard: it gets a PENDING verifier, which
+        ChannelAnalyzer binds from the sender's extended channel id. One that
+        never resolves is UNVERIFIED, never clear.
         """
         if not args.compat_key:
             return None
-        if not device_number:
-            print("  note: --compat-key needs a --device-number; a wildcard "
-                  "cannot check a tag, so this channel stays clear")
-            return None
         return CompatVerifier(bytes.fromhex(args.compat_key), args.epoch,
-                              device_number, window=args.attest_window)
+                              device_number or None,
+                              window=args.attest_window,
+                              interval_s=args.attest_interval)
 
     def make_analyzer(name: str, channel: int,
                       device_number: int) -> ChannelAnalyzer:
@@ -2498,6 +2823,9 @@ def main() -> int:
 
     extra: dict = {}
     records: list = []
+    # The end of the run on the feed clock, where attestation freshness is
+    # judged: the listen window's actual stop, or the capture's last packet.
+    judge_at: float | None = None
     # Faults the run itself establishes, joined to window_faults() below.
     run_faults: list[str] = []
 
@@ -2521,6 +2849,9 @@ def main() -> int:
         for t, device_type, device_number, payload in ap.read_capture(args.replay):
             streams.setdefault((device_type, device_number), []).append(
                 (t, payload))
+            # .antcap records no duration: the last packet of ANY stream is
+            # the latest the capture is known to have been listening.
+            judge_at = t if judge_at is None else max(judge_at, t)
 
         ordered = []
         for (device_type, device_number), packets in sorted(streams.items()):
@@ -2539,6 +2870,15 @@ def main() -> int:
             for t, payload in packets:
                 analyzer.feed(t, payload)
             ordered.append(analyzer)
+            if args.compat_key and not device_number:
+                # A capture carries no per-packet sender, so a stream
+                # recorded as #0 (a wildcard that never resolved) cannot be
+                # attributed to anyone: its verifier stays pending and
+                # UNVERIFIED, and the run says why rather than passing it.
+                run_faults.append(
+                    f"{analyzer.name}: recorded as #0 (sender unresolved), so "
+                    f"--compat-key cannot attribute it - nothing in it can "
+                    f"be verified")
 
         # A capture with no packets in it would otherwise pass: every check
         # below is "all channels pass", and all() of nothing is true. An empty
@@ -2558,14 +2898,7 @@ def main() -> int:
             print("  FAIL: no startup message after reset")
             return 1
 
-        # 0x80 ENABLE_CHANNEL_ID, 0x40 ENABLE_RSSI, 0x20 ENABLE_RX_TIMESTAMP.
-        # Without the channel id, broadcasts arrive anonymous. The other two
-        # cost this project a lot by not being asked for: RSSI tells a
-        # collision from a fade, and the receive timestamp is the radio's own
-        # 32 kHz clock, the only one here that isn't Windows'. Not worth
-        # aborting over - every measurement has a host-clock fallback.
-        command(dev, reader, MESG_ANTLIB_CONFIG_ID,
-                bytes([0x00, LIB_CONFIG_ALL_EXT_FIELDS]), "extended messages")
+        enable_extended_messages(dev, reader)
         if not command(dev, reader, MESG_NETWORK_KEY_ID,
                        bytes([ap.ANT_PLUS_NETWORK_NUM]) + ANT_PLUS_KEY,
                        "ANT+ network key"):
@@ -2597,6 +2930,7 @@ def main() -> int:
         # on one time axis (ant_multi_verify.py --record-dir).
         t_listen_unix = time.time()
         extra = listen(dev, reader, analyzers, args.seconds, verbose, records)
+        judge_at = extra.pop("listen_s", None)
 
         if "port_death" in extra:
             # Nothing to close on a port that is gone; trying would raise
@@ -2655,7 +2989,8 @@ def main() -> int:
 
     result = {
         "channels": [a.summary(args.max_loss, args.jitter_factor,
-                               args.max_error) for a in ordered],
+                               args.max_error, now=judge_at)
+                     for a in ordered],
     }
     result.update(extra)
     accounting = loss_accounting(result)

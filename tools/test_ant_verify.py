@@ -1293,5 +1293,475 @@ class TestCompatTierICounterWrap(unittest.TestCase):
             ant_verify.ATTEST_VERIFIED)
 
 
+# The key, epoch and sender pinned in radiant/tests/src/test_profile_compat.c,
+# which wrote vectors/compat-hr.antcap (Tier I every 20 s, Tier II off).
+COMPAT_HR = os.path.join(HERE, "vectors", "compat-hr.antcap")
+COMPAT_ROOT = bytes(range(16))
+COMPAT_EPOCH = 7
+COMPAT_DEVNUM = 0x2C41
+COMPAT_KEY_ARGS = ("--compat-key", COMPAT_ROOT.hex(),
+                   "--epoch", str(COMPAT_EPOCH))
+
+
+def run_main(*extra: str, path: str) -> tuple[int, dict]:
+    """replay() that also keeps main()'s exit status."""
+    argv = ["ant_verify.py", "--replay", path, "--json", "-", *extra]
+    out, err = io.StringIO(), io.StringIO()
+    with (contextlib.redirect_stdout(out), contextlib.redirect_stderr(err),
+            unittest.mock.patch.object(sys, "argv", argv)):
+        status = ant_verify.main()
+    return status, json.loads(out.getvalue())
+
+
+def attestation_check(summary: dict) -> dict:
+    return next(c for c in summary["checks"] if c["name"] == "attestation")
+
+
+@unittest.skipIf(ant_verify is None, "pyusb is not installed")
+class TestKeyedWildcard(unittest.TestCase):
+    """A keyed wildcard resolves its sender from the extended channel id or
+    fails closed - it never falls back to CLEAR (TODO item, 2026-12-02)."""
+
+    PERIOD = 8070
+
+    def setUp(self):
+        self.verifier = ant_verify.CompatVerifier(COMPAT_ROOT, COMPAT_EPOCH,
+                                                  None)
+        self.analyzer = ant_verify.ChannelAnalyzer(
+            "heart_rate", ap.HRM_DEVICE_TYPE, self.PERIOD, None, None, 2.105,
+            compat=self.verifier)
+        self.t = 0.0
+        self.counter = 0
+
+    def ident(self, devnum: int = COMPAT_DEVNUM,
+              device_type: int = ap.HRM_DEVICE_TYPE) -> dict:
+        return {"device_number": devnum, "device_type": device_type}
+
+    def tier1(self, devnum: int = COMPAT_DEVNUM) -> bytes:
+        k_auth = ant_verify.rc.derive_keys(
+            COMPAT_ROOT, COMPAT_EPOCH, devnum)[ant_verify.rc.LABEL_AUTH]
+        tag = ant_verify.rc.compat_tier1_tag(k_auth, COMPAT_EPOCH, devnum,
+                                             self.counter)
+        self.counter += 1
+        return ap.encode_compat_attest_tier1(self.counter - 1, tag)
+
+    @staticmethod
+    def data() -> bytes:
+        return ap.encode_hr_default(event_time=0, beat_count=0,
+                                    computed_hr=120, toggle=False)
+
+    def feed(self, payload: bytes, fields: dict | None) -> None:
+        self.analyzer.feed(self.t, payload, fields)
+        self.t += self.PERIOD / 32768
+
+    def attestation(self) -> dict:
+        return self.analyzer.summary(100.0, 10.0, None)["attestation"]
+
+    def test_the_first_identified_payload_binds_and_verifies(self):
+        self.feed(self.data(), {})               # no channel id: refused
+        self.feed(self.tier1(), self.ident())    # binds here, and verifies
+        for _ in range(4):
+            self.feed(self.data(), self.ident())
+        att = self.attestation()
+        self.assertEqual(att["verdict"], ant_verify.ATTEST_VERIFIED)
+        self.assertIsNone(att["reason"])
+        self.assertTrue(att["fresh"])
+        self.assertEqual(att["sender"]["device_number"], COMPAT_DEVNUM)
+        self.assertEqual(att["sender"]["unattributed"], 1)
+        self.assertEqual(att["tier_i"]["verified"], 1)
+        # The unattributed payload contributed no page and no sample.
+        self.assertEqual(sum(self.analyzer.pages.values()), 5)
+        self.assertEqual(self.analyzer.packets, 6)
+
+    def test_a_payload_without_an_extended_id_is_unattributed(self):
+        self.feed(self.tier1(), self.ident())
+        before = sum(self.analyzer.pages.values())
+        self.feed(self.data(), None)
+        self.feed(self.data(), {"rssi_dbm": -60})
+        # The wrong device type is not this channel's sender either.
+        self.feed(self.data(), self.ident(device_type=ap.BPWR_DEVICE_TYPE))
+        self.assertEqual(sum(self.analyzer.pages.values()), before)
+        att = self.attestation()
+        self.assertEqual(att["sender"]["unattributed"], 3)
+        self.assertEqual(att["verdict"], ant_verify.ATTEST_VERIFIED)
+
+    def test_a_sender_change_is_unverified(self):
+        self.feed(self.tier1(), self.ident())
+        self.feed(self.data(), self.ident())
+        # The wildcard reacquired another sensor, which attests genuinely
+        # under its own device number: still refused.
+        self.counter = 0
+        self.feed(self.tier1(COMPAT_DEVNUM + 1), self.ident(COMPAT_DEVNUM + 1))
+        self.feed(self.data(), self.ident(COMPAT_DEVNUM + 1))
+        att = self.attestation()
+        self.assertEqual(att["verdict"], ant_verify.ATTEST_UNVERIFIED)
+        self.assertEqual(att["reason"], ant_verify.REASON_SENDER_CHANGED)
+        self.assertEqual(att["sender"]["changes"], 2)
+        self.assertEqual(att["sender"]["other_senders"], [COMPAT_DEVNUM + 1])
+        self.assertEqual(att["tier_i"]["verified"], 1)
+        self.assertFalse(attestation_check(
+            self.analyzer.summary(100.0, 10.0, None))["pass"])
+
+    def test_a_run_that_never_resolves_is_unverified_not_clear(self):
+        for _ in range(3):
+            self.feed(self.tier1(), {})
+            self.feed(self.data(), None)
+        summary = self.analyzer.summary(100.0, 10.0, None)
+        att = summary["attestation"]
+        self.assertEqual(att["verdict"], ant_verify.ATTEST_UNVERIFIED)
+        self.assertEqual(att["reason"], ant_verify.REASON_SENDER_UNRESOLVED)
+        self.assertIsNone(att["sender"]["device_number"])
+        self.assertEqual(att["sender"]["unattributed"], 6)
+        check = attestation_check(summary)
+        self.assertFalse(check["pass"])
+        self.assertIn("never resolved", check["detail"])
+
+
+@unittest.skipIf(ant_verify is None, "pyusb is not installed")
+class TestKeyedReplayOfAnUnresolvedStream(unittest.TestCase):
+    """A capture holds no per-packet sender, so a keyed stream recorded as #0
+    is a run fault with a non-zero exit, not CLEAR."""
+
+    def test_a_keyed_stream_recorded_as_zero_is_a_fault(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "anon.antcap")
+            ap.write_capture(path, [(t, dt, 0, p) for t, dt, _, p
+                                    in ap.read_capture(COMPAT_HR)])
+            status, result = run_main(*COMPAT_KEY_ARGS, path=path)
+            _, keyless = run_main(path=path)
+        self.assertNotEqual(status, 0)
+        self.assertFalse(result["pass"])
+        self.assertTrue(any("#0" in f for f in result["window_faults"]),
+                        result.get("window_faults"))
+        att = result["channels"][0]["attestation"]
+        self.assertEqual(att["verdict"], ant_verify.ATTEST_UNVERIFIED)
+        self.assertEqual(att["reason"], ant_verify.REASON_SENDER_UNRESOLVED)
+        # Without a key the same file stays CLEAR and is no fault.
+        self.assertEqual(keyless["channels"][0]["attestation"]["verdict"],
+                         ant_verify.ATTEST_CLEAR)
+        self.assertNotIn("window_faults", keyless)
+
+
+@unittest.skipIf(ant_verify is None, "pyusb is not installed")
+class TestAttestationNeedsFreshEvidence(unittest.TestCase):
+    """The verdict needs a recent verified page at the requested tier, as
+    radiant_sec_compat_stream_verdict() - and Tier II too when the run asked
+    for it with --attest-window."""
+
+    def test_the_compat_hr_vector_still_verifies(self):
+        _, result = run_main(*COMPAT_KEY_ARGS, path=COMPAT_HR)
+        att = result["channels"][0]["attestation"]
+        self.assertEqual(att["verdict"], ant_verify.ATTEST_VERIFIED)
+        self.assertTrue(att["fresh"])
+        self.assertIsNone(att["reason"])
+        self.assertEqual(att["interval_s"],
+                         ap.COMPAT_DEFAULT_TIER_I_INTERVAL_S)
+
+    def trimmed(self, tmp: str, after_s: float) -> str:
+        """The vector with every Tier I page after `after_s` removed and all
+        other traffic kept: the sensor stopped attesting, its data did not."""
+        records = [r for r in ap.read_capture(COMPAT_HR)
+                   if not (r[3][0] & ap.HR_PAGE_NUMBER_MASK
+                           == ap.COMPAT_PAGE_ATTEST_TIER_I and r[0] > after_s)]
+        path = os.path.join(tmp, "trimmed.antcap")
+        ap.write_capture(path, records)
+        return path
+
+    def test_trimming_its_last_tier_i_pages_makes_it_stale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Last Tier I page at ~40.1 s, last packet at ~89.2 s: > 2 x 20 s.
+            status, result = run_main(*COMPAT_KEY_ARGS,
+                                      path=self.trimmed(tmp, 41.0))
+        att = result["channels"][0]["attestation"]
+        self.assertEqual(att["verdict"], ant_verify.ATTEST_UNVERIFIED)
+        self.assertEqual(att["reason"], ant_verify.REASON_STALE)
+        self.assertFalse(att["fresh"])
+        # The history is still there: the counters are cumulative.
+        self.assertEqual(att["tier_i"]["verified"], 3)
+        self.assertEqual(att["tier_i"]["unverified"], 0)
+        self.assertNotEqual(status, 0)
+
+    def test_a_longer_attest_interval_keeps_the_trimmed_vector_fresh(self):
+        # T is not on the air: the run states it. At T = 30 s the horizon is
+        # 60 s and 89.2 - 40.1 is inside it.
+        with tempfile.TemporaryDirectory() as tmp:
+            _, result = run_main(*COMPAT_KEY_ARGS, "--attest-interval", "30",
+                                 path=self.trimmed(tmp, 41.0))
+        att = result["channels"][0]["attestation"]
+        self.assertEqual(att["verdict"], ant_verify.ATTEST_VERIFIED)
+
+    def test_tier_i_only_under_attest_window_is_unverified(self):
+        status, result = run_main(*COMPAT_KEY_ARGS, "--attest-window", "8",
+                                  path=COMPAT_HR)
+        att = result["channels"][0]["attestation"]
+        self.assertEqual(att["tier_ii"]["verified"], 0)
+        self.assertGreater(att["tier_i"]["verified"], 0)
+        self.assertEqual(att["verdict"], ant_verify.ATTEST_UNVERIFIED)
+        self.assertEqual(att["reason"], ant_verify.REASON_NO_TIER_II)
+        self.assertNotEqual(status, 0)
+
+    def test_tier_i_pages_stop_while_traffic_continues(self):
+        v = ant_verify.CompatVerifier(COMPAT_ROOT, COMPAT_EPOCH,
+                                      COMPAT_DEVNUM, interval_s=20.0)
+        analyzer = ant_verify.ChannelAnalyzer(
+            "heart_rate", ap.HRM_DEVICE_TYPE, 8070, None, None, 2.105,
+            compat=v)
+        tag = ant_verify.rc.compat_tier1_tag(v.k_auth, COMPAT_EPOCH,
+                                             COMPAT_DEVNUM, 0)
+        analyzer.feed(0.0, ap.encode_compat_attest_tier1(0, tag))
+        data = ap.encode_hr_default(event_time=0, beat_count=0,
+                                    computed_hr=120, toggle=False)
+        analyzer.feed(39.9, data)
+        att = analyzer.summary(100.0, 10.0, None)["attestation"]
+        self.assertEqual(att["verdict"], ant_verify.ATTEST_VERIFIED)
+        analyzer.feed(40.0, data)      # now >= last + 2T: the firmware's edge
+        att = analyzer.summary(100.0, 10.0, None)["attestation"]
+        self.assertEqual(att["verdict"], ant_verify.ATTEST_UNVERIFIED)
+        self.assertEqual(att["reason"], ant_verify.REASON_STALE)
+        self.assertEqual(att["tier_i"]["verdict"],
+                         ant_verify.ATTEST_UNVERIFIED)
+
+    def tier1_page(self, v, counter: int) -> bytes:
+        tag = ant_verify.rc.compat_tier1_tag(v.k_auth, COMPAT_EPOCH,
+                                             COMPAT_DEVNUM, counter)
+        return ap.encode_compat_attest_tier1(counter, tag)
+
+    def window(self, v, n: int, index: int, t: float, lose: int = 0) -> str:
+        """One Tier II window at `t`, with `lose` of its messages lost."""
+        msgs = [bytes([0x04, i, index & 0xFF, 0, 0, 0, 0, 0])
+                for i in range(n - 1)]
+        tag = ant_verify.rc.compat_tier2_tag(v.k_auth, COMPAT_EPOCH,
+                                             COMPAT_DEVNUM, index, msgs)
+        for m in msgs[lose:]:
+            v.feed(m, t)
+        return v.feed(ap.encode_compat_attest_tier2(index, tag), t)
+
+    def test_tier_ii_needs_no_freshness_while_tier_i_is_fresh(self):
+        # As the firmware: with both tiers on, freshness is Tier I's. A
+        # window verifies only if at most one of its N messages is lost, so
+        # at bench loss the last windows of an honest run are often LOST.
+        n, period_s = 32, 8192 / 32768
+        v = ant_verify.CompatVerifier(COMPAT_ROOT, COMPAT_EPOCH,
+                                      COMPAT_DEVNUM, window=n,
+                                      period_s=period_s, interval_s=20.0)
+        v.feed(self.tier1_page(v, 0), 0.0)
+        v.pending = []
+        self.assertEqual(self.window(v, n, 0, 1.0), ant_verify.ATTEST_VERIFIED)
+        self.assertEqual(self.window(v, n, 1, 9.0), ant_verify.ATTEST_VERIFIED)
+        self.assertEqual(self.window(v, n, 2, 17.0, lose=3),
+                         ant_verify.ATTEST_LOST)
+        v.feed(self.tier1_page(v, 1), 20.0)
+        self.assertEqual(self.window(v, n, 3, 25.0, lose=3),
+                         ant_verify.ATTEST_LOST)
+        now = 30.0          # 21 s past the last verified window: > 2 x N x P
+        self.assertGreater(now - 9.0, 2 * n * period_s)
+        self.assertEqual(v.verdict(now), ant_verify.ATTEST_VERIFIED)
+        self.assertIsNone(v.reason(now))
+        self.assertEqual(v.tier_verdict(2, now), ant_verify.ATTEST_VERIFIED)
+        self.assertTrue(v.summary(now)["fresh"])
+
+    def test_fresh_reports_freshness_only(self):
+        # A forged page fails the stream; the evidence is still recent.
+        v = ant_verify.CompatVerifier(COMPAT_ROOT, COMPAT_EPOCH, COMPAT_DEVNUM)
+        v.feed(self.tier1_page(v, 0), 0.0)
+        good = self.tier1_page(v, 1)
+        v.feed(good[:-1] + bytes([good[-1] ^ 1]), 1.0)
+        summary = v.summary(2.0)
+        self.assertEqual(summary["verdict"], ant_verify.ATTEST_UNVERIFIED)
+        self.assertEqual(summary["reason"], ant_verify.REASON_FAILED)
+        self.assertTrue(summary["fresh"])
+        self.assertFalse(v.summary(40.0)["fresh"])
+
+    def test_no_tier_i_at_all_is_unverified(self):
+        v = ant_verify.CompatVerifier(COMPAT_ROOT, COMPAT_EPOCH, COMPAT_DEVNUM)
+        v.feed(bytes([0x04, 0, 0, 0, 0, 0, 0, 0]), 5.0)
+        self.assertEqual(v.verdict(), ant_verify.ATTEST_UNVERIFIED)
+        self.assertEqual(v.reason(), ant_verify.REASON_NO_TIER_I)
+
+
+@unittest.skipIf(ant_verify is None, "pyusb is not installed")
+class TestFreshnessIsJudgedAtTheEndOfTheRun(unittest.TestCase):
+    """A sensor that falls silent must go stale: freshness is judged at the
+    end of the listen window or capture, not at the channel's last packet."""
+
+    def analyzer(self):
+        v = ant_verify.CompatVerifier(COMPAT_ROOT, COMPAT_EPOCH, COMPAT_DEVNUM,
+                                      interval_s=20.0)
+        analyzer = ant_verify.ChannelAnalyzer(
+            "heart_rate", ap.HRM_DEVICE_TYPE, 8070, None, None, 2.105,
+            compat=v)
+        tag = ant_verify.rc.compat_tier1_tag(v.k_auth, COMPAT_EPOCH,
+                                             COMPAT_DEVNUM, 0)
+        analyzer.feed(0.0, ap.encode_compat_attest_tier1(0, tag))
+        data = ap.encode_hr_default(event_time=0, beat_count=0,
+                                    computed_hr=120, toggle=False)
+        t = 0.25
+        while t <= 15.0:
+            analyzer.feed(t, data)
+            t += 0.25
+        return analyzer
+
+    def test_silence_until_300_s_is_stale(self):
+        att = self.analyzer().summary(100.0, 10.0, None,
+                                      now=300.0)["attestation"]
+        self.assertEqual(att["verdict"], ant_verify.ATTEST_UNVERIFIED)
+        self.assertEqual(att["reason"], ant_verify.REASON_STALE)
+        self.assertFalse(att["fresh"])
+        self.assertEqual(att["now_s"], 300.0)
+
+    def test_without_an_end_time_the_last_packet_is_used(self):
+        att = self.analyzer().summary(100.0, 10.0, None)["attestation"]
+        self.assertEqual(att["verdict"], ant_verify.ATTEST_VERIFIED)
+
+    def test_a_replay_is_judged_at_the_end_of_the_capture(self):
+        # The attested strap stops at 15 s; another sensor runs on to 300 s.
+        records = [r for r in ap.read_capture(COMPAT_HR) if r[0] <= 15.0]
+        other = ap.encode_hr_default(event_time=0, beat_count=0,
+                                     computed_hr=90, toggle=False)
+        records += [(float(t), ap.HRM_DEVICE_TYPE, 0x1111, other)
+                    for t in range(0, 301, 4)]
+        records.sort(key=lambda r: r[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "silent.antcap")
+            ap.write_capture(path, records)
+            _, result = run_main(*COMPAT_KEY_ARGS, path=path)
+        strap = next(c for c in result["channels"]
+                     if c["profile"].endswith(f"#{COMPAT_DEVNUM}"))
+        att = strap["attestation"]
+        self.assertEqual(att["reason"], ant_verify.REASON_STALE)
+        self.assertEqual(att["now_s"], 300.0)
+
+    def test_listen_reports_when_it_stopped(self):
+        class Silent:
+            def next_frame(self, deadline):
+                return None
+        extra = ant_verify.listen(None, Silent(), {}, 0.2, False, [])
+        self.assertGreaterEqual(extra["listen_s"], 0.2)
+        self.assertLess(extra["listen_s"], 5.0)
+
+
+@unittest.skipIf(ant_verify is None, "pyusb is not installed")
+class TestAttestIntervalMustBePositive(unittest.TestCase):
+
+    def test_zero_and_negative_are_refused(self):
+        for value in ("0", "-5"):
+            with self.subTest(value=value), \
+                    contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as caught:
+                run_main(*COMPAT_KEY_ARGS, "--attest-interval", value,
+                         path=COMPAT_HR)
+            self.assertEqual(caught.exception.code, 2)
+
+
+@unittest.skipIf(ant_verify is None, "pyusb is not installed")
+class TestNoExtendedIdIsNamed(unittest.TestCase):
+    """A keyed wildcard on a receiver that never sends the channel id says
+    so plainly, and still keeps every payload out of the analysis."""
+
+    def summary(self, fields):
+        v = ant_verify.CompatVerifier(COMPAT_ROOT, COMPAT_EPOCH, None)
+        analyzer = ant_verify.ChannelAnalyzer(
+            "heart_rate", ap.HRM_DEVICE_TYPE, 8070, None, None, 2.105,
+            compat=v)
+        data = ap.encode_hr_default(event_time=0, beat_count=0,
+                                    computed_hr=120, toggle=False)
+        for i in range(8):
+            analyzer.feed(i * 0.25, data, fields)
+        self.assertEqual(sum(analyzer.pages.values()), 0)
+        return analyzer.summary(100.0, 10.0, None)
+
+    def test_the_check_and_the_report_name_the_missing_channel_id(self):
+        summary = self.summary({"rssi_dbm": -60})
+        self.assertEqual(summary["attestation"]["sender"]["no_channel_id"], 8)
+        self.assertIn(ant_verify.NO_CHANNEL_ID_TEXT,
+                      attestation_check(summary)["detail"])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ant_verify.report({"channels": [summary]})
+        self.assertIn(ant_verify.NO_CHANNEL_ID_TEXT, out.getvalue())
+
+    def test_a_wrong_device_type_is_not_called_a_missing_id(self):
+        summary = self.summary({"device_number": 7,
+                                "device_type": ap.BPWR_DEVICE_TYPE})
+        self.assertEqual(summary["attestation"]["sender"]["no_channel_id"], 0)
+        self.assertNotIn(ant_verify.NO_CHANNEL_ID_TEXT,
+                         attestation_check(summary)["detail"])
+
+    def test_a_refused_extended_messages_command_warns(self):
+        class Dev:
+            def write(self, *_):
+                pass
+
+        class Refuses:
+            def next_frame(self, deadline):
+                return (ant_verify.MESG_RESPONSE_EVENT_ID,
+                        bytes([0, ant_verify.MESG_ANTLIB_CONFIG_ID, 0x28]))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ok = ant_verify.enable_extended_messages(Dev(), Refuses())
+        self.assertFalse(ok)
+        self.assertIn("sender", out.getvalue())
+
+
+@unittest.skipIf(ant_verify is None, "pyusb is not installed")
+class TestTierIIOnlySender(unittest.TestCase):
+    """A sender with Tier I off: under --attest-window the verdict is judged
+    on Tier II alone, as radiant_sec_compat_stream_verdict()'s Tier II-only
+    branch. Without the window, or once a Tier I page was seen, it is not."""
+
+    N = 8
+    PERIOD_S = 8192 / 32768
+
+    def verifier(self, window: int | None) -> "ant_verify.CompatVerifier":
+        return ant_verify.CompatVerifier(COMPAT_ROOT, COMPAT_EPOCH,
+                                         COMPAT_DEVNUM, window=window,
+                                         period_s=self.PERIOD_S)
+
+    def send_window(self, v, index: int, t: float) -> str:
+        msgs = [bytes([0x04, i, index & 0xFF, 0, 0, 0, 0, 0])
+                for i in range(self.N - 1)]
+        k_auth = ant_verify.rc.derive_keys(
+            COMPAT_ROOT, COMPAT_EPOCH, COMPAT_DEVNUM)[ant_verify.rc.LABEL_AUTH]
+        tag = ant_verify.rc.compat_tier2_tag(k_auth, COMPAT_EPOCH,
+                                             COMPAT_DEVNUM, index, msgs)
+        for m in msgs:
+            v.feed(m, t)
+        return v.feed(ap.encode_compat_attest_tier2(index, tag), t)
+
+    def horizon(self) -> float:
+        return ant_verify.STALE_INTERVALS * self.N * self.PERIOD_S
+
+    def test_with_the_window_tier_ii_freshness_alone_decides(self):
+        v = self.verifier(self.N)
+        self.assertEqual(v.reason(1.0), ant_verify.REASON_NO_TIER_II)
+        self.assertEqual(self.send_window(v, 0, 1.0),
+                         ant_verify.ATTEST_VERIFIED)
+        self.assertEqual(v.verdict(1.0 + self.horizon() - 0.01),
+                         ant_verify.ATTEST_VERIFIED)
+        self.assertIsNone(v.reason(1.0 + self.horizon() - 0.01))
+        self.assertEqual(v.verdict(1.0 + self.horizon()),
+                         ant_verify.ATTEST_UNVERIFIED)
+        self.assertEqual(v.reason(1.0 + self.horizon()),
+                         ant_verify.REASON_STALE)
+
+    def test_without_the_window_it_stays_no_tier_i(self):
+        v = self.verifier(None)
+        self.send_window(v, 0, 1.0)
+        self.assertEqual(v.verdict(1.0), ant_verify.ATTEST_UNVERIFIED)
+        self.assertEqual(v.reason(1.0), ant_verify.REASON_NO_TIER_I)
+
+    def test_once_a_tier_i_page_was_seen_tier_i_freshness_applies(self):
+        v = self.verifier(self.N)
+        tag = ant_verify.rc.compat_tier1_tag(v.k_auth, COMPAT_EPOCH,
+                                             COMPAT_DEVNUM, 0)
+        v.feed(ap.encode_compat_attest_tier1(0, tag), 0.0)
+        v.pending = []
+        late = 2 * v.interval_s + 1.0      # Tier I is stale by now
+        self.assertEqual(self.send_window(v, 0, late),
+                         ant_verify.ATTEST_VERIFIED)
+        self.assertEqual(v.verdict(late), ant_verify.ATTEST_UNVERIFIED)
+        self.assertEqual(v.reason(late), ant_verify.REASON_STALE)
+
+
 if __name__ == "__main__":
     unittest.main()
