@@ -486,7 +486,9 @@ sender ID and RSSI (security review 2026-11-14, item 1). The firmware
 remembers the sender of only the last eight frames the search held: a frame
 released later than that goes up under the channel's own ID and without RSSI.
 At W of 5 or more under `DROP_UNVER` that is routine, since a window is
-released only after the next one completes.
+released only after the next one completes. A frame is matched to its sender
+by its full 64-bit receive time, and a stack reset forgets every sender, so a
+delivery never takes another frame's sender (review 2026-12-04).
 
 **What a key on a background scan gives.** A scan is not refused a key, but
 under `X_AUTH` it is of little use:
