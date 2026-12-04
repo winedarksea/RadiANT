@@ -184,6 +184,10 @@ TIER1_SPAN = 0x10000
 #: The top of the epoch space 0xF3 refuses, so a wrap always has room
 #: (RADIANT_SEC_EPOCH_HEADROOM; ant_sec.EPOCH_HEADROOM).
 EPOCH_HEADROOM = 0x1000
+#: A Tier II window holds N-1 covered messages, and up to this many more when
+#: its tag is owed past the common-page seam (radiant_sec_compat.c
+#: COMPAT_WIN_EXTRA). The receive buffer stops there, as rx_absorb()'s does.
+COMPAT_WIN_EXTRA = 2
 
 
 def resolve_low(expected: int, low: int, span: int) -> int:
@@ -277,12 +281,22 @@ class CompatVerifier:
         # rejected page never moves it (review 2026-11-17 item 6).
         self.t1_floor: int | None = None
         self.last_window_index: int | None = None
-        # The last VERIFIED window index: Tier II's replay floor, as
-        # rx_t2_last in radiant_sec_compat.c. Separate from last_window_index,
-        # which follows every tag page for the loss count.
+        # Tier II keeps three window indices apart:
+        # - t2_floor, the last VERIFIED window: the replay floor, as
+        #   rx_t2_last in radiant_sec_compat.c.
+        # - t2_next, the window after the last VERIFIED one (0, the
+        #   first-contact seed, before any): the baseline the full index is
+        #   reconstructed from (_t2_expected()). Only a VERIFIED window moves
+        #   it, so a forged or incomplete page cannot steer it.
+        # - last_window_index, every non-replay tag page: an observation for
+        #   the loss count, never trusted for anything else.
         self.t2_floor: int | None = None
-        self.windows_seen = 0
+        self.t2_next = 0
+        # The open Tier II window's covered messages, kept only with a window
+        # configured and never more than N-1+COMPAT_WIN_EXTRA of them; past
+        # that the window is over-long (rx_absorb()'s rx_overflow).
         self.pending: list[bytes] = []
+        self.pending_overflow = False
         self.announce_frame_a: bytes | None = None
         self.beacon: ap.CompatBeacon | None = None
         self._frames: dict = {}
@@ -324,14 +338,19 @@ class CompatVerifier:
         if page == ap.COMPAT_PAGE_ATTEST_TIER_II:
             # The tag page is the N-th message of its own window, not the first
             # of the next one.
-            outcome = self._feed_tier2(payload)
+            outcome = self._feed_tier2(payload, t)
             if outcome == ATTEST_VERIFIED:
                 self.t2_last_ok_t = t
             return outcome
 
         # Everything else is covered by whatever Tier II window is open (see
-        # the class docstring).
-        self.pending.append(bytes(payload))
+        # the class docstring). With no window configured nothing is ever
+        # checked against it, so nothing is kept.
+        if self.window is not None:
+            if len(self.pending) < self.window - 1 + COMPAT_WIN_EXTRA:
+                self.pending.append(bytes(payload))
+            else:
+                self.pending_overflow = True
         if page == ap.COMPAT_PAGE_ATTEST_TIER_I:
             outcome = self._feed_tier1(payload)
             if outcome == ATTEST_VERIFIED:
@@ -420,7 +439,7 @@ class CompatVerifier:
             # Locked: the rollover nearest the expected counter. The firmware
             # expects the clock's interval index; this host has no clock
             # shared with the sensor, so it expects its own last VERIFIED
-            # counter, as Tier II expects its own window count. The two agree
+            # counter, as Tier II expects its last verified window. They agree
             # while fewer than 32768 intervals pass between verified pages.
             counter = resolve_low(self.t1_floor, low, TIER1_SPAN)
             if counter <= self.t1_floor:
@@ -457,16 +476,39 @@ class CompatVerifier:
         self.tier1[ATTEST_UNVERIFIED] += 1
         return ATTEST_UNVERIFIED
 
-    def _feed_tier2(self, payload: bytes) -> str:
+    def _t2_expected(self, t: float) -> int:
+        """The window index a tag page at `t` is expected to carry: the one
+        after the last VERIFIED window, plus the windows the time since then
+        holds. The host's stand-in for rx_tier2()'s msg_index(c, t_sync) / n,
+        which it cannot compute without the sensor's anchored clock. Without
+        the time term an outage of 128 windows or more (about 4 min at N = 8,
+        4 Hz) would lose the lock for good. Late windows (+1 or +2 messages a
+        121-message cycle) drift it far less than the +-128 the low byte
+        resolves."""
+        if (self.t2_last_ok_t is None or not self.window
+                or not self.period_s):
+            return self.t2_next
+        elapsed = round((t - self.t2_last_ok_t)
+                        / (self.window * self.period_s))
+        return self.t2_next + max(0, elapsed - 1)
+
+    def _feed_tier2(self, payload: bytes, t: float = 0.0) -> str:
         got = ap.decode_compat_attest_tier2(payload)
+        # Every tag page closes the window - replay, unconfigured, lost or
+        # verified - as rx_tier2() resets the buffer and rx_overflow.
         covered, self.pending = self.pending, []
+        overflow, self.pending_overflow = self.pending_overflow, False
 
         # The page carries the window index's LOW 8 BITS; the nonce takes all
-        # 32, so the rest is reconstructed from the receiver's own count of
-        # windows, not read off the air. Skip this and the tags agree for 256
-        # windows - about nine minutes at 4 Hz with N = 8 - then every one of
-        # them fails, which looks exactly like an attack.
-        low, high = rc.resolve_counter(self.windows_seen, got["window_index"])
+        # 32, so the rest is reconstructed from the last VERIFIED window plus
+        # the time since then (_t2_expected()), never from an unverified page
+        # (rx_tier2() takes it from the anchored clock). Skip this and the
+        # tags agree for 256 windows - about nine minutes at 4 Hz with N = 8 -
+        # then every one of them fails, which looks exactly like an attack;
+        # let a rejected page move the baseline and one forged low byte does
+        # the same.
+        low, high = rc.resolve_counter(self._t2_expected(t),
+                                       got["window_index"])
         index = low | (high << 16)
         if self.t2_floor is not None and index <= self.t2_floor:
             # A window already verified: refused before the tag, as the
@@ -479,18 +521,19 @@ class CompatVerifier:
             if missing > 0:
                 self.tier2[ATTEST_LOST] += missing
         self.last_window_index = index
-        self.windows_seen = index + 1
 
         if self.window is None:
             self.tier2["unconfigured"] += 1
             return ATTEST_UNVERIFIED
-        if not self.window - 1 <= len(covered) <= self.window + 1:
+        if overflow or len(covered) < self.window - 1:
             # NOT a failed tag - the window's messages didn't all arrive, so
             # there's nothing to check against: the honest regression a
             # window CMAC has and Tier I does not. A window may hold up to
-            # two MORE than N-1: a tag due on message 119 or 120, which the
-            # firmware seam never offers, is owed past them and they join
-            # the window (radiant_sec_compat.c, COMPAT_WIN_EXTRA).
+            # COMPAT_WIN_EXTRA MORE than N-1: a tag due on message 119 or
+            # 120, which the firmware seam never offers, is owed past them
+            # and they join the window. Past that the buffer overflowed and
+            # the window is over-long: the firmware calls it unverified, the
+            # host nothing to check against, as for a short one.
             self.tier2[ATTEST_LOST] += 1
             return ATTEST_LOST
 
@@ -500,6 +543,7 @@ class CompatVerifier:
                                        self.devnum, index, covered, late=True)
         if expected == got["tag"]:
             self.t2_floor = index
+            self.t2_next = index + 1
             self.tier2[ATTEST_VERIFIED] += 1
             return ATTEST_VERIFIED
         self.tier2[ATTEST_UNVERIFIED] += 1

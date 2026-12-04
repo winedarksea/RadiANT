@@ -106,6 +106,14 @@ reads.
   verified within 2 x N periods instead. Before, a run passed on stale or
   Tier I-only evidence. The summary gains `fresh`, `reason` and `sender`.
 
+- **`ant_verify.py`'s Tier II check no longer grows without bound or follows
+  a rejected tag.** Without `--attest-window` it keeps no payloads (it kept
+  every one a Tier I-only session received); with it, at most N+1, then the
+  window counts as LOST, as the firmware's `rx_absorb()`. The full window
+  index is now reconstructed from the last VERIFIED window plus elapsed time,
+  so a forged or incomplete tag page can no longer make every later genuine
+  window fail after the low byte wraps.
+
 - **A host tool that dies mid-frame no longer swallows the next tool's first
   command.** A partial host frame is now dropped when the host has been silent
   for more than 20 ms and then sends a SYNC, on every transport (legacy USB,
