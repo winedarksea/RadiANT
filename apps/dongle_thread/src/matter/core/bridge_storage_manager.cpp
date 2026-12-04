@@ -466,7 +466,7 @@ bool BridgeStorageManager::EndpointHighWaterMarkerPresent()
 
 void BridgeStorageManager::StoreEndpointHighWaterMarker()
 {
-	const uint8_t marker = 1;
+	const uint8_t marker = RadiantMatter::StorageLayout::kEndpointHighWaterMarkerValue;
 
 	if (Nrf::GetPersistentStorage().NonSecureStore(&mEndpointHighWaterMarker, &marker, sizeof(marker)) ==
 	    PSErrorCode::Success) {

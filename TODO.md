@@ -858,8 +858,11 @@ group.
   come back after a reboot can lose its endpoint to a new row once the bridge
   is full. An upgrade re-identifies every measured endpoint (env temperature
   and page-84 temperature/humidity/pressure): their old records stay as
-  unreachable orphans until the bridge fills. Owner call whether to add a
-  legacy-ID migration.
+  unreachable orphans until the bridge fills. *2026-12-04, closed:* no
+  legacy-ID migration. No published image predates the current scheme, so
+  only bench boards hold older ids. The scheme is now frozen
+  ([ADR 0027](docs/decisions/0027-matter-endpoint-identity-frozen.md)), and
+  golden vectors in `tests/matter_storage` fail on any change to it.
 - [x] **Release: tie published firmware to the six shipping build jobs.**
   Each shipping job exports its upload's artifact ID. The publisher requires
   all six IDs and downloads those exact uploads before checking the images

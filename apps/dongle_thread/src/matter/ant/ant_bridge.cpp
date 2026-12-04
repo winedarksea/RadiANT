@@ -323,20 +323,11 @@ uint32_t sPacerTicks;
 /* Identity                                                                  */
 /* ------------------------------------------------------------------------ */
 
+/* bridge_storage_codec.h's UniqueId::StableKey, moved there so that
+ * tests/matter_storage pins it. Frozen at first release (ADR 0027). */
 uint64_t StableKey(const struct radiant_binding *b)
 {
-	/* FNV-1a, 64-bit. Not a security property and not a checksum: it is a
-	 * fixed-width label for a four-byte tuple, chosen because it is four
-	 * lines and has no state. */
-	uint64_t h = 0xcbf29ce484222325ULL;
-	const uint8_t bytes[] = { static_cast<uint8_t>(b->devnum & 0xFFu),
-				  static_cast<uint8_t>((b->devnum >> 8) & 0xFFu), b->devtype, b->trans_type };
-
-	for (uint8_t byte : bytes) {
-		h ^= byte;
-		h *= 0x100000001b3ULL;
-	}
-	return h;
+	return RadiantMatter::UniqueId::StableKey(b->devnum, b->devtype, b->trans_type);
 }
 
 /*
