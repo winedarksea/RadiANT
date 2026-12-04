@@ -1049,13 +1049,128 @@ class TestCompatTierIIReplayFloor(unittest.TestCase):
     def test_a_window_past_65535_verifies_and_its_replay_does_not(self):
         v = ant_verify.CompatVerifier(self.ROOT, self.EPOCH, self.DEVNUM,
                                       window=self.N)
-        v.windows_seen = 0x10000      # it has followed the stream this far
+        v.t2_next = 0x10000      # it has followed the stream this far
         recorded = self.window(v, 0x10000)
         self.assertEqual(self.feed(v, recorded), ant_verify.ATTEST_VERIFIED)
         self.assertEqual(self.feed(v, self.window(v, 0x10001)),
                          ant_verify.ATTEST_VERIFIED)
         self.assertEqual(self.feed(v, recorded), ant_verify.ATTEST_UNVERIFIED)
         self.assertEqual(v.summary()["tier_ii"]["replays"], 1)
+
+
+@unittest.skipIf(ant_verify is None, "pyusb is not installed")
+class TestCompatTierIIBoundedWindow(unittest.TestCase):
+    """The receive window is bounded and absent with Tier II off, and only a
+    VERIFIED window moves the index reconstruction baseline, as
+    radiant_sec_compat.c rx_absorb() and rx_tier2()."""
+
+    ROOT = bytes(range(16))
+    EPOCH = 7
+    DEVNUM = 0x3A17
+    N = 8
+
+    def verifier(self, window=N, period_s=None):
+        return ant_verify.CompatVerifier(self.ROOT, self.EPOCH, self.DEVNUM,
+                                         window=window, period_s=period_s)
+
+    def window(self, v, index: int, covered: int | None = None,
+               forge: bool = False) -> list:
+        """One window's covered messages and tag page. `covered` short of
+        N-1 sends only that many; `forge` breaks the tag."""
+        msgs = [bytes([0x04, i, index & 0xFF, 0, 0, 0, 0, 0])
+                for i in range(self.N - 1)]
+        tag = ant_verify.rc.compat_tier2_tag(v.k_auth, self.EPOCH, self.DEVNUM,
+                                             index, msgs)
+        if forge:
+            tag = bytes([tag[0] ^ 1]) + tag[1:]
+        sent = msgs if covered is None else msgs[:covered]
+        return sent + [ant_verify.ap.encode_compat_attest_tier2(index, tag)]
+
+    @staticmethod
+    def feed(v, frames: list, t: float = 0.0) -> str:
+        out = None
+        for f in frames:
+            out = v.feed(f, t)
+        return out
+
+    def tier1_page(self, v, counter: int) -> bytes:
+        tag = ant_verify.rc.compat_tier1_tag(v.k_auth, self.EPOCH,
+                                             self.DEVNUM, counter)
+        return ant_verify.ap.encode_compat_attest_tier1(counter, tag)
+
+    def test_nothing_is_buffered_with_tier_ii_off(self):
+        v = self.verifier(window=None)
+        outcomes = []
+        for i in range(5000):
+            if i % 100 == 0:
+                outcomes.append(v.feed(self.tier1_page(v, i // 100)))
+            else:
+                v.feed(bytes([0x04, i & 0xFF, 0, 0, 0, 0, 0, 0]))
+        self.assertEqual(v.pending, [])
+        self.assertEqual(outcomes, [ant_verify.ATTEST_VERIFIED] * 50)
+        self.assertEqual(v.summary()["tier_i"]["verified"], 50)
+
+    def test_the_buffer_is_bounded_and_a_tag_page_resets_it(self):
+        v = self.verifier()
+        for i in range(10 * self.N):
+            v.feed(bytes([0x04, i & 0xFF, 0, 0, 0, 0, 0, 0]))
+        self.assertEqual(len(v.pending),
+                         self.N - 1 + ant_verify.COMPAT_WIN_EXTRA)
+        self.assertEqual(len(v.pending), self.N + 1)
+        self.assertTrue(v.pending_overflow)
+        # The over-long window is LOST, and closes.
+        self.assertEqual(self.feed(v, self.window(v, 0)[-1:]),
+                         ant_verify.ATTEST_LOST)
+        self.assertEqual(v.pending, [])
+        self.assertFalse(v.pending_overflow)
+        self.assertEqual(self.feed(v, self.window(v, 1)),
+                         ant_verify.ATTEST_VERIFIED)
+
+    def _does_not_steer(self, rejected, outcome: str):
+        v = self.verifier()
+        for i in range(4):
+            self.assertEqual(self.feed(v, self.window(v, i)),
+                             ant_verify.ATTEST_VERIFIED)
+        self.assertEqual(self.feed(v, rejected(v)), outcome)
+        self.assertEqual(v.t2_next, 4)
+        # Across the low byte's wrap and well past it.
+        for i in range(4, 301):
+            with self.subTest(window=i):
+                self.assertEqual(self.feed(v, self.window(v, i)),
+                                 ant_verify.ATTEST_VERIFIED)
+
+    def test_a_forged_tag_does_not_steer_reconstruction(self):
+        # Low byte 134 against expected 4: resolved as 134, and on the old
+        # code genuine window 4 then resolved to 260 and every window after
+        # it failed.
+        self._does_not_steer(lambda v: self.window(v, 4 + 130, forge=True),
+                             ant_verify.ATTEST_UNVERIFIED)
+
+    def test_an_incomplete_window_does_not_steer_reconstruction(self):
+        self._does_not_steer(
+            lambda v: self.window(v, 4 + 130, covered=self.N - 3),
+            ant_verify.ATTEST_LOST)
+
+    def test_reconstruction_recovers_after_an_outage(self):
+        period_s = 0.25
+        v = self.verifier(period_s=period_s)
+        span = self.N * period_s
+        self.assertEqual(self.feed(v, self.window(v, 0), 0.0),
+                         ant_verify.ATTEST_VERIFIED)
+        # 300 windows' time with nothing heard; 300 & 0xFF is 44, which the
+        # last verified window alone would resolve to 44.
+        self.assertEqual(self.feed(v, self.window(v, 300), 300 * span),
+                         ant_verify.ATTEST_VERIFIED)
+        self.assertEqual(v.t2_floor, 300)
+        self.assertEqual(self.feed(v, self.window(v, 301), 301 * span),
+                         ant_verify.ATTEST_VERIFIED)
+
+    def test_loss_counts_the_gap_between_verified_windows(self):
+        v = self.verifier()
+        for i in (0, 1, 5):
+            self.assertEqual(self.feed(v, self.window(v, i)),
+                             ant_verify.ATTEST_VERIFIED)
+        self.assertEqual(v.summary()["tier_ii"]["lost"], 3)
 
 
 @unittest.skipIf(ant_verify is None, "pyusb is not installed")

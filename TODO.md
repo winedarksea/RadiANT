@@ -302,23 +302,13 @@ treadmill have different exposure, identified below.
 Fixed for 1.3.0 and removed here (local master, 2026-11-25): acquiring keeps
 the message kind, a tracked window counts as heard only after decode, release
 trust before tag code (`verify-tag`), the pinned attestation check, empty
-replays fail, and FTMS Stop/Reset report actuator failures.
+replays fail, and FTMS Stop/Reset report actuator failures. Also fixed
+(local master, 2026-12-04): the host's Tier II receive buffer is bounded and
+absent with Tier II off, and rejected Tier II tags no longer steer the host's
+window-index reconstruction.
 
 ### Opt-in firmware and host verification
 
-- [ ] **Bound the host's Tier II receive buffer.** `CompatVerifier.feed()`
-  appends every non-tag payload to `pending` (`ant_verify.py:253`). Only
-  receipt of a Tier II tag clears it (line 378), even when Tier II is disabled.
-  A long Tier I-only session retains the whole payload history for a check
-  it will never perform. Skip buffering when disabled. When enabled, retain
-  only the permitted window and an overflow flag, as the firmware does.
-- [ ] **Keep rejected Tier II tags from steering host counter reconstruction.**
-  `ant_verify.py:398` sets `windows_seen` from the received window index
-  before checking the covered length or MAC. Later genuine tags can be
-  checked against the wrong full index after the low byte wraps. The firmware
-  derives its expected index from the anchored receive time
-  (`radiant_sec_compat.c:1175`). Use a trusted baseline for reconstruction
-  and keep observations used to count loss separate from that baseline.
 - [ ] **Attribute secure RX queue loss to the channel that lost the packet.**
   In a multi-channel security build, `radiant_sec_rx_ingest()` evicts the
   oldest entry from the shared queue but charges `dropped_policy` to the
