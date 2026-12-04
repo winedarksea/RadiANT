@@ -2374,6 +2374,147 @@ ZTEST(api, test_sec_host_a_released_scan_frame_keeps_its_sender_id)
 }
 
 /*
+ * A page radiant_sec_deliver() posts on VD_RX_CH at t_sync `t`, as the pump
+ * would, under lib config with the device ID and RSSI. Returns the posted
+ * BROADCAST_DATA (page 0x51), or NULL. *len gets its length.
+ */
+static const uint8_t *acq_deliver_at(uint64_t t, uint8_t *len)
+{
+	static const uint8_t pay[8] = { 0x51u, 0x00u, 9u, 9u, 9u, 9u, 9u, 9u };
+	const uint8_t       *hit = NULL;
+	uint32_t             from = api_msglog_count();
+
+	k_mutex_lock(&api_lock, K_FOREVER);
+	radiant_sec_deliver(VD_RX_CH, pay, 8u, RADIANT_SEC_VERDICT_VERIFIED, t);
+	k_mutex_unlock(&api_lock);
+	(void)radiant_event_drain(0u);
+	for (uint32_t k = from; k < api_msglog_count(); k++) {
+		uint8_t        id;
+		uint8_t        l;
+		const uint8_t *d = api_msglog_get(k, &id, &l);
+
+		if (id == (uint8_t)RADIANT_WIRE_MESG_BROADCAST_DATA_ID &&
+		    d[0] == VD_RX_CH && d[1] == 0x51u) {
+			hit = d;
+			*len = l;
+		}
+	}
+	return hit;
+}
+
+/* Releases one held scan frame from the genuine sender, aired at the
+ * returned time, and checks it went up with the sender's ID and RSSI. */
+static radiant_time_t acq_release_one_scan_frame(void)
+{
+	radiant_time_t t;
+	uint32_t       from;
+	bool           seen = false;
+
+	acq_scan_setup(RADIANT_SEC_SW_CONF);
+	from = api_msglog_count();
+	t = acq_search_t();
+	(void)acq_air_genuine(t, 1u);
+	acq_run_to(t + 60000u);
+	acq_settle();
+	for (uint32_t k = from; k < api_msglog_count(); k++) {
+		uint8_t        id;
+		uint8_t        len;
+		const uint8_t *d = api_msglog_get(k, &id, &len);
+
+		if (id == (uint8_t)RADIANT_WIRE_MESG_BROADCAST_DATA_ID &&
+		    d[0] == VD_RX_CH && d[1] == VD_PAGE && len >= 16u &&
+		    d[12] == HOST_DEVTYPE &&
+		    (d[9] & RADIANT_WIRE_EXT_FLAG_RSSI) != 0u) {
+			seen = true;
+		}
+	}
+	zassert_true(seen, "setup: the held scan frame was not released with "
+			   "its sender's ID and RSSI");
+	return t;
+}
+
+/* The page acq_deliver_at() posted went up under the channel's own wildcard
+ * ID (HOST_DEVNUM, 0, 0) and without RSSI. */
+static void acq_assert_own_id(const uint8_t *d, uint8_t len, const char *why)
+{
+	zassert_not_null(d, "setup: the delivered page was not posted");
+	zassert_true(len >= 14u, "the posted page carries no channel ID");
+	zassert_equal(RADIANT_WIRE_EXT_FLAG_CHANNEL_ID, d[9],
+		      "%s: the page carried RSSI (flags 0x%02x)", why, d[9]);
+	zassert_equal(HOST_DEVNUM, (uint16_t)(d[10] | ((uint16_t)d[11] << 8)),
+		      "%s: the device number", why);
+	zassert_equal(0u, d[12], "%s: the page took a held frame's device type",
+		      why);
+	zassert_equal(0u, d[13], "%s: the transmission type", why);
+}
+
+ZTEST(api, test_sec_host_a_delivery_2_32_us_later_takes_no_held_sender)
+{
+	/*
+	 * Review 2026-12-04, item 1: the held-frame sender table was keyed on
+	 * the low 32 bits of t_sync and looked up on every delivery, so a page
+	 * delivered 2^32 us (71.6 min) after a held scan frame took that
+	 * frame's sender ID and RSSI.
+	 */
+	const uint8_t  cfg = (uint8_t)(RADIANT_WIRE_LIB_CONFIG_MESG_OUT_INC_DEVICE_ID |
+				       RADIANT_WIRE_LIB_CONFIG_MESG_OUT_INC_RSSI);
+	radiant_time_t t;
+	const uint8_t *d;
+	uint8_t        len = 0u;
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_lib_config_set(cfg));
+	t = acq_release_one_scan_frame();
+
+	/* The control: the same instant still names the sender. */
+	d = acq_deliver_at((uint64_t)t, &len);
+	zassert_not_null(d, "setup: the control page was not posted");
+	zassert_equal(HOST_DEVTYPE, d[12],
+		      "setup: the same instant lost the held sender");
+
+	d = acq_deliver_at((uint64_t)t + (1ull << 32), &len);
+	(void)radiant_ant_lib_config_clear(cfg);
+	acq_assert_own_id(d, len, "2^32 us later");
+	acq_done();
+
+	api_assert_no_viol();
+}
+
+ZTEST(api, test_sec_host_a_stack_reset_forgets_held_senders)
+{
+	/*
+	 * Review 2026-12-04, item 1, second path: the clock may restart at
+	 * radiant_radio_init() after a stack reset, so a t_sync seen before it
+	 * can come again while the old entries stand. The same 64-bit instant
+	 * after a reset must not find them, whatever the clock did.
+	 */
+	const uint8_t  cfg = (uint8_t)(RADIANT_WIRE_LIB_CONFIG_MESG_OUT_INC_DEVICE_ID |
+				       RADIANT_WIRE_LIB_CONFIG_MESG_OUT_INC_RSSI);
+	radiant_time_t t;
+	const uint8_t *d;
+	uint8_t        len = 0u;
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_lib_config_set(cfg));
+	t = acq_release_one_scan_frame();
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_stack_reset());
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_lib_config_set(cfg));
+	acq_scan_setup(RADIANT_SEC_SW_CONF);
+	zassert_true(radiant_channel_is_open(VD_RX_CH),
+		     "setup: the channel did not reopen");
+
+	d = acq_deliver_at((uint64_t)t, &len);
+	(void)radiant_ant_lib_config_clear(cfg);
+	acq_assert_own_id(d, len, "after a stack reset");
+	acq_done();
+
+	api_assert_no_viol();
+}
+
+/*
  * The review's side point: the receive window state is not discarded on
  * RX_FAIL_GO_TO_SEARCH. Four genuine packets, then a forgery in the next
  * tracked slot, then silence until the channel drops to search, then the

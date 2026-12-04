@@ -729,13 +729,18 @@ static bool api_post_rx(uint8_t ch, uint8_t msg_id,
  * released scan frame went up under the channel's wildcard ID with no RSSI,
  * when the per-frame sender and RSSI are what a scan is for. Written in the
  * radio interrupt (api_search_acquired()), read in radiant_sec_deliver(),
- * matched on t_sync alone: one radio hears one frame per instant, and a frame
- * offered to two channels has the same sender on both. The whole channel ID
- * is kept: a key survives a close, and the closed channel may take a wildcard
- * ID before it reopens, so the channel's own number says nothing. Nothing
- * clears the table, with the stack or otherwise: a zeroed entry would itself
- * match a frame heard at an instant whose low 32 bits are zero, and a stale
- * one matches only the exact instant of the frame that wrote it. Eight
+ * matched on the full 64-bit t_sync: one radio hears one frame per instant,
+ * the folded clock does not repeat while it runs, and a frame offered to two
+ * channels has the same sender on both. Tracked deliveries look here too, and
+ * a match can only be the same frame on air (a 32-bit key matched another
+ * sender's frame 2^32 us later: review 2026-12-04). The whole channel ID is
+ * kept: a key survives a close, and the closed channel may take a wildcard
+ * ID before it reopens, so the channel's own number says nothing. An empty
+ * entry holds RADIANT_TIME_NEVER, which no capture equals. api_reset_state()
+ * empties the table, since a clock restarted by radiant_radio_init() can
+ * repeat a t_sync. The interrupt writes inside a sequence count the reader
+ * checks around its copy; a reader that sees a write twice gives up the
+ * sender, never takes a torn one. Eight
  * entries: under the deliver policy a frame is released at the next pump, and
  * under DROP_UNVER a scan rarely completes a window at all
  * (docs/radiant-security.md 3.2). A frame that has fallen out goes up under
@@ -746,11 +751,25 @@ static bool api_post_rx(uint8_t ch, uint8_t msg_id,
 #define API_SEC_SEEN_N 8u
 
 static struct api_sec_seen {
-	uint32_t                  t_lo;
+	radiant_time_t            t; /* RADIANT_TIME_NEVER: empty */
 	struct radiant_channel_id id;
 	uint8_t                   rssi[2]; /* has_rssi, rssi_dbm */
 } api_sec_seen[API_SEC_SEEN_N];
 static uint8_t api_sec_seen_next;
+/* Odd while the radio interrupt rewrites an entry. */
+static volatile uint32_t api_sec_seen_seq;
+
+static void api_sec_seen_clear(void)
+{
+	api_sec_seen_seq++;
+	compiler_barrier();
+	for (uint8_t i = 0u; i < API_SEC_SEEN_N; i++) {
+		api_sec_seen[i].t = RADIANT_TIME_NEVER;
+	}
+	api_sec_seen_next = 0u;
+	compiler_barrier();
+	api_sec_seen_seq++;
+}
 
 /* The RSSI pair is copied as one, so it must sit together at both ends. */
 BUILD_ASSERT(offsetof(struct radiant_search_result, rssi_dbm) ==
@@ -793,21 +812,29 @@ void radiant_sec_deliver(uint8_t ch, const uint8_t *pay, uint8_t len,
 	hal.t_sync_exact = true;
 
 	/* A frame the search held: its own sender and RSSI. Read without a
-	 * crit section while the radio interrupt may rewrite the entry; the
-	 * interrupt runs to completion, so an entry whose t_lo is the same
-	 * after the copy as before it was not rewritten in between. */
-	for (uint8_t i = 0u; i < API_SEC_SEEN_N; i++) {
-		const struct api_sec_seen *s = &api_sec_seen[i];
+	 * crit section while the radio interrupt may rewrite an entry: a copy
+	 * taken while the sequence count stood still and even is whole. One
+	 * retry; after that the channel's own ID and no RSSI. */
+	for (uint8_t tries = 0u; tries < 2u; tries++) {
+		const uint32_t            seq = api_sec_seen_seq;
+		struct radiant_channel_id sid;
+		uint8_t                   rssi[2];
+		bool                      hit = false;
 
-		if (s->t_lo == (uint32_t)t_sync) {
-			struct radiant_channel_id sid;
-			uint8_t                   rssi[2];
+		compiler_barrier();
+		for (uint8_t i = 0u; i < API_SEC_SEEN_N; i++) {
+			const struct api_sec_seen *s = &api_sec_seen[i];
 
-			compiler_barrier();
-			sid = s->id;
-			memcpy(rssi, s->rssi, 2u);
-			compiler_barrier();
-			if (s->t_lo == (uint32_t)t_sync) {
+			if (s->t == (radiant_time_t)t_sync) {
+				sid = s->id;
+				memcpy(rssi, s->rssi, 2u);
+				hit = true;
+				break;
+			}
+		}
+		compiler_barrier();
+		if ((seq & 1u) == 0u && api_sec_seen_seq == seq) {
+			if (hit) {
 				id = sid;
 				memcpy(&hal.has_rssi, rssi, 2u);
 			}
@@ -1721,9 +1748,13 @@ static void api_search_acquired(uint8_t channel,
 				&api_sec_seen[api_sec_seen_next++ &
 					      (API_SEC_SEEN_N - 1u)];
 
-			s->t_lo = (uint32_t)r->t_sync;
+			api_sec_seen_seq++;
+			compiler_barrier();
+			s->t = r->t_sync;
 			s->id = r->id;
 			memcpy(s->rssi, &r->has_rssi, 2u);
+			compiler_barrier();
+			api_sec_seen_seq++;
 		}
 		if (sec != RADIANT_SEC_RX_PLAIN) {
 			post = false;
@@ -3727,6 +3758,11 @@ static void api_reset_state(void)
 	 * stale one would still count as a live twin to node_ident's arm. */
 	radiant_sec_reset();
 	radiant_sec_compat_reset();
+#if defined(CONFIG_RADIANT_SEC)
+	/* And the held frames' senders: the radio is not running here (init
+	 * enables it later; a stack reset aborted it first). */
+	api_sec_seen_clear();
+#endif
 #if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
 	/* And every half-finished exchange, so no scalar is left in RAM behind
 	 * an unreachable state. */
