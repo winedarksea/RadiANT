@@ -184,8 +184,11 @@ Checks and decisions left over from work that has otherwise landed.
   reset-cause line reads `0x00000002` after both a flash and an assert reboot.
   `apps/common/diag_flash_log.c` is not built into `apps/dongle_thread`, and
   flash writes from the assert context are unsafe under MPSL. Proposed: a
-  `__noinit` RAM record read at the next boot. Also, a bare `thread.conf` still
-  sets `CONFIG_RESET_ON_FATAL_ERROR=n`, so it halts rather than reboots.
+  `__noinit` RAM record read at the next boot. The shipping images reboot on a
+  fatal error: `bridge.conf` and `matter.conf` both set
+  `CONFIG_RESET_ON_FATAL_ERROR=y`. Only the bench gate arms (`thread.conf`,
+  `thread_sed.conf`) set it to n and halt, on purpose, so the fault dump stays
+  on the console.
 
 # Bursts and acknowledged transfers
 
@@ -909,23 +912,32 @@ group.
   keys per enrolment window (`radiant_sec_pair.c` ~:455; each costs an X25519
   under the port lock), and throttle failures in
   `radiant_profile_private_on_command()` as `radiant_profile_command` does.
-- [ ] **Bench Thread and Matter credentials compile in with no guard.**
+- [x] **Bench Thread and Matter credentials compile in with no guard.**
   `thread.conf` sets the well-known network key with
   `OPENTHREAD_MANUAL_START=n`, and `matter.conf` sets `CHIP_FACTORY_DATA_NONE`
-  (test DAC, default passcode). These images are built but not published. Fix:
-  a `CONFIG_ANT_DONGLE_BENCH_CREDENTIALS` symbol the fragments set, a boot
-  warning, and a release check that refuses an artifact whose `.config` has
-  either.
+  (test DAC, default passcode). These images are built but not published.
+  *2026-12-04:* done. `CONFIG_ANT_DONGLE_BENCH_THREAD_CREDENTIALS` (set by
+  `thread.conf`, cleared by `bridge.conf`, `matter.conf` and `network.conf`)
+  and `CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS` (`matter.conf`) mark the
+  images, and each warns at boot. `CMakeLists.txt` refuses an auto-starting
+  Thread build with the well-known, placeholder or empty key unless the bench
+  marker is set, so the MQTT image is source-only (`network.conf.example`,
+  README "Building the MQTT bridge for your network"). The assert-kconfig
+  action's `release-check` refuses the bench marker, auto-starting Thread and
+  the bench endpoint poke, and refuses the test DAC unless the row sets
+  `accept_test_matter_credentials` (ADR 0027). Wired into the L15 Matter row.
 - [ ] **ADR 0011 says the leaf role is enforced with `BUILD_ASSERT`; no such
   assert exists.** The role rests on `CONFIG_OPENTHREAD_MTD=y` alone. Add
   `BUILD_ASSERT(!IS_ENABLED(CONFIG_OPENTHREAD_FTD))` and a `.config` check in
   the Thread, MQTT and Matter CI rows.
-- [ ] **State the bridge's adversary in the docs.** Neither
+- [x] **State the bridge's adversary in the docs.** Neither
   `docs/radiant-security.md` 6 nor `docs/radiant-bridge.md` 13 says that the
   Matter occupancy, temperature, pressure and humidity endpoints and the MQTT
   values are driven by unauthenticated ANT+, and that a pinned channel
   acquires a spoofer by itself when the real sensor is off. Add a paragraph:
   do not key security-relevant automations on these entities.
+  *2026-12-04:* done: `radiant-security.md` §6, `radiant-bridge.md` §10.1c
+  with a pointer from §13, and a warning in `apps/dongle_thread/README.md`.
 - [ ] **MQTT backoff resets on every CONNACK.** `clear_backoff()`
   (`mqtt_sink.c` ~:675) runs before the session has done anything, so a peer
   that accepts and then stops reading costs the drain thread a 3 s blocked
