@@ -116,7 +116,7 @@ bool BridgeStorageManager::Init()
 		}
 		const bool stored = Nrf::GetPersistentStorage().NonSecureStore(&mEndpointHighWater, buffer, length) ==
 				    PSErrorCode::Success;
-		LOG_WRN("BENCH: br/brd_ep_hw overwritten with %s %u: %s", poke == 0 ? "1-byte" : "valid", poke,
+		LOG_WRN("BENCH: br/brd_ep_hw overwritten with %s %u: %s", poke == 0 ? "1-byte" : "valid", static_cast<unsigned int>(poke),
 			stored ? "stored" : "store FAILED");
 	}
 #endif

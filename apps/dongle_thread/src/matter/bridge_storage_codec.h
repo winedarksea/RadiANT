@@ -681,13 +681,13 @@ template <size_t N> struct PurgeKeys {
 namespace StorageLayout
 {
 
-constexpr const char *kBridge = "br";
-constexpr const char *kDevicesCount = "brd_cnt";
-constexpr const char *kDevicesIndexes = "brd_ids";
-constexpr const char *kDevice = "brd";
-constexpr const char *kVersion = "ver";
-constexpr const char *kEndpointHighWater = "brd_ep_hw";
-constexpr const char *kEndpointHighWaterMarker = "brd_ep_mk";
+inline constexpr char kBridge[] = "br";
+inline constexpr char kDevicesCount[] = "brd_cnt";
+inline constexpr char kDevicesIndexes[] = "brd_ids";
+inline constexpr char kDevice[] = "brd";
+inline constexpr char kVersion[] = "ver";
+inline constexpr char kEndpointHighWater[] = "brd_ep_hw";
+inline constexpr char kEndpointHighWaterMarker[] = "brd_ep_mk";
 
 /* The value stored under br/ver: record format V2 (BridgedDeviceV2). */
 constexpr uint8_t kCurrentVersion = 2;
