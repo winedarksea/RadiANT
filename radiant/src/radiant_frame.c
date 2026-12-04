@@ -842,6 +842,27 @@ uint8_t radiant_addr_alt_run(const uint8_t *addr, uint8_t len)
 	if (addr == NULL || len == 0u) {
 		return 0u;
 	}
+	if (len <= 8u) {
+		/* Word form, used by every receive-guard call (5 bytes): pack
+		 * the string MSb-first so on-air bit i is word bit nbits-1-i,
+		 * mark each neighbour pair that differs, and count the longest
+		 * run of marks. That loop turns once per bit of the run instead
+		 * of once per address bit, which matters because the guard
+		 * calls this once per filter inside the masked pass. */
+		uint32_t nbits = (uint32_t)len * 8u;
+		uint64_t x = 0u, d;
+
+		for (uint8_t i = 0u; i < len; i++) {
+			x = (x << 8) | addr[i];
+		}
+		d = (x ^ (x >> 1)) & ((1ull << (nbits - 1u)) - 1u);
+		best = 1u;
+		while (d != 0u) {
+			d &= d >> 1;
+			best++;
+		}
+		return best;
+	}
 	best = cur = 1u;
 	for (uint32_t i = 1; i < (uint32_t)len * 8u; i++) {
 		cur = (alt_bit_at(addr, i) != alt_bit_at(addr, i - 1u))

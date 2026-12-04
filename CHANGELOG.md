@@ -62,6 +62,14 @@ reads.
 
 ### Changed
 
+- **The receive slip guard's alternation count is word-level.**
+  `radiant_addr_alt_run()` counts the longest alternating run with 64-bit
+  operations for addresses up to 8 bytes, looping once per bit of the run
+  instead of 39 times. The guard calls it once per filter on a filter-memo
+  miss, inside the masked scheduler pass (about 17 us each on the Pro Micro
+  before). Results are bit-identical to the old loop, checked against it as an
+  oracle; `radiant_frame.c` stays outside the O2 hot set. Costs 114 B of
+  flash on the Pro Micro (the 64-bit path sits beside the kept bit loop).
 - **A sleeping sensor stays reachable on the Matter bridge.** `Reachable` now
   means bound: only a bind or an unbind changes it, so a strap on the hook or
   a trainer in standby shows as idle rather than "No Response". At the stale
