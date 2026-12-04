@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The sw0 factory-reset hold decision (src/factory_reset_hold.h): checkpoints,
+# countdown, expiry, and that press-release-press inside the hold never
+# resets. Pure arithmetic - native_sim is the right place.
+#
+# On Windows there is no native_sim (no host C compiler):
+#
+#   .\scripts\run_ztest_hw.ps1 -App apps\dongle_thread\tests\factory_reset_hold
+tests:
+  dongle_thread.factory_reset_hold:
+    tags:
+      - radiant
+      - bridge
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
