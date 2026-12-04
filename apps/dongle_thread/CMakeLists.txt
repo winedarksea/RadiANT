@@ -322,6 +322,15 @@ if(CONFIG_ANT_DONGLE_SELF_CHANNELS GREATER 0)
   # Per file, not app-wide: app-wide would reach vendored and zap C++.
   set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/self_channels.c"
     PROPERTIES COMPILE_OPTIONS "-Werror=return-type")
+  # The sw0 factory reset (src/factory_reset.h). The symbol exists only with
+  # the self channels and a ZMS/NVS store; an int with unmet dependencies is
+  # absent from .config, so this is false then. The Matter image runs the
+  # wipe on the CHIP thread through a C++ shim (src/matter/factory_reset_matter.cpp).
+  if(CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS)
+    target_sources(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/factory_reset.c")
+    target_sources_ifdef(CONFIG_ANT_DONGLE_MATTER app PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/src/matter/factory_reset_matter.cpp")
+  endif()
 endif()
 
 target_sources_ifdef(CONFIG_ANT_DONGLE_MQTT_SINK app PRIVATE
