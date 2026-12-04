@@ -58,6 +58,40 @@ project(radiant_dongle_thread)
 # relevant when ANT_RADIO chose radiant in the first place.
 ant_assert_radio("radiant_dongle_thread")
 
+# ── Refuse a Thread build that would join a network nobody owns ─────────────
+#
+# With OPENTHREAD_MANUAL_START=n, Zephyr's OpenThread port starts Thread at boot
+# and, when nothing is stored, loads the dataset from Kconfig. thread.conf's
+# dataset uses the well-known key 00:11:...:ff, which suits the bench and
+# nothing else. bridge.conf clears thread.conf's bench marker, so a user's MQTT
+# build (thread.conf;bridge.conf) that forgot network.conf would otherwise
+# configure, link and quietly join that public network (or, with an empty key,
+# a random one nobody can share). So stop at configure time unless the image
+# marks itself as a bench image with ANT_DONGLE_BENCH_THREAD_CREDENTIALS. The
+# Matter arm passes because it sets MANUAL_START=y: commissioning supplies its
+# dataset. network.conf.example's placeholder key is refused too, so a copy that
+# was never filled in fails here rather than on the air. See README.md,
+# "Building the MQTT bridge for your network".
+if(CONFIG_OPENTHREAD AND NOT CONFIG_OPENTHREAD_MANUAL_START AND
+   NOT CONFIG_ANT_DONGLE_BENCH_THREAD_CREDENTIALS)
+  string(TOLOWER "${CONFIG_OPENTHREAD_NETWORKKEY}" _ot_key)
+  string(REGEX REPLACE "[^0-9a-f]" "" _ot_key "${_ot_key}")
+  if(_ot_key STREQUAL "" OR
+     _ot_key STREQUAL "00112233445566778899aabbccddeeff" OR
+     _ot_key STREQUAL "00000000000000000000000000000000")
+    message(FATAL_ERROR
+      "This Thread build starts by itself (CONFIG_OPENTHREAD_MANUAL_START=n) "
+      "with the well-known bench network key, the network.conf.example "
+      "placeholder, or no key at all "
+      "(CONFIG_OPENTHREAD_NETWORKKEY=\"${CONFIG_OPENTHREAD_NETWORKKEY}\").\n"
+      "For your own network: copy network.conf.example to network.conf, fill "
+      "in your network's dataset, and build with "
+      "-DEXTRA_CONF_FILE=\"thread.conf;bridge.conf;network.conf\".\n"
+      "For thread.conf's bench network only: put bench_thread.conf last "
+      "instead. Such an image warns at boot and the release check refuses it.")
+  endif()
+endif()
+
 target_sources(app PRIVATE src/main.c)
 
 # ── apps/common: the radiant_ant_* seam, the serial bridge and its transports ─────

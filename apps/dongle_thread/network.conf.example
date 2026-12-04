@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# YOUR network, for the MQTT bridge build. Copy this file to network.conf (git
+# ignores that name), replace every value below, then build:
+#
+#   west build -b nrf54l15dk/nrf54l15/cpuapp apps/dongle_thread -- \
+#       "-DANT_RADIO=core" "-DRADIANT_BACKEND=nrf" \
+#       "-DEXTRA_CONF_FILE=thread.conf;bridge.conf;network.conf"
+#
+# network.conf must come LAST in that list: each fragment overrides the ones
+# before it, and thread.conf carries the bench network's dataset.
+#
+# The values below are placeholders and do not work. The network key is all
+# zeros on purpose: CMakeLists.txt refuses it (and the well-known bench key
+# 00:11:...:ff, and an empty key), so a copy that was never filled in stops at
+# configure time instead of producing an image that cannot attach.
+#
+# -- Getting your dataset from the border router ------------------------------
+#
+# On the machine running your OpenThread Border Router (OTBR), for example
+# Home Assistant's OpenThread Border Router add-on or a Raspberry Pi running
+# ot-br-posix, run:
+#
+#   ot-ctl dataset active
+#
+# It prints the active operational dataset field by field:
+#
+#   Channel: 15
+#   Ext PAN ID: 39758ec8144b07fb
+#   Network Key: f366cec7a446bab978d90d27abe38f23
+#   Network Name: OpenThread-5938
+#   PAN ID: 0x5938
+#   ...
+#
+# Copy those five fields below. Two format changes are needed:
+#   - Ext PAN ID and Network Key take a ':' between every byte here
+#     ("39:75:8e:c8:14:4b:07:fb"). Zephyr parses them that way, and without the
+#     colons the key is read wrongly and the bridge never attaches.
+#   - PAN ID is a decimal integer here: 0x5938 is 22840.
+#
+# `ot-ctl dataset active -x` prints the same dataset as one hex TLV blob. That
+# is the form other tools (a phone app, a second border router) import. This
+# build cannot take the blob; it takes the fields above. The network key is the
+# secret: anyone who has it can join your Thread network, so keep network.conf
+# out of anything you share.
+#
+# The bridge is a Minimal Thread Device that attaches to an existing network as
+# a child. It never forms a network or acts as a router (docs/decisions/0011).
+# With MANUAL_START=n from thread.conf it starts Thread at boot from these
+# values, and a dataset it has stored since takes precedence over them.
+
+# Not the bench network: this image carries your credentials. Leave this n.
+CONFIG_ANT_DONGLE_BENCH_THREAD_CREDENTIALS=n
+
+CONFIG_OPENTHREAD_NETWORK_NAME="your-network-name"
+CONFIG_OPENTHREAD_CHANNEL=15
+CONFIG_OPENTHREAD_PANID=22840
+CONFIG_OPENTHREAD_XPANID="00:00:00:00:00:00:00:00"
+CONFIG_OPENTHREAD_NETWORKKEY="00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00"
+
+# -- The MQTT broker -----------------------------------------------------------
+#
+# A numeric IPv6 address that the bridge can reach over Thread. No hostname: the
+# build has no resolver. This is the broker host's IPv6 address on your home
+# network (an fd.. ULA or a global address, not its IPv4 address); the border
+# router routes between the Thread network and that one. With Home Assistant's
+# Mosquitto add-on, the broker host is the Home Assistant machine.
+CONFIG_ANT_DONGLE_MQTT_BROKER="fd00::1"
+CONFIG_ANT_DONGLE_MQTT_PORT=1883
+
+# The <bridge_id> in every topic, and the MQTT client id. Use a different value
+# for each bridge on the same broker, or their retained messages interleave.
+CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID="radiant0"

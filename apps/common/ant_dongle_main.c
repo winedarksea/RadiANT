@@ -113,6 +113,18 @@ int ant_dongle_main_run(void)
 		LOG_INF("reset cause unknown (no hwinfo)");
 	}
 
+	/* Credentials that must never reach a user, named on every boot so an
+	 * RTT log says which kind of image produced it. Both symbols live in
+	 * apps/dongle_thread/Kconfig (see their help); every other app has
+	 * neither, and IS_ENABLED() reads an undefined symbol as off. */
+	if (IS_ENABLED(CONFIG_ANT_DONGLE_BENCH_THREAD_CREDENTIALS)) {
+		LOG_WRN("fixed bench Thread network, do not deploy");
+	}
+	if (IS_ENABLED(CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS)) {
+		LOG_WRN("test DAC and default passcode (20202021): Matter test "
+			"credentials, see docs/decisions/0027");
+	}
+
 	settle_after_uf2_bootloader(cause_known, cause);
 
 	LOG_INF("%s starting", CONFIG_ANT_DONGLE_MAIN_BANNER);

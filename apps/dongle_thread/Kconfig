@@ -800,6 +800,53 @@ config MQTT_LIB
 config NET_CONTEXT_SNDTIMEO
 	default y if ANT_DONGLE_MQTT_SINK
 
+# -- Credentials that must never reach a user ---------------------------------
+#
+# Two markers, both default n, so a build that carries throwaway credentials
+# says so in its own .config. CMakeLists.txt refuses an auto-starting Thread
+# build with the well-known key unless the first is set. ant_dongle_main.c
+# warns at boot for each. The release check (.github/actions/assert-kconfig's
+# must-not-be-set list) refuses the first outright, and the second without an
+# explicit opt-in. They sit outside `if RADIANT_BRIDGE` on purpose: thread.conf
+# alone (the MED gate arm) carries the bench dataset and has no bus.
+
+config ANT_DONGLE_BENCH_THREAD_CREDENTIALS
+	bool "This image joins the fixed bench Thread network"
+	depends on OPENTHREAD
+	help
+	  thread.conf sets this beside its fixed dataset: network "radiant-p4",
+	  channel 26 and the well-known network key 00:11:...:ff. That dataset
+	  lets both gate arms and both roles join one bench network without a
+	  commissioner. It is public, so anyone in radio range can join that
+	  network and read its traffic.
+
+	  This symbol exists so the image says so. With it set, the boot log
+	  warns "fixed bench Thread network, do not deploy". Without it,
+	  CMakeLists.txt refuses to configure an auto-starting Thread build
+	  (OPENTHREAD_MANUAL_START=n) whose network key is empty or the
+	  well-known one. That refusal stops a user's MQTT build that forgot
+	  network.conf from quietly joining a network nobody owns.
+
+	  matter.conf sets it back to n, because a Matter image gets its dataset
+	  from commissioning. network.conf.example sets it to n as well. The
+	  release check refuses any image that has it set.
+
+config ANT_DONGLE_TEST_MATTER_CREDENTIALS
+	bool "This image commissions with the test DAC and default passcode"
+	depends on CHIP
+	help
+	  matter.conf sets this beside CHIP_FACTORY_DATA_NONE. With no factory
+	  data partition, CHIP falls back to its built-in test device
+	  attestation certificate and the default setup passcode 20202021, so
+	  every image of this build has the same onboarding code.
+
+	  The hobby release accepts this on purpose; see
+	  docs/decisions/0027-matter-test-credentials.md for why, and for what
+	  would change the decision. The symbol makes the choice visible: the
+	  boot log warns "test DAC and default passcode", and the release check
+	  refuses an image that has it set unless the row opts in with
+	  accept_test_matter_credentials.
+
 endmenu
 
 # The hostless node's identity and epoch (compat-C6), and the compatibility
