@@ -96,6 +96,10 @@ static int wipe_settings(void)
 		LOG_ERR("factory reset: clear failed (%d), erasing anyway",
 			rc);
 	}
+	if (dev == NULL || size == 0u) {
+		LOG_ERR("factory reset: settings store has no flash range");
+		return -ENODEV;
+	}
 
 	/* flash_erase() first, flash_flatten() if the driver has no erase or
 	 * refuses the range. Not flatten alone: with no explicit-erase cap

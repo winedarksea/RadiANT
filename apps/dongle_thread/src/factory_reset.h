@@ -8,8 +8,8 @@
  * this file does the wipe.
  *
  * WHAT IS WIPED: the whole settings partition - ANT+ pairings
- * (radiant/bind/*), heart-rate profiles (radiant/hrp/*), the Matter bridge's
- * endpoints (br/*), CHIP's fabrics, ACLs and counters, and the Thread
+ * (radiant/bind/...), heart-rate profiles (radiant/hrp/...), the Matter bridge's
+ * endpoints (br/...), CHIP's fabrics, ACLs and counters, and the Thread
  * dataset. The image then reboots as it left the factory: a Matter image
  * reopens its BLE commissioning window, because its fabric table is empty.
  *

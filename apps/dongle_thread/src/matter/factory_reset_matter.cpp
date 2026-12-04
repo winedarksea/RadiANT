@@ -12,7 +12,7 @@
  * Not ConfigurationMgr().InitiateFactoryReset(): with
  * CONFIG_CHIP_FACTORY_RESET_ERASE_SETTINGS off (it lives under the factory
  * data backend, and this build is FACTORY_DATA_NONE) that clears CHIP's keys
- * and Thread only, and leaves radiant/bind/*, radiant/hrp/* and br/* behind.
+ * and Thread only, and leaves radiant/bind/..., radiant/hrp/... and br/... behind.
  * The long press is the full wipe; removing the last fabric stays the narrow
  * one (src/matter/README.md).
  *
