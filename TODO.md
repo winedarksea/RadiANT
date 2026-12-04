@@ -53,9 +53,16 @@ Checks and decisions left over from work that has otherwise landed.
   1. Read a live sensor endpoint: wear the strap, press `sw0`, and read
      `Reachable` and occupancy over CASE.
   2. Repeat the reattach check with a real power removal, not a reset.
-  3. Define how an owner opens the commissioning window on each supported
-     board. Today the window opens automatically, and only while the fabric
-     table is empty.
+  3. Commissioning window: decided 2026-12-04. The window opens by itself,
+     and only while the fabric table is empty. An owner with no controller
+     empties the table by holding `sw0` for 30 s (the factory reset,
+     `apps/dongle_thread/README.md` "Starting over"). The window then
+     reopens. Still to check on the bench (wip/prerel-b, plan stream D2):
+     commission, bind a strap, hold 30 s. The node no longer answers its
+     fabric, the BLE window reopens, the binding is gone, and a recommission
+     works. A 20 s hold must do nothing beyond the 3 s evict. When the XIAO
+     nRF54LM20A board port lands, confirm its user button is the `sw0` alias:
+     without it there is neither pairing nor reset.
   4. Optional, for a macOS commissioner: install Apple's "Bluetooth Central
      Matter Client Developer Mode" profile. macOS rejects `FFF6` writes
      without it, which caused the Mac failures.
@@ -810,12 +817,18 @@ group.
   so the old key stays in flash until garbage collection erases its sector,
   and a flash dump after a Tier 1 "I am selling this" reset recovers it.
   Overwriting with zeros first does not help: NVS is append-only. The fix is
-  to erase the storage partition (`nvs_clear()` on the settings backend's
-  file system, or `flash_area_erase()`), which also drops Bluetooth bonds and
-  Matter fabrics. Decide whether the product's factory reset does that, and what triggers
-  the wipe (button, shell command).
-  Nothing calls the wipe yet, so nothing is exposed today. The header, ADR
-  0020 and radiant-security.md Tier 1 now say "deleted, not erased".
+  to erase the storage partition, which also drops Bluetooth bonds and
+  Matter fabrics. Nothing calls the wipe yet, so nothing is exposed today.
+  The header, ADR 0020 and radiant-security.md Tier 1 say "deleted, not
+  erased".
+  *Decided for the bridge 2026-12-04 (wip/prerel-b):* the `apps/dongle_thread`
+  factory reset (hold `sw0` 30 s, `src/factory_reset.h`) clears the settings
+  store and then erases the whole partition. `zms_clear()` alone is not
+  enough on nRF54L: the RRAM driver has no explicit erase, so ZMS skips the
+  sector erase and only writes new sector headers. The old records stay
+  readable. The bridge does not compile `radiant_node_ident` today, but the
+  erase would cover it. Still open: the same trigger for the other hostless
+  nodes that enable node identity (sensor images), which have no reset path.
 - [ ] **Matter: one spoofed common page creates persistent endpoints, and
   restored endpoints that are never claimed are never removed.**
   `endpoint_get_or_add()` (`radiant_matter.c` ~:487) instantiates on first
