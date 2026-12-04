@@ -938,6 +938,17 @@ group.
   that accepts and then stops reading costs the drain thread a 3 s blocked
   send every few seconds. Fix: clear only after a minimum session time or N
   successful publishes.
+  *2026-12-04:* done as planned. The policy is in `src/mqtt_backoff.h`
+  (native_sim suite `tests/mqtt_backoff`): no reset at CONNACK, then a reset
+  after 3 successful publishes or 60 s connected, judged at the disconnect.
+  **Owner call, still open:** the 3-publish arm does not cover this item's
+  own case. A QoS 0 publish "succeeds" once it is in the TCP send buffer, so
+  a peer that stops reading still sees the first few publishes succeed. The
+  same holds for a duplicate-client-id kick: each session publishes "online"
+  and a discovery burst within a second. Either session then earns the
+  reset, and the 5 s cycle remains. The 60 s arm alone would cover both.
+  Options: drop the publish arm (time only), or count only acknowledged
+  publishes (PUBACK, which would need QoS 1).
 - [ ] **Release provenance.** Add `actions/attest-build-provenance` in
   `publish` only, which covers the "attacker who can write to the release"
   case `SECURITY.md` lists as unaddressed, and a `github-actions` dependabot
