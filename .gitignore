@@ -119,3 +119,6 @@ captures/zwift-2026112*.pcap
 # the local tags archive/prov-spike and archive/prov-spa.
 archive/benchmarks/2026-11-28-prov-spike/run-sheets/
 archive/benchmarks/2026-11-30-prov-spa/local/
+# Your Thread dataset and broker for the MQTT bridge build (the network key is a
+# secret). Copy apps/dongle_thread/network.conf.example to make one.
+apps/dongle_thread/network.conf
