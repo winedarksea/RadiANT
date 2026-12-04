@@ -698,6 +698,26 @@ config ANT_DONGLE_MATTER_MAP
 	  .config gains one `# CONFIG_ANT_DONGLE_MATTER_MAP is not set` COMMENT
 	  line. Its image is unchanged.
 
+config ANT_DONGLE_MATTER_BENCH_EP_HW_POKE
+	int "BENCH ONLY: overwrite br/brd_ep_hw at every boot (-1 = off)"
+	depends on ANT_DONGLE_MATTER
+	range -1 65534
+	default -1
+	help
+	  Bench support for TODO.md's Matter endpoint ids check 3 (the
+	  storage-fault boot). Set by bench_ep_hw.conf, never by a shipping
+	  configuration: the release check refuses any value but -1.
+
+	  At every boot, before the bridge reads its endpoint high-water mark,
+	  src/matter/core/bridge_storage_manager.cpp overwrites br/brd_ep_hw:
+	    0      one byte - a malformed mark. Expect "Endpoint high-water
+	           mark unreadable", the stored endpoints restored, and no
+	           endpoint for a new sensor.
+	    1..    that value as a valid 2-byte mark. Expect the next new
+	           sensor's endpoint at or above it.
+	  The marker key (br/brd_ep_mk) is not touched. A LOG_WRN line
+	  beginning "BENCH:" reports each write.
+
 config ANT_DONGLE_RADAR
 	bool "Decode ANT+ bike radar (device type 0x28)"
 	depends on ANT_DONGLE_PROFILES_EXTRA
