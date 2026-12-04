@@ -61,7 +61,51 @@ inputs:
     default: ""
   expect:
     description: One expectation per line, in the three forms documented above.
-    required: true
+    required: false
+    default: ""
+  must-not-be-set:
+    description: >
+      Values the image must NOT carry, one per line. `CONFIG_X=v` refuses the
+      image if CONFIG_X has the value v. `CONFIG_X!=v` refuses it if CONFIG_X
+      has any value other than v. Value comparison is against what Kconfig
+      wrote, with a `# CONFIG_X is not set` line read as the value n. A symbol
+      absent from the .config has no value, so it satisfies both forms: an
+      image cannot carry a symbol it does not have. A `#` line is rationale.
+    required: false
+    default: ""
+  release-check:
+    description: >
+      "true" adds the RELEASE LIST below to must-not-be-set. The list lives
+      here and not in each workflow row so that every release image, today the
+      L15 Matter compile row and later the LM20A ship job, is held to the same
+      list.
+    required: false
+    default: "false"
+  accept-test-matter-credentials:
+    description: >
+      "true" lets the release list pass an image built with the test DAC and
+      default passcode (CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS=y). That is a
+      deliberate owner decision for the hobby release,
+      docs/decisions/0027-matter-test-credentials.md, so a row has to opt in
+      by name. Without it the image is refused.
+    required: false
+    default: "false"
+
+# ── THE RELEASE LIST (release-check: "true") ────────────────────────────────
+#
+#   CONFIG_ANT_DONGLE_BENCH_THREAD_CREDENTIALS=y      thread.conf's public bench
+#                                                     dataset
+#   CONFIG_OPENTHREAD_MANUAL_START!=y                 Thread that starts by itself
+#                                                     from a Kconfig dataset
+#   CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT=y the same, through
+#                                                     OpenThread's own option
+#   CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE!=-1     bench_ep_hw.conf's
+#                                                     storage poke
+#   CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS=y       unless
+#                                                     accept-test-matter-credentials
+#
+# Each "absent passes" case is real: a Thread-less image has no MANUAL_START,
+# and a tree without the bench poke has no POKE symbol.
 
 runs:
   using: composite
@@ -72,8 +116,35 @@ runs:
         PATH_FILTER: ${{ inputs.path-filter }}
         APP: ${{ inputs.app }}
         WANT: ${{ inputs.expect }}
+        REFUSE: ${{ inputs.must-not-be-set }}
+        RELEASE_CHECK: ${{ inputs.release-check }}
+        ACCEPT_TEST_MATTER: ${{ inputs.accept-test-matter-credentials }}
       run: |
         set -euo pipefail
+        REFUSE="${REFUSE:-}"
+        RELEASE_CHECK="${RELEASE_CHECK:-false}"
+        ACCEPT_TEST_MATTER="${ACCEPT_TEST_MATTER:-false}"
+
+        # Keep in step with the RELEASE LIST comment above the step.
+        if [[ "${RELEASE_CHECK}" == "true" ]]; then
+          REFUSE="CONFIG_ANT_DONGLE_BENCH_THREAD_CREDENTIALS=y
+        CONFIG_OPENTHREAD_MANUAL_START!=y
+        CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT=y
+        CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE!=-1
+        CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS=y
+        ${REFUSE}"
+        elif [[ "${RELEASE_CHECK}" != "false" ]]; then
+          echo "::error::release-check must be \"true\" or \"false\", not '${RELEASE_CHECK}'"
+          exit 1
+        fi
+        if [[ "${ACCEPT_TEST_MATTER}" != "true" && "${ACCEPT_TEST_MATTER}" != "false" ]]; then
+          echo "::error::accept-test-matter-credentials must be \"true\" or \"false\", not '${ACCEPT_TEST_MATTER}'"
+          exit 1
+        fi
+        if [[ -z "${WANT//[[:space:]]/}" && -z "${REFUSE//[[:space:]]/}" ]]; then
+          echo "::error::nothing to check: give expect, must-not-be-set or release-check"
+          exit 1
+        fi
 
         if [[ -z "${PATH_FILTER}" && -n "${APP}" ]]; then
           PATH_FILTER="*/$(basename "${APP}")/*"
@@ -144,4 +215,68 @@ runs:
             rc=1
           fi
         done <<< "${WANT}"
+
+        # ── must-not-be-set ─────────────────────────────────────────────────
+        # The symbol's value as Kconfig wrote it: `CONFIG_X=v` gives v, and
+        # `# CONFIG_X is not set` gives n. Returns 1 when the symbol is absent.
+        value_of() {
+          local line
+          line="$(grep -m1 -E "^${1}=" "${cfg}" || true)"
+          if [[ -n "${line}" ]]; then
+            printf '%s' "${line#*=}"
+            return 0
+          fi
+          if grep -qxF "# ${1} is not set" "${cfg}"; then
+            printf 'n'
+            return 0
+          fi
+          return 1
+        }
+
+        while IFS= read -r refuse; do
+          # Trim, so the list can be indented however a workflow likes.
+          refuse="${refuse#"${refuse%%[![:space:]]*}"}"
+          refuse="${refuse%"${refuse##*[![:space:]]}"}"
+          [[ -z "${refuse}" ]] && continue
+          # A '#' line here is always rationale: this list has no negative
+          # form. One that starts with a symbol is refused as ambiguous, for
+          # the reason the expect loop gives - a typo must not pass silently.
+          if [[ "${refuse}" == \#* ]]; then
+            if [[ "${refuse}" =~ ^#[[:space:]]*CONFIG_ ]]; then
+              echo "::error::ambiguous must-not-be-set line '${refuse}': write CONFIG_X=n or CONFIG_X!=y, or rewrap the comment so CONFIG_ is not the first word."
+              rc=1
+            fi
+            continue
+          fi
+          if ! [[ "${refuse}" =~ ^(CONFIG_[A-Za-z0-9_]+)(!?=)(.+)$ ]]; then
+            echo "::error::malformed must-not-be-set line '${refuse}': use CONFIG_X=v or CONFIG_X!=v"
+            rc=1
+            continue
+          fi
+          sym="${BASH_REMATCH[1]}"
+          op="${BASH_REMATCH[2]}"
+          val="${BASH_REMATCH[3]}"
+
+          if ! have="$(value_of "${sym}")"; then
+            echo "ok: ${sym} absent, so not ${op}${val}"
+            continue
+          fi
+          if [[ "${op}" == "=" ]]; then
+            bad=0; [[ "${have}" == "${val}" ]] && bad=1
+          else
+            bad=0; [[ "${have}" != "${val}" ]] && bad=1
+          fi
+          if (( ! bad )); then
+            echo "ok: ${sym}=${have} is not ${op}${val}"
+            continue
+          fi
+          if [[ "${sym}" == CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS &&
+                "${ACCEPT_TEST_MATTER}" == "true" ]]; then
+            echo "accepted: ${sym}=${have} - test DAC and default passcode, opted in with accept-test-matter-credentials (docs/decisions/0027-matter-test-credentials.md)"
+            continue
+          fi
+          echo "::error::${cfg} must not have ${sym} ${op} ${val}, and it has ${sym}=${have}"
+          rc=1
+        done <<< "${REFUSE}"
+
         exit "${rc}"
