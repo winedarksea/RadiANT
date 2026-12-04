@@ -214,20 +214,33 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
 
 # Scheduler and core timing
 
-- [ ] **`pass()` masks interrupts for its whole body, on every backend**
-  (radiant_sched.c). TI's 9-channel worst case is 492 us, with 19-26 us of arm
-  slack. Candidates: run done callbacks and event posting after the unlock, and
-  take `RF_scheduleCmd` out of the lock
-  (`archive/benchmarks/2026-11-16-ti-cmd-stall/isr_blocker/`).
-- [ ] **nRF: `radiant_frame.c` is outside the O2 hot set.** Its
-  `radiant_addr_alt_run()` bit loop costs ~17 us per filter on a filter-memo
-  miss. `rx_sw_addr_len()` is already in the set.
+- [ ] **TI: `pass()` length at 9 tracked channels** (radiant_sched.c). The
+  worst case is 492 us, with 19-26 us of arm slack and about 0.3 % late opens.
+  The interrupt masking itself is not the problem:
+  `archive/benchmarks/2026-11-16-ti-cmd-stall/isr_blocker/README.md` found it
+  delays no radio work on TI (the RF interrupts sit at the pass's own priority),
+  and the UART FIFO covers the masked time with about 8x margin.
+  - Rejected: taking `RF_scheduleCmd` out of the lock. The cc26xx arm path
+    relies on the lock to stop the RF SWI taking an operation's terminal while a
+    thread-context arm is still inside `post_op()` (`radiant_radio_cc26xx.c`,
+    the comment above the handle store after `post_op()`).
+  - Not taken: running done callbacks after the unlock. They post the next
+    request, which the same pass then arms; deferring them changes that order on
+    every backend, and no test models masking (`radiant_event_crit_enter` is a
+    no-op on native_sim).
+  - The README's "85 us flat arm call" and "143 us callbacks" cannot be
+    re-derived from `raw/summary.json`: `summarise.py` differences the four
+    page-9 maxima instead of keeping them.
 - [ ] **A carrier that acquires while other channels search loses frame 1** (low;
-  sec review 2026-11-14 item 9). The sweep chunk is cut at acquisition only when
+  sec review 2026-11-14 item 6). The sweep chunk is cut at acquisition only when
   no other channel is searching. Otherwise the carrier keeps its slot until the
   chunk ends (about one period + 10 ms), so frame 1 can drop, and that window is
-  UNVERIFIED under X_AUTH. Candidate fix: hand the sweep to another searching
-  channel's slot without a gap; needs the scan and sweep regression checks.
+  UNVERIFIED under X_AUTH. Exposure: one frame, self-healing, on about 2 % of
+  acquisitions on air for this geometry (the comment on
+  `api_search_cut_locked()`). Candidate fix: hand the sweep to another searching
+  channel's slot without a gap; it changes carrier lifecycle next to the
+  held-command release and deferred-key paths, and neither ztest suite
+  reproduces sweep contention, so it needs the scan and sweep bench checks.
   Background-scan rigs (the Zwift model) never hit this.
 - [ ] **A foreign slave's request rounds may deafen a pinned slave for 8 slots**
   (low; mechanism unknown). Seen on HR #11625 in
@@ -245,9 +258,20 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
     (38.2 s).
   - Ruled out: re-anchoring on a non-opener, ACKing or delivering the 0xA2,
     slot crossings, and pending FE-C acks.
+  - Leads from a code read (2026-12-04):
+    - "No ACKNOWLEDGED_DATA reached the host on ch3" does not show the 0xA2
+      never reached ch3. `radiant_transfer_on_data()` returns at the
+      no-broadcast-buffer check before `rx_data`, so nothing is posted either
+      way. `api_stats.rx_on_data` and the transfer's `no_broadcast` counter
+      would tell.
+    - Exactly 8 misses, then recovery on the first slot, reads more like state
+      that go-to-search resets (anchor, guard, counts) than like RF loss.
   - Next: a ride with the watch's HR sensor off as a control. Then a bench
     repro: a pinned RadiANT slave, with a second slave (the Garmin stick)
     sending acknowledged data to the same master every 10 s.
+    Optional desk step: an `api` ztest with a pinned slave merged into a scan
+    chunk, fed an opener plus a 0xA2 at +2250 us for four periods, asserting no
+    misses in the next eight slots.
 
 # TI (CC26xx)
 

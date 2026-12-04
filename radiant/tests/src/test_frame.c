@@ -1536,3 +1536,95 @@ ZTEST(radiant_frame, test_channel_id_alt_run)
 	zassert_equal(radiant_addr_alt_run(NULL, 5u), 0u);
 	zassert_equal(radiant_addr_alt_run(a54100, 0u), 0u);
 }
+
+/* The definition, one bit at a time: the longest run of on-air bits (byte 0
+ * first, each byte MSb first) in which every bit differs from the one before.
+ * radiant_addr_alt_run() counts with word operations up to 8 bytes; this
+ * is the oracle it must match bit for bit. */
+static uint8_t alt_run_oracle(const uint8_t *s, uint8_t len)
+{
+	uint8_t best = 1u, cur = 1u;
+
+	for (uint32_t i = 1; i < (uint32_t)len * 8u; i++) {
+		uint8_t a = (uint8_t)((s[i >> 3] >> (7u - (i & 7u))) & 1u);
+		uint8_t b = (uint8_t)((s[(i - 1u) >> 3] >> (7u - ((i - 1u) & 7u))) & 1u);
+
+		cur = (a != b) ? (uint8_t)(cur + 1u) : 1u;
+		if (cur > best) {
+			best = cur;
+		}
+	}
+	return best;
+}
+
+static uint32_t alt_run_rng(uint32_t *s)
+{
+	/* xorshift32, fixed seed: the same strings every run. */
+	*s ^= *s << 13;
+	*s ^= *s >> 17;
+	*s ^= *s << 5;
+	return *s;
+}
+
+ZTEST(radiant_frame, test_addr_alt_run_matches_bit_oracle)
+{
+	uint8_t a[RADIANT_FRAME_ADDR_MAX];
+	uint8_t s[9];
+	uint32_t seed = 0x2026C0DEu;
+
+	/* Every device number in a tracking address on ANT+, with and
+	 * without the pairing bit. */
+	for (uint32_t dn = 0; dn <= 0xFFFFu; dn++) {
+		for (int pairing = 0; pairing < 2; pairing++) {
+			struct radiant_channel_id id = {
+				.device_number = (uint16_t)dn,
+				.device_type = pairing ? 0x8Bu : 0x0Bu,
+			};
+			int n = radiant_frame_addr(RADIANT_FRAME_CFG_TRACKING,
+						   radiant_net_addr_ant_plus, &id,
+						   a, sizeof(a));
+
+			zassert_equal(n, 5);
+			zassert_equal(radiant_addr_alt_run(a, 5u),
+				      alt_run_oracle(a, 5u), "dn %u p %d", dn,
+				      pairing);
+		}
+	}
+
+	/* Extremes the word form must get right at every length: all equal
+	 * (run 1), fully alternating (run = every bit), and an alternating
+	 * run that crosses the top of a 64-bit word. */
+	for (uint8_t len = 1u; len <= 8u; len++) {
+		memset(s, 0x00, len);
+		zassert_equal(radiant_addr_alt_run(s, len), 1u, "len %u", len);
+		memset(s, 0xFF, len);
+		zassert_equal(radiant_addr_alt_run(s, len), 1u, "len %u", len);
+		memset(s, 0x55, len);
+		zassert_equal(radiant_addr_alt_run(s, len), len * 8u, "len %u", len);
+		memset(s, 0xAA, len);
+		zassert_equal(radiant_addr_alt_run(s, len), len * 8u, "len %u", len);
+	}
+
+	/* Random strings of 1..8 bytes. */
+	for (int k = 0; k < 20000; k++) {
+		uint8_t len = (uint8_t)(1u + (alt_run_rng(&seed) % 8u));
+
+		for (uint8_t i = 0u; i < len; i++) {
+			s[i] = (uint8_t)alt_run_rng(&seed);
+		}
+		zassert_equal(radiant_addr_alt_run(s, len), alt_run_oracle(s, len),
+			      "k %d len %u", k, len);
+	}
+
+	/* Past 8 bytes the bit loop still answers, run across the byte-8
+	 * boundary included. */
+	for (int k = 0; k < 200; k++) {
+		for (uint8_t i = 0u; i < 9u; i++) {
+			s[i] = (uint8_t)alt_run_rng(&seed);
+		}
+		zassert_equal(radiant_addr_alt_run(s, 9u), alt_run_oracle(s, 9u),
+			      "k %d", k);
+	}
+	memset(s, 0xAA, 9u);
+	zassert_equal(radiant_addr_alt_run(s, 9u), 72u);
+}
