@@ -763,6 +763,98 @@ ZTEST(radiant_sec, test_two_receivers_share_one_key_with_no_sensor_state)
 	zassert_equal(1u, ch2);
 }
 
+/* ── A full queue charges the channel that lost the packet ──────────────── */
+
+/* radiant_sec.c's SEC_QUEUE_DEPTH, derived the same way. */
+#define TEST_SEC_QUEUE_DEPTH \
+	((uint32_t)CONFIG_RADIANT_SEC_MAX_CHANNELS * RADIANT_SEC_W_MAX)
+
+static uint32_t dropped_policy_of(uint8_t ch)
+{
+	struct radiant_sec_stats st;
+
+	radiant_sec_get_stats(ch, &st);
+	return st.dropped_policy;
+}
+
+/* RX_CH and channel 2 keyed alike, with an epoch, under the deliver policy:
+ * nothing but the queue counts into dropped_policy. */
+static void key_two_receivers(void)
+{
+	key_both();
+	zassert_equal(RADIANT_SEC_OK,
+		      radiant_sec_set_key(2u, test_root, 128, TEST_DEVNUM));
+	zassert_equal(RADIANT_SEC_OK, radiant_sec_set_devnum(2u, TEST_DEVNUM));
+	configure_both(RADIANT_SEC_SW_AUTH, 4u);
+	zassert_equal(RADIANT_SEC_OK,
+		      radiant_sec_configure(2u, RADIANT_SEC_SW_AUTH, 4u,
+					    RADIANT_SEC_PAGE_LO_DEFAULT,
+					    RADIANT_SEC_PAGE_HI_DEFAULT));
+	epoch_both(31u);
+	zassert_equal(RADIANT_SEC_OK,
+		      radiant_sec_set_epoch(2u, 31u, 0u, TEST_PERIOD));
+}
+
+/* `n` secured-range pages ingested on `ch` without a pump. */
+static void ingest_unpumped(uint8_t ch, uint32_t n, uint32_t i0)
+{
+	for (uint32_t i = 0u; i < n; i++) {
+		uint8_t pay[8];
+
+		memset(pay, 0, sizeof(pay));
+		pay[0] = TEST_PAGE;
+		pay[2] = (uint8_t)(i0 + i);
+		zassert_equal(RADIANT_SEC_RX_DEFER,
+			      radiant_sec_rx_ingest(ch, pay, sizeof(pay), true,
+						    (uint64_t)(i0 + i) *
+							    period_us()),
+			      "page %u on channel %u was not queued", i0 + i, ch);
+	}
+}
+
+ZTEST(radiant_sec, test_a_full_queue_charges_the_evicted_channel)
+{
+	/*
+	 * Review 2026-12-04, item 2: the queue is shared, and a full one drops
+	 * its oldest packet, which here is RX_CH's. The loss was counted on the
+	 * incoming channel instead, so RX_CH's 0xF4 status under-reported and
+	 * the noisy channel's over-reported.
+	 */
+	uint32_t rx0;
+	uint32_t ch20;
+
+	key_two_receivers();
+	rx0 = dropped_policy_of(RX_CH);
+	ch20 = dropped_policy_of(2u);
+	ingest_unpumped(RX_CH, TEST_SEC_QUEUE_DEPTH, 0u);
+	zassert_equal(rx0, dropped_policy_of(RX_CH),
+		      "setup: a queue of exactly its depth dropped a packet");
+	ingest_unpumped(2u, 1u, TEST_SEC_QUEUE_DEPTH);
+	zassert_equal(rx0 + 1u, dropped_policy_of(RX_CH),
+		      "the evicted channel's loss was not counted on it");
+	zassert_equal(ch20, dropped_policy_of(2u),
+		      "the incoming channel was charged for another's loss");
+	radiant_sec_pump();
+}
+
+ZTEST(radiant_sec, test_a_full_queue_charges_a_self_eviction)
+{
+	/* The control: a channel that evicts its own oldest packet is still
+	 * charged for it, and the other channel is not. */
+	uint32_t rx0;
+	uint32_t ch20;
+
+	key_two_receivers();
+	rx0 = dropped_policy_of(RX_CH);
+	ch20 = dropped_policy_of(2u);
+	ingest_unpumped(RX_CH, TEST_SEC_QUEUE_DEPTH + 1u, 0u);
+	zassert_equal(rx0 + 1u, dropped_policy_of(RX_CH),
+		      "a self-eviction was not counted");
+	zassert_equal(ch20, dropped_policy_of(2u),
+		      "a channel with nothing queued was charged");
+	radiant_sec_pump();
+}
+
 /* ── The policy bit ─────────────────────────────────────────────────────── */
 
 ZTEST(radiant_sec, test_the_drop_policy_holds_a_window_back)

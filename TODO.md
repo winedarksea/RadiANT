@@ -329,25 +329,9 @@ trust before tag code (`verify-tag`), the pinned attestation check, empty
 replays fail, and FTMS Stop/Reset report actuator failures. Also fixed
 (local master, 2026-12-04): the host's Tier II receive buffer is bounded and
 absent with Tier II off, and rejected Tier II tags no longer steer the host's
-window-index reconstruction.
-
-### Opt-in firmware and host verification
-
-- [ ] **Attribute secure RX queue loss to the channel that lost the packet.**
-  In a multi-channel security build, `radiant_sec_rx_ingest()` evicts the
-  oldest entry from the shared queue but charges `dropped_policy` to the
-  incoming channel (`radiant_sec.c:1434`). Traffic on one channel can evict
-  another channel's packet without the loss appearing in the latter's
-  `0xF4` status. Charge the evicted entry's channel and check the per-channel
-  counts when the head and incoming entry belong to different receivers.
-- [ ] **Prevent stale sender metadata from matching a new secure delivery.**
-  The eight-entry search metadata cache stores only the low 32 bits of a
-  microsecond timestamp and survives stack reset. `radiant_sec_deliver()`
-  consults it for tracked deliveries too (`radiant_ant.c:713,767`). After
-  about 71.6 minutes the same timestamp value recurs. A surviving entry can
-  then attach another sender's ID and RSSI to the new payload. Bind metadata
-  to the queued reception or use a full timestamp with explicit validity and
-  synchronized reads. Check both clock wrap and delivery after reset.
+window-index reconstruction; a full secure RX queue charges the loss to the
+channel whose packet it evicted, and a released secure frame's sender ID and
+RSSI are matched on the full 64-bit `t_sync` and forgotten at a stack reset.
 
 ### Host diagnostics and device selection
 
