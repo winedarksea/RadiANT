@@ -99,6 +99,28 @@ bool BridgeStorageManager::Init()
 		}
 	}
 
+#if defined(CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE) && CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE >= 0
+	/* RadiANT: bench_ep_hw.conf only (TODO.md, Matter endpoint ids check 3).
+	 * Overwrites the high-water mark before BridgeManager reads it: 0 writes
+	 * one byte (a malformed mark, which must read as Unreadable), any other
+	 * value writes that value as a valid mark. Every boot, so the image is the
+	 * fault. The release check refuses the symbol in a shipping row. */
+	{
+		const uint16_t poke = CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE;
+		uint8_t buffer[RadiantMatter::EndpointHighWater::kSize] = { 0 };
+		size_t length = 1;
+
+		if (poke != 0) {
+			RadiantMatter::EndpointHighWater::Encode(poke, buffer);
+			length = sizeof(buffer);
+		}
+		const bool stored = Nrf::GetPersistentStorage().NonSecureStore(&mEndpointHighWater, buffer, length) ==
+				    PSErrorCode::Success;
+		LOG_WRN("BENCH: br/brd_ep_hw overwritten with %s %u: %s", poke == 0 ? "1-byte" : "valid", poke,
+			stored ? "stored" : "store FAILED");
+	}
+#endif
+
 	/* Perform data migration from previous data structure versions if needed. */
 	return MigrateData();
 }

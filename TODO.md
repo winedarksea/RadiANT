@@ -82,7 +82,11 @@ Checks and decisions left over from work that has otherwise landed.
   3. Storage-fault boot: write a 1-byte value to `br/brd_ep_hw`, reboot. Expect
      "Endpoint high-water mark unreadable", stored endpoints restored, and no
      endpoint for a new sensor. Restore a valid 2-byte value: the next bind
-     retry (within 1 s) gets an id at or above it.
+     retry (within 1 s) gets an id at or above it. *2026-12-04:*
+     `bench_ep_hw.conf` (`CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE`) does the
+     writes at boot: 0 writes the 1-byte value, N writes N as a valid mark.
+     The valid-value half is therefore a reflash and reboot, not a live
+     restore within 1 s.
   4. FE-C label persistence (merge 3d10312): the `ant_bridge.cpp` wiring
      (creation/adoption seeding, flush decision) is untestable on native_sim.
   5. Endpoints keyed by field type (wip/s24-matter-ident): a bound
