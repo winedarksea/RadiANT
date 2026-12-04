@@ -1004,7 +1004,11 @@ jobs:
             app: apps/dongle_thread
             board: nrf54l15dk/nrf54l15/cpuapp
             radiant_backend: nrf
-            extra_conf: thread.conf;bridge.conf
+            # bench_thread.conf because bridge.conf alone no longer configures:
+            # the MQTT image is source-only, and CMakeLists.txt refuses an
+            # auto-starting Thread build with the well-known key unless it is
+            # marked a bench image. This row only compiles; it ships nothing.
+            extra_conf: thread.conf;bridge.conf;bench_thread.conf
             assert_symbol: CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y
             assert_core: "true"
             assert_sinks: "true"
@@ -1066,6 +1070,18 @@ jobs:
             assert_symbol: CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y
             assert_core: "true"
             assert_sinks: "true"
+            # THE RELEASE CHECK (.github/actions/assert-kconfig's RELEASE LIST):
+            # no bench Thread dataset, no Thread that starts itself, no bench
+            # storage poke. This row ships nothing yet; the LM20A ship job will
+            # pass the same two inputs.
+            release_check: "true"
+            # The test DAC and default passcode 20202021 are accepted ON
+            # PURPOSE for the hobby release: there is no console to show a
+            # per-device code, and the window opens only while the fabric table
+            # is empty. docs/decisions/0027-matter-test-credentials.md records
+            # why and what would change it. Without this line the release check
+            # refuses the image.
+            accept_test_matter_credentials: "true"
             # Deliberately short. Every line here is a symbol whose WRONG value
             # still produces a working build - CONFIG_CHIP is trap 1, CONFIG_BT
             # is trap 3's arrival, and the two ANT_DONGLE_MATTER symbols are
@@ -1425,7 +1441,7 @@ jobs:
       # unmet and only writes the "# ... is not set" form for a symbol that is
       # visible and merely off, so the two cases need different assertions.
       - name: Verify the configuration survived sysbuild
-        if: matrix.assert_config != ''
+        if: matrix.assert_config != '' || matrix.release_check == 'true'
         uses: ./app/.github/actions/assert-kconfig
         with:
           # The application's own image, not sysbuild's: the action takes the
@@ -1434,6 +1450,9 @@ jobs:
           # sitting beside it.
           app: ${{ matrix.app }}
           expect: ${{ matrix.assert_config }}
+          # Empty matrix keys read as '', which the action needs as "false".
+          release-check: ${{ matrix.release_check == 'true' }}
+          accept-test-matter-credentials: ${{ matrix.accept_test_matter_credentials == 'true' }}
 
       # THE --gc-sections CHECK, AND IT IS NOT A REPEAT OF THE .config CHECKS
       # ABOVE. Kconfig decides what is COMPILED; the linker decides what is
