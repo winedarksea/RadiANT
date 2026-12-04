@@ -1433,10 +1433,17 @@ int radiant_sec_rx_ingest(uint8_t ch, const uint8_t *pay, uint8_t len,
 	key = k_spin_lock(&sec_q_lock);
 	if (sec_q_count == SEC_QUEUE_DEPTH) {
 		/* Drop the OLDEST - dropping the newest would break every
-		 * window after it too. */
+		 * window after it too. Counted on the channel that lost it,
+		 * which may not be this one (review 2026-12-04, item 2). A
+		 * victim with no context has no 0xF4 status to count in; none
+		 * should be queued, as q_purge() runs on every unkey and root. */
+		struct sec_ctx *v = ctx_of(sec_q[sec_q_head].ch);
+
+		if (v != NULL) {
+			stat_bump(&v->stats.dropped_policy);
+		}
 		sec_q_head = (uint16_t)((sec_q_head + 1u) % SEC_QUEUE_DEPTH);
 		sec_q_count--;
-		stat_bump(&c->stats.dropped_policy);
 	}
 	slot = &sec_q[(sec_q_head + sec_q_count) % SEC_QUEUE_DEPTH];
 	slot->ch = ch;
