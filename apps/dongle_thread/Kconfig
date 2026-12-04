@@ -536,6 +536,35 @@ config ANT_DONGLE_PAIRING_LONG_PRESS_MS
 	  back to the bind before it. Acts while the button is still held,
 	  not on release.
 
+config ANT_DONGLE_FACTORY_RESET_PRESS_MS
+	int "Milliseconds sw0 must be held for a factory reset"
+	default 30000
+	range 10000 60000
+	depends on ANT_DONGLE_SELF_CHANNELS > 0
+	depends on SETTINGS_ZMS || SETTINGS_NVS
+	help
+	  Held this long, sw0 erases the whole settings partition and
+	  reboots (src/factory_reset.h): every ANT+ pairing, heart-rate
+	  profile and Matter bridge endpoint, CHIP's fabrics, and the Thread
+	  dataset. A Matter image comes back with an empty fabric table, so
+	  its BLE commissioning window reopens. The erase overwrites the
+	  partition, so the old records cannot be read back from a flash dump
+	  either.
+
+	  The count restarts at every press edge, the button is sampled at
+	  3 s, at each 10 s mark and at expiry, and a release at any of them
+	  ends it (src/factory_reset_hold.h). The 3 s long press still fires
+	  on the way, which is harmless because the wipe follows. A countdown
+	  line ("factory reset in N s") is logged at each sample.
+
+	  Removing the last Matter fabric is the narrow reset: it clears the
+	  bridge's br/ endpoints and keeps the ANT+ pairings. This is the
+	  full one.
+
+	  Exists only where the button code does (self channels, which the
+	  MQTT and Matter images have) and where there is a ZMS or NVS store
+	  to wipe. The plain prj.conf and gate images have neither.
+
 config ANT_DONGLE_PAIRING_WINDOW_AT_BOOT
 	bool "BENCH ONLY: open the pairing window at boot, with no button press"
 	depends on ANT_DONGLE_SELF_CHANNELS > 0
