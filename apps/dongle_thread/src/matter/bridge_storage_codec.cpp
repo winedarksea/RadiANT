@@ -265,6 +265,22 @@ char *PutHex(char *p, uint64_t v, unsigned digits)
 }
 } /* namespace */
 
+uint64_t StableKey(uint16_t devnum, uint8_t devtype, uint8_t transType)
+{
+	/* FNV-1a, 64-bit. Not a security property and not a checksum: it is a
+	 * fixed-width label for a four-byte tuple, chosen because it is four
+	 * lines and has no state. */
+	uint64_t h = 0xcbf29ce484222325ULL;
+	const uint8_t bytes[] = { static_cast<uint8_t>(devnum & 0xFFu), static_cast<uint8_t>((devnum >> 8) & 0xFFu),
+				  devtype, transType };
+
+	for (uint8_t byte : bytes) {
+		h ^= byte;
+		h *= 0x100000001b3ULL;
+	}
+	return h;
+}
+
 size_t Format(char *out, size_t len, uint64_t key, uint8_t fieldId, uint8_t fieldType, bool derived)
 {
 	const size_t want = derived ? kDerivedLength : kMeasuredLength;
