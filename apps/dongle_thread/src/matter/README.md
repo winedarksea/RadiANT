@@ -107,6 +107,11 @@ interrupted clear. CHIP handles its own Matter state and Thread credentials.
 Recommission the bridge and let sensor traffic repopulate its endpoints.
 If the bridge was reset with older firmware and already has no fabrics,
 commission it after upgrading, then remove the last fabric to trigger a reset.
+This reset is the narrow one and keeps the ANT+ pairings (`radiant/bind/*`).
+Holding `sw0` for 30 s is the full one: `factory_reset_matter.cpp` runs
+`src/factory_reset.h`'s wipe on the CHIP thread with the Thread stack locked,
+as CHIP's `DoFactoryReset()` does, and it erases the whole settings
+partition. `br_reset` goes with everything else, so it plays no part there.
 
 **`core/bridge_manager.cpp` is patched for the provider quota** (security
 review 2026-11-21). Upstream's `AddSingleDevice()` counted a new data
@@ -168,7 +173,7 @@ upstream; neither the record format nor `kCurrentVersion` changes. Every
 change carries a `RadiANT:` comment; re-apply it on a re-copy unless upstream
 has started persisting the counter itself.
 
-Three files in this directory are **ours**, carry this repository's Apache-2.0
+Four files in this directory are **ours**, carry this repository's Apache-2.0
 tag, and are not upstream copies:
 
 - `chip_project_config.h` — the CHIP project-config header. Upstream's has one
@@ -181,6 +186,9 @@ tag, and are not upstream copies:
   codec, counter arithmetic and load classification, and the provider-quota
   bookkeeping (`ProviderSlots`). It includes no CHIP header, so
   `apps/dongle_thread/tests/matter_storage` tests it on native_sim.
+- `factory_reset_matter.cpp` — the CHIP-thread half of the `sw0` factory
+  reset (`../factory_reset.h`): `ScheduleWork()`, `LockThreadStack()`, then
+  the wipe, as CHIP's own `DoFactoryReset()` orders it.
 
 `Kconfig` is also ours: it is upstream's `src/core/Kconfig` with the whole
 `if BRIDGED_DEVICE_BT` menu removed, so it is a derivative rather than a copy
