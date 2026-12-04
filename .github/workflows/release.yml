@@ -3765,6 +3765,14 @@ jobs:
           # 8060 / 6979. The +208 and +56 above sum to 8092; the merged tree is
           # 32 B under that (layout and alignment; not traced per symbol, and
           # the search-race merge also moved code). Ceiling 8060 + 32 = 8092.
+          # Review 2026-12-04 items 1 and 2 (wip/sec-rx-meta, this recipe, NCS
+          # v3.4.0): 7912 / 6979 at 5cdd6676, 8088 / 7015 after (+176 / +36).
+          # Ceilings unchanged; 4 B of text headroom is left.
+          #     76  radiant_sec_deliver    64-bit match under a sequence count
+          #     52  api_reset_state        the sender table emptied (inlined)
+          #     28  radiant_sec_rx_ingest  eviction charged to the victim's ctx
+          #     20  api_search_acquired    the 64-bit key and the count
+          # Bss: 8 entries of 16 B instead of 12 (+32) and the 4 B count.
           check "security text" "$(( on_text - off_text ))" 8092
           check "security bss"  "$(( on_bss  - off_bss  ))" 7168
 
