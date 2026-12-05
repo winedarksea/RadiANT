@@ -269,10 +269,23 @@ constexpr size_t kStoredLabelMax = Nrf::MatterBridgedDevice::kNodeLabelSize - 1;
  * out of device slots and the oldest unclaimed one is collected
  * (CollectOrphanIfFull()). In stored index order, which is creation order
  * (bridge_storage_codec.h's Orphans). CHIP thread only.
+ *
+ * A RECORD THE BOOT COULD NOT RESTORE KEEPS ITS ENTRY (2026-12-05): `live`
+ * false, no provider, its slot reserved in BridgeManager and its index still
+ * in sStored. If the record was readable the entry has its UniqueID, type and
+ * endpoint id, and the flush rebuilds it when its sensor is heard
+ * (MaterializeRestored()); if not, the UniqueID is empty - so no adoption,
+ * purge or duplicate check can match it - and the flush reads it again about
+ * once a minute (RereadUnreadable()). Either way only a retirement
+ * (RetireRestored()) deletes the record.
  */
 struct RestoredDevice {
 	bool used;
 	bool claimed;
+	/* The endpoint exists in BridgeManager. */
+	bool live;
+	/* Failed rebuilds (bridge_storage_codec.h's RebuildPolicy). */
+	uint8_t rebuildTries;
 	char uniqueID[Nrf::MatterBridgedDevice::kUniqueIDSize + 1];
 	uint16_t endpointId;
 	uint16_t deviceType;
@@ -288,6 +301,20 @@ struct RestoredDevice {
 };
 
 RestoredDevice sRestored[Nrf::BridgeManager::kMaxBridgedDevices];
+
+/*
+ * What br/brd_ids holds (bridge_storage_codec.h's StoredIndexes): loaded at
+ * boot, appended when a new record is stored, closed up when one is removed.
+ * PersistIndexes() writes exactly this. CHIP thread only.
+ */
+RadiantMatter::StoredIndexes::List<Nrf::BridgeManager::kMaxBridgedDevices> sStored;
+
+/* Unreadable skipped records still waiting (RebuildPolicy::WantsReread), so
+ * the pacer arms a re-read only when there is something to read; and the
+ * armed re-read, which the flush consumes. Written by the CHIP thread and the
+ * pacer respectively; atomics because neither takes the other's lock. */
+atomic_t sUnreadable;
+atomic_t sRereadDue;
 
 K_MUTEX_DEFINE(sShadowLock);
 
@@ -524,98 +551,254 @@ Nrf::MatterBridgedDevice *MakeDevice(uint16_t deviceType, const char *uniqueID, 
 	}
 }
 
-/* Rewrites the whole index/count pair after any add or remove. Cheap (two
- * settings keys) and it is the only way to keep the stored list in step with
- * BridgeManager's, which is the list RestoreBridgedDevices() walks. */
+/* Rewrites the whole index/count pair after any add or remove: sStored, which
+ * holds every stored record - including the ones this boot could not restore,
+ * which BridgeManager's own list lacks - in creation order. Cheap (two
+ * settings keys). CHIP thread. */
 void PersistIndexes()
 {
-	uint8_t indexes[Nrf::BridgeManager::kMaxBridgedDevices];
-	uint8_t count = 0;
-
-	if (Nrf::BridgeManager::Instance().GetDevicesIndexes(indexes, sizeof(indexes), count) != CHIP_NO_ERROR) {
-		LOG_ERR("matter: cannot read bridged device indexes; storage left stale");
-		return;
-	}
-	if (!Nrf::BridgeStorageManager::Instance().StoreBridgedDevicesIndexes(indexes, count) ||
-	    !Nrf::BridgeStorageManager::Instance().StoreBridgedDevicesCount(count)) {
+	if (!Nrf::BridgeStorageManager::Instance().StoreBridgedDevicesIndexes(sStored.idx, sStored.count) ||
+	    !Nrf::BridgeStorageManager::Instance().StoreBridgedDevicesCount(sStored.count)) {
 		LOG_ERR("matter: cannot persist bridged device list");
 	}
 }
 
 /*
- * PersistIndexes() plus `extra`: stored indexes BridgeManager does not hold
- * because this boot's restore skipped them (RestoreBridgedDevices()). They are
- * disjoint from BridgeManager's list, so no de-duplication is needed. CHIP
- * thread.
+ * BENCH FAULT INJECTION (src/matter/README.md, apps/dongle_thread/Kconfig's
+ * CONFIG_ANT_DONGLE_MATTER_TEST_FAIL_RESTORE_*). Compiled out unless the index
+ * is set; the release check refuses an image where it is. Each fault that
+ * fires logs one "BENCH:" warning.
  */
-void PersistIndexesKeeping(const uint8_t *extra, uint8_t extraCount)
-{
-	uint8_t indexes[Nrf::BridgeManager::kMaxBridgedDevices];
-	uint8_t count = 0;
+#if defined(CONFIG_ANT_DONGLE_MATTER_TEST_FAIL_RESTORE_INDEX) && CONFIG_ANT_DONGLE_MATTER_TEST_FAIL_RESTORE_INDEX >= 0
+#define ANT_BRIDGE_FAULT_INJECTION 1
+constexpr uint8_t kFaultIndex = CONFIG_ANT_DONGLE_MATTER_TEST_FAIL_RESTORE_INDEX;
+#ifdef CONFIG_ANT_DONGLE_MATTER_TEST_FAIL_RESTORE_ADD
+constexpr bool kFaultAdd = true;
+#else
+constexpr bool kFaultAdd = false;
+#endif
+/* Reads of kFaultIndex failed so far this boot. */
+uint32_t sFaultReads;
+#endif
 
-	if (Nrf::BridgeManager::Instance().GetDevicesIndexes(indexes, sizeof(indexes), count) != CHIP_NO_ERROR) {
-		LOG_ERR("matter: cannot read bridged device indexes; storage left stale");
-		return;
+/* LoadBridgedDevice(), with the bench read fault. CHIP thread. */
+bool LoadRecord(Nrf::BridgeStorageManager::BridgedDevice &stored, uint8_t index)
+{
+#ifdef ANT_BRIDGE_FAULT_INJECTION
+	constexpr uint32_t kReads = CONFIG_ANT_DONGLE_MATTER_TEST_FAIL_RESTORE_READS;
+
+	if (!kFaultAdd && index == kFaultIndex && (kReads == 0u || sFaultReads < kReads)) {
+		sFaultReads++;
+		if (kReads == 0u) {
+			LOG_WRN("BENCH: read of stored bridged device %u failed on purpose (read %u; fails every time)",
+				index, static_cast<unsigned int>(sFaultReads));
+		} else {
+			LOG_WRN("BENCH: read of stored bridged device %u failed on purpose (read %u of %u; then it clears)",
+				index, static_cast<unsigned int>(sFaultReads), static_cast<unsigned int>(kReads));
+		}
+		return false;
 	}
-	for (uint8_t k = 0; k < extraCount && count < ARRAY_SIZE(indexes); k++) {
-		indexes[count++] = extra[k];
-	}
-	if (!Nrf::BridgeStorageManager::Instance().StoreBridgedDevicesIndexes(indexes, count) ||
-	    !Nrf::BridgeStorageManager::Instance().StoreBridgedDevicesCount(count)) {
-		LOG_ERR("matter: cannot persist bridged device list");
-	}
+#endif
+	return Nrf::BridgeStorageManager::Instance().LoadBridgedDevice(stored, index);
 }
 
 /*
- * Removes a restored, unclaimed endpoint and its stored record: the removal
- * sequence RemoveEndpointForRow() uses. BridgeManager frees the device and its
- * provider with the pair, so the entry's provider pointer goes too. CHIP
- * thread. False, with the entry left as it was, if BridgeManager would not
- * remove it; the caller then creates nothing this pass and the 1 Hz retry
- * asks again.
+ * The explicit-index AddBridgedDevices() for one device, with the bench add
+ * fault. Takes ownership of both objects whatever happens, as
+ * AddBridgedDevices() does. CHIP thread.
+ */
+CHIP_ERROR AddAtIndex(Nrf::MatterBridgedDevice *device, RadiantMatter::AntDataProvider *provider, uint8_t index,
+		      uint16_t endpointId)
+{
+#ifdef ANT_BRIDGE_FAULT_INJECTION
+	if (kFaultAdd && index == kFaultIndex) {
+		LOG_WRN("BENCH: add of stored bridged device %u (endpoint %u) failed on purpose", index, endpointId);
+		chip::Platform::Delete(device);
+		chip::Platform::Delete(provider);
+		return CHIP_ERROR_INTERNAL;
+	}
+#endif
+	Nrf::MatterBridgedDevice *devices[] = { device };
+	uint8_t pairIndexes[1] = { index };
+	uint16_t endpointIds[1] = { endpointId };
+
+	return Nrf::BridgeManager::Instance().AddBridgedDevices(devices, provider, 1, pairIndexes, endpointIds);
+}
+
+/*
+ * THE ONE PATH FROM A STORED RECORD TO A LIVE ENDPOINT, shared by the boot
+ * restore and the late rebuild (MaterializeRestored()): the provider and the
+ * device, built UNREACHABLE, added at the record's own slot and endpoint id.
+ * The provider, or nullptr (logged) with nothing left allocated. CHIP thread.
+ *
+ * Unreachable until its binding is confirmed: the endpoint has to come back -
+ * Matter forbids reusing its id for a different device - but the binding it
+ * belonged to may not have. The flush's FlushRestoredReachable() turns it
+ * reachable once a bound source has its key (reachable means bound,
+ * 2026-12-01), or an adopting row does.
+ */
+RadiantMatter::AntDataProvider *AddFromRecord(const Nrf::BridgeStorageManager::BridgedDevice &stored, uint8_t index)
+{
+	auto *provider = chip::Platform::New<RadiantMatter::AntDataProvider>(Nrf::BridgeManager::HandleUpdate,
+									     Nrf::BridgeManager::HandleCommand);
+	if (provider == nullptr) {
+		LOG_ERR("matter: out of CHIP heap restoring endpoint %u", stored.mEndpointId);
+		return nullptr;
+	}
+
+	Nrf::MatterBridgedDevice *device = MakeDevice(stored.mDeviceType, stored.mUniqueID, stored.mNodeLabel);
+	if (device == nullptr) {
+		chip::Platform::Delete(provider);
+		LOG_WRN("matter: stored device type 0x%04x is not one this build serves", stored.mDeviceType);
+		return nullptr;
+	}
+
+	static_cast<RadiantMatter::RadiantBridgedDevice *>(device)->SetReachable(false);
+
+	if (AddAtIndex(device, provider, index, stored.mEndpointId) != CHIP_NO_ERROR) {
+		LOG_ERR("matter: could not restore endpoint %u", stored.mEndpointId);
+		return nullptr;
+	}
+	return provider;
+}
+
+/* Copies a readable record's identity into its entry. */
+void FillIdentity(RestoredDevice &rd, const Nrf::BridgeStorageManager::BridgedDevice &stored)
+{
+	memset(rd.uniqueID, 0, sizeof(rd.uniqueID));
+	memcpy(rd.uniqueID, stored.mUniqueID,
+	       stored.mUniqueIDLength < sizeof(rd.uniqueID) ? stored.mUniqueIDLength : sizeof(rd.uniqueID) - 1);
+	rd.endpointId = stored.mEndpointId;
+	rd.deviceType = stored.mDeviceType;
+	/* The decoder NUL-terminated mNodeLabel and capped its length below the
+	 * array, so this hashes exactly the stored bytes. */
+	rd.labelHash = RadiantMatter::LabelPersist::Hash(stored.mNodeLabel, stored.mNodeLabelLength);
+}
+
+/* Recounts the unreadable skipped records for the pacer (sUnreadable). CHIP
+ * thread, after anything that can change the count. */
+void NoteUnreadable()
+{
+	atomic_val_t n = 0;
+
+	for (const RestoredDevice &rd : sRestored) {
+		if (RadiantMatter::RebuildPolicy::WantsReread(rd.used, rd.live, rd.uniqueID)) {
+			n++;
+		}
+	}
+	atomic_set(&sUnreadable, n);
+}
+
+/*
+ * Removes a restored, unclaimed entry and its stored record. A live one goes
+ * by the removal sequence RemoveEndpointForRow() uses; BridgeManager frees
+ * the device and its provider with the pair, so the entry's provider pointer
+ * goes too. A skipped one (`live` false) has no endpoint: its record goes by
+ * index and its slot reservation is released. Either way the index leaves
+ * sStored and the list is persisted - this is the only way a stored record is
+ * deleted. CHIP thread. False, with the entry left as it was, if
+ * BridgeManager would not remove it; the caller then creates nothing this
+ * pass and the 1 Hz retry asks again.
  */
 bool RetireRestored(RestoredDevice &rd, const char *why)
 {
-	uint8_t pairIndex = 0;
+	uint8_t pairIndex = rd.index;
 
-	if (Nrf::BridgeManager::Instance().RemoveBridgedDevice(rd.endpointId, pairIndex) != CHIP_NO_ERROR) {
-		LOG_ERR("matter: cannot remove stored endpoint %u (%s)", rd.endpointId, why);
-		return false;
+	if (rd.live) {
+		if (Nrf::BridgeManager::Instance().RemoveBridgedDevice(rd.endpointId, pairIndex) != CHIP_NO_ERROR) {
+			LOG_ERR("matter: cannot remove stored endpoint %u (%s)", rd.endpointId, why);
+			return false;
+		}
+	} else {
+		Nrf::BridgeManager::Instance().ReleaseIndex(pairIndex);
 	}
 	Nrf::BridgeStorageManager::Instance().RemoveBridgedDevice(pairIndex);
+	(void)sStored.Remove(pairIndex);
 	PersistIndexes();
-	LOG_INF("matter: removed stored endpoint %u (%s, type 0x%04x): %s", rd.endpointId, rd.uniqueID,
-		rd.deviceType, why);
+	if (rd.uniqueID[0] != '\0') {
+		LOG_INF("matter: removed stored endpoint %u (%s, type 0x%04x, index %u%s): %s", rd.endpointId,
+			rd.uniqueID, rd.deviceType, pairIndex, rd.live ? "" : ", never restored", why);
+	} else {
+		LOG_INF("matter: removed unreadable stored record (index %u): %s", pairIndex, why);
+	}
 	rd.used = false;
+	rd.live = false;
 	rd.provider = nullptr;
+	NoteUnreadable();
 	return true;
 }
 
 /*
- * True if a row that exists now - pending creation, possibly one this flush
- * pass reaches later - would adopt this restored entry: its UniqueID matches.
- * Such an entry is not an orphan. CHIP thread; takes the shadow lock (the
- * caller must not hold it). A row's identity fields do not change while it is
- * used.
+ * Rebuilds a skipped (not live) entry's endpoint now that a row wants it:
+ * re-reads the record, checks it is still the one the entry describes, and
+ * adds it at its own slot and endpoint id (AddFromRecord()). On success the
+ * entry is live, its slot reservation is released, and adoption proceeds as
+ * for any restored endpoint. False (logged) if any step fails; the caller
+ * counts it (RebuildPolicy). CHIP thread.
  */
-bool RowWouldAdopt(const RestoredDevice &rd)
+bool MaterializeRestored(RestoredDevice &rd)
+{
+	Nrf::BridgeStorageManager::BridgedDevice stored;
+
+	if (!LoadRecord(stored, rd.index)) {
+		LOG_WRN("matter: stored endpoint %u (index %u) unreadable on rebuild", rd.endpointId, rd.index);
+		return false;
+	}
+	if (stored.mEndpointId != rd.endpointId || stored.mDeviceType != rd.deviceType ||
+	    strncmp(stored.mUniqueID, rd.uniqueID, sizeof(stored.mUniqueID)) != 0) {
+		LOG_ERR("matter: stored record %u no longer holds endpoint %u (%s); not rebuilt", rd.index,
+			rd.endpointId, rd.uniqueID);
+		return false;
+	}
+
+	RadiantMatter::AntDataProvider *provider = AddFromRecord(stored, rd.index);
+
+	if (provider == nullptr) {
+		return false;
+	}
+	Nrf::BridgeManager::Instance().ReleaseIndex(rd.index);
+	rd.live = true;
+	rd.provider = provider;
+	rd.labelHash = RadiantMatter::LabelPersist::Hash(stored.mNodeLabel, stored.mNodeLabelLength);
+	rd.reachableSent = false;
+	LOG_INF("matter: restored endpoint %u (%s, type 0x%04x, index %u) late: its sensor is back", rd.endpointId,
+		rd.uniqueID, rd.deviceType, rd.index);
+	return true;
+}
+
+/*
+ * True if a row that exists now has UniqueID `wanted`; with `created`, only
+ * a row whose endpoint already exists counts. CHIP thread; takes the shadow
+ * lock (the caller must not hold it). A row's identity fields do not change
+ * while it is used.
+ *
+ * RowWouldAdopt(): a row that exists now - pending creation, possibly one this
+ * flush pass reaches later - would adopt this restored entry. Such an entry is
+ * not an orphan.
+ */
+bool RowHas(const char *wanted, bool created)
 {
 	char uniqueID[Nrf::MatterBridgedDevice::kUniqueIDSize + 1];
 	bool match = false;
 
 	k_mutex_lock(&sShadowLock, K_FOREVER);
 	for (const Row &r : sRows) {
-		if (!r.used || r.needRemove) {
+		if (!r.used || r.needRemove || (created && r.chipEndpoint == kInvalidEndpointId)) {
 			continue;
 		}
 		RowUniqueID(uniqueID, sizeof(uniqueID), sSources[r.source].key, r);
-		if (strcmp(uniqueID, rd.uniqueID) == 0) {
+		if (strcmp(uniqueID, wanted) == 0) {
 			match = true;
 			break;
 		}
 	}
 	k_mutex_unlock(&sShadowLock);
 	return match;
+}
+
+bool RowWouldAdopt(const RestoredDevice &rd)
+{
+	return RowHas(rd.uniqueID, false);
 }
 
 /*
@@ -651,6 +834,10 @@ bool RetireDuplicates(const char *uniqueID, int keep)
  * second, for as long as the row waits. One orphan per attempt, and the
  * attempt that collects one creates in the slot it freed.
  *
+ * A SKIPPED RECORD HOLDS A SLOT (its reservation) and counts as in use here;
+ * it is collected oldest-first with the unclaimed live ones (owner ruling
+ * 2026-12-05), since PickOldest sees every used, unclaimed entry.
+ *
  * False if an orphan was found but could not be removed.
  */
 bool CollectOrphanIfFull()
@@ -659,7 +846,8 @@ bool CollectOrphanIfFull()
 	uint8_t inUse = 0;
 
 	if (Nrf::BridgeManager::Instance().GetDevicesIndexes(indexes, sizeof(indexes), inUse) != CHIP_NO_ERROR ||
-	    !RadiantMatter::Orphans::Needed(inUse, Nrf::BridgeManager::kMaxBridgedDevices)) {
+	    !RadiantMatter::Orphans::Needed(static_cast<size_t>(inUse) + Nrf::BridgeManager::Instance().ReservedCount(),
+					    Nrf::BridgeManager::kMaxBridgedDevices)) {
 		return true;
 	}
 
@@ -716,6 +904,29 @@ bool CreateEndpointForRow(Row &row)
 			LOG_WRN("matter: stored endpoint %u was device type 0x%04x, now 0x%04x - not reused",
 				rd.endpointId, rd.deviceType, deviceType);
 			if (!RetireRestored(rd, "device type changed")) {
+				return false;
+			}
+			continue;
+		}
+		/*
+		 * A RECORD THE BOOT SKIPPED comes back now, with its own endpoint
+		 * id (owner ruling 2026-12-05). One attempt per call, so one per
+		 * flush pass, so once a second while the row waits - the failure
+		 * path below returns, which leaves needCreate set. After
+		 * RebuildPolicy::kMaxRebuildTries failures the original is given
+		 * up: retired, and the loop goes on to create a new endpoint, so
+		 * the sensor is not kept out until a reboot.
+		 */
+		if (!rd.live && !MaterializeRestored(rd)) {
+			sCreateFailures++;
+			if (!RadiantMatter::RebuildPolicy::Failed(rd.rebuildTries)) {
+				LOG_WRN("matter: stored endpoint %u not rebuilt; %u tries left", rd.endpointId,
+					RadiantMatter::RebuildPolicy::TriesLeft(rd.rebuildTries));
+				return false;
+			}
+			LOG_WRN("matter: stored endpoint %u not rebuilt after %u tries: retired, %s gets a new endpoint",
+				rd.endpointId, RadiantMatter::RebuildPolicy::kMaxRebuildTries, uniqueID);
+			if (!RetireRestored(rd, "rebuild failed")) {
 				return false;
 			}
 			continue;
@@ -837,6 +1048,11 @@ bool CreateEndpointForRow(Row &row)
 		 * then writes. */
 		RadiantMatter::LabelPersist::Persisted(
 			row.storedLabel, RadiantMatter::LabelPersist::Hash(stored.mNodeLabel, stored.mNodeLabelLength));
+		/* Listed only once its record is in storage. Cannot be full: a
+		 * listed index is live or reserved, and this one was neither. */
+		if (!sStored.Add(indexes[0])) {
+			LOG_ERR("matter: stored device list full; endpoint %u will not be restored", assigned);
+		}
 		PersistIndexes();
 	}
 
@@ -906,6 +1122,7 @@ void RemoveEndpointForRow(Row &row)
 	if (row.chipEndpoint != kInvalidEndpointId) {
 		if (Nrf::BridgeManager::Instance().RemoveBridgedDevice(row.chipEndpoint, pairIndex) == CHIP_NO_ERROR) {
 			Nrf::BridgeStorageManager::Instance().RemoveBridgedDevice(pairIndex);
+			(void)sStored.Remove(pairIndex);
 			PersistIndexes();
 			LOG_INF("matter: removed endpoint %u (unbind)", row.chipEndpoint);
 		}
@@ -964,6 +1181,48 @@ void PurgeEvictedRestored()
 			}
 		}
 	}
+}
+
+/*
+ * UNREADABLE RECORDS ARE READ AGAIN WHILE RUNNING (owner ruling 2026-12-05: a
+ * device that comes back later is picked up without a reboot). Armed about
+ * once a minute by the pacer (RebuildPolicy::RereadDue), and only while
+ * sUnreadable says there is something to read; one settings read per waiting
+ * record. A record that reads gets its identity and stays not live until its
+ * sensor's row asks for it, when CreateEndpointForRow() rebuilds it.
+ *
+ * THE KNOWN WINDOW. A sensor heard while its record was unreadable had no
+ * UniqueID to match, so it already has a new endpoint. The old record is then
+ * a second endpoint-to-be with the same UniqueID, so it is retired here at
+ * once (RetireDuplicates()), never adopted. Likewise a rule output this build
+ * no longer derives (RestoredToRetireAtBoot, the boot check this record
+ * missed). CHIP thread; takes the shadow lock only through RowHas().
+ */
+void RereadUnreadable()
+{
+	for (RestoredDevice &rd : sRestored) {
+		Nrf::BridgeStorageManager::BridgedDevice stored;
+
+		if (!RadiantMatter::RebuildPolicy::WantsReread(rd.used, rd.live, rd.uniqueID)) {
+			continue;
+		}
+		if (!LoadRecord(stored, rd.index)) {
+			LOG_DBG("matter: stored record %u still unreadable", rd.index);
+			continue;
+		}
+		FillIdentity(rd, stored);
+		LOG_INF("matter: stored record %u readable again: endpoint %u (%s, type 0x%04x)", rd.index,
+			rd.endpointId, rd.uniqueID, rd.deviceType);
+
+		if (RowHas(rd.uniqueID, true)) {
+			if (!RetireDuplicates(rd.uniqueID, RadiantMatter::Orphans::kNone)) {
+				LOG_ERR("matter: duplicate of %s left in place", rd.uniqueID);
+			}
+		} else if (RadiantMatter::Orphans::RestoredToRetireAtBoot(&rd, 1, 0, radiant_rules_output_enabled) == 0) {
+			(void)RetireRestored(rd, "rule output disabled in this build");
+		}
+	}
+	NoteUnreadable();
 }
 
 /*
@@ -1088,6 +1347,11 @@ void FlushHandler(intptr_t)
 	 * removal and before any creation below wants the slots. */
 	PurgeEvictedRestored();
 	FlushRestoredReachable();
+	/* And the records that did not read at boot, when the pacer says so:
+	 * before the creations, so a row this pass can adopt one that reads. */
+	if (atomic_cas(&sRereadDue, 1, 0)) {
+		RereadUnreadable();
+	}
 
 	for (Row &row : sRows) {
 		AttrCell pending[kMaxAttrsPerEndpoint];
@@ -1310,7 +1574,7 @@ bool AnythingDirty()
 			break;
 		}
 	}
-	if (!dirty && (sPurgeKeys.Pending() || sRestoredReachDirty)) {
+	if (!dirty && (sPurgeKeys.Pending() || sRestoredReachDirty || atomic_get(&sRereadDue) != 0)) {
 		dirty = true;
 	}
 	if (!dirty) {
@@ -1350,11 +1614,17 @@ void FlushTimerHandler(struct k_work *work)
 	RadiantMatter::DiscoverySwitchTick();
 #endif
 
+	/* Once a minute, the stored records that did not read are read again
+	 * (RereadUnreadable()): armed here, run by the next flush. */
+	++sPacerTicks;
+	if (RadiantMatter::RebuildPolicy::RereadDue(sPacerTicks) && atomic_get(&sUnreadable) > 0) {
+		atomic_set(&sRereadDue, 1);
+	}
+
 	/* The three counters, once a minute and only when non-zero. Each one is
 	 * a thing a user would otherwise experience as "an entity that never
 	 * appeared" with nothing anywhere to explain it. */
-	if ((++sPacerTicks % 60u) == 0u &&
-	    (sDeclinedClusterWrites | sNoAttrSlot | sCreateFailures) != 0u) {
+	if ((sPacerTicks % 60u) == 0u && (sDeclinedClusterWrites | sNoAttrSlot | sCreateFailures) != 0u) {
 		LOG_WRN("matter: declined_cluster_writes %u (battery/Power Source is not served - see "
 			"ant_bridge.cpp), no_attr_slot %u, create_failures %u",
 			sDeclinedClusterWrites, sNoAttrSlot, sCreateFailures);
@@ -1382,112 +1652,91 @@ CHIP_ERROR RestoreBridgedDevices()
 		return CHIP_NO_ERROR;
 	}
 
-	/* Indexes this restore leaves out of BridgeManager; see the boot
-	 * retirement below. A `continue` in the loop records the index first. */
-	uint8_t skipped[Nrf::BridgeManager::kMaxBridgedDevices];
-	uint8_t skippedCount = 0;
-
-	for (size_t i = 0; i < indexesCount && i < ARRAY_SIZE(sRestored); i++) {
-		Nrf::BridgeStorageManager::BridgedDevice stored;
-
-		if (!Nrf::BridgeStorageManager::Instance().LoadBridgedDevice(stored, indexes[i])) {
-			skipped[skippedCount++] = indexes[i];
-			/* One unreadable entry is not a reason to abandon the
-			 * rest, and it is certainly not a reason to fail
-			 * BridgeManager::Init() - which is what returning an
-			 * error here would do, leaving the bridge with no
-			 * aggregator at all. */
-			LOG_WRN("matter: stored bridged device %u unreadable - skipped", indexes[i]);
-			continue;
-		}
-
-		auto *provider = chip::Platform::New<RadiantMatter::AntDataProvider>(
-			Nrf::BridgeManager::HandleUpdate, Nrf::BridgeManager::HandleCommand);
-		if (provider == nullptr) {
-			LOG_ERR("matter: out of CHIP heap restoring endpoint %u", stored.mEndpointId);
-			skipped[skippedCount++] = indexes[i];
-			continue;
-		}
-
-		Nrf::MatterBridgedDevice *device =
-			MakeDevice(stored.mDeviceType, stored.mUniqueID, stored.mNodeLabel);
-		if (device == nullptr) {
-			chip::Platform::Delete(provider);
-			LOG_WRN("matter: stored device type 0x%04x is not one this build serves", stored.mDeviceType);
-			skipped[skippedCount++] = indexes[i];
-			continue;
-		}
-
-		/* UNREACHABLE UNTIL ITS BINDING IS CONFIRMED. The endpoint has
-		 * to come back - Matter forbids reusing its id for a different
-		 * device - but the binding it belonged to may not have. The
-		 * flush's FlushRestoredReachable() turns it reachable once a
-		 * bound source has its key (reachable means bound, 2026-12-01). */
-		static_cast<RadiantMatter::RadiantBridgedDevice *>(device)->SetReachable(false);
-
-		Nrf::MatterBridgedDevice *devices[] = { device };
-		uint8_t pairIndexes[1] = { indexes[i] };
-		uint16_t endpointIds[1] = { stored.mEndpointId };
-
-		if (Nrf::BridgeManager::Instance().AddBridgedDevices(devices, provider, 1, pairIndexes, endpointIds) !=
-		    CHIP_NO_ERROR) {
-			LOG_ERR("matter: could not restore endpoint %u", stored.mEndpointId);
-			skipped[skippedCount++] = indexes[i];
-			continue;
-		}
-
-		RestoredDevice &rd = sRestored[i];
-		rd.used = true;
-		rd.claimed = false;
-		memset(rd.uniqueID, 0, sizeof(rd.uniqueID));
-		memcpy(rd.uniqueID, stored.mUniqueID,
-		       stored.mUniqueIDLength < sizeof(rd.uniqueID) ? stored.mUniqueIDLength :
-									sizeof(rd.uniqueID) - 1);
-		rd.endpointId = stored.mEndpointId;
-		rd.deviceType = stored.mDeviceType;
-		rd.index = indexes[i];
-		rd.provider = provider;
-		/* The decoder NUL-terminated mNodeLabel and capped its length
-		 * below the array, so this hashes exactly the stored bytes. */
-		rd.labelHash = RadiantMatter::LabelPersist::Hash(stored.mNodeLabel, stored.mNodeLabelLength);
-		rd.reachableSent = false;
-
-		LOG_INF("matter: restored endpoint %u (%s, type 0x%04x)", rd.endpointId, rd.uniqueID,
-			rd.deviceType);
+	/*
+	 * THE STORED LIST IS THE RECORD OF WHAT IS STORED (bridge_storage_codec.h's
+	 * StoredIndexes), cleaned of indexes that can never restore and of
+	 * repeats. Every index left in it keeps its place, restored or not.
+	 */
+	const bool dropped = RadiantMatter::StoredIndexes::Sanitize(indexes, indexesCount,
+								     Nrf::BridgeManager::kMaxBridgedDevices, sStored);
+	if (dropped) {
+		LOG_WRN("matter: stored device list had %u entries, %u usable (out of range or repeated)",
+			static_cast<unsigned int>(indexesCount), sStored.count);
 	}
+
+	for (uint8_t i = 0; i < sStored.count && i < ARRAY_SIZE(sRestored); i++) {
+		Nrf::BridgeStorageManager::BridgedDevice stored;
+		const uint8_t index = sStored.idx[i];
+		RestoredDevice &rd = sRestored[i];
+
+		memset(&rd, 0, sizeof(rd));
+		rd.used = true;
+		rd.index = index;
+
+		/*
+		 * A RECORD THAT DOES NOT RESTORE IS KEPT, NOT DROPPED (2026-12-05).
+		 * Its entry stays (not live, no provider), its index stays in
+		 * sStored and BridgeManager reserves its slot, so no new endpoint
+		 * can take the slot and overwrite the record. A later boot, or its
+		 * sensor coming back this boot (CreateEndpointForRow()), restores it
+		 * with its own endpoint id; only a retirement deletes it.
+		 *
+		 * One such record is not a reason to abandon the rest, and it is
+		 * certainly not a reason to fail BridgeManager::Init() - which is
+		 * what returning an error here would do, leaving the bridge with no
+		 * aggregator at all.
+		 */
+		if (!LoadRecord(stored, index)) {
+			Nrf::BridgeManager::Instance().ReserveIndex(index);
+			LOG_WRN("matter: stored bridged device %u unreadable - skipped, slot kept; read again each minute",
+				index);
+			continue;
+		}
+		FillIdentity(rd, stored);
+
+		RadiantMatter::AntDataProvider *provider = AddFromRecord(stored, index);
+
+		if (provider == nullptr) {
+			Nrf::BridgeManager::Instance().ReserveIndex(index);
+			LOG_WRN("matter: stored endpoint %u (%s, index %u) skipped, slot kept until its sensor is heard",
+				rd.endpointId, rd.uniqueID, index);
+			continue;
+		}
+		rd.live = true;
+		rd.provider = provider;
+
+		LOG_INF("matter: restored endpoint %u (%s, type 0x%04x)", rd.endpointId, rd.uniqueID, rd.deviceType);
+	}
+	NoteUnreadable();
 
 	/*
 	 * DISABLED OUTPUTS (bridge_storage_codec.h's RestoredToRetireAtBoot). A
 	 * rule output this build does not derive - a per-output Kconfig turned
 	 * off since the record was stored, or the rules sink not built - can
 	 * never claim its endpoint, so it is retired now rather than left
-	 * unreachable until the bridge fills. RetireRestored() logs each one.
-	 *
-	 * AFTER THE LOOP, NOT IN IT. RetireRestored() persists BridgeManager's
-	 * index list, which mid-loop holds only the entries restored so far: a
-	 * retirement there would store a list missing every later record, and
-	 * the next boot would not restore them.
+	 * unreachable until the bridge fills. RetireRestored() logs each one;
+	 * a skipped record with a readable UniqueID is retired the same way.
+	 * After the loop, so every entry exists when the first retirement
+	 * persists sStored (which, unlike BridgeManager's list, already holds
+	 * every stored index from the start).
 	 */
+	bool persisted = false;
 	{
 		size_t from = 0;
 		int i;
-		bool retired = false;
 
 		while ((i = RadiantMatter::Orphans::RestoredToRetireAtBoot(sRestored, ARRAY_SIZE(sRestored), from,
 									      radiant_rules_output_enabled)) !=
 		       RadiantMatter::Orphans::kNone) {
 			from = static_cast<size_t>(i) + 1;
-			retired |= RetireRestored(sRestored[i], "rule output disabled in this build");
+			persisted |= RetireRestored(sRestored[i], "rule output disabled in this build");
 		}
+	}
 
-		/* RetireRestored() stored BridgeManager's list, which lacks every
-		 * record this boot SKIPPED (unreadable, out of heap, type not
-		 * served, add failed). A boot that retires nothing writes nothing
-		 * and keeps them; one that retires must keep them too, or a
-		 * transient failure on that boot loses a record for good. */
-		if (retired && skippedCount > 0) {
-			PersistIndexesKeeping(skipped, skippedCount);
-		}
+	/* An unchanged boot writes nothing. One that cleaned the list writes it
+	 * once (unless a retirement above already did). */
+	if (dropped && !persisted) {
+		PersistIndexes();
 	}
 
 	/* The restored bindings may already be loaded: the first flush decides
