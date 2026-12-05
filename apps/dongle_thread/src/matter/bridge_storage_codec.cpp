@@ -185,10 +185,10 @@ bool NeedsRaiseWrite(const Mark &mark, uint16_t before, uint16_t after)
 
 uint16_t NoteMax(uint16_t current, uint16_t id, uint16_t first)
 {
-	if (id < first || id == kInvalid) {
+	if (id < first || id >= kInvalid - 1u) {
 		return current;
 	}
-	const uint16_t next = static_cast<uint16_t>(id + 1u); /* kInvalid for 0xFFFE: the clamp */
+	const uint16_t next = static_cast<uint16_t>(id + 1u); /* at most 0xFFFE */
 
 	return next > current ? next : current;
 }
