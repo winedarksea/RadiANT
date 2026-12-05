@@ -26,7 +26,11 @@ and bounded.**
   master #55100, 4 Hz.
 - Reference: Garmin USB-m (`usb:006`). Control: Pro Micro nRF52840
   (`EE6986854FD72803`, unchanged image). DUT: L15 DK, binary wire on COM10, log on
-  COM11. Every board on PC USB, nothing moved between legs.
+  COM11. Every board on PC USB, nothing moved between legs. **The Feather sat
+  closer to the Garmin than to the L15** (owner, after the run; distances not
+  measured). The L15's steady gap to the Garmin in every leg, the ANT-only ones
+  included, may be that distance rather than the board. The L15 still received
+  at about -46 dBm. The leg-to-leg comparison is unaffected.
 - Ambient trainer #52233 and HR strap #8265 switched **off** for all four legs.
 - Nothing bound on the L15 in any leg. Before gate1, two 3 s presses on the
   Matter image evicted the bench sims #31003 and #31001 and their endpoints.
@@ -82,7 +86,8 @@ Per window, L15 - Garmin: gate1 +0.50/+0.00, sub +0.84/+0.83, idle
 - The ANT-only vs Matter verdicts against the Garmin all read "Inconclusive"
   (the interval straddles the tool's 0.5 pp margin), in the gate legs too.
   Only the comparison between legs carries weight
-  (`bench-gates-at-current-room`).
+  (`bench-gates-at-current-room`), the more so as the Feather was nearer the
+  Garmin.
 
 ## Limits of the short run
 
