@@ -129,7 +129,13 @@ FUNC_NORETURN void ant_dongle_factory_reset(void)
 {
 	int rc;
 
-	(void)atomic_set(&wipe_started, 1);
+	/* One wipe only: the Matter fallback and a CHIP-thread pass that got
+	 * the thread-stack lock late can both arrive here. The loser parks;
+	 * the winner reboots the chip under it. */
+	if (!atomic_cas(&wipe_started, 0, 1)) {
+		k_sleep(K_FOREVER);
+		CODE_UNREACHABLE;
+	}
 	LOG_WRN("factory reset: erasing every pairing, fabric and network "
 		"setting, then rebooting");
 	ot_lock_bounded();

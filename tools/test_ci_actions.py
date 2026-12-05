@@ -204,6 +204,7 @@ class AssertKconfigMustNotBeSet(ActionHarness):
     # apps/dongle_thread, thread.conf;matter.conf: what the L15 Matter row
     # produces. Every release-list symbol but the bench poke is present.
     MATTER = "\n".join([
+        "CONFIG_RADIANT=y",
         "CONFIG_CHIP=y",
         "# CONFIG_ANT_DONGLE_BENCH_THREAD_CREDENTIALS is not set",
         "CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS=y",
@@ -214,6 +215,7 @@ class AssertKconfigMustNotBeSet(ActionHarness):
     # thread.conf;bridge.conf;bench_thread.conf: an MQTT image on the bench
     # dataset. Must be refused on three counts.
     MQTT_BENCH = "\n".join([
+        "CONFIG_RADIANT=y",
         "CONFIG_ANT_DONGLE_BENCH_THREAD_CREDENTIALS=y",
         "# CONFIG_OPENTHREAD_MANUAL_START is not set",
         "CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT=y",
@@ -297,6 +299,14 @@ class AssertKconfigMustNotBeSet(ActionHarness):
         """No OpenThread at all: nothing can start by itself."""
         rc, out = self.check("CONFIG_RADIANT_BACKEND_NRF=y\n", release="true")
         self.assertEqual(rc, 0, out)
+
+    def test_release_check_refuses_a_non_application_config(self):
+        """sysbuild's .config holds no release-list symbol, so every refusal
+        would pass as absent. The check must notice it read the wrong file."""
+        rc, out = self.check("SB_CONFIG_MATTER=y\n", release="true",
+                             accept="true")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("not an application image", out)
 
     def test_release_check_and_expect_both_run(self):
         rc, out = self.check(self.MATTER, want="CONFIG_CHIP=y\nCONFIG_BT=y",

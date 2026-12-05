@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The MQTT sink's reconnect backoff (src/mqtt_backoff.h): doubling to the cap,
-# once per attempt, and no reset at CONNACK - only after 3 publishes or 60 s
-# connected. Pure arithmetic over a struct and a clock value - native_sim is
+# once per attempt, and no reset at CONNACK - only after 60 s connected,
+# however much the session published. Pure arithmetic over a struct and a clock value - native_sim is
 # the right place.
 #
 # On Windows there is no native_sim (no host C compiler):

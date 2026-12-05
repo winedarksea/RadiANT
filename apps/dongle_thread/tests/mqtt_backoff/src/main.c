@@ -6,10 +6,10 @@
  * Covers: the interval doubles from 5 s to the 5 min cap and stays there; a
  * second arm for the same attempt neither moves the deadline nor doubles
  * again; an accepted CONNACK alone resets nothing, so a broker that drops us
- * at once keeps doubling; a session resets the interval to 5 s only after 3
- * successful publishes or 60 s connected, judged at the disconnect; publishes
- * outside a session do not count; the misconfigured-broker path goes straight
- * to the cap; the wait reported for the log lines.
+ * at once keeps doubling; a session resets the interval to 5 s only after 60 s
+ * connected, judged at the disconnect, however much it published; each CONNACK
+ * restarts that clock; the misconfigured-broker path goes straight to the cap;
+ * the wait reported for the log lines.
  */
 
 #include <stdint.h>
@@ -114,7 +114,10 @@ ZTEST(mqtt_backoff, test_connack_alone_does_not_reset)
 	zassert_equal(b.interval_ms, 160000u);
 }
 
-ZTEST(mqtt_backoff, test_three_publishes_earn_the_reset)
+/* The duplicate-client-id case: the session publishes its "online", discovery
+ * and first value within a second, then the broker drops it. Publishing proves
+ * nothing (QoS 0 succeeds at the socket), so only connected time counts. */
+ZTEST(mqtt_backoff, test_short_busy_session_keeps_doubling)
 {
 	struct mqtt_backoff b;
 	int64_t now;
@@ -122,37 +125,15 @@ ZTEST(mqtt_backoff, test_three_publishes_earn_the_reset)
 	mqtt_backoff_init(&b);
 	mqtt_backoff_arm(&b, 0);
 	(void)fail_at_deadline(&b);
-	(void)fail_at_deadline(&b);
+	(void)fail_at_deadline(&b); /* next interval 40 s */
 	now = b.next_attempt_ms;
 
 	mqtt_backoff_session_start(&b, now);
-	zassert_false(mqtt_backoff_session_proven(&b, now));
-	for (unsigned int i = 0; i < MQTT_BACKOFF_CLEAR_PUBLISHES; i++) {
-		mqtt_backoff_published(&b);
-	}
-	zassert_true(mqtt_backoff_session_proven(&b, now + 10));
-	mqtt_backoff_arm(&b, now + 10);
-	zassert_equal(b.next_attempt_ms - (now + 10), (int64_t)MQTT_BACKOFF_MIN_MS);
-	zassert_equal(b.interval_ms, 2u * MQTT_BACKOFF_MIN_MS);
+	zassert_false(mqtt_backoff_session_proven(&b, now + 5000));
+	mqtt_backoff_arm(&b, now + 5000);
+	zassert_equal(b.next_attempt_ms - (now + 5000), 40000);
+	zassert_equal(b.interval_ms, 80000u);
 	zassert_false(b.in_session);
-}
-
-ZTEST(mqtt_backoff, test_two_publishes_are_not_enough)
-{
-	struct mqtt_backoff b;
-	int64_t now;
-
-	mqtt_backoff_init(&b);
-	mqtt_backoff_arm(&b, 0);
-	(void)fail_at_deadline(&b); /* next interval 20 s */
-	now = b.next_attempt_ms;
-
-	mqtt_backoff_session_start(&b, now);
-	mqtt_backoff_published(&b);
-	mqtt_backoff_published(&b);
-	mqtt_backoff_arm(&b, now + 10);
-	zassert_equal(b.next_attempt_ms - (now + 10), 20000);
-	zassert_equal(b.interval_ms, 40000u);
 }
 
 ZTEST(mqtt_backoff, test_sixty_seconds_connected_earn_the_reset)
@@ -173,38 +154,34 @@ ZTEST(mqtt_backoff, test_sixty_seconds_connected_earn_the_reset)
 	mqtt_backoff_arm(&c, now + MQTT_BACKOFF_CLEAR_CONNECTED_MS - 1);
 	zassert_equal(c.next_attempt_ms - (now + MQTT_BACKOFF_CLEAR_CONNECTED_MS - 1), 40000);
 
-	/* Exactly 60 s, no publishes: back to the minimum. */
+	/* Exactly 60 s: back to the minimum. */
 	mqtt_backoff_arm(&b, now + MQTT_BACKOFF_CLEAR_CONNECTED_MS);
 	zassert_equal(b.next_attempt_ms - (now + MQTT_BACKOFF_CLEAR_CONNECTED_MS),
 		      (int64_t)MQTT_BACKOFF_MIN_MS);
 	zassert_equal(b.interval_ms, 2u * MQTT_BACKOFF_MIN_MS);
 }
 
-ZTEST(mqtt_backoff, test_publishes_outside_a_session_do_not_count)
+/* Each CONNACK restarts the clock: connected time never adds up across
+ * sessions, and none counts with no session open. */
+ZTEST(mqtt_backoff, test_session_start_restarts_the_clock)
 {
 	struct mqtt_backoff b;
 	int64_t now;
 
 	mqtt_backoff_init(&b);
+	zassert_false(mqtt_backoff_session_proven(&b, 1000000));
 	mqtt_backoff_arm(&b, 0);
 	(void)fail_at_deadline(&b); /* next interval 20 s */
 	now = b.next_attempt_ms;
 
-	for (unsigned int i = 0; i < 10u; i++) {
-		mqtt_backoff_published(&b);
-	}
-	zassert_equal(b.session_publishes, 0u);
 	mqtt_backoff_session_start(&b, now);
-	mqtt_backoff_published(&b);
-	mqtt_backoff_arm(&b, now + 10);
-	zassert_equal(b.next_attempt_ms - (now + 10), 20000);
+	mqtt_backoff_arm(&b, now + 40000); /* 40 s: not enough */
+	zassert_equal(b.next_attempt_ms - (now + 40000), 20000);
 
-	/* The ended session's count does not carry into the next one. */
 	now = b.next_attempt_ms;
 	mqtt_backoff_session_start(&b, now);
-	mqtt_backoff_published(&b);
-	mqtt_backoff_published(&b);
-	zassert_false(mqtt_backoff_session_proven(&b, now + 10));
+	zassert_false(mqtt_backoff_session_proven(&b, now + MQTT_BACKOFF_CLEAR_CONNECTED_MS - 1));
+	zassert_true(mqtt_backoff_session_proven(&b, now + MQTT_BACKOFF_CLEAR_CONNECTED_MS));
 }
 
 /* After a reset, a failed reconnect doubles again from the minimum. */
@@ -241,9 +218,6 @@ ZTEST(mqtt_backoff, test_ignored_arm_still_closes_the_session)
 	mqtt_backoff_init(&b);
 	mqtt_backoff_arm(&b, 0);
 	mqtt_backoff_session_start(&b, 10);
-	for (unsigned int i = 0; i < MQTT_BACKOFF_CLEAR_PUBLISHES; i++) {
-		mqtt_backoff_published(&b);
-	}
 	mqtt_backoff_arm(&b, 20); /* deadline 5000 still ahead: ignored */
 	zassert_false(b.in_session);
 	zassert_equal(b.next_attempt_ms, (int64_t)MQTT_BACKOFF_MIN_MS);

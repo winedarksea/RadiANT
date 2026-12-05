@@ -15,15 +15,21 @@
  * drops us at once - two units sharing a client id, a broker that refuses our
  * first publish - would otherwise be reconnected every 5 s for good, because
  * each CONNACK reset what the disconnect had doubled. A session has to EARN
- * the reset: MQTT_BACKOFF_CLEAR_PUBLISHES successful publishes, or
- * MQTT_BACKOFF_CLEAR_CONNECTED_MS connected. A disconnect before either keeps
- * doubling.
+ * the reset by staying connected MQTT_BACKOFF_CLEAR_CONNECTED_MS. A disconnect
+ * before that keeps doubling.
+ *
+ * NOT BY COUNTING PUBLISHES. An earlier draft also cleared after 3 successful
+ * publishes. A QoS 0 mqtt_publish() succeeds once the bytes are in the socket,
+ * and the session opens with "online", then a discovery config, availability
+ * and the value for the first sample: four "successes" within a second of the
+ * CONNACK, before a duplicate client id or a broker that stopped reading has
+ * dropped us. Connected time is the only signal those cases cannot fake.
  *
  * The test is made at the disconnect, not on a timer: the interval only
  * matters when the next deadline is set, so mqtt_backoff_arm() asks whether
  * the session that just ended earned the reset, and starts the new deadline
- * from the minimum if it did. That is the same outcome as clearing at the
- * third publish or at 60 s, with nothing to tick.
+ * from the minimum if it did. That is the same outcome as clearing at 60 s,
+ * with nothing to tick.
  *
  * Caller serialises every call (mqtt_sink.c: `lock`, or keepalive_connect()'s
  * blocking phase, where no other thread touches the sink).
@@ -37,9 +43,8 @@
 
 #define MQTT_BACKOFF_MIN_MS 5000u
 #define MQTT_BACKOFF_MAX_MS 300000u
-/* A session that has published this many times, or stayed connected this
- * long, is healthy: its disconnect starts again from MQTT_BACKOFF_MIN_MS. */
-#define MQTT_BACKOFF_CLEAR_PUBLISHES 3u
+/* A session that stayed connected this long is healthy: its disconnect starts
+ * again from MQTT_BACKOFF_MIN_MS. */
 #define MQTT_BACKOFF_CLEAR_CONNECTED_MS 60000
 
 struct mqtt_backoff {
@@ -50,8 +55,6 @@ struct mqtt_backoff {
 	/* A session is open: CONNACK accepted and no disconnect since. */
 	bool in_session;
 	int64_t session_start_ms;
-	/* Successful publishes in the open session, saturating. */
-	uint32_t session_publishes;
 };
 
 static inline void mqtt_backoff_init(struct mqtt_backoff *b)
@@ -60,7 +63,6 @@ static inline void mqtt_backoff_init(struct mqtt_backoff *b)
 	b->interval_ms = MQTT_BACKOFF_MIN_MS;
 	b->in_session = false;
 	b->session_start_ms = 0;
-	b->session_publishes = 0u;
 }
 
 /* May a connect be attempted at `now`? */
@@ -74,23 +76,12 @@ static inline void mqtt_backoff_session_start(struct mqtt_backoff *b, int64_t no
 {
 	b->in_session = true;
 	b->session_start_ms = now;
-	b->session_publishes = 0u;
-}
-
-/* A publish on the open session succeeded. Outside a session it counts for
- * nothing. */
-static inline void mqtt_backoff_published(struct mqtt_backoff *b)
-{
-	if (b->in_session && b->session_publishes < UINT32_MAX) {
-		b->session_publishes++;
-	}
 }
 
 /* Has the open session earned the reset at `now`? False with no session. */
 static inline bool mqtt_backoff_session_proven(const struct mqtt_backoff *b, int64_t now)
 {
-	return b->in_session && (b->session_publishes >= MQTT_BACKOFF_CLEAR_PUBLISHES ||
-				 now - b->session_start_ms >= MQTT_BACKOFF_CLEAR_CONNECTED_MS);
+	return b->in_session && now - b->session_start_ms >= MQTT_BACKOFF_CLEAR_CONNECTED_MS;
 }
 
 /*
@@ -105,7 +96,6 @@ static inline void mqtt_backoff_arm(struct mqtt_backoff *b, int64_t now)
 	const bool proven = mqtt_backoff_session_proven(b, now);
 
 	b->in_session = false;
-	b->session_publishes = 0u;
 
 	if (b->next_attempt_ms > now) {
 		return;

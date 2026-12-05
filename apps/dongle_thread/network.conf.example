@@ -10,10 +10,11 @@
 # network.conf must come LAST in that list: each fragment overrides the ones
 # before it, and thread.conf carries the bench network's dataset.
 #
-# The values below are placeholders and do not work. The network key is all
-# zeros on purpose: CMakeLists.txt refuses it (and the well-known bench key
-# 00:11:...:ff, and an empty key), so a copy that was never filled in stops at
-# configure time instead of producing an image that cannot attach.
+# The values below are placeholders and do not work. The network key and the
+# extended PAN ID are all zeros on purpose: CMakeLists.txt refuses both (and
+# the well-known bench key 00:11:...:ff, and an empty key), so a copy that was
+# never filled in, or only half filled in, stops at configure time instead of
+# producing an image that cannot attach.
 #
 # -- Getting your dataset from the border router ------------------------------
 #

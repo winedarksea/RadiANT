@@ -90,6 +90,16 @@ if(CONFIG_OPENTHREAD AND NOT CONFIG_OPENTHREAD_MANUAL_START AND
       "For thread.conf's bench network only: put bench_thread.conf last "
       "instead. Such an image warns at boot and the release check refuses it.")
   endif()
+  # The example's other placeholder: a copy with only the key filled in would
+  # configure and then never attach.
+  string(TOLOWER "${CONFIG_OPENTHREAD_XPANID}" _ot_xpanid)
+  string(REGEX REPLACE "[^0-9a-f]" "" _ot_xpanid "${_ot_xpanid}")
+  if(_ot_xpanid STREQUAL "0000000000000000")
+    message(FATAL_ERROR
+      "CONFIG_OPENTHREAD_XPANID is network.conf.example's all-zero placeholder. "
+      "Fill in your network's extended PAN ID (ot-ctl dataset extpanid on "
+      "your border router).")
+  endif()
 endif()
 
 target_sources(app PRIVATE src/main.c)

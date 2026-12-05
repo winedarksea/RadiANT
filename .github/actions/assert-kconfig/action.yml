@@ -233,6 +233,16 @@ runs:
           return 1
         }
 
+        # A refusal passes when its symbol is absent, so the release check is
+        # only as good as the file it reads. The fallback above can land on
+        # sysbuild's or mcuboot's .config, where every release-list symbol is
+        # absent and every refusal would print "ok". Require a line only this
+        # repository's application images write.
+        if [[ "${RELEASE_CHECK}" == "true" ]] && ! grep -qE '^CONFIG_RADIANT[A-Z0-9_]*=' "${cfg}"; then
+          echo "::error::release-check read ${cfg}, which has no CONFIG_RADIANT* line - not an application image (sysbuild or mcuboot?). Pass path-filter."
+          rc=1
+        fi
+
         while IFS= read -r refuse; do
           # Trim, so the list can be indented however a workflow likes.
           refuse="${refuse#"${refuse%%[![:space:]]*}"}"

@@ -958,22 +958,20 @@ group.
   do not key security-relevant automations on these entities.
   *2026-12-04:* done: `radiant-security.md` §6, `radiant-bridge.md` §10.1c
   with a pointer from §13, and a warning in `apps/dongle_thread/README.md`.
-- [ ] **MQTT backoff resets on every CONNACK.** `clear_backoff()`
+- [x] **MQTT backoff resets on every CONNACK.** `clear_backoff()`
   (`mqtt_sink.c` ~:675) runs before the session has done anything, so a peer
   that accepts and then stops reading costs the drain thread a 3 s blocked
   send every few seconds. Fix: clear only after a minimum session time or N
   successful publishes.
   *2026-12-04:* done as planned. The policy is in `src/mqtt_backoff.h`
   (native_sim suite `tests/mqtt_backoff`): no reset at CONNACK, then a reset
-  after 3 successful publishes or 60 s connected, judged at the disconnect.
-  **Owner call, still open:** the 3-publish arm does not cover this item's
-  own case. A QoS 0 publish "succeeds" once it is in the TCP send buffer, so
-  a peer that stops reading still sees the first few publishes succeed. The
-  same holds for a duplicate-client-id kick: each session publishes "online"
-  and a discovery burst within a second. Either session then earns the
-  reset, and the 5 s cycle remains. The 60 s arm alone would cover both.
-  Options: drop the publish arm (time only), or count only acknowledged
-  publishes (PUBACK, which would need QoS 1).
+  only after 60 s connected, judged at the disconnect. The plan also had a
+  "3 successful publishes" arm; it was dropped at integration because it did
+  not cover this item's own case. A QoS 0 publish "succeeds" once it is in
+  the TCP send buffer, and each session sends "online", discovery,
+  availability and a value within a second, so a peer that stops reading, or
+  a duplicate-client-id kick, still earned the reset and kept the 5 s cycle.
+  Counting PUBACKs (QoS 1) would be the other fix; not needed.
 - [ ] **Release provenance.** Add `actions/attest-build-provenance` in
   `publish` only, which covers the "attacker who can write to the release"
   case `SECURITY.md` lists as unaddressed, and a `github-actions` dependabot
