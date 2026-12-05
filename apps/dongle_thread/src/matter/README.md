@@ -171,20 +171,39 @@ its slot and overwrite the record. Now:
   writes only that. It starts as the loaded list, cleaned of out-of-range and
   repeated indexes (written back once if anything was dropped). It gains an
   index when a new record is stored and loses one only when a record is
-  removed. It keeps creation order, which orphan collection relies on.
-- **A skipped record keeps its entry and its slot.** It stays an unclaimed
-  restored entry with no live endpoint. Its slot is reserved, so no new
-  endpoint can take it. If the record was readable, the entry keeps its
-  UniqueID, type and endpoint id. If not, the UniqueID is empty and no
-  adoption, purge or duplicate check can match it.
+  removed. It keeps creation order, which orphan collection relies on. A
+  record written later (a rename) whose index is not listed is listed then.
+- **A list that does not read is not an empty list.**
+  `BridgeStorageManager::LoadBridgedDevicesList()` (a RadiANT addition) asks
+  `NonSecureHasEntry()` after a failed load, as `LoadEndpointHighWater()`
+  does. If `br/brd_cnt` or `br/brd_ids` is present but unreadable, the bridge
+  holds list writes and new endpoints, logs one error, and reads the list
+  again about once a minute. When it loads, the normal restore runs then. A
+  fresh store (no count key), an emptied one (count 0) or a count with no
+  `brd_ids` key never holds (`StoredIndexes::Classify()`).
+- **A skipped record keeps its entry, its slot and its id.** It stays an
+  unclaimed restored entry with no live endpoint. Its slot is reserved, so no
+  new endpoint can take it. If the record was readable, the entry keeps its
+  UniqueID, type and endpoint id, and `BridgeManager::NoteEndpointId()` (a
+  RadiANT addition to `bridge_manager.{h,cpp}`) raises the next-id counter
+  past that id. At boot the restore's write-back then stores a mark that
+  covers it, even on a store with no mark key. After boot a raise is written
+  at once, never lower (`EndpointHighWater::NeedsRaiseWrite()`). If the record
+  was not readable, the UniqueID is empty and no adoption, purge or duplicate
+  check can match it.
 - **It comes back without a reboot.** When its sensor is heard, the flush
   re-reads the record and adds it again at its own slot and endpoint id, then
-  adoption runs as usual. This is one attempt per pass. After
-  `RebuildPolicy::kMaxRebuildTries` (5) failures the record is retired and
-  the sensor gets a new endpoint id (logged as a warning). Unreadable records
-  are read again about once a minute, with no limit. If the sensor was heard
-  while its record was unreadable, it already has a new endpoint, so the old
-  record is retired as a duplicate as soon as it reads.
+  adoption runs as usual. Attempts are spaced 2, 4, 8 and 16 s apart
+  (`RebuildPolicy::BackoffMs()`). After `RebuildPolicy::kMaxRebuildTries` (5)
+  failures, about 30 s after the first, the record is retired and the sensor
+  gets a new endpoint id (logged as a warning). If the record at that index
+  turns out to describe a different endpoint, the entry takes that identity
+  instead and is not counted as a failure, so no retirement can delete a
+  record that is not its own. Unreadable records are read again about once a
+  minute, with no limit. One that reads is retired at once if it has no
+  UniqueID, if a row already has a live endpoint with its UniqueID (the
+  sensor was heard while the record was unreadable), if it is a disabled rule
+  output, or if its sensor is not bound (`RebuildPolicy::DecideReread()`).
 - **Only a retirement deletes it.** Skipped records are counted as in use
   when the bridge decides whether it is full. They are collected oldest-first
   with the other unclaimed entries when a slot is needed. The eviction purge,
