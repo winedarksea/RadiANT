@@ -325,6 +325,25 @@ class AssertKconfigMustNotBeSet(ActionHarness):
                 self.assertEqual(rc, 1, out)
                 self.assertIn("CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE", out)
 
+    def test_restore_fault_off_or_absent_passes(self):
+        """Absent (an older tree) and -1 (the default) both ship."""
+        for cfg in (self.MATTER,
+                    self.MATTER
+                    + "CONFIG_ANT_DONGLE_MATTER_TEST_FAIL_RESTORE_INDEX=-1\n"):
+            with self.subTest(cfg=cfg):
+                rc, out = self.check(cfg, release="true", accept="true")
+                self.assertEqual(rc, 0, out)
+
+    def test_restore_fault_on_is_refused_whatever_the_index(self):
+        for index in ("0", "3", "15"):
+            with self.subTest(index=index):
+                rc, out = self.check(
+                    self.MATTER
+                    + f"CONFIG_ANT_DONGLE_MATTER_TEST_FAIL_RESTORE_INDEX={index}\n",
+                    release="true", accept="true")
+                self.assertEqual(rc, 1, out)
+                self.assertIn("CONFIG_ANT_DONGLE_MATTER_TEST_FAIL_RESTORE_INDEX", out)
+
     def test_a_thread_less_image_passes(self):
         """No OpenThread at all: nothing can start by itself."""
         rc, out = self.check("CONFIG_RADIANT_BACKEND_NRF=y\n", release="true")
