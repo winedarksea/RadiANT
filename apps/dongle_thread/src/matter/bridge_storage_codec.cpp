@@ -178,6 +178,11 @@ bool MayAllocate(const Mark &mark)
 	return mark.known;
 }
 
+bool NeedsRaiseWrite(const Mark &mark, uint16_t before, uint16_t after)
+{
+	return mark.known && after != before && after > mark.persisted;
+}
+
 } /* namespace EndpointHighWater */
 
 namespace ProviderSlots
