@@ -254,6 +254,36 @@ class AssertKconfigMustNotBeSet(ActionHarness):
         self.assertIn(
             "ok: CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT=n", out)
 
+    # Review 2026-12-04: CHIP picks the example DAC from its own choice; an
+    # image with factory data off and our marker unset is still a test-DAC
+    # image, and the check must not rely on the marker alone.
+    NO_FACTORY_DATA_NO_MARKER = "\n".join([
+        "CONFIG_RADIANT=y",
+        "CONFIG_CHIP=y",
+        "CONFIG_CHIP_FACTORY_DATA_NONE=y",
+        "# CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS is not set",
+        "CONFIG_OPENTHREAD_MANUAL_START=y",
+    ]) + "\n"
+
+    def test_factory_data_off_is_refused_without_the_marker(self):
+        rc, out = self.check(self.NO_FACTORY_DATA_NO_MARKER, release="true")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("must not have CONFIG_CHIP_FACTORY_DATA_NONE", out)
+
+    def test_factory_data_off_passes_with_the_opt_in(self):
+        rc, out = self.check(self.NO_FACTORY_DATA_NO_MARKER, release="true",
+                             accept="true")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("accepted: CONFIG_CHIP_FACTORY_DATA_NONE=y", out)
+
+    def test_generated_default_certs_are_refused(self):
+        cfg = "\n".join(["CONFIG_RADIANT=y", "CONFIG_CHIP=y",
+                         "CONFIG_CHIP_FACTORY_DATA=y",
+                         "CONFIG_CHIP_FACTORY_DATA_USE_DEFAULT_CERTS=y"]) + "\n"
+        rc, out = self.check(cfg, release="true")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("CONFIG_CHIP_FACTORY_DATA_USE_DEFAULT_CERTS", out)
+
     def test_bench_mqtt_image_is_refused_on_every_count(self):
         """The opt-in covers the test DAC only, never the bench dataset."""
         rc, out = self.check(self.MQTT_BENCH, release="true", accept="true")

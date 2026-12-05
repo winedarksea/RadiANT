@@ -289,9 +289,12 @@ class CompatVerifier:
         #   reconstructed from (_t2_expected()). Only a VERIFIED window moves
         #   it, so a forged or incomplete page cannot steer it.
         # - last_window_index, every non-replay tag page: an observation for
-        #   the loss count, never trusted for anything else.
+        #   the loss count and, until the first window verifies, a second
+        #   reconstruction candidate (_feed_tier2()) whose tag must match
+        #   before it counts. After the lock it is trusted for nothing else.
         self.t2_floor: int | None = None
         self.t2_next = 0
+        self.t2_last_seen_t: float | None = None
         # The open Tier II window's covered messages, kept only with a window
         # configured and never more than N-1+COMPAT_WIN_EXTRA of them; past
         # that the window is over-long (rx_absorb()'s rx_overflow).
@@ -479,18 +482,21 @@ class CompatVerifier:
     def _t2_expected(self, t: float) -> int:
         """The window index a tag page at `t` is expected to carry: the one
         after the last VERIFIED window, plus the windows the time since then
-        holds. The host's stand-in for rx_tier2()'s msg_index(c, t_sync) / n,
+        holds (_t2_ahead()). The host's stand-in for rx_tier2()'s msg_index(c, t_sync) / n,
         which it cannot compute without the sensor's anchored clock. Without
         the time term an outage of 128 windows or more (about 4 min at N = 8,
         4 Hz) would lose the lock for good. Late windows (+1 or +2 messages a
         121-message cycle) drift it far less than the +-128 the low byte
         resolves."""
-        if (self.t2_last_ok_t is None or not self.window
-                or not self.period_s):
-            return self.t2_next
-        elapsed = round((t - self.t2_last_ok_t)
-                        / (self.window * self.period_s))
-        return self.t2_next + max(0, elapsed - 1)
+        return self._t2_ahead(self.t2_next, self.t2_last_ok_t, t)
+
+    def _t2_ahead(self, nxt: int, since: float | None, t: float) -> int:
+        """`nxt`, the window after one heard at `since`, moved on by the
+        windows the time from `since` to `t` holds."""
+        if since is None or not self.window or not self.period_s:
+            return nxt
+        elapsed = round((t - since) / (self.window * self.period_s))
+        return nxt + max(0, elapsed - 1)
 
     def _feed_tier2(self, payload: bytes, t: float = 0.0) -> str:
         got = ap.decode_compat_attest_tier2(payload)
@@ -507,9 +513,28 @@ class CompatVerifier:
         # then every one of them fails, which looks exactly like an attack;
         # let a rejected page move the baseline and one forged low byte does
         # the same.
-        low, high = rc.resolve_counter(self._t2_expected(t),
-                                       got["window_index"])
-        index = low | (high << 16)
+        def full(expected: int) -> int:
+            low, high = rc.resolve_counter(expected, got["window_index"])
+            return low | (high << 16)
+
+        index = full(self._t2_expected(t))
+        # Before ANY window has verified there is no verified baseline, only
+        # the first-contact seed 0, which a capture that starts past window
+        # 128 has already left behind: an incomplete window 255 and then
+        # genuine window 256 would resolve to 0, fail, and - the seed moving
+        # only on a verified window - every window after would fail too
+        # (review 2026-12-04). So until the lock, the window after the last
+        # one OBSERVED is the first candidate and the seed the second; only a
+        # matching tag picks one, so neither an unverified page nor the seed
+        # is trusted. After the lock this path is closed, and a forged or
+        # incomplete page steers nothing, as before.
+        candidates = [index]
+        if self.t2_floor is None and self.last_window_index is not None:
+            observed = full(self._t2_ahead(self.last_window_index + 1,
+                                           self.t2_last_seen_t, t))
+            if observed != index:
+                candidates.insert(0, observed)
+                index = observed
         if self.t2_floor is not None and index <= self.t2_floor:
             # A window already verified: refused before the tag, as the
             # firmware does, and counted apart from a forgery.
@@ -521,6 +546,7 @@ class CompatVerifier:
             if missing > 0:
                 self.tier2[ATTEST_LOST] += missing
         self.last_window_index = index
+        self.t2_last_seen_t = t
 
         if self.window is None:
             self.tier2["unconfigured"] += 1
@@ -539,15 +565,23 @@ class CompatVerifier:
 
         # Under the epoch Tier I's wraps have reached: rx_tier2() tags under
         # c->epoch, which the same counter wraps advance.
-        expected = rc.compat_tier2_tag(self.k_auth, self.epoch_now,
-                                       self.devnum, index, covered, late=True)
-        if expected == got["tag"]:
-            self.t2_floor = index
-            self.t2_next = index + 1
-            self.tier2[ATTEST_VERIFIED] += 1
-            return ATTEST_VERIFIED
-        self.tier2[ATTEST_UNVERIFIED] += 1
-        return ATTEST_UNVERIFIED
+        for index in candidates:
+            expected = rc.compat_tier2_tag(self.k_auth, self.epoch_now,
+                                           self.devnum, index, covered,
+                                           late=True)
+            if expected == got["tag"]:
+                break
+        else:
+            self.tier2[ATTEST_UNVERIFIED] += 1
+            return ATTEST_UNVERIFIED
+        if index != self.last_window_index:
+            # The seed matched where the observation was the guess: the loss
+            # count followed the wrong one, so it is re-based on the right one.
+            self.last_window_index = index
+        self.t2_floor = index
+        self.t2_next = index + 1
+        self.tier2[ATTEST_VERIFIED] += 1
+        return ATTEST_VERIFIED
 
     # -- results ----------------------------------------------------------
 

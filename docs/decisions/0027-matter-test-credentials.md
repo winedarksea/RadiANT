@@ -26,11 +26,14 @@ shown on a display. This release has neither.
 **The hobby release accepts the test DAC and the default passcode, on
 purpose.** The choice is made visible rather than hidden:
 
-- `CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS=y`, set in `matter.conf` beside
-  `CHIP_FACTORY_DATA_NONE`, marks every image that has them;
+- `CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS=y` marks every image that has
+  them. It is derived from `CHIP_FACTORY_DATA_NONE` (`def_bool`), not set by a
+  fragment, so it cannot be left off;
 - the image warns on every boot: "test DAC and default passcode";
 - the release check (`.github/actions/assert-kconfig`, `release-check: "true"`)
-  refuses an image with that symbol unless the row says
+  refuses an image with that symbol, or with `CHIP_FACTORY_DATA_NONE=y` or
+  `CHIP_FACTORY_DATA_USE_DEFAULT_CERTS=y` (the CHIP choices behind it, checked
+  directly so the check does not trust the derivation), unless the row says
   `accept_test_matter_credentials: "true"`, with a comment pointing here. A row
   cannot inherit the acceptance by accident;
 - `apps/dongle_thread/README.md` tells the user.
