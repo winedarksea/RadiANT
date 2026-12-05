@@ -100,6 +100,28 @@ public:
 		return CHIP_NO_ERROR;
 	}
 
+	/* RadiANT (2026-12-05): storage slots held for records the boot could not
+	 * restore. The automatic allocation in AddSingleDevice() skips a reserved
+	 * index, so a new endpoint cannot take the slot (and so overwrite the
+	 * record) of one that is only waiting to come back. The explicit-index
+	 * add ignores reservations - it is how a reserved record is restored - and
+	 * the caller releases the index once that add has succeeded, or when it
+	 * retires the record. See ant_bridge.cpp and src/matter/README.md. */
+	void ReserveIndex(uint8_t index)
+	{
+		if (index < kMaxBridgedDevices) {
+			mReserved |= (1u << index);
+		}
+	}
+	void ReleaseIndex(uint8_t index)
+	{
+		if (index < kMaxBridgedDevices) {
+			mReserved &= ~(1u << index);
+		}
+	}
+	bool IsReserved(uint8_t index) const { return index < kMaxBridgedDevices && (mReserved & (1u << index)) != 0; }
+	uint8_t ReservedCount() const { return static_cast<uint8_t>(__builtin_popcount(mReserved)); }
+
 	/**
 	 * @brief Get the data provider stored on the specified endpoint.
 	 *
@@ -260,6 +282,9 @@ private:
 	uint16_t mNumberOfProviders{ 0 };
 	uint8_t mDevicesIndexes[BridgeManager::kMaxBridgedDevices] = { 0 };
 	uint8_t mDevicesIndexesCounter;
+	/* RadiANT: the reserved slots, one bit per index (ReserveIndex()). */
+	uint32_t mReserved = 0;
+	static_assert(kMaxBridgedDevices <= 32, "mReserved has one bit per bridged device index");
 
 	chip::EndpointId mFirstDynamicEndpointId;
 	chip::EndpointId mCurrentDynamicEndpointId;

@@ -330,7 +330,10 @@ CHIP_ERROR BridgeManager::AddSingleDevice(MatterBridgedDevice *device, BridgedDe
 	} else {
 		while (index < kMaxBridgedDevices) {
 			/* Find the first empty index in the bridged devices list */
-			if (!mDevicesMap.Contains(index)) {
+			/* RadiANT (2026-12-05): and not reserved for a stored record
+			 * the boot could not restore (ReserveIndex()), whose slot this
+			 * device would otherwise take and overwrite. */
+			if (!mDevicesMap.Contains(index) && !IsReserved(index)) {
 				if (mDevicesMap.Insert(index, std::move(pair))) {
 					RadiantMatter::ProviderSlots::Inserted(mNumberOfProviders, isNewProvider);
 					/* Assign the free endpoint ID. */
