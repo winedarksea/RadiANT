@@ -968,6 +968,11 @@ the records but does not erase them: on NVS the old `K_dev` stays in flash
 until garbage collection reclaims its sector, so a flash dump after a wipe
 can still recover it. For "I am selling this", the product must also erase
 the storage partition, which takes Bluetooth bonds and Matter fabrics too.
+Clearing the store is not erasing it either: on nRF54L RRAM, `zms_clear()`
+writes fresh sector headers and leaves the old records in place. The
+`apps/dongle_thread` bridge's factory reset (hold `sw0` for 30 s,
+`src/factory_reset.h`) clears the store and then erases the whole partition,
+so its pairings, fabrics and Thread credentials do not survive in a dump.
 
 ### Tier 2 — re-roll at every power-up. Opt-in, off by default, RadiANT device types only
 

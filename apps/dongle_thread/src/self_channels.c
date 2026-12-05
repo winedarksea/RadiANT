@@ -36,7 +36,8 @@
  * CONFIG_ANT_DONGLE_PAIRING_LONG_PRESS_MS EVICTS the most recently bound
  * sensor even while it transmits, keeps it from binding again for the rest of
  * that window, and restarts the window; each further long press walks back
- * one bind.
+ * one bind. Held for CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS (30 s), it
+ * wipes the settings partition and reboots (src/factory_reset.h).
  *
  * PAIRINGS SURVIVE A REBOOT (src/binding_store.h). A bind saves a record; at
  * boot the newest records are restored and their channels come up PINNED with
@@ -323,6 +324,78 @@ static struct gpio_callback pair_cb;
 
 static struct k_work_delayable long_press_work;
 
+#if defined(CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS)
+#include "factory_reset.h"
+#include "factory_reset_hold.h"
+
+BUILD_ASSERT(CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS >
+		     CONFIG_ANT_DONGLE_PAIRING_LONG_PRESS_MS,
+	     "The factory reset hold must be longer than the long press, or "
+	     "the long press could never be used without wiping.");
+
+/*
+ * THE FACTORY RESET HOLD (CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS, 30 s).
+ * A second work item beside long_press_work, on the same edge. The press
+ * edge stamps press_edge_ms and puts factory_reset_work at the first
+ * checkpoint; each run samples the pin and either stops (released), logs the
+ * countdown and moves to the next checkpoint, or resets. Every decision is
+ * factory_reset_hold_step() (src/factory_reset_hold.h, which says why
+ * press-release-press cannot add up to a reset); this is the I/O.
+ *
+ * The 3 s long press fires on the way, as on any hold: it evicts the newest
+ * pairing and restarts the window. Harmless, since the wipe follows.
+ */
+static struct k_work_delayable factory_reset_work;
+
+/* k_uptime_get_32() at the latest press edge. Written by the ISR. */
+static atomic_t press_edge_ms;
+
+static void factory_reset_fn(struct k_work *work)
+{
+	/* Only this handler reads or writes it, on the system work queue. */
+	static bool countdown_logged;
+	struct factory_reset_hold_step s;
+	bool held;
+	uint32_t edge;
+
+	ARG_UNUSED(work);
+
+	/* Pin, then stamp, then clock: see factory_reset_hold_step(). */
+	held = gpio_pin_get_dt(&pair_button) > 0;
+	edge = (uint32_t)atomic_get(&press_edge_ms);
+	s = factory_reset_hold_step(k_uptime_get_32() - edge, held,
+				    CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS);
+
+	switch (s.action) {
+	case FACTORY_RESET_HOLD_WAIT:
+		/* A re-press between two samples shows as the countdown
+		 * starting again from the top at its first checkpoint. */
+		if (s.warn) {
+			countdown_logged = true;
+			LOG_WRN("sw0 held: factory reset in %u s - release to "
+				"cancel", (unsigned int)s.remaining_s);
+		}
+		/* Not k_work_reschedule(): if the ISR moved the item while
+		 * this ran, its schedule is the newer one and this is a
+		 * no-op. Recomputing from the stamp covers the rest. */
+		(void)k_work_schedule(&factory_reset_work, K_MSEC(s.next_ms));
+		break;
+	case FACTORY_RESET_HOLD_RESET:
+		LOG_WRN("sw0 held %u s: FACTORY RESET",
+			(unsigned int)(CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS /
+				       1000));
+		ant_dongle_factory_reset_request();
+		break;
+	default:
+		if (countdown_logged) {
+			countdown_logged = false;
+			LOG_INF("sw0 released: factory reset cancelled");
+		}
+		break;
+	}
+}
+#endif /* CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS */
+
 /*
  * The long press, CONFIG_ANT_DONGLE_PAIRING_LONG_PRESS_MS after the press
  * edge. Runs on the system work queue, never in the ISR. It acts if the button
@@ -358,6 +431,13 @@ static void pair_pressed(const struct device *dev, struct gpio_callback *cb,
 	(void)atomic_set(&window_until, window_deadline());
 	(void)k_work_reschedule(&long_press_work,
 				K_MSEC(CONFIG_ANT_DONGLE_PAIRING_LONG_PRESS_MS));
+#if defined(CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS)
+	/* Stamp first, so a run the reschedule triggers reads this edge.
+	 * Every press edge, a bounce included, restarts the count. */
+	(void)atomic_set(&press_edge_ms, (atomic_val_t)k_uptime_get_32());
+	(void)k_work_reschedule(&factory_reset_work,
+				K_MSEC(FACTORY_RESET_HOLD_FIRST_MS));
+#endif
 }
 
 static void button_init(void)
@@ -371,6 +451,9 @@ static void button_init(void)
 	}
 
 	k_work_init_delayable(&long_press_work, long_press_fn);
+#if defined(CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS)
+	k_work_init_delayable(&factory_reset_work, factory_reset_fn);
+#endif
 
 	rc = gpio_pin_configure_dt(&pair_button, GPIO_INPUT);
 	if (rc == 0) {
@@ -387,6 +470,11 @@ static void button_init(void)
 	(void)gpio_add_callback(pair_button.port, &pair_cb);
 	LOG_INF("pairing button ready (hold %d ms to evict the newest paired "
 		"sensor)", CONFIG_ANT_DONGLE_PAIRING_LONG_PRESS_MS);
+#if defined(CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS)
+	LOG_INF("hold sw0 %d s to erase every pairing, fabric and network "
+		"setting (factory reset)",
+		CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS / 1000);
+#endif
 }
 #else
 static void button_init(void)
