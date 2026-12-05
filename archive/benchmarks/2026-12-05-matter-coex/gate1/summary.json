@@ -1,0 +1,344 @@
+{
+  "rig": "2026-12-05-coex",
+  "reference": "Garmin",
+  "generated": "2026-12-05T19:55:24.191390+00:00",
+  "identity": null,
+  "rounds": [
+    {
+      "round": "T",
+      "transmitters": [
+        "Feather"
+      ],
+      "receivers": [
+        "Garmin",
+        "ProMicro",
+        "L15"
+      ],
+      "metrics": {
+        "loss": {
+          "Garmin": [
+            0.5008347245409015,
+            0.33222591362126247
+          ],
+          "ProMicro": [
+            0.0,
+            0.16611295681063123
+          ],
+          "L15": [
+            1.0033444816053512,
+            0.3333333333333333
+          ]
+        }
+      },
+      "verdicts": [
+        {
+          "round": "T",
+          "metric": "loss",
+          "receiver": "ProMicro",
+          "verdict": "Equal",
+          "detail": "0.08 % [0.01, 0.47] vs reference 0.42 % [0.18, 0.97]",
+          "windows": 2,
+          "gap_spread_pp": 0.3347217677302703
+        },
+        {
+          "round": "T",
+          "metric": "loss",
+          "receiver": "L15",
+          "verdict": "Inconclusive",
+          "detail": "0.67 % [0.34, 1.31] vs reference 0.42 % [0.18, 0.97]; the interval straddles the 0.5 pp margin",
+          "windows": 2,
+          "gap_spread_pp": 0.5014023373523788
+        }
+      ],
+      "warnings": []
+    }
+  ],
+  "usb": null,
+  "verdicts": [
+    {
+      "round": "T",
+      "metric": "loss",
+      "receiver": "ProMicro",
+      "verdict": "Equal",
+      "detail": "0.08 % [0.01, 0.47] vs reference 0.42 % [0.18, 0.97]",
+      "windows": 2,
+      "gap_spread_pp": 0.3347217677302703
+    },
+    {
+      "round": "T",
+      "metric": "loss",
+      "receiver": "L15",
+      "verdict": "Inconclusive",
+      "detail": "0.67 % [0.34, 1.31] vs reference 0.42 % [0.18, 0.97]; the interval straddles the 0.5 pp margin",
+      "windows": 2,
+      "gap_spread_pp": 0.5014023373523788
+    }
+  ],
+  "tally": {
+    "Equal": 1,
+    "Inconclusive": 1
+  },
+  "rules": {
+    "loss": "Wilson 95 % CI on exact loss. Equal: RadiANT upper CI <= reference point + 0.5 pp. Better: RadiANT upper CI < reference lower CI. Worse: RadiANT lower CI > reference point + 0.5 pp.",
+    "acquire": "Median time to first packet over the cycles. Equal: <= reference median + 0.25 s. Better: lower median AND RadiANT Q3 < reference Q1. Worse: > reference median + 0.25 s.",
+    "ladder": "5 %-loss TX power. Equal: within 1 dB (the ab_gates repeatability limit). Better: more than 1 dB lower. Worse: more than 1 dB higher. Inconclusive if either dial check failed or either ladder never reached its knee.",
+    "acked": "Wilson 95 % CI on the acknowledged-transfer failure rate (sent - completed), the loss rule applied unchanged.",
+    "usb": "ant_bench round-trip latency. Equal: median <= reference median x 1.1. Better: lower median AND lower p99. Worse: median > reference median x 1.1."
+  },
+  "caveats": [
+    "Every figure is for this fixed placement: antenna and position are part of each result until a swap round separates them.",
+    "The transmitter is ant_sim.py on the Feather (EVENT_TX-paced host master), not a sensor's own firmware.",
+    "No room is quiet here (bench-gates-at-current-room): only the DUT-minus-reference gap in one window carries weight.",
+    "Ambient trainer #52233 and HR #8265: same state in every leg (see the leg README); nothing is bound on the L15 in any leg.",
+    "The 'sub' leg's subscription carries only endpoint 2 OnOff and keep-alive reports (max interval 10 s): light Thread traffic.",
+    "L15 attach over UART, not USB: excluded from the usb phase, and their receive path includes a UART rather than the USB stack a real dongle has.",
+    "RSSI is not comparable across chip families (each reports on its own calibration); it is shown, never judged.",
+    "Some loss figures are wall-clock (received radio messages against the window's slot count), not the transmitter's event counter: ant_verify withholds 'loss (exact)' once the counter stands still even once, and the DK master occasionally re-sends its previous buffer when a host refill misses a slot. That repeat lands on every receiver in the window alike, so the receiver-minus-reference gap is unaffected; the absolute figures assume the transmitter's crystal is exact."
+  ],
+  "records": [
+    {
+      "phase": "loss",
+      "round": "T",
+      "rep": 1,
+      "seconds": 150.0,
+      "profiles": [
+        "power"
+      ],
+      "device_numbers": [
+        55100
+      ],
+      "transmitters": {
+        "Feather": {
+          "rc": 0,
+          "fallbacks": 0,
+          "device_numbers": [
+            55100
+          ],
+          "paced": true
+        }
+      },
+      "results": {
+        "Garmin": {
+          "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-05-matter-coex\\gate1\\T_loss_1_Garmin.json",
+          "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-05-matter-coex\\gate1\\T_loss_1_Garmin.log",
+          "exit": 0,
+          "wall_s": 151.57900000000154,
+          "counts": {
+            "missed": 3,
+            "sent": 599,
+            "basis": "exact",
+            "per_channel": {
+              "0": {
+                "profile": "power",
+                "missed": 3,
+                "sent": 599,
+                "basis": "exact",
+                "loss_pct": 0.5008347245409015,
+                "device_number": 55100
+              }
+            }
+          },
+          "rssi_dbm_mean": null,
+          "problems": []
+        },
+        "ProMicro": {
+          "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-05-matter-coex\\gate1\\T_loss_1_ProMicro.json",
+          "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-05-matter-coex\\gate1\\T_loss_1_ProMicro.log",
+          "exit": 0,
+          "wall_s": 151.35899999999674,
+          "counts": {
+            "missed": 0,
+            "sent": 599,
+            "basis": "exact",
+            "per_channel": {
+              "0": {
+                "profile": "power",
+                "missed": 0,
+                "sent": 599,
+                "basis": "exact",
+                "loss_pct": 0.0,
+                "device_number": 55100
+              }
+            }
+          },
+          "rssi_dbm_mean": -38.57333333333333,
+          "problems": []
+        },
+        "L15": {
+          "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-05-matter-coex\\gate1\\T_loss_1_L15.json",
+          "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-05-matter-coex\\gate1\\T_loss_1_L15.log",
+          "exit": 0,
+          "wall_s": 150.56299999999828,
+          "counts": {
+            "missed": 6,
+            "sent": 598,
+            "basis": "exact",
+            "per_channel": {
+              "0": {
+                "profile": "power",
+                "missed": 6,
+                "sent": 598,
+                "basis": "exact",
+                "loss_pct": 1.0033444816053512,
+                "device_number": 55100
+              }
+            }
+          },
+          "rssi_dbm_mean": -45.35075885328836,
+          "problems": []
+        }
+      },
+      "warnings": [],
+      "commands": [
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\Users\\Colin\\ant_dongle\\tools\\ant_sim.py",
+          "--serial",
+          "755972D7183A6183",
+          "--seconds",
+          "180",
+          "--device-number",
+          "55100",
+          "--profile",
+          "power"
+        ]
+      ],
+      "consoles": {
+        "L15": {
+          "port": "COM11",
+          "path": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-05-matter-coex\\gate1\\T_loss_1_L15_console.log",
+          "opened": true,
+          "lines": 10,
+          "bytes": 1406,
+          "started_at_unix": 1796500162.2124496,
+          "died_at_unix": null,
+          "died_after_s": null,
+          "error": null
+        }
+      }
+    },
+    {
+      "phase": "loss",
+      "round": "T",
+      "rep": 2,
+      "seconds": 150.0,
+      "profiles": [
+        "power"
+      ],
+      "device_numbers": [
+        55100
+      ],
+      "transmitters": {
+        "Feather": {
+          "rc": 0,
+          "fallbacks": 0,
+          "device_numbers": [
+            55100
+          ],
+          "paced": true
+        }
+      },
+      "results": {
+        "Garmin": {
+          "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-05-matter-coex\\gate1\\T_loss_2_Garmin.json",
+          "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-05-matter-coex\\gate1\\T_loss_2_Garmin.log",
+          "exit": 0,
+          "wall_s": 151.61000000000058,
+          "counts": {
+            "missed": 2,
+            "sent": 602,
+            "basis": "wall_clock",
+            "per_channel": {
+              "0": {
+                "profile": "power",
+                "missed": 2,
+                "sent": 602,
+                "basis": "wall_clock",
+                "loss_pct": 0.33222591362126247,
+                "device_number": 55100
+              }
+            }
+          },
+          "rssi_dbm_mean": null,
+          "problems": []
+        },
+        "ProMicro": {
+          "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-05-matter-coex\\gate1\\T_loss_2_ProMicro.json",
+          "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-05-matter-coex\\gate1\\T_loss_2_ProMicro.log",
+          "exit": 0,
+          "wall_s": 151.38999999999942,
+          "counts": {
+            "missed": 1,
+            "sent": 602,
+            "basis": "wall_clock",
+            "per_channel": {
+              "0": {
+                "profile": "power",
+                "missed": 1,
+                "sent": 602,
+                "basis": "wall_clock",
+                "loss_pct": 0.16611295681063123,
+                "device_number": 55100
+              }
+            }
+          },
+          "rssi_dbm_mean": -38.18968386023295,
+          "problems": []
+        },
+        "L15": {
+          "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-05-matter-coex\\gate1\\T_loss_2_L15.json",
+          "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-05-matter-coex\\gate1\\T_loss_2_L15.log",
+          "exit": 0,
+          "wall_s": 150.56300000000192,
+          "counts": {
+            "missed": 2,
+            "sent": 600,
+            "basis": "wall_clock",
+            "per_channel": {
+              "0": {
+                "profile": "power",
+                "missed": 2,
+                "sent": 600,
+                "basis": "wall_clock",
+                "loss_pct": 0.3333333333333333,
+                "device_number": 55100
+              }
+            }
+          },
+          "rssi_dbm_mean": -46.00501672240803,
+          "problems": []
+        }
+      },
+      "warnings": [],
+      "commands": [
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\Users\\Colin\\ant_dongle\\tools\\ant_sim.py",
+          "--serial",
+          "755972D7183A6183",
+          "--seconds",
+          "180",
+          "--device-number",
+          "55100",
+          "--profile",
+          "power"
+        ]
+      ],
+      "consoles": {
+        "L15": {
+          "port": "COM11",
+          "path": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-05-matter-coex\\gate1\\T_loss_2_L15_console.log",
+          "opened": true,
+          "lines": 10,
+          "bytes": 1415,
+          "started_at_unix": 1796500344.1781,
+          "died_at_unix": null,
+          "died_after_s": null,
+          "error": null
+        }
+      }
+    }
+  ]
+}

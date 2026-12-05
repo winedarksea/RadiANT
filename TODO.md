@@ -75,6 +75,11 @@ Checks and decisions left over from work that has otherwise landed.
   steady subscriptions. Compare ANT+ loss, jitter and MPSL gate counters.
   The [live-strap runs](docs/g-hardware-bringup.md#ant-reception) motivate the
   test and leave the cause open.
+  *2026-12-05, short A/B/A on the L15 (2 x 150 s per leg):* attached-idle Matter
+  is the same as ANT-only (0 scheduler denials); a live subscription costs about
+  +0.45 pp loss through about 20 denied slots per leg; jitter unchanged
+  (`archive/benchmarks/2026-12-05-matter-coex/`). Still open: commissioning,
+  and a subscription carrying changing measurements.
 - [ ] **Feather Matter firmware budget.** If UF2 Feather support is intended,
   add a board build with a recovery path and usable startup diagnostics.
   Measure stack and heap peaks during cold commissioning and sustained
