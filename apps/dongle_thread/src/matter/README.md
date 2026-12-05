@@ -16,12 +16,12 @@ Aggregator endpoint and the dynamic-endpoint machinery.
 | Upstream licence | `LicenseRef-Nordic-5-Clause` (the `core/` files) and Apache-2.0 (the ZAP output, which is Project CHIP's) |
 
 **Every upstream file below is byte-for-byte identical to its source, except
-the three marked PATCHED and the regenerated data model** (see the paragraphs after the list). Nothing was
+the four marked PATCHED and the regenerated data model** (see the paragraphs after the list). Nothing was
 reformatted, retagged or "tidied". If a future reader needs to diff against a
 newer NCS, the copy is a straight `Copy-Item`:
 
 ```
-core/bridge_manager.h                      <- src/core/
+core/bridge_manager.h                      <- src/core/, PATCHED (below)
 core/bridge_manager.cpp                    <- src/core/, PATCHED (below)
 core/matter_bridged_device.{h,cpp}         <- src/core/
 core/bridged_device_data_provider.{h,cpp}  <- src/core/
@@ -150,6 +150,52 @@ compiled out, because endpoint 2 is the switch
 last fixed + 1 = 3, so persisted endpoint ids do not move. Re-apply it on a
 re-copy; drop it only if the switch moves off the last fixed endpoint.
 
+**`core/bridge_manager.{h,cpp}` are patched for slot reservations**
+(2026-12-05). A storage index is also the device's slot in `mDevicesMap` and
+its CHIP dynamic endpoint index. `BridgeManager` gains a reserved mask
+(`mReserved`, one bit per index) with `ReserveIndex()`, `ReleaseIndex()`,
+`IsReserved()` and `ReservedCount()`, and `AddSingleDevice()`'s automatic
+allocation skips a reserved index. The explicit-index path ignores the mask,
+because it is how a reserved record comes back. Re-apply this on a re-copy;
+it has no upstream equivalent.
+
+**A failed restore is not permanent** (`ant/ant_bridge.cpp`, 2026-12-05). A
+record the boot cannot restore (unreadable, out of CHIP heap, a device type
+this build does not serve, or the add failed) used to be noted only in a local
+array. The next create, unbind or retirement then rewrote `br/brd_ids` from
+`BridgeManager`'s live list, which dropped it, and a new endpoint could take
+its slot and overwrite the record. Now:
+
+- **The stored list is the bridge's own.** `ant_bridge.cpp` keeps
+  `bridge_storage_codec.h`'s `StoredIndexes::List` beside the store and
+  writes only that. It starts as the loaded list, cleaned of out-of-range and
+  repeated indexes (written back once if anything was dropped). It gains an
+  index when a new record is stored and loses one only when a record is
+  removed. It keeps creation order, which orphan collection relies on.
+- **A skipped record keeps its entry and its slot.** It stays an unclaimed
+  restored entry with no live endpoint. Its slot is reserved, so no new
+  endpoint can take it. If the record was readable, the entry keeps its
+  UniqueID, type and endpoint id. If not, the UniqueID is empty and no
+  adoption, purge or duplicate check can match it.
+- **It comes back without a reboot.** When its sensor is heard, the flush
+  re-reads the record and adds it again at its own slot and endpoint id, then
+  adoption runs as usual. This is one attempt per pass. After
+  `RebuildPolicy::kMaxRebuildTries` (5) failures the record is retired and
+  the sensor gets a new endpoint id (logged as a warning). Unreadable records
+  are read again about once a minute, with no limit. If the sensor was heard
+  while its record was unreadable, it already has a new endpoint, so the old
+  record is retired as a duplicate as soon as it reads.
+- **Only a retirement deletes it.** Skipped records are counted as in use
+  when the bridge decides whether it is full. They are collected oldest-first
+  with the other unclaimed entries when a slot is needed. The eviction purge,
+  the disabled-output retirement and the duplicate and device-type-changed
+  retirements cover readable ones.
+
+Bench check: `CONFIG_ANT_DONGLE_MATTER_TEST_FAIL_RESTORE_INDEX` (with
+`..._READS` and `..._ADD`, see `apps/dongle_thread/Kconfig`) makes one stored
+record's read or add fail. With the index at -1 nothing is compiled, and the
+release check refuses any other value.
+
 **What the tests cover, and what they do not.** The counter arithmetic
 (upstream's raise and wrap guard included), the stored value's codec, the
 load classification, the unknown-mark rules and the provider bookkeeping live
@@ -183,8 +229,9 @@ tag, and are not upstream copies:
   `static_assert`s. See trap 15.
 - `bridge_storage_codec.{h,cpp}` — the bounds-checked bridged-device record
   decoder that the patched loader calls, and the endpoint high-water mark's
-  codec, counter arithmetic and load classification, and the provider-quota
-  bookkeeping (`ProviderSlots`). It includes no CHIP header, so
+  codec, counter arithmetic and load classification, the provider-quota
+  bookkeeping (`ProviderSlots`), and the bridge's orphan, stored-list and
+  rebuild rules (`Orphans`, `StoredIndexes`, `RebuildPolicy`). It includes no CHIP header, so
   `apps/dongle_thread/tests/matter_storage` tests it on native_sim.
 - `factory_reset_matter.cpp` — the CHIP-thread half of the `sw0` factory
   reset (`../factory_reset.h`): `ScheduleWork()`, `LockThreadStack()`, then
