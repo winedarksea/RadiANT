@@ -450,9 +450,19 @@ bool Parse(const char *s, uint64_t *key, uint8_t *fieldId, bool *derived);
  * The rule: an orphan is collected ONLY when the bridge has no free device
  * slot (a sensor that is merely away keeps its endpoint while there is room),
  * and then the OLDEST unclaimed one. ant_bridge.cpp's restored list is in the
- * stored index order, which is BridgeManager's insertion order (it appends
- * and closes gaps on removal), i.e. creation order, so the first unclaimed
- * entry is the oldest.
+ * stored index order (StoredIndexes below: creation order, appended at
+ * creation and closed up on removal), so the first unclaimed entry is the
+ * oldest.
+ *
+ * SKIPPED RECORDS ARE UNCLAIMED ENTRIES TOO (2026-12-05). A record the boot
+ * could not restore - unreadable, out of CHIP heap, a type this build does not
+ * serve, the add failed - keeps its entry, its place in the stored list and
+ * its storage slot (BridgeManager reserves it), with no live endpoint. It is
+ * counted against the bridge's capacity, collected oldest-first like any other
+ * unclaimed entry, and otherwise waits to be rebuilt when its sensor is heard
+ * (RebuildPolicy below). An unreadable record has an empty UniqueID, so only
+ * PickOldest can ever select it: NextDuplicate, RestoredToPurgeForKey and
+ * RestoredToRetireAtBoot match a UniqueID, and "" matches no row's.
  */
 namespace Orphans
 {
@@ -498,11 +508,13 @@ template <class T, class Wanted> int PickOldest(const T *restored, size_t count,
  *
  * The index of the next such entry - in use, unclaimed, not `keep`, UniqueID
  * equal to `uniqueID` - or kNone. The caller retires it and asks again. T has
- * `used`, `claimed` and a NUL-terminated `uniqueID`.
+ * `used`, `claimed` and a NUL-terminated `uniqueID`. An empty `uniqueID` is
+ * no identity at all (an unreadable skipped record's), so it has no
+ * duplicates.
  */
 template <class T> int NextDuplicate(const T *restored, size_t count, const char *uniqueID, int keep)
 {
-	if (restored == nullptr || uniqueID == nullptr) {
+	if (restored == nullptr || uniqueID == nullptr || uniqueID[0] == '\0') {
 		return kNone;
 	}
 	for (size_t i = 0; i < count; i++) {
@@ -666,6 +678,148 @@ template <size_t N> struct PurgeKeys {
 };
 
 } /* namespace Orphans */
+
+/*
+ * THE STORED INDEX LIST (br/brd_ids) AS THE BRIDGE'S OWN RECORD (2026-12-05).
+ * ant_bridge.cpp used to rewrite br/brd_ids from BridgeManager's live list,
+ * so a record the boot had skipped (see Orphans) dropped out of the list at
+ * the next create, unbind or retirement, and its slot was then handed to a new
+ * endpoint, overwriting the record. The list is now kept beside the store: it
+ * starts as the loaded list (Sanitize), gains an index when a record is
+ * stored and loses one only when a record is deliberately removed. It keeps
+ * creation order, which Orphans::PickOldest relies on, even when a skipped
+ * record is restored late (BridgeManager appends that one at the end of its
+ * own list).
+ */
+namespace StoredIndexes
+{
+
+template <size_t N> struct List {
+	uint8_t idx[N];
+	uint8_t count;
+
+	static_assert(N > 0 && N < 256, "count is a uint8_t");
+
+	bool Contains(uint8_t i) const
+	{
+		for (uint8_t k = 0; k < count; k++) {
+			if (idx[k] == i) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/* Appends `i`. True if it is held (now or already); false when full. */
+	bool Add(uint8_t i)
+	{
+		if (Contains(i)) {
+			return true;
+		}
+		if (count >= N) {
+			return false;
+		}
+		idx[count++] = i;
+		return true;
+	}
+
+	/* Removes `i`, closing the gap so the rest keep their order (as
+	 * BridgeManager::SafelyRemoveDevice() does). False if it was not held. */
+	bool Remove(uint8_t i)
+	{
+		for (uint8_t k = 0; k < count; k++) {
+			if (idx[k] == i) {
+				for (uint8_t m = k; m + 1 < count; m++) {
+					idx[m] = idx[m + 1];
+				}
+				count--;
+				return true;
+			}
+		}
+		return false;
+	}
+};
+
+/*
+ * Loads the stored list into `out`, in order, keeping only indexes below `max`
+ * (a storage slot is also the CHIP dynamic endpoint index, so nothing at or
+ * past the endpoint count can ever restore) and the first of any repeat. A
+ * repeated index used to fail its second add at boot, be "skipped" and - now
+ * that skipped records stay in the list - would be written back for ever.
+ * Stops at N entries. True if anything was dropped: the caller then persists
+ * the cleaned list once. A null `in` with n > 0 drops everything.
+ */
+template <size_t N> bool Sanitize(const uint8_t *in, size_t n, uint8_t max, List<N> &out)
+{
+	bool dropped = false;
+
+	out.count = 0;
+	if (in == nullptr) {
+		return n > 0;
+	}
+	for (size_t k = 0; k < n; k++) {
+		if (in[k] >= max || out.Contains(in[k]) || !out.Add(in[k])) {
+			dropped = true;
+		}
+	}
+	return dropped;
+}
+
+} /* namespace StoredIndexes */
+
+/*
+ * WHEN A SKIPPED RECORD IS TRIED AGAIN (owner rulings 2026-12-05). Both bounds
+ * are here, without CHIP, so tests/matter_storage pins them.
+ *
+ *   REBUILD. A readable skipped record is rebuilt (re-read, then added at its
+ *   own slot and endpoint id) by the flush, once its sensor's row exists and
+ *   asks for an endpoint: at most one attempt per pass, so once a second while
+ *   the row waits. After kMaxRebuildTries failures the record is retired and
+ *   the row gets a new endpoint, so a sensor is never kept out for good by a
+ *   record that will not come back. The count restarts only at boot.
+ *
+ *   RE-READ. An unreadable skipped record (empty UniqueID) is read again about
+ *   once a minute, counted on the pacer's 1 Hz tick, with no give-up: the
+ *   bridge-full collection bounds what it costs, since a slot that is needed is
+ *   collected.
+ */
+namespace RebuildPolicy
+{
+
+constexpr uint8_t kMaxRebuildTries = 5;
+constexpr uint32_t kRereadPeriodTicks = 60;
+
+/* Rebuild attempts this entry still has. */
+inline uint8_t TriesLeft(uint8_t tries)
+{
+	return tries < kMaxRebuildTries ? static_cast<uint8_t>(kMaxRebuildTries - tries) : 0u;
+}
+
+/* Counts a failed rebuild. True when that was the last allowed one: retire
+ * the record and create a new endpoint. Saturates. */
+inline bool Failed(uint8_t &tries)
+{
+	if (tries < UINT8_MAX) {
+		tries++;
+	}
+	return TriesLeft(tries) == 0u;
+}
+
+/* True at the pacer ticks where unreadable records are read again: every
+ * kRereadPeriodTicks-th tick, never tick 0 (the counter's start, or its wrap). */
+inline bool RereadDue(uint32_t tick)
+{
+	return tick != 0u && (tick % kRereadPeriodTicks) == 0u;
+}
+
+/* True for an entry the re-read is for: in use, no live endpoint, and no
+ * UniqueID (its record has never been read this boot). */
+inline bool WantsReread(bool used, bool live, const char *uniqueID)
+{
+	return used && !live && (uniqueID == nullptr || uniqueID[0] == '\0');
+}
+
+} /* namespace RebuildPolicy */
 
 /*
  * The bridge store's key names and format numbers, frozen at first release

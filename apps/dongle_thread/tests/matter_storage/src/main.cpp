@@ -1924,6 +1924,256 @@ ZTEST(matter_storage, test_purge_keys_dedup_cancel_and_overflow)
 	zassert_equal(one.dropped, UINT8_MAX);
 }
 
+/* ---- a failed restore is not permanent (2026-12-05) -------------------- */
+
+namespace
+{
+template <size_t N> bool ListIs(const StoredIndexes::List<N> &l, const uint8_t *want, size_t n)
+{
+	if (l.count != n) {
+		return false;
+	}
+	for (size_t i = 0; i < n; i++) {
+		if (l.idx[i] != want[i]) {
+			return false;
+		}
+	}
+	return true;
+}
+} /* namespace */
+
+ZTEST(matter_storage, test_stored_indexes_sanitize_drops_range_and_repeats_in_order)
+{
+	StoredIndexes::List<16> l = {};
+
+	/* A clean list loads as is, in its own (creation) order, and asks for
+	 * no write. */
+	static const uint8_t clean[] = { 4, 0, 9, 2 };
+
+	zassert_false(StoredIndexes::Sanitize(clean, ARRAY_SIZE(clean), 16, l));
+	zassert_true(ListIs(l, clean, ARRAY_SIZE(clean)));
+
+	/* Out of range (16 and up can never be a dynamic endpoint index) and
+	 * repeats go; the first of a repeat keeps its place. */
+	static const uint8_t dirty[] = { 3, 16, 1, 3, 255, 1, 0, 15 };
+	static const uint8_t kept[] = { 3, 1, 0, 15 };
+
+	zassert_true(StoredIndexes::Sanitize(dirty, ARRAY_SIZE(dirty), 16, l));
+	zassert_true(ListIs(l, kept, ARRAY_SIZE(kept)));
+
+	/* A reload replaces, it does not append. */
+	zassert_false(StoredIndexes::Sanitize(clean, 2, 16, l));
+	zassert_true(ListIs(l, clean, 2));
+
+	/* Empty and null. */
+	zassert_false(StoredIndexes::Sanitize(clean, 0, 16, l));
+	zassert_equal(l.count, 0);
+	zassert_false(StoredIndexes::Sanitize(static_cast<const uint8_t *>(nullptr), 0, 16, l));
+	zassert_true(StoredIndexes::Sanitize(static_cast<const uint8_t *>(nullptr), 3, 16, l));
+	zassert_equal(l.count, 0);
+
+	/* More distinct indexes than the list holds: the rest are dropped. */
+	StoredIndexes::List<2> small = {};
+	static const uint8_t three[] = { 5, 6, 7 };
+	static const uint8_t firstTwo[] = { 5, 6 };
+
+	zassert_true(StoredIndexes::Sanitize(three, ARRAY_SIZE(three), 16, small));
+	zassert_true(ListIs(small, firstTwo, ARRAY_SIZE(firstTwo)));
+}
+
+ZTEST(matter_storage, test_stored_indexes_add_remove_keep_order)
+{
+	StoredIndexes::List<4> l = {};
+
+	zassert_true(l.Add(2));
+	zassert_true(l.Add(0));
+	zassert_true(l.Add(7));
+	zassert_true(l.Add(0), "a held index is not refused");
+	zassert_equal(l.count, 3, "a duplicate was appended");
+
+	/* Removal closes the gap; the others keep their order. */
+	static const uint8_t afterRemove[] = { 2, 7 };
+
+	zassert_true(l.Remove(0));
+	zassert_true(ListIs(l, afterRemove, ARRAY_SIZE(afterRemove)));
+	zassert_false(l.Remove(0), "removed twice");
+	zassert_false(l.Contains(0));
+	zassert_true(l.Contains(7));
+
+	/* A re-added index goes to the end: it is the newest record. */
+	static const uint8_t readded[] = { 2, 7, 0 };
+
+	zassert_true(l.Add(0));
+	zassert_true(ListIs(l, readded, ARRAY_SIZE(readded)));
+
+	/* Full: a new index is refused, a held one is still fine. */
+	zassert_true(l.Add(9));
+	zassert_false(l.Add(10));
+	zassert_true(l.Add(9));
+	zassert_equal(l.count, 4);
+
+	/* First and last. */
+	static const uint8_t ends[] = { 7, 0 };
+
+	zassert_true(l.Remove(2));
+	zassert_true(l.Remove(9));
+	zassert_true(ListIs(l, ends, ARRAY_SIZE(ends)));
+}
+
+/*
+ * A MODEL OF THE FAULT the plan fixes, at list and slot level (the CHIP half -
+ * BridgeManager's map and reservation mask - modelled by two masks). Boot
+ * loads [0, 1, 2] and index 1 fails to restore. A create, an unbind and
+ * another create follow. Before the fix the stored list was rewritten from
+ * the live map (losing 1) and a create could take slot 1, overwriting the
+ * record.
+ */
+ZTEST(matter_storage, test_skipped_index_keeps_its_slot_through_create_and_unbind)
+{
+	StoredIndexes::List<16> stored = {};
+	uint32_t live = 0;
+	uint32_t reserved = 0;
+	static const uint8_t loaded[] = { 0, 1, 2 };
+
+	/* BridgeManager::AddSingleDevice()'s automatic index, with the patch. */
+	auto allocate = [&]() -> int {
+		for (int i = 0; i < 16; i++) {
+			if ((live & (1u << i)) == 0 && (reserved & (1u << i)) == 0) {
+				live |= 1u << i;
+				return i;
+			}
+		}
+		return -1;
+	};
+
+	zassert_false(StoredIndexes::Sanitize(loaded, ARRAY_SIZE(loaded), 16, stored));
+	live = (1u << 0) | (1u << 2);
+	reserved = 1u << 1;
+
+	/* Create: not slot 1, and listed after the others. */
+	const int a = allocate();
+
+	zassert_equal(a, 3);
+	zassert_true(stored.Add(static_cast<uint8_t>(a)));
+
+	/* Unbind slot 0: its record goes, 1 stays listed. */
+	live &= ~(1u << 0);
+	zassert_true(stored.Remove(0));
+
+	/* The next create reuses 0 (free), still not 1. */
+	const int b = allocate();
+	static const uint8_t want[] = { 1, 2, 3, 0 };
+
+	zassert_equal(b, 0);
+	zassert_true(stored.Add(static_cast<uint8_t>(b)));
+	zassert_true(ListIs(stored, want, ARRAY_SIZE(want)), "the skipped index left the stored list");
+
+	/* The bridge counts the reserved slot: 3 live + 1 reserved of 4. */
+	zassert_true(Orphans::Needed(static_cast<size_t>(__builtin_popcount(live)) + __builtin_popcount(reserved), 4));
+	zassert_false(Orphans::Needed(static_cast<size_t>(__builtin_popcount(live)) + __builtin_popcount(reserved), 5));
+
+	/* A late restore releases the reservation; the list order is unchanged
+	 * (BridgeManager appends to ITS list, which is no longer persisted). */
+	reserved &= ~(1u << 1);
+	live |= 1u << 1;
+	zassert_true(ListIs(stored, want, ARRAY_SIZE(want)));
+}
+
+ZTEST(matter_storage, test_orphan_policy_with_skipped_entries)
+{
+	/* Creation order: 0 an unreadable skipped record (empty UniqueID), 1 a
+	 * readable skipped record, 2 a live unclaimed one, 3 claimed. */
+	char readable[kUniqueIDSize + 1];
+
+	(void)UniqueId::Format(readable, sizeof(readable), kKey, kFieldWorn, kTypeOccupancy, true);
+
+	ModelRestored r[] = { Entry(true, false, ""), Entry(true, false, readable),
+			      EntryFor(false, kKey, kFieldZone2, kTypeOccupancy, true),
+			      EntryFor(true, kKey, kFieldZone3, kTypeOccupancy, true) };
+
+	/* Oldest first, skipped or not: the unreadable record is collected first. */
+	zassert_equal(Orphans::PickOldest(r, ARRAY_SIZE(r), NoRowAdopts), 0);
+
+	/* No row can want an empty UniqueID (row ids are never empty)... */
+	static const char *const rows[] = { readable };
+
+	zassert_equal(Orphans::PickOldest(r, ARRAY_SIZE(r), RowsAdopt{ rows, ARRAY_SIZE(rows) }), 0);
+	/* ...but a readable skipped record a row wants is spared: it is about to
+	 * be rebuilt. */
+	r[0].used = false;
+	zassert_equal(Orphans::PickOldest(r, ARRAY_SIZE(r), RowsAdopt{ rows, ARRAY_SIZE(rows) }), 2);
+	r[0].used = true;
+
+	/* The empty UniqueID matches nothing else. */
+	zassert_equal(Orphans::NextDuplicate(r, ARRAY_SIZE(r), "", Orphans::kNone), Orphans::kNone);
+	zassert_equal(Orphans::NextDuplicate(r, ARRAY_SIZE(r), "", 1), Orphans::kNone);
+	zassert_equal(Orphans::RestoredToPurgeForKey(r, ARRAY_SIZE(r), 0, 0), Orphans::kNone);
+	zassert_equal(Orphans::RestoredToRetireAtBoot(r, 1, 0, OutputsOn{ 0 }), Orphans::kNone);
+	const uint64_t zero[] = { 0 };
+
+	zassert_false(Orphans::RestoredReachable(r[0].uniqueID, zero, 1));
+
+	/* A readable skipped record is matched like any unclaimed entry: a
+	 * duplicate of its UniqueID, its sensor's purge, a disabled output. */
+	zassert_equal(Orphans::NextDuplicate(r, ARRAY_SIZE(r), readable, Orphans::kNone), 1);
+	zassert_equal(Orphans::RestoredToPurgeForKey(r, ARRAY_SIZE(r), 0, kKey), 1);
+	zassert_equal(Orphans::RestoredToRetireAtBoot(r, ARRAY_SIZE(r), 0, OutputsOn{ ~(1u << kFieldWorn) }), 1);
+}
+
+ZTEST(matter_storage, test_orphans_needed_counts_reserved_slots)
+{
+	/* CollectOrphanIfFull() passes live + reserved. */
+	zassert_false(Orphans::Needed(14 + 1, 16));
+	zassert_true(Orphans::Needed(15 + 1, 16));
+	zassert_true(Orphans::Needed(0 + 16, 16), "a bridge of reserved slots is full");
+	zassert_false(Orphans::Needed(15 + 0, 16));
+}
+
+ZTEST(matter_storage, test_rebuild_policy_bounds)
+{
+	/* Five tries, then give up; the count saturates. */
+	uint8_t tries = 0;
+
+	zassert_equal(RebuildPolicy::kMaxRebuildTries, 5);
+	zassert_equal(RebuildPolicy::TriesLeft(tries), 5);
+	for (uint8_t i = 1; i < RebuildPolicy::kMaxRebuildTries; i++) {
+		zassert_false(RebuildPolicy::Failed(tries), "gave up after %u", i);
+		zassert_equal(tries, i);
+		zassert_equal(RebuildPolicy::TriesLeft(tries), RebuildPolicy::kMaxRebuildTries - i);
+	}
+	zassert_true(RebuildPolicy::Failed(tries), "did not give up after 5");
+	zassert_equal(RebuildPolicy::TriesLeft(tries), 0);
+	zassert_true(RebuildPolicy::Failed(tries), "past the limit it stays given up");
+
+	tries = UINT8_MAX;
+	zassert_true(RebuildPolicy::Failed(tries));
+	zassert_equal(tries, UINT8_MAX, "the count wrapped");
+
+	/* Re-read once a minute on the 1 Hz tick, never at tick 0. */
+	zassert_equal(RebuildPolicy::kRereadPeriodTicks, 60u);
+	zassert_false(RebuildPolicy::RereadDue(0));
+	zassert_false(RebuildPolicy::RereadDue(1));
+	zassert_false(RebuildPolicy::RereadDue(59));
+	zassert_true(RebuildPolicy::RereadDue(60));
+	zassert_false(RebuildPolicy::RereadDue(61));
+	zassert_true(RebuildPolicy::RereadDue(120));
+	zassert_true(RebuildPolicy::RereadDue(4294967280u)); /* 60 * 71582788, near the wrap */
+
+	unsigned due = 0;
+
+	for (uint32_t t = 1; t <= 600; t++) {
+		due += RebuildPolicy::RereadDue(t) ? 1u : 0u;
+	}
+	zassert_equal(due, 10u, "not once a minute");
+
+	/* Only a used, not-live entry with no UniqueID is re-read. */
+	zassert_true(RebuildPolicy::WantsReread(true, false, ""));
+	zassert_true(RebuildPolicy::WantsReread(true, false, nullptr));
+	zassert_false(RebuildPolicy::WantsReread(true, false, "3f2a91c40e77b21205"), "a readable record re-read");
+	zassert_false(RebuildPolicy::WantsReread(true, true, ""), "a live endpoint re-read");
+	zassert_false(RebuildPolicy::WantsReread(false, false, ""), "an unused entry re-read");
+}
+
 /* ---- lengths near SIZE_MAX: `counter + length` wraps ------------------- */
 
 ZTEST(matter_storage, test_wrap_unique_id_length_rejected)
