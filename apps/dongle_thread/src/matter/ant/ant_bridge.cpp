@@ -577,6 +577,31 @@ void PersistIndexes()
 }
 
 /*
+ * Deletes the stored record at `index` and drops it from the list.
+ *
+ * THE LIST NEVER NAMES A RECORD THAT IS GONE (review 2026-12-05, round 5).
+ * Creation stores the record and then lists it; removal unlists it and then
+ * deletes it. Deleting first left a window where a power loss kept the index
+ * in the list with no record behind it. The next boot could not read that
+ * record, so it reserved the slot as unreadable (RestoreFromList()), and
+ * storage cannot tell a missing key from a failed read
+ * (HasBridgedDevice()), so that reservation stayed for good. With the
+ * bridge at its limit, the reservation counted as a device and the orphan
+ * collector evicted an older, healthy endpoint to make room. In the other
+ * order, a power loss leaves an unlisted record: nothing restores it, and
+ * the next device created at that slot overwrites it. Only the probe, which
+ * runs when the list itself is unreadable (RestoreBridgedDevices()), would
+ * find it, and then it comes back as an unreachable, unclaimed endpoint
+ * that the orphan collector can take. CHIP thread.
+ */
+void ForgetStoredRecord(uint8_t index)
+{
+	(void)sStored.Remove(index);
+	PersistIndexes();
+	Nrf::BridgeStorageManager::Instance().RemoveBridgedDevice(index);
+}
+
+/*
  * BENCH FAULT INJECTION (src/matter/README.md, apps/dongle_thread/Kconfig's
  * CONFIG_ANT_DONGLE_MATTER_TEST_FAIL_RESTORE_*). Compiled out unless the index
  * is set; the release check refuses an image where it is. Each fault that
@@ -725,9 +750,7 @@ bool RetireRestored(RestoredDevice &rd, const char *why)
 	} else {
 		Nrf::BridgeManager::Instance().ReleaseIndex(pairIndex);
 	}
-	Nrf::BridgeStorageManager::Instance().RemoveBridgedDevice(pairIndex);
-	(void)sStored.Remove(pairIndex);
-	PersistIndexes();
+	ForgetStoredRecord(pairIndex);
 	if (rd.uniqueID[0] != '\0') {
 		LOG_INF("matter: removed stored endpoint %u (%s, type 0x%04x, index %u%s): %s", rd.endpointId,
 			rd.uniqueID, rd.deviceType, pairIndex, rd.live ? "" : ", never restored", why);
@@ -1203,9 +1226,7 @@ void RemoveEndpointForRow(Row &row)
 
 	if (row.chipEndpoint != kInvalidEndpointId) {
 		if (Nrf::BridgeManager::Instance().RemoveBridgedDevice(row.chipEndpoint, pairIndex) == CHIP_NO_ERROR) {
-			Nrf::BridgeStorageManager::Instance().RemoveBridgedDevice(pairIndex);
-			(void)sStored.Remove(pairIndex);
-			PersistIndexes();
+			ForgetStoredRecord(pairIndex);
 			LOG_INF("matter: removed endpoint %u (unbind)", row.chipEndpoint);
 		}
 	}

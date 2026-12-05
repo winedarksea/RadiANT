@@ -10,7 +10,7 @@ measured.
 **Result.** With Matter attached and idle, ANT+ reception on the L15 was the
 same as the ANT-only image. With a live subscription, the scheduler denied the
 ANT channel about 18 more radio slots per leg (20 against 0-2). Loss rose by
-about 0.45 pp, roughly one extra missed message every 90 s. That loss rise is
+about 0.46 pp, roughly one extra missed message every 55 s. That loss rise is
 within noise on its own (z = 1.4), but the denial counter and both windows
 agree on it. Jitter, RSSI and the longest gap did not change. No reboots, no
 unaccounted loss. **No blocker for the release; the subscription cost is small
