@@ -2174,6 +2174,159 @@ ZTEST(matter_storage, test_rebuild_policy_bounds)
 	zassert_false(RebuildPolicy::WantsReread(false, false, ""), "an unused entry re-read");
 }
 
+ZTEST(matter_storage, test_rebuild_backoff_spaces_five_tries_over_30_s)
+{
+	/* 2, 4, 8, 16 s after failures 1-4; the first try is immediate. */
+	zassert_equal(RebuildPolicy::BackoffMs(0), 0u);
+	zassert_equal(RebuildPolicy::BackoffMs(1), 2000u);
+	zassert_equal(RebuildPolicy::BackoffMs(2), 4000u);
+	zassert_equal(RebuildPolicy::BackoffMs(3), 8000u);
+	zassert_equal(RebuildPolicy::BackoffMs(4), 16000u);
+	/* Past the limit it stops growing (the record is retired anyway). */
+	zassert_equal(RebuildPolicy::BackoffMs(5), 32000u);
+	zassert_equal(RebuildPolicy::BackoffMs(UINT8_MAX), 32000u);
+
+	/* Model the flush: one pass a second, each pass tries if due; every try
+	 * fails. Record when each try happened. */
+	uint8_t tries = 0;
+	uint32_t lastFail = 0;
+	uint32_t at[RebuildPolicy::kMaxRebuildTries];
+	size_t n = 0;
+	const uint32_t t0 = 0xFFFFF000u; /* straddle the k_uptime_get_32() wrap */
+	bool gaveUp = false;
+
+	for (uint32_t s = 0; s < 120 && !gaveUp; s++) {
+		const uint32_t now = t0 + s * 1000u;
+
+		if (!RebuildPolicy::TryDue(tries, lastFail, now)) {
+			continue;
+		}
+		at[n++] = s;
+		lastFail = now;
+		gaveUp = RebuildPolicy::Failed(tries);
+	}
+	zassert_true(gaveUp);
+	zassert_equal(n, 5u, "not five tries");
+	zassert_equal(at[0], 0u);
+	zassert_equal(at[1], 2u);
+	zassert_equal(at[2], 6u);
+	zassert_equal(at[3], 14u);
+	zassert_equal(at[4], 30u, "the last try is not ~30 s after the first");
+
+	/* Due exactly at the boundary, not a millisecond before. */
+	zassert_false(RebuildPolicy::TryDue(1, 1000, 2999));
+	zassert_true(RebuildPolicy::TryDue(1, 1000, 3000));
+	zassert_true(RebuildPolicy::TryDue(0, 123456, 0), "a first try waited");
+}
+
+ZTEST(matter_storage, test_reread_outcome_order)
+{
+	using RebuildPolicy::DecideReread;
+	using RebuildPolicy::Reread;
+
+	/* No UniqueID wins over everything: retire once, never re-read again. */
+	zassert_equal(DecideReread(false, false, false, true), Reread::NoUniqueID);
+	zassert_equal(DecideReread(false, true, true, false), Reread::NoUniqueID);
+	/* A live endpoint with the same UniqueID: the known window. */
+	zassert_equal(DecideReread(true, true, false, true), Reread::Duplicate);
+	zassert_equal(DecideReread(true, true, true, false), Reread::Duplicate);
+	zassert_equal(DecideReread(true, false, true, true), Reread::Disabled);
+	zassert_equal(DecideReread(true, false, true, false), Reread::Disabled);
+	/* Its sensor is not bound: the purge it missed. */
+	zassert_equal(DecideReread(true, false, false, false), Reread::Unbound);
+	/* Bound, no endpoint yet, output on: wait for the rebuild. */
+	zassert_equal(DecideReread(true, false, false, true), Reread::Keep);
+}
+
+ZTEST(matter_storage, test_stored_list_classify_read_error_vs_absent)
+{
+	using StoredIndexes::Classify;
+	using StoredIndexes::ListLoad;
+
+	/* Fresh store: no count key. Never held. */
+	zassert_equal(Classify(false, false, 0, false, false), ListLoad::Absent);
+	/* Count key there but unreadable: held. */
+	zassert_equal(Classify(false, true, 0, false, false), ListLoad::Unreadable);
+	/* An emptied bridge: count 0, and brd_ids gone (a zero-length store is
+	 * a delete) or still there. Never held. */
+	zassert_equal(Classify(true, true, 0, false, false), ListLoad::Loaded);
+	zassert_equal(Classify(true, true, 0, false, true), ListLoad::Loaded);
+	/* A normal list. */
+	zassert_equal(Classify(true, true, 3, true, true), ListLoad::Loaded);
+	/* brd_ids there but unreadable: held. */
+	zassert_equal(Classify(true, true, 3, false, true), ListLoad::Unreadable);
+	/* brd_ids missing beside a count: Absent, as upstream treated it -
+	 * holding for a key that does not exist would hold for ever. */
+	zassert_equal(Classify(true, true, 3, false, false), ListLoad::Absent);
+}
+
+/*
+ * Finding 2 (review 2026-12-05): a readable record skipped at boot owns its
+ * endpoint id. On a store with NO mark key the counter starts at the first
+ * dynamic id and is raised only by what is noted, so the skipped id must be
+ * noted (BridgeManager::NoteEndpointId() is Raise()) for the boot write-back
+ * to cover it.
+ */
+ZTEST(matter_storage, test_skipped_record_id_is_covered_by_the_mark)
+{
+	constexpr uint16_t kFirst = 3;
+	EndpointHighWater::Mark mark;
+	uint16_t storedNext = 0;
+
+	/* No key: Absent. Restored ids 3 and 4; the record with id 7 is skipped. */
+	uint16_t current = EndpointHighWater::Adopt(mark, kFirst, EndpointHighWater::MarkLoad::Absent, storedNext, kFirst);
+	uint16_t without = current;
+
+	static const uint16_t restored[] = { 3, 4 };
+
+	for (size_t i = 0; i < ARRAY_SIZE(restored); i++) {
+		current = EndpointHighWater::Raise(current, restored[i], kFirst);
+		without = EndpointHighWater::Raise(without, restored[i], kFirst);
+	}
+	current = EndpointHighWater::Raise(current, 7, kFirst); /* NoteEndpointId(7) */
+
+	zassert_equal(without, 5u, "the old counter: a new device would get 5, then 6, then 7");
+	zassert_equal(current, 8u);
+	zassert_true(EndpointHighWater::NeedsWriteBack(mark, kFirst, current));
+	mark.persisted = current;
+	/* The next new id is 8, past the skipped record's 7. */
+	zassert_true(EndpointHighWater::MayAllocate(mark));
+	zassert_equal(current, 8u);
+
+	/* A skipped id below the stored mark changes nothing and writes nothing. */
+	EndpointHighWater::Mark valid;
+	uint16_t c2 = EndpointHighWater::Adopt(valid, kFirst, EndpointHighWater::MarkLoad::Valid, 20, kFirst);
+
+	zassert_equal(c2, 20u);
+	zassert_equal(EndpointHighWater::Raise(c2, 7, kFirst), 20u);
+	zassert_false(EndpointHighWater::NeedsWriteBack(valid, kFirst, EndpointHighWater::Raise(c2, 7, kFirst)));
+}
+
+ZTEST(matter_storage, test_runtime_raise_writes_only_forward)
+{
+	EndpointHighWater::Mark mark;
+
+	mark.known = true;
+	mark.persisted = 10;
+
+	/* A record that reads after boot with id 12: the counter moves to 13,
+	 * past the mark, and is written. */
+	zassert_true(EndpointHighWater::NeedsRaiseWrite(mark, 10, 13));
+	/* No raise: nothing to write. */
+	zassert_false(EndpointHighWater::NeedsRaiseWrite(mark, 10, 10));
+	/* After a failed creation the counter can sit BELOW the mark (9 < 10);
+	 * a raise that stays at or under the mark must not write it lower. */
+	zassert_false(EndpointHighWater::NeedsRaiseWrite(mark, 8, 9));
+	zassert_false(EndpointHighWater::NeedsRaiseWrite(mark, 8, 10));
+	/* Never while the mark is unreadable. */
+	mark.known = false;
+	zassert_false(EndpointHighWater::NeedsRaiseWrite(mark, 10, 13));
+	/* A legacy store whose mark is not written yet (persisted 0). */
+	EndpointHighWater::Mark legacy;
+
+	zassert_true(EndpointHighWater::NeedsRaiseWrite(legacy, 3, 8));
+}
+
 /* ---- lengths near SIZE_MAX: `counter + length` wraps ------------------- */
 
 ZTEST(matter_storage, test_wrap_unique_id_length_rejected)

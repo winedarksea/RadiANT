@@ -277,6 +277,21 @@ bool NeedsWriteBack(const Mark &mark, uint16_t first, uint16_t current);
 /* False while the mark is unknown: no new endpoint id may be handed out. */
 bool MayAllocate(const Mark &mark);
 
+/*
+ * A SKIPPED RECORD'S ID (2026-12-05). A stored record the boot could not
+ * restore still owns its endpoint id, so BridgeManager::NoteEndpointId()
+ * raises the counter past it (Raise()) exactly as a restore would. During
+ * the boot restore NeedsWriteBack() then stores a mark that covers it - which
+ * matters on a store with no mark key, whose counter would otherwise start at
+ * max(restored) + 1 and could hand the skipped id to a new device. After boot
+ * (a record that only reads later) the raise is written at once, but only
+ * forward: true when the raise moved the counter (before != after) past the
+ * stored mark, and the mark is known. Never lower: the live counter can sit
+ * below the mark after a failed creation (Advance() is skipped, the mark
+ * already covers the id), and writing it back would uncover ids.
+ */
+bool NeedsRaiseWrite(const Mark &mark, uint16_t before, uint16_t after);
+
 } /* namespace EndpointHighWater */
 
 /*
@@ -765,6 +780,43 @@ template <size_t N> bool Sanitize(const uint8_t *in, size_t n, uint8_t max, List
 	return dropped;
 }
 
+/*
+ * WHAT THE BOOT FOUND (review 2026-12-05). Now that the list above is what
+ * gets written, a list that failed to READ must not be taken for an empty one:
+ * the next create would write a one-entry list over it, and its automatic slot
+ * could overwrite a stored record. NonSecureLoad() fails alike for a missing
+ * key and a read error, so each failed load is asked whether its key exists
+ * (`...Present`, from NonSecureHasEntry()), as LoadEndpointHighWater() does.
+ *
+ *   Absent      no list: a fresh store, or a count key that is gone. Nothing
+ *               to restore; creates and list writes go ahead.
+ *   Loaded      the count loaded and is 0 (an emptied bridge: brd_ids may then
+ *               be missing or empty, which the settings backend stores as a
+ *               deletion), or the count and brd_ids both loaded.
+ *   Unreadable  a key that exists did not load. The bridge holds list writes
+ *               and new endpoints and reads again each minute until it loads.
+ *
+ * A count above 0 with no brd_ids key at all is Absent, as upstream treated it:
+ * holding for a key that does not exist would hold for ever. Only a key that
+ * is THERE and unreadable holds, so a fresh or emptied store never does.
+ */
+enum class ListLoad : uint8_t {
+	Absent,
+	Loaded,
+	Unreadable,
+};
+
+inline ListLoad Classify(bool countLoaded, bool countPresent, uint8_t count, bool idsLoaded, bool idsPresent)
+{
+	if (!countLoaded) {
+		return countPresent ? ListLoad::Unreadable : ListLoad::Absent;
+	}
+	if (count == 0u || idsLoaded) {
+		return ListLoad::Loaded;
+	}
+	return idsPresent ? ListLoad::Unreadable : ListLoad::Absent;
+}
+
 } /* namespace StoredIndexes */
 
 /*
@@ -773,8 +825,8 @@ template <size_t N> bool Sanitize(const uint8_t *in, size_t n, uint8_t max, List
  *
  *   REBUILD. A readable skipped record is rebuilt (re-read, then added at its
  *   own slot and endpoint id) by the flush, once its sensor's row exists and
- *   asks for an endpoint: at most one attempt per pass, so once a second while
- *   the row waits. After kMaxRebuildTries failures the record is retired and
+ *   asks for an endpoint: at most one attempt per pass, spaced by BackoffMs()
+ *   below (about 30 s for all five). After kMaxRebuildTries failures the record is retired and
  *   the row gets a new endpoint, so a sensor is never kept out for good by a
  *   record that will not come back. The count restarts only at boot.
  *
@@ -817,6 +869,68 @@ inline bool RereadDue(uint32_t tick)
 inline bool WantsReread(bool used, bool live, const char *uniqueID)
 {
 	return used && !live && (uniqueID == nullptr || uniqueID[0] == '\0');
+}
+
+/*
+ * THE BACKOFF BETWEEN REBUILDS (review 2026-12-05). A rebuild that fails for
+ * a passing reason - a dip in the CHIP heap - should not use up all its tries
+ * in five seconds. After failure n the next attempt waits kFirstBackoffMs << n:
+ * 2, 4, 8 and 16 s, so the fifth (last) attempt comes about 30 s after the
+ * first. The first attempt is immediate (tries 0).
+ */
+constexpr uint32_t kFirstBackoffMs = 1000;
+
+inline uint32_t BackoffMs(uint8_t tries)
+{
+	if (tries == 0u) {
+		return 0u;
+	}
+	return kFirstBackoffMs << (tries < kMaxRebuildTries ? tries : kMaxRebuildTries);
+}
+
+/* True when an entry with `tries` failures, the last at lastFailMs, may try
+ * again at nowMs (k_uptime_get_32(): unsigned difference, so it survives the
+ * 49-day wrap). */
+inline bool TryDue(uint8_t tries, uint32_t lastFailMs, uint32_t nowMs)
+{
+	return tries == 0u || static_cast<uint32_t>(nowMs - lastFailMs) >= BackoffMs(tries);
+}
+
+/*
+ * WHAT A RECORD THAT READS AGAIN BECOMES (review 2026-12-05). The re-read
+ * fills its identity; then, in this order:
+ *   NoUniqueID  the record read but holds no UniqueID: nothing can ever adopt
+ *               it, and re-reading it each minute would never end. Retire.
+ *   Duplicate   a row already has a live endpoint with this UniqueID (its
+ *               sensor was heard while the record was unreadable). Retire.
+ *   Disabled    a rule output this build does not derive. Retire.
+ *   Unbound     its sensor is not bound now: the eviction purge ran while the
+ *               UniqueID was empty and could not see it. Retire.
+ *   Keep        wait, not live, for the sensor's row to rebuild it.
+ */
+enum class Reread : uint8_t {
+	Keep,
+	NoUniqueID,
+	Duplicate,
+	Disabled,
+	Unbound,
+};
+
+inline Reread DecideReread(bool hasUniqueID, bool rowHasEndpoint, bool disabledOutput, bool bound)
+{
+	if (!hasUniqueID) {
+		return Reread::NoUniqueID;
+	}
+	if (rowHasEndpoint) {
+		return Reread::Duplicate;
+	}
+	if (disabledOutput) {
+		return Reread::Disabled;
+	}
+	if (!bound) {
+		return Reread::Unbound;
+	}
+	return Reread::Keep;
 }
 
 } /* namespace RebuildPolicy */
