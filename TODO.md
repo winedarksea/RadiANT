@@ -82,6 +82,11 @@ Checks and decisions left over from work that has otherwise landed.
   2026-11-21):
   1. Bind 3 sensors, unbind the newest, reboot, bind one: it must get a new id.
      Also one upgrade boot from a store without `br/brd_ep_hw`.
+     *2026-12-05: core property PASS with 2 bindings* (EP 5-7 evicted,
+     reboot, next bind got 8-10;
+     `archive/benchmarks/2026-12-05-matter-ep-freeze/`). Still open: 3
+     bindings (needs 3 self channels or no ambient trainer) and the upgrade
+     boot without the key.
   2. Provider slots: on a debug image whose `StoreEndpointHighWater()` fails for
      the first ~30 s, leave one sensor pending through more than
      `CONFIG_BRIDGE_MAX_BRIDGED_DEVICES_NUMBER` failed retries, then let writes
@@ -93,7 +98,10 @@ Checks and decisions left over from work that has otherwise landed.
      `bench_ep_hw.conf` (`CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE`) does the
      writes at boot: 0 writes the 1-byte value, N writes N as a valid mark.
      The valid-value half is therefore a reflash and reboot, not a live
-     restore within 1 s.
+     restore within 1 s. *2026-12-05: PASS* (same archive): unreadable mark
+     restored EP 3, 4, 8-10 and deferred new HR #8265; mark 40 put it on EP
+     40-44. Follow-up nit: deferral logs `AddBridgedDevices failed` at ERR
+     once a second per field.
   4. FE-C label persistence (merge 3d10312): the `ant_bridge.cpp` wiring
      (creation/adoption seeding, flush decision) is untestable on native_sim.
   5. Endpoints keyed by field type (wip/s24-matter-ident): a bound
