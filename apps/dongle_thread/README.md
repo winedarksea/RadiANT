@@ -91,8 +91,8 @@ a phone ecosystem may warn or refuse. The passcode works only while the bridge
 advertises: for 15 minutes, and only while it belongs to no Matter fabric (on
 first boot, or after it has been removed from its last fabric). So commission
 it soon after first power-up, somewhere nobody else is commissioning, and if
-your own commissioning fails because someone got there first, start over (item
-4). Why this was accepted, and what would change it:
+your own commissioning fails because someone got there first, start over with the
+factory reset ("Starting over / factory reset" below). Why this was accepted, and what would change it:
 `docs/decisions/0027-matter-test-credentials.md`.
 
 1. Open the DK's log VCOM at 115200 baud before booting the bridge. Look for
