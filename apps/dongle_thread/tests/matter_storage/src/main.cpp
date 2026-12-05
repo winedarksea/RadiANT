@@ -2095,7 +2095,7 @@ ZTEST(matter_storage, test_orphan_policy_with_skipped_entries)
 	zassert_equal(Orphans::PickOldest(r, ARRAY_SIZE(r), NoRowAdopts), 0);
 
 	/* No row can want an empty UniqueID (row ids are never empty)... */
-	static const char *const rows[] = { readable };
+	const char *const rows[] = { readable };
 
 	zassert_equal(Orphans::PickOldest(r, ARRAY_SIZE(r), RowsAdopt{ rows, ARRAY_SIZE(rows) }), 0);
 	/* ...but a readable skipped record a row wants is spared: it is about to
