@@ -4,7 +4,8 @@ Pre-release hardening, stream D. TODO.md "Matter endpoint ids" checks 1 and 3
 on the nRF54L15 DK, commissioned to a real controller. **Check 1 (core
 property): PASS. Check 3: PASS.** Check 1 ran with two bindings instead of
 three, and its "upgrade boot from a store without `br/brd_ep_hw`" half was not
-run (see Not covered).
+run (see Not covered). The same sitting ran the **factory reset on air: PASS**
+(20 s hold is a no-op, 30 s wipes, recommission works, RRAM really erased).
 
 ## Images
 
@@ -59,6 +60,28 @@ microsecond count, so 01:11:34 is followed by 00:00:00). Not a reboot.
 TODO.md describes 3c as a live restore with a retry within 1 s. With the
 POKE image it is a reflash and reboot, as the TODO's 2026-12-04 note says.
 The binding restored at boot took the role of the retried bind.
+
+## Factory reset on air (stream D2, same sitting)
+
+bm_pr, node 0x57 holding the trainer #52233 (power + FE-C) and HR #8265.
+Owner presses; console as above.
+
+| Step | Observed | Verdict |
+|---|---|---|
+| 20 s hold | At 3 s: countdown warning, then `long press: evicting device 8265 ... the newest pairing` (EP 40-44 removed). Warnings at 20 s and 10 s left; then `sw0 released: factory reset cancelled`. No reboot. | **PASS** |
+| 35 s hold | At 3 s: evicts FE-C #52233 (the newest left). At 30.0 s: `sw0 held 30 s: FACTORY RESET`, then `settings partition (36864 B at 0x174000) erased` and a reboot. | **PASS** |
+| Node gone from the fabric | Controller read of 0x57: `CASESession timed out` (CHIP 0x32) at the old address. | **PASS** |
+| BLE window reopens | Boot: no restored bindings, `CHIPoBLE advertising started`, commissioning mode 1. | **PASS** |
+| Bindings gone | No `binding_store: restored` lines; after recommission EP 1 PartsList is `[2]`. | **PASS** |
+| Recommission | Node 0x58 over BLE + Thread, first attempt, `CommissioningComplete errorCode=0`; read over CASE 0.8 s, `CommissionedFabrics: 1`. | **PASS** |
+| The erase is real on RRAM | Full readback afterwards (`build\l15_rb_after_reset_20261205.bin`, not committed). In 0x174000-0x17CFFF: no `br/brd`, no `radiant/hrp`, no UniqueID or label of #52233 or #8265. The new fabric's `f/1/` (8), `g/fidx`, `g/gfl` keys are present in plain text (positive control). | **PASS** |
+
+**Release is noticed late (by design, cosmetic).** The pin is sampled only
+at the checkpoints (3, 10, 20, 30 s; `factory_reset_hold.h` rule 2). A
+release at about 20 s logged "cancelled" at 30.0 s, the moment of the last
+checkpoint. Any release before 30 s cancels: a released pin at a checkpoint
+stops the chain whatever the elapsed time. But a user watching the console
+waits up to 10 s for confirmation.
 
 ## Findings
 

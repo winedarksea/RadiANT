@@ -60,7 +60,10 @@ Checks and decisions left over from work that has otherwise landed.
      reopens. Still to check on the bench (wip/prerel-b, plan stream D2):
      commission, bind a strap, hold 30 s. The node no longer answers its
      fabric, the BLE window reopens, the binding is gone, and a recommission
-     works. A 20 s hold must do nothing beyond the 3 s evict. When the XIAO
+     works. A 20 s hold must do nothing beyond the 3 s evict. *2026-12-05:
+     all PASS on the L15* (`archive/benchmarks/2026-12-05-matter-ep-freeze/`),
+     including a readback showing the old records are erased from RRAM.
+     When the XIAO
      nRF54LM20A board port lands, confirm its user button is the `sw0` alias:
      without it there is neither pairing nor reset.
   4. Optional, for a macOS commissioner: install Apple's "Bluetooth Central
