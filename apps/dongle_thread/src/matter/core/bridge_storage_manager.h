@@ -178,6 +178,15 @@ public:
 	bool LoadBridgedDevicesIndexes(uint8_t *indexes, uint8_t maxCount, size_t &count);
 
 	/**
+	 * @brief RadiANT (review 2026-12-05): load the count and index list, telling a
+	 * missing list from an unreadable one (RadiantMatter::StoredIndexes::Classify()).
+	 *
+	 * @param indexes filled for Loaded; count is 0 when the stored count is 0
+	 * @return Absent, Loaded or Unreadable
+	 */
+	RadiantMatter::StoredIndexes::ListLoad LoadBridgedDevicesList(uint8_t *indexes, uint8_t maxCount, size_t &count);
+
+	/**
 	 * @brief Load bridged device from settings
 	 *
 	 * If the caller wants to load the optional user data, the mUserData must be set to the valid buffer to store
