@@ -123,8 +123,9 @@ public:
 	uint8_t ReservedCount() const { return static_cast<uint8_t>(__builtin_popcount(mReserved)); }
 
 	/* RadiANT (review 2026-12-05): a stored record that was not restored still
-	 * owns its endpoint id. Raises the next-id counter past it as a restore
-	 * would, so no new device is handed that id. During Init() the restore's
+	 * owns its endpoint id. Raises the next-id counter past it, so no new
+	 * device is handed that id: a pure maximum that ignores ids outside the
+	 * dynamic range (EndpointHighWater::NoteMax). During Init() the restore's
 	 * write-back stores the mark; after Init() a raise is stored here
 	 * (EndpointHighWater::NeedsRaiseWrite). */
 	void NoteEndpointId(uint16_t endpointId);

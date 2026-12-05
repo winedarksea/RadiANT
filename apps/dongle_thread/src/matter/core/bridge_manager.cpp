@@ -116,8 +116,10 @@ void BridgeManager::NoteEndpointId(uint16_t endpointId)
 {
 	const uint16_t before = mCurrentDynamicEndpointId;
 
+	/* A pure maximum (NoteMax()): an id out of the dynamic range is ignored,
+	 * and the counter never goes down. */
 	mCurrentDynamicEndpointId =
-		RadiantMatter::EndpointHighWater::Raise(mCurrentDynamicEndpointId, endpointId, mFirstDynamicEndpointId);
+		RadiantMatter::EndpointHighWater::NoteMax(mCurrentDynamicEndpointId, endpointId, mFirstDynamicEndpointId);
 
 	if (!mIsInitialized ||
 	    !RadiantMatter::EndpointHighWater::NeedsRaiseWrite(sEndpointMark, before, mCurrentDynamicEndpointId)) {

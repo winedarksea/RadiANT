@@ -355,30 +355,33 @@ bool BridgeStorageManager::LoadBridgedDevicesIndexes(uint8_t *indexes, uint8_t m
 	return status == PSErrorCode::Success;
 }
 
-/* RadiANT (review 2026-12-05): a failed load asks HasEntry() whether the key
- * is there, as LoadEndpointHighWater() does, so a read error is not taken for
- * a fresh store (StoredIndexes::Classify() has the rules). */
+/* RadiANT (review 2026-12-05, round 3): br/brd_ids is the list and the count is
+ * not consulted - a count write that failed after the ids landed must not hide
+ * them (StoredIndexes::Classify() has the rules). A failed load asks HasEntry()
+ * whether the key is there, as LoadEndpointHighWater() does, so a read error is
+ * not taken for a fresh store. A count that disagrees is only logged. */
 RadiantMatter::StoredIndexes::ListLoad BridgeStorageManager::LoadBridgedDevicesList(uint8_t *indexes, uint8_t maxCount,
 										     size_t &count)
 {
+	count = 0;
+	const bool idsLoaded = LoadBridgedDevicesIndexes(indexes, maxCount, count);
+	const bool idsPresent =
+		idsLoaded || Nrf::GetPersistentStorage().NonSecureHasEntry(&mBridgedDevicesIndexes) == PSErrorCode::Success;
+
+	if (!idsLoaded) {
+		count = 0;
+	}
+
+	const RadiantMatter::StoredIndexes::ListLoad load =
+		RadiantMatter::StoredIndexes::Classify(idsLoaded, idsPresent, count);
 	uint8_t storedCount = 0;
 
-	count = 0;
-	const bool countLoaded = LoadBridgedDevicesCount(storedCount);
-	const bool countPresent =
-		countLoaded || Nrf::GetPersistentStorage().NonSecureHasEntry(&mBridgedDevicesCount) == PSErrorCode::Success;
-	bool idsLoaded = false;
-	bool idsPresent = false;
-
-	if (countLoaded && storedCount > 0) {
-		idsLoaded = LoadBridgedDevicesIndexes(indexes, maxCount, count);
-		idsPresent = idsLoaded ||
-			     Nrf::GetPersistentStorage().NonSecureHasEntry(&mBridgedDevicesIndexes) == PSErrorCode::Success;
-		if (!idsLoaded) {
-			count = 0;
-		}
+	if (load == RadiantMatter::StoredIndexes::ListLoad::Loaded && LoadBridgedDevicesCount(storedCount) &&
+	    storedCount != count) {
+		LOG_WRN("Bridged devices count %u disagrees with the stored list (%u entries); using the list",
+			storedCount, static_cast<unsigned int>(count));
 	}
-	return RadiantMatter::StoredIndexes::Classify(countLoaded, countPresent, storedCount, idsLoaded, idsPresent);
+	return load;
 }
 
 #ifdef CONFIG_BRIDGE_MIGRATE_PRE_2_7_0

@@ -2225,17 +2225,18 @@ ZTEST(matter_storage, test_reread_outcome_order)
 	using RebuildPolicy::Reread;
 
 	/* No UniqueID wins over everything: retire once, never re-read again. */
-	zassert_equal(DecideReread(false, false, false, true), Reread::NoUniqueID);
-	zassert_equal(DecideReread(false, true, true, false), Reread::NoUniqueID);
+	zassert_equal(DecideReread(false, false, false, false), Reread::NoUniqueID);
+	zassert_equal(DecideReread(false, true, true, true), Reread::NoUniqueID);
 	/* A live endpoint with the same UniqueID: the known window. */
-	zassert_equal(DecideReread(true, true, false, true), Reread::Duplicate);
-	zassert_equal(DecideReread(true, true, true, false), Reread::Duplicate);
-	zassert_equal(DecideReread(true, false, true, true), Reread::Disabled);
+	zassert_equal(DecideReread(true, true, false, false), Reread::Duplicate);
+	zassert_equal(DecideReread(true, true, true, true), Reread::Duplicate);
 	zassert_equal(DecideReread(true, false, true, false), Reread::Disabled);
-	/* Its sensor is not bound: the purge it missed. */
-	zassert_equal(DecideReread(true, false, false, false), Reread::Unbound);
-	/* Bound, no endpoint yet, output on: wait for the rebuild. */
-	zassert_equal(DecideReread(true, false, false, true), Reread::Keep);
+	zassert_equal(DecideReread(true, false, true, true), Reread::Disabled);
+	/* Its key is in the evicted-key ring: the purge it missed. */
+	zassert_equal(DecideReread(true, false, false, true), Reread::Evicted);
+	/* Not evicted - whether or not its sensor is bound right now (the host
+	 * takeover releases every binding): wait for the rebuild. */
+	zassert_equal(DecideReread(true, false, false, false), Reread::Keep);
 }
 
 ZTEST(matter_storage, test_stored_list_classify_read_error_vs_absent)
@@ -2243,28 +2244,98 @@ ZTEST(matter_storage, test_stored_list_classify_read_error_vs_absent)
 	using StoredIndexes::Classify;
 	using StoredIndexes::ListLoad;
 
-	/* Fresh store: no count key. Never held. */
-	zassert_equal(Classify(false, false, 0, false, false), ListLoad::Absent);
-	/* Count key there but unreadable: held. */
-	zassert_equal(Classify(false, true, 0, false, false), ListLoad::Unreadable);
-	/* An emptied bridge: count 0, and brd_ids gone (a zero-length store is
-	 * a delete) or still there. Never held. */
-	zassert_equal(Classify(true, true, 0, false, false), ListLoad::Loaded);
-	zassert_equal(Classify(true, true, 0, false, true), ListLoad::Loaded);
-	/* A normal list. */
-	zassert_equal(Classify(true, true, 3, true, true), ListLoad::Loaded);
-	/* brd_ids there but unreadable: held. */
-	zassert_equal(Classify(true, true, 3, false, true), ListLoad::Unreadable);
-	/* brd_ids missing beside a count: Absent, as upstream treated it -
-	 * holding for a key that does not exist would hold for ever. */
-	zassert_equal(Classify(true, true, 3, false, false), ListLoad::Absent);
+	/* Fresh or emptied store: no brd_ids key (a zero-length store is a
+	 * delete). Never held, whatever the count says. */
+	zassert_equal(Classify(false, false, 0), ListLoad::Absent);
+	/* brd_ids read: the list, whatever the count says - including a count
+	 * of 0 left by a count write that failed after the ids landed. */
+	zassert_equal(Classify(true, true, 3), ListLoad::Loaded);
+	zassert_equal(Classify(true, true, 1), ListLoad::Loaded);
+	/* A list longer than this build's slots still loads (Sanitize() cuts
+	 * it); the whole read buffer is the most any image can write. */
+	zassert_equal(Classify(true, true, 40), ListLoad::Loaded);
+	zassert_equal(Classify(true, true, StoredIndexes::kReadBytes), ListLoad::Loaded);
+	zassert_equal(StoredIndexes::kReadBytes, static_cast<size_t>(UINT8_MAX), "brd_ids is written with a uint8_t count");
+	/* A size past the buffer cannot be a list: not Loaded. */
+	zassert_equal(Classify(true, true, StoredIndexes::kReadBytes + 1u), ListLoad::Unreadable);
+	/* brd_ids there but unreadable: held (bounded, below). */
+	zassert_equal(Classify(false, true, 0), ListLoad::Unreadable);
+}
+
+ZTEST(matter_storage, test_stored_list_hold_is_bounded)
+{
+	uint8_t retries = 0;
+
+	zassert_equal(StoredIndexes::kMaxListRetries, 10u);
+	/* Retries 1..9 keep holding; the 10th (about ten minutes after boot)
+	 * ends the hold. */
+	for (uint8_t i = 1; i < StoredIndexes::kMaxListRetries; i++) {
+		zassert_false(StoredIndexes::ListRetryFailed(retries), "gave up at retry %u", i);
+		zassert_equal(retries, i);
+	}
+	zassert_true(StoredIndexes::ListRetryFailed(retries));
+	zassert_equal(retries, StoredIndexes::kMaxListRetries);
+	/* Past the bound it stays given up, and the count saturates. */
+	for (int i = 0; i < 300; i++) {
+		zassert_true(StoredIndexes::ListRetryFailed(retries));
+	}
+	zassert_equal(retries, UINT8_MAX);
+}
+
+ZTEST(matter_storage, test_evicted_keys_ring)
+{
+	constexpr uint64_t kOther = 0x00000000000000aaULL;
+	Orphans::EvictedKeys<3> ring = {};
+	ModelRestored worn = EntryFor(false, kKey, kFieldWorn, kTypeOccupancy, true);
+	ModelRestored temp = EntryFor(false, kKey, 0, kTypeTemperature, false);
+	ModelRestored near = EntryFor(false, kKey ^ 1u, kFieldWorn, kTypeOccupancy, true);
+
+	/* Kept only while some identity is unknown or the list is held. */
+	zassert_false(Orphans::KeepEvicted(0, false));
+	zassert_true(Orphans::KeepEvicted(1, false));
+	zassert_true(Orphans::KeepEvicted(0, true));
+
+	zassert_false(ring.HoldsUniqueID(worn.uniqueID));
+	zassert_true(ring.Add(kKey));
+	zassert_true(ring.Add(kKey), "a held key is not a loss");
+	zassert_equal(ring.count, 1);
+	/* Either form of the evicted sensor's id matches; a key one bit off,
+	 * an unparseable id or a null one does not. */
+	zassert_true(ring.HoldsUniqueID(worn.uniqueID));
+	zassert_true(ring.HoldsUniqueID(temp.uniqueID));
+	zassert_false(ring.HoldsUniqueID(near.uniqueID));
+	zassert_false(ring.HoldsUniqueID(""));
+	zassert_false(ring.HoldsUniqueID(nullptr));
+
+	/* Full: the oldest key goes, the new one is held, and Add() says so. */
+	zassert_true(ring.Add(kOther));
+	zassert_true(ring.Add(3));
+	zassert_false(ring.Add(4));
+	zassert_equal(ring.count, 3);
+	zassert_false(ring.Contains(kKey), "the oldest key was kept");
+	zassert_true(ring.Contains(kOther) && ring.Contains(3) && ring.Contains(4));
+
+	/* A re-bind cancels its key and keeps the order; unknown keys are a
+	 * no-op. The next overflow still drops the oldest. */
+	ring.Cancel(3);
+	ring.Cancel(99);
+	zassert_equal(ring.count, 2);
+	zassert_equal(ring.keys[0], kOther);
+	zassert_equal(ring.keys[1], 4u);
+	zassert_true(ring.Add(5));
+	zassert_false(ring.Add(6));
+	zassert_false(ring.Contains(kOther));
+
+	ring.Clear();
+	zassert_equal(ring.count, 0);
+	zassert_false(ring.Contains(4));
 }
 
 /*
  * Finding 2 (review 2026-12-05): a readable record skipped at boot owns its
  * endpoint id. On a store with NO mark key the counter starts at the first
  * dynamic id and is raised only by what is noted, so the skipped id must be
- * noted (BridgeManager::NoteEndpointId() is Raise()) for the boot write-back
+ * noted (BridgeManager::NoteEndpointId() is NoteMax()) for the boot write-back
  * to cover it.
  */
 ZTEST(matter_storage, test_skipped_record_id_is_covered_by_the_mark)
@@ -2283,7 +2354,7 @@ ZTEST(matter_storage, test_skipped_record_id_is_covered_by_the_mark)
 		current = EndpointHighWater::Raise(current, restored[i], kFirst);
 		without = EndpointHighWater::Raise(without, restored[i], kFirst);
 	}
-	current = EndpointHighWater::Raise(current, 7, kFirst); /* NoteEndpointId(7) */
+	current = EndpointHighWater::NoteMax(current, 7, kFirst); /* NoteEndpointId(7) */
 
 	zassert_equal(without, 5u, "the old counter: a new device would get 5, then 6, then 7");
 	zassert_equal(current, 8u);
@@ -2298,8 +2369,47 @@ ZTEST(matter_storage, test_skipped_record_id_is_covered_by_the_mark)
 	uint16_t c2 = EndpointHighWater::Adopt(valid, kFirst, EndpointHighWater::MarkLoad::Valid, 20, kFirst);
 
 	zassert_equal(c2, 20u);
-	zassert_equal(EndpointHighWater::Raise(c2, 7, kFirst), 20u);
-	zassert_false(EndpointHighWater::NeedsWriteBack(valid, kFirst, EndpointHighWater::Raise(c2, 7, kFirst)));
+	zassert_equal(EndpointHighWater::NoteMax(c2, 7, kFirst), 20u);
+	zassert_false(EndpointHighWater::NeedsWriteBack(valid, kFirst, EndpointHighWater::NoteMax(c2, 7, kFirst)));
+}
+
+/*
+ * Round 3 (review 2026-12-05): NoteEndpointId() used Raise(), which wraps to
+ * `first` past 0xFFFE. A skipped record holding 0xFFFE or 0xFFFF then dropped
+ * the counter to 3 and, through NeedsRaiseWrite() (3 > a legacy mark of 0),
+ * stored a mark of 3 - uncovering every id already handed out. NoteMax() is a
+ * pure maximum.
+ */
+ZTEST(matter_storage, test_note_endpoint_id_never_wraps)
+{
+	constexpr uint16_t kFirst = 3;
+	constexpr uint16_t kTop = EndpointHighWater::kInvalid - 1u; /* 0xFFFE */
+
+	/* The old behaviour, for the record: Raise() wraps both to first. */
+	zassert_equal(EndpointHighWater::Raise(20, kTop, kFirst), kFirst);
+	zassert_equal(EndpointHighWater::Raise(20, EndpointHighWater::kInvalid, kFirst), kFirst);
+
+	/* NoteMax(): ids at or past 0xFFFE are ignored - the counter stays. */
+	zassert_equal(EndpointHighWater::NoteMax(20, kTop, kFirst), 20u);
+	zassert_equal(EndpointHighWater::NoteMax(20, EndpointHighWater::kInvalid, kFirst), 20u);
+	/* Below the first dynamic id (endpoint 0, the aggregator): ignored. */
+	zassert_equal(EndpointHighWater::NoteMax(20, 0, kFirst), 20u);
+	zassert_equal(EndpointHighWater::NoteMax(20, kFirst - 1u, kFirst), 20u);
+	/* Never lower: an id under the counter changes nothing. */
+	zassert_equal(EndpointHighWater::NoteMax(20, 5, kFirst), 20u);
+	zassert_equal(EndpointHighWater::NoteMax(20, 19, kFirst), 20u);
+	/* A real id past the counter raises it to id + 1, up to the last id
+	 * allowed (0xFFFD, next 0xFFFE). */
+	zassert_equal(EndpointHighWater::NoteMax(20, 20, kFirst), 21u);
+	zassert_equal(EndpointHighWater::NoteMax(kFirst, kFirst, kFirst), kFirst + 1u);
+	zassert_equal(EndpointHighWater::NoteMax(20, kTop - 1u, kFirst), kTop);
+
+	/* And so no write lowers the mark: a wrapped id causes no raise. */
+	EndpointHighWater::Mark legacy;
+
+	zassert_false(EndpointHighWater::NeedsRaiseWrite(legacy, 20, EndpointHighWater::NoteMax(20, kTop, kFirst)));
+	zassert_false(EndpointHighWater::NeedsRaiseWrite(legacy, 20,
+							 EndpointHighWater::NoteMax(20, EndpointHighWater::kInvalid, kFirst)));
 }
 
 ZTEST(matter_storage, test_runtime_raise_writes_only_forward)
