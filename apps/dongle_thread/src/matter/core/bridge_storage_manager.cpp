@@ -280,17 +280,21 @@ bool BridgeStorageManager::MigrateData()
 		return false;
 	}
 
-	uint8_t count;
-	uint8_t indexes[BridgeManager::kMaxBridgedDevices] = { 0 };
-	size_t indexesCount = 0;
+	/* RadiANT (review 2026-12-05): the list is read as the restore reads it
+	 * (StoredIndexes::kReadBytes, then Sanitize()), so a list longer than this
+	 * build's slots is cut down rather than failing the read, and only slots
+	 * that can exist are migrated. The count is not consulted (Classify()). */
+	uint8_t raw[RadiantMatter::StoredIndexes::kReadBytes] = { 0 };
+	size_t rawCount = 0;
+	RadiantMatter::StoredIndexes::List<BridgeManager::kMaxBridgedDevices> indexes;
 
-	if (LoadBridgedDevicesCount(count) &&
-	    LoadBridgedDevicesIndexes(indexes, BridgeManager::kMaxBridgedDevices, indexesCount)) {
+	if (LoadBridgedDevicesIndexes(raw, static_cast<uint8_t>(sizeof(raw)), rawCount)) {
+		(void)RadiantMatter::StoredIndexes::Sanitize(raw, rawCount, BridgeManager::kMaxBridgedDevices, indexes);
 		/* Migrate all devices */
-		for (size_t i = 0; i < indexesCount; i++) {
+		for (size_t i = 0; i < indexes.count; i++) {
 			if (!versionPresent) {
 #ifdef CONFIG_BRIDGE_MIGRATE_PRE_2_7_0
-				if (!MigrateDataOldScheme(indexes[i])) {
+				if (!MigrateDataOldScheme(indexes.idx[i])) {
 					return false;
 				}
 #else
@@ -300,7 +304,7 @@ bool BridgeStorageManager::MigrateData()
 #endif
 			} else if (version == 1) {
 #ifdef CONFIG_BRIDGE_MIGRATE_VERSION_1
-				if (!MigrateDataVersion1(indexes[i])) {
+				if (!MigrateDataVersion1(indexes.idx[i])) {
 					return false;
 				}
 #else
@@ -353,6 +357,35 @@ bool BridgeStorageManager::LoadBridgedDevicesIndexes(uint8_t *indexes, uint8_t m
 		Nrf::GetPersistentStorage().NonSecureLoad(&mBridgedDevicesIndexes, indexes, maxCount, count);
 
 	return status == PSErrorCode::Success;
+}
+
+/* RadiANT (review 2026-12-05, round 3): br/brd_ids is the list and the count is
+ * not consulted - a count write that failed after the ids landed must not hide
+ * them (StoredIndexes::Classify() has the rules). A failed load asks HasEntry()
+ * whether the key is there, as LoadEndpointHighWater() does, so a read error is
+ * not taken for a fresh store. A count that disagrees is only logged. */
+RadiantMatter::StoredIndexes::ListLoad BridgeStorageManager::LoadBridgedDevicesList(uint8_t *indexes, uint8_t maxCount,
+										     size_t &count)
+{
+	count = 0;
+	const bool idsLoaded = LoadBridgedDevicesIndexes(indexes, maxCount, count);
+	const bool idsPresent =
+		idsLoaded || Nrf::GetPersistentStorage().NonSecureHasEntry(&mBridgedDevicesIndexes) == PSErrorCode::Success;
+
+	if (!idsLoaded) {
+		count = 0;
+	}
+
+	const RadiantMatter::StoredIndexes::ListLoad load =
+		RadiantMatter::StoredIndexes::Classify(idsLoaded, idsPresent, count);
+	uint8_t storedCount = 0;
+
+	if (load == RadiantMatter::StoredIndexes::ListLoad::Loaded && LoadBridgedDevicesCount(storedCount) &&
+	    storedCount != count) {
+		LOG_WRN("Bridged devices count %u disagrees with the stored list (%u entries); using the list",
+			storedCount, static_cast<unsigned int>(count));
+	}
+	return load;
 }
 
 #ifdef CONFIG_BRIDGE_MIGRATE_PRE_2_7_0
@@ -445,6 +478,14 @@ bool BridgeStorageManager::StoreBridgedDevice(BridgedDevice &device, uint8_t ind
 	const PSErrorCode status = Nrf::GetPersistentStorage().NonSecureStore(&id, buffer, counter);
 
 	return status == PSErrorCode::Success;
+}
+
+/* RadiANT (review 2026-12-05, round 4): for StoredIndexes::Probe(). */
+bool BridgeStorageManager::HasBridgedDevice(uint8_t index)
+{
+	Nrf::PersistentStorageNode id = CreateIndexNode(index, &mBridgedDevice);
+
+	return Nrf::GetPersistentStorage().NonSecureHasEntry(&id) == PSErrorCode::Success;
 }
 
 bool BridgeStorageManager::RemoveBridgedDevice(uint8_t index)

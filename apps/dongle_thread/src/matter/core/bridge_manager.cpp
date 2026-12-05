@@ -111,6 +111,27 @@ CHIP_ERROR BridgeManager::Init(LoadStoredBridgedDevicesCallback loadStoredBridge
 	return err;
 }
 
+/* RadiANT (review 2026-12-05): see the header. */
+void BridgeManager::NoteEndpointId(uint16_t endpointId)
+{
+	const uint16_t before = mCurrentDynamicEndpointId;
+
+	/* A pure maximum (NoteMax()): an id out of the dynamic range is ignored,
+	 * and the counter never goes down. */
+	mCurrentDynamicEndpointId =
+		RadiantMatter::EndpointHighWater::NoteMax(mCurrentDynamicEndpointId, endpointId, mFirstDynamicEndpointId);
+
+	if (!mIsInitialized ||
+	    !RadiantMatter::EndpointHighWater::NeedsRaiseWrite(sEndpointMark, before, mCurrentDynamicEndpointId)) {
+		return;
+	}
+	if (Nrf::BridgeStorageManager::Instance().StoreEndpointHighWater(mCurrentDynamicEndpointId)) {
+		sEndpointMark.persisted = mCurrentDynamicEndpointId;
+	} else {
+		LOG_ERR("Endpoint high-water mark %u not persisted", mCurrentDynamicEndpointId);
+	}
+}
+
 CHIP_ERROR BridgeManager::AddBridgedDevices(MatterBridgedDevice *devices[], BridgedDeviceDataProvider *dataProvider,
 					    uint8_t deviceListSize, uint8_t devicesPairIndexes[])
 {
@@ -330,7 +351,10 @@ CHIP_ERROR BridgeManager::AddSingleDevice(MatterBridgedDevice *device, BridgedDe
 	} else {
 		while (index < kMaxBridgedDevices) {
 			/* Find the first empty index in the bridged devices list */
-			if (!mDevicesMap.Contains(index)) {
+			/* RadiANT (2026-12-05): and not reserved for a stored record
+			 * the boot could not restore (ReserveIndex()), whose slot this
+			 * device would otherwise take and overwrite. */
+			if (!mDevicesMap.Contains(index) && !IsReserved(index)) {
 				if (mDevicesMap.Insert(index, std::move(pair))) {
 					RadiantMatter::ProviderSlots::Inserted(mNumberOfProviders, isNewProvider);
 					/* Assign the free endpoint ID. */
