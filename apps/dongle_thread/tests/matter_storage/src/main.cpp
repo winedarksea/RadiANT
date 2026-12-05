@@ -1388,6 +1388,120 @@ ZTEST(matter_storage, test_unique_id_refuses_a_buffer_without_room_for_the_nul)
 	zassert_equal(UniqueId::Format(buf, 0, kKey, 0, 0, true), 0u);
 }
 
+/* ---- The frozen endpoint scheme (ADR 0028, 2026-12-04) ------------------ */
+
+/*
+ * Golden vectors. NOT derived from reading the code: generated on 2026-12-04
+ * by compiling master ff4e1c17's StableKey() (ant_bridge.cpp:326, verbatim)
+ * and UniqueId::Format() on a host and printing their output. That scheme
+ * passed on air on 2026-12-03 and is frozen at first release: if one of these
+ * fails, the change re-identifies endpoints a controller already knows, and
+ * needs a migration (ADR 0028), not a new vector.
+ */
+namespace
+{
+struct GoldenId {
+	uint16_t devnum;
+	uint8_t devtype;
+	uint8_t transType;
+	uint8_t fieldId;
+	uint8_t fieldType;
+	bool derived;
+	uint64_t key;
+	const char *uniqueId;
+};
+
+const GoldenId kGolden[] = {
+	/* HR strap #11625: a measured field, and a derived rule output (whose
+	 * field type does not enter the id). */
+	{ 11625u, 0x78u, 0x01u, 0x00u, 0x01u, false, 0xc22421c43b40a478ULL, "c22421c43b40a47800t01" },
+	{ 11625u, 0x78u, 0x01u, 0x40u, 0x00u, true, 0xc22421c43b40a478ULL, "c22421c43b40a47840" },
+	{ 11625u, 0x78u, 0x01u, 0x40u, 0x37u, true, 0xc22421c43b40a478ULL, "c22421c43b40a47840" },
+	/* The same strap with another transmission type is another sensor. */
+	{ 11625u, 0x78u, 0x81u, 0x00u, 0x01u, false, 0xc223a1c43b3fcaf8ULL, "c223a1c43b3fcaf800t01" },
+	/* FE-C trainer. */
+	{ 54321u, 0x11u, 0x05u, 0x0Du, 0x22u, false, 0x80f336edd3f25e6aULL, "80f336edd3f25e6a0dt22" },
+	{ 54321u, 0x11u, 0x05u, 0x41u, 0x00u, true, 0x80f336edd3f25e6aULL, "80f336edd3f25e6a41" },
+	/* Environment sensor: one field id, two field types, two devices. */
+	{ 1234u, 0x19u, 0x05u, 0x00u, 0x10u, false, 0x666ed05642852bd1ULL, "666ed05642852bd100t10" },
+	{ 1234u, 0x19u, 0x05u, 0x00u, 0x11u, false, 0x666ed05642852bd1ULL, "666ed05642852bd100t11" },
+	/* Edges. */
+	{ 0u, 0x00u, 0x00u, 0x00u, 0x00u, true, 0x4d25767f9dce13f5ULL, "4d25767f9dce13f500" },
+	{ 0u, 0x00u, 0x00u, 0x00u, 0x00u, false, 0x4d25767f9dce13f5ULL, "4d25767f9dce13f500t00" },
+	{ 65535u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, false, 0x994f76653e2a3951ULL, "994f76653e2a3951fftff" },
+	{ 65535u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, true, 0x994f76653e2a3951ULL, "994f76653e2a3951ff" },
+};
+} /* namespace */
+
+ZTEST(matter_storage, test_frozen_stable_key_golden_vectors)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(kGolden); i++) {
+		const GoldenId &g = kGolden[i];
+
+		zassert_equal(UniqueId::StableKey(g.devnum, g.devtype, g.transType), g.key, "vector %u",
+			      static_cast<unsigned>(i));
+	}
+}
+
+ZTEST(matter_storage, test_frozen_unique_id_golden_vectors)
+{
+	for (size_t i = 0; i < ARRAY_SIZE(kGolden); i++) {
+		const GoldenId &g = kGolden[i];
+		const uint64_t key = UniqueId::StableKey(g.devnum, g.devtype, g.transType);
+		char got[kUniqueIDSize + 1];
+		uint64_t parsedKey = 0;
+		uint8_t parsedId = 0;
+		bool parsedDerived = !g.derived;
+
+		zassert_equal(UniqueId::Format(got, sizeof(got), key, g.fieldId, g.fieldType, g.derived),
+			      strlen(g.uniqueId), "vector %u", static_cast<unsigned>(i));
+		zassert_str_equal(got, g.uniqueId, "vector %u", static_cast<unsigned>(i));
+
+		/* And a stored id reads back to the same sensor and field. */
+		zassert_true(UniqueId::Parse(g.uniqueId, &parsedKey, &parsedId, &parsedDerived), "vector %u",
+			     static_cast<unsigned>(i));
+		zassert_equal(parsedKey, g.key);
+		zassert_equal(parsedId, g.fieldId);
+		zassert_equal(parsedDerived, g.derived);
+	}
+}
+
+ZTEST(matter_storage, test_frozen_storage_keys_and_versions)
+{
+	struct {
+		const char *node;
+		const char *full;
+	} const keys[] = {
+		{ StorageLayout::kDevicesCount, "br/brd_cnt" },
+		{ StorageLayout::kDevicesIndexes, "br/brd_ids" },
+		{ StorageLayout::kDevice, "br/brd" },
+		{ StorageLayout::kVersion, "br/ver" },
+		{ StorageLayout::kEndpointHighWater, "br/brd_ep_hw" },
+		{ StorageLayout::kEndpointHighWaterMarker, "br/brd_ep_mk" },
+	};
+	/* CONFIG_NCS_SAMPLE_MATTER_STORAGE_MAX_KEY_LEN's default, NUL included;
+	 * PersistentStorageNode::GetKey() refuses a longer key. */
+	constexpr size_t kMaxKeyLen = 18;
+	char full[32];
+
+	zassert_str_equal(StorageLayout::kBridge, "br");
+	for (size_t i = 0; i < ARRAY_SIZE(keys); i++) {
+		/* GetKey()'s "%s/%s" join. */
+		snprintf(full, sizeof(full), "%s/%s", StorageLayout::kBridge, keys[i].node);
+		zassert_str_equal(full, keys[i].full);
+		zassert_true(strlen(full) + 1 <= kMaxKeyLen, "%s", full);
+	}
+	/* The longest device record key: index 255. */
+	snprintf(full, sizeof(full), "%s/%s/%u", StorageLayout::kBridge, StorageLayout::kDevice, 255u);
+	zassert_true(strlen(full) + 1 <= kMaxKeyLen);
+
+	/* No version bump during beta, and none after release without a
+	 * migration (ADR 0028). */
+	zassert_equal(StorageLayout::kCurrentVersion, 2);
+	zassert_equal(StorageLayout::kEndpointHighWaterMarkerValue, 1);
+	zassert_equal(EndpointHighWater::kSize, 2u);
+}
+
 /* ---- orphan collection (TODO 2026-11-24) -------------------------------- */
 
 namespace

@@ -404,6 +404,17 @@ constexpr size_t kMeasuredLength = 21;
  * the stored record's 31 characters plus NUL. */
 constexpr size_t kMatterMaxLength = 32;
 
+/*
+ * The `key` above: FNV-1a 64 over the sensor's channel identity, the bytes
+ * (devnum low, devnum high, device type, transmission type) in that order.
+ * Moved here verbatim from ant_bridge.cpp (2026-12-04) so that
+ * tests/matter_storage pins its output with golden vectors. The scheme is
+ * frozen at first release (docs/decisions/0028-matter-endpoint-identity-frozen.md):
+ * a change to this function or to Format() re-identifies every endpoint a
+ * controller already knows.
+ */
+uint64_t StableKey(uint16_t devnum, uint8_t devtype, uint8_t transType);
+
 /* Writes the NUL-terminated UniqueID into out[len] and returns its length, or
  * 0 (and an empty string when len > 0) if it does not fit with its NUL. */
 size_t Format(char *out, size_t len, uint64_t key, uint8_t fieldId, uint8_t fieldType, bool derived);
@@ -655,4 +666,33 @@ template <size_t N> struct PurgeKeys {
 };
 
 } /* namespace Orphans */
+
+/*
+ * The bridge store's key names and format numbers, frozen at first release
+ * (docs/decisions/0028-matter-endpoint-identity-frozen.md). BridgeStorageManager
+ * takes its prefixes and kCurrentVersion from here, so tests/matter_storage pins
+ * the values the image actually uses. Every key is the node names joined with
+ * '/' under kBridge (PersistentStorageNode::GetKey()), so the stored keys are
+ * br/brd_cnt, br/brd_ids, br/brd/<index>, br/ver, br/brd_ep_hw and br/brd_ep_mk.
+ *
+ * Do not change any of these, and do not bump a version, without a migration:
+ * a store written by a published image must still load.
+ */
+namespace StorageLayout
+{
+
+inline constexpr char kBridge[] = "br";
+inline constexpr char kDevicesCount[] = "brd_cnt";
+inline constexpr char kDevicesIndexes[] = "brd_ids";
+inline constexpr char kDevice[] = "brd";
+inline constexpr char kVersion[] = "ver";
+inline constexpr char kEndpointHighWater[] = "brd_ep_hw";
+inline constexpr char kEndpointHighWaterMarker[] = "brd_ep_mk";
+
+/* The value stored under br/ver: record format V2 (BridgedDeviceV2). */
+constexpr uint8_t kCurrentVersion = 2;
+/* The value stored under br/brd_ep_mk (EndpointHighWater::NeedsMarker()). */
+constexpr uint8_t kEndpointHighWaterMarkerValue = 1;
+
+} /* namespace StorageLayout */
 } /* namespace RadiantMatter */
