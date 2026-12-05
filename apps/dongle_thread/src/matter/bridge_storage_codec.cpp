@@ -170,7 +170,7 @@ uint16_t Adopt(Mark &mark, uint16_t first, MarkLoad load, uint16_t storedNext, u
 
 bool NeedsWriteBack(const Mark &mark, uint16_t first, uint16_t current)
 {
-	return mark.known && current != Seed(first, mark.persisted != 0, mark.persisted);
+	return mark.known && current != kInvalid && current != Seed(first, mark.persisted != 0, mark.persisted);
 }
 
 bool MayAllocate(const Mark &mark)
@@ -180,15 +180,15 @@ bool MayAllocate(const Mark &mark)
 
 bool NeedsRaiseWrite(const Mark &mark, uint16_t before, uint16_t after)
 {
-	return mark.known && after != before && after > mark.persisted;
+	return mark.known && after != before && after > mark.persisted && after != kInvalid;
 }
 
 uint16_t NoteMax(uint16_t current, uint16_t id, uint16_t first)
 {
-	if (id < first || id >= static_cast<uint16_t>(kInvalid - 1u)) {
+	if (id < first || id == kInvalid) {
 		return current;
 	}
-	const uint16_t next = static_cast<uint16_t>(id + 1u);
+	const uint16_t next = static_cast<uint16_t>(id + 1u); /* kInvalid for 0xFFFE: the clamp */
 
 	return next > current ? next : current;
 }

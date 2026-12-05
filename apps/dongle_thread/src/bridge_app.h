@@ -90,6 +90,15 @@ void self_channels_open_pairing_window(void);
 bool self_channels_pairing_window_open(void);
 void self_channels_close_pairing_window(void);
 
+/*
+ * A USER unbind of `source` is about to be announced: self_channels.c calls
+ * this, on its own thread, just before radiant_bridge_binding_changed(source,
+ * NULL) for a long press or a pairing-window eviction - never for a
+ * host-takeover release, which also unbinds. A weak no-op in self_channels.c;
+ * the Matter bridge (ant_bridge.cpp) defines it to tell the two apart.
+ */
+void self_channels_on_user_unbind(uint32_t source);
+
 #ifdef __cplusplus
 }
 #endif

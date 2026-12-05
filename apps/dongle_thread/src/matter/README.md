@@ -183,21 +183,24 @@ its slot and overwrite the record. Now:
   so a list longer than this build's slots loads and is cut down at once
   (logged as an error and written back) instead of failing. After a failed
   load it asks `NonSecureHasEntry()`, as `LoadEndpointHighWater()` does. If
-  `br/brd_ids` is present but unreadable, the bridge holds list writes and new
-  endpoints, logs an error, and reads the list again once a minute, logging a
-  warning each time (`N of 10 retries`). The per-minute counter warning says
-  creates are blocked meanwhile. When it loads, the normal restore runs then.
-  After 10 failed retries (`StoredIndexes::kMaxListRetries`) it gives up with
-  an error and treats the list as empty, as upstream did. No `brd_ids` key (a
-  fresh or emptied store) never holds (`StoredIndexes::Classify()`).
+  `br/brd_ids` is present but unreadable, the boot rebuilds the list from the
+  record keys that exist (`BridgeStorageManager::HasBridgedDevice()`,
+  `StoredIndexes::Probe()`), in slot order, logs an error that creation order
+  is lost, runs the normal restore on it and writes it back once. An emptied
+  bridge removed its records before its list, so a stale or unreadable
+  `brd_ids` beside no records rebuilds to an empty list. No `brd_ids` key is a
+  fresh or emptied store (`StoredIndexes::Classify()`). The migration path
+  reads the list the same way.
 - **A skipped record keeps its entry, its slot and its id.** It stays an
   unclaimed restored entry with no live endpoint. Its slot is reserved, so no
   new endpoint can take it. If the record was readable, the entry keeps its
   UniqueID, type and endpoint id, and `BridgeManager::NoteEndpointId()` (a
   RadiANT addition to `bridge_manager.{h,cpp}`) raises the next-id counter
-  past that id. It is a pure maximum (`EndpointHighWater::NoteMax()`): an id
-  below the first dynamic endpoint or at 0xFFFE or above is ignored, so a bad
-  record cannot wrap the counter down. At boot the restore's write-back then stores a mark that
+  past that id. It is a maximum (`EndpointHighWater::NoteMax()`), never a
+  wrap: an id below the first dynamic endpoint, or 0xFFFF, is ignored, and
+  0xFFFE clamps the counter to 0xFFFF, which CHIP refuses, so no new endpoint
+  is created that boot rather than one that could reuse an id (the clamp is
+  never stored). At boot the restore's write-back then stores a mark that
   covers it, even on a store with no mark key. After boot a raise is written
   at once, never lower (`EndpointHighWater::NeedsRaiseWrite()`). If the record
   was not readable, the UniqueID is empty and no adoption, purge or duplicate
@@ -214,13 +217,18 @@ its slot and overwrite the record. Now:
   minute, with no limit. One that reads, or takes a new identity that way, is
   retired at once if it has no UniqueID, if a row already has a live endpoint
   with its UniqueID (the sensor was heard while the record was unreadable), if
-  it is a disabled rule output, or if its sensor was unbound while its identity
-  was unknown (`RebuildPolicy::DecideReread()`). For that last one the flush
-  keeps the eviction purge's keys in a ring of 8 (`Orphans::EvictedKeys`)
-  while any entry's identity is unknown or the list is held, and a late list
-  restore checks it too. A re-bind cancels its key; a full ring drops its
-  oldest key with a warning. A sensor that is merely not bound now (the host
-  takeover releases every binding) keeps its entry.
+  it is a disabled rule output, or if the user evicted its sensor while its
+  identity was unknown (`RebuildPolicy::DecideReread()`). For that last one,
+  while any entry's identity is unknown, a user unbind (long press or window
+  eviction; `self_channels_on_user_unbind()` in `bridge_app.h`) puts the
+  sensor's key in a ring of 8 (`Orphans::EvictedKeys`). A host-takeover
+  release does not, and a sensor that is merely not bound now keeps its entry.
+  A re-bind cancels its key; a full ring drops its oldest key with a warning.
+  Known limit: the ring is RAM only, so an eviction and a reboot before the
+  record reads leave that record kept, unreachable, until orphan collection.
+  If the rebuild finds the record now holds the UniqueID of the row being
+  created, that row waits and adopts it on the next pass instead of creating
+  a second endpoint.
 - **Only a retirement deletes it.** Skipped records are counted as in use
   when the bridge decides whether it is full. They are collected oldest-first
   with the other unclaimed entries when a slot is needed. The eviction purge,

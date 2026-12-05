@@ -223,6 +223,13 @@ public:
 	bool RemoveBridgedDevice(uint8_t bridgedDeviceIndex);
 
 	/**
+	 * @brief RadiANT (review 2026-12-05, round 4): whether the record key
+	 * br/brd/<index> exists, for rebuilding an unreadable list
+	 * (RadiantMatter::StoredIndexes::Probe()).
+	 */
+	bool HasBridgedDevice(uint8_t index);
+
+	/**
 	 * @brief RadiANT: store the next dynamic endpoint id BridgeManager will hand out
 	 *
 	 * Security review 2026-11-20 item B: persisted so that a reboot never hands out
