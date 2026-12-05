@@ -1010,10 +1010,17 @@ static void close_one(uint8_t i)
 	self[i].open_discover = false;
 }
 
+/* bridge_app.h. */
+__weak void self_channels_on_user_unbind(uint32_t source)
+{
+	ARG_UNUSED(source);
+}
+
 /* The binding behind channel i is released: the tap stops attributing the
  * channel's traffic, the row is freed (so a ninth distinct pairing is not
- * "binding table full"), and every sink is told the source is gone. */
-static void release_binding(uint8_t i)
+ * "binding table full"), and every sink is told the source is gone. `user`:
+ * the user asked (a long press, a window eviction), not a host takeover. */
+static void release_binding(uint8_t i, bool user)
 {
 	uint8_t ch = self_channel_index(i);
 	uint32_t source = ant_bridge_channel_source(ch);
@@ -1021,6 +1028,9 @@ static void release_binding(uint8_t i)
 	self[i].bind_seq = 0u;
 	ant_bridge_channel_unbind(ch);
 	if (source != RADIANT_BINDING_NONE) {
+		if (user) {
+			self_channels_on_user_unbind(source);
+		}
 		(void)radiant_binding_unbind(source);
 		radiant_bridge_binding_changed(source, NULL);
 	}
@@ -1301,7 +1311,7 @@ static void act(uint8_t i, enum radiant_self_action a, bool booting)
 	case RADIANT_SELF_RELEASE:
 		LOG_WRN("self channel %u was taken by the host after its reset - "
 			"releasing the sensor bound to it", ch);
-		release_binding(i);
+		release_binding(i, false);
 		break;
 	case RADIANT_SELF_PIN_REOPEN: {
 		const struct radiant_binding *b =
@@ -1598,7 +1608,7 @@ static void self_thread_fn(void *a, void *b, void *c)
 					fb != NULL ? fb->devnum : 0u,
 					fb != NULL ? fb->devtype : 0u,
 					self_channel_index(forced));
-				release_binding(forced);
+				release_binding(forced, true);
 				close_one(forced);
 			}
 		}
@@ -1631,7 +1641,7 @@ static void self_thread_fn(void *a, void *b, void *c)
 				(now - self[pick].last_tracking_ms) / 1000u);
 			/* Also a user eviction (the press asked for room). */
 			binding_store_evict(eb);
-			release_binding(pick);
+			release_binding(pick, true);
 			close_one(pick);
 		}
 
