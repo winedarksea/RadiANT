@@ -183,6 +183,16 @@ bool NeedsRaiseWrite(const Mark &mark, uint16_t before, uint16_t after)
 	return mark.known && after != before && after > mark.persisted;
 }
 
+uint16_t NoteMax(uint16_t current, uint16_t id, uint16_t first)
+{
+	if (id < first || id >= static_cast<uint16_t>(kInvalid - 1u)) {
+		return current;
+	}
+	const uint16_t next = static_cast<uint16_t>(id + 1u);
+
+	return next > current ? next : current;
+}
+
 } /* namespace EndpointHighWater */
 
 namespace ProviderSlots

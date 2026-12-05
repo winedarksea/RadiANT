@@ -178,10 +178,12 @@ public:
 	bool LoadBridgedDevicesIndexes(uint8_t *indexes, uint8_t maxCount, size_t &count);
 
 	/**
-	 * @brief RadiANT (review 2026-12-05): load the count and index list, telling a
+	 * @brief RadiANT (review 2026-12-05, round 3): load the index list, telling a
 	 * missing list from an unreadable one (RadiantMatter::StoredIndexes::Classify()).
+	 * br/brd_ids is trusted over br/brd_cnt, which is only checked and logged.
 	 *
-	 * @param indexes filled for Loaded; count is 0 when the stored count is 0
+	 * @param indexes filled for Loaded, up to maxCount bytes (pass
+	 *        StoredIndexes::kReadBytes so any list an image can write loads)
 	 * @return Absent, Loaded or Unreadable
 	 */
 	RadiantMatter::StoredIndexes::ListLoad LoadBridgedDevicesList(uint8_t *indexes, uint8_t maxCount, size_t &count);
