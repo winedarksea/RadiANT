@@ -471,9 +471,6 @@ static int publish_raw(const char *topic, const char *payload, bool retain)
 	p.retain_flag = retain ? 1u : 0u;
 
 	rc = mqtt_publish(&client, &p);
-	if (rc == 0) {
-		mqtt_backoff_published(&backoff);
-	}
 	return rc;
 }
 
@@ -512,7 +509,7 @@ static int publish_raw(const char *topic, const char *payload, bool retain)
  * bounds the retry rate, and the thread split bounds who pays for it.
  *
  * The policy itself - the doubling, the cap, and when a session has earned a
- * reset (not at CONNACK: 3 publishes or 60 s connected) - is mqtt_backoff.h,
+ * reset (not at CONNACK: only after 60 s connected) - is mqtt_backoff.h,
  * tested on native_sim by tests/mqtt_backoff.
  */
 

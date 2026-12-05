@@ -433,9 +433,10 @@ min_scenarios: 42
 # eviction charged to its channel) and +2 in radiant.api.sec_host (held-sender
 # table keyed on the full t_sync, cleared on reset).
 # 2026-12-04: +10 (wip/prerel-b): the new dongle_thread.factory_reset_hold
-# scenario. +15 (wip/prerel-c): +12 in the new dongle_thread.mqtt_backoff and
-# +3 in dongle_thread.matter_storage (the frozen endpoint scheme's golden vectors).
-min_testcases: 17123
+# scenario. +14 (wip/prerel-c + integration review): +11 in the new
+# dongle_thread.mqtt_backoff and +3 in dongle_thread.matter_storage (the frozen
+# endpoint scheme's golden vectors).
+min_testcases: 17122
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -824,7 +825,7 @@ min_cases.radiant.backend_cc26xx.coex: 68
 # 69 (+5, 2026-11-26): UniqueId::Parse, boot retirement of disabled outputs,
 # the eviction purge and its key set.
 # 70 (+1, 2026-12-01): RestoredReachable, reachable means bound.
-# 73 (+3, 2026-12-04): the frozen endpoint scheme (ADR 0027) - StableKey and
+# 73 (+3, 2026-12-04): the frozen endpoint scheme (ADR 0028) - StableKey and
 # UniqueID golden vectors, the br/* key names, version 2 and marker 1.
 min_cases.dongle_thread.matter_storage: 73
 # radiant.backend_cc26xx.short_match (item 7): caps parity, short-match row only.
@@ -839,9 +840,10 @@ min_cases.dongle_thread.binding_store: 6
 # last press, a lost re-press edge inherits nothing.
 min_cases.dongle_thread.factory_reset_hold: 10
 # dongle_thread.mqtt_backoff (2026-12-04): the MQTT sink's reconnect backoff -
-# doubling to the cap, once per attempt, no reset at CONNACK, the reset after
-# 3 publishes or 60 s connected.
-min_cases.dongle_thread.mqtt_backoff: 12
+# doubling to the cap, once per attempt, no reset at CONNACK, the reset only
+# after 60 s connected (a busy short session keeps doubling), each CONNACK
+# restarting that clock.
+min_cases.dongle_thread.mqtt_backoff: 11
 # radiant.unit.rules_outputs_off (2026-11-26): radiant.unit with
 # RADIANT_BRIDGE_RULES_OUT_ZONE3=n and _AT_REST=n. radiant.unit minus the 7
 # rules cases that skip for a compiled-out output, plus the scenario-only case.
