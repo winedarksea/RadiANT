@@ -2230,6 +2230,31 @@ sweep). Under MPSL the sweep yields to the other stack (ADR 0013), so this is
 radio-on time rather than lost Thread slots, but it is not the bounded pairing
 state §7.2 asks for. See the note there for the follow-up.
 
+### 10.1c What the bridge publishes is unauthenticated
+
+Every value the bridge publishes comes from ANT+ broadcast, and ANT+ broadcast
+is not authenticated (`radiant-security.md` §1, §6). That covers the Matter
+occupancy, temperature, humidity and pressure endpoints, `Reachable`, and every
+MQTT value and availability message. Anyone with an ANT radio in range can
+transmit well-formed pages under a paired sensor's channel ID, and the bridge
+will publish what they send.
+
+The pinning above makes this easier, not harder. A pinned channel searches for
+its sensor's device number, device type and transmission type with no timeout,
+and needs no pairing window to reacquire it. While the real sensor is off, out
+of range or asleep, the first transmitter that presents that channel ID is
+acquired by itself. Nobody has to press a button, and nothing in the logs
+distinguishes it from the real sensor coming back. The identity triple is
+broadcast in the clear by the real sensor, so it is not a secret.
+
+So **do not base locks, alarms, presence-based disarming or any other
+security automation on these values.** They are fit for comfort and
+convenience: a fan that follows heart rate, a light that notices a rider, a
+temperature graph. An attacker who can only spoof them can then cause nothing
+worse than a wrong reading. Authenticated sensor data needs `X_AUTH`
+(`radiant-security.md` §3.2) on both ends, and the bridge does not have that in
+v1 (§13).
+
 ### 10.2 Deferred to a later version
 
 - **Cohort aggregate sinks** — `count_elevated`, `max_hr_band`, `any_critical`
@@ -2375,4 +2400,6 @@ should be specified as such when its turn comes.
   no command vocabulary of its own.
 - **Any security switch.** The bridge inherits the envelope's posture and adds
   nothing; a bridged deployment that needs `X_AUTH` waits for Phase 7 exactly
-  like an unbridged one.
+  like an unbridged one. Until then every published value is unauthenticated
+  and a pinned channel acquires a spoofer by itself while the real sensor is
+  off, so nothing security-relevant may be automated on it: §10.1c.
