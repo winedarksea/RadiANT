@@ -355,6 +355,32 @@ bool BridgeStorageManager::LoadBridgedDevicesIndexes(uint8_t *indexes, uint8_t m
 	return status == PSErrorCode::Success;
 }
 
+/* RadiANT (review 2026-12-05): a failed load asks HasEntry() whether the key
+ * is there, as LoadEndpointHighWater() does, so a read error is not taken for
+ * a fresh store (StoredIndexes::Classify() has the rules). */
+RadiantMatter::StoredIndexes::ListLoad BridgeStorageManager::LoadBridgedDevicesList(uint8_t *indexes, uint8_t maxCount,
+										     size_t &count)
+{
+	uint8_t storedCount = 0;
+
+	count = 0;
+	const bool countLoaded = LoadBridgedDevicesCount(storedCount);
+	const bool countPresent =
+		countLoaded || Nrf::GetPersistentStorage().NonSecureHasEntry(&mBridgedDevicesCount) == PSErrorCode::Success;
+	bool idsLoaded = false;
+	bool idsPresent = false;
+
+	if (countLoaded && storedCount > 0) {
+		idsLoaded = LoadBridgedDevicesIndexes(indexes, maxCount, count);
+		idsPresent = idsLoaded ||
+			     Nrf::GetPersistentStorage().NonSecureHasEntry(&mBridgedDevicesIndexes) == PSErrorCode::Success;
+		if (!idsLoaded) {
+			count = 0;
+		}
+	}
+	return RadiantMatter::StoredIndexes::Classify(countLoaded, countPresent, storedCount, idsLoaded, idsPresent);
+}
+
 #ifdef CONFIG_BRIDGE_MIGRATE_PRE_2_7_0
 bool BridgeStorageManager::LoadBridgedDeviceEndpointId(uint16_t &endpointId, uint8_t bridgedDeviceIndex)
 {

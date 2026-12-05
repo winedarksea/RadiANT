@@ -111,6 +111,25 @@ CHIP_ERROR BridgeManager::Init(LoadStoredBridgedDevicesCallback loadStoredBridge
 	return err;
 }
 
+/* RadiANT (review 2026-12-05): see the header. */
+void BridgeManager::NoteEndpointId(uint16_t endpointId)
+{
+	const uint16_t before = mCurrentDynamicEndpointId;
+
+	mCurrentDynamicEndpointId =
+		RadiantMatter::EndpointHighWater::Raise(mCurrentDynamicEndpointId, endpointId, mFirstDynamicEndpointId);
+
+	if (!mIsInitialized ||
+	    !RadiantMatter::EndpointHighWater::NeedsRaiseWrite(sEndpointMark, before, mCurrentDynamicEndpointId)) {
+		return;
+	}
+	if (Nrf::BridgeStorageManager::Instance().StoreEndpointHighWater(mCurrentDynamicEndpointId)) {
+		sEndpointMark.persisted = mCurrentDynamicEndpointId;
+	} else {
+		LOG_ERR("Endpoint high-water mark %u not persisted", mCurrentDynamicEndpointId);
+	}
+}
+
 CHIP_ERROR BridgeManager::AddBridgedDevices(MatterBridgedDevice *devices[], BridgedDeviceDataProvider *dataProvider,
 					    uint8_t deviceListSize, uint8_t devicesPairIndexes[])
 {
