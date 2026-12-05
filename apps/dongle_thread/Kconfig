@@ -881,10 +881,13 @@ config ANT_DONGLE_BENCH_THREAD_CREDENTIALS
 	  release check refuses any image that has it set.
 
 config ANT_DONGLE_TEST_MATTER_CREDENTIALS
-	bool "This image commissions with the test DAC and default passcode"
+	def_bool CHIP_FACTORY_DATA_NONE
 	depends on CHIP
 	help
-	  matter.conf sets this beside CHIP_FACTORY_DATA_NONE. With no factory
+	  Derived, not set: y whenever CHIP_FACTORY_DATA_NONE is, so no
+	  fragment can pick the test DAC and leave this marker off (review
+	  2026-12-04). The release check also refuses CHIP_FACTORY_DATA_NONE
+	  itself, so it does not rely on this derivation. With no factory
 	  data partition, CHIP falls back to its built-in test device
 	  attestation certificate and the default setup passcode 20202021, so
 	  every image of this build has the same onboarding code.

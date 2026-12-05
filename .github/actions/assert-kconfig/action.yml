@@ -84,7 +84,9 @@ inputs:
   accept-test-matter-credentials:
     description: >
       "true" lets the release list pass an image built with the test DAC and
-      default passcode (CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS=y). That is a
+      default passcode: CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS=y, or the
+      CHIP choices that cause it (CONFIG_CHIP_FACTORY_DATA_NONE=y, or factory
+      data generated from CONFIG_CHIP_FACTORY_DATA_USE_DEFAULT_CERTS=y). That is a
       deliberate owner decision for the hobby release,
       docs/decisions/0027-matter-test-credentials.md, so a row has to opt in
       by name. Without it the image is refused.
@@ -102,7 +104,13 @@ inputs:
 #   CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE!=-1     bench_ep_hw.conf's
 #                                                     storage poke
 #   CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS=y       unless
-#                                                     accept-test-matter-credentials
+#   CONFIG_CHIP_FACTORY_DATA_NONE=y                   accept-test-matter-credentials:
+#   CONFIG_CHIP_FACTORY_DATA_USE_DEFAULT_CERTS=y      all three are the test DAC
+#
+# The test-DAC lines are checked at the CHIP symbols as well as at our marker:
+# the marker follows CHIP_FACTORY_DATA_NONE, but CHIP picks the example DAC from
+# its own choice, so a check of the marker alone trusts the derivation
+# (review 2026-12-04).
 #
 # Each "absent passes" case is real: a Thread-less image has no MANUAL_START,
 # and a tree without the bench poke has no POKE symbol.
@@ -132,6 +140,8 @@ runs:
         CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT=y
         CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE!=-1
         CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS=y
+        CONFIG_CHIP_FACTORY_DATA_NONE=y
+        CONFIG_CHIP_FACTORY_DATA_USE_DEFAULT_CERTS=y
         ${REFUSE}"
         elif [[ "${RELEASE_CHECK}" != "false" ]]; then
           echo "::error::release-check must be \"true\" or \"false\", not '${RELEASE_CHECK}'"
@@ -280,7 +290,9 @@ runs:
             echo "ok: ${sym}=${have} is not ${op}${val}"
             continue
           fi
-          if [[ "${sym}" == CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS &&
+          if [[ ( "${sym}" == CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS ||
+                  "${sym}" == CONFIG_CHIP_FACTORY_DATA_NONE ||
+                  "${sym}" == CONFIG_CHIP_FACTORY_DATA_USE_DEFAULT_CERTS ) &&
                 "${ACCEPT_TEST_MATTER}" == "true" ]]; then
             echo "accepted: ${sym}=${have} - test DAC and default passcode, opted in with accept-test-matter-credentials (docs/decisions/0027-matter-test-credentials.md)"
             continue

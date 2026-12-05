@@ -1165,6 +1165,32 @@ class TestCompatTierIIBoundedWindow(unittest.TestCase):
         self.assertEqual(self.feed(v, self.window(v, 301), 301 * span),
                          ant_verify.ATTEST_VERIFIED)
 
+    def test_an_incomplete_first_window_before_the_rollover(self):
+        # Review 2026-12-04: capture opens on an incomplete window 255. With
+        # the seed left at 0, window 256 (low byte 0) resolved to 0 and every
+        # window after it failed.
+        v = self.verifier()
+        self.assertEqual(self.feed(v, self.window(v, 255, covered=1)),
+                         ant_verify.ATTEST_LOST)
+        for i in range(256, 261):
+            with self.subTest(window=i):
+                self.assertEqual(self.feed(v, self.window(v, i)),
+                                 ant_verify.ATTEST_VERIFIED)
+        self.assertEqual(v.t2_floor, 260)
+
+    def test_a_forged_first_page_does_not_block_the_seed(self):
+        # Before the lock the observed window is only a candidate: a forged
+        # low byte 134 makes it 256 for genuine window 0, and the seed, whose
+        # tag matches, still wins.
+        v = self.verifier()
+        self.assertEqual(self.feed(v, self.window(v, 134, forge=True)),
+                         ant_verify.ATTEST_UNVERIFIED)
+        for i in range(0, 5):
+            with self.subTest(window=i):
+                self.assertEqual(self.feed(v, self.window(v, i)),
+                                 ant_verify.ATTEST_VERIFIED)
+        self.assertEqual(v.t2_floor, 4)
+
     def test_loss_counts_the_gap_between_verified_windows(self):
         v = self.verifier()
         for i in (0, 1, 5):
