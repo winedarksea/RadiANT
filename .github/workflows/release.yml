@@ -961,6 +961,11 @@ jobs:
             extra_conf: thread.conf
             assert_symbol: CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y
             assert_core: "true"
+            # ADR 0011: a Thread leaf only. src/main.c BUILD_ASSERTs the same;
+            # this reads it back from the generated .config.
+            assert_config: |
+              CONFIG_OPENTHREAD_MTD=y
+              # CONFIG_OPENTHREAD_FTD is not set
           - name: "dongle_thread: Thread SED"
             app: apps/dongle_thread
             board: nrf54l15dk/nrf54l15/cpuapp
@@ -968,6 +973,9 @@ jobs:
             extra_conf: thread.conf;thread_sed.conf
             assert_symbol: CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y
             assert_core: "true"
+            assert_config: |
+              CONFIG_OPENTHREAD_MTD=y
+              # CONFIG_OPENTHREAD_FTD is not set
           # THE ARM THAT EARNS THIS JOB ITS PLACE. radiant/Kconfig's nrf
           # backend carries `depends on !BT || RADIANT_BACKEND_NRF_GATE_MPSL`,
           # so a build that turns CONFIG_BT on WITHOUT the gate does not fail -
@@ -1017,6 +1025,8 @@ jobs:
             # dropped it would still build.
             assert_config: |
               CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS=30000
+              CONFIG_OPENTHREAD_MTD=y
+              # CONFIG_OPENTHREAD_FTD is not set
           # ── THE MATTER ARM (plan package E8) ─────────────────────────────
           #
           # In one sentence: this catches an image that asked for CONFIG_CHIP=y,
@@ -1113,6 +1123,8 @@ jobs:
               # CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT is not set
               CONFIG_OPENTHREAD_SLAAC=y
               CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS=30000
+              CONFIG_OPENTHREAD_MTD=y
+              # CONFIG_OPENTHREAD_FTD is not set
             assert_elf_symbols: |
               ant_matter_factory_reset_schedule
               radiant_radio_init

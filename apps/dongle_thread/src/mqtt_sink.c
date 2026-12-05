@@ -77,6 +77,7 @@
 #include <radiant/radiant_owed.h>
 
 #include "bridge_app.h"
+#include "mqtt_backoff.h"
 
 LOG_MODULE_REGISTER(mqtt_sink, LOG_LEVEL_INF);
 
@@ -448,10 +449,16 @@ static void mqtt_evt_handler(struct mqtt_client *c, const struct mqtt_evt *evt)
 	}
 }
 
-/* Caller holds `lock`. */
+static struct mqtt_backoff backoff = {
+	.interval_ms = MQTT_BACKOFF_MIN_MS,
+};
+
+/* Caller holds `lock`. Every successful publish counts towards the session's
+ * backoff reset (mqtt_backoff.h). */
 static int publish_raw(const char *topic, const char *payload, bool retain)
 {
 	struct mqtt_publish_param p;
+	int rc;
 
 	memset(&p, 0, sizeof(p));
 	p.message.topic.qos = MQTT_QOS_0_AT_MOST_ONCE;
@@ -463,7 +470,11 @@ static int publish_raw(const char *topic, const char *payload, bool retain)
 	p.dup_flag = 0u;
 	p.retain_flag = retain ? 1u : 0u;
 
-	return mqtt_publish(&client, &p);
+	rc = mqtt_publish(&client, &p);
+	if (rc == 0) {
+		mqtt_backoff_published(&backoff);
+	}
+	return rc;
 }
 
 /*
@@ -499,9 +510,11 @@ static int publish_raw(const char *topic, const char *payload, bool retain)
  * one stall every 5-10 s. So the attempt itself has moved off the drain thread
  * (keepalive_connect(), with `lock` released while it blocks): the backoff
  * bounds the retry rate, and the thread split bounds who pays for it.
+ *
+ * The policy itself - the doubling, the cap, and when a session has earned a
+ * reset (not at CONNACK: 3 publishes or 60 s connected) - is mqtt_backoff.h,
+ * tested on native_sim by tests/mqtt_backoff.
  */
-#define MQTT_BACKOFF_MIN_MS 5000
-#define MQTT_BACKOFF_MAX_MS 300000
 
 /* The longest any one send may block - see keepalive_connect(). An MQTT publish
  * here is a few hundred bytes, but the link under it is Thread: 16 TX packets
@@ -513,32 +526,13 @@ static int publish_raw(const char *topic, const char *payload, bool retain)
  * refusals, against ~100 s of 10 s ones without it. */
 #define MQTT_SEND_TIMEOUT_MS 3000
 
-static int64_t mqtt_next_attempt_ms;
-static uint32_t mqtt_backoff_ms = MQTT_BACKOFF_MIN_MS;
-
 /* Caller holds `lock`, or is keepalive_connect() in its blocking phase (via
  * the event handler). Doubling rather than fixed, so a broker that is down for
- * an hour costs a handful of stalls rather than 720 of them. Once per attempt:
- * the CONNACK timeout's mqtt_abort() raises MQTT_EVT_DISCONNECT, whose handler
- * arms this too, and arming twice quadrupled the interval. */
+ * an hour costs a handful of stalls rather than 720 of them. Once per attempt;
+ * see mqtt_backoff_arm(). */
 static void arm_backoff(void)
 {
-	if (mqtt_next_attempt_ms > k_uptime_get()) {
-		return;
-	}
-	mqtt_next_attempt_ms = k_uptime_get() + (int64_t)mqtt_backoff_ms;
-	if (mqtt_backoff_ms < MQTT_BACKOFF_MAX_MS) {
-		mqtt_backoff_ms *= 2u;
-		if (mqtt_backoff_ms > MQTT_BACKOFF_MAX_MS) {
-			mqtt_backoff_ms = MQTT_BACKOFF_MAX_MS;
-		}
-	}
-}
-
-static void clear_backoff(void)
-{
-	mqtt_next_attempt_ms = 0;
-	mqtt_backoff_ms = MQTT_BACKOFF_MIN_MS;
+	mqtt_backoff_arm(&backoff, k_uptime_get());
 }
 
 /*
@@ -573,7 +567,7 @@ static bool keepalive_connect(void)
 	 * request that arrives during the backoff must survive it, or a bridge
 	 * whose only sample landed in the window would never connect. */
 	now = k_uptime_get();
-	if (mqtt_next_attempt_ms != 0 && now < mqtt_next_attempt_ms) {
+	if (!mqtt_backoff_may_attempt(&backoff, now)) {
 		return false;
 	}
 
@@ -606,7 +600,7 @@ static bool keepalive_connect(void)
 		mqtt_stats.connect_failed++;
 		/* Straight to the cap: a misconfigured address cannot start
 		 * working, so retrying it on a short interval buys nothing. */
-		mqtt_backoff_ms = MQTT_BACKOFF_MAX_MS;
+		mqtt_backoff_set_max(&backoff);
 		arm_backoff();
 		return false;
 	}
@@ -680,7 +674,7 @@ static bool keepalive_connect(void)
 		mqtt_stats.connect_failed++;
 		arm_backoff();
 		LOG_WRN("mqtt_connect: %d (next attempt in %u ms)", rc,
-			mqtt_backoff_ms);
+			mqtt_backoff_wait_ms(&backoff, k_uptime_get()));
 		return false;
 	}
 
@@ -688,11 +682,14 @@ static bool keepalive_connect(void)
 		mqtt_stats.connect_failed++;
 		arm_backoff();
 		LOG_WRN("no CONNACK within 5 s (next attempt in %u ms)",
-			mqtt_backoff_ms);
+			mqtt_backoff_wait_ms(&backoff, k_uptime_get()));
 		return false;
 	}
 
-	clear_backoff();
+	/* Not a reset: the session has to earn one (mqtt_backoff.h). A broker
+	 * that drops us straight after the CONNACK keeps doubling the
+	 * interval instead of being reconnected every 5 s. */
+	mqtt_backoff_session_start(&backoff, k_uptime_get());
 
 	/*
 	 * Bound every send on this connection. Without this the socket's send
@@ -734,8 +731,10 @@ static bool keepalive_connect(void)
 	 * clears online_published - which setting it true unconditionally
 	 * afterwards used to undo: the broker fired the LWT ("offline",
 	 * retained) and the next session skipped "online", so the bridge read
-	 * offline for the whole of it. The handler's arm_backoff() sees the
-	 * deadline cleared just above, so the retry is paced like any other.
+	 * offline for the whole of it. The handler's arm_backoff() finds this
+	 * attempt's deadline already passed (the attempt was allowed), so the
+	 * retry is paced like any other - and, the session having earned no
+	 * reset, at the doubled interval.
 	 */
 	if (!online_published) {
 		if (publish_raw(bridge_status_topic, "online", true) == 0) {

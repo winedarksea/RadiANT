@@ -31,8 +31,14 @@ Thread radio is pinned away from it (channel 15, 25 or 26) with budgeted antenna
 isolation.
 
 The three configurations — dongle, bridge, border-router RCP — are mutually
-exclusive and enforced with `BUILD_ASSERT`, in the shape `docs/backends.md`
-already uses for `CONFIG_BT` on the direct backend.
+exclusive. *Amended 2026-12-04:* this paragraph said "enforced with
+`BUILD_ASSERT`" before any such assert existed. The enforcement is now in
+`apps/dongle_thread/src/main.c`. Under `CONFIG_OPENTHREAD`, it uses
+`BUILD_ASSERT` to require `CONFIG_OPENTHREAD_MTD=y` with `CONFIG_OPENTHREAD_FTD`
+unset, and to refuse `CONFIG_OPENTHREAD_COPROCESSOR` (RCP or NCP),
+`CONFIG_OPENTHREAD_BORDER_ROUTER` and `CONFIG_OPENTHREAD_BORDER_ROUTING`.
+`.github/workflows/release.yml` also reads back the MTD/FTD lines from the
+generated `.config` on the Thread MED, Thread SED, MQTT and Matter rows.
 
 ## Consequences
 

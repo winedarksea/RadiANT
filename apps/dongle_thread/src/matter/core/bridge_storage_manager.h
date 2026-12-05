@@ -40,19 +40,22 @@ class BridgeStorageManager {
 public:
 	static inline constexpr auto kMaxUserDataSize = 128u;
 
-	constexpr static auto kBridgePrefix = "br";
-	constexpr static auto kBridgedDevicesCountPrefix = "brd_cnt";
-	constexpr static auto kBridgedDevicesIndexesPrefix = "brd_ids";
-	constexpr static auto kBridgedDevicePrefix = "brd";
-	constexpr static auto kVersionPrefix = "ver";
+	/* RadiANT: the key names and kCurrentVersion below are upstream's values,
+	 * taken from bridge_storage_codec.h's StorageLayout so that
+	 * tests/matter_storage pins them (frozen at first release, ADR 0028). */
+	constexpr static auto kBridgePrefix = RadiantMatter::StorageLayout::kBridge;
+	constexpr static auto kBridgedDevicesCountPrefix = RadiantMatter::StorageLayout::kDevicesCount;
+	constexpr static auto kBridgedDevicesIndexesPrefix = RadiantMatter::StorageLayout::kDevicesIndexes;
+	constexpr static auto kBridgedDevicePrefix = RadiantMatter::StorageLayout::kDevice;
+	constexpr static auto kVersionPrefix = RadiantMatter::StorageLayout::kVersion;
 	/* RadiANT: security review 2026-11-20 item B. "br/brd_ep_hw" is 12 of the
 	 * 18 bytes CONFIG_NCS_SAMPLE_MATTER_STORAGE_MAX_KEY_LEN allows. */
-	constexpr static auto kEndpointHighWaterPrefix = "brd_ep_hw";
+	constexpr static auto kEndpointHighWaterPrefix = RadiantMatter::StorageLayout::kEndpointHighWater;
 	/* RadiANT: security review 2026-11-22. The high-water mark's format
 	 * marker (bridge_storage_codec.h, MarkLoad): written once the mark is in
 	 * storage, so that a mark that later vanishes reads as lost, not legacy.
 	 * "br/brd_ep_mk" is 12 bytes, like the mark's key. */
-	constexpr static auto kEndpointHighWaterMarkerPrefix = "brd_ep_mk";
+	constexpr static auto kEndpointHighWaterMarkerPrefix = RadiantMatter::StorageLayout::kEndpointHighWaterMarker;
 
 #ifdef CONFIG_BRIDGE_MIGRATE_PRE_2_7_0
 	constexpr static auto kBridgedDeviceEndpointIdPrefix = "eid";
@@ -87,7 +90,7 @@ public:
 	};
 
 	using BridgedDevice = BridgedDeviceV2;
-	static constexpr uint8_t kCurrentVersion = 2;
+	static constexpr uint8_t kCurrentVersion = RadiantMatter::StorageLayout::kCurrentVersion;
 
 	static constexpr auto kMaxIndexLength = 3;
 

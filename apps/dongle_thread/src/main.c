@@ -26,6 +26,24 @@
 
 LOG_MODULE_REGISTER(ant_dongle_thread, LOG_LEVEL_INF);
 
+#if defined(CONFIG_OPENTHREAD)
+/*
+ * ADR 0011 (docs/decisions/0011-never-a-border-router.md): on one radio the
+ * bridge takes a Thread leaf role only. An MTD cannot become a Router or
+ * Leader; a co-processor (RCP or NCP) build is the border router's radio, a
+ * different product; and the border-router features route for others. Each
+ * of these is a Kconfig choice that still builds, so the refusal is here.
+ * release.yml's Thread, MQTT and Matter rows also read back
+ * CONFIG_OPENTHREAD_MTD=y and FTD unset from the generated .config.
+ */
+BUILD_ASSERT(IS_ENABLED(CONFIG_OPENTHREAD_MTD) && !IS_ENABLED(CONFIG_OPENTHREAD_FTD),
+	     "ADR 0011: the bridge is a Thread MTD (leaf) only, never an FTD");
+BUILD_ASSERT(!IS_ENABLED(CONFIG_OPENTHREAD_COPROCESSOR),
+	     "ADR 0011: no OpenThread co-processor (RCP/NCP) build on the ANT radio");
+BUILD_ASSERT(!IS_ENABLED(CONFIG_OPENTHREAD_BORDER_ROUTER) && !IS_ENABLED(CONFIG_OPENTHREAD_BORDER_ROUTING),
+	     "ADR 0011: never a border router on the ANT radio");
+#endif
+
 /*
  * Overrides the weak default in apps/common/ant_dongle_main.c. Runs after
  * radiant_ant_init() has succeeded and before the transport comes up.
