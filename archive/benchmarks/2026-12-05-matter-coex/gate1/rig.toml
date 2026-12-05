@@ -1,0 +1,85 @@
+# Matter/ANT+ coexistence A/B/A on the nRF54L15 DK (pre-release plan stream D3).
+#
+# One rig, four legs: the L15 runs a different image (or Thread load) in each,
+# everything else stays put. Run each leg into its own directory:
+#
+#   python tools/ant_compare.py --rig tools/compare_rigs/2026-12-05-coex.toml \
+#       --phases loss --out archive/benchmarks/2026-12-05-matter-coex/<leg>
+#
+# Legs (outer gate legs fixed, the two Matter legs in a coin-flipped order):
+#   gate1   C:/wt_prI/build/cx_gate   (gate.conf;health.conf: ANT only, same MPSL gate)
+#   idle    C:/wt_rs/build/rs_bm (8cf0e1bb, bench Matter + health.conf), attached, no subscription
+#   sub     rs_bm, attached, l15_commission.py subscribe running
+#   gate2   build/cx_gate again
+#
+# Read tools/ant_health.py --port COM10 before and after each leg for the MPSL
+# gate counters. COM numbers move between enumerations; re-read them.
+#
+# Short version (owner, 2026-12-05): two 150 s loss repeats per leg, no
+# extended soaks. cx_gate has no settings subsystem, so flashing it does not
+# touch the Matter store at 0x174000; the Matter legs need no recommissioning.
+
+[meta]
+name = "2026-12-05-coex"
+results_dir = "archive/benchmarks/2026-12-05-matter-coex"
+caveats = [
+  "The transmitter is ant_sim.py on the Feather (EVENT_TX-paced host master), not a sensor's own firmware.",
+  "No room is quiet here (bench-gates-at-current-room): only the DUT-minus-reference gap in one window carries weight.",
+  "Ambient trainer #52233 and HR #8265: same state in every leg (see the leg README); nothing is bound on the L15 in any leg.",
+  "The 'sub' leg's subscription carries only endpoint 2 OnOff and keep-alive reports (max interval 10 s): light Thread traffic.",
+]
+
+[placement]
+notes = "Desk bench as on 2026-12-05 morning; nothing moved between legs. Feather, Pro Micro and Garmin on PC USB; L15 DK on PC USB (J-Link OB)."
+[placement.positions]
+Feather  = "PC USB, fixed for all legs (transmitter)"
+Garmin   = "PC USB (reference)"
+ProMicro = "PC USB (second radiant receiver, control)"
+L15      = "DK on the desk, PC USB (DUT)"
+[placement.distances_cm]
+"Feather-Garmin" = 0
+"Feather-ProMicro" = 0
+"Feather-L15" = 0
+
+[[device]]
+name = "Garmin"
+address = "usb:006"
+stack = "reference"
+notes = "Garmin ANT USB-m, 0FCF:1009, libusb-win32"
+
+[[device]]
+name = "ProMicro"
+address = "usb:EE6986854FD72803"
+stack = "radiant"
+part = "nrf52840"
+notes = "Pro Micro nRF52840 clone, midframe image 4e27b1f3 (unchanged across legs): a control receiver"
+
+[[device]]
+name = "L15"
+address = "port:COM10"
+baud = 115200
+log_port = "COM11"
+stack = "radiant"
+part = "nrf54l15"
+notes = "nRF54L15 DK (probe 1057737173), apps/dongle_thread over UART; image per leg, see the leg README"
+
+[[device]]
+name = "Feather"
+address = "usb:755972D7183A6183"
+stack = "radiant"
+part = "nrf52840"
+transmit = true
+device_number_base = 55100
+notes = "Adafruit Feather nRF52840, RadiANT USB stick image; transmits only"
+
+[[round]]
+name = "T"
+transmitters = ["Feather"]
+phases = ["loss"]
+device_number_offset = 0
+notes = "Feather transmits a power master; Garmin, Pro Micro and L15 receive"
+
+[phases.loss]
+seconds = 150
+repeats = 2
+max_gap_spread_pp = 1.0

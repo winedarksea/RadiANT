@@ -299,6 +299,23 @@ behavior as well as adding the second stack. Isolating the cause and measuring
 loss while attached and serving Matter require a controlled comparison. See the
 [open Matter bench work](../TODO.md#owner-steps).
 
+**Controlled comparison, 2026-12-05 (nRF54L15 DK, short run).** The same rig and
+fixed transmitter (a Feather power master) ran ANT-only, Matter attached with a
+subscription, Matter attached and idle, then ANT-only again: two 150 s windows
+per leg, Garmin USB-m reference.
+
+| Leg | L15 missed / sent | L15 - Garmin | Scheduler denials |
+|---|---:|---:|---:|
+| ANT-only (gate1) | 8 / 1198 | +0.25 pp | 2 |
+| Matter, subscription | 14 / 1198 | +0.84 pp | 20 |
+| Matter, idle | 7 / 1197 | +0.50 pp | 0 |
+| ANT-only (gate2) | 9 / 1200 | +0.58 pp | 1 |
+
+Attached and idle, Matter cost nothing measurable. A live subscription cost
+about 0.45 pp through denied radio slots. Jitter and RSSI did not change. The
+second stack alone does not reproduce the 11-15 % of the Feather strap runs
+above, though those ran on another board with RF uncontrolled. Details: `archive/benchmarks/2026-12-05-matter-coex/README.md`.
+
 ## nRF54L15 DK first-time Matter onboarding
 
 The November 30 and December 1, 2026 bench runs used RadiANT `3d9617ec` plus
