@@ -272,7 +272,7 @@ uint16_t Adopt(Mark &mark, uint16_t first, MarkLoad load, uint16_t storedNext, u
 /* True if the counter after the restore must be written back (a restored id
  * at or above the stored mark raised it). Never while the mark is unknown:
  * that write would replace the unreadable mark with max(restored) + 1. Never
- * kInvalid either (NoteMax()'s clamp): stored, it would read as corrupt. */
+ * kInvalid either: stored, it would read as corrupt. */
 bool NeedsWriteBack(const Mark &mark, uint16_t first, uint16_t current);
 
 /* False while the mark is unknown: no new endpoint id may be handed out. */
@@ -290,7 +290,7 @@ bool MayAllocate(const Mark &mark);
  * stored mark, and the mark is known. Never lower: the live counter can sit
  * below the mark after a failed creation (Advance() is skipped, the mark
  * already covers the id), and writing it back would uncover ids. Never
- * kInvalid (NoteMax()'s clamp), as for NeedsWriteBack().
+ * kInvalid, as for NeedsWriteBack().
  */
 bool NeedsRaiseWrite(const Mark &mark, uint16_t before, uint16_t after);
 
@@ -300,12 +300,11 @@ bool NeedsRaiseWrite(const Mark &mark, uint16_t before, uint16_t after);
  * upstream's restore loop but not for an id read from a record nobody
  * restored: a record holding 0xFFFE would drop the counter to `first` and,
  * through NeedsRaiseWrite(), store a mark of `first`. So:
- *   - an id below `first` (not a dynamic endpoint) or kInvalid itself (not an
- *     endpoint id) is ignored;
- *   - 0xFFFE, whose successor is kInvalid, CLAMPS the counter to kInvalid: the
- *     allocator then tries kInvalid, which CHIP refuses, so no new endpoint is
- *     created this boot rather than one that could reuse an id (and kInvalid
- *     is never stored as the mark: NeedsRaiseWrite(), NeedsWriteBack());
+ *   - an id below `first` (not a dynamic endpoint), kInvalid itself (not an
+ *     endpoint id) or 0xFFFE is ignored. 0xFFFE's successor is kInvalid;
+ *     clamping the counter there would stop every new endpoint for the boot
+ *     because of one corrupt record. Ignoring it risks a collision only after
+ *     the counter climbs ~65k ids, which no real store reaches;
  *   - any other id gives max(current, id + 1).
  * The result is never below `current`.
  */

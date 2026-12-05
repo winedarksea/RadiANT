@@ -2402,7 +2402,8 @@ ZTEST(matter_storage, test_skipped_record_id_is_covered_by_the_mark)
  * wraps to `first` past 0xFFFE. A skipped record holding 0xFFFE then dropped
  * the counter to 3 and, through NeedsRaiseWrite() (3 > a legacy mark of 0),
  * stored a mark of 3 - uncovering every id already handed out. NoteMax() is a
- * maximum that clamps 0xFFFE to kInvalid, which nothing allocates or stores.
+ * maximum that ignores 0xFFFE and kInvalid (a clamp to kInvalid would block
+ * every new endpoint for the boot over one corrupt record).
  */
 ZTEST(matter_storage, test_note_endpoint_id_never_wraps)
 {
@@ -2413,11 +2414,8 @@ ZTEST(matter_storage, test_note_endpoint_id_never_wraps)
 	zassert_equal(EndpointHighWater::Raise(20, kTop, kFirst), kFirst);
 	zassert_equal(EndpointHighWater::Raise(20, EndpointHighWater::kInvalid, kFirst), kFirst);
 
-	/* 0xFFFE clamps the counter to kInvalid: the allocator can never hand
-	 * out 0xFFFE (CHIP refuses kInvalid, so creation fails safely). */
-	zassert_equal(EndpointHighWater::NoteMax(20, kTop, kFirst), EndpointHighWater::kInvalid);
-	zassert_equal(EndpointHighWater::NoteMax(EndpointHighWater::kInvalid, 5, kFirst), EndpointHighWater::kInvalid,
-		      "the clamp was undone");
+	/* 0xFFFE is ignored: no wrap, and no clamp to kInvalid. */
+	zassert_equal(EndpointHighWater::NoteMax(20, kTop, kFirst), 20u);
 	/* kInvalid itself is not an id, and below the first dynamic id
 	 * (endpoint 0, the aggregator): ignored. */
 	zassert_equal(EndpointHighWater::NoteMax(20, EndpointHighWater::kInvalid, kFirst), 20u);
@@ -2432,7 +2430,7 @@ ZTEST(matter_storage, test_note_endpoint_id_never_wraps)
 	zassert_equal(EndpointHighWater::NoteMax(kFirst, kFirst, kFirst), kFirst + 1u);
 	zassert_equal(EndpointHighWater::NoteMax(20, kTop - 1u, kFirst), kTop);
 
-	/* The clamp is never stored: a stored kInvalid would read as corrupt. */
+	/* kInvalid is never stored: a stored kInvalid would read as corrupt. */
 	EndpointHighWater::Mark legacy;
 
 	zassert_false(EndpointHighWater::NeedsRaiseWrite(legacy, 20, EndpointHighWater::NoteMax(20, kTop, kFirst)));

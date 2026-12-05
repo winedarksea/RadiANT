@@ -197,10 +197,9 @@ its slot and overwrite the record. Now:
   UniqueID, type and endpoint id, and `BridgeManager::NoteEndpointId()` (a
   RadiANT addition to `bridge_manager.{h,cpp}`) raises the next-id counter
   past that id. It is a maximum (`EndpointHighWater::NoteMax()`), never a
-  wrap: an id below the first dynamic endpoint, or 0xFFFF, is ignored, and
-  0xFFFE clamps the counter to 0xFFFF, which CHIP refuses, so no new endpoint
-  is created that boot rather than one that could reuse an id (the clamp is
-  never stored). At boot the restore's write-back then stores a mark that
+  wrap: an id below the first dynamic endpoint, 0xFFFE or 0xFFFF is ignored
+  (clamping the counter to 0xFFFF would block every new endpoint for the boot
+  over one corrupt record; 0xFFFF is never stored as the mark). At boot the restore's write-back then stores a mark that
   covers it, even on a store with no mark key. After boot a raise is written
   at once, never lower (`EndpointHighWater::NeedsRaiseWrite()`). If the record
   was not readable, the UniqueID is empty and no adoption, purge or duplicate
