@@ -30,7 +30,7 @@ caveats = [
 ]
 
 [placement]
-notes = "Desk bench as on 2026-12-05 morning; nothing moved between legs. Feather, Pro Micro and Garmin on PC USB; L15 DK on PC USB (J-Link OB)."
+notes = "Desk bench as on 2026-12-05 morning; nothing moved between legs. Feather, Pro Micro and Garmin on PC USB; L15 DK on PC USB (J-Link OB). The Feather was closer to the Garmin than to the L15 (distances not measured; the 0 values below are placeholders, not measurements)."
 [placement.positions]
 Feather  = "PC USB, fixed for all legs (transmitter)"
 Garmin   = "PC USB (reference)"
