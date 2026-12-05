@@ -1301,6 +1301,17 @@ is stated in those terms and accepted in those terms.
 - **A persistent local observer within one session.** See section 7.1; this is
   what `X_PRIV` claimed and could not deliver.
 
+**The bridge relays the active injector's frames.** `apps/dongle_thread`
+republishes ANT+ broadcast as Matter attributes (occupancy, temperature,
+humidity, pressure) and as MQTT values. None of that input is authenticated, so
+the injector in the table above can set any of those values. A pinned channel
+(`radiant-bridge.md` §10.1b) makes this easier: while the real sensor is off it
+keeps searching for that sensor's channel ID with no timeout, and acquires the
+first transmitter that presents it, with no pairing window and no sign in the
+logs. **Do not base locks, alarms or other security automations on bridged
+values.** Treat them as comfort and convenience data. `radiant-bridge.md`
+§10.1c has the detail.
+
 ---
 
 ## 7. The honest limits

@@ -28,6 +28,44 @@ and why the flags above are not optional.
 end to end, including the backend read-back that catches a silent fallback to
 the null radio. `scripts/p4_bench.ps1` flashes and captures a run.
 
+> **The bridge's values are not authenticated.** Every Matter value
+> (occupancy, temperature, humidity, pressure) and every MQTT value comes from
+> ANT+ broadcast, which anyone nearby can transmit. A paired sensor's channel
+> keeps searching for it while it is off and accepts the first transmitter
+> that presents its ID. Do not base locks, alarms or other security
+> automations on these values. See `docs/radiant-bridge.md` §10.1c.
+
+## Building the MQTT bridge for your network
+
+The MQTT bridge (`bridge.conf`) is **source-only**: no binary is published,
+because the image has your Thread network key and broker address compiled in.
+Build it with your own:
+
+1. Copy `network.conf.example` to `network.conf` in this directory. Git ignores
+   `network.conf`, because the network key it holds is a secret.
+2. Fill in your network's dataset. On your OpenThread Border Router run
+   `ot-ctl dataset active` and copy the channel, PAN ID, extended PAN ID,
+   network name and network key. The file's comments say how to format each
+   one. `ot-ctl dataset active -x` prints the same dataset as one hex blob;
+   this build takes the fields, not the blob.
+3. Set the broker's numeric IPv6 address and a bridge ID that is unique on that
+   broker.
+4. Build with `network.conf` last:
+
+```
+west build -s apps/dongle_thread -b nrf54l15dk/nrf54l15/cpuapp -- \
+    -DANT_RADIO=core -DRADIANT_BACKEND=nrf \
+    "-DEXTRA_CONF_FILE=thread.conf;bridge.conf;network.conf"
+```
+
+Without `network.conf`, or with the example's placeholder key left in, the
+build stops at configure time with an error that says so. That is deliberate.
+`thread.conf` carries a fixed bench network with a well-known key, and
+otherwise a bridge built without your dataset would quietly try to join a
+network anyone can join. For that bench network only, put
+`bench_thread.conf` last instead. Such an image warns at boot ("fixed bench
+Thread network, do not deploy"), and the release check refuses it.
+
 ## Matter onboarding on the nRF54L15 DK
 
 Build the Matter image with the pinned NCS workspace and both configuration
@@ -42,8 +80,20 @@ west build --sysbuild -s apps/dongle_thread -d build/l15_matter \
 ```
 
 Use a disposable DK with empty settings and a fresh controller store for a
-clean bench run. The image uses the SDK's development attestation credentials.
-Use a test controller configured to trust the corresponding test PAA.
+clean bench run.
+
+**Test credentials, on purpose.** The image commissions with CHIP's test
+Device Attestation Certificate and the default setup passcode **20202021**,
+so every unit has the same pairing code, and the boot log says so ("test DAC
+and default passcode"). Controllers treat it as an uncertified test device:
+CHIP Tool and Home Assistant's CHIP controller need to trust the test PAA, and
+a phone ecosystem may warn or refuse. The passcode works only while the bridge
+advertises: for 15 minutes, and only while it belongs to no Matter fabric (on
+first boot, or after it has been removed from its last fabric). So commission
+it soon after first power-up, somewhere nobody else is commissioning, and if
+your own commissioning fails because someone got there first, start over (item
+4). Why this was accepted, and what would change it:
+`docs/decisions/0027-matter-test-credentials.md`.
 
 1. Open the DK's log VCOM at 115200 baud before booting the bridge. Look for
    `SetupQRCode` (the `MT:…` payload), the QR code URL, or

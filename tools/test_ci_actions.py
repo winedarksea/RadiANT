@@ -188,6 +188,176 @@ class AssertKconfig(ActionHarness):
         self.assertIn("CONFIG_NOPE_ONE", out)
         self.assertIn("CONFIG_NOPE_TWO", out)
 
+    def test_nothing_to_check_is_a_named_error(self):
+        """expect is no longer required (a release-check-only call has none),
+        so a call with nothing at all must not pass by checking nothing."""
+        rc, out = self.check("")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("nothing to check", out)
+
+
+class AssertKconfigMustNotBeSet(ActionHarness):
+    """The must-not-be-set list and the release check built on it (the
+    pre-release hardening plan, stream A4). The fixtures are the lines the
+    dongle_thread images actually write."""
+
+    # apps/dongle_thread, thread.conf;matter.conf: what the L15 Matter row
+    # produces. Every release-list symbol but the bench poke is present.
+    MATTER = "\n".join([
+        "CONFIG_CHIP=y",
+        "# CONFIG_ANT_DONGLE_BENCH_THREAD_CREDENTIALS is not set",
+        "CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS=y",
+        "CONFIG_OPENTHREAD_MANUAL_START=y",
+        "# CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT is not set",
+    ]) + "\n"
+
+    # thread.conf;bridge.conf;bench_thread.conf: an MQTT image on the bench
+    # dataset. Must be refused on three counts.
+    MQTT_BENCH = "\n".join([
+        "CONFIG_ANT_DONGLE_BENCH_THREAD_CREDENTIALS=y",
+        "# CONFIG_OPENTHREAD_MANUAL_START is not set",
+        "CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT=y",
+        'CONFIG_OPENTHREAD_NETWORKKEY="00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff"',
+    ]) + "\n"
+
+    def check(self, config, want="", refuse="", release="false",
+              accept="false"):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_dir = Path(tmp) / "build" / "dongle_thread" / "zephyr"
+            cfg_dir.mkdir(parents=True)
+            (cfg_dir / ".config").write_text(config, encoding="utf-8",
+                                              newline="\n")
+            return self.run_body(KCONFIG_BODY, {
+                "BUILD_DIR": "build", "PATH_FILTER": "",
+                "APP": "apps/dongle_thread", "WANT": want, "REFUSE": refuse,
+                "RELEASE_CHECK": release, "ACCEPT_TEST_MATTER": accept}, tmp)
+
+    # -- the release list -----------------------------------------------------
+
+    def test_matter_image_is_refused_without_the_opt_in(self):
+        rc, out = self.check(self.MATTER, release="true")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS", out)
+        self.assertIn("::error::", out)
+
+    def test_matter_image_passes_with_the_opt_in_and_says_so(self):
+        rc, out = self.check(self.MATTER, release="true", accept="true")
+        self.assertEqual(rc, 0, out)
+        self.assertIn(
+            "accepted: CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS=y", out)
+        self.assertIn("0027-matter-test-credentials", out)
+        # The other three were checked against a value, not passed as absent.
+        self.assertIn("ok: CONFIG_ANT_DONGLE_BENCH_THREAD_CREDENTIALS=n", out)
+        self.assertIn("ok: CONFIG_OPENTHREAD_MANUAL_START=y", out)
+        self.assertIn(
+            "ok: CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT=n", out)
+
+    def test_bench_mqtt_image_is_refused_on_every_count(self):
+        """The opt-in covers the test DAC only, never the bench dataset."""
+        rc, out = self.check(self.MQTT_BENCH, release="true", accept="true")
+        self.assertEqual(rc, 1, out)
+        errors = [ln for ln in out.splitlines() if ln.startswith("::error::")]
+        self.assertEqual(len(errors), 3, out)
+        joined = "\n".join(errors)
+        self.assertIn("CONFIG_ANT_DONGLE_BENCH_THREAD_CREDENTIALS", joined)
+        self.assertIn("CONFIG_OPENTHREAD_MANUAL_START", joined)
+        self.assertIn("CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT", joined)
+
+    def test_manual_start_written_as_not_set_is_a_value_not_an_absence(self):
+        """`# CONFIG_X is not set` is n. Reading it as absent would pass an
+        auto-starting Thread image, which is the case the check exists for."""
+        rc, out = self.check("# CONFIG_OPENTHREAD_MANUAL_START is not set\n",
+                             release="true")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("CONFIG_OPENTHREAD_MANUAL_START=n", out)
+
+    def test_bench_poke_absent_passes(self):
+        """A tree without the bench poke Kconfig has no such symbol."""
+        rc, out = self.check(self.MATTER, release="true", accept="true")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE absent", out)
+
+    def test_bench_poke_off_passes(self):
+        rc, out = self.check(
+            self.MATTER + "CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE=-1\n",
+            release="true", accept="true")
+        self.assertEqual(rc, 0, out)
+
+    def test_bench_poke_on_is_refused_whatever_the_value(self):
+        for poke in ("0", "2", "65535"):
+            with self.subTest(poke=poke):
+                rc, out = self.check(
+                    self.MATTER
+                    + f"CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE={poke}\n",
+                    release="true", accept="true")
+                self.assertEqual(rc, 1, out)
+                self.assertIn("CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE", out)
+
+    def test_a_thread_less_image_passes(self):
+        """No OpenThread at all: nothing can start by itself."""
+        rc, out = self.check("CONFIG_RADIANT_BACKEND_NRF=y\n", release="true")
+        self.assertEqual(rc, 0, out)
+
+    def test_release_check_and_expect_both_run(self):
+        rc, out = self.check(self.MATTER, want="CONFIG_CHIP=y\nCONFIG_BT=y",
+                             release="true", accept="true")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("expected 'CONFIG_BT=y'", out)
+        self.assertIn("accepted:", out)
+
+    def test_a_flag_that_is_not_true_or_false_is_refused(self):
+        """A typo such as "yes" must not quietly turn the check off."""
+        rc, out = self.check(self.MATTER, release="yes")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("release-check must be", out)
+        rc, out = self.check(self.MATTER, release="true", accept="1")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("accept-test-matter-credentials must be", out)
+
+    # -- the generic list -----------------------------------------------------
+
+    def test_equals_form_refuses_only_that_value(self):
+        rc, out = self.check("CONFIG_X=3\n", refuse="CONFIG_X=4")
+        self.assertEqual(rc, 0, out)
+        rc, out = self.check("CONFIG_X=4\n", refuse="CONFIG_X=4")
+        self.assertEqual(rc, 1, out)
+
+    def test_equals_form_is_a_whole_value_compare(self):
+        rc, out = self.check("CONFIG_X=yes\n", refuse="CONFIG_X=y")
+        self.assertEqual(rc, 0, out)
+
+    def test_not_equals_form_refuses_every_other_value(self):
+        rc, out = self.check('CONFIG_S="b"\n', refuse='CONFIG_S!="a"')
+        self.assertEqual(rc, 1, out)
+        rc, out = self.check('CONFIG_S="a"\n', refuse='CONFIG_S!="a"')
+        self.assertEqual(rc, 0, out)
+
+    def test_a_symbol_whose_name_extends_another_is_not_confused(self):
+        rc, out = self.check("CONFIG_X_LONGER=y\n", refuse="CONFIG_X=y")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("CONFIG_X absent", out)
+
+    def test_indented_lines_and_rationale_comments_are_fine(self):
+        rc, out = self.check(
+            "CONFIG_X=n\n",
+            refuse="    # why: never in a release\n    CONFIG_X=y\n")
+        self.assertEqual(rc, 0, out)
+
+    def test_a_comment_that_starts_with_a_symbol_is_ambiguous(self):
+        rc, out = self.check("CONFIG_X=y\n", refuse="# CONFIG_X is not set")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("ambiguous must-not-be-set line", out)
+
+    def test_a_line_with_no_operator_is_malformed(self):
+        rc, out = self.check("CONFIG_X=y\n", refuse="CONFIG_X")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("malformed must-not-be-set line", out)
+
+    def test_the_opt_in_does_not_cover_other_symbols(self):
+        rc, out = self.check("CONFIG_X=y\n", refuse="CONFIG_X=y",
+                             accept="true")
+        self.assertEqual(rc, 1, out)
+
 
 class AssertSymbols(ActionHarness):
     """Driven against a stub `nm`, so the section arithmetic is testable."""
