@@ -131,6 +131,33 @@ your own commissioning fails because someone got there first, start over (item
    using the same controller store. The bridge erases its Matter and Thread
    state, reboots, and opens a new BLE window. Commission again with the
    console code and pair the sensor if its binding needs to be recreated.
+   Without a controller, use the factory reset below.
+
+## Starting over / factory reset
+
+The Matter and MQTT bridge images have two resets. They differ in what they
+keep.
+
+- **Remove the last Matter fabric** (Matter image only, from the
+  controller). This is the narrow reset. The bridge erases its Matter and
+  Thread state and its bridged endpoints (`br/`), reboots, and opens a new
+  BLE window. **ANT+ pairings are kept**, so the sensors come back by
+  themselves after recommissioning.
+- **Hold Button 1 (`sw0`) for 30 seconds.** This is the full wipe. It erases
+  the whole settings partition: ANT+ pairings, heart-rate profiles, bridged
+  endpoints, Matter fabrics and the Thread network. The bridge then reboots
+  as if new. A Matter image has an empty fabric table again, so its BLE
+  commissioning window reopens. An MQTT image rejoins the Thread network
+  built into the image. The partition is overwritten, not only marked
+  deleted, so the old records cannot be read back from a flash dump. Do this
+  before you give the bridge away.
+
+The hold uses the same button that opens the pairing window, so other things
+happen on the way. At 3 s the long press evicts the newest ANT+ pairing. That
+does no harm, because the wipe follows. The console (RTT on the DK) counts
+down: `factory reset in 27 s`, then 20 s and 10 s. Releasing the button at any
+point cancels the reset. Pressing it again restarts the 30 s from that press.
+`CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS` sets the hold time, from 10 to 60 s.
 
 ## Boards
 

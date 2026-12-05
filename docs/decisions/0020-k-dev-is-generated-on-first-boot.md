@@ -224,7 +224,12 @@ second wipe finishes it, and the next boot is a first boot with a new identity.
   garbage collection erases its sector. Overwriting first does not help,
   because NVS is append-only. A reset that must survive a flash dump also
   erases the storage partition, and with it every other setting, which is
-  the product's decision, not the library's.
+  the product's decision, not the library's. The `apps/dongle_thread`
+  bridge made that decision on 2026-12-04: holding `sw0` for 30 s clears
+  the settings store and then erases the whole partition
+  (`src/factory_reset.h`). The erase step matters on nRF54L, where ZMS does
+  not erase RRAM sectors when it clears them. The bridge does not enable
+  `RADIANT_NODE_IDENT`, but the erase would cover it.
 - **Dongles are unaffected.** Their epoch and pairing scalar come from the host
   (`0xF3`/`0xF5`) and they do not enable `RADIANT_NODE_IDENT`.
 

@@ -100,7 +100,10 @@
 # the same FE-C digest), reached through `-T app/apps/smart_trainer/tests`.
 # 2026-12-01: 40, radiant.unit.provenance_ble (the unit suites with the
 # experimental Bluetooth carriage compiled in, CONFIG_RADIANT_SEC_PROVENANCE_BLE).
-min_scenarios: 40
+# 2026-12-04: 41, dongle_thread.factory_reset_hold (the sw0 factory-reset hold
+# decision, src/factory_reset_hold.h), reached through
+# `-T app/apps/dongle_thread/tests`.
+min_scenarios: 41
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -428,7 +431,9 @@ min_scenarios: 40
 # earlier unraised work): +2 in each of the ten radiant.unit scenarios (queue
 # eviction charged to its channel) and +2 in radiant.api.sec_host (held-sender
 # table keyed on the full t_sync, cleared on reset).
-min_testcases: 17098
+# 2026-12-04: +10 (wip/prerel-b): the new dongle_thread.factory_reset_hold
+# scenario.
+min_testcases: 17108
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -823,6 +828,12 @@ min_cases.radiant.backend_cc26xx.short_match: 1
 # dongle_thread.binding_store (2026-11-26): the self-channel binding record
 # codec - round trips, the pinned v1 layout, encode and decode refusals.
 min_cases.dongle_thread.binding_store: 6
+# dongle_thread.factory_reset_hold (2026-12-04): the sw0 factory-reset hold -
+# checkpoints and countdown for 10, 15, 30 and 60 s holds, late runs, the
+# uptime wrap, and the ISR/work-item model: a continuous hold resets at the
+# hold, a short one never, press-release-press only a full hold after the
+# last press, a lost re-press edge inherits nothing.
+min_cases.dongle_thread.factory_reset_hold: 10
 # radiant.unit.rules_outputs_off (2026-11-26): radiant.unit with
 # RADIANT_BRIDGE_RULES_OUT_ZONE3=n and _AT_REST=n. radiant.unit minus the 7
 # rules cases that skip for a compiled-out output, plus the scenario-only case.
