@@ -75,6 +75,19 @@ class FrameReaderResync(unittest.TestCase):
         reader, got, _ = self.next_frame([bad + VALID])
         self.assertEqual(got, VALID_PARSED)
         self.assertEqual(reader.checksum_errors, 1)
+        # The SYNC byte is counted as the checksum error, not again as a
+        # discard; only the stray LEN byte is hunted past.
+        self.assertEqual(reader.discarded_bytes, 1)
+
+    def test_incomplete_false_span_on_an_idle_stream_yields_the_frame(self):
+        # LEN 0x0A claims 14 bytes but only 12 are buffered and the dongle
+        # then goes quiet: the complete frame behind must not be lost.
+        bad = bytes([SYNC_TX, 0x0A])
+        self.assertGreater(0x0A + 4, len(bad) + len(VALID))
+        reader, got, elapsed = self.next_frame([bad + VALID])
+        self.assertEqual(got, VALID_PARSED)
+        self.assertLess(elapsed, 1.0)
+        self.assertEqual(reader.discarded_bytes, 2)
 
     def test_len_at_max_size_value_is_accepted(self):
         payload = bytes(range(MAX_SIZE_VALUE))
