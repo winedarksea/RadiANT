@@ -112,16 +112,14 @@ static void node_kick(void)
 	(void)k_work_reschedule(&node_tick, K_NO_WAIT);
 }
 
+static int ant_reopen(void);
+
 static void ant_apply(uint32_t act)
 {
 	if ((act & HRM_SB_OPEN_ANT) != 0u) {
-		/* No pre-open stage: radiant_ant_broadcast_message_tx() refuses a
-		 * closed channel (NOT_OPENED, by design) and the refused call
-		 * still consumed a page. open() posts the first slot from
-		 * whatever the buffer holds - the last page, after a resume,
-		 * which carried the invalid rate - and EVENT_TX after that slot
-		 * starts the real stream. A refusal is retried next tick. */
-		if (radiant_ant_channel_open(HR_CHANNEL) == RADIANT_WIRE_RESPONSE_NO_ERROR) {
+		/* A reopen, never a bare open: see ant_reopen(). A refusal is
+		 * retried next tick. */
+		if (ant_reopen() == 0) {
 			hrm_standby_ch_opened(&sb);
 			LOG_INF("ANT+ open");
 		}
@@ -375,15 +373,16 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	}
 }
 
-static int ant_start(uint16_t devnum)
+/* The channel id's device number, for every setup (boot and each reopen). */
+static uint16_t hr_devnum;
+/* The channel is assigned: set by a successful assign, cleared by a successful
+ * unassign. A reopen that failed part-way therefore starts over cleanly. */
+static bool hr_assigned;
+
+/* Assign and configure the channel (the network key is set once, at boot). */
+static int ant_setup(void)
 {
 	radiant_ant_err_t rc;
-
-	rc = radiant_ant_network_address_set(HR_NETWORK, ant_plus_key);
-	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
-		LOG_ERR("network key: %d", (int)rc);
-		return -EIO;
-	}
 
 	rc = radiant_ant_channel_assign(HR_CHANNEL, RADIANT_WIRE_CHANNEL_TYPE_MASTER,
 				 HR_NETWORK, 0u);
@@ -391,10 +390,11 @@ static int ant_start(uint16_t devnum)
 		LOG_ERR("assign: %d", (int)rc);
 		return -EIO;
 	}
+	hr_assigned = true;
 
 	/* Transmission type 5, matching apps/sim and tools/ant_sim.py - part of
 	 * the channel id a receiver matches on. */
-	rc = radiant_ant_channel_id_set(HR_CHANNEL, devnum, HR_DEVICE_TYPE, 5u);
+	rc = radiant_ant_channel_id_set(HR_CHANNEL, hr_devnum, HR_DEVICE_TYPE, 5u);
 	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		LOG_ERR("channel id: %d", (int)rc);
 		return -EIO;
@@ -411,23 +411,72 @@ static int ant_start(uint16_t devnum)
 		LOG_ERR("rf freq: %d", (int)rc);
 		return -EIO;
 	}
+	return 0;
+}
 
-	/*
-	 * No pre-open stage. It was here to stop the first frame going out
-	 * empty, and it never could: radiant_ant_broadcast_message_tx() refuses a
-	 * channel that is not open yet (NOT_OPENED, by design), so the call
-	 * only consumed a page for nothing. open() posts the first slot from
-	 * whatever the buffer holds (zeros at boot - HR's computed 0 reads as
-	 * "invalid" to a receiver), and EVENT_TX after that slot starts the
-	 * real stream.
-	 */
-	rc = radiant_ant_channel_open(HR_CHANNEL);
+/*
+ * No pre-open stage. It was here to stop the first frame going out empty, and
+ * it never could: radiant_ant_broadcast_message_tx() refuses a channel that is
+ * not open yet (NOT_OPENED, by design), so the call only consumed a page for
+ * nothing. open() posts the first slot from whatever the buffer holds, and
+ * EVENT_TX after that slot starts the real stream.
+ */
+static int ant_open(void)
+{
+	radiant_ant_err_t rc = radiant_ant_channel_open(HR_CHANNEL);
+
 	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		LOG_ERR("open: %d", (int)rc);
 		return -EIO;
 	}
-
 	return 0;
+}
+
+/*
+ * Back on air after a close (BLE suppression or off-body standby). A close
+ * does NOT clear the broadcast buffer - only unassign does (radiant_ant.c;
+ * radiant/tests/api/src/test_api_sec.c's
+ * test_sec_only_unassign_clears_a_masters_broadcast_buffer) - and the closed
+ * channel cannot be written (NOT_OPENED). A bare open would therefore replay
+ * the last page from before the close as the first slot: after a suppression
+ * that closed the channel with a valid rate, a rate possibly hours stale. So
+ * unassign and set the channel up again, as apps/power_meter's meter_reopen()
+ * does: the first slot carries the unwritten buffer, zeros, exactly as at boot
+ * (HR's computed 0 reads as "invalid" to a receiver).
+ */
+static int ant_reopen(void)
+{
+	if (hr_assigned) {
+		radiant_ant_err_t rc = radiant_ant_channel_unassign(HR_CHANNEL);
+
+		if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
+			LOG_ERR("unassign: %d", (int)rc);
+			return -EIO;
+		}
+		hr_assigned = false;
+	}
+	if (ant_setup() != 0) {
+		return -EIO;
+	}
+	return ant_open();
+}
+
+static int ant_start(uint16_t devnum)
+{
+	radiant_ant_err_t rc;
+
+	rc = radiant_ant_network_address_set(HR_NETWORK, ant_plus_key);
+	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
+		LOG_ERR("network key: %d", (int)rc);
+		return -EIO;
+	}
+
+	hr_devnum = devnum;
+	if (ant_setup() != 0) {
+		return -EIO;
+	}
+	/* Zeros at boot: the buffer was never written. */
+	return ant_open();
 }
 
 int main(void)
