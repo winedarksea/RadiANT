@@ -130,6 +130,34 @@ tests:
       - RADIANT_BACKEND=nrf
       - hrm_ble_EXTRA_CONF_FILE=sensor_custom.conf
 
+  # The battery preset (docs/battery-builds.md): lowpower.conf (HRM_BATTERY:
+  # off-body standby, 500 ms tick, sw0 contact button, the HFXO release by
+  # imply) plus the sw0 sense overlay. ANT+-only on both DKs, and dual on the
+  # L15. scripts/build_all.ps1's node_*lp* rows read back the result.
+  hrm_ble.lowpower:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - hrm_ble_EXTRA_CONF_FILE=lowpower.conf
+      - hrm_ble_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf54l15dk_nrf54l15_cpuapp.overlay
+
+  hrm_ble.lowpower_nrf52840:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - hrm_ble_EXTRA_CONF_FILE=lowpower.conf
+      - hrm_ble_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf52840dk_nrf52840.overlay
+
+  hrm_ble.ble_lowpower:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - hrm_ble_EXTRA_CONF_FILE="ble.conf;lowpower.conf"
+      - hrm_ble_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf54l15dk_nrf54l15_cpuapp.overlay
+
 # Deliberately not here, so that the absence is a recorded decision rather than
 # an oversight:
 #

@@ -5,7 +5,7 @@
  * Not applied automatically. Add it on top of the board overlay:
  *
  *   west build -b nrf52840dk/nrf52840 apps/power_meter -- -DRADIANT_BACKEND=nrf \
- *       -DEXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf52840dk_nrf52840.overlay
+ *       -Dpower_meter_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf52840dk_nrf52840.overlay
  *
  * WHY. Zephyr's gpio_nrfx detects an edge on a pin either with a GPIOTE IN
  * channel (CONFIG[n] in event mode) or, for a pin in its port's
