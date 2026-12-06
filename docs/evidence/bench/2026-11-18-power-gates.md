@@ -10,6 +10,8 @@ them as written: the `CONFIG_RADIANT_NRF54L_MPSL_CONSTLAT_HOLD` default is `n`
 excess on 2026-11-19 (`archive/benchmarks/2026-11-19-power-g1-rejudge/`). The
 method is in
 [the bench runbook, "Power without a meter"](../../bench-runbook.md#power-without-a-meter).
+One path is corrected from the original, the C2 acked-probe script's, to where
+that script is tracked.
 
 ---
 
@@ -262,7 +264,7 @@ In the ELFs, `RFCC26XX_hwAttrs.xoscHfAlwaysNeeded` is 1 in A and 0 in B. Each ar
 `flash_ti.ps1`, capture COM11 from boot, then after a random 25–55 s offset, 600 s of receivers. There were two
 receivers in the same window. The Pro Micro ran `ant_verify`. The nRF54L15 DK was reflashed with apps/dongle direct
 (`71fdffe4`), which also took its own #12345 off the air. It ran as a bidirectional slave sending one acknowledged
-message every 1–2 s (`scripts/c2_acked_probe.py`), which probes the TI's in-grant RX window and its ACK. The TI's
+message every 1–2 s (`archive/benchmarks/2026-11-18-power-c2/scripts/c2_acked_probe.py`), which probes the TI's in-grant RX window and its ACK. The TI's
 `radiant_api: rxpath ... tot=` line counts what it received. Raw data, method and per-arm tables are in
 `archive/benchmarks/2026-11-18-power-c2/`.
 

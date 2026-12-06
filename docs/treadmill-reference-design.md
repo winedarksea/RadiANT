@@ -1,11 +1,14 @@
 # The treadmill node: a fitness-equipment reference design
 
-Checked by: `.github/workflows/release.yml`'s `build-treadmill` job (every
-configuration below is a matrix row whose resulting `.config` is asserted),
-`scripts/build_all.ps1`'s `$treadmillTargets` loop, and three ztest suites —
-`radiant/tests/src/test_profile_fec_tx.c`, `radiant/tests/src/test_profile_sdm.c`
-and `apps/treadmill/tests/pages/`. §7.4 onwards are bench procedures with pass
-criteria, checked by a person: nothing machine-checks a stopwatch.
+Checked by: `scripts/build_all.ps1`'s `$treadmillTargets` loop, which builds
+every §7.3 row and asserts its `.config` or its expected refusal;
+`.github/workflows/release.yml`'s `build-treadmill` job, whose rows cover
+eight of those configurations (seven assert their `.config`, one asserts the
+refusal) plus `dual.conf;provision.conf` on both SoCs, and whose zero-cost job
+asserts the `provision.conf` row's `.config`; and the ztest suites listed in
+§7.2, which `.github/workflows/ci.yml` runs with twister on `native_sim`. The
+on-air procedures (§7.4 onwards) are checked by a person: nothing
+machine-checks a stopwatch.
 
 ---
 
@@ -648,8 +651,9 @@ reason is recorded.
 
 Three of these layers are machine-checked and run in CI: host checks (§7.1),
 C unit tests (§7.2) and the build matrix (§7.3). The on-air checks (§7.4 to
-§7.6, §7.10 and §7.11) need a person and a radio. Each one below names its
-equipment, its steps and its pass criterion. The release gate for this
+§7.6, §7.10 and §7.11) need a person and a radio, and each names its
+equipment, its steps and its pass criterion. §7.12 is different: an open list
+of what a real deck still owes, with no pass criteria yet. The release gate for this
 application with real watches, Zwift and phone apps is
 [`compatibility-matrix.md`](compatibility-matrix.md) §4.2, and this section
 does not repeat it.
@@ -667,7 +671,8 @@ bench record from 2026-08-15 to 2026-08-17, which is now in
 | Both ANT+ masters (FE-C `0x11` at 8192, SDM `0x7C` at 8134) on the air from one node, with pages 16, 17, 19, 80 and 81 carrying live values | on air, §7.4 | [history §7.4](evidence/treadmill/section7-history.md#74-on-air-ant--partly-run-2026-08-16): 0.84 % and 3.57 % loss over 90 s at −34 dBm |
 | BLE advertises FTMS and RSC, serves both services, notifies Treadmill Data at 1 Hz and holds the connection | on air, §7.5 | [history §7.5](evidence/treadmill/section7-history.md#75-on-air-ble--partly-run-2026-08-17) |
 | A connected FTMS client costs the FE-C channel nothing measurable | on air, §7.6 | [history §7.6](evidence/treadmill/section7-history.md#76-both-at-once-and-the-number-that-decides-the-design): 9.54 % connected against 9.58 % advertising only, in a room whose floor failed the absolute gate |
-| Acknowledged transfers complete on air in both directions between two RadiANT boards, and a receiver reports nothing when no peer transmits | on air, §7.11 | [history §7.9](evidence/treadmill/section7-history.md#79-resolved-2026-08-17--the-flood-was-the-radio-replaying-its-last-frame): 8 of 8 completed; 0 messages from a lone master |
+| A receiver reports nothing when no peer transmits | on air, §7.11 (lone master) | [history §7.9](evidence/treadmill/section7-history.md#79-resolved-2026-08-17--the-flood-was-the-radio-replaying-its-last-frame): 0 messages from a lone master |
+| Acknowledged transfers complete on air between two boards | on air, the two-board exchange in [`testing.md`](testing.md), "FE-C control regression bench" | [history §7.9](evidence/treadmill/section7-history.md#79-resolved-2026-08-17--the-flood-was-the-radio-replaying-its-last-frame): 8 of 8 completed between two RadiANT boards |
 
 Not yet recorded on air: the FE-C control loop against this application
 (§7.10), the arbitration refusal on air (§7.10), the FTMS Control Point cases
@@ -740,11 +745,12 @@ inspection only (§9).
 
 ### 7.3 Build matrix
 
-Every row below is a `$treadmillTargets` entry in `scripts/build_all.ps1`; the
-CI column names the matching `build-treadmill` row in
-`.github/workflows/release.yml`. Both assert the resulting `.config`, not just
-a green build. Flash and RAM were measured on 2026-08-15 with NCS v3.2.4 on
-`nrf54l15dk/nrf54l15/cpuapp` unless stated; the provenance rows' costs are in
+Every row below is a `$treadmillTargets` entry in `scripts/build_all.ps1`,
+which asserts each row's `.config` (or its refusal), not just a green build.
+The CI column names the `.github/workflows/release.yml` row that builds the
+same configuration, or says there is none. Flash and RAM are from the
+2026-08-15 build with NCS v3.2.4 on `nrf54l15dk/nrf54l15/cpuapp` unless stated
+([record](evidence/treadmill/section7-history.md#73-build-matrix)); the provenance rows' costs are in
 §2.
 
 | Configuration | `build_all.ps1` dir | `release.yml` row | Flash | RAM |
@@ -755,14 +761,15 @@ a green build. Flash and RAM were measured on 2026-08-15 with NCS v3.2.4 on
 | **+ FTMS + RSC + SMP** (`ble.conf`) | `tread_ble` | "FTMS + RSC" | **245.9 kB (16.9 %)** | **68.5 kB (35.6 %)** |
 | **+ ANT+ HR slave** (`ble.conf;hr_rx.conf`, heaviest) | `tread_ble_hr` | "FTMS + RSC + ANT+ HR slave" | **247.3 kB (17.0 %)** | **68.5 kB (35.6 %)** |
 | FE-C + SDM on nRF52840 | `tread_52840dk` | "ANT+ node (nRF52840)" | 86.3 kB (8.3 %) | 41.1 kB (15.7 %) |
-| Dual preset, test identity (`dual.conf`) | `tread_dual` | "dual preset, test identity" | not measured | |
+| Dual preset, test identity (`dual.conf;../../tests/product_test.conf`) | `tread_dual` | "dual preset, test identity" | not measured | |
 | Dual preset, no identity: must be refused | `tread_dual_fail` | "dual preset without an identity is refused" | — | |
 | Provenance (`provision.conf`), nRF54L15 and nRF52840 | `tread_prov_l15`, `tread_prov_52840` | the zero-cost job's provenance treadmill row | see §2 | |
 | Provenance with SDM: must be refused | `tread_prov_sdm_fail` | — | — | |
-| Provenance with BLE | `tread_prov_ble` | "FE-C provenance and BLE SMP" (with `dual.conf`, both SoCs) | see §2 | |
+| Provenance with BLE (`provision.conf;ble.conf`), nRF54L15 only | `tread_prov_ble` | none (no exact row; the closest, "FE-C provenance and BLE SMP", builds `dual.conf;provision.conf` with the test identity on both SoCs) | see §2 | |
 
 The BLE second stack costs about 150 kB of flash and 27 kB of RAM, and the
-third ANT+ channel costs almost nothing on top. 35.6 % of 188 kB leaves room;
+third ANT+ channel costs almost nothing on top. 68.5 kB is 35.6 % of the
+192 KB RAM region that build reported, which leaves room;
 on this part RAM, not flash, is the constraint
 ([Matter flash spike](evidence/matter-flash-spike.md)). These are build numbers:
 whether the radio carries two masters and a BLE connection at once is §7.6.
@@ -804,13 +811,17 @@ drop the `sdm` profile.
   page 17 carries the incline; page 19 carries the cadence; pages 80 and 81
   carry the node's identity;
 - `loss (exact)` is at or under the 1.5 % default ceiling
-  (`DEFAULT_MAX_LOSS_PCT`), in a room whose floor allows that (see the runbook).
+  (`DEFAULT_MAX_LOSS_PCT`). Judge that only on a bench that passes the
+  runbook's fitness check
+  ([`bench-runbook.md`](bench-runbook.md#before-anything-is-the-bench-fit));
+  otherwise judge the gap to a control receiver hearing a known-good master in
+  the same window.
 
 **Page 54 is not in the broadcast rotation.** It is answered on request (page
 70), so its absence from a passive capture is correct.
 
 **The two periods beat.** 8192 and 8134 beat against each other with a period
-of about 32 seconds, so if the two masters interact badly the symptom is a slow
+of about 35 seconds, so if the two masters interact badly the symptom is a slow
 cycle of loss on both channels, which a short run reads as noise. Run at least
 300 s, and use `tread_fec_only` to answer "is it the second master?" in one
 build.
@@ -865,10 +876,11 @@ rather than read is a silent wrong-by-ten.
 **Needs:** the node on `tread_ble`; an ANT+ receiver on a pinned FE-C channel;
 the Windows host radio holding a connection.
 
-This is the measurement that decides the design: two ANT+ masters plus BLE on
-one radio is a mix this project's arbiter characterisation does not otherwise
-cover (one master beside BLE, and eight masters beside 802.15.4, have been
-measured; this mix only here). Take two arms in the same sitting:
+This is the measurement that decides the design. The arbiter's other
+characterisations cover one master beside BLE and eight masters beside
+802.15.4; only this check covers two ANT+ masters plus BLE on one radio
+([record](evidence/treadmill/section7-history.md#76-both-at-once-and-the-number-that-decides-the-design)).
+Take two arms in the same sitting:
 
 1. **Connected:** start `scripts\ble_central.ps1 -Mode hold -Name "RadiANT
    Treadmill" -Seconds 660`, then run `tools/ant_verify.py --profile
@@ -884,9 +896,11 @@ on the delta.
 Traps:
 
 - **Do not take an A/B/A across separate sittings in this room.** Its loss
-  floor is 5–8 % and unstable, which voids the spread. The recorded run met
-  the delta and failed the ceiling for that reason: every missing packet was
-  `RX_FAIL`, lost on the air rather than in the host or the scheduler.
+  floor is 5–8 % and unstable, which voids the spread. A run that meets the
+  delta and fails the ceiling with every missing packet reported as `RX_FAIL`
+  is losing packets on the air, not in the host or the scheduler; the
+  [recorded run](evidence/treadmill/section7-history.md#76-both-at-once-and-the-number-that-decides-the-design)
+  reads exactly that way.
 - `ant_verify.py`'s liveness line reports `the event counter advanced on 0 of
   N packet pairs` on this profile. FE-C pages 16, 17 and 19 carry no event
   counter, so this is most likely the generic counter rule applied to a
@@ -917,8 +931,12 @@ answered with a page 71 Command Status. The retry is in the tool
 (`--attempts`), not in the firmware: Rev 5.1 §5.4.3 gives a single-packet
 acknowledged transfer no retries.
 
-**Pass, control loop:** exit 0, page 71 reports the grade command, and page 17
-moves toward +3.00 %. Page 51's *commanded* grade is an unsigned `uint16` with
+**Pass, control loop**, starting from a flat deck: exit 0; the tool prints
+`page 71: last command 51 ... status 0 (PASS)`; and within the default 10 s
+`--watch-seconds` window it prints `page 17: incline now +3.00 %` (±0.01 %,
+the field's resolution). The simulator ramps incline at 1.5 % per second
+(`INCLINE_RAMP_CENTI_PER_S`, `src/treadmill_sim.c`), so +3.00 % arrives in
+about 2 s plus the page rotation; a real source sets its own bound. Page 51's *commanded* grade is an unsigned `uint16` with
 a −200.00 % offset (flat is `0x4E20`); page 17's *reported* incline is a plain
 signed `int16`. Decoding one with the other's equation turns +1.20 % into
 −198.8 %.
@@ -952,8 +970,8 @@ received. Any number near `4 × seconds` is a slot count until proven otherwise.
 ### 7.12 What a real deck still has to show
 
 Nothing in this section involves a motor controller or an incline actuator:
-every result above is against the simulator. A port to a real machine still
-owes:
+every result above is against the simulator. This is an open list with no
+pass criteria yet. A port to a real machine still owes:
 
 - the control loop of §7.10 against the real source, including a setpoint the
   belt cannot reach (the source must answer Operation Failed, and the Kconfig
@@ -1020,9 +1038,10 @@ biometric data about a person.
 - **The simulator is the only hardware.** Nothing is validated against a motor
   controller or an incline actuator.
 - **The FE-C control loop is verified only between RadiANT boards.**
-  Acknowledged transfers complete on air in both directions between two
-  RadiANT boards (§7.11), so the control loop and §4a's arbitration refusal
-  can both be exercised (§7.10). Neither has a recorded on-air result against
+  Acknowledged transfers complete on air between two boards (the two-board
+  exchange in [`testing.md`](testing.md), "FE-C control regression bench"),
+  and a lone master reports nothing it did not receive (§7.11), so the
+  control loop and §4a's arbitration refusal can both be exercised (§7.10). Neither has a recorded on-air result against
   this application yet, and the loop against a real machine is §7.12.
 - **The FTMS GATT glue is untested by ztest.** The decisions are not: the
   Control Point decision table, procedure execution, the status builder,
