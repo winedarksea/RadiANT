@@ -683,6 +683,26 @@ int radiant_sched_rechunk(uint8_t ch, uint32_t chunk_us);
  */
 int radiant_sched_tick(void);
 
+/*
+ * By when the owner must call radiant_sched_tick() for a pass that no radio
+ * event will make. Read-only; any context.
+ *
+ *   0                    a request waits with nothing armed and no booking to
+ *                        arm it: refused (EBUSY, ESTATE, a kept EDENIED) or
+ *                        not yet tried. Only a tick retries it.
+ *   an instant           the armed operation's terminal is owed by its end;
+ *                        just past RADIANT_SCHED_ARMED_STALE_US after it, a
+ *                        pass reclaims it (armed_stale). With nothing armed:
+ *                        the earliest instant a booked request expires at if
+ *                        its book_due never arms it.
+ *   RADIANT_TIME_NEVER   nothing is pending.
+ *
+ * With an operation armed, other pending requests need nothing: its terminal
+ * runs a pass. This is what lets the owner's thread sleep while every request
+ * is armed or booked, instead of polling the plan on a fixed tick.
+ */
+radiant_time_t radiant_sched_recheck_at(void);
+
 const struct radiant_sched_stats *radiant_sched_stats_get(void);
 void                          radiant_sched_stats_reset(void);
 
