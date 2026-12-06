@@ -150,6 +150,8 @@ It passed on 2026-08-20, which made `core` the release default
 and again on 2026-11-17 for FE-C
 ([evidence](evidence/zwift-fec-validation.md)). Re-run it before changing the
 release default and after any change to FE-C control or the channel scheduler.
+The nRF52840 Dongle is a release artifact too: before shipping a release,
+confirm at minimum that its DFU image enumerates and pairs.
 
 ---
 
