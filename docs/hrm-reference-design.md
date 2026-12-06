@@ -25,19 +25,18 @@ repository where RadiANT transmits as a **master** with a profile on top.
 
 - **It is not a product.** §5's checklist has fourteen items, and several of them
   (the manufacturer ID, the placeholder revisions, signing) are yours to do.
-- **It is not a bench instrument any more, but it was one.** It began as
-  `strap/`, written to give the BLE coexistence work (P8/P9) a node whose ANT+
-  side is a master — a dongle, being a slave, cannot stand in, because a master
-  owns its slot phase. Everything about the intervals in §3 comes from that
-  origin and is load-bearing, not vestigial.
+- **It is not a bench instrument, though its intervals are shaped like one.**
+  An ANT+ master owns its slot phase, so a BLE coexistence measurement needs a
+  node whose ANT+ side is a master; a dongle, being a slave, cannot stand in.
+  The intervals in §3 serve that purpose and are load-bearing, not vestigial.
 - **It is not Garmin-compatible beyond ANT+.** The BLE half is the standard SIG
   service, not Garmin's proprietary Multi-Link/GFDI, and there is no running
   dynamics. See `docs/evidence/notes/ble-running-dynamics-notes.md`.
 - **It carries no RadiANT extension pages.** The compat layer is linked and
   inert: `radiant_profile_hr_set_compat()` is never called, so on the air this is a plain
-  ANT+ 0x78 sensor. That was a P8b requirement — a strap used to measure BLE
-  coexistence must broadcast exactly what a commercial strap broadcasts — and it
-  is also the right default for a reference design.
+  ANT+ 0x78 sensor. A strap that measures BLE coexistence must broadcast
+  exactly what a commercial strap broadcasts, and that is also the right
+  default for a reference design.
 
 ---
 
@@ -86,7 +85,7 @@ That is a measured claim, not a plausible one: two builds, one with the flag and
 one without, produced **byte-identical `.config` files**, the with-flag one
 recording `# CONFIG_BT is not set`.
 
-Three things now stand between that and a repeat, and none of them is a comment:
+Three things stand between that and a repeat, and none of them is a comment:
 
 1. `build-node` in CI asserts the resulting `.config` symbol by symbol. A
    build-only check passes the no-op without noticing; only a read-back does not.
@@ -194,8 +193,8 @@ BLE Heart Rate Measurement are both read from it, so a receiver on either radio
 cannot see a rate the other does not. BLE notifies at **1 Hz** while a collector
 is subscribed — the snapshot plus the pending RR-Intervals, oldest first; those
 the ATT MTU cannot carry wait for the next notification (HRS 1.0 §3.1.1.5), and
-only what a successful notification carried is removed — so BLE no longer
-depends on whether the driver reports beats, rates or both. The pending buffer
+only what a successful notification carried is removed — so BLE does not
+depend on whether the driver reports beats, rates or both. The pending buffer
 (16) drops its oldest entry when full, the one legal loss.
 
 The worker's pass order is its own kernel-free, tested function
@@ -302,8 +301,8 @@ worth more than any of the three in `apps/hrm_ble/boards/`.
    the claim visible in devicetree. The `status` is bookkeeping only: the backend
    reads the node's address and `cc-num` and nothing else, and an nRF54L15 image
    built with timer20 disabled is byte-identical to one built with it enabled.
-   (The bus fault this paragraph used to blame on a disabled TIMER was a wrong
-   hardcoded address, 0x400F0000, not the node's status.)
+   A bus fault here is not the node's status. The fault class is a wrong
+   hardcoded address (0x400F0000).
    - ⚠ On nRF54L, `mpsl.rst` lists MPSL as owning TIMER10 **and** TIMER20 while
      `mpsl_hwres.h` reserves only TIMER10. TIMER20 was **measured** not to
      collide on the nRF54L15, and TIMER22 behaved identically. If a future MPSL
@@ -364,12 +363,11 @@ what you still check.
    factory that writes its own key through `radiant_node_ident_provision()` keeps it.
 5. **The 22-character BLE name budget.** Against the 31-byte legacy advertising
    payload: flags `1+1+1 = 3`, UUID16 list `1+1+2 = 4`, name `1+1+N = 2+N`, so
-   `9 + N ≤ 31` and **N ≤ 22**. `src/hrm_ble.c` used to claim "~24" from memory
-   and was wrong. Over the budget, `bt_le_adv_start()` returns `-EINVAL`, and
+   `9 + N ≤ 31` and **N ≤ 22**, not the "~24" sometimes quoted. Over the budget, `bt_le_adv_start()` returns `-EINVAL`, and
    `main.c` calls `(void)hrm_ble_start()` — so an over-long product name ships a
    node that transmits ANT+ perfectly and **never advertises**, with the only
-   evidence a log line on a board with no console attached. There is now a
-   `BUILD_ASSERT`. The appearance (833) goes in the scan response, so it costs
+   evidence a log line on a board with no console attached. A `BUILD_ASSERT`
+   enforces the budget. The appearance (833) goes in the scan response, so it costs
    this budget nothing. HRP does not require an appearance; it is good practice
    (the phone shows a heart-rate icon, a collector can filter on it).
 6. **Beat-schedule drift.** See §6 — this is the item with the history.
@@ -411,7 +409,7 @@ what you still check.
     Measurement's "contact supported" bit and never changes during a
     connection; status is the "detected" bit, live. Claiming support without
     reporting status shows a strap permanently "on the chest"; Zephyr's stock
-    HRS did exactly that, which is one reason this application no longer uses
+    HRS does exactly that, which is one reason this application does not use
     it.
 12. **RR-Intervals.** They are derived from the instants you pass to
     `hrm_sensor_report_beat()`, in 1/1024 s, so their quality is your
@@ -435,17 +433,13 @@ what you still check.
 
 ### 5.1 Identity: closed by ADR 0020
 
-This section used to record a gap: nothing in `apps/` called
-`radiant_node_ident_provision()`, so every board ran on the Kconfig number and items 3
-and 4 were unachievable. It listed three shapes for closing it — a bench-only
-`PROVISION_ON_FIRST_BOOT`, a one-shot provisioning image, a factory programmer
-step — and asked for an ADR.
-
-[ADR 0020](decisions.md#adr-0020) chose a fourth:
-**the node generates `K_dev` from its own TRNG on the first boot that finds no
-`K_dev` record**, with no factory tooling, and the key never leaves the chip.
-No protocol needs `K_dev` off the device — a printed or QR-code key is
-`K_root`, a different key.
+Of the ways to provision `K_dev` (a bench-only first-boot flag, a one-shot
+provisioning image, a factory programmer step,
+[history](evidence/hrm/history.md#identity-the-gap-before-adr-0020)), [ADR
+0020](decisions.md#adr-0020) chose a fourth: **the node generates `K_dev` from
+its own TRNG on the first boot that finds no `K_dev` record**, with no factory
+tooling, and the key never leaves the chip. No protocol needs `K_dev` off the
+device — a printed or QR-code key is `K_root`, a different key.
 
 What a manufacturer still checks:
 
@@ -487,9 +481,8 @@ Three checks, deliberately at three different costs:
    merely agreeing with whatever the code currently does. The suite runs because
    the `ztest` job passes `-T app/apps/hrm_ble/tests`; `tests/expected_counts.yaml`'s
    scenario floor is what says so if that argument is ever dropped.
-2. **A 60 s bench hold counting beats over BLE** — the measurement that found
-   it (by counting notifications, when they were per beat; now by counting
-   RR-Intervals, since notifications are 1 Hz). §7.
+2. **A 60 s bench hold counting beats over BLE**, by counting the
+   RR-Intervals in the 1 Hz notifications. §7.
 3. **A debug-build runtime self-check** that byte 7 agrees with `61440·n/Σdt`
    within 5 %. *Not implemented.*
 
@@ -522,9 +515,8 @@ re-measures them.
   nothing is not evidence of a problem.
 - **The beat-count hold.** 60 s connected, count the RR-Intervals the HRS
   notifications carry: expect 72 at the default rate, in 60 notifications (one a
-  second). This is check 2 of §6; it found the drift bug when notifications were
-  per beat and were counted directly (the 2026-11-22 run below predates the 1 Hz
-  notification and counted 72 notifications a minute).
+  second). This is check 2 of §6, the check that found the drift bug
+  ([record](evidence/hrm/history.md#the-beat-count-hold)).
 - **Contact toggle (the simulator).** Press **Button 0** (`sw0`) on the DK: the
   log says `skin contact lost`, the next Measurement's flags read `0x04`
   (contact supported, not detected) with a rate of 0 and no RR-Intervals, and
@@ -539,13 +531,14 @@ re-measures them.
   characteristics — Heart Rate Measurement (notify) and Body Sensor Location
   (read, 1 = Chest) — and **no Heart Rate Control Point**.
 
-- **ANT+ and BLE together, 2026-11-22** (`archive/benchmarks/2026-11-22-hrm-dual/`).
-  The default `ble.conf` image, A/B/A of 600 s legs (advertising / connected /
-  advertising) against a same-window control on a second receiver: ANT+ loss
-  above the control was +5.30, +5.63 and +6.20 points, so a held connection at
-  the 1 s interval cost nothing measurable. 72 notifications in every 60 s
-  window. Use one receiver per transmitter: two HR channels at 8070 counts on
-  one stick collide with each other and measure the stick.
+- **ANT+ and BLE together.** Run the default `ble.conf` image as an A/B/A of
+  600 s legs (advertising / connected / advertising) against a same-window
+  control on a second receiver. A held connection at the 1 s interval costs
+  nothing measurable: the measured legs were +5.30, +5.63 and +6.20 points of
+  ANT+ loss above the control
+  (`archive/benchmarks/2026-11-22-hrm-dual/`). Use one receiver per
+  transmitter: two HR channels at 8070 counts on one stick collide with each
+  other and measure the stick.
 
 ### Why the intervals are the policy, not a power setting
 
@@ -587,12 +580,13 @@ floor above. It is a real trade, made deliberately, in one direction.
   session has run it.
 - **A full flash erase re-rolls the device number** — §5.1, ADR 0020.
 - **No signing, watchdog or version string** — §5, item 9.
-- **The MPSL gate's BLE arm is the less-measured one.** `radiant-bridge.md`
-  records that bug 22's `elastic_skew_us` removal "has only been measured against
-  OpenThread". One on-air A/B/A (§7, 2026-11-22) found a held 1 s connection
-  no worse than advertising alone. Not separated: the ~5-6 points the node
-  loses above the control in every leg, which mixes advertising events that
-  outrank ANT+ with the link to that receiver. A phone requesting a short
+- **The MPSL gate's BLE arm is the less-measured one.** The placement lead that
+  replaced bug 22's `elastic_skew_us` (`gate_min_arm_lead_us()`, bug 26) was
+  verified beside OpenThread, not beside BLE ([P4 coexistence
+  bugs](evidence/p4-coexistence-bugs.md)). One on-air A/B/A (§7) found a held
+  1 s connection no worse than advertising alone. Not separated: the ~5-6 points
+  the node loses above the control in every leg, which mixes advertising events
+  that outrank ANT+ with the link to that receiver. A phone requesting a short
   interval (the `le_param_req` rewrite) was not exercised; the Windows central
   sets its interval directly.
 - **Wider RadiANT limits** — discovery, loss floor, the sweep gap — are the

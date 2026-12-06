@@ -1,6 +1,6 @@
 # nRF54L15 DK first-time Matter onboarding, 2026-11-30 to 2026-12-01
 
-Results and verdicts: [docs/g-hardware-bringup.md](../../../docs/g-hardware-bringup.md#nrf54l15-dk-first-time-matter-onboarding).
+Results and verdicts: [docs/evidence/matter/hardware-bringup.md](../../../docs/evidence/matter/hardware-bringup.md#nrf54l15-dk-first-time-matter-onboarding).
 This file keeps what that table does not: the build identity, the rig, and the
 log lines that a later run can be compared against. The generated `.config` is
 not kept: `release.yml`'s Matter row asserts the same symbols on every build.
