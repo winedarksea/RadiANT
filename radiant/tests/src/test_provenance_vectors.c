@@ -3,7 +3,7 @@
  * test_provenance_vectors.c - provenance vector set 1 (FROZEN,
  * tools/vectors/provenance/set1/) against the C code.
  *
- * Provenance: docs/radiant-security.md section 12 through the frozen
+ * Provenance: docs/radiant-provenance-spec.md section 12 through the frozen
  * vectors, generated into prov_set1_vectors.h by
  * tools/gen_provenance_c_vectors.py (CI's generated-drift job runs it with
  * --check). What each case covers:

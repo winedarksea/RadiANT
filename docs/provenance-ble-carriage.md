@@ -5,7 +5,7 @@ statement, session opening statement and signed close over GATT as byte
 strings. Their layouts and signature domains are defined in the device
 provenance specification. BLE checkpoints carry the full semantic fields
 and the leftmost 64 bits of the existing 128-bit AES-CMAC. There is one
-candidate for the verifier to authenticate. [Provenance specification, §12.7](radiant-security.md#127-bluetooth-le-carriage)
+candidate for the verifier to authenticate. [Provenance specification, §12.7](radiant-provenance-spec.md#127-bluetooth-le-carriage)
 
 ## GATT service and framing
 

@@ -3,7 +3,7 @@
  * prov_session_runner.h - the differential session vectors against the C
  * device (provenance package 7a).
  *
- * Provenance: docs/radiant-security.md section 12 through the reference
+ * Provenance: docs/radiant-provenance-spec.md section 12 through the reference
  * device (tools/ant_provenance_model.py with tools/ant_provenance_session.py),
  * recorded into prov_session_vectors.h by tools/gen_prov_session_c_vectors.py.
  * Needs the PSA seam (real ECDH, HKDF and signatures, so the session keys

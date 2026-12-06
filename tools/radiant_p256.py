@@ -8,7 +8,7 @@
 DEVELOPMENT-ONLY REFERENCE: NOT CONSTANT TIME, NEVER FOR PRODUCTION SIGNING.
 Every operation here branches and indexes on secret scalars and runs on
 Python's variable-time big integers. It is a test oracle and a vector
-generator for the device provenance layer (docs/radiant-security.md section
+generator for the device provenance layer (docs/radiant-provenance-spec.md section
 12), and the arithmetic a host verifier, relay or scorer checks signatures
 with. A manufacturer's root key, batch key or any key that signs something a
 third party relies on is never handled by this file.

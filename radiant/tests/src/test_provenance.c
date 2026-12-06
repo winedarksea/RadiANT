@@ -6,7 +6,7 @@
  * session table and the close transport, and "no flash write under an open
  * channel".
  *
- * Provenance: docs/radiant-security.md section 12 (12.1.3, 12.1.6, 12.1.8
+ * Provenance: docs/radiant-provenance-spec.md section 12 (12.1.3, 12.1.6, 12.1.8
  * "Boot check", 12.1.10, 12.3.2-12.3.10). The expected bytes (TBS layouts,
  * frame layouts) are written here from the spec text, not read back from the
  * core. Signatures are the fake's (tests/fake_prov_crypto.c); the real

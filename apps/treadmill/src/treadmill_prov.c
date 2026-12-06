@@ -3,7 +3,7 @@
  * treadmill_prov.c - the treadmill's half of device provenance. See
  * treadmill_prov.h.
  *
- * Provenance: docs/radiant-security.md 12.1.4, 12.1.5, 12.1.8 and 12.3.11;
+ * Provenance: docs/radiant-provenance-spec.md 12.1.4, 12.1.5, 12.1.8 and 12.3.11;
  * ruling R108. This project's own written specification.
  */
 

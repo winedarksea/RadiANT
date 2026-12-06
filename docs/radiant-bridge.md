@@ -1410,7 +1410,7 @@ bound ID is indistinguishable from a sensor and gets its endpoints.
 `radiant_matter_set_create_after(1)` restores first-sight creation.
 
 **A bridge carries no device provenance in Milestone 1.** A power meter or
-trainer with provenance (`docs/radiant-security.md` section 12) is bridged
+trainer with provenance (`docs/radiant-provenance-spec.md` section 12) is bridged
 like any other: the bridge is a receiver, it neither verifies nor forwards the
 `0xF5`/`0xF6` provenance pages, and nothing on the Matter or MQTT plane
 (an occupancy endpoint, the energy accumulator behind "Bike in use", a

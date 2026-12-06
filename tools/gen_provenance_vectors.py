@@ -15,7 +15,7 @@ regenerates and compares with line endings normalised.
 THE SET IS FROZEN. tools/vectors/provenance/set1/FROZEN lists the SHA-256 of
 every file (and of examples.md), and tools/test_provenance_vectors.py fails
 when a file no longer matches it. A change to any frozen byte needs the
-owner (docs/radiant-security.md section 12, "Worked examples").
+owner (docs/radiant-provenance-spec.md section 12, "Worked examples").
 
 Scripted scenarios (latch, transport) hold their inputs as an event list and
 their expected outputs beside them; `run_script()` below replays a scenario

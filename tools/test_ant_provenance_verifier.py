@@ -2,7 +2,7 @@
 """Unit tests of the provenance verifier's session rules (package
 4b-verifier): the candidate generator, budgets F and R, re-anchor and
 buffering, notices, the time echo and final page, the time mapping and the
-server's counter rules (docs/radiant-security.md 12.1.10, 12.2.1 to
+server's counter rules (docs/radiant-provenance-spec.md 12.1.10, 12.2.1 to
 12.2.5). Each test builds a session at a stated state with
 VerifierSession.restored, so it reads like a set 2 case."""
 

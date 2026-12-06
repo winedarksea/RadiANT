@@ -307,7 +307,7 @@ class TestLabels(unittest.TestCase):
     def test_label_table_matches_section_12_1_2_text(self):
         """The verifier's label table is the spec's table, read from the
         document itself: a renamed or retyped label fails here."""
-        text = (REPO / "docs" / "radiant-security.md").read_text(
+        text = (REPO / "docs" / "radiant-provenance-spec.md").read_text(
             encoding="utf-8")
         section = text.split("#### 12.1.2 Domain labels", 1)[1]
         section = section.split("#### 12.1.3", 1)[0]

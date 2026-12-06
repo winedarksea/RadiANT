@@ -12,7 +12,7 @@ config PROV_GLUE_BUILD_ID
 	depends on RADIANT_SEC_PROVENANCE
 	help
 	  Bytes 4..7 of the firmware id every manifest carries
-	  (docs/radiant-security.md 12.1.5; ruling R108). A blocklist compares
+	  (docs/radiant-provenance-spec.md 12.1.5; ruling R108). A blocklist compares
 	  the id byte for byte, so a release process that can name a build
 	  sets this; 0 means "no build id". The variant byte comes from the one
 	  registry, RADIANT_PROFILE_PROV_VARIANT_* in

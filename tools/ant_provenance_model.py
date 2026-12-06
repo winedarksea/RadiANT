@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Device model for provenance: certificate, statements, energy, latch and the
-ANT transport (docs/radiant-security.md section 12; package 4a-model).
+ANT transport (docs/radiant-provenance-spec.md section 12; package 4a-model).
 
     python -m unittest tools.test_ant_provenance_model   (from the repo root)
     python tools/gen_provenance_vectors.py [--check]    vector set 1

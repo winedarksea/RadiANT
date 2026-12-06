@@ -3,7 +3,7 @@
  * radiant_profile_provenance.c - the measurement side of device provenance:
  * settings record, state epoch, latch, manifest. See the header.
  *
- * Provenance: docs/radiant-security.md 12.1.4, 12.1.5, 12.1.8 and 12.1.11,
+ * Provenance: docs/radiant-provenance-spec.md 12.1.4, 12.1.5, 12.1.8 and 12.1.11,
  * this project's own written specification; tools/ant_provenance_model.py
  * (MeasurementState, Device) is the reference model it matches. No sdk-ant
  * source was consulted and nothing here derives from libant.a.

@@ -3,7 +3,7 @@
  * radiant_profile_compat.h - the RadiANT compat pages, inserted through
  * radiant_profile_sched.c's client seam.
  *
- * Provenance: docs/radiant-security.md section 11 (normative for the bytes),
+ * Provenance: docs/radiant-security-compat.md section 11 (normative for the bytes),
  * docs/decisions.md#adr-0008 (which
  * pins the beacon layout, the two attestation subtypes and the two-page
  * allocation) and docs/profile-registry.md (which registers 0x70-0x72). Its
@@ -101,7 +101,7 @@ extern "C" {
 /*
  * Promoted beacon cadence while a client contributes frames: one frame per
  * eight transmitted messages instead of one per 121-message cycle. Matches
- * Layer C's countdown promotion (docs/radiant-security.md section 11.5).
+ * Layer C's countdown promotion (docs/radiant-security-compat.md section 11.5).
  * Arithmetic, not symmetry: an 8-frame enrolment set at steady cadence
  * (1/30s at 4 Hz) would need four minutes, longer than the 60 s window; at
  * 1-in-8 the set takes 16 s and goes out twice with room for loss. Costs

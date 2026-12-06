@@ -203,7 +203,7 @@ DOM_CTR = 0x01
 DOM_SPREAD_MAC = 0x02
 DOM_DESC_MAC = 0x03
 
-#: docs/decisions.md#adr-0008 section "What is pinned", and docs/radiant-security.md
+#: docs/decisions.md#adr-0008 section "What is pinned", and docs/radiant-security-compat.md
 #: section 11.4. A compat channel is an ANT+ channel, so its attestation shares
 #: nothing with the spread tag but the key hierarchy - and without a domain byte
 #: of its own a compat tag and a spread tag over the same counter can coincide.
@@ -371,7 +371,7 @@ def desc_auth_tag(k_root: bytes, epoch: int, devnum: int, base_devnum: int,
 
 # ── Compat attestation: two tiers over one domain byte ──────────────────────
 #
-# The mirror of radiant/src/radiant_sec_compat.c. docs/radiant-security.md
+# The mirror of radiant/src/radiant_sec_compat.c. docs/radiant-security-compat.md
 # section 11.4 is normative and docs/decisions.md#adr-0008 pins the bytes.
 #
 # LIKE THE C, NOTHING HERE KNOWS A PAGE NUMBER OR A FIELD NAME. These take
@@ -805,7 +805,7 @@ def pair_uncommitted(shared: bytes, pub1: bytes, pub2: bytes) -> tuple:
 # ── Over-air enrolment: the group root, delivered ──────────────────────────
 #
 # The mirror of radiant_sec_pair_seal() / radiant_sec_pair_accept_root()
-# (radiant_sec.h; docs/radiant-security.md 11.7). The DH key never becomes a
+# (radiant_sec.h; docs/radiant-security-compat.md 11.7). The DH key never becomes a
 # root: it wraps the sensor's existing one for the receiver.
 
 #: radiant_sec.h's RADIANT_SEC_DOM_ENROL_WRAP.

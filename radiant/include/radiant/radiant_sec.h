@@ -416,7 +416,8 @@ int  radiant_sec_pair_peer_nonce(uint8_t ch, const uint8_t *peer_nonce,
  * the digits it shows match - so it is a consistency check between two honest
  * ends, not a MITM defence. The bounded window, one pairing per window and the
  * physical trigger are what stand between this and an attacker
- * (docs/radiant-security.md sections 7.4, 11.7).
+ * (docs/radiant-security.md section 7.4, docs/radiant-security-compat.md
+ * section 11.7).
  *
  * The DH key is PAIRWISE and never becomes anybody's root. Enrolment is
  * additive: the sensor sends its EXISTING group root, wrapped under keys only
@@ -592,7 +593,7 @@ int radiant_sec_aes_ecb(const struct radiant_sec_key *k,
 #define RADIANT_SEC_DOM_DESC_MAC   0x03
 
 /*
- * The compat layer's (docs/decisions.md#adr-0008, docs/radiant-security.md 11.4).
+ * The compat layer's (docs/decisions.md#adr-0008, docs/radiant-security-compat.md 11.4).
  * Lives here rather than in radiant_sec_compat.h because this is the list a
  * reader checks a new domain byte against - a fourth value defined elsewhere
  * is a collision waiting to happen. Nothing under CONFIG_RADIANT_SEC uses it;
@@ -619,7 +620,7 @@ int radiant_sec_aes_ecb(const struct radiant_sec_key *k,
  * block its CTR and its tag share, under two keys fresh per exchange. */
 #define RADIANT_SEC_DOM_ENROL_WRAP 0x06
 
-/* Device provenance (docs/radiant-security.md section 12.1.9): byte 0 of
+/* Device provenance (docs/radiant-provenance-spec.md section 12.1.9): byte 0 of
  * every provenance MAC input. Not a nonce_block domain - provenance MAC
  * inputs are their own fixed-length strings under per-session keys no
  * section 3 root derives - but listed here so the value is never reused. */
@@ -1136,7 +1137,7 @@ struct radiant_sec_stats {
 	 */
 	uint32_t dropped_direction;
 	/*
-	 * COMPLETED PAIRINGS ON THIS CHANNEL (docs/radiant-security.md 11.7) -
+	 * COMPLETED PAIRINGS ON THIS CHANNEL (docs/radiant-security-compat.md 11.7) -
 	 * a security signal, not a diagnostic. Adding a receiver to a group
 	 * is additive and silent to existing keyholders, which is exactly why
 	 * this counter must not also be silent: an enrolment the owner didn't

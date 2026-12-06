@@ -43,7 +43,8 @@ What it checks:
     formula, the policy default and its precedence, the two-page allocation and
     0x79's permanent exclusion - plus the arity and range rules that any compat
     page row and any compat constant must satisfy the day C2/C3 create them
-  * the provenance allocation of docs/radiant-security.md 11.8 and 12.3.1 -
+  * the provenance allocation of docs/radiant-security-compat.md 11.8 and
+    docs/radiant-provenance-spec.md 12.3.1 -
     rows carrying the token `RadiANT provenance` sit in the manufacturer-
     specific range 0xE0-0xFF, only on non-toggle device types, and are exactly
     pages 0xF0|5 and 0xF0|6 on every type that has them; and the provenance
@@ -76,6 +77,9 @@ PROFILES = REPO / "docs" / "device-profiles.md"
 # it is where the ANT+ device type table lives - and that role did not move.
 ANT_PLUS = PROFILES
 SECURITY = REPO / "docs" / "radiant-security.md"
+# Section 11 of the security specification, in its own file. Its pins live
+# where its text does.
+SECURITY_COMPAT = REPO / "docs" / "radiant-security-compat.md"
 ANT_PAGES = REPO / "tools" / "ant_pages.py"
 RADIANT_CRYPTO = REPO / "tools" / "radiant_crypto.py"
 SEC_HEADER = REPO / "radiant" / "include" / "radiant" / "radiant_sec.h"
@@ -877,55 +881,55 @@ COMPAT_PINS = [
      "page decodes as speed and cadence and steps four accumulators - a "
      "structural exclusion, not a scheduling decision"),
 
-    (SECURITY, "0x04 compat MAC",
+    (SECURITY_COMPAT, "0x04 compat MAC",
      "the compat domain byte. Without it a compat tag and a spread tag can "
      "coincide, which is the same omission section 3.3 exists to prevent"),
-    (SECURITY, "sub = 0x01 Tier I",
+    (SECURITY_COMPAT, "sub = 0x01 Tier I",
      "the attestation subtypes. Both tiers share dom 0x04, so the subtype is "
      "the only thing separating a Tier I tag from a Tier II tag"),
-    (SECURITY, "The subtype is inside the nonce and not only in the page",
+    (SECURITY_COMPAT, "The subtype is inside the nonce and not only in the page",
      "the rule that makes the subtype load-bearing. A subtype written only "
      "into the page byte is chosen by whoever sends the page"),
-    (SECURITY, legal_set_needle("N", COMPAT_WINDOW_SIZES),
+    (SECURITY_COMPAT, legal_set_needle("N", COMPAT_WINDOW_SIZES),
      "the legal Tier II window set. N is simultaneously the airtime cost, the "
      "verification latency and the DoS amplification factor, so an "
      "unenumerated N is three surprises"),
-    (SECURITY, legal_set_needle("K", COMPAT_COUNTDOWN_LENGTHS),
+    (SECURITY_COMPAT, legal_set_needle("K", COMPAT_COUNTDOWN_LENGTHS),
      "the legal switch-countdown set. Every keyed receiver retunes on the same "
      "message, which needs both ends to agree on how long the countdown can be"),
-    (SECURITY, "trunc40( CMAC(K_auth, nonce_block) )",
+    (SECURITY_COMPAT, "trunc40( CMAC(K_auth, nonce_block) )",
      "Tier I's 40-bit tag and the fact that it covers nothing but its own "
      "nonce - the property that makes it verifiable on receipt"),
-    (SECURITY, "trunc48( CMAC(K_auth, nonce_block",
+    (SECURITY_COMPAT, "trunc48( CMAC(K_auth, nonce_block",
      "Tier II's 48-bit window tag"),
-    (SECURITY, "two page numbers, not three",
+    (SECURITY_COMPAT, "two page numbers, not three",
      "the allocation's arity. SWITCH and RETURN are frame indices in the "
      "beacon page's set; a third page number is refused on the 7-bit "
      "namespace alone"),
-    (SECURITY, 'trunc16( CMAC(K_id, "priv" || epoch) )',
+    (SECURITY_COMPAT, 'trunc16( CMAC(K_id, "priv" || epoch) )',
      "the derived private-mode locator, which is what makes the SWITCH "
      "announcement an optimisation rather than the only way to find the node"),
-    (SECURITY, "0x0000 excluded",
+    (SECURITY_COMPAT, "0x0000 excluded",
      "the locator's wildcard exclusion. 0x0000 is the ANT wildcard device "
      "number and a node that derived it would be unaddressable"),
-    (SECURITY, "private_policy defaults to never",
+    (SECURITY_COMPAT, "private_policy defaults to never",
      "the default policy. A shipped strap is a plain ANT+ sensor unless "
      "somebody configures it otherwise, out of band"),
-    (SECURITY, "NVM if provisioned, else Kconfig; the host message writes NVM",
+    (SECURITY_COMPAT, "NVM if provisioned, else Kconfig; the host message writes NVM",
      "the policy precedence rule. Three sources with an unstated precedence is "
      "a bug report waiting six months"),
-    (SECURITY, "physical + silent is the one exemption",
+    (SECURITY_COMPAT, "physical + silent is the one exemption",
      "the key dependency's single exemption. Every other combination needs "
      "K_auth and Tier I, because a command trigger and a broadcast "
      "announcement both need something to authenticate with"),
-    (SECURITY, "The beacon carries no epoch",
+    (SECURITY_COMPAT, "The beacon carries no epoch",
      "the no-epoch rule. For a hostless node the epoch IS the boot counter, so "
      "broadcasting it every 30 s fingerprints the device across sessions and "
      "defeats per-boot device-number rotation on its own"),
-    (SECURITY, "forward search against the key-group hint",
+    (SECURITY_COMPAT, "forward search against the key-group hint",
      "epoch recovery path 1, which is what the beacon's epoch field was "
      "removed in favour of"),
-    (SECURITY, "trial-verify candidate epochs against the attestation tag",
+    (SECURITY_COMPAT, "trial-verify candidate epochs against the attestation tag",
      "epoch recovery path 2, for advertise = off. It is the path that "
      "otherwise gets written and never exercised"),
     (SECURITY, "verification rate equals page delivery rate",
@@ -937,25 +941,25 @@ COMPAT_PINS = [
     (SECURITY, "1.65%",
      "what ANT+ itself spends on common pages 80 and 81. The comparison is the "
      "argument; the bare 2.0% is just a number"),
-    (SECURITY, "beacon slots are promoted to 1 in 8",
+    (SECURITY_COMPAT, "beacon slots are promoted to 1 in 8",
      "the countdown's beacon promotion. At the steady 1-in-121 cadence a "
      "countdown would carry one or two copies"),
-    (SECURITY, "reports UNVERIFIED rather than CLEAR",
+    (SECURITY_COMPAT, "reports UNVERIFIED rather than CLEAR",
      "receiver-side downgrade protection. Strip the beacon and a naive "
      "receiver falls back to clear, so CLEAR must keep meaning 'no key here'"),
-    (SECURITY, "A receiver acts on a SWITCH frame only after its tag verifies",
+    (SECURITY_COMPAT, "A receiver acts on a SWITCH frame only after its tag verifies",
      "the announcement's authentication rule. Without it the SWITCH frame is a "
      "one-packet herding attack strictly worse than the mute attack this "
      "design already refuses"),
-    (SECURITY, "attestation tiers are roman",
+    (SECURITY_COMPAT, "attestation tiers are roman",
      "the numeral convention. ADR 0006's identity tiers are arabic and the two "
      "axes are unrelated; one numeral system for both is a collision that has "
      "already nearly happened"),
-    (SECURITY, "Tier 2 unlinkability does not survive a switch that an observer watches",
+    (SECURITY_COMPAT, "Tier 2 unlinkability does not survive a switch that an observer watches",
      "the switch-time linkage. The announcement does not create it - timing "
      "would - but it makes it cheap, and it is a cost of ADR 0006's Tier 2 "
      "rather than of this layer alone"),
-    (SECURITY, "silent buys unlinkability and pays in availability",
+    (SECURITY_COMPAT, "silent buys unlinkability and pays in availability",
      "the announce trade, stated as a trade. Neither value is 'more secure'"),
     (SECURITY, "can only remove one by re-provisioning the network",
      "the add-is-cheap / remove-is-not asymmetry. Enrolment makes the "
@@ -1318,7 +1322,7 @@ def check_compat_constants(module, problems) -> None:
     check_compat_module_constants(module, ANT_PAGES, False, problems)
 
 
-# ── The provenance allocation (docs/radiant-security.md 11.8, 12.3.1) ───────
+# ── The provenance allocation (security-compat 11.8, provenance-spec 12.3.1) 
 #
 # Provenance is a separate allocation from compat and the two-number rule does
 # not cover it. Its pages are 0xF0 | subtype, subtypes 5 (device to verifier,

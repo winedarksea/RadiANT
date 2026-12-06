@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The ANT+ compatibility profiles' policy settings.
-# docs/radiant-security.md section 11.6 is the table these mirror.
+# docs/radiant-security-compat.md section 11.6 is the table these mirror.
 
 menu "RadiANT profile policy"
 
@@ -9,7 +9,7 @@ menu "RadiANT profile policy"
 #
 # An application that does not source this file at all - the radiant unit
 # test image is one - sees none of these symbols, and the C then has to fall
-# back on the DEFAULTS of docs/radiant-security.md section 11.6's table rather
+# back on the DEFAULTS of docs/radiant-security-compat.md section 11.6's table rather
 # than on "unset". For a `bool` those two are indistinguishable from the
 # preprocessor, so this symbol is the difference: it is defined whenever this
 # menu exists, and radiant_profile_private.c reads section 11.6's default when it does

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Reference race server for verified race power (docs/radiant-security.md
+"""Reference race server for verified race power (docs/radiant-provenance-spec.md
 12.1.10 server rules, 12.2, 12.4; provenance package 4c-server).
 
     python -m unittest tools.test_ant_race_server        (from the repo root)

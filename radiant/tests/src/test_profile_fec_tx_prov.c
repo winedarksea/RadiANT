@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * The FE-C master's provenance slot-3 seam (radiant_profile_fec_tx_set_ext()),
- * against docs/radiant-security.md 12.3.11's rules F1 to F5:
+ * against docs/radiant-provenance-spec.md 12.3.11's rules F1 to F5:
  *
  *   F1  provenance pages in available slots 3 only, every FE-C interleave
  *       minimum held with every available slot 3 claimed;

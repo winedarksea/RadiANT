@@ -84,7 +84,7 @@ menuconfig POWER_METER
 	           revolution, nothing while coasting.
 
 	  Both credit energy in exactly one place (radiant_profile_energy.h,
-	  docs/radiant-security.md 12.1.8). It answers a calibration request
+	  docs/radiant-provenance-spec.md 12.1.8). It answers a calibration request
 	  (page 0x01, manual zero) with success.
 
 if POWER_METER
@@ -110,7 +110,7 @@ config POWER_METER_BOOT_TIME
 	help
 	  Bicycle Power Rev 5.1 Table 7-2: a power-only sensor's pages are
 	  updated at regular time intervals, never event-synchronously
-	  ([MD_PWR_003]). This is the rotation docs/radiant-security.md
+	  ([MD_PWR_003]). This is the rotation docs/radiant-provenance-spec.md
 	  12.3.12's derivation covers, so it is the one provenance can serve
 	  on.
 

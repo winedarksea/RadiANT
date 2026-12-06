@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * test_profile_energy.c - the one energy accumulator a power device keeps
- * (radiant_profile_energy.h, docs/radiant-security.md 12.1.8 "Energy").
+ * (radiant_profile_energy.h, docs/radiant-provenance-spec.md 12.1.8 "Energy").
  *
  * The design's energy cases, each against arithmetic done in the comment
  * beside it rather than against a second copy of the code:

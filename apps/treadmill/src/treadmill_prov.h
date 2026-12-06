@@ -4,7 +4,7 @@
  * distance class's measurement update and its configuration
  * (CONFIG_RADIANT_SEC_PROVENANCE, apps/treadmill/provision.conf).
  *
- * Provenance: docs/radiant-security.md 12.1.4 (class 3, sources 9 and 10,
+ * Provenance: docs/radiant-provenance-spec.md 12.1.4 (class 3, sources 9 and 10,
  * the vouch bits), 12.1.5 (the manifest, the settings record's time and
  * distance column, "The time and distance class is pinned now"), 12.1.8
  * ("A time and distance device credits distance the same way (speed x dt,

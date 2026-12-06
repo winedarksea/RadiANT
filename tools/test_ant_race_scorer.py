@@ -6,7 +6,7 @@
 The pages are packed by hand here, not with ant_pages' encoders, so a byte
 order mistake shared by the scorer's decoder and an encoder cannot hide. The
 independence tests at the end keep the scorer apart from the verifier side
-(docs/radiant-security.md 12.4.4: it shares no code path with the verifier),
+(docs/radiant-provenance-spec.md 12.4.4: it shares no code path with the verifier),
 both from the source of every module it can reach and at run time. They
 guard against accidental coupling to verifier code (an import added in
 passing, a helper reached through a shared module), not against an

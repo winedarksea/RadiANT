@@ -5,7 +5,7 @@
  * its capped client seam (radiant_profile_power_set_ext()).
  *
  * The seam is the provenance glue's way onto this channel. It enforces
- * docs/radiant-security.md 12.3.12's rules C1 to C5 (one client page in any
+ * docs/radiant-provenance-spec.md 12.3.12's rules C1 to C5 (one client page in any
  * four slots; page 0x10 twice in any four, so none beside the 80/81 pair;
  * pages 80/81 fixed; calibration first; a declined slot to the rotation)
  * under the decision gate's 1.00 s power-page ceiling. These tests assert
@@ -39,7 +39,7 @@
 /* Eight cycles: every phase of the cycle meets the page 80/81 pair several
  * times over, and a sweep of 121 start phases stays well under a second. */
 #define RUN_SLOTS (CYCLE * 8u)
-/* At least 10,000 slots on native_sim, as docs/radiant-security.md 12.3.12
+/* At least 10,000 slots on native_sim, as docs/radiant-provenance-spec.md 12.3.12
  * asks. The run arrays are about 300 KB there; on a DK (package 5 runs
  * radiant/tests on hardware) the run is four cycles so they fit. */
 #if defined(CONFIG_ARCH_POSIX)

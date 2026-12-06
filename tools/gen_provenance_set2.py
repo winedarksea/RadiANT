@@ -15,7 +15,7 @@ a later change to a provisional default or to the device's scheduling
 cannot move a frozen byte. `--capture` re-records the inputs from the rig.
 
 Set 1 pins what a device sends; set 2 pins what a verifier that claims
-docs/radiant-security.md section 12 does with what it receives:
+docs/radiant-provenance-spec.md section 12 does with what it receives:
 
   * candidates.json  the pinned candidate generator (12.2.1) and the page
                      budget (12.2.2): pages judged against a stated session

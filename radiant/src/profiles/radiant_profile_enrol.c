@@ -2,7 +2,7 @@
 /*
  * radiant_profile_enrol.c - Layer D: adding a receiver to an existing network.
  *
- * Provenance: docs/radiant-security.md sections 11.5, 11.6 and 11.7,
+ * Provenance: docs/radiant-security-compat.md sections 11.5, 11.6 and 11.7,
  * docs/decisions.md#adr-0008 and
  * docs/decisions.md#adr-0009. All of those are this
  * project's own documents; no ANT+ device profile document was
@@ -418,7 +418,8 @@ int radiant_profile_enrol_on_ack_data(struct radiant_profile_enrol *pe, const ui
 	 * six-frame window for a nonce commit/reveal, so this is
 	 * unauthenticated DH with a one-sided, grindable fingerprint. What
 	 * guards it is the bounded window, one pairing per window and the
-	 * physical trigger (docs/radiant-security.md sections 7.4 and 11.7).
+	 * physical trigger (docs/radiant-security.md section 7.4 and
+	 * docs/radiant-security-compat.md section 11.7).
 	 * Its key wraps this node's root for the peer and replaces nothing. */
 	rc = radiant_sec_pair_peer_uncommitted(pe->cfg.ch, pe->rx, wrapped,
 					       &fp);

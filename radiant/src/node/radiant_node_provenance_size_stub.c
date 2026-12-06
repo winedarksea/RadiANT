@@ -7,7 +7,7 @@
  * the request path and the transmit path and the row measures them. Nothing
  * here ever runs.
  *
- * Provenance: docs/radiant-security.md section 12.3 (the entry points are
+ * Provenance: docs/radiant-provenance-spec.md section 12.3 (the entry points are
  * include/radiant/radiant_node_provenance.h's). No protocol logic.
  */
 
