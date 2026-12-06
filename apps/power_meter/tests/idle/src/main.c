@@ -70,6 +70,27 @@ ZTEST(power_meter_idle, test_motion_restarts_the_count)
 	zassert_equal(meter_idle_step(&s, 2u * N_MS - 100u, false, false), METER_IDLE_SLEEP);
 }
 
+/* A stop counts from the press, not from the last look. At 1 rpm the crank
+ * meter looks once a minute; sw0 45 s after a look must still leave the full
+ * N s (it used to leave N - 45 s, or sleep at once with N = 30). A change to
+ * a rider that was already idle restarts nothing. */
+ZTEST(power_meter_idle, test_stop_counts_from_the_change)
+{
+	struct meter_idle s;
+
+	meter_idle_init(&s, N_S, 0u);
+	zassert_equal(meter_idle_step(&s, 1000u, true, false), METER_IDLE_AWAKE);
+	meter_idle_rider_changed(&s, 46000u, true);
+	zassert_equal(meter_idle_step(&s, 46000u, false, false), METER_IDLE_AWAKE,
+		      "slept on the press");
+	zassert_equal(meter_idle_step(&s, 46000u + N_MS - 1u, false, false), METER_IDLE_AWAKE);
+	zassert_equal(meter_idle_step(&s, 46000u + N_MS, false, false), METER_IDLE_SLEEP);
+
+	meter_idle_rider_changed(&s, 46000u + N_MS + 5000u, false);
+	zassert_equal(meter_idle_step(&s, 46000u + N_MS + 5000u, false, false), METER_IDLE_SLEEP,
+		      "an idle rider's change restarted the count");
+}
+
 /* A moving rider never sleeps, however long it rides. */
 ZTEST(power_meter_idle, test_riding_never_sleeps)
 {

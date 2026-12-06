@@ -784,6 +784,24 @@ static void meter_work_fn(struct k_work *w)
 
 	ARG_UNUSED(w);
 
+	if (p >= 0 || c >= 0 || atomic_get(&toggle_req) != 0) {
+		/*
+		 * The rider is about to change (shell or sw0). Whatever it was
+		 * doing, it did up to now, not up to the last update:
+		 *  - TIME, on air: credit the time since the last update at the
+		 *    old wattage before the new one applies. Otherwise a stop
+		 *    drops the tail of the ride, and a resume credits the idle
+		 *    stretch before it at the resumed wattage. (CRANK credits per
+		 *    revolution at the power of the revolution's end, as a crank
+		 *    sensor reports; a revolution cut short by a stop is none.)
+		 *  - A moving rider moved until now: the idle count starts at the
+		 *    change, not at the last sample (one look a minute at 1 rpm).
+		 */
+		if (mode == METER_TIME && !sleep_closing && atomic_get(&ch_state) == CH_OPEN) {
+			meter_close_interval(now);
+		}
+		meter_idle_rider_changed(&idle, k_uptime_get_32(), meter_moving(mode));
+	}
 	if (p >= 0) {
 		power_w = (uint16_t)p;
 	}

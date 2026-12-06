@@ -20,10 +20,13 @@
 #include <stdint.h>
 
 struct hrm_sim_sched {
-	/* Wall time the schedule has been advanced through, in ms. Quantised to
-	 * the tick, which is the whole subject of hrm_sim_sched.c's comment. */
+	/* Wall time the schedule has been advanced through since the last beat,
+	 * in ms. Quantised to the tick, which is the whole subject of
+	 * hrm_sim_sched.c's comment. Rebased to 0 at every beat, so it cannot
+	 * wrap. */
 	uint32_t elapsed_ms;
-	/* When the next beat is due, in the same units. NOT quantised. */
+	/* When the next beat is due, in the same units. NOT quantised: it carries
+	 * the sub-tick remainder across the rebase. */
 	uint32_t next_beat_ms;
 };
 

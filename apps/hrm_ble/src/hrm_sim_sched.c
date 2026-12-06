@@ -37,6 +37,15 @@ uint32_t hrm_sim_sched_tick(struct hrm_sim_sched *s, uint32_t tick_ms,
 		 * here, once, rather than burst-fire catch-up beats. */
 		s->next_beat_ms = s->elapsed_ms + interval_ms;
 	}
+	/*
+	 * Only next_beat_ms - elapsed_ms matters, so rebase both to the beat.
+	 * Absolute, elapsed_ms would wrap after ~49.7 days of contact; next
+	 * would wrap first, read as overdue, and fire a beat every run (a 1 ms
+	 * delay in hrm_sim.c): a burst of false beats. Rebased, both stay
+	 * below one interval plus one tick.
+	 */
+	s->next_beat_ms -= s->elapsed_ms;
+	s->elapsed_ms = 0u;
 
 	return 1u;
 }
