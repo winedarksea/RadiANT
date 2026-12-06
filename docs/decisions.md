@@ -23,30 +23,30 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | ADR | Title | Status | Decision in one line |
 |---|---|---|---|
 | [0001](#adr-0001) | Backend selection and the release default | Accepted | Releases are built from `-DANT_RADIO=core`; `sdk_ant` stays a hand-built A/B reference and `stub` the seam's proof |
-| [0002](#adr-0002) | Clean-room policy | Accepted | No `libant.a` internals ever; `radiant/**` link-layer code is strict clean-room; ANT+ profile layouts are open spec |
+| [0002](#adr-0002) | Clean-room policy | Accepted, amended by ADR 0008 | No `libant.a` internals ever; `radiant/**` link-layer code is strict clean-room; ANT+ profile layouts are open spec |
 | [0003](#adr-0003) | Naming, trademark and USB identity | Accepted, amended by ADR 0017 | The name is RadiANT with a mandatory "compatible, not endorsed" qualifier; `0FCF:1009` stays, the descriptor strings are ours; composite USB is Proposed (not built) |
 | [0004](#adr-0004) | Licence: Apache-2.0 | Accepted | Apache-2.0 for its express patent grant and retaliation clause, with `NOTICE` carrying the trademark statement |
-| [0005](#adr-0005) | Extensions live inside the ANT+ network | Accepted, amended by ADRs 0007, 0012, 0016 | Every RadiANT extension is on network `A6 C5`, RF 57, through four extension axes; no second network |
+| [0005](#adr-0005) | Extensions live inside the ANT+ network | Accepted, amended by ADR 0007, ADR 0012 and ADR 0016 | Every RadiANT extension is on network `A6 C5`, RF 57, through four extension axes; no second network |
 | [0006](#adr-0006) | Security v1 scope; `X_PRIV` withdrawn | Accepted | v1 security is `X_AUTH` + `X_CONF`; device-number rotation is rejected, replaced by identity tiers |
 | [0007](#adr-0007) | The long-range coded PHY | Accepted, amended by ADR 0016 | LE Coded S=8 for opted-in RadiANT types, behind `CONFIG_RADIANT_PHY_LR_CODED` (default n); length extension only where the PHY hides it |
 | [0008](#adr-0008) | Additive pages on ANT+ types; compat security | Accepted | Additive pages are allowed on ANT+ device types (never `0x79`); compat security is three layers with Tier I identity attestation on by default |
 | [0009](#adr-0009) | The hostless node's monotonic counter | Accepted, amended by ADR 0020 | A boot counter is the epoch and a pair counter indexes the pairing scalar; the counter advances before the pubkey is sent |
 | [0010](#adr-0010) | The bridge is two planes | Accepted | MQTT carries values, Matter carries derived semantics and control and is how the device joins Thread |
 | [0011](#adr-0011) | The bridge is never a router | Accepted | On one radio the bridge is a Thread leaf only; a 2-in-1 border router needs a second radio |
-| [0012](#adr-0012) | Adaptive frequency | Accepted (motivation refuted) | A node may move once, announced, to a quiet RF index; the mechanism is built, the Wi-Fi motivation was refuted on the bench |
+| [0012](#adr-0012) | Adaptive frequency | Accepted | A node may move once, announced, to a quiet RF index; the mechanism is built, the Wi-Fi motivation was refuted on the bench |
 | [0013](#adr-0013) | The sweep is the elastic consumer | Accepted | Under an arbiter, tracked slots are inviolate and the search sweep absorbs the cost of sharing the radio |
 | [0014](#adr-0014) | What a second vendor's silicon cost | Accepted | The HAL held on the CC26x2; it cost one capability field (`min_filter_hamming_bits`) and per-backend PHY constants |
-| [0015](#adr-0015) | CC26xx coexistence: RF-driver scheduling | Accepted (arm 4 never run against a live 802.15.4 peer) | Coexistence on CC26x2 is a backend variant plus an `RF_scheduleCmd` scheduler policy, isolated in four build arms |
+| [0015](#adr-0015) | CC26xx coexistence: RF-driver scheduling | Accepted | Coexistence on CC26x2 is a backend variant plus an `RF_scheduleCmd` scheduler policy, isolated in four build arms |
 | [0016](#adr-0016) | The merge reach is the arm lead | Accepted | Two windows closer than `min_arm_lead_us` merge, because they can never both be armed |
 | [0017](#adr-0017) | FE-C page 51 is the treadmill incline command | Accepted | No private incline page; capability bits move with their command pages; no trademarked default names |
 | [0018](#adr-0018) | Under MPSL a search must listen through the arm lead | Resolved by ADR 0021 | The problem record: ~30 % of phases deaf under MPSL because the scan returned its grant at every tracked slot |
-| [0019](#adr-0019) | Slip guard: short hardware match and CRC-checked repair | Accepted, scope narrowed by ADR 0022 | A tracking address with a long alternating run matches `[A6 C5]` in hardware and repairs a single deleted bit if the CRC verifies |
-| [0020](#adr-0020) | `K_dev` is generated on the device at first boot | Accepted (amends ADR 0009) | First boot draws `K_dev` from the device RNG, only beside an empty store; any other failure writes nothing |
-| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted (default on with the MPSL gate) | A second timeslot session books each committed operation with full notice while the scan runs in the other |
-| [0022](#adr-0022) | The search matches every device number in one window | Accepted (default on, nRF and cc26xx) | Search windows match `[A6 C5]` and take `devnum_lo` from the payload; one set instead of 32 |
-| [0023](#adr-0023) | `0xF7 MESG_RADIANT_DIAG` | Accepted (default n) | A request-only, paged, fixed-length diagnostic message, pinned at structure version 1 |
+| [0019](#adr-0019) | Slip guard: short hardware match and CRC-checked repair | Accepted, amended by ADR 0022 | A tracking address with a long alternating run matches `[A6 C5]` in hardware and repairs a single deleted bit if the CRC verifies |
+| [0020](#adr-0020) | `K_dev` is generated on the device at first boot | Accepted | First boot draws `K_dev` from the device RNG, only beside an empty store; any other failure writes nothing |
+| [0021](#adr-0021) | On MPSL, tracked slots are booked a period ahead | Accepted | A second timeslot session books each committed operation with full notice while the scan runs in the other |
+| [0022](#adr-0022) | The search matches every device number in one window | Accepted | Search windows match `[A6 C5]` and take `devnum_lo` from the payload; one set instead of 32 |
+| [0023](#adr-0023) | `0xF7 MESG_RADIANT_DIAG` | Accepted | A request-only, paged, fixed-length diagnostic message, pinned at structure version 1 |
 | [0024](#adr-0024) | Contended slots alternate the loser; a scheduler drop is a collision | Accepted | Neither channel loses two contended slots in a row, and a scheduler-dropped slot raises `EVENT_CHANNEL_COLLISION`, never toward search |
-| [0025](#adr-0025) | A power proxy and an LF-anchored timebase | Accepted (options default n; currents are estimates) | A pinned SWD-read power struct replaces a meter; the HFXO is released in idle gaps with time kept on the LF counter |
+| [0025](#adr-0025) | A power proxy and an LF-anchored timebase | Accepted | A pinned SWD-read power struct replaces a meter; the HFXO is released in idle gaps with time kept on the LF counter |
 | [0026](#adr-0026) | Device provenance: the decision gate | Accepted | Where provenance pages ride (`0x0B`, FE-C slot 3) and the rule that provisional values never touch a wire field or frozen vector |
 | [0027](#adr-0027) | Hobby Matter release uses the test DAC and default passcode | Accepted | Deliberate, visible, refused by the release check unless the row opts in |
 | [0028](#adr-0028) | Matter endpoint identity is frozen at first release | Accepted | UniqueID derivation and bridge store names and versions change only with a boot-time migration |
@@ -56,8 +56,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0001"></a>
 ## ADR 0001 — Backend selection and the release default
 
-- **Status:** Accepted. The release-default clause is resolved: Tier 3 passed
-  on 2026-08-20 and releases switched to `core`.
+- **Status:** Accepted.
 - **Decision:** One seam, three backends. The bridge
   (`apps/common/ant_serial_bridge.c`) speaks only the module's contract,
   `<radiant/radiant_ant.h>` (`radiant_ant_*`, about 50 functions) and
@@ -78,14 +77,16 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   not our decoder agreeing with our encoder; and it is a same-afternoon
   fallback. The backend is chosen by the build, never by what happens to be on
   disk: a disk-following default made a bare `west build` produce a
-  proprietary image on any bench that had the checkout. The switch to `core`
-  happened by editing this record against a stated bar (Zwift pairing power,
-  HR and a controllable trainer, holding a 30-minute ride with resistance
-  changes), not by a workflow default drifting.
+  proprietary image on any bench that had the checkout. The release default
+  changes only by amending this decision against a stated bar (Zwift pairing
+  power, HR and a controllable trainer, holding a 30-minute ride with resistance
+  changes), never by a workflow default drifting; `core` met that bar
+  ([the switchover record](evidence/adr/0001.md#switchover-2026-08-20)).
 - **Constraints on code:**
   - `ANT_RADIO` is decided in CMake before Kconfig exists
-    (`apps/common/ant_radio_backend.cmake`, default `core` unconditionally),
-    and CMake writes `CONFIG_ANT_DONGLE_RADIO_<X>=y` so `.config` records it.
+    (`apps/common/ant_radio_backend.cmake`): a sysbuild `ANT_RADIO` wins, else
+    the calling application's `default_radio` argument, else `core`. No path
+    reads the disk to choose. CMake writes `CONFIG_ANT_DONGLE_RADIO_<X>=y` so `.config` records it.
     `scripts/build_all.ps1` asserts that symbol and builds `core` and `stub`
     with `ANT_MODULE_DIR` pointing at a path that does not exist, which proves
     independence from sdk-ant.
@@ -109,10 +110,10 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0002"></a>
 ## ADR 0002 — Clean-room policy
 
-- **Status:** Accepted, with the profile-scope correction of 2026-08-10
-  (recorded in ADR 0008) folded in.
+- **Status:** Accepted, amended by ADR 0008.
 - **Decision:** The posture is graded, and the line between the grades is a
-  directory boundary:
+  directory boundary. The profile-scope rule below is ADR 0008's correction,
+  folded in.
   - **Absolute, for everyone, forever:** no output of disassembling,
     decompiling or instrumenting `libant.a`. Public symbol names (`nm`) and
     archive membership (`ar t`) are inventory facts; the code is off limits.
@@ -155,9 +156,10 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 
   - Every `radiant/*.c` names its actual sources in its header comment
     (`Provenance: <sources>`; "written from the sources in ADR 0002" is not an
-    answer). Enforced by review only. At `9794daf5`, 42 of the 96 `.c` files
-    under `radiant/src` state no source in their first 40 lines (mostly
-    `bridge/`, `ble/` and some `profiles/`).
+    answer). Enforced by review only. Counted at `9794daf5` by the rule "no
+    line containing `Provenance:` in the first 40 lines", 55 of the 96 `.c`
+    files under `radiant/src` (recursive) lack the statement; 48 of them never
+    use the word "provenance" anywhere in the file.
   - `ant_network_address_set()` stays limited to a table seeded with the ANT+
     key and returns `INVALID_PARAMETER_PROVIDED` for any other key
     (`radiant/src/ant_api/radiant_ant.c`). The key-to-address function is
@@ -168,9 +170,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0003"></a>
 ## ADR 0003 — Naming, trademark and USB identity
 
-- **Status:** Accepted, amended by [ADR 0017](#adr-0017) (no trademarked default device
-  name). The USB identity is accepted and **recorded as an open risk**. The
-  driver-free composite USB device is **Proposed (not built)**.
+- **Status:** Accepted, amended by ADR 0017.
 - **Decision:**
   - The project and its extension family are **RadiANT**. On first use in any
     user-facing text it carries the qualifier "an open-source, clean-room
@@ -191,11 +191,14 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     else. The descriptor **strings** are ours: `ANT_DONGLE_USB_MANUFACTURER`
     "RadiANT Project", `ANT_DONGLE_USB_PRODUCT` "RadiANT ANT+ compatible USB
     stick".
-  - Composite USB (interface 0 byte-identical, a second WinUSB interface with
-    MS OS 2.0 descriptors) is proposed behind three gates: interface 0 still
+  - [ADR 0017](#adr-0017) adds: no trademarked default device name anywhere.
+  - The USB identity is an **open risk, recorded as one**, not a resolved
+    question.
+  - **Proposed (not built):** composite USB (interface 0 byte-identical, a
+    second WinUSB interface with MS OS 2.0 descriptors), behind three gates: interface 0 still
     binds libusb0 on a clean and a driver-installed machine, Zwift still pairs
     and holds a sensor, and the experiment bumps `bcdDevice`. Any regression
-    reverts it. It has not been built.
+    reverts it.
 - **Why:** Host matching is numeric everywhere (Windows hardware IDs, udev,
   IOKit, libusb), so changing the VID/PID breaks every host with no migration
   path, while the strings carry no compatibility load, only a claim. The
@@ -203,7 +206,16 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   identity is a device asserting Dynastream's numbers to a host, which is
   harder to defend than a qualified name; nobody has cleared it, so it is kept
   in writing as open until a request from Garmin, commercial sale, or a host
-  ecosystem that no longer needs the numbers changes the answer. The $0.08
+  ecosystem that no longer needs the numbers changes the answer. **What we rely
+  on:** that presenting these identifiers is a functional interoperability
+  measure, not passing the device off as Garmin's; that no packaging,
+  marketing, documentation or user-visible text (the descriptor strings
+  included) claims Garmin origin; that `NOTICE` states whose marks these are and
+  why the identifiers are present; and that no unit is sold as a Garmin
+  product. On Windows the name a user sees comes from Garmin's INF once the
+  driver binds ("ANT USB-m (0FCF:1009)", the `[Strings]` section of
+  `archive/drivers/ant_libusb_win32.inf`, preserved, not authored here), so a
+  Dynastream name in Device Manager is not this firmware asserting one. The $0.08
   per-unit royalty that removing `libant.a` avoids is a consequence, not a
   reason.
 - **Constraints on code:**
@@ -217,8 +229,14 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     (`apps/dongle/Kconfig`).
   - `tools/ant_probe.py` asserts the identifiers on the wire; nothing asserts
     the strings.
+  - What we will not do: treat the trademark statement in `NOTICE` as
+    discharging the USB identity question. It discharges the naming question
+    only.
+  - Accepted costs: the qualifier on first use in every user-facing text, and
+    a USB identity risk that recording does not reduce.
 - **Evidence:** [evidence/adr/0003.md](evidence/adr/0003.md) (the module and
-  API rename history, 2026-08-09 and 2026-11-22). Related:
+  API rename history, the identifier and string reasoning, the composite
+  design's gates, the consequences). Related:
   [ADR 0017](#adr-0017), [`../NOTICE`](../NOTICE).
 
 <a id="adr-0004"></a>
@@ -244,19 +262,20 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 - **Constraints on code:** `scripts/check_license.py` (CI host-tests job)
   asserts that `LICENSE` is Apache-2.0, that `NOTICE` agrees, and that every
   `.c`, `.h`, `.py`, `.ps1`, `.cmake` and `CMakeLists.txt` carries the SPDX tag
-  or is on its reasoned allowlist.
+  or is on its reasoned allowlist. `NOTICE` is kept accurate as third-party
+  components change. Apache-2.0 protects against contributors' patents only.
 - **Evidence:** none. Related: [`../LICENSE`](../LICENSE),
   [`../NOTICE`](../NOTICE), [third-party.md](third-party.md).
 
 <a id="adr-0005"></a>
 ## ADR 0005 — Extensions live inside the ANT+ network
 
-- **Status:** Accepted, amended by ADR 0007 (axis 4 is the coded PHY), ADR 0012
-  (axis 5 is built, and one clause corrected) and [ADR 0016](#adr-0016) (the merge rule the
-  window count depends on).
+- **Status:** Accepted, amended by ADR 0007, ADR 0012 and ADR 0016.
 - **Decision:** Every RadiANT extension lives on the ANT+ network, address
   `A6 C5`, RF 57 (2457 MHz), and is expressed through these axes, numbered as
-  first stated:
+  first stated (ADR 0007 makes axis 4 the coded PHY, ADR 0012 builds axis 5
+  and corrects one clause, [ADR 0016](#adr-0016) sets the merge rule the window
+  count depends on):
   1. new pages within existing device types (receivers skip unknown pages);
   2. new device types (a receiver never opens an unknown type), recorded in the
      public [profile registry](profile-registry.md), claimed by PR, first merged
@@ -285,8 +304,9 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   - Do not invent a length mechanism for an ANT frame, and do not write a
     profile that assumes one. Tier 4's longer-than-8-byte interop sub-case in
     `docs/testing.md` has nothing to emit.
-  - Profiles choose the slowest period the data tolerates: 32 channels at 4 Hz
-    with ~400 µs windows is ~19 % receive duty.
+  - Profiles choose the slowest period the data tolerates. 32 channels at 4 Hz
+    with ~400 µs windows is 32 × 4 × 400 µs, about 5 % receive duty; the ~19 %
+    in the original record holds only at ~1.5 ms per window (a wide guard).
 - **Evidence:** [evidence/adr/0005.md](evidence/adr/0005.md) (the axis-3
   withdrawal and the original context);
   [evidence/spike-b-results.md](evidence/spike-b-results.md) (byte 3 is a
@@ -334,9 +354,10 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0007"></a>
 ## ADR 0007 — The long-range coded PHY
 
-- **Status:** Accepted, amended by [ADR 0016](#adr-0016): the PHY is compiled in only with
-  `CONFIG_RADIANT_PHY_LR_CODED=y`, default n.
-- **Decision:**
+- **Status:** Accepted, amended by ADR 0016.
+- **Decision:** The PHY is compiled in only with
+  `CONFIG_RADIANT_PHY_LR_CODED=y` (default n), so an ANT+-only image does not
+  pay its arm lead ([ADR 0016](#adr-0016)).
   1. `RADIANT_PHY_LR_CODED` (the old reserved `LR_GFSK` value) is Bluetooth LE
      Coded at **S=8** only, with FEC in hardware. S=2 stays a reserved value in
      the schedule block's coding field with no code behind it.
@@ -374,9 +395,11 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     interop capture proved harmlessness, not usability).
   - `radiant_profile_sched_coding_implemented()` returns false for rate 2; the
     encoder refuses to announce it.
-  - Open: the nRF52840 errata 191 coded-PHY workaround is not applied in
-    `apply_format()`. It is latent in shipping images (the coded PHY is default
-    n) and biases any S=8 sensitivity gate run with an nRF52840 at one end.
+  - **Open shipping-code defect:** the nRF52840 errata 191 coded-PHY
+    workaround is not applied in `apply_format()` (`radiant_radio_nrf.c` has
+    none). Owed: apply it there, or record here why not. Until then any S=8
+    bench result with an nRF52840 at either end is a lower bound. It is latent
+    in default images only because the coded PHY is default n.
   - `t_sync` for S=8 (−30 µs RX, +1 µs TX) and `phy_switch_us` (20 µs) are
     bounded seeds, not measured. The ≥ 6 dB sensitivity gate has not been run.
 - **Evidence:** [evidence/adr/0007.md](evidence/adr/0007.md) (the 1 M
@@ -427,15 +450,14 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0009"></a>
 ## ADR 0009 — The hostless node: one monotonic counter closes both holes
 
-- **Status:** Accepted, amended by [ADR 0020](#adr-0020) (decision 2: `K_dev` is generated
-  on the device at first boot; a factory may still write its own).
+- **Status:** Accepted, amended by ADR 0020.
 - **Decision:**
   1. A hostless node persists a `u32` boot counter in NVM, +1 every boot,
      never reset. With no clock it **is** the epoch; with a clock the epoch is
      coarse real time (minutes since a fixed RadiANT date).
   2. `K_dev` is a per-device secret, the identity Tier 0 device-number source,
      generated on the device from its own TRNG on the first boot that finds no
-     record ([ADR 0020](#adr-0020)).
+     record ([ADR 0020](#adr-0020)); a factory may still write its own.
   3. The pairing scalar is `KDF(K_dev, "pair" || pair_counter)`, with
      `pair_counter` a second NVM `u32`, +1 per pairing window entered.
   4. **`pair_counter` is advanced and durably written before the public key
@@ -452,7 +474,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   pairing (the common case), which destroys forward secrecy and makes the
   pairing pubkey a stable identifier, an identity Tier 2 leak by the back door.
   Writes are once per boot and once per pairing window, bounded by user
-  behaviour, unlike the per-epoch ratchet that was deferred.
+  behaviour, unlike a per-epoch ratchet (not built).
 - **Constraints on code:** the counters are never reset independently of
   `K_dev` (a reset counter under an unchanged key repeats a scalar and an
   epoch). Not solved, and stated: rollback of the whole NVM image by someone
@@ -465,7 +487,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0010"></a>
 ## ADR 0010 — The bridge is two planes: MQTT for values, Matter for semantics
 
-- **Status:** Accepted, with its 2026-08-11 amendment folded in.
+- **Status:** Accepted.
 - **Decision:** The data plane is MQTT over Thread (raw bpm, accumulators,
   RSSI, battery), discovered by Home Assistant through retained MQTT Discovery
   messages; it is normative for values. The control plane is Matter: derived
@@ -475,7 +497,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   are also published on a manufacturer-extension cluster, as a secondary
   no-broker path. Plain MQTT over TCP; MQTT-SN is rejected (it needs a gateway
   nothing provides). A Matterless MQTT build with out-of-band Thread
-  provisioning exists as the small-flash option, not the entry product.
+  provisioning exists as the small-flash option, not the entry product,
+  because it forfeits the Matter first run.
 - **Why:** Matter has no heart-rate cluster, and a custom cluster is invisible
   to every controller until someone else's code learns it. MQTT Discovery
   creates a fully formed entity from a retained JSON message with no code
@@ -487,14 +510,14 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   endpoint for a derived boolean declares Contact or Occupancy Sensor because
   no honest device type exists. The discovery generator is table-driven off the
   field-type vocabulary.
-- **Evidence:** none. Specification: [radiant-bridge.md](radiant-bridge.md)
-  §1, §8, §9.2.
+- **Evidence:** [evidence/adr/0010.md](evidence/adr/0010.md) (the amendment
+  that separated "normative for values" from "first run"). Specification:
+  [radiant-bridge.md](radiant-bridge.md) §1, §8, §9.2.
 
 <a id="adr-0011"></a>
 ## ADR 0011 — The bridge rebroadcasts; it is never a router
 
-- **Status:** Accepted, with its 2026-08-11 and 2026-12-04 amendments folded
-  in.
+- **Status:** Accepted.
 - **Decision:** On one radio the bridge takes a Thread leaf role only (CSL
   child by preference, then fast-poll SED, then MED) and is refused the Router,
   Leader and Border Router roles and the BLE mesh relay and observer roles. A
@@ -509,22 +532,23 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   other people's devices, and RX cannot be deferred around ANT slots, so a
   router fails as "others cannot reach us". A sleepy role is better for
   coexistence than MED, because it hands the bridge its own receive phases.
+  The purpose collision (a border router needs a capable host, and a capable
+  host is better served over USB) supports the rule but does not carry it:
+  under a no-custom-code constraint the Thread path is the low-friction one
+  even when a host is present.
 - **Constraints on code:** `apps/dongle_thread/src/main.c` `BUILD_ASSERT`s,
   under `CONFIG_OPENTHREAD`, `OPENTHREAD_MTD=y` with `OPENTHREAD_FTD` unset,
   and refuses `OPENTHREAD_COPROCESSOR`, `OPENTHREAD_BORDER_ROUTER` and
   `OPENTHREAD_BORDER_ROUTING`. `.github/workflows/release.yml` reads back the
   MTD/FTD lines on the Thread MED, SED, MQTT and Matter rows.
-- **Evidence:** none. Specification:
-  [radiant-bridge.md §7](radiant-bridge.md) (the coexistence gate in §7.4).
+- **Evidence:** [evidence/adr/0011.md](evidence/adr/0011.md) (the two
+  amendments). Specification: [radiant-bridge.md §7](radiant-bridge.md) (the
+  coexistence gate in §7.4).
 
 <a id="adr-0012"></a>
 ## ADR 0012 — Adaptive frequency: leaving 2457 MHz, slowly and out loud
 
-- **Status:** Accepted. The mechanism stands and is tested; **its stated
-  motivation is refuted**: the 2026-08-11 gate found loss flat (0.42–0.59 %)
-  across 2402, 2426, 2457 and 2480 MHz, so a fixed Wi-Fi interferer is not the
-  cause of the residual loss. Library code only: no application calls
-  `radiant_profile_freq_init()`.
+- **Status:** Accepted.
 - **Decision:**
   1. A RadiANT-native node moves once, to a quiet index, and stays. Blind
      frequency-diverse repetition and per-event hopping (CSA #2) are declined.
@@ -542,13 +566,17 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      appears).
   6. An off-57 window never joins the merged window; discovery never moves;
      ANT+ compatibility channels are permanently excluded.
-- **Why:** The announcement reuses Layer C's countdown arithmetic so one
+- **Why:** The mechanism stands and is tested, but **its stated motivation
+  is refuted**: loss is flat across 2402, 2426, 2457 and 2480 MHz on the bench,
+  so a fixed Wi-Fi interferer is not the cause of the residual loss
+  ([evidence/adr/0012.md](evidence/adr/0012.md)). The announcement reuses Layer C's countdown arithmetic so one
   message moves N listeners at once. A node that has moved is not on RF 57, so
-  ADR 0005's "a searching receiver still finds every node" is corrected: a
+  ADR 0005's "a searching receiver still finds every node" does not hold for it: a
   moved node is re-acquired from the descriptor, the sync handoff (page
   `0x12`), or a bounded retry list of at most five indices (last target, the
   three defaults, RF 57), never by multiplying the sweep.
-- **Constraints on code:** `radiant_profile_freq.c` declines to announce once
+- **Constraints on code:** library code only: no application calls
+  `radiant_profile_freq_init()`. `radiant_profile_freq.c` declines to announce once
   `move_at <= msgs + 1` (otherwise the node re-anchors forever and never
   moves), pinned by `radiant/tests/src/test_freq.c` and
   `tools/test_ant_pages.py`; it never calls `radiant_search.c`.
@@ -646,11 +674,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0015"></a>
 ## ADR 0015 — CC26xx coexistence: RF-driver scheduling, not a portable gate
 
-- **Status:** Accepted. All four build arms compile and link. Arms 2 and 3
-  have run on hardware (2026-11-12: the re-arm refusal found there is fixed,
-  e82a0ea). Arm 4 has **never run against a live 802.15.4 peer**, so the
-  forked driver's re-post branch has never executed, and no arm-2-versus-arm-3
-  coexistence comparison has been made.
+- **Status:** Accepted.
 - **Decision:** On the CC13x2/CC26x2 the second RF client is Zephyr's 802.15.4
   driver (NCS v3.4.0 has no BLE stack and no DMM for this part). Coexistence is
   a compile-time variant inside the backend plus a custom RF-scheduler policy,
@@ -674,8 +698,12 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   score, zero `nRxNok`), but it is kept as its own arm so a PHY regression and a
   scheduling regression cannot hide in one number.
 - **Constraints on code:**
-  - The non-coex path compiles to the same code as before (arm 1's image size
-    was unchanged when this landed).
+  - All four build arms compile and link. Arms 2 and 3 run on hardware; arm 4
+    has **never run against a live 802.15.4 peer**, so the forked driver's
+    re-post branch has never executed, and no arm-2-versus-arm-3 coexistence
+    comparison exists ([evidence/adr/0015.md](evidence/adr/0015.md)).
+  - The non-coex path compiles to the same code with or without the coex
+    sources present (arm 1's image size does not move).
   - Own commands use `allowDelay = RF_AllowDelayNone`; RX reserves
     `follow_on_us` in its scheduler `endTime`; TX gets `TX_TAIL_SLOP_US`; a
     negative handle is `RADIANT_RADIO_EDENIED`, never `EIO`;
@@ -701,9 +729,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0016"></a>
 ## ADR 0016 — The merge reach is the arm lead, because the arm lead is an exclusion radius
 
-- **Status:** Accepted. Verified in ztest and on air (12 tracked channels,
-  `sched_missed` 145 and 172 before, 5 after). Whether it removes the ~2 s
-  `RX_FAIL_GO_TO_SEARCH` dropouts was not discriminated on air.
+- **Status:** Accepted.
 - **Decision:** Merge rule 3's reach is `arm_lead()`: a member must lie within
   the leader's own window extended by `min_arm_lead_us`, not merely overlap it,
   and not within the accumulated union. `could_join_armed()` applies the
@@ -713,9 +739,9 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   `t_end < now + arm_lead`, so two windows closer than the lead cannot be armed
   in sequence; merging is the only way to hear both. With literal overlap
   (reach about 2 × the 100 µs locked guard) two tracked channels in a band
-  `max(0, L − 2G)` wide could neither merge nor be armed, and the later one was
+  `max(0, L − 2G)` wide can neither merge nor be armed, and the later one is
   dropped every period, about 1 % of slots per channel at eight channels and
-  invisible at one. Lowering the lead alone was rejected: it shrinks the band
+  invisible at one. Lowering the lead alone is rejected: it shrinks the band
   (to zero on nRF54L15, 128 µs on nRF52840) but keeps the mechanism, which
   returns the day any build advertises a longer lead.
 - **Constraints on code:**
@@ -731,13 +757,16 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     no band. The bad-band sweep in `test_sched.c` is the test to keep.
   - An on-air control for this defect must be built from a pre-fix revision;
     raising the lead with `CONFIG_RADIANT_PHY_LR_CODED` cannot reopen the band.
-- **Evidence:** [evidence/adr/0016.md](evidence/adr/0016.md). Detail:
+  - Open: whether the rule removes the ~2 s `RX_FAIL_GO_TO_SEARCH` dropouts is
+    not discriminated on air.
+- **Evidence:** [evidence/adr/0016.md](evidence/adr/0016.md) (verified in ztest
+  and on air with 12 tracked channels). Detail:
   [backends.md](backends.md#the-merge-reach-and-why-it-is-min_arm_lead_us).
 
 <a id="adr-0017"></a>
 ## ADR 0017 — FE-C page 51 is the treadmill incline command; no private page
 
-- **Status:** Accepted. Amends ADR 0003 (device names).
+- **Status:** Accepted.
 - **Decision:**
   - FE-C page 51 (`0x33`, Track Resistance) is the incline command for a
     treadmill. The profile is written treadmill-first ("equipment capable of
@@ -776,32 +805,32 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0018"></a>
 ## ADR 0018 — Under MPSL a search must listen through the arm lead
 
-- **Status:** Resolved by ADR 0021, which is built and on by default
-  (`CONFIG_RADIANT_GATE_MPSL_D2`, `default y if RADIANT_BACKEND_NRF_GATE_MPSL`,
-  `radiant/Kconfig`). This section records the problem and why the rejected
-  candidates were rejected.
-- **Decision:** The defect: on an MPSL build every fresh grant request was placed
-  24.4 ms ahead (the default placement lead, which Thread's refusals below
-  16 ms of notice make necessary), and the search handed its grant back at three
-  boundaries per tracked period (after the tracked slot, between two 94 ms
-  chunks, before the next slot), so about 30 % of phases, locked to the tracked
-  slot, were never listened to. A second master in that band was never
-  discovered (5 of 17 offsets failed, all inside the band; 5 of 5 found with
-  nothing tracked), while time-based dwell credit advanced every set as if it
-  had heard everything. The requirement placed on any fix: a tracked slot must
-  depend on a request placed with full notice, never on an extension, and the
-  search must not be deaf at fixed phases.
-- **Why:** This is not the inherent cost of sharing a radio: it was measured
-  with no other stack and MPSL refusing nothing. It is RadiANT's own
+- **Status:** Resolved by ADR 0021.
+- **Decision:** This section records the problem and why the rejected
+  candidates are rejected; [ADR 0021](#adr-0021) is the fix. The problem: on an
+  MPSL build without booking, every fresh grant request is placed the default
+  24.4 ms ahead (Thread refuses requests with less than 16 ms of notice), and
+  the search hands its grant back at three boundaries per tracked period (after
+  the tracked slot, between two 94 ms chunks, before the next slot), so about
+  30 % of phases, locked to the tracked slot, are never listened to. A second
+  master in that band is not discovered, while time-based dwell credit
+  advances every set as if it had heard everything
+  ([evidence/adr/0018.md](evidence/adr/0018.md)). The requirement placed on any
+  fix: a tracked slot depends on a request placed with full notice, never on an
+  extension, and the search is not deaf at fixed phases.
+- **Why:** This is not the inherent cost of sharing a radio: it appears with
+  no other stack and MPSL refusing nothing. It is RadiANT's own
   choreography, notice × grant boundaries per period, scaling with tracked
   channels rather than with the other stack's load. Candidates: (a) hold the
   elastic grant through the tracked slot (needs extensions, which Thread
-  refused on every image, so rejected in ADR 0021); (b) route tracked frames
+  refuses, so rejected in ADR 0021); (b) route tracked frames
   through the search window (breaks ADR 0016's rule 1, rejected); (c) yield one
   tracked slot in K to search (breaks ADR 0013 rule 1, last resort only);
   (d) pipeline the next request, by a second timeslot session (d2, taken) or
   `ACTION_REQUEST` at a grant's end (d1, not taken).
-- **Constraints on code:** MPSL accepts an extension past 100 ms total; the
+- **Constraints on code:** ADR 0021's fix is built and on by default
+  (`CONFIG_RADIANT_GATE_MPSL_D2`, `default y if RADIANT_BACKEND_NRF_GATE_MPSL`,
+  `radiant/Kconfig`). MPSL accepts an extension past 100 ms total; the
   100 ms limit is on a single requested length
   ([phase 0c](evidence/adr18-eval/phase-0c.md)). A request in an idle second
   session placed while the first session's grant runs is granted first come,
@@ -813,11 +842,9 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0019"></a>
 ## ADR 0019 — A tracking address the nRF demodulator slips on gets a short hardware match and a CRC-checked repair
 
-- **Status:** Accepted. Built (`CONFIG_RADIANT_NRF_SLIP_GUARD`, default y),
-  ztest-verified, measured on air. Scope narrowed by ADR 0022: this decision
-  covers **tracking** windows; the search format's own short match is ADR
-  0022's.
-- **Decision:** On the nRF RADIO in `Nrf_1Mbit` mode, an alternating bit run of
+- **Status:** Accepted, amended by ADR 0022.
+- **Decision:** This decision covers **tracking** windows; the search
+  format's own short match is [ADR 0022](#adr-0022)'s. On the nRF RADIO in `Nrf_1Mbit` mode, an alternating bit run of
   about nine bits near the address end costs bit sync by exactly one deleted
   bit. Per receive window:
   1. if no filter's 5-byte address `[A6 C5 dnl dnh dtype]` contains an
@@ -841,7 +868,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   preamble changes would also change sensitivity. The repair changes no RF
   setting, so sensitivity cannot move; a false repair needs 23 address bits
   that are ours with one deletion and a passing CRC (2^-16).
-- **Constraints on code:** the logic is pure in `radiant/src/radiant_addr_split.c`
+- **Constraints on code:** built as `CONFIG_RADIANT_NRF_SLIP_GUARD`, default
+  y. The logic is pure in `radiant/src/radiant_addr_split.c`
   (ztest `radiant_addr_split`) and wired in `radiant_radio_nrf.c`
   (`rx_sw_addr_len()`, the END branch). A merged window with one at-risk
   filter matches 2 bytes for all its filters. Only a single deletion in the
@@ -856,10 +884,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0020"></a>
 ## ADR 0020 — `K_dev` is generated on the device at first boot
 
-- **Status:** Accepted, amended 2026-11-24 (absence is believed only beside an
-  empty store). Amends ADR 0009 decision 2. Built and checked on an nRF54L15
-  DK; the nRF52840 entropy path is build-verified only.
-- **Decision:**
+- **Status:** Accepted.
+- **Decision:** This amends [ADR 0009](#adr-0009) decision 2.
   1. On the first boot that finds no `K_dev` record,
      `radiant_node_ident_boot()` draws 16 bytes with `radiant_sec_rng()`,
      provisions them through `radiant_node_ident_provision()` (key before
@@ -878,10 +904,15 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   5. `apps/trainer` opts out (`CONFIG_RADIANT_NODE_IDENT_SELF_PROVISION=n`) and
      keeps device number 4244 for `tools/fec_ack_sweep.py`.
   6. A draw whose derived number has an alternating run ≥ 8 for any of the
-     seven checked ANT+ device types is redrawn, at most 16 times.
-- **Why:** Nothing ever provisioned `K_dev`, so Tier 0, the only privacy
-  feature on by default, never ran and every unit of a build shared one
-  identity. `K_dev` feeds only on-device derivations (the Tier 0 number and the
+     seven checked ANT+ device types, in either pairing-bit state, is redrawn,
+     at most 16 times. On exhaustion the last draw is kept and the boot does
+     not fail (about 1 in 10^15). An all-zero draw is never redrawn: it is
+     what a failed backend leaves, and it stays an RNG failure. An
+     already-provisioned key is never touched and `derive_devnum()` does not
+     change, so existing nodes keep their numbers and their paired receivers.
+- **Why:** Without on-device generation nothing provisions `K_dev` in the
+  field, so Tier 0, the only privacy feature on by default, does not run and
+  every unit of a build shares one identity. `K_dev` feeds only on-device derivations (the Tier 0 number and the
   pairing scalar), so a factory never needs to know it; a key generated in the
   chip never exists anywhere else and needs no factory tooling. Re-provisioning
   on a read error would silently orphan every paired receiver.
@@ -893,6 +924,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   product that does not self-provision drops that line too. Dongles get their
   epoch and scalar from the host and do not enable `RADIANT_NODE_IDENT`.
   `test_every_combination_of_present_records` checks all 32 record sets.
+  Checked on an nRF54L15 DK; the nRF52840 entropy path is build-verified only.
 - **Evidence:** [evidence/adr/0020.md](evidence/adr/0020.md) (flash and RAM
   cost, bench verification). Specification:
   [radiant-security.md](radiant-security.md) §4; code
@@ -901,9 +933,9 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0021"></a>
 ## ADR 0021 — On MPSL, tracked slots are booked a period ahead in a second session
 
-- **Status:** Accepted and built; on by default on every MPSL gate build
-  (`CONFIG_RADIANT_GATE_MPSL_D2`). Resolves ADR 0018.
-- **Decision:**
+- **Status:** Accepted.
+- **Decision:** This resolves [ADR 0018](#adr-0018). It is built and on by
+  default on every MPSL gate build (`CONFIG_RADIANT_GATE_MPSL_D2`).
   1. The MPSL gate opens two timeslot sessions. The core **books** each
      committed operation (a tracked window or a transmit) about a period
      ahead, placed with full notice in whichever session is free, while a scan
@@ -926,8 +958,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      joins that booking (the R1 join) and is armed into its grant; a refused
      joined booking is re-placed at plain length, so it costs the joiner, never
      the earlier slot.
-- **Why:** Under Thread MPSL refused every extension on every image measured
-  and granted requests placed with a full lead, so a tracked slot can only
+- **Why:** Under Thread, MPSL refuses extensions and grants requests placed
+  with a full lead, so a tracked slot can only
   depend on a request placed with notice. A second session lets that notice run
   while the scan's grant is live. Left out: (a) a held grant (needs
   extensions), (d1) an `ACTION_REQUEST` chain (the scan tail closes the same
@@ -944,8 +976,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     product Kconfigs default the count to 2 with D2
     ([gotchas.md](gotchas.md#mpsl-session-count)).
   - Every high-priority `ACTION_END` clears the RADIO vector's pending bit if
-    the timeslot took the radio (63b2a02): the MPSL ASSERT 69:108 was a RADIO
-    interrupt latched at END and taken after the timeslot closed
+    the timeslot took the radio: otherwise a RADIO interrupt latched at END
+    and taken after the timeslot closes asserts MPSL (69:108)
     ([gotchas.md](gotchas.md#mpsl-assert-69-108)).
   - Known limits: a window inside the earlier channel's acknowledged-reply
     exchange cannot be served; a transmit never leads a join, so a receive
@@ -964,11 +996,10 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0022"></a>
 ## ADR 0022 — On nRF and cc26xx, the search matches every device number in one window
 
-- **Status:** Accepted 2026-11-20 on the Zwift captures.
-  `CONFIG_RADIANT_SEARCH_SHORT_MATCH` is default y on every nRF and cc26xx
-  image (`radiant/Kconfig`). Supersedes ADR 0019's "the search format is not
-  touched" scope line.
-- **Decision:** A search window matches `[A6 C5]` in hardware and takes
+- **Status:** Accepted.
+- **Decision:** `CONFIG_RADIANT_SEARCH_SHORT_MATCH` is default y on every nRF
+  and cc26xx image (`radiant/Kconfig`); this replaces ADR 0019's "the search
+  format is not touched" scope line. A search window matches `[A6 C5]` in hardware and takes
   `devnum_lo` from the first received byte, so the sweep is one set and every
   dwell hears every device number. A backend opts in with
   `caps.filter_wildcard_dev`; a `radiant_rx_filter.wild_last` filter asks for
@@ -976,14 +1007,15 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   it. `radiant_search.c` then uses one set with one filter. The 24-bit images
   are `apps/dongle/long_match.conf` and `apps/dongle_ti/ti_long_match.conf`,
   built by hand (no CI job, by decision).
-- **Why:** With a 3-byte match the nRF stepped through 32 sets of 260 ms, so a
-  device was listened for once every 8.3 s: Zwift saw ~0.3 sightings/s where a
-  Garmin stick saw 2.6–4.9/s. The CRC still covers the whole on-air address, so
+- **Why:** With a 3-byte match the nRF steps through 32 sets of 260 ms, so a
+  device is listened for once every 8.3 s: in the Zwift captures that is ~0.3
+  sightings/s against a Garmin stick's 2.6–4.9/s. The CRC still covers the whole on-air address, so
   a corrupted `devnum_lo` cannot become a device. The cost is noise matches
   (~10/s more CRC failures, all dropped before the search), which in a search
-  window only delay the next real frame. All four gates passed on nRF and on
-  TI; the owner extended the default to every nRF image (MPSL, Matter,
-  nRF5340 net core, nRF54L15) without per-image gate runs.
+  window only delay the next real frame. The four gates pass on nRF and on TI,
+  and the default covers every nRF image (MPSL, Matter, nRF5340 net core,
+  nRF54L15), including images without gate runs of their own
+  ([evidence/adr/0022.md](evidence/adr/0022.md)).
 - **Constraints on code:**
   - On nRF only search windows are short-matched; tracking keeps ADR 0019's
     rule. On cc26xx `nSwBits` is fixed per `RF_open()`, so the 16-bit sync word
@@ -1003,10 +1035,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0023"></a>
 ## ADR 0023 — `0xF7 MESG_RADIANT_DIAG`: a request-only, paged diagnostic message
 
-- **Status:** Accepted, amended 2026-11-15 and 2026-11-16 (pages 9-12, field
-  refinements; 0xF6 gains a field and a sentinel). Built behind
-  `CONFIG_RADIANT_DIAG_COUNTERS` (default n) and, on the dongles,
-  `CONFIG_ANT_DONGLE_DIAG` (default n, depends on the 0xF6 health counters).
+- **Status:** Accepted.
 - **Decision:** `0xF7` from the reserved RadiANT block is `MESG_RADIANT_DIAG`.
   1. Request-only: `MESG_REQUEST [page, 0xF7]`, page in the channel byte;
      never emitted unsolicited, so a host that never asks sees an unchanged
@@ -1022,29 +1051,31 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   6. Core pages mean the same on every backend; backend pages come from one
      hook, `radiant_radio_diag_get()`, with a fixed index table.
   7. Zero cost when off.
-  - 0xF6 keeps its own layout for loss accounting; it appended
-    `uart_rx_overruns` at [32..33] and every build now answers 34 bytes, an
+  - 0xF6 keeps its own layout for loss accounting; it carries
+    `uart_rx_overruns` at [32..33] and every build answers 34 bytes, an
     unmeasurable optional field reading `0xFFFF` and real counts clamping at
     `0xFFFE`.
-- **Why:** The always-compiled `radiant_api_stats`, `radiant_sched_stats` and
-  `radiant_search_stats` were reachable only through logs and a debugger, and a
-  debugger connect wipes the CC2652R's SRAM; bench-only patches remapping 0xF6
-  had to be rewritten for every question. A paged, fixed-length, request-only
+- **Why:** Without it the always-compiled `radiant_api_stats`,
+  `radiant_sched_stats` and `radiant_search_stats` are reachable only through
+  logs and a debugger, and a debugger connect wipes the CC2652R's SRAM;
+  bench-only patches remapping 0xF6 would be rewritten for every question. A paged, fixed-length, request-only
   message costs one id of four reserved and never moves an offset.
-- **Constraints on code:** the layout is in
+- **Constraints on code:** built behind `CONFIG_RADIANT_DIAG_COUNTERS`
+  (default n) and, on the dongles, `CONFIG_ANT_DONGLE_DIAG` (default n,
+  depends on the 0xF6 health counters). The layout is in
   `radiant/include/radiant/radiant_diag.h`; pages are built by
   `radiant_ant_diag_page()` (`radiant/src/ant_api/radiant_ant.c`) and answered
   by `apps/common/ant_serial_bridge.c`; `tools/ant_diag.py` reads them. The
   wire description is generated from `protocol/ant_wire.yaml`.
 - **Evidence:** [evidence/adr/0023.md](evidence/adr/0023.md) (context, field
-  history, the 0xF6 amendment). Specification: [backends.md](backends.md#diagnostic-counters-0xf7),
+  history, the dated amendments for pages 9-12 and the 0xF6 field and
+  sentinel). Specification: [backends.md](backends.md#diagnostic-counters-0xf7),
   [ant-serial-protocol.md](ant-serial-protocol.md).
 
 <a id="adr-0024"></a>
 ## ADR 0024 — Contended tracked slots alternate the loser, and a scheduler drop is a collision
 
-- **Status:** Accepted (owner, 2026-11-15; amendment 2026-11-21). Verified in
-  ztest and on the bench (2026-11-17, 2026-11-22).
+- **Status:** Accepted.
 - **Decision:**
   1. **Alternate the loser.** `radiant_sched.c` keeps `s.lost_mask`: a
      channel's bit is set when its bounded receive expires behind, or is cut
@@ -1055,7 +1086,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      `want_preempt()` skips the flipped-back case (`s.turn_yield`, counted as
      `turn_yields`). Neither channel loses two contended slots in a row.
   2. **A scheduler drop is a collision.** A tracked window ending `MISSED`,
-     `ABORTED` or (since 2026-11-21) `DENIED` with nothing heard takes the
+     `ABORTED` or `DENIED` with nothing heard takes the
      denial accounting (`radiant_channel_on_slot_denied()`: the clock advances,
      the guard grows, the miss run does not) and raises
      `EVENT_CHANNEL_COLLISION` (0x09) instead of `RX_FAIL`. Only a window armed
@@ -1069,8 +1100,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   always won, so the later channel lost every period until drift parted them,
   and eight such losses sent it to search: FE-C, which carries Zwift's
   commands, lost runs of eight. Garmin's stick reports its own scheduling
-  losses as collisions. The 2026-11-15 FE-C crossing loss itself turned out to
-  be on the air (no receiver heard those frames), so this decision guarantees
+  losses as collisions. The FE-C crossing loss that prompted it is on the air
+  (no receiver hears those frames), so this decision guarantees
   only that whatever makes a pair unservable alternates and is reported, and
   can no longer send a channel to search on its own.
 - **Constraints on code:** ADR 0016's rule 4 stays one-sided (the cap counts
@@ -1080,7 +1111,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   `test_two_unservable_slots_alternate_the_loser`,
   `test_a_scheduler_dropped_slot_is_a_collision_not_an_rx_fail`,
   `test_scheduler_collisions_never_send_a_channel_to_search`.
-- **Evidence:** [evidence/adr/0024.md](evidence/adr/0024.md);
+- **Evidence:** [evidence/adr/0024.md](evidence/adr/0024.md) (the `DENIED`
+  amendment, ztest and bench verification);
   `archive/benchmarks/2026-11-17-fec-crossing/`,
   `2026-11-22-denied-slots/`. Detail:
   [backends.md](backends.md#the-merge-reach-and-why-it-is-min_arm_lead_us).
@@ -1088,11 +1120,10 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0025"></a>
 ## ADR 0025 — A power proxy instead of a meter, and an LF-anchored timebase that lets the HFXO go
 
-- **Status:** Accepted (owner, 2026-11-17 to 2026-11-19); every gate closed.
-  Every option is default n except the MPSL arm guard, which applies to every
-  MPSL build. TI standby is deferred. **Every current quoted for this decision
-  is an estimate**: there is no current meter on the bench.
-- **Decision:**
+- **Status:** Accepted.
+- **Decision:** Every option is default n except the MPSL arm guard, which
+  applies to every MPSL build. TI standby is not built. **Every current quoted
+  for this decision is an estimate**: there is no current meter on the bench.
   1. `CONFIG_RADIANT_POWER_DIAG` adds the global `radiant_power_diag`
      (`RPD1`, version 1, 0x58 bytes of u32, layout pinned by `_Static_assert`),
      published under a seqlock every second and read over SWD by
@@ -1115,10 +1146,10 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   6. TI: radiant's own `RFCC26XX_hwAttrs`; `CONFIG_RADIANT_CC26XX_XOSC_HF_RELEASE`
      (default n) lets the RF driver release the 48 MHz crystal between slots,
      enabled only in `radiant/samples/hr_transmitter/ti_lowpower.conf`.
-- **Why:** The nRF backend's only timebase was a TIMER clocked from the HFXO,
-  so a 4 Hz node kept the crystal and nRF54L CONSTLAT on for >98 % of every
-  period: ~811 µA estimated, ~97 % of it those two terms. With the option on
-  the estimate falls to ~36–41 µA. A board with no meter needs a proxy to show
+- **Why:** Without this option the nRF backend's only timebase is a TIMER
+  clocked from the HFXO, so a 4 Hz node keeps the crystal and nRF54L CONSTLAT
+  on for >98 % of every period: ~811 µA estimated, ~97 % of it those two terms. With the option on
+  the estimate is ~36–41 µA. A board with no meter needs a proxy to show
   the saving at all.
 - **Constraints on code:**
   - `RADIANT_NRF_LOW_POWER` depends on `CLOCK_CONTROL_NRF_K32SRC_XTAL` and
@@ -1150,11 +1181,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0026"></a>
 ## ADR 0026 — Device provenance: the decision gate, and the rule for provisional values
 
-- **Status:** Accepted (owner, 2026-11-28); provenance milestone 1. Values
-  marked provisional are confirmed or moved by bench phase C, which amends this
-  section. Since milestone 1, `apps/scale` and `apps/smart_trainer` (simulated
-  source) also default provenance on (`RADIANT_SEC_PROVENANCE` in their
-  Kconfig), which supersedes row "smart trainer not a target".
+- **Status:** Accepted.
 - **Decision:**
 
   | # | Decision |
@@ -1167,6 +1194,11 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   | 6 | FE-C floor 4 s (provisional), `0x0B` floor 2 s, default T 16 s |
   | 7 | `_SESSIONS` default 2 with section 12.1.10's admission rule (provisional) |
   | 8 | Failure budgets and policy windows are reference figures (provisional; `F` 16, `R` 64, `F_dev` 64, and the rest listed in section 12.5) |
+
+  Values marked provisional are confirmed or moved by bench phase C, which
+  amends this section. `apps/scale` and `apps/smart_trainer` (simulated
+  source) also default provenance on (`RADIANT_SEC_PROVENANCE` in their
+  Kconfig).
 
   **The rule for provisional values:** each is a Kconfig default or a verifier
   policy value, never a wire field and never inside a frozen vector. A vector
@@ -1191,7 +1223,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0027"></a>
 ## ADR 0027 — The hobby Matter release commissions with the test DAC and the default passcode
 
-- **Status:** Accepted (owner, 2026-12-04).
+- **Status:** Accepted.
 - **Decision:** The published Matter image of `apps/dongle_thread` (built with
   `CONFIG_CHIP_FACTORY_DATA_NONE=y`) uses CHIP's test Device Attestation
   Certificate and the default passcode 20202021, on purpose and visibly:
@@ -1220,7 +1252,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0028"></a>
 ## ADR 0028 — Matter endpoint identity is frozen at first release
 
-- **Status:** Accepted (owner, 2026-12-04).
+- **Status:** Accepted.
 - **Decision:** The bridged-endpoint UniqueID and the bridge store's names and
   format numbers are frozen at the first published Matter image.
   - `key = UniqueId::StableKey(devnum, devtype, trans_type)`, FNV-1a 64 over
@@ -1233,8 +1265,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     (endpoint high-water mark), `br/brd_ep_mk` (its marker, **1**).
 - **Why:** Controllers key entities, history and automations on the UniqueID
   and endpoint id; changing either re-identifies the device and orphans its old
-  entities. The current scheme passed on air on 2026-12-03 and no published
-  image predates it.
+  entities. No published image predates the current scheme, which passes on
+  air (`archive/benchmarks/2026-12-03-matter-create-debounce/`).
 - **Constraints on code:** `apps/dongle_thread/tests/matter_storage` pins all of
   the above with golden vectors generated from `ff4e1c17`'s own code;
   `BridgeStorageManager` takes names and version from `StorageLayout`
