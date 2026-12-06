@@ -8,6 +8,14 @@ lose their section fragment (those sections were renumbered or moved), and
 headings inside a passage are demoted two levels; nothing else is edited.
 The current behaviour is in [the backends reference](../../backends.md).
 
+Dispositions not visible from the passages themselves: the header line
+"Resolved 2026-08-20." for ADR 0001 is dropped from the reference; the date is
+recorded in [evidence/adr/0001.md](../adr/0001.md#switchover-2026-08-20). The
+Status section's sweep-rate figure (0.970) is not in radiant-bridge.md §7.4:
+it comes from `docs/backends.md` at commit d6200899 (sweep air time 94.8 %
+under the gate against 97.7 % direct, no second stack), and the gate it was
+read against, `min_sweep_rate_ratio`, is retired (`tools/ab_gates.toml`).
+
 The CC26x2 timing record of 2026-11-12 is in its own file,
 [cc26x2-timing-2026-11-12.md](cc26x2-timing-2026-11-12.md).
 
@@ -583,3 +591,54 @@ Lines 1630-1632 of `docs/backends.md` at a6f18c68.
 The read side is unconditional. Those are getters and cannot change what the
 radio does. One thing they *can* do is mislead: they were misframed until
 `tools/ant_features.py` compared a reply against what had been written.
+
+---
+
+## The tail nobody was charged for
+
+Lines 756-789 of `docs/backends.md` at a6f18c68.
+
+The other half of the same arithmetic, and it cost more. When `arm_next()`
+truncates a background scan chunk to fit in front of a committed tracked
+window, the gap it leaves is **three** things, not two: the lead the tracked
+window needs to be armed, the PHY reconfiguration between them, and **the tail
+of the chunk being truncated**.
+
+That third term was missing. A receive window does not end at its `t_close` —
+`t_close` is the latest acceptable `t_sync`, and `t_sync` is the end of the
+*address*, so a frame arriving at the last legal instant still has its body and
+CRC to deliver and the receiver stays on for them. Truncating to
+`committed - lead` therefore hands the entire lead to that tail.
+
+Measured on an nRF54L15 DK with one tracked channel and a background-scanning
+channel (the extended-assign byte a fitness app sends, which is what makes the
+sweep run chunks back to back): the chunk's terminal arrived **149 µs** after
+its `t_close` — 112 µs of search-format tail plus the `DISABLED`→ISR path —
+against a `min_arm_lead_us` of exactly 149. The tracked window was then armed
+with **23 µs of its 254 µs span left**, heard nothing, and the following window
+was fine. A clean `OK FAIL OK FAIL` at 50.0 % loss, matching two Zwift captures
+and reproducible with `tools/ant_search_contention.py`. Charging the tail took
+it to **0.0 %**.
+
+Neither the scheduler nor the API ztest could see it: `fake_radio.c` ends an
+operation at its `t_close`, and real silicon does not. So the guard is
+`radiant_sched.test_a_truncated_scan_leaves_room_for_the_chunks_own_tail`,
+which asserts the **schedule** — the gap between a truncated chunk's close and
+the next tracked window's open — rather than the outcome a punctual mock cannot
+produce.
+
+The airtime half is derivable from the format and the scheduler computes it
+(`radiant_frame_tail_us()`). Anything a backend holds *beyond* the frame is
+`caps.rx_close_hold_us`, and the CC26x2 declares 508 µs of it.
+
+
+---
+
+## nRF54 builds: the hardware-verified claim
+
+Lines 1412-1415 of `docs/backends.md` at a6f18c68.
+
+That target is hardware-verified: reset returns the startup message,
+capabilities reports the same `080800b23200fd8d0f` the USB builds do, and a
+wildcard channel hears real ANT+ sensors. It proves the half the nRF52840
+boards cannot — that ANT, MPSL and the clock work on nRF54L silicon.

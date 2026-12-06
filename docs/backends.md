@@ -24,8 +24,12 @@ node:
 - With Thread attached and transmitting, `[gates.coexistence]` passes in both
   roles: **0.09 % loss as MED and 0.30 % as SED, against 0.30 % for the same
   build with no second stack**.
-- The sweep-rate ratio under the gate with no second stack is 0.970 against a
-  0.5 floor. With a second stack transmitting it has not been measured.
+- The sweep-rate gate (`min_sweep_rate_ratio`) is retired with the
+  instrument that fed it (`tools/ab_gates.toml`), and the sweep rate under the
+  gate is not measured. The one early reading, with no second stack, put the
+  sweep's air time at 94.8 % against the direct build's 97.7 %
+  ([history](evidence/backends/history.md#status)); with a second stack
+  transmitting it was never measured.
 
 The gate design and the measurements are in
 [`radiant-bridge.md` §7.4](radiant-bridge.md#74-the-coexistence-gate).
@@ -227,8 +231,9 @@ against off. Both must pass on a combined build.
 Three further things belong to that block rather than to this paragraph, and
 they are stated there: the arbiter's own cost with no second stack attached
 (+1.5 pp is the **exit criterion** for the combined build, not a threshold to
-tune), the sweep-rate ratio that quantifies what "the sweep is the elastic
-consumer" cost, and `rig.second_stack`, without which a BLE-on run could be
+tune), the retired sweep-rate bound (it needs the `SWEEP_DEBUG` instrument
+back before it can measure what "the sweep is the elastic consumer" costs), and
+`rig.second_stack`, without which a BLE-on run could be
 compared against a Thread-on run and produce a figure for neither.
 
 **`CONFIG_NET_L2_OPENTHREAD` must be as loud as `CONFIG_BT` on the direct
@@ -473,7 +478,7 @@ callers and the ztest fakes.
   per slot, core on ~1.8 %, and the CC2652's estimated idle floor (~675 µA, no
   standby) dominates the TI. The estimator's `--ti-standby` what-if gives
   ~227 µA. Standby needs a power policy (`CONFIG_PM`), a timer wake for the
-  next slot and a UART rework; the owner deferred it.
+  next slot and a UART rework. It is deferred.
 - **nRF5340 network-core low power.** RTC1 on the net core builds through the
   same seam but is unmeasured.
 - **Adaptive API wake.** The API thread polls at 20 Hz. Blocking on events and
@@ -737,32 +742,22 @@ merges in behind it and both are heard. 0xF7 page 11 counts `slots_collided` and
 reason: a preset with an unrealistic lead certifies the wrong geometry, which is
 the trap `max_addr_groups` fell into above.
 
-#### The tail nobody was charged for
+#### The truncated chunk's own tail
 
-The other half of the same arithmetic, and it cost more. When `arm_next()`
-truncates a background scan chunk to fit in front of a committed tracked
-window, the gap it leaves is **three** things, not two: the lead the tracked
-window needs to be armed, the PHY reconfiguration between them, and **the tail
-of the chunk being truncated**.
+When `arm_next()` truncates a background scan chunk to fit in front of a
+committed tracked window, the gap it leaves is **three** things, not two: the
+lead the tracked window needs to be armed, the PHY reconfiguration between
+them, and **the tail of the chunk being truncated**. A receive window does not
+end at its `t_close`: `t_close` is the latest acceptable `t_sync`, and
+`t_sync` is the end of the *address*, so a frame arriving at the last legal
+instant still has its body and CRC to deliver and the receiver stays on for
+them. Truncating to `committed - lead` would hand the entire lead to that tail
+and leave the tracked window deaf; the measurement that showed it (a clean
+50 % loss) is in
+[evidence/backends/history.md](evidence/backends/history.md#the-tail-nobody-was-charged-for).
 
-That third term was missing. A receive window does not end at its `t_close` —
-`t_close` is the latest acceptable `t_sync`, and `t_sync` is the end of the
-*address*, so a frame arriving at the last legal instant still has its body and
-CRC to deliver and the receiver stays on for them. Truncating to
-`committed - lead` therefore hands the entire lead to that tail.
-
-Measured on an nRF54L15 DK with one tracked channel and a background-scanning
-channel (the extended-assign byte a fitness app sends, which is what makes the
-sweep run chunks back to back): the chunk's terminal arrived **149 µs** after
-its `t_close` — 112 µs of search-format tail plus the `DISABLED`→ISR path —
-against a `min_arm_lead_us` of exactly 149. The tracked window was then armed
-with **23 µs of its 254 µs span left**, heard nothing, and the following window
-was fine. A clean `OK FAIL OK FAIL` at 50.0 % loss, matching two Zwift captures
-and reproducible with `tools/ant_search_contention.py`. Charging the tail took
-it to **0.0 %**.
-
-Neither the scheduler nor the API ztest could see it: `fake_radio.c` ends an
-operation at its `t_close`, and real silicon does not. So the guard is
+`fake_radio.c` ends an operation at its `t_close`, and real silicon does not.
+So the guard is
 `radiant_sched.test_a_truncated_scan_leaves_room_for_the_chunks_own_tail`,
 which asserts the **schedule** — the gap between a truncated chunk's close and
 the next tracked window's open — rather than the outcome a punctual mock cannot
@@ -797,8 +792,9 @@ because either alone does nothing:
   coex the reserve extends the RF core's `endTime` and holds the other
   client's air.
 - **The non-coex cc26xx declares `min_arm_lead_in_grant_us` = 400 µs**
-  (`IN_GRANT_LEAD_US`, between the 150 µs `ARM_FLOOR_US` and the 600 µs
-  `MIN_ARM_LEAD_US`). The RF core is awake and nothing arbitrates, so a
+  (`IN_GRANT_LEAD_BASE_US`, computed as `CC26XX_IN_GRANT_LEAD_US`, between the
+  150 µs `ARM_FLOOR_US` and the 600 µs `MIN_ARM_LEAD_BASE_US` that
+  `MIN_ARM_LEAD_US` computes from; `radiant_radio_cc26xx.c`). The RF core is awake and nothing arbitrates, so a
   callback arm into reserved air does not owe the cold-arm cost.
 
 Without the reserve, the CC26x2's 508 µs `rx_close_hold_us` puts the TIMEOUT
@@ -1073,11 +1069,11 @@ RAIL matches sync words with a correlator too, and
 been measured.** Silicon Labs' ~-105 dBm sensitivity figure
 for the xG24 is quoted for **BLE 1M** — 1 Mbps at 250 kHz deviation. ANT is
 1 Mbps at ~170 kHz deviation, a different RX filter bandwidth, so the number
-does not transfer. The planned Spike C derives the achievable figure for an
-ANT-compatible PHY from the Radio Configurator and confirms it on the bench,
-against the nRF52840, on the same attenuated link used for the Phase 4
-baseline — same method, same transmitter, two receivers — and its result, a dBm
-or attenuation-equivalent figure for the ANT PHY on both parts, belongs in this
+does not transfer, and the figure for an ANT-compatible PHY is not yet
+measured. Measuring it means deriving it from the Radio Configurator and
+confirming it on the bench against the nRF52840, on the same attenuated link,
+transmitter and method as the Phase 4 baseline; the result, a dBm or
+attenuation-equivalent figure for the ANT PHY on both parts, belongs in this
 document. Committing to EFR32 on a sensitivity argument before that is
 exactly the kind of assumption that costs months if the real gain is 6 dB
 rather than 10.
@@ -1162,7 +1158,7 @@ implementations is compiled in, chosen by `CONFIG_ANT_DONGLE_TRANSPORT_*`.
 |---|---|---|
 | `USB_LEGACY` | nRF52/nRF53 — anything with a Nordic USBD peripheral | The shipping build. Verified against Zwift |
 | `USB_NEXT` | Same, plus every nRF54 part that has USB at all | Verified on a Feather against a real host; DWC2 itself untested |
-| `UART` | Parts with no USB device peripheral, e.g. nRF54L15 | Verified on the nRF54L15 DK (see [nRF54 builds](#nrf54-builds)) |
+| `UART` | Parts with no USB device peripheral, e.g. nRF54L15 | Runs on the nRF54L15 DK as a host-driven ANT endpoint (see [nRF54 builds](#nrf54-builds)) |
 
 The default follows the devicetree rather than the board name: a
 `nordic,nrf-usbd` node selects the legacy stack, an `snps,dwc2` node selects the
@@ -1259,7 +1255,8 @@ The radiant backend's `radiant_ant_serial_number_get()` takes the last four byte
 the same HWINFO ID, so on nRF it equals the **last eight hex digits** of the
 USB serial. `tools/ant_probe.py` checks that. On the CC26xx, HWINFO returns
 the IEEE MAC, so the value is its low four bytes. Both reply shapes come from
-a real Garmin stick (`captures/zwift-20261111-193805.pcap`). Zwift asks for
+a real Garmin stick (the Zwift session in
+[`archive/captures/README.md`](../archive/captures/README.md#real-exchanges-to-look-at)). Zwift asks for
 both right after its reset. The sdk-ant backend has no serial to give, so it
 refuses both and keeps `CAPABILITIES_SERIAL_NUMBER_ENABLED` clear. The stub
 returns the fixed value `0x53545542` ("STUB").
@@ -1358,7 +1355,7 @@ west -z C:\ncs\v3.4.0\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
 
 **nRF54L15 has no USB device peripheral at all.** This is not a DK leaving a
 connector unpopulated — there is no `usbd` node and no `usbhs` node in
-`nrf54l_05_10_15.dtsi`, because there is nothing on the die. The L05 and L10 are
+`nrf54l_05_10_15_cpuapp.dtsi`, because there is nothing on the die. The L05 and L10 are
 the same. So that target cannot be a dongle, and it is built with the UART
 transport instead: `uart30` is the DK's other VCOM, so the ANT byte stream and
 the log leave the board as two separate COM ports over the one debugger cable.
@@ -1369,10 +1366,11 @@ python tools\ant_probe.py --port COM8
 python tools\ant_scan.py  --port COM8 --seconds 30
 ```
 
-That target is hardware-verified: reset returns the startup message,
-capabilities reports the same `080800b23200fd8d0f` the USB builds do, and a
-wildcard channel hears real ANT+ sensors. It proves the half the nRF52840
-boards cannot — that ANT, MPSL and the clock work on nRF54L silicon.
+That target runs on hardware as a host-driven ANT endpoint over the UART
+transport: bench sittings drive the DK over COM8 as an ANT+ power master
+([ADR 0012 evidence](evidence/adr/0012.md),
+[treadmill record](evidence/treadmill/section7-history.md)). It covers the
+half the nRF52840 boards cannot — ANT, MPSL and the clock on nRF54L silicon.
 
 **nRF54LM20A is the one nRF54L part that does have USB**, as `usbhs@5a000`,
 `compatible = "nordic,nrf-usbhs-nrf54l", "snps,dwc2"`, wired up by the DK as
@@ -1393,7 +1391,8 @@ crystal the radio already requires. **That fallback does not work on nRF54L,
 and the way it fails is the problem.**
 
 Measured on an nRF54L15 DK against a live power meter, alternating builds in
-one sitting:
+one sitting (no archived log; the table was recorded with the change that added
+the `BUILD_ASSERT`, commit 45dec2fc):
 
 | Build | Broadcasts heard in 30 s |
 |---|---|
