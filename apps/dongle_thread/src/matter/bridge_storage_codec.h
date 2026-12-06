@@ -1099,4 +1099,75 @@ constexpr uint8_t kCurrentVersion = 2;
 constexpr uint8_t kEndpointHighWaterMarkerValue = 1;
 
 } /* namespace StorageLayout */
+
+/*
+ * WHAT BridgeStorageManager::Init() DOES WITH THE STORE IT FINDS. br/ver is
+ * written once, by the first boot of an empty store, and says the records are
+ * version 2 (BridgedDeviceV2). No published image wrote another version or
+ * the pre-NCS-2.7.0 layout, so nothing is ever converted: a store this build
+ * cannot read as version 2 is left exactly as it is, Init() fails and the
+ * bridge does not start (the rest of Matter does). Only a truly empty store -
+ * no br/ver, no br/brd_ids, no br/brd/<n> - gets br/ver written.
+ *
+ * Telling "absent" from "unreadable" (ReadVersion()) works as for the list
+ * and the endpoint mark: NonSecureLoad() fails alike for a missing key and a
+ * read error, so a failed load asks NonSecureHasEntry() whether the key
+ * exists (`present`). The value is read into kVersionReadBytes, one byte
+ * over, so a longer value reads as Malformed rather than truncated (a value
+ * longer than the buffer fails the load and reads as Unreadable).
+ *
+ *   br/ver          list (StoredIndexes)   any br/brd/<n>   Action
+ *   Value 2         any                    any              RestoreV2
+ *   Value other     any                    any              RefuseUnsupported
+ *   Unreadable      any                    any              RefuseUnreadable
+ *   Malformed       any                    any              RefuseUnreadable
+ *   Absent          Absent                 no               InitEmpty
+ *   Absent          Absent                 yes              RefuseUnreadable
+ *   Absent          Loaded or Unreadable   any              RefuseUnreadable
+ *
+ * A populated store with no br/ver lost the key (Zephyr's NVS settings loader
+ * deletes an entry it cannot read without reporting it) or holds a layout no
+ * published image wrote; either way writing version 2 over it would vouch for
+ * records nobody has checked. Losing br/ver, br/brd_ids and every record at
+ * once is a double fault and reads as an empty store, as losing both the
+ * endpoint mark and its marker does.
+ *
+ * Only br/ver Absent consults the list and the records (NeedsStoreProbe()),
+ * so a normal boot reads one key here.
+ */
+namespace StoreStartup
+{
+
+enum class Version : uint8_t {
+	Absent,     /* no br/ver key */
+	Value,      /* br/ver holds one byte */
+	Unreadable, /* the key exists and did not load */
+	Malformed,  /* the key loaded with a length other than one byte */
+};
+
+constexpr size_t kVersionReadBytes = 2;
+
+/* What the br/ver load found. `loaded` is the storage load's result and
+ * buf/size what it read; `present` whether the key exists (checked when the
+ * load failed). value is written only for Value. */
+Version ReadVersion(bool loaded, const uint8_t *buf, size_t size, bool present, uint8_t &value);
+
+enum class Action : uint8_t {
+	InitEmpty,         /* write br/ver = kCurrentVersion, then start */
+	RestoreV2,         /* start; the restore reads the list */
+	RefuseUnreadable,  /* log, fail Init(), write nothing */
+	RefuseUnsupported, /* log, fail Init(), write nothing */
+};
+
+/* The table above. `list` and `anyRecord` are ignored unless version is
+ * Absent. */
+Action Classify(Version version, uint8_t value, StoredIndexes::ListLoad list, bool anyRecord);
+
+/* True when Classify() needs the list and the record probe. */
+inline bool NeedsStoreProbe(Version version)
+{
+	return version == Version::Absent;
+}
+
+} /* namespace StoreStartup */
 } /* namespace RadiantMatter */
