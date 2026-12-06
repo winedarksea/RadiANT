@@ -151,6 +151,22 @@
  * symbol rather than part of radiant_power_diag because that struct has no
  * spare field and its layout is pinned at version 1.
  *
+ * Stream E2's diagnostics are separate globals beside it, not fields, for the
+ * same reason (nRF54L direct build only): radiant_nrf_lp_constlat_us, and
+ * with CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP radiant_nrf_lp_constlat_gaps and
+ * radiant_nrf_lp_constlat_late (see their definitions below).
+ *
+ * STREAM E2 OPTIONS (archive/benchmarks/2026-12-05-lp-timeline; each default
+ * n until bench gate P6; with all off this file is the one that passed G1):
+ *   CONFIG_RADIANT_NRF_LP_CONSTLAT_AT_XOTUNED  CONSTLAT from the HFXO
+ *       callback instead of EDGE 1 (lp_hfxo_cb(), lp_hfxo_on_locked()).
+ *   CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP  CONSTLAT freed between a transmit and
+ *       the receive window its completion armed (THE CONSTLAT GAP below).
+ *   CONFIG_RADIANT_NRF_LP_SHORT_RELEASE  the release after an empty, timed-out
+ *       receive window takes LP_MIN_LEAD, not LP_RELEASE_GRACE
+ *       (lp_terminal_done_note()).
+ * None reaches the MPSL build's section, which shares no state machine.
+ *
  * Two layouts under the one magic, told apart by `size`: 0x5C on the direct
  * build, 0x74 on the MPSL build, which appends six fields (listed after the
  * common table). A reader decodes the common 0x5C and, if size is 0x74, the
@@ -552,7 +568,31 @@ enum lp_state {
 };
 
 enum lp_anchor { LP_ANCHOR_NONE = 0, LP_ANCHOR_RELEASE, LP_ANCHOR_WAKE, LP_ANCHOR_REANCHOR };
-enum lp_hf { LP_HF_NONE = 0, LP_HF_EDGE1, LP_HF_REBASE, LP_HF_LINGER };
+enum lp_hf { LP_HF_NONE = 0, LP_HF_EDGE1, LP_HF_REBASE, LP_HF_LINGER, LP_HF_CONSTLAT };
+
+#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
+/*
+ * THE CONSTLAT GAP (Stream E2 H2, CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP). After a
+ * transmit whose completion left a receive window programmed (a bidirectional
+ * master's turnaround: ~1.7 ms with the radio DISABLED and only the TIMER's
+ * CC_START -> RXEN pending), CONSTLAT is freed and requested again by an HF
+ * channel compare (LP_HF_CONSTLAT; the channel is free while awake with no
+ * linger) LP_GAP_LEAD_US before RXEN. Entered only when RXEN is more than
+ * LP_GAP_LEAD_US + LP_GAP_MIN_US away, on an exact segment (timer_at_anchor,
+ * no re-anchor or release armed, the HFXO up), with no linger. Every other
+ * event ends it at once, CONSTLAT first (lp_gap_end_locked()): any terminal,
+ * any arm (gate_acquire()), a release commit, an enable, an HFXO failure.
+ * A compare serviced later than LP_GAP_LATE_US before RXEN is counted
+ * (radiant_nrf_lp_constlat_late).
+ */
+#define LP_GAP_LEAD_US ((uint64_t)CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP_LEAD_US)
+#define LP_GAP_MIN_US  200u
+#define LP_GAP_LATE_US 10u
+/* HF compares that belong to an awake backend (the rest wake a sleeping one). */
+#define LP_HF_WHEN_AWAKE(w) ((w) == LP_HF_LINGER || (w) == LP_HF_CONSTLAT)
+#else
+#define LP_HF_WHEN_AWAKE(w) ((w) == LP_HF_LINGER)
+#endif
 
 /* Work owed once the lock is dropped (lp_flush()). */
 #define LP_ACT_SETTLE     (1u << 0)
@@ -591,6 +631,10 @@ static struct {
 	bool                    sw_start_pending;
 	bool                    constlat_held;
 	bool                    conn_alloc;
+#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
+	bool                    gap;           /* CONSTLAT freed until gap_rxen */
+	uint64_t                gap_rxen;      /* the receive window's RXEN, us */
+#endif
 } lp = {
 	.ch_anchor = -1,
 	.ch_hf = -1,
@@ -653,6 +697,40 @@ struct radiant_nrf_lp_stats radiant_nrf_lp_stats = {
 #else
 #define LP_STAT(...) do { } while (0)
 #define LP_STAT_MAX(f, v) do { (void)(v); } while (0)
+#endif
+
+#if defined(CONFIG_RADIANT_NRF_LP_STATS) && defined(NRF54L_ERRATA_20_PRESENT) && \
+	!defined(LP_MPSL)
+/*
+ * Diagnostic only (Stream E2), and separate globals rather than fields of
+ * radiant_nrf_lp_stats, whose layout the header pins: read them over SWD by
+ * symbol (scripts/jlink_peek.ps1 -Symbol). Every value a u32 that wraps.
+ *
+ *   radiant_nrf_lp_constlat_us    microseconds CONSTLAT was requested
+ *                                 through this file (closed spans only:
+ *                                 a span still open is added when it ends).
+ *                                 The difference of two reads over the
+ *                                 difference of the reads' times is the
+ *                                 CONSTLAT duty, which 200 power-diag samples
+ *                                 cannot resolve at ~1 %.
+ */
+#define LP_CONSTLAT_US 1
+uint32_t radiant_nrf_lp_constlat_us;
+static uint64_t lp_constlat_t0;
+#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
+/*
+ *   radiant_nrf_lp_constlat_gaps  CONSTLAT gaps entered (H2)
+ *   radiant_nrf_lp_constlat_late  gap compares serviced later than
+ *                                 LP_GAP_LATE_US before their RXEN (the
+ *                                 receiver may have ramped without CONSTLAT)
+ */
+uint32_t radiant_nrf_lp_constlat_gaps;
+uint32_t radiant_nrf_lp_constlat_late;
+#define LP_GAP_STAT(...) do { __VA_ARGS__; } while (0)
+#endif
+#endif
+#if !defined(LP_GAP_STAT)
+#define LP_GAP_STAT(...) do { } while (0)
 #endif
 
 #if !defined(LP_MPSL)
@@ -775,6 +853,14 @@ static void lp_constlat(bool on)
 	} else {
 		(void)nrfx_power_constlat_mode_free();
 	}
+#if defined(LP_CONSTLAT_US)
+	/* GRTC ticks are microseconds (CONSTLAT exists only on the nRF54L). */
+	if (on) {
+		lp_constlat_t0 = lp_cnt_read();
+	} else {
+		radiant_nrf_lp_constlat_us += (uint32_t)(lp_cnt_read() - lp_constlat_t0);
+	}
+#endif
 	lp.constlat_held = on;
 #else
 	/* The MPSL build leaves CONSTLAT to MPSL (see its section below). */
@@ -789,6 +875,9 @@ static void lp_reconsider(void);
 static void lp_reanchor_arm_locked(void);
 static void lp_sw_start_locked(void);
 static void lp_cancel_edges_locked(void);
+#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
+static void lp_gap_end_locked(void);
+#endif
 
 /*
  * The HFXO failed (a request or its start returned an error). The nRF clock
@@ -802,6 +891,9 @@ static void lp_degrade_locked(void)
 	if (lp.state == LP_OFF) {
 		return;   /* already always-on: counted once */
 	}
+#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
+	lp_gap_end_locked();
+#endif
 	LP_STAT(radiant_nrf_lp_stats.hfxo_errors++; radiant_nrf_lp_stats.refused = 2u);
 	lp_cancel_edges_locked();
 	if (lp_timer_stopped()) {
@@ -860,6 +952,18 @@ static void lp_hfxo_cb(struct onoff_manager *mgr, struct onoff_client *cli,
 #endif
 	} else {
 		lp.hfxo_ready = true;   /* also the boot request, in LP_OFF */
+#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_AT_XOTUNED)
+		/*
+		 * Stream E2 H1: CONSTLAT from here, not from EDGE 1. Nothing is
+		 * timed by (D)PPI and the radio is off during the start-up, which
+		 * spike B1 S4 measured the same with and without CONSTLAT. Before
+		 * the re-anchor below (a late EDGE 2), so its capture has it, and
+		 * before EDGE 2 in the usual order. Also the synchronous case
+		 * (inside our own onoff_request()). Idempotent: the boot request
+		 * (LP_OFF) only takes it a moment before radiant_radio_init().
+		 */
+		lp_constlat(true);
+#endif
 #if !defined(LP_MPSL)
 		if (lp.state == LP_AWAKE && lp.hfxo_wait) {
 			/* EDGE 2 started the TIMER on HFINT: restore the exact
@@ -891,7 +995,9 @@ static void lp_hfxo_on_locked(void)
 	if (lp.hfxo_req) {
 		return;
 	}
+#if !defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_AT_XOTUNED)
 	lp_constlat(true);
+#endif
 	lp.hfxo_req = true;
 	lp.hfxo_ready = false;
 	lp.hfxo_req_tick = lp_ticks();
@@ -1052,7 +1158,13 @@ static bool lp_should_sleep_locked(uint64_t now, uint64_t next)
  * AWAKE. False (still awake, nothing armed) on a late anchor. */
 static bool lp_commit_release_locked(uint32_t lead)
 {
-	uint64_t edge = radiant_lp_release_edge(&lp.tb, lp_ticks(), lead);
+	uint64_t edge;
+
+#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
+	/* Only after a terminal, which already ended it: belt and braces. */
+	lp_gap_end_locked();
+#endif
+	edge = radiant_lp_release_edge(&lp.tb, lp_ticks(), lead);
 
 	if (lp.anchor == LP_ANCHOR_REANCHOR) {
 		/* Superseded: the release captures the same TIMER. */
@@ -1193,6 +1305,77 @@ static void lp_wake_earlier_locked(void)
 		lp_late_anchor_locked();
 	}
 }
+
+#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
+/* ---- The CONSTLAT gap (H2; see THE CONSTLAT GAP above) ---- */
+
+/* End an open gap now: CONSTLAT back, its compare withdrawn. Under
+ * CLOCK_LOCK, any state. */
+static void lp_gap_end_locked(void)
+{
+	if (!lp.gap) {
+		return;
+	}
+	lp.gap = false;
+	lp_constlat(true);
+	if (lp.hf == LP_HF_CONSTLAT) {
+		lp_cancel_hf_locked();
+	}
+}
+
+/*
+ * After a transmit's terminal: open a gap if its completion left a receive
+ * window programmed far enough ahead. Under CLOCK_LOCK.
+ */
+static void lp_gap_begin_locked(void)
+{
+	uint64_t now;
+	uint64_t rxen;
+	uint64_t at;
+
+	if (lp.gap || lp.state != LP_AWAKE || lp.hfxo_wait || !lp.hfxo_ready ||
+	    !lp.constlat_held || !lp.clk.timer_at_anchor ||
+	    lp.anchor != LP_ANCHOR_NONE || lp.hf != LP_HF_NONE ||
+	    radiant_op.kind != OP_RX || radiant_staged.pending ||
+	    radiant_op.terminal_sent) {
+		return;
+	}
+	now = lp_now_locked();
+	if (now < lp.linger_until) {
+		return;
+	}
+	/* Where program_rx() put CC_START. */
+	rxen = radiant_op.rx_t_open - air_lead_us(radiant_op.phy, radiant_op.addr_len);
+	if (rxen < now + LP_GAP_LEAD_US + LP_GAP_MIN_US) {
+		return;
+	}
+	at = rxen - LP_GAP_LEAD_US;
+	lp_constlat(false);
+	lp.gap = true;
+	lp.gap_rxen = rxen;
+	/* Rounded down: early is safe, late is not. Exact segment, so the TIMER
+	 * and the LF counter agree to the tick. */
+	if (!lp_set_hf_locked(lp_ticks() + (((at - now) << lp.tb.shift) / lp.tb.num),
+			      LP_HF_CONSTLAT)) {
+		lp_gap_end_locked();
+		return;
+	}
+	LP_GAP_STAT(radiant_nrf_lp_constlat_gaps++);
+}
+
+/* The gap's compare (lp.hf already cleared). Under CLOCK_LOCK, state AWAKE. */
+static void lp_gap_edge_locked(void)
+{
+	if (!lp.gap) {
+		return;
+	}
+	lp.gap = false;
+	lp_constlat(true);
+	LP_GAP_STAT(if (lp_now_locked() + LP_GAP_LATE_US > lp.gap_rxen) {
+			radiant_nrf_lp_constlat_late++;
+		});
+}
+#endif /* CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP */
 
 /* ---- Edges ---- */
 
@@ -1381,7 +1564,7 @@ static void lp_hf_handler(int32_t id, uint64_t expire, void *user)
 	key = CLOCK_LOCK();
 	what = lp.hf;
 	if (what == LP_HF_NONE || expire != lp.hf_tick ||
-	    lp.state != ((what == LP_HF_LINGER) ? LP_AWAKE : LP_ASLEEP)) {
+	    lp.state != (LP_HF_WHEN_AWAKE(what) ? LP_AWAKE : LP_ASLEEP)) {
 		LP_STAT(radiant_nrf_lp_stats.spurious++);
 		CLOCK_UNLOCK(key);
 		return;
@@ -1392,6 +1575,10 @@ static void lp_hf_handler(int32_t id, uint64_t expire, void *user)
 		lp_plan_locked();
 	} else if (what == LP_HF_LINGER) {
 		lp.act |= LP_ACT_RECONSIDER;
+#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
+	} else if (what == LP_HF_CONSTLAT) {
+		lp_gap_edge_locked();
+#endif
 	} else {
 		/* EDGE 1. */
 		lp_set_state(LP_WAKING);
@@ -1477,8 +1664,15 @@ static void lp_defer_fail(void)
  * Sleep again if nothing is armed (RADIANT_LP_NO_OP) and no linger holds; if
  * only a linger holds, come back when it ends. No lock held.
  */
+#if defined(CONFIG_RADIANT_NRF_LP_SHORT_RELEASE)
+static void lp_reconsider_lead(uint32_t release_lead)
+#else
 static void lp_reconsider(void)
+#endif
 {
+#if !defined(CONFIG_RADIANT_NRF_LP_SHORT_RELEASE)
+	const uint32_t release_lead = LP_RELEASE_GRACE;
+#endif
 	unsigned int key;
 
 	if (lp.state == LP_OFF) {
@@ -1490,7 +1684,7 @@ static void lp_reconsider(void)
 		uint64_t now = lp_now_locked();
 
 		if (lp_should_sleep_locked(now, RADIANT_LP_NO_OP)) {
-			(void)lp_commit_release_locked(LP_RELEASE_GRACE);
+			(void)lp_commit_release_locked(release_lead);
 		} else if (now < lp.linger_until && lp.hf == LP_HF_NONE) {
 			uint64_t t = lp_ticks();
 			uint64_t tick = t + lp_us_to_ticks_ceil(lp.linger_until - now);
@@ -1501,6 +1695,13 @@ static void lp_reconsider(void)
 	}
 	CLOCK_UNLOCK(key);
 }
+
+#if defined(CONFIG_RADIANT_NRF_LP_SHORT_RELEASE)
+static void lp_reconsider(void)
+{
+	lp_reconsider_lead(LP_RELEASE_GRACE);
+}
+#endif
 
 /*
  * Awake on a stable HFXO, after a wake or a release that did not happen:
@@ -1603,11 +1804,48 @@ static void lp_staged(void)
 	}
 }
 
+#if defined(LP_TERM_NOTE)
+/*
+ * LP_HOOK: the end of deliver_terminal(), after the core's callback, told
+ * which terminal it was (LP_TERM_*, radiant_radio_nrf.c).
+ *
+ *   - Any terminal ends an open CONSTLAT gap (an abort during it, or the
+ *     window itself); a transmit that went out may open one for the receive
+ *     window its callback armed (H2).
+ *   - A receive window that ran to its close and heard nothing commits the
+ *     release with the counter's minimum lead instead of the 300 us grace
+ *     (C-B, CONFIG_RADIANT_NRF_LP_SHORT_RELEASE). The grace is for an arm
+ *     made right after a terminal - a reply or acknowledgement after a heard
+ *     frame, a scheduler pass after an abort (ABORTED, never TIMEOUT) - and
+ *     neither follows an empty window. An arm that comes anyway still calls
+ *     the release off, or the edge sees it and stays awake, or (asleep) it
+ *     is planned or woken for as any arm is.
+ */
+static void lp_terminal_done_note(uint8_t note)
+{
+#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
+	unsigned int key = CLOCK_LOCK();
+
+	lp_gap_end_locked();
+	if (note == LP_TERM_TX_OK) {
+		lp_gap_begin_locked();
+	}
+	CLOCK_UNLOCK(key);
+#endif
+#if defined(CONFIG_RADIANT_NRF_LP_SHORT_RELEASE)
+	lp_reconsider_lead((note == LP_TERM_RX_EMPTY) ? LP_MIN_LEAD : LP_RELEASE_GRACE);
+#else
+	ARG_UNUSED(note);
+	lp_reconsider();
+#endif
+}
+#else
 /* LP_HOOK: the end of deliver_terminal(), after the core's callback. */
 static void lp_terminal_done(void)
 {
 	lp_reconsider();
 }
+#endif
 
 /* LP_HOOK: radiant_radio_enable(). Linger, and be awake for what follows. */
 static void lp_on_enable(void)
@@ -1618,6 +1856,9 @@ static void lp_on_enable(void)
 		return;
 	}
 	key = CLOCK_LOCK();
+#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
+	lp_gap_end_locked();
+#endif
 	lp.linger_until = radiant_lp_linger(lp.linger_until, lp_now_locked(), LP_LINGER_US);
 	if (lp.state == LP_ASLEEP) {
 		lp_wake_asap_locked();
@@ -1648,6 +1889,10 @@ enum gate_rc gate_acquire(enum gate_op op, radiant_time_t t_from,
 		return GATE_GRANTED;
 	}
 	key = CLOCK_LOCK();
+#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
+	/* Whatever this arm becomes, it may run the radio: CONSTLAT first. */
+	lp_gap_end_locked();
+#endif
 	now = lp_now_locked();
 	if (prio == RADIANT_GATE_PRIO_NORMAL) {
 		lp.linger_until = radiant_lp_linger(lp.linger_until, now, LP_LINGER_US);

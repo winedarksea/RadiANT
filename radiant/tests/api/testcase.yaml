@@ -44,6 +44,24 @@ tests:
     extra_configs:
       - CONFIG_RADIANT_DIAG_COUNTERS=y
 
+  # The master turnaround narrowed through its Stream E2 knobs
+  # (CONFIG_RADIANT_MASTER_REPLY_EARLY_US / _LATE_US, default 250 each):
+  # test_api.c's turnaround case asserts the window it arms against the
+  # configured edges, and every other case must pass on the narrower window.
+  # The values are E1's candidate battery window ([2070, 2340] us), not a
+  # shipped setting.
+  radiant.api.reply_window:
+    tags:
+      - radiant
+      - radiant_api
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_RADIANT_MASTER_REPLY_EARLY_US=120
+      - CONFIG_RADIANT_MASTER_REPLY_LATE_US=150
+
   radiant.api.sec:
     tags:
       - radiant

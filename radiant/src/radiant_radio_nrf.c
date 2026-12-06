@@ -330,12 +330,29 @@ static volatile uint32_t radiant_dbg_clock_back;
 static uint64_t lp_now_locked(void);
 static bool lp_timer_stopped(void);
 static void lp_staged(void);
-static void lp_terminal_done(void);
 static void lp_on_enable(void);
 static int lp_hfxo_boot(void);
 static void lp_init(void);
 static void lp_constlat(bool on);
 #define LP_HOOK(...) do { __VA_ARGS__; } while (0)
+#if defined(CONFIG_RADIANT_NRF_LP_SHORT_RELEASE) || defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
+/*
+ * Stream E2: the terminal hook is told which terminal it follows - a transmit
+ * that went out (the CONSTLAT gap, CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP) or a
+ * receive window that ran to its close and heard nothing (the short release,
+ * CONFIG_RADIANT_NRF_LP_SHORT_RELEASE). Without either option every site
+ * below is the plain lp_terminal_done() it always was.
+ */
+#define LP_TERM_NOTE     1
+#define LP_TERM_OTHER    0u
+#define LP_TERM_TX_OK    1u
+#define LP_TERM_RX_EMPTY 2u
+static void lp_terminal_done_note(uint8_t note);
+#define LP_TERMINAL_DONE(note) lp_terminal_done_note(note)
+#else
+static void lp_terminal_done(void);
+#define LP_TERMINAL_DONE(note) lp_terminal_done()
+#endif
 #if defined(CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL)
 /* The option on the MPSL build (pass B6): the TIMER stops between timeslots. */
 #define LP_MPSL_TIMER 1
@@ -4768,6 +4785,9 @@ static void radio_disable_now(void)
 static void deliver_terminal(enum radiant_radio_status st)
 {
 	enum op_kind kind = radiant_op.kind;
+#if defined(LP_TERM_NOTE)
+	uint8_t lp_note = LP_TERM_OTHER;
+#endif
 
 	if (radiant_op.terminal_sent || kind == OP_NONE) {
 		return;
@@ -4818,7 +4838,7 @@ static void deliver_terminal(enum radiant_radio_status st)
 		evt.status = st;
 		/* No measurement on a terminal event. Indices measured earlier were already reported. */
 		core_cb_ed(&evt);
-		LP_HOOK(lp_terminal_done());
+		LP_HOOK(LP_TERMINAL_DONE(LP_TERM_OTHER));
 		return;
 	}
 #endif
@@ -4868,12 +4888,16 @@ static void deliver_terminal(enum radiant_radio_status st)
 		if (st == RADIANT_RADIO_STATUS_TIMEOUT && !radiant_op.rx_any) {
 			evt.noise_dbm = rssi_sample_dbm();
 			evt.has_noise = true;
+#if defined(LP_TERM_NOTE)
+			/* Before the callback, which may re-arm and reset radiant_op. */
+			lp_note = LP_TERM_RX_EMPTY;
+#endif
 		}
 
 		core_cb_rx(&evt);
 	}
 	/* After the callback: it may have armed the next operation. */
-	LP_HOOK(lp_terminal_done());
+	LP_HOOK(LP_TERMINAL_DONE(lp_note));
 }
 
 /*
@@ -5003,7 +5027,7 @@ static void radio_isr(const void *arg)
 #endif
 			core_cb_tx(&evt);
 			/* A terminal outside deliver_terminal(): the same hook. */
-			LP_HOOK(lp_terminal_done());
+			LP_HOOK(LP_TERMINAL_DONE(LP_TERM_TX_OK));
 		}
 
 		/*
@@ -5351,7 +5375,7 @@ rx_end_again:
 				core_cb_rx(&evt);
 				/* After a STOP_ON_FIRST terminal, as deliver_terminal() does. */
 				LP_HOOK(if (radiant_op.kind == OP_NONE) {
-						lp_terminal_done();
+						LP_TERMINAL_DONE(LP_TERM_OTHER);
 					});
 			}
 		}

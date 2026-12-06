@@ -999,6 +999,93 @@ config RADIANT_NRF_LP_LINGER_MS
 	  exactly as without this option, and only a settled schedule
 	  sleeps.
 
+# ---- Stream E2: the LP timeline terms E1 found (archive/benchmarks/
+# 2026-12-05-lp-timeline). Each is default n until its bench gate (P6)
+# passes; with all of them off the backend is the one that passed G1. All
+# three are the direct backend's only: under the MPSL gate MPSL owns CONSTLAT
+# and the release, and none of this code is compiled.
+
+config RADIANT_NRF_LP_CONSTLAT_AT_XOTUNED
+	bool "request CONSTLAT when the HFXO is tuned, not at the wake's first edge"
+	depends on RADIANT_NRF_LOW_POWER && !RADIANT_BACKEND_NRF_GATE_MPSL
+	depends on SOC_SERIES_NRF54L
+	help
+	  Without this, the wake's first edge (EDGE 1) requests the HFXO and
+	  CONSTLAT together, and CONSTLAT runs for the whole crystal start-up
+	  (about 655 us per wake on the nRF54L15 DK, spike B1 S4). With it,
+	  CONSTLAT is requested from the HFXO callback (XOTUNED), still before
+	  EDGE 2's (D)PPI starts the TIMER, which is the first event that
+	  needs constant latency: nothing is timed by (D)PPI and the radio is
+	  off during the start-up, and S4 measured the same start-up with and
+	  without CONSTLAT. E1 estimates ~1.5 uA on a 4 Hz master.
+
+	  A wake whose EDGE 2 comes before the callback (hfxo_late_edge2) is
+	  already re-anchored after the callback, by which time CONSTLAT is
+	  held. The release, re-anchor and every arm still run with CONSTLAT
+	  held.
+
+	  Default n until bench gate P6 passes (E2's recipe R-P, R-A, R-K).
+
+config RADIANT_NRF_LP_CONSTLAT_GAP
+	bool "free CONSTLAT in the gap between a transmit and its receive window"
+	depends on RADIANT_NRF_LOW_POWER && !RADIANT_BACKEND_NRF_GATE_MPSL
+	depends on SOC_SERIES_NRF54L
+	help
+	  After a transmit whose completion leaves a receive window programmed
+	  far enough ahead (a bidirectional master's turnaround: about 1.7 ms
+	  with the radio DISABLED and only the TIMER's RXEN compare pending),
+	  free CONSTLAT at the transmit's end and request it again from a GRTC
+	  compare RADIANT_NRF_LP_CONSTLAT_GAP_LEAD_US before the receiver's
+	  ramp. Any abort, terminal, new arm, release or HFXO failure before
+	  that compare takes CONSTLAT back at once. A compare serviced later
+	  than 10 us before the ramp is counted in the diagnostic global
+	  radiant_nrf_lp_constlat_late (with RADIANT_NRF_LP_STATS). E1
+	  estimates ~3.3 uA on a 4 Hz master, for one more wake per slot.
+
+	  OPEN QUESTION: this depends on the wording of Nordic's nRF54L
+	  errata 20, which is not in this repository and is open with the
+	  owner. If CONSTLAT is needed while the radio is "in use", an armed
+	  but DISABLED radio does not need it and this is safe; if it is
+	  needed whenever the radio "can be active", this goes beyond the
+	  erratum's workaround. MPSL's own per-event CONSTLAT (released
+	  between events, RADIANT_NRF54L_MPSL_CONSTLAT_HOLD=n) is the
+	  precedent for the narrow reading.
+
+	  Default n until bench gate P6 passes, including the late-compare
+	  check (E1 recipe R-H).
+
+config RADIANT_NRF_LP_CONSTLAT_GAP_LEAD_US
+	int "CONSTLAT is requested again this long before the receiver ramps, us"
+	depends on RADIANT_NRF_LP_CONSTLAT_GAP
+	range 50 500
+	default 100
+	help
+	  The GRTC compare that ends the CONSTLAT gap fires this long before
+	  the receive window's RXEN, to cover the wake from WFI in low-power
+	  mode and the interrupt's latency. A gap shorter than this plus
+	  200 us is not entered.
+
+config RADIANT_NRF_LP_SHORT_RELEASE
+	bool "release the HFXO sooner after a receive window that heard nothing"
+	depends on RADIANT_NRF_LOW_POWER && !RADIANT_BACKEND_NRF_GATE_MPSL
+	help
+	  A terminal that leaves nothing armed commits the release with a
+	  ~300 us edge lead, so an arm made right after it (an acknowledgement
+	  or reply armed from the callback, or the scheduler pass after an
+	  abort) can still call the release off. After a receive window that
+	  ran to its close and heard no frame (a master's turnaround with no
+	  reply, the common case), no follow-on can be armed, so this commits
+	  the release with the counter's minimum compare lead instead (108 us
+	  on the GRTC, 4 ticks on RTC1). E1 estimates ~0.6 uA on a 4 Hz
+	  master. Aborted, failed and heard windows keep the 300 us grace.
+
+	  The cost: another channel's operation posted by the API thread just
+	  after such a terminal, and due within the sleep threshold, now finds
+	  the backend asleep and wakes as soon as possible (asap_wakes, one
+	  more HFXO start). Only builds with several channels open can see it.
+
+	  Default n until bench gate P6 passes.
+
 config RADIANT_NRF_LP_STATS
 	bool "count low-power transitions, late wakes and anchor disagreement"
 	depends on RADIANT_NRF_LOW_POWER
@@ -1018,6 +1105,13 @@ config RADIANT_NRF_LP_STATS
 	  layout in src/radiant_radio_nrf_lp.c), not in radiant_power_diag,
 	  whose layout is fixed: read it over SWD by symbol
 	  (scripts/jlink_peek.ps1 -Symbol radiant_nrf_lp_stats).
+
+	  On the nRF54L direct build it also adds the diagnostic global
+	  radiant_nrf_lp_constlat_us (microseconds CONSTLAT was requested,
+	  a wrapping u32, for the CONSTLAT duty), and with
+	  RADIANT_NRF_LP_CONSTLAT_GAP radiant_nrf_lp_constlat_gaps and
+	  radiant_nrf_lp_constlat_late. Separate symbols, so the struct's
+	  layout and version do not change.
 
 # ------ ADR 0018 candidate (d2): a second timeslot session (Phase 1) -------
 #
@@ -1468,6 +1562,45 @@ config RADIANT_API_IDLE_WAKE_MS
 
 	  60000 (one wake a minute) costs nothing measurable. Lower it only
 	  to see those log lines more often on an idle bench.
+
+config RADIANT_MASTER_REPLY_EARLY_US
+	int "master turnaround: listen this long before the slave reply (us)"
+	depends on RADIANT_ANT_API
+	range 50 250
+	default 250
+	help
+	  A bidirectional master listens for its slaves' replies (acknowledged
+	  data, burst starts) around RADIANT_TRANSFER_SLOT_REPLY_US (2190 us)
+	  after its own frame. The window opens this long before that instant.
+	  The default, 250, is RADIANT_TRANSFER_ACK_GUARD_US: the window every
+	  build has used so far, [1940, 2440] us after the master's t_sync.
+
+	  Narrowing it saves receive time on a battery master (Stream E1,
+	  archive/benchmarks/2026-12-05-lp-timeline: about 3 uA for
+	  [2070, 2340] on the nRF54L15 hr_transmitter), but a slave that
+	  replies outside the window fails silently: its acknowledged page
+	  (power meter calibration, the HR request page, an FE-C command) is
+	  lost, the master sees nothing, and only the slave knows. Replies
+	  measured so far (Garmin USB-m, the TI and nRF radiant slaves) fall
+	  in 2159..2268 us. Change it only after the reply survey (E1 recipe
+	  R-E) covers the slaves the product meets, and only in a battery
+	  preset.
+
+	  Only the master's turnaround window uses this. The burst, opener
+	  acknowledgement and tracked follow-on windows keep
+	  RADIANT_TRANSFER_ACK_GUARD_US.
+
+config RADIANT_MASTER_REPLY_LATE_US
+	int "master turnaround: listen this long after the slave reply (us)"
+	depends on RADIANT_ANT_API
+	range 50 250
+	default 250
+	help
+	  The late edge of the master's turnaround window, after
+	  RADIANT_TRANSFER_SLOT_REPLY_US. See RADIANT_MASTER_REPLY_EARLY_US
+	  for the trade-off; the default, 250, is today's window. The
+	  follow-on reserves the turnaround takes stay sized on
+	  RADIANT_TRANSFER_ACK_GUARD_US, which is why the range stops there.
 
 config RADIANT_PHY_LR_CODED
 	bool "advertise the coded (LE Coded S=8) PHY"

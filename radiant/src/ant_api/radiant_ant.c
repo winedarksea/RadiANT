@@ -2291,10 +2291,22 @@ static void api_post_track_rx(uint8_t ch)
  * A master listens for slave replies (acknowledged data, burst starts) in its slot
  * turnaround. Without this window a master never hears a reply, and EVENT_TX looks
  * the same either way. Window: RADIANT_TRANSFER_SLOT_REPLY_US (2190 us) after the
- * master's t_sync, +/- RADIANT_TRANSFER_ACK_GUARD_US. Same on-air address as the
+ * master's t_sync, from CONFIG_RADIANT_MASTER_REPLY_EARLY_US before to
+ * CONFIG_RADIANT_MASTER_REPLY_LATE_US after (both default to
+ * RADIANT_TRANSFER_ACK_GUARD_US, 250). Same on-air address as the
  * master's TX. Never STOP_ON_FIRST, since several slaves may answer. Costs ~500 us
  * of receive per period, unconditionally, since a slave may reply in any slot.
  */
+/*
+ * The follow-on reserves above (API_FOLLOW_ON_MASTER_RX_US, ..._TX_US) are sized
+ * on RADIANT_TRANSFER_ACK_GUARD_US, so the window may narrow but never reach
+ * past them.
+ */
+BUILD_ASSERT(CONFIG_RADIANT_MASTER_REPLY_LATE_US <= RADIANT_TRANSFER_ACK_GUARD_US,
+	     "the master turnaround's late edge must stay inside its follow-on reserve");
+BUILD_ASSERT(CONFIG_RADIANT_MASTER_REPLY_EARLY_US <= RADIANT_TRANSFER_ACK_GUARD_US,
+	     "the master turnaround's early edge must stay inside its follow-on reserve");
+
 static void api_post_master_rx(uint8_t ch, radiant_time_t t_sync)
 {
 	struct radiant_channel_id id;
@@ -2321,9 +2333,9 @@ static void api_post_master_rx(uint8_t ch, radiant_time_t t_sync)
 	req.filters = &api_ch[ch].filter;
 	req.n_filters = 1u;
 	req.t_open = t_sync + (radiant_time_t)RADIANT_TRANSFER_SLOT_REPLY_US -
-		     (radiant_time_t)RADIANT_TRANSFER_ACK_GUARD_US;
+		     (radiant_time_t)CONFIG_RADIANT_MASTER_REPLY_EARLY_US;
 	req.t_close = t_sync + (radiant_time_t)RADIANT_TRANSFER_SLOT_REPLY_US +
-		      (radiant_time_t)RADIANT_TRANSFER_ACK_GUARD_US;
+		      (radiant_time_t)CONFIG_RADIANT_MASTER_REPLY_LATE_US;
 	req.stop_on_first = false;
 	/*
 	 * The same reserve the tracked window takes, for the same reason. A slave's

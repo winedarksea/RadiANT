@@ -90,6 +90,14 @@ struct lpt_probe {
 	uint64_t next_sync;
 	int      nested_rc;
 	uint32_t nested_arms;
+	/* On a good transmit, arm a receive window turn_open_us after its
+	 * t_sync, turn_len_us long (0: do not): a master's turnaround. */
+	uint32_t turn_open_us;
+	uint32_t turn_len_us;
+	int      turn_rc;
+	/* On a receive terminal, arm a transmit this far ahead (0: do not). */
+	uint32_t on_rx_arm_tx_us;
+	bool     last_rx_noise;
 };
 
 /* Boot: TIMER at LPT_W0, HFXO and CONSTLAT held, low power initialised and
@@ -135,6 +143,23 @@ int      lpt_rx_at(uint64_t t_open, uint32_t len_us);
 bool     lpt_rx_programmed(uint64_t *world_start);
 /* The receive's RXEN lead before t_open. */
 uint64_t lpt_rx_lead(void);
+/* Mark the programmed receive window as having heard a frame. */
+void     lpt_rx_heard(void);
+/* Run to the programmed receive's close compare and take its DISABLED: the
+ * window's TIMEOUT terminal. */
+void     lpt_rx_close(void);
+
+/* Stream E2's diagnostics and the CONSTLAT gap's state (zero where the
+ * scenario does not compile them). */
+struct lpt_e2 {
+	uint32_t constlat_us;       /* radiant_nrf_lp_constlat_us */
+	uint32_t gaps;              /* radiant_nrf_lp_constlat_gaps */
+	uint32_t late;              /* radiant_nrf_lp_constlat_late */
+	bool     gap_open;
+	bool     gap_compare;       /* the HF channel holds the gap's compare */
+	uint64_t gap_compare_world; /* ... firing at this world time */
+};
+void     lpt_e2(struct lpt_e2 *out);
 
 int      lpt_abort(void);
 int      lpt_disable(void);
