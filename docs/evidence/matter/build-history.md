@@ -1,6 +1,8 @@
 # matter-bringup.md: build history and superseded wording
 
-Checked by: nothing re-runs this record. Each section below is a passage of
+Checked by: nothing — treat as narrative.
+
+Each section below is a passage of
 `docs/matter-bringup.md` as of commit a6f18c68, moved here unchanged when the
 reference was rewritten to state the current build. Relative links are
 repointed to resolve from this directory and headings inside a passage are
@@ -336,3 +338,118 @@ Lines 1019-1021 of `docs/matter-bringup.md` at a6f18c68.
 output it feeds posts its current value straight away (normally `false`: the
 rules announce each output on its first input). Before 2026-11-26 an idle
 trainer had no In Use endpoint at all until it was first ridden. An eviction also erases the strap's
+---
+
+## nRF52840: the early comparison table
+
+Lines 141-149 of `docs/matter-bringup.md` at a6f18c68.
+
+| | FLASH | region | % | RAM | region | % | RAM free |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **`nrf52840dk/nrf52840`** | **797 684 B** | 1 MB | **76.07 %** | **233 816 B** | 256 KB | **89.19 %** | **28 328 B** |
+| `nrf54l15dk/nrf54l15/cpuapp` | 804 756 B | 1524 KB | 51.57 % | 242 428 B | 256 KB | 92.48 % | 19 716 B |
+| Δ (nRF52840 − nRF54L15) | **−7 072 B** | | | **−8 612 B** | | | **+8 612 B** |
+
+Both are the linker's own `Memory region / Used Size` line, which is what the
+region check enforces — not `size` on the ELF. `arm-zephyr-eabi-size` on the
+nRF52840 ELF for cross-reference: `text 791 268 / data 6 402 / bss 227 610`.
+---
+
+## The .config baseline comparison
+
+Lines 786-801 of `docs/matter-bringup.md` at a6f18c68.
+
+Against baseline `244857e`:
+
+| Arm | base lines | head lines | added | removed | net new content | symbols relocated |
+|---|---:|---:|---:|---:|---|---:|
+| `plain` | 2607 | 2608 | 29 | 28 | one blank line | 28 |
+| `gate` | 2617 | 2618 | 29 | 28 | one blank line | 28 |
+| `med` | 3544 | 3545 | 51 | 50 | one blank line | 50 |
+| `sed` | 3545 | 3546 | 51 | 50 | one blank line | 50 |
+| `coex` | 3135 | 3136 | 47 | 46 | one blank line | 46 |
+| `bridge` | 3588 | 3590 | 52 | 50 | + `# CONFIG_ANT_DONGLE_MATTER_MAP is not set` | 51 |
+
+Compared as *sets* of lines, five arms differ by one blank line and nothing else.
+**No symbol changed value; no symbol was added or removed except
+`ANT_DONGLE_MATTER_MAP` on `bridge`**, which is a comment line predicted by the
+`if RADIANT_BRIDGE` wrap. `# CONFIG_CHIP is not set` is present in all six, which
+is what makes that sentence mean something.
+---
+
+## The image gate measurement
+
+Lines 836-907 of `docs/matter-bringup.md` at a6f18c68.
+
+`plain`, `gate`, `med`, `sed`, `coex`: **allocated sections byte-identical and
+the defined-symbol set identical**, base against head, on
+`arm-zephyr-eabi-size -A` and `arm-zephyr-eabi-nm --defined-only`. Only
+`.debug_line` and `.debug_str` differ, by ~250-550 B, because the baseline
+worktree lives at a longer filesystem path than the repository and
+`-fmacro-prefix-map` does not reach debug info — the same allocated-sections-only
+rule the `zero-cost` CI job argues for.
+
+**`bridge` was not**, because the seven new profile/adapter sources were added
+inside `if(CONFIG_RADIANT_BRIDGE)` and `bridge.conf` is the one existing arm that
+sets it:
+
+| | base | head | delta | **after the fix** | residual |
+|---|---:|---:|---:|---:|---:|
+| FLASH | 307 496 B (19.70 %) | 310 060 B (19.87 %) | +2 564 | **307 608 B** | **+112 B** |
+| RAM | 185 672 B (70.83 %) | 187 144 B (71.39 %) | +1 472 | **186 184 B** | **+512 B** |
+| `text` | 280 444 | 282 628 | +2 184 | **280 540** | **+96** |
+| `rodata` | 19 808 | 20 196 | +388 | **19 824** | **+16** |
+| `bss` | 78 882 | 80 356 | +1 474 | **79 394** | **+512** |
+| defined symbols | 5 993 | 6 014 | +22, −1 | **5 992** | **−1** |
+
+The fix: those sources are gated on a Kconfig symbol of their own,
+**`ANT_DONGLE_PROFILES_EXTRA`, `default n` and `default y if ANT_DONGLE_MATTER`**
+— the same treatment `ANT_DONGLE_MATTER_MAP` already had, beside it inside
+`if RADIANT_BRIDGE`. `matter.conf` needed no line: the
+`default y if ANT_DONGLE_MATTER` is the whole mechanism, and an explicit `=y`
+would only be a second place to keep in step. `CMakeLists.txt` puts the seven
+sources and the `radiant/src/profiles` include directory behind the new symbol
+while `radiant_bridge.c`, `radiant_binding.c`, `radiant_hr_adapter.c`,
+`radiant_rules.c`, `radiant_liveness.c` and `src/bridge_pump.c` stay under
+`CONFIG_RADIANT_BRIDGE`; `src/rx_tap.c` puts the three extra adapter arrays,
+their init calls, the Table 4-1 common-page path and the `0x0B`/`0x11`/`0x19`
+dispatch arms behind `#ifdef`, so with the symbol off it is the `0x78`-only tap
+it was before.
+
+**In `src/self_channels.c` the off path is the original code verbatim, not a
+one-row table.** A single-row table with a modulo-1 rotation reads better and
+does *not* restore the old image: it still emits `self_profiles[]`, `self_row[]`
+and `configure_and_open()`, still makes the per-row
+`radiant_ant_channel_search_timeout_set()` call the original never made, and still
+carries the profile-naming log strings in `.rodata`. Byte-identity was the
+requirement, so the guard is one `#ifdef` around the table and the open/retune
+helpers plus two more inside `self_thread_fn()`.
+
+Every other allocated section — `.ARM.exidx`, `initlevel`, `device_area`,
+`_static_thread_data_area`, all seven `*_driver_api_area`s,
+`net_socket_register_area`, `log_const_area`, `log_backend_area`, `tbss`,
+`radiant_sink_area`, `.last_section`, `noinit` — is byte-identical.
+
+**The residual +112 B / −1 symbol is not this fix**, and per-object
+`arm-zephyr-eabi-size` says so directly:
+
+| object | base `text` | head `text` | `bss` | why |
+|---|---:|---:|---|---|
+| `self_channels.c.obj` | 1708 | **1708** | 1692 → **1692** | **identical** |
+| `rx_tap.c.obj` | 215 | 223 (+8) | 132 → 196 (+64) | `struct radiant_hr_adapter` grew |
+| `radiant_rules.c.obj` | 751 | 835 (+84) | 640 → 1088 (+448) | the file was rewritten |
+| `radiant_hr_adapter.c.obj` | 204 | 212 (+8) | 0 → 0 | the running-total fix |
+| `mqtt_sink.c.obj` | 3192 | 3208 (+16) | 3350 → 3350 | an 18-line diff |
+
+Everything else in `app.dir` is byte-identical on all three columns. 116 B of
+object growth against 112 B in the image is the linker's alignment, and
+448 + 64 = 512 accounts for the RAM delta exactly. All three causes are in files
+outside the gated CMake list: `radiant_hr_adapter` publishing a running total for
+`RADIANT_HR_FIELD_BEAT_COUNT` instead of a per-message delta needed a
+`uint64_t acc_beats`, taking the struct from 16 B to 24 B and `rx_tap.c`'s
+`hr_adapters[RADIANT_BINDING_MAX]` array from 0x80 to 0xC0 (the +4 B in each of
+`ant_bridge_channel_bind()` and `ant_dongle_rx_tap()` is the index scaling
+changing from a shift by 16 to a multiply by 24); and `radiant_rules.c`'s rewrite
+dropped its static helper `dwell_update`, which is the `−1`. **Byte-identity is
+therefore reachable for the gated work and was reached**; 0.036 % of flash and
+0.20 % of RAM remain, fully attributed, none of it changing what the radio does.
