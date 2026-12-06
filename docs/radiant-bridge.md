@@ -145,8 +145,8 @@ numbers Matter can carry are already in tier 1.
 The activity outputs are **correct by construction** — they ask only whether an
 accumulator is advancing, so they need no calibration and cannot be wrong about
 a stranger — and *equipment in use* is the machine's own report. The zone
-outputs use a standard-human prior that personalises itself if storage allows. Section 6 is the whole of it, and section 8.1 is the endpoint
-model.
+outputs use a standard-human prior that personalises itself if storage
+allows. Section 6 is the whole of it, and section 8.1 is the endpoint model.
 
 [`decisions.md#adr-0010`](decisions.md#adr-0010) makes MQTT normative **for
 values** and Matter normative **for first run**. "Normative for values" is a
@@ -509,9 +509,9 @@ and `CONFIG_RADIANT_BRIDGE_HR_REST_PRIOR`, default 65). A single-user home
 sets them to the rider's own numbers and sets
 `CONFIG_RADIANT_BRIDGE_HR_PROFILES=0`; a shared gym keeps the population prior
 and lets 6.3 personalise each strap, because one fixed pair of numbers cannot
-be right for every member. Zone 3 was added (field id 5, after the equipment
-output, because ids are stable) because "zone 2 or above" alone could not
-drive a second fan speed.
+be right for every member. Zone 3 exists because "zone 2 or above" alone
+cannot drive a second fan speed; it is field id 5, after the equipment output,
+because ids are stable.
 
 `hysteresis` and `dwell_s` still apply and are not polish: a 4 Hz stream
 crossing a bare threshold produces a boolean that chatters several times a
@@ -519,8 +519,8 @@ second, and a Matter report or an MQTT publish per chatter is how a bridge
 becomes the noisiest device on the network.
 
 **There is no confidence gate.** Withholding the personalised thresholds until
-an observation count clears a floor is not worth the state or the branch: the prior alone already separates heavy work from
-rest, so a half-converged posterior is never worse than the thing it replaces,
+an observation count clears a floor is not worth the state or the branch: the
+prior alone already separates heavy work from rest, so a half-converged posterior is never worse than the thing it replaces,
 and the failure mode a gate would prevent — a wrong threshold flipping a
 boolean — is already handled by hysteresis and dwell.
 
@@ -580,7 +580,7 @@ storage is a graceful degradation rather than an error.
 1 Hz samples and `N0 = CONFIG_RADIANT_BRIDGE_HR_PRIOR_WEIGHT_S` (default 1800:
 half an hour of wear weighs as much as the population prior). That is the
 formula above with the variance ratio expressed as a count, in integer
-arithmetic. Two additions the design did not have: the blended estimates are
+arithmetic. Two additions beyond the design: the blended estimates are
 clamped to HR_max 140–220 and HR_rest 35–100, which alone guarantees HRR ≥ 40,
 so a strap that misreads for days cannot invert or collapse the zones; and
 readings outside 30–219 bpm are dropped rather than clamped into an end bin.
@@ -893,8 +893,8 @@ measured only in the role that schedules its own windows would be measuring the
 mitigation rather than the problem. Record both numbers.
 
 Read it against the characterised floor rather than against zero — this bench's
-real ANT loss floor is ~0.4 %, and half of an earlier "1 %" turned out to be the
-tool. [`testing.md`](testing.md) is normative for how to read the number; the
+real ANT loss floor is ~0.4 %, and a figure read without the right method can
+be half instrument. [`testing.md`](testing.md) is normative for how to read the number; the
 trap it documents is the one this gate would otherwise walk into.
 
 The gate is a Tier 2 A/B and it is cheap. Re-run it on any image that changes
@@ -906,19 +906,19 @@ what shares the radio.
 |---|---|---|
 | ANT+ loss beside an attached, transmitting OpenThread **MED** (`thread.conf`) | nRF54L15 DK, one tracked sensor, 240 s per arm | 0.09 % against a 0.30 % control: **PASS**, −0.21 pp ([baseline](../archive/benchmarks/2026-08-13-radiant-coex-thread-med-fixed.json)) |
 | The same, **SED** (`thread_sed.conf`) | the same | 0.30 % against 0.30 %: **PASS**, 0.00 pp ([baseline](../archive/benchmarks/2026-08-13-radiant-coex-thread-sed-fixed.json)) |
-| What those arms cost Thread | the same arms' consoles | ≥ 99.8 % of sends inside 128 µs, worst 431 µs, no CCA failures, aborts or busy returns; 4 of 970 (MED) and 16 of 986 (SED) gate requests blocked |
+| What those arms cost Thread | the same arms' consoles | ≥ 99.3 % of sends inside 128 µs (MED 99.9 %, SED 99.3 %), worst 431 µs, no CCA failures, aborts or busy returns; 4 of 970 (MED) and 16 of 986 (SED) gate requests blocked |
 | **Matter attached, idle** | nRF54L15 DK, bench Matter image, one tracked 4 Hz master, 2 × 150 s per leg, ANT-only / Matter / ANT-only | the same as the ANT-only image (7/1197 against 17/2398); no scheduler denials |
-| **Matter attached, live subscription** | the same | about +0.46 pp loss (14/1198) through about 20 denied slots per leg against 0–2; jitter and RSSI unchanged ([record](../archive/benchmarks/2026-12-05-matter-coex/README.md)) |
+| **Matter attached, live subscription** | the same | about +0.46 pp loss (14/1198), not significant on loss alone (z = 1.4, p = 0.16), through about 20 denied slots per leg against 0–2; jitter and RSSI unchanged ([record](../archive/benchmarks/2026-12-05-matter-coex/README.md)) |
 | 802.15.4 frame loss caused by ANT (the reverse direction, `apps/coex154`) | nRF54L15 DK beside an nRF5340 DK generator, 8 masters, offsets spread | 21.8 % of 127-byte frames and 10.5 % of 40-byte ones; 16.9 pp and 8.6 pp above an arbiter with no ANT channels |
 
-The first three rows and the last are recorded in full, with the five defects
-that stood between a failing first sitting and the pass, in
+The first three rows and the last are recorded in full, with the failing first
+sitting and the five defects behind it, in
 [`evidence/bridge/coexistence.md`](evidence/bridge/coexistence.md) (old sections
 7.3c and 7.4.1 to 7.4.3).
 
 What bounds them:
 
-- **The Thread arms describe images that are no longer built.** They predate the
+- **The Thread arms ran on images that are no longer built.** They predate the
   pinned self channels of §10.1b and the present `bridge.conf`. Re-measure on
   the current images before concluding anything new from them.
 - **Their transmitter is one `baseline.schema.json` refuses**:
@@ -935,10 +935,10 @@ What bounds them:
 - **Matter: commissioning, and a subscription carrying changing measurements,
   are not measured.** The subscription leg carried reachability, keep-alives
   and an OnOff attribute, nothing changing.
-- **The reverse-direction figures are live readings.** The raw consoles were
-  not kept, and they were taken before the fixed-class end margin (750 µs,
-  `END_MARGIN_FIXED_US` in `radiant_radio_nrf_gate_mpsl.c`) shrank every
-  tracked and transmit reservation. Re-take them before quoting them anywhere
+- **The reverse-direction figures are live readings.** No raw consoles exist
+  for them, and they predate the fixed-class end margin (750 µs,
+  `END_MARGIN_FIXED_US` in `radiant_radio_nrf_gate_mpsl.c`), which makes every
+  tracked and transmit reservation smaller. Re-take them before quoting them anywhere
   load-bearing. The bunched-offsets arm was confounded, so §7.3a's "clustering
   is guaranteed" is untested.
 - **Long sweep and ED windows can lose their routing** to the 802.15.4 driver's
@@ -1140,7 +1140,7 @@ twice, the second time no more than 600 s after the first (a longer gap starts
 the count again). ANT+ requires a common page at least once every 121
 messages, about 30 s on a 4 Hz channel and 240 s on a 0.5 Hz one, so a real
 page-84 sensor appears on its second page 84, and a main-page field such as a
-Tempe temperature one message later than before. A stale sample never creates
+temperature field on its second message. A stale sample never creates
 or counts. Derived occupancy outputs are exempt: `radiant_rules.c` announces
 each one exactly once, and the rules engine filters its own inputs. **The
 limit:** this stops a one-off frame — noise, a stray from a sensor sharing the
@@ -1153,8 +1153,8 @@ trainer with provenance (`docs/radiant-security.md` section 12) is bridged
 like any other: the bridge is a receiver, it neither verifies nor forwards the
 `0xF5`/`0xF6` provenance pages, and nothing on the Matter or MQTT plane
 (an occupancy endpoint, the energy accumulator behind "Bike in use", a
-published power reading) is verified power. Verification needs the race server's session through a relay
-(section 12.4), which a bridge is not.
+published power reading) is verified power. Verification needs the race
+server's session through a relay (section 12.4), which a bridge is not.
 
 **The endpoint set is not hardcoded per binding kind** ("a heart-rate binding
 instantiates 1, 3 and 4; a power meter instantiates 2", with endpoint numbers as
@@ -1190,8 +1190,8 @@ of the true pressure. Both are below.
 **The one trap is that temperature is the only row with an offset.** The
 vocabulary's canonical unit is kelvin and Matter wants 0.01 °C, so the
 conversion is `K x 100 - 27315` — a scale *and* a shift. Every other type in the
-vocabulary is a pure decimal scale, which is why `exp` alone was sufficient
-everywhere until now, and why a map struct with `mul`/`div` but no `offset`
+vocabulary is a pure decimal scale, which is why `exp` alone is sufficient
+everywhere else, and why a map struct with `mul`/`div` but no `offset`
 would look complete and ship a 273.15 K error on exactly one row.
 `radiant-telemetry.md` section 7's worked example already states the arithmetic;
 the map has to be able to express it.
@@ -1201,8 +1201,8 @@ the map has to be able to express it.
 | Source | Status |
 |---|---|
 | A RadiANT `0x60` node whose descriptor announces `0x10`, `0x11` or `0x12` | **Free by construction.** The descriptor names the type, the bus carries it, the table maps it. No adapter, no per-profile code |
-| ANT+ Environment `0x19` | **Implemented** — `radiant_profile_env.c` + `radiant_env_adapter.c`, temperature ; `device-profiles.md` §3.7 |
-| ANT+ common page 84 | **Implemented** — `radiant_profile_common_decode_84()` + `radiant_common_adapter.c`. `device-profiles.md` §3.4. This is the "any device type" path and it is now the *widest* of the three, not the weakest |
+| ANT+ Environment `0x19` | **Implemented** — `radiant_profile_env.c` + `radiant_env_adapter.c`, temperature; `device-profiles.md` §3.7 |
+| ANT+ common page 84 | **Implemented** — `radiant_profile_common_decode_84()` + `radiant_common_adapter.c`. `device-profiles.md` §3.4. This is the "any device type" path, and the *widest* of the three |
 
 All three are derived from primary documents. **What they differ in is bench
 exposure.** No ANT+ environmental sensor is on this bench, so the two ANT rows
@@ -1229,8 +1229,8 @@ it.
 **Endpoint budget.** Section 5 sizes the binding table against the Matter
 endpoint count and the coexistence budget together, and the environmental rows
 are what push on it. They push gently: an environment binding is one or two
-endpoints, against three for a heart-rate binding, so the worst case per binding
-does not move. Battery no longer costs an endpoint at all. **The worst case
+endpoints, against four for a heart-rate binding, so the worst case per binding
+does not move. Battery costs no endpoint at all. **The worst case
 still does not close**, and that is accepted rather than unnoticed:
 `RADIANT_BINDING_MAX` is 8 and one heart-rate binding alone announces four
 derived booleans, against `RADIANT_MATTER_MAX_ENDPOINTS` 16 — a number that is
@@ -1827,7 +1827,7 @@ discovery, then one channel per paired sensor, **pinned to its device number**
 with search timeout `0xFF` (infinite). After a dropout Zwift does nothing at
 all — the pinned channel simply keeps searching for that one sensor.
 
-The self channels now work the same way. Every decision is a pure function in
+The self channels work the same way. Every decision is a pure function in
 `radiant/src/bridge/radiant_self_policy.c`, tested in
 `radiant/tests/src/test_self_policy.c`; `apps/dongle_thread/src/self_channels.c`
 keeps only the `radiant_ant_*` calls.
@@ -1878,8 +1878,7 @@ keeps only the `radiant_ant_*` calls.
   them. On the bench the reply reads 6.
   The reset race itself is left as designed: the self channels take theirs
   back on the first 1 s poll after the reset (measured 1.4–2.0 s), and a
-  host that ignores
-  CAPABILITIES and assigns 6 or 7 in that gap wins it and the bridge releases
+  host that ignores CAPABILITIES and assigns 6 or 7 in that gap wins it and the bridge releases
   the binding ("taken by the host after its reset"; or, if the host's assign
   lands between the poll's status read and its own assign, "the host assigned
   it first" and the release on the next poll), while one that assigns later
