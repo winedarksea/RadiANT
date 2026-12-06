@@ -5,9 +5,9 @@ Checked by: `scripts/check_links.py` for the links. The thresholds are
 named here is a tracked file. Nothing runs these procedures for you: each one
 needs a person at the bench.
 
-Read `tools/ab_gates.toml`'s header first. It carries the measurement
-discipline, and four conclusions that were reached and then overturned in one
-afternoon. Starting from those saves repeating them.
+Read [`tools/ab_gates.toml`](../tools/ab_gates.toml)'s header first. It
+carries the measurement discipline and the conclusions this bench has already
+overturned, so they are not reached again.
 
 Records of past sittings are in [`evidence/bench/`](evidence/bench/) and
 `archive/benchmarks/`. The treadmill's own on-air checks are in
@@ -50,15 +50,16 @@ hears the same master in the same window, and only the gap between a receiver
 and the control counts (`tools/ant_compare.py` below, or a control receiver
 beside the DUT as the power gates do).
 
-Two warnings that nearly caught the last person:
+Two warnings, both shown by the repeats in the
+[2026-08-15 record](evidence/bench/2026-08-15-sittings.md):
 
-- **Three points can show a trend that does not exist.** The first three of
-  those readings fell monotonically and read exactly like a warm-up settling
-  on a usable floor. The next two went back up.
-- **Do not pick the passing pair.** Consecutive deltas were 0.85, 0.43, 1.96
-  and 0.17 pp. The last passes the gate by luck. Choosing it is the same act
-  as moving the threshold, which is the failure `ab_gates.toml` exists to
-  prevent. A1 and A2 are chosen *before* they are read.
+- **Three points can show a trend that does not exist.** Readings that fall
+  three times in a row look exactly like a warm-up settling on a usable floor,
+  and the next ones can go back up.
+- **Do not pick the passing pair.** In a series of repeats, one consecutive
+  delta can pass the gate by luck. Choosing it is the same act as moving the
+  threshold, which is the failure `ab_gates.toml` exists to prevent. A1 and A2
+  are chosen *before* they are read.
 
 ---
 
@@ -145,11 +146,13 @@ throughout."* Tier 1 and Tier 2 are necessary and not sufficient.
 take effect throughout. Keep a USB capture; how to read one is in
 [`testing.md`](testing.md), "Interpreting Zwift USB captures".
 
-It passed on 2026-08-20, which made `core` the release default
-([ADR 0001](decisions/0001-backend-selection-and-release-default.md#switchover-2026-08-20)),
-and again on 2026-11-17 for FE-C
-([evidence](evidence/zwift-fec-validation.md)). Re-run it before changing the
-release default and after any change to FE-C control or the channel scheduler.
+The release default is decided in
+[ADR 0001](decisions/0001-backend-selection-and-release-default.md), and this
+ride is its acceptance condition. The passing rides are recorded in
+[its Switchover section](decisions/0001-backend-selection-and-release-default.md#switchover-2026-08-20)
+and, for FE-C, in [`zwift-fec-validation.md`](evidence/zwift-fec-validation.md).
+Re-run it before changing the release default and after any change to FE-C
+control or the channel scheduler.
 The nRF52840 Dongle is a release artifact too: before shipping a release,
 confirm at minimum that its DFU image enumerates and pairs.
 
@@ -239,10 +242,10 @@ Traps this tool already handles, so don't work around them by hand:
   frame whole, and any reply can land on a short read's expiry.
   `tools/ant_reset_loop.py` measures this.
 - **A RadiANT ant_sim master runs at the part's maximum.** It never sets
-  power, so it transmits at +8 dBm on the 54L15 and +5 dBm on CC26xx. Runs
-  before 2026-11-07 had +4 dBm on both, so their signal figures from a 54L15
-  master are not comparable with later ones. An explicit level 3 is a true
-  0 dBm.
+  power, so it transmits at +8 dBm on the 54L15 and +5 dBm on CC26xx. Signal
+  figures from a 54L15 master taken before that maximum rose from +4 dBm
+  ([record](../archive/benchmarks/2026-11-07-reset-and-power/README.md)) are
+  not comparable with later ones. An explicit level 3 is a true 0 dBm.
 - **The fine ladder sends every rung as a raw register value**, named levels
   included, so no bridge level mapping can move a rung. (Sent as LVL_4, its
   +4 rung would now measure +8.) The levels ladder still sends named levels,
@@ -309,8 +312,11 @@ Caveats:
   the total high.
 - **The probe is attached while it samples** (DHCSR `C_DEBUGEN` reads 1). A
   debug session can hold clocks or power domains that the target would release
-  on its own. On a build that releases the HFXO (`CONFIG_RADIANT_NRF_LOW_POWER`),
-  compare the sampled duty with the struct's `hfxo_req_us` before trusting
+  on its own. In the default build that changes nothing, because the stack
+  holds the HFXO from radio init until reset
+  (`CONFIG_RADIANT_NRF_LOW_POWER` has no default, so it is off unless a
+  fragment such as `lowpower.conf` turns it on). On a build that releases the
+  HFXO, compare the sampled duty with the struct's `hfxo_req_us` before trusting
   either, and leave a span unattached: at Gate G1 the unattached span read the
   same as the attached one, so the probe did not hold the crystal. The probe
   does *not* force CONSTLAT on: an MPSL image reads 0/200 with it attached.
@@ -369,4 +375,4 @@ ESTIMATES, not currents.
 | A4 | nRF54L15 DK, MPSL, `CONFIG_RADIANT_NRF54L_MPSL_CONSTLAT_HOLD` | `n` covers MPSL's timeslots (above) | [A4](evidence/bench/2026-11-18-power-gates.md#mpsl-builds-constlat-does-not-stay-on), `archive/benchmarks/2026-11-18-a4-constlat/` |
 | GC1 | CC2652 LaunchXL, `hr_transmitter` with `power_diag.conf` | the RF core powers up once per slot and is on 1.7–1.8 % of the time; no fold back-steps; ~1028 µA known parts, dominated by the idle floor and the UART row | [GC1](evidence/bench/2026-11-18-power-gates.md#ti-cc2652-power-diag-gc1-2026-11-18), `archive/benchmarks/2026-11-18-power-gc1/` |
 | C2 | CC2652 LaunchXL, `CONFIG_RADIANT_CC26XX_XOSC_HF_RELEASE` | PASS: at most one 31 µs tick per power-up; the saving is unpriced (no XOSC_HF datasheet current) | [C2](evidence/bench/2026-11-18-power-gates.md#ti-xosc_hf-release-c2-gate-2026-11-18), `archive/benchmarks/2026-11-18-power-c2/` |
-| G1 | nRF54L15 DK, `CONFIG_RADIANT_NRF_LOW_POWER` | ~811 → ~36–41 µA; PASS with an accepted TI-only receiver excess after the re-judge | [G1](evidence/bench/2026-11-18-power-gates.md#nrf54l15-hfxotimebase-release-gate-g1-2026-11-18), `archive/benchmarks/2026-11-18-power-g1/`, `archive/benchmarks/2026-11-19-power-g1-rejudge/` |
+| G1 | nRF54L15 DK, `CONFIG_RADIANT_NRF_LOW_POWER` | ~811 → ~36–41 µA; PASS, with a TI-only receiver excess the owner accepted ([re-judge record](../archive/benchmarks/2026-11-19-power-g1-rejudge/README.md)) | [G1](evidence/bench/2026-11-18-power-gates.md#nrf54l15-hfxotimebase-release-gate-g1-2026-11-18), `archive/benchmarks/2026-11-18-power-g1/`, `archive/benchmarks/2026-11-19-power-g1-rejudge/` |
