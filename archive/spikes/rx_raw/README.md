@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Spike A - `rx_raw`
 
-Checked by: `docs/spike-a-results.md`, which records what this program actually
+Checked by: `docs/evidence/spike-a-results.md`, which records what this program actually
 printed on the bench. If the two disagree, the capture is right and the prose is
 stale.
 
@@ -92,7 +92,7 @@ length field.
 > **"The length byte" above is history, and the answer is in.** Byte 3 is a
 > control byte of six independent fields, and its low bits are not a length:
 > `0x0A` reads 10 there and `0xA2` reads 2, both with an eight-byte payload. See
-> `docs/spike-b-results.md`. Phase B's `CRCINC=1, LFLEN=8` configuration
+> `docs/evidence/spike-b-results.md`. Phase B's `CRCINC=1, LFLEN=8` configuration
 > works and is kept in the record because it did — but it is a **broadcast-only
 > receiver**, and `PCNF0 = 0, STATLEN = 10` is the required form for receive and
 > transmit alike. Read this file as the question Spike A asked, not as the
@@ -151,7 +151,7 @@ broken CRC implementation cannot masquerade as a broken radio.
 
 ## Captures
 
-The raw COM7 logs the results in `docs/spike-a-results.md` were read from live
+The raw COM7 logs the results in `docs/evidence/spike-a-results.md` were read from live
 in `archive/captures/radio/2026-08-09-nrf54l15-run{1,2}.log`, each with a header
 explaining what it is. They moved there because they are what
 `docs/preservation.md` calls the safest and highest-value artifact class - our

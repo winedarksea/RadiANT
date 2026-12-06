@@ -3,7 +3,7 @@
  *
  * Provenance: original clean-room work. Written against radiant_sched.h,
  * radiant_radio_hal.h, fake_radio.h and the measurements in
- * docs/spike-a-results.md and docs/spike-b-results.md. Nothing here
+ * docs/evidence/spike-a-results.md and docs/evidence/spike-b-results.md. Nothing here
  * derives from sdk-ant, libant.a, or any ANT+ profile document.
  *
  * Tests for the radio schedule. radiant_sched.c is pure logic over
@@ -1814,7 +1814,7 @@ ZTEST(radiant_sched, test_a_window_is_truncated_to_clear_a_transmit_deadline)
  * A reply that falls due inside an armed window takes the radio. This is the
  * turnaround, the tightest deadline in the link layer: a tracking channel
  * that hears acknowledged data owes a full 8-byte reply ~1.55 ms later
- * (docs/spike-b-results.md). The request arrives from inside the
+ * (docs/evidence/spike-b-results.md). The request arrives from inside the
  * receive callback of the still-armed window, so only preemption can serve
  * it, and it also produces an ABORTED terminal (with no fault injection),
  * delivered nested inside the abort, that the scheduler must recognise as the
@@ -3611,7 +3611,7 @@ ZTEST(radiant_sched, test_malformed_requests_are_rejected_at_the_door)
  *
  * The fake radio has no grant, extension or session model, so these fold what
  * the SCHEDULER asks for: the scan's arms against the tracked period. Every
- * candidate in docs/adr18-eval/ asserts its prediction through them.
+ * candidate in docs/evidence/adr18-eval/ asserts its prediction through them.
  * ---------------------------------------------------------------------------
  */
 
@@ -3973,7 +3973,7 @@ ZTEST(radiant_sched, test_r1_two_tracked_channels_inside_the_lead_today)
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
 /* ---------------------------------------------------------------------------
  * ADR 0018 candidate (d2): a booking backend (a second MPSL session).
- * docs/adr18-eval/d2.md.
+ * docs/evidence/adr18-eval/d2.md.
  *
  * The fake models the booking (fake_radio_book_*): two request slots, a
  * booked arm at the in-grant lead, an elastic arm at the elastic lead, and

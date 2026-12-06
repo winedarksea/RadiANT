@@ -22,7 +22,7 @@
  *
  * Not Garmin-protocol-compatible and no running dynamics - this is the standard
  * SIG service only (not Garmin's proprietary Multi-Link/GFDI). See
- * docs/ble-running-dynamics-notes.md.
+ * docs/evidence/notes/ble-running-dynamics-notes.md.
  */
 int hrm_ble_start(uint16_t devnum, uint32_t serial);
 

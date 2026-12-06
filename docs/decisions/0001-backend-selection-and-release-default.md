@@ -34,7 +34,7 @@ and power channels only: no FE-C channel and no acknowledged data. So the pass
 above is the owner's account of the ride, not a recorded measurement. The first
 Zwift acceptance with a capture is `captures/zwift-20261117-192749.pcap`
 (2026-11-17, PASS: no resistance command lost to a reacquire; see
-[zwift-fec-validation.md](../zwift-fec-validation.md)). The switchover decision
+[zwift-fec-validation.md](../evidence/zwift-fec-validation.md)). The switchover decision
 stands either way.
 
 What changed in the tree, all of it consequences of that one decision:

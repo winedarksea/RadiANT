@@ -4,7 +4,7 @@
  *
  * Provenance: clean-room, from docs/ant-radio-link.md (search packet config,
  * BALEN < 4 packing rule, 32-set sweep, refutation of preamble-as-address),
- * docs/spike-a-results.md and docs/spike-b-results.md (3-byte matcher noise
+ * docs/evidence/spike-a-results.md and docs/evidence/spike-b-results.md (3-byte matcher noise
  * floor, RXMATCH recovery of devnum_lo, eight logical addresses in one
  * window), radiant_radio_hal.h, radiant_frame.h, and the free ANT Message
  * Protocol and Usage Rev 5.1 (D00000652) for the wildcard channel-ID

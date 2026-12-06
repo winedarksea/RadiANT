@@ -1,25 +1,25 @@
 # 0021 — On MPSL, tracked slots are booked a period ahead in a second session
 
 - **Status:** Accepted as the design to build. Decisions 1-4 are built on
-  `wip/adr18-impl` ([Stage A report](../adr18-eval/phase-3a.md)). The scan tail
+  `wip/adr18-impl` ([Stage A report](../evidence/adr18-eval/phase-3a.md)). The scan tail
   (decision 5) is untested and conditional. Stage B
-  ([report](../adr18-eval/phase-3b.md)) built decision 5 and keeps it, and found R1
+  ([report](../evidence/adr18-eval/phase-3b.md)) built decision 5 and keeps it, and found R1
   pairs under ~6 ms still lost, now on both channels. Stage C
-  ([report](../adr18-eval/phase-3c.md)) fixed that: both slots kept at 5 ms.
+  ([report](../evidence/adr18-eval/phase-3c.md)) fixed that: both slots kept at 5 ms.
 - **Date:** 2026-11-10
 - **Resolves:** [0018](0018-search-listens-through-the-arm-lead.md)
 - **Builds on:** [0013](0013-sweep-is-the-elastic-consumer.md) (tracked slots
   are inviolate), [0016](0016-merge-reach-is-the-arm-lead.md)
-- **Evidence:** [evaluation](../adr18-eval/summary.md),
-  [(d2) report](../adr18-eval/d2.md), [(a) report](../adr18-eval/a.md),
-  [Phase 0c facts](../adr18-eval/phase-0c.md)
+- **Evidence:** [evaluation](../evidence/adr18-eval/summary.md),
+  [(d2) report](../evidence/adr18-eval/d2.md), [(a) report](../evidence/adr18-eval/a.md),
+  [Phase 0c facts](../evidence/adr18-eval/phase-0c.md)
 
 > **Provenance.** Clean-room. Written from this project's source, its own bench
 > measurements and nrfxlib's public `mpsl_timeslot.h`. See
 > [0002](0002-clean-room-policy.md).
 
 > **Corrections, 2026-11-10, from the Stage A bench
-> ([phase-3a.md](../adr18-eval/phase-3a.md)).** The text below is left as first
+> ([phase-3a.md](../evidence/adr18-eval/phase-3a.md)).** The text below is left as first
 > written, so read it with these:
 >
 > - **Decision 4's figure is wrong.** Thread did not refuse "only about 2 %" at
@@ -52,7 +52,7 @@
 >   one 10 ms first bite.
 
 > **Corrections, 2026-11-11, from the Stage B bench
-> ([phase-3b.md](../adr18-eval/phase-3b.md)).**
+> ([phase-3b.md](../evidence/adr18-eval/phase-3b.md)).**
 >
 > - **"Two sessions fix R1 pairs" holds from about 12 ms to the lead, not below about
 >   6 ms.** Each booking holds its window plus the 4150 us reply reserve and margins,
@@ -79,7 +79,7 @@
 >   the scan is 69 % deaf.
 
 > **Corrections, 2026-11-11, from Stage C
-> ([phase-3c.md](../adr18-eval/phase-3c.md)).** These replace the first Stage B
+> ([phase-3c.md](../evidence/adr18-eval/phase-3c.md)).** These replace the first Stage B
 > bullet above.
 >
 > - **R1 below ~6.6 ms had two causes, and both are fixed.** Two tracked requests
@@ -105,7 +105,7 @@
 >   joiner, never the earlier slot.
 
 > **Corrections, 2026-11-11, from the phase 4 review
-> ([phase-4-fix.md](../adr18-eval/phase-4-fix.md)).** These amend the Stage C
+> ([phase-4-fix.md](../evidence/adr18-eval/phase-4-fix.md)).** These amend the Stage C
 > bullets above.
 >
 > - **"Both slots kept" was true; "booked" was not.** With no scan running, the

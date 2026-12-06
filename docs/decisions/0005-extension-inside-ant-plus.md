@@ -34,7 +34,7 @@ ADR records — that RadiANT extensions live on ANT+ network `A6 C5`, RF channel
 57, rather than on a network of their own — is untouched.
 
 **Why.** This ADR was written on the reading that byte 3 of an ANT frame is a
-length: `0x0A` = 8 payload + 2 CRC. `docs/spike-b-results.md` measured
+length: `0x0A` = 8 payload + 2 CRC. `docs/evidence/spike-b-results.md` measured
 that reading false. **Byte 3 is a control byte of six independent fields, and
 its low bits are not a length either** — `0x0A` reads 10 in bits 4:0 and `0xA2`
 reads 2, and both carry an eight-byte payload, across 3,104 CRC-valid frames.

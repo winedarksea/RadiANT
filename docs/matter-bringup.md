@@ -3,7 +3,7 @@
 Reference for the `matter.conf` arm of `apps/dongle_thread` — the CHIP stack,
 Nordic's vendored bridge core, and the ANT-to-Matter glue — on
 `nrf54l15dk/nrf54l15/cpuapp` and `nrf52840dk/nrf52840`.
-`docs/matter-flash-spike.md` is the predecessor: it built NCS's Matter
+`docs/evidence/matter-flash-spike.md` is the predecessor: it built NCS's Matter
 *template* with radiant appended as a module. This is the other direction —
 this repository's own application with CHIP turned on inside it, which is the
 shipping arrangement.

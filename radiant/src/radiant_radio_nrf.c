@@ -2348,7 +2348,7 @@ static void deliver_terminal(enum radiant_radio_status st);
  *
  * Under the MPSL gate the RADIO interrupt arrives as a timeslot signal from an
  * IRQ_ZERO_LATENCY vector, above every irq_lock() and kernel spinlock (see
- * docs/p4-coexistence-bugs.md). A lock-free event ring alone is not enough:
+ * docs/evidence/p4-coexistence-bugs.md). A lock-free event ring alone is not enough:
  * radiant_op.cbs->rx() re-arms the scheduler and touches channel and API state
  * that thread context guards with k_mutex_lock(&api_lock), and a mutex cannot
  * exclude a zero-latency interrupt. Measured: lockups with the timeslot session

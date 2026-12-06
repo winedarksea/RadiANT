@@ -532,7 +532,7 @@ config RADIANT_NRF54L_MPSL_CONSTLAT_HOLD
 # every irq_lock() and spinlock, so no kernel API may be called from it. The
 # trampoline turns "call the kernel" into "pend an ordinary interrupt", which a
 # zero-latency context can do with one register write. See
-# radiant/include/radiant/radiant_swi.h and docs/p4-coexistence-bugs.md.
+# radiant/include/radiant/radiant_swi.h and docs/evidence/p4-coexistence-bugs.md.
 config RADIANT_SWI
 	bool
 	default y if RADIANT_BACKEND_NRF_GATE_MPSL
@@ -861,7 +861,7 @@ config RADIANT_NRF_LOW_POWER
 	  be kept each period. Only LF compare events anchor the TIMER;
 	  a GRTC capture triggered while the CPU sleeps reads a stale
 	  counter and is never used (spike B1,
-	  docs/spike-lp-clock-results.md). Between the
+	  docs/evidence/spike-lp-clock-results.md). Between the
 	  edges now = max(last value, anchor + exact LF-to-us conversion),
 	  with the sub-microsecond fraction carried so that conversions never
 	  add up to drift (src/radiant_radio_nrf_lp.h). Over a gap the
@@ -939,7 +939,7 @@ config RADIANT_NRF_LP_HFXO_STARTUP_US
 	int "HFXO start-up time the low-power wake allows for, us"
 	depends on RADIANT_NRF_LOW_POWER && !RADIANT_BACKEND_NRF_GATE_MPSL
 	range 100 10000
-	# Spike B1 S4 (docs/spike-lp-clock-results.md), request -> callback,
+	# Spike B1 S4 (docs/evidence/spike-lp-clock-results.md), request -> callback,
 	# 1000 samples per CONSTLAT mode, HFXO off before each: nRF54L15 DK
 	# p99.9 679-680 us, max 680 (CONSTLAT no effect) -> 800; Pro Micro
 	# nRF52840 clone p99.9 379-405 us, max 418 -> 500. Only those two SoCs
@@ -1165,7 +1165,7 @@ config RADIANT_NRF_LP_STATS
 # session while the scan holds the first, so the scan runs up to a small gap
 # before the tracked slot instead of a whole placement lead, and a tracked slot
 # depends on one fresh request placed with full notice and never on an
-# extension. docs/adr18-eval/d2.md.
+# extension. docs/evidence/adr18-eval/d2.md.
 config RADIANT_GATE_MPSL_D2
 	bool "ADR 0018 (d2): book committed operations in a second MPSL session"
 	# No `depends on RADIANT_BACKEND_NRF_GATE_MPSL`, for the reason
@@ -1208,7 +1208,7 @@ config RADIANT_GATE_MPSL_D2_CONTENDED_LEAD_US
 	  The notice an elastic request gets in the CONTENDED state: once the
 	  arbiter has refused a run of extensions, or a long run of requests,
 	  until it grants an extension. The knee of the bench sweep beside
-	  OpenThread (docs/adr18-eval/phase-3a.md): listening was 25 % of the
+	  OpenThread (docs/evidence/adr18-eval/phase-3a.md): listening was 25 % of the
 	  air at 16 ms against 21.5 % at 24 ms, 7.5 % at 12 ms, 2 % at 8 ms and
 	  nothing at 6 ms, attached or detached alike.
 

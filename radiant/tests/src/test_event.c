@@ -140,7 +140,7 @@ void radiant_on_message(const struct radiant_msg *msg)
  */
 
 /*
- * The frame Spike A pulled off the air (docs/spike-a-results.md), which is
+ * The frame Spike A pulled off the air (docs/evidence/spike-a-results.md), which is
  * also test_frame.c's strongest vector: a real ANT+ power meter with an
  * independently established channel ID.
  */

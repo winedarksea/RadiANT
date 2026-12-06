@@ -1359,7 +1359,7 @@ biometric data about a person.
   point and not over FE-C. `treadmill_ble_grade_provider_register()` is a named
   seam with nothing behind it; implementing the protocol would need its own ADR
   in the shape of [ADR 0002](decisions/0002-clean-room-policy.md), which is the
-  same ruling `docs/ble-running-dynamics-notes.md` already carries for the
+  same ruling `docs/evidence/notes/ble-running-dynamics-notes.md` already carries for the
   Garmin BLE path.
 - **No procedure timeout on the FTMS control point.** FTMS v1.0 §4.16.4 is
   titled "Procedure Timeout" and gives none. The commonly-assumed 30 s is not in

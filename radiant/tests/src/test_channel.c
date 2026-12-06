@@ -55,7 +55,7 @@ BUILD_ASSERT(RADIANT_CHANNEL_DRIFT_WORST_US == 25u, "drift budget moved");
  */
 
 /* The Spike A sensor, so the numbers in this file match the ones in
- * docs/spike-a-results.md and in the other suites: #14871, device type 0x0B
+ * docs/evidence/spike-a-results.md and in the other suites: #14871, device type 0x0B
  * (power), transmission type 5. */
 #define TEST_DEVNUM    0x3A17u
 #define TEST_DEVTYPE   0x0Bu

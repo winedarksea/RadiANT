@@ -396,7 +396,7 @@ the analyser also tests for.
 
 ## Readings that stand from the two-radio runs
 
-The two-radio runs (`docs/spike-b-results.md`'s original six) measured
+The two-radio runs (`docs/evidence/spike-b-results.md`'s original six) measured
 everything above and inferred two things that the three-radio runs falsified
 - both corrected in place above. Everything else those runs measured stands
 and is not repeated in full here; the numbers that are not restated

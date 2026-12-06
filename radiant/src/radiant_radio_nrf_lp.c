@@ -6,7 +6,7 @@
  *
  * Provenance: clean-room. Written from radiant_radio_nrf.c's own clock and
  * gate seam, src/radiant_radio_nrf_lp.h (the arithmetic, pass B2), the spike
- * results in docs/spike-lp-clock-results.md (pass B1), and Zephyr's public
+ * results in docs/evidence/spike-lp-clock-results.md (pass B1), and Zephyr's public
  * nrf_grtc_timer, nrf_rtc_timer, onoff and clock_control APIs, and the nrfx
  * TIMER HAL's SHUTDOWN task with the nRF52 anomaly 78 workaround nrfx's own
  * timer driver applies. Nothing derives from sdk-ant

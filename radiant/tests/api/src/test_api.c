@@ -8132,7 +8132,7 @@ ZTEST(api, test_burst_tx_refuses_rx_only_and_tx_only_channels)
 /*
  * 1.6: after an acknowledged message the master's next broadcast repeats
  * the packet it sent, not the host's stale broadcast buffer (Rev 5.1 p.109,
- * and docs/spike-b-results.md). A host broadcast write then wins again.
+ * and docs/evidence/spike-b-results.md). A host broadcast write then wins again.
  */
 ZTEST(api, test_the_master_repeats_its_last_acknowledged_payload_until_the_host_writes)
 {

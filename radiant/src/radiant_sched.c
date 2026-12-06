@@ -4,7 +4,7 @@
  *
  * Clean-room: written from radiant_radio_hal.h and radiant_sched.h against
  * tests/fake_radio.c. Bounded constants: docs/ant-radio-link.md and
- * docs/spike-b-results.md. See docs/decisions/0002-clean-room-policy.md.
+ * docs/evidence/spike-b-results.md. See docs/decisions/0002-clean-room-policy.md.
  *
  * A table of 32 slots, each holding at most one intent. pass() decides what the
  * radio does next. It runs from a radio callback's tail and from

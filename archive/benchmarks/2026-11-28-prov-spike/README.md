@@ -2,7 +2,7 @@
 
 Retired 2026-12-03 without the planned 4a bench runs. The real M1 implementation
 replaced the spike and passed bench sitting 1 on air
-([`docs/provenance-bench-results-20261201.md`](../../../docs/provenance-bench-results-20261201.md)).
+([`docs/provenance-bench-results-20261201.md`](../../../docs/evidence/provenance-bench-results-20261201.md)).
 
 * [`ride-results-20261128.md`](ride-results-20261128.md): the one spike ride that
   ran (stock receivers, 8 x 40 s, L15 DUT). Tracked.

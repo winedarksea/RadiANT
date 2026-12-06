@@ -80,7 +80,7 @@ void treadmill_ble_target_incline_changed(int32_t centi_pct);
  * service*, not over `Set Target Inclination` and not over FE-C. The protocol
  * is undocumented, and implementing it would need its own ADR in the shape of
  * docs/decisions/0002-clean-room-policy.md - which is the same ruling
- * docs/ble-running-dynamics-notes.md already carries for the Garmin BLE path.
+ * docs/evidence/notes/ble-running-dynamics-notes.md already carries for the Garmin BLE path.
  * So the seam is named, the shape is fixed, and nothing ships behind it.
  *
  * Returns 0, or -EEXIST if one is already registered (same rule as the source

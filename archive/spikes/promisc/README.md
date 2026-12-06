@@ -9,12 +9,12 @@ C:\ncs\toolchains\dcbdc366a1\opt\bin\python.exe archive\spikes\promisc\spike_b_a
     archive\captures\radio\2026-08-09-spike-b2-run{A,B,C}*.log --strict
 ```
 
-with the results in `docs/spike-b-results.md`, which covers both part 1 and
+with the results in `docs/evidence/spike-b-results.md`, which covers both part 1 and
 part 2. If the prose and the captures
 disagree, the captures are right.
 
 Provenance: clean-room. Written from `docs/ant-radio-link.md`,
-`docs/spike-a-results.md`, this repository's own `archive/spikes/rx_raw`, the
+`docs/evidence/spike-a-results.md`, this repository's own `archive/spikes/rx_raw`, the
 public Nordic MDK headers and product specifications, and Zephyr's public
 clock-control and IRQ APIs. The host script additionally uses the free *ANT
 Message Protocol and Usage Rev 5.1* for the meaning of the messages it sends.
@@ -43,7 +43,7 @@ This spike settles it. It is four programs:
 opens the channel slot", bits 2:0 constant `010`. There is **no three-bit burst
 sequence number** and acknowledged data is byte-for-byte a one-packet burst.
 
-`docs/spike-b-results.md` covers part 1 - the broadcast/acknowledged half, from
+`docs/evidence/spike-b-results.md` covers part 1 - the broadcast/acknowledged half, from
 two radios - and part 2 - the burst half, the reply frame and the turnaround,
 from three. Part 2 corrects two of part 1's inferences.
 
@@ -68,7 +68,7 @@ prints those separately rather than discarding them, under the name
 ## Running it
 
 Two boards for the part that works, three for the part that does not. See
-*The rig that could not be built* in `docs/spike-b-results.md`.
+*The rig that could not be built* in `docs/evidence/spike-b-results.md`.
 
 **Capture: the nRF54L15 DK**, which flashes unattended over J-Link.
 
