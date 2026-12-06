@@ -110,7 +110,9 @@ sync 2>/dev/null || true
 
 polls=$((EJECT_SECONDS * 2))
 while [ -f "$INFO_FILE" ] && [ "$polls" -gt 0 ]; do
-	sleep 0.5
+	# POSIX sleep takes whole seconds only. GNU and macOS accept 0.5; where
+	# it is refused, sleep 1, which only lengthens the wait.
+	sleep 0.5 2>/dev/null || sleep 1
 	polls=$((polls - 1))
 done
 
@@ -124,9 +126,10 @@ if [ -f "$INFO_FILE" ]; then
 fi
 
 if [ "$dd_rc" -ne 0 ]; then
-	echo "Volume unmounted after the copy (dd exited $dd_rc: the expected end-of-copy disconnect)."
+	echo "Volume unmounted after the copy (dd exited $dd_rc, usually the expected end-of-copy disconnect)."
 else
-	echo "Volume unmounted after the copy - the bootloader took the image and rebooted."
+	echo "Volume unmounted after the copy - the bootloader rebooted."
 fi
+echo "The unmount does not verify the image: see the header of this script."
 echo "Flashed. The board should re-enumerate as 0fcf:1009 within a few seconds."
 echo "Verify with: python tools/ant_probe.py"
