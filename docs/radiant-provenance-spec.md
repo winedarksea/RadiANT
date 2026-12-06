@@ -1789,7 +1789,7 @@ half-width `u`**, never a point.
   and goes with that evidence (a clock fault, a mapping that tightens); a
   session ended as rebooted that its current cap no longer ends is
   relabelled. Once the entrant's receipt has been served final (at a time
-  no later than the server's clock), caps no longer change (a final
+  no later than the server's clock), caps are fixed (a final
   receipt never changes, R157): a reboot proof that verifies later is
   logged and not applied. Each open in flight records the first arrival of
   every distinct opening object offered to it, the entrant keeps up to 16

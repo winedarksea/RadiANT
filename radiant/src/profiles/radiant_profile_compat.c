@@ -444,8 +444,8 @@ static bool compat_claim(uint32_t m, uint8_t *body, void *user)
 	/* Byte [1] written here and nowhere else, overriding what
 	 * encode_beacon() baked into frames 0/1: the count must match the
 	 * whole set's size in EVERY frame, or a receiver hearing only
-	 * frames 0/1 would think no window was open (see docs/radiant-
-	 * security.md section 11.5). */
+	 * frames 0/1 would think no window was open (see
+	 * docs/radiant-security-compat.md section 11.5). */
 	body[1] = (uint8_t)((idx << 4) | (uint8_t)(total - 1u));
 
 	if (toggle_now(pc)) {

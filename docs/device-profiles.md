@@ -1890,7 +1890,7 @@ has low nibble 5. The page number occupies all of byte 0.
 | `0x3A` | User profile exchange. Bytes 1–2 are the profile ID, byte 3 is the capability field, byte 4 is `FF`, byte 5 is gender in bit 7 and age in bits 0–6, byte 6 is height in cm, and byte 7 is the activity and athlete field. The relay sends `3A FF FF 80 FF 00 00 00` to request a weight-only exchange. |
 | `0x46` | The scale ignores common page 70 requests. Page 1 advertises ANT-FS as disabled in capability bit 2. |
 | `0x50`, `0x51` | Common manufacturer and product pages, alternating. |
-| `0xF6` | Optional signed weigh-in transport, described in [the security specification](radiant-provenance-spec.md#12315-weight-scale-0x77-carriage). |
+| `0xF6` | Optional signed weigh-in transport, described in [section 12.3.15 of the provenance specification](radiant-provenance-spec.md#12315-weight-scale-0x77-carriage). |
 
 The schedule follows the profile's section 6.3, counted in messages on the
 air, including provenance `0xF6` frames: page 1 at least every fourth

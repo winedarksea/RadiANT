@@ -64,8 +64,8 @@ announced.
 
 One level down, the same cut applies again: **authenticating an identity and
 authenticating a data stream are two different things with two different
-costs.** Fusing them is what made the first draft's attestation expensive enough
-to argue about. Section 11.4 separates them.
+costs.** Fusing them makes attestation expensive enough to argue
+about. Section 11.4 separates them.
 
 ### 11.2 Layer A — the capability beacon
 
@@ -103,7 +103,7 @@ frame 1   [1] = 0x11
   counter (`docs/decisions.md#adr-0009`), and a slowly
   incrementing 32-bit number broadcast every 30 s is a device fingerprint that
   survives every other privacy measure here — sitting directly beside a
-  key-group hint that was made epoch-derived precisely to avoid that class of
+  key-group hint that is epoch-derived precisely to avoid that class of
   leak. Section 11.3 is how a receiver recovers it instead. The same rule
   already governs the sync-handoff page (`docs/radiant-telemetry.md` section 4).
 - **The key-group hint is epoch-derived, never static.** A fixed "RadiANT, group
@@ -282,15 +282,14 @@ One self-contained page every `T` seconds, **decoupled from the data rate**:
   later moves it by at most `SLEW` per interval, which is how crystal drift is
   tracked. A wrap advances the epoch on both sides, exactly as section 3.5
   requires. A new `T` clears the lock.
-- **40 bits of tag, not 48**, because the counter needs two bytes in-page now
-  that no window index is implied. 2^-40 per attempt (2^-39 before the first
+- **40 bits of tag, not 48**, because the counter needs two bytes in-page when
+  no window index is implied. 2^-40 per attempt (2^-39 before the first
   lock, where a page can be checked under two counters) against a mechanism
   rate-limited to one attempt per `T` by construction is not the weak link.
 
 #### Tier II — data attestation. Default off.
 
-The original window CMAC, unchanged and now correctly scoped, for a deployment
-that genuinely fears injected values rather than colliding sensors:
+A window CMAC over `N-1` messages, for a deployment that genuinely fears injected values rather than colliding sensors:
 
 ```
 [0]     attestation page number, subtype nibble = II

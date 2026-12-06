@@ -1322,7 +1322,8 @@ def check_compat_constants(module, problems) -> None:
     check_compat_module_constants(module, ANT_PAGES, False, problems)
 
 
-# ── The provenance allocation (security-compat 11.8, provenance-spec 12.3.1) 
+# ── The provenance allocation (radiant-security-compat.md 11.8, ─────────────
+# ── radiant-provenance-spec.md 12.3.1) ──────────────────────────────────────
 #
 # Provenance is a separate allocation from compat and the two-number rule does
 # not cover it. Its pages are 0xF0 | subtype, subtypes 5 (device to verifier,
