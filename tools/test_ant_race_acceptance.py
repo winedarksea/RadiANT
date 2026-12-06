@@ -7,7 +7,7 @@
 
 The cases are the design's "Race acceptance" list, 1 to 27 (12 and 14 stay
 deferred: the owner moved both out of Milestone 1). They are written from the
-design, from docs/radiant-security.md section 12 and from the binding rulings
+design, from docs/radiant-provenance-spec.md section 12 and from the binding rulings
 (R83 onwards), NOT from the race server's code or its own tests: this package
 is the independent reading of the race server. Every ride is built with the
 simulator (tools/ant_race_sim.py), which runs the device model, the session

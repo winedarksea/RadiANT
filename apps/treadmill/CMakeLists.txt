@@ -170,7 +170,7 @@ target_sources(app PRIVATE
 
 # ── Device provenance (provision.conf) ──────────────────────────────────────
 #
-# docs/radiant-security.md section 12, the time and distance class: the
+# docs/radiant-provenance-spec.md section 12, the time and distance class: the
 # treadmill signs the belt distance it credits at each node tick, serving on
 # FE-C through the slot-3 seam (12.3.11). Off unless provision.conf turns it
 # on, and every line of main.c that serves it is under the same symbol, so a
@@ -212,7 +212,7 @@ if(CONFIG_RADIANT_SEC_PROVENANCE)
     message(FATAL_ERROR
       "treadmill: CONFIG_RADIANT_SEC_PROVENANCE with CONFIG_TREADMILL_ANT_SDM.\n"
       "  A provenance manifest's sibling field can name only a 0x0B or 0x11 "
-      "channel (docs/radiant-security.md 12.1.4, 12.1.5), and the SDM master "
+      "channel (docs/radiant-provenance-spec.md 12.1.4, 12.1.5), and the SDM master "
       "is 0x7C. Build the provenance treadmill FE-C only: provision.conf sets "
       "CONFIG_TREADMILL_ANT_SDM=n.")
   endif()

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Provenance verifier session rules (docs/radiant-security.md 12.1.9 to
+"""Provenance verifier session rules (docs/radiant-provenance-spec.md 12.1.9 to
 12.1.11, 12.2.1 to 12.2.5; package 4b-verifier).
 
     python -m unittest tools.test_ant_provenance_verifier   (from the repo root)

@@ -43,7 +43,7 @@
  * there is exactly one copy of the physics.
  *
  * DEVICE PROVENANCE (CONFIG_RADIANT_SEC_PROVENANCE, provision.conf only;
- * docs/radiant-security.md section 12): the time and distance class, class
+ * docs/radiant-provenance-spec.md section 12): the time and distance class, class
  * 3. The node tick is the measurement update: it measures the time since the
  * last tick on the device clock (node_clock.h), and credits the belt speed
  * over exactly that interval once - into the treadmill state, which feeds the
@@ -162,7 +162,7 @@ static K_WORK_DELAYABLE_DEFINE(node_tick, node_tick_fn);
 
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 /*
- * The device's one distance accumulator (docs/radiant-security.md 12.1.8:
+ * The device's one distance accumulator (docs/radiant-provenance-spec.md 12.1.8:
  * speed x dt in centimetres x 1/32768 s), its carry of the millimetres not
  * yet credited as whole cm/s, and the device clock in milliseconds at the
  * last node tick. Written by the node tick on the system workqueue only;
@@ -837,7 +837,7 @@ static void node_tick_fn(struct k_work *w)
 
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 	/*
-	 * THE MEASUREMENT UPDATE (docs/radiant-security.md 12.1.8): the one
+	 * THE MEASUREMENT UPDATE (docs/radiant-provenance-spec.md 12.1.8): the one
 	 * place this device credits distance. The interval is MEASURED on the
 	 * device clock - the work item runs late by its own duration and by any
 	 * queue delay, so the nominal 100 ms would read low - and the belt speed
@@ -895,7 +895,7 @@ static void unit_boot_fn(void *arg)
 }
 
 /*
- * The treadmill's measurement side (docs/radiant-security.md 12.1.4, 12.1.5;
+ * The treadmill's measurement side (docs/radiant-provenance-spec.md 12.1.4, 12.1.5;
  * src/treadmill_prov.h): class 3, the source TREADMILL_PROVENANCE_SOURCE
  * names (fixed), vouch bit 0 as a floor on the simulator (ruling R107), the
  * time and distance column's fixed values, firmware id variant 3, no

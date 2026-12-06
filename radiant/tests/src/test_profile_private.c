@@ -3,7 +3,7 @@
  * test_profile_private.c - compat-C8's gate: the node stops being an ANT+
  * sensor, and everybody who holds its key follows.
  *
- * Provenance: docs/radiant-security.md sections 11.5-11.6 and
+ * Provenance: docs/radiant-security-compat.md sections 11.5-11.6 and
  * docs/decisions.md#adr-0008, plus the
  * locator/command vectors tools/test_radiant_crypto.py pins independently. No
  * ANT+ profile document was read; nothing derives from

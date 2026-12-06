@@ -9,7 +9,7 @@
 
 # ── The timeout, and why it is not twister's 60 s default ───────────────────
 #
-# docs/radiant-security.md section 11.3 publishes a cost table for epoch
+# docs/radiant-security-compat.md section 11.3 publishes a cost table for epoch
 # recovery - 50, 1 000 and 65 536 CMAC operations for a receiver that many boots
 # out of date - and radiant/tests/src/test_sec_compat_attest.c asserts it by
 # performing those operations rather than by describing them. On a host with a
@@ -177,7 +177,7 @@ tests:
       - CONFIG_RADIANT_BRIDGE_RULES_OUT_ZONE3=n
       - CONFIG_RADIANT_BRIDGE_RULES_OUT_AT_REST=n
 
-  # The same suites with DEVICE PROVENANCE compiled in (docs/radiant-security.md
+  # The same suites with DEVICE PROVENANCE compiled in (docs/radiant-provenance-spec.md
   # section 12; prj.conf already has CONFIG_RADIANT_SEC=y). Two groups of cases
   # exist only here: test_profile_fec_tx_prov.c - the FE-C slot-3 seam against
   # 12.3.11's F1 to F5 - and, against tests/fake_prov_crypto.c, the device core's

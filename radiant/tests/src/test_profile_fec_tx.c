@@ -1499,7 +1499,7 @@ ZTEST(radiant_profile_fec_tx, test_slot3_alternates_pending_replies_across_commo
 }
 
 /*
- * F2 across builds (docs/radiant-security.md 12.3.11): a device with
+ * F2 across builds (docs/radiant-provenance-spec.md 12.3.11): a device with
  * provenance compiled in and no client attached transmits exactly what it
  * transmits with provenance compiled out. This case runs in radiant.unit
  * (CONFIG_RADIANT_SEC_PROVENANCE off) and in radiant.unit.provenance (on, no

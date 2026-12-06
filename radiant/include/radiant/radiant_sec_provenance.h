@@ -2,7 +2,7 @@
 /*
  * radiant_sec_provenance.h - the device-provenance core.
  *
- * Provenance: docs/radiant-security.md section 12 (12.1 objects, labels,
+ * Provenance: docs/radiant-provenance-spec.md section 12 (12.1 objects, labels,
  * statements, session keys and MAC inputs; 12.3 the ANT carriage: request
  * and response frames, reassembly, transfer states, rate limits) and
  * docs/decisions.md#adr-0026. Public sources

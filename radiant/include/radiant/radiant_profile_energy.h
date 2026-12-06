@@ -2,7 +2,7 @@
 /*
  * radiant_profile_energy.h - the one energy accumulator a power device keeps.
  *
- * Provenance: docs/radiant-security.md 12.1.8, "Energy" and "E(X), the
+ * Provenance: docs/radiant-provenance-spec.md 12.1.8, "Energy" and "E(X), the
  * accumulator at an instant" - this project's own written specification. The
  * two legacy fields it also feeds (an update event count and a running sum of
  * watts) are the ones docs/device-profiles.md tables for FE-C page 25 and
@@ -79,7 +79,7 @@ struct radiant_profile_energy;
 
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 /*
- * The latch seam (docs/radiant-security.md 12.1.8, latch point 1): called by
+ * The latch seam (docs/radiant-provenance-spec.md 12.1.8, latch point 1): called by
  * radiant_profile_energy_update() for every update it accepts, BEFORE that
  * update is credited and before anything else it does, with the accumulator
  * as it stands and the update in hand. radiant_profile_energy_at(e, u, B)

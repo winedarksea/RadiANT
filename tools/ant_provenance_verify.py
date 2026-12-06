@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Verify a provenance certificate chain, statement, rollover or revocation
-list, and print a JSON receipt (docs/radiant-security.md 12.1, 12.2.9).
+list, and print a JSON receipt (docs/radiant-provenance-spec.md 12.1, 12.2.9).
 
     python tools/ant_provenance_verify.py --mode M [options] cert <hex>
     python tools/ant_provenance_verify.py --mode M [options] statement

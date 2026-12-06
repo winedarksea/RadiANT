@@ -5,7 +5,7 @@
     python tools/ant_provenance_devkeys.py            rewrite the table
     python tools/ant_provenance_devkeys.py --check    exit 1 if it is stale
 
-docs/radiant-security.md 12.1.3 rule 6: competition mode refuses every chain
+docs/radiant-provenance-spec.md 12.1.3 rule 6: competition mode refuses every chain
 in which any key equals a key whose PRIVATE part this repository publishes,
 and the verifier keeps one table of them. This module is that table. It is
 built from every module in GENERATORS, each of which exposes

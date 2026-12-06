@@ -2,10 +2,10 @@
 /*
  * prov_test_util.h - helpers shared by the provenance suites: request frames
  * in, provenance pages out, objects reassembled, a verifier's view of the
- * carriage (docs/radiant-security.md 12.3.2-12.3.5), written from the spec
+ * carriage (docs/radiant-provenance-spec.md 12.3.2-12.3.5), written from the spec
  * text and not from src/radiant_sec_provenance.c.
  *
- * Provenance: docs/radiant-security.md section 12.3.
+ * Provenance: docs/radiant-provenance-spec.md section 12.3.
  */
 
 #ifndef PROV_TEST_UTIL_H_

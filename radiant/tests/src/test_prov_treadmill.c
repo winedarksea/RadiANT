@@ -29,7 +29,7 @@
  *                        close carry centimetres, on the one clock, and a
  *                        transfer beside it still gets its share (12.3.8).
  *
- * Provenance: docs/radiant-security.md 12.1.4, 12.1.5, 12.1.8, 12.1.11,
+ * Provenance: docs/radiant-provenance-spec.md 12.1.4, 12.1.5, 12.1.8, 12.1.11,
  * 12.3.7, 12.3.9, 12.3.11; tools/vectors/provenance/examples.md (the
  * treadmill manifest's settings column). The expected values come from the
  * spec text and exact integer arithmetic written here, never from the code

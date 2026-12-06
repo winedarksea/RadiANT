@@ -2,7 +2,7 @@
 /*
  * radiant_sec_provenance_crypto.h - the device-provenance crypto seam.
  *
- * Provenance: docs/radiant-security.md section 12 (conventions: P-256 per
+ * Provenance: docs/radiant-provenance-spec.md section 12 (conventions: P-256 per
  * FIPS 186-5 and SEC 1 v2, ECDSA with SHA-256 and RFC 6979, raw r || s, ECDH
  * x-coordinate per SEC 1 3.3.1, HKDF-SHA256 per RFC 5869, SHA-256 per
  * FIPS 180-4); the PSA Certified Crypto API 1.1 for the shipping

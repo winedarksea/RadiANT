@@ -25,7 +25,7 @@
  *       a re-attach without the core reset, the spare sub-op, a close latch
  *       fault (R125), frames while a close is being signed (R127).
  *
- * Provenance: docs/radiant-security.md 12.1.7-12.1.11, 12.3.6-12.3.8;
+ * Provenance: docs/radiant-provenance-spec.md 12.1.7-12.1.11, 12.3.6-12.3.8;
  * the expected pages come from the reference model, never from the code
  * under test. Not on the nRF54L15 DK hardware image (radiant/tests/
  * CMakeLists.txt: that image has no RAM to spare).

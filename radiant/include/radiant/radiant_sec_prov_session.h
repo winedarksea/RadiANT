@@ -3,7 +3,7 @@
  * radiant_sec_prov_session.h - device provenance's session layer: session
  * control, checkpoints, notices, the T schedule and the signed close.
  *
- * Provenance: docs/radiant-security.md section 12 (12.1.7 to 12.1.11: the
+ * Provenance: docs/radiant-provenance-spec.md section 12 (12.1.7 to 12.1.11: the
  * session messages and MAC inputs, session control and its counter rules,
  * the session lifetime, admission and set T, the signed close; 12.3.6 to
  * 12.3.8: the start notice, session pages and their repeats; rulings R58 to

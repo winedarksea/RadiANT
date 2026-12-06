@@ -350,7 +350,7 @@ master's own schedule, twice, at least four slots apart, never in `m = 117,
 118, 0, 1` or within three slots of a page 82 — this module's choice (the
 profile sets no count), so that page `0x10` stays at least twice in every four
 messages (below). A provenance client is never offered the slot a copy is due
-in (`docs/radiant-security.md` 12.3.12, C3/C4).
+in (`docs/radiant-provenance-spec.md` 12.3.12, C3/C4).
 
 #### Sensor types and update methods
 
@@ -376,7 +376,7 @@ Section 4.1.2 and Tables 7-2/7-3, facts only:
 provisional; nRF54L15 and nRF52840), off with
 `-Dpower_meter_EXTRA_CONF_FILE=no_provenance.conf`. It serves on `0x0B` in
 `time` mode only: a crank-torque rotation carries no provenance page in
-Milestone 1 (`docs/radiant-security.md` 12.3.12). It signs class 2 (power
+Milestone 1 (`docs/radiant-provenance-spec.md` 12.3.12). It signs class 2 (power
 meter) with the simulated vouch floor, so it is a bench device. Each unit is
 provisioned once (`provenance pubkey`, then `prov cert <240 hex>`); until then
 it serves nothing and transmits as with provenance off. Default-on costs
@@ -729,7 +729,7 @@ and nothing existing is touched, which is the whole mechanism — a legacy
 receiver skips a page number it does not know, and the data pages above stay
 byte-exact.
 
-They are not specified here. `docs/radiant-security.md` section 11 is normative
+They are not specified here. `docs/radiant-security-compat.md` section 11 is normative
 for the bytes, `docs/profile-registry.md` registers the numbers and the residual
 collision risk, and
 `docs/decisions.md#adr-0008` records why
@@ -751,7 +751,7 @@ outbound broadcast response frames (the certificate, statements and status).
 No bursts. With no verifier present a provenance device sends neither, and a
 device with provenance off answers an `0xF6` request as any unknown
 acknowledged page (FE-C: page 71 "not supported"; Bicycle Power: nothing).
-`docs/radiant-security.md` section 12 is normative for the bytes and the slot
+`docs/radiant-provenance-spec.md` section 12 is normative for the bytes and the slot
 rules, `docs/profile-registry.md` registers the numbers (token `RadiANT
 provenance`), and `tools/ant_provenance.py` encodes and decodes them. A
 provenance channel and a compat channel are mutually exclusive in v1.
@@ -1895,7 +1895,7 @@ has low nibble 5. The page number occupies all of byte 0.
 | `0x3A` | User profile exchange. Bytes 1–2 are the profile ID, byte 3 is the capability field, byte 4 is `FF`, byte 5 is gender in bit 7 and age in bits 0–6, byte 6 is height in cm, and byte 7 is the activity and athlete field. The relay sends `3A FF FF 80 FF 00 00 00` to request a weight-only exchange. |
 | `0x46` | The scale ignores common page 70 requests. Page 1 advertises ANT-FS as disabled in capability bit 2. |
 | `0x50`, `0x51` | Common manufacturer and product pages, alternating. |
-| `0xF6` | Optional signed weigh-in transport, described in [the security specification](radiant-security.md#12315-weight-scale-0x77-carriage). |
+| `0xF6` | Optional signed weigh-in transport, described in [section 12.3.15 of the provenance specification](radiant-provenance-spec.md#12315-weight-scale-0x77-carriage). |
 
 The schedule follows the profile's section 6.3, counted in messages on the
 air, including provenance `0xF6` frames: page 1 at least every fourth
@@ -1904,7 +1904,7 @@ While a display's valid user profile is in use, page 1 carries its profile
 ID and pages 2–4 rotate in every fourth message; they remain display data.
 A completed reading keeps broadcasting after the rider steps off (section
 3.3). The signed statement carries the scale reading,
-timing, and settings described in [section 12](radiant-security.md#1215-the-manifest-and-the-measurement-settings-record).
+timing, and settings described in [section 12](radiant-provenance-spec.md#1215-the-manifest-and-the-measurement-settings-record).
 
 ## 4. Two vocabulary types this document allocates
 

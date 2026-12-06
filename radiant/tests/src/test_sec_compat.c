@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * The compat attestation primitives: docs/radiant-security.md section 11.4 and
+ * The compat attestation primitives: docs/radiant-security-compat.md section 11.4 and
  * docs/decisions.md#adr-0008, as assertions.
  *
  * Vectors are literals, also pinned in tools/test_radiant_crypto.py, rather

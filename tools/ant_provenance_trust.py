@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 """Device provenance trust: registry, policy, revocation, chain and statement
-checks (docs/radiant-security.md 12.1.3, 12.1.12, 12.1.13, 12.2.9).
+checks (docs/radiant-provenance-spec.md 12.1.3, 12.1.12, 12.1.13, 12.2.9).
 
     python -m unittest tools.test_ant_provenance_trust     (from the repo root)
 

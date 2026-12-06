@@ -2377,7 +2377,7 @@ def encode_common_84(slot0: tuple[int, float] | None,
 # ---------------------------------------------------------------------------
 # RadiANT compat pages, on an ANT+ device type
 #
-# docs/radiant-security.md section 11 is normative;
+# docs/radiant-security-compat.md section 11 is normative;
 # docs/decisions.md#adr-0008 pins the
 # bytes. Pages are ADDED to an ANT+ profile - a legacy receiver just skips a
 # page number it doesn't know.

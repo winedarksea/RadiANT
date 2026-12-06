@@ -5,7 +5,7 @@ Checked by: `scripts/check_provenance_registry.py` (CI `host-tests`),
 `python tools/ant_provenance_fixtures.py --check` (CI `generated-drift`).
 
 This page covers the trust side of device provenance
-([`radiant-security.md`](radiant-security.md) section 12): who may issue
+([`radiant-provenance-spec.md`](radiant-provenance-spec.md) section 12): who may issue
 certificates, how a verifier decides which issuers it trusts, and how
 revocation works. The rules are 12.1.3 (chain), 12.1.12 (revocation,
 rollover, re-key) and 12.2.9 (trust, identity and modes). This page
