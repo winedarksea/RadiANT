@@ -1,6 +1,8 @@
 # device-profiles.md: the candidate table and the not-pursued reasoning
 
-Checked by: nothing re-runs this record. Each section below is a passage of
+Checked by: nothing — treat as narrative.
+
+Each section below is a passage of
 `docs/device-profiles.md` as of commit a6f18c68, moved here unchanged when
 sections 2 and 7 of the reference became decision lists. Relative links are
 repointed to resolve from this directory and headings inside a passage are
@@ -135,3 +137,39 @@ Lines 2052-2054 of `docs/device-profiles.md` at a6f18c68.
 descriptor frame gets wrong glucose numbers out of correctly MAC'd packets — is
 implemented (2026-11-07, `radiant_profile_desc_encode_auth()` and
 `radiant_profile_sched_init_auth()`), and this profile's schema is the one its shared
+
+---
+
+## Section 3.4: the conformance vector clause
+
+Lines 666-667 of `docs/device-profiles.md` at a6f18c68. The reference keeps the first sentence; the clause after the comma is dropped.
+
+`0x19EA` = 6634 → **66.34 % RH**. A conformance vector from the primary
+document, which is exactly what this section previously said the page lacked.
+
+---
+
+## Section 3.18: the acked-transfer defect
+
+Lines 1856-1866 of `docs/device-profiles.md` at a6f18c68.
+
+**The radiant bug this profile found.** Every RadiANT slave reported
+`TRANSFER_TX_FAILED` for acked messages a Garmin radar had received and acted on
+(0/24), while a Garmin USB-m in the same position got 4/4 completions. The
+radar's ACK frame carries control byte `0xF3`; `radiant_frame_decode()` and
+`radiant_transfer_ack_matches()` required bits 2:0 = `010`. Receive then checked
+bits 2:1 only (`radiant_ctrl_low_ok_rx()`); transmit still sends `010`. After
+the fix: 6/6 completions across all three units `[on-air: ackfix-final]`. The
+same evening a legacy HR strap (#11625, type 0x78, trans 1) turned out to
+broadcast `0x08` (bits 2:0 = `000`) and was invisible to every RadiANT
+receiver, so receive now checks bit 2 only
+(`archive/captures/radio/2026-11-25-legacy-hrm-sniff.log`).
+
+---
+
+## Section 3.18: gate 4 date
+
+Lines 1873-1874 of `docs/device-profiles.md` at a6f18c68.
+
+golden vectors `tools/vectors/varia-radar-onair.antcap`. Gate 4: a Garmin Edge
+paired with the simulated radar and showed approaching vehicles (2026-11-25).

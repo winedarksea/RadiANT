@@ -308,8 +308,8 @@ what they are talking to — reporting an ANTUSB-m's capabilities and declining
 the message is closer to the device being impersonated than reporting
 capabilities no ANTUSB-m has ever reported.
 
-The reply this firmware gives is `080800b23200fd8d0f`, identically on nRF52840
-over USB and on nRF54L15 over UART. It is decoded byte by byte and bit by bit
+The reply this firmware gives on nRF52840 over USB is `080800b23200fd8d0f`; no
+capture of the nRF54L15-over-UART reply is recorded. It is decoded byte by byte and bit by bit
 in the generated section below — generated, so that it cannot drift away from
 the constants the firmware is built with. Two of its zeros are load-bearing:
 scan mode and LED are both reported **off**, which is exactly why a host that
@@ -713,7 +713,7 @@ Byte [1] of MESG_RADIANT_PAIRING (0xF5). NOT ANT protocol - ours. Sub-commands r
 
 ## Capabilities reply, decoded
 
-`MESG_CAPABILITIES` (`0x54`) carries 9 bytes. This firmware on nRF52840 over USB, and byte-identical on nRF54L15 over UART.
+`MESG_CAPABILITIES` (`0x54`) carries 9 bytes. This firmware on nRF52840 over USB. No capture of the nRF54L15 over UART reply is recorded.
 
 ```
 A4 09 54 08 08 00 B2 32 00 FD 8D 0F 06

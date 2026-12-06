@@ -338,6 +338,7 @@ Lines 1019-1021 of `docs/matter-bringup.md` at a6f18c68.
 output it feeds posts its current value straight away (normally `false`: the
 rules announce each output on its first input). Before 2026-11-26 an idle
 trainer had no In Use endpoint at all until it was first ridden. An eviction also erases the strap's
+
 ---
 
 ## nRF52840: the early comparison table
@@ -353,6 +354,7 @@ Lines 141-149 of `docs/matter-bringup.md` at a6f18c68.
 Both are the linker's own `Memory region / Used Size` line, which is what the
 region check enforces — not `size` on the ELF. `arm-zephyr-eabi-size` on the
 nRF52840 ELF for cross-reference: `text 791 268 / data 6 402 / bss 227 610`.
+
 ---
 
 ## The .config baseline comparison
@@ -375,6 +377,7 @@ Compared as *sets* of lines, five arms differ by one blank line and nothing else
 `ANT_DONGLE_MATTER_MAP` on `bridge`**, which is a comment line predicted by the
 `if RADIANT_BRIDGE` wrap. `# CONFIG_CHIP is not set` is present in all six, which
 is what makes that sentence mean something.
+
 ---
 
 ## The image gate measurement
@@ -453,3 +456,15 @@ changing from a shift by 16 to a multiply by 24); and `radiant_rules.c`'s rewrit
 dropped its static helper `dwell_update`, which is the `−1`. **Byte-identity is
 therefore reachable for the gated work and was reached**; 0.036 % of flash and
 0.20 % of RAM remain, fully attributed, none of it changing what the radio does.
+
+---
+
+## The compiled-sources inventory before the gate
+
+Lines 911-915 of `docs/matter-bringup.md` at a6f18c68.
+
+| Arm | `CONFIG_RADIANT_BRIDGE` | objects, base | objects, head | new sources compiled |
+|---|---|---:|---:|---|
+| `med` | n | 678 | 678 | **none** |
+| `coex` | n | 280 | 280 | **none** |
+| `bridge` (before the fix) | y | 694 | **701** | all seven |

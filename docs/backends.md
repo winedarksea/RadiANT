@@ -25,11 +25,10 @@ node:
   roles: **0.09 % loss as MED and 0.30 % as SED, against 0.30 % for the same
   build with no second stack**.
 - The sweep-rate gate (`min_sweep_rate_ratio`) is retired with the
-  instrument that fed it (`tools/ab_gates.toml`), and the sweep rate under the
-  gate is not measured. The one early reading, with no second stack, put the
-  sweep's air time at 94.8 % against the direct build's 97.7 %
-  ([history](evidence/backends/history.md#status)); with a second stack
-  transmitting it was never measured.
+  instrument that fed it (`tools/ab_gates.toml`). One early reading, with no
+  second stack, put the sweep's air time under the gate at 94.8 % against the
+  direct build's 97.7 % ([history](evidence/backends/history.md)); with a
+  second stack transmitting, the sweep rate is not measured.
 
 The gate design and the measurements are in
 [`radiant-bridge.md` §7.4](radiant-bridge.md#74-the-coexistence-gate).
@@ -1367,8 +1366,8 @@ python tools\ant_scan.py  --port COM8 --seconds 30
 ```
 
 That target runs on hardware as a host-driven ANT endpoint over the UART
-transport: bench sittings drive the DK over COM8 as an ANT+ power master
-([ADR 0012 evidence](evidence/adr/0012.md),
+transport: bench sittings drive the DK over COM8 as an ANT+ endpoint (master
+or slave) ([ADR 0012 evidence](evidence/adr/0012.md),
 [treadmill record](evidence/treadmill/section7-history.md)). It covers the
 half the nRF52840 boards cannot — ANT, MPSL and the clock on nRF54L silicon.
 

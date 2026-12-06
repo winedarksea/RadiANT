@@ -672,9 +672,8 @@ ANT message payload = 54 FF 01 03 6B 0A EA 19
 ```
 
 Subpage 1 = temperature, `0x0A6B` = 2667 → **26.67 °C**; subpage 3 = humidity,
-`0x19EA` = 6634 → **66.34 % RH**. A conformance vector from the primary
-document, which is exactly what this section previously said the page lacked.
-It is the acceptance test for the decoder and is transcribed as
+`0x19EA` = 6634 → **66.34 % RH**. It is a conformance vector from the primary
+document. It is the acceptance test for the decoder and is transcribed as
 `RADIANT_PROFILE_COMMON_84_GOLDEN_TEMP_CENTI` / `_HUMID_CENTI` in
 `radiant_profile_common.h`, so the C test, the Python test and the header cannot drift
 apart.
@@ -1861,17 +1860,15 @@ light reverts to unconnected **and its radar channel stops**; the secondary
 follows 30 s later — the Bike Lights 2-minute controller timeout, not the
 Shutdown command, is what powers the radars down `[on-air: c2, c3]`.
 
-**The radiant bug this profile found.** Every RadiANT slave reported
-`TRANSFER_TX_FAILED` for acked messages a Garmin radar had received and acted on
-(0/24), while a Garmin USB-m in the same position got 4/4 completions. The
-radar's ACK frame carries control byte `0xF3`; `radiant_frame_decode()` and
-`radiant_transfer_ack_matches()` required bits 2:0 = `010`. Receive then checked
-bits 2:1 only (`radiant_ctrl_low_ok_rx()`); transmit still sends `010`. After
-the fix: 6/6 completions across all three units `[on-air: ackfix-final]`. The
-same evening a legacy HR strap (#11625, type 0x78, trans 1) turned out to
-broadcast `0x08` (bits 2:0 = `000`) and was invisible to every RadiANT
-receiver, so receive now checks bit 2 only
-(`archive/captures/radio/2026-11-25-legacy-hrm-sniff.log`).
+**Control byte on receive.** A Garmin radar acknowledges with control byte
+`0xF3`, and a legacy HR strap (#11625) broadcasts `0x08`; neither has bits
+2:0 = `010`. Receive checks only that bit 2 is clear
+(`radiant_ctrl_low_ok_rx()`, `RADIANT_CTRL_RX_LOW_MASK`), and transmit sends
+`010`. Acked transfers to all three radar units complete
+`[on-air: ackfix-final]`, and the strap's `0x08` frames pass the check
+(`archive/captures/radio/2026-11-25-legacy-hrm-sniff.log`). How the radar
+exposed the old check is in
+[the evidence](evidence/device-profiles/not-pursued.md#section-318-the-acked-transfer-defect).
 
 **Code.** `radiant/include/radiant/radiant_profile_radar.h`,
 `radiant/src/profiles/radiant_profile_radar.c` (codecs and master),
@@ -1879,7 +1876,7 @@ receiver, so receive now checks bit 2 only
 time-based target timeout), `tools/ant_pages.py` `RDR_*` and `RadarMaster`,
 `tools/ant_sim.py --profile radar --radar-scenario car|fast|traffic|error|shutdown|idle`,
 golden vectors `tools/vectors/varia-radar-onair.antcap`. Gate 4: a Garmin Edge
-paired with the simulated radar and showed approaching vehicles (2026-11-25).
+pairs with the simulated radar and shows approaching vehicles.
 
 ---
 
@@ -2239,7 +2236,7 @@ Sensor status: 0 calibrating, 1 ready, 2 blocked or obstructed, 3 fault,
 | `0x05` | relative humidity | `0x11` | no | no | 8 | 0 | `0x02` | 12 |
 
 Every one of these is an existing vocabulary type, so this recipe adds nothing to
-any table. Three drafted fields are deliberately gone:
+any table. Three fields from the draft are deliberately left out:
 
 - **The composite AQI score and the AQI standard indicator.** AQI is *derived*
   from the concentrations, and the breakpoints change — the US EPA revised the

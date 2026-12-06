@@ -1,6 +1,8 @@
 # backends.md: history and superseded wording
 
-Checked by: nothing re-runs this record. Each section below is a passage of
+Checked by: nothing — treat as narrative.
+
+Each section below is a passage of
 `docs/backends.md` as of commit a6f18c68, moved here unchanged when the
 reference was rewritten in present tense. Relative links are repointed to
 resolve from this directory, links into the bridge and security references
@@ -631,7 +633,6 @@ The airtime half is derivable from the format and the scheduler computes it
 (`radiant_frame_tail_us()`). Anything a backend holds *beyond* the frame is
 `caps.rx_close_hold_us`, and the CC26x2 declares 508 µs of it.
 
-
 ---
 
 ## nRF54 builds: the hardware-verified claim
@@ -642,3 +643,27 @@ That target is hardware-verified: reset returns the startup message,
 capabilities reports the same `080800b23200fd8d0f` the USB builds do, and a
 wildcard channel hears real ANT+ sensors. It proves the half the nRF52840
 boards cannot — that ANT, MPSL and the clock work on nRF54L silicon.
+
+---
+
+## ant-radio-link.md: the "used to" passages
+
+Three passages of `docs/ant-radio-link.md` at a6f18c68 said what the document
+used to claim. The reference now states each one in present tense; the old
+text, verbatim:
+
+- Lines 501-502 (the `PCNF0 = 0` form):
+
+  > It used to be described here as a known-good alternative, on the reading that `CRCINC=1` was
+  > preferable because "it keeps the length byte a length byte". There is no length byte. It is
+
+- Lines 554-556 (tracking's `PCNF0` row):
+
+  > Tracking's `PCNF0` row is the Spike B correction; the `S0LEN=1, LFLEN=8, CRCINC=1` form it used to
+  > carry is a broadcast-only receiver. The two configurations now differ only in address length and
+  > body length, which is a simplification the bench bought rather than one anybody designed.
+
+- Lines 791-792 (the Spike B lead):
+
+  > **This section used to say "an open question, not an answer", and it was the single most important
+  > unknown in the public record. It has run twice.** `docs/evidence/spike-b-results.md`.

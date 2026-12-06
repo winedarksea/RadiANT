@@ -1,6 +1,8 @@
 # testing.md: bench results and superseded wording
 
-Checked by: nothing re-runs this record. Each section below is a passage of
+Checked by: nothing — treat as narrative.
+
+Each section below is a passage of
 `docs/testing.md` as of commit a6f18c68, moved here unchanged when the page
 was rewritten in present tense. Relative links are repointed to resolve from
 this directory and headings inside a passage are demoted two levels; nothing

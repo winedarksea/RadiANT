@@ -1,6 +1,8 @@
 # hrm-reference-design.md: superseded wording
 
-Checked by: nothing re-runs this record. Each section below is a passage of
+Checked by: nothing — treat as narrative.
+
+Each section below is a passage of
 `docs/hrm-reference-design.md` as of commit a6f18c68, moved here unchanged when
 the reference was put in present tense. Relative links are repointed to
 resolve from this directory; nothing else is edited. The current text is in
@@ -92,10 +94,11 @@ step — and asked for an ADR.
 
 ## The drift check as first run
 
-Lines 490-491 of `docs/hrm-reference-design.md` at a6f18c68.
+Lines 490-492 of `docs/hrm-reference-design.md` at a6f18c68.
 
 2. **A 60 s bench hold counting beats over BLE** — the measurement that found
    it (by counting notifications, when they were per beat; now by counting
+   RR-Intervals, since notifications are 1 Hz). §7.
 
 ---
 
