@@ -13,7 +13,19 @@ reads.
 
 ## [1.3.0]
 
-<!-- LEAD: written separately -->
+RadiANT 1.3.0 ships six release images, one per board variant: the Feather
+nRF52840 with or without LED activity, the Nordic nRF52840 Dongle, the Pro
+Micro nRF52840 with a crystal, a variant of that image with payload security,
+and the Pro Micro without a crystal. Wildcard search is on by default, which
+raises discovery from about 0.5-1 to 4-12 sightings/s, and the dongle now
+reports a serial number, so Zwift reconnects faster: its reset-to-first-key
+time drops from 42-94 s to 11-15 s. Proximity search (`0x71`) accepts bins
+1-10, and a host tool that dies mid-frame no longer swallows the next tool's
+first command. Two changes break existing setups: firmware integrators must
+move to the `radiant_*` / `RADIANT_*` names and `<radiant/...>` headers, and
+nodes generate their own device numbers instead of 4242/4243, so receivers
+re-pair once. "Known issues", at the end of these notes, lists what does not
+work yet and what has not been verified.
 
 ### Added
 
