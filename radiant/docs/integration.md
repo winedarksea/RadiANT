@@ -60,8 +60,7 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 		uint8_t channel = msg->data[0];
 		const uint8_t *page = &msg->data[1];
 
-		printk("ch %u: %u bpm
-", channel, page[7]);
+		printk("ch %u: %u bpm\n", channel, page[7]);
 	}
 }
 ```

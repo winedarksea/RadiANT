@@ -108,9 +108,13 @@ period.
 3. The event thread runs `radiant_event_drain()`. It assembles each message and
    calls the port hook `radiant_on_message()`, which `radiant_ant.c` forwards
    field for field to `radiant_ant_on_message()`.
-4. `radiant_ant_on_message()` is defined once per image, in
-   `ant_serial_bridge.c`. Nothing registers it: `radiant_on_message()` calls it
-   by name, on the event thread inside `radiant_event_drain()`. It wraps the message in a frame and queues it with `usb_ant_send_async()`.
+4. `radiant_ant_on_message()` is defined once per image. In the dongle image
+   that definition is in `ant_serial_bridge.c`; an application that does not
+   link the serial bridge defines its own
+   ([`radiant/docs/integration.md`](../radiant/docs/integration.md)). Nothing
+   registers it: `radiant_on_message()` calls it by name, on the event thread
+   inside `radiant_event_drain()`. The bridge's definition wraps the message
+   in a frame and queues it with `usb_ant_send_async()`.
 
 Responses and events go through two different paths, a direct write and a
 queue. `ant_transport_tx_fence()` orders them around a `SYSTEM_RESET`.
@@ -327,6 +331,10 @@ store it finds:
 
 A Matter factory reset or the 30 s `sw0` hold clears a refused store
 ([`radiant-bridge.md` §8.6](radiant-bridge.md#86-what-the-bridge-stores-and-what-boot-does-with-an-unreadable-store)).
+The `sw0` hold is the full reset: it erases the whole storage partition, so
+the ANT+ pairings, Matter fabrics and Thread dataset go with it
+(`CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS` in `apps/dongle_thread/Kconfig`,
+[`radiant-security.md` Tier 1](radiant-security.md#tier-1--re-roll-on-explicit-user-action-opt-in-off-by-default)).
 
 The hobby Matter image commissions with CHIP's test DAC and the default
 passcode, deliberately and visibly ([ADR 0027](decisions.md#adr-0027),
