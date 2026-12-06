@@ -2,7 +2,7 @@
 /*
  * Spike B - promisc: where does ANT signal the packet type?
  *
- * Clean-room: written from docs/ant-radio-link.md, docs/spike-a-results.md
+ * Clean-room: written from docs/ant-radio-link.md, docs/evidence/spike-a-results.md
  * (BASE0 packing rule for BALEN < 4, body layout with a 3-byte address),
  * archive/spikes/rx_raw/src/main.c (rev8(), CRC, register programming -
  * this repo's own code), the public Nordic MDK headers/product specs, and
@@ -490,7 +490,7 @@ static void print_rec(const struct rec *r)
 		 * non-standard payload length. (It used to name a predicted
 		 * 0x9A advanced-burst encoding; that prediction was withdrawn
 		 * with the length reading of byte 3 - see
-		 * docs/spike-b-results.md. Every longframe either part
+		 * docs/evidence/spike-b-results.md. Every longframe either part
 		 * of Spike B printed has been an ordinary bit error.) */
 		n_longframe++;
 	}

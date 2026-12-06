@@ -8,7 +8,7 @@ exists today" below for what `src/hrm_ble.c` actually is.
 ## Why this document exists and not code
 
 The question this document answers is whether the BLE-side reverse-engineering
-covered in [`docs/device-profiles.md` §3.13](device-profiles.md) — the Garmin
+covered in [`docs/device-profiles.md` §3.13](../../device-profiles.md) — the Garmin
 HRM 600 protocol documented at
 [dropbars.be/blog/reverse-engineering-garmin-hrm600-running-dynamics](https://dropbars.be/blog/reverse-engineering-garmin-hrm600-running-dynamics)
 and [codeberg.org/samdumont/openrd-ble-running-dynamics](https://codeberg.org/samdumont/openrd-ble-running-dynamics)
@@ -54,7 +54,7 @@ observed pairing/connection/activity traffic on hardware the researcher
 owns — and explicitly state they did **not** decompile the Garmin app,
 capture raw BLE traffic into the public repo, or handle bond material/LTKs/
 firmware. That is the same posture this project's own
-[ADR 0002](decisions/0002-clean-room-policy.md) takes towards the ANT link
+[ADR 0002](../../decisions/0002-clean-room-policy.md) takes towards the ANT link
 layer, applied to a different transport; ADR 0002 itself does not cover this
 source or this transport, and a real implementation attempt should get its
 own ADR before code exists, for the same reason 0002 argues for writing the

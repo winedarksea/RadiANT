@@ -3,8 +3,8 @@
  * radiant_search.c - wildcard search: the sweep, the seen cache, and scan mode.
  *
  * Provenance: clean-room. Written from radiant/include/radiant/radiant_search.h (which
- * carries the reasoning), docs/ant-radio-link.md, docs/spike-a-results.md and
- * docs/spike-b-results.md for the measured search configuration, the noise
+ * carries the reasoning), docs/ant-radio-link.md, docs/evidence/spike-a-results.md and
+ * docs/evidence/spike-b-results.md for the measured search configuration, the noise
  * floor of a three-byte matcher and the RXMATCH recovery of devnum_lo, and from
  * the free ANT Message Protocol and Usage Rev 5.1 (D00000652) for the wildcard
  * channel-ID convention and the 25 s default search timeout. Nothing here

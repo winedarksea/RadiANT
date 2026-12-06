@@ -8,7 +8,7 @@
  * the permitted error codes), from the free ANT Message Protocol and Usage
  * Rev 5.1 (D00000652) for the channel-status byte layout and the 32768 Hz
  * period unit, and from this bench's own measurements in
- * docs/ant-radio-link.md and docs/spike-b-results.md - specifically the
+ * docs/ant-radio-link.md and docs/evidence/spike-b-results.md - specifically the
  * master's one-period open-to-first-transmission delay, the 249,696.4 us slot
  * period and the acknowledged-exchange turnarounds that set the period floor.
  * Nothing here derives from sdk-ant, from libant.a, from disassembly of any

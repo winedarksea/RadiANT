@@ -991,7 +991,7 @@ jobs:
           # CONFIG_RADIANT_BACKEND_NULL below and not only for the presence of
           # the gate.
           #
-          # It is additionally Matter risk 1 (docs/matter-flash-spike.md): bug
+          # It is additionally Matter risk 1 (docs/evidence/matter-flash-spike.md): bug
           # 22's elastic_skew_us removal has only ever been measured against
           # OpenThread, and this is the BLE-advertiser arm that has to be
           # re-measured before the advertiser case is treated as settled.
@@ -1062,7 +1062,7 @@ jobs:
           #    would still pass while testing nothing.
           #
           # 3. THE WHOLE RADIANT MODULE IS GARBAGE-COLLECTED, and this is the
-          #    one that has already happened. docs/matter-flash-spike.md's
+          #    one that has already happened. docs/evidence/matter-flash-spike.md's
           #    headline "+596 bytes for radiant" was not a small module: it was
           #    the ENTIRE radiant archive being discarded by --gc-sections
           #    because nothing in that image called it. A Matter image with no
@@ -1480,7 +1480,7 @@ jobs:
       # discarded after a completely successful compile, and no symbol in any
       # .config changes when that happens.
       #
-      # This has already cost this project once. docs/matter-flash-spike.md
+      # This has already cost this project once. docs/evidence/matter-flash-spike.md
       # reported radiant costing 596 bytes on top of a Matter template, which
       # was read as a headline "Matter and RadiANT fit" result; the 596 bytes
       # were what was left after --gc-sections threw the entire radiant archive

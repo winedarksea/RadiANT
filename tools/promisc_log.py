@@ -16,8 +16,8 @@ Build the sniffer for the device(s) under test without a source edit
     west build ... -- -DSPIKE_DEVNUM=<n> -DSPIKE_DTYPE=0x28 -DSPIKE_TTYPE=5 \
                       -DSPIKE_DEVNUM2=<m> -DSPIKE_DTYPE2=0x23
 
-DIRECTION AND KIND come from the on-air control byte B3 (docs/spike-b-
-results.md): bit 3 set = the frame opens the slot, which only the master
+DIRECTION AND KIND come from the on-air control byte B3 (docs/evidence/spike-b-results.md):
+bit 3 set = the frame opens the slot, which only the master
 does; bit 6 = an acknowledgement frame (written as a '# ACK' comment, not a
 data line - its payload is not data); bit 7 clear = broadcast, bit 7 set =
 acknowledged/burst, where a first packet with bit 5 ("last") set is a whole

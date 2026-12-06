@@ -5,7 +5,7 @@
 # the nRF backend uses (RADIO, the radiant,radio-timer TIMER, (D)PPI through
 # nrfx_gppi, the HFXO through the clock-control onoff manager) plus the LF
 # counter the design anchors to (GRTC on nRF54L15, RTC1 user channels on
-# nRF52840), and prints the measurements. Results: docs/spike-lp-clock-results.md.
+# nRF52840), and prints the measurements. Results: docs/evidence/spike-lp-clock-results.md.
 #
 #   . .\scripts\env.ps1
 #   Push-Location C:\ncs\v3.4.0

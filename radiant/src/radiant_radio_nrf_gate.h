@@ -214,7 +214,7 @@ uint32_t gate_min_arm_lead_us(void);
  * gate_acquire() for that operation will pass them; that acquire is then
  * staged behind the booking (GATE_PENDING) if its air lies inside the booked
  * air, or refused (GATE_DENIED) if MPSL refused the booking.
- * docs/adr18-eval/d2.md.
+ * docs/evidence/adr18-eval/d2.md.
  */
 #define GATE_BOOK_OK       0
 #define GATE_BOOK_EBUSY   (-1)  /* no free session */
@@ -253,7 +253,7 @@ void radiant_nrf_gate_on_booking_due(void);
  *
  * Which is to say: true while running in a ZERO-LATENCY interrupt, where no
  * kernel API may be called and no Zephyr lock excludes anything (bug 27, and
- * the (a) split that followed it - docs/p4-coexistence-bugs.md).
+ * the (a) split that followed it - docs/evidence/p4-coexistence-bugs.md).
  *
  * The backend uses it to decide whether a completion may be handed to the core
  * inline or has to go on the trampoline's queue. It is deliberately not
