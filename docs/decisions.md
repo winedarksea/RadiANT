@@ -73,7 +73,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   a product: every Tier 2 gate in `docs/testing.md` is phrased relative to it;
   its `BUILD_ASSERT` block in `apps/common/ant_radio_sdk_ant.c` is the only
   mechanical check that `RADIANT_WIRE_*` matches Garmin's values; `apps/sim`,
-  the reference transmitter, is built on Garmin's profile code so a pass is
+  the reference transmitter, is built on sdk-ant's profile code so a pass is
   not our decoder agreeing with our encoder; and it is a same-afternoon
   fallback. The backend is chosen by the build, never by what happens to be on
   disk: a disk-following default made a bare `west build` produce a
@@ -897,7 +897,9 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      format marker (`RADIANT_NODE_NVM_KEY_FMT`), written after every other
      record, makes every record mandatory from then on.
   3. Any failure falls back to the Kconfig device number with no transforms,
-     logged at error level on every boot.
+     logged at error level on every boot. A `CONFIG_RADIANT_PRODUCT_STRICT`
+     build stays off the air instead
+     ([radiant-security.md §4](radiant-security.md#4-identity-what-replaces-x_priv)).
   4. Node applications link an entropy backend
      (`CONFIG_RADIANT_SEC_RNG_ENTROPY`: CRACEN on nRF54L, the RNG peripheral on
      nRF52840, not CryptoCell). Policy never names a backend; it reads

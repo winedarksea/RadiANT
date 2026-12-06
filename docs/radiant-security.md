@@ -1,4 +1,4 @@
-# RadiANT security: two payload switches and an identity rule, all off by default
+# RadiANT security: two payload switches, both off by default, and an identity rule
 
 Checked by: `scripts/check_profile_registry.py` — it asserts that the reserved
 page range `0x20-0x2F`, the descriptor's epoch field, the data page's mandatory

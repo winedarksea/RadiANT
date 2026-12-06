@@ -31,6 +31,7 @@ below is what keeps it.
 
 | Document | What it is for |
 |---|---|
+| [`radiant/README.md`](../radiant/README.md), [`radiant/docs/integration.md`](../radiant/docs/integration.md) | Using RadiANT in your own Zephyr firmware: the west entry, the Kconfig, the `radiant_ant_*` API and a worked receiver |
 | [`architecture.md`](architecture.md) | How a host command and a sensor sample move through the code, the public headers and the serial protocol, the two backend axes, identity and storage, the six released images, and the design principles with their ADRs |
 | [`gotchas.md`](gotchas.md) | The non-obvious constraints the code is shaped around. Several look like a generic "USB doesn't work" failure from the outside. Read this before debugging anything |
 | [`testing.md`](testing.md) | The FE-C control regression bench, every tool, the CI host-tests job, the four verification tiers, and how to read a bench result without measuring the instrument |
