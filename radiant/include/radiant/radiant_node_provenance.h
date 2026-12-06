@@ -3,7 +3,7 @@
  * radiant_node_provenance.h - device provenance's node port: the records,
  * the boot sequence, the worker thread and the request intercept.
  *
- * Provenance: docs/radiant-security.md section 12 (12.1.8 "Boot check",
+ * Provenance: docs/radiant-provenance-spec.md section 12 (12.1.8 "Boot check",
  * 12.3.9 the request intercept) and docs/decisions.md#adr-0026; the design's
  * "Code structure" (Storage, Threading).
  *

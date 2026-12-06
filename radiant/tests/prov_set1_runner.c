@@ -3,7 +3,7 @@
  * prov_set1_runner.c - provenance vector set 1 against the C device core.
  * See prov_set1_runner.h.
  *
- * Provenance: docs/radiant-security.md section 12 (12.1.1-12.1.9, 12.3.2-
+ * Provenance: docs/radiant-provenance-spec.md section 12 (12.1.1-12.1.9, 12.3.2-
  * 12.3.10) through the frozen vectors in tools/vectors/provenance/set1/
  * (generated into prov_set1_vectors.h); RFC 2104 / FIPS 198-1 (HMAC, built
  * here on the seam's SHA-256 to check HKDF-Extract's PRK, RFC 5869).

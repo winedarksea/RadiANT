@@ -4,7 +4,7 @@
 
     python -m unittest tools.test_ant_provenance_session   (from the repo root)
 
-Each test asserts a rule of docs/radiant-security.md section 12 (12.1.7 to
+Each test asserts a rule of docs/radiant-provenance-spec.md section 12 (12.1.7 to
 12.1.11, 12.3.6, 12.3.7, 12.3.10) with expected values worked out from the
 text: ticks, counters, energies and device times are computed here from the
 rig's timeline (200 W updates every FE-C period from boot), and the expected

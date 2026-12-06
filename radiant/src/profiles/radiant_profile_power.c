@@ -481,7 +481,7 @@ static void power_slot_end(struct radiant_profile_power *pw, enum radiant_profil
 
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 
-/* ── The capped client seam (docs/radiant-security.md 12.3.12) ──────────── */
+/* ── The capped client seam (docs/radiant-provenance-spec.md 12.3.12) ── */
 
 /*
  * The client the engine sees on this channel when a capped client is
@@ -549,7 +549,7 @@ int radiant_profile_power_set_ext(struct radiant_profile_power *pw,
 	}
 	if (pw->cfg.n_pages != 1u ||
 	    pw->cfg.pages[0] != RADIANT_PROFILE_POWER_PAGE_STANDARD) {
-		/* docs/radiant-security.md 12.3.12: the derivation covers a
+		/* docs/radiant-provenance-spec.md 12.3.12: the derivation covers a
 		 * power-only rotation, and none exists for a torque one. */
 		return -ENOTSUP;
 	}

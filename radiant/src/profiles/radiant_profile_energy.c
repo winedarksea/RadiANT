@@ -2,7 +2,7 @@
 /*
  * radiant_profile_energy.c - the one energy accumulator a power device keeps.
  *
- * Provenance: docs/radiant-security.md 12.1.8 ("Energy", "E(X)"), this
+ * Provenance: docs/radiant-provenance-spec.md 12.1.8 ("Energy", "E(X)"), this
  * project's own written specification. See the header. No sdk-ant source was
  * consulted and nothing here derives from libant.a.
  *

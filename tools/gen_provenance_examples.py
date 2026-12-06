@@ -10,7 +10,7 @@ every signature is RFC 6979 deterministic, so the file is reproducible
 byte for byte. `--check` regenerates and compares (line endings normalised,
 so a CRLF checkout does not report false drift).
 
-The worked examples of docs/radiant-security.md section 12. The prose is
+The worked examples of docs/radiant-provenance-spec.md section 12. The prose is
 normative; an example that disagrees with it is a bug here. A value that is
 provisional (ADR 0026, section 12.5) and decides an example's content is
 printed with the example as an explicit input.

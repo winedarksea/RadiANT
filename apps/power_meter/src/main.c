@@ -21,7 +21,7 @@
  *          together, and a coasting rider (cadence 0) sends no update at all,
  *          so the last pages repeat (section 10.4.1.2).
  *
- * ENERGY IS CREDITED IN EXACTLY ONE PLACE (docs/radiant-security.md 12.1.8):
+ * ENERGY IS CREDITED IN EXACTLY ONE PLACE (docs/radiant-provenance-spec.md 12.1.8):
  * meter_update(), with P and the interval the value covers - the measured
  * time since the last update in TIME mode, the revolution's own duration in
  * CRANK mode (a coast credits nothing; the first stroke after one credits
@@ -235,7 +235,7 @@ static void calibration_request(const uint8_t *body)
 	if (radiant_profile_power_cal_request(&pw) == 0) {
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 		if (cal_id == RADIANT_PROFILE_POWER_CAL_MANUAL_ZERO) {
-			/* A triggered calibration (docs/radiant-security.md
+			/* A triggered calibration (docs/radiant-provenance-spec.md
 			 * 12.1.8, epoch rule 2): the settings latch (point 4),
 			 * then method 3 (manual zero), calibration state bit 5
 			 * (over the air: an unauthenticated page from any radio,
@@ -412,7 +412,7 @@ static int master_init(enum meter_mode m)
 
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 /*
- * The simulated meter's measurement side (docs/radiant-security.md 12.1.4,
+ * The simulated meter's measurement side (docs/radiant-provenance-spec.md 12.1.4,
  * 12.1.5): class 2; source 4, crank, single-sided doubled (one gain, the
  * other side unavailable); vouch bit 0, simulated, so every statement is
  * negative; reported as measured; crank length 172.5 mm, user-set as on any
@@ -495,7 +495,7 @@ int prov_glue_app_close_channels(void)
 /* ── The measurement update ─────────────────────────────────────────────── */
 
 /*
- * THE ONE PLACE THIS DEVICE CREDITS ENERGY (docs/radiant-security.md 12.1.8):
+ * THE ONE PLACE THIS DEVICE CREDITS ENERGY (docs/radiant-provenance-spec.md 12.1.8):
  * P over (now - dt, now], then page 0x10 copies the legacy pair. With
  * provenance, latch point 1 runs inside radiant_profile_energy_update(),
  * through the hook prov_glue_init() installed, before the update is credited

@@ -2,7 +2,7 @@
 /*
  * radiant_profile_private.h - Layer C: the private-mode switch.
  *
- * Provenance: docs/radiant-security.md section 11.5 (announcement bytes,
+ * Provenance: docs/radiant-security-compat.md section 11.5 (announcement bytes,
  * countdown, derived locator, the two `announce` modes), section 11.6 (the
  * four policy states, the precedence rule, the key dependency and its one
  * exemption), and docs/decisions.md#adr-0008.
@@ -73,7 +73,7 @@ extern "C" {
 #endif
 
 /* ---------------------------------------------------------------------------
- * The four policy states - docs/radiant-security.md section 11.6
+ * The four policy states - docs/radiant-security-compat.md section 11.6
  * ---------------------------------------------------------------------------
  * Deliberately the same names the beacon carries: the policy in frame 0
  * byte [3] bits 1..0 IS this policy, not a translation of it.

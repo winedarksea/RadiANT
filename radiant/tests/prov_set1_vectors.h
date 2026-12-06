@@ -6,7 +6,7 @@
  * tools/vectors/provenance/set1/ (FROZEN). Do not edit; regenerate. CI's
  * generated-drift job runs the generator with --check.
  *
- * Provenance: docs/radiant-security.md section 12, through the frozen
+ * Provenance: docs/radiant-provenance-spec.md section 12, through the frozen
  * vectors; included only by radiant/tests/prov_set1_runner.c.
  */
 

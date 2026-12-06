@@ -2,7 +2,7 @@
 
 What a virtual-race platform gets from RadiANT's device provenance in
 Milestone 1, what it must supply, and what the receipt does not prove. The
-normative rules are [`radiant-security.md`](radiant-security.md) section 12
+normative rules are [`radiant-provenance-spec.md`](radiant-provenance-spec.md) section 12
 (12.2 for the verifier and race server, 12.6 for the limits); the reference
 implementation is `tools/ant_race_server.py`, `tools/ant_race_scorer.py` and
 `tools/ant_race_relay.py`. Device makers read

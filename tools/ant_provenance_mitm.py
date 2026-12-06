@@ -10,7 +10,7 @@ directly: unaltered passes, +10 % power fails").
 THIS IS THE MINIMAL VERSION (ruling R130): a few message transforms and an
 offline filter over a recorded serial stream, nothing live. It models the
 place a rider-side attacker sits - the serial stream between the ANT stick
-and the relay (docs/radiant-security.md 12.4: the relay and the game client
+and the relay (docs/radiant-provenance-spec.md 12.4: the relay and the game client
 are untrusted) - but implements only these transforms of what such an
 attacker could do:
 

@@ -3,7 +3,7 @@
  * prov_glue.c - device provenance's application glue for a power node. See
  * prov_glue.h.
  *
- * Provenance: docs/radiant-security.md section 12 (12.1.8, 12.3.9, 12.3.11,
+ * Provenance: docs/radiant-provenance-spec.md section 12 (12.1.8, 12.3.9, 12.3.11,
  * 12.3.12) and docs/decisions.md#adr-0026.
  */
 

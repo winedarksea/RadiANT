@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Device session layer for provenance: OPEN_SESSION admission, SESSION_CTL,
 checkpoints, notices, the signed close, T change, and the latch's session
-inputs (docs/radiant-security.md 12.1.7 to 12.1.11, 12.3.6, 12.3.7;
+inputs (docs/radiant-provenance-spec.md 12.1.7 to 12.1.11, 12.3.6, 12.3.7;
 package 4b-device).
 
     python -m unittest tools.test_ant_provenance_session   (from the repo root)

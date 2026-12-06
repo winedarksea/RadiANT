@@ -33,7 +33,7 @@
  * table, and the format marker RADIANT_NODE_NVM_KEY_FMT).
  *
  * Two records are NOT cached: device provenance's private key and its
- * certificate (docs/radiant-security.md 12.1.8). Each is read once per boot
+ * certificate (docs/radiant-provenance-spec.md 12.1.8). Each is read once per boot
  * (the certificate also once per replacement), so a resident copy would buy
  * nothing and would leave the private key in RAM for the life of the image
  * (and the certificate twice, beside the core's). A load of one reads flash

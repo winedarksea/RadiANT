@@ -276,7 +276,7 @@ ZTEST(trainer_model, test_pages_carry_type_25_virtual_speed_and_the_grade)
  * then a long stall - and each update credits the interval that really
  * passed on the device clock, so energy is the time integral of the power, a
  * fixed 250 ms would read low, and page 25 still counts one event per tick
- * with the running sum of the watts (docs/radiant-security.md 12.1.8).
+ * with the running sum of the watts (docs/radiant-provenance-spec.md 12.1.8).
  */
 ZTEST(trainer_model, test_a_late_tick_credits_the_time_that_passed)
 {

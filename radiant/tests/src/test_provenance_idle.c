@@ -8,7 +8,7 @@
  * Provenance: the provenance run plan's goal gate 2 ("no cost to ordinary
  * users": transmitted bytes identical, zero provenance pages, zero AES and
  * PSA calls, zero lock takes, no flash write after init, no wake-up beyond
- * the measurement update) and docs/radiant-security.md 12.1.8 ("Free with no
+ * the measurement update) and docs/radiant-provenance-spec.md 12.1.8 ("Free with no
  * verifier") and 12.3.11 F2.
  *
  * Over 34 s of virtual time (more than the gate's 32 s) an FE-C trainer

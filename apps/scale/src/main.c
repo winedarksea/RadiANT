@@ -277,7 +277,7 @@ static void transmit_slot(void)
 	/* Provenance may use every second slot, and only one the profile says
 	 * is free: it counts on-air messages, so page 1 stays at least every
 	 * fourth message and a common page at least every 21st (profile §6.3,
-	 * docs/radiant-security.md 12.3.15). */
+	 * docs/radiant-provenance-spec.md 12.3.15). */
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 	bool provenance_slot = (tx_slots & 1u) == 0u;
 

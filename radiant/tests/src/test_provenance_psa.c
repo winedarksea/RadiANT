@@ -8,7 +8,7 @@
  * Provenance: RFC 6979 appendix A.2.5 (P-256, SHA-256, "sample" and "test");
  * RFC 5869 appendix A.1 to A.3 (HKDF-SHA256); FIPS 180-4 (SHA-256 "abc");
  * NIST CAVP KAS ECC CDH primitive test, [P-256] COUNT 0
- * (KAS_ECC_CDH_PrimitiveTest.txt, CAVS 14.1); docs/radiant-security.md
+ * (KAS_ECC_CDH_PrimitiveTest.txt, CAVS 14.1); docs/radiant-provenance-spec.md
  * section 12 for the TBS layouts and the session key derivation. The values
  * are the published ones, as also pinned by tools/test_radiant_p256.py.
  *

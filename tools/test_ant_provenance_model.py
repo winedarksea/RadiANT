@@ -4,7 +4,7 @@
 
     python -m unittest tools.test_ant_provenance_model   (from the repo root)
 
-Each test asserts a rule of docs/radiant-security.md section 12 with
+Each test asserts a rule of docs/radiant-provenance-spec.md section 12 with
 expected values worked out from the text (not read back from the model):
 the energy rule and E(X), the latch's four instants, the epoch and
 calibration age, the three statement subtypes, every transport rule of

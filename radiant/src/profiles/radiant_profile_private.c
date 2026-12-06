@@ -2,7 +2,7 @@
 /*
  * radiant_profile_private.c - Layer C: the private-mode switch.
  *
- * Provenance: docs/radiant-security.md sections 11.5, 11.6 and
+ * Provenance: docs/radiant-security-compat.md sections 11.5, 11.6 and
  * docs/decisions.md#adr-0008, both this
  * project's own documents. No ANT+ device profile document was
  * read for this file, no sdk-ant source was consulted, and nothing here derives

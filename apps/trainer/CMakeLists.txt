@@ -74,7 +74,7 @@ target_sources(app PRIVATE
   ../../radiant/src/profiles/radiant_profile_fec_inbox.c
   ../../radiant/src/profiles/radiant_profile_fec_tx.c
   # The device's one energy accumulator: page 25's event count and
-  # accumulated power are copied from it (docs/radiant-security.md 12.1.8).
+  # accumulated power are copied from it (docs/radiant-provenance-spec.md 12.1.8).
   ../../radiant/src/profiles/radiant_profile_energy.c
 )
 

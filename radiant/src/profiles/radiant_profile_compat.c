@@ -3,7 +3,7 @@
  * radiant_profile_compat.c - the RadiANT compat pages, inserted through
  * radiant_profile_sched.c's client seam.
  *
- * Provenance: docs/radiant-security.md section 11 (normative for the bytes),
+ * Provenance: docs/radiant-security-compat.md section 11 (normative for the bytes),
  * docs/decisions.md#adr-0008 and
  * docs/profile-registry.md, mirrored byte for byte by tools/ant_pages.py's
  * encode_compat_beacon() / encode_compat_attest_tier1() /

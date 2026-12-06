@@ -3,7 +3,7 @@
  * radiant_profile_provenance.h - the measurement side of device provenance:
  * the settings record, the state epoch, the latch and the manifest.
  *
- * Provenance: docs/radiant-security.md section 12 - 12.1.4 (enumerations),
+ * Provenance: docs/radiant-provenance-spec.md section 12 - 12.1.4 (enumerations),
  * 12.1.5 (the manifest and the measurement settings record), 12.1.8 (the
  * clock, latch points 1 to 4, the epoch rules, energy and E(X)) and 12.1.11
  * (the close's "since open" fields) - this project's own written

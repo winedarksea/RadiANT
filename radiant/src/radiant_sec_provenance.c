@@ -5,7 +5,7 @@
  * transfer state machine, the session table, rate limits and the session
  * MAC inputs.
  *
- * Provenance: docs/radiant-security.md section 12 (12.1.1-12.1.11 objects,
+ * Provenance: docs/radiant-provenance-spec.md section 12 (12.1.1-12.1.11 objects,
  * labels, statements, session keys, MAC inputs; 12.3.2-12.3.10 the ANT
  * carriage) and docs/decisions.md#adr-0026;
  * FIPS 186-5 and SEC 1 v2 (P-256, point compression), RFC 6979

@@ -2,7 +2,7 @@
 /*
  * prov_set1_runner.h - provenance vector set 1 against the C device core.
  *
- * Provenance: docs/radiant-security.md section 12 through the frozen vectors
+ * Provenance: docs/radiant-provenance-spec.md section 12 through the frozen vectors
  * (tools/vectors/provenance/set1/, generated into prov_set1_vectors.h by
  * tools/gen_provenance_c_vectors.py). No ztest dependency: the radiant/tests
  * suite (src/test_provenance_vectors.c) and the nRF52840 shell self-test

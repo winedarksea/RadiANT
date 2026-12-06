@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * radiant_sec_compat - the two attestation tags of docs/radiant-security.md
+ * radiant_sec_compat - the two attestation tags of docs/radiant-security-compat.md
  * section 11.4, as bytes in and bytes out.
  *
  * Clean-room, derived from docs/decisions.md#adr-0008
- * and docs/radiant-security.md section 11.4 only; nothing here derives from
+ * and docs/radiant-security-compat.md section 11.4 only; nothing here derives from
  * any ANT+ device profile document, sdk-ant, or libant.a. See
  * docs/decisions.md#adr-0002.
  *

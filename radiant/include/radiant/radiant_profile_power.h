@@ -142,7 +142,7 @@ struct radiant_profile_power_cfg {
  * ---------------------------------------------------------------------------
  *
  * The client seam this channel offers to provenance (the design's Bicycle
- * Power glue), and the rules it enforces: docs/radiant-security.md 12.3.12,
+ * Power glue), and the rules it enforces: docs/radiant-provenance-spec.md 12.3.12,
  * C1 to C5, and ADR 0026's decision gate. Enforced here, never trusted to the
  * client: the client is not even asked about a slot the rules do not permit.
  *

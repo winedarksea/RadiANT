@@ -212,7 +212,7 @@ target_sources(app PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_compat.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_hr.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_power.c"
-  # The one energy accumulator a power device keeps (docs/radiant-security.md
+  # The one energy accumulator a power device keeps (docs/radiant-provenance-spec.md
   # 12.1.8): kernel-free, no radiant header, the legacy pair power.c and the
   # FE-C transmitter copy. Listed for the reason the radiant_profile_rd.c line
   # below records.
