@@ -14,6 +14,13 @@ fail the build:
 
   (a) Markdown links with a relative target must resolve. This is mechanical
       and unambiguous - a broken [text](path) is a broken link, always.
+      A `#fragment` on a link to a `.md` file, or a same-file `(#fragment)`
+      link, must also name an anchor the target defines: a heading's GitHub
+      slug (see github_slug) or an explicit `<a id="...">` / `<a name="...">`.
+      A renamed heading breaks every link to it as surely as a moved file.
+      Fragments on non-markdown targets are not checked (GitHub's anchors in
+      source views are line numbers, which (c) handles), and neither are
+      `#L<n>` fragments anywhere.
 
   (b) Backtick-quoted things that LOOK like repository paths. Reported, never
       fatal. This one has real false positives: docs legitimately name files
@@ -39,9 +46,12 @@ from __future__ import annotations
 
 import argparse
 import functools
+import html
 import re
 import sys
+import unicodedata
 from pathlib import Path
+from urllib.parse import unquote
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -113,6 +123,250 @@ BACKTICK_ALLOWLIST: dict[str, str] = {
     "src/profiles/": "ADR 0002 policy boundary, not a live path",
 }
 
+# `#L12` / `#L12-L20`: line anchors, handled by (c) and never validated.
+LINE_ANCHOR = re.compile(r"L\d+(-L\d+)?")
+
+
+# --- GitHub heading anchors -------------------------------------------------
+#
+# GitHub gives each heading an anchor computed from the heading's RENDERED text
+# (what the reader sees, not the markdown source), by the github-slugger rule:
+# lowercase, delete every character that is not a letter, mark, number,
+# connector punctuation (`_`), `-` or space, then turn each space into `-`.
+# Nothing is collapsed or trimmed: `A - B` is `a---b`, and `Foo <a id=x></a>`
+# is `foo-`. A slug already used in the document gets `-1`, `-2`, ... in
+# document order. So the work is in getting the rendered text right; the slug
+# step itself is a one-liner.
+
+ATX_HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
+ATX_CLOSING = re.compile(r"(?:^|[ \t]+)#+[ \t]*$")
+SETEXT_UNDERLINE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
+FENCE_OPEN = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
+# A paragraph starting like this is some other block, so an `===` / `---`
+# under it does not make it a setext heading.
+NOT_PARAGRAPH = re.compile(r"^(?: {4,}|\t| {0,3}(?:[-+*>|<]|\d{1,9}[.)])(?:\s|$))")
+EXPLICIT_ID = re.compile(
+    r"<[A-Za-z][\w-]*\b[^>]*?\s(?:id|name)\s*=\s*([\"'])(.*?)\1")
+
+# Placeholders for text that must reach the slug step untouched by the inline
+# markdown passes below: code span contents and backslash-escaped characters.
+# Private-use code points cannot occur in the docs and are not \w.
+_PH_OPEN, _PH_CLOSE = "", ""
+_PLACEHOLDER = re.compile(_PH_OPEN + r"(\d+)" + _PH_CLOSE)
+_ASCII_PUNCT = set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+
+_IMAGE = re.compile(r"!\[[^\]]*\](?:\((?:[^()]|\([^)]*\))*\)|\[[^\]]*\])?")
+_INLINE_LINK = re.compile(r"\[([^\]]*)\]\((?:[^()]|\([^)]*\))*\)")
+_REF_LINK = re.compile(r"\[([^\]]*)\]\[[^\]]*\]")
+_AUTOLINK = re.compile(r"<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\s]*)>")
+_HTML_COMMENT = re.compile(r"<!--.*?-->")
+_HTML_TAG = re.compile(r"</?[A-Za-z][\w-]*(?:\s[^<>]*)?/?>")
+# `_emphasis_` / `__strong__`: only where the underscores are not intraword,
+# which GFM leaves literal (snake_case stays snake_case).
+_UNDERSCORE_EMPH = re.compile(
+    r"(?<![^\W_])(_{1,3})(?=\S)(.+?)(?<=\S)\1(?![^\W_])")
+_ENTITY = re.compile(r"&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]*);")
+
+
+def _protect(text: str) -> tuple[str, list[str]]:
+    """Replace code spans and backslash escapes with placeholders.
+
+    One left-to-right pass, because the two interact: a backslash does not
+    escape inside a code span, and an escaped backtick does not open one.
+    """
+    saved: list[str] = []
+    out: list[str] = []
+
+    def keep(literal: str) -> None:
+        out.append(f"{_PH_OPEN}{len(saved)}{_PH_CLOSE}")
+        saved.append(literal)
+
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\" and i + 1 < n and text[i + 1] in _ASCII_PUNCT:
+            keep(text[i + 1])
+            i += 2
+            continue
+        if c == "`":
+            j = i
+            while j < n and text[j] == "`":
+                j += 1
+            ticks = j - i
+            close = re.compile(r"(?<!`)" + "`" * ticks + r"(?!`)")
+            m = close.search(text, j)
+            if m is None:
+                out.append(text[i:j])       # unmatched: literal backticks
+                i = j
+                continue
+            body = text[j:m.start()]
+            if len(body) >= 2 and body[0] == " " and body[-1] == " " \
+                    and body.strip(" "):
+                body = body[1:-1]
+            keep(body)
+            i = m.end()
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out), saved
+
+
+def heading_text(raw: str) -> str:
+    """The text GitHub renders for a heading's inline markdown `raw`.
+
+    Code spans keep their contents verbatim; link text is kept and the URL
+    dropped; images, HTML tags and comments render no text; emphasis markers
+    go; HTML entities and backslash escapes become the character they stand
+    for.
+    """
+    text, saved = _protect(raw)
+    text = _HTML_COMMENT.sub("", text)
+    text = _IMAGE.sub("", text)
+    while True:
+        new = _REF_LINK.sub(r"\1", _INLINE_LINK.sub(r"\1", text))
+        if new == text:
+            break
+        text = new
+    text = _AUTOLINK.sub(r"\1", text)
+    text = _HTML_TAG.sub("", text)
+    while True:
+        new = _UNDERSCORE_EMPH.sub(r"\2", text)
+        if new == text:
+            break
+        text = new
+    # `*` and `~` emphasis need no pass: the slug step deletes them anyway.
+    text = _ENTITY.sub(lambda m: html.unescape(m.group(0)), text)
+    return _PLACEHOLDER.sub(lambda m: saved[int(m.group(1))], text)
+
+
+def slugify(text: str) -> str:
+    """github-slugger's slug of already-rendered heading text."""
+    kept = (c for c in text.lower()
+            if c in " -" or unicodedata.category(c)[0] in "LMN"
+            or unicodedata.category(c) == "Pc")
+    return "".join(kept).replace(" ", "-")
+
+
+def github_slug(raw: str) -> str:
+    """The slug GitHub gives a heading whose inline markdown is `raw`."""
+    return slugify(heading_text(raw))
+
+
+class Slugger:
+    """github-slugger's de-duplication: `x`, `x-1`, `x-2`, in document order.
+
+    The loop is the library's, not a simplification of it: a heading literally
+    titled `x-1` earlier in the document pushes the second `x` on to `x-2`.
+    """
+
+    def __init__(self) -> None:
+        self.occurrences: dict[str, int] = {}
+
+    def slug(self, raw: str) -> str:
+        original = result = github_slug(raw)
+        while result in self.occurrences:
+            self.occurrences[original] += 1
+            result = f"{original}-{self.occurrences[original]}"
+        self.occurrences[result] = 0
+        return result
+
+
+def unfenced(lines: list[str]):
+    """`lines` with every fenced code block, fences included, blanked.
+
+    Blank rather than dropped, so a fence still ends the paragraph before it.
+    A closing fence is the opening character, at least as many of it, and
+    nothing else; an unclosed fence runs to the end of the document.
+    """
+    fence: tuple[str, int] | None = None
+    for line in lines:
+        if fence is not None:
+            char, length = fence
+            stripped = line.strip()
+            if len(stripped) >= length and set(stripped) == {char}:
+                fence = None
+            yield ""
+            continue
+        m = FENCE_OPEN.match(line)
+        # A backtick fence's info string may not contain a backtick: that
+        # line is an inline code span, not a fence.
+        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            fence = (m.group(1)[0], len(m.group(1)))
+            yield ""
+            continue
+        yield line
+
+
+def headings(lines: list[str]) -> list[str]:
+    """The raw inline text of every heading, ATX and setext, in order.
+
+    Fenced code blocks are skipped: a `# comment` in a shell example is not a
+    heading.
+    """
+    out: list[str] = []
+    para: list[str] = []
+    for line in unfenced(lines):
+        if not line.strip():
+            para = []
+            continue
+        m = SETEXT_UNDERLINE.match(line)
+        if m and para and not NOT_PARAGRAPH.match(para[0]):
+            out.append(" ".join(p.strip() for p in para))
+            para = []
+            continue
+        m = ATX_HEADING.match(line)
+        if m:
+            out.append(ATX_CLOSING.sub("", m.group(2) or ""))
+            para = []
+            continue
+        para.append(line)
+    return out
+
+
+def explicit_ids(lines: list[str]) -> set[str]:
+    """`id` / `name` attributes outside fenced code, e.g. `<a id="x"></a>`."""
+    out: set[str] = set()
+    for line in unfenced(lines):
+        out.update(m.group(2) for m in EXPLICIT_ID.finditer(line))
+    return out
+
+
+def anchors_in(lines: list[str]) -> set[str]:
+    """Every fragment a link into this document may name."""
+    slugger = Slugger()
+    return {slugger.slug(h) for h in headings(lines)} | explicit_ids(lines)
+
+
+@functools.cache
+def anchors_of(path: Path) -> frozenset[str]:
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    return frozenset(anchors_in(lines))
+
+
+def check_fragment(fragment: str, target: Path) -> bool:
+    """Does `target` (a markdown file) define the anchor `fragment`?"""
+    return unquote(fragment) in anchors_of(target)
+
+
+def link_problem(source: Path, target: str) -> str | None:
+    """Why the relative link `target` in markdown file `source` is broken.
+
+    None when it is fine, or is not this check's business (external URLs).
+    """
+    if target.startswith(EXTERNAL_PREFIXES) and not target.startswith("#"):
+        return None
+    bare, _, fragment = target.partition("#")
+    resolved = (source.parent / bare).resolve() if bare else source
+    if not resolved.exists():
+        return "no such file"
+    if not fragment or LINE_ANCHOR.fullmatch(fragment):
+        return None
+    if resolved.suffix.lower() != ".md" or not resolved.is_file():
+        return None
+    if not check_fragment(fragment, resolved):
+        return f"no anchor #{fragment} in {resolved.name}"
+    return None
+
 
 def iter_markdown() -> list[Path]:
     out = []
@@ -164,6 +418,7 @@ def main() -> int:
 
     files = iter_markdown()
     n_links = 0
+    n_fragments = 0
 
     for path in files:
         rel = path.relative_to(REPO).as_posix()
@@ -174,17 +429,18 @@ def main() -> int:
 
             # (a) markdown links
             for target in MD_LINK.findall(line):
-                if target.startswith(EXTERNAL_PREFIXES):
+                if target.startswith("#"):
+                    n_fragments += 1
+                elif target.startswith(EXTERNAL_PREFIXES):
                     continue
-                n_links += 1
-                bare, _, anchor = target.partition("#")
-                if anchor and re.fullmatch(r"L\d+(-L\d+)?", anchor):
-                    anchors.append(f"{rel}:{lineno}: {target}")
-                if not bare:
-                    continue
-                resolved = (path.parent / bare).resolve()
-                if not resolved.exists():
-                    broken.append(f"{rel}:{lineno}: {target}")
+                else:
+                    n_links += 1
+                    bare, _, anchor = target.partition("#")
+                    if anchor and LINE_ANCHOR.fullmatch(anchor):
+                        anchors.append(f"{rel}:{lineno}: {target}")
+                problem = link_problem(path, target)
+                if problem:
+                    broken.append(f"{rel}:{lineno}: {target} ({problem})")
 
             # (b) backtick-quoted paths
             if ignored:
@@ -202,7 +458,8 @@ def main() -> int:
                     continue
                 suspect.append(f"{rel}:{lineno}: `{text}`")
 
-    print(f"check_links: {len(files)} markdown files, {n_links} relative links")
+    print(f"check_links: {len(files)} markdown files, {n_links} relative links, "
+          f"{n_fragments} same-file anchor links")
 
     if anchors:
         print(f"\n{len(anchors)} line anchor(s) - prefer a symbol name; these "
@@ -228,7 +485,7 @@ def main() -> int:
     if suspect and args.strict_backticks:
         return 1
 
-    print("check_links: OK - every relative markdown link resolves")
+    print("check_links: OK - every relative markdown link and anchor resolves")
     return 0
 
 

@@ -107,7 +107,9 @@ jobs:
       # that says nothing: it reads as verified. The apps/ reorganisation broke
       # 17 markdown links at once and nothing noticed, because nothing was
       # checking. Only the markdown-link check is fatal here - it is mechanical
-      # and has no false positives. The backtick-path heuristic runs in the
+      # and has no false positives - and it covers `#fragment`s into markdown
+      # too, against GitHub's heading slugs (tools/test_check_links.py pins
+      # the slug rule). The backtick-path heuristic runs in the
       # same pass and prints warnings; promoting it with --strict-backticks
       # needs its allowlist worked through first, and a red check that cannot
       # be turned green teaches people to ignore red checks.
