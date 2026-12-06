@@ -419,7 +419,7 @@ that way.
 
 | Document | What it covers |
 |---|---|
-| `docs/architecture.md` (coming in this release) | How the pieces fit together: the radio library, the bridge, the transports and the apps |
+| [Architecture](docs/architecture.md) | How the pieces fit together: a host command and a sensor sample traced through the code, the backends, identity and storage, the shipping images |
 | [Gotchas](docs/gotchas.md) | The non-obvious constraints the code is shaped around. Read it before debugging anything |
 | [Testing](docs/testing.md) | Every tool, the four verification tiers, and how to read a bench result without measuring the instrument |
 | [Backends, transports and build targets](docs/backends.md) | The radio seam, the USB/UART transports, the per-board builds, the optional ANT features |
