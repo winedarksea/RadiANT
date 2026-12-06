@@ -234,8 +234,8 @@ or not anyone answers it - but the neighbour's own survival across a preemption,
 which is the entire reason the fork exists, cannot be observed here. A run
 reporting only an ANT loss figure has measured half of what the arm is for.
 
-Still unwritten, and deliberately: the ti_coex measurement rig the original
-plan calls for, which was never built. It needs the same peer.
+Still unwritten: the ti_coex measurement rig the plan calls for. It needs
+the same peer.
 
 **R1 is FALSIFIED - the multi-protocol patch does not degrade this PHY.**
 `archive/spikes/ti_phy` was built twice (a `SPIKE_TI_PHY_MULTI_PATCH`
