@@ -2340,9 +2340,9 @@ context hash preimage).
 
 - **The same two numbers on `0x11` (FE-C) and `0x0B` (Bicycle Power).** Both
   profiles are non-toggle, so the manufacturer-specific range is `0xE0`-`0xFF`
-  (`docs/device-profiles.md` 3.4); nothing in the registry is allocated there
-  on either type. Their rows in `docs/profile-registry.md`, carrying the
-  token `RadiANT provenance` (section 11.8), are added by package 1c.
+  (`docs/device-profiles.md` 3.4), and nothing else in the registry is
+  allocated there on either type. Their rows in `docs/profile-registry.md`
+  carry the token `RadiANT provenance` (section 11.8).
 - **The low nibble is the subtype**, as in section 11's `0x70 | sub`, and it
   equals the direction byte of the MAC input that the page carries (12.1.9):
   `0x05` device to verifier (`RADIANT_SEC_COMPAT_SUBTYPE_PROV_D2V`), `0x06`
@@ -3265,11 +3265,14 @@ no body-composition claims.
 
 Each is a Kconfig default or a verifier policy value, never a wire field or a
 value inside a frozen vector; a vector that depends on one names the value it
-was generated with (ADR 0026 lists which bench run settles each).
+was generated with. A move that would touch a frozen vector or section 12's
+wire format goes to the owner (`docs/decisions.md#adr-0026`). The
+[provenance history](evidence/security/provenance-history.md#which-bench-run-settles-each-provisional-decision)
+lists which bench run settles each decision.
 
 | Value | Default | Kind |
 |---|---|---|
-| default-on in `apps/trainer`, `apps/power_meter` and `apps/smart_trainer` (every preset, BLE included) | nRF54L15 and nRF52840 | Kconfig |
+| default-on in `apps/trainer`, `apps/power_meter`, `apps/scale` and `apps/smart_trainer` (simulated source; every preset, BLE included) | nRF54L15 and nRF52840 | Kconfig |
 | PSA key slots in a provenance image | 4; 20 with BLE SMP (Zephyr's generic 16 plus provenance's 4) | Kconfig |
 | FE-C floor T | 4 s | Kconfig |
 | `0x0B` floor T | 2 s | Kconfig |
