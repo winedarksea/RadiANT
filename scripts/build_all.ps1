@@ -279,13 +279,13 @@ $hrmDualAsserts = @(
 )
 # The battery preset (docs/battery-builds.md), shared by the hrm_ble and
 # power_meter battery rows: the sw0 sense overlay per board, the line it must
-# leave in zephyr.dts (sw0 = P1.13 on the nRF54L15 DK, P0.11 on the nRF52840
-# DK), and the DC/DC main stage both DK boards already turn on (a custom
+# leave in zephyr.dts (a regex inside sw0's GPIO port node: sw0 = P1.13 on the
+# nRF54L15 DK, P0.11 on the nRF52840 DK), and the DC/DC main stage both DK boards already turn on (a custom
 # board must do it in its own devicetree; read back so a board change shows).
 $senseL15      = 'boards/sense_wake_nrf54l15dk_nrf54l15_cpuapp.overlay'
 $sense52840    = 'boards/sense_wake_nrf52840dk_nrf52840.overlay'
-$senseL15Dts   = 'sense-edge-mask = < 0x2000 >;'
-$sense52840Dts = 'sense-edge-mask = < 0x800 >;'
+$senseL15Dts   = 'gpio1: gpio@d8200 \{[^}]*sense-edge-mask = < 0x2000 >;'
+$sense52840Dts = 'gpio0: gpio@50000000 \{[^}]*sense-edge-mask = < 0x800 >;'
 $dcdcL15Dts    = 'vregmain: regulator@120600 \{[^}]*regulator-initial-mode = < 0x1 >;'
 $dcdc52840Dts  = 'reg1: regulator@40000578 \{[^}]*regulator-initial-mode = < 0x1 >;'
 $dcdcDts = @{ 'nrf54l15dk/nrf54l15/cpuapp' = $dcdcL15Dts; 'nrf52840dk/nrf52840' = $dcdc52840Dts }
@@ -921,7 +921,7 @@ try {
             }
             if ($t.sense -or $t.lowpower) {
                 $dts = Get-Content -Raw (Join-Path $out 'hrm_ble\zephyr\zephyr.dts')
-                if ($t.sense -and -not $dts.Contains($t.sense)) {
+                if ($t.sense -and $dts -notmatch $t.sense) {
                     throw "hrm_ble $($t.dir): '$($t.sense)' not in zephyr.dts - the sense overlay did not reach the image"
                 }
                 if ($t.lowpower -and $dcdcDts[$t.board] -and $dts -notmatch $dcdcDts[$t.board]) {
@@ -1203,7 +1203,7 @@ try {
             }
             if ($t.sense -or $t.lowpower) {
                 $dts = Get-Content -Raw (Join-Path $zdir 'zephyr.dts')
-                if ($t.sense -and -not $dts.Contains($t.sense)) {
+                if ($t.sense -and $dts -notmatch $t.sense) {
                     throw "power_meter $($t.dir): '$($t.sense)' not in zephyr.dts - the sense overlay did not reach the image"
                 }
                 if ($t.lowpower -and $dcdcDts[$t.board] -and $dts -notmatch $dcdcDts[$t.board]) {
