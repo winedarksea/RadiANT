@@ -80,8 +80,16 @@ Checks and decisions left over from work that has otherwise landed.
   *2026-12-05, short A/B/A on the L15 (2 x 150 s per leg):* attached-idle Matter
   is the same as ANT-only (0 scheduler denials); a live subscription costs about
   +0.45 pp loss through about 20 denied slots per leg; jitter unchanged
-  (`archive/benchmarks/2026-12-05-matter-coex/`). Still open: commissioning,
-  and a subscription carrying changing measurements.
+  (`archive/benchmarks/2026-12-05-matter-coex/`; summarised in
+  `docs/radiant-bridge.md` §7.4). Still open: commissioning, and a
+  subscription carrying changing measurements.
+- [ ] **Re-take the Thread coexistence gate arms on current images** (bench).
+  The `docs/radiant-bridge.md` §7.4 MED/SED pass predates the pinned self
+  channels and the present `bridge.conf`, and used `ant_sim.py` driving a
+  dongle, which `baseline.schema.json` refuses. Re-take MED, SED and the
+  control with `apps/sim` firmware as master once the A-leg repeat spread is
+  inside `repeat_a_max_delta_pp` (0.35 pp); add an MQTT-bridge-image arm
+  (`bridge.conf`, TCP). Record: `docs/evidence/bridge/coexistence.md` §7.4.3.
 - [ ] **Feather Matter firmware budget.** If UF2 Feather support is intended,
   add a board build with a recovery path and usable startup diagnostics.
   Measure stack and heap peaks during cold commissioning and sustained
@@ -745,9 +753,7 @@ the HR sample). Every current so far is an estimate from the power-diag proxy
   as it works today without reconstructing its history. The ADRs are now one
   `docs/decisions.md`; still to do: one short current architecture and
   design-principles document, supported by the integration, security and
-  backend references, and:
-  - `docs/radiant-bridge.md` (2,205 lines), which mixes architecture with
-    successive measurements and fixes; don't move more ADR content into it.
+  backend references.
 - [ ] **`radiant_bridge.h` lacks the `0x27` time-interval field** (library).
   Its comment (:30-31) calls `0x27` unallocated, but `tools/ant_pages.py`
   `TLM_TYPES` and `docs/radiant-telemetry.md` §7 allocate it. Add
