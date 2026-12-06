@@ -202,7 +202,7 @@ from the outside.
   a `cpuapp` peripheral**, so one image cannot hold both, and the two board
   files say which half you are getting - `nrf5340dk_nrf5340_cpuapp.conf` is USB
   with no radio, `nrf5340dk_nrf5340_cpunet.conf` is radio with ANT serial on a
-  UART. The cpunet image needs `radiant/spike/promisc/appcore` programmed
+  UART. The cpunet image needs `apps/dongle/nrf5340_appcore` programmed
   beside it or it runs perfectly and prints nowhere: clearing
   `RESET.NETWORK.FORCEOFF` and granting uart0's pins via `PIN_CNF[n].MCUSEL`
   are both application-core-only jobs. **And it transmits up to 8 dB weaker**

@@ -106,14 +106,14 @@ reply turnaround.
 |---|---|---|
 | Master | nRF54L15 DK | `sim/`, device 14871 / type `0x0B` / transmission type 5, period 8182 |
 | Slave | Feather nRF52840 | the shipping dongle firmware, driven by `spike_b_drive.py --role slave` |
-| Sniffer | nRF5340 DK, **both cores** | `promisc` on `cpunet`, `promisc/appcore` on `cpuapp` |
+| Sniffer | nRF5340 DK, **both cores** | `promisc` on `cpunet`, `apps/dongle/nrf5340_appcore` on `cpuapp` |
 
 ```powershell
 . .\scripts\env.ps1 -NcsVersion v3.2.4
 Push-Location C:\ncs\v3.2.4
 west -z C:\ncs\v3.2.4\zephyr build -s <repo>\radiant\spike\promisc `
      -d <repo>\build\promisc_net2 -b nrf5340dk/nrf5340/cpunet -p always
-west -z C:\ncs\v3.2.4\zephyr build -s <repo>\radiant\spike\promisc\appcore `
+west -z C:\ncs\v3.2.4\zephyr build -s <repo>\apps\dongle\nrf5340_appcore `
      -d <repo>\build\promisc_appcore2 -b nrf5340dk/nrf5340/cpuapp -p always
 Pop-Location
 
@@ -132,7 +132,7 @@ Two things stand between a network-core image and its console and both are the
 application core's job: `RESET.NETWORK.FORCEOFF` holds the network core until an
 application-core image clears it (`CONFIG_SOC_NRF53_CPUNET_ENABLE=y`), and every
 GPIO belongs to the application core until it writes
-`PIN_CNF[n].MCUSEL = NetworkMCU`. `appcore/` does both, and grants **only** the
+`PIN_CNF[n].MCUSEL = NetworkMCU`. `apps/dongle/nrf5340_appcore` does both, and grants **only** the
 two console pins - unlike `nrf/samples/nrf5340/empty_app_core`, which grants all
 of them and then powers off application-core RAM, taking the second opinion away
 with it.
@@ -141,7 +141,7 @@ with it.
 network-core RAM and needs no pin from anybody, so it separates "the capture
 program is not running" from "the pins were never granted". It builds clean
 (`build/promisc_net_rtt`, 22,988 B flash) and has never been flashed, because
-the VCOM route worked first time once `appcore/` existed.
+the VCOM route worked first time once the app-core companion existed.
 
 ```powershell
 west ... -b nrf5340dk/nrf5340/cpunet -- -DEXTRA_CONF_FILE=net_rtt.conf

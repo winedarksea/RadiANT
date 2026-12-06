@@ -822,7 +822,7 @@ out a UART. Joining them needs an IPC byte transport plus an app-core USB
 bridge — the `ant_transport.h` seam is the right shape for it, but it is two
 images, sysbuild wiring and a bench cycle, and it has not been attempted.
 
-The cpunet image also needs `radiant/spike/promisc/appcore` programmed
+The cpunet image also needs `apps/dongle/nrf5340_appcore` programmed
 alongside it: `RESET.NETWORK.FORCEOFF` and the `PIN_CNF[n].MCUSEL` grant for
 uart0's pins are both application-core-only jobs. Without it the image runs
 perfectly and talks to nothing.
