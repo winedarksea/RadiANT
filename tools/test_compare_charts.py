@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Tests for tools/compare_charts.py.
 
 Fixtures (tools/fixtures/compare/, following tools/fixtures/<topic>/):

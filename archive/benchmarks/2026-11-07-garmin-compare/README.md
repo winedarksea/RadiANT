@@ -26,7 +26,10 @@ from a fresh clone.
   for its radio. `ant_verify` now counts collisions as the stack owning up to
   the slot; `ant_compare --report-only` re-judged the stored windows.
 - **acked ran at level 3**, which the RadiANT images boost to the part's
-  ceiling (+8 dBm on a 52840, +4 on the 54L15, 0 on the 5340); the rig now
+  ceiling (+8 dBm on a 52840, +4 on the 54L15, 0 on the 5340). The 54L15
+  figure was true of these images. Later the same day the 54L15 default was
+  raised to the part's +8 dBm maximum, which is what the code and the top-level
+  README now give (`../2026-11-07-reset-and-power/`, item 4). The rig now
   uses level 2 (-4 dBm, honoured everywhere). All 0 failures either way.
 
 ## Round B's loss gap is a RadiANT receive defect keyed on the device number
