@@ -1,9 +1,8 @@
 # RadiANT architecture
 
-Checked by: `scripts/check_links.py` for the links and anchors. The file,
-function and Kconfig names were checked by hand against the tree at
-`ad4a7757`. Nothing re-checks them automatically, so a renamed function is
-caught only by review.
+Checked by: `scripts/check_links.py` for links and anchors; file, function
+and Kconfig names: nothing — treat them as narrative, checked by hand at
+`10427e7d`.
 
 This page shows how the pieces fit together. It traces one host command down
 to the radio and one sensor sample out to MQTT or Matter, and it names the
@@ -70,12 +69,17 @@ period.
 4. **radiant's API layer.** `radiant_ant_channel_open_with_offset()` in
    `radiant/src/ant_api/radiant_ant.c` takes `api_lock`, moves the channel
    state machine (`radiant_channel_open()` in `radiant/src/radiant_channel.c`),
-   sets up its transfer engine and calls `api_pump_kick_locked()`. That function
-   wakes the event thread, `api_event_thread()`. The API layer only changes the
-   plan. It arms nothing itself.
-5. **The pump.** `api_pump_locked()` runs on the event thread. The new channel
-   is `SEARCHING`, so it joins the shared search sweep (`api_search_begin()`,
-   `radiant/src/radiant_search.c`). `api_post_search_window()` posts the sweep's
+   sets up its transfer engine and calls `api_pump_kick_locked()`. That
+   function runs one scheduling pass, `api_pump_locked()`, inline on the
+   calling thread (here the bridge thread) while it still holds `api_lock`,
+   and then wakes the event thread, `api_event_thread()`.
+5. **The pump.** `api_pump_locked()` is the same pass whichever thread runs
+   it. A host call runs it inline as above, so the first window of a host
+   command is armed on the bridge thread. The event thread runs it for
+   housekeeping and after each scheduler completion. The new channel is
+   `SEARCHING`, so it joins the shared search sweep through the static
+   `api_search_begin()`, which calls `radiant_search_begin()` in
+   `radiant/src/radiant_search.c`. `api_post_search_window()` posts the sweep's
    window to the scheduler, and a tracked channel would instead post its next
    receive window (`api_post_track_rx()`) or master slot
    (`api_post_master_tx()`). The pass ends with a single
@@ -105,8 +109,8 @@ period.
    calls the port hook `radiant_on_message()`, which `radiant_ant.c` forwards
    field for field to `radiant_ant_on_message()`.
 4. `radiant_ant_on_message()` is defined once per image, in
-   `ant_serial_bridge.c`. The backend calls it and nothing registers it. It
-   wraps the message in a frame and queues it with `usb_ant_send_async()`.
+   `ant_serial_bridge.c`. Nothing registers it: `radiant_on_message()` calls it
+   by name, on the event thread inside `radiant_event_drain()`. It wraps the message in a frame and queues it with `usb_ant_send_async()`.
 
 Responses and events go through two different paths, a direct write and a
 queue. `ant_transport_tx_fence()` orders them around a `SYSTEM_RESET`.
@@ -157,10 +161,13 @@ This path exists only in `apps/dongle_thread` built with
    - In both arms, `radiant_rules.c` (activity and zone booleans,
      [§6](radiant-bridge.md#6-the-rule-evaluator)) and `radiant_liveness.c`
      (stale marking) post derived samples back onto the bus.
-   - The MQTT arm (`thread.conf;bridge.conf;network.conf`) adds
-     `apps/dongle_thread/src/mqtt_sink.c`: plain MQTT over TCP with retained
-     discovery messages ([§9](radiant-bridge.md#9-the-mqtt-plane)). This arm
-     is source-only. You build it with your own Thread dataset and broker.
+   - The MQTT arm adds `apps/dongle_thread/src/mqtt_sink.c`: plain MQTT over
+     TCP with retained discovery messages
+     ([§9](radiant-bridge.md#9-the-mqtt-plane)). This arm is source-only:
+     copy `apps/dongle_thread/network.conf.example` to `network.conf`, fill in
+     your Thread dataset and broker, and build with
+     `thread.conf;bridge.conf;network.conf`. `apps/dongle_thread/CMakeLists.txt`
+     stops at configure time on the bench key or the example's placeholder.
    - The Matter arm (`thread.conf;matter.conf`) adds `radiant_matter.c` (the
      field-type to cluster map, [§8.1](radiant-bridge.md#81-endpoint-model--one-table-keyed-on-the-vocabulary-type))
      and the glue sink `apps/dongle_thread/src/matter/ant/ant_matter_sink.c`,
@@ -180,9 +187,9 @@ The thread priorities hold this together. Lower numbers preempt higher ones.
 
 | Thread | Priority | Rule |
 |---|---|---|
-| CHIP event loop | 1 | Only this thread calls a CHIP API |
-| ANT serial bridge (`BRIDGE_PRIORITY`) | 5 (`RADIANT_ANT_HOST_THREAD_PRIORITY`) | Host commands |
-| radiant event thread (`API_EVENT_PRIORITY`) | 6 | Pump, scheduler commits, event drain |
+| CHIP event loop | connectedhomeip's default (`CONFIG_CHIP_TASK_PRIORITY`, not overridden; `apps/dongle_thread/src/matter/matter_app.cpp` notes it must be measured) | Only this thread calls a CHIP API |
+| ANT serial bridge (`BRIDGE_PRIORITY`) | 5 (`RADIANT_ANT_HOST_THREAD_PRIORITY`) | Host commands, and the pump pass each one runs inline under `api_lock`, which can arm the radio |
+| radiant event thread (`API_EVENT_PRIORITY`) | 6 | Housekeeping and completion pump passes, event drain |
 | bridge pump (`PUMP_PRIORITY`) | 7 | May block in a socket write. It never takes the CHIP stack lock |
 
 [`matter-bringup.md` §7](matter-bringup.md#7-what-runs-where-threads-sinks-and-deadbands)
@@ -372,8 +379,11 @@ the rule and its constraints on code.
   index only once, and only with an announcement
   ([ADR 0012](decisions.md#adr-0012)).
 - **Compatible by default, extensions opt-in.** Payload security is two
-  switches, both off by default, and `X_PRIV` is withdrawn
-  ([ADR 0006](decisions.md#adr-0006)). Additive pages on ANT+ types are allowed,
+  switches, `X_AUTH` and `X_CONF`, and `X_PRIV` is withdrawn
+  ([ADR 0006](decisions.md#adr-0006)). `CONFIG_RADIANT_SEC` defaults to n;
+  inside it `CONFIG_RADIANT_SEC_AUTH` and `CONFIG_RADIANT_SEC_CONF` default to
+  y, and both transforms stay off at run time until a host configures a
+  channel. Additive pages on ANT+ types are allowed,
   never on `0x79` ([ADR 0008](decisions.md#adr-0008)). The coded PHY is
   `default n` ([ADR 0007](decisions.md#adr-0007)).
 - **Tracked channels come first.** Under an arbiter, tracked slots are

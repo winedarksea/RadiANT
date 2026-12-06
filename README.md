@@ -429,11 +429,11 @@ that way.
 | [Device profiles](docs/device-profiles.md) | Every profile in one place: ANT+ page layouts, accumulators, common pages and rates, plus the RadiANT profile device types and `0x60` schema recipes |
 | [Profile registry](docs/profile-registry.md) | Device types and pages claimed, and how a third party claims one |
 | [RadiANT telemetry](docs/radiant-telemetry.md) | The generic telemetry envelope and its MQTT mapping |
-| [RadiANT security](docs/radiant-security.md) | Threat model, the two independent payload switches and the identity rule, and the honest limits |
+| [RadiANT security](docs/radiant-security.md) | Sections 1-10: threat model, the two independent payload switches, the identity rule and the honest limits. Section 11 (compat mode) is [radiant-security-compat.md](docs/radiant-security-compat.md) and section 12 (device provenance) is [radiant-provenance-spec.md](docs/radiant-provenance-spec.md) |
 | [Preservation](docs/preservation.md) | What `archive/` holds, and why each item is or is not redistributable |
 | [Battery builds](docs/battery-builds.md) | The coin-cell preset for the power meter and heart-rate node: what it turns off, idle sleep and off-body standby, estimating current without a meter |
 | [Third-party dependencies](docs/third-party.md) | What this project uses that it does not own, and the licence position of each |
-| [Decisions](docs/decisions.md) | The ADRs: release default, clean-room policy, naming and identity, licence, extension placement |
+| [Decisions](docs/decisions.md) | Every architecture decision record (ADR 0001 onward), each with its status, its constraints on code and its evidence; the index table gives each in one line |
 
 The full index, and the four rules that keep those files from rotting, are in
 [`docs/README.md`](docs/README.md).

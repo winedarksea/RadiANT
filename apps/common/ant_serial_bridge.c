@@ -10,7 +10,8 @@
  *   function. Each command gets an RADIANT_WIRE_MESG_RESPONSE_EVENT_ID (0x40) ack.
  *
  * Outbound (chip → host):
- *   The radio backend calls radiant_ant_on_message() - implemented here - for every
+ *   The backend's forwarder (radiant_on_message() under radiant, or
+ *   ant_radio_sdk_ant.c) calls radiant_ant_on_message(), defined here, for every
  *   message the host should see; it is wrapped in a serial frame and pushed
  *   to usb_ant_send(). No registration step: the symbol resolves at link
  *   time, so ant_serial_bridge_init() only starts the parser thread.
