@@ -55,6 +55,7 @@ from ant_wire import (  # noqa: E402
     MESG_STARTUP_MESG_ID,
     MESG_SYSTEM_RESET_ID,
     MESG_VERSION_ID,
+    MAX_SIZE_VALUE,
     MSG_OVERHEAD,
     STARTUP_REASONS_BY_VALUE,
     SYNC_TX,
@@ -124,18 +125,30 @@ class FrameReader:
 
             if len(self.buf) >= 2:
                 length = self.buf[1]
+                # No ANT message is longer than MAX_SIZE_VALUE. A larger LEN
+                # is a false SYNC or a corrupted header: waiting for that many
+                # bytes would stall every real reply queued behind it.
+                if length > MAX_SIZE_VALUE:
+                    del self.buf[0]
+                    self.discarded_bytes += 1
+                    continue
                 total = length + MSG_OVERHEAD
                 if len(self.buf) >= total:
                     candidate = bytes(self.buf[:total])
-                    del self.buf[:total]
 
                     # The checksum rule - SYNC included in the XOR - lives in
                     # ant_wire.unframe() and nowhere else here.
                     parsed = unframe(candidate)
                     if parsed is None:
+                        # Drop only the SYNC byte, not the claimed span: a
+                        # corrupted LEN can cover the next real frame, which
+                        # the SYNC hunt then finds.
                         self.checksum_errors += 1
-                        print(f"  ! checksum mismatch on {candidate.hex()}, dropping")
+                        print(f"  ! checksum mismatch on {candidate.hex()}, resyncing")
+                        del self.buf[0]
+                        self.discarded_bytes += 1
                         continue
+                    del self.buf[:total]
                     return parsed
 
             if time.monotonic() > deadline:
