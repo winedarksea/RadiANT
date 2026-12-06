@@ -80,6 +80,8 @@
     rows match on their build-directory name too, never on their artifact, so
     "*nrf54l15dk*" or "*launchxl*" does not pull them in ("*promicro*" still
     matches hrtx_promicro_lp by its directory): -Only "hrtx_*", -Only ti_hr_tx.
+    The power meter rows (apps/power_meter) match on directory as well:
+    -Only "pm_*".
 
 .PARAMETER SkipDfu
     Do not package the dongle DFU zip (which needs nrfutil).
@@ -275,12 +277,26 @@ $hrmDualAsserts = @(
     'CONFIG_RADIANT_PRODUCT_STRICT=y',
     'CONFIG_BT_DEVICE_APPEARANCE=833'
 )
+# The battery preset (docs/battery-builds.md), shared by the hrm_ble and
+# power_meter battery rows: the sw0 sense overlay per board, the line it must
+# leave in zephyr.dts (sw0 = P1.13 on the nRF54L15 DK, P0.11 on the nRF52840
+# DK), and the DC/DC main stage both DK boards already turn on (a custom
+# board must do it in its own devicetree; read back so a board change shows).
+$senseL15      = 'boards/sense_wake_nrf54l15dk_nrf54l15_cpuapp.overlay'
+$sense52840    = 'boards/sense_wake_nrf52840dk_nrf52840.overlay'
+$senseL15Dts   = 'sense-edge-mask = < 0x2000 >;'
+$sense52840Dts = 'sense-edge-mask = < 0x800 >;'
+$dcdcL15Dts    = 'vregmain: regulator@120600 \{[^}]*regulator-initial-mode = < 0x1 >;'
+$dcdc52840Dts  = 'reg1: regulator@40000578 \{[^}]*regulator-initial-mode = < 0x1 >;'
+$dcdcDts = @{ 'nrf54l15dk/nrf54l15/cpuapp' = $dcdcL15Dts; 'nrf52840dk/nrf52840' = $dcdc52840Dts }
+$hrmBatteryAsserts = @('CONFIG_HRM_BATTERY=y', 'CONFIG_HRM_OFF_BODY_STANDBY=y', 'CONFIG_HRM_OFF_BODY_GRACE_S=15',
+    'CONFIG_HRM_NODE_TICK_MS=500', 'CONFIG_HRM_SENSOR_SIM_CONTACT_BUTTON=y')
 $nodeTargets = @(
-    @{ dir='node_l15';        board='nrf54l15dk/nrf54l15/cpuapp';    sensor='SIMULATED'; conf=$null }
+    @{ dir='node_l15';        board='nrf54l15dk/nrf54l15/cpuapp';    sensor='SIMULATED'; conf=$null; lp=$false; assert_config=@('# CONFIG_HRM_BATTERY is not set', 'CONFIG_HRM_NODE_TICK_MS=100', '# CONFIG_HRM_OFF_BODY_STANDBY is not set') }
     # The other half of radiant/Kconfig's `SOC_COMPATIBLE_NRF52X ||
     # SOC_COMPATIBLE_NRF54LX`. Build-verified only - no nRF52 bench slot for
     # this application; on-air behaviour is predicted from nRF54L15 measurements.
-    @{ dir='node_52840dk';    board='nrf52840dk/nrf52840';           sensor='SIMULATED'; conf=$null }
+    @{ dir='node_52840dk';    board='nrf52840dk/nrf52840';           sensor='SIMULATED'; conf=$null; lp=$false }
     @{ dir='node_lm20';       board='nrf54lm20dk/nrf54lm20a/cpuapp'; sensor='SIMULATED'; conf=$null }
     @{ dir='node_ble';        board='nrf54l15dk/nrf54l15/cpuapp';    sensor='SIMULATED'; conf='ble.conf';                     ble=$true; assert_config=@('# CONFIG_HRM_SUPPRESS_ANT_WHEN_CONNECTED is not set') }
     @{ dir='node_ble_sup';    board='nrf54l15dk/nrf54l15/cpuapp';    sensor='SIMULATED'; conf='ble.conf;ble_suppress.conf';   ble=$true; assert_config=@('CONFIG_HRM_SUPPRESS_ANT_WHEN_CONNECTED=y') }
@@ -299,12 +315,32 @@ $nodeTargets = @(
     # connected) since d530eac flipped HRM_SUPPRESS_ANT_WHEN_CONNECTED's
     # default; before it they were suppressed. Power numbers from either row
     # before and after that commit are different configurations.
-    @{ dir='node_ble_lp';    board='nrf54l15dk/nrf54l15/cpuapp';    sensor='SIMULATED'; conf='ble.conf;lowpower.conf';       ble=$true; assert_config=@('CONFIG_RADIANT_NRF_LOW_POWER=y', 'CONFIG_NRF_GRTC_TIMER=y', '# CONFIG_RADIANT_NRF_LP_STATS is not set'); assert_absent=@('CONFIG_RADIANT_NRF_LP_HFXO_STARTUP_US', 'CONFIG_RADIANT_NRF_LP_KEEP_ON_US', 'CONFIG_RADIANT_NRF_LP_LINGER_MS') }
+    #
+    # Since the battery preset (lowpower.conf = HRM_BATTERY plus no log,
+    # console or UART) every lowpower row also carries off-body standby, the
+    # 500 ms node tick and the sw0 contact button, built with the board's
+    # boards/sense_wake_<board>.overlay (sense=: the sense-edge-mask must
+    # reach zephyr.dts, or sw0 holds a GPIOTE IN channel). lowpower=$true
+    # asserts SERIAL and LOG off; lp= asserts RADIANT_NRF_LOW_POWER in both
+    # directions on every row that names it. docs/battery-builds.md.
+    @{ dir='node_ble_lp';    board='nrf54l15dk/nrf54l15/cpuapp';    sensor='SIMULATED'; conf='ble.conf;lowpower.conf';       ble=$true; lp=$true; lowpower=$true; overlay=$senseL15; sense=$senseL15Dts; assert_config=@('CONFIG_NRF_GRTC_TIMER=y', '# CONFIG_RADIANT_NRF_LP_STATS is not set') + $hrmBatteryAsserts; assert_absent=@('CONFIG_RADIANT_NRF_LP_HFXO_STARTUP_US', 'CONFIG_RADIANT_NRF_LP_KEEP_ON_US', 'CONFIG_RADIANT_NRF_LP_LINGER_MS') }
     # Its Gate G4 bench image: plus the power-diag line and
-    # radiant_nrf_lp_stats (SWD, by symbol). Since d530eac this row is exactly
-    # the configuration G4 measured (G4 added the now-deleted
-    # ble_nosuppress.conf to get dual transmission).
-    @{ dir='node_ble_lp_pd';  board='nrf54l15dk/nrf54l15/cpuapp';    sensor='SIMULATED'; conf='ble.conf;lowpower.conf;power_diag.conf'; ble=$true; assert_config=@('CONFIG_RADIANT_NRF_LOW_POWER=y', 'CONFIG_RADIANT_POWER_DIAG=y', 'CONFIG_RADIANT_NRF_LP_STATS=y', 'CONFIG_LOG=y') }
+    # radiant_nrf_lp_stats (SWD, by symbol), the console back on last
+    # (console_on.conf). G4 measured this without standby, the slow tick or
+    # the button (contact never lost, so standby never entered).
+    @{ dir='node_ble_lp_pd';  board='nrf54l15dk/nrf54l15/cpuapp';    sensor='SIMULATED'; conf='ble.conf;lowpower.conf;power_diag.conf;console_on.conf'; ble=$true; lp=$true; overlay=$senseL15; sense=$senseL15Dts; assert_config=@('CONFIG_RADIANT_POWER_DIAG=y', 'CONFIG_RADIANT_NRF_LP_STATS=y', 'CONFIG_LOG=y', 'CONFIG_SERIAL=y', 'CONFIG_UART_CONSOLE=y') + $hrmBatteryAsserts }
+    # The same with no console (P1's BLE arm): the power proxy over SWD only.
+    @{ dir='node_ble_lp_pdq'; board='nrf54l15dk/nrf54l15/cpuapp';    sensor='SIMULATED'; conf='ble.conf;lowpower.conf;power_diag_quiet.conf'; ble=$true; lp=$true; lowpower=$true; overlay=$senseL15; sense=$senseL15Dts; assert_config=@('CONFIG_RADIANT_POWER_DIAG=y', 'CONFIG_RADIANT_POWER_DIAG_LOG_S=0', 'CONFIG_RADIANT_NRF_LP_STATS=y') + $hrmBatteryAsserts }
+    # The battery build on the nRF52840 with BLE: the MPSL gate's low-power
+    # path needs the GRTC, so RADIANT_NRF_LOW_POWER must come out OFF here
+    # (the imply drops it), while standby, the tick and the console-free
+    # image still apply. Build-verified only.
+    @{ dir='node_ble_lp_52840'; board='nrf52840dk/nrf52840';         sensor='SIMULATED'; conf='ble.conf;lowpower.conf';       ble=$true; lp=$false; lowpower=$true; overlay=$sense52840; sense=$sense52840Dts; assert_config=$hrmBatteryAsserts }
+    # The ANT+-only battery build (direct backend, two-edge HFXO release) on
+    # both DKs, and its power-proxy image (P1's ANT-only arm).
+    @{ dir='node_lp';         board='nrf54l15dk/nrf54l15/cpuapp';    sensor='SIMULATED'; conf='lowpower.conf';                lp=$true; lowpower=$true; overlay=$senseL15; sense=$senseL15Dts; assert_config=@('# CONFIG_BT is not set') + $hrmBatteryAsserts }
+    @{ dir='node_lp_52840';   board='nrf52840dk/nrf52840';           sensor='SIMULATED'; conf='lowpower.conf';                lp=$true; lowpower=$true; overlay=$sense52840; sense=$sense52840Dts; assert_config=@('# CONFIG_BT is not set', 'CONFIG_NRF_RTC_TIMER_USER_CHAN_COUNT=2') + $hrmBatteryAsserts }
+    @{ dir='node_lp_pdq';     board='nrf54l15dk/nrf54l15/cpuapp';    sensor='SIMULATED'; conf='lowpower.conf;power_diag_quiet.conf'; lp=$true; lowpower=$true; overlay=$senseL15; sense=$senseL15Dts; assert_config=@('CONFIG_RADIANT_POWER_DIAG=y', 'CONFIG_RADIANT_POWER_DIAG_LOG_S=0', 'CONFIG_RADIANT_NRF_LP_STATS=y') + $hrmBatteryAsserts }
     # The named dual-radio preset (dual.conf: BLE + DIS + strict product
     # identity) with the checked-in TEST identity, on both SoC families.
     # Asserted: strict on, the shared BLE layer and DIS in, the identity
@@ -408,6 +444,37 @@ $trainerTargets = @(
     @{ dir='trainer_dual';       board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='dual.conf;../../tests/product_test.conf'; ble=$true; assert_config=$trainerDualAsserts }
     @{ dir='trainer_dual_52840'; board='nrf52840dk/nrf52840';        source='SIMULATED'; conf='dual.conf;../../tests/product_test.conf'; ble=$true; assert_config=$trainerDualAsserts }
     @{ dir='trainer_dual_fail';  board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='dual.conf'; expect_fail='CONFIG_RADIANT_PRODUCT_STRICT refuses this product identity' }
+)
+
+# ---- The power meter -------------------------------------------------------
+#
+# apps/power_meter, the simulated ANT+ Bicycle Power sensor (release.yml's
+# build-power-meter job builds the two plain rows too, with the provenance
+# cost report). Its own list: no sensor or source choice, device provenance on
+# by default. -Only matches the directory: -Only "pm_*".
+#
+# Asserted below: the HAL, provenance on (it stays on in the battery build;
+# it costs no crypto per update), BT off, RADIANT_NRF_LOW_POWER in both
+# directions, and on the lowpower rows SERIAL, LOG and SHELL off, the sw0
+# sense mask in zephyr.dts and the board's DC/DC main stage, plus each row's
+# own lines. The battery preset is lowpower.conf (POWER_METER_BATTERY) with
+# boards/sense_wake_<board>.overlay; see docs/battery-builds.md.
+$pmBatteryAsserts = @('CONFIG_POWER_METER_BATTERY=y', 'CONFIG_POWER_METER_IDLE_SLEEP_S=120',
+    'CONFIG_POWER_METER_SIM_BUTTON=y')
+$pmPlainAsserts = @('CONFIG_SHELL=y', '# CONFIG_POWER_METER_BATTERY is not set', 'CONFIG_POWER_METER_IDLE_SLEEP_S=0',
+    '# CONFIG_POWER_METER_SIM_BUTTON is not set')
+$powerMeterTargets = @(
+    @{ dir='pm_l15';         board='nrf54l15dk/nrf54l15/cpuapp'; conf=$null;           lp=$false; assert_config=$pmPlainAsserts }
+    @{ dir='pm_52840dk';     board='nrf52840dk/nrf52840';        conf=$null;           lp=$false; assert_config=$pmPlainAsserts }
+    # The battery build on both DKs. Build-only on any board without a debug
+    # probe: a console-free image leaves nothing to recover it over USB.
+    @{ dir='pm_l15_lp';      board='nrf54l15dk/nrf54l15/cpuapp'; conf='lowpower.conf'; lp=$true; lowpower=$true; overlay=$senseL15;   sense=$senseL15Dts;   assert_config=$pmBatteryAsserts }
+    @{ dir='pm_52840_lp';    board='nrf52840dk/nrf52840';        conf='lowpower.conf'; lp=$true; lowpower=$true; overlay=$sense52840; sense=$sense52840Dts; assert_config=@('CONFIG_NRF_RTC_TIMER_USER_CHAN_COUNT=2') + $pmBatteryAsserts }
+    # The P3 bench image (idle sleep): the battery build plus the power proxy
+    # over SWD (radiant_power_diag, radiant_nrf_lp_stats) and the console and
+    # shell back on last, for `meter` and the sleep/wake log lines.
+    @{ dir='pm_l15_lp_bench'; board='nrf54l15dk/nrf54l15/cpuapp'; conf='lowpower.conf;power_diag_quiet.conf;console_on.conf'; lp=$true; overlay=$senseL15; sense=$senseL15Dts;
+       assert_config=@('CONFIG_RADIANT_POWER_DIAG=y', 'CONFIG_RADIANT_POWER_DIAG_LOG_S=0', 'CONFIG_RADIANT_NRF_LP_STATS=y', 'CONFIG_SHELL=y', 'CONFIG_LOG=y', 'CONFIG_SERIAL=y') + $pmBatteryAsserts }
 )
 
 # ---- The heart-rate transmitter sample ---------------------------------------
@@ -741,6 +808,10 @@ try {
             # nor is a bare -DCONFIG_x - which is why even the sensor choice
             # travels as a fragment.
             if ($t.conf) { $extra += "-Dhrm_ble_EXTRA_CONF_FILE=$($t.conf)" }
+            # The same rule for an overlay: under sysbuild only the
+            # image-prefixed form reaches the image. Read back from
+            # zephyr.dts below (sense=).
+            if ($t.overlay) { $extra += "-Dhrm_ble_EXTRA_DTC_OVERLAY_FILE=$($t.overlay)" }
 
             $log = Join-Path $env:TEMP "build_$($t.dir).log"
             $rc = Invoke-West @('-z', $zephyr, 'build', '-s', $nodeApp,
@@ -829,9 +900,33 @@ try {
                     throw "hrm_ble $($t.dir): '$sym' must be absent from .config, found '$hit'"
                 }
             }
-            if ($t.ble -and -not ($t.assert_config -contains 'CONFIG_RADIANT_NRF_LOW_POWER=y') -and
-                ($cfg | Where-Object { $_ -eq 'CONFIG_RADIANT_NRF_LOW_POWER=y' })) {
+            $hasLp = [bool]($cfg | Where-Object { $_ -ceq 'CONFIG_RADIANT_NRF_LOW_POWER=y' })
+            if ($t.ble -and -not $t.lp -and $hasLp) {
                 throw "hrm_ble $($t.dir): CONFIG_RADIANT_NRF_LOW_POWER is on without lowpower.conf"
+            }
+            # 6. The battery preset (docs/battery-builds.md). The HFXO release
+            # in both directions on every row that names lp - HRM_BATTERY
+            # reaches it through an imply, which fails silently - and on the
+            # lowpower rows no UART driver and no log, the sw0 sense mask in
+            # the generated devicetree, and the board's DC/DC main stage.
+            if ($t.ContainsKey('lp') -and $hasLp -ne [bool]$t.lp) {
+                throw "hrm_ble $($t.dir): CONFIG_RADIANT_NRF_LOW_POWER is $hasLp, expected $([bool]$t.lp)"
+            }
+            if ($t.lowpower) {
+                foreach ($sym in @('# CONFIG_SERIAL is not set', '# CONFIG_LOG is not set')) {
+                    if (-not ($cfg | Where-Object { $_ -ceq $sym })) {
+                        throw "hrm_ble $($t.dir): expected '$sym' in .config"
+                    }
+                }
+            }
+            if ($t.sense -or $t.lowpower) {
+                $dts = Get-Content -Raw (Join-Path $out 'hrm_ble\zephyr\zephyr.dts')
+                if ($t.sense -and -not $dts.Contains($t.sense)) {
+                    throw "hrm_ble $($t.dir): '$($t.sense)' not in zephyr.dts - the sense overlay did not reach the image"
+                }
+                if ($t.lowpower -and $dcdcDts[$t.board] -and $dts -notmatch $dcdcDts[$t.board]) {
+                    throw "hrm_ble $($t.dir): the main regulator is not on DC/DC in zephyr.dts"
+                }
             }
 
             $bleNote = if ($t.ble) { ', BLE HRS + MPSL gate' } else { '' }
@@ -1057,6 +1152,66 @@ try {
             }
             $note = if ($t.ble) { 'FE-C + FTMS Indoor Bike + MPSL gate' } else { 'FE-C only' }
             Write-Host ("  ok: {0} HAL, {1} source, {2}" -f $RadiantBackend, $t.source, $note)
+        }
+    }
+
+    # ---- The power meter --------------------------------------------------------
+    if ($Backend -eq 'core') {
+        $powerMeterApp = Join-Path $repo 'apps\power_meter'
+        foreach ($t in $powerMeterTargets) {
+            if ($t.dir -notlike $Only) { continue }
+
+            $out = Join-Path $repo "build\$($t.dir)"
+            Write-Host "`n=== power_meter $($t.dir)  [$($t.board)]" -ForegroundColor Cyan
+
+            # IMAGE-SCOPED, conf and overlay alike: the prefix is the
+            # application directory's basename.
+            $extra = @('--', "-DRADIANT_BACKEND=$RadiantBackend")
+            if ($t.conf) { $extra += "-Dpower_meter_EXTRA_CONF_FILE=$($t.conf)" }
+            if ($t.overlay) { $extra += "-Dpower_meter_EXTRA_DTC_OVERLAY_FILE=$($t.overlay)" }
+
+            $log = Join-Path $env:TEMP "build_$($t.dir).log"
+            $rc = Invoke-West @('-z', $zephyr, 'build', '-s', $powerMeterApp,
+                                '-d', $out, '-b', $t.board, '-p', 'always') $extra $log
+            if ($rc -ne 0) {
+                Get-Content $log -Tail 30
+                throw "build failed for power_meter $($t.dir); full log at $log"
+            }
+
+            $zdir = Join-Path $out 'power_meter\zephyr'
+            $cfg = Get-Content (Join-Path $zdir '.config')
+            $want = "CONFIG_RADIANT_BACKEND_$($RadiantBackend.ToUpper())=y"
+            foreach ($line in @($want, 'CONFIG_POWER_METER=y', 'CONFIG_POWER_METER_BOOT_TIME=y',
+                                '# CONFIG_BT is not set', 'CONFIG_RADIANT_SEC_PROVENANCE=y') + @($t.assert_config)) {
+                if (-not $line) { continue }
+                if ($cfg -cnotcontains $line) {
+                    throw "power_meter $($t.dir): expected '$line' in .config"
+                }
+            }
+            # The HFXO release in both directions: POWER_METER_BATTERY reaches
+            # it through an imply, which fails silently.
+            $hasLp = $cfg -ccontains 'CONFIG_RADIANT_NRF_LOW_POWER=y'
+            if ($hasLp -ne [bool]$t.lp) {
+                throw "power_meter $($t.dir): CONFIG_RADIANT_NRF_LOW_POWER is $hasLp, expected $([bool]$t.lp)"
+            }
+            if ($t.lowpower) {
+                foreach ($line in @('# CONFIG_SERIAL is not set', '# CONFIG_LOG is not set', '# CONFIG_SHELL is not set')) {
+                    if ($cfg -cnotcontains $line) {
+                        throw "power_meter $($t.dir): expected '$line' in .config"
+                    }
+                }
+            }
+            if ($t.sense -or $t.lowpower) {
+                $dts = Get-Content -Raw (Join-Path $zdir 'zephyr.dts')
+                if ($t.sense -and -not $dts.Contains($t.sense)) {
+                    throw "power_meter $($t.dir): '$($t.sense)' not in zephyr.dts - the sense overlay did not reach the image"
+                }
+                if ($t.lowpower -and $dcdcDts[$t.board] -and $dts -notmatch $dcdcDts[$t.board]) {
+                    throw "power_meter $($t.dir): the main regulator is not on DC/DC in zephyr.dts"
+                }
+            }
+            $note = if ($t.lowpower) { 'battery preset' } elseif ($t.lp) { 'battery preset, bench console' } else { 'shell build' }
+            Write-Host ("  ok: {0} HAL, provenance on, {1}" -f $RadiantBackend, $note)
         }
     }
 
