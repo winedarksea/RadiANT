@@ -1435,6 +1435,40 @@ config RADIANT_ANT_API
 	  and the radiant_event_* functions) that a project using the
 	  low-level API writes for itself.
 
+config RADIANT_API_IDLE_WAKE_MS
+	int "longest the ANT API event thread sleeps with nothing to do (ms)"
+	depends on RADIANT_ANT_API
+	default 60000
+	range 1000 600000
+	help
+	  The event thread wakes for work (a queued message, a radio
+	  completion, a host call that created timed work) or for a deadline
+	  (a held acknowledged command, a transfer watchdog, a pairing
+	  window, the scheduler's stale-operation bound). It keeps the old
+	  50 ms tick only while a channel is searching or closing, or while
+	  a request waits for a retry that no radio event will make. With
+	  none of those, it sleeps this long, then runs one housekeeping pass.
+
+	  The bound exists for the clocks, not for the stack. The nRF
+	  backend's direct build extends its 32-bit microsecond TIMER to 64
+	  bits only when something reads the clock (radiant_radio_nrf.c,
+	  clock_fold()), and the counter wraps every 71.6 minutes: a fold
+	  must run at least once per wrap. A housekeeping pass reads the
+	  clock, so any value here, up to the 10 minute maximum, keeps the
+	  fold exact with a wide margin. The low-power build
+	  (CONFIG_RADIANT_NRF_LOW_POWER) keeps time on the extended LF
+	  counter while the TIMER is stopped, which never wraps, but folds
+	  the same TIMER while it runs and before the low-power state starts,
+	  so the same bound covers it. The CC26xx backend has its own 60 s
+	  RAT keepalive and needs none.
+
+	  It also bounds how long purely cosmetic housekeeping waits: the
+	  search seen-cache wipe (every reader checks an entry's age itself)
+	  and the periodic noise and receive-path log lines.
+
+	  60000 (one wake a minute) costs nothing measurable. Lower it only
+	  to see those log lines more often on an idle bench.
+
 config RADIANT_PHY_LR_CODED
 	bool "advertise the coded (LE Coded S=8) PHY"
 	depends on RADIANT_BACKEND_NRF

@@ -444,7 +444,9 @@ min_scenarios: 44
 # endpoint scheme's golden vectors).
 # 2026-12-05: +12 (wip/bat-c): the new power_meter.idle scenario.
 # 2026-12-05: +20 (wip/bat-d): the new hrm_ble.standby scenario.
-min_testcases: 17154
+# 2026-12-05: +60 (wip/bat-a, cassandra bata3 17316): +8 in each api scenario,
+# +2 more in radiant.api.sec_host, +1 in each of the ten radiant.unit scenarios.
+min_testcases: 17214
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -513,7 +515,8 @@ min_testcases: 17154
 # 1424 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
-min_cases.radiant.unit: 1456
+# 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
+min_cases.radiant.unit: 1457
 # 2026-11-24: raised to the observed count on 430562b (was 1163).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -540,7 +543,8 @@ min_cases.radiant.unit: 1456
 # 1424 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
-min_cases.radiant.unit.sec_modes: 1456
+# 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
+min_cases.radiant.unit.sec_modes: 1457
 # 2026-11-24: raised to the observed count on 430562b (was 1099).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -567,7 +571,8 @@ min_cases.radiant.unit.sec_modes: 1456
 # 1347 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
-min_cases.radiant.unit.no_pairing: 1379
+# 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
+min_cases.radiant.unit.no_pairing: 1380
 # radiant.unit.pairing_no_rng: 1218, the observed count on sec/item8-pair-rng
 # (2026-11-20), including test_pair_begin_without_an_rng_uses_the_kdf_scalar.
 # +4 (HAL drift item 5 settled, as radiant.unit).
@@ -603,15 +608,18 @@ min_cases.radiant.unit.no_pairing: 1379
 # 1411 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
-min_cases.radiant.unit.pairing_no_rng: 1443
+# 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
+min_cases.radiant.unit.pairing_no_rng: 1444
 # 2026-11-24: raised to the observed count on 430562b (was 91).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
-min_cases.radiant.api: 130
+# 2026-12-05 (cassandra bata3): +8 (wip/bat-a: the event thread waits for work or a deadline, eight test_api.c cases).
+min_cases.radiant.api: 138
 # 2026-11-24: raised to the observed count on 430562b (was 95).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
-min_cases.radiant.api.sec: 140
+# 2026-12-05 (cassandra bata3): +8 (wip/bat-a: the event thread waits for work or a deadline, eight test_api.c cases).
+min_cases.radiant.api.sec: 148
 # +1 with the identical-0xF1 retry case (review 2026-11-17 item 4).
 # +4 with the 0xF2 rekey take-back and its three guards (review 2026-11-20 item C).
 # +1 with the unassign-ends-the-pairing-exchange case (review 2026-11-21).
@@ -621,26 +629,30 @@ min_cases.radiant.api.sec: 140
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
 # 2026-12-04 (bluefin smfix): +2 (a delivery 2^32 us later and a stack reset take no held sender).
-min_cases.radiant.api.sec_host: 217
+# 2026-12-05 (cassandra bata3): +10 (wip/bat-a: eight test_api.c wait cases, plus the scan doorbell and the pairing-window expiry in test_api_sec_host.c).
+min_cases.radiant.api.sec_host: 227
 # radiant.api.crc_repair: 112, the observed count on fix/crc-repair-deliver
 # (2026-11-18), including the two delivery cases.
 # 2026-11-24: raised to the observed count on 430562b (was 118).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
-min_cases.radiant.api.crc_repair: 134
+# 2026-12-05 (cassandra bata3): +8 (wip/bat-a: the event thread waits for work or a deadline, eight test_api.c cases).
+min_cases.radiant.api.crc_repair: 142
 # radiant.api.crc_bits: 121, the observed count on diag/g1-h3-min
 # (2026-11-19), including test_diag_crc_bits_count_direction_and_syndrome_bit.
 # 2026-11-24: raised to the observed count on 430562b (was 127).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
-min_cases.radiant.api.crc_bits: 143
+# 2026-12-05 (cassandra bata3): +8 (wip/bat-a: the event thread waits for work or a deadline, eight test_api.c cases).
+min_cases.radiant.api.crc_bits: 151
 # radiant.api.diag (ADR 0023): the api suite with the 0xF7 counters on.
 # 104 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the page-12 api case.
 # 2026-11-24: raised to the observed count on 430562b (was 109).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
-min_cases.radiant.api.diag: 138
+# 2026-12-05 (cassandra bata3): +8 (wip/bat-a: the event thread waits for work or a deadline, eight test_api.c cases).
+min_cases.radiant.api.diag: 146
 # 32 since C5-1 (inline BLOCKED backs off the class that was refused). 38 with
 # the extension skip (ADR 0021). 76 with pass B6's XTAL_GUARANTEED case.
 # 86 with the grant generation's 10 (observed 104).
@@ -736,7 +748,8 @@ min_cases.treadmill.hr_rx: 3
 # 1433 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
-min_cases.radiant.unit.ack_faults: 1465
+# 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
+min_cases.radiant.unit.ack_faults: 1466
 # radiant.unit.diag: the unit suites with CONFIG_RADIANT_DIAG_COUNTERS.
 # 1127 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the four page-9/page-12 scheduler cases.
@@ -778,7 +791,8 @@ min_cases.radiant.unit.ack_faults: 1465
 # 1435 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
-min_cases.radiant.unit.diag: 1467
+# 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
+min_cases.radiant.unit.diag: 1468
 # 2026-11-29: 15 (pv6ac): package 6a - a late model tick credits the time
 # that passed (page 25 copied from the energy accumulator).
 min_cases.trainer.model: 15
@@ -881,7 +895,8 @@ min_cases.power_meter.idle: 12
 # 1418 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
-min_cases.radiant.unit.rules_outputs_off: 1450
+# 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
+min_cases.radiant.unit.rules_outputs_off: 1451
 # radiant.ble (2026-11-27): radiant/tests/ble - advertising restart, backoff
 # and watchdog, the connection-parameter rule, the per-unit name, the pairing
 # window, pages 80/81 and the DIS strings from radiant_product, the strict
@@ -961,7 +976,8 @@ min_cases.smart_trainer.node_unprovisioned: 1
 # 1649 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
-min_cases.radiant.unit.provenance: 1681
+# 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
+min_cases.radiant.unit.provenance: 1682
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. One
@@ -987,7 +1003,8 @@ min_cases.radiant.unit.provenance: 1681
 # 1532 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
-min_cases.radiant.unit.provenance_psa: 1564
+# 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
+min_cases.radiant.unit.provenance_psa: 1565
 # radiant.unit.provenance_ble (2026-12-01, bluefin m3ble, 16755/40): the unit
 # suites with the Bluetooth carriage compiled in (12.7). Every case of
 # radiant.unit.provenance (1647 on this run, with test_prov_glue.c's
@@ -995,4 +1012,5 @@ min_cases.radiant.unit.provenance_psa: 1564
 # 1650 (2026-12-02, bluefin tw_mb1): Matter stale-null cases, net +2 (one stale test
 # replaced by three); raised to the observed count, which also takes up older slack.
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
-min_cases.radiant.unit.provenance_ble: 1682
+# 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
+min_cases.radiant.unit.provenance_ble: 1683

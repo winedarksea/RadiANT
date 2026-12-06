@@ -655,6 +655,21 @@ static radiant_time_t run_one_quiet_period(void)
 }
 
 /*
+ * Three housekeeping passes, what k_sleep(3 * RADIANT_API_HOUSEKEEP_MS) gave
+ * when the event thread woke on a fixed 50 ms tick. It now sleeps to a radio
+ * deadline while nothing searches, and the fake radio clock stands still in a
+ * sleep, so each pass is rung (radiant_ant_test_kick()) - the test's intent,
+ * "let housekeeping run", stays what it was. Shared with the sec files.
+ */
+void api_housekeep_passes(void)
+{
+	for (int i = 0; i < 3; i++) {
+		radiant_ant_test_kick();
+		k_sleep(K_MSEC(RADIANT_API_HOUSEKEEP_MS));
+	}
+}
+
+/*
  * Let the event thread post the next operation. A SEARCHING channel has
  * nothing host-side to pump it - a sweep's next window comes only from
  * api_housekeep(), so without this it stops dead after one window - and nor
@@ -669,7 +684,7 @@ static void run_housekeeping(void)
 		     "sleeping with an operation armed gives the ordering away "
 		     "to the event thread: %s",
 		     fake_radio_busy_reason());
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 }
 
 /* ---------------------------------------------------------------------------
@@ -1438,7 +1453,7 @@ ZTEST(api, test_a_wedged_reply_is_recovered_by_housekeeping)
 		      "the watchdog fired before it should have");
 
 	/* One housekeeping interval to notice the engine is stuck... */
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 	zassert_equal(0u, radiant_api_stats_get()->xfer_watchdogs,
 		      "the watchdog must not fire on the first observation - "
 		      "it is a deadline, not a level");
@@ -1447,7 +1462,7 @@ ZTEST(api, test_a_wedged_reply_is_recovered_by_housekeeping)
 	 * watchdog reasons about. Real time and virtual time are different
 	 * clocks here and only one of them is the deadline. */
 	fake_radio_advance(((uint64_t)RADIANT_API_XFER_WATCHDOG_MS * 1000u) + 1000u);
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 
 	zassert_equal(1u, radiant_api_stats_get()->xfer_watchdogs,
 		      "a transfer left non-idle with nothing armed was never "
@@ -2368,7 +2383,7 @@ ZTEST(api, test_a_lone_searcher_hears_its_sensors_next_frame_after_acquiring)
 		     "test measures nothing");
 
 	/* The event thread's pump, with virtual time frozen. */
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 
 	zassert_true(w->terminated,
 		     "the sweep chunk kept listening after its only searcher "
@@ -2413,7 +2428,7 @@ ZTEST(api, test_the_sweep_keeps_running_while_another_channel_still_searches)
 	open_wildcard_slave(CH, 0u, RF_INDEX);
 	open_wildcard_slave(1u, 0u, RF_INDEX);
 	/* Both channels join the sweep before the device is aired. */
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 
 	w = armed_search_window();
 	air_device(w, 0u, 0x0500u, 0x0Bu, 1000u, &dev);
@@ -2434,7 +2449,7 @@ ZTEST(api, test_the_sweep_keeps_running_while_another_channel_still_searches)
 		      radiant_channel_state_get(other),
 		      "setup: the second channel left the search");
 
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 
 	zassert_false(w->terminated,
 		      "the sweep chunk was cut while a channel still searched");
@@ -2667,7 +2682,7 @@ ZTEST(api, test_a_channel_that_left_searching_is_not_offered_a_frame)
 	/* Channel 1 keeps the default 25 s search timeout. */
 	open_wildcard_slave(1u, 0u, RF_INDEX);
 	/* Both channels join the sweep before anything is aired. */
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 
 	w = armed_search_window();
 
@@ -4135,7 +4150,7 @@ ZTEST(api, test_a_burst_longer_than_eight_periods_does_not_drop_to_search)
 	open_and_acquire_slave_with_period(period, &dev);
 	/* The pump, without run_housekeeping()'s idle assertion: at this
 	 * period the first tracked window may already be armed. */
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 	/* Lock the guard estimator on a clean master first, so the window
 	 * after the burst is the narrow one unless the burst widened it. */
 	for (k = 0u; k < 2u * RADIANT_CHANNEL_GUARD_LOCK_SLOTS; k++) {
@@ -6760,7 +6775,7 @@ ZTEST(api, test_the_second_acknowledged_data_is_reported_as_acknowledged_data)
 	 * abandoned-burst watchdog behind it must not report it a second
 	 * time. */
 	fake_radio_advance(((uint64_t)RADIANT_API_XFER_WATCHDOG_MS * 1000u) + 1000u);
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 	drain();
 	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_RX_FAILED),
 		      "the truncated burst must raise RX_FAILED exactly once");
@@ -7130,14 +7145,14 @@ static void test_fec_pending_command_survives_two_missed_master_slots_run(void)
 		}
 		fake_radio_advance_past_close(w->t_close);
 		drain();
-		k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+		api_housekeep_passes();
 		skipped++;
 	}
 	zassert_equal(2u, skipped, "setup: %u master slots were missed, not two",
 		      (unsigned)skipped);
 
 	fake_radio_advance_to(w->t_open - 10u);
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 	drain();
 	zassert_equal(0u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED),
 		      "the command expired after two missed master slots, before "
@@ -7214,7 +7229,7 @@ ZTEST(api, test_fec_pending_fails_at_go_to_search)
 		}
 		fake_radio_advance_past_close(w->t_close);
 		drain();
-		k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+		api_housekeep_passes();
 		empty++;
 	}
 	drain();
@@ -7240,7 +7255,7 @@ ZTEST(api, test_fec_pending_fails_at_go_to_search)
 	 * must not be reported again. */
 	fake_radio_advance_to(deadline + 10000u);
 	drain();
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 	drain();
 	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED),
 		      "the first command was failed again at its old deadline");
@@ -7261,7 +7276,7 @@ static void drop_to_search(uint8_t ch)
 	zassert_equal(RADIANT_CH_STATE_SEARCHING, radiant_channel_state_get(ch),
 		      "setup: channel %u did not drop to search", ch);
 	/* The pump puts the channel back in the sweep. */
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 }
 
 /* Run out the sweep chunk in flight, so the next one is armed with the
@@ -7272,7 +7287,7 @@ static void next_sweep_chunk(void)
 
 	fake_radio_advance_past_close(w->t_close);
 	drain();
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 }
 
 #define FEC_CH 1u
@@ -7291,7 +7306,7 @@ static uint16_t fec_acquire_beside_scan(void)
 	zassert_ok(radiant_ant_channel_period_set(FEC_CH, 8192u));
 	zassert_ok(radiant_ant_channel_radio_freq_set(FEC_CH, RF_INDEX));
 	zassert_ok(radiant_ant_channel_open(FEC_CH));
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 	w = armed_search_window();
 	air_device(w, 0u, 0xCC00u, 0x11u, 1000u, &number);
 	fake_radio_advance_to(w->t_open + 2000u);
@@ -7481,7 +7496,7 @@ ZTEST(api, test_fec_pending_not_sent_on_tracked_slave_broadcast)
 		      "a slave's 0x02 opened the pending command's slot");
 	zassert_equal(0u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED));
 
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 	fec_exchange(number, RADIANT_CTRL_ACK_LAST_SEQ1, true);
 	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED));
 	zassert_equal(0u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED));
@@ -7522,7 +7537,7 @@ ZTEST(api, test_fec_pending_on_the_lone_carrier_sent_on_reacquiring_frame)
 
 	/* Tracking resumed: the next window is a tracked one, and a second
 	 * command completes from it. */
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 	zassert_true(radiant_sched_pending(CH), "tracking was not resumed");
 	zassert_ok(radiant_ant_acknowledge_message_tx(CH, 8u, peer_payload));
 	fec_exchange(number, RADIANT_CTRL_ACK_LAST_SEQ1, true);
@@ -7566,7 +7581,7 @@ ZTEST(api, test_fec_pending_not_sent_from_a_late_reacquiring_frame)
 		      "the held command was spent on a slot it could not make");
 
 	/* The next tracked frame sends it. */
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 	{
 		uint8_t frame[FAKE_RADIO_AIR_FRAME_MAX];
 		uint8_t n = fake_radio_build_ant_frame(frame, number, 0x11u, 5u,
@@ -7624,7 +7639,7 @@ ZTEST(api, test_fec_pending_on_a_shared_carrier_waits_for_the_next_frame)
 	 * the master is aired at CH's projected slot, not fec_exchange()'s. */
 	fake_radio_advance_past_close(w->t_close);
 	drain();
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 	{
 		uint8_t frame[FAKE_RADIO_AIR_FRAME_MAX];
 		uint8_t n = fake_radio_build_ant_frame(frame, number, 0x11u, 5u,
@@ -7670,7 +7685,7 @@ ZTEST(api, test_fec_pending_not_sent_on_reacquiring_frame_past_deadline)
 	arms = count_tx_with_ctrl(RADIANT_CTRL_BURST_LAST_SEQ0);
 	/* Run the sweep's chunks until one spans the deadline. */
 	for (;;) {
-		k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+		api_housekeep_passes();
 		w = armed_search_window();
 		if (w->t_close > deadline + 3000u) {
 			break;
@@ -7689,7 +7704,7 @@ ZTEST(api, test_fec_pending_not_sent_on_reacquiring_frame_past_deadline)
 		      "setup: the FE-C channel did not reacquire");
 	zassert_equal(arms, count_tx_with_ctrl(RADIANT_CTRL_BURST_LAST_SEQ0),
 		      "a command past its deadline was sent");
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 	drain();
 	zassert_equal(1u, count_channel_events(FEC_CH,
 					       RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED));
@@ -7836,7 +7851,7 @@ ZTEST(api, test_fec_pending_command_survives_an_early_frame_in_a_merged_window)
 	 * window; after it, let the pump post the second slave's window. Virtual
 	 * time is frozen across the sleep, so nothing armed runs behind it. */
 	fake_radio_advance_to(s0 - 1000u);
-	k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+	api_housekeep_passes();
 	zassert_ok(radiant_ant_acknowledge_message_tx(CH, 8u, peer_payload));
 	w = last_arm_of(FAKE_RADIO_ARM_RX);
 	zassert_not_null(w);
@@ -9451,4 +9466,327 @@ ZTEST(api, test_prox_search_off_reports_threshold_none)
 	zassert_equal(0x80u, m->data[EXT_RSSI_THRESHOLD],
 		      "byte 2 is 0x%02x", m->data[EXT_RSSI_THRESHOLD]);
 	api_assert_no_viol();
+}
+
+/* ---------------------------------------------------------------------------
+ * The event thread wakes only for work or a deadline (battery plan, Stream A)
+ *
+ * The thread used to take a pass every RADIANT_API_HOUSEKEEP_MS whatever it
+ * had to do: ~20 wakes a second on a tracked coin-cell sensor. It now keeps
+ * that tick only while a channel searches or closes or a post is owed, and
+ * otherwise sleeps to its next deadline, or CONFIG_RADIANT_API_IDLE_WAKE_MS.
+ * These sleep with the radio armed on purpose: whether the thread runs during
+ * the sleep is the subject, and the clock does not move, so nothing is
+ * delivered behind the test's back.
+ * ---------------------------------------------------------------------------
+ */
+
+/* One pass, run now, and the wait it chose. The radio clock stays put. */
+static int api_settled_wait(uint64_t *until)
+{
+	radiant_ant_test_kick();
+	k_sleep(K_MSEC(1));
+	return radiant_ant_test_wait(until);
+}
+
+/* The thread waits on a deadline at least one old tick away, and takes no
+ * pass while it sleeps towards it: no wake of any kind, the tick included. */
+static void assert_no_pass_before_the_deadline(const char *what)
+{
+	const struct radiant_api_stats *st = radiant_api_stats_get();
+	uint64_t                        until = 0u;
+	int                             mode = api_settled_wait(&until);
+	uint64_t                        left_ms;
+	uint32_t                        passes;
+	uint32_t                        ticks;
+
+	zassert_equal(RADIANT_ANT_TEST_WAIT_DEADLINE, mode,
+		      "%s: the thread chose wait %d, not a deadline", what, mode);
+	left_ms = (until - radiant_radio_now()) / 1000u;
+	zassert_true(left_ms > (uint64_t)RADIANT_API_HOUSEKEEP_MS + 2u,
+		     "%s: setup: the deadline is only %u ms away", what,
+		     (unsigned int)left_ms);
+	if (left_ms > 4u * (uint64_t)RADIANT_API_HOUSEKEEP_MS) {
+		left_ms = 4u * (uint64_t)RADIANT_API_HOUSEKEEP_MS;
+	} else {
+		left_ms -= 2u;
+	}
+
+	passes = st->housekeeps;
+	ticks = st->wakes_tick;
+	k_sleep(K_MSEC(left_ms));
+	zassert_equal(passes, st->housekeeps,
+		      "%s: the thread took %u passes in %u ms with nothing due",
+		      what, st->housekeeps - passes, (unsigned int)left_ms);
+	zassert_equal(ticks, st->wakes_tick, "%s: the 50 ms tick still runs",
+		      what);
+}
+
+ZTEST(api, test_a_tracked_master_takes_no_housekeeping_pass_without_an_event)
+{
+	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
+	(void)run_one_quiet_period();
+	/* The next slot, posted by the host's write as a real host does. */
+	host_writes_broadcast();
+	zassert_true(radiant_sched_pending(CH), "setup: no next slot posted");
+
+	assert_no_pass_before_the_deadline("tracked master");
+
+	/* And the slot still runs from the armed request, no pump needed. */
+	(void)run_one_master_slot();
+	end_of_test();
+}
+
+ZTEST(api, test_a_tracked_slave_takes_no_housekeeping_pass_without_an_event)
+{
+	uint16_t dev = 0u;
+
+	api_long_match();
+	open_and_acquire_slave(&dev);
+	/* The first tracked window comes from a pump; its successors come
+	 * from the completion chain (test_a_tracked_channel_reposts_...). */
+	run_housekeeping();
+	zassert_true(radiant_sched_pending(CH), "setup: no tracked window");
+
+	assert_no_pass_before_the_deadline("tracked slave");
+	end_of_test();
+}
+
+ZTEST(api, test_closing_every_channel_moves_the_thread_to_the_idle_wait)
+{
+	const struct radiant_api_stats *st = radiant_api_stats_get();
+	uint64_t                        until = 0u;
+	uint32_t                        passes;
+
+	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
+	(void)run_one_quiet_period();
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_close(CH));
+	fake_radio_advance(1000u);
+	drain();
+	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_CHANNEL_CLOSED),
+		      "setup: the channel did not close");
+
+	zassert_equal(RADIANT_ANT_TEST_WAIT_IDLE, api_settled_wait(&until),
+		      "nothing open, and the thread does not take the idle wait");
+	zassert_equal(radiant_radio_now() +
+			      (uint64_t)CONFIG_RADIANT_API_IDLE_WAKE_MS * 1000u,
+		      until, "the idle wait is not CONFIG_RADIANT_API_IDLE_WAKE_MS");
+
+	passes = st->housekeeps;
+	k_sleep(K_MSEC(4u * RADIANT_API_HOUSEKEEP_MS));
+	zassert_equal(passes, st->housekeeps,
+		      "an idle thread took %u passes", st->housekeeps - passes);
+	end_of_test();
+}
+
+/* A host call that creates work wakes a thread on its idle wait at once:
+ * nothing else would until CONFIG_RADIANT_API_IDLE_WAKE_MS. */
+static void assert_resumed_at_once(uint32_t passes, uint32_t events,
+				   const char *what)
+{
+	const struct radiant_api_stats *st = radiant_api_stats_get();
+
+	k_sleep(K_MSEC(1));
+	zassert_true(st->wakes_event > events,
+		     "%s left the idle thread asleep", what);
+	zassert_true(st->housekeeps > passes, "%s: no pass ran", what);
+}
+
+ZTEST(api, test_an_open_resumes_an_idle_thread_at_once)
+{
+	const struct radiant_api_stats *st = radiant_api_stats_get();
+	uint64_t                        until = 0u;
+	uint32_t                        passes;
+	uint32_t                        events;
+
+	zassert_equal(RADIANT_ANT_TEST_WAIT_IDLE, api_settled_wait(&until),
+		      "setup: a reset stack is not idle");
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(0u, ant_plus_key));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_assign(CH,
+					  (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER,
+					  0u, 0u));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_id_set(CH, DEVNUM, DEVTYPE, TRANSTYPE));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_radio_freq_set(CH, RF_INDEX));
+	zassert_equal(RADIANT_ANT_TEST_WAIT_IDLE, api_settled_wait(&until),
+		      "setup: an assigned, closed channel left the idle wait");
+
+	passes = st->housekeeps;
+	events = st->wakes_event;
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_open(CH));
+	assert_resumed_at_once(passes, events, "an open");
+	zassert_not_equal(RADIANT_ANT_TEST_WAIT_IDLE, radiant_ant_test_wait(&until),
+			  "an open master left the thread on the idle wait");
+	end_of_test();
+}
+
+ZTEST(api, test_an_acknowledged_command_resumes_the_thread_at_once)
+{
+	static const uint8_t cmd[8] = { 0x31u, 1u, 2u, 3u, 4u, 5u, 6u, 7u };
+	const struct radiant_api_stats *st = radiant_api_stats_get();
+	uint64_t                        until = 0u;
+	uint32_t                        passes;
+	uint32_t                        events;
+	uint16_t                        dev = 0u;
+
+	api_long_match();
+	open_and_acquire_slave_of_type((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE,
+				       &dev);
+	run_housekeeping();
+	(void)api_settled_wait(&until);
+
+	passes = st->housekeeps;
+	events = st->wakes_event;
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_acknowledge_message_tx(CH, 8u, cmd));
+	assert_resumed_at_once(passes, events, "a held acknowledged command");
+
+	/* Its expiry is now something the thread will wake for. */
+	zassert_true(radiant_ant_test_wait(&until) != RADIANT_ANT_TEST_WAIT_IDLE &&
+			     until <= radiant_radio_now() +
+					      3u * (uint64_t)PERIOD_US,
+		     "the thread sleeps past the command's deadline");
+	end_of_test();
+}
+
+/*
+ * test_a_wedged_reply_is_recovered_by_housekeeping, with the deadline doing
+ * the work instead of rung passes: the thread computes the watchdog's
+ * instant, the test moves the radio clock to it and then lets real time run
+ * out the wait, so the pass that recovers it is a deadline wake.
+ */
+ZTEST(api, test_a_wedged_reply_is_recovered_through_the_deadline_wait)
+{
+	const struct radiant_api_stats *st = radiant_api_stats_get();
+	uint8_t                         frame[AIR_LEN];
+	radiant_time_t                  t_tx;
+	radiant_time_t                  now;
+	uint64_t                        until = 0u;
+	uint32_t                        deadlines;
+	/* The counters run for the suite, not the case. */
+	const uint32_t                  fired = st->xfer_watchdogs;
+
+	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
+	host_writes_broadcast();
+	t_tx = run_one_master_slot();
+	(void)build_peer_frame(frame, RADIANT_CTRL_BURST_LAST_SEQ0, peer_payload);
+	zassert_equal(RADIANT_RADIO_OK_RC,
+		      fake_radio_air_frame(t_tx + RADIANT_TRANSFER_SLOT_REPLY_US,
+					   frame, AIR_LEN));
+	fake_radio_advance_past_frame(t_tx + RADIANT_TRANSFER_SLOT_REPLY_US);
+	zassert_equal(RADIANT_RADIO_OK_RC, radiant_sched_cancel(CH));
+	zassert_false(radiant_sched_pending(CH), "setup: the wedge is not set up");
+
+	/* The first observation starts the watchdog and sets the deadline. */
+	now = radiant_radio_now();
+	zassert_equal(RADIANT_ANT_TEST_WAIT_DEADLINE, api_settled_wait(&until),
+		      "a wedged transfer did not give the thread a deadline");
+	zassert_equal(now + (uint64_t)RADIANT_API_XFER_WATCHDOG_MS * 1000u, until,
+		      "the deadline is not the watchdog's instant");
+	zassert_equal(fired, st->xfer_watchdogs, "the watchdog fired at once");
+
+	deadlines = st->wakes_deadline;
+	fake_radio_advance(until - now);
+	k_sleep(K_MSEC(RADIANT_API_XFER_WATCHDOG_MS + 5u));
+
+	zassert_equal(fired + 1u, st->xfer_watchdogs,
+		      "the deadline wake did not recover the wedged transfer");
+	zassert_true(st->wakes_deadline > deadlines,
+		     "the recovering pass was not a deadline wake");
+	end_of_test();
+}
+
+/*
+ * A channel the search timeout closes parks in CLOSING until its sweep
+ * chunk's terminal arrives. That terminal is lost here (withheld past the
+ * scheduler's stale bound), and the scheduler's ARMED_STALE pass is what
+ * reclaims it - a pass only the tick makes, so CLOSING keeps the thread on
+ * the tick.
+ */
+ZTEST(api, test_a_closing_channel_with_a_lost_terminal_is_still_recovered)
+{
+	const struct fake_radio_arm *w;
+	radiant_time_t               deadline;
+	uint64_t                     until = 0u;
+	const uint32_t               stale = radiant_sched_stats_get()->armed_stale;
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(0u, ant_plus_key));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_assign(CH,
+					  (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY,
+					  0u, 0u));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_id_set(CH, 0u, 0u, 0u));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_period_set(CH, RADIANT_CHANNEL_PERIOD_ANT_PLUS));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_radio_freq_set(CH, RF_INDEX));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_search_timeout_set(CH, 1u));
+	fake_radio_set_rx_terminal_delay_us(10u * RADIANT_SCHED_ARMED_STALE_US);
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_open(CH));
+	w = fake_radio_last_arm();
+	zassert_not_null(w, "setup: no sweep chunk armed");
+
+	/* The tick's half of api_housekeep(): the search times out mid-chunk. */
+	deadline = radiant_channel_search_deadline(CH);
+	zassert_equal(1u, radiant_channel_tick(deadline),
+		      "setup: the tick did not time the channel out");
+	zassert_equal(RADIANT_CH_STATE_CLOSING, radiant_channel_state_get(CH),
+		      "setup: the channel did not park in CLOSING");
+	zassert_equal(RADIANT_ANT_TEST_WAIT_TICK, api_settled_wait(&until),
+		      "a CLOSING channel took the thread off the tick");
+
+	/* The chunk's end passes and its terminal does not come. */
+	fake_radio_advance_to(w->t_close + RADIANT_SCHED_ARMED_STALE_US + 1000u);
+	zassert_equal(RADIANT_CH_STATE_CLOSING, radiant_channel_state_get(CH),
+		      "setup: the withheld terminal arrived anyway");
+	api_housekeep_passes();
+	drain();
+
+	zassert_equal(stale + 1u, radiant_sched_stats_get()->armed_stale,
+		      "the lost terminal was not reclaimed");
+	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_CHANNEL_CLOSED),
+		      "the CLOSING channel never closed");
+
+	fake_radio_restore_delays();
+	fake_radio_advance(20u * RADIANT_SCHED_ARMED_STALE_US);
+	drain();
+	end_of_test();
+}
+
+/* The scheduler's half of the same rule: a request it holds unarmed after a
+ * refused arm (EBUSY) is retried only by a pass, so the thread ticks. */
+ZTEST(api, test_a_refused_arm_keeps_the_thread_on_the_tick_until_it_arms)
+{
+	uint64_t until = 0u;
+
+	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
+	(void)run_one_quiet_period();
+	fake_radio_force_next_arm(RADIANT_RADIO_EBUSY);
+	host_writes_broadcast();
+	zassert_true(radiant_sched_pending(CH), "setup: the slot was not kept");
+	zassert_equal(0u, radiant_sched_recheck_at(),
+		      "setup: the refused request was armed anyway");
+	zassert_true(radiant_ant_test_wait(&until) == RADIANT_ANT_TEST_WAIT_TICK ||
+			     until <= radiant_radio_now() +
+					      (uint64_t)RADIANT_API_HOUSEKEEP_MS *
+						      1000u,
+		     "the broadcast write left a refused slot to the idle wait");
+
+	/* The tick's pass arms it. */
+	(void)api_settled_wait(&until);
+	zassert_not_equal(0u, radiant_sched_recheck_at(),
+			  "the kept request was never retried");
+	zassert_equal(RADIANT_ANT_TEST_WAIT_DEADLINE, radiant_ant_test_wait(&until),
+		      "an armed master did not return the thread to its deadline");
+	(void)run_one_master_slot();
+	end_of_test();
 }
