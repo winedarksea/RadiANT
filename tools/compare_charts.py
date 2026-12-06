@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Render report-page SVG charts from an ant_compare summary.json.
 
 Usage:

@@ -572,8 +572,47 @@ Details and reproducers are in the phase B audit report (outside the repo).
 
 ### Race server and tools (4c-server, 4c-cases)
 
+- [x] **Check the firmware blocklist on every signed race statement.**
+  In `tools/ant_race_server.py`, `chain_reasons()` checks only the first
+  verified opening, and `settings_view()` omits firmware ID. Apply the
+  blocklist to each session's signed statements as required by
+  `docs/radiant-security.md` §12.2.4. Extend the eligible same-key reboot
+  test with a blocklisted build in the second session. The final receipt
+  should mark the race ineligible and identify the session and firmware ID.
+  Done 2026-12-05 (39a6627c): settings_view() blocklists every statement of the boot; row names the sessions.
+- [x] **Preserve revocations across concurrent verifier CLI runs.**
+  `tools/ant_provenance_verify.py` rewrites the shared `--state` file even
+  for a certificate check. An older snapshot can overwrite a signed
+  revocation learned by another process. Serialize the read, update and
+  save for each state file, and replace it atomically before emitting the
+  receipt. Test overlapping runs against one file, then confirm a fresh
+  process still rejects the certificate revoked by the saved list.
+  Done 2026-12-05 (39a6627c): `<state>.lock` OS lock, fsync + os.replace, receipt after save.
+- [ ] **Bound scored-feed sample retention per entrant.** In
+  `tools/ant_race_server.py`, `feed_record()` retains every sample with a
+  new sequence number from an accepted platform feed. Each receipt sorts
+  that history again, including intervals that fully overlap. Bound the
+  retained work per feed and mark any lost coverage unscored. Test that a
+  noisy feed leaves another entrant's receipt available and that a normal
+  long race keeps its scored and held energy totals.
+- [ ] **Bound the relay outage history in race receipts.** An authenticated
+  entrant's disconnects and connection replacements append to `st.outages`,
+  which every receipt copies in full. Keep the active outage and a bounded
+  history, with a count of omitted entries. Test repeated replacements and
+  a final disconnect so the receipt still shows the current outage.
 - [ ] Localhost/loopback NIT in the race server.
-- [ ] Server CLI and the TCP/TLS service: its own package.
+- [ ] **Bound JSON Lines input in the race server and its planned TCP/TLS
+  service.** `handle_line()` parses relay input before token validation, and
+  `handle_feed_line()` also parses without a byte limit. Use the relay and
+  scorer's existing 4096-byte limit before JSON decoding. Bound the socket
+  reader while assembling each line. Test an oversized record followed by
+  a valid one on the same connection. The server CLI and service remain a
+  separate package.
+- [ ] **Bound the scorer and relay CLI input queues.** Both readers limit
+  individual lines but enqueue them without a count limit. Apply backpressure
+  when a consumer stalls. In the relay, limit the number of commands drained
+  before the next radio pump. Test a slow consumer for bounded queue depth,
+  ordered delivery, and continued radio service.
 - [ ] R138 segments shorter than 2T.
 - [ ] Policy note on the absolute coverage threshold.
 - [ ] Test gaps: X4 (refetch pacing), X7 (certain-side placement).
@@ -638,6 +677,22 @@ certificate and nonce-bound statement fetched over the air through the
 Garmin USB-m relay; strict freshness, held reading after step-off, a
 20-frame statement in 10.0 s. Open:
 
+- [x] **Apply competition trust policy to signed weigh-ins.**
+  `verify_weigh_in()` in `tools/ant_provenance_weight_verify.py` checks the
+  signature and certificate chain but skips the shared eligibility check.
+  Apply `TrustContext.eligibility(chain, statement_check)` alongside the
+  scale-specific checks. Test blocklisted firmware, assurance below the
+  policy minimum and stale revocation data separately. In each case, the
+  reading should remain authenticated, the receipt should name the reason,
+  and the reading must be ineligible for verified W/kg.
+  Done 2026-12-05 (39a6627c): eligibility() in competition mode; W/kg receipt gives `weigh_in_reasons`.
+- [ ] **Limit scale signature checks per weigh-in challenge.** In
+  `tools/ant_race_server.py`, `_on_weigh_in()` clears the completed-object
+  cache after failed authentication. While the challenge is open, the same
+  invalid statement can consume another P-256 check each time it arrives.
+  Cache failed object digests for that challenge and cap checks on distinct
+  objects. Test that repeats spend one check, a valid retry within budget
+  succeeds, and a new challenge gets a fresh budget.
 - [ ] Stock head-unit check (phase 11): untestable here. The Edge 1040,
   Forerunner 965 and Garmin Connect offer no ANT+ weight scale search any
   more (the profile is deprecated); the only stock evidence is the Garmin
@@ -685,18 +740,51 @@ code, RSSI conversion, filter and address hardware programming.
 
 # Low power for battery-powered nodes
 
-Apply only where it doesn't harm performance, or make it configurable: a heart
-rate sensor should save power, a dongle need not. Much power saving is
-application-specific, so add only general items here (or in one example such as
-the HR sample). Every current so far is an estimate from the power-diag proxy
-(ADR 0025); there is no meter on the bench. TI standby (`CONFIG_PM`) is deferred
-(owner, 2026-11-19).
+Use opt-in battery modes where saving power changes acquisition latency or
+availability. Current figures from the power-diag proxy are estimates
+([ADR 0025](docs/decisions/0025-power-diag-struct-and-lp-timebase.md)). TI
+standby (`CONFIG_PM`) is deferred (owner, 2026-11-19).
 
+- [ ] **XIAO nRF54LM20A bridge: cut idle receive time** (battery review,
+  2026-12-05). If the bridge will run unplugged, test a sleepy Thread profile
+  with a poll interval chosen for controller responsiveness. Matter and MQTT
+  currently inherit RX-on-idle MED from `thread.conf`. The 100 ms poll in
+  `thread_sed.conf` is for the coexistence bench. A missing paired ANT sensor
+  also keeps the shared sweep running. Use the paired sensors' search sets
+  outside discovery and schedule radio-off gaps between attempts. Preserve
+  bindings and endpoints, and check baseline versus battery-mode current with
+  all sensors absent and with a mix of missing and tracked sensors. Check
+  ANT reacquisition time, tracked packet loss, Matter commissioning,
+  subscriptions and Discovery switch latency, and MQTT reconnect and publish
+  behavior.
+  [ANT search follow-up](docs/radiant-bridge.md#72-the-insight-that-makes-single-chip-survivable)
+- [ ] **HR strap: standby while off-body** (battery review, 2026-12-05).
+  `apps/hrm_ble/src/main.c` invalidates HR on contact loss while ANT, optional
+  BLE and the sensor poll continue. For a real strap with a low-power contact
+  detector or wake pin, debounce contact loss, give connected collectors time
+  to see the contact-loss update, then suspend radio and measurement activity.
+  Keep the wake detector active. Measure off-body current, false wakes, time to
+  first valid HR after re-wear and reacquisition by ANT and BLE collectors.
+- [ ] **Scale: limit fast BLE advertising to weigh-ins** (battery review,
+  2026-12-05). `apps/scale/src/main.c` closes ANT after the inactivity hold.
+  In the optional BLE build, `scale_ble.c` starts fast advertising at boot and
+  restarts it after disconnect. Use the existing wake window for fast
+  advertising, then stop or fall back to slow advertising if idle discovery is
+  needed. Measure between-use current with the scale disconnected and with a
+  collector that stays connected. Verify that a bonded collector connecting
+  after a reading stabilizes still receives it within the reading's expiry.
 - [ ] **nRF: finish the HFXO/timer release.** `RADIANT_NRF_LOW_POWER` covers
   nRF54L15 (GRTC), nRF52840 (RTC1) and MPSL. Left:
   - the nRF5340 net core builds but is unmeasured;
   - register retention across HFXO-off is unverified on nRF54L and the 5340 net
     core (`radiant_radio_nrf.c`), so the register shadow stays nRF52-only.
+  - qualify an nRF battery build preset that enables clock release and drops
+    the UART console and serial backend (battery review, 2026-12-05).
+    `apps/hrm_ble/lowpower.conf` keeps the console for bench diagnostics. The
+    direct nRF54L15 HR sample's estimate dropped from about 811 µA to 36–41 µA
+    with clock release. Qualify the preset on each target with current and
+    same-power on-air A/B checks. Include a TI receiver because ADR 0025's
+    direct-radio trial found a small increase in loss there.
 - [ ] **CC26xx: let the RF core power down between distant slots.**
   `radiant_radio_cc26xx.c` still sets `nInactivityTimeout = UINT32_MAX`.
   `RADIANT_CC26XX_XOSC_HF_RELEASE` only releases the 48 MHz crystal while the
@@ -1025,3 +1113,32 @@ group.
   *2026-11-24:* attestation (v4.2.2, SHA-pinned, before the attach step) and
   `.github/dependabot.yml` (github-actions, monthly, grouped) added. Open:
   the lychee binary checksum.
+
+# Core device stability review (2026-12-04)
+
+Reviewed `2f5da9ac` across the Nordic USB and TI UART dongles, shared ANT
+scheduling and recovery, the nRF54L15 Matter bridge, and fitness-device apps.
+
+- [x] **High: a failed Matter endpoint restore can become permanent.** DONE
+  2026-12-05, merged 20fee4c4: a skipped record keeps its slot (reserved) and
+  its place in the stored list, comes back with its original id when its
+  sensor is heard (rebuild, 5 tries with backoff, then a new endpoint), and an
+  unreadable list is rebuilt by probing the record keys. On air PASS on the
+  L15, all three regression sittings:
+  [archive](archive/benchmarks/2026-12-05-matter-restore-skip/README.md).
+  Original finding: If an
+  endpoint record cannot be read or registered on the nRF54L15 bridge, the
+  boot code keeps its storage index only in a local `skipped` array. The next
+  normal endpoint addition, removal, or orphan retirement rewrites the saved
+  list from the live manager, dropping any skipped indexes. A new endpoint can
+  also claim a skipped index and overwrite its record because the allocator
+  sees that slot as free. Even after the original fault clears, the old Matter
+  endpoint ID cannot be recovered through a reboot, and the controller may
+  lose the entity its automations reference. Keep skipped records in the
+  persisted list and reserve their slots until restore succeeds or an explicit
+  retirement deletes them. Regression: fail one record read during boot, add
+  a sensor and remove another endpoint, clear the fault, then reboot and verify
+  that the skipped endpoint comes back with its original ID and record.
+  [Restore](apps/dongle_thread/src/matter/ant/ant_bridge.cpp#L1370),
+  [index persistence](apps/dongle_thread/src/matter/ant/ant_bridge.cpp#L530),
+  [slot allocation](apps/dongle_thread/src/matter/core/bridge_manager.cpp#L330).

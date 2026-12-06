@@ -1579,15 +1579,18 @@ jobs:
       #   thread.conf;bridge.conf  ->  radiant_liveness_sink, radiant_mqtt_sink,
       #                                radiant_rules_sink            = 3 sinks
       #   thread.conf;matter.conf  ->  radiant_liveness_sink, radiant_matter_sink,
-      #                                radiant_rules_sink            = 3 sinks
+      #                                radiant_matter_glue_sink,
+      #                                radiant_rules_sink            = 4 sinks
       #
       # radiant_liveness.c registers an ordinary RADIANT_SINK_DEFINE() sink of
       # its own and is compiled on every bridge build (CONFIG_RADIANT_BRIDGE_LIVENESS,
-      # which apps/dongle_thread defaults on under CONFIG_RADIANT_BRIDGE),
-      # which is what the plan's arithmetic misses. So the boot line reads
-      # "bridge: 3 sinks" in BOTH arms, and a Matter image that silently
-      # dropped radiant_matter.c and kept the MQTT sink would show the expected
-      # count while bridging nothing to Matter. The names are the check;
+      # which apps/dongle_thread defaults on under CONFIG_RADIANT_BRIDGE), and
+      # the Matter arm adds src/matter/ant/ant_matter_sink.c's glue sink (see
+      # the row's assert_sink_names). Those two are what the plan's arithmetic
+      # misses. So the boot line reads "bridge: 3 sinks" for MQTT and
+      # "bridge: 4 sinks" for Matter, and a Matter image that silently dropped
+      # radiant_matter.c and kept the MQTT sink would still show 4 while
+      # bridging no values to Matter. The names are the check;
       # the span below stays because it is the one that catches the missing
       # linker fragment, which is a different fault.
       #

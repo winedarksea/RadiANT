@@ -121,9 +121,12 @@ BUILD_ASSERT(CONFIG_MPSL_TIMESLOT_SESSION_COUNT >= 2,
 #define TAIL_MARGIN_US 250u
 
 /*
- * How far ahead a request must be placed to be honourable. 2500 us covers the
- * 1692-1695 us EARLIEST grant latency plus the 2760 us tail sample. Nearer than
- * this the arbiter cannot grant, so a refusal would be self-inflicted.
+ * How far ahead a request must be placed to be honourable (Kconfig, default
+ * 24000 us, swept on hardware). This is scheduling notice, not grant latency:
+ * the 1692-1695 us EARLIEST grant latency (2760 us tail sample) gave the
+ * original 2500, and at 2500 beside an OpenThread MED MPSL refused every NORMAL
+ * request (bug 26). Nearer than this the arbiter cannot grant, so a refusal
+ * would be self-inflicted.
  */
 #define PLACE_LEAD_US CONFIG_RADIANT_GATE_MPSL_PLACE_LEAD_US
 

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
 #
 # Copy the built UF2 image onto an Adafruit-style UF2 bootloader volume
 # (macOS/Linux): the Feather nRF52840 (FTHR840BOOT) or a Pro Micro nRF52840 /
