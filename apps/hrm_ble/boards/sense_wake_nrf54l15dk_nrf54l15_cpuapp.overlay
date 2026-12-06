@@ -1,0 +1,23 @@
+/*
+ * nRF54L15 DK, heart-rate node battery build: sw0 (Button 0, P1.13) toggles the
+ * simulated skin contact through PORT/SENSE, not a GPIOTE IN channel.
+ *
+ * Not applied automatically. Add it on top of the board overlay:
+ *
+ *   west build -b nrf54l15dk/nrf54l15/cpuapp apps/hrm_ble -- -DRADIANT_BACKEND=nrf \
+ *       -Dhrm_ble_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf54l15dk_nrf54l15_cpuapp.overlay
+ *
+ * The same property as on the nRF52840: P1 is served by GPIOTE20 (gpio1's
+ * gpiote-instance), which has a PORT event (no `no-port-event` in the SoC
+ * dtsi), so gpio_nrfx takes the sense path for a pin in this mask instead of
+ * allocating one of GPIOTE20's IN channels. On the nRF54L an IN channel in
+ * the PERI domain keeps that domain's 16 MHz clock requested while armed;
+ * SENSE/DETECT does not.
+ *
+ * Check on the target: the boot log line "hrm_sim: sw0 PORT/SENSE edge" with
+ * SENSE=3, or hrm_sim_sw0_sense over SWD (0 = an IN channel).
+ */
+
+&gpio1 {
+	sense-edge-mask = <(1 << 13)>;
+};

@@ -169,6 +169,42 @@ int radiant_ble_adv_ensure(void)
 	return attempt("start");
 }
 
+int radiant_ble_adv_suspend(void)
+{
+	struct k_work_sync sync;
+	k_spinlock_key_t key = k_spin_lock(&lock);
+	int err;
+
+	if (!initialised) {
+		k_spin_unlock(&lock, key);
+		return -EINVAL;
+	}
+	/* Not wanted: begin_attempt(), note_recycled() and the watchdog all
+	 * refuse from here on, and a pending retry is dropped. */
+	st.want = false;
+	st.backoff_ms = 0u;
+	k_spin_unlock(&lock, key);
+
+	/* A retry already running on another thread finishes before the stop
+	 * below, so it cannot restart the advertiser behind it. From the
+	 * system work queue itself adv_work cannot be running, and this
+	 * returns at once. */
+	(void)k_work_cancel_delayable_sync(&adv_work, &sync);
+
+	err = bt_le_adv_stop();
+
+	key = k_spin_lock(&lock);
+	st.active = false;
+	k_spin_unlock(&lock, key);
+
+	if (err != 0) {
+		LOG_WRN("bt_le_adv_stop: %d", err);
+	} else {
+		LOG_INF("BLE advertising suspended");
+	}
+	return err;
+}
+
 void radiant_ble_adv_watchdog(void)
 {
 	k_spinlock_key_t key = k_spin_lock(&lock);

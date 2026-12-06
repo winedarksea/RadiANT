@@ -104,7 +104,10 @@
 # decision, src/factory_reset_hold.h) and dongle_thread.mqtt_backoff (the MQTT
 # sink's reconnect backoff policy, src/mqtt_backoff.h), both reached through
 # `-T app/apps/dongle_thread/tests`.
-min_scenarios: 42
+# 2026-12-05: 43, hrm_ble.standby (apps/hrm_ble/tests/standby: the heart-rate
+# node's channel owner and off-body standby, src/hrm_standby.c), reached through
+# `-T app/apps/hrm_ble/tests`.
+min_scenarios: 43
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -436,7 +439,8 @@ min_scenarios: 42
 # scenario. +14 (wip/prerel-c + integration review): +11 in the new
 # dongle_thread.mqtt_backoff and +3 in dongle_thread.matter_storage (the frozen
 # endpoint scheme's golden vectors).
-min_testcases: 17122
+# 2026-12-05: +20 (wip/bat-d): the new hrm_ble.standby scenario.
+min_testcases: 17142
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -674,6 +678,10 @@ min_cases.hrm_ble.sim_sched: 4
 # 2026-11-27: 29 (+10, the Phase 2 review fixes, see min_testcases).
 # 2026-11-27: 31 (+2, the re-review fixes).
 min_cases.hrm_ble.publish: 31
+# hrm_ble.standby (2026-12-05): apps/hrm_ble/tests/standby - the channel owner
+# and off-body standby (contact, grace, standby, wake, the BLE suppression
+# rule, operating time excluding standby).
+min_cases.hrm_ble.standby: 20
 # 2026-11-23: +4 (security review 2026-11-22 item 2: the machine range), +2
 # (review nits: conversion saturation, over-wide range narrowing).
 # 2026-11-27: 55, observed (cassandra mp3d). The arbiter cases moved to

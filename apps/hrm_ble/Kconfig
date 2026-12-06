@@ -307,6 +307,85 @@ config HRM_BPM_STALE_MS
 	  stale ms are dropped as well (a missing interval is legal; a wrapped
 	  one would not be).
 
+config HRM_NODE_TICK_MS
+	int "node housekeeping tick, ms"
+	range 50 1000
+	default 500 if RADIANT_NRF_LOW_POWER
+	default 100
+	help
+	  The period of main.c's node tick. It decides nothing about WHEN a
+	  beat happened (beats are pushed by the source with their own
+	  instant), so its period only bounds how late these see a change:
+
+	    - the stale check (HRM_BPM_STALE_MS): ANT+ byte 7 goes to 0 up
+	      to one tick after the deadline. BLE reads the rate at
+	      notification time and is exact either way. Contact loss is
+	      not on the tick at all - it reaches both radios at once;
+	    - the 1 Hz BLE Measurement: its cadence accumulates the period
+	      (hrm_publish.c), so with a tick that divides 1000 every
+	      notification lands exactly on one. main.c checks at build
+	      time that it does;
+	    - the BLE-suppression rule and the off-body grace: up to one
+	      tick late to react to a connection or to the grace expiring;
+	    - the advertising watchdog (RADIANT_BLE_ADV_WATCHDOG_MS, 5 s by
+	      default): probes stay well inside that period;
+	    - cumulative operating time: an uptime delta, sent in 2 s
+	      units, so any tick up to 1 s is exact;
+	    - the source's optional poll (struct hrm_sensor_api.poll):
+	      contact, AGC and battery reads, which are level-valued.
+
+	  100 ms is the original period and stays the default for console
+	  builds. 500 under RADIANT_NRF_LOW_POWER cuts the tick from 10 to 2
+	  wakes a second. (The simulator's own 100 ms tick is gone as well:
+	  it now wakes once per beat.) 500 is the largest period that keeps
+	  the visible behaviour: BLE still notifies at exactly 1 Hz, contact
+	  loss is still immediate, and a rate nobody refreshes goes invalid
+	  on ANT+ 3.0-3.5 s after the last report instead of 3.0-3.1 s.
+	  1000 would still divide the notification period but let a stale
+	  rate stay on ANT+ for up to a whole extra second.
+
+config HRM_OFF_BODY_STANDBY
+	bool "off-body standby: sleep once skin contact has been lost a while"
+	default n
+	help
+	  With the strap off the chest for HRM_OFF_BODY_GRACE_S, the node
+	  stops: the ANT+ channel closes, BLE collectors are disconnected and
+	  advertising stops, the node tick stops, and the heart-rate source
+	  is suspended (struct hrm_sensor_api.suspend). Only the source's
+	  contact detection keeps running. Contact back restarts all of it;
+	  the first valid rate follows from the source's first fresh report,
+	  as after any contact regain.
+
+	  The HRM device profile describes this behaviour ("many heart rate
+	  monitors sleep when they are not in use to conserve power, and
+	  only transmit data when worn by the user", rev 2.5 section 4.1),
+	  and page 1's cumulative operating time is "the total time that the
+	  heart rate monitor has been active", so standby time is not added
+	  to it.
+
+	  Needs a source that declares contact support and can report a
+	  regain while suspended - from its own interrupt or timer, because
+	  the node tick, and with it poll(), is stopped. A source with a
+	  poll() and no suspend() is taken to detect contact in poll() and
+	  never sleeps; the boot log says so. See src/hrm_sensor.h.
+
+	  The simulator qualifies: button 0 and the timed toggle are both
+	  independent of its beat timer.
+
+config HRM_OFF_BODY_GRACE_S
+	int "seconds without skin contact before off-body standby"
+	depends on HRM_OFF_BODY_STANDBY
+	range 1 3600
+	default 15
+	help
+	  The time every collector gets to see the invalid heart rate (ANT+
+	  byte 7 = 0 with a frozen event count; BLE "contact not detected"
+	  with a rate of 0, at 1 Hz) before the node goes quiet. A display
+	  that just loses the sensor cannot tell "taken off" from "out of
+	  range"; one that saw the invalid rate first can. 15 s is about 60
+	  ANT+ messages and 15 BLE notifications. Measured from the contact
+	  report, to within one node tick.
+
 config HRM_BLE_HRS
 	bool "also advertise the SIG Heart Rate Service over BLE"
 	depends on BT && BT_PERIPHERAL

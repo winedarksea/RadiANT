@@ -189,6 +189,40 @@ void hrm_ble_tick(void)
 	radiant_ble_adv_watchdog();
 }
 
+static void standby_disconnect(struct bt_conn *conn, void *data)
+{
+	int err;
+
+	ARG_UNUSED(data);
+
+	err = bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+	if (err != 0 && err != -ENOTCONN) {
+		LOG_WRN("standby: disconnect: %d", err);
+	}
+}
+
+void hrm_ble_standby_enter(void)
+{
+	/*
+	 * Advertising first: once `want` is clear, the `recycled` that follows
+	 * each disconnect below cannot restart it. Then the links. The
+	 * collectors have already been told: every 1 Hz notification during
+	 * the grace carried "contact not detected" with a rate of 0.
+	 */
+	(void)radiant_ble_adv_suspend();
+	bt_conn_foreach(BT_CONN_TYPE_LE, standby_disconnect, NULL);
+}
+
+void hrm_ble_standby_leave(void)
+{
+	int err = radiant_ble_adv_ensure();
+
+	if (err != 0) {
+		LOG_WRN("standby: advertising not restarted yet (%d); retrying "
+			"in the background", err);
+	}
+}
+
 int hrm_ble_start(uint16_t devnum, uint32_t serial)
 {
 	int err;

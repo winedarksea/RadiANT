@@ -116,7 +116,7 @@ static void example_poll(const struct hrm_sensor *sensor)
 	ARG_UNUSED(sensor);
 
 	/*
-	 * Runs on the node's 100 ms tick, in thread context. Contact detection,
+	 * Runs on the node tick (CONFIG_HRM_NODE_TICK_MS), in thread context. Contact detection,
 	 * AGC and battery sampling belong here. Reporting a beat from here
 	 * would not be a layering mistake so much as a measurement one: the
 	 * beat would carry this tick's timestamp, and a receiver differencing
@@ -135,10 +135,36 @@ static void example_poll(const struct hrm_sensor *sensor)
 	}
 }
 
+/*
+ * Off-body standby. Suspend stops the beat source and nothing else; resume
+ * restarts it. A REAL PORT'S SUSPEND HAS ONE MORE DUTY: poll() is not called
+ * while the node sleeps, so lead-off detection must move to an interrupt (the
+ * AFE's lead-off comparator) or the driver's own slow timer, and report the
+ * regain with hrm_sensor_report_contact(true) from there. This example's
+ * contact is a constant "on", so it never loses contact and never sleeps.
+ */
+static void example_suspend(const struct hrm_sensor *sensor)
+{
+	ARG_UNUSED(sensor);
+	k_timer_stop(&beat_timer);
+}
+
+static void example_resume(const struct hrm_sensor *sensor)
+{
+	const uint32_t bpm = CONFIG_HRM_SENSOR_SIM_BPM;
+	const uint32_t interval_ms = (bpm != 0u) ? (60000u / bpm) : 1000u;
+
+	ARG_UNUSED(sensor);
+	hrm_sensor_report_rate((uint8_t)bpm);
+	k_timer_start(&beat_timer, K_MSEC(interval_ms), K_MSEC(interval_ms));
+}
+
 static const struct hrm_sensor_api example_api = {
 	.start = example_start,
 	.stop = example_stop,
 	.poll = example_poll,
+	.suspend = example_suspend,
+	.resume = example_resume,
 };
 
 static const struct hrm_sensor example_sensor = {
