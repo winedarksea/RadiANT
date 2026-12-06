@@ -175,5 +175,8 @@ class TestRaceWeighIn(unittest.TestCase):
                 self.assertIn(reason, reading["reasons"])
                 with patch.object(self.server, "receipt", return_value=race):
                     claim = self.server.wkg_receipt("E1")
+                    early = self.server.wkg_receipt("E1", now=0)
                 self.assertEqual(claim["verdict"], srv.WKG_UNVERIFIED, claim)
                 self.assertIn(reason, claim["weigh_in_reasons"])
+                # A receipt for a time before the weigh-in names no reasons.
+                self.assertNotIn("weigh_in_reasons", early)

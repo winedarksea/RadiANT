@@ -1495,10 +1495,11 @@ class RaceServer:
                               self.race.weigh_in_window_us,
                               None if scale is None else scale.platform_weight_centi_kg,
                               self.race.weight_tolerance_centi_kg)
-        if scale is not None and scale.accepted is None and \
-                scale.latest is not None and not scale.latest.verified:
-            # Why the latest weigh-in did not count.
-            result["weigh_in_reasons"] = list(scale.latest.reasons)
+        latest = None if scale is None else scale.latest
+        if weigh_in is None and latest is not None and \
+                not latest.verified and latest.issued_at_us <= at:
+            # Why the latest weigh-in by `at` did not count.
+            result["weigh_in_reasons"] = list(latest.reasons)
         return result
 
     def _poll_entrant(self, st: EntrantState, now: int) -> None:
