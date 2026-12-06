@@ -256,6 +256,241 @@ RADIANT_BACKEND_NRF_GATE_MPSL` is the pattern; the OpenThread half lands
 with the Thread branch, because until then there is nothing in-tree that can
 turn it on.
 
+### Booking under MPSL
+
+[ADR 0021](decisions.md#adr-0021) is the decision; this is how the MPSL gate
+behaves with `CONFIG_RADIANT_GATE_MPSL_D2` on, which it is by default on every
+MPSL build (`default y if RADIANT_BACKEND_NRF_GATE_MPSL`).
+
+Every fresh MPSL grant needs a placement lead of about 24 ms, and under Thread
+MPSL refuses extensions. A tracked slot therefore depends only on a request
+placed with full notice, never on extending a grant already running.
+
+- **Two sessions.** The gate opens two timeslot sessions. The core **books**
+  each committed operation (a tracked receive window or a transmit) about a
+  period ahead, in whichever session is free, while a scan chunk runs in the
+  other. The scan runs up to `CONFIG_RADIANT_GATE_MPSL_D2_GAP_US` (3000 µs)
+  before the booked instant, and the operation is then armed into its booking
+  at the in-grant lead. A booking has no op id, callback or terminal, so the
+  HAL's one-operation rule still holds.
+- **HAL surface.** `caps.booking`, `caps.min_arm_lead_elastic_us`,
+  `RADIANT_RX_ELASTIC` and `radiant_radio_book()`, all compiled out unless
+  `RADIANT_BACKEND_NRF_GATE_MPSL`. `RADIANT_GATE_MPSL_D2` selects
+  `RADIANT_SCHED_BOOKING`; `book_ahead()` in `radiant_sched.c` places the
+  requests oldest first, and a bounded window is booked before it is armed.
+- **Early release.** A tracked window that has its frame hands its grant back
+  through the grant handoff instead of running to the backstop.
+- **Extension skip and stack policy.** After a run of refused extensions the
+  gate stops asking for a while. The same run drives a two-state policy, OPEN
+  or CONTENDED, which sets the scan placement lead: 3 ms
+  (`CONFIG_RADIANT_GATE_MPSL_D2_SCAN_LEAD_US`) when open and 16 ms
+  (`..._D2_CONTENDED_LEAD_US`, the measured knee beside OpenThread) when
+  contended.
+- **Scan tail.** A booking carries a dithered ~10 ms scan tail, armed in-grant,
+  which keeps the search listening after each tracked window. A refused tailed
+  booking is placed once more at plain length.
+- **The join.** A committed operation within 2.5 ms of the air an earlier one
+  holds joins that booking and is armed into its grant. A refused joined
+  booking is re-placed at plain length, so a refusal costs the joiner and never
+  the earlier slot.
+- **Session count.** `CONFIG_MPSL_TIMESLOT_SESSION_COUNT` must be one higher
+  than without D2, because MPSL flash sync takes its session from the same
+  pool. `radiant_radio_nrf_gate_mpsl.c` `BUILD_ASSERT`s it.
+
+Known limits: a window inside the earlier channel's acknowledged-reply exchange
+cannot be served; a transmit never leads a join, so a receive within ~6.6 ms
+behind a master transmit is refused; a request deferred for the other session
+can be overtaken by a younger one; three tracked operations inside one lead
+are untested.
+
+### Low-power timebase and the power proxy
+
+[ADR 0025](decisions.md#adr-0025) is the decision. Every current figure here
+and in the tools is an ESTIMATE from datasheet rows: there is no current meter
+on the bench.
+
+#### `radiant_power_diag`: a struct read over SWD, not a host message
+
+`CONFIG_RADIANT_POWER_DIAG` (default n) adds one global, `radiant_power_diag`:
+0x58 bytes, every field a little-endian u32, magic `RPD1` (0x52504431),
+version 1, pinned. Fields: uptime; the stack's HFXO request (cumulative µs,
+requests, releases); radio TX and RX on-time and op counts; CPU active µs and
+load (an own idle accumulator on two `TRACING_USER` hooks, because Zephyr's
+`cpu_load_get()` floors each window); idle entries; flags; nRF54L
+`CONSTLATSTAT`; and five cc26xx fields (RF core on-time, power-ups,
+`nPowerUpDuration`, synth errors, radio-timer fold back-steps). A field the
+build cannot measure reads 0xFFFFFFFF for the whole run.
+
+- **One writer, a seqlock.** A system-work-queue item publishes a snapshot
+  every 1 s (`seq` odd while writing, +2 per snapshot). An SWD reader retries on
+  an odd or changed `seq`. The cumulative µs counters wrap at 71.6 min, so
+  `CONFIG_RADIANT_POWER_DIAG_LOG_S` is capped at 3600.
+- **Why not 0xF7.** A battery node has no host link, and the proxy has to be
+  readable on exactly the images that have none. The offsets are
+  `_Static_assert`ed. They are the contract with the readers.
+- **Zero cost when off.** The hooks are empty static inlines. The stack's
+  callers include the header only when the option is on, because even unused
+  inline declarations renumbered GCC's `CSWTCH.n` tables and tripped the
+  zero-cost symbol comparison.
+- **The readers.** `scripts/jlink_peek.ps1` is a read-only J-Link sampler:
+  whitelisted commands only, the `DisableAutoUpdateFW` guard first, a DHCSR
+  liveness check. It takes N randomised register samples (HFXO running,
+  CONSTLAT) with Wilson intervals and dumps a symbol before and after them.
+  `-Symbol` and `-ExtraSymbol` read other structs, including
+  `radiant_nrf_lp_stats`. `tools/ant_power_est.py` turns two snapshots,
+  a `jlink_peek -Json` file or the firmware's own log lines into a
+  per-component estimate with a citation per current. The method and caveats
+  are in [`bench-runbook.md`](bench-runbook.md), "Power without a meter".
+
+#### `radiant_nrf_lp_stats`: a second struct, because the first is pinned
+
+`CONFIG_RADIANT_NRF_LP_STATS` (default y with `RADIANT_POWER_DIAG`) adds the
+global `radiant_nrf_lp_stats`, magic `RPL1` (0x52504C31). There are two
+layouts under one magic, told apart by `size`:
+
+- **0x5C** on the direct build: state, sleeps, wakes, late anchors, late
+  wakes, HFXO-late-at-edge-2, re-anchors, range errors, which reading each
+  release took, disagreement maxima, wake slack and lateness, ASAP wakes,
+  cancelled releases, spurious compares, HFXO errors, `refused`, edge order.
+- **0x74** on the MPSL build, which appends `slot_awake_us` (the duty proxy
+  there), the START-versus-requested-start cross-check (`start_err_n`,
+  min/max/last) and `missed_releases`.
+
+It is a separate symbol because `radiant_power_diag` has no spare field and its
+layout is pinned. `g1_lpdecode.py` (under `archive/benchmarks/2026-11-18-power-g1/scripts/`)
+decodes both layouts.
+
+#### `RADIANT_NRF_LOW_POWER`: release the HFXO, keep time on the LF counter
+
+Off by default, EXPERIMENTAL; the battery presets imply it
+([`battery-builds.md`](battery-builds.md)). With it on, when the next operation
+is far enough away, the backend stops the radio TIMER, releases the HFXO and
+frees its CONSTLAT reference. It keeps time on the low-frequency counter the
+system timer already runs.
+
+- **Crystal only.** `depends on CLOCK_CONTROL_NRF_K32SRC_XTAL`. An RC LF clock
+  (±250–500 ppm) cannot time an ANT+ period, and a synthesised LFCLK keeps the
+  HFXO running anyway. The backend also refuses at run time if LFCLK is not on
+  the crystal.
+- **The GRTC is not on LFLPRC.** `depends on !NRF_GRTC_TIMER_SOURCE_LFLPRC`, and
+  a run-time refusal when GRTC `CLKSEL` reads LFLPRC. The GRTC picks its own
+  source whatever LFCLK runs from. A refusal logs, sets `refused`, and keeps the
+  HFXO on for the whole run.
+- **The LF counter seam.** One state machine behind a small counter interface:
+  - nRF54L15: the GRTC SYSCOUNTER (1 MHz, extended 64-bit read). The GRTC and
+    the radio TIMER share DPPIC20, so the anchor is one same-domain DPPI
+    connection.
+  - nRF52840: RTC1 (32768 Hz, 24-bit only, two user channels, write lead
+    4 ticks). The anchor is one PPI channel with a FORK. The TIMER is SHUT DOWN
+    after STOP (nRF52 anomaly 78). The 15-bit RTC build is refused.
+  - Other parts with these timers (rest of both families, nRF5340 net core)
+    build but are unmeasured.
+- **The two-edge wake.** Every hand-over is an LF compare event, so it happens
+  on a known LF tick:
+  - *Release:* (D)PPI captures the running TIMER into CC5 on the tick. The
+    interrupt then halts the TIMER, takes the release and drops the HFXO and
+    CONSTLAT.
+  - *Edge 1:* an interrupt requests the HFXO,
+    `RADIANT_NRF_LP_HFXO_STARTUP_US` + 100 µs before edge 2.
+  - *Edge 2:* (D)PPI starts the cleared TIMER on the tick,
+    `LP_ARM_LEAD_US` (230 µs) before the operation.
+
+  The TIMER is not started on the HFXO request, because until the crystal is
+  up the HF clock is HFINT (~1 %), and the error would be kept every period.
+  Only LF compare events anchor the TIMER: a GRTC CAPTURE triggered while the
+  CPU sleeps returns a stale SYSCOUNTER
+  ([spike B1](evidence/spike-lp-clock-results.md)), so it is never used.
+  Start-up defaults come from spike B1's p99.9 (800 µs nRF54L15, 500 µs
+  nRF52840), else the devicetree figure, else MPSL's 1400.
+- **When it sleeps.** Only when the next operation is strictly more than the
+  wake lead + the LF overhead + `RADIANT_NRF_LP_KEEP_ON_US` (3000) away:
+  4349 µs on the GRTC, 4167 µs on RTC1. Also not for
+  `RADIANT_NRF_LP_LINGER_MS` (1000) after enable or any `PRIO_NORMAL` acquire,
+  so searches, acquisition and bursts never sleep. Every failure path is
+  counted. A late anchor or a late wake fails the operation through the
+  existing FAILED terminal and never transmits late. An HFXO error drops the
+  option to always-on for the rest of the run.
+- **Behaviour change.** Each operation after a sleep depends on edge 1's
+  interrupt about 1 ms earlier. Anything that holds the CPU across it costs
+  that slot (counted as a late wake).
+
+#### The MPSL variant: the timeslot START is the wake
+
+On `RADIANT_BACKEND_NRF_GATE_MPSL` (GRTC parts only) none of the edges exist.
+The crystal belongs to MPSL. Every timeslot is requested with
+`MPSL_TIMESLOT_HFCLK_CFG_XTAL_GUARANTEED`, which is kept, so MPSL starts the
+HFXO before each START and holds it to the end.
+
+- The backend drops its own boot-time HFXO request once the option runs.
+- At each `SIGNAL_START` it reads the GRTC in the zero-latency signal and
+  restarts its TIMER from zero on that tick. This is why the MPSL variant needs
+  the GRTC: an RTC1 read there would busy-wait up to a 30.5 µs tick.
+- It stops the TIMER at the ACTION_END funnel and keeps time on the GRTC until
+  the next START. A missed release is caught at the next START or a backstop
+  and counted.
+- There is no compare, no (D)PPI connection, no added interrupt, and no late
+  path: a START either comes on a stable crystal or does not come.
+
+`RADIANT_NRF54L_MPSL_CONSTLAT_HOLD` defaults to **n**. MPSL is on nrfx's
+CONSTLAT reference count (`NRFX_POWER`), and MPSL's per-event acquire already
+covers our timeslots (CONSTLAT on in 90 % of samples at 89 % RX duty, the
+references balanced). An always-on hold would cost ~549 µA (ESTIMATE) for
+nothing measured.
+
+#### The arm guard and the grant generation, on every MPSL build
+
+An arm served inside a held grant (a follow-on from the software interrupt, or
+an arm from a preemptible thread) can be preempted between `gate_acquire()` and
+`program_*()` by the zero-latency ACTION_END. Resumed, it would write MODE,
+FREQUENCY, SHORTS and the rest into the other stack's live RADIO and enable
+TIMER→RADIO connections inside its event, the class of fault that asserts the
+SDC. The guard is on every MPSL build, whether or not low power is enabled.
+
+- `gate_grant_gen()` (`radiant_radio_nrf_gate_mpsl.c`) is odd only while a
+  timeslot's loan of the radio runs. It moves at every START and every
+  hand-back.
+- The claim records the generation (`arm_gen`) and marks an arm in progress,
+  both under the zero-latency lock.
+- `program_tx/rx/ed` run their whole register span under PRIMASK. The span
+  first checks that the generation is still the claim's and still live;
+  otherwise it writes nothing and fails ETIME.
+- A zero-latency abort, or a deferred denial, that lands mid-arm is left to
+  that arm, so the operation gets one outcome. A denial that lands while the
+  arm stages is held, not dropped.
+
+In production every scheduler arm runs inside `pass()` under `irq_lock`, so
+only the MPSL ZLI can preempt it; the guard closes the path for out-of-pass
+callers and the ztest fakes.
+
+#### The TI side: an XOSC_HF release, off by default
+
+- radiant defines its own `RFCC26XX_hwAttrs` (`radiant_ti_rf_hwattrs.c`,
+  `RADIANT_CC26XX_RF_HWATTRS`, never set by hand). Its global callback feeds
+  the `ti_*` fields of `radiant_power_diag`.
+- `apply_power()` acts, and logs, only when the requested TX power changes, and
+  caches the power only when the RF core was active.
+- `RADIANT_CC26XX_XOSC_HF_RELEASE`, **default n**, sets
+  `xoscHfAlwaysNeeded = false`. TI's RF driver then requests the 48 MHz crystal
+  at each RF core power-up and releases it at power-down. Between slots the
+  system runs on RCOSC_HF. It is enabled only in
+  `radiant/samples/hr_transmitter/ti_lowpower.conf`. It is refused at compile
+  time, as policy, in every image with an ANT host link (a dongle's RF core is
+  rarely off, and a host link on RCOSC_HF is untested), on the cc2652p_dongle,
+  and on 802.15.4/BLE coexistence builds.
+
+#### Not built
+
+- **TI standby.** There is no `CC26XX_LOW_POWER` option: one RF core power-up
+  per slot, core on ~1.8 %, and the CC2652's estimated idle floor (~675 µA, no
+  standby) dominates the TI. The estimator's `--ti-standby` what-if gives
+  ~227 µA. Standby needs a power policy (`CONFIG_PM`), a timer wake for the
+  next slot and a UART rework; the owner deferred it.
+- **nRF5340 network-core low power.** RTC1 on the net core builds through the
+  same seam but is unmeasured.
+- **Adaptive API wake.** The API thread polls at 20 Hz. Blocking on events and
+  arming a deadline only when a retry, search or watchdog is pending is left
+  for when it becomes visible next to the radio's duty.
+
 ## HAL contract
 
 The contract is [`radiant/include/radiant/radiant_radio_hal.h`](../radiant/include/radiant/radiant_radio_hal.h),
@@ -477,6 +712,12 @@ figure on this page and in `testing.md` missed it. Cost: about 0.96 % of slots
 per channel at eight tracked sensors, against the corroborating three-channel
 record of 0.43 / 1.24 / 0.41 % versus 0.139 % for one.
 
+The band is `max(0, L − 2G)` wide for an advertised lead `L` and a locked
+guard `G` of 100 µs: zero on nRF54L15 (168 µs), 128 µs on nRF52840 (328 µs),
+and 256 / 416 µs on the same parts with `CONFIG_RADIANT_PHY_LR_CODED=y`
+(456 / 616 µs). Lowering the lead only narrows the band; tying the reach to the
+lead removes it on every part.
+
 What it costs now: the merged window spans the dead gap between the pair rather
 than only their overlap, so up to `arm_lead` of extra receive per merged pair
 per period — about 0.07 % duty at 4 Hz, receive current, no airtime. Rule 4
@@ -609,7 +850,7 @@ peer on this bench to measure what that costs a real coexisting build.
 ### TI coexistence
 
 Selected by `CONFIG_RADIANT_BACKEND_CC26XX_COEX`, off by default. See
-[ADR 0015](decisions/0015-cc26xx-coexistence-design.md) for the full design
+[ADR 0015](decisions.md#adr-0015) for the full design
 and why it does not look like the nRF gate above — the short version is that
 this part has no timeslot API to sit behind; coexistence is entirely a matter
 of which RF-driver scheduling function posts a command
@@ -626,12 +867,15 @@ its own — see `docs/testing.md`'s four-arm table.
 
 The second RF-core client is Zephyr's 802.15.4 driver (there is no BLE stack
 for this part in this NCS version, and no DMM either — see the ADR). Unlike
-the nRF side, that driver does not survive being preempted: it never re-posts
-its background receive command, so the fourth build arm needs an app-local
-fork of it (under `coex154/`, not yet written) before it can be measured
-under real contention. Until then, `..._COEX` with no second client attached
-is a real, buildable, three-arm measurement (the floor, the patch alone, the
-scheduler alone) and nothing more.
+the nRF side, the stock driver does not survive being preempted: it never
+re-posts its background receive command. The fourth build arm therefore uses a
+vendored fork, `radiant/coex154_ti/ieee802154_cc13xx_cc26xx.c`, which adds a
+re-post branch and an `rx_active` flag; `ti_coex.conf` sets
+`CONFIG_IEEE802154_CC13XX_CC26XX=n` so exactly one driver compiles. All four
+arms build. Arms 2 and 3 (the patch alone, the scheduler alone) have run on
+hardware; arm 4 has never run against a live 802.15.4 peer, so the fork's
+re-post branch has never executed and the coexistence cost under real
+contention is unmeasured.
 
 ### `t_sync` — the subtlest thing in the header
 
@@ -727,6 +971,105 @@ and no hardware suppression of noise-triggered matches. That is exactly what
 `caps.crc_in_hw` reports, and why it is a capability rather than an assumption.
 
 ---
+
+### The long-range coded PHY
+
+[ADR 0007](decisions.md#adr-0007) is the decision. The PHY is compiled in only
+with `CONFIG_RADIANT_PHY_LR_CODED=y` (default n) on a part that has
+`RADIO_MODE_MODE_Ble_LR125Kbit`; a stock ANT+ image advertises one PHY.
+
+**Airtime.** FEC block 1 is always coded at S=8, whatever the data rate, and
+carries the preamble, the access address, the coding indicator and TERM1:
+
+| FEC block 1 | bits | µs at 8 µs/bit |
+|---|---|---|
+| preamble | 10 symbols | 80 |
+| access address | 32 | 256 |
+| coding indicator | 2 | 16 |
+| TERM1 | 3 | 24 |
+| **total** | | **376** |
+
+The format carries a four-byte address (free, inside FEC block 1) and a body
+`[length][device type][transmission type][control]` + payload. FEC block 2 is
+(body + 2 CRC bytes) × 64 µs + TERM2 24 µs:
+
+| payload | body | frame at S=8 |
+|---|---|---|
+| 0 | 4 | 784 µs |
+| 8 | 12 | **1296 µs** |
+| 36 (longest) | 40 | **3088 µs** |
+
+`radiant_frame_airtime_us()` is the single implementation of this, and
+`test_lr.c` pins all three rows. Because the fixed 376 µs dominates, S=2 would
+be only 2.1× cheaper than S=8; S=2 stays a reserved value in the schedule
+block's coding field (`0` uncoded, `1` S=8, `2` S=2) and
+`radiant_profile_sched_coding_implemented()` returns false for it.
+
+**Length extension.** `RADIANT_FRAME_CFG_LR` is the one format whose length is
+read from the frame (`RADIANT_LEN_FROM_BODY`): the length byte is at an offset
+this project chose, in a body it defined. It is permitted only on this PHY,
+because a stock receiver cannot demodulate coded PHY at all. An LR channel
+never joins a merged 1 M window (`radiant_sched.c`'s membership rule is pointer
+equality on the format), so the per-window cost that ruled out longer ANT
+frames does not arise.
+
+**Bounded by airtime.** `max_body_len` on the LR format is 40
+(`RADIANT_RADIO_BODY_MAX`), a 4-byte header plus 36 payload bytes; both 1 M
+formats stay static at 10 and 12 body bytes. A node's frame must stay under
+25 % of its channel period at its announced rate, enforced by encoder refusal
+in `radiant_profile_sched_check()`. The longest frame (3088 µs) needs a period
+of at least 12.35 ms, so the bound engages only above ~81 Hz; `test_lr.c` pins
+the boundary one count either side.
+
+**`phy_switch_us` is a scheduling cost spent only on a change.**
+`radiant_sched.c` adds it as extra arm lead on the first operation after the
+PHY changes, never on an operation that stays on the PHY the radio is already
+configured for. The coded PHY's longer air lead is a different thing: FEC
+block 1 puts `t_sync` 336 µs after the start of transmission, against 48 µs at
+1 M, owed on every coded operation, so it lives in `min_arm_lead_us`, which
+advertises the worse of the two PHYs. On nRF a mode change is a handful of
+register writes `apply_format()` performs on every arm anyway; the value is set
+small and non-zero (20 µs, bounded, not measured) so the scheduler's PHY
+budgeting is live code.
+
+**Open:** the nRF52840 errata 191 coded-PHY workaround is not applied in
+`apply_format()`. It is latent while the PHY is default n, and it would bias an
+S=8 sensitivity gate run with an nRF52840 at one end.
+
+### Diagnostic counters (0xF7)
+
+[ADR 0023](decisions.md#adr-0023) is the decision; the wire description is
+generated into [`ant-serial-protocol.md`](ant-serial-protocol.md) from
+`protocol/ant_wire.yaml`, and the layout is
+`radiant/include/radiant/radiant_diag.h`. Built behind
+`CONFIG_RADIANT_DIAG_COUNTERS` (on the dongles, `CONFIG_ANT_DONGLE_DIAG`), both
+default n. Pages 0-2 and 5-6 are counted in the core and mean the same on every
+backend; the backend's fields come from one hook, `radiant_radio_diag_get()`,
+with a fixed index table both backends fill. `tools/ant_diag.py` reads them.
+
+| page | source | `[4..7]` | `[8..11]` | `[12..15]` | `[16..19]` | `[20..23]` | `[24..27]` | `[28..31]` | `[32..35]` |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 api | `radiant_api_stats` | sched_dones | sched_missed | sched_failed | sched_denied | slots_missed | slots_denied | rx_sched_events | xfer_no_ack |
+| 1 master turnaround | new, api | posted | refused by the scheduler | skipped (no id/address) | turn dropped (not TRACKING) | done OK | done MISSED | done DENIED/FAILED/ABORTED | frames in a MASTER_RX slot |
+| 2 transfer/sched | new, burst + `radiant_sched_stats` | continuation submits | continuation late | turnaround min µs | turnaround max µs | TX expiries in `pass_step` | worst TX margin µs (i32) | sched arm_rejected | sched missed |
+| 3 backend A | `radiant_radio_diag_get()` | RX posted | RX refused | terminal OK | terminal empty | terminal error | status-error count | last error status | sync entries |
+| 4 backend B | `radiant_radio_diag_get()` | sw-address mismatch | window-test drops | CRC fails | alternate-sync hits | RX not-OK/ignored | RX buffer full | drain latency max µs | min arm lead seen µs |
+| 5 search A | `radiant_search_stats` | windows | sets_advanced | sweeps | frames_ok | crc_fail | acquired | scan_reports | timeouts |
+| 6 search B | `radiant_search_stats` | cache_steers | cache_acquires | permit_rejected | rssi_rejected | decode_failed | bad_filter_index | late_events | sets_advanced_uncovered |
+| 7 search/track hand-off | `radiant_radio_diag_get()` [4..15] and [28..35], `radiant_sched.c` [16..27] | search frame cut by the chunk's close | search frame cut by an abort | search END within 300 µs of the close | bounded RX armed opening late | worst such lateness µs | bounded RX expired behind a scan chunk | transmit refused: start compare behind the counter | receive window refused: start compare behind the counter |
+| 8 timing | `radiant_radio_diag_get()` [4..19] and [32..35], `radiant_sched.c` [20..31] | frames in the longest drain | longest one-entry work µs (callback excluded) | longest software CRC µs | longest synchronous rx callback µs | longest scheduler pass µs (interrupts off) | most `pass_step()` iterations in one pass | passes over 100 µs | drains over 250 µs |
+| 9 pass breakdown | `radiant_sched.c` [4..23], `radiant_radio_diag_get()` [24..35] | expiry sweep µs | arm decision µs (backend call and done callbacks excluded) | backend arm calls µs | `notify_done()` callbacks µs, per scheduler entry (a pass, or a backend callback's body) | `book_ahead()` µs | pass `now` → backend `now` µs | smallest early-check slack µs (i32, `0x7FFFFFFF` = no sample yet) | early-check ETIME refusals |
+| 10 receive integrity | `radiant_api_stats` [4..19], `radiant_radio_diag_get()` [20..35] | crc_repaired | crc_unrepairable | crc_repair_refuted | crc_repair_implausible | frames dropped by the late-ISR guard (nRF) | worst END-interrupt lateness µs (nRF) | longest `rx_t_sync()` µs (cc26xx) | longest `rx_match()` + copies µs (cc26xx) |
+| 11 scheduler contention | `radiant_sched_stats` [4..27] and [32..35], `radiant_api_stats` [28..31] | windows_merged | preempted | replans | arm_rejected | tx_armed | stale_events | slots_collided (ADR 0024) | turn_yields (ADR 0024) |
+| 12 stale events by site | `radiant_sched.c` [4..23] | receive event with a frame, op retired | other receive event, op retired | frame with a filter index the window lacked | transmit event, op retired | energy-detect event, op retired (`0xFFFFFFFF` without `CONFIG_RADIANT_ED_SCAN`) | reserved | reserved | reserved |
+| 13 transfer outcomes | `radiant_api_stats` [4..27] | transfers the watchdog terminated | held slave command expired with no opener (tracking, or still searching if accepted while searching) | held slave command failed at RX_FAIL_GO_TO_SEARCH | held slave command sent from the reacquiring frame | failed on a wrong acknowledgement | engine or radio refused to start | reserved | reserved |
+
+`sets_advanced_uncovered` is `0xFFFFFFFF` without `CONFIG_RADIANT_SEARCH_COVERAGE`.
+
+Page 4 "alternate-sync hits" on cc26xx counts `syncWordId == 1` in a window
+with one sync group. The one-group window sets `syncWord1 = 0`, which turns
+the second correlator off, so the field reads 0 and a non-zero value is an
+anomaly.
 
 ## EFR32: accommodated in the shape, not built
 

@@ -621,7 +621,87 @@ simultaneously by a dongle that is tracking some channels and searching for othe
 configuration is **per-operation state, not global**. `radiant_radio_hal.h` takes a
 `struct radiant_pkt_format` with every arm call for this reason and no other.
 
-## Wildcard search: a 32-set sweep, shared by every searching channel
+## The nRF demodulator slips on long alternating runs
+
+On the nRF RADIO in `Nrf_1Mbit` mode, a tracked address whose last bytes hold an
+alternating bit run of about nine bits or more loses bit sync by exactly one
+**deleted** bit `[measured]` (`archive/benchmarks/2026-11-07-devnum-rx-loss/`,
+1-5 % loss on such device numbers against ~0 % on clean ones). The slip lands
+inside the hardware-matched address or just after it, so with a full 5-byte
+match the frame is never delivered and cannot be repaired. About 5 % of device
+numbers are at risk at a run of 9 `[measured]`.
+
+`CONFIG_RADIANT_NRF_SLIP_GUARD` (default y; [ADR 0019](decisions.md#adr-0019))
+handles it per receive window, from the window's filters:
+
+1. **No filter at risk** (no alternating run of
+   `CONFIG_RADIANT_NRF_SLIP_GUARD_RUN`, default 9, in its 5-byte address
+   `[A6 C5 dnl dnh dtype]`): the full 5-byte hardware match. No register,
+   timing or code path differs.
+2. **Any filter at risk:** the hardware matches only `[A6 C5]` (`BALEN` shrinks
+   by three and `STATLEN` grows by three, so the bit stream and its CRC are
+   unchanged). The other three address bytes arrive as payload and are compared
+   in software, and `t_sync` is corrected by their airtime. When the compare
+   fails, `radiant_addr_split_repair()` tests one hypothesis: the received
+   address bits are the filter's with one bit deleted. If so, the frame is
+   rebuilt as the filter's address followed by the received bits from one place
+   earlier, and it is delivered, as an ordinary OK frame, only if the CRC over
+   that reconstruction verifies.
+
+The repair is one CRC trial per candidate filter, only on a frame that already
+failed the compare; an accepted frame pays a 3-byte compare. No RF setting
+changes, so sensitivity cannot move. A false repair needs 23 received address
+bits that are the filter's with one deletion **and** a passing CRC (2^-16).
+Insertions, double slips, body errors and CRC failures on an intact address are
+not repaired, and none was observed from this mechanism. A merged window with
+one at-risk filter matches 2 bytes for all its filters; the software compare
+demultiplexes them, at the noise cost of a short match on that window.
+
+The logic is pure, in `radiant/src/radiant_addr_split.c` (ztest
+`radiant_addr_split`), and wired in `radiant_radio_nrf.c` (`rx_sw_addr_len()`,
+the END branch of the ISR). `CONFIG_RADIANT_NRF_TRACK_HW_ADDR_LEN` (default 5)
+forces one hardware match length for every address and is a measurement knob.
+
+**Transmitters avoid the risk where they can choose.**
+`radiant_channel_id_alt_run()` scores a channel ID with the same counter, over
+both pairing-bit states. A RadiANT image logs a warning when it opens a master
+whose run reaches `RADIANT_ADDR_ALT_RUN_AVOID` (8); `tools/ant_identity.py`
+never generates such a number and has a `check` command; self-provisioned
+identities redraw `K_dev` until the derived number is clean
+([ADR 0020](decisions.md#adr-0020)). The bar is 8 rather than 9 because
+choosing another number costs nothing; it excludes about 11 % of numbers for
+every ANT+ device type.
+
+**Open:** at −50 to −60 dBm guarded boards still lose 0.2–1.25 % on runs of
+8–12 bits `[measured]`; whether `SLIP_GUARD_RUN` should be 8 needs a
+controlled-level run.
+
+## Wildcard search: one window on a short match
+
+**The default search matches every device number in one window** `[measured]`
+([ADR 0022](decisions.md#adr-0022)). Under `CONFIG_RADIANT_SEARCH_SHORT_MATCH`
+(default y on nRF and cc26xx) a search window matches `[A6 C5]` in hardware and
+receives `devnum_lo` as the first payload byte, the same split the slip guard
+above uses for tracking. The backend advertises `caps.filter_wildcard_dev`, a
+`radiant_rx_filter.wild_last` filter accepts any value in the last address byte,
+`radiant_rx_event.wild_value` reports the byte received, and `radiant_search.c`
+runs **one set with one filter**, so every dwell hears every device number.
+
+The hardware CRC still covers the whole on-air address, including the
+`devnum_lo` byte the matcher no longer checks, so a corrupted `devnum_lo` cannot
+become a device (`test_wildcard_crc_failure_is_not_a_device`). The cost is noise
+matches: a 2-byte match locks onto more false starts, each costing one frame's
+airtime, which in a search window only delays the next real frame. A wild filter
+is never slip-repaired, because there is no expected byte to compare against.
+On nRF only search windows are short-matched; on cc26xx the 16-bit sync word
+applies to tracking as well.
+
+The rest of this section describes the **long-match** search, built by
+`apps/dongle/long_match.conf` (nRF) and `apps/dongle_ti/ti_long_match.conf`
+(cc26xx), which match the 3-byte address `[A6 C5 devnum_lo]` in hardware. The
+three "not optional" rules below hold for both.
+
+### The long-match sweep: 32 sets
 
 The nRF's minimum on-air address is 3 bytes — `BALEN` ranges 2..4 plus a mandatory prefix byte
 `[nRF datasheet]` — so the third matched byte is unavoidably `devnum_lo`, and a true "any device
@@ -844,7 +924,7 @@ rtl_433 is GPL. **RadiANT is Apache-2.0.** The distinction that matters is not "
   that.
 
 The same boundary, in the other direction, applies to non-redistributable ANT+ device profile documents:
-usable for `src/profiles/`, `tools/ant_pages.py` and the profile docs, and **never** for
+usable for `radiant/src/profiles/`, `tools/ant_pages.py` and the profile docs, and **never** for
 `radiant/**` or for this file. See `docs/decisions/0002-clean-room-policy.md`.
 
 ## What this document does not contain
