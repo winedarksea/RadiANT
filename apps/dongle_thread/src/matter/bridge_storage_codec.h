@@ -128,25 +128,6 @@ template <class T> bool DecodeBridgedDeviceV2(const uint8_t *buf, size_t size, T
 	       ReadUserData(buf, size, counter, out.mUserData, out.mUserDataSize);
 }
 
-/*
- * Version 1 record: endpoint id, device type, node-label length, node label,
- * then optional user data. Only CONFIG_BRIDGE_MIGRATE_VERSION_1 reads it.
- */
-template <class T> bool DecodeBridgedDeviceV1(const uint8_t *buf, size_t size, T &out)
-{
-	size_t counter = 0;
-
-	if (buf == nullptr) {
-		return false;
-	}
-
-	return ReadField(buf, size, counter, &out.mEndpointId, sizeof(out.mEndpointId)) &&
-	       ReadField(buf, size, counter, &out.mDeviceType, sizeof(out.mDeviceType)) &&
-	       ReadField(buf, size, counter, &out.mNodeLabelLength, sizeof(out.mNodeLabelLength)) &&
-	       ReadString(buf, size, counter, out.mNodeLabelLength, out.mNodeLabel, sizeof(out.mNodeLabel)) &&
-	       ReadUserData(buf, size, counter, out.mUserData, out.mUserDataSize);
-}
-
 /* The store-side twin: a V2 record is only written if both of its strings
  * would decode, so a bad caller fails at store time instead of producing a
  * record that is refused at every boot. */
@@ -224,9 +205,10 @@ bool NeedsMark(uint16_t id, uint16_t next, uint16_t persistedNext);
  * read establishes the mark; the bridge's bind retry asks again every second.
  *
  * "Confirmed absent" needs a second key (security review 2026-11-22). Zephyr's
- * NVS settings loader deletes a setting whose name or value entry fails to
- * read and never reports it, and settings_load_subtree_direct() returns 0
- * whatever its backend did, so a fault that hides `br/brd_ep_hw` makes both
+ * ZMS settings loader (settings_zms.c, settings_zms_load()) deletes a setting
+ * whose name or value entry fails to read and never reports it, and
+ * settings_load_subtree_direct() returns 0 whatever its backend did, so a
+ * fault that hides `br/brd_ep_hw` makes both
  * NonSecureLoad() and NonSecureHasEntry() say "no such key". The format marker
  * `br/brd_ep_mk` is written once, only after the mark itself is in storage
  * (NeedsMarker()), and never removed except with the whole bridge store (a
@@ -1099,4 +1081,105 @@ constexpr uint8_t kCurrentVersion = 2;
 constexpr uint8_t kEndpointHighWaterMarkerValue = 1;
 
 } /* namespace StorageLayout */
+
+/*
+ * WHAT BridgeStorageManager::Init() DOES WITH THE STORE IT FINDS. br/ver is
+ * written once, by the first boot of an empty store, before any other br/ key
+ * can be written, and says the records are version 2 (BridgedDeviceV2), the
+ * only format this bridge stores. Nothing is converted: a store this build
+ * cannot read as version 2 is left exactly as it is and Init() fails. Only a
+ * truly empty store gets br/ver written.
+ *
+ * WHAT A REFUSED STORE LEAVES RUNNING. Init() failing makes
+ * BridgeManager::Init() return CHIP_ERROR_INTERNAL, and ant_bridge.cpp's
+ * PostServerInit() returns it before arming the flush timer: no bridged
+ * endpoint is restored or created. PostServerInit() is
+ * InitData::mPostServerInitClbk, which NCS runs from DoInitChipServer() after
+ * Server::Init() (nrf/samples/matter/common/src/app/matter_init.cpp), so the
+ * CHIP event loop keeps running: fabrics, commissioning, the root and
+ * aggregator endpoints, and endpoint 2 while the discovery switch is on (it is
+ * on in both Matter builds) are still served. StartServer() in
+ * the same file then returns the error before nrf_matter_cluster_init_run_all(),
+ * and matter_app.cpp's thread logs it and returns without draining the
+ * application task queue. The ANT side does not depend on any of this and
+ * keeps running. The way out is a Matter factory reset (it clears br/ at the
+ * next boot with an empty fabric table) or the sw0 long-hold full wipe
+ * (src/factory_reset.c), which also works while fabrics remain.
+ *
+ * TRULY EMPTY means no key at all under br/: no br/ver, and none of br/brd_cnt,
+ * br/brd_ids, br/brd/<n> (any n), the endpoint mark br/brd_ep_hw or its marker
+ * br/brd_ep_mk, nor any key of a layout this bridge does not write. Every one
+ * of those is written after br/ver (the bench poke of br/brd_ep_hw too, which
+ * runs after this check), so finding one without br/ver means br/ver was lost
+ * - Zephyr's ZMS settings loader (settings_zms.c, settings_zms_load()) deletes
+ * an entry whose name or value it cannot read, without reporting it - or the
+ * store is not this bridge's. Writing version 2 there would vouch for data
+ * nobody has checked, and for the endpoint mark it would hide that the store
+ * lost its version. The count and the mark carry no records, but they still
+ * make the store non-empty: the rule needs no exception, and a store holding
+ * them without br/ver is already damaged.
+ * Init() finds `otherKeys` with ONE pass over the br/ subtree, so the answer
+ * does not depend on any build's slot count (a record at a slot this build
+ * cannot restore still counts) and costs one settings scan, the price of a
+ * single NonSecureHasEntry(). The settings name match keeps the factory
+ * reset's own key, br_reset, out of the br/ subtree.
+ *
+ * Telling "absent" from "unreadable" (ReadVersion()) works as for the list
+ * and the endpoint mark: NonSecureLoad() fails alike for a missing key and a
+ * read error, so a failed load asks NonSecureHasEntry() whether the key
+ * exists (`present`). The value is read into kVersionReadBytes, one byte over
+ * the version's size: a 2-byte value loads and reads as Malformed; a value of
+ * 3 or more bytes does not fit, fails the load and reads as Unreadable.
+ *
+ *   br/ver          other keys under br/   Action
+ *   Value 2         any                    RestoreV2
+ *   Value other     any                    RefuseUnsupported
+ *   Unreadable      any                    RefuseUnreadable
+ *   Malformed       any                    RefuseUnreadable
+ *   Absent          none                   InitEmpty
+ *   Absent          some                   RefuseUnreadable
+ *
+ * Losing br/ver and every other br/ key at once is a double fault and reads
+ * as an empty store, as losing both the endpoint mark and its marker does.
+ * The list itself (br/brd_ids) is the restore's to read
+ * (StoredIndexes::Classify()), after RestoreV2 or InitEmpty.
+ *
+ * Only br/ver Absent consults the subtree (NeedsStoreProbe()), so a normal
+ * boot reads one key here.
+ */
+namespace StoreStartup
+{
+
+enum class Version : uint8_t {
+	Absent,     /* no br/ver key */
+	Value,      /* br/ver holds one byte */
+	Unreadable, /* the key exists and did not load */
+	Malformed,  /* the key loaded with a length other than one byte */
+};
+
+constexpr size_t kVersionReadBytes = 2;
+
+/* What the br/ver load found. `loaded` is the storage load's result and
+ * buf/size what it read; `present` whether the key exists (checked when the
+ * load failed). value is written only for Value. */
+Version ReadVersion(bool loaded, const uint8_t *buf, size_t size, bool present, uint8_t &value);
+
+enum class Action : uint8_t {
+	InitEmpty,         /* write br/ver = kCurrentVersion, then start */
+	RestoreV2,         /* start; the restore reads the list */
+	RefuseUnreadable,  /* log, fail Init(), write nothing */
+	RefuseUnsupported, /* log, fail Init(), write nothing */
+};
+
+/* The table above. `otherKeys`: some key other than br/ver exists under br/.
+ * Ignored unless version is Absent. */
+Action Classify(Version version, uint8_t value, bool otherKeys);
+
+/* True when Classify() needs the br/ subtree scan. */
+inline bool NeedsStoreProbe(Version version)
+{
+	return version == Version::Absent;
+}
+
+} /* namespace StoreStartup */
 } /* namespace RadiantMatter */

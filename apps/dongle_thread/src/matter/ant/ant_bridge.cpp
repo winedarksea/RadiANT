@@ -1028,10 +1028,13 @@ bool CreateEndpointForRow(Row &row)
 		/*
 		 * THE ADOPTION BRANCH RETURNS HERE, WHICH IS WHY THIS FLAG IS
 		 * SET. The restored device was constructed from the NodeLabel
-		 * that was in storage - which, for any bridge that ever booted
-		 * the old scheme, is the 18-character hex UniqueID - and this
-		 * early return discards the name just composed. Without the
-		 * flag those endpoints would keep hex names for the life of the
+		 * that was in storage - the name last persisted, which need not
+		 * be the one just composed: a rename over the per-boot budget
+		 * (LabelPersist) or a failed write leaves the older name stored,
+		 * and a store written by an image that named endpoints by their
+		 * 18-character hex UniqueID holds that - and this early return
+		 * discards the name just composed. Without the flag those
+		 * endpoints would keep the stored name for the life of the
 		 * device, since nothing else ever revisits a name. The flush
 		 * pushes and re-persists the composed one instead.
 		 */
