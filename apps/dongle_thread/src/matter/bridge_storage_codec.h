@@ -205,8 +205,8 @@ bool NeedsMark(uint16_t id, uint16_t next, uint16_t persistedNext);
  * read establishes the mark; the bridge's bind retry asks again every second.
  *
  * "Confirmed absent" needs a second key (security review 2026-11-22). Zephyr's
- * NVS settings loader deletes a setting whose name or value entry fails to
- * read and never reports it, and settings_load_subtree_direct() returns 0
+ * ZMS settings loader (settings_zms.c, settings_zms_load()) deletes a setting
+ * whose name or value entry fails to read and never reports it, and settings_load_subtree_direct() returns 0
  * whatever its backend did, so a fault that hides `br/brd_ep_hw` makes both
  * NonSecureLoad() and NonSecureHasEntry() say "no such key". The format marker
  * `br/brd_ep_mk` is written once, only after the mark itself is in storage
@@ -1084,22 +1084,38 @@ constexpr uint8_t kEndpointHighWaterMarkerValue = 1;
 /*
  * WHAT BridgeStorageManager::Init() DOES WITH THE STORE IT FINDS. br/ver is
  * written once, by the first boot of an empty store, before any other br/ key
- * can be written, and says the records are version 2 (BridgedDeviceV2). No
- * published image wrote another version or the pre-NCS-2.7.0 layout, so
- * nothing is converted: a store this build cannot read as version 2 is left
- * exactly as it is, Init() fails and the bridge does not start (the rest of
- * Matter does). Only a truly empty store gets br/ver written.
+ * can be written, and says the records are version 2 (BridgedDeviceV2), the
+ * only format this bridge stores. Nothing is converted: a store this build
+ * cannot read as version 2 is left exactly as it is and Init() fails. Only a
+ * truly empty store gets br/ver written.
+ *
+ * WHAT A REFUSED STORE LEAVES RUNNING. Init() failing makes
+ * BridgeManager::Init() return CHIP_ERROR_INTERNAL, and ant_bridge.cpp's
+ * PostServerInit() returns it before arming the flush timer: no bridged
+ * endpoint is restored or created. PostServerInit() is
+ * InitData::mPostServerInitClbk, which NCS runs from DoInitChipServer() after
+ * Server::Init() (nrf/samples/matter/common/src/app/matter_init.cpp), so the
+ * CHIP event loop keeps running: fabrics, commissioning and the fixed
+ * endpoints (root, aggregator, endpoint 2) are still served. StartServer() in
+ * the same file then returns the error before nrf_matter_cluster_init_run_all(),
+ * and matter_app.cpp's thread logs it and returns without draining the
+ * application task queue. The ANT side does not depend on any of this and
+ * keeps running. The way out is a Matter factory reset (it clears br/ at the
+ * next boot with an empty fabric table) or the sw0 long-hold full wipe
+ * (src/factory_reset.c), which also works while fabrics remain.
  *
  * TRULY EMPTY means no key at all under br/: no br/ver, and none of br/brd_cnt,
  * br/brd_ids, br/brd/<n> (any n), the endpoint mark br/brd_ep_hw or its marker
- * br/brd_ep_mk, nor any key of a layout no published image wrote. Every one of
- * those is written after br/ver, so finding one without br/ver means br/ver
- * was lost (Zephyr's NVS settings loader deletes an entry it cannot read
- * without reporting it) or the store is not this bridge's; writing version 2
- * there would vouch for data nobody has checked, and for the endpoint mark it
- * would hide that the store lost its version. The count and the mark carry no
- * records, but they still make the store non-empty: the rule needs no
- * exception, and a store holding them without br/ver is already damaged.
+ * br/brd_ep_mk, nor any key of a layout this bridge does not write. Every one
+ * of those is written after br/ver (the bench poke of br/brd_ep_hw too, which
+ * runs after this check), so finding one without br/ver means br/ver was lost
+ * - Zephyr's ZMS settings loader (settings_zms.c, settings_zms_load()) deletes
+ * an entry whose name or value it cannot read, without reporting it - or the
+ * store is not this bridge's. Writing version 2 there would vouch for data
+ * nobody has checked, and for the endpoint mark it would hide that the store
+ * lost its version. The count and the mark carry no records, but they still
+ * make the store non-empty: the rule needs no exception, and a store holding
+ * them without br/ver is already damaged.
  * Init() finds `otherKeys` with ONE pass over the br/ subtree, so the answer
  * does not depend on any build's slot count (a record at a slot this build
  * cannot restore still counts) and costs one settings scan, the price of a

@@ -235,9 +235,12 @@ private:
 	 * @brief RadiANT: decide what the store at boot is (RadiantMatter::StoreStartup::Classify()).
 	 *
 	 * Writes br/ver only to a truly empty store. Never converts a store.
+	 * bridge_storage_codec.h (StoreStartup) says what a refused store leaves
+	 * running and how to clear it.
 	 *
-	 * @return true if the store is version 2 or was empty and is now marked version 2
-	 * @return false the store is not one this build reads (it is left untouched), or the write failed
+	 * @return true the store holds br/ver = 2 (found, or written to an empty store)
+	 * @return false the store is not one this build reads (left untouched), or the
+	 *         br/ver write to an empty store failed
 	 */
 	bool CheckStoreVersion();
 
