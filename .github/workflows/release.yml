@@ -31,6 +31,9 @@ on:
 # check_release_artifacts.py, then the attestation action and the release
 # action. The tag-vs-VERSION check (version_int.py) runs in the read-only
 # `verify-tag` job that `publish` needs, not in the job holding the token.
+# The release body is CHANGELOG.md's section for VERSION, cut by
+# changelog_section.py in the read-only `release-notes` job and handed to
+# `publish` as an artifact, so that script never runs where the token is.
 permissions:
   contents: read
 
@@ -4059,6 +4062,54 @@ jobs:
             exit 1
           fi
 
+  # THE RELEASE NOTES ARE THE CHANGELOG. CHANGELOG.md's section for VERSION
+  # becomes the GitHub release body, cut here by changelog_section.py: a
+  # missing or empty section, entries left under [Unreleased], or the
+  # unwritten-lead placeholder fail this job. No tag condition on purpose, so
+  # a workflow_dispatch dry run fails the same way and shows the exact text in
+  # its step summary before anybody cuts a tag. Read-only; `publish` takes the
+  # `release-notes` artifact and never runs the script itself (the one-script
+  # rule in the header). verify-tag runs the check again against the tag.
+  release-notes:
+    name: release notes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout application
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: app
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Cut this version's section from CHANGELOG.md
+        run: |
+          set -euo pipefail
+          version="$(python app/scripts/version_int.py --string)"
+          mkdir -p notes
+          python app/scripts/changelog_section.py "${version}" > notes/release-notes.md
+          {
+            echo "## Release notes for v${version}, as the release will show them"
+            echo ''
+            cat notes/release-notes.md
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Hand the notes to the publish job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-notes
+          if-no-files-found: error
+          path: notes/release-notes.md
+
   # THE TAG IS WHAT IT CLAIMS, checked before `publish` is allowed to start
   # and in a job that holds no write token. Git first, and only then a
   # repository script:
@@ -4066,7 +4117,9 @@ jobs:
   #   2. the tag, peeled to a commit in the checkout, is this run's commit
   #      (GITHUB_SHA) - so the name and the commit being built agree;
   #   3. the tag agrees with VERSION (version_int.py --check-tag), so the DFU
-  #      package's declared version matches the release it hangs off.
+  #      package's declared version matches the release it hangs off;
+  #   4. CHANGELOG.md has releasable notes for the tag (changelog_section.py,
+  #      the same check `release-notes` ran against VERSION).
   # Like every check in this file it runs from the tagged commit's own copy,
   # so it guards honest mistakes; the `v*` ruleset and the `release`
   # environment reviewer are the real control (see the comment on `publish`).
@@ -4123,6 +4176,9 @@ jobs:
       - name: Tag agrees with VERSION
         run: python app/scripts/version_int.py --check-tag "${GITHUB_REF_NAME}"
 
+      - name: Changelog has notes for the tag
+        run: python app/scripts/changelog_section.py "${GITHUB_REF_NAME}" > /dev/null
+
   # THE ONLY JOB THAT PUBLISHES, and the only one that can write. It runs after
   # all build jobs and release gates pass.
   #
@@ -4138,6 +4194,10 @@ jobs:
   # does check_release_artifacts.py run. The tag-vs-VERSION check lives in
   # `verify-tag`, which this job needs. tools/test_ci_actions.py pins this
   # order.
+  #
+  # THE RELEASE BODY is the `release-notes` job's artifact, downloaded here
+  # and passed to the release action as body_path; the changelog script that
+  # cut it does not run in this job.
   #
   # WHAT THESE CHECKS ARE NOT. A tag run executes the TAGGED commit's own copy
   # of this file, so a tag on an off-master commit can carry a release.yml
@@ -4168,6 +4228,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
       - verify-tag
+      - release-notes
       - build-core
       - ship-feather
       - ship-feather-quiet
@@ -4248,6 +4309,13 @@ jobs:
           artifact-ids: ${{ steps.shipping.outputs.artifact-ids }}
           path: dist
 
+      # CHANGELOG.md's section for this version, as `release-notes` cut it.
+      - name: Download the release notes
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-notes
+          path: notes
+
       # Asked of the remote, not of the checkout: this job may have waited
       # hours for the environment reviewer, and a tag moved or deleted and
       # re-pushed in that time must not ship this run's images under its name.
@@ -4299,6 +4367,7 @@ jobs:
           fail_on_unmatched_files: true
           overwrite_files: false
           files: ${{ steps.verify.outputs.files }}
+          body_path: notes/release-notes.md
 
   # THE FULL HONEST-RIDE GATE (provenance R158). ci.yml's host-tests job runs
   # case 24 on the 18-ride subset (one ride per source x loss x effort

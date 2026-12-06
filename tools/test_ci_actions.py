@@ -1156,6 +1156,147 @@ class TheWorkflowsThemselvesAreWellFormed(unittest.TestCase):
                  if self.runs_repo_script(s)]
         self.assertEqual(early, [])
 
+    # ── release notes: CHANGELOG.md -> artifact -> release body ─────────────
+    #
+    # changelog_section.py runs in the read-only `release-notes` job on every
+    # run, dispatch included, so a dry run fails on missing notes; verify-tag
+    # runs it again on a tag; `publish` only downloads what it cut. Pinned so
+    # that the body cannot quietly fall back to an empty or hand-typed one,
+    # and the script cannot drift into the job that holds the token.
+
+    NOTES_SCRIPT = "app/scripts/changelog_section.py"
+    NOTES_ARTIFACT = "release-notes"
+
+    def job_if(self, path, job):
+        """The job-level `if:` condition, or None when the job has none."""
+        lines = path.read_text(encoding="utf-8").splitlines()
+        start = next(i for i, ln in enumerate(lines)
+                     if ln.rstrip() == f"  {job}:")
+        for ln in lines[start + 1:]:
+            if ln.startswith("    steps:") or (
+                    ln and not ln.startswith(" ") and not ln.startswith("#")):
+                break
+            if re.match(r"^  [A-Za-z0-9_-]+:\s*$", ln):
+                break
+            m = re.match(r"^    if:\s*(.*?)\s*$", ln)
+            if m:
+                return m.group(1)
+        return None
+
+    def uses_shas(self, prefix):
+        """Every 40-hex SHA release.yml pins `prefix` at, outside this flow."""
+        text = self.RELEASE.read_text(encoding="utf-8")
+        return set(re.findall(re.escape(prefix) + r"([0-9a-f]{40})", text))
+
+    def runs_notes_script(self, step):
+        return self.NOTES_SCRIPT in (step["run"] or "")
+
+    def notes_producer(self):
+        steps = self.job_steps(self.RELEASE, "release-notes")
+        at = self.first_index(steps, self.runs_notes_script)
+        self.assertIsNotNone(at, "release-notes does not run the changelog "
+                             "script")
+        return steps, at
+
+    def test_release_notes_runs_on_dispatch_and_holds_no_write_token(self):
+        self.assertIsNone(self.job_if(self.RELEASE, "release-notes"),
+                          "release-notes must also run on workflow_dispatch, "
+                          "so a dry run exercises the changelog check")
+        perms = self.job_header(self.RELEASE, "release-notes")["permissions"]
+        self.assertIsInstance(perms, dict, "release-notes must set its own "
+                              "permissions, not inherit them")
+        self.assertTrue(perms, "release-notes sets no permission at all")
+        self.assertEqual({k: v for k, v in perms.items()
+                          if v not in ("read", "none")}, {},
+                         "release-notes holds a write permission")
+        steps = self.job_steps(self.RELEASE, "release-notes")
+        for s in steps:
+            if s["uses"].startswith("actions/checkout@"):
+                self.assertEqual(s["with"].get("persist-credentials"),
+                                 "false", self.where(s))
+
+    def test_release_notes_cuts_the_section_for_version_into_the_summary(self):
+        steps, at = self.notes_producer()
+        run = steps[at]["run"]
+        self.assertIn("app/scripts/version_int.py --string", run,
+                      "the notes must be cut for VERSION, not a literal")
+        m = re.search(re.escape(self.NOTES_SCRIPT) +
+                      r' "\$\{version\}" > (\S+)', run)
+        self.assertIsNotNone(m, self.where(steps[at]))
+        self.assertIn(m.group(1), run.split(m.group(0), 1)[1],
+                      "the step summary does not show the cut notes")
+        self.assertIn("GITHUB_STEP_SUMMARY", run, self.where(steps[at]))
+
+    def test_release_notes_uploads_the_file_it_cut(self):
+        steps, at = self.notes_producer()
+        out = re.search(re.escape(self.NOTES_SCRIPT) + r'[^\n>]*> (\S+)',
+                        steps[at]["run"]).group(1)
+        up = [s for s in steps[at + 1:]
+              if s["uses"].startswith("actions/upload-artifact@")]
+        self.assertEqual(len(up), 1, "release-notes uploads no artifact "
+                         "after cutting the notes")
+        self.assertEqual(up[0]["with"].get("name"), self.NOTES_ARTIFACT)
+        self.assertEqual(up[0]["with"].get("path"), out)
+        self.assertEqual(up[0]["with"].get("if-no-files-found"), "error")
+        sha = up[0]["uses"].split("@", 1)[1]
+        self.assertRegex(sha, self.SHA40, self.where(up[0]))
+        self.assertEqual(self.uses_shas("actions/upload-artifact@"), {sha},
+                         "the notes upload is pinned differently from the "
+                         "other uploads")
+
+    def test_verify_tag_reruns_the_changelog_check_after_the_git_checks(self):
+        steps = self.job_steps(self.RELEASE, "verify-tag")
+        notes = self.first_index(steps, self.runs_notes_script)
+        self.assertIsNotNone(notes, "verify-tag does not re-check the "
+                             "changelog on a tag")
+        self.assertIn('"${GITHUB_REF_NAME}"', steps[notes]["run"])
+        for check in (self.is_ancestry_check, self.is_tag_commit_check):
+            at = self.first_index(steps, check)
+            self.assertIsNotNone(at)
+            self.assertLess(at, notes, self.where(steps[notes]))
+
+    def test_publish_needs_release_notes(self):
+        self.assertIn("release-notes",
+                      self.job_header(self.RELEASE, "publish")["needs"])
+
+    def test_publish_never_runs_the_changelog_script(self):
+        steps = self.job_steps(self.RELEASE, "publish")
+        scripts = [self.where(s) for s in steps if self.runs_repo_script(s)]
+        self.assertEqual(len(scripts), 1, "publish runs exactly one "
+                         f"repository script, not {scripts}")
+        self.assertIn("check_release_artifacts.py",
+                      next(s["run"] for s in steps
+                           if self.runs_repo_script(s)))
+
+    def test_publish_downloads_the_notes_before_the_release_and_uses_them(self):
+        steps = self.job_steps(self.RELEASE, "publish")
+        down = self.first_index(
+            steps, lambda s: s["uses"].startswith(
+                "actions/download-artifact@")
+            and s["with"].get("name") == self.NOTES_ARTIFACT)
+        self.assertIsNotNone(down, "publish does not download the "
+                             "release-notes artifact")
+        release = self.first_index(
+            steps, lambda s: s["uses"].startswith(
+                "softprops/action-gh-release@"))
+        self.assertIsNotNone(release)
+        self.assertLess(down, release, self.where(steps[release]))
+        sha = steps[down]["uses"].split("@", 1)[1]
+        self.assertRegex(sha, self.SHA40, self.where(steps[down]))
+        self.assertEqual(self.uses_shas("actions/download-artifact@"), {sha},
+                         "the notes download is pinned differently from the "
+                         "image download")
+        producer, at = self.notes_producer()
+        cut = re.search(re.escape(self.NOTES_SCRIPT) + r'[^\n>]*> (\S+)',
+                        producer[at]["run"]).group(1)
+        where = steps[down]["with"].get("path", "").rstrip("/")
+        self.assertTrue(where, "the notes download has no path")
+        self.assertEqual(steps[release]["with"].get("body_path"),
+                         f"{where}/{Path(cut).name}",
+                         "the release body is not the downloaded notes")
+        self.assertNotIn("body", steps[release]["with"],
+                         "a literal body would override the changelog")
+
 
 if __name__ == "__main__":
     unittest.main()
