@@ -38,8 +38,8 @@ implementation, and took the decisions now from the evidence already in hand:
 
 - **The stock-receiver ride, 2026-11-28** (8 segments of 40 s, nRF54L15 DK
   running S-B's `ride` image, Zwift on a Garmin USB-m stick, a Garmin Edge 1040
-  on `0x0B`; results in `docs/spike-ride-results-20261128.md` on branch
-  `wip/prov-spike`, with the raw console, sniffer and head-unit files beside
+  on `0x0B`; results in `docs/spike-ride-results-20261128.md` at commit d2dbdc33,
+  local tag `archive/prov-spike`, with the raw console, sniffer and head-unit files beside
   that branch's build output):
   - FE-C: **no provenance page was sent.** Zwift commands about every 1.3 s;
     the spike's hook put page 71 first with no fairness, and page 71 took every
@@ -49,8 +49,8 @@ implementation, and took the decisions now from the evidence already in hand:
     owner saw nothing odd on either screen.
   - The longest `0x0B` power-page gap went from 0.75 s to 1.00 s at one in
     four.
-- **S-A's build sizes** (`docs/spike-run-sheet-SA.md` on `wip/prov-spike`,
-  final): PSA P-256 costs about +27 to +34 KB flash and +7.5 to +8.5 KB RAM on
+- **S-A's build sizes** (`docs/spike-run-sheet-SA.md` at commit d2dbdc33, local tag
+  `archive/prov-spike`, final): PSA P-256 costs about +27 to +34 KB flash and +7.5 to +8.5 KB RAM on
   both nRF54L15 (CRACEN) and nRF52840 (Oberon) for `apps/trainer` and a `0x0B`
   master; the treadmill BLE + HR row costs +10.4 KB / +4.6 KB because PSA is
   already linked for SMP.
