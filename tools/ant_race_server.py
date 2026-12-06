@@ -1490,11 +1490,17 @@ class RaceServer:
         if weigh_in is not None and weigh_in.issued_at_us > at:
             weigh_in = None
         rows = race[kind]
-        return _combine_wkg(race, rows[index] if index < len(rows) else None,
-                            weigh_in,
-                            self.race.weigh_in_window_us,
-                            None if scale is None else scale.platform_weight_centi_kg,
-                            self.race.weight_tolerance_centi_kg)
+        result = _combine_wkg(race, rows[index] if index < len(rows) else None,
+                              weigh_in,
+                              self.race.weigh_in_window_us,
+                              None if scale is None else scale.platform_weight_centi_kg,
+                              self.race.weight_tolerance_centi_kg)
+        latest = None if scale is None else scale.latest
+        if weigh_in is None and latest is not None and \
+                not latest.verified and latest.issued_at_us <= at:
+            # Why the latest weigh-in by `at` did not count.
+            result["weigh_in_reasons"] = list(latest.reasons)
+        return result
 
     def _poll_entrant(self, st: EntrantState, now: int) -> None:
         # R185: the reboot caps are recomputed first, so no session is
@@ -3318,6 +3324,14 @@ class _Judge:
 
     # ── settings (12.2.4, 12.2.7, R54) ───────────────────────────────────
 
+    def _boot_sessions(self, chain: Chain) -> list:
+        """Indices of the sessions whose opening is this chain's key and
+        boot counter."""
+        return [r.index for r in self.st.sessions
+                if r.vs.opening is not None and
+                r.vs.opening.manifest.boot_counter == chain.boot and
+                pv.key_fingerprint(r.vs.cert.public_key) == chain.fp]
+
     def settings_view(self, chain: Chain) -> dict:
         """Per epoch, reported by a statement or not; the excluded spans
         (unreported epochs, recoverable vouch bits) in device time, from
@@ -3337,6 +3351,15 @@ class _Judge:
                 for f in self.p.settings.check(m):
                     row = {"epoch": e, "field": f[0], "value": f[1],
                            "permitted": f[2]}
+                    if row not in fields_out:
+                        fields_out.append(row)
+                if self.s.trust.firmware_blocked(m):
+                    # 12.2.4: every statement, not only the first opening;
+                    # a reboot into a blocklisted build under the same key
+                    row = {"epoch": e, "field": "firmware",
+                           "value": m.firmware.encode().hex(),
+                           "permitted": "not blocklisted",
+                           "sessions": self._boot_sessions(chain)}
                     if row not in fields_out:
                         fields_out.append(row)
         for e in range(epochs[0], epochs[-1] + 1):

@@ -23,7 +23,9 @@ Options (before the command):
     --state FILE              existing revocation state (lists applied and
                               when first applied): read, then rewritten with
                               every list held. A missing file is an error.
-    --new-state FILE          start a state file (refused if it exists)
+    --new-state FILE          start a state file (refused if it exists).
+                              Runs on one state file are serialized
+                              through an OS lock on FILE.lock.
     --race-time T             server race time, unix seconds (default: now)
     --now T                   verifier clock, unix seconds (default: now)
     --development-fixture     TEST OPT-IN, recorded in the receipt: allows a
@@ -46,6 +48,7 @@ Nothing is eligible in demo mode.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -105,6 +108,39 @@ def state_path(args):
     return None
 
 
+@contextlib.contextmanager
+def state_lock(target):
+    """Hold an exclusive OS lock on `<target>.lock` (nothing when target is
+    None), so concurrent --state runs cannot each read the state and write
+    it back without the other's lists. The OS drops the lock when the
+    process dies, so a crashed run never blocks a later one."""
+    if target is None:
+        yield
+        return
+    with open(str(target) + ".lock", "a+b") as f:
+        if os.name == "nt":
+            import msvcrt
+            while True:  # LK_LOCK gives up after 10 s; wait as flock does
+                try:
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.05)
+            try:
+                yield
+            finally:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
 def build_context(args) -> trust.TrustContext:
     policy = trust.Policy.load(args.policy) if args.policy else None
     registry = trust.Registry.load(*(args.registry or [DEFAULT_REGISTRY]))
@@ -119,9 +155,15 @@ def build_context(args) -> trust.TrustContext:
 
 
 def save_state(ctx, path):
+    """Write the state durably: a temporary file, flushed to disk, then
+    renamed over the state file, so a crash never leaves it half written."""
     if path is not None:
-        path.write_text(json.dumps(ctx.revocations.to_obj(), indent=2) + "\n",
-                        encoding="utf-8")
+        tmp = Path(str(path) + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps(ctx.revocations.to_obj(), indent=2) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
 
 
 def run(ctx: trust.TrustContext, args) -> tuple:
@@ -215,11 +257,13 @@ def main(argv=None) -> int:
     if args.race_time is None:
         args.race_time = now
     try:
-        path = state_path(args)
-        ctx = build_context(args)
-        status, receipt = run(ctx, args)
+        with state_lock(args.state or args.new_state):
+            path = state_path(args)
+            ctx = build_context(args)
+            status, receipt = run(ctx, args)
+            # The receipt is printed only once the state is durable.
+            save_state(ctx, path)
         print(json.dumps(receipt, indent=2))
-        save_state(ctx, path)
     except (UsageError, trust.TrustConfigError) as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2

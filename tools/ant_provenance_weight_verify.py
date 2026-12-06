@@ -110,6 +110,11 @@ def verify_weigh_in(cert, statement_bytes, *, trust, nonce: bytes,
     fingerprint = pv.key_fingerprint(parsed_cert.public_key)
     if trust.policy is not None and pv.CLASS_WEIGHT_SCALE not in trust.policy.classes:
         reasons.append("weight-scale class excluded by trust policy")
+    if trust.competition:
+        # The race policy's eligibility (12.2.9): minimum assurance, the
+        # firmware blocklist, stale or unapplied revocation data and
+        # development keys exclude a scale's W/kg as they exclude power.
+        reasons.extend(trust.eligibility(chain, statement_check))
     if replay is not None and not replay.is_fresh(fingerprint, manifest.boot_counter,
                                                   ws.weighing_counter):
         reasons.append("weighing counter replay")

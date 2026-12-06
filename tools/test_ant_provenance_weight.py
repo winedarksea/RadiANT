@@ -33,6 +33,7 @@ def identity():
 
 class Trust:
     now = 100
+    competition = False
     policy = SimpleNamespace(classes=(pv.CLASS_WEIGHT_SCALE,))
 
     def check_chain(self, cert, race_time, **kwargs):

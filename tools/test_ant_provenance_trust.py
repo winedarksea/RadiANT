@@ -2471,6 +2471,47 @@ class TestTools(unittest.TestCase):
                      expect=2)
             self.assertEqual(state.read_text(), before)
 
+    def test_state_runs_are_serialized(self):
+        """Reviewer 2026-12-05: two --state runs each read the state and
+        wrote it back in full, so one could drop the other's revocation.
+        A run waits for the state lock, and once it ends the revocation
+        it applied is in the state."""
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            args = self.prod_files(tmp)
+            state = Path(tmp) / "state.json"
+            cert = ["--race-time", str(fx.RACE_EARLY), "cert",
+                    Prod.cert.encode().hex()]
+            run_json(verify.main, args + ["--new-state", str(state)] + cert)
+            l2 = Path(tmp) / "l2.hex"
+            l2.write_text(revocation_list(
+                Prod.ROOT, 2, 0, [fx.entry(1, 0, pv.key_fingerprint(
+                    Prod.cert.public_key))], mfr=OTHER_MFR).encode().hex())
+            before = state.read_text()
+            out = {}
+
+            def apply():
+                try:
+                    out["rec"] = run_json(verify.main, args + [
+                        "--state", str(state), "revocations", str(l2)])
+                except BaseException as exc:  # noqa: BLE001
+                    out["exc"] = exc
+            with verify.state_lock(state):
+                t = threading.Thread(target=apply, daemon=True)
+                t.start()
+                t.join(0.3)
+                self.assertTrue(t.is_alive())
+                self.assertEqual(state.read_text(), before)
+            t.join(10)
+            self.assertFalse(t.is_alive())
+            self.assertNotIn("exc", out, out.get("exc"))
+            self.assertEqual(len(json.loads(state.read_text())["lists"]), 2)
+            # The stored revocation holds with no --revocations given.
+            rec = run_json(verify.main, args + ["--state", str(state)]
+                           + cert, expect=1)
+            self.assertFalse(rec["chain"]["accepted"])
+            self.assertFalse(rec["eligible"])
+
 
 if __name__ == "__main__":
     unittest.main()
