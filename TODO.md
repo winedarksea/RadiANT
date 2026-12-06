@@ -609,7 +609,7 @@ Details and reproducers are in the phase B audit report (outside the repo).
 
 ### Weight scale, milestone 2 (apps/scale, class 4)
 
-Bench 2026-12-01 on the L15 DK (results: docs/scale-bench-results-20261201.md):
+Bench 2026-12-01 on the L15 DK (results: docs/evidence/scale-bench-results-20261201.md):
 certificate and nonce-bound statement fetched over the air through the
 Garmin USB-m relay; strict freshness, held reading after step-off, a
 20-frame statement in 10.0 s. Open:
@@ -720,17 +720,6 @@ the HR sample). Every current so far is an estimate from the power-diag proxy
 - [ ] **Move nRF52/53 to USB_NEXT** (firmware, bench, deferred). Nordic USBD
   parts default to `ANT_DONGLE_TRANSPORT_USB_LEGACY`; USB_NEXT is opt-in
   (`apps/dongle/next.conf`).
-- [ ] **Move `radiant/spike` out of the source tree** (low). There are seven
-  directories, built by no CI job and mostly documented for NCS v3.2.4.
-  - First give a supported path to what is still live: the nRF5340 net-core
-    dongle needs `radiant/spike/promisc/appcore` and `net_rtt.conf`
-    (`apps/dongle/boards/nrf5340dk_nrf5340_cpunet.conf`, `.overlay`).
-  - Check whether `radiant/Kconfig`'s TI COEX note still needs
-    `radiant/spike/ti_phy`.
-  - Move the rest to `archive/spikes/` and repoint the ~20 citing files. They
-    are the provenance for measured numbers, so keep them.
-  - Done when `scripts/check_links.py` passes, the 5340 net-core build works,
-    and only `archive/` and history mention `radiant/spike`.
 - [ ] **Clean up the ADRs and the long docs.** Users should be able to
   understand RadiANT as it works today without reconstructing its history. The
   ADRs mix architecture, investigations, measurements and proposals. Write one
@@ -752,10 +741,6 @@ the HR sample). Every current so far is an estimate from the power-diag proxy
   `doc/develop/manifest/external/radiant.rst` from `external.rst.tmpl`.
   Apache-2.0 skips the licence review. Use the "compatible, not certified"
   wording from ADR 0003. The default manifest is not the target.
-- [ ] **Delete `scripts/migrate_radiant_names.py` after the first release that
-  ships `radiant_ant_*`** (the one after v1.2.0). It exists for code written
-  against v1.2.0's or master's old names and header paths. Also remove its CHANGELOG
-  pointer from the next release's notes.
 
 # Reviews to run
 
