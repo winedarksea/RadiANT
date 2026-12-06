@@ -307,6 +307,12 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	}
 }
 
+/* The channel is assigned: set by a successful assign, cleared by a successful
+ * unassign (workqueue and boot only). meter_reopen() unassigns only an
+ * assigned channel, so a reopen that failed part-way - after the unassign, or
+ * between the assign and the open - starts over cleanly at the next try. */
+static bool ch_assigned;
+
 static int channel_setup(uint16_t devnum)
 {
 	radiant_ant_err_t rc;
@@ -314,6 +320,7 @@ static int channel_setup(uint16_t devnum)
 	rc = radiant_ant_channel_assign(PWR_CHANNEL, RADIANT_WIRE_CHANNEL_TYPE_MASTER,
 					ANT_NETWORK, 0u);
 	if (rc == RADIANT_WIRE_RESPONSE_NO_ERROR) {
+		ch_assigned = true;
 		rc = radiant_ant_channel_id_set(PWR_CHANNEL, devnum,
 						RADIANT_PROFILE_POWER_DEVICE_TYPE, ANT_TRANS_TYPE);
 	}
@@ -548,27 +555,25 @@ static void meter_close_interval(uint64_t now)
 }
 
 /*
- * A mode switch in two steps on the workqueue: close (the interval in
- * progress credited first), then, once EVENT_CHANNEL_CLOSED has arrived,
- * re-initialise and reopen. Close and open run outside pw_lock: the event
- * thread takes pw_lock on EVENT_TX, and nothing here may wait on it while it
- * waits on us. Returns true while the switch is in progress (no update then:
- * the master is being replaced).
- */
-/*
  * Put a closed channel back on air in `mode`: serve provenance (TIME mode),
  * unassign and set the channel up again, so the reopened channel starts from
  * the unwritten buffer (see ch_state), initialise the master, open. The tail
- * of a mode switch and the whole of a wake.
+ * of a mode switch and the whole of a wake. A failure anywhere leaves the
+ * channel closed; the next call redoes the whole setup (ch_assigned).
  */
 static int meter_reopen(void)
 {
-	radiant_ant_err_t rc;
+	radiant_ant_err_t rc = RADIANT_WIRE_RESPONSE_NO_ERROR;
 
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 	meter_provenance_serve(mode);
 #endif
-	rc = radiant_ant_channel_unassign(PWR_CHANNEL);
+	if (ch_assigned) {
+		rc = radiant_ant_channel_unassign(PWR_CHANNEL);
+		if (rc == RADIANT_WIRE_RESPONSE_NO_ERROR) {
+			ch_assigned = false;
+		}
+	}
 	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR ||
 	    channel_setup(CONFIG_POWER_METER_DEVICE_NUMBER) != 0) {
 		LOG_ERR("mode %s: unassign/setup failed: %d", mode_names[mode], (int)rc);
@@ -585,6 +590,14 @@ static int meter_reopen(void)
 	return channel_open();
 }
 
+/*
+ * A mode switch in two steps on the workqueue: close (the interval in
+ * progress credited first), then, once EVENT_CHANNEL_CLOSED has arrived,
+ * re-initialise and reopen. Close and open run outside pw_lock: the event
+ * thread takes pw_lock on EVENT_TX, and nothing here may wait on it while it
+ * waits on us. Returns true while the switch is in progress (no update then:
+ * the master is being replaced).
+ */
 static bool meter_switch_step(uint64_t now)
 {
 	radiant_ant_err_t rc;
@@ -744,11 +757,21 @@ static void meter_sleep_step(uint64_t now)
 	}
 	if (meter_moving(next)) {
 		meter_wake(now);
-		return;
-	}
-	if (!atomic_get(&meter_asleep)) {
+	} else if (!atomic_get(&meter_asleep)) {
 		atomic_set(&meter_asleep, 1);
 		LOG_INF("asleep: channel closed; sw0 or `meter` wakes");
+	}
+	/*
+	 * No lost wake-up. cmd_meter() posts power_req/cadence_req, then kicks
+	 * only if it reads meter_asleep set. A command that posted after this
+	 * run took the requests and read meter_asleep before the set above did
+	 * not kick: its request is still posted, so look again. Either the
+	 * shell sees the flag or this sees the request. (Not reachable with
+	 * the cooperative system workqueue on one core; cheap all the same.)
+	 */
+	if (atomic_get(&meter_asleep) &&
+	    (atomic_get(&power_req) >= 0 || atomic_get(&cadence_req) >= 0)) {
+		(void)k_work_reschedule(&meter_work, K_NO_WAIT);
 	}
 }
 
