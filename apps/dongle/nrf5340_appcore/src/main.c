@@ -19,8 +19,7 @@
  *  2. Every GPIO belongs to the app core until PIN_CNF[n].MCUSEL is set to
  *     NetworkMCU. The network core's uart0 (P1.00/P1.01) is wired to the
  *     DK's second VCOM; without that write the network-core image has
- *     nowhere to print and the endpoint's ANT serial bytes go nowhere. Spike B part 1 stalled here and wrongly concluded the
- *     network core "cannot print".
+ *     nowhere to print and the endpoint's ANT serial bytes go nowhere.
  *
  * Why not nrf/samples/nrf5340/empty_app_core: it does both jobs but grants
  * *all* GPIOs to the network core, then powers off app-core RAM and spins in

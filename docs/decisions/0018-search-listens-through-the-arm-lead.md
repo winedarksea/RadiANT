@@ -46,9 +46,9 @@ settles which one it is.
 
 **Rig** (no Feather). Master A was an nRF52840 dongle on `apps/dongle`, HR
 #2002. Master B was the nRF5340 DK net core on `apps/dongle` with the
-`apps/dongle/nrf5340_appcore` companion, HR #5005; it transmits up to 8 dB weaker, which
-matters for loss but not for found or not found. Both masters ran at 8070
-counts on RF 57. The bridge under test was the nRF54L15 DK on
+`apps/dongle/nrf5340_appcore` companion, HR #5005; it transmits up to 8 dB
+weaker, which matters for loss but not for found or not found. Both masters ran
+at 8070 counts on RF 57. The bridge under test was the nRF54L15 DK on
 `apps/dongle_thread` `gate.conf` (MPSL, no Thread), with `.config` read back
 for `RADIANT_BACKEND_NRF=y` and `GATE_MPSL=y`. The host channels went over the
 ANT VCOM: ch0 pinned to #2002, ch1 wildcard HR, 60 s per trial.
