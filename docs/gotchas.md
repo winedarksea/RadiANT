@@ -2,14 +2,9 @@
 
 Checked by: nothing — treat as narrative.
 
-Moved verbatim out of `README.md`: no entry is condensed, reordered or
-rewritten, because each one cost real time to find and the value is in the
-specificity. Add to the end rather than editing what is here. One post-move
-correction has been made — the Partition Manager entry named
-`pm_static_adafruit_feather_nrf52840.yml`, a file that no longer exists, and
-now names `pm_static_nrf52840_uf2_sdv6.yml`, which `sysbuild.cmake` actually
-selects for both the Feather and the Pro Micro. Filename only; the prose around
-it is untouched.
+Each entry keeps its specifics, because each one cost real time to find and
+the value is in the detail. Add new entries at the end. Superseded wording is
+in [evidence/gotchas/history.md](evidence/gotchas/history.md).
 
 ---
 
@@ -73,7 +68,7 @@ from the outside.
   default it overflows the moment the host configures the device; the fatal
   error halts everything at once, so the board goes dark on the bus, the LED
   stops and nothing more is logged. See the stack sizes in `prj.conf`.
-- **"The LED stopped" now takes longer to establish than it used to.** The
+- **"The LED stopped" takes longer to establish than a 1 Hz blink would.** The
   heartbeat is a 30 ms flash every 4 s, and with the activity mode on (the
   default) the gap moves with the traffic. Watch for at least five seconds
   before calling a board dead — a two-second dark stretch is the healthy idle
@@ -105,10 +100,9 @@ from the outside.
   own `Tx`/`Rx` bytes to XOR by hand.
 - **A host gives up on one unanswered message, and says nothing useful about
   which.** Zwift calls `ANT_SetTransmitPower`, the device-wide `0x47`, while
-  setting a search up. The bridge implemented only the per-channel `0x60` and
-  answered `0x47` with `INVALID_MESSAGE`. That was masked by the checksum bug
-  above - the message never reached `dispatch()` to be rejected - but it would
-  have stalled the search on its own once framing was fixed. What the host
+  setting a search up, and an `INVALID_MESSAGE` reply to it stalls the search
+  as surely as a framing error does. The bridge answers both the device-wide
+  `0x47` and the per-channel `0x60`. What the host
   actually calls is discoverable without guessing: `ANT_DLL.dll` is loaded by
   name, so the ANT functions Zwift resolves are plain strings in `ZwiftApp.exe`
   (`ANT_SetTransmitPower`, `ANT_OpenRxScanMode`, `ANT_EnableLED`, ...).
@@ -127,8 +121,7 @@ from the outside.
   symptom is "it stopped pairing". A USB 2.0 port, or six inches of extension
   cable, is often the entire fix.
 
-  This was invisible until Phase 3 of the RF work, and it is now measurable
-  without any equipment. A `core` build logs a `noise rf=... floor=... busy=...`
+  It is measurable without any equipment. A `core` build logs a `noise rf=... floor=... busy=...`
   line once a minute, sampled from receive windows that heard nothing, which is
   exactly the population whose level IS the noise floor. **The number to compare
   is `floor`**, the 10th percentile; `busy` is the 90th and says how bursty the
@@ -156,12 +149,12 @@ from the outside.
   takes the second (`inEp = iface.endpoints[0]; outEp = iface.endpoints[1]`), as
   does Android's `UsbInterface.getEndpoint(0)` idiom. That library works against
   retail sticks, which is the evidence that a real ANT USB-m declares IN first.
-  This firmware declared OUT first until 2026-08-22, so a positional host wrote
-  its commands into the IN pipe and polled the OUT pipe: it enumerated, claimed
-  the interface, and then read nothing, forever. **That is indistinguishable
-  from a dead dongle from the outside**, and it is what an ANT stick looks like
-  on Android when the ANT+ USB service grants permission and then surfaces no
-  sensors. The order is now IN, then OUT, in both transports -
+  Declared OUT first, a positional host writes its commands into the IN pipe
+  and polls the OUT pipe: it enumerates, claims the interface, and then reads
+  nothing, forever. **That is indistinguishable from a dead dongle from the
+  outside**, and it is what an ANT stick looks like on Android when the ANT+
+  USB service grants permission and then surfaces no sensors. The order is IN,
+  then OUT, in both transports -
   `usb_ant_class.c`'s `struct usb_ant_descriptor` (the legacy stack walks the
   struct in memory order) and `usb_ant_class_next.c`'s `ant_fs_desc[]` /
   `ant_hs_desc[]` (USBD walks the pointer arrays; its struct order is only
@@ -190,15 +183,12 @@ from the outside.
   itself lands in the image on some configurations, so an A/B across two
   different `-d` paths can differ for that reason alone.
 
-- **The nRF5340 DK is a full ANT+ endpoint now, on the network core, and the
-  older "it cannot be one" notes are stale.** Three reasons used to be given
-  and only one of them survives. `RADIANT_BACKEND_NRF`'s `depends on` now
-  admits `SOC_COMPATIBLE_NRF53X`, and the "address-arithmetic `#if` chain has
-  no nRF53 branch" claim was mostly wrong to begin with: the endpoint layer is
-  gated on `DPPIC_PRESENT`, fast ramp-up on `RADIO_MODECNF0_RU_Msk` and the PHY
-  on `RADIO_MODE_MODE_Nrf_1Mbit`, all MDK feature tests, all satisfied on this
-  core, so only the per-series timing constants actually needed a branch. What
-  does survive is the split: **RADIO is a `cpunet` peripheral and USB device is
+- **The nRF5340 DK is a full ANT+ endpoint on the network core.**
+  `RADIANT_BACKEND_NRF`'s `depends on` admits `SOC_COMPATIBLE_NRF53X`; the
+  endpoint layer is gated on `DPPIC_PRESENT`, fast ramp-up on
+  `RADIO_MODECNF0_RU_Msk` and the PHY on `RADIO_MODE_MODE_Nrf_1Mbit`, all MDK
+  feature tests satisfied on this core, so only the per-series timing
+  constants have an nRF53 branch. The catch is the split: **RADIO is a `cpunet` peripheral and USB device is
   a `cpuapp` peripheral**, so one image cannot hold both, and the two board
   files say which half you are getting - `nrf5340dk_nrf5340_cpuapp.conf` is USB
   with no radio, `nrf5340dk_nrf5340_cpunet.conf` is radio with ANT serial on a
