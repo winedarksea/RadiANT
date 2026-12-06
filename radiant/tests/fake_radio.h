@@ -4,7 +4,7 @@
  *
  * Provenance: original clean-room work. Written against
  * radiant/include/radiant/radiant_radio_hal.h, docs/backends.md, docs/ant-radio-link.md
- * and the measurements in docs/spike-a-results.md, plus public
+ * and the measurements in docs/evidence/spike-a-results.md, plus public
  * nRF52840/nRF54L15 datasheet figures and public Silicon Labs RAIL
  * documentation for the capability presets. Nothing here derives from
  * sdk-ant, from libant.a, or from any ANT+ device profile
@@ -125,7 +125,7 @@ extern "C" {
 #define FAKE_RADIO_BODY_POISON     0xDDu
 
 /*
- * Spike A defaults (docs/spike-a-results.md): the bench link ran at -17 dBm
+ * Spike A defaults (docs/evidence/spike-a-results.md): the bench link ran at -17 dBm
  * with ~240/60s frames and essentially zero loss, while a 3-byte search
  * address triggered the matcher on noise several times a second at
  * -54..-101 dBm - why radiant_search.c must gate on CRC, not match count.
@@ -610,7 +610,7 @@ void     fake_radio_set_default_rssi(int8_t dbm);
 
 /*
  * Build the ANT+ on-air byte stream, from docs/ant-radio-link.md and confirmed
- * byte for byte by docs/spike-a-results.md:
+ * byte for byte by docs/evidence/spike-a-results.md:
  *
  *     A6 C5 | dl dh | dtype | ttype | 0x0A | d0..d7        (15 bytes)
  *

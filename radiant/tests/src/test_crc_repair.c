@@ -3,7 +3,7 @@
  *
  * Provenance: original clean-room work. The frame this file repairs over and
  * over is the one Spike A pulled off the air on real silicon
- * (docs/spike-a-results.md, archive/captures/radio/2026-08-09-nrf54l15-run*.log)
+ * (docs/evidence/spike-a-results.md, archive/captures/radio/2026-08-09-nrf54l15-run*.log)
  * with its independently established CRC; the arithmetic tested is the
  * standard linearity of a CRC over GF(2). Nothing here derives from sdk-ant,
  * from libant.a, or from any ANT+ device profile document.

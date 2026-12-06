@@ -3,7 +3,7 @@
  * radiant_radio_cc26xx.c - radiant_radio_hal.h on TI's CC13x2/CC26x2 RF core.
  *
  * Clean-room: written from the HAL header, docs/ant-radio-link.md, TI's public
- * TRM and driverlib headers, and the radiant/spike/ti_phy measurements. Not
+ * TRM and driverlib headers, and the archive/spikes/ti_phy measurements. Not
  * derived from sdk-ant, libant.a or ANT+ profile documents (see
  * docs/decisions/0002-clean-room-policy.md).
  *
@@ -924,7 +924,7 @@ static uint32_t crc_compute(const struct radiant_crc_cfg *cfg,
 }
 
 /*
- * One comparison at init, on radiant/spike/rx_raw's golden ANT frame (network
+ * One comparison at init, on archive/spikes/rx_raw's golden ANT frame (network
  * bytes A6 C5 then device 0x1234, type 0x78, trans 0x01, then a payload).
  * Both paths give 0x1B12. Should a library crc16_itu_t() ever disagree with
  * the generic loop (a hardware CRC handler overriding the __weak software one,

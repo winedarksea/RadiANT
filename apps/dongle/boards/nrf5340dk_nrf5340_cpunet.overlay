@@ -10,7 +10,7 @@
  *
  * The pins (P1.00/P1.01 -> the DK's second VCOM) are already in the board's
  * pinctrl. They belong to the APPLICATION core until it grants them, which is
- * radiant/spike/promisc/appcore's job - see the .conf. A build that skips the
+ * apps/dongle/nrf5340_appcore's job - see the .conf. A build that skips the
  * companion gets a perfectly working ANT stack whose bytes leave on pins that
  * are still owned by the other core.
  */

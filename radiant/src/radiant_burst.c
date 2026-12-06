@@ -3,7 +3,7 @@
  * radiant_burst.c - the originator's stop-and-wait state machine, and the block
  * ownership that goes with it.
  *
- * Provenance: clean-room. Written from docs/spike-b-results.md (the
+ * Provenance: clean-room. Written from docs/evidence/spike-b-results.md (the
  * one-bit sequence, the strict data/acknowledgement alternation, the 1567/1559
  * and 1546/1550 us intervals, and the fragmentation of a 24-byte host block
  * into three eight-byte on-air packets), from the buffer-ownership obligations
@@ -1171,7 +1171,7 @@ bool radiant_transfer_on_rx_event(struct radiant_transfer *t,
 		return true;
 	case RADIANT_RADIO_STATUS_TIMEOUT:
 		/* The reply window closed empty. Never captured from the
-		 * sender's side (docs/spike-b-results.md, untested item 5), so
+		 * sender's side (docs/evidence/spike-b-results.md, untested item 5), so
 		 * the rule is the public spec's: a multi-packet burst retries
 		 * the packet up to five times (Rev 5.1 sec 5.4.3, 9.5.5.3),
 		 * then fails. See retry_packet(). */

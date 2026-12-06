@@ -15,8 +15,8 @@ C:\ncs\toolchains\dcbdc366a1\opt\bin\python.exe radiant_core\spike\promisc\spike
 ```
 
 which exits non-zero if any of them is incomplete. The rest are raw bench
-recordings and are not meant to be checked — `docs/spike-a-results.md`
-and `docs/spike-b-results.md` are what read them.
+recordings and are not meant to be checked — `docs/evidence/spike-a-results.md`
+and `docs/evidence/spike-b-results.md` are what read them.
 
 **A note on `ant_core/` in the prose below.** On 2026-08-09 the module was
 renamed `ant_core` → `radiant_core` and moved to Zephyr module shape; the
@@ -61,7 +61,7 @@ record* below.**
 `2026-08-09-nrf54l15-run1.log` and `2026-08-09-nrf54l15-run2.log` are the COM7
 serial output of `ant_core/spike/rx_raw` running on an nRF54L15 DK on
 2026-08-09, with a Feather driven as an ANT+ master by `tools/ant_sim.py`. They
-are the evidence behind `docs/spike-a-results.md` and behind every `[measured]`
+are the evidence behind `docs/evidence/spike-a-results.md` and behind every `[measured]`
 tag in `docs/ant-radio-link.md`. **If those documents and these logs disagree,
 the logs are right.**
 
@@ -84,7 +84,7 @@ The seven `2026-08-09-spike-b-nrf54l15-*.log` files are the COM7 serial output
 of `ant_core/spike/promisc` running on an nRF54L15 DK on 2026-08-09, with the
 same Feather — already carrying the shipping dongle firmware — driven as an
 ANT+ master by `spike_b_drive.py`. Zero Feather flashes were used. They are the
-evidence behind `docs/spike-b-results.md`. **If that document and these logs
+evidence behind `docs/evidence/spike-b-results.md`. **If that document and these logs
 disagree, the logs are right.**
 
 They are what refuted this project's reading of byte 3 of the frame. Six
@@ -115,7 +115,7 @@ The four `2026-08-09-spike-b2-*.log` files are the output of the same
 `ant_core/spike/promisc` capture program, this time on the **nRF5340 DK's
 network core**, with three radios on the air at once: an nRF54L15 DK running
 `sim/` as the master, the same never-reflashed Feather as the slave, and the
-nRF5340 sniffing. They are the evidence behind `docs/spike-b-results.md`.
+nRF5340 sniffing. They are the evidence behind `docs/evidence/spike-b-results.md`.
 **If that document and these logs disagree, the logs are right** — and they do
 disagree in one small place, noted below.
 

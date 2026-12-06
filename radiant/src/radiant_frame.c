@@ -3,14 +3,14 @@
  * radiant_frame.c - the ANT on-air frame: CRC, address packing, encode, decode.
  *
  * Provenance: clean-room. Written from docs/ant-radio-link.md,
- * docs/spike-a-results.md, docs/spike-b-results.md and
- * docs/spike-b-results.md (the control byte, its eleven measured values
+ * docs/evidence/spike-a-results.md, docs/evidence/spike-b-results.md and
+ * docs/evidence/spike-b-results.md (the control byte, its eleven measured values
  * and the six-field structure behind them; part 2 supersedes part 1 wherever
  * they differ), from radiant/include/radiant/radiant_radio_hal.h, and from
  * public nRF52840/nRF54L15 product specifications for the reasoning about the
  * two packet configurations. The CRC is a textbook bitwise CRC-16/CCITT-FALSE
  * with the parameters recorded in docs/ant-radio-link.md; the only other
- * implementation in this repository is radiant/spike/rx_raw/src/main.c, which
+ * implementation in this repository is archive/spikes/rx_raw/src/main.c, which
  * is our own Apache-2.0 code. Nothing here derives from sdk-ant, from
  * libant.a, from disassembly of any binary, from rtl_433's expression, or from
  * any ANT+ device profile document.

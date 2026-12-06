@@ -4,7 +4,7 @@
  *
  * Provenance: original clean-room work. Written against
  * radiant/include/radiant/radiant_radio_hal.h (keystone K3), docs/backends.md,
- * docs/ant-radio-link.md and the measurements in docs/spike-a-results.md, plus
+ * docs/ant-radio-link.md and the measurements in docs/evidence/spike-a-results.md, plus
  * public nRF52840/nRF54L15 datasheet figures and public Silicon Labs RAIL
  * documentation for the capability presets. Nothing here derives from sdk-ant,
  * from libant.a, or from any ANT+ device profile document.
@@ -1275,7 +1275,7 @@ uint8_t fake_radio_build_ant_frame(uint8_t *out, uint16_t devnum,
 		return 0u;
 	}
 	/* docs/ant-radio-link.md, confirmed byte for byte in
-	 * docs/spike-a-results.md: A6 C5 | dl dh | dtype | ttype | 0x0A | 8 */
+	 * docs/evidence/spike-a-results.md: A6 C5 | dl dh | dtype | ttype | 0x0A | 8 */
 	out[n++] = 0xA6u;
 	out[n++] = 0xC5u;
 	out[n++] = (uint8_t)(devnum & 0xFFu);

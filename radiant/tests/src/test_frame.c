@@ -2,8 +2,8 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Provenance: original work. Every expected value here comes from
- * docs/ant-radio-link.md, docs/spike-a-results.md, docs/spike-b-results.md
- * or docs/spike-b-results.md, and the capture logs those cite
+ * docs/ant-radio-link.md, docs/evidence/spike-a-results.md, docs/evidence/spike-b-results.md
+ * or docs/evidence/spike-b-results.md, and the capture logs those cite
  * (archive/captures/radio/2026-08-09-nrf54l15-run*.log,
  * archive/captures/radio/2026-08-09-spike-b-*.log and
  * archive/captures/radio/2026-08-09-spike-b2-*.log) - not from running
@@ -57,7 +57,7 @@ static const uint8_t golden15[] = {
 #define GOLDEN_CRC 0x1B12u
 
 /*
- * A frame Spike A actually pulled off the air, from docs/spike-a-results.md
+ * A frame Spike A actually pulled off the air, from docs/evidence/spike-a-results.md
  * ("The frame, byte for byte"), with the assumed preamble byte dropped. This
  * is the strongest vector in the file: a real ANT+ power meter, decoded twice
  * on real silicon, with an independently established channel ID.
@@ -82,7 +82,7 @@ static const uint8_t spike_payload[8] = {
 };
 
 /*
- * The pair of frames from docs/spike-b-results.md that refuted the length
+ * The pair of frames from docs/evidence/spike-b-results.md that refuted the length
  * reading, transcribed from the capture rather than reconstructed:
  *
  *   B3=AA pl=A0005AA500112233   acknowledged
@@ -97,7 +97,7 @@ static const uint8_t spike_b_payload[8] = {
 };
 
 /* ---------------------------------------------------------------------------
- * The eleven control bytes, from docs/spike-b-results.md's table and
+ * The eleven control bytes, from docs/evidence/spike-b-results.md's table and
  * the analyser's decode of archive/captures/radio/2026-08-09-spike-b2-run{0,A,B,C}.log.
  *
  * Written as fields AND as the hex byte the capture shows, derived
@@ -232,7 +232,7 @@ ZTEST(radiant_frame, test_crc_seed_and_empty_input)
 
 ZTEST(radiant_frame, test_rev8)
 {
-	/* The four in docs/ant-radio-link.md and docs/spike-a-results.md. */
+	/* The four in docs/ant-radio-link.md and docs/evidence/spike-a-results.md. */
 	zassert_equal(radiant_rev8(0xA6u), 0x65u, NULL);
 	zassert_equal(radiant_rev8(0xC5u), 0xA3u, NULL);
 	zassert_equal(radiant_rev8(0x0Bu), 0xD0u, NULL);

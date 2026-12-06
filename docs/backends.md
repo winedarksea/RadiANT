@@ -319,7 +319,7 @@ has been designed out.
    is true of the nRF and it is not the reason, because **there is no length
    field**. Byte 3 is a control byte of six independent flags whose low bits
    read 10 on a broadcast and 2 on an in-slot frame, both carrying eight payload
-   bytes (`docs/spike-b-results.md`). Both ANT configurations are
+   bytes (`docs/evidence/spike-b-results.md`). Both ANT configurations are
    static-length; they differ in address length and body length, and that is the
    whole of it. A backend that derives its length handling from the
    `LFLEN=8 / CRCINC=1` form inherits a **broadcast-only receiver** — see the
@@ -822,7 +822,7 @@ out a UART. Joining them needs an IPC byte transport plus an app-core USB
 bridge — the `ant_transport.h` seam is the right shape for it, but it is two
 images, sysbuild wiring and a bench cycle, and it has not been attempted.
 
-The cpunet image also needs `radiant/spike/promisc/appcore` programmed
+The cpunet image also needs `apps/dongle/nrf5340_appcore` programmed
 alongside it: `RESET.NETWORK.FORCEOFF` and the `PIN_CNF[n].MCUSEL` grant for
 uart0's pins are both application-core-only jobs. Without it the image runs
 perfectly and talks to nothing.

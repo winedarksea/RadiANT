@@ -16,6 +16,7 @@ is only an index.
 | [`host-api/`](host-api/) | `ANT_DLL.dll`'s 154 exports with ordinals, the 44 Zwift resolves, and the JSON the tools read | Complete |
 | [`captures/`](captures/) | `.antcap` radio captures and `.antser` serial traces | Complete — 31 files, 1.64 MB |
 | [`benchmarks/`](benchmarks/) | sdk-ant A/B baselines, including the sensitivity curve | Complete — 13 files, 280 KB |
+| [`spikes/`](spikes/) | Research spike applications and host scripts, one question each, not promoted into `radiant/`. `phy_ladder`, `promisc`, `rx_raw`, `ti_phy` and `x1m_len` each have a README saying what they measured; `lp_clock` is written up in [`docs/evidence/spike-lp-clock-results.md`](../docs/evidence/spike-lp-clock-results.md), and `mpsl_arb` has no write-up (its grant-latency figure is cited in `radiant/Kconfig`) | Complete — 41 files, 0.40 MB |
 
 Each of the two carries a `README.md` specifying exactly what a bench session
 must record, so that session was spent measuring rather than deciding on a

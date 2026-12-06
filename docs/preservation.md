@@ -73,10 +73,12 @@ Current usage:
 | `archive/captures/` | `.antcap` radio captures, `.antser` serial traces, coex logs, 52 files | ~2.33 MB |
 | `archive/benchmarks/` (top level) | A/B baselines, schema, conformance JSON, 5 files | ~200 KB |
 | `archive/benchmarks/YYYY-MM-DD-*/` | dated session folders: READMEs, scripts, rigs, summaries, 566 files | ~3.30 MB |
+| `archive/spikes/` | research spike applications and host scripts, moved out of the source tree in v1.3 (41 files) | ~0.40 MB (403,145 B) |
 | `archive/review-2026-10-31-timing/` | one review note | ~25 KB |
 
-`archive/` totals ~7.93 MB (2026-12-01, committed blob sizes) against the
-10 MB cap. CI measures the same thing: the sum of tracked blob sizes from
+`archive/` totals 8,496,468 B (8.5 MB, 8.1 MiB) on 2026-12-06 against the
+10 MB cap (10,485,760 B). The figure is the sum of committed blob sizes from
+`git ls-tree -r -l HEAD -- archive`, the same number CI measures. CI measures the same thing: the sum of tracked blob sizes from
 `git ls-tree -l`, not `du`, so raw files kept on a local disk do not count. See
 *What is here* at the end for what each directory holds.
 

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
  * ADR 0018 candidate (d2): the gate with two timeslot sessions and bookings.
- * docs/adr18-eval/d2.md.
+ * docs/evidence/adr18-eval/d2.md.
  *
  * What these pin, each a property the design rests on:
  *   - a booking is placed in the session the scan is NOT using, while the
