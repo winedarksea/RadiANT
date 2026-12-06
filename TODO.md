@@ -699,6 +699,21 @@ the HR sample). Every current so far is an estimate from the power-diag proxy
     `RADIANT_API_HOUSEKEEP_MS` (`radiant_search_note_denied()`,
     `radiant_channel_search_note_denied()`). Credit measured elapsed time
     instead, or search timeouts will come out wrong.
+- [ ] **Run the battery-preset bench gates P1-P4.** The presets for
+  `apps/power_meter` and `apps/hrm_ble` (`lowpower.conf`, sense overlays,
+  build rows) are build-verified only. Recipes and pass criteria are in
+  `docs/battery-builds.md` section 8: preset power, on-air loss against the
+  accepted TI residual, power meter idle sleep, HR off-body standby. DKs only;
+  never a battery image on the Pro Micro.
+- [ ] **Decide slow BLE advertising for the battery HR node.** Unconnected,
+  `hrm_ble` advertises at 1 s (`CONFIG_HRM_BLE_ADV_INTERVAL_MS`) until standby.
+  P1 measures what that adds to the ANT+-only node. If it is a large share,
+  add a fallback to a slow interval after N s unconnected
+  (`HRM_BLE_ADV_SLOW_*`). If not, keep 1 s
+  and record the number in `docs/battery-builds.md`.
+- [ ] **Owner call: should the battery power meter boot stopped?** It boots
+  pedalling at 200 W; in the battery build sw0 stops it and it sleeps 120 s
+  later.
 
 # Repository, packaging and docs
 
