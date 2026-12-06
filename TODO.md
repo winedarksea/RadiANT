@@ -469,7 +469,7 @@ Remove an item when it lands or when a later pass takes it.
   With no verifier it sends nothing: the build-level zero-cost check
   (2026-11-30) and byte-identity tests show a device with provenance compiled
   in and no verifier transmits exactly as one without. With a verifier, by
-  `docs/radiant-security.md` 12.3.14 (computed, not measured): one session at
+  `docs/radiant-provenance-spec.md` 12.3.14 (computed, not measured): one session at
   T = 16 s takes 1.6 % of airtime; a statement, close or certificate transfer
   takes up to 24 % on Bicycle Power (C1, C2; worst gap between power pages
   0.749 s) and up to 18.5 % of FE-C's slot 3 only; pass 2's line
