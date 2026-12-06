@@ -47,7 +47,7 @@ microsecond count, so 01:11:34 is followed by 00:00:00). Not a reboot.
 
 | Step | Observed | Verdict |
 |---|---|---|
-| Boot credential warning (plan: hardware item) | Every boot: `<wrn> ant_dongle: test DAC and default passcode (20202021): Matter test credentials, see docs/decisions/0027` | **PASS** |
+| Boot credential warning (plan: hardware item) | Every boot: `<wrn> ant_dongle: test DAC and default passcode (20202021): Matter test credentials, see docs/decisions/0027` (as printed then; the firmware now names `docs/decisions.md#adr-0027`) | **PASS** |
 | Check 1: bind | Discovery on. The trainer took both self channels: power on EP 3-4, then FE-C (newest) on EP 5-7. No free channel was left for the HR/CSC/SDM sims; CSC and SDM are not in the discovery rotation. | 2 bindings, not 3 |
 | Check 1: unbind the newest | 3 s press (held ~10 s, released before 30 s): `long press: evicting device 52233 (type 0x11) ... the newest pairing`; EP 5, 6, 7 removed. Discovery off over Matter. | as designed |
 | Check 1: reboot | Restored only #52233 power, EP 3-4. | as designed |
