@@ -121,12 +121,13 @@ from the outside.
   symptom is "it stopped pairing". A USB 2.0 port, or six inches of extension
   cable, is often the entire fix.
 
-  It is measurable without any equipment. A `core` build logs a `noise rf=... floor=... busy=...`
-  line once a minute, sampled from receive windows that heard nothing, which is
-  exactly the population whose level IS the noise floor. **The number to compare
-  is `floor`**, the 10th percentile; `busy` is the 90th and says how bursty the
-  band is rather than how deaf the receiver is. Read it over the log VCOM -
-  **which needs DTR asserted** - or with `scripts/read_flash_log.ps1`.
+  It is measurable without any equipment. A `core` build logs a `noise rf=...
+  floor=... busy=...` line once a minute, sampled from receive windows that
+  heard nothing, which is exactly the population whose level IS the noise floor.
+  **The number to compare is `floor`**, the 10th percentile; `busy` is the 90th
+  and says how bursty the band is rather than how deaf the receiver is. Read it
+  over the log VCOM - **which needs DTR asserted** - or with
+  `scripts/read_flash_log.ps1`.
 
   The comparison is the measurement, not the absolute value: note the floor in
   one port, move the dongle, wait a minute, note it again. A quiet bench sits
@@ -187,17 +188,18 @@ from the outside.
   `RADIANT_BACKEND_NRF`'s `depends on` admits `SOC_COMPATIBLE_NRF53X`; the
   endpoint layer is gated on `DPPIC_PRESENT`, fast ramp-up on
   `RADIO_MODECNF0_RU_Msk` and the PHY on `RADIO_MODE_MODE_Nrf_1Mbit`, all MDK
-  feature tests satisfied on this core, so only the per-series timing
-  constants have an nRF53 branch. The catch is the split: **RADIO is a `cpunet` peripheral and USB device is
-  a `cpuapp` peripheral**, so one image cannot hold both, and the two board
-  files say which half you are getting - `nrf5340dk_nrf5340_cpuapp.conf` is USB
-  with no radio, `nrf5340dk_nrf5340_cpunet.conf` is radio with ANT serial on a
-  UART. The cpunet image needs `apps/dongle/nrf5340_appcore` programmed
-  beside it or it runs perfectly and prints nowhere: clearing
-  `RESET.NETWORK.FORCEOFF` and granting uart0's pins via `PIN_CNF[n].MCUSEL`
-  are both application-core-only jobs. **And it transmits up to 8 dB weaker**
-  than an nRF52840 - this core's RADIO has no positive TXPOWER setting at all -
-  so a loss figure from it is not comparable with a Feather's.
+  feature tests satisfied on this core, so only the per-series timing constants
+  have an nRF53 branch. The catch is the split: **RADIO is a `cpunet` peripheral
+  and USB device is a `cpuapp` peripheral**, so one image cannot hold both, and
+  the two board files say which half you are getting -
+  `nrf5340dk_nrf5340_cpuapp.conf` is USB with no radio,
+  `nrf5340dk_nrf5340_cpunet.conf` is radio with ANT serial on a UART. The cpunet
+  image needs `apps/dongle/nrf5340_appcore` programmed beside it or it runs
+  perfectly and prints nowhere: clearing `RESET.NETWORK.FORCEOFF` and granting
+  uart0's pins via `PIN_CNF[n].MCUSEL` are both application-core-only jobs.
+  **And it transmits up to 8 dB weaker** than an nRF52840 - this core's RADIO
+  has no positive TXPOWER setting at all - so a loss figure from it is not
+  comparable with a Feather's.
 - <a id="mpsl-session-count"></a>**An MPSL timeslot session count one short fails the first flash write, not
   the radio.** MPSL flash sync takes its timeslot session from the same pool as
   the radio gate. With `CONFIG_MPSL_TIMESLOT_SESSION_COUNT` one short, the

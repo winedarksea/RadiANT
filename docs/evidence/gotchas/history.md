@@ -1,6 +1,8 @@
 # gotchas.md: superseded wording
 
-Checked by: nothing re-runs this record. Each section below is a passage of
+Checked by: nothing — treat as narrative.
+
+Each section below is a passage of
 `docs/gotchas.md` as of commit a6f18c68, moved here unchanged when the page
 was put in present tense. The current entries are in
 [the gotchas page](../../gotchas.md).

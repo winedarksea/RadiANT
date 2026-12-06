@@ -1754,8 +1754,8 @@ capabilities:
   reply_len: 9
   observed:
     hex: "080800b23200fd8d0f"
-    what: "This firmware on nRF52840 over USB, and byte-identical on nRF54L15
-           over UART."
+    what: "This firmware on nRF52840 over USB. No capture of the nRF54L15
+           over UART reply is recorded."
     source: "readme, observed"
   bytes:
     - index: 0

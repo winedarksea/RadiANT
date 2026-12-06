@@ -34,7 +34,7 @@ repository where RadiANT transmits as a **master** with a profile on top.
   dynamics. See `docs/evidence/notes/ble-running-dynamics-notes.md`.
 - **It carries no RadiANT extension pages.** The compat layer is linked and
   inert: `radiant_profile_hr_set_compat()` is never called, so on the air this is a plain
-  ANT+ 0x78 sensor. A strap used to measure BLE coexistence must broadcast
+  ANT+ 0x78 sensor. A strap that measures BLE coexistence must broadcast
   exactly what a commercial strap broadcasts, and that is also the right
   default for a reference design.
 
@@ -301,8 +301,8 @@ worth more than any of the three in `apps/hrm_ble/boards/`.
    the claim visible in devicetree. The `status` is bookkeeping only: the backend
    reads the node's address and `cc-num` and nothing else, and an nRF54L15 image
    built with timer20 disabled is byte-identical to one built with it enabled.
-   A bus fault here is not the node's status: the one seen was a wrong hardcoded
-   address, 0x400F0000.
+   A bus fault here is not the node's status. The fault class is a wrong
+   hardcoded address (0x400F0000).
    - ⚠ On nRF54L, `mpsl.rst` lists MPSL as owning TIMER10 **and** TIMER20 while
      `mpsl_hwres.h` reserves only TIMER10. TIMER20 was **measured** not to
      collide on the nRF54L15, and TIMER22 behaved identically. If a future MPSL
@@ -433,11 +433,13 @@ what you still check.
 
 ### 5.1 Identity: closed by ADR 0020
 
-[ADR 0020](decisions.md#adr-0020):
-**the node generates `K_dev` from its own TRNG on the first boot that finds no
-`K_dev` record**, with no factory tooling, and the key never leaves the chip.
-No protocol needs `K_dev` off the device — a printed or QR-code key is
-`K_root`, a different key.
+Of the ways to provision `K_dev` (a bench-only first-boot flag, a one-shot
+provisioning image, a factory programmer step,
+[history](evidence/hrm/history.md#identity-the-gap-before-adr-0020)), [ADR
+0020](decisions.md#adr-0020) chose a fourth: **the node generates `K_dev` from
+its own TRNG on the first boot that finds no `K_dev` record**, with no factory
+tooling, and the key never leaves the chip. No protocol needs `K_dev` off the
+device — a printed or QR-code key is `K_root`, a different key.
 
 What a manufacturer still checks:
 
@@ -578,13 +580,13 @@ floor above. It is a real trade, made deliberately, in one direction.
   session has run it.
 - **A full flash erase re-rolls the device number** — §5.1, ADR 0020.
 - **No signing, watchdog or version string** — §5, item 9.
-- **The MPSL gate's BLE arm is the less-measured one.** The placement lead
-  that replaced bug 22's `elastic_skew_us` (`gate_min_arm_lead_us()`, bug 26)
-  was verified beside OpenThread, not beside BLE
-  ([P4 coexistence bugs](evidence/p4-coexistence-bugs.md)). One on-air A/B/A
-  (§7) found a held 1 s connection no worse than advertising alone. Not separated: the ~5-6 points the node
-  loses above the control in every leg, which mixes advertising events that
-  outrank ANT+ with the link to that receiver. A phone requesting a short
+- **The MPSL gate's BLE arm is the less-measured one.** The placement lead that
+  replaced bug 22's `elastic_skew_us` (`gate_min_arm_lead_us()`, bug 26) was
+  verified beside OpenThread, not beside BLE ([P4 coexistence
+  bugs](evidence/p4-coexistence-bugs.md)). One on-air A/B/A (§7) found a held
+  1 s connection no worse than advertising alone. Not separated: the ~5-6 points
+  the node loses above the control in every leg, which mixes advertising events
+  that outrank ANT+ with the link to that receiver. A phone requesting a short
   interval (the `le_param_req` rewrite) was not exercised; the Windows central
   sets its interval directly.
 - **Wider RadiANT limits** — discovery, loss floor, the sweep gap — are the

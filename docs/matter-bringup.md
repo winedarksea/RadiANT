@@ -832,19 +832,22 @@ on `bridge` attributed object by object to unrelated changes, is in
 
 ### 6.4 The compiled-sources inventory
 
-| Arm | `CONFIG_RADIANT_BRIDGE` | objects, base | objects, head | new sources compiled |
-|---|---|---:|---:|---|
-| `med` | n | 678 | 678 | **none** |
-| `coex` | n | 280 | 280 | **none** |
-| `bridge` (before the fix) | y | 694 | **701** | all seven |
+| Arm | `CONFIG_RADIANT_BRIDGE` | `ANT_DONGLE_PROFILES_EXTRA` | extra sources compiled |
+|---|---|---|---|
+| `med`, `coex` | n | — | **none** |
+| `bridge` | y | n | **none** |
+| Matter (`thread.conf;matter.conf`) | y | y | all seven |
 
 The seven are `radiant_power_adapter.c`, `radiant_env_adapter.c`,
 `radiant_common_adapter.c`, `radiant_profile_common.c`, `radiant_profile_power_decode.c`,
-`radiant_profile_fec.c` and `radiant_profile_env.c`; `radiant_hr_adapter.c` was already in both.
+`radiant_profile_fec.c` and `radiant_profile_env.c`; `radiant_hr_adapter.c` is
+compiled whenever `CONFIG_RADIANT_BRIDGE` is set. The object counts from the
+comparison that introduced the symbol are in
+[the build history](evidence/matter/build-history.md#the-compiled-sources-inventory-before-the-gate).
 On the Matter arm all seven are in `app.dir` with 15-19 references each in
 `zephyr.map` (`radiant_common_adapter` 19, `radiant_power_adapter` 18,
 `radiant_profile_common` 18, `profile_env` 17, `radiant_env_adapter` 16, `radiant_profile_fec`
-16, `profile_power_decode` 15); after the fix the `bridge` arm has zero of them.
+16, `profile_power_decode` 15); the `bridge` arm has none of them.
 
 **`radiant_profile_power.c` is NOT compiled** — only `radiant_profile_power_decode.c`. That split
 is the reason the CMake comment gives for existing (the master side reaches
