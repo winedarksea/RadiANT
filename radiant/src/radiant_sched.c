@@ -2769,6 +2769,14 @@ static void hal_book_due(void *user)
 	} else {
 		s.stats.book_late++;
 	}
+	if (wanted && s.armed_kind == (uint8_t)SLOT_IDLE) {
+		/* The pass armed nothing: an EBUSY/ESTATE refusal keeps the
+		 * request with no done callback, so no completion is coming to
+		 * wake the owner's thread, which sleeps on this booking's stale
+		 * bound. Ring it: radiant_sched_recheck_at() answers 0 for an
+		 * overdue booking, so the thread retries on its tick. */
+		radiant_event_wakeup();
+	}
 	radiant_event_crit_exit(key);
 }
 #endif
@@ -3037,6 +3045,10 @@ radiant_time_t radiant_sched_recheck_at(void)
 		at = t_fwd(s.armed_end,
 			   (radiant_time_t)RADIANT_SCHED_ARMED_STALE_US + 1u);
 	} else {
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+		const radiant_time_t now = radiant_radio_now();
+#endif
+
 		for (uint32_t i = 0u; i < RADIANT_SCHED_MAX_CHANNELS; i++) {
 			const struct sched_slot *sl = &s.ch[i];
 
@@ -3044,10 +3056,14 @@ radiant_time_t radiant_sched_recheck_at(void)
 				continue;
 			}
 #if defined(CONFIG_RADIANT_SCHED_BOOKING)
-			if (is_booked(sl)) {
+			if (is_booked(sl) && sl->t_start > t_fwd(now, arm_lead())) {
 				/* book_due arms it, and the terminal follows.
 				 * If neither comes, a pass this long after its
-				 * end reports it MISSED, as for an armed op. */
+				 * end reports it MISSED, as for an armed op.
+				 * Inside the lead (hal_book_due()'s test) with
+				 * nothing armed, it is overdue: a refused arm
+				 * only a pass retries, so it falls through to
+				 * 0 and the thread ticks. */
 				radiant_time_t due = (sl->kind == (uint8_t)SLOT_TX)
 							     ? sl->t_start
 							     : sl->t_end;
