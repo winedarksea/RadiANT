@@ -4,10 +4,10 @@
 #
 # The nRF5340 DK application-core companion. Any network-core image on this
 # board needs it - the shipping ANT serial endpoint
-# (apps/dongle/boards/nrf5340dk_nrf5340_cpunet.conf) and the archived Spike B
-# promiscuous sniffer alike - because the two jobs it does are application-core
-# only: clearing RESET.NETWORK.FORCEOFF and granting uart0's pins. See
-# src/main.c.
+# (apps/dongle/boards/nrf5340dk_nrf5340_cpunet.conf) and the Spike B
+# promiscuous sniffer (archive/spikes/promisc) alike - because the two jobs
+# it does are application-core only: clearing RESET.NETWORK.FORCEOFF and
+# granting uart0's pins. See src/main.c.
 #
 # Built and flashed separately from the network-core image on purpose: they are
 # two independent programs on two independent cores, and sysbuild's "one build,

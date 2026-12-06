@@ -19,8 +19,9 @@
 #   # nRF5340 DK network core - where the RADIO lives on that part. This image
 #   # alone will neither run nor print: the network core is held in reset by
 #   # NETWORK.FORCEOFF, and its console pins belong to the application core,
-#   # until an application-core image fixes both. Build and flash appcore/ as
-#   # well - it exists for exactly those two jobs and nothing else.
+#   # until an application-core image fixes both. Build and flash
+#   # apps/dongle/nrf5340_appcore as well - it exists for exactly those two
+#   # jobs and nothing else.
 #   west -z C:\ncs\v3.2.4\zephyr build `
 #        -s C:\Users\Colin\ant_dongle\radiant\spike\promisc `
 #        -d C:\Users\Colin\ant_dongle\build\promisc_net2 `

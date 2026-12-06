@@ -33,7 +33,7 @@ This spike settles it. It is four programs:
 | | |
 |---|---|
 | `src/main.c` | A promiscuous receiver. Puts the whole ANT body in RAM as opaque bytes and prints byte 3 of every frame from a known device, with microsecond timestamps and a ring-drop counter. |
-| `appcore/` | The nRF5340 application-core companion. Two register writes that hand the network core its console pins, plus a heartbeat. Without it the capture runs on the network core and has nowhere to print. |
+| `apps/dongle/nrf5340_appcore` | The nRF5340 application-core companion (it lives with the dongle, whose nRF5340 network-core endpoint needs it too). Two register writes that hand the network core its console pins, plus a heartbeat. Without it the capture runs on the network core and has nowhere to print. |
 | `spike_b_drive.py` | A host script that makes a board transmit broadcast, then acknowledged data, then a burst, with every payload marked so a captured frame traces back to a line of its output. `--role slave` is the half that needed a third radio. |
 | `spike_b_analyse.py` | Turns a capture into the control-byte table, and refuses to if `dr=` ever increments. |
 
