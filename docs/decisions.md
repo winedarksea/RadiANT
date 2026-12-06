@@ -381,7 +381,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     bounded seeds, not measured. The ≥ 6 dB sensitivity gate has not been run.
 - **Evidence:** [evidence/adr/0007.md](evidence/adr/0007.md) (the 1 M
   length-extension interop capture, the `t_sync` bounds, the verification
-  status). Specification: [backends.md](backends.md).
+  status). Specification: [backends.md](backends.md#the-long-range-coded-phy).
 
 <a id="adr-0008"></a>
 ## ADR 0008 — Additive pages on ANT+ device types, and the compat security layer
@@ -840,7 +840,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   preamble changes would also change sensitivity. The repair changes no RF
   setting, so sensitivity cannot move; a false repair needs 23 address bits
   that are ours with one deletion and a passing CRC (2^-16).
-- **Constraints on code:** the logic is pure in `radiant/src/radiant_addr_split.[ch]`
+- **Constraints on code:** the logic is pure in `radiant/src/radiant_addr_split.c`
   (ztest `radiant_addr_split`) and wired in `radiant_radio_nrf.c`
   (`rx_sw_addr_len()`, the END branch). A merged window with one at-risk
   filter matches 2 bytes for all its filters. Only a single deletion in the
@@ -850,7 +850,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   8–12 bits; whether the threshold should be 8 needs a controlled-level run.
 - **Evidence:** [evidence/adr/0019.md](evidence/adr/0019.md);
   `archive/benchmarks/2026-11-07-devnum-rx-loss/`. Detail:
-  [ant-radio-link.md](ant-radio-link.md).
+  [ant-radio-link.md](ant-radio-link.md#the-nrf-demodulator-slips-on-long-alternating-runs).
 
 <a id="adr-0020"></a>
 ## ADR 0020 — `K_dev` is generated on the device at first boot
@@ -956,7 +956,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   [3a](evidence/adr18-eval/phase-3a.md), [3b](evidence/adr18-eval/phase-3b.md),
   [3c](evidence/adr18-eval/phase-3c.md), [4](evidence/adr18-eval/phase-4-fix.md);
   `archive/benchmarks/2026-11-15-assert-69108/`. Detail:
-  [backends.md](backends.md).
+  [backends.md](backends.md#booking-under-mpsl).
 
 <a id="adr-0022"></a>
 ## ADR 0022 — On nRF and cc26xx, the search matches every device number in one window
@@ -994,7 +994,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 - **Evidence:** [evidence/adr/0022.md](evidence/adr/0022.md) (gates, TI bench,
   Zwift acceptance); `archive/benchmarks/2026-11-11-scan-rate/`,
   `2026-11-12-gate3/`, `2026-11-12-ti-wildcard/`. Detail:
-  [ant-radio-link.md](ant-radio-link.md),
+  [ant-radio-link.md](ant-radio-link.md#wildcard-search-one-window-on-a-short-match),
   [backends.md](backends.md#the-capability-query).
 
 <a id="adr-0023"></a>
@@ -1034,7 +1034,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   by `apps/common/ant_serial_bridge.c`; `tools/ant_diag.py` reads them. The
   wire description is generated from `protocol/ant_wire.yaml`.
 - **Evidence:** [evidence/adr/0023.md](evidence/adr/0023.md) (context, field
-  history, the 0xF6 amendment). Specification: [backends.md](backends.md),
+  history, the 0xF6 amendment). Specification: [backends.md](backends.md#diagnostic-counters-0xf7),
   [ant-serial-protocol.md](ant-serial-protocol.md).
 
 <a id="adr-0024"></a>
@@ -1136,10 +1136,10 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     RX_FAIL from a low-power nRF transmitter (G1, owner pass).
 - **Evidence:** [evidence/adr/0025.md](evidence/adr/0025.md) (baseline, gate
   table, H3); the 2026-11-18 power-gate results in
-  `evidence/bench/2026-11-18-power-gates.md` (LINK-AFTER-G);
+  [evidence/bench/2026-11-18-power-gates.md](evidence/bench/2026-11-18-power-gates.md);
   [evidence/spike-lp-clock-results.md](evidence/spike-lp-clock-results.md);
   `archive/benchmarks/2026-11-18-*`, `2026-11-19-*`. Detail:
-  [backends.md](backends.md),
+  [backends.md](backends.md#low-power-timebase-and-the-power-proxy),
   [battery-builds.md](battery-builds.md), [bench-runbook.md](bench-runbook.md)
   ("Power without a meter").
 
