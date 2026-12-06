@@ -554,6 +554,298 @@ class TestSummary(unittest.TestCase):
         self.assertEqual(numbers, [base53, base53 + 1, base54, base54 + 1])
 
 
+MARKETING = RIG.parent / "2026-12-06-marketing.toml"
+
+
+def ramp_window(count: int, per_rx: dict, rnd: str = "C") -> dict:
+    """A ramp record: per_rx maps a receiver to (missed, sent) or to
+    ("limited", channels)."""
+    results = {}
+    for rx, value in per_rx.items():
+        if value[0] == "limited":
+            results[rx] = {"capacity_limited": True, "channels": value[1]}
+        else:
+            results[rx] = {"counts": ac.verify_counts(
+                verify_json(value[0], value[1], 53250, channels=1))}
+    return {"phase": "ramp", "round": rnd, "rep": count, "count": count,
+            "device_numbers": list(range(53250, 53250 + count)),
+            "results": results, "warnings": []}
+
+
+class TestCompare3Rig(unittest.TestCase):
+    def setUp(self):
+        self.rig = ac.load_rig(MARKETING)
+
+    def test_the_marketing_rig_parses_and_splits_evenly(self):
+        self.assertEqual(self.rig.reference.name, "Garmin")
+        sensors = self.rig.phase("ramp")["sensors"]
+        four = ac.ramp_selection(sensors, ["5340", "54L15"], 4)
+        # Exactly 11-14's round C multi set and split.
+        self.assertEqual(sorted(four), sorted([
+            ("power", "5340"), ("heart-rate", "5340"),
+            ("csc", "54L15"), ("fec-treadmill", "54L15")]))
+        sixteen = ac.ramp_selection(sensors, ["5340", "54L15"], 16)
+        self.assertEqual(sum(1 for _, t in sixteen if t == "5340"), 8)
+        # Smaller counts are prefixes of the larger.
+        self.assertEqual(sixteen[:4], four)
+        self.assertTrue(any("54100" in w for w in self.rig.warnings))
+        self.assertEqual(
+            [d.name for d in ac.acked_receivers(self.rig,
+                                                self.rig.round("B"))],
+            ["Garmin", "ProMicro", "Dongle"])
+        # The loss window of the same round still hears on the idle DK.
+        self.assertIn("5340", [d.name for d in
+                               self.rig.receivers_for(self.rig.round("B"))])
+
+    def test_duplicate_profiles_are_numbered_by_position(self):
+        rnd = self.rig.round("C")
+        per_tx, numbers = ac._sim_plan(
+            self.rig, rnd, "ramp", ["power", "csc", "power", "power"],
+            ["5340", "54L15", "5340", "54L15"])
+        b53 = self.rig.device_number(rnd, "5340", "ramp")
+        b54 = self.rig.device_number(rnd, "54L15", "ramp")
+        self.assertEqual(per_tx, {"5340": ["power", "power"],
+                                  "54L15": ["csc", "power"]})
+        self.assertEqual(numbers, [b53, b54, b53 + 1, b54 + 1])
+        self.assertEqual(len(set(numbers)), 4)
+
+    def test_ramp_refusals(self):
+        with self.assertRaisesRegex(ValueError, "only 2 sensors"):
+            ac.ramp_selection([{"profile": "power", "transmitter": "TX"},
+                               {"profile": "csc", "transmitter": "TX"}],
+                              ["TX"], 3)
+        with self.assertRaisesRegex(ValueError, "unknown profile"):
+            ac.ramp_selection([{"profile": "warp", "transmitter": "TX"}],
+                              ["TX"], 1)
+        raw = minimal_raw(phases=["ramp"])
+        raw["phases"] = {"ramp": {"counts": [9], "sensors": [
+            {"profile": "power", "transmitter": "TX"}] * 9}}
+        with self.assertRaisesRegex(ac.RigError, "at most 8"):
+            ac.parse_rig(raw)
+
+    def test_a_receiver_beyond_its_channels_is_capacity_limited(self):
+        receivers = self.rig.receivers_for(self.rig.round("C"))
+        identity = {"Garmin": {"channels": 8}, "ProMicro": {"channels": 32}}
+        launch, limited = ac.ramp_launch(receivers, identity, 16)
+        self.assertEqual(limited, {"Garmin": {"capacity_limited": True,
+                                              "channels": 8}})
+        # Dongle has no identity figure: launched, never guessed out.
+        self.assertEqual([d.name for d in launch], ["ProMicro", "Dongle"])
+        launch8, limited8 = ac.ramp_launch(receivers, identity, 8)
+        self.assertEqual(limited8, {})
+        self.assertEqual(len(launch8), 3)
+
+    def test_ramp_summary_judges_only_where_the_reference_has_a_figure(self):
+        records = [
+            ramp_window(8, {"Garmin": (40, 1000), "ProMicro": (5, 1000)}),
+            ramp_window(16, {"Garmin": ("limited", 8),
+                             "ProMicro": (9, 1000)}),
+        ]
+        s = ac.build_summary(self.rig, records)
+        metrics = {v["metric"] for v in s["verdicts"]}
+        self.assertIn("loss (ramp 8)", metrics)
+        self.assertNotIn("loss (ramp 16)", metrics)
+        ramp = s["rounds"][0]["metrics"]["ramp"]
+        self.assertTrue(ramp["16"]["Garmin"]["capacity_limited"])
+        self.assertAlmostEqual(ramp["16"]["ProMicro"]["loss_pct"], 0.9)
+        md = ac.render_markdown(self.rig, s, records)
+        self.assertIn("not supported (8-channel limit)", md)
+        rows = {r["count"]: r for r in s["loss_vs_count"]["Garmin"]}
+        self.assertTrue(rows[16]["capacity_limited"])
+        self.assertEqual(rows[8]["sent"], 1000)
+
+    def test_precheck_rung_and_decision(self):
+        rungs = [0, -1, -2, -3, -4, -5, -6, -7, -8, -12, -16, -20, -40]
+        self.assertEqual(ac.precheck_top(rungs, -40), -20)
+        with self.assertRaises(ac.RigError):
+            ac.precheck_top(rungs, -30)
+        with self.assertRaises(ac.RigError):
+            ac.precheck_top(rungs, 0)
+
+        def res(loss):
+            return {"steps": [{"tx_power_dbm": -20, "loss_pct": 0.0},
+                              {"tx_power_dbm": -40, "loss_pct": loss}]}
+        run, why = ac.precheck_decision({"Garmin": res(1.0),
+                                         "ProMicro": res(0.5)}, -40, 5.0)
+        self.assertFalse(run)
+        self.assertIn("knee unreachable at this placement", why)
+        run, _ = ac.precheck_decision({"Garmin": res(1.0),
+                                       "Dongle": res(7.5)}, -40, 5.0)
+        self.assertTrue(run)
+        run, why = ac.precheck_decision({}, -40, 5.0)
+        self.assertFalse(run)
+        self.assertIn("no loss figure", why)
+
+    def test_a_skipped_ladder_gives_no_verdicts_and_says_why(self):
+        rec = {"phase": "ladder", "round": "A", "rep": 1, "results": {},
+               "warnings": [], "skipped": "knee unreachable at this "
+               "placement: ...", "precheck": {
+                   "dbm": -40, "top_dbm": -20, "run_full": False,
+                   "detail": "knee unreachable at this placement: ..."}}
+        s = ac.build_summary(self.rig, [rec])
+        self.assertFalse([v for v in s["verdicts"] if v["metric"] == "ladder"])
+        self.assertTrue(any("ladder skipped" in w
+                            for w in s["rounds"][0]["warnings"]))
+        self.assertIn("**Ladder precheck**",
+                      ac.render_markdown(self.rig, s, [rec]))
+
+    def test_identity_resets_every_device_after_ant_features(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bench = ac.Bench(self.rig, Path(tmp), dry_run=True)
+            calls = []
+            # bench.py() builds [python, -u, tool, args...]
+            bench.run = lambda cmd, log, timeout=None: calls.append(
+                (Path(cmd[2]).name, cmd[3:])) or 0
+            rec = ac.phase_identity(bench)
+        self.assertEqual(len(calls), 3 * len(self.rig.devices))
+        for i, dev in enumerate(self.rig.devices.values()):
+            tools = [c[0] for c in calls[3 * i:3 * i + 3]]
+            self.assertEqual(tools, ["ant_probe.py", "ant_features.py",
+                                     "ant_probe.py"], dev.name)
+            self.assertEqual(calls[3 * i + 2][1], bench.addr_args(dev))
+            self.assertTrue(rec["results"][dev.name]["reset_ok"])
+
+
+class TestScan(unittest.TestCase):
+    @staticmethod
+    def dongle(per_device: dict[str, list[float]], opens=(0.0, 4.5),
+               closes=(4.4,), end=9.0) -> dict:
+        devices = {k: {"sightings": len(t), "per_s": len(t) / 8.9,
+                       "opens": len(opens),
+                       "opens_heard": len({int(x // 4.5) for x in t}),
+                       "first_after_open_median_s": None,
+                       "first_after_open_max_s": None}
+                   for k, t in per_device.items()}
+        total = sum(len(t) for t in per_device.values())
+        return {"version": "X", "summary": {
+            "seconds": end, "listening_s": 8.9, "opens": len(opens),
+            "sightings_total": total, "sightings_per_s": total / 8.9,
+            "devices": devices},
+            "raw": {"opens": list(opens), "closes": list(closes),
+                    "sightings": per_device}}
+
+    def test_scan_metrics_counts_sims_and_keeps_misses(self):
+        doc = {"dongles": {
+            "006": self.dongle({"53260:0x0B": [0.3, 1.0, 4.9],
+                                "53261:0x78": [0.5],
+                                "52233:0x11": [0.1, 5.0]}),
+            "EE69": self.dongle({"53260:0x0B": [0.1, 4.6, 5.0],
+                                 "53261:0x78": [0.2, 4.7]})}}
+        m = ac.scan_metrics(doc, {"006": "Garmin", "EE69": "ProMicro"},
+                            [53260, 53261])
+        g, p = m["Garmin"], m["ProMicro"]
+        self.assertEqual(g["sim_devices_heard"], 2)
+        self.assertEqual(g["sim_heard_every_open"], 1)   # 53261 missed open 2
+        self.assertEqual(p["sim_heard_every_open"], 2)
+        firsts = g["devices"]["53261:0x78"]["firsts"]
+        self.assertAlmostEqual(firsts[0], 0.5)
+        self.assertIsNone(firsts[1], "a miss is kept, not dropped")
+        self.assertFalse(g["devices"]["52233:0x11"]["sim"])
+        # The parked trainer counts in the total, never in the sim rate.
+        self.assertAlmostEqual(g["sim_sightings_per_s"], 4 / 8.9)
+
+    def test_scan_verdicts(self):
+        def s(rate, every, n=8):
+            return {"sim_sightings_per_s": rate, "sim_heard_every_open": every,
+                    "sim_devices_expected": n}
+        self.assertEqual(ac.verdict_scan(s(44, 8), s(37, 8))[0], ac.BETTER)
+        self.assertEqual(ac.verdict_scan(s(38, 8), s(37, 8))[0], ac.EQUAL)
+        self.assertEqual(ac.verdict_scan(s(44, 7), s(37, 8))[0], ac.WORSE)
+        self.assertEqual(ac.verdict_scan(s(30, 8), s(37, 8))[0], ac.WORSE)
+        self.assertEqual(ac.verdict_scan(None, s(37, 8))[0], ac.INCONCLUSIVE)
+
+
+class TestRegression(unittest.TestCase):
+    def setUp(self):
+        self.rig = ac.load_rig(RIG)
+
+    def test_gap_rules(self):
+        then = {"kind": "rate", "gap": -2.0, "lo": -2.6, "hi": -1.4}
+        worse = {"kind": "rate", "gap": 0.5, "lo": 0.1, "hi": 0.9}
+        self.assertTrue(ac.regression_flag(worse, then)[0])
+        overlap = {"kind": "rate", "gap": -0.8, "lo": -1.6, "hi": 0.0}
+        flagged, text = ac.regression_flag(overlap, then)
+        self.assertFalse(flagged, "1.2 pp worse but the intervals overlap")
+        self.assertIn("overlap", text)
+        small = {"kind": "rate", "gap": -1.5, "lo": -1.8, "hi": -1.2}
+        self.assertFalse(ac.regression_flag(small, then)[0])
+
+        def a(gap):
+            return {"kind": "acquire", "gap": gap}
+        self.assertTrue(ac.regression_flag(a(0.20), a(-0.10))[0])
+        self.assertFalse(ac.regression_flag(a(0.10), a(-0.10))[0])
+
+        def u(r):
+            return {"kind": "usb", "ratio": r}
+        self.assertTrue(ac.regression_flag(u(0.70), u(0.58))[0])
+        self.assertFalse(ac.regression_flag(u(0.62), u(0.58))[0])
+
+        def sc(r):
+            return {"kind": "scan", "ratio": r}
+        self.assertTrue(ac.regression_flag(sc(1.0), sc(1.2))[0])
+        self.assertFalse(ac.regression_flag(sc(1.1), sc(1.2))[0])
+
+    def test_gap_interval_brackets_the_gap(self):
+        gap, lo, hi = ac.gap_ci((5, 1000), (30, 1000))
+        self.assertAlmostEqual(gap, -2.5)
+        self.assertLess(lo, gap)
+        self.assertGreater(hi, gap)
+        self.assertLess(hi, 0.0)
+
+    def test_regression_table_compares_gaps_not_absolutes(self):
+        base = [window("loss", 1, {"Garmin": (12, 1200),
+                                   "Feather": (2, 1200)})]
+        # The room got 4 pp worse for everyone: no flag for the Feather...
+        same_gap = [window("loss", 1, {"Garmin": (60, 1200),
+                                       "Feather": (50, 1200)})]
+        # ...but the Feather alone falling behind is one.
+        behind = [window("loss", 1, {"Garmin": (12, 1200),
+                                     "Feather": (60, 1200)})]
+        doc = {**ac.build_summary(self.rig, base), "records": base}
+        for records, flags in ((same_gap, 0), (behind, 1)):
+            s = ac.build_summary(self.rig, records,
+                                 {"path": "old.json", "doc": doc})
+            self.assertEqual(s["regression"]["flags"], flags)
+        md = ac.render_markdown(self.rig, s, behind)
+        self.assertIn("## Regression vs", md)
+        self.assertIn("**FLAG**", md)
+
+    def test_ramp4_is_compared_with_multi_only_on_the_same_split(self):
+        rig = ac.load_rig(MARKETING)
+
+        def rec(phase, pairs, counts):
+            numbers = list(range(53250, 53250 + len(pairs)))
+            tx: dict[str, dict] = {}
+            for dn, (t, _) in zip(numbers, pairs):
+                tx.setdefault(t, {"device_numbers": []})["device_numbers"] \
+                    .append(dn)
+            r = ramp_window(len(pairs), counts) if phase == "ramp" else \
+                {**ramp_window(len(pairs), counts), "phase": "multi",
+                 "rep": 1}
+            r.update(profiles=[p for _, p in pairs], device_numbers=numbers,
+                     transmitters=tx)
+            if phase != "ramp":
+                r.pop("count")
+            return r
+        split = [("5340", "power"), ("54L15", "csc"), ("5340", "heart-rate"),
+                 ("54L15", "fec-treadmill")]
+        counts = {"Garmin": (40, 1000), "ProMicro": (8, 1000)}
+        old = [rec("multi", split, counts)]
+        doc = {**ac.build_summary(rig, old), "records": old}
+        now = [rec("ramp", split, counts)]
+        reg = ac.build_summary(rig, now, {"path": "o", "doc": doc})[
+            "regression"]
+        self.assertEqual(len(reg["rows"]), 1)
+        self.assertIn("same sensors", reg["rows"][0]["note"])
+        other = [("5340", "power"), ("5340", "csc"), ("54L15", "heart-rate"),
+                 ("54L15", "fec-treadmill")]
+        now = [rec("ramp", other, counts)]
+        reg = ac.build_summary(rig, now, {"path": "o", "doc": doc})[
+            "regression"]
+        self.assertEqual(reg["rows"], [])
+        self.assertTrue(reg["unmatched"])
+
+
 try:
     import ant_probe
 except SystemExit:  # pyusb missing: ant_probe exits rather than raising
