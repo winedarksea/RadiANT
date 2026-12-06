@@ -14,6 +14,12 @@ measurements are in
 Two later facts bear on this text. The 15.4 driver panic in 7.3c's warning box
 is bug 24, fixed by the `RADIO_IS_OURS()` guard
 ([`../p4-coexistence-bugs.md`](../p4-coexistence-bugs.md#bug-24-shared-radio-registers-written-with-no-timeslot-held)).
+*Correction, 2026-12-06:* section 7.4.2a's "Better than 99.8 % of sends
+complete inside 128 µs in both roles" overstated SED: its own table gives
+2384/2400 = 99.3 % for SED and 2397/2400 = 99.9 % for MED. The sentence now
+reads "better than 99.3 % (MED 99.9 %, SED 99.3 %)"; nothing else was
+edited.
+
 The banner's "superseded for the bridge arms" still holds: these arms ran on
 images from before the pinned self channels of the reference's section 10.1b.
 
@@ -244,8 +250,8 @@ It is not a new sitting — every number is read out of the consoles
 | Gate `eagain` | 7 | 49 | 82 |
 | Grant skew | 0 | 8 548 | 6 055 |
 
-**Reading it.** Arbitration is close to invisible to Thread. Better than 99.8 %
-of sends complete inside 128 µs in both roles, nothing at all lands beyond
+**Reading it.** Arbitration is close to invisible to Thread. Better than 99.3 %
+of sends complete inside 128 µs in both roles (MED 99.9 %, SED 99.3 %), nothing at all lands beyond
 256 µs, and the worst single send in either arm is 431 µs — against an ANT+
 window that recurs every 250 ms. There were **no** CCA failures, aborts or busy
 returns in either role, which is the result that matters most: the 802.15.4 MAC
