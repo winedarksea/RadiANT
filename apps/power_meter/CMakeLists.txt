@@ -28,6 +28,7 @@ radiant_assert_backend("power_meter")
 
 target_sources(app PRIVATE
   src/main.c
+  src/meter_idle.c
 )
 
 # The radiant_ant_* adapter, as every radiant application uses it.
