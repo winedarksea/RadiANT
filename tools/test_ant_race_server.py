@@ -4827,6 +4827,34 @@ class TestFixRound8Reboot(Base):
         self.assertLessEqual(srv.device_hold_bounds(
             old, w.server.p, st.rt_us)[0], new.boot_hi)
 
+    def test_R155_reboot_into_a_blocklisted_build_is_ineligible(self):
+        """12.2.4: the firmware is checked at every statement, so a reboot
+        under the same key into a blocklisted build loses eligibility,
+        though the first opening named an allowed build (reviewer
+        2026-12-05)."""
+        import dataclasses
+        bad = srv.pv.FirmwareId(1, 4, 0, 1, 0x0BAD0BAD)
+        pki = sim.make_pki(firmware_blocklist=(bad.encode(),))
+
+        def setup(w):
+            def reboot_bad():
+                r = w.riders["E1"]
+                r.identity = dataclasses.replace(r.identity, firmware=bad)
+                r.reboot()
+            w.at_time(100, reboot_bad)
+        w = race([sim.RiderSpec("E1", identity=pki.device())],
+                 gun=600, finish=1100, pki=pki, run=1800, setup=setup)
+        rc = w.receipt("E1")
+        self.assertEqual(len(rc["reboots"]), 1)
+        self.assertFalse(rc["eligibility"]["eligible"], rc["eligibility"])
+        st, old, new = rebooted(w)
+        rows = [f for f in rc["settings"]["fields"]
+                if f["field"] == "firmware"]
+        self.assertEqual(len(rows), 1, rc["settings"]["fields"])
+        self.assertEqual(rows[0]["value"], bad.encode().hex())
+        self.assertIn(new.index, rows[0]["sessions"])
+        self.assertNotIn(old.index, rows[0]["sessions"])
+
     def test_R155_power_cycled_1400_s_before_the_gun(self):
         rc = reboot_ride("reboot", 1500).receipt("E1")
         self.assertTrue(rc["eligibility"]["eligible"], rc["eligibility"])

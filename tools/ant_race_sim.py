@@ -108,7 +108,7 @@ class Pki:
 
 def make_pki(mfr=0x0123, classes=(pv.CLASS_TRAINER, pv.CLASS_POWER_METER),
              vouch_rules=None, root_not_after=0xFFFFFFFF,
-             min_sequence=0) -> Pki:
+             min_sequence=0, firmware_blocklist=(), min_assurance=0) -> Pki:
     root_d = pv.p256.generate_private_key()
     batch_d = pv.p256.generate_private_key()
     batch = pv.Certificate(
@@ -123,7 +123,9 @@ def make_pki(mfr=0x0123, classes=(pv.CLASS_TRAINER, pv.CLASS_POWER_METER),
     if vouch_rules is not None:
         kw["vouch_rules"] = vouch_rules
     policy = trust.Policy("race-sim", "1", (pin,), classes=tuple(classes),
-                          revocation_min_sequence=((mfr, min_sequence),), **kw)
+                          revocation_min_sequence=((mfr, min_sequence),),
+                          firmware_blocklist=tuple(firmware_blocklist),
+                          min_assurance=min_assurance, **kw)
     return Pki(mfr, root_d, batch, batch_d, policy)
 
 

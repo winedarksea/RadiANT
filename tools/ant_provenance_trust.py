@@ -1805,9 +1805,15 @@ class TrustContext:
                     rule = pol.vouch_rule(bit)
                     if rule != VOUCH_ACCEPT:
                         out.append("vouch-bit-%d-%s" % (bit, rule))
-            if m.firmware.encode() in pol.firmware_blocklist:
+            if self.firmware_blocked(m):
                 out.append(E_FIRMWARE)
         return list(dict.fromkeys(out))
+
+    def firmware_blocked(self, manifest) -> bool:
+        """The policy blocklists the firmware this manifest names (12.2.4:
+        checked at the opening and at every later statement)."""
+        return self.policy is not None and \
+            manifest.firmware.encode() in self.policy.firmware_blocklist
 
     def run_failed(self) -> bool:
         """A competition run fails outright when a list failed that names no
