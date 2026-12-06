@@ -156,9 +156,10 @@ rig.
 It is load-bearing three times over:
 
 1. It is the **Tier 2 sensitivity gate's** reference.
-2. Sensitivity is a stated core value of this project — the nRF52840's ~10 dB
-   over an nRF24AP2 is in the first paragraph of `README.md`. A claim of that
-   size deserves a measurement.
+2. Sensitivity is a stated core value of this project, and the nRF52840's
+   often-quoted ~10 dB over an nRF24AP2 is unmeasured: `README.md` ("Why?")
+   and `docs/ant-radio-link.md` ("Measured sensitivity figures") say so.
+   A claim of that size deserves a measurement.
 3. **Spike C shares this rig.** Silicon Labs' ~−105 dBm for the EFR32xG24 is
    quoted for BLE 1M — 1 Mbps at 250 kHz deviation — while ANT is 1 Mbps at
    ~170 kHz, a different RX filter bandwidth. The number does not transfer. The
