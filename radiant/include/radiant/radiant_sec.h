@@ -351,6 +351,14 @@ void radiant_sec_pair_on_search(uint8_t ch);
 void radiant_sec_pair_service(void);
 
 /*
+ * The k_uptime_get_32() instant the earliest open pairing window expires at,
+ * for the port's event thread to call radiant_sec_pair_service() then rather
+ * than poll for it. False when no window is open. Read-only; under the
+ * port's lock.
+ */
+bool radiant_sec_pair_next_expiry(uint32_t *deadline_ms);
+
+/*
  * The host's 32-byte private scalar, and the local public key it produces.
  *
  * THE SCALAR COMES FROM THE HOST because the only entropy source on nRF54L is

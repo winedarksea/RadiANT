@@ -15,8 +15,20 @@
  * Posting is not committing: radiant_sched_request_rx()/_tx() change the plan
  * and radiant_sched_tick() acts on it. Thread context posts everything and ticks
  * once at the end of pump(), so overlapping windows can merge. Callbacks never
- * tick. radiant_sched.c has no timer, so RADIANT_API_HOUSEKEEP_MS bounds how long
- * a request refused with EBUSY or ESTATE waits for a retry.
+ * tick. radiant_sched.c has no timer, so a request refused with EBUSY or ESTATE
+ * is retried by the event thread, which then wakes every
+ * RADIANT_API_HOUSEKEEP_MS until it is armed (radiant_sched_recheck_at()).
+ *
+ * The event thread wakes only for work or a deadline (battery plan, Stream A).
+ * Work: a queued message, every scheduler completion (api_sched_done()), a
+ * frame deferred to the security pump, and the host calls that create timed
+ * work (api_pump_kick_locked(); the per-slot broadcast write and the pairing
+ * start only when the thread sleeps past it, radiant_ant_kick_locked()). After
+ * each pass api_wait_locked() picks the next wait: the 50 ms tick while a
+ * channel searches or closes, or the pump owes a post it could not make; else
+ * the earliest deadline; else CONFIG_RADIANT_API_IDLE_WAKE_MS. A tracked
+ * channel needs no tick: its windows and a master's slots are re-posted from
+ * the completion chain, and each completion wakes the thread anyway.
  *
  * radiant_event_drain() is thread context only and is never re-entered, so it
  * never runs inside an radiant_ant_* call (radiant_ant_stack_reset() flushes instead). It runs
@@ -396,7 +408,10 @@ bool radiant_ant_provenance_radio_quiet(void)
 }
 #endif
 
-/* Given once per queued message (possibly from the radio ISR), and on each housekeeping timeout. */
+/* The event thread's doorbell: given once per queued message (possibly from
+ * the radio ISR), per scheduler completion, per frame deferred to the
+ * security pump, and by a host call that needs an earlier wake. Its timeout
+ * is api_wait_locked()'s. */
 static K_SEM_DEFINE(api_event_sem, 0, 1);
 
 /* Created in radiant_ant_init(), not K_THREAD_DEFINE: the drain calls
@@ -404,8 +419,19 @@ static K_SEM_DEFINE(api_event_sem, 0, 1);
 K_THREAD_STACK_DEFINE(api_event_stack, API_EVENT_STACK_SIZE);
 static struct k_thread api_event_thread_data;
 
+#if defined(CONFIG_ZTEST)
+/* The fake radio clock stands still while a test sleeps, so a wait computed
+ * from a radio deadline never runs out there; a test that sleeps to let
+ * housekeeping run rings the doorbell instead. */
+void radiant_ant_test_kick(void)
+{
+	k_sem_give(&api_event_sem);
+}
+#endif
+
 static void api_event_thread(void *a, void *b, void *c);
 static void api_pump_locked(void);
+static void api_pump_kick_locked(void);
 static void api_ack_pending_lost_track(uint8_t ch);
 static bool api_search_release_carrier(uint8_t ch, bool *released);
 
@@ -1766,15 +1792,26 @@ static void api_search_acquired(uint8_t channel,
 				 r->frame.payload_len, seq, last, prox_dbm);
 	}
 
+	/*
+	 * A frame held for the security pump posted nothing above, so no
+	 * message rang the doorbell: ring it here, or the frame waits for the
+	 * chunk's done (a scan's chunks are kept on DENIED and wake nobody) or
+	 * for a tick the thread may no longer be taking. Constant-false
+	 * without CONFIG_RADIANT_SEC, where post is never cleared.
+	 */
+	bool wake = !post;
+
 	/* ACQUIRE leaves the search; a scan stays SEARCHING, so radiant_search_end() is skipped. */
 	if (radiant_channel_state_get(channel) == RADIANT_CH_STATE_TRACKING) {
 		(void)radiant_search_end(&api_search, channel);
 		/* The carrier left the search: the pump may end the sweep chunk
-		 * (api_search_cut_locked()). A frame held for the security pump
-		 * posted nothing above, so wake the thread here too. */
+		 * (api_search_cut_locked()), and posts the first tracked window. */
 		if (api_search_slot == channel) {
-			radiant_event_wakeup();
+			wake = true;
 		}
+	}
+	if (wake) {
+		radiant_event_wakeup();
 	}
 
 	/* After radiant_search_end(), for the reason the held command below
@@ -2338,8 +2375,11 @@ static void api_post_master_tx(uint8_t ch)
 	 * scheduler refuses it, the MISSED terminal advances one period, and a
 	 * secured master is re-posted only by the next pump, so the master
 	 * caught up one period per pump and stayed silent meanwhile. Skip the
-	 * slots that have passed here instead. The pump runs at least every
-	 * RADIANT_API_HOUSEKEEP_MS, so this is one or two periods at most.
+	 * slots that have passed here instead. The completion of the slot
+	 * that went unsent wakes the event thread (api_sched_done()), and a
+	 * secured master left with nothing posted keeps that thread on the
+	 * RADIANT_API_HOUSEKEEP_MS tick (api_wait_locked()), so this is one or
+	 * two periods at most.
 	 *
 	 * Only when a slot may have gone by: sec_pay_valid is false when the
 	 * last post built nothing on a keyed channel (or the channel was not
@@ -3251,6 +3291,10 @@ static void api_sched_done(uint8_t ch, enum radiant_sched_done why, void *user)
 		 * A denied chunk gives zero dwell, but a channel's ACQUIRE deadline keeps
 		 * running, so each denial extends it by one housekeeping interval. The
 		 * deadline that fires is the channel layer's (radiant_channel_tick()).
+		 * The credit is still the tick: a SEARCHING channel keeps the event
+		 * thread on the RADIANT_API_HOUSEKEEP_MS wait (api_wait_locked()),
+		 * since the sweep's chunks come only from the pump, so one interval
+		 * is still what a refused attempt costs in wall clock.
 		 */
 		if (why == RADIANT_SCHED_DONE_DENIED) {
 			radiant_search_note_denied(&api_search,
@@ -3561,9 +3605,157 @@ static void api_watchdogs_locked(radiant_time_t now)
 	}
 }
 
-static void api_housekeep(void)
+/*
+ * How the event thread waits once a pass is done (battery plan, Stream A).
+ *
+ * TICK, RADIANT_API_HOUSEKEEP_MS, only where that interval is the recovery
+ * path: a channel SEARCHING (the sweep's chunks and the search timeout come
+ * only from the pump) or CLOSING (a lost terminal is reclaimed by the
+ * scheduler's ARMED_STALE pass); a request waiting with nothing armed
+ * (EBUSY/ESTATE/a kept EDENIED, radiant_sched_recheck_at() == 0); a TRACKING
+ * channel the pump owes a post it could not make (refused, or a secured
+ * master's withheld slot); a network-0 key waiting for the sweep; a transfer
+ * busy with nothing armed and not yet seen by its watchdog.
+ *
+ * DEADLINE otherwise, the earliest of: a held slave command's ack_deadline,
+ * a wedged transfer's xfer_stuck_since and an abandoned inbound burst's
+ * in_last plus RADIANT_API_XFER_WATCHDOG_MS, an open pairing window's
+ * expiry, and the scheduler's own bound for the armed operation. That last
+ * one is what a tracked channel waits on: the operation's completion wakes
+ * the thread first, so the deadline only ever fires for a lost terminal.
+ *
+ * IDLE, CONFIG_RADIANT_API_IDLE_WAKE_MS, when none of those exist.
+ *
+ * A wait that ends early costs one pass that finds nothing due. A wait that
+ * ends late is a stall, so everything that creates timed work after this ran
+ * must wake the thread: the radio side does (a message, every completion, a
+ * deferred frame), and the host side rings (api_pump_kick_locked()) or asks
+ * (radiant_ant_kick_locked()).
+ *
+ * Not here: the security pump's deferred-RX queue (every deferral is
+ * followed by a give, from the window's completion or from
+ * api_search_acquired(), and each wake pumps it empty), and the search
+ * seen-cache expiry (each reader checks an entry's age, so the wipe in
+ * radiant_search_tick() is housekeeping only; the idle bound runs it).
+ *
+ * Under api_lock. `until` is a radio-clock instant.
+ */
+enum api_wait {
+	API_WAIT_TICK = 0,
+	API_WAIT_DEADLINE,
+	API_WAIT_IDLE,
+};
+
+/* The radio instant the event thread's present wait ends at. Under api_lock. */
+static radiant_time_t api_wake_at = RADIANT_TIME_NEVER;
+#if defined(CONFIG_ZTEST)
+static enum api_wait api_wait_last;
+#endif
+
+static enum api_wait api_wait_locked(radiant_time_t now, radiant_time_t *until)
+{
+	const radiant_time_t limit =
+		(radiant_time_t)RADIANT_API_XFER_WATCHDOG_MS * 1000u;
+	const radiant_time_t idle =
+		now + (radiant_time_t)CONFIG_RADIANT_API_IDLE_WAKE_MS * 1000u;
+	radiant_time_t at = radiant_sched_recheck_at();
+
+	if (api_search_reinit_pending || at <= now) {
+		goto tick;
+	}
+	for (uint8_t ch = 0u; ch < API_CHANNELS; ch++) {
+		const struct api_chan     *c = &api_ch[ch];
+		enum radiant_channel_state st = radiant_channel_state_get(ch);
+
+		if (st == RADIANT_CH_STATE_SEARCHING ||
+		    st == RADIANT_CH_STATE_CLOSING) {
+			goto tick;
+		}
+		if (!radiant_sched_pending(ch)) {
+			/* What api_pump_locked() would post. */
+			if (st == RADIANT_CH_STATE_TRACKING &&
+			    radiant_transfer_is_idle(&api_xfer[ch])) {
+				goto tick;
+			}
+			if (api_xfer_awaits_radio(ch)) {
+				if (!c->xfer_stuck_valid) {
+					goto tick;
+				}
+				if (c->xfer_stuck_since + limit < at) {
+					at = c->xfer_stuck_since + limit;
+				}
+			}
+		}
+		if (c->ack_pending && c->ack_deadline < at) {
+			at = c->ack_deadline;
+		}
+		/* As api_watchdogs_locked(): only an idle engine's. */
+		if (c->in_pkts != 0u && c->in_last_valid &&
+		    radiant_transfer_is_idle(&api_xfer[ch]) &&
+		    c->in_last + limit < at) {
+			at = c->in_last + limit;
+		}
+	}
+#if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
+	{
+		uint32_t ms;
+
+		if (radiant_sec_pair_next_expiry(&ms)) {
+			int32_t left = (int32_t)(ms - k_uptime_get_32());
+
+			/* +1 ms: the kernel's millisecond must have passed. */
+			left = (left > 0) ? left + 1 : 1;
+			if (now + (radiant_time_t)left * 1000u < at) {
+				at = now + (radiant_time_t)left * 1000u;
+			}
+		}
+	}
+#endif
+	if (at >= idle) {
+		*until = idle;
+		return API_WAIT_IDLE;
+	}
+	if (at > now) {
+		*until = at;
+		return API_WAIT_DEADLINE;
+	}
+	/* A deadline its handler has not cleared yet: the tick, never a spin. */
+tick:
+	*until = now + (radiant_time_t)RADIANT_API_HOUSEKEEP_MS * 1000u;
+	return API_WAIT_TICK;
+}
+
+void radiant_ant_kick_locked(void)
+{
+	radiant_time_t until;
+
+	(void)api_wait_locked(radiant_radio_now(), &until);
+	if (until < api_wake_at) {
+		api_wake_at = until;
+		k_sem_give(&api_event_sem);
+	}
+}
+
+/*
+ * A host entry point's scheduling pass, and the doorbell: open, close, a
+ * network key, acknowledged data, a burst block and the 0xF1/0xF2 take-back
+ * are rare, so the thread runs a pass at once rather than computing whether
+ * it must. The per-slot broadcast write asks first (radiant_ant_kick_locked()).
+ * Not inlined, so the security adapter's callers stay one call each against
+ * the security text budget.
+ */
+static __noinline void api_pump_kick_locked(void)
+{
+	api_pump_locked();
+	k_sem_give(&api_event_sem);
+}
+
+/* One housekeeping pass. Returns how long the event thread then sleeps, and
+ * in *mode why. */
+static k_timeout_t api_housekeep(enum api_wait *mode)
 {
 	radiant_time_t now;
+	radiant_time_t until;
 
 	k_mutex_lock(&api_lock, K_FOREVER);
 	now = radiant_radio_now();
@@ -3693,8 +3885,33 @@ static void api_housekeep(void)
 	}
 #endif /* API_CRC_LOG */
 
+	*mode = api_wait_locked(now, &until);
+	api_wake_at = until;
+#if defined(CONFIG_ZTEST)
+	api_wait_last = *mode;
+#endif
 	k_mutex_unlock(&api_lock);
+
+	/* From this pass's now, so the wait never ends before `until`. */
+	return K_USEC((int64_t)(until - now));
 }
+
+#if defined(CONFIG_ZTEST)
+int radiant_ant_test_wait(uint64_t *until)
+{
+	int mode;
+
+	k_mutex_lock(&api_lock, K_FOREVER);
+	mode = (int)api_wait_last;
+	*until = api_wake_at;
+	k_mutex_unlock(&api_lock);
+	return mode;
+}
+BUILD_ASSERT((int)API_WAIT_TICK == RADIANT_ANT_TEST_WAIT_TICK &&
+	     (int)API_WAIT_DEADLINE == RADIANT_ANT_TEST_WAIT_DEADLINE &&
+	     (int)API_WAIT_IDLE == RADIANT_ANT_TEST_WAIT_IDLE,
+	     "the test view of the event thread's wait drifted");
+#endif
 
 static void api_event_thread(void *a, void *b, void *c)
 {
@@ -3702,11 +3919,23 @@ static void api_event_thread(void *a, void *b, void *c)
 	(void)b;
 	(void)c;
 
+	k_timeout_t   wait = K_MSEC(RADIANT_API_HOUSEKEEP_MS);
+	enum api_wait mode = API_WAIT_TICK;
+
 	for (;;) {
 		uint32_t n;
 
-		/* The timeout drives housekeeping: radiant_sched.c has no timer of its own. */
-		(void)k_sem_take(&api_event_sem, K_MSEC(RADIANT_API_HOUSEKEEP_MS));
+		/* The doorbell, or the wait api_wait_locked() chose: radiant_sched.c
+		 * has no timer of its own. */
+		if (k_sem_take(&api_event_sem, wait) == 0) {
+			api_stats.wakes_event++;
+		} else if (mode == API_WAIT_TICK) {
+			api_stats.wakes_tick++;
+		} else if (mode == API_WAIT_DEADLINE) {
+			api_stats.wakes_deadline++;
+		} else {
+			api_stats.wakes_idle++;
+		}
 
 		/* RX crypto runs under api_lock before the drain, so packets are in
 		 * the ring when the drain delivers them. The lock keeps unassign from
@@ -3725,7 +3954,7 @@ static void api_event_thread(void *a, void *b, void *c)
 			api_stats.delivered += n;
 		}
 
-		api_housekeep();
+		wait = api_housekeep(&mode);
 	}
 }
 
@@ -3771,6 +4000,8 @@ static void api_reset_state(void)
 
 	api_search_slot = RADIANT_SCHED_CH_NONE;
 	api_search_reinit_pending = false;
+	/* Unknown until the thread's next pass: the next kick rings. */
+	api_wake_at = RADIANT_TIME_NEVER;
 }
 
 radiant_ant_err_t radiant_ant_init(void)
@@ -4101,7 +4332,7 @@ radiant_ant_err_t radiant_ant_channel_open_with_offset(uint8_t channel, uint16_t
 				"data and burst unavailable",
 				(unsigned int)channel, trc);
 		}
-		api_pump_locked();
+		api_pump_kick_locked();
 	}
 	k_mutex_unlock(&api_lock);
 
@@ -4176,7 +4407,7 @@ radiant_ant_err_t radiant_ant_channel_close(uint8_t channel)
 		(void)radiant_channel_on_terminal(op, RADIANT_RADIO_STATUS_ABORTED,
 					      radiant_radio_now());
 
-		api_pump_locked();
+		api_pump_kick_locked();
 
 #if defined(CONFIG_RADIANT_CRC_REPAIR)
 		/* CRC-repair counters at close, so the last seconds before a close
@@ -4464,7 +4695,7 @@ radiant_ant_err_t radiant_ant_network_address_set(uint8_t network, const uint8_t
 			(void)radiant_search_init(&api_search, &scfg,
 					      &api_search_cbs, NULL);
 			api_search_reinit_pending = false;
-			api_pump_locked();
+			api_pump_kick_locked();
 		} else {
 			api_search_reinit_pending = true;
 		}
@@ -4624,7 +4855,10 @@ radiant_ant_err_t radiant_ant_broadcast_message_tx(uint8_t channel, uint8_t size
 	api_ch[channel].last_tx_newer = false;
 	radiant_event_crit_exit(key);
 
+	/* Once per slot on a master: wake the thread only if this pass left it
+	 * something sooner than what it sleeps on (a refused post). */
 	api_pump_locked();
+	radiant_ant_kick_locked();
 	k_mutex_unlock(&api_lock);
 
 	return (radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR;
@@ -4799,7 +5033,7 @@ __attribute__((cold)) int radiant_ant_sec_policy_set(uint8_t ch, uint8_t switche
 #if defined(CONFIG_ZTEST)
 		radiant_ant_test_take_back_seam(ch);
 #endif
-		api_pump_locked();
+		api_pump_kick_locked();
 	}
 	api_sec_policy = POLICY_IDLE;
 	return rc;
@@ -4841,7 +5075,7 @@ __attribute__((cold)) int radiant_ant_sec_key_replace(uint8_t ch, const uint8_t 
 #if defined(CONFIG_ZTEST)
 		radiant_ant_test_take_back_seam(ch);
 #endif
-		api_pump_locked();
+		api_pump_kick_locked();
 	}
 	api_sec_policy = POLICY_IDLE;
 	return rc;
@@ -4900,6 +5134,9 @@ radiant_ant_err_t radiant_ant_acknowledge_message_tx(uint8_t channel, uint8_t si
 		api_ch[channel].ack_deadline = radiant_radio_now() + wait;
 		api_ch[channel].ack_pending = true;
 		radiant_event_crit_exit(key);
+		/* Nothing is posted (the next master frame sends it), but its
+		 * expiry is a deadline the event thread must now wake for. */
+		k_sem_give(&api_event_sem);
 		k_mutex_unlock(&api_lock);
 		return (radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR;
 	}
@@ -4911,7 +5148,7 @@ radiant_ant_err_t radiant_ant_acknowledge_message_tx(uint8_t channel, uint8_t si
 	radiant_event_crit_exit(key);
 	err = api_xfer_err(rc);
 	if (rc == RADIANT_TRANSFER_OK) {
-		api_pump_locked();
+		api_pump_kick_locked();
 	}
 	k_mutex_unlock(&api_lock);
 
@@ -4980,7 +5217,7 @@ radiant_ant_err_t radiant_ant_burst_tx(uint8_t channel, uint16_t size, uint8_t *
 	radiant_event_crit_exit(key);
 	err = api_xfer_err(rc);
 	if (rc == RADIANT_TRANSFER_OK) {
-		api_pump_locked();
+		api_pump_kick_locked();
 	}
 	k_mutex_unlock(&api_lock);
 

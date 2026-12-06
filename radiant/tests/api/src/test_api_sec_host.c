@@ -34,6 +34,7 @@
 #include <radiant/radiant_ant.h>
 #include <radiant/radiant_wire.h>
 #include "radiant_ant_priv.h"
+#include "radiant_ant_internal.h"
 
 #include <radiant/radiant_channel.h>
 #include <radiant/radiant_event.h>
@@ -2374,6 +2375,50 @@ ZTEST(api, test_sec_host_a_released_scan_frame_keeps_its_sender_id)
 }
 
 /*
+ * A frame the policy guard holds on a background scan rings the event
+ * thread's doorbell (battery plan, Stream A). A scan never leaves its search,
+ * so before, nothing did: the held frame waited for the chunk's done or the
+ * 50 ms tick. The thread runs a pass first, so its tick is a whole interval
+ * away when the frame lands, and the sleep after it is far shorter.
+ */
+ZTEST(api, test_sec_host_a_frame_held_on_a_scan_is_delivered_without_a_tick)
+{
+	const struct radiant_api_stats *st = radiant_api_stats_get();
+	radiant_time_t                  t;
+	uint32_t                        from;
+	uint32_t                        ticks;
+	bool                            seen = false;
+
+	acq_scan_setup(RADIANT_SEC_SW_CONF);
+	t = acq_search_t();
+	(void)acq_air_genuine(t, 1u);
+
+	radiant_ant_test_kick();
+	k_sleep(K_MSEC(1));
+	from = api_msglog_count();
+	ticks = st->wakes_tick;
+
+	fake_radio_advance_past_frame(t);
+	k_sleep(K_MSEC(1));
+
+	for (uint32_t k = from; k < api_msglog_count(); k++) {
+		uint8_t        id;
+		uint8_t        len;
+		const uint8_t *d = api_msglog_get(k, &id, &len);
+
+		if (id == (uint8_t)RADIANT_WIRE_MESG_BROADCAST_DATA_ID &&
+		    d[0] == VD_RX_CH && d[1] == VD_PAGE) {
+			seen = true;
+		}
+	}
+	zassert_equal(ticks, st->wakes_tick, "setup: a tick ran meanwhile");
+	zassert_true(seen, "a held scan frame waited for a tick or a chunk end");
+	acq_done();
+
+	api_assert_no_viol();
+}
+
+/*
  * A page radiant_sec_deliver() posts on VD_RX_CH at t_sync `t`, as the pump
  * would, under lib config with the device ID and RSSI. Returns the posted
  * BROADCAST_DATA (page 0x51), or NULL. *len gets its length.
@@ -3390,6 +3435,56 @@ ZTEST(api, test_sec_host_pairing_runs_on_the_bridge_stack)
 	(void)f5(PEER_CH, RADIANT_WIRE_RADIANT_PAIR_LEAVE, NULL, 0u, reply, &rlen);
 	(void)radiant_ant_channel_unassign(PEER_CH);
 	host_done();
+
+	api_assert_no_viol();
+}
+
+/*
+ * An open pairing window holds a scalar, a PRK or a nonce, and
+ * radiant_sec_pair_service() wipes it eagerly at expiry. With nothing open
+ * the event thread has no tick to run it on (battery plan, Stream A), so the
+ * window's expiry is a deadline of its own. The pairing clock is the kernel
+ * uptime, which does run while the test sleeps.
+ */
+ZTEST(api, test_sec_host_a_pairing_window_expires_with_nothing_open)
+{
+	static const uint8_t one_s = 1u;
+	const struct radiant_api_stats *st = radiant_api_stats_get();
+	uint8_t  reply[2 + RADIANT_SEC_X25519_BYTES];
+	uint8_t  rlen = 0u;
+	uint64_t until = 0u;
+	uint32_t ms = 0u;
+	uint32_t deadlines;
+	uint32_t ticks;
+	bool     open;
+
+	radiant_ant_test_kick();
+	k_sleep(K_MSEC(1));
+	zassert_equal(RADIANT_ANT_TEST_WAIT_IDLE, radiant_ant_test_wait(&until),
+		      "setup: a reset stack is not idle");
+
+	zassert_ok(f5(HOST_CH, RADIANT_WIRE_RADIANT_PAIR_ENTER, &one_s, 1u, reply,
+		      &rlen));
+	k_sleep(K_MSEC(1));
+	zassert_equal(RADIANT_ANT_TEST_WAIT_DEADLINE, radiant_ant_test_wait(&until),
+		      "an open pairing window left the thread on the idle wait");
+	zassert_true(until <= radiant_radio_now() + 1002000u,
+		     "the wake is %u ms out for a 1 s window",
+		     (unsigned int)((until - radiant_radio_now()) / 1000u));
+
+	deadlines = st->wakes_deadline;
+	ticks = st->wakes_tick;
+	k_sleep(K_MSEC(1100));
+
+	k_mutex_lock(&api_lock, K_FOREVER);
+	open = radiant_sec_pair_next_expiry(&ms);
+	k_mutex_unlock(&api_lock);
+	zassert_false(open, "the expired window's secrets were never wiped");
+	zassert_true(st->wakes_deadline > deadlines,
+		     "the wipe did not run on the window's deadline");
+	zassert_equal(ticks, st->wakes_tick, "the thread ticked with nothing open");
+	zassert_equal(RADIANT_ANT_TEST_WAIT_IDLE, radiant_ant_test_wait(&until),
+		      "the thread did not return to the idle wait");
 
 	api_assert_no_viol();
 }

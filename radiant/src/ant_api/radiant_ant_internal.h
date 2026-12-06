@@ -36,7 +36,8 @@ extern "C" {
 #endif
 
 /*
- * How often the event thread wakes when nothing has posted an event.
+ * How often the event thread wakes, with nothing posted, while it has
+ * recovery work only a pass can do.
  *
  * radiant_sched.c arms for absolute instants only, so a request that lost an
  * arm race (RADIANT_RADIO_EBUSY/ESTATE) has nothing scheduled to retry it;
@@ -45,6 +46,13 @@ extern "C" {
  * shortest schedulable period (8.3 ms floor, 249.7 ms real ANT+ slot), so a
  * stalled request waits at most one of these. Recovery interval, not a
  * scheduling tick.
+ *
+ * Only while it is needed (battery plan, Stream A): a channel searching or
+ * closing, a request the scheduler holds unarmed (radiant_sched_recheck_at()),
+ * or a post the pump owes and could not make. Otherwise the thread sleeps to
+ * the next deadline, or CONFIG_RADIANT_API_IDLE_WAKE_MS with none: a tracked
+ * channel's windows and slots are re-posted from the completion chain, and
+ * every completion wakes the thread. See api_wait_locked() in radiant_ant.c.
  */
 #define RADIANT_API_HOUSEKEEP_MS 50u
 
@@ -85,7 +93,7 @@ extern "C" {
 struct radiant_api_stats {
 	uint32_t drains;          /* radiant_event_drain() calls that delivered */
 	uint32_t delivered;       /* messages handed to radiant_ant_on_message() */
-	uint32_t housekeeps;      /* thread wakes that ran the tick trio */
+	uint32_t housekeeps;      /* event-thread passes (one per wake) */
 	uint32_t pumps;           /* scheduling passes posted from thread ctx */
 	uint32_t rx_posted;       /* received data messages queued for the host */
 	uint32_t rx_dropped;      /* received frames the event queue refused */
@@ -221,6 +229,20 @@ struct radiant_api_stats {
 	uint32_t slave_bcast_sent;
 	/* Inbound bursts reported to the host as EVENT_TRANSFER_RX_FAILED. */
 	uint32_t rx_bursts_failed;
+	/*
+	 * Event-thread wakes by reason. The sum is the thread's wake count, and
+	 * each one runs a housekeeping pass (housekeeps). event: the semaphore
+	 * (a message, a completion, a deferred frame, a host call's kick). The
+	 * rest are waits that ran out, by the mode api_wait_locked() chose:
+	 * tick (50 ms recovery), deadline, idle (CONFIG_RADIANT_API_IDLE_WAKE_MS).
+	 * On a healthy tracked link only event moves: a deadline wake means a
+	 * deadline really fell due (a held command, a watchdog, a lost terminal),
+	 * and tick should be zero with nothing searching.
+	 */
+	uint32_t wakes_event;
+	uint32_t wakes_tick;
+	uint32_t wakes_deadline;
+	uint32_t wakes_idle;
 };
 
 const struct radiant_api_stats *radiant_api_stats_get(void);

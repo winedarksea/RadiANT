@@ -2831,6 +2831,44 @@ ZTEST(radiant_sched, test_an_operation_that_never_terminates_is_reclaimed)
 	finish();
 }
 
+/*
+ * radiant_sched_recheck_at(), which the ANT API's event thread sleeps on
+ * (battery plan, Stream A): NEVER with nothing pending; 0 while a refused
+ * request waits with nothing armed, which only a tick retries; with an
+ * operation armed, the instant just past the stale bound the reclaim above
+ * tests, since the terminal runs the next pass before that.
+ */
+ZTEST(radiant_sched, test_recheck_at_says_when_only_a_tick_can_help)
+{
+	radiant_time_t               t0;
+	const struct fake_radio_arm *a;
+
+	bring_up();
+	zassert_equal(RADIANT_TIME_NEVER, radiant_sched_recheck_at(),
+		      "nothing pending, and a pass is still wanted");
+
+	t0 = radiant_radio_now();
+	fake_radio_force_next_arm(RADIANT_RADIO_EBUSY);
+	post_track(0u, t0 + 10000u, t0 + 10200u);
+	zassert_ok(radiant_sched_tick());
+	zassert_true(radiant_sched_pending(0u), "setup: the refused request was dropped");
+	zassert_equal(0u, radiant_sched_recheck_at(),
+		      "a request refused EBUSY waits for a tick, unannounced");
+
+	zassert_ok(radiant_sched_tick());
+	a = fake_radio_last_arm();
+	zassert_not_null(a, NULL);
+	zassert_false(a->terminated, "setup: the retry did not arm");
+	zassert_equal(a->t_close + RADIANT_SCHED_ARMED_STALE_US + 1u,
+		      radiant_sched_recheck_at(),
+		      "an armed window's recheck is not its stale bound");
+
+	fake_radio_advance_past_close(t0 + 10200u);
+	zassert_equal(RADIANT_TIME_NEVER, radiant_sched_recheck_at(),
+		      "a completed window left a recheck behind");
+	finish();
+}
+
 /* A backend reporting it could not complete an operation ends the request
  * rather than leaving it in flight forever - a scheduler with no case for
  * RADIANT_RADIO_STATUS_FAILED would hold the channel in flight and never
