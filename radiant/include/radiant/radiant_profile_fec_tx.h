@@ -558,7 +558,7 @@ struct radiant_profile_fec_tx_cfg {
  * The provenance slot-3 seam (radiant_profile_fec_tx_set_ext())
  * ---------------------------------------------------------------------------
  *
- * docs/radiant-security.md 12.3.11, F1 to F5, enforced here and never trusted
+ * docs/radiant-provenance-spec.md 12.3.11, F1 to F5, enforced here and never trusted
  * to the client. Compiled only with CONFIG_RADIANT_SEC_PROVENANCE; with no
  * client attached the master transmits exactly what it does without the
  * symbol.

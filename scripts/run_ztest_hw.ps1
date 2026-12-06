@@ -89,7 +89,7 @@ param(
     [string]$Device     = 'nRF5340_xxAA_APP',
     [string]$NcsVersion = 'v3.4.0',
     [string]$BuildDir   = '',
-    # How long to listen for the run to finish. docs/radiant-security.md
+    # How long to listen for the run to finish. docs/radiant-security-compat.md
     # section 11.3's epoch-recovery cost table (50/1 000/65 536 CMAC ops) is
     # exercised by test_sec_compat_attest.c and costs about 45 s on the
     # software AES backend, so the application takes under a minute total.

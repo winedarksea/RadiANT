@@ -2,7 +2,7 @@
 /*
  * node_clock.h - a power node's device clock, in counts of 1/32768 s.
  *
- * docs/radiant-security.md 12.1.8: a device keeps ONE clock. Its measurement
+ * docs/radiant-provenance-spec.md 12.1.8: a device keeps ONE clock. Its measurement
  * updates are timed on it (the energy accumulator's dt,
  * radiant_profile_energy.h) and its 64 Hz counter C64 is divided from it, so
  * the energy and the tick grid can never drift apart. This is that clock for

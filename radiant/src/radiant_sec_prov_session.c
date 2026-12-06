@@ -3,7 +3,7 @@
  * radiant_sec_prov_session.c - device provenance's session layer. See
  * radiant_sec_prov_session.h.
  *
- * Provenance: docs/radiant-security.md section 12 (12.1.7-12.1.11,
+ * Provenance: docs/radiant-provenance-spec.md section 12 (12.1.7-12.1.11,
  * 12.3.6-12.3.8 and the rulings written into them) and
  * docs/decisions.md#adr-0026; NIST SP 800-38B
  * (AES-CMAC, through radiant_sec_cmac() inside the core's MAC builders).

@@ -79,7 +79,7 @@ and the share of commands that get an ACK on the air.
 nRF54L15 and nRF52840), off in `instrument.conf`, and off with
 `-Dtrainer_EXTRA_CONF_FILE=no_provenance.conf`. It serves on the `0x0B`
 channel; the FE-C channel stays byte-identical to a provenance-off build
-(`docs/radiant-security.md` 12.3.9). The trainer signs class 1, source 2
+(`docs/radiant-provenance-spec.md` 12.3.9). The trainer signs class 1, source 2
 (modelled), reported-power kind 2 fixed at boot (it reports the ERG setpoint),
 and vouch bit 0 ("simulated source") as a floor nothing can clear, so a
 competition-mode verifier refuses its sessions: it is a bench device.

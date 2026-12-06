@@ -127,7 +127,7 @@ DEFAULT_JITTER_FACTOR = 0.5      # of one channel period, on the stddev
 
 
 # ── The four things a receiver can say about a compat stream ────────────────
-# docs/radiant-security.md section 11.4:
+# docs/radiant-security-compat.md section 11.4:
 #
 #   CLEAR       no key here. Not "unprotected" - a receiver holding no key has
 #               no opinion, and CLEAR must keep meaning exactly that.
@@ -210,7 +210,7 @@ def resolve_low(expected: int, low: int, span: int) -> int:
 
 
 class CompatVerifier:
-    """The receiver half of docs/radiant-security.md section 11.4.
+    """The receiver half of docs/radiant-security-compat.md section 11.4.
 
     Holds a key and answers "is this stream from the holder of it, now". Fed
     every payload the channel delivers, because Tier II's window is N

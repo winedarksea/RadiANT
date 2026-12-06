@@ -62,7 +62,7 @@ extern "C" {
  * radiant_node_ident.c. */
 #define RADIANT_NODE_NVM_KEY_FMT   "fmt"
 
-/* Device provenance (docs/radiant-security.md 12.1.8 "Boot check"), present
+/* Device provenance (docs/radiant-provenance-spec.md 12.1.8 "Boot check"), present
  * only with CONFIG_RADIANT_SEC_PROVENANCE, in both backends' record tables:
  * the device private key (32 bytes, big-endian scalar, written once at first
  * boot), the device certificate (120 bytes, written by an explicit

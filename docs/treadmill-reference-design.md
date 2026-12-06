@@ -98,7 +98,7 @@ west flash
 ### Device provenance (opt-in)
 
 The treadmill signs belt distance as provenance class 3 (time and distance,
-`docs/radiant-security.md` section 12) when built with `provision.conf`. It is
+`docs/radiant-provenance-spec.md` section 12) when built with `provision.conf`. It is
 **opt-in**: no preset turns it on.
 
 - **FE-C only.** A provenance manifest's sibling field can name only a `0x0B`

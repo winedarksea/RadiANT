@@ -219,7 +219,7 @@ sw3 console reset.
 
 **On by default in every preset with the simulated source**, ANT-only and
 dual alike, on nRF54L15 and nRF52840 (ADR 0026, provisional). Off:
-`no_provenance.conf`. Normative text: `docs/radiant-security.md` section 12;
+`no_provenance.conf`. Normative text: `docs/radiant-provenance-spec.md` section 12;
 the manufacturer's steps: [`provenance-manufacturer-guide.md`](provenance-manufacturer-guide.md).
 
 - **What it serves.** Provenance on the FE-C channel through the slot-3 seam

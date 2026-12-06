@@ -98,7 +98,7 @@ choice TRAINER_PROVENANCE_SERVE
 	default TRAINER_PROVENANCE_SERVE_POWER if TRAINER_POWER_CHANNEL
 	default TRAINER_PROVENANCE_SERVE_FEC
 	help
-	  Which channel carries provenance (docs/radiant-security.md 12.3.9,
+	  Which channel carries provenance (docs/radiant-provenance-spec.md 12.3.9,
 	  12.3.11, 12.3.12). The other channel carries no provenance page,
 	  takes no request intercept and stays byte-identical to the same
 	  device with provenance off. Both stay built so either can be

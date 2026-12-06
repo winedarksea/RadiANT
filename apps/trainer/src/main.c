@@ -43,7 +43,7 @@
  * default (Kconfig TRAINER_PROVENANCE_SERVE).
  *
  * DEVICE PROVENANCE (CONFIG_RADIANT_SEC_PROVENANCE, on by default here;
- * instrument.conf turns it off; docs/radiant-security.md section 12): a
+ * instrument.conf turns it off; docs/radiant-provenance-spec.md section 12): a
  * simulated trainer, class 1, source "trainer internal, modelled", and
  * negative (vouch bit 0, simulated: 12.1.4). Once the node port is ACTIVE
  * (a certificate provisioned with `prov cert`) the trainer serves on
@@ -115,7 +115,7 @@ static struct trainer_model model;
 static struct radiant_profile_fec_tx fec;
 
 /*
- * The device's one energy accumulator (docs/radiant-security.md 12.1.8).
+ * The device's one energy accumulator (docs/radiant-provenance-spec.md 12.1.8).
  * Written by the model tick on the system workqueue only (with the 0x0B
  * channel, only under pw_lock); read there (page 25, page 0x10) and, under the
  * scheduler lock, by the shell's status print.
@@ -428,7 +428,7 @@ static void pwr_calibration_request(const uint8_t *body)
 	if (radiant_profile_power_cal_request(&pw) == 0) {
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 		if (cal_id == RADIANT_PROFILE_POWER_CAL_MANUAL_ZERO) {
-			/* A triggered calibration (docs/radiant-security.md
+			/* A triggered calibration (docs/radiant-provenance-spec.md
 			 * 12.1.8, epoch rule 2): the settings latch (point 4)
 			 * runs first, then method 3 (manual zero), calibration
 			 * state bit 5 (requested over the air, by an
@@ -624,7 +624,7 @@ static int ant_master_start(uint8_t channel, uint16_t devnum, uint8_t device_typ
 }
 
 /*
- * THE MEASUREMENT UPDATE (docs/radiant-security.md 12.1.8): the one place
+ * THE MEASUREMENT UPDATE (docs/radiant-provenance-spec.md 12.1.8): the one place
  * this device credits energy. The tick measures the time since the last one
  * on the device clock - the work item runs late by its own duration and by
  * any queue delay, and a nominal 250 ms would read low - advances the model
@@ -721,7 +721,7 @@ static void ident_boot_fn(void *arg)
 }
 
 /*
- * The simulated trainer's measurement side (docs/radiant-security.md 12.1.4,
+ * The simulated trainer's measurement side (docs/radiant-provenance-spec.md 12.1.4,
  * 12.1.5): class 1; source 2, trainer internal, modelled (the power comes
  * from trainer_model.h's physics, not a strain gauge), fixed; vouch bit 0,
  * simulated, as a floor no change can clear (ruling R107), so every

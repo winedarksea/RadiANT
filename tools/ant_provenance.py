@@ -7,7 +7,7 @@
 
 This is the CODEC HALF of the reference provenance tool (provenance package
 1c). It encodes and decodes, with strict length and reserved-value checks,
-everything `docs/radiant-security.md` section 12 puts on a wire or under a
+everything `docs/radiant-provenance-spec.md` section 12 puts on a wire or under a
 signature or MAC, and the hashes, signatures, session keys and MACs built on
 them:
 

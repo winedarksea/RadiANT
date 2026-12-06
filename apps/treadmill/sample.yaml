@@ -107,7 +107,7 @@ tests:
       - treadmill_EXTRA_CONF_FILE=source_custom.conf
 
   # DEVICE PROVENANCE, the time and distance class (provision.conf;
-  # docs/radiant-security.md section 12, provenance package 9): FE-C only,
+  # docs/radiant-provenance-spec.md section 12, provenance package 9): FE-C only,
   # serving through the slot-3 seam, with the shell that provisions the
   # certificate. Both target SoCs, as release.yml's zero-cost job builds them
   # for the provenance treadmill size row. Its behaviour is tested on

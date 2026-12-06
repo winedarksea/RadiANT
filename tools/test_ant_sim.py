@@ -174,7 +174,7 @@ def analyse_attested(sensor, records, window=None, key: bytes = ROOT,
 class TestAttestedStream(unittest.TestCase):
     """The compat layer end to end: sim emits, verifier judges, no radio.
 
-    docs/radiant-security.md section 11. The verifier is told only the key,
+    docs/radiant-security-compat.md section 11. The verifier is told only the key,
     epoch and device number - not interval, schedule, or slot choice - so a
     pass means the two halves agree about bytes, not about intentions.
     """

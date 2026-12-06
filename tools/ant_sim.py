@@ -303,7 +303,7 @@ class Sensor:
 class CompatAttestation:
     """The RadiANT compat layer riding an ordinary ANT+ profile's slots.
 
-    docs/radiant-security.md section 11. Three things go on the air, none
+    docs/radiant-security-compat.md section 11. Three things go on the air, none
     touching a page any receiver already understands:
 
       * the capability beacon, one frame per 121-message cycle, riding the

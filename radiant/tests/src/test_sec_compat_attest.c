@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
  * Compat attestation, driven end to end inside one process: emit hooks,
- * receive path, verdicts, and epoch recovery of docs/radiant-security.md
+ * receive path, verdicts, and epoch recovery of docs/radiant-security-compat.md
  * sections 11.3 and 11.4.
  *
  * Channel 0 is the sensor, channel 1 the receiver (same 1:N shape as
@@ -1365,7 +1365,7 @@ static void recover_by_hint(uint32_t epoch, uint32_t staleness)
 	zassert_equal(epoch, found, "%u", found);
 	zassert_equal(RADIANT_SEC_COMPAT_PATH_FORWARD, path);
 
-	/* docs/radiant-security.md section 11.3's cost table: the search tries
+	/* docs/radiant-security-compat.md section 11.3's cost table: the search tries
 	 * `last_seen` itself first (the common case), so the op count is one
 	 * higher than the staleness. */
 	zassert_equal(staleness + 1u, ops,

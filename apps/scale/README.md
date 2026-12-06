@@ -67,4 +67,4 @@ python tools/ant_provenance_provision.py issue --device-pub <public-key> --seria
 Open the relay channel with `--chan 0x77:4250:5`. The relay exchanges an
 empty display profile with the scale and forwards provenance frames to the
 race server. The race server can fetch the certificate and a nonce-bound
-statement while the scale is awake. [Weigh-in and W/kg receipts](../../docs/radiant-security.md#1246-weigh-in-and-wkg-receipts)
+statement while the scale is awake. [Weigh-in and W/kg receipts](../../docs/radiant-provenance-spec.md#1246-weigh-in-and-wkg-receipts)

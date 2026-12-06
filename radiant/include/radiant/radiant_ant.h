@@ -1399,7 +1399,7 @@ void radiant_ant_health_note(enum radiant_ant_health_event e);
 
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 /*
- * Device provenance's locked port wrapper (docs/radiant-security.md 12;
+ * Device provenance's locked port wrapper (docs/radiant-provenance-spec.md 12;
  * radiant/src/node/radiant_node_provenance.c is its caller). Runs fn(arg) on
  * the calling thread with api_lock held, so the provenance core - which calls
  * radiant_sec_cmac() and radiant_sec_key_import(), whose shared AES key

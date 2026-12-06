@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Reference relay for verified race power and weigh-ins (docs/radiant-security.md 12.4.1
+"""Reference relay for verified race power and weigh-ins (docs/radiant-provenance-spec.md 12.4.1
 to 12.4.3; provenance package 4c-server).
 
     # the trainer's 0x0B channel carries provenance; its pages are also

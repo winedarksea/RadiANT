@@ -771,7 +771,7 @@ static int fec_slot3_reply(struct radiant_profile_fec_tx *tx, uint8_t *body,
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 /*
  * Slot 3 shared between page 71, the on-request page and the provenance
- * client: docs/radiant-security.md 12.3.11, F1 to F5. Called only for an
+ * client: docs/radiant-provenance-spec.md 12.3.11, F1 to F5. Called only for an
  * AVAILABLE slot 3 (group slot 3 of a group that is not the common-page group:
  * fec_claim() takes the common group's slot 3 for page 80 before the rotation
  * is asked), which is F1 by construction.

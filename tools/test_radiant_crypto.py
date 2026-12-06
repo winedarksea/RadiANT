@@ -336,7 +336,7 @@ class TestWindowArithmetic(unittest.TestCase):
 
 
 class TestCompatAttestation(unittest.TestCase):
-    """docs/radiant-security.md section 11.4 and ADR 0008, byte for byte.
+    """docs/radiant-security-compat.md section 11.4 and ADR 0008, byte for byte.
 
     Every literal here also appears in
     radiant/tests/src/test_sec_compat.c; neither side computes the
@@ -544,7 +544,7 @@ class TestCompatAttestation(unittest.TestCase):
 
 
 class TestCompatLocator(unittest.TestCase):
-    """docs/radiant-security.md section 11.5, the derived locator.
+    """docs/radiant-security-compat.md section 11.5, the derived locator.
 
     Every literal here also appears in
     radiant/tests/src/test_profile_private.c, under a channel keyed
@@ -664,7 +664,7 @@ class TestCompatLocator(unittest.TestCase):
 
 
 class TestCompatCommand(unittest.TestCase):
-    """The inbound command's tag - docs/radiant-security.md section 11.6.
+    """The inbound command's tag - docs/radiant-security-compat.md section 11.6.
 
     Mirrored by radiant/tests/src/test_profile_private.c, which builds
     a command with these bytes, asserts the node accepts it, then mutates

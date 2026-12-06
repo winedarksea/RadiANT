@@ -3,7 +3,7 @@
  * prov_shell.c - the `provenance` shell command for a node with device
  * provenance (apps/trainer, apps/power_meter, apps/treadmill's provision.conf).
  *
- * Provenance: docs/radiant-security.md section 12; the design's "Code
+ * Provenance: docs/radiant-provenance-spec.md section 12; the design's "Code
  * structure" row for apps/common/provenance_shell.c.
  *
  *   provenance status             state, serving, counters, epoch, last latch

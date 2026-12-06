@@ -74,7 +74,7 @@ target_sources(app PRIVATE
   ../../radiant/src/profiles/radiant_profile_fec_inbox.c
   ../../radiant/src/profiles/radiant_profile_fec_tx.c
   # The device's one energy accumulator: page 25's event count and
-  # accumulated power are copied from it (docs/radiant-security.md 12.1.8).
+  # accumulated power are copied from it (docs/radiant-provenance-spec.md 12.1.8).
   ../../radiant/src/profiles/radiant_profile_energy.c
 )
 
@@ -94,9 +94,9 @@ target_sources(app PRIVATE
   ../../radiant/src/node/radiant_node_nvm_settings.c
 )
 
-# Device provenance (on by default, apps/trainer/Kconfig; docs/radiant-
-# security.md section 12): the measurement side (settings record, epoch,
-# latch, manifest) in radiant/src/profiles, and the application glue and the
+# Device provenance (on by default, apps/trainer/Kconfig;
+# docs/radiant-provenance-spec.md section 12): the measurement side (settings
+# record, epoch, latch, manifest) in radiant/src/profiles, and the application glue and the
 # `provenance` shell command in apps/common. The core, the node port and the
 # PSA seam come from the radiant module itself. The glue names the Bicycle
 # Power client's type even on an FE-C-only trainer; nothing on FE-C calls into

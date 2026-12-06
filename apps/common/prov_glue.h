@@ -9,7 +9,7 @@
  * Bicycle Power's capped seam (radiant_profile_power_set_ext()) and FE-C's
  * slot-3 seam (radiant_profile_fec_tx_set_ext()).
  *
- * Provenance: docs/radiant-security.md section 12 (12.1.8 latch points 1 to
+ * Provenance: docs/radiant-provenance-spec.md section 12 (12.1.8 latch points 1 to
  * 4, 12.3.9 the request intercept, 12.3.11 and 12.3.12 the two carriages)
  * and docs/decisions.md#adr-0026.
  *

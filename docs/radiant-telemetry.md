@@ -101,7 +101,7 @@ in the descriptor from v1.
      on an ANT+ compatibility profile. This is extension axis 1 of
      `docs/decisions.md#adr-0005` — a receiver skips a page
      number it does not know — and the RadiANT compat security layer
-     (`docs/radiant-security.md` section 11) is the first user of it.
+     (`docs/radiant-security-compat.md` section 11) is the first user of it.
    - **No existing ANT+ page layout may be modified.** Not one byte, not one
      reserved bit, not one field's units, on any page any ANT+ profile document
      defines. This is the prohibition the clause exists for.

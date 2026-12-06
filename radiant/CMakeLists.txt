@@ -137,7 +137,7 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_RNG_ENTROPY src/radiant_sec_rng_
 # src/profiles/'s business; this authenticates bytes.
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_COMPAT src/radiant_sec_compat.c)
 
-# Device provenance (docs/radiant-security.md section 12), default n and in
+# Device provenance (docs/radiant-provenance-spec.md section 12), default n and in
 # no dongle image. The core is kernel-free and names no profile field, like
 # radiant_sec_compat.c; the PSA seam is the second file here that includes a
 # PSA header; the node port is compiled by the module rather than listed by

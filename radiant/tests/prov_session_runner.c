@@ -3,7 +3,7 @@
  * prov_session_runner.c - the differential session vectors against the C
  * device. See prov_session_runner.h.
  *
- * Provenance: docs/radiant-security.md section 12 through the reference
+ * Provenance: docs/radiant-provenance-spec.md section 12 through the reference
  * device's record (prov_session_vectors.h, tools/gen_prov_session_c_vectors.py).
  *
  * WHAT IS UNDER TEST. The C device end to end below the application: the

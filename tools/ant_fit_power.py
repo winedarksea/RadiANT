@@ -6,7 +6,7 @@
 A bench tool only (provenance Milestone 1): it shows how a real activity file,
 such as a saved Zwift or head-unit ride, compares with a device trace. It
 issues **no verdict**. Nothing in the race server reads it, and a file is never
-evidence of origin (docs/radiant-security.md 12.2.7).
+evidence of origin (docs/radiant-provenance-spec.md 12.2.7).
 
     # one line per record: unix seconds, watts (empty when absent)
     python tools/ant_fit_power.py ride.fit

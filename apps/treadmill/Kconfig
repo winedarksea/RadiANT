@@ -580,7 +580,7 @@ choice TREADMILL_PROVENANCE_SOURCE
 	depends on RADIANT_SEC_PROVENANCE
 	default TREADMILL_PROVENANCE_SOURCE_MOTOR
 	help
-	  Manifest byte 2 (docs/radiant-security.md 12.1.4): how the belt
+	  Manifest byte 2 (docs/radiant-provenance-spec.md 12.1.4): how the belt
 	  speed this machine reports, and so the distance it signs, is
 	  obtained. Fixed at boot; no command or shell can move it (ruling
 	  R107). Pick the one your treadmill_source driver really is: a

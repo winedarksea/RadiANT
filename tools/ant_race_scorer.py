@@ -6,7 +6,7 @@
 The race server compares two streams that must come from components written
 and run apart: the verifier's authenticated energy, and the scored watts a
 game would have credited. This is the second one. It reads the relay's
-forwarded legacy pages (docs/radiant-security.md 12.4.3), derives watts from
+forwarded legacy pages (docs/radiant-provenance-spec.md 12.4.3), derives watts from
 them the way a game does, and writes the scored feed (12.4.4) the race server
 takes over a server-side input it configures and authenticates.
 

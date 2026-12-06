@@ -4,7 +4,7 @@
  *
  * Provenance: RFC 6979 appendix A.2.5; RFC 5869 appendix A.1 to A.3;
  * FIPS 180-4 (SHA-256 "abc"); NIST CAVP KAS ECC CDH primitive test, [P-256]
- * COUNT 0; docs/radiant-security.md section 12 (TBS_plain, 12.3 frames). The
+ * COUNT 0; docs/radiant-provenance-spec.md section 12 (TBS_plain, 12.3 frames). The
  * same published values radiant/tests/src/test_provenance_psa.c checks on
  * mbedTLS, run here on the backend that ships on nRF52840 (Oberon, CC310
  * random).

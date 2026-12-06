@@ -443,9 +443,9 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   authenticates bytes and names no page number or field. The domain byte is
   `0x04` (`RADIANT_SEC_DOM_COMPAT_MAC`) with the subtype inside the MAC'd nonce.
   `scripts/check_profile_registry.py` pins the byte-level facts in
-  `radiant-security.md` §11 and `radiant-telemetry.md` §2.
+  `radiant-security-compat.md` §11 and `radiant-telemetry.md` §2.
 - **Evidence:** none. Specification:
-  [radiant-security.md](radiant-security.md) §11.
+  [radiant-security-compat.md](radiant-security-compat.md) §11.
 
 <a id="adr-0009"></a>
 ## ADR 0009 — The hostless node: one monotonic counter closes both holes
@@ -481,8 +481,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   holding the device; nodes with no NVM; inferring elapsed time from a boot
   epoch.
 - **Evidence:** none. Specification:
-  [radiant-security.md](radiant-security.md) §3.5, §4,
-  §7.4 and §11.
+  [radiant-security.md](radiant-security.md) §3.5, §4 and
+  §7.4, and [radiant-security-compat.md](radiant-security-compat.md) §11.
 
 <a id="adr-0010"></a>
 ## ADR 0010 — The bridge is two planes: MQTT for values, Matter for semantics
@@ -1212,13 +1212,13 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   compat are mutually exclusive on a channel in v1 (one client seam), refused
   at init.
 - **Constraints on code:** the slot-3 fairness (F1–F5) and the `0x0B` rules
-  (C1–C5) are specified in [radiant-security.md](radiant-security.md) §12.3.11
+  (C1–C5) are specified in [radiant-provenance-spec.md](radiant-provenance-spec.md) §12.3.11
   and §12.3.12 and pinned by their tests; section 12.5 lists every provisional
   value and its kind.
 - **Evidence:** [evidence/adr/0026.md](evidence/adr/0026.md) (the ride, the
   build sizes);
   [evidence/provenance-bench-results-20261201.md](evidence/provenance-bench-results-20261201.md).
-  Specification: [radiant-security.md](radiant-security.md) §12;
+  Specification: [radiant-provenance-spec.md](radiant-provenance-spec.md) §12;
   [provenance-manufacturer-guide.md](provenance-manufacturer-guide.md).
 
 <a id="adr-0027"></a>

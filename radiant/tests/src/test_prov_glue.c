@@ -24,7 +24,7 @@
  *                    follows the session, the close's tick, device time and
  *                    energy on the one clock.
  *
- * Provenance: docs/radiant-security.md 12.1.4, 12.1.5, 12.1.8, 12.1.11,
+ * Provenance: docs/radiant-provenance-spec.md 12.1.4, 12.1.5, 12.1.8, 12.1.11,
  * 12.3.5, 12.3.11, 12.3.12; tools/vectors/provenance/set1/README.md (the C
  * harness notes). The expected values come from the frozen vectors (through
  * tools/gen_prov_glue_vectors.py, data only) or from the spec text, never

@@ -2092,7 +2092,7 @@ config RADIANT_SEC_COMPAT
 	  puts on an ANT+ device type. Tier I is an identity tag over the
 	  nonce alone - trunc40( CMAC(K_auth, nonce_block) ) - and Tier II is
 	  a window MAC over N consecutive transmitted messages, trunc48.
-	  docs/radiant-security.md section 11.4 is normative and
+	  docs/radiant-security-compat.md section 11.4 is normative and
 	  docs/decisions.md#adr-0008
 	  pins the bytes.
 
@@ -2138,7 +2138,7 @@ config RADIANT_SEC_PROVENANCE
 	help
 	  Device provenance: a measuring node signs a certificate and
 	  statements about its own measurements, and a race verifier checks
-	  them over the node's existing ANT+ channel. docs/radiant-security.md
+	  them over the node's existing ANT+ channel. docs/radiant-provenance-spec.md
 	  section 12 is normative and ADR 0026 (docs/decisions.md#adr-0026) records
 	  the decisions behind it.
 

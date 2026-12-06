@@ -2,9 +2,10 @@
 /*
  * radiant_profile_enrol.h - Layer D: adding a receiver to an existing network.
  *
- * Provenance: docs/radiant-security.md section 11.7 (the `enrol` setting and
- * its three values, the four rules, and the screen-free fingerprint limit of
- * section 7.4 which this file does not solve), section 11.6's settings table
+ * Provenance: docs/radiant-security-compat.md section 11.7 (the `enrol`
+ * setting and its three values, the four rules, and the screen-free
+ * fingerprint limit of docs/radiant-security.md section 7.4 which this file
+ * does not solve), section 11.6's settings table
  * (which pins `physical` as the default), section 11.5 (the beacon page's
  * (index << 4) | (count - 1) frame set and the rule that a set which grows
  * restates its count in every frame) and
@@ -47,7 +48,7 @@
  * WINDOW, a PHYSICAL TRIGGER at the node, and optionally reduced TX power
  * (the node's to set, not this file's). `closed` stays the recommendation
  * for anything that matters - a printed key or QR code actually defeats a
- * MITM rather than mitigating it (docs/radiant-security.md section 11.7,
+ * MITM rather than mitigating it (docs/radiant-security-compat.md section 11.7,
  * rule four).
  *
  * WHY NO NEW PAGE NUMBER: ADR 0008 allocates exactly two page numbers for the
@@ -150,7 +151,7 @@ extern "C" {
  * build that can pair.
  */
 
-/* The `enrol` setting - docs/radiant-security.md section 11.6. */
+/* The `enrol` setting - docs/radiant-security-compat.md section 11.6. */
 enum radiant_profile_enrol_mode {
 	/* No over-air enrolment, ever. Keys arrive only out of band. The
 	 * posture radiant_sec.h recommends for anything that matters. */

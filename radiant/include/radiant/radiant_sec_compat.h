@@ -3,7 +3,7 @@
  * radiant_sec_compat - the two attestation tags a RadiANT node puts on an ANT+
  * device type, and nothing else.
  *
- * docs/radiant-security.md section 11.4 is normative;
+ * docs/radiant-security-compat.md section 11.4 is normative;
  * docs/decisions.md#adr-0008 pins the
  * bytes and records why there are two tiers rather than one.
  *
@@ -244,7 +244,7 @@ struct radiant_sec_compat_stats {
 	uint32_t tier2_replays;     /* a window index at or below the last
 				     * verified one: Tier II's replay floor */
 	/* Over-air enrolments that delivered or installed THIS context's root
-	 * (docs/radiant-security.md 11.7.2): radiant_sec_stats' counter, kept
+	 * (docs/radiant-security-compat.md 11.7.2): radiant_sec_stats' counter, kept
 	 * here so a compat-only node counts them without a secured context
 	 * being created to hold the number. */
 	uint32_t enrolments;
@@ -489,7 +489,7 @@ int radiant_sec_compat_tx_sent(uint8_t ch, const uint8_t *pay, uint8_t len);
  *
  * Returns RADIANT_SEC_OK, RADIANT_SEC_EBADMAC when a tag did not verify,
  * RADIANT_SEC_EREPLAY for a counter already seen or a Tier I page later than
- * the phase learned from earlier pages allows (docs/radiant-security.md 11.4),
+ * the phase learned from earlier pages allows (docs/radiant-security-compat.md 11.4),
  * or another negative code. The verdict also arrives through the hook below,
  * and the last one is readable.
  */
