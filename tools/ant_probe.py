@@ -146,14 +146,34 @@ class FrameReader:
                         self.checksum_errors += 1
                         print(f"  ! checksum mismatch on {candidate.hex()}, resyncing")
                         del self.buf[0]
-                        self.discarded_bytes += 1
                         continue
                     del self.buf[:total]
                     return parsed
 
             if time.monotonic() > deadline:
                 return None
-            self._fill()
+            if not self._fill():
+                self._skip_to_buffered_frame()
+
+    def _skip_to_buffered_frame(self) -> None:
+        """After an idle read, drop a head whose claimed span is incomplete
+        when a complete, valid frame is already buffered behind it.
+
+        A false SYNC with an in-range LEN claims bytes that may never come; on
+        an idle stream the real reply behind it would otherwise be lost at the
+        deadline. Only done once the dongle has gone quiet, so a genuine frame
+        still arriving is never cut.
+        """
+        for i in range(1, len(self.buf) - 1):
+            if self.buf[i] != SYNC_TX or self.buf[i + 1] > MAX_SIZE_VALUE:
+                continue
+            total = self.buf[i + 1] + MSG_OVERHEAD
+            if i + total > len(self.buf):
+                continue
+            if unframe(bytes(self.buf[i:i + total])) is not None:
+                del self.buf[:i]
+                self.discarded_bytes += i
+                return
 
 
 def expect(reader: FrameReader, msg_id: int, timeout_s: float):
