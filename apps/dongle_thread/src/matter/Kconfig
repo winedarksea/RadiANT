@@ -2,8 +2,9 @@
 #
 # Derived from C:\ncs\v3.4.0\nrf\applications\matter_bridge\src\core\Kconfig
 # (NCS v3.4.0, LicenseRef-Nordic-5-Clause). The four BRIDGE_* symbols below are
-# upstream's, name for name and default for default - bridge_manager.h reads
-# them by name, so the values are not ours to invent.
+# upstream's, name for name and default for default - bridge_manager.h and
+# chip_project_config.h (BRIDGE_MAX_DYNAMIC_ENDPOINTS_NUMBER) read them by
+# name, so the values are not ours to invent.
 #
 # WHAT IS LEFT OUT, AND WHY IT IS LEFT OUT RATHER THAN SET TO n. Upstream's
 # "Migration options" menu (BRIDGE_MIGRATE_PRE_2_7_0, BRIDGE_MIGRATE_VERSION_1)

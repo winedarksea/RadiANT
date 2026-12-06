@@ -11,10 +11,6 @@
 /* RadiANT: EndpointHighWater::MarkLoad (security review 2026-11-21). */
 #include "bridge_storage_codec.h"
 
-#ifdef CONFIG_BRIDGED_DEVICE_BT
-#include <zephyr/bluetooth/addr.h>
-#endif
-
 namespace Nrf
 {
 
