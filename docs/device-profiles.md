@@ -100,21 +100,30 @@ this project's history has broken at least one of them:
 
 ## 2. Where each candidate profile landed
 
-The eight profiles drafted in the former `docs/new_device_profiles.md`, and what
-the evidence did to them. The "considered and not pursued" entries are in
-section 7 with their reasons, because a registry that records only its successes
-invites the same proposal again in a year.
+Each candidate goes to the cheapest vehicle that serves it (section 1), inside
+the ANT+ network ([ADR 0005](decisions.md#adr-0005)), and an addition to an
+ANT+ type is an additive page under [ADR 0008](decisions.md#adr-0008). The
+rejected candidates stay listed, with their reasons in section 7, because a
+registry that records only its successes invites the same proposal again.
 
-| Candidate | Outcome | Why |
-|---|---|---|
-| E-bike / smart commuter | **Not pursued** → ANT+ LEV `0x14` | LEV already carries battery SoC, assist level, remaining range, motor and battery temperature, lights, errors, gears and a command page |
-| Electronic key / immobilizer | **`0x60` recipe**, redesigned | The lock state is one vocabulary field and the command page already exists. The auto-lock-on-signal-loss premise is refused outright |
-| Physiological temperature | **`0x60` recipe** | ANT+ Environment `0x19` cannot host it, and the reason is structural |
-| Air quality | **`0x60` recipe** | Every field is already in the vocabulary. The composite AQI and VOC index are dropped |
-| Wind / anemometer | **`0x60` recipe** | The registry already ruled this ships on `0x60` first, and the fields are still unsettled |
-| Water sports / paddling | **Not pursued** | Shipping products already solve it on `0x0B` and `0x7A` |
-| Smart fan | **RadiANT device type `0x62`** | A head unit must discover and name an actuator before commanding it |
-| CGM | **RadiANT device type `0x61`** | Same discovery argument, plus a receiver may need to gate on the profile before displaying a reading |
+- **E-bike / smart commuter: not pursued.** ANT+ LEV `0x14` already carries
+  battery SoC, assist level, remaining range, motor and battery temperature,
+  lights, errors, gears and a command page (section 7.1).
+- **Electronic key / immobilizer: a `0x60` recipe.** The lock state is one
+  vocabulary field and the command page already exists. Auto-lock on signal
+  loss is refused.
+- **Physiological temperature: a `0x60` recipe.** ANT+ Environment `0x19`
+  cannot host it, for a structural reason.
+- **Air quality: a `0x60` recipe.** Every field is already in the vocabulary;
+  the composite AQI and VOC index are dropped.
+- **Wind / anemometer: a `0x60` recipe**, because its fields are still
+  unsettled.
+- **Water sports / paddling: not pursued.** Shipping products already solve it
+  on `0x0B` and `0x7A` (section 7.2).
+- **Smart fan: RadiANT device type `0x62`.** A head unit must discover and name
+  an actuator before commanding it.
+- **CGM: RadiANT device type `0x61`.** The same discovery argument, plus a
+  receiver may need to gate on the profile before displaying a reading.
 
 ---
 
@@ -704,9 +713,8 @@ again and flips the code.
 **No ANT+ environmental sensor is on this bench.** Page 84 is verified against
 the §6.13.1 golden vector, against `tools/ant_sim.py` replay, and in ztest —
 not against a real weather-reporting sensor. A primary-spec-derived,
-vector-tested decoder is materially better than the third-party-evidence
-position this section used to record, and it is **not** the same thing as
-verified on hardware. The same limitation applies to §3.7.
+vector-tested decoder is materially better than third-party evidence, and it
+is **not** the same thing as verified on hardware. The same limitation applies to §3.7.
 
 There is deliberately **no encoder**. Nothing in this tree is a weather station,
 and an encoder with no transmitter is an untested page that looks shipped.
@@ -1742,7 +1750,7 @@ on anybody's shoe — and battery **New**, because it is on mains.
 
 ### 3.18 Bike Radar, device type `0x28`
 
-**Source rule for this profile (owner, 2026-11-25).** The ANT+ Bike Radar
+**Source rule for this profile.** The ANT+ Bike Radar
 Rev 2.1 document (D00001665, deprecated "as is") gives full coverage; on-air
 captures of three Garmin units are the authority wherever they reach. Where the
 two disagree, the **decoders accept both**, the **master/simulator emits what
@@ -2050,7 +2058,7 @@ The consequence is stated rather than hidden: **this profile cannot ship until
 the security layer does.** `docs/radiant-security.md` owns that layer. Its
 descriptor authentication frame — without which an attacker who forges one
 descriptor frame gets wrong glucose numbers out of correctly MAC'd packets — is
-implemented (2026-11-07, `radiant_profile_desc_encode_auth()` and
+implemented (`radiant_profile_desc_encode_auth()` and
 `radiant_profile_sched_init_auth()`), and this profile's schema is the one its shared
 test vectors are built on. What remains is a node application that seals its
 descriptor, reseals it on every epoch change, and a receiver that gates every
@@ -2362,73 +2370,43 @@ all.
 
 ## 7. Considered and not pursued
 
+The reasoning behind each entry, the drafted field lists and the vendor
+sources are in
+[evidence/device-profiles/not-pursued.md](evidence/device-profiles/not-pursued.md).
+
 ### 7.1 E-bike / smart commuter
 
-**ANT+ LEV, device type `0x14`, already is this profile.** Section 3.6 has the
-field list from the primary specification. Of the drafted profile's fields, LEV
-carries battery state of charge, assist level in two forms, remaining range,
-motor and battery temperature, light status with high beam, and error codes —
-plus odometer, battery voltage, charge cycles, gear state, throttle, turn signals
-and regen level, none of which the draft had. It has an acknowledged command page.
-
-The gap is three fields: **rider power in watts, motor power in watts, and walk
-assist.** That gap does not justify a profile:
-
-- **Rider power is already a complete ANT+ profile.** An e-bike that wants to
-  publish it broadcasts ANT+ Bicycle Power `0x0B` on a second channel, which
-  every head unit and every training app already decodes, with accumulators this
-  project already implements.
-- **Motor power** is partly served by LEV's % assist, which is
-  `motor / (motor + rider)`. A true watt figure is a real gap.
-- **Walk assist** is absent from LEV entirely, including from its command page.
-
-**If this is revived, it is an additive page on `0x14` and nothing else.** The
-route is open: LEV has a page-number byte, pages 6..15 are reserved for future
-use, and the RadiANT compat allocation `0x70`-`0x72` is unused by LEV, whose only
-high page numbers are 16, 34 and the common pages. The conditions ADR 0008
-imposes are met. What is missing is a builder — the fields would be motor power,
-rider power and a walk-assist command, and this project does not have an e-bike
-to verify them against.
-
-Two drafted encodings are recorded because they were errors rather than choices:
-`int8` cannot represent "-40 °C to +215 °C" (that is a u8 with a -40 offset, and
-the line contradicted itself), and an unsigned u16 for motor power cannot express
-regenerative braking.
+- **ANT+ LEV `0x14` already is this profile** (section 3.6). It carries battery
+  state of charge, assist level, remaining range, motor and battery
+  temperature, lights, error codes, odometer, battery voltage, charge cycles,
+  gear state, throttle, turn signals, regen level and an acknowledged command
+  page.
+- **The gap is rider power, motor power in watts, and walk assist.** Rider
+  power is ANT+ Bicycle Power `0x0B` on a second channel. Motor power is partly
+  LEV's % assist (`motor / (motor + rider)`). Walk assist is absent from LEV.
+- **If revived, it is an additive page on `0x14`** under ADR 0008: LEV pages
+  6..15 are reserved and the compat allocation `0x70`-`0x72` is unused by LEV.
+  It waits for a builder with an e-bike to verify against.
+- **Two drafted encodings were errors:** `int8` cannot hold −40 °C to +215 °C
+  (that is a u8 with a −40 offset), and an unsigned u16 motor power cannot
+  express regenerative braking.
 
 ### 7.2 Water sports / rowing and paddling
 
-**No ANT+ profile covers on-water rowing or paddling, and shipping products
-already solved it without one.** The Vaaka canoe and kayak sensor reports stroke
-rate as an **ANT+ Bike Cadence `0x7A`** sensor. The PerformanceBlade kayak power
-meter presents as an **ANT+ Bicycle Power `0x0B`** meter. Both work with every
-existing head unit today.
-
-Indoor rowing is covered: **FE-C `0x11`, equipment type 22, page 22**, carrying
-stroke count as a u8 accumulator, cadence, and instantaneous power. **The "22,
-22" is confirmed against Concept2's own engineering documentation for the
-byte layout, but not against a primary ANT+ spec, and it should not be read as
-"page number equals equipment-type code" being a general FE-C rule** — a
-separate cross-check (GoldenCheetah's decoder) shows FE-C's general page 16
-carries the equipment-type code as a data field while equipment-specific pages
-are independently numbered elsewhere (stationary bike at `0x15`, trainer at
-`0x19`), so 22-and-22 here is Concept2's own coincidence rather than a pattern
-to lean on. Confidence: medium, single vendor source, worth a primary-spec
-check before this claim is load-bearing for anything.
-
-So the honest recommendation is the one the market already reached: a paddle
-sensor broadcasts `0x0B`, where a stroke is a crank revolution and the torque
-accumulators are real, and puts anything paddling-specific on a `0x60` channel
-alongside. This project blesses no field set for the latter, because it has no
-paddle sensor to settle one against.
-
-Three drafted fields are recorded as *not* recommended to anyone who does build
-one. **Distance per stroke** is not measurable by a paddle-mounted sensor, which
-has no distance reference at all. **Stroke rate** is derivable from the
-accumulating stroke count the same profile already carries, which is the
-convenience-versus-accumulator pattern applied backwards. **Slip / wash as a
-percentage of wasted energy** has no vendor-independent definition, so two
-implementations would produce different numbers under one field name — the exact
-failure a shared vocabulary exists to prevent.
+- **On-water paddling uses existing profiles.** Shipping sensors report stroke
+  rate as ANT+ Bike Cadence `0x7A` or power as ANT+ Bicycle Power `0x0B`, and
+  work with every head unit. A paddle sensor should do the same (a stroke is a
+  crank revolution) and put anything paddling-specific on a `0x60` channel
+  alongside. This project blesses no field set for that, because it has no
+  paddle sensor to settle one against.
+- **Indoor rowing is FE-C `0x11`**, equipment type 22, page 22 (stroke count, a
+  u8 accumulator; cadence; instantaneous power). The "22, 22" is from
+  Concept2's documentation, not a primary ANT+ spec, and is not a general
+  FE-C numbering rule. Confidence medium.
+- **Not recommended to anyone who builds one:** distance per stroke (a paddle
+  sensor has no distance reference), stroke rate as a field (derivable from the
+  accumulating stroke count), and slip / wash as a percentage (no
+  vendor-independent definition).
 
 ### 7.3 The promotion bar
 
