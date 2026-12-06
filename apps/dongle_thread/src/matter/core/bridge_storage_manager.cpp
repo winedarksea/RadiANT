@@ -8,7 +8,6 @@
 #include "bridge_manager.h"
 /* RadiANT: the bounds-checked record decoder (security review 2026-11-20 item 2). */
 #include "bridge_storage_codec.h"
-#include "platform/ConfigurationManager.h"
 
 #include <app/server/Server.h>
 #include <zephyr/logging/log.h>
@@ -54,23 +53,6 @@ int AnyKeyCallback(const char *name, size_t len, settings_read_cb readCb, void *
 
 namespace Nrf
 {
-
-#ifdef CONFIG_BRIDGE_MIGRATE_VERSION_1
-template <> bool BridgeStorageManager::LoadBridgedDevice(BridgedDeviceV1 &device, uint8_t index)
-{
-	Nrf::PersistentStorageNode id = CreateIndexNode(index, &mBridgedDevice);
-	size_t readSize = 0;
-	uint8_t buffer[sizeof(BridgedDeviceV1) + kMaxUserDataSize];
-
-	if (Nrf::GetPersistentStorage().NonSecureLoad(&id, buffer, sizeof(BridgedDeviceV1) + kMaxUserDataSize,
-						      readSize) != PSErrorCode::Success) {
-		return false;
-	}
-
-	/* RadiANT: the same destination bound as version 2's (see there). */
-	return RadiantMatter::StorageCodec::DecodeBridgedDeviceV1(buffer, readSize, device);
-}
-#endif
 
 template <> bool BridgeStorageManager::LoadBridgedDevice(BridgedDeviceV2 &device, uint8_t index)
 {
@@ -163,113 +145,6 @@ bool BridgeStorageManager::FactoryReset()
 	LOG_INF("Matter bridge settings cleared by factory reset");
 	return true;
 }
-
-#ifdef CONFIG_BRIDGE_MIGRATE_PRE_2_7_0
-bool BridgeStorageManager::MigrateDataOldScheme(uint8_t bridgedDeviceIndex)
-{
-	BridgedDevice device;
-	if (!LoadBridgedDeviceEndpointId(device.mEndpointId, bridgedDeviceIndex)) {
-		return false;
-	}
-
-	/* Ignore an error, as node label is optional, so it may not be found. */
-	/* RadiANT: one byte short of the array, so the label keeps its NUL and
-	 * StoreBridgedDevice() below accepts its length. */
-	if (!LoadBridgedDeviceNodeLabel(device.mNodeLabel, sizeof(device.mNodeLabel) - 1, device.mNodeLabelLength,
-					bridgedDeviceIndex)) {
-		device.mNodeLabelLength = 0;
-	}
-
-	if (!LoadBridgedDeviceType(device.mDeviceType, bridgedDeviceIndex)) {
-		return false;
-	}
-
-#ifdef CONFIG_BRIDGED_DEVICE_BT
-	bt_addr_le_t btAddr;
-
-	if (!LoadBtAddress(btAddr, bridgedDeviceIndex)) {
-		return false;
-	}
-
-	/* Insert Bluetooth LE address as a part of implementation specific user data. */
-	device.mUserDataSize = sizeof(btAddr);
-	device.mUserData = reinterpret_cast<uint8_t *>(&btAddr);
-#endif
-
-	/* Generate UniqueID */
-	CHIP_ERROR result =
-		chip::DeviceLayer::ConfigurationMgrImpl().GenerateUniqueId(device.mUniqueID, sizeof(device.mUniqueID));
-	if (result != CHIP_NO_ERROR) {
-		return false;
-	}
-	device.mUniqueIDLength = strlen(device.mUniqueID);
-
-	/* Store all information using a new scheme. */
-	if (!StoreBridgedDevice(device, bridgedDeviceIndex)) {
-		return false;
-	}
-
-	/* Remove all information described using an old scheme. */
-	RemoveBridgedDeviceEndpointId(bridgedDeviceIndex);
-	RemoveBridgedDeviceNodeLabel(bridgedDeviceIndex);
-	RemoveBridgedDeviceType(bridgedDeviceIndex);
-
-#ifdef CONFIG_BRIDGED_DEVICE_BT
-	RemoveBtAddress(bridgedDeviceIndex);
-#endif
-
-	return true;
-}
-#endif
-
-#ifdef CONFIG_BRIDGE_MIGRATE_VERSION_1
-bool BridgeStorageManager::MigrateDataVersion1(uint8_t bridgedDeviceIndex)
-{
-	BridgedDeviceV1 v1;
-	BridgedDevice device;
-
-#ifdef CONFIG_BRIDGED_DEVICE_BT
-	bt_addr_le_t btAddr;
-
-	/* Insert Bluetooth LE address as a part of implementation specific user data. */
-	v1.mUserDataSize = sizeof(btAddr);
-	v1.mUserData = reinterpret_cast<uint8_t *>(&btAddr);
-#endif
-
-	/* Load all information from old scheme */
-	if (!LoadBridgedDevice(v1, bridgedDeviceIndex)) {
-		return false;
-	}
-
-	/* Copy all information to new scheme */
-	device.mEndpointId = v1.mEndpointId;
-	device.mDeviceType = v1.mDeviceType;
-	/* RadiANT: bounded here too, although the V1 loader already enforced it. */
-	if (!RadiantMatter::StorageCodec::StringFits(v1.mNodeLabelLength, sizeof(device.mNodeLabel))) {
-		return false;
-	}
-	device.mNodeLabelLength = v1.mNodeLabelLength;
-	memcpy(device.mNodeLabel, v1.mNodeLabel, v1.mNodeLabelLength);
-	device.mNodeLabel[v1.mNodeLabelLength] = '\0';
-	device.mUserDataSize = v1.mUserDataSize;
-	device.mUserData = v1.mUserData;
-
-	/* Generate UniqueID */
-	CHIP_ERROR result =
-		chip::DeviceLayer::ConfigurationMgrImpl().GenerateUniqueId(device.mUniqueID, sizeof(device.mUniqueID));
-	if (result != CHIP_NO_ERROR) {
-		return false;
-	}
-	device.mUniqueIDLength = strlen(device.mUniqueID);
-
-	/* Store all information using new scheme */
-	if (!StoreBridgedDevice(device, bridgedDeviceIndex)) {
-		return false;
-	}
-
-	return true;
-}
-#endif
 
 /* RadiANT: no store is ever converted. bridge_storage_codec.h StoreStartup has
  * the rules: only a truly empty store gets br/ver written, version 2 starts, and
@@ -395,55 +270,6 @@ RadiantMatter::StoredIndexes::ListLoad BridgeStorageManager::LoadBridgedDevicesL
 	}
 	return load;
 }
-
-#ifdef CONFIG_BRIDGE_MIGRATE_PRE_2_7_0
-bool BridgeStorageManager::LoadBridgedDeviceEndpointId(uint16_t &endpointId, uint8_t bridgedDeviceIndex)
-{
-	Nrf::PersistentStorageNode id = CreateIndexNode(bridgedDeviceIndex, &mBridgedDeviceEndpointId);
-
-	return LoadDataToObject(&id, endpointId);
-}
-
-bool BridgeStorageManager::RemoveBridgedDeviceEndpointId(uint8_t bridgedDeviceIndex)
-{
-	Nrf::PersistentStorageNode id = CreateIndexNode(bridgedDeviceIndex, &mBridgedDeviceEndpointId);
-	const PSErrorCode status = Nrf::GetPersistentStorage().NonSecureRemove(&id);
-
-	return status == PSErrorCode::Success;
-}
-
-bool BridgeStorageManager::LoadBridgedDeviceNodeLabel(char *label, size_t labelMaxLength, size_t &labelLength,
-						      uint8_t bridgedDeviceIndex)
-{
-	Nrf::PersistentStorageNode id = CreateIndexNode(bridgedDeviceIndex, &mBridgedDeviceNodeLabel);
-	const PSErrorCode status = Nrf::GetPersistentStorage().NonSecureLoad(&id, label, labelMaxLength, labelLength);
-
-	return status == PSErrorCode::Success;
-}
-
-bool BridgeStorageManager::RemoveBridgedDeviceNodeLabel(uint8_t bridgedDeviceIndex)
-{
-	Nrf::PersistentStorageNode id = CreateIndexNode(bridgedDeviceIndex, &mBridgedDeviceNodeLabel);
-	const PSErrorCode status = Nrf::GetPersistentStorage().NonSecureRemove(&id);
-
-	return status == PSErrorCode::Success;
-}
-
-bool BridgeStorageManager::LoadBridgedDeviceType(uint16_t &deviceType, uint8_t bridgedDeviceIndex)
-{
-	Nrf::PersistentStorageNode id = CreateIndexNode(bridgedDeviceIndex, &mBridgedDeviceType);
-
-	return LoadDataToObject(&id, deviceType);
-}
-
-bool BridgeStorageManager::RemoveBridgedDeviceType(uint8_t bridgedDeviceIndex)
-{
-	Nrf::PersistentStorageNode id = CreateIndexNode(bridgedDeviceIndex, &mBridgedDeviceType);
-	const PSErrorCode status = Nrf::GetPersistentStorage().NonSecureRemove(&id);
-
-	return status == PSErrorCode::Success;
-}
-#endif
 
 bool BridgeStorageManager::StoreBridgedDevice(BridgedDevice &device, uint8_t index)
 {
@@ -578,24 +404,5 @@ RadiantMatter::EndpointHighWater::MarkLoad BridgeStorageManager::LoadEndpointHig
 	}
 	return load;
 }
-
-#ifdef CONFIG_BRIDGE_MIGRATE_PRE_2_7_0
-#ifdef CONFIG_BRIDGED_DEVICE_BT
-bool BridgeStorageManager::LoadBtAddress(bt_addr_le_t &addr, uint8_t bridgedDeviceIndex)
-{
-	Nrf::PersistentStorageNode id = CreateIndexNode(bridgedDeviceIndex, &mBtAddress);
-
-	return LoadDataToObject(&id, addr);
-}
-
-bool BridgeStorageManager::RemoveBtAddress(uint8_t bridgedDeviceIndex)
-{
-	Nrf::PersistentStorageNode id = CreateIndexNode(bridgedDeviceIndex, &mBtAddress);
-	const PSErrorCode status = Nrf::GetPersistentStorage().NonSecureRemove(&id);
-
-	return status == PSErrorCode::Success;
-}
-#endif
-#endif
 
 } /* namespace Nrf */
