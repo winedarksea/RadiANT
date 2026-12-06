@@ -1,27 +1,30 @@
 # The RadiANT telemetry envelope
 
-Checked by: `scripts/check_profile_registry.py` — it cross-checks the page map
-below against `docs/profile-registry.md` and the common-page cadence against
-`tools/ant_pages.py`.
-
-**The byte layouts are now checked too.** The encoders in `src/profiles/` and
-their mirror in `tools/ant_pages.py` implement sections 5–9 of this document,
-and three suites hold them to it: `tools/test_ant_pages.py` (round trips, the
-descriptor frames pinned as hex, and the MSB-first packer's vectors),
-`radiant/tests/src/test_profiles.c` (**the same packer vectors, byte for
-byte**, plus a `0x60` node discovered and decoded across the mock radio), and
-`tools/test_ant_sim.py` (a simulated node driven through `tools/ant_verify.py`,
-which learns the schema from the descriptor and checks the accumulators against
-it). Sections 5–9 are therefore a description as well as a specification; the
-parts that are still specification only are named where they occur — the
-security transforms of section 6 (its descriptor authentication frame is now
-implemented, with shared vectors in the same two test files), the
-schedule block in frame 1's reserved bits, and the idempotency rule of
-section 9, of which only the page layouts exist.
+Checked by: `scripts/check_profile_registry.py`, which cross-checks the page
+map below against `docs/profile-registry.md`, the common-page cadence against
+`tools/ant_pages.py`, and pins the reservations and security rules this
+document states. The byte layouts are checked by `tools/test_ant_pages.py`
+and the C suites `radiant/tests/src/test_profiles.c`, `test_schedule.c`,
+`test_command.c` and `test_handoff.c` (the packer, schedule-frame,
+descriptor-authentication and handoff vectors are shared byte for byte), and
+by `tools/test_ant_sim.py`, which drives a simulated node through
+`tools/ant_verify.py`.
 
 RadiANT is an open-source, clean-room implementation compatible with the ANT+
-specifications. This document specifies **one new device type** and the pages
-inside it. It changes nothing about the ANT+ compatibility profiles.
+specifications. This document specifies **one new device type**, `0x60`, and
+the pages inside it. It changes nothing about the ANT+ compatibility profiles.
+
+**What is built.** The C code in `radiant/src/profiles/` and its Python mirror
+in `tools/ant_pages.py` implement every page this document defines: the
+descriptor (with the schedule frame at index 2 and the descriptor
+authentication frame), the data pages, the reliable-command and acknowledge
+pages, the sync handoff `0x12` and the frequency move `0x13`. The C side also
+has the section 9 idempotency rule, its response slots, and the guard widening
+that sections 6 and 12 describe. `X_CONF` and `X_AUTH` on the data pages are
+`radiant/src/radiant_sec.c`, behind `CONFIG_RADIANT_SEC` (default n). Section
+10 lists the files. Section 11 lists what is not in v1 or not shipped; built
+features that are opt-in, and reserved ones, are marked where they occur. No
+shipped application transmits device type `0x60` yet.
 
 ---
 
@@ -49,20 +52,17 @@ forever, whereas a RadiANT accumulating field recovers a lost packet from the
 ### Why this exists at all
 
 The motivating case is **a heart-rate strap driving a smart home** — elevated
-BPM turns on the AC, resting HR dims the lights. In v1 that bridge runs
-host-side (dongle -> daemon -> Matter) and needs no new radio work at all. A
-combo node running `radiant` + Thread directly on one chip is what the MPSL
-backend eventually enables, and is the concrete product that justifies building
-it.
+BPM turns on the AC, resting HR dims the lights. The bridge can run on a host
+(dongle -> daemon -> Matter) or on a combo node that runs `radiant` and Thread
+on one chip through the MPSL backend; `apps/dongle_thread` is that combo node.
 
-**The bridge now has a document and a decision of its own**, because it turned
-out to be about half architecture that is not this envelope's:
+**The bridge has a document and a decision of its own**, because about half of
+it is architecture that is not this envelope's:
 [`radiant-bridge.md`](radiant-bridge.md) and
 [`decisions/0010-bridge-two-planes.md`](decisions/0010-bridge-two-planes.md).
-Two of its findings reach back into this document and are recorded here rather
-than there — the amended rule 3 of section 2, and the resolution of section 7's
-honest gap. A third, that a **sparse node cannot be bridged by a combo
-device**, is in section 8.
+Three of its rules belong to this envelope and are stated here: rule 3 of
+section 2, the data-plane answer to section 7's honest gap, and section 8's
+rule that a **sparse node cannot be bridged by a combo device**.
 
 The envelope exists so that the *second* such node, and the fiftieth, cost a
 descriptor edit rather than a new profile document, a new device type
@@ -91,14 +91,10 @@ in the descriptor from v1.
    `0x79`/`0x7A`/`0x7B` bike speed and cadence, `0x11` fitness equipment — stay
    **byte-exact implementations of Garmin's specifications**. The envelope in
    this document — the descriptor, the field area, the data pages, the sync
-   handoff — does not apply to them.
-
-   **Amended 2026-08-11 —
-   `docs/decisions/0008-antplus-additive-pages-and-compat-security.md`.** As
-   originally written this clause said "nothing in this document applies to
-   them", and that sentence blocked more than it meant to: it forbade *adding* a
-   page number to an ANT+ device type as well as changing one. The amended rule
-   separates the two, because they have nothing in common:
+   handoff — does not apply to them. Adding a page and changing a page are
+   separate questions, and
+   `docs/decisions/0008-antplus-additive-pages-and-compat-security.md` decides
+   them separately:
 
    - **Additive pages on ANT+ device types are permitted.** A new page number,
      never before allocated in that profile, carrying RadiANT content, is legal
@@ -108,8 +104,7 @@ in the descriptor from v1.
      (`docs/radiant-security.md` section 11) is the first user of it.
    - **No existing ANT+ page layout may be modified.** Not one byte, not one
      reserved bit, not one field's units, on any page any ANT+ profile document
-     defines. That prohibition is unchanged, unweakened, and is the one this
-     clause was written for.
+     defines. This is the prohibition the clause exists for.
    - **Device type `0x79` can never carry an additional page.** Combined bike
      speed and cadence has no page-number byte at all — byte 0 is the low half
      of the cadence event time — so an inserted page decodes as data and steps
@@ -117,24 +112,17 @@ in the descriptor from v1.
      scheduling decision. `0x7A` and `0x7B` are checked individually before any
      page is added to either.
 3. **A Matter or Zigbee attribute never appears in an ANT frame.** A RadiANT
-   field ID does, and something translates.
+   field ID does, and something translates
+   (`docs/decisions/0010-bridge-two-planes.md`):
 
-   **Amended 2026-08-11 —
-   `docs/decisions/0010-bridge-two-planes.md`.** As originally written this
-   clause read "the Matter/Zigbee bridge runs **on the host or the gateway**,
-   never over the air", and that phrasing conflated two different things badly
-   enough to forbid a product this project intends to build:
-
-   - **"Never over the air" is the invariant, and it is unchanged.** A Matter
-     cluster ID, an attribute ID, a ZCL identifier or an MQTT topic string is
-     never on the air. This is what protects a Garmin head unit, and it is
-     absolute.
-   - **"On the host or the gateway" was never an invariant.** It described
-     where the translation happened to run in v1. A combo node running
-     `radiant` and a Thread stack on one die translates at exactly the same
-     place in the *logical* stack — above the profile decoder, below the
-     network — and being the same piece of silicon changes nothing about what
-     is on the air.
+   - **Never over the air.** A Matter cluster ID, an attribute ID, a ZCL
+     identifier or an MQTT topic string is never on the air. This is what
+     protects a Garmin head unit, and it is absolute.
+   - **Where the translation runs is not part of the rule.** A combo node
+     running `radiant` and a Thread stack on one die translates at exactly the
+     same place in the *logical* stack — above the profile decoder, below the
+     network — as a host does, and being the same piece of silicon changes
+     nothing about what is on the air.
 
    So the bridge may run on the node, on a dongle, on a host or on a gateway.
    What it may not do is put a byte of any of those protocols into an ANT
@@ -160,12 +148,12 @@ paragraph applies again in full.
 | Parameter | Value | Note |
 |---|---|---|
 | Network | ANT+ public, `A6 C5` | Extensions live inside the ANT+ network by decision; see `docs/decisions/0005-extension-inside-ant-plus.md` |
-| RF channel | 57 (2457 MHz) by default | A node may announce another in the descriptor; see section 8 |
+| RF channel | 57 (2457 MHz) by default | A node may announce another in descriptor frame 0 (section 6) and move with page `0x13` |
 | Device type | `0x60` | Claimed in `docs/profile-registry.md` |
 | Transmission type | `0x05` | Independent channel, global data pages. Fixed: a searching receiver matches on it |
 | Device number | 1..65535 | Random at first provisioning and stable thereafter (identity Tier 0); re-rolled only on explicit user action or, opt-in, at power-up. It never changes while a channel is open. See `docs/radiant-security.md` section 4 |
 | Channel period | node's choice, 1..65535 counts of 1/32768 s | Announced in the descriptor |
-| Payload | 8 bytes | The length-byte extension (>8 bytes) is **not** used by this envelope in v1; it costs every merged RX window |
+| Payload | 8 bytes | Longer payloads are **not** used by this envelope (section 11); a longer frame costs every merged RX window |
 
 ---
 
@@ -206,16 +194,13 @@ These are the format decisions that cannot be retrofitted, and they hold for
   authentication tag anywhere but at the end, and no page may place a field in
   a byte the descriptor has declared to be tag space.
 
-Everything the security switches need follows from those two, which is why they
-are stated here in Phase 4 rather than discovered in Phase 7.
+Everything the security switches need follows from those two, which is why
+they hold on every page whether or not a switch is on.
 
-**Two documented exceptions to the counter invariant, and there are no others.**
-They are named here because an earlier draft asserted the invariant without
-them, and an invariant with unadmitted exceptions is worse than one with stated
-ones:
+**Two documented exceptions to the counter invariant, and there are no others:**
 
 - **The descriptor's byte `[1]` is a frame index**, `(index << 4) | (count - 1)`.
-  It is not a counter and never was.
+  It is not a counter.
 - **The ANT+ common pages `0x50`/`0x51`/`0x52` are byte-exact ANT+ layouts** and
   carry no counter at all. Changing that would break every ANT+ receiver, which
   is the one thing this envelope must not do.
@@ -328,13 +313,13 @@ bit 1  INFO       the node is not on RF 57; byte [6] is authoritative
 bit 0  INFO       long-range PHY in use
 ```
 
-**Bit 3 was `X_PRIV`, "the device number rotates per epoch", and it is now
-reserved-must-be-zero.** Continuous rotation is withdrawn — see
-`docs/radiant-security.md` section 3.7 for the reasons, which are worth reading
-before proposing it again. The bit stays *reserved* rather than being reused,
-for two reasons: announcing a privacy posture in the clear is itself a leak, and
-keeping the bit free makes revisiting rotation a format-compatible change rather
-than a break. The same applies to frame 1's epoch field.
+**Bit 3 is reserved-must-be-zero, and not free for reuse.** It is where
+`X_PRIV`, "the device number rotates per epoch", would sit; continuous rotation
+is withdrawn, and `docs/radiant-security.md` section 3.7 gives the reasons,
+which are worth reading before proposing it again. The bit stays *reserved*
+for two reasons: announcing a privacy posture in the clear is itself a leak,
+and keeping the bit free makes revisiting rotation a format-compatible change
+rather than a break. The same applies to frame 1's epoch field.
 
 **The forward-compatibility rule, and it is the most important line in this
 document:**
@@ -346,10 +331,11 @@ document:**
   An unknown informational bit is ignored. Fail open.
 
 Bit 4 exists so that the v2 tier can be added without a v1 receiver silently
-decoding transformed bytes as plaintext. That is exactly the retrofit this
-document was written in Phase 4 to avoid.
+decoding transformed bytes as plaintext. `radiant_profile_desc_may_decode_data()`
+refuses data from a node that sets bit 5 or 4, and the descriptor still decodes,
+so the receiver keeps the node's identity.
 
-**The extension rule (decided 2026-11-08; no version is bumped by it).** Byte
+**The extension rule.** Byte
 `[7]` here is full, and frame 1 byte `[3]` is full too (W, the repeat count and
 the clock-accuracy nibble), so the room for later informational flags is:
 
@@ -364,8 +350,8 @@ the clock-accuracy nibble), so the room for later informational flags is:
 - A change that alters how data bytes must be read is a **transform** bit above,
   never an informational one: fail closed.
 
-Every format in this repository is still at version 1 and stays there during
-beta; this rule defines what a v1 receiver accepts, not a new version.
+The envelope is at version 1, and every node writes 1. This rule defines what
+a v1 receiver accepts; it is not a new version.
 
 ### Frame 1 — mode and reserved security space
 
@@ -383,12 +369,13 @@ beta; this rule defines what a v1 receiver accepts, not a new version.
        transform: zero, unless the node sends the reliable-command page
 ```
 
-- **Why the epoch is withheld unless it is real time** (TODO item 4, decided
-  2026-11-07). On a hostless node the epoch is the boot counter (ADR 0009), and
+- **Why the epoch is withheld unless it is real time.** On a hostless node the
+  epoch is the boot counter (ADR 0009), and
   a slowly incrementing number in the clear defeats identity Tier 2 — the
-  reason ADR 0008 removed the epoch from the compat beacon and the handoff
-  page. A coarse real-time epoch says nothing a clock does not, so it may go on
-  the air. Otherwise frame 1 carries zero and a keyed receiver recovers the
+  reason the compat beacon and the handoff page carry no epoch
+  ([ADR 0008](decisions/0008-antplus-additive-pages-and-compat-security.md)).
+  A coarse real-time epoch says nothing a clock does not, so it may go on the
+  air. Otherwise frame 1 carries zero and a keyed receiver recovers the
   epoch by trial-verifying the authentication frame forward from the last epoch
   it knew (`RADIANT_PROFILE_TLM_AUTH_EPOCH_SPAN` = 16 epochs). The 48-bit tag is the
   epoch check, so no separate hint field is spent on it.
@@ -398,22 +385,17 @@ beta; this rule defines what a v1 receiver accepts, not a new version.
   sealed nodes, left open on this one and recorded in
   `docs/radiant-security.md` 7.1.
 
-**The epoch's "zero when unused" rule and section 9's "a command-only node still
-needs the epoch" were, in an earlier draft, a direct contradiction.** Resolved
-in favour of section 9: the command page's inline tag covers the epoch, and that
-coverage is the only thing that stops a command captured yesterday from being
-adopted as a fresh sequence after a reboot. So, with no transform, the epoch is
-zero only when the command page is not in use either — which is the ordinary
-telemetry node, and is the case the zero was written for. A sealed node is the
-other case: its zero means "not real time, recover it from the tag", per the
-rule above.
+**With no transform, the epoch is zero only when the command page is not in
+use either.** The command page's inline tag covers the epoch, and that coverage
+is the only thing that stops a command captured yesterday from being adopted as
+a fresh sequence after a reboot (section 9). The ordinary telemetry node uses
+neither, and writes zero. A sealed node's zero means "not real time, recover it
+from the tag", per the rule above.
 
-**This frame is the reserved space, and it is reserved from v1 even though
-nothing populates it until the security phase.** The epoch is four bytes wide
-from the first shipped node because a receiver with no real-time clock has to
-get the epoch from somewhere, and the only place it can come from is a page that
-a node already sends. Adding it later means a format break for every deployed
-node — which is the entire reason this document was written ahead of the code.
+**The epoch is four bytes wide in every node, including one with no security
+switch on.** A receiver with no real-time clock has to get the epoch from
+somewhere, and the only place it can come from is a page that a node already
+sends. Adding the field later would be a format break for every deployed node.
 
 **`W in {2, 4, 8}` in v1**; encoding 0 (W=1, an inline 16-bit tag) is reserved
 for the reliable-command page of section 9 and is refused on a data page. The
@@ -424,8 +406,8 @@ tag-byte index from the counter, `window = [c - (c mod W), +W)` and
 16-bit counter wrap both land on a window boundary. A future W of 3, 5 or 6
 would break resynchronisation silently, one lost packet at a time.
 
-**The epoch is no longer `floor(t / 128 s)`.** Nothing rotates continuously, so
-the epoch is a key-rotation clock that advances on reboot, on host command, and
+**The epoch is not a wall-clock bucket.** Nothing rotates continuously, so the
+epoch is a key-rotation clock that advances on reboot, on host command, and
 on a counter wrap. `docs/radiant-security.md` section 3.5 is normative for it;
 the parts that constrain this format are that **a counter wrap advances the
 epoch by 1** on both sides, and that no transform enables until the epoch has
@@ -437,21 +419,24 @@ Together these are **the schedule block**: the descriptor states where, when and
 how well the node transmits. A node already broadcasts a retained descriptor, so
 the descriptor is a standing pointer and extending it costs no transmission.
 
-**The clock-accuracy ladder is section 12's**, unchanged — the same eight codes
-the sync-handoff page carries, and there is exactly one such ladder in this
+**The clock-accuracy ladder is section 12's** — the same eight codes the
+sync-handoff page carries, and there is exactly one such ladder in this
 project. What the nibble adds is bit 3. A handoff is only ever sent by a receiver
 that already knows something, so *its* code 0 can mean "worst case, 500 ppm"; a
-descriptor is sent by every node, including every node built before this block
-existed, and those transmit these bits as zeros. So:
+descriptor is sent by every node, including every node that states nothing, and
+those transmit these bits as zeros. So:
 
 | bit 3 | bits 2..0 | meaning |
 |---|---|---|
-| 0 | 0 | nothing announced. The receiver uses its own compiled-in bound and behaves exactly as it did before this block existed |
+| 0 | 0 | nothing announced. The receiver uses its own compiled-in bound |
 | 1 | 0..7 | the ladder of section 12; code 0 is an RC oscillator's honest 500 ppm |
 
 A receiver **must round outward** from the code, and **an announcement may only
 widen a receive window, never narrow one** — a claim is not a measurement, and
-only a receiver's own residual estimator may narrow anything.
+only a receiver's own residual estimator may narrow anything. On the C side
+`radiant_profile_sched_apply_clock()` hands the announced ceiling to
+`radiant_channel_clock_accuracy_set()`, the same call a handoff uses
+(section 12).
 
 **Why the clock lives in frame 1 and the rest lives in a frame of its own.**
 Frame 1 is a header every node already sends, so a sparse asset tag on an RC
@@ -475,31 +460,33 @@ bits 34..41  announced TX power, dBm EIRP biased by 100 (60..120 for
 bits 42..47  reserved for informational flags; written as 0, ignored on receipt
 ```
 
-**The downlink window is announced here and opened by a later phase.** Today a
-command reaches a node only near the node's own transmit slot, so actuator
-latency is bounded by the heartbeat — up to 60 s for the air-conditioning case
-of section 1. 500 µs of listening every 2 s is 0.025 % duty and fixes it. This
-document fixes the framing so that the phase which builds the listen slot does
-not also get to choose it.
+**The downlink window is announced here and opened by section 9's response
+slots.** Without it a command reaches a node only near the node's own transmit
+slot, so actuator latency is bounded by the heartbeat — up to 60 s for the
+air-conditioning case of section 1. 500 µs of listening every 2 s is 0.025 %
+duty and fixes it.
 
 **The phase is relative to the carrying frame**, exactly as section 12's slot
 phase is, and for the same reason: two clocks share no time base. It is in
 1/32768 s counts rather than a fraction of the interval, because a fraction of a
 2 s interval quantises at 244 µs — half the 500 µs dwell it points at, and a
 pointer whose error is comparable to the thing it points at is not a pointer.
-**One consequence is recorded rather than solved: a node must recompute the
-phase for each transmission of the frame**, so a node whose scheduler encodes
-its descriptor set once and retransmits the bytes must announce interval 0 until
-the response-slot phase fixes it.
+**A node must therefore recompute the phase for each transmission of the
+frame.** The descriptor set is still encoded once: a node that registers a
+downlink hook with `radiant_profile_sched_set_downlink()` has the schedule
+frame's phase field rewritten in place on its way out
+(`radiant_profile_sched_rephase()`). A node without the hook must announce
+interval 0.
 
 **The dwell and the clock accuracy constrain each other**, and an encoder
 refuses a block where they do not: a 500 ppm node pointing 1.83 s ahead has
 drifted a millisecond by the time its window opens, so the commanding receiver —
 aiming at the middle, early or late by the same amount — needs a dwell of at
-least twice the drift. The plan's 500 µs every 2 s is a duty only a
-crystal-referenced node can offer.
+least twice the drift. 500 µs every 2 s is a duty only a crystal-referenced
+node can offer.
 
-**The coding rate is named even though only one rate exists**, because "long
+**The coding rate is named although only uncoded and S=8 are accepted**
+(`radiant_profile_sched_coding_implemented()`; S=2 is refused), because "long
 range: yes" does not let a consumer budget a window — at eight bytes an S=8
 frame is ~1.23 ms against ~150 µs at 1 M — and because a second rate arriving
 later must be a value in this vocabulary rather than a format break. It agrees
@@ -516,8 +503,8 @@ announce one. It is also, incidentally, iBeacon's "measured power": announced
 power minus reported RSSI is path loss, which is room-level presence done
 entirely in host arithmetic. Nothing here promises metres.
 
-**A node that announces neither half is byte-for-byte the node it was before
-this block existed** — same frames, same count, frame 1's nibble still zero.
+**A node that announces neither half sends exactly the frames it would send if
+the block did not exist** — same frames, same count, frame 1's nibble zero.
 That identity is the block's whole compatibility claim, and it is asserted
 directly in `radiant/tests/src/test_schedule.c` and
 `tools/test_ant_pages.py`.
@@ -590,11 +577,12 @@ the numbers are still a lie.
 
 It costs **one slot in 121** and **zero data-page bytes**, which is why it is
 mandatory rather than a further opt-in. **It is implemented**:
-`radiant_profile_desc_encode_auth()` and the `profile_desc_auth_*()` receiver half in
-`radiant/src/profiles/radiant_profile_telemetry.c`, `radiant_profile_sched_init_auth()` and
-`radiant_profile_sched_reseal()` for a node, mirrored in `tools/ant_pages.py`, with
+`radiant_profile_desc_encode_auth()` and the `radiant_profile_desc_auth_*()`
+receiver half in `radiant/src/profiles/radiant_profile_telemetry.c`,
+`radiant_profile_sched_init_auth()` and `radiant_profile_sched_reseal()` for a
+node, mirrored in `tools/ant_pages.py`, with
 shared vectors in `radiant/tests/src/test_profiles.c` and
-`tools/test_ant_pages.py`. The plain encoder still refuses every transform bit,
+`tools/test_ant_pages.py`. The plain encoder refuses every transform bit,
 so a standard device never links the sealed path. Two rules belong to the node
 application: **reseal on every epoch change** (until it does, the descriptor
 fails verification — the safe failure), and run both under the same lock as
@@ -627,16 +615,16 @@ announces its downlink phase as encoded.
   missed slot still advances it. On an **unsecured `radiant_profile_sched` node** it
   advances only when the caller calls `radiant_profile_sched_next_at()`, and the apps call
   that once per `EVENT_TX`: a slot the radio never got is not counted, and the
-  counter then understates the holes. No 0x60 app exists yet, so nothing is wrong
-  on air; the first one must either have the radio glue call `next_at()` for
-  denied and missed slots or accept the caveat.
+  counter then understates the holes. No shipped application transmits `0x60`;
+  the first one must either have the radio glue call `next_at()` for denied and
+  missed slots or accept the caveat.
 - **Slots, not data pages, because the secured receiver counts time.** Its
   expected counter is elapsed time over the channel period
   (`docs/radiant-security.md` 3.1), one count per slot. A counter that skipped
-  the descriptor and common slots fell 5 to 12 counts behind that clock every
-  121-message cycle, faster than a receiver allowed to re-anchor only on
-  verified windows can follow, and within 8 to 45 minutes nothing on the
-  channel verified again (TODO item 7, fixed 2026-11-07).
+  the descriptor and common slots would fall 5 to 12 counts behind that clock
+  every 121-message cycle, faster than a receiver allowed to re-anchor only on
+  verified windows can follow, and within minutes nothing on the channel would
+  verify again.
 - **Not application writes either.** A master retransmits its current body every
   slot whether or not the application supplied a new one, so a counter that
   advanced per write would repeat across retransmissions — and a repeated
@@ -690,18 +678,18 @@ its width. This is the opposite of the little-endian byte order every ANT+ page
 in `tools/ant_pages.py` uses, and the difference is deliberate: those fields
 are byte-aligned, where little-endian is unambiguous; these are not, where
 little-endian bit order is a reliable source of two implementations that each
-work alone. `src/profiles/` and `tools/ant_pages.py` must share one pack/unpack
-helper each, tested against the same vectors, for exactly that reason.
+work alone. `radiant/src/profiles/` and `tools/ant_pages.py` share one
+pack/unpack helper each (`radiant_profile_bits.c`, and `pack_bits()` /
+`unpack_bits()`), tested against the same vectors, for exactly that reason.
 
 ### Interleave cadence: every 121 messages
 
 The descriptor set and the ANT+ common pages ride the cadence a real certified
 sensor uses, not the one the generic guidance suggests. `tools/ant_pages.py`
-documents the trap directly, at `COMMON_PAGE_INTERVAL`:
-
-> 120 rather than the 64 this used to use, because 64 is not what a real sensor
-> does: sdk-ant's certified bicycle power profile interleaves page 80 at 119
-> and page 81 at 120, commented "Minimum: Interleave every 121 messages".
+documents the trap at `COMMON_PAGE_INTERVAL`: the interval is 120 data pages,
+not 64, because sdk-ant's certified bicycle power profile interleaves page 80
+at 119 and page 81 at 120, with the comment "Minimum: Interleave every 121
+messages".
 
 So the numbers are **119 / 120, cycle length 121** — not the 65 the generic
 ANT+ guidance claims. A simulator or a node that sends common pages twice as
@@ -755,11 +743,11 @@ has not changed identity. It has added a field.
 ## 7. The field-type vocabulary
 
 This is the part that makes the Matter and Zigbee mapping **mechanical rather
-than bespoke**, and it is the reason the vocabulary is decided at K4 instead of
-per-profile. A descriptor already carries a typed value with a unit and a scale
-factor, which is exactly a Matter attribute model. What turns that from a
-resemblance into a bridge is fixing the *quantity* namespace so the host has a
-table lookup rather than a per-node adapter.
+than bespoke**, and it is the reason the vocabulary is one table for the
+envelope instead of one per profile. A descriptor already carries a typed value
+with a unit and a scale factor, which is exactly a Matter attribute model.
+What turns that from a resemblance into a bridge is fixing the *quantity*
+namespace so the host has a table lookup rather than a per-node adapter.
 
 The mapping rule, in full:
 
@@ -785,15 +773,16 @@ the field rather than inventing a mapping. Matter has no heart-rate quantity, an
 the motivating case in section 1 is a heart-rate strap: a vocabulary admitting
 only bridgeable quantities would have excluded its own headline example. What a
 bridge does with the types Matter cannot express is settled in the honest-gap
-subsection at the end of this section; where the bridge *runs* is now free —
-section 2, rule 3 as amended.
+subsection at the end of this section; where the bridge *runs* is free —
+section 2, rule 3.
 
 ### The vocabulary's second producer: the ANT+ compatibility profiles
 
-The claim above — that the mapping is mechanical rather than bespoke — holds
-today only for RadiANT device types, because only those carry a descriptor that
-names a type and a scale. **The ANT+ compatibility profiles should decode into
-this same vocabulary**, which is what extends the claim to the profiles people
+On the air, only RadiANT device types carry a descriptor that names a type and
+a scale. **The ANT+ compatibility profiles decode into this same vocabulary**
+through the bridge's adapters (`radiant/src/bridge/`, mirrored as
+`RADIANT_FIELD_*` in `radiant/include/radiant/radiant_bridge.h`), which is what
+extends the claim to the profiles people
 actually own and is what makes a bridge cost one adapter per profile rather than
 one per profile per output protocol. An ANT+ heart rate page 0 is three records
 in this vocabulary, not one: `0x26` computed heart rate, `0x36` beat count
@@ -809,21 +798,18 @@ and then differencing truncates once per event and drifts without bound;
 converting a bounded accumulator at publication has a total error of one
 millisecond, forever. `radiant-bridge.md` section 3.2 states the construction.
 
-**A gap this vocabulary had, and how it closed.** RR interval — the per-beat
-spacing HRV is computed from — is an *instantaneous* duration, and class
-`0x10-0x2F` had no time-interval type. `0x37` is in the accumulating class,
-where section 5 requires the accumulate bit. This document named `0x27` time
-interval, canonical unit s, as the type that would close it, and deliberately
-did **not** allocate it: the table is mirrored in `tools/ant_pages.py`, and a
-type that exists in one and not the other is exactly the drift the mirror exists
-to prevent. Allocate in both or in neither.
+**`0x27` time interval is the instantaneous duration.** RR interval — the
+per-beat spacing HRV is computed from — is an *instantaneous* duration, which
+`0x37` cannot carry: `0x37` is in the accumulating class, where section 5
+requires the accumulate bit. A CGM's reading-age field is the same quantity
+(`docs/device-profiles.md` section 4). `0x28` substance concentration is
+allocated for the same reason: two unrelated users.
 
-**`0x27` is now allocated, in both.** The second user is what unblocked it — a
-CGM's reading-age field is the same quantity as an RR interval and shares none of
-its context (`docs/device-profiles.md` section 4). One user is an argument for a
-field; two unrelated users are the evidence that it is a *type*. `0x28`
-substance concentration landed in the same edit and for the same reason, and the
-rule that held `0x27` back for a release is unchanged and still worth obeying.
+**The allocation rule: in every copy of the table at once, or not at all.**
+The table is mirrored in `tools/ant_pages.py` (`TLM_TYPES`), and a type that
+exists in one copy and not the other is exactly the drift the mirror exists to
+prevent. One user is an argument for a field; two unrelated users are the
+evidence that it is a *type*.
 
 ### Class 0x00-0x0F — boolean and state
 
@@ -867,15 +853,15 @@ rule that held `0x27` back for a release is unchanged and still worth obeying.
 
 **Diagnostic use of `0x10`, beyond a sensor node.** `radiant_radio_nrf.c` samples
 RSSI raw - nRF52840 errata 153 says the reading has a temperature-dependent
-error, which `radiant_radio_nrf.c` now corrects on nRF52840/nRF52833 using
-Nordic's own open-source 802.15.4 driver rather than an invented curve. This
-bench's own nRF54L15 has no equivalent correction anywhere in Nordic's tree,
-so the confound is still live there. `radiant_radio_nrf_die_temp_c()`
+error, which `radiant_radio_nrf.c` corrects on nRF52840/nRF52833 (errata 153
+and 225) using Nordic's own open-source 802.15.4 driver rather than an invented
+curve. The nRF54L15 has no equivalent correction in Nordic's tree, so the
+confound is live there. `radiant_radio_nrf_die_temp_c()`
 (`radiant/include/radiant/radiant_radio_nrf_diag.h`) exists so a
 bench capture can publish die temperature as an ordinary `0x10` field
-alongside the RSSI it is already recording, deconfounding the Phase 4
-sensitivity baseline and the Tier 2 A/B gate ([`testing.md`](testing.md)) on
-whichever part is under test. This is a diagnostic use of the vocabulary, not
+alongside the RSSI it is already recording, deconfounding sensitivity
+baselines and A/B gates ([`testing.md`](testing.md)) on whichever part is under
+test. This is a diagnostic use of the vocabulary, not
 a new device type: the envelope already says what `0x10` means, and a bench
 rig is exactly the "arbitrary node" section 1 describes.
 
@@ -930,11 +916,8 @@ the AC, Level Control for the lights. That asymmetry is the real shape of the
 feature.
 
 **The resolution, decided in
-[`decisions/0010-bridge-two-planes.md`](decisions/0010-bridge-two-planes.md).**
-An earlier version of this paragraph ended by rejecting "a vendor cluster that
-no Matter controller knows what to do with", which was right about the cluster
-and wrong to leave the number with nowhere to go. The answer is that the number
-does not travel Matter at all in the normative path:
+[`decisions/0010-bridge-two-planes.md`](decisions/0010-bridge-two-planes.md):**
+the number does not travel Matter at all in the normative path.
 
 - The **values** travel MQTT over Thread, where the vocabulary maps cleanly and
   completely — canonical unit to `unit_of_measurement`, the `accumulate` bit to
@@ -949,8 +932,8 @@ does not travel Matter at all in the normative path:
   makes them correct without knowing anything about the person; section 5's
   "the accumulator is authoritative" is what buys that.
 - A manufacturer-extension cluster carrying raw bpm exists for the no-broker
-  case and is explicitly second, for the reason the earlier paragraph gave: it
-  reaches a controller only once that controller's code learns it.
+  case and is explicitly second: it reaches a controller only once that
+  controller's code learns it.
 
 **Which of those a user meets first is the opposite of the order above.** The
 Matter booleans need one QR scan and nothing installed, and the smart-home case
@@ -962,9 +945,9 @@ is also where the reason lives: **Thread carries no device model at all**, so a
 bridge is invisible to a home automation platform until Matter gives it one.
 
 So the `—` in this table's Matter column is not a dead end. It means "this
-quantity leaves by the data plane", and a bridge that drops such a field is
-following a rule that no longer applies to it. The rule that still applies
-unchanged is `0x50` opaque and `0xF0..0xFF` vendor-private: **those** are
+quantity leaves by the data plane": it has no Matter mapping, and on the data
+plane it travels like any other field. The types that are dropped are `0x50`
+opaque and `0xF0..0xFF` vendor-private: **those** are
 dropped rather than mapped, on every plane, because they have no declared unit
 for any consumer to trust.
 
@@ -1030,11 +1013,12 @@ the acceptance gate, and
 makes the role restriction normative. Nothing in it changes anything in this
 envelope; it constrains what a receiver may also be.
 
-The escape is already specified in this document and not yet built: the **sync
-handoff page `0x12`** of section 12 lets a second, ANT-only receiver hand over
-every parameter, so the combo device never sweeps. That turns sparse-plus-Thread
-from impossible into a two-box deployment, and it is the strongest argument yet
-for building the handoff *sender*.
+The escape is the **sync handoff page `0x12`** of section 12: a second,
+ANT-only receiver hands over every parameter, so the combo device never sweeps.
+That turns sparse-plus-Thread from impossible into a two-box deployment. The
+page codec and both halves — building it from a tracked channel and applying
+it to a new one — are in `radiant/src/profiles/radiant_profile_handoff.c`; no
+shipped application broadcasts it yet.
 
 ### Two sub-modes
 
@@ -1051,7 +1035,8 @@ for building the handoff *sender*.
   telemetry system must never produce silently.
 - Because there is no retransmission and a scanning receiver may be mid-dwell
   elsewhere, a sparse node sends each event **k times** (frame 1 byte `[3]`
-  bits 5..4; default 3x) spaced by roughly one channel period. The event
+  bits 5..4; recommended 3x, code 2) spaced by roughly one channel period. The
+  event
   counter in byte `[1]` is the slot index (section 6), so the repeats carry
   **consecutive counters and identical body bytes**, and that pair is what tells
   a receiver they are repeats of one event rather than three readings. It is the
@@ -1152,8 +1137,8 @@ does not get a command vocabulary of its own — the third column of this table
 *is* the mapping, in the same sense that section 7's Matter column is the
 mapping for values, and a second vocabulary would be a second thing to keep in
 agreement with this one. The consequence is worth stating positively: **the
-inbound half of the bridge was specified before the bridge was**, and adding a
-protocol to it adds rows to no table at all.
+inbound half of the bridge is specified here, not in the bridge**, and adding
+a protocol to it adds rows to no table at all.
 
 ### Idempotency, stated as a rule
 
@@ -1174,7 +1159,7 @@ observer nothing the order below protects.
    "AC on" safe.
 3. Otherwise accept if `ext - last_ext` is in 1..127 — as far ahead as eight
    bits can say unambiguously, so a sender that lost a long run of
-   acknowledgements is still accepted. The window no longer has to stop a
+   acknowledgements is still accepted. The window does not have to stop a
    replay: the tag does, because it covers `ext`. So, case by case:
    - **ahead 1..127**: accepted and executed;
    - **0**: a duplicate, rule 2;
@@ -1207,9 +1192,14 @@ Step 4 is where the epoch earns its four bytes even on a node with no
 confidentiality and no privacy: the tag covers the epoch, so a command captured
 yesterday and replayed after a reboot fails verification instead of being
 adopted as a fresh sequence. A command-only node still needs the epoch. Inside
-one epoch the extended sequence does the same job (security review 2026-11-20,
-item 3): with the tag over the eight-bit `seq` alone, a command became valid
-again once the stream had moved 192 past it.
+one epoch the extended sequence does the same job: with the tag over the
+eight-bit `seq` alone, a command would become valid again once the stream had
+moved 192 past it.
+
+This rule is `radiant_profile_cmd_on_command()` in
+`radiant/src/profiles/radiant_profile_command.c`, which applies it in that
+order — tag, duplicate, window, execute — and `radiant/tests/src/test_command.c`
+exercises each rule. The Python mirror has the page layouts only.
 
 ### The honest limit on a 16-bit inline tag
 
@@ -1218,28 +1208,27 @@ the attacker must guess a tag for a sequence number inside the accept window,
 which the idempotency rule caps. The node must therefore **rate-limit *failed*
 tag verifications, with exponential backoff**, and log rejections — at which
 point a forging attacker is a detectable flood rather than a quiet success.
+`radiant_profile_command.c` keeps that backoff: a failed tag moves only the
+backoff counter, and an accepted command clears it.
 
-Rate-limiting *accepted* commands, which an earlier draft asked for, does
-nothing: an attacker brute-forcing a 16-bit tag produces 65535 rejections for
+Rate-limiting *accepted* commands does nothing: an attacker brute-forcing a
+16-bit tag produces 65535 rejections for
 every acceptance, so 99.998% of the traffic being throttled is the traffic the
 accepted-command limiter never sees. Throttle the failures.
 
-A node that needs a full-strength inline tag
-would need payloads longer than 8 bytes, and **there is no longer a mechanism
-for those**: this used to name "the length-byte extension (extension axis 3)",
-and byte 3 is not a length — see the amendment in
+A node that needs a full-strength inline tag would need payloads longer than 8
+bytes, and **on the 1 M PHY there is no mechanism for those**: byte 3 of an ANT
+frame is a control byte, not a length — see
 `docs/decisions/0005-extension-inside-ant-plus.md` and section 11 below. Two
-bytes is therefore not a trade-off a node can decline; **it is the limit**,
+bytes is therefore not a trade-off a 1 M node can decline; **it is the limit**,
 until some measured way of putting a longer frame on the air exists. Rate
-limiting and logged rejections are the whole mitigation, and a deployment that
-cannot accept 2^-16 per attempt has no answer inside this envelope today.
+limiting and logged rejections are the whole mitigation there, and a deployment
+that cannot accept 2^-16 per attempt has no answer on 1 M inside this envelope.
 
-**Amended 2026-08-11 — one such mechanism now exists, on exactly one PHY.** The
-long-range phase built a RadiANT-authored length field for `RADIANT_FRAME_CFG_LR`
-(ADR [0007](decisions/0007-long-range-phy.md)), permitted there and only there
-because no stock receiver can hear that PHY at all — which is a different
-argument from extension axis 3's, and is why its withdrawal still stands for the
-1 M format. So:
+**The long-range PHY has a length field.** RadiANT defines its own length field
+for `RADIANT_FRAME_CFG_LR` (ADR [0007](decisions/0007-long-range-phy.md)),
+permitted there and only there because no stock receiver can hear that PHY at
+all. That argument does not carry over to the 1 M format. So:
 
 **On an LR control channel the inline tag is 64 bits; everywhere else it stays
 16.** The covered bytes are the same six either way — page number, sequence,
@@ -1257,8 +1246,12 @@ Three things about that are worth stating so they are not re-argued:
   load-bearing and is the whole mitigation; at 2^-64 it is belt and braces. This
   is the difference between a defensible actuator path and a rate-limit-mitigated
   one, and it is the reason a real actuator should be on a control channel.
-- **The paragraph above still governs the 1 M case**, which is most nodes. Two
-  bytes remains the limit there, for the reason it always was.
+- **The paragraph above governs the 1 M case**, which is most nodes. Two bytes
+  is the limit there.
+
+`radiant_profile_cmd_tag_bytes()` returns the width for a frame configuration:
+`RADIANT_PROFILE_TLM_CMD_TAG_LR` (8 bytes) on `RADIANT_FRAME_CFG_LR`,
+`RADIANT_PROFILE_TLM_CMD_TAG_STD` (2 bytes) everywhere else.
 
 The command page is also why a spread MAC is not enough on its own: a spread
 MAC lets an attacker inject up to one window of forged data before detection,
@@ -1267,8 +1260,8 @@ which is acceptable for telemetry and wrong for anything that actuates. See
 
 ### Response slots — when the node is listening, which is the whole of the latency
 
-The page above says nothing about *when* a command can arrive, and until it does
-the idempotency rule is solving the cheaper half of the problem. A command
+The page above says nothing about *when* a command can arrive, and without that
+the idempotency rule solves only the cheaper half of the problem. A command
 reaches a node only while the node's receiver is on. For a periodic node that is
 near its own transmit slot, so actuator latency is bounded by the channel period;
 for the sparse air-conditioning node of section 1 it is bounded by the heartbeat,
@@ -1280,24 +1273,23 @@ the merged RF 57 window every other channel shares — which is this link layer'
 load-bearing property and the last thing to spend on an idle actuator.
 
 Instead the node keeps its period and opens a **downlink sub-slot at a fixed
-offset inside it**. That window is already specified: it is section 6's schedule
-block, whose interval, phase and dwell have been on the wire, announced and
-unopened, since the block was defined. This section is what opens it.
+offset inside it**. Section 6's schedule block announces that window's
+interval, phase and dwell; this section is what opens it.
 
 - **The interval is not the period**, and that separation is the point. A node
   at a 2 s heartbeat may announce a 1 s downlink interval without changing
   anything it transmits. Latency and duty become two knobs instead of one.
-- **The phase is recomputed for every transmission of the schedule frame.** The
-  block's own text records that a node encoding its descriptor set once "must
-  announce interval 0" until this section existed; a node may now announce a live
-  window, and the cost is rewriting one 16-bit field on the way out rather than
-  re-encoding the set.
+- **The phase is recomputed for every transmission of the schedule frame.** A
+  node that encodes its descriptor set once still announces a live window: the
+  cost is rewriting one 16-bit field on the way out rather than re-encoding the
+  set (section 6).
 - **The node listens only when it expects a command.** An always-open window at
   the announced cadence is the receive duty this design exists to avoid, so
-  arming is explicit and consumable. A received command automatically buys two
-  further windows, which is what makes a retry free in the sense the idempotency
-  rule means: a receiver whose acknowledgement was lost retries into a window
-  that is still open.
+  arming is explicit and consumable (`radiant_profile_cmd_expect()`). A
+  received command keeps at least two further windows open
+  (`RADIANT_PROFILE_CMD_RETRY_WINDOWS`), which is what makes a retry free in
+  the sense the idempotency rule means: a receiver whose acknowledgement was
+  lost retries into a window that is still open.
 - **The cost is node receive current and nothing else.** No extra transmission,
   no extra airtime, and no change to any other channel's window. 500 µs of
   listening every 2 s is 0.025 % duty.
@@ -1311,14 +1303,15 @@ the link budget an actuator at range needs and, through the length field, the
 
 **What this is worth, stated honestly.** The worst case is one downlink interval
 and the mean is half of one, against a worst case of one channel period or one
-heartbeat before. A missed slot costs exactly one further interval — not one
+heartbeat without it. A missed slot costs exactly one further interval — not one
 period — which is the number a rider or an occupant would actually feel.
 **None of it is available to an ANT+ compatibility profile.** FE-C cannot change,
 so a Zwift resistance command still waits for the next FE-C slot; everything here
 is available only to RadiANT-native control device types.
 
-The mechanism lives in `src/profiles/radiant_profile_command.c`, the announcement in
-`src/profiles/radiant_profile_schedule.c`, and the slot placement is an ordinary bounded
+The mechanism lives in `radiant/src/profiles/radiant_profile_command.c`, the
+announcement in `radiant/src/profiles/radiant_profile_schedule.c`, and the slot
+placement is an ordinary bounded
 receive window through `radiant_sched_request_rx()` — **no new scheduler slot
 kind**, because a response slot has a format, a filter, an rf index, an open and
 a close, which is precisely what an RX window is. Posting it as one also lets
@@ -1329,42 +1322,44 @@ dedicated kind could not do.
 
 ## 10. Where the code lives
 
-Encode and decode go in `src/profiles/` and are mirrored into
-`tools/ant_pages.py`. That is the same split the ANT+ pages already use, and
-it is what makes the envelope **host-testable in CI with no board**: the
-Python encoders and decoders check each other in `tools/test_ant_pages.py`, and
-the same vectors feed the C decoders. `native_sim` does not build on
-Windows, and a DK or Linux run is a heavier loop, so the Python mirror is the
-fastest layer a developer can iterate against.
-
-As built, that is:
+Encode and decode live in `radiant/src/profiles/` and are mirrored in
+`tools/ant_pages.py`. That is the same split the ANT+ pages use, and it is what
+makes the envelope **host-testable with no board**: the Python encoders and
+decoders check each other in `tools/test_ant_pages.py`, and the same vectors
+feed the C tests in `radiant/tests/src/`. `native_sim` runs only on Linux, and
+a DK run is a heavier loop, so the Python mirror is the fastest layer a
+developer can iterate against.
 
 | File | What it is |
 |---|---|
-| `src/profiles/radiant_profile_bits.c` | The MSB-first packer, and nothing else. Its own file because its vectors are the shared contract |
-| `src/profiles/radiant_profile_telemetry.c` | The descriptor codec, receiver-side frame assembly, the data pages, the command-page layouts |
-| `src/profiles/radiant_profile_sched.c` | Which page goes in the next message slot: the 119/120/121 interleave, the consecutive descriptor set, the sparse cadence, and the client seam |
-| `tools/ant_pages.py` | All three, mirrored, plus the section 7 vocabulary as a table a host can look a quantity up in |
+| `radiant_profile_bits.c` | The MSB-first packer, and nothing else. Its own file because its vectors are the shared contract |
+| `radiant_profile_telemetry.c` | The descriptor codec (plain and sealed), the descriptor authentication frame, receiver-side frame assembly, the data pages, the command-page layouts |
+| `radiant_profile_sched.c` | Which page goes in the next message slot: the 119/120/121 interleave, the consecutive descriptor set, the sparse cadence, the client seam, and the downlink re-phase hook |
+| `radiant_profile_schedule.c` | The schedule frame and the clock-accuracy nibble: validation, pack, unpack, re-phase, and handing the announced clock to the channel |
+| `radiant_profile_command.c` | The section 9 state machine, the backoff, and the response slots |
+| `radiant_profile_handoff.c` | Page `0x12`: codec, built from a tracked channel, applied to a new one |
+| `radiant_profile_freq.c` | Page `0x13` and the frequency choice behind it (ADR 0012) |
+| `tools/ant_pages.py` | Every page layout above, the descriptor authentication frame, the page scheduler, the handoff and frequency-move codecs, and the section 7 vocabulary as a table a host can look a quantity up in. It does not mirror the command state machine or the downlink re-phase |
 
-`src/profiles/` is deliberately outside `radiant/`: `docs/decisions/0002-clean-room-policy.md`
-draws its read-scope line at that path, strict on one side and pragmatic on the
-other. Nothing here links into the link layer. (Nothing in it was written from
-a gated document either — this envelope is the project's own specification —
-but the separation is structural so that the next profile author inherits it.)
+All but the last are under `radiant/src/profiles/`, with headers in
+`radiant/include/radiant/`. `docs/decisions/0002-clean-room-policy.md` draws its
+read-scope line at the profile code: the link layer is strict, the profiles
+pragmatic. The profile code reaches the link layer only through its public API
+(`radiant_channel.h`, `radiant_sched.h`), and nothing in this envelope was
+written from a gated document — it is the project's own specification.
 
 **The scheduler is shared, and this device type is not its only client.** The
-ANT+ compatibility work needs the same interleave for `0x78` and `0x0B` with
-its own pages inserted into the rotation, and two implementations of one
-cadence rule is one implementation and one drift. So a client profile family
-registers a claim callback and gets first refusal on the slots the rotation
-would have filled with a data page. It is never offered message 119, message
-120 or a descriptor frame — those three *are* the cadence rule. A client with
-no descriptor of its own configures none and gets the interleave with the
-descriptor slots simply absent.
+ANT+ compatibility profiles (`0x78`, `0x0B` and the others) need the same
+interleave with their own pages inserted into the rotation, and two
+implementations of one cadence rule is one implementation and one drift. So a
+client profile family registers a claim callback and gets first refusal on the
+slots the rotation would have filled with a data page. It is never offered
+message 119, message 120 or a descriptor frame — those three *are* the cadence
+rule. A client with no descriptor of its own configures none and gets the
+interleave with the descriptor slots simply absent.
 
-`tools/ant_pages.py` is also the shared contract with the sibling
-`zephyr_aerosense` project, so the envelope's encoders arriving there is how
-that project gets a second consumer for free.
+`tools/ant_pages.py` is also shared with the sibling `zephyr_aerosense`
+project.
 
 ---
 
@@ -1374,36 +1369,51 @@ that project gets a second consumer for free.
   it ships first. A device type is worth claiming only once its fields have
   settled, and claiming one early is how a registry fills with entries nobody
   implements.
-- **Payloads longer than 8 bytes.** This bullet used to say the on-air length
-  byte already expresses them. **There is no length byte** — Spike B part 2
-  measured byte 3 as a control byte whose low bits are not a length either
-  (`0x0A` reads 10 there and `0xA2` reads 2, both carrying eight payload bytes),
-  across 3,104 CRC-valid frames. See `docs/evidence/spike-b-results.md` and
+- **Payloads longer than 8 bytes on the 1 M PHY.** **There is no length
+  byte**: Spike B part 2 measured byte 3 as a control byte whose low bits are
+  not a length either (`0x0A` reads 10 there and `0xA2` reads 2, both carrying
+  eight payload bytes), across 3,104 CRC-valid frames. See
+  [`evidence/spike-b-results.md`](evidence/spike-b-results.md) and
   `docs/ant-radio-link.md`.
 
-  So the honest position is: **how a longer payload would be expressed on air is
-  unknown, and no measured mechanism achieves it.** No frame with a payload other
-  than eight bytes has ever been on this bench's air — advanced burst was
-  enabled, the dongle accepted 24-byte blocks, and every one fragmented into
-  three 8-byte packets. Bits 2:0 = `010` therefore has a *disproved* meaning
-  rather than a measured one. Settling it needs a frame with a non-eight-byte
-  payload actually on the air — two ends that both negotiate advanced burst, or a
+  So **how a longer payload would be expressed on air is unknown, and no
+  measured mechanism achieves it.** No frame with a payload other than eight
+  bytes has ever been on this bench's air
+  ([record](evidence/spike-b-results.md#advanced-burst-again-and-why-it-still-proves-nothing-about-length))
+  — advanced burst was enabled, the
+  dongle accepted 24-byte blocks, and every one fragmented into three 8-byte
+  packets. Bits 2:0 = `010` therefore has a *disproved* meaning rather than a
+  measured one. Settling it needs a frame with a non-eight-byte payload
+  actually on the air — two ends that both negotiate advanced burst, or a
   RadiANT transmitter emitting one deliberately and a receiver that can decode
   it — and until one exists, no replacement mechanism should be invented here.
 
-  None of that moves the envelope, which stays at 8 in v1 for a reason that never
-  depended on the length reading: a longer frame lengthens the RX window for
-  every channel merged into it, not just the node that asked for it. What changes
-  is that "longer payloads later" is now an **open question**, not a reserved
-  capability the registry can hand out.
-- **Any security switch turned on.** Every reservation in this document is
-  populated with zeros in v1. Phase 7 turns them on; Phase 4 makes sure there
-  is somewhere for them to go.
-- **`0x27` time interval, or any other addition to the section 7 vocabulary.**
-  Named there because the RR-interval gap is real; unallocated because this
-  table and `tools/ant_pages.py` are one table in two places, and a type in one
-  of them is drift rather than a feature. The bar for allocation is a change
-  that touches both plus their shared vectors.
+  The envelope stays at 8 bytes for a reason that does not depend on the
+  length reading: a longer frame lengthens the RX window for every channel
+  merged into it, not just the node that asked for it. "Longer payloads later"
+  is an **open question**, not a reserved capability the registry can hand
+  out. The long-range PHY's own length field (section 9, ADR 0007) is the one
+  exception, and it serves only the LR command tag.
+- **Reserved transforms.** Frame 0 flag bits 5 (descriptor set encryption) and
+  4 (v2 TESLA delayed key disclosure) are reserved, and so are the security
+  pages `0x20-0x2F`. A receiver refuses the data of a node that sets bit 5 or 4.
+  `X_CONF`, `X_AUTH` and the descriptor authentication frame are implemented,
+  and opt-in: `CONFIG_RADIANT_SEC` defaults to n, and the plain encoder refuses
+  every transform bit.
+- **Any value in an unused reservation.** Every reservation in this document is
+  populated with zeros in v1. That covers the transform bits and W on a node
+  with no transform, frame 1's epoch on a node that neither seals nor takes
+  commands,
+  frame 0 flag bit 3, schedule-frame bits 42..47, and handoff frame 0 bit 31.
+  `test_every_reserved_field_is_zero` in `radiant/tests/src/test_profiles.c`
+  and `tools/test_ant_pages.py` asserts it for the descriptor.
+- **An extended descriptor.** Field count 15 is reserved for one, and a
+  receiver refuses a descriptor that announces it.
+- **LE Coded S=2.** The schedule frame names coding rate 2, and the encoder
+  refuses it; uncoded and S=8 are the only rates accepted.
+- **A shipped `0x60` node or handoff sender.** The codecs, the scheduler and the
+  command state machine are built and tested, but no application in `apps/`
+  transmits device type `0x60` or broadcasts page `0x12`.
 
 ---
 
@@ -1413,19 +1423,23 @@ that project gets a second consumer for free.
 to 11 describe a node's own envelope; page `0x12` is broadcast by a *receiver*,
 about a node it is already tracking, for the benefit of a second receiver. It
 is appended here rather than inserted at section 10 because it sits outside the
-envelope, and because eight places in the code cite these section numbers.
+envelope, and because the code cites these section numbers.
 
 ### The problem it solves
 
-A receiver that has never heard a node has to find it by sweeping: the search
-address is derived from the low byte of the device number, so a wildcard search
-walks a set of address filters, one dwell each, and is only *certain* to have
-found every node in range after a full sweep. On this project's nRF backend
-that is 32 windows, and it is the dominant term in discovery latency. The
-deterministic A/B in `radiant/tests/src/test_handoff.c` puts a worst-case
-sweep at 32 windows and 8.49 s to the first slot against 0 windows and 0.16 s
-for a handoff, on the mock radio's virtual clock; the live two-receiver
-measurement is a hardware-session job and is not this number.
+A receiver that has never heard a node has to find it by searching, and a
+search is a run of receive windows that must catch one of the node's
+transmissions. With the wildcard short match (ADR 0022, the default on both
+backends) one window matches every device number; the 24-bit address-set
+build (`apps/dongle/long_match.conf`) walks 32 address sets on nRF, one dwell
+each, and is only *certain* to have found every node in range after a full
+sweep. Either way, discovery waits on windows and on the node's period.
+
+`radiant/tests/src/test_handoff.c` runs both searches and a handoff against
+the same mock radio and asserts that the handoff arms zero windows and lands
+sooner than either; it prints the window counts and the virtual time to the
+first slot ([figures](evidence/telemetry/history.md#section-12-guard-widening-and-the-sweep-figure)).
+That is a mock-radio comparison, not a live two-receiver measurement.
 
 None of that work is necessary if somebody already knows the answer. A receiver
 that is tracking the node holds every parameter the second receiver needs, and
@@ -1434,7 +1448,7 @@ and goes straight to tracking. **The sweep is skipped, not shortened** - zero
 windows armed, and the first slot arrives within one channel period.
 
 Persisted across a reboot, the same page is how a receiver re-acquires in one
-channel period instead of one sweep.
+channel period instead of one search.
 
 ### Layout - a two-frame set
 
@@ -1520,7 +1534,7 @@ Two consequences worth stating, because both are free and neither is obvious:
 ### Clock accuracy
 
 Three bits, the same field and the same vocabulary the descriptor's schedule
-block will carry. It is the ceiling on the node's clock error, in ppm:
+block carries. It is the ceiling on the node's clock error, in ppm:
 
 | Code | ppm | |
 |---|---|---|
@@ -1539,14 +1553,14 @@ running its RC oscillator with no 32 kHz crystal at the top to a
 crystal-referenced sensor at the bottom, and a second ladder that meant the
 same thing differently would be a pure interoperability cost.
 
-**The field is carried but not yet consumed.** Widening
-`radiant_channel_guard_us()` toward an announced ceiling belongs with the
-descriptor schedule block that announces it in the first place; a handoff that
-widened the guard while a descriptor could not would make the same node behave
-differently depending on how it was found. Encoding it now costs nothing and
-means the format does not move when the consumer arrives. Until then a
-handed-off channel gets `RADIANT_CHANNEL_GUARD_MAX_US`, exactly like a swept
-one, because it has measured nothing about this master's clock either.
+**The field widens the guard, and only widens it.**
+`radiant_profile_handoff_apply()` opens the channel through the same
+acquisition path a search uses, which resets the guard estimator, and then
+hands the announced ceiling to `radiant_channel_clock_accuracy_set()` — the
+same call the descriptor's clock nibble goes through (section 6), so a node is
+treated the same however it was found. The ceiling can widen a receive window,
+never narrow one: acting on somebody else's statement about a master costs
+receive current at worst, never packets.
 
 ### The handoff page carries no epoch, and this is deliberate
 
@@ -1557,8 +1571,9 @@ it would save a keyed recipient a search - and it must not be added.
 For a hostless node the epoch **is** the boot counter. A slowly-incrementing
 number visible on air fingerprints a device across sessions and defeats
 per-boot device-number rotation (identity Tier 2, `docs/radiant-security.md`
-section 4) on its own, which is why the epoch was removed from the
-compatibility beacon. This page is broadcast in the clear, so carrying the
+section 4) on its own, which is why the compatibility beacon carries no epoch
+either ([ADR 0008](decisions/0008-antplus-additive-pages-and-compat-security.md)).
+This page is broadcast in the clear, so carrying the
 epoch here would reintroduce exactly that leak through a different page.
 
 A keyed recipient recovers the epoch by forward search against the key-group
@@ -1591,7 +1606,7 @@ in one place.
 What belongs *here* is the boundary, and it is three rules:
 
 1. **Nothing above the profile decoder may put a byte on the air.** Section 2's
-   amended rule 3. A bridge translates; it does not extend the format. If a
+   rule 3. A bridge translates; it does not extend the format. If a
    mapping needs a value no page carries, the answer is a new RadiANT field on a
    RadiANT device type — a descriptor edit, which is what section 1 says this
    envelope exists to make cheap.
@@ -1605,7 +1620,7 @@ What belongs *here* is the boundary, and it is three rules:
    rule of section 9 is what makes "turn on the AC" safe to retry across a
    protocol translation that has no idea it is being retried.
 
-The three findings that came back from writing the bridge document — the amended
-rule 3, the resolution of section 7's honest gap, and the sparse-versus-scan
-consequence in section 8 — are recorded at those places rather than collected
-here, because that is where a reader hits them.
+The three bridge rules that constrain this envelope — section 2's rule 3, the
+resolution of section 7's honest gap, and the sparse-versus-scan consequence
+in section 8 — are stated at those places rather than collected here, because
+that is where a reader hits them.
