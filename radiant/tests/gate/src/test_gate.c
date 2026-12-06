@@ -1095,7 +1095,7 @@ ZTEST(radiant_gate, test_signal_callback_defers_through_the_trampoline)
  * gated on g.extendable), so that minimum never bound them and they were paying
  * for it anyway - 1250 us of reserved-and-unused air on every slot, against a
  * measured 16.9 pp of 802.15.4 loss that is the cost of this stack's DEMAND for
- * air (docs/radiant-bridge.md §7.3c).
+ * air (docs/evidence/bridge/coexistence.md §7.3c).
  *
  * EVERY ASSERTION BELOW IS MADE AGAINST fake_mpsl_last_request() OR
  * fake_mpsl_timer0.cc[0], NOT AGAINST THE GATE'S OWN BOOKKEEPING. That is bug

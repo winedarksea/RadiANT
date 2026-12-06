@@ -256,7 +256,7 @@ config ANT_SIM_TX_POWER
 	  Note level 5 (+8 dBm) is nRF52-only, so an nRF54L master CANNOT
 	  reach the power a Feather master can. That is a concrete reason to
 	  prefer the Feather as the transmitter for any loss baseline, and it
-	  is what docs/radiant-bridge.md section 7.4.3 asks for in as many
+	  is what docs/evidence/bridge/coexistence.md section 7.4.3 asks for in as many
 	  words.
 
 	  Those figures were taken before a host-side USB read timeout was

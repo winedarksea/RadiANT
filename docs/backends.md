@@ -28,12 +28,12 @@ the MED role and 0.30 % in SED, against 0.30 % for the same build with no
 second stack** — `[gates.coexistence]` PASSES in both roles. Gate design, the
 defect history and the final PASS table are in
 [`radiant-bridge.md` §7.4](radiant-bridge.md#74-the-coexistence-gate),
-specifically [§7.4.1](radiant-bridge.md#741-first-measurement-2026-08-13--the-gate-fails)
-and [§7.4.2](radiant-bridge.md#742-five-defects-in-series--and-the-gate-now-passes).
+specifically [§7.4.1](evidence/bridge/coexistence.md#741-first-measurement-2026-08-13--the-gate-fails)
+and [§7.4.2](evidence/bridge/coexistence.md#742-five-defects-in-series--and-the-gate-now-passes).
 
 The sweep-rate cost under the gate with no second stack is measured at 0.970
 against a 0.5 floor. The same ratio with a second stack actually transmitting
-is not yet measurable — see `radiant-bridge.md` §7.4.3.
+is not yet measurable — see `evidence/bridge/coexistence.md` §7.4.3.
 
 ---
 
