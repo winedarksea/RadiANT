@@ -311,6 +311,11 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
     chunk, fed an opener plus a 0xA2 at +2250 us for four periods, asserting no
     misses in the next eight slots.
 
+- [ ] **Does the merge reach remove the ~2 s dropouts?** (ADR 0016) Not yet
+  discriminated on air.
+- [ ] **Should `SLIP_GUARD_RUN` be 8?** (ADR 0019) Needs a controlled-level
+  run.
+
 # TI (CC26xx)
 
 - [ ] **Possible: the first Zwift probe of the XDS110 auxiliary port stalls
@@ -335,6 +340,9 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
   Sniff whether it completes on the CC2652 (L15 promiscuous rig).
 - [ ] **DENIED vs ABORTED is judged at callback time, not abort time.** A known
   limit of backend drift item 4.
+
+- [ ] **CC26xx coexistence arm 4 against a live 802.15.4 peer** (ADR 0015).
+  Arms 2 and 3 ran on hardware; arm 4 has never run with a real peer on air.
 
 # Receiver sensitivity against the Garmin
 
@@ -447,7 +455,7 @@ Remove an item when it lands or when a later pass takes it.
 - [ ] **Default-on is provisional.** Device provenance defaults on in the
   separate trainer simulator (apps/trainer) and the power meter, with hardware
   timing and the raised flash budgets still provisional (pass 2 added
-  apps/smart_trainer, all presets, both SoCs). [Provenance decision (line 66)](docs/decisions/0026-device-provenance-decision-gate.md)
+  apps/smart_trainer, all presets, both SoCs). [Provenance decision (line 66)](docs/decisions.md#adr-0026)
   · [Flash budgets (line 2902)](.github/workflows/release.yml)
 - [ ] **Does provenance cut the power data rate too low?** (owner concern.)
   With no verifier it sends nothing: the build-level zero-cost check
@@ -662,6 +670,11 @@ backends.
 Leave apart: TI arbitration vs the MPSL gate, `radiant_rx_torn`, power and idle
 code, RSSI conversion, filter and address hardware programming.
 
+- [ ] **nRF errata 191 in `format_write()`** (ADR 0007). The coded-PHY
+  workaround is absent from `radiant/src/radiant_radio_nrf.c`; apply it or
+  record why not. Latent while `CONFIG_RADIANT_PHY_LR_CODED` is default n, but
+  any S=8 bench result is a lower bound until then.
+
 # Low power for battery-powered nodes
 
 Apply only where it doesn't harm performance, or make it configurable: a heart
@@ -728,11 +741,11 @@ the HR sample). Every current so far is an estimate from the power-diag proxy
 - [ ] **Move nRF52/53 to USB_NEXT** (firmware, bench, deferred). Nordic USBD
   parts default to `ANT_DONGLE_TRANSPORT_USB_LEGACY`; USB_NEXT is opt-in
   (`apps/dongle/next.conf`).
-- [ ] **Clean up the ADRs and the long docs.** Users should be able to
-  understand RadiANT as it works today without reconstructing its history. The
-  ADRs mix architecture, investigations, measurements and proposals. Write one
-  short current architecture and design-principles document, supported by the
-  integration, security and backend references. The same applies to:
+- [ ] **Finish the docs cleanup.** Users should be able to understand RadiANT
+  as it works today without reconstructing its history. The ADRs are now one
+  `docs/decisions.md`; still to do: one short current architecture and
+  design-principles document, supported by the integration, security and
+  backend references, and:
   - `docs/radiant-bridge.md` (2,205 lines), which mixes architecture with
     successive measurements and fixes; don't move more ADR content into it.
 - [ ] **`radiant_bridge.h` lacks the `0x27` time-interval field** (library).
@@ -747,6 +760,10 @@ the HR sample). Every current so far is an estimate from the power-diag proxy
   `doc/develop/manifest/external/radiant.rst` from `external.rst.tmpl`.
   Apache-2.0 skips the licence review. Use the "compatible, not certified"
   wording from ADR 0003. The default manifest is not the target.
+
+- [ ] **`Provenance:` lines in `radiant/src`** (ADR 0002). 55 of the 96
+  `radiant/src/**/*.c` files have no `Provenance:` line in their first 40
+  lines; add one to each.
 
 # Reviews to run
 
@@ -903,7 +920,7 @@ group.
   unreachable orphans until the bridge fills. *2026-12-04, closed:* no
   legacy-ID migration. No published image predates the current scheme, so
   only bench boards hold older ids. The scheme is now frozen
-  ([ADR 0028](docs/decisions/0028-matter-endpoint-identity-frozen.md)), and
+  ([ADR 0028](docs/decisions.md#adr-0028)), and
   golden vectors in `tests/matter_storage` fail on any change to it.
 - [x] **Release: tie published firmware to the six shipping build jobs.**
   Each shipping job exports its upload's artifact ID. The publisher requires
