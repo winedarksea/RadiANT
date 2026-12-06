@@ -1118,8 +1118,8 @@ ZTEST(radiant_profile_fec_tx_prov, test_f4_idle_provenance_alternates_status_and
 /* ── F4 + F5 under Zwift ────────────────────────────────────────────────── */
 
 /*
- * The ride the spike measured (docs spike-ride-results-20261128.md, segments
- * 4 and 7): a controller answering one command every 1.3 s, page 71 pending
+ * The ride the spike measured (docs/spike-ride-results-20261128.md at commit
+ * d2dbdc33, local tag archive/prov-spike, segments 4 and 7): a controller answering one command every 1.3 s, page 71 pending
  * almost always, and with "page 71 first" provenance got no slot 3 at all.
  * Ten minutes at 4 Hz. Provenance must get at least one of every three
  * consecutive available slots 3 (F5), page 71 must keep F4's bound for every

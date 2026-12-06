@@ -3101,7 +3101,8 @@ jobs:
       # the glue calls them), on both target SoCs. The ceilings are the
       # package 5 measurement (2026-11-29, after the conformance review) plus
       # about 5 %, not the phase 0 spike's: the spike's size table
-      # (docs/spike-run-sheet-SA.md, "min" rows: nRF54L15 +26 588 / +8 432 B,
+      # (docs/spike-run-sheet-SA.md at commit d2dbdc33, local tag
+      # archive/prov-spike, "min" rows: nRF54L15 +26 588 / +8 432 B,
       # nRF52840 +27 296 / +7 552 B) measured a smaller stand-in. Measured
       # here, flash (text + data) / RAM (data + bss):
       #   nRF54L15 (CRACEN):        +36 256 / +9 618  (ceilings 38 144 / 10 112)
