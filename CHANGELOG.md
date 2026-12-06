@@ -13,6 +13,21 @@ reads.
 
 ### Added
 
+- **Battery builds for the power meter and the heart-rate node.**
+  `apps/power_meter/lowpower.conf` (`CONFIG_POWER_METER_BATTERY`) and the
+  rewritten `apps/hrm_ble/lowpower.conf` (`CONFIG_HRM_BATTERY`) drop the log,
+  console and UART driver (and the meter's shell) and imply
+  `CONFIG_RADIANT_NRF_LOW_POWER`. The power meter closes its channel after
+  120 s without motion (`CONFIG_POWER_METER_IDLE_SLEEP_S`) and wakes on sw0;
+  the HR node enters off-body standby 15 s after skin contact is lost (ANT+
+  closed, BLE disconnected, advertising stopped) and runs its node tick at
+  500 ms. Build with `boards/sense_wake_<board>.overlay`, which moves sw0 to
+  PORT/SENSE detection. Bench fragments `power_diag_quiet.conf` and
+  `console_on.conf` for both apps. `build_all.ps1` gains the power meter
+  rows and the battery rows with `.config` and `zephyr.dts` read-backs.
+  Build-verified; the P1-P4 bench gates are open. See
+  `docs/battery-builds.md`.
+
 - **ANT+ Discovery switch on the Matter bridge.** A permanent On/Off switch
   on fixed endpoint 2 (On/Off Plug-in Unit under the Aggregator, named "ANT+
   Discovery") opens the same 60 s pairing window as a short press of `sw0`,
@@ -61,6 +76,13 @@ reads.
   now takes its device numbers from the build line.
 
 ### Changed
+
+- **`CONFIG_RADIANT_NRF_LOW_POWER` is no longer marked experimental.** Its
+  gates passed under the owner's ruling of 2026-11-19 (ADR 0025), with a
+  TI-only receiver loss excess of ~0.3-0.4 points accepted. Still default n.
+- **`apps/hrm_ble/lowpower.conf` now turns the console off.** Add
+  `console_on.conf` last for a bench image that logs (Gate G4's
+  `node_ble_lp_pd` row does).
 
 - **The receive slip guard's alternation count is word-level.**
   `radiant_addr_alt_run()` counts the longest alternating run with 64-bit

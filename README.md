@@ -423,6 +423,7 @@ that way.
 | [RadiANT telemetry](docs/radiant-telemetry.md) | The generic telemetry envelope and its MQTT mapping |
 | [RadiANT security](docs/radiant-security.md) | Threat model, the two independent payload switches and the identity rule, and the honest limits |
 | [Preservation](docs/preservation.md) | What `archive/` holds, and why each item is or is not redistributable |
+| [Battery builds](docs/battery-builds.md) | The coin-cell preset for the power meter and heart-rate node: what it turns off, idle sleep and off-body standby, estimating current without a meter |
 | [Third-party dependencies](docs/third-party.md) | What this project uses that it does not own, and the licence position of each |
 | [Decisions](docs/decisions/) | The ADRs: release default, clean-room policy, naming and identity, licence, extension placement |
 
