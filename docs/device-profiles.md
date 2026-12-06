@@ -147,11 +147,11 @@ record a number it has not verified against its own code.
 working rather than an oversight. The number comes from a document, not from
 this project's code — Core Temperature's is 8192 — and it is stated in section
 3.8 with its source. The column means "verified here", and widening it to mean
-"read somewhere" would make every other cell in it worth less. `0x14` used to
-sit here for the same reason and no longer does: `RADIANT_PROFILE_LEV_PERIOD` in
-`include/radiant/radiant_profile_lev.h` is now that verified constant.
+"read somewhere" would make every other cell in it worth less. `0x14`'s
+period is verified: it is `RADIANT_PROFILE_LEV_PERIOD` in
+`radiant/include/radiant/radiant_profile_lev.h`.
 
-**`0x11` and `0x19` used to carry `—` and no longer do.** Both are now
+**`0x11` and `0x19` carry verified periods.** Both are
 transcribed from their primary documents into named constants in
 `radiant/src/profiles/` (`RADIANT_PROFILE_FEC_PERIOD`, `RADIANT_PROFILE_ENV_PERIOD_4_HZ`,
 `RADIANT_PROFILE_ENV_PERIOD_0P5_HZ`) and both reach the acquisition table in
@@ -178,7 +178,7 @@ The table above records each type's **default**. Three of them permit more than
 one rate. The heart-rate and bicycle-power sets live in `tools/ant_pages.py` as
 `HRM_PERIODS` and `BPWR_PERIODS`, cross-checked against
 `docs/profile-registry.md` by `scripts/check_profile_registry.py`; Environment's
-pair lives in `include/radiant/radiant_profile_env.h` and has no Python mirror to be
+pair lives in `radiant/include/radiant/radiant_profile_env.h` and has no Python mirror to be
 checked against.
 
 | Type | Rate | Period | Approx. |
@@ -1094,13 +1094,11 @@ Decoded. `radiant/src/profiles/radiant_profile_env.c` (page codec, decode only) 
 `radiant/src/bridge/radiant_env_adapter.c` (the sample-bus mapping);
 `apps/dongle_thread/src/self_channels.c` carries two acquisition rows for it.
 
-**The "not derived from a primary spec" caveat this section used to carry is
-lifted.** — §5.1 channel configuration, §6.3 data page 0, §6.3.1
-transmission info, §6.3.2 supported pages, §6.4 data page 1, §6.5 the reserved
-range. The four converging open-source implementations previously cited here
-agreed with Table 6-4 **byte for byte**, and none of them had a placement
-field, so the earlier position was right and is now sourced rather than merely
-corroborated.
+**This section is derived from the primary specification**: §5.1 channel
+configuration, §6.3 data page 0, §6.3.1 transmission info, §6.3.2 supported
+pages, §6.4 data page 1, §6.5 the reserved range. Four open-source
+implementations agree with Table 6-4 **byte for byte**, and none of them has a
+placement field; they corroborate the specification and are not its source.
 
 Device type 25, RF 57. §5.1 permits **two** channel periods — 65535 counts
 (0.5 Hz, what the Garmin tempe uses and the profile's low-power default) and
@@ -1367,7 +1365,7 @@ attached to this profile.
 
 #### What RadiANT does with it
 
-`src/bridge/radiant_rd_adapter.c` decodes both main pages onto the sample bus.
+`radiant/src/bridge/radiant_rd_adapter.c` decodes both main pages onto the sample bus.
 Six of the eight metrics map onto the section 7 vocabulary exactly and are
 published today; **cadence and ground contact time are not**, and that is a
 vocabulary gap rather than a decoder gap — see `docs/radiant-bridge.md` and the
@@ -1619,10 +1617,8 @@ instead.
 
 #### The transmit half, and the treadmill pages — `radiant/src/profiles/radiant_profile_fec_tx.c`
 
-`apps/treadmill` made this project fitness equipment as well as a receiver, so
-the paragraph that used to stand here ("there is no encoder either — nothing in
-this tree emulates fitness equipment") is retired. What replaced it is a
-**second translation unit**, deliberately not an extension of
+`apps/treadmill` makes this project fitness equipment as well as a receiver.
+The encoder is a **second translation unit**, deliberately not an extension of
 `radiant_profile_fec.c`: a receiver links the decoder and a treadmill links the
 encoder, which is the same split `radiant_profile_power_decode.c` makes against
 `radiant_profile_power.c`, and the linker is what enforces it.
@@ -1646,7 +1642,16 @@ controllable trainers) shall use the grade field to calculate gravitational
 resistance to apply to the user."* Page 51 is written treadmill-first and the
 trainer reading is the fallback, so **no spec extension and no RadiANT-private
 incline page is needed** — see
-[ADR 0017](decisions/0017-fec-treadmill-control.md).
+[ADR 0017](decisions.md#adr-0017).
+
+**A capability bit and its command page move together.** Page 54's simulation
+bit (and FTMS's matching feature bits on the BLE side) is derived from the
+entry points the product driver supplies. A machine with a fixed deck clears
+the bit and answers page 51 with a well-formed command status refusing it,
+rather than advertising control it cannot do; a controller that sees the bit
+set but gets no effect from page 51 reports the machine as broken. FE-C page 51
+grade and FTMS incline set one state member through one tested conversion, and
+page 71 reads the result back.
 
 **Grade and incline are the same quantity with different encodings, different
 ranges and different sentinels.** This is the trap of the transmit half:
@@ -1860,9 +1865,9 @@ broadcast `0x08` (bits 2:0 = `000`) and was invisible to every RadiANT
 receiver, so receive now checks bit 2 only
 (`archive/captures/radio/2026-11-25-legacy-hrm-sniff.log`).
 
-**Code.** `include/radiant/radiant_profile_radar.h`,
+**Code.** `radiant/include/radiant/radiant_profile_radar.h`,
 `radiant/src/profiles/radiant_profile_radar.c` (codecs and master),
-`src/bridge/radiant_radar_adapter.c` (nearest target, threat, the 2 s
+`radiant/src/bridge/radiant_radar_adapter.c` (nearest target, threat, the 2 s
 time-based target timeout), `tools/ant_pages.py` `RDR_*` and `RadarMaster`,
 `tools/ant_sim.py --profile radar --radar-scenario car|fast|traffic|error|shutdown|idle`,
 golden vectors `tools/vectors/varia-radar-onair.antcap`. Gate 4: a Garmin Edge
@@ -2460,7 +2465,7 @@ is not recycled.
 | `radiant/src/profiles/radiant_profile_controls.c` | ANT+ controls `0x10`, command surface only (§3.14) |
 | `radiant/src/profiles/radiant_profile_tracker.c` | ANT+ tracker `0x29` (§3.15) |
 | `radiant/src/profiles/radiant_profile_radar.c` | ANT+ bike radar `0x28`: codecs and a master (§3.18) |
-| `src/bridge/radiant_radar_adapter.c` | Bike radar onto the sample bus: nearest target, threat, the 2 s target timeout (§3.18) |
+| `radiant/src/bridge/radiant_radar_adapter.c` | Bike radar onto the sample bus: nearest target, threat, the 2 s target timeout (§3.18) |
 | `radiant/src/profiles/radiant_profile_telemetry.c` | The `0x60` envelope, and therefore every profile in sections 5 and 6 |
 | `radiant/src/profiles/radiant_profile_bits.c` | The MSB-first packer whose vectors are the shared contract |
 | `tools/ant_pages.py` | All of the above, mirrored, plus the field-type vocabulary |

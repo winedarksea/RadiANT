@@ -77,7 +77,7 @@ ant_radio_sdk_ant.c   ant_radio_stub.c    radiant/   (clean-room stack)
 | Backend | What it is | Why it exists |
 |---|---|---|
 | `sdk_ant` | ~50 one-line forwarders onto `libant.a`, plus a `BUILD_ASSERT` block comparing every `RADIANT_WIRE_*` constant against its `MESG_*` counterpart | **The A/B comparison reference, and nothing else** — not shipped, not built by CI, and reached only by an explicit `-DANT_RADIO=sdk_ant`. See [`sdk-ant-contract.md`](sdk-ant-contract.md) |
-| `core` | The clean-room rebuild in `radiant/` | **The shipping radio**, since the 2026-08-20 switchover in [ADR 0001](decisions/0001-backend-selection-and-release-default.md). Builds with zero sdk-ant present, and is a superset — 32 channels, background scan, the RadiANT extensions |
+| `core` | The clean-room rebuild in `radiant/` | **The shipping radio** and the release default ([ADR 0001](decisions.md#adr-0001); the switchover record is [evidence/adr/0001.md](evidence/adr/0001.md#switchover-2026-08-20)). Builds with zero sdk-ant present, and is a superset — 32 channels, background scan, the RadiANT extensions |
 | `stub` | A no-op radio, [`apps/common/ant_radio_stub.c`](../apps/common/ant_radio_stub.c) — the rename of the old `src/ant_stub.c` | The cheapest proof the seam holds. Builds in seconds, and is the only configuration today that runs with no sdk-ant at all |
 
 **The prefixes are load-bearing, not cosmetic.** sdk-ant's error macros are
@@ -262,9 +262,14 @@ turn it on.
 behaves with `CONFIG_RADIANT_GATE_MPSL_D2` on, which it is by default on every
 MPSL build (`default y if RADIANT_BACKEND_NRF_GATE_MPSL`).
 
-Every fresh MPSL grant needs a placement lead of about 24 ms, and under Thread
-MPSL refuses extensions. A tracked slot therefore depends only on a request
-placed with full notice, never on extending a grant already running.
+MPSL itself can grant a request placed about 2.5 ms ahead (the earliest-grant
+latency plus the tail, `radiant_radio_nrf_gate_mpsl.c`). Beside Thread that is
+not enough: Thread refuses most requests placed with less than 16 ms of notice
+and none at 16 ms or more, and it refuses every extension. The gate places
+fresh requests `CONFIG_RADIANT_GATE_MPSL_PLACE_LEAD_US` ahead (default 24000,
+a measurement recorded in its Kconfig help). A tracked slot therefore depends
+only on a request placed with full notice, never on extending a grant already
+running.
 
 - **Two sessions.** The gate opens two timeslot sessions. The core **books**
   each committed operation (a tracked receive window or a transmit) about a
@@ -275,8 +280,8 @@ placed with full notice, never on extending a grant already running.
   HAL's one-operation rule still holds.
 - **HAL surface.** `caps.booking`, `caps.min_arm_lead_elastic_us`,
   `RADIANT_RX_ELASTIC` and `radiant_radio_book()`, all compiled out unless
-  `RADIANT_BACKEND_NRF_GATE_MPSL`. `RADIANT_GATE_MPSL_D2` selects
-  `RADIANT_SCHED_BOOKING`; `book_ahead()` in `radiant_sched.c` places the
+  `CONFIG_RADIANT_SCHED_BOOKING` (`radiant_radio_hal.h`), which
+  `RADIANT_GATE_MPSL_D2` selects; `book_ahead()` in `radiant_sched.c` places the
   requests oldest first, and a bounded window is booked before it is armed.
 - **Early release.** A tracked window that has its frame hands its grant back
   through the grant handoff instead of running to the backstop.
@@ -393,7 +398,8 @@ system timer already runs.
   - *Edge 1:* an interrupt requests the HFXO,
     `RADIANT_NRF_LP_HFXO_STARTUP_US` + 100 µs before edge 2.
   - *Edge 2:* (D)PPI starts the cleared TIMER on the tick,
-    `LP_ARM_LEAD_US` (230 µs) before the operation.
+    `LP_ARM_LEAD_US` before the operation: `ARM_SETUP_US` + 150 µs, so
+    230 µs on nRF54L15 and 390 µs on nRF52840.
 
   The TIMER is not started on the HFXO request, because until the crystal is
   up the HF clock is HFINT (~1 %), and the error would be kept every period.
@@ -579,18 +585,18 @@ the radio's own clock against 0.0120 ms). See
 | `max_filters` | Addresses matchable in one receive window. Sets the wildcard-sweep length | **8** (one base plus eight prefixes) | **2** (`syncWord0`, `syncWord1`, and nothing else) | **2** (two runtime sync words) |
 | `max_addr_groups` | Distinct values of `addr[0 .. addr_len-2]` matchable in one window. Sets how many *tracked* channels can share a merged window | **2** (BASE0 and BASE1) — and this is the bound on what merging can rescue: a merged window holds a **pair** of tracked device numbers, so three tracked channels piled inside one `min_arm_lead_us` still cost the third its window. See "the merge reach" below and [ADR 0016](decisions/0016-merge-reach-is-the-arm-lead.md) | **2** — but for the opposite reason: each sync word is fully independent, so this *equals* `max_filters` and the constraint never binds | **2** (two independent sync words) |
 | `min_filter_hamming_bits` | Minimum bit distance between two simultaneously-armed hardware addresses before the matcher can separate them | 0 (a comparator; no constraint) | **4** — measured, and the field exists because of this part. See below | 0 (unmeasured) |
-| `filter_wildcard_dev` | Can one filter match *any* device number? | **true** by default (`CONFIG_RADIANT_SEARCH_SHORT_MATCH`, on for nRF since 2026-11-13, [ADR 0022](decisions/0022-search-matches-a-wildcard-device-number.md)); false with `apps/dongle/long_match.conf` | **true** by default (the short match is on for cc26xx since 2026-11-12); false with `apps/dongle_ti/ti_long_match.conf` | false |
+| `filter_wildcard_dev` | Can one filter match *any* device number? | **true** by default (`CONFIG_RADIANT_SEARCH_SHORT_MATCH`, default y on nRF, [ADR 0022](decisions.md#adr-0022)); false with `apps/dongle/long_match.conf` | **true** by default (the same symbol, default y on cc26xx); false with `apps/dongle_ti/ti_long_match.conf` | false |
 | `addr_len_hw_max` | Longest address the hardware matcher itself handles. Informational — a shorter hardware match is completed in software, at the cost of more spurious wakeups and more receive current | 5 | **2** by default (`nSwBits` 16, the short match); **3** with `ti_long_match.conf` (`nSwBits` 24). The silicon reaches 4 (`nSwBits` is 8..32) but `nSwBits` lives in the setup command that `RF_open()` consumes and cannot be changed under a live handle, so it is fixed per build and applies to search and tracking alike | 4 |
 | `max_body_len` | Largest body (bytes between address and CRC), either direction | — | — | — |
 | `phys[]`, `n_phys`, `phy_switch_us` | PHYs this build supports, most-preferred first, and what switching between two of them costs the scheduler | one PHY (1 M) by default, and `phy_switch_us` is then 0 — there is nothing to switch to. `CONFIG_RADIANT_PHY_LR_CODED=y` adds the coded PHY and sets the switch cost to 20 µs, bounded not measured; the switch itself is a handful of register writes `format_write()` already performs, so it is nearly free either way | one PHY; a switch would be a fresh `RF_open` | reloads a generated configuration |
-| `ramp_up_us`, `rx_to_tx_us`, `tx_to_rx_us`, `min_arm_lead_us` | The four timing budgets: transmitter ramp-up, both turnarounds, and the minimum lead an arm call needs before it fails `RADIANT_RADIO_ETIME` rather than running late. **`min_arm_lead_us` is not slack — it is the scheduler's exclusion radius**; read "the merge reach" below before changing it | measured, antenna-referenced. `min_arm_lead_us` = **168 µs** on nRF54L15 (80 setup + 40 ramp + 48 air) and **328 µs** on nRF52840 (240 + 40 + 48). With `CONFIG_RADIANT_PHY_LR_CODED=y` both grow by 288 µs — the coded PHY's 336 µs preamble+access address against 1 M's 48 µs — to 456 / 616 µs, on **every** window of **every** PHY. That symbol is `default n`; it used to be no symbol at all, and the 456 / 616 figures were what every nRF build advertised. See [ADR 0007's amendment](decisions/0007-long-range-phy.md) | **seeded, not measured** — a P4 bench item; `min_arm_lead_us` is 600 with a separate 150 µs hard floor, split after a scheduler that subtracts the advertised figure and calls immediately produced `ETIME` on every window. Under `CONFIG_RADIANT_BACKEND_CC26XX_COEX`, `min_arm_lead_us` grows to ~1414 µs (a phy-switch lead) — see "TI coexistence" below | measured, antenna-referenced |
+| `ramp_up_us`, `rx_to_tx_us`, `tx_to_rx_us`, `min_arm_lead_us` | The four timing budgets: transmitter ramp-up, both turnarounds, and the minimum lead an arm call needs before it fails `RADIANT_RADIO_ETIME` rather than running late. **`min_arm_lead_us` is not slack — it is the scheduler's exclusion radius**; read "the merge reach" below before changing it | measured, antenna-referenced. `min_arm_lead_us` = **168 µs** on nRF54L15 (80 setup + 40 ramp + 48 air) and **328 µs** on nRF52840 (240 + 40 + 48). With `CONFIG_RADIANT_PHY_LR_CODED=y` both grow by 288 µs — the coded PHY's 336 µs preamble+access address against 1 M's 48 µs — to 456 / 616 µs, on **every** window of **every** PHY. That symbol is `default n`, so an ANT+-only image advertises 168 / 328 µs ([ADR 0007](decisions.md#adr-0007), [ADR 0016](decisions.md#adr-0016)) | **seeded, not measured** — a P4 bench item; `min_arm_lead_us` is 600 with a separate 150 µs hard floor, split after a scheduler that subtracts the advertised figure and calls immediately produced `ETIME` on every window. Under `CONFIG_RADIANT_BACKEND_CC26XX_COEX`, `min_arm_lead_us` grows to ~1414 µs (a phy-switch lead) — see "TI coexistence" below | measured, antenna-referenced |
 | `min_arm_lead_in_grant_us`, `max_window_us` | The arbitrated pair: lead once a grant is already held, and a fairness bound on window length | 0 / measured under the MPSL gate | **0 / 0 outside coex** ("this backend OWNS the radio" — the two lead figures coincide, nothing bounds a window). Under coex: **600 / ~20 ms** — see "TI coexistence" below | — |
 | `rx_close_hold_us` | How much longer than the **frame itself** the receiver stays on after a window's `t_close`. `t_close` bounds a frame's `t_sync` and `t_sync` is the end of the address, so every window occupies the radio past it by the body and CRC still to arrive — the scheduler computes that part itself from the format (`radiant_frame_tail_us()`). This field is only the surplus a backend adds on top, and the scheduler charges both to whatever fills a gap in front of a committed operation. Leaving a surplus undeclared does not cost the gap filler, it costs the **committed** window: armed inside its own lead, hearing nothing. See "the tail nobody was charged for" below | **0** — `program_rx()` closes at exactly `t_close` plus the longest legal frame, which is the tail the scheduler already derives | **508 µs** (`BYTE_US + RX_END_SLOP_US`) — `endTrigger` stops sync *search* rather than reception, so the late edge needs run-up; removing that slop measured 79 % loss. Four times the frame tail, and undeclared it would land inside the next tracked window's arm lead | 0 |
 | `time_resolution_ns` | How much of the last digit of a timestamp to believe | 1000 | **250** — the RAT is 4 MHz, measured at 4 000 244 ticks/s | 1000 |
 | `has_sync_timestamp` | Is `t_sync` a hardware capture of the address event, or an inference? | true | true — `bAppendTimestamp`, and it is good: consecutive captures came out as exact multiples of the transmitter's period with 1–18 µs of residual | — |
 | `has_rssi` | Is `rssi_dbm` populated? | true | true | — |
 | `crc_in_hw` | Is the CRC computed by hardware? | true | **false** — the sync-word matcher eats the address bytes before the CRC engine sees them, and ANT's CRC covers them. Software CRC instead, which is what keeps `crc_rx` available and `radiant_crc_repair.c` usable | conditional — see below |
-| `tx_power_min_dbm`, `tx_power_max_dbm` | Inclusive dBm range, for clamping and for the bench sweep's bounds | — | **−20 … +5** — real, as of the transmit-power table landing: `apply_power()` + `radiant_cc26xx_txp[]` (provenance: Zephyr's in-tree `ieee802154_cc13xx_cc26xx.c`, not SmartRF Studio), called from the TX arm path. Used to read `+5 … +5` — one operating point, `txPower` fixed at `RF_open()` time, the arm call never reading `req->power` — until `tools/ant_sens.py` tried to use this radio as a ladder's instrument and found nothing moved; see [ADR 0014](decisions/0014-second-vendor-port-what-it-cost.md) | — |
+| `tx_power_min_dbm`, `tx_power_max_dbm` | Inclusive dBm range, for clamping and for the bench sweep's bounds | — | **−20 … +5**: `apply_power()` + `radiant_cc26xx_txp[]` (provenance: Zephyr's in-tree `ieee802154_cc13xx_cc26xx.c`, not SmartRF Studio), called from the TX arm path, so every transmit honours `req->power` ([ADR 0014](decisions.md#adr-0014); the record is [evidence/adr/0014.md](evidence/adr/0014.md)) | — |
 
 **`min_filter_hamming_bits` is new, and it is new because this part made the
 core deaf.** The nRF matches addresses with a comparator; the CC26x2 matches
@@ -983,7 +989,7 @@ carries the preamble, the access address, the coding indicator and TERM1:
 
 | FEC block 1 | bits | µs at 8 µs/bit |
 |---|---|---|
-| preamble | 10 symbols | 80 |
+| preamble | 10 | 80 |
 | access address | 32 | 256 |
 | coding indicator | 2 | 16 |
 | TERM1 | 3 | 24 |
@@ -1001,7 +1007,8 @@ The format carries a four-byte address (free, inside FEC block 1) and a body
 
 `radiant_frame_airtime_us()` is the single implementation of this, and
 `test_lr.c` pins all three rows. Because the fixed 376 µs dominates, S=2 would
-be only 2.1× cheaper than S=8; S=2 stays a reserved value in the schedule
+be only 1.64×, 2.14× and 2.93× cheaper than S=8 for these three rows (the
+8-byte frame: 1296 µs against 606 µs); S=2 stays a reserved value in the schedule
 block's coding field (`0` uncoded, `1` S=8, `2` S=2) and
 `radiant_profile_sched_coding_implemented()` returns false for it.
 
@@ -1061,10 +1068,18 @@ with a fixed index table both backends fill. `tools/ant_diag.py` reads them.
 | 9 pass breakdown | `radiant_sched.c` [4..23], `radiant_radio_diag_get()` [24..35] | expiry sweep µs | arm decision µs (backend call and done callbacks excluded) | backend arm calls µs | `notify_done()` callbacks µs, per scheduler entry (a pass, or a backend callback's body) | `book_ahead()` µs | pass `now` → backend `now` µs | smallest early-check slack µs (i32, `0x7FFFFFFF` = no sample yet) | early-check ETIME refusals |
 | 10 receive integrity | `radiant_api_stats` [4..19], `radiant_radio_diag_get()` [20..35] | crc_repaired | crc_unrepairable | crc_repair_refuted | crc_repair_implausible | frames dropped by the late-ISR guard (nRF) | worst END-interrupt lateness µs (nRF) | longest `rx_t_sync()` µs (cc26xx) | longest `rx_match()` + copies µs (cc26xx) |
 | 11 scheduler contention | `radiant_sched_stats` [4..27] and [32..35], `radiant_api_stats` [28..31] | windows_merged | preempted | replans | arm_rejected | tx_armed | stale_events | slots_collided (ADR 0024) | turn_yields (ADR 0024) |
-| 12 stale events by site | `radiant_sched.c` [4..23] | receive event with a frame, op retired | other receive event, op retired | frame with a filter index the window lacked | transmit event, op retired | energy-detect event, op retired (`0xFFFFFFFF` without `CONFIG_RADIANT_ED_SCAN`) | reserved | reserved | reserved |
+| 12 stale events by site | `radiant_sched.c` [4..23] | receive event with a frame, op retired | other receive event, op retired | frame with a filter index the window lacked | transmit event, op retired | energy-detect event, op retired (`0xFFFFFFFF` without `CONFIG_RADIANT_ED_SCAN`) | `crc_bit_dir`: bits 0-15 received 1 where 0 was sent, bits 16-31 received 0 where 1 was sent | `crc_syn_0_7`: CRC-field repairs by syndrome bit pair, one byte each | `crc_syn_8_15`: the same for syndrome bits 8-15 |
 | 13 transfer outcomes | `radiant_api_stats` [4..27] | transfers the watchdog terminated | held slave command expired with no opener (tracking, or still searching if accepted while searching) | held slave command failed at RX_FAIL_GO_TO_SEARCH | held slave command sent from the reacquiring frame | failed on a wrong acknowledgement | engine or radio refused to start | reserved | reserved |
 
 `sets_advanced_uncovered` is `0xFFFFFFFF` without `CONFIG_RADIANT_SEARCH_COVERAGE`.
+
+Page 12 fields 5-7 (`[24..35]`) read `0xFFFFFFFF` unless the image has
+`CONFIG_RADIANT_DIAG_CRC_BITS` (default n). With it they say which bit each
+repaired-and-delivered frame (page 10 field 0) had flipped; the counts
+saturate at 65534 / 254, so a field is never all-ones. Field 6 byte 0 is
+syndrome bits {0,1}, the frame's last two bits on air, through field 7
+byte 3 = bits {14,15}; repairs in the body are field 5's sum minus fields 6
+and 7. The layout comment in `radiant_diag.h` is the reference.
 
 Page 4 "alternate-sync hits" on cc26xx counts `syncWordId == 1` in a window
 with one sync group. The one-group window sets `syncWord1 = 0`, which turns
