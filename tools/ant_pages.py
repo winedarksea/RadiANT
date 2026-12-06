@@ -58,10 +58,10 @@ PAGE_COMMON_MANUFACTURER = 0x50   # page 80
 PAGE_COMMON_PRODUCT = 0x51        # page 81
 PAGE_COMMON_BATTERY = 0x52        # page 82
 PAGE_COMMON_SUBFIELD = 0x54       # page 84; encoder is bench-only (ant_sim --page84)
-# Data pages between common-page pairs. 120 rather than the 64 this used to
-# use, because 64 is not what a real sensor does: sdk-ant's certified bicycle
-# power profile interleaves page 80 at 119 and page 81 at 120, commented
-# "Minimum: Interleave every 121 messages".
+# Data pages between common-page pairs: 120, not 64, because 64 is not what
+# a real sensor does: sdk-ant's certified bicycle power profile interleaves
+# page 80 at 119 and page 81 at 120, commented "Minimum: Interleave every 121
+# messages".
 COMMON_PAGE_INTERVAL = 120
 
 # Marker for "this field is not being reported". The profiles spell it 0xFF in
@@ -5063,7 +5063,7 @@ PROFILES = {
     # The treadmill's two masters, run side by side on one radio by
     # apps/treadmill. Separate channels, separate periods - a bench run that
     # wants both needs two --profile arguments. 8192 and 8134 (~4.00 Hz and
-    # ~4.03 Hz) BEAT against each other with a ~32 s period: the contention
+    # ~4.03 Hz) BEAT against each other with a ~35 s period: the contention
     # case docs/treadmill-reference-design.md's bench procedure measures, and
     # the reason CONFIG_TREADMILL_ANT_BOTH can be turned off.
     "fec-treadmill": {

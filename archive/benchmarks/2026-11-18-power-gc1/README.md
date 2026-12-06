@@ -2,8 +2,9 @@
 
 > The raw console capture (2400 s, about 1.2 MB with one `tx power req` line per transmit), the `ant_verify` record
 > file, the images and the `.config` stay on the bench machine (gitignored; the image rebuilds from the commit and
-> conf below). This folder holds the small text files. The method and the conclusions are in `docs/bench-runbook.md`,
-> section "Power without a meter" → "TI (CC2652) power-diag, GC1".
+> conf below). This folder holds the small text files. The method is in `docs/bench-runbook.md`, section "Power
+> without a meter"; the conclusions are in `docs/evidence/bench/2026-11-18-power-gates.md`, "TI (CC2652) power-diag,
+> GC1".
 
 **Every current figure here is an ESTIMATE**: the firmware's `radiant_power_diag` log line multiplied by typical
 datasheet currents (`tools/ant_power_est.py`). No current meter was used.

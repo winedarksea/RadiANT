@@ -519,7 +519,8 @@ def main() -> int:
                          "else at all, then require that it reports no "
                          "received data. A receive path that replays its last "
                          "frame once per window fails this with no peer in the "
-                         "room, which is how the section 7.8 flood was found; "
+                         "room, which is how the flood in docs/evidence/treadmill/"
+                         "section7-history.md section 7.9 was found; "
                          "it needs one board and no originator.")
     ap.add_argument("--close-originator", action="store_true",
                     help="close the originator's channel before settling - the "
