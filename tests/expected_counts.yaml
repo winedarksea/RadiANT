@@ -454,7 +454,9 @@ min_scenarios: 50
 # floors below (43 + 45 + 43 + 49 + 55 + 160).
 # 2026-12-05: +11 (wip/bat-e2 review fixes, cassandra bate2d): +4 in lp_h2,
 # +1 in lp_cb and lp_cb_rtc, +5 in lp_e2.
-min_testcases: 17620
+# 2026-12-06: +6 (wip/dc-matter): StoreStartup cases in matter_storage.
+# 2026-12-06: -2 (wip/dc-matter): the version-1 decoder's cases, deleted with it.
+min_testcases: 17624
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -886,7 +888,14 @@ min_cases.radiant.backend_cc26xx.coex: 68
 # 70 (+1, 2026-12-01): RestoredReachable, reachable means bound.
 # 73 (+3, 2026-12-04): the frozen endpoint scheme (ADR 0028) - StableKey and
 # UniqueID golden vectors, the br/* key names, version 2 and marker 1.
-min_cases.dongle_thread.matter_storage: 73
+# 93 (2026-12-06): +20 over 73. 14 of them were already executing and never
+# raised the floor (87 observed before this change: the 2026-12-05 stored-list,
+# probe, rebuild and skipped-record cases); +6 are StoreStartup - what Init()
+# does with the store it finds (refuse, never overwrite, a populated store it
+# cannot read as version 2). The floor equals the observed count again.
+# 91 (-2, 2026-12-06): the version-1 record decoder is deleted with the
+# converters that were its only reader, and its two cases with it.
+min_cases.dongle_thread.matter_storage: 91
 # radiant.backend_cc26xx.short_match (item 7): caps parity, short-match row only.
 min_cases.radiant.backend_cc26xx.short_match: 1
 # dongle_thread.binding_store (2026-11-26): the self-channel binding record
