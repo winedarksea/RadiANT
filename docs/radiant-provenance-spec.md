@@ -694,7 +694,7 @@ latch instant for boundary `B(n)` is **the earliest of**:
    if none arrives by then it latches `B(n)` with the energy credited so far.
    The wait may overrun `min(U, 1 s)` by the device's scheduling granularity
    (at most 20 ms on RadiANT's devices); it never reaches the next boundary.
-   **A close never waits:** it latches at acceptance (owner, ninth round),
+   **A close never waits:** it latches at acceptance,
    below;
 4. **a settings change**: before applying a change to any settings field,
    vouch or source, the device latches every boundary already crossed, whether
@@ -2753,9 +2753,11 @@ messages are transmitted after it becomes pending and before it is sent.
   class, plus five for an intervening common group in either case.
 - **F5, provenance's share.** While provenance is pending it gets at least one
   of every three consecutive available slots 3 (F3). Under a controller
-  commanding about once every 1.3 s (Zwift, measured 2026-11-28) page 71 is
+  commanding about once every 1.3 s (Zwift's measured rate) page 71 is
   pending almost always, and provenance gets about every second available
-  slot 3; without F3, page 71 alone took every slot 3 in the ride.
+  slot 3; without F3, page 71 alone would take every slot 3. The
+  [provenance history](evidence/security/provenance-history.md#12311-fe-c-carriage-the-ride-figures)
+  has the ride these figures come from.
 - **Floor T 4 s (provisional);** checkpoint budget 0.25 checkpoint pages per
   second (provisional), counted as `sum over sessions of 1 / 2^(c+1)`. A
   session at T = 2 s needs 12.5 % of slots, more than FE-C can give under 1 Hz
@@ -2767,7 +2769,7 @@ messages are transmitted after it becomes pending and before it is sent.
   a command. Under frequent commands while provenance is pending, some page 71
   statuses are superseded by the next command before they are sent: the same
   single status slot as with provenance off, only with a longer wait.
-- **What a test of F1 to F5 asserts** (2a): with no provenance pending, output
+- **What a test of F1 to F5 asserts:** with no provenance pending, output
   byte-identical to provenance off over the existing 264-message test; with
   every available slot 3 claimed, every FE-C minimum held and no provenance
   page outside an available slot 3; page 71 never waiting more than 14
@@ -2900,8 +2902,7 @@ channel is exactly the provenance-off channel.
      share drops, page `0x10` does not.
    - In every four-slot window page `0x10` is at least two (P1).
 3. **Provenance throughput.** At most 29/121 of slots (24.0 %), 0.960 pages
-   per second, fewer with page 82. The 2026-11-28 ride saw 24.4 % under C1
-   alone.
+   per second, fewer with page 82.
 4. **Pages 80 and 81.** Unchanged in position, every 121 messages (30.21 s),
    within P2 (C3).
 5. **Calibration page 1.** A calibration response copy is scheduled only
@@ -2914,17 +2915,17 @@ channel is exactly the provenance-off channel.
    with provenance on or off. C4 bounds only how long provenance stays silent
    around an exchange: unauthenticated requests can deny at most 2 s of
    provenance in every 10 s.
-6. **The ride's 1.00 s.** The 2026-11-28 spike applied C1 only. A provenance
-   page next to the 80/81 pair then made three slots without page `0x10`, a
-   1.00 s gap, and a window with one page `0x10` in four, which P1 does not
-   allow. C2 removes that case.
+6. **Why C1 alone is not enough.** Under C1 alone a provenance page next to
+   the 80/81 pair makes three slots without page `0x10`, a 1.00 s gap, and a
+   window with one page `0x10` in four, which P1 does not allow. C2 removes
+   that case.
 
 **Known issue, out of scope.** On master today, with page 82 enabled, page 82
 can land next to the 80/81 pair and give a window with one page `0x10` in four
 with provenance off. That is a property of the power profile's page 82
 placement, not of provenance; C3 keeps it exactly as it is.
 
-**What a test of these rules asserts** (2b, over at least 10,000 slots with
+**What a test of these rules asserts** (over at least 10,000 slots with
 the provenance claim asking for every slot, with and without page 82): no
 window of four slots with more than one provenance page; no two in consecutive
 slots; no provenance page in `m = 117, 118, 0, 1` or within three slots of a
@@ -3228,7 +3229,7 @@ is the first 16 digest bytes. Server times are monotonic microseconds.
 `weigh_in_receipt(entrant)` reports whether the current challenge's reading
 authenticated and satisfied policy. It carries the reading, device timing,
 calibration epoch, calibration age with the clock it is on, and server
-receipt time. Calibration age has a limit per clock (owner, 2026-12-01):
+receipt time. Calibration age has a limit per clock:
 `max_calibration_age_ticks` for a calibration in this boot and
 `max_calibration_age_boots` for one before it; both default to the
 saturated value, so any age verifies, and an unavailable age (`0xFFFF`)

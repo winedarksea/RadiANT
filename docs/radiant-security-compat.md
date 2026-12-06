@@ -298,8 +298,7 @@ that genuinely fears injected values rather than colliding sensors:
   counts to the tag rather than to a fixed `N`, accepting `N-1` to `N+1`
   covered messages and treating more as a lost tag. The window index is the
   tag's own slot index over `N`, so it still resolves against the receiver's
-  clock. Before this, 17 of 998 windows were lost with no packet lost
-  (TODO security item 12, fixed 2026-11-08).
+  clock.
 - **The window index is 32 bits in the nonce and 8 on the air.** A sender's
   index is its transmitted-message count since the epoch anchor over `N`, and
   nothing resets that count on a counter wrap, so an (epoch, window index) pair
@@ -337,19 +336,14 @@ sensor, and unpinning is a deliberate user action.
 
 ### 11.5 Layer C — the private-mode switch
 
-**Implementation status (2026-11-14): library only, no shipped caller.** Layer C
-(the state machine below, the command path of §11.6 and its replay floor) is
-implemented in `radiant/src/profiles/radiant_profile_private.c` and covered by
-`radiant/tests/src/test_profile_private.c`, but no shipped image runs it.
-Nothing outside the tests calls `radiant_profile_private_attach()` or
-`radiant_profile_private_on_command()`. `apps/hrm_ble` links `radiant_profile_compat.c` but
-never attaches a compat client (`radiant_profile_hr_set_compat()` is never called), and
-no transmitting app lists `radiant_profile_private.c` in its sources. The bridge and
-Matter builds of `apps/dongle_thread` turn on `CONFIG_RADIANT_PROFILES`, so
-there the file is compiled into the radiant library but nothing references it,
-and the linker's section garbage collection drops it. What this section and
-§11.6 describe is the library's behaviour, not something a deployed node does
-today.
+**Status: library only.** Layer C (the state machine below, the command path
+of §11.6 and its replay floor) is implemented in
+`radiant/src/profiles/radiant_profile_private.c` and tested by
+`radiant/tests/src/test_profile_private.c`, and no shipped image runs it:
+nothing outside the tests calls `radiant_profile_private_attach()` or
+`radiant_profile_private_on_command()`, and `apps/hrm_ble` never attaches a
+compat client (`radiant_profile_hr_set_compat()` is never called). This section
+and §11.6 describe the library's behaviour.
 
 Not an extra channel. **The node stops being an ANT+ sensor and becomes a
 RadiANT one.**
@@ -568,7 +562,7 @@ data** exactly as an enrolment frame does:
   nowhere.** A recorded command replayed into a later interval fails the tag.
   There is no counter field a sender could choose.
 - **A replay inside the same interval meets a per-operation floor** (in the
-  library; no shipped image calls it yet, see the status note in §11.5). The tag
+  library; see the status note in §11.5). The tag
   binds only (epoch, interval, operation), so a recorded command verifies again
   until its interval ends, and with `T` up to 3600 s the rate limit below does
   not cover that: the owner sends go-private, then return two minutes later, and
@@ -660,8 +654,7 @@ Four rules:
 - **Over-air enrolment is unauthenticated Diffie-Hellman, and its fingerprint
   protects against nothing an attacker computes.** It is one-sided, because a
   strap has no display, and it is **grindable**: the six-frame exchange has no
-  room for the nonce commit/reveal that `0xF5` pairing now carries (section
-  7.4, amended 2026-11-13), so enrolment goes through
+  room for the nonce commit/reveal that `0xF5` pairing now carries (section 7.4), so enrolment goes through
   `radiant_sec_pair_peer_uncommitted()`, whose six digits are a function of the
   two public keys alone. A man in the middle who answers the window can search
   key pairs offline (about 10^6 X25519, under a minute on a laptop) until the
@@ -672,8 +665,8 @@ Four rules:
   window, one pairing per window, a physical trigger, the visible pairing-open
   bit and enrolment counter (rule 3), and optionally reduced TX power so the
   attacker has to be in the room. `closed` remains the recommendation for
-  anything that matters. Section 7.4's amendments are the long form and are not
-  restated here so that there is one copy of them.
+  anything that matters. Section 7.4 is the long form and is not restated here, so
+  that there is one copy of it.
 - **The exchange delivers the root; it never replaces it.** The X25519 key the
   window agrees is pairwise and becomes nobody's root: the node uses it only to
   wrap the root its channel already holds (the compat context's on a compat or
@@ -687,9 +680,8 @@ Four rules:
   traffic recorded under that root BEFORE the window, and the receivers
   already enrolled see nothing: the enrolment counter on the node is the only
   trace. Replacing the root at a window would bound that to future traffic,
-  at the price of locking out every receiver already enrolled. The project
-  owner accepted the additive design with this trade-off on 2026-11-14
-  (security review 2026-11-13, item 6). A node whose
+  at the price of locking out every receiver already enrolled. The additive
+  design is accepted with this trade-off, by owner decision. A node whose
   channel holds no root at all has nothing to deliver and nobody to lock out,
   so its first enrolment installs the exchange's enrolment root as its first
   and delivers that. Like any new root
