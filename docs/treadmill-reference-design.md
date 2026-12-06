@@ -4,9 +4,8 @@ Checked by: `.github/workflows/release.yml`'s `build-treadmill` job (every
 configuration below is a matrix row whose resulting `.config` is asserted),
 `scripts/build_all.ps1`'s `$treadmillTargets` loop, and three ztest suites —
 `radiant/tests/src/test_profile_fec_tx.c`, `radiant/tests/src/test_profile_sdm.c`
-and `apps/treadmill/tests/pages/`. §7.1–§7.3 record results from a run on
-2026-08-15; §7.4 onwards are narrative, because nothing machine-checks a
-stopwatch.
+and `apps/treadmill/tests/pages/`. §7.4 onwards are bench procedures with pass
+criteria, checked by a person: nothing machine-checks a stopwatch.
 
 ---
 
@@ -647,624 +646,324 @@ reason is recorded.
 
 ## 7. Verifying on a bench
 
-**§7.1 to §7.3 have been run. §7.4 onwards have not** — everything from "on
-air" down is the procedure, not a result.
+Three of these layers are machine-checked and run in CI: host checks (§7.1),
+C unit tests (§7.2) and the build matrix (§7.3). The on-air checks (§7.4 to
+§7.6, §7.10 and §7.11) need a person and a radio. Each one below names its
+equipment, its steps and its pass criterion. The release gate for this
+application with real watches, Zwift and phone apps is
+[`compatibility-matrix.md`](compatibility-matrix.md) §4.2, and this section
+does not repeat it.
 
-### 7.1 Host, no hardware — RUN, 2026-08-15
+Section numbers 7.4a, 7.4b, 7.7, 7.7a, 7.8 and 7.9 are retired. They held the
+bench record from 2026-08-15 to 2026-08-17, which is now in
+[`evidence/treadmill/section7-history.md`](evidence/treadmill/section7-history.md).
+
+### What is verified, and where
+
+| Behaviour | Verified by | Evidence |
+|---|---|---|
+| Unit conversions, accumulators, page rotation, the motion rule, the session, capability derivation, the control-owner token | ztest (§7.2), in CI | the suites themselves |
+| Every configuration in §2 configures, builds and has the asserted `.config` | §7.3, in CI | `release.yml` `build-treadmill`, `build_all.ps1` |
+| Both ANT+ masters (FE-C `0x11` at 8192, SDM `0x7C` at 8134) on the air from one node, with pages 16, 17, 19, 80 and 81 carrying live values | on air, §7.4 | [history §7.4](evidence/treadmill/section7-history.md#74-on-air-ant--partly-run-2026-08-16): 0.84 % and 3.57 % loss over 90 s at −34 dBm |
+| BLE advertises FTMS and RSC, serves both services, notifies Treadmill Data at 1 Hz and holds the connection | on air, §7.5 | [history §7.5](evidence/treadmill/section7-history.md#75-on-air-ble--partly-run-2026-08-17) |
+| A connected FTMS client costs the FE-C channel nothing measurable | on air, §7.6 | [history §7.6](evidence/treadmill/section7-history.md#76-both-at-once-and-the-number-that-decides-the-design): 9.54 % connected against 9.58 % advertising only, in a room whose floor failed the absolute gate |
+| Acknowledged transfers complete on air in both directions between two RadiANT boards, and a receiver reports nothing when no peer transmits | on air, §7.11 | [history §7.9](evidence/treadmill/section7-history.md#79-resolved-2026-08-17--the-flood-was-the-radio-replaying-its-last-frame): 8 of 8 completed; 0 messages from a lone master |
+
+Not yet recorded on air: the FE-C control loop against this application
+(§7.10), the arbitration refusal on air (§7.10), the FTMS Control Point cases
+(§7.5) and the absolute coexistence gate in a quiet room (§7.6).
+
+### Bench setup
+
+- **The node.** An nRF54L15 DK running a `tread_l15`, `tread_fec_only` or
+  `tread_ble` image from §7.3 (`scripts/build_all.ps1 -Only tread_*` builds
+  them under `build\`). Flash it with `west flash` from the build directory.
+- **Its console.** `scripts/capture_log.ps1 -Port <VCOM>`. The DK's VCOM sends
+  nothing until DTR is asserted, which the script does.
+- **Its device number.** The node derives its number from the identity it
+  generates on first boot ([ADR 0020](decisions/0020-k-dev-is-generated-on-first-boot.md)).
+  Read it from the boot log line `device number N from the identity record`.
+  4243 (`CONFIG_TREADMILL_DEVICE_NUMBER`) is only the fallback, and a log that
+  says `falling back to Kconfig device number` means the identity boot failed.
+- **An ANT+ receiver.** A RadiANT USB stick or UART build, driven by
+  `tools/ant_verify.py`.
+- **A second RadiANT board** for the acknowledged checks (§7.10, §7.11),
+  driven by `tools/ant_fec_control.py` or `tools/ant_ack_pair.py`.
+- **A BLE central.** The Windows host radio through `scripts/ble_central.ps1`,
+  or a phone.
+
+Read the bench's loss floor before trusting any loss figure: see
+[`bench-runbook.md`](bench-runbook.md), "Before anything".
+
+### 7.1 Host checks
 
 ```
-python -m pytest tools/            # 694 passed
+python -m pytest tools/
 python scripts/check_profile_registry.py
 python scripts/check_test_counts.py twister-out/twister.json
 ```
 
-(Use the NCS toolchain's Python; there is no system Python in this project.)
+Use the NCS toolchain's Python; this project has no system Python.
 
-### 7.2 C unit tests — RUN, 2026-08-15; re-run 2026-08-17
+**Pass:** pytest reports no failure, and both scripts exit 0.
 
-`scripts/run_ztest_hw.ps1` on a DK, or `twister -p native_sim` on Linux, are
-the supported routes and the ones CI takes.
+### 7.2 C unit tests
 
-**2026-08-17, on an nRF5340 DK:**
-`run_ztest_hw.ps1 -App apps\treadmill\tests\pages -NcsVersion v3.4.0` →
-`SUITE PASS - 100.00% [treadmill_pages]: pass = 18, fail = 0`. Twelve of those
-are the conversions and accumulators; the six new ones are §4a's control-owner
-token — BLE preempting ANT, ANT never preempting BLE, the idle ANT timeout
-expiring and being refreshed, release handing the machine back, the timeout
-surviving a `k_uptime_get_32()` wrap, and the read pages staying ungated.
-`tests/expected_counts.yaml`'s `min_testcases` moved 843 → 849 with them.
+| Suite | What it pins |
+|---|---|
+| `apps/treadmill/tests/pages` | The state module: every unit conversion, the accumulators, the session, the motion rule, capability derivation, the Reset baseline, and the control-owner token cases (`src/cmd.c`, `src/session.c`) |
+| `apps/treadmill/tests/hr_rx` | The heart-rate slave against a stub `radiant_ant_*` layer |
+| `radiant/tests/ftms` | The FTMS Control Point decision table, procedure execution, the status builder, Training Status, Service Data and the arbiter (`test_ctrl_arbiter.c`) |
+| `radiant/tests/src/test_profile_fec_tx.c`, `test_profile_sdm.c`, `test_rules.c` | The FE-C and SDM page encoders and the `IN_USE` → occupancy rule |
 
-**They were also run on the host, and that is worth writing down because it is
-not obvious that it is possible.** `radiant/tests/src/test_profile_fec_tx.c`,
-`test_profile_sdm.c`, `test_rules.c` and `apps/treadmill/tests/pages/` were
-compiled with the host clang against a throwaway `ztest.h` shim and executed:
-**68 cases, 0 failures.** Nothing about that shim is in this repository and
-nothing should be — the point is only that these particular suites reach no
-kernel object, no radio and no clock, which is exactly the property their
-CMakeLists claim, so the claim is now tested rather than asserted.
+The assertions worth naming: grade `0x4E20` → 0.00 % and `0x4F4C` →
++3.00 %; incline `0x7FFF` → invalid against grade's `0xFFFF`; pages 16 and 19
+each at least once in every five messages over a 264-message trace; the
+strides→steps doubling; the distance carry exact over a simulated hour; and the
+vertical divisor being 10000 rather than 100.
 
-The assertions worth naming: grade `0x4E20` → 0.00 % and `0x4F4C` → +3.00 %;
-incline `0x7FFF` → invalid against grade's `0xFFFF`; page 16 and page 19 each
-at least once every five messages over 264 messages, with the common pair
-consecutive every 65; the strides→steps doubling; the distance carry exact over
-a simulated hour; and the vertical divisor being 10000 rather than 100.
+CI runs them with twister on `native_sim` (`.github/workflows/ci.yml`). On
+Windows, which has no `native_sim`, run them on a DK:
+
+```
+.\scripts\run_ztest_hw.ps1 -App apps\treadmill\tests\pages -NcsVersion v3.4.0
+```
+
+**Pass:** every suite reports `SUITE PASS` with `fail = 0`, and
+`scripts/check_test_counts.py` holds the count at or above
+`tests/expected_counts.yaml`.
+
+These suites reach no kernel object, radio or clock, which is the property
+their CMakeLists claim. They prove the conversions and the decisions. They do
+not prove the concurrency: §4a's workqueue marshalling is verified by
+inspection only (§9).
 
 ### 7.3 Build matrix
 
-**Run, 2026-08-15, NCS v3.2.4.** All six rows build and every `.config`
-assertion in `build-treadmill` holds. Measured on `nrf54l15dk/nrf54l15/cpuapp`
-unless stated:
+Every row below is a `$treadmillTargets` entry in `scripts/build_all.ps1`; the
+CI column names the matching `build-treadmill` row in
+`.github/workflows/release.yml`. Both assert the resulting `.config`, not just
+a green build. Flash and RAM were measured on 2026-08-15 with NCS v3.2.4 on
+`nrf54l15dk/nrf54l15/cpuapp` unless stated; the provenance rows' costs are in
+§2.
 
-| Configuration | Flash | RAM |
-|---|---|---|
-| FE-C + SDM, no BLE | 96.7 kB (6.7 %) | 41.2 kB (21.4 %) |
-| FE-C only (`fec_only.conf`) | 95.4 kB (6.6 %) | 40.9 kB (21.2 %) |
-| No source (`source_custom.conf`) | 95.5 kB (6.6 %) | 41.0 kB (21.3 %) |
-| **+ FTMS + RSC + SMP** (`ble.conf`) | **245.9 kB (16.9 %)** | **68.5 kB (35.6 %)** |
-| **+ ANT+ HR slave** (heaviest) | **247.3 kB (17.0 %)** | **68.5 kB (35.6 %)** |
-| FE-C + SDM on nRF52840 | 86.3 kB (8.3 %) | 41.1 kB (15.7 %) |
+| Configuration | `build_all.ps1` dir | `release.yml` row | Flash | RAM |
+|---|---|---|---|---|
+| FE-C + SDM, no BLE | `tread_l15` | "ANT+ FE-C + SDM" | 96.7 kB (6.7 %) | 41.2 kB (21.4 %) |
+| FE-C only (`fec_only.conf`) | `tread_fec_only` | "FE-C only (coexistence fallback)" | 95.4 kB (6.6 %) | 40.9 kB (21.2 %) |
+| No source (`source_custom.conf`) | `tread_custom` | "custom source (nothing registered)" | 95.5 kB (6.6 %) | 41.0 kB (21.3 %) |
+| **+ FTMS + RSC + SMP** (`ble.conf`) | `tread_ble` | "FTMS + RSC" | **245.9 kB (16.9 %)** | **68.5 kB (35.6 %)** |
+| **+ ANT+ HR slave** (`ble.conf;hr_rx.conf`, heaviest) | `tread_ble_hr` | "FTMS + RSC + ANT+ HR slave" | **247.3 kB (17.0 %)** | **68.5 kB (35.6 %)** |
+| FE-C + SDM on nRF52840 | `tread_52840dk` | "ANT+ node (nRF52840)" | 86.3 kB (8.3 %) | 41.1 kB (15.7 %) |
+| Dual preset, test identity (`dual.conf`) | `tread_dual` | "dual preset, test identity" | not measured | |
+| Dual preset, no identity: must be refused | `tread_dual_fail` | "dual preset without an identity is refused" | — | |
+| Provenance (`provision.conf`), nRF54L15 and nRF52840 | `tread_prov_l15`, `tread_prov_52840` | the zero-cost job's provenance treadmill row | see §2 | |
+| Provenance with SDM: must be refused | `tread_prov_sdm_fail` | — | — | |
+| Provenance with BLE | `tread_prov_ble` | "FE-C provenance and BLE SMP" (with `dual.conf`, both SoCs) | see §2 | |
 
-**The RAM worry in §9 was the right worry and the answer is comfortable.** The
-BLE second stack costs ~150 kB of flash and ~27 kB of RAM here, and the third
-ANT+ channel costs almost nothing on top. 35.6 % of 188 kB leaves real room —
-which matters because the Matter flash spike already established for this
-project that flash is not the wall, RAM is.
+The BLE second stack costs about 150 kB of flash and 27 kB of RAM, and the
+third ANT+ channel costs almost nothing on top. 35.6 % of 188 kB leaves room;
+on this part RAM, not flash, is the constraint
+([Matter flash spike](evidence/matter-flash-spike.md)). These are build numbers:
+whether the radio carries two masters and a BLE connection at once is §7.6.
 
-These are *build* numbers. They say nothing about whether the radio can carry
-two masters and a BLE connection at once, which is §7.6.
-
-`scripts/build_all.ps1 -Backend core -RadiantBackend nrf`. Confirm the
-resulting `.config` really has `CONFIG_BT=y` **and**
-`CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y`: per `radiant/Kconfig`,
-`RADIANT_BACKEND_NRF` has `depends on !BT || RADIANT_BACKEND_NRF_GATE_MPSL`, so
+Build with `scripts/build_all.ps1 -Backend core -RadiantBackend nrf`. A BLE
+row's `.config` must have `CONFIG_BT=y` **and**
+`CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y`: `RADIANT_BACKEND_NRF` has
+`depends on !BT || RADIANT_BACKEND_NRF_GATE_MPSL` (`radiant/Kconfig`), so
 getting this wrong silently builds the **null radio backend** and the board
-transmits nothing. **This trap has bitten this project twice. Assert, do not
-eyeball** — which is what the script's own loop does.
+transmits nothing. Assert, do not eyeball; the script's loop does.
 
-### 7.4 On air, ANT+ — PARTLY RUN, 2026-08-16
+**Pass:** `build_all.ps1` finishes with no `throw`, which covers every
+build, every `.config` assertion and both expected refusals.
 
-Rig: `tread_l15` on an nRF54L15 DK (J-Link `1057737173`), received by the
-nRF52840 Dongle running RadiANT `0.01B00` as an ANT+ stick. RSSI −34 dBm.
+### 7.4 On air, ANT+
 
-**The broadcast half passes.** A receiver pinned to `#4243` heard, over 90 s
-on two simultaneous channels:
+**Needs:** the node on a `tread_l15` image (both masters) or `tread_fec_only`;
+an ANT+ receiver; the device number N from the boot log.
 
-| | device type | packets | loss |
-|---|---|---|---|
-| ch 0, FE-C | **17** (`0x11`) at 8192 | 356 | 0.84 % |
-| ch 1, SDM | **124** (`0x7C`) at 8134 | 351 | 3.57 % |
-
-Both masters run from one node at once. Page 16 carries `equipment_type 19`,
-a live speed (1230–1400 mm/s) and an advancing distance; page 19 carries a
-cadence of 70–71 strides/min; page 17 carries the incline; common pages 80/81
-carry serial 4243. The rotation matches §10.1.
-
-**USE A PINNED CHANNEL, NOT `ant_scan.py`, TO LOOK FOR THIS NODE.** A wildcard
-slave latches onto the first sensor it hears and then reports only that one. On
-this bench it locked to a Wahoo trainer (`#52233`) and reported the treadmill as
-absent, twice, on a board that was transmitting perfectly the whole time. That
-is a false negative that reads exactly like a dead radio.
-
-**Page 54 is not in the broadcast rotation** — it is answered on request
-(page 70), so its absence from a passive capture is correct rather than a gap.
-
-**The control loop is UNTESTED, and not for want of trying.** Page 51 was sent
-as acknowledged data 13 times across the ~32 s beat, on both the two-master and
-the `fec_only.conf` builds: `TRANSFER_TX_FAILED` every time, no page 71, incline
-stayed 0. **This does not implicate the treadmill.** The control run: the same
-dongle, sending a read-only acknowledged page 70 to the *commercial* trainer
-`#52233`, also failed 0/4. The dongle cannot originate an acknowledged transfer,
-so the rig cannot ask the question.
-
-> **Narrowed by measurement, 2026-08-17 — and the obvious explanation is
-> wrong.** "The dongle cannot originate an acknowledged transfer" is true, and
-> the failure is now localised to the **return acknowledgement**, not to the
-> transmit. See §7.7 for the A/B that establishes it. In short: the originated
-> packet *arrives at the master at the full channel rate*, in every build
-> tried, and the sender is still told `TRANSFER_TX_FAILED` because it never
-> hears the ack come back. Anyone about to look at the transmit instant should
-> read §7.7 first — that hypothesis has already been built, flashed and refuted.
-
-A known-good originator would still be useful for decoupling treadmill
-verification from this defect. The Feather is the candidate, but note it is
-only an unattended flash while the nRF5340 DK's debug-out SWD cable is
-connected to it — checked on 2026-08-17 and it was **not**: a `connect` with
-`-Device nRF52840_xxAA` found a Cortex-M**33**, which is the DK's own SoC.
-Confirm a Cortex-M4 in the J-Link output before assuming that route is live.
-
-### 7.4a Two defects found on the bench, 2026-08-16 — BOTH RETIRED, 2026-08-17
-
-> **Read §7.4b first. Neither defect below reproduced, and one of them never
-> existed.** The original observations are kept in full rather than deleted,
-> because what they were actually measuring is the useful part.
-
-Both are treadmill-specific and both were isolated against `apps/hrm_ble` on the
-**same board, same probe, same port, same NCS** — which is what makes them
-findings rather than bench noise.
-
-**1. The BLE arm never advertises.** `tread_ble` boots, keeps both ANT+ masters
-running (78 packets, device type 17, over 25 s), and puts nothing on the air over
-BLE: an active scan of 100 devices found no `RadiANT Treadmill` and no `0x1826`
-from this board. `node_ble` — `apps/hrm_ble`'s BLE arm — flashed to the same
-board minutes later, advertised as `RadiANT HR` with `0x180D` immediately. So the
-radiant + SoftDevice-Controller + MPSL-gate integration is *not* the problem.
-`treadmill_ble_start()` is called (`main.c:765`) and its result is discarded by
-the `(void)` cast, which is exactly the failure mode its own comment at
-`treadmill_ble.c:1016` predicts — so the return value of `bt_enable()`,
-`bt_rscs_init()` or `bt_le_adv_start()` is the thing to capture first.
-
-**2. No treadmill build produces any console output at all.** Not one byte on
-either VCOM, with DTR asserted, on any treadmill image — **not even the Zephyr
-boot banner**, which is printed before any application code. `apps/hrm_ble` on
-the same board and port prints its banner every time. The console Kconfig of the
-two applications is *byte-identical* (diffed across every `CONFIG_LOG*`,
-`CONSOLE`, `UART*`, `SERIAL`, `PRINTK`, `BOOT_BANNER` symbol; the only
-difference in the whole set is `MULTITHREADING_LOCK`, which BLE brings in), and
-the two board overlays are identical including `radiant,radio-timer = &timer20`.
-So this is runtime, not configuration.
-
-**Do not "fix" it by switching to `CONFIG_LOG_MODE_IMMEDIATE`.** That was tried:
-the image then stops transmitting entirely — no ANT+ at all — while the console
-*still* prints nothing. Synchronous logging from this application's contexts is
-not survivable, which is consistent with `docs/decisions`' ZLI findings, and it
-turns a diagnostic problem into a dead board.
-
-These two are plausibly one root cause: in every treadmill build the things that
-happen *after* the ANT+ masters open — the deferred log flush, and BLE — are the
-things that do not happen, while the masters themselves run indefinitely. That
-is a hypothesis, not a measurement; it was not confirmed this pass.
-
-### 7.4b What §7.4a was actually measuring, 2026-08-17
-
-Rig: the **unmodified** `build/tread_ble` image from 2026-08-16 — the same
-binary §7.4a was written against — reflashed to the same nRF54L15 DK (J-Link
-`1057737173`), console read with `scripts/capture_log.ps1 -Port COM7` across a
-J-Link reset, and a 120 s active scan from `scripts/ble_central.ps1`.
-
-**Defect 1 was a measurement artefact. The node advertises and always did.**
+**Use a pinned channel, not `ant_scan.py`, to look for this node.** A wildcard
+slave latches onto the first sensor it hears and then reports only that one.
+With a commercial trainer in the room it reports the treadmill as absent while
+the board transmits perfectly, which reads exactly like a dead radio.
 
 ```
-FD:D3:C2:A3:0C:4B  rssi -47  adv 42  name 'RadiANT Treadmill'  services [0x1826, 0x1814]
+python tools/ant_verify.py --serial <stick> --profile fec-treadmill --profile sdm `
+       --device-number N --device-number N --seconds 300 --json tread-ant.json
 ```
 
-42 advertisements in 120 s at the 1000 ms interval, both service UUIDs present,
-and the address matches the identity in the boot log. The original scan used
-`ble_central.ps1`'s **defaults**, which are `-Name "RadiANT HR"` and
-`-Seconds 10` — the strap's name, and a tenth of the ≥ 90 s this application's
-own Kconfig tells you to budget at a 1 s advertising interval.
-`CONFIG_TREADMILL_BLE_ADV_INTERVAL_MS`'s help says so in as many words, and
-`docs/hrm-reference-design.md` §7 records the same trap being paid for once
-already. **State the scan duration and the `-Name` in any future report;** a
-scan that finds nothing is only evidence if both are known.
+Give `--device-number` once per profile: given once, it ramps (N, N+1). For a
+UART receiver use `--port COMx` instead of `--serial`. With `tread_fec_only`,
+drop the `sdm` profile.
 
-**Defect 2 was real but was not what it looked like. The console was never
-dead.** The boot capture is complete from radiant's init through to
-`BLE: FTMS + RSC advertising every 1000 ms as 'RadiANT Treadmill'`. What is
-missing is only the first few lines, and the log says exactly why:
+**Pass:**
+
+- both channels pair with device type 17 (`0x11`) and 124 (`0x7C`) at device
+  number N;
+- page 16 carries `equipment_type 19`, a live speed and an advancing distance;
+  page 17 carries the incline; page 19 carries the cadence; pages 80 and 81
+  carry the node's identity;
+- `loss (exact)` is at or under the 1.5 % default ceiling
+  (`DEFAULT_MAX_LOSS_PCT`), in a room whose floor allows that (see the runbook).
+
+**Page 54 is not in the broadcast rotation.** It is answered on request (page
+70), so its absence from a passive capture is correct.
+
+**The two periods beat.** 8192 and 8134 beat against each other with a period
+of about 32 seconds, so if the two masters interact badly the symptom is a slow
+cycle of loss on both channels, which a short run reads as noise. Run at least
+300 s, and use `tread_fec_only` to answer "is it the second master?" in one
+build.
+
+### 7.5 On air, BLE
+
+**Needs:** the node on `tread_ble` (or the dual preset); the Windows host radio
+or a phone.
+
+**Use `-Mode hold`, not `-Mode connect`.** `connect` is the heart-rate
+instrument: it demands service `0x180D`, reports `no Heart Rate service`
+against a treadmill and drops the link. `hold` subscribes to FTMS Treadmill
+Data instead:
 
 ```
-[00:37:07.391,971] <inf> radiant_swi: swi: trampoline on IRQ 29 at priority 1
---- 3 messages dropped ---
+scripts\ble_central.ps1 -Mode scan -Seconds 120
+scripts\ble_central.ps1 -Mode hold -Name "RadiANT Treadmill" -Seconds 660
+scripts\ble_central.ps1 -Mode ftms-conformance -Machine treadmill -Json ftms-treadmill.json
 ```
 
-The mechanism is `LOG_MODE_DEFERRED` + `LOG_MODE_OVERFLOW` + a **1024-byte**
-`CONFIG_LOG_BUFFER_SIZE`. Every console byte here, `printk` included
-(`CONFIG_LOG_PRINTK=y`), goes into that ring and comes out only when the log
-processing thread runs — and that thread sleeps 1000 ms and wakes at 10 queued
-messages. radiant's init emits far more than 10 lines faster than the first
-drain, so the ring discards its **oldest** entries: the banner and the first
-application lines. Fixed by raising `CONFIG_LOG_BUFFER_SIZE` to 4096 in
-`prj.conf`.
+**State the scan duration and the `-Name` in any report.** `ble_central.ps1`
+defaults to `-Name "RadiANT HR"` and `-Seconds 10`: the strap's name, and a
+tenth of the ≥ 90 s that `CONFIG_TREADMILL_BLE_ADV_INTERVAL_MS`'s help says to
+budget at a 1000 ms advertising interval. A scan that finds nothing is evidence
+only if both are known.
 
-"Not even the boot banner" was the right observation and the wrong inference.
-With `LOG_PRINTK=y` the banner is not a direct-to-UART write; it is a ring-buffer
-entry like any other, so its absence says nothing about the UART. The
-byte-identical `CONFIG_LOG*` diff in §7.4a is consistent with this and always
-was — `apps/hrm_ble` has the same log configuration and simply does not emit
-enough at boot to overflow 1024 bytes.
+**Pass:**
 
-**Three corrections of record follow from this pass:**
-
-- §7.4a's unifying hypothesis — "the things that happen *after* the ANT+ masters
-  open are the ones that do not happen" — **is refuted, and by §7.4's own
-  evidence.** `node_tick_fn` runs on the system workqueue and is what drives
-  `treadmill_state_tick()` and `publish()`; §7.4 records live, *advancing* speed
-  and distance over 90 s. The workqueue was running the whole time. Nothing was
-  ever wrong after the masters opened.
-- The `(void)` cast at `main.c:765` was **not** the cause of defect 1, and
-  capturing it would not have found anything: `treadmill_ble_start()` already
-  `LOG_ERR`s every step it can fail at, and it was returning 0. It is captured
-  now anyway, because "this node is ANT+ only" deserves to be one greppable
-  line.
-- `CONFIG_LOG_MODE_IMMEDIATE` remains the wrong tool and §7.4a's warning stands
-  — it stops ANT+ transmission outright. The right probe for a genuinely silent
-  console is `CONFIG_LOG_PRINTK=n` plus a bare `printk()`, which bypasses the
-  processing thread without making every `LOG_*` in a radio callback
-  synchronous. It was not needed this time.
-
-### 7.5 On air, BLE — PARTLY RUN, 2026-08-17
-
-**USE `-Mode hold`, NOT `-Mode connect`.** `connect` is the P9 heart-rate
-instrument: it demands service `0x180D`, throws `no Heart Rate service` against
-a treadmill and drops the link within seconds. That is what left §7.6 without a
-number — the connection it was meant to hold did not survive the service check.
-`hold` was added for this and subscribes to FTMS Treadmill Data instead:
-
-    scripts\ble_central.ps1 -Mode hold -Name "RadiANT Treadmill" -Seconds 660
-
-**What that verified on real hardware** (nRF54L15 DK, `tread_ble`):
-
-| check | result |
+| Check | Criterion |
 |---|---|
-| discoverable by name | `FD:D3:C2:A3:0C:4B`, 42 adverts in 120 s at 1000 ms |
+| discoverable by name | `RadiANT Treadmill` (or your `CONFIG_BT_DEVICE_NAME`) seen within the scan |
 | advertised services | `0x1826` (FTMS) **and** `0x1814` (RSC) |
-| GATT on connect | 4 services: `1800`, `1801`, `1826`, `1814` |
-| Treadmill Data (`0x2ACD`) notify | subscribed; **60 notifications in 60 s** |
-| connection held | `Connected` throughout, no drop |
+| FTMS Service Data AD element | present, flags bit 0 set, machine-type bit 0 set. Omitting it is the most common reason a machine is invisible to an app that otherwise works |
+| GATT on connect | `1800`, `1801`, `1826`, `1814` |
+| Treadmill Data (`0x2ACD`) | notifies at `CONFIG_TREADMILL_BLE_NOTIFY_INTERVAL_MS` (1 Hz by default), not at the 100 ms node tick |
+| connection | held for the whole `hold` run |
+| `ftms-conformance` | no FAIL; every INCONCLUSIVE re-run or explained ([`compatibility-matrix.md`](compatibility-matrix.md) §5.1). Among its cases: a Control Point write without Request Control gets `0x05` Control Not Permitted, an unencrypted write fails, and a denied motion command is refused |
 
-The notify rate is the one worth calling out: exactly 1 Hz, which is
-`CONFIG_TREADMILL_BLE_NOTIFY_INTERVAL_MS` taking effect rather than the
-100 ms node tick leaking through — the pacing in
-`treadmill_ble_state_changed()` is doing its job.
-
-Still unverified, and all of them need the acknowledged originator §7.7 shows
-this tree does not have, or a phone:
-
-- The FTMS Service Data AD element is present (flags bit 0 set, machine-type
-  bit 0 set). Omitting it is the most common reason a machine is invisible to an
-  app that otherwise works. (The UUID list was confirmed; the Service Data
-  element itself was not read out.)
-- A control-point write **without** Request Control is rejected with
-  `0x05` Control Not Permitted.
-- An **unpaired** write fails outright — Table 4.1 gives the control point the
-  Encryption permission.
-- `Set Target Inclination` of +3.0 % (wire bytes `03 1E 00`) after Request
-  Control is indicated as success and appears on the ANT+ side within one FE-C
-  cycle.
+`ftms-conformance` pairs the host Just Works, so open the pairing window first.
+`ftms-conformance` sees only the BLE side. For the cross-protocol check, use a
+phone or a BLE client and an ANT+ receiver together: after Request Control, `Set
+Target Inclination` of +3.0 % (wire bytes `03 1E 00`) is indicated as success
+and appears in FE-C page 17 within one FE-C cycle.
 
 **Check every field's data type and resolution against the GATT Specification
 Supplement, not against FTMS v1.0.** FTMS defers all of them to Assigned
 Numbers and prints no 16-bit UUID values at all; a scale factor remembered
 rather than read is a silent wrong-by-ten.
 
-### 7.6 Both at once, and the number that decides the design
+### 7.6 Both at once
 
-**RUN, 2026-08-17 — and the connected case costs nothing measurable.**
+**Needs:** the node on `tread_ble`; an ANT+ receiver on a pinned FE-C channel;
+the Windows host radio holding a connection.
 
-`tread_ble` on the nRF54L15 DK, FE-C received on a pinned channel
-(`ant_verify.py --profile fec-treadmill --device-number 4243`) through a
-RadiANT USB stick, while `ble_central.ps1 -Mode hold` held a real connection
-and consumed Treadmill Data notifications at 1 Hz:
+This is the measurement that decides the design: two ANT+ masters plus BLE on
+one radio is a mix this project's arbiter characterisation does not otherwise
+cover (one master beside BLE, and eight masters beside 802.15.4, have been
+measured; this mix only here). Take two arms in the same sitting:
 
-| condition | duration | packets | FE-C loss |
-|---|---|---|---|
-| BLE **connected**, notifying at 1 Hz | **600 s** | 2172 / 2401 | **9.54 %** |
-| BLE advertising only, no central | 300 s | 1086 / 1201 | **9.58 %** |
+1. **Connected:** start `scripts\ble_central.ps1 -Mode hold -Name "RadiANT
+   Treadmill" -Seconds 660`, then run `tools/ant_verify.py --profile
+   fec-treadmill --device-number N --seconds 600 --json connected.json`.
+2. **Advertising only:** no central, the same `ant_verify.py` line for 300 s
+   into `advertising.json`.
 
-**The question §7.6 was written to ask is answered: connecting a phone over
-FTMS is not what costs the ANT+ side anything.** Both arms sit within 0.04 pp
-of each other — far below the room's own instability — so a live FTMS client
-notifying once a second beside two ANT+ masters is not detectably worse than
-the same node merely advertising.
+**Pass** (`tools/ab_gates.toml` `[gates.coexistence]`): connected minus
+advertising ≤ 0.5 pp (`max_delta_pp`), and the connected arm ≤ 1.5 %
+(`absolute_ceiling_pct`). Record the absolute value even when the row is judged
+on the delta.
 
-**It FAILS `[gates.coexistence]` all the same, and the failure is the room.**
-`absolute_ceiling_pct` is 1.5 % and both arms are near 9.5 %, every missing
-packet reported by the radio as `RX_FAIL` — i.e. it happened on the air, not in
-the host or the scheduler. The same rig read **0.84 %** on 2026-08-16 (§7.4) at
-−34 dBm, so this is the 5–8 %-and-unstable floor this bench has been carrying,
-drifted higher. **Do not read the pass/fail as a verdict on the design, and do
-not read the 0.04 pp as a tight bound either** — a spread taken in a room with
-a 9.5 % floor bounds the coexistence cost only to "not large". The gate wants
-re-running in a quiet room before anything is concluded in either direction.
+Traps:
 
-**One anomaly, unresolved and NOT chased:** every run reports
-`sensor liveness: the event counter advanced on 0 of N packet pairs`. FE-C
-data pages 16/17/19 carry no event counter, so this is most likely
-`ant_verify.py`'s generic counter rule being applied to a profile that has no
-such field — but it has not been confirmed, and it should not be read as a
-pass. The accompanying "accumulator continuity" violations scale with the lost
-packets (142 against 229 missing, 66 against 115) and are consistent with loss
-rather than with a defect.
+- **Do not take an A/B/A across separate sittings in this room.** Its loss
+  floor is 5–8 % and unstable, which voids the spread. The recorded run met
+  the delta and failed the ceiling for that reason: every missing packet was
+  `RX_FAIL`, lost on the air rather than in the host or the scheduler.
+- `ant_verify.py`'s liveness line reports `the event counter advanced on 0 of
+  N packet pairs` on this profile. FE-C pages 16, 17 and 19 carry no event
+  counter, so this is most likely the generic counter rule applied to a
+  profile without one. It is unconfirmed: do not read it as a pass or a
+  failure. Accumulator-continuity violations that scale with the lost packets
+  are loss, not a defect.
+- `[gates.loss_exact]`'s availability is inverted in a way that has produced
+  phantom bugs; read `tools/ab_gates.toml`'s header before believing a bad
+  number.
 
-Two bench items remain owed, blocked on a *different* defect from the one that
-blocked them before: the FE-C **control loop** (an acknowledged page 51
-answered by a page 71) and the **arbitration** check (§4a's token refusing an
-ANT+ command while a phone holds control) both need a working acknowledged
-originator, and §7.7 shows the tree does not have one. The arbitration policy
-itself is covered by six ztest cases; what is unverified is the on-air half.
+### 7.10 The control loop and arbitration
 
-The older, weaker number, kept because it is what this section used to rest on: with **both ANT+ masters
-running and the BLE stack linked in and initialised** (`tread_ble`), the FE-C
-channel still delivered 78 packets over 25 s at 3.7 % loss. That is BLE
-*present*, not BLE *connected*, so it bounds nothing about the connected case —
-but the two masters plus an initialised second stack do not by themselves break
-the ANT+ side. The 600 s run above supersedes it.
+**Needs:** the node; a second RadiANT board as the FE-C controller (a USB
+stick, or a UART build with `--port`); for arbitration, also a BLE central
+able to take FTMS control.
 
-**Two ANT+ masters plus BLE on one radio is more contention than anything this
-project has measured.** The arbiter has been characterised with one master
-beside BLE (P8b) and with eight masters beside 802.15.4 (P3.5), never this mix.
-The two periods — 8192 and 8134 — beat against each other with a period of about
-**32 seconds**, so if they interact badly the symptom is a slow cycle of loss on
-both channels rather than a steady figure, which a short run reads as noise.
-`fec_only.conf` is what answers "is it the second master?" in one build.
+**First prove the controller can originate.** Run the read-only request
+against a known-good FE-C machine. It changes nothing, and it separates "this
+controller cannot originate" from "that machine refused":
 
-Two bench traps that have faked results here before:
+```
+python tools/ant_fec_control.py --serial <stick> --device <commercial trainer> --request-page 54
+python tools/ant_fec_control.py --serial <stick> --device N --grade 3.0
+```
 
-- `[gates.loss_exact]`'s availability is **inverted** in a way that has produced
-  phantom bugs. Read the bench-traps notes before believing a bad number.
-- **Do not attempt an A/B/A sitting in the current RF environment.** The room's
-  loss floor is 5–8 % and unstable, which voids the spread. Take absolute
-  pass/fail on `[gates.coexistence]` only.
+`ant_fec_control.py` exits 0 only if the command was both acknowledged and
+answered with a page 71 Command Status. The retry is in the tool
+(`--attempts`), not in the firmware: Rev 5.1 §5.4.3 gives a single-packet
+acknowledged transfer no retries.
 
-### 7.7 The acknowledged-originator A/B, 2026-08-17 — hypothesis REFUTED
+**Pass, control loop:** exit 0, page 71 reports the grade command, and page 17
+moves toward +3.00 %. Page 51's *commanded* grade is an unsigned `uint16` with
+a −200.00 % offset (flat is `0x4E20`); page 17's *reported* incline is a plain
+signed `int16`. Decoding one with the other's equation turns +1.20 % into
+−198.8 %.
 
-> **THIS SECTION'S CONCLUSION IS WRONG, and §7.8 records why and what
-> replaced it.** The "refutation" below rests on a counter that was reading the
-> receiving master's OWN slots, not packets delivered to it. ~219 in 55 s is 4 Hz
-> — the channel period. Corrected instrumentation shows the packet was never
-> arriving at all, the hypothesis this section rejected was right, and the
-> revert it justified had to be undone. Left in place because the mis-reading is
-> the instructive part: an originator cannot tell "never arrived" from "arrived,
-> never acknowledged" — both are `FAIL_NO_ACK` — so the far end has to be
-> counted, and counted with the two things kept apart.
+**Pass, arbitration** (§4a): with a BLE client holding FTMS control, the same
+`--grade` command is answered with page 71 status 3
+(`RADIANT_PROFILE_FEC_CMD_STATUS_REJECTED`), page 17 does not move, and the
+FTMS client's target stands. `ant_fec_control.py` still exits 0 here, because
+the command was delivered and answered: read the status it prints. After the client releases
+control, the command succeeds.
 
-The single most useful result of this pass, and it is a negative one.
+### 7.11 Receive-path regression: the lone master
 
-**Rig.** One nRF54L15 DK (J-Link `1057737173`) flashed with `apps/dongle`
-(`-DANT_RADIO=core -DRADIANT_BACKEND=nrf`, `CONFIG_RADIANT_BACKEND_NRF=y` read
-back from `.config`) and driven over **COM8** as the slave **originator**. A
-RadiANT USB stick held open as a **bidirectional master** (`0x10`, #4321, type
-17, period 8192) — not `0x50` `MASTER_TX_ONLY`, which is the one master
-documented not to listen and would have armed no reply turnaround at all.
-`tools/ant_fec_control.py` sends the acknowledged page 51; a host script counts
-what the master actually receives.
+**Needs:** one RadiANT board; no other ANT originator on the air.
 
-Two builds differing in exactly one expression — the `t_sync_at` passed to
-`radiant_transfer_ack_data()` — flashed minutes apart in the same room:
+```
+python tools/ant_ack_pair.py --lone-master --master-port COMx
+```
 
-| arm | `t_sync_at` | sender result | packets the MASTER received |
-|---|---|---|---|
-| A | `RADIANT_TIME_NEVER` (as shipped) | `TRANSFER_TX_FAILED` ×4 | **219** in 55 s |
-| B | `next_slot + RADIANT_TRANSFER_SLOT_REPLY_US` | `TRANSFER_TX_FAILED` ×4 | **218** in 55 s |
+It opens a master, transmits, and requires that nothing is reported as
+received. **Pass:** exit 0. A receive path that replays its last frame fails it
+in an empty room. For the two-board acknowledged exchange, see `--sends` in
+the tool's header and [`testing.md`](testing.md), "FE-C control regression
+bench", which gates a slave-originated exchange against an independent SDK
+master.
 
-**The packet was never the problem.** It arrives, at ~4 Hz, essentially 1:1 with
-the master's own `EVENT_TX` — so it is landing squarely inside the master's
-slot, in *both* arms. The proposed root cause — that `RADIANT_TIME_NEVER`
-resolves to an arbitrary phase and the packet "lands where nobody is listening"
-— is false on this backend, and the slot-aligned build bought nothing while
-adding up to one channel period of latency to every acknowledged transfer in
-the tree. **Arm B was therefore reverted.** `radiant/src/ant_api/radiant_ant.c`
-carries the tombstone so the idea is not re-had.
+When counting either end, **keep three numbers apart**: the receiver's own
+slots transmitted (4 Hz), broadcasts received, and acknowledged packets
+received. Any number near `4 × seconds` is a slot count until proven otherwise.
 
-**What is actually broken is the return acknowledgement.** The receiver has the
-data and the sender is told the transfer failed. That points at
-`radiant_burst.c`'s `arm_ack_window()` and the `t_data_sync` it is handed —
-the *other* side of the exchange from where the search started. It also fits
-the one piece of evidence §7.4 could not place: a read-only page 70 to a
-commercial Wahoo trainer failing 0/4 is exactly what a broken ack-reception
-path looks like, and is *not* something a transmit-phase bug could cause
-selectively.
+### 7.12 What a real deck still has to show
 
-**A second defect is visible in the same data and is not yet explained.** The
-sender gave up after 4 attempts, and the packet kept going out **once per
-channel period for the remaining ~50 s** (219 and 218 packets against 221 and
-220 `EVENT_TX`). The host was told `TRANSFER_TX_FAILED` promptly, so a
-transfer that is finished from the caller's point of view is still occupying a
-slot on every period. That is air time spent indefinitely on a dead transfer
-and it contradicts `radiant_burst.c`'s "fails once and does not retry" rule as
-observed from the air.
+Nothing in this section involves a motor controller or an incline actuator:
+every result above is against the simulator. A port to a real machine still
+owes:
 
-### 7.7a Narrowing it further, 2026-08-17 — there are TWO defects, not one
-
-> **Superseded by §7.8.** "Defect 1 — the USB sticks never put the packet on the
-> air" was right about the symptom and wrong about the cause: it is not the
-> sticks, it is every originator, and the reason is the transmit instant this
-> section's predecessor had just finished dismissing. The delivery counts in the
-> table below carry the same counter error as §7.7. The board-identity caveat at
-> the end is now resolved: stick `755972D7…6183` is the Feather.
-
-With the Feather's SWD cable attached (so a second board became
-unattended-flashable), the exchange was run in every available direction. The
-originator is `tools/ant_fec_control.py`; "delivered" is counted at the
-receiving end by a host script holding a bidirectional master open, so it is
-independent of what the sender believes.
-
-| originator | master | delivered to the master | sender result |
-|---|---|---|---|
-| **L15 DK**, freshly built HEAD | USB stick A | **219**, then 122 | `TX_FAILED` |
-| **L15 DK**, freshly built HEAD | USB stick B | **122** | `TX_FAILED` |
-| USB stick A | USB stick B | **0** | `TX_FAILED` |
-| USB stick A | L15 DK as master | **0** | `TX_FAILED` |
-| USB stick A and B | L15 running the **treadmill** | **0**, no page 71 | `TX_FAILED` |
-
-**Defect 1 — the USB sticks never put the packet on the air at all.** Zero
-delivered in every combination they originate, including stick-to-stick with no
-nRF54L15 anywhere in the path. This is why every previous attempt failed and why
-the treadmill's control loop has never once been exercised: **the shipping
-dongle is the broken half**, and the treadmill was never implicated.
-
-**Defect 2 — no master ever returns an acknowledgement.** When the L15
-originates, the packet reaches the master 122–219 times and the sender is
-*still* told `TX_FAILED`. So even with a working transmitter the exchange does
-not complete, and this is the defect §7.7 identified.
-
-**A caveat that bounds the first conclusion, and it matters.** Both USB sticks
-report `RADIANT0.01B00`; the L15 image was built from HEAD today. The Feather
-was reflashed with a current-HEAD image over SWD through the nRF5340 DK's
-debug-out header — J-Link found a **Cortex-M4** and programmed it O.K. — but
-**neither USB device's behaviour changed afterwards, and both kept their
-serials**, so it could not be confirmed that the board just programmed is one of
-the two enumerating sticks. Defect 1 is therefore "the two USB sticks, whatever
-they are running, do not originate" — **firmware age and SoC are not separated
-by this data.** Separating them is the first thing the next session should do,
-and it needs a positively identified board (unplug one stick and re-enumerate).
-
-**Also confirmed again here:** the delivered packet repeats at ~4 Hz for the
-whole run — 122 packets against 160 of the master's own `EVENT_TX` — long after
-the sender reported three failed attempts. Whatever ends the transfer from the
-host's point of view does not stop the radio re-sending it.
-
-**Two instrument bugs found here, both of which faked firmware faults:**
-
-- **`body[1]` is `MESG_EVENT_ID` (`0x01`) for an event, not `0`.** Written as
-  `== 0`, every terminal event is silently discarded and the tool reports "no
-  terminal event" — which reads as a radio or scheduling fault. It cost a whole
-  A/B arm before a raw frame dump showed `resp msg=0x01 code=6` going past
-  unread. `tools/ant_verify.py` has always had this right; copy from there.
-- The same bug in the master-side script reported **0 `EVENT_TX`** while the
-  master was transmitting perfectly and a second stick could see it. "The
-  master never transmitted" was wrong twice before the dump settled it.
-- **Page 17's incline and page 51's grade are encoded differently**, and
-  `ant_fec_control.py` initially decoded the first with the second's equation.
-  Page 51's *commanded* grade is an unsigned uint16 with a −200.00 % offset
-  (flat is `0x4E20`); page 17's *reported* incline is a plain signed int16 with
-  no offset. The wrong equation reported a treadmill sitting at **−198.8 %**,
-  which is **+1.20 %** read through the offset — absurd enough to catch here,
-  and it would not have been had the machine been near +200 %. Fixed; the same
-  board now reads `+1.79 %` rising, matching the simulator's ramp.
-
----
-
-### 7.8 RESOLVED, 2026-08-17 — acknowledged transfers work, and it was four defects in the dongle
-
-An acknowledged transfer now completes on air, end to end, for the first time:
-**16 of 18** `TRANSFER_TX_COMPLETED` against 0 of 13 before. Everything in
-§7.4a–§7.7a was chasing a receiver that was never the problem — all four faults
-are in the dongle stack (`radiant/src/ant_api/radiant_ant.c` and `radiant/`), and
-both ends of every failing test were ours.
-
-**The rig that finally separated the failure modes.** Two boards, both running
-the same freshly built `apps/dongle`, both host-controlled, and **both ends
-counted**:
-
-- **nRF54L15 DK** (`1057737173`), driven over **COM8**, log on COM7;
-- **Adafruit Feather nRF52840**, flashed over SWD through the nRF5340 DK's
-  debug-out (`1050006310`, confirm **Cortex-M4** in the J-Link output), driven
-  over USB as `0FCF:1009` serial **`755972D7183A6183`**.
-
-The second stick, `3D55F77818BE772A`, is a different board still on old
-firmware, and it served as a free control arm all afternoon. **That also settles
-the board-identity question §7.7a left open.**
-
-`scratchpad/ant_ack_pair.py` runs either end in one of four roles and — this is
-the part that mattered — reports *slots transmitted*, *broadcasts received* and
-*acknowledged packets received* as three separate numbers. Conflating the first
-and third is what produced §7.7's wrong conclusion.
-
-| # | Defect | Where | Evidence it was real |
-|---|---|---|---|
-| 1 | An originated acknowledged transfer went out at an arbitrary phase, not on the channel's slot | `radiant_ant_acknowledge_message_tx()`, `radiant_ant_burst_tx()` | master sent 20, slave heard **0** while receiving 150 of its broadcasts; sender failed 0–16 ms after queueing |
-| 2 | A master-originated packet (`0xAA`) had no reply mapping, so no RadiANT peer could ever answer it | `radiant_ctrl_reply_for()` | `reply=0x00` in the receiver's own log; `unackable_openers` |
-| 3 | A channel with an unwritten broadcast buffer refused to acknowledge — which for a **slave** is permanent | `api_xfer_broadcast()` | staging one broadcast by hand turned 0 received into thousands, with no firmware change |
-| 4 | The master's turnaround window reserved no follow-on air for the reply it may have to send | `api_post_master_rx()` | the tracked window sets 1960 µs for the identical reason; matters on MPSL |
-
-**Why all four hid behind each other.** Each one alone is fatal to the exchange,
-so fixing any one changed nothing observable, and the surviving symptom
-(`FAIL_NO_ACK`) is identical for all of them. Defect 1 in particular made
-defects 2 and 3 untestable, because the packet never reached a receiver to be
-refused by them.
-
-**Why the test suite did not catch any of it.** 849 tests passed throughout.
-`radiant_ant_acknowledge_message_tx()` **had no caller in any suite**, so the transmit
-instant of an originated transfer had never once been asserted. Defect 2 was
-worse than untested — it was *pinned*, by
-`test_a_slot_opening_packet_has_no_measured_acknowledgement`, which asserted the
-refusal on the principle that refusing keeps an unmeasured gap honest. On
-hardware it did the opposite: it made the gap permanent and invisible. That test
-is now inverted, and the general lesson is written into it — **a refusal is only
-honest if something can still make progress; when both ends of the link are
-yours, "we never measured the reply" and "the transfer can never complete" are
-the same sentence.** Five tests were added, one inverted.
-
-**The fifth defect, found by fixing the others — RESOLVED, see §7.9.** Once
-acknowledged data started arriving, the receiving dongle posted it to its host
-**~600 times a second** — 21,234 host messages for 16 exchanges — and its
-broadcast count collapsed from ~150 to 4 in the same run. It is not on-air
-duplication: the originator's own log shows **169** programmed transmits in 34 s
-while the receiver's host saw 12,625 messages. The localisation recorded here —
-"somewhere between the scheduler's RX notification and `api_tracked_frame()`" —
-was one layer too high; it is in the nRF backend, below both. §7.9 has the
-measurement and the fix.
-
-**Regression: the plain "relay sensor data to Zwift" path is unaffected.**
-Broadcast-only, same two boards, 62 s: **248 slots transmitted, 244 received —
-1.6 % loss**, better than the room's recent 5–8 %. Discovery still opens a
-wildcard channel cleanly. The flood above is reachable only by *receiving*
-acknowledged data, which no sensor sends to a dongle.
-
----
-
-### 7.9 RESOLVED, 2026-08-17 — the flood was the radio replaying its last frame
-
-**One defect in `radiant_radio_nrf.c`, and it explains every symptom in §7.8's
-"still open" paragraph, including the `+1092 µs` transmit §7.7 could not
-account for.** `radio_isr()` turned every `EVENTS_END` on a receive window into
-a delivered frame without ever checking that a frame had arrived. Nothing that
-the delivery reads is cleared between windows:
-
-| what the callback reports | where it comes from | what it holds when no frame arrived |
-|---|---|---|
-| `evt.body` | `radiant_rx_buf` | the previous frame, byte for byte |
-| `crc_ok` | `RADIO->CRCSTATUS` | the previous frame's verdict — OK |
-| `evt.t_sync` | the `CC_SYNC` capture | a timestamp only `EVENTS_ADDRESS` writes |
-
-So an `END` with no address behind it handed the core a **byte-perfect replay of
-the last frame received, carrying a stale timestamp**, and the core had no way
-to know: it decoded, acknowledged and reported it exactly as it would a real one.
-
-**The measurement that settled it, and why the earlier localisation missed.**
-Counters were added at every stage of the receive path — `api_sched_rx()`,
-`api_tracked_frame()`, `radiant_transfer_on_data()`, `api_xfer_rx_data()`,
-`radiant_event_post_rx()` — and they all read **the same number**. Nothing above
-the HAL multiplies anything; the copies were already there when the scheduler
-first saw them. That is what put the search below `api_sched_rx()` instead of
-between it and `api_tracked_frame()`.
-
-Then the control that admits no other reading: **one board, opened as a master,
-with no originator existing anywhere.**
-
-| | before | after |
-|---|---|---|
-| acknowledged-data messages, 20 s, no peer on the air | **79 (4.0/s)** | **0** |
-| acknowledged received per packet sent (8 sends) | **4.0x**, rising to **28.7x** over 20 s | **1.0x** |
-| the originator was told | 8x `TRANSFER_TX_FAILED` | 8x `TRANSFER_TX_COMPLETED` |
-
-4.0/s is exactly the channel period, and §7.8's own lesson says to assume any
-number near `4 x seconds` is a slot count rather than a delivery count — which
-is precisely why the lone-master arm was necessary. With no second radio in the
-room, "the originator is still transmitting" is not available as an explanation.
-
-**The fix is one condition.** An `END` on a receive window is a reception only
-if `EVENTS_ADDRESS` fired in that window. The flag is already cleared when the
-window is armed, it is raised by hardware on a sync-word match, and the frame's
-own `t_sync` is read from the capture it drives — so a delivery this test
-rejects had no honest timestamp to report either. It is consumed on each
-delivery, because `END->START` keeps the receiver armed across frames and one
-window may legitimately carry several.
-
-**It also fixed the acknowledged transfers themselves, which was not the goal.**
-The same replays were being routed into the *originator's* ack window
-(`radiant_transfer_on_rx_event()`), where they corrupted ack matching. Before:
-8 of 8 `TRANSFER_TX_FAILED`. After: 8 of 8 `TRANSFER_TX_COMPLETED`. The
-`+1092 µs` second transmit on every period was the same defect seen from the
-transmit side — a transfer that never completes keeps retrying.
-
-**Verified, both boards carrying the fix** (nRF54L15 DK and the Feather, the
-latter flashed over the nRF5340 DK's debug-out — confirm **Cortex-M4**):
-
-- lone master, no peer, 20 s: **0** data messages, on both boards;
-- 8 acknowledged sends: **8** received, **8** `TRANSFER_TX_COMPLETED`;
-- 20 s settle with the originator's channel *closed*: **0** received;
-- broadcast relay, a real 4 Hz power sensor for 60 s: **238 of 238 packets,
-  loss (exact) 0.00 %** against a 1.5 % gate — the Zwift path is unharmed;
-- `radiant/tests` and `radiant/tests/api` on hardware: **43 suites, 0 failures**.
-
-**The regression check is `tools/ant_ack_pair.py --lone-master`**, and it needs
-one board and no originator: open a master, transmit, and require that nothing
-is reported as received. A receive path that replays its last frame fails it in
-an empty room. `radiant/tests/api` gained
-`test_a_tracking_slave_reports_one_message_per_acknowledged_packet` for the
-layer above, which passed throughout and is what proved the fault was not there.
+- the control loop of §7.10 against the real source, including a setpoint the
+  belt cannot reach (the source must answer Operation Failed, and the Kconfig
+  range of §5 item 4 must match what it accepts);
+- the safety key reaching the firmware (§6 item 7): pulling it latches
+  SAFETY_STOP, revokes remote control and cancels queued commands;
+- `remote_motion_allowed()` from the real key and console setting (§6 item 6);
+- the [`compatibility-matrix.md`](compatibility-matrix.md) §4.2 rows on the
+  release image, and the matrix's "real controller integration" condition for
+  calling it manufacturer-ready.
 
 ---
 
@@ -1320,26 +1019,25 @@ biometric data about a person.
 
 - **The simulator is the only hardware.** Nothing is validated against a motor
   controller or an incline actuator.
-- ~~**No acknowledged originator exists in this tree.**~~ **Resolved** — this
-  bullet carried §7.7's superseded conclusion and was not updated when §7.8
-  landed. Acknowledged transfers complete on air in both directions as of
-  2026-08-17 (§7.8, §7.9), so the FE-C control loop and §4a's arbitration
-  refusal path can both be exercised. What remains untested here is the loop
-  against a real machine rather than against our own second board.
+- **The FE-C control loop is verified only between RadiANT boards.**
+  Acknowledged transfers complete on air in both directions between two
+  RadiANT boards (§7.11), so the control loop and §4a's arbitration refusal
+  can both be exercised (§7.10). Neither has a recorded on-air result against
+  this application yet, and the loop against a real machine is §7.12.
 - **The FTMS GATT glue is untested by ztest.** The decisions are not: the
   Control Point decision table, procedure execution, the status builder,
   Training Status, Service Data (`radiant/tests/ftms`), every motion path, the
   session, capability derivation and the Reset baseline
   (`apps/treadmill/tests/pages`). What remains is `radiant_ble_ftms.c` and
   `treadmill_ble.c` themselves — attribute tables, `write_cp()`'s ATT errors,
-  indications — covered by `BUILD_ASSERT`s, the build rows and §7's bench
+  indications — covered by `BUILD_ASSERT`s, the build rows and §7.5's bench
   procedure.
 - **The workqueue conversion is not covered by a test either.** §4a's marshalling
   is what makes the lock-free state and the lock-free token sound, and no ztest
   can see it — `test_both_control_paths_land_on_one_target` drives both paths
   sequentially on one thread, so a pass there proves the *conversions* and says
-  nothing about the concurrency. It is verified by inspection and by §7.7's
-  bench run, and a pass on that suite must not be read as covering it.
+  nothing about the concurrency. It is verified by inspection only, and a pass
+  on that suite must not be read as covering it.
 - **Memory: measured, and it is fine.** §7.3 has the table. The heaviest
   configuration is 247 kB flash and 68.5 kB RAM on an nRF54L15 — 17 % and 36 %.
   The concern was real (the `archive/spikes/mpsl_arb` spike measured the BLE
