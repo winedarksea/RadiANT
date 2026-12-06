@@ -128,7 +128,7 @@ class SectionBody(unittest.TestCase):
         self.assertEqual(cs.section_body(log, "1.3.0"), "### Added\n- a\n")
 
     def test_a_bom_does_not_hide_entries_under_unreleased(self):
-        log = "﻿## [Unreleased]\n- pending.\n\n## [1.3.0]\n- x\n"
+        log = "\ufeff## [Unreleased]\n- pending.\n\n## [1.3.0]\n- x\n"
         with self.assertRaisesRegex(cs.SectionError, "Unreleased"):
             cs.section_body(log, "1.3.0")
 
@@ -174,6 +174,64 @@ class SectionBody(unittest.TestCase):
         log = ("## [Unreleased]\n\n## [1.4.0]\n<!-- LEAD: todo -->\n- y\n\n"
                "## [1.3.0]\n- x\n")
         self.assertEqual(cs.section_body(log, "1.3.0"), "- x\n")
+
+    def test_the_lead_placeholder_is_matched_in_any_case_and_spacing(self):
+        for marker in ("<!--LEAD-->", "<!--   lead: later -->",
+                       "<!-- Lead -->"):
+            with self.subTest(marker=marker):
+                with self.assertRaisesRegex(cs.SectionError, "LEAD"):
+                    cs.section_body(f"## [1.3.0]\n{marker}\n- x\n", "1.3.0")
+
+    def test_an_entry_that_starts_with_a_bracketed_word_is_text(self):
+        for entry in ("[Matter]: bridge restores state.", "[Matter]: bridge"):
+            with self.subTest(entry=entry):
+                log = f"## [1.3.0]\n{entry}\n"
+                self.assertEqual(cs.section_body(log, "1.3.0"), entry + "\n")
+
+    def test_such_an_entry_under_unreleased_is_an_entry(self):
+        log = "## [Unreleased]\n[Matter]: bridge restores state.\n\n## [1.3.0]\n- x\n"
+        with self.assertRaisesRegex(cs.SectionError, "Unreleased"):
+            cs.section_body(log, "1.3.0")
+
+    def test_definition_forms_that_are_recognised(self):
+        for line in ("[a]: https://example.com",
+                     "[a]: <some place>",
+                     "[a]: docs/x.md#anchor",
+                     "[a]: #anchor",
+                     '[a]: https://example.com "Title"',
+                     "[a]: https://example.com 'Title'",
+                     "[a]: https://example.com (Title)",
+                     "   [a]: https://example.com"):
+            with self.subTest(line=line):
+                self.assertIsNotNone(cs.LINK_REF.match(line))
+
+    def test_definition_shaped_lines_with_trailing_text_are_not(self):
+        for line in ("[a]: https://example.com and more words",
+                     "    [a]: https://example.com",
+                     "[a]: plainword"):
+            with self.subTest(line=line):
+                self.assertIsNone(cs.LINK_REF.match(line))
+
+    def test_definitions_the_body_uses_are_appended_to_it(self):
+        log = ("## [Unreleased]\n\n## [1.3.0]\n"
+               "- See [the guide][guide], [Notes][] and [1.2.0].\n\n"
+               "## [1.2.0]\n- old\n\n"
+               "[unused]: https://example.com/u\n"
+               "[1.2.0]: https://example.com/v1.2.0\n"
+               "[Guide]: https://example.com/g\n"
+               "[notes]: https://example.com/n\n")
+        self.assertEqual(
+            cs.section_body(log, "1.3.0"),
+            "- See [the guide][guide], [Notes][] and [1.2.0].\n\n"
+            "[Guide]: https://example.com/g\n"
+            "[notes]: https://example.com/n\n"
+            "[1.2.0]: https://example.com/v1.2.0\n")
+
+    def test_an_inline_link_does_not_pull_in_a_definition(self):
+        log = ("## [1.3.0]\n- [guide](https://example.com/inline)\n\n"
+               "[guide]: https://example.com/g\n")
+        self.assertEqual(cs.section_body(log, "1.3.0"),
+                         "- [guide](https://example.com/inline)\n")
 
 
 class CommandLine(unittest.TestCase):
