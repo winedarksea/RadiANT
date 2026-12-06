@@ -399,14 +399,13 @@ Version ReadVersion(bool loaded, const uint8_t *buf, size_t size, bool present, 
 	return present ? Version::Unreadable : Version::Absent;
 }
 
-Action Classify(Version version, uint8_t value, StoredIndexes::ListLoad list, bool anyRecord)
+Action Classify(Version version, uint8_t value, bool otherKeys)
 {
 	switch (version) {
 	case Version::Value:
 		return value == StorageLayout::kCurrentVersion ? Action::RestoreV2 : Action::RefuseUnsupported;
 	case Version::Absent:
-		return (list == StoredIndexes::ListLoad::Absent && !anyRecord) ? Action::InitEmpty
-									       : Action::RefuseUnreadable;
+		return otherKeys ? Action::RefuseUnreadable : Action::InitEmpty;
 	case Version::Unreadable:
 	case Version::Malformed:
 	default:

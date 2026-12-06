@@ -1102,38 +1102,51 @@ constexpr uint8_t kEndpointHighWaterMarkerValue = 1;
 
 /*
  * WHAT BridgeStorageManager::Init() DOES WITH THE STORE IT FINDS. br/ver is
- * written once, by the first boot of an empty store, and says the records are
- * version 2 (BridgedDeviceV2). No published image wrote another version or
- * the pre-NCS-2.7.0 layout, so nothing is ever converted: a store this build
- * cannot read as version 2 is left exactly as it is, Init() fails and the
- * bridge does not start (the rest of Matter does). Only a truly empty store -
- * no br/ver, no br/brd_ids, no br/brd/<n> - gets br/ver written.
+ * written once, by the first boot of an empty store, before any other br/ key
+ * can be written, and says the records are version 2 (BridgedDeviceV2). No
+ * published image wrote another version or the pre-NCS-2.7.0 layout, so
+ * nothing is converted: a store this build cannot read as version 2 is left
+ * exactly as it is, Init() fails and the bridge does not start (the rest of
+ * Matter does). Only a truly empty store gets br/ver written.
+ *
+ * TRULY EMPTY means no key at all under br/: no br/ver, and none of br/brd_cnt,
+ * br/brd_ids, br/brd/<n> (any n), the endpoint mark br/brd_ep_hw or its marker
+ * br/brd_ep_mk, nor any key of a layout no published image wrote. Every one of
+ * those is written after br/ver, so finding one without br/ver means br/ver
+ * was lost (Zephyr's NVS settings loader deletes an entry it cannot read
+ * without reporting it) or the store is not this bridge's; writing version 2
+ * there would vouch for data nobody has checked, and for the endpoint mark it
+ * would hide that the store lost its version. The count and the mark carry no
+ * records, but they still make the store non-empty: the rule needs no
+ * exception, and a store holding them without br/ver is already damaged.
+ * Init() finds `otherKeys` with ONE pass over the br/ subtree, so the answer
+ * does not depend on any build's slot count (a record at a slot this build
+ * cannot restore still counts) and costs one settings scan, the price of a
+ * single NonSecureHasEntry(). The settings name match keeps the factory
+ * reset's own key, br_reset, out of the br/ subtree.
  *
  * Telling "absent" from "unreadable" (ReadVersion()) works as for the list
  * and the endpoint mark: NonSecureLoad() fails alike for a missing key and a
  * read error, so a failed load asks NonSecureHasEntry() whether the key
- * exists (`present`). The value is read into kVersionReadBytes, one byte
- * over, so a longer value reads as Malformed rather than truncated (a value
- * longer than the buffer fails the load and reads as Unreadable).
+ * exists (`present`). The value is read into kVersionReadBytes, one byte over
+ * the version's size: a 2-byte value loads and reads as Malformed; a value of
+ * 3 or more bytes does not fit, fails the load and reads as Unreadable.
  *
- *   br/ver          list (StoredIndexes)   any br/brd/<n>   Action
- *   Value 2         any                    any              RestoreV2
- *   Value other     any                    any              RefuseUnsupported
- *   Unreadable      any                    any              RefuseUnreadable
- *   Malformed       any                    any              RefuseUnreadable
- *   Absent          Absent                 no               InitEmpty
- *   Absent          Absent                 yes              RefuseUnreadable
- *   Absent          Loaded or Unreadable   any              RefuseUnreadable
+ *   br/ver          other keys under br/   Action
+ *   Value 2         any                    RestoreV2
+ *   Value other     any                    RefuseUnsupported
+ *   Unreadable      any                    RefuseUnreadable
+ *   Malformed       any                    RefuseUnreadable
+ *   Absent          none                   InitEmpty
+ *   Absent          some                   RefuseUnreadable
  *
- * A populated store with no br/ver lost the key (Zephyr's NVS settings loader
- * deletes an entry it cannot read without reporting it) or holds a layout no
- * published image wrote; either way writing version 2 over it would vouch for
- * records nobody has checked. Losing br/ver, br/brd_ids and every record at
- * once is a double fault and reads as an empty store, as losing both the
- * endpoint mark and its marker does.
+ * Losing br/ver and every other br/ key at once is a double fault and reads
+ * as an empty store, as losing both the endpoint mark and its marker does.
+ * The list itself (br/brd_ids) is the restore's to read
+ * (StoredIndexes::Classify()), after RestoreV2 or InitEmpty.
  *
- * Only br/ver Absent consults the list and the records (NeedsStoreProbe()),
- * so a normal boot reads one key here.
+ * Only br/ver Absent consults the subtree (NeedsStoreProbe()), so a normal
+ * boot reads one key here.
  */
 namespace StoreStartup
 {
@@ -1159,11 +1172,11 @@ enum class Action : uint8_t {
 	RefuseUnsupported, /* log, fail Init(), write nothing */
 };
 
-/* The table above. `list` and `anyRecord` are ignored unless version is
- * Absent. */
-Action Classify(Version version, uint8_t value, StoredIndexes::ListLoad list, bool anyRecord);
+/* The table above. `otherKeys`: some key other than br/ver exists under br/.
+ * Ignored unless version is Absent. */
+Action Classify(Version version, uint8_t value, bool otherKeys);
 
-/* True when Classify() needs the list and the record probe. */
+/* True when Classify() needs the br/ subtree scan. */
 inline bool NeedsStoreProbe(Version version)
 {
 	return version == Version::Absent;
