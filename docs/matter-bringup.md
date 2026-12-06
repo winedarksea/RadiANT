@@ -9,9 +9,9 @@ this repository's own application with CHIP turned on inside it, which is the
 shipping arrangement.
 
 The build measurements below come from linker figures, `.map` attributions,
-`nm` read-back and generated `.config` files. The
-[hardware bring-up](g-hardware-bringup.md) records the DK run and the
-[later Feather commissioning run](g-hardware-bringup.md#feather-matter-over-thread-commissioning).
+`nm` read-back and generated `.config` files. What has run on hardware is in
+§11; the onboarding steps for a user are in
+[`apps/dongle_thread/README.md`](../apps/dongle_thread/README.md#matter-onboarding-on-the-nrf54l15-dk).
 
 ---
 
@@ -658,11 +658,14 @@ record of the decision; it is not what prevents the collision. A second owner of
 
 ### 4.6 CHIP's Kconfig zeroes radiant's own log level
 
-`chip-module/Kconfig.defaults` supplies a `LOG_DEFAULT_LEVEL` that lands ahead of
-radiant's, so every Matter build to date read back `CONFIG_RADIANT_LOG_LEVEL=1`
-— errors only — from every `LOG_MODULE_REGISTER(..., CONFIG_RADIANT_LOG_LEVEL)`
-in `radiant/`. `docs/g-hardware-bringup.md` is the canonical write-up and carries
-the fix.
+`chip-module/Kconfig.defaults` supplies a `LOG_DEFAULT_LEVEL` of 1 that lands
+ahead of radiant's, and `CONFIG_RADIANT_LOG_LEVEL` follows the global default,
+so without a pin every `LOG_MODULE_REGISTER(..., CONFIG_RADIANT_LOG_LEVEL)` in
+`radiant/` is errors-only on this arm, `LOG_WRN` included. `matter.conf` pins
+`CONFIG_RADIANT_LOG_LEVEL_WRN=y`. `RADIANT_LOG_LEVEL` is choice-derived, so
+`CONFIG_RADIANT_LOG_LEVEL=2` does not configure; a bench image that wants INF
+passes `-DCONFIG_RADIANT_LOG_LEVEL_INF=y`
+([first found](evidence/matter/hardware-bringup.md#item-2---the-mpsl-sitting-with-config_bty)).
 
 ---
 
@@ -1166,7 +1169,8 @@ they are command-line flags: `-DSB_CONFIG_NETCORE_IPC_RADIO=y`,
 4. **The nRF52840 DK target in §2.3 still needs a hardware run.** The later
    Feather run exercised the nRF52840 `timer4` backend alongside Thread and
    Matter. The DK's `uart1` transport still needs verification on that board.
-   See the [Feather results](g-hardware-bringup.md#feather-matter-over-thread-commissioning).
+   See §11 and the
+   [Feather results](evidence/matter/hardware-bringup.md#feather-matter-over-thread-commissioning).
 5. **Trap 5 and trap 19 are read off source, not observed** — that every
    dynamic-endpoint attribute is external storage, and that declaring
    `OccupancySensing` in the ZAP is a trap rather than a help.
@@ -1259,3 +1263,54 @@ derived)` inputs mapped to exact keys and UniqueID strings, the six key names,
 `kCurrentVersion == 2` and marker `== 1`. `BridgeStorageManager` takes its key
 names and version from `StorageLayout`, so the test pins the values the image
 uses. A failing vector means "write the migration", never "update the vector".
+
+---
+
+## 11. What has run on hardware
+
+The sittings are recorded in
+[evidence/matter/hardware-bringup.md](evidence/matter/hardware-bringup.md);
+`archive/benchmarks/2026-11-30-l15-matter-onboarding/` and
+`archive/benchmarks/2026-12-05-matter-coex/` hold the logs.
+
+**Verified:**
+
+- **nRF54L15 DK, commissioning from a Linux CHIP controller over BLE**
+  (`home-assistant-chip-core`, BlueZ, an nRF52840 Dongle running `hci_usb` as
+  the adapter): PASE, attestation against the test PAA, the Thread dataset,
+  operational discovery over SRP and `CommissioningComplete`, in 12–15 s. The
+  DK attaches as a Thread child within about 2 s of receiving the dataset and
+  is reachable from the LAN through the border router.
+- **Reset on an existing fabric:** the DK rejoins as a child in under a
+  second, does not advertise over BLE, and serves CASE reads.
+- **Removing the last fabric** erases the fabric, logs `Matter bridge settings
+  cleared by factory reset`, leaves Thread and reopens BLE commissioning with
+  the same setup payload; a fresh controller commissions it again.
+- **Feather nRF52840, Matter over Thread with a live ANT+ heart-rate strap**,
+  commissioned on-network from a preloaded dataset: the heart-rate endpoint
+  reports live values and the derived `Worn`, `Active` and `At Rest` endpoints
+  change under a subscription. The lean Feather image (logging and extra
+  profile decoders off) links at 766 368 B flash and 257 240 B RAM.
+- **Server-side behaviour on the nRF54L15 DK:** the CHIP server starts,
+  dynamic endpoints are restored from storage under their stable identity and
+  created for new sources, common pages from a non-environmental channel reach
+  temperature and humidity endpoints through the deadbands, and the MPSL gate
+  stays fault-free with `CONFIG_BT=y`.
+- **Coexistence, nRF54L15 DK, short run:** attached and idle, Matter costs
+  nothing measurable; a live subscription costs about 0.45 pp of ANT+ loss
+  through denied radio slots.
+
+**Not verified:**
+
+- BLE commissioning from macOS: macOS needs Apple's Bluetooth Central Matter
+  Client Developer Mode profile for writes to `FFF6`, and neither the Python
+  controller nor Apple's framework completed PASE without it.
+- BLE dataset delivery on the Feather, and reboot persistence and fabric
+  removal on that board.
+- A live sensor endpoint on the commissioned nRF54L15 DK (it needs a strap and
+  a `sw0` press at the bench).
+- The occupancy `ZONE2+` outputs and the trainer coast dwell (a 20 s boundary)
+  on air; both share code paths with outputs that were observed.
+- A formal `ant_ab.py` coexistence gate on the Matter arm, and changing
+  measurements or commissioning under load.
+- The nRF52840 DK board target (§9).
