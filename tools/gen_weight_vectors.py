@@ -28,6 +28,7 @@ FW = pv.FirmwareId(1, 4, 0, 1, 0x26120101)
 
 class VectorTrust:
     now = 100
+    competition = False
     policy = SimpleNamespace(classes=(pv.CLASS_WEIGHT_SCALE,))
     def check_chain(self, cert, race_time, **kwargs):
         return SimpleNamespace(accepted=True, reasons=())

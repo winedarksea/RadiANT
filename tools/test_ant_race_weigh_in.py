@@ -42,8 +42,14 @@ class TestScaleRelay(unittest.TestCase):
 
 class TestRaceWeighIn(unittest.TestCase):
     def setUp(self):
+        self.build()
+
+    def build(self, **policy):
+        """The scale, server and relay under a fresh run-time PKI whose
+        policy takes `policy` (make_pki keywords)."""
         self.ch = pv.Channel(42, relay.SCALE_TYPE, 5)
-        pki = sim.make_pki(classes=(pv.CLASS_TRAINER, pv.CLASS_WEIGHT_SCALE))
+        pki = sim.make_pki(classes=(pv.CLASS_TRAINER, pv.CLASS_WEIGHT_SCALE),
+                           **policy)
         ident = pki.device(self.ch.channel_id(), pv.NO_SIBLING,
                            equipment=pv.CLASS_WEIGHT_SCALE)
         self.scale = weight.WeightScaleModel(ident)
@@ -145,3 +151,32 @@ class TestRaceWeighIn(unittest.TestCase):
             self.server.race.weigh_in_window_us = (0, 40 * srv.US)
             race["origin"]["scored_power_verified"] = False
             self.assertEqual(self.server.wkg_receipt("E1")["verdict"], srv.WKG_UNVERIFIED)
+
+    def test_policy_excluded_scale_supplies_no_wkg(self):
+        """A signed weigh-in from a scale the race policy excludes is
+        authenticated but never verified, and the W/kg receipt says why
+        (reviewer 2026-12-05): the competition eligibility of 12.2.9
+        applies to the scale as it does to the power device."""
+        cases = (({"firmware_blocklist": (sim.g1.FIRMWARE.encode(),)},
+                  sim.trust.E_FIRMWARE),
+                 ({"min_assurance": 1}, sim.trust.E_ASSURANCE),
+                 ({"min_sequence": 1}, sim.trust.E_STALE))
+        race = {"race": "race", "entrant": "E1", "preliminary": False,
+                "eligibility": {"eligible": True},
+                "origin": {"scored_power_verified": True},
+                "decisive": [{"verdict": srv.V_VERIFIED, "verified_j": 4800,
+                              "seconds": 16}]}
+        for policy, reason in cases:
+            with self.subTest(policy=policy):
+                self.build(**policy)
+                _nonce, reading = self.fetch()
+                self.assertTrue(reading["authenticated"], reading)
+                self.assertFalse(reading["verified"], reading)
+                self.assertIn(reason, reading["reasons"])
+                with patch.object(self.server, "receipt", return_value=race):
+                    claim = self.server.wkg_receipt("E1")
+                    early = self.server.wkg_receipt("E1", now=0)
+                self.assertEqual(claim["verdict"], srv.WKG_UNVERIFIED, claim)
+                self.assertIn(reason, claim["weigh_in_reasons"])
+                # A receipt for a time before the weigh-in names no reasons.
+                self.assertNotIn("weigh_in_reasons", early)
