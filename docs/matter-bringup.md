@@ -73,56 +73,37 @@ This is the recipe `.github/workflows/release.yml`'s "dongle_thread: Matter
 
 ## 2. Flash and RAM
 
-### 2.1 The progression on `nrf54l15dk/nrf54l15/cpuapp`
+### 2.1 What each layer costs on `nrf54l15dk/nrf54l15/cpuapp`
 
 No MCUboot (`SB_CONFIG_BOOTLOADER_MCUBOOT=n`), so FLASH is the whole
-`slot0_partition` (1524 KB) and RAM is 256 KB = 262 144 B.
+`slot0_partition` (1524 KB) and RAM is 256 KB = 262 144 B. The current Matter
+image links at **848 236 B flash and 259 300 B RAM, 2 844 B of RAM free**
+(§2.7). The non-Matter control arm, `thread.conf;bridge.conf`, is about
+310 KB flash and 187 KB RAM. The stage-by-stage build record is in
+[evidence/matter/build-history.md](evidence/matter/build-history.md#the-progression-on-nrf54l15dk).
 
-| Stage | FLASH | % | RAM | % | RAM free |
-|---|---:|---:|---:|---:|---:|
-| `thread.conf` baseline, no Matter | 282 768 B | 18.12 % | 147 632 B | 56.32 % | |
-| CHIP configured, no Matter code | 397 168 B | 25.45 % | 180 368 B | 68.80 % | |
-| bridge core vendored and linked | 681 400 B | 43.66 % | 253 156 B | 96.57 % | 8 988 B |
-| after the two RAM cuts (§2.4) | 680 256 B | 43.59 % | 228 532 B | 87.18 % | 33 612 B |
-| **E4-E6, the Matter plane live** | **804 756 B** | **51.57 %** | **242 428 B** | **92.48 %** | **19 716 B** |
+**Neither big step costs what it looks like.**
 
-Control arm, same source tree, `thread.conf;bridge.conf`, no Matter: 310 060 B
-flash (19.87 %) and 187 144 B RAM (71.39 %).
-
-**Neither big step is the cost of the thing it looks like.**
-
-- **+114 400 B flash / +32 736 B RAM (+7.33 pp / +12.48 pp) to turn
-  `CONFIG_CHIP=y` on with no Matter code.** `nm -C` on that ELF finds **zero**
-  `chip::` symbols: `--gc-sections` discards essentially all of `libCHIP.a`
-  (495 865 B text / 618 / 62 079 on the nRF54L15; 495 983 / 618 / 61 055 on the
-  nRF5340). The delta is the cost of CHIP's **Kconfig-driven dependencies** — the
-  SoftDevice Controller and the whole BLE host, PSA/CRACEN crypto, the NFC
-  onboarding stack, the ZMS lookup cache, Zephyr sockets and `eventfd`, and the
-  enlarged net buffer counts.
-- **+284 232 B flash / +72 788 B RAM (+18.21 pp / +27.77 pp) to vendor the bridge
-  core.** Also not the bridge core, which is itself entirely gc'd out at that
-  stage (zero `Nrf::Bridge*`, zero `emberAf*`). It is dominated by
-  `source_common.cmake`, which compiles `matter_init.cpp` and `board.cpp`
-  unconditionally and both define *statically initialised objects* —
+- **Turning `CONFIG_CHIP=y` on with no Matter code costs about 114 KB flash and
+  33 KB RAM, and none of it is CHIP.** `--gc-sections` discards essentially all
+  of `libCHIP.a` at that stage (zero `chip::` symbols). The cost is CHIP's
+  **Kconfig-driven dependencies**: the SoftDevice Controller and the whole BLE
+  host, PSA/CRACEN crypto, the NFC onboarding stack, the ZMS lookup cache,
+  Zephyr sockets and `eventfd`, and the enlarged net buffer counts.
+- **Vendoring the bridge core costs about 284 KB flash and 73 KB RAM, and it is
+  not the bridge core** either. It is dominated by `source_common.cmake`, which
+  compiles `matter_init.cpp` and `board.cpp` unconditionally; both define
+  *statically initialised objects* —
   `Nrf::Matter::InitData::sDeviceInfoProviderDefault`,
   `sOperationalKeystoreDefault`, `Nrf::Board::sInstance`. Static objects with
-  vtables are roots `--gc-sections` cannot discard, each dragging a chain of CHIP
-  behind it: **3 696 `chip::` symbols where there had been zero.** Second
-  contributor: `libmatter-data-model.a`, which did not exist before because
-  nothing called `ncs_configure_data_model()`.
+  vtables are roots `--gc-sections` cannot discard, each dragging a chain of
+  CHIP behind it (3 696 `chip::` symbols where there had been zero). The second
+  contributor is `libmatter-data-model.a`, which exists once something calls
+  `ncs_configure_data_model()`.
 
-Archives at the vendored-core stage, `arm-zephyr-eabi-size -t`; the ELF is
-`text 674 884 / data 6 508 / bss 246 826`:
-
-| Archive | text | data | bss | at the CHIP-only stage |
-|---|---:|---:|---:|---|
-| `libmatter-data-model.a` | 374 612 | 956 | 23 875 | did not exist |
-| `libCHIP.a` | 520 851 | 618 | 62 095 | 495 865 / 618 / 62 079 |
-| `libapp.a` | 38 395 | 725 | 32 139 | 20 709 / 309 / 29 002 |
-| `libradiant.a` | 26 921 | 140 | 9 684 | **26 921 / 140 / 9 684 — identical** |
-
-`libradiant.a` byte-identical across every stage is the check that nothing in
-this work leaked into the module.
+`libradiant.a` is byte-identical with and without CHIP (26 921 / 140 / 9 684
+text / data / bss at the measured stages), which is the check that nothing in
+the Matter arm leaks into the module.
 
 ### 2.2 nRF5340 DK — CHIP only, no radiant backend (see §8.3)
 
@@ -135,8 +116,11 @@ Two images, because sysbuild builds `ipc_radio` for the network core.
 
 ### 2.3 nRF52840 — the cheaper part on both axes
 
-Same source tree, same day, same `-D` flags, against an nRF54L15 control. **Both
-parts have exactly 256 KB of RAM**, so every RAM caveat here applies to both.
+Same source tree, same day, same `-D` flags, against an nRF54L15 control, on
+the tree before endpoint 2 became the discovery switch. On the current tree the
+nRF52840 links at 841 000 B flash and 250 776 B RAM (§2.7); the breakdowns
+below are from the earlier build and keep their shape. **Both parts have
+exactly 256 KB of RAM**, so every RAM caveat here applies to both.
 
 | | FLASH | region | % | RAM | region | % | RAM free |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -343,8 +327,8 @@ directory either way and ninja reports `unknown target`. Run
 
 ### 2.6 Levers measured and deliberately not taken
 
-Both were built and measured in a probe (RAM 216 028 B / 82.41 %) and reverted,
-so they can be taken later with bench evidence rather than under pressure.
+Both were measured in a probe build and are not applied, so they can be taken
+later with bench evidence rather than under pressure.
 
 | Lever | From → to | Measured saving | Why not taken |
 |---|---|---:|---|
@@ -363,39 +347,17 @@ Not touched and not measured:
 | `CONFIG_ZVFS_OPEN_MAX=30` (1 440 B `fdtable`) | ~670 B at 16 | CHIP's `Kconfig.defaults:48` sets it; declared `ZVFS_OPEN_ADD_SIZE_*` contributions total 8. Socket exhaustion only appears under load. |
 | `CONFIG_LOG_BUFFER_SIZE` (4 048 B), `CONFIG_MAIN_STACK_SIZE`, `CONFIG_NET_*_STACK_SIZE`, the 802.15.4 and net_pkt pools, `CONFIG_MPSL_TIMESLOT_SESSION_COUNT=3` (96 B) | — | All either `thread.conf`'s or the board's, and inside what the P3/P4 coexistence arms measure. |
 
-`source_common.cmake`'s statics are not a lever either. Every surviving `Nrf::`
-symbol, `nm -C --print-size`:
-
-```
-00066176   2  T  Nrf::LEDWidget::Set(bool)
-00066178   2  T  Nrf::LEDWidget::Blink(unsigned int, unsigned int)
-00010998  68  T  Nrf::Board::UpdateStatusLED()
-20005f20 376  B  Nrf::Board::sInstance
-200003b0   8  D  Nrf::Matter::InitData::sDeviceInfoProviderDefault
-200003b8  16  D  Nrf::Matter::InitData::sOperationalKeystoreDefault
-```
-
-`board.cpp` costs 376 B of bss and 68 B of text — its LED paths are all inside
-`#ifdef CONFIG_DK_LIBRARY`, which is absent, and `led_widget.cpp` reduces to two
-2-byte stubs. `matter_init.cpp` adds 528 B directly, 504 of it
-`sThreadNetworkDriver`. The 61 363 B of `libCHIP.a` RAM is not these six symbols;
-it is CHIP's singletons retained through the reference graph those two `.data`
-statics root. **The root is 24 bytes and the tree is 61 KB**, which is why
-"delete the roots" is not a strategy and "size the singletons" is.
+`source_common.cmake`'s statics are not a lever either: `board.cpp` costs
+376 B of bss and 68 B of text, and `matter_init.cpp` 528 B. The 61 KB of
+`libCHIP.a` RAM is CHIP's singletons retained through the reference graph two
+small `.data` statics root. **The root is 24 bytes and the tree is 61 KB**,
+which is why "delete the roots" is not a strategy and "size the singletons" is.
+The symbol listing is in
+[evidence/matter/build-history.md](evidence/matter/build-history.md#levers-the-surviving-nrf-symbols).
 
 ### 2.7 Endpoint 2 is the ANT+ Discovery switch
 
-**Until 2026-12-01 endpoint 2 was upstream's disabled placeholder**, an On/Off
-Light (`0x0100`) carrying `Identify, Groups, OnOff, Descriptor, Binding,
-BridgedDeviceBasicInformation, Switch, TemperatureMeasurement,
-RelativeHumidityMeasurement`. This section used to argue it had to stay as a
-"palette template" for the dynamic endpoints' clusters. That argument did not
-hold: the Pressure and Flow dynamic endpoints already worked with no ZAP
-declaration at all, because every dynamic-endpoint attribute is external
-storage served by the device class, and cluster ids come from CHIP's complete
-`Clusters.h`, not from the ZAP.
-
-**Now** (owner decision 2026-12-01) endpoint 2 is the ANT+ Discovery switch
+Endpoint 2 is the ANT+ Discovery switch
 (`src/matter/ant/discovery_switch.cpp`): **On/Off Plug-in Unit (`0x010A`) plus
 Bridged Node (`0x0013`), parent endpoint 1**, so the Aggregator's PartsList
 lists it and controllers show it as a switch or outlet named by NodeLabel.
@@ -406,12 +368,17 @@ Lighting feature; `Off`/`On`/`Toggle`; `OnOff` in RAM, default false),
 all in RAM. They must be RAM: an external attribute on a fixed endpoint goes to
 `BridgeManager::HandleRead()`, which knows only dynamic endpoints and fails
 the read. Removed: `Switch`, both measurement clusters, all client
-clusters and the On/Off Lighting attributes and commands.
-`CONFIG_ANT_DONGLE_MATTER_DISCOVERY_SWITCH=n` brings back the old behaviour of
-disabling the endpoint at boot (`src/matter/README.md`, patched files).
+clusters and the On/Off Lighting attributes and commands that upstream's
+placeholder (an On/Off Light, `0x0100`) carried.
+`CONFIG_ANT_DONGLE_MATTER_DISCOVERY_SWITCH=n` disables the endpoint at boot
+instead (`src/matter/README.md`, patched files).
 
-**`Binding` stays**, as the endpoint's sixth server. It was the only Binding
-server in the data model, and NCS's `binding_handler.cpp` (which
+The dynamic endpoints need no ZAP template on a fixed endpoint: every
+dynamic-endpoint attribute is external storage served by the device class, and
+cluster ids come from CHIP's complete `Clusters.h`, not from the ZAP.
+
+**`Binding` is the endpoint's sixth server.** It is the only Binding server in
+the data model, and NCS's `binding_handler.cpp` (which
 `BridgeManager::Init()` calls) links against the Binding cluster's
 `Manager` and `Table`: without it the image fails to link.
 
@@ -424,23 +391,12 @@ GENERATED_ENDPOINT_TYPES  { ZAP_CLUSTER_INDEX(0), 14,  19 },   <- endpoint 0
 ATTRIBUTE_MAX_SIZE (106)             ZAP_FIXED_ENDPOINT_DATA_VERSION_COUNT 21
 ```
 
-Endpoint 2's attribute data fell from 702 B to 87 B (the placeholder's
-`BridgedDeviceBasicInformation` strings dominated it) and its `DataVersion`
-slots (one per server cluster) from 9 to 6.
-
-**Measured, 2026-12-02** (NCS v3.4.0, the README recipe, linker
-`Memory region / Used Size`), HEAD `d3edf322` against the same tree with the
-switch, the reachability change and the null values:
-
-| Board | FLASH before | after | Δ | RAM before | after | Δ |
-|---|---:|---:|---:|---:|---:|---:|
-| `nrf54l15dk/nrf54l15/cpuapp` | 848 908 B | 848 236 B | −672 B | 260 052 B | 259 300 B | −752 B |
-| `nrf52840dk/nrf52840` | 841 640 B | 841 000 B | −640 B | 251 544 B | 250 776 B | −768 B |
-
-So bringing endpoint 2 alive costs nothing: dropping the placeholder's
-clusters pays for the switch with RAM to spare. The nRF54L15 now has 2 844 B of
-RAM free. (The nRF52840 figures in §2.3 are from an older tree; on this one
-the baseline is 841 640 B / 251 544 B.) Still **do not add `OccupancySensing` to the ZAP**
+Endpoint 2's attribute data is 87 B, in 6 `DataVersion` slots (one per server
+cluster). The switch costs nothing against the placeholder it replaced: the
+image is 672 B smaller in flash and 752 B in RAM on the nRF54L15, and 640 B /
+768 B on the nRF52840
+([record](evidence/matter/build-history.md#endpoint-2-before-and-after)), which
+leaves the nRF54L15 2 844 B of RAM free. Still **do not add `OccupancySensing` to the ZAP**
 (trap 19): its server's init callback runs on every dynamic endpoint and writes
 back into the application's external-storage callback.
 
@@ -817,7 +773,7 @@ node in the menu tree that defines it, and those three files are full of
 `BT` at `Kconfig.defaults:152`, `OPENTHREAD` at `:278`, `SHELL` at `:507`,
 `MBEDTLS_HEAP_SIZE` at `:378`, `ZVFS_OPEN_MAX` at `:48`,
 `SPI_NOR_FLASH_LAYOUT_PAGE_SIZE` at `Kconfig.features:31`. Each one's first
-definition node is now inside this application's Kconfig, so its line moves to
+definition node is inside this application's Kconfig, so its line moves to
 the top of the file. `TRUSTED_STORAGE_BACKEND_AEAD_MAX_DATA_SIZE` moves too and
 is not an `NCS_SAMPLE_MATTER_*` symbol at all — it comes from
 `nrf/samples/matter/common/src/persistent_storage/Kconfig:42`, reached through
@@ -994,7 +950,7 @@ settings/ZMS store as the Matter fabric data (key prefix `radiant/bind/`,
 separate from the glue's `br/`). `CONFIG_ANT_DONGLE_PAIRING_WINDOW_AT_BOOT` is
 therefore needed once, to pair, and not on every boot of a bench image.
 
-**Reachable means bound** (owner decision 2026-12-01). A bridged endpoint is
+**Reachable means bound.** A bridged endpoint is
 Reachable exactly while its sensor has a binding: the bind sets it, the unbind
 clears it, and nothing else writes it. A sensor that goes quiet (a strap on the
 hook, a trainer in standby) is asleep, not gone, and Apple Home shows an
@@ -1004,9 +960,9 @@ posts every occupancy output `false`, and `radiant_matter.c` writes each
 measured row (temperature, humidity, pressure and its ScaledValue, flow) as
 `RADIANT_MATTER_VALUE_NULL`, which the device serves as the attribute's null.
 The value stays null until the next fresh sample, which the reset deadband lets
-through at once; pressure's constant `Scale` is never nulled. Before this, any
-STALE sample set Reachable false, and the rules engine's DERIVED Worn/Active=0
-sample at the same edge flipped it straight back, so reachability was
+through at once; pressure's constant `Scale` is never nulled. Reachability
+does not follow liveness: the rules engine's DERIVED Worn/Active=0 sample at
+the same stale edge would flip it straight back, which would make it
 effectively random.
 
 Restored endpoints follow the same rule. They are built unreachable, because
@@ -1017,8 +973,8 @@ occupancy endpoints then read `false` and its measured endpoints null until
 the sensor is heard and adopts them. An unbind turns them unreachable again
 until the purge retires them. Once a restored sensor is heard, every occupancy
 output it feeds posts its current value straight away (normally `false`: the
-rules announce each output on its first input). Before 2026-11-26 an idle
-trainer had no In Use endpoint at all until it was first ridden. An eviction also erases the strap's
+rules announce each output on its first input), so an idle trainer has an In
+Use endpoint before it is first ridden. An eviction also erases the strap's
 heart-rate profile (`radiant/hrp/<uuid>`, `docs/radiant-bridge.md` §6.5), and a
 bind or unbind resets the slot's rule and liveness state, so a different
 sensor paired into the slot reports its first occupancy rather than inheriting
@@ -1093,70 +1049,38 @@ no outputs at all, so it retires every stored occupancy endpoint at boot.
 
 ## 8. Per-SoC blockers
 
-### 8.1 nRF52840: two `#if` gaps in `radiant_radio_nrf.c`
+### 8.1 nRF52840: the arbitrated gate on a part with the old PPI
 
-**`nrf52840 + RADIANT_BACKEND_NRF_GATE_MPSL` does not build from the repository
-as measured**; the nRF52840 figures above were taken on a patched copy.
+`nrf52840 + RADIANT_BACKEND_NRF_GATE_MPSL` builds. RADIO's
+`PUBLISH_`/`SUBSCRIBE_` registers do not exist on a part with the old PPI, so
+`radio_endpoints_save()` and `radio_endpoints_attach()`
+(`radiant_radio_nrf.c`) check `RADIANT_NRF_RADIO_EP` (`DPPIC_PRESENT`) as well
+as the gate: on a PPI part `save()` leaves `radio_ep.saved` false and the
+per-grant swap is inert, because there is no endpoint register for another
+stack to hold. On a DPPIC part the code is unchanged. The build failure this
+section recorded, and the patched copy the early nRF52840 figures were
+taken on, are in
+[evidence/matter/build-history.md](evidence/matter/build-history.md#nrf52840-the-two-if-gaps).
 
-```
-:3474: error: 'NRF_RADIO_Type' has no member named 'PUBLISH_ADDRESS'
-:3475: error: 'NRF_RADIO_Type' has no member named 'PUBLISH_RXREADY'
-:3476: error: 'NRF_RADIO_Type' has no member named 'SUBSCRIBE_RSSISTART'
-:3477: error: 'NRF_RADIO_Type' has no member named 'SUBSCRIBE_RXEN'
-:3478: error: 'NRF_RADIO_Type' has no member named 'SUBSCRIBE_TXEN'
-:3479: error: 'NRF_RADIO_Type' has no member named 'SUBSCRIBE_DISABLE'
-:3581: error: implicit declaration of function 'radio_ep_reg'
-```
+### 8.2 Stack sizes the gate needs, and where they come from
 
-Not a Matter problem and not a budget problem. It is the failure the file's own
-comment describes: RADIO's `PUBLISH_`/`SUBSCRIBE_` registers do not exist on a
-part with the old PPI. The `RADIANT_NRF_RADIO_EP` discriminator
-(`#if defined(DPPIC_PRESENT)`) was applied to `radio_ep_reg()` and to
-`radio_endpoints_attach_off_at_init()`, and **was not applied to
-`radio_endpoints_save()` and `radio_endpoints_attach()`**, which are guarded by
-`#if defined(CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL)` alone. So the direct nRF52840
-build compiles and the arbitrated one does not — and every build in this project
-that exercises arbitration is on an nRF54L or nRF53, which have DPPIC, so nothing
-noticed. **Any** nRF52840 `GATE_MPSL` build fails the same way, coexistence arms
-included. The fix costs nothing on any DPPIC part (the `#if` selects the existing
-code byte for byte); the bodies are empty because on a PPI part there is no
-endpoint register for another stack to hold:
+`radiant/Kconfig`'s own help calls these requirements rather than tuning knobs,
+and the failure mode it describes is a silent reboot loop that looks like a
+wedged board. Read back from the nRF52840 Matter arm's generated `.config`
+(NCS v3.4.0, `thread.conf;matter.conf`):
 
-```c
-#if defined(CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL) && !RADIANT_NRF_RADIO_EP
-static void radio_endpoints_save(void)
-{
-	radio_ep.saved = false;
-	radio_ep_mine_mask = 0U;
-}
+| Symbol | `radiant/Kconfig` wants | nRF52840 gets | Who sets it |
+|---|---:|---:|---|
+| `ISR_STACK_SIZE` | 4096 | 4096 | `radiant/Kconfig`'s default |
+| `SYSTEM_WORKQUEUE_STACK_SIZE` | 4096 | 4096 | an assignment in `thread.conf` |
+| `RADIANT_GATE_WQ_STACK_SIZE` | 4096 | 4096 | the gate's own work queue |
+| `MPSL_WORK_STACK_SIZE` | 2048 | **1024** | an earlier default wins |
 
-static void radio_endpoints_attach(bool on)
-{
-	ARG_UNUSED(on);
-}
-#endif
-
-#if defined(CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL) && RADIANT_NRF_RADIO_EP
-   ... the existing two functions, unchanged ...
-#endif
-```
-
-### 8.2 Two stack-size defaults that do not land
-
-`radiant/Kconfig`'s own help calls both of these requirements rather than tuning
-knobs, and the failure mode it describes is a silent reboot loop that looks like
-a wedged board.
-
-| Symbol | `radiant/Kconfig` wants | nRF52840 got | nRF54L15 got |
-|---|---:|---:|---:|
-| `ISR_STACK_SIZE` | 4096 | **4096** | 4096 |
-| `SYSTEM_WORKQUEUE_STACK_SIZE` | 4096 | **1120** | **1120** |
-| `MPSL_WORK_STACK_SIZE` | 2048 | **1024** | 2048 |
-
-`radiant/Kconfig`'s `default N if RADIANT_BACKEND_NRF_GATE_MPSL` wins for
-`ISR_STACK_SIZE` (nothing else supplies an earlier default) and **loses for the
-other two**, because an earlier definition already supplies one. For
-`MPSL_WORK_STACK_SIZE` the earlier definition is CHIP's own:
+A Kconfig default loses to any definition parsed earlier whose condition holds.
+`SYSTEM_WORKQUEUE_STACK_SIZE` loses to OpenThread's `default 1120`, which is
+why `thread.conf` assigns 4096 (an assignment does not lose that race) and why
+the gate runs its scheduler work on its own queue, whose stack nothing else
+can override. `MPSL_WORK_STACK_SIZE` loses to CHIP's own definition:
 
 ```
 modules/lib/matter/config/nrfconnect/chip-module/Kconfig.defaults:80
@@ -1164,21 +1088,19 @@ modules/lib/matter/config/nrfconnect/chip-module/Kconfig.defaults:80
         default 2048 if SOC_SERIES_NRF54L   # nRF54L requires more memory due to crypto backend
 ```
 
-So **the nRF54L15 gets 2048 by coincidence** — CHIP asking for it for an
-unrelated reason — and the nRF52840 gets 1024, which `radiant/Kconfig` explicitly
-says is not enough. `SYSTEM_WORKQUEUE_STACK_SIZE` comes out 1120 on **both**
-boards, so that half is a pre-existing condition of the shipping nRF54L15 image.
-**Costed: raising both to what `radiant/Kconfig` asks for is 2 976 + 1 024 =
-4 000 B of RAM**, which the nRF52840's 28 328 B of headroom absorbs comfortably.
+So the nRF54L15 gets 2048 by coincidence, CHIP asking for it for an unrelated
+reason, and **the nRF52840 gets 1024**, which `radiant/Kconfig` says is not
+enough. MPSL's low-priority thread delivers only BLOCKED, CANCELLED and
+SESSION_IDLE, and the gate's handlers hand their work on, so this is margin
+rather than a measured overflow. Raising it is 1 024 B of RAM, an assignment in
+`matter.conf` or `thread.conf`. It is open (§9).
 
 ### 8.3 nRF5340: the gate cannot configure for cpuapp at all
 
-`matter.conf` with `-DRADIANT_BACKEND=nrf` fails at Kconfig:
+`matter.conf` with `-DRADIANT_BACKEND=nrf` fails at Kconfig on MPSL's
+dependencies:
 
 ```
-warning: The choice symbol RADIANT_BACKEND_NRF (radiant/Kconfig:57) was selected
-(set =y), but RADIANT_BACKEND_NULL ended up as the choice selection.
-
 warning: MPSL has direct dependencies SOC_SERIES_BSIM_NRFXX || SOC_SERIES_NRF52
 || SOC_NRF5340_CPUNET || SOC_NRF54H20_CPURAD || SOC_SERIES_NRF54L ||
 SOC_SERIES_NRF71 with value n, but is currently being y-selected by
@@ -1187,13 +1109,13 @@ RADIANT_BACKEND_NRF_GATE_MPSL
 error: Aborting due to Kconfig warnings
 ```
 
-Two blockers. `radiant/Kconfig` admits `SOC_COMPATIBLE_NRF52X ||
-SOC_COMPATIBLE_NRF54LX` only, so the backend falls to NULL; and
-**`RADIANT_BACKEND_NRF_GATE_MPSL` `select MPSL` unconditionally, and MPSL does
-not exist on `nrf5340/cpuapp` at all** — the nRF5340's radio *and its arbiter* are
-on cpunet, so the gate has to move to cpunet with the backend, and the Kconfig
-consequence is that **no `apps/dongle_thread` fragment that names the gate can
-ever configure for `nrf5340/cpuapp`.** That includes `thread.conf`, `gate.conf`,
+`radiant/Kconfig` admits `SOC_COMPATIBLE_NRF53X` for the network-core endpoint
+(`docs/backends.md`), but the cpuapp has no RADIO, and
+**`RADIANT_BACKEND_NRF_GATE_MPSL` `select MPSL` unconditionally, while MPSL does
+not exist on `nrf5340/cpuapp` at all** — the nRF5340's radio *and its arbiter*
+are on cpunet, so the gate has to move to cpunet with the backend, and the
+Kconfig consequence is that **no `apps/dongle_thread` fragment that names the
+gate can configure for `nrf5340/cpuapp`.** That includes `thread.conf`, `gate.conf`,
 `coex.conf` and `bridge.conf`, i.e. every arm this application has.
 
 A third, unrelated blocker means **`apps/dongle_thread` has never been configured
@@ -1235,7 +1157,8 @@ they are command-line flags: `-DSB_CONFIG_NETCORE_IPC_RADIO=y`,
    (`nrf/dts/samples/matter/nrf52840_partitions.dtsi`) is 28 KB MCUboot +
    **960 KB slot0** + 4 KB factory data + 32 KB storage, with **slot1 on an
    external QSPI part** (`mx25r64`), because two 960 KB slots do not fit in 1 MB.
-   797 684 B fits in the 983 040 B slot0 with 185 356 B (18.9 %) spare — before
+   The current 841 000 B image (§2.7) fits in the 983 040 B slot0 with
+   142 040 B (14.4 %) spare — before
    factory data and the OTA requestor, which the nRF54L15's 1524 KB makes a
    non-question. **A shipping nRF52840 bridge needs an external flash chip on the
    board.** That is a BOM decision, and the one place where the nRF52840 is the
@@ -1250,6 +1173,89 @@ they are command-line flags: `-DSB_CONFIG_NETCORE_IPC_RADIO=y`,
 6. **Trap 13 has no automated check.** Nothing in this repository would notice a
    hand-edit of `zap-generated/`; NCS ships a `check_zap.py` that could be wired
    into CI.
-7. **Factory reset is untouched.** Both boards put OpenThread's dataset, Matter's
-   fabrics and (if `CONFIG_RADIANT_NODE_NVM_SETTINGS` is ever on) radiant's node
-   identity in one settings partition.
+7. **`MPSL_WORK_STACK_SIZE` is 1024 on the nRF52840** where `radiant/Kconfig`
+   asks for 2048 (§8.2).
+
+---
+
+## 10. Credentials and endpoint identity
+
+### 10.1 Test credentials
+
+The Matter images commission with CHIP's test Device Attestation Certificate
+and the default setup passcode **20202021**, on purpose
+([ADR 0027](decisions.md#adr-0027)). The choice is visible rather than hidden:
+
+- `CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS` marks every image that has them.
+  It is derived (`def_bool CHIP_FACTORY_DATA_NONE` in
+  `apps/dongle_thread/Kconfig`), not set by a fragment, so it cannot be left
+  off.
+- The image warns on every boot: "test DAC and default passcode".
+- The release check (`.github/actions/assert-kconfig`,
+  `release-check: "true"`) refuses an image with that symbol, or with
+  `CHIP_FACTORY_DATA_NONE=y` or `CHIP_FACTORY_DATA_USE_DEFAULT_CERTS=y` (checked
+  directly, so the check does not trust the derivation), unless its row in
+  `release.yml` says `accept_test_matter_credentials: "true"`. A row cannot
+  inherit the acceptance by accident.
+- [`apps/dongle_thread/README.md`](../apps/dongle_thread/README.md#matter-onboarding-on-the-nrf54l15-dk)
+  tells the user.
+
+What controllers do with a test-attested device:
+
+- **CHIP's own controllers** (CHIP Tool, and the `home-assistant-chip-core`
+  Python controller) commission it once they are told to trust the test PAA.
+  This is the documented bench path.
+- **Home Assistant** uses the same CHIP controller code through its Matter
+  Server. Whether a stock install trusts the test PAA is **not verified**.
+- **Apple Home** is reported to show an "Uncertified Accessory" prompt and to
+  offer to add the device anyway. **Not verified.**
+- **Google Home** is documented to refuse uncertified devices unless the test
+  vendor and product IDs are registered against the user's account in the
+  Google Home Developer Console. **Not verified.**
+
+Any of these reopens the decision: an actuator endpoint (a lock, door, alarm
+or relay); a way to show a per-device code (a display, a label, or a console a
+user can open); distribution beyond hobbyists, or certification; a major
+controller refusing test-attested devices outright; a reported hijack during
+the commissioning window.
+
+### 10.2 Endpoint identity and the store
+
+A bridged endpoint's identity is frozen ([ADR 0028](decisions.md#adr-0028)):
+changing any of the values below orphans every commissioned user's endpoints,
+so a change means writing a migration. How the bridge classifies its store at
+startup (`StoreStartup::Classify`) is in the same decision's constraints.
+
+**The UniqueID.** The key is `UniqueId::StableKey(devnum, devtype,
+trans_type)` (`bridge_storage_codec.cpp`): FNV-1a 64 over the bytes (devnum
+low, devnum high, device type, transmission type).
+
+| Row | Form | Length | Example (strap #11625, 0x78, ttype 0x01) |
+|---|---|---|---|
+| Derived (a rule output) | `%016x` key, `%02x` field id | 18 | `c22421c43b40a47840` |
+| Measured | the 18, then `t` and `%02x` field type | 21 | `c22421c43b40a47800t01` |
+
+Lowercase hex, zero-padded. A derived id ignores the field type, because rule
+outputs own their field ids. A measured id carries it, because a field id is
+unique only within its producer.
+
+**The store.** Keys are node names joined with `/` under `br`:
+
+| Key | Holds |
+|---|---|
+| `br/brd_cnt` | bridged device count |
+| `br/brd_ids` | the device indexes in use |
+| `br/brd/<index>` | one `BridgedDeviceV2` record |
+| `br/ver` | the record format, **2** |
+| `br/brd_ep_hw` | the endpoint high-water mark, 2 bytes (`uint16_t` next id) |
+| `br/brd_ep_mk` | the mark's format marker, **1** |
+
+The CHIP fabrics, the Thread dataset and `br_reset` (the pending-reset flag,
+outside `br/` on purpose) are not part of this scheme.
+
+**Enforcement.** `apps/dongle_thread/tests/matter_storage` pins all of the
+above with golden vectors: fixed `(devnum, devtype, ttype, fieldId, fieldType,
+derived)` inputs mapped to exact keys and UniqueID strings, the six key names,
+`kCurrentVersion == 2` and marker `== 1`. `BridgeStorageManager` takes its key
+names and version from `StorageLayout`, so the test pins the values the image
+uses. A failing vector means "write the migration", never "update the vector".
