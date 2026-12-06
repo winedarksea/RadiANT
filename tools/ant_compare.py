@@ -15,6 +15,8 @@ timing, acknowledged transfers and the USB round trip, behind one rig file.
     python tools/ant_compare.py --rig ... --phases identity,loss --rounds A \\
         --set phases.loss.seconds=30 --out C:/tmp/shakeout
     python tools/ant_compare.py --rig ... --report-only   # re-derive verdicts
+    python tools/ant_compare.py --rig ... --report-only \\
+        --baseline archive/benchmarks/<earlier>/summary.json  # + regression
 
 The rig file (TOML) names the devices, which one is the reference, the rounds
 (which DK transmits in each) and the phase settings, plus a free-form
@@ -26,7 +28,8 @@ rerun - can be set beside this one.
 
 Phases, each optional (--phases):
 
-  identity  ant_probe + ant_features on every device; asserts every
+  identity  ant_probe + ant_features on every device, then a reset (ant_probe
+            again: ant_features leaves a stick configured); asserts every
             stack="radiant" device reports a RADIANT version string
   loss      ant_sim power master on the round's DK (a background subprocess,
             run to its own end and never killed), every receiver through
@@ -36,9 +39,19 @@ Phases, each optional (--phases):
             receiver tracking all four; in a two-transmitter round the
             profiles are split across the DKs, so mixed periods on two
             independent clocks give cross-board overlaps one board never can
+  ramp      loss vs sensor count: one window per [phases.ramp] count, the
+            first N of an explicit {profile, transmitter} list split
+            round-robin over the round's DKs; a receiver whose identity
+            reports fewer than N channels is not launched and is recorded
+            capacity_limited ("not supported"), never as a gap
   acquire   N short ant_verify windows against a transmitter that stays up;
             time_to_first_packet_s per receiver per cycle
-  ladder    tools/ant_sens.py with every receiver as --rx, one knee each
+  scan      tools/ant_scan_rate.py on every USB receiver in one shared window
+            (background scan, reopened like Zwift) while each DK runs the
+            scan profiles; sightings/s and time to first sighting per open
+  ladder    tools/ant_sens.py with every receiver as --rx, one knee each;
+            with precheck_dbm set, that rung runs first and the full ladder
+            only if some receiver already loses precheck_min_loss_pct there
   acked     tools/ant_ack_pair.py, each receiver in turn as the originator
             against the DK master, interleaved in short blocks
             (A B C D A B C D) so drift lands on everyone equally
@@ -78,7 +91,8 @@ sys.path.insert(0, str(_HERE))
 import ant_pages as ap  # noqa: E402
 from ant_multi_verify import Target, parse_target, run_targets  # noqa: E402
 
-PHASES = ("identity", "loss", "multi", "acquire", "ladder", "acked", "usb")
+PHASES = ("identity", "loss", "multi", "ramp", "acquire", "scan", "ladder",
+          "acked", "usb")
 
 # The Zwift shape. ant_sim and ant_verify share these names (ant_pages.PROFILES
 # and ant_sim.SENSORS); fec-treadmill is the only FE-C master ant_sim carries,
@@ -88,7 +102,14 @@ DEFAULT_MULTI_PROFILES = ("power", "heart-rate", "csc", "fec-treadmill")
 # Device-number offsets within one round's base, one block per phase, so a
 # master left on air by one phase cannot be acquired by the next by mistake.
 PHASE_DN_OFFSET = {"loss": 0, "multi": 10, "acquire": 20, "ladder": 30,
-                   "acked": 40}
+                   "acked": 40, "ramp": 50, "scan": 60}
+
+# How many consecutive device numbers a phase may use per transmitter. The
+# ramp runs up to RAMP_MAX_PER_TX sensors on one board; the blocks are 10
+# apart, so this must stay below 10 or two phases would share numbers.
+RAMP_MAX_PER_TX = 8
+PHASE_DN_WIDTH = {"ramp": RAMP_MAX_PER_TX}
+DEFAULT_DN_WIDTH = 4
 
 # Never the sim's default: #14871 is CONFIG_ANT_SIM_DEVICE_NUMBER and
 # ant_ack_pair's, so a wildcard or stale master can answer to it.
@@ -111,7 +132,19 @@ VERDICT_RULES = {
     "usb": ("ant_bench round-trip latency. Equal: median <= reference median "
             "x 1.1. Better: lower median AND lower p99. Worse: median > "
             "reference median x 1.1."),
+    "ramp": ("Loss with N sensors tracked at once, the loss rule applied per "
+             "N. Where N exceeds the reference's channel count there is no "
+             "reference figure: the receiver's own loss is shown and no "
+             "verdict is given."),
+    "scan": ("ant_scan_rate background scan, same window. Better: sightings/s "
+             "of the round's own transmitters > reference x 1.1 AND at least "
+             "as many of them heard on every open. Worse: sightings/s < "
+             "reference / 1.1 OR fewer heard on every open. Equal otherwise. "
+             "Devices that are not the round's transmitters are shown, never "
+             "judged."),
 }
+
+SCAN_RATE_FACTOR = 1.1
 
 LOSS_MARGIN_PP = 0.5
 ACQUIRE_MARGIN_S = 0.25
@@ -226,10 +259,28 @@ PHASE_DEFAULTS: dict[str, dict] = {
               "profiles": list(DEFAULT_MULTI_PROFILES)},
     "acquire": {"cycles": 20, "seconds": 10.0, "cycle_overhead_s": 8.0,
                 "margin_s": 30.0},
+    # precheck_dbm: run that rung (and the next louder one, because a ladder
+    # needs two) first; the full ladder runs only if some receiver loses at
+    # least precheck_min_loss_pct there, i.e. a knee is within reach.
     "ladder": {"seconds": 60.0, "settle": 2.0, "rungs": "fine",
-               "top_dbm": None, "bottom_dbm": None},
+               "top_dbm": None, "bottom_dbm": None, "precheck_dbm": None,
+               "precheck_seconds": 60.0, "precheck_min_loss_pct": 5.0},
+    # receivers: limit the originators to these devices (empty: the round's
+    # receivers), e.g. the USB sticks only, while the round's loss window
+    # still hears on every receiver.
     "acked": {"block_seconds": 60.0, "passes": 2, "interval": 1.0,
-              "tx_power_level": 3, "acquire_seconds": 20.0},
+              "tx_power_level": 3, "acquire_seconds": 20.0,
+              "receivers": []},
+    # Loss vs sensor count. `sensors` is an ordered list of
+    # {profile, transmitter} tables; count N takes the first N of them in
+    # round-robin over the round's transmitters (see ramp_selection).
+    "ramp": {"counts": [4, 8, 16], "seconds": 300.0, "margin_s": 30.0,
+             "sensors": []},
+    # ant_scan_rate on every USB receiver while each transmitter runs
+    # `profiles`; lead_s is a pause after every sim reports "Transmitting
+    # for", so the first open does not race a master still coming up.
+    "scan": {"seconds": 300.0, "reopen": 4.5, "margin_s": 30.0,
+             "lead_s": 5.0, "profiles": list(DEFAULT_MULTI_PROFILES)},
     "usb": {"count": 500, "depth": 8},
     "housekeeping": {"reset_retries": 6, "reset_pause_s": 2.0,
                      "sim_start_timeout_s": 25.0},
@@ -380,9 +431,40 @@ def parse_rig(raw: dict, path: Path | None = None) -> Rig:
             if not devices[txs[0]].part:
                 raise RigError(f"device {txs[0]}: the ladder needs part = "
                                f"... for its TXPOWER register table")
+        if "ramp" in rphases:
+            cfg = phases["ramp"]
+            for n in cfg["counts"]:
+                try:
+                    picked = ramp_selection(cfg["sensors"], txs, int(n))
+                except ValueError as exc:
+                    raise RigError(f"round {rname}: ramp count {n}: "
+                                   f"{exc}") from None
+                for tx in txs:
+                    used = sum(1 for _, t in picked if t == tx)
+                    if used > RAMP_MAX_PER_TX:
+                        raise RigError(f"round {rname}: ramp count {n} puts "
+                                       f"{used} sensors on {tx}; at most "
+                                       f"{RAMP_MAX_PER_TX} per transmitter")
+        if "scan" in rphases and (len(phases["scan"]["profiles"])
+                                  > DEFAULT_DN_WIDTH):
+            raise RigError(f"[phases.scan] profiles: at most "
+                           f"{DEFAULT_DN_WIDTH} per transmitter (one device "
+                           f"number block)")
         if "acked" in rphases and len(txs) != 1:
             raise RigError(f"round {rname}: acked needs exactly one "
                            f"transmitter (the master the originators target)")
+        chosen = phases["acked"]["receivers"]
+        if "acked" in rphases and chosen:
+            unknown = [n for n in chosen if n not in devices]
+            if unknown:
+                raise RigError(f"[phases.acked] receivers: {unknown} are not "
+                               f"[[device]]s")
+            if refs[0].name not in chosen:
+                raise RigError(f"[phases.acked] receivers must include the "
+                               f"reference {refs[0].name}")
+            if any(n in txs for n in chosen):
+                raise RigError(f"round {rname}: an acked receiver cannot be "
+                               f"this round's transmitter")
         split = dict(entry.get("multi_split", {}))
         if "multi" in rphases and len(txs) > 1:
             profiles = phases["multi"]["profiles"]
@@ -428,10 +510,12 @@ def parse_rig(raw: dict, path: Path | None = None) -> Rig:
     # Device numbers: in range, never a default, never shared between two
     # transmitters' blocks anywhere in the rig.
     seen: dict[int, str] = {}
+    prone: list[int] = []
     for rnd in rounds:
         for tx in rnd.transmitters:
             for phase in PHASE_DN_OFFSET:
-                for k in range(4):
+                width = PHASE_DN_WIDTH.get(phase, DEFAULT_DN_WIDTH)
+                for k in range(width):
                     dn = rig.device_number(rnd, tx, phase) + k
                     if not 1 <= dn <= 0xFFFF:
                         raise RigError(f"round {rnd.name}, {tx}: device "
@@ -445,7 +529,56 @@ def parse_rig(raw: dict, path: Path | None = None) -> Rig:
                         raise RigError(f"device number {dn} is used by both "
                                        f"{seen[dn]} and {owner}")
                     seen[dn] = owner
+                    if phase in rnd.phases and _slip_prone(dn):
+                        prone.append(dn)
+    if prone:
+        # A warning: a rig may pin one on purpose (the 2026-11-07 #54100
+        # A/B is the SLIP_GUARD check), but never by accident.
+        warnings.append(f"device numbers {sorted(set(prone))} have an "
+                        f"alternating run that nRF receivers can slip on "
+                        f"(ADR 0019); fine only if that is the point")
     return rig
+
+
+def _slip_prone(dn: int) -> bool:
+    try:
+        from ant_identity import rx_slip_prone
+    except ImportError:
+        return False
+    return rx_slip_prone(dn)
+
+
+def ramp_selection(sensors: list[dict], transmitters: list[str], n: int
+                   ) -> list[tuple[str, str]]:
+    """The first n sensors of the rig's ramp list, taken round-robin over the
+    round's transmitters, as (profile, transmitter) pairs.
+
+    Round-robin so every count splits evenly across the boards (4 = 2 + 2,
+    16 = 8 + 8) whatever order the list was written in; within one board the
+    list order is kept, so the smaller counts are prefixes of the larger.
+    Sensors on a board that is not transmitting this round are ignored."""
+    queues: dict[str, list[str]] = {tx: [] for tx in transmitters}
+    for entry in sensors:
+        if not isinstance(entry, dict) or set(entry) != {"profile",
+                                                         "transmitter"}:
+            raise ValueError(f"each ramp sensor needs exactly profile and "
+                             f"transmitter, got {entry!r}")
+        if entry["profile"] not in ap.PROFILES:
+            raise ValueError(f"unknown profile {entry['profile']!r}; known: "
+                             f"{sorted(ap.PROFILES)}")
+        if entry["transmitter"] in queues:
+            queues[entry["transmitter"]].append(entry["profile"])
+    picked: list[tuple[str, str]] = []
+    while len(picked) < n:
+        progressed = False
+        for tx in transmitters:
+            if queues[tx] and len(picked) < n:
+                picked.append((queues[tx].pop(0), tx))
+                progressed = True
+        if not progressed:
+            raise ValueError(f"the ramp list has only {len(picked)} sensors "
+                             f"on this round's transmitters, {n} wanted")
+    return picked
 
 
 def load_rig(path: Path, overrides: list[str] | None = None) -> Rig:
@@ -601,6 +734,24 @@ def effective_dial(results: dict[str, dict]) -> dict[str, dict]:
     return out
 
 
+def verdict_scan(rx: dict | None, ref: dict | None,
+                 factor: float = SCAN_RATE_FACTOR) -> tuple[str, str]:
+    """rx/ref: scan_metrics() entries."""
+    if (not rx or not ref or rx.get("sim_sightings_per_s") is None
+            or ref.get("sim_sightings_per_s") is None):
+        return INCONCLUSIVE, "a figure is missing"
+    r, g = rx["sim_sightings_per_s"], ref["sim_sightings_per_s"]
+    re_, ge = rx["sim_heard_every_open"], ref["sim_heard_every_open"]
+    detail = (f"{r:.2f}/s, {re_}/{rx['sim_devices_expected']} heard on every "
+              f"open vs reference {g:.2f}/s, {ge}/"
+              f"{ref['sim_devices_expected']}")
+    if r < g / factor or re_ < ge:
+        return WORSE, detail
+    if r > g * factor and re_ >= ge:
+        return BETTER, detail
+    return EQUAL, detail
+
+
 def verdict_usb(rx: dict | None, ref: dict | None,
                 factor: float = USB_MEDIAN_FACTOR) -> tuple[str, str]:
     """rx/ref: {"p50": ms, "p99": ms}."""
@@ -739,6 +890,123 @@ def record_key(record: dict) -> str:
     return "/".join(str(record.get(k, "")) for k in ("round", "phase", "rep"))
 
 
+def loss_vs_count(records: list[dict]) -> dict[str, list[dict]]:
+    """Loss against the number of sensors tracked at once, per receiver.
+
+    Every loss (one sensor), multi (its profile count) and ramp (its count)
+    window contributes at len(device_numbers). Pooled per receiver as one
+    ratio over every window it measured - the chart's view, not a verdict:
+    the verdicts stay paired against the reference per round. A receiver the
+    ramp did not launch because it has too few channels contributes a
+    `capacity_limited` entry instead of a gap, so "cannot" is never drawn as
+    "did not measure". Works on summaries written before the ramp existed.
+    """
+    pooled: dict[str, dict[int, dict]] = {}
+    for rec in records:
+        if rec.get("phase") not in ("loss", "multi", "ramp"):
+            continue
+        count = int(rec.get("count") or len(rec.get("device_numbers") or [])
+                    or 0)
+        if count < 1:
+            continue
+        where = f"{rec.get('round')}/{rec.get('phase')}/{rec.get('rep')}"
+        for rx, res in (rec.get("results") or {}).items():
+            slot = pooled.setdefault(rx, {}).setdefault(
+                count, {"missed": 0, "sent": 0, "windows": 0, "sources": [],
+                        "capacity_limited": False, "channels": None})
+            if res.get("capacity_limited"):
+                slot["capacity_limited"] = True
+                slot["channels"] = res.get("channels")
+                continue
+            c = res.get("counts") or {}
+            if not c.get("sent"):
+                continue
+            slot["missed"] += c["missed"]
+            slot["sent"] += c["sent"]
+            slot["windows"] += 1
+            slot["sources"].append(where)
+    out: dict[str, list[dict]] = {}
+    for rx, by_count in pooled.items():
+        rows = []
+        for count in sorted(by_count):
+            s = by_count[count]
+            if s["sent"]:
+                p, lo, hi = wilson(s["missed"], s["sent"])
+                rows.append({"count": count, "missed": s["missed"],
+                             "sent": s["sent"], "point": p, "lo": lo,
+                             "hi": hi, "windows": s["windows"],
+                             "sources": s["sources"],
+                             "capacity_limited": False})
+            elif s["capacity_limited"]:
+                rows.append({"count": count, "capacity_limited": True,
+                             "channels": s["channels"]})
+        if rows:
+            out[rx] = rows
+    return out
+
+
+def _scan_key_number(key: str) -> int | None:
+    try:
+        return int(key.split(":", 1)[0])
+    except ValueError:
+        return None
+
+
+def scan_metrics(doc: dict, names: dict[str, str] | None = None,
+                 sim_numbers: list[int] | None = None) -> dict[str, dict]:
+    """Per receiver, what one merged ant_scan_rate JSON says.
+
+    `names` maps the tool's dongle labels (USB serials, or a port name) to rig
+    device names; an unmapped label keeps its own. `sim_numbers` are the
+    device numbers the round's transmitters ran: those devices are the ones
+    every receiver must find on every open, while anything else in the room
+    (a parked trainer) is reported but never counted for or against.
+
+    `firsts` is time to first sighting after each open, None for an open in
+    which the device was never heard - kept, never dropped.
+    """
+    import ant_scan_rate as asr   # ant_wire only; importable without pyusb
+    names = names or {}
+    wanted = set(sim_numbers or [])
+    out: dict[str, dict] = {}
+    for label, res in (doc.get("dongles") or {}).items():
+        name = names.get(label, label)
+        if "error" in res:
+            out[name] = {"error": res["error"]}
+            continue
+        summ = res.get("summary") or {}
+        raw = res.get("raw") or {}
+        log = asr.ScanLog(end=float(summ.get("seconds") or 0.0),
+                          opens=list(raw.get("opens") or []),
+                          closes=list(raw.get("closes") or []))
+        windows = log.windows()
+        devices = {}
+        for key, d in (summ.get("devices") or {}).items():
+            times = (raw.get("sightings") or {}).get(key)
+            firsts = (asr.first_after_open(times, windows)
+                      if times is not None and windows else None)
+            devices[key] = {**d, "firsts": firsts,
+                            "sim": _scan_key_number(key) in wanted}
+        sim = {k: d for k, d in devices.items() if d["sim"]}
+        heard_numbers = {_scan_key_number(k) for k in sim}
+        out[name] = {
+            "label": label, "version": res.get("version"),
+            "sightings_per_s": summ.get("sightings_per_s"),
+            "sightings_total": summ.get("sightings_total"),
+            "listening_s": summ.get("listening_s"),
+            "opens": summ.get("opens"),
+            "sim_devices_expected": len(wanted),
+            "sim_devices_heard": len(heard_numbers),
+            "sim_heard_every_open": sum(
+                1 for d in sim.values()
+                if d.get("opens") and d.get("opens_heard") == d.get("opens")),
+            "sim_sightings_per_s": (sum(d.get("per_s") or 0.0
+                                        for d in sim.values())
+                                    if sim else None),
+            "devices": devices}
+    return out
+
+
 def _paired_rate(records: list[dict], rx: str, ref: str,
                  field_name: str = "counts") -> tuple[tuple[int, int] | None,
                                                       tuple[int, int] | None,
@@ -866,13 +1134,59 @@ def summarise_round(rig: Rig, rnd: Round, records: list[dict]) -> dict:
             add("acquire", rx, verdict_acquire(series.get(rx),
                                                series.get(ref)))
 
+    recs = sorted(by_phase.get("ramp", []), key=lambda r: r.get("count", 0))
+    if recs:
+        ramp: dict[str, dict] = {}
+        for rec in recs:
+            n = int(rec.get("count") or len(rec.get("device_numbers", [])))
+            row = {}
+            for rx, res in rec.get("results", {}).items():
+                if res.get("capacity_limited"):
+                    row[rx] = {"capacity_limited": True,
+                               "channels": res.get("channels")}
+                    continue
+                c = res.get("counts") or {}
+                row[rx] = {"missed": c.get("missed"), "sent": c.get("sent"),
+                           "basis": c.get("basis"),
+                           "loss_pct": (100.0 * c["missed"] / c["sent"]
+                                        if c.get("sent") else None)}
+            ramp[str(n)] = row
+            ref_res = rec.get("results", {}).get(ref) or {}
+            if ref_res.get("capacity_limited"):
+                continue    # no reference figure at this N: shown, not judged
+            for rx in radiant:
+                if rx not in rec.get("results", {}):
+                    continue
+                a, b, used = _paired_rate([rec], rx, ref)
+                result = verdict_rate(a, b)
+                if rec.get("warnings") and result[0] != INCONCLUSIVE:
+                    result = (result[0], result[1] + " (window warnings "
+                              "present - see below)")
+                add(f"loss (ramp {n})", rx, result, {"windows": len(used)})
+        metrics["ramp"] = ramp
+
+    recs = by_phase.get("scan", [])
+    if recs:
+        rec = recs[-1]
+        metrics["scan"] = rec.get("results", {})
+        for rx in radiant:
+            if rx in metrics["scan"]:
+                add("scan", rx, verdict_scan(metrics["scan"].get(rx),
+                                             metrics["scan"].get(ref)))
+
     recs = by_phase.get("ladder", [])
     if recs:
         rec = recs[-1]
-        results = effective_dial(rec["results"])
-        metrics["ladder"] = results
-        for rx in radiant:
-            add("ladder", rx, verdict_knee(results.get(rx), results.get(ref)))
+        if rec.get("precheck"):
+            metrics["ladder precheck"] = rec["precheck"]
+        if rec.get("skipped"):
+            warnings.append(f"ladder skipped: {rec['skipped']}")
+        else:
+            results = effective_dial(rec["results"])
+            metrics["ladder"] = results
+            for rx in radiant:
+                add("ladder", rx, verdict_knee(results.get(rx),
+                                               results.get(ref)))
 
     recs = by_phase.get("acked", [])
     if recs:
@@ -895,7 +1209,8 @@ def summarise_round(rig: Rig, rnd: Round, records: list[dict]) -> dict:
                 return None
             return (t["sent"] - t["completed"], t["sent"])
         for rx in radiant:
-            add("acked", rx, verdict_rate(rate(rx), rate(ref)))
+            if rx in totals:    # [phases.acked] receivers may leave some out
+                add("acked", rx, verdict_rate(rate(rx), rate(ref)))
 
     return {"round": rnd.name, "transmitters": rnd.transmitters,
             "receivers": receivers, "metrics": metrics, "verdicts": verdicts,
@@ -920,7 +1235,8 @@ def summarise_usb(rig: Rig, records: list[dict]) -> dict | None:
     return {"metrics": results, "verdicts": verdicts}
 
 
-def build_summary(rig: Rig, records: list[dict]) -> dict:
+def build_summary(rig: Rig, records: list[dict],
+                  baseline: dict | None = None) -> dict:
     rounds = [summarise_round(rig, rnd, records) for rnd in rig.rounds
               if any(r.get("round") == rnd.name for r in records)]
     usb = summarise_usb(rig, records)
@@ -932,12 +1248,245 @@ def build_summary(rig: Rig, records: list[dict]) -> dict:
     tally: dict[str, int] = {}
     for v in verdicts:
         tally[v["verdict"]] = tally.get(v["verdict"], 0) + 1
-    return {"rig": rig.name, "reference": rig.reference.name,
-            "generated": _dt.datetime.now(_dt.UTC).isoformat(),
-            "identity": identity["results"] if identity else None,
-            "rounds": rounds, "usb": usb, "verdicts": verdicts,
-            "tally": tally, "rules": VERDICT_RULES,
-            "caveats": caveats(rig, records)}
+    scan = None
+    for rnd, summ in zip([r for r in rig.rounds
+                          if any(x.get("round") == r.name for x in records)],
+                         rounds, strict=True):
+        if "scan" in summ["metrics"]:
+            rec = next(r for r in records if r.get("round") == rnd.name
+                       and r.get("phase") == "scan")
+            scan = {"round": rnd.name, "seconds": rec.get("seconds"),
+                    "reopen": rec.get("reopen"),
+                    "sim_numbers": rec.get("device_numbers"),
+                    "metrics": summ["metrics"]["scan"]}
+    meta = rig.raw.get("meta", {})
+    summary = {
+        "rig": rig.name, "reference": rig.reference.name,
+        "generated": _dt.datetime.now(_dt.UTC).isoformat(),
+        "meta": {"commit": meta.get("commit"), "date": meta.get("date"),
+                 "setup": meta.get("setup")},
+        "devices": {d.name: {"stack": d.stack, "part": d.part,
+                             "address": d.address, "usb": d.is_usb,
+                             "receive": d.receive, "transmit": d.transmit}
+                    for d in rig.devices.values()},
+        "identity": identity["results"] if identity else None,
+        "rounds": rounds, "usb": usb, "verdicts": verdicts,
+        "tally": tally, "rules": VERDICT_RULES,
+        "loss_vs_count": loss_vs_count(records), "scan": scan,
+        "caveats": caveats(rig, records)}
+    if baseline is not None:
+        summary["regression"] = regression_table(summary, records, baseline)
+    return summary
+
+
+# ---------------------------------------------------------------------------
+# Regression against an earlier run: gap to the same-window reference, now
+# against then. Never absolute figures - the rooms differ between sittings.
+# ---------------------------------------------------------------------------
+
+REGRESSION_RULES = {
+    "rate": ("loss / acked failure: the gap to the reference grew by more "
+             "than 1 pp AND the two gaps' 95 % intervals (Newcombe, from "
+             "Wilson) do not overlap"),
+    "acquire": "acquisition median gap to the reference grew by > 0.25 s",
+    "usb": "USB p50 relative to the reference grew by > 10 %",
+    "scan": "scan sightings/s relative to the reference fell by > 15 %",
+}
+REG_RATE_PP = 1.0
+REG_ACQUIRE_S = 0.25
+REG_USB_FACTOR = 1.10
+REG_SCAN_FACTOR = 0.85
+
+# A metric in this run that answers the same question as a differently named
+# one in an older run - only when the sensor set and its split over the
+# transmitters match exactly (checked against both records).
+REGRESSION_ALIASES = {"loss (ramp 4)": "loss (multi, pooled)"}
+
+
+def gap_ci(rx: tuple[int, int], ref: tuple[int, int]
+           ) -> tuple[float, float, float]:
+    """(gap, lo, hi) in percentage points, receiver minus reference, by
+    Newcombe's hybrid score interval from the two Wilson intervals."""
+    p1, l1, u1 = wilson(*rx)
+    p2, l2, u2 = wilson(*ref)
+    d = p1 - p2
+    return (d, d - math.sqrt((p1 - l1) ** 2 + (u2 - p2) ** 2),
+            d + math.sqrt((u1 - p1) ** 2 + (p2 - l2) ** 2))
+
+
+def _sensor_split(rec: dict) -> list[tuple[str, str]] | None:
+    """Sorted (transmitter, profile) pairs a loss/multi/ramp window ran, read
+    from what the sims reported opening; None if the record cannot say."""
+    by_number = dict(zip(rec.get("device_numbers") or [],
+                         rec.get("profiles") or [], strict=False))
+    pairs = []
+    for tx, status in (rec.get("transmitters") or {}).items():
+        for dn in status.get("device_numbers") or []:
+            if dn not in by_number:
+                return None
+            pairs.append((tx, by_number[dn]))
+    return sorted(pairs) if pairs else None
+
+
+def gap_metrics(summary: dict, records: list[dict]) -> dict[tuple, dict]:
+    """(round, metric, receiver) -> {"kind", ...} for every RadiANT receiver,
+    from one run's summary and records. Rate gaps are re-pooled from the
+    records, paired with the reference window by window."""
+    ref = summary["reference"]
+    out: dict[tuple, dict] = {}
+    stacks = {name: (d or {}).get("stack")
+              for name, d in (summary.get("identity") or {}).items()}
+    stacks.update({name: d.get("stack")
+                   for name, d in (summary.get("devices") or {}).items()})
+
+    def radiant(rx: str) -> bool:
+        return rx != ref and stacks.get(rx, "radiant") == "radiant"
+
+    for rnd in summary.get("rounds", []):
+        name = rnd["round"]
+        windows: dict[str, list[dict]] = {}
+        for rec in records:
+            if rec.get("round") != name:
+                continue
+            ph = rec.get("phase")
+            if ph == "loss":
+                windows.setdefault("loss", []).append(rec)
+            elif ph == "multi":
+                windows.setdefault("loss (multi, pooled)", []).append(rec)
+            elif ph == "ramp":
+                n = rec.get("count") or len(rec.get("device_numbers", []))
+                windows.setdefault(f"loss (ramp {n})", []).append(rec)
+        for metric, recs in windows.items():
+            receivers = {rx for rec in recs for rx in rec.get("results", {})}
+            for rx in sorted(receivers):
+                if not radiant(rx):
+                    continue
+                a, b, used = _paired_rate(recs, rx, ref)
+                if a is None:
+                    continue
+                gap, lo, hi = gap_ci(a, b)
+                out[(name, metric, rx)] = {
+                    "kind": "rate", "gap": gap, "lo": lo, "hi": hi,
+                    "rx_pct": 100.0 * a[0] / a[1],
+                    "ref_pct": 100.0 * b[0] / b[1],
+                    "split": _sensor_split(recs[0])}
+        m = rnd.get("metrics", {})
+        acked = m.get("acked") or {}
+        g = acked.get(ref)
+        for rx, t in acked.items():
+            if radiant(rx) and g and t.get("sent") and g.get("sent"):
+                a = (t["sent"] - t["completed"], t["sent"])
+                b = (g["sent"] - g["completed"], g["sent"])
+                gap, lo, hi = gap_ci(a, b)
+                out[(name, "acked", rx)] = {
+                    "kind": "rate", "gap": gap, "lo": lo, "hi": hi,
+                    "rx_pct": 100.0 * a[0] / a[1],
+                    "ref_pct": 100.0 * b[0] / b[1], "split": None}
+        acq = m.get("acquire") or {}
+        g = acq.get(ref) or {}
+        for rx, s in acq.items():
+            if (radiant(rx) and s.get("median") is not None
+                    and g.get("median") is not None
+                    and math.isfinite(s["median"])
+                    and math.isfinite(g["median"])):
+                out[(name, "acquire", rx)] = {
+                    "kind": "acquire", "gap": s["median"] - g["median"],
+                    "rx": s["median"], "ref": g["median"]}
+        scan = m.get("scan") or {}
+        _scan_gaps(out, name, scan, ref, radiant)
+    usb = (summary.get("usb") or {}).get("metrics") or {}
+    g = usb.get(ref) or {}
+    for rx, s in usb.items():
+        if radiant(rx) and s.get("p50") and g.get("p50"):
+            out[("-", "usb", rx)] = {"kind": "usb",
+                                     "ratio": s["p50"] / g["p50"],
+                                     "rx": s["p50"], "ref": g["p50"]}
+    return out
+
+
+def _scan_gaps(out: dict, rnd: str, scan: dict, ref: str, radiant) -> None:
+    g = scan.get(ref) or {}
+    for rx, s in scan.items():
+        if not radiant(rx) or "error" in s or "error" in g:
+            continue
+        key = ("sim_sightings_per_s" if s.get("sim_sightings_per_s")
+               and g.get("sim_sightings_per_s") else "sightings_per_s")
+        if s.get(key) and g.get(key):
+            out[(rnd, "scan", rx)] = {"kind": "scan",
+                                      "ratio": s[key] / g[key],
+                                      "rx": s[key], "ref": g[key],
+                                      "basis": key}
+
+
+def regression_flag(now: dict, then: dict) -> tuple[bool, str]:
+    """Compare one metric's gap now against then. (flagged, change text)."""
+    kind = now["kind"]
+    if kind == "rate":
+        delta = now["gap"] - then["gap"]
+        apart = now["lo"] > then["hi"]
+        held = delta > REG_RATE_PP and not apart
+        return (delta > REG_RATE_PP and apart,
+                f"{delta:+.2f} pp" + (" (intervals overlap)" if held else ""))
+    if kind == "acquire":
+        delta = now["gap"] - then["gap"]
+        return delta > REG_ACQUIRE_S, f"{delta:+.2f} s"
+    if kind == "usb":
+        change = now["ratio"] / then["ratio"]
+        return change > REG_USB_FACTOR, f"x{change:.2f} relative"
+    change = now["ratio"] / then["ratio"]
+    return change < REG_SCAN_FACTOR, f"x{change:.2f} relative"
+
+
+def _gap_text(m: dict) -> str:
+    kind = m["kind"]
+    if kind == "rate":
+        return (f"{m['gap']:+.2f} pp [{m['lo']:+.2f}, {m['hi']:+.2f}] "
+                f"({m['rx_pct']:.2f} vs {m['ref_pct']:.2f} %)")
+    if kind == "acquire":
+        return f"{m['gap']:+.2f} s ({m['rx']:.2f} vs {m['ref']:.2f} s)"
+    if kind == "usb":
+        return f"x{m['ratio']:.2f} ({m['rx']:.3f} vs {m['ref']:.3f} ms)"
+    return f"x{m['ratio']:.2f} ({m['rx']:.1f} vs {m['ref']:.1f}/s)"
+
+
+def regression_table(summary: dict, records: list[dict],
+                     baseline: dict) -> dict:
+    """`baseline`: {"path", "doc": old summary.json, optional "scan": an old
+    merged ant_scan_rate JSON with "scan_names" (label -> device) and
+    "scan_sims" (its transmitters' device numbers), for a run whose scan sat
+    outside ant_compare (2026-11-14)}."""
+    old = baseline["doc"]
+    then = gap_metrics(old, old.get("records", []))
+    if baseline.get("scan"):
+        metrics = scan_metrics(baseline["scan"], baseline.get("scan_names"),
+                               baseline.get("scan_sims"))
+        scan_round = baseline.get("scan_round", "C")
+        ref = old["reference"]
+        _scan_gaps(then, scan_round, metrics, ref,
+                   lambda rx: rx != ref)
+    now = gap_metrics(summary, records)
+    rows, unmatched = [], []
+    for key, m in now.items():
+        rnd, metric, rx = key
+        old_key = key
+        note = ""
+        if key not in then and metric in REGRESSION_ALIASES:
+            alt = (rnd, REGRESSION_ALIASES[metric], rx)
+            if alt in then and m.get("split") and m["split"] == then[alt].get(
+                    "split"):
+                old_key = alt
+                note = f"compared with {alt[1]} (same sensors, same split)"
+        if old_key not in then:
+            unmatched.append(f"{rnd} {metric} {rx}: no baseline figure")
+            continue
+        flagged, change = regression_flag(m, then[old_key])
+        rows.append({"round": rnd, "metric": metric, "receiver": rx,
+                     "now": _gap_text(m), "then": _gap_text(then[old_key]),
+                     "change": change, "flag": flagged, "note": note})
+    return {"baseline": str(baseline.get("path", "")),
+            "baseline_rig": old.get("rig"), "rules": REGRESSION_RULES,
+            "rows": rows, "unmatched": unmatched,
+            "flags": sum(1 for r in rows if r["flag"])}
 
 
 def caveats(rig: Rig, records: list[dict]) -> list[str]:
@@ -1067,6 +1616,51 @@ def render_markdown(rig: Rig, summary: dict, records: list[dict]) -> str:
                              f"{_fmt(s['q1'])} | {_fmt(s['q3'])} | "
                              f"{s['acquired']}/{s['n']} | {s['misses']} |")
             lines.append("")
+        if "ramp" in m:
+            counts = sorted(m["ramp"], key=int)
+            rxs: list[str] = []
+            for row in m["ramp"].values():
+                rxs += [rx for rx in row if rx not in rxs]
+            rxs.sort(key=lambda rx: rx != summary["reference"])
+            lines += ["### loss vs sensor count, % (one window each)", "",
+                      "| receiver | " + " | ".join(
+                          f"{n} sensors" for n in counts) + " |",
+                      "|---|" + "---|" * len(counts)]
+            for rx in rxs:
+                cells = []
+                for n in counts:
+                    e = m["ramp"][n].get(rx)
+                    if e is None:
+                        cells.append("-")
+                    elif e.get("capacity_limited"):
+                        cells.append(f"not supported ({e.get('channels')}"
+                                     f"-channel limit)")
+                    else:
+                        cells.append(_fmt(e.get("loss_pct")))
+                lines.append(f"| {rx} | " + " | ".join(cells) + " |")
+            lines.append("")
+        if "scan" in m:
+            lines += ["### background scan (ant_scan_rate)", "",
+                      "| receiver | sightings/s (all) | sightings/s (round's "
+                      "sims) | sims heard | heard on every open | opens |",
+                      "|---|---|---|---|---|---|"]
+            for rx, s in m["scan"].items():
+                if "error" in s:
+                    lines.append(f"| {rx} | error: {s['error'][:80]} "
+                                 f"| | | | |")
+                    continue
+                lines.append(
+                    f"| {rx} | {_fmt(s.get('sightings_per_s'))} | "
+                    f"{_fmt(s.get('sim_sightings_per_s'))} | "
+                    f"{s['sim_devices_heard']}/{s['sim_devices_expected']} | "
+                    f"{s['sim_heard_every_open']} | {s.get('opens')} |")
+            lines.append("")
+        if "ladder precheck" in m:
+            pre = m["ladder precheck"]
+            lines += [f"**Ladder precheck** ({pre['top_dbm']} and "
+                      f"{pre['dbm']} dBm): "
+                      f"{'full ladder run' if pre['run_full'] else 'skipped'}"
+                      f" - {pre['detail']}", ""]
         if "ladder" in m:
             lines += ["### sensitivity knee (5 % loss)", "",
                       "| receiver | knee TX dBm | knee at RX dBm | dial | "
@@ -1103,6 +1697,30 @@ def render_markdown(rig: Rig, summary: dict, records: list[dict]) -> str:
                          f"{_fmt(s.get('max'), '.3f')} | "
                          f"{s.get('timeouts', '-')} | "
                          f"{_fmt(s.get('msgs_per_s'), '.0f')} |")
+        lines.append("")
+
+    reg = summary.get("regression")
+    if reg:
+        lines += [f"## Regression vs {reg.get('baseline_rig') or 'baseline'}",
+                  "", f"Baseline: `{reg['baseline']}`. Each figure is the "
+                  "receiver's gap to the reference measured in the same "
+                  "window, now against then; absolute figures are never "
+                  "compared across sittings. A flag is not a verdict: re-run "
+                  "that window once and check it against a second receiver in "
+                  "the same window before calling it firmware.", "",
+                  f"**Flags: {reg['flags']}**", "",
+                  "| round | metric | receiver | gap now | gap then | change "
+                  "| flag | note |", "|---|---|---|---|---|---|---|---|"]
+        for r in reg["rows"]:
+            lines.append(f"| {r['round']} | {r['metric']} | {r['receiver']} "
+                         f"| {r['now']} | {r['then']} | {r['change']} | "
+                         f"{'**FLAG**' if r['flag'] else '-'} | "
+                         f"{r['note']} |")
+        lines.append("")
+        lines += [f"- {k}: {v}" for k, v in reg["rules"].items()]
+        if reg["unmatched"]:
+            lines += ["", "Not compared (no baseline figure): "
+                      + "; ".join(reg["unmatched"])]
         lines.append("")
 
     lines += ["## Decision rules (pre-registered)", ""]
@@ -1152,6 +1770,9 @@ class Bench:
         self.out = out
         self.dry_run = dry_run
         self.hk = rig.phase("housekeeping")
+        # The identity record's results (channels per device), for phases
+        # that must not launch a receiver beyond its capacity. Set by main().
+        self.identity: dict | None = None
         out.mkdir(parents=True, exist_ok=True)
 
     def py(self, tool: str, *args) -> list[str]:
@@ -1297,9 +1918,15 @@ def phase_identity(bench: Bench) -> dict:
         commands.append(fcmd)
         frc = bench.run(fcmd, bench.out / f"identity_features_{slug}.log",
                         timeout=120)
+        # ant_features leaves the stick configured (channels assigned,
+        # extended fields on): the Garmin then read ~80 % loss on the next
+        # phase (2026-11-08). Reset every device here rather than trusting
+        # the next phase to do it - receivers are never reset by a window.
+        commands.append(bench.py("ant_probe.py", *bench.addr_args(dev)))
+        reset_ok = bench.ensure_ready(dev, "identity")
         version = parsed.get("version") or ""
         results[dev.name] = {**parsed, "probe_rc": rc, "features_rc": frc,
-                             "stack": dev.stack,
+                             "reset_ok": reset_ok, "stack": dev.stack,
                              "is_radiant": version.startswith("RADIANT")}
     warnings = []
     for name, r in results.items():
@@ -1310,25 +1937,34 @@ def phase_identity(bench: Bench) -> dict:
                             f"{r.get('version')!r}")
         if r["probe_rc"] != 0:
             warnings.append(f"{name}: ant_probe failed (rc {r['probe_rc']})")
+        if not r["reset_ok"]:
+            warnings.append(f"{name}: no clean reset after ant_features - "
+                            f"the next phase may inherit its configuration")
     return {"phase": "identity", "round": "-", "rep": 0, "results": results,
             "warnings": warnings, "commands": commands}
 
 
-def _sim_plan(rig: Rig, rnd: Round, phase: str, profiles: list[str]
+def _sim_plan(rig: Rig, rnd: Round, phase: str, profiles: list[str],
+              assign: list[str] | None = None
               ) -> tuple[dict[str, list[str]], list[int]]:
     """Which transmitter runs which profiles, and the receiver's per-channel
     device numbers in profile order. ant_sim numbers a board's profiles base,
     base+1, ... in the order given, so the receiver's list is built the same
-    way."""
+    way - by POSITION on that board, so a profile that appears twice (the
+    ramp's second power meter) gets its own number.
+
+    `assign` names the transmitter for each profile (the ramp's explicit
+    list); without it, the round's multi_split decides, else the first
+    transmitter."""
+    if assign is not None and len(assign) != len(profiles):
+        raise ValueError("assign must name one transmitter per profile")
     per_tx: dict[str, list[str]] = {tx: [] for tx in rnd.transmitters}
-    for prof in profiles:
-        tx = rnd.multi_split.get(prof, rnd.transmitters[0])
-        per_tx[tx].append(prof)
     numbers = []
-    for prof in profiles:
-        tx = rnd.multi_split.get(prof, rnd.transmitters[0])
-        numbers.append(rig.device_number(rnd, tx, phase)
-                       + per_tx[tx].index(prof))
+    for index, prof in enumerate(profiles):
+        tx = (assign[index] if assign is not None
+              else rnd.multi_split.get(prof, rnd.transmitters[0]))
+        numbers.append(rig.device_number(rnd, tx, phase) + len(per_tx[tx]))
+        per_tx[tx].append(prof)
     return {tx: p for tx, p in per_tx.items() if p}, numbers
 
 
@@ -1378,16 +2014,61 @@ def phase_window(bench: Bench, rnd: Round, phase: str, rep: int) -> dict:
     profiles = ([cfg["profile"]] if phase == "loss"
                 else list(cfg["profiles"]))
     per_tx, numbers = _sim_plan(bench.rig, rnd, phase, profiles)
-    seconds = float(cfg["seconds"])
-    tag = f"{rnd.name}_{phase}_{rep}"
+    return _window(bench, rnd, phase, rep, profiles, per_tx, numbers,
+                   bench.rig.receivers_for(rnd), float(cfg["seconds"]),
+                   float(cfg["margin_s"]), f"{rnd.name}_{phase}_{rep}")
+
+
+def ramp_launch(receivers: list[Device], identity: dict | None, count: int
+                ) -> tuple[list[Device], dict[str, dict]]:
+    """Split the receivers into those that can track `count` channels and
+    those that cannot, by the channel count identity read from each. A
+    receiver identity has no figure for is launched: ant_verify then fails
+    loudly on it rather than the run guessing."""
+    launch, limited = [], {}
+    for dev in receivers:
+        channels = ((identity or {}).get(dev.name) or {}).get("channels")
+        if channels is not None and channels < count:
+            limited[dev.name] = {"capacity_limited": True,
+                                 "channels": channels}
+        else:
+            launch.append(dev)
+    return launch, limited
+
+
+def phase_ramp(bench: Bench, rnd: Round, count: int) -> dict:
+    """Loss with `count` sensors tracked at once. A receiver with fewer
+    channels than `count` is not launched; its result is capacity_limited,
+    which the report and charts show as "not supported", never as a gap."""
+    cfg = bench.rig.phase("ramp")
+    picked = ramp_selection(cfg["sensors"], rnd.transmitters, count)
+    profiles = [p for p, _ in picked]
+    per_tx, numbers = _sim_plan(bench.rig, rnd, "ramp", profiles,
+                                [t for _, t in picked])
+    launch, limited = ramp_launch(bench.rig.receivers_for(rnd),
+                                  bench.identity, count)
+    for name, why in limited.items():
+        print(f"  {name}: not launched, {why['channels']} channels < {count}")
+    record = _window(bench, rnd, "ramp", count, profiles, per_tx, numbers,
+                     launch, float(cfg["seconds"]), float(cfg["margin_s"]),
+                     f"{rnd.name}_ramp_{count}")
+    record["count"] = count
+    record["assign"] = [t for _, t in picked]
+    record["results"].update(limited)
+    return record
+
+
+def _window(bench: Bench, rnd: Round, phase: str, rep: int,
+            profiles: list[str], per_tx: dict[str, list[str]],
+            numbers: list[int], receivers: list[Device], seconds: float,
+            margin_s: float, tag: str) -> dict:
     print(f"\n== round {rnd.name}: {phase} window {rep} ({seconds:.0f} s, "
           f"{', '.join(f'{tx}: {p}' for tx, p in per_tx.items())})")
     for tx in rnd.transmitters:
         bench.ensure_ready(bench.rig.devices[tx], tag)
 
     sims, started = _start_sims(bench, rnd, phase, tag, per_tx,
-                                seconds + float(cfg["margin_s"]))
-    receivers = bench.rig.receivers_for(rnd)
+                                seconds + margin_s)
     extra = []
     for p in profiles:
         extra += ["--profile", p]
@@ -1421,8 +2102,7 @@ def phase_window(bench: Bench, rnd: Round, phase: str, rep: int) -> dict:
         for dev in receivers:
             print(f"  (would run ant_verify on {dev.name} with "
                   f"--device-number {numbers})")
-    status, sim_warn = _finish_sims(bench, sims,
-                                    seconds + float(cfg["margin_s"]))
+    status, sim_warn = _finish_sims(bench, sims, seconds + margin_s)
     warnings += sim_warn
     record = {"phase": phase, "round": rnd.name, "rep": rep,
               "seconds": seconds, "profiles": profiles,
@@ -1512,26 +2192,164 @@ def _acquire_cycles(bench: Bench, rnd: Round, receivers: list[Device],
             f"{k} {_fmt(v)}" for k, v in cycle.items()))
 
 
+def phase_scan(bench: Bench, rnd: Round) -> dict:
+    """tools/ant_scan_rate.py on every USB receiver in one shared window,
+    while each transmitter runs the scan profiles: the 2026-11-14
+    supplementary run, now inside the record. UART receivers are left out
+    (ant_scan_rate takes one --port child; the comparison is stick vs
+    stick)."""
+    cfg = bench.rig.phase("scan")
+    seconds = float(cfg["seconds"])
+    profiles = list(cfg["profiles"])
+    tag = f"{rnd.name}_scan_1"
+    per_tx = {tx: list(profiles) for tx in rnd.transmitters}
+    numbers = [bench.rig.device_number(rnd, tx, "scan") + i
+               for tx in rnd.transmitters for i in range(len(profiles))]
+    receivers = [d for d in bench.rig.receivers_for(rnd) if d.is_usb]
+    json_path = bench.out / f"{tag}.json"
+    print(f"\n== round {rnd.name}: scan ({seconds:.0f} s, reopen "
+          f"{cfg['reopen']} s, {len(numbers)} sims, "
+          f"{', '.join(d.name for d in receivers)})")
+    for tx in rnd.transmitters:
+        bench.ensure_ready(bench.rig.devices[tx], tag)
+    # ant_scan_rate's children share a start 6 s after launch.
+    tx_seconds = (float(cfg["lead_s"]) + 6.0 + seconds
+                  + float(cfg["margin_s"]))
+    sims, started = _start_sims(bench, rnd, "scan", tag, per_tx, tx_seconds)
+    cmd = bench.py("ant_scan_rate.py")
+    for d in receivers:
+        cmd += ["--serial", d.target.value]
+    cmd += ["--seconds", f"{seconds:g}", "--reopen", f"{cfg['reopen']:g}",
+            "--json", str(json_path)]
+    commands = [c for _, c, _, _ in sims] + [cmd]
+    results, warnings = {}, []
+    rc = None
+    if started:
+        if not bench.dry_run:
+            time.sleep(float(cfg["lead_s"]))
+            json_path.unlink(missing_ok=True)
+        rc = bench.run(cmd, bench.out / f"{tag}.log", timeout=seconds + 120)
+        if not bench.dry_run:
+            try:
+                doc = json.loads(json_path.read_text(encoding="utf-8"))
+            except (FileNotFoundError, json.JSONDecodeError) as exc:
+                doc = None
+                warnings.append(f"no ant_scan_rate JSON ({exc})")
+            if doc:
+                names = {d.target.value: d.name for d in receivers}
+                results = scan_metrics(doc, names, numbers)
+                for name, res in results.items():
+                    if "error" in res:
+                        warnings.append(f"{name}: {res['error']}")
+                    elif res["sim_devices_heard"] < len(numbers):
+                        warnings.append(
+                            f"{name}: heard {res['sim_devices_heard']} of "
+                            f"{len(numbers)} sims")
+    else:
+        warnings.append("a transmitter never started; scan not run")
+    status, sim_warn = _finish_sims(bench, sims, tx_seconds)
+    warnings += sim_warn
+    return {"phase": "scan", "round": rnd.name, "rep": 1, "rc": rc,
+            "seconds": seconds, "reopen": cfg["reopen"],
+            "profiles": profiles, "device_numbers": numbers,
+            "json": json_path.name, "transmitters": status,
+            "results": results, "warnings": warnings,
+            "commands": [[str(c) for c in c_] for c_ in commands]}
+
+
+def precheck_top(rungs: list[int], dbm: int) -> int:
+    """The rung just louder than `dbm` in a ladder's rung set: ant_sens needs
+    two rungs, and the louder one doubles as the acquisition step before the
+    rung that matters."""
+    if dbm not in rungs:
+        raise RigError(f"precheck_dbm {dbm} is not a rung of this ladder "
+                       f"({sorted(rungs, reverse=True)})")
+    louder = sorted(r for r in rungs if r > dbm)
+    if not louder:
+        raise RigError(f"precheck_dbm {dbm} is the loudest rung; nothing to "
+                       f"pair it with")
+    return louder[0]
+
+
+def precheck_decision(results: dict[str, dict], dbm: int,
+                      min_loss_pct: float) -> tuple[bool, str]:
+    """Run the full ladder only if some receiver already loses at least
+    `min_loss_pct` at the precheck rung - a knee is within the dial's reach.
+    No figure at that rung on any receiver is a skip too, with its reason."""
+    seen = {}
+    for name, r in results.items():
+        for step in r.get("steps", []):
+            if step.get("tx_power_dbm") == dbm and step.get("loss_pct") \
+                    is not None:
+                seen[name] = step["loss_pct"]
+    if not seen:
+        return False, f"the precheck produced no loss figure at {dbm} dBm"
+    shown = ", ".join(f"{n} {v:.2f} %" for n, v in seen.items())
+    if any(v >= min_loss_pct for v in seen.values()):
+        return True, f"at {dbm} dBm: {shown} (threshold {min_loss_pct} %)"
+    return False, (f"knee unreachable at this placement: at {dbm} dBm no "
+                   f"receiver reached {min_loss_pct} % ({shown})")
+
+
 def phase_ladder(bench: Bench, rnd: Round) -> dict:
     cfg = bench.rig.phase("ladder")
     tx = bench.rig.devices[rnd.transmitters[0]]
     receivers = bench.rig.receivers_for(rnd)
-    tag = f"{rnd.name}_ladder_1"
-    json_path = bench.out / f"{tag}.json"
     print(f"\n== round {rnd.name}: ladder ({tx.part}, {cfg['rungs']})")
+    record = {"phase": "ladder", "round": rnd.name, "rep": 1,
+              "tx_part": tx.part, "results": {}, "warnings": [],
+              "commands": []}
+    pre = cfg.get("precheck_dbm")
+    if pre is not None:
+        import ant_sens  # needs pyusb; only on the bench
+        top = precheck_top(ant_sens.ladder_dbm(cfg["rungs"], tx.part), pre)
+        print(f"  precheck: {top} and {pre} dBm, "
+              f"{cfg['precheck_seconds']:.0f} s each")
+        rc, results, warnings, cmd = _ladder_run(
+            bench, rnd, tx, receivers, f"{rnd.name}_ladder_precheck",
+            top, pre, float(cfg["precheck_seconds"]))
+        record["commands"].append(cmd)
+        record["warnings"] += [f"precheck: {w}" for w in warnings]
+        run_full, detail = (precheck_decision(
+            results, pre, float(cfg["precheck_min_loss_pct"]))
+            if not bench.dry_run else (True, "dry run"))
+        record["precheck"] = {"dbm": pre, "top_dbm": top, "rc": rc,
+                              "run_full": run_full, "detail": detail,
+                              "results": results}
+        print(f"  precheck: {'full ladder' if run_full else 'skip'} - "
+              f"{detail}")
+        if not run_full:
+            record["skipped"] = detail
+            return record
+    rc, results, warnings, cmd = _ladder_run(
+        bench, rnd, tx, receivers, f"{rnd.name}_ladder_1",
+        cfg.get("top_dbm"), cfg.get("bottom_dbm"), float(cfg["seconds"]))
+    record.update(rc=rc, results=results)
+    record["warnings"] += warnings
+    record["commands"].append(cmd)
+    return record
+
+
+def _ladder_run(bench: Bench, rnd: Round, tx: Device,
+                receivers: list[Device], tag: str, top: int | None,
+                bottom: int | None, seconds: float
+                ) -> tuple[int, dict, list[str], list[str]]:
+    """One ant_sens ladder between `top` and `bottom` (either may be None),
+    every receiver as --rx. Returns (rc, results, warnings, command)."""
+    cfg = bench.rig.phase("ladder")
+    json_path = bench.out / f"{tag}.json"
     bench.ensure_ready(tx, tag)
     cmd = bench.py("ant_sens.py",
                    *bench.addr_args(tx, "--tx-serial", "--tx-port",
                                     "--tx-baud"),
                    "--rungs", cfg["rungs"], "--tx-part", tx.part,
-                   "--seconds", cfg["seconds"], "--settle", cfg["settle"],
+                   "--seconds", seconds, "--settle", cfg["settle"],
                    "--device-number",
                    bench.rig.device_number(rnd, tx.name, "ladder"),
                    "--json", json_path, "-q")
-    for key, flag in (("top_dbm", "--top-dbm"), ("bottom_dbm",
-                                                 "--bottom-dbm")):
-        if cfg.get(key) is not None:
-            cmd += [flag, cfg[key]]
+    for value, flag in ((top, "--top-dbm"), (bottom, "--bottom-dbm")):
+        if value is not None:
+            cmd += [flag, value]
     bauds = {d.baud for d in receivers if not d.is_usb}
     if len(bauds) > 1:
         raise RigError("ant_sens takes one --rx-baud for every port: "
@@ -1542,17 +2360,15 @@ def phase_ladder(bench: Bench, rnd: Round) -> dict:
         cmd += ["--rx", f"{d.name}={d.address}"]
     rungs = None
     try:
-        sys.path.insert(0, str(_HERE))
         import ant_sens  # needs pyusb; only on the bench
-        top = cfg.get("top_dbm")
         rungs = ant_sens.ladder_dbm(cfg["rungs"], tx.part,
                                     min(top if top is not None else 99,
                                         ant_sens.PART_MAX_DBM[tx.part]),
-                                    cfg.get("bottom_dbm"))
+                                    bottom)
     except (SystemExit, ImportError, ValueError, KeyError):
         pass
-    est = (len(rungs) if rungs else 25) * (float(cfg["seconds"])
-                                           + float(cfg["settle"]))
+    est = (len(rungs) if rungs else 25) * (seconds + float(cfg["settle"]))
+    json_path.unlink(missing_ok=True)
     rc = bench.run([str(c) for c in cmd], bench.out / f"{tag}.log",
                    timeout=est + 600)
     results, warnings = {}, []
@@ -1580,15 +2396,23 @@ def phase_ladder(bench: Bench, rnd: Round) -> dict:
                          for c in data.get("checks", []) if not c["pass"]
                          and c["name"].startswith(("EVENT_TX",
                                                    "transmit power"))]
-    return {"phase": "ladder", "round": rnd.name, "rep": 1, "rc": rc,
-            "tx_part": tx.part, "results": results, "warnings": warnings,
-            "commands": [[str(c) for c in cmd]]}
+    return rc, results, warnings, [str(c) for c in cmd]
+
+
+def acked_receivers(rig: Rig, rnd: Round) -> list[Device]:
+    """The round's receivers, narrowed to [phases.acked] receivers if set
+    (rig order kept, reference first)."""
+    chosen = rig.phase("acked").get("receivers") or []
+    receivers = rig.receivers_for(rnd)
+    if not chosen:
+        return receivers
+    return [d for d in receivers if d.name in chosen]
 
 
 def phase_acked(bench: Bench, rnd: Round) -> dict:
     cfg = bench.rig.phase("acked")
     tx = bench.rig.devices[rnd.transmitters[0]]
-    receivers = bench.rig.receivers_for(rnd)
+    receivers = acked_receivers(bench.rig, rnd)
     block_s = float(cfg["block_seconds"])
     sends = max(1, int(block_s / float(cfg["interval"])))
     dn = bench.rig.device_number(rnd, tx.name, "acked")
@@ -1715,8 +2539,9 @@ def resanitize(records: list[dict], out: Path) -> int:
     return changed
 
 
-def save(rig: Rig, out: Path, records: list[dict]) -> dict:
-    summary = build_summary(rig, records)
+def save(rig: Rig, out: Path, records: list[dict],
+         baseline: dict | None = None) -> dict:
+    summary = build_summary(rig, records, baseline)
     doc = {**summary, "records": records}
     (out / "summary.json").write_text(json.dumps(doc, indent=2) + "\n",
                                       encoding="utf-8")
@@ -1755,6 +2580,21 @@ def main() -> int:
     parser.add_argument("--no-identity-gate", action="store_true",
                         help="carry on even if a radiant device does not "
                              "report a RADIANT version")
+    parser.add_argument("--baseline", type=Path, default=None,
+                        help="an earlier run's summary.json: adds a "
+                             "regression section comparing each board's gap "
+                             "to the same-window reference, now vs then")
+    parser.add_argument("--baseline-scan", type=Path, default=None,
+                        help="an earlier merged ant_scan_rate JSON, for a "
+                             "baseline whose scan ran outside ant_compare "
+                             "(2026-11-14); its USB serials are named from "
+                             "this rig's device addresses")
+    parser.add_argument("--baseline-scan-sims", default="",
+                        help="comma list of the device numbers that "
+                             "baseline scan's transmitters ran")
+    parser.add_argument("--baseline-scan-round", default="C",
+                        help="the round of this rig the baseline scan "
+                             "corresponds to (default C)")
     args = parser.parse_args()
 
     try:
@@ -1770,14 +2610,34 @@ def main() -> int:
     out = out if out.is_absolute() else (_HERE.parent / out)
     out.mkdir(parents=True, exist_ok=True)
 
+    baseline = None
+    if args.baseline is not None:
+        try:
+            baseline = {"path": args.baseline, "doc": json.loads(
+                args.baseline.read_text(encoding="utf-8"))}
+            if args.baseline_scan is not None:
+                baseline["scan"] = json.loads(
+                    args.baseline_scan.read_text(encoding="utf-8"))
+                baseline["scan_names"] = {d.target.value: d.name
+                                          for d in rig.devices.values()
+                                          if d.is_usb}
+                baseline["scan_sims"] = [int(x) for x in
+                                         args.baseline_scan_sims.split(",")
+                                         if x.strip()]
+                baseline["scan_round"] = args.baseline_scan_round
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
+            sys.exit(f"baseline: {exc}")
+
     records = load_records(out)
     if args.report_only:
         changed = resanitize(records, out)
         if changed:
             print(f"re-judged {changed} stored window result(s) with the "
                   f"current sanity rules")
-        summary = save(rig, out, records)
+        summary = save(rig, out, records, baseline)
         print(f"rebuilt {out / 'summary.md'}: {summary['tally']}")
+        if summary.get("regression"):
+            print(f"regression flags: {summary['regression']['flags']}")
         return 0
 
     phases = [p.strip() for p in args.phases.split(",") if p.strip()]
@@ -1793,12 +2653,15 @@ def main() -> int:
             (out / "rig_overrides.txt").write_text("\n".join(args.set) + "\n",
                                                    encoding="utf-8")
     bench = Bench(rig, out, args.dry_run)
+    stored = next((r for r in records if r.get("phase") == "identity"), None)
+    bench.identity = stored["results"] if stored else None
 
     if "identity" in phases:
         rec = phase_identity(bench)
         records = upsert(records, rec)
+        bench.identity = rec["results"]
         if not args.dry_run:
-            save(rig, out, records)
+            save(rig, out, records, baseline)
         if rec["warnings"]:
             print("\nidentity warnings:\n  " + "\n  ".join(rec["warnings"]))
             if not args.no_identity_gate and any(
@@ -1818,14 +2681,20 @@ def main() -> int:
                     rec = phase_window(bench, rnd, phase, rep)
                     records = upsert(records, rec)
                     if not args.dry_run:
-                        save(rig, out, records)
+                        save(rig, out, records, baseline)
+            elif phase == "ramp":
+                for count in rig.phase("ramp")["counts"]:
+                    rec = phase_ramp(bench, rnd, int(count))
+                    records = upsert(records, rec)
+                    if not args.dry_run:
+                        save(rig, out, records, baseline)
             else:
                 runner = {"acquire": phase_acquire, "ladder": phase_ladder,
-                          "acked": phase_acked}[phase]
+                          "acked": phase_acked, "scan": phase_scan}[phase]
                 rec = runner(bench, rnd)
                 records = upsert(records, rec)
                 if not args.dry_run:
-                    save(rig, out, records)
+                    save(rig, out, records, baseline)
 
     if "usb" in phases:
         records = upsert(records, phase_usb(bench))
@@ -1833,7 +2702,7 @@ def main() -> int:
     if args.dry_run:
         print("\n(dry run: nothing executed, nothing written)")
         return 0
-    summary = save(rig, out, records)
+    summary = save(rig, out, records, baseline)
     print(f"\nwrote {out / 'summary.md'}")
     print(f"verdicts: {summary['tally']}")
     for v in summary["verdicts"]:
