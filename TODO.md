@@ -729,11 +729,6 @@ the HR sample). Every current so far is an estimate from the power-diag proxy
   integration, security and backend references. The same applies to:
   - `docs/radiant-bridge.md` (2,205 lines), which mixes architecture with
     successive measurements and fixes; don't move more ADR content into it;
-  - `docs/treadmill-reference-design.md` 7.4a-7.9: replace the hypothesis and
-    bench chronology with verification procedures, supported behaviour and
-    limits;
-  - `docs/bench-runbook.md`: replace the old project phases with repeatable
-    procedures and equipment needs;
   - `docs/radiant-telemetry.md`: state the current format, without references
     to earlier drafts or fixed TODO items.
 - [ ] **List RadiANT in Zephyr's External Modules docs. Deferred until the

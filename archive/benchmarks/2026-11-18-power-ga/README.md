@@ -2,8 +2,8 @@
 
 > Raw per-arm logs, JSON, images and `.config` files named below stay on the bench machine (gitignored; images rebuild
 > from the commit and conf list). The committed numbers are in this README, `power_ga_summary.json`,
-> `power_ga_summary.txt` and `images_md5.txt`. The method and the baseline table are in `docs/bench-runbook.md`,
-> section "Power without a meter".
+> `power_ga_summary.txt` and `images_md5.txt`. The method is in `docs/bench-runbook.md`, section "Power without a
+> meter"; the baseline table is in `docs/evidence/bench/2026-11-18-power-gates.md`.
 
 **Every current figure here is an ESTIMATE**: software proxies (the `radiant_power_diag` struct and `jlink_peek`
 register samples) multiplied by typical datasheet currents (`tools/ant_power_est.py`). No current meter was used.
