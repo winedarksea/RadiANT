@@ -206,8 +206,9 @@ bool NeedsMark(uint16_t id, uint16_t next, uint16_t persistedNext);
  *
  * "Confirmed absent" needs a second key (security review 2026-11-22). Zephyr's
  * ZMS settings loader (settings_zms.c, settings_zms_load()) deletes a setting
- * whose name or value entry fails to read and never reports it, and settings_load_subtree_direct() returns 0
- * whatever its backend did, so a fault that hides `br/brd_ep_hw` makes both
+ * whose name or value entry fails to read and never reports it, and
+ * settings_load_subtree_direct() returns 0 whatever its backend did, so a
+ * fault that hides `br/brd_ep_hw` makes both
  * NonSecureLoad() and NonSecureHasEntry() say "no such key". The format marker
  * `br/brd_ep_mk` is written once, only after the mark itself is in storage
  * (NeedsMarker()), and never removed except with the whole bridge store (a
@@ -1095,8 +1096,9 @@ constexpr uint8_t kEndpointHighWaterMarkerValue = 1;
  * endpoint is restored or created. PostServerInit() is
  * InitData::mPostServerInitClbk, which NCS runs from DoInitChipServer() after
  * Server::Init() (nrf/samples/matter/common/src/app/matter_init.cpp), so the
- * CHIP event loop keeps running: fabrics, commissioning and the fixed
- * endpoints (root, aggregator, endpoint 2) are still served. StartServer() in
+ * CHIP event loop keeps running: fabrics, commissioning, the root and
+ * aggregator endpoints, and endpoint 2 while the discovery switch is on (it is
+ * on in both Matter builds) are still served. StartServer() in
  * the same file then returns the error before nrf_matter_cluster_init_run_all(),
  * and matter_app.cpp's thread logs it and returns without draining the
  * application task queue. The ANT side does not depend on any of this and
