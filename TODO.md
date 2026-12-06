@@ -41,8 +41,10 @@ Checks and decisions left over from work that has otherwise landed.
   `--source-ref refs/tags/v1.2.0` must reject it. If it passes,
   `--source-ref` is not enforced or wants another ref form (the gh manual
   gives none), and `SECURITY.md`'s documented check must be fixed.
-- [ ] **Release notes.** `publish` creates the release with no body: paste the
-  `[1.3.0]` section of `CHANGELOG.md` into the GitHub release by hand.
+- [ ] **Release notes.** `publish` takes the release body from the
+  `[1.3.0]` section of `CHANGELOG.md`, cut by `scripts/changelog_section.py`:
+  read the dispatch run's `release-notes` step summary before tagging, and put
+  the release date on the `## [1.3.0]` heading in the tagging commit.
 - [ ] **Matter onboarding: what is left after the nRF54L15 DK run.** On
   December 1 the
   [nRF54L15 DK](docs/g-hardware-bringup.md#nrf54l15-dk-first-time-matter-onboarding)
