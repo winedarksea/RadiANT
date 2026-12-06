@@ -128,25 +128,6 @@ template <class T> bool DecodeBridgedDeviceV2(const uint8_t *buf, size_t size, T
 	       ReadUserData(buf, size, counter, out.mUserData, out.mUserDataSize);
 }
 
-/*
- * Version 1 record: endpoint id, device type, node-label length, node label,
- * then optional user data. Only CONFIG_BRIDGE_MIGRATE_VERSION_1 reads it.
- */
-template <class T> bool DecodeBridgedDeviceV1(const uint8_t *buf, size_t size, T &out)
-{
-	size_t counter = 0;
-
-	if (buf == nullptr) {
-		return false;
-	}
-
-	return ReadField(buf, size, counter, &out.mEndpointId, sizeof(out.mEndpointId)) &&
-	       ReadField(buf, size, counter, &out.mDeviceType, sizeof(out.mDeviceType)) &&
-	       ReadField(buf, size, counter, &out.mNodeLabelLength, sizeof(out.mNodeLabelLength)) &&
-	       ReadString(buf, size, counter, out.mNodeLabelLength, out.mNodeLabel, sizeof(out.mNodeLabel)) &&
-	       ReadUserData(buf, size, counter, out.mUserData, out.mUserDataSize);
-}
-
 /* The store-side twin: a V2 record is only written if both of its strings
  * would decode, so a bad caller fails at store time instead of producing a
  * record that is refused at every boot. */

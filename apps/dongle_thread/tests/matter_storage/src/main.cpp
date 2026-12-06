@@ -45,15 +45,6 @@ struct RecordV2 {
 	uint8_t *mUserData = nullptr;
 };
 
-struct RecordV1 {
-	uint16_t mEndpointId;
-	uint16_t mDeviceType;
-	size_t mNodeLabelLength;
-	char mNodeLabel[kNodeLabelSize] = { 0 };
-	size_t mUserDataSize = 0;
-	uint8_t *mUserData = nullptr;
-};
-
 /* The same shape contract bridge_core_asserts.cpp asserts on the real
  * BridgedDeviceV2 (types and field order), so the mirror cannot drift from
  * it without one side failing to compile. */
@@ -485,37 +476,6 @@ ZTEST(matter_storage, test_string_fits_edges)
 	zassert_true(StringFits(31, 32));
 	zassert_false(StringFits(32, 32));
 	zassert_false(StringFits(SIZE_MAX, 32));
-}
-
-/* ---- version 1 (compiled out of the image, same rules) ---------------- */
-
-ZTEST(matter_storage, test_v1_label_bounds)
-{
-	RecordV1 r;
-
-	{
-		Writer w;
-		w.U16(3);
-		w.U16(0x0302);
-		w.Str('l', kNodeLabelSize - 1);
-		zassert_true(DecodeBridgedDeviceV1(w.buf, w.n, r));
-		zassert_equal(r.mNodeLabel[kNodeLabelSize - 1], '\0');
-	}
-	{
-		Writer w;
-		w.U16(3);
-		w.U16(0x0302);
-		w.Str('l', kNodeLabelSize);
-		zassert_false(DecodeBridgedDeviceV1(w.buf, w.n, r));
-	}
-	{
-		Writer w;
-		w.U16(3);
-		w.U16(0x0302);
-		w.Size(10);
-		w.Fill('l', 9);
-		zassert_false(DecodeBridgedDeviceV1(w.buf, w.n, r));
-	}
 }
 
 /* ---------------------------------------------------------------------------
@@ -2610,16 +2570,4 @@ ZTEST(matter_storage, test_wrap_label_length_rejected)
 		zassert_false(DecodeBridgedDeviceV2(w.buf, w.n, g.rec), "length %zx accepted", lengths[i]);
 		zassert_true(GuardIntact(g));
 	}
-}
-
-ZTEST(matter_storage, test_wrap_v1_label_length_rejected)
-{
-	Writer w;
-	RecordV1 r;
-
-	w.U16(3);
-	w.U16(0x0302);
-	w.Size(SIZE_MAX - 1);
-	w.Fill('l', 16);
-	zassert_false(DecodeBridgedDeviceV1(w.buf, w.n, r));
 }
