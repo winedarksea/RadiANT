@@ -126,8 +126,11 @@ work yet and what has not been verified.
   long-hold wipe clears it.
 - **nRF5340 DK:** the app-core companion that the network-core endpoint needs
   now lives at `apps/dongle/nrf5340_appcore`.
-- **Docs:** one architecture guide, one decisions document in place of the
-  ADR folder, and measurements under `docs/evidence/`.
+- **Docs:** one architecture guide (`docs/architecture.md`), one decisions
+  document (`docs/decisions.md`) in place of the ADR folder, and measurements
+  under `docs/evidence/`. The security specification is three files with
+  shared section numbers: `radiant-security.md` (sections 1 to 10),
+  `radiant-security-compat.md` (11) and `radiant-provenance-spec.md` (12).
 
 ### Fixed
 
