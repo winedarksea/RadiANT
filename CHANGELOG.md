@@ -120,8 +120,10 @@ work yet and what has not been verified.
   changes only on bind and unbind, so a strap on the hook shows idle, not "No
   Response"; at the stale edge occupancy clears and measured values go null.
 - **Matter bridge storage:** the pre-2.7.0 and version-1 storage converters
-  are gone (no release ever wrote those layouts); an unreadable or
-  unsupported store is refused instead of being overwritten.
+  are gone (no release ever wrote those layouts). A store that is not a
+  readable version 2 is refused and left untouched instead of overwritten:
+  bridged endpoints stay off until a Matter factory reset or the `sw0`
+  long-hold wipe clears it.
 - **nRF5340 DK:** the app-core companion that the network-core endpoint needs
   now lives at `apps/dongle/nrf5340_appcore`.
 - **Docs:** one architecture guide, one decisions document in place of the
