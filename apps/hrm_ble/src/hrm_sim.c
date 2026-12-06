@@ -18,13 +18,28 @@
  * The schedule itself is NOT here. It is a pure function in hrm_sim_sched.c so
  * that a test can drive it; this file is only the kernel plumbing around it.
  *
+ * ONE WAKE PER BEAT. The work item used to run every 100 ms and ask the
+ * schedule whether a beat was due, which quantised every beat to that tick and
+ * woke the CPU ten times a second for 1.2 beats. It now sleeps until the next
+ * beat is due: each run advances the schedule by the uptime actually elapsed
+ * (not by a count of requested delays, so a late workqueue cannot make the
+ * average rate drift) and asks for the remaining interval. The accumulate-
+ * don't-re-anchor rule in hrm_sim_sched.c still holds; the "tick" is simply
+ * the real elapsed time.
+ *
  * SKIN CONTACT, for the bench (M1: "the contact bit toggling with the sim's
  * contact control"). The simulator declares contact SUPPORT, and its contact
  * STATUS is toggled by button 0 (CONFIG_HRM_SENSOR_SIM_CONTACT_BUTTON) and/or
  * a timed pattern (CONFIG_HRM_SENSOR_SIM_CONTACT_TOGGLE_S). Without contact it
  * does what a strap off the chest does: no beats, no rate, and
- * hrm_sensor_report_contact(false). With contact back it re-anchors the beat
- * schedule and, from the next 100 ms tick, beats and reports the rate again.
+ * hrm_sensor_report_contact(false) - and it stops waking at all until contact
+ * returns. With contact back it re-anchors the beat schedule and, from
+ * SIM_REGAIN_MS later, beats and reports the rate again.
+ *
+ * OFF-BODY STANDBY (CONFIG_HRM_OFF_BODY_STANDBY). suspend stops the beat work
+ * item and resume restarts it. Contact detection - the button and the timed
+ * toggle - is independent of the beat work item and keeps running, which is
+ * what the seam asks of a suspended source.
  */
 
 #include <zephyr/kernel.h>
@@ -32,6 +47,7 @@
 #include <zephyr/init.h>
 #if defined(CONFIG_HRM_SENSOR_SIM_CONTACT_BUTTON)
 #include <zephyr/drivers/gpio.h>
+#include <hal/nrf_gpio.h>
 #endif
 
 #include "hrm_sensor.h"
@@ -40,18 +56,27 @@
 LOG_MODULE_DECLARE(hrm, CONFIG_HRM_LOG_LEVEL);
 
 /*
- * 100 ms, which is also the node tick in main.c and is not a coincidence: the
- * schedule's quantisation and the node's housekeeping cadence are the same
- * number so that there is one interval to reason about rather than two that
- * beat against each other.
+ * The first beat after contact returns comes this long after the regain, not
+ * in the same run: the regain and the first beat then reach the node's worker
+ * in separate passes, so the first beat is never mistaken for one that landed
+ * among a loss. (It was "the next 100 ms tick" when the work item ticked.)
  */
-#define SIM_TICK_MS 100u
+#define SIM_REGAIN_MS 100u
 
 static struct hrm_sim_sched sched;
+
+/* Uptime of the last beat-work run; workqueue only. */
+static uint32_t last_run_ms;
+
+/* Whether the last beat-work run had contact; workqueue only. */
+static bool had_contact = true;
 
 /* Simulated skin contact: 1 detected, 0 lost. Written by the button ISR and
  * the timed pattern, read by the beat work item. */
 static atomic_t sim_contact = ATOMIC_INIT(1);
+
+/* Off-body standby: the beat work item must not run. */
+static atomic_t sim_suspended;
 
 static void sim_work_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(sim_work, sim_work_fn);
@@ -65,6 +90,10 @@ static K_WORK_DELAYABLE_DEFINE(sim_work, sim_work_fn);
  * believing the opposite of sim_contact for good. The spinlock makes flip and
  * report atomic; hrm_sensor_report_contact() is ISR-safe and short (atomics
  * and k_work_submit()), so it may run under it.
+ *
+ * The beat work item no longer polls for contact, so a toggle also wakes it:
+ * at once, to stop beating on a loss or to re-anchor on a regain. Not while
+ * suspended - resume does that.
  */
 static struct k_spinlock contact_lock;
 
@@ -75,6 +104,26 @@ static void sim_contact_toggle(void)
 
 	hrm_sensor_report_contact(detected);
 	k_spin_unlock(&contact_lock, key);
+
+	if (!atomic_get(&sim_suspended)) {
+		(void)k_work_reschedule(&sim_work, K_NO_WAIT);
+	}
+}
+#endif
+
+#if CONFIG_HRM_SENSOR_SIM_CONTACT_TOGGLE_S > 0
+/* The timed pattern: its own work item, so it keeps toggling while the beat
+ * work item is idle (no contact) or suspended (standby). */
+static void toggle_work_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(toggle_work, toggle_work_fn);
+
+static void toggle_work_fn(struct k_work *w)
+{
+	ARG_UNUSED(w);
+
+	sim_contact_toggle();
+	(void)k_work_schedule(&toggle_work,
+			      K_SECONDS(CONFIG_HRM_SENSOR_SIM_CONTACT_TOGGLE_S));
 }
 #endif
 
@@ -93,6 +142,16 @@ static struct gpio_callback contact_button_cb;
 #define CONTACT_BUTTON_QUIET_MS 50u
 
 static bool contact_button_stable; /* last settled level; workqueue only */
+
+/*
+ * How the driver detects the button's edges, read back after configuring it:
+ * the pin's SENSE field. 0 = a GPIOTE IN channel took the pin (it holds the
+ * 16 MHz clock while armed - not for a battery build); 2/3 = PORT/SENSE
+ * (sw0 is in the port's sense-edge-mask: boards/sense_wake_<board>.overlay).
+ * Non-static so scripts/jlink_peek.ps1 -ExtraSymbol hrm_sim_sw0_sense can
+ * read it over SWD on a build with no console.
+ */
+uint32_t hrm_sim_sw0_sense;
 
 static void contact_button_settled(struct k_work *w)
 {
@@ -136,62 +195,69 @@ static int contact_button_init(void)
 	if (err != 0) {
 		return err;
 	}
-	return gpio_pin_interrupt_configure_dt(&contact_button, GPIO_INT_EDGE_BOTH);
+	/* Both edges, so a release re-arms the press. With sw0 in the
+	 * sense-edge-mask the driver emulates them on SENSE (flipping its
+	 * polarity at each edge) and the PORT event; otherwise each is a
+	 * GPIOTE IN channel event. */
+	err = gpio_pin_interrupt_configure_dt(&contact_button, GPIO_INT_EDGE_BOTH);
+	if (err != 0) {
+		return err;
+	}
+	hrm_sim_sw0_sense = (uint32_t)nrf_gpio_pin_sense_get(NRF_GPIO_PIN_MAP(
+		DT_PROP(DT_GPIO_CTLR(DT_ALIAS(sw0), gpios), port), contact_button.pin));
+	LOG_INF("hrm_sim: sw0 %s (SENSE=%u)",
+		hrm_sim_sw0_sense != 0u ? "PORT/SENSE edge, low power"
+					: "GPIOTE IN channel (add the sense_wake overlay "
+					  "for a battery build)",
+		(unsigned)hrm_sim_sw0_sense);
+	return 0;
 }
 #endif /* CONFIG_HRM_SENSOR_SIM_CONTACT_BUTTON */
 
 static void sim_work_fn(struct k_work *w)
 {
 	const uint32_t bpm = CONFIG_HRM_SENSOR_SIM_BPM;
-	static bool had_contact = true;
-	bool contact;
+	uint32_t now = k_uptime_get_32();
+	uint32_t delay;
 
 	ARG_UNUSED(w);
 
-#if CONFIG_HRM_SENSOR_SIM_CONTACT_TOGGLE_S > 0
-	{
-		static uint32_t since_ms;
-
-		since_ms += SIM_TICK_MS;
-		if (since_ms >= CONFIG_HRM_SENSOR_SIM_CONTACT_TOGGLE_S * 1000u) {
-			since_ms = 0u;
-			sim_contact_toggle();
-		}
+	if (atomic_get(&sim_suspended)) {
+		return;
 	}
-#endif
 
-	contact = atomic_get(&sim_contact) != 0;
-	if (!contact) {
-		/* Off the chest: no beats and no rate. The node's stale
-		 * deadline would invalidate the rate anyway; the contact report
-		 * does it at once. */
+	if (atomic_get(&sim_contact) == 0) {
+		/* Off the chest: no beats and no rate, and no wake-ups either
+		 * until a toggle reschedules this. The contact report has
+		 * already invalidated the rate. */
 		had_contact = false;
-		k_work_schedule(&sim_work, K_MSEC(SIM_TICK_MS));
 		return;
 	}
 	if (!had_contact) {
-		/* Back on: a fresh schedule, whose first tick beats (anchoring
-		 * it) and reports the rate. From the next tick, not this one:
-		 * the regain and the first beat then reach the node's worker
-		 * in separate passes, so the first beat is never mistaken for
-		 * one that landed among a loss. */
+		/* Back on: a fresh schedule, whose first run beats (anchoring
+		 * it) and reports the rate - SIM_REGAIN_MS from now, not in
+		 * this run (see SIM_REGAIN_MS). */
 		had_contact = true;
 		sched = (struct hrm_sim_sched){ 0 };
-		k_work_schedule(&sim_work, K_MSEC(SIM_TICK_MS));
+		last_run_ms = now;
+		(void)k_work_schedule(&sim_work, K_MSEC(SIM_REGAIN_MS));
 		return;
 	}
 
-	if (hrm_sim_sched_tick(&sched, SIM_TICK_MS,
+	/*
+	 * Advance by the uptime elapsed since the last run. A run that comes
+	 * early (a toggle's reschedule) only advances less; one that comes
+	 * late advances more and the schedule's accumulate rule keeps the
+	 * average. Wrap-safe: uint32 ms differences.
+	 */
+	if (hrm_sim_sched_tick(&sched, now - last_run_ms,
 			       hrm_sim_sched_interval_ms(bpm)) != 0u) {
 		/*
 		 * hrm_sensor_now_1024() rather than a time carried out of the
-		 * scheduler, and the difference is worth stating because it
-		 * looks like a bug and is not. The scheduler's `elapsed_ms` is
-		 * a count of ticks, not a clock: it drifts against k_uptime by
-		 * however much the workqueue is late. The instant that goes on
-		 * the air must be the real one, so it is read here, in the
-		 * context that is about to report it. The scheduler decides
-		 * WHETHER a beat is due; the clock decides WHEN it happened.
+		 * scheduler: the instant that goes on the air must be the real
+		 * one, read in the context that is about to report it. The
+		 * scheduler decides WHETHER a beat is due; the clock decides
+		 * WHEN it happened.
 		 *
 		 * A real driver does better still - its AFE captured the edge -
 		 * which is exactly why the seam takes an instant rather than
@@ -204,8 +270,14 @@ static void sim_work_fn(struct k_work *w)
 		hrm_sensor_report_beat(hrm_sensor_now_1024());
 		hrm_sensor_report_rate((uint8_t)bpm);
 	}
+	last_run_ms = now;
 
-	k_work_schedule(&sim_work, K_MSEC(SIM_TICK_MS));
+	/* Sleep until the next beat is due. The schedule keeps
+	 * next_beat_ms > elapsed_ms after a beat; the guard is for an early
+	 * run that found nothing due. */
+	delay = (sched.next_beat_ms > sched.elapsed_ms) ?
+		(sched.next_beat_ms - sched.elapsed_ms) : 1u;
+	(void)k_work_schedule(&sim_work, K_MSEC(delay));
 }
 
 static int sim_start(const struct hrm_sensor *sensor)
@@ -232,9 +304,12 @@ static int sim_start(const struct hrm_sensor *sensor)
 #if CONFIG_HRM_SENSOR_SIM_CONTACT_TOGGLE_S > 0
 	LOG_INF("hrm_sim: skin contact toggles every %u s",
 		(unsigned)CONFIG_HRM_SENSOR_SIM_CONTACT_TOGGLE_S);
+	(void)k_work_schedule(&toggle_work,
+			      K_SECONDS(CONFIG_HRM_SENSOR_SIM_CONTACT_TOGGLE_S));
 #endif
 
-	k_work_schedule(&sim_work, K_MSEC(SIM_TICK_MS));
+	last_run_ms = k_uptime_get_32();
+	(void)k_work_schedule(&sim_work, K_NO_WAIT);
 	return 0;
 }
 
@@ -242,17 +317,41 @@ static int sim_stop(const struct hrm_sensor *sensor)
 {
 	ARG_UNUSED(sensor);
 	(void)k_work_cancel_delayable(&sim_work);
+#if CONFIG_HRM_SENSOR_SIM_CONTACT_TOGGLE_S > 0
+	(void)k_work_cancel_delayable(&toggle_work);
+#endif
 	return 0;
+}
+
+/* Off-body standby: stop beating; contact detection is untouched. Both run on
+ * the system workqueue, as the beat work item does. */
+static void sim_suspend(const struct hrm_sensor *sensor)
+{
+	ARG_UNUSED(sensor);
+	(void)atomic_set(&sim_suspended, 1);
+	(void)k_work_cancel_delayable(&sim_work);
+}
+
+static void sim_resume(const struct hrm_sensor *sensor)
+{
+	ARG_UNUSED(sensor);
+	/* Through the regain path: a fresh schedule, the first beat
+	 * SIM_REGAIN_MS later. */
+	had_contact = false;
+	(void)atomic_set(&sim_suspended, 0);
+	(void)k_work_reschedule(&sim_work, K_NO_WAIT);
 }
 
 static const struct hrm_sensor_api sim_api = {
 	.start = sim_start,
 	.stop = sim_stop,
-	/* No poll: contact is driven by the button ISR and the beat work item,
+	/* No poll: contact is driven by the button ISR and the timed toggle,
 	 * and there is no AGC to run. Leaving it NULL rather than supplying an
 	 * empty function is deliberate - the seam documents poll as optional,
 	 * and an application that only ever saw non-NULL ones would grow the
 	 * assumption. */
+	.suspend = sim_suspend,
+	.resume = sim_resume,
 };
 
 static const struct hrm_sensor sim_sensor = {

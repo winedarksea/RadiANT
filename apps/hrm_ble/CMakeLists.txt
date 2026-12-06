@@ -104,6 +104,9 @@ target_sources(app PRIVATE
   src/hrm_beat_ring.c
   src/hrm_publish.c
   src/hrm_sensor_pass.c
+  # The channel owner and off-body standby. Kernel-free, compiled unmodified
+  # by apps/hrm_ble/tests/standby on native_sim.
+  src/hrm_standby.c
 )
 
 # ── The heart-rate source ───────────────────────────────────────────────────

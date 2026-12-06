@@ -1,0 +1,27 @@
+/*
+ * nRF52840 DK, heart-rate node battery build: sw0 (Button 1, P0.11) toggles the
+ * simulated skin contact through PORT/SENSE, not a GPIOTE IN channel.
+ *
+ * Not applied automatically. Add it on top of the board overlay:
+ *
+ *   west build -b nrf52840dk/nrf52840 apps/hrm_ble -- -DRADIANT_BACKEND=nrf \
+ *       -Dhrm_ble_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf52840dk_nrf52840.overlay
+ *
+ * WHY. Zephyr's gpio_nrfx detects an edge on a pin either with a GPIOTE IN
+ * channel (CONFIG[n] in event mode) or, for a pin in its port's
+ * sense-edge-mask, with the pin's SENSE level and the GPIOTE PORT event,
+ * flipping the sense polarity at every edge to emulate one. An armed IN
+ * channel keeps the 16 MHz clock (HFINT) running for as long as it is armed,
+ * tens of uA on a coin cell; PORT/SENSE detection runs from the DETECT
+ * signal with no high-frequency clock. A button is slow enough for the
+ * emulated edge.
+ *
+ * Check on the target: the boot log line "hrm_sim: sw0 PORT/SENSE edge" with
+ * SENSE=3 (released, sensing low), or hrm_sim_sw0_sense read over SWD
+ * (scripts/jlink_peek.ps1 -ExtraSymbol hrm_sim_sw0_sense): 0 means an IN
+ * channel took the pin.
+ */
+
+&gpio0 {
+	sense-edge-mask = <(1 << 11)>;
+};

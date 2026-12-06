@@ -147,6 +147,28 @@ void hrm_sensor_poll(void)
 	}
 }
 
+void hrm_sensor_suspend(void)
+{
+	if (registered != NULL && registered->api->suspend != NULL) {
+		registered->api->suspend(registered);
+	}
+}
+
+void hrm_sensor_resume(void)
+{
+	if (registered != NULL && registered->api->resume != NULL) {
+		registered->api->resume(registered);
+	}
+}
+
+bool hrm_sensor_standby_capable(void)
+{
+	if (registered == NULL || !registered->contact_supported) {
+		return false;
+	}
+	return registered->api->poll == NULL || registered->api->suspend != NULL;
+}
+
 bool hrm_sensor_contact_supported(void)
 {
 	return (registered != NULL) && registered->contact_supported;
