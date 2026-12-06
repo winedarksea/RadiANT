@@ -254,8 +254,9 @@ required = true
 
 # Attenuation (or distance) at 5 % exact loss, within 1 dB-equivalent of
 # sdk-ant on the same rig, receivers swapped. Required on purpose:
-# sensitivity is a stated core value of this project - the nRF52840's
-# ~10 dB over an nRF24AP2 is in README.md's first paragraph - and it is also
+# sensitivity is a stated core value of this project - an often-quoted ~10 dB
+# over an nRF24AP2 is unmeasured (README.md "Why?", docs/ant-radio-link.md
+# "Measured sensitivity figures") - and it is also
 # the slot most likely to be skipped because it takes longest.
 max_delta_db = 1.0
 
