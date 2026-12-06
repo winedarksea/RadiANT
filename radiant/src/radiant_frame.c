@@ -10,7 +10,7 @@
  * public nRF52840/nRF54L15 product specifications for the reasoning about the
  * two packet configurations. The CRC is a textbook bitwise CRC-16/CCITT-FALSE
  * with the parameters recorded in docs/ant-radio-link.md; the only other
- * implementation in this repository is radiant/spike/rx_raw/src/main.c, which
+ * implementation in this repository is archive/spikes/rx_raw/src/main.c, which
  * is our own Apache-2.0 code. Nothing here derives from sdk-ant, from
  * libant.a, from disassembly of any binary, from rtl_433's expression, or from
  * any ANT+ device profile document.

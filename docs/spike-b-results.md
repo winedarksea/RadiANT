@@ -1,12 +1,12 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Spike B results - it is a control byte
 
-Checked by: `radiant/spike/promisc/spike_b_analyse.py`, which refuses to report
+Checked by: `archive/spikes/promisc/spike_b_analyse.py`, which refuses to report
 a capture it cannot show to be complete. Run with the NCS toolchain's Python
 interpreter (there is no system Python in this project):
 
 ```powershell
-python radiant\spike\promisc\spike_b_analyse.py `
+python archive\spikes\promisc\spike_b_analyse.py `
     archive\captures\radio\2026-08-09-spike-b2-runA-burst-seq.log `
     archive\captures\radio\2026-08-09-spike-b2-runB-burst-seq-advburst.log `
     archive\captures\radio\2026-08-09-spike-b2-runC-master-control.log --strict
@@ -100,7 +100,7 @@ is to say the only broadcast encoding is `0x0A`.
 |---|---|---|
 | Master | nRF54L15 DK | `sim/`, ANT+ bicycle power, device **14871** / type `0x0B` / transmission type 5, period 8182 |
 | Slave | Adafruit Feather nRF52840 | the shipping dongle firmware, `0FCF:1009`, driven by `spike_b_drive.py --role slave`. **Zero Feather flashes were used** |
-| Sniffer | nRF5340 DK **network core** | `radiant/spike/promisc`, console on the network core's VCOM |
+| Sniffer | nRF5340 DK **network core** | `archive/spikes/promisc`, console on the network core's VCOM |
 
 A burst needs a receiver, so this needs three radios at once: a master, a
 slave and a sniffer. The bench has three boards and only two of them can be
@@ -110,7 +110,7 @@ own console pins (`apps/dongle/nrf5340_appcore`, `P1.PIN_CNF[0..1].MCUSEL =
 NetworkMCU`) - not a silicon limitation: every GPIO on an nRF5340 belongs to
 the application core until the application core hands it over, and the
 companion image grants only P1.00/P1.01 rather than the whole port. It is a
-stock DK. The RTT fallback (`radiant/spike/promisc/net_rtt.conf`,
+stock DK. The RTT fallback (`archive/spikes/promisc/net_rtt.conf`,
 `build/promisc_net_rtt`) is kept because it is the only diagnostic that tells
 "the capture program is not running" apart from "the pins were never
 granted", but it was never needed.

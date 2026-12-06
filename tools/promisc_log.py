@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Capture the promiscuous sniffer (radiant/spike/promisc) and turn its P
+"""Capture the promiscuous sniffer (archive/spikes/promisc) and turn its P
 lines into an .antcap v2 file: both ends of a link, with direction.
 
     # live: read the L15 log VCOM (DTR asserted) for 10 minutes
@@ -11,7 +11,7 @@ lines into an .antcap v2 file: both ends of a link, with direction.
     python tools/promisc_log.py --convert sniff.log --out sniff.antcap
 
 Build the sniffer for the device(s) under test without a source edit
-(radiant/spike/promisc/CMakeLists.txt):
+(archive/spikes/promisc/CMakeLists.txt):
 
     west build ... -- -DSPIKE_DEVNUM=<n> -DSPIKE_DTYPE=0x28 -DSPIKE_TTYPE=5 \
                       -DSPIKE_DEVNUM2=<m> -DSPIKE_DTYPE2=0x23

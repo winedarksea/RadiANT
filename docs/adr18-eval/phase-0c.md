@@ -2,7 +2,7 @@
 
 Measured 2026-11-10 on the nRF54L15 DK (J-Link `1057737173`), branch
 `wip/adr18-0c`, spike code at `b1e76ad`, NCS v3.4.0. The spike is
-`radiant/spike/mpsl_arb` (commands `a`, `b`, `c`; host driver
+`archive/spikes/mpsl_arb` (commands `a`, `b`, `c`; host driver
 `run_facts.py`). Raw logs: [phase-0c-raw-logs.md](phase-0c-raw-logs.md).
 
 The spike drives no radio. Every timeslot is granted, timed and handed back.
@@ -245,7 +245,7 @@ alone.
 - Console byte loss: a few lines in `ble_facts_run2.log` and one line in each
   of `img1_none_F2.log` and `img1_none_F3.log` are cut. No table depends on a
   cut line except where noted.
-- Zero-cost: no file outside `radiant/spike/mpsl_arb` and `docs/` changed
+- Zero-cost: no file outside `archive/spikes/mpsl_arb` and `docs/` changed
   against `be39a7d`, and no build includes the spike (it is referenced only in
   comments in `radiant/Kconfig`). `check_zero_cost.ps1` was not run: on a host
   short of commit memory, building 16 images to compare files no image

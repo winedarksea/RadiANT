@@ -408,7 +408,7 @@ any single period not at the same phase as the previous period's.
 
 ## Phase 0c facts (2026-11-10)
 
-Measured with `radiant/spike/mpsl_arb` (commands `a`, `b`, `c`, code at
+Measured with `archive/spikes/mpsl_arb` (commands `a`, `b`, `c`, code at
 `b1e76ad`) on the nRF54L15 DK, NCS v3.4.0. No radio is driven; the second
 stack is the spike's BLE advertiser (1.0-1.2 s). No Thread. Full report and
 logs: `docs/adr18-eval/phase-0c.md`, `phase-0c-raw-logs.md`. No MPSL assert,

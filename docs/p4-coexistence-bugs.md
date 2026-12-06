@@ -200,7 +200,7 @@ seam: grant=0 prog=0/0
 
 ### Bug 26: the placement lead, which is not grant latency
 
-`PLACE_LEAD_US` was 2500, derived in `radiant/spike/mpsl_arb` from measured
+`PLACE_LEAD_US` was 2500, derived in `archive/spikes/mpsl_arb` from measured
 EARLIEST **grant latency** (1692-1695 us, HFXO startup; 2760 us tail). Those are
 different quantities:
 

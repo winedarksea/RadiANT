@@ -1,10 +1,10 @@
 # The ANT on-air link — clean-room reference
 
-Checked by: **Spike A** (`radiant/spike/rx_raw` — hears real ANT+ broadcasts and prints raw bytes,
+Checked by: **Spike A** (`archive/spikes/rx_raw` — hears real ANT+ broadcasts and prints raw bytes,
 CRC status, match index and RSSI), which **has run and passed**: `docs/spike-a-results.md`, from the
 logs `archive/captures/radio/2026-08-09-nrf54l15-run1.log` and
 `archive/captures/radio/2026-08-09-nrf54l15-run2.log`. And by **Spike B**
-(`radiant/spike/promisc` — promiscuous capture that separates broadcast from acknowledged from
+(`archive/spikes/promisc` — promiscuous capture that separates broadcast from acknowledged from
 burst), which **has run twice**, and which **refuted this document's reading of byte 3 and then
 refuted the replacement reading as well**:
 
@@ -14,7 +14,7 @@ refuted the replacement reading as well**:
 - **Part 2**, three radios, which **supersedes part 1 wherever they differ**:
   `docs/spike-b-results.md`, from the four logs
   `archive/captures/radio/2026-08-09-spike-b2-run{0-pacing-bug,A-burst-seq,B-burst-seq-advburst,C-master-control}.log`.
-  Those four are checked by `radiant/spike/promisc/spike_b_analyse.py --strict`, which refuses a
+  Those four are checked by `archive/spikes/promisc/spike_b_analyse.py --strict`, which refuses a
   capture it cannot show to be complete.
 
 Nothing else in the repo fails if this file drifts. **If this file and those logs disagree, the logs
@@ -484,7 +484,7 @@ it did.
 > only one end had it enabled. So **no frame with a payload other than eight bytes has ever been on
 > this bench's air**, across both parts.
 >
-> (`radiant/spike/promisc` prints a frame that reads its header and then fails CRC as `longframe`,
+> (`archive/spikes/promisc` prints a frame that reads its header and then fails CRC as `longframe`,
 > which is what a non-standard length would look like. Runs A, B and C produced 5, 1 and 2 of them
 > and every one is an ordinary bit error, printed with a control byte one or two bits from a value
 > the run was already producing: `0x0C`, `0x0E`, `0x1A` against `0x0A`. In particular **the only
