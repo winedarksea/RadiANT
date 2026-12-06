@@ -1295,8 +1295,8 @@ config RADIANT_GATE_MPSL_LEAD_SWEEP
 # MPSL delivers SIGNAL_START on the INTERRUPT STACK, and that is where the
 # arbitrated backend programmes the peripheral - it cannot be done earlier,
 # because touching the compare or the (D)PPI outside a grant enables the RADIO
-# inside another stack's event. apply_format() and apply_filters() write every
-# register the operation needs, and apply_filters() carries two 8-byte arrays
+# inside another stack's event. format_write() and filters_write() write every
+# register the operation needs, and filters_write() carries two 8-byte arrays
 # and a packing loop of its own.
 #
 # ZEPHYR'S DEFAULT 2048 IS NOT ENOUGH, and the way it fails is the reason this

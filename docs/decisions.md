@@ -1,7 +1,7 @@
 # Architecture decisions
 
 Checked by: `scripts/check_links.py`, which fails if an `adr-00NN` anchor that
-code or a document cites is missing here. The **Constraints on code** lines
+a document cites is missing here. The **Constraints on code** lines
 were checked by hand against the tree at `9794daf5` (file, symbol and Kconfig
 default); nothing re-checks them automatically, so a constraint that stops
 being true is caught only by review.
@@ -14,8 +14,8 @@ candidate lists behind a decision are in `evidence/adr/00NN.md`, and the
 detailed technical specification lives in the topic document named in the
 section.
 
-Status values: **Accepted**; **Accepted, amended by ADR N** (the amendment is
-folded into the text); **Resolved by ADR N** (the problem record stands, the
+Status values: **Accepted**; **Accepted, amended by ADR N** (or by ADR N and ADR M; the
+amendment is folded into the text); **Resolved by ADR N** (the problem record stands, the
 fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 
 ## Index
@@ -385,18 +385,18 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   ([ADR 0016](#adr-0016)), so an ANT+-only image must not pay it.
 - **Constraints on code:**
   - `radiant/src/radiant_radio_nrf.c` keys `phys[]`, the air lead, the PHY
-    switch cost and `apply_format()`'s mode set on
+    switch cost and `format_prepare()`'s mode set on
     `defined(RADIO_MODE_MODE_Ble_LR125Kbit) && defined(CONFIG_RADIANT_PHY_LR_CODED)`.
     Advertised `min_arm_lead_us` with the symbol off: 168 µs (nRF54L15),
     328 µs (nRF52840); with it on, 456 / 616 µs.
-  - `apply_format()` pairs `RADIANT_LEN_FROM_BODY` with the coded PHY only; a
+  - `format_prepare()` pairs `RADIANT_LEN_FROM_BODY` with the coded PHY only; a
     length-extended **1 M** format owes its own decision record (device-type
     isolation is a weaker argument than physical invisibility, and the 2026-08-11
     interop capture proved harmlessness, not usability).
   - `radiant_profile_sched_coding_implemented()` returns false for rate 2; the
     encoder refuses to announce it.
   - **Open shipping-code defect:** the nRF52840 errata 191 coded-PHY
-    workaround is not applied in `apply_format()` (`radiant_radio_nrf.c` has
+    workaround is not applied in `format_write()` (`radiant_radio_nrf.c` has
     none). Owed: apply it there, or record here why not. Until then any S=8
     bench result with an nRF52840 at either end is a lower bound. It is latent
     in default images only because the coded PHY is default n.
@@ -733,8 +733,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 - **Decision:** Merge rule 3's reach is `arm_lead()`: a member must lie within
   the leader's own window extended by `min_arm_lead_us`, not merely overlap it,
   and not within the accumulated union. `could_join_armed()` applies the
-  identical test. The coded PHY's lead is no longer advertised on ANT+-only
-  images ([ADR 0007](#adr-0007)).
+  identical test. ANT+-only images advertise the 1 M lead (168 / 328 µs);
+  the coded PHY's longer lead comes only with it ([ADR 0007](#adr-0007)).
 - **Why:** `pass_step()` declares a window `DONE_MISSED` once
   `t_end < now + arm_lead`, so two windows closer than the lead cannot be armed
   in sequence; merging is the only way to hear both. With literal overlap
@@ -900,7 +900,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      logged at error level on every boot.
   4. Node applications link an entropy backend
      (`CONFIG_RADIANT_SEC_RNG_ENTROPY`: CRACEN on nRF54L, the RNG peripheral on
-     nRF52840, not CryptoCell).
+     nRF52840, not CryptoCell). Policy never names a backend; it reads
+     `caps.has_rng`.
   5. `apps/trainer` opts out (`CONFIG_RADIANT_NODE_IDENT_SELF_PROVISION=n`) and
      keeps device number 4244 for `tools/fec_ack_sweep.py`.
   6. A draw whose derived number has an alternating run ≥ 8 for any of the
@@ -967,8 +968,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 - **Constraints on code:**
   - HAL additions, compiled out unless `RADIANT_BACKEND_NRF_GATE_MPSL`:
     `caps.booking`, `caps.min_arm_lead_elastic_us`, `RADIANT_RX_ELASTIC`,
-    `radiant_radio_book()`. `RADIANT_GATE_MPSL_D2` selects
-    `RADIANT_SCHED_BOOKING`.
+    `radiant_radio_book()`. `CONFIG_RADIANT_GATE_MPSL_D2` selects
+    `CONFIG_RADIANT_SCHED_BOOKING`.
   - `CONFIG_MPSL_TIMESLOT_SESSION_COUNT` must be one higher than without D2,
     because MPSL flash sync takes a session from the same pool; with the count
     one short the gate's second open succeeds and the first flash write fails
@@ -1215,7 +1216,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   and §12.3.12 and pinned by their tests; section 12.5 lists every provisional
   value and its kind.
 - **Evidence:** [evidence/adr/0026.md](evidence/adr/0026.md) (the ride, the
-  build sizes, review rounds);
+  build sizes);
   [evidence/provenance-bench-results-20261201.md](evidence/provenance-bench-results-20261201.md).
   Specification: [radiant-security.md](radiant-security.md) §12;
   [provenance-manufacturer-guide.md](provenance-manufacturer-guide.md).
@@ -1275,12 +1276,14 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   or the marker ships with a boot-time migration; a failing vector means
   "write the migration", never "update the vector". No version bump during
   beta. A re-rolled device number makes new entities (accepted).
-  Boot refuses any bridge store whose version is not 2 and leaves it
-  untouched (`RadiantMatter::StoreStartup::Classify` in
+  Boot (`RadiantMatter::StoreStartup::Classify` in
   `apps/dongle_thread/src/matter/bridge_storage_codec.h`, called from
-  `BridgeStorageManager::CheckStoreVersion()`); only a store with no `br/`
-  keys is initialised. So the migration a format change needs is a deliberate
-  edit to `Classify` plus a converter.
+  `BridgeStorageManager::CheckStoreVersion()`) refuses the store, writes
+  nothing and keeps the bridged endpoints off when `br/ver` holds a value
+  other than 2, cannot be read, or has a length other than one byte, or when
+  `br/ver` is missing while other `br/` keys exist. Only a store with no `br/`
+  keys at all is initialised (`br/ver` = 2). So the migration a format change
+  needs is a deliberate edit to `Classify` plus a converter.
 - **Evidence:** `archive/benchmarks/2026-12-03-matter-create-debounce/`,
   `archive/benchmarks/2026-12-05-matter-ep-freeze/`. Detail:
   [radiant-bridge.md §8](radiant-bridge.md#8-the-matter-plane), [matter-bringup.md](matter-bringup.md).

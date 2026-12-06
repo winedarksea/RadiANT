@@ -119,8 +119,6 @@ IGNORE_NEXT = "<!-- link-check: ignore-next -->"
 # Deliberately-historical mentions, exempt from (b) only. Each entry is a claim
 # that the path is named on purpose and does not exist - keep the reason.
 BACKTICK_ALLOWLIST: dict[str, str] = {
-    # Empty. docs/decisions.md states ADR 0002's boundary as the live path
-    # `radiant/src/profiles/`, so the old "src/profiles/" exemption is gone.
 }
 
 # `#L12` / `#L12-L20`: line anchors, handled by (c) and never validated.
@@ -605,6 +603,26 @@ def looks_like_repo_path(text: str) -> bool:
     return first in TOP_LEVEL_DIRS
 
 
+def backtick_resolves(text: str, path: Path, repo: Path = REPO) -> bool:
+    """Does the backtick-quoted path `text`, in markdown file `path`, resolve?
+
+    A bare path resolves if it exists relative to the repository root or to
+    the document. A path with a `#fragment` resolves only when the file is an
+    existing markdown file and the fragment is a non-empty heading or `<a id>`
+    anchor that check_fragment() confirms - never a line anchor, never an
+    empty fragment, never a non-markdown file.
+    """
+    if "#" not in text:
+        return (repo / text).exists() or (path.parent / text).exists()
+    bare, _, fragment = text.partition("#")
+    if not fragment or LINE_ANCHOR.fullmatch(fragment):
+        return False
+    for candidate in (repo / bare, path.parent / bare):
+        if candidate.is_file() and candidate.suffix == ".md":
+            return check_fragment(fragment, candidate)
+    return False
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--strict-backticks", action="store_true",
@@ -650,19 +668,7 @@ def main() -> int:
                     continue
                 if text in BACKTICK_ALLOWLIST:
                     continue
-                # `docs/decisions.md#adr-0016`: the file must exist and, for a
-                # markdown file, must define the anchor - stricter than the
-                # bare-path case, never looser.
-                bare, _, fragment = text.partition("#")
-                found = None
-                for candidate in (REPO / bare, path.parent / bare):
-                    if candidate.exists():
-                        found = candidate
-                        break
-                if found is not None and (
-                        not fragment or found.suffix != ".md"
-                        or LINE_ANCHOR.fullmatch(fragment)
-                        or check_fragment(fragment, found)):
+                if backtick_resolves(text, path):
                     continue
                 suspect.append(f"{rel}:{lineno}: `{text}`")
 
