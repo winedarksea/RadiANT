@@ -29,6 +29,11 @@ int hrm_ble_start(uint16_t devnum, uint32_t serial);
 /* From the node tick: the advertising watchdog. */
 void hrm_ble_tick(void);
 
+/* Off-body standby (CONFIG_HRM_OFF_BODY_STANDBY), from the node tick: stop
+ * advertising and disconnect every collector; and advertise again on wake. */
+void hrm_ble_standby_enter(void);
+void hrm_ble_standby_leave(void);
+
 /*
  * True while a phone is connected. CONFIG_HRM_SUPPRESS_ANT_WHEN_CONNECTED reads
  * this to suppress the ANT+ duplicate broadcast. Exposed rather than acted on
