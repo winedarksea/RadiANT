@@ -105,6 +105,11 @@ class GithubSlug(unittest.TestCase):
     def test_emoji_removed(self):
         self.check("Done ✅", "done-")
 
+    def test_only_decimal_and_letter_numbers_kept(self):
+        # No (other number) goes, as in github-slugger; Nd and Nl stay.
+        self.check("x² ½ ① 3", "x---3")
+        self.check("Ⅻ ٣", "ⅻ-٣")
+
 
 class Headings(unittest.TestCase):
 
@@ -121,7 +126,51 @@ class Headings(unittest.TestCase):
     def test_setext(self):
         lines = ["Title", "=====", "", "Sub", "line two", "---", "",
                  "---", "", "- item", "---", "| a |", "---"]
-        self.assertEqual(cl.headings(lines), ["Title", "Sub line two"])
+        self.assertEqual(cl.headings(lines), ["Title", "Sub\nline two"])
+
+    def test_multiline_setext_slug_drops_the_newline(self):
+        # GitHub renders the soft break as a newline; the slug deletes it.
+        self.assertEqual(cl.anchors_in(["Sub", "line two", "---"]),
+                         {"subline-two"})
+
+    def test_list_line_interrupts_paragraph(self):
+        # The list item ends the paragraph, so --- is a thematic break and
+        # there is no heading "text - item".
+        self.assertEqual(cl.headings(["text", "- item", "---"]), [])
+        self.assertEqual(cl.headings(["text", "# atx", "---"]), ["atx"])
+        # An ordered item other than 1 cannot interrupt: still one paragraph.
+        self.assertEqual(cl.headings(["text", "2. two", "---"]),
+                         ["text\n2. two"])
+
+    def test_thematic_break_ends_paragraph(self):
+        self.assertEqual(cl.headings(["text", "***", "==="]), [])
+
+    def test_blockquote_headings(self):
+        lines = ["> ### Quoted", ">> ## Nested", "> Para", "> ===",
+                 "> lazy", "continued", "---"]
+        self.assertEqual(cl.headings(lines), ["Quoted", "Nested", "Para"])
+
+    def test_blockquote_heading_advances_dedupe(self):
+        self.assertEqual(cl.anchors_in(["> ## Dup", "", "## Dup"]),
+                         {"dup", "dup-1"})
+
+    def test_fence_inside_blockquote(self):
+        lines = ["> ```", "> # code", "> ```", "> # Real"]
+        self.assertEqual(cl.headings(lines), ["Real"])
+
+    def test_list_item_heading(self):
+        self.assertEqual(cl.headings(["- ## In a list", "1. # Ordered"]),
+                         ["In a list", "Ordered"])
+
+    def test_html_comment_hides_headings(self):
+        lines = ["<!--", "# Hidden", "-->", "# Shown",
+                 "<!-- # inline --> text", "<!-- open", "## Also hidden",
+                 "close --> tail", "## After"]
+        self.assertEqual(cl.headings(lines), ["Shown", "After"])
+
+    def test_comment_marker_in_code_span_is_not_a_comment(self):
+        self.assertEqual(cl.headings(["Use `<!--` to open", "", "# Kept"]),
+                         ["Kept"])
 
     def test_fenced_code_ignored(self):
         lines = ["# Real", "```sh", "# comment", "```", "~~~~", "# x",
@@ -157,6 +206,37 @@ class Anchors(unittest.TestCase):
         lines = ['<a id="one"></a>', "text <a name='two'></a>",
                  '<span id="three">', "```", '<a id="fenced"></a>', "```"]
         self.assertEqual(cl.explicit_ids(lines), {"one", "two", "three"})
+
+    def test_ids_in_code_spans_and_comments_ignored(self):
+        lines = ['prose `<a id="fake"></a>` here', '<!-- <a id="gone"></a> -->',
+                 "<!--", '<a name="also-gone"></a>', "-->", '<a id="real"></a>']
+        self.assertEqual(cl.explicit_ids(lines), {"real"})
+
+
+class RenderedLines(unittest.TestCase):
+    """What check (a) scans for links: link syntax shown as text is skipped."""
+
+    def links(self, lines):
+        return [cl.MD_LINK.findall(line) for line in cl.rendered_lines(lines)]
+
+    def test_fenced_link_not_scanned(self):
+        lines = ["```md", "see [x](#nope)", "```", "[ok](#real)"]
+        self.assertEqual(self.links(lines), [[], [], [], ["#real"]])
+
+    def test_code_span_link_not_scanned(self):
+        self.assertEqual(self.links(["`[y](#nada)` but [z](a.md#b)"]),
+                         [["a.md#b"]])
+
+    def test_comment_link_not_scanned(self):
+        self.assertEqual(self.links(["<!-- [c](#gone) --> [d](#kept)"]),
+                         [["#kept"]])
+
+    def test_quoted_link_scanned(self):
+        self.assertEqual(self.links(["> [q](other.md#x)"]), [["other.md#x"]])
+
+    def test_one_entry_per_line(self):
+        lines = ["a", "```", "b", "```", "<!--", "c", "-->", "d"]
+        self.assertEqual(len(cl.rendered_lines(lines)), len(lines))
 
 
 class LinkProblem(unittest.TestCase):
