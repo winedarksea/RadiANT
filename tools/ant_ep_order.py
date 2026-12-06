@@ -56,6 +56,7 @@ from ant_wire import (  # noqa: E402
     MESG_REQUEST_ID,
     MESG_STARTUP_MESG_ID,
     MESG_SYSTEM_RESET_ID,
+    MAX_SIZE_VALUE,
     MSG_OVERHEAD,
     SYNC_TX,
     frame,
@@ -119,16 +120,25 @@ def read_frames(read_fn, deadline: float, want_id: int):
         while buf and buf[0] != SYNC_TX:
             del buf[0]
         if len(buf) >= 2:
+            # A LEN above MAX_SIZE_VALUE is a false SYNC: resync at once
+            # rather than wait for a body that never comes.
+            if buf[1] > MAX_SIZE_VALUE:
+                del buf[0]
+                continue
             total = buf[1] + MSG_OVERHEAD
             if len(buf) >= total:
                 candidate = bytes(buf[:total])
-                del buf[:total]
                 parsed = unframe(candidate)
-                if parsed is not None:
-                    got_id, payload = parsed
-                    if got_id == want_id:
-                        return payload
-                    print(f"    . unsolicited 0x{got_id:02X} {payload.hex()}")
+                if parsed is None:
+                    # Drop only the SYNC byte: a corrupted LEN can cover the
+                    # next real frame.
+                    del buf[0]
+                    continue
+                del buf[:total]
+                got_id, payload = parsed
+                if got_id == want_id:
+                    return payload
+                print(f"    . unsolicited 0x{got_id:02X} {payload.hex()}")
                 continue
         if time.monotonic() > deadline:
             return None
