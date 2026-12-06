@@ -109,8 +109,7 @@ ships the API (v1.2.0 does not), they were renamed to follow the rule above:
 The prefix is `radiant_ant_`, not `radiant_`, because `radiant_channel_*`
 already uses the bare prefix for the lower-level API. The sdk-ant shim still
 implements the same contract under the new names, and nothing in sdk-ant uses
-a `radiant_` or `RADIANT_` name. `scripts/migrate_radiant_names.py` does the
-rename for code that tracked master in between.
+a `radiant_` or `RADIANT_` name.
 
 **One collision removed as a side effect.** `apps/common/ant_radio_sdk_ant.c` is a
 translation unit holding all four sdk-ant headers at once, and the wire constants
