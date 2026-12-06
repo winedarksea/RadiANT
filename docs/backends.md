@@ -3,58 +3,47 @@
 Checked by: [`scripts/build_all.ps1`](../scripts/build_all.ps1), which asserts
 the link address and the compiled transport for every target in the matrix,
 plus `CONFIG_ANT_DONGLE_RADIO_<X>=y` in `.config` and a build with
-`ANT_MODULE_DIR` pointing at a path that does not exist. The backend seam has
-shipped — *Radio backends* and *HAL contract* below are the shipping
-behaviour, asserted like everything else on this page, per
-[ADR 0001](decisions.md#adr-0001),
-Resolved 2026-08-20.
+`ANT_MODULE_DIR` pointing at a path that does not exist. *Radio backends* and
+*HAL contract* below are the shipping behaviour, per
+[ADR 0001](decisions.md#adr-0001). Measurements and history behind this page are in
+[evidence/backends/history.md](evidence/backends/history.md).
 
 ## Status
 
-The shipping radio is `core`; `sdk_ant` survives only as an explicit
-`-DANT_RADIO=sdk_ant` A/B reference, built by hand and never by CI.
+The shipping radio is `core`; `sdk_ant` is an explicit `-DANT_RADIO=sdk_ant`
+A/B reference, built by hand and never by CI.
 
 The MPSL arbitration gate
 ([`radiant_radio_nrf_gate_mpsl.c`](../radiant/src/radiant_radio_nrf_gate_mpsl.c),
 `CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL`, off by default) receives beside a
 running SoftDevice Controller and beside an attached, transmitting OpenThread
-node. It shipped with a defect that made it fail its own cost gate by a
-**factor of thirty** (arbiter-only loss against the plan's 1.5 pp exit
-criterion); that defect is fixed and the gate now measures near-zero arbiter
-cost on its own.
+node:
 
-With Thread attached and transmitting, coexistence measures **0.09 % loss in
-the MED role and 0.30 % in SED, against 0.30 % for the same build with no
-second stack** — `[gates.coexistence]` PASSES in both roles. Gate design, the
-defect history and the final PASS table are in
-[`radiant-bridge.md` §7.4](radiant-bridge.md#74-the-coexistence-gate),
-specifically [§7.4.1](radiant-bridge.md#741-first-measurement-2026-08-13--the-gate-fails)
-and [§7.4.2](radiant-bridge.md#742-five-defects-in-series--and-the-gate-now-passes).
+- With no second stack, the arbiter's own cost is near zero, inside the 1.5 pp
+  exit criterion.
+- With Thread attached and transmitting, `[gates.coexistence]` passes in both
+  roles: **0.09 % loss as MED and 0.30 % as SED, against 0.30 % for the same
+  build with no second stack**.
+- The sweep-rate ratio under the gate with no second stack is 0.970 against a
+  0.5 floor. With a second stack transmitting it has not been measured.
 
-The sweep-rate cost under the gate with no second stack is measured at 0.970
-against a 0.5 floor. The same ratio with a second stack actually transmitting
-is not yet measurable — see `radiant-bridge.md` §7.4.3.
+The gate design and the measurements are in
+[`radiant-bridge.md` §7.4](radiant-bridge.md#74-the-coexistence-gate).
 
 ---
 
 ## Radio backends: `sdk_ant` | `core` | `stub`
 
-The shipping radio is `core` — the clean-room stack in `radiant/`. It has been
-since 2026-08-20, when the Tier 3 Zwift acceptance passed and release artifacts
-moved off the proprietary backend
-([ADR 0001](decisions.md#adr-0001)). No secret
-and no private checkout is needed to build or publish any image in this
-repository.
+The shipping radio is `core` — the clean-room stack in `radiant/`
+([ADR 0001](decisions.md#adr-0001)). No secret and no private checkout is
+needed to build or publish any image in this repository. `sdk_ant`, Nordic's
+prebuilt `libant.a` from a private, non-redistributable repository, is the A/B
+comparison reference and is selected only by an explicit
+`-DANT_RADIO=sdk_ant`; it is built by hand on a bench, never by CI, and it
+writes nothing to `dist\`.
 
-That is the end of a specific failure mode this section used to describe: the
-radio *was* Nordic's prebuilt `libant.a`, from a private, non-redistributable
-repository, and the root `CMakeLists.txt` hard-failed without its headers — so
-losing access to that repository meant nothing built, not even the radio-stub
-build. `sdk_ant` survives as the A/B comparison reference and is selected only
-by an explicit `-DANT_RADIO=sdk_ant`; it is built by hand on a bench, never by
-CI, and it writes nothing to `dist\`.
-
-The seam below is what removed that, and it mirrors the transport pattern in
+The seam below is what keeps the build independent of that repository, and it
+mirrors the transport pattern in
 [`apps/common/ant_transport.h`](../apps/common/ant_transport.h) exactly, because that pattern
 already works and is already asserted in CI.
 
@@ -78,7 +67,7 @@ ant_radio_sdk_ant.c   ant_radio_stub.c    radiant/   (clean-room stack)
 |---|---|---|
 | `sdk_ant` | ~50 one-line forwarders onto `libant.a`, plus a `BUILD_ASSERT` block comparing every `RADIANT_WIRE_*` constant against its `MESG_*` counterpart | **The A/B comparison reference, and nothing else** — not shipped, not built by CI, and reached only by an explicit `-DANT_RADIO=sdk_ant`. See [`sdk-ant-contract.md`](sdk-ant-contract.md) |
 | `core` | The clean-room rebuild in `radiant/` | **The shipping radio** and the release default ([ADR 0001](decisions.md#adr-0001); the switchover record is [evidence/adr/0001.md](evidence/adr/0001.md#switchover-2026-08-20)). Builds with zero sdk-ant present, and is a superset — 32 channels, background scan, the RadiANT extensions |
-| `stub` | A no-op radio, [`apps/common/ant_radio_stub.c`](../apps/common/ant_radio_stub.c) — the rename of the old `src/ant_stub.c` | The cheapest proof the seam holds. Builds in seconds, and is the only configuration today that runs with no sdk-ant at all |
+| `stub` | A no-op radio, [`apps/common/ant_radio_stub.c`](../apps/common/ant_radio_stub.c) | The cheapest proof the seam holds. Builds in seconds, against any NCS, with no radio stack at all |
 
 **The prefixes are load-bearing, not cosmetic.** sdk-ant's error macros are
 computed expressions (`NRF_ANT_ERROR_OFFSET + INVALID_MESSAGE`), not literals,
@@ -92,10 +81,10 @@ of Garmin's API names, which matters for the clean-room narrative.
 file stops compiling; if a constant drifts the assert fires. Both checks exist
 only where sdk-ant is present — exactly where they can be checked. That is why
 keeping the sdk-ant backend is worth more than a fallback would be, and it is
-the reason the backend survived the 2026-08-20 switchover that took it out of
-CI and out of every released image. **Nothing runs those asserts automatically
-any more**: they fire when somebody builds `-Backend sdk_ant` on a bench, which
-is the cost of having no private repository in CI.
+why the backend is kept although it is out of CI and out of every released
+image. **Nothing runs those asserts automatically**: they fire when somebody
+builds `-Backend sdk_ant` on a bench, which is the cost of having no private
+repository in CI.
 
 ### CMake decides, Kconfig mirrors
 
@@ -105,11 +94,11 @@ Kconfig gets sourced. The choice has to be made one level up:
 
 - an `ANT_RADIO` cache variable (`sdk_ant` | `core` | `stub`), **defaulting to
   `core` unconditionally**, with `ANT_MODULE_DIR` defaulting to
-  `$ENV{SDK_ANT_DIR}`. It used to default to `sdk_ant` whenever
-  `ANT_MODULE_DIR` resolved, which made the radio a property of the *machine*
-  rather than of the build: on any bench with the private checkout in place, a
-  bare `west build` produced a proprietary image and the only evidence was one
-  `STATUS` line. The two images enumerate identically. `sdk_ant` now has to be
+  `$ENV{SDK_ANT_DIR}`. The default does not follow whether `ANT_MODULE_DIR`
+  resolves: that would make the radio a property of the *machine* rather than
+  of the build, so that on any bench with the private checkout in place a bare
+  `west build` would produce a proprietary image with one `STATUS` line as the
+  only evidence. The two images enumerate identically. `sdk_ant` has to be
   asked for by name;
 - CMake writes a generated `.conf` fragment setting `CONFIG_ANT_DONGLE_RADIO_*`,
   so `.config` records the backend and CI can assert it;
@@ -145,19 +134,15 @@ seam exists to make.
 
 ## Inside `radiant`: one nRF backend, two gates
 
-**This section used to describe two backends and it now describes one backend
-with a seam in it.** The change is recorded rather than edited away, because the
-reason for it is the more useful half.
+**There is one nRF backend with a seam in it, not two backends.** A direct
+backend and an MPSL backend as two implementations of `radiant_radio_hal.h`
+would not really be two implementations: the 2800 lines that turn a
+`struct radiant_rx_req` into RADIO registers, a TIMER compare and two (D)PPI
+connections are *identical* under both, and exactly one thing differs —
+whether the radio is ours whenever we want it.
 
-The original plan was `radiant_radio_nrf.c` and `radiant_radio_nrf_mpsl.c` as
-two implementations of `radiant_radio_hal.h`, selected by Kconfig. Writing the
-second one made it clear that they would not have been two implementations: the
-2800 lines that turn a `struct radiant_rx_req` into RADIO registers, a TIMER
-compare and two (D)PPI connections are *identical* under both, and exactly one
-thing differs — whether the radio is ours whenever we want it.
-
-And the refactor that would have split them **cannot be verified by this
-project's own gate.** `radiant_radio_hal.h` states at length that a `t_sync`
+And a refactor that split them **cannot be verified by this project's own
+gate.** `radiant_radio_hal.h` states at length that a `t_sync`
 calibration error moves RX yield "by a few tenths of a percent, at the same
 order as the bench's characterised ~0.4 % collision floor, which is precisely
 the range in which a real regression is easiest to mistake for noise". An A/B
@@ -181,7 +166,7 @@ scheduler is wrong" and "the grant didn't arrive". Prove the core against
 peripherals you fully control, *then* put it under timeslots — at which point
 any regression is unambiguously the timeslot layer.
 
-`BUILD_ASSERT(!IS_ENABLED(CONFIG_BT))` is now conditional on the gate rather
+`BUILD_ASSERT(!IS_ENABLED(CONFIG_BT))` is conditional on the gate rather
 than absolute, and the point of it is unchanged: on the direct gate, choosing
 the wrong configuration for a build that also wants Bluetooth is loud at compile
 time rather than silent on the air. That is the only failure mode that matters
@@ -219,7 +204,7 @@ Anything built on `radiant` as a *node* — `sim/`, a CdA sensor, a telemetry
 node — is where coexistence is the whole point. That is why the timeslot gate is
 a later phase than the dongle, and why the dongle is not held up waiting for it.
 
-**The asymmetry has since acquired an exception**, and it is worth stating
+**The asymmetry has one exception**, and it is worth stating
 because it is what makes the arbiter a dongle problem after all: a combined USB
 + Thread/Matter dongle serves Zwift over USB *and* drives a fan over Matter. The
 dongle still does not want BLE — it wants 802.15.4 — but it wants the same
@@ -232,14 +217,12 @@ than +0.5 pp against the same board running ANT alone. That single number is
 the whole acceptance test, and it is cheap to run. See
 [`testing.md`](testing.md) for how to read it.
 
-**That number now has somewhere to live.** It had none: `tools/ab_gates.toml`
-had no coexistence entry at all, and its `[gates.loss_exact]` requires
-`max_delta_pp = 0.2` — a *tighter* bar than the +0.5 pp stated here, which reads
-as though this paragraph had been superseded. It has not; the two measure
-different things. `loss_exact` compares two **backends** with nothing else on the
-radio; coexistence compares the **same** backend with the second stack on
-against off. Both exist in `ab_gates.toml` now, as `[gates.loss_exact]` and
-`[gates.coexistence]`, and both must pass on a combined build.
+**That number lives in `tools/ab_gates.toml` as `[gates.coexistence]`.** The
+same file's `[gates.loss_exact]` requires `max_delta_pp = 0.2`, a *tighter* bar
+than the +0.5 pp stated here, and neither supersedes the other: they measure
+different things. `loss_exact` compares two **backends** with nothing else on
+the radio; coexistence compares the **same** backend with the second stack on
+against off. Both must pass on a combined build.
 
 Three further things belong to that block rather than to this paragraph, and
 they are stated there: the arbiter's own cost with no second stack attached
@@ -252,9 +235,10 @@ compared against a Thread-on run and produce a figure for neither.
 gate**, and for the identical reason: the 802.15.4 driver takes the RADIO
 through MPSL, so a build with Thread on and the direct gate selected has two
 owners and loses packets silently. `radiant/Kconfig`'s `depends on !BT ||
-RADIANT_BACKEND_NRF_GATE_MPSL` is the pattern; the OpenThread half lands
-with the Thread branch, because until then there is nothing in-tree that can
-turn it on.
+RADIANT_BACKEND_NRF_GATE_MPSL` covers Bluetooth. The OpenThread half is a
+`BUILD_ASSERT` in `radiant_radio_nrf.c`: with `CONFIG_NET_L2_OPENTHREAD` on and
+the MPSL gate off the build fails, because the 802.15.4 driver claims
+`PUBLISH_ADDRESS` and `SUBSCRIBE_RXEN` at its init and never releases them.
 
 ### Booking under MPSL
 
@@ -507,9 +491,10 @@ or writing one.
 backend decides *how*: which peripheral, which registers, which DMA, which
 interrupt. The header is the whole of the boundary between them, and it is
 written so that a second backend on a completely different vendor's radio is an
-addition rather than a redesign. Two are planned on nRF (direct-peripheral and
-MPSL-timeslot) and one on EFR32/RAIL; a fourth, `radiant/tests/fake_radio.c`,
-is what lets six core modules be developed in parallel with no hardware.
+addition rather than a redesign. Two exist (nRF, with its direct and MPSL
+gates, and CC13x2/CC26x2), one is accommodated but not built (EFR32/RAIL), and
+`radiant/tests/fake_radio.c` is what lets the core modules be tested with no
+hardware.
 
 ### Six rules
 
@@ -539,12 +524,10 @@ has been designed out.
    set at run time; a backend therefore advertises the PHYs it was built with
    and rejects any other. Adding the long-range coded axis
    ([ADR 0007](decisions.md#adr-0007)) grew that list and nothing
-   else — which is the claim this rule was written to make, now tested rather
-   than predicted. **"Built with" is now literal on nRF**: the coded PHY is in
-   the list only when `CONFIG_RADIANT_PHY_LR_CODED=y`, which is `default n`, so
-   a stock ANT+ image advertises one PHY. It used to be in every nRF build's
-   list whether or not anything asked for it, and the arm lead came with it —
-   see the `min_arm_lead_us` row below.
+   else. **"Built with" is literal on nRF**: the coded PHY is in the list only
+   when `CONFIG_RADIANT_PHY_LR_CODED=y`, which is `default n`, so a stock ANT+
+   image advertises one PHY and does not pay the coded PHY's arm lead — see the
+   `min_arm_lead_us` row below.
 6. **Radio configuration is per-operation, never global state.** Every arm call
    carries its own `struct radiant_pkt_format`. The reason is concrete rather than
    aesthetic: tracking/TX and wildcard search need genuinely different packet
@@ -554,10 +537,9 @@ has been designed out.
    its first line, and it would have been discovered on the bench rather than
    here.**
 
-   This used to be argued from a length field: three bytes ahead of byte 3, and
-   the nRF's fixed `S0|LENGTH|S1` layout cannot place a length field there. That
-   is true of the nRF and it is not the reason, because **there is no length
-   field**. Byte 3 is a control byte of six independent flags whose low bits
+   The difference is not a length field. The nRF's fixed `S0|LENGTH|S1` layout
+   could not place one three bytes ahead of byte 3, but that is not the reason,
+   because **there is no length field**. Byte 3 is a control byte of six independent flags whose low bits
    read 10 on a broadcast and 2 on an in-slot frame, both carrying eight payload
    bytes (`docs/evidence/spike-b-results.md`). Both ANT configurations are
    static-length; they differ in address length and body length, and that is the
@@ -574,10 +556,10 @@ name, and there is no `#ifdef` on a part number anywhere above the HAL.
 The **CC13x2/CC26x2** column is the first one filled in from a backend that
 exists and has run on hardware rather than from a datasheet
 ([`radiant_radio_cc26xx.c`](../radiant/src/radiant_radio_cc26xx.c)).
-Measured against the nRF backend in one A/B/A sitting on 2026-08-13: **3.74 %
-packet loss against 0.14 %**, and **better** slot timing (0.0093 ms off-grid by
-the radio's own clock against 0.0120 ms). See
-[ADR 0014](decisions.md#adr-0014).
+Measured against the nRF backend in one A/B/A sitting: **3.74 % packet loss
+against 0.14 %**, and **better** slot timing (0.0093 ms off-grid by the radio's
+own clock against 0.0120 ms). See [ADR 0014](decisions.md#adr-0014) and
+[the sitting](evidence/adr/0014.md#the-aba-sitting-2026-08-13).
 
 | Field | What it says | nRF | CC13x2 / CC26x2 | EFR32 / RAIL |
 |---|---|---|---|---|
@@ -597,8 +579,8 @@ the radio's own clock against 0.0120 ms). See
 | `crc_in_hw` | Is the CRC computed by hardware? | true | **false** — the sync-word matcher eats the address bytes before the CRC engine sees them, and ANT's CRC covers them. Software CRC instead, which is what keeps `crc_rx` available and `radiant_crc_repair.c` usable | conditional — see below |
 | `tx_power_min_dbm`, `tx_power_max_dbm` | Inclusive dBm range, for clamping and for the bench sweep's bounds | — | **−20 … +5**: `apply_power()` + `radiant_cc26xx_txp[]` (provenance: Zephyr's in-tree `ieee802154_cc13xx_cc26xx.c`, not SmartRF Studio), called from the TX arm path, so every transmit honours `req->power` ([ADR 0014](decisions.md#adr-0014); the record is [evidence/adr/0014.md](evidence/adr/0014.md)) | — |
 
-**`min_filter_hamming_bits` is new, and it is new because this part made the
-core deaf.** The nRF matches addresses with a comparator; the CC26x2 matches
+**`min_filter_hamming_bits` exists because a correlator can make the core
+deaf.** The nRF matches addresses with a comparator; the CC26x2 matches
 them with a *correlator*, which scores a sliding window against a template and
 fires above a threshold. Give it two templates one bit apart and every arriving
 frame scores nearly equally against both — and the part resolves that by firing
@@ -610,22 +592,23 @@ controlled distance away, out of ~30 frames each point could have received:
 |---|---|---|---|---|---|
 | frames | **0** | 3 | 18 | 20 | 21–24 |
 
-`radiant_search.c` put `devnum_lo` `2k` and `2k+1` in set `k` — consecutive
-integers, one bit apart, for all 128 sets. Free on the nRF, total deafness
-here, and it produced no error at any layer: the window armed, the receiver
-ran, the command reported an ordinary timeout, and the scheduler re-armed
-forever. The core now spreads each set's pair to `k` and `k ^ 0xFF` when a
-backend asks for distance, which is 8 bits apart, is an involution so the 128
-sets still partition all 256 values exactly once, and keeps "which set holds
-device X" arithmetic rather than a table.
+Pairing `devnum_lo` `2k` and `2k+1` in set `k` — consecutive integers, one bit
+apart — is free on the nRF and total deafness here, and it produces no error at
+any layer: the window arms, the receiver runs, the command reports an ordinary
+timeout, and the scheduler re-arms forever. So when a backend asks for
+distance, `radiant_search.c` spreads each set's pair to `k` and `k ^ 0xFF`,
+which is 8 bits apart, is an involution so the 128 sets still partition all 256
+values exactly once, and keeps "which set holds device X" arithmetic rather
+than a table.
 
-The same defect has an extreme: a *tracked* window has one filter, and the
-backend originally aliased `syncWord1 = syncWord0` on the reasoning that the
-same word cannot match anything the window did not ask for. That is reasoning
-about a comparator. Two identical templates are zero bits apart, and it cost
-454 `EVENT_RX_FAIL` against one packet received.
+The extreme is a *tracked* window with one filter. Setting
+`syncWord1 = syncWord0` there, on the reasoning that the same word cannot match
+anything the window did not ask for, is reasoning about a comparator: two
+identical templates are zero bits apart, and that configuration measured 454
+`EVENT_RX_FAIL` against one packet received. A one-group window sets
+`syncWord1 = 0` instead, which turns the second correlator off.
 
-The tracked merge honours the field too (scheduler rule 6, 2026-11-16).
+The tracked merge honours the field too (scheduler rule 6).
 `arm_rx_window()` will not put two filters in one window when their
 hardware-matched bytes are 1 to `min_filter_hamming_bits - 1` bits apart. The
 member gets its own window, or is reported MISSED, rather than leaving both
@@ -639,31 +622,34 @@ address bytes the hardware matches:
   `A6 C5` on every ANT+ channel, so ANT+-only tracking never meets the rule.
   It binds only on two networks whose addresses are 1-3 bits apart.
 - **`ti_long_match.conf` (3 bytes, `A6 C5 devlo`).** For any `devnum_lo`, 92
-  of the 256 possible partners (36 %) are 1-3 bits away. Those pairs no longer
+  of the 256 possible partners (36 %) are 1-3 bits away. Those pairs do not
   share a window.
 
-`max_filters` is the one to read twice. There is no wildcard field in
-`struct radiant_rx_filter`, because no planned backend can express "any device
-number": the shortest on-air address the nRF RADIO will match is 3 bytes, so
-the third matched byte is unavoidably `devnum_lo`. Wildcard search is therefore
-**core-level policy driven by the capability query** — at `max_filters == 8`,
-`radiant_search.c` enumerates eight concrete addresses per window and sweeps
-**32 sets** to cover all 256 values of that byte; at `max_filters == 2` the same
-policy code produces **128 sets**, or picks a different strategy, with no HAL
-change. Keeping the sweep in the core is also what keeps it *shared*: one sweep
-serves every channel in SEARCHING at once, where a per-backend sweep would make
-eight simultaneous searches take ~64 s instead of ~8 s.
+`max_filters` is the one to read twice. Wildcard search is **core-level policy
+driven by the capability query**, and how it covers the 256 values of
+`devnum_lo` depends on whether the backend can leave that byte to software:
 
-Since [ADR 0022](decisions.md#adr-0022)
-a backend can say otherwise: `radiant_rx_filter.wild_last` and
-`caps.filter_wildcard_dev` let one window match every device number, and the
-sweep is then one set. Both nRF (1 set instead of 32) and cc26xx (2 hardware
-bytes, so 1 set instead of 128) do so by default under
-`CONFIG_RADIANT_SEARCH_SHORT_MATCH`; `long_match.conf` / `ti_long_match.conf`
-turn it off.
+- **Short match (the default, [ADR 0022](decisions.md#adr-0022)).** The nRF
+  RADIO matches as few as 2 address bytes in hardware: `BALEN` 1 plus the
+  prefix byte. Under `CONFIG_RADIANT_SEARCH_SHORT_MATCH` a search window
+  matches `[A6 C5]` and receives `devnum_lo` as the first payload byte
+  (`radiant_addr_split_rx_hw_len()`); the cc26xx does the same with a 16-bit
+  sync word. The backend sets `caps.filter_wildcard_dev`, a
+  `radiant_rx_filter.wild_last` filter accepts any last byte, and the sweep is
+  one set on both radios.
+- **Long match** (`long_match.conf` / `ti_long_match.conf`). The hardware
+  matches the 3-byte address `[A6 C5 devnum_lo]`, so `devnum_lo` is part of
+  the match. At `max_filters == 8`, `radiant_search.c` enumerates eight
+  concrete addresses per window and sweeps **32 sets** to cover all 256
+  values; at `max_filters == 2` the same policy code produces **128 sets**,
+  with no HAL change.
 
-**`max_addr_groups` is the one that was missing, and its absence was a live
-bug.** The nRF's eight logical addresses are not eight independent addresses:
+Keeping the sweep in the core is also what keeps it *shared*: one sweep serves
+every channel in SEARCHING at once, where a per-backend sweep would make eight
+simultaneous long-match searches take ~64 s instead of ~8 s.
+
+**`max_addr_groups` bounds tracked merging.** The nRF's eight logical
+addresses are not eight independent addresses:
 logical 0 is `BASE0 + AP0` and logical 1..7 are `BASE1 + AP1..AP7`, so a window
 expresses at most **two distinct bases**. That falls out exactly right for
 search and exactly wrong for tracking:
@@ -674,16 +660,15 @@ search and exactly wrong for tracking:
 | Tracking, 5-byte | `[A6 C5 dnl dnh dtype]` | `[A6 C5 dnl dnh]` — carries the device number | `dtype` | **2** |
 
 So two tracked channels share a window only if they have the same device
-number, which is to say never. Until this field existed, `radiant_sched.c` read
-`max_filters` for both cases, built merged tracking windows of eight, and the
-backend refused every one with `RADIANT_RADIO_ENOTSUP` — a refusal that was then
-charged to whichever channel happened to be leading the merge. On a bench that
-reads as one healthy sensor failing at random.
+number, which is to say never. A scheduler that read `max_filters` for both
+cases would build merged tracking windows of eight, the backend would refuse
+every one with `RADIANT_RADIO_ENOTSUP`, and the refusal would be charged to
+whichever channel led the merge. On a bench that reads as one healthy sensor
+failing at random.
 
-`radiant/tests/fake_radio.c` models the constraint too, and that is the
-part that keeps it fixed: the preset used to advertise eight filters with no
-base model at all, which is precisely why CI could not see any of this. **A mock
-more capable than the hardware certifies the bug it was written to catch.**
+`radiant/tests/fake_radio.c` models the base constraint too, which is what lets
+CI see this class of fault. **A mock more capable than the hardware certifies
+the bug it was written to catch.**
 
 ADR 0005's "32 sensors do not cost 32 windows" survives, with a corrected
 number: sixteen windows rather than four. Merging still halves the cost; it does
@@ -707,15 +692,15 @@ The reach is the arm lead because **`min_arm_lead_us` is an exclusion radius**.
 be armed in sequence — merging is the only way to hear both, which is exactly
 when the rule must say yes.
 
-**It used to require literal overlap**, which reached only twice the tracked
-guard (`radiant_channel_guard_us()`, 100 µs once locked) — about 200 µs.
-Everything between that and the advertised lead was a **bad band**: two tracked
+**Literal overlap is not enough.** It reaches only twice the tracked guard
+(`radiant_channel_guard_us()`, 100 µs once locked) — about 200 µs. Everything
+between that and the advertised lead would be a **bad band**: two tracked
 channels landing there could neither merge nor be armed in sequence, so the
-later one was dropped deterministically every period until the two masters'
-crystals drifted apart. It is invisible at one channel, which is why every loss
-figure on this page and in `testing.md` missed it. Cost: about 0.96 % of slots
-per channel at eight tracked sensors, against the corroborating three-channel
-record of 0.43 / 1.24 / 0.41 % versus 0.139 % for one.
+later one would be dropped deterministically every period until the two
+masters' crystals drifted apart. It is invisible at one channel. With an
+overlap rule it cost about 0.96 % of slots per channel at eight tracked
+sensors, against a corroborating three-channel record of 0.43 / 1.24 / 0.41 %
+versus 0.139 % for one ([evidence](evidence/adr/0016.md)).
 
 The band is `max(0, L − 2G)` wide for an advertised lead `L` and a locked
 guard `G` of 100 µs: zero on nRF54L15 (168 µs), 128 µs on nRF52840 (328 µs),
@@ -723,7 +708,7 @@ and 256 / 416 µs on the same parts with `CONFIG_RADIANT_PHY_LR_CODED=y`
 (456 / 616 µs). Lowering the lead only narrows the band; tying the reach to the
 lead removes it on every part.
 
-What it costs now: the merged window spans the dead gap between the pair rather
+What it costs: the merged window spans the dead gap between the pair rather
 than only their overlap, so up to `arm_lead` of extra receive per merged pair
 per period — about 0.07 % duty at 4 Hz, receive current, no airtime. Rule 4
 (`RADIANT_SCHED_MERGE_SPAN_MAX_US`, 2000 µs) is unchanged and still bounds the
@@ -741,8 +726,8 @@ would leave it unhearable, so neither channel loses two contended slots in a
 row. The scheduler's own drops (`DONE_MISSED`, `DONE_ABORTED`) reach the host as
 `EVENT_CHANNEL_COLLISION`, are charged like a denial and never count toward
 `RX_FAIL_GO_TO_SEARCH`. A tracked window the arbiter refused (`DONE_DENIED`,
-another radio stack took the slot) is reported the same way since 2026-11-21
-(ADR 0024 amendment), still never as `RX_FAIL`; a denied master transmit stays
+another radio stack took the slot) is reported the same way, never as
+`RX_FAIL`; a denied master transmit stays
 silent. Rule 4 caps the union only past the leader's open, so
 when alternation makes the later channel the leader, the earlier one still
 merges in behind it and both are heard. 0xF7 page 11 counts `slots_collided` and
@@ -787,70 +772,48 @@ The airtime half is derivable from the format and the scheduler computes it
 (`radiant_frame_tail_us()`). Anything a backend holds *beyond* the frame is
 `caps.rx_close_hold_us`, and the CC26x2 declares 508 µs of it.
 
-### CC26x2 measured timing and the burst-retry deadline (2026-11-12)
+### Reading arm leads, and the CC26x2 burst-retry reserve
 
-How the numbers below were taken, for any backend: build with
-`CONFIG_RADIANT_DIAG_COUNTERS` (on a dongle, `CONFIG_ANT_DONGLE_DIAG`) and read
-the 0xF7 pages with `tools/ant_diag.py` before and after a workload ([ADR
-0023](decisions.md#adr-0023)). Page 4's `min_lead_us` is the
-smallest `at - now` any arm call reached the backend with. Page 2's
-`tx_margin_min_us` is the smallest `t_start - earliest` `pass_step()` saw for
-a transmit slot: negative means a transmit it reported MISSED, and by how
-much. The nRF backend's 168/328 µs leads are measured a different way
-(component sums, see the caps table) and have not been read through 0xF7 yet.
+How to measure a backend's leads: build with `CONFIG_RADIANT_DIAG_COUNTERS`
+(on a dongle, `CONFIG_ANT_DONGLE_DIAG`) and read the 0xF7 pages with
+`tools/ant_diag.py` before and after a workload ([ADR
+0023](decisions.md#adr-0023)). Page 4's `min_lead_us` is the smallest
+`at - now` any arm call reached the backend with. Page 2's `tx_margin_min_us`
+is the smallest `t_start - earliest` `pass_step()` saw for a transmit slot:
+negative means a transmit it reported MISSED, and by how much. The nRF
+backend's 168/328 µs leads are component sums (see the caps table) and have not
+been read through 0xF7.
 
-On the LaunchXL (non-coex, short match, `archive/benchmarks/2026-11-12-ti-
-findings/`):
+A master burst on the CC26x2 needs two things from the core and the backend,
+because either alone does nothing:
 
-- `min_lead_us` was 955-1015 µs across every workload. No arm reached the
-  backend inside the 600 µs `MIN_ARM_LEAD_US`.
-- A host burst block reaches the engine 520-544 µs after the acknowledgement
-  that asked for it (page 2 turnaround, 1600 continuations). It was never late.
-- Every failed master burst against a Garmin slave was a transmit
-  `pass_step()` reported MISSED, worst margin -21 to -27 µs, on both the
-  host-block and the in-block (callback) path.
-
-**Why -21 µs: most likely the retry deadline.** A burst packet whose acknowledgement is
-missed is resent at data t_sync + REPLY_US + NEXT_PACKET_US = +3110 µs
-(`retry_packet()`). The acknowledgement window closes at +1810, but the CC26x2
-keeps listening `rx_close_hold_us` (508 µs) past that, so the TIMEOUT terminal
-the retry is armed from arrives at about +2300 plus callback latency. That
-leaves roughly 600 µs before +3110, the same as `MIN_ARM_LEAD_US`, so the retry
-lands either side of the budget, and when it misses the transfer fails with no
-second chance. The nRF (168-328 µs lead, no close hold) has a millisecond of
-room at the same point. So on this radio a burst's failure rate tracks the
-room's acknowledgement-miss rate, where the nRF's retries absorb it. This is
-inferred, not counted: the margin is nearly constant (-21 to -27 µs over three
-images and four runs), which fits this fixed path and not callback jitter, but
-no counter yet separates an expired retry from an expired first attempt.
-
-**Fixed the same day (e042a10).** Two parts, because either alone does
-nothing:
-
-- The acknowledgement window now reserves `NEXT_PACKET_US` (1550 µs) past
-  its close (`arm_ack_window()`), which covers the retry and the next packet.
-  Before, it reserved nothing, so `in_reserve()` was false for both and they
-  were always budgeted the fresh-arm lead, whatever the caps said. Since
-  2026-11-14 a one-packet transfer's window (acknowledged data) reserves
-  nothing again: it has no next packet and is never retried, and under coex
-  the reserve extends the RF core's `endTime`, holding the other client's air.
-- The non-coex cc26xx declares `min_arm_lead_in_grant_us` = 400 µs
+- **The acknowledgement window reserves the air that follows it.** A burst
+  packet whose acknowledgement is missed is resent at data
+  t_sync + REPLY_US + NEXT_PACKET_US (`retry_packet()`), and the next packet
+  goes at the same instant. `arm_ack_window()` reserves `NEXT_PACKET_US`
+  (1550 µs) past the window's close (`follow_on_us`), so both are budgeted the
+  in-grant lead rather than a fresh arm's. A one-packet transfer (acknowledged
+  data) has no next packet and is never retried, so it reserves nothing: under
+  coex the reserve extends the RF core's `endTime` and holds the other
+  client's air.
+- **The non-coex cc26xx declares `min_arm_lead_in_grant_us` = 400 µs**
   (`IN_GRANT_LEAD_US`, between the 150 µs `ARM_FLOOR_US` and the 600 µs
   `MIN_ARM_LEAD_US`). The RF core is awake and nothing arbitrates, so a
-  callback arm into reserved air doesn't owe the cold-arm cost.
+  callback arm into reserved air does not owe the cold-arm cost.
 
-Alternating A/B against a Garmin slave
-(`archive/benchmarks/2026-11-12-ti-lead/`): expired transmits 10 → 0, failed
-bursts 11/450 → 7/450 (same sign in all three pairs), worst margin -25 µs →
-+188 µs. Tracked loss did not regress, and an nRF master's bursts were 18/300
-either way. The bursts that still fail are five unanswered retries, the same
-class and rate as an nRF master in the same room. Lowering `MIN_ARM_LEAD_US`
-itself remains a separate option, set from the measured `min_lead_us` above.
+Without the reserve, the CC26x2's 508 µs `rx_close_hold_us` puts the TIMEOUT
+terminal the retry is armed from about 600 µs before the retry instant, the
+same as `MIN_ARM_LEAD_US`, so the retry lands either side of the budget and the
+transfer fails with no second chance. The nRF (168-328 µs lead, no close hold)
+has a millisecond of room at the same point. The bursts that still fail against
+a Garmin slave are unanswered retries, at the same class and rate as an nRF
+master in the same room. The measurements are in
+[evidence/backends/cc26x2-timing-2026-11-12.md](evidence/backends/cc26x2-timing-2026-11-12.md).
 
 Under `CONFIG_RADIANT_BACKEND_CC26XX_COEX` the lead is ~1414 µs, so neither a
 chained packet (ack + 1550) nor its retry can ever be armed in time from the
-callback: master bursts cannot chain under coex at all. There is no 802.15.4
-peer on this bench to measure what that costs a real coexisting build.
+callback: master bursts cannot chain under coex at all. What that costs a real
+coexisting build has not been measured against an 802.15.4 peer.
 
 ### TI coexistence
 
@@ -1093,7 +1056,7 @@ view: the 32-bit `RAIL_Time_t` wrap, the two-sync-word `max_filters` limit that
 turns the 32-set sweep into 128 without touching the core, and the CRC folding
 that decides whether hardware CRC is usable at all.
 
-**Three of those six were since tested for real, on different silicon.** The
+**Three of those six are tested for real, on different silicon.** The
 CC13x2/CC26x2 backend is built, runs, and reaches all three: its timer is a
 32-bit RAT that wraps every 1073 s, it has exactly two sync words and does
 sweep 128 sets, and its CRC engine cannot express ANT's so the CRC is folded
@@ -1106,50 +1069,52 @@ RAIL matches sync words with a correlator too, and
 `caps.min_filter_hamming_bits` is currently 0 in the RAIL column because it is
 *unmeasured*, not because it is known to be unconstrained.
 
-**It is not built in the first pass, and the reason it is not chosen yet is a
-number that has not been measured.** Silicon Labs' ~-105 dBm sensitivity figure
+**It is not built, and the reason it is not chosen is a number that has not
+been measured.** Silicon Labs' ~-105 dBm sensitivity figure
 for the xG24 is quoted for **BLE 1M** — 1 Mbps at 250 kHz deviation. ANT is
 1 Mbps at ~170 kHz deviation, a different RX filter bandwidth, so the number
-does not transfer. Spike C derives the achievable figure for an ANT-compatible
-PHY from the Radio Configurator and confirms it on the bench, against the
-nRF52840, on the same attenuated link used for the Phase 4 baseline — same
-method, same transmitter, two receivers. The result, a dBm or
-attenuation-equivalent figure for the ANT PHY on both parts, is written into
-this document. Committing to EFR32 on a sensitivity argument before that is
+does not transfer. The planned Spike C derives the achievable figure for an
+ANT-compatible PHY from the Radio Configurator and confirms it on the bench,
+against the nRF52840, on the same attenuated link used for the Phase 4
+baseline — same method, same transmitter, two receivers — and its result, a dBm
+or attenuation-equivalent figure for the ANT PHY on both parts, belongs in this
+document. Committing to EFR32 on a sensitivity argument before that is
 exactly the kind of assumption that costs months if the real gain is 6 dB
 rather than 10.
 
 Nothing in `radiant` waits on it.
 
-## Backends that were rejected
+## Backends not pursued
 
-| Candidate | Why not |
-|---|---|
-| **nRF24L01+** | Not selected — though the frame mapping onto ShockBurst is what validates the whole design (the nRF24AP2 was an ANT MCU bonded to an nRF24L01+ core), and the HAL would not preclude one |
-| **SX1280** (2.4 GHz LoRa) | It *can* do ANT's PHY, but its CRC engine covers payload only while ANT's CRC includes the network address, so it needs software CRC — and it lands near −93 dBm, worse than the nRF52840 already in hand, while the CSS long-range mode that makes LoRa interesting is unusable for ANT. A two-radio gateway (ANT on 2.4 GHz, LoRa sub-GHz backhaul) is an *application* of the telemetry envelope, not a backend |
-| **nRF5340** | Dropped from v1 **for `sdk-ant`**, and that is now the *only* sense in which it is rejected — `radiant` **runs on it**, on the network core, verified on air. See the note below. sdk-ant needs a whole RPC subsystem for the cross-core RADIO, which is why `apps/common/ant_serial_bridge.c` branches on `CONFIG_ANT_NP_HOST` |
-| **A 2 Mbps mode** | Saves ~2 µA and costs ~3 dB of sensitivity. Wrong trade for every stated goal |
+- **nRF24L01+**: not selected, though the frame mapping onto ShockBurst is what
+  validates the whole design (the nRF24AP2 was an ANT MCU bonded to an
+  nRF24L01+ core), and the HAL would not preclude one.
+- **SX1280** (2.4 GHz LoRa): it can do ANT's PHY, but its CRC covers the
+  payload only, so it needs software CRC; it lands near −93 dBm, worse than the
+  nRF52840; and the CSS long-range mode that makes LoRa interesting is unusable
+  for ANT. A two-radio gateway (ANT on 2.4 GHz, LoRa sub-GHz backhaul) is an
+  *application* of the telemetry envelope, not a backend.
+- **A 2 Mbps mode**: saves ~2 µA and costs ~3 dB of sensitivity, the wrong
+  trade for every stated goal.
+- **nRF5340 under `sdk-ant`**: sdk-ant needs a whole RPC subsystem for the
+  cross-core RADIO, which is why `apps/common/ant_serial_bridge.c` branches on
+  `CONFIG_ANT_NP_HOST`. `radiant` has no such constraint and runs on the
+  network core; see below.
 
-### The nRF5340 row states `sdk-ant`'s constraint, not `radiant`'s
+### `radiant` on the nRF5340 network core
 
-`CONFIG_ANT_NP_HOST` is correct and unchanged for `sdk-ant`, whose protocol
-library needs the RPC subsystem that name refers to.
-
-**`radiant` no longer has that constraint. The nRF5340 DK is a working ANT+
-endpoint as of 2026-08-23**, on the **network core**, built as
+The nRF5340 DK is a working ANT+ endpoint on the **network core**, built as
 `apps/dongle -b nrf5340dk/nrf5340/cpunet -- -DANT_RADIO=core
--DRADIANT_BACKEND=nrf`. Measured against an nRF54L15 DK transmitting a
-bicycle-power profile: channel opened, searched, acquired and **tracked
-device #14871 for 60 s at 240/240 packets, −0.01 % loss**, power and cadence
-decoded within 1.6 and 1.5 of nominal. That is ANT channel tracking, not the
-promiscuous capture of Spike B.
+-DRADIANT_BACKEND=nrf`. It opens, searches, acquires and tracks a
+bicycle-power transmitter on an nRF54L15 DK with no measurable loss: channel
+tracking, not the promiscuous capture of Spike B (the on-air record is in
+[evidence/backends/history.md](evidence/backends/history.md#radiant-on-the-nrf5340-network-core)).
 
-The port was three things, and the reason it was small is that almost
-everything in `radiant_radio_nrf.c` was already feature-detected against MDK
-symbols rather than against Zephyr SoC symbols — `DPPIC_PRESENT` (the
-`PUBLISH_`/`SUBSCRIBE_` endpoint layer), `RADIO_MODECNF0_RU_Msk` (fast
-ramp-up), `RADIO_MODE_MODE_Nrf_1Mbit` (the ANT PHY). All three are satisfied
-on this core, so none of that code needed touching:
+The port is small because almost everything in `radiant_radio_nrf.c` is
+feature-detected against MDK symbols rather than against Zephyr SoC symbols —
+`DPPIC_PRESENT` (the `PUBLISH_`/`SUBSCRIBE_` endpoint layer),
+`RADIO_MODECNF0_RU_Msk` (fast ramp-up), `RADIO_MODE_MODE_Nrf_1Mbit` (the ANT
+PHY). All three are satisfied on this core. What is specific to it:
 
 1. **Timing constants**, the one genuinely per-series `#if` chain: a
    `SOC_COMPATIBLE_NRF53X` branch with `ARM_SETUP_US = 280`, bracketed from
@@ -1157,27 +1122,27 @@ on this core, so none of that code needed touching:
    to set up a delayed operation (360/290 µs) than NRF52 (270/270) despite the
    same 64 MHz clock.
 2. **`depends on … || SOC_COMPATIBLE_NRF53X`** in `radiant/Kconfig`.
-3. **Transmit power**, the only genuine hardware *gap* found. This core's
-   RADIO has **no positive TXPOWER setting at all** — `0dBm` and then only
-   negative, where nRF52840 and nRF54L15 both carry the full +2…+8 dBm
-   ladder. `RADIANT_NRF_TXP_MAX_DBM` now feeds both the table and
-   `caps.tx_power_max_dbm`, because the core clamps requested power against
-   caps and a caps value of 8 on a part whose ceiling is 0 would report
-   success at a power never transmitted.
+3. **Transmit power**, the only genuine hardware *gap*. This core's RADIO has
+   **no positive TXPOWER setting at all** — `0dBm` and then only negative,
+   where nRF52840 and nRF54L15 both carry the full +2…+8 dBm ladder.
+   `RADIANT_NRF_TXP_MAX_DBM` feeds both the table and `caps.tx_power_max_dbm`,
+   because the core clamps requested power against caps and a caps value of 8
+   on a part whose ceiling is 0 would report success at a power never
+   transmitted.
 
 **That 8 dB matters when comparing loss figures.** An nRF5340 endpoint
 transmits up to 8 dB weaker than a Feather at the same requested power, so a
 number measured on one is not comparable with the other without accounting
 for it.
 
-**What is still not done is USB.** The USB device peripheral is a `cpuapp`
-peripheral and the RADIO is a `cpunet` peripheral, so no single image holds
-both, and the two board files split the board accordingly:
-`nrf5340dk_nrf5340_cpuapp.conf` is USB with no radio (descriptor and
-enumeration work), `nrf5340dk_nrf5340_cpunet.conf` is radio with ANT serial
-out a UART. Joining them needs an IPC byte transport plus an app-core USB
-bridge — the `ant_transport.h` seam is the right shape for it, but it is two
-images, sysbuild wiring and a bench cycle, and it has not been attempted.
+**There is no USB.** The USB device peripheral is a `cpuapp` peripheral and
+the RADIO is a `cpunet` peripheral, so no single image holds both, and the two
+board files split the board accordingly: `nrf5340dk_nrf5340_cpuapp.conf` is USB
+with no radio (descriptor and enumeration work), `nrf5340dk_nrf5340_cpunet.conf`
+is radio with ANT serial out a UART. Joining them needs an IPC byte transport
+plus an app-core USB bridge — the `ant_transport.h` seam is the right shape for
+it, but it is two images, sysbuild wiring and a bench cycle, and it has not
+been attempted.
 
 The cpunet image also needs `apps/dongle/nrf5340_appcore` programmed
 alongside it: `RESET.NETWORK.FORCEOFF` and the `PIN_CNF[n].MCUSEL` grant for
@@ -1197,7 +1162,7 @@ implementations is compiled in, chosen by `CONFIG_ANT_DONGLE_TRANSPORT_*`.
 |---|---|---|
 | `USB_LEGACY` | nRF52/nRF53 — anything with a Nordic USBD peripheral | The shipping build. Verified against Zwift |
 | `USB_NEXT` | Same, plus every nRF54 part that has USB at all | Verified on a Feather against a real host; DWC2 itself untested |
-| `UART` | Parts with no USB device peripheral, e.g. nRF54L15 | Builds and links; not yet run on hardware |
+| `UART` | Parts with no USB device peripheral, e.g. nRF54L15 | Verified on the nRF54L15 DK (see [nRF54 builds](#nrf54-builds)) |
 
 The default follows the devicetree rather than the board name: a
 `nordic,nrf-usbd` node selects the legacy stack, an `snps,dwc2` node selects the
@@ -1219,7 +1184,7 @@ controller, the same descriptors, the same endpoints. What it buys is that
 that does not, and that the two can be measured against each other:
 
 ```powershell
-west -z C:\ncs\v3.2.4\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
+west -z C:\ncs\v3.4.0\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
   -d C:\Users\Colin\ant_dongle\build\feather_next `
   -b adafruit_feather_nrf52840/nrf52840/uf2 -p always -- "-DEXTRA_CONF_FILE=next.conf"
 ```
@@ -1277,12 +1242,12 @@ something with 75× headroom is worth less than being known-good.
 `CONFIG_USB_DEVICE_SN` is not the serial a host sees, despite looking like it.
 Zephyr's `usb_update_sn_string_descriptor()` replaces it at runtime with the
 HWINFO device ID — the nRF52840's 8-byte FICR DEVICEID — so every dongle has
-always had a per-unit serial. What the literal controls is how much of it
-survives: Zephyr keeps the low `sizeof(SN)/2` bytes and then copies only
-`strlen(SN)` characters of the hex. At the old 7-character `"ANT0001"` that
-truncated a 16-character ID to `183A618`, and logged a length-mismatch warning
-on every boot. It is now a 16-character placeholder, which is the width that
-matches DEVICEID exactly.
+has a per-unit serial. What the literal controls is how much of it survives:
+Zephyr keeps the low `sizeof(SN)/2` bytes and then copies only `strlen(SN)`
+characters of the hex, so a 7-character literal such as `"ANT0001"` truncates a
+16-character ID to `183A618` and logs a length-mismatch warning on every boot.
+The literal is a 16-character placeholder, the width that matches DEVICEID
+exactly.
 
 That per-unit serial is what `--serial` selects between when two boards
 enumerate as the same `0FCF:1009`, which is every two-board bench run in
@@ -1309,18 +1274,15 @@ detail — the board-specific reasoning that is worth more than the command
 lines it surrounds. Every one of these is built by
 [`scripts/build_all.ps1`](../scripts/build_all.ps1) in one pass.
 
-> **READ THE SDK VERSION IN THESE COMMANDS AS v3.4.0.** Many of the invocations
-> below still spell `C:\ncs\v3.2.4\zephyr`, from when every dongle target was an
-> sdk-ant build and v3.2.4 was that library's hard constraint. Shipping images
-> are cut from the clean-room backend as of 2026-08-20 and track the current
-> SDK; `build_all.ps1` defaults to v3.4.0. Only `-Backend sdk_ant` still needs
-> `-NcsVersion v3.2.4`, and it needs it explicitly.
+> **The SDK is NCS v3.4.0.** Shipping images are cut from the clean-room
+> backend and `build_all.ps1` defaults to v3.4.0. Only `-Backend sdk_ant`, the
+> comparison build, needs `-NcsVersion v3.2.4`, and it needs it explicitly (see
+> [Stub build](#stub-build) for why).
 >
 > **The Feather target carries the RGB activity indicator.** Its release row
 > applies `rgb.conf` together with `-DEXTRA_DTC_OVERLAY_FILE=rgb_feather.overlay`;
-> either without the other fails the build by design. There is no longer a
-> separate `feather_rgb` image — there were two Feather builds of shipping shape
-> and one of them was never handed to anyone.
+> either without the other fails the build by design. There is no separate
+> `feather_rgb` image: one Feather build of shipping shape, not two.
 >
 > **Every other target shows the same signal on its mono `led0`.** A 30 ms flash
 > whose gap shortens from 4 s to 150 ms as sensor traffic rises, off the same
@@ -1336,7 +1298,7 @@ lines it surrounds. Every one of these is built by
 Same source, different board target, and a DFU package instead of a UF2:
 
 ```powershell
-west -z C:\ncs\v3.2.4\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
+west -z C:\ncs\v3.4.0\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
   -d C:\Users\Colin\ant_dongle\build\dongle `
   -b nrf52840dongle/nrf52840 -p always
 
@@ -1363,11 +1325,11 @@ the Feather uses — so it shares
 no map of its own. Build two images:
 
 ```powershell
-west -z C:\ncs\v3.2.4\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
+west -z C:\ncs\v3.4.0\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
   -d C:\Users\Colin\ant_dongle\build\promicro `
   -b promicro_nrf52840/nrf52840/uf2 -p always
 
-west -z C:\ncs\v3.2.4\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
+west -z C:\ncs\v3.4.0\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
   -d C:\Users\Colin\ant_dongle\build\promicro_synth `
   -b promicro_nrf52840/nrf52840/uf2 -p always -- "-DEXTRA_CONF_FILE=synth.conf"
 ```
@@ -1384,15 +1346,13 @@ looks dead. Shipping both makes that a one-file retry instead of a diagnosis.
 ### nRF54 builds
 
 Two nRF54 targets exist. Neither is a product yet — cheap nRF54 dongles are not
-on sale — but both build against the real `lib/nrf54l/libant.a`, which is
-shipped in sdk-ant and does apply here: `SOC_NRF54LM20A` and `SOC_NRF54L15`
-both select `SOC_SERIES_NRF54LX`, and that is what `ANT_LIB_DIR` keys on.
+on sale — and both build with the `core` radio like every other target.
 
 ```powershell
-west -z C:\ncs\v3.2.4\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
+west -z C:\ncs\v3.4.0\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
   -d C:\Users\Colin\ant_dongle\build\l15 -b nrf54l15dk/nrf54l15/cpuapp -p always
 
-west -z C:\ncs\v3.2.4\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
+west -z C:\ncs\v3.4.0\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
   -d C:\Users\Colin\ant_dongle\build\lm20 -b nrf54lm20dk/nrf54lm20a/cpuapp -p always
 ```
 
@@ -1472,15 +1432,12 @@ west -z C:\ncs\v3.4.0\zephyr build -s C:\Users\Colin\ant_dongle\apps\dongle `
 Pop-Location
 ```
 
-**v3.4.0 is no longer special here** — see the SDK note at the top of this
-section. It used to be, and the reason is worth keeping: the stub links no
-`libant.a`, so it was once the only target that did not care which NCS it got,
-while every other one was an sdk-ant build pinned to **NCS v3.2.4, toolchain
-bundle `fd21892d0f`**. That pin is now a property of the *comparison* build
-alone, because sdk-ant v2.1.0's Kconfig keys `ANT_LIB_DIR` off
-`CONFIG_SOC_SERIES_NRF52X` and Zephyr 4.4 in v3.4.0 renamed that symbol to
-`CONFIG_SOC_SERIES_NRF52`, so the link goes looking for a `libant.a` that is not
-there.
+The stub links no `libant.a`, so like every `core` target it builds with the
+current NCS. Only the `sdk_ant` comparison build is pinned, to **NCS v3.2.4,
+toolchain bundle `fd21892d0f`**: sdk-ant v2.1.0's Kconfig keys `ANT_LIB_DIR` off
+`CONFIG_SOC_SERIES_NRF52X`, and Zephyr 4.4 in v3.4.0 renamed that symbol to
+`CONFIG_SOC_SERIES_NRF52`, so on v3.4.0 the link goes looking for a `libant.a`
+that is not there.
 
 ---
 
@@ -1516,45 +1473,42 @@ than "no worse than sdk-ant". Same for background scan, which sdk-ant
 advertises off and does not implement. Everything else in the A/B is relative,
 which is why these two are called out.
 
-**Reachable two ways, as of 2026-08-10.** `radiant` implements background
+**Reachable two ways.** `radiant` implements background
 scan at the module level through `RADIANT_SEARCH_MODE_SCAN`, and there are two
 routes in from the wire. The first is ext-assign — the
 `API_EXT_ASSIGN_BACKGROUND_SCAN` bit on `radiant_ant_channel_assign()`, which is what
 `radiant_api.c` reads to choose `RADIANT_SEARCH_MODE_SCAN` over
 `RADIANT_SEARCH_MODE_ACQUIRE` for one channel at a time. The second is
-`MESG_OPEN_RX_SCAN_MODE` (`0x5B`) itself, now handled in
+`MESG_OPEN_RX_SCAN_MODE` (`0x5B`) itself, handled in
 `apps/common/ant_serial_bridge.c`: it refuses with `RADIANT_WIRE_CLOSE_ALL_CHANNELS` unless
 every channel is closed, then takes channel 0 through the same ext-assign path
 in one call instead of three.
 
-Since 2026-11-11 that reassign keeps the host's channel 0 setup, as Rev 5.1
-§9.5.4.5 requires ("opens an already assigned and configured channel 0"). The
-bridge reads back the type, network, channel ID, RF and period through the
-existing `radiant_ant_*` getters, reassigns with the always-search bit and writes the
-five back. Before, the scan ran as a wildcard slave on network 0 at RF 66, the
-power-on default, so a host that had set RF 57 and the ANT+ key found nothing.
-Three settings do not survive, because the backend-neutral API has no getter
-for them: the inclusion/exclusion ID list, the low-priority search timeout and
-the search priority. A master channel 0 is refused with
-`CHANNEL_IN_WRONG_STATE`, since a master cannot scan. An unassigned channel 0
-keeps the old wildcard fallback.
+That reassign keeps the host's channel 0 setup, as Rev 5.1 §9.5.4.5 requires
+("opens an already assigned and configured channel 0"). The bridge reads back
+the type, network, channel ID, RF and period through the existing
+`radiant_ant_*` getters, reassigns with the always-search bit and writes the
+five back, so a host that set RF 57 and the ANT+ key scans there. Three
+settings do not survive, because the backend-neutral API has no getter for
+them: the inclusion/exclusion ID list, the low-priority search timeout and the
+search priority. A master channel 0 is refused with `CHANNEL_IN_WRONG_STATE`,
+since a master cannot scan. An unassigned channel 0 scans as a wildcard slave
+on network 0 at RF 66, the power-on default.
 
-This was a real gap until it was closed, not a hypothetical one:
-`archive/host-api/ant_dll_exports.json` records `ANT_OpenRxScanMode` as
-`"zwift_uses": true` — `ZwiftApp.exe` resolves it — and the capabilities reply
-`radiant` sends advertises the bit *on*, unlike `sdk_ant`/`stub`, which
-report it off. A host that reads that advertisement and calls
-`ANT_OpenRxScanMode` on this backend would have gotten `INVALID_MESSAGE` for a
-capability it was just told existed — the exact trap
-[`docs/gotchas.md`](gotchas.md) warns about, just not caught by
-`tools/ant_features.py`, whose coverage check only walks
-`ADVANCED_OPTIONS_3`; this bit lives in `ADVANCED_OPTIONS_2`. The conformance
+The route matters: `archive/host-api/ant_dll_exports.json` records
+`ANT_OpenRxScanMode` as `"zwift_uses": true` — `ZwiftApp.exe` resolves it —
+and the capabilities reply `radiant` sends advertises the bit *on*, unlike
+`sdk_ant`/`stub`, which report it off. Answering `INVALID_MESSAGE` to a host
+that read that advertisement would be the exact trap
+[`docs/gotchas.md`](gotchas.md) warns about, and `tools/ant_features.py` would
+not catch it: its coverage check walks only `ADVANCED_OPTIONS_3`, and this bit
+lives in `ADVANCED_OPTIONS_2`. The conformance
 transcript still records `MESG_OPEN_RX_SCAN_MODE` as excluded, deliberately —
 see `tools/ant_conformance.py`'s `EXCLUDED` list — because opening a real
 scanning channel puts the radio on air and breaks the transcript's
 determinism, independent of whether the message is implemented.
 
-**Proximity search, as of 2026-11-24.** `radiant` enforces `0x71` at the
+**Proximity search.** `radiant` enforces `0x71` at the
 ACQUIRE claim in `radiant_search.c` (`radiant_search_id_filter.min_rssi_dbm`,
 counted in `stats.prox_rejected`), with Nordic's approximate nRF51 bin levels
 (table in [`ant-serial-protocol.md`](ant-serial-protocol.md#proximity-search-0x71)),
@@ -1562,8 +1516,7 @@ and clears it on acquisition as ANT does. The capability bit and the setter
 follow `caps.has_rssi`, so the advertisement and the filter cannot disagree.
 The two stacks do not share a bin table: sdk-ant's bins are its own, and their
 levels are not published beyond Nordic's approximate figures, so a bin is
-"about the same distance" on both and not more. Before this date `radiant`
-refused every non-zero threshold and did not advertise the bit.
+"about the same distance" on both and not more.
 
 The optional features below are the other axis: what exists past the messages a
 fitness app sends. The answer is a backend property too — sdk-ant can do
@@ -1628,8 +1581,8 @@ ability to be put somewhere nothing asked for; a build that wants to experiment
 can have it for one flag and 1.6 KB of flash.
 
 The read side is unconditional. Those are getters and cannot change what the
-radio does. One thing they *can* do is mislead: they were misframed until
-`tools/ant_features.py` compared a reply against what had been written.
+radio does. One thing they *can* do is mislead, which is why
+`tools/ant_features.py` compares each reply against what was written.
 
 **Compiling the writes in is not enough to make encryption work, and that is the
 real argument for the default.** sdk-ant's `CONFIG_ANT_ENCRYPTED_CHANNELS`
