@@ -50,6 +50,13 @@ needed. An enabled UART can keep the fast clock running, which can cost
 more than the radio itself at 4 messages a second. `printk()` still compiles and
 goes nowhere.
 
+`lowpower.conf` also releases the HFXO between transmits where the board can
+(`CONFIG_RADIANT_NRF_LOW_POWER`, through an `imply`). The application-level
+battery presets, for `apps/power_meter` and `apps/hrm_ble`, add idle sleep and
+off-body standby on top of this. They are described, with the measurement
+recipe and the bench gates, in
+[`docs/battery-builds.md`](../../../docs/battery-builds.md).
+
 **One way or both ways.** By default the sample is a bidirectional master: after
 every message it listens briefly in case the receiver answers. `one_way.conf`
 makes it transmit only (`CONFIG_HR_TX_ONE_WAY`), which drops that listen:

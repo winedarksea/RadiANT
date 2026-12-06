@@ -834,6 +834,10 @@ static void meter_work_fn(struct k_work *w)
 
 /* ── The shell ──────────────────────────────────────────────────────────── */
 
+/* Not in the battery build (lowpower.conf: CONFIG_SHELL=n), whose rider is
+ * sw0 alone. */
+#if defined(CONFIG_SHELL)
+
 static void meter_print(const struct shell *sh)
 {
 	struct radiant_profile_energy en;
@@ -924,6 +928,8 @@ static int cmd_meter(const struct shell *sh, size_t argc, char **argv)
 SHELL_CMD_ARG_REGISTER(meter, NULL,
 		       "meter [power=W] [cadence=RPM] | meter mode time|crank - the simulated rider",
 		       cmd_meter, 1, 2);
+
+#endif /* CONFIG_SHELL */
 
 /* ── sw0 (CONFIG_POWER_METER_SIM_BUTTON) ────────────────────────────────── */
 
