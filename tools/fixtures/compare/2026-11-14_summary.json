@@ -1,0 +1,5240 @@
+{
+ "rig": "2026-11-14-rerun",
+ "reference": "Garmin",
+ "generated": "2026-11-15T08:11:34.559938+00:00",
+ "identity": {
+  "Garmin": {
+   "version": "AJK2.05RAF",
+   "channels": 8,
+   "networks": 8,
+   "pass": true,
+   "probe_rc": 0,
+   "features_rc": 0,
+   "stack": "reference",
+   "is_radiant": false
+  },
+  "ProMicro": {
+   "version": "RADIANT0.01B00",
+   "channels": 32,
+   "networks": 3,
+   "pass": true,
+   "probe_rc": 0,
+   "features_rc": 0,
+   "stack": "radiant",
+   "is_radiant": true
+  },
+  "Dongle": {
+   "version": "RADIANT0.01B00",
+   "channels": 32,
+   "networks": 3,
+   "pass": true,
+   "probe_rc": 0,
+   "features_rc": 0,
+   "stack": "radiant",
+   "is_radiant": true
+  },
+  "5340": {
+   "version": "RADIANT0.01B00",
+   "channels": 32,
+   "networks": 3,
+   "pass": true,
+   "probe_rc": 0,
+   "features_rc": 0,
+   "stack": "radiant",
+   "is_radiant": true
+  },
+  "54L15": {
+   "version": "RADIANT0.01B00",
+   "channels": 32,
+   "networks": 3,
+   "pass": true,
+   "probe_rc": 0,
+   "features_rc": 0,
+   "stack": "radiant",
+   "is_radiant": true
+  }
+ },
+ "rounds": [
+  {
+   "round": "A",
+   "transmitters": [
+    "5340"
+   ],
+   "receivers": [
+    "Garmin",
+    "ProMicro",
+    "Dongle",
+    "54L15"
+   ],
+   "metrics": {
+    "loss": {
+     "Garmin": [
+      0.9151414309484193,
+      0.7481296758104738
+     ],
+     "ProMicro": [
+      0.0,
+      0.08319467554076539
+     ],
+     "Dongle": [
+      3.574397339983375,
+      3.0756442227763925
+     ],
+     "54L15": [
+      0.16638935108153077,
+      0.08319467554076539
+     ]
+    },
+    "loss (multi, pooled)": {
+     "Garmin": [
+      3.6608066184074457
+     ],
+     "ProMicro": [
+      0.6823821339950372
+     ],
+     "Dongle": [
+      3.1831335262505167
+     ],
+     "54L15": [
+      0.7444168734491315
+     ]
+    },
+    "multi per profile": {
+     "Garmin": {
+      "power": {
+       "loss_pct": 3.24729392173189,
+       "basis": "wall_clock"
+      },
+      "heart-rate": {
+       "loss_pct": 3.858784893267652,
+       "basis": "wall_clock"
+      },
+      "csc": {
+       "loss_pct": 3.9473684210526314,
+       "basis": "wall_clock"
+      },
+      "fec-treadmill": {
+       "loss_pct": 3.5833333333333335,
+       "basis": "wall_clock"
+      }
+     },
+     "ProMicro": {
+      "power": {
+       "loss_pct": 0.7487520798668885,
+       "basis": "wall_clock"
+      },
+      "heart-rate": {
+       "loss_pct": 0.6568144499178982,
+       "basis": "wall_clock"
+      },
+      "csc": {
+       "loss_pct": 0.6578947368421053,
+       "basis": "wall_clock"
+      },
+      "fec-treadmill": {
+       "loss_pct": 0.6666666666666666,
+       "basis": "wall_clock"
+      }
+     },
+     "Dongle": {
+      "power": {
+       "loss_pct": 3.0782029950083194,
+       "basis": "wall_clock"
+      },
+      "heart-rate": {
+       "loss_pct": 2.9532403609516,
+       "basis": "wall_clock"
+      },
+      "csc": {
+       "loss_pct": 3.2072368421052633,
+       "basis": "wall_clock"
+      },
+      "fec-treadmill": {
+       "loss_pct": 3.4970857618651126,
+       "basis": "wall_clock"
+      }
+     },
+     "54L15": {
+      "power": {
+       "loss_pct": 0.831946755407654,
+       "basis": "wall_clock"
+      },
+      "heart-rate": {
+       "loss_pct": 0.5747126436781609,
+       "basis": "wall_clock"
+      },
+      "csc": {
+       "loss_pct": 0.7401315789473685,
+       "basis": "wall_clock"
+      },
+      "fec-treadmill": {
+       "loss_pct": 0.8333333333333334,
+       "basis": "wall_clock"
+      }
+     }
+    },
+    "acquire": {
+     "Garmin": {
+      "n": 20,
+      "acquired": 20,
+      "misses": 0,
+      "median": 0.18700000000171713,
+      "q1": 0.13325000000259024,
+      "q3": 0.23875000000043656
+     },
+     "ProMicro": {
+      "n": 20,
+      "acquired": 20,
+      "misses": 0,
+      "median": 0.10150000000430737,
+      "q1": 0.09399999999732245,
+      "q3": 0.1757500000003347
+     },
+     "Dongle": {
+      "n": 20,
+      "acquired": 20,
+      "misses": 0,
+      "median": 0.11750000000029104,
+      "q1": 0.0742500000014843,
+      "q3": 0.2070000000003347
+     },
+     "54L15": {
+      "n": 20,
+      "acquired": 20,
+      "misses": 0,
+      "median": 0.14849999999569263,
+      "q1": 0.12100000000100408,
+      "q3": 0.17199999999866122
+     }
+    },
+    "ladder": {
+     "Garmin": {
+      "knee_dbm": null,
+      "knee_rssi_dbm": null,
+      "dial_trustworthy": false,
+      "rssi_slope": {
+       "slope": null,
+       "n": 0,
+       "reason": "fewer than three rungs with usable RSSI below the knee"
+      },
+      "reason": "the loudest rung (0 dBm) already loses 35.54 %, over the 5.0 % target - the link is broken before the ladder starts, so this measures the bench and not the receiver",
+      "steps": [
+       {
+        "tx_power_dbm": 0,
+        "loss_pct": 35.53719008264463,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -1,
+        "loss_pct": 33.898305084745765,
+        "loss_basis": "event_counter",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -2,
+        "loss_pct": 42.738589211618255,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -3,
+        "loss_pct": 30.29045643153527,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -4,
+        "loss_pct": 20.338983050847457,
+        "loss_basis": "event_counter",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -5,
+        "loss_pct": 31.03448275862069,
+        "loss_basis": "event_counter",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -6,
+        "loss_pct": 38.333333333333336,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -7,
+        "loss_pct": 22.033898305084747,
+        "loss_basis": "event_counter",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -8,
+        "loss_pct": 38.75,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -12,
+        "loss_pct": 32.20338983050848,
+        "loss_basis": "event_counter",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -16,
+        "loss_pct": 42.3728813559322,
+        "loss_basis": "event_counter",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -20,
+        "loss_pct": 30.508474576271187,
+        "loss_basis": "event_counter",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -40,
+        "loss_pct": 45.0,
+        "loss_basis": "event_counter",
+        "rssi_dbm_mean": null
+       }
+      ],
+      "dial_basis": "inherited from the receivers that report RSSI"
+     },
+     "ProMicro": {
+      "knee_dbm": -13.565217391304348,
+      "knee_rssi_dbm": -56.97185639545373,
+      "dial_trustworthy": true,
+      "rssi_slope": {
+       "slope": 1.026939757283187,
+       "n": 12,
+       "worst_residual_db": 1.1440720852062825,
+       "reason": "least squares of mean RSSI against commanded transmit power"
+      },
+      "reason": "interpolated between the two rungs that bracket it",
+      "steps": [
+       {
+        "tx_power_dbm": 0,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -43.406639004149376
+       },
+       {
+        "tx_power_dbm": -1,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -44.87966804979253
+       },
+       {
+        "tx_power_dbm": -2,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -45.136929460580916
+       },
+       {
+        "tx_power_dbm": -3,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -46.97083333333333
+       },
+       {
+        "tx_power_dbm": -4,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -47.03734439834025
+       },
+       {
+        "tx_power_dbm": -5,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -48.21576763485477
+       },
+       {
+        "tx_power_dbm": -6,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -49.0
+       },
+       {
+        "tx_power_dbm": -7,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -50.36929460580913
+       },
+       {
+        "tx_power_dbm": -8,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -51.9875
+       },
+       {
+        "tx_power_dbm": -12,
+        "loss_pct": 1.25,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -55.9915611814346
+       },
+       {
+        "tx_power_dbm": -16,
+        "loss_pct": 10.833333333333334,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -60.97196261682243
+       },
+       {
+        "tx_power_dbm": -20,
+        "loss_pct": 13.333333333333334,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -63.05769230769231
+       },
+       {
+        "tx_power_dbm": -40,
+        "loss_pct": 28.8135593220339,
+        "loss_basis": "event_counter",
+        "rssi_dbm_mean": -69.0225988700565
+       }
+      ]
+     },
+     "Dongle": {
+      "knee_dbm": -4.0,
+      "knee_rssi_dbm": -55.51063829787234,
+      "dial_trustworthy": true,
+      "rssi_slope": {
+       "slope": 1.0638392478822971,
+       "n": 10,
+       "worst_residual_db": 0.8723049799253033,
+       "reason": "least squares of mean RSSI against commanded transmit power"
+      },
+      "reason": "interpolated between the two rungs that bracket it",
+      "steps": [
+       {
+        "tx_power_dbm": 0,
+        "loss_pct": 2.0833333333333335,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -51.51063829787234
+       },
+       {
+        "tx_power_dbm": -1,
+        "loss_pct": 4.166666666666667,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -53.01304347826087
+       },
+       {
+        "tx_power_dbm": -2,
+        "loss_pct": 4.166666666666667,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -53.55652173913043
+       },
+       {
+        "tx_power_dbm": -3,
+        "loss_pct": 4.166666666666667,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -54.99130434782609
+       },
+       {
+        "tx_power_dbm": -4,
+        "loss_pct": 5.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -55.98684210526316
+       },
+       {
+        "tx_power_dbm": -5,
+        "loss_pct": 8.75,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -56.99543378995434
+       },
+       {
+        "tx_power_dbm": -6,
+        "loss_pct": 6.666666666666667,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -57.111607142857146
+       },
+       {
+        "tx_power_dbm": -7,
+        "loss_pct": 9.166666666666666,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -58.93577981651376
+       },
+       {
+        "tx_power_dbm": -8,
+        "loss_pct": 11.666666666666666,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -60.4622641509434
+       },
+       {
+        "tx_power_dbm": -12,
+        "loss_pct": 13.333333333333334,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -64.50961538461539
+       },
+       {
+        "tx_power_dbm": -16,
+        "loss_pct": 26.666666666666668,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -68.9375
+       },
+       {
+        "tx_power_dbm": -20,
+        "loss_pct": 34.583333333333336,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -72.01910828025478
+       },
+       {
+        "tx_power_dbm": -40,
+        "loss_pct": 48.333333333333336,
+        "loss_basis": "event_counter",
+        "rssi_dbm_mean": -72.11111111111111
+       }
+      ]
+     },
+     "54L15": {
+      "knee_dbm": null,
+      "knee_rssi_dbm": null,
+      "dial_trustworthy": false,
+      "rssi_slope": {
+       "slope": 0.8919818482420586,
+       "n": 12,
+       "worst_residual_db": 8.07913441861929,
+       "reason": "least squares of mean RSSI against commanded transmit power"
+      },
+      "reason": "the loudest rung (0 dBm) already loses 12.50 %, over the 5.0 % target - the link is broken before the ladder starts, so this measures the bench and not the receiver",
+      "steps": [
+       {
+        "tx_power_dbm": 0,
+        "loss_pct": 12.5,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -48.44285714285714
+       },
+       {
+        "tx_power_dbm": -1,
+        "loss_pct": 0.4166666666666667,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -39.80753138075314
+       },
+       {
+        "tx_power_dbm": -2,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -40.0
+       },
+       {
+        "tx_power_dbm": -3,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -41.020833333333336
+       },
+       {
+        "tx_power_dbm": -4,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -42.83402489626556
+       },
+       {
+        "tx_power_dbm": -5,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -43.99583333333333
+       },
+       {
+        "tx_power_dbm": -6,
+        "loss_pct": 0.4166666666666667,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -44.06694560669456
+       },
+       {
+        "tx_power_dbm": -7,
+        "loss_pct": 1.25,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -45.9957805907173
+       },
+       {
+        "tx_power_dbm": -8,
+        "loss_pct": 1.6666666666666667,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -46.99576271186441
+       },
+       {
+        "tx_power_dbm": -12,
+        "loss_pct": 5.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -51.13157894736842
+       },
+       {
+        "tx_power_dbm": -16,
+        "loss_pct": 10.416666666666666,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -56.0
+       },
+       {
+        "tx_power_dbm": -20,
+        "loss_pct": 14.583333333333334,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -59.0
+       },
+       {
+        "tx_power_dbm": -40,
+        "loss_pct": 46.47302904564315,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -78.34883720930233
+       }
+      ]
+     }
+    },
+    "acked": {
+     "Garmin": {
+      "sent": 120,
+      "completed": 114,
+      "failed": 6,
+      "peer_received": 120,
+      "blocks": 2,
+      "errors": 0
+     },
+     "ProMicro": {
+      "sent": 120,
+      "completed": 117,
+      "failed": 3,
+      "peer_received": 117,
+      "blocks": 2,
+      "errors": 0
+     },
+     "Dongle": {
+      "sent": 120,
+      "completed": 102,
+      "failed": 18,
+      "peer_received": 111,
+      "blocks": 2,
+      "errors": 0
+     },
+     "54L15": {
+      "sent": 120,
+      "completed": 118,
+      "failed": 2,
+      "peer_received": 119,
+      "blocks": 2,
+      "errors": 0
+     }
+    }
+   },
+   "verdicts": [
+    {
+     "round": "A",
+     "metric": "loss",
+     "receiver": "ProMicro",
+     "verdict": "Better",
+     "detail": "0.04 % [0.01, 0.24] vs reference 0.83 % [0.54, 1.28]",
+     "windows": 2,
+     "gap_spread_pp": 0.25020643067871084
+    },
+    {
+     "round": "A",
+     "metric": "loss",
+     "receiver": "Dongle",
+     "verdict": "Worse",
+     "detail": "3.33 % [2.68, 4.12] vs reference 0.83 % [0.54, 1.28]",
+     "windows": 2,
+     "gap_spread_pp": 0.33174136206903704
+    },
+    {
+     "round": "A",
+     "metric": "loss",
+     "receiver": "54L15",
+     "verdict": "Better",
+     "detail": "0.12 % [0.04, 0.37] vs reference 0.83 % [0.54, 1.28]",
+     "windows": 2,
+     "gap_spread_pp": 0.0838170795971801
+    },
+    {
+     "round": "A",
+     "metric": "loss (multi, pooled)",
+     "receiver": "ProMicro",
+     "verdict": "Better",
+     "detail": "0.68 % [0.49, 0.96] vs reference 3.66 % [3.17, 4.23] (window warnings present - see below)",
+     "windows": 1
+    },
+    {
+     "round": "A",
+     "metric": "loss (multi, pooled)",
+     "receiver": "Dongle",
+     "verdict": "Equal",
+     "detail": "3.18 % [2.72, 3.72] vs reference 3.66 % [3.17, 4.23] (window warnings present - see below)",
+     "windows": 1
+    },
+    {
+     "round": "A",
+     "metric": "loss (multi, pooled)",
+     "receiver": "54L15",
+     "verdict": "Better",
+     "detail": "0.74 % [0.54, 1.03] vs reference 3.66 % [3.17, 4.23] (window warnings present - see below)",
+     "windows": 1
+    },
+    {
+     "round": "A",
+     "metric": "acquire",
+     "receiver": "ProMicro",
+     "verdict": "Equal",
+     "detail": "median 0.10 s (IQR 0.09-0.18, 0 miss) vs reference 0.19 s (IQR 0.13-0.24, 0 miss)"
+    },
+    {
+     "round": "A",
+     "metric": "acquire",
+     "receiver": "Dongle",
+     "verdict": "Equal",
+     "detail": "median 0.12 s (IQR 0.07-0.21, 0 miss) vs reference 0.19 s (IQR 0.13-0.24, 0 miss)"
+    },
+    {
+     "round": "A",
+     "metric": "acquire",
+     "receiver": "54L15",
+     "verdict": "Equal",
+     "detail": "median 0.15 s (IQR 0.12-0.17, 0 miss) vs reference 0.19 s (IQR 0.13-0.24, 0 miss)"
+    },
+    {
+     "round": "A",
+     "metric": "ladder",
+     "receiver": "ProMicro",
+     "verdict": "Inconclusive",
+     "detail": "the reference's ladder never reached its knee: the loudest rung (0 dBm) already loses 35.54 %, over the 5.0 % target - the link is broken before the ladder starts, so this measures the bench and not the receiver"
+    },
+    {
+     "round": "A",
+     "metric": "ladder",
+     "receiver": "Dongle",
+     "verdict": "Inconclusive",
+     "detail": "the reference's ladder never reached its knee: the loudest rung (0 dBm) already loses 35.54 %, over the 5.0 % target - the link is broken before the ladder starts, so this measures the bench and not the receiver"
+    },
+    {
+     "round": "A",
+     "metric": "ladder",
+     "receiver": "54L15",
+     "verdict": "Inconclusive",
+     "detail": "the receiver's ladder never reached its knee: the loudest rung (0 dBm) already loses 12.50 %, over the 5.0 % target - the link is broken before the ladder starts, so this measures the bench and not the receiver"
+    },
+    {
+     "round": "A",
+     "metric": "acked",
+     "receiver": "ProMicro",
+     "verdict": "Inconclusive",
+     "detail": "2.50 % [0.85, 7.09] vs reference 5.00 % [2.31, 10.48]; the interval straddles the 0.5 pp margin"
+    },
+    {
+     "round": "A",
+     "metric": "acked",
+     "receiver": "Dongle",
+     "verdict": "Worse",
+     "detail": "15.00 % [9.70, 22.47] vs reference 5.00 % [2.31, 10.48]"
+    },
+    {
+     "round": "A",
+     "metric": "acked",
+     "receiver": "54L15",
+     "verdict": "Inconclusive",
+     "detail": "1.67 % [0.46, 5.87] vs reference 5.00 % [2.31, 10.48]; the interval straddles the 0.5 pp margin"
+    }
+   ],
+   "warnings": [
+    "multi 1: 5340: ant_sim rc 1",
+    "multi 1: 5340: 19 messages on the wall-clock fallback (pacing guessed)"
+   ]
+  },
+  {
+   "round": "B",
+   "transmitters": [
+    "54L15"
+   ],
+   "receivers": [
+    "Garmin",
+    "ProMicro",
+    "Dongle",
+    "5340"
+   ],
+   "metrics": {
+    "loss": {
+     "Garmin": [
+      0.24937655860349128,
+      0.41562759767248547
+     ],
+     "ProMicro": [
+      0.08319467554076539,
+      0.33277870216306155
+     ],
+     "Dongle": [
+      0.24958402662229617,
+      0.33277870216306155
+     ],
+     "5340": [
+      0.24958402662229617,
+      0.08319467554076539
+     ]
+    },
+    "loss (multi, pooled)": {
+     "Garmin": [
+      3.1243534036830125
+     ],
+     "ProMicro": [
+      0.3929679420889349
+     ],
+     "Dongle": [
+      0.434063662670525
+     ],
+     "5340": [
+      0.47559966914805624
+     ]
+    },
+    "multi per profile": {
+     "Garmin": {
+      "power": {
+       "loss_pct": 2.9142381348875936,
+       "basis": "wall_clock"
+      },
+      "heart-rate": {
+       "loss_pct": 3.2072368421052633,
+       "basis": "wall_clock"
+      },
+      "csc": {
+       "loss_pct": 3.3717105263157894,
+       "basis": "wall_clock"
+      },
+      "fec-treadmill": {
+       "loss_pct": 3.0,
+       "basis": "wall_clock"
+      }
+     },
+     "ProMicro": {
+      "power": {
+       "loss_pct": 0.33305578684429643,
+       "basis": "wall_clock"
+      },
+      "heart-rate": {
+       "loss_pct": 0.41050903119868637,
+       "basis": "wall_clock"
+      },
+      "csc": {
+       "loss_pct": 0.4934210526315789,
+       "basis": "wall_clock"
+      },
+      "fec-treadmill": {
+       "loss_pct": 0.3333333333333333,
+       "basis": "wall_clock"
+      }
+     },
+     "Dongle": {
+      "power": {
+       "loss_pct": 0.49916805324459235,
+       "basis": "wall_clock"
+      },
+      "heart-rate": {
+       "loss_pct": 0.41017227235438886,
+       "basis": "wall_clock"
+      },
+      "csc": {
+       "loss_pct": 0.4934210526315789,
+       "basis": "wall_clock"
+      },
+      "fec-treadmill": {
+       "loss_pct": 0.33305578684429643,
+       "basis": "wall_clock"
+      }
+     },
+     "5340": {
+      "power": {
+       "loss_pct": 0.49916805324459235,
+       "basis": "wall_clock"
+      },
+      "heart-rate": {
+       "loss_pct": 0.5747126436781609,
+       "basis": "wall_clock"
+      },
+      "csc": {
+       "loss_pct": 0.41118421052631576,
+       "basis": "wall_clock"
+      },
+      "fec-treadmill": {
+       "loss_pct": 0.4166666666666667,
+       "basis": "wall_clock"
+      }
+     }
+    },
+    "acquire": {
+     "Garmin": {
+      "n": 20,
+      "acquired": 20,
+      "misses": 0,
+      "median": 0.13999999999941792,
+      "q1": 0.07800000000133878,
+      "q3": 0.17599999999947613
+     },
+     "ProMicro": {
+      "n": 20,
+      "acquired": 20,
+      "misses": 0,
+      "median": 0.17150000000037835,
+      "q1": 0.09375000000363798,
+      "q3": 0.22274999999717693
+     },
+     "Dongle": {
+      "n": 20,
+      "acquired": 20,
+      "misses": 0,
+      "median": 0.1640000000006694,
+      "q1": 0.07800000000133878,
+      "q3": 0.20300000000133878
+     },
+     "5340": {
+      "n": 20,
+      "acquired": 20,
+      "misses": 0,
+      "median": 0.13249999999970896,
+      "q1": 0.09399999999732245,
+      "q3": 0.18800000000192085
+     }
+    },
+    "ladder": {
+     "Garmin": {
+      "knee_dbm": -8.333333333333334,
+      "knee_rssi_dbm": null,
+      "dial_trustworthy": false,
+      "rssi_slope": {
+       "slope": null,
+       "n": 0,
+       "reason": "fewer than three rungs with usable RSSI below the knee"
+      },
+      "reason": "interpolated between the two rungs that bracket it",
+      "steps": [
+       {
+        "tx_power_dbm": 8,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": 7,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": 6,
+        "loss_pct": 0.4166666666666667,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": 5,
+        "loss_pct": 0.4166666666666667,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": 4,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": 3,
+        "loss_pct": 0.4166666666666667,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": 2,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": 1,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": 0,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -1,
+        "loss_pct": 0.8298755186721992,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -2,
+        "loss_pct": 0.8333333333333334,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -3,
+        "loss_pct": 1.25,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -4,
+        "loss_pct": 1.6666666666666667,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -5,
+        "loss_pct": 2.9166666666666665,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -6,
+        "loss_pct": 2.0833333333333335,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -7,
+        "loss_pct": 5.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -8,
+        "loss_pct": 4.166666666666667,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -9,
+        "loss_pct": 6.666666666666667,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -10,
+        "loss_pct": 8.75,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -12,
+        "loss_pct": 10.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -14,
+        "loss_pct": 11.666666666666666,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -16,
+        "loss_pct": 11.25,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -18,
+        "loss_pct": 11.203319502074688,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -20,
+        "loss_pct": 19.08713692946058,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       },
+       {
+        "tx_power_dbm": -28,
+        "loss_pct": 60.416666666666664,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": null
+       }
+      ],
+      "dial_basis": "inherited from the receivers that report RSSI"
+     },
+     "ProMicro": {
+      "knee_dbm": -13.75,
+      "knee_rssi_dbm": -58.48029045643153,
+      "dial_trustworthy": true,
+      "rssi_slope": {
+       "slope": 0.9689456604452319,
+       "n": 25,
+       "worst_residual_db": 1.0416161305806497,
+       "reason": "least squares of mean RSSI against commanded transmit power"
+      },
+      "reason": "interpolated between the two rungs that bracket it",
+      "steps": [
+       {
+        "tx_power_dbm": 8,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -36.73029045643153
+       },
+       {
+        "tx_power_dbm": 7,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -37.24896265560166
+       },
+       {
+        "tx_power_dbm": 6,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -38.004149377593365
+       },
+       {
+        "tx_power_dbm": 5,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -39.09958506224066
+       },
+       {
+        "tx_power_dbm": 4,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -40.29460580912863
+       },
+       {
+        "tx_power_dbm": 3,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -41.04149377593361
+       },
+       {
+        "tx_power_dbm": 2,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -42.48547717842324
+       },
+       {
+        "tx_power_dbm": 1,
+        "loss_pct": 0.4149377593360996,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -43.916666666666664
+       },
+       {
+        "tx_power_dbm": 0,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -44.11203319502075
+       },
+       {
+        "tx_power_dbm": -1,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -45.7551867219917
+       },
+       {
+        "tx_power_dbm": -2,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -46.88796680497925
+       },
+       {
+        "tx_power_dbm": -3,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -47.11203319502075
+       },
+       {
+        "tx_power_dbm": -4,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -48.0
+       },
+       {
+        "tx_power_dbm": -5,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -49.00416666666667
+       },
+       {
+        "tx_power_dbm": -6,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -50.904564315352694
+       },
+       {
+        "tx_power_dbm": -7,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -51.208333333333336
+       },
+       {
+        "tx_power_dbm": -8,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -52.024896265560166
+       },
+       {
+        "tx_power_dbm": -9,
+        "loss_pct": 0.4166666666666667,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -53.00836820083682
+       },
+       {
+        "tx_power_dbm": -10,
+        "loss_pct": 0.8333333333333334,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -54.252100840336134
+       },
+       {
+        "tx_power_dbm": -12,
+        "loss_pct": 2.0833333333333335,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -55.94893617021277
+       },
+       {
+        "tx_power_dbm": -14,
+        "loss_pct": 5.416666666666667,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -57.008810572687224
+       },
+       {
+        "tx_power_dbm": -16,
+        "loss_pct": 6.25,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -58.995555555555555
+       },
+       {
+        "tx_power_dbm": -18,
+        "loss_pct": 7.083333333333333,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -62.01345291479821
+       },
+       {
+        "tx_power_dbm": -20,
+        "loss_pct": 11.666666666666666,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -64.72641509433963
+       },
+       {
+        "tx_power_dbm": -28,
+        "loss_pct": 17.5,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -70.91919191919192
+       }
+      ]
+     },
+     "Dongle": {
+      "knee_dbm": -18.857142857142858,
+      "knee_rssi_dbm": -53.85714285714286,
+      "dial_trustworthy": true,
+      "rssi_slope": {
+       "slope": 0.9918789290669725,
+       "n": 25,
+       "worst_residual_db": 1.385294976933693,
+       "reason": "least squares of mean RSSI against commanded transmit power"
+      },
+      "reason": "interpolated between the two rungs that bracket it",
+      "steps": [
+       {
+        "tx_power_dbm": 8,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -27.0
+       },
+       {
+        "tx_power_dbm": 7,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -28.0
+       },
+       {
+        "tx_power_dbm": 6,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -28.236514522821576
+       },
+       {
+        "tx_power_dbm": 5,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -29.0
+       },
+       {
+        "tx_power_dbm": 4,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -30.020746887966805
+       },
+       {
+        "tx_power_dbm": 3,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -31.3402489626556
+       },
+       {
+        "tx_power_dbm": 2,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -32.04149377593361
+       },
+       {
+        "tx_power_dbm": 1,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -33.975103734439834
+       },
+       {
+        "tx_power_dbm": 0,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -34.572614107883815
+       },
+       {
+        "tx_power_dbm": -1,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -35.510373443983404
+       },
+       {
+        "tx_power_dbm": -2,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -36.96680497925311
+       },
+       {
+        "tx_power_dbm": -3,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -37.76348547717842
+       },
+       {
+        "tx_power_dbm": -4,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -38.84647302904564
+       },
+       {
+        "tx_power_dbm": -5,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -40.0
+       },
+       {
+        "tx_power_dbm": -6,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -40.99170124481328
+       },
+       {
+        "tx_power_dbm": -7,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -42.041666666666664
+       },
+       {
+        "tx_power_dbm": -8,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -43.07083333333333
+       },
+       {
+        "tx_power_dbm": -9,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -43.96265560165975
+       },
+       {
+        "tx_power_dbm": -10,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -45.25311203319502
+       },
+       {
+        "tx_power_dbm": -12,
+        "loss_pct": 0.4166666666666667,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -46.97907949790795
+       },
+       {
+        "tx_power_dbm": -14,
+        "loss_pct": 1.25,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -47.9662447257384
+       },
+       {
+        "tx_power_dbm": -16,
+        "loss_pct": 1.25,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -49.12236286919831
+       },
+       {
+        "tx_power_dbm": -18,
+        "loss_pct": 2.5,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -52.004273504273506
+       },
+       {
+        "tx_power_dbm": -20,
+        "loss_pct": 8.333333333333334,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -55.31818181818182
+       },
+       {
+        "tx_power_dbm": -28,
+        "loss_pct": 11.666666666666666,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -61.924528301886795
+       }
+      ]
+     },
+     "5340": {
+      "knee_dbm": null,
+      "knee_rssi_dbm": null,
+      "dial_trustworthy": false,
+      "rssi_slope": {
+       "slope": 0.9377258864298942,
+       "n": 23,
+       "worst_residual_db": 10.282162274605312,
+       "reason": "least squares of mean RSSI against commanded transmit power"
+      },
+      "reason": "the loudest rung (8 dBm) already loses 29.17 %, over the 5.0 % target - the link is broken before the ladder starts, so this measures the bench and not the receiver",
+      "steps": [
+       {
+        "tx_power_dbm": 8,
+        "loss_pct": 29.166666666666668,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -74.97058823529412
+       },
+       {
+        "tx_power_dbm": 7,
+        "loss_pct": 22.033898305084747,
+        "loss_basis": "event_counter",
+        "rssi_dbm_mean": -74.7784090909091
+       },
+       {
+        "tx_power_dbm": 6,
+        "loss_pct": 16.666666666666668,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -44.21
+       },
+       {
+        "tx_power_dbm": 5,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -33.66390041493776
+       },
+       {
+        "tx_power_dbm": 4,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -34.21487603305785
+       },
+       {
+        "tx_power_dbm": 3,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -35.045643153526974
+       },
+       {
+        "tx_power_dbm": 2,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -36.39004149377593
+       },
+       {
+        "tx_power_dbm": 1,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -37.98755186721991
+       },
+       {
+        "tx_power_dbm": 0,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -38.58921161825726
+       },
+       {
+        "tx_power_dbm": -1,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -40.0
+       },
+       {
+        "tx_power_dbm": -2,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -40.3941908713693
+       },
+       {
+        "tx_power_dbm": -3,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -41.00416666666667
+       },
+       {
+        "tx_power_dbm": -4,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -42.25416666666667
+       },
+       {
+        "tx_power_dbm": -5,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -44.0
+       },
+       {
+        "tx_power_dbm": -6,
+        "loss_pct": 0.4166666666666667,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -45.0
+       },
+       {
+        "tx_power_dbm": -7,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -45.99170124481328
+       },
+       {
+        "tx_power_dbm": -8,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -47.0
+       },
+       {
+        "tx_power_dbm": -9,
+        "loss_pct": 0.8298755186721992,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -47.80753138075314
+       },
+       {
+        "tx_power_dbm": -10,
+        "loss_pct": 0.0,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -49.0
+       },
+       {
+        "tx_power_dbm": -12,
+        "loss_pct": 0.4166666666666667,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -50.09205020920502
+       },
+       {
+        "tx_power_dbm": -14,
+        "loss_pct": 0.8333333333333334,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -52.01260504201681
+       },
+       {
+        "tx_power_dbm": -16,
+        "loss_pct": 0.8333333333333334,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -54.03781512605042
+       },
+       {
+        "tx_power_dbm": -18,
+        "loss_pct": 1.25,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -56.29535864978903
+       },
+       {
+        "tx_power_dbm": -20,
+        "loss_pct": 3.3333333333333335,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -60.92672413793103
+       },
+       {
+        "tx_power_dbm": -28,
+        "loss_pct": 10.833333333333334,
+        "loss_basis": "master_sent",
+        "rssi_dbm_mean": -66.98598130841121
+       }
+      ]
+     }
+    },
+    "acked": {
+     "Garmin": {
+      "sent": 120,
+      "completed": 110,
+      "failed": 10,
+      "peer_received": 117,
+      "blocks": 2,
+      "errors": 0
+     },
+     "ProMicro": {
+      "sent": 120,
+      "completed": 115,
+      "failed": 5,
+      "peer_received": 115,
+      "blocks": 2,
+      "errors": 0
+     },
+     "Dongle": {
+      "sent": 120,
+      "completed": 118,
+      "failed": 2,
+      "peer_received": 120,
+      "blocks": 2,
+      "errors": 0
+     },
+     "5340": {
+      "sent": 120,
+      "completed": 119,
+      "failed": 1,
+      "peer_received": 119,
+      "blocks": 2,
+      "errors": 0
+     }
+    }
+   },
+   "verdicts": [
+    {
+     "round": "B",
+     "metric": "loss",
+     "receiver": "ProMicro",
+     "verdict": "Equal",
+     "detail": "0.21 % [0.09, 0.49] vs reference 0.33 % [0.17, 0.65]",
+     "windows": 2,
+     "gap_spread_pp": 0.08333298755330198
+    },
+    {
+     "round": "B",
+     "metric": "loss",
+     "receiver": "Dongle",
+     "verdict": "Equal",
+     "detail": "0.29 % [0.14, 0.60] vs reference 0.33 % [0.17, 0.65]",
+     "windows": 2,
+     "gap_spread_pp": 0.08305636352822882
+    },
+    {
+     "round": "B",
+     "metric": "loss",
+     "receiver": "5340",
+     "verdict": "Equal",
+     "detail": "0.17 % [0.06, 0.43] vs reference 0.33 % [0.17, 0.65]",
+     "windows": 2,
+     "gap_spread_pp": 0.332640390150525
+    },
+    {
+     "round": "B",
+     "metric": "loss (multi, pooled)",
+     "receiver": "ProMicro",
+     "verdict": "Better",
+     "detail": "0.39 % [0.25, 0.61] vs reference 3.12 % [2.67, 3.65] (window warnings present - see below)",
+     "windows": 1
+    },
+    {
+     "round": "B",
+     "metric": "loss (multi, pooled)",
+     "receiver": "Dongle",
+     "verdict": "Better",
+     "detail": "0.43 % [0.28, 0.66] vs reference 3.12 % [2.67, 3.65] (window warnings present - see below)",
+     "windows": 1
+    },
+    {
+     "round": "B",
+     "metric": "loss (multi, pooled)",
+     "receiver": "5340",
+     "verdict": "Better",
+     "detail": "0.48 % [0.32, 0.71] vs reference 3.12 % [2.67, 3.65] (window warnings present - see below)",
+     "windows": 1
+    },
+    {
+     "round": "B",
+     "metric": "acquire",
+     "receiver": "ProMicro",
+     "verdict": "Equal",
+     "detail": "median 0.17 s (IQR 0.09-0.22, 0 miss) vs reference 0.14 s (IQR 0.08-0.18, 0 miss)"
+    },
+    {
+     "round": "B",
+     "metric": "acquire",
+     "receiver": "Dongle",
+     "verdict": "Equal",
+     "detail": "median 0.16 s (IQR 0.08-0.20, 0 miss) vs reference 0.14 s (IQR 0.08-0.18, 0 miss)"
+    },
+    {
+     "round": "B",
+     "metric": "acquire",
+     "receiver": "5340",
+     "verdict": "Equal",
+     "detail": "median 0.13 s (IQR 0.09-0.19, 0 miss) vs reference 0.14 s (IQR 0.08-0.18, 0 miss)"
+    },
+    {
+     "round": "B",
+     "metric": "ladder",
+     "receiver": "ProMicro",
+     "verdict": "Inconclusive",
+     "detail": "the reference's dial (RSSI slope) check failed"
+    },
+    {
+     "round": "B",
+     "metric": "ladder",
+     "receiver": "Dongle",
+     "verdict": "Inconclusive",
+     "detail": "the reference's dial (RSSI slope) check failed"
+    },
+    {
+     "round": "B",
+     "metric": "ladder",
+     "receiver": "5340",
+     "verdict": "Inconclusive",
+     "detail": "the receiver's ladder never reached its knee: the loudest rung (8 dBm) already loses 29.17 %, over the 5.0 % target - the link is broken before the ladder starts, so this measures the bench and not the receiver"
+    },
+    {
+     "round": "B",
+     "metric": "acked",
+     "receiver": "ProMicro",
+     "verdict": "Inconclusive",
+     "detail": "4.17 % [1.79, 9.38] vs reference 8.33 % [4.59, 14.66]; the interval straddles the 0.5 pp margin"
+    },
+    {
+     "round": "B",
+     "metric": "acked",
+     "receiver": "Dongle",
+     "verdict": "Equal",
+     "detail": "1.67 % [0.46, 5.87] vs reference 8.33 % [4.59, 14.66]"
+    },
+    {
+     "round": "B",
+     "metric": "acked",
+     "receiver": "5340",
+     "verdict": "Better",
+     "detail": "0.83 % [0.15, 4.57] vs reference 8.33 % [4.59, 14.66]"
+    }
+   ],
+   "warnings": [
+    "multi 1: 54L15: ant_sim rc 1",
+    "multi 1: 54L15: 10 messages on the wall-clock fallback (pacing guessed)"
+   ]
+  },
+  {
+   "round": "C",
+   "transmitters": [
+    "5340",
+    "54L15"
+   ],
+   "receivers": [
+    "Garmin",
+    "ProMicro",
+    "Dongle"
+   ],
+   "metrics": {
+    "loss (multi, pooled)": {
+     "Garmin": [
+      3.9917269906928645,
+      3.8485412787088764
+     ],
+     "ProMicro": [
+      0.8479834539813857,
+      0.7444168734491315
+     ],
+     "Dongle": [
+      2.5232678386763183,
+      2.6054590570719602
+     ]
+    },
+    "multi per profile": {
+     "Garmin": {
+      "power": {
+       "loss_pct": 3.330557868442964,
+       "basis": "wall_clock"
+      },
+      "heart-rate": {
+       "loss_pct": 4.761904761904762,
+       "basis": "wall_clock"
+      },
+      "csc": {
+       "loss_pct": 4.48559670781893,
+       "basis": "wall_clock"
+      },
+      "fec-treadmill": {
+       "loss_pct": 3.0833333333333335,
+       "basis": "wall_clock"
+      }
+     },
+     "ProMicro": {
+      "power": {
+       "loss_pct": 0.20807324178110695,
+       "basis": "wall_clock"
+      },
+      "heart-rate": {
+       "loss_pct": 1.5599343185550083,
+       "basis": "wall_clock"
+      },
+      "csc": {
+       "loss_pct": 1.274671052631579,
+       "basis": "wall_clock"
+      },
+      "fec-treadmill": {
+       "loss_pct": 0.125,
+       "basis": "wall_clock"
+      }
+     },
+     "Dongle": {
+      "power": {
+       "loss_pct": 3.8701622971285894,
+       "basis": "wall_clock"
+      },
+      "heart-rate": {
+       "loss_pct": 5.008210180623974,
+       "basis": "wall_clock"
+      },
+      "csc": {
+       "loss_pct": 1.1924342105263157,
+       "basis": "wall_clock"
+      },
+      "fec-treadmill": {
+       "loss_pct": 0.16666666666666666,
+       "basis": "wall_clock"
+      }
+     }
+    },
+    "acquire": {
+     "Garmin": {
+      "n": 20,
+      "acquired": 20,
+      "misses": 0,
+      "median": 0.10199999999895226,
+      "q1": 0.06275000000096043,
+      "q3": 0.14499999999679858
+     },
+     "ProMicro": {
+      "n": 20,
+      "acquired": 20,
+      "misses": 0,
+      "median": 0.09400000000096043,
+      "q1": 0.04250000000138243,
+      "q3": 0.1834999999991851
+     },
+     "Dongle": {
+      "n": 20,
+      "acquired": 20,
+      "misses": 0,
+      "median": 0.1640000000006694,
+      "q1": 0.12100000000100408,
+      "q3": 0.21824999999989814
+     }
+    }
+   },
+   "verdicts": [
+    {
+     "round": "C",
+     "metric": "loss (multi, pooled)",
+     "receiver": "ProMicro",
+     "verdict": "Better",
+     "detail": "0.80 % [0.64, 0.99] vs reference 3.92 % [3.55, 4.33]",
+     "windows": 2
+    },
+    {
+     "round": "C",
+     "metric": "loss (multi, pooled)",
+     "receiver": "Dongle",
+     "verdict": "Better",
+     "detail": "2.56 % [2.27, 2.90] vs reference 3.92 % [3.55, 4.33]",
+     "windows": 2
+    },
+    {
+     "round": "C",
+     "metric": "acquire",
+     "receiver": "ProMicro",
+     "verdict": "Equal",
+     "detail": "median 0.09 s (IQR 0.04-0.18, 0 miss) vs reference 0.10 s (IQR 0.06-0.14, 0 miss)"
+    },
+    {
+     "round": "C",
+     "metric": "acquire",
+     "receiver": "Dongle",
+     "verdict": "Equal",
+     "detail": "median 0.16 s (IQR 0.12-0.22, 0 miss) vs reference 0.10 s (IQR 0.06-0.14, 0 miss)"
+    }
+   ],
+   "warnings": []
+  }
+ ],
+ "usb": {
+  "metrics": {
+   "Garmin": {
+    "p50": 0.5871000030310825,
+    "p90": 0.6527000005007721,
+    "p99": 0.7198000021162443,
+    "max": 4.689000001235399,
+    "mean": 0.620562800031621,
+    "timeouts": 0,
+    "msgs_per_s": 2039.4727718590211,
+    "rc": 0
+   },
+   "ProMicro": {
+    "p50": 0.33999999868683517,
+    "p90": 0.4167000006418675,
+    "p99": 0.6309999953373335,
+    "max": 13.83269999496406,
+    "mean": 0.4062749997683568,
+    "timeouts": 0,
+    "msgs_per_s": 3075.724963746356,
+    "rc": 0
+   },
+   "Dongle": {
+    "p50": 0.36980000004405156,
+    "p90": 0.44049999996786937,
+    "p99": 0.5189000003156252,
+    "max": 7.448500000464264,
+    "mean": 0.393483199950424,
+    "timeouts": 0,
+    "msgs_per_s": 2974.0360702905214,
+    "rc": 0
+   }
+  },
+  "verdicts": [
+   {
+    "round": "-",
+    "metric": "usb",
+    "receiver": "ProMicro",
+    "verdict": "Better",
+    "detail": "p50 0.340 ms / p99 0.631 ms vs reference p50 0.587 / p99 0.720"
+   },
+   {
+    "round": "-",
+    "metric": "usb",
+    "receiver": "Dongle",
+    "verdict": "Better",
+    "detail": "p50 0.370 ms / p99 0.519 ms vs reference p50 0.587 / p99 0.720"
+   }
+  ]
+ },
+ "verdicts": [
+  {
+   "round": "A",
+   "metric": "loss",
+   "receiver": "ProMicro",
+   "verdict": "Better",
+   "detail": "0.04 % [0.01, 0.24] vs reference 0.83 % [0.54, 1.28]",
+   "windows": 2,
+   "gap_spread_pp": 0.25020643067871084
+  },
+  {
+   "round": "A",
+   "metric": "loss",
+   "receiver": "Dongle",
+   "verdict": "Worse",
+   "detail": "3.33 % [2.68, 4.12] vs reference 0.83 % [0.54, 1.28]",
+   "windows": 2,
+   "gap_spread_pp": 0.33174136206903704
+  },
+  {
+   "round": "A",
+   "metric": "loss",
+   "receiver": "54L15",
+   "verdict": "Better",
+   "detail": "0.12 % [0.04, 0.37] vs reference 0.83 % [0.54, 1.28]",
+   "windows": 2,
+   "gap_spread_pp": 0.0838170795971801
+  },
+  {
+   "round": "A",
+   "metric": "loss (multi, pooled)",
+   "receiver": "ProMicro",
+   "verdict": "Better",
+   "detail": "0.68 % [0.49, 0.96] vs reference 3.66 % [3.17, 4.23] (window warnings present - see below)",
+   "windows": 1
+  },
+  {
+   "round": "A",
+   "metric": "loss (multi, pooled)",
+   "receiver": "Dongle",
+   "verdict": "Equal",
+   "detail": "3.18 % [2.72, 3.72] vs reference 3.66 % [3.17, 4.23] (window warnings present - see below)",
+   "windows": 1
+  },
+  {
+   "round": "A",
+   "metric": "loss (multi, pooled)",
+   "receiver": "54L15",
+   "verdict": "Better",
+   "detail": "0.74 % [0.54, 1.03] vs reference 3.66 % [3.17, 4.23] (window warnings present - see below)",
+   "windows": 1
+  },
+  {
+   "round": "A",
+   "metric": "acquire",
+   "receiver": "ProMicro",
+   "verdict": "Equal",
+   "detail": "median 0.10 s (IQR 0.09-0.18, 0 miss) vs reference 0.19 s (IQR 0.13-0.24, 0 miss)"
+  },
+  {
+   "round": "A",
+   "metric": "acquire",
+   "receiver": "Dongle",
+   "verdict": "Equal",
+   "detail": "median 0.12 s (IQR 0.07-0.21, 0 miss) vs reference 0.19 s (IQR 0.13-0.24, 0 miss)"
+  },
+  {
+   "round": "A",
+   "metric": "acquire",
+   "receiver": "54L15",
+   "verdict": "Equal",
+   "detail": "median 0.15 s (IQR 0.12-0.17, 0 miss) vs reference 0.19 s (IQR 0.13-0.24, 0 miss)"
+  },
+  {
+   "round": "A",
+   "metric": "ladder",
+   "receiver": "ProMicro",
+   "verdict": "Inconclusive",
+   "detail": "the reference's ladder never reached its knee: the loudest rung (0 dBm) already loses 35.54 %, over the 5.0 % target - the link is broken before the ladder starts, so this measures the bench and not the receiver"
+  },
+  {
+   "round": "A",
+   "metric": "ladder",
+   "receiver": "Dongle",
+   "verdict": "Inconclusive",
+   "detail": "the reference's ladder never reached its knee: the loudest rung (0 dBm) already loses 35.54 %, over the 5.0 % target - the link is broken before the ladder starts, so this measures the bench and not the receiver"
+  },
+  {
+   "round": "A",
+   "metric": "ladder",
+   "receiver": "54L15",
+   "verdict": "Inconclusive",
+   "detail": "the receiver's ladder never reached its knee: the loudest rung (0 dBm) already loses 12.50 %, over the 5.0 % target - the link is broken before the ladder starts, so this measures the bench and not the receiver"
+  },
+  {
+   "round": "A",
+   "metric": "acked",
+   "receiver": "ProMicro",
+   "verdict": "Inconclusive",
+   "detail": "2.50 % [0.85, 7.09] vs reference 5.00 % [2.31, 10.48]; the interval straddles the 0.5 pp margin"
+  },
+  {
+   "round": "A",
+   "metric": "acked",
+   "receiver": "Dongle",
+   "verdict": "Worse",
+   "detail": "15.00 % [9.70, 22.47] vs reference 5.00 % [2.31, 10.48]"
+  },
+  {
+   "round": "A",
+   "metric": "acked",
+   "receiver": "54L15",
+   "verdict": "Inconclusive",
+   "detail": "1.67 % [0.46, 5.87] vs reference 5.00 % [2.31, 10.48]; the interval straddles the 0.5 pp margin"
+  },
+  {
+   "round": "B",
+   "metric": "loss",
+   "receiver": "ProMicro",
+   "verdict": "Equal",
+   "detail": "0.21 % [0.09, 0.49] vs reference 0.33 % [0.17, 0.65]",
+   "windows": 2,
+   "gap_spread_pp": 0.08333298755330198
+  },
+  {
+   "round": "B",
+   "metric": "loss",
+   "receiver": "Dongle",
+   "verdict": "Equal",
+   "detail": "0.29 % [0.14, 0.60] vs reference 0.33 % [0.17, 0.65]",
+   "windows": 2,
+   "gap_spread_pp": 0.08305636352822882
+  },
+  {
+   "round": "B",
+   "metric": "loss",
+   "receiver": "5340",
+   "verdict": "Equal",
+   "detail": "0.17 % [0.06, 0.43] vs reference 0.33 % [0.17, 0.65]",
+   "windows": 2,
+   "gap_spread_pp": 0.332640390150525
+  },
+  {
+   "round": "B",
+   "metric": "loss (multi, pooled)",
+   "receiver": "ProMicro",
+   "verdict": "Better",
+   "detail": "0.39 % [0.25, 0.61] vs reference 3.12 % [2.67, 3.65] (window warnings present - see below)",
+   "windows": 1
+  },
+  {
+   "round": "B",
+   "metric": "loss (multi, pooled)",
+   "receiver": "Dongle",
+   "verdict": "Better",
+   "detail": "0.43 % [0.28, 0.66] vs reference 3.12 % [2.67, 3.65] (window warnings present - see below)",
+   "windows": 1
+  },
+  {
+   "round": "B",
+   "metric": "loss (multi, pooled)",
+   "receiver": "5340",
+   "verdict": "Better",
+   "detail": "0.48 % [0.32, 0.71] vs reference 3.12 % [2.67, 3.65] (window warnings present - see below)",
+   "windows": 1
+  },
+  {
+   "round": "B",
+   "metric": "acquire",
+   "receiver": "ProMicro",
+   "verdict": "Equal",
+   "detail": "median 0.17 s (IQR 0.09-0.22, 0 miss) vs reference 0.14 s (IQR 0.08-0.18, 0 miss)"
+  },
+  {
+   "round": "B",
+   "metric": "acquire",
+   "receiver": "Dongle",
+   "verdict": "Equal",
+   "detail": "median 0.16 s (IQR 0.08-0.20, 0 miss) vs reference 0.14 s (IQR 0.08-0.18, 0 miss)"
+  },
+  {
+   "round": "B",
+   "metric": "acquire",
+   "receiver": "5340",
+   "verdict": "Equal",
+   "detail": "median 0.13 s (IQR 0.09-0.19, 0 miss) vs reference 0.14 s (IQR 0.08-0.18, 0 miss)"
+  },
+  {
+   "round": "B",
+   "metric": "ladder",
+   "receiver": "ProMicro",
+   "verdict": "Inconclusive",
+   "detail": "the reference's dial (RSSI slope) check failed"
+  },
+  {
+   "round": "B",
+   "metric": "ladder",
+   "receiver": "Dongle",
+   "verdict": "Inconclusive",
+   "detail": "the reference's dial (RSSI slope) check failed"
+  },
+  {
+   "round": "B",
+   "metric": "ladder",
+   "receiver": "5340",
+   "verdict": "Inconclusive",
+   "detail": "the receiver's ladder never reached its knee: the loudest rung (8 dBm) already loses 29.17 %, over the 5.0 % target - the link is broken before the ladder starts, so this measures the bench and not the receiver"
+  },
+  {
+   "round": "B",
+   "metric": "acked",
+   "receiver": "ProMicro",
+   "verdict": "Inconclusive",
+   "detail": "4.17 % [1.79, 9.38] vs reference 8.33 % [4.59, 14.66]; the interval straddles the 0.5 pp margin"
+  },
+  {
+   "round": "B",
+   "metric": "acked",
+   "receiver": "Dongle",
+   "verdict": "Equal",
+   "detail": "1.67 % [0.46, 5.87] vs reference 8.33 % [4.59, 14.66]"
+  },
+  {
+   "round": "B",
+   "metric": "acked",
+   "receiver": "5340",
+   "verdict": "Better",
+   "detail": "0.83 % [0.15, 4.57] vs reference 8.33 % [4.59, 14.66]"
+  },
+  {
+   "round": "C",
+   "metric": "loss (multi, pooled)",
+   "receiver": "ProMicro",
+   "verdict": "Better",
+   "detail": "0.80 % [0.64, 0.99] vs reference 3.92 % [3.55, 4.33]",
+   "windows": 2
+  },
+  {
+   "round": "C",
+   "metric": "loss (multi, pooled)",
+   "receiver": "Dongle",
+   "verdict": "Better",
+   "detail": "2.56 % [2.27, 2.90] vs reference 3.92 % [3.55, 4.33]",
+   "windows": 2
+  },
+  {
+   "round": "C",
+   "metric": "acquire",
+   "receiver": "ProMicro",
+   "verdict": "Equal",
+   "detail": "median 0.09 s (IQR 0.04-0.18, 0 miss) vs reference 0.10 s (IQR 0.06-0.14, 0 miss)"
+  },
+  {
+   "round": "C",
+   "metric": "acquire",
+   "receiver": "Dongle",
+   "verdict": "Equal",
+   "detail": "median 0.16 s (IQR 0.12-0.22, 0 miss) vs reference 0.10 s (IQR 0.06-0.14, 0 miss)"
+  },
+  {
+   "round": "-",
+   "metric": "usb",
+   "receiver": "ProMicro",
+   "verdict": "Better",
+   "detail": "p50 0.340 ms / p99 0.631 ms vs reference p50 0.587 / p99 0.720"
+  },
+  {
+   "round": "-",
+   "metric": "usb",
+   "receiver": "Dongle",
+   "verdict": "Better",
+   "detail": "p50 0.370 ms / p99 0.519 ms vs reference p50 0.587 / p99 0.720"
+  }
+ ],
+ "tally": {
+  "Better": 12,
+  "Worse": 2,
+  "Equal": 13,
+  "Inconclusive": 9
+ },
+ "rules": {
+  "loss": "Wilson 95 % CI on exact loss. Equal: RadiANT upper CI <= reference point + 0.5 pp. Better: RadiANT upper CI < reference lower CI. Worse: RadiANT lower CI > reference point + 0.5 pp.",
+  "acquire": "Median time to first packet over the cycles. Equal: <= reference median + 0.25 s. Better: lower median AND RadiANT Q3 < reference Q1. Worse: > reference median + 0.25 s.",
+  "ladder": "5 %-loss TX power. Equal: within 1 dB (the ab_gates repeatability limit). Better: more than 1 dB lower. Worse: more than 1 dB higher. Inconclusive if either dial check failed or either ladder never reached its knee.",
+  "acked": "Wilson 95 % CI on the acknowledged-transfer failure rate (sent - completed), the loss rule applied unchanged.",
+  "usb": "ant_bench round-trip latency. Equal: median <= reference median x 1.1. Better: lower median AND lower p99. Worse: median > reference median x 1.1."
+ },
+ "caveats": [
+  "Every figure is for this fixed placement: antenna and position are part of each result until a swap round separates them.",
+  "The DKs transmit from ant_sim.py (EVENT_TX-paced host masters), not from a sensor's own firmware.",
+  "Rerun of 2026-11-07 after ~350 commits; Pro Micro clone replaces the Feather; the room is noisier than on 2026-11-07, per the user.",
+  "The nRF5340 network core transmits at 0 dBm at most (no positive TXPOWER setting in silicon), up to 8 dB below the other parts - its rounds sit lower on the link budget.",
+  "5340, 54L15 attach over UART, not USB: excluded from the usb phase, and their receive path includes a UART rather than the USB stack a real dongle has.",
+  "RSSI is not comparable across chip families (each reports on its own calibration); it is shown, never judged.",
+  "Some loss figures are wall-clock (received radio messages against the window's slot count), not the transmitter's event counter: ant_verify withholds 'loss (exact)' once the counter stands still even once, and the DK master occasionally re-sends its previous buffer when a host refill misses a slot. That repeat lands on every receiver in the window alike, so the receiver-minus-reference gap is unaffected; the absolute figures assume the transmitter's crystal is exact."
+ ],
+ "records": [
+  {
+   "phase": "identity",
+   "round": "-",
+   "rep": 0,
+   "results": {
+    "Garmin": {
+     "version": "AJK2.05RAF",
+     "channels": 8,
+     "networks": 8,
+     "pass": true,
+     "probe_rc": 0,
+     "features_rc": 0,
+     "stack": "reference",
+     "is_radiant": false
+    },
+    "ProMicro": {
+     "version": "RADIANT0.01B00",
+     "channels": 32,
+     "networks": 3,
+     "pass": true,
+     "probe_rc": 0,
+     "features_rc": 0,
+     "stack": "radiant",
+     "is_radiant": true
+    },
+    "Dongle": {
+     "version": "RADIANT0.01B00",
+     "channels": 32,
+     "networks": 3,
+     "pass": true,
+     "probe_rc": 0,
+     "features_rc": 0,
+     "stack": "radiant",
+     "is_radiant": true
+    },
+    "5340": {
+     "version": "RADIANT0.01B00",
+     "channels": 32,
+     "networks": 3,
+     "pass": true,
+     "probe_rc": 0,
+     "features_rc": 0,
+     "stack": "radiant",
+     "is_radiant": true
+    },
+    "54L15": {
+     "version": "RADIANT0.01B00",
+     "channels": 32,
+     "networks": 3,
+     "pass": true,
+     "probe_rc": 0,
+     "features_rc": 0,
+     "stack": "radiant",
+     "is_radiant": true
+    }
+   },
+   "warnings": []
+  },
+  {
+   "phase": "loss",
+   "round": "A",
+   "rep": 1,
+   "seconds": 300.0,
+   "profiles": [
+    "power"
+   ],
+   "device_numbers": [
+    53000
+   ],
+   "transmitters": {
+    "5340": {
+     "rc": 0,
+     "fallbacks": 0,
+     "device_numbers": [
+      53000
+     ],
+     "paced": true
+    }
+   },
+   "results": {
+    "Garmin": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_loss_1_Garmin.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_loss_1_Garmin.log",
+     "exit": 0,
+     "wall_s": 302.29699999999866,
+     "counts": {
+      "missed": 11,
+      "sent": 1202,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 11,
+        "sent": 1202,
+        "basis": "wall_clock",
+        "loss_pct": 0.9151414309484193,
+        "device_number": 53000
+       }
+      }
+     },
+     "rssi_dbm_mean": null,
+     "problems": []
+    },
+    "ProMicro": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_loss_1_ProMicro.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_loss_1_ProMicro.log",
+     "exit": 0,
+     "wall_s": 302.07800000000134,
+     "counts": {
+      "missed": 0,
+      "sent": 1202,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 0,
+        "sent": 1202,
+        "basis": "wall_clock",
+        "loss_pct": 0.0,
+        "device_number": 53000
+       }
+      }
+     },
+     "rssi_dbm_mean": -43.732113144758735,
+     "problems": []
+    },
+    "Dongle": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_loss_1_Dongle.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_loss_1_Dongle.log",
+     "exit": 1,
+     "wall_s": 302.0619999999981,
+     "counts": {
+      "missed": 43,
+      "sent": 1203,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 43,
+        "sent": 1203,
+        "basis": "wall_clock",
+        "loss_pct": 3.574397339983375,
+        "device_number": 53000
+       }
+      }
+     },
+     "rssi_dbm_mean": -51.47155172413793,
+     "problems": []
+    },
+    "54L15": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_loss_1_54L15.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_loss_1_54L15.log",
+     "exit": 0,
+     "wall_s": 300.8439999999973,
+     "counts": {
+      "missed": 2,
+      "sent": 1202,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 2,
+        "sent": 1202,
+        "basis": "wall_clock",
+        "loss_pct": 0.16638935108153077,
+        "device_number": 53000
+       }
+      }
+     },
+     "rssi_dbm_mean": -38.0,
+     "problems": []
+    }
+   },
+   "warnings": []
+  },
+  {
+   "phase": "loss",
+   "round": "A",
+   "rep": 2,
+   "seconds": 300.0,
+   "profiles": [
+    "power"
+   ],
+   "device_numbers": [
+    53000
+   ],
+   "transmitters": {
+    "5340": {
+     "rc": 0,
+     "fallbacks": 0,
+     "device_numbers": [
+      53000
+     ],
+     "paced": true
+    }
+   },
+   "results": {
+    "Garmin": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_loss_2_Garmin.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_loss_2_Garmin.log",
+     "exit": 0,
+     "wall_s": 301.859000000004,
+     "counts": {
+      "missed": 9,
+      "sent": 1203,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 9,
+        "sent": 1203,
+        "basis": "wall_clock",
+        "loss_pct": 0.7481296758104738,
+        "device_number": 53000
+       }
+      }
+     },
+     "rssi_dbm_mean": null,
+     "problems": []
+    },
+    "ProMicro": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_loss_2_ProMicro.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_loss_2_ProMicro.log",
+     "exit": 0,
+     "wall_s": 301.84300000000076,
+     "counts": {
+      "missed": 1,
+      "sent": 1202,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 1,
+        "sent": 1202,
+        "basis": "wall_clock",
+        "loss_pct": 0.08319467554076539,
+        "device_number": 53000
+       }
+      }
+     },
+     "rssi_dbm_mean": -43.64029975020816,
+     "problems": []
+    },
+    "Dongle": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_loss_2_Dongle.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_loss_2_Dongle.log",
+     "exit": 1,
+     "wall_s": 301.82800000000134,
+     "counts": {
+      "missed": 37,
+      "sent": 1203,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 37,
+        "sent": 1203,
+        "basis": "wall_clock",
+        "loss_pct": 3.0756442227763925,
+        "device_number": 53000
+       }
+      }
+     },
+     "rssi_dbm_mean": -51.660377358490564,
+     "problems": []
+    },
+    "54L15": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_loss_2_54L15.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_loss_2_54L15.log",
+     "exit": 0,
+     "wall_s": 300.82800000000134,
+     "counts": {
+      "missed": 1,
+      "sent": 1202,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 1,
+        "sent": 1202,
+        "basis": "wall_clock",
+        "loss_pct": 0.08319467554076539,
+        "device_number": 53000
+       }
+      }
+     },
+     "rssi_dbm_mean": -38.0,
+     "problems": []
+    }
+   },
+   "warnings": []
+  },
+  {
+   "phase": "multi",
+   "round": "A",
+   "rep": 1,
+   "seconds": 300.0,
+   "profiles": [
+    "power",
+    "heart-rate",
+    "csc",
+    "fec-treadmill"
+   ],
+   "device_numbers": [
+    53010,
+    53011,
+    53012,
+    53013
+   ],
+   "transmitters": {
+    "5340": {
+     "rc": 1,
+     "fallbacks": 19,
+     "device_numbers": [
+      53010,
+      53011,
+      53012,
+      53013
+     ],
+     "paced": false
+    }
+   },
+   "results": {
+    "Garmin": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_multi_1_Garmin.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_multi_1_Garmin.log",
+     "exit": 1,
+     "wall_s": 302.0,
+     "counts": {
+      "missed": 177,
+      "sent": 4835,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 39,
+        "sent": 1201,
+        "basis": "wall_clock",
+        "loss_pct": 3.24729392173189,
+        "device_number": 53010
+       },
+       "1": {
+        "profile": "heart-rate",
+        "missed": 47,
+        "sent": 1218,
+        "basis": "wall_clock",
+        "loss_pct": 3.858784893267652,
+        "device_number": 53011
+       },
+       "2": {
+        "profile": "csc",
+        "missed": 48,
+        "sent": 1216,
+        "basis": "wall_clock",
+        "loss_pct": 3.9473684210526314,
+        "device_number": 53012
+       },
+       "3": {
+        "profile": "fec-treadmill",
+        "missed": 43,
+        "sent": 1200,
+        "basis": "wall_clock",
+        "loss_pct": 3.5833333333333335,
+        "device_number": 53013
+       }
+      }
+     },
+     "rssi_dbm_mean": null,
+     "problems": []
+    },
+    "ProMicro": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_multi_1_ProMicro.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_multi_1_ProMicro.log",
+     "exit": 0,
+     "wall_s": 301.79699999999866,
+     "counts": {
+      "missed": 33,
+      "sent": 4836,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 9,
+        "sent": 1202,
+        "basis": "wall_clock",
+        "loss_pct": 0.7487520798668885,
+        "device_number": 53010
+       },
+       "1": {
+        "profile": "heart-rate",
+        "missed": 8,
+        "sent": 1218,
+        "basis": "wall_clock",
+        "loss_pct": 0.6568144499178982,
+        "device_number": 53011
+       },
+       "2": {
+        "profile": "csc",
+        "missed": 8,
+        "sent": 1216,
+        "basis": "wall_clock",
+        "loss_pct": 0.6578947368421053,
+        "device_number": 53012
+       },
+       "3": {
+        "profile": "fec-treadmill",
+        "missed": 8,
+        "sent": 1200,
+        "basis": "wall_clock",
+        "loss_pct": 0.6666666666666666,
+        "device_number": 53013
+       }
+      }
+     },
+     "rssi_dbm_mean": -43.36477201748907,
+     "problems": []
+    },
+    "Dongle": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_multi_1_Dongle.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_multi_1_Dongle.log",
+     "exit": 1,
+     "wall_s": 301.5789999999979,
+     "counts": {
+      "missed": 154,
+      "sent": 4838,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 37,
+        "sent": 1202,
+        "basis": "wall_clock",
+        "loss_pct": 3.0782029950083194,
+        "device_number": 53010
+       },
+       "1": {
+        "profile": "heart-rate",
+        "missed": 36,
+        "sent": 1219,
+        "basis": "wall_clock",
+        "loss_pct": 2.9532403609516,
+        "device_number": 53011
+       },
+       "2": {
+        "profile": "csc",
+        "missed": 39,
+        "sent": 1216,
+        "basis": "wall_clock",
+        "loss_pct": 3.2072368421052633,
+        "device_number": 53012
+       },
+       "3": {
+        "profile": "fec-treadmill",
+        "missed": 42,
+        "sent": 1201,
+        "basis": "wall_clock",
+        "loss_pct": 3.4970857618651126,
+        "device_number": 53013
+       }
+      }
+     },
+     "rssi_dbm_mean": -51.83561058923996,
+     "problems": []
+    },
+    "54L15": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_multi_1_54L15.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\A_multi_1_54L15.log",
+     "exit": 0,
+     "wall_s": 300.5630000000019,
+     "counts": {
+      "missed": 36,
+      "sent": 4836,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 10,
+        "sent": 1202,
+        "basis": "wall_clock",
+        "loss_pct": 0.831946755407654,
+        "device_number": 53010
+       },
+       "1": {
+        "profile": "heart-rate",
+        "missed": 7,
+        "sent": 1218,
+        "basis": "wall_clock",
+        "loss_pct": 0.5747126436781609,
+        "device_number": 53011
+       },
+       "2": {
+        "profile": "csc",
+        "missed": 9,
+        "sent": 1216,
+        "basis": "wall_clock",
+        "loss_pct": 0.7401315789473685,
+        "device_number": 53012
+       },
+       "3": {
+        "profile": "fec-treadmill",
+        "missed": 10,
+        "sent": 1200,
+        "basis": "wall_clock",
+        "loss_pct": 0.8333333333333334,
+        "device_number": 53013
+       }
+      }
+     },
+     "rssi_dbm_mean": -38.00083333333333,
+     "problems": []
+    }
+   },
+   "warnings": [
+    "5340: ant_sim rc 1",
+    "5340: 19 messages on the wall-clock fallback (pacing guessed)"
+   ]
+  },
+  {
+   "phase": "acquire",
+   "round": "A",
+   "rep": 1,
+   "seconds": 10.0,
+   "device_numbers": [
+    53020
+   ],
+   "transmitters": {
+    "5340": {
+     "rc": 0,
+     "fallbacks": 0,
+     "device_numbers": [
+      53020
+     ],
+     "paced": true
+    }
+   },
+   "cycles": [
+    {
+     "Garmin": 0.35899999999674037,
+     "ProMicro": 0.09399999999732245,
+     "Dongle": 0.046999999998661224,
+     "54L15": 0.046999999998661224
+    },
+    {
+     "Garmin": 1.1569999999992433,
+     "ProMicro": 0.09399999999732245,
+     "Dongle": 0.23500000000058208,
+     "54L15": 0.1569999999992433
+    },
+    {
+     "Garmin": 0.6879999999946449,
+     "ProMicro": 0.17199999999866122,
+     "Dongle": 0.25,
+     "54L15": 0.14099999999598367
+    },
+    {
+     "Garmin": 0.031000000002677552,
+     "ProMicro": 0.20300000000133878,
+     "Dongle": 0.0930000000007567,
+     "54L15": 0.125
+    },
+    {
+     "Garmin": 0.1569999999992433,
+     "ProMicro": 0.01600000000325963,
+     "Dongle": 0.06300000000192085,
+     "54L15": 0.125
+    },
+    {
+     "Garmin": 0.01599999999598367,
+     "ProMicro": 0.09399999999732245,
+     "Dongle": 0.07800000000133878,
+     "54L15": 0.17199999999866122
+    },
+    {
+     "Garmin": 0.25,
+     "ProMicro": 0.10900000000401633,
+     "Dongle": 0.13999999999941792,
+     "54L15": 0.13999999999941792
+    },
+    {
+     "Garmin": 0.15600000000267755,
+     "ProMicro": 0.0940000000045984,
+     "Dongle": 0.01600000000325963,
+     "54L15": 0.01600000000325963
+    },
+    {
+     "Garmin": 0.18699999999807915,
+     "ProMicro": 0.13999999999941792,
+     "Dongle": 0.125,
+     "54L15": 0.046999999998661224
+    },
+    {
+     "Garmin": 0.11000000000058208,
+     "ProMicro": 0.11000000000058208,
+     "Dongle": 0.06300000000192085,
+     "54L15": 0.17199999999866122
+    },
+    {
+     "Garmin": 0.1559999999954016,
+     "ProMicro": 0.09399999999732245,
+     "Dongle": 0.21899999999732245,
+     "54L15": 0.1559999999954016
+    },
+    {
+     "Garmin": 0.014999999999417923,
+     "ProMicro": 0.23400000000401633,
+     "Dongle": 0.0930000000007567,
+     "54L15": 0.10900000000401633
+    },
+    {
+     "Garmin": 0.23500000000058208,
+     "ProMicro": 0.06300000000192085,
+     "Dongle": 0.1569999999992433,
+     "54L15": 0.18800000000192085
+    },
+    {
+     "Garmin": 0.10899999999674037,
+     "ProMicro": 0.09399999999732245,
+     "Dongle": 0.1559999999954016,
+     "54L15": 0.17199999999866122
+    },
+    {
+     "Garmin": 0.1870000000053551,
+     "ProMicro": 0.1870000000053551,
+     "Dongle": 0.23400000000401633,
+     "54L15": 0.20300000000133878
+    },
+    {
+     "Garmin": 0.23500000000058208,
+     "ProMicro": 0.18800000000192085,
+     "Dongle": 0.0,
+     "54L15": 0.04700000000593718
+    },
+    {
+     "Garmin": 0.34399999999732245,
+     "ProMicro": 0.031000000002677552,
+     "Dongle": 0.20300000000133878,
+     "54L15": 0.13999999999941792
+    },
+    {
+     "Garmin": 0.20300000000133878,
+     "ProMicro": 0.17199999999866122,
+     "Dongle": 0.11000000000058208,
+     "54L15": 0.20300000000133878
+    },
+    {
+     "Garmin": 0.14100000000325963,
+     "ProMicro": 0.23399999999674037,
+     "Dongle": 0.09399999999732245,
+     "54L15": 0.1569999999992433
+    },
+    {
+     "Garmin": 0.23399999999674037,
+     "ProMicro": 0.046999999998661224,
+     "Dongle": 0.23400000000401633,
+     "54L15": 0.23399999999674037
+    }
+   ],
+   "warnings": []
+  },
+  {
+   "phase": "ladder",
+   "round": "A",
+   "rep": 1,
+   "rc": 1,
+   "tx_part": "nrf5340net",
+   "results": {
+    "Garmin": {
+     "knee_dbm": null,
+     "knee_rssi_dbm": null,
+     "dial_trustworthy": false,
+     "rssi_slope": {
+      "slope": null,
+      "n": 0,
+      "reason": "fewer than three rungs with usable RSSI below the knee"
+     },
+     "reason": "the loudest rung (0 dBm) already loses 35.54 %, over the 5.0 % target - the link is broken before the ladder starts, so this measures the bench and not the receiver",
+     "steps": [
+      {
+       "tx_power_dbm": 0,
+       "loss_pct": 35.53719008264463,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -1,
+       "loss_pct": 33.898305084745765,
+       "loss_basis": "event_counter",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -2,
+       "loss_pct": 42.738589211618255,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -3,
+       "loss_pct": 30.29045643153527,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -4,
+       "loss_pct": 20.338983050847457,
+       "loss_basis": "event_counter",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -5,
+       "loss_pct": 31.03448275862069,
+       "loss_basis": "event_counter",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -6,
+       "loss_pct": 38.333333333333336,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -7,
+       "loss_pct": 22.033898305084747,
+       "loss_basis": "event_counter",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -8,
+       "loss_pct": 38.75,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -12,
+       "loss_pct": 32.20338983050848,
+       "loss_basis": "event_counter",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -16,
+       "loss_pct": 42.3728813559322,
+       "loss_basis": "event_counter",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -20,
+       "loss_pct": 30.508474576271187,
+       "loss_basis": "event_counter",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -40,
+       "loss_pct": 45.0,
+       "loss_basis": "event_counter",
+       "rssi_dbm_mean": null
+      }
+     ]
+    },
+    "ProMicro": {
+     "knee_dbm": -13.565217391304348,
+     "knee_rssi_dbm": -56.97185639545373,
+     "dial_trustworthy": true,
+     "rssi_slope": {
+      "slope": 1.026939757283187,
+      "n": 12,
+      "worst_residual_db": 1.1440720852062825,
+      "reason": "least squares of mean RSSI against commanded transmit power"
+     },
+     "reason": "interpolated between the two rungs that bracket it",
+     "steps": [
+      {
+       "tx_power_dbm": 0,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -43.406639004149376
+      },
+      {
+       "tx_power_dbm": -1,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -44.87966804979253
+      },
+      {
+       "tx_power_dbm": -2,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -45.136929460580916
+      },
+      {
+       "tx_power_dbm": -3,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -46.97083333333333
+      },
+      {
+       "tx_power_dbm": -4,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -47.03734439834025
+      },
+      {
+       "tx_power_dbm": -5,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -48.21576763485477
+      },
+      {
+       "tx_power_dbm": -6,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -49.0
+      },
+      {
+       "tx_power_dbm": -7,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -50.36929460580913
+      },
+      {
+       "tx_power_dbm": -8,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -51.9875
+      },
+      {
+       "tx_power_dbm": -12,
+       "loss_pct": 1.25,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -55.9915611814346
+      },
+      {
+       "tx_power_dbm": -16,
+       "loss_pct": 10.833333333333334,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -60.97196261682243
+      },
+      {
+       "tx_power_dbm": -20,
+       "loss_pct": 13.333333333333334,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -63.05769230769231
+      },
+      {
+       "tx_power_dbm": -40,
+       "loss_pct": 28.8135593220339,
+       "loss_basis": "event_counter",
+       "rssi_dbm_mean": -69.0225988700565
+      }
+     ]
+    },
+    "Dongle": {
+     "knee_dbm": -4.0,
+     "knee_rssi_dbm": -55.51063829787234,
+     "dial_trustworthy": true,
+     "rssi_slope": {
+      "slope": 1.0638392478822971,
+      "n": 10,
+      "worst_residual_db": 0.8723049799253033,
+      "reason": "least squares of mean RSSI against commanded transmit power"
+     },
+     "reason": "interpolated between the two rungs that bracket it",
+     "steps": [
+      {
+       "tx_power_dbm": 0,
+       "loss_pct": 2.0833333333333335,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -51.51063829787234
+      },
+      {
+       "tx_power_dbm": -1,
+       "loss_pct": 4.166666666666667,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -53.01304347826087
+      },
+      {
+       "tx_power_dbm": -2,
+       "loss_pct": 4.166666666666667,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -53.55652173913043
+      },
+      {
+       "tx_power_dbm": -3,
+       "loss_pct": 4.166666666666667,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -54.99130434782609
+      },
+      {
+       "tx_power_dbm": -4,
+       "loss_pct": 5.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -55.98684210526316
+      },
+      {
+       "tx_power_dbm": -5,
+       "loss_pct": 8.75,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -56.99543378995434
+      },
+      {
+       "tx_power_dbm": -6,
+       "loss_pct": 6.666666666666667,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -57.111607142857146
+      },
+      {
+       "tx_power_dbm": -7,
+       "loss_pct": 9.166666666666666,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -58.93577981651376
+      },
+      {
+       "tx_power_dbm": -8,
+       "loss_pct": 11.666666666666666,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -60.4622641509434
+      },
+      {
+       "tx_power_dbm": -12,
+       "loss_pct": 13.333333333333334,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -64.50961538461539
+      },
+      {
+       "tx_power_dbm": -16,
+       "loss_pct": 26.666666666666668,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -68.9375
+      },
+      {
+       "tx_power_dbm": -20,
+       "loss_pct": 34.583333333333336,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -72.01910828025478
+      },
+      {
+       "tx_power_dbm": -40,
+       "loss_pct": 48.333333333333336,
+       "loss_basis": "event_counter",
+       "rssi_dbm_mean": -72.11111111111111
+      }
+     ]
+    },
+    "54L15": {
+     "knee_dbm": null,
+     "knee_rssi_dbm": null,
+     "dial_trustworthy": false,
+     "rssi_slope": {
+      "slope": 0.8919818482420586,
+      "n": 12,
+      "worst_residual_db": 8.07913441861929,
+      "reason": "least squares of mean RSSI against commanded transmit power"
+     },
+     "reason": "the loudest rung (0 dBm) already loses 12.50 %, over the 5.0 % target - the link is broken before the ladder starts, so this measures the bench and not the receiver",
+     "steps": [
+      {
+       "tx_power_dbm": 0,
+       "loss_pct": 12.5,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -48.44285714285714
+      },
+      {
+       "tx_power_dbm": -1,
+       "loss_pct": 0.4166666666666667,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -39.80753138075314
+      },
+      {
+       "tx_power_dbm": -2,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -40.0
+      },
+      {
+       "tx_power_dbm": -3,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -41.020833333333336
+      },
+      {
+       "tx_power_dbm": -4,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -42.83402489626556
+      },
+      {
+       "tx_power_dbm": -5,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -43.99583333333333
+      },
+      {
+       "tx_power_dbm": -6,
+       "loss_pct": 0.4166666666666667,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -44.06694560669456
+      },
+      {
+       "tx_power_dbm": -7,
+       "loss_pct": 1.25,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -45.9957805907173
+      },
+      {
+       "tx_power_dbm": -8,
+       "loss_pct": 1.6666666666666667,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -46.99576271186441
+      },
+      {
+       "tx_power_dbm": -12,
+       "loss_pct": 5.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -51.13157894736842
+      },
+      {
+       "tx_power_dbm": -16,
+       "loss_pct": 10.416666666666666,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -56.0
+      },
+      {
+       "tx_power_dbm": -20,
+       "loss_pct": 14.583333333333334,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -59.0
+      },
+      {
+       "tx_power_dbm": -40,
+       "loss_pct": 46.47302904564315,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -78.34883720930233
+      }
+     ]
+    }
+   },
+   "warnings": []
+  },
+  {
+   "phase": "acked",
+   "round": "A",
+   "rep": 1,
+   "device_number": 53040,
+   "blocks": [
+    {
+     "receiver": "Garmin",
+     "pass": 1,
+     "rc": 1,
+     "sent": 60,
+     "completed": 58,
+     "failed": 2,
+     "peer_received": 60,
+     "accepted": 0,
+     "seconds": 60.0,
+     "errors": []
+    },
+    {
+     "receiver": "ProMicro",
+     "pass": 1,
+     "rc": 1,
+     "sent": 60,
+     "completed": 59,
+     "failed": 1,
+     "peer_received": 59,
+     "accepted": 60,
+     "seconds": 60.0,
+     "errors": []
+    },
+    {
+     "receiver": "Dongle",
+     "pass": 1,
+     "rc": 1,
+     "sent": 60,
+     "completed": 51,
+     "failed": 9,
+     "peer_received": 57,
+     "accepted": 60,
+     "seconds": 60.0,
+     "errors": []
+    },
+    {
+     "receiver": "54L15",
+     "pass": 1,
+     "rc": 1,
+     "sent": 60,
+     "completed": 59,
+     "failed": 1,
+     "peer_received": 59,
+     "accepted": 60,
+     "seconds": 60.0,
+     "errors": []
+    },
+    {
+     "receiver": "Garmin",
+     "pass": 2,
+     "rc": 1,
+     "sent": 60,
+     "completed": 56,
+     "failed": 4,
+     "peer_received": 60,
+     "accepted": 0,
+     "seconds": 60.0,
+     "errors": []
+    },
+    {
+     "receiver": "ProMicro",
+     "pass": 2,
+     "rc": 1,
+     "sent": 60,
+     "completed": 58,
+     "failed": 2,
+     "peer_received": 58,
+     "accepted": 60,
+     "seconds": 60.0,
+     "errors": []
+    },
+    {
+     "receiver": "Dongle",
+     "pass": 2,
+     "rc": 1,
+     "sent": 60,
+     "completed": 51,
+     "failed": 9,
+     "peer_received": 54,
+     "accepted": 60,
+     "seconds": 60.0,
+     "errors": []
+    },
+    {
+     "receiver": "54L15",
+     "pass": 2,
+     "rc": 1,
+     "sent": 60,
+     "completed": 59,
+     "failed": 1,
+     "peer_received": 60,
+     "accepted": 60,
+     "seconds": 60.04699999999866,
+     "errors": []
+    }
+   ],
+   "warnings": []
+  },
+  {
+   "phase": "loss",
+   "round": "B",
+   "rep": 1,
+   "seconds": 300.0,
+   "profiles": [
+    "power"
+   ],
+   "device_numbers": [
+    54100
+   ],
+   "transmitters": {
+    "54L15": {
+     "rc": 0,
+     "fallbacks": 0,
+     "device_numbers": [
+      54100
+     ],
+     "paced": true
+    }
+   },
+   "results": {
+    "Garmin": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_loss_1_Garmin.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_loss_1_Garmin.log",
+     "exit": 0,
+     "wall_s": 301.8899999999994,
+     "counts": {
+      "missed": 3,
+      "sent": 1203,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 3,
+        "sent": 1203,
+        "basis": "wall_clock",
+        "loss_pct": 0.24937655860349128,
+        "device_number": 54100
+       }
+      }
+     },
+     "rssi_dbm_mean": null,
+     "problems": []
+    },
+    "ProMicro": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_loss_1_ProMicro.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_loss_1_ProMicro.log",
+     "exit": 0,
+     "wall_s": 301.875,
+     "counts": {
+      "missed": 1,
+      "sent": 1202,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 1,
+        "sent": 1202,
+        "basis": "wall_clock",
+        "loss_pct": 0.08319467554076539,
+        "device_number": 54100
+       }
+      }
+     },
+     "rssi_dbm_mean": -37.19483763530391,
+     "problems": []
+    },
+    "Dongle": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_loss_1_Dongle.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_loss_1_Dongle.log",
+     "exit": 0,
+     "wall_s": 301.85899999999674,
+     "counts": {
+      "missed": 3,
+      "sent": 1202,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 3,
+        "sent": 1202,
+        "basis": "wall_clock",
+        "loss_pct": 0.24958402662229617,
+        "device_number": 54100
+       }
+      }
+     },
+     "rssi_dbm_mean": -26.923269391159298,
+     "problems": []
+    },
+    "5340": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_loss_1_5340.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_loss_1_5340.log",
+     "exit": 0,
+     "wall_s": 300.8439999999973,
+     "counts": {
+      "missed": 3,
+      "sent": 1202,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 3,
+        "sent": 1202,
+        "basis": "wall_clock",
+        "loss_pct": 0.24958402662229617,
+        "device_number": 54100
+       }
+      }
+     },
+     "rssi_dbm_mean": -31.0,
+     "problems": []
+    }
+   },
+   "warnings": []
+  },
+  {
+   "phase": "loss",
+   "round": "B",
+   "rep": 2,
+   "seconds": 300.0,
+   "profiles": [
+    "power"
+   ],
+   "device_numbers": [
+    54100
+   ],
+   "transmitters": {
+    "54L15": {
+     "rc": 0,
+     "fallbacks": 0,
+     "device_numbers": [
+      54100
+     ],
+     "paced": true
+    }
+   },
+   "results": {
+    "Garmin": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_loss_2_Garmin.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_loss_2_Garmin.log",
+     "exit": 0,
+     "wall_s": 301.9060000000027,
+     "counts": {
+      "missed": 5,
+      "sent": 1203,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 5,
+        "sent": 1203,
+        "basis": "wall_clock",
+        "loss_pct": 0.41562759767248547,
+        "device_number": 54100
+       }
+      }
+     },
+     "rssi_dbm_mean": null,
+     "problems": []
+    },
+    "ProMicro": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_loss_2_ProMicro.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_loss_2_ProMicro.log",
+     "exit": 0,
+     "wall_s": 301.6869999999981,
+     "counts": {
+      "missed": 4,
+      "sent": 1202,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 4,
+        "sent": 1202,
+        "basis": "wall_clock",
+        "loss_pct": 0.33277870216306155,
+        "device_number": 54100
+       }
+      }
+     },
+     "rssi_dbm_mean": -37.18781302170284,
+     "problems": []
+    },
+    "Dongle": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_loss_2_Dongle.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_loss_2_Dongle.log",
+     "exit": 0,
+     "wall_s": 301.67199999999866,
+     "counts": {
+      "missed": 4,
+      "sent": 1202,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 4,
+        "sent": 1202,
+        "basis": "wall_clock",
+        "loss_pct": 0.33277870216306155,
+        "device_number": 54100
+       }
+      }
+     },
+     "rssi_dbm_mean": -26.892320534223707,
+     "problems": []
+    },
+    "5340": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_loss_2_5340.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_loss_2_5340.log",
+     "exit": 0,
+     "wall_s": 300.859000000004,
+     "counts": {
+      "missed": 1,
+      "sent": 1202,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 1,
+        "sent": 1202,
+        "basis": "wall_clock",
+        "loss_pct": 0.08319467554076539,
+        "device_number": 54100
+       }
+      }
+     },
+     "rssi_dbm_mean": -31.0,
+     "problems": []
+    }
+   },
+   "warnings": []
+  },
+  {
+   "phase": "multi",
+   "round": "B",
+   "rep": 1,
+   "seconds": 300.0,
+   "profiles": [
+    "power",
+    "heart-rate",
+    "csc",
+    "fec-treadmill"
+   ],
+   "device_numbers": [
+    54110,
+    54111,
+    54112,
+    54113
+   ],
+   "transmitters": {
+    "54L15": {
+     "rc": 1,
+     "fallbacks": 10,
+     "device_numbers": [
+      54110,
+      54111,
+      54112,
+      54113
+     ],
+     "paced": false
+    }
+   },
+   "results": {
+    "Garmin": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_multi_1_Garmin.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_multi_1_Garmin.log",
+     "exit": 1,
+     "wall_s": 302.0,
+     "counts": {
+      "missed": 151,
+      "sent": 4833,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 35,
+        "sent": 1201,
+        "basis": "wall_clock",
+        "loss_pct": 2.9142381348875936,
+        "device_number": 54110
+       },
+       "1": {
+        "profile": "heart-rate",
+        "missed": 39,
+        "sent": 1216,
+        "basis": "wall_clock",
+        "loss_pct": 3.2072368421052633,
+        "device_number": 54111
+       },
+       "2": {
+        "profile": "csc",
+        "missed": 41,
+        "sent": 1216,
+        "basis": "wall_clock",
+        "loss_pct": 3.3717105263157894,
+        "device_number": 54112
+       },
+       "3": {
+        "profile": "fec-treadmill",
+        "missed": 36,
+        "sent": 1200,
+        "basis": "wall_clock",
+        "loss_pct": 3.0,
+        "device_number": 54113
+       }
+      }
+     },
+     "rssi_dbm_mean": null,
+     "problems": []
+    },
+    "ProMicro": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_multi_1_ProMicro.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_multi_1_ProMicro.log",
+     "exit": 0,
+     "wall_s": 301.8130000000019,
+     "counts": {
+      "missed": 19,
+      "sent": 4835,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 4,
+        "sent": 1201,
+        "basis": "wall_clock",
+        "loss_pct": 0.33305578684429643,
+        "device_number": 54110
+       },
+       "1": {
+        "profile": "heart-rate",
+        "missed": 5,
+        "sent": 1218,
+        "basis": "wall_clock",
+        "loss_pct": 0.41050903119868637,
+        "device_number": 54111
+       },
+       "2": {
+        "profile": "csc",
+        "missed": 6,
+        "sent": 1216,
+        "basis": "wall_clock",
+        "loss_pct": 0.4934210526315789,
+        "device_number": 54112
+       },
+       "3": {
+        "profile": "fec-treadmill",
+        "missed": 4,
+        "sent": 1200,
+        "basis": "wall_clock",
+        "loss_pct": 0.3333333333333333,
+        "device_number": 54113
+       }
+      }
+     },
+     "rssi_dbm_mean": -37.079734219269106,
+     "problems": []
+    },
+    "Dongle": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_multi_1_Dongle.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_multi_1_Dongle.log",
+     "exit": 0,
+     "wall_s": 301.59300000000076,
+     "counts": {
+      "missed": 21,
+      "sent": 4838,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 6,
+        "sent": 1202,
+        "basis": "wall_clock",
+        "loss_pct": 0.49916805324459235,
+        "device_number": 54110
+       },
+       "1": {
+        "profile": "heart-rate",
+        "missed": 5,
+        "sent": 1219,
+        "basis": "wall_clock",
+        "loss_pct": 0.41017227235438886,
+        "device_number": 54111
+       },
+       "2": {
+        "profile": "csc",
+        "missed": 6,
+        "sent": 1216,
+        "basis": "wall_clock",
+        "loss_pct": 0.4934210526315789,
+        "device_number": 54112
+       },
+       "3": {
+        "profile": "fec-treadmill",
+        "missed": 4,
+        "sent": 1201,
+        "basis": "wall_clock",
+        "loss_pct": 0.33305578684429643,
+        "device_number": 54113
+       }
+      }
+     },
+     "rssi_dbm_mean": -27.0,
+     "problems": []
+    },
+    "5340": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_multi_1_5340.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\B_multi_1_5340.log",
+     "exit": 0,
+     "wall_s": 300.5630000000019,
+     "counts": {
+      "missed": 23,
+      "sent": 4836,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 6,
+        "sent": 1202,
+        "basis": "wall_clock",
+        "loss_pct": 0.49916805324459235,
+        "device_number": 54110
+       },
+       "1": {
+        "profile": "heart-rate",
+        "missed": 7,
+        "sent": 1218,
+        "basis": "wall_clock",
+        "loss_pct": 0.5747126436781609,
+        "device_number": 54111
+       },
+       "2": {
+        "profile": "csc",
+        "missed": 5,
+        "sent": 1216,
+        "basis": "wall_clock",
+        "loss_pct": 0.41118421052631576,
+        "device_number": 54112
+       },
+       "3": {
+        "profile": "fec-treadmill",
+        "missed": 5,
+        "sent": 1200,
+        "basis": "wall_clock",
+        "loss_pct": 0.4166666666666667,
+        "device_number": 54113
+       }
+      }
+     },
+     "rssi_dbm_mean": -31.000623311863702,
+     "problems": []
+    }
+   },
+   "warnings": [
+    "54L15: ant_sim rc 1",
+    "54L15: 10 messages on the wall-clock fallback (pacing guessed)"
+   ]
+  },
+  {
+   "phase": "acquire",
+   "round": "B",
+   "rep": 1,
+   "seconds": 10.0,
+   "device_numbers": [
+    54120
+   ],
+   "transmitters": {
+    "54L15": {
+     "rc": 0,
+     "fallbacks": 0,
+     "device_numbers": [
+      54120
+     ],
+     "paced": true
+    }
+   },
+   "cycles": [
+    {
+     "Garmin": 0.0,
+     "ProMicro": 0.18699999999807915,
+     "Dongle": 0.07800000000133878,
+     "5340": 0.125
+    },
+    {
+     "Garmin": 0.07800000000133878,
+     "ProMicro": 0.21899999999732245,
+     "Dongle": 0.046999999998661224,
+     "5340": 0.13999999999941792
+    },
+    {
+     "Garmin": 0.07899999999790452,
+     "ProMicro": 0.23399999999674037,
+     "Dongle": 0.1879999999946449,
+     "5340": 0.21899999999732245
+    },
+    {
+     "Garmin": 0.046999999998661224,
+     "ProMicro": 0.15600000000267755,
+     "Dongle": 0.031000000002677552,
+     "5340": 0.10899999999674037
+    },
+    {
+     "Garmin": 0.23400000000401633,
+     "ProMicro": 0.20300000000133878,
+     "Dongle": 0.18699999999807915,
+     "5340": 0.20300000000133878
+    },
+    {
+     "Garmin": 0.1569999999992433,
+     "ProMicro": 0.125,
+     "Dongle": 0.23500000000058208,
+     "5340": 0.18800000000192085
+    },
+    {
+     "Garmin": 0.23399999999674037,
+     "ProMicro": 0.20300000000133878,
+     "Dongle": 0.046999999998661224,
+     "5340": 0.09399999999732245
+    },
+    {
+     "Garmin": 0.125,
+     "ProMicro": 0.25,
+     "Dongle": 0.125,
+     "5340": 0.15600000000267755
+    },
+    {
+     "Garmin": 0.14100000000325963,
+     "ProMicro": 0.07800000000133878,
+     "Dongle": 0.20300000000133878,
+     "5340": 0.01600000000325963
+    },
+    {
+     "Garmin": 0.06199999999807915,
+     "ProMicro": 0.3899999999994179,
+     "Dongle": 0.13999999999941792,
+     "5340": 0.09399999999732245
+    },
+    {
+     "Garmin": 0.01600000000325963,
+     "ProMicro": 0.34399999999732245,
+     "Dongle": 0.21899999999732245,
+     "5340": 0.125
+    },
+    {
+     "Garmin": 0.25,
+     "ProMicro": 0.1879999999946449,
+     "Dongle": 0.17199999999866122,
+     "5340": 0.0629999999946449
+    },
+    {
+     "Garmin": 0.15600000000267755,
+     "ProMicro": 0.0930000000007567,
+     "Dongle": 0.23400000000401633,
+     "5340": 0.25
+    },
+    {
+     "Garmin": 0.17199999999866122,
+     "ProMicro": 0.0940000000045984,
+     "Dongle": 0.01600000000325963,
+     "5340": 0.0319999999992433
+    },
+    {
+     "Garmin": 0.25,
+     "ProMicro": 0.01599999999598367,
+     "Dongle": 0.07800000000133878,
+     "5340": 0.125
+    },
+    {
+     "Garmin": 0.13999999999941792,
+     "ProMicro": 0.13999999999941792,
+     "Dongle": 0.20300000000133878,
+     "5340": 0.23400000000401633
+    },
+    {
+     "Garmin": 0.07800000000133878,
+     "ProMicro": 0.06300000000192085,
+     "Dongle": 0.15600000000267755,
+     "5340": 0.18800000000192085
+    },
+    {
+     "Garmin": 0.13999999999941792,
+     "ProMicro": 0.014999999999417923,
+     "Dongle": 0.10899999999674037,
+     "5340": 0.17199999999866122
+    },
+    {
+     "Garmin": 0.18800000000192085,
+     "ProMicro": 0.14100000000325963,
+     "Dongle": 0.21899999999732245,
+     "5340": 0.17199999999866122
+    },
+    {
+     "Garmin": 0.10899999999674037,
+     "ProMicro": 0.23399999999674037,
+     "Dongle": 0.20299999999406282,
+     "5340": 0.07799999999406282
+    }
+   ],
+   "warnings": []
+  },
+  {
+   "phase": "ladder",
+   "round": "B",
+   "rep": 1,
+   "rc": 1,
+   "tx_part": "nrf54l15",
+   "results": {
+    "Garmin": {
+     "knee_dbm": -8.333333333333334,
+     "knee_rssi_dbm": null,
+     "dial_trustworthy": false,
+     "rssi_slope": {
+      "slope": null,
+      "n": 0,
+      "reason": "fewer than three rungs with usable RSSI below the knee"
+     },
+     "reason": "interpolated between the two rungs that bracket it",
+     "steps": [
+      {
+       "tx_power_dbm": 8,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": 7,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": 6,
+       "loss_pct": 0.4166666666666667,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": 5,
+       "loss_pct": 0.4166666666666667,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": 4,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": 3,
+       "loss_pct": 0.4166666666666667,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": 2,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": 1,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": 0,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -1,
+       "loss_pct": 0.8298755186721992,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -2,
+       "loss_pct": 0.8333333333333334,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -3,
+       "loss_pct": 1.25,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -4,
+       "loss_pct": 1.6666666666666667,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -5,
+       "loss_pct": 2.9166666666666665,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -6,
+       "loss_pct": 2.0833333333333335,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -7,
+       "loss_pct": 5.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -8,
+       "loss_pct": 4.166666666666667,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -9,
+       "loss_pct": 6.666666666666667,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -10,
+       "loss_pct": 8.75,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -12,
+       "loss_pct": 10.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -14,
+       "loss_pct": 11.666666666666666,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -16,
+       "loss_pct": 11.25,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -18,
+       "loss_pct": 11.203319502074688,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -20,
+       "loss_pct": 19.08713692946058,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      },
+      {
+       "tx_power_dbm": -28,
+       "loss_pct": 60.416666666666664,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": null
+      }
+     ]
+    },
+    "ProMicro": {
+     "knee_dbm": -13.75,
+     "knee_rssi_dbm": -58.48029045643153,
+     "dial_trustworthy": true,
+     "rssi_slope": {
+      "slope": 0.9689456604452319,
+      "n": 25,
+      "worst_residual_db": 1.0416161305806497,
+      "reason": "least squares of mean RSSI against commanded transmit power"
+     },
+     "reason": "interpolated between the two rungs that bracket it",
+     "steps": [
+      {
+       "tx_power_dbm": 8,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -36.73029045643153
+      },
+      {
+       "tx_power_dbm": 7,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -37.24896265560166
+      },
+      {
+       "tx_power_dbm": 6,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -38.004149377593365
+      },
+      {
+       "tx_power_dbm": 5,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -39.09958506224066
+      },
+      {
+       "tx_power_dbm": 4,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -40.29460580912863
+      },
+      {
+       "tx_power_dbm": 3,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -41.04149377593361
+      },
+      {
+       "tx_power_dbm": 2,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -42.48547717842324
+      },
+      {
+       "tx_power_dbm": 1,
+       "loss_pct": 0.4149377593360996,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -43.916666666666664
+      },
+      {
+       "tx_power_dbm": 0,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -44.11203319502075
+      },
+      {
+       "tx_power_dbm": -1,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -45.7551867219917
+      },
+      {
+       "tx_power_dbm": -2,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -46.88796680497925
+      },
+      {
+       "tx_power_dbm": -3,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -47.11203319502075
+      },
+      {
+       "tx_power_dbm": -4,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -48.0
+      },
+      {
+       "tx_power_dbm": -5,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -49.00416666666667
+      },
+      {
+       "tx_power_dbm": -6,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -50.904564315352694
+      },
+      {
+       "tx_power_dbm": -7,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -51.208333333333336
+      },
+      {
+       "tx_power_dbm": -8,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -52.024896265560166
+      },
+      {
+       "tx_power_dbm": -9,
+       "loss_pct": 0.4166666666666667,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -53.00836820083682
+      },
+      {
+       "tx_power_dbm": -10,
+       "loss_pct": 0.8333333333333334,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -54.252100840336134
+      },
+      {
+       "tx_power_dbm": -12,
+       "loss_pct": 2.0833333333333335,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -55.94893617021277
+      },
+      {
+       "tx_power_dbm": -14,
+       "loss_pct": 5.416666666666667,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -57.008810572687224
+      },
+      {
+       "tx_power_dbm": -16,
+       "loss_pct": 6.25,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -58.995555555555555
+      },
+      {
+       "tx_power_dbm": -18,
+       "loss_pct": 7.083333333333333,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -62.01345291479821
+      },
+      {
+       "tx_power_dbm": -20,
+       "loss_pct": 11.666666666666666,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -64.72641509433963
+      },
+      {
+       "tx_power_dbm": -28,
+       "loss_pct": 17.5,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -70.91919191919192
+      }
+     ]
+    },
+    "Dongle": {
+     "knee_dbm": -18.857142857142858,
+     "knee_rssi_dbm": -53.85714285714286,
+     "dial_trustworthy": true,
+     "rssi_slope": {
+      "slope": 0.9918789290669725,
+      "n": 25,
+      "worst_residual_db": 1.385294976933693,
+      "reason": "least squares of mean RSSI against commanded transmit power"
+     },
+     "reason": "interpolated between the two rungs that bracket it",
+     "steps": [
+      {
+       "tx_power_dbm": 8,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -27.0
+      },
+      {
+       "tx_power_dbm": 7,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -28.0
+      },
+      {
+       "tx_power_dbm": 6,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -28.236514522821576
+      },
+      {
+       "tx_power_dbm": 5,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -29.0
+      },
+      {
+       "tx_power_dbm": 4,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -30.020746887966805
+      },
+      {
+       "tx_power_dbm": 3,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -31.3402489626556
+      },
+      {
+       "tx_power_dbm": 2,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -32.04149377593361
+      },
+      {
+       "tx_power_dbm": 1,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -33.975103734439834
+      },
+      {
+       "tx_power_dbm": 0,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -34.572614107883815
+      },
+      {
+       "tx_power_dbm": -1,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -35.510373443983404
+      },
+      {
+       "tx_power_dbm": -2,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -36.96680497925311
+      },
+      {
+       "tx_power_dbm": -3,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -37.76348547717842
+      },
+      {
+       "tx_power_dbm": -4,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -38.84647302904564
+      },
+      {
+       "tx_power_dbm": -5,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -40.0
+      },
+      {
+       "tx_power_dbm": -6,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -40.99170124481328
+      },
+      {
+       "tx_power_dbm": -7,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -42.041666666666664
+      },
+      {
+       "tx_power_dbm": -8,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -43.07083333333333
+      },
+      {
+       "tx_power_dbm": -9,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -43.96265560165975
+      },
+      {
+       "tx_power_dbm": -10,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -45.25311203319502
+      },
+      {
+       "tx_power_dbm": -12,
+       "loss_pct": 0.4166666666666667,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -46.97907949790795
+      },
+      {
+       "tx_power_dbm": -14,
+       "loss_pct": 1.25,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -47.9662447257384
+      },
+      {
+       "tx_power_dbm": -16,
+       "loss_pct": 1.25,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -49.12236286919831
+      },
+      {
+       "tx_power_dbm": -18,
+       "loss_pct": 2.5,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -52.004273504273506
+      },
+      {
+       "tx_power_dbm": -20,
+       "loss_pct": 8.333333333333334,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -55.31818181818182
+      },
+      {
+       "tx_power_dbm": -28,
+       "loss_pct": 11.666666666666666,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -61.924528301886795
+      }
+     ]
+    },
+    "5340": {
+     "knee_dbm": null,
+     "knee_rssi_dbm": null,
+     "dial_trustworthy": false,
+     "rssi_slope": {
+      "slope": 0.9377258864298942,
+      "n": 23,
+      "worst_residual_db": 10.282162274605312,
+      "reason": "least squares of mean RSSI against commanded transmit power"
+     },
+     "reason": "the loudest rung (8 dBm) already loses 29.17 %, over the 5.0 % target - the link is broken before the ladder starts, so this measures the bench and not the receiver",
+     "steps": [
+      {
+       "tx_power_dbm": 8,
+       "loss_pct": 29.166666666666668,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -74.97058823529412
+      },
+      {
+       "tx_power_dbm": 7,
+       "loss_pct": 22.033898305084747,
+       "loss_basis": "event_counter",
+       "rssi_dbm_mean": -74.7784090909091
+      },
+      {
+       "tx_power_dbm": 6,
+       "loss_pct": 16.666666666666668,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -44.21
+      },
+      {
+       "tx_power_dbm": 5,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -33.66390041493776
+      },
+      {
+       "tx_power_dbm": 4,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -34.21487603305785
+      },
+      {
+       "tx_power_dbm": 3,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -35.045643153526974
+      },
+      {
+       "tx_power_dbm": 2,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -36.39004149377593
+      },
+      {
+       "tx_power_dbm": 1,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -37.98755186721991
+      },
+      {
+       "tx_power_dbm": 0,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -38.58921161825726
+      },
+      {
+       "tx_power_dbm": -1,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -40.0
+      },
+      {
+       "tx_power_dbm": -2,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -40.3941908713693
+      },
+      {
+       "tx_power_dbm": -3,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -41.00416666666667
+      },
+      {
+       "tx_power_dbm": -4,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -42.25416666666667
+      },
+      {
+       "tx_power_dbm": -5,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -44.0
+      },
+      {
+       "tx_power_dbm": -6,
+       "loss_pct": 0.4166666666666667,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -45.0
+      },
+      {
+       "tx_power_dbm": -7,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -45.99170124481328
+      },
+      {
+       "tx_power_dbm": -8,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -47.0
+      },
+      {
+       "tx_power_dbm": -9,
+       "loss_pct": 0.8298755186721992,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -47.80753138075314
+      },
+      {
+       "tx_power_dbm": -10,
+       "loss_pct": 0.0,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -49.0
+      },
+      {
+       "tx_power_dbm": -12,
+       "loss_pct": 0.4166666666666667,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -50.09205020920502
+      },
+      {
+       "tx_power_dbm": -14,
+       "loss_pct": 0.8333333333333334,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -52.01260504201681
+      },
+      {
+       "tx_power_dbm": -16,
+       "loss_pct": 0.8333333333333334,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -54.03781512605042
+      },
+      {
+       "tx_power_dbm": -18,
+       "loss_pct": 1.25,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -56.29535864978903
+      },
+      {
+       "tx_power_dbm": -20,
+       "loss_pct": 3.3333333333333335,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -60.92672413793103
+      },
+      {
+       "tx_power_dbm": -28,
+       "loss_pct": 10.833333333333334,
+       "loss_basis": "master_sent",
+       "rssi_dbm_mean": -66.98598130841121
+      }
+     ]
+    }
+   },
+   "warnings": []
+  },
+  {
+   "phase": "acked",
+   "round": "B",
+   "rep": 1,
+   "device_number": 54140,
+   "blocks": [
+    {
+     "receiver": "Garmin",
+     "pass": 1,
+     "rc": 1,
+     "sent": 60,
+     "completed": 56,
+     "failed": 4,
+     "peer_received": 59,
+     "accepted": 0,
+     "seconds": 60.0,
+     "errors": []
+    },
+    {
+     "receiver": "ProMicro",
+     "pass": 1,
+     "rc": 1,
+     "sent": 60,
+     "completed": 57,
+     "failed": 3,
+     "peer_received": 57,
+     "accepted": 60,
+     "seconds": 60.0,
+     "errors": []
+    },
+    {
+     "receiver": "Dongle",
+     "pass": 1,
+     "rc": 1,
+     "sent": 60,
+     "completed": 58,
+     "failed": 2,
+     "peer_received": 60,
+     "accepted": 60,
+     "seconds": 60.0,
+     "errors": []
+    },
+    {
+     "receiver": "5340",
+     "pass": 1,
+     "rc": 0,
+     "sent": 60,
+     "completed": 60,
+     "failed": 0,
+     "peer_received": 60,
+     "accepted": 60,
+     "seconds": 60.0,
+     "errors": []
+    },
+    {
+     "receiver": "Garmin",
+     "pass": 2,
+     "rc": 1,
+     "sent": 60,
+     "completed": 54,
+     "failed": 6,
+     "peer_received": 58,
+     "accepted": 0,
+     "seconds": 60.0,
+     "errors": []
+    },
+    {
+     "receiver": "ProMicro",
+     "pass": 2,
+     "rc": 1,
+     "sent": 60,
+     "completed": 58,
+     "failed": 2,
+     "peer_received": 58,
+     "accepted": 60,
+     "seconds": 60.0,
+     "errors": []
+    },
+    {
+     "receiver": "Dongle",
+     "pass": 2,
+     "rc": 0,
+     "sent": 60,
+     "completed": 60,
+     "failed": 0,
+     "peer_received": 60,
+     "accepted": 60,
+     "seconds": 60.0,
+     "errors": []
+    },
+    {
+     "receiver": "5340",
+     "pass": 2,
+     "rc": 1,
+     "sent": 60,
+     "completed": 59,
+     "failed": 1,
+     "peer_received": 59,
+     "accepted": 60,
+     "seconds": 60.0,
+     "errors": []
+    }
+   ],
+   "warnings": []
+  },
+  {
+   "phase": "multi",
+   "round": "C",
+   "rep": 1,
+   "seconds": 300.0,
+   "profiles": [
+    "power",
+    "heart-rate",
+    "csc",
+    "fec-treadmill"
+   ],
+   "device_numbers": [
+    53210,
+    53211,
+    54210,
+    54211
+   ],
+   "transmitters": {
+    "5340": {
+     "rc": 0,
+     "fallbacks": 0,
+     "device_numbers": [
+      53210,
+      53211
+     ],
+     "paced": true
+    },
+    "54L15": {
+     "rc": 0,
+     "fallbacks": 0,
+     "device_numbers": [
+      54210,
+      54211
+     ],
+     "paced": true
+    }
+   },
+   "results": {
+    "Garmin": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\C_multi_1_Garmin.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\C_multi_1_Garmin.log",
+     "exit": 1,
+     "wall_s": 301.8439999999973,
+     "counts": {
+      "missed": 193,
+      "sent": 4835,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 38,
+        "sent": 1201,
+        "basis": "wall_clock",
+        "loss_pct": 3.164029975020816,
+        "device_number": 53210
+       },
+       "1": {
+        "profile": "heart-rate",
+        "missed": 64,
+        "sent": 1218,
+        "basis": "wall_clock",
+        "loss_pct": 5.254515599343185,
+        "device_number": 53211
+       },
+       "2": {
+        "profile": "csc",
+        "missed": 54,
+        "sent": 1216,
+        "basis": "wall_clock",
+        "loss_pct": 4.440789473684211,
+        "device_number": 54210
+       },
+       "3": {
+        "profile": "fec-treadmill",
+        "missed": 37,
+        "sent": 1200,
+        "basis": "wall_clock",
+        "loss_pct": 3.0833333333333335,
+        "device_number": 54211
+       }
+      }
+     },
+     "rssi_dbm_mean": null,
+     "problems": []
+    },
+    "ProMicro": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\C_multi_1_ProMicro.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\C_multi_1_ProMicro.log",
+     "exit": 1,
+     "wall_s": 301.64100000000326,
+     "counts": {
+      "missed": 41,
+      "sent": 4835,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 2,
+        "sent": 1201,
+        "basis": "wall_clock",
+        "loss_pct": 0.16652789342214822,
+        "device_number": 53210
+       },
+       "1": {
+        "profile": "heart-rate",
+        "missed": 22,
+        "sent": 1218,
+        "basis": "wall_clock",
+        "loss_pct": 1.80623973727422,
+        "device_number": 53211
+       },
+       "2": {
+        "profile": "csc",
+        "missed": 16,
+        "sent": 1216,
+        "basis": "wall_clock",
+        "loss_pct": 1.3157894736842106,
+        "device_number": 54210
+       },
+       "3": {
+        "profile": "fec-treadmill",
+        "missed": 1,
+        "sent": 1200,
+        "basis": "wall_clock",
+        "loss_pct": 0.08333333333333333,
+        "device_number": 54211
+       }
+      }
+     },
+     "rssi_dbm_mean": -39.862536503963284,
+     "problems": []
+    },
+    "Dongle": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\C_multi_1_Dongle.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\C_multi_1_Dongle.log",
+     "exit": 1,
+     "wall_s": 301.625,
+     "counts": {
+      "missed": 122,
+      "sent": 4835,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 49,
+        "sent": 1201,
+        "basis": "wall_clock",
+        "loss_pct": 4.0799333888426315,
+        "device_number": 53210
+       },
+       "1": {
+        "profile": "heart-rate",
+        "missed": 57,
+        "sent": 1218,
+        "basis": "wall_clock",
+        "loss_pct": 4.679802955665025,
+        "device_number": 53211
+       },
+       "2": {
+        "profile": "csc",
+        "missed": 14,
+        "sent": 1216,
+        "basis": "wall_clock",
+        "loss_pct": 1.1513157894736843,
+        "device_number": 54210
+       },
+       "3": {
+        "profile": "fec-treadmill",
+        "missed": 2,
+        "sent": 1200,
+        "basis": "wall_clock",
+        "loss_pct": 0.16666666666666666,
+        "device_number": 54211
+       }
+      }
+     },
+     "rssi_dbm_mean": -39.20135794610651,
+     "problems": []
+    }
+   },
+   "warnings": []
+  },
+  {
+   "phase": "multi",
+   "round": "C",
+   "rep": 2,
+   "seconds": 300.0,
+   "profiles": [
+    "power",
+    "heart-rate",
+    "csc",
+    "fec-treadmill"
+   ],
+   "device_numbers": [
+    53210,
+    53211,
+    54210,
+    54211
+   ],
+   "transmitters": {
+    "5340": {
+     "rc": 0,
+     "fallbacks": 0,
+     "device_numbers": [
+      53210,
+      53211
+     ],
+     "paced": true
+    },
+    "54L15": {
+     "rc": 0,
+     "fallbacks": 0,
+     "device_numbers": [
+      54210,
+      54211
+     ],
+     "paced": true
+    }
+   },
+   "results": {
+    "Garmin": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\C_multi_2_Garmin.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\C_multi_2_Garmin.log",
+     "exit": 1,
+     "wall_s": 301.9369999999981,
+     "counts": {
+      "missed": 186,
+      "sent": 4833,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 42,
+        "sent": 1201,
+        "basis": "wall_clock",
+        "loss_pct": 3.4970857618651126,
+        "device_number": 53210
+       },
+       "1": {
+        "profile": "heart-rate",
+        "missed": 52,
+        "sent": 1218,
+        "basis": "wall_clock",
+        "loss_pct": 4.269293924466338,
+        "device_number": 53211
+       },
+       "2": {
+        "profile": "csc",
+        "missed": 55,
+        "sent": 1214,
+        "basis": "wall_clock",
+        "loss_pct": 4.530477759472817,
+        "device_number": 54210
+       },
+       "3": {
+        "profile": "fec-treadmill",
+        "missed": 37,
+        "sent": 1200,
+        "basis": "wall_clock",
+        "loss_pct": 3.0833333333333335,
+        "device_number": 54211
+       }
+      }
+     },
+     "rssi_dbm_mean": null,
+     "problems": []
+    },
+    "ProMicro": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\C_multi_2_ProMicro.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\C_multi_2_ProMicro.log",
+     "exit": 0,
+     "wall_s": 301.7189999999973,
+     "counts": {
+      "missed": 36,
+      "sent": 4836,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 3,
+        "sent": 1202,
+        "basis": "wall_clock",
+        "loss_pct": 0.24958402662229617,
+        "device_number": 53210
+       },
+       "1": {
+        "profile": "heart-rate",
+        "missed": 16,
+        "sent": 1218,
+        "basis": "wall_clock",
+        "loss_pct": 1.3136288998357963,
+        "device_number": 53211
+       },
+       "2": {
+        "profile": "csc",
+        "missed": 15,
+        "sent": 1216,
+        "basis": "wall_clock",
+        "loss_pct": 1.2335526315789473,
+        "device_number": 54210
+       },
+       "3": {
+        "profile": "fec-treadmill",
+        "missed": 2,
+        "sent": 1200,
+        "basis": "wall_clock",
+        "loss_pct": 0.16666666666666666,
+        "device_number": 54211
+       }
+      }
+     },
+     "rssi_dbm_mean": -39.552708333333335,
+     "problems": []
+    },
+    "Dongle": {
+     "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\C_multi_2_Dongle.json",
+     "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-11-14-garmin-compare\\C_multi_2_Dongle.log",
+     "exit": 1,
+     "wall_s": 301.70299999999406,
+     "counts": {
+      "missed": 126,
+      "sent": 4836,
+      "basis": "wall_clock",
+      "per_channel": {
+       "0": {
+        "profile": "power",
+        "missed": 44,
+        "sent": 1202,
+        "basis": "wall_clock",
+        "loss_pct": 3.660565723793677,
+        "device_number": 53210
+       },
+       "1": {
+        "profile": "heart-rate",
+        "missed": 65,
+        "sent": 1218,
+        "basis": "wall_clock",
+        "loss_pct": 5.336617405582923,
+        "device_number": 53211
+       },
+       "2": {
+        "profile": "csc",
+        "missed": 15,
+        "sent": 1216,
+        "basis": "wall_clock",
+        "loss_pct": 1.2335526315789473,
+        "device_number": 54210
+       },
+       "3": {
+        "profile": "fec-treadmill",
+        "missed": 2,
+        "sent": 1200,
+        "basis": "wall_clock",
+        "loss_pct": 0.16666666666666666,
+        "device_number": 54211
+       }
+      }
+     },
+     "rssi_dbm_mean": -39.269426751592356,
+     "problems": []
+    }
+   },
+   "warnings": []
+  },
+  {
+   "phase": "acquire",
+   "round": "C",
+   "rep": 1,
+   "seconds": 10.0,
+   "device_numbers": [
+    53220
+   ],
+   "transmitters": {
+    "5340": {
+     "rc": 0,
+     "fallbacks": 0,
+     "device_numbers": [
+      53220,
+      53221
+     ],
+     "paced": true
+    },
+    "54L15": {
+     "rc": 0,
+     "fallbacks": 0,
+     "device_numbers": [
+      54220,
+      54221
+     ],
+     "paced": true
+    }
+   },
+   "cycles": [
+    {
+     "Garmin": 0.0930000000007567,
+     "ProMicro": 0.2180000000007567,
+     "Dongle": 0.2180000000007567
+    },
+    {
+     "Garmin": 0.1569999999992433,
+     "ProMicro": 0.11000000000058208,
+     "Dongle": 0.18800000000192085
+    },
+    {
+     "Garmin": 0.125,
+     "ProMicro": 0.07800000000133878,
+     "Dongle": 0.20300000000133878
+    },
+    {
+     "Garmin": 0.046000000002095476,
+     "ProMicro": 0.014999999999417923,
+     "Dongle": 0.0930000000007567
+    },
+    {
+     "Garmin": 0.11000000000058208,
+     "ProMicro": 0.0940000000045984,
+     "Dongle": 0.15600000000267755
+    },
+    {
+     "Garmin": 0.20300000000133878,
+     "ProMicro": 0.17199999999866122,
+     "Dongle": 0.014999999999417923
+    },
+    {
+     "Garmin": 0.07899999999790452,
+     "ProMicro": 0.0319999999992433,
+     "Dongle": 0.3600000000005821
+    },
+    {
+     "Garmin": 0.046999999998661224,
+     "ProMicro": 0.25,
+     "Dongle": 0.0629999999946449
+    },
+    {
+     "Garmin": 0.2180000000007567,
+     "ProMicro": 0.4530000000013388,
+     "Dongle": 0.17199999999866122
+    },
+    {
+     "Garmin": 0.07800000000133878,
+     "ProMicro": 0.046999999998661224,
+     "Dongle": 0.14100000000325963
+    },
+    {
+     "Garmin": 0.25,
+     "ProMicro": 0.1559999999954016,
+     "Dongle": 0.1559999999954016
+    },
+    {
+     "Garmin": 0.046000000002095476,
+     "ProMicro": 0.014999999999417923,
+     "Dongle": 0.10900000000401633
+    },
+    {
+     "Garmin": 0.125,
+     "ProMicro": 0.07800000000133878,
+     "Dongle": 0.17200000000593718
+    },
+    {
+     "Garmin": 0.125,
+     "ProMicro": 0.09399999999732245,
+     "Dongle": 0.23399999999674037
+    },
+    {
+     "Garmin": 0.06300000000192085,
+     "ProMicro": 0.01600000000325963,
+     "Dongle": 0.125
+    },
+    {
+     "Garmin": 0.14099999999598367,
+     "ProMicro": 0.21899999999732245,
+     "Dongle": 0.375
+    },
+    {
+     "Garmin": 0.06199999999807915,
+     "ProMicro": 0.014999999999417923,
+     "Dongle": 0.10900000000401633
+    },
+    {
+     "Garmin": 0.014999999999417923,
+     "ProMicro": 0.2190000000045984,
+     "Dongle": 0.2190000000045984
+    },
+    {
+     "Garmin": 1.6719999999986612,
+     "ProMicro": 0.1559999999954016,
+     "Dongle": 0.21899999999732245
+    },
+    {
+     "Garmin": 0.09399999999732245,
+     "ProMicro": 0.046000000002095476,
+     "Dongle": 0.15600000000267755
+    }
+   ],
+   "warnings": []
+  },
+  {
+   "phase": "usb",
+   "round": "-",
+   "rep": 0,
+   "results": {
+    "Garmin": {
+     "p50": 0.5871000030310825,
+     "p90": 0.6527000005007721,
+     "p99": 0.7198000021162443,
+     "max": 4.689000001235399,
+     "mean": 0.620562800031621,
+     "timeouts": 0,
+     "msgs_per_s": 2039.4727718590211,
+     "rc": 0
+    },
+    "ProMicro": {
+     "p50": 0.33999999868683517,
+     "p90": 0.4167000006418675,
+     "p99": 0.6309999953373335,
+     "max": 13.83269999496406,
+     "mean": 0.4062749997683568,
+     "timeouts": 0,
+     "msgs_per_s": 3075.724963746356,
+     "rc": 0
+    },
+    "Dongle": {
+     "p50": 0.36980000004405156,
+     "p90": 0.44049999996786937,
+     "p99": 0.5189000003156252,
+     "max": 7.448500000464264,
+     "mean": 0.393483199950424,
+     "timeouts": 0,
+     "msgs_per_s": 2974.0360702905214,
+     "rc": 0
+    }
+   },
+   "warnings": []
+  }
+ ]
+}
