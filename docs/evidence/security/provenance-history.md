@@ -51,7 +51,8 @@ carry: the bench run (phase C) that confirms or moves each decision. Section
 12.5 of [`../../radiant-provenance-spec.md`](../../radiant-provenance-spec.md)
 lists the provisional values themselves. The full table, with the values taken
 and their evidence, is in `docs/decisions/0026-device-provenance-decision-gate.md`
-at commit `9794daf5`.
+at commit `9794daf5`. The decision itself is now
+[ADR 0026](../../decisions.md#adr-0026).
 
 | # | Decision | Phase C confirms with |
 |---|---|---|

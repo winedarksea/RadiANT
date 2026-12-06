@@ -742,7 +742,7 @@ code, RSSI conversion, filter and address hardware programming.
 
 Use opt-in battery modes where saving power changes acquisition latency or
 availability. Current figures from the power-diag proxy are estimates
-([ADR 0025](docs/decisions/0025-power-diag-struct-and-lp-timebase.md)). TI
+([ADR 0025](docs/decisions.md#adr-0025)). TI
 standby (`CONFIG_PM`) is deferred (owner, 2026-11-19).
 
 - [ ] **XIAO nRF54LM20A bridge: cut idle receive time** (battery review,
