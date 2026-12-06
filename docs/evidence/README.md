@@ -22,4 +22,5 @@ rewritten when a later one supersedes it, and the later document says so.
 | [`treadmill/section7-history.md`](treadmill/section7-history.md) | The treadmill bench record, 2026-08-15 to 2026-08-17: the old section 7 of the treadmill reference, including the retired 7.4a, 7.4b and 7.7-7.9 (acknowledged-transfer defects and the receive-replay flood). |
 | [`bench/2026-08-15-sittings.md`](bench/2026-08-15-sittings.md) | The bench sittings planned on 2026-08-15 and the fitness readings behind the runbook's "Before anything" check. |
 | [`bench/2026-11-18-power-gates.md`](bench/2026-11-18-power-gates.md) | Power-proxy gates GA, A4, GC1, C2 and G1 (2026-11-18): ESTIMATES from the power-diag struct and datasheet rows. |
+| [`telemetry/history.md`](telemetry/history.md) | How the 0x60 telemetry envelope's draft wording changed and why: amendments, closed TODO items, the 0x27 allocation and the pre-ADR-0022 handoff figures. Narrative, not measurements. |
 | [`adr18-eval/`](adr18-eval/) | ADR 0018 evaluation: the phase 0 MPSL facts, the candidate reports d2 and a, the phase 3 and 4 reports, and their raw logs. Start at `summary.md`. |

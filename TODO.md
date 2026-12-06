@@ -728,9 +728,12 @@ the HR sample). Every current so far is an estimate from the power-diag proxy
   short current architecture and design-principles document, supported by the
   integration, security and backend references. The same applies to:
   - `docs/radiant-bridge.md` (2,205 lines), which mixes architecture with
-    successive measurements and fixes; don't move more ADR content into it;
-  - `docs/radiant-telemetry.md`: state the current format, without references
-    to earlier drafts or fixed TODO items.
+    successive measurements and fixes; don't move more ADR content into it.
+- [ ] **`radiant_bridge.h` lacks the `0x27` time-interval field** (library).
+  Its comment (:30-31) calls `0x27` unallocated, but `tools/ant_pages.py`
+  `TLM_TYPES` and `docs/radiant-telemetry.md` §7 allocate it. Add
+  `RADIANT_FIELD_TIME_INTERVAL 0x27u` and fix the comment so the three
+  vocabulary copies agree. Found by the telemetry doc rewrite (2026-12-06).
 - [ ] **List RadiANT in Zephyr's External Modules docs. Deferred until the
   project matures** (owner 2026-11-22); still the eventual aim, and nothing
   blocks it now that the root `zephyr/module.yml` exists. Open a "New External
