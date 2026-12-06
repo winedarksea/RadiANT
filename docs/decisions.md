@@ -507,8 +507,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   household can drive.
 - **Constraints on code:** nothing goes over the air: the envelope's rule that
   no Matter or Zigbee semantics appear in an ANT frame is absolute. The Matter
-  endpoint for a derived boolean declares Contact or Occupancy Sensor because
-  no honest device type exists. The discovery generator is table-driven off the
+  endpoint for a derived boolean declares Occupancy Sensor (Contact Sensor is
+  rejected, radiant-bridge.md §8.2) because no honest device type exists. The discovery generator is table-driven off the
   field-type vocabulary.
 - **Evidence:** [evidence/adr/0010.md](evidence/adr/0010.md) (the amendment
   that separated "normative for values" from "first run"). Specification:
@@ -1286,4 +1286,4 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   needs is a deliberate edit to `Classify` plus a converter.
 - **Evidence:** `archive/benchmarks/2026-12-03-matter-create-debounce/`,
   `archive/benchmarks/2026-12-05-matter-ep-freeze/`. Detail:
-  [radiant-bridge.md §8](radiant-bridge.md#8-the-matter-plane), [matter-bringup.md](matter-bringup.md).
+  [radiant-bridge.md §8.6](radiant-bridge.md#86-what-the-bridge-stores-and-what-boot-does-with-an-unreadable-store), [matter-bringup.md](matter-bringup.md).
