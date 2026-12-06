@@ -262,10 +262,9 @@ turn it on.
 behaves with `CONFIG_RADIANT_GATE_MPSL_D2` on, which it is by default on every
 MPSL build (`default y if RADIANT_BACKEND_NRF_GATE_MPSL`).
 
-MPSL itself can grant a request placed about 2.5 ms ahead (the earliest-grant
-latency plus the tail, `radiant_radio_nrf_gate_mpsl.c`). Beside Thread that is
-not enough: Thread refuses most requests placed with less than 16 ms of notice
-and none at 16 ms or more, and it refuses every extension. The gate places
+Beside Thread, short notice is refused: about 80 % of requests placed 2.5 ms
+ahead ([phase 0c](evidence/adr18-eval/phase-0c.md)), most below 16 ms, and none
+at 16 ms or more; Thread also refuses every extension. The gate places
 fresh requests `CONFIG_RADIANT_GATE_MPSL_PLACE_LEAD_US` ahead (default 24000,
 a measurement recorded in its Kconfig help). A tracked slot therefore depends
 only on a request placed with full notice, never on extending a grant already
@@ -281,7 +280,7 @@ running.
 - **HAL surface.** `caps.booking`, `caps.min_arm_lead_elastic_us`,
   `RADIANT_RX_ELASTIC` and `radiant_radio_book()`, all compiled out unless
   `CONFIG_RADIANT_SCHED_BOOKING` (`radiant_radio_hal.h`), which
-  `RADIANT_GATE_MPSL_D2` selects; `book_ahead()` in `radiant_sched.c` places the
+  `CONFIG_RADIANT_GATE_MPSL_D2` selects; `book_ahead()` in `radiant_sched.c` places the
   requests oldest first, and a bounded window is booked before it is armed.
 - **Early release.** A tracked window that has its frame hands its grant back
   through the grant handoff instead of running to the backstop.
@@ -1035,12 +1034,12 @@ configured for. The coded PHY's longer air lead is a different thing: FEC
 block 1 puts `t_sync` 336 µs after the start of transmission, against 48 µs at
 1 M, owed on every coded operation, so it lives in `min_arm_lead_us`, which
 advertises the worse of the two PHYs. On nRF a mode change is a handful of
-register writes `apply_format()` performs on every arm anyway; the value is set
+register writes `format_write()` performs on every arm anyway; the value is set
 small and non-zero (20 µs, bounded, not measured) so the scheduler's PHY
 budgeting is live code.
 
 **Open:** the nRF52840 errata 191 coded-PHY workaround is not applied in
-`apply_format()`. It is latent while the PHY is default n, and it would bias an
+`format_write()`. It is latent while the PHY is default n, and it would bias an
 S=8 sensitivity gate run with an nRF52840 at one end.
 
 ### Diagnostic counters (0xF7)
