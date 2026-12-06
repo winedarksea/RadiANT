@@ -379,8 +379,8 @@ $treadmillTargets = @(
     @{ dir='tread_52840dk';  board='nrf52840dk/nrf52840';        source='SIMULATED'; conf=$null;                  sdm=$true }
     # One ANT+ master instead of two - the coexistence fallback, compiled so
     # it cannot rot. Two masters at 8192 and 8134 counts beat against each
-    # other with a period of about 32 s; that mix has never been measured
-    # alongside BLE.
+    # other with a period of about 35 s; that mix alongside BLE is
+    # measured in docs/evidence/treadmill/section7-history.md (7.6).
     @{ dir='tread_fec_only'; board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='fec_only.conf';        sdm=$false }
     @{ dir='tread_ble';      board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='ble.conf';             sdm=$true; ble=$true }
     # The heaviest configuration here: two masters, one slave, BLE with SMP
