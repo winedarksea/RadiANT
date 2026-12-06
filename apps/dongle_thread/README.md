@@ -93,7 +93,7 @@ first boot, or after it has been removed from its last fabric). So commission
 it soon after first power-up, somewhere nobody else is commissioning, and if
 your own commissioning fails because someone got there first, start over with the
 factory reset ("Starting over / factory reset" below). Why this was accepted, and what would change it:
-`docs/decisions/0027-matter-test-credentials.md`.
+`docs/decisions.md#adr-0027`.
 
 1. Open the DK's log VCOM at 115200 baud before booting the bridge. Look for
    `SetupQRCode` (the `MT:…` payload), the QR code URL, or

@@ -53,7 +53,7 @@ HKR,,Icon,,"-20"
 ;   1004 = ANT USB stick, the original.
 ;   1008 = ANTUSB2 Stick / "ANT USB Stick 2".
 ;   1009 = ANT USB-m, and therefore this dongle. Keeping that PID is a
-;          deliberate decision recorded in docs/decisions/0003 - Windows driver
+;          deliberate decision recorded in docs/decisions.md#adr-0003 - Windows driver
 ;          matching is the reason the impersonation exists at all.
 ; ---------------------------------------------------------------------------
 

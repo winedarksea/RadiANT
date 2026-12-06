@@ -119,10 +119,6 @@ IGNORE_NEXT = "<!-- link-check: ignore-next -->"
 # Deliberately-historical mentions, exempt from (b) only. Each entry is a claim
 # that the path is named on purpose and does not exist - keep the reason.
 BACKTICK_ALLOWLIST: dict[str, str] = {
-    # ADR 0002 uses this as a normative policy boundary, not as a pointer at a
-    # file. An ADR is a dated record of a decision; annotating it is fine,
-    # editing the decision text is not.
-    "src/profiles/": "ADR 0002 policy boundary, not a live path",
 }
 
 # `#L12` / `#L12-L20`: line anchors, handled by (c) and never validated.
@@ -607,6 +603,26 @@ def looks_like_repo_path(text: str) -> bool:
     return first in TOP_LEVEL_DIRS
 
 
+def backtick_resolves(text: str, path: Path, repo: Path = REPO) -> bool:
+    """Does the backtick-quoted path `text`, in markdown file `path`, resolve?
+
+    A bare path resolves if it exists relative to the repository root or to
+    the document. A path with a `#fragment` resolves only when the file is an
+    existing markdown file and the fragment is a non-empty heading or `<a id>`
+    anchor that check_fragment() confirms - never a line anchor, never an
+    empty fragment, never a non-markdown file.
+    """
+    if "#" not in text:
+        return (repo / text).exists() or (path.parent / text).exists()
+    bare, _, fragment = text.partition("#")
+    if not fragment or LINE_ANCHOR.fullmatch(fragment):
+        return False
+    for candidate in (repo / bare, path.parent / bare):
+        if candidate.is_file() and candidate.suffix == ".md":
+            return check_fragment(fragment, candidate)
+    return False
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--strict-backticks", action="store_true",
@@ -652,11 +668,7 @@ def main() -> int:
                     continue
                 if text in BACKTICK_ALLOWLIST:
                     continue
-                candidate = REPO / text
-                if candidate.exists():
-                    continue
-                # Also accept it as relative to the document itself.
-                if (path.parent / text).exists():
+                if backtick_resolves(text, path):
                     continue
                 suspect.append(f"{rel}:{lineno}: `{text}`")
 

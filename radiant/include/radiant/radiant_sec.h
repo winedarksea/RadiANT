@@ -4,7 +4,7 @@
  * and the crypto seam underneath them.
  *
  * docs/radiant-security.md is normative; this header is its C shape.
- * docs/decisions/0006-security-v1-scope-and-x-priv-withdrawal.md records why
+ * docs/decisions.md#adr-0006 records why
  * there are two switches and not three.
  *
  * ── The governing constraint ────────────────────────────────────────────────
@@ -592,7 +592,7 @@ int radiant_sec_aes_ecb(const struct radiant_sec_key *k,
 #define RADIANT_SEC_DOM_DESC_MAC   0x03
 
 /*
- * The compat layer's (docs/decisions/0008, docs/radiant-security.md 11.4).
+ * The compat layer's (docs/decisions.md#adr-0008, docs/radiant-security.md 11.4).
  * Lives here rather than in radiant_sec_compat.h because this is the list a
  * reader checks a new domain byte against - a fourth value defined elsewhere
  * is a collision waiting to happen. Nothing under CONFIG_RADIANT_SEC uses it;

@@ -2,11 +2,11 @@
 /*
  * radiant_node_ident.c - the hostless node's identity, epoch and pairing scalar.
  *
- * Provenance: docs/decisions/0009-hostless-node-identity.md. See radiant_node_ident.h
+ * Provenance: docs/decisions.md#adr-0009. See radiant_node_ident.h
  * for the design and the pairing ordering rule.
  *
  * Calls radiant; radiant does not know this file exists
- * (application -> module, per docs/decisions/0002-clean-room-policy.md).
+ * (application -> module, per docs/decisions.md#adr-0002).
  */
 
 #include <stdbool.h>

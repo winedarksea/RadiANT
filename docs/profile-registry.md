@@ -106,7 +106,7 @@ moves while a channel is open.
 Two further tiers are **opt-in and off by default** — re-roll on explicit user
 action, and re-roll at every power-up. `docs/radiant-security.md` section 4 is
 normative for them, including the cost Tier 2 imposes on standard receivers.
-`docs/decisions/0006-security-v1-scope-and-x-priv-withdrawal.md` records why
+`docs/decisions.md#adr-0006` records why
 continuous per-epoch rotation was rejected rather than deferred.
 
 **The 16-bit birthday bound is real and is not new.** Collisions become likely
@@ -131,12 +131,12 @@ to know before it opens a channel, and neither is visible from the frame:
   with the coding rate named in the cell. A long-range channel cannot share the
   merged RF 57 RX window, so every one of them splits the receiver's radio
   schedule the way a separate network would have. This is why it is a per-type
-  opt-in and not a mode. See [ADR 0007](decisions/0007-long-range-phy.md).
+  opt-in and not a mode. See [ADR 0007](decisions.md#adr-0007).
 - **Adaptive freq** — the type's nodes may operate off RF 57, moving to a
   quieter index on a countdown announced in page `0x13`. Same window-splitting
   cost: an off-57 channel cannot join the merged RF 57 window.
 
-  **Corrected 2026-08-11 by [ADR 0012](decisions/0012-adaptive-frequency.md).**
+  **Corrected 2026-08-11 by [ADR 0012](decisions.md#adr-0012).**
   This bullet previously read "Discovery and pairing stay on RF 57 so a
   searching receiver still finds every node, but data lives wherever the node's
   descriptor says", copied from ADR 0005 axis 5. The first half is true and
@@ -215,7 +215,7 @@ type appears in `tools/ant_pages.py`, the checker asserts they agree.
 past.** An unknown page number is ignored; a wrong period means the channel
 never opens at all, with no error anywhere that names the period as the cause.
 `period` is a manufacturer setting under
-`docs/decisions/0008-antplus-additive-pages-and-compat-security.md`, so the
+`docs/decisions.md#adr-0008`, so the
 choice is from a **closed set** rather than a rate somebody picks, and the set
 is enumerated here and in `tools/ant_pages.py` where
 `scripts/check_profile_registry.py` cross-checks the two.
@@ -269,7 +269,7 @@ indices inside the beacon page's frame set — it is the same numbers in every
 compat profile, every number is `<= 0x7F` because heart rate's byte 0 carries a
 page-change toggle in bit 7, and **none of it may ever land on `0x79`**, which
 has no page-number byte at all. See
-`docs/decisions/0008-antplus-additive-pages-and-compat-security.md`.
+`docs/decisions.md#adr-0008`.
 
 **Provenance pages carry the token `RadiANT provenance`** instead
 (`docs/radiant-security.md` 11.8 and 12.3.1). They are a separate allocation

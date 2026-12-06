@@ -10,7 +10,7 @@
  * channel-ID convention and the 25 s default search timeout. Nothing here
  * derives from sdk-ant, from libant.a, from disassembly of any binary, or from
  * any ANT+ device profile document. See
- * docs/decisions/0002-clean-room-policy.md.
+ * docs/decisions.md#adr-0002.
  *
  * The header carries the design argument. This file is deliberately dull;
  * the three places where it is not are build_set() (the only place a filter

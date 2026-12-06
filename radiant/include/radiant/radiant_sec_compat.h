@@ -4,7 +4,7 @@
  * device type, and nothing else.
  *
  * docs/radiant-security.md section 11.4 is normative;
- * docs/decisions/0008-antplus-additive-pages-and-compat-security.md pins the
+ * docs/decisions.md#adr-0008 pins the
  * bytes and records why there are two tiers rather than one.
  *
  * ── This file names no page and no field, deliberately ─────────────────────

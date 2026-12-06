@@ -5,12 +5,12 @@
  *
  * Provenance: docs/radiant-security.md section 12 (12.1.7-12.1.11,
  * 12.3.6-12.3.8 and the rulings written into them) and
- * docs/decisions/0026-device-provenance-decision-gate.md; NIST SP 800-38B
+ * docs/decisions.md#adr-0026; NIST SP 800-38B
  * (AES-CMAC, through radiant_sec_cmac() inside the core's MAC builders).
  * tools/ant_provenance_session.py is the reference model; the comments name
  * its methods where this file follows one. Clean-room: nothing here derives
  * from an ANT+ device profile document, sdk-ant or libant.a
- * (docs/decisions/0002-clean-room-policy.md). Kernel-free: no clock, thread
+ * (docs/decisions.md#adr-0002). Kernel-free: no clock, thread
  * or lock of its own; every instant is an argument or read through the
  * port.
  */

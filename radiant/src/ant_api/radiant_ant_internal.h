@@ -7,7 +7,7 @@
  *
  * Provenance: clean-room, from <radiant/radiant_ant.h>, docs/sdk-ant-contract.md and
  * the six radiant module headers it composes.
- * See docs/decisions/0002-clean-room-policy.md.
+ * See docs/decisions.md#adr-0002.
  *
  * radiant_ant.c's real interface is <radiant/radiant_ant.h> (the radiant_ant_* entry
  * points), plus a few symbols the core modules leave undefined on purpose so

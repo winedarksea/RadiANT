@@ -2378,7 +2378,7 @@ def encode_common_84(slot0: tuple[int, float] | None,
 # RadiANT compat pages, on an ANT+ device type
 #
 # docs/radiant-security.md section 11 is normative;
-# docs/decisions/0008-antplus-additive-pages-and-compat-security.md pins the
+# docs/decisions.md#adr-0008 pins the
 # bytes. Pages are ADDED to an ANT+ profile - a legacy receiver just skips a
 # page number it doesn't know.
 #
@@ -4386,7 +4386,7 @@ def tlm_handoff_next_slot(h: TlmHandoff, t_carrier_counts: int) -> int:
 #
 # Discovery never moves: the search sweep stays 1 M on RF 57 forever, so the
 # move is announced on a page a receiver already hears rather than found by
-# tuning around. See docs/decisions/0012-adaptive-frequency.md.
+# tuning around. See docs/decisions.md#adr-0012.
 # ---------------------------------------------------------------------------
 
 PAGE_TLM_FREQ_MOVE = 0x13

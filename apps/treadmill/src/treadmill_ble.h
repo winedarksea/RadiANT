@@ -79,7 +79,7 @@ void treadmill_ble_target_incline_changed(int32_t centi_pct);
  * at all: it sends route grade to a KICKR RUN over a *proprietary Wahoo
  * service*, not over `Set Target Inclination` and not over FE-C. The protocol
  * is undocumented, and implementing it would need its own ADR in the shape of
- * docs/decisions/0002-clean-room-policy.md - which is the same ruling
+ * docs/decisions.md#adr-0002 - which is the same ruling
  * docs/evidence/notes/ble-running-dynamics-notes.md already carries for the Garmin BLE path.
  * So the seam is named, the shape is fixed, and nothing ships behind it.
  *

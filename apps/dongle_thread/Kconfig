@@ -939,7 +939,7 @@ config ANT_DONGLE_TEST_MATTER_CREDENTIALS
 	  every image of this build has the same onboarding code.
 
 	  The hobby release accepts this on purpose; see
-	  docs/decisions/0027-matter-test-credentials.md for why, and for what
+	  docs/decisions.md#adr-0027 for why, and for what
 	  would change the decision. The symbol makes the choice visible: the
 	  boot log warns "test DAC and default passcode", and the release check
 	  refuses an image that has it set unless the row opts in with

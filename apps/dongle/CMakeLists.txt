@@ -106,7 +106,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../common/sources.cmake")
 
 # ── The hostless node's identity (compat-C6) ────────────────────────────────
 #
-# docs/decisions/0009-hostless-node-identity.md. Default off and off in every
+# docs/decisions.md#adr-0009. Default off and off in every
 # dongle build: a dongle's epoch authority is the PC behind it, over 0xF3, and
 # its pairing scalar arrives over 0xF5 - it wants none of this. The symbol and
 # the wiring live here so that a node application built from this tree has a

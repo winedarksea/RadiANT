@@ -219,7 +219,7 @@ endchoice
 # -------- CC26xx PHY bench-sweep overrides, outside the choice for the same reason
 #    the coex symbols below are --------
 #
-# Phase C of the CC26xx plan (docs/decisions/0014, "still owed": closing loss
+# Phase C of the CC26xx plan (docs/decisions.md#adr-0014, "still owed": closing loss
 # below ~3.7% needs a paced-transmitter rxBw/AGC re-sweep). Every one of these
 # defaults to the value radiant_radio_cc26xx.c's own header comment already
 # measured and is not meant to move in a shipped build - it exists so a sweep
@@ -766,7 +766,7 @@ config RADIANT_NRF_RX_DIAG
 	depends on RADIANT_BACKEND_NRF
 	help
 	  Bench tooling for the device-number-dependent receive loss
-	  (docs/decisions/0019-tracking-matches-a-short-address.md). The
+	  (docs/decisions.md#adr-0019). The
 	  host's EVENT_RX_FAIL covers any missed slot; this splits a miss into
 	  what the RADIO actually saw. For every receive window armed on the
 	  TRACKING format (5-byte address) the interrupt records one outcome,
@@ -1295,8 +1295,8 @@ config RADIANT_GATE_MPSL_LEAD_SWEEP
 # MPSL delivers SIGNAL_START on the INTERRUPT STACK, and that is where the
 # arbitrated backend programmes the peripheral - it cannot be done earlier,
 # because touching the compare or the (D)PPI outside a grant enables the RADIO
-# inside another stack's event. apply_format() and apply_filters() write every
-# register the operation needs, and apply_filters() carries two 8-byte arrays
+# inside another stack's event. format_write() and filters_write() write every
+# register the operation needs, and filters_write() carries two 8-byte arrays
 # and a packing loop of its own.
 #
 # ZEPHYR'S DEFAULT 2048 IS NOT ENOUGH, and the way it fails is the reason this
@@ -2076,7 +2076,7 @@ config RADIANT_SEC_RNG_ENTROPY
 	  already have it (a BLE build does).
 
 	  The node applications turn this on so that K_dev can be generated on
-	  the device at first boot (docs/decisions/0020-k-dev-is-generated-on-
+	  the device at first boot (docs/decisions.md#adr-0020
 	  first-boot.md). That is its one caller today: 16 bytes, once in the
 	  life of the part.
 
@@ -2093,7 +2093,7 @@ config RADIANT_SEC_COMPAT
 	  nonce alone - trunc40( CMAC(K_auth, nonce_block) ) - and Tier II is
 	  a window MAC over N consecutive transmitted messages, trunc48.
 	  docs/radiant-security.md section 11.4 is normative and
-	  docs/decisions/0008-antplus-additive-pages-and-compat-security.md
+	  docs/decisions.md#adr-0008
 	  pins the bytes.
 
 	  THIS IS THE OPPOSITE OF CONFIG_RADIANT_SEC'S CHANNELS, WHICH IS THE
@@ -2139,7 +2139,7 @@ config RADIANT_SEC_PROVENANCE
 	  Device provenance: a measuring node signs a certificate and
 	  statements about its own measurements, and a race verifier checks
 	  them over the node's existing ANT+ channel. docs/radiant-security.md
-	  section 12 is normative and ADR 0026 (docs/decisions/0026-*) records
+	  section 12 is normative and ADR 0026 (docs/decisions.md#adr-0026) records
 	  the decisions behind it.
 
 	  Compiles the kernel-free device core (src/radiant_sec_provenance.c:
@@ -2453,7 +2453,7 @@ config RADIANT_DIAG_COUNTERS
 	default n
 	help
 	  The counters behind the request-only 0xF7 diagnostic message
-	  (docs/decisions/0023-radiant-diag-message.md): a master's turnaround
+	  (docs/decisions.md#adr-0023): a master's turnaround
 	  window, a burst's next-block timing, transmit slots that expired in
 	  the scheduler, and the backend page radiant_radio_diag_get() fills.
 	  The always-on api, scheduler and search stats are reported beside

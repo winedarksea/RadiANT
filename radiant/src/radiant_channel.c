@@ -13,7 +13,7 @@
  * period and the acknowledged-exchange turnarounds that set the period floor.
  * Nothing here derives from sdk-ant, from libant.a, from disassembly of any
  * binary, from rtl_433's expression, or from any ANT+ device
- * profile document. See docs/decisions/0002-clean-room-policy.md.
+ * profile document. See docs/decisions.md#adr-0002.
  *
  * This file includes no Zephyr header, nothing from the application, and no
  * HAL entry point, on purpose. Its gate is

@@ -4,7 +4,7 @@
  * the boot sequence, the worker thread and the request intercept.
  *
  * Provenance: docs/radiant-security.md section 12 (12.1.8 "Boot check",
- * 12.3.9 the request intercept) and docs/decisions/0026-*; the design's
+ * 12.3.9 the request intercept) and docs/decisions.md#adr-0026; the design's
  * "Code structure" (Storage, Threading).
  *
  * The node port is the kernel half of src/radiant_sec_provenance.c:

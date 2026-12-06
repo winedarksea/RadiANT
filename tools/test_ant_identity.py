@@ -52,7 +52,7 @@ class TestRandomDeviceNumber(unittest.TestCase):
 class TestSlipProneNumbers(unittest.TestCase):
     """The mirror of radiant_channel_id_alt_run(); vectors match test_frame.c.
 
-    docs/decisions/0019: the nRF demodulator drops a bit in a long alternating
+    docs/decisions.md#adr-0019: the nRF demodulator drops a bit in a long alternating
     run near the address, so a transmitter should not choose such a number.
     """
 

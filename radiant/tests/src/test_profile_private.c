@@ -4,10 +4,10 @@
  * sensor, and everybody who holds its key follows.
  *
  * Provenance: docs/radiant-security.md sections 11.5-11.6 and
- * docs/decisions/0008-antplus-additive-pages-and-compat-security.md, plus the
+ * docs/decisions.md#adr-0008, plus the
  * locator/command vectors tools/test_radiant_crypto.py pins independently. No
  * ANT+ profile document was read; nothing derives from
- * libant.a. See docs/decisions/0002-clean-room-policy.md.
+ * libant.a. See docs/decisions.md#adr-0002.
  *
  * Catches the 1:N failure a single-head-unit bench cannot see: one keyholder
  * sends the switch command, and all three receivers (only one of which asked)

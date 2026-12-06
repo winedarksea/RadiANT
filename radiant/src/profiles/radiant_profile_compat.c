@@ -4,7 +4,7 @@
  * radiant_profile_sched.c's client seam.
  *
  * Provenance: docs/radiant-security.md section 11 (normative for the bytes),
- * docs/decisions/0008-antplus-additive-pages-and-compat-security.md and
+ * docs/decisions.md#adr-0008 and
  * docs/profile-registry.md, mirrored byte for byte by tools/ant_pages.py's
  * encode_compat_beacon() / encode_compat_attest_tier1() /
  * encode_compat_attest_tier2(). All of those are this project's own documents
@@ -78,7 +78,7 @@ static bool toggle_now(const struct radiant_profile_compat *pc)
  *     [5..6] private-mode target channel period, LE
  *     [7]    reserved, must be 0
  *
- * No epoch field, deliberately - see docs/decisions/0008, "The epoch is not
+ * No epoch field, deliberately - see docs/decisions.md#adr-0008, "The epoch is not
  * broadcast".
  */
 static int encode_beacon(struct radiant_profile_compat *pc,

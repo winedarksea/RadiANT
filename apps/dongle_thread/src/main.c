@@ -28,7 +28,7 @@ LOG_MODULE_REGISTER(ant_dongle_thread, LOG_LEVEL_INF);
 
 #if defined(CONFIG_OPENTHREAD)
 /*
- * ADR 0011 (docs/decisions/0011-never-a-border-router.md): on one radio the
+ * ADR 0011 (docs/decisions.md#adr-0011): on one radio the
  * bridge takes a Thread leaf role only. An MTD cannot become a Router or
  * Leader; a co-processor (RCP or NCP) build is the border router's radio, a
  * different product; and the border-router features route for others. Each

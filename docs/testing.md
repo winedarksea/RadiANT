@@ -207,7 +207,7 @@ along.
 
 **As of 2026-08-20 there is no secret anywhere in either lane, including the job
 that publishes.** Release artifacts are cut from the clean-room backend
-([ADR 0001](decisions/0001-backend-selection-and-release-default.md)) and the
+([ADR 0001](decisions.md#adr-0001)) and the
 token-gated `build-sdk-ant` job has been deleted, so a fork gets the entire
 release matrix — artifacts included — rather than a skipped-build notice.
 
@@ -398,7 +398,7 @@ Zwift pairs a power meter, an HRM and a controllable trainer, and holds a
 30-minute ride with resistance changes taking effect. Not automatable, and it
 is the gate for making `radiant` the release default. Release artifacts stay
 on the sdk-ant build until it passes, and the switchover is a recorded decision
-in [`decisions/0001-backend-selection-and-release-default.md`](decisions/0001-backend-selection-and-release-default.md),
+in [`decisions.md#adr-0001`](decisions.md#adr-0001),
 not a drift.
 
 ### CC26xx coexistence build arms
@@ -406,7 +406,7 @@ not a drift.
 The nRF pattern is direct / [`gate.conf`](../apps/dongle_thread/gate.conf) / [`coex.conf`](../apps/dongle_thread/coex.conf)
 — three builds, isolating the arbiter and then the second stack. TI needs a
 fourth, because the multi-protocol CPE patch is a confound the nRF side never
-had (see [ADR 0015](decisions/0015-cc26xx-coexistence-design.md)):
+had (see [ADR 0015](decisions.md#adr-0015)):
 
 | arm | fragment | contents | isolates |
 |---|---|---|---|
@@ -539,7 +539,7 @@ Nothing in this project can emit one. Spike B enabled advanced burst and sent
 24-byte blocks; every one fragmented into three 8-byte packets, and no frame
 with a payload other than eight bytes has ever been seen on air. The mechanism
 that was supposed to carry them — a length byte — does not exist, so
-`docs/decisions/0005`'s extension axis 3 is withdrawn. Reinstate this check
+`docs/decisions.md#adr-0005`'s extension axis 3 is withdrawn. Reinstate this check
 when a non-eight-byte frame is actually captured with its control byte
 decoded; until then there is nothing to test and no `MAXLEN` exposure to
 measure.
@@ -671,7 +671,7 @@ moved out of `README.md` unchanged.
 Everything above is written for a **single-channel** run, and single-channel is
 where this project spent years: 0.139 % / 0.150 % on nRF, 0.257 % for sdk-ant,
 all three P4 coexistence arms. A whole class of defect is invisible there —
-[ADR 0016](decisions/0016-merge-reach-is-the-arm-lead.md) is one that cost
+[ADR 0016](decisions.md#adr-0016) is one that cost
 roughly 1 % of slots per channel at eight sensors and exactly 0 % at one. If you
 are measuring a **scheduler** change, none of the three rules above will show it
 to you. Read this section instead.

@@ -441,7 +441,7 @@ and 4 were unachievable. It listed three shapes for closing it — a bench-only
 `PROVISION_ON_FIRST_BOOT`, a one-shot provisioning image, a factory programmer
 step — and asked for an ADR.
 
-[ADR 0020](decisions/0020-k-dev-is-generated-on-first-boot.md) chose a fourth:
+[ADR 0020](decisions.md#adr-0020) chose a fourth:
 **the node generates `K_dev` from its own TRNG on the first boot that finds no
 `K_dev` record**, with no factory tooling, and the key never leaves the chip.
 No protocol needs `K_dev` off the device — a printed or QR-code key is

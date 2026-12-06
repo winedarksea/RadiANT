@@ -360,5 +360,50 @@ class LinkProblem(unittest.TestCase):
         self.assertIsNone(self.problem("https://example.com/a.md#nope"))
 
 
+class BacktickResolves(unittest.TestCase):
+    """Check (b): a backtick-quoted path, with or without a #fragment."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        (self.root / "target.md").write_text(
+            "# Overview\n\n<a id=\"adr-0016\"></a>\n## ADR 0016\n",
+            encoding="utf-8")
+        (self.root / "code.h").write_text("int x;\n", encoding="utf-8")
+        self.doc = self.root / "doc.md"
+        self.doc.write_text("# Doc\n", encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def resolves(self, text):
+        return cl.backtick_resolves(text, self.doc, repo=self.root)
+
+    def test_existing_bare_path(self):
+        self.assertTrue(self.resolves("target.md"))
+        self.assertTrue(self.resolves("code.h"))
+
+    def test_missing_bare_path(self):
+        self.assertFalse(self.resolves("nope.md"))
+        self.assertFalse(self.resolves("zz#x"))
+
+    def test_markdown_with_a_real_anchor(self):
+        self.assertTrue(self.resolves("target.md#adr-0016"))
+        self.assertTrue(self.resolves("target.md#overview"))
+
+    def test_markdown_without_that_anchor(self):
+        self.assertFalse(self.resolves("target.md#adr-0099"))
+
+    def test_fragment_on_a_non_markdown_file(self):
+        self.assertFalse(self.resolves("code.h#x"))
+
+    def test_line_anchor(self):
+        self.assertFalse(self.resolves("target.md#L12"))
+        self.assertFalse(self.resolves("target.md#L12-L20"))
+
+    def test_empty_fragment(self):
+        self.assertFalse(self.resolves("target.md#"))
+
+
 if __name__ == "__main__":
     unittest.main()

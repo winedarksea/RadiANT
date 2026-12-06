@@ -54,7 +54,7 @@ observed pairing/connection/activity traffic on hardware the researcher
 owns — and explicitly state they did **not** decompile the Garmin app,
 capture raw BLE traffic into the public repo, or handle bond material/LTKs/
 firmware. That is the same posture this project's own
-[ADR 0002](../../decisions/0002-clean-room-policy.md) takes towards the ANT link
+[ADR 0002](../../decisions.md#adr-0002) takes towards the ANT link
 layer, applied to a different transport; ADR 0002 itself does not cover this
 source or this transport, and a real implementation attempt should get its
 own ADR before code exists, for the same reason 0002 argues for writing the
@@ -160,7 +160,7 @@ Scope it as its own thing, not an `apps/hrm_ble/src/hrm_ble.c` addition — the 
 job (coexistence load) and this job (protocol-compatible RD simulator) share
 nothing but "runs on the BLE stack." A real attempt would want, roughly:
 
-1. An ADR mirroring `docs/decisions/0002-clean-room-policy.md`'s shape:
+1. An ADR mirroring `docs/decisions.md#adr-0002`'s shape:
    permitted sources (this document, the openrd repo's own public artifacts,
    this project's own on-air observation of hardware it owns), forbidden
    sources (nothing here forbids anything openrd itself didn't already avoid

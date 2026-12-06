@@ -4,7 +4,7 @@
  *
  * Provenance: clean-room. Written from radiant_radio_hal.h (struct
  * radiant_rx_filter, the t_sync definition) and this project's own bench
- * measurements (docs/decisions/0019-tracking-matches-a-short-address.md).
+ * measurements (docs/decisions.md#adr-0019).
  * Nothing derives from sdk-ant or any ANT+ document.
  *
  * WHY. The nRF backend can match fewer address bytes in hardware than the

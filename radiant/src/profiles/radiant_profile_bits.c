@@ -6,7 +6,7 @@
  * the width-code table). That document is this project's own written
  * specification. No ANT+ device profile document, no sdk-ant
  * source and nothing derived from libant.a informed this file. See
- * docs/decisions/0002-clean-room-policy.md.
+ * docs/decisions.md#adr-0002.
  *
  * Bit-at-a-time rather than shift-and-mask over a uint64_t straddle: a 48-bit
  * field at offset 0 in a 48-bit area would shift a uint64_t by 64, which is

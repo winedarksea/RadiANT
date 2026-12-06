@@ -152,7 +152,7 @@ firmware and testing a registry value from last Tuesday.
 
 **This is also a shipping concern, not only a bench one.** The composite-device
 experiment in
-[`docs/decisions/0003`](../../docs/decisions/0003-naming-trademark-and-usb-identity.md)
+[`docs/decisions.md#adr-0003`](../../docs/decisions.md#adr-0003)
 — adding a second vendor interface with MS OS 2.0 descriptors so Windows
 auto-binds WinUSB to it, while the legacy `0FCF:1009` interface stays
 byte-identical — changes what the descriptor query returns. Shipping that under

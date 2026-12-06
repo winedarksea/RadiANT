@@ -3,11 +3,11 @@
  * radiant_profile_enrol.c - Layer D: adding a receiver to an existing network.
  *
  * Provenance: docs/radiant-security.md sections 11.5, 11.6 and 11.7,
- * docs/decisions/0008-antplus-additive-pages-and-compat-security.md and
- * docs/decisions/0009-hostless-node-identity.md. All of those are this
+ * docs/decisions.md#adr-0008 and
+ * docs/decisions.md#adr-0009. All of those are this
  * project's own documents; no ANT+ device profile document was
  * read for this file, no sdk-ant source was consulted, and nothing here
- * derives from libant.a. See docs/decisions/0002-clean-room-policy.md.
+ * derives from libant.a. See docs/decisions.md#adr-0002.
  *
  * A strap has no screen, so the fingerprint is one-sided; `closed` remains
  * the recommendation for anything that matters. This file names no page
