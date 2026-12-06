@@ -1577,9 +1577,11 @@ are worth stating because each is a decision rather than a detail:
 3. **A name may improve after the endpoint exists.** The Matter bridge carries
    a `labelDirty` flag beside `reachableDirty` and pushes NodeLabel through the
    same batched path Reachable uses, then re-persists — which also repairs an
-   endpoint *adopted* from a boot that used the old scheme, the case that would
-   otherwise keep hex names forever. The flash cost is bounded per boot, and
-   the bound is enforced rather than argued (security review 2026-11-22: the
+   endpoint *adopted* with a stored name that differs from the composed one (a
+   rename over the budget below, a failed write, or a hex-UniqueID label), the
+   case that would otherwise keep the stored name forever. The flash cost is
+   bounded per boot, and the bound is enforced rather than argued (security
+   review 2026-11-22: the
    old text called it bounded while a transmitter spoofing a bound trainer's
    channel ID and alternating page 16's equipment type drove one write per
    endpoint per second):

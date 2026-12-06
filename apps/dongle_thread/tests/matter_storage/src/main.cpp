@@ -45,15 +45,6 @@ struct RecordV2 {
 	uint8_t *mUserData = nullptr;
 };
 
-struct RecordV1 {
-	uint16_t mEndpointId;
-	uint16_t mDeviceType;
-	size_t mNodeLabelLength;
-	char mNodeLabel[kNodeLabelSize] = { 0 };
-	size_t mUserDataSize = 0;
-	uint8_t *mUserData = nullptr;
-};
-
 /* The same shape contract bridge_core_asserts.cpp asserts on the real
  * BridgedDeviceV2 (types and field order), so the mirror cannot drift from
  * it without one side failing to compile. */
@@ -487,37 +478,6 @@ ZTEST(matter_storage, test_string_fits_edges)
 	zassert_false(StringFits(SIZE_MAX, 32));
 }
 
-/* ---- version 1 (compiled out of the image, same rules) ---------------- */
-
-ZTEST(matter_storage, test_v1_label_bounds)
-{
-	RecordV1 r;
-
-	{
-		Writer w;
-		w.U16(3);
-		w.U16(0x0302);
-		w.Str('l', kNodeLabelSize - 1);
-		zassert_true(DecodeBridgedDeviceV1(w.buf, w.n, r));
-		zassert_equal(r.mNodeLabel[kNodeLabelSize - 1], '\0');
-	}
-	{
-		Writer w;
-		w.U16(3);
-		w.U16(0x0302);
-		w.Str('l', kNodeLabelSize);
-		zassert_false(DecodeBridgedDeviceV1(w.buf, w.n, r));
-	}
-	{
-		Writer w;
-		w.U16(3);
-		w.U16(0x0302);
-		w.Size(10);
-		w.Fill('l', 9);
-		zassert_false(DecodeBridgedDeviceV1(w.buf, w.n, r));
-	}
-}
-
 /* ---------------------------------------------------------------------------
  * The endpoint high-water mark (security review 2026-11-20 item B), the
  * missing-versus-unreadable mark and the provider quota (security review
@@ -594,7 +554,7 @@ struct Bridge {
 		}
 	}
 
-	/* The NVS settings loader's answer to an entry that fails to read: it
+	/* The ZMS settings loader's answer to an entry that fails to read: it
 	 * deletes the setting and never reports it, so it is simply gone. */
 	void HideHw()
 	{
@@ -1030,7 +990,7 @@ ZTEST(matter_storage, test_endpoint_hw_malformed_mark_defers_until_repaired)
 /* ---- a hidden mark: the format marker (security review 2026-11-22) ----- */
 
 /* The review's case again, with the fault Zephyr really produces: the mark is
- * not unreadable but GONE (the NVS loader deleted it). Without the marker this
+ * not unreadable but GONE (the ZMS loader deleted it). Without the marker this
  * is a legacy store and max(restored) + 1 hands out the unbound top id. */
 ZTEST(matter_storage, test_endpoint_hw_hidden_mark_on_a_marked_store_does_not_reuse)
 {
@@ -2311,6 +2271,110 @@ ZTEST(matter_storage, test_stored_list_probe_rebuilds_in_slot_order)
 	zassert_equal(two.idx[1], 1u);
 }
 
+/* ---- what Init() does with the store it finds (StoreStartup) ----------- */
+
+ZTEST(matter_storage, test_store_startup_read_version)
+{
+	using namespace StoreStartup;
+	const uint8_t two[kVersionReadBytes] = { 2, 0 };
+	uint8_t value = 0xAA;
+
+	/* No key. */
+	zassert_equal(ReadVersion(false, two, 0, false, value), Version::Absent);
+	zassert_equal(value, 0xAA, "value written for Absent");
+	/* The key exists and did not load: a read error, the empty-value marker,
+	 * or a value of 3 or more bytes, which does not fit the buffer. */
+	zassert_equal(ReadVersion(false, two, 0, true, value), Version::Unreadable);
+	zassert_equal(value, 0xAA, "value written for Unreadable");
+	/* One byte: the version, whatever it is. */
+	zassert_equal(ReadVersion(true, two, 1, true, value), Version::Value);
+	zassert_equal(value, 2);
+	/* Loaded with another length: the buffer is one byte over, so two bytes
+	 * read as Malformed, not as a truncated version 2. */
+	value = 0xAA;
+	zassert_equal(ReadVersion(true, two, 2, true, value), Version::Malformed);
+	zassert_equal(ReadVersion(true, two, 0, true, value), Version::Malformed);
+	zassert_equal(ReadVersion(true, nullptr, 1, true, value), Version::Malformed);
+	zassert_equal(value, 0xAA, "value written for Malformed");
+}
+
+/* br/ver is written only for a truly empty store: of every input
+ * combination, exactly one gives InitEmpty. */
+ZTEST(matter_storage, test_store_startup_only_an_empty_store_initialises)
+{
+	using namespace StoreStartup;
+	static const Version versions[] = { Version::Absent, Version::Unreadable, Version::Malformed };
+	unsigned int inits = 0;
+
+	zassert_equal(Classify(Version::Absent, 0, false), Action::InitEmpty);
+
+	for (int other = 0; other < 2; other++) {
+		for (size_t v = 0; v < ARRAY_SIZE(versions); v++) {
+			inits += Classify(versions[v], 0, other != 0) == Action::InitEmpty;
+		}
+		for (unsigned int value = 0; value <= UINT8_MAX; value++) {
+			inits += Classify(Version::Value, static_cast<uint8_t>(value), other != 0) == Action::InitEmpty;
+		}
+	}
+	zassert_equal(inits, 1u);
+}
+
+/* Version 2 starts whatever else the store holds: the restore, not Init(),
+ * reads the list, and rebuilds an unreadable one from the records there
+ * (StoredIndexes::Probe()). */
+ZTEST(matter_storage, test_store_startup_version_2_restores)
+{
+	using namespace StoreStartup;
+
+	zassert_equal(Classify(Version::Value, 2, false), Action::RestoreV2);
+	zassert_equal(Classify(Version::Value, 2, true), Action::RestoreV2);
+	zassert_equal(StorageLayout::kCurrentVersion, 2);
+}
+
+/* Any other value is refused and left as it is, whether or not other keys
+ * exist - version 1 beside no list and no records included. */
+ZTEST(matter_storage, test_store_startup_other_versions_refused)
+{
+	using namespace StoreStartup;
+	static const uint8_t values[] = { 0, 1, 3, 0x7F, UINT8_MAX };
+
+	for (size_t i = 0; i < ARRAY_SIZE(values); i++) {
+		zassert_equal(Classify(Version::Value, values[i], false), Action::RefuseUnsupported, "version %u",
+			      values[i]);
+		zassert_equal(Classify(Version::Value, values[i], true), Action::RefuseUnsupported, "version %u",
+			      values[i]);
+	}
+}
+
+/* A br/ver that exists but cannot be read says nothing about the records:
+ * refused whatever else the store holds - an unreadable list beside records
+ * included. */
+ZTEST(matter_storage, test_store_startup_unreadable_version_refused)
+{
+	using namespace StoreStartup;
+
+	zassert_equal(Classify(Version::Unreadable, 0, true), Action::RefuseUnreadable);
+	zassert_equal(Classify(Version::Unreadable, 0, false), Action::RefuseUnreadable);
+	zassert_equal(Classify(Version::Malformed, 2, true), Action::RefuseUnreadable);
+	zassert_equal(Classify(Version::Malformed, 2, false), Action::RefuseUnreadable);
+}
+
+/* No br/ver beside any other br/ key - a list (readable or not), a record at
+ * any slot, the count, the endpoint mark or its marker: br/ver was lost or the
+ * layout is one no published image wrote. Refused. */
+ZTEST(matter_storage, test_store_startup_populated_store_without_version_refused)
+{
+	using namespace StoreStartup;
+
+	zassert_equal(Classify(Version::Absent, 0, true), Action::RefuseUnreadable);
+
+	/* Only Absent needs the subtree scan. */
+	zassert_true(NeedsStoreProbe(Version::Absent));
+	zassert_false(NeedsStoreProbe(Version::Value));
+	zassert_false(NeedsStoreProbe(Version::Unreadable));
+	zassert_false(NeedsStoreProbe(Version::Malformed));
+}
+
 ZTEST(matter_storage, test_evicted_keys_ring)
 {
 	constexpr uint64_t kOther = 0x00000000000000aaULL;
@@ -2506,16 +2570,4 @@ ZTEST(matter_storage, test_wrap_label_length_rejected)
 		zassert_false(DecodeBridgedDeviceV2(w.buf, w.n, g.rec), "length %zx accepted", lengths[i]);
 		zassert_true(GuardIntact(g));
 	}
-}
-
-ZTEST(matter_storage, test_wrap_v1_label_length_rejected)
-{
-	Writer w;
-	RecordV1 r;
-
-	w.U16(3);
-	w.U16(0x0302);
-	w.Size(SIZE_MAX - 1);
-	w.Fill('l', 16);
-	zassert_false(DecodeBridgedDeviceV1(w.buf, w.n, r));
 }

@@ -383,4 +383,35 @@ bool Parse(const char *s, uint64_t *key, uint8_t *fieldId, bool *derived)
 }
 
 } /* namespace UniqueId */
+
+namespace StoreStartup
+{
+
+Version ReadVersion(bool loaded, const uint8_t *buf, size_t size, bool present, uint8_t &value)
+{
+	if (loaded) {
+		if (buf == nullptr || size != 1) {
+			return Version::Malformed;
+		}
+		value = buf[0];
+		return Version::Value;
+	}
+	return present ? Version::Unreadable : Version::Absent;
+}
+
+Action Classify(Version version, uint8_t value, bool otherKeys)
+{
+	switch (version) {
+	case Version::Value:
+		return value == StorageLayout::kCurrentVersion ? Action::RestoreV2 : Action::RefuseUnsupported;
+	case Version::Absent:
+		return otherKeys ? Action::RefuseUnreadable : Action::InitEmpty;
+	case Version::Unreadable:
+	case Version::Malformed:
+	default:
+		return Action::RefuseUnreadable;
+	}
+}
+
+} /* namespace StoreStartup */
 } /* namespace RadiantMatter */

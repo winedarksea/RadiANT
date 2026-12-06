@@ -36,12 +36,29 @@ default_zap/zap-generated/*                <- regenerated from bridge.zap
 **`core/bridge_storage_manager.cpp` is patched** (security review 2026-11-20
 item 2). Upstream's record loaders checked each stored string length against
 the bytes read, never against the `char[32]` it was copied into, so a corrupted
-settings record overran the stack at every boot. The V1 and V2 loaders now load
-and then call `bridge_storage_codec.h`'s decoders; `StoreBridgedDevice()`
-refuses a length the loader would refuse; the two compiled-out migrations bound
-their label copies. Every change carries a `RadiANT:` comment. When re-copying
-from a newer NCS, check whether upstream has fixed this, and re-apply the patch
-if it has not. The record format is unchanged.
+settings record overran the stack at every boot. The V2 loader now loads and
+then calls `bridge_storage_codec.h`'s decoder; `StoreBridgedDevice()` refuses a
+length the loader would refuse. Every change carries a `RadiANT:` comment. When
+re-copying from a newer NCS, check whether upstream has fixed this, and re-apply
+the patch if it has not. The record format is unchanged.
+
+**`core/bridge_storage_manager.{h,cpp}` check the store's version and never
+convert it.** Upstream's `MigrateData()` and its converters for the
+pre-NCS-2.7.0 layout and for version 1 are not kept, and neither is the Kconfig
+"Migration options" menu: this bridge only ever stores version 2.
+`CheckStoreVersion()` decides what `Init()` does with the store it finds
+(`bridge_storage_codec.h`'s `StoreStartup`, tested in
+`apps/dongle_thread/tests/matter_storage`). A store whose `br/ver` is 2 is
+restored. A store with no key at all under `br/` gets `br/ver` = 2 written.
+Every other store is left untouched and `Init()` fails: `br/ver` holding another
+value, `br/ver` present but unreadable or of the wrong length, or `br/ver`
+missing beside any other `br/` key (a record at any slot, the list, the count,
+the endpoint mark or its marker), which one settings pass over `br/` finds.
+With the store refused, Matter keeps running with its fixed endpoints, fabrics
+and commissioning, no bridged endpoint is created, and the ANT side runs; the
+log names the two ways to clear the store, a Matter factory reset or the `sw0`
+long-hold wipe. `StoreStartup`'s comment lists the NCS functions this was
+checked against.
 
 **`core/bridge_manager.cpp` and `core/bridge_storage_manager.{h,cpp}` are
 patched for the endpoint high-water mark** (security review 2026-11-20 item B).
@@ -78,7 +95,8 @@ never guessing an id. `sPersistedEndpointHighWater` became
 `sEndpointMark` (`EndpointHighWater::Mark`: the persisted value plus whether
 it is known). One limit is below this layer: Zephyr's
 `settings_load_subtree_direct()` returns 0 whatever its backend does, and the
-NVS settings loader deletes an entry it cannot read without reporting it, so a
+ZMS settings loader (`settings_zms_load()`) deletes an entry whose name or
+value it cannot read without reporting it, so a
 fault that hides the key reads as missing to `NonSecureHasEntry()` too.
 
 **`core/bridge_storage_manager.{h,cpp}` and the codec gain a format marker for
@@ -189,8 +207,7 @@ its slot and overwrite the record. Now:
   is lost, runs the normal restore on it and writes it back once. An emptied
   bridge removed its records before its list, so a stale or unreadable
   `brd_ids` beside no records rebuilds to an empty list. No `brd_ids` key is a
-  fresh or emptied store (`StoredIndexes::Classify()`). The migration path
-  reads the list the same way.
+  fresh or emptied store (`StoredIndexes::Classify()`).
 - **A skipped record keeps its entry, its slot and its id.** It stays an
   unclaimed restored entry with no live endpoint. Its slot is reserved, so no
   new endpoint can take it. If the record was readable, the entry keeps its
@@ -300,9 +317,10 @@ exactly what drops it; here it is not even present to be enabled.
 provider does NOT drop `CONFIG_BT`. Matter's *commissioning* transport is BLE
 and arrives as a Kconfig `default` from connectedhomeip's `Kconfig.defaults`
 (see `matter.conf`'s long note, and trap 3 of the plan). Two different
-Bluetooths; only one of them is gone. `bridge_storage_manager.h` still
-`#include`s `<zephyr/bluetooth/addr.h>` for that reason and it still compiles,
-because `CONFIG_BT=y` in this arm whether anybody asked for it or not.
+Bluetooths; only one of them is gone. Nothing in this directory includes a
+Bluetooth header: upstream's `<zephyr/bluetooth/addr.h>` include in
+`bridge_storage_manager.h` served only the BLE provider's address storage and
+is not kept.
 
 **The simulated providers.** `src/simulated_providers/` — the shell-driven fake
 sensors upstream uses when there is no BLE. The ANT provider (package E4) is the
