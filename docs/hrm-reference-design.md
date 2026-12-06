@@ -32,7 +32,7 @@ repository where RadiANT transmits as a **master** with a profile on top.
   origin and is load-bearing, not vestigial.
 - **It is not Garmin-compatible beyond ANT+.** The BLE half is the standard SIG
   service, not Garmin's proprietary Multi-Link/GFDI, and there is no running
-  dynamics. See `evidence/notes/ble-running-dynamics-notes.md`.
+  dynamics. See `docs/evidence/notes/ble-running-dynamics-notes.md`.
 - **It carries no RadiANT extension pages.** The compat layer is linked and
   inert: `radiant_profile_hr_set_compat()` is never called, so on the air this is a plain
   ANT+ 0x78 sensor. That was a P8b requirement — a strap used to measure BLE
