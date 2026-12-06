@@ -18,4 +18,5 @@ rewritten when a later one supersedes it, and the later document says so.
 | [`scale-bench-results-20261201.md`](scale-bench-results-20261201.md) | Provenance milestone 2 weight scale on air (2026-12-01): weigh-in phases 11 and 13. |
 | [`zwift-fec-validation.md`](zwift-fec-validation.md) | FE-C against the 2026-10-19 bench gates (failed) and the 2026-11-17 Zwift acceptance ride (passed). |
 | [`notes/ble-running-dynamics-notes.md`](notes/ble-running-dynamics-notes.md) | Where the facts for a Garmin-compatible BLE Running Dynamics strap come from. Not implemented. |
+| [`adr/`](adr/) | One record per decision that has investigation or bench material behind it: `adr/00NN.md` is the evidence for that ADR in [`../decisions.md`](../decisions.md), moved verbatim from the old per-ADR files. |
 | [`adr18-eval/`](adr18-eval/) | ADR 0018 evaluation: the phase 0 MPSL facts, the candidate reports d2 and a, the phase 3 and 4 reports, and their raw logs. Start at `summary.md`. |
