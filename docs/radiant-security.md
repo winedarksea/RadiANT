@@ -9,13 +9,13 @@ the descriptor authentication frame and the common-page privacy rules, and the
 compat and hostless-pairing pins that sections 7.3 to 7.7 state) are still
 stated here. Section 11's pins are checked in
 [radiant-security-compat.md](radiant-security-compat.md).
-Everything else in this document is narrative until the phase that implements it
-lands.
+Where a rule is not implemented, its section says so; section 10 lists what is
+deliberately not built.
 
-This document is written ahead of the code on purpose. The switches below
-constrain the page envelope — room for an epoch, a counter and a MAC byte — and
-discovering that after the first profile ships means a format break for every
-deployed node.
+The switches below constrain the page envelope — room for an epoch, a counter
+and a MAC byte — so that room is reserved on every RadiANT page whether or not
+a channel runs either switch. Finding it missing after the first profile
+shipped would be a format break for every deployed node.
 
 **Scope of v1: `X_AUTH` and `X_CONF`.** Both are payload transforms. Neither
 touches the address path, the search policy, the RX filters or the scheduler.
@@ -363,10 +363,13 @@ because **W divides 256 and divides 65536**, so a byte-counter wrap and a
 `W in {2, 4, 8}` and not, say, 3 or 5, and it is written down here because it is
 exactly the kind of constraint a later "let's allow W=6" would violate silently.
 
-**W=1 is not supported in v1.** An inline 16-bit tag needs bytes `[6..7]`, no
-text defines that layout, and a descriptor declaring a field at bit offsets
-32..39 would silently overlap it. W=1 stays reserved for the reliable-command
-page, which is not v1 either.
+**W=1 is refused on a data page.** An inline 16-bit tag needs bytes `[6..7]`,
+no data-page layout defines that, and a descriptor declaring a field at bit
+offsets 32..39 would silently overlap it. Window encoding 0 (W=1, an inline
+tag) belongs to the reliable-command page (`docs/radiant-telemetry.md` section
+9, `radiant/src/profiles/radiant_profile_command.c`). `0xF1` refuses any W
+outside `{2, 4, 8}`, and the telemetry descriptor parser refuses encoding 0 on
+a data page.
 
 **An unverifiable window is delivered, marked `unverified`. It is not
 discarded.** Discarding costs W packets for every one lost — a 3.2% delivered-
@@ -605,7 +608,7 @@ one 16-byte root per channel, K_root
 K_enc  = KDF(K_root, "enc"  || epoch)      X_CONF keystream
 K_auth = KDF(K_root, "auth" || epoch)      X_AUTH spread tag, descriptor auth frame
 K_id   = KDF(K_root, "id")                 identity resolution (epoch = 0)
-K_cmd  = KDF(K_root, "cmd"  || epoch)      reliable-command page, not v1
+K_cmd  = KDF(K_root, "cmd"  || epoch)      reliable-command page, compat command (11.6)
 ```
 
 `0xF2 SET_KEY` installs **exactly one 16-byte value**, and everything else is
@@ -941,14 +944,54 @@ warranty, or a previous owner. Sell or gift the sensor and it is genuinely a
 different device.
 
 **Zero UX change — no receiver ever loses a sensor**, which is the whole reason
-this is the default. It is also not `radiant` code: device numbers are set
-by the host (`MESG_SET_CHANNEL_ID`) or by the node application, so this is a
-provisioning rule in `docs/profile-registry.md` plus `tools/` and `sim/`
-support.
+this is the default. On a dongle the host sets the device number
+(`MESG_SET_CHANNEL_ID`) and the rule is the host's. On a hostless node
+`radiant_node_ident_devnum()` derives it from the per-device secret `K_dev`
+(range 1 to 65535); it is not stored, so it changes only when `K_dev` does.
 
 It applies to **ANT+ compatible device types too**, which is the population with
 a real anonymity set. Note the 16-bit birthday bound: collisions become likely
 around 300 devices in range, which is a constraint ANT+ already lives with.
+
+**How a hostless node gets `K_dev`** (`docs/decisions.md#adr-0020`). On the
+first boot that finds no `K_dev` record, `radiant_node_ident_boot()` draws 16
+bytes from `radiant_sec_rng()` and provisions them (key before counters, each
+confirmed by read-back). The key never leaves the chip, and no factory step is
+needed; a factory that writes its own key through
+`radiant_node_ident_provision()` still can, and a node that finds a key never
+draws. The rules that keep this from re-rolling an identity by accident:
+
+- **Absence is believed only beside an empty store.** `RADIANT_NODE_NVM_ENOENT`
+  for `K_dev` is a first boot only when no other record is present. A format
+  marker (`RADIANT_NODE_NVM_KEY_FMT`), written after every other record, makes
+  every record mandatory from then on.
+- **Any other failure is `RADIANT_NODE_IDENT_EIO` and writes nothing.** A read
+  error, a stored key provisioning would refuse, or a set of present records
+  that only a lost record explains: the node falls back to the Kconfig device
+  number with no transforms for that boot and logs an error, and the next boot
+  with a working read gets the same identity back. Re-provisioning on a read
+  error would orphan every paired receiver silently. The table of which record
+  sets are consistent is above `records_consistent()` in
+  `radiant/src/node/radiant_node_ident.c`, and
+  `test_every_combination_of_present_records` checks all 32 rows.
+- **The way out of `EIO` is `radiant_node_ident_wipe()`**: it deletes `K_dev`
+  first, then the counters, then the marker, so a wipe cut short is still
+  refused and a second wipe finishes it. The next boot is a first boot with a
+  new identity (Tier 1, below).
+- **A draw that would give a bad device number is redrawn.** If the derived
+  number has an alternating bit run of 8 or more for any of the checked ANT+
+  device types, in either pairing-bit state, the node draws again, at most 16
+  times; on exhaustion it keeps the last draw and the boot does not fail. An
+  all-zero draw is an RNG failure and is never redrawn. A key already
+  provisioned is never touched, so existing nodes keep their numbers.
+
+The alternatives were a bench-only provision-on-first-boot switch refused in
+release builds, a separate one-shot provisioning image, and a factory step
+writing `K_dev` through the programmer. Each needs factory tooling, and the
+last makes the key start outside the chip and leaves the factory with a secret
+to keep. No protocol needs `K_dev` off the device: it feeds only the Tier 0
+number and the pairing scalar, both computed on the node, and a printed or QR
+key is `K_root`, a different key.
 
 ### Tier 1 — re-roll on explicit user action. Opt-in, off by default
 
@@ -1402,6 +1445,24 @@ PSA/CRACEN entropy backend behind a `caps` bit for parts that already link
 `nrf_security`. The same node's boot counter is its epoch source where it has
 no clock (section 3.5), which is the other half of the same hole.
 
+**The scalar's precedence, and why the counter moves first.** The scalar is
+host-supplied (`0xF5`) if the host gave one, else drawn from the RNG when
+`caps.has_rng` is set, else `KDF(K_dev, "pair" || pair_counter)`, and all three
+advance `pair_counter` first (`radiant/include/radiant/radiant_node_ident.h`).
+`radiant_node_ident_pair_window_open()` increments the counter and writes it
+before anything is derived; if the write fails, the node does not enter the
+window. `radiant_node_ident_pair_scalar()` re-reads the stored counter and
+refuses unless it matches, so no scalar exists until the advanced counter is in
+NVM. Closing the window does not roll the counter back: a burnt value is
+cheap, a reused one is not. Advancing only after a pairing completes would
+reuse the scalar on every abandoned pairing, which is the common case: that
+destroys forward secrecy and makes the pairing public key a stable identifier,
+an identity Tier 2 leak by the back door. The counters are never reset
+independently of `K_dev`. Not solved, and stated: rollback of the whole NVM
+image by someone holding the device, nodes with no NVM, and elapsed time (a
+boot epoch counts boots, not time).
+
+
 **A strap gives one side of the comparison and nothing on the other.** A
 hostless node can pair, but it has **no screen**, and the commitment above
 assumes a person reading six digits off *two* displays. The receiver can show
@@ -1430,7 +1491,7 @@ What remains is a set of mitigations, and they are named as mitigations:
   decided it should;
 - optionally **reduced transmit power** for the duration, so an attacker has to
   be in the room rather than in the car park. This is the node's to set and
-  `src/profiles/radiant_profile_enrol.c` does not touch the radio; it is named so its
+  `radiant/src/profiles/radiant_profile_enrol.c` does not touch the radio; it is named so its
   absence from the module is a decision.
 
 **The recommendation stands.** The pairing section of
@@ -1443,6 +1504,7 @@ printed key or a QR code genuinely defeats the attack rather than mitigating
 it, and **none of this is weakened by the fact that over-air enrolment
 exists.** It exists because a sealed strap otherwise has no path at all, which
 is a different claim.
+
 ### 7.5 What a spread MAC costs, in numbers
 
 Both of these are properties of the construction, not of the implementation, and
@@ -1470,9 +1532,9 @@ unverifiable window is delivered rather than discarded (section 3.2). Discarding
 would turn a 0.4% loss floor into a 3.2% data loss at W=8 *and* give an attacker
 a W-for-1 denial of service.
 
-**Forgery bound.** At the default W=2 the tag is **16 bits**, which is the same
-size the deferred reliable-command page's inline tag is called brute-forceable
-at. Per window, an attacker's chance of a *verified* forgery is about 2^-16.
+**Forgery bound.** At the default W=2 the tag is **16 bits**, the same size as
+the reliable-command page's inline tag on a standard frame, which
+`docs/radiant-telemetry.md` section 9 calls brute-forceable. Per window, an attacker's chance of a *verified* forgery is about 2^-16.
 Injection gets one attempt per window period: a failed judgement spends W
 channel periods of the receiver's guess budget (section 3.2), which allows at
 most one failure per W periods after one spare, on every kind of channel. A
@@ -1991,13 +2053,15 @@ two namespaces are unrelated, not that the numbers differ.
 - **Resolvable identity for *standard* device types.** A keyed RadiANT receiver
   can re-acquire across a Tier 2 re-roll; a Garmin head unit cannot, and nothing
   in an 8-byte ANT+ frame will change that. Tier 2 stays RadiANT-only and off.
-- **Descriptor encryption** (section 5.2), and the *implementation* of the
-  descriptor authentication frame (section 5.3) — both wait for `src/profiles/`.
-- **The reliable-command page**, including its rate-limit fix: rate-limit
-  *failed* tag verifications with exponential backoff. Rate-limiting *accepted*
-  commands does nothing, because the attacker's traffic is 99.998% rejections.
-- **Every hardware crypto backend.** The seam is built for them; none ships in
-  v1. Expected order when they come: the nRF52840 ECB peripheral (block level,
+- **Descriptor encryption** (section 5.2). `0xF1` bit 3 is refused: the
+  descriptor has no counter, so it has no nonce. The descriptor authentication
+  frame (section 5.3) is implemented.
+- **A hardware AES or CMAC backend.** v1 runs software AES on every board. The
+  seam is built for hardware (`CONFIG_RADIANT_SEC_BACKEND_MODES` exercises it
+  in tests), and the entropy (`CONFIG_RADIANT_SEC_RNG_PSA`,
+  `CONFIG_RADIANT_SEC_RNG_ENTROPY`) and provenance signing
+  (`CONFIG_RADIANT_SEC_PROVENANCE_PSA`) seams already reach PSA. Expected order
+  when cipher backends come: the nRF52840 ECB peripheral (block level,
   trivial), then PSA/`nrf_security` — the one that unlocks CRACEN on nRF54L
   *and* CC310 on nRF52840 through a single backend, and therefore the
   highest-value single addition — then a third-party part if one is adopted.
@@ -2023,3 +2087,11 @@ two namespaces are unrelated, not that the numbers differ.
   the implementation and its data-dependent test matrix are not in v1.
 - **Speed and cadence.** `0x79` is excluded permanently — section 11.8.
   `0x7A`/`0x7B` are out of v1 pending a per-profile check, not by construction.
+- **Compat mode on fitness equipment `0x11`.** A compatibility target, not
+  implemented: the compat layer runs on heart rate and Bicycle Power only.
+- **A screen-free pairing fingerprint that solves MITM.** Section 7.4's
+  mitigations bound the window; they do not close it, and nothing here may be
+  described as closing it.
+- **A printed key or QR code at manufacture.** It defeats MITM rather than
+  mitigating it, and it is the recommendation for a product with a
+  manufacturing step (section 7.4); no image or tool here produces one.

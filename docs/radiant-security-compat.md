@@ -19,13 +19,26 @@ below means that section of radiant-security.md.
 ## 11. Compat mode: RadiANT on an ANT+ device type
 
 **Decided in `docs/decisions.md#adr-0008`;
-this section is the spec that ADR records.** Everything above secures RadiANT
-device type `0x60`. This section covers the other half: a node that is a
+this section is the spec that ADR records.** Sections 1 to 10 of
+[radiant-security.md](radiant-security.md) secure RadiANT device type `0x60`.
+This section covers the other half: a node that is a
 byte-exact ANT+ heart-rate strap or power meter to every legacy receiver in the
 room, and a verifiable — and on demand, private — RadiANT sensor to a receiver
 holding its key. It is enabled by `CONFIG_RADIANT_SEC_COMPAT` (default n,
 depends on `CONFIG_RADIANT_SEC`) and it is permitted on ANT+ device types by
 `docs/radiant-telemetry.md` section 2 clause 2 as amended.
+
+**The threat model.** The user sets up at home, where nobody hostile is
+listening, and needs the result to hold everywhere else. That trusted setup
+moment is the foundation: nothing here needs a PKI, a CA or a server, and it is
+why `closed` and `physical` enrolment are the recommended paths (section
+11.7). Later, two things are defended against. The **accidental** case, a
+stranger's sensor on an overlapping device number feeding a false value into a
+ride, is solved outright by attestation Tier I in the default configuration
+(section 11.4). The **deliberate** case, someone in a gym or a race paddock
+reading a rider's data from the air, is solved only where the user controls the
+receiver (sections 11.5 and 11.9).
+
 
 **A naming rule before anything else, because these two axes have already nearly
 collided: attestation tiers are roman, identity tiers are arabic.** Tier I and
@@ -586,12 +599,12 @@ data** exactly as an enrolment frame does:
   what one buggy or captured receiver can do to the other N-1 listeners, each
   of whom pays a countdown and a retune for every command the node takes.
 
-**The Kconfig symbols**, in `src/profiles/Kconfig` beside the `enrol` choice:
+**The Kconfig symbols**, in `radiant/src/profiles/Kconfig` beside the `enrol` choice:
 `RADIANT_PRIVATE_POLICY_NEVER` / `_PHYSICAL` / `_COMMAND` / `_ALWAYS`,
 `RADIANT_PRIVATE_ANNOUNCE_BROADCAST` / `_SILENT`, `RADIANT_ATTEST_ID`,
 `RADIANT_PRIVATE_COUNTDOWN` (K) and `RADIANT_PRIVATE_MAX_S`. The dependency
 above is expressed there as `depends on`, so the refused combinations cannot be
-selected, and again as a `BUILD_ASSERT` in `src/profiles/radiant_profile_private.c`, so
+selected, and again as a `BUILD_ASSERT` in `radiant/src/profiles/radiant_profile_private.c`, so
 they cannot be reached by a defconfig fragment that bypasses the choice.
 
 **On `devnum`:** `fixed` is the default because a stable device number is a

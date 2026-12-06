@@ -42,3 +42,24 @@ decision that introduced it. The tag was dropped from the reference text.
 |---|---|---|
 | §12.1.8 | A close latches at acceptance, with no wait | owner ruling, ninth review round |
 | §12.4.6 | Calibration age has a limit per clock | owner 2026-12-01 |
+
+## Which bench run settles each provisional decision
+
+The decision table of ADR 0026 as it was accepted, cut to the column the
+summary in [`../../decisions.md#adr-0026`](../../decisions.md#adr-0026) does not
+carry: the bench run (phase C) that confirms or moves each decision. Section
+12.5 of [`../../radiant-provenance-spec.md`](../../radiant-provenance-spec.md)
+lists the provisional values themselves. The full table, with the values taken
+and their evidence, is in `docs/decisions/0026-device-provenance-decision-gate.md`
+at commit `9794daf5`.
+
+| # | Decision | Phase C confirms with |
+|---|---|---|
+| 1 | Serving channel, dual-profile trainer | Bench item 8 (radio regression gate) |
+| 2 | FE-C-only devices and the treadmill | S-B FE-C runs with 1 Hz commands; Zwift on the FE-C-only configuration |
+| 3 | `0x0B` cap | Section 12.3.12's derivation (done when the ADR was written); bench item 8 |
+| 4 | How the tick latch is armed | S-B idle wake-ups under `lowpower.conf`; a coasting crank-event meter's checkpoints with a session open |
+| 5 | Default-on in `apps/trainer` and `apps/power_meter` | S-A timings: keygen at init, sign, ECDH, ACK timing while signing, forced NVS erase |
+| 6 | Floor and default T | S-B checkpoint delivery at 2 s and 4 s, with and without commands |
+| 7 | Session cap and admission | S-B "every obligation at once" |
+| 8 | Failure budget `F`, race-wide cap `R`, policy windows | Bench item 5 (failed-MAC rate with CRC repair on and off), the honest-ride gate |
