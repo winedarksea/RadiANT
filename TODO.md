@@ -47,7 +47,7 @@ Checks and decisions left over from work that has otherwise landed.
   the release date on the `## [1.3.0]` heading in the tagging commit.
 - [ ] **Matter onboarding: what is left after the nRF54L15 DK run.** On
   December 1 the
-  [nRF54L15 DK](docs/g-hardware-bringup.md#nrf54l15-dk-first-time-matter-onboarding)
+  [nRF54L15 DK](docs/evidence/matter/hardware-bringup.md#nrf54l15-dk-first-time-matter-onboarding)
   passed BLE PASE, Thread dataset delivery, off-mesh reachability from the
   Mac, CASE after a reset, and last-fabric removal with recommissioning. The
   commissioner was Bluefin's Python CHIP controller over BlueZ, using the
@@ -75,7 +75,7 @@ Checks and decisions left over from work that has otherwise landed.
   same-rig ANT-only / Matter / ANT-only comparison with a fixed transmitter
   and RF setup. In the Matter leg measure idle Thread, commissioning and
   steady subscriptions. Compare ANT+ loss, jitter and MPSL gate counters.
-  The [live-strap runs](docs/g-hardware-bringup.md#ant-reception) motivate the
+  The [live-strap runs](docs/evidence/matter/hardware-bringup.md#ant-reception) motivate the
   test and leave the cause open.
   *2026-12-05, short A/B/A on the L15 (2 x 150 s per leg):* attached-idle Matter
   is the same as ANT-only (0 scheduler denials); a live subscription costs about
@@ -94,7 +94,7 @@ Checks and decisions left over from work that has otherwise landed.
   add a board build with a recovery path and usable startup diagnostics.
   Measure stack and heap peaks during cold commissioning and sustained
   subscriptions before setting flash and RAM budgets. The working
-  [bench image](docs/g-hardware-bringup.md#bench-image-and-diagnostic-sequence)
+  [bench image](docs/evidence/matter/hardware-bringup.md#bench-image-and-diagnostic-sequence)
   used reduced logging and profile coverage to fit.
 - [ ] **Matter endpoint ids, on an L15 Matter image** (sec reviews 2026-11-20,
   2026-11-21):
