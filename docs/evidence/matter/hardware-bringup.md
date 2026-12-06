@@ -1,8 +1,10 @@
 # Package G: Matter hardware bring-up
 
-Checked by: nothing re-runs this record. It is `docs/g-hardware-bringup.md` as
-of commit a6f18c68, moved here unchanged except for two relative links
-repointed to resolve from this directory. The section headings, and so their
+Checked by: nothing — treat as narrative.
+
+This is `docs/g-hardware-bringup.md` as of commit a6f18c68, moved here
+unchanged except for this paragraph and two relative links repointed to
+resolve from this directory; the `Checked by:` line above is the original's. The section headings, and so their
 anchors, are unchanged. The current state of the Matter arm, including what
 these sittings verified and what is still open, is in
 [the Matter bring-up reference](../../matter-bringup.md#11-what-has-run-on-hardware).

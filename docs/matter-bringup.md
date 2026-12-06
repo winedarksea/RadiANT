@@ -8,6 +8,8 @@ Nordic's vendored bridge core, and the ANT-to-Matter glue — on
 this repository's own application with CHIP turned on inside it, which is the
 shipping arrangement.
 
+Checked by: nothing — treat as narrative.
+
 The build measurements below come from linker figures, `.map` attributions,
 `nm` read-back and generated `.config` files. What has run on hardware is in
 §11; the onboarding steps for a user are in
@@ -116,21 +118,21 @@ Two images, because sysbuild builds `ipc_radio` for the network core.
 
 ### 2.3 nRF52840 — the cheaper part on both axes
 
-Same source tree, same day, same `-D` flags, against an nRF54L15 control, on
-the tree before endpoint 2 became the discovery switch. On the current tree the
-nRF52840 links at 841 000 B flash and 250 776 B RAM (§2.7); the breakdowns
-below are from the earlier build and keep their shape. **Both parts have
-exactly 256 KB of RAM**, so every RAM caveat here applies to both.
+Same source tree, same `-D` flags, against an nRF54L15 control, NCS v3.4.0,
+linker `Memory region / Used Size` (the figure the region check enforces, not
+`size` on the ELF), at the commit recorded in §2.7. **Both parts have exactly
+256 KB of RAM**, so every RAM caveat here applies to both.
 
 | | FLASH | region | % | RAM | region | % | RAM free |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **`nrf52840dk/nrf52840`** | **797 684 B** | 1 MB | **76.07 %** | **233 816 B** | 256 KB | **89.19 %** | **28 328 B** |
-| `nrf54l15dk/nrf54l15/cpuapp` | 804 756 B | 1524 KB | 51.57 % | 242 428 B | 256 KB | 92.48 % | 19 716 B |
-| Δ (nRF52840 − nRF54L15) | **−7 072 B** | | | **−8 612 B** | | | **+8 612 B** |
+| **`nrf52840dk/nrf52840`** | **841 000 B** | 1 MB | **80.20 %** | **250 776 B** | 256 KB | **95.66 %** | **11 368 B** |
+| `nrf54l15dk/nrf54l15/cpuapp` | 848 236 B | 1524 KB | 54.35 % | 259 300 B | 256 KB | 98.92 % | 2 844 B |
+| Δ (nRF52840 − nRF54L15) | **−7 236 B** | | | **−8 524 B** | | | **+8 524 B** |
 
-Both are the linker's own `Memory region / Used Size` line, which is what the
-region check enforces — not `size` on the ELF. `arm-zephyr-eabi-size` on the
-nRF52840 ELF for cross-reference: `text 791 268 / data 6 402 / bss 227 610`.
+The flash and RAM breakdowns further down are from an earlier build (797 684 B
+flash, 233 816 B RAM on the nRF52840); the comparison they were taken against
+is in [the build history](evidence/matter/build-history.md#nrf52840-the-early-comparison-table).
+They are not re-measured on the current tree.
 
 The nRF54L15 carries CRACEN/PSA driver material and an RRAM flash-sync path the
 nRF52840 does not, and the nRF52840's SoftDevice Controller variant selected here
@@ -226,8 +228,8 @@ OpenThread allocates through **libc**, and
 globally into CHIP's own 10 KB `sys_heap` (`__wrap_malloc` is at `0x00037ca4`).
 So OpenThread's dynamic allocation comes out of `CHIP_MALLOC_SYS_HEAP_SIZE`, and
 `HEAP_MEM_POOL_SIZE` — a different heap with a different API — does not serve it.
-**Trap 10 is worse than first recorded: it is not only `apps/common` and the ANT
-stack sharing CHIP's 10 KB, it is OpenThread too.** `thread.conf`'s own comment
+**Trap 10 covers OpenThread as well: not only `apps/common` and the ANT stack
+share CHIP's 10 KB, OpenThread does too.** `thread.conf`'s own comment
 is therefore inaccurate on any arm that overrides libc `malloc`, and at best
 unproven on the others.
 
@@ -252,8 +254,8 @@ computed requirement is zero.
 8192 rather than 0 is margin, not a measurement. **The `nm` check must be re-run
 whenever new code lands** — the command is in `matter.conf` beside the line —
 because a kernel heap that is too small fails at runtime in an image that
-configures, compiles, links and boots. It was re-run after E4-E6 and on the
-nRF52840 build and holds on both. The line is **restated in `matter.conf` rather
+configures, compiles, links and boots. Its last run, on the full Matter arm on
+both the nRF54L15 and the nRF52840, holds. The line is **restated in `matter.conf` rather
 than edited in `thread.conf`**, so the non-Matter arms keep the images their
 section 7.4 numbers were taken on.
 
@@ -392,11 +394,19 @@ ATTRIBUTE_MAX_SIZE (106)             ZAP_FIXED_ENDPOINT_DATA_VERSION_COUNT 21
 ```
 
 Endpoint 2's attribute data is 87 B, in 6 `DataVersion` slots (one per server
-cluster). The switch costs nothing against the placeholder it replaced: the
-image is 672 B smaller in flash and 752 B in RAM on the nRF54L15, and 640 B /
-768 B on the nRF52840
-([record](evidence/matter/build-history.md#endpoint-2-before-and-after)), which
-leaves the nRF54L15 2 844 B of RAM free. Still **do not add `OccupancySensing` to the ZAP**
+cluster). The switch costs less flash and RAM than the placeholder endpoint
+upstream ships in its place
+([record](evidence/matter/build-history.md#endpoint-2-before-and-after)).
+
+**The current image**, NCS v3.4.0, the README recipe, linker
+`Memory region / Used Size`, measured at `d3edf322`:
+
+| Board | FLASH | RAM | RAM free |
+|---|---:|---:|---:|
+| `nrf54l15dk/nrf54l15/cpuapp` | 848 236 B | 259 300 B | 2 844 B |
+| `nrf52840dk/nrf52840` | 841 000 B | 250 776 B | 11 368 B |
+
+§2.3 and §9 use these figures. Still **do not add `OccupancySensing` to the ZAP**
 (trap 19): its server's init callback runs on every dynamic endpoint and writes
 back into the application's external-storage callback.
 
@@ -539,8 +549,8 @@ different and more informative answer than `n`.
 | `CONFIG_CHIP_USE_OPENTHREAD_ENDPOINT` | **ABSENT** | — | **ABSENT** | — |
 | `CONFIG_PICOLIBC` | y | — | y | — |
 | `CONFIG_CHIP_MALLOC_SYS_HEAP_OVERRIDE` / `_SIZE` | y / 10240 | — | y / 10240 | — |
-| `CONFIG_HEAP_MEM_POOL_SIZE` | **8192** (was 32768) | **8192** | 32768 | — |
-| `CONFIG_CHIP_NFC_ONBOARDING_PAYLOAD` | **not set** (was y) | — | y | — |
+| `CONFIG_HEAP_MEM_POOL_SIZE` | **8192** | **8192** | 32768 | — |
+| `CONFIG_CHIP_NFC_ONBOARDING_PAYLOAD` | **not set** | — | y | — |
 | `CONFIG_NFC_T2T_NRFXLIB` | not set | — | — | — |
 | `CONFIG_CHIP_SYSTEM_PACKETBUFFER_POOL_SIZE` | 15 | — | — | — |
 | `CONFIG_CHIP_MAX_FABRICS` / `_ACTIVE_CASE_CLIENTS` / `_ACTIVE_DEVICES` | 5 / 5 / 5 | — | — | — |
@@ -556,7 +566,7 @@ different and more informative answer than `n`.
 | `CONFIG_CHIP_FACTORY_DATA_NONE` | y | — | — | ABSENT |
 | `CONFIG_DK_LIBRARY` | **ABSENT** | — | — | ABSENT |
 | `CONFIG_ANT_DONGLE_MATTER_HR_PASSENGER` | **not set** (default `n`; `docs/radiant-bridge.md` §8.3b) | — | — | ABSENT (inside `if CHIP`) |
-| `CONFIG_RADIANT_BRIDGE_RULES_EQUIPMENT_CLEAR_S` | **30** (In Use clear delay; was a fixed 5 s) | — | — | same in the MQTT bridge arm |
+| `CONFIG_RADIANT_BRIDGE_RULES_EQUIPMENT_CLEAR_S` | **30** (In Use clear delay) | — | — | same in the MQTT bridge arm |
 | `CONFIG_RADIANT_BRIDGE_HR_MAX_PRIOR` / `_HR_REST_PRIOR` | **180 / 65** (zone prior, `docs/radiant-bridge.md` §6.2) | — | — | same in the MQTT bridge arm |
 | `CONFIG_RADIANT_BRIDGE_HR_PROFILES` / `_HR_PRIOR_WEIGHT_S` | **8 / 1800** (§6.3–6.5; 0 slots = prior only) | — | — | same in the MQTT bridge arm |
 | `CONFIG_ANT_DONGLE_BINDING_STORE` | y (bindings persisted under `radiant/bind/<n>`) | — | — | y |
@@ -578,7 +588,7 @@ silent fallback this project has shipped three times did not happen (trap 3).
 
 The flash spike's failure mode was a green Matter build whose entire radiant
 archive was discarded (a 596-byte image). `nm` on the final ELFs rules it out.
-nRF54L15, E4-E6:
+nRF54L15, full Matter arm:
 
 ```
 radiant_radio_init          KEPT     ant_matter_start             KEPT
@@ -605,7 +615,7 @@ four entries, 64 bytes):
 
 **3 599 and 71 are the headline.** The CHIP-only stage measured zero `chip::`
 symbols and the vendored-core stage zero `Nrf::Bridge*` symbols, and in both
-cases the build was green. Only the E4-E6 ELF has the Matter plane *reachable*
+cases the build was green. Only the full Matter arm's ELF has the Matter plane *reachable*
 rather than merely linkable.
 
 ### 4.3 CHIP is on its Zephyr-sockets path here, not the one Nordic tests
@@ -740,34 +750,26 @@ path into `.config` as a comment
 (`# radiant (<tree>/apps/dongle_thread/../../radiant)`), which is the worktree's
 location and not a change.
 
-### 6.2 No symbol changed value, but the diff is not empty
+### 6.2 Compare `.config` as a set of lines, not as a diff
 
-Against baseline `244857e`:
-
-| Arm | base lines | head lines | added | removed | net new content | symbols relocated |
-|---|---:|---:|---:|---:|---|---:|
-| `plain` | 2607 | 2608 | 29 | 28 | one blank line | 28 |
-| `gate` | 2617 | 2618 | 29 | 28 | one blank line | 28 |
-| `med` | 3544 | 3545 | 51 | 50 | one blank line | 50 |
-| `sed` | 3545 | 3546 | 51 | 50 | one blank line | 50 |
-| `coex` | 3135 | 3136 | 47 | 46 | one blank line | 46 |
-| `bridge` | 3588 | 3590 | 52 | 50 | + `# CONFIG_ANT_DONGLE_MATTER_MAP is not set` | 51 |
-
-Compared as *sets* of lines, five arms differ by one blank line and nothing else.
-**No symbol changed value; no symbol was added or removed except
-`ANT_DONGLE_MATTER_MAP` on `bridge`**, which is a comment line predicted by the
-`if RADIANT_BRIDGE` wrap. `# CONFIG_CHIP is not set` is present in all six, which
-is what makes that sentence mean something.
+A baseline comparison holds when, compared as *sets* of lines, the arms differ
+in no symbol's value and in no symbol's presence beyond what the change
+predicts. `# CONFIG_CHIP is not set` is present in all six arms,
+which is what makes that comparison mean something. The last comparison, against
+baseline `244857e`, met it: no symbol changed value, and the only added line was
+`# CONFIG_ANT_DONGLE_MATTER_MAP is not set` on `bridge`, predicted by the
+`if RADIANT_BRIDGE` wrap. Its per-arm line counts are in
+[the build history](evidence/matter/build-history.md#the-config-baseline-comparison).
 
 **`CONFIG_NCS_SAMPLE_MATTER_LEDS` and
-`CONFIG_NCS_SAMPLE_MATTER_TEST_EVENT_TRIGGERS` appear in NONE of the twelve
+`CONFIG_NCS_SAMPLE_MATTER_TEST_EVENT_TRIGGERS` appear in none of the six arms'
 `.config` files, at any value, in any form** — zero occurrences of the string
 `NCS_SAMPLE_MATTER`. Kconfig omits a symbol from `.config` when its dependencies
 are unmet rather than writing the commented form, and `if CHIP` with
 `CONFIG_CHIP` not set is exactly that.
 
-**But 28 to 51 symbols moved position in every arm**, and that is a real property
-of the change rather than generator noise. `apps/dongle_thread/Kconfig`
+**Symbols do move position** (28 to 51 per arm in the last comparison), and that
+is a property of the Kconfig tree rather than generator noise. `apps/dongle_thread/Kconfig`
 `osource`s three files — connectedhomeip's `Kconfig.features` and
 `Kconfig.defaults` and NCS's `samples/matter/common/src/Kconfig` — **before**
 `source "Kconfig.zephyr"`. Kconfig's writer emits each symbol once, at the FIRST
@@ -780,11 +782,11 @@ definition node is inside this application's Kconfig, so its line moves to
 the top of the file. `TRUSTED_STORAGE_BACKEND_AEAD_MAX_DATA_SIZE` moves too and
 is not an `NCS_SAMPLE_MATTER_*` symbol at all — it comes from
 `nrf/samples/matter/common/src/persistent_storage/Kconfig:42`, reached through
-that file's `rsource`; its value (256) is Zephyr's own and did not change.
+that file's `rsource`; its value (256) is Zephyr's own.
 
 **`if CHIP` does not prevent this and cannot**: Kconfig's `if` adds a dependency,
 it does not hide a definition, and a symbol's *value* is computed globally from
-all its nodes — which is why the values are unchanged. **So `diff
+all its nodes — which is why the values do not move with the lines. **So `diff
 zephyr/.config` is not a usable regression gate for this application unless the
 comparison is order-insensitive**, and any future baseline comparison has to say
 so. Sourcing the three files after `source "Kconfig.zephyr"` would restore
@@ -792,78 +794,41 @@ positional stability.
 
 ### 6.3 The image gate, which a `.config` diff cannot see
 
-`plain`, `gate`, `med`, `sed`, `coex`: **allocated sections byte-identical and
-the defined-symbol set identical**, base against head, on
+The rule: on `plain`, `gate`, `med`, `sed` and `coex`, a change that does not
+touch those arms leaves the **allocated sections byte-identical and the
+defined-symbol set identical**, base against head, on
 `arm-zephyr-eabi-size -A` and `arm-zephyr-eabi-nm --defined-only`. Only
-`.debug_line` and `.debug_str` differ, by ~250-550 B, because the baseline
-worktree lives at a longer filesystem path than the repository and
-`-fmacro-prefix-map` does not reach debug info — the same allocated-sections-only
-rule the `zero-cost` CI job argues for.
+`.debug_line` and `.debug_str` may differ, because a baseline worktree at a
+different filesystem path changes debug info that `-fmacro-prefix-map` does not
+reach — the same allocated-sections-only rule the `zero-cost` CI job argues for.
 
-**`bridge` was not**, because the seven new profile/adapter sources were added
-inside `if(CONFIG_RADIANT_BRIDGE)` and `bridge.conf` is the one existing arm that
-sets it:
-
-| | base | head | delta | **after the fix** | residual |
-|---|---:|---:|---:|---:|---:|
-| FLASH | 307 496 B (19.70 %) | 310 060 B (19.87 %) | +2 564 | **307 608 B** | **+112 B** |
-| RAM | 185 672 B (70.83 %) | 187 144 B (71.39 %) | +1 472 | **186 184 B** | **+512 B** |
-| `text` | 280 444 | 282 628 | +2 184 | **280 540** | **+96** |
-| `rodata` | 19 808 | 20 196 | +388 | **19 824** | **+16** |
-| `bss` | 78 882 | 80 356 | +1 474 | **79 394** | **+512** |
-| defined symbols | 5 993 | 6 014 | +22, −1 | **5 992** | **−1** |
-
-The fix: those sources are gated on a Kconfig symbol of their own,
-**`ANT_DONGLE_PROFILES_EXTRA`, `default n` and `default y if ANT_DONGLE_MATTER`**
-— the same treatment `ANT_DONGLE_MATTER_MAP` already had, beside it inside
-`if RADIANT_BRIDGE`. `matter.conf` needed no line: the
+`bridge` is the one existing arm that sets `CONFIG_RADIANT_BRIDGE`, so the
+Matter-only profile and adapter sources are gated on a Kconfig symbol of their
+own: **`ANT_DONGLE_PROFILES_EXTRA`, `default n` and
+`default y if ANT_DONGLE_MATTER`**, beside `ANT_DONGLE_MATTER_MAP` inside
+`if RADIANT_BRIDGE`. `matter.conf` needs no line: the
 `default y if ANT_DONGLE_MATTER` is the whole mechanism, and an explicit `=y`
 would only be a second place to keep in step. `CMakeLists.txt` puts the seven
-sources and the `radiant/src/profiles` include directory behind the new symbol
+sources and the `radiant/src/profiles` include directory behind the symbol
 while `radiant_bridge.c`, `radiant_binding.c`, `radiant_hr_adapter.c`,
 `radiant_rules.c`, `radiant_liveness.c` and `src/bridge_pump.c` stay under
 `CONFIG_RADIANT_BRIDGE`; `src/rx_tap.c` puts the three extra adapter arrays,
 their init calls, the Table 4-1 common-page path and the `0x0B`/`0x11`/`0x19`
-dispatch arms behind `#ifdef`, so with the symbol off it is the `0x78`-only tap
-it was before.
+dispatch arms behind `#ifdef`, so with the symbol off it is the `0x78`-only
+tap.
 
-**In `src/self_channels.c` the off path is the original code verbatim, not a
-one-row table.** A single-row table with a modulo-1 rotation reads better and
-does *not* restore the old image: it still emits `self_profiles[]`, `self_row[]`
-and `configure_and_open()`, still makes the per-row
-`radiant_ant_channel_search_timeout_set()` call the original never made, and still
-carries the profile-naming log strings in `.rodata`. Byte-identity was the
-requirement, so the guard is one `#ifdef` around the table and the open/retune
-helpers plus two more inside `self_thread_fn()`.
+**In `src/self_channels.c` the off path is the single-profile code verbatim, not
+a one-row table.** A single-row table with a modulo-1 rotation reads better and
+does *not* give the same image: it still emits `self_profiles[]`, `self_row[]`
+and `configure_and_open()`, still makes a per-row
+`radiant_ant_channel_search_timeout_set()` call the single-profile path never
+makes, and still carries the profile-naming log strings in `.rodata`.
+Byte-identity is the requirement, so the guard is one `#ifdef` around the table
+and the open/retune helpers plus two more inside `self_thread_fn()`.
 
-Every other allocated section — `.ARM.exidx`, `initlevel`, `device_area`,
-`_static_thread_data_area`, all seven `*_driver_api_area`s,
-`net_socket_register_area`, `log_const_area`, `log_backend_area`, `tbss`,
-`radiant_sink_area`, `.last_section`, `noinit` — is byte-identical.
-
-**The residual +112 B / −1 symbol is not this fix**, and per-object
-`arm-zephyr-eabi-size` says so directly:
-
-| object | base `text` | head `text` | `bss` | why |
-|---|---:|---:|---|---|
-| `self_channels.c.obj` | 1708 | **1708** | 1692 → **1692** | **identical** |
-| `rx_tap.c.obj` | 215 | 223 (+8) | 132 → 196 (+64) | `struct radiant_hr_adapter` grew |
-| `radiant_rules.c.obj` | 751 | 835 (+84) | 640 → 1088 (+448) | the file was rewritten |
-| `radiant_hr_adapter.c.obj` | 204 | 212 (+8) | 0 → 0 | the running-total fix |
-| `mqtt_sink.c.obj` | 3192 | 3208 (+16) | 3350 → 3350 | an 18-line diff |
-
-Everything else in `app.dir` is byte-identical on all three columns. 116 B of
-object growth against 112 B in the image is the linker's alignment, and
-448 + 64 = 512 accounts for the RAM delta exactly. All three causes are in files
-outside the gated CMake list: `radiant_hr_adapter` publishing a running total for
-`RADIANT_HR_FIELD_BEAT_COUNT` instead of a per-message delta needed a
-`uint64_t acc_beats`, taking the struct from 16 B to 24 B and `rx_tap.c`'s
-`hr_adapters[RADIANT_BINDING_MAX]` array from 0x80 to 0xC0 (the +4 B in each of
-`ant_bridge_channel_bind()` and `ant_dongle_rx_tap()` is the index scaling
-changing from a shift by 16 to a multiply by 24); and `radiant_rules.c`'s rewrite
-dropped its static helper `dwell_update`, which is the `−1`. **Byte-identity is
-therefore reachable for the gated work and was reached**; 0.036 % of flash and
-0.20 % of RAM remain, fully attributed, none of it changing what the radio does.
+The measurement behind this rule, including a 112 B flash / 512 B RAM residual
+on `bridge` attributed object by object to unrelated changes, is in
+[the build history](evidence/matter/build-history.md#the-image-gate-measurement).
 
 ### 6.4 The compiled-sources inventory
 
@@ -1086,7 +1051,7 @@ the gate runs its scheduler work on its own queue, whose stack nothing else
 can override. `MPSL_WORK_STACK_SIZE` loses to CHIP's own definition:
 
 ```
-modules/lib/matter/config/nrfconnect/chip-module/Kconfig.defaults:80
+modules/lib/matter/config/nrfconnect/chip-module/Kconfig.defaults:81-82
     config MPSL_WORK_STACK_SIZE
         default 2048 if SOC_SERIES_NRF54L   # nRF54L requires more memory due to crypto backend
 ```
@@ -1166,9 +1131,9 @@ they are command-line flags: `-DSB_CONFIG_NETCORE_IPC_RADIO=y`,
    non-question. **A shipping nRF52840 bridge needs an external flash chip on the
    board.** That is a BOM decision, and the one place where the nRF52840 is the
    worse part.
-4. **The nRF52840 DK target in §2.3 still needs a hardware run.** The later
-   Feather run exercised the nRF52840 `timer4` backend alongside Thread and
-   Matter. The DK's `uart1` transport still needs verification on that board.
+4. **The nRF52840 DK target in §2.3 has not run on the DK.** The Feather run
+   exercises the nRF52840 `timer4` backend alongside Thread and Matter; the
+   DK's `uart1` transport has not run on that board.
    See §11 and the
    [Feather results](evidence/matter/hardware-bringup.md#feather-matter-over-thread-commissioning).
 5. **Trap 5 and trap 19 are read off source, not observed** — that every
@@ -1228,7 +1193,9 @@ the commissioning window.
 A bridged endpoint's identity is frozen ([ADR 0028](decisions.md#adr-0028)):
 changing any of the values below orphans every commissioned user's endpoints,
 so a change means writing a migration. How the bridge classifies its store at
-startup (`StoreStartup::Classify`) is in the same decision's constraints.
+startup (`StoreStartup::Classify`, in
+`apps/dongle_thread/src/matter/bridge_storage_codec.h`) is in the same
+decision's constraints.
 
 **The UniqueID.** The key is `UniqueId::StableKey(devnum, devtype,
 trans_type)` (`bridge_storage_codec.cpp`): FNV-1a 64 over the bytes (devnum
@@ -1296,9 +1263,13 @@ The sittings are recorded in
   created for new sources, common pages from a non-environmental channel reach
   temperature and humidity endpoints through the deadbands, and the MPSL gate
   stays fault-free with `CONFIG_BT=y`.
-- **Coexistence, nRF54L15 DK, short run:** attached and idle, Matter costs
-  nothing measurable; a live subscription costs about 0.45 pp of ANT+ loss
-  through denied radio slots.
+- **Coexistence, nRF54L15 DK, short run**
+  ([record](../archive/benchmarks/2026-12-05-matter-coex/README.md)): attached
+  and idle, Matter takes no radio time from ANT+ (no denied slots, loss equal
+  to the ANT-only legs). With a live subscription the scheduler denies the ANT+
+  channel 20 slots per leg against 0-2 in the other legs; loss rises by
+  +0.46 pp, which is not significant on loss alone (p = 0.16), so the denial
+  counter is what shows the cost.
 
 **Not verified:**
 
