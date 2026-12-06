@@ -1275,6 +1275,12 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   or the marker ships with a boot-time migration; a failing vector means
   "write the migration", never "update the vector". No version bump during
   beta. A re-rolled device number makes new entities (accepted).
+  Boot refuses any bridge store whose version is not 2 and leaves it
+  untouched (`RadiantMatter::StoreStartup::Classify` in
+  `apps/dongle_thread/src/matter/bridge_storage_codec.h`, called from
+  `BridgeStorageManager::CheckStoreVersion()`); only a store with no `br/`
+  keys is initialised. So the migration a format change needs is a deliberate
+  edit to `Classify` plus a converter.
 - **Evidence:** `archive/benchmarks/2026-12-03-matter-create-debounce/`,
   `archive/benchmarks/2026-12-05-matter-ep-freeze/`. Detail:
   [radiant-bridge.md §8](radiant-bridge.md#8-the-matter-plane), [matter-bringup.md](matter-bringup.md).
