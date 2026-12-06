@@ -104,8 +104,11 @@ class TestRigLogPort(unittest.TestCase):
             ac.parse_rig(rig_with(log_port="com5"))
 
     def test_the_shipped_rig_has_no_unknown_keys(self):
-        self.assertEqual(ac.load_rig(Path(ac.__file__).parent / "compare_rigs"
-                                     / "2026-11-07-fixed.toml").warnings, [])
+        # Only unknown-key warnings: the rig pins the slip-prone #54100 on
+        # purpose (the SLIP_GUARD A/B), which parse_rig rightly warns about.
+        warnings = ac.load_rig(Path(ac.__file__).parent / "compare_rigs"
+                               / "2026-11-07-fixed.toml").warnings
+        self.assertEqual([w for w in warnings if "unknown keys" in w], [])
 
 
 class TestWindowSanityReadsTheNewFields(unittest.TestCase):
