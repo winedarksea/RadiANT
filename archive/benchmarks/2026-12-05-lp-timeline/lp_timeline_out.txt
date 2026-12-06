@@ -1,0 +1,50 @@
+ESTIMATE - datasheet rows x G1 proxies; nRF54L15 DK, direct LP build, 4 Hz bidirectional master
+HFXO row ITIMER3
+
+span                                                           us  source
+EDGE 1 -> EDGE 2 (HFXO start-up allowance + ISR margin)       900  LP_HFXO_LEAD_US = CONFIG_RADIANT_NRF_LP_HFXO_STARTUP_US + RADIANT_LP_HFXO_ISR_MARGIN_US
+EDGE 2 -> TX t_from                                           230  LP_ARM_LEAD_US = ARM_SETUP_US + LP_EDGE2_ISR_US
+TX t_from -> t_sync (ramp, preamble, address)                  88  air_lead_us()
+t_sync -> reply-window close                                 2440  RADIANT_TRANSFER_SLOT_REPLY_US + RADIANT_TRANSFER_ACK_GUARD_US
+window close -> RX terminal                                   149  close-compare tail + DISABLED ISR (radiant_radio_nrf.c caps comment)
+terminal -> release committed, release ISR                     40  fitted: measured total minus the rest
+release grace                                                 300  LP_RELEASE_GRACE (lp_reconsider)
+TOTAL (model)                                                4147  measured 4147 (G1 B, B2)
+
+cost of one request per slot, uA:
+  CONSTLAT     4147 us x 0.00223 = 9.25
+  HFXO outside 3358 us x 0.00096 = 3.23
+  one-way master (no reply window) would be ~1727 us: the simulator's ~1.7 ms
+  bidirectional excess 2420 us = CONSTLAT 5.40 + HFXO 1.71 = 7.11 uA
+
+LP CPU: +715 us/s over 20.31 extra wakes/s = 5.00 per slot, 35 us each (upper bound for a trivial ISR)
+  one wake per slot = 0.371 uA
+
+candidate                                                        CONSTLAT   HFXO     RX    CPU  total  uA saved
+H1 CONSTLAT on at the HFXO callback, not EDGE 1 (S4 p50 655 us)      1.46   0.00   0.00   0.00   1.46
+H2 CONSTLAT off in the TX->RX gap (1732 us), back on 100 us early     3.64   0.00   0.00  -0.37   3.27
+H1+H2                                                                5.10   0.00   0.00  -0.37   4.73
+C-B release lead 300 -> 108 us after an EMPTY turnaround             0.43   0.18   0.00   0.00   0.61
+C-E window [1940,2440] -> [2070,2340] (early 120, late 150)          0.22  -0.13   3.17   0.00   3.27
+C-E' window +-150 about 2190 ([2040,2340])                           0.22  -0.10   2.76   0.00   2.89
+C-C HFXO_STARTUP_US 800 -> 700                                       0.22   0.10   0.00   0.00   0.32
+C-D LP_EDGE2_ISR_US 150 -> 100                                       0.11   0.05   0.00   0.00   0.16
+C-F mask the unused XOSTARTED interrupt (1 wake/slot)                0.00   0.00   0.00   0.37   0.37
+
+CPU column: one wake at the G1 average (an upper bound; a trivial ISR costs less).
+C-E HFXO column is negative only because the estimator charges HFXO outside radio time.
+
+===== --hfxo-row X2 (crystal-core lower bound)
+candidate                                                        CONSTLAT   HFXO     RX    CPU  total  uA saved
+H1 CONSTLAT on at the HFXO callback, not EDGE 1 (S4 p50 655 us)      1.46   0.00   0.00   0.00   1.46
+H2 CONSTLAT off in the TX->RX gap (1732 us), back on 100 us early     3.64   0.00   0.00  -0.37   3.27
+H1+H2                                                                5.10   0.00   0.00  -0.37   4.73
+C-B release lead 300 -> 108 us after an EMPTY turnaround             0.43   0.03   0.00   0.00   0.45
+C-E window [1940,2440] -> [2070,2340] (early 120, late 150)          0.22  -0.02   3.17   0.00   3.38
+C-E' window +-150 about 2190 ([2040,2340])                           0.22  -0.01   2.76   0.00   2.97
+C-C HFXO_STARTUP_US 800 -> 700                                       0.22   0.01   0.00   0.00   0.24
+C-D LP_EDGE2_ISR_US 150 -> 100                                       0.11   0.01   0.00   0.00   0.12
+C-F mask the unused XOSTARTED interrupt (1 wake/slot)                0.00   0.00   0.00   0.37   0.37
+
+CPU column: one wake at the G1 average (an upper bound; a trivial ISR costs less).
+C-E HFXO column is negative only because the estimator charges HFXO outside radio time.
