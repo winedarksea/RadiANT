@@ -56,6 +56,12 @@
 
 static uint32_t n_wakeups;
 
+/* For other suites in this binary (test_sched.c): wakes rung so far. */
+uint32_t test_event_wakeups(void)
+{
+	return n_wakeups;
+}
+
 /*
  * Run at each edge of the critical section when set: true just before it is
  * entered, false just after it is left. Those are the only two instants of a

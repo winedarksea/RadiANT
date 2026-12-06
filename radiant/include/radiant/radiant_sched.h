@@ -689,7 +689,10 @@ int radiant_sched_tick(void);
  *
  *   0                    a request waits with nothing armed and no booking to
  *                        arm it: refused (EBUSY, ESTATE, a kept EDENIED) or
- *                        not yet tried. Only a tick retries it.
+ *                        not yet tried, or a booked one inside the arm lead
+ *                        that book_due did not arm (refused; book_due then
+ *                        rings radiant_event_wakeup()). Only a tick retries
+ *                        it.
  *   an instant           the armed operation's terminal is owed by its end;
  *                        just past RADIANT_SCHED_ARMED_STALE_US after it, a
  *                        pass reclaims it (armed_stale). With nothing armed:

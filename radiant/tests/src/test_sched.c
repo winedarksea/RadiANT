@@ -4195,6 +4195,62 @@ ZTEST(radiant_sched, test_d2_an_orphan_booking_is_counted_apart_from_a_late_slot
 	finish();
 }
 
+/* test_event.c's radiant_event_wakeup() counter. */
+uint32_t test_event_wakeups(void);
+
+/*
+ * The owner's thread sleeps on a booked request's stale bound, trusting
+ * book_due to arm it (radiant_sched_recheck_at()). A book_due whose pass is
+ * refused (EBUSY) keeps the request with no done callback, so nothing would
+ * wake the thread for about ARMED_STALE_US: the pass rings the wakeup, and
+ * the overdue booking makes recheck_at() answer 0 (the thread's tick).
+ */
+ZTEST(radiant_sched, test_d2_a_booking_refused_at_its_due_rings_the_owner)
+{
+	radiant_time_t t0;
+	uint32_t       wakes;
+
+	fake_radio_caps_mut()->min_arm_lead_us = (uint16_t)SHAPE_LEAD_MPSL;
+	fake_radio_caps_mut()->min_arm_lead_in_grant_us = 200u;
+	fake_radio_caps_mut()->max_window_us = SHAPE_MAXWIN_MPSL;
+	fake_radio_caps_mut()->booking = true;
+	fake_radio_caps_mut()->min_arm_lead_elastic_us = SHAPE_EL_LEAD_D2;
+	bring_up();
+
+	/* The first arm is refused: booked, kept, nothing armed. */
+	t0 = radiant_radio_now() + 3u * SHAPE_PERIOD_US;
+	fake_radio_force_next_arm(RADIANT_RADIO_EBUSY);
+	post_track(0u, t0, t0 + (radiant_time_t)SHAPE_WINDOW_US);
+	zassert_ok(radiant_sched_tick());
+	TC_PRINT("d2-refused-due: placed=%u recheck=%llu t0=%llu\n",
+		 fake_radio_book_stats()->placed,
+		 (unsigned long long)radiant_sched_recheck_at(),
+		 (unsigned long long)t0);
+	zassert_true(fake_radio_book_stats()->placed >= 1u, "setup: not booked");
+	zassert_true(radiant_sched_pending(0u), "setup: not kept");
+	zassert_true(radiant_sched_recheck_at() > t0,
+		     "setup: a future booking did not leave the owner a deadline");
+
+	/* book_due, refused again. */
+	fake_radio_advance_to(t0 - BOOK_DUE_BEFORE_OPEN_US);
+	wakes = test_event_wakeups();
+	fake_radio_force_next_arm(RADIANT_RADIO_EBUSY);
+	fake_radio_fire_book_due();
+	zassert_equal(1u, radiant_sched_stats_get()->book_late, NULL);
+	zassert_true(radiant_sched_pending(0u), "the refused request was dropped");
+	zassert_true(test_event_wakeups() > wakes,
+		     "a refused book_due rang nothing: the owner sleeps on");
+	zassert_equal(0u, radiant_sched_recheck_at(),
+		      "an overdue booking left the owner on its stale bound");
+
+	/* The tick that answer asks for arms it. */
+	zassert_ok(radiant_sched_tick());
+	zassert_not_equal(0u, radiant_sched_recheck_at(), "the tick did not arm it");
+	fake_radio_advance_to(t0 + SHAPE_PERIOD_US / 2u);
+	zassert_equal(0u, log.missed_count[0], "the slot was lost");
+	finish();
+}
+
 /*
  * Three tracked operations inside one lead. Two sessions fix a pair; a third
  * has nowhere to book until one frees. A characterization, not a target: it
