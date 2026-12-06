@@ -1,0 +1,11 @@
+# zephyr.hex MD5 (first 8), hr_transmitter, EXTRA_CONF_FILE=lowpower.conf;power_diag_quiet.conf[;conf/<arm>.conf]
+# L15 (nrf54l15dk/nrf54l15/cpuapp, sysbuild), tree wip/bat-e2 6917ccc6; base arm from 2572ae8a
+p56_m     6f38f9ca
+p56_base  739a7237   (2572ae8a: before streams A/E2)
+p56_h1    3d9a6967
+p56_h2    9a76e457
+p56_cb    2c10e936
+p56_all   ff87f7d7
+# 5340 DK network core (nrf5340dk/nrf5340/cpunet, --no-sysbuild), same tree
+p56_53_m  066d47bb
+p56_53_cb 21624f58
