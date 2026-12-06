@@ -247,6 +247,25 @@ class RenderedLines(unittest.TestCase):
                          [["#a"], ["#b"]])
         self.assertEqual(cl.headings(["x <!--", "# Real"]), ["Real"])
 
+    def test_inline_comment_lookahead_stops_at_block_start(self):
+        # The heading ends the paragraph, so the <!-- is literal and the
+        # later --> closes nothing.
+        self.assertEqual(cl.headings(["text <!-- x", "# Real heading",
+                                      "more -->"]), ["Real heading"])
+        for starter in ["```", "***", "---", "- item", "1. one", "<!-- c -->"]:
+            lines = ["text <!-- [a](#a)", starter, "[b](#b) -->"]
+            self.assertEqual(self.links(lines)[0], ["#a"], starter)
+        lines = ["text <!-- [a](#a)", "> quoted -->"]
+        self.assertEqual(self.links(lines)[0], ["#a"])
+        # A line that only continues the paragraph does not stop it.
+        lines = ["text <!-- [a](#a)", "2. not a list", "end --> [k](#k)"]
+        self.assertEqual(self.links(lines), [[], [], ["#k"]])
+
+    def test_tab_in_heading_text_kept(self):
+        self.assertEqual(cl.anchors_in(["# Foo\tBar"]), {"foobar"})
+        self.assertEqual(cl.anchors_in(["> ##\tTabbed\tquote"]),
+                         {"tabbedquote"})
+
     def test_inline_comment_closed_later_in_paragraph(self):
         lines = ["a <!-- [x](#x)", "[y](#y)", "z --> [k](#k)", "", "[n](#n)"]
         self.assertEqual(self.links(lines), [[], [], ["#k"], [], ["#n"]])

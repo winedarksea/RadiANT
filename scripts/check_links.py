@@ -306,9 +306,32 @@ class Slugger:
         return result
 
 
-def _inline_comments(content: str, lines: list[str],
-                     i: int) -> tuple[str, int]:
-    """Remove the inline HTML comments from `content`, which is line `i`.
+def _quote_split(line: str) -> tuple[int, str]:
+    """(block-quote depth, the line with its `>` markers removed)."""
+    depth = 0
+    while (m := QUOTE_MARKER.match(line)):
+        depth += 1
+        line = line[m.end():]
+    return depth, line
+
+
+def _ends_paragraph(depth: int, line: str, para_depth: int) -> bool:
+    """Does `line` (quote depth `depth`) end a paragraph at `para_depth`?
+
+    A blank line does, and so does a line that starts a new block: an ATX
+    heading, a fence, a thematic break or setext underline, a list item that
+    can interrupt, a deeper block quote, or a block-level comment.
+    """
+    return (not line.strip() or depth > para_depth
+            or bool(INTERRUPTS.match(line) or FENCE_OPEN.match(line)
+                    or THEMATIC_BREAK.match(line)
+                    or SETEXT_UNDERLINE.match(line)
+                    or BLOCK_COMMENT.match(line)))
+
+
+def _inline_comments(content: str, lines: list[str], i: int,
+                     depth: int) -> tuple[str, int]:
+    """Remove the inline HTML comments from `content`, line `i` (at `depth`).
 
     An inline `<!--` is a comment only if a `-->` closes it within the same
     paragraph; otherwise it is literal text. Returns the content and, for a
@@ -325,7 +348,7 @@ def _inline_comments(content: str, lines: list[str],
             pos = start
             continue
         for k in range(i + 1, len(lines)):
-            if not lines[k].lstrip(" \t>").strip():
+            if _ends_paragraph(*_quote_split(lines[k]), depth):
                 break                       # the paragraph ended unclosed
             if "-->" in lines[k]:
                 return content[:start], k
@@ -339,18 +362,27 @@ def blocks(lines: list[str]):
     Content is the line with its container prefixes removed - block-quote
     markers (`>`, nested) and a list item's continuation indent - and is ""
     where nothing renders as markdown: fenced code (fences included),
-    indented code, and HTML comments. Neither holds a heading, an anchor or
-    a link. A blanked line still ends the paragraph before it.
+    indented code, and HTML comments. None of them holds a heading, an anchor
+    or a link. A blanked line still ends the paragraph before it. Tabs are
+    expanded (4-column stops) in the leading indent only.
 
-    CommonMark's rules, as far as they matter here: a fence or a block-level
-    `<!--` (at most 3 spaces in) runs to its closer, or to the end of the
-    enclosing quote or the document; an inline `<!--` ends with its
-    paragraph, and is literal text if the paragraph does not close it; a line
-    indented 4 or more past its container that does not continue a paragraph
-    is indented code, where no fence or comment starts.
+    CommonMark's rules, as far as they matter here: a fence (at most 3 spaces
+    in) runs to its closer, the end of the enclosing quote, or the end of the
+    document; a block-level `<!--` (at most 3 spaces in) makes its lines HTML
+    up to the line holding `-->`, or to the end of the document; an inline
+    `<!--` ends with its paragraph (see _ends_paragraph), and is literal text
+    if the paragraph does not close it; a line indented 4 or more past its
+    container that does not continue a paragraph is indented code, where no
+    fence or comment starts.
 
-    Known approximations: `<!-->` (an empty comment) is read as an opener,
-    and a code span is recognised within one line only.
+    Known approximations: `<!-->` (an empty comment) is read as an opener; a
+    code span is recognised within one line only; a fence opened on the list
+    marker's own line (`- ```md`) is not recognised; a line indented 4 or
+    more just after a setext underline or thematic break is read as text, not
+    indented code; the list continuation indent is that of the last list
+    item and is dropped only by a blank line followed by an outdented line,
+    so it can outlive its list; nested containers inside list items are not
+    modelled beyond that indent.
     """
     fence: tuple[str, int, int] | None = None   # char, length, quote depth
     in_block_comment = False
@@ -359,11 +391,11 @@ def blocks(lines: list[str]):
     prev_blank = True
     prev_text = False           # the previous line can be continued
     for i, line in enumerate(lines):
-        depth, content = 0, line
-        while (m := QUOTE_MARKER.match(content)):
-            depth += 1
-            content = content[m.end():]
-        content = content.expandtabs(4)
+        depth, content = _quote_split(line)
+        # Tabs count as 4 columns in the indent only; heading text keeps its
+        # tabs (the slug deletes them).
+        lead = len(content) - len(content.lstrip(" \t"))
+        content = content[:lead].expandtabs(4) + content[lead:]
         if fence is not None:
             char, length, fence_depth = fence
             if depth >= fence_depth:
@@ -385,7 +417,7 @@ def blocks(lines: list[str]):
             continue
         if i == inline_until:
             content = content[content.find("-->") + 3:]
-            content, inline_until = _inline_comments(content, lines, i)
+            content, inline_until = _inline_comments(content, lines, i, depth)
             prev_blank, prev_text = False, True
             yield depth, content
             continue
@@ -428,7 +460,7 @@ def blocks(lines: list[str]):
             prev_blank, prev_text = False, False
             yield depth, ""
             continue
-        content, inline_until = _inline_comments(content, lines, i)
+        content, inline_until = _inline_comments(content, lines, i, depth)
         prev_blank, prev_text = False, not ATX_HEADING.match(content)
         yield depth, content
 
