@@ -1000,8 +1000,9 @@ config RADIANT_NRF_LP_LINGER_MS
 	  sleeps.
 
 # ---- Stream E2: the LP timeline terms E1 found (archive/benchmarks/
-# 2026-12-05-lp-timeline). Each is default n until its bench gate (P6)
-# passes; with all of them off the backend is the one that passed G1. All
+# 2026-12-05-lp-timeline). All three stay default n after bench gate P6
+# (archive/benchmarks/2026-12-06-p56-lp-gate); with all of them off the
+# backend is the one that passed G1. All
 # three are the direct backend's only: under the MPSL gate MPSL owns CONSTLAT
 # and the release, and none of this code is compiled.
 
@@ -1024,7 +1025,10 @@ config RADIANT_NRF_LP_CONSTLAT_AT_XOTUNED
 	  held. The release, re-anchor and every arm still run with CONSTLAT
 	  held.
 
-	  Default n until bench gate P6 passes (E2's recipe R-P, R-A, R-K).
+	  Bench gate P6 (2026-12-06, archive/benchmarks/2026-12-06-p56-lp-gate,
+	  nRF54L15 DK): no measurable change in HFXO time, CPU, wakes or loss.
+	  Default n: no measured benefit to switch it on for. The acked and
+	  bidirectional checks (recipe R-K) were not run.
 
 config RADIANT_NRF_LP_CONSTLAT_GAP
 	bool "free CONSTLAT in the gap between a transmit and its receive window"
@@ -1066,8 +1070,10 @@ config RADIANT_NRF_LP_CONSTLAT_GAP
 	  between events, RADIANT_NRF54L_MPSL_CONSTLAT_HOLD=n) is the
 	  precedent for the narrow reading.
 
-	  Default n until bench gate P6 passes, including the hw_miss check
-	  (E1 recipe R-H).
+	  Bench gate P6 (2026-12-06, archive/benchmarks/2026-12-06-p56-lp-gate,
+	  nRF54L15 DK): no loss excess, but 4 more wakes per second and CPU
+	  +0.14 permille, with no HFXO saving to show for it; the hw_miss check
+	  (E1 recipe R-H) was not read. Default n.
 
 config RADIANT_NRF_LP_CONSTLAT_GAP_LEAD_US
 	int "CONSTLAT is requested again this long before the receiver ramps, us"
@@ -1114,7 +1120,13 @@ config RADIANT_NRF_LP_SHORT_RELEASE
 	  the terminal's own callback (a queued request it serves next) are
 	  not affected: the release is decided after that callback.
 
-	  Default n until bench gate P6 passes.
+	  Bench gate P6 (2026-12-06, archive/benchmarks/2026-12-06-p56-lp-gate):
+	  on the nRF54L15 DK it saved 209 us of HFXO per request with no loss
+	  excess; on the nRF5340 network core (the RTC-timebase stand-in for
+	  the nRF52840) it saved 207 us but both arms lost 0.5-1.8 % at all
+	  three receivers against <= 0.33 % without it (corrupt frames, no LP
+	  counter moved; cause unknown). The nRF52840 itself is untested.
+	  Default n; if it is ever made a default, the nRF54L only.
 
 config RADIANT_NRF_LP_CONSTLAT_DUTY
 	bool "count the microseconds CONSTLAT is held (diagnostic)"
