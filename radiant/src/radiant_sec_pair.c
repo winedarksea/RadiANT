@@ -373,6 +373,30 @@ void radiant_sec_pair_service(void)
 	}
 }
 
+bool radiant_sec_pair_next_expiry(uint32_t *deadline_ms)
+{
+	bool     any = false;
+	uint32_t now = k_uptime_get_32();
+	uint32_t left = 0u;
+
+	RADIANT_SEC_ASSERT_LOCKED();
+	for (uint8_t ch = 0u; ch < (uint8_t)PAIR_MAX_CH; ch++) {
+		const struct pair_ctx *c = &pair[ch];
+		/* Wraps with the clock as pair_expired() does; an expired
+		 * window reads as 0 left. */
+		uint32_t d = pair_expired(c, now) ? 0u : c->deadline_ms - now;
+
+		if (c->in_use && c->deadline_ms != 0u && (!any || d < left)) {
+			any = true;
+			left = d;
+		}
+	}
+	if (any) {
+		*deadline_ms = now + left;
+	}
+	return any;
+}
+
 int radiant_sec_pair_set_scalar(uint8_t ch, const uint8_t *scalar)
 {
 	RADIANT_SEC_ASSERT_LOCKED();

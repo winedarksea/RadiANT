@@ -81,6 +81,21 @@ void radiant_ant_test_take_back_seam(uint8_t ch);
  * little-endian word), the size and the exclude sense. */
 void radiant_ant_test_id_list_get(uint8_t ch, uint32_t *entry0, uint8_t *size,
 			   bool *exclude);
+/* Gives the event thread's semaphore: one housekeeping pass, as a wait that
+ * ran out would have made. */
+void radiant_ant_test_kick(void);
+/* How the event thread chose to wait after its last pass, and the radio
+ * instant that wait ends at (RADIANT_TIME_NEVER before any pass since a
+ * reset). */
+#define RADIANT_ANT_TEST_WAIT_TICK     0
+#define RADIANT_ANT_TEST_WAIT_DEADLINE 1
+#define RADIANT_ANT_TEST_WAIT_IDLE     2
+int radiant_ant_test_wait(uint64_t *until);
 #endif
+
+/* After an entry point changed what the event thread waits for (timed work,
+ * a pairing window): wakes it when the wait it now needs ends before the one
+ * it sleeps on. Caller holds api_lock. */
+void radiant_ant_kick_locked(void);
 
 #endif /* RADIANT_ANT_PRIV_H_ */

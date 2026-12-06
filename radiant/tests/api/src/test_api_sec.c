@@ -29,6 +29,7 @@
 
 /* test_api.c: the api suite's end-of-case violation check. */
 void api_assert_no_viol(void);
+void api_housekeep_passes(void);
 
 #define SEC_CH        0u
 #define SEC_DEVNUM    0x3A17u
@@ -218,7 +219,7 @@ ZTEST(api, test_sec_a_retransmission_is_byte_identical)
 		 * one slot with itself four times, rewinding the clock to it
 		 * (FAKE_RADIO_VIOL_CLOCK_BACKWARDS). */
 		if (fake_radio_is_idle()) {
-			k_sleep(K_MSEC(3 * RADIANT_API_HOUSEKEEP_MS));
+			api_housekeep_passes();
 		}
 		tx = sec_last_tx();
 		zassert_not_null(tx);

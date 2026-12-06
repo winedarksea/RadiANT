@@ -3023,6 +3023,49 @@ bool radiant_sched_pending(uint8_t ch)
 	return s.ch[ch].kind != (uint8_t)SLOT_IDLE;
 }
 
+radiant_time_t radiant_sched_recheck_at(void)
+{
+	radiant_time_t at = RADIANT_TIME_NEVER;
+	unsigned int   key;
+
+	if (!s.inited) {
+		return RADIANT_TIME_NEVER;
+	}
+	key = radiant_event_crit_enter();
+	if (s.armed_kind != (uint8_t)SLOT_IDLE) {
+		/* One past the bound pass_step() tests with '>'. */
+		at = t_fwd(s.armed_end,
+			   (radiant_time_t)RADIANT_SCHED_ARMED_STALE_US + 1u);
+	} else {
+		for (uint32_t i = 0u; i < RADIANT_SCHED_MAX_CHANNELS; i++) {
+			const struct sched_slot *sl = &s.ch[i];
+
+			if (sl->kind == (uint8_t)SLOT_IDLE || sl->in_flight) {
+				continue;
+			}
+#if defined(CONFIG_RADIANT_SCHED_BOOKING)
+			if (is_booked(sl)) {
+				/* book_due arms it, and the terminal follows.
+				 * If neither comes, a pass this long after its
+				 * end reports it MISSED, as for an armed op. */
+				radiant_time_t due = (sl->kind == (uint8_t)SLOT_TX)
+							     ? sl->t_start
+							     : sl->t_end;
+
+				at = t_min(at, t_fwd(due,
+						     (radiant_time_t)RADIANT_SCHED_ARMED_STALE_US +
+							     1u));
+				continue;
+			}
+#endif
+			at = 0u;
+			break;
+		}
+	}
+	radiant_event_crit_exit(key);
+	return at;
+}
+
 int radiant_sched_rechunk(uint8_t ch, uint32_t chunk_us)
 {
 	unsigned int key;

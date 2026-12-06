@@ -404,6 +404,9 @@ static radiant_ant_err_t sec_pair_locked(uint8_t channel, uint8_t subcmd,
 					    (arg != NULL && arg_len >= 1u)
 						    ? arg[0]
 						    : 0u);
+		/* The window's expiry wipes its secrets eagerly; the event
+		 * thread must wake for it rather than its idle bound. */
+		radiant_ant_kick_locked();
 		break;
 
 	case RADIANT_WIRE_RADIANT_PAIR_SCALAR:
