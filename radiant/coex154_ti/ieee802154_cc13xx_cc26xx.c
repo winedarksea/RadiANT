@@ -30,8 +30,8 @@
  * RF_ClientEventRadioFree - so the FIRST preemption ends 802.15.4 reception
  * permanently. A coexistence run against the unmodified driver would report
  * "ANT healthy, neighbour silently dead, EXIT=0", which is the exact failure
- * class docs/decisions/0013 was written to prevent. The fix is a survival
- * fix, not a scheduling one: see docs/decisions/0015.
+ * class docs/decisions.md#adr-0013 was written to prevent. The fix is a survival
+ * fix, not a scheduling one: see docs/decisions.md#adr-0015.
  *
  * WHY A FORK AND NOT A PATCH. Zephyr compiles the original from
  * drivers/ieee802154/CMakeLists.txt under CONFIG_IEEE802154_CC13XX_CC26XX with

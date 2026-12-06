@@ -23,8 +23,8 @@
  * file's output is cross-checked against by tools/test_compat_capture.py.
  *
  * ANT+ device profiles are open spec and may be implemented anywhere in this
- * library (fact 5 of docs/decisions/0008, amending
- * docs/decisions/0002-clean-room-policy.md).
+ * library (fact 5 of docs/decisions.md#adr-0008, amending
+ * docs/decisions.md#adr-0002).
  * No sdk-ant source was consulted and nothing here derives from libant.a.
  *
  * THIS FILE CONTAINS NO CRYPTOGRAPHY AND CALLS radiant_sec NOWHERE, expressed

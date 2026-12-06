@@ -3,7 +3,7 @@
 What a manufacturer does to ship a power device (trainer, power meter) or a
 treadmill with device provenance (verified race power), Milestone 1. The
 normative text is [`radiant-security.md`](radiant-security.md) section 12;
-the decision record is [ADR 0026](decisions/0026-device-provenance-decision-gate.md);
+the decision record is [ADR 0026](decisions.md#adr-0026);
 the trust side (registry, roots, revocation, the policy file) is
 [`provenance-registry.md`](provenance-registry.md). What a race platform does
 with the result is [`provenance-platform-note.md`](provenance-platform-note.md).

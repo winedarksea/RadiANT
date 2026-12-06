@@ -7,7 +7,7 @@ is the coexistence gate of section 7, and that is a bench measurement which has
 not been taken.
 
 The normative decision this document implements is
-[`decisions/0010-bridge-two-planes.md`](decisions/0010-bridge-two-planes.md).
+[`decisions.md#adr-0010`](decisions.md#adr-0010).
 Where the two disagree, the ADR wins.
 
 ---
@@ -146,7 +146,7 @@ storage allows. Section 6 is the whole of it, and section 8.1 is the endpoint
 model.
 
 That ordering is a change of emphasis, not of architecture.
-[`decisions/0010-bridge-two-planes.md`](decisions/0010-bridge-two-planes.md)
+[`decisions.md#adr-0010`](decisions.md#adr-0010)
 makes MQTT normative **for values** and that is unchanged; what this adds is
 that Matter is normative **for first run**, and the two were never in tension.
 Survivability points the same way: the derived booleans reach an automation with
@@ -733,7 +733,7 @@ while a Thread session is up, except inside a user-initiated pairing window
 with a hard timeout. That is the same rule as "binding is opt-in" from section
 5, arrived at from the other direction.
 
-> **Amended by [ADR 0013](decisions/0013-sweep-is-the-elastic-consumer.md) for
+> **Amended by [ADR 0013](decisions.md#adr-0013) for
 > the combined USB + Thread build.** Zwift keeps a background-scan channel
 > open for the whole session (networks 0/1/2, torn down and rebuilt every
 > 4–5 s, USBPcap-captured), so the premise above — that scanning is a state
@@ -1216,7 +1216,7 @@ archived consoles under `archive/captures/coex/`.
 ### 7.5 The bridge is never a border router
 
 Normative, and decided in
-[`decisions/0011-never-a-border-router.md`](decisions/0011-never-a-border-router.md).
+[`decisions.md#adr-0011`](decisions.md#adr-0011).
 The "2-in-1 dongle" — an ANT receiver that is also the household's Thread border
 router — is the obvious product and it must not be built on one radio.
 
@@ -1665,7 +1665,7 @@ class of defect the `ACTIVITY_SLOT_WORN`/`ACTIVE` split exists to prevent: two
 producers, one slot, no discriminator.
 
 Base names are generic equipment nouns with no vendor word and no `ANT+`
-prefix, per [ADR 0003](decisions/0003-naming-trademark-and-usb-identity.md).
+prefix, per [ADR 0003](decisions.md#adr-0003).
 
 ### 8.3 The MEI cluster carries the number, and is honestly second
 
@@ -2381,7 +2381,7 @@ should be specified as such when its turn comes.
   network; a third application protocol on the same PHY earns nothing.
 - **The bridge as a Thread Router, Leader or Border Router, or as a BLE mesh
   relay.** Not deferred — refused, on one radio, permanently. Section 7.5 and
-  `decisions/0011-never-a-border-router.md`. A second 802.15.4 part on the board
+  `decisions.md#adr-0011`. A second 802.15.4 part on the board
   is the only route to a 2-in-1, and it is a BOM decision rather than a firmware
   one.
 - **Sparse-node bridging on a combo device.** Section 7.3, and it is a radio

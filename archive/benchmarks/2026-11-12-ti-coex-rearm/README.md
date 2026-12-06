@@ -2,7 +2,7 @@
 # TI coexistence re-arm refusal, and what hid it: 2026-11-12
 
 Checked by: nothing automated. Raw results behind the "Result (2026-11-12)"
-section of [ADR 0015](../../../docs/decisions/0015-cc26xx-coexistence-design.md).
+section of [ADR 0015](../../../docs/decisions.md#adr-0015).
 
 ## Rig
 

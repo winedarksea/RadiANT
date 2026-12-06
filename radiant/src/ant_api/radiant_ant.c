@@ -4,7 +4,7 @@
  * on top of the radiant modules, plus the seams none of them own.
  *
  * Clean-room: nothing here derives from sdk-ant, libant.a, disassembly, or ANT+
- * profile documents. See docs/decisions/0002-clean-room-policy.md.
+ * profile documents. See docs/decisions.md#adr-0002.
  *
  * This file owns the key -> address table, the SDU masks, the advanced burst
  * config, encryption slots, per-channel device ID lists, one broadcast payload

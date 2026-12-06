@@ -4,7 +4,7 @@
 """RF-6: does a stock ANT+ dongle ignore a length-extended 1 M frame?
 
 The measurement instrument for the open question in
-docs/decisions/0007-long-range-phy.md ("Does 1 M also qualify? - NOT
+docs/decisions.md#adr-0007 ("Does 1 M also qualify? - NOT
 SETTLED"). ADR 0007 permits length extension only where the coded PHY makes
 us physically invisible to a stock receiver; whether a RadiANT *1 M* format
 would also be safe is unsettled, and if so most of the descriptor-set-collapse

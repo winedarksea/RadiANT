@@ -7,7 +7,7 @@
  * docs/evidence/spike-b-results.md, docs/ant-radio-link.md, radiant_frame.h,
  * radiant_radio_hal.h, and the buffer-ownership obligations B1-B5 in
  * <radiant/radiant_ant.h>. Nothing here derives from sdk-ant, libant.a, or any
- * ANT+ device profile document. See docs/decisions/0002-clean-room-policy.md.
+ * ANT+ device profile document. See docs/decisions.md#adr-0002.
  *
  * Why one module, not two: acknowledged data is a one-packet burst byte for
  * byte - 0xAA decomposes as exchange + not-ack + LAST + sequence 0 +

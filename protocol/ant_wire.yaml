@@ -43,7 +43,7 @@
 # The exception, stated plainly because a provenance note that hides something
 # is worthless. The first draft of this file was written without opening
 # sdk-ant at all. Wave 2's `sdk-ant-shim` author - the single role that
-# docs/decisions/0002-clean-room-policy.md permits to read sdk-ant's headers,
+# docs/decisions.md#adr-0002 permits to read sdk-ant's headers,
 # and only its headers - then filled in the entries carrying
 # `source: sdk-ant-shim`: six numbers that were `value: null`, and the bit
 # names of capabilities bytes 7 and 8. Nothing else in this file was touched by
@@ -2341,7 +2341,7 @@ radiant_messages:
              refused to start; two reserved, 0xFFFFFFFF). VERSIONING: pinned
              at 1; a field's
              meaning never changes and a new meaning is a new page.
-             docs/decisions/0023-radiant-diag-message.md has the reasoning
+             docs/decisions.md#adr-0023 has the reasoning
              and radiant/include/radiant/radiant_diag.h the layout."
       source: "ADR 0023"
     - name: MESG_RADIANT_SEC_VERDICT_ID

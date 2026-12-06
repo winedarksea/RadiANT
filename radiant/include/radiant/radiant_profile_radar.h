@@ -8,7 +8,7 @@
  * captures under archive/captures/radio/2026-11-25-varia-*. Where the spec
  * and the units differ, the decoders accept both and the master emits what
  * the units emit (docs/device-profiles.md section 3.18 lists each case).
- * No sdk-ant source was consulted. See docs/decisions/0002-clean-room-policy.md.
+ * No sdk-ant source was consulted. See docs/decisions.md#adr-0002.
  *
  * SAFETY: this is telemetry, not a certified radar display. Nothing here is
  * fit to warn a rider of traffic.

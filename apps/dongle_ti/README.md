@@ -13,7 +13,7 @@ specific respect: the coexistence arm (`ti_coex.conf`,
 `CONFIG_RADIANT_COEX154_CC26XX_FORK`) builds and links but has never run
 against a real 802.15.4 peer. There is no second stack on the bench that
 built it. Read `ti_coex.conf`'s own header before recording anything off
-that arm, and see `docs/decisions/0014` and `0015` for the port's design.
+that arm, and see `docs/decisions.md#adr-0014` and `0015` for the port's design.
 
 Neither board has a USB device peripheral, so neither enumerates as a dongle
 the way `apps/dongle`'s boards do - the ANT serial protocol goes out a UART

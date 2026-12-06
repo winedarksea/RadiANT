@@ -2,7 +2,7 @@
 /*
  * fake_nvm.c - include/radiant/radiant_node_nvm.h against RAM, with a reboot you can call.
  *
- * Provenance: docs/decisions/0009-hostless-node-identity.md and
+ * Provenance: docs/decisions.md#adr-0009 and
  * include/radiant/radiant_node_nvm.h.
  *
  * See fake_nvm.h for why this exists: the properties this phase must assert

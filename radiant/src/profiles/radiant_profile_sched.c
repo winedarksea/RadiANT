@@ -6,7 +6,7 @@
  * and the consecutive descriptor set) and section 8 (sparse mode). This
  * project's own written specification. No ANT+ device profile
  * document was read for this file, no sdk-ant source was consulted, and
- * nothing here derives from libant.a. See docs/decisions/0002-clean-room-policy.md.
+ * nothing here derives from libant.a. See docs/decisions.md#adr-0002.
  *
  * The priority order in next(), read as an ordered list:
  *   1. message 119 is page 80, message 120 is page 81 - the cadence rule a

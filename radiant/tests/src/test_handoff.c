@@ -5,7 +5,7 @@
  * include/radiant/radiant_profile_handoff.h, radiant/include/radiant/radiant_channel.h,
  * radiant/include/radiant/radiant_search.h and
  * radiant/tests/fake_radio.h, with layout expectations from
- * docs/radiant-telemetry.md section 12. See docs/decisions/0002-clean-room-policy.md.
+ * docs/radiant-telemetry.md section 12. See docs/decisions.md#adr-0002.
  *
  * Gate: a sync-handoff acquisition lands in the same channel state a sweep
  * would, without arming a search window. A real wildcard sweep and a handoff

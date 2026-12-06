@@ -22,7 +22,7 @@
  * apps/common/ant_radio_sdk_ant.c is the one file permitted to include both, and
  * it is where every RADIANT_WIRE_* constant is BUILD_ASSERTed against its sdk-ant
  * counterpart. It also keeps the bridge textually free of Garmin's API names,
- * which matters for a clean-room rebuild (docs/decisions/0002-clean-room-policy.md).
+ * which matters for a clean-room rebuild (docs/decisions.md#adr-0002).
  *
  * This header lives inside the radiant module so that nothing in the module ever
  * has to reach outside it for a wire constant: radiant is meant to be dropped into
@@ -2019,9 +2019,8 @@
  * search, that were sent from the reacquiring frame; transfers failed on a
  * wrong acknowledgement, transfers the engine or radio refused to start; two
  * reserved, 0xFFFFFFFF). VERSIONING: pinned at 1; a field's meaning never
- * changes and a new meaning is a new page. docs/decisions/0023-radiant-diag-
- * message.md has the reasoning and radiant/include/radiant/radiant_diag.h the
- * layout. [ADR 0023]
+ * changes and a new meaning is a new page. docs/decisions.md#adr-0023 has the
+ * reasoning and radiant/include/radiant/radiant_diag.h the layout. [ADR 0023]
  */
 #define RADIANT_WIRE_MESG_RADIANT_DIAG_ID                    0xF7
 

@@ -11,7 +11,7 @@
  *
  * Provenance: docs/radiant-security.md section 12 (12.1.8 latch points 1 to
  * 4, 12.3.9 the request intercept, 12.3.11 and 12.3.12 the two carriages)
- * and docs/decisions/0026-device-provenance-decision-gate.md.
+ * and docs/decisions.md#adr-0026.
  *
  * THREADS AND LOCKS. The measurement-side state is reached from the energy
  * hook (the system workqueue, under the application's accumulator lock), the

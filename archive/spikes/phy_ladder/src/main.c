@@ -4,7 +4,7 @@
  * ">= 6 dB improvement in the 5 %-loss point for the coded PHY at S=8 versus
  * 1 M GFSK, on the same rig".
  *
- * Clean-room: written from docs/decisions/0007-long-range-phy.md
+ * Clean-room: written from docs/decisions.md#adr-0007
  * ("Verification status" - the gate recorded as owed; "Two limitations" -
  * where the 1m-long objective comes from), radiant/include/radiant/
  * radiant_radio_hal.h (backend contract: arm/callback rules, t_sync, caps),
@@ -14,7 +14,7 @@
  * tools/ab_gates.toml's header (the "read loss (exact), never wall-clock"
  * rule this program's counting obeys). Nothing derives from sdk-ant,
  * libant.a, or an ANT+ profile document. See
- * docs/decisions/0002-clean-room-policy.md.
+ * docs/decisions.md#adr-0002.
  *
  * Why firmware, not tools/ant_sens.py: that script's ladder (walk transmit
  * power down until 5% loss) is the right measurement but drives boards over

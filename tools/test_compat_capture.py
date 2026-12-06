@@ -13,7 +13,7 @@ decode that merely succeeds proves the page number was recognised, but a
 decode whose fields re-encode to the same eight bytes proves the two
 implementations agree about every field, width, byte order and sentinel.
 
-Three claims are checked here, each a sentence from `docs/decisions/0008`:
+Three claims are checked here, each a sentence from `docs/decisions.md#adr-0008`:
 
   * **"byte-exact ANT+ apart from the two added page numbers."** Strip pages
     `0x70`-`0x72` from either capture and what is left decodes as a stock ANT+

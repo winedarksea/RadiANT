@@ -7,12 +7,12 @@
  *
  * Provenance: docs/radiant-security.md section 12 (12.1.1-12.1.11 objects,
  * labels, statements, session keys, MAC inputs; 12.3.2-12.3.10 the ANT
- * carriage) and docs/decisions/0026-device-provenance-decision-gate.md;
+ * carriage) and docs/decisions.md#adr-0026;
  * FIPS 186-5 and SEC 1 v2 (P-256, point compression), RFC 6979
  * (deterministic ECDSA, through the crypto seam), RFC 5869 (HKDF), NIST
  * SP 800-38B (AES-CMAC, through radiant_sec_cmac()). Clean-room: nothing
  * here derives from an ANT+ device profile document, sdk-ant or libant.a
- * (docs/decisions/0002-clean-room-policy.md).
+ * (docs/decisions.md#adr-0002).
  *
  * Deliberately absent: any clock (every instant is an argument), any thread
  * or lock (the port serialises every call but radiant_sec_prov_job_run()),

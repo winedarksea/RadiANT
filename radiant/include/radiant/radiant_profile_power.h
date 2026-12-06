@@ -8,7 +8,7 @@
  * project's own clean-room derivation; byte-for-byte reference is
  * tools/ant_pages.py's encode_power_std(), encode_power_torque() and
  * encode_power_torque_freq(), checked against this file by
- * tools/test_compat_capture.py. Permitted under docs/decisions/0002 (fact 5 of
+ * tools/test_compat_capture.py. Permitted under docs/decisions.md#adr-0002 (fact 5 of
  * 0008). No sdk-ant source was consulted and nothing here derives from libant.a.
  *
  * No cryptography here and no call to radiant_sec, same boundary as

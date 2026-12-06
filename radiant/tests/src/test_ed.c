@@ -7,7 +7,7 @@
  * radiant/include/radiant/radiant_radio_hal.h, radiant_sched.h and
  * radiant_chanmap.h, and driven through radiant/tests/fake_radio.c.
  * Nothing here derives from sdk-ant, from libant.a, or from any
- * ANT+ device profile document. See docs/decisions/0002-clean-room-policy.md.
+ * ANT+ device profile document. See docs/decisions.md#adr-0002.
  *
  * The test that matters is sched_ed_leaves_tracked_schedule_identical. The
  * phase's gate is "loss_exact unchanged with ED scanning on under full

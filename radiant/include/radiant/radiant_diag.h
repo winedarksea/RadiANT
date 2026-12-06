@@ -3,7 +3,7 @@
  * radiant_diag.h - the diagnostic counters behind MESG_RADIANT_DIAG (0xF7).
  *
  * Provenance: clean-room. Written from this project's own source and bench
- * measurements; see docs/decisions/0023-radiant-diag-message.md.
+ * measurements; see docs/decisions.md#adr-0023.
  *
  * WHAT THIS IS. Fourteen fixed pages of eight u32 counters each, read by a host
  * with MESG_REQUEST [page, 0xF7]. Pages 0, 5 and 6 are counters the core

@@ -37,7 +37,7 @@ This firmware runs on a newer radio chip than a retail ANT stick and defaults to
 The loss and USB figures come from one bench ([results](archive/benchmarks/2026-11-07-garmin-compare/README.md)). A Feather and an nRF52840 Dongle running RadiANT `RADIANT0.01B00` listen in the same windows as a Garmin ANT USB-m. An nRF5340 DK and an nRF54L15 DK, also running RadiANT, take turns transmitting from `tools/ant_sim.py` and receiving; in round C both transmit.
 
 - **Four sensors at once** (power, heart rate, speed and cadence, FE-C treadmill; round C, wall-clock basis): pooled over the four channels, the Dongle measures 0.95 % loss and the Feather 0.81 % (the intervals overlap), against the Garmin's 3.85 % ([rerun summary](archive/benchmarks/2026-11-07-garmin-compare/rerun/summary.md)). The Garmin's loss includes collisions between its own four channels: 156 `EVENT_CHANNEL_COLLISION` in one 300 s window.
-- **One sensor:** loss is equal in round A (0.00 % against 0.04 %). In round B the RadiANT receivers lose 2.4–2.6 % against the Garmin's 0.29 %, from a receive defect tied to the sensor's device number. With the [ADR 0019](docs/decisions/0019-tracking-matches-a-short-address.md) fix, an nRF54L15 DK receiver loses 0.17 % on that device number over 300 s, against 2.08 % on the stock image and the Garmin's 0.17–0.33 % in the same windows.
+- **One sensor:** loss is equal in round A (0.00 % against 0.04 %). In round B the RadiANT receivers lose 2.4–2.6 % against the Garmin's 0.29 %, from a receive defect tied to the sensor's device number. With the [ADR 0019](docs/decisions.md#adr-0019) fix, an nRF54L15 DK receiver loses 0.17 % on that device number over 300 s, against 2.08 % on the stock image and the Garmin's 0.17–0.33 % in the same windows.
 - **USB round trip** (`tools/ant_bench.py`): the median is 0.33–0.34 ms against the Garmin's 0.58 ms, and the p99 is 0.42–0.46 ms against 0.69 ms ([first-run summary](archive/benchmarks/2026-11-07-garmin-compare/summary.md)). Time to acquire a sensor is equal for every receiver, with medians of 0.10–0.20 s.
 - **Limits:** these figures hold for one fixed placement. Receive sensitivity against a retail stick is not measured: in round A the Garmin never reached its 5 % loss point on the attenuation ladder ([knee table](archive/benchmarks/2026-11-07-garmin-compare/summary.md#sensitivity-knee-5--loss)), and round B's ladders are void because the dial check failed.
 
@@ -288,7 +288,7 @@ Nordic's prebuilt `libant.a` is the A/B reference every gate in
 `tools/ab_gates.toml` is phrased against, and the only build whose
 `BUILD_ASSERT`s check our protocol constants against Garmin's. It is **not**
 built by CI and is in no released image — see
-[ADR 0001](docs/decisions/0001-backend-selection-and-release-default.md).
+[ADR 0001](docs/decisions.md#adr-0001).
 
 ```powershell
 .\scripts\build_all.ps1 -Backend sdk_ant -NcsVersion v3.2.4   # writes nothing to dist\
@@ -433,7 +433,7 @@ that way.
 | [Preservation](docs/preservation.md) | What `archive/` holds, and why each item is or is not redistributable |
 | [Battery builds](docs/battery-builds.md) | The coin-cell preset for the power meter and heart-rate node: what it turns off, idle sleep and off-body standby, estimating current without a meter |
 | [Third-party dependencies](docs/third-party.md) | What this project uses that it does not own, and the licence position of each |
-| [Decisions](docs/decisions/) | The ADRs: release default, clean-room policy, naming and identity, licence, extension placement |
+| [Decisions](docs/decisions.md) | The ADRs: release default, clean-room policy, naming and identity, licence, extension placement |
 
 The full index, and the four rules that keep those files from rotting, are in
 [`docs/README.md`](docs/README.md).

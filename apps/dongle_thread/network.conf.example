@@ -46,7 +46,7 @@
 # out of anything you share.
 #
 # The bridge is a Minimal Thread Device that attaches to an existing network as
-# a child. It never forms a network or acts as a router (docs/decisions/0011).
+# a child. It never forms a network or acts as a router (docs/decisions.md#adr-0011).
 # With MANUAL_START=n from thread.conf it starts Thread at boot from these
 # values, and a dataset it has stored since takes precedence over them.
 

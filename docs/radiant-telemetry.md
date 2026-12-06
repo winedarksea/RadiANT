@@ -59,7 +59,7 @@ on one chip through the MPSL backend; `apps/dongle_thread` is that combo node.
 **The bridge has a document and a decision of its own**, because about half of
 it is architecture that is not this envelope's:
 [`radiant-bridge.md`](radiant-bridge.md) and
-[`decisions/0010-bridge-two-planes.md`](decisions/0010-bridge-two-planes.md).
+[`decisions.md#adr-0010`](decisions.md#adr-0010).
 Three of its rules belong to this envelope and are stated here: rule 3 of
 section 2, the data-plane answer to section 7's honest gap, and section 8's
 rule that a **sparse node cannot be bridged by a combo device**.
@@ -93,13 +93,13 @@ in the descriptor from v1.
    this document — the descriptor, the field area, the data pages, the sync
    handoff — does not apply to them. Adding a page and changing a page are
    separate questions, and
-   `docs/decisions/0008-antplus-additive-pages-and-compat-security.md` decides
+   `docs/decisions.md#adr-0008` decides
    them separately:
 
    - **Additive pages on ANT+ device types are permitted.** A new page number,
      never before allocated in that profile, carrying RadiANT content, is legal
      on an ANT+ compatibility profile. This is extension axis 1 of
-     `docs/decisions/0005-extension-inside-ant-plus.md` — a receiver skips a page
+     `docs/decisions.md#adr-0005` — a receiver skips a page
      number it does not know — and the RadiANT compat security layer
      (`docs/radiant-security.md` section 11) is the first user of it.
    - **No existing ANT+ page layout may be modified.** Not one byte, not one
@@ -113,7 +113,7 @@ in the descriptor from v1.
      page is added to either.
 3. **A Matter or Zigbee attribute never appears in an ANT frame.** A RadiANT
    field ID does, and something translates
-   (`docs/decisions/0010-bridge-two-planes.md`):
+   (`docs/decisions.md#adr-0010`):
 
    - **Never over the air.** A Matter cluster ID, an attribute ID, a ZCL
      identifier or an MQTT topic string is never on the air. This is what
@@ -147,7 +147,7 @@ paragraph applies again in full.
 
 | Parameter | Value | Note |
 |---|---|---|
-| Network | ANT+ public, `A6 C5` | Extensions live inside the ANT+ network by decision; see `docs/decisions/0005-extension-inside-ant-plus.md` |
+| Network | ANT+ public, `A6 C5` | Extensions live inside the ANT+ network by decision; see `docs/decisions.md#adr-0005` |
 | RF channel | 57 (2457 MHz) by default | A node may announce another in descriptor frame 0 (section 6) and move with page `0x13` |
 | Device type | `0x60` | Claimed in `docs/profile-registry.md` |
 | Transmission type | `0x05` | Independent channel, global data pages. Fixed: a searching receiver matches on it |
@@ -168,7 +168,7 @@ paragraph applies again in full.
 | `0x10` | Reliable command | Command + sequence + inline tag, receiver -> node |
 | `0x11` | Command acknowledge | Result + sequence + inline tag, node -> receiver |
 | `0x12` | Sync handoff | One receiver tells another where and when a node it already tracks transmits |
-| `0x13` | Frequency move | One-frame set; target RF index and a countdown in units of eight transmitted messages. See `docs/decisions/0012-adaptive-frequency.md` |
+| `0x13` | Frequency move | One-frame set; target RF index and a countdown in units of eight transmitted messages. See `docs/decisions.md#adr-0012` |
 | `0x14-0x1F` | Reserved | Unassigned; a receiver ignores these |
 | `0x20-0x2F` | Reserved for the security envelope | Epoch and key-generation announcement, v2 TESLA key disclosure |
 | `0x30-0x4F` | Reserved | Unassigned |
@@ -373,7 +373,7 @@ a v1 receiver accepts; it is not a new version.
   epoch is the boot counter (ADR 0009), and
   a slowly incrementing number in the clear defeats identity Tier 2 — the
   reason the compat beacon and the handoff page carry no epoch
-  ([ADR 0008](decisions/0008-antplus-additive-pages-and-compat-security.md)).
+  ([ADR 0008](decisions.md#adr-0008)).
   A coarse real-time epoch says nothing a clock does not, so it may go on the
   air. Otherwise frame 1 carries zero and a keyed receiver recovers the
   epoch by trial-verifying the authentication frame forward from the last epoch
@@ -916,7 +916,7 @@ the AC, Level Control for the lights. That asymmetry is the real shape of the
 feature.
 
 **The resolution, decided in
-[`decisions/0010-bridge-two-planes.md`](decisions/0010-bridge-two-planes.md):**
+[`decisions.md#adr-0010`](decisions.md#adr-0010):**
 the number does not travel Matter at all in the normative path.
 
 - The **values** travel MQTT over Thread, where the vocabulary maps cleanly and
@@ -1009,7 +1009,7 @@ never route — its own losses are absorbed by retries, whereas a router's losse
 land on devices that have never heard of ANT.
 [`radiant-bridge.md`](radiant-bridge.md) section 7 does the arithmetic, states
 the acceptance gate, and
-[`decisions/0011-never-a-border-router.md`](decisions/0011-never-a-border-router.md)
+[`decisions.md#adr-0011`](decisions.md#adr-0011)
 makes the role restriction normative. Nothing in it changes anything in this
 envelope; it constrains what a receiver may also be.
 
@@ -1219,14 +1219,14 @@ accepted-command limiter never sees. Throttle the failures.
 A node that needs a full-strength inline tag would need payloads longer than 8
 bytes, and **on the 1 M PHY there is no mechanism for those**: byte 3 of an ANT
 frame is a control byte, not a length — see
-`docs/decisions/0005-extension-inside-ant-plus.md` and section 11 below. Two
+`docs/decisions.md#adr-0005` and section 11 below. Two
 bytes is therefore not a trade-off a 1 M node can decline; **it is the limit**,
 until some measured way of putting a longer frame on the air exists. Rate
 limiting and logged rejections are the whole mitigation there, and a deployment
 that cannot accept 2^-16 per attempt has no answer on 1 M inside this envelope.
 
 **The long-range PHY has a length field.** RadiANT defines its own length field
-for `RADIANT_FRAME_CFG_LR` (ADR [0007](decisions/0007-long-range-phy.md)),
+for `RADIANT_FRAME_CFG_LR` (ADR [0007](decisions.md#adr-0007)),
 permitted there and only there because no stock receiver can hear that PHY at
 all. That argument does not carry over to the 1 M format. So:
 
@@ -1342,7 +1342,7 @@ developer can iterate against.
 | `tools/ant_pages.py` | Every page layout above, the descriptor authentication frame, the page scheduler, the handoff and frequency-move codecs, and the section 7 vocabulary as a table a host can look a quantity up in. It does not mirror the command state machine or the downlink re-phase |
 
 All but the last are under `radiant/src/profiles/`, with headers in
-`radiant/include/radiant/`. `docs/decisions/0002-clean-room-policy.md` draws its
+`radiant/include/radiant/`. `docs/decisions.md#adr-0002` draws its
 read-scope line at the profile code: the link layer is strict, the profiles
 pragmatic. The profile code reaches the link layer only through its public API
 (`radiant_channel.h`, `radiant_sched.h`), and nothing in this envelope was
@@ -1572,7 +1572,7 @@ For a hostless node the epoch **is** the boot counter. A slowly-incrementing
 number visible on air fingerprints a device across sessions and defeats
 per-boot device-number rotation (identity Tier 2, `docs/radiant-security.md`
 section 4) on its own, which is why the compatibility beacon carries no epoch
-either ([ADR 0008](decisions/0008-antplus-additive-pages-and-compat-security.md)).
+either ([ADR 0008](decisions.md#adr-0008)).
 This page is broadcast in the clear, so carrying the
 epoch here would reintroduce exactly that leak through a different page.
 
@@ -1597,7 +1597,7 @@ code.
 
 **Everything a receiver does after decoding one of these pages is
 [`radiant-bridge.md`](radiant-bridge.md)'s**, and the decision that shapes it is
-[`decisions/0010-bridge-two-planes.md`](decisions/0010-bridge-two-planes.md).
+[`decisions.md#adr-0010`](decisions.md#adr-0010).
 That split exists because roughly half of a bridge — the sample bus, the sink
 registry, the binding table, the radio coexistence budget, the flash budget — is
 not about this envelope at all, and `docs/README.md` rule 1 says one fact lives

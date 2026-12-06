@@ -18,6 +18,7 @@ rewritten when a later one supersedes it, and the later document says so.
 | [`scale-bench-results-20261201.md`](scale-bench-results-20261201.md) | Provenance milestone 2 weight scale on air (2026-12-01): weigh-in phases 11 and 13. |
 | [`zwift-fec-validation.md`](zwift-fec-validation.md) | FE-C against the 2026-10-19 bench gates (failed) and the 2026-11-17 Zwift acceptance ride (passed). |
 | [`notes/ble-running-dynamics-notes.md`](notes/ble-running-dynamics-notes.md) | Where the facts for a Garmin-compatible BLE Running Dynamics strap come from. Not implemented. |
+| [`adr/`](adr/) | One record per decision that has investigation or bench material behind it: `adr/00NN.md` is the evidence for that ADR in [`../decisions.md`](../decisions.md), moved verbatim from the old per-ADR files. |
 | [`treadmill/section7-history.md`](treadmill/section7-history.md) | The treadmill bench record, 2026-08-15 to 2026-08-17: the old section 7 of the treadmill reference, including the retired 7.4a, 7.4b and 7.7-7.9 (acknowledged-transfer defects and the receive-replay flood). |
 | [`bench/2026-08-15-sittings.md`](bench/2026-08-15-sittings.md) | The bench sittings planned on 2026-08-15 and the fitness readings behind the runbook's "Before anything" check. |
 | [`bench/2026-11-18-power-gates.md`](bench/2026-11-18-power-gates.md) | Power-proxy gates GA, A4, GC1, C2 and G1 (2026-11-18): ESTIMATES from the power-diag struct and datasheet rows. |

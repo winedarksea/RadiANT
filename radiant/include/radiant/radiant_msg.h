@@ -9,7 +9,7 @@
  * zephyr_include_directories(../src) - for exactly the three names declared
  * here. That is a self-containment violation for a Zephyr module meant to be
  * dropped into a project with nothing else from this repository on its
- * include path (docs/decisions/0002-clean-room-policy.md and the module's own
+ * include path (docs/decisions.md#adr-0002 and the module's own
  * README). This header is the fix: struct radiant_msg, radiant_msg_err_t and
  * radiant_on_message() are now defined inside radiant, and it is
  * <radiant/radiant_ant.h> - the application layer - that adapts them onto struct
@@ -24,7 +24,7 @@
  *
  * Provenance: clean-room, from the same sources radiant_event.h names -
  * docs/sdk-ant-contract.md for the event path and radiant/include's own
- * HAL contract. See docs/decisions/0002-clean-room-policy.md.
+ * HAL contract. See docs/decisions.md#adr-0002.
  */
 
 #ifndef RADIANT_RADIANT_MSG_H_

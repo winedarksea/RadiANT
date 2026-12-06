@@ -2,7 +2,7 @@
 /*
  * radiant_sec_rng_psa.c - the optional entropy backend.
  *
- * Per docs/decisions/0009-hostless-node-identity.md and
+ * Per docs/decisions.md#adr-0009 and
  * docs/radiant-security.md section 7.4: this is the opt-in exception to the
  * pinned "no entropy driver, no PSA, no CRACEN" default, not a reversal of
  * it.

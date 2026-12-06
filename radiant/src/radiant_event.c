@@ -12,7 +12,7 @@
  * layout is the exact inverse of tools/ant_verify.py's extended_fields().
  * Nothing here derives from sdk-ant, from libant.a, from disassembly of any
  * binary, or from any ANT+ device profile document.
- * See docs/decisions/0002-clean-room-policy.md.
+ * See docs/decisions.md#adr-0002.
  *
  * This file includes no Zephyr header and nothing outside radiant beyond
  * the header that defines its input and its output. It has to compile as a

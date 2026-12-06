@@ -6,7 +6,7 @@
  * written specification, authored in advance of any code. No ANT+
  * device profile document was read for this file, no sdk-ant source was
  * consulted, and nothing here derives from libant.a. See
- * docs/decisions/0002-clean-room-policy.md. The argument for every field is in
+ * docs/decisions.md#adr-0002. The argument for every field is in
  * radiant_profile_schedule.h.
  */
 

@@ -160,7 +160,7 @@ config ANT_DONGLE_USB_MANUFACTURER
 	  firmware because nothing requires otherwise. Changing them costs no
 	  compatibility and removes the only place the device asserted someone
 	  else's name rather than their numbers. See
-	  docs/decisions/0003-naming-trademark-and-usb-identity.md.
+	  docs/decisions.md#adr-0003.
 
 config ANT_DONGLE_USB_PRODUCT
 	string "USB product string"
@@ -360,7 +360,7 @@ config ANT_DONGLE_RADIO_SDK_ANT
 	  THE COMPARISON REFERENCE, AND NOT A SHIPPING CONFIGURATION. Release
 	  artifacts are cut from ANT_DONGLE_RADIO_CORE as of the 2026-08-20
 	  switchover in
-	  docs/decisions/0001-backend-selection-and-release-default.md, and no
+	  docs/decisions.md#adr-0001, and no
 	  CI job builds this backend at all any more. It is kept because it is
 	  the other half of every A/B measurement in tools/ab_gates.toml, and
 	  because it is the only configuration in which those BUILD_ASSERTs can
@@ -619,7 +619,7 @@ endmenu
 # The hostless node's identity and epoch (compat-C6). Its own file and its own
 # menu, outside the dongle's, because it is the opposite kind of device: a
 # dongle's epoch authority is the PC behind it and a strap has no PC at all.
-# See docs/decisions/0009-hostless-node-identity.md.
+# See docs/decisions.md#adr-0009.
 #
 # Reached inside radiant/ now (the module, not this application, and two
 # directories up now that this application lives under apps/) - that move

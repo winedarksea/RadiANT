@@ -247,7 +247,7 @@ class AssertKconfigMustNotBeSet(ActionHarness):
         self.assertEqual(rc, 0, out)
         self.assertIn(
             "accepted: CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS=y", out)
-        self.assertIn("0027-matter-test-credentials", out)
+        self.assertIn("decisions.md#adr-0027", out)
         # The other three were checked against a value, not passed as absent.
         self.assertIn("ok: CONFIG_ANT_DONGLE_BENCH_THREAD_CREDENTIALS=n", out)
         self.assertIn("ok: CONFIG_OPENTHREAD_MANUAL_START=y", out)

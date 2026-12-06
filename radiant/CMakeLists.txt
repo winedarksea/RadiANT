@@ -133,7 +133,7 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_RNG_ENTROPY src/radiant_sec_rng_
 # CONFIG_RADIANT_SEC's `if` block in Kconfig. A file, not a directory: this
 # lives beside the other radiant sources rather than under src/profiles/,
 # because it names no page and no field and therefore has nothing to do with
-# the profile boundary docs/decisions/0002 draws. What a compat page MEANS is
+# the profile boundary docs/decisions.md#adr-0002 draws. What a compat page MEANS is
 # src/profiles/'s business; this authenticates bytes.
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_COMPAT src/radiant_sec_compat.c)
 

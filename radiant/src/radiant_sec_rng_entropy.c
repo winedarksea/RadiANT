@@ -2,8 +2,8 @@
 /*
  * radiant_sec_rng_entropy.c - radiant_sec_rng() over Zephyr's entropy driver.
  *
- * Per docs/decisions/0009-hostless-node-identity.md (the caps.has_rng seam)
- * and docs/decisions/0020-k-dev-is-generated-on-first-boot.md (its first
+ * Per docs/decisions.md#adr-0009 (the caps.has_rng seam)
+ * and docs/decisions.md#adr-0020 (its first
  * caller): the node applications draw K_dev from this once, at first boot.
  *
  * The second backend behind the seam, beside radiant_sec_rng_psa.c, and the

@@ -8,7 +8,7 @@
  * docs/evidence/spike-b-results.md (supersedes part 1 on the control byte; the
  * six-field model below), with public nRF52840/nRF54L15 product
  * specifications behind the reasoning about why the two configurations
- * differ. See docs/decisions/0002-clean-room-policy.md.
+ * differ. See docs/decisions.md#adr-0002.
  *
  * The layer with no radio in it: given a channel ID and payload, what goes
  * on the air; given what came off the air, what channel ID and payload that

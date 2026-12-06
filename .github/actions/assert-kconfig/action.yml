@@ -88,7 +88,7 @@ inputs:
       CHIP choices that cause it (CONFIG_CHIP_FACTORY_DATA_NONE=y, or factory
       data generated from CONFIG_CHIP_FACTORY_DATA_USE_DEFAULT_CERTS=y). That is a
       deliberate owner decision for the hobby release,
-      docs/decisions/0027-matter-test-credentials.md, so a row has to opt in
+      docs/decisions.md#adr-0027, so a row has to opt in
       by name. Without it the image is refused.
     required: false
     default: "false"
@@ -298,7 +298,7 @@ runs:
                   "${sym}" == CONFIG_CHIP_FACTORY_DATA_NONE ||
                   "${sym}" == CONFIG_CHIP_FACTORY_DATA_USE_DEFAULT_CERTS ) &&
                 "${ACCEPT_TEST_MATTER}" == "true" ]]; then
-            echo "accepted: ${sym}=${have} - test DAC and default passcode, opted in with accept-test-matter-credentials (docs/decisions/0027-matter-test-credentials.md)"
+            echo "accepted: ${sym}=${have} - test DAC and default passcode, opted in with accept-test-matter-credentials (docs/decisions.md#adr-0027)"
             continue
           fi
           echo "::error::${cfg} must not have ${sym} ${op} ${val}, and it has ${sym}=${have}"

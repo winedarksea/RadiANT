@@ -39,7 +39,7 @@ permissions:
 
 # NO SECRET IS USED ANYWHERE IN THIS FILE, and that is new. Until the
 # 2026-08-20 switchover in
-# docs/decisions/0001-backend-selection-and-release-default.md, every release
+# docs/decisions.md#adr-0001, every release
 # artifact was cut by a `build-sdk-ant` job gated on SDK_ANT_CHECKOUT_TOKEN,
 # because the shipping radio was Nordic's proprietary libant.a. It is now the
 # clean-room radiant stack, so this whole lane - including the jobs that
@@ -459,7 +459,7 @@ jobs:
       #
       # These steps moved here from the deleted `build-sdk-ant` job when the
       # release default switched to the clean-room backend
-      # (docs/decisions/0001, 2026-08-20). They are unchanged from that job
+      # (docs/decisions.md#adr-0001, 2026-08-20). They are unchanged from that job
       # apart from being gated on `env.ARTIFACT` instead of on a secret.
       #
       # An image linked for one address and written to another installs cleanly
@@ -1096,7 +1096,7 @@ jobs:
             # The test DAC and default passcode 20202021 are accepted ON
             # PURPOSE for the hobby release: there is no console to show a
             # per-device code, and the window opens only while the fabric table
-            # is empty. docs/decisions/0027-matter-test-credentials.md records
+            # is empty. docs/decisions.md#adr-0027 records
             # why and what would change it. Without this line the release check
             # refuses the image.
             accept_test_matter_credentials: "true"
@@ -3478,7 +3478,7 @@ jobs:
           fi
 
       # The other design property that is only true until somebody adds one
-      # convenient special case. docs/decisions/0008 and the plan's
+      # convenient special case. docs/decisions.md#adr-0008 and the plan's
       # architecture section both say it in the same words:
       # radiant_sec_compat.c CONTAINS NO PAGE NUMBER AND NO FIELD NAME. It
       # authenticates bytes. That is what makes it testable against synthetic
