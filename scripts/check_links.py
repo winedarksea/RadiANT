@@ -144,7 +144,9 @@ LINE_ANCHOR = re.compile(r"L\d+(-L\d+)?")
 ATX_HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
 ATX_CLOSING = re.compile(r"(?:^|[ \t]+)#+[ \t]*$")
 SETEXT_UNDERLINE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
-FENCE_OPEN = re.compile(r"^[ \t]*(`{3,}|~{3,})(.*)$")
+FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+BLOCK_COMMENT = re.compile(r"^ {0,3}<!--")
+LIST_MARKER = re.compile(r"^( {0,3})([-+*]|\d{1,9}[.)])( +|$)")
 THEMATIC_BREAK = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 # A paragraph starting like this is some other block, so an `===` / `---`
 # under it does not make it a setext heading.
@@ -304,60 +306,162 @@ class Slugger:
         return result
 
 
-def _strip_comments(text: str, in_comment: bool) -> tuple[str, bool]:
-    """Remove HTML comment text from one line; carry an open comment over."""
-    if in_comment:
-        end = text.find("-->")
-        if end < 0:
-            return "", True
-        text = text[end + 3:]
-    masked = mask_code(text)
+def _quote_split(line: str) -> tuple[int, str]:
+    """(block-quote depth, the line with its `>` markers removed)."""
+    depth = 0
+    while (m := QUOTE_MARKER.match(line)):
+        depth += 1
+        line = line[m.end():]
+    return depth, line
+
+
+def _ends_paragraph(depth: int, line: str, para_depth: int) -> bool:
+    """Does `line` (quote depth `depth`) end a paragraph at `para_depth`?
+
+    A blank line does, and so does a line that starts a new block: an ATX
+    heading, a fence, a thematic break or setext underline, a list item that
+    can interrupt, a deeper block quote, or a block-level comment.
+    """
+    return (not line.strip() or depth > para_depth
+            or bool(INTERRUPTS.match(line) or FENCE_OPEN.match(line)
+                    or THEMATIC_BREAK.match(line)
+                    or SETEXT_UNDERLINE.match(line)
+                    or BLOCK_COMMENT.match(line)))
+
+
+def _inline_comments(content: str, lines: list[str], i: int,
+                     depth: int) -> tuple[str, int]:
+    """Remove the inline HTML comments from `content`, line `i` (at `depth`).
+
+    An inline `<!--` is a comment only if a `-->` closes it within the same
+    paragraph; otherwise it is literal text. Returns the content and, for a
+    comment that a later line of the paragraph closes, that line's index
+    (else -1); the rest of this line is the comment's.
+    """
+    masked = mask_code(content)
     pos = 0
     while (start := masked.find("<!--", pos)) >= 0:
         end = masked.find("-->", start + 4)
-        if end < 0:
-            return text[:start], True
-        text = text[:start] + text[end + 3:]
-        masked = masked[:start] + masked[end + 3:]
-        pos = start
-    return text, False
+        if end >= 0:
+            content = content[:start] + content[end + 3:]
+            masked = masked[:start] + masked[end + 3:]
+            pos = start
+            continue
+        for k in range(i + 1, len(lines)):
+            if _ends_paragraph(*_quote_split(lines[k]), depth):
+                break                       # the paragraph ended unclosed
+            if "-->" in lines[k]:
+                return content[:start], k
+        pos = start + 4                     # literal text
+    return content, -1
 
 
 def blocks(lines: list[str]):
     """One (quote depth, content) pair per line of `lines`, in order.
 
-    Content is the line with its block-quote markers (`>`, nested) removed,
-    and is "" for fenced code (fences included) and for HTML comment text:
-    neither renders, so neither holds a heading, an anchor or a link. A
-    blanked line still ends the paragraph before it. A closing fence is the
-    opening character, at least as many of it, and nothing else; an unclosed
-    fence runs to the end of its block quote or of the document.
+    Content is the line with its container prefixes removed - block-quote
+    markers (`>`, nested) and a list item's continuation indent - and is ""
+    where nothing renders as markdown: fenced code (fences included),
+    indented code, and HTML comments. None of them holds a heading, an anchor
+    or a link. A blanked line still ends the paragraph before it. Tabs are
+    expanded (4-column stops) in the leading indent only.
+
+    CommonMark's rules, as far as they matter here: a fence (at most 3 spaces
+    in) runs to its closer, the end of the enclosing quote, or the end of the
+    document; a block-level `<!--` (at most 3 spaces in) makes its lines HTML
+    up to the line holding `-->`, or to the end of the document; an inline
+    `<!--` ends with its paragraph (see _ends_paragraph), and is literal text
+    if the paragraph does not close it; a line indented 4 or more past its
+    container that does not continue a paragraph is indented code, where no
+    fence or comment starts.
+
+    Known approximations: `<!-->` (an empty comment) is read as an opener; a
+    code span is recognised within one line only; a fence opened on the list
+    marker's own line (`- ```md`) is not recognised; a line indented 4 or
+    more just after a setext underline or thematic break is read as text, not
+    indented code; the list continuation indent is that of the last list
+    item and is dropped only by a blank line followed by an outdented line,
+    so it can outlive its list; nested containers inside list items are not
+    modelled beyond that indent.
     """
-    fence: tuple[str, int, int] | None = None
-    in_comment = False
-    for line in lines:
-        depth, content = 0, line
-        while (m := QUOTE_MARKER.match(content)):
-            depth += 1
-            content = content[m.end():]
+    fence: tuple[str, int, int] | None = None   # char, length, quote depth
+    in_block_comment = False
+    inline_until = -1           # line that closes an open inline comment
+    list_indent = 0             # continuation indent of the open list item
+    prev_blank = True
+    prev_text = False           # the previous line can be continued
+    for i, line in enumerate(lines):
+        depth, content = _quote_split(line)
+        # Tabs count as 4 columns in the indent only; heading text keeps its
+        # tabs (the slug deletes them).
+        lead = len(content) - len(content.lstrip(" \t"))
+        content = content[:lead].expandtabs(4) + content[lead:]
         if fence is not None:
             char, length, fence_depth = fence
             if depth >= fence_depth:
                 stripped = content.strip()
                 if len(stripped) >= length and set(stripped) == {char}:
                     fence = None
+                prev_blank, prev_text = False, False
                 yield depth, ""
                 continue
             fence = None                    # the enclosing quote ended
-        if not in_comment:
-            m = FENCE_OPEN.match(content)
-            # A backtick fence's info string may not contain a backtick:
-            # that line is an inline code span, not a fence.
-            if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
-                fence = (m.group(1)[0], len(m.group(1)), depth)
-                yield depth, ""
-                continue
-        content, in_comment = _strip_comments(content, in_comment)
+        if in_block_comment:
+            if "-->" in content:
+                in_block_comment = False
+            prev_blank, prev_text = False, False
+            yield depth, ""
+            continue
+        if i < inline_until:
+            yield depth, ""
+            continue
+        if i == inline_until:
+            content = content[content.find("-->") + 3:]
+            content, inline_until = _inline_comments(content, lines, i, depth)
+            prev_blank, prev_text = False, True
+            yield depth, content
+            continue
+        if not content.strip():
+            prev_blank, prev_text = True, False
+            yield depth, ""
+            continue
+
+        # List items: lines indented to the item's content are inside it.
+        indent = len(content) - len(content.lstrip(" "))
+        base = 0
+        if list_indent and indent >= list_indent:
+            base = list_indent
+            content = content[base:]
+            indent -= base
+        elif list_indent and prev_blank:
+            list_indent = 0                 # a blank line, then outdented
+        if indent >= 4 and not prev_text:
+            prev_blank, prev_text = False, False
+            yield depth, ""                 # indented code
+            continue
+        lm = LIST_MARKER.match(content)
+        if lm:
+            gap = len(lm.group(3))
+            if gap == 0 or gap > 4:
+                gap = 1
+            list_indent = base + len(lm.group(1)) + len(lm.group(2)) + gap
+
+        m = FENCE_OPEN.match(content)
+        # A backtick fence's info string may not contain a backtick: that
+        # line is an inline code span, not a fence.
+        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            fence = (m.group(1)[0], len(m.group(1)), depth)
+            prev_blank, prev_text = False, False
+            yield depth, ""
+            continue
+        if BLOCK_COMMENT.match(content):
+            # An HTML block: the whole line is HTML, whatever follows `-->`.
+            in_block_comment = "-->" not in content[content.find("<!--") + 4:]
+            prev_blank, prev_text = False, False
+            yield depth, ""
+            continue
+        content, inline_until = _inline_comments(content, lines, i, depth)
+        prev_blank, prev_text = False, not ATX_HEADING.match(content)
         yield depth, content
 
 
