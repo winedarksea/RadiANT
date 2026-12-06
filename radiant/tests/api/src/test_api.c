@@ -9714,6 +9714,9 @@ ZTEST(api, test_a_closing_channel_with_a_lost_terminal_is_still_recovered)
 	radiant_time_t               deadline;
 	uint64_t                     until = 0u;
 	const uint32_t               stale = radiant_sched_stats_get()->armed_stale;
+	const struct radiant_api_stats *st = radiant_api_stats_get();
+	uint32_t                        ticks;
+	uint32_t                        events;
 
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
 		      radiant_ant_network_address_set(0u, ant_plus_key));
@@ -9744,15 +9747,27 @@ ZTEST(api, test_a_closing_channel_with_a_lost_terminal_is_still_recovered)
 	zassert_equal(RADIANT_ANT_TEST_WAIT_TICK, api_settled_wait(&until),
 		      "a CLOSING channel took the thread off the tick");
 
-	/* The chunk's end passes and its terminal does not come. */
+	/* The chunk's end passes and its terminal does not come. Nothing rings:
+	 * the tick that api_settled_wait()'s pass chose must run out by itself
+	 * (the kernel clock runs while the radio clock stands still). */
 	fake_radio_advance_to(w->t_close + RADIANT_SCHED_ARMED_STALE_US + 1000u);
 	zassert_equal(RADIANT_CH_STATE_CLOSING, radiant_channel_state_get(CH),
 		      "setup: the withheld terminal arrived anyway");
-	api_housekeep_passes();
+	ticks = st->wakes_tick;
+	events = st->wakes_event;
+	/* Half a tick, so the kernel's tick granularity (api_settled_wait()'s
+	 * 1 ms sleep rounds up to one) cannot carry it to the tick itself. */
+	k_sleep(K_MSEC(RADIANT_API_HOUSEKEEP_MS / 2u));
+	zassert_equal(stale, radiant_sched_stats_get()->armed_stale,
+		      "setup: a pass ran before the tick was due");
+	zassert_equal(ticks, st->wakes_tick, "setup: the tick ran early");
+	zassert_equal(events, st->wakes_event, "setup: the doorbell rang");
+	k_sleep(K_MSEC(RADIANT_API_HOUSEKEEP_MS));
 	drain();
 
+	zassert_true(st->wakes_tick > ticks, "no tick ran out");
 	zassert_equal(stale + 1u, radiant_sched_stats_get()->armed_stale,
-		      "the lost terminal was not reclaimed");
+		      "the tick did not reclaim the lost terminal");
 	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_CHANNEL_CLOSED),
 		      "the CLOSING channel never closed");
 
@@ -9763,28 +9778,42 @@ ZTEST(api, test_a_closing_channel_with_a_lost_terminal_is_still_recovered)
 }
 
 /* The scheduler's half of the same rule: a request it holds unarmed after a
- * refused arm (EBUSY) is retried only by a pass, so the thread ticks. */
+ * refused arm (EBUSY) is retried only by a pass, so the thread ticks, and the
+ * tick running out - no doorbell - is what arms it. */
 ZTEST(api, test_a_refused_arm_keeps_the_thread_on_the_tick_until_it_arms)
 {
-	uint64_t until = 0u;
+	const struct radiant_api_stats *st = radiant_api_stats_get();
+	uint64_t                        until = 0u;
+	uint32_t                        ticks;
+	uint32_t                        events;
 
 	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
 	(void)run_one_quiet_period();
-	fake_radio_force_next_arm(RADIANT_RADIO_EBUSY);
+	/* Refused however many passes run before the tick: the write's own and
+	 * the one its doorbell makes. */
+	fake_radio_force_arm_repeat(RADIANT_RADIO_EBUSY, UINT32_MAX);
 	host_writes_broadcast();
 	zassert_true(radiant_sched_pending(CH), "setup: the slot was not kept");
 	zassert_equal(0u, radiant_sched_recheck_at(),
 		      "setup: the refused request was armed anyway");
-	zassert_true(radiant_ant_test_wait(&until) == RADIANT_ANT_TEST_WAIT_TICK ||
-			     until <= radiant_radio_now() +
-					      (uint64_t)RADIANT_API_HOUSEKEEP_MS *
-						      1000u,
-		     "the broadcast write left a refused slot to the idle wait");
+	/* A pass run now, with the request still refused, chooses the tick. */
+	zassert_equal(RADIANT_ANT_TEST_WAIT_TICK, api_settled_wait(&until),
+		      "a refused slot took the thread off the tick");
+	zassert_equal(0u, radiant_sched_recheck_at(),
+		      "setup: the kicked pass armed the refused request");
 
-	/* The tick's pass arms it. */
-	(void)api_settled_wait(&until);
+	/* The radio stops refusing, and nothing rings: only the tick can
+	 * retry it. The radio clock stands still; the kernel's runs. */
+	fake_radio_force_arm_repeat(RADIANT_RADIO_OK_RC, 0u);
+	ticks = st->wakes_tick;
+	events = st->wakes_event;
+	k_sleep(K_MSEC(RADIANT_API_HOUSEKEEP_MS + 10u));
+	zassert_true(st->wakes_tick > ticks, "no tick ran out in %u ms",
+		     (unsigned int)(RADIANT_API_HOUSEKEEP_MS + 10u));
+	zassert_equal(events, st->wakes_event,
+		      "setup: a doorbell, not the tick, made the pass");
 	zassert_not_equal(0u, radiant_sched_recheck_at(),
-			  "the kept request was never retried");
+			  "the tick's pass did not retry the kept request");
 	zassert_equal(RADIANT_ANT_TEST_WAIT_DEADLINE, radiant_ant_test_wait(&until),
 		      "an armed master did not return the thread to its deadline");
 	(void)run_one_master_slot();
