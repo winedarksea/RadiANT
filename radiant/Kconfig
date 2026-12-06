@@ -514,7 +514,8 @@ config RADIANT_NRF54L_MPSL_CONSTLAT_HOLD
 	  it before each event its scheduler dispatches and releases it after
 	  (it may skip the release between back-to-back events). MPSL's
 	  timeslots, where all of this backend's radio work runs, get that
-	  acquire: on the bench (2026-11-18, docs/bench-runbook.md) CONSTLAT
+	  acquire: on the bench (2026-11-18,
+	  docs/evidence/bench/2026-11-18-power-gates.md) CONSTLAT
 	  was on in 90 % of samples during a scan with 89 % RX duty, and
 	  MPSL held a reference in every such sample.
 

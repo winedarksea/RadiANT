@@ -5063,7 +5063,7 @@ PROFILES = {
     # The treadmill's two masters, run side by side on one radio by
     # apps/treadmill. Separate channels, separate periods - a bench run that
     # wants both needs two --profile arguments. 8192 and 8134 (~4.00 Hz and
-    # ~4.03 Hz) BEAT against each other with a ~32 s period: the contention
+    # ~4.03 Hz) BEAT against each other with a ~35 s period: the contention
     # case docs/treadmill-reference-design.md's bench procedure measures, and
     # the reason CONFIG_TREADMILL_ANT_BOTH can be turned off.
     "fec-treadmill": {
