@@ -3,7 +3,7 @@
  * safe_nrf52.c - the Pro Micro safety net for the provenance self-test. The
  * board has no button, so every failure has to end in the UF2 bootloader,
  * never in a hung or boot-looping image. Ported from the phase 0 spike
- * (radiant/spike/prov_crypto/src/spike_safe_nrf52.c on wip/prov-spike).
+ * (`prov_crypto/src/spike_safe_nrf52.c` in tag `archive/prov-spike`).
  *
  * Provenance: nRF52840 Product Specification (POWER.RESETREAS, GPREGRET; the
  * WDT, which only a reset other than a soft reset stops); the Adafruit nRF52

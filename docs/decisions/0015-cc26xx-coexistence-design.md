@@ -234,11 +234,11 @@ or not anyone answers it - but the neighbour's own survival across a preemption,
 which is the entire reason the fork exists, cannot be observed here. A run
 reporting only an ANT loss figure has measured half of what the arm is for.
 
-Still unwritten, and deliberately: the `radiant/spike/ti_coex` measurement
-rig the original plan calls for. It needs the same peer.
+Still unwritten, and deliberately: the ti_coex measurement rig the original
+plan calls for, which was never built. It needs the same peer.
 
 **R1 is FALSIFIED - the multi-protocol patch does not degrade this PHY.**
-`radiant/spike/ti_phy` was built twice (a `SPIKE_TI_PHY_MULTI_PATCH`
+`archive/spikes/ti_phy` was built twice (a `SPIKE_TI_PHY_MULTI_PATCH`
 CMake option added for this, off by default - see the spike's own
 CMakeLists.txt) and run back to back against the same paced transmitter
 (`tools/ant_sim.py` on an nRF54L15 DK, device 14871, 4.0049 Hz):

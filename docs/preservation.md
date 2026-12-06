@@ -73,6 +73,7 @@ Current usage:
 | `archive/captures/` | `.antcap` radio captures, `.antser` serial traces, coex logs, 52 files | ~2.33 MB |
 | `archive/benchmarks/` (top level) | A/B baselines, schema, conformance JSON, 5 files | ~200 KB |
 | `archive/benchmarks/YYYY-MM-DD-*/` | dated session folders: READMEs, scripts, rigs, summaries, 566 files | ~3.30 MB |
+| `archive/spikes/` | research spike applications and host scripts moved from `radiant/spike/` (41 files; `du -sh` 520K) | ~0.40 MB |
 | `archive/review-2026-10-31-timing/` | one review note | ~25 KB |
 
 `archive/` totals ~7.93 MB (2026-12-01, committed blob sizes) against the

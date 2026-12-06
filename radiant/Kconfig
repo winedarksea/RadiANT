@@ -578,7 +578,7 @@ config RADIANT_SWI_IRQ_PRIO
 # reservation, and it is a different quantity from grant latency, which is what
 # the original 2500 was derived from.
 #
-# Grant latency (~1695 us, measured in radiant/spike/mpsl_arb) is how long MPSL
+# Grant latency (~1695 us, measured in archive/spikes/mpsl_arb) is how long MPSL
 # takes to START a timeslot it has already decided to give. The placement lead
 # is how much notice the SCHEDULER needs to fit a fixed-instant slot in beside
 # another client that is already using the radio - beside an 802.15.4 driver in

@@ -7,7 +7,7 @@ the radio TIMER to the low-frequency counter: an LF compare starts the TIMER
 This spike checks the hardware facts that design depends on, on the two boards
 Track B targets first. Gate G0 is **PASS** (verdict at the end).
 
-The code is `radiant/spike/lp_clock/`, a standalone Zephyr app that does not
+The code is `archive/spikes/lp_clock/`, a standalone Zephyr app that does not
 link radiant. It drives the same peripherals the backend does: RADIO, the
 `radiant,radio-timer` TIMER (TIMER20 on the L15 DK, TIMER4 on the Pro Micro),
 the backend's five (D)PPI connections through `nrfx_gppi_conn_alloc()`, and

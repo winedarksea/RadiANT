@@ -10,8 +10,8 @@
  * PSA_ALG_HKDF, psa_hash_compute, psa_generate_random); FIPS 186-5 and
  * SEC 1 v2 (P-256, the uncompressed point 0x04 || X || Y, compression);
  * RFC 6979 (deterministic ECDSA); RFC 5869 (HKDF). Ported from the phase 0
- * spike's PSA module (radiant/spike/prov_crypto/src/spike_psa.c on branch
- * wip/prov-spike), not merged from it.
+ * spike's PSA module (`prov_crypto/src/spike_psa.c` in tag
+ * `archive/prov-spike`), not merged from it.
  *
  * The only file in radiant besides src/radiant_sec_rng_psa.c that includes
  * <psa/crypto.h>. Every key is volatile: the device key is persisted by the

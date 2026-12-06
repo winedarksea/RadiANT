@@ -275,7 +275,7 @@ and answering `MESG_VERSION` with `BOK02.01.00`) and used as the stock receiver.
 
 ### The rig, and the control that makes it mean anything
 
-`radiant/spike/x1m_len/` on the nRF54L15 DK transmits **two** frames,
+`archive/spikes/x1m_len/` on the nRF54L15 DK transmits **two** frames,
 alternating, on the same radio at the same power, each at 4 Hz — both device
 type `0x60`, both 1 M GFSK, both ordinary five-byte tracking geometry, both
 `RADIANT_LEN_FIXED`, differing **only in body length**:
@@ -539,7 +539,7 @@ rather than letting the two be confused.
 
 **`apply_format()` in `radiant_radio_nrf.c` does not apply the nRF52840's
 errata 191 workaround**, on either PHY path. Found 2026-08-11 while building
-the ladder instrument (`radiant/spike/phy_ladder/`), by comparison with
+the ladder instrument (`archive/spikes/phy_ladder/`), by comparison with
 Nordic's own open-source Zephyr Bluetooth controller, which writes a documented
 register at `0x40001740` on every mode change into and out of the coded PHY
 (`radio_nrf52840.h`, `hal_radio_phy_mode_get()`). Public erratum, public

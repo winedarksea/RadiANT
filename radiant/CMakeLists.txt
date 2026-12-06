@@ -425,7 +425,7 @@ if(CONFIG_RADIANT_BACKEND_NULL)
   endif()
 elseif(CONFIG_RADIANT_BACKEND_CC26XX)
   # The second vendor. Written against include/radiant/radiant_radio_hal.h
-  # and the measurements in radiant/spike/ti_phy, and against nothing else
+  # and the measurements in archive/spikes/ti_phy, and against nothing else
   # - radiant_radio_nrf.c is expressly NOT a template for it, because most of
   # that file is register arithmetic for a peripheral this part does not have.
   #
@@ -437,7 +437,7 @@ elseif(CONFIG_RADIANT_BACKEND_CC26XX)
     message(FATAL_ERROR
       "radiant: the cc26xx backend was selected but "
       "src/radiant_radio_cc26xx.c does not exist. It is written in P2 of the "
-      "TI port, after the PHY spike in spike/ti_phy has received a real ANT+ "
+      "TI port, after the PHY spike in archive/spikes/ti_phy has received a real ANT+ "
       "frame. Build -DRADIANT_BACKEND=null until then: that image enumerates, "
       "answers every host command and runs every state machine, which is the "
       "whole port minus the radio.")
@@ -445,7 +445,7 @@ elseif(CONFIG_RADIANT_BACKEND_CC26XX)
   zephyr_library_sources(src/radiant_radio_cc26xx.c)
 
   # ── Three things hal_ti and the SoC layer will not do for a non-in-tree
-  #    radio driver. All three were found by spike/ti_phy; the first two are
+  #    radio driver. All three were found by archive/spikes/ti_phy; the first two are
   #    link errors and the third is a branch to address zero at run time.
   if(DEFINED ZEPHYR_HAL_TI_MODULE_DIR)
     set(RADIANT_HAL_TI_DIR "${ZEPHYR_HAL_TI_MODULE_DIR}")

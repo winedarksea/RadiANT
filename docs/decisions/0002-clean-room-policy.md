@@ -222,7 +222,7 @@ sources in ADR 0002" is a non-answer. Useful examples:
 
 ```
  * Provenance: nRF52840 Product Specification v1.8 §6.20 (RADIO); register
- *   values measured in radiant/spike/rx_raw and recorded in
+ *   values measured in archive/spikes/rx_raw and recorded in
  *   docs/ant-radio-link.md. No sdk-ant source consulted.
 ```
 
