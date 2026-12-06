@@ -8,7 +8,7 @@ used an external controller and a live ANT+ strap.
 
 nRF54L15 DK, NCS v3.4.0, Matter arm (`thread.conf;matter.conf`,
 `-DANT_RADIO=core -DRADIANT_BACKEND=nrf -DSB_EXTRA_CONF_FILE=matter_sysbuild.conf`).
-The coexistence fixes in `docs/p4-coexistence-bugs.md` are what made these
+The coexistence fixes in `docs/evidence/p4-coexistence-bugs.md` are what made these
 captures possible - before them the Matter arm could not stay up long enough to
 run a 200+ second bench script.
 
@@ -115,7 +115,7 @@ gate: acq=1201 in_grant=345/345 placed=1202 granted=1201 blocked=0 cancel=0 eaga
 ```
 
 **Verdict: PASS.** `blocked=0`, `bad` all zero and the `den` block all zero
-throughout - the fault-free shape `docs/p4-coexistence-bugs.md` records.
+throughout - the fault-free shape `docs/evidence/p4-coexistence-bugs.md` records.
 `CONFIG_BT=y` has not reopened the arbitration problem.
 
 ## Item 3 - occupancy end-to-end (heart rate)

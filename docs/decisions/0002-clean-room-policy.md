@@ -41,7 +41,7 @@ genuinely public:
   the complete on-air frame: preamble, the `A6 C5` ANT+ network address, device
   number, device type, transmission type, a control byte (rtl_433 calls it a
   length; Spike B part 2 measured that it is not — see
-  `docs/spike-b-results.md`), 8-byte payload, and
+  `docs/evidence/spike-b-results.md`), 8-byte payload, and
   CRC-16/CCITT-FALSE (`0x1021`, init `0xFFFF`) over the 17 bytes after the
   preamble, with no whitening.
 - **Our own hardware transmits.** Anything observable off the air from a device
@@ -222,7 +222,7 @@ sources in ADR 0002" is a non-answer. Useful examples:
 
 ```
  * Provenance: nRF52840 Product Specification v1.8 §6.20 (RADIO); register
- *   values measured in radiant/spike/rx_raw and recorded in
+ *   values measured in archive/spikes/rx_raw and recorded in
  *   docs/ant-radio-link.md. No sdk-ant source consulted.
 ```
 

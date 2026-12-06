@@ -470,7 +470,7 @@ void radiant_event_wakeup(void)
 	 * every irq_lock(). Giving the semaphore there wakes a thread whose timeout is
 	 * pending, and the kernel's timeout list is then touched from a context that
 	 * cannot hold its lock (bus faults, reboot loops). Pending the SWI defers the
-	 * give. See docs/p4-coexistence-bugs.md.
+	 * give. See docs/evidence/p4-coexistence-bugs.md.
 	 */
 	radiant_swi_pend(RADIANT_SWI_EVENT_WAKEUP);
 #else

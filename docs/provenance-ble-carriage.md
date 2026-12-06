@@ -137,7 +137,7 @@ events. The 80-byte open needs two writes. The open and close times are
 dominated by the coexistence interval and fall near whole seconds. The
 earlier ANT sitting on the same trainer held the certificate after 28.5 s,
 opened the session 40.0 s after the request, and verified the close 37.2 s
-after the finish. [ANT bench results](provenance-bench-results-20261201.md#appssmart_trainer-serving-fe-c-carriage)
+after the finish. [ANT bench results](evidence/provenance-bench-results-20261201.md#appssmart_trainer-serving-fe-c-carriage)
 
 All three runs passed with the same session outcome. The certificate chain
 and statement verified, with only the demo chain's development reasons. Each

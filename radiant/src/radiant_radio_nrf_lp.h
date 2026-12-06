@@ -45,7 +45,7 @@
  * turns out to be. radiant/tests/lp_clock's drift simulation models HFINT
  * and shows both outcomes.
  *
- * THE ANCHOR SOURCE (spike B1, docs/spike-lp-clock-results.md). Anchor ONLY
+ * THE ANCHOR SOURCE (spike B1, docs/evidence/spike-lp-clock-results.md). Anchor ONLY
  * with an LF COMPARE event driving the TIMER: START on a wake, a fork to
  * CAPTURE[5] on a release (and on a re-anchor). Compare events are exact
  * while the CPU sleeps: {-1, 0} us on the nRF54L15, -1.125..+0.875 us on the

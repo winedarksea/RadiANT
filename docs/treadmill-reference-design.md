@@ -1342,7 +1342,7 @@ biometric data about a person.
   bench run, and a pass on that suite must not be read as covering it.
 - **Memory: measured, and it is fine.** §7.3 has the table. The heaviest
   configuration is 247 kB flash and 68.5 kB RAM on an nRF54L15 — 17 % and 36 %.
-  The concern was real (the `radiant/spike/mpsl_arb` spike measured the BLE
+  The concern was real (the `archive/spikes/mpsl_arb` spike measured the BLE
   second stack at +78.7 kB flash / +16.0 kB RAM before two hand-written GATT
   services, SMP and a bonding store were added on top) and the answer came out
   comfortable. `docs/radiant-bridge.md` §11 still rates nRF52840 as "very
@@ -1359,7 +1359,7 @@ biometric data about a person.
   point and not over FE-C. `treadmill_ble_grade_provider_register()` is a named
   seam with nothing behind it; implementing the protocol would need its own ADR
   in the shape of [ADR 0002](decisions/0002-clean-room-policy.md), which is the
-  same ruling `docs/ble-running-dynamics-notes.md` already carries for the
+  same ruling `docs/evidence/notes/ble-running-dynamics-notes.md` already carries for the
   Garmin BLE path.
 - **No procedure timeout on the FTMS control point.** FTMS v1.0 §4.16.4 is
   titled "Procedure Timeout" and gives none. The commonly-assumed 30 s is not in

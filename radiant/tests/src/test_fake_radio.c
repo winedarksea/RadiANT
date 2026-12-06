@@ -3,7 +3,7 @@
  *
  * Provenance: original clean-room work. Written against
  * radiant/include/radiant/radiant_radio_hal.h, radiant/tests/fake_radio.h and the
- * measurements in docs/spike-a-results.md. Nothing here derives from sdk-ant,
+ * measurements in docs/evidence/spike-a-results.md. Nothing here derives from sdk-ant,
  * from libant.a, or from any ANT+ device profile document.
  *
  * Tests for the mock radio. fake_radio.c is the only backend six of the
@@ -36,7 +36,7 @@
  */
 
 /* CRC-16/CCITT-FALSE covering the on-air address, per docs/ant-radio-link.md
- * and confirmed on 2,164 real frames (docs/spike-a-results.md). The HAL
+ * and confirmed on 2,164 real frames (docs/evidence/spike-a-results.md). The HAL
  * requires a well-formed crc block on every arm call; a macro rather than a
  * const object because a static initialiser needs a constant expression. */
 #define RADIANT_CRC_CCITT_FALSE                                                    \
@@ -56,7 +56,7 @@
  * mode some other format will need), borrowing ANT's 5-byte address/10-byte
  * body sizes for convenience and declaring a length at body[1] that ANT does
  * not have. Byte 3 of an ANT body is actually a 6-field CONTROL byte
- * (docs/spike-b-results.md); a backend that mapped tracking onto
+ * (docs/evidence/spike-b-results.md); a backend that mapped tracking onto
  * RADIANT_LEN_FROM_BODY (nRF PCNF0.LFLEN=8) would read an acknowledged
  * frame's 0xAA as LENGTH=170, overrun MAXLEN, and silently drop everything
  * but broadcasts - and no length field can parse this byte at all (0x0A's

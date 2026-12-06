@@ -17,7 +17,7 @@ through the unmodified core.
 
 The port is `radiant/src/radiant_radio_cc26xx.c`, on a
 LAUNCHXL-CC26X2R1. It was written against the HAL contract and against the
-measurements in `radiant/spike/ti_phy`, deliberately not against
+measurements in `archive/spikes/ti_phy`, deliberately not against
 `radiant_radio_nrf.c` — the two radios disagree about nearly everything that
 matters and a port-by-analogy would have inherited the wrong shape.
 

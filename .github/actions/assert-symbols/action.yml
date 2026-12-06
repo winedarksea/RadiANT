@@ -8,7 +8,7 @@
 # nothing calls is discarded after a completely successful compile, and no
 # symbol in any .config changes when that happens.
 #
-# This has already cost this project once. docs/matter-flash-spike.md reported
+# This has already cost this project once. docs/evidence/matter-flash-spike.md reported
 # radiant costing 596 bytes on top of a Matter template, which was read as a
 # headline "Matter and RadiANT fit" result; the 596 bytes were what was left
 # after --gc-sections threw the entire radiant archive away, because that

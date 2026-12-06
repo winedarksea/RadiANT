@@ -3,7 +3,7 @@
  *
  * Provenance: original clean-room work. Written against radiant_search.h,
  * radiant_frame.h, radiant_radio_hal.h, fake_radio.h and the measurements in
- * docs/spike-a-results.md and docs/spike-b-results.md. Nothing here derives
+ * docs/evidence/spike-a-results.md and docs/evidence/spike-b-results.md. Nothing here derives
  * from sdk-ant, libant.a, or any ANT+ device profile document.
  *
  * Tests for wildcard search. radiant_search.c is policy, not plumbing, so every
@@ -15,7 +15,7 @@
  *      exists.
  *   2. NOISE WITH A BAD CRC NEVER ACQUIRES - the single most important test
  *      here. Noise fires the 3-byte matcher ~1.4/s with eight filters armed
- *      (docs/spike-b-results.md, TX off), so ranking on match count would
+ *      (docs/evidence/spike-b-results.md, TX off), so ranking on match count would
  *      acquire a device number out of thermal noise within seconds.
  *   3. devnum_lo COMES FROM THE FILTER INDEX, proved by delivering a frame
  *      whose own low byte disagrees with the filter it arrived on and

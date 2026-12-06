@@ -13,7 +13,7 @@
   [0016](0016-merge-reach-is-the-arm-lead.md) (`min_arm_lead_us` is an
   exclusion radius, not slack)
 - **Related:** `review/2026-10-31-timing` (R1, C5-1, A14-1; unmerged and
-  unverified), review 2026-11-05 item 1, `docs/p4-coexistence-bugs.md` bug 26
+  unverified), review 2026-11-05 item 1, `docs/evidence/p4-coexistence-bugs.md` bug 26
   (where the 24 ms came from)
 
 > **Provenance.** Clean-room. Written from this project's source, its own bench
@@ -46,9 +46,9 @@ settles which one it is.
 
 **Rig** (no Feather). Master A was an nRF52840 dongle on `apps/dongle`, HR
 #2002. Master B was the nRF5340 DK net core on `apps/dongle` with the
-`promisc/appcore` companion, HR #5005; it transmits up to 8 dB weaker, which
-matters for loss but not for found or not found. Both masters ran at 8070
-counts on RF 57. The bridge under test was the nRF54L15 DK on
+`apps/dongle/nrf5340_appcore` companion, HR #5005; it transmits up to 8 dB
+weaker, which matters for loss but not for found or not found. Both masters ran
+at 8070 counts on RF 57. The bridge under test was the nRF54L15 DK on
 `apps/dongle_thread` `gate.conf` (MPSL, no Thread), with `.config` read back
 for `RADIANT_BACKEND_NRF=y` and `GATE_MPSL=y`. The host channels went over the
 ANT VCOM: ch0 pinned to #2002, ch1 wildcard HR, 60 s per trial.
@@ -408,10 +408,10 @@ any single period not at the same phase as the previous period's.
 
 ## Phase 0c facts (2026-11-10)
 
-Measured with `radiant/spike/mpsl_arb` (commands `a`, `b`, `c`, code at
+Measured with `archive/spikes/mpsl_arb` (commands `a`, `b`, `c`, code at
 `b1e76ad`) on the nRF54L15 DK, NCS v3.4.0. No radio is driven; the second
 stack is the spike's BLE advertiser (1.0-1.2 s). No Thread. Full report and
-logs: `docs/adr18-eval/phase-0c.md`, `phase-0c-raw-logs.md`. No MPSL assert,
+logs: `docs/evidence/adr18-eval/phase-0c.md`, `phase-0c-raw-logs.md`. No MPSL assert,
 OVERSTAYED or INVALID_RETURN in any run.
 
 **F1: one timeslot extended past 100 ms. PASS.**
