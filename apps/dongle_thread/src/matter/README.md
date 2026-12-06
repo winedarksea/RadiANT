@@ -300,9 +300,10 @@ exactly what drops it; here it is not even present to be enabled.
 provider does NOT drop `CONFIG_BT`. Matter's *commissioning* transport is BLE
 and arrives as a Kconfig `default` from connectedhomeip's `Kconfig.defaults`
 (see `matter.conf`'s long note, and trap 3 of the plan). Two different
-Bluetooths; only one of them is gone. `bridge_storage_manager.h` still
-`#include`s `<zephyr/bluetooth/addr.h>` for that reason and it still compiles,
-because `CONFIG_BT=y` in this arm whether anybody asked for it or not.
+Bluetooths; only one of them is gone. Nothing in this directory includes a
+Bluetooth header: upstream's `<zephyr/bluetooth/addr.h>` include in
+`bridge_storage_manager.h` served only the BLE provider's address storage and
+is not kept.
 
 **The simulated providers.** `src/simulated_providers/` — the shell-driven fake
 sensors upstream uses when there is no BLE. The ANT provider (package E4) is the
