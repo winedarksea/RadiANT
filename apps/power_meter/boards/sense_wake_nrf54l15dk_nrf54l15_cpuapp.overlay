@@ -5,7 +5,7 @@
  * Not applied automatically. Add it on top of the board overlay:
  *
  *   west build -b nrf54l15dk/nrf54l15/cpuapp apps/power_meter -- -DRADIANT_BACKEND=nrf \
- *       -DEXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf54l15dk_nrf54l15_cpuapp.overlay
+ *       -Dpower_meter_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf54l15dk_nrf54l15_cpuapp.overlay
  *
  * The same property as on the nRF52840: P1 is served by GPIOTE20 (gpio1's
  * gpiote-instance), which has a PORT event (no `no-port-event` in the SoC

@@ -125,9 +125,29 @@ config POWER_METER_BOOT_CRANK
 
 endchoice
 
+config POWER_METER_BATTERY
+	bool "battery preset: idle sleep, sw0 wake, HFXO released where it can be"
+	imply RADIANT_NRF_LOW_POWER
+	help
+	  The coin-cell build, set by lowpower.conf (which also turns the
+	  log, the console, the UART driver and the shell off). It changes
+	  three defaults: POWER_METER_IDLE_SLEEP_S to 120,
+	  POWER_METER_SIM_BUTTON on, and CONFIG_RADIANT_NRF_LOW_POWER
+	  (release the HFXO and stop the radio TIMER between slots) through
+	  an `imply`. The imply turns it on wherever its dependencies hold -
+	  the nRF54L15 and nRF52840 direct backends with the 32 kHz crystal -
+	  and leaves it off without a Kconfig error elsewhere (an RC or
+	  synthesised LF clock), as radiant/samples/hr_transmitter's
+	  HR_TX_RELEASE_HFXO does.
+
+	  Add boards/sense_wake_<board>.overlay with it, image-prefixed
+	  (-Dpower_meter_EXTRA_DTC_OVERLAY_FILE=...): without it sw0 holds a
+	  GPIOTE IN channel and its clock. See docs/battery-builds.md.
+
 config POWER_METER_IDLE_SLEEP_S
 	int "close the channel after this many seconds without motion (0 = never)"
 	range 0 3600
+	default 120 if POWER_METER_BATTERY
 	default 0
 	help
 	  For a battery build. The meter is idle while power is 0, or, in
@@ -147,21 +167,26 @@ config POWER_METER_IDLE_SLEEP_S
 	  once per revolution, so at a very low cadence the close can come
 	  up to one revolution late.
 
-	  0, the default, keeps the meter on air forever, as before.
+	  0, the default, keeps the meter on air forever, as before. 120
+	  with POWER_METER_BATTERY.
 
 config POWER_METER_SIM_BUTTON
 	bool "sw0 stops and resumes the simulated rider"
 	depends on GPIO
 	depends on $(dt_alias_enabled,sw0)
+	default y if POWER_METER_BATTERY
 	help
 	  Each press of the board's sw0 (Button 0 on the nRF54L15 and
 	  nRF52840 DKs) stops a moving rider (power and cadence 0, which
 	  starts the POWER_METER_IDLE_SLEEP_S count) or resumes it with the
 	  power and cadence it had (200 W at 90 rpm if it never moved), which
-	  wakes a sleeping meter. The battery build's only input.
+	  wakes a sleeping meter. The battery build's only input; on by
+	  default with POWER_METER_BATTERY.
 
 	  The interrupt is an edge on both transitions. For a battery build
-	  add boards/sense_wake_<board>.overlay (EXTRA_DTC_OVERLAY_FILE), which
+	  add boards/sense_wake_<board>.overlay
+	  (-Dpower_meter_EXTRA_DTC_OVERLAY_FILE=..., image-prefixed under
+	  sysbuild), which
 	  puts sw0 in its port's sense-edge-mask: the edge is then detected
 	  through the pin's SENSE and the GPIOTE PORT event instead of a
 	  GPIOTE IN channel, which keeps a high-frequency clock running for

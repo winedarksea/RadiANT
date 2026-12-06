@@ -23,3 +23,23 @@ tests:
       - nrf52840dk/nrf52840
     extra_args:
       - RADIANT_BACKEND=nrf
+
+  # The battery preset (docs/battery-builds.md): lowpower.conf plus the sw0
+  # sense overlay, image-scoped. scripts/build_all.ps1's pm_*_lp rows build
+  # the same and read back RADIANT_NRF_LOW_POWER, SERIAL/LOG/SHELL off and the
+  # sense mask; this entry only states the matrix for twister by hand.
+  power_meter.lowpower:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - power_meter_EXTRA_CONF_FILE=lowpower.conf
+      - power_meter_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf54l15dk_nrf54l15_cpuapp.overlay
+
+  power_meter.lowpower_nrf52840:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - power_meter_EXTRA_CONF_FILE=lowpower.conf
+      - power_meter_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf52840dk_nrf52840.overlay

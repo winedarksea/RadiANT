@@ -66,6 +66,7 @@ through the manifest.
 | `ble.conf;ble_suppress.conf` | …but ANT+ stops for the duration of a BLE connection |
 | `sensor_example.conf` | the seam's second implementation instead of the simulator |
 | `sensor_custom.conf` | no implementation of the seam at all — the integrator's starting point |
+| `lowpower.conf` (alone or after `ble.conf`) | the battery preset (`CONFIG_HRM_BATTERY`): no log, console or UART driver; off-body standby after 15 s without skin contact; the node tick at 500 ms instead of 100 ms; the HFXO released between slots where the board allows. Build it with `boards/sense_wake_<board>.overlay`. See [`battery-builds.md`](battery-builds.md) |
 
 ### The one flag people get wrong
 
@@ -114,7 +115,9 @@ summary of it.
 struct hrm_sensor_api {
 	int  (*start)(const struct hrm_sensor *sensor);   /* required */
 	int  (*stop)(const struct hrm_sensor *sensor);    /* optional */
-	void (*poll)(const struct hrm_sensor *sensor);    /* optional, 100 ms */
+	void (*poll)(const struct hrm_sensor *sensor);    /* optional, node tick */
+	void (*suspend)(const struct hrm_sensor *sensor); /* optional, standby */
+	void (*resume)(const struct hrm_sensor *sensor);  /* optional, standby */
 };
 
 int  hrm_sensor_register(const struct hrm_sensor *sensor);
@@ -253,7 +256,8 @@ static int afe_start(const struct hrm_sensor *s)
 
 static void afe_poll(const struct hrm_sensor *s)
 {
-	/* 100 ms, thread context. Contact detection, AGC, battery. Compute your
+	/* Each node tick (CONFIG_HRM_NODE_TICK_MS: 100 ms, 500 ms in the battery
+	 * build), thread context. Contact detection, AGC, battery. Compute your
 	 * averaged rate here if you average one - and see §6, because your
 	 * averaging code is at least as likely to disagree with the accumulator
 	 * pair as the scheduler was. */
