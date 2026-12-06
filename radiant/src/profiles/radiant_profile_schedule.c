@@ -68,9 +68,9 @@ uint16_t radiant_profile_sched_coding_kbps(uint8_t coding)
 
 bool radiant_profile_sched_coding_implemented(uint8_t coding)
 {
-	/* S=8 is not built yet either (the long-range phase builds it), but is
-	 * the rate this project has committed to. S=2 and the reserved codes
-	 * are refused - nothing transmits them without a further decision. */
+	/* S=8 is the long-range frame configuration (RADIANT_FRAME_CFG_LR,
+	 * ADR 0007). S=2 and the reserved codes are refused - nothing transmits
+	 * them without a further decision. */
 	return coding == RADIANT_PROFILE_SCHED_CODING_NONE ||
 	       coding == RADIANT_PROFILE_SCHED_CODING_S8;
 }
