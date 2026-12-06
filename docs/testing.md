@@ -1,5 +1,11 @@
 # Testing
 
+Checked by: `python -m unittest discover -s tools -p "test_*.py"`
+(`tools/test_ant_ab.py` pins the A/B gate thresholds in `tools/ab_gates.toml`
+that this page describes) and `scripts/check_test_counts.py` on the CI twister
+run. Bench results and the history of this page are in
+[evidence/testing/history.md](evidence/testing/history.md).
+
 ## FE-C control regression bench
 
 `tools/ant_ack_pair.py` can gate a slave-originated exchange against an
@@ -131,18 +137,15 @@ the only job in the workflow that runs on a fork. It exists because
 accumulator-wrap mistake in any of them otherwise costs two boards and a flash
 cycle to find.
 
-C unit tests used to be a different story: `native_sim` does not build on
-Windows — no host C compiler, no QEMU — so `west twister` cannot run there,
-and that was taken to mean the ztests in `radiant/tests/` execute only in
-CI on Linux.
-
-**That inference was wrong, and it cost the suite its first run.** The suites
-touch no hardware at all: they drive the module against `tests/fake_radio.c`, a
-mock HAL with a virtual clock. The board is not the thing under test — it is
-merely a C runtime with a UART, and an attached DK is one that is available now.
+C unit tests are a different story on Windows: `native_sim` does not build
+there — no host C compiler, no QEMU — so `west twister` cannot run. **That
+does not confine the ztests in `radiant/tests/` to CI.** The suites touch no
+hardware at all: they drive the module against `tests/fake_radio.c`, a mock HAL
+with a virtual clock. The board is not the thing under test — it is merely a C
+runtime with a UART, and an attached DK will do.
 
 ```powershell
-. .\scripts\env.ps1 -NcsVersion v3.2.4
+. .\scripts\env.ps1 -NcsVersion v3.4.0
 .\scripts\run_ztest_hw.ps1
 ```
 
@@ -160,9 +163,9 @@ you push with nothing but a Windows machine and a DK.
 
 `native_sim` needs Linux, not GitHub. Any Linux machine can run the `ztest` job's
 own command, and a rootless Ubuntu 24.04 container is enough to match its
-environment without installing anything on the host. First run on 2026-11-09:
-**13 scenarios, 4167 cases, all passed, in 78 s on 12 cores**, after about four
-minutes of one-time setup and 3.7 GB of disk.
+environment without installing anything on the host. The suite runs in a little
+over a minute on 12 cores, after about four minutes of one-time setup and
+3.7 GB of disk.
 
 Lay the workspace out as CI does, with the repository at `app/`. On Windows, take
 the snapshot with `git -c core.autocrlf=false archive -o head.tar HEAD`, because
@@ -183,7 +186,8 @@ pip install -r zephyr/scripts/requirements.txt
 export ZEPHYR_TOOLCHAIN_VARIANT=host ZEPHYR_BASE="$PWD/zephyr"
 zephyr/scripts/twister -T app/radiant/tests -T app/apps/hrm_ble/tests \
   -T app/apps/treadmill/tests -T app/apps/trainer/tests \
-  -T app/apps/dongle_thread/tests \
+  -T app/apps/dongle_thread/tests -T app/apps/smart_trainer/tests \
+  -T app/apps/power_meter/tests \
   -p native_sim --inline-logs -v
 python app/scripts/check_test_counts.py twister-out/twister.json
 ```
@@ -193,54 +197,32 @@ The `git init` is there because `west init -l` expects a manifest repository and
 run:** without `loginctl enable-linger`, a rootless Podman container is sent
 SIGTERM when its owner's last session ends, and `nohup` does not prevent it.
 
-What it found the first time it ran, which is the argument for it: seven suites
-green, and `transfer` at 6 of 16. Ten of those failures were one cause — the
-suite registered its own radio callbacks, but the transfer engine had been
-redirected to post to `radiant_sched.c`, so nothing was ever armed. The
-eleventh was real and in the test rather than the module: an assertion named
-`RADIANT_CTRL_ACK_LAST_SEQ0` (`0xE2`) while its own comment said `0xF2`, and
-`0xF2` — the complemented sequence bit, the third of the three silent failure
-modes that file exists to catch — is what the engine had correctly emitted all
-along.
+### No CI job needs a secret
 
-### No CI job needs a secret any more
+**There is no secret in either lane, including the job that publishes.**
+Release artifacts are cut from the clean-room backend
+([ADR 0001](decisions.md#adr-0001)), so a fork gets the entire release
+matrix, artifacts included. The only token is the automatic `GITHUB_TOKEN`
+that `publish` is granted write permission for.
 
-**As of 2026-08-20 there is no secret anywhere in either lane, including the job
-that publishes.** Release artifacts are cut from the clean-room backend
-([ADR 0001](decisions.md#adr-0001)) and the
-token-gated `build-sdk-ant` job has been deleted, so a fork gets the entire
-release matrix — artifacts included — rather than a skipped-build notice.
+An sdk-ant build is done by hand, on a bench, when an A/B comparison is being
+run (`scripts/build_all.ps1 -Backend sdk_ant -NcsVersion v3.2.4`). Nothing
+automated needs access to that private repository. Putting an sdk-ant build
+back into CI would need a token that can reach another organisation's private
+repository; why that is hard to delegate is recorded in
+[evidence/testing/history.md](evidence/testing/history.md#no-ci-job-needs-a-secret-the-sdk-ant-token).
 
-An sdk-ant build is still possible; it is just done by hand, on a bench, when an
-A/B comparison is being run (`scripts/build_all.ps1 -Backend sdk_ant
--NcsVersion v3.2.4`). Nothing automated needs access to that repository.
-
-The rest of this section is kept because it is the record of *why* delegating
-that access was hard, and it becomes live again the moment anyone proposes
-putting an sdk-ant build back into CI. `SDK_ANT_CHECKOUT_TOKEN` was a
-**classic** PAT with `repo` scope, from an account granted access to
-`ant-nrfconnect/sdk-ant`. Every cheaper option was tried and none worked:
-
-- The automatic `GITHUB_TOKEN` is scoped to this repository alone, so it can
-  never reach another organisation's private repo. A maintainer's *personal*
-  access has to be delegated explicitly; that is the whole problem.
-- A GitHub App token or a deploy key both need admin rights on
-  `ant-nrfconnect/sdk-ant`, which individual contributors do not have.
-- A fine-grained PAT works only if that organisation has opted into them.
-- Under SAML SSO the PAT must additionally be authorised for the org, or the
-  checkout fails **as though the repository does not exist** — a misleading
-  error that reads like a bad revision rather than a permissions problem.
-
-No network-key secret is required either, and never was: a dongle receives its
-ANT+ network key from the host over `MESG_NETWORK_KEY_ID`.
+No network-key secret is required either: a dongle receives its ANT+ network
+key from the host over `MESG_NETWORK_KEY_ID`.
 
 **Which jobs run without a secret: all of them.** Every job in
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) — `host-tests`,
-`ztest`, `generated-drift`, `readme-cap` and `import-smoke` — which is the
-whole fast lane, and is what makes a fork's pull request green. And every job
-in [`release.yml`](../.github/workflows/release.yml): `build-core` (which
-publishes), `build-new-apps`, `build-node`, `build-treadmill` and `zero-cost`.
-That lane runs only on a `v*` tag or a manual dispatch.
+`ztest`, `generated-drift`, `readme-cap`, `import-smoke` and `upstream-zephyr`
+— which is the whole fast lane, and is what makes a fork's pull request green.
+And every job in [`release.yml`](../.github/workflows/release.yml), from the
+`build-*` and `ship-*` image jobs and `zero-cost` to `release-notes`,
+`verify-tag` and `publish`. That lane runs only on a `v*` tag or a manual
+dispatch.
 
 The zero-cost check runs locally too: `scripts\check_zero_cost.ps1 -BaseRef
 <ref>` builds every plain dongle row (the six nRF boards and the two TI arms)
@@ -396,10 +378,10 @@ this part gets the same fix nRF52840 did.
 
 Zwift pairs a power meter, an HRM and a controllable trainer, and holds a
 30-minute ride with resistance changes taking effect. Not automatable, and it
-is the gate for making `radiant` the release default. Release artifacts stay
-on the sdk-ant build until it passes, and the switchover is a recorded decision
-in [`decisions.md#adr-0001`](decisions.md#adr-0001),
-not a drift.
+was the gate for making `radiant` the release default. It passed, and the
+switchover is a recorded decision in
+[`decisions.md#adr-0001`](decisions.md#adr-0001)
+([record](evidence/adr/0001.md#switchover-2026-08-20)), not a drift.
 
 ### CC26xx coexistence build arms
 
@@ -474,13 +456,11 @@ Every `dslite` flash leaves COM14 — the XDS110 backchannel carrying the ANT
 wire protocol — completely silent. Zero bytes, not garbage, to `ant_probe.py`
 or to a raw ANT RESET frame over pyserial, on **every** image including the
 null backend and a bare blink app, with the LED blinking and JTAG perfectly
-healthy. It looks exactly like a firmware hang and once cost a long
-investigation into an `RF_open()` hang that was never real.
+healthy. It looks exactly like a firmware hang.
 
-`scripts/flash_ti.ps1` now pulses `xds110reset.exe` after each flash and the
-problem is gone; there is nothing to do by hand and no USB replug is needed.
-Two things about it are worth knowing anyway, because they are what makes it
-work:
+`scripts/flash_ti.ps1` pulses `xds110reset.exe` after each flash, so there is
+nothing to do by hand and no USB replug is needed. Two things about it are
+worth knowing anyway, because they are what makes it work:
 
 - **Order is load-bearing.** A bare reset into a *closed* port is not a weaker
   fix, it is no fix — measured, 0 bytes. `flash → reset → open` works;
@@ -499,8 +479,8 @@ symptom deliberately.
 `radiant_radio_cc26xx.c` are each backed by a Kconfig int/hex
 (`CONFIG_RADIANT_CC26XX_RX_BW_CODE`, `..._AA_FILTER`, `..._AGC_REF`,
 `..._RX_END_SLOP_US`), defaulting to the values already measured and
-documented in each constant's own comment - a plain build is
-byte-for-byte what it was before these existed. Sweep a rung with
+documented in each constant's own comment, so a plain build is byte-for-byte
+the measured configuration. Sweep a rung with
 `-DCONFIG_RADIANT_CC26XX_RX_END_SLOP_US=250` (etc.) on the command
 line instead of editing the source and rebuilding by hand; measure loss
 against a paced transmitter (`tools/ant_sim.py` or `tools/ant_sens.py`'s
@@ -509,19 +489,16 @@ master, never whatever happens to be transmitting in the room - see ADR
 `tools/ant_verify.py`.
 
 **Sweep the baseline twice, at the two ends of the sweep, or the whole thing
-is unreadable.** This is not general advice, it is what the 2026-08-14 run
-found: two runs of the *unchanged* default image, 80 s and ~320 packets each,
-came out 1.57 % and 2.19 % — 0.62 pp apart, which is two packets. Every rung
-inside that band is a tie, and the first version of this sweep (RX_END_SLOP_US,
-single-pass, no control) is worth re-reading knowing it. Both re-swept
-parameters turned out to be at the top of their curve already; the numbers are
-in `archive/benchmarks/2026-08-13-radiant-cc26xx.json`.
+is unreadable.** Two runs of the *unchanged* default image, 80 s and ~320
+packets each, can land 0.62 pp apart, which is two packets, and every rung
+inside that band is a tie. The measured sweep is in
+[evidence/testing/history.md](evidence/testing/history.md#the-phase-c-loss-re-sweep)
+and `archive/benchmarks/2026-08-13-radiant-cc26xx.json`.
 
 Since `scripts/flash_ti.ps1` resets the backchannel itself, a rung is
 `flash → start the transmitter → measure` in one unattended script, with
-nobody touching the bench between rungs. That is visible in the data: mean
-RSSI held within 0.9 dB across all six runs, against 5 dB of drift in the
-earlier hand-replugged sweep.
+nobody touching the bench between rungs, which keeps the link steady across
+rungs where a hand-replugged sweep drifts.
 
 ### Tier 4 — extension interop (Phase 7)
 
@@ -532,17 +509,15 @@ every standard sensor, and neither reports an error or a phantom device.**
 Capture it as an `.antcap` and add it to the replay fixtures, so the claim is
 regression-tested rather than remembered.
 
-**The longer-than-8-byte sub-case is blocked, not skipped.** It used to read
-"repeat with a longer-than-8-byte frame on air", on the grounds that such a
-frame is the case most likely to upset a stock receiver's `MAXLEN` handling.
-Nothing in this project can emit one. Spike B enabled advanced burst and sent
+**There is no longer-than-8-byte sub-case.** Such a frame would be the case
+most likely to upset a stock receiver's `MAXLEN` handling, but nothing in this
+project can emit one on the 1 M PHY. Spike B enabled advanced burst and sent
 24-byte blocks; every one fragmented into three 8-byte packets, and no frame
-with a payload other than eight bytes has ever been seen on air. The mechanism
-that was supposed to carry them — a length byte — does not exist, so
-`docs/decisions.md#adr-0005`'s extension axis 3 is withdrawn. Reinstate this check
-when a non-eight-byte frame is actually captured with its control byte
-decoded; until then there is nothing to test and no `MAXLEN` exposure to
-measure.
+with a payload other than eight bytes has been seen on air. The mechanism that
+would carry one — a length byte — does not exist, so
+`docs/decisions.md#adr-0005`'s extension axis 3 is withdrawn. Add the check
+when a non-eight-byte frame is captured with its control byte decoded; until
+then there is nothing to test and no `MAXLEN` exposure to measure.
 
 **Identity Tier 2 has a bench claim of its own, and it is a UX claim.** (The
 identity tiers of [`radiant-security.md`](radiant-security.md) section 4 are
@@ -876,24 +851,23 @@ same packets with the slot count subtracted out — the error, without the count
 the radio's own 32 kHz clock rather than on Windows, it is 0.009 ms, under one
 tick. The link's timing was never the thing being measured.
 
-**Half of what this used to call the floor was the tool measuring itself.**
-The bench sat at "about 1 %" for a long time, and the number was wrong.
-`FrameReader` read from USB with a 250 ms timeout while an ANT+ power meter
-transmits every 249.7 ms, so essentially every read was racing the packet it
-was waiting for. libusb-win32 cancels the pending transfer when a read times
-out, and a cancel landing on top of the dongle's answer loses it — the host
-never sees the frame and the dongle, whose USB stack reported success, never
-knows. It cost about 0.4 percentage points of invented loss and several ms of
-invented jitter.
+**A read timeout near the channel period makes the tool measure itself.** A
+USB read with a 250 ms timeout against an ANT+ power meter that transmits every
+249.7 ms races the packet it is waiting for on essentially every read.
+libusb-win32 cancels the pending transfer when a read times out, and a cancel
+landing on top of the dongle's answer loses it — the host never sees the frame
+and the dongle, whose USB stack reported success, never knows. On this bench
+that was about 0.4 percentage points of invented loss and several ms of
+invented jitter, enough to read as a floor of "about 1 %"
+([record](evidence/testing/history.md#the-bench-floor-the-tool-measuring-itself)).
 
-It hid for so long because a fabricated loss looks exactly like a real one in
-every figure the report prints. The one thing that gave it away is that the
-radio raises an `RX_FAIL` for a packet lost on the air and says nothing at all
-about a packet lost after the radio already had it. Runs were losing about
-twice what the radio would admit to. That comparison is now a check of its own
-and fails on its own, so this cannot come back quietly.
+A fabricated loss looks exactly like a real one in every figure the report
+prints. What tells them apart is that the radio raises an `RX_FAIL` for a
+packet lost on the air and says nothing at all about a packet lost after the
+radio already had it. `ant_verify.py` compares the two, and a run that loses
+more than the radio admits to fails on that check alone.
 
-With the timeout raised clear of the channel period, the same two boards on the
+With the read timeout clear of the channel period, the same two boards on the
 same desk measure **0.26, 0.43, 0.51 and 0.60 %** across 300 s runs, and every
 missing packet is one the radio reported. What is left really is the air:
 
@@ -956,7 +930,7 @@ listening with 60 dB to spare and the message never arrived intact.
 **Nor is there much ANT could do about it.** Frequency agility, where both ends
 hop between three frequencies under interference, is exactly the right feature
 and is not available here — ANT+ device profiles mandate 2457 MHz, so using it
-would mean the dongle no longer talks to real sensors. Continuous scanning mode
+would mean the dongle stops talking to real sensors. Continuous scanning mode
 would keep the receiver on permanently, but the `RX_FAIL`s already say the
 window was open at the right moment, so there is nothing for it to catch. ANT
 broadcast has no retransmission by design.
@@ -1002,8 +976,8 @@ Three things are worth knowing before reading a result:
   `zephyr_aerosense`'s ANT decoder tests are built from. Three of that
   project's five test fixtures were recorded from this bench.
 - **Common pages come every 121 messages, not 65.** The generic ANT+
-  common-page guidance says 65 and this tool used to enforce it, which failed
-  the first certified transmitter it was ever pointed at. sdk-ant's own
+  common-page guidance says 65, and enforcing it fails certified transmitters.
+  sdk-ant's own
   bicycle power profile settles it: `COMMON_PAGE_80_INTERVAL 119`,
   `COMMON_PAGE_81_INTERVAL 120`, commented *"Minimum: Interleave every 121
   messages"*.
@@ -1110,7 +1084,7 @@ is indistinguishable from a hang, since it kills USB, the LED heartbeat and the
 periodic flush all at once.
 
 Watch that heartbeat for four seconds before concluding anything from it: it is
-a 30 ms flash every 4 s now, not the 1 Hz square wave it used to be, and with
+a 30 ms flash every 4 s, not a 1 Hz square wave, and with
 `CONFIG_ANT_DONGLE_HEARTBEAT_LED_ACTIVITY` on (the default) the gap also varies
 with what is on the air. A dark LED for two seconds is the normal state.
 

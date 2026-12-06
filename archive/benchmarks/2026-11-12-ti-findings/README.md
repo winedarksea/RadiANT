@@ -132,7 +132,7 @@ the afternoon, and the room drifted. Trust the alternating figure.
 
 Every remaining failure is still an expired transmit. The margin is nearly
 constant at -18 to -27 us, which fits the retry-deadline explanation in
-`docs/backends.md` ("CC26x2 measured timing"): the retry at +3110 us is armed
+`docs/evidence/backends/cc26x2-timing-2026-11-12.md`: the retry at +3110 us is armed
 from a TIMEOUT that arrives 508 us late, after the RX close hold. Inferred,
 not counted.
 

@@ -2,6 +2,13 @@
 
 Checked by: nothing — treat as narrative.
 
+This is `docs/g-hardware-bringup.md` as of commit a6f18c68, moved here
+unchanged except for this paragraph and two relative links repointed to
+resolve from this directory; the `Checked by:` line above is the original's. The section headings, and so their
+anchors, are unchanged. The current state of the Matter arm, including what
+these sittings verified and what is still open, is in
+[the Matter bring-up reference](../../matter-bringup.md#11-what-has-run-on-hardware).
+
 Items 1–6 record the original nRF54L15 DK session. The
 [Feather commissioning run](#feather-matter-over-thread-commissioning) below
 used an external controller and a live ANT+ strap.
@@ -297,7 +304,7 @@ The lean Matter runs also missed the jitter limit. Sensor position and RF
 conditions were uncontrolled, and the application changed its self-channel
 behavior as well as adding the second stack. Isolating the cause and measuring
 loss while attached and serving Matter require a controlled comparison. See the
-[open Matter bench work](../TODO.md#owner-steps).
+[open Matter bench work](../../../TODO.md#owner-steps).
 
 **Controlled comparison, 2026-12-05 (nRF54L15 DK, short run).** The same rig and
 fixed transmitter (a Feather power master) ran ANT-only, Matter attached with a
@@ -325,7 +332,7 @@ the Matter configuration changes, NCS v3.4.0 at
 linked with 848,872 B of flash and 260,052 B of RAM. The generated Matter
 configuration passed the CI assertions. A Thread-only configure retained
 automatic startup and dataset initialization.
-[Bench record](../archive/benchmarks/2026-11-30-l15-matter-onboarding/README.md)
+[Bench record](../../../archive/benchmarks/2026-11-30-l15-matter-onboarding/README.md)
 
 | Acceptance step | Result |
 |---|---|

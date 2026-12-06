@@ -33,7 +33,7 @@ Where the two disagree, the ADR wins.
 | NCS Matter bridge ZAP source (`bridge.zap`, `bridge.matter`) | Unmarked upstream — see note below | Yes — vendored verbatim | Yes, freely |
 | rtl_433 | GPL-3.0-or-later | No | Facts only, never expression |
 | ANT Message Protocol Rev 5.1 (D00000652) | Free download, Garmin copyright | No — pointers only | Yes, freely |
-| ANT+ device profile documents | Not freely redistributable, Garmin copyright | No | Only for `src/profiles/`, `tools/ant_pages.py`, profile docs |
+| ANT+ device profile documents | Not freely redistributable, Garmin copyright | No | Only for `radiant/src/profiles/`, `tools/ant_pages.py`, profile docs |
 | Garmin libusb-win32 driver package | Garmin package wrapping LGPL libusb0 | **No** | N/A |
 | pyusb | BSD-3-Clause | No (pip) | Yes, freely |
 | RFC 7748 (X25519) | IETF standard, free | N/A — clean-room, nothing vendored | Yes, freely |
@@ -232,7 +232,7 @@ been free since January 2025 and no longer requires certification; this
 project holds one from other work. Garmin retains copyright.
 
 **Posture.** *Permitted, but only in three places.* These documents may be used
-for `src/profiles/`, for `tools/ant_pages.py`, and for the profile
+for `radiant/src/profiles/`, for `tools/ant_pages.py`, and for the profile
 documentation — and **nowhere in `radiant/**`**. The link layer stays strictly
 clean-room; page semantics do not need to be, because a page layout is a fact
 about an interoperability target with no program left behind it. Use the

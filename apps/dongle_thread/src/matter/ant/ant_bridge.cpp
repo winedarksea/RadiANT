@@ -1613,7 +1613,7 @@ void FlushHandler(intptr_t)
 			 * logged an individual attribute write, so "the pipeline
 			 * runs end to end" was not a measurement. One line per
 			 * write, at the 1 Hz flush pace (post-deadband/heartbeat),
-			 * not per sample - see docs/g-hardware-bringup.md. */
+			 * not per sample - see docs/evidence/matter/hardware-bringup.md. */
 			if (value == RADIANT_MATTER_VALUE_NULL) {
 				LOG_INF("matter: chip endpoint %u cluster 0x%04x attr 0x%04x <- null (stale)",
 					row.chipEndpoint, static_cast<unsigned int>(cell.cluster),
