@@ -130,7 +130,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../common/sources.cmake")
 # application links the compat client inert so that a coexistence measurement is
 # taken against a strap broadcasting exactly what a commercial strap
 # broadcasts. Here there is no equivalent argument and no compat allocation for
-# device types 0x11 or 0x7C - docs/decisions/0008's two page numbers are
+# device types 0x11 or 0x7C - docs/decisions.md#adr-0008's two page numbers are
 # registered on 0x0B and 0x78 only - so linking it would be linking a layer
 # with no page numbers to put anything on.
 #

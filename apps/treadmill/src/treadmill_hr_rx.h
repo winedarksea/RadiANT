@@ -18,7 +18,7 @@
  *
  * A TRACKING slave beside two masters is the benign case. An ACQUISITION SWEEP
  * beside them is not: this project's own measurements say a sweeping receiver
- * is what starves the arbiter, and docs/decisions/0013 names the sweep as the
+ * is what starves the arbiter, and docs/decisions.md#adr-0013 names the sweep as the
  * elastic consumer for exactly that reason. So this module acquires ONCE and
  * then stops searching.
  *

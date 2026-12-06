@@ -140,7 +140,7 @@ Three reasons, in order of how much they matter.
 **It covers this device by construction.** Garmin's INF binds `0FCF:1009`
 because that is an ANT USB-m. Ours binds it because that is *our dongle's PID*,
 recorded deliberately — see
-[`docs/decisions/0003`](../../docs/decisions/0003-naming-trademark-and-usb-identity.md).
+[`docs/decisions.md#adr-0003`](../../docs/decisions.md#adr-0003).
 The two happen to coincide today. If the PID ever changes, one of those files
 can be edited and the other cannot.
 

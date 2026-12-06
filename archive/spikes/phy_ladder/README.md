@@ -1,14 +1,14 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Spike `phy_ladder` — the instrument for ADR 0007's owed sensitivity gate
 
-Provenance: clean-room. Written from `docs/decisions/0007-long-range-phy.md`
+Provenance: clean-room. Written from `docs/decisions.md#adr-0007`
 (the gate, and the "Two limitations" section the third mode closes), from
 `radiant/include/radiant/radiant_radio_hal.h` and
 `radiant_frame.h`, from `tools/ab_gates.toml`'s header (the
 `loss (exact)` rule), and from this repository's own spikes
 `archive/spikes/x1m_len` and `archive/spikes/rx_raw`. Nothing here
 derives from `sdk-ant`, from `libant.a`, or from an ANT+ device
-profile document. See `docs/decisions/0002-clean-room-policy.md`.
+profile document. See `docs/decisions.md#adr-0002`.
 
 **Status: BUILT for both boards, NOT FLASHED, NOT RUN.** The bench radio was in
 use by another measurement when this was written and a second transmitter would
@@ -18,7 +18,7 @@ have corrupted it. Nothing below is a result.
 
 ## The question
 
-`docs/decisions/0007-long-range-phy.md`, *Verification status*, lists what a
+`docs/decisions.md#adr-0007`, *Verification status*, lists what a
 green test suite does **not** cover, and the first line of that table is the
 gate this directory exists to make measurable:
 
@@ -59,7 +59,7 @@ closes the gap.
 applications and not a build-time switch: a rung of a ladder is one power
 setting, and a twelve-rung ladder must not cost twelve flashes — one of the two
 radios on this bench is the Feather, whose flashes are rationed and physically
-gated (`docs/decisions/0007-long-range-phy.md`, and the `x1m_len` record).
+gated (`docs/decisions.md#adr-0007`, and the `x1m_len` record).
 
 ### Console commands
 
@@ -418,5 +418,5 @@ Any one of these and the numbers are not a result:
 - **A spike directory is a place work passes through.** When this is run, the
   raw console logs from both boards belong in `archive/captures/`, on the same
   terms as `docs/evidence/spike-a-results.md` and `docs/evidence/spike-b-results.md`, and
-  the result belongs in `docs/decisions/0007-long-range-phy.md`'s
+  the result belongs in `docs/decisions.md#adr-0007`'s
   *Verification status* table — not here.

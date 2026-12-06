@@ -8,7 +8,7 @@
  * policy modules compute the same geometry they will compute against the real
  * backend. Nothing here derives from sdk-ant, from libant.a, from disassembly of
  * any binary, or from any ANT+ device profile document.
- * See docs/decisions/0002-clean-room-policy.md.
+ * See docs/decisions.md#adr-0002.
  *
  * radiant is a link layer: it decides what goes on the air and when; a
  * BACKEND decides how. radiant_radio_hal.h is that boundary, and today the only

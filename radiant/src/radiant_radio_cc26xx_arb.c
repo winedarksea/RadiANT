@@ -8,7 +8,7 @@
  * (ti/drivers/rf/RFCC26X2.h) and against RF_defaultSubmitPolicy /
  * RF_defaultExecutionPolicy's OWN behaviour (RFCC26X2_multiMode.c, part of
  * hal_ti, TI's own driver - not sdk-ant, not libant.a). See
- * docs/decisions/0002-clean-room-policy.md.
+ * docs/decisions.md#adr-0002.
  *
  * WHY THIS IS A SEPARATE FILE, NOT A HAL SEAM. radiant_radio_nrf_gate.h's
  * pattern (radiant_radio_nrf_gate_direct.c / _gate_mpsl.c behind one HAL

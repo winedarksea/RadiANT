@@ -2,7 +2,7 @@
 /*
  * fake_nvm.h - the control surface for the test image's storage backend.
  *
- * Provenance: docs/decisions/0009-hostless-node-identity.md and
+ * Provenance: docs/decisions.md#adr-0009 and
  * include/radiant/radiant_node_nvm.h, whose interface this implements.
  *
  * fake_nvm.c is to radiant_node_nvm.h what fake_radio.c is to radiant_radio_hal.h:

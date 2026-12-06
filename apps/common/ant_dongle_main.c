@@ -122,7 +122,7 @@ int ant_dongle_main_run(void)
 	}
 	if (IS_ENABLED(CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS)) {
 		LOG_WRN("test DAC and default passcode (20202021): Matter test "
-			"credentials, see docs/decisions/0027");
+			"credentials, see docs/decisions.md#adr-0027");
 	}
 
 	settle_after_uf2_bootloader(cause_known, cause);

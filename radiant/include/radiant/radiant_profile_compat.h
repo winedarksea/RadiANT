@@ -4,7 +4,7 @@
  * radiant_profile_sched.c's client seam.
  *
  * Provenance: docs/radiant-security.md section 11 (normative for the bytes),
- * docs/decisions/0008-antplus-additive-pages-and-compat-security.md (which
+ * docs/decisions.md#adr-0008 (which
  * pins the beacon layout, the two attestation subtypes and the two-page
  * allocation) and docs/profile-registry.md (which registers 0x70-0x72). Its
  * byte-for-byte mirror is tools/ant_pages.py's encode_compat_beacon(),

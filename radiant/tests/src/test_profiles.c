@@ -5,7 +5,7 @@
  * headers, radiant/include/radiant/radiant_sched.h,
  * radiant/include/radiant/radiant_frame.h and
  * radiant/tests/fake_radio.h, with layout expectations taken from
- * docs/radiant-telemetry.md. See docs/decisions/0002-clean-room-policy.md.
+ * docs/radiant-telemetry.md. See docs/decisions.md#adr-0002.
  *
  * Tests for the RadiANT telemetry envelope, device type 0x60. The suite is
  * built around one gate: a 0x60 node is discovered and its schema is decoded

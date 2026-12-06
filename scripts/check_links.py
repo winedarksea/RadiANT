@@ -119,10 +119,8 @@ IGNORE_NEXT = "<!-- link-check: ignore-next -->"
 # Deliberately-historical mentions, exempt from (b) only. Each entry is a claim
 # that the path is named on purpose and does not exist - keep the reason.
 BACKTICK_ALLOWLIST: dict[str, str] = {
-    # ADR 0002 uses this as a normative policy boundary, not as a pointer at a
-    # file. An ADR is a dated record of a decision; annotating it is fine,
-    # editing the decision text is not.
-    "src/profiles/": "ADR 0002 policy boundary, not a live path",
+    # Empty. docs/decisions.md states ADR 0002's boundary as the live path
+    # `radiant/src/profiles/`, so the old "src/profiles/" exemption is gone.
 }
 
 # `#L12` / `#L12-L20`: line anchors, handled by (c) and never validated.
@@ -652,11 +650,19 @@ def main() -> int:
                     continue
                 if text in BACKTICK_ALLOWLIST:
                     continue
-                candidate = REPO / text
-                if candidate.exists():
-                    continue
-                # Also accept it as relative to the document itself.
-                if (path.parent / text).exists():
+                # `docs/decisions.md#adr-0016`: the file must exist and, for a
+                # markdown file, must define the anchor - stricter than the
+                # bare-path case, never looser.
+                bare, _, fragment = text.partition("#")
+                found = None
+                for candidate in (REPO / bare, path.parent / bare):
+                    if candidate.exists():
+                        found = candidate
+                        break
+                if found is not None and (
+                        not fragment or found.suffix != ".md"
+                        or LINE_ANCHOR.fullmatch(fragment)
+                        or check_fragment(fragment, found)):
                     continue
                 suspect.append(f"{rel}:{lineno}: `{text}`")
 

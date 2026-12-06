@@ -5,7 +5,7 @@
  * Clean-room: written from docs/ant-radio-link.md (frame layout, CRC params,
  * register predictions), the public Nordic MDK headers/product specs, and
  * Zephyr's clock-control API. Nothing derives from sdk-ant, libant.a, or any
- * ANT+ profile doc. See docs/decisions/0002-clean-room-policy.md.
+ * ANT+ profile doc. See docs/decisions.md#adr-0002.
  *
  * docs/ant-radio-link.md predicts a register mapping that lets the nRF RADIO
  * hear/send a byte-exact ANT frame with no software in the bit path. This

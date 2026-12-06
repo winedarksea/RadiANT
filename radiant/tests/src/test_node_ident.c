@@ -2,7 +2,7 @@
 /*
  * test_node_ident.c - the hostless node's counters, epoch and pairing scalar.
  *
- * Provenance: docs/decisions/0009-hostless-node-identity.md, which names three
+ * Provenance: docs/decisions.md#adr-0009, which names three
  * required assertions: the boot counter advancing across a simulated reboot,
  * the pairing counter advancing BEFORE the public key is transmitted, and the
  * caps.has_rng seam compiling out. All three are here.

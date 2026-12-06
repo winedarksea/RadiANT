@@ -10,7 +10,7 @@
  * B1-B5 in <radiant/radiant_ant.h>, and from radiant/include/radiant/radiant_radio_hal.h. Nothing
  * here derives from sdk-ant, from libant.a, from disassembly of any binary, or
  * from any ANT+ device profile document.
- * See docs/decisions/0002-clean-room-policy.md.
+ * See docs/decisions.md#adr-0002.
  *
  * This file includes no Zephyr header and nothing from the application. The
  * gate is

@@ -9,7 +9,7 @@
  * SmartRF Studio's published settings database as shipped in the SimpleLink
  * CC13xx/CC26xx SDK (source/ti/devices/radioconfig/.meta/config/
  * cc2652r_prop_pg21/). Nothing derives from sdk-ant, libant.a, or an
- * ANT+ profile document. See docs/decisions/0002-clean-room-policy.md.
+ * ANT+ profile document. See docs/decisions.md#adr-0002.
  *
  * What this is for: the TI port rests on one untested claim - that TI's RF
  * core can be configured for ANT's PHY (1 Mbps 2-GFSK, ~170 kHz deviation)

@@ -2,7 +2,7 @@
 /*
  * radiant_node_ident.h - the hostless node's identity, epoch and pairing scalar.
  *
- * Provenance: docs/decisions/0009-hostless-node-identity.md (NVM boot counter,
+ * Provenance: docs/decisions.md#adr-0009 (NVM boot counter,
  * K_dev, pairing scalar KDF(K_dev, "pair" || pair_counter), counter-advances-
  * before-transmit rule, caps.has_rng seam). See also ADR 0006 (identity tiers)
  * and docs/radiant-security.md sections 3.5, 7.4.

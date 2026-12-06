@@ -6,7 +6,7 @@
  * and from radiant_noise.c's existing 1 dB binning, which it shares rather than
  * repeats. Nothing here derives from sdk-ant, from libant.a, or from any
  * ANT+ device profile document.
- * See docs/decisions/0002-clean-room-policy.md.
+ * See docs/decisions.md#adr-0002.
  *
  * See radiant_chanmap.h for what this is for, why an entry is eight bytes, and
  * why floor and busy are taken from different statistics.

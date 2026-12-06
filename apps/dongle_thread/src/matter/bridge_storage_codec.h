@@ -442,7 +442,7 @@ constexpr size_t kMatterMaxLength = 32;
  * (devnum low, devnum high, device type, transmission type) in that order.
  * Moved here verbatim from ant_bridge.cpp (2026-12-04) so that
  * tests/matter_storage pins its output with golden vectors. The scheme is
- * frozen at first release (docs/decisions/0028-matter-endpoint-identity-frozen.md):
+ * frozen at first release (docs/decisions.md#adr-0028):
  * a change to this function or to Format() re-identifies every endpoint a
  * controller already knows.
  */
@@ -1073,7 +1073,7 @@ inline Reread DecideReread(bool hasUniqueID, bool rowHasEndpoint, bool disabledO
 
 /*
  * The bridge store's key names and format numbers, frozen at first release
- * (docs/decisions/0028-matter-endpoint-identity-frozen.md). BridgeStorageManager
+ * (docs/decisions.md#adr-0028). BridgeStorageManager
  * takes its prefixes and kCurrentVersion from here, so tests/matter_storage pins
  * the values the image actually uses. Every key is the node names joined with
  * '/' under kBridge (PersistentStorageNode::GetKey()), so the stored keys are

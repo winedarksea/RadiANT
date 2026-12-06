@@ -8,7 +8,7 @@
  * protocol/ant_wire.yaml) for wire constants, radiant_radio_hal.h for
  * the t_sync contract, radiant_frame.h for the channel ID, and
  * tools/ant_verify.py's extended_fields() for the decoder this must invert.
- * See docs/decisions/0002-clean-room-policy.md.
+ * See docs/decisions.md#adr-0002.
  *
  * Everything chip -> host goes through here and leaves via one call,
  * radiant_on_message(). Two halves: THE QUEUE - radio callbacks run in

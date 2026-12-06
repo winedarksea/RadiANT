@@ -86,7 +86,7 @@ target_sources(app PRIVATE
   ${HAL_TI_DEV}/rf_patches/rf_patch_cpe_prop.c
 )
 
-# D1's falsifier (docs/decisions/0015-cc26xx-coexistence-design.md): does the
+# D1's falsifier (docs/decisions.md#adr-0015): does the
 # multi-protocol CPE patch alone degrade this PHY? -DSPIKE_TI_PHY_MULTI_PATCH=1
 # swaps main.c's rf_mode to RF_MODE_MULTIPLE + rf_patch_cpe_multi_protocol.
 if(SPIKE_TI_PHY_MULTI_PATCH)

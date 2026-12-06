@@ -19,7 +19,7 @@ public Nordic MDK headers and product specifications, and Zephyr's public
 clock-control and IRQ APIs. The host script additionally uses the free *ANT
 Message Protocol and Usage Rev 5.1* for the meaning of the messages it sends.
 Nothing here derives from `sdk-ant`, from `libant.a`, or from an
-ANT+ device profile document. See `docs/decisions/0002-clean-room-policy.md`.
+ANT+ device profile document. See `docs/decisions.md#adr-0002`.
 
 ## What it is for
 

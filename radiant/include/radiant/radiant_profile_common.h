@@ -8,7 +8,7 @@
  * encode_common_80(), encode_common_81(), encode_common_82(). Both are this
  * project's own prior derivation from the ANT+ common-page definitions, which
  * are open spec and implementable anywhere in this library
- * (docs/decisions/0008, fact 5, amending docs/decisions/0002-clean-room-policy.md).
+ * (docs/decisions.md#adr-0008, fact 5, amending docs/decisions.md#adr-0002).
  * No sdk-ant source was consulted and nothing here derives from libant.a.
  *
  * ---------------------------------------------------------------------------

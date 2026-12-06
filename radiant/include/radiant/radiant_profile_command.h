@@ -11,7 +11,7 @@
  * this file finally opens a window for). That document is this project's own
  * written specification. No ANT+ device profile document was read
  * for this file, no sdk-ant source was consulted, and nothing here derives from
- * libant.a. See docs/decisions/0002-clean-room-policy.md.
+ * libant.a. See docs/decisions.md#adr-0002.
  *
  * What this is, and what it is worth: a command reaches a node only when
  * it's listening - near its own transmit slot today, so latency is bounded

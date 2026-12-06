@@ -2,8 +2,8 @@
 /*
  * fake_rng.h - the control surface for the test image's entropy backend.
  *
- * Provenance: docs/decisions/0009-hostless-node-identity.md (the caps.has_rng
- * seam) and docs/decisions/0020-k-dev-is-generated-on-first-boot.md (its first
+ * Provenance: docs/decisions.md#adr-0009 (the caps.has_rng
+ * seam) and docs/decisions.md#adr-0020 (its first
  * caller, radiant_node_ident_boot()'s self-provisioning).
  *
  * fake_rng.c is to radiant_sec_rng() what fake_nvm.c is to radiant_node_nvm.h: the one

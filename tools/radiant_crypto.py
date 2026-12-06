@@ -203,7 +203,7 @@ DOM_CTR = 0x01
 DOM_SPREAD_MAC = 0x02
 DOM_DESC_MAC = 0x03
 
-#: docs/decisions/0008 section "What is pinned", and docs/radiant-security.md
+#: docs/decisions.md#adr-0008 section "What is pinned", and docs/radiant-security.md
 #: section 11.4. A compat channel is an ANT+ channel, so its attestation shares
 #: nothing with the spread tag but the key hierarchy - and without a domain byte
 #: of its own a compat tag and a spread tag over the same counter can coincide.
@@ -372,7 +372,7 @@ def desc_auth_tag(k_root: bytes, epoch: int, devnum: int, base_devnum: int,
 # ── Compat attestation: two tiers over one domain byte ──────────────────────
 #
 # The mirror of radiant/src/radiant_sec_compat.c. docs/radiant-security.md
-# section 11.4 is normative and docs/decisions/0008 pins the bytes.
+# section 11.4 is normative and docs/decisions.md#adr-0008 pins the bytes.
 #
 # LIKE THE C, NOTHING HERE KNOWS A PAGE NUMBER OR A FIELD NAME. These take
 # bytes and return bytes; which page carries them, and what the other bytes of
@@ -660,7 +660,7 @@ def resolve_counter(expected: int, counter_low: int) -> tuple:
 
 # ── The hostless node's own derivations ────────────────────────────────────
 #
-# docs/decisions/0009-hostless-node-identity.md. K_dev is a per-device secret
+# docs/decisions.md#adr-0009. K_dev is a per-device secret
 # provisioned at manufacture; it is the Tier 0 device-number source and the
 # pairing-scalar root, and it never goes on the air. These two functions are the
 # mirror of src/node/radiant_node_ident.c, and they exist so that the C side asserts

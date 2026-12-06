@@ -5,9 +5,9 @@
  * Provenance: docs/radiant-security.md section 11.5 (announcement bytes,
  * countdown, derived locator, the two `announce` modes), section 11.6 (the
  * four policy states, the precedence rule, the key dependency and its one
- * exemption), and docs/decisions/0008-antplus-additive-pages-and-compat-security.md.
+ * exemption), and docs/decisions.md#adr-0008.
  * All this project's own documents; no ANT+ device profile document, sdk-ant
- * source, or libant.a was consulted. See docs/decisions/0002-clean-room-policy.md.
+ * source, or libant.a was consulted. See docs/decisions.md#adr-0002.
  *
  * The node stops being an ANT+ sensor and becomes a RadiANT one, announcing
  * so first, in the clear, on a countdown: the compat channel CLOSES and a

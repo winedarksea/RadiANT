@@ -43,7 +43,7 @@ always be qualified on first use in any user-facing text as "RadiANT, an
 open-source, clean-room implementation compatible with the ANT+
 specifications" - never as an endorsed, certified or official product. The
 rationale, and the residual risk this leaves open, are recorded in
-docs/decisions/0003-naming-trademark-and-usb-identity.md.
+docs/decisions.md#adr-0003.
 
 
 USB identity and descriptor strings
@@ -66,7 +66,7 @@ own driver package rather than anything this firmware asserts.
 
 Presenting the numeric identifiers is a compatibility measure, not a claim of
 origin, and it is recorded as an open risk rather than a resolved question.
-See docs/decisions/0003-naming-trademark-and-usb-identity.md.
+See docs/decisions.md#adr-0003.
 
 
 Why Apache-2.0
@@ -77,7 +77,7 @@ express grant of patent rights from every contributor with a termination
 clause that triggers on patent litigation - a protection that permissive
 licences without a patent clause do not provide, and which matters here
 because ANT is a patented radio protocol whose patent position has never been
-formally cleared. See docs/decisions/0004-license-apache-2-0.md.
+formally cleared. See docs/decisions.md#adr-0004.
 
 
 Third-party components

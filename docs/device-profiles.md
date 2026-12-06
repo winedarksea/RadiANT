@@ -725,7 +725,7 @@ byte-exact.
 They are not specified here. `docs/radiant-security.md` section 11 is normative
 for the bytes, `docs/profile-registry.md` registers the numbers and the residual
 collision risk, and
-`docs/decisions/0008-antplus-additive-pages-and-compat-security.md` records why
+`docs/decisions.md#adr-0008` records why
 the allocation is what it is. `tools/ant_pages.py` encodes and decodes them and
 `tools/ant_verify.py` reports `verified` / `unverified` / `clear` over them —
 where **`clear` means "no key here" and not "unprotected"**.

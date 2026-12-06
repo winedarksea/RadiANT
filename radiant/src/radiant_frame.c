@@ -14,7 +14,7 @@
  * is our own Apache-2.0 code. Nothing here derives from sdk-ant, from
  * libant.a, from disassembly of any binary, from rtl_433's expression, or from
  * any ANT+ device profile document.
- * See docs/decisions/0002-clean-room-policy.md.
+ * See docs/decisions.md#adr-0002.
  *
  * This file includes no Zephyr header and nothing from the application, on
  * purpose. It has to compile as a freestanding translation unit - the gate is

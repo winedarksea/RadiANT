@@ -2,10 +2,10 @@
 /*
  * test_freq.c - adaptive frequency (RF-7).
  *
- * Provenance: docs/decisions/0012-adaptive-frequency.md and
- * docs/decisions/0005-extension-inside-ant-plus.md axis 5, both this project's
+ * Provenance: docs/decisions.md#adr-0012 and
+ * docs/decisions.md#adr-0005 axis 5, both this project's
  * own documents. No ANT+ device profile document was read for
- * this file. See docs/decisions/0002-clean-room-policy.md.
+ * this file. See docs/decisions.md#adr-0002.
  *
  * What this suite stands in for: the phase's bench gate ("loss ~ 0 on the
  * selected quiet channel, single copy per event, against ~0.4% on 57") needs

@@ -4,7 +4,7 @@
 
 This exists because it already went wrong once: the LICENSE file at the
 repository root was Mozilla Public License 2.0 while NOTICE,
-docs/decisions/0004-license-apache-2-0.md and every SPDX-tagged source file
+docs/decisions.md#adr-0004 and every SPDX-tagged source file
 said Apache-2.0 - and ADR 0004 *rejects MPL-2.0 by name*, on the grounds that
 per-file copyleft on firmware statically linked into a customer image creates
 ongoing compliance questions. Nothing caught it, because nothing was looking.
@@ -173,7 +173,7 @@ def main() -> int:
             if marker in text:
                 problems.append(
                     f"LICENSE: contains {marker!r}, so it is not purely Apache-2.0. "
-                    "See docs/decisions/0004-license-apache-2-0.md."
+                    "See docs/decisions.md#adr-0004."
                 )
 
     # 2. NOTICE agrees.

@@ -209,7 +209,7 @@ if ($Backend -eq 'core') {
 # asserts nothing about the port.
 #
 # Four rows, an A/B/C/D read in order - see
-# docs/decisions/0015-cc26xx-coexistence-design.md and docs/testing.md:
+# docs/decisions.md#adr-0015 and docs/testing.md:
 #
 #   ti_launchxl        arm 1  the floor
 #   ti_launchxl_patch  arm 2  the CPE multi-protocol patch's PHY cost alone
@@ -717,7 +717,7 @@ try {
         Write-Host ("  ok: links at 0x{0:x}, {1} transport, {2} radio{3}" -f $offset, $got, $Backend, $halNote)
 
         # Only the core backend produces artifacts anyone is handed (see
-        # docs/decisions/0001). An sdk_ant run is a comparison build and
+        # docs/decisions.md#adr-0001). An sdk_ant run is a comparison build and
         # deliberately leaves dist\ alone, so a bench A/B cannot overwrite
         # images about to ship.
         if ($Backend -ne 'core') {

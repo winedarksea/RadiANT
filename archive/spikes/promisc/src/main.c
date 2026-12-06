@@ -7,7 +7,7 @@
  * archive/spikes/rx_raw/src/main.c (rev8(), CRC, register programming -
  * this repo's own code), the public Nordic MDK headers/product specs, and
  * Zephyr's clock-control/IRQ APIs. Nothing derives from sdk-ant, libant.a, or
- * an ANT+ profile doc. See docs/decisions/0002-clean-room-policy.md.
+ * an ANT+ profile doc. See docs/decisions.md#adr-0002.
  *
  * The question: the 18-byte ANT frame has nowhere for the thing ANT must
  * signal - broadcast vs acknowledged vs burst-sequence-N vs burst-last. The

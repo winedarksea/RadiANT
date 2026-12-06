@@ -2,7 +2,7 @@
 /*
  * radiant_node_nvm.h - the node application's persistent-storage seam.
  *
- * Provenance: docs/decisions/0009-hostless-node-identity.md decision 7 (the
+ * Provenance: docs/decisions.md#adr-0009 decision 7 (the
  * counters live in the node application, not in radiant).
  *
  * Five fixed-size records (eight with device provenance), written twice per boot, once per pairing window

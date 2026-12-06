@@ -7,7 +7,7 @@
  * project's own written specification, authored before any code existed; no
  * ANT+ device profile document, no sdk-ant source and no
  * libant.a-derived knowledge was consulted for this file. See
- * docs/decisions/0002-clean-room-policy.md.
+ * docs/decisions.md#adr-0002.
  *
  * The envelope's field area is the one place in this project where a value is
  * NOT byte-aligned (unlike the little-endian byte-aligned ANT+ pages in

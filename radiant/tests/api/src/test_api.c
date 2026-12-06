@@ -2,7 +2,7 @@
 /*
  * test_api.c - ztest coverage for radiant_api.c's composition (previously
  * untested; the module suites below it were). Clean-room; see
- * docs/decisions/0002-clean-room-policy.md.
+ * docs/decisions.md#adr-0002.
  *
  * Two constraints:
  *   1. Never k_sleep() while a fake_radio operation is armed - ztest is

@@ -8,7 +8,7 @@
  * Usage Rev 5.1 (D00000652) for the channel-status byte layout and the
  * 32768 Hz period unit, and bench measurements in docs/ant-radio-link.md and
  * docs/evidence/spike-b-results.md (open-to-first-transmission delay, slot
- * period/jitter). See docs/decisions/0002-clean-room-policy.md.
+ * period/jitter). See docs/decisions.md#adr-0002.
  *
  * This layer has no radio and no scheduler in it. It owns: each of the 32
  * channels' state and every legal/illegal transition (with the wire response

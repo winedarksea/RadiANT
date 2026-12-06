@@ -147,9 +147,9 @@ take effect throughout. Keep a USB capture; how to read one is in
 [`testing.md`](testing.md), "Interpreting Zwift USB captures".
 
 The release default is decided in
-[ADR 0001](decisions/0001-backend-selection-and-release-default.md), and this
+[ADR 0001](decisions.md#adr-0001), and this
 ride is its acceptance condition. The passing rides are recorded in
-[its Switchover section](decisions/0001-backend-selection-and-release-default.md#switchover-2026-08-20)
+[its Switchover section](evidence/adr/0001.md#switchover-2026-08-20)
 and, for FE-C, in [`zwift-fec-validation.md`](evidence/zwift-fec-validation.md).
 Re-run it before changing the release default and after any change to FE-C
 control or the channel scheduler.

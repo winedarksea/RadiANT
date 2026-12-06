@@ -6,7 +6,7 @@
  * Provenance: clean-room. TEMP peripheral task/event/result names and the
  * 0.25 degC result-register step come from Nordic's public MDK headers
  * (nrfx's hal/nrf_temp.h, Apache-2.0/BSD-3-Clause, already a dependency).
- * Nothing here derives from sdk-ant. See docs/decisions/0002-clean-room-policy.md.
+ * Nothing here derives from sdk-ant. See docs/decisions.md#adr-0002.
  *
  * nRF52840 errata 153/225 give the RADIO's RSSI a temperature-dependent
  * error; radiant_radio_nrf.c corrects for it (see "RSSI temperature

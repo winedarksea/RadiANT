@@ -3,8 +3,8 @@
  * fake_rng.c - radiant_sec_rng() for the test image: deterministic, and
  * breakable on demand.
  *
- * Provenance: docs/decisions/0009-hostless-node-identity.md and
- * docs/decisions/0020-k-dev-is-generated-on-first-boot.md. See fake_rng.h.
+ * Provenance: docs/decisions.md#adr-0009 and
+ * docs/decisions.md#adr-0020. See fake_rng.h.
  *
  * Compiled only with CONFIG_RADIANT_TEST_FAKE_RNG, which selects
  * RADIANT_SEC_HAS_RNG and so suppresses the refusing definition in
