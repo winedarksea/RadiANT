@@ -59,6 +59,13 @@ enum meter_idle_verdict meter_idle_step(struct meter_idle *s, uint32_t now_ms, b
 					bool prov_busy);
 
 /*
+ * The rider is about to change (sw0 or the shell). A rider that was moving
+ * was moving until this instant, however long ago the last look was (one a
+ * minute at 1 rpm in CRANK mode): count idle from here, not from that look.
+ */
+void meter_idle_rider_changed(struct meter_idle *s, uint32_t now_ms, bool was_moving);
+
+/*
  * sw0: stop a moving rider (remembering what it was doing in *ride), or
  * resume the remembered rider - the boot rider if what was remembered would
  * itself be idle. Writes the new rider to *power_w / *cadence_rpm and

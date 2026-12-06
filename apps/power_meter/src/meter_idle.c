@@ -23,6 +23,13 @@ void meter_idle_init(struct meter_idle *s, uint32_t sleep_s, uint32_t now_ms)
 	s->last_motion_ms = now_ms;
 }
 
+void meter_idle_rider_changed(struct meter_idle *s, uint32_t now_ms, bool was_moving)
+{
+	if (was_moving) {
+		s->last_motion_ms = now_ms;
+	}
+}
+
 enum meter_idle_verdict meter_idle_step(struct meter_idle *s, uint32_t now_ms, bool moving,
 					bool prov_busy)
 {

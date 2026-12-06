@@ -260,3 +260,36 @@ ZTEST(hrm_sim_sched, test_one_beat_per_tick)
 			     "produced %u beats", i, n);
 	}
 }
+
+/*
+ * ~49.7 days of contact: the schedule must not wrap. Driven the way hrm_sim.c
+ * drives it since the battery work - one run per beat, each run sleeping
+ * next_beat_ms - elapsed_ms (1 ms if that is not positive) - from a state
+ * a few beats short of the uint32 wrap. An absolute schedule wrapped next
+ * first, read every run as overdue and fired a beat per 1 ms run (137 false
+ * beats in the last second at 72 bpm). One minute must stay 72 beats, each
+ * run a full interval apart.
+ */
+ZTEST(hrm_sim_sched, test_no_burst_at_uptime_wrap)
+{
+	const uint32_t iv = hrm_sim_sched_interval_ms(72u);
+	struct hrm_sim_sched s = {
+		.elapsed_ms = UINT32_MAX - 3u * iv,
+		.next_beat_ms = UINT32_MAX - 3u * iv + iv / 2u,
+	};
+	uint32_t t = 0u;
+	uint32_t beats = 0u;
+	uint32_t runs = 0u;
+
+	while (t < 60000u) {
+		uint32_t delay = (s.next_beat_ms > s.elapsed_ms) ?
+				 (s.next_beat_ms - s.elapsed_ms) : 1u;
+
+		zassert_true(delay >= iv / 2u, "run %u (t=%u ms) sleeps only %u ms", runs, t,
+			     delay);
+		t += delay;
+		beats += hrm_sim_sched_tick(&s, delay, iv);
+		runs++;
+	}
+	zassert_true(beats >= 71u && beats <= 73u, "%u beats in one minute at 72 bpm", beats);
+}
