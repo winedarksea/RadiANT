@@ -346,8 +346,8 @@ plus the sense overlay). Collectors: the Garmin stick and a TI receiver on 0x0B.
    must.
 
 Pass: channel closed and HFXO released; wake rate at most about 1 per 60 s
-(the API thread's idle wait, `CONFIG_RADIANT_API_IDLE_WAKE_MS`, once that lands;
-until then its 50 ms tick dominates), plus whatever the console adds; wake to
+(the API thread's idle wait, `CONFIG_RADIANT_API_IDLE_WAKE_MS`: with the channel
+closed it keeps no 50 ms tick), plus whatever the console adds; wake to
 first page in ≤ 2 periods plus reacquisition; no energy credited across the
 sleep.
 
