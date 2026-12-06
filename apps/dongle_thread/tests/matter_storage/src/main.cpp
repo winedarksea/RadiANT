@@ -2313,15 +2313,6 @@ ZTEST(matter_storage, test_stored_list_probe_rebuilds_in_slot_order)
 
 /* ---- what Init() does with the store it finds (StoreStartup) ----------- */
 
-namespace
-{
-constexpr StoredIndexes::ListLoad kLists[] = {
-	StoredIndexes::ListLoad::Absent,
-	StoredIndexes::ListLoad::Loaded,
-	StoredIndexes::ListLoad::Unreadable,
-};
-} /* namespace */
-
 ZTEST(matter_storage, test_store_startup_read_version)
 {
 	using namespace StoreStartup;
@@ -2332,7 +2323,7 @@ ZTEST(matter_storage, test_store_startup_read_version)
 	zassert_equal(ReadVersion(false, two, 0, false, value), Version::Absent);
 	zassert_equal(value, 0xAA, "value written for Absent");
 	/* The key exists and did not load: a read error, the empty-value marker,
-	 * or a value longer than the buffer. */
+	 * or a value of 3 or more bytes, which does not fit the buffer. */
 	zassert_equal(ReadVersion(false, two, 0, true, value), Version::Unreadable);
 	zassert_equal(value, 0xAA, "value written for Unreadable");
 	/* One byte: the version, whatever it is. */
@@ -2355,94 +2346,69 @@ ZTEST(matter_storage, test_store_startup_only_an_empty_store_initialises)
 	static const Version versions[] = { Version::Absent, Version::Unreadable, Version::Malformed };
 	unsigned int inits = 0;
 
-	zassert_equal(Classify(Version::Absent, 0, StoredIndexes::ListLoad::Absent, false), Action::InitEmpty);
+	zassert_equal(Classify(Version::Absent, 0, false), Action::InitEmpty);
 
-	for (size_t l = 0; l < ARRAY_SIZE(kLists); l++) {
-		for (int rec = 0; rec < 2; rec++) {
-			for (size_t v = 0; v < ARRAY_SIZE(versions); v++) {
-				inits += Classify(versions[v], 0, kLists[l], rec != 0) == Action::InitEmpty;
-			}
-			for (unsigned int value = 0; value <= UINT8_MAX; value++) {
-				inits += Classify(Version::Value, static_cast<uint8_t>(value), kLists[l], rec != 0) ==
-					 Action::InitEmpty;
-			}
+	for (int other = 0; other < 2; other++) {
+		for (size_t v = 0; v < ARRAY_SIZE(versions); v++) {
+			inits += Classify(versions[v], 0, other != 0) == Action::InitEmpty;
+		}
+		for (unsigned int value = 0; value <= UINT8_MAX; value++) {
+			inits += Classify(Version::Value, static_cast<uint8_t>(value), other != 0) == Action::InitEmpty;
 		}
 	}
 	zassert_equal(inits, 1u);
 }
 
-ZTEST(matter_storage, test_store_startup_version_2_restores_whatever_the_list)
+/* Version 2 starts whatever else the store holds: the restore, not Init(),
+ * reads the list, and rebuilds an unreadable one from the records there
+ * (StoredIndexes::Probe()). */
+ZTEST(matter_storage, test_store_startup_version_2_restores)
 {
 	using namespace StoreStartup;
 
-	/* The restore, not Init(), reads the list: an unreadable one is rebuilt
-	 * from the records there (StoredIndexes::Probe()). */
-	for (size_t l = 0; l < ARRAY_SIZE(kLists); l++) {
-		zassert_equal(Classify(Version::Value, 2, kLists[l], false), Action::RestoreV2);
-		zassert_equal(Classify(Version::Value, 2, kLists[l], true), Action::RestoreV2);
-	}
+	zassert_equal(Classify(Version::Value, 2, false), Action::RestoreV2);
+	zassert_equal(Classify(Version::Value, 2, true), Action::RestoreV2);
 	zassert_equal(StorageLayout::kCurrentVersion, 2);
 }
 
-/* Any other value is refused, never overwritten - including version 1 with
- * no usable list, which the converter-era startup overwrote with 2 so that
- * the probe then read version-1 records as version 2. */
+/* Any other value is refused and left as it is, whether or not other keys
+ * exist - version 1 beside no list and no records included. */
 ZTEST(matter_storage, test_store_startup_other_versions_refused)
 {
 	using namespace StoreStartup;
 	static const uint8_t values[] = { 0, 1, 3, 0x7F, UINT8_MAX };
 
 	for (size_t i = 0; i < ARRAY_SIZE(values); i++) {
-		for (size_t l = 0; l < ARRAY_SIZE(kLists); l++) {
-			zassert_equal(Classify(Version::Value, values[i], kLists[l], false), Action::RefuseUnsupported,
-				      "version %u", values[i]);
-			zassert_equal(Classify(Version::Value, values[i], kLists[l], true), Action::RefuseUnsupported,
-				      "version %u", values[i]);
-		}
+		zassert_equal(Classify(Version::Value, values[i], false), Action::RefuseUnsupported, "version %u",
+			      values[i]);
+		zassert_equal(Classify(Version::Value, values[i], true), Action::RefuseUnsupported, "version %u",
+			      values[i]);
 	}
-	/* The former gap, spelled out: version 1, no list, no records found
-	 * below this build's slot count; and version 1, unreadable list, records. */
-	zassert_equal(Classify(Version::Value, 1, StoredIndexes::ListLoad::Absent, false), Action::RefuseUnsupported);
-	zassert_equal(Classify(Version::Value, 1, StoredIndexes::ListLoad::Unreadable, true),
-		      Action::RefuseUnsupported);
 }
 
 /* A br/ver that exists but cannot be read says nothing about the records:
- * refused whatever else the store holds - including an unreadable list beside
- * records, which the converter-era startup took for a missing version and
- * overwrote with 2. */
+ * refused whatever else the store holds - an unreadable list beside records
+ * included. */
 ZTEST(matter_storage, test_store_startup_unreadable_version_refused)
 {
 	using namespace StoreStartup;
 
-	for (size_t l = 0; l < ARRAY_SIZE(kLists); l++) {
-		for (int rec = 0; rec < 2; rec++) {
-			zassert_equal(Classify(Version::Unreadable, 0, kLists[l], rec != 0), Action::RefuseUnreadable);
-			zassert_equal(Classify(Version::Malformed, 2, kLists[l], rec != 0), Action::RefuseUnreadable);
-		}
-	}
-	/* The former gap, spelled out. */
-	zassert_equal(Classify(Version::Unreadable, 0, StoredIndexes::ListLoad::Unreadable, true),
-		      Action::RefuseUnreadable);
+	zassert_equal(Classify(Version::Unreadable, 0, true), Action::RefuseUnreadable);
+	zassert_equal(Classify(Version::Unreadable, 0, false), Action::RefuseUnreadable);
+	zassert_equal(Classify(Version::Malformed, 2, true), Action::RefuseUnreadable);
+	zassert_equal(Classify(Version::Malformed, 2, false), Action::RefuseUnreadable);
 }
 
-/* No br/ver beside anything else: the key was lost (NVS deletes what it
- * cannot read) or the layout is one no published image wrote. Refused. */
+/* No br/ver beside any other br/ key - a list (readable or not), a record at
+ * any slot, the count, the endpoint mark or its marker: br/ver was lost or the
+ * layout is one no published image wrote. Refused. */
 ZTEST(matter_storage, test_store_startup_populated_store_without_version_refused)
 {
 	using namespace StoreStartup;
 
-	zassert_equal(Classify(Version::Absent, 0, StoredIndexes::ListLoad::Loaded, false), Action::RefuseUnreadable);
-	zassert_equal(Classify(Version::Absent, 0, StoredIndexes::ListLoad::Loaded, true), Action::RefuseUnreadable);
-	/* Unreadable list, with and without records found by the probe. */
-	zassert_equal(Classify(Version::Absent, 0, StoredIndexes::ListLoad::Unreadable, true),
-		      Action::RefuseUnreadable);
-	zassert_equal(Classify(Version::Absent, 0, StoredIndexes::ListLoad::Unreadable, false),
-		      Action::RefuseUnreadable);
-	/* No list, but a record. */
-	zassert_equal(Classify(Version::Absent, 0, StoredIndexes::ListLoad::Absent, true), Action::RefuseUnreadable);
+	zassert_equal(Classify(Version::Absent, 0, true), Action::RefuseUnreadable);
 
-	/* Only Absent needs the list and the probe. */
+	/* Only Absent needs the subtree scan. */
 	zassert_true(NeedsStoreProbe(Version::Absent));
 	zassert_false(NeedsStoreProbe(Version::Value));
 	zassert_false(NeedsStoreProbe(Version::Unreadable));

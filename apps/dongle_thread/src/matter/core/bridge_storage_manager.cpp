@@ -38,6 +38,18 @@ Nrf::PersistentStorageNode CreateIndexNode(uint8_t bridgedDeviceIndex, Nrf::Pers
 	return Nrf::PersistentStorageNode(index, strnlen(index,sizeof(index)), parent);
 }
 
+/* RadiANT: settings_load_subtree_direct() callback for BridgeSubtreeHasKeys():
+ * any entry found under the subtree, the subtree's own key included. */
+int AnyKeyCallback(const char *name, size_t len, settings_read_cb readCb, void *cbArg, void *param)
+{
+	ARG_UNUSED(name);
+	ARG_UNUSED(len);
+	ARG_UNUSED(readCb);
+	ARG_UNUSED(cbArg);
+	*static_cast<bool *>(param) = true;
+	return 1; /* one is enough: stop */
+}
+
 } /* namespace */
 
 namespace Nrf
@@ -121,8 +133,8 @@ bool BridgeStorageManager::Init()
 	}
 #endif
 
-	/* Perform data migration from previous data structure versions if needed. */
-	return MigrateData();
+	/* RadiANT: check the store's version; nothing is converted. */
+	return CheckStoreVersion();
 }
 
 void BridgeStorageManager::MarkFactoryResetPending()
@@ -259,68 +271,64 @@ bool BridgeStorageManager::MigrateDataVersion1(uint8_t bridgedDeviceIndex)
 }
 #endif
 
-bool BridgeStorageManager::MigrateData()
+/* RadiANT: no store is ever converted. bridge_storage_codec.h StoreStartup has
+ * the rules: only a truly empty store gets br/ver written, version 2 starts, and
+ * every other store is left exactly as it is while the bridge stays down. */
+bool BridgeStorageManager::CheckStoreVersion()
 {
-	/* Check if migration is needed to provide backward compatibility between releases.
-	 * Perform migration in following cases:
-	 * 1) If the version key is missing - it means that the pre-2.7.0 release structure is used.
-	 * 2) If the version key is present but the version number does not match kCurrentVersion.
-	 */
-	uint8_t version;
-	const bool versionPresent = LoadDataToObject(&mVersion, version);
-	const bool migrationNeeded = !versionPresent || version != kCurrentVersion;
+	using RadiantMatter::StoreStartup::Action;
+	using RadiantMatter::StoreStartup::Version;
 
-	if (!migrationNeeded) {
-		/* No migration needed */
+	uint8_t buffer[RadiantMatter::StoreStartup::kVersionReadBytes] = { 0 };
+	size_t readSize = 0;
+	const bool loaded =
+		Nrf::GetPersistentStorage().NonSecureLoad(&mVersion, buffer, sizeof(buffer), readSize) == PSErrorCode::Success;
+	const bool present = loaded || Nrf::GetPersistentStorage().NonSecureHasEntry(&mVersion) == PSErrorCode::Success;
+	uint8_t value = 0;
+	const Version version = RadiantMatter::StoreStartup::ReadVersion(loaded, buffer, readSize, present, value);
+	const bool otherKeys = RadiantMatter::StoreStartup::NeedsStoreProbe(version) && BridgeSubtreeHasKeys();
+
+	switch (RadiantMatter::StoreStartup::Classify(version, value, otherKeys)) {
+	case Action::RestoreV2:
+		return true;
+	case Action::InitEmpty: {
+		const uint8_t current = kCurrentVersion;
+
+		if (Nrf::GetPersistentStorage().NonSecureStore(&mVersion, &current, sizeof(current)) !=
+		    PSErrorCode::Success) {
+			LOG_ERR("Could not write the Matter bridge store version");
+			return false;
+		}
 		return true;
 	}
-
-	if (versionPresent && (version < 1 || version > kCurrentVersion)) {
-		/* Not supported version */
+	case Action::RefuseUnsupported:
+		LOG_ERR("Matter bridge store is version %u, this build reads only %u: bridge not started, store left "
+			"untouched (a Matter factory reset clears it)",
+			value, kCurrentVersion);
+		return false;
+	case Action::RefuseUnreadable:
+	default:
+		LOG_ERR("Matter bridge store version %s: bridge not started, store left untouched (a Matter factory "
+			"reset clears it)",
+			version == Version::Absent ? "missing beside stored data" :
+			version == Version::Malformed ? "malformed" : "unreadable");
 		return false;
 	}
+}
 
-	/* RadiANT (review 2026-12-05): the list is read as the restore reads it
-	 * (StoredIndexes::kReadBytes, then Sanitize()), so a list longer than this
-	 * build's slots is cut down rather than failing the read, and only slots
-	 * that can exist are migrated. The count is not consulted (Classify()). */
-	uint8_t raw[RadiantMatter::StoredIndexes::kReadBytes] = { 0 };
-	size_t rawCount = 0;
-	RadiantMatter::StoredIndexes::List<BridgeManager::kMaxBridgedDevices> indexes;
+/* RadiANT: any key under br/ - one settings pass, whatever the slot (see
+ * StoreStartup in bridge_storage_codec.h). */
+bool BridgeStorageManager::BridgeSubtreeHasKeys()
+{
+	char key[Nrf::PersistentStorageNode::kMaxKeyNameLength];
+	bool found = false;
 
-	if (LoadBridgedDevicesIndexes(raw, static_cast<uint8_t>(sizeof(raw)), rawCount)) {
-		(void)RadiantMatter::StoredIndexes::Sanitize(raw, rawCount, BridgeManager::kMaxBridgedDevices, indexes);
-		/* Migrate all devices */
-		for (size_t i = 0; i < indexes.count; i++) {
-			if (!versionPresent) {
-#ifdef CONFIG_BRIDGE_MIGRATE_PRE_2_7_0
-				if (!MigrateDataOldScheme(indexes.idx[i])) {
-					return false;
-				}
-#else
-				/* Migration not enabled */
-				LOG_ERR("Migration of old data scheme not enabled.");
-				return false;
-#endif
-			} else if (version == 1) {
-#ifdef CONFIG_BRIDGE_MIGRATE_VERSION_1
-				if (!MigrateDataVersion1(indexes.idx[i])) {
-					return false;
-				}
-#else
-				/* Migration not enabled */
-				LOG_ERR("Migration of data scheme version 1 not enabled.");
-				return false;
-#endif
-			}
-		}
+	if (!mBridge.GetKey(key)) {
+		/* Cannot look: not empty, so nothing is written. */
+		return true;
 	}
-
-	/* Store current version */
-	version = kCurrentVersion;
-	const PSErrorCode status = Nrf::GetPersistentStorage().NonSecureStore(&mVersion, &version, sizeof(version));
-
-	return status == PSErrorCode::Success;
+	(void)settings_load_subtree_direct(key, AnyKeyCallback, &found);
+	return found;
 }
 
 bool BridgeStorageManager::StoreBridgedDevicesCount(uint8_t count)

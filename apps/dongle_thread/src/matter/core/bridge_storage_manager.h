@@ -266,16 +266,17 @@ private:
 	bool FactoryReset();
 
 	/**
-	 * @brief Provides backward compatibility between non-compatible data scheme versions.
+	 * @brief RadiANT: decide what the store at boot is (RadiantMatter::StoreStartup::Classify()).
 	 *
-	 * It checks the used data scheme version based on version key value. If the version key is not present (it
-	 * means that the old scheme is used - pre nRF Connect SDK 2.7.0) or if the version is different than
-	 * kCurrentVersion, the migration has to be done.
+	 * Writes br/ver only to a truly empty store. Never converts a store.
 	 *
-	 * @return true if migration was successful
-	 * @return false an error occurred
+	 * @return true if the store is version 2 or was empty and is now marked version 2
+	 * @return false the store is not one this build reads (it is left untouched), or the write failed
 	 */
-	bool MigrateData();
+	bool CheckStoreVersion();
+
+	/* RadiANT: some key exists under br/ (one settings pass, any slot). */
+	bool BridgeSubtreeHasKeys();
 
 #ifdef CONFIG_BRIDGE_MIGRATE_PRE_2_7_0
 	/**
