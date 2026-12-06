@@ -3,8 +3,11 @@
 **Date:** 2026-08-14
 **Verdict: the flash budget does not kill Phase 2.5. RAM is the constraint, and it is tight rather than fatal.**
 **Checked by:** the builds below, reproducible from this document. Narrative where it says so.
+**Path-only correction (2026-12-06):** the quoted bridge passage was cited by line number; it now names its section and its new home.
 
-`docs/radiant-bridge.md:1654-1656` is unambiguous about doing this first:
+`docs/radiant-bridge.md` section 11 (the passage now in
+`docs/evidence/bridge/history.md`, "From section 11") is unambiguous about
+doing this first:
 
 > Establish the flash budget with a linked image before writing the Matter data
 > model, not after — this is a wall you hit at 95 % complete.

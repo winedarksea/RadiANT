@@ -3,8 +3,12 @@
 Checked by: nothing — treat as narrative. Every byte layout this document
 mentions is owned by [`radiant-telemetry.md`](radiant-telemetry.md) and checked
 there; what is *here* is architecture. The one claim in it a machine can settle
-is the coexistence gate of section 7, and that is a bench measurement which has
-not been taken.
+is the coexistence gate of section 7.4. It passes on the bench at one tracked
+sensor beside an attached, transmitting OpenThread node. Matter beside ANT+ has
+numbers for an attached idle node (no cost) and a live subscription (about
++0.5 pp). Commissioning and a subscription carrying changing measurements are
+not measured yet. Section 7.4 has the figures and their limits; the dated
+records are under [`evidence/bridge/`](evidence/bridge/).
 
 The normative decision this document implements is
 [`decisions.md#adr-0010`](decisions.md#adr-0010).
@@ -108,9 +112,8 @@ non-Matter devices at all. **A build whose data plane is entirely MQTT still
 needs the Matter stack, because Matter commissioning is how it reaches the
 network its MQTT runs over.**
 
-This used to be written as "Matter earns its flash", which was too weak. It is
-not an argument for keeping Matter; it is the reason Matter is load-bearing
-rather than additive.
+This is not an argument for keeping Matter; it is the reason Matter is
+load-bearing rather than additive.
 
 **One escape exists and it is deliberate.** Out-of-band provisioning — the
 WebSerial page of section 9.0a writing the Thread operational dataset directly,
@@ -129,51 +132,56 @@ and it is what a user actually experiences:
 
 | Tier | User does | What appears | Needs |
 |---|---|---|---|
-| **1 — Matter** | scan the QR code | four `binary_sensor`s: *heart rate monitor worn*, *bike in use*, *at rest*, *training zone 2 or above* — plus a correctly-labelled temperature or humidity `sensor` for any bound source that reports one (§8.1a) | **nothing further.** Ships with HA |
+| **1 — Matter** | scan the QR code | the derived `binary_sensor`s: *heart rate monitor worn*, *bike in use*, *at rest*, *training zone 2 or above*, *zone 3 or above*, and *equipment in use* for FE-C (§8.1) — plus a correctly-labelled temperature, humidity or pressure `sensor` for any bound source that reports one (§8.1a) | **nothing further.** Ships with HA |
 | **2 — MQTT values** | tier 1, then install the Mosquitto add-on and provision credentials | `sensor`, bpm, correct units, device registry, history | one first-party add-on |
 
 **Tier 1 is the out-of-box experience and the headline feature works entirely
-inside it.** One QR scan and those four are in Home Assistant with nothing
+inside it.** One QR scan and those booleans are in Home Assistant with nothing
 installed — enough to drive the fan or the AC, which is the whole motivating
 case of `radiant-telemetry.md` section 1. Tier 2 is the opt-in "I want the
 number in bpm" step — **bpm specifically, not numbers in general**, because the
 numbers Matter can carry are already in tier 1.
 
-Two of the four are **correct by construction** — they ask only whether an
+The activity outputs are **correct by construction** — they ask only whether an
 accumulator is advancing, so they need no calibration and cannot be wrong about
-a stranger. The other two use a standard-human prior that personalises itself if
-storage allows. Section 6 is the whole of it, and section 8.1 is the endpoint
-model.
+a stranger — and *equipment in use* is the machine's own report. The zone
+outputs use a standard-human prior that personalises itself if storage
+allows. Section 6 is the whole of it, and section 8.1 is the endpoint model.
 
-That ordering is a change of emphasis, not of architecture.
-[`decisions.md#adr-0010`](decisions.md#adr-0010)
-makes MQTT normative **for values** and that is unchanged; what this adds is
-that Matter is normative **for first run**, and the two were never in tension.
-Survivability points the same way: the derived booleans reach an automation with
-the broker down, and with the hub down entirely if client binding (section 8.4)
-is in use.
+[`decisions.md#adr-0010`](decisions.md#adr-0010) makes MQTT normative **for
+values** and Matter normative **for first run**. "Normative for values" is a
+statement about fidelity, not about which plane a user meets first, so the two
+are not in tension. Survivability points the same way: the derived booleans
+reach an automation with the broker down, and with the hub down entirely once
+client binding (section 8.4, not built) is in use.
+
+**Matter alone is rejected** because raw heart rate would be unreachable from
+Home Assistant, on a timeline that is not ours (§8.3). **MQTT alone is
+rejected** for a reason that is not about data: commissioning. A build without
+Matter has to supply its own way onto the Thread network its data plane runs
+over. That is the Matterless build's out-of-band step above, and not something
+to ask a household to drive.
 
 ---
 
-## 2. The structural rule this inherits, and how it was amended
+## 2. The structural rule: translation never reaches the air
 
-[`radiant-telemetry.md`](radiant-telemetry.md) section 2 rule 3 used to read
-"the Matter/Zigbee bridge runs **on the host or the gateway**, never over the
-air." That conflated two separate things, and this document is why the
-distinction now matters:
+[`radiant-telemetry.md`](radiant-telemetry.md) section 2 rule 3 is the rule this
+document sits under:
 
-- **"Never over the air" is the invariant, and it is unchanged.** A Matter
-  cluster ID, an attribute ID, a ZCL identifier or an MQTT topic string never
-  appears in an ANT frame. A RadiANT field ID does, and something translates.
-  This is what protects a Garmin head unit, and it is absolute.
-- **"On the host or the gateway" was never the invariant.** It was a statement
-  about where the translation happened to run in v1. A combo node running
-  `radiant` + OpenThread on one chip translates in exactly the same place
-  in the *logical* stack — above the profile decoder, below the network — and
-  the fact that it is the same die changes nothing on the air.
+- **Never over the air.** A Matter cluster ID, an attribute ID, a ZCL
+  identifier or an MQTT topic string never appears in an ANT frame. A RadiANT
+  field ID does, and something translates. This is what protects a Garmin head
+  unit, and it is absolute.
+- **Where the translation runs is not part of the rule.** A host, a gateway, or
+  a combo node running `radiant` and OpenThread on one chip all translate in the
+  same place in the *logical* stack: above the profile decoder, below the
+  network. Being the same die changes nothing on the air.
 
-The amended rule 3 separates them. Everything in this document sits strictly
-above the profile decoder, and nothing in it may add a byte to an ANT frame.
+Everything in this document sits strictly above the profile decoder, and nothing
+in it may add a byte to an ANT frame. The decision is
+[`decisions.md#adr-0010`](decisions.md#adr-0010); how the rule's wording got here
+is in [`evidence/bridge/history.md`](evidence/bridge/history.md).
 
 ---
 
@@ -221,7 +229,7 @@ plus a `0x36` event count (`radiant_env_adapter.c`); common page 84 — legal in
 any profile, which is what makes it the interesting one — is up to two records
 per message, drawn from `0x10` temperature, `0x11` humidity, `0x12` pressure,
 `0x16` speed, `0x18` angle and `0x36` event count
-(`radiant_common_adapter.c`). Both are now implemented and both are derived from
+(`radiant_common_adapter.c`). Both are implemented and both are derived from
 their primary documents; `device-profiles.md` §3.7 and §3.4 carry the layouts
 and the one limitation that remains, which is that no environmental sensor is on
 the bench and both are vector-tested rather than hardware-verified. Section 8.1a
@@ -264,14 +272,16 @@ truncation *per beat*. Any adapter converting a non-decimal ANT+ unit into the
 vocabulary follows this shape, and the ones that need it today are event time
 (1/1024 s), and the 1/2048 s variants some profiles use.
 
-**The vocabulary has no instantaneous time-interval type.** RR interval — the
+**RR interval needs an instantaneous time-interval type.** RR interval — the
 per-beat spacing that HRV is computed from — is an instantaneous duration, and
-class `0x10-0x2F` has no entry for it; `0x37` is in the accumulating class and
-section 7 requires the accumulate bit there. A type such as `0x27` time
-interval, canonical unit s, would close it. **It is proposed here, not
-allocated**: the vocabulary table in `radiant-telemetry.md` is mirrored in
-`tools/ant_pages.py`, and a type allocated in one and not the other is exactly
-the drift the mirror exists to prevent. Allocate both together or neither.
+`0x37` cannot carry it: `0x37` is in the accumulating class and section 7
+requires the accumulate bit there. `0x27` time interval, canonical unit s, is
+that type. It is allocated in `radiant-telemetry.md` and mirrored in
+`tools/ant_pages.py`, but the C copy of the vocabulary,
+`radiant/include/radiant/radiant_bridge.h`, does not define it and its comment
+still calls it proposed, so no adapter posts RR interval. A type present in one
+copy and not another is exactly the drift the mirrors exist to prevent; the
+three have to agree before anything posts it.
 
 ### 3.3 The bus is a queue, and it drops rather than blocks
 
@@ -328,10 +338,9 @@ Consequences worth naming:
   network I/O is done under. The MQTT sink only records what it owes (a
   re-arm, and the released sensor's `"offline"` status) under a spinlock and
   publishes it from its keepalive thread and its publish path; the Matter sink
-  only marks its shadow and lets the CHIP thread act. Review 2026-11-05 found
-  the MQTT sink publishing from here under a `K_FOREVER` mutex, which a wedged
-  broker turned into up to 10 s per send on the thread that polls every self
-  channel.
+  only marks its shadow and lets the CHIP thread act. Publishing from here
+  under a lock held across network I/O would turn a wedged broker into seconds
+  per send on the thread that polls every self channel.
 
 ---
 
@@ -369,12 +378,6 @@ settings subsystem is, which is every image layered on `thread.conf`):
   released, and the next boot pins the sensor again.
 - **Writes happen only on a bind and an eviction**, both behind the button.
   Nothing a sensor transmits can cause a flash write.
-
-> **History.** Until 2026-11-26 this section said the table "is specified to be
-> persisted and is not yet" (corrected 2026-08-15 from an earlier "and it is
-> persisted" that the code never matched). Every reboot lost every binding and
-> each re-pair minted a new `uuid`, hence new MQTT topics, and a restored Matter
-> endpoint stayed unreachable until someone pressed `sw0`.
 
 ```
 binding[i] = {
@@ -506,27 +509,26 @@ and `CONFIG_RADIANT_BRIDGE_HR_REST_PRIOR`, default 65). A single-user home
 sets them to the rider's own numbers and sets
 `CONFIG_RADIANT_BRIDGE_HR_PROFILES=0`; a shared gym keeps the population prior
 and lets 6.3 personalise each strap, because one fixed pair of numbers cannot
-be right for every member. Zone 3 was added (field id 5, after the equipment
-output, because ids are stable) because "zone 2 or above" alone could not
-drive a second fan speed.
+be right for every member. Zone 3 exists because "zone 2 or above" alone
+cannot drive a second fan speed; it is field id 5, after the equipment output,
+because ids are stable.
 
 `hysteresis` and `dwell_s` still apply and are not polish: a 4 Hz stream
 crossing a bare threshold produces a boolean that chatters several times a
 second, and a Matter report or an MQTT publish per chatter is how a bridge
 becomes the noisiest device on the network.
 
-**There is no confidence gate.** An earlier draft proposed withholding the
-personalised thresholds until an observation count cleared a floor. It is not
-worth the state or the branch: the prior alone already separates heavy work from
-rest, so a half-converged posterior is never worse than the thing it replaces,
+**There is no confidence gate.** Withholding the personalised thresholds until
+an observation count clears a floor is not worth the state or the branch: the
+prior alone already separates heavy work from rest, so a half-converged posterior is never worse than the thing it replaces,
 and the failure mode a gate would prevent — a wrong threshold flipping a
 boolean — is already handled by hysteresis and dwell.
 
 ### 6.3 The optional personalisation, and why it is 76 bytes
 
-**Implemented** (`radiant/src/bridge/radiant_hr_profile.c`, 2026-11-26). The
-notes below are the design; the paragraph at the end of this section says how
-it was made concrete.
+**Implemented** in `radiant/src/bridge/radiant_hr_profile.c`. The notes below
+are the design; the paragraph at the end of this section gives the integer form
+the code uses.
 
 A per-binding histogram of observed non-zero heart rates, from which the two
 endpoints are estimated:
@@ -578,7 +580,7 @@ storage is a graceful degradation rather than an error.
 1 Hz samples and `N0 = CONFIG_RADIANT_BRIDGE_HR_PRIOR_WEIGHT_S` (default 1800:
 half an hour of wear weighs as much as the population prior). That is the
 formula above with the variance ratio expressed as a count, in integer
-arithmetic. Two additions the design did not have: the blended estimates are
+arithmetic. Two additions beyond the design: the blended estimates are
 clamped to HR_max 140–220 and HR_rest 35–100, which alone guarantees HRR ≥ 40,
 so a strap that misreads for days cannot invert or collapse the zones; and
 readings outside 30–219 bpm are dropped rather than clamped into an end bin.
@@ -602,9 +604,9 @@ So the store is capped independently:
   active longest gives up its slot.
 - A binding with no slot uses the prior. It does not fail, does not error and
   does not change any endpoint's meaning.
-- **Zero slots is a legal configuration**, and it is the default in
-  aggregate-only builds (section 10), where the bridge is deliberately not
-  modelling individuals at all.
+- **Zero slots is a legal configuration**, and it is what an aggregate-only
+  build (section 10, not built yet) sets, because there the bridge is
+  deliberately not modelling individuals at all.
 
 Implemented as written. "Recently active" is a monotonic session sequence
 number stamped at attach and at each session end; there is no RTC. An evicted
@@ -662,10 +664,10 @@ minimum-interval negotiation that a 4 Hz writer simply violates.
 
 **The rule outputs announce themselves once.** Every derived boolean is posted
 as its current value (normally `false`) on the first sample that feeds it for
-a bound source, and afterwards only on change. Before 2026-11-26 they were
-posted on change only, so an idle trainer or a strap that was never worn
-produced no record, and neither Matter nor MQTT discovery ever learned the
-output existed: no endpoint until first use. A Matter attribute holds its
+a bound source, and afterwards only on change. Change-only posting would leave
+an idle trainer, or a strap that is never worn, with no record, so neither
+Matter nor MQTT discovery would learn the output exists until first use. A
+Matter attribute holds its
 value, so the one announcement is enough and no heartbeat is needed for these.
 A bind or unbind resets the source's rule and liveness state (through
 `binding_changed`, applied on the pump thread), so a sensor that reuses a slot
@@ -681,14 +683,14 @@ This section is the go/no-go, and it is independent of everything above it.
 
 On nRF, OpenThread's `nrf_802154` driver and `radiant_radio_nrf.c` both want
 RADIO exclusively. That is the same collision [`backends.md`](backends.md)
-already guards for Bluetooth with `BUILD_ASSERT(!IS_ENABLED(CONFIG_BT))`, and
-802.15.4 is not different in kind. **There is no shortcut**: a Thread-capable
-bridge builds on `radiant_radio_nrf_mpsl.c`, which is Phase 6b.
+describes for Bluetooth, and 802.15.4 is not different in kind. **There is no
+shortcut**: a Thread-capable bridge builds the MPSL gate
+(`CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL`, `radiant_radio_nrf_gate_mpsl.c`).
 
-`backends.md` should carry the matching build assert for
-`CONFIG_NET_L2_OPENTHREAD` on the direct backend, for the same reason it
-carries the one for `CONFIG_BT` — two stacks each believing they own RADIO do
-not announce themselves, they just lose packets.
+`radiant_radio_nrf.c` refuses `CONFIG_NET_L2_OPENTHREAD` without that gate at
+compile time, with a `BUILD_ASSERT` beside the one for `CONFIG_BT`: two stacks
+each believing they own RADIO do not announce themselves, they just lose
+packets.
 
 ### 7.2 The insight that makes single-chip survivable
 
@@ -712,7 +714,7 @@ records because it is the one it has implemented):
 
 | Mode | Radio duty | Coexists with Thread? |
 |---|---|---|
-| Wildcard **scan**, 32-set sweep | ~100 % | **No.** This is the one that kills it |
+| Wildcard **scan**, the search sweep | ~100 % | **No.** This is the one that kills it |
 | **Tracking** 8 sensors at ~4 Hz | 8 x 1.0 ms / 250 ms ≈ **3.2 %** | Comfortably |
 | Tracking 16 sensors | ≈ 6.4 % | Comfortably |
 
@@ -723,41 +725,32 @@ Section 7.4 is the measurement.
 metric on its own, and taken alone it makes coexistence look far more
 comfortable than it is.
 
-So the architectural rule was:
+So the architectural rule for the hostless bridge is:
 
 > **Scanning is a bounded pairing state, not a running state.** Once a sensor is
 > bound the bridge tracks it, and gives ~95 % of the radio back to Thread.
 
-Enforced, not merely intended: the sink layer refuses to arm a wildcard sweep
-while a Thread session is up, except inside a user-initiated pairing window
-with a hard timeout. That is the same rule as "binding is opt-in" from section
-5, arrived at from the other direction.
+Enforced, not merely intended: an unpaired self channel does not search outside
+the user-opened pairing window, which has a hard timeout (§10.1b). That is the
+same rule as "binding is opt-in" from section 5, arrived at from the other
+direction. **One running search remains:** a paired sensor that is absent keeps
+its pinned channel searching until it returns or is evicted (§10.1b). Under
+MPSL the sweep yields to Thread, so that costs radio-on time, not Thread slots.
 
-> **Amended by [ADR 0013](decisions.md#adr-0013) for
-> the combined USB + Thread build.** Zwift keeps a background-scan channel
-> open for the whole session (networks 0/1/2, torn down and rebuilt every
-> 4–5 s, USBPcap-captured), so the premise above — that scanning is a state
-> only a *user* enters — is false for that build, and the rule as written
-> would leave Matter dead for the whole ride. There, the elastic side
-> inverts: **a tracked slot is inviolate** (tracked RX, master TX and any
-> acknowledged-data reply are reserved as a unit and never displaced), and
-> **the second stack's slice comes out of the sweep instead**, yielding
-> wherever MPSL's extension grant says to rather than at a configured point.
-> The rule as written still stands for the hostless bridge of this document,
-> which has no host putting a scanner in it.
+**The combined USB + Thread build inverts the elastic side**
+([ADR 0013](decisions.md#adr-0013)). Zwift keeps a background-scan channel open
+for the whole session (networks 0/1/2, torn down and rebuilt every 4–5 s,
+USBPcap-captured), so there scanning is a running state the host puts there,
+and refusing to scan while Thread runs would leave Matter dead for the whole
+ride. What that means for the bridge:
 
-> **And the hostless bridge enforces it again, as of 2026-11-03** (§10.1b).
-> For a while its self channels searched whenever they were not tracking —
-> with no window open, after any dropout, after any search timeout — so
-> "scanning" had quietly become a running state there too. Now an unpaired
-> self channel does not search outside the pairing window at all. **One
-> running search remains:** a paired sensor that is absent keeps its pinned
-> channel searching, and radiant's search is one shared sweep, so that keeps
-> the whole 32-set sweep running (plus the revisit dwells) until the sensor
-> returns or is evicted. Under MPSL the sweep is the elastic consumer
-> (ADR 0013), so it yields to Thread; it is still radio-on time. A named-only
-> search has no reason to visit any set but its own, and restricting the
-> round robin to those sets is the follow-up that would make this bounded.
+- **A tracked slot is inviolate.** Tracked RX, master TX and any
+  acknowledged-data reply are reserved as a unit and never displaced.
+- **The second stack's slice comes out of the sweep**, which yields wherever
+  MPSL's extension grant says to rather than at a configured point.
+- **The combined build is not the default.** If the arbiter's own cost exceeds
+  +1.5 pp of `loss (exact)` with no second stack, the combined build is
+  abandoned for the two-box handoff of §7.3.
 
 ### 7.3 Two consequences that have to be said out loud
 
@@ -825,10 +818,10 @@ rather than avoidable.
 > |---|---|---|
 > | 8 sensors, tracked | ~1.6–1.9 ms per slot, ~4–6 % | ~9.3 % |
 >
-> §7.3c measures the air-blackout column directly, at **21.8 %**, inside this
-> bracket. §7.4.2 measures the scheduler column at one tracked sensor and it
-> is close to free there. Neither column is measured yet at 8, 16 or 32
-> sensors.
+> §7.4 has what is measured: the air column at eight masters (21.8 % of
+> full-size frames, inside this bracket) and the scheduler column at one
+> tracked sensor, where it is close to free. The scheduler column at 8, 16
+> or 32 sensors is not measured.
 
 One asymmetry matters. MPSL knows the ANT schedule ahead of time, so a
 well-behaved 802.15.4 driver **defers its own transmissions** that would not
@@ -876,130 +869,12 @@ someone else's outage. Outbound publishes are nearly unaffected, because we
 choose when to transmit and MPSL defers around ANT slots.
 
 **The blast-radius argument above is unaffected by measurement.** Both roles
-pass the coexistence gate (§7.4.2: 0.09 % loss in MED, 0.30 % in SED). SED is
+pass the coexistence gate (§7.4: 0.09 % loss in MED, 0.30 % in SED). SED is
 marginally the busier of the two on the arbiter — 1.6 % of requests blocked
 against 0.4 % — matching the direction a sleepy child's self-scheduled
 receive windows would predict, but the magnitude is negligible. Neither role
 is a worst case at one tracked sensor; the preference order here rests on who
 else suffers when we miss, which measurement does not touch.
-
-### 7.3c P3.5 measured — 21.8 %, and §7.3a's arithmetic holds
-
-The reverse-direction measurement §7.3a asks for: 802.15.4 frame loss *caused by*
-ANT blackouts, taken with `coex154` on an nRF54L15 DK against a generator on an
-nRF5340 DK, 150 s per arm at 50 frames/s, loss over the received sequence span.
-
-| Arm | PSDU 127 (~4.25 ms) | PSDU 40 (~1.28 ms) |
-|---|---|---|
-| Bench floor — `radiant` not linked | 4.16 % / 5.42 % (repeat) | 2.05 % |
-| **1** — arbiter up, 0 ANT channels | 4.88 % / 4.71 % (repeat) | 1.86 % |
-| **2** — 8 masters, offsets spread | **21.78 %** | **10.47 %** |
-| 3 — 8 masters, offsets bunched | 7.23 % — **confounded, do not use** | not taken |
-
-**Attributable cost (arm 2 − arm 1): 16.9 pp at 127 bytes, 8.6 pp at 40 bytes.**
-Arm 1 moved 0.17 pp across an A/B/A and the floor moved 1.26 pp, so bench noise
-is ≈ ±1.3 pp and the 16.9 pp is about thirteen times it.
-
-**§7.3a predicted 18 % for this row, or 24 % with the follow-on reserve.
-Measured 21.8 % absolute — inside the bracket, 2.2 pp short of the pessimistic
-figure.** The arithmetic in that section is confirmed rather than merely
-plausible. Whether 21.8 % trips its "revisit the Matter data model before P7"
-trigger is a judgement call and is deliberately left open here: it is far closer
-to the pessimistic figure than to the headline one, and the 24 % threshold is
-not literally cleared.
-
-**An arbiter with no competitor costs nothing measurable.** Arm 1 against the
-unlinked floor is ~0.5 pp, inside the noise. That is the closest thing to an
-arbitration-only measurement available, and it agrees with the forward-direction
-result in §7.4.2.
-
-**What these numbers actually measure, stated because it is easy to overclaim.**
-On nRF54L there is no build of the 15.4 driver without MPSL, so arm 1 is
-15.4-*with*-an-arbiter-and-no-competitor. The 16.9 pp is therefore the cost of a
-second stack's **demand**, not the cost of arbitration.
-
-Three caveats that bound this result:
-
-- **Arm 3 does not measure clustering, so §7.3a's "clustering is guaranteed
-  rather than avoidable" assertion is still untested.** With all offsets at
-  zero the scheduler can only place one window per period: gate counters over
-  the same window show `granted=2089` (~34/s ≈ 8 masters × 4.06 Hz) for spread
-  against `granted=285` (~4.6/s ≈ **one** master) for bunched. Bunched is not
-  "same duty, clustered" — it is one-eighth the duty. Testing it needs a
-  scheduler that can stack coincident windows, or a different way to force
-  clustering.
-- **The instrument perturbs the measurement, badly, and the figures above are
-  the quiet build.** With `CONFIG_RADIANT_SWEEP_DEBUG=y` the same arm reads
-  27.9 % against 21.8 % — 6 pp of instrument — because `prj.conf` sets
-  `LOG_MODE_IMMEDIATE=y` and the gate's ~1 Hz multi-hundred-byte dump is written
-  synchronously in context. Recorded in `coex154/rx_ant.conf`.
-- **The raw console captures were not retained**, unlike the P4 arms in
-  `build/p4logs`. The numbers above are as reported from live readings and have
-  not been re-derived from a saved artefact. Re-take before quoting them
-  anywhere load-bearing.
-
-#### What was changed in response: the end margin is now split by grant class
-
-The 16.9 pp is the cost of this stack's **demand** for air, so the lever is the
-size of the reservation rather than anything about arbitration. The gate charged
-every reservation a single 2000 µs hand-back margin (`END_MARGIN_US`), sized for
-the *extendable* class — an elastic grant asks MPSL to grow itself from that
-compare, so its margin must contain `MPSL_TIMESLOT_EXTENSION_MARGIN_MIN_US` as
-well as the signal path.
-
-A tracked receive window and a transmit can never reach `ACTION_EXTEND` (the
-`SIGNAL_TIMER0` case is gated on `g.extendable`), so MPSL's extension minimum
-never bound them and they were paying for it anyway. They are now charged
-`END_MARGIN_FIXED_US` = 750 µs, which covers the signal path alone: Nordic's own
-timeslot sample measures that at ~166 µs, 250 µs was measured *asserting* during
-this gate's bring-up, and 750 is 3× the value that actually failed.
-`END_MARGIN_EXTEND_US` stays at 2000 µs for the elastic class, and
-`GRANT_OVERHEAD_US`/`MAX_WINDOW_US` — the ceiling handed to the scheduler — stay
-computed from it, since that ceiling must hold for the longest overhead any
-class carries.
-
-Effect: **1250 µs off every tracked-window and every transmit reservation**,
-about 38 % of a ~7500 µs tracked slot's footprint. The compare that ends the
-grant does not move — it marks the end of the *air*, which is the same instant
-either way — so this is reserved-and-unused air handed back, not a retiming.
-
-**It is not measured yet, and the failure mode is not a lost packet.** An end
-margin that is too small is an MPSL **overstay assert**, which halts the
-board. Before §7.3c's arms are re-taken, the change owes a **60 min 8-master
-soak with zero MPSL asserts and `overstayed == 0`** in the gate dump (`over=`
-and the new `em=` field beside `len=` in the `gate:` line; `late_disarm` must
-stay 0 and `grant_end_calls` must keep matching `granted`).
-
-**`foreign=0` on channel 26 is not evidence of a deaf receiver.**
-`coex154/Kconfig` picks channel 26 because it is furthest from BLE
-advertising and most Wi-Fi, so there is normally no ambient traffic there to
-hear. Pointing an OpenThread leader's multicast pings at it
-(`ot ping ff02::1 100 60 0.3`) moved `foreign` from 5 to 123, with the code
-exactly as committed — no fix required. Do not read a quiet channel as a
-broken receive path.
-
-> ### ⚠ A REAL COEXISTENCE DEFECT FOUND WHILE TAKING THIS, AND IT IS NOT
-> ### `coex154`'s
->
-> Under contention the 15.4 driver panics:
-> `NRF_802154_ASSERT(radio_is_disabled)` at `nrf_802154_trx.c:380`, from
-> `wait_until_radio_is_disabled()` inlined into `rxframe_finish()`. The driver
-> finishes an RX, triggers `TASKS_DISABLE`, spins `MAX_RAMPDOWN_CYCLES` waiting
-> for `RADIO->STATE == DISABLED` — and never sees it, because the gate has taken
-> the RADIO and ramped it back up.
->
-> It was made survivable **inside `coex154` only**, by overriding the `__weak`
-> `nrf_802154_assert_handler()` to count instead of `k_panic()`; that is what
-> allowed the A/B to be taken at all, and `drv_assert` is printed beside every
-> loss figure. **A run with `drv_assert > 0` is a lower bound on a broken
-> configuration, not a clean measurement.** The figures in the table have
-> `drv_assert = 0`.
->
-> The underlying race is untouched and is latent even in the quiet build —
-> zero hits across ~20 minutes of quiet runs is absence of evidence, not a
-> guarantee. It is the same seam as the sweep-window routing leak in §7.4.2:
-> both are the 15.4 driver and the gate disagreeing about who holds the RADIO
-> at an instant MPSL thinks is settled.
 
 ### 7.4 The coexistence gate
 
@@ -1018,200 +893,58 @@ measured only in the role that schedules its own windows would be measuring the
 mitigation rather than the problem. Record both numbers.
 
 Read it against the characterised floor rather than against zero — this bench's
-real ANT loss floor is ~0.4 %, and half of an earlier "1 %" turned out to be the
-tool. [`testing.md`](testing.md) is normative for how to read the number; the
+real ANT loss floor is ~0.4 %, and a figure read without the right method can
+be half instrument. [`testing.md`](testing.md) is normative for how to read the number; the
 trap it documents is the one this gate would otherwise walk into.
 
-The gate is a Tier 2 A/B and it is cheap. Run it before writing a line of the
-Matter data model.
+The gate is a Tier 2 A/B and it is cheap. Re-run it on any image that changes
+what shares the radio.
 
-> **The recorded baselines below are SUPERSEDED for the bridge arms (2026-11-03).**
-> §10.1b changed what the self channels do on air — pinned channels, no
-> discovery outside the pairing window, and `bridge.conf` no longer the
-> byte-identical pre-packages-A-C image (its off arm is now a one-row table on
-> the same code path). The numbers stay as history; they describe images that
-> no longer exist, and the gate is to be re-measured on the new ones before
-> anything is concluded from them.
+#### Where the gate stands
 
-#### 7.4.1 First measurement, 2026-08-13 — the gate FAILS
+| Measurement | Rig | Result |
+|---|---|---|
+| ANT+ loss beside an attached, transmitting OpenThread **MED** (`thread.conf`) | nRF54L15 DK, one tracked sensor, 240 s per arm | 0.09 % against a 0.30 % control: **PASS**, −0.21 pp ([baseline](../archive/benchmarks/2026-08-13-radiant-coex-thread-med-fixed.json)) |
+| The same, **SED** (`thread_sed.conf`) | the same | 0.30 % against 0.30 %: **PASS**, 0.00 pp ([baseline](../archive/benchmarks/2026-08-13-radiant-coex-thread-sed-fixed.json)) |
+| What those arms cost Thread | the same arms' consoles | ≥ 99.3 % of sends inside 128 µs (MED 99.9 %, SED 99.3 %), worst 431 µs, no CCA failures, aborts or busy returns; 4 of 970 (MED) and 16 of 986 (SED) gate requests blocked |
+| **Matter attached, idle** | nRF54L15 DK, bench Matter image, one tracked 4 Hz master, 2 × 150 s per leg, ANT-only / Matter / ANT-only | the same as the ANT-only image (7/1197 against 17/2398); no scheduler denials |
+| **Matter attached, live subscription** | the same | about +0.46 pp loss (14/1198), not significant on loss alone (z = 1.4, p = 0.16), through about 20 denied slots per leg against 0–2; jitter and RSSI unchanged ([record](../archive/benchmarks/2026-12-05-matter-coex/README.md)) |
+| 802.15.4 frame loss caused by ANT (the reverse direction, `apps/coex154`) | nRF54L15 DK beside an nRF5340 DK generator, 8 masters, offsets spread | 21.8 % of 127-byte frames and 10.5 % of 40-byte ones; 16.9 pp and 8.6 pp above an arbiter with no ANT channels |
 
-Six arms in one sitting on an nRF54L15 DK. Baselines:
-[`2026-08-13-radiant-coex-thread-med.json`](../archive/benchmarks/2026-08-13-radiant-coex-thread-med.json),
-[`2026-08-13-radiant-coex-thread-sed.json`](../archive/benchmarks/2026-08-13-radiant-coex-thread-sed.json).
+The first three rows and the last are recorded in full, with the failing first
+sitting and the five defects behind it, in
+[`evidence/bridge/coexistence.md`](evidence/bridge/coexistence.md) (old sections
+7.3c and 7.4.1 to 7.4.3).
 
-| Arm | ANT delivered | Thread send latency, worst | MAC retries | Failed sends |
-|---|---|---|---|---|
-| Control (no OpenThread) | **961 / 961**, loss −0.01 %, twice, 25 min apart | — | — | — |
-| MED, ANT loaded | **0 / 961** | 270 µs (260 µs idle) | 96 (144 idle) | 0 of 2400 |
-| SED, ANT loaded | **0 / 961** | 347 µs (296 µs idle) | 330 (76 idle) | 0 of 2400 |
+What bounds them:
 
-Against the **+0.5 pp** bar this is a decisive fail, and not a loss figure in
-any useful sense: 100 % here means *the channel never acquired*. With the
-Thread load transmitting, 22 796 scan chunks were placed and **none
-completed** — the loaded arm is a receiver that never starts, not a degraded
-control arm. Arbitration itself was ruled out as the cause: the same rig
-without OpenThread measured 961/961 twice, A/B/A delta 0.00 pp. The
-grant-abort invariant held throughout — `grant_end_calls` tracked `granted`
-exactly (15 449/15 449 MED, 13 687/13 687 SED) with `late_disarm`,
-`idle_disarm`, `overstayed` and `invalid_return` all zero, across 131
-`EXTEND_FAILED`s and an arbiter refusing 39–47 % of everything asked of it.
-
-Formal verdict, from `ant_ab.py` against `[gates.coexistence]`:
-
-```
-| coexistence (second stack on) | 0.000 % | 100.000 % | <= second-stack-off + 0.5 pp | FAIL |
-  second stack: thread_med; 100.000 % is over the 1.5 % ceiling on its own
-```
-
-Identical for `thread_sed`. **Root cause was found the same day and the gate
-now passes — see §7.4.2.** It was five separate defects in series, each
-hiding the ones behind it. This section's numbers are superseded and kept
-only as the record of the failing measurement.
-
-One limitation bounds the absolute figures above: the reference master was
-`tools/ant_sim.py` driving a Dongle, which `baseline.schema.json` deliberately
-refuses as a baseline transmitter, so `loss (exact)` is absent from every arm
-and these absolutes cannot be read against the ~0.4 % floor. Arm-to-arm
-deltas are unaffected.
-
-#### 7.4.2 Five defects in series — and the gate now PASSES
-
-All found and fixed the same day. Numbers below are independently re-measured on
-the fixed tree, not carried over from the work that produced the fixes.
-Baselines: [`…-med-fixed.json`](../archive/benchmarks/2026-08-13-radiant-coex-thread-med-fixed.json),
-[`…-sed-fixed.json`](../archive/benchmarks/2026-08-13-radiant-coex-thread-sed-fixed.json).
-
-| arm | before | after | vs control |
-|---|---|---|---|
-| p4ctrl, 240 s | 961/961 | 959/962, **0.30 %** | — |
-| p4med, 240 s | **0 of 961** | 960/961, **0.09 % — PASS** | **−0.21 pp** |
-| p4sed, 240 s | **0 of 919** | 957/960, **0.30 % — PASS** | **0.00 pp** |
-| ztest, 3 apps | — | **672 pass, 0 fail** (core 627, api 22, gate 23) | — |
-
-`ant_ab.py` against `[gates.coexistence]`, both roles:
-
-```
-| coexistence (second stack on) | 0.300 % | 0.090 % | <= second-stack-off + 0.5 pp | PASS |   (MED)
-| coexistence (second stack on) | 0.300 % | 0.300 % | <= second-stack-off + 0.5 pp | PASS |   (SED)
-```
-
-An ANT+ channel and an attached, transmitting OpenThread node now share one
-radio at no measurable cost to either: the contended MED arm measured very
-slightly *better* than the control, which is scatter rather than a real
-advantage, and the Thread side completed 2400 sends per arm with zero failures.
-The arbiter is close to free — 4 of 970 requests blocked in MED, 16 of 986 in
-SED.
-
-**The pre-fix sitting's "SED is harder than MED" correction does not survive**,
-and §7.3b's caveat should be read with that in mind: on the fixed build the
-direction is the same but the magnitude is negligible (1.6 % of requests blocked
-against 0.4 %), so that finding was mostly measuring bug 23 rather than the
-role. Neither role is a worst case at this load. Do not lean on either claim
-without re-measuring at higher sensor counts.
-
-#### 7.4.2a The scheduler cost, from the Thread side
-
-§7.4.2 reports what coexistence costs **ANT+**. This is the other direction, and
-it is the column the §7.4 tables never had: what arbitration costs **Thread**.
-It is not a new sitting — every number is read out of the consoles
-`scripts/p4_arm.ps1` already captured on 2026-08-13 (`thread lat us:` and
-`thread mac d:`), which nothing had ever tabulated.
-
-| | p4ctrl (control) | p4med (Thread MED) | p4sed (Thread SED) |
-|---|---|---|---|
-| MAC frames sent, cumulative | — (no load) | 2 407 | 4 935 |
-| MAC retries | — | 20 (0.83 %) | 32 (0.65 %) |
-| CCA failures / aborts / busy | — | **0 / 0 / 0** | **0 / 0 / 0** |
-| Send latency ≤ 128 µs | — | 2 397 | 2 384 |
-| Send latency 128–256 µs | — | 3 | 16 |
-| Send latency > 256 µs | — | **0** | **0** |
-| Worst single send | — | **311 µs** | **431 µs** |
-| Gate requests blocked | 0 of 965 | 4 of 970 | 16 of 986 |
-| Gate `eagain` | 7 | 49 | 82 |
-| Grant skew | 0 | 8 548 | 6 055 |
-
-**Reading it.** Arbitration is close to invisible to Thread. Better than 99.8 %
-of sends complete inside 128 µs in both roles, nothing at all lands beyond
-256 µs, and the worst single send in either arm is 431 µs — against an ANT+
-window that recurs every 250 ms. There were **no** CCA failures, aborts or busy
-returns in either role, which is the result that matters most: the 802.15.4 MAC
-never found the air taken when it went to use it. The retry rate (0.65–0.83 %)
-is ordinary 802.15.4 behaviour at this scale and does not differ meaningfully
-between the roles.
-
-The SED arm is the slightly more contended one on every column that moves
-(16 blocked against 4, 82 `eagain` against 49, a 431 µs worst case against
-311 µs), the same direction §7.4.2 found from the ANT+ side and the same
-negligible magnitude. Neither role is a worst case at this load. These
-scheduler-cost numbers are the Thread stack's own account of its own sends
-and are unaffected by §7.4.1's transmitter limitation (below), which bears
-only on the ANT+ loss column.
-
-#### 7.4.3 Re-taking the three arms against an admissible transmitter — OUTSTANDING
-
-§7.4.1's limitation stands and is the reason the loss column above is missing.
-The fix is to re-take all three arms with `apps/sim` **firmware** as the master
-rather than a host script driving a dongle.
-
-**That transmitter now exists and is proven** (2026-08-15): `apps/sim` builds on
-the v3.2.4 pairing and runs on an nRF54L15 DK, and a Feather DUT decoded it at
-100.06 W against 100 and 80.09 rpm against 80 with clean accumulator continuity.
-`apps/sim` also builds for `nrf52840dk` and the Feather, so the rig is
-Feather-as-master / L15-as-DUT / nRF5340-DK-as-Thread-peer.
-
-**It is nevertheless blocked, and not on equipment.** Three back-to-back A-leg
-repeats on that rig measured 7.94 %, 4.87 % and 7.04 % loss — a 3.07 pp spread
-against `repeat_a_max_delta_pp = 0.35`, whose own rule voids a sitting. A
-coexistence delta of 0.5 pp cannot be read out of a bench with 3 pp of run-to-run
-scatter, so re-taking the arms today would produce numbers that look like
-results and are not. See the header of `tools/ab_gates.toml` for the full
-measurement and the likely cause (a real trainer broadcasting three device types
-continuously on the ANT+ frequency). Power that down, confirm the A1/A2 delta is
-inside 0.35 pp, and this becomes one sitting.
-
-Five defects were found and fixed the same day to reach §7.4.2's PASS,
-each hiding the ones behind it: a doubled endpoint-register snapshot in
-`radiant_radio_init()` that undid the per-grant routing swap; the swap set
-being decided by a one-time boot-order race rather than re-read at every
-grant entry — **the actual root cause of the 0 % in §7.4.1**, since an empty
-mask left the swap compiled in but permanently inert and the 802.15.4 driver
-wrote its own `PUBLISH_ADDRESS`/`SUBSCRIBE_RXEN` over ours, unrefused and
-unlogged, so every granted timeslot ran to its TIMER0 end with the operation
-still armed and was reported `DONE_DENIED`; the RADIO NVIC line being enabled
-once at startup rather than per grant — on nRF54L the Timeslot API user must
-enable and disable it itself, and OpenThread's own teardown disabled the same
-vector from under it; `elastic_skew_us` moving a reservation's `start`/`end`
-without moving the staged operation's `t_open`/`t_close`, which was
-self-sustaining (each `ETIME` refusal fed the skew another step) and was
-removed rather than repaired; and a stale `TIMER0`/`CC0` compare left over
-from the previous grant, which latched `EVENTS_COMPARE0` and fired
-`SIGNAL_TIMER0` ~14 µs into a window not due to open until 231 µs, closing it
-immediately — invisible on every control arm because grants there follow each
-other too closely for the stale compare to survive (stale-compare counter:
-0 in control, 963 of 965 grants in a contended arm), fixed with a single
-`nrf_timer_event_clear()` in the same three-step ordering `gate_release()`
-already used elsewhere. Full per-bug detail is in git history and the
-archived consoles under `archive/captures/coex/`.
-
-**Still open, and neither costs tracked packets:**
-
-- **Long sweep/ED windows can still lose their routing** to the 802.15.4
-  driver's in-grant `nrf_radio_reset()`, because their grants are tens of
-  milliseconds — wide enough to contain the MPSL work queue being scheduled.
-  A discovery-*speed* cost beside a second stack, unmeasured as a rate, and
-  not costing tracked packets.
-- **The `DONE_DENIED` livelock is fixed** (`CONFIG_RADIANT_SEARCH_DENIAL_ESCAPE`):
-  a chunk that is always denied left `dwell_remaining` unchanged and the
-  sweep never left the set (observed frozen on set 3, re-arming ~110×/s).
-  After eight consecutive zero-credit denials, one eighth of the set's dwell
-  budget is now credited instead, so a fully-denied set completes in ≤64
-  denials (~0.6 s) and a fully-denied sweep in ~19 s against a healthy
-  8.3 s — a quantum credit, not a pointer advance, so the seen cache still
-  steers re-acquisition. Compiled out where no arbiter exists; counted as
-  `denial_escapes` on the SWEEP debug line, deliberately not in the `0xF6`
-  health reply.
-- **`radiant/tests/CMakeLists.txt` never listed `src/profiles/radiant_profile_rd.c`**,
-  so `radiant_profile_rd`'s 25 tests had never run once. Fixed; they pass.
+- **The Thread arms ran on images that are no longer built.** They predate the
+  pinned self channels of §10.1b and the present `bridge.conf`. Re-measure on
+  the current images before concluding anything new from them.
+- **Their transmitter is one `baseline.schema.json` refuses**:
+  `tools/ant_sim.py` driving a dongle. `loss (exact)` is absent, so the arm-to-arm
+  deltas stand and the absolutes cannot be read against the floor. Re-taking the
+  arms with `apps/sim` firmware as the master is open, and blocked by the
+  bench: three A-leg repeats spread 3.07 pp against the 0.35 pp
+  `repeat_a_max_delta_pp` that voids a sitting (`tools/ab_gates.toml` header).
+- **One tracked sensor.** Neither role is a worst case at that load, and the
+  scheduler column of §7.3a is not measured at 8, 16 or 32 sensors.
+- **The Thread arms ran on a TCP-free image.** The MQTT bridge image
+  (`bridge.conf`: TCP, a broker connection, a keepalive thread) is a different
+  image and has no gate numbers of its own.
+- **Matter: commissioning, and a subscription carrying changing measurements,
+  are not measured.** The subscription leg carried reachability, keep-alives
+  and an OnOff attribute, nothing changing.
+- **The reverse-direction figures are live readings.** No raw consoles exist
+  for them, and they predate the fixed-class end margin (750 µs,
+  `END_MARGIN_FIXED_US` in `radiant_radio_nrf_gate_mpsl.c`), which makes every
+  tracked and transmit reservation smaller. Re-take them before quoting them anywhere
+  load-bearing. The bunched-offsets arm was confounded, so §7.3a's "clustering
+  is guaranteed" is untested.
+- **Long sweep and ED windows can lose their routing** to the 802.15.4 driver's
+  in-grant `nrf_radio_reset()`, because their grants are long enough to contain
+  the MPSL work queue being scheduled. That costs discovery speed beside a
+  second stack, not tracked packets, and its rate is unmeasured.
 
 ### 7.5 The bridge is never a border router
 
@@ -1220,7 +953,7 @@ Normative, and decided in
 The "2-in-1 dongle" — an ANT receiver that is also the household's Thread border
 router — is the obvious product and it must not be built on one radio.
 
-Three reasons, in ascending order of how completely they settle it:
+Two reasons settle it, and a third supports them:
 
 1. **The role is not tunable.** A border router's Thread interface is a Router
    and usually the Leader: `rx-on-when-idle` always, because it parents sleepy
@@ -1229,7 +962,7 @@ Three reasons, in ascending order of how completely they settle it:
 2. **Section 7.3b puts it in the Refuse row**, and section 7.3a says why the
    loss is not small: ~18 % of full-size frames at eight tracked sensors, landing
    on traffic that belongs to devices which have never heard of ANT.
-3. **The purpose collision, which settles it without any radio argument.** A
+3. **The purpose collision, which supports the rule but does not carry it.** A
    border router is not just a radio — it is routing, discovery proxy, SRP and
    NAT64, which in a USB-dongle form factor means the dongle is an **RCP** and
    the border router proper is a daemon on a capable host. But *if a capable
@@ -1238,6 +971,15 @@ Three reasons, in ascending order of how completely they settle it:
    document exists for the **hostless** case. So the two are mutually exclusive
    by purpose, not merely by radio: in every deployment where the 2-in-1 could
    work, half of it is unnecessary.
+
+   It is weaker than it looks. "Send it over USB" is right about transport and
+   wrong about friction: USB into Home Assistant needs an integration somebody
+   writes and maintains, while the Thread path uses protocols HA already
+   speaks. Under a no-custom-code constraint the network path is the
+   low-friction one even with a host present. The collision is still real — a
+   border router needs a capable host, and that host changes the best data
+   path — but reasons 1 and 2 are sufficient on their own
+   ([ADR 0011](decisions.md#adr-0011)).
 
 There is a product-shape argument in the same direction. A USB dongle is mobile
 — that is the point of it — and a border router must be fixed. "I moved the
@@ -1256,7 +998,7 @@ designed in rather than encountered.
 **A+C and B+C are refused at compile time**, in the `BUILD_ASSERT` shape
 [`backends.md`](backends.md) already uses for `CONFIG_BT` on the direct gate.
 
-**A+B was in this row as "mutually exclusive" and is not.** It is the combined
+**A+B is not mutually exclusive.** It is the combined
 USB + Thread dongle: a rider's heart rate drives a fan over Matter while Zwift
 is served over USB. Three things make it a different configuration rather than a
 merge of the two above, and all three are decisions rather than consequences:
@@ -1265,13 +1007,13 @@ merge of the two above, and all three are decisions rather than consequences:
   the control plane only. MQTT stays in the hostless bridge build, where it is
   the *normative* path for values — see ADR 0010, which this does not overturn.
 - **The scanner is permanent**, put there by the host rather than by a user.
-  That is what forced the amendment to section 7.2 above, and it is why the
-  combined build depends on ADR 0013 in a way the hostless bridge does not.
+  That is why section 7.2's combined-build rules exist, and why the combined
+  build depends on ADR 0013 in a way the hostless bridge does not.
 - **Never all three at once.** BLE + RadiANT + Thread is out of scope by
   decision, not by arithmetic.
 
-The Thread-free dongle build (A) remains the safe Zwift default. A+B ships
-beside it, not instead of it.
+The Thread-free dongle build (A) is the safe Zwift default. A+B is built beside
+it, not instead of it.
 
 #### If the 2-in-1 is wanted anyway, it is a BOM decision
 
@@ -1338,39 +1080,35 @@ the first row rather than cases in a switch:
 | **Bike in use** | the energy accumulator is advancing | §6.1 |
 | **At rest** | worn, and HR below `HR_rest + 0.15 x HRR` | §6.2 |
 | **Training, zone 2 or above** | worn, and HR at or above `HR_rest + 0.60 x HRR` | §6.2 |
-| **Equipment in use** | FE-C page 16 byte 7 reports `IN_USE` | added 2026-08-15 |
+| **Training, zone 3 or above** | worn, and HR at or above `HR_rest + 0.70 x HRR` | §6.2 |
+| **Equipment in use** | FE-C page 16 byte 7 reports `IN_USE` | below |
 
-**The fifth one is the only one that is not an inference, and it is worth the
-sentence.** §8.2 below admits the first four stretch the Occupancy Sensor
+**Equipment in use is the only one that is not an inference, and it is worth the
+sentence.** §8.2 below admits the others stretch the Occupancy Sensor
 definition. Fitness equipment is where the stretch disappears: FE-C page 16
 carries an explicit FE state — `READY` (2), `IN_USE` (3), `FINISHED` (4) —
 which is the machine's own report rather than an answer to §6.1's "is an
 accumulator advancing?" heuristic.
 
-It also closes a gap that was invisible until a treadmill existed. **"Bike in
-use" is driven by the `0x30` energy accumulator, which the FE-C adapter posts
-only from page 25 (Specific Trainer Data).** A treadmill sends page 19 instead,
-which nothing in this tree decodes — so before this rule a bound treadmill
-published a speed and a state enum and asserted no activity at all. The state
-enum had been on the sample bus since the FE-C decoder landed and
-`rules_want()` accepted only `ACCUMULATING` samples and
-`RADIANT_FIELD_HEART_RATE`, so nothing read it.
+It also covers machines §6.1 cannot see. **"Bike in use" is driven by the
+`0x30` energy accumulator, which the FE-C adapter posts only from page 25
+(Specific Trainer Data).** A treadmill sends page 19 instead, which nothing in
+this tree decodes, so without this rule a bound treadmill would publish a speed
+and a state enum and assert no activity at all.
 
 **No vocabulary addition was needed**, which matters because §13 forbids adding
 a `RADIANT_FIELD_*` until it is allocated in `docs/radiant-telemetry.md` and
 `tools/ant_pages.py` in the same change: occupancy `0x02` was already in all
-three copies, and this is a new `field_id` beside the existing four.
+three copies, and this is its own `field_id` (4) among the rule outputs.
 
 **The dwell is asymmetric the other way from §6.1's.** There is no assert dwell
 — waiting two seconds to believe a direct report only adds latency to a fact
 already established — and there is a clear dwell,
-`CONFIG_RADIANT_BRIDGE_RULES_EQUIPMENT_CLEAR_S` (default **30 s**; it was 5 s
-until 2026-11-26), so that a runner stepping off for a drink does not flicker a
-gym display. 5 s was too short for a trainer: FE-C trainers report READY
-whenever cadence is zero, so In Use cleared at every traffic light and every
-interval rest. `STALE` still
-overrides both, immediately, which is what stops an unplugged machine reading
-"in use" forever.
+`CONFIG_RADIANT_BRIDGE_RULES_EQUIPMENT_CLEAR_S` (default **30 s**), so that a
+runner stepping off for a drink does not flicker a gym display, and a trainer,
+which reports READY whenever cadence is zero, does not clear In Use at every
+traffic light and interval rest. `STALE` still overrides both, immediately,
+which is what stops an unplugged machine reading "in use" forever.
 
 **Do not casually also enable the FE-C adapter's reserved distance and
 elapsed-time field ids.** They are reserved deliberately
@@ -1386,10 +1124,11 @@ Two additions carry raw bpm and neither is part of tier 1:
 | `0x0404` Flow Measurement | `MeasuredValue` | raw bpm, the default-off passenger cluster of §8.3b |
 | `0xFFF1_xxxx` (MEI) | `HeartRateMeasurement` | raw bpm, standards-clean, §8.3 |
 
-So a power meter binding instantiates one endpoint, a heart-rate binding three,
-and a household with one strap and one trainer shows four entities in Home
-Assistant rather than sixteen — unchanged from the per-binding-kind version this
-replaces, because the *outcome* was never the problem.
+So a power meter binding instantiates one derived endpoint (*bike in use*), a
+heart-rate binding four (*worn*, *at rest*, *zone 2*, *zone 3*), and an FE-C
+trainer two (*bike in use*, *equipment in use*), each output switchable at build
+time (section 6). The count is what a per-binding-kind table would give; the
+table changes the mechanism, not the outcome.
 
 **A measured field gets its endpoint on its second sighting, not its first.**
 Common page 84 is decoded on every bound channel, so one stray or spoofed
@@ -1401,7 +1140,7 @@ twice, the second time no more than 600 s after the first (a longer gap starts
 the count again). ANT+ requires a common page at least once every 121
 messages, about 30 s on a 4 Hz channel and 240 s on a 0.5 Hz one, so a real
 page-84 sensor appears on its second page 84, and a main-page field such as a
-Tempe temperature one message later than before. A stale sample never creates
+temperature field on its second message. A stale sample never creates
 or counts. Derived occupancy outputs are exempt: `radiant_rules.c` announces
 each one exactly once, and the rules engine filters its own inputs. **The
 limit:** this stops a one-off frame — noise, a stray from a sensor sharing the
@@ -1414,15 +1153,15 @@ trainer with provenance (`docs/radiant-security.md` section 12) is bridged
 like any other: the bridge is a receiver, it neither verifies nor forwards the
 `0xF5`/`0xF6` provenance pages, and nothing on the Matter or MQTT plane
 (an occupancy endpoint, the energy accumulator behind "Bike in use", a
-published power reading) is verified power. Verification needs the race server's session through a relay
-(section 12.4), which a bridge is not.
+published power reading) is verified power. Verification needs the race
+server's session through a relay (section 12.4), which a bridge is not.
 
-**The earlier draft hardcoded the endpoint set per binding kind** — "a
-heart-rate binding instantiates 1, 3 and 4; a power meter instantiates 2" — with
-endpoint numbers as fixed identities. That is a switch statement per sink per
-profile, which is the exact cost section 3's sample bus exists to abolish, and
-one layer up from where the bus already solved it. The tell was that adding
-temperature to it needed a design discussion rather than a table row.
+**The endpoint set is not hardcoded per binding kind** ("a heart-rate binding
+instantiates 1, 3 and 4; a power meter instantiates 2", with endpoint numbers as
+fixed identities). That is a switch statement per sink per profile, which is
+the exact cost section 3's sample bus exists to abolish, one layer up from
+where the bus already solved it. The tell is that adding temperature to it
+would need a design discussion rather than a table row.
 
 ### 8.1a The environmental quantities are the clean case, and it is worth saying out loud
 
@@ -1444,47 +1183,42 @@ refusals are different in kind: **wind** has no Matter cluster at all and takes
 the MQTT plane, while **pressure** has one whose mandatory attribute is coarser
 than the sensor (`MeasuredValue` is 0.1 kPa, Matter 1.5.1 §2.4.5.1, against
 page 84's 0.01 kPa), so the row also serves the EXT feature's `ScaledValue`,
-whose unit is **pascals** x 10^`Scale` (§2.4.5.5) and not kPa — the row once
-wrote whole kPa and `Scale = 2`, which a conformant controller reads as 1/10
-and 1/1000 of the true pressure. Both are below.
+whose unit is **pascals** x 10^`Scale` (§2.4.5.5) and not kPa. Whole kPa at
+`Scale = 2` is the trap: a conformant controller reads that as 1/10 and 1/1000
+of the true pressure. Both are below.
 
 **The one trap is that temperature is the only row with an offset.** The
 vocabulary's canonical unit is kelvin and Matter wants 0.01 °C, so the
 conversion is `K x 100 - 27315` — a scale *and* a shift. Every other type in the
-vocabulary is a pure decimal scale, which is why `exp` alone was sufficient
-everywhere until now, and why a map struct with `mul`/`div` but no `offset`
+vocabulary is a pure decimal scale, which is why `exp` alone is sufficient
+everywhere else, and why a map struct with `mul`/`div` but no `offset`
 would look complete and ship a 273.15 K error on exactly one row.
 `radiant-telemetry.md` section 7's worked example already states the arithmetic;
 the map has to be able to express it.
 
-**Where the values come from, and the three sources are no longer unequal:**
+**Where the values come from:**
 
 | Source | Status |
 |---|---|
 | A RadiANT `0x60` node whose descriptor announces `0x10`, `0x11` or `0x12` | **Free by construction.** The descriptor names the type, the bus carries it, the table maps it. No adapter, no per-profile code |
-| ANT+ Environment `0x19` | **Implemented** — `radiant_profile_env.c` + `radiant_env_adapter.c`, temperature ; `device-profiles.md` §3.7 |
-| ANT+ common page 84 | **Implemented** — `radiant_profile_common_decode_84()` + `radiant_common_adapter.c`. `device-profiles.md` §3.4. This is the "any device type" path and it is now the *widest* of the three, not the weakest |
+| ANT+ Environment `0x19` | **Implemented** — `radiant_profile_env.c` + `radiant_env_adapter.c`, temperature; `device-profiles.md` §3.7 |
+| ANT+ common page 84 | **Implemented** — `radiant_profile_common_decode_84()` + `radiant_common_adapter.c`. `device-profiles.md` §3.4. This is the "any device type" path, and the *widest* of the three |
 
-The three rows used to differ in evidence, and they no longer do: all three are
-primary-derived. **What they still differ in is bench exposure.** No ANT+
-environmental sensor is on this bench, so the two ANT rows are verified against
-the spec vector, `tools/ant_sim.py` and ztest, and not against a real sensor.
-That is a conformance question rather than an architecture one, and it is a
-materially better position than the one this section used to record — but
-"vector-tested" is not "verified", and this section should not be read as either
-more or less than that.
+All three are derived from primary documents. **What they differ in is bench
+exposure.** No ANT+ environmental sensor is on this bench, so the two ANT rows
+are verified against the spec vector, `tools/ant_sim.py` and ztest, and not
+against a real sensor. That is a conformance question rather than an
+architecture one, and "vector-tested" is not "verified".
 
-#### The battery row now does what it always said it did
+#### The battery row lands on the source's primary endpoint
 
-`device_type = 0` means "cluster only, on the binding's own endpoint", and until
-this change the endpoint allocator called through unconditionally, so a battery
-field allocated its **own** endpoint with `device_type = 0`. In Matter that is a
-bridged node with no device type and a single Power Source cluster — a phantom
-entity in every controller, sitting beside the real sensor and reporting its
-battery as though it were a separate thing in the house. Harmless in a table
-nobody rendered; not harmless once a CHIP stack is behind the seam.
+`device_type = 0` means "cluster only, on the binding's own endpoint". A battery
+field given its **own** endpoint would be, in Matter, a bridged node with no
+device type and a single Power Source cluster — a phantom entity in every
+controller, sitting beside the real sensor and reporting its battery as though
+it were a separate thing in the house.
 
-A `device_type == 0` row now resolves to the source's **existing primary
+So a `device_type == 0` row resolves to the source's **existing primary
 endpoint** — the first one instantiated for that source that carries a device
 type of its own. If there is no primary yet, the row is **deferred, not
 dropped**, and at `LOG_DBG` rather than `LOG_WRN`: a battery page arriving
@@ -1493,10 +1227,10 @@ first data page, and the next battery sample after the primary exists lands on
 it.
 
 **Endpoint budget.** Section 5 sizes the binding table against the Matter
-endpoint count and the coexistence budget together, and this is the change most
-likely to push on it. It pushes gently: an environment binding is one or two
-endpoints, against three for a heart-rate binding, so the worst case per binding
-does not move. Battery no longer costs an endpoint at all. **The worst case
+endpoint count and the coexistence budget together, and the environmental rows
+are what push on it. They push gently: an environment binding is one or two
+endpoints, against four for a heart-rate binding, so the worst case per binding
+does not move. Battery costs no endpoint at all. **The worst case
 still does not close**, and that is accepted rather than unnoticed:
 `RADIANT_BINDING_MAX` is 8 and one heart-rate binding alone announces four
 derived booleans, against `RADIANT_MATTER_MAX_ENDPOINTS` 16 — a number that is
@@ -1525,19 +1259,18 @@ as "something is occupying a space":
   heart-rate zone.
 
 That last one is the stretch, and it is a stretch rather than a fabrication: a
-zone genuinely is a region, and being in it genuinely is occupancy. Compare the
-alternative this replaces — **an earlier draft declared Contact Sensor
-(`0x0015`) carrying Boolean State**, which is not a stretch of anything. A heart
-rate is not a door.
+zone genuinely is a region, and being in it genuinely is occupancy. **Contact
+Sensor (`0x0015`) carrying Boolean State is rejected**: it is not a stretch of
+anything. A heart rate is not a door.
 
 Three practical reasons the choice is also the cheap one:
 
-1. **One device type across every derived output.** All four are type `0x02`,
-   so they are four instances of one row in §8.1's map rather than four rows.
+1. **One device type across every derived output.** All six are type `0x02`,
+   so they are six instances of one row in §8.1's map rather than six rows.
    No per-boolean decision, and a reader of the code never has to ask why the
    *at rest* endpoint differs in kind from the *worn* one.
 2. **Home Assistant renders it as `binary_sensor` with `device_class:
-   occupancy`**, which is a sensible label for all four, where `contact` would
+   occupancy`**, which is a sensible label for all of them, where `contact` would
    have read as a door or window on every card.
 3. **Apple Home and Google both render occupancy today.** Tier 1 works outside
    Home Assistant with no extra work.
@@ -1547,16 +1280,15 @@ recommissioning rather than a format break.
 
 ### 8.2a The name is the only thing telling those endpoints apart
 
-§8.2's own argument creates a problem it does not answer. **All five derived
+§8.2's own argument creates a problem it does not answer. **All six derived
 booleans are Matter device type `0x0107` Occupancy Sensor** — *worn*, *active*,
-*at rest*, *zone 2*, and FE-C's *in use* — so a controller shows one sensor as
-four or five entities whose type, clusters and attributes are identical. The
-**NodeLabel is the entire difference between them**, and it was
-`3f2a91c40e77b21205`: `MatterBridgedDevice` serves only Reachable, UniqueID,
-NodeLabel, ClusterRevision and FeatureMap (VendorName and ProductName are not in
-its attribute list and it is vendored), the only production bind site passes
-`NULL` for a label, and the bridge fell back to the UniqueID. The MQTT plane had
-the same defect from the same cause, as `RadiANT 4`.
+*at rest*, *zone 2*, *zone 3* and FE-C's *in use* — so a controller shows one
+sensor as several entities whose type, clusters and attributes are identical.
+The **NodeLabel is the entire difference between them**: `MatterBridgedDevice`
+serves only Reachable, UniqueID, NodeLabel, ClusterRevision and FeatureMap
+(VendorName and ProductName are not in its attribute list, and it is vendored).
+A bridge that left the label empty would fall back to the UniqueID
+(`3f2a91c40e77b21205`), and its MQTT plane to `RadiANT 4`.
 
 `radiant/src/bridge/radiant_naming.c` composes **`<base> <devnum> <suffix>`** —
 `Treadmill 51234 In Use`, `Heart Rate 8842 Zone 2` — and both sinks call it, so
@@ -1580,11 +1312,9 @@ are worth stating because each is a decision rather than a detail:
    endpoint *adopted* with a stored name that differs from the composed one (a
    rename over the budget below, a failed write, or a hex-UniqueID label), the
    case that would otherwise keep the stored name forever. The flash cost is
-   bounded per boot, and the bound is enforced rather than argued (security
-   review 2026-11-22: the
-   old text called it bounded while a transmitter spoofing a bound trainer's
-   channel ID and alternating page 16's equipment type drove one write per
-   endpoint per second):
+   bounded per boot, and the bound is enforced rather than argued, because a
+   transmitter spoofing a bound trainer's channel ID and alternating page 16's
+   equipment type would otherwise drive one write per endpoint per second:
    - **Debounce.** `radiant_power_adapter.c` posts the first page 16 after a
      bind at once and accepts a *change* of equipment type only after
      `RADIANT_POWER_FEC_TYPE_CONFIRM` (4) consecutive identical page 16s;
@@ -1616,36 +1346,19 @@ The suffix is the half that disambiguates and `snprintf` truncates from the
 end, so the worst case (`Fitness Equip 65535 Vert Ratio`, 30 bytes against
 `kNodeLabelSize` 32) is a `BUILD_ASSERT` rather than a hope. The label path has
 a second `BUILD_ASSERT` of its own — a 15-character label plus the longest
-suffix — which the first version did not have.
+suffix.
 
-**Correction: suffixing only the occupancy five was wrong, and the bench
-measured it.** The first version of this section argued that no other field
-needed a suffix, because a temperature endpoint is already a Matter Temperature
-Sensor and an HA entity with `device_class: temperature`, so a tail would only
-repeat what the type says. Running the composer against a real heart-rate strap
-(`#8265`) and a real FE-C trainer (`#52233`) produced **four collisions**:
+**Every series gets a suffix, not only the occupancy outputs.** The type does
+not disambiguate: a strap posts a beat count and a beat time beside its bpm, and
+without suffixes all three compose to the bare base name. Run against a real
+strap and a real FE-C trainer, occupancy-only suffixes gave four collisions
+([`evidence/bridge/history.md`](evidence/bridge/history.md)). Unique but ugly
+names (`RadiANT 1`) beat readable duplicates. Common pages `0x27` and `0x28`
+(minimum and maximum operating temperature) are decoded but never posted
+(`radiant_common_adapter.h`); their `suffix_names[]` rows stay, because the ids
+are reserved rather than retired.
 
-| composed name | the two series that shared it |
-|---|---|
-| `Power 52233` | event count (`0x36`/`0x01`) and energy (`0x30`/`0x02`) |
-| `Indoor Bike 52233` | equipment type (`0x40`/`0x0D`) and event count (`0x36`/`0x01`) |
-| `Indoor Bike 52233` | equipment type (`0x40`/`0x0D`) and FE state (`0x40`/`0x08`) |
-| `Heart Rate 8265` | beat count (`0x36`/`0x01`) and beat time (`0x37`/`0x02`) |
-
-The argument fails twice. **The type often does not disambiguate** — a strap
-posts a beat count and a beat time beside its bpm, and all three composed to the
-bare base name. **And sometimes the type is the same type**: common pages
-`0x21`, `0x27` and `0x28` were *all* `RADIANT_FIELD_TEMPERATURE` on one source,
-so those three Matter endpoints shared a name *and* a device type — precisely
-the case §8.2a exists to prevent. (Page 84 no longer produces that case: `0x27`
-and `0x28` are minimum and maximum operating temperature, not the present
-temperature, and are now decoded but never posted — `radiant_common_adapter.h`.
-Their `suffix_names[]` rows stay, because the ids are reserved rather than
-retired.) The names this replaced (`RadiANT 1`,
-`RadiANT 2`) were ugly but **unique**, so shipping that version would have
-traded a readability bug for a correctness one.
-
-So `suffix_names[]` now carries a row for **every series a source can carry**,
+So `suffix_names[]` carries a row for **every series a source can carry**,
 one row per `(field_type, field_id)` shared across all producers of it, with
 field id `0` left unsuffixed as the profile's primary reading. And because a
 table is only correct until the next adapter, an unmatched non-zero id falls
@@ -1655,12 +1368,11 @@ the primary. `test_naming.c` asserts the pairwise property over every profile's
 real field set rather than checking names one at a time, which is the only shape
 in which a duplicate is visible at all.
 
-**One rule-engine consequence, and it was a real defect in waiting.** The
-equipment type is a second `RADIANT_FIELD_ENUM_GENERIC` series on the same
-source as the FE state, and `radiant_rules.c` routed *every* `ENUM_GENERIC`
-sample into the occupancy rule — where code 19 is "not IN_USE" and would clear
-the output from under a runner still on the belt, four times a second. That
-file now discriminates on `field_id` as well as `field_type`. It is the same
+**One rule-engine consequence.** The equipment type is a second
+`RADIANT_FIELD_ENUM_GENERIC` series on the same source as the FE state, so
+`radiant_rules.c` discriminates on `field_id` as well as `field_type`. Routed
+into the occupancy rule, equipment code 19 would read as "not IN_USE" and clear
+the output under a runner still on the belt, four times a second. It is the same
 class of defect the `ACTIVITY_SLOT_WORN`/`ACTIVE` split exists to prevent: two
 producers, one slot, no discriminator.
 
@@ -1695,12 +1407,12 @@ Matter and would need un-mangling. A wrong number in the energy dashboard is a
 support ticket; a wrong number in a flow sensor nobody has is a renamed entity.
 
 **§8.1a strengthens this, and it is the one place the two sections interact.**
-Now that `0x10` temperature is a real row in §8.1's map, a bpm-as-temperature
+With `0x10` temperature a real row in §8.1's map, a bpm-as-temperature
 passenger would not merely be mislabelled — it would sit in the same controller,
 under the same bridge, alongside genuine temperature endpoints, at a plausible
 value and with no way for a user to tell which reading is the real one. That
-turns a renamed entity into a wrong one. Flow Measurement was already the choice;
-it is now the choice by a wider margin.
+turns a renamed entity into a wrong one, so Flow Measurement is the choice by a
+wide margin.
 
 **It is off by default**, and the reason is worth stating rather than assumed:
 shipping deliberately mislabelled entities as a default is how a product feels
@@ -1785,6 +1497,51 @@ whose data plane is entirely MQTT still wants a Matter stack. Section 1 states
 the argument; it is repeated here only because it is the thing most likely to
 be optimised away by someone counting flash.
 
+### 8.6 What the bridge stores, and what boot does with an unreadable store
+
+The Matter image keeps its bridged endpoints in Zephyr settings under `br/`, so
+a controller's entities, history and automations survive a reboot. The
+bridge's other records are the binding records of §5 (`radiant/bind/<n>`) and
+the heart-rate profiles of §6.5 (`radiant/hrp/<uuid>`). The `br/` names, the
+UniqueID derivation and the format number are frozen at the first published
+Matter image ([ADR 0028](decisions.md#adr-0028)) and pinned by golden vectors in
+`apps/dongle_thread/tests/matter_storage`; `BridgeStorageManager` takes them
+from `StorageLayout` in `apps/dongle_thread/src/matter/bridge_storage_codec.h`.
+
+| Key | Holds |
+|---|---|
+| `br/ver` | the record format, **2**, in one byte |
+| `br/brd_cnt`, `br/brd_ids` | the count and the list of stored record indexes |
+| `br/brd/<index>` | one bridged endpoint (`BridgedDeviceV2`) |
+| `br/brd_ep_hw`, `br/brd_ep_mk` | the endpoint high-water mark, and its marker (**1**) |
+
+**The UniqueID** starts from `UniqueId::StableKey(devnum, devtype, trans_type)`,
+FNV-1a 64 over (device number low byte, high byte, device type, transmission
+type). A derived output's UniqueID is the key as `%016x` plus the field id as
+`%02x`, 18 characters; a measured field's adds `t` and the field type as
+`%02x`, 21 characters (§9.1). Lowercase, zero-padded. A re-rolled device number
+therefore makes new entities, which is accepted.
+
+**Boot classifies the store before anything is restored**
+(`RadiantMatter::StoreStartup::Classify`, called from
+`BridgeStorageManager::CheckStoreVersion()`):
+
+| `br/ver` | Other keys under `br/` | Boot |
+|---|---|---|
+| 2 | any | restores the stored endpoints |
+| any other value | any | refuses the store |
+| unreadable, or not one byte long | any | refuses the store |
+| absent | none | an empty store: writes `br/ver` = 2 and starts |
+| absent | some | refuses the store: the version was lost, or the store is not this bridge's |
+
+A refused store is logged and left untouched: boot writes nothing, and the
+bridged endpoints stay off. Nothing a converter or a recovery could still read
+is overwritten. The way out for a user is the full wipe, holding `sw0` for 30 s
+([`apps/dongle_thread/README.md`](../apps/dongle_thread/README.md#starting-over--factory-reset)).
+A format change ships as a deliberate edit to `Classify` plus a boot-time
+converter; a failing golden vector means "write the migration", never "update
+the vector".
+
 ---
 
 ## 9. The MQTT plane
@@ -1851,6 +1608,9 @@ radiant/<bridge_id>/<binding_uuid>/<field_key>     the value
 radiant/<bridge_id>/<binding_uuid>/cmd/<field_id>  inbound; becomes page 0x10
 ```
 
+The `cmd/` topic is reserved for the reverse path of §12's phase 7. The sink
+does not subscribe to it yet.
+
 `binding_uuid`, not a device number — section 5.
 
 **`<field_key>` is the field id, prefixed with `d` when the sample is derived**,
@@ -1858,36 +1618,19 @@ and that prefix is load-bearing rather than decorative. A field id is unique per
 source only *within one producer*: §3 gives `0x00`–`0x1F` to the profile adapter
 and `0x20`–`0x3F` to the common-page adapter, but `radiant_rules.c` posts its
 derived booleans **onto the same source starting at id 0**, straight over the
-profile block. Measured on real hardware, nine collisions in one 210 s capture:
+profile block. Keyed on the bare id, a strap's computed bpm and its *worn*
+boolean (both id 0) would share one state topic, one `unique_id` and one bit of
+`announced`. The derived samples are the ones that do not own the id space, so
+they are the ones that move; every other topic keys on the bare id.
 
-```
-strap #8265   id 0x00 = computed bpm  AND "worn"
-              id 0x01 = beat count    AND "active"
-              id 0x02 = beat time     AND "at rest"
-trainer #52233 id 0x00 = active power AND "worn"
-```
-
-Keyed on the bare id, each pair shared one state topic, one `unique_id` and one
-bit of `announced` — so a strap published its heart rate and its worn boolean to
-the same topic, alternating a bpm with a 0/1, and only whichever field arrived
-first was ever announced to Home Assistant. The derived samples are the ones
-that do not own the id space, so they are the ones that move; every other topic
-is unchanged.
-
-**The Matter plane had the same collision.** This section used to say it could
-not, because `radiant_matter.c` maps only OCCUPANCY, TEMPERATURE, HUMIDITY,
-PRESSURE and BATTERY_SOC. But an Environment sensor's temperature is
-profile-block id 0, the id WORN is posted on, so WORN was written to the
-temperature endpoint, or turned it into an occupancy sensor when it arrived
-first. Since 2026-11-24 the Matter plane keys endpoints and deadbands on
-`(source, field_id, field_type)`, the WORN rule skips a source bound as
-Environment (device type 0x19), and a measured endpoint's persisted UniqueID
-carries its field type (`<key><id>t<type>`, 21 characters). Derived endpoints
-keep the 18-character `<key><id>` form, so the occupancy endpoints a controller
-already knows are adopted unchanged. A measured endpoint stored by an older
-build is not adopted. It stays as an orphan until the bridge runs out of device
-slots, and then the oldest unclaimed restored endpoint is removed first
-(`ant_bridge.cpp`, `CollectOrphanIfFull()`).
+**The Matter plane keys on the field type too.** An Environment sensor's
+temperature is profile-block id 0, the id *worn* is posted on. So the Matter
+plane keys endpoints and deadbands on `(source, field_id, field_type)`, the
+*worn* rule skips a source bound as Environment (device type 0x19), and a
+measured endpoint's UniqueID carries its field type (§8.6). A restored endpoint
+nothing claims stays until the bridge runs out of device slots; then the oldest
+unclaimed restored endpoint is removed first (`ant_bridge.cpp`,
+`CollectOrphanIfFull()`).
 
 ### 9.2 Discovery is the descriptor, transcribed
 
@@ -1900,21 +1643,17 @@ field in it comes from somewhere the envelope already defines:
 | `state_class` | `total_increasing` if the `accumulate` bit is set, else `measurement` |
 | `device_class` | the vocabulary type, where one maps; omitted where none does |
 | `suggested_display_precision` | derived from the field's `exp` and width |
-| `expire_after` | the sparse heartbeat interval, or the channel period x 8 (§9.3b) |
+| `expire_after` | the channel period x 8, in whole seconds (§9.3b); omitted on derived and rotated fields (§9.3a) |
 | `availability_topic` | the per-binding status topic |
 | `unique_id` | `binding_uuid` + field id |
-| `name` | `radiant_naming_format()`, the same composer the Matter plane uses — §8.2a. It was the binding label (or the literal `RadiANT`) plus the raw field id, i.e. `RadiANT 4`, five times over for one strap. **`unique_id` is unchanged and still keys on `binding_uuid`**: the name carries a device number because a human reads it off the sensor, while the topic and the id are what automations and history are keyed on |
+| `name` | `radiant_naming_format()`, the same composer the Matter plane uses — §8.2a. **`unique_id` keys on `binding_uuid`, not on the name**: the name carries a device number because a human reads it off the sensor, while the topic and the id are what automations and history are keyed on |
 
-**A discovery message is sent once per `(source, field_id)`, and the bookkeeping
-for that was narrower than the thing it indexed.** `announced[]` was a
-`uint32_t` guarded by `field_id < 32`, while §3's allocation runs to `0x3F` —
-so **the entire common-page block (`0x20`–`0x3F`) was never announced at all**.
-Page 84's temperature, humidity and pressure published their values to topics
-Home Assistant had never been told about, no entity was ever created for them,
-and the broker discarded the lot. Nothing failed and nothing logged: the guard
-simply skipped. It is now a `uint64_t` with a `BUILD_ASSERT` tying its width to
-`RADIANT_FIELD_ID_COMMON_MAX`, because a bitmap narrower than its index should
-be a build error rather than merely correct on the day it was written.
+**A discovery message is sent once per `(source, field_id)`.** `announced[]`
+is a `uint64_t` with a `BUILD_ASSERT` tying its width to
+`RADIANT_FIELD_ID_COMMON_MAX`, so the common-page block (`0x20`–`0x3F`) is
+covered. A bitmap narrower than its index has to be a build error, because the
+failure is silent: values go to topics Home Assistant was never told about, no
+entity appears, and nothing logs.
 
 `expire_after` is the one to get right. It is the MQTT expression of the
 envelope's rule that **"no data" must never be produced silently**
@@ -1936,35 +1675,22 @@ advancing.
 
 ### 9.3a `expire_after` belongs to the PAGE, not to the channel
 
-Measured on a real Wahoo #52233 and a real strap #8265, by logging the composed
-discovery JSON on the bench (there is no broker here, so until that log existed
-this payload had never once been read on hardware):
+Not every field repeats on every message, so a per-channel expiry would grey
+out fields between their own pages:
 
-```
-{"name":"Indoor Bike 52233 Speed", ... "expire_after":1}
-{"name":"Heart Rate 8265 At Rest", ... "expire_after":1}
-```
-
-Both are wrong, for the **same** reason in two disguises: `expire_after` was
-computed from the channel period for *every* field, as if every field repeated
-on every message. Two classes of field do not.
-
-| class | how it actually repeats | what period × 3 gave it |
+| class | how it repeats | `expire_after` |
 | --- | --- | --- |
-| derived (`RADIANT_SAMPLE_DERIVED`) | on debounced state **change** — minutes, or never | 1 s |
-| rotated (`RADIANT_SAMPLE_ROTATED`) | once per **page rotation** — ~1 s on FE-C, one message in 121 for a common page | 1 s |
-| everything else | every message | 1 s, correctly |
+| derived (`RADIANT_SAMPLE_DERIVED`) | on debounced state **change** — minutes, or never | omitted |
+| rotated (`RADIANT_SAMPLE_ROTATED`) | once per **page rotation** — ~1 s on FE-C, one message in 121 for a common page | omitted |
+| everything else | every message | channel period x 8 |
 
-A heart-rate strap's bpm is on every main page, so its expiry is right. An FE-C
-trainer carries speed and FE state on page 16, power and event count on 25,
-energy on 26 and equipment type on 54 — so Home Assistant would have greyed out
-the trainer's **entire entity set between the trainer's own pages**, forever,
-and the occupancy booleans one second after each change.
-
-Both now omit the key. That is the honest answer rather than a guessed longer
-one, because §9.3's *second* level already covers "this sensor is gone" through
-the per-binding availability topic — which is driven by `RADIANT_SAMPLE_STALE`
-and does not depend on any field's update rate.
+An FE-C trainer carries speed and FE state on page 16, power and event count on
+25, energy on 26 and equipment type on 54, so a channel-period expiry would grey
+out its entire entity set between its own pages, and the occupancy booleans
+just after each change. Omitting the key is the honest answer rather than a
+guessed longer one, because §9.3's *second* level already covers "this sensor
+is gone" through the per-binding availability topic, which is driven by
+`RADIANT_SAMPLE_STALE` and does not depend on any field's update rate.
 
 `ROTATED` is set **by the decoder**, the only layer that knows which page a
 value came off. It is a static property of the profile, not something learned
@@ -1973,91 +1699,52 @@ refused.
 
 ### 9.3b The same assumption, one layer down: liveness
 
-`radiant_liveness.c` made the identical mistake and it was louder. Its expiry
-was **per field**, at 3× the channel period, so on a 4 Hz FE-C channel every
-one of the trainer's fields expired between its own pages and was re-armed by
-the next one. Measured: **165 STALE records in 150 s**, every one from the
-trainer's two sources and *not one* from the strap on the same bench. Because
-§9.3's per-binding availability topic is driven from STALE, a perfectly healthy
-trainer flapped its whole device offline and back **once a second**.
+Liveness makes the same distinction one layer down. The quiet that matters
+belongs to the **source**: nothing from it at all for 8× its period. A page
+rotation is still traffic, so it cannot fake that. When a source does go quiet,
+every tracked field of it is posted stale, so sinks still learn per field. A
+per-field expiry would expire each rotated field between its own pages, and
+because §9.3's per-binding availability topic is driven from STALE, a healthy
+trainer would flap offline and back once a second.
 
-The quiet that matters belongs to the **source**: nothing from it at all for 8×
-its period. A page rotation is still traffic, so it cannot fake that, and the
-out-of-range guarantee for a strap is unchanged. When a source does go quiet
-every tracked field of it is posted stale, so sinks still learn per field.
-
-**Why 8×, not 3×** (2026-11-26). Liveness hears *samples*, not frames, so a
-page no adapter decodes is silence. An FE-C treadmill rotates 16, 16, 19, 19,
-17 and only page 16 posts, so its source is quiet for 4 periods (1.0 s) on
-every rotation, past 3× (0.75 s). On the nRF54L15 Matter image a sim treadmill
-heard at 100 % went STALE every ~5 s. Each STALE forced In Use false, so the
-30 s equipment clear delay collapsed to 2 s after the machine stopped. 8× is
-the count after which the ANT channel itself raises `RX_FAIL_GO_TO_SEARCH`
+**Why 8×, not 3×.** Liveness hears *samples*, not frames, so a page no adapter
+decodes is silence. An FE-C treadmill rotates 16, 16, 19, 19, 17 and only page
+16 posts, so its source is quiet for 4 periods (1.0 s) on every rotation, past
+3× (0.75 s), and each STALE would force *equipment in use* false. 8× is the
+count after which the ANT channel itself raises `RX_FAIL_GO_TO_SEARCH`
 (`RADIANT_CHANNEL_RX_FAIL_TO_SEARCH`), so "gone" means the same thing above and
-below the bus. A strap out of range is now reported after 2.0 s instead of
-0.75 s.
+below the bus. A strap out of range is reported after 2.0 s at 4 Hz.
 
-Two other things fell out of the same sitting:
-
-- `RADIANT_LIVENESS_FIELDS_PER_SOURCE` was **4**, sized in its own comment on
-  the HR adapter's three fields. `radiant_power_adapter.c` publishes **six** on
-  one FE-C source. Measured `no_slot 64, tracked 7`: two of the trainer's six
-  fields were not being watched at all and would not have been reported if it
-  had been unplugged. Now 8.
-- That `no_slot` counter existed but **nothing printed it**, which is why the
-  gap survived. `bridge_pump.c` now logs it every sweep alongside `tracked`.
+`RADIANT_LIVENESS_FIELDS_PER_SOURCE` is 8, above the six fields
+`radiant_power_adapter.c` publishes on one FE-C source, and `bridge_pump.c`
+logs the `no_slot` counter beside `tracked` every sweep, so a field that is not
+being watched shows up as a number.
 
 ### 9.4 An unreachable broker must not stall the bus
 
 The lazy connect of §9.0 runs on the **shared drain thread**, and sinks are
 drained serially — so anything slow in this sink is slow for *every* sink.
 
-The CONNACK wait was bounded for exactly that reason, and its comment says so.
-The guard was in the wrong place: **`mqtt_connect()` itself blocks**, doing the
-TCP handshake synchronously, and against an unreachable broker it returns
-`-ETIMEDOUT` only when the stack gives up. Measured on this bench with no Thread
-parent and the placeholder address: **one attempt per sample, 3.0 s each,
-indefinitely**, against sensors producing roughly eight samples a second. The
-bus drained at about a thirtieth of its input and the ring dropped the rest —
-the precise outcome the bounded wait was written to prevent, reached one line
-above it.
+So the connect does not run there. `mqtt_connect()` blocks: it does the TCP
+handshake synchronously, and against an unreachable broker it returns
+`-ETIMEDOUT` only when the stack gives up (3.0 s on this bench). The connect
+therefore runs on the MQTT keepalive thread, which **releases the sink's lock
+while it blocks**. The sample path only requests a connect (the keepalive picks
+it up within 500 ms) and declines rather than waits while one is in flight; the
+sample that asked is not published. The CONNACK wait is bounded for the same
+reason.
 
-The collateral is the part worth remembering: in a 240 s capture with a real
-strap on air, **not one derived occupancy boolean was ever posted**, because
-`radiant_rules.c` never saw a coherent accumulating series. A defect in the MQTT
-sink silently disabled §6's rule engine, and would equally have starved the
-Matter sink in a build carrying both.
+A failed attempt is spaced by a **doubling backoff, 5 s to 5 min**
+(`mqtt_backoff.h`), so a broker that is not there yet — the normal state
+throughout Thread attach — cannot hold the bus down. An unparseable broker
+address goes straight to the cap, since it cannot start working.
 
-So a failed attempt is now spaced by a **doubling backoff, 5 s to 5 min**, and
-costs one comparison per sample rather than a TCP timeout. A broker that is not
-there yet — the normal state throughout Thread attach — cannot hold the bus
-down. An unparseable broker address goes straight to the cap, since it cannot
-start working.
-
-The backoff bounded how *often* the drain thread stalled, not for how long:
-each attempt still held the sink's lock for the whole 3 s, and the sample path
-waited on that lock forever. So the connect has moved to the MQTT keepalive
-thread, which **releases the lock while it blocks**. The sample path now only
-requests a connect (the keepalive picks it up within 500 ms) and declines
-rather than waiting while one is in flight. The cost is that the sample that
-asked is not published, where the in-line connect published it once it
-succeeded.
-
-A/B on this bench, 2026-11-06: nRF54L15 DK as the bridge, no Thread parent
-(so every attempt fails at the 3.0 s TCP timeout), two simulated HR straps at
-~12 samples/s. Three 60 s windows each:
-
-| | `max_pub_ms` | bus `dropped` (cumulative) | connects attempted |
-|---|---|---|---|
-| before | 3001 / 3001 / 2834 | 22 / 28 / 31 | 4 / 5 / 6 |
-| after | 1 / 1 / 1 | 0 / 0 / 0 | 4 / 5 / 6 |
-
-`max_pub_ms` is the worst wall time of one MQTT `publish()` per window,
-including its wait on the lock. It is printed on the sink's 60 s stats line
-alongside the bus's `posted`/`dropped`. Attempts kept the same backoff pace
-after the change, so connects still happen, just on another thread. With the
-straps switched off and one evicted, attempts still fired at that pace with
-the bus silent, driven by the owed "offline" alone.
+The collateral of getting this wrong is not confined to MQTT: a sink that
+blocks the drain thread starves `radiant_rules.c` of a coherent accumulating
+series, so §6's rule engine posts nothing, and a Matter sink in the same build
+starves with it. The worst publish time and the bus's `posted`/`dropped` are on
+the sink's 60 s stats line (`max_pub_ms`); the bench A/B behind this design is
+in [`evidence/bridge/history.md`](evidence/bridge/history.md).
 
 ---
 
@@ -2074,10 +1761,7 @@ onto a bus that was not built for them:
    and rule state. It is not a logger. A device that keeps a history is a device
    that can be seized, subpoenaed or stolen with the history in it.
 
-   **Amended for section 6.3.** This rule read "**zero** per-person retention",
-   and the heart-rate histogram would have violated it silently — which is
-   exactly the kind of quiet breach the rule exists to catch, so it is amended
-   openly instead. The amended test has three parts, and the histogram passes
+   **The test has three parts**, and section 6.3's heart-rate histogram passes
    all three:
 
    - **Bounded.** Fixed size, known at compile time — 76 bytes, and the store
@@ -2095,10 +1779,10 @@ onto a bus that was not built for them:
    rule 3 is what a deployment uses when small is not small enough.
 3. **Aggregate-only is a build-time mode**, not a runtime setting. In that
    build the per-person sinks are not linked, so "it was configured wrongly" is
-   not a possible incident. **`CONFIG_RADIANT_BRIDGE_HR_PROFILES` defaults to 0
-   in that build**: no histograms, no personalisation, prior-only thresholds
-   everywhere, which §6.3 makes a supported configuration rather than a
-   degraded one.
+   not a possible incident. No aggregate-only build exists yet (§10.2). When one
+   does, **it sets `CONFIG_RADIANT_BRIDGE_HR_PROFILES` to 0**: no histograms, no
+   personalisation, prior-only thresholds everywhere, which §6.3 makes a
+   supported configuration rather than a degraded one.
 
 The honest framing for a product page, and it is defensible: ANT+ heart rate is
 **unencrypted on air already**, so anyone in range has it whether this bridge
@@ -2114,59 +1798,36 @@ choose without asking us for a feature.
 ### 10.1a One device, one channel
 
 Rule 1 governs what may **bind**. It says nothing about a device binding
-*twice*, and until this was measured, nothing stopped it.
+*twice*, so a separate rule covers that: **a channel declines a device another
+channel already receives, and the caller then rotates it away.** Declining alone
+is not enough, because a declining channel is still `TRACKING` that master, and
+a tracking channel never reaches the search timeout that drives rotation.
 
-Observed on the bench with the real Wahoo #52233: it was acquired on channel 6,
-and 47 s later a rotating channel 7 acquired **the same device** and bound it
-again. `radiant_binding_bind()` de-duplicates — it returned the existing source
-rather than a second row — so the binding table stayed correct and all of the
-damage was above it:
+`radiant_binding_bind()` de-duplicates, so the binding table would stay correct
+either way. The damage of a double bind is all above it:
 
 - **a self channel is scarce** (`CONFIG_ANT_DONGLE_SELF_CHANNELS`), and one
-  spent on a device already being received never searches again. Directly
-  measured: a second real FE-C master, transmitting at 4 Hz throughout, was
-  **never acquired** — the channel that would have found it was holding a
-  duplicate of the trainer;
+  spent on a device already being received never searches again, so a second
+  real master in range is never acquired;
 - `ant_bridge_channel_bind()` **resets every adapter** for the source, by
-  design, so the re-bind silently zeroed the trainer's energy integral and
-  event-count accumulators mid-session;
+  design, so a re-bind zeroes the trainer's energy integral and event-count
+  accumulators mid-session;
 - `radiant_bridge_binding_changed()` fires again, re-arming every sink's
   per-binding state.
 
-A channel now declines a device another channel already receives. **Declining
-alone is not enough**, and the first version of the fix proved it: a channel
-that declines is still `TRACKING` that master, and a tracking channel never
-reaches the search timeout that drives rotation — so it sat on the duplicate
-for the whole run, logging once a second and searching for nothing. The caller
-therefore rotates it away explicitly.
-
-After the fix, with the same two trainers on air: the second master **binds**,
-and the declines fall from a continuous 1 Hz drip to four, each followed by a
-rotation.
-
 ### 10.1b Paired sensors are pinned (the Zwift model)
 
-Until 2026-11-03 a self channel kept its **wildcard** channel ID after binding.
-Three defects followed from that one choice:
-
-- **a dropout re-searched for any device of the type**, and a search timeout
-  *unbound* the channel and rotated it to another profile (review NEW-O6-1). A
-  paired trainer that slept through lunch came back to a channel that had
-  forgotten it, and only a new pairing window could rebind it;
-- `af3031e`'s mismatch check unbound a channel that reacquired a **stranger**
-  of the same type, and with the window closed the channel then stayed on the
-  stranger, dropping its traffic, until something else happened;
-- **binding rows were never freed** (`radiant_binding_unbind()` had no caller),
-  so the ninth distinct pairing failed with "binding table full".
-
-Zwift does not have any of these, and the USB captures say why
+A self channel that kept its **wildcard** channel ID after binding would
+re-search for any device of the type after a dropout, could reacquire a
+stranger of the same type, and would need a pairing window to get its own
+sensor back. Zwift has none of these problems, and the USB captures say why
 (`captures/zwift-*.pcap` through `tools/decode_pcap.py`; ADR 0013 records the
 scan half): one wildcard background-scan channel for
 discovery, then one channel per paired sensor, **pinned to its device number**
 with search timeout `0xFF` (infinite). After a dropout Zwift does nothing at
 all — the pinned channel simply keeps searching for that one sensor.
 
-The self channels now work the same way. Every decision is a pure function in
+The self channels work the same way. Every decision is a pure function in
 `radiant/src/bridge/radiant_self_policy.c`, tested in
 `radiant/tests/src/test_self_policy.c`; `apps/dongle_thread/src/self_channels.c`
 keeps only the `radiant_ant_*` calls.
@@ -2214,11 +1875,10 @@ keeps only the `radiant_ant_*` calls.
   the bridge build, even on radiant, which offers 32 — and the serial bridge's
   CAPABILITIES reply caps max channels at the lowest of them, 6, so a host that
   allocates from 0 below the max it is told (Zwift uses 0–3) never reaches
-  them. Bench, 2026-11-05: the reply reads 6.
+  them. On the bench the reply reads 6.
   The reset race itself is left as designed: the self channels take theirs
   back on the first 1 s poll after the reset (measured 1.4–2.0 s), and a
-  host that ignores
-  CAPABILITIES and assigns 6 or 7 in that gap wins it and the bridge releases
+  host that ignores CAPABILITIES and assigns 6 or 7 in that gap wins it and the bridge releases
   the binding ("taken by the host after its reset"; or, if the host's assign
   lands between the poll's status read and its own assign, "the host assigned
   it first" and the release on the next poll), while one that assigns later
@@ -2226,11 +1886,13 @@ keeps only the `radiant_ant_*` calls.
 
 The cost, stated exactly. Outside the pairing window there is no discovery.
 An **absent** pinned sensor, though, keeps its channel searching, and radiant's
-search is one shared sweep: while it is absent the whole 32-set sweep runs, and
-its own set is revisited on top (settling at one extra 260 ms dwell per 8.3 s
-sweep). Under MPSL the sweep yields to the other stack (ADR 0013), so this is
-radio-on time rather than lost Thread slots, but it is not the bounded pairing
-state §7.2 asks for. See the note there for the follow-up.
+search is one shared sweep, so while it is absent the sweep runs. With
+`CONFIG_RADIANT_SEARCH_SHORT_MATCH` (default y on nRF,
+[ADR 0022](decisions.md#adr-0022)) that sweep is one set that hears every
+device number; with the 3-byte match it is all 32 sets, with the sensor's own
+set revisited on top. Under MPSL the sweep yields to the other stack
+([ADR 0013](decisions.md#adr-0013)), so this is radio-on time rather than lost
+Thread slots, but it is not the bounded pairing state §7.2 asks for.
 
 ### 10.1c What the bridge publishes is unauthenticated
 
@@ -2278,9 +1940,9 @@ it has no QR scan, no Home Assistant device entry, and no booleans.
 
 | Target | Matterless MQTT (out-of-band provisioning) | Full build: Matter + MQTT |
 |---|---|---|
-| nRF52840 (1 MB flash / 256 KB RAM) | Fits | **Very tight.** OpenThread plus a Matter stack already runs near the flash limit before `radiant`, MPSL and USB are added. Expect to trade away OTA, or need external flash the dongle form factor does not have |
-| nRF5340 | Comfortable | Comfortable — the network core runs 802.15.4 and MPSL, the application core runs Matter |
-| nRF54L15 (1.5 MB NVM / 256 KB RAM) | Comfortable | Workable, and it is the part already on this bench |
+| nRF52840 (1 MB flash / 256 KB RAM) | Fits | **Very tight, and it fits.** The Matter bridge image links on the nRF52840 DK, and RAM, not flash, is the wall: both parts have 256 KB. OTA and external flash are not in that image ([`matter-bringup.md`](matter-bringup.md) section 2) |
+| nRF5340 | Comfortable | Comfortable on paper — the network core runs 802.15.4 and MPSL, the application core runs Matter. No Matter bridge image is built for it |
+| nRF54L15 (1.5 MB NVM / 256 KB RAM) | Comfortable | Workable; the Matter bridge's bench target, also RAM-bound |
 
 Recommendation: **the full build is the product and it targets nRF54L15 or
 nRF5340; the Matterless build is the nRF52840's escape hatch, not the entry
@@ -2288,67 +1950,34 @@ SKU.** Shipping the escape hatch as the entry product would mean the cheapest
 dongle is the one that needs the most technical setup and shows the least in
 Home Assistant, which is exactly backwards.
 
-Board configs already exist for all three (`boards/`). Establish the flash
-budget with a linked image before writing the Matter data model, not after —
-this is a wall you hit at 95 % complete.
+Board configs exist for all three (`apps/dongle_thread/boards/`). The flash
+and RAM figures are the linker's, from linked images, in
+[`matter-bringup.md`](matter-bringup.md).
 
 ---
 
 ## 12. Phasing
 
 Ordered so that the two risky things — the radio and the flash — are settled
-before anything expensive is built on top of them.
+before anything expensive is built on top of them. Matter comes before MQTT
+because Matter commissioning is how the device reaches the Thread network MQTT
+runs over (section 1), and because it front-loads the flash ceiling.
 
-| Phase | What | Risk retired |
-|---|---|---|
-| 1 | Sample bus + sink registry + the ANT+ `0x78` adapter. Sinks = USB only | None. A pure refactor, host-testable, mirrors into `tools/ant_pages.py`, no radio change |
-| 2 | Binding table + rule evaluator §6.1–6.2 (activity outputs, prior-only zones), still USB-only | Fully testable on the mock radio: hysteresis, the asymmetric dwell, and the worn-gates-resting rule |
-| 3 | **MPSL backend + the 802.15.4 coexistence gate (§7.4)** | The go/no-go. Independent of everything above and everything below |
-| 4 | **Matter: commissioning and the §8.1 type map** — the four occupancy endpoints, plus `0x10` temperature and `0x11` humidity for any `0x60` source that announces them | The flash ceiling of §11, and it delivers tier 1 — the first end-to-end demo is strap → QR scan → four HA `binary_sensor`s, no host and nothing installed |
-| 5 | MQTT-over-Thread sink + discovery generator + the WebSerial provisioning page | Tier 2. Adds the number in bpm |
-| 6 | Personalisation §6.3–6.5: histogram, conjugate update, capped store, NVM on session end | Pure addition. No endpoint moves, because prior-only was already `n = 0` of the same path |
-| 7 | Matter remainder: the MEI cluster, client binding, page `0x10` as the reverse path, and the §8.3b passenger cluster behind its default-off switch (the passenger has landed; the rest is open) | — |
-| 8 | BLE sink | — |
-
-**Phases 4 and 5 used to be the other way round, and that was an ordering
-bug rather than a preference.** MQTT runs over Thread, and Matter commissioning
-is how the device gets onto Thread (section 1) — so the old phase 4 could not
-have been demonstrated without the old phase 5 already existing. The only way to
-have shipped MQTT first would have been to build the out-of-band provisioning
-path first, which is the escape hatch and not the product.
-
-Putting Matter first also front-loads the flash ceiling, which is the second of
-the two risks this ordering exists to retire early, and it means the first
-demo is the zero-install one.
+| Phase | What | Risk retired | Status |
+|---|---|---|---|
+| 1 | Sample bus + sink registry + the ANT+ `0x78` adapter. Sinks = USB only | None. A pure refactor, host-testable, mirrors into `tools/ant_pages.py`, no radio change | Implemented (`radiant/src/bridge/`) |
+| 2 | Binding table + rule evaluator §6.1–6.2 (activity outputs, prior-only zones), still USB-only | Fully testable on the mock radio: hysteresis, the asymmetric dwell, and the worn-gates-resting rule | Implemented |
+| 3 | **MPSL backend + the 802.15.4 coexistence gate (§7.4)** | The go/no-go. Independent of everything above and everything below | The gate passes at one tracked sensor; §7.4 lists what is still open |
+| 4 | **Matter: commissioning and the §8.1 type map** — the occupancy endpoints, plus `0x10` temperature and `0x11` humidity for any `0x60` source that announces them | The flash ceiling of §11, and it delivers tier 1 — strap → QR scan → HA `binary_sensor`s, no host and nothing installed | Implemented: the Matter bridge image builds for the nRF54L15 and nRF52840 DKs ([`matter-bringup.md`](matter-bringup.md)) |
+| 5 | MQTT-over-Thread sink + discovery generator + the WebSerial provisioning page | Tier 2. Adds the number in bpm | Sink and discovery implemented, in a source-only image (§9.0a, and the limits below); the WebSerial page is not built |
+| 6 | Personalisation §6.3–6.5: histogram, conjugate update, capped store, NVM on session end | Pure addition. No endpoint moves, because prior-only was already `n = 0` of the same path | Implemented |
+| 7 | Matter remainder: the MEI cluster, client binding, page `0x10` as the reverse path, and the §8.3b passenger cluster behind its default-off switch | — | The passenger cluster is implemented; the MEI cluster, client binding and the reverse path are not built |
+| 8 | BLE sink | — | Not built |
 
 **Temperature, humidity and pressure add no phase, and that is the test of
-§8.1.** They are three rows in a table phase 4 has to build anyway, reachable
-from any `0x60` node whose descriptor announces them, so the Matter half costs a
-table edit. The prediction held: the ANT+ side of §8.1a — the Environment `0x19`
-adapter and the common page 84 decoder — was built afterwards, from the primary
-documents, and needed **no** change to the type map beyond adding the pressure
-row. What did change the map was a Matter conformance detail (pressure's kPa
-resolution) and a Matter storage detail (constants on external-storage
-attributes), not anything about the ANT decode.
-
-**What remains outstanding in the Matter plane is the CHIP integration itself.**
-`apps/dongle_thread/matter.conf` exists and builds `CONFIG_CHIP=y` beside
-RadiANT, which is where the flash, RAM, `CONFIG_BT` and timeslot risks get
-retired as a build.
-
-> **Corrected 2026-08-15.** This paragraph used to say there was "no Matter
-> source in that image", and listed three things as not built. **Two of the
-> three are now false**: `bridge.zap` and `bridge.matter` **are** vendored at
-> `apps/dongle_thread/src/matter/default_zap/`, and `radiant_matter.c` **is**
-> compiled under `CONFIG_ANT_DONGLE_MATTER_MAP`. What genuinely remains is
-> `radiant_matter_attr_write()` still being a `__weak` no-op that has never
-> written an attribute, plus packages E4 (an ANT `BridgedDeviceDataProvider`),
-> E5 (an occupancy `MatterBridgedDevice` type) and E6 (the CHIP event-loop
-> handoff).
-
-Everything §8.1 and §8.1a describe is the data model behind that seam, driven
-directly by ztest. The nRF5340 as a second target is separately outstanding —
-see §11 and `docs/backends.md`.
+§8.1.** They are rows in the table phase 4 builds anyway. The ANT+ side of
+§8.1a (the Environment `0x19` adapter and the common page 84 decoder) needed no
+change to the type map beyond the pressure row.
 
 **For the gym-occupancy use case the data model is already right**, which is
 worth stating because it is the part that usually is not: `radiant_matter.c`
@@ -2358,9 +1987,10 @@ endpoints — capped at `RADIANT_MATTER_MAX_ENDPOINTS` = **16**, which must stay
 equal to `CHIP_DEVICE_CONFIG_DYNAMIC_ENDPOINT_COUNT` and
 `CONFIG_BRIDGE_MAX_DYNAMIC_ENDPOINTS_NUMBER` (static-asserted). **For "a number
 on the gym's website", though, MQTT is the path**: `mqtt_sink.c` works today,
-emits HA MQTT Discovery, and implements §9.3's three availability levels
-including `expire_after` — which is what stops an unplugged treadmill reading
-"in use" forever and is the single most important correctness property there.
+emits HA MQTT Discovery, and implements §9.3's three availability levels —
+the per-binding availability topic, driven by STALE, is what stops an
+unplugged treadmill reading "in use" forever, and it is the single most
+important correctness property there.
 Its hard limits are real and none is a one-liner: no username, no password, no
 TLS, and `CONFIG_ANT_DONGLE_MQTT_BROKER` must be a **numeric IPv6 literal**,
 because there is no resolver and the code states that a hostname is "not a
@@ -2386,9 +2016,9 @@ should be specified as such when its turn comes.
   one.
 - **Sparse-node bridging on a combo device.** Section 7.3, and it is a radio
   fact rather than a scheduling decision.
-- **`0x27` time interval** or any other vocabulary addition, until the type is
-  allocated in `radiant-telemetry.md` and `tools/ant_pages.py` in the same
-  change. Section 3.2.
+- **RR interval (`0x27` time interval) on the bus**, or any vocabulary type,
+  until it is in all three copies of the table (`radiant-telemetry.md`,
+  `tools/ant_pages.py`, `radiant_bridge.h`). Section 3.2.
 - **Cohort aggregation.** Section 10.2.
 - **A generic ANT-command-to-Matter-actuator relay**, and the two fan paths of
   §8.4a are not it. Relaying an arbitrary ANT+ command to an arbitrary Matter
