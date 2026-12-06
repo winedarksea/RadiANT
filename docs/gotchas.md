@@ -208,7 +208,7 @@ from the outside.
   are both application-core-only jobs. **And it transmits up to 8 dB weaker**
   than an nRF52840 - this core's RADIO has no positive TXPOWER setting at all -
   so a loss figure from it is not comparable with a Feather's.
-- **An MPSL timeslot session count one short fails the first flash write, not
+- <a id="mpsl-session-count"></a>**An MPSL timeslot session count one short fails the first flash write, not
   the radio.** MPSL flash sync takes its timeslot session from the same pool as
   the radio gate. With `CONFIG_MPSL_TIMESLOT_SESSION_COUNT` one short, the
   gate's sessions open fine and the first settings or NVS write fails
@@ -216,13 +216,13 @@ from the outside.
   (`CONFIG_RADIANT_GATE_MPSL_D2`, [ADR 0021](decisions.md#adr-0021)) needs one
   session more than the single-session gate; `radiant_radio_nrf_gate_mpsl.c`
   `BUILD_ASSERT`s it.
-- **MPSL ASSERT 69:108 can be our own RADIO interrupt, taken late.** A RADIO
+- <a id="mpsl-assert-69-108"></a>**MPSL ASSERT 69:108 can be our own RADIO interrupt, taken late.** A RADIO
   END latched just as a timeslot closes is taken after MPSL owns the radio
   again, and MPSL asserts. Every high-priority `ACTION_END` path clears the
   RADIO vector's pending bit when the timeslot took the radio; a new path out of
   a timeslot has to do the same. Evidence:
   `archive/benchmarks/2026-11-15-assert-69108/`.
-- **A GRTC CAPTURE taken while the CPU sleeps returns a stale SYSCOUNTER** on
+- <a id="grtc-capture-stale"></a>**A GRTC CAPTURE taken while the CPU sleeps returns a stale SYSCOUNTER** on
   nRF54L. The low-power timebase anchors the radio TIMER only on LF compare
   events for that reason ([backends.md](backends.md#low-power-timebase-and-the-power-proxy),
   [spike B1](evidence/spike-lp-clock-results.md)).

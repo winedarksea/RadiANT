@@ -780,8 +780,9 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   (`CONFIG_RADIANT_GATE_MPSL_D2`, `default y if RADIANT_BACKEND_NRF_GATE_MPSL`,
   `radiant/Kconfig`). This section records the problem and why the rejected
   candidates were rejected.
-- **Decision:** The defect: on an MPSL build every fresh grant request needed a
-  24.4 ms placement lead, and the search handed its grant back at three
+- **Decision:** The defect: on an MPSL build every fresh grant request was placed
+  24.4 ms ahead (the default placement lead, which Thread's refusals below
+  16 ms of notice make necessary), and the search handed its grant back at three
   boundaries per tracked period (after the tracked slot, between two 94 ms
   chunks, before the next slot), so about 30 % of phases, locked to the tracked
   slot, were never listened to. A second master in that band was never
@@ -940,10 +941,12 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     because MPSL flash sync takes a session from the same pool; with the count
     one short the gate's second open succeeds and the first flash write fails
     `-ENOMEM`. `radiant_radio_nrf_gate_mpsl.c` `BUILD_ASSERT`s it, and the BLE
-    product Kconfigs default the count to 2 with D2.
+    product Kconfigs default the count to 2 with D2
+    ([gotchas.md](gotchas.md#mpsl-session-count)).
   - Every high-priority `ACTION_END` clears the RADIO vector's pending bit if
     the timeslot took the radio (63b2a02): the MPSL ASSERT 69:108 was a RADIO
-    interrupt latched at END and taken after the timeslot closed.
+    interrupt latched at END and taken after the timeslot closed
+    ([gotchas.md](gotchas.md#mpsl-assert-69-108)).
   - Known limits: a window inside the earlier channel's acknowledged-reply
     exchange cannot be served; a transmit never leads a join, so a receive
     within ~6.6 ms behind a master transmit is refused; a request deferred for
@@ -1125,7 +1128,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     `RADIANT_NRF_LP_LINGER_MS` (1000) of enable or a `PRIO_NORMAL` acquire. A
     late anchor or wake fails the operation and never transmits late.
   - TIMER anchors come only from LF compare events: a GRTC capture taken while
-    the CPU sleeps returns a stale value.
+    the CPU sleeps returns a stale value
+    ([gotchas.md](gotchas.md#grtc-capture-stale)).
   - `RADIANT_NRF54L_MPSL_CONSTLAT_HOLD` is default n: MPSL's own acquire covers
     the timeslots.
   - `XOSC_HF_RELEASE` is refused at compile time in images with an ANT host
