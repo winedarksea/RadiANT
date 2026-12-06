@@ -64,6 +64,75 @@ tests:
     extra_args:
       - BACKEND_LP=1
       - BACKEND_LP_RTC=1
+  radiant.backend.lp_h1:
+    # Stream E2 H1, CONFIG_RADIANT_NRF_LP_CONSTLAT_AT_XOTUNED: every
+    # radiant.backend.lp case with CONSTLAT requested from the HFXO callback,
+    # plus src_lp_e2/'s H1 cases (ordering against EDGE 1/EDGE 2, a late
+    # EDGE 2, a synchronous start, an HFXO failure).
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args:
+      - BACKEND_LP=1
+      - BACKEND_LP_H1=1
+  radiant.backend.lp_h2:
+    # Stream E2 H2, CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP: every
+    # radiant.backend.lp case with the CONSTLAT gap compiled in, plus
+    # src_lp_e2/'s gap cases (ordering, an abort or an arm in the gap, a late
+    # compare, short gaps not entered).
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args:
+      - BACKEND_LP=1
+      - BACKEND_LP_H2=1
+  radiant.backend.lp_cb:
+    # Stream E2 C-B, CONFIG_RADIANT_NRF_LP_SHORT_RELEASE: every
+    # radiant.backend.lp case with the short release, plus src_lp_e2/'s
+    # release cases (an empty turnaround against a heard one, an abort).
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args:
+      - BACKEND_LP=1
+      - BACKEND_LP_CB=1
+  radiant.backend.lp_cb_rtc:
+    # The short release on the nRF52840's RTC1 (its 4-tick minimum lead):
+    # every radiant.backend.lp_rtc case plus src_lp_e2/'s release cases.
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args:
+      - BACKEND_LP=1
+      - BACKEND_LP_RTC=1
+      - BACKEND_LP_CB=1
+  radiant.backend.lp_e2:
+    # All three Stream E2 options together, as the battery preset would ship
+    # them once P6 passes: every radiant.backend.lp case and all of
+    # src_lp_e2/.
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_args:
+      - BACKEND_LP=1
+      - BACKEND_LP_H1=1
+      - BACKEND_LP_H2=1
+      - BACKEND_LP_CB=1
   radiant.backend.lp_mpsl:
     # CONFIG_RADIANT_NRF_LOW_POWER on the MPSL gate's build (power plan pass
     # B6): the TIMER stopped between timeslots and started from the GRTC at

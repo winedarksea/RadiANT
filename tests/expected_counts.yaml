@@ -110,7 +110,11 @@
 # 2026-12-05: 44, hrm_ble.standby (apps/hrm_ble/tests/standby: the heart-rate
 # node's channel owner and off-body standby, src/hrm_standby.c), reached through
 # `-T app/apps/hrm_ble/tests`.
-min_scenarios: 44
+# 2026-12-05: 50 (wip/bat-e2, Stream E2): radiant.backend.lp_h1, lp_h2, lp_cb,
+# lp_cb_rtc and lp_e2 (the low-power backend with each LP timeline option on,
+# and all three together) and radiant.api.reply_window (the api suite with the
+# master turnaround narrowed through its new knobs).
+min_scenarios: 50
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -446,7 +450,9 @@ min_scenarios: 44
 # 2026-12-05: +20 (wip/bat-d): the new hrm_ble.standby scenario.
 # 2026-12-05: +60 (wip/bat-a, cassandra bata3 17316): +8 in each api scenario,
 # +2 more in radiant.api.sec_host, +1 in each of the ten radiant.unit scenarios.
-min_testcases: 17214
+# 2026-12-05: +395 (wip/bat-e2, cassandra bate2b 17743): the six new scenarios'
+# floors below (43 + 45 + 43 + 49 + 55 + 160).
+min_testcases: 17609
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -653,6 +659,10 @@ min_cases.radiant.api.crc_bits: 151
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
 # 2026-12-05 (cassandra bata3): +8 (wip/bat-a: the event thread waits for work or a deadline, eight test_api.c cases).
 min_cases.radiant.api.diag: 146
+# radiant.api.reply_window (2026-12-05, wip/bat-e2, cassandra bate2b): the api
+# suite with CONFIG_RADIANT_MASTER_REPLY_EARLY_US=120 / _LATE_US=150, the
+# observed count (radiant.api ran 160 in the same run).
+min_cases.radiant.api.reply_window: 160
 # 32 since C5-1 (inline BLOCKED backs off the class that was refused). 38 with
 # the extension skip (ADR 0021). 76 with pass B6's XTAL_GUARANTEED case.
 # 86 with the grant generation's 10 (observed 104).
@@ -817,6 +827,24 @@ min_cases.radiant.backend.lp_rtc: 43
 # on the MPSL gate's build - the TIMER stopped between timeslots and started
 # from the GRTC at each SIGNAL_START. 18 with the GRTC-on-LFLPRC refusal.
 min_cases.radiant.backend.lp_mpsl: 18
+# Stream E2 (2026-12-05, cassandra bate2b): every low-power case with the
+# option(s) on, plus src_lp_e2/'s cases for them (the CONSTLAT duty counter
+# and the periodic bidirectional master run in each).
+# radiant.backend.lp_h1: the 36 radiant.backend.lp cases + 7 (five H1: CONSTLAT
+# at the HFXO callback, a late EDGE 2, a synchronous start, an HFXO failure, an
+# ASAP wake).
+min_cases.radiant.backend.lp_h1: 43
+# radiant.backend.lp_h2: 36 + 9 (seven H2: the gap's ordering, an abort and an
+# arm in the gap, late compares, short gaps, no turnaround, a linger).
+min_cases.radiant.backend.lp_h2: 45
+# radiant.backend.lp_cb: 36 + 7 (five C-B: empty against heard and aborted
+# turnarounds, an arm from the callback, a near arm after the short release).
+min_cases.radiant.backend.lp_cb: 43
+# radiant.backend.lp_cb_rtc: the 43 radiant.backend.lp_rtc cases + the five
+# C-B cases and the periodic master (no CONSTLAT on RTC1).
+min_cases.radiant.backend.lp_cb_rtc: 49
+# radiant.backend.lp_e2: all three together, 36 + 19.
+min_cases.radiant.backend.lp_e2: 55
 # radiant.gate.lp (pass B6): every radiant.gate case (94 observed) with the
 # low-power hooks compiled in, plus their 10 cases.
 # 114 with the grant generation's 10.

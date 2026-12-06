@@ -722,12 +722,12 @@ ZTEST(api, test_a_master_answers_every_slave_exchange_not_only_the_first)
 		zassert_not_null(turn, "period %u: no turnaround was armed",
 				 period);
 		zassert_equal(t_tx + RADIANT_TRANSFER_SLOT_REPLY_US -
-				      RADIANT_TRANSFER_ACK_GUARD_US,
+				      CONFIG_RADIANT_MASTER_REPLY_EARLY_US,
 			      turn->t_open,
 			      "period %u: the turnaround did not open on the "
 			      "measured edge", period);
 		zassert_equal(t_tx + RADIANT_TRANSFER_SLOT_REPLY_US +
-				      RADIANT_TRANSFER_ACK_GUARD_US,
+				      CONFIG_RADIANT_MASTER_REPLY_LATE_US,
 			      turn->t_close, "period %u: wrong close edge",
 			      period);
 		/*

@@ -71,6 +71,21 @@
 #define CONFIG_RADIANT_NRF_LP_KEEP_ON_US 3000
 #define CONFIG_RADIANT_NRF_LP_LINGER_MS 1000
 #define CONFIG_RADIANT_NRF_LP_STATS 1
+/*
+ * Stream E2's options (radiant.backend.lp_h1, lp_h2, lp_cb, lp_e2,
+ * lp_cb_rtc): each scenario runs every low-power case with its options on,
+ * plus src_lp_e2/. H1 and H2 are nRF54L-only (CONSTLAT), so never on RTC1.
+ */
+#if defined(LPT_H1) && !defined(LPT_RTC)
+#define CONFIG_RADIANT_NRF_LP_CONSTLAT_AT_XOTUNED 1
+#endif
+#if defined(LPT_H2) && !defined(LPT_RTC)
+#define CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP 1
+#define CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP_LEAD_US 100
+#endif
+#if defined(LPT_CB)
+#define CONFIG_RADIANT_NRF_LP_SHORT_RELEASE 1
+#endif
 #if defined(LPT_RTC)
 #define CONFIG_NRF_RTC_TIMER 1
 #define CONFIG_NRF_RTC_TIMER_USER_CHAN_COUNT 2
@@ -624,6 +639,10 @@ static void cb_tx(const struct radiant_tx_event *evt, void *user)
 			lpp.nested_arms++;
 			lpp.nested_rc = lpt_tx_at(radiant_radio_now() + lpp.on_failed_arm_us);
 		}
+	} else if (evt->status == RADIANT_RADIO_STATUS_OK && lpp.turn_open_us != 0u) {
+		/* A master's turnaround, armed from the transmit's completion as
+		 * api_sched_done() arms it. */
+		lpp.turn_rc = lpt_rx_at(evt->t_sync + lpp.turn_open_us, lpp.turn_len_us);
 	} else if (evt->status == RADIANT_RADIO_STATUS_OK && lpp.period_us != 0u) {
 		lpp.next_sync += lpp.period_us;
 		lpp.nested_arms++;
@@ -636,6 +655,12 @@ static void cb_rx(const struct radiant_rx_event *evt, void *user)
 	ARG_UNUSED(user);
 	lpp.rx_events++;
 	lpp.last_rx_status = evt->status;
+	lpp.last_rx_noise = evt->has_noise;
+	if (lpp.on_rx_arm_tx_us != 0u) {
+		/* A reply armed from the receive callback (an acknowledgement). */
+		lpp.nested_arms++;
+		lpp.nested_rc = lpt_tx_at(radiant_radio_now() + lpp.on_rx_arm_tx_us);
+	}
 }
 
 static const struct radiant_radio_cbs lpt_cbs = { .rx = cb_rx, .tx = cb_tx };
@@ -654,6 +679,14 @@ static void lpt_boot(nrf_clock_lfclk_t lf, uint64_t lf_off)
 	lp.ch_anchor = -1;
 	lp.ch_hf = -1;
 	memset(&radiant_nrf_lp_stats, 0, sizeof(radiant_nrf_lp_stats));
+#if defined(LP_CONSTLAT_US)
+	radiant_nrf_lp_constlat_us = 0u;
+	lp_constlat_t0 = 0u;
+#endif
+#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
+	radiant_nrf_lp_constlat_gaps = 0u;
+	radiant_nrf_lp_constlat_late = 0u;
+#endif
 	radiant_nrf_lp_stats.magic = 0x52504C31u;
 	(void)k_work_cancel(&lp_fail_work);
 	radiant_nrf_lp_stats.size = sizeof(radiant_nrf_lp_stats);
@@ -775,6 +808,42 @@ bool lpt_tx_programmed(uint64_t *world_start)
 bool lpt_rx_programmed(uint64_t *world_start)
 {
 	return radiant_op.kind == OP_RX && lpt_cc_world(CC_START, world_start);
+}
+
+void lpt_rx_heard(void)
+{
+	/* A frame was received in the window (the END branch's mark). */
+	radiant_op.rx_any = true;
+}
+
+void lpt_rx_close(void)
+{
+	uint64_t close;
+
+	if (radiant_op.kind != OP_RX || !lpt_cc_world(CC_CLOSE, &close)) {
+		return;
+	}
+	lpt_run_to(close);
+	/* CC_CLOSE fired TASKS_DISABLE through its (D)PPI. */
+	fake_hw.event[NRF_RADIO_EVENT_DISABLED] = true;
+	radio_isr(NULL);
+}
+
+void lpt_e2(struct lpt_e2 *o)
+{
+	memset(o, 0, sizeof(*o));
+#if defined(LP_CONSTLAT_US)
+	o->constlat_us = radiant_nrf_lp_constlat_us;
+#endif
+#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
+	o->gaps = radiant_nrf_lp_constlat_gaps;
+	o->late = radiant_nrf_lp_constlat_late;
+	o->gap_open = lp.gap;
+	o->gap_compare = (lp.hf == LP_HF_CONSTLAT);
+	if (o->gap_compare && fw.ch[lp.ch_hf].armed) {
+		o->gap_compare_world = fw_tick_q(fw.ch[lp.ch_hf].cc) / FW_Q;
+	}
+#endif
 }
 
 void lpt_tx_end(void)
