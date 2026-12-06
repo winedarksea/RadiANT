@@ -29,13 +29,17 @@ Dynastream. See [Licensing and identity](#licensing-and-identity).
 > [Windows drivers](#windows-drivers) before anything else.
 
 ### Why?
-Before this project, the 'latest' ANT+ dongles on the market are from 2012. They use old, weak nRF24AP2 (circa 2010) or the nRF51422 (circa 2012) chips. Switching to the NRF52840 (which is widely available and cheap) can lead to a 10 db improvement in sensitivity. That 10 dB improvement in sensitivity means the new nRF52840 chip can pick up a signal that is *ten times weaker* than what the old 2012 chips could detect. Big difference. While ANT+ is mostly your computer listening, in ERG mode there is a transmit element, and the +8 dBm signal strength vs the older chips means more range (more than double) and reliability there too. The dongle transmits at its maximum by default, which is what apps like Zwift get, since they never set the power. An app that explicitly asks for a lower level, including the standard 0 dBm, gets what it asked for.
+This firmware runs on a newer radio chip than a retail ANT stick and defaults to a higher transmit power than the ANT USB-m's chip can reach. In one bench against a Garmin ANT USB-m it shows lower loss with four sensors on air at once and a shorter USB round trip. With one sensor, loss is equal in one round; in the other, a receive defect that has since been fixed made RadiANT lose more. Receive sensitivity is not measured.
 
-This uses Zephyr as the base. Zephyr provides a modern, Linux Foundation-backed RTOS. That is heavily vetted, actively maintained USB stacks, superior power management, advanced radio libraries, and true concurrency. Combined with the newer chips that have EasyDMA direct memory access and built-in USB peripherals, this can lead to up to a 90% reduction in latency and packet loss.
+- **Newer chip:** the ANT USB2 stick uses an nRF24AP2 and the ANT USB-m an nRF51422, both older Nordic ANT chips. This firmware's release images run on the nRF52840, and it also builds for the nRF54L15 DK. It is built on the Zephyr RTOS and its USB stack.
+- **Transmit power:** the dongle on the RadiANT backend defaults to the part's maximum, +8 dBm on the nRF52840 and nRF54L15, against the +4 dBm ceiling of the nRF51422 in the stick it stands in for ([`CONFIG_ANT_DONGLE_TX_POWER_BOOST`](apps/dongle/Kconfig)). That matters in the host-to-sensor direction: trainer control in ERG mode, and acknowledged data. Zwift sends one transmit-power request, but the `SYSTEM_RESET` straight after it wipes the request, so Zwift gets the maximum. An app that sets a lower level after its reset, including the standard 0 dBm, gets what it asked for.
 
-In addition to these features, the tiny old ANT+ USB dongles have terrible antennas, sacrificing ground plane and antenna quality for tiny size. That's not a worthwhile tradeoff for most fixed indoor ride setups. Even a switch to the not-that-much-bigger official NRF52840 USB dongle can yield a major boost in antenna quality with its MIFA PCB antenna.
+The loss and USB figures come from one bench ([results](archive/benchmarks/2026-11-07-garmin-compare/README.md)). A Feather and an nRF52840 Dongle running RadiANT `RADIANT0.01B00` listen in the same windows as a Garmin ANT USB-m. An nRF5340 DK and an nRF54L15 DK, also running RadiANT, take turns transmitting from `tools/ant_sim.py` and receiving; in round C both transmit.
 
-The result is a rock-solid, latency-free connection for your longest endurance rides.
+- **Four sensors at once** (power, heart rate, speed and cadence, FE-C treadmill; round C, wall-clock basis): pooled over the four channels, the Dongle measures 0.95 % loss and the Feather 0.81 % (the intervals overlap), against the Garmin's 3.85 % ([rerun summary](archive/benchmarks/2026-11-07-garmin-compare/rerun/summary.md)). The Garmin's loss includes collisions between its own four channels: 156 `EVENT_CHANNEL_COLLISION` in one 300 s window.
+- **One sensor:** loss is equal in round A (0.00 % against 0.04 %). In round B the RadiANT receivers lose 2.4–2.6 % against the Garmin's 0.29 %, from a receive defect tied to the sensor's device number. With the [ADR 0019](docs/decisions/0019-tracking-matches-a-short-address.md) fix, an nRF54L15 DK receiver loses 0.17 % on that device number over 300 s, against 2.08 % on the stock image and the Garmin's 0.17–0.33 % in the same windows.
+- **USB round trip** (`tools/ant_bench.py`): the median is 0.33–0.34 ms against the Garmin's 0.58 ms, and the p99 is 0.42–0.46 ms against 0.69 ms ([first-run summary](archive/benchmarks/2026-11-07-garmin-compare/summary.md)). Time to acquire a sensor is equal for every receiver, with medians of 0.10–0.20 s.
+- **Limits:** these figures hold for one fixed placement. Receive sensitivity against a retail stick is not measured: in round A the Garmin never reached its 5 % loss point on the attenuation ladder ([knee table](archive/benchmarks/2026-11-07-garmin-compare/summary.md#sensitivity-knee-5--loss)), and round B's ladders are void because the dial check failed.
 
 ---
 
@@ -325,9 +329,12 @@ artifacts** — nothing on `master` builds them. Dispatch
 *before* tagging.
 
 Everything up to "UF2 loads" is done in one step by
-[`scripts/build_all.ps1`](scripts/build_all.ps1), which walks the same matrix
-as CI, makes the same two assertions after each build, and leaves the artifacts
-in `dist\`:
+[`scripts/build_all.ps1`](scripts/build_all.ps1): the release images plus the
+dongle, TI, node, treadmill, smart-trainer and power-meter rows, with
+`release.yml`'s link-address and transport assertions, artifacts in `dist\`.
+CI alone builds `apps/dongle_thread`, `apps/trainer`, `apps/scale`, `zero-cost`,
+four `build-core` rows (CRC repair off, health counters on either USB stack,
+nRF54L15 security) and `dongle_ti` long match. Stub rows need `-Backend stub`.
 
 ```powershell
 . .\scripts\env.ps1 -NcsVersion v3.4.0
@@ -366,7 +373,7 @@ manual run.** That is the trade taken.
 | Lane | File | Runs on | Jobs |
 |---|---|---|---|
 | Fast | [`ci.yml`](.github/workflows/ci.yml) | PR, push to `master`, dispatch | `host-tests`, `ztest`, `generated-drift`, `readme-cap`, `import-smoke`, `upstream-zephyr` |
-| Release | [`release.yml`](.github/workflows/release.yml) | `v*` tags, dispatch | `build-core`, `build-new-apps`, `build-node`, `build-treadmill`, `build-trainer`, `zero-cost`; then `verify-tag` and `publish` (tags only, publishes) |
+| Release | [`release.yml`](.github/workflows/release.yml) | `v*` tags, dispatch | `build-core`, six `ship-*`, `build-new-apps`, `build-node`, `build-treadmill`, `build-smart-trainer`, `build-trainer`, `build-power-meter`, `zero-cost`, `honest-corpus`, `release-notes`; then `verify-tag` and `publish` (tags only, publishes) |
 | Links | [`linkcheck.yml`](.github/workflows/linkcheck.yml) | weekly, dispatch | external URLs, `archive/` budget |
 
 **No fast-lane job needs a secret**, so it runs in full on a fork — that is what
@@ -412,6 +419,7 @@ that way.
 
 | Document | What it covers |
 |---|---|
+| `docs/architecture.md` (coming in this release) | How the pieces fit together: the radio library, the bridge, the transports and the apps |
 | [Gotchas](docs/gotchas.md) | The non-obvious constraints the code is shaped around. Read it before debugging anything |
 | [Testing](docs/testing.md) | Every tool, the four verification tiers, and how to read a bench result without measuring the instrument |
 | [Backends, transports and build targets](docs/backends.md) | The radio seam, the USB/UART transports, the per-board builds, the optional ANT features |
