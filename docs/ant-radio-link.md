@@ -546,10 +546,16 @@ runs static-length — and since Spike B, so does tracking, for a different reas
 | Setting | Tracking | Search | Status |
 |---|---|---|---|
 | `PCNF0` | `0` (no S0, no LENGTH, no S1) | `0` (no S0, no LENGTH, no S1) | `[measured]` |
-| `BALEN` | `4` (5-byte address) | `2` (3-byte address) | `[measured]` |
+| `BALEN` | `4` (5-byte address) | `2` (3-byte address, long match) | `[measured]` |
 | Static length | `STATLEN = 10` | `STATLEN = 12` | `[measured]` |
 | RAM buffer | 10 bytes `[trans_type][control][d0..d7]` | 12 bytes `[devnum_hi][dtype][ttype][control][d0..d7]` | `[measured]` |
 | `devnum_lo` | in the matched address | recovered from `RADIO->RXMATCH` | `[measured]` |
+
+The search column is the long match. On the default short match the hardware matches only
+`[A6 C5]`: `BALEN` is `1` and `STATLEN` is `13`, because `devnum_lo` arrives as the first payload
+byte (`format_prepare()` moves `sw_addr_len` bytes from `BALEN` to `STATLEN`; see
+[Wildcard search](#wildcard-search-one-window-on-a-short-match)). The bit stream and its CRC are the
+same either way.
 
 Tracking's `PCNF0` row is the Spike B correction; the `S0LEN=1, LFLEN=8, CRCINC=1` form it used to
 carry is a broadcast-only receiver. The two configurations now differ only in address length and
@@ -703,9 +709,10 @@ three "not optional" rules below hold for both.
 
 ### The long-match sweep: 32 sets
 
-The nRF's minimum on-air address is 3 bytes — `BALEN` ranges 2..4 plus a mandatory prefix byte
-`[nRF datasheet]` — so the third matched byte is unavoidably `devnum_lo`, and a true "any device
-number" match is not available. Eight logical addresses (`BASE1 = BASE0`, prefixes `AP1..AP7`) cover
+The nRF RADIO matches as few as 2 address bytes in hardware — `BALEN` 1 plus the mandatory prefix
+byte — which is what the short match above uses. The long match keeps a 3-byte hardware match
+(`BALEN` 2 plus the prefix), so the third matched byte is `devnum_lo` and no window matches every
+device number. Eight logical addresses (`BASE1 = BASE0`, prefixes `AP1..AP7`) cover
 8 of the 256 possible values in one window `[nRF datasheet]`, so **32 sets cover all of them**
 `[inferred]`.
 
