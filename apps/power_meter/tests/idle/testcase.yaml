@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The power meter's idle-sleep decision (src/meter_idle.c): what counts as
+# motion in each mode, the continuous-idle count, the provenance hold, the
+# uptime wrap, and the sw0 stop/resume toggle. Pure arithmetic - native_sim is
+# the right place.
+#
+# On Windows there is no native_sim (no host C compiler):
+#
+#   .\scripts\run_ztest_hw.ps1 -App apps\power_meter\tests\idle
+tests:
+  power_meter.idle:
+    tags:
+      - radiant
+      - power_meter
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim

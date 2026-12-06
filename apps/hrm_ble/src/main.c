@@ -37,6 +37,7 @@
 #include <radiant/radiant_product.h>
 #include "hrm_sensor.h"
 #include "hrm_publish.h"
+#include "hrm_standby.h"
 
 #if defined(CONFIG_HRM_BLE_HRS)
 #include "hrm_ble.h"
@@ -68,60 +69,75 @@ static struct radiant_profile_hr hr;
 
 /*
  * The node's housekeeping cadence. It used to be the beat tick as well; now it
- * is only housekeeping - operating time, the source's optional poll, and the
- * suppression rule - because beats arrive when the source says they do. The
- * rename is the point: nothing on this tick decides when a heartbeat happened.
+ * is only housekeeping - operating time, the stale check, the source's
+ * optional poll, the channel owner and BLE - because beats arrive when the
+ * source says they do. The rename is the point: nothing on this tick decides
+ * when a heartbeat happened. The period is CONFIG_HRM_NODE_TICK_MS; its help
+ * says what each consumer tolerates.
+ *
+ * It must divide the 1 Hz BLE notification period, so every notification
+ * lands on a tick (hrm_publish_ble_step() accumulates the period).
  */
-#define NODE_TICK_MS 100u
+#define NODE_TICK_MS ((uint32_t)CONFIG_HRM_NODE_TICK_MS)
+BUILD_ASSERT((HRM_PUBLISH_NOTIFY_MS % CONFIG_HRM_NODE_TICK_MS) == 0,
+	     "CONFIG_HRM_NODE_TICK_MS must divide the 1000 ms BLE notification "
+	     "period, or notifications jitter by up to a tick");
 
 static void node_tick_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(node_tick, node_tick_fn);
 
 /* Defined below with the EVENT_TX handler, because that is where the reasoning
- * about who paces the stream lives; the suppression rule needs it earlier. */
+ * about who paces the stream lives. */
 static void load_next_page(void);
 
-#if defined(CONFIG_HRM_SUPPRESS_ANT_WHEN_CONNECTED)
 /*
- * The suppression rule lives here, not in hrm_ble.c: stopping an ANT+
- * channel is ANT+'s business, so the BLE module only reports the fact and
- * this decides what to do - keeping the dependency one-way. Taken on the
- * node tick rather than the connect callback, since that runs in
- * controller context - the wrong place to be closing a radio channel.
+ * THE CHANNEL'S ONE OWNER (src/hrm_standby.h): open, close, and off-body
+ * standby. Two rules want the channel closed - the BLE suppression rule
+ * (CONFIG_HRM_SUPPRESS_ANT_WHEN_CONNECTED) and standby
+ * (CONFIG_HRM_OFF_BODY_STANDBY) - and both are inputs to one decision taken on
+ * the node tick, never from a BLE or radio callback: a connect callback runs
+ * in controller context, the wrong place to be closing a radio channel, and
+ * stopping an ANT+ channel is ANT+'s business, so the BLE module only reports
+ * the fact.
  *
- * Off by default (Kconfig): the strap keeps ANT+ on air while a phone is
- * connected, so a watch and a phone are served at once. Turned on
- * (ble_suppress.conf), the ANT+ broadcast stops because a connected phone
- * already gets HR over BLE, which saves air but drops any ANT+ listener.
+ * `sb` is touched only on the system workqueue (this tick and the sensor
+ * worker). EVENT_CHANNEL_CLOSED arrives on radiant's event thread, so it only
+ * sets `ant_closed_seen` and kicks the tick, which hands it to the machine.
  */
-static bool ant_open = true;
+static struct hrm_standby sb;
+static atomic_t ant_closed_seen;
 
-static void ant_suppression_update(void)
+static void node_kick(void)
 {
-	bool want_open = !hrm_ble_connected();
+	(void)k_work_reschedule(&node_tick, K_NO_WAIT);
+}
 
-	if (want_open == ant_open) {
-		return;
-	}
-
-	if (want_open) {
+static void ant_apply(uint32_t act)
+{
+	if ((act & HRM_SB_OPEN_ANT) != 0u) {
 		/* No pre-open stage: radiant_ant_broadcast_message_tx() refuses a
 		 * closed channel (NOT_OPENED, by design) and the refused call
 		 * still consumed a page. open() posts the first slot from
-		 * whatever the buffer holds - the last page, after a resume -
-		 * and EVENT_TX after that slot starts the real stream. */
+		 * whatever the buffer holds - the last page, after a resume,
+		 * which carried the invalid rate - and EVENT_TX after that slot
+		 * starts the real stream. A refusal is retried next tick. */
 		if (radiant_ant_channel_open(HR_CHANNEL) == RADIANT_WIRE_RESPONSE_NO_ERROR) {
-			ant_open = true;
-			LOG_INF("ANT+ resumed (BLE disconnected)");
+			hrm_standby_ch_opened(&sb);
+			LOG_INF("ANT+ open");
 		}
-	} else {
+	}
+	if ((act & HRM_SB_CLOSE_ANT) != 0u) {
+		/* CLOSING before the call, so an EVENT_CHANNEL_CLOSED racing
+		 * the return is never taken for a stray one. */
+		hrm_standby_ch_closing(&sb);
 		if (radiant_ant_channel_close(HR_CHANNEL) == RADIANT_WIRE_RESPONSE_NO_ERROR) {
-			ant_open = false;
-			LOG_INF("ANT+ suppressed (BLE connected)");
+			LOG_INF("ANT+ closing (%s)", hrm_standby_asleep(&sb) ?
+				"off-body standby" : "BLE connected");
+		} else {
+			hrm_standby_ch_close_refused(&sb);
 		}
 	}
 }
-#endif /* CONFIG_HRM_SUPPRESS_ANT_WHEN_CONNECTED */
 
 /*
  * The seam's other half, declared in hrm_sensor.h and implemented here.
@@ -192,6 +208,11 @@ void hrm_node_deliver_contact(bool detected)
 	hrm_publish_contact(&pub, detected, now);
 	LOG_INF("skin contact %s", detected ? "detected" : "lost");
 	apply_bpm(now);
+
+	/* A regain while asleep: there is no tick to wait for. */
+	if (hrm_standby_contact(&sb, detected, now)) {
+		node_kick();
+	}
 }
 
 #if defined(CONFIG_HRM_BLE_HRS)
@@ -221,39 +242,82 @@ static void ble_publish(uint32_t now)
 }
 #endif
 
+/* Off-body standby begins: the collectors have had the grace to see the
+ * invalid rate. BLE goes first so no collector is left connected to a node
+ * that has stopped notifying; the channel closes through ant_apply(). */
+static void standby_enter(void)
+{
+	LOG_INF("off-body standby: no skin contact for %u s",
+		(unsigned)(sb.cfg.grace_ms / 1000u));
+#if defined(CONFIG_HRM_BLE_HRS)
+	hrm_ble_standby_enter();
+#endif
+	hrm_sensor_suspend();
+}
+
+static void standby_leave(void)
+{
+	LOG_INF("off-body standby ends: skin contact back");
+	hrm_sensor_resume();
+#if defined(CONFIG_HRM_BLE_HRS)
+	hrm_ble_standby_leave();
+#endif
+}
+
 static void node_tick_fn(struct k_work *w)
 {
 	uint32_t now = now_ms();
+	uint32_t act;
 
 	ARG_UNUSED(w);
 
-	/* Uptime, not a count of wake-ups: a sum of NODE_TICK_MS drifted slow
-	 * by every late wake-up and wrapped a uint32 of ms at 49.7 days. */
-	radiant_profile_hr_set_operating_time(&hr, (uint32_t)(k_uptime_get() / 1000));
-
-	/* A rate nobody refreshed within CONFIG_HRM_BPM_STALE_MS goes invalid
-	 * on both radios here. */
-	if (hrm_publish_tick(&pub, now)) {
-		LOG_INF("heart rate stale: no report for %u ms", (unsigned)CONFIG_HRM_BPM_STALE_MS);
+	if (atomic_clear(&ant_closed_seen)) {
+		hrm_standby_ch_closed(&sb);
 	}
-	apply_bpm(now);
-
-	/* Contact detection, AGC, battery - the slow, level-valued things a
-	 * source may want a thread context for. Never beats; see the seam. */
-	hrm_sensor_poll();
-
-#if defined(CONFIG_HRM_SUPPRESS_ANT_WHEN_CONNECTED)
-	ant_suppression_update();
+#if defined(CONFIG_HRM_BLE_HRS)
+	hrm_standby_ble(&sb, hrm_ble_connected());
 #endif
+	act = hrm_standby_step(&sb, now);
+	if ((act & HRM_SB_ENTER) != 0u) {
+		standby_enter();
+	}
+	if ((act & HRM_SB_LEAVE) != 0u) {
+		standby_leave();
+	}
+	ant_apply(act);
+
+	/* Awake time only (page 1 counts the monitor's ACTIVE time; see
+	 * src/hrm_standby.h). An uptime delta, not a count of wake-ups: a
+	 * sum of tick periods drifted slow by every late wake-up. */
+	radiant_profile_hr_set_operating_time(&hr, hrm_standby_operating_s(&sb, now));
+
+	if (!hrm_standby_asleep(&sb)) {
+		/* A rate nobody refreshed within CONFIG_HRM_BPM_STALE_MS goes
+		 * invalid on both radios here. */
+		if (hrm_publish_tick(&pub, now)) {
+			LOG_INF("heart rate stale: no report for %u ms",
+				(unsigned)CONFIG_HRM_BPM_STALE_MS);
+		}
+		apply_bpm(now);
+
+		/* Contact detection, AGC, battery - the slow, level-valued
+		 * things a source may want a thread context for. Never beats;
+		 * see the seam. */
+		hrm_sensor_poll();
 
 #if defined(CONFIG_HRM_BLE_HRS)
-	/* The advertising watchdog (radiant_ble_adv.h): cheap unless a probe
-	 * is due, and the backstop for advertising ending unseen. */
-	hrm_ble_tick();
-	ble_publish(now);
+		/* The advertising watchdog (radiant_ble_adv.h): cheap unless a
+		 * probe is due, and the backstop for advertising ending unseen. */
+		hrm_ble_tick();
+		ble_publish(now);
 #endif
+	}
 
-	k_work_schedule(&node_tick, K_MSEC(NODE_TICK_MS));
+	/* Asleep with the channel closed, nothing is left for a tick to do:
+	 * the next run is a contact regain's node_kick(). */
+	if (hrm_standby_ticking(&sb)) {
+		k_work_schedule(&node_tick, K_MSEC(NODE_TICK_MS));
+	}
 }
 
 /*
@@ -297,8 +361,16 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	    msg->len >= RADIANT_WIRE_MESG_RESPONSE_EVENT_SIZE) {
 		/* data[0] channel, data[1] the message id being responded to
 		 * (0 for an event), data[2] the code. */
-		if (msg->data[0] == HR_CHANNEL && msg->data[2] == RADIANT_WIRE_EVENT_TX) {
+		if (msg->data[0] != HR_CHANNEL) {
+			return;
+		}
+		if (msg->data[2] == RADIANT_WIRE_EVENT_TX) {
 			load_next_page();
+		} else if (msg->data[2] == RADIANT_WIRE_EVENT_CHANNEL_CLOSED) {
+			/* The close is complete. The owner lives on the
+			 * workqueue; hand it over there. */
+			(void)atomic_set(&ant_closed_seen, 1);
+			node_kick();
 		}
 	}
 }
@@ -425,6 +497,28 @@ int main(void)
 	 * declared capability and never changes after this. */
 	hrm_publish_init(&pub, hrm_sensor_contact_supported(), CONFIG_HRM_BPM_STALE_MS);
 
+	/* The channel owner, before the source starts for the same reason:
+	 * its first contact report lands here. Standby needs a source that
+	 * can say contact is back while suspended (hrm_sensor.h). */
+	{
+		struct hrm_standby_cfg sbc = {
+			.standby = IS_ENABLED(CONFIG_HRM_OFF_BODY_STANDBY) &&
+				   hrm_sensor_standby_capable(),
+#if defined(CONFIG_HRM_OFF_BODY_STANDBY)
+			.grace_ms = (uint32_t)CONFIG_HRM_OFF_BODY_GRACE_S * 1000u,
+#endif
+			.suppress_when_connected =
+				IS_ENABLED(CONFIG_HRM_SUPPRESS_ANT_WHEN_CONNECTED),
+		};
+
+		if (IS_ENABLED(CONFIG_HRM_OFF_BODY_STANDBY) && !sbc.standby) {
+			LOG_WRN("off-body standby off: the source cannot report "
+				"contact while suspended (no contact support, or a "
+				"poll() without a suspend())");
+		}
+		hrm_standby_init(&sb, &sbc, now_ms());
+	}
+
 	/*
 	 * Between radiant_profile_hr_init() and ant_start(), which is the only correct
 	 * window: the profile must exist before a beat can be delivered into
@@ -449,6 +543,8 @@ int main(void)
 	if (err != 0) {
 		return 0;
 	}
+	/* ant_start() opened it; from here on the owner decides. */
+	hrm_standby_ch_opened(&sb);
 
 	k_work_schedule(&node_tick, K_MSEC(NODE_TICK_MS));
 	LOG_INF("transmitting: device #%u, type 0x%02x", devnum, HR_DEVICE_TYPE);

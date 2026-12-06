@@ -84,19 +84,41 @@ struct hrm_sensor_api {
 	 */
 	int (*start)(const struct hrm_sensor *sensor);
 
-	/* Optional. Nothing in this application calls it yet - it exists so a
-	 * source with a power state has somewhere to put it, and so that a
-	 * future suspend path does not have to change this struct. */
+	/* Optional. Nothing in this application calls it - it is a full stop
+	 * for a source with a power state; off-body standby uses suspend and
+	 * resume below instead. */
 	int (*stop)(const struct hrm_sensor *sensor);
 
 	/*
-	 * Optional, called on the node's 100 ms tick. This is where contact
+	 * Optional, called on the node tick (CONFIG_HRM_NODE_TICK_MS, 100 ms
+	 * by default, 500 ms in a low-power build). This is where contact
 	 * detection, AGC and battery sampling belong - the slow, level-valued
 	 * things. It is explicitly NOT where beats come from: a beat detected
 	 * on this tick would carry the tick's timestamp, which is the drift bug
-	 * again.
+	 * again. Not called while the node is in off-body standby.
 	 */
 	void (*poll)(const struct hrm_sensor *sensor);
+
+	/*
+	 * Optional, both: off-body standby (CONFIG_HRM_OFF_BODY_STANDBY).
+	 * Called on the system workqueue, after contact has been lost for the
+	 * grace period and before the node tick stops; resume when contact is
+	 * back. NULL-safe: a source without them keeps running in standby.
+	 *
+	 * SUSPEND stops what costs power - the beat timer or detector, the AFE's
+	 * measurement path - but MUST keep contact detection alive and report a
+	 * regain with hrm_sensor_report_contact(true) from its own interrupt
+	 * (a lead-off comparator) or timer: nothing else will wake the node,
+	 * and poll() is not called while suspended. RESUME restarts beats; the
+	 * first fresh beat or rate report makes the rate valid again.
+	 *
+	 * A source with a poll() but no suspend() is taken to detect contact in
+	 * poll(), and off-body standby is then refused at boot rather than
+	 * leaving a strap asleep with nobody watching its electrodes
+	 * (hrm_sensor_standby_capable()).
+	 */
+	void (*suspend)(const struct hrm_sensor *sensor);
+	void (*resume)(const struct hrm_sensor *sensor);
 };
 
 struct hrm_sensor {
@@ -144,8 +166,21 @@ int hrm_sensor_start(void);
 /* Stop the registered source, if it has a stop. */
 int hrm_sensor_stop(void);
 
-/* Run the source's optional poll. Called from the node's 100 ms tick. */
+/* Run the source's optional poll. Called from the node tick. */
 void hrm_sensor_poll(void);
+
+/* Off-body standby: the source's optional suspend/resume. No-ops for a source
+ * without them, or with nothing registered. */
+void hrm_sensor_suspend(void);
+void hrm_sensor_resume(void);
+
+/*
+ * Whether off-body standby may be used with the registered source: it
+ * declared contact support (without it contact is never lost), and it does
+ * not depend on poll() to see contact come back - that is, it has no poll(),
+ * or it has a suspend() and so promises to report a regain on its own.
+ */
+bool hrm_sensor_standby_capable(void);
 
 /*
  * ONE BEAT, at the instant it happened.

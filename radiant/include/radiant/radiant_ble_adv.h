@@ -136,6 +136,16 @@ int radiant_ble_adv_init(const struct bt_le_adv_param *param,
  */
 int radiant_ble_adv_ensure(void);
 
+/*
+ * Stop being discoverable until the next radiant_ble_adv_ensure(): clears the
+ * "should be advertising" flag (so neither `recycled`, a pending retry nor the
+ * watchdog restarts it), drops any pending retry and stops the advertiser.
+ * Live connections are the caller's to end. Thread context, not a BT
+ * callback. Returns the bt_le_adv_stop() result (0 also when nothing was
+ * advertising), or -EINVAL before radiant_ble_adv_init().
+ */
+int radiant_ble_adv_suspend(void);
+
 /* From the application's periodic tick. Cheap when nothing is due. */
 void radiant_ble_adv_watchdog(void);
 
