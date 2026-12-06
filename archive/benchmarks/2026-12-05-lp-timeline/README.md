@@ -180,6 +180,14 @@ The arithmetic is in `scripts/lp_timeline.py`. "µs saved" means per slot.
   - **Late edge.** If the compare ISR runs later than t_from − 10 µs, count it in a new diag-only symbol (see R-H) so
     a late re-request is visible. There is no spare TIMER CC: CC0-4 plus CC5 (the anchor) use all six on TIMER20.
     The GRTC is the timer for this compare.
+  - **As built (review 2026-12-05).** The ISR alone was not enough: the scheduler pass holds `irq_lock` for up to
+    ~215 µs, and the TX terminal's own event wakes it inside the gap, so the compare's ISR can run after RXEN. For the
+    gap only, the compare's event is connected through DPPI to POWER `TASKS_CONSTLAT` (`SUBSCRIBE_CONSTLAT`, offset
+    0x0B0 in the nRF54L15 MDK; GRTC in the PERI domain to POWER in the LP domain through PPIB22/30, one
+    `nrfx_gppi` connection allocated at init). The ISR only takes nrfx's reference. If the connection cannot be
+    allocated, the gap is never entered. The lead stays 100 µs: it no longer has to cover interrupt latency.
+    Counters: `radiant_nrf_lp_constlat_gaps`, `_late` (the software take later than t_from − 10 µs, informational)
+    and `_hw_miss` (the ISR found `CONSTLATSTAT` clear, so the DPPI did not act).
 - **Risk.**
   - Errata 20's wording has to be read in the Nordic errata document; it is not in the repo. "Radio in use" versus
     "radio can be active" decides whether an armed but DISABLED radio needs CONSTLAT.
@@ -349,8 +357,9 @@ master frame's t_sync, at least 300 replies per slave across two sessions:
 - **Decision rule:** the battery window is [min − 50, max + 50] over every slave surveyed, and never narrower than
   [2070, 2340]. Fewer than three non-radiant slave families measured means no preset change.
 
-**R-H: H2's late re-request.** In the H2 arms, the new late-edge diag counter must read 0. Also run 30 min with the
-console UART on (`power_diag.conf`) to load the interrupt mix, and check again.
+**R-H: H2's late re-request.** In the H2 arms, `radiant_nrf_lp_constlat_hw_miss` must read 0 (as built, see H2).
+`radiant_nrf_lp_constlat_late` is recorded but is not a gate: with the DPPI restore, a late ISR is harmless. Also run
+30 min with the console UART on (`power_diag.conf`) to load the interrupt mix, and check again.
 
 ## Files
 

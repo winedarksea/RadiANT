@@ -1037,10 +1037,25 @@ config RADIANT_NRF_LP_CONSTLAT_GAP
 	  free CONSTLAT at the transmit's end and request it again from a GRTC
 	  compare RADIANT_NRF_LP_CONSTLAT_GAP_LEAD_US before the receiver's
 	  ramp. Any abort, terminal, new arm, release or HFXO failure before
-	  that compare takes CONSTLAT back at once. A compare serviced later
-	  than 10 us before the ramp is counted in the diagnostic global
-	  radiant_nrf_lp_constlat_late (with RADIANT_NRF_LP_STATS). E1
-	  estimates ~3.3 uA on a 4 Hz master, for one more wake per slot.
+	  that compare takes CONSTLAT back at once. E1 estimates ~3.3 uA on a
+	  4 Hz master, for one more wake per slot.
+
+	  The restore does not depend on an interrupt: for the gap only, the
+	  compare's event is connected by (D)PPI to POWER TASKS_CONSTLAT
+	  (SUBSCRIBE_CONSTLAT; GRTC in the PERI domain to POWER in the LP
+	  domain through PPIB22/30, one of nrfx_gppi's connections), so the
+	  chip is in constant latency at the compare even when interrupts are
+	  held off - the scheduler pass runs under irq_lock for up to
+	  ~215 us, and the transmit's own event wakes it inside the gap. The
+	  interrupt only takes nrfx's reference afterwards. If the connection
+	  cannot be allocated at init the gap is never entered. With
+	  RADIANT_NRF_LP_STATS three diagnostic globals count it:
+	  radiant_nrf_lp_constlat_gaps (gaps entered),
+	  radiant_nrf_lp_constlat_late (the reference taken in software later
+	  than 10 us before the ramp: interrupt latency, harmless while the
+	  (D)PPI works) and radiant_nrf_lp_constlat_hw_miss (the compare's
+	  interrupt found CONSTLATSTAT clear: the connection did not act;
+	  must stay 0).
 
 	  OPEN QUESTION: this depends on the wording of Nordic's nRF54L
 	  errata 20, which is not in this repository and is open with the
@@ -1051,8 +1066,8 @@ config RADIANT_NRF_LP_CONSTLAT_GAP
 	  between events, RADIANT_NRF54L_MPSL_CONSTLAT_HOLD=n) is the
 	  precedent for the narrow reading.
 
-	  Default n until bench gate P6 passes, including the late-compare
-	  check (E1 recipe R-H).
+	  Default n until bench gate P6 passes, including the hw_miss check
+	  (E1 recipe R-H).
 
 config RADIANT_NRF_LP_CONSTLAT_GAP_LEAD_US
 	int "CONSTLAT is requested again this long before the receiver ramps, us"
@@ -1061,9 +1076,14 @@ config RADIANT_NRF_LP_CONSTLAT_GAP_LEAD_US
 	default 100
 	help
 	  The GRTC compare that ends the CONSTLAT gap fires this long before
-	  the receive window's RXEN, to cover the wake from WFI in low-power
-	  mode and the interrupt's latency. A gap shorter than this plus
-	  200 us is not entered.
+	  the receive window's RXEN. Since the compare sets CONSTLAT through
+	  (D)PPI, the lead need not cover interrupt latency (an irq_lock span
+	  of ~215 us would otherwise need a lead of ~300 us and halve the
+	  saving); it covers only the (D)PPI path across the PPIB bridge and
+	  the switch into constant latency, both orders of magnitude shorter,
+	  and the one-tick rounding of the compare. 100 us is that with a wide
+	  margin, at a cost of 0.2 uA against 50 us. A gap shorter than this
+	  plus 200 us is not entered.
 
 config RADIANT_NRF_LP_SHORT_RELEASE
 	bool "release the HFXO sooner after a receive window that heard nothing"
@@ -1079,12 +1099,38 @@ config RADIANT_NRF_LP_SHORT_RELEASE
 	  on the GRTC, 4 ticks on RTC1). E1 estimates ~0.6 uA on a 4 Hz
 	  master. Aborted, failed and heard windows keep the 300 us grace.
 
-	  The cost: another channel's operation posted by the API thread just
-	  after such a terminal, and due within the sleep threshold, now finds
-	  the backend asleep and wakes as soon as possible (asap_wakes, one
-	  more HFXO start). Only builds with several channels open can see it.
+	  The cost, which only builds with several channels open can see:
+	  another channel's operation armed between the short edge and where
+	  the 300 us grace would have ended finds the backend asleep instead
+	  of calling the release off. If it starts later than the HFXO
+	  start-up allowance plus the arming lead (RADIANT_NRF_LP_HFXO_STARTUP_US
+	  + 100 + 80 us: 980 us on the nRF54L15, 680 us on the nRF52840) it
+	  is woken for as soon as possible and runs on time (one more HFXO
+	  start, counted in asap_wakes). If it starts sooner than that it
+	  FAILS (the FAILED terminal, counted in late_wakes) where the grace
+	  would have run it on the running crystal; the scheduler retries it
+	  in its next slot. The backend cannot see other channels' schedules,
+	  so it cannot keep the grace for them. Arms the scheduler makes from
+	  the terminal's own callback (a queued request it serves next) are
+	  not affected: the release is decided after that callback.
 
 	  Default n until bench gate P6 passes.
+
+config RADIANT_NRF_LP_CONSTLAT_DUTY
+	bool "count the microseconds CONSTLAT is held (diagnostic)"
+	depends on RADIANT_NRF_LP_STATS && SOC_SERIES_NRF54L
+	depends on !RADIANT_BACKEND_NRF_GATE_MPSL
+	default y if RADIANT_NRF_LP_CONSTLAT_AT_XOTUNED || RADIANT_NRF_LP_CONSTLAT_GAP
+	help
+	  The diagnostic global radiant_nrf_lp_constlat_us: microseconds
+	  CONSTLAT was requested by the low-power backend, closed spans only
+	  (a span still open is added when it ends), a u32 that wraps at
+	  2^32 us of held time (71.6 min; every ~80 h at a 1.5 % duty). Two
+	  reads over the time between them give the CONSTLAT duty, which the
+	  power-diag samples cannot resolve at ~1 %: the measurement for the
+	  CONSTLAT options (E1 recipe R-P). A separate symbol, so
+	  radiant_nrf_lp_stats does not change. Default y only with one of
+	  those options, so a power-diag build without them is unchanged.
 
 config RADIANT_NRF_LP_STATS
 	bool "count low-power transitions, late wakes and anchor disagreement"
@@ -1106,11 +1152,10 @@ config RADIANT_NRF_LP_STATS
 	  whose layout is fixed: read it over SWD by symbol
 	  (scripts/jlink_peek.ps1 -Symbol radiant_nrf_lp_stats).
 
-	  On the nRF54L direct build it also adds the diagnostic global
-	  radiant_nrf_lp_constlat_us (microseconds CONSTLAT was requested,
-	  a wrapping u32, for the CONSTLAT duty), and with
-	  RADIANT_NRF_LP_CONSTLAT_GAP radiant_nrf_lp_constlat_gaps and
-	  radiant_nrf_lp_constlat_late. Separate symbols, so the struct's
+	  With RADIANT_NRF_LP_CONSTLAT_GAP it also adds the diagnostic
+	  globals radiant_nrf_lp_constlat_gaps, _late and _hw_miss (see that
+	  option), and RADIANT_NRF_LP_CONSTLAT_DUTY adds
+	  radiant_nrf_lp_constlat_us. Separate symbols, so the struct's
 	  layout and version do not change.
 
 # ------ ADR 0018 candidate (d2): a second timeslot session (Phase 1) -------
