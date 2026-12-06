@@ -116,6 +116,12 @@ Checks and decisions left over from work that has otherwise landed.
      (creation/adoption seeding, flush decision) is untestable on native_sim.
   5. Endpoints keyed by field type (wip/s24-matter-ident): a bound
      environment sensor gets one temperature endpoint and no WORN.
+- [ ] **Matter store check on the L15** (2026-12-06; the boot no longer
+  converts a store, it restores version 2, initialises an empty `br/` and
+  refuses anything else). Flash a v1.3 Matter image over the existing bridge
+  store: the log shows a restore, with no "store left untouched" error and no
+  initialisation. Then boot a `bench_ep_hw.conf` image on an empty store: a
+  "BENCH: br/brd_ep_hw overwritten" line and no refusal.
 - [ ] **Zwift shim key redaction end to end.** Run `ant_zwift_visible.py --dll`
   on the bench against the redacting shim (sec review 2026-11-20). The
   2026-11-24 Zwift rides do not cover it: their log ran at level 1, which
