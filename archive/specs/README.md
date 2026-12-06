@@ -110,7 +110,7 @@ this project depends on being right:
   interoperability minimums the ANT+ documentation defines. This is why
   obtaining a copy has been free since January 2025 and why the device
   profile documents remain obtainable — a fact the clean-room policy in
-  [`docs/decisions/0002`](../../docs/decisions/0002-clean-room-policy.md)
+  [`docs/decisions.md#adr-0002`](../../docs/decisions.md#adr-0002)
   depends on.
 
 **What this announcement does not say**, and what no reading of it supports:
@@ -155,7 +155,7 @@ four of the sixteen repositories carry a detected Apache-2.0 licence, and every
 one of the sixteen is Android or Linux **host glue** — HAL services, an
 Android radio service, AOSP forks. There is no radio code and no link layer in
 any of them. The correction is stated at the top of
-[`docs/decisions/0002`](../../docs/decisions/0002-clean-room-policy.md) for
+[`docs/decisions.md#adr-0002`](../../docs/decisions.md#adr-0002) for
 exactly this reason.
 
 The last commits across the organisation predate the shutdown by years. The
@@ -175,7 +175,7 @@ The per-device-type specifications: heart rate (`0x78`), bicycle power
 (`0x0B`), speed and cadence (`0x79`), fitness equipment (`0x11`), and the
 common pages. They define the 8-byte page layouts that make a sensor
 interoperable, and this project uses them — under the graded policy in
-[`docs/decisions/0002`](../../docs/decisions/0002-clean-room-policy.md) — for
+[`docs/decisions.md#adr-0002`](../../docs/decisions.md#adr-0002) — for
 `src/profiles/`, `tools/ant_pages.py` and the profile documentation, and
 **nowhere in `radiant_core/**`**.
 
@@ -225,7 +225,7 @@ meets in two years.
 | Rev 5.1 | `protocol/ant_wire.yaml`, `docs/ant-serial-protocol.md` |
 | Rev 5.1 + rtl_433 facts + our own measurements | `docs/ant-radio-link.md`, every line provenance-tagged |
 | ANT+ profile documents | `src/profiles/`, `tools/ant_pages.py`, `docs/device-profiles.md` |
-| The shutdown announcement | The framing in `docs/preservation.md` and `docs/decisions/0002` |
+| The shutdown announcement | The framing in `docs/preservation.md` and `docs/decisions.md#adr-0002` |
 
 Those are in git. They build, they are tested, and they do not depend on
 anybody else's web server.

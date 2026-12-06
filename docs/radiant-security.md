@@ -30,14 +30,14 @@ half** — the same primitives on an ANT+ compatibility profile, where the node
 stays byte-exact to a Garmin head unit and is verifiable, and on demand private,
 to a receiver holding its key. It is a separate Kconfig, off by default, and its
 decision record is
-`docs/decisions/0008-antplus-additive-pages-and-compat-security.md`.
+`docs/decisions.md#adr-0008`.
 
 **Section 12 is a third, asymmetric layer: device provenance.** A device with a
 manufacturer-certified P-256 key signs what it measured and the settings it
 measured under, for a remote verifier that trusts no relay (the primary use
 case is verified race power). It is a separate Kconfig, off by default, written
 as transport-neutral objects plus an ANT carriage, and its decision record is
-`docs/decisions/0026-device-provenance-decision-gate.md`.
+`docs/decisions.md#adr-0026`.
 
 ---
 
@@ -1482,7 +1482,7 @@ key without the commit/reveal, so the old path is not available as a
 downgrade.
 
 **Amended 2026-08-11 — the deferral above is closed by
-`docs/decisions/0009-hostless-node-identity.md`.** A battery strap has no host,
+`docs/decisions.md#adr-0009`.** A battery strap has no host,
 so "the host has a real CSPRNG" stops being an answer the moment the node this
 whole compat layer exists to build is the node in question. The replacement is
 not a weak on-node PRNG: it is a **deterministic** scalar
@@ -2158,7 +2158,7 @@ that the numbers differ.
 
 ## 11. Compat mode: RadiANT on an ANT+ device type
 
-**Decided in `docs/decisions/0008-antplus-additive-pages-and-compat-security.md`;
+**Decided in `docs/decisions.md#adr-0008`;
 this section is the spec that ADR records.** Everything above secures RadiANT
 device type `0x60`. This section covers the other half: a node that is a
 byte-exact ANT+ heart-rate strap or power meter to every legacy receiver in the
@@ -2227,7 +2227,7 @@ frame 1   [1] = 0x11
 
 - **The beacon carries no epoch.** It is the field a joining receiver would most
   obviously want and it is refused: for a hostless node the epoch *is* the boot
-  counter (`docs/decisions/0009-hostless-node-identity.md`), and a slowly
+  counter (`docs/decisions.md#adr-0009`), and a slowly
   incrementing 32-bit number broadcast every 30 s is a device fingerprint that
   survives every other privacy measure here — sitting directly beside a
   key-group hint that was made epoch-derived precisely to avoid that class of
@@ -3072,7 +3072,7 @@ both, and a device configured with both on one channel refuses at init.
 
 ## 12. Device provenance: signed statements and verifier sessions
 
-**Decided in `docs/decisions/0026-device-provenance-decision-gate.md`; this
+**Decided in `docs/decisions.md#adr-0026`; this
 section is the spec that ADR records.** Sections 1 to 11 are symmetric: every
 keyholder can forge, so none of them can show a third party where a number came
 from. This section is asymmetric. A device holding a manufacturer-certified

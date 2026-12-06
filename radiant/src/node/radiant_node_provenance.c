@@ -4,7 +4,7 @@
  * sequence, worker thread, request intercept. See radiant_node_provenance.h.
  *
  * Provenance: docs/radiant-security.md section 12 (12.1.8 "Boot check",
- * 12.3.9) and docs/decisions/0026-device-provenance-decision-gate.md; the
+ * 12.3.9) and docs/decisions.md#adr-0026; the
  * PSA Certified Crypto API 1.1 through the seam
  * (include/radiant/radiant_sec_provenance_crypto.h) only. The worker and the
  * locked wrapper are ported from the phase 0 spike (branch wip/prov-spike:

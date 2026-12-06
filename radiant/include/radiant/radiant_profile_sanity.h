@@ -8,7 +8,7 @@
  * Provenance: clean-room. The two fields read here - bicycle power meter
  * instantaneous power at payload[6..7] LE, heart rate at payload[7] - are
  * published ANT+ device profile page layouts, reused from tools/ant_pages.py
- * rather than re-derived. See docs/decisions/0002-clean-room-policy.md.
+ * rather than re-derived. See docs/decisions.md#adr-0002.
  *
  * radiant_crc_repair.h documents two structural refutations for a
  * mis-repair (an unseen control byte, a wrong transmission type). This is

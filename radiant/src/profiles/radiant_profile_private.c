@@ -3,10 +3,10 @@
  * radiant_profile_private.c - Layer C: the private-mode switch.
  *
  * Provenance: docs/radiant-security.md sections 11.5, 11.6 and
- * docs/decisions/0008-antplus-additive-pages-and-compat-security.md, both this
+ * docs/decisions.md#adr-0008, both this
  * project's own documents. No ANT+ device profile document was
  * read for this file, no sdk-ant source was consulted, and nothing here derives
- * from libant.a. See docs/decisions/0002-clean-room-policy.md.
+ * from libant.a. See docs/decisions.md#adr-0002.
  *
  * The header carries the argument for every decision here; this file carries
  * the bytes and the state machine. Third file in src/profiles/ to include a

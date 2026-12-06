@@ -7,7 +7,7 @@
  * session messages and MAC inputs, session control and its counter rules,
  * the session lifetime, admission and set T, the signed close; 12.3.6 to
  * 12.3.8: the start notice, session pages and their repeats; rulings R58 to
- * R83 written into it) and docs/decisions/0026-device-provenance-decision-gate.md.
+ * R83 written into it) and docs/decisions.md#adr-0026.
  * tools/ant_provenance_session.py (package 4b-device) is the reference
  * model this file must match, page for page (the differential vectors,
  * radiant/tests/prov_session_vectors.h). Public sources only: NIST SP

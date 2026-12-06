@@ -10,7 +10,7 @@ changes, so they are not argued again. Commit hashes are on `master`.
 Clause 2 used to say "nothing in this document applies to" the ANT+
 compatibility profiles. That sentence blocked more than it meant to. It forbade
 *adding* a page number to an ANT+ device type as well as *changing* one.
-`docs/decisions/0008-antplus-additive-pages-and-compat-security.md` amended it
+`docs/decisions.md#adr-0008` amended it
 (commit `b77b6c5e`) to separate the two: additive pages are permitted, existing
 layouts stay untouchable, and `0x79` is excluded permanently. The compat
 security layer was the first user of the permission.
@@ -20,7 +20,7 @@ security layer was the first user of the permission.
 Rule 3 used to read "the Matter/Zigbee bridge runs **on the host or the
 gateway**, never over the air". That phrasing mixed up two separate things and
 forbade a product the project intends to build: a combo node that runs `radiant`
-and a Thread stack on one die. `docs/decisions/0010-bridge-two-planes.md` kept
+and a Thread stack on one die. `docs/decisions.md#adr-0010` kept
 "never over the air" as the invariant. It dropped "on the host or the gateway",
 which only described where v1 happened to run the translation.
 

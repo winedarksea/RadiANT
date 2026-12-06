@@ -17,7 +17,7 @@ link layer. This document is the specification a backend must satisfy to sit und
 so that an `radiant` author can implement the whole contract **without ever opening
 `sdk-ant`** — which is not a convenience, it is the clean-room boundary. Reading sdk-ant
 contaminates the rebuild retroactively and there is no way to prove afterwards that it did not
-happen. See `docs/decisions/0002-clean-room-policy.md`.
+happen. See `docs/decisions.md#adr-0002`.
 
 Division of labour between this file and the header:
 

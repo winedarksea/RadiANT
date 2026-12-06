@@ -3,10 +3,10 @@
  * radiant_sec_compat - the two attestation tags of docs/radiant-security.md
  * section 11.4, as bytes in and bytes out.
  *
- * Clean-room, derived from docs/decisions/0008-antplus-additive-pages-and-compat-security.md
+ * Clean-room, derived from docs/decisions.md#adr-0008
  * and docs/radiant-security.md section 11.4 only; nothing here derives from
  * any ANT+ device profile document, sdk-ant, or libant.a. See
- * docs/decisions/0002-clean-room-policy.md.
+ * docs/decisions.md#adr-0002.
  *
  * The three tag functions are pure (arguments in, tag out); everything below
  * them holds per-channel state (due pages, window contents, seen counters,

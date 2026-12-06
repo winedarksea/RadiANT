@@ -11,7 +11,7 @@
  * class-0x30 accumulate rule and the "every reservation is populated with
  * zeros" rule all come from there. No ANT+ device profile
  * document was read for this file, no sdk-ant source was consulted, and
- * nothing here derives from libant.a. See docs/decisions/0002-clean-room-policy.md.
+ * nothing here derives from libant.a. See docs/decisions.md#adr-0002.
  *
  * The validation is the interesting part: an encoder that emits whatever it
  * was handed is half a specification. Each check below exists because the

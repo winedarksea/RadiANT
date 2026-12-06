@@ -87,7 +87,7 @@ function(ant_select_radio app_dir default_radio radiant_backend_conf conf_out)
   # `sdk_ant` was chosen, on the argument that it was the proven build and the
   # one release artifacts came from. Both halves of that argument have expired.
   # Release artifacts are cut from `core` as of
-  # docs/decisions/0001-backend-selection-and-release-default.md's 2026-08-20
+  # docs/decisions.md#adr-0001's 2026-08-20
   # switchover, and sdk-ant is no longer built by CI at all - it is the A/B
   # comparison reference and nothing else.
   #

@@ -50,7 +50,7 @@
  * name is never written back into it.
  *
  * ---------------------------------------------------------------------------
- * TRADEMARK (docs/decisions/0003-naming-trademark-and-usb-identity.md)
+ * TRADEMARK (docs/decisions.md#adr-0003)
  * ---------------------------------------------------------------------------
  * No user-visible text may claim Garmin/ANT+ origin. The base names below are
  * therefore generic equipment nouns - "Heart Rate", "Treadmill" - with no

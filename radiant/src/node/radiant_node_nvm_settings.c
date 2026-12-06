@@ -2,7 +2,7 @@
 /*
  * radiant_node_nvm_settings.c - radiant_node_nvm.h over Zephyr's settings subsystem.
  *
- * Provenance: docs/decisions/0009-hostless-node-identity.md. The ADR specifies
+ * Provenance: docs/decisions.md#adr-0009. The ADR specifies
  * the records but not a backend; this is the Zephyr-standard answer -
  * settings over NVS in storage_partition - rather than a private format.
  *

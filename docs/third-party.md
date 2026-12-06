@@ -15,7 +15,7 @@ deliberately do not redistribute, and the reason is not inferable from the
 licence alone.
 
 The clean-room rules that this table is an inventory *for* live in
-[`decisions/0002-clean-room-policy.md`](decisions/0002-clean-room-policy.md).
+[`decisions.md#adr-0002`](decisions.md#adr-0002).
 Where the two disagree, the ADR wins.
 
 ---
@@ -56,7 +56,7 @@ reverse-engineering the binary.
 
 **Posture.** *Optional backend, never vendored.* sdk-ant remains a first-class
 selectable backend — see
-[`decisions/0001`](decisions/0001-backend-selection-and-release-default.md) —
+[`decisions.md#adr-0001`](decisions.md#adr-0001) —
 because it is the reference the clean-room stack is measured against and the
 only configuration that can compile-assert our protocol constants against
 Garmin's own header values. What we will not do is copy any of it into this
@@ -68,7 +68,7 @@ clean-room defence, and convert a public repository into a legal problem; the
 **Read scope.** Only the agent or contributor writing
 `apps/common/ant_radio_sdk_ant.c` may open this tree. Everyone writing `radiant/**`
 is barred from it. That split is the clean-room boundary; see
-[`decisions/0002`](decisions/0002-clean-room-policy.md).
+[`decisions.md#adr-0002`](decisions.md#adr-0002).
 
 ## `libant.a`
 
@@ -87,7 +87,7 @@ disassembling it once contaminates the rebuild retroactively and there is no
 way to prove afterwards that it did not happen. Public symbol names obtained
 from `nm` and archive membership from `ar t` are inventory facts about a file
 and have been recorded; the contents of the code have not been examined and
-must not be. See [`decisions/0002`](decisions/0002-clean-room-policy.md).
+must not be. See [`decisions.md#adr-0002`](decisions.md#adr-0002).
 
 ## Zephyr RTOS
 
@@ -201,7 +201,7 @@ different. It lives in a separate, clearly GPL-headered directory, is excluded
 from the shipped image and from anything linked into it, and is used only as a
 host-side analysis tool. Deciding that after the fact is not possible: there is
 no cheap way to unwind a GPL derivation once it is inside an Apache-2.0 binary.
-See [`decisions/0002`](decisions/0002-clean-room-policy.md).
+See [`decisions.md#adr-0002`](decisions.md#adr-0002).
 
 ## ANT Message Protocol and Usage, Rev 5.1 (D00000652)
 
@@ -238,7 +238,7 @@ clean-room; page semantics do not need to be, because a page layout is a fact
 about an interoperability target with no program left behind it. Use the
 tables and the semantics; copy no prose. This is the "graded, not absolute"
 posture, and the grading rationale is written into
-[`decisions/0002`](decisions/0002-clean-room-policy.md) precisely so it is not
+[`decisions.md#adr-0002`](decisions.md#adr-0002) precisely so it is not
 re-argued file by file.
 
 Unofficial mirrors of these documents found on the web are listed as
@@ -264,7 +264,7 @@ descriptor).
 The driver-free alternative — a second vendor interface carrying MS OS 2.0
 descriptors so Windows auto-binds WinUSB with no install step — is an
 experiment recorded in
-[`decisions/0003`](decisions/0003-naming-trademark-and-usb-identity.md), not a
+[`decisions.md#adr-0003`](decisions.md#adr-0003), not a
 shipped feature.
 
 ## pyusb
@@ -295,7 +295,7 @@ plan for the phase that added it said "vendored public-domain X25519 with a
 
 What made it the wrong outcome here is what a `Provenance:` line is *for*. Its
 whole value is that it is a checkable claim about where bytes came from — that
-is the load-bearing element of [`decisions/0002`](decisions/0002-clean-room-policy.md),
+is the load-bearing element of [`decisions.md#adr-0002`](decisions.md#adr-0002),
 and the reason the policy is written down before there is code to argue about.
 A file reconstructed from memory and labelled "vendored public-domain" would
 carry a provenance claim nobody could verify, sitting in the same repository as
@@ -323,5 +323,5 @@ carries a `Provenance:` line naming which of the permitted sources above it was
 written from. `tools/ant_pages.py` and the sibling `zephyr_aerosense` project
 are on the same licence, because a header shared between two projects under two
 licences only gets more expensive. The reasoning is in
-[`decisions/0004`](decisions/0004-license-apache-2-0.md); the trademark
+[`decisions.md#adr-0004`](decisions.md#adr-0004); the trademark
 statement is in [`NOTICE`](../NOTICE).

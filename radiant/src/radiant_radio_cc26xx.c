@@ -5,7 +5,7 @@
  * Clean-room: written from the HAL header, docs/ant-radio-link.md, TI's public
  * TRM and driverlib headers, and the archive/spikes/ti_phy measurements. Not
  * derived from sdk-ant, libant.a or ANT+ profile documents (see
- * docs/decisions/0002-clean-room-policy.md).
+ * docs/decisions.md#adr-0002).
  *
  * Unlike radiant_radio_nrf.c:
  *   - The RF core is a command processor: ops are posted to a doorbell and run

@@ -5,7 +5,7 @@
  * Provenance: docs/radiant-security.md section 12 (12.1 objects, labels,
  * statements, session keys and MAC inputs; 12.3 the ANT carriage: request
  * and response frames, reassembly, transfer states, rate limits) and
- * docs/decisions/0026-device-provenance-decision-gate.md. Public sources
+ * docs/decisions.md#adr-0026. Public sources
  * only: FIPS 186-5, SEC 1 v2, RFC 6979, RFC 5869, NIST SP 800-38B (CMAC).
  *
  * WHAT THIS IS. The kernel-free half of provenance: the certificate boot

@@ -8,7 +8,7 @@
  * docs/ant-radio-link.md, radiant/include/radiant/radiant_frame.h and
  * radiant/include/radiant/radiant_radio_hal.h. Nothing here derives from sdk-ant, from
  * libant.a, from disassembly of any binary, or from any ANT+
- * device profile document. See docs/decisions/0002-clean-room-policy.md.
+ * device profile document. See docs/decisions.md#adr-0002.
  *
  * This file includes no Zephyr header and nothing from the application, on
  * purpose - same reasoning as radiant_frame.c. The gate is

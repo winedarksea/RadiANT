@@ -6,7 +6,7 @@ plus `CONFIG_ANT_DONGLE_RADIO_<X>=y` in `.config` and a build with
 `ANT_MODULE_DIR` pointing at a path that does not exist. The backend seam has
 shipped — *Radio backends* and *HAL contract* below are the shipping
 behaviour, asserted like everything else on this page, per
-[ADR 0001](decisions/0001-backend-selection-and-release-default.md),
+[ADR 0001](decisions.md#adr-0001),
 Resolved 2026-08-20.
 
 ## Status
@@ -42,7 +42,7 @@ is not yet measurable — see `radiant-bridge.md` §7.4.3.
 The shipping radio is `core` — the clean-room stack in `radiant/`. It has been
 since 2026-08-20, when the Tier 3 Zwift acceptance passed and release artifacts
 moved off the proprietary backend
-([ADR 0001](decisions/0001-backend-selection-and-release-default.md)). No secret
+([ADR 0001](decisions.md#adr-0001)). No secret
 and no private checkout is needed to build or publish any image in this
 repository.
 
@@ -539,7 +539,7 @@ has been designed out.
    time.** RAIL's PHY comes out of a generated blob and its parameters cannot be
    set at run time; a backend therefore advertises the PHYs it was built with
    and rejects any other. Adding the long-range coded axis
-   ([ADR 0007](decisions/0007-long-range-phy.md)) grew that list and nothing
+   ([ADR 0007](decisions.md#adr-0007)) grew that list and nothing
    else — which is the claim this rule was written to make, now tested rather
    than predicted. **"Built with" is now literal on nRF**: the coded PHY is in
    the list only when `CONFIG_RADIANT_PHY_LR_CODED=y`, which is `default n`, so
@@ -578,12 +578,12 @@ exists and has run on hardware rather than from a datasheet
 Measured against the nRF backend in one A/B/A sitting on 2026-08-13: **3.74 %
 packet loss against 0.14 %**, and **better** slot timing (0.0093 ms off-grid by
 the radio's own clock against 0.0120 ms). See
-[ADR 0014](decisions/0014-second-vendor-port-what-it-cost.md).
+[ADR 0014](decisions.md#adr-0014).
 
 | Field | What it says | nRF | CC13x2 / CC26x2 | EFR32 / RAIL |
 |---|---|---|---|---|
 | `max_filters` | Addresses matchable in one receive window. Sets the wildcard-sweep length | **8** (one base plus eight prefixes) | **2** (`syncWord0`, `syncWord1`, and nothing else) | **2** (two runtime sync words) |
-| `max_addr_groups` | Distinct values of `addr[0 .. addr_len-2]` matchable in one window. Sets how many *tracked* channels can share a merged window | **2** (BASE0 and BASE1) — and this is the bound on what merging can rescue: a merged window holds a **pair** of tracked device numbers, so three tracked channels piled inside one `min_arm_lead_us` still cost the third its window. See "the merge reach" below and [ADR 0016](decisions/0016-merge-reach-is-the-arm-lead.md) | **2** — but for the opposite reason: each sync word is fully independent, so this *equals* `max_filters` and the constraint never binds | **2** (two independent sync words) |
+| `max_addr_groups` | Distinct values of `addr[0 .. addr_len-2]` matchable in one window. Sets how many *tracked* channels can share a merged window | **2** (BASE0 and BASE1) — and this is the bound on what merging can rescue: a merged window holds a **pair** of tracked device numbers, so three tracked channels piled inside one `min_arm_lead_us` still cost the third its window. See "the merge reach" below and [ADR 0016](decisions.md#adr-0016) | **2** — but for the opposite reason: each sync word is fully independent, so this *equals* `max_filters` and the constraint never binds | **2** (two independent sync words) |
 | `min_filter_hamming_bits` | Minimum bit distance between two simultaneously-armed hardware addresses before the matcher can separate them | 0 (a comparator; no constraint) | **4** — measured, and the field exists because of this part. See below | 0 (unmeasured) |
 | `filter_wildcard_dev` | Can one filter match *any* device number? | **true** by default (`CONFIG_RADIANT_SEARCH_SHORT_MATCH`, default y on nRF, [ADR 0022](decisions.md#adr-0022)); false with `apps/dongle/long_match.conf` | **true** by default (the same symbol, default y on cc26xx); false with `apps/dongle_ti/ti_long_match.conf` | false |
 | `addr_len_hw_max` | Longest address the hardware matcher itself handles. Informational — a shorter hardware match is completed in software, at the cost of more spurious wakeups and more receive current | 5 | **2** by default (`nSwBits` 16, the short match); **3** with `ti_long_match.conf` (`nSwBits` 24). The silicon reaches 4 (`nSwBits` is 8..32) but `nSwBits` lives in the setup command that `RF_open()` consumes and cannot be changed under a live handle, so it is fixed per build and applies to search and tracking alike | 4 |
@@ -655,7 +655,7 @@ change. Keeping the sweep in the core is also what keeps it *shared*: one sweep
 serves every channel in SEARCHING at once, where a per-backend sweep would make
 eight simultaneous searches take ~64 s instead of ~8 s.
 
-Since [ADR 0022](decisions/0022-search-matches-a-wildcard-device-number.md)
+Since [ADR 0022](decisions.md#adr-0022)
 a backend can say otherwise: `radiant_rx_filter.wild_last` and
 `caps.filter_wildcard_dev` let one window match every device number, and the
 sweep is then one set. Both nRF (1 set instead of 32) and cc26xx (2 hardware
@@ -733,9 +733,9 @@ total span; a merged pair at Δ = 168 µs spans 368 µs.
 **What it does not fix:** `max_addr_groups == 2` means a window holds two
 tracked device numbers, so this rescues **pairs** — which is precisely the
 pairwise bad band — and a three-way pile-up inside one lead still drops the
-third. See [ADR 0016](decisions/0016-merge-reach-is-the-arm-lead.md).
+third. See [ADR 0016](decisions.md#adr-0016).
 
-**When a pair cannot be served at all, the loser alternates** ([ADR 0024](decisions/0024-contended-slots-alternate-and-are-collisions.md)).
+**When a pair cannot be served at all, the loser alternates** ([ADR 0024](decisions.md#adr-0024)).
 A bounded receive that lost the last contention (expired behind another
 operation, or was cut short by one) is served ahead of an earlier window that
 would leave it unhearable, so neither channel loses two contended slots in a
@@ -793,7 +793,7 @@ The airtime half is derivable from the format and the scheduler computes it
 How the numbers below were taken, for any backend: build with
 `CONFIG_RADIANT_DIAG_COUNTERS` (on a dongle, `CONFIG_ANT_DONGLE_DIAG`) and read
 the 0xF7 pages with `tools/ant_diag.py` before and after a workload ([ADR
-0023](decisions/0023-radiant-diag-message.md)). Page 4's `min_lead_us` is the
+0023](decisions.md#adr-0023)). Page 4's `min_lead_us` is the
 smallest `at - now` any arm call reached the backend with. Page 2's
 `tx_margin_min_us` is the smallest `t_start - earliest` `pass_step()` saw for
 a transmit slot: negative means a transmit it reported MISSED, and by how
@@ -1101,7 +1101,7 @@ sweep 128 sets, and its CRC engine cannot express ANT's so the CRC is folded
 into software. All three held without a HAL change. What did *not* hold was a
 constraint none of the six anticipated — how far apart two simultaneously
 armed addresses have to be — and
-[ADR 0014](decisions/0014-second-vendor-port-what-it-cost.md) records what the
+[ADR 0014](decisions.md#adr-0014) records what the
 whole exercise cost. Anyone starting the EFR32 backend should read it first:
 RAIL matches sync words with a correlator too, and
 `caps.min_filter_hamming_bits` is currently 0 in the RAIL column because it is

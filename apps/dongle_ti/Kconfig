@@ -99,7 +99,7 @@ config ANT_DONGLE_RADIO_CORE
 	help
 	  Compile radiant/ with CONFIG_RADIANT_BACKEND_CC26XX=y, the only
 	  radiant HAL backend this silicon has. See
-	  radiant/src/radiant_radio_cc26xx.c and docs/decisions/0014 and 0015
+	  radiant/src/radiant_radio_cc26xx.c and docs/decisions.md#adr-0014 and 0015
 	  for the port itself; UNVERIFIED PENDING HARDWARE beyond a single
 	  bring-up bench for the coexistence arm - see this application's own
 	  CMakeLists.txt header.

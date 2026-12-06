@@ -53,7 +53,7 @@ Every fact carries one. A fact with no tag does not belong in this file.
 | `[inferred]` | Reasoning, not a source. Every one of these states how it can be falsified. |
 
 Absent by construction: anything derived from `libant.a`, from sdk-ant's headers, or from a
-non-redistributable ANT+ device profile document. See `docs/decisions/0002-clean-room-policy.md`.
+non-redistributable ANT+ device profile document. See `docs/decisions.md#adr-0002`.
 
 ## The on-air frame
 
@@ -737,7 +737,7 @@ Three things about the sweep are **not optional**:
 3. **Merge nearby tracked RX windows** into one multi-filter receive — *nearby*, not merely
    overlapping: two windows within `caps.min_arm_lead_us` of each other cannot be armed in sequence
    at all, so the merge reach is that lead and not the windows' literal overlap
-   ([ADR 0016](decisions/0016-merge-reach-is-the-arm-lead.md)). Since every ANT+ channel
+   ([ADR 0016](decisions.md#adr-0016)). Since every ANT+ channel
    shares RF 57, merged windows drop slave-side collisions *between our own tracked channels* to
    zero, and 32 tracked sensors do not cost 32 windows — they cost sixteen, because the nRF matches
    **two device numbers per tracking window** and not eight (`caps.max_addr_groups`; see
@@ -925,7 +925,7 @@ rtl_433 is GPL. **RadiANT is Apache-2.0.** The distinction that matters is not "
 
 The same boundary, in the other direction, applies to non-redistributable ANT+ device profile documents:
 usable for `radiant/src/profiles/`, `tools/ant_pages.py` and the profile docs, and **never** for
-`radiant/**` or for this file. See `docs/decisions/0002-clean-room-policy.md`.
+`radiant/**` or for this file. See `docs/decisions.md#adr-0002`.
 
 ## What this document does not contain
 

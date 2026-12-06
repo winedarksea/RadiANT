@@ -8,7 +8,7 @@
  * fix bytes [0], [1] and [7]). That document is this project's own written
  * specification. No ANT+ device profile document was read for
  * this file, no sdk-ant source was consulted, and nothing here derives from
- * libant.a. See docs/decisions/0002-clean-room-policy.md.
+ * libant.a. See docs/decisions.md#adr-0002.
  *
  * The wire layout, once, so neither this file nor its Python twin has to infer
  * it:

@@ -20,7 +20,7 @@ sessions and locations. Encryption never touched this: the device number is
 outside the payload because the receiver's hardware filter has to match on it.
 
 `X_PRIV`, the continuous per-epoch rotation this project first specified, is
-withdrawn - see docs/decisions/0006-security-v1-scope-and-x-priv-withdrawal.md,
+withdrawn - see docs/decisions.md#adr-0006,
 which records why so that it is not re-proposed. What replaces it is
 provisioning, and the whole of the cost argument is that A ROTATION NEVER
 HAPPENS WHILE A CHANNEL IS OPEN:
@@ -137,7 +137,7 @@ def rx_slip_run(device_number: int, device_type: int,
     Mirrors radiant_channel_id_alt_run(): the worse of the two pairing-bit
     states, since that bit sits next to the device number. At
     RX_SLIP_AVOID_RUN or above, nRF receivers can drop one bit of the
-    address and miss the frame (docs/decisions/0019-...).
+    address and miss the frame (docs/decisions.md#adr-0019).
     """
     plain = device_type & ~DEVICE_TYPE_PAIRING_BIT & 0xFF
     return max(alt_run(tracking_address(device_number, plain, net_addr)),

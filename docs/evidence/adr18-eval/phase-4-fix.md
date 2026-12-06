@@ -2,7 +2,7 @@
 
 Branch `wip/adr18-f1` from `wip/adr18-impl` at 9c35fcb. Fixes two defects an
 independent review found in Stage C ([phase-3c.md](phase-3c.md)) and corrects
-four statements. Design: [ADR 0021](../../decisions/0021-tracked-slots-are-booked-a-period-ahead.md).
+four statements. Design: [ADR 0021](../../decisions.md#adr-0021).
 Raw logs: `C:\adr18_logs\phase-4\`.
 
 ## The mechanism

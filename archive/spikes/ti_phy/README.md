@@ -17,7 +17,7 @@ shipped in the SimpleLink CC13xx/CC26xx SDK
 (`source/ti/devices/radioconfig/.meta/config/cc2652r_prop_pg21/`). Nothing here
 derives from `sdk-ant`, from `libant.a`, or from an ANT+ device
 profile document. See
-[`docs/decisions/0002-clean-room-policy.md`](../../../docs/decisions/0002-clean-room-policy.md).
+[`docs/decisions.md#adr-0002`](../../../docs/decisions.md#adr-0002).
 
 ## What it is for
 

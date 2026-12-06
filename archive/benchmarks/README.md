@@ -27,7 +27,7 @@ dicts wholesale and the receiver board genuinely differs — you cannot put the
 nRF backend on a CC2652R, so a cross-vendor A/B cannot satisfy a same-rig rule
 built for alternating *firmware* on one board. Nothing was edited to make the
 tool agree. See
-[ADR 0014](../../docs/decisions/0014-second-vendor-port-what-it-cost.md) for
+[ADR 0014](../../docs/decisions.md#adr-0014) for
 the numbers, the 13 dB RSSI caveat, and why `[gates.sensitivity]` is still
 unmeasurable for *every* backend (`tools/ant_sens.py`'s power ladder does not
 change the transmitter's power, and it crashes at `ant_sens.py:800`).

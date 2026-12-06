@@ -64,14 +64,14 @@ paragraph exists to prevent.
   incline actuator, and `src/treadmill_source.h` is deliberately the boundary
   where that work would start.
 - **Not certified, and could not be.** ANT+ certification closed on
-  2025-06-30. See [ADR 0017](decisions/0017-fec-treadmill-control.md) for the
+  2025-06-30. See [ADR 0017](decisions.md#adr-0017) for the
   one place that shows: §10.1.3.1 of the FE-C spec says only trainer equipment
   types "may support the controllable fitness equipment use case".
 - **Not a display.** There is no display driver, no LVGL and nothing proposed.
   Phase 5 makes heart rate *available*; rendering it is a separate project.
 - **Not a Thread device.** A gym's occupancy roll-up runs on a
   `apps/dongle_thread` receiving FE-C, not on the treadmill. See §8, and
-  [ADR 0011](decisions/0011-never-a-border-router.md) for why the alternative is
+  [ADR 0011](decisions.md#adr-0011) for why the alternative is
   refused rather than deferred.
 
 ---
@@ -588,7 +588,7 @@ not when PAUSED or SAFETY_STOP read FINISHED on page 16.
    client reports as a fault rather than as a limit.
 5. **Name it.** `CONFIG_BT_DEVICE_NAME` in `ble.conf`. The default is
    `"RadiANT Treadmill"` and it is deliberately not anybody's product name —
-   see [ADR 0003](decisions/0003-naming-trademark-and-usb-identity.md)'s
+   see [ADR 0003](decisions.md#adr-0003)'s
    amendment. The budget is 29 characters (the name is in the scan response,
    not the advertisement) and a `BUILD_ASSERT` enforces it, because an over-long
    name makes `bt_le_adv_start()` return `-EINVAL` and the node then transmits
@@ -602,7 +602,7 @@ Nine items. Items 4 and 5 are now met by the firmware; they stay listed so the
 reason is recorded.
 
 1. **A per-unit device number.** Met by the firmware since
-   [ADR 0020](decisions/0020-k-dev-is-generated-on-first-boot.md): the node
+   [ADR 0020](decisions.md#adr-0020): the node
    generates `K_dev` from its own TRNG on first boot and derives its number
    from it. What you check is the same as `hrm-reference-design.md` §5.1: the
    entropy backend is on (`CONFIG_RADIANT_SEC_RNG_ENTROPY=y`, in `prj.conf`) and
@@ -686,7 +686,7 @@ Not yet recorded on air: the FE-C control loop against this application
 - **Its console.** `scripts/capture_log.ps1 -Port <VCOM>`. The DK's VCOM sends
   nothing until DTR is asserted, which the script does.
 - **Its device number.** The node derives its number from the identity it
-  generates on first boot ([ADR 0020](decisions/0020-k-dev-is-generated-on-first-boot.md)).
+  generates on first boot ([ADR 0020](decisions.md#adr-0020)).
   Read it from the boot log line `device number N from the identity record`.
   4243 (`CONFIG_TREADMILL_DEVICE_NUMBER`) is only the fallback, and a log that
   says `falling back to Kconfig device number` means the identity boot failed.
@@ -993,7 +993,7 @@ gym occupancy sensor to any dongle that cares: it broadcasts FE-C, an
 
 Do not put Thread on the treadmill. `docs/radiant-bridge.md` §13 lists the
 bridge as a Thread Router, Leader or Border Router as **"Not deferred — refused,
-on one radio, permanently"** ([ADR 0011](decisions/0011-never-a-border-router.md)).
+on one radio, permanently"** ([ADR 0011](decisions.md#adr-0011)).
 
 **And occupancy stops being a stretch here.** `docs/radiant-bridge.md` §8.2
 admits the derived booleans stretch Matter's Occupancy Sensor ("a rider is
@@ -1075,7 +1075,7 @@ biometric data about a person.
   to a KICKR RUN over a *proprietary Wahoo service*, not over FTMS's control
   point and not over FE-C. `treadmill_ble_grade_provider_register()` is a named
   seam with nothing behind it; implementing the protocol would need its own ADR
-  in the shape of [ADR 0002](decisions/0002-clean-room-policy.md), which is the
+  in the shape of [ADR 0002](decisions.md#adr-0002), which is the
   same ruling `docs/evidence/notes/ble-running-dynamics-notes.md` already carries for the
   Garmin BLE path.
 - **No procedure timeout on the FTMS control point.** FTMS v1.0 §4.16.4 is

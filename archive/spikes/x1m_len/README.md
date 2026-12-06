@@ -1,17 +1,17 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Spike `x1m_len` — is a **long 1 M frame** invisible to a stock ANT+ dongle?
 
-Provenance: clean-room. Written from `docs/decisions/0007-long-range-phy.md`,
+Provenance: clean-room. Written from `docs/decisions.md#adr-0007`,
 from `radiant/include/radiant/radiant_radio_hal.h` and
 `radiant_frame.h`, from `docs/ant-radio-link.md` and
 `docs/evidence/spike-b-results.md`, and from this repository's own earlier spikes.
 Nothing here derives from `sdk-ant`, from `libant.a`, or from an
-ANT+ device profile document. See `docs/decisions/0002-clean-room-policy.md`.
+ANT+ device profile document. See `docs/decisions.md#adr-0002`.
 
 **Status: RUN 2026-08-11, and it passed.** The reading rule below was agreed
 before the capture, which is where a reading rule belongs; the result is at the
 bottom under *What actually happened*, and the authoritative record is
-`docs/decisions/0007-long-range-phy.md`, section "Does 1 M also qualify?".
+`docs/decisions.md#adr-0007`, section "Does 1 M also qualify?".
 
 ---
 

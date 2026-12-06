@@ -3,9 +3,9 @@
  * test_lr.c - the long-range coded PHY, the length extension, and the two
  * things that only exist because of them.
  *
- * Provenance: docs/decisions/0007-long-range-phy.md plus the Bluetooth core
+ * Provenance: docs/decisions.md#adr-0007 plus the Bluetooth core
  * specification's published LE Coded PHY timings (FEC block 1's fixed 376 us
- * and the 8 us coded bit at S=8). See docs/decisions/0002-clean-room-policy.md.
+ * and the 8 us coded bit at S=8). See docs/decisions.md#adr-0002.
  *
  * This suite cannot establish the phase's actual gate (>= 6 dB improvement in
  * the 5%-loss point for S=8 vs 1M, which needs real silicon). What it does

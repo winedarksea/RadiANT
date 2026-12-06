@@ -9,7 +9,7 @@ Provenance: clean-room. Written from `docs/ant-radio-link.md`, from the public
 Nordic MDK headers and product specifications, and from Zephyr's public
 clock-control API. Nothing here derives from `sdk-ant`, from `libant.a`, or from
 an ANT+ device profile document. See
-`docs/decisions/0002-clean-room-policy.md`.
+`docs/decisions.md#adr-0002`.
 
 ## What it is for
 

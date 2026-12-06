@@ -4,7 +4,7 @@
  *
  * Provenance: original clean-room work, derived from this project's own RF
  * plan and from radiant_noise.h's existing binning.
- * See docs/decisions/0002-clean-room-policy.md.
+ * See docs/decisions.md#adr-0002.
  *
  * The characterised ~0.4% loss floor on this bench is memoryless per-slot
  * collision at 2457 MHz (Wi-Fi channel 11); moving off it needs adaptive

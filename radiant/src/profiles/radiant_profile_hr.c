@@ -11,8 +11,8 @@
  * and tools/ant_pages.py's five heart-rate
  * encoders, which are the byte-for-byte reference this file is checked
  * against. ANT+ device profiles are open spec and implementable anywhere in
- * this library (fact 5 of docs/decisions/0008, amending
- * docs/decisions/0002-clean-room-policy.md). No sdk-ant source was consulted
+ * this library (fact 5 of docs/decisions.md#adr-0008, amending
+ * docs/decisions.md#adr-0002). No sdk-ant source was consulted
  * and nothing here derives from libant.a.
  *
  * There is no cryptography in this file and no call to radiant_sec anywhere in

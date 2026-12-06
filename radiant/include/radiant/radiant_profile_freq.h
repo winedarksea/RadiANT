@@ -3,14 +3,14 @@
  * radiant_profile_freq.h - adaptive frequency: choosing a quieter RF index, and saying
  * so before moving to it.
  *
- * Provenance: docs/decisions/0005-extension-inside-ant-plus.md axis 5 (the
+ * Provenance: docs/decisions.md#adr-0005 axis 5 (the
  * descriptor announces the node's RF channel, discovery stays on RF 57, and an
  * in-band "next epoch on RF N" lets a deployed pair move away from fresh
- * interference), docs/decisions/0012-adaptive-frequency.md, which builds it, and
+ * interference), docs/decisions.md#adr-0012, which builds it, and
  * docs/radiant-telemetry.md's page map, which allocates page 0x13. All of those
  * are this project's own documents. No ANT+ device profile
  * document was read for this file, no sdk-ant source was consulted, and nothing
- * here derives from libant.a. See docs/decisions/0002-clean-room-policy.md.
+ * here derives from libant.a. See docs/decisions.md#adr-0002.
  *
  * WHAT THIS IS FOR: the characterised ~0.4% loss floor on this bench is
  * memoryless per-slot collision at 2457 MHz inside Wi-Fi channel 11. Nothing

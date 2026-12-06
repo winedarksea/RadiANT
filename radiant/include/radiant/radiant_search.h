@@ -10,7 +10,7 @@
  * Protocol and Usage Rev 5.1 (D00000652) for the wildcard channel-ID
  * convention and the 25 s default timeout. Nothing here derives from sdk-ant,
  * libant.a, or any ANT+ device profile document. See
- * docs/decisions/0002-clean-room-policy.md.
+ * docs/decisions.md#adr-0002.
  *
  * ANT asks a slave to find "any device of type 0x0B", which no radio here can
  * match in hardware: the shortest matchable address is 3 bytes (third byte

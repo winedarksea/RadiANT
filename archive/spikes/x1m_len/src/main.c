@@ -3,14 +3,14 @@
  * Spike x1m_len: does a longer-than-standard 1 M frame stay INVISIBLE to a
  * stock ANT+ dongle doing a wildcard search?
  *
- * Clean-room: written from docs/decisions/0007-long-range-phy.md ("Does 1 M
+ * Clean-room: written from docs/decisions.md#adr-0007 ("Does 1 M
  * also qualify? - NOT SETTLED", the question this exists to answer),
  * radiant/include/radiant/radiant_radio_hal.h and radiant_frame.h
  * (backend contract, ANT+ network address, CRC params), docs/ant-radio-link.md
  * and docs/evidence/spike-b-results.md (tracking frame geometry, what byte 3 is),
  * and this repo's own archive/spikes/rx_raw/src/main.c for the shape of a
  * bench program. Nothing derives from sdk-ant, libant.a, or an
- * ANT+ profile document. See docs/decisions/0002-clean-room-policy.md.
+ * ANT+ profile document. See docs/decisions.md#adr-0002.
  *
  * The question: ADR 0007 permits length extension "exactly where the PHY
  * already makes us invisible" but left open whether a RadiANT-authored frame

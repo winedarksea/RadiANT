@@ -10,7 +10,7 @@
  * project's own written specification, authored in advance of any code. No
  * ANT+ device profile document was read for it, no sdk-ant
  * source was consulted, and nothing here derives from libant.a. See
- * docs/decisions/0002-clean-room-policy.md.
+ * docs/decisions.md#adr-0002.
  *
  * ---------------------------------------------------------------------------
  * What this is

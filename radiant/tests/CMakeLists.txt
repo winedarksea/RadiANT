@@ -173,7 +173,7 @@ endif()
 # The RadiANT telemetry envelope (device type 0x60): docs/radiant-telemetry.md
 # in code. Compiled into THIS APPLICATION rather than into the radiant
 # module, and the directory boundary is the reason, not convenience:
-# docs/decisions/0002-clean-room-policy.md draws its read-scope line at a path.
+# docs/decisions.md#adr-0002 draws its read-scope line at a path.
 # radiant/** is strict clean-room; src/profiles/ is the pragmatic side,
 # where an implementer may read a page-layout table. A profile encoder that
 # linked into the link layer would erase that boundary, so it does not.
@@ -367,7 +367,7 @@ zephyr_linker_sources(SECTIONS "${CMAKE_CURRENT_SOURCE_DIR}/../src/bridge/radian
 # ── radiant/src/node ────────────────────────────────────────────────────
 #
 # The hostless node's identity, epoch and pairing scalar (compat-C6):
-# docs/decisions/0009-hostless-node-identity.md in code.
+# docs/decisions.md#adr-0009 in code.
 #
 # Not part of radiant's own library, for the reason the ADR gives in its
 # decision 7, not for convenience: radiant is TOLD an epoch and refuses

@@ -137,5 +137,5 @@ yourself against the low-level API, which the end of the
 - [`../docs/ant-radio-link.md`](../docs/ant-radio-link.md): the on-air reference
   this module was built against
 - [`../docs/device-profiles.md`](../docs/device-profiles.md): every profile's pages
-- [`../docs/decisions/`](../docs/decisions/): design decisions, including naming,
+- [`../docs/decisions.md`](../docs/decisions.md): design decisions, including naming,
   the clean-room policy and the security scope

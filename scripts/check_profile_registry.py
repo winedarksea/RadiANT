@@ -38,7 +38,7 @@ What it checks:
     frame, and the page 80/81/82 privacy rules. See SPEC_PINS for why each one
     is the kind of thing that disappears in an edit and breaks nothing until it
     breaks interoperability
-  * the compat pins of docs/decisions/0008 - the compat domain byte and its
+  * the compat pins of docs/decisions.md#adr-0008 - the compat domain byte and its
     subtypes, the two tag lengths, the legal N and K sets, the derived-locator
     formula, the policy default and its precedence, the two-page allocation and
     0x79's permanent exclusion - plus the arity and range rules that any compat
@@ -151,7 +151,7 @@ ANT_PAGES_TYPES = [
 
 # Device types whose registry Period column records a DEFAULT out of a permitted
 # set, and the tuple in tools/ant_pages.py that holds the set. `period` is a
-# manufacturer setting under docs/decisions/0008, and the one setting in that
+# manufacturer setting under docs/decisions.md#adr-0008, and the one setting in that
 # design a receiver cannot skip past: get it wrong and the channel does not
 # open at all. So the alternates are enumerated in the code and the registry's
 # number has to be one of them.
@@ -809,8 +809,8 @@ def check_reserved_space(problems) -> None:
 
 # ── The compat layer ────────────────────────────────────────────────────────
 #
-# docs/decisions/0008 puts RadiANT pages on ANT+ device types and
-# docs/decisions/0009 gives a hostless node an epoch. Three checks:
+# docs/decisions.md#adr-0008 puts RadiANT pages on ANT+ device types and
+# docs/decisions.md#adr-0009 gives a hostless node an epoch. Three checks:
 #
 # COMPAT_PINS is check_reserved_space()'s mechanism, unchanged: prose that two
 # implementations would otherwise differ on invisibly.
@@ -961,7 +961,7 @@ COMPAT_PINS = [
      "the add-is-cheap / remove-is-not asymmetry. Enrolment makes the "
      "revocation gap more visible rather than less"),
 
-    (SECURITY, "0009-hostless-node-identity",
+    (SECURITY, "decisions.md#adr-0009",
      "the pointer from section 7.4's host-supplied-scalar limit to the "
      "decision that closes it. Without it the limit reads as still open"),
     (SECURITY, 'KDF(K_dev, "pair" || pair_counter)',
@@ -1008,7 +1008,7 @@ def check_compat_allocation(per_type_rows, problems) -> None:
             if role == "?":
                 problems.add(REGISTRY, row.line,
                              "compat page row %r must name exactly one of %s; "
-                             "see docs/decisions/0008"
+                             "see docs/decisions.md#adr-0008"
                              % (row.get("name"), list(COMPAT_PAGE_ROLES)))
                 continue
             if device_type == NO_ADDITIONAL_PAGE_TYPE:
@@ -1016,7 +1016,7 @@ def check_compat_allocation(per_type_rows, problems) -> None:
                              "device type 0x%02X can never carry an additional "
                              "page - it has no page-number byte - so a compat "
                              "%s page cannot be claimed for it; see "
-                             "docs/decisions/0008"
+                             "docs/decisions.md#adr-0008"
                              % (device_type, role))
                 continue
             if role in claimed:
@@ -1091,7 +1091,7 @@ def check_compat_allocation(per_type_rows, problems) -> None:
         if row.get("page").lower() != "none":
             problems.add(REGISTRY, row.line,
                          "device type 0x%02X claims page %r, but it has no "
-                         "page-number byte at all; see docs/decisions/0008 and "
+                         "page-number byte at all; see docs/decisions.md#adr-0008 and "
                          "docs/device-profiles.md"
                          % (NO_ADDITIONAL_PAGE_TYPE, row.get("page")))
 
@@ -1105,7 +1105,7 @@ def check_compat_periods(tables, module, problems) -> None:
 
     A page number a receiver does not know is skipped. A period it does not
     share means the channel never opens, and nothing on either side reports the
-    period as the reason - so of everything docs/decisions/0008 makes a
+    period as the reason - so of everything docs/decisions.md#adr-0008 makes a
     manufacturer setting, this is the one whose failure is hardest to diagnose
     and the one worth pinning from both ends.
     """
@@ -1114,7 +1114,7 @@ def check_compat_periods(tables, module, problems) -> None:
     if "compat-periods" not in tables:
         problems.add(REGISTRY, 0,
                      "no <!-- radiant-registry: compat-periods --> table; "
-                     "docs/decisions/0008 makes `period` a manufacturer "
+                     "docs/decisions.md#adr-0008 makes `period` a manufacturer "
                      "setting, so each compat profile's permitted set is "
                      "registered rather than left to the code alone")
         return
@@ -1218,7 +1218,7 @@ def check_compat_module_constants(module, path, required, problems) -> None:
         if not hasattr(module, name):
             if required:
                 problems.add(path, 0,
-                             "does not define %s - %s; see docs/decisions/0008"
+                             "does not define %s - %s; see docs/decisions.md#adr-0008"
                              % (name, why))
             continue
         actual = getattr(module, name)
@@ -1226,7 +1226,7 @@ def check_compat_module_constants(module, path, required, problems) -> None:
             actual = tuple(actual)
         if actual != expected:
             problems.add(path, 0,
-                         "%s is %r, not %r - %s; see docs/decisions/0008"
+                         "%s is %r, not %r - %s; see docs/decisions.md#adr-0008"
                          % (name, actual, expected, why))
 
     subtypes = {name: getattr(module, name)
@@ -1276,12 +1276,12 @@ def check_compat_constants(module, problems) -> None:
         if not owner:
             problems.add(SEC_HEADER, 0,
                          "no domain byte is defined as 0x%02X; "
-                         "docs/decisions/0008 reserves it for "
+                         "docs/decisions.md#adr-0008 reserves it for "
                          "RADIANT_SEC_DOM_COMPAT_MAC and C2 landed it"
                          % COMPAT_DOM_BYTE)
         elif owner != ["RADIANT_SEC_DOM_COMPAT_MAC"]:
             problems.add(SEC_HEADER, 0,
-                         "0x%02X is taken by %s; docs/decisions/0008 reserves it "
+                         "0x%02X is taken by %s; docs/decisions.md#adr-0008 reserves it "
                          "for RADIANT_SEC_DOM_COMPAT_MAC"
                          % (COMPAT_DOM_BYTE, ", ".join(sorted(owner))))
 
@@ -1295,10 +1295,10 @@ def check_compat_constants(module, problems) -> None:
                 text, re.M)
             if found is None:
                 problems.add(SEC_COMPAT_HEADER, 0,
-                             "does not define %s; see docs/decisions/0008" % name)
+                             "does not define %s; see docs/decisions.md#adr-0008" % name)
             elif int(found.group(1), 0) != expected:
                 problems.add(SEC_COMPAT_HEADER, 0,
-                             "%s is %s, not %d; see docs/decisions/0008"
+                             "%s is %s, not %d; see docs/decisions.md#adr-0008"
                              % (name, found.group(1), expected))
 
     if not COMPAT_SOURCE.exists():

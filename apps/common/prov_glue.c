@@ -4,7 +4,7 @@
  * prov_glue.h.
  *
  * Provenance: docs/radiant-security.md section 12 (12.1.8, 12.3.9, 12.3.11,
- * 12.3.12) and docs/decisions/0026-device-provenance-decision-gate.md.
+ * 12.3.12) and docs/decisions.md#adr-0026.
  */
 
 #include <errno.h>

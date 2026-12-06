@@ -7,7 +7,7 @@
  * docs/evidence/spike-a-results.md, docs/evidence/spike-b-results.md, and the free ANT
  * Message Protocol and Usage Rev 5.1 (D00000652). Nothing here derives from
  * sdk-ant, libant.a, or any ANT+ device profile document. See
- * docs/decisions/0002-clean-room-policy.md.
+ * docs/decisions.md#adr-0002.
  *
  * There is exactly one radio (radiant_radio_hal.h: a second arm call while
  * one is running returns EBUSY), and everything above this module - up to 32

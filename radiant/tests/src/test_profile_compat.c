@@ -423,7 +423,7 @@ ZTEST(radiant_profile_compat, test_the_toggle_counts_transmitted_messages)
 	run_hr(&hr, &pc, SLOTS);
 
 	/* The toggle steps every four transmitted messages, and the common and
-	 * compat pages count as messages too (docs/decisions/0008): inserted
+	 * compat pages count as messages too (docs/decisions.md#adr-0008): inserted
 	 * pages must not disturb the toggle sequence. */
 	for (i = 0u; i < log_n; i++) {
 		bool want = ((i / RADIANT_PROFILE_HR_TOGGLE_INTERVAL) & 1u) != 0u;

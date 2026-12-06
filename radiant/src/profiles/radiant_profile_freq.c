@@ -2,12 +2,12 @@
 /*
  * radiant_profile_freq.c - adaptive frequency.
  *
- * Provenance: docs/decisions/0005-extension-inside-ant-plus.md axis 5,
- * docs/decisions/0012-adaptive-frequency.md and docs/radiant-telemetry.md's page
+ * Provenance: docs/decisions.md#adr-0005 axis 5,
+ * docs/decisions.md#adr-0012 and docs/radiant-telemetry.md's page
  * map, all of which are this project's own documents. No ANT+
  * device profile document was read for this file, no sdk-ant source was
  * consulted, and nothing here derives from libant.a. See
- * docs/decisions/0002-clean-room-policy.md. The argument for every rule is in
+ * docs/decisions.md#adr-0002. The argument for every rule is in
  * radiant_profile_freq.h.
  */
 

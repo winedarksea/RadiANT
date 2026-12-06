@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The hostless node's identity, epoch and pairing scalar.
-# docs/decisions/0009-hostless-node-identity.md.
+# docs/decisions.md#adr-0009.
 
 menu "RadiANT node identity (hostless)"
 
@@ -37,7 +37,7 @@ config RADIANT_NODE_IDENT_SELF_PROVISION
 	default y
 	depends on RADIANT_NODE_IDENT && RADIANT_SEC_HAS_RNG
 	help
-	  docs/decisions/0020-k-dev-is-generated-on-first-boot.md. When
+	  docs/decisions.md#adr-0020. When
 	  radiant_node_ident_boot() finds NO K_dev record at all (the storage backend
 	  says "never written"), it draws 16 bytes from radiant_sec_rng(),
 	  provisions them through radiant_node_ident_provision() - key first, then

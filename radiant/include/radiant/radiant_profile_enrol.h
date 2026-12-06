@@ -8,12 +8,12 @@
  * (which pins `physical` as the default), section 11.5 (the beacon page's
  * (index << 4) | (count - 1) frame set and the rule that a set which grows
  * restates its count in every frame) and
- * docs/decisions/0008-antplus-additive-pages-and-compat-security.md and
- * docs/decisions/0009-hostless-node-identity.md (the counter that advances
+ * docs/decisions.md#adr-0008 and
+ * docs/decisions.md#adr-0009 (the counter that advances
  * before a public key is transmitted). All of those are this project's own
  * documents. No ANT+ device profile document was read for this
  * file, no sdk-ant source was consulted, and nothing here derives from
- * libant.a. See docs/decisions/0002-clean-room-policy.md.
+ * libant.a. See docs/decisions.md#adr-0002.
  *
  * THE PROBLEM: a user must be able to add a second receiver to a strap set up
  * earlier, without re-provisioning the first receiver or opening the strap.
