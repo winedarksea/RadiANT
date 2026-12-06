@@ -1,7 +1,7 @@
 # `archive/captures/coex/` — the P4 ANT+/OpenThread coexistence arms
 
 Checked by: nothing automated. These are raw bench recordings, and
-`docs/radiant-bridge.md` §7.4.2 is what reads them — every packet count in that
+`docs/evidence/bridge/coexistence.md` §7.4.2 is what reads them — every packet count in that
 section's table appears verbatim in the `-verify.txt` files here. If the section
 and these files ever disagree, **the files are right**: they were written by the
 instrument, the table by a person.

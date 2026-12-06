@@ -18,7 +18,7 @@
       bench-logs/   Console captures and decoded traces pulled off boards.
                     These are PRIMARY RECORDS, not reproducible by re-running
                     a bench sitting - bench-logs/p4/ holds the 149 files
-                    behind docs/radiant-bridge.md section 7.4.2, and
+                    behind docs/evidence/bridge/coexistence.md section 7.4.2, and
                     bench-logs/captures/zwift1_decoded.txt is the decoded USB
                     capture that established how Zwift actually discovers
                     sensors.
