@@ -106,7 +106,7 @@ A burst needs a receiver, so this needs three radios at once: a master, a
 slave and a sniffer. The bench has three boards and only two of them can be
 an ANT endpoint outright, so the **nRF5340 DK's network core is the
 sniffer**. Getting it printing needed two register writes granting it its
-own console pins (`radiant/spike/promisc/appcore`, `P1.PIN_CNF[0..1].MCUSEL =
+own console pins (`apps/dongle/nrf5340_appcore`, `P1.PIN_CNF[0..1].MCUSEL =
 NetworkMCU`) - not a silicon limitation: every GPIO on an nRF5340 belongs to
 the application core until the application core hands it over, and the
 companion image grants only P1.00/P1.01 rather than the whole port. It is a

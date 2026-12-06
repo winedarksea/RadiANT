@@ -347,7 +347,8 @@ config RADIANT_BACKEND_CC26XX_MULTI_PATCH
 	  the rfMode byte itself is a no-op - the patch function pointer is the
 	  entire change, and every PHY constant in radiant_radio_cc26xx.c was
 	  measured under rf_patch_cpe_prop. Falsify before relying on it: rerun
-	  radiant/spike/ti_phy with only this symbol flipped and compare
+	  archive/spikes/ti_phy with -DSPIKE_TI_PHY_MULTI_PATCH=1 (its stand-in
+	  for this symbol, the only change) and compare
 	  frames received, nRxNok and RSSI against the rf_patch_cpe_prop
 	  baseline before turning on COEX below.
 
