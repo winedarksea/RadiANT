@@ -104,7 +104,10 @@
 # decision, src/factory_reset_hold.h) and dongle_thread.mqtt_backoff (the MQTT
 # sink's reconnect backoff policy, src/mqtt_backoff.h), both reached through
 # `-T app/apps/dongle_thread/tests`.
-min_scenarios: 42
+# 2026-12-05: 43, power_meter.idle (apps/power_meter/tests/idle: the battery
+# build's idle-sleep decision and sw0 stop/resume toggle, src/meter_idle.c),
+# reached through `-T app/apps/power_meter/tests`.
+min_scenarios: 43
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -436,7 +439,8 @@ min_scenarios: 42
 # scenario. +14 (wip/prerel-c + integration review): +11 in the new
 # dongle_thread.mqtt_backoff and +3 in dongle_thread.matter_storage (the frozen
 # endpoint scheme's golden vectors).
-min_testcases: 17122
+# 2026-12-05: +12 (wip/bat-c): the new power_meter.idle scenario.
+min_testcases: 17134
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -844,6 +848,11 @@ min_cases.dongle_thread.factory_reset_hold: 10
 # after 60 s connected (a busy short session keeps doubling), each CONNACK
 # restarting that clock.
 min_cases.dongle_thread.mqtt_backoff: 11
+# power_meter.idle (2026-12-05, battery mode stream C): what is motion in TIME
+# and CRANK mode, sleep 0 never sleeps, exactly N s of continuous idle, motion
+# restarting the count, the provenance hold, the uptime wrap, the hour ceiling,
+# a wake's full count, and the sw0 stop/resume toggle.
+min_cases.power_meter.idle: 12
 # radiant.unit.rules_outputs_off (2026-11-26): radiant.unit with
 # RADIANT_BRIDGE_RULES_OUT_ZONE3=n and _AT_REST=n. radiant.unit minus the 7
 # rules cases that skip for a compiled-out output, plus the scenario-only case.

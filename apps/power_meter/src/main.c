@@ -62,6 +62,11 @@
 #include <radiant/radiant_profile_energy.h>
 #include <radiant/radiant_profile_power.h>
 #include "node_clock.h"
+#include "meter_idle.h"
+#if defined(CONFIG_POWER_METER_SIM_BUTTON)
+#include <zephyr/drivers/gpio.h>
+#include <hal/nrf_gpio.h>
+#endif
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 #include <radiant/radiant_node_provenance.h>
 #include <radiant/radiant_profile_provenance.h>
@@ -125,6 +130,14 @@ static bool            coasting;     /* CRANK: no revolution in progress */
 static uint64_t        crank_ticks;  /* CRANK: revolution time, 1/32768 s, total */
 static uint64_t        crank_wt;     /* CRANK: watt-ticks credited by revolutions */
 static int             mode_pending = -1; /* a switch waiting for the close */
+static struct meter_idle idle;       /* CONFIG_POWER_METER_IDLE_SLEEP_S */
+static struct meter_ride ride = {    /* what sw0 resumes */
+	.power_w = METER_IDLE_DEFAULT_POWER_W,
+	.cadence_rpm = METER_IDLE_DEFAULT_CADENCE_RPM,
+};
+/* A close for sleep is in flight, or the meter is asleep: meter_sleep_step()
+ * owns the channel until the wake. */
+static bool            sleep_closing;
 
 /*
  * The channel's state, as the EVENT_TX path sees it. EVENT_TX is acted on
@@ -157,6 +170,16 @@ static atomic_t ch_state = ATOMIC_INIT(CH_CLOSED);
 static atomic_t power_req = ATOMIC_INIT(-1);
 static atomic_t cadence_req = ATOMIC_INIT(-1);
 static atomic_t mode_req = ATOMIC_INIT(-1);
+/* From sw0: toggle the rider (applied on the workqueue). */
+static atomic_t toggle_req = ATOMIC_INIT(0);
+
+/*
+ * Asleep: channel closed, meter_work not rescheduled. Written on the
+ * workqueue; read by the shell to decide whether a command must kick the work
+ * item, and by a debugger (scripts/jlink_peek.ps1 -ExtraSymbol meter_asleep)
+ * in a build with no console.
+ */
+static atomic_t meter_asleep = ATOMIC_INIT(0);
 
 static void meter_work_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(meter_work, meter_work_fn);
@@ -532,6 +555,36 @@ static void meter_close_interval(uint64_t now)
  * waits on us. Returns true while the switch is in progress (no update then:
  * the master is being replaced).
  */
+/*
+ * Put a closed channel back on air in `mode`: serve provenance (TIME mode),
+ * unassign and set the channel up again, so the reopened channel starts from
+ * the unwritten buffer (see ch_state), initialise the master, open. The tail
+ * of a mode switch and the whole of a wake.
+ */
+static int meter_reopen(void)
+{
+	radiant_ant_err_t rc;
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	meter_provenance_serve(mode);
+#endif
+	rc = radiant_ant_channel_unassign(PWR_CHANNEL);
+	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR ||
+	    channel_setup(CONFIG_POWER_METER_DEVICE_NUMBER) != 0) {
+		LOG_ERR("mode %s: unassign/setup failed: %d", mode_names[mode], (int)rc);
+		return -EIO;
+	}
+	if (master_init(mode) != 0) {
+		LOG_ERR("mode %s: init failed", mode_names[mode]);
+		return -EIO;
+	}
+	/* TIME's first update covers from cover_from on (the closing update,
+	 * or the wake); a CRANK meter starts its first stroke at its next
+	 * look. */
+	coasting = true;
+	return channel_open();
+}
+
 static bool meter_switch_step(uint64_t now)
 {
 	radiant_ant_err_t rc;
@@ -585,26 +638,117 @@ static bool meter_switch_step(uint64_t now)
 		 * where 12.1.8's epoch rules do not name it (package 6b's G1).
 		 * The interval in progress was credited at the close. */
 		prov_glue_settings_event();
-		meter_provenance_serve(mode);
 #endif
-		/* Unassign and set up again, so the reopened channel starts
-		 * from the unwritten buffer (see ch_state). */
-		rc = radiant_ant_channel_unassign(PWR_CHANNEL);
-		if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR ||
-		    channel_setup(CONFIG_POWER_METER_DEVICE_NUMBER) != 0) {
-			LOG_ERR("mode %s: unassign/setup failed: %d", mode_names[mode], (int)rc);
+		if (meter_reopen() != 0) {
 			return true;
 		}
-		if (master_init(mode) != 0) {
-			LOG_ERR("mode %s: init failed", mode_names[mode]);
-			return true;
-		}
-		/* TIME's first update covers from the closing update on; a
-		 * CRANK meter starts its first stroke at its next look. */
-		coasting = true;
-		(void)channel_open();
 		LOG_INF("mode %s", mode_names[mode]);
 		return false;
+	}
+}
+
+/* ── Idle sleep (CONFIG_POWER_METER_IDLE_SLEEP_S) ───────────────────────── */
+
+static bool meter_moving(enum meter_mode m)
+{
+	return meter_idle_moving(m == METER_CRANK, power_w, cadence_rpm);
+}
+
+static bool provenance_busy(void)
+{
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	return radiant_node_provenance_tx_pending();
+#else
+	return false;
+#endif
+}
+
+/*
+ * Awake and on air: once idle long enough, credit the interval in progress
+ * and start the close (as a mode switch does). Returns true if a close for
+ * sleep is now in flight. A refused close leaves the channel open and the
+ * meter awake; the next look tries again.
+ */
+static bool meter_sleep_begin(uint64_t now)
+{
+	radiant_ant_err_t rc;
+
+	if (meter_idle_step(&idle, k_uptime_get_32(), meter_moving(mode), provenance_busy()) !=
+	    METER_IDLE_SLEEP) {
+		return false;
+	}
+	meter_close_interval(now);
+	if (!atomic_cas(&ch_state, CH_OPEN, CH_CLOSING)) {
+		return false;
+	}
+	rc = radiant_ant_channel_close(PWR_CHANNEL);
+	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
+		atomic_set(&ch_state, CH_OPEN);
+		LOG_WRN("sleep: close refused: %d; retrying", (int)rc);
+		return false;
+	}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	/* Off air with the master it served, as at a mode switch. */
+	prov_glue_unserve();
+#endif
+	sleep_closing = true;
+	LOG_INF("idle %u s: closing", (unsigned)CONFIG_POWER_METER_IDLE_SLEEP_S);
+	return true;
+}
+
+/*
+ * The rider moved while the channel is closed for sleep: back on air. A mode
+ * switch requested meanwhile is applied here. cover_from restarts at now, so
+ * the sleep is never credited as an energy interval (the close credited
+ * everything before it).
+ */
+static void meter_wake(uint64_t now)
+{
+	if (mode_pending >= 0) {
+		if ((enum meter_mode)mode_pending != mode) {
+			mode = (enum meter_mode)mode_pending;
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+			/* As at an awake switch (meter_switch_step()). */
+			prov_glue_settings_event();
+#endif
+		}
+		mode_pending = -1;
+	}
+	cover_from = now;
+	if (meter_reopen() != 0) {
+		/* Stay asleep; the next press or command tries again (no
+		 * retry loop: a refusal here is not transient). */
+		atomic_set(&meter_asleep, 1);
+		return;
+	}
+	sleep_closing = false;
+	atomic_set(&meter_asleep, 0);
+	meter_idle_init(&idle, CONFIG_POWER_METER_IDLE_SLEEP_S, k_uptime_get_32());
+	LOG_INF("awake: %s mode, %u W, %u rpm", mode_names[mode], power_w, cadence_rpm);
+	(void)k_work_schedule(&meter_work, K_MSEC(TICK_MS));
+}
+
+/*
+ * The channel is closed or closing for sleep. Closing: wait for
+ * EVENT_CHANNEL_CLOSED, which reschedules this work at once. Closed: wake if
+ * the rider moved (in the mode it will wake in), otherwise sleep - and do not
+ * reschedule: nothing runs until sw0 or the shell kicks the work item.
+ */
+static void meter_sleep_step(uint64_t now)
+{
+	enum meter_mode next = mode_pending >= 0 ? (enum meter_mode)mode_pending : mode;
+
+	if (atomic_get(&ch_state) == CH_CLOSING) {
+		(void)k_work_schedule(&meter_work, K_MSEC(TICK_MS));
+		return;
+	}
+	if (meter_moving(next)) {
+		meter_wake(now);
+		return;
+	}
+	if (!atomic_get(&meter_asleep)) {
+		atomic_set(&meter_asleep, 1);
+		LOG_INF("asleep: channel closed; sw0 or `meter` wakes");
 	}
 }
 
@@ -626,9 +770,33 @@ static void meter_work_fn(struct k_work *w)
 	if (m >= 0) {
 		mode_pending = (int)m;
 	}
+	if ((p >= 0 || c >= 0) && meter_moving(mode_pending >= 0 ? (enum meter_mode)mode_pending
+								 : mode)) {
+		/* The shell's latest moving rider is what sw0 resumes. */
+		ride.power_w = power_w;
+		ride.cadence_rpm = cadence_rpm;
+	}
+	if (atomic_set(&toggle_req, 0) != 0) {
+		enum meter_mode next = mode_pending >= 0 ? (enum meter_mode)mode_pending : mode;
+		bool            on = meter_idle_toggle(next == METER_CRANK, &power_w,
+						       &cadence_rpm, &ride);
+
+		LOG_INF("sw0: rider %s (%u W, %u rpm)", on ? "pedalling" : "stopped", power_w,
+			cadence_rpm);
+	}
+	if (sleep_closing) {
+		meter_sleep_step(now);
+		return;
+	}
 	if (meter_switch_step(now)) {
 		/* Mid-switch: look again soon (EVENT_CHANNEL_CLOSED also
 		 * reschedules this work at once). */
+		(void)k_work_schedule(&meter_work, K_MSEC(TICK_MS));
+		return;
+	}
+	if (meter_sleep_begin(now)) {
+		/* EVENT_CHANNEL_CLOSED reschedules at once; this is the
+		 * fallback look. */
 		(void)k_work_schedule(&meter_work, K_MSEC(TICK_MS));
 		return;
 	}
@@ -682,8 +850,9 @@ static void meter_print(const struct shell *sh)
 	c = cadence_rpm;
 	k_sched_unlock();
 
-	shell_print(sh, "mode=%s power=%u W cadence=%u rpm device=#%u", mode_names[md], p, c,
-		    CONFIG_POWER_METER_DEVICE_NUMBER);
+	shell_print(sh, "mode=%s power=%u W cadence=%u rpm device=#%u%s", mode_names[md], p, c,
+		    CONFIG_POWER_METER_DEVICE_NUMBER,
+		    atomic_get(&meter_asleep) ? " (asleep)" : "");
 	shell_print(sh, "energy=%u J updates=%u events=%u acc_power=%u W%s",
 		    (unsigned)radiant_profile_energy_joules(&en), (unsigned)en.updates,
 		    en.event_count, en.acc_power_w,
@@ -743,6 +912,11 @@ static int cmd_meter(const struct shell *sh, size_t argc, char **argv)
 			(void)k_work_reschedule(&meter_work, K_NO_WAIT);
 		}
 	}
+	if ((power >= 0 || cadence >= 0) && atomic_get(&meter_asleep)) {
+		/* Asleep, nothing is scheduled: the work item applies the
+		 * rider and wakes if it now moves. */
+		(void)k_work_reschedule(&meter_work, K_NO_WAIT);
+	}
 	meter_print(sh);
 	return 0;
 }
@@ -750,6 +924,87 @@ static int cmd_meter(const struct shell *sh, size_t argc, char **argv)
 SHELL_CMD_ARG_REGISTER(meter, NULL,
 		       "meter [power=W] [cadence=RPM] | meter mode time|crank - the simulated rider",
 		       cmd_meter, 1, 2);
+
+/* ── sw0 (CONFIG_POWER_METER_SIM_BUTTON) ────────────────────────────────── */
+
+#if defined(CONFIG_POWER_METER_SIM_BUTTON)
+
+#define BTN_QUIET_MS 30u
+
+static const struct gpio_dt_spec sw0 = GPIO_DT_SPEC_GET(DT_ALIAS(sw0), gpios);
+static struct gpio_callback      sw0_cb;
+static bool                      sw0_pressed; /* workqueue only */
+
+/* Is sw0 in its port's sense-edge-mask (boards/sense_wake_<board>.overlay)? */
+#define SW0_SENSED                                                                         \
+	((DT_PROP_OR(DT_GPIO_CTLR(DT_ALIAS(sw0), gpios), sense_edge_mask, 0) &              \
+	  BIT(DT_GPIO_PIN(DT_ALIAS(sw0), gpios))) != 0)
+
+/*
+ * The pin's SENSE field after set-up, for a debugger in a build with no
+ * console: 0 = disabled (the edge takes a GPIOTE IN channel), 2/3 = high/low
+ * (detected through SENSE and the PORT event, the low-power path). Not
+ * static, so nm finds it under this name.
+ */
+uint32_t power_meter_sw0_sense;
+
+/* 30 ms after the last edge: act on a settled press, once per press. */
+static void sw0_settled(struct k_work *w)
+{
+	bool level = gpio_pin_get_dt(&sw0) > 0;
+
+	ARG_UNUSED(w);
+	if (level && !sw0_pressed) {
+		sw0_pressed = true;
+		atomic_set(&toggle_req, 1);
+		(void)k_work_reschedule(&meter_work, K_NO_WAIT);
+	} else if (!level) {
+		sw0_pressed = false;
+	}
+}
+static K_WORK_DELAYABLE_DEFINE(sw0_work, sw0_settled);
+
+static void sw0_isr(const struct device *port, struct gpio_callback *cb, gpio_port_pins_t pins)
+{
+	ARG_UNUSED(port);
+	ARG_UNUSED(cb);
+	ARG_UNUSED(pins);
+	(void)k_work_reschedule(&sw0_work, K_MSEC(BTN_QUIET_MS));
+}
+
+static int sw0_init(void)
+{
+	int err;
+
+	if (!gpio_is_ready_dt(&sw0)) {
+		return -ENODEV;
+	}
+	err = gpio_pin_configure_dt(&sw0, GPIO_INPUT);
+	if (err != 0) {
+		return err;
+	}
+	gpio_init_callback(&sw0_cb, sw0_isr, BIT(sw0.pin));
+	err = gpio_add_callback_dt(&sw0, &sw0_cb);
+	if (err != 0) {
+		return err;
+	}
+	/* Both edges, so a release re-arms the press. With sw0 in the
+	 * sense-edge-mask the driver emulates them on SENSE (flipping its
+	 * polarity at each edge) and the PORT event; otherwise each is a
+	 * GPIOTE IN channel event. */
+	err = gpio_pin_interrupt_configure_dt(&sw0, GPIO_INT_EDGE_BOTH);
+	if (err != 0) {
+		return err;
+	}
+	power_meter_sw0_sense = (uint32_t)nrf_gpio_pin_sense_get(
+		NRF_GPIO_PIN_MAP(DT_PROP(DT_GPIO_CTLR(DT_ALIAS(sw0), gpios), port), sw0.pin));
+	LOG_INF("sw0: %s (SENSE=%u)",
+		SW0_SENSED ? "PORT/SENSE edge, low power"
+			   : "GPIOTE IN channel (not for a battery build: add sense_wake overlay)",
+		(unsigned)power_meter_sw0_sense);
+	return 0;
+}
+#endif /* CONFIG_POWER_METER_SIM_BUTTON */
 
 /* ── Boot ───────────────────────────────────────────────────────────────── */
 
@@ -793,7 +1048,17 @@ int main(void)
 		return 0;
 	}
 
+	meter_idle_init(&idle, CONFIG_POWER_METER_IDLE_SLEEP_S, k_uptime_get_32());
 	(void)k_work_schedule(&meter_work, K_MSEC(TICK_MS));
+#if defined(CONFIG_POWER_METER_SIM_BUTTON)
+	{
+		int err = sw0_init();
+
+		if (err != 0) {
+			LOG_WRN("sw0 unavailable (%d)", err);
+		}
+	}
+#endif
 	LOG_INF("transmitting: device #%u", CONFIG_POWER_METER_DEVICE_NUMBER);
 	return 0;
 }
