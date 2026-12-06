@@ -76,8 +76,9 @@ Current usage:
 | `archive/spikes/` | research spike applications and host scripts moved from `radiant/spike/` (41 files; `du -sh` 520K) | ~0.40 MB |
 | `archive/review-2026-10-31-timing/` | one review note | ~25 KB |
 
-`archive/` totals ~7.93 MB (2026-12-01, committed blob sizes) against the
-10 MB cap. CI measures the same thing: the sum of tracked blob sizes from
+`archive/` totals 8,496,468 B (8.5 MB, 8.1 MiB) on 2026-12-06 against the
+10 MB cap (10,485,760 B). The figure is the sum of committed blob sizes from
+`git ls-tree -r -l HEAD -- archive`, the same number CI measures. CI measures the same thing: the sum of tracked blob sizes from
 `git ls-tree -l`, not `du`, so raw files kept on a local disk do not count. See
 *What is here* at the end for what each directory holds.
 
