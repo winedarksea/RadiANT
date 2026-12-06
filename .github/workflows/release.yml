@@ -3937,8 +3937,9 @@ jobs:
           # phase anchor (971e38c: rx_tier1 learns the sensor's phase from the
           # air), 4216 B; then +236 B for the first-contact fallback (a page
           # that fails as a counter in the held base epoch is tried once more
-          # at the counter resolved from the held anchor; docs/radiant-
-          # security.md 11.4), 4452 B; then the owed Tier II tag (a tag due on
+          # at the counter resolved from the held anchor;
+          # docs/radiant-security-compat.md 11.4), 4452 B; then the owed Tier II
+          # tag (a tag due on
           # message 119/120 goes out late, so a window holds up to N+1 messages)
           # cost +16 B and sharing one CMAC pipeline across all four tags took
           # 208 B back, 4260 B (2026-11-08). All measured as this step builds

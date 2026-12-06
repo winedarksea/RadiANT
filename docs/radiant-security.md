@@ -19,8 +19,8 @@ shipped would be a format break for every deployed node.
 
 **Scope of v1: `X_AUTH` and `X_CONF`.** Both are payload transforms. Neither
 touches the address path, the search policy, the RX filters or the scheduler.
-`X_PRIV` — continuous per-epoch device-number rotation — was specified in the
-first draft of this document and is **withdrawn**, not deferred; section 3.7
+`X_PRIV` — continuous per-epoch device-number rotation — is **withdrawn**, not
+deferred; section 3.7
 records why, so that it is not re-proposed. What replaces it is a provisioning
 rule, section 4.
 
@@ -117,7 +117,7 @@ that turns out to be the useful one, which is `X_AUTH` alone — see section 4.
 | `X_AUTH` | authenticity | **1 byte/packet** |
 | *(v2)* | non-forgeability among receivers | v2 |
 
-Identity is no longer in this table. It is not a switch and it is not a payload
+Identity is not in this table. It is not a switch and it is not a payload
 transform; it is a provisioning rule, and it lives in section 4.
 
 **One primitive.** AES-128 is the only cryptographic primitive in v1: CTR for
@@ -242,9 +242,9 @@ How it re-anchors now:
   limit never binds on genuine traffic. A test holds a sender 0.5 % off rate
   for 30 000 packets, which is 150 periods and past the slack. What the limit
   does bind is an attacker who jams the stream and replays it late. A
-  per-packet re-anchor caught up with any delay at once, so the delay could
-  grow 128 periods at a step. Now it grows by at most 1/16 of a period per
-  window the attacker gets verified.
+  per-packet re-anchor would catch up with any delay at once, so the delay
+  could grow 128 periods at a step; under the limit it grows by at most 1/16
+  of a period per window the attacker gets verified.
 - `X_CONF` alone has no verdict and has never re-anchored.
 
 The cost is one 32-bit phase error per channel context. It sits in an
@@ -467,7 +467,7 @@ either delay the data by that much or always read `unverified`. Instead:
   across one.
 - A host that wants per-packet trust holds each covered packet until it is
   resolved; one that wants no latency uses the data at once and treats the
-  event as an alarm. Either way, a forged window is now visible as a forged
+  event as an alarm. Either way, a forged window is visible as a forged
   window rather than only as a counter.
 - Without bit 4 nothing is sent, and the byte stream is identical to a build
   without the event.
@@ -549,8 +549,8 @@ plaintext beside the protected stream would look like protected traffic and is
 not. A secured slave is not restricted: a receiver's acknowledged data (page
 requests, FE-C control) is its own traffic, not the secured stream. The same holds in the other order: 0xF2
 (`radiant_ant_sec_key_set()`) returns `CHANNEL_IN_WRONG_STATE` on a master with host
-acknowledged data or a burst still in flight, which was accepted in the clear
-and would otherwise go out in the clear after the key landed; the host retries
+acknowledged data or a burst still in flight: it was queued in the clear and
+would otherwise go out in the clear after the key landed; the host retries
 once the transfer completes. A key installed by pairing (section 7.4) is
 outside that check, since pairing runs its own acknowledged exchange on the
 channel. `0xF1` (`radiant_ant_sec_config()`) follows the
@@ -618,8 +618,8 @@ value are wiped on reset.
 
 ### 3.5 The epoch, the reboot rule, and the counter wrap
 
-The epoch is a 32-bit key-rotation clock. It is no longer `floor(t / 128 s)`:
-nothing rotates continuously any more, so the epoch advances only when something
+The epoch is a 32-bit key-rotation clock. It is not derived from time: nothing
+rotates continuously (section 3.7), so the epoch advances only when something
 makes it advance.
 
 **A reboot must advance the epoch, and this gates both switches.** The nonce is
@@ -825,9 +825,8 @@ a scheme that spaced boots far apart, such as `boot_counter << 12`, would not.
 Flash cost: one extra write per boot and about one per wrap, about 5 a day at
 4 Hz continuous.
 
-**A counter wrap advances the epoch by 1, on both sides.** The 16-bit counter
-was sized against 128-second epochs, where it could not wrap. With the epoch
-advancing only on reboot and on host command, it wraps after about 4.5 hours at
+**A counter wrap advances the epoch by 1, on both sides.** With the epoch
+advancing only on reboot and on host command, the 16-bit counter wraps after about 4.5 hours at
 4 Hz and about 2.3 hours at 8 Hz — reintroducing, inside one session, exactly
 the two-time pad the reboot rule exists to prevent. The receiver absorbs this
 for free, because its time-derived index already carries the high bits:
@@ -871,11 +870,11 @@ bounded away from both (section 5.5).
 
 ### 3.7 `X_PRIV` is withdrawn, and here is why it must not be re-proposed
 
-The first draft specified a third switch: `devnum_e = trunc16(HMAC(K_id, epoch))`
-with `epoch = floor(t / 128 s)`, rotating the device number continuously. It is
+`X_PRIV` is a third switch: `devnum_e = trunc16(HMAC(K_id, epoch))` with
+`epoch = floor(t / 128 s)`, rotating the device number continuously. It is
 withdrawn as a **decision**, not a deferral.
 
-It could not deliver the unlinkability it claimed:
+It cannot deliver the unlinkability it would claim:
 
 - **Rotation breaks standard receivers**, so it is usable only on RadiANT-only
   device types — whose population is approximately zero. A rotating node is a
@@ -887,12 +886,12 @@ It could not deliver the unlinkability it claimed:
   continuous through it.
 - `floor(t / 128 s)` makes **every node rotate on the same global tick**, which
   is both a correlated demand spike and a linkage signal.
-- Descriptor INFO bit 3 announced "I rotate" **in the clear**.
+- Descriptor INFO bit 3 would announce "I rotate" **in the clear**.
 - Below about 1 Hz it cannot work at all: a clockless receiver's only epoch
   source is the descriptor, which arrives every 121 messages — 3.8 epochs at
   0.25 Hz.
 
-And its cost was the whole of the address path: the dual-filter guard window
+And its cost is the whole of the address path: the dual-filter guard window
 consuming both nRF address BASEs and blocking merged RX windows, the device ID
 inclusion/exclusion list never matching again, a stale device number snapshotted
 into every transfer, one dead seen-cache entry per epoch, roughly 675 phantom
@@ -965,25 +964,30 @@ draws. The rules that keep this from re-rolling an identity by accident:
   for `K_dev` is a first boot only when no other record is present. A format
   marker (`RADIANT_NODE_NVM_KEY_FMT`), written after every other record, makes
   every record mandatory from then on.
-- **Any other failure is `RADIANT_NODE_IDENT_EIO` and writes nothing.** A read
-  error, a stored key provisioning would refuse, or a set of present records
-  that only a lost record explains: the node falls back to the Kconfig device
-  number with no transforms for that boot and logs an error, and the next boot
-  with a working read gets the same identity back. Re-provisioning on a read
-  error would orphan every paired receiver silently. The table of which record
-  sets are consistent is above `records_consistent()` in
+- **Any other failure writes nothing and draws nothing.** A read error, or a set
+  of present records that only a lost record explains, is
+  `RADIANT_NODE_IDENT_EIO`. A stored all-zero `K_dev`, which provisioning can
+  never have written, is `RADIANT_NODE_IDENT_ENOKEY` and is not repaired. In
+  either case a development build falls back to the Kconfig device number with
+  no transforms for that boot and logs an error on every boot; a
+  `CONFIG_RADIANT_PRODUCT_STRICT` build does not return from
+  `radiant_product_unit_boot()` until the identity boots, so it stays off the
+  air rather than transmitting on the shared number (`apps/hrm_ble/src/main.c`).
+  The next boot with a working read gets the same identity back. Re-provisioning
+  on a read error would orphan every paired receiver silently. The table of
+  which record sets are consistent is above `records_consistent()` in
   `radiant/src/node/radiant_node_ident.c`, and
   `test_every_combination_of_present_records` checks all 32 rows.
-- **The way out of `EIO` is `radiant_node_ident_wipe()`**: it deletes `K_dev`
+- **The way out of either is `radiant_node_ident_wipe()`**: it deletes `K_dev`
   first, then the counters, then the marker, so a wipe cut short is still
   refused and a second wipe finishes it. The next boot is a first boot with a
   new identity (Tier 1, below).
 - **A draw that would give a bad device number is redrawn.** If the derived
   number has an alternating bit run of 8 or more for any of the checked ANT+
-  device types, in either pairing-bit state, the node draws again, at most 16
-  times; on exhaustion it keeps the last draw and the boot does not fail. An
-  all-zero draw is an RNG failure and is never redrawn. A key already
-  provisioned is never touched, so existing nodes keep their numbers.
+  device types, in either pairing-bit state, the node draws again; it draws at
+  most 16 times in all; on exhaustion it keeps the last draw and the boot does
+  not fail. An all-zero draw is an RNG failure and is never redrawn. A key
+  already provisioned is never touched, so existing nodes keep their numbers.
 
 The alternatives were a bench-only provision-on-first-boot switch refused in
 release builds, a separate one-shot provisioning image, and a factory step
@@ -1008,7 +1012,7 @@ the storage partition, which takes Bluetooth bonds and Matter fabrics too.
 Clearing the store is not erasing it either: on nRF54L RRAM, `zms_clear()`
 writes fresh sector headers and leaves the old records in place. The
 `apps/dongle_thread` bridge's factory reset (hold `sw0` for 30 s,
-`src/factory_reset.h`) clears the store and then erases the whole partition,
+`apps/dongle_thread/src/factory_reset.h`) clears the store and then erases the whole partition,
 so its pairings, fabrics and Thread credentials do not survive in a dump.
 
 ### Tier 2 — re-roll at every power-up. Opt-in, off by default, RadiANT device types only
@@ -1201,19 +1205,23 @@ comparison means something.
 `adafruit_feather_nrf52840` twice, with and without the feature, against the
 same `-DANT_RADIO=core` reference the zero-cost job uses, and fails the release
 past these ceilings. The same step carries every measurement and per-symbol
-breakdown behind each ceiling, and the
-[size history](evidence/security/size-history.md) keeps the table this section
-used to hold.
+breakdown behind each ceiling. Earlier measurements are in the
+[size history](evidence/security/size-history.md).
 
 | Budget | Ceiling | Last measured (NCS v3.4.0) |
 |---|---|---|
 | `X_AUTH` + `X_CONF` + the `0xF1`–`0xF4` host surface, text | 8092 B | 8088 B |
 | the same, bss | 7168 B | 7015 B |
-| X25519 and pairing, text, on top of that | 4096 B | 3856 B |
+| X25519 and pairing, text, on top of that | 4096 B | 3856 B (derived) |
 | `CONFIG_RADIANT_SEC_COMPAT`, compiled object text | 5120 B | 4656 B |
 | `CONFIG_RADIANT_SEC_COMPAT`, linked text delta | 288 B | 0 B |
 
-**The feature costs more bss than text, so RAM is asserted too.** Most of it
+The pairing figure is derived rather than re-measured: 3852 B measured, plus
+the 4 B the `fe_cswap` value barrier added (the comment above the "pairing
+text" check in `.github/workflows/release.yml`).
+
+**The feature's bss is nearly as large as its text (7015 B against 8088 B), so
+RAM is asserted too.** Most of it
 is the eight per-channel contexts and the ISR-to-pump queue
 (`RADIANT_SEC_MAX_CHANNELS` × `RADIANT_SEC_W_MAX` entries). Holding a window
 until its own verdict exists (section 3.2's drop policy) needs a second window
@@ -1891,9 +1899,9 @@ a future revision adds one.
 ## 9. Host side: new `MESG_*` IDs, which ANT+ never had
 
 Because RadiANT defines the serial protocol as well as the radio, the switches
-are reachable from a host. This is the direct fix for the fourth problem in
-section 2: ANT+ encryption failed in practice not because it was weak but
-because no application could call it.
+are reachable from a host. This answers the fourth problem in section 2
+directly: ANT+ encryption fails in practice not because it is weak but because
+no application can call it.
 
 Every new message ID must be allocated from unclaimed ID space and recorded in
 `protocol/ant_wire.yaml`, which is the authority on the numbering; this section
