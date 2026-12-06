@@ -228,8 +228,58 @@ class RenderedLines(unittest.TestCase):
                          [["a.md#b"]])
 
     def test_comment_link_not_scanned(self):
-        self.assertEqual(self.links(["<!-- [c](#gone) --> [d](#kept)"]),
+        self.assertEqual(self.links(["x <!-- [c](#gone) --> [d](#kept)"]),
                          [["#kept"]])
+
+    def test_block_comment_line_is_all_html(self):
+        # A line-start comment opens an HTML block: what follows --> on that
+        # line is HTML too, not markdown.
+        self.assertEqual(self.links(["<!-- c --> [d](#gone)"]), [[]])
+        self.assertEqual(cl.headings(["<!-- c --> # Heading"]), [])
+        self.assertEqual(cl.headings(["<!--", "x --> # Heading"]), [])
+
+    def test_unclosed_inline_comment_is_literal(self):
+        # An inline <!-- with no --> in its paragraph is text; it must not
+        # hide the rest of the document.
+        self.assertEqual(self.links(["Use <!-- here", "", "[real](missing.md)"]),
+                         [[], [], ["missing.md"]])
+        self.assertEqual(self.links(["Use <!-- here [a](#a)", "more [b](#b)"]),
+                         [["#a"], ["#b"]])
+        self.assertEqual(cl.headings(["x <!--", "# Real"]), ["Real"])
+
+    def test_inline_comment_closed_later_in_paragraph(self):
+        lines = ["a <!-- [x](#x)", "[y](#y)", "z --> [k](#k)", "", "[n](#n)"]
+        self.assertEqual(self.links(lines), [[], [], ["#k"], [], ["#n"]])
+
+    def test_block_comment_interrupts_paragraph(self):
+        self.assertEqual(cl.headings(["text", "<!--", "# Hidden", "-->",
+                                      "# Shown"]), ["Shown"])
+
+    def test_indented_code_starts_no_comment_or_fence(self):
+        for opener in ["    <!--", "\t<!--", "    ```md", "\t~~~"]:
+            lines = ["para", "", opener, "", "[real](missing.md)", "# Head"]
+            self.assertEqual(self.links(lines)[4], ["missing.md"], opener)
+            self.assertEqual(cl.headings(lines), ["Head"], opener)
+
+    def test_indented_code_hides_links(self):
+        self.assertEqual(self.links(["para", "", "    [c](#code)"])[2], [])
+
+    def test_indented_line_continuing_paragraph_is_text(self):
+        self.assertEqual(self.links(["para", "    [t](#t)"])[1], ["#t"])
+
+    def test_fence_in_list_item(self):
+        lines = ["1. step", "", "    ```md", "    [x](#nope)", "    # c",
+                 "    ```", "", "    [after](#after)", "", "# Top"]
+        links = self.links(lines)
+        self.assertEqual(links[3], [])
+        self.assertEqual(links[7], ["#after"])
+        self.assertEqual(cl.headings(lines), ["Top"])
+
+    def test_list_item_continuation_paragraph(self):
+        lines = ["- item", "", "  more [m](#m)", "", "      [code](#c)"]
+        links = self.links(lines)
+        self.assertEqual(links[2], ["#m"])
+        self.assertEqual(links[4], [])
 
     def test_quoted_link_scanned(self):
         self.assertEqual(self.links(["> [q](other.md#x)"]), [["other.md#x"]])
