@@ -13,12 +13,19 @@ Usage:
 
 The heading may be `## [1.3.0]` or `## [1.3.0] - 2026-12-10`; the date is
 optional so a section can be curated before the release day is known. The body
-is everything up to the next `## ` heading, without the heading itself and
-without leading or trailing blank lines.
+is everything up to the next `## ` heading, without the heading itself, without
+link-reference definitions (`[1.3.0]: https://...`, conventionally at the end
+of the file) and without leading or trailing blank lines.
 
 Fails (exit 1, reason on stderr) when:
   - there is no section for the version, or more than one;
-  - the section is empty (blank lines and HTML comments only);
+  - the section is empty (blank lines, HTML comments and link-reference
+    definitions only);
+  - the section still holds the `<!-- LEAD` placeholder marker: the lead
+    paragraph has not been written, and the release body would ship without
+    it;
+  - a level-2 heading looks like a version but is not `## [<version>]` with an
+    optional ` - YYYY-MM-DD` (`## 1.3.0`, `## [1.3.0] 2026-12-10`);
   - `## [Unreleased]` holds any entries: a release cut while entries sit
     there ships notes that leave them out.
 
@@ -38,6 +45,11 @@ CHANGELOG = REPO / "CHANGELOG.md"
 HEADING = re.compile(
     r"^##[ \t]+\[(?P<name>[^\]]+)\](?:[ \t]+-[ \t]+(?P<date>\d{4}-\d{2}-\d{2}))?[ \t]*$")
 COMMENT = re.compile(r"<!--.*?-->", re.S)
+# A heading that names a version (or Unreleased) without HEADING's form.
+VERSIONISH = re.compile(r"^##[ \t]+(?:\[|v?\d|unreleased\b)", re.I)
+# A Markdown link-reference definition: `[label]: target`.
+LINK_REF = re.compile(r"^ {0,3}\[[^\]]+\]:[ \t]*\S")
+LEAD_MARKER = "<!-- LEAD"
 
 
 class SectionError(Exception):
@@ -50,12 +62,14 @@ def sections(text: str) -> list[tuple[str, list[str]]]:
     A `## ` line inside a fenced code block is text, not a heading. A level-2
     heading that is not `## [name]` (with an optional date) still ends the
     section before it, and is reported as malformed if it looks like a version
-    heading with a bad date.
+    heading at all. Link-reference definitions belong to no section.
     """
     out: list[tuple[str, list[str]]] = []
     current: list[str] | None = None
     fence = None
-    for line in text.splitlines():
+    # A BOM in front of the first heading would hide it (and, if that heading
+    # is [Unreleased], its entries).
+    for line in text.removeprefix("﻿").splitlines():
         stripped = line.lstrip()
         if fence is None and stripped.startswith(("```", "~~~")):
             fence = stripped[:3]
@@ -67,13 +81,13 @@ def sections(text: str) -> list[tuple[str, list[str]]]:
                 current = []
                 out.append((m.group("name").strip(), current))
                 continue
-            if line.startswith("## ["):
+            if VERSIONISH.match(line):
                 raise SectionError(
                     f"malformed version heading {line.strip()!r}: expected "
                     f"'## [<version>]' or '## [<version>] - YYYY-MM-DD'")
             current = None
             continue
-        if current is not None:
+        if current is not None and (fence is not None or not LINK_REF.match(line)):
             current.append(line)
     return out
 
@@ -102,6 +116,10 @@ def section_body(text: str, version: str) -> str:
     body = matches[0]
     if not has_content(body):
         raise SectionError(f"the '## [{version}]' section is empty")
+    if any(LEAD_MARKER in line for line in body):
+        raise SectionError(
+            f"the '## [{version}]' section still holds the '{LEAD_MARKER}' "
+            f"placeholder; write the lead paragraph before releasing")
 
     start, end = 0, len(body)
     while start < end and not body[start].strip():
@@ -112,14 +130,19 @@ def section_body(text: str, version: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0],
+        epilog="Fails on a missing, duplicated or empty section, on entries "
+               "under [Unreleased], on a malformed version heading, and on a "
+               "section that still holds the '<!-- LEAD' placeholder.")
     ap.add_argument("version", help="release version, e.g. 1.3.0 (a leading v is ignored)")
     ap.add_argument("--file", type=Path, default=CHANGELOG,
                     help="changelog to read (default: the repository's CHANGELOG.md)")
     args = ap.parse_args(argv)
 
     try:
-        text = args.file.read_text(encoding="utf-8")
+        # utf-8-sig: a BOM left in front of the first heading would hide it.
+        text = args.file.read_text(encoding="utf-8-sig")
     except OSError as exc:
         print(f"changelog_section: cannot read {args.file}: {exc}", file=sys.stderr)
         return 1

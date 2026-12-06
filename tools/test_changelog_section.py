@@ -127,6 +127,54 @@ class SectionBody(unittest.TestCase):
         log = "## [1.3.0]\n### Added\n- a\n"
         self.assertEqual(cs.section_body(log, "1.3.0"), "### Added\n- a\n")
 
+    def test_a_bom_does_not_hide_entries_under_unreleased(self):
+        log = "﻿## [Unreleased]\n- pending.\n\n## [1.3.0]\n- x\n"
+        with self.assertRaisesRegex(cs.SectionError, "Unreleased"):
+            cs.section_body(log, "1.3.0")
+
+    def test_trailing_link_references_are_not_part_of_the_last_body(self):
+        log = ("## [Unreleased]\n\n## [1.3.0]\n- x\n\n"
+               "[Unreleased]: https://example.com/compare/v1.3.0...HEAD\n"
+               "[1.3.0]: https://example.com/compare/v1.2.0...v1.3.0\n")
+        self.assertEqual(cs.section_body(log, "1.3.0"), "- x\n")
+
+    def test_link_references_are_not_unreleased_entries(self):
+        log = ("## [Unreleased]\n"
+               "[Unreleased]: https://example.com/compare/v1.3.0...HEAD\n\n"
+               "## [1.3.0]\n- x\n")
+        self.assertEqual(cs.section_body(log, "1.3.0"), "- x\n")
+
+    def test_a_section_of_only_link_references_is_empty(self):
+        log = "## [1.3.0]\n[1.3.0]: https://example.com/x\n"
+        with self.assertRaisesRegex(cs.SectionError, "empty"):
+            cs.section_body(log, "1.3.0")
+
+    def test_a_link_reference_inside_a_code_fence_is_kept(self):
+        log = "## [1.3.0]\n```\n[a]: b\n```\n"
+        self.assertEqual(cs.section_body(log, "1.3.0"), "```\n[a]: b\n```\n")
+
+    def test_an_inline_link_line_is_not_a_link_reference(self):
+        log = "## [1.3.0]\n[docs](https://example.com): read them.\n"
+        self.assertIn("[docs]", cs.section_body(log, "1.3.0"))
+
+    def test_an_unbracketed_version_heading_is_malformed(self):
+        for heading in ("## 1.3.0", "## v1.3.0 - 2026-12-01",
+                        "## Unreleased"):
+            with self.subTest(heading=heading):
+                with self.assertRaisesRegex(cs.SectionError, "malformed"):
+                    cs.section_body(heading + "\n- a\n", "1.3.0")
+
+    def test_the_lead_placeholder_cannot_ship(self):
+        log = ("## [1.3.0]\n<!-- LEAD: written separately -->\n"
+               "### Added\n- x\n")
+        with self.assertRaisesRegex(cs.SectionError, "LEAD"):
+            cs.section_body(log, "1.3.0")
+
+    def test_the_lead_placeholder_in_another_section_is_not_this_ones(self):
+        log = ("## [Unreleased]\n\n## [1.4.0]\n<!-- LEAD: todo -->\n- y\n\n"
+               "## [1.3.0]\n- x\n")
+        self.assertEqual(cs.section_body(log, "1.3.0"), "- x\n")
+
 
 class CommandLine(unittest.TestCase):
 
@@ -148,6 +196,16 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(out, "")
         self.assertIn("no '## [9.9.9]'", err)
+
+    def test_a_file_with_a_bom_still_checks_unreleased(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "CHANGELOG.md"
+            path.write_bytes(b"\xef\xbb\xbf## [Unreleased]\n- pending.\n\n"
+                             b"## [1.3.0]\n- x\n")
+            code, out, err = self.run_main("1.3.0", "--file", str(path))
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("Unreleased", err)
 
     def test_an_unreadable_file_exits_one(self):
         with tempfile.TemporaryDirectory() as tmp:
