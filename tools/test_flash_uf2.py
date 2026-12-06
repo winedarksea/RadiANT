@@ -47,10 +47,10 @@ class FlashUf2Test(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def run_script(self):
+    def run_script(self, eject_seconds=1):
         env = dict(os.environ)
         env["UF2_VOLUME"] = posix(self.volume)
-        env["UF2_EJECT_SECONDS"] = "1"
+        env["UF2_EJECT_SECONDS"] = str(eject_seconds)
         return subprocess.run(
             [BASH, posix(SCRIPT), posix(self.image)],
             env=env, capture_output=True, text=True, timeout=30,
@@ -95,6 +95,20 @@ class FlashUf2Test(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Flashed", result.stdout)
         self.assertEqual(self.target.read_bytes(), IMAGE)
+
+    def test_unmount_seen_by_the_poll_loop(self):
+        # A slow bootloader: the volume goes ~1.5 s after the copy, so the
+        # script must find the unmount inside its wait, not at the first look.
+        self.info.write_text("UF2 Bootloader\n")
+        timer = threading.Timer(1.5, self.info.unlink)
+        timer.start()
+        try:
+            result = self.run_script(eject_seconds=5)
+        finally:
+            timer.cancel()
+            timer.join()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Flashed", result.stdout)
 
     def test_dd_failure_with_volume_still_mounted_reports_dd(self):
         self.info.write_text("UF2 Bootloader\n")
