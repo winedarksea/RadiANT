@@ -284,13 +284,20 @@ ZTEST(radiant_backend_lp_e2, test_h2_gap_frees_and_restores_before_rxen)
 	zassert_true(rxen - lpt_world() > GAP_LEAD + 200u, "the gap is worth it");
 	zassert_true(lpt_hfxo_on(), "the HFXO stays: only CONSTLAT goes");
 	zassert_true(lpt_timer_running());
+	zassert_false(lpt_constlat_hw(), "the chip is out of constant latency");
+	zassert_true(e.link_on, "the compare is connected to TASKS_CONSTLAT");
 
 	lpt_run_to(e.gap_compare_world - 1u);
 	zassert_equal(lpt_constlat_refs(), 0);
+	zassert_false(lpt_constlat_hw());
 	lpt_run_to(e.gap_compare_world + 1u);
 	zassert_equal(lpt_constlat_refs(), 1, "back before the ramp");
+	zassert_true(lpt_constlat_hw());
+	lpt_e2(&e);
+	zassert_false(e.link_on, "disconnected once the gap closed");
 	lpt_run_to(rxen - 1u);
 	zassert_equal(lpt_constlat_refs(), 1, "held at RXEN");
+	zassert_true(lpt_constlat_hw());
 	zassert_true(lpt_rx_programmed(&chk));
 	zassert_equal(chk, rxen, "the window is untouched");
 
@@ -300,6 +307,7 @@ ZTEST(radiant_backend_lp_e2, test_h2_gap_frees_and_restores_before_rxen)
 	lpt_e2(&e);
 	zassert_equal(e.gaps, 1);
 	zassert_equal(e.late, 0);
+	zassert_equal(e.hw_miss, 0);
 	zassert_false(e.gap_open);
 	lpt_run(1000u);
 	zassert_equal(lpt_state(), LPT_ASLEEP, "and sleeps after the window");
@@ -325,9 +333,12 @@ ZTEST(radiant_backend_lp_e2, test_h2_abort_in_gap_restores_constlat)
 	zassert_equal(lpt_abort(), RADIANT_RADIO_OK_RC);
 	zassert_equal(lpt_probe()->last_rx_status, RADIANT_RADIO_STATUS_ABORTED);
 	zassert_equal(lpt_constlat_refs(), 1, "CONSTLAT back with the terminal");
+	zassert_true(lpt_constlat_hw());
 	lpt_e2(&e);
 	zassert_false(e.gap_open);
 	zassert_false(e.gap_compare, "the compare was withdrawn");
+	zassert_false(e.link_on, "and disconnected");
+	zassert_equal(e.hw_miss, 0, "a gap ended before its compare is no miss");
 	lpt_run_to(rxen + 1000u);
 	lpt_e2(&e);
 	zassert_equal(e.late, 0);
@@ -353,9 +364,59 @@ ZTEST(radiant_backend_lp_e2, test_h2_arm_in_gap_restores_constlat)
 }
 
 /*
- * Risk: the compare serviced late (the GRTC interrupt held off): CONSTLAT
- * comes back when it runs, and a late one - inside 10 us of RXEN, or after
- * it - is counted, so a bench run can see it (E1 R-H).
+ * Risk (review finding 1): interrupts held off across RXEN - the scheduler
+ * pass runs under irq_lock for up to ~215 us, and the transmit's own event
+ * wakes it inside the gap. The compare's (D)PPI must have the chip in
+ * constant latency at RXEN with no interrupt run at all; the interrupt,
+ * when it finally runs, only takes nrfx's reference, and is counted late
+ * (not a miss).
+ */
+ZTEST(radiant_backend_lp_e2, test_h2_irq_off_past_rxen_restored_by_hardware)
+{
+	struct lpt_stats st;
+	struct lpt_e2 e;
+	uint64_t rxen = master_slot(FAR_US, TURN_OPEN, NULL);
+	uint64_t chk;
+
+	lpt_e2(&e);
+	zassert_true(e.gap_open);
+	/* An irq_lock span from inside the gap to 150 us after RXEN. */
+	lpt_hold_isr_until(rxen + 150u);
+	lpt_run_to(e.gap_compare_world + 1u);
+	zassert_true(lpt_constlat_hw(), "the (D)PPI acted at the compare");
+	zassert_equal(lpt_constlat_refs(), 0, "no interrupt has run");
+	lpt_run_to(rxen);
+	zassert_true(lpt_constlat_hw(), "constant latency at RXEN, interrupts off");
+	lpt_run_to(rxen + 149u);
+	zassert_true(lpt_constlat_hw());
+	zassert_equal(lpt_constlat_refs(), 0, "still held off");
+	lpt_run_to(rxen + 151u);
+	zassert_equal(lpt_constlat_refs(), 1, "the reference reconciled");
+	zassert_true(lpt_constlat_hw());
+	lpt_e2(&e);
+	zassert_false(e.gap_open);
+	zassert_false(e.link_on);
+	zassert_equal(e.gaps, 1);
+	zassert_equal(e.late, 1, "the software take was late");
+	zassert_equal(e.hw_miss, 0, "but the hardware was not");
+	lpt_hold_isr_until(0u);
+	zassert_true(lpt_rx_programmed(&chk));
+	zassert_equal(chk, rxen, "the window is untouched");
+	lpt_rx_close();
+	zassert_equal(lpt_probe()->last_rx_status, RADIANT_RADIO_STATUS_TIMEOUT);
+	lpt_run(1000u);
+	zassert_equal(lpt_state(), LPT_ASLEEP);
+	zassert_equal(lpt_constlat_refs(), 0);
+	zassert_false(lpt_constlat_hw(), "freed with the HFXO");
+	lpt_stats(&st);
+	zassert_equal(st.spurious, 0);
+	zassert_equal(st.late_anchors, 0);
+}
+
+/*
+ * Risk: the late counter. A compare whose interrupt runs inside 10 us of
+ * RXEN, or after it, is counted late; one serviced 20 us early is not. None
+ * of them is a hardware miss.
  */
 ZTEST(radiant_backend_lp_e2, test_h2_late_compare_is_counted)
 {
@@ -365,6 +426,7 @@ ZTEST(radiant_backend_lp_e2, test_h2_late_compare_is_counted)
 	lpt_hold_isr_until(rxen - 5u);
 	lpt_run_to(rxen - 6u);
 	zassert_equal(lpt_constlat_refs(), 0, "held off");
+	zassert_true(lpt_constlat_hw(), "but the (D)PPI acted");
 	lpt_run_to(rxen - 4u);
 	zassert_equal(lpt_constlat_refs(), 1);
 	lpt_e2(&e);
@@ -372,25 +434,95 @@ ZTEST(radiant_backend_lp_e2, test_h2_late_compare_is_counted)
 	lpt_hold_isr_until(0u);
 	lpt_rx_close();
 
-	/* And one held past RXEN itself. */
-	rxen = master_slot(FAR_US, TURN_OPEN, NULL);
-	lpt_hold_isr_until(rxen + 20u);
-	lpt_run_to(rxen + 21u);
-	zassert_equal(lpt_constlat_refs(), 1);
-	lpt_e2(&e);
-	zassert_equal(e.late, 2);
-	zassert_equal(e.gaps, 2);
-	lpt_hold_isr_until(0u);
-	lpt_rx_close();
-	zassert_equal(lpt_probe()->last_rx_status, RADIANT_RADIO_STATUS_TIMEOUT);
-
 	/* An on-time one is not counted. */
 	rxen = master_slot(FAR_US, TURN_OPEN, NULL);
 	lpt_hold_isr_until(rxen - GAP_LEAD + 80u);
 	lpt_run_to(rxen - 1u);
 	lpt_e2(&e);
-	zassert_equal(e.late, 2, "80 us late is still 20 us early");
+	zassert_equal(e.late, 1, "80 us late is still 20 us early");
+	zassert_equal(e.gaps, 2);
+	zassert_equal(e.hw_miss, 0);
 	lpt_hold_isr_until(0u);
+}
+
+/*
+ * Risk (review finding 3): the gap ended by another event after RXEN with
+ * the compare's interrupt still held off - here an abort - takes the
+ * reference late; that must be counted too, and the (D)PPI's restore
+ * recognised (the tick passed), not counted as a miss. The held interrupt,
+ * when it runs, finds nothing to do.
+ */
+ZTEST(radiant_backend_lp_e2, test_h2_gap_end_after_rxen_is_counted)
+{
+	struct lpt_e2 e;
+	uint64_t rxen = master_slot(FAR_US, TURN_OPEN, NULL);
+
+	lpt_hold_isr_until(rxen + 100u);
+	lpt_run_to(rxen + 20u);
+	zassert_true(lpt_constlat_hw());
+	zassert_equal(lpt_constlat_refs(), 0);
+	zassert_equal(lpt_abort(), RADIANT_RADIO_OK_RC);
+	zassert_equal(lpt_constlat_refs(), 1);
+	lpt_e2(&e);
+	zassert_false(e.gap_open);
+	zassert_false(e.link_on);
+	zassert_equal(e.late, 1, "the reference taken 20 us after RXEN");
+	zassert_equal(e.hw_miss, 0, "the compare's tick had passed: no miss");
+	lpt_hold_isr_until(0u);
+	lpt_run(200u);
+	zassert_equal(lpt_constlat_refs(), 1, "the stale interrupt took nothing");
+
+	/* Ended before RXEN (but after the compare): on time. */
+	rxen = master_slot(FAR_US, TURN_OPEN, NULL);
+	lpt_hold_isr_until(rxen + 100u);
+	lpt_run_to(rxen - GAP_LEAD + 20u);
+	zassert_true(lpt_constlat_hw());
+	zassert_equal(lpt_abort(), RADIANT_RADIO_OK_RC);
+	lpt_e2(&e);
+	zassert_equal(e.late, 1, "80 us before RXEN is not late");
+	zassert_equal(e.hw_miss, 0);
+	lpt_hold_isr_until(0u);
+}
+
+/*
+ * Risk: the bench's gate (E1 R-H) is the hardware miss: a connection that
+ * did not act (here broken) leaves CONSTLATSTAT clear at the compare's
+ * interrupt - counted, and nrfx's request still restores CONSTLAT.
+ */
+ZTEST(radiant_backend_lp_e2, test_h2_broken_link_counts_hw_miss)
+{
+	struct lpt_e2 e;
+	uint64_t rxen = master_slot(FAR_US, TURN_OPEN, NULL);
+
+	lpt_break_gap_link(true);
+	lpt_run_to(rxen - GAP_LEAD + 1u);
+	zassert_equal(lpt_constlat_refs(), 1);
+	zassert_true(lpt_constlat_hw(), "restored by the interrupt instead");
+	lpt_e2(&e);
+	zassert_equal(e.hw_miss, 1);
+	zassert_equal(e.late, 0);
+	lpt_break_gap_link(false);
+}
+
+/*
+ * Risk: without the connection (refused at init) the gap would depend on
+ * the interrupt again: it is never entered, and CONSTLAT stays held.
+ */
+ZTEST(radiant_backend_lp_e2, test_h2_no_gap_without_link)
+{
+	struct lpt_e2 e;
+	uint64_t chk;
+
+	lpt_reset_gap_link_refused();
+	(void)master_slot(FAR_US, TURN_OPEN, NULL);
+	lpt_e2(&e);
+	zassert_false(e.gap_open);
+	zassert_false(e.gap_compare);
+	zassert_false(e.link_on);
+	zassert_equal(e.gaps, 0);
+	zassert_equal(lpt_constlat_refs(), 1);
+	zassert_true(lpt_constlat_hw());
+	zassert_true(lpt_rx_programmed(&chk), "the window runs as before");
 }
 
 /* Risk: a gap too short to pay for itself (RXEN within lead + 200 us) is
@@ -581,6 +713,63 @@ ZTEST(radiant_backend_lp_e2, test_cb_near_arm_after_empty_release)
 	lpt_stats(&st);
 	zassert_equal(st.asap_wakes, st0.asap_wakes + 1u, "the cost: one ASAP wake");
 	zassert_equal(st.late_wakes, 0);
+}
+
+/*
+ * Risk (review finding 2, the band C-B's help documents): an operation
+ * armed after the short edge but where the grace would still have run,
+ * starting sooner than the HFXO start-up plus the arming lead. The grace
+ * would have called the release off and run it on the running crystal (the
+ * heard-turnaround half shows that); with the short release it FAILS,
+ * counted in late_wakes, never sent late, and the backend recovers.
+ */
+ZTEST(radiant_backend_lp_e2, test_cb_near_arm_in_lost_grace_fails)
+{
+	struct lpt_probe *p = lpt_probe();
+	struct lpt_stats st0, st;
+	uint64_t t_sync;
+	uint64_t start;
+	uint32_t failed0;
+
+	/* Grace kept (a heard turnaround): the same arm, 20 us after where the
+	 * short edge would be, calls the release off and runs. */
+	(void)master_slot(FAR_US, TURN_OPEN, NULL);
+	lpt_rx_heard();
+	lpt_rx_close();
+	lpt_run(MIN_LEAD_US + 20u);
+	zassert_equal(lpt_state(), LPT_RELEASING, "still in the grace");
+	t_sync = lpt_radio_now() + lpt_tx_lead() + HFXO_LEAD - 100u;
+	zassert_equal(lpt_tx_at(t_sync), RADIANT_RADIO_OK_RC);
+	zassert_equal(lpt_state(), LPT_AWAKE);
+	zassert_true(lpt_tx_programmed(&start));
+	zassert_within(start, t_start_world(t_sync), 1);
+	lpt_tx_end();
+	lpt_rx_close();
+
+	/* Short release (an empty turnaround): asleep, and the arm fails. */
+	(void)master_slot(FAR_US, TURN_OPEN, NULL);
+	lpt_rx_close();
+	zassert_true(p->last_rx_noise);
+	lpt_run(MIN_LEAD_US + 20u);
+	zassert_equal(lpt_state(), LPT_ASLEEP, "past the short edge");
+	lpt_stats(&st0);
+	failed0 = p->failed_events;
+	t_sync = lpt_radio_now() + lpt_tx_lead() + HFXO_LEAD - 100u;
+	zassert_equal(lpt_tx_at(t_sync), RADIANT_RADIO_OK_RC);
+	lpt_run(HFXO_LEAD + 300u);
+	lpt_stats(&st);
+	zassert_equal(p->failed_events, failed0 + 1u, "FAILED, not sent late");
+	zassert_equal(st.late_wakes, st0.late_wakes + 1u);
+	zassert_equal(st.asap_wakes, st0.asap_wakes + 1u);
+	zassert_equal(st.late_anchors, 0);
+	zassert_equal(lpt_state(), LPT_ASLEEP, "and back to sleep");
+
+	/* The next slot runs on time. */
+	t_sync = lpt_radio_now() + FAR_US;
+	zassert_equal(lpt_tx_at(t_sync), RADIANT_RADIO_OK_RC);
+	lpt_run_to(t_start_world(t_sync) - ARM_LEAD + 1u);
+	zassert_true(lpt_tx_programmed(&start));
+	zassert_within(start, t_start_world(t_sync), 1);
 }
 
 #endif /* LPT_CB */

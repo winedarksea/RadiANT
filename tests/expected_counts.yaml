@@ -452,7 +452,9 @@ min_scenarios: 50
 # +2 more in radiant.api.sec_host, +1 in each of the ten radiant.unit scenarios.
 # 2026-12-05: +395 (wip/bat-e2, cassandra bate2b 17743): the six new scenarios'
 # floors below (43 + 45 + 43 + 49 + 55 + 160).
-min_testcases: 17609
+# 2026-12-05: +11 (wip/bat-e2 review fixes, cassandra bate2d): +4 in lp_h2,
+# +1 in lp_cb and lp_cb_rtc, +5 in lp_e2.
+min_testcases: 17620
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -834,17 +836,20 @@ min_cases.radiant.backend.lp_mpsl: 18
 # at the HFXO callback, a late EDGE 2, a synchronous start, an HFXO failure, an
 # ASAP wake).
 min_cases.radiant.backend.lp_h1: 43
-# radiant.backend.lp_h2: 36 + 9 (seven H2: the gap's ordering, an abort and an
-# arm in the gap, late compares, short gaps, no turnaround, a linger).
-min_cases.radiant.backend.lp_h2: 45
-# radiant.backend.lp_cb: 36 + 7 (five C-B: empty against heard and aborted
-# turnarounds, an arm from the callback, a near arm after the short release).
-min_cases.radiant.backend.lp_cb: 43
-# radiant.backend.lp_cb_rtc: the 43 radiant.backend.lp_rtc cases + the five
+# radiant.backend.lp_h2: 36 + 13 (eleven H2: the gap's ordering, an abort and
+# an arm in the gap, interrupts off past RXEN (the (D)PPI restore), late
+# compares, a gap ended after RXEN, a broken and a refused connection, short
+# gaps, no turnaround, a linger).
+min_cases.radiant.backend.lp_h2: 49
+# radiant.backend.lp_cb: 36 + 8 (six C-B: empty against heard and aborted
+# turnarounds, an arm from the callback, a near arm after the short release,
+# a near arm in the lost grace that FAILS).
+min_cases.radiant.backend.lp_cb: 44
+# radiant.backend.lp_cb_rtc: the 43 radiant.backend.lp_rtc cases + the six
 # C-B cases and the periodic master (no CONSTLAT on RTC1).
-min_cases.radiant.backend.lp_cb_rtc: 49
-# radiant.backend.lp_e2: all three together, 36 + 19.
-min_cases.radiant.backend.lp_e2: 55
+min_cases.radiant.backend.lp_cb_rtc: 50
+# radiant.backend.lp_e2: all three together, 36 + 24.
+min_cases.radiant.backend.lp_e2: 60
 # radiant.gate.lp (pass B6): every radiant.gate case (94 observed) with the
 # low-power hooks compiled in, plus their 10 cases.
 # 114 with the grant generation's 10.

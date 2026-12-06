@@ -155,11 +155,20 @@ struct lpt_e2 {
 	uint32_t constlat_us;       /* radiant_nrf_lp_constlat_us */
 	uint32_t gaps;              /* radiant_nrf_lp_constlat_gaps */
 	uint32_t late;              /* radiant_nrf_lp_constlat_late */
+	uint32_t hw_miss;           /* radiant_nrf_lp_constlat_hw_miss */
+	bool     link_on;           /* the gap's (D)PPI connection is enabled */
 	bool     gap_open;
 	bool     gap_compare;       /* the HF channel holds the gap's compare */
 	uint64_t gap_compare_world; /* ... firing at this world time */
 };
 void     lpt_e2(struct lpt_e2 *out);
+/* POWER's constant-latency mode as the hardware has it (CONSTLATSTAT),
+ * whatever nrfx's reference count says. */
+bool     lpt_constlat_hw(void);
+/* The gap's (D)PPI connection fires nothing (a hardware fault). */
+void     lpt_break_gap_link(bool on);
+/* lpt_reset() with the gap's (D)PPI connection refused at init. */
+void     lpt_reset_gap_link_refused(void);
 
 int      lpt_abort(void);
 int      lpt_disable(void);

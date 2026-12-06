@@ -152,9 +152,10 @@
  * spare field and its layout is pinned at version 1.
  *
  * Stream E2's diagnostics are separate globals beside it, not fields, for the
- * same reason (nRF54L direct build only): radiant_nrf_lp_constlat_us, and
- * with CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP radiant_nrf_lp_constlat_gaps and
- * radiant_nrf_lp_constlat_late (see their definitions below).
+ * same reason (nRF54L direct build only): radiant_nrf_lp_constlat_us with
+ * CONFIG_RADIANT_NRF_LP_CONSTLAT_DUTY, and with CONFIG_RADIANT_NRF_LP_STATS
+ * and CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP radiant_nrf_lp_constlat_gaps, _late
+ * and _hw_miss (see their definitions below).
  *
  * STREAM E2 OPTIONS (archive/benchmarks/2026-12-05-lp-timeline; each default
  * n until bench gate P6; with all off this file is the one that passed G1):
@@ -582,12 +583,43 @@ enum lp_hf { LP_HF_NONE = 0, LP_HF_EDGE1, LP_HF_REBASE, LP_HF_LINGER, LP_HF_CONS
  * no re-anchor or release armed, the HFXO up), with no linger. Every other
  * event ends it at once, CONSTLAT first (lp_gap_end_locked()): any terminal,
  * any arm (gate_acquire()), a release commit, an enable, an HFXO failure.
- * A compare serviced later than LP_GAP_LATE_US before RXEN is counted
- * (radiant_nrf_lp_constlat_late).
+ *
+ * THE RESTORE IS HARDWARE. An interrupt is not enough: the scheduler pass runs
+ * under irq_lock for up to ~215 us, and the transmit's own event wakes the API
+ * thread inside the gap, so a compare interrupt could be held past RXEN. The
+ * HF channel's compare event is therefore wired, for the gap only, by (D)PPI
+ * to POWER TASKS_CONSTLAT (nRF54L15 MDK: NRF_POWER_Type.SUBSCRIBE_CONSTLAT at
+ * 0x0B0; the GRTC is in the PERI domain, DPPIC20, and POWER in the LP domain,
+ * DPPIC30, so nrfx_gppi routes it through PPIB22/30). The compare itself puts
+ * the chip in constant latency, whatever the CPU is doing; its interrupt only
+ * takes nrfx's reference to match (the request triggers the task again, which
+ * changes nothing). The connection is enabled while the gap's compare is
+ * armed and disabled before the HF channel carries anything else (EDGE 1, a
+ * rebase, a linger), which must not touch CONSTLAT. If the connection cannot
+ * be allocated at init, no gap is ever entered.
+ *
+ * Diagnostics (radiant_nrf_lp_constlat_*): gaps entered; late, the reference
+ * taken in software (the interrupt, or an end by terminal, arm or abort) later
+ * than LP_GAP_LATE_US before RXEN - interrupt latency, harmless while the
+ * (D)PPI did its job; and hw_miss, the compare's interrupt finding
+ * CONSTLATSTAT clear (the (D)PPI did not take effect: the real fault).
  */
 #define LP_GAP_LEAD_US ((uint64_t)CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP_LEAD_US)
 #define LP_GAP_MIN_US  200u
 #define LP_GAP_LATE_US 10u
+/* The gap's (D)PPI connection, HF channel compare -> POWER TASKS_CONSTLAT.
+ * The test harness supplies its own. */
+#ifndef LP_GAP_LINK_ALLOC
+#define LP_GAP_LINK_ALLOC(h)                                                   \
+	nrfx_gppi_conn_alloc(lp_cnt_evt_address(lp.ch_hf),                     \
+			     nrf_power_task_address_get(NRF_POWER,              \
+							NRF_POWER_TASK_CONSTLAT), \
+			     (h))
+#define LP_GAP_LINK_ENABLE(h)  nrfx_gppi_conn_enable(h)
+#define LP_GAP_LINK_DISABLE(h) nrfx_gppi_conn_disable(h)
+#define LP_CONSTLAT_STAT()                                                     \
+	((NRF_POWER->CONSTLATSTAT & POWER_CONSTLATSTAT_STATUS_Msk) != 0u)
+#endif
 /* HF compares that belong to an awake backend (the rest wake a sleeping one). */
 #define LP_HF_WHEN_AWAKE(w) ((w) == LP_HF_LINGER || (w) == LP_HF_CONSTLAT)
 #else
@@ -633,6 +665,8 @@ static struct {
 	bool                    conn_alloc;
 #if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
 	bool                    gap;           /* CONSTLAT freed until gap_rxen */
+	bool                    gap_link_ok;   /* the (D)PPI connection exists */
+	nrfx_gppi_handle_t      gap_link;
 	uint64_t                gap_rxen;      /* the receive window's RXEN, us */
 #endif
 } lp = {
@@ -699,35 +733,46 @@ struct radiant_nrf_lp_stats radiant_nrf_lp_stats = {
 #define LP_STAT_MAX(f, v) do { (void)(v); } while (0)
 #endif
 
-#if defined(CONFIG_RADIANT_NRF_LP_STATS) && defined(NRF54L_ERRATA_20_PRESENT) && \
-	!defined(LP_MPSL)
 /*
  * Diagnostic only (Stream E2), and separate globals rather than fields of
  * radiant_nrf_lp_stats, whose layout the header pins: read them over SWD by
  * symbol (scripts/jlink_peek.ps1 -Symbol). Every value a u32 that wraps.
- *
+ */
+#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_DUTY) && defined(NRF54L_ERRATA_20_PRESENT) && \
+	!defined(LP_MPSL)
+/*
  *   radiant_nrf_lp_constlat_us    microseconds CONSTLAT was requested
- *                                 through this file (closed spans only:
- *                                 a span still open is added when it ends).
- *                                 The difference of two reads over the
- *                                 difference of the reads' times is the
- *                                 CONSTLAT duty, which 200 power-diag samples
- *                                 cannot resolve at ~1 %.
+ *                                 through this file, CLOSED spans only: a
+ *                                 span still open (CONSTLAT held now) is
+ *                                 added when it ends, so read it between
+ *                                 slots or over a window long against one.
+ *                                 Wraps at 2^32 us of HELD time (71.6 min;
+ *                                 at a ~1.5 % duty, every ~80 h of wall
+ *                                 time): take differences modulo 2^32. The
+ *                                 difference of two reads over the
+ *                                 difference of their times is the CONSTLAT
+ *                                 duty, which 200 power-diag samples cannot
+ *                                 resolve at ~1 %.
  */
 #define LP_CONSTLAT_US 1
 uint32_t radiant_nrf_lp_constlat_us;
 static uint64_t lp_constlat_t0;
-#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
+#endif
+#if defined(CONFIG_RADIANT_NRF_LP_STATS) && defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
 /*
- *   radiant_nrf_lp_constlat_gaps  CONSTLAT gaps entered (H2)
- *   radiant_nrf_lp_constlat_late  gap compares serviced later than
- *                                 LP_GAP_LATE_US before their RXEN (the
- *                                 receiver may have ramped without CONSTLAT)
+ *   radiant_nrf_lp_constlat_gaps    CONSTLAT gaps entered (H2)
+ *   radiant_nrf_lp_constlat_late    gaps whose reference was taken in
+ *                                   software later than LP_GAP_LATE_US before
+ *                                   RXEN (interrupt latency; CONSTLAT itself
+ *                                   came from the (D)PPI at the compare)
+ *   radiant_nrf_lp_constlat_hw_miss gap compares whose interrupt found
+ *                                   CONSTLATSTAT clear: the (D)PPI connection
+ *                                   did not take effect. Must stay 0.
  */
 uint32_t radiant_nrf_lp_constlat_gaps;
 uint32_t radiant_nrf_lp_constlat_late;
+uint32_t radiant_nrf_lp_constlat_hw_miss;
 #define LP_GAP_STAT(...) do { __VA_ARGS__; } while (0)
-#endif
 #endif
 #if !defined(LP_GAP_STAT)
 #define LP_GAP_STAT(...) do { } while (0)
@@ -1309,18 +1354,45 @@ static void lp_wake_earlier_locked(void)
 #if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
 /* ---- The CONSTLAT gap (H2; see THE CONSTLAT GAP above) ---- */
 
+/*
+ * Close an open gap: the connection off, nrfx's reference taken, and a
+ * software take after LP_GAP_LATE_US before RXEN counted. `fired`: the
+ * gap's compare has fired (its interrupt, or its tick has passed), so the
+ * (D)PPI should already have set CONSTLAT: checked. Under CLOCK_LOCK.
+ */
+static void lp_gap_close_locked(bool fired)
+{
+	bool hw = fired && LP_CONSTLAT_STAT();
+
+	lp.gap = false;
+	LP_GAP_LINK_DISABLE(lp.gap_link);
+	lp_constlat(true);
+	ARG_UNUSED(hw);
+	LP_GAP_STAT(if (fired && !hw) {
+			radiant_nrf_lp_constlat_hw_miss++;
+		}
+		if (lp_now_locked() + LP_GAP_LATE_US > lp.gap_rxen) {
+			radiant_nrf_lp_constlat_late++;
+		});
+}
+
 /* End an open gap now: CONSTLAT back, its compare withdrawn. Under
  * CLOCK_LOCK, any state. */
 static void lp_gap_end_locked(void)
 {
+	bool fired;
+
 	if (!lp.gap) {
 		return;
 	}
-	lp.gap = false;
-	lp_constlat(true);
+	/* The compare's tick passed with its interrupt not yet run (held off):
+	 * the (D)PPI has acted, and a latched event is left to the handler,
+	 * which then finds lp.hf cleared. */
+	fired = lp.hf != LP_HF_CONSTLAT || lp_ticks() >= lp.hf_tick;
 	if (lp.hf == LP_HF_CONSTLAT) {
 		lp_cancel_hf_locked();
 	}
+	lp_gap_close_locked(fired);
 }
 
 /*
@@ -1332,14 +1404,19 @@ static void lp_gap_begin_locked(void)
 	uint64_t now;
 	uint64_t rxen;
 	uint64_t at;
+	uint64_t t;
 
-	if (lp.gap || lp.state != LP_AWAKE || lp.hfxo_wait || !lp.hfxo_ready ||
+	if (!lp.gap_link_ok || lp.gap || lp.state != LP_AWAKE || lp.hfxo_wait ||
+	    !lp.hfxo_ready ||
 	    !lp.constlat_held || !lp.clk.timer_at_anchor ||
 	    lp.anchor != LP_ANCHOR_NONE || lp.hf != LP_HF_NONE ||
 	    radiant_op.kind != OP_RX || radiant_staged.pending ||
 	    radiant_op.terminal_sent) {
 		return;
 	}
+	/* The counter first, then the TIMER: any time between the two reads
+	 * makes the compare earlier, never later. */
+	t = lp_ticks();
 	now = lp_now_locked();
 	if (now < lp.linger_until) {
 		return;
@@ -1350,30 +1427,31 @@ static void lp_gap_begin_locked(void)
 		return;
 	}
 	at = rxen - LP_GAP_LEAD_US;
-	lp_constlat(false);
 	lp.gap = true;
 	lp.gap_rxen = rxen;
-	/* Rounded down: early is safe, late is not. Exact segment, so the TIMER
-	 * and the LF counter agree to the tick. */
-	if (!lp_set_hf_locked(lp_ticks() + (((at - now) << lp.tb.shift) / lp.tb.num),
+	/* The connection before the compare, so the compare cannot fire
+	 * unconnected; CONSTLAT freed only once both are in place. Rounded
+	 * down: early is safe, late is not. Exact segment, so the TIMER and the
+	 * LF counter agree to the tick. */
+	LP_GAP_LINK_ENABLE(lp.gap_link);
+	if (!lp_set_hf_locked(t + (((at - now) << lp.tb.shift) / lp.tb.num),
 			      LP_HF_CONSTLAT)) {
-		lp_gap_end_locked();
+		lp.gap = false;
+		LP_GAP_LINK_DISABLE(lp.gap_link);
 		return;
 	}
+	lp_constlat(false);
 	LP_GAP_STAT(radiant_nrf_lp_constlat_gaps++);
 }
 
-/* The gap's compare (lp.hf already cleared). Under CLOCK_LOCK, state AWAKE. */
+/* The gap's compare (lp.hf already cleared): the (D)PPI set CONSTLAT at the
+ * compare; take the reference to match. Under CLOCK_LOCK, state AWAKE. */
 static void lp_gap_edge_locked(void)
 {
 	if (!lp.gap) {
 		return;
 	}
-	lp.gap = false;
-	lp_constlat(true);
-	LP_GAP_STAT(if (lp_now_locked() + LP_GAP_LATE_US > lp.gap_rxen) {
-			radiant_nrf_lp_constlat_late++;
-		});
+	lp_gap_close_locked(true);
 }
 #endif /* CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP */
 
@@ -2092,6 +2170,16 @@ static void lp_init(void)
 	radiant_lp_clock_init(&lp.clk);
 	lp.wake_lead_us = radiant_lp_wake_lead_us(&lp.tb, LP_ARM_LEAD_US, LP_HFXO_LEAD_US);
 	lp.lf_overhead_us = radiant_lp_lf_overhead_us(&lp.tb, LP_MIN_LEAD);
+
+#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
+	/* Optional: without it the gap is never entered (THE CONSTLAT GAP). */
+	err = LP_GAP_LINK_ALLOC(&lp.gap_link);
+	lp.gap_link_ok = (err == 0);
+	if (!lp.gap_link_ok) {
+		LOG_WRN("low power: no (D)PPI route for the CONSTLAT gap (%d); "
+			"CONSTLAT stays on in the turnaround", err);
+	}
+#endif
 
 	key = CLOCK_LOCK();
 	lp.clk.hwm_us = clock_fold(timer_capture(CC_NOW));

@@ -82,9 +82,24 @@
 #if defined(LPT_H2) && !defined(LPT_RTC)
 #define CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP 1
 #define CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP_LEAD_US 100
+/* The gap's (D)PPI connection to POWER TASKS_CONSTLAT and CONSTLATSTAT,
+ * modelled below (fw.gap_link, fw.constlat_hw). */
+int  fake_gap_link_alloc(nrfx_gppi_handle_t *h);
+void fake_gap_link_set(bool on);
+bool fake_constlat_stat(void);
+#define LP_GAP_LINK_ALLOC(h)   fake_gap_link_alloc(h)
+#define LP_GAP_LINK_ENABLE(h)  fake_gap_link_set(true)
+#define LP_GAP_LINK_DISABLE(h) fake_gap_link_set(false)
+#define LP_CONSTLAT_STAT()     fake_constlat_stat()
 #endif
 #if defined(LPT_CB)
 #define CONFIG_RADIANT_NRF_LP_SHORT_RELEASE 1
+#endif
+/* The duty counter: in every GRTC scenario of Stream E2 (Kconfig defaults
+ * it on with H1 or H2 only; lp_cb sets it explicitly here to test the
+ * counter without H1). */
+#if (defined(LPT_H1) || defined(LPT_H2) || defined(LPT_CB)) && !defined(LPT_RTC)
+#define CONFIG_RADIANT_NRF_LP_CONSTLAT_DUTY 1
 #endif
 #if defined(LPT_RTC)
 #define CONFIG_NRF_RTC_TIMER 1
@@ -208,9 +223,21 @@ static struct {
 	uint64_t hf_on_since;   /* q */
 	uint64_t hf_on_q;
 	int      constlat;
+	/* POWER's constant-latency mode (CONSTLATSTAT): set by TASKS_CONSTLAT
+	 * (nrfx's 0 -> 1 request, or the gap's (D)PPI), cleared by TASKS_LOWPWR
+	 * (nrfx's 1 -> 0 free). */
+	bool     constlat_hw;
+	/* The gap's (D)PPI connection: allocated, enabled, broken (fires
+	 * nothing), refused at allocation. */
+	bool     gap_link_alloc;
+	bool     gap_link_on;
+	bool     gap_link_broken;
+	bool     gap_link_refuse;
 } fw;
 
 static struct lpt_probe lpp;
+/* lpt_reset_gap_link_refused(): the next boot refuses the gap's connection. */
+static bool lpt_next_link_refuse;
 
 /* ---- TIMER ---- */
 
@@ -502,12 +529,43 @@ void z_nrf_clock_control_lf_on(enum nrf_lfclk_start_mode start_mode)
 #if defined(NRF54L_ERRATA_20_PRESENT)
 int nrfx_power_constlat_mode_request(void)
 {
-	return (++fw.constlat == 1) ? 0 : -EALREADY;
+	if (++fw.constlat == 1) {
+		fw.constlat_hw = true;    /* TASKS_CONSTLAT */
+		return 0;
+	}
+	return -EALREADY;
 }
 
 int nrfx_power_constlat_mode_free(void)
 {
-	return (--fw.constlat == 0) ? 0 : -EBUSY;
+	if (--fw.constlat == 0) {
+		fw.constlat_hw = false;   /* TASKS_LOWPWR */
+		return 0;
+	}
+	return -EBUSY;
+}
+#endif
+
+#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
+int fake_gap_link_alloc(nrfx_gppi_handle_t *h)
+{
+	*h = 7u;
+	if (fw.gap_link_refuse) {
+		return -ENOMEM;
+	}
+	fw.gap_link_alloc = true;
+	return 0;
+}
+
+void fake_gap_link_set(bool on)
+{
+	/* Enabled only once allocated: lp_gap_begin_locked() checks gap_link_ok. */
+	fw.gap_link_on = on && fw.gap_link_alloc;
+}
+
+bool fake_constlat_stat(void)
+{
+	return fw.constlat_hw;
 }
 #endif
 
@@ -571,6 +629,11 @@ static bool fw_step(uint64_t until)
 		/* The compare event: hardware first. */
 		fw.ch[which].armed = false;
 		fw.ch[which].pending = !fw.ch[which].hw_only;
+#if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
+		if (which == lp.ch_hf && fw.gap_link_on && !fw.gap_link_broken) {
+			fw.constlat_hw = true;   /* (D)PPI: TASKS_CONSTLAT */
+		}
+#endif
 		if (which == lp.ch_anchor &&
 		    (fake_hw.conn_on & (1u << (lp.conn_anchor & 31u))) != 0u) {
 			if (fw.break_dppi) {
@@ -686,6 +749,7 @@ static void lpt_boot(nrf_clock_lfclk_t lf, uint64_t lf_off)
 #if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
 	radiant_nrf_lp_constlat_gaps = 0u;
 	radiant_nrf_lp_constlat_late = 0u;
+	radiant_nrf_lp_constlat_hw_miss = 0u;
 #endif
 	radiant_nrf_lp_stats.magic = 0x52504C31u;
 	(void)k_work_cancel(&lp_fail_work);
@@ -702,6 +766,8 @@ static void lpt_boot(nrf_clock_lfclk_t lf, uint64_t lf_off)
 	fake_hw.task_hook = fw_task;
 	fw.lf_off = lf_off;
 	fw.t_last_task = -1;
+	fw.gap_link_refuse = lpt_next_link_refuse;
+	lpt_next_link_refuse = false;
 	fw.hf_startup = LPT_HFXO_STARTUP;
 
 	/* radiant_radio_init()'s order: HFXO, CONSTLAT, TIMER, low power. */
@@ -725,6 +791,13 @@ static void lpt_boot(nrf_clock_lfclk_t lf, uint64_t lf_off)
 }
 
 void lpt_reset(void) { lpt_boot(NRF_CLOCK_LFCLK_XTAL, LPT_LF_OFFSET); }
+void lpt_reset_gap_link_refused(void)
+{
+	lpt_next_link_refuse = true;
+	lpt_boot(NRF_CLOCK_LFCLK_XTAL, LPT_LF_OFFSET);
+}
+bool lpt_constlat_hw(void) { return fw.constlat_hw; }
+void lpt_break_gap_link(bool on) { fw.gap_link_broken = on; }
 void lpt_reset_lf_rc(void) { lpt_boot(NRF_CLOCK_LFCLK_RC, LPT_LF_OFFSET); }
 #if !defined(LPT_RTC)
 void lpt_reset_grtc_lflprc(void)
@@ -838,6 +911,8 @@ void lpt_e2(struct lpt_e2 *o)
 #if defined(CONFIG_RADIANT_NRF_LP_CONSTLAT_GAP)
 	o->gaps = radiant_nrf_lp_constlat_gaps;
 	o->late = radiant_nrf_lp_constlat_late;
+	o->hw_miss = radiant_nrf_lp_constlat_hw_miss;
+	o->link_on = fw.gap_link_on;
 	o->gap_open = lp.gap;
 	o->gap_compare = (lp.hf == LP_HF_CONSTLAT);
 	if (o->gap_compare && fw.ch[lp.ch_hf].armed) {
