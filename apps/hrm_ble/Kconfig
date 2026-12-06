@@ -258,7 +258,7 @@ config HRM_SENSOR_SIM_CONTACT_BUTTON
 	depends on HRM_SENSOR_SIMULATED
 	depends on GPIO
 	depends on $(dt_alias_enabled,sw0)
-	default y if !RADIANT_NRF_LOW_POWER
+	default y if !RADIANT_NRF_LOW_POWER || HRM_BATTERY
 	help
 	  The bench control for contact: each press of the board's sw0 button
 	  (Button 0 on the nRF54L15 and nRF52840 DKs) toggles simulated skin
@@ -268,9 +268,13 @@ config HRM_SENSOR_SIM_CONTACT_BUTTON
 	  the ANT+ event count freezes. Press again to restore it. The log says
 	  "skin contact lost" / "skin contact detected".
 
-	  Off by default with RADIANT_NRF_LOW_POWER (lowpower.conf): an edge
-	  interrupt keeps a GPIOTE input channel armed, which is not what the
-	  power rows measure.
+	  With RADIANT_NRF_LOW_POWER it is off by default unless HRM_BATTERY
+	  (lowpower.conf) is set. A plain edge interrupt keeps a GPIOTE input
+	  channel, and its clock, armed. The battery preset is meant to be
+	  built with boards/sense_wake_<board>.overlay, which moves sw0 to
+	  PORT/SENSE detection; without the button an off-body standby build
+	  never loses contact, so it never sleeps. The boot log and
+	  hrm_sim_sw0_sense say which path the pin took.
 
 config HRM_SENSOR_SIM_CONTACT_TOGGLE_S
 	int "toggle the simulator's skin contact every N seconds (0 = never)"
@@ -307,10 +311,30 @@ config HRM_BPM_STALE_MS
 	  stale ms are dropped as well (a missing interval is legal; a wrapped
 	  one would not be).
 
+config HRM_BATTERY
+	bool "battery preset: off-body standby, slow tick, HFXO released where it can be"
+	imply RADIANT_NRF_LOW_POWER
+	help
+	  The coin-cell build, set by lowpower.conf (which also turns the
+	  log, the console and the UART driver off). It changes these
+	  defaults: HRM_OFF_BODY_STANDBY on, HRM_NODE_TICK_MS 500,
+	  HRM_SENSOR_SIM_CONTACT_BUTTON on (the simulator's only way to lose
+	  contact, and so to sleep), and CONFIG_RADIANT_NRF_LOW_POWER through
+	  an `imply`.
+
+	  The imply turns it on wherever its dependencies hold and leaves it
+	  off, without a Kconfig error, elsewhere. With ble.conf on the
+	  nRF52840 it stays off: the MPSL gate's low-power path needs the
+	  GRTC, which only the nRF54L has. That build still gets standby and
+	  the slow tick.
+
+	  Add boards/sense_wake_<board>.overlay with it, image-prefixed
+	  (-Dhrm_ble_EXTRA_DTC_OVERLAY_FILE=...). See docs/battery-builds.md.
+
 config HRM_NODE_TICK_MS
 	int "node housekeeping tick, ms"
 	range 50 1000
-	default 500 if RADIANT_NRF_LOW_POWER
+	default 500 if RADIANT_NRF_LOW_POWER || HRM_BATTERY
 	default 100
 	help
 	  The period of main.c's node tick. It decides nothing about WHEN a
@@ -335,7 +359,7 @@ config HRM_NODE_TICK_MS
 	      contact, AGC and battery reads, which are level-valued.
 
 	  100 ms is the original period and stays the default for console
-	  builds. 500 under RADIANT_NRF_LOW_POWER cuts the tick from 10 to 2
+	  builds. 500 under RADIANT_NRF_LOW_POWER or HRM_BATTERY cuts the tick from 10 to 2
 	  wakes a second. (The simulator's own 100 ms tick is gone as well:
 	  it now wakes once per beat.) 500 is the largest period that keeps
 	  the visible behaviour: BLE still notifies at exactly 1 Hz, contact
@@ -346,6 +370,7 @@ config HRM_NODE_TICK_MS
 
 config HRM_OFF_BODY_STANDBY
 	bool "off-body standby: sleep once skin contact has been lost a while"
+	default y if HRM_BATTERY
 	default n
 	help
 	  With the strap off the chest for HRM_OFF_BODY_GRACE_S, the node
