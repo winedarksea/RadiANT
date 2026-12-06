@@ -498,8 +498,8 @@ Two consequences worth writing down before someone rediscovers them on the bench
   `[inferred]`, and deliberately left that way: Spike A did not spend a window proving a
   known-bad configuration, and the datasheet's field order is not in doubt.
 - **`PCNF0 = 0`, `STATLEN = 10`, buffer unchanged is the required form**, on receive and on transmit.
-  It used to be described here as a known-good alternative, on the reading that `CRCINC=1` was
-  preferable because "it keeps the length byte a length byte". There is no length byte. It is
+  `CRCINC=1` is not preferable on the grounds that "it keeps the length byte a length byte":
+  there is no length byte. This form is
   **identical on air** — 40/40 CRC-valid in the same phase B, same cycle, as `CRCINC` `[measured]`,
   and it is the configuration all 3,104 of Spike B's frames were captured in, across both parts — it
   costs one line and no dynamic length parsing, and it is the only form that can receive an
@@ -557,9 +557,9 @@ byte (`format_prepare()` moves `sw_addr_len` bytes from `BALEN` to `STATLEN`; se
 [Wildcard search](#wildcard-search-one-window-on-a-short-match)). The bit stream and its CRC are the
 same either way.
 
-Tracking's `PCNF0` row is the Spike B correction; the `S0LEN=1, LFLEN=8, CRCINC=1` form it used to
-carry is a broadcast-only receiver. The two configurations now differ only in address length and
-body length, which is a simplification the bench bought rather than one anybody designed.
+Tracking's `PCNF0` row is the Spike B correction: the `S0LEN=1, LFLEN=8, CRCINC=1` form is a
+broadcast-only receiver. The two configurations differ only in address length and body length,
+which is a simplification the bench bought rather than one anybody designed.
 
 `[nRF datasheet]` for the mechanisms. The mapping is `[measured]`: the search configuration
 (`PCNF0 = 0x00000000`, `PCNF1 = 0x01020C3C`) decoded **241 CRC-valid frames per 60 s, all 241 of them
@@ -795,8 +795,8 @@ one:
 
 ## The Spike B gap — closed
 
-**This section used to say "an open question, not an answer", and it was the single most important
-unknown in the public record. It has run twice.** `docs/evidence/spike-b-results.md`.
+**Where ANT signals each frame kind was the most important unknown in the public record, and Spike
+B answered it in two runs.** `docs/evidence/spike-b-results.md`.
 
 The question was where ANT signals *broadcast* vs *acknowledged* vs *burst sequence 3* vs
 *burst-last*, given that the frame has no spare byte: preamble 1, network address 2, device number 2,
