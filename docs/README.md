@@ -1,77 +1,110 @@
 # Documentation index
 
-Checked by: `.github/workflows/linkcheck.yml` for the external URLs, and the
-README line-cap step in `.github/workflows/ci.yml:286` for rule 4 below.
+Checked by: `scripts/check_links.py` for every relative link and anchor below,
+`.github/workflows/linkcheck.yml` for the external URLs, and the README
+line-cap job in `.github/workflows/ci.yml:391-402` for rule 4 below.
 
 `README.md` is the product: how to get a dongle working, and what to do when it
 does not. This directory is everything else — the reasoning, the measurements,
 the protocol references and the decisions. The split is deliberate and rule 1
 below is what keeps it.
 
+## Reading order
+
+1. **[`architecture.md`](architecture.md)**: how the pieces fit together. It
+   traces a host command down to the radio and a sensor sample out to MQTT or
+   Matter, and names the integration surface, the backends, identity and
+   storage, and the shipping images.
+2. **The references** below. Each one owns its topic.
+3. **[`decisions.md`](decisions.md)**: the architecture decision records, one
+   section per ADR under a stable `#adr-00NN` anchor, each with its constraints
+   on code. Its index table gives every decision in one line.
+4. **[`evidence/`](evidence/README.md)**: the measurements and history behind
+   the decisions and references. Start at its index to find which record holds
+   a number.
+
 ---
 
-## The documents
+## References
+
+### Start here
 
 | Document | What it is for |
 |---|---|
-| [`gotchas.md`](gotchas.md) | The non-obvious constraints the code is shaped around. Each entry cost real time to find, and several look like a generic "USB doesn't work" failure from the outside. Read this before debugging anything |
-| [`testing.md`](testing.md) | Every tool, the CI host-tests job, the four verification tiers and their gates, and — the part that is not opinion — how to read a bench result without measuring the instrument |
-| [`backends.md`](backends.md) | The `core` (shipping) / `sdk_ant` (A/B reference) / `stub` radio seam, the two `radiant` radio backends, the USB and UART transports, the per-board build targets, and the optional ANT features each backend can do |
-| [`sdk-ant-contract.md`](sdk-ant-contract.md) | The ~50 functions the bridge calls. This is the specification `radiant` must satisfy — not a description of sdk-ant, a statement of what has to exist to replace it |
-| [`ant-serial-protocol.md`](ant-serial-protocol.md) | The host↔dongle serial protocol: framing, the SYNC-in-checksum rule with a worked XOR, the generated message tables, and the capabilities reply `080800b23200fd8d0f` decoded bit by bit |
-| [`ant-radio-link.md`](ant-radio-link.md) | The clean-room on-air reference, and **the only permitted link-layer source for `radiant`** — a core agent reads this instead of anything of Garmin's. Every fact carries an inline provenance tag — `[rev5.1 §x]`, `[rtl_433]`, `[measured]`, `[inferred]` — so what is known can be told apart from what is assumed |
-| [`spike-a-results.md`](evidence/spike-a-results.md) | What Spike A measured on the bench: a bare nRF RADIO, configured from `ant-radio-link.md` alone, receiving real ANT+ broadcasts with no software in the bit path. The primary record — every `[measured]` tag in `ant-radio-link.md` cites it, and the raw logs it was read from are in [`../archive/captures/radio/`](../archive/captures/radio/). Measured on nRF54L15; the nRF52840 confirmation has not happened |
-| [`spike-b-results.md`](evidence/spike-b-results.md) | Spike B, promiscuous and acknowledged-exchange captures: what the fourth byte of an ANT frame actually is (a **control byte and not a length**), the four measured data/acknowledgement pairs, the one-bit burst sequence, the 1.55 ms turnaround, and every microsecond figure `radiant_transfer.h` is built on |
-| [`device-profiles.md`](device-profiles.md) | **Every device profile in one place.** ANT+ profiles as an interoperability target (page layouts, accumulators, common pages, transmission rates), the RadiANT profile device types, and the published `0x60` schema recipes. Absorbed the former `ant-plus-profiles.md` and `new_device_profiles.md` |
-| [`profile-registry.md`](profile-registry.md) | The public registry of device types and pages claimed — ours or a third party's by PR — with the allocation process and the collision risk stated honestly |
-| [`radiant-telemetry.md`](radiant-telemetry.md) | The generic telemetry envelope: field kinds, the descriptor page, the MQTT mapping, and the accumulate-by-default rule |
-| [`radiant-bridge.md`](radiant-bridge.md) | What a receiver does after decoding: the sample bus, the sink registry, the binding table, the Thread/Matter/MQTT/BLE planes, and the 802.15.4 coexistence gate that decides whether a single-chip bridge exists at all |
+| [`architecture.md`](architecture.md) | How a host command and a sensor sample move through the code, the public headers and the serial protocol, the two backend axes, identity and storage, the six released images, and the design principles with their ADRs |
+| [`gotchas.md`](gotchas.md) | The non-obvious constraints the code is shaped around. Several look like a generic "USB doesn't work" failure from the outside. Read this before debugging anything |
+| [`testing.md`](testing.md) | The FE-C control regression bench, every tool, the CI host-tests job, the four verification tiers, and how to read a bench result without measuring the instrument |
 | [`bench-runbook.md`](bench-runbook.md) | Repeatable bench checks by equipment and by test: what each needs, its steps, pass criteria and traps. Read the fitness check first; it says when to judge on same-window controls instead |
-| [`matter-flash-spike.md`](evidence/matter-flash-spike.md) | Whether Matter and RadiANT fit on one nRF54L15, measured before any more Matter code is written. Flash was the feared wall and is not one — 676 KB spare; RAM goes to ~76 % and is the number to watch. What the spike does **not** answer, including the three-client interlock during commissioning |
-| [`matter-bringup.md`](matter-bringup.md) | The `matter.conf` arm of `apps/dongle_thread` on real hardware: the CHIP stack, Nordic's vendored bridge core, and the ANT-to-Matter glue, on `nrf54l15dk` and `nrf52840dk` — the shipping arrangement, as distinct from the flash-spike's bare template |
-| [`p4-coexistence-bugs.md`](evidence/p4-coexistence-bugs.md) | The four defects found between RadiANT's MPSL-arbitrated radio path and the stacks it shares the radio with, and what fixed each: a panic with no timeslot held, two gates that got no air at all, and kernel calls from a zero-latency interrupt |
-| [`evidence/`](evidence/README.md) | The measurement records behind the decisions and code comments: the spike and bench results, and the ADR 0018 evaluation. Start here to find which document holds a number. |
-| [`hrm-reference-design.md`](hrm-reference-design.md) | `apps/hrm_ble`, the heart-rate node, as the design a manufacturer copies: the `hrm_sensor.h` seam and why it is push rather than poll, the port-to-your-board checklist, the nine-item production checklist and the provisioning gap that makes two of them unachievable today, the drift bug that escaped 681 ztests and the three checks that now cover it, and why the BLE intervals are an arbitration policy rather than a power setting |
-| [`battery-builds.md`](battery-builds.md) | The battery preset for `apps/power_meter` and `apps/hrm_ble`: what `lowpower.conf` turns off, the sw0 sense overlay and the image-prefixed flags, power meter idle sleep and heart-rate off-body standby, where the remaining ~40 µA goes, the `jlink_peek` + `ant_power_est` recipe, the accepted TI residual, and the P1-P4 bench recipes |
-| [`treadmill-reference-design.md`](treadmill-reference-design.md) | `apps/treadmill`, the fitness-equipment node: two ANT+ masters (FE-C `0x11` and SDM `0x7C`) and two BLE services (FTMS and RSC) on one radio, the `treadmill_source.h` seam and the one thing it has that a chest strap does not — it is **told** things, over two protocols, and they have to agree. The five-unit conversion table and the factor-of-two cadence trap, the seven-item production checklist with the two items nothing in this tree can satisfy, the bench procedure, and why a gym's occupancy roll-up needs nothing new on the treadmill at all |
-| [`compatibility-matrix.md`](compatibility-matrix.md) | **The release gate for the dual-radio reference designs.** The required devices and apps per product (HRM, treadmill, smart trainer), the checks each row runs with the other radio off and on, the pass criteria (discovery 10 s, re-advertise 2 s, data 10 s, ANT+ loss against `[gates.coexistence]`), the `ftms-conformance` and `reconnect-soak` preconditions, and the "manufacturer-ready" wording gate. Results are filled on the bench |
-| [`radiant-security.md`](radiant-security.md) | Threat model, the two payload switches (`X_AUTH`, `X_CONF`), the identity tiers that replace `X_PRIV`, key establishment, and the honest limits — no unlinkability, group-key forgery, the spread-MAC injection window and its forgery bound |
-| [`radiant-security-compat.md`](radiant-security-compat.md) | Section 11 of the security specification: compat mode, the same primitives on an ANT+ device type — the capability beacon, the two attestation tiers, the private-mode switch, receiver enrolment and the compat page allocation |
-| [`radiant-provenance-spec.md`](radiant-provenance-spec.md) | Section 12 of the security specification, normative: device provenance — signed statements, verifier sessions, the verifier and race-server rules, the ANT and Bluetooth LE carriages |
-| [`provenance-manufacturer-guide.md`](provenance-manufacturer-guide.md) | Device provenance for a manufacturer: which images have it (on by default in the trainer, power meter and smart trainer; opt-in on the treadmill), the factory provisioning step (`provenance pubkey`, `prov cert`), the measurement-source and vouch policy a product driver supplies, the shells a provenance image refuses, the flash and RAM cost of default-on, and PSA key store sizing beside BLE SMP |
-| [`provenance-ble-carriage.md`](provenance-ble-carriage.md) | Bluetooth LE provenance service, host relay, and bench proof, with a separate Weight Scale Service in the scale simulator |
-| [`provenance-platform-note.md`](provenance-platform-note.md) | Device provenance for a race platform: what "eligible" and "scored power verified" mean, what the platform must supply (the scoring feed, gun and expected finish times, the finish crossing, one-key flag decisions), the pass 2 SPV rules with the most each can give a cheat, and the accepted residuals with their measured figures |
+
+### The radio, the seam and the host protocol
+
+| Document | What it is for |
+|---|---|
+| [`backends.md`](backends.md) | The `core` (shipping) / `sdk_ant` (A/B reference) / `stub` radio seam, the nRF backend and its direct and MPSL gates, the HAL contract, the CC26x2 backend, the USB and UART transports, the per-board build targets, and the optional ANT features each backend can do |
+| [`sdk-ant-contract.md`](sdk-ant-contract.md) | The ~50 functions the bridge calls. This is the specification `radiant` must satisfy — not a description of sdk-ant, a statement of what has to exist to replace it |
+| [`ant-serial-protocol.md`](ant-serial-protocol.md) | The host↔dongle serial protocol: framing, the SYNC-in-checksum rule with a worked XOR, the generated message tables, the RadiANT extension messages `0xF1`-`0xF8`, and the capabilities reply `080800b23200fd8d0f` decoded bit by bit |
+| [`ant-radio-link.md`](ant-radio-link.md) | The clean-room on-air reference, and **the only permitted link-layer source for `radiant`**. Every fact carries an inline provenance tag — `[rev5.1 §x]`, `[rtl_433]`, `[measured]`, `[inferred]` — so what is known can be told apart from what is assumed |
+| [`ti-dongle-usb-identity.md`](ti-dongle-usb-identity.md) | Making the CC2652P stick visible to Zwift: why the CP2102N stick is a different shape of device from the nRF one, what `ANT_DLL` will accept, and the USBXpress shim (`scripts/zwift_ant_shim.ps1`) that lets it open the stick's COM port |
+
+### Profiles and the telemetry envelope
+
+| Document | What it is for |
+|---|---|
+| [`device-profiles.md`](device-profiles.md) | **Every device profile in one place.** ANT+ profiles as an interoperability target (page layouts, accumulators, common pages, transmission rates), the RadiANT device types, the published `0x60` schema recipes, and where the code lives |
+| [`profile-registry.md`](profile-registry.md) | The public registry of device types and pages claimed — ours or a third party's by PR — with the allocation process and the collision risk stated honestly |
+| [`radiant-telemetry.md`](radiant-telemetry.md) | Device type `0x60`: field kinds and the accumulate-by-default rule, the descriptor page, the field-type vocabulary, sparse mode, the reliable-command page, the sync handoff, and the MQTT parallel |
+
+### The bridge and Matter
+
+| Document | What it is for |
+|---|---|
+| [`radiant-bridge.md`](radiant-bridge.md) | What a receiver does after decoding: the sample bus, sinks, binding and identity, the rule evaluator, the 802.15.4 coexistence gate, the Matter plane (with §8.6, what the bridge stores and what boot does with an unreadable store) and the MQTT plane |
+| [`matter-bringup.md`](matter-bringup.md) | The `matter.conf` arm of `apps/dongle_thread` — the CHIP stack, Nordic's vendored bridge core and the ANT-to-Matter glue — on `nrf54l15dk` and `nrf52840dk`: flash and RAM, the vendored-file liability list, Kconfig read-back traps, what runs on which thread, credentials and endpoint identity, and what has run on hardware |
+
+### Reference designs and bench instruments
+
+| Document | What it is for |
+|---|---|
+| [`hrm-reference-design.md`](hrm-reference-design.md) | `apps/hrm_ble`, the heart-rate node, as the design a manufacturer copies: the `hrm_sensor.h` push seam, porting to a board, the fourteen-item production checklist (identity met by the firmware since ADR 0020), the three drift checks, bench verification, and why the BLE intervals are an arbitration policy rather than a power setting |
+| [`treadmill-reference-design.md`](treadmill-reference-design.md) | `apps/treadmill`, the fitness-equipment node: FE-C and SDM masters plus FTMS and RSC over BLE on one radio, the `treadmill_source.h` seam, the unit conversions and their tests, who is allowed to command, the nine-item production checklist, the bench procedure, and gym occupancy |
+| [`smart-trainer-reference-design.md`](smart-trainer-reference-design.md) | `apps/smart_trainer`: ANT+ FE-C and BLE FTMS Indoor Bike from one image, the `trainer_source.h` seam, Control Point to FE-C mapping, identity and bonding, device provenance, the production checklist and the build rows |
+| [`trainer-sim.md`](trainer-sim.md) | `apps/trainer`, the FE-C trainer simulator: the plain dual-profile trainer, the ACK-fault instrument image, its shell and fault model, and measuring a dongle with `tools/fec_ack_sweep.py` |
+| [`battery-builds.md`](battery-builds.md) | The battery preset for `apps/power_meter` and `apps/hrm_ble`: what `lowpower.conf` turns off, the sw0 sense overlay, power meter idle sleep and heart-rate off-body standby, where the remaining current goes, estimating it without a meter, the accepted TI residual, and the P1-P4 bench recipes |
+| [`compatibility-matrix.md`](compatibility-matrix.md) | **The release gate for the dual-radio reference designs.** The required devices and apps per product, the checks each row runs with the other radio off and on, the pass criteria, the protocol-tool preconditions, and the "manufacturer-ready" wording gate. Results are filled on the bench |
+
+### Security and provenance
+
+The security specification is three files that share one set of section
+numbers.
+
+| Document | What it is for |
+|---|---|
+| [`radiant-security.md`](radiant-security.md) | Sections 1-10: threat model, the two payload switches (`X_AUTH`, `X_CONF`), the identity tiers that replace `X_PRIV`, key establishment, the host messages, and the honest limits |
+| [`radiant-security-compat.md`](radiant-security-compat.md) | Section 11: compat mode, the same primitives on an ANT+ device type — the capability beacon, the two attestation tiers, the private-mode switch, receiver enrolment and the compat page allocation |
+| [`radiant-provenance-spec.md`](radiant-provenance-spec.md) | Section 12, normative: device provenance — signed statements, verifier sessions, the verifier and race-server rules, the ANT and Bluetooth LE carriages |
+| [`provenance-manufacturer-guide.md`](provenance-manufacturer-guide.md) | Device provenance for a manufacturer: which images have it, the factory provisioning step, the measurement-source and vouch policy a product driver supplies, the shells a provenance image refuses, the flash and RAM cost, and PSA key store sizing |
+| [`provenance-registry.md`](provenance-registry.md) | The trust side of provenance: who may issue certificates, the issuer registry under `registry/provenance/`, the verifier's policy file, revocation, and the trust fixtures |
+| [`provenance-ble-carriage.md`](provenance-ble-carriage.md) | The Bluetooth LE provenance service and its framing, the host relay, and the bench proof, with a separate Weight Scale Service in the scale simulator |
+| [`provenance-platform-note.md`](provenance-platform-note.md) | Device provenance for a race platform: what "eligible" and "scored power verified" mean, what the platform must supply, the SPV rules, and the accepted residuals |
+
+### Project
+
+| Document | What it is for |
+|---|---|
+| [`decisions.md`](decisions.md) | Every architecture decision record, with its status, the decision as it stands, its constraints on code and a link to its evidence |
 | [`preservation.md`](preservation.md) | What `archive/` holds, why each item is or is not redistributable, and the 10 MB budget |
 | [`third-party.md`](third-party.md) | Everything this project depends on that it does not own, and the licence position of each |
-| [`decisions.md`](decisions.md) | Architecture decision records — see below |
 
-### Decisions
+## Evidence
 
-| ADR | Records |
-|---|---|
-| [`0001`](decisions.md#adr-0001) | When `radiant` becomes the release default, and the Tier 3 evidence required first. **Resolved 2026-08-20**: the acceptance passed, release artifacts are cut from `-DANT_RADIO=core`, and the sdk-ant CI job is gone — the switchover was a decision recorded here, not a drift. sdk-ant remains the A/B comparison reference |
-| [`0002`](decisions.md#adr-0002) | The clean-room policy: permitted sources, forbidden sources, and why the posture is graded rather than absolute. **This must exist before the first line of `radiant`** — one person disassembling `libant.a` once contaminates the rebuild retroactively, and there is no way to prove afterwards that it did not happen |
-| [`0003`](decisions.md#adr-0003) | The RadiANT name and its mandatory qualifier, the trademark posture, why `0FCF:1009` and the descriptor strings stay, and the driver-free host-access experiment |
-| [`0004`](decisions.md#adr-0004) | Apache-2.0 over MIT/BSD, for §3's express patent grant with a retaliation clause, plus `NOTICE` |
-| [`0005`](decisions.md#adr-0005) | Why the extensions live inside network `A6 C5` rather than on a separate network |
-| [`0006`](decisions.md#adr-0006) | Security v1 is `X_AUTH` + `X_CONF`; `X_PRIV` is rejected rather than deferred, with the reasons recorded so it is not re-proposed, and the identity tiers that replace it |
-| [`0007`](decisions.md#adr-0007) | The long-range PHY is Bluetooth LE Coded at S=8, and the length extension it unlocks, permitted only where the PHY already makes us invisible. **Amended 2026-08-15:** the arm-lead cost it accepted was assessed as single-channel slack and is a multi-channel exclusion radius, so the PHY is now behind `CONFIG_RADIANT_PHY_LR_CODED`, `default n` |
-| [`0008`](decisions.md#adr-0008) | Additive pages are permitted on ANT+ device types, `0x79` is excluded permanently, and the compat security layer is three layers with a **two-tier** attestation — identity Tier I on by default at 1.2% of slots, data Tier II off |
-| [`0009`](decisions.md#adr-0009) | The hostless node: one monotonic NVM counter is the epoch and the pairing-scalar index, `K_dev` is provisioned at manufacture (amended by 0020: generated on the device at first boot), and the counter advances **before** the pairing pubkey goes on the air |
-| [`0010`](decisions.md#adr-0010) | The bridge is two planes over one Thread network: MQTT carries the values (Matter has no heart-rate cluster), Matter carries the derived semantics and the actuator control — and Matter is implemented even in an MQTT-only build, because its commissioning is how the device joins Thread |
-| [`0011`](decisions.md#adr-0011) | The bridge rebroadcasts but never routes. Duty cycle was the wrong metric — ~4 % ANT duty clips ~18 % of full-size 802.15.4 frames — and the rule that decides a role is **blast radius**, not radio time. A 2-in-1 border router needs a second radio, which is a BOM decision |
-| [`0012`](decisions.md#adr-0012) | Leaving 2457 MHz, slowly and out loud. The mechanism stands; its stated motivation — a fixed Wi-Fi interferer — was refuted on the bench 2026-08-11, and the cause of the residual ~0.5% loss is open again |
-| [`0013`](decisions.md#adr-0013) | Under an arbiter the sweep gives way and tracked slots are inviolate — the product priority is delivered by shaping demand, because MPSL will not let us outrank the other stack |
-| [`0014`](decisions.md#adr-0014) | What a second vendor's silicon cost: the HAL seam held, and the three things it did not anticipate — one new capability field, PHY parameters that cannot be inherited, and a measurement discipline learned the hard way |
-| [`0015`](decisions.md#adr-0015) | CC26xx coexistence is two Kconfig symbols and an RF-scheduler policy, not a portable gate — there is no timeslot API on this part to sit behind |
-| [`0016`](decisions.md#adr-0016) | `min_arm_lead_us` is the scheduler's **exclusion radius**, not slack, so the RX-window merge reach is derived from it. Closes the band in which two tracked channels could neither merge nor be armed in sequence — invisible at one channel, ~1 % per channel at eight |
-| [`0017`](decisions.md#adr-0017) | FE-C page 51 "Track Resistance" **is** the treadmill incline command — the spec is written treadmill-first and the trainer reading is the fallback — so no RadiANT-private incline page is invented. Also: a capability bit and its command page move together or a controller reports the machine as broken; the BLE name goes in the scan response and what that costs; and an amendment to ADR 0003 on shipping no trademarked default device name |
-| [`0018`](decisions.md#adr-0018) | *Proposed.* Under MPSL a search is deaf for three `min_arm_lead_us` (24.4 ms) every tracked period — after the tracked slot, between two chunks, before the next slot — so a second master in those ~30 % of phases is never discovered (measured 5/17 failing, every failure inside the band, 5/5 found once nothing is tracked). Not the shared-radio tradeoff: measured with the other stack silent and MPSL refusing nothing, it is one placement notice per grant boundary, with the boundaries phase-locked to the tracked slot. Revised 2026-11-07: MPSL's 100 ms grant ceiling means holding the elastic grant through the tracked boundary (candidate a, with a bridging extension decided at the placement deadline) takes the deaf fraction from ~30 % locked to ~21 % drifting, not to zero; closing the rest needs the next request pipelined behind the live grant (candidate d, a follow-on) |
-| [`0020`](decisions.md#adr-0020) | `K_dev` is generated on the device from its own TRNG on the first boot that finds **no** `K_dev` record — never on a read error — so Tier 0 runs with no factory step and no secret outside the chip. Amends 0009 decision 2. A full erase re-rolls the device number; the trainer fixture opts out |
-| [`0025`](decisions.md#adr-0025) | A power proxy instead of a meter: the `radiant_power_diag` struct (`RPD1`, read over SWD by `jlink_peek.ps1`, priced by `ant_power_est.py`) and `radiant_nrf_lp_stats` (`RPL1`). `RADIANT_NRF_LOW_POWER` (default n, LF crystal only) releases the HFXO and keeps time on the GRTC or RTC1 with a two-edge wake; on MPSL the timeslot START is the wake. The grant-generation arm guard on every MPSL build, the TI XOSC_HF release (default n), what is not done, and the gate outcomes - **every current an ESTIMATE**: ~811 µA to ~36-41 µA on the nRF54L15, G1 PASS with an owner-accepted TI-only residual, G4 PASS on a steady-state anchor reading, B5 PASS at equal TX power, G2 PASS on master-side timing, TI standby deferred (owner, 2026-11-19) |
-| [`0026`](decisions.md#adr-0026) | Device provenance (verified race power), Milestone 1 decision gate: a dual-profile trainer serves on `0x0B`; FE-C-only devices and the treadmill share FE-C slot 3 three ways (page 71 within 14 messages); `0x0B` cap one page in four, never back to back, plus twice-in-four for page `0x10` (worst power-page gap 0.75 s under the stated 1.00 s); the tick latch rides the measurement update with no timer; default-on on nRF54L15 and nRF52840, FE-C floor 4 s, `_SESSIONS` 2, `F`/`R` and policy windows all **provisional**, and the rule that no provisional value is ever a wire field or inside a frozen vector. Spec: `docs/radiant-provenance-spec.md` section 12 |
-| [`0027`](decisions.md#adr-0027) | The hobby Matter release commissions with CHIP's test DAC and the default passcode 20202021, on purpose: there is nowhere to show a per-device code, and the passcode works only during the 15-minute window while the fabric table is empty. Marked by `CONFIG_ANT_DONGLE_TEST_MATTER_CREDENTIALS`, warned at boot, and refused by the release check unless the row opts in. An actuator endpoint, a way to show a code, wider distribution or a controller that refuses test devices reopens it |
-| [`0028`](decisions.md#adr-0028) | Matter endpoint identity is frozen at first release. The UniqueID forms (18-character derived, 21-character measured with `t` and the field type, over the FNV-1a 64 `StableKey` of devnum, device type and ttype), the `br/*` key names, record format 2 and marker 1 are pinned by golden vectors in `tests/matter_storage`. A re-rolled device number makes new entities, and a later change needs a migration, never a new vector |
+[`evidence/README.md`](evidence/README.md) indexes the records behind the
+decisions and references: the Spike A and Spike B radio captures that every
+`[measured]` tag in `ant-radio-link.md` cites, the Matter flash spike, the P4
+coexistence defects, the provenance and scale bench sittings, the per-ADR
+evidence under `evidence/adr/`, the ADR 0018 evaluation, and per-topic history
+for the references that were rewritten in present tense. A record is not
+rewritten when a later measurement supersedes it, and a reference cites a
+record instead of repeating its numbers.
 
 ---
 
