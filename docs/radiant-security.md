@@ -127,8 +127,8 @@ anywhere. That saves roughly 1.4 KB, collapses the test surface to four
 published vector sets (FIPS-197, RFC 4493, SP 800-38A, SP 800-108), and means
 every construction here runs identically on `native_sim` and on a coin cell.
 
-The first draft priced AES at "about 7 us from the nRF ECB peripheral". That
-figure holds on one SoC family and is not a design input: **there is no ECB
+AES is not priced at "about 7 us from the nRF ECB peripheral": that figure
+holds on one SoC family and is not a design input: **there is no ECB
 peripheral on nRF54L at all** — `nordic,nrf-ecb` appears in the nRF51/52/5340-
 cpunet/54H/9280 devicetrees and in no `nrf54l*.dtsi` — and reaching CRACEN means
 PSA/`nrf_security`. So the v1 backend is **software AES**, encrypt-only, one
@@ -168,12 +168,13 @@ first secured transform after `0xF3` latches the slot nearest the host's anchor,
 and every later slot counts from there in the channel's own slot spacing. So
 the counter advances on every slot — one carrying a clear page (the descriptor,
 the common pages), one MPSL denied or the radio missed, a sparse node's silence
-— and never on anything else. Until 2026-11-07 it advanced once per *secured
-transmission*, and fell 5 to 12 counts behind the receiver's clock every
-121-message cycle of a 0x60 node, more for every denied slot. The receiver may
-re-anchor only on verified windows, at most `period / 16` each, which is slower
-than that gap grew, so within 8 to 45 minutes every window failed (TODO item 7;
-`radiant/tests/src/test_sec.c`, the slot-index tests).
+— and never on anything else. A counter that advanced once per *secured
+transmission* instead would fall 5 to 12 counts behind the receiver's clock
+every 121-message cycle of a 0x60 node, more for every denied slot. That is
+faster than the receiver's re-anchor (at most `period / 16` per verified
+window) can follow, so every window would fail within 8 to 45 minutes. The
+slot-index tests in `radiant/tests/src/test_sec.c` hold the counter to the
+slot.
 
 **A slot posted twice resends identical bytes.** If the scheduler refuses a
 transmit and the same slot is posted again, the transform returns the bytes it
@@ -204,27 +205,27 @@ nothing verified.
 phase is the epoch's age, and an epoch outlives a receiver's uptime: a receiver
 joins a sender that has run for an hour. The anchor is
 `radiant_radio_now() - us_into_epoch`, held signed, so it may be negative.
-Until 2026-11-17 it was clamped to zero in three places: at `0xF3`, at the
-re-anchor below, and in the master's slot latch (review 2026-11-17 item 3). A
-receiver 10 s after boot, given an epoch 1000 s old, then counted from its own
-boot: no genuine window ever verified, recordings about 1000 s old did, and
-because a verified window could not move the anchor below zero either, it
-never healed. A master given such an epoch counted its slots from boot too.
+Nothing clamps it to zero: not `0xF3`, not the re-anchor below, not the
+master's slot latch. Clamped, a receiver 10 s after boot given an epoch 1000 s
+old would count from its own boot. No genuine window would verify, recordings
+about 1000 s old would, and because a verified window could not move the anchor
+below zero either, it would never heal. A master would count its slots from
+boot the same way.
 There is no separate allowance for the host's error: the slack is the fixed
 128 periods around the supplied phase, and the first verified window absorbs
 whatever error is left inside it.
 
 The rule is *verified*, not *accepted*, because the anchor is what decides which
 counter every later packet resolves to and whether it is a replay. Unverified
-input must not move state that judges later input. Until 2026-11-06 the
-receiver re-anchored on every packet that passed the replay check, one or two
+input must not move state that judges later input. A receiver that
+re-anchored on every packet passing the replay check would move one or two
 windows before that packet's verdict existed, and the check lets through
 anything up to 128 periods behind. A keyless injector claiming `expected − 127`
-dragged the clock back 127 periods per forged packet, and three of them were
-enough for recorded genuine windows to deliver as VERIFIED again. Claiming
-`expected + 127` instead walked the clock into a counter wrap, and the epoch
-advance that follows is monotone: the receiver never heard its real sender
-again.
+would drag the clock back 127 periods per forged packet, and three such packets
+would be enough for recorded genuine windows to deliver as VERIFIED again.
+Claiming `expected + 127` instead would walk the clock into a counter wrap, and
+the epoch advance that follows is monotone: the receiver would never hear its
+real sender again.
 
 How it re-anchors now:
 
@@ -247,8 +248,8 @@ How it re-anchors now:
 - `X_CONF` alone has no verdict and has never re-anchored.
 
 The cost is one 32-bit phase error per channel context. It sits in an
-alignment hole, so the context does not grow, and the per-packet re-anchor is
-gone, so the receive path does less work per packet than it did.
+alignment hole, so the context does not grow, and the receive path does no
+per-packet re-anchor.
 
 ### 3.2 `X_AUTH` — authenticity, via a spread MAC
 
@@ -349,7 +350,7 @@ from certified sensors (a secured channel would need a cycle that is a multiple
 of W), spends up to W−1 padding slots per cycle, couples the page scheduler to
 this module's slot index, breaks for the cycle whenever an MPSL-denied slot
 shifts a page already written, and cannot be enforced for a host-driven master
-at all. TODO item 7a carries it.
+at all.
 
 **Tag byte index and window boundary are derived from the counter, not from
 arrival order.** By arrival order, one lost packet — against a measured ~0.4%
@@ -471,11 +472,6 @@ either delay the data by that much or always read `unverified`. Instead:
   reports window verdict counters, so a host that takes no events still has an
   auditable stream.
 
-This replaces an earlier promise that every secured delivery would carry its
-own verdict flag, which the implementation never did: the verdict was recorded
-and counted, and a forged secured page reached the host as an ordinary
-`BROADCAST_DATA` (security review 2026-11-13, item 3).
-
 **`X_AUTH` is not bypassable by message type.** The transform governs broadcast,
 and on a secured channel a *non-broadcast* frame — acknowledged data, a burst —
 carrying a page in the secured range is **dropped and counted**, never
@@ -488,13 +484,13 @@ receive path as a tracked broadcast, by their own message type: an acquiring
 frame sent as acknowledged data falls under the rule above. Under `X_CONF`
 they arrive decrypted and under `X_AUTH` they are judged, and held under
 `DROP_UNVER`, like any other packet; a held frame is released with its own
-sender ID and RSSI (security review 2026-11-14, item 1). The firmware
+sender ID and RSSI. The firmware
 remembers the sender of only the last eight frames the search held: a frame
 released later than that goes up under the channel's own ID and without RSSI.
 At W of 5 or more under `DROP_UNVER` that is routine, since a window is
 released only after the next one completes. A frame is matched to its sender
 by its full 64-bit receive time, and a stack reset forgets every sender, so a
-delivery never takes another frame's sender (review 2026-12-04).
+delivery never takes another frame's sender.
 
 **What a key on a background scan gives.** A scan is not refused a key, but
 under `X_AUTH` it is of little use:
@@ -511,11 +507,11 @@ under `X_AUTH` it is of little use:
   keyless injection, one 2^-8W chance per judgement, and judgements are
   rationed (next item).
 - A scan hears every frame on its RF channel, not one per slot, and a closed
-  window can be reopened and judged again. Unchecked, an injector offered a
+  window can be reopened and judged again. Unchecked, an injector would get a
   new guess at a window's tag with every window it sent: a chain of 2-frame
-  windows, each a 16-bit guess at the one before, cost about 2^16 x 2 =
-  131,000 frames, minutes at air rate, against the 9.1 hours of section 7.5
-  (security review 2026-11-22). So every keyed channel, scan or tracked,
+  windows, each a 16-bit guess at the one before, would cost about 2^16 x 2 =
+  131,000 frames, minutes at air rate, against the 9.1 hours of section 7.5.
+  So every keyed channel, scan or tracked,
   budgets its failed judgements: at most one per W channel periods of receive
   time, after one spare. That is the rate one frame per slot imposes on a
   tracked channel anyway, so the budget never binds there, and section 7.5's
@@ -548,21 +544,20 @@ a secured master refuses host acknowledged data and bursts
 `CHANNEL_IN_WRONG_STATE` and nothing goes on air), because sending the host's
 plaintext beside the protected stream would look like protected traffic and is
 not. A secured slave is not restricted: a receiver's acknowledged data (page
-requests, FE-C control) is its own traffic, not the secured stream (security
-review 2026-11-13, item 11). The same holds in the other order: 0xF2
+requests, FE-C control) is its own traffic, not the secured stream. The same holds in the other order: 0xF2
 (`radiant_ant_sec_key_set()`) returns `CHANNEL_IN_WRONG_STATE` on a master with host
 acknowledged data or a burst still in flight, which was accepted in the clear
 and would otherwise go out in the clear after the key landed; the host retries
 once the transfer completes. A key installed by pairing (section 7.4) is
 outside that check, since pairing runs its own acknowledged exchange on the
-channel (review 2026-11-14, item 4). `0xF1` (`radiant_ant_sec_config()`) follows the
+channel. `0xF1` (`radiant_ant_sec_config()`) follows the
 same rule: on a master, a `0xF1` that changes the switches, W or the page range
 returns `CHANNEL_IN_WRONG_STATE`, with nothing changed, while host acknowledged
 data or a burst is in flight or the master is answering a slave's burst. A
 channel is only secured once `0xF1` sets a switch, so without this a transfer
 accepted under the old policy would go out after the new one was acknowledged.
-An identical `0xF1` and any `0xF1` to a slave are never refused (review
-2026-11-17, item 2; section 3.5 has what a change does to the air).
+An identical `0xF1` and any `0xF1` to a slave are never refused (section 3.5
+has what a change does to the air).
 
 ### 3.3 The pinned block layouts
 
@@ -580,8 +575,8 @@ kdf_block   = 0x01 || label || 0x00 || epoch[4 LE] || base_devnum[2 LE] || 0x008
 ```
 
 - **The domain byte at position 8 is what stops a keystream block and a MAC
-  block ever coinciding.** The first draft omitted it, and the omission is the
-  kind that produces a scheme which passes every test and leaks the tag key.
+  block ever coinciding.** Leaving it out is the kind of omission that
+  produces a scheme which passes every test and leaks the tag key.
 - The nonce is a **full 16 bytes**, because AES-CTR consumes 16-byte blocks.
   Stating "the nonce is 8 bytes" and leaving the rest to the implementer is how
   two implementations end up with different keystreams.
@@ -601,9 +596,8 @@ kdf_block   = 0x01 || label || 0x00 || epoch[4 LE] || base_devnum[2 LE] || 0x008
 
 ### 3.4 The key hierarchy: one root per channel
 
-The first draft named `K_id`, `K_master` and `K_cmd` plus two derived keys, with
-no stated hierarchy, and no sentence anywhere saying how many bytes a pairing
-transfers. Pinned:
+One root per channel, and every other key derived from it, so a pairing
+transfers exactly 16 bytes. Pinned:
 
 ```
 one 16-byte root per channel, K_root
@@ -668,23 +662,23 @@ before the `0xF3` stays silent on its secured pages until it arrives. Later
   `0xF3` accepts an epoch A already used. Only the epoch authority's persisted
   floor (below) closes that. The new root is imported before the old one is
   destroyed, so a rekey whose import fails (an opaque backend's full key store)
-  changes nothing and leaves the channel on its old root (review 2026-11-22).
+  changes nothing and leaves the channel on its old root.
 - **Compat** (`radiant_sec_compat_set_key()`) follows both rules. The on-air
   device number restarts at the provisioning one with every root actually
   installed (a same-root re-send keeps a moved one), and an install that fails
   once the old root is destroyed leaves the channel unkeyed rather than half on
   each root. A real rekey also drops the receive verdict and the Tier I / Tier
-  II freshness state (review 2026-11-17, item 5), so a pinned stream reads
+  II freshness state, so a pinned stream reads
   UNVERIFIED until new-identity evidence verifies; a same-root re-send keeps
   them.
 
-**A policy change takes effect before `0xF1` answers** (review 2026-11-17,
-item 2). A master builds its next slot up to a period ahead, and that slot's
-bytes are also what it acknowledges with. Until this fix a `0xF1` that switched
-`X_CONF` on, added it to `X_AUTH` or widened the page range left the slot
-already built in place, so the old policy's bytes (often the host's plaintext)
-went on the air after the host had been told the change was made, and an
-acknowledgement in between carried them too. Now a `0xF1` that changes the
+**A policy change takes effect before `0xF1` answers.** A master builds its
+next slot up to a period ahead, and that slot's bytes are also what it
+acknowledges with. Left in place, a slot built before a `0xF1` that switches
+`X_CONF` on, adds it to `X_AUTH` or widens the page range would put the old
+policy's bytes (often the host's plaintext) on the air after the host was told
+the change was made, and an acknowledgement in between would carry them too. So
+a `0xF1` that changes the
 switches, W or the range on a master takes back the staged slot and the
 acknowledgement payload, under the same interrupt lock that installs the
 policy, before it answers. That slot is then withheld, not rebuilt: its index
@@ -697,26 +691,23 @@ the spot, cutting that frame short. The TI backend's `RF_flushCmd` is
 asynchronous and the frame may complete; this is unmeasured on TI. An
 identical `0xF1` takes nothing back, and a slave's is not restricted: a
 receiver stages no secured slot. A master busy with a transfer is refused (see
-"Non-broadcast traffic", section 3.2). This is unconditional, by owner decision
-(2026-11-17): no Kconfig symbol or wire option lets the old policy's frame
+"Non-broadcast traffic", section 3.2). This is unconditional, by owner decision: no Kconfig symbol or wire option lets the old policy's frame
 through. A node that wants plaintext beside protected pages has two ways to
 get it: put those pages outside the secured range, or use `X_AUTH` alone.
 
-**A receiver drops what it heard under the old policy or epoch** (review
-2026-11-21). The radio interrupt queues each secured page for the pump with
-only its channel and timestamp. A `0xF1` that changes the policy, and every
-accepted `0xF3`, now empties that channel's queue along with its windows,
-under the queue's own lock. Before the fix the pump read a page heard under
-the old epoch with the new key, and under `X_CONF` alone it reached the host
-as a bogus measurement. An identical `0xF1` and a refused `0xF3` keep the
-queue.
+**A receiver drops what it heard under the old policy or epoch.** The radio
+interrupt queues each secured page for the pump with only its channel and
+timestamp. A `0xF1` that changes the policy, and every accepted `0xF3`, empties
+that channel's queue along with its windows, under the queue's own lock.
+Otherwise the pump would read a page heard under the old epoch with the new
+key, and under `X_CONF` alone it would reach the host as a bogus measurement.
+An identical `0xF1` and a refused `0xF3` keep the queue.
 
-**A rekey takes back the old key's slot before `0xF2` answers** (review
-2026-11-20, item C). The staged slot and the acknowledgement payload of a
+**A rekey takes back the old key's slot before `0xF2` answers.** The staged slot and the acknowledgement payload of a
 keyed, secured master are ciphertext under the old root's keys: readable, and
 under `X_AUTH` verifiable, by whoever holds that root, which a rekey is often
 meant to revoke. A `0xF2` that installs a different root (or a different base
-device number) on such a master now takes both back the same way, before the
+device number) on such a master takes both back the same way, before the
 old root is destroyed and before it answers. The new root leaves the channel
 pending, so nothing more goes out in the secured range until the `0xF3` that
 follows. A `0xF2` re-sending the root already installed takes nothing back. A
@@ -727,7 +718,7 @@ refused `0xF2` changes nothing. The boundary is the same as for `0xF1`: a frame
 already on the air is cut short on nRF, and the TI backend's asynchronous
 `RF_flushCmd` may let it complete.
 
-**The host is the authority for the roots it installs** (owner, 2026-11-16).
+**The host is the authority for the roots it installs**, by owner decision.
 `0xF2` and `0xF3` do not check one channel against another. A host that keys
 two live channels with one root and one base device number and gives them the
 same epoch puts both on the same (root, epoch, device number), which is the
@@ -744,7 +735,7 @@ context, and a `0xF2` with a different root or number reopens the gate (see the
 bullets above), so A -> B -> A accepts an epoch already used under A, inside one
 power cycle as well as across one. The firmware keeps no record across those
 three events (a RAM table of key check value, number and highest epoch was
-considered in review 2026-11-22 and not built). The obligation therefore sits
+considered and not built). The obligation therefore sits
 with the **epoch authority** —
 the host, or the node application — and is normative: *persist the last epoch
 **used** and issue only epochs strictly greater than it.* "Used" is not
@@ -785,7 +776,7 @@ is not the permanent `tx_spent` state that exhausting the headroom causes. The
 work item has one whole wrap to land, about 4.5 h at 4 Hz (at least 18 h on
 compat, 15 days at T = 20 s), and a write that never lands fails closed
 (retried with backoff, capped at 30 s). A store that **loses** `N` is refused,
-not migrated (security review 2026-11-22): a flash fault can make a record read
+not migrated: a flash fault can make a record read
 as absent rather than as an error, and the boot counter alone is about `N / 2`,
 an epoch already used. So once a store carries the format marker (written after
 every other record), a boot that finds no `N` - or any other identity record
@@ -811,8 +802,7 @@ already used. And channels live at the same time must differ in root key or
 base device number, because a wrap on one may reach an epoch a later arm took:
 with `A` armed at `E`, a later arm `B` takes `E + 2`, its reservation raises
 `A`'s ceiling to `E + 3`, and `A`'s second wrap lands on `E + 2`; a channel a
-host epoched at `E` collides with no wrap at all. The node enforces this
-(review 2026-11-14 item 2): an arm is refused (`RADIANT_NODE_IDENT_EBUSY`) while
+host epoched at `E` collides with no wrap at all. The node enforces this: an arm is refused (`RADIANT_NODE_IDENT_EBUSY`) while
 another channel of the same kind is running (an epoch set or the node's
 ceiling carried, whoever set it) under the same root (compared by key check
 value) and the same base device number. A channel keyed with no epoch yet does
@@ -848,12 +838,11 @@ counter     = expected_index & 0xFFFF
 untouched. `0xF3` rejects epochs close to `0xFFFFFFFF` so that a wrap always has
 headroom.
 
-**`0xF3` refuses a phase it cannot represent** (review 2026-11-17 item 3): more
+**`0xF3` refuses a phase it cannot represent**: more
 than `INT32_MAX` channel periods, or one whose whole wraps (`phase / 65536`
 periods) would carry the epoch past that headroom, so `epoch + wraps` must
 itself be an epoch `0xF3` would accept. The refusal comes before anything is
-written, and is `RADIANT_WIRE_INVALID_PARAMETER_PROVIDED`. Until then such a phase was
-accepted and clamped. An accepted phase's wraps are not folded into the epoch
+written, and is `RADIANT_WIRE_INVALID_PARAMETER_PROVIDED`. An accepted phase's wraps are not folded into the epoch
 at `0xF3`: the first packet a receiver resolves, or the first slot a master
 builds, advances them as it would after a long silence. Folding them at `0xF3`
 would lose the ±128-period tolerance when the phase lands near a wrap.
@@ -862,8 +851,8 @@ is past the firmware's bound at every period.
 
 ### 3.6 What the counter is, exactly, and where the invariant does not hold
 
-Two definitions of "the counter" were in circulation — a packet index within the
-epoch, and a free-running loss detector — and they are not compatible. Pinned:
+"The counter" could mean a packet index within the epoch or a free-running
+loss detector, and the two are not compatible. Pinned:
 **the counter is the slot index within the current epoch, and it resets to
 zero when the epoch advances.** Slot, not packet: it advances on every slot of
 the channel, transmitted or not, secured or clear (section 3.1). A loss detector
@@ -871,8 +860,7 @@ built on it must handle the epoch reset, which is cheap because the receiver is
 told the epoch, and must subtract the clear pages it heard between two data
 pages (`docs/radiant-telemetry.md` section 6).
 
-And the byte-`[1]`-is-a-counter invariant has two documented exceptions, which
-the first draft did not admit: **the descriptor's byte `[1]` is a frame index**,
+And the byte-`[1]`-is-a-counter invariant has two documented exceptions: **the descriptor's byte `[1]` is a frame index**,
 and the ANT+ common pages `0x50`/`0x51`/`0x52` are byte-exact ANT+ layouts with
 no counter at all. Neither is in the secured page range, neither is encrypted,
 and neither carries a spread tag — which is why the secured page range is
@@ -1059,8 +1047,8 @@ undiscoverable to anything without the key.**
 
 ### 5.3 The descriptor is authenticated, or the MAC protects the wrong thing
 
-The descriptor is unauthenticated in every configuration of the first draft, and
-it carries the epoch, W, the transform flags, and every field's offset and
+Without a tag of its own the descriptor is unauthenticated, and it carries the
+epoch, W, the transform flags, and every field's offset and
 scale. Forging one descriptor frame yields **wrong readings from correctly
 MAC'd packets** — the tag verifies and the numbers are still a lie.
 
@@ -1074,7 +1062,7 @@ without X_CONF or X_AUTH** — wholly plain, or reserved bits only:
 identity, and marks the result so that `radiant_profile_desc_may_decode_data()`
 refuses its data. Otherwise a peer without the key sends a plain set under the
 genuine schema id and the receiver reads genuine, correctly MAC'd data pages
-through the forged schema (security review 2026-11-22). A plain node is
+through the forged schema. A plain node is
 received with the keyless `radiant_profile_desc_rx_take()`; whether a node is
 keyed is the receiver's provisioning decision, never the set's.
 
@@ -1093,8 +1081,7 @@ keyed is the receiver's provisioning decision, never the set's.
 The construction is pinned to the reading that matches the other MACs, with the
 domain byte in the first block (section 3.3's nonce block). `epoch` is the
 **real** epoch even when descriptor frame 1 shows zero (frame 1 carries the
-epoch only when it is coarse real time — `docs/radiant-telemetry.md` section 6,
-TODO item 4). `devnum` is the on-air device number as in the nonce;
+epoch only when it is coarse real time — `docs/radiant-telemetry.md` section 6). `devnum` is the on-air device number as in the nonce;
 `base_devnum` is the provisioned one as in the KDF, the split `radiant_sec.c`'s
 `derive_keys()` already uses. Domain `0x03` separates it from the spread MAC
 under the same K_auth. The bodies fix the shape of the set, so adding, dropping
@@ -1167,123 +1154,49 @@ comparison means something.
 
 #### What it actually costs when it is on
 
-Measured on `adafruit_feather_nrf52840`, against the same `-DANT_RADIO=core`
-build the CI job uses as its reference:
+`.github/workflows/release.yml` builds the dongle for
+`adafruit_feather_nrf52840` twice, with and without the feature, against the
+same `-DANT_RADIO=core` reference the zero-cost job uses, and fails the release
+past these ceilings. The same step carries every measurement and per-symbol
+breakdown behind each ceiling, and the
+[size history](evidence/security/size-history.md) keeps the table this section
+used to hold.
 
-| | text | bss |
+| Budget | Ceiling | Last measured (NCS v3.4.0) |
 |---|---|---|
-| `X_AUTH` + `X_CONF` + the `0xF1`–`0xF4` host surface | **+5084 B** | **+5277 B** |
-| the same, after review D1-1 (2026-11-06, NCS v3.4.0) | **+5712 B** | **+6301 B** |
-| the same, after the verified-only re-anchor and replay floor (2026-11-06, NCS v3.4.0) | **+5720 B** | **+6301 B** |
-| the same, after the slot-index counter (TODO item 7, 2026-11-07, NCS v3.4.0) | **+5948 B** | **+6493 B** |
-| X25519 and pairing, on top of that | **+2812 B** | +705 B |
+| `X_AUTH` + `X_CONF` + the `0xF1`–`0xF4` host surface, text | 8092 B | 8088 B |
+| the same, bss | 7168 B | 7015 B |
+| X25519 and pairing, text, on top of that | 4096 B | 3856 B |
+| `CONFIG_RADIANT_SEC_COMPAT`, compiled object text | 5120 B | 4656 B |
+| `CONFIG_RADIANT_SEC_COMPAT`, linked text delta | 288 B | 0 B |
 
-The slot-index row was measured against a same-day baseline of the commit before
-it, which reproduced +5720 B / +6301 B exactly, so the change's own cost is
-**+228 B of text and +192 B of bss**. `radiant_sec_tx_transform` grew from 350 B
-to 562 B: it now derives the slot from `t_sync`, applies a wrap of more than
-one epoch, and keeps the last slot's bytes for a re-post. The context grew from
-536 B to 560 B (+24 B, eight channels): the slot phase (8 B), the last slot's
-index and bytes (12 B) and the wrap count, less the 2 B counter they replace,
-rounded to the context's 8-byte alignment.
+**The feature costs more bss than text, so RAM is asserted too.** Most of it
+is the eight per-channel contexts and the ISR-to-pump queue
+(`RADIANT_SEC_MAX_CHANNELS` × `RADIANT_SEC_W_MAX` entries). Holding a window
+until its own verdict exists (section 3.2's drop policy) needs a second window
+buffer in every context, and that is a security property's price, not drift.
 
-The re-anchor row was measured against a baseline rebuilt at `645eee8`, which
-gave **+5560 B**, not the +5712 B recorded for D1-1. Nobody has looked into
-the 152 B difference; the commits since D1-1 touch both images. Measured
-against that same-day baseline, the fix's own cost is **+160 B of text and
-0 B of bss**. `rx_close_window` grew
-from 280 B to 488 B because it now does the re-anchor. `radiant_sec_pump` shrank
-from 820 B to 752 B because the per-packet re-anchor is gone. The two new
-context fields sit in alignment holes, so the context stays at 536 B.
+**A ceiling moves only with a measurement and a breakdown.** Every ceiling is a
+measured figure with headroom, a multiple of 512 B where it can be, and the
+release workflow records the measurement, the per-symbol breakdown and the
+reason beside each change. Raising a ceiling because it was hit is the failure
+the gate exists to catch; the breakdown is what shows the growth is the
+feature (a block cipher, two modes, a KDF, a windowing state machine and a
+serial surface) and not bloat.
 
-The largest single contributors to text are `radiant_sec_pump` (752 B, the RX
-policy engine), `radiant_sec_tx_transform` (562 B), `rx_close_window` (488 B),
-`encrypt_block` (344 B) and the AES `sbox` (256 B of rodata). Nothing else
-exceeds 250 B (`radiant_sec_cmac_final` is 248 B). The largest single contributor to bss is the ISR-to-pump queue
-at 1536 B — `RADIANT_SEC_MAX_CHANNELS` × `RADIANT_SEC_W_MAX` entries.
-
-The second row's bss is the price of a security fix, not drift. Review D1-1
-found the drop policy releasing each window on its predecessor's verdict
-(section 3.2); holding a window until its own verdict exists needs a second
-window buffer per channel - a 536 B context instead of 408 B, so +1024 B at
-eight channels. Its text was already 5508 B before the fix (growth since the
-first row that nobody recorded); the fix itself is +204 B.
-
-**This section used to claim a 4096 B ceiling, and the feature does not fit in
-it.** That number was a starting figure with no measurement behind it, asserted
-from the day the Kconfig symbol existed precisely so it would be watched as it
-grew. It was watched, it grew, and at the end of the work it was 988 B short.
-
-Raising a ceiling because you hit it is normally the exact failure the gate
-exists to prevent, so the reasoning is written down rather than the number
-quietly edited: the breakdown above is a block cipher, two modes, a KDF, a
-windowing state machine and a serial surface, with no fat in it. The guess was
-low; the code is not bloated. The ceilings are now 6144 B of text and 6144 B of
-bss for the transforms (bss 7168 B since D1-1, keeping its 867 B of absolute
-headroom; text 6656 B since the 2026-11-13 review fixes - the epoch
-reservation and master refusal (items 1 and 2) and the `0xF8` window-verdict
-event (item 3), which together could not fit the 32 B of headroom left at
-f02125a; measurements in `release.yml`), and a
-separate 3584 B of text for pairing (4096 B since the 2026-11-13 nonce
-commitment, section 7.4: 3940 B measured, breakdown in `release.yml`) — measured
-figures with about 20% headroom, and the per-symbol breakdown above is what the
-next change gets compared against.
-
-**RAM is now asserted too, and never was before.** "Costs nothing when disabled"
-was only ever checked in flash, and this feature turns out to cost more bss than
-text. On a 256 KB part that is affordable; a budget nobody checks is how it
-stops being affordable.
-
-**`CONFIG_RADIANT_SEC_COMPAT` gets its own budget from the day the symbol
-exists**, which is the correction the paragraphs above bought applied to the
-next feature rather than only recorded about the last one. Section 11.4's
-primitives are three pure functions over the same CMAC seam:
-
-| symbol | text |
-|---|---|
-| `radiant_sec_compat_tier2_tag` | 132 B |
-| `radiant_sec_compat_tier1_tag` | 66 B |
-| `radiant_sec_compat_nonce_block` | 30 B |
-| **total** | **228 B**, ceiling 288 |
-
-**The linked delta is 0 B today and the CI job says so out loud**, because
-nothing calls these yet and the linker never pulls the archive member in. A
-ceiling on the linked delta alone would therefore be a gate that cannot fail
-until somebody writes a caller, so the compiled object is measured too and that
-is the number the 288 B applies to. When the emit and verify entry points land
-the ceiling moves — with a per-symbol breakdown and a measurement behind the new
-figure, in this table, or it does not move.
+**`CONFIG_RADIANT_SEC_COMPAT` has its own budget, and two numbers.** Nothing in
+the dongle calls the compat entry points, so the linker never pulls the object
+in and the linked delta is 0 B. A ceiling on that alone could not fail until
+somebody wrote a caller, so the compiled object is measured as well, and that is
+the number the 5120 B applies to.
 
 **The descriptor authentication frame (section 5.3) costs a standard device
-nothing it can see, and a sealed node about 1 KB.** Measured 2026-11-07, NCS
-v3.4.0:
-
-| | text | bss/data | time |
-|---|---|---|---|
-| `apps/hrm_ble`, `apps/treadmill` (nrf54l15dk, `CONFIG_RADIANT_SEC=y`), against the parent commit | **+20 B** | **0 B** | — |
-| a sealed node: `radiant_profile_desc_encode_auth` 398, `radiant_profile_desc_auth_tag` 224, `radiant_profile_sched_init_auth` 250, `radiant_profile_sched_reseal` 92, `check_transforms` 38 | **+1002 B** | 0 B | 497 µs per seal (7 frames), 726 µs (16 frames) |
-| a keyed receiver: `radiant_profile_desc_auth_tag` 224, `radiant_profile_desc_rx_take_auth` 202, `radiant_profile_desc_auth_find_epoch` 130, `radiant_profile_desc_auth_verify` 78 | **+634 B** | 0 B | one seal's worth per trial epoch, up to 17 |
-
-The standard devices link none of the new symbols (`nm --defined-only`); the
-+20 B is `radiant_profile_desc_frame_count()` learning the authentication frame (+8),
-`radiant_profile_desc_encode()` (+10) and `radiant_profile_sched_init()` (+2). The shared
-encoder body and the init tail are forced inline so the split itself costs the
-standard path nothing; a sealed node carries those bodies twice instead, which
-is most of `radiant_profile_desc_encode_auth`'s and `radiant_profile_sched_init_auth`'s size.
-A sealed node's set lives in the 16-frame buffer every node already has, so
-sealing costs no RAM; `radiant_profile_sched_reseal()` uses 128 B of stack for a
-scratch copy. Sizes are from the `radiant/tests` image (nRF5340 application
-core, `-Os`); the times are that core, 16 calls timed on the 32768 Hz kernel
-counter, and include the KDF, the CMAC over at most 106 bytes and the
-encoding. A node seals once per epoch change, not per cycle.
-
-2026-11-23, the plain-set refusal (security review 2026-11-22): a keyed
-receiver grows by **+34 B** — `radiant_profile_desc_rx_take_auth` +22 and
-`radiant_profile_desc_may_decode_data` +12, both measured as a standalone
-Cortex-M33 `-Os` object against the parent commit. The standard devices and
-every dongle image still link neither symbol (`nm --defined-only`), so the
-+20 B row and the dongle's security text gate are unchanged.
-
+nothing it can see, and a sealed node about 1 KB.** A standard device links
+none of its symbols and grows by about 20 B (the frame count and the shared
+encoder's split); a sealed node carries about 1 KB of text and no extra RAM,
+and seals once per epoch change in under a millisecond; a keyed receiver
+carries about 670 B of text. The measured rows are in the
+[size history](evidence/security/size-history.md#descriptor-authentication-frame).
 ---
 
 ## 6. Threat model
@@ -1357,10 +1270,9 @@ with the reliable-command page and no transform carries a non-zero epoch in
 descriptor frame 1 (`docs/radiant-telemetry.md` section 6), and on a hostless
 node the epoch is the boot counter (ADR 0009) — the slowly incrementing number
 that defeats identity Tier 2, which ADR 0008 removed from the compat beacon and
-the handoff page for that reason. A *sealed* node no longer does this: frame 1
+the handoff page for that reason. A *sealed* node does not: frame 1
 carries the epoch only when it is coarse real time, and a keyed receiver
-recovers it from the descriptor authentication frame (TODO item 4, decided
-2026-11-07). The command-only node has no authentication frame to recover an
+recovers it from the descriptor authentication frame. The command-only node has no authentication frame to recover an
 epoch from, so it keeps the fingerprint. Recorded, not fixed.
 
 ### 7.2 Any keyholder can forge
@@ -1394,35 +1306,30 @@ with a new root. Anyone shipping a product should read that sentence before
 choosing an enrolment posture, and it belongs here rather than in a future
 issue.
 
-### 7.4 Pairing happens in the clear, and a host-less node cannot pair over the air
+### 7.4 Pairing happens in the clear, and a strap cannot show a fingerprint
 
-Key establishment is section 8. Two limits belong here:
+Key establishment is section 8. Three limits belong here:
 
 - The X25519 exchange is **unauthenticated Diffie-Hellman** during its one
   window, and the mitigation is a short-fingerprint comparison made binding by
   a **nonce commitment** (below). A deployment that cannot display or confirm
   a fingerprint should use the out-of-band path.
-- **`0xF5` carries a host-supplied 32-byte scalar**, because the only entropy
-  source on nRF54L is `psa_rng`/CRACEN and reaching it drags in `nrf_security`
-  on every build. The host has a real CSPRNG; the node does not need one. The
-  honest consequence: **a host-less node cannot pair this way.** Documented,
-  deferred, and not worked around with a weak on-node PRNG.
+- **The pairing scalar never comes from a weak on-node PRNG.** A host-attached
+  node takes a 32-byte scalar from its host over `0xF5`, because the only
+  entropy source on nRF54L is `psa_rng`/CRACEN and reaching it drags in
+  `nrf_security` on every build. A hostless node derives it (below).
+- **A strap has no screen**, so over-air enrolment's fingerprint is one-sided
+  and carries no commitment (below).
 
-**Amended 2026-11-13 — the fingerprint used to be grindable, and now carries a
-commitment.** Until this date the six digits were a function of the shared
-secret and the two public keys, and this section and `radiant_sec.h` said a man
-in the middle "holds two different shared secrets and cannot make both match".
-That was wrong for an attacker who computes. The MITM sees both real public
-keys before it has to send its own, so it can generate key pairs offline until
-the digits A will show equal the digits B will show: about 10^6 X25519
-operations, seconds to a minute on a laptop, inside the 60 s window (security
-review 2026-11-13, item 4). The old test only modelled a MITM that did not
-grind.
-
-The fix is the shape Bluetooth LE Secure Connections numeric comparison uses,
-built from AES-CMAC with no new primitive. A is the initiator, B the responder
-(the hosts decide which is which); `Na`, `Nb` are 16-byte nonces from each
-host's CSPRNG, carried over `0xF5` like the scalar:
+**The commitment.** A fingerprint computed from the shared secret and the two
+public keys alone is grindable: a man in the middle sees both real public keys
+before it has to send its own, so it can generate key pairs offline until the
+digits A will show equal the digits B will show, about 10^6 X25519 operations,
+seconds to a minute on a laptop, inside the 60 s window. `0xF5` pairing
+therefore uses the shape Bluetooth LE Secure Connections numeric comparison
+uses, built from AES-CMAC with no new primitive. A is the initiator, B the
+responder (the hosts decide which is which); `Na`, `Nb` are 16-byte nonces
+from each host's CSPRNG, carried over `0xF5` like the scalar:
 
 ```
 1. keys cross        PKa, PKb. EXCHANGE computes and holds the DH result;
@@ -1449,11 +1356,11 @@ digits. `radiant/tests/src/test_sec_pair.c` keeps a nonce a laptop found in
 31 s that *would* have made A show B's digits had M been free to choose it
 after seeing Na, and asserts A refuses it.
 
-*Amended after review the same day: the bound is per attempt, not per
-window.* A rational MITM never reveals a wrong Nb, which would produce the
-distinct `RADIANT_PAIR_COMMIT_MISMATCH` refusal; it withholds Nb, A's window
-times out silently, and the user tries again. So four rules belong to the
-hosts, and the node cannot enforce any of them:
+**The bound is per attempt, not per window.** A rational MITM never reveals a
+wrong Nb, which would produce the distinct `RADIANT_PAIR_COMMIT_MISMATCH`
+refusal; it withholds Nb, A's window times out silently, and the user tries
+again. So four rules belong to the hosts, and the node cannot enforce any of
+them:
 
 - **An abort or timeout at one end while the other shows digits is a failed
   pairing.** It is never a cue to retry until the digits agree; every retry is
@@ -1465,10 +1372,9 @@ hosts, and the node cannot enforce any of them:
   protocol is closing the channel and, after `EVENT_CHANNEL_CLOSED`, sending
   `MESG_UNASSIGN_CHANNEL` (`0x41`) and checking it answered `NO_ERROR`. An
   unassign sent before the close completes is refused, and the key stays live.
-  A successful unassign also ends an unfinished exchange on that channel
-  (review 2026-11-21), so a completion that arrives after the number is
-  reused is refused rather than keying the new sensor, and a fresh `ENTER`
-  can start at once.
+  A successful unassign also ends an unfinished exchange on that channel, so a
+  completion that arrives after the number is reused is refused rather than
+  keying the new sensor, and a fresh `ENTER` can start at once.
 - **A's host sends Na only after `PEER_COMMIT` has answered.** The node holds
   Cb from then on, but it never sees Na leave, so it cannot stop A's host
   revealing Na before the commitment is in place.
@@ -1483,44 +1389,39 @@ exchange so that a responder cannot be made to take a second Na.
 The cost on the node is three AES-CMACs over at most eight blocks (about
 12 µs a block in software) and no extra X25519; the host pays one more round
 trip. The host sequence, byte by byte, is in `docs/ant-serial-protocol.md`
-under the pairing sub-commands. There is no `0xF5` sub-command that installs a
-key without the commit/reveal, so the old path is not available as a
-downgrade.
+under the pairing sub-commands. No `0xF5` sub-command installs a key without
+the commit/reveal, so there is no downgrade path.
 
-**Amended 2026-08-11 — the deferral above is closed by
-`docs/decisions.md#adr-0009`.** A battery strap has no host,
-so "the host has a real CSPRNG" stops being an answer the moment the node this
-whole compat layer exists to build is the node in question. The replacement is
-not a weak on-node PRNG: it is a **deterministic** scalar
+**A hostless node pairs without a host** (`docs/decisions.md#adr-0009`). A
+battery strap has no host, so "the host has a real CSPRNG" is not an answer
+for the node the compat layer exists to build. Its scalar is not a weak
+on-node PRNG either: it is a **deterministic**
 `KDF(K_dev, "pair" || pair_counter)` over a persisted monotonic counter, with
 the counter advanced **before** the public key is transmitted, and an optional
 PSA/CRACEN entropy backend behind a `caps` bit for parts that already link
-`nrf_security`. The same counter is the hostless node's epoch source, which is
-the other half of the same hole. Read ADR 0009 before re-arguing either.
+`nrf_security`. The same node's boot counter is its epoch source where it has
+no clock (section 3.5), which is the other half of the same hole.
 
-**Amended 2026-08-11 — and the amendment above creates a limit rather than
-removing one, which section 11.7's over-air enrolment now makes concrete.** A
-hostless node can pair. It still has **no screen**, and the first bullet above
-assumed one on both ends: "the usual short-fingerprint comparison" is a human
-reading six digits off *two* displays and checking they match.
+**A strap gives one side of the comparison and nothing on the other.** A
+hostless node can pair, but it has **no screen**, and the commitment above
+assumes a person reading six digits off *two* displays. The receiver can show
+its six digits; there is nothing at the sensor to compare them against. That is
+not a gap a cleverer protocol closes later: the number has to be displayed
+somewhere a person can read it, and the device has no somewhere.
 
-**And over-air enrolment has no commitment either** (amended 2026-11-13). The
-six-frame set of section 11.7.1 is one key each way with no room for the nonce
-round trip, so `radiant_profile_enrol.c` calls `radiant_sec_pair_peer_uncommitted()`,
-a separately named function that `0xF5` cannot reach. It is unauthenticated
+**And over-air enrolment has no commitment either.** The six-frame set of
+section 11.7.1 is one key each way with no room for the nonce round trip, so
+`radiant_profile_enrol.c` calls `radiant_sec_pair_peer_uncommitted()`, a
+separately named function that `0xF5` cannot reach. It is unauthenticated
 Diffie-Hellman, and its fingerprint (both nonces zero, the keys ordered by
 value) is a function of the two public keys only, so it is **grindable** by a
-MITM exactly as the old `0xF5` one was, on top of being one-sided. Read it as a
-check that two honest ends agree, not as a MITM defence. What a MITM wins this
-way is a copy of the group root (section 11.7: the exchange delivers the
-existing root rather than replacing it), not the existing receivers' place.
+MITM exactly as a fingerprint without a commitment is, on top of being
+one-sided. Read it as a check that two honest ends agree, not as a MITM
+defence. What a MITM wins this way is a copy of the group root (section 11.7:
+the exchange delivers the existing root rather than replacing it), not the
+existing receivers' place.
 
-**A strap gives one side of that comparison and nothing on the other.** The
-receiver can show its six digits; there is nothing at the sensor for the user to
-compare them against. That is not a gap to be closed later by a cleverer
-protocol — the number has to be displayed somewhere a person can read it, and
-the device has no somewhere. What remains is a set of mitigations, and they are
-named as mitigations:
+What remains is a set of mitigations, and they are named as mitigations:
 
 - the window is **bounded** — `RADIANT_SEC_PAIR_TIMEOUT_DEFAULT_S`, 60 s;
 - **one pairing per window**, so the window closes on the first answer rather
@@ -1532,26 +1433,20 @@ named as mitigations:
   `src/profiles/radiant_profile_enrol.c` does not touch the radio; it is named so its
   absence from the module is a decision.
 
-**And the recommendation is unchanged.** The pairing section of
+**The recommendation stands.** The pairing section of
 `radiant/include/radiant/radiant_sec.h` — the block headed "PAIRING
-HAPPENS IN THE CLEAR", immediately above `radiant_sec_pair_enter()` — already
-says out-of-band pairing "remains the recommended path for anything that
-matters: no protocol, no attack surface during pairing at all, and no
-dependence on the user actually looking". `enrol = closed` is that posture as a
-setting, a printed key or a QR code genuinely defeats the attack rather than
-mitigating it, and **none of this is weakened by the fact that over-air
-enrolment now exists.** It exists because a sealed strap otherwise has no path
-at all, which is a different claim.
-
-*(That block used to be cited by line number, `radiant_sec.h:230-236`. It has
-moved — line 230 is now `RADIANT_SEC_X25519_BYTES` — so it is cited by its
-heading here. A line-number citation into a file that grows is a citation with a
-shelf life.)*
-
+HAPPENS IN THE CLEAR", immediately above `radiant_sec_pair_enter()` — says
+out-of-band pairing "remains the recommended path for anything that matters:
+no protocol, no attack surface during pairing at all, and no dependence on the
+user actually looking". `enrol = closed` is that posture as a setting, a
+printed key or a QR code genuinely defeats the attack rather than mitigating
+it, and **none of this is weakened by the fact that over-air enrolment
+exists.** It exists because a sealed strap otherwise has no path at all, which
+is a different claim.
 ### 7.5 What a spread MAC costs, in numbers
 
 Both of these are properties of the construction, not of the implementation, and
-both are stated as numbers because the first draft stated neither.
+both are stated as numbers.
 
 **Detection latency and loss amplification.** W packets of forged data are
 accepted before the window's tag fails, and one lost packet makes its whole
@@ -1566,8 +1461,7 @@ window unverifiable:
 The latency is a range and not a single number because the tag lags one window
 (section 3.2): a forgery in window *k* is detected when window *k+1* completes,
 which is W packet periods after the last packet of *k* and 2W-1 after the
-first. (An earlier version of this table said W+1 to 2W, one period too many at
-both ends; window *k+1*'s last packet is counter *kW+2W-1*.) The same range is
+first: window *k+1*'s last packet is counter *kW+2W-1*. The same range is
 the drop policy's added delivery latency, and the delay before a `0xF8`
 window-verdict event (section 9) can follow the packets it judges.
 
@@ -1584,12 +1478,10 @@ channel periods of the receiver's guess budget (section 3.2), which allows at
 most one failure per W periods after one spare, on every kind of channel. A
 W=2 window at 4 Hz lasts 0.5 s, so the expected time to one verified forged
 data window is 2^16 x 0.5 s, roughly **9.1 hours** (about 4.5 hours at 8 Hz),
-less one window for the spare. An earlier version said 2.3 hours, which
-counted one attempt per packet at 8 Hz. And until the budget existed the 9.1
-hours held only where the receiver heard one frame per slot: a keyed
-background scan hears every frame on the air and judged a reopened or chained
-window as often as an injector sent one, about 131,000 frames per expected
-forgery at W=2 (security review 2026-11-22). At W=4 the chance is 2^-32, and
+less one window for the spare. The budget is what makes this hold on a keyed
+background scan, which hears every frame on the air: without it a scan would
+judge a reopened or chained window as often as an injector sent one, about
+131,000 frames per expected forgery at W=2. At W=4 the chance is 2^-32, and
 at W=8 it is 2^-64.
 
 This is accepted under the casual-snooping bar, **for sensor data and not for
@@ -1608,10 +1500,9 @@ reboot, which a volatile high-water mark cannot — and the *normal* case is a
 receiver joining mid-stream, which a high-water mark handles by accepting a full
 epoch of replay. The slack is the fixed 128 periods around the phase the host
 supplied; it does not widen for the host's error. That phase may put the anchor
-before the receiver's boot (section 3.1). Until 2026-11-17 the anchor was
-clamped to boot there, so a receiver whose uptime was shorter than the epoch's
-age accepted recordings about that difference old, and refused the current
-windows.
+before the receiver's boot (section 3.1), and it is not clamped to boot:
+clamped, a receiver whose uptime was shorter than the epoch's age would accept
+recordings about that difference old and refuse the current windows.
 
 Inside a session there is a second check alongside it, the **verified-window
 floor**. Every VERIFIED verdict raises a per-channel floor to the end of the
@@ -1623,13 +1514,12 @@ epoch. Only a verdict raises the floor. A floor that unverified packets could
 raise would let one forged `expected + 127` packet blind the receiver for 32 s.
 The floor is cleared only where the counter's meaning changes: a new epoch
 (`0xF3`, which a new root on `0xF2` also requires, or a wrap) or a new device
-number (a `try_devnum` trial). A `0xF1` does not clear it (review 2026-11-17,
-item 4). An identical `0xF1`, such as a host's retry of one it never saw
-answered, changes nothing at all: the windows in flight, the floor and the
-sender's tag in progress are kept. Until this fix it cleared the floor, so a window verified just before the
-retry could be replayed inside the slack and verify, and under the drop policy
-be delivered, a second time; and on a master the window in progress went out
-without its tag. A `0xF1` that changes the switches, W or the page range still
+number (a `try_devnum` trial). A `0xF1` does not clear it. An identical `0xF1`, such as a host's retry of one
+it never saw answered, changes nothing at all: the windows in flight, the floor
+and the sender's tag in progress are kept. Clearing the floor there would let a
+window verified just before the retry be replayed inside the slack and verify,
+and under the drop policy be delivered, a second time, and on a master the
+window in progress would go out without its tag. A `0xF1` that changes the switches, W or the page range still
 throws away the windows in flight and restarts the sender's tag, because their
 boundaries or their coverage move, but keeps the floor: it is a counter value,
 and a counter already verified under the old W is no less a replay under the
@@ -1780,15 +1670,11 @@ core at 128 MHz, printed by `radiant/tests/src/test_sec_x25519.c`. A
 pairing needs two — one to produce the local public key, one for the shared
 secret — so roughly **0.75 s of computation per pairing**.
 
-This paragraph previously said "roughly 4 ms on a Cortex-M4", which was wrong by
-about two orders of magnitude and is worth leaving a note about rather than
-quietly fixing. 4 ms is what an *optimised* X25519 costs. What is implemented
-here is deliberately not that: 16-bit limbs and schoolbook multiplication,
-chosen because it can be read and checked in an afternoon, in a file whose whole
-purpose is to be displaceable by a hardware PKA the day the cost matters. The
-number was a plausible figure for the algorithm rather than a measurement of the
-code, which is exactly the kind of claim that survives review because it sounds
-right.
+That is about two orders of magnitude more than an *optimised* X25519 (about
+4 ms on a Cortex-M4), on purpose: the implementation uses 16-bit limbs and
+schoolbook multiplication, chosen because it can be read and checked in an
+afternoon, in a file whose whole purpose is to be displaceable by a hardware
+PKA the day the cost matters.
 
 It does not matter here, and that is why the simple implementation is the right
 one: a pairing happens once, initiated by a human who is already holding two
@@ -1808,12 +1694,11 @@ lifecycle, the path that already had one scalar-reuse bug. On a slower core
 
 **Stack and workspace.** The ladder's seven field elements (896 B) live in one
 static workspace in `radiant_x25519.c`, not on the caller's stack, and the step
-reuses `x2, z2, x3, z3` as they die instead of keeping ten temporaries. Until the
-2026-11-17 security review (item 1) they were all locals: a 2,248 B frame, run
-by 0xF5 on the dongle's 2,048 B serial bridge thread, which overran it by about
-800 B. Every test passed, because every test ran on a 4 KB ztest stack, and on
-nRF52840 a frame that size steps over the 32 B MPU guard rather than tripping
-it. The curve's frame is now 72 B and the deepest pairing chain is
+reuses `x2, z2, x3, z3` as they die instead of keeping ten temporaries. As
+locals they would make a 2,248 B frame, which overruns the dongle's 2,048 B
+serial bridge thread by about 800 B, invisibly: a 4 KB ztest stack hides it,
+and on nRF52840 a frame that size steps over the 32 B MPU guard rather than
+tripping it. The curve's frame is 72 B and the deepest pairing chain is
 `PEER_NONCE`'s key install (544 B on nRF52840 at `-Os`, 760 B from the bridge
 thread's entry with an exception frame). The price is 896 B of RAM in pairing
 builds only, and `radiant_sec_x25519()` is not re-entrant: it asserts
@@ -1827,16 +1712,14 @@ runs a whole exchange on a thread of the bridge's size.
 **Constant time, and what actually holds it.** The ladder runs the same field
 operations for every scalar bit, and the multiply has no data-dependent branch
 or table lookup. The one secret-dependent step is the conditional swap,
-`fe_cswap()`, called once per bit. Until the 2026-11-20 security review (item 1)
-this file claimed it was constant time because it was written as a masked XOR.
-That claim was false on the production compiler: every caller passes 0 or 1,
-GCC 14.3 (Zephyr SDK 1.0.1) carries that range into the function, and at `-Os`
-and `-O2`, for Cortex-M4 and M33, it turned the mask back into
-`cmp ip,#0 / beq` inside the limb loop, a branch on the scalar. GCC 12.2
-(SDK 0.17.0) happened not to, which is why no earlier check caught it. C
-semantics do not promise constant time, so they cannot hold the claim.
+`fe_cswap()`, called once per bit. Written as a masked XOR alone it is not
+constant time on the production compiler: every caller passes 0 or 1, GCC 14.3
+(Zephyr SDK 1.0.1) carries that range into the function, and at `-Os` and
+`-O2`, for Cortex-M4 and M33, it turns the mask back into `cmp ip,#0 / beq`
+inside the limb loop, a branch on the scalar. (GCC 12.2, SDK 0.17.0, does not.)
+C semantics do not promise constant time, so they cannot hold the claim.
 
-What holds the swap now is two things together. First, a value barrier: the
+What holds the swap is two things together. First, a value barrier: the
 mask passes through an empty `asm` the compiler must treat as producing an
 unknown value, so no range is left to turn into a select. Second, a checked
 disassembly: `scripts/check_x25519_ct.py` disassembles every `fe_cswap` symbol
@@ -1882,7 +1765,7 @@ directly. It does not prove the loop's trip count is fixed. Everything else
 rests on review of straight-line code: the field arithmetic, memory access
 outside the swap, the trip count and multiplier timing. The claim covers
 Cortex-M4 and M33 only: their `umull` is fixed-time, while Cortex-M3's exits
-early on small operands. Exposure while it was false was small: no released image enables
+early on small operands. No released image enables
 `CONFIG_RADIANT_SEC_PAIRING_X25519`, and each scalar is used for one exchange.
 Power and EM analysis are still not claimed.
 
@@ -1996,7 +1879,7 @@ normal and accepted: the anchor then lies before its boot (section 3.1).
   it would go on the air under the new number with keys derived for the old,
   and the host could believe (root, old number) free for another channel.
   Unassign to re-number. A receiver's `0x51` is not refused: re-wildcarding a
-  keyed receiver keeps its key on purpose (review 2026-11-22).
+  keyed receiver keeps its key on purpose.
 - **The channel period must be set before the epoch.** The period is what turns
   `us_into_epoch` into a slot index. A host-supplied period that disagreed
   with the channel's would desynchronise the counter in a way that looks exactly
@@ -2006,17 +1889,14 @@ normal and accepted: the anchor then lies before its boot (section 3.1).
   `0x43` says the host chose it. Once an epoch is set, a `0x43` that changes the
   period is refused too, since the slot counter keeps the rate `0xF3` read; the
   same period again is accepted. A `0xF2` with a different root (which ends the
-  epoch) or an unassign lifts it. Until review 2026-11-22 neither half was
-  enforced: an unset period bound the default, and a later `0x43` left the
-  counter running at the old rate.
+  epoch) or an unassign lifts it.
 - **A master's transfer must finish before its key or policy changes.** `0xF2`,
   and a `0xF1` that changes the switches, W or the page range, are refused on a
   master with host acknowledged data or a burst in flight, or one answering a
   slave's burst. That data was accepted under the old policy and would go out
   under the new one's name. Nothing is changed, and the host retries once the
   transfer completes. An identical `0xF1`, and any `0xF1` or `0xF2` to a slave,
-  is not refused (section 3.2, "Non-broadcast traffic"; review 2026-11-14 item
-  4 and review 2026-11-17 item 2).
+  is not refused (section 3.2, "Non-broadcast traffic").
 
 `RADIANT_WIRE_CHANNEL_IN_WRONG_STATE` rather than `RADIANT_WIRE_INVALID_PARAMETER_PROVIDED` is
 the useful distinction: the parameter is correct and arrived early, and a host
@@ -2065,38 +1945,24 @@ ignore one error learns to ignore them all.
 off by default, because a stock ANT stick answers `INVALID_MESSAGE` to all four
 and that noise is not informative.
 
-### These were `0xE0`-`0xE4`, and the reason they moved is the useful part
+### Why not `0xE0`-`0xE4`
 
-The first allocation was `0xE0`-`0xE4`. It was wrong: **sdk-ant defines
-`MESG_EXT_ID_0` … `MESG_EXT_ID_4` as exactly `0xE0`-`0xE4`**, an
-extended-message-id block selected by `MSG_EXT_ID_MASK` (`0xE0`) and reserved
-for ANT response and request messages that carry extended message IDs. That is
-a head-on collision with the protocol this project claims compatibility with.
-Nobody should re-propose that range.
+**sdk-ant defines `MESG_EXT_ID_0` … `MESG_EXT_ID_4` as exactly `0xE0`-`0xE4`**,
+an extended-message-id block selected by `MSG_EXT_ID_MASK` (`0xE0`) and
+reserved for ANT response and request messages that carry extended message
+IDs. That range collides with the protocol this project claims compatibility
+with, and nobody should propose it again. In the region above `0xC8` sdk-ant
+uses that block and `MESG_DEBUG_ID` at `0xF0`, and nothing in `0xF1`-`0xFA`;
+hence this allocation, one clear of `0xF0`.
 
-The argument that produced it was:
+**An ID reservation is a claim about the protocol, so only witnesses that speak
+for the protocol count.** The bridge's dispatch, the IDs `tools/` defines and
+the capabilities reply are accurate readings of three partial witnesses, and
+none of them is ANT: the in-repo checks are necessary and never sufficient.
+The [spec history](evidence/security/spec-history.md#9-host-side-the-message-ids)
+records the first allocation and the argument that produced it.
 
-> No message ID at or above `0xC0` appears in the dispatch in
-> `apps/common/ant_serial_bridge.c`, in any ID defined in `tools/`, or in the
-> capabilities reply the dongle emits.
-
-**Every one of those checks was correct, and the conclusion was still wrong,
-because this repository is not the whole protocol.** The bridge implements the
-messages a host actually sends; `tools/` defines the ones our own tools use;
-the capabilities reply carries no ID space at all. Three accurate readings of
-three partial witnesses do not add up to a statement about ANT. The lesson
-generalises past this one allocation: an ID reservation is a claim about the
-protocol, so the only witnesses that count are ones that speak for the
-protocol — and the repo is not one of them. The list of in-repo checks is
-necessary and never sufficient.
-
-What settled it was a witness the first allocation could not consult: the one
-agent permitted to read sdk-ant. In the region above `0xC8` sdk-ant uses the
-extended-ID block `0xE0`-`0xE4` and `MESG_DEBUG_ID` at `0xF0`, and nothing in
-`0xF1`-`0xFA`. Hence this allocation, one clear of `0xF0`.
-
-Two properties of the old argument survive the move and are still worth
-stating:
+Two further properties of the allocation:
 
 - `0xF1`-`0xF5` is not confusable with the SYNC byte `0xA4` or its
   bidirectional variant `0xA5` by a resynchronising parser.
@@ -2107,15 +1973,13 @@ stating:
   epoch, the expected slot index and the armed state it set read back through
   `0xF4`; the exact phase and the real-time flag are not retained after the
   firmware validates them, so a readback would need new state for no known
-  consumer (review 2026-11-21).
+  consumer.
 
-**Lib config `0xE0` is a different namespace and has not moved.** The
+**Lib config `0xE0` is a different namespace.** The
 `RADIANT_WIRE_LIB_CONFIG_ALL_EXT_FIELDS` setting — channel ID + RSSI + RX timestamp — is
-a payload byte of message `0x6E`, not a message ID, and it is unaffected by any
-of the above. The RadiANT message IDs no longer share a byte with it, but the
-reason they never conflicted was that the two namespaces are unrelated, not
-that the numbers differ.
-
+a payload byte of message `0x6E`, not a message ID. The RadiANT message IDs do
+not share a byte with it, but the reason they could never conflict is that the
+two namespaces are unrelated, not that the numbers differ.
 ---
 
 ## 10. What is deliberately not being built
