@@ -93,12 +93,21 @@ bool BridgeStorageManager::Init()
 		}
 	}
 
+	/* RadiANT: check the store's version; nothing is converted. */
+	if (!CheckStoreVersion()) {
+		return false;
+	}
+
 #if defined(CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE) && CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE >= 0
 	/* RadiANT: bench_ep_hw.conf only (TODO.md, Matter endpoint ids check 3).
 	 * Overwrites the high-water mark before BridgeManager reads it: 0 writes
 	 * one byte (a malformed mark, which must read as Unreadable), any other
 	 * value writes that value as a valid mark. Every boot, so the image is the
-	 * fault. The release check refuses the symbol in a shipping row. */
+	 * fault. The release check refuses the symbol in a shipping row.
+	 * After CheckStoreVersion(): before it, on an empty store, the poke would
+	 * be the br/ key that makes the store read as damaged (StoreStartup), and
+	 * a refused store is left untouched, poke included. BridgeManager reads
+	 * the mark only after Init() returns, so the poke still comes first. */
 	{
 		const uint16_t poke = CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE;
 		uint8_t buffer[RadiantMatter::EndpointHighWater::kSize] = { 0 };
@@ -115,8 +124,7 @@ bool BridgeStorageManager::Init()
 	}
 #endif
 
-	/* RadiANT: check the store's version; nothing is converted. */
-	return CheckStoreVersion();
+	return true;
 }
 
 void BridgeStorageManager::MarkFactoryResetPending()
@@ -177,14 +185,14 @@ bool BridgeStorageManager::CheckStoreVersion()
 		return true;
 	}
 	case Action::RefuseUnsupported:
-		LOG_ERR("Matter bridge store is version %u, this build reads only %u: bridge not started, store left "
-			"untouched (a Matter factory reset clears it)",
+		LOG_ERR("Matter bridge store is version %u, this build reads only %u: bridged endpoints off, store "
+			"left untouched (clear it: Matter factory reset, or hold sw0 for the full wipe)",
 			value, kCurrentVersion);
 		return false;
 	case Action::RefuseUnreadable:
 	default:
-		LOG_ERR("Matter bridge store version %s: bridge not started, store left untouched (a Matter factory "
-			"reset clears it)",
+		LOG_ERR("Matter bridge store version %s: bridged endpoints off, store left untouched (clear it: "
+			"Matter factory reset, or hold sw0 for the full wipe)",
 			version == Version::Absent ? "missing beside stored data" :
 			version == Version::Malformed ? "malformed" : "unreadable");
 		return false;
@@ -384,7 +392,8 @@ RadiantMatter::EndpointHighWater::MarkLoad BridgeStorageManager::LoadEndpointHig
 	 * empty-value marker, so a failed load asks HasEntry() whether the key
 	 * is there. That separates a key that is present but unreadable from a
 	 * missing one, and nothing more: HasEntry() iterates the same backend,
-	 * and Zephyr's NVS settings loader deletes an entry it cannot read
+	 * and Zephyr's ZMS settings loader (settings_zms.c, settings_zms_load())
+	 * deletes an entry whose name or value it cannot read
 	 * without reporting it, so a fault that HIDES the key reads as missing
 	 * here too (security review 2026-11-22). The format marker below is what
 	 * tells that loss from a store written before the key. */

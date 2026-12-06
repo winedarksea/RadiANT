@@ -554,7 +554,7 @@ struct Bridge {
 		}
 	}
 
-	/* The NVS settings loader's answer to an entry that fails to read: it
+	/* The ZMS settings loader's answer to an entry that fails to read: it
 	 * deletes the setting and never reports it, so it is simply gone. */
 	void HideHw()
 	{
@@ -990,7 +990,7 @@ ZTEST(matter_storage, test_endpoint_hw_malformed_mark_defers_until_repaired)
 /* ---- a hidden mark: the format marker (security review 2026-11-22) ----- */
 
 /* The review's case again, with the fault Zephyr really produces: the mark is
- * not unreadable but GONE (the NVS loader deleted it). Without the marker this
+ * not unreadable but GONE (the ZMS loader deleted it). Without the marker this
  * is a legacy store and max(restored) + 1 hands out the unbound top id. */
 ZTEST(matter_storage, test_endpoint_hw_hidden_mark_on_a_marked_store_does_not_reuse)
 {
