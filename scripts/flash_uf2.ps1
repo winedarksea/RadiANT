@@ -37,6 +37,21 @@
     How long the volume may stay mounted after the copy before the flash is
     declared failed.
 
+.NOTES
+    Paths never reach cmd's command line. cmd.exe is started with a constant
+    command that names the source and target only as %RADIANT_UF2_SRC% and
+    %RADIANT_UF2_DST%, set in its environment: cmd expands those in one pass
+    before it tokenizes, inside quotes, so a file or folder name holding
+    & | < > ^ ( ) % or ! stays data. tools\test_flash_windows.py checks this
+    with hostile names.
+
+    TEST ONLY: with $env:UF2_VOLUME set to a directory, that directory stands
+    in for the bootloader volume (the same variable flash_uf2.sh reads). It
+    counts as mounted while it holds INFO_UF2.TXT, and -VolumeLabel is
+    ignored. Leave it unset for a real flash.
+
+    ASCII only: Windows PowerShell 5.1 reads .ps1 as ANSI without a BOM.
+
 .EXAMPLE
     .\scripts\flash_uf2.ps1
     .\scripts\flash_uf2.ps1 -Uf2Path build\stage2\zephyr\zephyr.uf2 -TimeoutSeconds 30
@@ -67,15 +82,53 @@ if (-not $Uf2Path) {
     Write-Host "Using newest image: $Uf2Path"
 }
 
-if (-not (Test-Path $Uf2Path)) {
+# -LiteralPath throughout: without it [ and ] in a real file name are
+# wildcards and the file looks missing.
+if (-not (Test-Path -LiteralPath $Uf2Path -PathType Leaf)) {
     throw "No UF2 image at $Uf2Path. Build first (see README.md)."
 }
-$Uf2Path = (Resolve-Path $Uf2Path).Path
+$Uf2Path = (Resolve-Path -LiteralPath $Uf2Path).ProviderPath
 
+# The mounted volume's root (E:\), or nothing. See the test seam in .NOTES.
 function Get-BootVolume {
     param([string]$Label)
+    if ($env:UF2_VOLUME) {
+        if (Test-Path -LiteralPath (Join-Path $env:UF2_VOLUME 'INFO_UF2.TXT') -PathType Leaf) {
+            return $env:UF2_VOLUME
+        }
+        return
+    }
     Get-Volume -FileSystemLabel $Label -ErrorAction SilentlyContinue |
-        Where-Object { $_.DriveLetter }
+        Where-Object { $_.DriveLetter } |
+        Select-Object -First 1 |
+        ForEach-Object { "$($_.DriveLetter):\" }
+}
+
+# cmd's `copy /b` with both paths passed through the environment, never on
+# its command line: see .NOTES. The command string is a constant. cmd.exe is
+# named by its System32 path rather than $env:ComSpec, which the caller's
+# environment controls; /d skips AutoRun, /v:off keeps ! literal, /s makes the
+# outer quotes the only ones stripped.
+function Invoke-CmdCopy {
+    param([string]$Source, [string]$Destination)
+    foreach ($p in @($Source, $Destination)) {
+        # NTFS and FAT cannot hold a double quote in a name, so this never
+        # fires on a real path; it keeps the "value stays inside the quotes"
+        # invariant from resting on the file system alone.
+        if ($p.Contains('"')) {
+            throw "Refusing a path containing a double quote: $p"
+        }
+    }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = Join-Path $env:SystemRoot 'System32\cmd.exe'
+    $psi.Arguments = '/d /v:off /s /c "copy /b "%RADIANT_UF2_SRC%" "%RADIANT_UF2_DST%" >nul"'
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.EnvironmentVariables['RADIANT_UF2_SRC'] = $Source
+    $psi.EnvironmentVariables['RADIANT_UF2_DST'] = $Destination
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $proc.WaitForExit()
+    $proc.ExitCode
 }
 
 $volume = Get-BootVolume -Label $VolumeLabel
@@ -96,14 +149,14 @@ If it never appears, try a different USB cable - some are charge-only.
 "@
 }
 
-$target = "$($volume.DriveLetter):\$(Split-Path $Uf2Path -Leaf)"
-$sizeKb = [math]::Round((Get-Item $Uf2Path).Length / 1KB, 1)
+$target = Join-Path $volume (Split-Path $Uf2Path -Leaf)
+$sizeKb = [math]::Round((Get-Item -LiteralPath $Uf2Path).Length / 1KB, 1)
 Write-Host "Copying $Uf2Path ($sizeKb KB) to $target"
 
 # cmd's binary copy, not Copy-Item: see the copy trap in the help text. Its
 # exit code is not trusted either way (the volume can vanish mid-write); the
 # unmount below is the check.
-& cmd /c copy /b $Uf2Path $target | Out-Null
+$null = Invoke-CmdCopy -Source $Uf2Path -Destination $target
 
 $deadline = (Get-Date).AddSeconds($EjectSeconds)
 while ((Get-BootVolume -Label $VolumeLabel) -and (Get-Date) -lt $deadline) {
