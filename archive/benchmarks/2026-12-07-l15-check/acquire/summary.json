@@ -1,0 +1,649 @@
+{
+  "rig": "2026-12-07-l15-check",
+  "reference": "Garmin",
+  "generated": "2026-12-07T17:12:17.087596+00:00",
+  "meta": {
+    "commit": "b7462e72 (before); wip/master-slot (after, see README)",
+    "date": "2026-12-07",
+    "setup": "Same transmitter, same window, fixed placement; all boards ~10 cm apart"
+  },
+  "devices": {
+    "Garmin": {
+      "stack": "reference",
+      "part": null,
+      "address": "usb:006",
+      "usb": true,
+      "receive": true,
+      "transmit": false
+    },
+    "ProMicro": {
+      "stack": "radiant",
+      "part": "nrf52840",
+      "address": "usb:EE6986854FD72803",
+      "usb": true,
+      "receive": true,
+      "transmit": false
+    },
+    "Dongle": {
+      "stack": "radiant",
+      "part": "nrf52840",
+      "address": "usb:3D55F77818BE772A",
+      "usb": true,
+      "receive": true,
+      "transmit": false
+    },
+    "5340": {
+      "stack": "radiant",
+      "part": "nrf5340net",
+      "address": "port:COM5",
+      "usb": false,
+      "receive": true,
+      "transmit": true
+    },
+    "54L15": {
+      "stack": "radiant",
+      "part": "nrf54l15",
+      "address": "port:COM10",
+      "usb": false,
+      "receive": true,
+      "transmit": true
+    }
+  },
+  "identity": {
+    "Garmin": {
+      "version": "AJK2.05RAF",
+      "channels": 8,
+      "networks": 8,
+      "pass": true,
+      "probe_rc": 0,
+      "features_rc": 0,
+      "reset_ok": true,
+      "stack": "reference",
+      "is_radiant": false
+    },
+    "ProMicro": {
+      "version": "RADIANT0.01B00",
+      "channels": 32,
+      "networks": 3,
+      "pass": true,
+      "probe_rc": 0,
+      "features_rc": 0,
+      "reset_ok": true,
+      "stack": "radiant",
+      "is_radiant": true
+    },
+    "Dongle": {
+      "version": "RADIANT0.01B00",
+      "channels": 32,
+      "networks": 3,
+      "pass": true,
+      "probe_rc": 0,
+      "features_rc": 0,
+      "reset_ok": true,
+      "stack": "radiant",
+      "is_radiant": true
+    },
+    "5340": {
+      "version": "RADIANT0.01B00",
+      "channels": 32,
+      "networks": 3,
+      "pass": true,
+      "probe_rc": 0,
+      "features_rc": 0,
+      "reset_ok": true,
+      "stack": "radiant",
+      "is_radiant": true
+    },
+    "54L15": {
+      "version": "RADIANT0.01B00",
+      "channels": 32,
+      "networks": 3,
+      "pass": true,
+      "probe_rc": 0,
+      "features_rc": 0,
+      "reset_ok": true,
+      "stack": "radiant",
+      "is_radiant": true
+    }
+  },
+  "rounds": [
+    {
+      "round": "C",
+      "transmitters": [
+        "5340",
+        "54L15"
+      ],
+      "receivers": [
+        "Garmin",
+        "ProMicro",
+        "Dongle"
+      ],
+      "metrics": {
+        "acquire": {
+          "Garmin": {
+            "n": 20,
+            "acquired": 20,
+            "misses": 0,
+            "median": 0.13300000000162981,
+            "q1": 0.09400000000277942,
+            "q3": 0.19099999999889405
+          },
+          "ProMicro": {
+            "n": 20,
+            "acquired": 20,
+            "misses": 0,
+            "median": 0.11750000000029104,
+            "q1": 0.10524999999688589,
+            "q3": 0.16049999999995634
+          },
+          "Dongle": {
+            "n": 20,
+            "acquired": 20,
+            "misses": 0,
+            "median": 0.125,
+            "q1": 0.09024999999746797,
+            "q3": 0.17100000000209548
+          }
+        }
+      },
+      "verdicts": [
+        {
+          "round": "C",
+          "metric": "acquire",
+          "receiver": "ProMicro",
+          "verdict": "Equal",
+          "detail": "median 0.12 s (IQR 0.11-0.16, 0 miss) vs reference 0.13 s (IQR 0.09-0.19, 0 miss)"
+        },
+        {
+          "round": "C",
+          "metric": "acquire",
+          "receiver": "Dongle",
+          "verdict": "Equal",
+          "detail": "median 0.12 s (IQR 0.09-0.17, 0 miss) vs reference 0.13 s (IQR 0.09-0.19, 0 miss)"
+        }
+      ],
+      "warnings": []
+    }
+  ],
+  "usb": null,
+  "verdicts": [
+    {
+      "round": "C",
+      "metric": "acquire",
+      "receiver": "ProMicro",
+      "verdict": "Equal",
+      "detail": "median 0.12 s (IQR 0.11-0.16, 0 miss) vs reference 0.13 s (IQR 0.09-0.19, 0 miss)"
+    },
+    {
+      "round": "C",
+      "metric": "acquire",
+      "receiver": "Dongle",
+      "verdict": "Equal",
+      "detail": "median 0.12 s (IQR 0.09-0.17, 0 miss) vs reference 0.13 s (IQR 0.09-0.19, 0 miss)"
+    }
+  ],
+  "tally": {
+    "Equal": 2
+  },
+  "rules": {
+    "loss": "Wilson 95 % CI on exact loss. Equal: RadiANT upper CI <= reference point + 0.5 pp. Better: RadiANT upper CI < reference lower CI. Worse: RadiANT lower CI > reference point + 0.5 pp.",
+    "acquire": "Median time to first packet over the cycles. Equal: <= reference median + 0.25 s. Better: lower median AND RadiANT Q3 < reference Q1. Worse: > reference median + 0.25 s.",
+    "ladder": "5 %-loss TX power. Equal: within 1 dB (the ab_gates repeatability limit). Better: more than 1 dB lower. Worse: more than 1 dB higher. Inconclusive if either dial check failed or either ladder never reached its knee.",
+    "acked": "Wilson 95 % CI on the acknowledged-transfer failure rate (sent - completed), the loss rule applied unchanged.",
+    "usb": "ant_bench round-trip latency. Equal: median <= reference median x 1.1. Better: lower median AND lower p99. Worse: median > reference median x 1.1.",
+    "ramp": "Loss with N sensors tracked at once, the loss rule applied per N. Where N exceeds the reference's channel count there is no reference figure: the receiver's own loss is shown and no verdict is given.",
+    "scan": "ant_scan_rate background scan, same window. Better: sightings/s of the round's own transmitters > reference x 1.1 AND at least as many of them heard on every open. Worse: sightings/s < reference / 1.1 OR fewer heard on every open. Equal otherwise. Devices that are not the round's transmitters are shown, never judged."
+  },
+  "loss_vs_count": {},
+  "scan": null,
+  "caveats": [
+    "Every figure is for this fixed placement: antenna and position are part of each result until a swap round separates them.",
+    "The DKs transmit from ant_sim.py (EVENT_TX-paced host masters), not from a sensor's own firmware.",
+    "Check run, not a full comparison: one window per step.",
+    "All boards sit ~10 cm from each other, much closer than 12-06 (25-50 cm), so absolute loss is not comparable with 12-06.",
+    "The nRF5340 network core transmits at 0 dBm at most (no positive TXPOWER setting in silicon), up to 8 dB below the other parts - its rounds sit lower on the link budget.",
+    "5340, 54L15 attach over UART, not USB: excluded from the usb phase, and their receive path includes a UART rather than the USB stack a real dongle has.",
+    "RSSI is not comparable across chip families (each reports on its own calibration); it is shown, never judged."
+  ],
+  "records": [
+    {
+      "phase": "identity",
+      "round": "-",
+      "rep": 0,
+      "results": {
+        "Garmin": {
+          "version": "AJK2.05RAF",
+          "channels": 8,
+          "networks": 8,
+          "pass": true,
+          "probe_rc": 0,
+          "features_rc": 0,
+          "reset_ok": true,
+          "stack": "reference",
+          "is_radiant": false
+        },
+        "ProMicro": {
+          "version": "RADIANT0.01B00",
+          "channels": 32,
+          "networks": 3,
+          "pass": true,
+          "probe_rc": 0,
+          "features_rc": 0,
+          "reset_ok": true,
+          "stack": "radiant",
+          "is_radiant": true
+        },
+        "Dongle": {
+          "version": "RADIANT0.01B00",
+          "channels": 32,
+          "networks": 3,
+          "pass": true,
+          "probe_rc": 0,
+          "features_rc": 0,
+          "reset_ok": true,
+          "stack": "radiant",
+          "is_radiant": true
+        },
+        "5340": {
+          "version": "RADIANT0.01B00",
+          "channels": 32,
+          "networks": 3,
+          "pass": true,
+          "probe_rc": 0,
+          "features_rc": 0,
+          "reset_ok": true,
+          "stack": "radiant",
+          "is_radiant": true
+        },
+        "54L15": {
+          "version": "RADIANT0.01B00",
+          "channels": 32,
+          "networks": 3,
+          "pass": true,
+          "probe_rc": 0,
+          "features_rc": 0,
+          "reset_ok": true,
+          "stack": "radiant",
+          "is_radiant": true
+        }
+      },
+      "warnings": [],
+      "commands": [
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--serial",
+          "006"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_features.py",
+          "--serial",
+          "006"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--serial",
+          "006"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--serial",
+          "EE6986854FD72803"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_features.py",
+          "--serial",
+          "EE6986854FD72803"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--serial",
+          "EE6986854FD72803"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--serial",
+          "3D55F77818BE772A"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_features.py",
+          "--serial",
+          "3D55F77818BE772A"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--serial",
+          "3D55F77818BE772A"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--port",
+          "COM5",
+          "--baud",
+          "115200"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_features.py",
+          "--port",
+          "COM5",
+          "--baud",
+          "115200"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--port",
+          "COM5",
+          "--baud",
+          "115200"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--port",
+          "COM10",
+          "--baud",
+          "115200"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_features.py",
+          "--port",
+          "COM10",
+          "--baud",
+          "115200"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--port",
+          "COM10",
+          "--baud",
+          "115200"
+        ]
+      ]
+    },
+    {
+      "phase": "acquire",
+      "round": "C",
+      "rep": 1,
+      "seconds": 10.0,
+      "device_numbers": [
+        53220
+      ],
+      "transmitters": {
+        "5340": {
+          "rc": 0,
+          "log": "C_acquire_1_sim_5340.log",
+          "fallbacks": 0,
+          "device_numbers": [
+            53220,
+            53221
+          ],
+          "paced": true,
+          "channels": [
+            {
+              "channel": 0,
+              "device_number": 53220,
+              "messages": 1556,
+              "expected": 1562,
+              "events": 1556,
+              "collisions": 6,
+              "sent_pct": 99.61587708066581
+            },
+            {
+              "channel": 1,
+              "device_number": 53221,
+              "messages": 1579,
+              "expected": 1584,
+              "events": 1579,
+              "collisions": 4,
+              "sent_pct": 99.68434343434343
+            }
+          ],
+          "tx_sent_pct": {
+            "53220": 99.61587708066581,
+            "53221": 99.68434343434343
+          }
+        },
+        "54L15": {
+          "rc": 0,
+          "log": "C_acquire_1_sim_54L15.log",
+          "fallbacks": 0,
+          "device_numbers": [
+            54220,
+            54221
+          ],
+          "paced": true,
+          "channels": [
+            {
+              "channel": 0,
+              "device_number": 54220,
+              "messages": 1578,
+              "expected": 1580,
+              "events": 1578,
+              "collisions": 2,
+              "sent_pct": 99.87341772151899
+            },
+            {
+              "channel": 1,
+              "device_number": 54221,
+              "messages": 1558,
+              "expected": 1560,
+              "events": 1558,
+              "collisions": 2,
+              "sent_pct": 99.87179487179488
+            }
+          ],
+          "tx_sent_pct": {
+            "54220": 99.87341772151899,
+            "54221": 99.87179487179488
+          }
+        }
+      },
+      "cycles": [
+        {
+          "Garmin": 0.0940000000045984,
+          "ProMicro": 0.11000000000058208,
+          "Dongle": 0.11000000000058208
+        },
+        {
+          "Garmin": 0.20300000000133878,
+          "ProMicro": 0.18699999999807915,
+          "Dongle": 0.20300000000133878
+        },
+        {
+          "Garmin": 0.11000000000058208,
+          "ProMicro": 0.09399999999732245,
+          "Dongle": 0.07899999999790452
+        },
+        {
+          "Garmin": 0.4529999999940628,
+          "ProMicro": 0.4219999999986612,
+          "Dongle": 0.4219999999986612
+        },
+        {
+          "Garmin": 0.046999999998661224,
+          "ProMicro": 0.07800000000133878,
+          "Dongle": 0.06199999999807915
+        },
+        {
+          "Garmin": 0.07800000000133878,
+          "ProMicro": 0.07800000000133878,
+          "Dongle": 0.06300000000192085
+        },
+        {
+          "Garmin": 0.18699999999807915,
+          "ProMicro": 0.1559999999954016,
+          "Dongle": 0.14099999999598367
+        },
+        {
+          "Garmin": 0.20300000000133878,
+          "ProMicro": 0.17100000000209548,
+          "Dongle": 0.17100000000209548
+        },
+        {
+          "Garmin": 0.10900000000401633,
+          "ProMicro": 0.11000000000058208,
+          "Dongle": 0.0940000000045984
+        },
+        {
+          "Garmin": 0.14100000000325963,
+          "ProMicro": 0.125,
+          "Dongle": 0.14100000000325963
+        },
+        {
+          "Garmin": 0.15600000000267755,
+          "ProMicro": 0.10899999999674037,
+          "Dongle": 0.125
+        },
+        {
+          "Garmin": 0.125,
+          "ProMicro": 0.11000000000058208,
+          "Dongle": 0.125
+        },
+        {
+          "Garmin": 0.09399999999732245,
+          "ProMicro": 0.10899999999674037,
+          "Dongle": 0.09399999999732245
+        },
+        {
+          "Garmin": 0.25,
+          "ProMicro": 0.25,
+          "Dongle": 0.23400000000401633
+        },
+        {
+          "Garmin": 0.17199999999866122,
+          "ProMicro": 0.1569999999992433,
+          "Dongle": 0.17199999999866122
+        },
+        {
+          "Garmin": 0.030999999995401595,
+          "ProMicro": 0.01599999999598367,
+          "Dongle": 0.01599999999598367
+        },
+        {
+          "Garmin": 0.20300000000133878,
+          "ProMicro": 0.1870000000053551,
+          "Dongle": 0.17100000000209548
+        },
+        {
+          "Garmin": 0.17200000000593718,
+          "ProMicro": 0.15600000000267755,
+          "Dongle": 0.14100000000325963
+        },
+        {
+          "Garmin": 0.06199999999807915,
+          "ProMicro": 0.046999999998661224,
+          "Dongle": 0.031000000002677552
+        },
+        {
+          "Garmin": 0.11000000000058208,
+          "ProMicro": 0.125,
+          "Dongle": 0.11000000000058208
+        }
+      ],
+      "warnings": [],
+      "commands": [
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_sim.py",
+          "--port",
+          "COM5",
+          "--baud",
+          "115200",
+          "--seconds",
+          "390",
+          "--device-number",
+          "53220",
+          "--profile",
+          "power",
+          "--profile",
+          "heart-rate"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_sim.py",
+          "--port",
+          "COM10",
+          "--baud",
+          "115200",
+          "--seconds",
+          "390",
+          "--device-number",
+          "54220",
+          "--profile",
+          "csc",
+          "--profile",
+          "fec-treadmill"
+        ]
+      ],
+      "jitter": {
+        "seed": 4232633544,
+        "max_s": 0.24969482421875,
+        "delays_s": [
+          0.0838,
+          0.0914,
+          0.0944,
+          0.0099,
+          0.0526,
+          0.0294,
+          0.0211,
+          0.1754,
+          0.0991,
+          0.2021,
+          0.0456,
+          0.216,
+          0.2372,
+          0.0794,
+          0.0847,
+          0.1883,
+          0.0474,
+          0.0387,
+          0.1432,
+          0.1242
+        ]
+      },
+      "consoles": {
+        "54L15": {
+          "port": "COM11",
+          "path": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\acquire\\C_acquire_1_54L15_console.log",
+          "opened": true,
+          "lines": 4,
+          "bytes": 473,
+          "started_at_unix": 1796663147.175044,
+          "died_at_unix": null,
+          "died_after_s": null,
+          "error": null
+        }
+      }
+    }
+  ]
+}

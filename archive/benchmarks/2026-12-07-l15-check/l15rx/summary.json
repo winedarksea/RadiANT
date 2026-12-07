@@ -1,0 +1,1321 @@
+{
+  "rig": "2026-12-07-l15-check",
+  "reference": "Garmin",
+  "generated": "2026-12-07T17:04:13.828357+00:00",
+  "meta": {
+    "commit": "b7462e72 (before); wip/master-slot (after, see README)",
+    "date": "2026-12-07",
+    "setup": "Same transmitter, same window, fixed placement; all boards ~10 cm apart"
+  },
+  "devices": {
+    "Garmin": {
+      "stack": "reference",
+      "part": null,
+      "address": "usb:006",
+      "usb": true,
+      "receive": true,
+      "transmit": false
+    },
+    "ProMicro": {
+      "stack": "radiant",
+      "part": "nrf52840",
+      "address": "usb:EE6986854FD72803",
+      "usb": true,
+      "receive": true,
+      "transmit": false
+    },
+    "Dongle": {
+      "stack": "radiant",
+      "part": "nrf52840",
+      "address": "usb:3D55F77818BE772A",
+      "usb": true,
+      "receive": true,
+      "transmit": false
+    },
+    "5340": {
+      "stack": "radiant",
+      "part": "nrf5340net",
+      "address": "port:COM5",
+      "usb": false,
+      "receive": true,
+      "transmit": true
+    },
+    "54L15": {
+      "stack": "radiant",
+      "part": "nrf54l15",
+      "address": "port:COM10",
+      "usb": false,
+      "receive": true,
+      "transmit": true
+    }
+  },
+  "identity": {
+    "Garmin": {
+      "version": "AJK2.05RAF",
+      "channels": 8,
+      "networks": 8,
+      "pass": true,
+      "probe_rc": 0,
+      "features_rc": 0,
+      "reset_ok": true,
+      "stack": "reference",
+      "is_radiant": false
+    },
+    "ProMicro": {
+      "version": "RADIANT0.01B00",
+      "channels": 32,
+      "networks": 3,
+      "pass": true,
+      "probe_rc": 0,
+      "features_rc": 0,
+      "reset_ok": true,
+      "stack": "radiant",
+      "is_radiant": true
+    },
+    "Dongle": {
+      "version": "RADIANT0.01B00",
+      "channels": 32,
+      "networks": 3,
+      "pass": true,
+      "probe_rc": 0,
+      "features_rc": 0,
+      "reset_ok": true,
+      "stack": "radiant",
+      "is_radiant": true
+    },
+    "5340": {
+      "version": "RADIANT0.01B00",
+      "channels": 32,
+      "networks": 3,
+      "pass": true,
+      "probe_rc": 0,
+      "features_rc": 0,
+      "reset_ok": true,
+      "stack": "radiant",
+      "is_radiant": true
+    },
+    "54L15": {
+      "version": "RADIANT0.01B00",
+      "channels": 32,
+      "networks": 3,
+      "pass": true,
+      "probe_rc": 0,
+      "features_rc": 0,
+      "reset_ok": true,
+      "stack": "radiant",
+      "is_radiant": true
+    }
+  },
+  "rounds": [
+    {
+      "round": "A",
+      "transmitters": [
+        "5340"
+      ],
+      "receivers": [
+        "Garmin",
+        "ProMicro",
+        "Dongle",
+        "54L15"
+      ],
+      "metrics": {
+        "loss": {
+          "Garmin": [
+            0.16638935108153077
+          ],
+          "ProMicro": [
+            0.08319467554076539
+          ],
+          "Dongle": [
+            0.0
+          ],
+          "54L15": [
+            0.0
+          ]
+        },
+        "ladder precheck": {
+          "dbm": -40,
+          "top_dbm": -20,
+          "rc": 1,
+          "run_full": true,
+          "detail": "at -40 dBm: Garmin 8.33 %, ProMicro 10.42 %, Dongle 5.83 %, 54L15 10.42 % (threshold 5.0 %)",
+          "results": {
+            "Garmin": {
+              "knee_dbm": -32.0,
+              "knee_rssi_dbm": null,
+              "dial_trustworthy": false,
+              "rssi_slope": {
+                "slope": null,
+                "n": 0,
+                "reason": "fewer than three rungs with usable RSSI below the knee"
+              },
+              "reason": "interpolated between the two rungs that bracket it; the bracket is 20 dB wide, which is most of what this number is made of - use --rungs fine for a tighter one",
+              "steps": [
+                {
+                  "tx_power_dbm": -20,
+                  "loss_pct": 0.0,
+                  "loss_basis": "master_sent",
+                  "rssi_dbm_mean": null
+                },
+                {
+                  "tx_power_dbm": -40,
+                  "loss_pct": 8.333333333333334,
+                  "loss_basis": "master_sent",
+                  "rssi_dbm_mean": null
+                }
+              ]
+            },
+            "ProMicro": {
+              "knee_dbm": -28.695652173913047,
+              "knee_rssi_dbm": -59.69565217391305,
+              "dial_trustworthy": false,
+              "rssi_slope": {
+                "slope": null,
+                "n": 2,
+                "reason": "fewer than three rungs with usable RSSI below the knee"
+              },
+              "reason": "interpolated between the two rungs that bracket it; the bracket is 20 dB wide, which is most of what this number is made of - use --rungs fine for a tighter one",
+              "steps": [
+                {
+                  "tx_power_dbm": -20,
+                  "loss_pct": 0.8333333333333334,
+                  "loss_basis": "master_sent",
+                  "rssi_dbm_mean": -51.0
+                },
+                {
+                  "tx_power_dbm": -40,
+                  "loss_pct": 10.416666666666666,
+                  "loss_basis": "master_sent",
+                  "rssi_dbm_mean": -71.0046511627907
+                }
+              ]
+            },
+            "Dongle": {
+              "knee_dbm": -37.142857142857146,
+              "knee_rssi_dbm": -56.50952380952381,
+              "dial_trustworthy": false,
+              "rssi_slope": {
+                "slope": null,
+                "n": 2,
+                "reason": "fewer than three rungs with usable RSSI below the knee"
+              },
+              "reason": "interpolated between the two rungs that bracket it; the bracket is 20 dB wide, which is most of what this number is made of - use --rungs fine for a tighter one",
+              "steps": [
+                {
+                  "tx_power_dbm": -20,
+                  "loss_pct": 0.0,
+                  "loss_basis": "master_sent",
+                  "rssi_dbm_mean": -39.36666666666667
+                },
+                {
+                  "tx_power_dbm": -40,
+                  "loss_pct": 5.833333333333333,
+                  "loss_basis": "master_sent",
+                  "rssi_dbm_mean": -59.0929203539823
+                }
+              ]
+            },
+            "54L15": {
+              "knee_dbm": -29.6,
+              "knee_rssi_dbm": -55.6,
+              "dial_trustworthy": false,
+              "rssi_slope": {
+                "slope": null,
+                "n": 2,
+                "reason": "fewer than three rungs with usable RSSI below the knee"
+              },
+              "reason": "interpolated between the two rungs that bracket it; the bracket is 20 dB wide, which is most of what this number is made of - use --rungs fine for a tighter one",
+              "steps": [
+                {
+                  "tx_power_dbm": -20,
+                  "loss_pct": 0.0,
+                  "loss_basis": "master_sent",
+                  "rssi_dbm_mean": -46.0
+                },
+                {
+                  "tx_power_dbm": -40,
+                  "loss_pct": 10.416666666666666,
+                  "loss_basis": "master_sent",
+                  "rssi_dbm_mean": -66.03720930232558
+                }
+              ]
+            }
+          }
+        },
+        "ladder": {
+          "Garmin": {
+            "knee_dbm": -28.88888888888889,
+            "knee_rssi_dbm": null,
+            "dial_trustworthy": true,
+            "rssi_slope": {
+              "slope": null,
+              "n": 0,
+              "reason": "fewer than three rungs with usable RSSI below the knee"
+            },
+            "reason": "interpolated between the two rungs that bracket it; the bracket is 20 dB wide, which is most of what this number is made of - use --rungs fine for a tighter one",
+            "steps": [
+              {
+                "tx_power_dbm": -8,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": null
+              },
+              {
+                "tx_power_dbm": -12,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": null
+              },
+              {
+                "tx_power_dbm": -16,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": null
+              },
+              {
+                "tx_power_dbm": -20,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": null
+              },
+              {
+                "tx_power_dbm": -40,
+                "loss_pct": 11.25,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": null
+              }
+            ],
+            "dial_basis": "inherited from the receivers that report RSSI"
+          },
+          "ProMicro": {
+            "knee_dbm": -27.741935483870968,
+            "knee_rssi_dbm": -59.74193548387097,
+            "dial_trustworthy": true,
+            "rssi_slope": {
+              "slope": 0.9650936910343929,
+              "n": 5,
+              "worst_residual_db": 0.5814577080936516,
+              "reason": "least squares of mean RSSI against commanded transmit power"
+            },
+            "reason": "interpolated between the two rungs that bracket it; the bracket is 20 dB wide, which is most of what this number is made of - use --rungs fine for a tighter one",
+            "steps": [
+              {
+                "tx_power_dbm": -8,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -40.0
+              },
+              {
+                "tx_power_dbm": -12,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -44.03734439834025
+              },
+              {
+                "tx_power_dbm": -16,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -48.0
+              },
+              {
+                "tx_power_dbm": -20,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -51.0
+              },
+              {
+                "tx_power_dbm": -40,
+                "loss_pct": 12.916666666666666,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -71.00956937799043
+              }
+            ]
+          },
+          "Dongle": {
+            "knee_dbm": -33.33333333333333,
+            "knee_rssi_dbm": -53.33333333333333,
+            "dial_trustworthy": true,
+            "rssi_slope": {
+              "slope": 0.9681278896212376,
+              "n": 5,
+              "worst_residual_db": 0.38510131811239745,
+              "reason": "least squares of mean RSSI against commanded transmit power"
+            },
+            "reason": "interpolated between the two rungs that bracket it; the bracket is 20 dB wide, which is most of what this number is made of - use --rungs fine for a tighter one",
+            "steps": [
+              {
+                "tx_power_dbm": -8,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -28.0
+              },
+              {
+                "tx_power_dbm": -12,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -32.0
+              },
+              {
+                "tx_power_dbm": -16,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -36.2448132780083
+              },
+              {
+                "tx_power_dbm": -20,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -39.43568464730291
+              },
+              {
+                "tx_power_dbm": -40,
+                "loss_pct": 7.5,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -59.108108108108105
+              }
+            ]
+          },
+          "54L15": {
+            "knee_dbm": -28.571428571428573,
+            "knee_rssi_dbm": -54.57142857142857,
+            "dial_trustworthy": true,
+            "rssi_slope": {
+              "slope": 0.9976556843890262,
+              "n": 5,
+              "worst_residual_db": 0.7712541596683025,
+              "reason": "least squares of mean RSSI against commanded transmit power"
+            },
+            "reason": "interpolated between the two rungs that bracket it; the bracket is 20 dB wide, which is most of what this number is made of - use --rungs fine for a tighter one",
+            "steps": [
+              {
+                "tx_power_dbm": -8,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -34.0
+              },
+              {
+                "tx_power_dbm": -12,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -38.016597510373444
+              },
+              {
+                "tx_power_dbm": -16,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -43.0
+              },
+              {
+                "tx_power_dbm": -20,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -46.0
+              },
+              {
+                "tx_power_dbm": -40,
+                "loss_pct": 11.666666666666666,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -66.08962264150944
+              }
+            ]
+          }
+        }
+      },
+      "verdicts": [
+        {
+          "round": "A",
+          "metric": "loss",
+          "receiver": "ProMicro",
+          "verdict": "Equal",
+          "detail": "0.08 % [0.01, 0.47] vs reference 0.17 % [0.05, 0.60]",
+          "windows": 1
+        },
+        {
+          "round": "A",
+          "metric": "loss",
+          "receiver": "Dongle",
+          "verdict": "Equal",
+          "detail": "0.00 % [0.00, 0.32] vs reference 0.17 % [0.05, 0.60]",
+          "windows": 1
+        },
+        {
+          "round": "A",
+          "metric": "loss",
+          "receiver": "54L15",
+          "verdict": "Equal",
+          "detail": "0.00 % [0.00, 0.32] vs reference 0.17 % [0.05, 0.60]",
+          "windows": 1
+        },
+        {
+          "round": "A",
+          "metric": "ladder",
+          "receiver": "ProMicro",
+          "verdict": "Worse",
+          "detail": "-27.74 dBm vs reference -28.89 dBm (+1.15 dB)"
+        },
+        {
+          "round": "A",
+          "metric": "ladder",
+          "receiver": "Dongle",
+          "verdict": "Better",
+          "detail": "-33.33 dBm vs reference -28.89 dBm (-4.44 dB)"
+        },
+        {
+          "round": "A",
+          "metric": "ladder",
+          "receiver": "54L15",
+          "verdict": "Equal",
+          "detail": "-28.57 dBm vs reference -28.89 dBm (+0.32 dB)"
+        }
+      ],
+      "warnings": []
+    }
+  ],
+  "usb": null,
+  "verdicts": [
+    {
+      "round": "A",
+      "metric": "loss",
+      "receiver": "ProMicro",
+      "verdict": "Equal",
+      "detail": "0.08 % [0.01, 0.47] vs reference 0.17 % [0.05, 0.60]",
+      "windows": 1
+    },
+    {
+      "round": "A",
+      "metric": "loss",
+      "receiver": "Dongle",
+      "verdict": "Equal",
+      "detail": "0.00 % [0.00, 0.32] vs reference 0.17 % [0.05, 0.60]",
+      "windows": 1
+    },
+    {
+      "round": "A",
+      "metric": "loss",
+      "receiver": "54L15",
+      "verdict": "Equal",
+      "detail": "0.00 % [0.00, 0.32] vs reference 0.17 % [0.05, 0.60]",
+      "windows": 1
+    },
+    {
+      "round": "A",
+      "metric": "ladder",
+      "receiver": "ProMicro",
+      "verdict": "Worse",
+      "detail": "-27.74 dBm vs reference -28.89 dBm (+1.15 dB)"
+    },
+    {
+      "round": "A",
+      "metric": "ladder",
+      "receiver": "Dongle",
+      "verdict": "Better",
+      "detail": "-33.33 dBm vs reference -28.89 dBm (-4.44 dB)"
+    },
+    {
+      "round": "A",
+      "metric": "ladder",
+      "receiver": "54L15",
+      "verdict": "Equal",
+      "detail": "-28.57 dBm vs reference -28.89 dBm (+0.32 dB)"
+    }
+  ],
+  "tally": {
+    "Equal": 4,
+    "Worse": 1,
+    "Better": 1
+  },
+  "rules": {
+    "loss": "Wilson 95 % CI on exact loss. Equal: RadiANT upper CI <= reference point + 0.5 pp. Better: RadiANT upper CI < reference lower CI. Worse: RadiANT lower CI > reference point + 0.5 pp.",
+    "acquire": "Median time to first packet over the cycles. Equal: <= reference median + 0.25 s. Better: lower median AND RadiANT Q3 < reference Q1. Worse: > reference median + 0.25 s.",
+    "ladder": "5 %-loss TX power. Equal: within 1 dB (the ab_gates repeatability limit). Better: more than 1 dB lower. Worse: more than 1 dB higher. Inconclusive if either dial check failed or either ladder never reached its knee.",
+    "acked": "Wilson 95 % CI on the acknowledged-transfer failure rate (sent - completed), the loss rule applied unchanged.",
+    "usb": "ant_bench round-trip latency. Equal: median <= reference median x 1.1. Better: lower median AND lower p99. Worse: median > reference median x 1.1.",
+    "ramp": "Loss with N sensors tracked at once, the loss rule applied per N. Where N exceeds the reference's channel count there is no reference figure: the receiver's own loss is shown and no verdict is given.",
+    "scan": "ant_scan_rate background scan, same window. Better: sightings/s of the round's own transmitters > reference x 1.1 AND at least as many of them heard on every open. Worse: sightings/s < reference / 1.1 OR fewer heard on every open. Equal otherwise. Devices that are not the round's transmitters are shown, never judged."
+  },
+  "loss_vs_count": {
+    "Garmin": [
+      {
+        "count": 1,
+        "missed": 2,
+        "sent": 1202,
+        "point": 0.16638935108153077,
+        "lo": 0.045641826939771736,
+        "hi": 0.6046475426397935,
+        "windows": 1,
+        "sources": [
+          "A/loss/1"
+        ],
+        "capacity_limited": false
+      }
+    ],
+    "ProMicro": [
+      {
+        "count": 1,
+        "missed": 1,
+        "sent": 1202,
+        "point": 0.08319467554076539,
+        "lo": 0.014687412950280167,
+        "hi": 0.4697426734399355,
+        "windows": 1,
+        "sources": [
+          "A/loss/1"
+        ],
+        "capacity_limited": false
+      }
+    ],
+    "Dongle": [
+      {
+        "count": 1,
+        "missed": 0,
+        "sent": 1202,
+        "point": 0.0,
+        "lo": 0.0,
+        "hi": 0.318570803200866,
+        "windows": 1,
+        "sources": [
+          "A/loss/1"
+        ],
+        "capacity_limited": false
+      }
+    ],
+    "54L15": [
+      {
+        "count": 1,
+        "missed": 0,
+        "sent": 1201,
+        "point": 0.0,
+        "lo": 0.0,
+        "hi": 0.31883521209953775,
+        "windows": 1,
+        "sources": [
+          "A/loss/1"
+        ],
+        "capacity_limited": false
+      }
+    ]
+  },
+  "scan": null,
+  "caveats": [
+    "Every figure is for this fixed placement: antenna and position are part of each result until a swap round separates them.",
+    "The DKs transmit from ant_sim.py (EVENT_TX-paced host masters), not from a sensor's own firmware.",
+    "Check run, not a full comparison: one window per step.",
+    "All boards sit ~10 cm from each other, much closer than 12-06 (25-50 cm), so absolute loss is not comparable with 12-06.",
+    "The nRF5340 network core transmits at 0 dBm at most (no positive TXPOWER setting in silicon), up to 8 dB below the other parts - its rounds sit lower on the link budget.",
+    "5340, 54L15 attach over UART, not USB: excluded from the usb phase, and their receive path includes a UART rather than the USB stack a real dongle has.",
+    "RSSI is not comparable across chip families (each reports on its own calibration); it is shown, never judged.",
+    "Some loss figures are wall-clock (received radio messages against the window's slot count), not the transmitter's event counter: ant_verify withholds 'loss (exact)' once the counter stands still even once, and the DK master occasionally re-sends its previous buffer when a host refill misses a slot. That repeat lands on every receiver in the window alike, so the receiver-minus-reference gap is unaffected; the absolute figures assume the transmitter's crystal is exact."
+  ],
+  "records": [
+    {
+      "phase": "identity",
+      "round": "-",
+      "rep": 0,
+      "results": {
+        "Garmin": {
+          "version": "AJK2.05RAF",
+          "channels": 8,
+          "networks": 8,
+          "pass": true,
+          "probe_rc": 0,
+          "features_rc": 0,
+          "reset_ok": true,
+          "stack": "reference",
+          "is_radiant": false
+        },
+        "ProMicro": {
+          "version": "RADIANT0.01B00",
+          "channels": 32,
+          "networks": 3,
+          "pass": true,
+          "probe_rc": 0,
+          "features_rc": 0,
+          "reset_ok": true,
+          "stack": "radiant",
+          "is_radiant": true
+        },
+        "Dongle": {
+          "version": "RADIANT0.01B00",
+          "channels": 32,
+          "networks": 3,
+          "pass": true,
+          "probe_rc": 0,
+          "features_rc": 0,
+          "reset_ok": true,
+          "stack": "radiant",
+          "is_radiant": true
+        },
+        "5340": {
+          "version": "RADIANT0.01B00",
+          "channels": 32,
+          "networks": 3,
+          "pass": true,
+          "probe_rc": 0,
+          "features_rc": 0,
+          "reset_ok": true,
+          "stack": "radiant",
+          "is_radiant": true
+        },
+        "54L15": {
+          "version": "RADIANT0.01B00",
+          "channels": 32,
+          "networks": 3,
+          "pass": true,
+          "probe_rc": 0,
+          "features_rc": 0,
+          "reset_ok": true,
+          "stack": "radiant",
+          "is_radiant": true
+        }
+      },
+      "warnings": [],
+      "commands": [
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--serial",
+          "006"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_features.py",
+          "--serial",
+          "006"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--serial",
+          "006"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--serial",
+          "EE6986854FD72803"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_features.py",
+          "--serial",
+          "EE6986854FD72803"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--serial",
+          "EE6986854FD72803"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--serial",
+          "3D55F77818BE772A"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_features.py",
+          "--serial",
+          "3D55F77818BE772A"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--serial",
+          "3D55F77818BE772A"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--port",
+          "COM5",
+          "--baud",
+          "115200"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_features.py",
+          "--port",
+          "COM5",
+          "--baud",
+          "115200"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--port",
+          "COM5",
+          "--baud",
+          "115200"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--port",
+          "COM10",
+          "--baud",
+          "115200"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_features.py",
+          "--port",
+          "COM10",
+          "--baud",
+          "115200"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--port",
+          "COM10",
+          "--baud",
+          "115200"
+        ]
+      ]
+    },
+    {
+      "phase": "loss",
+      "round": "A",
+      "rep": 1,
+      "seconds": 300.0,
+      "profiles": [
+        "power"
+      ],
+      "device_numbers": [
+        53000
+      ],
+      "transmitters": {
+        "5340": {
+          "rc": 0,
+          "log": "A_loss_1_sim_5340.log",
+          "fallbacks": 0,
+          "device_numbers": [
+            53000
+          ],
+          "paced": true,
+          "channels": [
+            {
+              "channel": 0,
+              "device_number": 53000,
+              "messages": 1322,
+              "expected": 1322,
+              "events": 1322,
+              "collisions": 0,
+              "sent_pct": 100.0
+            }
+          ],
+          "tx_sent_pct": {
+            "53000": 100.0
+          }
+        }
+      },
+      "results": {
+        "Garmin": {
+          "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\l15rx\\A_loss_1_Garmin.json",
+          "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\l15rx\\A_loss_1_Garmin.log",
+          "exit": 0,
+          "wall_s": 301.5149999999994,
+          "counts": {
+            "missed": 2,
+            "sent": 1202,
+            "basis": "wall_clock",
+            "per_channel": {
+              "0": {
+                "profile": "power",
+                "missed": 2,
+                "sent": 1202,
+                "basis": "wall_clock",
+                "loss_pct": 0.16638935108153077,
+                "device_number": 53000
+              }
+            }
+          },
+          "rssi_dbm_mean": null,
+          "problems": []
+        },
+        "ProMicro": {
+          "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\l15rx\\A_loss_1_ProMicro.json",
+          "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\l15rx\\A_loss_1_ProMicro.log",
+          "exit": 0,
+          "wall_s": 301.29699999999866,
+          "counts": {
+            "missed": 1,
+            "sent": 1202,
+            "basis": "wall_clock",
+            "per_channel": {
+              "0": {
+                "profile": "power",
+                "missed": 1,
+                "sent": 1202,
+                "basis": "wall_clock",
+                "loss_pct": 0.08319467554076539,
+                "device_number": 53000
+              }
+            }
+          },
+          "rssi_dbm_mean": -31.0,
+          "problems": []
+        },
+        "Dongle": {
+          "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\l15rx\\A_loss_1_Dongle.json",
+          "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\l15rx\\A_loss_1_Dongle.log",
+          "exit": 0,
+          "wall_s": 301.2809999999954,
+          "counts": {
+            "missed": 0,
+            "sent": 1202,
+            "basis": "wall_clock",
+            "per_channel": {
+              "0": {
+                "profile": "power",
+                "missed": 0,
+                "sent": 1202,
+                "basis": "wall_clock",
+                "loss_pct": 0.0,
+                "device_number": 53000
+              }
+            }
+          },
+          "rssi_dbm_mean": -19.02079866888519,
+          "problems": []
+        },
+        "54L15": {
+          "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\l15rx\\A_loss_1_54L15.json",
+          "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\l15rx\\A_loss_1_54L15.log",
+          "exit": 0,
+          "wall_s": 300.4689999999973,
+          "counts": {
+            "missed": 0,
+            "sent": 1201,
+            "basis": "wall_clock",
+            "per_channel": {
+              "0": {
+                "profile": "power",
+                "missed": 0,
+                "sent": 1201,
+                "basis": "wall_clock",
+                "loss_pct": 0.0,
+                "device_number": 53000
+              }
+            }
+          },
+          "rssi_dbm_mean": -26.0,
+          "problems": []
+        }
+      },
+      "warnings": [],
+      "commands": [
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_sim.py",
+          "--port",
+          "COM5",
+          "--baud",
+          "115200",
+          "--seconds",
+          "330",
+          "--device-number",
+          "53000",
+          "--profile",
+          "power"
+        ]
+      ],
+      "consoles": {
+        "54L15": {
+          "port": "COM11",
+          "path": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\l15rx\\A_loss_1_54L15_console.log",
+          "opened": true,
+          "lines": 21,
+          "bytes": 2944,
+          "started_at_unix": 1796662283.6387036,
+          "died_at_unix": null,
+          "died_after_s": null,
+          "error": null
+        }
+      }
+    },
+    {
+      "phase": "ladder",
+      "round": "A",
+      "rep": 1,
+      "tx_part": "nrf5340net",
+      "results": {
+        "Garmin": {
+          "knee_dbm": -28.88888888888889,
+          "knee_rssi_dbm": null,
+          "dial_trustworthy": false,
+          "rssi_slope": {
+            "slope": null,
+            "n": 0,
+            "reason": "fewer than three rungs with usable RSSI below the knee"
+          },
+          "reason": "interpolated between the two rungs that bracket it; the bracket is 20 dB wide, which is most of what this number is made of - use --rungs fine for a tighter one",
+          "steps": [
+            {
+              "tx_power_dbm": -8,
+              "loss_pct": 0.0,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": null
+            },
+            {
+              "tx_power_dbm": -12,
+              "loss_pct": 0.0,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": null
+            },
+            {
+              "tx_power_dbm": -16,
+              "loss_pct": 0.0,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": null
+            },
+            {
+              "tx_power_dbm": -20,
+              "loss_pct": 0.0,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": null
+            },
+            {
+              "tx_power_dbm": -40,
+              "loss_pct": 11.25,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": null
+            }
+          ]
+        },
+        "ProMicro": {
+          "knee_dbm": -27.741935483870968,
+          "knee_rssi_dbm": -59.74193548387097,
+          "dial_trustworthy": true,
+          "rssi_slope": {
+            "slope": 0.9650936910343929,
+            "n": 5,
+            "worst_residual_db": 0.5814577080936516,
+            "reason": "least squares of mean RSSI against commanded transmit power"
+          },
+          "reason": "interpolated between the two rungs that bracket it; the bracket is 20 dB wide, which is most of what this number is made of - use --rungs fine for a tighter one",
+          "steps": [
+            {
+              "tx_power_dbm": -8,
+              "loss_pct": 0.0,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": -40.0
+            },
+            {
+              "tx_power_dbm": -12,
+              "loss_pct": 0.0,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": -44.03734439834025
+            },
+            {
+              "tx_power_dbm": -16,
+              "loss_pct": 0.0,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": -48.0
+            },
+            {
+              "tx_power_dbm": -20,
+              "loss_pct": 0.0,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": -51.0
+            },
+            {
+              "tx_power_dbm": -40,
+              "loss_pct": 12.916666666666666,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": -71.00956937799043
+            }
+          ]
+        },
+        "Dongle": {
+          "knee_dbm": -33.33333333333333,
+          "knee_rssi_dbm": -53.33333333333333,
+          "dial_trustworthy": true,
+          "rssi_slope": {
+            "slope": 0.9681278896212376,
+            "n": 5,
+            "worst_residual_db": 0.38510131811239745,
+            "reason": "least squares of mean RSSI against commanded transmit power"
+          },
+          "reason": "interpolated between the two rungs that bracket it; the bracket is 20 dB wide, which is most of what this number is made of - use --rungs fine for a tighter one",
+          "steps": [
+            {
+              "tx_power_dbm": -8,
+              "loss_pct": 0.0,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": -28.0
+            },
+            {
+              "tx_power_dbm": -12,
+              "loss_pct": 0.0,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": -32.0
+            },
+            {
+              "tx_power_dbm": -16,
+              "loss_pct": 0.0,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": -36.2448132780083
+            },
+            {
+              "tx_power_dbm": -20,
+              "loss_pct": 0.0,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": -39.43568464730291
+            },
+            {
+              "tx_power_dbm": -40,
+              "loss_pct": 7.5,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": -59.108108108108105
+            }
+          ]
+        },
+        "54L15": {
+          "knee_dbm": -28.571428571428573,
+          "knee_rssi_dbm": -54.57142857142857,
+          "dial_trustworthy": true,
+          "rssi_slope": {
+            "slope": 0.9976556843890262,
+            "n": 5,
+            "worst_residual_db": 0.7712541596683025,
+            "reason": "least squares of mean RSSI against commanded transmit power"
+          },
+          "reason": "interpolated between the two rungs that bracket it; the bracket is 20 dB wide, which is most of what this number is made of - use --rungs fine for a tighter one",
+          "steps": [
+            {
+              "tx_power_dbm": -8,
+              "loss_pct": 0.0,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": -34.0
+            },
+            {
+              "tx_power_dbm": -12,
+              "loss_pct": 0.0,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": -38.016597510373444
+            },
+            {
+              "tx_power_dbm": -16,
+              "loss_pct": 0.0,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": -43.0
+            },
+            {
+              "tx_power_dbm": -20,
+              "loss_pct": 0.0,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": -46.0
+            },
+            {
+              "tx_power_dbm": -40,
+              "loss_pct": 11.666666666666666,
+              "loss_basis": "master_sent",
+              "rssi_dbm_mean": -66.08962264150944
+            }
+          ]
+        }
+      },
+      "warnings": [],
+      "commands": [
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_sens.py",
+          "--tx-port",
+          "COM5",
+          "--tx-baud",
+          "115200",
+          "--rungs",
+          "fine",
+          "--tx-part",
+          "nrf5340net",
+          "--seconds",
+          "60.0",
+          "--settle",
+          "2.0",
+          "--device-number",
+          "53030",
+          "--json",
+          "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\l15rx\\A_ladder_precheck.json",
+          "-q",
+          "--top-dbm",
+          "-20",
+          "--bottom-dbm",
+          "-40",
+          "--rx-baud",
+          "115200",
+          "--rx",
+          "Garmin=usb:006",
+          "--rx",
+          "ProMicro=usb:EE6986854FD72803",
+          "--rx",
+          "Dongle=usb:3D55F77818BE772A",
+          "--rx",
+          "54L15=port:COM10"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_sens.py",
+          "--tx-port",
+          "COM5",
+          "--tx-baud",
+          "115200",
+          "--rungs",
+          "fine",
+          "--tx-part",
+          "nrf5340net",
+          "--seconds",
+          "60.0",
+          "--settle",
+          "2.0",
+          "--device-number",
+          "53030",
+          "--json",
+          "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\l15rx\\A_ladder_1.json",
+          "-q",
+          "--top-dbm",
+          "-8",
+          "--rx-baud",
+          "115200",
+          "--rx",
+          "Garmin=usb:006",
+          "--rx",
+          "ProMicro=usb:EE6986854FD72803",
+          "--rx",
+          "Dongle=usb:3D55F77818BE772A",
+          "--rx",
+          "54L15=port:COM10"
+        ]
+      ],
+      "precheck": {
+        "dbm": -40,
+        "top_dbm": -20,
+        "rc": 1,
+        "run_full": true,
+        "detail": "at -40 dBm: Garmin 8.33 %, ProMicro 10.42 %, Dongle 5.83 %, 54L15 10.42 % (threshold 5.0 %)",
+        "results": {
+          "Garmin": {
+            "knee_dbm": -32.0,
+            "knee_rssi_dbm": null,
+            "dial_trustworthy": false,
+            "rssi_slope": {
+              "slope": null,
+              "n": 0,
+              "reason": "fewer than three rungs with usable RSSI below the knee"
+            },
+            "reason": "interpolated between the two rungs that bracket it; the bracket is 20 dB wide, which is most of what this number is made of - use --rungs fine for a tighter one",
+            "steps": [
+              {
+                "tx_power_dbm": -20,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": null
+              },
+              {
+                "tx_power_dbm": -40,
+                "loss_pct": 8.333333333333334,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": null
+              }
+            ]
+          },
+          "ProMicro": {
+            "knee_dbm": -28.695652173913047,
+            "knee_rssi_dbm": -59.69565217391305,
+            "dial_trustworthy": false,
+            "rssi_slope": {
+              "slope": null,
+              "n": 2,
+              "reason": "fewer than three rungs with usable RSSI below the knee"
+            },
+            "reason": "interpolated between the two rungs that bracket it; the bracket is 20 dB wide, which is most of what this number is made of - use --rungs fine for a tighter one",
+            "steps": [
+              {
+                "tx_power_dbm": -20,
+                "loss_pct": 0.8333333333333334,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -51.0
+              },
+              {
+                "tx_power_dbm": -40,
+                "loss_pct": 10.416666666666666,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -71.0046511627907
+              }
+            ]
+          },
+          "Dongle": {
+            "knee_dbm": -37.142857142857146,
+            "knee_rssi_dbm": -56.50952380952381,
+            "dial_trustworthy": false,
+            "rssi_slope": {
+              "slope": null,
+              "n": 2,
+              "reason": "fewer than three rungs with usable RSSI below the knee"
+            },
+            "reason": "interpolated between the two rungs that bracket it; the bracket is 20 dB wide, which is most of what this number is made of - use --rungs fine for a tighter one",
+            "steps": [
+              {
+                "tx_power_dbm": -20,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -39.36666666666667
+              },
+              {
+                "tx_power_dbm": -40,
+                "loss_pct": 5.833333333333333,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -59.0929203539823
+              }
+            ]
+          },
+          "54L15": {
+            "knee_dbm": -29.6,
+            "knee_rssi_dbm": -55.6,
+            "dial_trustworthy": false,
+            "rssi_slope": {
+              "slope": null,
+              "n": 2,
+              "reason": "fewer than three rungs with usable RSSI below the knee"
+            },
+            "reason": "interpolated between the two rungs that bracket it; the bracket is 20 dB wide, which is most of what this number is made of - use --rungs fine for a tighter one",
+            "steps": [
+              {
+                "tx_power_dbm": -20,
+                "loss_pct": 0.0,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -46.0
+              },
+              {
+                "tx_power_dbm": -40,
+                "loss_pct": 10.416666666666666,
+                "loss_basis": "master_sent",
+                "rssi_dbm_mean": -66.03720930232558
+              }
+            ]
+          }
+        }
+      },
+      "rc": 1
+    }
+  ]
+}

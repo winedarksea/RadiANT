@@ -99,6 +99,10 @@ monotone), and this sitting
 put it 50 cm from the transmitter where the other receivers are 25–30 cm away. The
 11-14 placement was not recorded, so placement against firmware is not settled.
 Re-run round A with the 54L15 moved before calling it firmware.
+**Settled 2026-12-07** (`../2026-12-07-l15-check/`, master-slot images): with
+every board about 10 cm apart, the 54L15 as receiver was Equal to the Garmin in
+the same window on loss (0.00 % vs 0.17 %) and on the ladder (+0.32 dB). The
+flag came from placement, not from the firmware.
 
 | row | gap then | gap now | note |
 |---|---|---|---|
