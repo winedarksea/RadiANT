@@ -40,7 +40,14 @@
     Image to flash. Defaults to the newest zephyr.hex under build\ti*.
 
 .PARAMETER DsLite
-    Path to UniFlash's dslite.bat - the working path on this bench.
+    UniFlash's dslite.bat (found under C:\ti\uniflash* otherwise), or the
+    DSLite.exe behind it. The script never runs the .bat: it does
+    `set "_args=%*"` under delayed expansion and then a second `CMD /S /C`,
+    so no quoting on this side keeps a path with & or ! in it out of a
+    command interpreter. Given the .bat, this calls the DSLite.exe it would
+    have called (deskdb\content\TICloudAgent\win\ccs_base\DebugServer\bin\
+    under the .bat's folder), with the same PATH addition, and passes every
+    argument as its own argv entry.
 
 .PARAMETER Ccxml
     The target configuration dslite programs against. UniFlash generates one
@@ -55,7 +62,9 @@
     was tried against.
 
 .PARAMETER Serial
-    XDS110 serial number, for when more than one TI probe is attached.
+    XDS110 serial number, for when more than one TI probe is attached
+    (-UseOpenOcd only). Letters and digits only, such as L1100TY2: it goes
+    into an OpenOCD Tcl command, so anything else is refused.
 
 .PARAMETER Speed
     JTAG clock in kHz. 5500 is what board/ti_cc26x2_launchpad.cfg asks for.
@@ -95,6 +104,12 @@
 
     ASCII only: Windows PowerShell 5.1 reads .ps1 as ANSI without a BOM, so an
     em-dash in this file is a parse error rather than a typo.
+
+    No path reaches a command interpreter. DSLite.exe gets each argument as
+    its own argv entry. OpenOCD's `program` evaluates its filename as Tcl
+    twice, so the image is copied to a fresh temp folder as image.<ext> and
+    OpenOCD runs there with a constant `program image.<ext> ...`.
+    tools\test_flash_windows.py checks both with hostile names and stub tools.
 #>
 [CmdletBinding()]
 param(
@@ -111,6 +126,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+
+# The serial goes into a Tcl command (`adapter serial ...`); XDS110 serials
+# are alphanumeric, so nothing else is let through. Checked before any tool
+# runs.
+if ($Serial -and $Serial -notmatch '^[A-Za-z0-9]+$') {
+    throw "-Serial must be letters and digits only (such as L1100TY2), not '$Serial'."
+}
 
 # ---- The backchannel, after a flash -----------------------------------------
 #
@@ -222,13 +244,13 @@ if (-not $UseOpenOcd) {
         $candidates = Get-ChildItem 'C:\ti' -Filter 'uniflash*' -Directory -ErrorAction SilentlyContinue |
             Sort-Object Name -Descending |
             ForEach-Object { Join-Path $_.FullName 'dslite.bat' } |
-            Where-Object { Test-Path $_ }
+            Where-Object { Test-Path -LiteralPath $_ }
         $DsLite = @($candidates)[0]
     }
 
-    if (-not $DsLite -or -not (Test-Path $DsLite)) {
+    if (-not $DsLite -or -not (Test-Path -LiteralPath $DsLite -PathType Leaf)) {
         throw @"
-No dslite.bat found under C:\ti.
+No dslite.bat (or DSLite.exe) found under C:\ti.
 
 UniFlash is the flash tool for this board. OpenOCD cannot scan its JTAG chain
 - that is measured, twice, with two independent implementations; see this
@@ -238,16 +260,35 @@ script's header - so this is not a preference.
        https://www.ti.com/tool/UNIFLASH
   2. Install it from an ADMINISTRATOR PowerShell:
        & '<installer>.exe' --mode unattended
-  3. Re-run this script, or pass -DsLite <path to dslite.bat>.
+  3. Re-run this script, or pass -DsLite <path to dslite.bat or DSLite.exe>.
 
 To use OpenOCD anyway - on a different board in this family, or to reproduce
 the dead end - pass -UseOpenOcd.
 "@
     }
 
-    Write-Host "dslite: $DsLite"
+    # The .bat is never run (see -DsLite in the help): find the exe it wraps.
+    if ($DsLite -match '\.exe$') {
+        $dsExe = (Resolve-Path -LiteralPath $DsLite).ProviderPath
+    } else {
+        $batDir = Split-Path -Parent (Resolve-Path -LiteralPath $DsLite).ProviderPath
+        $dsExe = Join-Path $batDir 'deskdb\content\TICloudAgent\win\ccs_base\DebugServer\bin\DSLite.exe'
+        if (-not (Test-Path -LiteralPath $dsExe -PathType Leaf)) {
+            throw @"
+No DSLite.exe at $dsExe.
+
+That is where $DsLite looks for it. Reinstall UniFlash, or pass
+-DsLite <path to DSLite.exe>.
+"@
+        }
+    }
+    # dslite.bat appends DebugServer\..\common\bin to PATH before it starts the
+    # exe; do the same for the call.
+    $dsCommonBin = Join-Path (Split-Path -Parent (Split-Path -Parent $dsExe)) '..\common\bin'
+
+    Write-Host "dslite: $dsExe"
 }
-elseif (-not (Test-Path $OpenOcd)) {
+elseif (-not (Test-Path -LiteralPath $OpenOcd -PathType Leaf)) {
     throw @"
 No openocd.exe at $OpenOcd.
 
@@ -295,10 +336,11 @@ No zephyr.hex found under $buildRoot for a TI build. Build first:
         Write-Host "Using newest image: $HexPath"
     }
 
-    if (-not (Test-Path $HexPath)) {
+    # -LiteralPath: without it [ and ] in a real file name are wildcards.
+    if (-not (Test-Path -LiteralPath $HexPath -PathType Leaf)) {
         throw "No image at $HexPath."
     }
-    $HexPath = (Resolve-Path $HexPath).Path -replace '\\', '/'
+    $HexPath = (Resolve-Path -LiteralPath $HexPath).ProviderPath
 }
 
 if (-not $UseOpenOcd) {
@@ -310,12 +352,12 @@ if (-not $UseOpenOcd) {
     # rather than the OpenOCD one.
     if (-not $Ccxml) {
         $local = Join-Path $PSScriptRoot 'ti\cc26x2r1_launchxl.ccxml'
-        if (Test-Path $local) {
+        if (Test-Path -LiteralPath $local) {
             $Ccxml = $local
         }
     }
 
-    if (-not $Ccxml -or -not (Test-Path $Ccxml)) {
+    if (-not $Ccxml -or -not (Test-Path -LiteralPath $Ccxml -PathType Leaf)) {
         throw @"
 No target configuration (.ccxml).
 
@@ -330,14 +372,16 @@ somewhere else.
 "@
     }
 
-    $dsArgs = @('--config', $Ccxml)
+    $Ccxml = (Resolve-Path -LiteralPath $Ccxml).ProviderPath
+    # `flash` is the mode dslite.bat supplies by default.
+    $dsArgs = @('flash', '--config', $Ccxml)
 
     if ($CheckOnly) {
         Write-Host "Connecting only - nothing will be written."
         # -l lists what the configuration resolves to and touches no flash.
         $dsArgs += '--list-cores'
     } else {
-        $sizeKb = [math]::Round((Get-Item $HexPath).Length / 1KB, 1)
+        $sizeKb = [math]::Round((Get-Item -LiteralPath $HexPath).Length / 1KB, 1)
         Write-Host "Flashing $HexPath ($sizeKb KB) through dslite"
         # -v is verify, and it is not optional here: a CCFG page written wrong
         # is the one mistake on this part that is not cheaply recoverable, and
@@ -349,8 +393,18 @@ somewhere else.
         $dsArgs += @('-v', '-f', $HexPath, '-u')
     }
 
-    & cmd /c "`"$DsLite`" $($dsArgs -join ' ')"
-    $code = $LASTEXITCODE
+    # An array straight to the exe: each element is one argv entry, and no
+    # command interpreter sees any of them. (PowerShell 5.1 quotes an element
+    # that holds whitespace; a path cannot hold the double quote that would
+    # break that.)
+    $savedPath = $env:PATH
+    try {
+        $env:PATH = "$env:PATH;$dsCommonBin"
+        & $dsExe @dsArgs
+        $code = $LASTEXITCODE
+    } finally {
+        $env:PATH = $savedPath
+    }
 
     if ($code -ne 0) {
         Write-Host ''
@@ -382,34 +436,69 @@ somewhere else.
 # even though that file says exactly this: the serial-number selection has to be
 # injected between the interface and the transport, and splitting it here is
 # better than sourcing a file and then overriding half of it.
-$args = @(
+# Not $args: that is a PowerShell automatic variable.
+$ocdArgs = @(
     '-f', 'interface/xds110.cfg'
 )
 if ($Serial) {
-    $args += @('-c', "adapter serial $Serial")
+    # Alphanumeric only, checked at the top of the script.
+    $ocdArgs += @('-c', "adapter serial $Serial")
 }
-$args += @(
+$ocdArgs += @(
     '-c', "adapter speed $Speed",
     '-c', 'transport select jtag',
     '-f', 'target/ti_cc26x2.cfg'
 )
 
+$stageDir = $null
 if ($CheckOnly) {
     Write-Host "Connecting only - nothing will be written."
-    $args += @('-c', 'init; targets; mdw 0x50001318 1; exit')
+    $ocdArgs += @('-c', 'init; targets; mdw 0x50001318 1; exit')
 } else {
-    $sizeKb = [math]::Round((Get-Item $HexPath).Length / 1KB, 1)
+    $sizeKb = [math]::Round((Get-Item -LiteralPath $HexPath).Length / 1KB, 1)
     Write-Host "Flashing $HexPath ($sizeKb KB) at $Speed kHz"
+
+    # OpenOCD's `program` wraps the filename in braces and then evals it, so
+    # the name is Tcl source twice over and no quoting on this side survives
+    # (a } in the path closes OpenOCD's own braces). Copy the image to a name
+    # this script chose, in a fresh folder, and run OpenOCD from there: the
+    # Tcl command then holds no user data. The extension is kept because
+    # OpenOCD picks the image format from it. -f interface/... and target/...
+    # resolve through OpenOCD's own search path, not the working directory.
+    $ext = [System.IO.Path]::GetExtension($HexPath)
+    if ($ext -notmatch '^\.[A-Za-z0-9]{1,8}$') {
+        throw "Image $HexPath needs a plain extension such as .hex, so OpenOCD can tell its format."
+    }
+    $stageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("radiant_flash_ti_" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $stageDir | Out-Null
+    $stageName = "image$ext"
+    Copy-Item -LiteralPath $HexPath -Destination (Join-Path $stageDir $stageName)
+
     # `program ... verify reset exit` is OpenOCD's own one-shot form: halt,
     # erase what the image covers, write, read back, reset into it, quit.
     # Verify is not optional here - a CCFG page written wrong is the one
     # mistake on this part that is not cheaply recoverable, and it is 88 bytes
     # at the top of flash that every image writes.
-    $args += @('-c', "program $HexPath verify reset exit")
+    $ocdArgs += @('-c', "program $stageName verify reset exit")
 }
 
-& $OpenOcd @args
-$code = $LASTEXITCODE
+try {
+    if ($stageDir) {
+        Push-Location -LiteralPath $stageDir
+    }
+    try {
+        & $OpenOcd @ocdArgs
+        $code = $LASTEXITCODE
+    } finally {
+        if ($stageDir) {
+            Pop-Location
+        }
+    }
+} finally {
+    if ($stageDir) {
+        Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
 
 if ($code -ne 0) {
     Write-Host ''
