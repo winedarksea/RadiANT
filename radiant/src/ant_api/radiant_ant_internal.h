@@ -134,7 +134,11 @@ struct radiant_api_stats {
 	 * to tell "air was bad" from "arbiter took the slot".
 	 */
 	uint32_t sched_denied;
-	uint32_t slots_missed;    /* windows that ran and heard nothing */
+	/* Tracked windows that ran and heard nothing, and master transmit slots
+	 * that did not go out for any reason but a denial. A master slot our own
+	 * scheduling skipped (MISSED or ABORTED) is also reported to the host as
+	 * EVENT_CHANNEL_COLLISION (ADR 0024 amendment 2026-12-07). */
+	uint32_t slots_missed;
 	/* Tracked or master slots lost to the arbiter. Against slots_missed:
 	 * loss that is ours versus loss that is the air's. A tracked denial is
 	 * reported to the host as EVENT_CHANNEL_COLLISION (ADR 0024 amendment);

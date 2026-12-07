@@ -5857,12 +5857,26 @@ ZTEST(api, test_a_missed_master_slot_reposts_with_no_pump_at_all)
 
 	pumps_before = radiant_api_stats_get()->pumps;
 	missed_before = radiant_api_stats_get()->slots_missed;
+	drain();
+	memset(msglog, 0, sizeof(msglog));
+	n_msg = 0u;
 
 	api_kill_the_pending_window();
+	drain();
 
 	zassert_equal(missed_before + 1u, radiant_api_stats_get()->slots_missed,
 		      "the master's slot did not die as a missed slot, so this "
 		      "test exercised nothing");
+	/* ADR 0024: a slot our own scheduling skipped is reported as
+	 * EVENT_CHANNEL_COLLISION, once, and is not an EVENT_TX. */
+	zassert_equal(1u,
+		      count_channel_events(CH,
+					   (uint8_t)RADIANT_WIRE_EVENT_CHANNEL_COLLISION),
+		      "a master slot our scheduling skipped was not reported "
+		      "as exactly one EVENT_CHANNEL_COLLISION");
+	zassert_equal(0u, count_channel_events(CH, (uint8_t)RADIANT_WIRE_EVENT_TX),
+		      "a master slot that never went out was reported as "
+		      "EVENT_TX");
 	zassert_true(radiant_sched_pending(CH),
 		     "a master's transmit slot was reported MISSED and the "
 		     "channel posted nothing to replace it. The next broadcast "
@@ -5886,6 +5900,52 @@ ZTEST(api, test_a_missed_master_slot_reposts_with_no_pump_at_all)
 	zassert_equal(RADIANT_CH_STATE_TRACKING, radiant_channel_state_get(CH),
 		      "one missed slot dropped the master out of tracking");
 
+	end_of_test();
+}
+
+/*
+ * The host's event filter covers the master's collision too: bit 8 filters
+ * code 9 (bit N filters code N + 1). The miss is still counted.
+ */
+ZTEST(api, test_a_filtered_master_collision_never_reaches_the_host)
+{
+	radiant_time_t t_tx;
+	uint32_t       missed_before;
+
+	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
+	host_writes_broadcast();
+	t_tx = run_one_master_slot();
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_event_filtering_set(0x0100u));
+	/* Refused from before the close, so the next slot stays unarmed
+	 * whether the callback or the pump posts it. */
+	fake_radio_force_arm_repeat(RADIANT_RADIO_EBUSY, 64u);
+	fake_radio_advance_past_close(t_tx + RADIANT_TRANSFER_SLOT_REPLY_US +
+				      RADIANT_TRANSFER_ACK_GUARD_US + 9u);
+	drain();
+	if (!radiant_sched_pending(CH)) {
+		run_housekeeping();
+	}
+	zassert_true(radiant_sched_pending(CH),
+		     "setup: the master's next slot was never posted");
+
+	missed_before = radiant_api_stats_get()->slots_missed;
+	memset(msglog, 0, sizeof(msglog));
+	n_msg = 0u;
+
+	api_kill_the_pending_window();
+	drain();
+
+	zassert_equal(missed_before + 1u, radiant_api_stats_get()->slots_missed,
+		      "setup: no master slot was missed");
+	zassert_equal(0u,
+		      count_channel_events(CH,
+					   (uint8_t)RADIANT_WIRE_EVENT_CHANNEL_COLLISION),
+		      "the host received EVENT_CHANNEL_COLLISION with it "
+		      "filtered");
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_event_filtering_set(0u));
 	end_of_test();
 }
 
@@ -5972,7 +6032,7 @@ ZTEST(api, test_a_slave_rx_only_type_with_low_bits_set_never_transmits)
 }
 
 /* ---------------------------------------------------------------------------
- * Scheduler drops are collisions (owner decision 2026-11-15, TODO.md 8)
+ * Scheduler drops are collisions (owner decision 2026-11-15, ADR 0024)
  *
  * A tracked window the scheduler itself dropped - never armed, or expired
  * behind another channel's window - says nothing about the sensor. It is

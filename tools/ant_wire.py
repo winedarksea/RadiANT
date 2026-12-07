@@ -838,7 +838,10 @@ EVENT_RX_FAIL_GO_TO_SEARCH = 0x08
 # Two channels wanted the radio at the same instant, or another radio stack
 # took the slot (a tracked window the arbiter refused). The loss is the
 # receiver's own, not the sensor's, so it is never also reported as RX_FAIL.
-# [tools (ant_session)]
+# RadiANT also raises it on a master whose transmit slot its own scheduling
+# skipped (expired behind another channel's operation, or cut short); that slot
+# gets no EVENT_TX. A master transmit the arbiter denied to another radio stack
+# stays silent. [tools (ant_session)]
 EVENT_CHANNEL_COLLISION = 0x09
 
 # Progress, not an outcome - keep waiting. RadiANT raises it once per outbound
