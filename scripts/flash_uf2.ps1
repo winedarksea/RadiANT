@@ -70,7 +70,7 @@ if (-not $Uf2Path) {
     # sysbuild nests the image one level deeper (build\<dir>\radiant_dongle\zephyr\)
     # than a plain application build does, so search rather than hardcode.
     $buildRoot = Join-Path $PSScriptRoot '..\build'
-    $candidate = Get-ChildItem -Path $buildRoot -Filter zephyr.uf2 -Recurse -File -ErrorAction SilentlyContinue |
+    $candidate = Get-ChildItem -LiteralPath $buildRoot -Filter zephyr.uf2 -Recurse -File -ErrorAction SilentlyContinue |
         Sort-Object LastWriteTime -Descending |
         Select-Object -First 1
 
@@ -99,7 +99,7 @@ function Get-BootVolume {
         return
     }
     Get-Volume -FileSystemLabel $Label -ErrorAction SilentlyContinue |
-        Where-Object { $_.DriveLetter } |
+        Where-Object { $_.FileSystemLabel -eq $Label -and $_.DriveLetter } |
         Select-Object -First 1 |
         ForEach-Object { "$($_.DriveLetter):\" }
 }

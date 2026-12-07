@@ -130,7 +130,7 @@ $ErrorActionPreference = 'Stop'
 # The serial goes into a Tcl command (`adapter serial ...`); XDS110 serials
 # are alphanumeric, so nothing else is let through. Checked before any tool
 # runs.
-if ($Serial -and $Serial -notmatch '^[A-Za-z0-9]+$') {
+if ($Serial -and $Serial -notmatch '^[A-Za-z0-9]+\z') {
     throw "-Serial must be letters and digits only (such as L1100TY2), not '$Serial'."
 }
 
@@ -174,10 +174,10 @@ function Reset-Backchannel {
              ForEach-Object {
                 Join-Path $_.FullName 'deskdb\content\TICloudAgent\win\ccs_base\common\uscif\xds110\xds110reset.exe'
              })
-        $reset = @($roots | Where-Object { Test-Path $_ })[0]
+        $reset = @($roots | Where-Object { Test-Path -LiteralPath $_ })[0]
     }
 
-    if (-not $reset -or -not (Test-Path $reset)) {
+    if (-not $reset -or -not (Test-Path -LiteralPath $reset)) {
         Write-Warning @'
 No xds110reset.exe found, so the backchannel was not reset.
 
@@ -312,7 +312,7 @@ if (-not $CheckOnly) {
         # absent on this target, so there is only ever the one image and
         # sysbuild writes no merged.hex at all.
         $buildRoot = Join-Path $PSScriptRoot '..\build'
-        $candidate = Get-ChildItem -Path $buildRoot -Filter zephyr.hex -Recurse -File -ErrorAction SilentlyContinue |
+        $candidate = Get-ChildItem -LiteralPath $buildRoot -Filter zephyr.hex -Recurse -File -ErrorAction SilentlyContinue |
             Where-Object { $_.FullName -match '\\ti[^\\]*\\' } |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
@@ -466,13 +466,18 @@ if ($CheckOnly) {
     # OpenOCD picks the image format from it. -f interface/... and target/...
     # resolve through OpenOCD's own search path, not the working directory.
     $ext = [System.IO.Path]::GetExtension($HexPath)
-    if ($ext -notmatch '^\.[A-Za-z0-9]{1,8}$') {
+    if ($ext -notmatch '^\.[A-Za-z0-9]{1,8}\z') {
         throw "Image $HexPath needs a plain extension such as .hex, so OpenOCD can tell its format."
     }
     $stageDir = Join-Path ([System.IO.Path]::GetTempPath()) ("radiant_flash_ti_" + [guid]::NewGuid().ToString('N'))
-    New-Item -ItemType Directory -Path $stageDir | Out-Null
     $stageName = "image$ext"
-    Copy-Item -LiteralPath $HexPath -Destination (Join-Path $stageDir $stageName)
+    try {
+        New-Item -ItemType Directory -Path $stageDir | Out-Null
+        Copy-Item -LiteralPath $HexPath -Destination (Join-Path $stageDir $stageName)
+    } catch {
+        Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+        throw
+    }
 
     # `program ... verify reset exit` is OpenOCD's own one-shot form: halt,
     # erase what the image covers, write, read back, reset into it, quit.
