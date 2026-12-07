@@ -3361,9 +3361,36 @@ static void api_sched_done(uint8_t ch, enum radiant_sched_done why, void *user)
 		 * operation. If it has, the slot holds the new request. */
 		api_feed_xfer_terminal(ch, st);
 	} else if (api_ch[ch].slot_kind == (uint8_t)API_SLOT_MASTER_RX) {
-		/* A master's turnaround closing needs no action: the clock is already
-		 * anchored by its transmit, and an empty turnaround is normal, so
-		 * there is no RX_FAIL. */
+		/*
+		 * A master's turnaround closed. The clock is already anchored by its
+		 * transmit, and an empty turnaround is normal, so there is no RX_FAIL.
+		 *
+		 * The master's next transmit is posted here, from the callback, as a
+		 * slave's next window is: the scheduler's pass runs straight after this
+		 * callback, and if the master has nothing pending then, the pass may
+		 * commit the radio to another channel's transmit up to a period away.
+		 * The master's slot, posted later by the event thread's pump, then
+		 * expires behind it (2026-12-06 comparison: an 8 Hz master beside three
+		 * 4 Hz ones sent 87 % of its slots). The flag routes the post through the
+		 * re-post block below, which checks state and leaves a secured master to
+		 * the pump. The payload is snapshotted here, at the turnaround's close,
+		 * rather than when the pump runs a moment later; a write that lands
+		 * after this goes out one period later, as any write after the post
+		 * always has.
+		 *
+		 * MASTER_TX_ONLY has no turnaround and is not posted from its transmit's
+		 * completion: that runs before the event thread delivers EVENT_TX, and
+		 * the post copies the payload, so every write would go out one period
+		 * late. The pump posts it.
+		 *
+		 * A secured master is not flagged at all: the re-post block would leave
+		 * it to the pump anyway, but would also drop its published ciphertext
+		 * (sec_pay_valid, meant for a slot that passed unsent), and an
+		 * acknowledgement in the gap before the pump would then be refused.
+		 */
+		if (!radiant_sec_channel_is_secured(ch)) {
+			api_ch[ch].track_repost = true;
+		}
 	} else if (api_ch[ch].slot_kind == (uint8_t)API_SLOT_MASTER_TX &&
 		   !api_ch[ch].slot_heard) {
 		/*
