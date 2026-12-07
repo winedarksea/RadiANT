@@ -32,30 +32,35 @@ date = "2026-12-06"        # set to the sitting's date if it moves
 setup = "Same transmitter, same window, fixed placement"
 caveats = [
   "The DKs transmit from ant_sim.py (EVENT_TX-paced host masters), not from a sensor's own firmware.",
-  "Third run after 2026-11-07 and 2026-11-14; ~780 commits since 699e884. The nRF52840 Dongle, Pro Micro and both DKs run b7462e72.",
+  "Third run after 2026-11-07 and 2026-11-14; ~780 commits since 699e884. The Pro Micro and both DKs run b7462e72; the nRF52840 Dongle runs f7ad680f, whose firmware source differs from b7462e72 only in comments and doc paths.",
   "The 16-sensor ramp window has no Garmin figure by design: the Garmin USB-m has 8 channels.",
 ]
 
 [placement]
-# FILLED IN AT THE SITTING from the owner's description: positions, distances
-# in cm, surface, metal nearby, USB ports/hubs, and a photo path if any.
-notes = "TODO at the sitting"
+# From the owner's description at the sitting (2026-12-06 ~23:45). Measured:
+# Dongle-54L15 30, Dongle-5340 30, 54L15-5340 50, ProMicro-Dongle 15; the
+# Garmin is in the USB port next to the Dongle's. Derived (approximate): the
+# Pro Micro sits on the 54L15-5340 line, ~25 cm from each DK; the Garmin is
+# ~30 cm from each DK, like the Dongle.
+notes = "Triangle: nRF52840 Dongle at the apex, 54L15 DK and 5340 DK 30 cm from it on either side and 50 cm from each other. Garmin USB-m in the adjacent USB port to the Dongle (side by side). Pro Micro 15 cm from the Dongle, roughly centred on the line between the two DKs."
 photo = ""
 [placement.positions]
-Garmin   = "TODO"
-ProMicro = "TODO"
-Dongle   = "TODO"
-"5340"   = "TODO"
-"54L15"  = "TODO"
+Garmin   = "adjacent USB port to the Dongle (apex of the triangle)"
+ProMicro = "on the 54L15-5340 line, about mid-way, 15 cm from the Dongle"
+Dongle   = "apex of the triangle"
+"5340"   = "triangle corner, 30 cm from the Dongle, 50 cm from the 54L15"
+"54L15"  = "triangle corner, 30 cm from the Dongle, 50 cm from the 5340"
 [placement.distances_cm]
-"5340-Garmin"    = 0
-"5340-ProMicro"  = 0
-"5340-Dongle"    = 0
-"54L15-Garmin"   = 0
-"54L15-ProMicro" = 0
-"54L15-Dongle"   = 0
+"5340-Garmin"    = 30   # approx (Garmin beside the Dongle)
+"5340-ProMicro"  = 25   # approx (derived)
+"5340-Dongle"    = 30
+"54L15-Garmin"   = 30   # approx (Garmin beside the Dongle)
+"54L15-ProMicro" = 25   # approx (derived)
+"54L15-Dongle"   = 30
+"5340-54L15"     = 50
+"ProMicro-Dongle" = 15
 [placement.room]
-notes = "TODO: Kicker #52233 asleep? foreign masters seen? (step 0 check)"
+notes = "Wahoo Kickr offline (owner, at the sitting). Foreign masters: see the scan window's non-sim devices."
 
 # ---------------------------------------------------------------------------
 # Devices. stack = "reference" marks the one every verdict is measured against.
@@ -79,7 +84,7 @@ name = "Dongle"
 address = "usb:3D55F77818BE772A"
 stack = "radiant"
 part = "nrf52840"
-notes = "nRF52840 Dongle (PCA10059), build_all dongle release row from b7462e72, DFU-flashed 2026-12-06 (zip sha256 a7e7132c...73d5)"
+notes = "nRF52840 Dongle (PCA10059), build_all dongle release row from f7ad680f (C:/wt_dfu, zip sha256 626a5773...3b4e), flashed 2026-12-06 evening for a Zwift pcap. Firmware source differs from b7462e72 only in comments/doc paths, so it was not reflashed for this run."
 
 [[device]]
 name = "5340"
@@ -92,12 +97,13 @@ notes = "nRF5340 DK net-core endpoint (b7462e72) + promisc/appcore companion; pr
 
 [[device]]
 name = "54L15"
-address = "port:COM4"
+address = "port:COM10"
 stack = "radiant"
 part = "nrf54l15"
 transmit = true
 device_number_base = 54000
-notes = "nRF54L15 DK, build_all l15 row (b7462e72); log VCOM COM3 (needs DTR); probe SN 1057737173"
+log_port = "COM11"
+notes = "nRF54L15 DK, build_all l15 row (b7462e72), -Erase flashed 2026-12-06 23:50; ANT COM10, log VCOM COM11 (needs DTR); probe SN 1057737173"
 
 # ---------------------------------------------------------------------------
 # Rounds. Receivers default to every receiving device that is not
