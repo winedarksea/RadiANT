@@ -89,6 +89,25 @@ At -40 dBm the order is Dongle (11–15 %), then Garmin (54–62 %), then Pro Mi
 -20 dBm the Dongle's mean RSSI was -52.7 dBm against -71.4 (Pro Micro) and -71.1
 (54L15), about 19 dB more signal, from placement. The Garmin reports no RSSI.
 
+### Follow-up 2026-12-07 (`../2026-12-07-l15-check/`)
+
+These are firmware 48dc50cc and the jittered acquire tool, in a different sitting
+with every board about 10 cm apart. No verdict above changes, and the tables and
+charts here stay as recorded on 12-06, because the caveats below forbid comparing
+absolute figures across sittings. What the follow-up settles:
+
+- **Skipped master slots: fixed.** This was a transmitter defect, so it affected
+  every receiver equally. In an 8-sensor window, the radar sent 86.1 % of its
+  slots before the fix and 99.3 % after. Pacing now holds: 0 fallbacks, where
+  there had been 60. The 4- and 8-sensor verdicts (Better, Better) were
+  same-window gaps and stand. The absolute 8-sensor figures above still include
+  frames that were never sent.
+- **Acquisition: the gap in the chart's headline was an artefact.** The headline
+  reads "Garmin 0.09 s, RadiANT 0.16–0.18 s". With the start phase randomised,
+  the medians were Garmin 0.13 s, Dongle 0.12 s and Pro Micro 0.12 s over 20
+  cycles, all Equal. Do not quote `charts/acquire.svg` as acquisition speed.
+- **The 54L15 receiver flag came from placement** (see below).
+
 ## vs 2026-11-14 (699e884)
 
 Each figure is the receiver's gap to the Garmin in the same window, now against then
@@ -136,16 +155,17 @@ flag came from placement, not from the firmware.
   therefore include those never-sent frames on every receiver equally, which leaves
   the same-window gaps (and the verdicts) standing but inflates the absolute figures.
   Net of the radar, 8-sensor loss is 7.5 % (Garmin), 1.2 % (Pro Micro) and 0.9 %
-  (Dongle), and 0.6–1.8 % per sensor on the two RadiANT sticks. The cause is being
-  fixed in firmware, and RadiANT now reports a skipped master slot as
-  EVENT_CHANNEL_COLLISION (ADR 0024 amendment 2026-12-07).
+  (Dongle), and 0.6–1.8 % per sensor on the two RadiANT sticks. Fixed in
+  48dc50cc (ADR 0024 amendments 2026-12-07): a listening master posts its next
+  slot from its turnaround close, and a slot that is still skipped is reported as
+  EVENT_CHANNEL_COLLISION. The follow-up above has the before and after figures.
 - The acquisition cycles were phase-locked: each cycle started a fixed time after
   the previous one, so the receivers opened at a phase of the master's period that
   drifted by ~0.03–0.05 s per cycle and wrapped (a sawtooth in the per-cycle times).
   The medians reflect where those phases fell, not the stacks. The verdicts are
   still Equal, but the figures should not be read as acquisition speed.
   `ant_compare.py` now adds a seeded random start delay of up to one period to each
-  cycle.
+  cycle; the rerun with that delay is in the follow-up above.
 - The ramp ran one 300 s window per count. 16-sensor loss (2.6 %) coming in below
   8-sensor loss (4.1 %) is window-to-window room variation, not a trend.
 - 1-sensor single-channel loss sits at the room's floor (≤ 0.25 % on every receiver
