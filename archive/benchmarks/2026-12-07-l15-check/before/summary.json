@@ -1,0 +1,980 @@
+{
+  "rig": "2026-12-07-l15-check",
+  "reference": "Garmin",
+  "generated": "2026-12-07T16:41:20.807044+00:00",
+  "meta": {
+    "commit": "b7462e72 (before); wip/master-slot (after, see README)",
+    "date": "2026-12-07",
+    "setup": "Same transmitter, same window, fixed placement; all boards ~10 cm apart"
+  },
+  "devices": {
+    "Garmin": {
+      "stack": "reference",
+      "part": null,
+      "address": "usb:006",
+      "usb": true,
+      "receive": true,
+      "transmit": false
+    },
+    "ProMicro": {
+      "stack": "radiant",
+      "part": "nrf52840",
+      "address": "usb:EE6986854FD72803",
+      "usb": true,
+      "receive": true,
+      "transmit": false
+    },
+    "Dongle": {
+      "stack": "radiant",
+      "part": "nrf52840",
+      "address": "usb:3D55F77818BE772A",
+      "usb": true,
+      "receive": true,
+      "transmit": false
+    },
+    "5340": {
+      "stack": "radiant",
+      "part": "nrf5340net",
+      "address": "port:COM5",
+      "usb": false,
+      "receive": true,
+      "transmit": true
+    },
+    "54L15": {
+      "stack": "radiant",
+      "part": "nrf54l15",
+      "address": "port:COM10",
+      "usb": false,
+      "receive": true,
+      "transmit": true
+    }
+  },
+  "identity": {
+    "Garmin": {
+      "version": "AJK2.05RAF",
+      "channels": 8,
+      "networks": 8,
+      "pass": true,
+      "probe_rc": 0,
+      "features_rc": 0,
+      "reset_ok": true,
+      "stack": "reference",
+      "is_radiant": false
+    },
+    "ProMicro": {
+      "version": "RADIANT0.01B00",
+      "channels": 32,
+      "networks": 3,
+      "pass": true,
+      "probe_rc": 0,
+      "features_rc": 0,
+      "reset_ok": true,
+      "stack": "radiant",
+      "is_radiant": true
+    },
+    "Dongle": {
+      "version": "RADIANT0.01B00",
+      "channels": 32,
+      "networks": 3,
+      "pass": true,
+      "probe_rc": 0,
+      "features_rc": 0,
+      "reset_ok": true,
+      "stack": "radiant",
+      "is_radiant": true
+    },
+    "5340": {
+      "version": "RADIANT0.01B00",
+      "channels": 32,
+      "networks": 3,
+      "pass": true,
+      "probe_rc": 0,
+      "features_rc": 0,
+      "reset_ok": true,
+      "stack": "radiant",
+      "is_radiant": true
+    },
+    "54L15": {
+      "version": "RADIANT0.01B00",
+      "channels": 32,
+      "networks": 3,
+      "pass": true,
+      "probe_rc": 0,
+      "features_rc": 0,
+      "reset_ok": true,
+      "stack": "radiant",
+      "is_radiant": true
+    }
+  },
+  "rounds": [
+    {
+      "round": "C",
+      "transmitters": [
+        "5340",
+        "54L15"
+      ],
+      "receivers": [
+        "Garmin",
+        "ProMicro",
+        "Dongle"
+      ],
+      "metrics": {
+        "ramp transmitters": {
+          "8": [
+            {
+              "device_number": 53250,
+              "profile": "power",
+              "tx_sent_pct": 99.16805324459234,
+              "rx_loss_pct": {
+                "Garmin": 5.625,
+                "ProMicro": 1.4583333333333333,
+                "Dongle": 1.4583333333333333
+              }
+            },
+            {
+              "device_number": 54250,
+              "profile": "csc",
+              "tx_sent_pct": 99.67105263157895,
+              "rx_loss_pct": {
+                "Garmin": 7.628865979381444,
+                "ProMicro": 0.411522633744856,
+                "Dongle": 0.823045267489712
+              }
+            },
+            {
+              "device_number": 53251,
+              "profile": "heart-rate",
+              "tx_sent_pct": 99.67159277504105,
+              "rx_loss_pct": {
+                "Garmin": 5.95482546201232,
+                "ProMicro": 0.2053388090349076,
+                "Dongle": 0.2053388090349076
+              }
+            },
+            {
+              "device_number": 54251,
+              "profile": "fec-treadmill",
+              "tx_sent_pct": 99.0,
+              "rx_loss_pct": {
+                "Garmin": 6.8893528183716075,
+                "ProMicro": 1.25,
+                "Dongle": 1.875
+              }
+            },
+            {
+              "device_number": 53252,
+              "profile": "power-torque",
+              "tx_sent_pct": 99.66722129783693,
+              "rx_loss_pct": {
+                "Garmin": 4.166666666666667,
+                "ProMicro": 0.8333333333333334,
+                "Dongle": 0.625
+              }
+            },
+            {
+              "device_number": 54252,
+              "profile": "power-torque-freq",
+              "tx_sent_pct": 99.50083194675541,
+              "rx_loss_pct": {
+                "Garmin": 6.041666666666667,
+                "ProMicro": 0.20876826722338204,
+                "Dongle": 0.625
+              }
+            },
+            {
+              "device_number": 53253,
+              "profile": "sdm",
+              "tx_sent_pct": 99.00662251655629,
+              "rx_loss_pct": {
+                "Garmin": 9.18580375782881,
+                "ProMicro": 1.6597510373443984,
+                "Dongle": 1.6597510373443984
+              }
+            },
+            {
+              "device_number": 54253,
+              "profile": "radar",
+              "tx_sent_pct": 86.12956810631229,
+              "rx_loss_pct": {
+                "Garmin": 22.557172557172557,
+                "ProMicro": 14.522821576763485,
+                "Dongle": 14.96881496881497
+              }
+            }
+          ]
+        },
+        "ramp": {
+          "8": {
+            "Garmin": {
+              "missed": 436,
+              "sent": 4332,
+              "basis": "wall_clock",
+              "loss_pct": 10.064635272391506
+            },
+            "ProMicro": {
+              "missed": 169,
+              "sent": 4338,
+              "basis": "wall_clock",
+              "loss_pct": 3.895804518211157
+            },
+            "Dongle": {
+              "missed": 179,
+              "sent": 4337,
+              "basis": "wall_clock",
+              "loss_pct": 4.127276919529629
+            }
+          }
+        }
+      },
+      "verdicts": [
+        {
+          "round": "C",
+          "metric": "loss (ramp 8)",
+          "receiver": "ProMicro",
+          "verdict": "Better",
+          "detail": "3.90 % [3.36, 4.51] vs reference 10.06 % [9.20, 11.00] (window warnings present - see below)",
+          "windows": 1
+        },
+        {
+          "round": "C",
+          "metric": "loss (ramp 8)",
+          "receiver": "Dongle",
+          "verdict": "Better",
+          "detail": "4.13 % [3.57, 4.76] vs reference 10.06 % [9.20, 11.00] (window warnings present - see below)",
+          "windows": 1
+        }
+      ],
+      "warnings": [
+        "ramp 8: 5340: ant_sim rc 1",
+        "ramp 8: 5340: 6 messages on the wall-clock fallback (pacing guessed)",
+        "ramp 8: 54L15: ant_sim rc 1",
+        "ramp 8: 54L15: 54 messages on the wall-clock fallback (pacing guessed)"
+      ]
+    }
+  ],
+  "usb": null,
+  "verdicts": [
+    {
+      "round": "C",
+      "metric": "loss (ramp 8)",
+      "receiver": "ProMicro",
+      "verdict": "Better",
+      "detail": "3.90 % [3.36, 4.51] vs reference 10.06 % [9.20, 11.00] (window warnings present - see below)",
+      "windows": 1
+    },
+    {
+      "round": "C",
+      "metric": "loss (ramp 8)",
+      "receiver": "Dongle",
+      "verdict": "Better",
+      "detail": "4.13 % [3.57, 4.76] vs reference 10.06 % [9.20, 11.00] (window warnings present - see below)",
+      "windows": 1
+    }
+  ],
+  "tally": {
+    "Better": 2
+  },
+  "rules": {
+    "loss": "Wilson 95 % CI on exact loss. Equal: RadiANT upper CI <= reference point + 0.5 pp. Better: RadiANT upper CI < reference lower CI. Worse: RadiANT lower CI > reference point + 0.5 pp.",
+    "acquire": "Median time to first packet over the cycles. Equal: <= reference median + 0.25 s. Better: lower median AND RadiANT Q3 < reference Q1. Worse: > reference median + 0.25 s.",
+    "ladder": "5 %-loss TX power. Equal: within 1 dB (the ab_gates repeatability limit). Better: more than 1 dB lower. Worse: more than 1 dB higher. Inconclusive if either dial check failed or either ladder never reached its knee.",
+    "acked": "Wilson 95 % CI on the acknowledged-transfer failure rate (sent - completed), the loss rule applied unchanged.",
+    "usb": "ant_bench round-trip latency. Equal: median <= reference median x 1.1. Better: lower median AND lower p99. Worse: median > reference median x 1.1.",
+    "ramp": "Loss with N sensors tracked at once, the loss rule applied per N. Where N exceeds the reference's channel count there is no reference figure: the receiver's own loss is shown and no verdict is given.",
+    "scan": "ant_scan_rate background scan, same window. Better: sightings/s of the round's own transmitters > reference x 1.1 AND at least as many of them heard on every open. Worse: sightings/s < reference / 1.1 OR fewer heard on every open. Equal otherwise. Devices that are not the round's transmitters are shown, never judged."
+  },
+  "loss_vs_count": {
+    "Garmin": [
+      {
+        "count": 8,
+        "missed": 436,
+        "sent": 4332,
+        "point": 10.064635272391504,
+        "lo": 9.203797648630688,
+        "hi": 10.996236580916863,
+        "windows": 1,
+        "sources": [
+          "C/ramp/8"
+        ],
+        "capacity_limited": false
+      }
+    ],
+    "ProMicro": [
+      {
+        "count": 8,
+        "missed": 169,
+        "sent": 4338,
+        "point": 3.895804518211157,
+        "lo": 3.359604592569384,
+        "hi": 4.513586127608205,
+        "windows": 1,
+        "sources": [
+          "C/ramp/8"
+        ],
+        "capacity_limited": false
+      }
+    ],
+    "Dongle": [
+      {
+        "count": 8,
+        "missed": 179,
+        "sent": 4337,
+        "point": 4.127276919529629,
+        "lo": 3.5747284934831787,
+        "hi": 4.761016136982963,
+        "windows": 1,
+        "sources": [
+          "C/ramp/8"
+        ],
+        "capacity_limited": false
+      }
+    ]
+  },
+  "scan": null,
+  "caveats": [
+    "Every figure is for this fixed placement: antenna and position are part of each result until a swap round separates them.",
+    "The DKs transmit from ant_sim.py (EVENT_TX-paced host masters), not from a sensor's own firmware.",
+    "Check run, not a full comparison: one window per step.",
+    "All boards sit ~10 cm from each other, much closer than 12-06 (25-50 cm), so absolute loss is not comparable with 12-06.",
+    "The nRF5340 network core transmits at 0 dBm at most (no positive TXPOWER setting in silicon), up to 8 dB below the other parts - its rounds sit lower on the link budget.",
+    "5340, 54L15 attach over UART, not USB: excluded from the usb phase, and their receive path includes a UART rather than the USB stack a real dongle has.",
+    "RSSI is not comparable across chip families (each reports on its own calibration); it is shown, never judged."
+  ],
+  "records": [
+    {
+      "phase": "identity",
+      "round": "-",
+      "rep": 0,
+      "results": {
+        "Garmin": {
+          "version": "AJK2.05RAF",
+          "channels": 8,
+          "networks": 8,
+          "pass": true,
+          "probe_rc": 0,
+          "features_rc": 0,
+          "reset_ok": true,
+          "stack": "reference",
+          "is_radiant": false
+        },
+        "ProMicro": {
+          "version": "RADIANT0.01B00",
+          "channels": 32,
+          "networks": 3,
+          "pass": true,
+          "probe_rc": 0,
+          "features_rc": 0,
+          "reset_ok": true,
+          "stack": "radiant",
+          "is_radiant": true
+        },
+        "Dongle": {
+          "version": "RADIANT0.01B00",
+          "channels": 32,
+          "networks": 3,
+          "pass": true,
+          "probe_rc": 0,
+          "features_rc": 0,
+          "reset_ok": true,
+          "stack": "radiant",
+          "is_radiant": true
+        },
+        "5340": {
+          "version": "RADIANT0.01B00",
+          "channels": 32,
+          "networks": 3,
+          "pass": true,
+          "probe_rc": 0,
+          "features_rc": 0,
+          "reset_ok": true,
+          "stack": "radiant",
+          "is_radiant": true
+        },
+        "54L15": {
+          "version": "RADIANT0.01B00",
+          "channels": 32,
+          "networks": 3,
+          "pass": true,
+          "probe_rc": 0,
+          "features_rc": 0,
+          "reset_ok": true,
+          "stack": "radiant",
+          "is_radiant": true
+        }
+      },
+      "warnings": [],
+      "commands": [
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--serial",
+          "006"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_features.py",
+          "--serial",
+          "006"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--serial",
+          "006"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--serial",
+          "EE6986854FD72803"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_features.py",
+          "--serial",
+          "EE6986854FD72803"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--serial",
+          "EE6986854FD72803"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--serial",
+          "3D55F77818BE772A"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_features.py",
+          "--serial",
+          "3D55F77818BE772A"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--serial",
+          "3D55F77818BE772A"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--port",
+          "COM5",
+          "--baud",
+          "115200"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_features.py",
+          "--port",
+          "COM5",
+          "--baud",
+          "115200"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--port",
+          "COM5",
+          "--baud",
+          "115200"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--port",
+          "COM10",
+          "--baud",
+          "115200"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_features.py",
+          "--port",
+          "COM10",
+          "--baud",
+          "115200"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_probe.py",
+          "--port",
+          "COM10",
+          "--baud",
+          "115200"
+        ]
+      ]
+    },
+    {
+      "phase": "ramp",
+      "round": "C",
+      "rep": 8,
+      "seconds": 120.0,
+      "profiles": [
+        "power",
+        "csc",
+        "heart-rate",
+        "fec-treadmill",
+        "power-torque",
+        "power-torque-freq",
+        "sdm",
+        "radar"
+      ],
+      "device_numbers": [
+        53250,
+        54250,
+        53251,
+        54251,
+        53252,
+        54252,
+        53253,
+        54253
+      ],
+      "transmitters": {
+        "5340": {
+          "rc": 1,
+          "log": "C_ramp_8_sim_5340.log",
+          "fallbacks": 6,
+          "device_numbers": [
+            53250,
+            53251,
+            53252,
+            53253
+          ],
+          "paced": false,
+          "channels": [
+            {
+              "channel": 0,
+              "device_number": 53250,
+              "messages": 599,
+              "expected": 601,
+              "events": 596,
+              "collisions": 0,
+              "sent_pct": 99.16805324459234
+            },
+            {
+              "channel": 1,
+              "device_number": 53251,
+              "messages": 607,
+              "expected": 609,
+              "events": 607,
+              "collisions": 0,
+              "sent_pct": 99.67159277504105
+            },
+            {
+              "channel": 2,
+              "device_number": 53252,
+              "messages": 600,
+              "expected": 601,
+              "events": 599,
+              "collisions": 0,
+              "sent_pct": 99.66722129783693
+            },
+            {
+              "channel": 3,
+              "device_number": 53253,
+              "messages": 600,
+              "expected": 604,
+              "events": 598,
+              "collisions": 0,
+              "sent_pct": 99.00662251655629
+            }
+          ],
+          "tx_sent_pct": {
+            "53250": 99.16805324459234,
+            "53251": 99.67159277504105,
+            "53252": 99.66722129783693,
+            "53253": 99.00662251655629
+          }
+        },
+        "54L15": {
+          "rc": 1,
+          "log": "C_ramp_8_sim_54L15.log",
+          "fallbacks": 54,
+          "device_numbers": [
+            54250,
+            54251,
+            54252,
+            54253
+          ],
+          "paced": false,
+          "channels": [
+            {
+              "channel": 0,
+              "device_number": 54250,
+              "messages": 606,
+              "expected": 608,
+              "events": 606,
+              "collisions": 0,
+              "sent_pct": 99.67105263157895
+            },
+            {
+              "channel": 1,
+              "device_number": 54251,
+              "messages": 598,
+              "expected": 600,
+              "events": 594,
+              "collisions": 0,
+              "sent_pct": 99.0
+            },
+            {
+              "channel": 2,
+              "device_number": 54252,
+              "messages": 599,
+              "expected": 601,
+              "events": 598,
+              "collisions": 0,
+              "sent_pct": 99.50083194675541
+            },
+            {
+              "channel": 3,
+              "device_number": 54253,
+              "messages": 1086,
+              "expected": 1204,
+              "events": 1037,
+              "collisions": 0,
+              "sent_pct": 86.12956810631229
+            }
+          ],
+          "tx_sent_pct": {
+            "54250": 99.67105263157895,
+            "54251": 99.0,
+            "54252": 99.50083194675541,
+            "54253": 86.12956810631229
+          }
+        }
+      },
+      "results": {
+        "Garmin": {
+          "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\before\\C_ramp_8_Garmin.json",
+          "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\before\\C_ramp_8_Garmin.log",
+          "exit": 1,
+          "wall_s": 121.54699999999866,
+          "counts": {
+            "missed": 436,
+            "sent": 4332,
+            "basis": "wall_clock",
+            "per_channel": {
+              "0": {
+                "profile": "power",
+                "missed": 27,
+                "sent": 480,
+                "basis": "wall_clock",
+                "loss_pct": 5.625,
+                "device_number": 53250
+              },
+              "1": {
+                "profile": "csc",
+                "missed": 37,
+                "sent": 485,
+                "basis": "wall_clock",
+                "loss_pct": 7.628865979381444,
+                "device_number": 54250
+              },
+              "2": {
+                "profile": "heart-rate",
+                "missed": 29,
+                "sent": 487,
+                "basis": "wall_clock",
+                "loss_pct": 5.95482546201232,
+                "device_number": 53251
+              },
+              "3": {
+                "profile": "fec-treadmill",
+                "missed": 33,
+                "sent": 479,
+                "basis": "wall_clock",
+                "loss_pct": 6.8893528183716075,
+                "device_number": 54251
+              },
+              "4": {
+                "profile": "power-torque",
+                "missed": 20,
+                "sent": 480,
+                "basis": "wall_clock",
+                "loss_pct": 4.166666666666667,
+                "device_number": 53252
+              },
+              "5": {
+                "profile": "power-torque-freq",
+                "missed": 29,
+                "sent": 480,
+                "basis": "wall_clock",
+                "loss_pct": 6.041666666666667,
+                "device_number": 54252
+              },
+              "6": {
+                "profile": "sdm",
+                "missed": 44,
+                "sent": 479,
+                "basis": "wall_clock",
+                "loss_pct": 9.18580375782881,
+                "device_number": 53253
+              },
+              "7": {
+                "profile": "radar",
+                "missed": 217,
+                "sent": 962,
+                "basis": "wall_clock",
+                "loss_pct": 22.557172557172557,
+                "device_number": 54253
+              }
+            }
+          },
+          "rssi_dbm_mean": null,
+          "problems": []
+        },
+        "ProMicro": {
+          "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\before\\C_ramp_8_ProMicro.json",
+          "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\before\\C_ramp_8_ProMicro.log",
+          "exit": 1,
+          "wall_s": 121.3289999999979,
+          "counts": {
+            "missed": 169,
+            "sent": 4338,
+            "basis": "wall_clock",
+            "per_channel": {
+              "0": {
+                "profile": "power",
+                "missed": 7,
+                "sent": 480,
+                "basis": "wall_clock",
+                "loss_pct": 1.4583333333333333,
+                "device_number": 53250
+              },
+              "1": {
+                "profile": "csc",
+                "missed": 2,
+                "sent": 486,
+                "basis": "wall_clock",
+                "loss_pct": 0.411522633744856,
+                "device_number": 54250
+              },
+              "2": {
+                "profile": "heart-rate",
+                "missed": 1,
+                "sent": 487,
+                "basis": "wall_clock",
+                "loss_pct": 0.2053388090349076,
+                "device_number": 53251
+              },
+              "3": {
+                "profile": "fec-treadmill",
+                "missed": 6,
+                "sent": 480,
+                "basis": "wall_clock",
+                "loss_pct": 1.25,
+                "device_number": 54251
+              },
+              "4": {
+                "profile": "power-torque",
+                "missed": 4,
+                "sent": 480,
+                "basis": "wall_clock",
+                "loss_pct": 0.8333333333333334,
+                "device_number": 53252
+              },
+              "5": {
+                "profile": "power-torque-freq",
+                "missed": 1,
+                "sent": 479,
+                "basis": "wall_clock",
+                "loss_pct": 0.20876826722338204,
+                "device_number": 54252
+              },
+              "6": {
+                "profile": "sdm",
+                "missed": 8,
+                "sent": 482,
+                "basis": "wall_clock",
+                "loss_pct": 1.6597510373443984,
+                "device_number": 53253
+              },
+              "7": {
+                "profile": "radar",
+                "missed": 140,
+                "sent": 964,
+                "basis": "wall_clock",
+                "loss_pct": 14.522821576763485,
+                "device_number": 54253
+              }
+            }
+          },
+          "rssi_dbm_mean": -23.88078675941473,
+          "problems": []
+        },
+        "Dongle": {
+          "json": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\before\\C_ramp_8_Dongle.json",
+          "log": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\before\\C_ramp_8_Dongle.log",
+          "exit": 1,
+          "wall_s": 121.31300000000192,
+          "counts": {
+            "missed": 179,
+            "sent": 4337,
+            "basis": "wall_clock",
+            "per_channel": {
+              "0": {
+                "profile": "power",
+                "missed": 7,
+                "sent": 480,
+                "basis": "wall_clock",
+                "loss_pct": 1.4583333333333333,
+                "device_number": 53250
+              },
+              "1": {
+                "profile": "csc",
+                "missed": 4,
+                "sent": 486,
+                "basis": "wall_clock",
+                "loss_pct": 0.823045267489712,
+                "device_number": 54250
+              },
+              "2": {
+                "profile": "heart-rate",
+                "missed": 1,
+                "sent": 487,
+                "basis": "wall_clock",
+                "loss_pct": 0.2053388090349076,
+                "device_number": 53251
+              },
+              "3": {
+                "profile": "fec-treadmill",
+                "missed": 9,
+                "sent": 480,
+                "basis": "wall_clock",
+                "loss_pct": 1.875,
+                "device_number": 54251
+              },
+              "4": {
+                "profile": "power-torque",
+                "missed": 3,
+                "sent": 480,
+                "basis": "wall_clock",
+                "loss_pct": 0.625,
+                "device_number": 53252
+              },
+              "5": {
+                "profile": "power-torque-freq",
+                "missed": 3,
+                "sent": 480,
+                "basis": "wall_clock",
+                "loss_pct": 0.625,
+                "device_number": 54252
+              },
+              "6": {
+                "profile": "sdm",
+                "missed": 8,
+                "sent": 482,
+                "basis": "wall_clock",
+                "loss_pct": 1.6597510373443984,
+                "device_number": 53253
+              },
+              "7": {
+                "profile": "radar",
+                "missed": 144,
+                "sent": 962,
+                "basis": "wall_clock",
+                "loss_pct": 14.96881496881497,
+                "device_number": 54253
+              }
+            }
+          },
+          "rssi_dbm_mean": -20.18278018278018,
+          "problems": []
+        }
+      },
+      "warnings": [
+        "5340: ant_sim rc 1",
+        "5340: 6 messages on the wall-clock fallback (pacing guessed)",
+        "54L15: ant_sim rc 1",
+        "54L15: 54 messages on the wall-clock fallback (pacing guessed)"
+      ],
+      "commands": [
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_sim.py",
+          "--port",
+          "COM5",
+          "--baud",
+          "115200",
+          "--seconds",
+          "150",
+          "--device-number",
+          "53250",
+          "--profile",
+          "power",
+          "--profile",
+          "heart-rate",
+          "--profile",
+          "power-torque",
+          "--profile",
+          "sdm"
+        ],
+        [
+          "C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe",
+          "-u",
+          "C:\\wt_mslot\\tools\\ant_sim.py",
+          "--port",
+          "COM10",
+          "--baud",
+          "115200",
+          "--seconds",
+          "150",
+          "--device-number",
+          "54250",
+          "--profile",
+          "csc",
+          "--profile",
+          "fec-treadmill",
+          "--profile",
+          "power-torque-freq",
+          "--profile",
+          "radar"
+        ]
+      ],
+      "consoles": {
+        "54L15": {
+          "port": "COM11",
+          "path": "C:\\Users\\Colin\\ant_dongle\\archive\\benchmarks\\2026-12-07-l15-check\\before\\C_ramp_8_54L15_console.log",
+          "opened": true,
+          "lines": 2,
+          "bytes": 238,
+          "started_at_unix": 1796661530.9217885,
+          "died_at_unix": null,
+          "died_after_s": null,
+          "error": null
+        }
+      },
+      "count": 8,
+      "assign": [
+        "5340",
+        "54L15",
+        "5340",
+        "54L15",
+        "5340",
+        "54L15",
+        "5340",
+        "54L15"
+      ]
+    }
+  ]
+}
