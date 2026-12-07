@@ -1100,7 +1100,16 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
      `EVENT_CHANNEL_COLLISION` too, in place of `EVENT_TX`, and still counts in
      `slots_missed`; a `FAILED` one (the backend refused it) stays silent
      (amendment 2026-12-07).
-  3. 0xF7 page 11 carries the scheduler contention counters, including
+  3. **A listening master posts its next transmit from its turnaround's
+     completion** (`api_sched_done()`, `API_SLOT_MASTER_RX`), as a slave
+     re-posts its next window, so the scheduler's pass in that same
+     completion sees it before it can commit the radio to another channel's
+     transmit up to a period away (amendment 2026-12-07). The payload and the
+     transmit power are taken at the turnaround's close; a host write or 0x60
+     after it reaches the slot after next, as a write after the pump's post
+     always did. Not for `MASTER_TX_ONLY` (its completion precedes
+     `EVENT_TX`) or a secured master (the pump posts it under `api_lock`).
+  4. 0xF7 page 11 carries the scheduler contention counters, including
      `slots_collided` and `turn_yields`; `slots_denied` (another stack) and
      `slots_collided` (our scheduling) stay separate.
 - **Why:** When two windows can neither merge nor both be armed, the earliest
@@ -1119,7 +1128,9 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   `test_a_scheduler_dropped_slot_is_a_collision_not_an_rx_fail`,
   `test_scheduler_collisions_never_send_a_channel_to_search`,
   `test_a_missed_master_slot_reposts_with_no_pump_at_all`,
-  `test_a_filtered_master_collision_never_reaches_the_host`.
+  `test_a_filtered_master_collision_never_reaches_the_host`,
+  `test_a_listening_masters_next_slot_is_posted_from_the_turnaround_close`,
+  `test_two_masters_the_faster_one_sends_every_slot`.
 - **Evidence:** [evidence/adr/0024.md](evidence/adr/0024.md) (the `DENIED`
   amendment, ztest and bench verification);
   `archive/benchmarks/2026-11-17-fec-crossing/`,
