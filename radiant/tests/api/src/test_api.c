@@ -73,11 +73,39 @@ struct msg_rec {
 static struct msg_rec msglog[MSGLOG_MAX];
 static uint32_t       n_msg; /* attempted, so an overflow is visible */
 
+/* EVENT_TX and EVENT_CHANNEL_COLLISION per channel, counted past the end of
+ * msglog: a run of many periods sends more events than the log holds. Reset
+ * with the log in api_reset(). */
+static uint32_t ev_tx_n[RADIANT_CHANNEL_COUNT];
+static uint32_t ev_coll_n[RADIANT_CHANNEL_COUNT];
+
+static void count_tx_and_collision(const struct radiant_ant_msg *msg)
+{
+	uint8_t ch;
+
+	if (msg->id != (uint8_t)RADIANT_WIRE_MESG_RESPONSE_EVENT_ID ||
+	    msg->len < 3u ||
+	    msg->data[1] != (uint8_t)RADIANT_WIRE_MESG_EVENT_ID) {
+		return;
+	}
+	ch = msg->data[0];
+	if (ch >= (uint8_t)RADIANT_CHANNEL_COUNT) {
+		return;
+	}
+	if (msg->data[2] == (uint8_t)RADIANT_WIRE_EVENT_TX) {
+		ev_tx_n[ch]++;
+	} else if (msg->data[2] ==
+		   (uint8_t)RADIANT_WIRE_EVENT_CHANNEL_COLLISION) {
+		ev_coll_n[ch]++;
+	}
+}
+
 void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 {
 	if (msg == NULL || msg->data == NULL) {
 		return;
 	}
+	count_tx_and_collision(msg);
 	if (n_msg < MSGLOG_MAX) {
 		uint8_t n = msg->len;
 
@@ -242,6 +270,8 @@ static void api_reset(bool long_match)
 
 	memset(msglog, 0, sizeof(msglog));
 	n_msg = 0u;
+	memset(ev_tx_n, 0, sizeof(ev_tx_n));
+	memset(ev_coll_n, 0, sizeof(ev_coll_n));
 }
 
 static void api_before(void *f)
@@ -1120,7 +1150,8 @@ ZTEST(api, test_a_power_change_after_open_reaches_acked_data_and_acks)
 	radiant_time_t               t_tx;
 
 	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
-	(void)run_one_quiet_period();
+	host_writes_broadcast();
+	t_tx = run_one_master_slot();
 	/* The open power must differ from level 0, else this passes on the
 	 * bug. */
 	bc = last_tx_with_ctrl(RADIANT_CTRL_BROADCAST);
@@ -1128,9 +1159,14 @@ ZTEST(api, test_a_power_change_after_open_reaches_acked_data_and_acks)
 	zassert_not_equal(-20, (int)bc->power.dbm,
 			  "setup: the channel opened at -20 dBm already");
 
+	/* Set inside the turnaround, before it closes: the turnaround's
+	 * completion posts the next slot and takes the power then, as it takes
+	 * the payload (a change after the close reaches the slot after next). */
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
 		      radiant_ant_channel_radio_tx_power_set(
 			      CH, (uint8_t)RADIANT_WIRE_RADIO_TX_POWER_LVL_0, 0u));
+	fake_radio_advance_past_close(t_tx + RADIANT_TRANSFER_SLOT_REPLY_US +
+				      RADIANT_TRANSFER_ACK_GUARD_US + 9u);
 
 	/* The slave's acknowledged data, answered by the master's 0xF2. */
 	host_writes_broadcast();
@@ -1405,10 +1441,13 @@ ZTEST(api, test_a_broadcast_write_during_an_ack_reply_is_accepted)
 			  "the reply in flight picked up the write made during "
 			  "it - it must carry the buffer it was built from");
 
-	/* Nothing re-posts the slot from the reply's completion, so the next
-	 * one comes from the event-thread pump. Not run_one_quiet_period():
-	 * that would overwrite next_payload with bcast_payload. */
-	run_housekeeping();
+	/* The turnaround's completion posts the next slot (after the write
+	 * above, so it carries next_payload); if it has not, the event-thread
+	 * pump does. Not run_one_quiet_period(): that would overwrite
+	 * next_payload with bcast_payload. */
+	if (!radiant_sched_pending(CH)) {
+		run_housekeeping();
+	}
 	tx = last_tx_with_ctrl(RADIANT_CTRL_BROADCAST);
 	zassert_not_null(tx);
 	zassert_false(tx->terminated, "no new slot was armed after the reply");
@@ -5830,26 +5869,23 @@ ZTEST(api, test_a_missed_master_slot_reposts_with_no_pump_at_all)
 	host_writes_broadcast();
 	t_tx = run_one_master_slot();
 
-	/* Let the turnaround close. api_pump_locked() skips a channel whose
-	 * scheduler slot is still pending, and between a transmit and its
-	 * turnaround's close the turnaround IS that slot - so the next thing
-	 * posted on this channel is the master's own next transmit. */
+	/* Every arm from here is refused, so the slot posted next - from the
+	 * turnaround's close - sits in the scheduler and is never offered to
+	 * the air: a MASTER_TX reported MISSED having never been armed - the
+	 * shape hardware produces when arm_next() has already committed the
+	 * radio elsewhere. RADIANT_RADIO_EBUSY is the right refusal because
+	 * pass_step() returns STEP_DONE on it WITHOUT clearing the slot, so the
+	 * request is still there to die where it stands. */
+	fake_radio_force_arm_repeat(RADIANT_RADIO_EBUSY, 64u);
+
+	/* Let the turnaround close; its completion posts the master's next
+	 * transmit. */
 	fake_radio_advance_past_close(t_tx + RADIANT_TRANSFER_SLOT_REPLY_US +
 			      RADIANT_TRANSFER_ACK_GUARD_US + 9u);
 	drain();
 
-	/* Every arm from here is refused, so the slot the pump posts next sits
-	 * in the scheduler and is never offered to the air: a MASTER_TX
-	 * reported MISSED having never been armed - the shape hardware produces
-	 * when arm_next() has already committed the radio elsewhere.
-	 * RADIANT_RADIO_EBUSY is the right refusal because pass_step() returns
-	 * STEP_DONE on it WITHOUT clearing the slot, so the request is still
-	 * there to die where it stands. */
-	fake_radio_force_arm_repeat(RADIANT_RADIO_EBUSY, 64u);
-	run_housekeeping();
-
 	zassert_true(radiant_sched_pending(CH),
-		     "setup: the pump never posted the master's next slot, so "
+		     "setup: the master's next slot was never posted, so "
 		     "there was nothing for this test to miss");
 	due_before = radiant_channel_next_slot(CH);
 	zassert_not_equal(RADIANT_TIME_NEVER, due_before,
@@ -5857,12 +5893,26 @@ ZTEST(api, test_a_missed_master_slot_reposts_with_no_pump_at_all)
 
 	pumps_before = radiant_api_stats_get()->pumps;
 	missed_before = radiant_api_stats_get()->slots_missed;
+	drain();
+	memset(msglog, 0, sizeof(msglog));
+	n_msg = 0u;
 
 	api_kill_the_pending_window();
+	drain();
 
 	zassert_equal(missed_before + 1u, radiant_api_stats_get()->slots_missed,
 		      "the master's slot did not die as a missed slot, so this "
 		      "test exercised nothing");
+	/* ADR 0024: a slot our own scheduling skipped is reported as
+	 * EVENT_CHANNEL_COLLISION, once, and is not an EVENT_TX. */
+	zassert_equal(1u,
+		      count_channel_events(CH,
+					   (uint8_t)RADIANT_WIRE_EVENT_CHANNEL_COLLISION),
+		      "a master slot our scheduling skipped was not reported "
+		      "as exactly one EVENT_CHANNEL_COLLISION");
+	zassert_equal(0u, count_channel_events(CH, (uint8_t)RADIANT_WIRE_EVENT_TX),
+		      "a master slot that never went out was reported as "
+		      "EVENT_TX");
 	zassert_true(radiant_sched_pending(CH),
 		     "a master's transmit slot was reported MISSED and the "
 		     "channel posted nothing to replace it. The next broadcast "
@@ -5886,6 +5936,241 @@ ZTEST(api, test_a_missed_master_slot_reposts_with_no_pump_at_all)
 	zassert_equal(RADIANT_CH_STATE_TRACKING, radiant_channel_state_get(CH),
 		      "one missed slot dropped the master out of tracking");
 
+	end_of_test();
+}
+
+/*
+ * The host's event filter covers the master's collision too: bit 8 filters
+ * code 9 (bit N filters code N + 1). The miss is still counted.
+ */
+ZTEST(api, test_a_filtered_master_collision_never_reaches_the_host)
+{
+	radiant_time_t t_tx;
+	uint32_t       missed_before;
+
+	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
+	host_writes_broadcast();
+	t_tx = run_one_master_slot();
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_event_filtering_set(0x0100u));
+	/* Refused from before the close, so the next slot stays unarmed
+	 * whether the callback or the pump posts it. */
+	fake_radio_force_arm_repeat(RADIANT_RADIO_EBUSY, 64u);
+	fake_radio_advance_past_close(t_tx + RADIANT_TRANSFER_SLOT_REPLY_US +
+				      RADIANT_TRANSFER_ACK_GUARD_US + 9u);
+	drain();
+	if (!radiant_sched_pending(CH)) {
+		run_housekeeping();
+	}
+	zassert_true(radiant_sched_pending(CH),
+		     "setup: the master's next slot was never posted");
+
+	missed_before = radiant_api_stats_get()->slots_missed;
+	memset(msglog, 0, sizeof(msglog));
+	n_msg = 0u;
+
+	api_kill_the_pending_window();
+	drain();
+
+	zassert_equal(missed_before + 1u, radiant_api_stats_get()->slots_missed,
+		      "setup: no master slot was missed");
+	zassert_equal(0u,
+		      count_channel_events(CH,
+					   (uint8_t)RADIANT_WIRE_EVENT_CHANNEL_COLLISION),
+		      "the host received EVENT_CHANNEL_COLLISION with it "
+		      "filtered");
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_event_filtering_set(0u));
+	end_of_test();
+}
+
+/*
+ * A LISTENING MASTER POSTS ITS NEXT SLOT FROM THE TURNAROUND'S CLOSE.
+ *
+ * The completion interrupt that closes the turnaround runs the scheduler's
+ * pass straight after api_sched_done(). If the master's next transmit is not
+ * pending by then, the pass may commit the radio to another channel's
+ * transmit up to a period away, and the master's slot, posted later by the
+ * event thread's pump, expires behind it (12-06 comparison: an 8 Hz master
+ * beside three 4 Hz ones sent 87 % of its slots). Slaves already re-post
+ * from the callback (track_repost); this pins the master's equivalent. No
+ * pump runs, and the counter proves it.
+ */
+ZTEST(api, test_a_listening_masters_next_slot_is_posted_from_the_turnaround_close)
+{
+	radiant_time_t t_tx;
+	uint32_t       pumps_before;
+
+	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
+	(void)run_one_quiet_period();
+	host_writes_broadcast();
+
+	pumps_before = radiant_api_stats_get()->pumps;
+	t_tx = run_one_master_slot();
+	fake_radio_advance_past_close(t_tx + RADIANT_TRANSFER_SLOT_REPLY_US +
+				      RADIANT_TRANSFER_ACK_GUARD_US + 9u);
+
+	zassert_equal(pumps_before, radiant_api_stats_get()->pumps,
+		      "a pump ran, so the assertion below says nothing about "
+		      "the callback");
+	zassert_true(radiant_sched_pending(CH),
+		     "the turnaround closed and the master's next slot was not "
+		     "posted: it now waits for the event thread, after the "
+		     "pass that may commit the radio elsewhere");
+	zassert_true(radiant_channel_next_slot(CH) > t_tx,
+		     "the posted slot is not later than the one that went out");
+
+	end_of_test();
+}
+
+/*
+ * Payload freshness is unchanged: a host write made between the transmit and
+ * the turnaround's close (what a host does on EVENT_TX, when the event
+ * thread delivers it before the turnaround ends) goes out in the next slot.
+ */
+ZTEST(api, test_a_write_before_the_turnaround_closes_goes_out_next_slot)
+{
+	static const uint8_t fresh[8] = {
+		0x52u, 0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x07u
+	};
+	const struct fake_radio_arm *tx;
+	radiant_time_t               t_tx;
+	uint8_t                      buf[8];
+
+	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
+	(void)run_one_quiet_period();
+	host_writes_broadcast();
+	t_tx = run_one_master_slot();
+
+	/* The turnaround is open: write now. */
+	memcpy(buf, fresh, sizeof(buf));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_broadcast_message_tx(CH, 8u, buf));
+
+	fake_radio_advance_past_close(t_tx + RADIANT_TRANSFER_SLOT_REPLY_US +
+				      RADIANT_TRANSFER_ACK_GUARD_US + 9u);
+	if (!radiant_sched_pending(CH)) {
+		/* Without a post from the callback, the pump posts it. */
+		run_housekeeping();
+	}
+
+	tx = last_tx_with_ctrl(RADIANT_CTRL_BROADCAST);
+	zassert_not_null(tx, "no next slot was armed");
+	zassert_false(tx->terminated, "setup: the next slot already ran");
+	zassert_true(tx->t_sync_at > t_tx, "setup: that is the old slot");
+	zassert_mem_equal(fresh, &tx->body[BODY_D0], 8u,
+			  "a write made before the turnaround closed did not "
+			  "go out in the next slot");
+
+	end_of_test();
+}
+
+/*
+ * MASTER_TX_ONLY is not posted from the callback: its completion is the
+ * transmit itself, before the event thread has delivered EVENT_TX, and a post
+ * copies the payload, so posting there would send every write one period
+ * late. The pump posts it, as before.
+ */
+ZTEST(api, test_a_master_tx_only_slot_is_not_posted_from_the_callback)
+{
+	uint32_t pumps_before;
+
+	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER_TX_ONLY);
+	host_writes_broadcast();
+	(void)run_one_master_slot();
+	host_writes_broadcast();
+
+	pumps_before = radiant_api_stats_get()->pumps;
+	(void)run_one_master_slot();
+	fake_radio_advance(5000u);
+
+	zassert_equal(pumps_before, radiant_api_stats_get()->pumps,
+		      "a pump ran, so the assertion below proves nothing");
+	zassert_false(radiant_sched_pending(CH),
+		      "a MASTER_TX_ONLY channel's next slot was posted from "
+		      "the callback, ahead of the host's write on EVENT_TX");
+
+	run_housekeeping();
+	zassert_true(radiant_sched_pending(CH),
+		     "the pump did not post the MASTER_TX_ONLY channel's next "
+		     "slot either");
+
+	end_of_test();
+}
+
+/* A second master on channel 1, opened beside CH. */
+static void open_master_on(uint8_t ch, uint16_t period, uint16_t devnum)
+{
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_assign(
+			      ch, (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER, 0u, 0u));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_id_set(ch, devnum, DEVTYPE, TRANSTYPE));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_period_set(ch, period));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_radio_freq_set(ch, RF_INDEX));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_open(ch));
+}
+
+/*
+ * TWO MASTERS: THE FASTER ONE SENDS EVERY SLOT.
+ *
+ * The 12-06 shape in miniature: a master at 4084 counts beside one at 8192.
+ * The slow master's next transmit is pending most of the time and can be up
+ * to 250 ms out; the fast one's is posted only after its turnaround. Posted
+ * by the pump, it arrives after the turnaround's pass has armed the slow
+ * transmit, sits behind it, and expires. Posted from the callback, the pass
+ * sees it first and arms the earlier of the two.
+ *
+ * run_virtual_us() lets the event thread run (and pump) only between radio
+ * events, after each callback's pass, which is where it runs on hardware.
+ * The window is 48 fast periods: the fake radio logs 200 arms per case, and
+ * each period of each listening master is two (transmit and turnaround).
+ * The two channels open 60 ms apart so their slots never overlap in the
+ * window (they drift by 24 counts per slow period).
+ */
+ZTEST(api, test_two_masters_the_faster_one_sends_every_slot)
+{
+	const uint16_t fast = 4084u;
+	const uint16_t slow = 8192u;
+	const uint32_t fast_us = (uint32_t)radiant_channel_counts_to_us(fast);
+	const uint32_t n_fast = 48u;
+	uint32_t       tx0;
+	uint32_t       missed0;
+	uint32_t       sent;
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(0u, ant_plus_key));
+	open_master_on(CH, fast, DEVNUM);
+	run_virtual_us(60000u);
+	open_master_on(CH + 1u, slow, (uint16_t)(DEVNUM + 1u));
+
+	/* Two slow periods to settle, then the window. */
+	run_virtual_us(2u * 2u * (uint64_t)fast_us);
+	tx0 = ev_tx_n[CH];
+	missed0 = radiant_api_stats_get()->slots_missed;
+
+	run_virtual_us((uint64_t)n_fast * fast_us);
+	sent = ev_tx_n[CH] - tx0;
+
+	zassert_true(ev_tx_n[CH + 1u] > 0u, "setup: the slow master never sent");
+	zassert_true(sent + 1u >= n_fast,
+		     "the 4084-count master sent %u of its %u slots beside an "
+		     "8192-count master; %u slots missed in the window",
+		     sent, n_fast,
+		     radiant_api_stats_get()->slots_missed - missed0);
+	zassert_equal(missed0, radiant_api_stats_get()->slots_missed,
+		      "%u master slots were missed in the window",
+		      radiant_api_stats_get()->slots_missed - missed0);
+
+	(void)radiant_ant_channel_close(CH + 1u);
+	/* The run sent more events than the log holds; the counts above are
+	 * what was asserted. */
+	memset(msglog, 0, sizeof(msglog));
+	n_msg = 0u;
 	end_of_test();
 }
 
@@ -5972,7 +6257,7 @@ ZTEST(api, test_a_slave_rx_only_type_with_low_bits_set_never_transmits)
 }
 
 /* ---------------------------------------------------------------------------
- * Scheduler drops are collisions (owner decision 2026-11-15, TODO.md 8)
+ * Scheduler drops are collisions (owner decision 2026-11-15, ADR 0024)
  *
  * A tracked window the scheduler itself dropped - never armed, or expired
  * behind another channel's window - says nothing about the sensor. It is
@@ -9787,11 +10072,16 @@ ZTEST(api, test_a_refused_arm_keeps_the_thread_on_the_tick_until_it_arms)
 	uint32_t                        ticks;
 	uint32_t                        events;
 
+	radiant_time_t t_tx;
+
 	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
-	(void)run_one_quiet_period();
-	/* Refused however many passes run before the tick: the write's own and
-	 * the one its doorbell makes. */
+	host_writes_broadcast();
+	t_tx = run_one_master_slot();
+	/* Refused however many passes run before the tick: the post from the
+	 * turnaround's close, the write's own and the one its doorbell makes. */
 	fake_radio_force_arm_repeat(RADIANT_RADIO_EBUSY, UINT32_MAX);
+	fake_radio_advance_past_close(t_tx + RADIANT_TRANSFER_SLOT_REPLY_US +
+				      RADIANT_TRANSFER_ACK_GUARD_US + 9u);
 	host_writes_broadcast();
 	zassert_true(radiant_sched_pending(CH), "setup: the slot was not kept");
 	zassert_equal(0u, radiant_sched_recheck_at(),

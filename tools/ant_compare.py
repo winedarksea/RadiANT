@@ -74,6 +74,7 @@ import argparse
 import datetime as _dt
 import json
 import math
+import random
 import re
 import shutil
 import subprocess
@@ -257,8 +258,15 @@ PHASE_DEFAULTS: dict[str, dict] = {
              "profile": "power", "max_gap_spread_pp": 1.0},
     "multi": {"seconds": 300.0, "margin_s": 30.0, "repeats": 1,
               "profiles": list(DEFAULT_MULTI_PROFILES)},
+    # jitter: sleep uniform(0, jitter_max_s) before each cycle, one shared
+    # delay per cycle (the receivers stay paired), so the open does not land
+    # at a fixed phase of the master's period: without it the cycles sampled
+    # one phase and the medians reflected that phase, not the stack.
+    # jitter_max_s defaults to one period of the default loss profile (power,
+    # 8182 counts); jitter_seed None picks one and records it.
     "acquire": {"cycles": 20, "seconds": 10.0, "cycle_overhead_s": 8.0,
-                "margin_s": 30.0},
+                "margin_s": 30.0, "jitter": True,
+                "jitter_max_s": 8182 / 32768, "jitter_seed": None},
     # precheck_dbm: run that rung (and the next louder one, because a ladder
     # needs two) first; the full ladder runs only if some receiver loses at
     # least precheck_min_loss_pct there, i.e. a knee is within reach.
@@ -688,15 +696,47 @@ def verdict_acquire(rx: list[float | None] | None,
     return WORSE, detail
 
 
+def ladder_non_monotone(steps: list[dict] | None,
+                        target_pct: float = 5.0) -> str | None:
+    """Why a ladder's knee cannot be trusted, or None.
+
+    ant_sens.interpolate_knee() takes the first crossing of `target_pct`
+    walking down from the loud end. If a rung quieter than the one that
+    crossed is back at or under the target, the "knee" may be one noisy rung
+    rather than the receiver's limit (12-06: the Garmin lost 5.8 % at -16 dBm
+    and 1.2 % at -20). Computed from the stored steps, so old results are
+    covered.
+    """
+    if not steps:
+        return None
+    ordered = sorted(steps, key=lambda s: -s["tx_power_dbm"])
+    for i, rung in enumerate(ordered):
+        if rung.get("loss_pct") is None or rung["loss_pct"] <= target_pct:
+            continue
+        for quieter in ordered[i + 1:]:
+            q = quieter.get("loss_pct")
+            if q is not None and q <= target_pct:
+                return (f"not monotone: {quieter['tx_power_dbm']} dBm loses "
+                        f"{q:.2f} %, at or under the {target_pct:.0f} % "
+                        f"target, below the {rung['tx_power_dbm']} dBm rung "
+                        f"that crossed it ({rung['loss_pct']:.2f} %)")
+        return None
+    return None
+
+
 def verdict_knee(rx: dict | None, ref: dict | None,
                  margin_db: float = KNEE_MARGIN_DB) -> tuple[str, str]:
-    """rx/ref: {"knee_dbm": float|None, "dial_trustworthy": bool}."""
+    """rx/ref: {"knee_dbm": float|None, "dial_trustworthy": bool,
+    "steps": [...] (optional)}."""
     if not rx or not ref:
         return INCONCLUSIVE, "a figure is missing"
     for who, s in (("receiver", rx), ("reference", ref)):
         if s.get("knee_dbm") is None:
             return INCONCLUSIVE, (f"the {who}'s ladder never reached its "
                                   f"knee: {s.get('reason', '')}").rstrip(": ")
+        why = ladder_non_monotone(s.get("steps"))
+        if why:
+            return INCONCLUSIVE, f"the {who}'s ladder is {why}"
         if not s.get("dial_trustworthy"):
             return INCONCLUSIVE, f"the {who}'s dial (RSSI slope) check failed"
     delta = rx["knee_dbm"] - ref["knee_dbm"]
@@ -873,13 +913,61 @@ def parse_probe_log(text: str) -> dict:
             "pass": "PASS:" in text}
 
 
+_SIM_OPEN = re.compile(r"OK: channel (\d+) - .*?device #(\d+)")
+_SIM_RESULT = re.compile(
+    r"^\s*channel (\d+): (\d+) messages \((\d+) expected\), (\d+) EVENT_TX"
+    r"(?:, (\d+) collisions)?", re.MULTILINE)
+
+
 def parse_sim_log(text: str) -> dict:
+    """ant_sim.py's console log. Besides pacing, the per-channel result
+    lines give the transmitter's side of loss: EVENT_TX counts the slots
+    that went out, so tx_sent_pct below 100 is frames no receiver could
+    hear (skipped by the transmitting stack, ADR 0024)."""
     fallbacks = sum(int(n) for n in
                     re.findall(r"(\d+) sent on the wall-clock fallback", text))
-    opened = re.findall(r"OK: channel \d+ - .*?device #(\d+)", text)
+    opened = [(int(c), int(d)) for c, d in _SIM_OPEN.findall(text)]
+    numbers = dict(opened)
+    channels = []
+    tx_sent_pct: dict[str, float] = {}
+    for m in _SIM_RESULT.finditer(text):
+        ch, msgs, expected, events = (int(m.group(i)) for i in range(1, 5))
+        entry = {"channel": ch, "device_number": numbers.get(ch),
+                 "messages": msgs, "expected": expected, "events": events,
+                 "collisions": int(m.group(5) or 0),
+                 "sent_pct": 100.0 * events / expected if expected else None}
+        channels.append(entry)
+        if entry["device_number"] is not None and entry["sent_pct"] is not None:
+            tx_sent_pct[str(entry["device_number"])] = entry["sent_pct"]
     return {"fallbacks": fallbacks,
-            "device_numbers": [int(d) for d in opened],
-            "paced": "PASS: every message was paced by EVENT_TX" in text}
+            "device_numbers": [d for _, d in opened],
+            "paced": "PASS: every message was paced by EVENT_TX" in text,
+            "channels": channels, "tx_sent_pct": tx_sent_pct}
+
+
+def ramp_transmitter_view(rec: dict) -> list[dict]:
+    """Per sensor of one ramp window: receiver loss beside the share of its
+    slots the transmitter actually sent. Information only; no verdict reads
+    it."""
+    sent: dict[int, float] = {}
+    for status in (rec.get("transmitters") or {}).values():
+        for dn, pct in (status.get("tx_sent_pct") or {}).items():
+            sent[int(dn)] = pct
+    rows = []
+    for idx, dn in enumerate(rec.get("device_numbers", [])):
+        profiles = rec.get("profiles") or []
+        row = {"device_number": dn,
+               "profile": profiles[idx] if idx < len(profiles) else None,
+               "tx_sent_pct": sent.get(dn), "rx_loss_pct": {}}
+        for rx, res in (rec.get("results") or {}).items():
+            if res.get("capacity_limited"):
+                continue
+            for entry in ((res.get("counts") or {}).get("per_channel")
+                          or {}).values():
+                if entry.get("device_number") == dn:
+                    row["rx_loss_pct"][rx] = entry.get("loss_pct")
+        rows.append(row)
+    return rows
 
 
 # ---------------------------------------------------------------------------
@@ -1151,6 +1239,9 @@ def summarise_round(rig: Rig, rnd: Round, records: list[dict]) -> dict:
                            "loss_pct": (100.0 * c["missed"] / c["sent"]
                                         if c.get("sent") else None)}
             ramp[str(n)] = row
+            view = ramp_transmitter_view(rec)
+            if any(r["tx_sent_pct"] is not None for r in view):
+                metrics.setdefault("ramp transmitters", {})[str(n)] = view
             ref_res = rec.get("results", {}).get(ref) or {}
             if ref_res.get("capacity_limited"):
                 continue    # no reference figure at this N: shown, not judged
@@ -1639,6 +1730,26 @@ def render_markdown(rig: Rig, summary: dict, records: list[dict]) -> str:
                         cells.append(_fmt(e.get("loss_pct")))
                 lines.append(f"| {rx} | " + " | ".join(cells) + " |")
             lines.append("")
+        for n, view in sorted((m.get("ramp transmitters") or {}).items(),
+                              key=lambda kv: int(kv[0])):
+            rxs = []
+            for r in view:
+                rxs += [rx for rx in r["rx_loss_pct"] if rx not in rxs]
+            rxs.sort(key=lambda rx: rx != summary["reference"])
+            lines += [f"### {n} sensors: receiver loss % beside transmitter "
+                      "sent % (information only)", "",
+                      "Sent % is the transmitter's EVENT_TX count over its "
+                      "expected slots: a slot it skipped is lost on every "
+                      "receiver.", "",
+                      "| sensor | profile | transmitter sent % | "
+                      + " | ".join(f"{rx} loss %" for rx in rxs) + " |",
+                      "|---|---|---|" + "---|" * len(rxs)]
+            for r in view:
+                lines.append(
+                    f"| #{r['device_number']} | {r['profile'] or '-'} | "
+                    f"{_fmt(r['tx_sent_pct'])} | " + " | ".join(
+                        _fmt(r["rx_loss_pct"].get(rx)) for rx in rxs) + " |")
+            lines.append("")
         if "scan" in m:
             lines += ["### background scan (ant_scan_rate)", "",
                       "| receiver | sightings/s (all) | sightings/s (round's "
@@ -1997,7 +2108,7 @@ def _finish_sims(bench: Bench, sims, seconds: float) -> tuple[dict, list[str]]:
         parsed = (parse_sim_log(log.read_text(encoding="utf-8",
                                               errors="replace"))
                   if not bench.dry_run else {"fallbacks": 0})
-        status[tx] = {"rc": rc, **parsed}
+        status[tx] = {"rc": rc, "log": log.name, **parsed}
         if rc != 0:
             warnings.append(f"{tx}: ant_sim rc {rc}")
         if parsed.get("fallbacks"):
@@ -2141,12 +2252,14 @@ def phase_acquire(bench: Bench, rnd: Round) -> dict:
     out_cycles = []
     warnings = []
     end_by = time.monotonic() + tx_seconds - seconds - 5.0
+    jitter = acquire_jitter_plan(cfg)
     consoles = {}
     caps = _start_consoles(bench, rnd, tag) if started else []
     try:
         if started and not bench.dry_run:
             _acquire_cycles(bench, rnd, receivers, cycles, seconds, numbers,
-                            profile, tag, end_by, out_cycles, warnings)
+                            profile, tag, end_by, out_cycles, warnings,
+                            jitter)
         elif not started:
             warnings.append("the transmitter never started")
     finally:
@@ -2158,21 +2271,44 @@ def phase_acquire(bench: Bench, rnd: Round) -> dict:
               "seconds": seconds, "device_numbers": numbers,
               "transmitters": status, "cycles": out_cycles,
               "warnings": warnings, "commands": [c for _, c, _, _ in sims]}
+    if jitter is not None:
+        record["jitter"] = {k: v for k, v in jitter.items() if k != "rng"}
     if consoles:
         record["consoles"] = consoles
     return record
 
 
+def acquire_jitter_plan(cfg: dict) -> dict | None:
+    """The acquire phase's per-cycle start jitter: None when turned off,
+    else {"seed", "max_s", "delays_s": [], "rng"}. The seed is recorded so a
+    run's delays can be reproduced."""
+    if not cfg.get("jitter", True):
+        return None
+    seed = cfg.get("jitter_seed")
+    if seed is None:
+        seed = time.time_ns() & 0xFFFFFFFF
+    return {"seed": int(seed), "max_s": float(cfg.get("jitter_max_s")
+                                              or 8182 / 32768),
+            "delays_s": [], "rng": random.Random(int(seed))}
+
+
 def _acquire_cycles(bench: Bench, rnd: Round, receivers: list[Device],
                     cycles: int, seconds: float, numbers: list[int],
                     profile: str, tag: str, end_by: float,
-                    out_cycles: list, warnings: list[str]) -> None:
+                    out_cycles: list, warnings: list[str],
+                    jitter: dict | None = None) -> None:
     for i in range(cycles):
         if time.monotonic() > end_by:
             warnings.append(f"stopped after {i} cycles: the transmitter's "
                             f"window would end inside the next one "
                             f"(raise cycle_overhead_s)")
             break
+        if jitter is not None:
+            # One delay for all receivers: they open together, so the
+            # comparison stays paired while the phase moves.
+            delay = jitter["rng"].uniform(0.0, jitter["max_s"])
+            jitter["delays_s"].append(round(delay, 4))
+            time.sleep(delay)
         rows = run_targets(_targets(receivers), seconds, numbers,
                            ["--profile", profile], bench.out,
                            prefix=f"{tag}_c{i + 1:02d}_", verbose=False)
@@ -2514,6 +2650,7 @@ def resanitize(records: list[dict], out: Path) -> int:
     transmitter warnings stay as recorded. Returns how many changed."""
     changed = 0
     for rec in records:
+        changed += _reparse_sim_logs(rec, out)
         if rec.get("phase") not in ("loss", "multi"):
             continue
         for name, res in rec.get("results", {}).items():
@@ -2536,6 +2673,28 @@ def resanitize(records: list[dict], out: Path) -> int:
                                + [f"{name}: {p}" for p in new])
             res["problems"] = new
             changed += 1
+    return changed
+
+
+def _reparse_sim_logs(rec: dict, out: Path) -> int:
+    """Re-read each transmitter's ant_sim log with the current
+    parse_sim_log, so per-channel fields added after a run (tx_sent_pct)
+    reach its report. rc is kept as recorded. Returns 1 if anything
+    changed."""
+    changed = 0
+    for tx, status in (rec.get("transmitters") or {}).items():
+        name = status.get("log") or (f"{rec.get('round')}_{rec.get('phase')}_"
+                                     f"{rec.get('rep')}_sim_{_slug(tx)}.log")
+        path = out / name
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        new = {**status, "log": name, **parse_sim_log(text)}
+        if new != status:
+            status.clear()
+            status.update(new)
+            changed = 1
     return changed
 
 

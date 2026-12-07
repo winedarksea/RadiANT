@@ -22,6 +22,7 @@
 #include <radiant/radiant_event.h>
 #include <radiant/radiant_frame.h>
 #include <radiant/radiant_radio_hal.h>
+#include <radiant/radiant_sched.h>
 #include <radiant/radiant_sec.h>
 #include <radiant/radiant_transfer.h>
 
@@ -443,6 +444,63 @@ ZTEST(api, test_sec_a_denied_secured_master_slot_is_posted_by_the_pump_under_the
 		     "the denied secured master never transmitted again "
 		     "(%u arms after %u)", fake_radio_stats()->arms_tx,
 		     tx_before);
+	sec_close();
+
+	api_assert_no_viol();
+}
+
+/*
+ * A plain listening master posts its next slot from the turnaround's close
+ * (api_sched_done(), test_api.c's
+ * test_a_listening_masters_next_slot_is_posted_from_the_turnaround_close).
+ * A secured one does not: the post runs the transform and its shared AES key
+ * schedule, which needs api_lock and thread context. The pump posts it.
+ */
+ZTEST(api, test_sec_a_secured_master_is_not_posted_from_the_turnaround_close)
+{
+	static const uint8_t root[16] = {
+		0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+		0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
+	};
+	uint32_t base;
+	uint32_t pumps_before;
+	int      rc[4];
+
+	sec_open((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
+	k_mutex_lock(&api_lock, K_FOREVER);
+	rc[0] = radiant_sec_set_key(SEC_CH, root, 128, SEC_DEVNUM);
+	rc[1] = radiant_sec_set_devnum(SEC_CH, SEC_DEVNUM);
+	rc[2] = radiant_sec_configure(SEC_CH, RADIANT_SEC_SW_CONF, 2u,
+				      RADIANT_SEC_PAGE_LO_DEFAULT,
+				      RADIANT_SEC_PAGE_HI_DEFAULT);
+	rc[3] = radiant_sec_set_epoch(SEC_CH, 1u, 0u, 8182u);
+	k_mutex_unlock(&api_lock);
+	for (int i = 0; i < 4; i++) {
+		zassert_equal(RADIANT_SEC_OK, rc[i], "setup step %d", i);
+	}
+	zassert_true(radiant_sec_channel_is_secured(SEC_CH));
+
+	base = radiant_ant_api_lock_violations;
+	sec_write();
+	sec_run_slot();
+	sec_write();
+	zassert_true(radiant_sched_pending(SEC_CH),
+		     "setup: the host's write did not post the next slot");
+
+	pumps_before = radiant_api_stats_get()->pumps;
+	sec_run_slot();
+
+	zassert_equal(pumps_before, radiant_api_stats_get()->pumps,
+		      "a pump ran, so the assertion below proves nothing");
+	zassert_false(radiant_sched_pending(SEC_CH),
+		      "a secured master's next slot was posted from the "
+		      "scheduler's callback, outside api_lock");
+	zassert_equal(base, radiant_ant_api_lock_violations,
+		      "the transform ran outside api_lock");
+
+	api_housekeep_passes();
+	zassert_true(radiant_sched_pending(SEC_CH),
+		     "the pump did not post the secured master's next slot");
 	sec_close();
 
 	api_assert_no_viol();

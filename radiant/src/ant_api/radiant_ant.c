@@ -3361,9 +3361,36 @@ static void api_sched_done(uint8_t ch, enum radiant_sched_done why, void *user)
 		 * operation. If it has, the slot holds the new request. */
 		api_feed_xfer_terminal(ch, st);
 	} else if (api_ch[ch].slot_kind == (uint8_t)API_SLOT_MASTER_RX) {
-		/* A master's turnaround closing needs no action: the clock is already
-		 * anchored by its transmit, and an empty turnaround is normal, so
-		 * there is no RX_FAIL. */
+		/*
+		 * A master's turnaround closed. The clock is already anchored by its
+		 * transmit, and an empty turnaround is normal, so there is no RX_FAIL.
+		 *
+		 * The master's next transmit is posted here, from the callback, as a
+		 * slave's next window is: the scheduler's pass runs straight after this
+		 * callback, and if the master has nothing pending then, the pass may
+		 * commit the radio to another channel's transmit up to a period away.
+		 * The master's slot, posted later by the event thread's pump, then
+		 * expires behind it (2026-12-06 comparison: an 8 Hz master beside three
+		 * 4 Hz ones sent 87 % of its slots). The flag routes the post through the
+		 * re-post block below, which checks state and leaves a secured master to
+		 * the pump. The payload is snapshotted here, at the turnaround's close,
+		 * rather than when the pump runs a moment later; a write that lands
+		 * after this goes out one period later, as any write after the post
+		 * always has.
+		 *
+		 * MASTER_TX_ONLY has no turnaround and is not posted from its transmit's
+		 * completion: that runs before the event thread delivers EVENT_TX, and
+		 * the post copies the payload, so every write would go out one period
+		 * late. The pump posts it.
+		 *
+		 * A secured master is not flagged at all: the re-post block would leave
+		 * it to the pump anyway, but would also drop its published ciphertext
+		 * (sec_pay_valid, meant for a slot that passed unsent), and an
+		 * acknowledgement in the gap before the pump would then be refused.
+		 */
+		if (!radiant_sec_channel_is_secured(ch)) {
+			api_ch[ch].track_repost = true;
+		}
 	} else if (api_ch[ch].slot_kind == (uint8_t)API_SLOT_MASTER_TX &&
 		   !api_ch[ch].slot_heard) {
 		/*
@@ -3372,6 +3399,13 @@ static void api_sched_done(uint8_t ch, enum radiant_sched_done why, void *user)
 		 * api_xfer_superseded() clears the kind when a host transfer takes the slot.
 		 * The clock advances from the missed slot, not from now, and a DENIED
 		 * transmit gets the same advance, with its own counter.
+		 *
+		 * A slot our own scheduling skipped (MISSED: it expired behind another
+		 * channel's operation; ABORTED: another operation cut it short) is
+		 * reported as EVENT_CHANNEL_COLLISION, as the ANT spec gives the blocked
+		 * channel and as tracked windows already do (ADR 0024). A DENIED transmit
+		 * (another stack held the radio) and a FAILED one (the backend refused
+		 * it) stay silent: owner decision, ADR 0024.
 		 */
 		if (why == RADIANT_SCHED_DONE_DENIED) {
 			api_stats.slots_denied++;
@@ -3379,6 +3413,16 @@ static void api_sched_done(uint8_t ch, enum radiant_sched_done why, void *user)
 		} else {
 			api_stats.slots_missed++;
 			(void)radiant_channel_on_slot_missed(ch, now);
+			/* Not on a channel that is closing: an abort that ends a
+			 * close is no collision. */
+			if ((why == RADIANT_SCHED_DONE_MISSED ||
+			     why == RADIANT_SCHED_DONE_ABORTED) &&
+			    radiant_channel_state_get(ch) ==
+				    RADIANT_CH_STATE_TRACKING) {
+				(void)radiant_event_post_channel_event(
+					ch,
+					(uint8_t)RADIANT_WIRE_EVENT_CHANNEL_COLLISION);
+			}
 		}
 		/*
 		 * The master owes itself the next slot now, not after the 50 ms pump. The
@@ -3398,8 +3442,7 @@ static void api_sched_done(uint8_t ch, enum radiant_sched_done why, void *user)
 		 * lent the radio to another protocol stack) and a MISSED or ABORTED one (the
 		 * scheduler's own drop: it never armed, it expired behind another channel's
 		 * window, or another operation cut it short). All three are collisions
-		 * (owner decisions 2026-11-15, TODO.md section 8, and 2026-11-21 for DENIED,
-		 * ADR 0024): they charge the guard, not the miss counter, and raise
+		 * (owner decisions 2026-11-15 and 2026-11-21 for DENIED, ADR 0024): they charge the guard, not the miss counter, and raise
 		 * EVENT_CHANNEL_COLLISION in place of RX_FAIL, as Garmin reports it, so a
 		 * host's loss accounting closes. Only the counter tells them apart:
 		 * slots_denied (another stack) versus slots_collided (our scheduling). Only
