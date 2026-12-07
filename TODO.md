@@ -377,7 +377,7 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
 Static review with GPT-6 Luna across firmware, bridge, host tools, verifier,
 and release workflows.
 
-- [ ] **Medium — Windows flashing scripts can execute commands from image
+- [x] **Medium — Windows flashing scripts can execute commands from image
   paths.** The UF2 copy passes the path to `cmd.exe`. The TI script builds
   a `cmd.exe` command for UniFlash and embeds the image path in OpenOCD's
   Tcl command. An operator who selects a firmware file with a crafted name
@@ -388,6 +388,18 @@ and release workflows.
   [UF2 copy](scripts/flash_uf2.ps1#L106),
   [UniFlash](scripts/flash_ti.ps1#L352),
   [OpenOCD](scripts/flash_ti.ps1#L408).
+  **Fixed 2026-12-07** in 6d945073 (UF2) and 96be1362 (TI). The UF2 copy
+  still uses `cmd copy /b`, but the two paths reach cmd only as environment
+  variables behind a constant command line. The UniFlash path calls
+  DSLite.exe with an argv array and never runs `dslite.bat`. OpenOCD
+  programs a staged copy named `image<ext>`, so its Tcl command holds no
+  user data. `-Serial` accepts letters and digits only. Stub tests are in
+  [test_flash_windows.py](tools/test_flash_windows.py) (local-only, 8
+  tests; 6 of them fail against the old scripts). Hardware: the Pro Micro
+  (UF2) and the LaunchXL (DSLite.exe) were each flashed from a hostile-named
+  path and passed ant_probe. The OpenOCD path cannot be checked on this
+  board, because OpenOCD cannot scan its chain, so the stub tests are its
+  only check.
 - [ ] **Medium — An unpaired BLE central can end an active provenance
   session.** The experimental smart-trainer service admits writes from
   the selected connection without authenticating the peer. Invalid session
