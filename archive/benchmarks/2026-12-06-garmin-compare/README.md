@@ -105,7 +105,8 @@ absolute figures across sittings. What the follow-up settles:
 - **Acquisition: the gap in the chart's headline was an artefact.** The headline
   reads "Garmin 0.09 s, RadiANT 0.16–0.18 s". With the start phase randomised,
   the medians were Garmin 0.13 s, Dongle 0.12 s and Pro Micro 0.12 s over 20
-  cycles, all Equal. Do not quote `charts/acquire.svg` as acquisition speed.
+  cycles, all Equal. Do not quote `charts/acquire.svg` as acquisition speed; use
+  `../2026-12-07-l15-check/acquire/charts/acquire.svg`.
 - **The 54L15 receiver flag came from placement** (see below).
 
 ## vs 2026-11-14 (699e884)
