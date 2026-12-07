@@ -137,6 +137,15 @@ the only job in the workflow that runs on a fork. It exists because
 accumulator-wrap mistake in any of them otherwise costs two boards and a flash
 cycle to find.
 
+One file in that directory never runs in CI. `tools/test_flash_windows.py`
+needs Windows and `powershell.exe` and skips anywhere else. It feeds
+`scripts/flash_uf2.ps1` and `scripts/flash_ti.ps1` file names that hold every
+shell metacharacter Windows allows, with `&mkdir INJECTED&` and `%OS%` inside.
+The UF2 bootloader volume is a temp directory passed as `UF2_VOLUME`. A stub
+exe, compiled at test time with `Add-Type`, stands in for DSLite.exe and
+openocd.exe. Run the suite on a Windows box after any change to either
+flasher.
+
 C unit tests are a different story on Windows: `native_sim` does not build
 there — no host C compiler, no QEMU — so `west twister` cannot run. **That
 does not confine the ztests in `radiant/tests/` to CI.** The suites touch no
