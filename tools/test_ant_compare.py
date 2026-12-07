@@ -852,6 +852,149 @@ except SystemExit:  # pyusb missing: ant_probe exits rather than raising
     ant_probe = None
 
 
+# 12-06 sitting, C_ramp_8_sim_54L15.log, trimmed.
+SIM_54L15_RAMP8 = """\
+  OK: channel 0 - combined speed and cadence (0x79), device #54250 type 0x79 trans 5, 8086 ticks (4.05 Hz)
+  OK: channel 3 - bike radar (car), device #54253 type 0x28 trans 5, 4084 ticks (8.02 Hz)
+  ! channel 3: no EVENT_TX within two message periods - falling back to wall-clock pacing.
+  channel 0: 1333 messages (1337 expected), 1331 EVENT_TX
+    2 sent on the wall-clock fallback
+  channel 3: 2357 messages (2648 expected), 2294 EVENT_TX
+    63 sent on the wall-clock fallback
+
+FAILED: EVENT_TX pacing did not hold.
+"""
+
+# 12-06 ladder steps (summary.json, round A).
+GARMIN_1206 = [(-8, 0.0), (-12, 0.83), (-16, 5.81), (-20, 1.25), (-40, 62.2)]
+DONGLE_1206 = [(-8, 0.0), (-12, 0.0), (-16, 0.0), (-20, 0.0), (-40, 11.25)]
+
+
+def steps(pairs):
+    return [{"tx_power_dbm": d, "loss_pct": p} for d, p in pairs]
+
+
+class TestTransmitterView(unittest.TestCase):
+    """The transmitter's own skipped slots, beside receiver loss."""
+
+    def test_the_per_channel_lines_give_sent_percent_by_device(self):
+        s = ac.parse_sim_log(SIM_54L15_RAMP8)
+        self.assertEqual(s["fallbacks"], 65)
+        self.assertEqual(s["device_numbers"], [54250, 54253])
+        radar = next(c for c in s["channels"] if c["channel"] == 3)
+        self.assertEqual((radar["device_number"], radar["events"],
+                          radar["expected"], radar["collisions"]),
+                         (54253, 2294, 2648, 0))
+        self.assertAlmostEqual(s["tx_sent_pct"]["54253"], 86.63, places=2)
+        self.assertAlmostEqual(s["tx_sent_pct"]["54250"], 99.55, places=2)
+
+    def test_a_collision_count_is_read_when_present(self):
+        text = SIM_54L15_RAMP8.replace(
+            "2294 EVENT_TX", "2590 EVENT_TX, 58 collisions")
+        radar = next(c for c in ac.parse_sim_log(text)["channels"]
+                     if c["channel"] == 3)
+        self.assertEqual((radar["events"], radar["collisions"]), (2590, 58))
+
+    def test_the_ramp_table_puts_sent_percent_beside_receiver_loss(self):
+        rig = ac.load_rig(MARKETING)
+        rec = ramp_window(2, {"Garmin": (100, 1000), "ProMicro": (90, 1000)})
+        rec["device_numbers"] = [53250, 54253]
+        rec["profiles"] = ["power", "radar"]
+        for res in rec["results"].values():
+            res["counts"]["per_channel"]["0"]["device_number"] = 54253
+        rec["transmitters"] = {
+            "54L15": ac.parse_sim_log(SIM_54L15_RAMP8)}
+        s = ac.build_summary(rig, [rec])
+        view = s["rounds"][0]["metrics"]["ramp transmitters"]["2"]
+        radar = next(r for r in view if r["device_number"] == 54253)
+        self.assertAlmostEqual(radar["tx_sent_pct"], 86.63, places=2)
+        self.assertAlmostEqual(radar["rx_loss_pct"]["Garmin"], 10.0)
+        power = next(r for r in view if r["device_number"] == 53250)
+        self.assertIsNone(power["tx_sent_pct"])
+        md = ac.render_markdown(rig, s, [rec])
+        self.assertIn("transmitter sent %", md)
+        self.assertIn("| #54253 | radar | 86.63 | 10.00 | 9.00 |", md)
+        # Information only: no verdict is added for it.
+        self.assertEqual({v["metric"] for v in s["verdicts"]},
+                         {"loss (ramp 2)"})
+
+    def test_report_only_reparses_the_sim_logs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "C_ramp_8_sim_54L15.log").write_text(SIM_54L15_RAMP8,
+                                                        encoding="utf-8")
+            rec = {"phase": "ramp", "round": "C", "rep": 8,
+                   "transmitters": {"54L15": {"rc": 1, "fallbacks": 65,
+                                              "device_numbers": [],
+                                              "paced": False}},
+                   "results": {}, "warnings": []}
+            self.assertEqual(ac.resanitize([rec], out), 1)
+            st = rec["transmitters"]["54L15"]
+            self.assertEqual(st["rc"], 1, "the recorded rc is kept")
+            self.assertAlmostEqual(st["tx_sent_pct"]["54253"], 86.63,
+                                   places=2)
+            self.assertEqual(st["log"], "C_ramp_8_sim_54L15.log")
+            # Idempotent: a second pass changes nothing.
+            self.assertEqual(ac.resanitize([rec], out), 0)
+
+
+class TestLadderShape(unittest.TestCase):
+    def test_a_quieter_rung_back_under_the_target_flags_the_ladder(self):
+        why = ac.ladder_non_monotone(steps(GARMIN_1206))
+        self.assertIsNotNone(why)
+        self.assertIn("-20 dBm", why)
+        self.assertIn("-16 dBm", why)
+
+    def test_a_monotone_ladder_and_a_bottom_bracket_are_not_flagged(self):
+        self.assertIsNone(ac.ladder_non_monotone(steps(DONGLE_1206)))
+        self.assertIsNone(ac.ladder_non_monotone(
+            steps([(-8, 0.4), (-12, 0.8), (-16, 2.9), (-20, 3.3),
+                   (-40, 100.0)])))
+        self.assertIsNone(ac.ladder_non_monotone(None))
+
+    def test_either_side_flagged_makes_the_knee_verdict_inconclusive(self):
+        garmin = {"knee_dbm": -15.35, "dial_trustworthy": True,
+                  "steps": steps(GARMIN_1206)}
+        dongle = {"knee_dbm": -28.9, "dial_trustworthy": True,
+                  "steps": steps(DONGLE_1206)}
+        v, detail = ac.verdict_knee(dongle, garmin)
+        self.assertEqual(v, ac.INCONCLUSIVE)
+        self.assertIn("reference's ladder is not monotone", detail)
+        v, detail = ac.verdict_knee(garmin, dongle)
+        self.assertEqual(v, ac.INCONCLUSIVE)
+        self.assertIn("receiver's ladder", detail)
+        # Unchanged where both ladders are clean.
+        clean = {"knee_dbm": -20.0, "dial_trustworthy": True,
+                 "steps": steps(DONGLE_1206)}
+        self.assertEqual(ac.verdict_knee(dongle, clean)[0], ac.BETTER)
+
+
+class TestAcquireJitter(unittest.TestCase):
+    def test_on_by_default_seeded_and_reproducible(self):
+        cfg = dict(ac.PHASE_DEFAULTS["acquire"], jitter_seed=1234)
+        a, b = ac.acquire_jitter_plan(cfg), ac.acquire_jitter_plan(cfg)
+        self.assertEqual(a["seed"], 1234)
+        self.assertAlmostEqual(a["max_s"], 8182 / 32768)
+        da = [a["rng"].uniform(0, a["max_s"]) for _ in range(20)]
+        db = [b["rng"].uniform(0, b["max_s"]) for _ in range(20)]
+        self.assertEqual(da, db)
+        self.assertTrue(all(0 <= d <= a["max_s"] for d in da))
+        # Spread over the period, not stuck at one phase.
+        self.assertGreater(max(da) - min(da), 0.5 * a["max_s"])
+
+    def test_off_and_unseeded(self):
+        self.assertIsNone(ac.acquire_jitter_plan(
+            dict(ac.PHASE_DEFAULTS["acquire"], jitter=False)))
+        plan = ac.acquire_jitter_plan(dict(ac.PHASE_DEFAULTS["acquire"]))
+        self.assertIsInstance(plan["seed"], int)
+
+    def test_the_key_is_accepted_by_the_rig_parser(self):
+        raw = minimal_raw(phases=["acquire"])
+        rig = ac.parse_rig(ac.apply_overrides(
+            raw, ["phases.acquire.jitter=false"]))
+        self.assertFalse(rig.phase("acquire")["jitter"])
+
+
 @unittest.skipIf(ant_probe is None, "pyusb is not installed")
 class TestReferenceStickSerial(unittest.TestCase):
     def test_the_garmin_serial_is_cut_at_its_nul(self):
