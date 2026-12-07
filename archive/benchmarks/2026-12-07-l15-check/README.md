@@ -42,7 +42,7 @@ circle about 10 cm apart.
 What changed:
 
 - **Pacing.** Before, the ant_sim pacing check FAILED on both transmitters,
-  with 49 + 4 + 1 + 1 + 2 slots sent on the wall-clock fallback. After, every
+  with 60 slots sent on the wall-clock fallback. After, every
   message was paced by EVENT_TX, with 0 fallbacks.
 - **Slot accounting.** EVENT_TX plus the new 0x09 collisions matches the
   expected slot count to within one slot on every channel.
