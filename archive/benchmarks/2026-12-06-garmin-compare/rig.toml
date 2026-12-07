@@ -1,0 +1,211 @@
+# RadiANT receivers vs the Garmin ANT USB-m, third same-window comparison
+# (marketing charts + regression check against 2026-11-14 at 699e884).
+# Copied from 2026-11-14-rerun.toml: same device names and device-number bases,
+# so the regression table matches board for board. The nRF52840 Dongle is the
+# closest like-for-like stick to the Garmin; the Feather is not on this bench.
+#
+# Firmware: every RadiANT board from master b7462e72 (C:\wt_cmp3, wip/compare-3).
+#
+# Run (one sitting, identity first, usb last - ant_compare orders it):
+#   python tools/ant_compare.py --rig tools/compare_rigs/2026-12-06-marketing.toml
+# Then the regression section (the 11-14 scan ran outside ant_compare):
+#   python tools/ant_compare.py --rig <this> --report-only \
+#     --baseline archive/benchmarks/2026-11-14-garmin-compare/summary.json \
+#     --baseline-scan archive/benchmarks/2026-11-14-garmin-compare/scan/scan_rate.json \
+#     --baseline-scan-sims 53900,53901,53902,53903,54900,54901,54902,54903
+#   python tools/compare_charts.py archive/benchmarks/2026-12-06-garmin-compare/summary.json
+#
+# Shake-out before the real run (scratch --out, identity first so the 16-sensor
+# window knows the Garmin has 8 channels and leaves it out):
+#   --out <scratch> --phases identity
+#   --out <scratch> --phases loss --rounds A --set phases.loss.seconds=30
+#   --out <scratch> --phases ramp --rounds C --set "phases.ramp.counts=[16]" --set phases.ramp.seconds=30
+#
+# COM numbers move between enumerations - re-read them at the sitting
+# (the 5340's ANT serial is its MI_00 port, the 54L15's likewise).
+
+[meta]
+name = "2026-12-06-marketing"
+results_dir = "archive/benchmarks/2026-12-06-garmin-compare"
+commit = "b7462e72"
+date = "2026-12-06"        # set to the sitting's date if it moves
+setup = "Same transmitter, same window, fixed placement"
+caveats = [
+  "The DKs transmit from ant_sim.py (EVENT_TX-paced host masters), not from a sensor's own firmware.",
+  "Third run after 2026-11-07 and 2026-11-14; ~780 commits since 699e884. The Pro Micro and both DKs run b7462e72; the nRF52840 Dongle runs f7ad680f, whose firmware source differs from b7462e72 only in comments and doc paths.",
+  "The 16-sensor ramp window has no Garmin figure by design: the Garmin USB-m has 8 channels.",
+]
+
+[placement]
+# From the owner's description at the sitting (2026-12-06 ~23:45). Measured:
+# Dongle-54L15 30, Dongle-5340 30, 54L15-5340 50, ProMicro-Dongle 15; the
+# Garmin is in the USB port next to the Dongle's. Derived (approximate): the
+# Pro Micro sits on the 54L15-5340 line, ~25 cm from each DK; the Garmin is
+# ~30 cm from each DK, like the Dongle.
+notes = "Triangle: nRF52840 Dongle at the apex, 54L15 DK and 5340 DK 30 cm from it on either side and 50 cm from each other. Garmin USB-m in the adjacent USB port to the Dongle (side by side). Pro Micro 15 cm from the Dongle, roughly centred on the line between the two DKs."
+photo = ""
+[placement.positions]
+Garmin   = "adjacent USB port to the Dongle (apex of the triangle)"
+ProMicro = "on the 54L15-5340 line, about mid-way, 15 cm from the Dongle"
+Dongle   = "apex of the triangle"
+"5340"   = "triangle corner, 30 cm from the Dongle, 50 cm from the 54L15"
+"54L15"  = "triangle corner, 30 cm from the Dongle, 50 cm from the 5340"
+[placement.distances_cm]
+"5340-Garmin"    = 30   # approx (Garmin beside the Dongle)
+"5340-ProMicro"  = 25   # approx (derived)
+"5340-Dongle"    = 30
+"54L15-Garmin"   = 30   # approx (Garmin beside the Dongle)
+"54L15-ProMicro" = 25   # approx (derived)
+"54L15-Dongle"   = 30
+"5340-54L15"     = 50
+"ProMicro-Dongle" = 15
+[placement.room]
+notes = "Wahoo Kickr offline (owner, at the sitting). Foreign masters: see the scan window's non-sim devices."
+
+# ---------------------------------------------------------------------------
+# Devices. stack = "reference" marks the one every verdict is measured against.
+# ---------------------------------------------------------------------------
+
+[[device]]
+name = "Garmin"
+address = "usb:006"
+stack = "reference"
+notes = "Garmin ANT USB-m, 0FCF:1009, libusb-win32; 8 channels / 8 networks"
+
+[[device]]
+name = "ProMicro"
+address = "usb:EE6986854FD72803"
+stack = "radiant"
+part = "nrf52840"
+notes = "Pro Micro nRF52840 clone (nice!nano, LFXO), USB-reboot image from b7462e72"
+
+[[device]]
+name = "Dongle"
+address = "usb:3D55F77818BE772A"
+stack = "radiant"
+part = "nrf52840"
+notes = "nRF52840 Dongle (PCA10059), build_all dongle release row from f7ad680f (C:/wt_dfu, zip sha256 626a5773...3b4e), flashed 2026-12-06 evening for a Zwift pcap. Firmware source differs from b7462e72 only in comments/doc paths, so it was not reflashed for this run."
+
+[[device]]
+name = "5340"
+address = "port:COM5"
+stack = "radiant"
+part = "nrf5340net"
+transmit = true
+device_number_base = 53000
+notes = "nRF5340 DK net-core endpoint (b7462e72) + promisc/appcore companion; probe SN 1050006310"
+
+[[device]]
+name = "54L15"
+address = "port:COM10"
+stack = "radiant"
+part = "nrf54l15"
+transmit = true
+device_number_base = 54000
+log_port = "COM11"
+notes = "nRF54L15 DK, build_all l15 row (b7462e72), -Erase flashed 2026-12-06 23:50; ANT COM10, log VCOM COM11 (needs DTR); probe SN 1057737173"
+
+# ---------------------------------------------------------------------------
+# Rounds. Receivers default to every receiving device that is not
+# transmitting that round, so the idle DK listens too.
+# ---------------------------------------------------------------------------
+
+[[round]]
+name = "A"
+transmitters = ["5340"]
+phases = ["loss", "ladder"]
+device_number_offset = 0
+repeats = { loss = 1 }
+notes = "5340 transmits (0 dBm ceiling); ladder precheck at -40 dBm first"
+
+[[round]]
+name = "B"
+transmitters = ["54L15"]
+phases = ["loss", "acked"]
+device_number_offset = 100
+repeats = { loss = 1 }
+# Loss on #54100 again: an at-risk number (ADR 0019), kept on purpose so the
+# SLIP_GUARD result stays comparable with 11-07/11-14. rig warning expected.
+
+[[round]]
+name = "C"
+transmitters = ["5340", "54L15"]
+phases = ["ramp", "acquire", "scan"]
+device_number_offset = 200
+# acquire runs every board's multi share in the background; same split as
+# 11-14 round C (power + HR from the 5340, speed/cadence + FE-C from the 54L15).
+multi_split = { power = "5340", "heart-rate" = "5340", csc = "54L15", "fec-treadmill" = "54L15" }
+
+# ---------------------------------------------------------------------------
+# Phase settings (defaults in tools/ant_compare.py PHASE_DEFAULTS).
+# ---------------------------------------------------------------------------
+
+[phases.loss]
+seconds = 300
+repeats = 1
+max_gap_spread_pp = 1.0
+
+[phases.multi]
+seconds = 300
+repeats = 1
+
+[phases.ramp]
+counts = [4, 8, 16]
+seconds = 300
+# Round-robin over the round's transmitters (ramp_selection): count 4 is
+# power + HR on the 5340 and csc + FE-C on the 54L15 - exactly 11-14's round C
+# multi set and split, so the regression table compares it with that. Count 8
+# adds power-torque + SDM / torque-freq + radar; 16 is all eight profiles on
+# each board. Device numbers 53250-53257 and 54250-54257 (none slip-prone).
+sensors = [
+  { profile = "power",             transmitter = "5340" },
+  { profile = "heart-rate",        transmitter = "5340" },
+  { profile = "power-torque",      transmitter = "5340" },
+  { profile = "sdm",               transmitter = "5340" },
+  { profile = "csc",               transmitter = "5340" },
+  { profile = "fec-treadmill",     transmitter = "5340" },
+  { profile = "power-torque-freq", transmitter = "5340" },
+  { profile = "radar",             transmitter = "5340" },
+  { profile = "csc",               transmitter = "54L15" },
+  { profile = "fec-treadmill",     transmitter = "54L15" },
+  { profile = "power-torque-freq", transmitter = "54L15" },
+  { profile = "radar",             transmitter = "54L15" },
+  { profile = "power",             transmitter = "54L15" },
+  { profile = "heart-rate",        transmitter = "54L15" },
+  { profile = "power-torque",      transmitter = "54L15" },
+  { profile = "sdm",               transmitter = "54L15" },
+]
+
+[phases.acquire]
+cycles = 20
+seconds = 10
+
+[phases.scan]
+# The 11-14 supplementary run's shape: 4 sims per DK, reopen like Zwift.
+seconds = 300
+reopen = 4.5
+profiles = ["power", "heart-rate", "csc", "fec-treadmill"]
+
+[phases.ladder]
+seconds = 60
+rungs = "fine"
+precheck_dbm = -40
+precheck_seconds = 60
+precheck_min_loss_pct = 5
+top_dbm = -8      # full ladder (if the precheck qualifies): -8 -12 -16 -20 -40
+
+[phases.acked]
+# Sized for a verdict: >= 800 sends per receiver (the n the 0.5 pp rule needs;
+# at Garmin 6 % vs RadiANT 2 % the intervals separate). 0.25 s x 70 s = 280
+# sends per block, 3 interleaved passes = 840 per receiver, ~14 min.
+# If the step-1 dry run cannot hold 0.25 s, use interval = 0.5, passes = 3,
+# block_seconds = 140 (n = 840 at half the rate) or accept n = 400 and say so.
+receivers = ["Garmin", "ProMicro", "Dongle"]
+block_seconds = 70
+passes = 3
+interval = 0.25
+# Level 2 (-4 dBm): every image honours it as asked (see 2026-11-14-rerun.toml).
+tx_power_level = 2
+
+[phases.usb]
+count = 500
