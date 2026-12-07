@@ -372,6 +372,68 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
 
 # Security
 
+## Review of 0e6f0021 on 2026-12-07
+
+Static review with GPT-6 Luna across firmware, bridge, host tools, verifier,
+and release workflows.
+
+- [ ] **Medium — Windows flashing scripts can execute commands from image
+  paths.** The UF2 copy passes the path to `cmd.exe`. The TI script builds
+  a `cmd.exe` command for UniFlash and embeds the image path in OpenOCD's
+  Tcl command. An operator who selects a firmware file with a crafted name
+  or flashes from a crafted directory can run commands under the flashing
+  process's account. Pass paths as literal arguments, preserve binary-copy
+  behavior on UF2, and encode the OpenOCD path as one Tcl data argument.
+  Check paths containing spaces and shell punctuation with stub tools.
+  [UF2 copy](scripts/flash_uf2.ps1#L106),
+  [UniFlash](scripts/flash_ti.ps1#L352),
+  [OpenOCD](scripts/flash_ti.ps1#L408).
+- [ ] **Medium — An unpaired BLE central can end an active provenance
+  session.** The experimental smart-trainer service admits writes from
+  the selected connection without authenticating the peer. Invalid session
+  controls that reach verification count against the active session's
+  failure budget and can terminate it. Bind BLE control requests to an
+  authorized peer, and keep the session's failure budget isolated from
+  unauthorized connects and reconnects. Check that authorized controls
+  still complete and rejected peers leave the session and its budget intact.
+  [GATT request](apps/smart_trainer/src/trainer_prov_ble.c#L172),
+  [BLE request dispatch](radiant/src/radiant_sec_provenance.c#L1965),
+  [Session failure accounting](radiant/src/radiant_sec_prov_session.c#L792).
+- [ ] **Medium — A failed Matter reset-marker write leaves old endpoints
+  visible after recommissioning.** Last-fabric removal schedules a reboot,
+  but a failed `br_reset` write only logs an error. If CHIP clears its own
+  state and restarts, the empty fabric table can accept a new commissioner
+  while the bridge restores old endpoint records, including labels for
+  devices that are no longer present. Ensure endpoint cleanup is durable
+  before recommissioning can expose the bridge. Fault-inject a marker-write
+  failure and check that a new fabric cannot read the old records. Keep the
+  documented ANT+ pairing behavior for this reset.
+  [Reset event](apps/dongle_thread/src/matter/matter_app.cpp#L129),
+  [Marker write](apps/dongle_thread/src/matter/core/bridge_storage_manager.cpp#L130),
+  [Boot check](apps/dongle_thread/src/matter/core/bridge_storage_manager.cpp#L82).
+- [ ] **Medium — A later revocation can leave a weigh-in eligible for
+  verified W/kg.** The race server checks the scale's trust chain when it
+  receives the signed reading, then reuses the cached receipt. A revocation
+  learned before race adjudication that was already effective at the weigh-in
+  can therefore leave that reading eligible for verified W/kg. Retain the
+  accepted evidence and recheck scale trust at adjudication using the time
+  of the weigh-in. Check that a revocation effective by that time blocks
+  verified W/kg and a later effective date preserves the earlier reading.
+  [Initial check](tools/ant_provenance_weight_verify.py#L102),
+  [Cached reading](tools/ant_race_server.py#L2171),
+  [W/kg receipt](tools/ant_race_server.py#L1481).
+- [ ] **Medium — Late scored-feed records can change a final race verdict.**
+  The server accepts samples after `close_feed()`, and `receipt()` rebuilds
+  the verdict from current samples on every call. A delayed or retried
+  platform record can fill a previously unscored interval after the race
+  already returned a final result. Enforce the feed close and retain the
+  published adjudication once it is final. Check that two reads of the final
+  verdict agree after late input and that an open feed can still complete a
+  preliminary receipt.
+  [Feed intake](tools/ant_race_server.py#L2949),
+  [Feed close](tools/ant_race_server.py#L2978),
+  [Receipt finality](tools/ant_race_server.py#L5368).
+
 ## Review of b28680f on 2026-11-25
 
 Static review against the 2026-11-22 baseline (`8b7e0c3`). The five shipping
@@ -1142,3 +1204,5 @@ scheduling and recovery, the nRF54L15 Matter bridge, and fitness-device apps.
   [Restore](apps/dongle_thread/src/matter/ant/ant_bridge.cpp#L1370),
   [index persistence](apps/dongle_thread/src/matter/ant/ant_bridge.cpp#L530),
   [slot allocation](apps/dongle_thread/src/matter/core/bridge_manager.cpp#L330).
+
+- Possibly increase the RadiANT network count from 3 to 8 (although no documented use cases for more than 3 exist yet)
