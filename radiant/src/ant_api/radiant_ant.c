@@ -3372,6 +3372,13 @@ static void api_sched_done(uint8_t ch, enum radiant_sched_done why, void *user)
 		 * api_xfer_superseded() clears the kind when a host transfer takes the slot.
 		 * The clock advances from the missed slot, not from now, and a DENIED
 		 * transmit gets the same advance, with its own counter.
+		 *
+		 * A slot our own scheduling skipped (MISSED: it expired behind another
+		 * channel's operation; ABORTED: another operation cut it short) is
+		 * reported as EVENT_CHANNEL_COLLISION, as the ANT spec gives the blocked
+		 * channel and as tracked windows already do (ADR 0024). A DENIED transmit
+		 * (another stack held the radio) and a FAILED one (the backend refused
+		 * it) stay silent: owner decision, ADR 0024.
 		 */
 		if (why == RADIANT_SCHED_DONE_DENIED) {
 			api_stats.slots_denied++;
@@ -3379,6 +3386,16 @@ static void api_sched_done(uint8_t ch, enum radiant_sched_done why, void *user)
 		} else {
 			api_stats.slots_missed++;
 			(void)radiant_channel_on_slot_missed(ch, now);
+			/* Not on a channel that is closing: an abort that ends a
+			 * close is no collision. */
+			if ((why == RADIANT_SCHED_DONE_MISSED ||
+			     why == RADIANT_SCHED_DONE_ABORTED) &&
+			    radiant_channel_state_get(ch) ==
+				    RADIANT_CH_STATE_TRACKING) {
+				(void)radiant_event_post_channel_event(
+					ch,
+					(uint8_t)RADIANT_WIRE_EVENT_CHANNEL_COLLISION);
+			}
 		}
 		/*
 		 * The master owes itself the next slot now, not after the 50 ms pump. The
@@ -3398,8 +3415,7 @@ static void api_sched_done(uint8_t ch, enum radiant_sched_done why, void *user)
 		 * lent the radio to another protocol stack) and a MISSED or ABORTED one (the
 		 * scheduler's own drop: it never armed, it expired behind another channel's
 		 * window, or another operation cut it short). All three are collisions
-		 * (owner decisions 2026-11-15, TODO.md section 8, and 2026-11-21 for DENIED,
-		 * ADR 0024): they charge the guard, not the miss counter, and raise
+		 * (owner decisions 2026-11-15 and 2026-11-21 for DENIED, ADR 0024): they charge the guard, not the miss counter, and raise
 		 * EVENT_CHANNEL_COLLISION in place of RX_FAIL, as Garmin reports it, so a
 		 * host's loss accounting closes. Only the counter tells them apart:
 		 * slots_denied (another stack) versus slots_collided (our scheduling). Only
