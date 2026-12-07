@@ -90,3 +90,8 @@ recorded in `summary.json`.
   because they share one delay per cycle.
 - The medians sit near half a period, which is what the jitter should give.
 - The 12-06 acquire figures should be read with that run's phase-lock caveat.
+
+Chart: `acquire/charts/acquire.svg`, drawn with `tools/compare_charts.py`.
+This is the acquisition chart to use in place of 12-06's. The firmware in its
+footnote was set by hand with `--commit`, because the rig's meta string
+describes the before and after runs.
