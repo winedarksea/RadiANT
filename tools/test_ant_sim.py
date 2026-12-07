@@ -1235,5 +1235,94 @@ class TestPage84Injection(unittest.TestCase):
                 page84_at=[float("nan"), 1.0])
 
 
+class _StubSensor:
+    def __init__(self, channel: int, period_s: float):
+        self.channel = channel
+        self.period_s = period_s
+        self.label = "stub"
+
+    def next_payload(self) -> bytes:
+        return bytes(8)
+
+
+class _StubDev:
+    def __init__(self):
+        self.writes = 0
+
+    def write(self, _ep, _data):
+        self.writes += 1
+
+
+class _ScriptedReader:
+    """Hands out (msg_id, body) frames at fixed offsets from the first call,
+    returning None in between, as ant_probe's reader does on a quiet bus."""
+
+    def __init__(self, timed_frames):
+        self.timed = list(timed_frames)
+        self.t0 = None
+
+    def next_frame(self, deadline: float):
+        import time
+        now = time.monotonic()
+        if self.t0 is None:
+            self.t0 = now
+        if self.timed and now - self.t0 >= self.timed[0][0]:
+            return self.timed.pop(0)[1]
+        target = deadline
+        if self.timed:
+            target = min(target, self.t0 + self.timed[0][0])
+        time.sleep(max(0.0, min(target - now, 0.005)))
+        return None
+
+
+@unittest.skipIf(ant_sim is None, "pyusb is not installed")
+class TestRunPacing(unittest.TestCase):
+    """A skipped slot (EVENT_CHANNEL_COLLISION) is a pacing tick."""
+
+    def _event(self, ch: int, code: int):
+        return (ant_sim.MESG_RESPONSE_EVENT_ID,
+                bytes([ch, ant_sim.MESG_EVENT_ID, code]))
+
+    def test_collisions_hold_off_the_wall_clock_fallback(self):
+        # Period 100 ms: the fallback fires 200 ms after the last tick.
+        # EVENT_TX every 300 ms with collisions 100 and 200 ms after each:
+        # only the collisions keep the deadline ahead.
+        tx = self._event(0, ant_sim.EVENT_TX)
+        col = self._event(0, ant_sim.EVENT_CHANNEL_COLLISION)
+        timed = []
+        for k in range(3):
+            base = 0.05 + 0.3 * k
+            timed += [(base, tx), (base + 0.1, col), (base + 0.2, col)]
+        stats = ant_sim.run(_StubDev(), _ScriptedReader(timed),
+                            [_StubSensor(0, 0.1)], 0.95, False)
+        st = stats[0]
+        self.assertEqual(st["events"], 3)
+        self.assertEqual(st["collisions"], 6)
+        self.assertEqual(st["fallback"], 0, st)
+        self.assertEqual(st["sent"], 3, "a collision wrote a payload")
+
+    def test_without_collisions_the_same_gap_falls_back(self):
+        # The control: the same EVENT_TXs with no collisions leave 300 ms
+        # gaps, past the 200 ms fallback.
+        tx = self._event(0, ant_sim.EVENT_TX)
+        timed = [(0.05 + 0.3 * k, tx) for k in range(3)]
+        stats = ant_sim.run(_StubDev(), _ScriptedReader(timed),
+                            [_StubSensor(0, 0.1)], 0.95, False)
+        self.assertGreater(stats[0]["fallback"], 0)
+
+    def test_the_summary_line_names_collisions_only_when_there_are_any(self):
+        sensors = [_StubSensor(0, 0.25), _StubSensor(1, 0.125)]
+        stats = {0: dict(sent=480, events=480, fallback=0, skipped=0,
+                         collisions=0),
+                 1: dict(sent=900, events=900, fallback=0, skipped=0,
+                         collisions=60)}
+        lines, fell_back = ant_sim.summary_lines(sensors, stats, 120.0)
+        self.assertFalse(fell_back)
+        self.assertEqual(lines[0], "  channel 0: 480 messages (480 expected), "
+                                   "480 EVENT_TX")
+        self.assertEqual(lines[1], "  channel 1: 900 messages (960 expected), "
+                                   "900 EVENT_TX, 60 collisions")
+
+
 if __name__ == "__main__":
     unittest.main()

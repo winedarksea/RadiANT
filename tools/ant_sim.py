@@ -71,7 +71,11 @@ from ant_session import (  # noqa: E402
     MESG_UNASSIGN_CHANNEL_ID,
     wait_for_close,
 )
-from ant_wire import MESG_CHANNEL_RADIO_TX_POWER_ID, MESG_EVENT_ID  # noqa: E402
+from ant_wire import (  # noqa: E402
+    EVENT_CHANNEL_COLLISION,
+    MESG_CHANNEL_RADIO_TX_POWER_ID,
+    MESG_EVENT_ID,
+)
 
 CHANNEL_TYPE_MASTER = 0x10
 EVENT_TX = 3
@@ -1343,7 +1347,8 @@ def run(dev, reader, sensors: list[Sensor], seconds: float,
     a loop per sensor would need a thread per sensor and a lock on the device;
     the events already carry the channel number, so they do not.
     """
-    stats = {s.channel: dict(sent=0, events=0, fallback=0, skipped=0)
+    stats = {s.channel: dict(sent=0, events=0, fallback=0, skipped=0,
+                             collisions=0)
              for s in sensors}
     # Fall back two periods after the last event, not one: one period is the
     # nominal spacing, so a fallback armed at exactly that fires on ordinary
@@ -1380,6 +1385,20 @@ def run(dev, reader, sensors: list[Sensor], seconds: float,
                     and body[0] in by_channel):
                 stats[body[0]]["events"] += 1
                 send(by_channel[body[0]])
+            elif (msg_id == MESG_RESPONSE_EVENT_ID and len(body) >= 3
+                  and body[1] == MESG_EVENT_ID
+                  and body[2] == EVENT_CHANNEL_COLLISION
+                  and body[0] in by_channel):
+                # The stack skipped this channel's slot (RadiANT raises 0x09
+                # for a master slot its own scheduling skipped, ADR 0024).
+                # Nothing went out, so the buffer still holds the last
+                # payload and nothing new is written; but the slot came and
+                # went on time, so it is a pacing tick and must not trip the
+                # wall-clock fallback.
+                ch = body[0]
+                stats[ch]["collisions"] += 1
+                deadlines[ch] = (time.monotonic()
+                                 + 2.0 * by_channel[ch].period_s)
             elif (msg_id in (0x4E, 0x4F) and len(body) >= 9
                   and body[0] in by_channel
                   and hasattr(by_channel[body[0]], "on_rx")):
@@ -1397,7 +1416,7 @@ def run(dev, reader, sensors: list[Sensor], seconds: float,
                 print(f"  ! channel {channel}: no EVENT_TX within two message "
                       f"periods - falling back to wall-clock pacing.")
                 print("    That is a real finding: either the event filter is "
-                      "suppressing EVENT_TX (0x6E)\n"
+                      "suppressing EVENT_TX (0x79)\n"
                       "    or the channel is not transmitting. Pacing from "
                       "here on is a guess.")
             stats[channel]["fallback"] += 1
@@ -1411,6 +1430,29 @@ def run(dev, reader, sensors: list[Sensor], seconds: float,
             print(f"  {summary}")
 
     return stats
+
+
+def summary_lines(sensors, stats: dict, seconds: float) -> tuple[list, bool]:
+    """The per-channel result lines and whether any channel fell back.
+
+    "X messages (Y expected), Z EVENT_TX[, N collisions]": ant_compare.py's
+    parse_sim_log() reads this line, so its shape is an interface.
+    """
+    lines = []
+    fell_back = False
+    for sensor in sensors:
+        st = stats[sensor.channel]
+        expected = seconds / sensor.period_s
+        line = (f"  channel {sensor.channel}: {st['sent']} messages "
+                f"({expected:.0f} expected), {st['events']} EVENT_TX")
+        if st.get("collisions"):
+            line += f", {st['collisions']} collisions"
+        lines.append(line)
+        if st["fallback"]:
+            fell_back = True
+            lines.append(f"    {st['fallback']} sent on the wall-clock "
+                         "fallback")
+    return lines, fell_back
 
 
 def dry_run(sensors: list[Sensor], seconds: float) -> list:
@@ -1800,19 +1842,13 @@ def main() -> int:
     close_device(dev)
 
     print()
-    fell_back = False
-    for sensor in sensors:
-        st = stats[sensor.channel]
-        expected = args.seconds / sensor.period_s
-        print(f"  channel {sensor.channel}: {st['sent']} messages "
-              f"({expected:.0f} expected), {st['events']} EVENT_TX")
-        if st["fallback"]:
-            fell_back = True
-            print(f"    {st['fallback']} sent on the wall-clock fallback")
+    lines, fell_back = summary_lines(sensors, stats, args.seconds)
+    for line in lines:
+        print(line)
 
     if fell_back:
         print("\nFAILED: EVENT_TX pacing did not hold. Check the event filter "
-              "(0x6E) on this\nboard - the payloads went out, but their timing "
+              "(0x79) on this\nboard - the payloads went out, but their timing "
               "was guessed rather than paced.")
         return 1
 
