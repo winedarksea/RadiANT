@@ -226,7 +226,9 @@ radiant_ant_err_t radiant_ant_adv_burst_config_get(uint8_t request_type, uint8_t
 	} else {
 		memset(config, 0,
 		       RADIANT_WIRE_MESG_CONFIG_ADV_BURST_REQ_CAPABILITIES_SIZE);
-		config[0] = RADIANT_WIRE_ADV_BURST_MODES_SIZE_24_BYTES;
+		/* 8 bytes: the stub never transmits, so it advertises what the core
+		 * backend advertises (radiant_ant.c), which is 8-byte packets on air. */
+		config[0] = RADIANT_WIRE_ADV_BURST_MODES_SIZE_8_BYTES;
 		/* No supported modes: the stub hops on nothing (2026-11-11). */
 		config[1] = 0;
 	}
