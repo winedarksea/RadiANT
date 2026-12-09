@@ -462,3 +462,12 @@ enum radiant_profile_slot_kind radiant_profile_tracker_next(struct radiant_profi
 	}
 	return radiant_profile_sched_next(&t->sched, body);
 }
+
+void radiant_profile_tracker_set_battery(struct radiant_profile_tracker *t,
+				  const struct radiant_profile_common_battery *b)
+{
+	if (t == NULL || b == NULL) {
+		return;
+	}
+	t->cfg.battery = *b;
+}
