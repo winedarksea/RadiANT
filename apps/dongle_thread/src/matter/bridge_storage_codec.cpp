@@ -414,4 +414,30 @@ Action Classify(Version version, uint8_t value, bool otherKeys)
 }
 
 } /* namespace StoreStartup */
+
+namespace NoFabricClear
+{
+
+LegacyMarker ReadLegacyMarker(long valueLength)
+{
+	if (valueLength < 0) {
+		return LegacyMarker::Unknown;
+	}
+	return valueLength == 0 ? LegacyMarker::Absent : LegacyMarker::Present;
+}
+
+Decision Classify(size_t fabricCount, bool refusalPending, LegacyMarker marker, bool clearOk, bool residue)
+{
+	if (!NeedsClear(fabricCount, refusalPending)) {
+		return Decision{ Outcome::Keep, false, false, false };
+	}
+
+	const bool cleared = clearOk && !residue;
+
+	return Decision{ cleared ? Outcome::Cleared : Outcome::Refuse,
+			 fabricCount == 0 && marker != LegacyMarker::Absent, !cleared && !refusalPending,
+			 cleared && refusalPending };
+}
+
+} /* namespace NoFabricClear */
 } /* namespace RadiantMatter */

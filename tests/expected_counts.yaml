@@ -456,7 +456,10 @@ min_scenarios: 50
 # +1 in lp_cb and lp_cb_rtc, +5 in lp_e2.
 # 2026-12-06: +6 (wip/dc-matter): StoreStartup cases in matter_storage.
 # 2026-12-06: -2 (wip/dc-matter): the version-1 decoder's cases, deleted with it.
-min_testcases: 17624
+# 2026-12-08: +5 (wip/matter-noFabric-clear): the no-fabric br/ clear cases in
+# matter_storage. Global floor set to 17812 for this change; 17814 (+2) with the
+# sticky refusal (br_refuse: commission-and-reboot sequence, removal record/lift).
+min_testcases: 17814
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -895,7 +898,11 @@ min_cases.radiant.backend_cc26xx.coex: 68
 # cannot read as version 2). The floor equals the observed count again.
 # 91 (-2, 2026-12-06): the version-1 record decoder is deleted with the
 # converters that were its only reader, and its two cases with it.
-min_cases.dongle_thread.matter_storage: 91
+# 96 (+5, 2026-12-08): the no-fabric br/ clear - a clean clear, a failed clear,
+# a residue after the clear, fabrics present keep the store, a legacy br_reset.
+# 98 (+2): a failed clear stays refused after commissioning (br_refuse), and the
+# removal clear records and lifts the refusal.
+min_cases.dongle_thread.matter_storage: 98
 # radiant.backend_cc26xx.short_match (item 7): caps parity, short-match row only.
 min_cases.radiant.backend_cc26xx.short_match: 1
 # dongle_thread.binding_store (2026-11-26): the self-channel binding record
