@@ -40,6 +40,15 @@ project(radiant_api_tests)
 # this one does not reach out there, which is what keeps the two link images
 # separate.
 file(GLOB suite_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c")
+# src/bridge_burst_bufs.c includes apps/common/ant_serial_bridge.c for its
+# burst-buffer ledger, which test_api.c runs from the real core's transfer
+# events. Guarded like the parent's bridge suites, so this application still
+# configures when radiant/ is built away from the rest of the repository.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../apps/common/ant_serial_bridge.c")
+  target_compile_definitions(app PRIVATE RADIANT_TESTS_HAVE_BRIDGE=1)
+else()
+  list(REMOVE_ITEM suite_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/bridge_burst_bufs.c")
+endif()
 target_sources(app PRIVATE ${suite_sources})
 
 # The mock radio, shared with the parent application rather than copied. It is

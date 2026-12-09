@@ -70,7 +70,9 @@ typedef uint8_t radiant_ant_err_t;
  * wire-shaped rather than semantically decomposed - the bridge's whole job is
  * wrapping it in [0xA4][len][id][data...][xor], and an extra field would just
  * be one more thing that could disagree with the bytes. No unions: `id`
- * alone distinguishes broadcast/acknowledged/burst/response/startup.
+ * alone distinguishes broadcast/acknowledged/burst/response/startup. The one
+ * field that never goes on the wire, `blocks_released`, is buffer ownership,
+ * which the bytes cannot carry.
  */
 struct radiant_ant_msg {
 	/* ANT message ID - RADIANT_WIRE_MESG_BROADCAST_DATA_ID, _RESPONSE_EVENT_ID,
@@ -86,6 +88,20 @@ struct radiant_ant_msg {
 	 * with a warning rather than overrunning the frame buffer.
 	 */
 	uint8_t len;
+
+	/*
+	 * Never on the wire. On EVENT_TRANSFER_TX_COMPLETED and _TX_FAILED from
+	 * the RadiANT core: how many radiant_ant_burst_tx() blocks this terminal
+	 * hands back, 0, 1 or 2 - the block in flight, unless NEXT_DATA_BLOCK
+	 * already returned it, and the block staged behind it. 0 on every other
+	 * message and on the terminal of acknowledged data. The terminal can
+	 * reach the bridge after a new burst on the same channel has been
+	 * accepted, so "every block the channel holds" frees the new burst's
+	 * block too; this count does not (see the burst contract below). The
+	 * sdk-ant and stub backends leave it 0 and the bridge does not read it
+	 * for them.
+	 */
+	uint8_t blocks_released;
 
 	/*
 	 * The message body, exactly as it goes on the wire. data[0] is the
@@ -148,11 +164,14 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg);
  * caller's buffer. Getting the handback wrong does not fail loudly - it just
  * makes the dongle slow.
  *
- * The bridge holds one static 24-byte block behind a binary semaphore: each
- * incoming burst packet takes the semaphore, is copied into the block, and
- * the block is handed to radiant_ant_burst_tx(). The semaphore is given back only
- * on RADIANT_WIRE_EVENT_TRANSFER_NEXT_DATA_BLOCK, _TX_COMPLETED, _TX_FAILED, or
- * synchronously if radiant_ant_burst_tx() itself returns an error.
+ * The bridge holds static 24-byte blocks behind a counting semaphore (one
+ * block, or two on the RadiANT core, which stages the next block behind the
+ * one in flight): each incoming burst packet takes the semaphore, is copied
+ * into a free block, and the block is handed to radiant_ant_burst_tx(). The
+ * semaphore is given back only on RADIANT_WIRE_EVENT_TRANSFER_NEXT_DATA_BLOCK
+ * (one block), _TX_COMPLETED or _TX_FAILED (the RadiANT core says how many in
+ * radiant_ant_msg.blocks_released), or synchronously if radiant_ant_burst_tx()
+ * itself returns an error.
  *
  * Contract a backend must satisfy:
  *   B1. Return 0 -> backend owns `data` until it raises one of the three
@@ -163,7 +182,11 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg);
  *       transfer's last.
  *   B4. The last block (RADIANT_ANT_BURST_SEGMENT_END) is released by
  *       TX_COMPLETED/TX_FAILED instead, exactly once - never also
- *       NEXT_DATA_BLOCK.
+ *       NEXT_DATA_BLOCK. On the RadiANT core a terminal also returns any
+ *       earlier block NEXT_DATA_BLOCK has not (a failure mid-transfer, the
+ *       staged block), and blocks_released counts exactly what it returns:
+ *       the backend may accept the next transfer's blocks before the bridge
+ *       sees the terminal, and those are not the terminal's to free.
  *   B5. Never raise NEXT_DATA_BLOCK for a block that was never accepted -
  *       it frees a semaphore the bridge still holds for a different block,
  *       letting the next host packet overwrite an in-flight buffer.

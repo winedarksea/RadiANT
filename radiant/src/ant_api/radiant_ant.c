@@ -489,6 +489,7 @@ void radiant_on_message(const struct radiant_msg *msg)
 	struct radiant_ant_msg m = {
 		.id = msg->id,
 		.len = msg->len,
+		.blocks_released = msg->blocks_released,
 		.data = msg->data,
 	};
 
@@ -937,20 +938,28 @@ static void api_xfer_done(void *ctx, const struct radiant_transfer_result *r)
 	}
 
 	/*
-	 * Buffer contract: the bridge holds one 24-byte block behind a binary semaphore,
-	 * released only here. A missed NEXT_DATA_BLOCK stalls a burst 1000 ms per packet.
-	 * The engine guarantees one done() per block.
+	 * Buffer contract: the bridge holds its 24-byte blocks (two: one in flight,
+	 * one staged) behind a counting semaphore, released only by these events.
+	 * A missed NEXT_DATA_BLOCK stalls a burst 1000 ms per packet. The engine
+	 * carries each block in exactly one done(): NEXT_BLOCK returns one, a
+	 * terminal returns up to two (r->block, unless NEXT_BLOCK already did,
+	 * and r->staged_block), and the terminal says how many. The count is what
+	 * the bridge frees, not every block the channel holds: the engine is idle
+	 * from the moment finish() runs, so the bridge can hand it the next
+	 * burst's block before this event is drained, and that block is not ours
+	 * to return.
 	 */
 	switch (r->ev) {
 	case RADIANT_TRANSFER_EV_NEXT_BLOCK:
 		(void)radiant_event_post_transfer_next_block(ch);
 		break;
 	case RADIANT_TRANSFER_EV_TX_COMPLETED:
-		(void)radiant_event_post_transfer_tx_completed(ch);
-		break;
 	case RADIANT_TRANSFER_EV_TX_FAILED:
 	default:
-		(void)radiant_event_post_transfer_tx_failed(ch);
+		(void)radiant_event_post_transfer_end(
+			ch, r->ev == RADIANT_TRANSFER_EV_TX_COMPLETED,
+			(uint8_t)((r->block != NULL ? 1u : 0u) +
+				  (r->staged_block != NULL ? 1u : 0u)));
 		break;
 	}
 }

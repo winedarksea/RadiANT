@@ -459,7 +459,9 @@ min_scenarios: 50
 # 2026-12-08: +5 (wip/matter-noFabric-clear): the no-fabric br/ clear cases in
 # matter_storage. Global floor set to 17812 for this change; 17814 (+2) with the
 # sticky refusal (br_refuse: commission-and-reboot sequence, removal record/lift).
-min_testcases: 17814
+# 2026-12-09: +14 (wip/burst-release): +2 in each of the seven api scenarios
+# (late transfer terminals and the bridge's burst buffers).
+min_testcases: 17828
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -627,12 +629,14 @@ min_cases.radiant.unit.pairing_no_rng: 1444
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
 # 2026-12-05 (cassandra bata3): +8 (wip/bat-a: the event thread waits for work or a deadline, eight test_api.c cases).
-min_cases.radiant.api: 138
+# 2026-12-09 (bluefin bufrel2): +2 (wip/burst-release: a late burst terminal frees only its own block; a late acked-data terminal frees none).
+min_cases.radiant.api: 140
 # 2026-11-24: raised to the observed count on 430562b (was 95).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
 # 2026-12-05 (cassandra bata3): +8 (wip/bat-a: the event thread waits for work or a deadline, eight test_api.c cases).
-min_cases.radiant.api.sec: 148
+# 2026-12-09 (bluefin bufrel2): +2 (wip/burst-release: a late burst terminal frees only its own block; a late acked-data terminal frees none).
+min_cases.radiant.api.sec: 150
 # +1 with the identical-0xF1 retry case (review 2026-11-17 item 4).
 # +4 with the 0xF2 rekey take-back and its three guards (review 2026-11-20 item C).
 # +1 with the unassign-ends-the-pairing-exchange case (review 2026-11-21).
@@ -643,21 +647,24 @@ min_cases.radiant.api.sec: 148
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
 # 2026-12-04 (bluefin smfix): +2 (a delivery 2^32 us later and a stack reset take no held sender).
 # 2026-12-05 (cassandra bata3): +10 (wip/bat-a: eight test_api.c wait cases, plus the scan doorbell and the pairing-window expiry in test_api_sec_host.c).
-min_cases.radiant.api.sec_host: 227
+# 2026-12-09 (bluefin bufrel2): +2 (wip/burst-release: a late burst terminal frees only its own block; a late acked-data terminal frees none).
+min_cases.radiant.api.sec_host: 229
 # radiant.api.crc_repair: 112, the observed count on fix/crc-repair-deliver
 # (2026-11-18), including the two delivery cases.
 # 2026-11-24: raised to the observed count on 430562b (was 118).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
 # 2026-12-05 (cassandra bata3): +8 (wip/bat-a: the event thread waits for work or a deadline, eight test_api.c cases).
-min_cases.radiant.api.crc_repair: 142
+# 2026-12-09 (bluefin bufrel2): +2 (wip/burst-release: a late burst terminal frees only its own block; a late acked-data terminal frees none).
+min_cases.radiant.api.crc_repair: 144
 # radiant.api.crc_bits: 121, the observed count on diag/g1-h3-min
 # (2026-11-19), including test_diag_crc_bits_count_direction_and_syndrome_bit.
 # 2026-11-24: raised to the observed count on 430562b (was 127).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
 # 2026-12-05 (cassandra bata3): +8 (wip/bat-a: the event thread waits for work or a deadline, eight test_api.c cases).
-min_cases.radiant.api.crc_bits: 151
+# 2026-12-09 (bluefin bufrel2): +2 (wip/burst-release: a late burst terminal frees only its own block; a late acked-data terminal frees none).
+min_cases.radiant.api.crc_bits: 153
 # radiant.api.diag (ADR 0023): the api suite with the 0xF7 counters on.
 # 104 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the page-12 api case.
@@ -665,11 +672,13 @@ min_cases.radiant.api.crc_bits: 151
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
 # 2026-12-05 (cassandra bata3): +8 (wip/bat-a: the event thread waits for work or a deadline, eight test_api.c cases).
-min_cases.radiant.api.diag: 146
+# 2026-12-09 (bluefin bufrel2): +2 (wip/burst-release: a late burst terminal frees only its own block; a late acked-data terminal frees none).
+min_cases.radiant.api.diag: 148
 # radiant.api.reply_window (2026-12-05, wip/bat-e2, cassandra bate2b): the api
 # suite with CONFIG_RADIANT_MASTER_REPLY_EARLY_US=120 / _LATE_US=150, the
 # observed count (radiant.api ran 160 in the same run).
-min_cases.radiant.api.reply_window: 160
+# 2026-12-09 (bluefin bufrel2): +2 (wip/burst-release: a late burst terminal frees only its own block; a late acked-data terminal frees none).
+min_cases.radiant.api.reply_window: 162
 # 32 since C5-1 (inline BLOCKED backs off the class that was refused). 38 with
 # the extension skip (ADR 0021). 76 with pass B6's XTAL_GUARANTEED case.
 # 86 with the grant generation's 10 (observed 104).
