@@ -282,9 +282,9 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
   half is fixed on local master 509809a9 (2026-12-08): the capabilities form
   of 0x78 reports `ADV_BURST_MODES_SIZE_8_BYTES`, matching the 8-byte packets
   radiant sends (core and stub backends), and 16/24-byte host blocks are still
-  accepted and fragmented. Rev 5.1 sec 9.5.2.27 / 9.5.7.7 (local copy, hash
-  unverified) allow reporting the smaller maximum. Remaining: true 16/24-byte
-  packets on air. Not established: whether a real advanced-burst peer would
+  accepted and fragmented. Rev 5.1 sec 9.5.2.27 / 9.5.7.7 allow reporting the
+  smaller maximum. Remaining: true 16/24-byte packets on air. Not
+  established: whether a real advanced-burst peer would
   send 16/24-byte packets we cannot receive. Also remaining: the retry-extension
   byte (`api_adv_burst[10]`, stored and never read), and the stall count and
   retry defaults (sdk-ant reads back stall 3210).
@@ -503,9 +503,11 @@ and release workflows.
   latches and is served unchanged at or after the race end. A receipt is final
   only once the scored feed is closed, and records after `close_feed()` are
   dropped and counted. An open feed keeps the receipt preliminary.
-- [ ] **Decide whether a scored-feed close bound is wanted.** A scored feed
+- [x] **Decide whether a scored-feed close bound is wanted.** A scored feed
   that is never closed keeps the receipt preliminary for ever: neither the
   spec nor the code has a close bound (2026-12-08, from the finding 4 fix).
+  **Decided (owner, 2026-12-09):** the platform closes the feed; no server
+  deadline; expected 5-60 s after the race end (spec 12.4.4).
 
 ## Review of b28680f on 2026-11-25
 

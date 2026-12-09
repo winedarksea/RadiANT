@@ -362,7 +362,7 @@ def check_adv_burst(dev, reader) -> list[str]:
     print(f"  OK: supported = {caps.hex()} "
           f"(max packet size code {caps[0]}, modes 0x{caps[1]:02X})")
     # The core and stub backends send 8-byte packets on air and advertise that
-    # (ANT Message Protocol and Usage Rev 5.1, local copy, hash unverified:
+    # (ANT Message Protocol and Usage Rev 5.1:
     # sec 9.5.7.7 p.123, sec 9.5.2.27 pp.82-83). Anything else is a regression.
     if caps[0] != ADV_BURST_MODES_SIZE_8_BYTES:
         print(f"  FAIL: capabilities report packet size code {caps[0]}; "

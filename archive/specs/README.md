@@ -33,6 +33,13 @@ protocol, still carry their provenance tags, and are still in git.
 | **Snapshot** | <https://web.archive.org/web/20240716203926/https://www.thisisant.com/assets/resources/ANT%20Protocol/D00000652_ANT_Message_Protocol_and_Usage_Rev_5.1.pdf> (captured 2024-07-16) |
 | **Redistribution** | **No.** Pointer, hash and derived prose only. |
 
+**Current state (2026-12-09).** The thisisant.com URL above now serves an HTML
+page, not the PDF. The official reference copy is the owner's local download,
+`ANT_Message_Protocol_and_Usage_Rev_5.1_1.pdf` (3,416,844 bytes, SHA-256
+`835f812b8f86423a5461d38315d1e888945922b4a4bc6af4f6e2b657baa47489`). The size and
+hash in the table are the 2026-08-08 record, kept as history; the reference copy
+differs from them. The PDF is not copied into this repository.
+
 **Why this one matters more than everything else here.** It specifies the
 host&harr;dongle *serial* protocol — the `0xA4`-framed messages
 `src/ant_serial_bridge.c` implements and `protocol/ant_wire.yaml` encodes. It
