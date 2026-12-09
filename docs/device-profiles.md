@@ -142,9 +142,9 @@ registry that records only its successes invites the same proposal again.
 | `0x28` | Bike Radar | 4084 | pages `0x01`, `0x02`, `0x30`, `0x31`, `0x46`, `0x57` (§3.18) |
 | `0x29` | Tracker (Asset Tracker) | 2048 | pages `0x01`, `0x02`, `0x03`, `0x10`, `0x11`, `0x20` |
 | `0x78` | Heart Rate | 8070 | pages `0x00`, `0x01`, `0x02`, `0x03`, `0x04` |
-| `0x79` | Bike Speed and Cadence, combined | 8086 | the single page, which has no page number |
-| `0x7A` | Bike Cadence | 8102 | period only |
-| `0x7B` | Bike Speed | 8118 | period only |
+| `0x79` | Bike Speed and Cadence, combined | 8086 | the single page, which has no page number; C decoder `radiant/src/profiles/radiant_profile_bsc.c` |
+| `0x7A` | Bike Cadence | 8102 | pages `0x00`-`0x03` (C `radiant_profile_bsc.c`, Python `tools/ant_pages.py`) |
+| `0x7B` | Bike Speed | 8118 | pages `0x00`-`0x03` (C `radiant_profile_bsc.c`, Python `tools/ant_pages.py`) |
 | `0x7C` | Stride-Based Speed and Distance | 8134 | pages `0x01`, `0x02`, `0x03`, `0x10`, `0x16` |
 | `0x7F` | Core Temperature | — | no |
 
@@ -463,7 +463,7 @@ accumulated versus instantaneous power.
 
 ---
 
-### 3.3 Bike Speed and Cadence combined, device type `0x79`
+### 3.3 Bike Speed and Cadence, device types `0x79`, `0x7A` and `0x7B`
 
 | Byte | Field | Encoding |
 |---|---|---|
@@ -487,6 +487,66 @@ half and reports no error.
 cadence_rpm = delta_revs * 1024 * 60 / delta_event_time
 speed_mps   = delta_revs * wheel_circumference_m * 1024 / delta_event_time
 ```
+
+#### `0x7A` cadence and `0x7B` speed
+
+These two device types share one layout. Bytes 4..7 are the event time (u16 LE,
+1/1024 s) and the cumulative revolutions (u16 LE) on every page. Byte 0 holds
+the page number in bits 0..6 and a toggle in bit 7, which flips every 4
+messages. `[ref v1.3.0]`
+
+| Page | Bytes 1..3 | Content |
+|---|---|---|
+| `0x00` default | reserved, `0xFF` `[inferred]` | no page content beyond bytes 4..7 |
+| `0x01` operating time | u24 LE, units of 2 s | cumulative operating time `[ref v1.3.0]` |
+| `0x02` manufacturer | byte 1 manufacturer ID; bytes 2..3 LE serial number, upper 16 bits | the lower 16 bits are the device number `[ref v1.3.0]` |
+| `0x03` product | byte 1 hardware version, byte 2 software version, byte 3 model number | `[ref v1.3.0]` |
+
+Page `0x00` is the main page. The transmitter sends one background page
+(`0x01`, `0x02` or `0x03`) every 65th message, rotating through them in that
+order. `[ref v1.3.0]` Pages `0x04` and `0x05` belong to later profile
+revisions, not to v1.3.0. A page above 3 decodes as unknown, never as one of
+the pages above. `[inferred]`
+
+#### The legacy rule
+
+A legacy sensor does not put a page number in byte 0. It sends a constant or
+other garbage in bytes 0..3, and only bytes 4..7 are defined on every frame.
+So the page byte means nothing until it has changed once. The frame that makes
+the change already counts as a page, and a toggle flip counts as a change.
+`radiant_profile_bsc_page()` returns -1 before that. Bytes 4..7 decode from the
+first frame either way. `[inferred]`
+
+#### The calculator
+
+The calculator turns one event series into an integer. Cadence is in 0.01 rpm
+and speed is in mm/s, so no float is needed. Each new event costs one 32-bit
+divide and nothing else. The deltas are taken at u16 width, so a wrap of the
+event time or the revolution count needs no special case. `[inferred]`
+
+- Cadence: `d_revs * 6 144 000 / d_time`. Speed: `d_revs * circumference_mm * 1024 / d_time`.
+- Bounds keep the numerator inside 32 bits, rounding term included.
+  Cadence: `d_revs <= 699`, since 699 * 6 144 000 + 32 767 < 2^32. Speed:
+  `d_revs * circumference_mm <= 4 190 000 mm` (4.19 km in one event
+  interval), since 4 190 000 * 1024 + 32 767 < 2^32. Past either bound the
+  divide would wrap. `[inferred]`
+- An implausible delta re-baselines the series. That is a delta past a bound,
+  a result past u16, or revolutions that moved while the event time did not.
+  The new event becomes the reference and no value is reported. The calculator
+  never publishes a wrapped or saturated number. `[inferred]`
+- Stale: no new event for 3000 ms (`stale_ms`, configurable) reports 0. A
+  stopped sensor keeps sending its last event time, so a zero delta alone does
+  not mean stopped. The 3000 ms default is our choice. `[inferred]`
+- Re-baseline: after 60 s with no new event, the next new event re-baselines.
+  The event time wraps every 64 s, so the delta may have aliased. This covers
+  a receive gap and a long stop alike. `[inferred]`
+- The calculator state is 12 bytes.
+
+**Source:** the layouts, the periods and the page rotation come from Dynastream's
+ANT+ Embedded Reference Design `antplus_bike_speed_and_cadence` v1.3.0
+`[ref v1.3.0]`. It is used as a fact source under
+[ADR 0002](decisions.md#adr-0002). No code, identifier or comment was copied
+from it. The calculator, its bounds and the stale limit are this project's own.
 
 ---
 
@@ -2496,7 +2556,7 @@ is the change that matters more than the depth column did.
 | `0x30` | Tire Pressure Monitor | Not implemented | open-source only |
 | `0x73` | Dropper Seatpost | Not implemented | open-source, name matches the official list exactly |
 | `0x78` | Heart Rate | Implemented, §3.2 | — |
-| `0x79`/`0x7A`/`0x7B` | Bike Speed and Cadence family | Implemented (combined) / period-only (cadence, speed), §3.3 | — |
+| `0x79`/`0x7A`/`0x7B` | Bike Speed and Cadence family | Implemented (decode + calculator, C and Python), §3.3; bridge adapter, no dongle search rows | — |
 | `0x7C` | Stride-Based Speed and Distance | Implemented (encode)|
 | `0x7F` | Core Temperature | Not implemented, reference-only §3.8 | vendor code |
 | unverified | Multi-Sport Speed and Distance | Real profile, confirmed via the official list; **device type number could not be verified from any source worth trusting** — a single low-quality search result claimed `15` and is explicitly not transcribed here | unverified |

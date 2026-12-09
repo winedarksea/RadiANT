@@ -82,6 +82,11 @@ page encoders and decoders, or `CONFIG_RADIANT_BRIDGE=y` to get decoded samples
 delivered to sinks you register. [`../../docs/radiant-bridge.md`](../../docs/radiant-bridge.md)
 describes the bridge.
 
+For rpm and speed from a Bike Speed and Cadence sensor without the bridge (a watch, for
+example), `radiant_profile_bsc_calc_update()` in
+[`include/radiant/radiant_profile_bsc.h`](../include/radiant/radiant_profile_bsc.h) turns each
+decoded event into a value in 0.01 rpm or mm/s.
+
 The full API is [`include/radiant/radiant_ant.h`](../include/radiant/radiant_ant.h).
 
 ## The low-level API
