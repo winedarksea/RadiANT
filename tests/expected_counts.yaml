@@ -459,7 +459,8 @@ min_scenarios: 50
 # 2026-12-08: +5 (wip/matter-noFabric-clear): the no-fabric br/ clear cases in
 # matter_storage. Global floor set to 17812 for this change; 17814 (+2) with the
 # sticky refusal (br_refuse: commission-and-reboot sequence, removal record/lift).
-min_testcases: 17814
+# 2026-12-08: +5 (wip/ftms-reset): treadmill.pages, Reset speed half and refused targets.
+min_testcases: 17819
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -725,7 +726,10 @@ min_cases.hrm_ble.standby: 20
 # 2026-11-28: 70 (mp3g), the review fixes: moving-not-running, incline at rest,
 # tokens, the real FE-C claim path, non-owner stop, one case per door, Reset order.
 # 2026-11-28: 73 (mp3h): refused stop ends moving, Reset while latched, refused page keeps no token.
-min_cases.treadmill.pages: 74
+# 2026-12-08: 79 (bluefin ftmsr1): +5 Reset stops a belt without speed control with its
+# stop hook and is not a success when nothing accepted the stop; refused incline/grade/
+# page 51/speed commands leave the target (a refused incline 0 cannot skip Reset levelling).
+min_cases.treadmill.pages: 79
 min_cases.treadmill.hr_rx: 3
 # 2026-11-20: +3 (HAL drift item 5, as radiant.unit).
 # 2026-11-20: +1 (the ETIME retry re-read, as radiant.unit).

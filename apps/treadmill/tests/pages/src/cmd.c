@@ -146,6 +146,7 @@ static const uint8_t op_reset[] = { 0x01 };
 static const uint8_t op_speed_10kph[] = { 0x02, 0xE8, 0x03 };
 static const uint8_t op_speed_0[] = { 0x02, 0x00, 0x00 };
 static const uint8_t op_incline_5pct[] = { 0x03, 0x32, 0x00 };
+static const uint8_t op_incline_0[] = { 0x03, 0x00, 0x00 };
 
 /* ── The positive baseline ──────────────────────────────────────────────── */
 
@@ -651,12 +652,14 @@ ZTEST(treadmill_cmd, test_reset_with_a_refusing_actuator)
 	zassert_equal(o.result, 0x04, NULL);
 	zassert_false(o.release, NULL);
 
-	/* -ENOTSUP is "nothing to move": not a failure. */
+	/* The deck's -ENOTSUP is "nothing to move": not a failure. The belt's
+	 * is no stop, so the stop hook stops it (accepted: fake.stop_rc 0). */
 	cmd_reset(NULL);
 	st.target_incline_centi_pct = 400;
 	fake.incline_rc = -ENOTSUP;
 	fake.speed_rc = -ENOTSUP;
 	zassert_equal(cp(op_reset, 1).result, 0x01, NULL);
+	zassert_equal(fake.stop_calls, 1, NULL);
 }
 
 ZTEST(treadmill_cmd, test_success_is_acceptance_not_state)
@@ -845,6 +848,128 @@ ZTEST(treadmill_cmd, test_a_refused_page_does_not_take_the_token)
 		      NULL);
 	zassert_equal(radiant_ctrl_owner(), RADIANT_CTRL_NONE,
 		      "a refused page must not lock FTMS and the grade provider out");
+}
+
+/* ── Reset's speed half and refused targets (2026-12-08) ────────────────── */
+
+ZTEST(treadmill_cmd, test_reset_uses_the_stop_hook_without_speed_control)
+{
+	struct radiant_ble_ftms_cp_outcome o;
+
+	/* A custom source with a stop hook and no set_speed: set_speed(0)
+	 * answers -ENOTSUP, which is no stop at all. The stop hook must run,
+	 * before the deck moves, and only its acceptance makes this a success. */
+	st.target_incline_centi_pct = 400;
+	fake.speed_rc = -ENOTSUP;
+	o = cp(op_reset, 1);
+	zassert_equal(fake.stop_calls, 1, "the stop hook stopped the belt");
+	zassert_equal(fake.incline_calls_at_stop, 0, "the belt stops before the deck moves");
+	zassert_equal(fake.incline_calls, 1, NULL);
+	zassert_equal(fake.last_incline, 0, NULL);
+	zassert_equal(o.result, 0x01, NULL);
+	zassert_true(o.release, NULL);
+	zassert_false(treadmill_session_moving(&ses), NULL);
+
+	/* The hook refuses: the stop was not accepted, so no success. */
+	cmd_reset(NULL);
+	fake.speed_rc = -ENOTSUP;
+	fake.stop_rc = -EIO;
+	o = cp(op_reset, 1);
+	zassert_equal(fake.stop_calls, 1, NULL);
+	zassert_equal(o.result, 0x04, NULL);
+	zassert_false(o.release, NULL);
+	zassert_false(treadmill_session_moving(&ses), "a refused stop still ends moving");
+}
+
+ZTEST(treadmill_cmd, test_reset_with_no_way_to_stop_the_belt_is_not_success)
+{
+	struct radiant_ble_ftms_cp_outcome o;
+
+	/* Neither set_speed nor a stop hook: nothing accepted the stop, so the
+	 * procedure failed (0x04), as FTMS Stop does on the same machine - no
+	 * Training Status Idle, no RESET status, control kept. */
+	fake.speed_rc = -ENOTSUP;
+	fake.stop_rc = -ENOTSUP;
+	o = cp(op_reset, 1);
+	zassert_equal(o.result, 0x04, NULL);
+	zassert_false(o.release, NULL);
+	zassert_false(o.reset_view, NULL);
+	zassert_equal(o.status_len, 0u, NULL);
+	zassert_equal(fake.stop_calls, 1, NULL);
+	zassert_false(treadmill_session_moving(&ses),
+		      "a requested stop counts whatever the driver said");
+	zassert_equal(cp(op_stop, 2).result, 0x04, "the same answer as FTMS Stop");
+}
+
+ZTEST(treadmill_cmd, test_refused_incline_0_then_reset_still_levels)
+{
+	struct radiant_ble_ftms_cp_outcome o;
+
+	zassert_equal(cp(op_incline_5pct, 3).result, 0x01, NULL);
+	zassert_equal(st.target_incline_centi_pct, 500, NULL);
+
+	/* The actuator refuses "level the deck": the target stays at 5 %. */
+	fake.incline_rc = -EIO;
+	zassert_equal(cp(op_incline_0, 3).result, 0x04, NULL);
+	zassert_equal(fake.incline_calls, 2, NULL);
+	zassert_equal(st.target_incline_centi_pct, 500, "a refused command leaves the target");
+
+	/* So Reset still has a deck to level, and levels it. */
+	fake.incline_rc = 0;
+	o = cp(op_reset, 1);
+	zassert_equal(fake.incline_calls, 3, "Reset's incline half ran");
+	zassert_equal(fake.last_incline, 0, NULL);
+	zassert_equal(o.result, 0x01, NULL);
+	zassert_equal(st.target_incline_centi_pct, 0, NULL);
+
+	/* And a refused Reset incline half is not a success either. */
+	cmd_reset(NULL);
+	zassert_equal(cp(op_incline_5pct, 3).result, 0x01, NULL);
+	fake.incline_rc = -EIO;
+	zassert_equal(cp(op_incline_0, 3).result, 0x04, NULL);
+	zassert_equal(cp(op_reset, 1).result, 0x04, NULL);
+	zassert_equal(st.target_incline_centi_pct, 500, NULL);
+}
+
+ZTEST(treadmill_cmd, test_refused_grade_leaves_the_target)
+{
+	/* The grade provider: refused by the actuator, target unchanged. */
+	fake.incline_rc = -EIO;
+	zassert_equal(treadmill_cmd_grade_provider(600), -EIO, NULL);
+	zassert_equal(fake.incline_calls, 1, NULL);
+	zassert_equal(st.target_incline_centi_pct, 0, "a refused grade leaves the target");
+
+	/* FE-C page 51: FAIL, target unchanged. */
+	radiant_ctrl_release(RADIANT_CTRL_BLE);
+	zassert_equal(treadmill_cmd_fec_track_resistance(300, ses.epoch),
+		      RADIANT_PROFILE_FEC_CMD_STATUS_FAIL, NULL);
+	zassert_equal(fake.incline_calls, 2, NULL);
+	zassert_equal(st.target_incline_centi_pct, 0, NULL);
+
+	/* Accepted: the CLAMPED value is both what was driven and what is
+	 * stored. */
+	fake.incline_rc = 0;
+	zassert_equal(treadmill_cmd_fec_track_resistance(-5000, ses.epoch),
+		      RADIANT_PROFILE_FEC_CMD_STATUS_PASS, NULL);
+	zassert_equal(fake.last_incline, -300, NULL);
+	zassert_equal(st.target_incline_centi_pct, -300, NULL);
+}
+
+ZTEST(treadmill_cmd, test_refused_speed_leaves_the_target)
+{
+	fake.speed_rc = -EIO;
+	zassert_equal(cp(op_speed_10kph, 3).result, 0x04, NULL);
+	zassert_equal(fake.speed_calls, 1, NULL);
+	zassert_equal(st.target_speed_mm_s, 0u, "a refused speed leaves the target");
+
+	/* A stop is different: the target follows a requested stop whatever
+	 * the driver said, as FTMS Stop and Reset already do. */
+	fake.speed_rc = 0;
+	zassert_equal(cp(op_speed_10kph, 3).result, 0x01, NULL);
+	zassert_equal(st.target_speed_mm_s, 2778u, NULL);
+	fake.speed_rc = -EIO;
+	zassert_equal(cp(op_speed_0, 3).result, 0x04, NULL);
+	zassert_equal(st.target_speed_mm_s, 0u, NULL);
 }
 
 ZTEST_SUITE(treadmill_cmd, NULL, NULL, cmd_reset, NULL, NULL);
