@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="1000" height="1000" role="img" aria-labelledby="title">
+  <title id="title">RadiANT</title>
+
+  <!-- Rounded square background -->
+  <rect width="1000" height="1000" rx="56" fill="#000000"/>
+
+  <!-- Emblem: ring, four-pointed hollow star, four diagonal rays -->
+  <g transform="translate(500 410)" fill="#FFFFFF">
+    <circle r="328" fill="none" stroke="#FFFFFF" stroke-width="34"/>
+
+    <path fill-rule="evenodd" d="
+      M 0,-294
+      C 10,-82 82,-10 294,0
+      C 82,10 10,82 0,294
+      C -10,82 -82,10 -294,0
+      C -82,-10 -10,-82 0,-294 Z
+      M 0,-135
+      C 10,-73 73,-10 135,0
+      C 73,10 10,73 0,135
+      C -10,73 -73,10 -135,0
+      C -73,-10 -10,-73 0,-135 Z"/>
+
+    <path transform="rotate(45)"  d="M 0,-274 L 24,-136 Q 0,-146 -24,-136 Z"/>
+    <path transform="rotate(135)" d="M 0,-274 L 24,-136 Q 0,-146 -24,-136 Z"/>
+    <path transform="rotate(225)" d="M 0,-274 L 24,-136 Q 0,-146 -24,-136 Z"/>
+    <path transform="rotate(315)" d="M 0,-274 L 24,-136 Q 0,-146 -24,-136 Z"/>
+  </g>
+
+  <!-- Wordmark: extended grotesque, cap height 112, stems 31, bars 27 -->
+  <g fill="#FFFFFF" fill-rule="evenodd">
+    <!-- R -->
+    <path d="
+      M 50,835 H 146 A 26 26 0 0 1 172,861 V 881.5
+      A 22 22 0 0 1 158,902 A 22 22 0 0 1 172,922.5 V 947 H 141 V 924
+      A 7 7 0 0 0 134,917 H 81 V 947 H 50 Z
+      M 81,862 H 131 A 10 10 0 0 1 141,872 V 880 A 10 10 0 0 1 131,890 H 81 Z"/>
+
+    <!-- A -->
+    <path transform="translate(254.8 0)" d="
+      M -20.4,835 H 20.4 L 73.4,947 H 39.7 L 30.24,927 H -30.24 L -39.7,947 H -73.4 Z
+      M 0,863.1 L 18.64,902.5 H -18.64 Z"/>
+
+    <!-- D -->
+    <path d="
+      M 338.5,835 H 432.5 A 36 36 0 0 1 468.5,871 V 911 A 36 36 0 0 1 432.5,947 H 338.5 Z
+      M 369.5,862 H 421.5 A 16 16 0 0 1 437.5,878 V 904 A 16 16 0 0 1 421.5,920 H 369.5 Z"/>
+
+    <!-- I -->
+    <path d="M 487,835 H 518 V 947 H 487 Z"/>
+
+    <!-- A -->
+    <path transform="translate(601.6 0)" d="
+      M -20.4,835 H 20.4 L 73.4,947 H 39.7 L 30.24,927 H -30.24 L -39.7,947 H -73.4 Z
+      M 0,863.1 L 18.64,902.5 H -18.64 Z"/>
+
+    <!-- N -->
+    <path d="M 685,835 H 732.25 L 788.5,915.15 V 835 H 819.5 V 947 H 772.25 L 716,866.85 V 947 H 685 Z"/>
+
+    <!-- T -->
+    <path d="M 832.5,835 H 950 V 862 H 906.75 V 947 H 875.75 V 862 H 832.5 Z"/>
+  </g>
+</svg>
