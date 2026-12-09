@@ -245,6 +245,39 @@ An ANT+ heart rate page 0 becomes three bus records, not one:
 
 That third row is the interesting one, and it exposes a real trap.
 
+An ANT+ Bike Speed and Cadence page (`0x79`, `0x7A` or `0x7B`) becomes up to
+seven bus records. Each value comes from the calculator in
+`radiant_profile_bsc.h`; the field ids are in `radiant_bsc_adapter.h`.
+
+| ANT+ field | Vocabulary type | Kind |
+|---|---|---|
+| cadence, 0.01 rpm posted as mHz (90 rpm = 1500 mHz), field `0x00` | `0x1F` frequency, mHz | instantaneous |
+| cumulative crank revolutions, field `0x01` | `0x35` revolutions | **accumulating** |
+| speed, mm/s, field `0x03` | `0x16` speed, mm/s, exp -3 | instantaneous |
+| cumulative wheel revolutions, field `0x04` | `0x35` revolutions | **accumulating** |
+| wheel revolutions x wheel circumference, field `0x05` | `0x34` distance, mm, exp -3 | **accumulating** |
+| speed event time, field `0x06` | `0x37` duration, ms, exp -3 | **accumulating**, 1/1024 s on the wire |
+| cadence event time, field `0x07` | `0x37` duration, ms, exp -3 | **accumulating**, 1/1024 s on the wire |
+
+Field id `0x02` is unused. The naming table keys suffixes on (type, id), and
+(`0x37`, `0x02`) is already "Beat Time" for heart rate, so a second duration
+on id 2 would be named wrong.
+
+Cadence uses the existing FREQUENCY type in mHz rather than a new rpm unit.
+This is an owner decision (2026-12-09). The power adapter's reserved cadence
+id could adopt the same choice later. That is a follow-up only, not done here.
+
+The accumulators grow only by intervals the calculator accepted. A rejected or
+re-baselined interval adds nothing, so a counter reset or a gap past the 64 s
+event-time wrap costs one interval, not a wrapped jump in the distance.
+
+Matter has no row for any of these types and drops them silently. The dongle
+has no search rows for these device types, so each one would cost a search
+timeout per sweep. The common-page guard in
+`apps/dongle_thread/src/rx_tap.c` is the prerequisite for adding them. It must
+dispatch on device type before it reads byte 0 (see
+[device-profiles.md](device-profiles.md) §3.3).
+
 ### 3.2 The 1/1024 s trap, stated because it will otherwise be found twice
 
 The vocabulary's scale is **decimal** — `value_SI = raw * 10^exp` — and ANT+
@@ -1203,12 +1236,17 @@ the map has to be able to express it.
 | A RadiANT `0x60` node whose descriptor announces `0x10`, `0x11` or `0x12` | **Free by construction.** The descriptor names the type, the bus carries it, the table maps it. No adapter, no per-profile code |
 | ANT+ Environment `0x19` | **Implemented** — `radiant_profile_env.c` + `radiant_env_adapter.c`, temperature; `device-profiles.md` §3.7 |
 | ANT+ common page 84 | **Implemented** — `radiant_profile_common_decode_84()` + `radiant_common_adapter.c`. `device-profiles.md` §3.4. This is the "any device type" path, and the *widest* of the three |
+| ANT+ Bike Speed and Cadence `0x79`, `0x7A`, `0x7B` | **Implemented** — `radiant_profile_bsc.c` + `radiant_bsc_adapter.c`, cadence, speed and distance; `device-profiles.md` §3.3. No dongle search rows yet (§3.1) |
 
-All three are derived from primary documents. **What they differ in is bench
-exposure.** No ANT+ environmental sensor is on this bench, so the two ANT rows
-are verified against the spec vector, `tools/ant_sim.py` and ztest, and not
-against a real sensor. That is a conformance question rather than an
-architecture one, and "vector-tested" is not "verified".
+The first three are derived from primary documents, and the Bike Speed and
+Cadence layouts from the reference design, which is a fact source under
+[ADR 0002](decisions.md#adr-0002). **What they differ in is bench
+exposure.** No ANT+ environmental sensor is on this bench, so the Environment
+and common-page rows are verified against the spec vector, `tools/ant_sim.py`
+and ztest, and not against a real sensor. That is a conformance question rather
+than an architecture one, and "vector-tested" is not "verified". The Bike Speed
+and Cadence row is verified against ztest, the Python mirror and
+`tools/ant_sim.py` only; no real sensor has been on air with it.
 
 #### The battery row lands on the source's primary endpoint
 

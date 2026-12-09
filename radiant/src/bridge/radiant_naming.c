@@ -84,6 +84,13 @@ static const struct base_row base_names[] = {
 	{ 0x1Eu, "Running" },
 	{ 0x28u, "Radar" },
 	{ 0x7Cu, "Stride" },
+	/* radiant_bsc_adapter.c. Like "Running", compiled and tested but not
+	 * reachable in the dongle image (no search rows). The speed-only
+	 * sensor is "Wheel" so its speed reads "Wheel 4242 Speed", not
+	 * "Bike Speed 4242 Speed". */
+	{ 0x79u, "Speed Cadence" },
+	{ 0x7Au, "Cadence" },
+	{ 0x7Bu, "Wheel" },
 };
 
 /*
@@ -210,6 +217,15 @@ static const struct suffix_row suffix_names[] = {
 	{ RADIANT_FIELD_ENUM_GENERIC, 0x14u, "Side" },
 	{ RADIANT_FIELD_ENUM_GENERIC, 0x15u, "Status" },
 	{ RADIANT_FIELD_ENUM_GENERIC, 0x16u, "Error" },
+
+	/* radiant_bsc_adapter.c (0x79/0x7A/0x7B). Cadence is id 0, the bare
+	 * name. Id 0x02 is skipped because (DURATION, 0x02) is "Beat Time". */
+	{ RADIANT_FIELD_REVOLUTIONS, 0x01u, "Crank Revs" },
+	{ RADIANT_FIELD_SPEED, 0x03u, "Speed" },
+	{ RADIANT_FIELD_REVOLUTIONS, 0x04u, "Wheel Revs" },
+	{ RADIANT_FIELD_DISTANCE, 0x05u, "Distance" },
+	{ RADIANT_FIELD_DURATION, 0x06u, "Wheel Time" },
+	{ RADIANT_FIELD_DURATION, 0x07u, "Crank Time" },
 };
 
 static const char *base_for(uint8_t devtype, uint8_t subtype, size_t *cap)

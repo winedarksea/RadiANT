@@ -261,6 +261,9 @@ target_sources(app PRIVATE
   # implementations are not.
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_fec_tx.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_sdm.c"
+  # Bike Speed and Cadence (0x79/0x7A/0x7B): pure receive-side codec and
+  # calculator, no radiant header. Suite: src/test_profile_bsc.c.
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_bsc.c"
   # Light Electric Vehicle (0x14): page codecs plus a master, no suite yet.
   # Listed so the file is compiled at all - the suites are globbed and the
   # implementations are not.
@@ -309,6 +312,7 @@ target_sources(app PRIVATE
 target_sources(app PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/bridge/radiant_bridge.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/bridge/radiant_hr_adapter.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/bridge/radiant_bsc_adapter.c"
   # The running-dynamics adapter. It includes include/radiant/radiant_profile_rd.h for the
   # two page decoders rather than re-deriving the bit splits, which is why the
   # src/profiles include directory above is not optional for this file.

@@ -49,7 +49,7 @@ BSC_SPEED_DEVICE_TYPE = 0x7B
 BSC_CADENCE_DEVICE_TYPE = 0x7A
 BSC_COMBINED_DEVICE_TYPE = 0x79
 BSC_SPEED_PERIOD = 0x1FB6      # 8118, ~4.04 Hz
-BSC_CADENCE_PERIOD = 0x1FA6    # 8102, ~4.05 Hz
+BSC_CADENCE_PERIOD = 0x1FA6    # 8102, ~4.04 Hz
 BSC_COMBINED_PERIOD = 0x1F96   # 8086, ~4.05 Hz
 
 # Common pages. The profiles require both at least once per 65 messages, so a
@@ -303,6 +303,72 @@ def speed_mps_from(delta_revs: int, delta_event_time: int,
     if delta_event_time == 0:
         raise ZeroDivisionError("no elapsed event time")
     return delta_revs * wheel_circ_m * 1024.0 / delta_event_time
+
+
+# ---------------------------------------------------------------------------
+# Bike speed (device type 0x7B) and bike cadence (0x7A), standalone pages
+#
+# The two device types share one layout. Bytes [4..7] are the event time and
+# cumulative revolutions on every page. Byte 0 is the 7-bit page number plus a
+# toggle in bit 7 that flips every 4 messages. Pages 1-3 are background pages,
+# which a transmitter sends every 65th message.
+# ---------------------------------------------------------------------------
+
+
+def _bsc_byte0(page: int, toggle: int) -> int:
+    return ((toggle & 1) << 7) | page
+
+
+def encode_bsc_page0(toggle: int, event_time: int, revs: int) -> bytes:
+    """Default page 0. Bytes [1..3] are reserved and encode as 0xFF."""
+    return (bytes([_bsc_byte0(0, toggle), 0xFF, 0xFF, 0xFF])
+            + _le16(event_time) + _le16(revs))
+
+
+def encode_bsc_page1(toggle: int, operating_s: int,
+                     event_time: int, revs: int) -> bytes:
+    """Background page 1: cumulative operating time, u24 in 2 s units."""
+    return (bytes([_bsc_byte0(1, toggle)])
+            + (operating_s // 2).to_bytes(3, "little")
+            + _le16(event_time) + _le16(revs))
+
+
+def encode_bsc_page2(toggle: int, manufacturer_id: int, serial_hi: int,
+                     event_time: int, revs: int) -> bytes:
+    """Background page 2: manufacturer ID and serial number upper 16 bits."""
+    return (bytes([_bsc_byte0(2, toggle), manufacturer_id])
+            + _le16(serial_hi) + _le16(event_time) + _le16(revs))
+
+
+def encode_bsc_page3(toggle: int, hw_version: int, sw_version: int,
+                     model_number: int, event_time: int, revs: int) -> bytes:
+    """Background page 3: hardware, software and model numbers."""
+    return (bytes([_bsc_byte0(3, toggle), hw_version, sw_version,
+                   model_number])
+            + _le16(event_time) + _le16(revs))
+
+
+def decode_bsc_standalone(payload: bytes) -> dict:
+    """A 0x7B or 0x7A page. Pages 4 and up are unknown, not guessed at."""
+    page = payload[0] & 0x7F
+    if page > 3:
+        return {"page": page, "raw": payload}
+    result = {
+        "toggle": payload[0] >> 7,
+        "page": page,
+        "event_time": _rd_le16(payload, 4),
+        "revs": _rd_le16(payload, 6),
+    }
+    if page == 1:
+        result["operating_s"] = int.from_bytes(payload[1:4], "little") * 2
+    elif page == 2:
+        result["manufacturer_id"] = payload[1]
+        result["serial_hi"] = _rd_le16(payload, 2)
+    elif page == 3:
+        result["hw_version"] = payload[1]
+        result["sw_version"] = payload[2]
+        result["model_number"] = payload[3]
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -4838,6 +4904,11 @@ def decode(payload: bytes, device_type: int) -> dict:
         result = decode_bsc_combined(payload)
         result["page"] = None
         return result
+
+    # Dispatched on device type before payload[0] is looked at, as for the
+    # combined page: the page-number space belongs to the device type.
+    if device_type in (BSC_SPEED_DEVICE_TYPE, BSC_CADENCE_DEVICE_TYPE):
+        return decode_bsc_standalone(payload)
 
     # Compat pages are decoded only on a device type this project actually puts
     # them on: the same numbers mean something else elsewhere (0x70 is inside
