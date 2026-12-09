@@ -35,6 +35,10 @@ Dynastream. See [Licensing and identity](#licensing-and-identity).
 ### Why?
 This firmware runs on a newer radio chip than a retail ANT stick and defaults to a higher transmit power than the ANT USB-m's chip can reach. In one bench against a Garmin ANT USB-m it shows lower loss with four sensors on air at once and a shorter USB round trip. With one sensor, loss is equal in one round; in the other, a receive defect that has since been fixed made RadiANT lose more. Receive sensitivity is not measured.
 
+![Packet loss against the number of sensors tracked at once: with 4 sensors the Garmin ANT USB-m loses 3.4 % and the RadiANT sticks 0.7 %; with 8, the Garmin loses 11 % and RadiANT 4.0–4.2 %; the Garmin cannot track 16](archive/benchmarks/2026-12-06-garmin-compare/charts/loss_vs_count.svg)
+
+*From the 2026-12-06 bench ([results](archive/benchmarks/2026-12-06-garmin-compare/README.md)): an nRF52840 Dongle and a Pro Micro running RadiANT listened in the same windows as a Garmin ANT USB-m, one placement. With one sensor every receiver is equal. The 8-sensor figures include frames the transmitter skipped (a defect since fixed), which every receiver lost alike: the gap between them stands, but the absolute losses are inflated.*
+
 - **Newer chip:** the ANT USB2 stick uses an nRF24AP2 and the ANT USB-m an nRF51422, both older Nordic ANT chips. This firmware's release images run on the nRF52840, and it also builds for the nRF54L15 DK. It is built on the Zephyr RTOS and its USB stack.
 - **Transmit power:** the dongle on the RadiANT backend defaults to the part's maximum, +8 dBm on the nRF52840 and nRF54L15, against the +4 dBm ceiling of the nRF51422 in the stick it stands in for ([`CONFIG_ANT_DONGLE_TX_POWER_BOOST`](apps/dongle/Kconfig)). That matters in the host-to-sensor direction: trainer control in ERG mode, and acknowledged data. Zwift sends one transmit-power request, but the `SYSTEM_RESET` straight after it wipes the request, so Zwift gets the maximum. An app that sets a lower level after its reset, including the standard 0 dBm, gets what it asked for.
 
