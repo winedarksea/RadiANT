@@ -4,7 +4,8 @@
 # (one snapshot drives both radios). Sourced from radiant/Kconfig inside
 # `if RADIANT`. Every symbol is opt-in and costs nothing when off.
 #
-# docs: <radiant/radiant_sensor_hr.h>, <radiant/radiant_battery.h>.
+# docs: <radiant/radiant_sensor_hr.h>, <radiant/radiant_battery.h>,
+# <radiant/radiant_sensor_settings.h>.
 
 config RADIANT_SENSOR_HR
 	bool "heart-rate publisher: one snapshot for ANT+ 0x78 and BLE HRS (radiant_sensor_hr.h)"
@@ -108,3 +109,48 @@ module-str = radiant battery state
 source "subsys/logging/Kconfig.template.log_config"
 
 endif # RADIANT_BATTERY
+
+menuconfig RADIANT_SENSOR_SETTINGS
+	bool "persisted, rate-limited sensor settings over Zephyr settings (radiant_sensor_settings.h)"
+	depends on SETTINGS
+	help
+	  A few small values a sensor keeps across a power cycle (crank
+	  length, sensor location, cumulative counts, a calibration offset)
+	  under "rsens/<key>" in Zephyr settings - the backend the bonds
+	  already use. A set change is written soon; a running value only on
+	  a disconnect or with the next set change, never per event. See
+	  <radiant/radiant_sensor_settings.h>.
+
+if RADIANT_SENSOR_SETTINGS
+
+config RADIANT_SENSOR_SETTINGS_MAX_ENTRIES
+	int "number of keys"
+	range 1 32
+	default 8
+
+config RADIANT_SENSOR_SETTINGS_SET_GUARD_MS
+	int "least gap between writes for a set change, ms"
+	range 0 600000
+	default 1000
+	help
+	  A burst of set changes (a phone rewriting the sensor location)
+	  costs one flash write per this period, not one per write.
+
+config RADIANT_SENSOR_SETTINGS_FLUSH_MIN_S
+	int "least gap between writes for running values, seconds"
+	range 0 86400
+	default 60
+	help
+	  A disconnect writes the running values (counts) at most this
+	  often; one inside the period is deferred to its end, not dropped.
+
+config RADIANT_SENSOR_SETTINGS_FLUSH_ON_DISCONNECT
+	bool "write running values when a Bluetooth link drops"
+	depends on BT_CONN
+	default y
+
+module = RADIANT_SENSOR_SETTINGS
+module-str = radiant sensor settings
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # RADIANT_SENSOR_SETTINGS

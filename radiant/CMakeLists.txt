@@ -393,7 +393,7 @@ if(CONFIG_RADIANT_BLE)
     src/ble/radiant_ble_ftms.c
   )
   # The Heart Rate Service. radiant_ble_hrs_encode.c is kernel-free and is
-  # also compiled, unmodified, by apps/hrm_ble/tests/publish on native_sim.
+  # also compiled, unmodified, by radiant/tests/sensor on native_sim.
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_HRS
     src/ble/radiant_ble_hrs_encode.c
     src/ble/radiant_ble_hrs.c
@@ -402,12 +402,17 @@ endif()
 
 # ── Sensor plumbing (src/sensor/Kconfig) ──────────────────────────────────
 #
-# The publishers are kernel-free and also compiled, unmodified, by
-# radiant/tests/sensor on native_sim.
+# The publisher and the pure halves (radiant_battery_map.c,
+# radiant_sensor_settings_core.c) are kernel-free and also compiled,
+# unmodified, by radiant/tests/sensor on native_sim.
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SENSOR_HR src/sensor/radiant_sensor_hr.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_BATTERY
   src/sensor/radiant_battery_map.c
   src/sensor/radiant_battery.c
+)
+zephyr_library_sources_ifdef(CONFIG_RADIANT_SENSOR_SETTINGS
+  src/sensor/radiant_sensor_settings_core.c
+  src/sensor/radiant_sensor_settings.c
 )
 
 # X25519, under its own symbol and in src/ext/ because it is a standard
