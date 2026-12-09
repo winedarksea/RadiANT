@@ -8545,7 +8545,7 @@ ZTEST(api, test_the_master_repeats_the_last_burst_packet_it_sent)
 
 /* 1.7: the capabilities form of 0x78 advertises no frequency hopping,
  * because nothing in RadiANT hops. */
-ZTEST(api, test_advanced_burst_capabilities_advertise_no_frequency_hopping)
+ZTEST(api, test_advanced_burst_capabilities_advertise_8_bytes_and_no_frequency_hopping)
 {
 	uint8_t cfg[RADIANT_WIRE_MESG_CONFIG_ADV_BURST_REQ_CAPABILITIES_SIZE];
 
@@ -8558,6 +8558,53 @@ ZTEST(api, test_advanced_burst_capabilities_advertise_no_frequency_hopping)
 		      "frequency hopping is advertised (modes 0x%02x)", cfg[1]);
 
 	api_assert_no_viol();
+}
+
+/*
+ * With advanced burst enabled, host blocks of 16 and 24 bytes are accepted and
+ * fragmented into 8-byte packets on air (the capabilities form advertises
+ * 8 bytes, so the radio sends what it reports). Before enabling, the same
+ * sizes are refused (test_burst_tx_refuses_what_it_cannot_send).
+ */
+ZTEST(api, test_advanced_burst_accepts_16_and_24_byte_blocks_once_enabled)
+{
+	/* [enable, size code 0x03 (24 bytes), required, 0, 0, optional, 0, 0]:
+	 * the layout ant_features.py configures, without its filler byte. */
+	static const uint8_t enable_24[8] = { 0x01u, 0x03u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u };
+	uint8_t blk[24] = { 0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u, 0x07u, 0x08u };
+	const uint8_t seg = RADIANT_ANT_BURST_SEGMENT_START | RADIANT_ANT_BURST_SEGMENT_END;
+
+	open_channel((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_MASTER);
+	(void)run_one_quiet_period();
+	(void)run_one_quiet_period();
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_adv_burst_config_set(enable_24, (uint8_t)sizeof(enable_24)),
+		      "advanced burst would not enable");
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_burst_tx(CH, 16u, blk, seg),
+		      "a 16-byte block was refused with advanced burst enabled");
+	fake_radio_advance(PERIOD_US + RADIANT_TRANSFER_REPLY_US +
+			   RADIANT_TRANSFER_ACK_GUARD_US + 1000u);
+	drain();
+	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED),
+		      "the unanswered 16-byte burst did not end in exactly one TX_FAILED");
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_burst_tx(CH, 24u, blk, seg),
+		      "a 24-byte block was refused with advanced burst enabled");
+	fake_radio_advance(PERIOD_US + RADIANT_TRANSFER_REPLY_US +
+			   RADIANT_TRANSFER_ACK_GUARD_US + 1000u);
+	drain();
+	zassert_equal(2u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED),
+		      "the unanswered 24-byte burst did not end in its own TX_FAILED");
+
+	/* Sizes outside 8/16/24 stay refused whether or not burst is enabled. */
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_INVALID_MESSAGE,
+		      radiant_ant_burst_tx(CH, 9u, blk, seg));
+
+	end_of_test();
 }
 
 /*

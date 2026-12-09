@@ -1561,11 +1561,13 @@ case. What decided the three that are implemented is that a host *could* reach
 them and the stack can do them — advanced burst in particular, because ANT-FS
 file transfers use it, and because `MESG_ADV_BURST_DATA_ID` was already accepted
 while the message that switches advanced burst on was not, which is a dongle
-that takes 24-byte blocks and can never send one. Packets on air are 8 bytes,
-and the capabilities form of 0x78 advertises 8 bytes as the maximum packet
-size to match (ANT Message Protocol and Usage Rev 5.1, local copy, hash
-unverified, sec 9.5.7.7 and p.83). Larger configured blocks are still accepted
-and fragmented.
+that takes 24-byte host blocks and can never send one. The capabilities form of
+0x78 reports 8 bytes as the maximum packet size. On the core and stub backends
+packets on air are 8 bytes, and host blocks of 16 or 24 bytes are still
+accepted and fragmented; the sdk-ant backend passes the SoftDevice's reply
+through. ANT Message Protocol and Usage Rev 5.1 (local copy, hash unverified):
+sec 9.5.7.7 p.123 defines the capability maximum as a size the device can send
+or receive; sec 9.5.2.27 pp.82-83 allows a smaller maximum.
 
 Encryption is the case that needed a switch. `ant_crypto_channel_enable()` and
 friends exist in sdk-ant, so the three writes are perfectly implementable — and

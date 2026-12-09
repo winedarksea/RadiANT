@@ -436,7 +436,7 @@ constant.
 | `0x6F` | `RADIANT_WIRE_MESG_STARTUP_MESG_ID` | d2h | 1 | yes | - | [reason]. Sent once after the stack has reset. A host that does not see this concludes the dongle is dead. | bridge, tools |
 | `0x70` | `RADIANT_WIRE_MESG_AUTO_FREQ_CONFIG_ID` | h2d | 4 | yes | `MESG_RESPONSE_EVENT_ID` | [channel, freq0, freq1, freq2]. Frequency-agility hop table. | bridge |
 | `0x71` | `RADIANT_WIRE_MESG_PROX_SEARCH_CONFIG_ID` | h2d | 2..3 | yes | `MESG_RESPONSE_EVENT_ID` | [channel, threshold, (custom threshold)]. Proximity search: only acquire something close by. threshold 0 is off, 1..10 are bins, 1 the closest (bin n accepts a frame at or above -44 - 4 (n - 1) dBm on radiant, Nordic's approximate nRF51 figures; the Message Protocol publishes no table); 11 and up are refused except 0x80. One-shot: an acquisition clears it, a search timeout keeps it. The Message Protocol defines two bytes; the optional third is Nordic's custom threshold, used only when threshold is 0x80 (a positive magnitude, 60 = -60 dBm, inferred) and ignored otherwise. | bridge, rev5.1 sec 9.5.2.22 + sec 6.4 |
-| `0x72` | `RADIANT_WIRE_MESG_ADV_BURST_DATA_ID` | both | 9..25 | yes | - | Same header byte as MESG_BURST_DATA, but 8, 16 or 24 data bytes. Accepting this while never bridging 0x78 gives a dongle that takes 24-byte packets and can never send one. | bridge, readme |
+| `0x72` | `RADIANT_WIRE_MESG_ADV_BURST_DATA_ID` | both | 9..25 | yes | - | Same header byte as MESG_BURST_DATA, but 8, 16 or 24 data bytes. Accepting this while never bridging 0x78 gives a dongle that takes 24-byte host blocks and can never send one. | bridge, readme |
 | `0x74` | `RADIANT_WIRE_MESG_EVENT_BUFFERING_CONFIG_ID` | h2d | 6 | no | - | Not bridged - sdk-ant exposes no API for it - and correspondingly NOT advertised in the capabilities reply. The one advanced-options-3 bit that is honestly zero. | tools, readme |
 | `0x75` | `RADIANT_WIRE_MESG_SET_SEARCH_CH_PRIORITY_ID` | both | 2 | yes | - | [channel, priority]. | bridge, rev5.1 sec 9.5 + verify:sdk-ant-shim |
 | `0x76` | `RADIANT_WIRE_MESG_SET_128BIT_NETWORK_KEY_ID` | h2d | 17 | no | - | [network number, key[16]]. Not bridged, and listed because it carries a key: the host trace, the parser-buffer wipe and the Zwift shim's log mask everything after the network number. Rev 5.1 sec 9.5.2.25 (ANT_Set128BitNetworkKey). | rev5.1 sec 9.5.2.25 |
@@ -655,9 +655,9 @@ Fields of MESG_CONFIG_ADV_BURST.
 |---|---|---|---|
 | `RADIANT_WIRE_ADV_BURST_MODE_DISABLE` | `0x00` | Enable byte: off. The shipping default. | tools (ant_features) |
 | `RADIANT_WIRE_ADV_BURST_MODE_ENABLE` | `0x01` | Enable byte: on. | tools (ant_features) |
-| `RADIANT_WIRE_ADV_BURST_MODES_SIZE_8_BYTES` | `0x01` | RF payload size code: 8 bytes. The maximum packet size the capabilities form reports, and the size of every packet radiant sends on air. Rev 5.1 (local copy, hash unverified) sec 9.5.2.27 p.82 and sec 9.5.7.7 p.123 define the codes; p.83 allows a device with limited buffering to report a smaller maximum. | inferred + verify:sdk-ant-shim |
-| `RADIANT_WIRE_ADV_BURST_MODES_SIZE_16_BYTES` | `0x02` | RF payload size code: 16 bytes. Accepted by config set and fragmented into 8-byte packets on air; not advertised. | inferred + verify:sdk-ant-shim |
-| `RADIANT_WIRE_ADV_BURST_MODES_SIZE_24_BYTES` | `0x03` | RF payload size code: 24 bytes. Accepted by config set (ant_features.py configures it) and fragmented into 8-byte packets on air; not advertised. | stub, tools |
+| `RADIANT_WIRE_ADV_BURST_MODES_SIZE_8_BYTES` | `0x01` | RF payload size code: 8 bytes. The capabilities form reports this as the maximum packet size, and the core and stub backends send every packet on air at this size. ANT Message Protocol and Usage Rev 5.1 (local copy, hash unverified): sec 9.5.7.7 p.123 defines the capability maximum as a size the device can send or receive; sec 9.5.2.27 pp.82-83 lets a device with limited buffering set a smaller maximum packet size. | inferred + verify:sdk-ant-shim |
+| `RADIANT_WIRE_ADV_BURST_MODES_SIZE_16_BYTES` | `0x02` | RF payload size code: 16 bytes. Accepted by config set as a host block; the core and stub backends fragment it into 8-byte packets on air. Not advertised. | inferred + verify:sdk-ant-shim |
+| `RADIANT_WIRE_ADV_BURST_MODES_SIZE_24_BYTES` | `0x03` | RF payload size code: 24 bytes. Accepted by config set as a host block (ant_features.py configures it); the core and stub backends fragment it into 8-byte packets on air. Not advertised. | stub, tools |
 | `RADIANT_WIRE_ADV_BURST_MODES_FREQ_HOP` | `0x01` | Optional-modes bit: frequency hopping. | stub, tools |
 
 ## Selective data update
@@ -788,7 +788,7 @@ Not a bitfield: the value is 0.
 
 | Bit | Mask | Name | Set? | Meaning |
 |---|---|---|---|---|
-| 0 | `0x01` | `RADIANT_WIRE_CAPABILITIES_ADVANCED_BURST_ENABLED` | **yes** | MESG_CONFIG_ADV_BURST (0x78). The capabilities form of 0x78 reports 8 bytes as the maximum packet size, and packets on air are 8 bytes. Larger configured blocks (16/24) are accepted and fragmented. Rev 5.1 (local copy, hash unverified) sec 9.5.7.7 and p.83. |
+| 0 | `0x01` | `RADIANT_WIRE_CAPABILITIES_ADVANCED_BURST_ENABLED` | **yes** | MESG_CONFIG_ADV_BURST (0x78). The capabilities form of 0x78 reports 8 bytes as the maximum packet size. On the core and stub backends, packets on air are 8 bytes; host blocks (16/24) are accepted and fragmented. sdk-ant passes the SoftDevice's reply through. ANT Message Protocol and Usage Rev 5.1 (local copy, hash unverified): sec 9.5.7.7 p.123, sec 9.5.2.27 pp.82-83. |
 | 1 | `0x02` | `RADIANT_WIRE_CAPABILITIES_EVENT_BUFFERING_ENABLED` | no | MESG_EVENT_BUFFERING_CONFIG (0x74). The one bit this firmware honestly reports as zero, because sdk-ant has no API for it. |
 | 2 | `0x04` | `RADIANT_WIRE_CAPABILITIES_EVENT_FILTERING_ENABLED` | **yes** | MESG_EVENT_FILTER_CONFIG (0x79). RadiANT honours it. |
 | 3 | `0x08` | `RADIANT_WIRE_CAPABILITIES_HIGH_DUTY_SEARCH_ENABLED` | **yes** | MESG_HIGH_DUTY_SEARCH_MODE (0x77). Advertised and not bridged, on purpose - see the README. |

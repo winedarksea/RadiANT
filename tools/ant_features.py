@@ -61,6 +61,7 @@ from ant_wire import (  # noqa: E402,F401
     ADV_BURST_MODE_DISABLE,
     ADV_BURST_MODE_ENABLE,
     ADV_BURST_MODES_FREQ_HOP,
+    ADV_BURST_MODES_SIZE_8_BYTES,
     ADV_BURST_MODES_SIZE_24_BYTES,
     BURST_HEADER_CHANNEL_MASK,
     BURST_HEADER_LAST,
@@ -360,6 +361,15 @@ def check_adv_burst(dev, reader) -> list[str]:
         return ["advanced burst: capabilities unreadable"]
     print(f"  OK: supported = {caps.hex()} "
           f"(max packet size code {caps[0]}, modes 0x{caps[1]:02X})")
+    # The core and stub backends send 8-byte packets on air and advertise that
+    # (ANT Message Protocol and Usage Rev 5.1, local copy, hash unverified:
+    # sec 9.5.7.7 p.123, sec 9.5.2.27 pp.82-83). Anything else is a regression.
+    if caps[0] != ADV_BURST_MODES_SIZE_8_BYTES:
+        print(f"  FAIL: capabilities report packet size code {caps[0]}; "
+              f"expected {ADV_BURST_MODES_SIZE_8_BYTES} (8-byte packets on air)")
+        problems.append("advanced burst: capabilities advertise a packet size other than 8 bytes")
+    else:
+        print("  OK: capabilities advertise 8-byte packets")
 
     wanted = bytes([ADV_BURST_MODE_ENABLE, ADV_BURST_MODES_SIZE_24_BYTES,
                     0x00, 0, 0, ADV_BURST_MODES_FREQ_HOP, 0, 0])
@@ -367,7 +377,8 @@ def check_adv_burst(dev, reader) -> list[str]:
     if code != RESPONSE_NO_ERROR:
         print(f"  FAIL: configuration refused, code {code}")
         return ["advanced burst: set refused"]
-    print("  OK: 24-byte packets enabled, frequency hopping optional")
+    print("  OK: 24-byte blocks accepted (fragmented into 8-byte packets on air), "
+          "frequency hopping optional")
 
     got = request(dev, reader, 1, MESG_CONFIG_ADV_BURST_ID)
     if isinstance(got, (int, type(None))):
