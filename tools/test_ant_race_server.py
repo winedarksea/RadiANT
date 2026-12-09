@@ -3867,6 +3867,7 @@ class TestFixRound7bR148Clarified(Base):
         w.run(1600)
         self.assertGreater(w.now, hold)
         self.assertIn("device-hold bound", r.ended or "")
+        w.finish_feeds()       # an open feed alone keeps it preliminary
         rc = w.receipt("E1")
         self.assertFalse(rc["calibration"]["sessions"][0]["close_due"])
         self.assertFalse(rc["preliminary"])
@@ -5731,8 +5732,12 @@ class TestFinalReceiptLatch(Base):
         self.assertEqual(fs.stats["samples"], samples)
         self.assertEqual(fs.stats.get("feed_repeated", 0), 0)
         self.assertIs(fs.header, header)
-        self.assertEqual(w.receipt("E1"), rc)
-        self.assertEqual(w.receipt("E1"), rc)
+        # The judge itself, past the latch, holds nothing new: only the
+        # drop counter moved.
+        fresh = judged(w, "E1")
+        self.assertEqual(fresh["feed_counts"]["after_close"], 2)
+        fresh["feed_counts"] = rc["feed_counts"]
+        self.assertEqual(fresh, rc)
 
     def test_close_before_final_is_counted_in_the_final_receipt(self):
         """A record dropped after close and before the first final receipt
@@ -5745,23 +5750,32 @@ class TestFinalReceiptLatch(Base):
         self.assertEqual(rc["feed_counts"]["after_close"], 1)
         self.assertEqual(st.feed.closed_at, w.now)
 
-    def test_open_feed_after_final_drops_a_late_sample(self):
-        """The feed is still open; a sample that would fill time after the
-        receipt went final is dropped (`after_final`) and the receipt is
-        unchanged."""
+    def test_an_open_feed_keeps_the_receipt_preliminary(self):
+        """Review finding 4 (main session ruling): while the scored feed
+        is open the receipt stays preliminary and latches nothing, so a
+        late in-race sample is still taken; after close_feed() the receipt
+        goes final and a sample is dropped."""
         w, _pki, _dev, _ctx = self.final_ride(feeds=False)
         st = w.entrant("E1")
         fs = st.feed
         self.assertFalse(fs.closed)
         rc = w.receipt("E1")
-        self.assertFalse(rc["preliminary"])                 # precondition
-        self.assertIsNotNone(st.final_at)
-        samples = list(fs.samples)
+        self.assertTrue(rc["preliminary"])
+        self.assertIsNone(st.final_at)
+        n = fs.stats["samples"]
         w.server.feed_record(st.cfg.feed.name,
                              self.late_sample(fs, 400 * srv.US), w.now)
-        self.assertEqual(fs.stats["after_final"], 1)
-        self.assertEqual(fs.samples, samples)
-        self.assertEqual(w.receipt("E1"), rc)
+        self.assertEqual(fs.stats["samples"], n + 1)
+        self.assertEqual(fs.stats.get("after_final", 0), 0)
+        self.assertTrue(w.receipt("E1")["preliminary"])
+        w.server.close_feed(st.cfg.feed.name)
+        rc = w.receipt("E1")
+        self.assertFalse(rc["preliminary"])
+        self.assertIsNotNone(st.final_at)
+        w.server.feed_record(st.cfg.feed.name,
+                             self.late_sample(fs, 420 * srv.US), w.now)
+        self.assertEqual(fs.stats["after_close"], 1)
+        self.assertEqual(fs.stats["samples"], n + 1)
         self.assertEqual(w.receipt("E1"), rc)
 
     def test_an_open_feed_still_completes_a_preliminary_receipt(self):
@@ -5779,23 +5793,19 @@ class TestFinalReceiptLatch(Base):
         rc = w.receipt("E1")
         self.assertFalse(rc["preliminary"])
         self.assertTrue(rc["eligibility"]["eligible"])
-        self.assertEqual(st.feed.stats.get("after_final", 0), 0)
         self.assertEqual(st.feed.stats.get("after_close", 0), 0)
 
     def test_a_receipt_before_the_race_ends_latches_nothing(self):
-        """With no gun and no end nothing is pending, so the receipt is not
-        preliminary, but the race has not ended: it latches nothing and
-        the feed is still taken."""
+        """With no gun and no end, and the feed closed, nothing is pending,
+        so the receipt is not preliminary; but the race has not ended, so
+        it is not final and latches nothing."""
         w = sim.World([sim.RiderSpec("E1")], seed=1)
         w.run(35)
         st = w.entrant("E1")
+        w.server.close_feed(st.cfg.feed.name)
         self.assertFalse(w.receipt("E1")["preliminary"])    # precondition
         self.assertIsNone(st.final_at)
         self.assertIsNone(st.final_receipt)
-        before = st.feed.stats["samples"]
-        w.run(30)
-        self.assertGreater(st.feed.stats["samples"], before)
-        self.assertEqual(st.feed.stats.get("after_final", 0), 0)
 
     def test_a_revocation_learned_after_final_is_noted_not_applied(self):
         w, pki, dev, ctx = self.final_ride()
@@ -5809,10 +5819,13 @@ class TestFinalReceiptLatch(Base):
             now=sim.UNIX_AT_ZERO)
         self.assertTrue(out[0].accepted, out)
         # Unlatched, the same server state is now revoked.
-        fresh = srv._Judge(w.server, st, w.now).receipt()
+        fresh = judged(w, "E1")
         self.assertIn(srv.V_REVOKED, fresh["eligibility"]["chain"])
         self.assertEqual(w.receipt("E1"), rc)
         self.assertEqual(w.receipt("E1"), rc)
+        # Every final time agrees, the race end itself included.
+        self.assertGreater(st.final_at, st.final_end)       # precondition
+        self.assertEqual(w.server.receipt("E1", st.final_end), rc)
         notes = [n for n in st.notes if n[1] == "revocation learned after "
                  "final receipt; not applied (R157)"]
         self.assertEqual(len(notes), 1)
@@ -5820,20 +5833,31 @@ class TestFinalReceiptLatch(Base):
         w.receipt("E1")["eligibility"]["eligible"] = False
         self.assertEqual(w.receipt("E1"), rc)
 
-    def test_a_receipt_before_final_at_is_still_computed(self):
+    def test_a_finish_after_final_is_noted_not_applied(self):
+        w, _pki, _dev, _ctx = self.final_ride()
+        st = w.entrant("E1")
+        rc = w.receipt("E1")
+        finished = st.finished
+        w.server.finish("E1", finished - 100 * srv.US, w.now)
+        self.assertEqual(st.finished, finished)
+        self.assertTrue(any(n[1] == "finish not applied: the receipt is "
+                            "final (R157)" for n in st.notes))
+        self.assertEqual(w.receipt("E1"), rc)
+
+    def test_a_receipt_before_the_race_end_is_still_computed(self):
         from unittest import mock
         w, _pki, _dev, _ctx = self.final_ride()
         st = w.entrant("E1")
         w.receipt("E1")
         real = srv._Judge.receipt
         with mock.patch.object(srv._Judge, "receipt", autospec=True,
-                               side_effect=real) as judged:
+                               side_effect=real) as calls:
             w.receipt("E1")
             w.server.receipt("E1", w.now + 3600 * srv.US)
-            self.assertEqual(judged.call_count, 0)
-            w.server.receipt("E1", st.final_at - 1)
-            self.assertEqual(judged.call_count, 1)
-
+            w.server.receipt("E1", st.final_end)
+            self.assertEqual(calls.call_count, 0)
+            w.server.receipt("E1", st.final_end - 1)
+            self.assertEqual(calls.call_count, 1)
 
 if __name__ == "__main__":
     unittest.main()

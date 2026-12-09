@@ -812,6 +812,7 @@ class EntrantState:
         # served from then on; the trust state (revocations) each was last
         # served under, so a later revocation is noted once.
         self.final_receipt = None
+        self.final_end = None                 # the race end it latched at
         self.final_trust = None
         self.final_wkg = {}
         # R185: digest -> [opening object, first arrival, the opens in
@@ -1264,7 +1265,12 @@ class RaceServer:
         line): the close is sent at once."""
         self._clock(now)
         st = self.entrants[eid]
-        st.finished = crossing_us
+        if st.final_receipt is not None:
+            # R157: the race span of a final receipt never moves.
+            st.note(now, "finish not applied: the receipt is final (R157)",
+                    crossing_us)
+        else:
+            st.finished = crossing_us
         self.close_entrant(eid, now, crossing_us)
 
     def close_entrant(self, eid: str, now: int, crossing=None) -> None:
@@ -1497,8 +1503,9 @@ class RaceServer:
         race = self.receipt(eid, at)
         held = st.final_wkg.get((kind, index))
         if held is not None and at >= held[0]:
-            # R157: the first final W/kg receipt is served from then on; a
-            # revocation learned after it is noted, not applied.
+            # R157: the first final W/kg receipt is served for every time at
+            # or after the race end it latched at (held[0]); a revocation
+            # learned after it is noted, not applied.
             trust_held = [held[2]]
             _trust_changed_note(self, st, trust_held, self.now,
                                 "revocation learned after final W/kg "
@@ -1507,6 +1514,7 @@ class RaceServer:
             return copy.deepcopy(held[1])
         scale = self.scales.get(eid)
         weigh_in = None if scale is None else scale.accepted
+        # `issued_at_us` is the weigh-in's time: its request (_on_weigh_in).
         if weigh_in is not None and weigh_in.issued_at_us > at:
             weigh_in = None
         scale_chain = None
@@ -1529,10 +1537,11 @@ class RaceServer:
             result["weigh_in_reasons"] = list(latest.reasons)
         # Final as the race receipt is (_receipt): not preliminary, for a
         # time at or after the entrant's race end and not after the clock.
+        # A latch is never replaced (held is None here only if none).
         end = st.finished or self.race.end_us
-        if not race["preliminary"] and at <= self.now and \
+        if held is None and not race["preliminary"] and at <= self.now and \
                 end is not None and at >= end:
-            st.final_wkg[(kind, index)] = [at, copy.deepcopy(result),
+            st.final_wkg[(kind, index)] = [end, copy.deepcopy(result),
                                            _trust_state(self)]
         return result
 
@@ -1540,12 +1549,12 @@ class RaceServer:
         """The scale's chain rechecked with every revocation the server
         holds now, at the time of the weigh-in (12.2.9, as revoked_after
         does for the power device): a revocation learned after intake but
-        effective by the weigh-in withdraws the reading."""
-        cert = weigh_in.cert_bytes
-        if cert is None:
-            cert = scale.cert_bytes
+        effective by the weigh-in withdraws the reading. The weigh-in's
+        time is its request's (`issued_at_us`). Every accepted (verified)
+        reading carries its certificate."""
         return self.trust.check_chain(
-            cert, max(0, self.race.unix_s(weigh_in.issued_at_us)),
+            weigh_in.cert_bytes,
+            max(0, self.race.unix_s(weigh_in.issued_at_us)),
             serving=scale.cfg.channel.channel_id())
 
     def _poll_entrant(self, st: EntrantState, now: int) -> None:
@@ -2202,13 +2211,18 @@ class RaceServer:
         if (req is None or req.purpose != "weigh-in" or
                 req.next_index < len(req.frames)):
             return
+        # The weigh-in's time is its request's, on the server clock: trust
+        # is judged there, at intake and again at adjudication
+        # (_weigh_in_trust), never at the (later) arrival.
         receipt = verify_weigh_in(
             scale.cert_bytes, obj, trust=self.trust, nonce=req.nonce,
             serving=scale.cfg.channel.channel_id(), policy=scale.policy,
-            now_us=now, unix_s=self.race.unix_s(now), replay=self.event.weight_replay)
+            now_us=req.issued, unix_s=self.race.unix_s(req.issued),
+            replay=self.event.weight_replay)
         if not receipt.authenticated:
             scale.completed.clear()
             return
+        receipt = replace(receipt, received_at_us=now)
         scale.latest = receipt
         if receipt.verified:
             age = receipt.signed_age_c64
@@ -2997,14 +3011,11 @@ class RaceServer:
         st = self.entrants[eid]
         fs = st.feed
         inp = fs.input
-        # A closed feed takes nothing more, nor does any feed once the
-        # entrant's receipt went final (R157): a delayed or retried record
-        # can never fill time a final verdict already judged.
+        # A closed feed takes nothing more: a delayed or retried record can
+        # never fill time a final verdict judged (an open feed keeps the
+        # receipt preliminary, so no receipt is final before the close).
         if fs.closed:
             fs.stats["after_close"] += 1
-            return
-        if st.final_at is not None:
-            fs.stats["after_final"] += 1
             return
         if isinstance(rec, pv.Feed):
             if fs.header is not None:
@@ -5042,9 +5053,12 @@ class _Judge:
                         or not chains)
         judged = [w for w in windows + segments + decisive
                   if w["verdict"] != V_PENDING]
-        # R148: preliminary, not final, while a close is still due.
+        # R148: preliminary, not final, while a close is still due; and
+        # while the scored feed input is open (12.4.4: records may still
+        # come, so time it has not scored is not yet unscored for good).
         pending = close_due or any(w["verdict"] == V_PENDING
-                                   for w in rows + eligibility_rows)
+                                   for w in rows + eligibility_rows) or \
+            (feed is not None and not feed.closed)
         finish = self.finish_view(chains)
         # R95, R102, R103, R110, R114: claimed only when every judged
         # window and straddle is verified, at least one window was judged,
@@ -5446,17 +5460,17 @@ def _trust_changed_note(self, st, held: list, at, what: str, detail=None):
 def _receipt(self, eid: str, now: int | None = None) -> dict:
     """The receipt for one entrant (12.2.8): a pure function of what the
     server holds until it goes final. R157: the first one served final
-    (not preliminary, for a time at or after the entrant's race end, its
-    finish or the race's end, and not after the server clock) is latched
-    (`final_at`, `final_receipt`) and served, as a copy, for that time and
-    every later one: no later record, reboot proof, fault or revocation
-    changes it (a revocation learned after it is noted, not applied). A
-    receipt for a time before `final_at` is still computed, as is one
-    served before the race ended (nothing is pending yet, but more of the
-    race is still to come)."""
+    (not preliminary, which needs the scored feed closed, for a time at or
+    after the entrant's race end, its finish or the race's end, and not
+    after the server clock) is latched (`final_at`, `final_end`,
+    `final_receipt`) and served, as a copy, for every time at or after
+    that race end: no later record, finish, reboot proof, fault or
+    revocation changes it (a revocation learned after it is noted, not
+    applied). A receipt for a time before the race end is not final and
+    is still computed."""
     st = self.entrants[eid]
     at = self.now if now is None else now
-    if st.final_receipt is not None and at >= st.final_at:
+    if st.final_receipt is not None and at >= st.final_end:
         held = [st.final_trust]
         _trust_changed_note(self, st, held, self.now,
                             "revocation learned after final receipt; not "
@@ -5470,6 +5484,7 @@ def _receipt(self, eid: str, now: int | None = None) -> dict:
     if not rc["preliminary"] and st.final_at is None and at <= self.now \
             and end is not None and at >= end:
         st.final_at = at
+        st.final_end = end
         st.final_receipt = copy.deepcopy(rc)
         st.final_trust = _trust_state(self)
     return rc

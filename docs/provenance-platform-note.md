@@ -51,14 +51,19 @@ but not every window could be shown to agree". Below the threshold a
 discrepancy is "effort not verified", reported with its joules, standing
 unchanged.
 
-A receipt is `preliminary` while any window is pending or a signed close
-could still arrive. It is final once it is not preliminary, covers a time at or
-after the entrant's race end and is not after the server's clock; the first
-final receipt then never changes (R157), so late feed input and a revocation
-learned later are not applied to it. A receipt served before the race ended is
-not final, even with `preliminary` clear. A signed close arriving later is
-reported "late". A weigh-in is unverified for W/kg when its scale was revoked by
-the weigh-in's time and that is learned before the W/kg receipt is final.
+A receipt is `preliminary` while any window is pending, a signed close
+could still arrive, or the entrant's scored feed input is still open: the
+platform ends the input (`close_feed`) once its scorer has sent everything for
+the ride, and no receipt goes final before that. It is final once it is not
+preliminary, covers a time at or after the entrant's race end and is not after
+the server's clock; the first final receipt is then served for every time at or
+after that race end and never changes (R157), so feed input after the close,
+a later finish and a revocation learned later are not applied to it. A receipt
+served before the race ended is not final, even with `preliminary` clear. A
+signed close arriving later is reported "late". A weigh-in is unverified for
+W/kg when its scale was revoked by the weigh-in's time (its request, not the
+reading's later arrival) and that is learned before the W/kg receipt is
+final.
 
 ## 2. What the platform must supply
 
