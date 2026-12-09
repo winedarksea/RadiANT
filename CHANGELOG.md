@@ -184,6 +184,17 @@ work yet and what has not been verified.
 - **Advanced-burst capabilities report 8-byte packets,** the size the dongle
   sends on air, instead of 24. Host blocks of 16 and 24 bytes are still
   accepted and fragmented.
+- **Treadmill FTMS Reset stops the belt:** on a machine without speed control
+  it now uses the source's stop hook, instead of answering success while the
+  belt runs. A self-paced belt with neither still Resets. A refused incline or
+  speed command no longer changes the stored target, so a later Reset still
+  levels the deck.
+- **USB burst buffers:** a burst's late completion no longer frees the buffer
+  a following burst is sending from, which could corrupt that burst's payload.
+- **Matter endpoint removal:** if writing the endpoint list fails, the stored
+  record is kept, so the next boot no longer reserves a dead slot for good.
+  The record may come back as an unreachable endpoint until the bridge
+  collects it.
 
 ### Security
 
