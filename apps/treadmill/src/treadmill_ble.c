@@ -48,6 +48,7 @@
 #include <bluetooth/services/rscs.h>
 
 #include <radiant/radiant_ble_adv.h>
+#include <radiant/radiant_ble_adv_payload.h>
 #include <radiant/radiant_ble_dis.h>
 #include <radiant/radiant_ble_ftms.h>
 #if defined(CONFIG_RADIANT_CTRL_ARBITER)
@@ -303,13 +304,9 @@ BT_CONN_CB_DEFINE(treadmill_ble_conn_cb) = {
  * clients filter, so omitting it makes the machine invisible to them. */
 static uint8_t ftms_svc_data[RADIANT_BLE_FTMS_SVC_DATA_LEN];
 
-static struct bt_data ad[] = {
-	BT_DATA_BYTES(BT_DATA_FLAGS, (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR)),
-	BT_DATA_BYTES(BT_DATA_UUID16_ALL,
-		      BT_UUID_16_ENCODE(BT_UUID_FMS_VAL),
-		      BT_UUID_16_ENCODE(BT_UUID_RSCS_VAL)),
-	BT_DATA(BT_DATA_SVC_DATA16, ftms_svc_data, sizeof(ftms_svc_data)),
-};
+/* The advertising data (radiant_ble_adv_payload): flags, the FTMS and RSCS
+ * UUIDs, and the FTMS Service Data. */
+static const uint16_t adv_uuids[] = { BT_UUID_FMS_VAL, BT_UUID_RSCS_VAL };
 
 /*
  * THE NAME IS IN THE SCAN RESPONSE, not the advertisement - see trap 7. That
@@ -317,8 +314,8 @@ static struct bt_data ad[] = {
  *
  *   name  1 + 1 + N <= 31   ->   N <= 29
  *
- * The failure mode if it does not fit is the one apps/hrm_ble documents:
- * bt_le_adv_start() returns -EINVAL, main.c's call site is
+ * The failure mode if it does not fit: radiant_ble_adv_payload_init() refuses
+ * it (-E2BIG), main.c's call site is
  * `(void)treadmill_ble_start()`, and the node transmits ANT+ perfectly while
  * never advertising, with the only evidence a log line on a board that may
  * have no console attached. Hence a BUILD_ASSERT.
@@ -326,25 +323,22 @@ static struct bt_data ad[] = {
 #define NAME_SUFFIX_BUDGET \
 	(IS_ENABLED(CONFIG_RADIANT_BLE_NAME_DEVNUM_SUFFIX) ? RADIANT_BLE_NAME_SUFFIX_MAX : 0u)
 
-BUILD_ASSERT(sizeof(CONFIG_BT_DEVICE_NAME) - 1u + NAME_SUFFIX_BUDGET <= 29u,
+BUILD_ASSERT(RADIANT_BLE_ADV_BYTES_NAME(sizeof(CONFIG_BT_DEVICE_NAME) - 1u + NAME_SUFFIX_BUDGET) <=
+	     RADIANT_BLE_ADV_DATA_MAX,
 	     "CONFIG_BT_DEVICE_NAME (plus the 6-character devnum suffix when "
 	     "CONFIG_RADIANT_BLE_NAME_DEVNUM_SUFFIX is on) does not fit the "
 	     "31-byte scan response: the budget is 29 characters (2 + N <= 31). "
-	     "Over it, bt_le_adv_start() returns -EINVAL and the node silently "
-	     "never advertises.");
+	     "Over it, the node never advertises.");
 
 /* And the advertisement's own sum, so that adding an AD structure is a build
  * error rather than a node that stops being discoverable. */
-BUILD_ASSERT((3u + 6u + 7u) <= 31u,
+BUILD_ASSERT(RADIANT_BLE_ADV_BYTES_FLAGS + RADIANT_BLE_ADV_BYTES_UUID16(ARRAY_SIZE(adv_uuids)) +
+		     RADIANT_BLE_ADV_BYTES_SVC_DATA(RADIANT_BLE_FTMS_SVC_DATA_LEN) <=
+	     RADIANT_BLE_ADV_DATA_MAX,
 	     "the advertising payload no longer fits 31 bytes: flags 3 + a "
 	     "two-UUID16 list 6 + the FTMS Service Data element 7 = 16. "
 	     "Anything added here comes out of nothing, because the name is "
 	     "already in the scan response.");
-
-/* The advertised name: CONFIG_BT_DEVICE_NAME, or "<name> <devnum>" once
- * treadmill_ble_start() has written it. */
-static char adv_name[sizeof(CONFIG_BT_DEVICE_NAME) + RADIANT_BLE_NAME_SUFFIX_MAX] =
-	CONFIG_BT_DEVICE_NAME;
 
 #if defined(CONFIG_RADIANT_BLE_NAME_DEVNUM_SUFFIX)
 /* bt_set_name() refuses a name longer than its store with -ENOMEM. */
@@ -353,11 +347,6 @@ BUILD_ASSERT(sizeof(CONFIG_BT_DEVICE_NAME) - 1u + RADIANT_BLE_NAME_SUFFIX_MAX <=
 	     "CONFIG_BT_DEVICE_NAME plus the devnum suffix exceeds "
 	     "CONFIG_BT_DEVICE_NAME_MAX");
 #endif
-
-static struct bt_data sd[] = {
-	BT_DATA(BT_DATA_NAME_COMPLETE, adv_name,
-		sizeof(CONFIG_BT_DEVICE_NAME) - 1u),
-};
 
 /*
  * ONE definition of what "advertising" means here, registered with
@@ -516,32 +505,22 @@ int treadmill_ble_start(uint16_t devnum, uint32_t serial, const struct treadmill
 	 * reason to stay invisible. */
 	(void)radiant_ble_dis_apply(serial);
 
-#if defined(CONFIG_RADIANT_BLE_NAME_DEVNUM_SUFFIX)
-	{
-		int n = radiant_ble_name_with_devnum(adv_name, sizeof(adv_name),
-						     CONFIG_BT_DEVICE_NAME, devnum);
-
-		if (n > 0) {
-			sd[0].data_len = (uint8_t)n;
-			err = bt_set_name(adv_name);
-			if (err != 0) {
-				LOG_WRN("bt_set_name(%s): %d", adv_name, err);
-			}
-		}
-	}
-#else
-	ARG_UNUSED(devnum);
-#endif
-
 	adv_param = *BT_LE_ADV_CONN_FAST_1;
 	adv_param.interval_min = ADV_UNITS(CONFIG_TREADMILL_BLE_ADV_INTERVAL_MS);
 	adv_param.interval_max = ADV_UNITS(CONFIG_TREADMILL_BLE_ADV_INTERVAL_MS) +
 				 16u;
 
-	err = radiant_ble_adv_init(&adv_param, ad, ARRAY_SIZE(ad), sd,
-				   ARRAY_SIZE(sd));
+	err = radiant_ble_adv_payload_init(&adv_param, &(const struct radiant_ble_adv_payload_cfg){
+		.uuid16 = adv_uuids,
+		.uuid16_count = ARRAY_SIZE(adv_uuids),
+		.svc_data = ftms_svc_data,
+		.svc_data_len = sizeof(ftms_svc_data),
+		.name_in = RADIANT_BLE_ADV_IN_SD,
+		.name = CONFIG_BT_DEVICE_NAME,
+		.devnum = devnum,
+	});
 	if (err != 0) {
-		LOG_ERR("radiant_ble_adv_init: %d", err);
+		LOG_ERR("radiant_ble_adv_payload_init: %d", err);
 		return err;
 	}
 
@@ -558,6 +537,6 @@ int treadmill_ble_start(uint16_t devnum, uint32_t serial, const struct treadmill
 
 	LOG_INF("BLE: FTMS (targets 0x%08x) + RSC advertising every %u ms as '%s'",
 		(unsigned)caps->ftms_targets,
-		(unsigned)CONFIG_TREADMILL_BLE_ADV_INTERVAL_MS, adv_name);
+		(unsigned)CONFIG_TREADMILL_BLE_ADV_INTERVAL_MS, radiant_ble_adv_payload_name());
 	return 0;
 }

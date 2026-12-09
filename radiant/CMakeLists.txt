@@ -376,6 +376,7 @@ if(CONFIG_RADIANT_BLE)
   zephyr_library_sources(
     src/ble/radiant_ble_policy.c
     src/ble/radiant_ble_adv.c
+    src/ble/radiant_ble_adv_payload.c
     src/ble/radiant_ble_dis.c
   )
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_CONN_POLICY src/ble/radiant_ble_conn.c)

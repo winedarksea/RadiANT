@@ -16,6 +16,8 @@
  */
 
 #include <errno.h>
+#include <stddef.h>
+#include <string.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -23,6 +25,7 @@
 #include <zephyr/bluetooth/conn.h>
 
 #include <radiant/radiant_ble_adv.h>
+#include <radiant/radiant_ble_adv_payload.h>
 
 LOG_MODULE_REGISTER(radiant_ble_adv, CONFIG_RADIANT_BLE_LOG_LEVEL);
 
@@ -224,4 +227,87 @@ bool radiant_ble_adv_is_active(void)
 
 	k_spin_unlock(&lock, key);
 	return active;
+}
+
+/* ── The payload (radiant_ble_adv_payload.h) ─────────────────────────────── */
+
+BUILD_ASSERT(sizeof(struct radiant_ble_ad_elem) == sizeof(struct bt_data) &&
+	     offsetof(struct radiant_ble_ad_elem, type) == offsetof(struct bt_data, type) &&
+	     offsetof(struct radiant_ble_ad_elem, len) == offsetof(struct bt_data, data_len) &&
+	     offsetof(struct radiant_ble_ad_elem, data) == offsetof(struct bt_data, data),
+	     "struct radiant_ble_ad_elem mirrors struct bt_data");
+
+static size_t to_bt_data(const struct radiant_ble_ad_elem *v, uint8_t n,
+			 struct bt_data *out, size_t cap)
+{
+	if (out == NULL || cap < n) {
+		return 0u;
+	}
+	for (uint8_t i = 0u; i < n; i++) {
+		out[i].type = v[i].type;
+		out[i].data_len = v[i].len;
+		out[i].data = v[i].data;
+	}
+	return n;
+}
+
+size_t radiant_ble_adv_payload_ad(const struct radiant_ble_adv_payload *p,
+				  struct bt_data *out, size_t cap)
+{
+	return (p == NULL) ? 0u : to_bt_data(p->ad, p->ad_count, out, cap);
+}
+
+size_t radiant_ble_adv_payload_sd(const struct radiant_ble_adv_payload *p,
+				  struct bt_data *out, size_t cap)
+{
+	return (p == NULL) ? 0u : to_bt_data(p->sd, p->sd_count, out, cap);
+}
+
+/* The layer's own payload and the Zephyr arrays radiant_ble_adv_init() keeps
+ * pointers to: static, because the advertiser reads them on every restart. */
+static struct radiant_ble_adv_payload own_payload;
+static struct bt_data own_ad[RADIANT_BLE_ADV_ELEMS_MAX];
+static struct bt_data own_sd[RADIANT_BLE_ADV_ELEMS_MAX];
+
+int radiant_ble_adv_payload_init(const struct bt_le_adv_param *param,
+				 const struct radiant_ble_adv_payload_cfg *cfg)
+{
+	struct radiant_ble_adv_payload_cfg c;
+	size_t n_ad;
+	size_t n_sd;
+	int err;
+
+	if (param == NULL || cfg == NULL) {
+		return -EINVAL;
+	}
+	c = *cfg;
+	c.appearance = CONFIG_BT_DEVICE_APPEARANCE;
+	if (!IS_ENABLED(CONFIG_RADIANT_BLE_NAME_DEVNUM_SUFFIX)) {
+		c.devnum = 0u;
+	}
+
+	err = radiant_ble_adv_payload_build(&own_payload, &c);
+	if (err != 0) {
+		LOG_ERR("advertising payload: %d%s", err,
+			(err == -E2BIG) ? " (over 31 bytes: shorten the name)" : "");
+		return err;
+	}
+
+#if defined(CONFIG_BT_DEVICE_NAME_DYNAMIC)
+	if (c.name_in != RADIANT_BLE_ADV_OMIT && strcmp(own_payload.name, bt_get_name()) != 0) {
+		err = bt_set_name(own_payload.name);
+		if (err != 0) {
+			LOG_WRN("bt_set_name(%s): %d", own_payload.name, err);
+		}
+	}
+#endif
+
+	n_ad = radiant_ble_adv_payload_ad(&own_payload, own_ad, ARRAY_SIZE(own_ad));
+	n_sd = radiant_ble_adv_payload_sd(&own_payload, own_sd, ARRAY_SIZE(own_sd));
+	return radiant_ble_adv_init(param, own_ad, n_ad, (n_sd > 0u) ? own_sd : NULL, n_sd);
+}
+
+const char *radiant_ble_adv_payload_name(void)
+{
+	return own_payload.name;
 }
