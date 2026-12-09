@@ -989,6 +989,49 @@ ZTEST(radiant_event, test_refused_burst_releases_are_returned_at_the_next_drain)
 	zassert_equal(0u, radiant_event_drain(0u));
 }
 
+/* max_msgs bounds the recovery too: the overflow marker and owed releases
+ * count against it, and what does not fit stays owed and pending, in channel
+ * order, for the next drain (review 2026-12-09). */
+ZTEST(radiant_event, test_owed_releases_respect_max_msgs)
+{
+	uint32_t i;
+
+	for (i = 0u; i < (uint32_t)RADIANT_EVENT_QUEUE_DEPTH; i++) {
+		zassert_equal(RADIANT_EVENT_OK,
+			      radiant_event_post_channel_event(
+				      7u, (uint8_t)RADIANT_WIRE_EVENT_CHANNEL_CLOSED));
+	}
+	zassert_equal(RADIANT_EVENT_ENOSPC, radiant_event_post_transfer_end(4u, true, 3u));
+	zassert_equal(RADIANT_EVENT_ENOSPC, radiant_event_post_transfer_end(5u, true, 1u));
+
+	zassert_equal(1u, radiant_event_drain(1u));
+	zassert_equal(1u, n_recs);
+	zassert_equal((uint8_t)RADIANT_WIRE_EVENT_QUE_OVERFLOW, recs[0].data[2]);
+	zassert_true(radiant_event_pending());
+	zassert_equal(0u, radiant_event_stats_get()->released_late);
+
+	zassert_equal(2u, radiant_event_drain(2u));
+	zassert_equal(3u, n_recs);
+	zassert_equal(4u, recs[1].data[0]);
+	zassert_equal(4u, recs[2].data[0]);
+
+	zassert_equal(2u, radiant_event_drain(2u));
+	zassert_equal(5u, n_recs);
+	zassert_equal(4u, recs[3].data[0]);
+	zassert_equal(5u, recs[4].data[0]);
+	zassert_equal(4u, radiant_event_stats_get()->released_late);
+	for (i = 1u; i < 5u; i++) {
+		zassert_equal((uint8_t)RADIANT_WIRE_EVENT_TRANSFER_NEXT_DATA_BLOCK,
+			      recs[i].data[2]);
+	}
+
+	/* Owed done; the queue is next, still bounded. */
+	zassert_equal(3u, radiant_event_drain(3u));
+	zassert_equal((uint8_t)RADIANT_WIRE_EVENT_CHANNEL_CLOSED, recs[5].data[2]);
+	zassert_equal((uint32_t)RADIANT_EVENT_QUEUE_DEPTH - 3u, radiant_event_drain(0u));
+	zassert_false(radiant_event_pending());
+}
+
 /* A stack reset's flush forgets what was owed: the bridge frees every
  * buffer on that reset itself. */
 ZTEST(radiant_event, test_flush_forgets_owed_releases)

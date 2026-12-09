@@ -254,7 +254,17 @@ class TestBscStandalonePages(unittest.TestCase):
     def test_page4_is_unknown_not_misdecoded(self):
         raw = bytes.fromhex("04ffffff34125600")
         got = ap.decode(raw, ap.BSC_SPEED_DEVICE_TYPE)
-        self.assertEqual(got, {"page": 4, "raw": raw})
+        self.assertEqual(got, {"page": 4, "raw": raw,
+                               "event_time": 0x1234, "revs": 0x0056})
+
+    def test_legacy_frame_keeps_its_measurement(self):
+        # A legacy sensor's byte 0 is garbage (0xFF -> "page" 0x7F); bytes
+        # 4..7 are still the event time and revolution count.
+        raw = bytes.fromhex("ffffffff34125600")
+        got = ap.decode(raw, ap.BSC_CADENCE_DEVICE_TYPE)
+        self.assertEqual(got["event_time"], 0x1234)
+        self.assertEqual(got["revs"], 0x0056)
+        self.assertNotIn("toggle", got)
 
     def test_cadence_and_speed_decode_identically(self):
         for hex_page in ("80ffffff34125600", "0140420f34125600",
