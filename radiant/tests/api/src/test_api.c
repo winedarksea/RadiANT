@@ -500,6 +500,25 @@ ZTEST(api, test_an_assign_to_a_network_with_no_key_is_accepted)
 	api_assert_no_viol();
 }
 
+/* The highest network takes a key and an assign; one past it is a
+ * network-number error on both, not a parameter error. */
+ZTEST(api, test_network_seven_works_and_eight_is_out_of_range)
+{
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(7u, ant_plus_key));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_assign(CH, (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE, 7u, 0u));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_unassign(CH));
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_INVALID_NETWORK_NUMBER,
+		      radiant_ant_network_address_set(8u, ant_plus_key));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_INVALID_NETWORK_NUMBER,
+		      radiant_ant_channel_assign(CH, (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE, 8u, 0u));
+
+	api_assert_no_viol();
+}
+
 /*
  * radiant_ant_channel_ext_assign_set() (0x5B on a configured channel 0) takes an
  * assigned, closed channel only, as unassign does: the byte picks the open's
@@ -3633,6 +3652,10 @@ ZTEST(api, test_capabilities_claim_only_what_is_implemented)
 	adv3 = caps[RADIANT_WIRE_CAPABILITIES_OFFSET_ADVANCED_OPTIONS_3];
 
 	zassert_equal(0x05u, adv3, "advanced_options_3 is 0x%02x", adv3);
+	/* Max networks: eight, as libant and the Garmin USB-m report. */
+	zassert_equal(8u, caps[RADIANT_WIRE_CAPABILITIES_OFFSET_MAX_NETWORKS]);
+	zassert_equal((uint8_t)RADIANT_CHANNEL_NETWORK_COUNT,
+		      caps[RADIANT_WIRE_CAPABILITIES_OFFSET_MAX_NETWORKS]);
 	zassert_true((adv3 & RADIANT_WIRE_CAPABILITIES_EVENT_FILTERING_ENABLED) != 0u);
 	zassert_true((adv3 & RADIANT_WIRE_CAPABILITIES_ADVANCED_BURST_ENABLED) != 0u);
 	zassert_equal(0u, adv3 & RADIANT_WIRE_CAPABILITIES_SEARCH_SHARING_ENABLED);

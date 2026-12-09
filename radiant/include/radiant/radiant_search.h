@@ -380,9 +380,9 @@ struct radiant_search_cbs {
  * ---------------------------------------------------------------------------
  */
 struct radiant_search_cfg {
-	/* The two network-address bytes, first on air first. ant_net.c owns the
-	 * key -> address table; this module takes the answer as an argument so
-	 * the pairing is written down in exactly one place. */
+	/* The two network-address bytes, first on air first. radiant_ant.c owns
+	 * the key -> address table; this module takes the answer as an argument
+	 * so the pairing is written down in exactly one place. */
 	uint8_t net_addr[RADIANT_NET_ADDR_LEN];
 
 	/* 2400 + N MHz. ANT+ is RADIANT_RF_INDEX_ANT_PLUS, and that every channel

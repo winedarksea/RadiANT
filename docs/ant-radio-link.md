@@ -162,7 +162,8 @@ frame is therefore the 2-byte network address, and for ANT+ that address is publ
 `B9 A5 21 FB BD 72 C3 45` (already in `tools/ant_scan.py:55`) corresponds to `A6 C5`
 `[rtl_433]` `[patent US8855246B2]`.
 
-The **key → address algorithm is unknown to anyone outside Garmin and is not needed**. `ant_net.c`
+The **key → address algorithm is unknown to anyone outside Garmin and is not needed**.
+`radiant/src/ant_api/radiant_ant.c` (`radiant_ant_network_address_set()`)
 holds a small table seeded with that one pair and returns an invalid-parameter error for any other
 key. That is a permanent, documented limitation, not a to-do. Do **not** attempt to fit the function
 from observed samples — that is the single activity here most likely to be characterised as
