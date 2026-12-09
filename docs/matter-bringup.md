@@ -1224,8 +1224,9 @@ unique only within its producer.
 | `br/brd_ep_hw` | the endpoint high-water mark, 2 bytes (`uint16_t` next id) |
 | `br/brd_ep_mk` | the mark's format marker, **1** |
 
-The CHIP fabrics, the Thread dataset and `br_reset` (the pending-reset flag,
-outside `br/` on purpose) are not part of this scheme.
+The CHIP fabrics and the Thread dataset are not part of this scheme. Removing
+the last fabric, or a boot with no fabric, clears `br/` (see
+`apps/dongle_thread/src/matter/README.md`); the `br_reset` marker is gone.
 
 **Enforcement.** `apps/dongle_thread/tests/matter_storage` pins all of the
 above with golden vectors: fixed `(devnum, devtype, ttype, fieldId, fieldType,
@@ -1253,8 +1254,8 @@ The sittings are recorded in
   is reachable from the LAN through the border router.
 - **Reset on an existing fabric:** the DK rejoins as a child in under a
   second, does not advertise over BLE, and serves CASE reads.
-- **Removing the last fabric** erases the fabric, logs `Matter bridge settings
-  cleared by factory reset`, leaves Thread and reopens BLE commissioning with
+- **Removing the last fabric** erases the fabric, logs `Last Matter fabric
+  removed: bridge store cleared`, leaves Thread and reopens BLE commissioning with
   the same setup payload; a fresh controller commissions it again.
 - **Feather nRF52840, Matter over Thread with a live ANT+ heart-rate strap**,
   commissioned on-network from a preloaded dataset: the heart-rate endpoint

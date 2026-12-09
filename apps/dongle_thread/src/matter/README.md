@@ -114,22 +114,40 @@ sensors stay refused until the bridge's storage is cleared.
 `NeedsMarker()` is the ordering rule, tested with the rest in
 `apps/dongle_thread/tests/matter_storage`.
 
-**A Matter factory reset clears bridge storage**. In this build, removing
-the last Matter fabric schedules that reset. `matter_app.cpp` handles CHIP's
-`kFactoryReset` event by writing `br_reset`. On boot, once CHIP has loaded an
-empty fabric table, `BridgeStorageManager::Init()` sees that key and clears
-`br/` before restoring devices or allocating endpoints. Waiting for an empty
-fabric table preserves endpoint IDs if power fails before CHIP deletes the
-fabrics. Keeping the request outside `br/` lets the next boot retry an
-interrupted clear. CHIP handles its own Matter state and Thread credentials.
-Recommission the bridge and let sensor traffic repopulate its endpoints.
-If the bridge was reset with older firmware and already has no fabrics,
-commission it after upgrading, then remove the last fabric to trigger a reset.
-This reset is the narrow one and keeps the ANT+ pairings (`radiant/bind/*`).
+**No Matter fabric, no bridge store.** `BridgeStorageManager` clears the
+`br/` settings subtree in two places:
+
+- when the last Matter fabric is removed, a FabricTable delegate clears `br/`
+  synchronously and seals it: no `br/` write until the reboot that CHIP's
+  erase-and-reboot performs. If a fabric is added inside CHIP's delay, CHIP
+  skips that reboot, so the bridge reboots by itself about 10 s later;
+- at every boot with an empty fabric table, before devices are restored or
+  endpoints allocated. An already-empty `br/` is not erased again. A `br/`
+  holding only `br/ver` is erased and rewritten at each such boot.
+
+A failed clear is sticky. If either clear fails or keys remain, the bridge
+writes `br_refuse`, a key outside `br/` and outside `radiant/bind/`. While
+that key exists, every boot, with or without fabrics, retries the clear and
+refuses bridged endpoints until a clear is verified. Only then is
+`br_refuse` deleted. So a bridge that failed its clear and was then
+recommissioned does not hand the old records to the new fabric. Refused
+means commissioning, the root, the aggregator and endpoint 2 keep working,
+but no bridged endpoint is restored or created. If the `br_refuse` write
+fails too, the bridge logs it; nothing more can hold the refusal. There is
+no `br_reset` marker any more. A boot with no fabric deletes a leftover
+`br_reset` from older firmware, best effort, and that key decides nothing.
+
+Accepted edges: an uncommissioned bridge rebuilds its endpoints and ids on
+each boot, and a fabric table that fails to load and reads as 0 fabrics also
+clears `br/`.
+
+CHIP handles its own Matter state and Thread credentials. Recommission the
+bridge and let sensor traffic repopulate its endpoints. This clear keeps the
+ANT+ pairings (`radiant/bind/*`).
 Holding `sw0` for 30 s is the full one: `factory_reset_matter.cpp` runs
 `src/factory_reset.h`'s wipe on the CHIP thread with the Thread stack locked,
 as CHIP's `DoFactoryReset()` does, and it erases the whole settings
-partition. `br_reset` goes with everything else, so it plays no part there.
+partition. `br/` goes with everything else, so it plays no part there.
 
 **`core/bridge_manager.cpp` is patched for the provider quota** (security
 review 2026-11-21). Upstream's `AddSingleDevice()` counted a new data
@@ -256,6 +274,14 @@ Bench check: `CONFIG_ANT_DONGLE_MATTER_TEST_FAIL_RESTORE_INDEX` (with
 record's read or add fail. With the index at -1 nothing is compiled, and the
 release check refuses any other value.
 
+Bench check: `CONFIG_ANT_DONGLE_MATTER_TEST_BR_CLEAR_FAULT` (0 off, 1 or 2)
+makes the `br/` clear report failure, as `bench_br_clear_fault.conf` sets it.
+1 skips the removal clear only, so the next boot clears and lifts
+`br_refuse`. 2 also skips every boot clear, so the bridge stays refused
+across recommissioning and reboots; flashing an image without the fault
+(settings kept) then clears `br/` and deletes `br_refuse`. The release check
+refuses any value but 0.
+
 **What the tests cover, and what they do not.** The counter arithmetic
 (upstream's raise and wrap guard included), the stored value's codec, the
 load classification, the unknown-mark rules and the provider bookkeeping live
@@ -271,7 +297,7 @@ owner step.
 To verify factory reset on a test bridge, commission it, add a sensor and
 delete only `br/brd_ep_hw` from settings. Reboot and confirm the old endpoint
 is restored and new endpoints are deferred. Remove the last Matter fabric
-and look for `Matter bridge settings cleared by factory reset` after reboot.
+and look for `Last Matter fabric removed: bridge store cleared` in the log.
 Recommission and confirm that a new sensor gets an endpoint.
 
 A store without the key behaves exactly as
