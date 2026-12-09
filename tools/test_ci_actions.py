@@ -344,6 +344,29 @@ class AssertKconfigMustNotBeSet(ActionHarness):
                 self.assertEqual(rc, 1, out)
                 self.assertIn("CONFIG_ANT_DONGLE_MATTER_TEST_FAIL_RESTORE_INDEX", out)
 
+    def test_br_clear_fault_off_or_absent_passes(self):
+        """0 is the off value (the Kconfig default); absent is an older tree."""
+        for cfg in (self.MATTER,
+                    self.MATTER
+                    + "CONFIG_ANT_DONGLE_MATTER_TEST_BR_CLEAR_FAULT=0\n"):
+            with self.subTest(cfg=cfg):
+                rc, out = self.check(cfg, release="true", accept="true")
+                self.assertEqual(rc, 0, out)
+        rc, out = self.check(self.MATTER + "CONFIG_ANT_DONGLE_MATTER_TEST_BR_CLEAR_FAULT=0\n",
+                             release="true", accept="true")
+        self.assertIn("ok: CONFIG_ANT_DONGLE_MATTER_TEST_BR_CLEAR_FAULT=0 is not !=0",
+                      out)
+
+    def test_br_clear_fault_on_is_refused_whatever_the_mode(self):
+        for mode in ("1", "2"):
+            with self.subTest(mode=mode):
+                rc, out = self.check(
+                    self.MATTER
+                    + f"CONFIG_ANT_DONGLE_MATTER_TEST_BR_CLEAR_FAULT={mode}\n",
+                    release="true", accept="true")
+                self.assertEqual(rc, 1, out)
+                self.assertIn("CONFIG_ANT_DONGLE_MATTER_TEST_BR_CLEAR_FAULT", out)
+
     def test_a_thread_less_image_passes(self):
         """No OpenThread at all: nothing can start by itself."""
         rc, out = self.check("CONFIG_RADIANT_BACKEND_NRF=y\n", release="true")

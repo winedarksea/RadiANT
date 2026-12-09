@@ -139,10 +139,11 @@ The Matter and MQTT bridge images have two resets. They differ in what they
 keep.
 
 - **Remove the last Matter fabric** (Matter image only, from the
-  controller). This is the narrow reset. The bridge erases its Matter and
-  Thread state and its bridged endpoints (`br/`), reboots, and opens a new
-  BLE window. **ANT+ pairings are kept**, so the sensors come back by
-  themselves after recommissioning.
+  controller). This is the narrow reset. CHIP erases its Matter and Thread
+  state, the bridge clears its bridged endpoints (`br/`), and the bridge
+  reboots and opens a new BLE window. Any boot that finds no Matter fabric
+  clears `br/` again, so the old endpoints stay gone. **ANT+ pairings are
+  kept**, so the sensors come back by themselves after recommissioning.
 - **Hold Button 1 (`sw0`) for 30 seconds.** This is the full wipe. It erases
   the whole settings partition: ANT+ pairings, heart-rate profiles, bridged
   endpoints, Matter fabrics and the Thread network. The bridge then reboots
