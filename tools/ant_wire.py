@@ -309,8 +309,8 @@ MESG_AUTO_FREQ_CONFIG_ID = 0x70
 MESG_PROX_SEARCH_CONFIG_ID = 0x71
 
 # Same header byte as MESG_BURST_DATA, but 8, 16 or 24 data bytes. Accepting
-# this while never bridging 0x78 gives a dongle that takes 24-byte packets and
-# can never send one. [bridge, readme]
+# this while never bridging 0x78 gives a dongle that takes 24-byte host blocks
+# and can never send one. [bridge, readme]
 MESG_ADV_BURST_DATA_ID = 0x72
 
 # Not bridged - sdk-ant exposes no API for it - and correspondingly NOT
@@ -965,20 +965,22 @@ ADV_BURST_MODE_DISABLE = 0x00
 # Enable byte: on. [tools (ant_features)]
 ADV_BURST_MODE_ENABLE = 0x01
 
-# RF payload size code: 8 bytes. The maximum packet size the capabilities form
-# reports, and the size of every packet radiant sends on air. Rev 5.1 (local
-# copy, hash unverified) sec 9.5.2.27 p.82 and sec 9.5.7.7 p.123 define the
-# codes; p.83 allows a device with limited buffering to report a smaller
-# maximum. [inferred + verify:sdk-ant-shim]
+# RF payload size code: 8 bytes. The capabilities form reports this as the
+# maximum packet size, and the core and stub backends send every packet on air
+# at this size. ANT Message Protocol and Usage Rev 5.1 (local copy, hash
+# unverified): sec 9.5.7.7 p.123 defines the capability maximum as a size the
+# device can send or receive; sec 9.5.2.27 pp.82-83 lets a device with limited
+# buffering set a smaller maximum packet size. [inferred + verify:sdk-ant-shim]
 ADV_BURST_MODES_SIZE_8_BYTES = 0x01
 
-# RF payload size code: 16 bytes. Accepted by config set and fragmented into
-# 8-byte packets on air; not advertised. [inferred + verify:sdk-ant-shim]
+# RF payload size code: 16 bytes. Accepted by config set as a host block; the
+# core and stub backends fragment it into 8-byte packets on air. Not
+# advertised. [inferred + verify:sdk-ant-shim]
 ADV_BURST_MODES_SIZE_16_BYTES = 0x02
 
-# RF payload size code: 24 bytes. Accepted by config set (ant_features.py
-# configures it) and fragmented into 8-byte packets on air; not advertised.
-# [stub, tools]
+# RF payload size code: 24 bytes. Accepted by config set as a host block
+# (ant_features.py configures it); the core and stub backends fragment it into
+# 8-byte packets on air. Not advertised. [stub, tools]
 ADV_BURST_MODES_SIZE_24_BYTES = 0x03
 
 # Optional-modes bit: frequency hopping. [stub, tools]
@@ -1250,9 +1252,11 @@ CAPABILITIES_FS_ANTFS_ENABLED = 0x40
 CAPABILITIES_FIT1_ENABLED = 0x80
 
 # MESG_CONFIG_ADV_BURST (0x78). The capabilities form of 0x78 reports 8 bytes
-# as the maximum packet size, and packets on air are 8 bytes. Larger configured
-# blocks (16/24) are accepted and fragmented. Rev 5.1 (local copy, hash
-# unverified) sec 9.5.7.7 and p.83. [stub, tools]
+# as the maximum packet size. On the core and stub backends, packets on air are
+# 8 bytes; host blocks (16/24) are accepted and fragmented. sdk-ant passes the
+# SoftDevice's reply through. ANT Message Protocol and Usage Rev 5.1 (local
+# copy, hash unverified): sec 9.5.7.7 p.123, sec 9.5.2.27 pp.82-83. [stub,
+# tools]
 CAPABILITIES_ADVANCED_BURST_ENABLED = 0x01
 
 # MESG_EVENT_BUFFERING_CONFIG (0x74). The one bit this firmware honestly
@@ -1999,7 +2003,7 @@ MESSAGES = {
         "direction": 'both',
         "payload_len": '9..25',
         "bridged": True,
-        "desc": 'Same header byte as MESG_BURST_DATA, but 8, 16 or 24 data bytes. Accepting this while never bridging 0x78 gives a dongle that takes 24-byte packets and can never send one.',
+        "desc": 'Same header byte as MESG_BURST_DATA, but 8, 16 or 24 data bytes. Accepting this while never bridging 0x78 gives a dongle that takes 24-byte host blocks and can never send one.',
     },
     0x74: {
         "name": 'MESG_EVENT_BUFFERING_CONFIG_ID',
@@ -2438,7 +2442,7 @@ CAPABILITY_BYTES = {
     5: ('max_sensrcore_channels', (
     )),
     6: ('advanced_options_3', (
-        (0x01, 'CAPABILITIES_ADVANCED_BURST_ENABLED', 'MESG_CONFIG_ADV_BURST (0x78). The capabilities form of 0x78 reports 8 bytes as the maximum packet size, and packets on air are 8 bytes. Larger configured blocks (16/24) are accepted and fragmented. Rev 5.1 (local copy, hash unverified) sec 9.5.7.7 and p.83.'),
+        (0x01, 'CAPABILITIES_ADVANCED_BURST_ENABLED', "MESG_CONFIG_ADV_BURST (0x78). The capabilities form of 0x78 reports 8 bytes as the maximum packet size. On the core and stub backends, packets on air are 8 bytes; host blocks (16/24) are accepted and fragmented. sdk-ant passes the SoftDevice's reply through. ANT Message Protocol and Usage Rev 5.1 (local copy, hash unverified): sec 9.5.7.7 p.123, sec 9.5.2.27 pp.82-83."),
         (0x02, 'CAPABILITIES_EVENT_BUFFERING_ENABLED', 'MESG_EVENT_BUFFERING_CONFIG (0x74). The one bit this firmware honestly reports as zero, because sdk-ant has no API for it.'),
         (0x04, 'CAPABILITIES_EVENT_FILTERING_ENABLED', 'MESG_EVENT_FILTER_CONFIG (0x79). RadiANT honours it.'),
         (0x08, 'CAPABILITIES_HIGH_DUTY_SEARCH_ENABLED', 'MESG_HIGH_DUTY_SEARCH_MODE (0x77). Advertised and not bridged, on purpose - see the README.'),

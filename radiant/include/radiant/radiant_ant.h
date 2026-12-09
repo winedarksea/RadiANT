@@ -196,9 +196,12 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg);
 #define RADIANT_ANT_BURST_SEGMENT_END       0x02  /* last block of the transfer */
 
 /* The largest block radiant_ant_burst_tx() will ever be handed is
- * RADIANT_WIRE_ADV_BURST_BLOCK_MAX, from radiant/include/radiant/radiant_wire.h. Advanced burst carries 8, 16
- * or 24 bytes per packet; plain burst carries 8. A backend must accept those
- * three and reject everything else with RADIANT_WIRE_INVALID_MESSAGE.
+ * RADIANT_WIRE_ADV_BURST_BLOCK_MAX, from radiant/include/radiant/radiant_wire.h.
+ * Advanced burst takes host blocks of 8, 16 or 24 bytes; plain burst takes 8.
+ * On the core and stub backends packets on air are always 8 bytes (radiant_burst.c
+ * fragments larger blocks); the sdk-ant backend passes the SoftDevice's reply through.
+ * A backend must accept those three block sizes and reject everything else
+ * with RADIANT_WIRE_INVALID_MESSAGE.
  *
  * Deliberately not redefined here under an RADIANT_ANT_ name. Two constants for one
  * buffer length is how a reply gets framed a byte short, and this one is
