@@ -171,6 +171,19 @@ work yet and what has not been verified.
   backoff, not every 5 s; owed offlines survive an outage.
 - **Linux:** `host/linux/70-radiant-ant.rules` grants access (remove any
   `99-ant-usb.rules`), unbinds `usb_serial_simple` and keeps ModemManager off.
+- **Matter bridge after the last fabric is removed:** the bridge store is
+  cleared before endpoints are restored, so a new commissioner does not see
+  the old ones. A failed clear is retried at every boot, and no bridged
+  endpoint is restored until it succeeds. ANT+ pairings are kept.
+- **Weight scale and verified W/kg:** scale trust is rechecked at adjudication,
+  at the time of the weigh-in. A revocation in effect by then blocks verified
+  W/kg; a later one keeps the reading.
+- **Race receipts stay final:** the first final receipt is served unchanged
+  for any later read. A receipt is final only after the scored feed is closed,
+  and feed records that arrive after the close are dropped and counted.
+- **Advanced-burst capabilities report 8-byte packets,** the size the dongle
+  sends on air, instead of 24. Host blocks of 16 and 24 bytes are still
+  accepted and fragmented.
 
 ### Security
 
@@ -207,6 +220,10 @@ of the six images, only `radiant_dongle_promicro_security.uf2` has it.
   policy (`m1-provisional`) was set before the bench and may change.
 - The MQTT sink has never run against a real broker.
 - No image has a watchdog.
+- An unpaired BLE central can end a provenance session. The experimental
+  smart-trainer service accepts writes from the selected connection without
+  authenticating the peer, and invalid controls count against the session's
+  failure budget.
 
 ## [1.2.0] - 2026-11-06
 
