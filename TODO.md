@@ -473,7 +473,21 @@ and release workflows.
   fabric clears its `br/` store before restoring endpoints. A failed clear is
   recorded as `br_refuse`, so every boot retries it and restores no bridged
   endpoints until one succeeds. The `br_reset` marker is gone; ANT+ pairings
-  are kept.
+  are kept. **On air PASS (2026-12-09)**, removal clear and fault modes 1 and 2:
+  [bench record](archive/benchmarks/2026-12-09-matter-br-clear/README.md).
+  The power-cut case was not run.
+- [ ] **Low — A refused bridge store skips the binding handler and the app
+  queue.** Found on air 2026-12-09 (fault mode 2). While `br_refuse` stands,
+  `BridgeManager::Init()` returns `CHIP_ERROR_INTERNAL` before
+  `BindingHandler::Init()`, `StartServer()` logs "CHIP server initialization
+  failed [Error: 172]", and `MatterAppThreadFn` returns without draining the
+  application task queue. The node still commissions and serves endpoints
+  0-2, so no bridged endpoint leaks, but bindings are dead and the logs read
+  as a whole-server failure. Keep the bridged endpoints off without failing
+  the server init.
+  [Init return](apps/dongle_thread/src/matter/core/bridge_manager.cpp#L68),
+  [App thread](apps/dongle_thread/src/matter/matter_app.cpp#L151),
+  [bench record](archive/benchmarks/2026-12-09-matter-br-clear/README.md).
 - [x] **Medium — A later revocation can leave a weigh-in eligible for
   verified W/kg.** The race server checks the scale's trust chain when it
   receives the signed reading, then reuses the cached receipt. A revocation
