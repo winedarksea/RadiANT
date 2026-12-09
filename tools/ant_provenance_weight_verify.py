@@ -53,6 +53,9 @@ class WeighInReceipt:
     calibration_age: int | None
     nonce: bytes
     cert_fingerprint: str | None
+    # The certificate the reading verified under, kept so the race server
+    # can recheck the scale's trust at adjudication (not in to_obj).
+    cert_bytes: bytes | None = None
 
     @property
     def calibration_clock(self) -> str | None:
@@ -170,7 +173,7 @@ def verify_weigh_in(cert, statement_bytes, *, trust, nonce: bytes,
         reasons, value, (value / 100.0 if value is not None else None), now_us,
         manifest.tick, ws.request_time, age,
         ws.weighing_counter, ws.epoch,
-        ws.cal_age, nonce, fingerprint.hex())
+        ws.cal_age, nonce, fingerprint.hex(), parsed_cert.encode())
 
 
 def _signed_age(request_time: int, stable_time: int) -> int:

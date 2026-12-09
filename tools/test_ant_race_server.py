@@ -160,6 +160,13 @@ def race(specs, *, seed=1, gun=300, finish=None, run=None, pki=None,
     return w
 
 
+def judged(w, eid):
+    """The receipt the judge computes now, past the R157 latch: for tests
+    that change the server's inputs (or mock the judge) after a final
+    receipt to probe the judge, which w.receipt() no longer shows."""
+    return srv._Judge(w.server, w.entrant(eid), w.now).receipt()
+
+
 def verdicts(rc):
     out = {}
     for x in rc["windows"]:
@@ -2128,7 +2135,7 @@ class TestFixRound3Timing(Base):
                   x["length"] == 16]:
             w.server.race.decisive = [(pts[x["from_d"]].place("lo"),
                                        pts[x["to_d"]].place("hi"), None)]
-            rc2 = w.receipt("E1")
+            rc2 = judged(w, "E1")
             d = rc2["decisive"][0]
             if d["verdict"] == srv.V_RESOLUTION and \
                     "timing" in d.get("cause", []):
@@ -2250,7 +2257,7 @@ class TestFixRound4Eligibility(Base):
         late = {"ready": True, "at": w.server.race.gun_us + US, "u_us": 0,
                 "before_gun": False}
         with mock.patch.object(srv._Judge, "ready", return_value=late):
-            rc = w.receipt("E1")
+            rc = judged(w, "E1")
         self.assertEqual(rc["eligibility"]["start"],
                          ["verified start required"])
         self.assertFalse(rc["eligibility"]["eligible"])
@@ -2745,7 +2752,7 @@ class TestFixRound5FailClosed(Base):
         bad = [{"length": 16, "from_d": 0, "to_d": 1024}]
         with mock.patch.object(srv._Judge, "window_coverage",
                                return_value=bad):
-            self.assert_fails_closed(w.receipt("E1"))
+            self.assert_fails_closed(judged(w, "E1"))
 
     def test_R124_an_unjudged_segment_fails_closed(self):
         from unittest import mock
@@ -2757,7 +2764,7 @@ class TestFixRound5FailClosed(Base):
         self.assertEqual(len(rc["segments"]), 2)
         self.assertTrue(rc["origin"]["scored_power_verified"])
         with mock.patch.object(srv._Judge, "segments", return_value=[]):
-            self.assert_fails_closed(w.receipt("E1"))
+            self.assert_fails_closed(judged(w, "E1"))
 
 
 def with_spike(samples, a_us, b_us, dw):
@@ -2783,7 +2790,7 @@ def spiked_receipt(w, a_us, b_us, dw, eid="E1"):
     keep = fs.samples
     fs.samples = with_spike(keep, a_us, b_us, dw)
     try:
-        rc = w.receipt(eid)
+        rc = judged(w, eid)
         a, b = w.server.race.gun_us, w.entrant(eid).finished
         extra = srv.ScoredTrace(fs.samples, True).energy(a, b) - \
             srv.ScoredTrace(keep, True).energy(a, b)
@@ -3285,7 +3292,7 @@ class TestFixRound6Source(Base):
         fs.samples = [(t0, t1, w_, fr, alien if t0 < b and a < t1 else ch)
                       for t0, t1, w_, fr, ch in keep]
         try:
-            rc = w.receipt("E1")
+            rc = judged(w, "E1")
         finally:
             fs.samples = keep
         st = boundary(rc, "start")
@@ -3314,7 +3321,7 @@ class TestFixRound6Source(Base):
         fs.samples = [(t0, t1, w_, fr, alien if a < t1 <= b else ch)
                       for t0, t1, w_, fr, ch in keep]
         try:
-            rc = w.receipt("E1")
+            rc = judged(w, "E1")
         finally:
             fs.samples = keep
         seg = rc["segments"][1]
@@ -3420,7 +3427,7 @@ class TestFixRound6Alignment(Base):
         fs.samples = with_spike(s1, start, end,
                                 -round(S * US / (end - start)))
         try:
-            rc = w.receipt("E1")
+            rc = judged(w, "E1")
         finally:
             fs.samples = keep
         lo0 = rc0["segments"][0]["offsets_c64"][0]
@@ -3452,7 +3459,7 @@ class TestFixRound6SpanExcess(Base):
         fs.samples = with_spike(s1, srv_s(250), srv_s(252),
                                 round(span_excess / 2))
         try:
-            rc = w.receipt("E1")
+            rc = judged(w, "E1")
         finally:
             fs.samples = keep
         st = boundary(rc, "start")
@@ -4070,7 +4077,11 @@ class TestFixRound7cLateClose(Base):
         self.assertFalse(before["preliminary"])
         self.assertFalse(before["eligibility"]["eligible"])
         w.run(200)
-        after = w.receipt("E1")
+        # R157 latched (review finding 4): the served receipt is the first
+        # final one, word for word; the late close is held and judged, and
+        # would not have made the ride eligible either.
+        self.assertEqual(w.receipt("E1"), before)
+        after = judged(w, "E1")
         self.assertEqual((after["eligibility"]["eligible"],
                           after["origin"]["scored_power_verified"],
                           after["preliminary"]), (False, False, False))
@@ -5111,7 +5122,8 @@ class TestFixRound8Reboot(Base):
         self.assertTrue(any(n[1].startswith("reboot cap not applied")
                             for n in st.notes))
         old.reboot_end = cap            # the same cap before final: eligible
-        self.assertTrue(w.receipt("E1")["eligibility"]["eligible"])
+        self.assertTrue(judged(w, "E1")["eligibility"]["eligible"])
+        self.assertEqual(w.receipt("E1"), rc)       # R157: latched
 
     def stale_cert_open(self):
         """An open whose genuine opening statement was refused under a
@@ -5664,6 +5676,163 @@ class TestFixRound8MutantGaps(Base):
                                    w.now)
         self.assertEqual(st.stats.get("close_refetched", 0), 1)
         self.assertEqual(st.partials[key].parts, {})
+
+
+# ── review finding 4: the final verdict latches (R157) ────────────────────
+
+
+def second_list(pki, entries, sequence=2):
+    """A revocation list of `pki`'s maker, signed by its root."""
+    return pv.RevocationList(
+        pki.mfr, sequence, sim.UNIX_AT_ZERO,
+        pv.key_id(pv.compressed_of(pki.root_d)),
+        tuple(pv.RevocationEntry(k, e, i) for k, e, i in entries)
+    ).signed_by(pki.root_d)
+
+
+class TestFinalReceiptLatch(Base):
+    """Review finding 4 (owner ruling: latch fully). A feed record after
+    close_feed() or after the receipt went final is dropped and counted;
+    the first final receipt is served from then on, and a revocation
+    learned after it is noted, not applied."""
+
+    def final_ride(self, feeds=True):
+        """A ride whose receipt is final and eligible, under a sequence-1
+        revocation list (min_sequence 1, so a later list is not stale)."""
+        pki = sim.make_pki(min_sequence=1)
+        dev = pki.device()
+        other = pv.key_fingerprint(pki.device().certificate.public_key)
+        ctx = pki.context(revoke=[(pv.REVOKE_FINGERPRINT,
+                                   sim.UNIX_AT_ZERO + 10 ** 6, other)])
+        w = race([sim.RiderSpec("E1", identity=dev)], gun=200, finish=700,
+                 trust_ctx=ctx, feeds=feeds)
+        return w, pki, dev, ctx
+
+    def late_sample(self, fs, t0_us, seq=None):
+        """A sample on the feed's channel over [t0, t0 + 2 s) at 900 W."""
+        ch = fs.samples[-1][4]
+        return pv.Sample(fs.last_seq + 1 if seq is None else seq,
+                         t0_us // srv.MS, 2000, 900, True, ch)
+
+    def test_records_after_close_feed_are_dropped(self):
+        w, _pki, _dev, _ctx = self.final_ride()
+        st = w.entrant("E1")
+        fs = st.feed
+        self.assertTrue(fs.closed)
+        rc = w.receipt("E1")
+        self.assertFalse(rc["preliminary"])                 # precondition
+        samples, header = fs.stats["samples"], fs.header
+        name = st.cfg.feed.name
+        # A delayed record over race time, and a header (accepted as a
+        # repeat before the fix, so counted under another key).
+        w.server.feed_record(name, self.late_sample(fs, 400 * srv.US), w.now)
+        w.server.feed_record(name, dataclasses.replace(fs.header), w.now)
+        self.assertEqual(fs.stats["after_close"], 2)
+        self.assertEqual(fs.stats["samples"], samples)
+        self.assertEqual(fs.stats.get("feed_repeated", 0), 0)
+        self.assertIs(fs.header, header)
+        self.assertEqual(w.receipt("E1"), rc)
+        self.assertEqual(w.receipt("E1"), rc)
+
+    def test_close_before_final_is_counted_in_the_final_receipt(self):
+        """A record dropped after close and before the first final receipt
+        is in that receipt's feed counts."""
+        w, _pki, _dev, _ctx = self.final_ride()
+        st = w.entrant("E1")
+        w.server.feed_record(st.cfg.feed.name,
+                             self.late_sample(st.feed, 400 * srv.US), w.now)
+        rc = w.receipt("E1")
+        self.assertEqual(rc["feed_counts"]["after_close"], 1)
+        self.assertEqual(st.feed.closed_at, w.now)
+
+    def test_open_feed_after_final_drops_a_late_sample(self):
+        """The feed is still open; a sample that would fill time after the
+        receipt went final is dropped (`after_final`) and the receipt is
+        unchanged."""
+        w, _pki, _dev, _ctx = self.final_ride(feeds=False)
+        st = w.entrant("E1")
+        fs = st.feed
+        self.assertFalse(fs.closed)
+        rc = w.receipt("E1")
+        self.assertFalse(rc["preliminary"])                 # precondition
+        self.assertIsNotNone(st.final_at)
+        samples = list(fs.samples)
+        w.server.feed_record(st.cfg.feed.name,
+                             self.late_sample(fs, 400 * srv.US), w.now)
+        self.assertEqual(fs.stats["after_final"], 1)
+        self.assertEqual(fs.samples, samples)
+        self.assertEqual(w.receipt("E1"), rc)
+        self.assertEqual(w.receipt("E1"), rc)
+
+    def test_an_open_feed_still_completes_a_preliminary_receipt(self):
+        pki = sim.make_pki()
+        w = race([sim.RiderSpec("E1", identity=pki.device())], gun=200,
+                 finish=700, run=500, pki=pki, feeds=False)
+        st = w.entrant("E1")
+        rc = w.receipt("E1")
+        self.assertTrue(rc["preliminary"])
+        self.assertIsNone(st.final_at)
+        before = st.feed.stats["samples"]
+        w.run(290)
+        w.finish_feeds()
+        self.assertGreater(st.feed.stats["samples"], before)
+        rc = w.receipt("E1")
+        self.assertFalse(rc["preliminary"])
+        self.assertTrue(rc["eligibility"]["eligible"])
+        self.assertEqual(st.feed.stats.get("after_final", 0), 0)
+        self.assertEqual(st.feed.stats.get("after_close", 0), 0)
+
+    def test_a_receipt_before_the_race_ends_latches_nothing(self):
+        """With no gun and no end nothing is pending, so the receipt is not
+        preliminary, but the race has not ended: it latches nothing and
+        the feed is still taken."""
+        w = sim.World([sim.RiderSpec("E1")], seed=1)
+        w.run(35)
+        st = w.entrant("E1")
+        self.assertFalse(w.receipt("E1")["preliminary"])    # precondition
+        self.assertIsNone(st.final_at)
+        self.assertIsNone(st.final_receipt)
+        before = st.feed.stats["samples"]
+        w.run(30)
+        self.assertGreater(st.feed.stats["samples"], before)
+        self.assertEqual(st.feed.stats.get("after_final", 0), 0)
+
+    def test_a_revocation_learned_after_final_is_noted_not_applied(self):
+        w, pki, dev, ctx = self.final_ride()
+        st = w.entrant("E1")
+        rc = w.receipt("E1")
+        self.assertFalse(rc["preliminary"])                 # precondition
+        self.assertTrue(rc["eligibility"]["eligible"])
+        fp = pv.key_fingerprint(dev.certificate.public_key)
+        out = ctx.apply_revocations([second_list(pki, [(
+            pv.REVOKE_FINGERPRINT, sim.UNIX_AT_ZERO + 400, fp)]).encode()],
+            now=sim.UNIX_AT_ZERO)
+        self.assertTrue(out[0].accepted, out)
+        # Unlatched, the same server state is now revoked.
+        fresh = srv._Judge(w.server, st, w.now).receipt()
+        self.assertIn(srv.V_REVOKED, fresh["eligibility"]["chain"])
+        self.assertEqual(w.receipt("E1"), rc)
+        self.assertEqual(w.receipt("E1"), rc)
+        notes = [n for n in st.notes if n[1] == "revocation learned after "
+                 "final receipt; not applied (R157)"]
+        self.assertEqual(len(notes), 1)
+        # A served copy is the caller's: changing it changes nothing.
+        w.receipt("E1")["eligibility"]["eligible"] = False
+        self.assertEqual(w.receipt("E1"), rc)
+
+    def test_a_receipt_before_final_at_is_still_computed(self):
+        from unittest import mock
+        w, _pki, _dev, _ctx = self.final_ride()
+        st = w.entrant("E1")
+        w.receipt("E1")
+        real = srv._Judge.receipt
+        with mock.patch.object(srv._Judge, "receipt", autospec=True,
+                               side_effect=real) as judged:
+            w.receipt("E1")
+            w.server.receipt("E1", w.now + 3600 * srv.US)
+            self.assertEqual(judged.call_count, 0)
+            w.server.receipt("E1", st.final_at - 1)
+            self.assertEqual(judged.call_count, 1)
 
 
 if __name__ == "__main__":
