@@ -2754,6 +2754,7 @@ static bool api_tracked_frame(uint8_t ch, const struct radiant_rx_event *evt,
 
 	/* Repair runs here, where address and body are both present (the CRC covers both). */
 	if (crc_failed) {
+#if defined(CONFIG_RADIANT_CRC_REPAIR)
 		rc = radiant_crc_repair(RADIANT_FRAME_CFG_TRACKING, w.addr,
 					w.addr_len, w.body, w.body_len,
 					evt->crc_rx);
@@ -2763,6 +2764,13 @@ static bool api_tracked_frame(uint8_t ch, const struct radiant_rx_event *evt,
 			LOG_DBG("crc repair ch=%u rc=%d", (unsigned)ch, rc);
 			return false;
 		}
+#else
+		/* Unreachable: api_crc_repair_on stays false without the feature,
+		 * so api_sched_rx() never offers a failed frame. Compiled out so
+		 * the 960 B syndrome table is not linked into images that never
+		 * build it. */
+		return false;
+#endif
 	}
 
 	if (radiant_frame_decode(RADIANT_FRAME_CFG_TRACKING, &w, RADIANT_FRAME_TRUSTED_CRC,

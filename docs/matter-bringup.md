@@ -79,7 +79,7 @@ This is the recipe `.github/workflows/release.yml`'s "dongle_thread: Matter
 
 No MCUboot (`SB_CONFIG_BOOTLOADER_MCUBOOT=n`), so FLASH is the whole
 `slot0_partition` (1524 KB) and RAM is 256 KB = 262 144 B. The current Matter
-image links at **848 236 B flash and 259 300 B RAM, 2 844 B of RAM free**
+image links at **859 232 B flash and 250 820 B RAM, 11 324 B of RAM free**
 (§2.7). The non-Matter control arm, `thread.conf;bridge.conf`, is about
 310 KB flash and 187 KB RAM. The stage-by-stage build record is in
 [evidence/matter/build-history.md](evidence/matter/build-history.md#the-progression-on-nrf54l15dk).
@@ -125,9 +125,9 @@ linker `Memory region / Used Size` (the figure the region check enforces, not
 
 | | FLASH | region | % | RAM | region | % | RAM free |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **`nrf52840dk/nrf52840`** | **841 000 B** | 1 MB | **80.20 %** | **250 776 B** | 256 KB | **95.66 %** | **11 368 B** |
-| `nrf54l15dk/nrf54l15/cpuapp` | 848 236 B | 1524 KB | 54.35 % | 259 300 B | 256 KB | 98.92 % | 2 844 B |
-| Δ (nRF52840 − nRF54L15) | **−7 236 B** | | | **−8 524 B** | | | **+8 524 B** |
+| **`nrf52840dk/nrf52840`** | **851 720 B** | 1 MB | **81.23 %** | **242 244 B** | 256 KB | **92.41 %** | **19 900 B** |
+| `nrf54l15dk/nrf54l15/cpuapp` | 859 232 B | 1524 KB | 55.06 % | 250 820 B | 256 KB | 95.68 % | 11 324 B |
+| Δ (nRF52840 − nRF54L15) | **−7 512 B** | | | **−8 576 B** | | | **+8 576 B** |
 
 The flash and RAM breakdowns further down are from an earlier build (797 684 B
 flash, 233 816 B RAM on the nRF52840); the comparison they were taken against
@@ -213,6 +213,13 @@ build and each figure is the linker's own `RAM: ... B  256 KB  ...%` line.
 | 1 | `CONFIG_CHIP_NFC_ONBOARDING_PAYLOAD=n` | 253 116 | **−40** | 680 256 | **−1 144** |
 | 2 | `CONFIG_HEAP_MEM_POOL_SIZE=8192` | **228 532** | **−24 584** | 680 256 | 0 |
 | | **total** | **228 532** | **−24 624** | **680 256** | **−1 144** |
+| 3 (2026-12-09, full Matter plane) | `CONFIG_HEAP_MEM_POOL_SIZE=0` | 260 084 → **251 780** | **−8 304** | 859 640 → 859 568 | −72 |
+| 4 (same day) | `radiant_crc_repair()` call compiled out without `CONFIG_RADIANT_CRC_REPAIR` | **250 820** | **−960** | 859 232 | −336 |
+
+Steps 3 and 4 were measured on the current image, not the vendored-core stage
+above, so their baseline is that day's release-config build. Step 4 is not a
+`matter.conf` line: the call alone kept the 960 B syndrome table linked in
+every image that never turns repair on.
 
 **Step 2 is the finding.** `thread.conf` sets `CONFIG_HEAP_MEM_POOL_SIZE=32768`
 and calls it "the heap OpenThread wants". On the Matter arm that is not what it
@@ -251,11 +258,17 @@ are static. Zephyr's own required-minimum machinery agrees: **no subsystem in
 this build declares a `CONFIG_HEAP_MEM_POOL_ADD_SIZE_*` symbol at all**, so the
 computed requirement is zero.
 
-8192 rather than 0 is margin, not a measurement. **The `nm` check must be re-run
-whenever new code lands** — the command is in `matter.conf` beside the line —
-because a kernel heap that is too small fails at runtime in an image that
-configures, compiles, links and boots. Its last run, on the full Matter arm on
-both the nRF54L15 and the nRF52840, holds. The line is **restated in `matter.conf` rather
+**Step 3 took it to 0, which is safer than any margin.** In Zephyr v3.4.0,
+`kernel/mempool.c` compiles `k_malloc`, `k_calloc`, `k_realloc`,
+`k_aligned_alloc`, `k_thread_system_pool_assign` and `_system_heap` only when
+`K_HEAP_MEM_POOL_SIZE > 0`, so a future caller fails **at link time** instead of
+getting a runtime NULL from a pool sized by guesswork. `k_free` stays defined and
+is safe on NULL; `lib/net_buf/buf.c`'s heap pools compile out too. The 8192
+"margin" needed a hand-run `nm` check after every merge; the linker now does it
+on every build. Kconfig fallout: mcumgr `img_mgmt` and `settings_mgmt`,
+`FILE_SYSTEM`, FatFs and Zephyr CoAP all `depends on HEAP_MEM_POOL_SIZE > 0` and
+would silently vanish if enabled on this arm. Any change that wants them
+(BT-SMP DFU, for example) must restate a measured heap. The line is **restated in `matter.conf` rather
 than edited in `thread.conf`**, so the non-Matter arms keep the images their
 section 7.4 numbers were taken on.
 
@@ -399,12 +412,14 @@ upstream ships in its place
 ([record](evidence/matter/build-history.md#endpoint-2-before-and-after)).
 
 **The current image**, NCS v3.4.0, the README recipe, linker
-`Memory region / Used Size`, measured at `d3edf322`:
+`Memory region / Used Size`, measured 2026-12-09 after the kernel heap went to
+0 and the CRC-repair call site was compiled out (§2.4; the 12-02 `d3edf322`
+figures are in the build history):
 
 | Board | FLASH | RAM | RAM free |
 |---|---:|---:|---:|
-| `nrf54l15dk/nrf54l15/cpuapp` | 848 236 B | 259 300 B | 2 844 B |
-| `nrf52840dk/nrf52840` | 841 000 B | 250 776 B | 11 368 B |
+| `nrf54l15dk/nrf54l15/cpuapp` | 859 232 B | 250 820 B | 11 324 B |
+| `nrf52840dk/nrf52840` | 851 720 B | 242 244 B | 19 900 B |
 
 §2.3 and §9 use these figures. Still **do not add `OccupancySensing` to the ZAP**
 (trap 19): its server's init callback runs on every dynamic endpoint and writes
@@ -549,7 +564,7 @@ different and more informative answer than `n`.
 | `CONFIG_CHIP_USE_OPENTHREAD_ENDPOINT` | **ABSENT** | — | **ABSENT** | — |
 | `CONFIG_PICOLIBC` | y | — | y | — |
 | `CONFIG_CHIP_MALLOC_SYS_HEAP_OVERRIDE` / `_SIZE` | y / 10240 | — | y / 10240 | — |
-| `CONFIG_HEAP_MEM_POOL_SIZE` | **8192** | **8192** | 32768 | — |
+| `CONFIG_HEAP_MEM_POOL_SIZE` | **0** | **0** | 32768 | — |
 | `CONFIG_CHIP_NFC_ONBOARDING_PAYLOAD` | **not set** | — | y | — |
 | `CONFIG_NFC_T2T_NRFXLIB` | not set | — | — | — |
 | `CONFIG_CHIP_SYSTEM_PACKETBUFFER_POOL_SIZE` | 15 | — | — | — |
