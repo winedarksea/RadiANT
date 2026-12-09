@@ -780,32 +780,37 @@ static void deliver_overflow(void)
  * returned too, its event delivered or still queued. The bridge frees by
  * count, oldest first, so delivering these ahead of the queue frees only
  * blocks the core has already handed back, and the same ones in the end.
- * Outside the ring, so it cannot be refused itself. Returns how many it
+ * Outside the ring, so it cannot be refused itself. Delivers at most budget
+ * and leaves the rest owed, still reported by radiant_event_pending(), so
+ * radiant_event_drain()'s max_msgs bounds these too. Returns how many it
  * delivered.
  */
-static uint32_t deliver_owed(void)
+static uint32_t deliver_owed(uint32_t budget)
 {
-	uint32_t sent = 0u;
-	uint32_t ch;
+	uint32_t     sent = 0u;
+	uint32_t     ch;
+	unsigned int key;
+	bool         any;
 
-	{
-		unsigned int key = radiant_event_crit_enter();
-		bool         any = g.owed_any;
-
-		g.owed_any = false;
-		radiant_event_crit_exit(key);
-		if (!any) {
-			return 0u;
-		}
+	key = radiant_event_crit_enter();
+	any = g.owed_any;
+	radiant_event_crit_exit(key);
+	if (!any || budget == 0u) {
+		return 0u;
 	}
 
-	for (ch = 0u; ch <= (uint32_t)RADIANT_EVENT_CHANNEL_MAX; ch++) {
-		unsigned int    key = radiant_event_crit_enter();
-		uint16_t        n = g.owed[ch];
-		uint8_t         body[3];
+	for (ch = 0u; ch <= (uint32_t)RADIANT_EVENT_CHANNEL_MAX && sent < budget;
+	     ch++) {
+		uint16_t           n;
+		uint8_t            body[3];
 		struct radiant_msg msg;
 
-		g.owed[ch] = 0u;
+		key = radiant_event_crit_enter();
+		n = g.owed[ch];
+		if ((uint32_t)n > budget - sent) {
+			n = (uint16_t)(budget - sent);
+		}
+		g.owed[ch] = (uint16_t)(g.owed[ch] - n);
 		radiant_event_crit_exit(key);
 
 		body[0] = (uint8_t)ch;
@@ -822,6 +827,18 @@ static uint32_t deliver_owed(void)
 			sent++;
 		}
 	}
+
+	/* Recomputed under the lock rather than cleared up front: a channel
+	 * cut short by the budget, or skipped, stays owed, and owe() sets the
+	 * flag inside this same lock, so a post during the deliveries above is
+	 * not lost either. */
+	key = radiant_event_crit_enter();
+	any = false;
+	for (ch = 0u; ch <= (uint32_t)RADIANT_EVENT_CHANNEL_MAX; ch++) {
+		any = any || (g.owed[ch] != 0u);
+	}
+	g.owed_any = any;
+	radiant_event_crit_exit(key);
 	return sent;
 }
 
@@ -847,6 +864,15 @@ uint16_t radiant_event_queued(void)
 	return (uint16_t)used;
 }
 
+/* What is left of one drain's max_msgs after sent; 0 means no bound. */
+static uint32_t drain_room(uint32_t max_msgs, uint32_t sent)
+{
+	if (max_msgs == 0u) {
+		return UINT32_MAX;
+	}
+	return (sent < max_msgs) ? (max_msgs - sent) : 0u;
+}
+
 uint32_t radiant_event_drain(uint32_t max_msgs)
 {
 	unsigned int key;
@@ -870,7 +896,7 @@ uint32_t radiant_event_drain(uint32_t max_msgs)
 		deliver_overflow();
 		sent++;
 	}
-	sent += deliver_owed();
+	sent += deliver_owed(drain_room(max_msgs, sent));
 
 	while (max_msgs == 0u || sent < max_msgs) {
 		struct radiant_event_slot s;
@@ -892,7 +918,7 @@ uint32_t radiant_event_drain(uint32_t max_msgs)
 	}
 	/* Again at the end: a post refused while this drain ran has no later
 	 * wakeup of its own if the ring is empty by the time we finish. */
-	sent += deliver_owed();
+	sent += deliver_owed(drain_room(max_msgs, sent));
 
 	key = radiant_event_crit_enter();
 	g.draining = false;

@@ -81,12 +81,14 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_DIAG_COUNTERS src/radiant_diag.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_POWER_DIAG src/radiant_power_diag.c)
 
 # Single-bit CRC repair. Compiled unconditionally rather than behind its own
-# Kconfig symbol, and the ~1 KB it costs is worth what it buys: the unit-test
-# application can exercise the arithmetic whether or not a given build turns
-# the feature on, so the syndrome table's duplicate check runs in CI on every
-# build instead of only on the ones that opted in. CONFIG_RADIANT_CRC_REPAIR
-# gates the CALL SITE in src/ant_api/radiant_ant.c, which is where the
-# false-accept trade-off is actually taken.
+# Kconfig symbol: the unit-test application can exercise the arithmetic
+# whether or not a given build turns the feature on, so the syndrome table's
+# duplicate check runs in CI on every build instead of only on the ones that
+# opted in. CONFIG_RADIANT_CRC_REPAIR gates the CALL SITES in
+# src/ant_api/radiant_ant.c (init and repair), which is where the
+# false-accept trade-off is actually taken; with both compiled out,
+# --gc-sections drops the module, so its ~1 KB of RAM (the 960 B table) is
+# paid only by builds with CONFIG_RADIANT_CRC_REPAIR=y.
 zephyr_library_sources(src/radiant_crc_repair.c)
 
 # The third refutation for a repaired frame: is the payload a physically

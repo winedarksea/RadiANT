@@ -509,8 +509,9 @@ bool radiant_event_pending(void);
 
 /*
  * Assemble and deliver queued messages through radiant_on_message(), oldest
- * first, returning how many were delivered. max_msgs bounds one call; 0
- * means "everything currently queued".
+ * first, returning how many were delivered. max_msgs bounds one call,
+ * counting the overflow marker and late burst-block releases too; whatever
+ * does not fit stays pending. 0 means "everything currently queued".
  *
  * THREAD CONTEXT ONLY. radiant_on_message() must not be re-entered or called
  * from inside an radiant_ant_* call the bridge made, so the drain belongs on
