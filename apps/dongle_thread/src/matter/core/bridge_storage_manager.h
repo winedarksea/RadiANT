@@ -96,9 +96,14 @@ public:
 	bool Init();
 
 	/**
-	 * @brief RadiANT: record a Matter factory reset before CHIP deletes the fabrics.
+	 * @brief RadiANT (review 2026-12-08): the fabric table has just emptied.
+	 *
+	 * Clears br/ synchronously and stops every later br/ write until the
+	 * reboot NCS schedules (bridge_storage_codec.h, NoFabricClear). A failure
+	 * is logged; the next boot's clear is the backstop. Called on the CHIP
+	 * thread by the fabric-table delegate Init() registers.
 	 */
-	void MarkFactoryResetPending();
+	void ClearAtLastFabricRemoval();
 
 	/**
 	 * @brief Store bridged devices count into settings
@@ -224,8 +229,19 @@ public:
 	RadiantMatter::EndpointHighWater::MarkLoad LoadEndpointHighWater(uint16_t &next);
 
 private:
-	/* RadiANT: clear bridge storage and then retire the pending reset key. */
-	bool FactoryReset();
+	/* RadiANT (review 2026-12-08, NoFabricClear): with an empty fabric table,
+	 * clear br/ and retire older firmware's br_reset. False: br/ could not be
+	 * cleared, so Init() fails and no bridged endpoint is restored or made. */
+	bool ClearIfNoFabric();
+
+	/* RadiANT: delete br/ (NonSecureFactoryReset()), then probe it again.
+	 * False: the delete failed. residue: a key is still there after it. */
+	bool ClearBridgeSubtree(bool &residue);
+
+	/* RadiANT: false once ClearAtLastFabricRemoval() has run. */
+	bool Writable();
+	bool mSealed = false;
+	bool mSealedLogged = false;
 
 	/**
 	 * @brief RadiANT: decide what the store at boot is (RadiantMatter::StoreStartup::Classify()).

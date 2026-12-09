@@ -1102,9 +1102,10 @@ constexpr uint8_t kEndpointHighWaterMarkerValue = 1;
  * the same file then returns the error before nrf_matter_cluster_init_run_all(),
  * and matter_app.cpp's thread logs it and returns without draining the
  * application task queue. The ANT side does not depend on any of this and
- * keeps running. The way out is a Matter factory reset (it clears br/ at the
- * next boot with an empty fabric table) or the sw0 long-hold full wipe
- * (src/factory_reset.c), which also works while fabrics remain.
+ * keeps running. The way out is removing the last Matter fabric (that clears
+ * br/, and so does every boot with no fabric: NoFabricClear) or the sw0
+ * long-hold full wipe (src/factory_reset.c), which also works while fabrics
+ * remain.
  *
  * TRULY EMPTY means no key at all under br/: no br/ver, and none of br/brd_cnt,
  * br/brd_ids, br/brd/<n> (any n), the endpoint mark br/brd_ep_hw or its marker
@@ -1121,8 +1122,8 @@ constexpr uint8_t kEndpointHighWaterMarkerValue = 1;
  * Init() finds `otherKeys` with ONE pass over the br/ subtree, so the answer
  * does not depend on any build's slot count (a record at a slot this build
  * cannot restore still counts) and costs one settings scan, the price of a
- * single NonSecureHasEntry(). The settings name match keeps the factory
- * reset's own key, br_reset, out of the br/ subtree.
+ * single NonSecureHasEntry(). The settings name match keeps br_reset (the
+ * pending-reset key older firmware wrote, NoFabricClear) out of the br/ subtree.
  *
  * Telling "absent" from "unreadable" (ReadVersion()) works as for the list
  * and the endpoint mark: NonSecureLoad() fails alike for a missing key and a
@@ -1182,4 +1183,85 @@ inline bool NeedsStoreProbe(Version version)
 }
 
 } /* namespace StoreStartup */
+
+/*
+ * NO FABRIC, NO BRIDGE STORE (review 2026-12-08, owner decision). A bridge
+ * that belongs to no Matter fabric must not restore, or let a commissioner
+ * read, endpoint records written for an earlier fabric: their labels name
+ * sensors that may no longer be there. So br/ is cleared in two places, and
+ * the ANT+ pairings (radiant/bind/...) are kept in both:
+ *
+ *   - AT LAST-FABRIC REMOVAL, synchronously, from BridgeStorageManager's own
+ *     FabricTable::Delegate::OnFabricRemoved() when FabricCount() reaches 0.
+ *     That is the same condition NCS's AppFabricTableDelegate uses to close
+ *     the commissioning window and schedule the erase-and-reboot
+ *     (CONFIG_CHIP_LAST_FABRIC_REMOVED_ERASE_AND_REBOOT), so the ~1 s before
+ *     the reboot holds no stale records; the store also stops writing br/
+ *     until the reboot, so live endpoints still in RAM cannot write a list
+ *     back. A failure there is only logged: the boot rule is the backstop.
+ *   - AT EVERY BOOT WITH AN EMPTY FABRIC TABLE, in BridgeStorageManager::Init()
+ *     before the store version is checked or anything is restored. PostServerInit()
+ *     runs inside DoInitChipServer(), one work item on the CHIP event loop,
+ *     and every BLE write or UDP datagram reaches CHIP as a later event on
+ *     that same loop, so no PASE exchange can be served before the clear
+ *     has finished, although Server::Init() has already opened the window.
+ *
+ * The clear is confirmed by probing br/ again: settings_load_subtree_direct()
+ * returns 0 whatever its callbacks did, so a key that is still there after the
+ * clear is a failure (`residue`), the same as the clear reporting one.
+ *
+ *   fabrics   clear     residue   Outcome
+ *   > 0       -         -         Keep     (br/ untouched; restore as usual)
+ *   0         ok        none      Cleared  (start from an empty store)
+ *   0         failed    any       Refuse   (Init() fails: no bridged endpoint)
+ *   0         ok        found     Refuse
+ *
+ * Refuse leaves what StoreStartup's refusal leaves (above): commissioning,
+ * root, aggregator and endpoint 2 keep working, no bridged endpoint is
+ * restored or created, so the records stay unreadable over Matter.
+ *
+ * br_reset, the pending-reset key older firmware wrote outside br/ on CHIP's
+ * kFactoryReset event, plays no part any more. A boot with no fabric deletes
+ * it if it is there (`retireMarker`); a failure to read or delete it is only
+ * logged, because nothing reads it now. With fabrics present it is left alone.
+ *
+ * Accepted consequences: an uncommissioned bridge rebuilds its endpoints and
+ * endpoint ids at every boot, and a fabric table that fails to load and reads
+ * as empty also clears br/.
+ */
+namespace NoFabricClear
+{
+
+enum class Outcome : uint8_t {
+	Keep,    /* fabrics remain: br/ untouched */
+	Cleared, /* no fabric: br/ cleared and probed empty */
+	Refuse,  /* no fabric and br/ not cleared: Init() fails */
+};
+
+/* What settings_get_val_len("br_reset") said: < 0 an error, 0 no key,
+ * > 0 the key is there. */
+enum class LegacyMarker : uint8_t {
+	Absent,
+	Present,
+	Unknown, /* the read failed */
+};
+
+LegacyMarker ReadLegacyMarker(long valueLength);
+
+/* True when the clear has to run at all. */
+inline bool NeedsClear(size_t fabricCount)
+{
+	return fabricCount == 0;
+}
+
+struct Decision {
+	Outcome outcome;
+	bool retireMarker; /* delete br_reset (best effort) */
+};
+
+/* The table above. clearOk and residue are ignored while fabrics remain
+ * (nothing was cleared); marker only decides retireMarker. */
+Decision Classify(size_t fabricCount, LegacyMarker marker, bool clearOk, bool residue);
+
+} /* namespace NoFabricClear */
 } /* namespace RadiantMatter */

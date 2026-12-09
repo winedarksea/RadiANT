@@ -15,10 +15,45 @@
 
 LOG_MODULE_DECLARE(app, CONFIG_CHIP_APP_LOG_LEVEL);
 
+/* RadiANT (review 2026-12-08): the last-fabric clear below relies on the reboot
+ * that follows it. ERASE_ONLY or PAIRING_START would keep the live endpoints in
+ * RAM - labels for sensors an earlier fabric saw - in front of the next
+ * commissioner, with the store sealed (bridge_storage_codec.h, NoFabricClear). */
+#if !defined(CONFIG_CHIP_LAST_FABRIC_REMOVED_ERASE_AND_REBOOT)
+#error "The Matter bridge needs CONFIG_CHIP_LAST_FABRIC_REMOVED_ERASE_AND_REBOOT (NoFabricClear)"
+#endif
+
 namespace
 {
-/* RadiANT: outside br/ so an interrupted subtree delete can be retried. */
-constexpr char kFactoryResetPendingKey[] = "br_reset";
+/* RadiANT: the pending-reset key older firmware wrote outside br/. Nothing
+ * reads it now; a boot with no fabric deletes it (NoFabricClear). */
+constexpr char kLegacyResetPendingKey[] = "br_reset";
+
+/* RadiANT: bench_br_clear_fault.conf (Kconfig ANT_DONGLE_MATTER_TEST_BR_CLEAR_FAULT).
+ * 0 in every other build, and the fault branches below fold away. */
+#if defined(CONFIG_ANT_DONGLE_MATTER_TEST_BR_CLEAR_FAULT)
+constexpr int kBrClearFault = CONFIG_ANT_DONGLE_MATTER_TEST_BR_CLEAR_FAULT;
+#else
+constexpr int kBrClearFault = 0;
+#endif
+
+/* RadiANT: clears br/ the moment the fabric table empties. Same condition as
+ * NCS's AppFabricTableDelegate (fabric_table_delegate.h), which closes the
+ * commissioning window and schedules the erase-and-reboot; FabricTable::Delete()
+ * calls OnFabricRemoved() after the fabric is gone from storage and from the
+ * count. Runs on the CHIP thread. */
+class LastFabricDelegate : public chip::FabricTable::Delegate {
+public:
+	void OnFabricRemoved(const chip::FabricTable &fabricTable, chip::FabricIndex fabricIndex) override
+	{
+		ARG_UNUSED(fabricIndex);
+		if (RadiantMatter::NoFabricClear::NeedsClear(fabricTable.FabricCount())) {
+			Nrf::BridgeStorageManager::Instance().ClearAtLastFabricRemoval();
+		}
+	}
+};
+
+LastFabricDelegate sLastFabricDelegate;
 
 template <class T> bool LoadDataToObject(Nrf::PersistentStorageNode *node, T &data)
 {
@@ -75,22 +110,24 @@ bool BridgeStorageManager::Init()
 {
 	const PSErrorCode status = Nrf::GetPersistentStorage().NonSecureInit(&mBridge);
 
+	/* RadiANT: after NonSecureInit(), which sets the root node the clear
+	 * deletes under, and whether or not this Init() succeeds: a refused store
+	 * is still cleared when the last fabric goes. AddFabricDelegate() ignores
+	 * a second registration. */
+	if (chip::Server::GetInstance().GetFabricTable().AddFabricDelegate(&sLastFabricDelegate) != CHIP_NO_ERROR) {
+		LOG_ERR("Could not watch for the last Matter fabric's removal");
+	}
+
 	if (status != PSErrorCode::Success) {
 		return false;
 	}
 
-	/* RadiANT: CHIP posts kFactoryReset before deleting fabrics. Wait until
-	 * boot has loaded an empty fabric table before allowing endpoint reuse.
-	 * This runs before the high-water mark or any bridged devices are read. */
-	if (chip::Server::GetInstance().GetFabricTable().FabricCount() == 0) {
-		const ssize_t pending = settings_get_val_len(kFactoryResetPendingKey);
-		if (pending < 0) {
-			LOG_ERR("Could not check pending Matter bridge reset: %zd", pending);
-			return false;
-		}
-		if (pending > 0 && !FactoryReset()) {
-			return false;
-		}
+	/* RadiANT: no fabric, no bridge store (bridge_storage_codec.h,
+	 * NoFabricClear). Before the version check, the bench poke and any
+	 * restore; on the CHIP thread inside DoInitChipServer(), so no PASE
+	 * exchange is served until it has finished. */
+	if (!ClearIfNoFabric()) {
+		return false;
 	}
 
 	/* RadiANT: check the store's version; nothing is converted. */
@@ -127,31 +164,112 @@ bool BridgeStorageManager::Init()
 	return true;
 }
 
-void BridgeStorageManager::MarkFactoryResetPending()
+/* RadiANT: delete every key under br/ and look again. The ANT+ pairings
+ * (radiant/bind/...) and CHIP's own keys are outside br/ and stay. */
+bool BridgeStorageManager::ClearBridgeSubtree(bool &residue)
 {
-	/* RadiANT: keep the request through the CHIP reboot. */
-	const uint8_t pending = 1;
-	const int err = settings_save_one(kFactoryResetPendingKey, &pending, sizeof(pending));
-	if (err != 0) {
-		LOG_ERR("Could not record pending Matter bridge reset: %d", err);
+	residue = false;
+	if (Nrf::GetPersistentStorage().NonSecureFactoryReset() != PSErrorCode::Success) {
+		return false;
+	}
+	/* settings_load_subtree_direct() returns 0 whatever its callbacks did:
+	 * a key still there is the proof the clear did not take. */
+	residue = BridgeSubtreeHasKeys();
+	return true;
+}
+
+bool BridgeStorageManager::ClearIfNoFabric()
+{
+	using namespace RadiantMatter::NoFabricClear;
+
+	const size_t fabrics = chip::Server::GetInstance().GetFabricTable().FabricCount();
+
+	if (!NeedsClear(fabrics)) {
+		return true; /* Keep: fabrics remain, and so does br/ */
+	}
+
+	/* An empty store is not cleared again: no write at all on the boots of
+	 * a bridge waiting to be commissioned. A probe that cannot look says
+	 * "not empty", so the clear runs and fails. */
+	const bool hadKeys = BridgeSubtreeHasKeys();
+	bool clearOk = true;
+	bool residue = false;
+
+	if (kBrClearFault >= 2) {
+		LOG_WRN("BENCH: br/ clear at boot skipped (TEST_BR_CLEAR_FAULT=%d): reporting it failed", kBrClearFault);
+		clearOk = false;
+	} else if (hadKeys) {
+		clearOk = ClearBridgeSubtree(residue);
+	}
+
+	const long markerLength = static_cast<long>(settings_get_val_len(kLegacyResetPendingKey));
+	const LegacyMarker marker = ReadLegacyMarker(markerLength);
+	const Decision decision = Classify(fabrics, marker, clearOk, residue);
+
+	if (decision.retireMarker) {
+		const int err = settings_delete(kLegacyResetPendingKey);
+
+		if (err != 0 || marker == LegacyMarker::Unknown) {
+			LOG_WRN("br_reset from older firmware: read %ld, delete %d (unused now, ignored)", markerLength, err);
+		} else {
+			LOG_INF("br_reset from older firmware deleted");
+		}
+	}
+
+	switch (decision.outcome) {
+	case Outcome::Cleared:
+		LOG_INF("No Matter fabric at boot: bridge store %s; ANT+ pairings kept",
+			hadKeys ? "cleared" : "already empty");
+		return true;
+	case Outcome::Refuse:
+	default:
+		LOG_ERR("No Matter fabric at boot: bridge store NOT cleared (%s): bridged endpoints off",
+			clearOk ? "keys left under br/" : "clear failed");
+		return false;
+	case Outcome::Keep:
+		return true; /* not reached: NeedsClear() was true */
 	}
 }
 
-bool BridgeStorageManager::FactoryReset()
+void BridgeStorageManager::ClearAtLastFabricRemoval()
 {
-	/* RadiANT: keep the request until the bridge subtree has been cleared. */
-	if (Nrf::GetPersistentStorage().NonSecureFactoryReset() != PSErrorCode::Success) {
-		LOG_ERR("Could not clear Matter bridge settings");
-		return false;
+	using namespace RadiantMatter::NoFabricClear;
+
+	/* Whatever the clear does: the reboot NCS has scheduled is a second away,
+	 * and nothing the live endpoints write before it may land in br/. */
+	mSealed = true;
+
+	bool clearOk = false;
+	bool residue = false;
+
+	if (kBrClearFault >= 1) {
+		LOG_WRN("BENCH: br/ clear at last-fabric removal skipped (TEST_BR_CLEAR_FAULT=%d): reporting it failed",
+			kBrClearFault);
+	} else {
+		clearOk = ClearBridgeSubtree(residue);
 	}
 
-	const int err = settings_delete(kFactoryResetPendingKey);
-	if (err != 0) {
-		LOG_ERR("Could not retire pending Matter bridge reset: %d", err);
-		return false;
+	if (Classify(0, LegacyMarker::Absent, clearOk, residue).outcome == Outcome::Cleared) {
+		LOG_INF("Last Matter fabric removed: bridge store cleared, no bridge store writes until reboot; ANT+ "
+			"pairings kept");
+	} else {
+		LOG_ERR("Last Matter fabric removed: bridge store NOT cleared (%s); the next boot clears it before "
+			"restoring",
+			clearOk ? "keys left under br/" : "clear failed");
 	}
-	LOG_INF("Matter bridge settings cleared by factory reset");
-	return true;
+}
+
+/* RadiANT: false once ClearAtLastFabricRemoval() has run (logged once). */
+bool BridgeStorageManager::Writable()
+{
+	if (!mSealed) {
+		return true;
+	}
+	if (!mSealedLogged) {
+		mSealedLogged = true;
+		LOG_WRN("Bridge store write refused: last Matter fabric removed, reboot pending");
+	}
+	return false;
 }
 
 /* RadiANT: no store is ever converted. bridge_storage_codec.h StoreStartup has
@@ -216,6 +334,9 @@ bool BridgeStorageManager::BridgeSubtreeHasKeys()
 
 bool BridgeStorageManager::StoreBridgedDevicesCount(uint8_t count)
 {
+	if (!Writable()) {
+		return false;
+	}
 	const PSErrorCode status =
 		Nrf::GetPersistentStorage().NonSecureStore(&mBridgedDevicesCount, &count, sizeof(count));
 
@@ -229,6 +350,9 @@ bool BridgeStorageManager::LoadBridgedDevicesCount(uint8_t &count)
 
 bool BridgeStorageManager::StoreBridgedDevicesIndexes(uint8_t *indexes, uint8_t count)
 {
+	if (!Writable()) {
+		return false;
+	}
 	if (!indexes) {
 		return false;
 	}
@@ -281,6 +405,9 @@ RadiantMatter::StoredIndexes::ListLoad BridgeStorageManager::LoadBridgedDevicesL
 
 bool BridgeStorageManager::StoreBridgedDevice(BridgedDevice &device, uint8_t index)
 {
+	if (!Writable()) {
+		return false;
+	}
 	uint8_t buffer[sizeof(BridgedDevice) + kMaxUserDataSize];
 	uint16_t counter = 0;
 	Nrf::PersistentStorageNode id = CreateIndexNode(index, &mBridgedDevice);
@@ -332,6 +459,9 @@ bool BridgeStorageManager::HasBridgedDevice(uint8_t index)
 
 bool BridgeStorageManager::RemoveBridgedDevice(uint8_t index)
 {
+	if (!Writable()) {
+		return false;
+	}
 	Nrf::PersistentStorageNode id = CreateIndexNode(index, &mBridgedDevice);
 	const PSErrorCode status = Nrf::GetPersistentStorage().NonSecureRemove(&id);
 
@@ -341,6 +471,9 @@ bool BridgeStorageManager::RemoveBridgedDevice(uint8_t index)
 /* RadiANT: the endpoint high-water mark (security review 2026-11-20 item B). */
 bool BridgeStorageManager::StoreEndpointHighWater(uint16_t next)
 {
+	if (!Writable()) {
+		return false;
+	}
 	uint8_t buffer[RadiantMatter::EndpointHighWater::kSize];
 
 	RadiantMatter::EndpointHighWater::Encode(next, buffer);
@@ -371,6 +504,9 @@ bool BridgeStorageManager::EndpointHighWaterMarkerPresent()
 
 void BridgeStorageManager::StoreEndpointHighWaterMarker()
 {
+	if (!Writable()) {
+		return;
+	}
 	const uint8_t marker = RadiantMatter::StorageLayout::kEndpointHighWaterMarkerValue;
 
 	if (Nrf::GetPersistentStorage().NonSecureStore(&mEndpointHighWaterMarker, &marker, sizeof(marker)) ==
