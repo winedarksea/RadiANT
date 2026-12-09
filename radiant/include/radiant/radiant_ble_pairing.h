@@ -128,6 +128,39 @@ int radiant_ble_lru_decode(const uint8_t *in, size_t len,
 			   struct radiant_ble_lru_entry *t, size_t n,
 			   uint32_t *max_seq);
 
+/* ── The pairing key (CONFIG_RADIANT_BLE_PAIRING_KEY) ────────────────────────
+ *
+ * A long press of one input key (Zephyr input subsystem, INPUT_EV_KEY with
+ * code CONFIG_RADIANT_BLE_PAIRING_KEY) opens a pairing window of
+ * CONFIG_RADIANT_BLE_PAIRING_KEY_WINDOW_S: physical presence, the same
+ * authorisation as a console button. The window opens when the key has been
+ * held CONFIG_RADIANT_BLE_PAIRING_KEY_HOLD_MS, while it is still down, once
+ * per press; a shorter press does nothing (it stays free for the product's
+ * own short-press action). The decisions are these two kernel-free
+ * functions; radiant_ble_pairing_key.c is the INPUT_CALLBACK_DEFINE glue.
+ */
+enum radiant_ble_key_action {
+	RADIANT_BLE_KEY_NONE = 0,
+	RADIANT_BLE_KEY_ARM,    /* pressed: start the hold timer */
+	RADIANT_BLE_KEY_DISARM, /* released before the hold: cancel it */
+};
+
+struct radiant_ble_key_state {
+	int64_t down_ms;
+	bool down;
+	bool fired; /* this press has already opened the window */
+};
+
+/* A key event: `value` as Zephyr reports it (0 release, else press or
+ * auto-repeat). */
+enum radiant_ble_key_action radiant_ble_key_event(struct radiant_ble_key_state *k,
+						  int32_t value, int64_t now_ms);
+
+/* The hold timer fell due: true (once per press) when the key is still down
+ * and has been for `hold_ms` - open the window now. */
+bool radiant_ble_key_due(struct radiant_ble_key_state *k, int64_t now_ms,
+			 uint32_t hold_ms);
+
 /* ── Zephyr glue ──────────────────────────────────────────────────────────── */
 
 /* Open (or re-open, restarting the clock) a window of 1..600 s. Returns 0 or
