@@ -84,7 +84,8 @@ static int write_pass(void)
 	for (size_t i = 0u; i < n; i++) {
 		int err;
 
-		(void)snprintf(name, sizeof(name), SUBTREE "/%s", snap[i].key);
+		(void)snprintf(name, sizeof(name), SUBTREE "/%.*s",
+			       (int)RADIANT_SENSOR_SETTINGS_KEY_MAX, snap[i].key);
 		err = settings_save_one(name, snap[i].val, snap[i].len);
 		if (err != 0) {
 			LOG_ERR("settings_save_one(%s): %d", name, err);

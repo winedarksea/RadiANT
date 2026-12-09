@@ -51,7 +51,6 @@ static atomic_t disconnect_seen;
 	(IS_ENABLED(CONFIG_RADIANT_BLE_NAME_DEVNUM_SUFFIX) ? RADIANT_BLE_NAME_SUFFIX_MAX : 0u)
 
 /*
-/*
  * The payload is built by radiant_ble_adv_payload (radiant_ble_adv_payload.h),
  * which checks the 31-byte budget itself:
  *
