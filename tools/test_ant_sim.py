@@ -1235,6 +1235,46 @@ class TestPage84Injection(unittest.TestCase):
                 page84_at=[float("nan"), 1.0])
 
 
+@unittest.skipIf(ant_sim is None, "pyusb is not installed")
+class TestBscStandaloneSensors(unittest.TestCase):
+    """Speed (0x7B) and cadence (0x7A) masters: the spec's page rotation.
+
+    Checked on the sim's own output, not through ant_verify, which has no
+    rule for these device types yet.
+    """
+
+    def test_registered_profiles(self):
+        self.assertIs(ant_sim.SENSORS["bike-speed"], ant_sim.SpeedSensor)
+        self.assertIs(ant_sim.SENSORS["bike-cadence"], ant_sim.CadenceSensor)
+
+    def test_background_every_65th_message_and_toggle_every_4(self):
+        for profile, device_type in (
+                ("bike-speed", ap.BSC_SPEED_DEVICE_TYPE),
+                ("bike-cadence", ap.BSC_CADENCE_DEVICE_TYPE)):
+            sensor = build(profile)
+            count = 200
+            records = ant_sim.dry_run([sensor],
+                                      count * sensor.period_s + 1e-6)
+            self.assertEqual(len(records), count, profile)
+            for message, (_, dt, _, payload) in enumerate(records, start=1):
+                self.assertEqual(dt, device_type, profile)
+                got = ap.decode(payload, dt)
+                if message % 65 == 0:
+                    page = (message // 65 - 1) % 3 + 1
+                else:
+                    page = 0
+                where = f"{profile} message {message}"
+                self.assertEqual(got["page"], page, where)
+                self.assertEqual(got["toggle"], ((message - 1) // 4) & 1, where)
+                if page == 1:
+                    self.assertEqual(got["operating_s"] % 2, 0, where)
+                elif page == 2:
+                    self.assertEqual(got["manufacturer_id"], 0xFF, where)
+                elif page == 3:
+                    self.assertEqual(got["hw_version"], 1, where)
+                    self.assertEqual(got["model_number"], 1, where)
+
+
 class _StubSensor:
     def __init__(self, channel: int, period_s: float):
         self.channel = channel

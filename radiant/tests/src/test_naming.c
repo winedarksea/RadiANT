@@ -189,6 +189,13 @@ ZTEST(radiant_naming, test_the_series_a_real_sensor_carries_all_get_their_own_na
 		{ RADIANT_FIELD_SPEED, 0x13u },        { RADIANT_FIELD_ENUM_GENERIC, 0x14u },
 		{ RADIANT_FIELD_ENUM_GENERIC, 0x15u }, { RADIANT_FIELD_ENUM_GENERIC, 0x16u },
 	};
+	/* radiant_bsc_adapter.h: the combined sensor posts both halves. */
+	static const struct field bsc[] = {
+		{ RADIANT_FIELD_FREQUENCY, 0x00u },   { RADIANT_FIELD_REVOLUTIONS, 0x01u },
+		{ RADIANT_FIELD_SPEED, 0x03u },       { RADIANT_FIELD_REVOLUTIONS, 0x04u },
+		{ RADIANT_FIELD_DISTANCE, 0x05u },    { RADIANT_FIELD_DURATION, 0x06u },
+		{ RADIANT_FIELD_DURATION, 0x07u },
+	};
 
 	const struct {
 		const char         *what;
@@ -207,6 +214,7 @@ ZTEST(radiant_naming, test_the_series_a_real_sensor_carries_all_get_their_own_na
 		{ "environment", DEVTYPE_ENV, 0u, env, ARRAY_SIZE(env) },
 		{ "running dynamics", 0x1Eu, 0u, rd, ARRAY_SIZE(rd) },
 		{ "bike radar", 0x28u, 0u, radar, ARRAY_SIZE(radar) },
+		{ "speed and cadence", 0x79u, 0u, bsc, ARRAY_SIZE(bsc) },
 		{ "an unknown device type", 0x5Cu, 0u, hr, ARRAY_SIZE(hr) },
 	};
 
