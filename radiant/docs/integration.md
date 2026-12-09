@@ -236,3 +236,45 @@ Wiring a real receiver needs `struct radiant_sched_cbs`, the radio callbacks
 `radiant_ant_init()` shows the order: `radiant_channel_init()`, `radiant_event_init()`,
 `radiant_sched_init()`, `radiant_radio_init()`, `radiant_search_init()`, with each
 step preconditioning the next.
+
+## BLE and sensor building blocks
+
+These are for a product that is itself a sensor (a heart-rate strap, a trainer,
+a treadmill) and speaks BLE beside ANT+. Each has a pure core, tested on
+native_sim under `tests/ble` and `tests/sensor`, and a thin Zephyr glue file.
+
+- **Advertising payload** (`radiant_ble_adv_payload.h`, part of
+  `CONFIG_RADIANT_BLE`). Fill a `struct radiant_ble_adv_payload_cfg` with the
+  16-bit service UUIDs, optional service data, and where the appearance and
+  the name go (advertising data, scan response, or neither), then call
+  `radiant_ble_adv_payload_init()`. It builds `ad[]`/`sd[]`, applies the
+  device-number name suffix (dropped when it would not fit), checks the 31-byte
+  budget (`-E2BIG`), and hands the result to `radiant_ble_adv_init()`. The
+  `RADIANT_BLE_ADV_BYTES_*` macros let an app `BUILD_ASSERT` its budget.
+- **SC Control Point core** (`radiant_ble_sc.h`, `CONFIG_RADIANT_BLE_SC`).
+  `radiant_ble_sc_cp_decide()` turns a CSCS/RSCS SC Control Point write into
+  either an ATT error or an action plus the response to indicate. The
+  `radiant_ble_sc_dialect_cps` table gives the Cycling Power opcodes, response
+  code and ATT errors, so a CPS Control Point can reuse the same core. The app
+  owns the GATT service and performs the action.
+- **Pairing key** (`CONFIG_RADIANT_BLE_PAIRING_KEY=<input key code>`). Holding
+  that key for `_HOLD_MS` opens the pairing window for `_WINDOW_S` seconds.
+  The key comes from the Zephyr input subsystem (`gpio-keys` or any other
+  input driver).
+- **HR publisher** (`radiant_sensor_hr.h`, `CONFIG_RADIANT_SENSOR_HR`).
+  Turns a beat queue into HR plus RR intervals for both ANT+ and BLE HRS
+  output; moved here from `apps/hrm_ble`.
+- **Battery** (`radiant_battery.h`, `CONFIG_RADIANT_BATTERY`). One runtime
+  battery state, set by the app (`radiant_battery_set()`) or polled from the
+  `radiant,battery` chosen node (a `fuel_gauge` device, or a voltage sensor
+  read through an OCV table). When `CONFIG_BT_BAS` is on, the state feeds BAS
+  and BAS level status. ANT+ page 82 and the SDM status code use
+  `radiant_battery_get_ant82()` / `_get_sdm()` with the
+  `radiant_profile_*_set_battery()` setters. The battery id stays with the
+  caller.
+- **Persisted settings** (`radiant_sensor_settings.h`,
+  `CONFIG_RADIANT_SENSOR_SETTINGS`). Small key/value settings (wheel size,
+  calibration offset, location) in the `rsens` settings subtree. Writes are
+  coalesced: a control-point change is written after `_SET_GUARD_MS`, a
+  frequently changing value at most every `_FLUSH_MIN_S` seconds, and anything
+  dirty on BLE disconnect.
