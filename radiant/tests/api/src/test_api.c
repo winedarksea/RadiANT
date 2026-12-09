@@ -4780,15 +4780,15 @@ static void drain_and_clear_log(void)
 }
 
 /*
- * A DROPPED NEXT_DATA_BLOCK IS PAID BY THE TERMINAL.
+ * A DROPPED NEXT_DATA_BLOCK IS RETURNED AT THE NEXT DRAIN.
  *
  * With the ring full when packet 0 is acknowledged, its NEXT_DATA_BLOCK is
  * refused, but the engine has already handed the block back and moved on to
- * the staged last one. The terminal used to report only that last block, so
- * the bridge freed one buffer and packet 0's stayed held until a stack reset
- * (review 2026-12-09). Now the terminal carries the dropped one too.
+ * the staged last one. The terminal reports only that last block, so the
+ * bridge kept packet 0's buffer until a stack reset (review 2026-12-09).
+ * The event module now returns it at the next drain.
  */
-ZTEST(api, test_a_dropped_next_data_block_is_released_by_the_terminal)
+ZTEST(api, test_a_dropped_next_data_block_is_released_at_the_next_drain)
 {
 	const uint8_t blk_0[8] = { 0xD0u, 0xD1u, 0xD2u, 0xD3u, 0xD4u, 0xD5u, 0xD6u, 0xD7u };
 	const uint8_t blk_1[8] = { 0xE0u, 0xE1u, 0xE2u, 0xE3u, 0xE4u, 0xE5u, 0xE6u, 0xE7u };
@@ -4798,6 +4798,7 @@ ZTEST(api, test_a_dropped_next_data_block_is_released_by_the_terminal)
 	int                          idx_0;
 	int                          idx_1;
 	radiant_time_t               t_ack;
+	uint32_t                     late0;
 
 	(void)master_with_next_slot_posted();
 	bridge_ledger_on = true;
@@ -4810,6 +4811,7 @@ ZTEST(api, test_a_dropped_next_data_block_is_released_by_the_terminal)
 		      bridge_burst_free());
 
 	/* Packet 0 acknowledged with no room for its NEXT_DATA_BLOCK. */
+	late0 = radiant_event_stats_get()->released_late;
 	fill_event_ring();
 	p0 = last_tx_with_ctrl(RADIANT_CTRL_BURST_OPEN_SEQ0);
 	zassert_not_null(p0, "packet 0 was not armed");
@@ -4819,11 +4821,17 @@ ZTEST(api, test_a_dropped_next_data_block_is_released_by_the_terminal)
 	t_ack = p0->t_sync_at + RADIANT_TRANSFER_OPENER_REPLY_US;
 	zassert_ok(fake_radio_air_frame(t_ack, frame, AIR_LEN));
 	fake_radio_advance_to(t_ack + 200u);
-	drain_and_clear_log();
 	zassert_true(bridge_burst_owned_by(idx_0, CH),
-		     "setup: packet 0's NEXT_DATA_BLOCK was not dropped");
+		     "setup: packet 0's buffer was freed before the drain");
+	drain_and_clear_log();
+	zassert_equal(1u, radiant_event_stats_get()->released_late - late0,
+		      "setup: packet 0's NEXT_DATA_BLOCK was not dropped");
+	zassert_false(bridge_burst_owned_by(idx_0, CH),
+		      "the drain did not return packet 0's buffer");
+	zassert_true(bridge_burst_owned_by(idx_1, CH),
+		     "the drain returned the buffer packet 1 is sending from");
 
-	/* Packet 1 on air and acknowledged: the terminal returns both. */
+	/* Packet 1 on air and acknowledged: the terminal returns its own. */
 	p1 = last_tx_with_ctrl(RADIANT_CTRL_BURST_LAST_SEQ1);
 	zassert_not_null(p1, "packet 1 was not armed");
 	zassert_mem_equal(blk_1, &p1->body[BODY_D0], 8u);
@@ -4838,77 +4846,83 @@ ZTEST(api, test_a_dropped_next_data_block_is_released_by_the_terminal)
 
 	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED),
 		      "the burst did not complete");
-	zassert_equal(2u, channel_event_blocks(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED),
-		      "the terminal reported %u blocks released, not the dropped "
-		      "one as well as its own",
+	zassert_equal(1u, channel_event_blocks(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED),
+		      "the terminal reported %u blocks released",
 		      channel_event_blocks(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED));
-	zassert_false(bridge_burst_owned_by(idx_0, CH),
-		      "packet 0's buffer is still held");
 	zassert_equal(2u, bridge_burst_free(), "%u of 2 buffers free",
 		      bridge_burst_free());
 	end_of_test();
 }
 
 /*
- * A DROPPED TERMINAL IS PAID BY THE CHANNEL'S NEXT ONE.
+ * BOTH BUFFERS' RELEASES DROPPED: THE NEXT DRAIN STILL FREES THEM.
  *
- * A one-packet burst completes with the ring full, so its TX_COMPLETED is
- * refused and its buffer stays held. The channel's next transfer, here
- * acknowledged data, which holds no buffer of its own, hands it back.
+ * The ring stays full from packet 0's acknowledgement to the terminal, so
+ * NEXT_DATA_BLOCK and TX_COMPLETED are both refused and the bridge holds both
+ * of its buffers. Every later burst would wait a second and fail until a
+ * stack reset or an acknowledged transfer on the channel (review 2026-12-09).
+ * Draining the ring returns both, and the next burst is accepted at once.
  */
-ZTEST(api, test_a_dropped_terminal_is_released_by_the_next_one)
+ZTEST(api, test_both_dropped_releases_are_returned_at_the_next_drain)
 {
-	const uint8_t blk_a[8] = { 0xF0u, 0xF1u, 0xF2u, 0xF3u, 0xF4u, 0xF5u, 0xF6u, 0xF7u };
+	const uint8_t blk_0[8] = { 0xF0u, 0xF1u, 0xF2u, 0xF3u, 0xF4u, 0xF5u, 0xF6u, 0xF7u };
+	const uint8_t blk_1[8] = { 0x90u, 0x91u, 0x92u, 0x93u, 0x94u, 0x95u, 0x96u, 0x97u };
 	uint8_t                      frame[AIR_LEN];
-	const struct fake_radio_arm *pa;
-	int                          idx_a;
+	const struct fake_radio_arm *p0;
+	const struct fake_radio_arm *p1;
+	int                          idx_0;
+	int                          idx_1;
+	int                          idx_next;
+	radiant_time_t               t_ack;
+	uint32_t                     late0;
 
 	(void)master_with_next_slot_posted();
 	bridge_ledger_on = true;
 
-	/* The burst, acknowledged with no room for its terminal. */
-	zassert_ok(bridge_burst_packet(CH, blk_a,
+	zassert_ok(bridge_burst_packet(CH, blk_0, RADIANT_ANT_BURST_SEGMENT_START,
+				       &idx_0));
+	zassert_ok(bridge_burst_packet(CH, blk_1, RADIANT_ANT_BURST_SEGMENT_END,
+				       &idx_1));
+
+	late0 = radiant_event_stats_get()->released_late;
+	fill_event_ring();
+	p0 = last_tx_with_ctrl(RADIANT_CTRL_BURST_OPEN_SEQ0);
+	zassert_not_null(p0, "packet 0 was not armed");
+	(void)build_peer_frame(frame,
+			       radiant_transfer_reply_ctrl(RADIANT_CTRL_BURST_OPEN_SEQ0),
+			       peer_payload);
+	t_ack = p0->t_sync_at + RADIANT_TRANSFER_OPENER_REPLY_US;
+	zassert_ok(fake_radio_air_frame(t_ack, frame, AIR_LEN));
+	fake_radio_advance_to(t_ack + 200u);
+
+	p1 = last_tx_with_ctrl(RADIANT_CTRL_BURST_LAST_SEQ1);
+	zassert_not_null(p1, "packet 1 was not armed");
+	(void)build_peer_frame(frame,
+			       radiant_transfer_reply_ctrl(RADIANT_CTRL_BURST_LAST_SEQ1),
+			       peer_payload);
+	zassert_ok(fake_radio_air_frame(p1->t_sync_at + RADIANT_TRANSFER_REPLY_US,
+					frame, AIR_LEN));
+	fake_radio_advance_past_close(p1->t_sync_at + RADIANT_TRANSFER_REPLY_US +
+				      RADIANT_TRANSFER_ACK_GUARD_US + 99u);
+	zassert_equal(0u, bridge_burst_free(), "setup: %u buffers free before the drain",
+		      bridge_burst_free());
+
+	drain_and_clear_log();
+	/* The event module's counters run on across cases: a difference. */
+	zassert_equal(2u, radiant_event_stats_get()->released_late - late0,
+		      "setup: %u releases were dropped, not both",
+		      radiant_event_stats_get()->released_late - late0);
+	zassert_equal(2u, bridge_burst_free(), "%u of 2 buffers free after the drain",
+		      bridge_burst_free());
+	zassert_false(bridge_burst_owned_by(idx_0, CH));
+	zassert_false(bridge_burst_owned_by(idx_1, CH));
+
+	zassert_ok(bridge_burst_packet(CH, blk_0,
 				       RADIANT_ANT_BURST_SEGMENT_START |
 					       RADIANT_ANT_BURST_SEGMENT_END,
-				       &idx_a));
-	pa = last_tx_with_ctrl(RADIANT_CTRL_ACK_DATA_OPEN);
-	zassert_not_null(pa, "the burst was not armed");
-	(void)build_peer_frame(frame,
-			       radiant_transfer_reply_ctrl(RADIANT_CTRL_ACK_DATA_OPEN),
-			       peer_payload);
-	zassert_ok(fake_radio_air_frame(pa->t_sync_at + RADIANT_TRANSFER_OPENER_REPLY_US,
-					frame, AIR_LEN));
-	fill_event_ring();
-	fake_radio_advance_past_close(pa->t_sync_at + RADIANT_TRANSFER_SLOT_REPLY_US +
-				      RADIANT_TRANSFER_ACK_GUARD_US + 99u);
-	drain_and_clear_log();
-	zassert_true(bridge_burst_owned_by(idx_a, CH),
-		     "setup: the burst's terminal was not dropped");
-
-	/* Acknowledged data on the same channel; its terminal settles the debt. */
-	zassert_ok(radiant_ant_acknowledge_message_tx(CH, 8u, blk_a));
-	{
-		const struct fake_radio_arm *burst_arm = pa;
-
-		pa = last_tx_with_ctrl(RADIANT_CTRL_ACK_DATA_OPEN);
-		zassert_true(pa != NULL && pa != burst_arm,
-			     "the acknowledged data was not armed");
-	}
-	zassert_ok(fake_radio_air_frame(pa->t_sync_at + RADIANT_TRANSFER_OPENER_REPLY_US,
-					frame, AIR_LEN));
-	fake_radio_advance_past_close(pa->t_sync_at + RADIANT_TRANSFER_SLOT_REPLY_US +
-				      RADIANT_TRANSFER_ACK_GUARD_US + 99u);
-	drain();
-
-	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED),
-		      "the acknowledged data did not complete");
-	zassert_equal(1u, channel_event_blocks(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED),
-		      "its terminal reported %u blocks released, not the burst's",
-		      channel_event_blocks(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED));
-	zassert_false(bridge_burst_owned_by(idx_a, CH),
-		      "the burst's buffer is still held");
-	zassert_equal(2u, bridge_burst_free(), "%u of 2 buffers free",
-		      bridge_burst_free());
+				       &idx_next),
+		   "the next burst was refused");
+	zassert_true(idx_next >= 0, "the next burst got no buffer");
 	end_of_test();
 }
 #endif /* RADIANT_TESTS_HAVE_BRIDGE */
