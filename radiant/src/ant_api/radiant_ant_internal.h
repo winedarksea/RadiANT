@@ -151,7 +151,12 @@ struct radiant_api_stats {
 	uint32_t slots_collided;
 	uint32_t acquired;       /* search acquisitions accepted onto a channel */
 	uint32_t id_list_rejects; /* acquisitions refused by a device ID list */
-	uint32_t key_rejects;     /* network keys not in the key -> address table */
+	uint32_t key_rejects;     /* malformed network-key requests (ADR 0029:
+				   * every well-formed key is accepted) */
+	uint32_t native_keys;     /* keys given a RadiANT-native address */
+	/* Sweep re-inits owed to a key install (immediate or deferred). Only
+	 * a change of the sweep's address owes one. */
+	uint32_t search_reinits;
 	/* Transfers the watchdog terminated (non-idle, nothing armed, no
 	 * completion coming). Must never be the normal case. */
 	uint32_t xfer_watchdogs;

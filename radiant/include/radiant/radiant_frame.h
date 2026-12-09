@@ -120,7 +120,8 @@ extern "C" {
  * unknown outside Garmin, not needed, and not to be fitted from samples
  * (docs/ant-radio-link.md). radiant/src/ant_api/radiant_ant.c holds the
  * one-entry table (api_net_addr[], radiant_ant_network_address_set()); every
- * function here takes the address as an argument rather than assuming ANT+.
+ * other key gets radiant_net_addr_native() below (ADR 0029). Every function
+ * here takes the address as an argument rather than assuming ANT+.
  * ---------------------------------------------------------------------------
  */
 #define RADIANT_NET_ADDR_LEN 2
@@ -167,6 +168,46 @@ extern const uint8_t radiant_net_addr_ant_plus[RADIANT_NET_ADDR_LEN];
  * reflection means a correct CRC drives the register to zero).
  */
 uint16_t radiant_crc16(uint16_t seed, const uint8_t *data, size_t len);
+
+/* ---------------------------------------------------------------------------
+ * The RadiANT-native network address (ADR 0029)
+ *
+ * The address RadiANT gives any key that is not in the known-key table. It is
+ * RadiANT's own function, designed here and published in
+ * docs/ant-radio-link.md: two RadiANT devices given the same key agree on the
+ * address, and NO Garmin ANT device does (their function is non-public, and
+ * this one is never adjusted or compared against their emissions). Frozen
+ * once released: changing it splits every private network in the field.
+ *
+ *   for seed = 0, 1, ... 255:
+ *       c = crc16(crc16(crc16(0xFFFF, "RadiANT net-addr v1"), seed), key[0..7])
+ *       address = [c >> 8, c & 0xFF]   (first byte on air first)
+ *       if not radiant_net_addr_reserved(address): return address
+ *   return RADIANT_NET_ADDR_NATIVE_FALLBACK
+ *
+ * About 79 % of the 16-bit space passes, so seed 0 nearly always answers and
+ * the fallback is unreachable in practice (kept so the loop is bounded).
+ * A network address is separation, not security: two bytes, guessable.
+ * ---------------------------------------------------------------------------
+ */
+#define RADIANT_NET_ADDR_NATIVE_DOMAIN "RadiANT net-addr v1"
+#define RADIANT_NET_ADDR_NATIVE_FALLBACK_0 0xA9u
+#define RADIANT_NET_ADDR_NATIVE_FALLBACK_1 0x1Eu
+
+/*
+ * An address the native function never returns:
+ *   - A6 C5 (ANT+), 00 00 and FF FF;
+ *   - within Hamming distance 3 of A6 C5, so a few bit errors never turn a
+ *     private frame into an ANT+ one or back;
+ *   - a poor sync word, judged on the 16 bits in transmission order (each
+ *     byte LSB first, first byte first): fewer than 4 or more than 11 bit
+ *     transitions (too flat, or preamble-like), or a run of more than 5
+ *     equal bits.
+ */
+bool radiant_net_addr_reserved(const uint8_t addr[RADIANT_NET_ADDR_LEN]);
+
+/* The native address for an 8-byte key. key and out must be non-NULL. */
+void radiant_net_addr_native(const uint8_t key[8], uint8_t out[RADIANT_NET_ADDR_LEN]);
 
 /* ---------------------------------------------------------------------------
  * Bit order, and the address packing every backend needs

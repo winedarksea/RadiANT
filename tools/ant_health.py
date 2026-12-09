@@ -73,7 +73,8 @@ FIELDS = (
     ("event_high_water", 5, 1, "deepest the radio event queue has been"),
     ("event_overflows", 6, 2, "event-queue overflow marks"),
     ("rx_backpressure", 8, 2, "times bulk-OUT was left unarmed"),
-    ("key_rejects", 10, 2, "frames refused for an unusable network key"),
+    ("key_rejects", 10, 2,
+     "malformed network-key requests (ADR 0029: any well-formed key is accepted)"),
     ("sched_missed", 12, 2, "scheduler windows missed"),
     ("sched_failed", 14, 2, "scheduler windows failed"),
     ("sched_denied", 16, 2, "scheduler windows denied by the arbiter"),
@@ -102,6 +103,8 @@ PAYLOAD_LEN = 30
 # Since 2026-11-16 firmware always sends [30..33] and marks an unmeasured
 # field with NOT_MEASURED (real counts clamp one short of it); older firmware
 # left [30..31] out instead (30-byte body). Either way the key is absent.
+# native_keys ([34..35], ADR 0029) is the same: a 32- or 34-byte body leaves it
+# out, and a 36-byte body from a build without the health hook reads 0xFFFF.
 OPTIONAL_FIELDS = (
     ("sets_advanced_uncovered", 30, 2,
      "search sets that advanced without hearing every phase (MPSL builds)",
@@ -109,6 +112,9 @@ OPTIONAL_FIELDS = (
     ("uart_rx_overruns", 32, 2,
      "UART receiver-overrun events, each >= 1 lost host byte (UART only)",
      "not measured (USB transport, older firmware, or no driver support)"),
+    ("native_keys", 34, 2,
+     "network keys given a RadiANT-native address (ADR 0029)",
+     "not measured on this build (backend maps keys itself)"),
 )
 
 # apps/common/ant_health.h's ANT_HEALTH_NOT_MEASURED.
