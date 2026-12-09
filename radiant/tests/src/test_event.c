@@ -928,6 +928,85 @@ ZTEST(radiant_event, test_burst_release_codes_are_the_wire_values)
 	zassert_equal(1u, st->tx_failed);
 }
 
+/*
+ * A REFUSED RELEASE STILL RELEASES.
+ *
+ * The core has handed a block back by the time it posts NEXT_DATA_BLOCK or a
+ * terminal, so a full ring must not keep the bridge's buffer: with both of its
+ * two held, every later burst waits a second and fails until a stack reset.
+ * The next drain returns each refused block as one NEXT_DATA_BLOCK on its
+ * channel, right after the QUE_OVERFLOW. Counted past 255 blocks: a caller
+ * with a larger pool than the bridge's loses none (review 2026-12-09).
+ */
+ZTEST(radiant_event, test_refused_burst_releases_are_returned_at_the_next_drain)
+{
+	const struct radiant_event_stats *st;
+	uint32_t                          i;
+	uint32_t                          ch4 = 0u;
+
+	for (i = 0u; i < (uint32_t)RADIANT_EVENT_QUEUE_DEPTH; i++) {
+		zassert_equal(RADIANT_EVENT_OK,
+			      radiant_event_post_channel_event(
+				      7u, (uint8_t)RADIANT_WIRE_EVENT_CHANNEL_CLOSED));
+	}
+	zassert_equal(RADIANT_EVENT_ENOSPC, radiant_event_post_transfer_next_block(4u));
+	for (i = 0u; i < 150u; i++) {
+		zassert_equal(RADIANT_EVENT_ENOSPC,
+			      radiant_event_post_transfer_end(4u, true, 2u));
+	}
+	zassert_equal(RADIANT_EVENT_ENOSPC, radiant_event_post_transfer_end(5u, false, 1u));
+	/* Neither a refused non-release event nor a terminal returning nothing
+	 * owes a block. */
+	zassert_equal(RADIANT_EVENT_ENOSPC,
+		      radiant_event_post_channel_event(
+			      6u, (uint8_t)RADIANT_WIRE_EVENT_CHANNEL_CLOSED));
+	zassert_equal(RADIANT_EVENT_ENOSPC, radiant_event_post_transfer_end(6u, true, 0u));
+
+	zassert_equal(1u + 302u + (uint32_t)RADIANT_EVENT_QUEUE_DEPTH,
+		      radiant_event_drain(0u));
+	zassert_equal(1u + 302u + (uint32_t)RADIANT_EVENT_QUEUE_DEPTH, n_recs);
+	zassert_equal((uint8_t)RADIANT_WIRE_EVENT_QUE_OVERFLOW, recs[0].data[2]);
+	for (i = 1u; i < (uint32_t)REC_MAX; i++) {
+		if (recs[i].data[2] != (uint8_t)RADIANT_WIRE_EVENT_TRANSFER_NEXT_DATA_BLOCK) {
+			break;
+		}
+		zassert_equal((uint8_t)RADIANT_WIRE_MESG_RESPONSE_EVENT_ID, recs[i].id);
+		zassert_equal((uint8_t)RADIANT_WIRE_MESG_EVENT_ID, recs[i].data[1]);
+		if (recs[i].data[0] == 4u) {
+			ch4++;
+		}
+	}
+	/* recs[] holds the first REC_MAX, and channel 4's 301 come before
+	 * channel 5's one (channel order), so they fill it. */
+	zassert_equal((uint32_t)REC_MAX - 1u, ch4, "%u channel 4 releases recorded", ch4);
+
+	st = radiant_event_stats_get();
+	zassert_equal(302u, st->released_late);
+	zassert_equal(0u, st->next_data_block);
+	zassert_false(radiant_event_pending());
+
+	/* Nothing is owed twice. */
+	zassert_equal(0u, radiant_event_drain(0u));
+}
+
+/* A stack reset's flush forgets what was owed: the bridge frees every
+ * buffer on that reset itself. */
+ZTEST(radiant_event, test_flush_forgets_owed_releases)
+{
+	uint32_t i;
+
+	for (i = 0u; i < (uint32_t)RADIANT_EVENT_QUEUE_DEPTH; i++) {
+		zassert_equal(RADIANT_EVENT_OK,
+			      radiant_event_post_channel_event(
+				      7u, (uint8_t)RADIANT_WIRE_EVENT_CHANNEL_CLOSED));
+	}
+	zassert_equal(RADIANT_EVENT_ENOSPC, radiant_event_post_transfer_end(4u, true, 2u));
+	radiant_event_flush();
+	zassert_false(radiant_event_pending());
+	zassert_equal(0u, radiant_event_drain(0u));
+	zassert_equal(0u, radiant_event_stats_get()->released_late);
+}
+
 ZTEST(radiant_event, test_burst_data_uses_the_serial_burst_header)
 {
 	struct radiant_rx_event hal;
