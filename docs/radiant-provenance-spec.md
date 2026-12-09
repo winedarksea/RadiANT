@@ -3296,9 +3296,13 @@ signed weigh-in.
   caps). With no league window configured no weigh-in can be requested or
   count, so the W/kg receipt is final with the race receipt. The first final
   W/kg receipt per interval is latched as the race receipt is (12.2.6),
-  served for every time at or after the race end (or the latest weigh-in
-  request, if later) and never replaced, and a revocation learned after it
-  is noted, not applied (R157).
+  served for every time at or after the race end, or the latest weigh-in
+  request if later (the latest `request_weigh_in`, answered or not, or the
+  later statement request a reading is timed at), and never replaced, and
+  a revocation learned after it is noted, not applied (R157). The reasons a
+  W/kg receipt gives for an unverified reading come from the latest
+  authenticated reading, which a later request that delivers nothing does
+  not clear.
 
 A signed weigh-in attests to the certified scale's reading. A league's
 video can provide rider identity and show the weighing conditions, including

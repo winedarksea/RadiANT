@@ -862,6 +862,12 @@ class ScaleState(EntrantState):
         self.policy: WeightPolicy | None = None
         self.latest: WeighInReceipt | None = None
         self.accepted: WeighInReceipt | None = None
+        # The latest authenticated reading, kept across later requests
+        # (`latest` is the current request's only), and the latest
+        # request's server time: what the W/kg receipt's reasons and
+        # latch time follow (wkg_receipt).
+        self.reading: WeighInReceipt | None = None
+        self.requested_at_us: int | None = None
         self.platform_weight_centi_kg: int | None = None
 
 
@@ -1437,6 +1443,7 @@ class RaceServer:
         scale.deadline_us = min(window[1], now + SCALE_EXCHANGE_TIMEOUT_S * US)
         scale.policy = policy
         scale.latest = None
+        scale.requested_at_us = now
         scale.no_provenance = False
         scale.probes = scale.probe_failures = 0
         scale.probe_at = None
@@ -1527,7 +1534,7 @@ class RaceServer:
                               None if scale is None else scale.platform_weight_centi_kg,
                               self.race.weight_tolerance_centi_kg,
                               scale_chain)
-        latest = None if scale is None else scale.latest
+        latest = None if scale is None else scale.reading
         if scale_chain is not None and not scale_chain.accepted:
             # Why the accepted weigh-in no longer counts.
             result["weigh_in_reasons"] = list(scale_chain.reasons)
@@ -1543,14 +1550,17 @@ class RaceServer:
         # Final as the race receipt is (_receipt): not preliminary, for a
         # time at or after the entrant's race end and not after the clock,
         # and only once no weigh-in can still change it. It latches from
-        # the race end, or from the latest weigh-in request if later, so a
-        # time before that request (which leaves it out) is still
-        # computed. A latch is never replaced (held is None here only if
-        # none).
+        # the race end, or from the latest weigh-in request if later: the
+        # weigh-in requested (request_weigh_in), or the reading's own
+        # statement request (`issued_at_us`, after any certificate fetch),
+        # so a time before it (which leaves it out) is still computed. A
+        # latch is never replaced (held is None here only if none).
         end = st.finished or self.race.end_us
         if end is not None and scale is not None:
-            end = max([end] + [w.issued_at_us for w in
-                               (scale.accepted, latest) if w is not None])
+            end = max([end] + [t for t in (
+                scale.requested_at_us,
+                *(w.issued_at_us for w in (scale.accepted, latest)
+                  if w is not None)) if t is not None])
         if held is None and not result["preliminary"] and at <= self.now \
                 and end is not None and at >= end:
             st.final_wkg[(kind, index)] = [end, copy.deepcopy(result),
@@ -2251,7 +2261,7 @@ class RaceServer:
             scale.completed.clear()
             return
         receipt = replace(receipt, received_at_us=now)
-        scale.latest = receipt
+        scale.latest = scale.reading = receipt
         if receipt.verified:
             age = receipt.signed_age_c64
             before_sending_us = (age + 1) * US_PER_C64 if age >= 0 else 0

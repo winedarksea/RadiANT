@@ -409,6 +409,52 @@ class TestRaceWeighIn(unittest.TestCase):
         self.assertEqual(claim["verdict"], srv.WKG_CALCULATED)
         self.assertEqual(claim["weigh_in_at_us"], req)
 
+    def test_the_latch_starts_no_earlier_than_the_weigh_in(self):
+        """Review of 3532aa9b: the race ends at 5 s, the weigh-in is
+        requested at 9 s (its reading's own request later still), the
+        window closes at 40 s. The latch starts at the reading's request,
+        so a receipt for 6 s, before any weigh-in, is computed: no
+        weigh-in, not the latched reading."""
+        self.build()
+        server = self.server
+        server.race.end_us = 5 * srv.US
+        self.now = 9 * srv.US
+        _nonce, reading = self.fetch()
+        self.assertTrue(reading["verified"], reading)
+        acc = server.scales["E1"].accepted
+        self.assertGreater(acc.issued_at_us, 9 * srv.US)
+        server._clock(40 * srv.US)
+        with patch.object(server, "receipt", return_value=self.FINAL_RACE):
+            final = server.wkg_receipt("E1")
+            early = server.wkg_receipt("E1", now=6 * srv.US)
+            again = server.wkg_receipt("E1", now=acc.issued_at_us)
+        self.assertEqual(final["verdict"], srv.WKG_CALCULATED)
+        self.assertEqual(server.entrants["E1"].final_wkg[("decisive", 0)][0],
+                         acc.issued_at_us)
+        self.assertEqual(early["verdict"], srv.WKG_UNVERIFIED, early)
+        self.assertIsNone(early["weight_kg"])
+        self.assertNotIn("weigh_in_at_us", early)
+        self.assertEqual(again, final)
+
+    def test_a_later_request_that_times_out(self):
+        """A request that never delivers moves the latch to its time and
+        leaves the earlier unverified reading's reasons in the receipt."""
+        self.build(min_sequence=1)
+        server = self.server
+        server.race.end_us = 5 * srv.US
+        _nonce, reading = self.fetch()
+        self.assertFalse(reading["verified"], reading)
+        server._clock(30 * srv.US)
+        server.request_weigh_in("E1", server.now)
+        self.assertIsNone(server.weigh_in_receipt("E1"))
+        server._clock(40 * srv.US + 1)       # past its deadline
+        with patch.object(server, "receipt", return_value=self.FINAL_RACE):
+            claim = server.wkg_receipt("E1")
+        self.assertFalse(claim["preliminary"])
+        self.assertIn(sim.trust.E_STALE, claim["weigh_in_reasons"])
+        self.assertEqual(server.entrants["E1"].final_wkg[("decisive", 0)][0],
+                         30 * srv.US)
+
     def test_wkg_without_a_window_is_final_with_the_race(self):
         """With no league window no weigh-in can be requested or count,
         so the W/kg receipt is final (unverified) with the race receipt."""
