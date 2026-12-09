@@ -943,11 +943,16 @@ template <size_t N, class HasRecord> uint8_t Probe(uint8_t max, HasRecord hasRec
  *
  * On a failed write the index stays out of `list` (RAM) and the record stays
  * in flash. Flash then holds the old list naming a readable record, which the
- * next boot restores as an ordinary unclaimed endpoint that the purge and the
- * orphan collector can retire. Any later successful write in the same boot
- * (any create, removal or rename that lists) writes `list` without the index,
- * which leaves an unlisted record: nothing restores it and the next record
- * stored at that slot overwrites it.
+ * next boot restores as an ordinary unclaimed endpoint. The purge keys
+ * (sPurgeKeys) are RAM and gone after a reboot, so only the orphan collector
+ * retires it, and only when the bridge is full: until then it is an
+ * unreachable, unclaimed endpoint. That is the state a power loss between the
+ * in-RAM removal and the list write already leaves (2572ae8a's accepted
+ * order), and strictly better than the old permanent unreadable reservation.
+ * Any later successful write in the same boot (any create, removal or rename
+ * that lists) writes `list` without the index, which leaves an unlisted
+ * record: nothing restores it and the next record stored at that slot
+ * overwrites it.
  *
  * NOT put back in the list (the other fix considered): the caller has already
  * removed the endpoint and freed its slot, so a new device can take the slot
@@ -961,7 +966,9 @@ template <size_t N, class HasRecord> uint8_t Probe(uint8_t max, HasRecord hasRec
  * `persist(list)` writes `list` and is true only if every key landed;
  * `deleteRecord(index)` deletes br/brd/<index>. The list is written even when
  * `index` was not in it: an earlier failed write may have left flash naming
- * it. True if the record was deleted.
+ * it. True if the list wrote and the delete was attempted. A failed delete is
+ * not reported: it leaves an unlisted leftover record, which the next store at
+ * that slot overwrites.
  */
 template <size_t N, class Persist, class DeleteRecord>
 bool Forget(List<N> &list, uint8_t index, Persist persist, DeleteRecord deleteRecord)

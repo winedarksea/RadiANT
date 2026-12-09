@@ -567,12 +567,13 @@ Nrf::MatterBridgedDevice *MakeDevice(uint16_t deviceType, const char *uniqueID, 
 /* Rewrites the whole index/count pair after any add or remove: sStored, which
  * holds every stored record - including the ones this boot could not restore,
  * which BridgeManager's own list lacks - in creation order. Cheap (two
- * settings keys). True only if both keys were written: a removal deletes its
- * record only then (ForgetStoredRecord()). The other callers (a create, a
- * rename that lists, the boot's write-back) only log a failure: a record that
- * is stored but not listed in flash is not restored, which costs that endpoint
- * at the next boot but never reserves a slot, and the next successful write
- * lists it. CHIP thread. */
+ * settings keys). The ids and the count are two writes, so a failure can leave
+ * the ids written without the count. True only if both keys were written: a
+ * removal deletes its record only then (ForgetStoredRecord()). The other
+ * callers (a create, a rename that lists, the boot's write-back) only log a
+ * failure: a record that is stored but not listed in flash is not restored,
+ * which costs that endpoint at the next boot but never reserves a slot, and
+ * the next successful write lists it. CHIP thread. */
 bool PersistIndexes()
 {
 	if (!Nrf::BridgeStorageManager::Instance().StoreBridgedDevicesIndexes(sStored.idx, sStored.count) ||
@@ -604,8 +605,10 @@ bool PersistIndexes()
  * A FAILED LIST WRITE KEEPS THE RECORD (review 2026-12-08). The old list,
  * still naming `index`, stays in flash, so deleting the record then left the
  * same state as the power loss. The record is kept and `index` stays out of
- * sStored: the next boot restores it as an unclaimed endpoint, unless a later
- * write this boot drops it from flash too (an unlisted record, as above). Why
+ * sStored. The next boot restores it as an unclaimed endpoint only if flash
+ * still lists it: a failed ids write leaves it listed, but if the ids landed
+ * and the count failed it is not listed, and a later write this boot drops it
+ * from flash too (an unlisted record, as above). Why
  * the index is not put back in sStored: bridge_storage_codec.h's
  * StoredIndexes::Forget(), which tests/matter_storage pins. CHIP thread.
  */
@@ -616,7 +619,7 @@ void ForgetStoredRecord(uint8_t index)
 		[](uint8_t i) { (void)Nrf::BridgeStorageManager::Instance().RemoveBridgedDevice(i); });
 
 	if (!deleted) {
-		LOG_WRN("matter: stored record %u kept (list write failed): restores unclaimed at next boot", index);
+		LOG_WRN("matter: stored record %u kept (list write failed; may restore unclaimed)", index);
 	}
 }
 
