@@ -2335,6 +2335,14 @@ def _acquire_cycles(bench: Bench, rnd: Round, receivers: list[Device],
         if jitter is not None:
             jitter["delays_s"].append(round(delay, 4))
             time.sleep(delay)
+            # sleep() may overrun, and the check above only knew the plan.
+            late = time.monotonic() - end_by
+            if late > 0:
+                warnings.append(f"stopped after {i} cycles: the "
+                                f"{delay:.2f} s start jitter overran the "
+                                f"deadline by {late:.3f} s "
+                                f"(raise cycle_overhead_s)")
+                break
         rows = run_targets(_targets(receivers), seconds, numbers,
                            ["--profile", profile], bench.out,
                            prefix=f"{tag}_c{i + 1:02d}_", verbose=False)

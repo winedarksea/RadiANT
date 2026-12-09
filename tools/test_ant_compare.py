@@ -1009,9 +1009,11 @@ class TestAcquireJitter(unittest.TestCase):
             raw, ["phases.acquire.jitter=false"]))
         self.assertFalse(rig.phase("acquire")["jitter"])
 
-    def run_cycles(self, jitter, end_by=25.0, seconds=10.0, cycles=5):
+    def run_cycles(self, jitter, end_by=25.0, seconds=10.0, cycles=5,
+                   overrun=0.0):
         """_acquire_cycles on a fake clock: sleep and each receiver run
-        advance it. Returns (cycle start times, warnings)."""
+        advance it; each sleep overruns by `overrun` s. Returns (cycle
+        start times, warnings)."""
         clock = [0.0]
         starts = []
 
@@ -1021,7 +1023,7 @@ class TestAcquireJitter(unittest.TestCase):
             return [{"data": {"derived": {"time_to_first_packet_s": 1.0}}}]
 
         def fake_sleep(s):
-            clock[0] += s
+            clock[0] += s + overrun
 
         warnings = []
         with patch.object(ac.time, "monotonic", lambda: clock[0]), \
@@ -1057,6 +1059,20 @@ class TestAcquireJitter(unittest.TestCase):
         starts, warnings = self.run_cycles(None, end_by=20.0)
         self.assertEqual(starts, [0.0, 10.0, 20.0])
         self.assertNotIn("jitter", warnings[0])
+
+    def test_an_overrunning_sleep_does_not_start_a_late_cycle(self):
+        """Review 2026-12-09 P3: the check above knows only the planned
+        delay. A sleep that overruns by 3 s leaves cycle 2's planned start
+        (13.0 s) inside end_by (14.5 s) but its real one (16.0 s) outside,
+        so cycle 2 must not run."""
+        plan = ac.acquire_jitter_plan(dict(ac.PHASE_DEFAULTS["acquire"],
+                                           jitter_seed=4, jitter_max_s=0.001))
+        starts, warnings = self.run_cycles(plan, end_by=14.5, overrun=3.0)
+        self.assertEqual(len(starts), 1, starts)
+        self.assertTrue(all(s <= 14.5 for s in starts), starts)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("stopped after 1 cycles", warnings[0])
+        self.assertIn("overran the deadline by 1.50", warnings[0])
 
 
 @unittest.skipIf(ant_probe is None, "pyusb is not installed")

@@ -162,6 +162,15 @@ static struct {
 	bool overflow_pending;  /* a message was dropped; tell the host */
 	bool draining;          /* re-entrancy guard on radiant_event_drain() */
 
+	/* Burst blocks whose NEXT_DATA_BLOCK or transfer terminal the ring
+	 * refused, per channel, and whether any channel has some. The core
+	 * has already handed those blocks back, so the bridge's buffers for
+	 * them are free; deliver_owed() tells it at the next drain. 16 bits:
+	 * a caller with a larger pool than the bridge's two is not clipped at
+	 * 255 (review 2026-12-09). */
+	bool     owed_any;
+	uint16_t owed[RADIANT_EVENT_CHANNEL_MAX + 1u];
+
 	uint8_t  lib_config;
 	uint16_t filter;
 
@@ -206,6 +215,8 @@ void radiant_event_flush(void)
 	dropped = g.head - g.tail;
 	g.tail = g.head;
 	g.overflow_pending = false;
+	g.owed_any = false;
+	memset(g.owed, 0, sizeof(g.owed));
 	g.stats.dropped_flush += dropped;
 	g.lib_config = 0u;
 	g.filter = 0u;
@@ -542,6 +553,27 @@ int radiant_event_post_raw(uint8_t msg_id, const uint8_t *body, uint8_t len)
 	return post_raw_class(msg_id, body, len, false, 0u);
 }
 
+/*
+ * `n` burst blocks on `channel` whose release event the ring refused. The
+ * QUE_OVERFLOW the drop raises tells the host something was lost; the bridge
+ * still has to get its buffers back, or with both held every later burst
+ * waits a second and fails until a stack reset (review 2026-12-09).
+ */
+static void owe(uint8_t channel, uint32_t n)
+{
+	unsigned int key;
+	uint32_t     sum;
+
+	if (n == 0u) {
+		return;
+	}
+	key = radiant_event_crit_enter();
+	sum = (uint32_t)g.owed[channel] + n;
+	g.owed[channel] = (uint16_t)((sum > UINT16_MAX) ? UINT16_MAX : sum);
+	g.owed_any = true;
+	radiant_event_crit_exit(key);
+}
+
 static int post_channel_event(uint8_t channel, uint8_t code,
 			      uint8_t blocks_released)
 {
@@ -570,6 +602,16 @@ static int post_channel_event(uint8_t channel, uint8_t code,
 			    code == (uint8_t)RADIANT_WIRE_EVENT_CHANNEL_CLOSED,
 			    blocks_released);
 	if (rc != RADIANT_EVENT_OK) {
+		/* Dropped, but the blocks it returned are still returned. */
+		if (rc == RADIANT_EVENT_ENOSPC) {
+			owe(channel,
+			    code == (uint8_t)RADIANT_WIRE_EVENT_TRANSFER_NEXT_DATA_BLOCK
+				    ? 1u
+				    : (code == (uint8_t)RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED ||
+				       code == (uint8_t)RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED)
+					      ? blocks_released
+					      : 0u);
+		}
 		return rc;
 	}
 
@@ -730,13 +772,66 @@ static void deliver_overflow(void)
 	g.stats.overflow_marks++;
 }
 
+/*
+ * Return the blocks owe() recorded, as one NEXT_DATA_BLOCK each: the bridge
+ * frees one buffer per NEXT_DATA_BLOCK and never puts it on the wire, so the
+ * host sees nothing it would not have. The core returns a channel's blocks
+ * in the order it took them, so every block older than an owed one has been
+ * returned too, its event delivered or still queued. The bridge frees by
+ * count, oldest first, so delivering these ahead of the queue frees only
+ * blocks the core has already handed back, and the same ones in the end.
+ * Outside the ring, so it cannot be refused itself. Returns how many it
+ * delivered.
+ */
+static uint32_t deliver_owed(void)
+{
+	uint32_t sent = 0u;
+	uint32_t ch;
+
+	{
+		unsigned int key = radiant_event_crit_enter();
+		bool         any = g.owed_any;
+
+		g.owed_any = false;
+		radiant_event_crit_exit(key);
+		if (!any) {
+			return 0u;
+		}
+	}
+
+	for (ch = 0u; ch <= (uint32_t)RADIANT_EVENT_CHANNEL_MAX; ch++) {
+		unsigned int    key = radiant_event_crit_enter();
+		uint16_t        n = g.owed[ch];
+		uint8_t         body[3];
+		struct radiant_msg msg;
+
+		g.owed[ch] = 0u;
+		radiant_event_crit_exit(key);
+
+		body[0] = (uint8_t)ch;
+		body[1] = (uint8_t)RADIANT_WIRE_MESG_EVENT_ID;
+		body[2] = (uint8_t)RADIANT_WIRE_EVENT_TRANSFER_NEXT_DATA_BLOCK;
+		msg.id = (uint8_t)RADIANT_WIRE_MESG_RESPONSE_EVENT_ID;
+		msg.len = (uint8_t)sizeof(body);
+		msg.data = body;
+		msg.blocks_released = 0u;
+		while (n-- > 0u) {
+			radiant_on_message(&msg);
+			g.stats.delivered++;
+			g.stats.released_late++;
+			sent++;
+		}
+	}
+	return sent;
+}
+
 bool radiant_event_pending(void)
 {
 	unsigned int key;
 	bool         any;
 
 	key = radiant_event_crit_enter();
-	any = (g.head != g.tail) || g.overflow_pending;
+	any = (g.head != g.tail) || g.overflow_pending || g.owed_any;
 	radiant_event_crit_exit(key);
 	return any;
 }
@@ -775,6 +870,7 @@ uint32_t radiant_event_drain(uint32_t max_msgs)
 		deliver_overflow();
 		sent++;
 	}
+	sent += deliver_owed();
 
 	while (max_msgs == 0u || sent < max_msgs) {
 		struct radiant_event_slot s;
@@ -794,6 +890,9 @@ uint32_t radiant_event_drain(uint32_t max_msgs)
 			sent++;
 		}
 	}
+	/* Again at the end: a post refused while this drain ran has no later
+	 * wakeup of its own if the ring is empty by the time we finish. */
+	sent += deliver_owed();
 
 	key = radiant_event_crit_enter();
 	g.draining = false;
