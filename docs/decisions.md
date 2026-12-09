@@ -1332,8 +1332,18 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     Privacy is the RadiANT security layer's job (ADR 0006).
   - The search sweep hears one address by default: network 0's if keyed, else
     the lowest keyed network's. A search on a private network beside a keyed
-    ANT+ network 0 finds nothing there (it is told so once, in the log); the
-    sweep re-initialises only when the address it should hear changes.
+    ANT+ network 0 acquires nothing there (it is told so once, in the log;
+    a background scan there still hears the sweep's address, as a keyless one
+    always did); the sweep re-initialises only when the address it should
+    hear changes.
+  - `CONFIG_RADIANT_SEARCH_MULTI_ADDR` (default **n**, compiled out) lets the
+    sweep take turns, one set each, on the distinct addresses that have a
+    searching channel (at most `_MAX`, default 2). Each address keeps its own
+    cursor, frequency and seen entries, and a frame reaches only channels on
+    its address. With one such address it is the single-address sweep; with
+    two, each gets half the sweep, so ANT+ discovery slows while a private
+    search is open. Off by default because a host that keeps one open all the
+    time (Zwift's network 1/2 scans) would pay that for the whole session.
 - **Why:** A host that keys a private network got `INVALID_PARAMETER_PROVIDED`
   and had no recovery, while a Garmin stick accepts any key. Between RadiANT
   devices the address only has to be agreed, not Garmin's, so a published

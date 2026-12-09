@@ -191,8 +191,8 @@ uint16_t radiant_crc16(uint16_t seed, const uint8_t *data, size_t len);
  * ---------------------------------------------------------------------------
  */
 #define RADIANT_NET_ADDR_NATIVE_DOMAIN "RadiANT net-addr v1"
-#define RADIANT_NET_ADDR_NATIVE_FALLBACK_0 0xA9u
-#define RADIANT_NET_ADDR_NATIVE_FALLBACK_1 0x1Eu
+#define RADIANT_NET_ADDR_NATIVE_FALLBACK_0 0x5Au
+#define RADIANT_NET_ADDR_NATIVE_FALLBACK_1 0x93u
 
 /*
  * An address the native function never returns:
