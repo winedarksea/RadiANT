@@ -164,7 +164,7 @@ Checks and decisions left over from work that has otherwise landed.
   (restored endpoints Reachable true, Occupancy 0, measured values null); a
   long-press unbind removes the endpoints. `l15_commission.py subscribe`
   covers all of these attributes.
-- [ ] **A failed list write during removal leaves a ghost reservation**
+- [x] **A failed list write during removal leaves a ghost reservation**
   (review 2026-12-08). `ForgetStoredRecord()` (`ant_bridge.cpp` ~:596)
   unlists the index, calls `PersistIndexes()` and then deletes the record.
   `PersistIndexes()` returns void and only logs a failed write, so the delete
@@ -185,6 +185,15 @@ Checks and decisions left over from work that has otherwise landed.
   Regression: fault-inject the list write on one removal, reboot, and check
   that no slot is reserved and the endpoint comes back unclaimed (or that a
   later removal rewrote the list).
+  DONE, fixed in 5e72f664 (option b: keep the record).
+- [ ] **Kept-record corner cases after a failed Matter list write** (review
+  2026-12-09, after 5e72f664). Both need the list write to keep failing for
+  the rest of the boot. (1) A new device that reuses the slot restores at the
+  old record's list position, so `PickOldest` may collect it first. (2) A
+  purge retirement then a same-boot rebind lists two records with one
+  UniqueID; `RetireDuplicates` keeps the older, so the controller's endpoint
+  id changes at the next boot. Also: a kept record that a later write unlists
+  stays in flash until its slot is reused. Not seen on hardware.
 
 # MPSL
 
@@ -284,6 +293,14 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
   error: +7.6 us against the L15 with `RADIANT_NRF_LOW_POWER`, well inside the
   window, and every burst completed. Fix if it ever matters: predict with the
   drift-tracked period.
+- [ ] **Bridge reset fence vs a popped terminal** (review 2026-12-09, low
+  confidence, older than 3eb29bec). `handle_system_reset()`'s fence waits on
+  `evt_inflight`, which `radiant_ant_on_message()` raises only after the event
+  thread has popped the slot. A terminal popped just before SYSTEM_RESET and
+  preempted before the increment escapes the fence. If it is delivered after
+  `reset_in_progress` clears, its `blocks_released` count can free a new
+  burst's buffer. The fence comment ("any delivery that had already left the
+  ring has returned") overstates it.
 
 # Scheduler and core timing
 
@@ -785,6 +802,12 @@ Details and reproducers are in the phase B audit report (outside the repo).
 - [ ] Treadmill Kconfig: conditional shell defaults, as the trainer and power
   meter have.
 - [ ] SDM sibling channel for the treadmill (milestone 2; R149).
+- [ ] **FTMS Reset follow-ups** (2026-12-09, after a2221b90). Owner question:
+  should a self-paced belt with neither set_speed nor a stop hook answer Reset
+  0x04 instead of success (25372b8e keeps success)? Also open: the stop hook
+  is tried only when set_speed returns -ENOTSUP, not on other refusals (e.g.
+  a minimum speed); and Reset decides whether to level from the target, so a
+  deck raised at the console is not levelled.
 
 ### Weight scale, milestone 2 (apps/scale, class 4)
 
