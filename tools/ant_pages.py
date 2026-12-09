@@ -49,7 +49,7 @@ BSC_SPEED_DEVICE_TYPE = 0x7B
 BSC_CADENCE_DEVICE_TYPE = 0x7A
 BSC_COMBINED_DEVICE_TYPE = 0x79
 BSC_SPEED_PERIOD = 0x1FB6      # 8118, ~4.04 Hz
-BSC_CADENCE_PERIOD = 0x1FA6    # 8102, ~4.05 Hz
+BSC_CADENCE_PERIOD = 0x1FA6    # 8102, ~4.04 Hz
 BSC_COMBINED_PERIOD = 0x1F96   # 8086, ~4.05 Hz
 
 # Common pages. The profiles require both at least once per 65 messages, so a

@@ -531,9 +531,15 @@ event time or the revolution count needs no special case. `[inferred]`
   interval), since 4 190 000 * 1024 + 32 767 < 2^32. Past either bound the
   divide would wrap. `[inferred]`
 - An implausible delta re-baselines the series. That is a delta past a bound,
-  a result past u16, or revolutions that moved while the event time did not.
-  The new event becomes the reference and no value is reported. The calculator
-  never publishes a wrapped or saturated number. `[inferred]`
+  or a result past u16. The new event becomes the reference and no value is
+  reported. The calculator never publishes a wrapped or saturated number.
+  `[inferred]`
+- A frame whose event time did not move is "no new event" even if its
+  revolution count did: the value is held and the reference is left alone, so
+  one bad frame costs nothing. `[ref v1.3.0]` (Δt = 0 holds)
+- Stale and the wrap guard are evaluated per frame; there is no timer. A sensor
+  that stops transmitting leaves the last value, and the caller owns that case
+  from its channel state.
 - Stale: no new event for 3000 ms (`stale_ms`, configurable) reports 0. A
   stopped sensor keeps sending its last event time, so a zero delta alone does
   not mean stopped. The 3000 ms default is our choice. `[inferred]`

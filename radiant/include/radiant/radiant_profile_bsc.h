@@ -168,10 +168,11 @@ int radiant_profile_bsc_encode_page3(bool toggle, uint8_t hw_version,
  *            (4 190 000 mm, ~4.19 km in one event interval).
  *            4 190 000 * 1024 + 32 767 < 2^32.
  *
- * A delta past either bound, a result past u16, or revolutions that moved
- * while the event time did not, is IMPLAUSIBLE: the series re-baselines
- * (keeps the new event as its reference and reports no value) rather than
- * publishing a wrapped or saturated number.
+ * A delta past either bound, or a result past u16, is IMPLAUSIBLE: the
+ * series re-baselines (keeps the new event as its reference and reports no
+ * value) rather than publishing a wrapped or saturated number. A frame whose
+ * event time did not move is "no new event" even if its revolution count
+ * did; it is held and the reference is left alone.
  *
  * Host time `t_ms` is any free-running millisecond-ish u32 clock; only
  * differences are used, so it may wrap. Two rules use it:
@@ -184,6 +185,11 @@ int radiant_profile_bsc_encode_page3(bool toggle, uint8_t hw_version,
  *          the event time is u16 at 1/1024 s and wraps at 64 s, so d_time
  *          may have aliased. The next new event re-baselines. This covers a
  *          receive gap and a long stop alike; both are "no new event".
+ *
+ * Both rules are evaluated when a frame arrives; there is no timer. A sensor
+ * that stops TRANSMITTING (out of range, powered off) leaves the last value
+ * in place, and the caller owns that case from its channel state (search
+ * timeout, RX-fail events) - the same split as every other profile here.
  */
 #define RADIANT_PROFILE_BSC_CAD_DREVS_MAX     699u
 #define RADIANT_PROFILE_BSC_SPD_DIST_MAX_MM   4190000u
