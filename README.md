@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/radiant-logo.svg" alt="RadiANT logo" width="240">
+</p>
+
 # RadiANT: ANT+ Spec Compatible RF Protocol Library
 The goal of this project is to implement an open source radio library that is compatible with the subset of the ANT+ spec that is commonly used (ie by Zwift-compatible smart trainer setups). It also aims to provide a small superset of new items such as improved encryption support.
 
