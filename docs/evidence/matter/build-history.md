@@ -25,6 +25,8 @@ No MCUboot (`SB_CONFIG_BOOTLOADER_MCUBOOT=n`), so FLASH is the whole
 | bridge core vendored and linked | 681 400 B | 43.66 % | 253 156 B | 96.57 % | 8 988 B |
 | after the two RAM cuts (§2.4) | 680 256 B | 43.59 % | 228 532 B | 87.18 % | 33 612 B |
 | **E4-E6, the Matter plane live** | **804 756 B** | **51.57 %** | **242 428 B** | **92.48 %** | **19 716 B** |
+| release config, 2026-12-09 (before the next row) | 859 640 B | 55.08 % | 260 084 B | 99.21 % | 2 060 B |
+| kernel heap 0 + CRC-repair call site gated (2026-12-09) | 859 232 B | 55.06 % | 250 820 B | 95.68 % | 11 324 B |
 
 Control arm, same source tree, `thread.conf;bridge.conf`, no Matter: 310 060 B
 flash (19.87 %) and 187 144 B RAM (71.39 %).
