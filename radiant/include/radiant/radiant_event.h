@@ -472,16 +472,28 @@ static inline int radiant_event_post_transfer_next_block(uint8_t channel)
 		channel, (uint8_t)RADIANT_WIRE_EVENT_TRANSFER_NEXT_DATA_BLOCK);
 }
 
+/*
+ * A transfer's terminal, TX_COMPLETED (`completed`) or TX_FAILED, carrying
+ * how many burst blocks it hands back: 0, 1 or 2 (the block in flight and
+ * the one staged behind it). Delivered as radiant_msg.blocks_released; the
+ * wire frame is the same [channel][MESG_EVENT_ID][code] as any channel event.
+ * The bridge frees exactly that many of the channel's oldest blocks, because
+ * by the time the terminal is drained the engine may already hold the next
+ * transfer's block. Safe from the radio callback.
+ */
+int radiant_event_post_transfer_end(uint8_t channel, bool completed,
+				    uint8_t blocks_released);
+
+/* The two terminals for a transfer that owns no burst block: acknowledged
+ * data, or a command that failed before the engine had it. */
 static inline int radiant_event_post_transfer_tx_completed(uint8_t channel)
 {
-	return radiant_event_post_channel_event(
-		channel, (uint8_t)RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED);
+	return radiant_event_post_transfer_end(channel, true, 0u);
 }
 
 static inline int radiant_event_post_transfer_tx_failed(uint8_t channel)
 {
-	return radiant_event_post_channel_event(
-		channel, (uint8_t)RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED);
+	return radiant_event_post_transfer_end(channel, false, 0u);
 }
 
 /* ---------------------------------------------------------------------------

@@ -143,6 +143,9 @@ struct radiant_event_slot {
 	int8_t     rssi_dbm;
 	int8_t     prox_dbm;   /* the RSSI field's byte 2; 0 = off */
 	uint8_t    flags;
+	/* Burst blocks a transfer terminal hands back (radiant_msg.blocks_released);
+	 * 0 on everything else. In padding: the slot does not grow. */
+	uint8_t    blocks_released;
 	uint8_t    body[RADIANT_EVENT_BODY_MAX];
 };
 
@@ -514,7 +517,7 @@ int radiant_event_post_rx(const struct radiant_event_rx *rx)
 }
 
 static int post_raw_class(uint8_t msg_id, const uint8_t *body, uint8_t len,
-			  bool reserved)
+			  bool reserved, uint8_t blocks_released)
 {
 	struct radiant_event_slot s;
 
@@ -526,6 +529,7 @@ static int post_raw_class(uint8_t msg_id, const uint8_t *body, uint8_t len,
 	memset(&s, 0, sizeof(s));
 	s.msg_id = msg_id;
 	s.body_len = len;
+	s.blocks_released = blocks_released;
 	if (len > 0u) {
 		memcpy(s.body, body, len);
 	}
@@ -535,10 +539,11 @@ static int post_raw_class(uint8_t msg_id, const uint8_t *body, uint8_t len,
 
 int radiant_event_post_raw(uint8_t msg_id, const uint8_t *body, uint8_t len)
 {
-	return post_raw_class(msg_id, body, len, false);
+	return post_raw_class(msg_id, body, len, false, 0u);
 }
 
-int radiant_event_post_channel_event(uint8_t channel, uint8_t code)
+static int post_channel_event(uint8_t channel, uint8_t code,
+			      uint8_t blocks_released)
 {
 	uint8_t body[3];
 	int     rc;
@@ -562,7 +567,8 @@ int radiant_event_post_channel_event(uint8_t channel, uint8_t code)
 			    code == (uint8_t)RADIANT_WIRE_EVENT_TRANSFER_NEXT_DATA_BLOCK ||
 			    code == (uint8_t)RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED ||
 			    code == (uint8_t)RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED ||
-			    code == (uint8_t)RADIANT_WIRE_EVENT_CHANNEL_CLOSED);
+			    code == (uint8_t)RADIANT_WIRE_EVENT_CHANNEL_CLOSED,
+			    blocks_released);
 	if (rc != RADIANT_EVENT_OK) {
 		return rc;
 	}
@@ -585,6 +591,20 @@ int radiant_event_post_channel_event(uint8_t channel, uint8_t code)
 	}
 
 	return RADIANT_EVENT_OK;
+}
+
+int radiant_event_post_channel_event(uint8_t channel, uint8_t code)
+{
+	return post_channel_event(channel, code, 0u);
+}
+
+int radiant_event_post_transfer_end(uint8_t channel, bool completed,
+				    uint8_t blocks_released)
+{
+	return post_channel_event(channel,
+				  completed ? (uint8_t)RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED
+					    : (uint8_t)RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED,
+				  blocks_released);
 }
 
 /* ---------------------------------------------------------------------------
@@ -682,6 +702,7 @@ static bool deliver(const struct radiant_event_slot *s)
 
 	msg.id = s->msg_id;
 	msg.len = n;
+	msg.blocks_released = s->blocks_released;
 	msg.data = out;
 	radiant_on_message(&msg);
 	g.stats.delivered++;
@@ -701,6 +722,7 @@ static void deliver_overflow(void)
 
 	msg.id = (uint8_t)RADIANT_WIRE_MESG_RESPONSE_EVENT_ID;
 	msg.len = (uint8_t)sizeof(body);
+	msg.blocks_released = 0u;
 	msg.data = body;
 	radiant_on_message(&msg);
 

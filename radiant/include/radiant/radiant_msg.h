@@ -66,6 +66,13 @@ struct radiant_msg {
 	uint8_t len;
 
 	/*
+	 * Never on the wire: on EVENT_TRANSFER_TX_COMPLETED / _TX_FAILED, how
+	 * many burst blocks the terminal hands back (0..2), else 0. See
+	 * radiant_ant_msg.blocks_released, which it is copied into.
+	 */
+	uint8_t blocks_released;
+
+	/*
 	 * The message body, exactly as it goes on the wire. data[0] is the
 	 * channel number for channel-scoped messages, else the first payload
 	 * byte.
