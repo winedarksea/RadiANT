@@ -36,6 +36,10 @@
 #include <radiant/radiant_ant.h>
 #include <radiant/radiant_wire.h>
 
+#if defined(RADIANT_TESTS_HAVE_BRIDGE)
+#include "bridge_burst_bufs.h"
+#endif
+
 /* A real sensor (#14871 / 0x3A17, bicycle power, trans type 5) so byte
  * comparisons against capture lines need no translation. */
 #define CH          0u
@@ -67,8 +71,15 @@
 struct msg_rec {
 	uint8_t id;
 	uint8_t len;
+	uint8_t blocks_released;
 	uint8_t data[RADIANT_WIRE_MAX_SIZE_VALUE];
 };
+
+#if defined(RADIANT_TESTS_HAVE_BRIDGE)
+/* Every message also goes through the bridge's burst-buffer ledger
+ * (bridge_burst_bufs.c) while a case has this set; api_reset() clears it. */
+static bool bridge_ledger_on;
+#endif
 
 static struct msg_rec msglog[MSGLOG_MAX];
 static uint32_t       n_msg; /* attempted, so an overflow is visible */
@@ -106,6 +117,11 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 		return;
 	}
 	count_tx_and_collision(msg);
+#if defined(RADIANT_TESTS_HAVE_BRIDGE)
+	if (bridge_ledger_on) {
+		(void)bridge_burst_handover(msg);
+	}
+#endif
 	if (n_msg < MSGLOG_MAX) {
 		uint8_t n = msg->len;
 
@@ -114,6 +130,7 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 		}
 		msglog[n_msg].id = msg->id;
 		msglog[n_msg].len = n;
+		msglog[n_msg].blocks_released = msg->blocks_released;
 		memcpy(msglog[n_msg].data, msg->data, n);
 	}
 	n_msg++;
@@ -272,6 +289,10 @@ static void api_reset(bool long_match)
 	n_msg = 0u;
 	memset(ev_tx_n, 0, sizeof(ev_tx_n));
 	memset(ev_coll_n, 0, sizeof(ev_coll_n));
+#if defined(RADIANT_TESTS_HAVE_BRIDGE)
+	bridge_ledger_on = false;
+	bridge_burst_reset();
+#endif
 }
 
 static void api_before(void *f)
@@ -4537,6 +4558,182 @@ static void clear_msglog(void)
 	memset(msglog, 0, sizeof(msglog));
 	n_msg = 0u;
 }
+
+#if defined(RADIANT_TESTS_HAVE_BRIDGE)
+/* The blocks_released of channel `ch`'s first `code` event in the log, or
+ * 0xFF if there is none. */
+static uint8_t channel_event_blocks(uint8_t ch, uint8_t code)
+{
+	uint32_t i;
+
+	for (i = 0u; i < n_msg && i < MSGLOG_MAX; i++) {
+		if (msglog[i].id == (uint8_t)RADIANT_WIRE_MESG_RESPONSE_EVENT_ID &&
+		    msglog[i].len >= 3u && msglog[i].data[0] == ch &&
+		    msglog[i].data[1] == (uint8_t)RADIANT_WIRE_MESG_EVENT_ID &&
+		    msglog[i].data[2] == code) {
+			return msglog[i].blocks_released;
+		}
+	}
+	return 0xFFu;
+}
+
+/* The same for the last such event. */
+static uint8_t channel_event_blocks_last(uint8_t ch, uint8_t code)
+{
+	uint32_t i = (n_msg < MSGLOG_MAX) ? n_msg : MSGLOG_MAX;
+
+	while (i-- > 0u) {
+		if (msglog[i].id == (uint8_t)RADIANT_WIRE_MESG_RESPONSE_EVENT_ID &&
+		    msglog[i].len >= 3u && msglog[i].data[0] == ch &&
+		    msglog[i].data[1] == (uint8_t)RADIANT_WIRE_MESG_EVENT_ID &&
+		    msglog[i].data[2] == code) {
+			return msglog[i].blocks_released;
+		}
+	}
+	return 0xFFu;
+}
+
+/*
+ * A TERMINAL DELIVERED LATE FREES ONLY WHAT IT RETURNED.
+ *
+ * finish() leaves the engine idle before it calls done(), and done() only
+ * posts TX_COMPLETED to the event ring, which the event thread (priority 6,
+ * below the bridge's 5) drains later. So a host that starts its next burst
+ * without waiting for TX_COMPLETED has the new block accepted before the old
+ * terminal reaches the bridge. The bridge used to free every buffer the
+ * channel held on that terminal, the new burst's included, and the packet
+ * after it could overwrite a block the engine was still sending. Here the
+ * first transfer (a one-packet burst, or acknowledged data, which holds no
+ * buffer at all) completes on air, the drain is held back while burst B's
+ * first block is claimed and accepted, and only then is the old terminal
+ * delivered through the bridge's own ledger code.
+ */
+static void late_terminal_keeps_the_next_bursts_block(bool first_is_burst)
+{
+	const uint8_t blk_a[8] = { 0xA0u, 0xA1u, 0xA2u, 0xA3u, 0xA4u, 0xA5u, 0xA6u, 0xA7u };
+	const uint8_t blk_b0[8] = { 0xB0u, 0xB1u, 0xB2u, 0xB3u, 0xB4u, 0xB5u, 0xB6u, 0xB7u };
+	const uint8_t blk_b1[8] = { 0xC0u, 0xC1u, 0xC2u, 0xC3u, 0xC4u, 0xC5u, 0xC6u, 0xC7u };
+	uint8_t                      frame[AIR_LEN];
+	const struct fake_radio_arm *pa;
+	const struct fake_radio_arm *p0;
+	const struct fake_radio_arm *p1;
+	int                          idx_a = -1;
+	int                          idx_b0;
+	int                          idx_b1;
+	radiant_time_t               t_ack;
+
+	zassert_equal(2, bridge_burst_bufs(),
+		      "the RadiANT core's bridge keeps two burst buffers");
+	(void)master_with_next_slot_posted();
+	bridge_ledger_on = true;
+
+	/* Transfer A, on air and acknowledged. Not drained. */
+	if (first_is_burst) {
+		zassert_ok(bridge_burst_packet(CH, blk_a,
+					       RADIANT_ANT_BURST_SEGMENT_START |
+						       RADIANT_ANT_BURST_SEGMENT_END,
+					       &idx_a));
+	} else {
+		zassert_ok(radiant_ant_acknowledge_message_tx(CH, 8u, blk_a));
+	}
+	pa = last_tx_with_ctrl(RADIANT_CTRL_ACK_DATA_OPEN);
+	zassert_not_null(pa, "transfer A was not armed");
+	(void)build_peer_frame(frame,
+			       radiant_transfer_reply_ctrl(RADIANT_CTRL_ACK_DATA_OPEN),
+			       peer_payload);
+	zassert_ok(fake_radio_air_frame(pa->t_sync_at + RADIANT_TRANSFER_OPENER_REPLY_US,
+					frame, AIR_LEN));
+	fake_radio_advance_past_close(pa->t_sync_at + RADIANT_TRANSFER_SLOT_REPLY_US +
+				      RADIANT_TRANSFER_ACK_GUARD_US + 99u);
+	zassert_equal(0u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED),
+		      "setup: A's terminal was delivered before the next burst");
+
+	/* Burst B's first block, before A's TX_COMPLETED reaches the bridge:
+	 * the engine is idle and takes it. */
+	zassert_ok(bridge_burst_packet(CH, blk_b0, RADIANT_ANT_BURST_SEGMENT_START,
+				       &idx_b0),
+		   "the engine refused a burst started before the last terminal "
+		   "was drained");
+	zassert_true(idx_b0 != idx_a, "setup: B reused A's buffer");
+	zassert_equal(first_is_burst ? 0u : 1u, bridge_burst_free(),
+		      "setup: %u buffers free", bridge_burst_free());
+
+	/* A's terminal arrives now. It returns A's block and nothing else. */
+	drain();
+	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED),
+		      "A did not complete");
+	zassert_equal(first_is_burst ? 1u : 0u,
+		      channel_event_blocks(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED),
+		      "A's terminal reported %u blocks released",
+		      channel_event_blocks(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED));
+	zassert_true(bridge_burst_owned_by(idx_b0, CH),
+		     "A's late TX_COMPLETED freed the buffer burst B is sending from");
+	zassert_equal(1u, bridge_burst_free(),
+		      "%u buffers free after A's terminal", bridge_burst_free());
+	if (first_is_burst) {
+		zassert_false(bridge_burst_owned_by(idx_a, CH),
+			      "A's own buffer was not returned");
+	}
+
+	/* The host's next packet takes the one free buffer and is staged
+	 * behind B0, whose buffer is still the engine's and untouched. */
+	zassert_ok(bridge_burst_packet(CH, blk_b1, RADIANT_ANT_BURST_SEGMENT_END,
+				       &idx_b1));
+	zassert_true(idx_b1 != idx_b0,
+		     "B's second packet was copied over the block in flight");
+	zassert_mem_equal(blk_b0, bridge_burst_block(idx_b0), 8u,
+			  "the block in flight was overwritten");
+	zassert_equal(0u, bridge_burst_free(), "%u buffers free with B0 and B1 held",
+		      bridge_burst_free());
+
+	/* B on air: packet 0 acknowledged at the slot turnaround. */
+	p0 = last_tx_with_ctrl(RADIANT_CTRL_BURST_OPEN_SEQ0);
+	zassert_not_null(p0, "B's packet 0 was not armed");
+	zassert_mem_equal(blk_b0, &p0->body[BODY_D0], 8u);
+	(void)build_peer_frame(frame,
+			       radiant_transfer_reply_ctrl(RADIANT_CTRL_BURST_OPEN_SEQ0),
+			       peer_payload);
+	t_ack = p0->t_sync_at + RADIANT_TRANSFER_OPENER_REPLY_US;
+	zassert_ok(fake_radio_air_frame(t_ack, frame, AIR_LEN));
+	fake_radio_advance_to(t_ack + 200u);
+	drain();
+	/* B0 came back by NEXT_DATA_BLOCK; B1 is on the air. */
+	zassert_false(bridge_burst_owned_by(idx_b0, CH),
+		      "B0's NEXT_DATA_BLOCK did not return its buffer");
+	zassert_true(bridge_burst_owned_by(idx_b1, CH),
+		     "B0's NEXT_DATA_BLOCK returned B1's buffer");
+	p1 = last_tx_with_ctrl(RADIANT_CTRL_BURST_LAST_SEQ1);
+	zassert_not_null(p1, "B's packet 1 was not armed");
+	zassert_mem_equal(blk_b1, &p1->body[BODY_D0], 8u);
+	(void)build_peer_frame(frame,
+			       radiant_transfer_reply_ctrl(RADIANT_CTRL_BURST_LAST_SEQ1),
+			       peer_payload);
+	zassert_ok(fake_radio_air_frame(p1->t_sync_at + RADIANT_TRANSFER_REPLY_US,
+					frame, AIR_LEN));
+	fake_radio_advance_past_close(p1->t_sync_at + RADIANT_TRANSFER_REPLY_US +
+				      RADIANT_TRANSFER_ACK_GUARD_US + 99u);
+	drain();
+
+	zassert_equal(2u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED),
+		      "B did not complete");
+	zassert_equal(1u, channel_event_blocks_last(CH,
+						    RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED),
+		      "B's terminal did not return exactly its last block");
+	zassert_equal(2u, bridge_burst_free(),
+		      "%u of 2 buffers free after both transfers", bridge_burst_free());
+	end_of_test();
+}
+
+ZTEST(api, test_a_late_burst_terminal_frees_only_its_own_block)
+{
+	late_terminal_keeps_the_next_bursts_block(true);
+}
+
+ZTEST(api, test_a_late_acked_data_terminal_frees_no_burst_block)
+{
+	late_terminal_keeps_the_next_bursts_block(false);
+}
+#endif /* RADIANT_TESTS_HAVE_BRIDGE */
 
 #if defined(CONFIG_RADIANT_CRC_REPAIR)
 /* One tracked-window frame of `ctrl`, one payload bit off the CRC it carries,

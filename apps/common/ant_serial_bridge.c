@@ -882,6 +882,16 @@ static void handle_request(const uint8_t *body, uint8_t len)
 	}
 }
 
+#endif /* !ANT_BRIDGE_PARSER_ONLY */
+
+/*
+ * The burst-buffer ledger below is also compiled into a test image that
+ * defines ANT_BRIDGE_PARSER_ONLY and ANT_BRIDGE_BURST_BUFS
+ * (radiant/tests/api/src/bridge_burst_bufs.c), which drives it from the real
+ * RadiANT core's events. Never defined in an image.
+ */
+#if !defined(ANT_BRIDGE_PARSER_ONLY) || defined(ANT_BRIDGE_BURST_BUFS)
+
 /* ── Burst block ───────────────────────────────────────────────────────────── */
 
 /*
@@ -903,12 +913,23 @@ static void handle_request(const uint8_t *body, uint8_t len)
  * The sdk-ant and stub backends make no such promise, so they keep one.
  *
  * Each buffer has an owner channel (+1; 0 is free) and an issue number. Only
- * the owner's transfer events hand a buffer back: NEXT_DATA_BLOCK the oldest
- * it holds (the engine always finishes blocks in order), TX_COMPLETED/FAILED
- * every one it holds (a failed transfer also returns the staged block). Any
- * channel's TX_COMPLETED/FAILED used to free the block, so an acked
- * completion elsewhere let the next packet overwrite a block the engine was
- * still sending; the owner check keeps that fixed.
+ * the owner's transfer events hand a buffer back, and always its OLDEST
+ * buffers: the engine finishes blocks in the order it accepted them, and it
+ * accepts a transfer's blocks only after the transfer before it has ended, so
+ * the blocks it has returned are always the channel's oldest. NEXT_DATA_BLOCK
+ * returns one. TX_COMPLETED/FAILED return as many as the RadiANT core says it
+ * handed back (radiant_ant_msg.blocks_released: the block in flight, unless
+ * NEXT_DATA_BLOCK already returned it, and the block staged behind it) - NOT
+ * every buffer the channel holds. The engine is idle from the moment it
+ * raises the terminal, while the event waits in the ring for a thread below
+ * this one's priority, so a host that starts its next burst without waiting
+ * for TX_COMPLETED has that burst's block accepted first; freeing everything
+ * the channel held let the packet after it overwrite a block the engine was
+ * sending. Any channel's TX_COMPLETED/FAILED used to free the block too, so
+ * an acked completion elsewhere did the same; the owner check keeps that
+ * fixed. With one buffer (sdk-ant, stub) a terminal returns every buffer the
+ * channel holds, as it always did: by B4 the last block is held until the
+ * terminal, so no other block can be claimed before it.
  */
 #if defined(CONFIG_RADIANT_ANT_API)
 #define BURST_BUFS 2
@@ -949,43 +970,75 @@ static void burst_buf_drop(int idx)
 	k_sem_give(&burst_block_free);
 }
 
-/* NEXT_DATA_BLOCK on `ch`: the oldest buffer it holds is finished with. */
-static void burst_buf_release_oldest(uint8_t ch)
+/* The `n` oldest buffers `ch` holds are finished with (fewer if it holds
+ * fewer). */
+static void burst_buf_release_oldest(uint8_t ch, uint8_t n)
 {
 	k_spinlock_key_t key = k_spin_lock(&burst_lock);
-	int idx = -1;
+	int freed = 0;
 
-	for (int i = 0; i < BURST_BUFS; i++) {
-		if (burst_owner[i] == (uint8_t)(ch + 1u) &&
-		    (idx < 0 ||
-		     (int32_t)(burst_issue[i] - burst_issue[idx]) < 0)) {
-			idx = i;
+	while (freed < (int)n) {
+		int idx = -1;
+
+		for (int i = 0; i < BURST_BUFS; i++) {
+			if (burst_owner[i] == (uint8_t)(ch + 1u) &&
+			    (idx < 0 ||
+			     (int32_t)(burst_issue[i] - burst_issue[idx]) < 0)) {
+				idx = i;
+			}
 		}
-	}
-	if (idx >= 0) {
+		if (idx < 0) {
+			break;
+		}
 		burst_owner[idx] = 0u;
+		freed++;
 	}
 	k_spin_unlock(&burst_lock, key);
-	if (idx >= 0) {
+	while (freed-- > 0) {
 		k_sem_give(&burst_block_free);
 	}
 }
 
-/* TX_COMPLETED/FAILED on `ch`: every buffer it holds comes back. */
-static void burst_buf_release_all(uint8_t ch)
+/* How many buffers a TX_COMPLETED/FAILED on the owner channel hands back. */
+static uint8_t burst_terminal_blocks(const struct radiant_ant_msg *msg)
 {
-	k_spinlock_key_t key = k_spin_lock(&burst_lock);
-	int n = 0;
+#if defined(CONFIG_RADIANT_ANT_API)
+	return msg->blocks_released;
+#else
+	/* One buffer, held until this terminal (B4): all of them. */
+	ARG_UNUSED(msg);
+	return BURST_BUFS;
+#endif
+}
 
-	for (int i = 0; i < BURST_BUFS; i++) {
-		if (burst_owner[i] == (uint8_t)(ch + 1u)) {
-			burst_owner[i] = 0u;
-			n++;
-		}
+/*
+ * The buffer half of one message from the stack, ahead of everything else
+ * radiant_ant_on_message() does with it. A channel event arrives as
+ * [channel, MESG_EVENT_ID, code]; three codes mean the stack has finished
+ * with blocks it was given, so the next packet from the host may overwrite
+ * them. True for NEXT_DATA_BLOCK, which is internal flow control for this
+ * handover: a real stick frames bursts itself and never puts it on the wire,
+ * so neither do we.
+ */
+static bool burst_buf_handover(const struct radiant_ant_msg *msg)
+{
+	if (msg->id != RADIANT_WIRE_MESG_RESPONSE_EVENT_ID || msg->len < 3 ||
+	    msg->data[1] != RADIANT_WIRE_MESG_EVENT_ID) {
+		return false;
 	}
-	k_spin_unlock(&burst_lock, key);
-	while (n-- > 0) {
-		k_sem_give(&burst_block_free);
+	switch (msg->data[2]) {
+	case RADIANT_WIRE_EVENT_TRANSFER_NEXT_DATA_BLOCK:
+		burst_buf_release_oldest(msg->data[0], 1u);
+		return true;
+	case RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED:
+	case RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED:
+		/* Only the burst's own channel, and only what the terminal
+		 * returned: neither an acked completion elsewhere nor this
+		 * channel's next burst may lose a block in flight. */
+		burst_buf_release_oldest(msg->data[0], burst_terminal_blocks(msg));
+		return false;
+	default:
+		return false;
 	}
 }
 
@@ -1001,6 +1054,10 @@ static void burst_buf_reset(void)
 		k_sem_give(&burst_block_free);
 	}
 }
+
+#endif /* !ANT_BRIDGE_PARSER_ONLY || ANT_BRIDGE_BURST_BUFS */
+
+#if !defined(ANT_BRIDGE_PARSER_ONLY)
 
 /* ── What the host did to the stack ───────────────────────────────────────── */
 
@@ -2411,26 +2468,17 @@ static void on_message_forward(const struct radiant_ant_msg *msg)
 		return;
 	}
 
-	/* A channel event arrives as [channel, MESG_EVENT_ID, code]. Three of
-	 * them mean the burst handler has finished with the block it was given,
-	 * so the next packet from the host may overwrite it.
-	 */
+	/* The burst blocks first: NEXT_DATA_BLOCK goes no further. */
+	if (burst_buf_handover(msg)) {
+		return;
+	}
+
 	if (msg_id == RADIANT_WIRE_MESG_RESPONSE_EVENT_ID && msg_len >= 3 &&
 	    msg_data[1] == RADIANT_WIRE_MESG_EVENT_ID) {
 		switch (msg_data[2]) {
-		case RADIANT_WIRE_EVENT_TRANSFER_NEXT_DATA_BLOCK:
-			burst_buf_release_oldest(msg_data[0]);
-			/* Internal flow control for the buffer handover above.
-			 * A real stick frames bursts itself and never puts this
-			 * on the wire, so neither do we.
-			 */
-			return;
 		case RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED:
 		case RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED:
-			/* Only the burst's own channel, and only once: an acked
-			 * completion elsewhere must not free a block in flight. */
-			burst_buf_release_all(msg_data[0]);
-			/* The buffer is released; now honour the host's event
+			/* The buffers are released; now honour the host's event
 			 * filter (bit code-1, MESG_EVENT_FILTER_CONFIG). The
 			 * radiant core hands these two on even when filtered,
 			 * for exactly this reason. */
