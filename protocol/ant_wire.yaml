@@ -1531,14 +1531,20 @@ constant_groups:
       - {name: ADV_BURST_MODE_ENABLE, value: 0x01,
          desc: "Enable byte: on.", source: "tools (ant_features)"}
       - {name: ADV_BURST_MODES_SIZE_8_BYTES, value: 0x01,
-         desc: "RF payload size code: 8 bytes.",
+         desc: "RF payload size code: 8 bytes. The maximum packet size the
+                capabilities form reports, and the size of every packet radiant
+                sends on air. Rev 5.1 (local copy, hash unverified) sec 9.5.2.27
+                p.82 and sec 9.5.7.7 p.123 define the codes; p.83 allows a
+                device with limited buffering to report a smaller maximum.",
          source: inferred, verify: sdk-ant-shim}
       - {name: ADV_BURST_MODES_SIZE_16_BYTES, value: 0x02,
-         desc: "RF payload size code: 16 bytes.",
+         desc: "RF payload size code: 16 bytes. Accepted by config set and
+                fragmented into 8-byte packets on air; not advertised.",
          source: inferred, verify: sdk-ant-shim}
       - {name: ADV_BURST_MODES_SIZE_24_BYTES, value: 0x03,
-         desc: "RF payload size code: 24 bytes. What the stub advertises and
-                what ant_features.py configures.",
+         desc: "RF payload size code: 24 bytes. Accepted by config set
+                (ant_features.py configures it) and fragmented into 8-byte
+                packets on air; not advertised.",
          source: "stub, tools"}
       - {name: ADV_BURST_MODES_FREQ_HOP, value: 0x01,
          desc: "Optional-modes bit: frequency hopping.",
@@ -1855,7 +1861,11 @@ capabilities:
       desc: "The tech-bulletin features. This is the byte ant_features.py walks."
       bits:
         - {name: CAPABILITIES_ADVANCED_BURST_ENABLED, value: 0x01,
-           desc: "MESG_CONFIG_ADV_BURST (0x78) and 24-byte burst packets.",
+           desc: "MESG_CONFIG_ADV_BURST (0x78). The capabilities form of 0x78
+                  reports 8 bytes as the maximum packet size, and packets on
+                  air are 8 bytes. Larger configured blocks (16/24) are
+                  accepted and fragmented. Rev 5.1 (local copy, hash
+                  unverified) sec 9.5.7.7 and p.83.",
            source: "stub, tools"}
         - {name: CAPABILITIES_EVENT_BUFFERING_ENABLED, value: 0x02,
            desc: "MESG_EVENT_BUFFERING_CONFIG (0x74). The one bit this firmware

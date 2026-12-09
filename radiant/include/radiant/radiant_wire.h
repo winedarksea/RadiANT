@@ -1260,15 +1260,25 @@
 /* Enable byte: on. [tools (ant_features)] */
 #define RADIANT_WIRE_ADV_BURST_MODE_ENABLE                   0x01
 
-/* RF payload size code: 8 bytes. [inferred + verify:sdk-ant-shim] */
+/*
+ * RF payload size code: 8 bytes. The maximum packet size the capabilities
+ * form reports, and the size of every packet radiant sends on air. Rev 5.1
+ * (local copy, hash unverified) sec 9.5.2.27 p.82 and sec 9.5.7.7 p.123
+ * define the codes; p.83 allows a device with limited buffering to report a
+ * smaller maximum. [inferred + verify:sdk-ant-shim]
+ */
 #define RADIANT_WIRE_ADV_BURST_MODES_SIZE_8_BYTES            0x01
 
-/* RF payload size code: 16 bytes. [inferred + verify:sdk-ant-shim] */
+/*
+ * RF payload size code: 16 bytes. Accepted by config set and fragmented into
+ * 8-byte packets on air; not advertised. [inferred + verify:sdk-ant-shim]
+ */
 #define RADIANT_WIRE_ADV_BURST_MODES_SIZE_16_BYTES           0x02
 
 /*
- * RF payload size code: 24 bytes. What the stub advertises and what
- * ant_features.py configures. [stub, tools]
+ * RF payload size code: 24 bytes. Accepted by config set (ant_features.py
+ * configures it) and fragmented into 8-byte packets on air; not advertised.
+ * [stub, tools]
  */
 #define RADIANT_WIRE_ADV_BURST_MODES_SIZE_24_BYTES           0x03
 
@@ -1605,7 +1615,12 @@
  */
 #define RADIANT_WIRE_CAPABILITIES_OFFSET_ADVANCED_OPTIONS_3  6
 
-/* MESG_CONFIG_ADV_BURST (0x78) and 24-byte burst packets. [stub, tools] */
+/*
+ * MESG_CONFIG_ADV_BURST (0x78). The capabilities form of 0x78 reports 8 bytes
+ * as the maximum packet size, and packets on air are 8 bytes. Larger
+ * configured blocks (16/24) are accepted and fragmented. Rev 5.1 (local copy,
+ * hash unverified) sec 9.5.7.7 and p.83. [stub, tools]
+ */
 #define RADIANT_WIRE_CAPABILITIES_ADVANCED_BURST_ENABLED     0x01
 
 /*
