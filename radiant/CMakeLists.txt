@@ -169,6 +169,7 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_HOST_MESSAGES src/ant_api/radian
 if(CONFIG_RADIANT_PROFILES)
   zephyr_library_sources(
     src/profiles/radiant_profile_bits.c
+    src/profiles/radiant_profile_bsc.c
     src/profiles/radiant_profile_command.c
     src/profiles/radiant_profile_common.c
     src/profiles/radiant_profile_compat.c
@@ -201,6 +202,7 @@ if(CONFIG_RADIANT_BRIDGE)
   zephyr_library_sources(
     src/bridge/radiant_bridge.c
     src/bridge/radiant_hr_adapter.c
+    src/bridge/radiant_bsc_adapter.c
     src/bridge/radiant_power_adapter.c
     src/bridge/radiant_common_adapter.c
     src/bridge/radiant_env_adapter.c

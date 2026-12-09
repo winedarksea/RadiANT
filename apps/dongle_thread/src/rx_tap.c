@@ -88,6 +88,7 @@
 #include <radiant/radiant_common_adapter.h>
 #include <radiant/radiant_env_adapter.h>
 #include <radiant/radiant_power_adapter.h>
+#include <radiant/radiant_profile_bsc.h>
 #endif
 #ifdef CONFIG_ANT_DONGLE_RADAR
 #include <radiant/radiant_profile_radar.h>
@@ -365,7 +366,28 @@ void ant_dongle_rx_tap(const struct radiant_ant_msg *msg)
 		page &= 0x7Fu;
 	}
 
-	if (radiant_common_adapter_is_common_page(page)) {
+	/*
+	 * BIKE SPEED AND CADENCE NEVER CARRY A COMMON PAGE, and the combined
+	 * sensor cannot: 0x79 has no page byte at all, byte [0] is the low half
+	 * of the cadence event time, so about 12 % of its frames land in
+	 * 0x40-0x5D and would be handed to radiant_common_adapter as page 80 or
+	 * 84 garbage. 0x7A/0x7B define pages 0-3 only (bit 7 a toggle) and no
+	 * common pages, but a legacy sensor's byte [0] is undefined until it
+	 * has changed once (radiant_profile_bsc.h, trap 2) and can land in that
+	 * range too, so all three device types skip the path.
+	 *
+	 * NOT REACHABLE TODAY: a binding only comes from self_channels.c's
+	 * search rows (and their flash restore), and none is for these device
+	 * types. This guard is the prerequisite for whoever adds those rows;
+	 * they then need a dispatch branch at the marker below, a
+	 * radiant_bsc_adapter array with its init in ant_bridge_channel_bind(),
+	 * and the rows behind a default-off Kconfig (each costs one search
+	 * timeout per sweep).
+	 */
+	if (b->devtype != RADIANT_PROFILE_BSC_DEVICE_TYPE_COMBINED &&
+	    b->devtype != RADIANT_PROFILE_BSC_DEVICE_TYPE_CADENCE &&
+	    b->devtype != RADIANT_PROFILE_BSC_DEVICE_TYPE_SPEED &&
+	    radiant_common_adapter_is_common_page(page)) {
 		/*
 		 * Handed over with byte [0] already de-toggled, so the adapter
 		 * never has to know that one profile decorates the page number.

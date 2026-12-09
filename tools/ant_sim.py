@@ -748,6 +748,79 @@ class CombinedSpeedCadenceSensor(Sensor):
                                       self.wheel.revs % ap.U16_WRAP)
 
 
+class _BscStandaloneSensor(Sensor):
+    """Speed or cadence on its own device type, pages 0 to 3.
+
+    Page 0 is the default. Every 65th message is a background page, rotating
+    1 -> 2 -> 3, and the toggle bit flips every 4 messages. The base class's
+    common-page rotation is switched off, as it is for the combined page, since
+    these pages define none. Subclasses supply advance() and the event time.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.counter = RevolutionCounter()
+        self.event_time = 0
+
+    def next_payload(self) -> bytes:
+        self.t += self.period_s
+        self.messages += 1
+        self.advance(self.period_s)
+        return self.data_page()
+
+    def data_page(self) -> bytes:
+        toggle = ((self.messages - 1) // 4) & 1
+        if self.messages % 65 == 0:
+            page = (self.messages // 65 - 1) % 3 + 1
+            return self.background_page(page, toggle)
+        return ap.encode_bsc_page0(toggle, self.event_time,
+                                   self.counter.revs % ap.U16_WRAP)
+
+    def background_page(self, page: int, toggle: int) -> bytes:
+        revs = self.counter.revs % ap.U16_WRAP
+        if page == 1:
+            # Operating time in 2 s units, u24, so the sim clock wraps there.
+            operating_s = ((int(self.t) // 2) % (1 << 24)) * 2
+            return ap.encode_bsc_page1(toggle, operating_s, self.event_time,
+                                       revs)
+        if page == 2:
+            return ap.encode_bsc_page2(toggle, 0xFF, 0, self.event_time, revs)
+        return ap.encode_bsc_page3(toggle, 1, 1, 1, self.event_time, revs)
+
+
+class SpeedSensor(_BscStandaloneSensor):
+    """Bike speed, device type 0x7B. Wheel revolutions only."""
+
+    device_type = ap.BSC_SPEED_DEVICE_TYPE
+    period = ap.BSC_SPEED_PERIOD
+    label = "bike speed (0x7B)"
+
+    def __init__(self, *args, wheel_circ_m: float = DEFAULT_WHEEL_CIRC_M,
+                 speed_kph: float = DEFAULT_SPEED_KPH, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.wheel_circ_m = wheel_circ_m
+        self.wheel_rev_per_s = (speed_kph / 3.6) / wheel_circ_m
+
+    def advance(self, dt: float) -> None:
+        for rev_period in self.counter.advance(dt, self.wheel_rev_per_s):
+            self.event_time = (self.event_time
+                               + int(round(1024.0 * rev_period))) % ap.U16_WRAP
+
+
+class CadenceSensor(_BscStandaloneSensor):
+    """Bike cadence, device type 0x7A. Crank revolutions only."""
+
+    device_type = ap.BSC_CADENCE_DEVICE_TYPE
+    period = ap.BSC_CADENCE_PERIOD
+    label = "bike cadence (0x7A)"
+
+    def advance(self, dt: float) -> None:
+        rpm = self.rpm.at(self.t)
+        for rev_period in self.counter.advance(dt, rpm / 60.0):
+            self.event_time = (self.event_time
+                               + int(round(1024.0 * rev_period))) % ap.U16_WRAP
+
+
 # ---------------------------------------------------------------------------
 # The RadiANT telemetry envelope, device type 0x60
 # ---------------------------------------------------------------------------
@@ -1318,6 +1391,8 @@ SENSORS = {
     "power-torque": TorquePowerSensor,
     "power-torque-freq": TorqueFrequencySensor,
     "csc": CombinedSpeedCadenceSensor,
+    "bike-speed": SpeedSensor,
+    "bike-cadence": CadenceSensor,
     "heart-rate": HeartRateSensor,
     "telemetry": TelemetrySensor,
     "asset-tag": AssetTagSensor,
@@ -1723,7 +1798,7 @@ def main() -> int:
         for index, name in enumerate(profiles):
             rng = random.Random(args.seed + index)
             kwargs = {}
-            if name in ("power-torque", "csc"):
+            if name in ("power-torque", "csc", "bike-speed"):
                 kwargs = dict(wheel_circ_m=args.wheel_circ,
                               speed_kph=args.speed)
             elif name == "heart-rate":

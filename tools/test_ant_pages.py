@@ -208,6 +208,64 @@ class TestCombinedSpeedCadence(unittest.TestCase):
             places=6)
 
 
+class TestBscStandalonePages(unittest.TestCase):
+    """Vectors shared byte for byte with radiant/tests/src/test_profile_bsc.c."""
+
+    def test_combined_vector(self):
+        raw = ap.encode_bsc_combined(cad_event_time=0x2010, cad_revs=0x0123,
+                                     spd_event_time=0xABCD, spd_revs=0x4567)
+        self.assertEqual(raw.hex(), "10202301cdab6745")
+        self.assertEqual(ap.decode_bsc_combined(raw), {
+            "cad_event_time": 0x2010, "cad_revs": 0x0123,
+            "spd_event_time": 0xABCD, "spd_revs": 0x4567})
+
+    def test_page0_vector(self):
+        raw = ap.encode_bsc_page0(toggle=1, event_time=0x1234, revs=0x0056)
+        self.assertEqual(raw.hex(), "80ffffff34125600")
+        self.assertEqual(ap.decode(raw, ap.BSC_SPEED_DEVICE_TYPE), {
+            "toggle": 1, "page": 0, "event_time": 0x1234, "revs": 0x0056})
+
+    def test_page1_vector(self):
+        raw = ap.encode_bsc_page1(toggle=0, operating_s=2000000,
+                                  event_time=0x1234, revs=0x0056)
+        self.assertEqual(raw.hex(), "0140420f34125600")
+        self.assertEqual(ap.decode(raw, ap.BSC_SPEED_DEVICE_TYPE), {
+            "toggle": 0, "page": 1, "event_time": 0x1234, "revs": 0x0056,
+            "operating_s": 2000000})
+
+    def test_page2_vector(self):
+        raw = ap.encode_bsc_page2(toggle=1, manufacturer_id=0x01,
+                                  serial_hi=0xBEEF, event_time=0x1234,
+                                  revs=0x0056)
+        self.assertEqual(raw.hex(), "8201efbe34125600")
+        self.assertEqual(ap.decode(raw, ap.BSC_SPEED_DEVICE_TYPE), {
+            "toggle": 1, "page": 2, "event_time": 0x1234, "revs": 0x0056,
+            "manufacturer_id": 0x01, "serial_hi": 0xBEEF})
+
+    def test_page3_vector(self):
+        raw = ap.encode_bsc_page3(toggle=0, hw_version=0x05, sw_version=0x0A,
+                                  model_number=0x11, event_time=0x1234,
+                                  revs=0x0056)
+        self.assertEqual(raw.hex(), "03050a1134125600")
+        self.assertEqual(ap.decode(raw, ap.BSC_SPEED_DEVICE_TYPE), {
+            "toggle": 0, "page": 3, "event_time": 0x1234, "revs": 0x0056,
+            "hw_version": 0x05, "sw_version": 0x0A, "model_number": 0x11})
+
+    def test_page4_is_unknown_not_misdecoded(self):
+        raw = bytes.fromhex("04ffffff34125600")
+        got = ap.decode(raw, ap.BSC_SPEED_DEVICE_TYPE)
+        self.assertEqual(got, {"page": 4, "raw": raw})
+
+    def test_cadence_and_speed_decode_identically(self):
+        for hex_page in ("80ffffff34125600", "0140420f34125600",
+                         "8201efbe34125600", "03050a1134125600",
+                         "04ffffff34125600"):
+            raw = bytes.fromhex(hex_page)
+            self.assertEqual(ap.decode(raw, ap.BSC_CADENCE_DEVICE_TYPE),
+                             ap.decode(raw, ap.BSC_SPEED_DEVICE_TYPE),
+                             hex_page)
+
+
 class TestHeartRatePages(unittest.TestCase):
     """Device type 0x78. The tightest page namespace here, and the one whose
     byte 0 is not simply a page number."""
