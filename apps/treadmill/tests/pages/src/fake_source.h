@@ -17,6 +17,9 @@ struct fake_source {
 	int32_t last_incline;
 	/* 1 incline first, 2 speed first, 0 neither: Reset's order. */
 	int first;
+	/* incline_calls when workout_stop was last called: 0 means the belt's
+	 * stop hook ran before the deck moved. */
+	int incline_calls_at_stop;
 };
 
 extern struct fake_source fake;

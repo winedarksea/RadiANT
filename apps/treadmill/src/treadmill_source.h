@@ -131,7 +131,9 @@ struct treadmill_source_api {
 	 * Stop/Pause (0x08). NULL answers -ENOTSUP, which FTMS reports as 0x02
 	 * Op Code Not Supported - except workout_stop, whose absence falls back
 	 * to set_speed(0) so a Stop can never be unsupported on a machine that
-	 * can be told a speed at all.
+	 * can be told a speed at all. FTMS Reset stops the belt with
+	 * set_speed(0), and with workout_stop when set_speed answers -ENOTSUP;
+	 * -ENOTSUP from both (a self-paced belt) still Resets (25372b8e).
 	 *
 	 * workout_pause CALLS THE SOURCE and the source decides what a pause
 	 * is: most consoles stop the belt and hold the session's totals; some

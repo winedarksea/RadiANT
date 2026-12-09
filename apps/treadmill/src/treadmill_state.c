@@ -117,6 +117,33 @@ void treadmill_state_set_incline(struct treadmill_state *s, int32_t centi_pct)
 	}
 }
 
+int32_t treadmill_state_preview_incline(const struct treadmill_state *s,
+					int32_t centi_pct)
+{
+	return (s == NULL) ? 0 : clamp_target_incline(s, centi_pct);
+}
+
+int treadmill_state_check_incline(const struct treadmill_state *s,
+				  int32_t centi_pct)
+{
+	if (s == NULL) {
+		return -EINVAL;
+	}
+	if (centi_pct < s->min_incline_centi_pct ||
+	    centi_pct > s->max_incline_centi_pct) {
+		return -ERANGE;
+	}
+	return 0;
+}
+
+int treadmill_state_check_speed(const struct treadmill_state *s, uint32_t mm_s)
+{
+	if (s == NULL) {
+		return -EINVAL;
+	}
+	return (mm_s > s->max_speed_mm_s) ? -ERANGE : 0;
+}
+
 int32_t treadmill_state_request_incline(struct treadmill_state *s,
 					int32_t centi_pct)
 {
@@ -139,12 +166,10 @@ uint32_t treadmill_state_request_speed(struct treadmill_state *s, uint32_t mm_s)
 int treadmill_state_command_incline(struct treadmill_state *s,
 				    int32_t centi_pct, int32_t *adopted)
 {
-	if (s == NULL) {
-		return -EINVAL;
-	}
-	if (centi_pct < s->min_incline_centi_pct ||
-	    centi_pct > s->max_incline_centi_pct) {
-		return -ERANGE;
+	int rc = treadmill_state_check_incline(s, centi_pct);
+
+	if (rc != 0) {
+		return rc;
 	}
 	s->target_incline_centi_pct = centi_pct;
 	if (adopted != NULL) {
@@ -156,11 +181,10 @@ int treadmill_state_command_incline(struct treadmill_state *s,
 int treadmill_state_command_speed(struct treadmill_state *s, uint32_t mm_s,
 				  uint32_t *adopted)
 {
-	if (s == NULL) {
-		return -EINVAL;
-	}
-	if (mm_s > s->max_speed_mm_s) {
-		return -ERANGE;
+	int rc = treadmill_state_check_speed(s, mm_s);
+
+	if (rc != 0) {
+		return rc;
 	}
 	s->target_speed_mm_s = mm_s;
 	if (adopted != NULL) {
