@@ -142,8 +142,10 @@ keep.
   controller). This is the narrow reset. CHIP erases its Matter and Thread
   state, the bridge clears its bridged endpoints (`br/`), and the bridge
   reboots and opens a new BLE window. Any boot that finds no Matter fabric
-  clears `br/` again, so the old endpoints stay gone. **ANT+ pairings are
-  kept**, so the sensors come back by themselves after recommissioning.
+  clears `br/` again, so the old endpoints stay gone. If a clear fails, the
+  bridge records `br_refuse`, and every boot retries the clear and restores no
+  bridged endpoints until one succeeds. **ANT+ pairings are kept**, so the
+  sensors come back by themselves after recommissioning.
 - **Hold Button 1 (`sw0`) for 30 seconds.** This is the full wipe. It erases
   the whole settings partition: ANT+ pairings, heart-rate profiles, bridged
   endpoints, Matter fabrics and the Thread network. The bridge then reboots

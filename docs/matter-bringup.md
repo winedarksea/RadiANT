@@ -1226,7 +1226,9 @@ unique only within its producer.
 
 The CHIP fabrics and the Thread dataset are not part of this scheme. Removing
 the last fabric, or a boot with no fabric, clears `br/` (see
-`apps/dongle_thread/src/matter/README.md`); the `br_reset` marker is gone.
+`apps/dongle_thread/src/matter/README.md`); the `br_reset` marker is gone. A
+failed clear writes `br_refuse`, and every boot then retries the clear and
+restores no bridged endpoints until it succeeds.
 
 **Enforcement.** `apps/dongle_thread/tests/matter_storage` pins all of the
 above with golden vectors: fixed `(devnum, devtype, ttype, fieldId, fieldType,

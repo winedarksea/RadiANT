@@ -267,25 +267,16 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
 - [ ] **0xAA from a master.** No non-RadiANT slave's 0xAA reply offset has been
   recorded. In the fixed leg (442d4f7) our slave also counted rx_fail 8 and one
   go_to_search on broadcasts (control: 2 and 0). Not investigated.
-- [ ] **Advanced burst is advertised but not on air.** Two parts.
-  *Advertising (review 2026-12-08), fix first:* the capabilities reply sets
-  `ADVANCED_BURST_ENABLED` (`radiant_ant.c` ~:5361), the capabilities form of
-  0x78 answers `ADV_BURST_MODES_SIZE_24_BYTES` (~:4818), and the config read
-  echoes what the host set. But the config set only stores the bytes; its one
-  effect is to let `radiant_ant_burst_tx()` accept 16- and 24-byte blocks
-  (~:5228), which `radiant_burst.c` sends as legacy 8-byte packets. The data
-  arrives intact (legacy burst is valid on air). A host that sizes its
-  transfers or timeouts from the advertised packet size gets about a third of
-  the throughput it was promised. Not established: whether a real
-  advanced-burst peer would send us 16/24-byte packets we cannot receive.
-  Interim fix: advertise `ADV_BURST_MODES_SIZE_8_BYTES` only (or drop the
-  capability bit) until the radio path below exists, keeping 16/24-byte blocks
-  accepted and fragmented; check against the ANT spec what a host may do once
-  told 8 bytes only. The stub backend (`ant_radio_stub.c` ~:116, ~:229)
-  advertises the same and should match.
-  *Feature:* true 16/24-byte packets on air, the retry-extension byte
-  (`api_adv_burst[10]`, stored and never read), and the stall count and retry
-  defaults (sdk-ant reads back stall 3210).
+- [ ] **Advanced burst: 16/24-byte packets are not on air.** The advertising
+  half is fixed on local master 509809a9 (2026-12-08): the capabilities form
+  of 0x78 reports `ADV_BURST_MODES_SIZE_8_BYTES`, matching the 8-byte packets
+  radiant sends (core and stub backends), and 16/24-byte host blocks are still
+  accepted and fragmented. Rev 5.1 sec 9.5.2.27 / 9.5.7.7 (local copy, hash
+  unverified) allow reporting the smaller maximum. Remaining: true 16/24-byte
+  packets on air. Not established: whether a real advanced-burst peer would
+  send 16/24-byte packets we cannot receive. Also remaining: the retry-extension
+  byte (`api_adv_burst[10]`, stored and never read), and the stall count and
+  retry defaults (sdk-ant reads back stall 3210).
 - [ ] **A burst on an open slave channel is untested.**
 - [ ] **Slave burst opener uses the nominal period** (low priority, not
   planned). The START goes at last t_sync + nominal period + 2190 us
@@ -447,7 +438,7 @@ and release workflows.
   [GATT request](apps/smart_trainer/src/trainer_prov_ble.c#L172),
   [BLE request dispatch](radiant/src/radiant_sec_provenance.c#L1965),
   [Session failure accounting](radiant/src/radiant_sec_prov_session.c#L792).
-- [ ] **Medium — A failed Matter reset-marker write leaves old endpoints
+- [x] **Medium — A failed Matter reset-marker write leaves old endpoints
   visible after recommissioning.** Last-fabric removal schedules a reboot,
   but a failed `br_reset` write only logs an error. If CHIP clears its own
   state and restarts, the empty fabric table can accept a new commissioner
@@ -459,7 +450,12 @@ and release workflows.
   [Reset event](apps/dongle_thread/src/matter/matter_app.cpp#L129),
   [Marker write](apps/dongle_thread/src/matter/core/bridge_storage_manager.cpp#L130),
   [Boot check](apps/dongle_thread/src/matter/core/bridge_storage_manager.cpp#L82).
-- [ ] **Medium — A later revocation can leave a weigh-in eligible for
+  **Fixed (local master, 2026-12-08, d934cc25):** a bridge with no Matter
+  fabric clears its `br/` store before restoring endpoints. A failed clear is
+  recorded as `br_refuse`, so every boot retries it and restores no bridged
+  endpoints until one succeeds. The `br_reset` marker is gone; ANT+ pairings
+  are kept.
+- [x] **Medium — A later revocation can leave a weigh-in eligible for
   verified W/kg.** The race server checks the scale's trust chain when it
   receives the signed reading, then reuses the cached receipt. A revocation
   learned before race adjudication that was already effective at the weigh-in
@@ -470,7 +466,10 @@ and release workflows.
   [Initial check](tools/ant_provenance_weight_verify.py#L102),
   [Cached reading](tools/ant_race_server.py#L2171),
   [W/kg receipt](tools/ant_race_server.py#L1481).
-- [ ] **Medium — Late scored-feed records can change a final race verdict.**
+  **Fixed (local master, 2026-12-08, 74979b03):** scale trust is rechecked at
+  adjudication, judged at the weigh-in request's time. A revocation effective
+  by then blocks verified W/kg; a later one keeps the reading.
+- [x] **Medium — Late scored-feed records can change a final race verdict.**
   The server accepts samples after `close_feed()`, and `receipt()` rebuilds
   the verdict from current samples on every call. A delayed or retried
   platform record can fill a previously unscored interval after the race
@@ -481,6 +480,13 @@ and release workflows.
   [Feed intake](tools/ant_race_server.py#L2949),
   [Feed close](tools/ant_race_server.py#L2978),
   [Receipt finality](tools/ant_race_server.py#L5368).
+  **Fixed (local master, 2026-12-08, 74979b03):** the first final receipt
+  latches and is served unchanged at or after the race end. A receipt is final
+  only once the scored feed is closed, and records after `close_feed()` are
+  dropped and counted. An open feed keeps the receipt preliminary.
+- [ ] **Decide whether a scored-feed close bound is wanted.** A scored feed
+  that is never closed keeps the receipt preliminary for ever: neither the
+  spec nor the code has a close bound (2026-12-08, from the finding 4 fix).
 
 ## Review of b28680f on 2026-11-25
 
