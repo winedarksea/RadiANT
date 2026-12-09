@@ -26,9 +26,10 @@ void treadmill_cmd_bind(const struct treadmill_cmd_cfg *c)
 	cfg = *c;
 }
 
-/* -ENOTSUP from the DECK is "nothing to move here", not a refusal: Reset's
- * incline half on a machine with a fixed deck succeeds. Not used for the belt:
- * a stop that nothing accepted is not a success (treadmill_cmd_ftms_reset()). */
+/* -ENOTSUP from a source is "nothing to move here", not a refusal: a Reset on
+ * a machine with a fixed deck, or on a self-paced belt with neither set_speed
+ * nor a stop hook, succeeds (25372b8e). For the belt it applies only after the
+ * stop hook was also tried (treadmill_cmd_ftms_reset()). */
 static int accepted_or_rc(int rc)
 {
 	return (rc == -ENOTSUP) ? 0 : rc;
@@ -339,19 +340,18 @@ int treadmill_cmd_ftms_reset(bool motion_ok, uint32_t epoch, void *ctx)
 	 * incline door must judge the machine as it was when the Reset was
 	 * authorised, not as the speed half has just left it.
 	 *
-	 * The speed half succeeds only if something ACCEPTED the stop. A source
-	 * without speed control answers set_speed(0) with -ENOTSUP, which stops
-	 * nothing: its stop hook is then the way to stop the belt (the stop
-	 * door falls back to set_speed(0) again if there is no hook - a
-	 * harmless repeat). -ENOTSUP from both is a Reset that could not stop
-	 * the belt: 0x04, as FTMS Stop answers on the same machine, never a
-	 * success that would put Training Status to Idle over a belt that may
-	 * still be running.
+	 * The speed half: set_speed(0) first. A source without speed control
+	 * answers -ENOTSUP, which stops nothing, so its stop hook is then
+	 * called through the stop door (which falls back to set_speed(0) again
+	 * if there is no hook - a harmless repeat). Only -ENOTSUP from BOTH is
+	 * "this machine cannot": a self-paced belt with no stop hook still
+	 * Resets (25372b8e). Any other refusal from either door is a failure.
+	 * (Answering 0x04 there instead is an open owner question.)
 	 */
 	(void)treadmill_state_command_speed(cfg.state, 0u, &adopted_speed);
 	speed_rc = treadmill_cmd_drive_speed(TREADMILL_MOTION_STOP, 0u, epoch, false);
 	if (speed_rc == -ENOTSUP) {
-		speed_rc = treadmill_cmd_drive_stop(false);
+		speed_rc = accepted_or_rc(treadmill_cmd_drive_stop(false));
 	}
 
 	if (motion_ok && reset_needs_incline()) {

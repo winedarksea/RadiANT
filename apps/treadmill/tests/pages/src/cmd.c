@@ -881,24 +881,27 @@ ZTEST(treadmill_cmd, test_reset_uses_the_stop_hook_without_speed_control)
 	zassert_false(treadmill_session_moving(&ses), "a refused stop still ends moving");
 }
 
-ZTEST(treadmill_cmd, test_reset_with_no_way_to_stop_the_belt_is_not_success)
+ZTEST(treadmill_cmd, test_reset_on_a_self_paced_belt_still_succeeds)
 {
 	struct radiant_ble_ftms_cp_outcome o;
 
-	/* Neither set_speed nor a stop hook: nothing accepted the stop, so the
-	 * procedure failed (0x04), as FTMS Stop does on the same machine - no
-	 * Training Status Idle, no RESET status, control kept. */
+	/* Neither set_speed nor a stop hook: -ENOTSUP from both is "this
+	 * machine cannot", and a self-paced belt still Resets (25372b8e). The
+	 * stop hook is still tried through the door, after set_speed(0) and
+	 * before the deck moves. (0x04 here is an open owner question.) */
+	st.target_incline_centi_pct = 400;
 	fake.speed_rc = -ENOTSUP;
 	fake.stop_rc = -ENOTSUP;
 	o = cp(op_reset, 1);
-	zassert_equal(o.result, 0x04, NULL);
-	zassert_false(o.release, NULL);
-	zassert_false(o.reset_view, NULL);
-	zassert_equal(o.status_len, 0u, NULL);
-	zassert_equal(fake.stop_calls, 1, NULL);
+	zassert_equal(fake.first, 2, "set_speed(0) first");
+	zassert_equal(fake.stop_calls, 1, "then the stop hook, through the stop door");
+	zassert_equal(fake.incline_calls_at_stop, 0, "the belt half before the deck");
+	zassert_equal(fake.incline_calls, 1, NULL);
+	zassert_equal(o.result, 0x01, NULL);
+	zassert_true(o.release, NULL);
+	zassert_true(o.reset_view, NULL);
 	zassert_false(treadmill_session_moving(&ses),
 		      "a requested stop counts whatever the driver said");
-	zassert_equal(cp(op_stop, 2).result, 0x04, "the same answer as FTMS Stop");
 }
 
 ZTEST(treadmill_cmd, test_refused_incline_0_then_reset_still_levels)

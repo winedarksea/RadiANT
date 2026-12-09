@@ -727,7 +727,7 @@ min_cases.hrm_ble.standby: 20
 # tokens, the real FE-C claim path, non-owner stop, one case per door, Reset order.
 # 2026-11-28: 73 (mp3h): refused stop ends moving, Reset while latched, refused page keeps no token.
 # 2026-12-08: 79 (bluefin ftmsr1): +5 Reset stops a belt without speed control with its
-# stop hook and is not a success when nothing accepted the stop; refused incline/grade/
+# stop hook (a self-paced belt with neither still Resets); refused incline/grade/
 # page 51/speed commands leave the target (a refused incline 0 cannot skip Reset levelling).
 min_cases.treadmill.pages: 79
 min_cases.treadmill.hr_rx: 3
