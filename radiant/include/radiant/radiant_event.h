@@ -474,8 +474,10 @@ static inline int radiant_event_post_transfer_next_block(uint8_t channel)
 
 /*
  * A transfer's terminal, TX_COMPLETED (`completed`) or TX_FAILED, carrying
- * how many burst blocks it hands back (the block in flight, the one staged
- * behind it, and any whose own release event this ring dropped). Delivered as radiant_msg.blocks_released; the
+ * how many burst blocks it hands back: 0, 1 or 2 (the block in flight and
+ * the one staged behind it). If the ring refuses it, or a NEXT_DATA_BLOCK,
+ * the blocks are still returned at the next drain, as one NEXT_DATA_BLOCK
+ * each (stats.released_late). Delivered as radiant_msg.blocks_released; the
  * wire frame is the same [channel][MESG_EVENT_ID][code] as any channel event.
  * The bridge frees exactly that many of the channel's oldest blocks, because
  * by the time the terminal is drained the engine may already hold the next
@@ -562,6 +564,10 @@ struct radiant_event_stats {
 	uint32_t next_data_block;
 	uint32_t tx_completed;
 	uint32_t tx_failed;
+
+	/* Burst blocks returned at a drain as NEXT_DATA_BLOCK because the
+	 * ring had refused the event that returned them. */
+	uint32_t released_late;
 
 	/* Deepest the ring ever got. A run that never exceeds a handful says
 	 * the depth is over-provisioned; one that touches

@@ -305,13 +305,6 @@ struct api_chan {
 
 static struct api_chan     api_ch[API_CHANNELS];
 static struct radiant_transfer api_xfer[API_CHANNELS];
-
-/* Burst blocks the engine handed back in a done() whose event the ring
- * refused, owed to the channel's next terminal (api_xfer_done()). Outside
- * api_ch because the bridge's ledger outlives an assign or unassign: it is
- * cleared only by a stack reset, and so is this. Written only from done(),
- * which the engine serialises per channel. */
-static uint8_t api_xfer_owed[API_CHANNELS];
 static struct radiant_search   api_search;
 
 static uint8_t api_net_addr[API_NETWORKS][RADIANT_NET_ADDR_LEN];
@@ -956,38 +949,21 @@ static void api_xfer_done(void *ctx, const struct radiant_transfer_result *r)
 	 * burst's block before this event is drained, and that block is not ours
 	 * to return.
 	 *
-	 * A block whose event the full ring refused is still returned: its count
-	 * rides on the channel's next terminal that gets through. The blocks
-	 * owed are the channel's oldest, so "free the n oldest" still frees the
-	 * right ones. Without this a dropped NEXT_DATA_BLOCK left its buffer
-	 * held until a stack reset (review 2026-12-09).
+	 * A post the full ring refuses does not lose its blocks: radiant_event.c
+	 * keeps the count and returns them at its next drain.
 	 */
 	switch (r->ev) {
 	case RADIANT_TRANSFER_EV_NEXT_BLOCK:
-		if (radiant_event_post_transfer_next_block(ch) != RADIANT_EVENT_OK &&
-		    api_xfer_owed[ch] < UINT8_MAX) {
-			api_xfer_owed[ch]++;
-		}
+		(void)radiant_event_post_transfer_next_block(ch);
 		break;
 	case RADIANT_TRANSFER_EV_TX_COMPLETED:
 	case RADIANT_TRANSFER_EV_TX_FAILED:
-	default: {
-		uint32_t n = (uint32_t)api_xfer_owed[ch] +
-			     (r->block != NULL ? 1u : 0u) +
-			     (r->staged_block != NULL ? 1u : 0u);
-
-		if (n > UINT8_MAX) {
-			n = UINT8_MAX;
-		}
-		if (radiant_event_post_transfer_end(
-			    ch, r->ev == RADIANT_TRANSFER_EV_TX_COMPLETED,
-			    (uint8_t)n) == RADIANT_EVENT_OK) {
-			api_xfer_owed[ch] = 0u;
-		} else {
-			api_xfer_owed[ch] = (uint8_t)n;
-		}
+	default:
+		(void)radiant_event_post_transfer_end(
+			ch, r->ev == RADIANT_TRANSFER_EV_TX_COMPLETED,
+			(uint8_t)((r->block != NULL ? 1u : 0u) +
+				  (r->staged_block != NULL ? 1u : 0u)));
 		break;
-	}
 	}
 }
 
@@ -4059,7 +4035,6 @@ static void api_reset_state(void)
 	uint8_t i;
 
 	memset(api_ch, 0, sizeof(api_ch));
-	memset(api_xfer_owed, 0, sizeof(api_xfer_owed));
 	memset(api_net_addr, 0, sizeof(api_net_addr));
 	memset(api_net_valid, 0, sizeof(api_net_valid));
 	memset(api_adv_burst, 0, sizeof(api_adv_burst));
