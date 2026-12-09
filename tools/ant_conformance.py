@@ -51,8 +51,9 @@ import ant_trace  # noqa: E402
 import ant_wire as wire  # noqa: E402
 
 # The published ANT+ network key, imported from ant_scan.py (its canonical
-# home per docs/ant-serial-protocol.md). radiant refuses unknown keys, so
-# a made-up key here would manufacture a divergence unrelated to the bridge.
+# home per docs/ant-serial-protocol.md). radiant maps any other key to its
+# RadiANT-native address (ADR 0029), so a made-up key here would manufacture
+# a divergence unrelated to the bridge.
 from ant_scan import ANT_PLUS_KEY  # noqa: E402
 from ant_trace import DONGLE_TO_HOST, HOST_TO_DONGLE, Record  # noqa: E402
 

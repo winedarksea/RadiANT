@@ -188,8 +188,11 @@ class CaseGeneration(unittest.TestCase):
         self.assertEqual(conf.BAD_INDEX, wire.SDU["INVALID_SDU_MASK"])
 
     def test_the_network_key_case_carries_the_published_ant_plus_key(self):
-        # A made-up key would manufacture a divergence: radiant holds a table
-        # seeded with the ANT+ pair and refuses keys it does not know.
+        # A made-up key would manufacture a divergence: radiant maps the ANT+
+        # pair to A6 C5 and every other key to a RadiANT-native address (ADR
+        # 0029), while sdk-ant maps every key with libant.a. Only the ANT+ key
+        # is mapped alike on both, so the case stays on it. Radiant answers any
+        # well-formed key with NO_ERROR, as sdk-ant does.
         payload = conf.CANONICAL[wire.MESG_NETWORK_KEY_ID]
         self.assertEqual(payload,
                          bytes([0]) + bytes.fromhex("b9a521fbbd72c345"))

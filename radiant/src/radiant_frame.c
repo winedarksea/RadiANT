@@ -102,6 +102,63 @@ uint16_t radiant_crc16(uint16_t seed, const uint8_t *data, size_t len)
 	return crc;
 }
 
+bool radiant_net_addr_reserved(const uint8_t addr[RADIANT_NET_ADDR_LEN])
+{
+	uint16_t v = (uint16_t)(((uint16_t)addr[0] << 8) | addr[1]);
+	uint16_t d = (uint16_t)(v ^ (uint16_t)((RADIANT_NET_ADDR_ANT_PLUS_0 << 8) |
+					   RADIANT_NET_ADDR_ANT_PLUS_1));
+	unsigned int ham = 0u;
+	unsigned int transitions = 0u;
+	unsigned int run = 1u;
+	unsigned int longest = 1u;
+	unsigned int prev;
+
+	if (v == 0x0000u || v == 0xFFFFu) {
+		return true;
+	}
+	for (; d != 0u; d &= (uint16_t)(d - 1u)) {
+		ham++;
+	}
+	if (ham < 4u) { /* A6 C5 itself is distance 0 */
+		return true;
+	}
+
+	/* Transmission order: byte 0 then byte 1, each LSB first. */
+	prev = addr[0] & 1u;
+	for (unsigned int i = 1u; i < 16u; i++) {
+		unsigned int bit = (addr[i >> 3] >> (i & 7u)) & 1u;
+
+		if (bit != prev) {
+			transitions++;
+			run = 1u;
+		} else if (++run > longest) {
+			longest = run;
+		}
+		prev = bit;
+	}
+	return transitions < 4u || transitions > 11u || longest > 5u;
+}
+
+void radiant_net_addr_native(const uint8_t key[8], uint8_t out[RADIANT_NET_ADDR_LEN])
+{
+	static const char domain[] = RADIANT_NET_ADDR_NATIVE_DOMAIN;
+	const uint16_t base = radiant_crc16(RADIANT_CRC_INIT, (const uint8_t *)domain,
+					    sizeof(domain) - 1u);
+
+	for (unsigned int seed = 0u; seed < 256u; seed++) {
+		uint8_t s = (uint8_t)seed;
+		uint16_t c = radiant_crc16(radiant_crc16(base, &s, 1u), key, 8u);
+
+		out[0] = (uint8_t)(c >> 8);
+		out[1] = (uint8_t)c;
+		if (!radiant_net_addr_reserved(out)) {
+			return;
+		}
+	}
+	out[0] = RADIANT_NET_ADDR_NATIVE_FALLBACK_0;
+	out[1] = RADIANT_NET_ADDR_NATIVE_FALLBACK_1;
+}
+
 /* ---------------------------------------------------------------------------
  * The control byte: encoded/decoded as six fields, but the field model can
  * express 256 bytes and only eleven have ever been transmitted, so it's

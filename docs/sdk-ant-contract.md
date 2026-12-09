@@ -327,23 +327,26 @@ recursively from inside a call the bridge made.
 
 ## Permanent limitations — documented, not to-do
 
-**`radiant_ant_network_address_set()` for an unknown key returns `RADIANT_WIRE_INVALID_PARAMETER_PROVIDED`, and
-always will.** The on-air network address is derived from the 8-byte key by a function that is not
-public. This project will not recover it: fitting it from samples is the activity most likely to
-be characterised as reverse-engineering, and the clean-room policy rules it out.
+**`radiant_ant_network_address_set()` accepts any key, but only the ANT+ key maps to the ANT+ address.**
+Garmin's key → address function is not public, and this project will not recover it: fitting it
+from samples is the activity most likely to be characterised as reverse-engineering, and the
+clean-room policy rules it out.
 
-A clean-room backend therefore holds a small table of key → address pairs, seeded with the
-published ANT+ pair (`B9A521FBBD72C345` → network address `A6 C5`), and refuses anything else.
-Every ANT+ profile, every fitness app and every shipping sensor uses that one key, so the
-limitation costs nothing on the path anyone runs. It may be extended by *observing RF emissions*
-from a shipping sdk-ant master, subject to confirming the licence position first — never by
-fitting the function.
+A clean-room backend therefore holds a small table seeded with the published ANT+ pair
+(`B9A521FBBD72C345` → network address `A6 C5`). Every other key gets a RadiANT-native address from
+RadiANT's own published function (ADR 0029 in `decisions.md`; the function is in `ant-radio-link.md`),
+and the call returns `NO_ERROR`. Only RadiANT devices on the same key hear a native address: Garmin
+ANT devices on that key are not heard, and never will be. Every ANT+ profile, every fitness app and
+every shipping sensor uses that one key, so the path anyone runs is unaffected. The ANT+ table may be
+extended by *observing RF emissions* from a shipping sdk-ant master, subject to confirming the licence
+position first — never by fitting the function.
 
 Two consequences worth writing down:
 
-- The sdk-ant backend has no such limitation, because `libant.a` computes the address. **A/B
-  comparisons between backends must use the ANT+ key**, or they are comparing a table against an
-  algorithm rather than comparing two radios.
+- The sdk-ant backend has no such limitation, because `libant.a` computes the address for every key.
+  **A/B comparisons between backends must use the ANT+ key**, the only key both backends map the same
+  way. With any other key, radiant compares its RadiANT-native address against Garmin's function, so
+  the two are not comparing like with like.
 - This is a capability difference between backends and belongs in `docs/backends.md`, not in an
   issue tracker.
 

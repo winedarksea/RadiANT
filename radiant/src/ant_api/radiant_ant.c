@@ -34,10 +34,12 @@
  * never runs inside an radiant_ant_* call (radiant_ant_stack_reset() flushes instead). It runs
  * on this file's event thread, woken by radiant_event_wakeup().
  *
- * Permanent limitation: key -> address. The derivation is not public, so the
- * one-entry table below (the ANT+ key) is the whole of it; any other key gets
- * RADIANT_WIRE_INVALID_PARAMETER_PROVIDED. Every ANT+ profile uses that key. For A/B
- * work, use the ANT+ key too, since libant.a computes the address.
+ * Key -> address (ADR 0029, amending ADR 0002). Garmin's derivation is not
+ * public and is never fitted from samples, so the known-key table below holds
+ * only the ANT+ key (-> A6 C5). Every other key is accepted and given the
+ * RadiANT-native address, radiant_net_addr_native(): RadiANT devices sharing a
+ * key hear each other, and Garmin ANT devices on that key are NOT heard. For
+ * A/B work against libant.a, use the ANT+ key, the only one both map alike.
  */
 
 #include <string.h>
@@ -203,7 +205,8 @@ BUILD_ASSERT(API_EVENT_PRIORITY > RADIANT_ANT_HOST_THREAD_PRIORITY,
 	     "inside a command is delivered before that command's response");
 
 /* ---------------------------------------------------------------------------
- * The key -> address table
+ * The known-key table: permitted sources only (ADR 0029). Any other key gets
+ * radiant_net_addr_native() in radiant_ant_network_address_set().
  * ---------------------------------------------------------------------------
  */
 
@@ -301,6 +304,10 @@ struct api_chan {
 	radiant_time_t xfer_stuck_since;
 	bool           in_last_valid;
 	radiant_time_t in_last;
+
+	/* Told once per assignment that its search is on a network address the
+	 * sweep does not hear (api_search_begin()). */
+	bool           offaddr_logged;
 };
 
 static struct api_chan     api_ch[API_CHANNELS];
@@ -1422,24 +1429,33 @@ static void api_ack_pending_lost_track(uint8_t ch)
  * ---------------------------------------------------------------------------
  */
 
-static void api_search_cfg_build(struct radiant_search_cfg *cfg)
+/* The network whose address the sweep hears: network 0, where nearly every
+ * host installs the ANT+ key. If only another network has a key, the lowest
+ * such network instead of the all-zero address. With no key anywhere it stays
+ * on network 0. */
+static uint8_t api_search_net(void)
 {
-	radiant_search_cfg_default(cfg);
-	uint8_t net = 0u;
-
-	/* Sweep on network 0's address, where nearly every host installs the
-	 * ANT+ key. If only another network has a key, sweep the lowest such
-	 * network instead of the all-zero address. With no key anywhere it stays
-	 * on network 0. */
 	if (!api_net_valid[0]) {
 		for (uint8_t n = 1u; n < API_NETWORKS; n++) {
 			if (api_net_valid[n]) {
-				net = n;
-				break;
+				return n;
 			}
 		}
 	}
-	memcpy(cfg->net_addr, api_net_addr[net], RADIANT_NET_ADDR_LEN);
+	return 0u;
+}
+
+static void api_search_cfg_build(struct radiant_search_cfg *cfg)
+{
+	radiant_search_cfg_default(cfg);
+	memcpy(cfg->net_addr, api_net_addr[api_search_net()], RADIANT_NET_ADDR_LEN);
+}
+
+/* Does this channel's network address equal the one the sweep hears? */
+static bool api_ch_on_sweep_addr(uint8_t ch)
+{
+	return memcmp(api_net_addr_for(ch), api_net_addr[api_search_net()],
+		      RADIANT_NET_ADDR_LEN) == 0;
 }
 
 #if defined(CONFIG_RADIANT_SEARCH_COVERAGE)
@@ -2072,12 +2088,22 @@ static void api_search_begin(uint8_t ch, radiant_time_t now)
 		       : RADIANT_SEARCH_MODE_ACQUIRE;
 
 	/*
-	 * A channel on a keyed network declares its RF, and the sweep follows it. A
-	 * keyless channel declares nothing: the sweep hears only the ANT+ address, so
-	 * its RF says nothing about where ANT+ devices are. Declaring it would drag
-	 * the sweep off the frequency they are on.
+	 * A channel on the sweep's own address declares its RF, and the sweep
+	 * follows it. Any other channel declares nothing: a keyless one, or one on
+	 * a private network the sweep does not hear (ADR 0029). Its RF says
+	 * nothing about where the sweep's devices are, and declaring it would drag
+	 * the sweep off the frequency they are on. Such a channel is still offered
+	 * what the sweep hears, as a keyless channel always was.
 	 */
-	if (api_net_keyed(ch)) {
+	if (api_net_keyed(ch) && !api_ch_on_sweep_addr(ch) &&
+	    !api_ch[ch].offaddr_logged) {
+		api_ch[ch].offaddr_logged = true;
+		LOG_INF("ch%u searches network %u, whose address the sweep does "
+			"not hear; it finds nothing there "
+			"(see CONFIG_RADIANT_SEARCH_MULTI_ADDR)",
+			ch, radiant_channel_network_get(ch));
+	}
+	if (api_net_keyed(ch) && api_ch_on_sweep_addr(ch)) {
 		(void)radiant_search_begin_rf(&api_search, ch, mode, &want, now,
 					      RADIANT_SEARCH_TIMEOUT_NONE,
 					      api_rf_of(ch));
@@ -2564,6 +2590,7 @@ static void api_pump_locked(void)
 		(void)radiant_search_init(&api_search, &scfg, &api_search_cbs,
 				      NULL);
 		api_search_reinit_pending = false;
+		api_stats.search_reinits++;
 	}
 
 	for (ch = 0u; ch < API_CHANNELS; ch++) {
@@ -4726,44 +4753,78 @@ void radiant_ant_test_id_list_get(uint8_t ch, uint32_t *entry0, uint8_t *size,
 #endif
 
 /* ---------------------------------------------------------------------------
- * Networks and keys - the permanent limitation
+ * Networks and keys (ADR 0029)
  * ---------------------------------------------------------------------------
  */
 
 radiant_ant_err_t radiant_ant_network_address_set(uint8_t network, const uint8_t *key)
 {
+	uint8_t addr[RADIANT_NET_ADDR_LEN];
+	uint8_t sweep_was[RADIANT_NET_ADDR_LEN];
+	bool    native;
+	bool    changed;
+
 	if (network >= API_NETWORKS) {
 		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_NETWORK_NUMBER;
 	}
 	if (key == NULL) {
-		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_PARAMETER_PROVIDED;
-	}
-
-	/* Only the published ANT+ key is accepted; anything else is
-	 * RADIANT_WIRE_INVALID_PARAMETER_PROVIDED (see the file header). */
-	if (memcmp(key, api_ant_plus_key, sizeof(api_ant_plus_key)) != 0) {
 		api_stats.key_rejects++;
 		radiant_ant_health_note(RADIANT_ANT_HEALTH_KEY_REJECT);
 		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_PARAMETER_PROVIDED;
 	}
 
-	k_mutex_lock(&api_lock, K_FOREVER);
-	/* Only a network's first valid key changes anything: it moves the
-	 * sweep's address and turns that network's channels from keyless to
-	 * keyed. */
-	bool newly = !api_net_valid[network];
+	/* The known-key table (the ANT+ key, a permitted source) first; every
+	 * other key gets the RadiANT-native address. */
+	native = memcmp(key, api_ant_plus_key, sizeof(api_ant_plus_key)) != 0;
+	if (native) {
+		radiant_net_addr_native(key, addr);
+	} else {
+		addr[0] = RADIANT_NET_ADDR_ANT_PLUS_0;
+		addr[1] = RADIANT_NET_ADDR_ANT_PLUS_1;
+	}
 
-	api_net_addr[network][0] = RADIANT_NET_ADDR_ANT_PLUS_0;
-	api_net_addr[network][1] = RADIANT_NET_ADDR_ANT_PLUS_1;
+	k_mutex_lock(&api_lock, K_FOREVER);
+	memcpy(sweep_was, api_net_addr[api_search_net()], sizeof(sweep_was));
+	changed = !api_net_valid[network] ||
+		  memcmp(api_net_addr[network], addr, sizeof(addr)) != 0;
+
+	/* A re-key with a different key takes effect: channels read their
+	 * network's address at every post (api_net_addr_for()). */
+	memcpy(api_net_addr[network], addr, sizeof(addr));
 	/* The only place this is ever set. Everything above this line can fail,
 	 * and each failure path returns without reaching here. */
 	api_net_valid[network] = true;
 
-	/* The sweep's address is fixed at radiant_search_init(), so a newly keyed
-	 * network re-initialises it. Never under a live carrier, which would
-	 * orphan that request: the re-init waits for the next pump with no
-	 * carrier. */
-	if (newly) {
+	/* A searching channel on this network chose whether to declare its RF
+	 * from the old address (api_search_begin()); drop it from the sweep and
+	 * the next pump re-begins it against the new one. */
+	if (changed) {
+		for (uint8_t ch = 0u; ch < API_CHANNELS; ch++) {
+			if (radiant_channel_network_get(ch) == network &&
+			    radiant_search_end(&api_search, ch) == RADIANT_SEARCH_OK) {
+				api_pump_kick_locked();
+			}
+		}
+	}
+
+	if (native) {
+		api_stats.native_keys++;
+		radiant_ant_health_note(RADIANT_ANT_HEALTH_NATIVE_KEY);
+		if (changed) {
+			LOG_INF("network %u: RadiANT-native address %02X %02X "
+				"(RadiANT-only; Garmin ANT devices on this key "
+				"will not be heard)",
+				network, addr[0], addr[1]);
+		}
+	}
+
+	/* The sweep's address is fixed at radiant_search_init(), so a re-init is
+	 * owed only when the address the sweep should hear has changed. Keys on
+	 * other networks (Zwift's networks 1 and 2 at startup) leave it alone, and
+	 * the sweep keeps its phase and seen cache. Never under a live carrier,
+	 * which would orphan that request: the re-init waits for the next pump
+	 * with no carrier. */
+	if (memcmp(sweep_was, api_net_addr[api_search_net()], sizeof(sweep_was)) != 0) {
 		if (api_search_slot == RADIANT_SCHED_CH_NONE) {
 			struct radiant_search_cfg scfg;
 
@@ -4771,6 +4832,7 @@ radiant_ant_err_t radiant_ant_network_address_set(uint8_t network, const uint8_t
 			(void)radiant_search_init(&api_search, &scfg,
 					      &api_search_cbs, NULL);
 			api_search_reinit_pending = false;
+			api_stats.search_reinits++;
 			api_pump_kick_locked();
 		} else {
 			api_search_reinit_pending = true;
