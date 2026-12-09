@@ -474,8 +474,8 @@ static inline int radiant_event_post_transfer_next_block(uint8_t channel)
 
 /*
  * A transfer's terminal, TX_COMPLETED (`completed`) or TX_FAILED, carrying
- * how many burst blocks it hands back: 0, 1 or 2 (the block in flight and
- * the one staged behind it). Delivered as radiant_msg.blocks_released; the
+ * how many burst blocks it hands back (the block in flight, the one staged
+ * behind it, and any whose own release event this ring dropped). Delivered as radiant_msg.blocks_released; the
  * wire frame is the same [channel][MESG_EVENT_ID][code] as any channel event.
  * The bridge frees exactly that many of the channel's oldest blocks, because
  * by the time the terminal is drained the engine may already hold the next
