@@ -349,16 +349,22 @@ def encode_bsc_page3(toggle: int, hw_version: int, sw_version: int,
 
 
 def decode_bsc_standalone(payload: bytes) -> dict:
-    """A 0x7B or 0x7A page. Pages 4 and up are unknown, not guessed at."""
+    """A 0x7B or 0x7A page. Bytes 4..7 are the measurement on every frame,
+    a legacy sensor's included, so they decode whatever byte 0 says. Only
+    the page metadata is gated: pages 4 and up are unknown, not guessed at,
+    and keep their raw bytes. A legacy frame's byte 0 is garbage, so its
+    "page" means nothing; this stateless decoder can't apply the
+    changed-once rule radiant_profile_bsc_page() applies."""
     page = payload[0] & 0x7F
-    if page > 3:
-        return {"page": page, "raw": payload}
     result = {
-        "toggle": payload[0] >> 7,
         "page": page,
         "event_time": _rd_le16(payload, 4),
         "revs": _rd_le16(payload, 6),
     }
+    if page > 3:
+        result["raw"] = payload
+        return result
+    result["toggle"] = payload[0] >> 7
     if page == 1:
         result["operating_s"] = int.from_bytes(payload[1:4], "little") * 2
     elif page == 2:
