@@ -827,9 +827,11 @@ def chart_acquire(ctx: Ctx) -> str:
                    f"{a.get('n')} acquired, {a.get('misses')} missed")
             if finite(q1):
                 end = sx(q3) if finite(q3) else x1
-                svg.add(el("rect", x=sx(q1), y=yc - 4,
-                           width=max(1.0, end - sx(q1)), height=8, rx=4,
-                           fill=color, fill_opacity=0.35, title=tip,
+                # Tall and dense enough to read on its own: at 8 px and
+                # 35 % the lighter series' bars all but vanished on white.
+                svg.add(el("rect", x=sx(q1), y=yc - 5,
+                           width=max(1.0, end - sx(q1)), height=10, rx=5,
+                           fill=color, fill_opacity=0.6, title=tip,
                            data_series=n, data_iqr="1"))
                 if not finite(q3):
                     svg.add(el("path", d=f"M{x1:.2f},{yc - 6:.2f} "
