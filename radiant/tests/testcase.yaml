@@ -243,3 +243,18 @@ tests:
       - native_sim
     extra_args:
       - EXTRA_CONF_FILE=provenance_psa.conf
+
+  # The unit suites with the multi-address sweep compiled in
+  # (CONFIG_RADIANT_SEARCH_MULTI_ADDR, ADR 0029). test_search_multi.c exists
+  # only here; every other suite must pass unchanged with the option on,
+  # which is the "one address is the single-address sweep" claim at scale.
+  radiant.unit.multi_addr:
+    timeout: 300
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_RADIANT_SEARCH_MULTI_ADDR=y

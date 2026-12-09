@@ -183,7 +183,7 @@ for seed in 0..255:
     c = crc16_ccitt_false(c, key[0..7])
     address = [c >> 8, c & 0xFF]                            # first byte on air first
     if not reserved(address): return address
-return [A9, 1E]                                            # unreachable in practice
+return [5A, 93]                                            # unreachable in practice
 ```
 
 `reserved` is: `A6 C5`, `00 00`, `FF FF`; anything within Hamming distance 3 of `A6 C5` (a few bit

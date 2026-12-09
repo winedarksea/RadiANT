@@ -138,3 +138,17 @@ tests:
       - CONFIG_RADIANT_CRC_REPAIR=y
       - CONFIG_RADIANT_DIAG_COUNTERS=y
       - CONFIG_RADIANT_DIAG_CRC_BITS=y
+
+  # The api suite with the multi-address sweep (ADR 0029): every case must
+  # pass with the option on, plus the mixed ANT+/private cases that exist
+  # only here.
+  radiant.api.multi_addr:
+    tags:
+      - radiant
+      - radiant_api
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_RADIANT_SEARCH_MULTI_ADDR=y

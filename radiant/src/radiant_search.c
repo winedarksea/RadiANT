@@ -89,7 +89,41 @@ static bool chan_permits(const struct radiant_search *s, uint8_t channel,
 static bool seen_find(const struct radiant_search *s,
 		      const struct radiant_search_id_filter *want, radiant_time_t now,
 		      bool filtered, uint8_t channel, uint8_t rf_plus1,
-		      struct radiant_channel_id *out);
+		      const uint8_t *addr, struct radiant_channel_id *out);
+static void seen_note_full(struct radiant_search *s, const struct radiant_channel_id *id,
+			   radiant_time_t now, uint8_t rf_index, const uint8_t *addr);
+
+/* ---------------------------------------------------------------------------
+ * Network addresses (CONFIG_RADIANT_SEARCH_MULTI_ADDR, ADR 0029). The sweep
+ * is on one address at a time, cfg.net_addr; a channel belongs to the lane of
+ * the address it searches. Without the option every channel is on the one
+ * lane and all of this compiles away.
+ * ---------------------------------------------------------------------------
+ */
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+static bool addr_eq(const uint8_t *a, const uint8_t *b)
+{
+	return a[0] == b[0] && a[1] == b[1];
+}
+
+static const uint8_t *want_addr(const struct radiant_search *s,
+				const struct radiant_search_id_filter *want)
+{
+	return want->has_addr ? want->net_addr : s->home_addr;
+}
+
+static bool chan_on_lane(const struct radiant_search *s,
+			 const struct radiant_search_chan *ch)
+{
+	return addr_eq(want_addr(s, &ch->want), s->cfg.net_addr);
+}
+#define WANT_ADDR(s, want) want_addr((s), (want))
+#define LANE_ADDR(s)       ((s)->cfg.net_addr)
+#else
+#define chan_on_lane(s, ch) (true)
+#define WANT_ADDR(s, want)  ((const uint8_t *)NULL)
+#define LANE_ADDR(s)        ((const uint8_t *)NULL)
+#endif
 
 /* ---------------------------------------------------------------------------
  * The sweep
@@ -183,13 +217,18 @@ static void build_set(struct radiant_search *s, uint16_t set)
  * (0 = any). Duplicates are dropped: two channels re-acquiring the same
  * sensor shouldn't make the sweep listen to that set twice while every other
  * set waits. */
-static void push_steer(struct radiant_search *s, uint16_t set, uint8_t rf_plus1)
+static void push_steer(struct radiant_search *s, uint16_t set, uint8_t rf_plus1,
+		       const uint8_t *addr)
 {
 	if (set >= s->n_sets) {
 		return;
 	}
 	for (uint8_t i = 0; i < s->n_steer; i++) {
-		if (s->steer[i] == set && s->steer_rf[i] == rf_plus1) {
+		if (s->steer[i] == set && s->steer_rf[i] == rf_plus1
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+		    && addr_eq(s->steer_addr[i], addr)
+#endif
+		) {
 			return;
 		}
 	}
@@ -198,6 +237,11 @@ static void push_steer(struct radiant_search *s, uint16_t set, uint8_t rf_plus1)
 	}
 	s->steer[s->n_steer] = set;
 	s->steer_rf[s->n_steer] = rf_plus1;
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+	memcpy(s->steer_addr[s->n_steer], addr, RADIANT_NET_ADDR_LEN);
+#else
+	(void)addr;
+#endif
 	s->n_steer++;
 }
 
@@ -207,11 +251,26 @@ static bool steer_rf_here(const struct radiant_search *s, uint8_t rf_plus1)
 	return rf_plus1 == 0u || (uint8_t)(rf_plus1 - 1u) == s->cfg.rf_index;
 }
 
+/* Would steer entry i be heard where the sweep is: its frequency, and on a
+ * multi-address build its address? */
+static bool steer_here(const struct radiant_search *s, uint8_t i)
+{
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+	if (!addr_eq(s->steer_addr[i], s->cfg.net_addr)) {
+		return false;
+	}
+#endif
+	return steer_rf_here(s, s->steer_rf[i]);
+}
+
 static void steer_drop(struct radiant_search *s, uint8_t i)
 {
 	for (; i + 1u < s->n_steer; i++) {
 		s->steer[i] = s->steer[i + 1u];
 		s->steer_rf[i] = s->steer_rf[i + 1u];
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+		memcpy(s->steer_addr[i], s->steer_addr[i + 1u], RADIANT_NET_ADDR_LEN);
+#endif
 	}
 	s->n_steer--;
 }
@@ -248,7 +307,7 @@ static void tick_revisits(struct radiant_search *s, uint16_t set)
 		    ch->steer_set == RADIANT_SEARCH_SETS_NONE) {
 			continue;
 		}
-		if (!steer_rf_here(s, ch->rf_plus1)) {
+		if (!steer_rf_here(s, ch->rf_plus1) || !chan_on_lane(s, ch)) {
 			continue;
 		}
 		if (ch->steer_set == set) {
@@ -259,7 +318,7 @@ static void tick_revisits(struct radiant_search *s, uint16_t set)
 			ch->revisit_left--;
 		}
 		if (ch->revisit_left == 0u) {
-			push_steer(s, ch->steer_set, ch->rf_plus1);
+			push_steer(s, ch->steer_set, ch->rf_plus1, LANE_ADDR(s));
 			if (ch->revisit_gap < s->n_sets) {
 				ch->revisit_gap = (uint16_t)(ch->revisit_gap * 2u);
 				if (ch->revisit_gap > s->n_sets) {
@@ -283,7 +342,7 @@ static bool take_steer(struct radiant_search *s, uint16_t *set)
 	uint8_t i;
 
 	for (i = 0u; i < s->n_steer; i++) {
-		if (steer_rf_here(s, s->steer_rf[i])) {
+		if (steer_here(s, i)) {
 			break;
 		}
 	}
@@ -293,7 +352,7 @@ static bool take_steer(struct radiant_search *s, uint16_t *set)
 	*set = s->steer[i];
 	steer_drop(s, i);
 	while (i < s->n_steer) {
-		if (s->steer[i] == *set && steer_rf_here(s, s->steer_rf[i])) {
+		if (s->steer[i] == *set && steer_here(s, i)) {
 			steer_drop(s, i);
 		} else {
 			i++;
@@ -423,6 +482,9 @@ int radiant_search_init(struct radiant_search *s, const struct radiant_search_cf
 			    ? 1u
 			    : (uint16_t)((RADIANT_SEARCH_LO_VALUES + nf - 1u) / nf);
 	s->home_rf = cfg->rf_index;
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+	memcpy(s->home_addr, cfg->net_addr, RADIANT_NET_ADDR_LEN);
+#endif
 	s->inited = true;
 
 	return RADIANT_SEARCH_OK;
@@ -620,7 +682,8 @@ static int begin_common(struct radiant_search *s, uint8_t channel,
 	} else {
 		struct radiant_channel_id hit;
 
-		if (seen_find(s, want, now, true, channel, rf_plus1, &hit)) {
+		if (seen_find(s, want, now, true, channel, rf_plus1,
+			      WANT_ADDR(s, want), &hit)) {
 			rec.steer_set = radiant_search_set_for_devnum(s, hit.device_number);
 		}
 	}
@@ -646,7 +709,7 @@ static int begin_common(struct radiant_search *s, uint8_t channel,
 	/* The steer queue is read only by radiant_search_window(), in thread
 	 * context like this call, so it needs no critical section. */
 	if (steer != RADIANT_SEARCH_SETS_NONE) {
-		push_steer(s, steer, rf_plus1);
+		push_steer(s, steer, rf_plus1, WANT_ADDR(s, want));
 	}
 
 	return RADIANT_SEARCH_OK;
@@ -721,10 +784,23 @@ uint8_t radiant_search_rf_get(const struct radiant_search *s)
  * goes to (rf_cursor_swap()), so a frequency visited in pieces still has
  * every set covered within n_sets windows on it.
  */
+/* Is steer entry i for the address the sweep is on? */
+static bool steer_on_lane(const struct radiant_search *s, uint8_t i)
+{
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+	return addr_eq(s->steer_addr[i], s->cfg.net_addr);
+#else
+	(void)s;
+	(void)i;
+	return true;
+#endif
+}
+
 static bool rf_declared(const struct radiant_search *s, uint8_t rf_plus1)
 {
 	for (uint8_t c = 0; c < (uint8_t)RADIANT_SEARCH_MAX_CHANNELS; c++) {
-		if (s->chans[c].active && s->chans[c].rf_plus1 == rf_plus1) {
+		if (s->chans[c].active && s->chans[c].rf_plus1 == rf_plus1 &&
+		    chan_on_lane(s, &s->chans[c])) {
 			return true;
 		}
 	}
@@ -807,7 +883,8 @@ static void retune_at_boundary(struct radiant_search *s)
 	 * taken (take_steer() skips it everywhere else), so it goes: the queue
 	 * stays bounded by what is still wanted. */
 	while (i < s->n_steer) {
-		if (s->steer_rf[i] != 0u && !rf_declared(s, s->steer_rf[i])) {
+		if (s->steer_rf[i] != 0u && steer_on_lane(s, i) &&
+		    !rf_declared(s, s->steer_rf[i])) {
 			steer_drop(s, i);
 		} else {
 			i++;
@@ -819,12 +896,13 @@ static void retune_at_boundary(struct radiant_search *s)
 		bool dup = false;
 		int rf;
 
-		if (!ch->active || ch->rf_plus1 == 0u) {
+		if (!ch->active || ch->rf_plus1 == 0u || !chan_on_lane(s, ch)) {
 			continue;
 		}
 		rf = (int)ch->rf_plus1 - 1;
 		for (uint8_t j = 0; j < c; j++) {
-			if (s->chans[j].active && s->chans[j].rf_plus1 == ch->rf_plus1) {
+			if (s->chans[j].active && s->chans[j].rf_plus1 == ch->rf_plus1 &&
+			    chan_on_lane(s, &s->chans[j])) {
 				dup = true;
 				break;
 			}
@@ -866,6 +944,167 @@ static void retune_at_boundary(struct radiant_search *s)
 		s->cfg.rf_index = (uint8_t)target;
 	}
 }
+
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+/*
+ * The distinct addresses active channels search on, at most
+ * RADIANT_SEARCH_LANES of them: the primary first if anyone wants it, then in
+ * channel order. A channel on an address past the cap hears nothing until one
+ * frees up.
+ */
+static uint8_t lanes_wanted(const struct radiant_search *s,
+			    uint8_t list[RADIANT_SEARCH_LANES][RADIANT_NET_ADDR_LEN])
+{
+	uint8_t n = 0u;
+
+	for (uint8_t pass = 0u; pass < 2u; pass++) {
+		for (uint8_t c = 0; c < (uint8_t)RADIANT_SEARCH_MAX_CHANNELS; c++) {
+			const struct radiant_search_chan *ch = &s->chans[c];
+			const uint8_t *a;
+			bool dup = false;
+
+			if (!ch->active) {
+				continue;
+			}
+			a = want_addr(s, &ch->want);
+			/* Pass 0 takes only the primary, so it is always first. */
+			if ((pass == 0u) != addr_eq(a, s->home_addr)) {
+				continue;
+			}
+			for (uint8_t k = 0u; k < n; k++) {
+				if (addr_eq(list[k], a)) {
+					dup = true;
+					break;
+				}
+			}
+			if (dup) {
+				continue;
+			}
+			if (n == (uint8_t)RADIANT_SEARCH_LANES) {
+				return n;
+			}
+			memcpy(list[n], a, RADIANT_NET_ADDR_LEN);
+			n++;
+		}
+	}
+	return n;
+}
+
+static bool addr_in(const uint8_t list[][RADIANT_NET_ADDR_LEN], uint8_t n,
+		    const uint8_t *a)
+{
+	for (uint8_t k = 0u; k < n; k++) {
+		if (addr_eq(list[k], a)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * Move the sweep to address `to` at a set boundary: park everything that is
+ * per address (round-robin cursor, frequency and its parked cursors, the pass
+ * flag) under the address being left, and take up `to`'s, or a fresh pass on
+ * the home frequency if it has none. A parked address resumes its pass where
+ * it left off, so every set of each address is still visited within n_sets of
+ * that address's own sets, also when its searches stop and start again. When
+ * the table is full the entry dropped is one nobody wants, else the first.
+ */
+static void lane_switch(struct radiant_search *s, const uint8_t *to,
+			const uint8_t list[][RADIANT_NET_ADDR_LEN], uint8_t n)
+{
+	struct radiant_search_lane *park = NULL;
+	uint8_t i;
+
+	/* Where to park the address being left: its own old entry, a free one,
+	 * or one nobody wants. Never `to`'s, which is about to be taken up. Every
+	 * wanted address but the current fits in RADIANT_SEARCH_LANES - 1
+	 * entries, so the search fails only when the address being left is
+	 * itself unwanted, and then it is simply not parked. */
+	for (i = 0u; i < (uint8_t)RADIANT_SEARCH_LANES; i++) {
+		if (s->lanes[i].used && addr_eq(s->lanes[i].addr, s->cfg.net_addr)) {
+			park = &s->lanes[i];
+			break;
+		}
+	}
+	for (i = 0u; park == NULL && i < (uint8_t)RADIANT_SEARCH_LANES; i++) {
+		if (!s->lanes[i].used) {
+			park = &s->lanes[i];
+		}
+	}
+	for (i = 0u; park == NULL && i < (uint8_t)RADIANT_SEARCH_LANES; i++) {
+		if (!addr_in(list, n, s->lanes[i].addr)) {
+			park = &s->lanes[i];
+		}
+	}
+	if (park != NULL) {
+		park->used = true;
+		memcpy(park->addr, s->cfg.net_addr, RADIANT_NET_ADDR_LEN);
+		park->rf_index = s->cfg.rf_index;
+		park->pass_done = s->pass_done;
+		park->next_set = s->next_set;
+		memcpy(park->rf_cursor, s->rf_cursor, sizeof(park->rf_cursor));
+	}
+
+	memcpy(s->cfg.net_addr, to, RADIANT_NET_ADDR_LEN);
+	s->cfg.rf_index = s->home_rf;
+	s->pass_done = false;
+	s->next_set = 0u;
+	memset(s->rf_cursor, 0, sizeof(s->rf_cursor));
+	for (i = 0u; i < (uint8_t)RADIANT_SEARCH_LANES; i++) {
+		struct radiant_search_lane *l = &s->lanes[i];
+
+		if (l->used && l != park && addr_eq(l->addr, to)) {
+			s->cfg.rf_index = l->rf_index;
+			s->pass_done = l->pass_done;
+			s->next_set = (l->next_set < s->n_sets) ? l->next_set : 0u;
+			memcpy(s->rf_cursor, l->rf_cursor, sizeof(s->rf_cursor));
+			memset(l, 0, sizeof(*l));
+			break;
+		}
+	}
+	s->stats.lane_switches++;
+}
+
+/*
+ * The address for the set about to be selected. Called only at a set boundary
+ * with no window in flight, before retune_at_boundary() (which then decides
+ * the frequency among that address's channels alone).
+ *
+ * One wanted address: the sweep goes there and stays, exactly as a
+ * single-address sweep. Several: round robin, one set each, in list order
+ * after the current one. Steers for an address nobody wants any more go.
+ */
+static void lane_rotate(struct radiant_search *s)
+{
+	uint8_t list[RADIANT_SEARCH_LANES][RADIANT_NET_ADDR_LEN];
+	uint8_t n = lanes_wanted(s, list);
+	uint8_t next = 0u;
+	uint8_t i = 0u;
+
+	if (n == 0u) {
+		return;
+	}
+	while (i < s->n_steer) {
+		if (!addr_in(list, n, s->steer_addr[i])) {
+			steer_drop(s, i);
+		} else {
+			i++;
+		}
+	}
+	/* The address after the current one; the current one itself if no set
+	 * has run there yet (a fresh instance starts on the primary). */
+	for (uint8_t k = 0u; k < n; k++) {
+		if (addr_eq(list[k], s->cfg.net_addr)) {
+			next = s->set_valid ? (uint8_t)((k + 1u) % n) : k;
+			break;
+		}
+	}
+	if (!addr_eq(list[next], s->cfg.net_addr)) {
+		lane_switch(s, list[next], list, n);
+	}
+}
+#endif /* CONFIG_RADIANT_SEARCH_MULTI_ADDR */
 
 bool radiant_search_is_searching(const struct radiant_search *s, uint8_t channel)
 {
@@ -933,6 +1172,9 @@ int radiant_search_window(struct radiant_search *s, radiant_time_t t_earliest,
 		if (s->set_valid && s->phase_mask != UINT32_MAX) {
 			s->stats.sets_advanced_uncovered++;
 		}
+#endif
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+		lane_rotate(s);
 #endif
 		retune_at_boundary(s);
 		select_next_set(s);
@@ -1055,7 +1297,7 @@ static void handle_ok(struct radiant_search *s, const struct radiant_rx_event *e
 	}
 
 	s->stats.frames_ok++;
-	radiant_search_seen_note_rf(s, &f.id, evt->t_sync, s->cfg.rf_index);
+	seen_note_full(s, &f.id, evt->t_sync, s->cfg.rf_index, LANE_ADDR(s));
 #if defined(CONFIG_RADIANT_SEARCH_PHASE_DIAG)
 	for (uint8_t c = 0; c < (uint8_t)RADIANT_SEARCH_MAX_CHANNELS; c++) {
 		if (s->chans[c].active) {
@@ -1099,6 +1341,11 @@ static void handle_ok(struct radiant_search *s, const struct radiant_rx_event *e
 		struct radiant_search_chan *ch = &s->chans[c];
 
 		if (!ch->active || !id_match(&ch->want, &f.id)) {
+			continue;
+		}
+		/* Heard on a network address this channel is not on: a frame on
+		 * address X never satisfies a channel on Y. */
+		if (!chan_on_lane(s, ch)) {
 			continue;
 		}
 		/* Heard on a frequency this channel is not on. */
@@ -1521,6 +1768,32 @@ void radiant_search_seen_note_rf(struct radiant_search *s,
 	if (!inst_ok(s) || id == NULL) {
 		return;
 	}
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+	seen_note_full(s, id, now, rf_index, s->home_addr);
+#else
+	seen_note_full(s, id, now, rf_index, NULL);
+#endif
+}
+
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+void radiant_search_seen_note_addr(struct radiant_search *s,
+				   const struct radiant_channel_id *id,
+				   radiant_time_t now, uint8_t rf_index,
+				   const uint8_t addr[RADIANT_NET_ADDR_LEN])
+{
+	if (!inst_ok(s) || id == NULL || addr == NULL) {
+		return;
+	}
+	seen_note_full(s, id, now, rf_index, addr);
+}
+#endif
+
+static void seen_note_full(struct radiant_search *s, const struct radiant_channel_id *id,
+			   radiant_time_t now, uint8_t rf_index, const uint8_t *addr)
+{
+#if !defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+	(void)addr;
+#endif
 
 	/* Refresh in place if already known, so a sensor transmitting four
 	 * times a second doesn't evict the fifteen others in four seconds. */
@@ -1529,6 +1802,9 @@ void radiant_search_seen_note_rf(struct radiant_search *s,
 			s->seen[i].id = *id;
 			s->seen[i].t_seen = now;
 			s->seen[i].rf = rf_index;
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+			memcpy(s->seen[i].addr, addr, RADIANT_NET_ADDR_LEN);
+#endif
 			return;
 		}
 	}
@@ -1540,6 +1816,9 @@ void radiant_search_seen_note_rf(struct radiant_search *s,
 	s->seen[s->seen_next].id = *id;
 	s->seen[s->seen_next].t_seen = now;
 	s->seen[s->seen_next].rf = rf_index;
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+	memcpy(s->seen[s->seen_next].addr, addr, RADIANT_NET_ADDR_LEN);
+#endif
 	s->seen_next = (uint8_t)((s->seen_next + 1u) % (uint8_t)RADIANT_SEARCH_SEEN_ENTRIES);
 }
 
@@ -1559,7 +1838,7 @@ void radiant_search_seen_note_rf(struct radiant_search *s,
 static bool seen_find(const struct radiant_search *s,
 		      const struct radiant_search_id_filter *want, radiant_time_t now,
 		      bool filtered, uint8_t channel, uint8_t rf_plus1,
-		      struct radiant_channel_id *out)
+		      const uint8_t *addr, struct radiant_channel_id *out)
 {
 	const struct radiant_search_seen *best = NULL;
 
@@ -1577,6 +1856,14 @@ static bool seen_find(const struct radiant_search *s,
 		    (uint8_t)(rf_plus1 - 1u) != e->rf) {
 			continue;
 		}
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+		/* ...nor one heard on another network address. */
+		if (filtered && addr != NULL && !addr_eq(addr, e->addr)) {
+			continue;
+		}
+#else
+		(void)addr;
+#endif
 		if (filtered && !chan_permits(s, channel, &e->id)) {
 			continue;
 		}
@@ -1599,7 +1886,7 @@ bool radiant_search_seen_lookup(const struct radiant_search *s,
 	if (!inst_ok(s) || want == NULL) {
 		return false;
 	}
-	return seen_find(s, want, now, false, 0u, 0u, out);
+	return seen_find(s, want, now, false, 0u, 0u, NULL, out);
 }
 
 uint8_t radiant_search_seen_count(const struct radiant_search *s, radiant_time_t now)

@@ -306,8 +306,12 @@ struct api_chan {
 	radiant_time_t in_last;
 
 	/* Told once per assignment that its search is on a network address the
-	 * sweep does not hear (api_search_begin()). */
+	 * sweep does not hear (api_search_begin()). offaddr_acquire: it searches
+	 * in ACQUIRE mode there, so api_search_permit() refuses every claim.
+	 * Written in thread context before the search record is published, read
+	 * in the radio interrupt. */
 	bool           offaddr_logged;
+	bool           offaddr_acquire;
 };
 
 static struct api_chan     api_ch[API_CHANNELS];
@@ -1451,12 +1455,14 @@ static void api_search_cfg_build(struct radiant_search_cfg *cfg)
 	memcpy(cfg->net_addr, api_net_addr[api_search_net()], RADIANT_NET_ADDR_LEN);
 }
 
+#if !defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
 /* Does this channel's network address equal the one the sweep hears? */
 static bool api_ch_on_sweep_addr(uint8_t ch)
 {
 	return memcmp(api_net_addr_for(ch), api_net_addr[api_search_net()],
 		      RADIANT_NET_ADDR_LEN) == 0;
 }
+#endif
 
 #if defined(CONFIG_RADIANT_SEARCH_COVERAGE)
 uint32_t radiant_search_sets_uncovered_get(void)
@@ -2041,6 +2047,15 @@ static bool api_search_permit(uint8_t channel, const struct radiant_channel_id *
 	    radiant_channel_state_get(channel) != RADIANT_CH_STATE_SEARCHING) {
 		return false;
 	}
+#if !defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+	/* An ACQUIRE channel on a network address the sweep does not hear would
+	 * take a device it then tracks on its own address and never hears again
+	 * (ADR 0029). Refused here, before the claim. A background scan never
+	 * tracks, so it is still offered what the sweep hears. */
+	if (api_ch[channel].offaddr_acquire) {
+		return false;
+	}
+#endif
 	return api_id_list_permits(channel, id);
 }
 
@@ -2087,6 +2102,20 @@ static void api_search_begin(uint8_t ch, radiant_time_t now)
 		       ? RADIANT_SEARCH_MODE_SCAN
 		       : RADIANT_SEARCH_MODE_ACQUIRE;
 
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+	/*
+	 * A keyed channel searches its own network's address: the sweep takes
+	 * turns on every address a searching channel wants (ADR 0029), and a
+	 * frame reaches only channels on the address it was heard on. Its RF is
+	 * declared, and followed within that address's turns. A keyless channel
+	 * declares neither and hears the primary address, as before.
+	 */
+	if (api_net_keyed(ch)) {
+		want.has_addr = true;
+		memcpy(want.net_addr, api_net_addr_for(ch), RADIANT_NET_ADDR_LEN);
+	}
+	if (api_net_keyed(ch)) {
+#else
 	/*
 	 * A channel on the sweep's own address declares its RF, and the sweep
 	 * follows it. Any other channel declares nothing: a keyless one, or one on
@@ -2095,15 +2124,19 @@ static void api_search_begin(uint8_t ch, radiant_time_t now)
 	 * the sweep off the frequency they are on. Such a channel is still offered
 	 * what the sweep hears, as a keyless channel always was.
 	 */
+	api_ch[ch].offaddr_acquire = api_net_keyed(ch) && !api_ch_on_sweep_addr(ch) &&
+				     mode == RADIANT_SEARCH_MODE_ACQUIRE;
 	if (api_net_keyed(ch) && !api_ch_on_sweep_addr(ch) &&
 	    !api_ch[ch].offaddr_logged) {
 		api_ch[ch].offaddr_logged = true;
 		LOG_INF("ch%u searches network %u, whose address the sweep does "
-			"not hear; it finds nothing there "
+			"not hear: it acquires nothing there, and a scan hears "
+			"only the sweep's address "
 			"(see CONFIG_RADIANT_SEARCH_MULTI_ADDR)",
 			ch, radiant_channel_network_get(ch));
 	}
 	if (api_net_keyed(ch) && api_ch_on_sweep_addr(ch)) {
+#endif
 		(void)radiant_search_begin_rf(&api_search, ch, mode, &want, now,
 					      RADIANT_SEARCH_TIMEOUT_NONE,
 					      api_rf_of(ch));
@@ -2923,8 +2956,14 @@ static bool api_tracked_frame(uint8_t ch, const struct radiant_rx_event *evt,
 	if (!radiant_channel_is_master(ch)) {
 		if (radiant_ctrl_is_master_opener(f.ctrl_byte)) {
 			radiant_channel_on_slot(ch, evt->t_sync);
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+			radiant_search_seen_note_addr(&api_search, &id, evt->t_sync,
+						      api_rf_of(ch),
+						      api_net_addr_for(ch));
+#else
 			radiant_search_seen_note_rf(&api_search, &id, evt->t_sync,
 						    api_rf_of(ch));
+#endif
 		} else {
 			radiant_channel_on_heard_unanchored(
 				ch, evt->t_sync +
@@ -4797,12 +4836,27 @@ radiant_ant_err_t radiant_ant_network_address_set(uint8_t network, const uint8_t
 
 	/* A searching channel on this network chose whether to declare its RF
 	 * from the old address (api_search_begin()); drop it from the sweep and
-	 * the next pump re-begins it against the new one. */
+	 * the next pump re-begins it against the new one. An open channel's
+	 * transfer engine copied the address at open (api_xfer_setup()): give it
+	 * the new one, and rebuild its receive filter now if it is idle (else at
+	 * its next acquisition or held command, api_xfer_refresh_id()). Under the
+	 * critical section, since the engine is also driven from the radio
+	 * interrupt. */
 	if (changed) {
 		for (uint8_t ch = 0u; ch < API_CHANNELS; ch++) {
-			if (radiant_channel_network_get(ch) == network &&
-			    radiant_search_end(&api_search, ch) == RADIANT_SEARCH_OK) {
+			unsigned int key;
+
+			if (radiant_channel_network_get(ch) != network) {
+				continue;
+			}
+			if (radiant_search_end(&api_search, ch) == RADIANT_SEARCH_OK) {
 				api_pump_kick_locked();
+			}
+			if (api_xfer[ch].ready) {
+				key = radiant_event_crit_enter();
+				memcpy(api_xfer[ch].cfg.net_addr, addr, sizeof(addr));
+				api_xfer_refresh_id(ch);
+				radiant_event_crit_exit(key);
 			}
 		}
 	}
