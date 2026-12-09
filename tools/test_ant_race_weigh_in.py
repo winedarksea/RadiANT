@@ -44,14 +44,20 @@ class TestRaceWeighIn(unittest.TestCase):
     def setUp(self):
         self.build()
 
-    def build(self, **policy):
+    def build(self, held_list=False, **policy):
         """The scale, server and relay under a fresh run-time PKI whose
-        policy takes `policy` (make_pki keywords)."""
+        policy takes `policy` (make_pki keywords). `held_list`: the trust
+        context holds a sequence-1 revocation list naming another key."""
         self.ch = pv.Channel(42, relay.SCALE_TYPE, 5)
         pki = sim.make_pki(classes=(pv.CLASS_TRAINER, pv.CLASS_WEIGHT_SCALE),
                            **policy)
         ident = pki.device(self.ch.channel_id(), pv.NO_SIBLING,
                            equipment=pv.CLASS_WEIGHT_SCALE)
+        other = pv.key_fingerprint(pki.device().certificate.public_key)
+        self.pki, self.ident = pki, ident
+        self.ctx = pki.context(revoke=[(pv.REVOKE_FINGERPRINT,
+                                        sim.UNIX_AT_ZERO + 10 ** 6, other)]
+                               if held_list else ())
         self.scale = weight.WeightScaleModel(ident)
         self.scale.zero(0)
         self.scale.step_on(7500, 2 * 64)
@@ -63,7 +69,7 @@ class TestRaceWeighIn(unittest.TestCase):
         self.now = 5 * srv.US
         self.server = srv.RaceServer(
             srv.RaceConfig("race", weigh_in_window_us=(srv.US, 40 * srv.US)),
-            [self.entrant], trust_ctx=pki.context(),
+            [self.entrant], trust_ctx=self.ctx,
             emit=lambda _, line: self.outgoing.append(line),
             policy=srv.RacePolicy(sessions_per_entrant=0))
         # Prevent the independent power channel's probe from taking slots in
@@ -136,21 +142,35 @@ class TestRaceWeighIn(unittest.TestCase):
                 "origin": {"scored_power_verified": True},
                 "decisive": [{"verdict": srv.V_VERIFIED, "verified_j": 4800,
                               "seconds": 16}]}
+        # Receipts for a time after the server clock are previews: a final
+        # one latches nothing (R157), so each input change shows.
+        ahead = self.server.now + 1
         with patch.object(self.server, "receipt", return_value=race):
-            claim = self.server.wkg_receipt("E1")
+            claim = self.server.wkg_receipt("E1", now=ahead)
             self.assertEqual(claim["verdict"], srv.WKG_CALCULATED)
             self.assertEqual(claim["w_per_kg"], 4.0)
             self.server.record_platform_weight("E1", 6500)
-            claim = self.server.wkg_receipt("E1")
+            claim = self.server.wkg_receipt("E1", now=ahead)
             self.assertEqual(claim["verdict"], srv.WKG_BELOW)
             self.assertEqual((claim["weight_kg"], claim["platform_weight_kg"]), (75, 65))
             self.server.record_platform_weight("E1", 7500)
-            self.assertEqual(self.server.wkg_receipt("E1")["verdict"], srv.WKG_VERIFIED)
+            self.assertEqual(self.server.wkg_receipt("E1", now=ahead)["verdict"],
+                             srv.WKG_VERIFIED)
             self.server.race.weigh_in_window_us = (0, 1)
-            self.assertEqual(self.server.wkg_receipt("E1")["verdict"], srv.WKG_UNVERIFIED)
+            self.assertEqual(self.server.wkg_receipt("E1", now=ahead)["verdict"],
+                             srv.WKG_UNVERIFIED)
             self.server.race.weigh_in_window_us = (0, 40 * srv.US)
             race["origin"]["scored_power_verified"] = False
-            self.assertEqual(self.server.wkg_receipt("E1")["verdict"], srv.WKG_UNVERIFIED)
+            self.assertEqual(self.server.wkg_receipt("E1", now=ahead)["verdict"],
+                             srv.WKG_UNVERIFIED)
+            race["origin"]["scored_power_verified"] = True
+            # Served at the server clock after the race ended it is final
+            # and latches.
+            self.server.race.end_us = self.server.now
+            claim = self.server.wkg_receipt("E1")
+            self.assertEqual(claim["verdict"], srv.WKG_VERIFIED)
+            self.server.record_platform_weight("E1", 6500)
+            self.assertEqual(self.server.wkg_receipt("E1"), claim)
 
     def test_policy_excluded_scale_supplies_no_wkg(self):
         """A signed weigh-in from a scale the race policy excludes is
@@ -180,3 +200,94 @@ class TestRaceWeighIn(unittest.TestCase):
                 self.assertIn(reason, claim["weigh_in_reasons"])
                 # A receipt for a time before the weigh-in names no reasons.
                 self.assertNotIn("weigh_in_reasons", early)
+
+    FINAL_RACE = {"race": "race", "entrant": "E1", "preliminary": False,
+                  "eligibility": {"eligible": True},
+                  "origin": {"scored_power_verified": True},
+                  "windows": [],
+                  "decisive": [{"verdict": srv.V_VERIFIED, "verified_j": 4800,
+                                "seconds": 16}]}
+
+    def revoke_scale(self, effective_s):
+        """Apply a sequence-2 list revoking the scale's key from server time
+        `effective_s` (the sequence-1 list was held at intake)."""
+        fp = pv.key_fingerprint(self.ident.certificate.public_key)
+        lst = pv.RevocationList(
+            self.pki.mfr, 2, sim.UNIX_AT_ZERO,
+            pv.key_id(pv.compressed_of(self.pki.root_d)),
+            (pv.RevocationEntry(pv.REVOKE_FINGERPRINT,
+                                sim.UNIX_AT_ZERO + effective_s, fp),)
+        ).signed_by(self.pki.root_d)
+        out = self.ctx.apply_revocations([lst.encode()], now=sim.UNIX_AT_ZERO)
+        self.assertTrue(out[0].accepted, out)
+
+    def test_revocation_effective_by_the_weigh_in_blocks_wkg(self):
+        """Review finding 3: a revocation learned after intake, effective
+        by the time of the weigh-in, withdraws it at adjudication; one
+        effective later leaves the earlier reading verified."""
+        for effective_s, verdict in ((1, srv.WKG_UNVERIFIED),
+                                     (1000, srv.WKG_CALCULATED)):
+            with self.subTest(effective_s=effective_s):
+                self.build(min_sequence=1, held_list=True)
+                _nonce, reading = self.fetch()
+                self.assertTrue(reading["verified"], reading)
+                self.revoke_scale(effective_s)
+                with patch.object(self.server, "receipt",
+                                  return_value=self.FINAL_RACE):
+                    claim = self.server.wkg_receipt("E1")
+                self.assertEqual(claim["verdict"], verdict, claim)
+                if verdict == srv.WKG_UNVERIFIED:
+                    self.assertEqual(claim["reason"], "weigh-in scale revoked")
+                    self.assertIn(sim.trust.R_REVOKED_KEY,
+                                  claim["weigh_in_reasons"])
+                else:
+                    self.assertEqual(claim["w_per_kg"], 4.0)
+
+    def test_final_wkg_receipt_latches(self):
+        """The first final W/kg receipt is served from then on (R157): a
+        revocation learned after it, or a later platform weight, changes
+        nothing; the revocation is noted once."""
+        self.build(min_sequence=1, held_list=True)
+        _nonce, reading = self.fetch()
+        self.assertTrue(reading["verified"], reading)
+        self.server.race.end_us = self.server.now
+        with patch.object(self.server, "receipt",
+                          return_value=self.FINAL_RACE):
+            claim = self.server.wkg_receipt("E1")
+            self.assertEqual(claim["verdict"], srv.WKG_CALCULATED)
+            self.revoke_scale(1)
+            self.server.record_platform_weight("E1", 6500)
+            self.assertEqual(self.server.wkg_receipt("E1"), claim)
+            self.assertEqual(self.server.wkg_receipt("E1"), claim)
+            # Another interval is its own receipt, judged now.
+            other = self.server.wkg_receipt("E1", kind="windows")
+        self.assertNotEqual(other, claim)
+        notes = [n for n in self.server.entrants["E1"].notes
+                 if n[1] == "revocation learned after final W/kg receipt; "
+                 "not applied (R157)"]
+        self.assertEqual(len(notes), 1)
+        self.assertEqual(notes[0][2], ("decisive", 0))
+
+    def test_wkg_receipt_before_final_does_not_latch(self):
+        """Neither a preliminary race receipt nor one served before the
+        race ended latches the W/kg receipt: a revocation learned after
+        either still applies."""
+        self.build(min_sequence=1, held_list=True)
+        self.fetch()
+        race = dict(self.FINAL_RACE, preliminary=True)
+        self.server.race.end_us = self.server.now
+        with patch.object(self.server, "receipt", return_value=race):
+            first = self.server.wkg_receipt("E1")
+        self.assertEqual(first["reason"], "race interval power is not verified")
+        self.server.race.end_us = None
+        with patch.object(self.server, "receipt",
+                          return_value=self.FINAL_RACE):
+            self.assertEqual(self.server.wkg_receipt("E1")["verdict"],
+                             srv.WKG_CALCULATED)
+        self.assertEqual(self.server.entrants["E1"].final_wkg, {})
+        self.server.race.end_us = self.server.now
+        self.revoke_scale(1)
+        with patch.object(self.server, "receipt",
+                          return_value=self.FINAL_RACE):
+            claim = self.server.wkg_receipt("E1")
+        self.assertEqual(claim["reason"], "weigh-in scale revoked")
