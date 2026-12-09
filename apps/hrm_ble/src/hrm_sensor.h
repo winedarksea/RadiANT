@@ -48,7 +48,7 @@
  * ring (src/hrm_beat_ring.h) and submits one work item; the handler runs on
  * the system workqueue - context 1, which already existed - drains EVERY
  * record, and hands each to the application, which updates one snapshot
- * (src/hrm_publish.h) that both radios read: the ANT+ accumulators and byte 7,
+ * (<radiant/radiant_sensor_hr.h>) that both radios read: the ANT+ accumulators and byte 7,
  * and the BLE Heart Rate Measurement with its RR-Intervals. Timestamp fidelity
  * is preserved because each instant travels in its own record; the profile's
  * context count stays at two.

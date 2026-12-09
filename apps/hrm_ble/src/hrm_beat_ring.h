@@ -22,10 +22,10 @@
  *   - The consumer drains the ring in order, then - only if `dropped` says a
  *     beat found the ring full - reads `latest`. The dropped beats show up
  *     there, so the COUNT is never short (the ANT+ event count is the field
- *     that survives a lost packet), and the seq jump tells hrm_publish the
+ *     that survives a lost packet), and the seq jump tells radiant_sensor_hr the
  *     intervals across them are unknown.
  *   - A record whose seq the consumer has already accounted for (it read it
- *     through `latest` first) is skipped by hrm_publish_beat().
+ *     through `latest` first) is skipped by radiant_sensor_hr_beat().
  *
  * MEMORY ORDERING. The indices and slots are Zephyr atomic_t and every access
  * is atomic_get()/atomic_set(). With CONFIG_ATOMIC_OPERATIONS_BUILTIN (every

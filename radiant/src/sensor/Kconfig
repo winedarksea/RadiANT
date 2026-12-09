@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Sensor plumbing shared by the dual ANT+/BLE sensor designs: the publishers
+# (one snapshot drives both radios). Sourced from radiant/Kconfig inside
+# `if RADIANT`. Every symbol is opt-in and costs nothing when off.
+#
+# docs: <radiant/radiant_sensor_hr.h>.
+
+config RADIANT_SENSOR_HR
+	bool "heart-rate publisher: one snapshot for ANT+ 0x78 and BLE HRS (radiant_sensor_hr.h)"
+	help
+	  The kernel-free heart-rate snapshot a dual sensor feeds with rate,
+	  beat and contact reports and both radios read: the ANT+ page-0
+	  accumulators and byte 7, and the HRS Heart Rate Measurement with
+	  its pending RR-Intervals. Staleness, contact loss, RR gaps and the
+	  1 Hz notification cadence are its rules. apps/hrm_ble selects it.
+	  See <radiant/radiant_sensor_hr.h>.
