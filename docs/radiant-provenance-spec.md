@@ -1175,8 +1175,10 @@ malformed entry means a bad signer or a bug.
    **no revocation is ever dropped automatically**. Because no list can change
    the pin history (rule 4), and rule 1 depends only on that history, a list's
    acceptance depends on no other list and on no expiry, so **two verifiers
-   holding the same lists and the same pin history agree, whatever order and
-   whenever they applied them**.
+   holding the same lists and the same pin history agree, whatever order they
+   applied them in, for every list applied before the receipt it affects went
+   final (12.2.6)**. A list applied after a final receipt is noted there, not
+   applied to it.
    - **Withdrawal** is only an explicit, recorded platform action naming the
      entries it lifts (a misissued revocation, say). It names each entry by its
      list (the hash of the list's signing input, without the signature) and
@@ -1788,9 +1790,8 @@ half-width `u`**, never a point.
   evidence held at every poll, before any session is ended, so a cap comes
   and goes with that evidence (a clock fault, a mapping that tightens); a
   session ended as rebooted that its current cap no longer ends is
-  relabelled. Once the entrant's receipt has been served final (at a time
-  no later than the server's clock), caps are fixed (a final
-  receipt never changes, R157): a reboot proof that verifies later is
+  relabelled. Once the entrant's receipt has been served final (12.2.6),
+  caps are fixed (a final receipt never changes, R157): a reboot proof that verifies later is
   logged and not applied. Each open in flight records the first arrival of
   every distinct opening object offered to it, the entrant keeps up to 16
   objects (making room from opens no longer in flight), and an open keeps
@@ -1847,8 +1848,16 @@ half-width `u`**, never a point.
     session ends; no endless repeat keeps a receipt preliminary.
   - **Bounds are evaluated on every poll**, whether or not the relay is
     connected, and a session past its bound ends.
-  - **A final receipt never changes.** It is latched: no later echo, close or
-    reconnection re-anchors a bound already passed. A signed close arriving
+  - **A final receipt never changes.** A receipt is final when it is not
+    preliminary, is for a time at or after the entrant's race end (its finish,
+    or the race's end when there is none) and not after the server's clock. A
+    receipt served before the race ended is not final, even with its
+    preliminary flag clear, and may still change. The first final receipt is
+    latched (R157): that receipt, word for word, is served for its time and
+    every later one, and only earlier times are still computed. No later echo,
+    close or reconnection re-anchors a bound already passed; late feed input is
+    dropped (12.4.4); and a revocation learned after the receipt is final is
+    noted in the entrant's audit notes, not applied. A signed close arriving
     after the bound is reported "late" (and recorded only if it verifies
     against its own session's opening); it lifts neither eligibility nor
     "scored power verified".
@@ -3194,6 +3203,11 @@ authenticates.
   whose header is missing or refused are dropped and counted. A refused feed
   scores nothing: the receipt names the reason, the ride is not "scored
   power verified" and not eligible.
+- **Input after close, or after the receipt is final.** A sample or header
+  that arrives after the input's end (`close_feed`) is dropped and counted
+  `after_close`. One that arrives while the feed is still open, but after the
+  entrant's receipt went final (12.2.6), is dropped and counted `after_final`.
+  The input's end is recorded once, at the server time it arrived.
 - **The event term follows the server's configuration** of the input and the
   authenticated session: the channel type used for `g_sched` is the session's,
   never a sample's `ch`, and `P_event` is verified-side (12.2.7).
@@ -3255,6 +3269,15 @@ signed weigh-in.
   the weight comparison. `record_platform_weight` accepts the platform's own
   record for this race, including confirmation that it directly applied the
   accepted weigh-in. Relay messages carry no platform weight input.
+- **Scale trust rechecked at adjudication.** The receipt keeps the certificate
+  the reading verified under. The W/kg receipt rechecks the scale's chain with
+  every revocation the server holds, judged at the weigh-in's time (the race's
+  unix seconds of `issued_at_us`). A revocation effective by then and learned
+  before the W/kg receipt goes final withdraws the reading: `weigh-in scale
+  revoked`, or `weigh-in scale no longer trusted` for another chain failure. A
+  revocation effective after the weigh-in keeps it. The first final W/kg
+  receipt per interval is latched as the race receipt is (12.2.6), and a
+  revocation learned after it is noted, not applied (R157).
 
 A signed weigh-in attests to the certified scale's reading. A league's
 video can provide rider identity and show the weighing conditions, including
