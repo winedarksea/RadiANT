@@ -66,7 +66,6 @@
 
 #include "ant/ant_bridge.h"
 #include "ant/ant_matter.h"
-#include "bridge_storage_manager.h"
 
 #include "app/matter_event_handler.h"
 #include "app/matter_init.h"
@@ -126,14 +125,6 @@ static_assert(kMatterAppPriority > RADIANT_ANT_HOST_THREAD_PRIORITY,
 K_THREAD_STACK_DEFINE(sMatterAppStack, kMatterAppStackSize);
 k_thread sMatterAppThread;
 
-void MatterEventHandler(const ChipDeviceEvent *event, intptr_t arg)
-{
-	Nrf::Matter::DefaultEventHandler(event, arg);
-	if (event->Type == DeviceEventType::kFactoryReset) {
-		Nrf::BridgeStorageManager::Instance().MarkFactoryResetPending();
-	}
-}
-
 void MatterAppThreadFn(void *, void *, void *)
 {
 	/*
@@ -142,9 +133,13 @@ void MatterAppThreadFn(void *, void *, void *)
 	 * mPostServerInitClbk therefore runs on the CHIP thread, after
 	 * Server::Init(), which is the only legal moment to create a dynamic
 	 * endpoint - see ant/ant_bridge.h.
+	 *
+	 * mEventHandler stays NCS's DefaultEventHandler. The bridge store's
+	 * clear when the last fabric goes is not an event hook: it is
+	 * BridgeStorageManager's fabric-table delegate (NoFabricClear in
+	 * bridge_storage_codec.h).
 	 */
 	CHIP_ERROR err = Nrf::Matter::PrepareServer(Nrf::Matter::InitData{
-		.mEventHandler = MatterEventHandler,
 		.mPostServerInitClbk = RadiantMatter::PostServerInit,
 	});
 

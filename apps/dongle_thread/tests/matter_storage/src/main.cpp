@@ -2375,6 +2375,89 @@ ZTEST(matter_storage, test_store_startup_populated_store_without_version_refused
 	zassert_false(NeedsStoreProbe(Version::Malformed));
 }
 
+/* ---- no fabric, no bridge store (NoFabricClear) ------------------------- */
+
+/* An empty fabric table, a clear that worked and a br/ that probes empty:
+ * the only way to Cleared. Without br_reset nothing is retired. */
+ZTEST(matter_storage, test_no_fabric_clean_clear_is_cleared)
+{
+	using namespace NoFabricClear;
+	const Decision d = Classify(0, LegacyMarker::Absent, true, false);
+
+	zassert_true(NeedsClear(0));
+	zassert_equal(d.outcome, Outcome::Cleared);
+	zassert_false(d.retireMarker);
+}
+
+/* The clear failed: refused, whatever the probe said afterwards. */
+ZTEST(matter_storage, test_no_fabric_failed_clear_refuses)
+{
+	using namespace NoFabricClear;
+
+	zassert_equal(Classify(0, LegacyMarker::Absent, false, false).outcome, Outcome::Refuse);
+	zassert_equal(Classify(0, LegacyMarker::Absent, false, true).outcome, Outcome::Refuse);
+	zassert_equal(Classify(0, LegacyMarker::Present, false, false).outcome, Outcome::Refuse);
+}
+
+/* The clear reported success but a key is still under br/
+ * (settings_load_subtree_direct() returns 0 whatever happened): refused. */
+ZTEST(matter_storage, test_no_fabric_residue_after_clear_refuses)
+{
+	using namespace NoFabricClear;
+
+	zassert_equal(Classify(0, LegacyMarker::Absent, true, true).outcome, Outcome::Refuse);
+	zassert_equal(Classify(0, LegacyMarker::Unknown, true, true).outcome, Outcome::Refuse);
+}
+
+/* Fabrics remain: br/ is kept whatever the clear inputs say (nothing ran),
+ * and a br_reset older firmware left is not touched. */
+ZTEST(matter_storage, test_fabrics_present_keep_the_store)
+{
+	using namespace NoFabricClear;
+	static const LegacyMarker markers[] = { LegacyMarker::Absent, LegacyMarker::Present, LegacyMarker::Unknown };
+	static const size_t counts[] = { 1, 2, 5, 254, 255 };
+
+	for (size_t c = 0; c < ARRAY_SIZE(counts); c++) {
+		zassert_false(NeedsClear(counts[c]));
+		for (size_t m = 0; m < ARRAY_SIZE(markers); m++) {
+			for (int bits = 0; bits < 4; bits++) {
+				const Decision d = Classify(counts[c], markers[m], (bits & 1) != 0, (bits & 2) != 0);
+
+				zassert_equal(d.outcome, Outcome::Keep, "count %u", static_cast<unsigned int>(counts[c]));
+				zassert_false(d.retireMarker, "count %u", static_cast<unsigned int>(counts[c]));
+			}
+		}
+	}
+}
+
+/* br_reset from older firmware: only a boot with no fabric retires it, and
+ * it never decides the outcome - a stale one with fabrics present keeps br/,
+ * one that cannot be read is still retired, best effort. */
+ZTEST(matter_storage, test_legacy_reset_marker_is_retired_not_obeyed)
+{
+	using namespace NoFabricClear;
+
+	zassert_equal(ReadLegacyMarker(-5), LegacyMarker::Unknown);
+	zassert_equal(ReadLegacyMarker(-1), LegacyMarker::Unknown);
+	zassert_equal(ReadLegacyMarker(0), LegacyMarker::Absent);
+	zassert_equal(ReadLegacyMarker(1), LegacyMarker::Present);
+	zassert_equal(ReadLegacyMarker(64), LegacyMarker::Present);
+
+	const Decision present = Classify(0, LegacyMarker::Present, true, false);
+	const Decision unknown = Classify(0, LegacyMarker::Unknown, true, false);
+
+	zassert_equal(present.outcome, Outcome::Cleared);
+	zassert_true(present.retireMarker);
+	zassert_equal(unknown.outcome, Outcome::Cleared);
+	zassert_true(unknown.retireMarker);
+	zassert_true(Classify(0, LegacyMarker::Present, false, false).retireMarker);
+
+	const Decision stale = Classify(1, LegacyMarker::Present, true, false);
+
+	zassert_equal(stale.outcome, Outcome::Keep);
+	zassert_false(stale.retireMarker);
+}
+
 ZTEST(matter_storage, test_evicted_keys_ring)
 {
 	constexpr uint64_t kOther = 0x00000000000000aaULL;

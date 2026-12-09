@@ -793,6 +793,29 @@ config ANT_DONGLE_MATTER_TEST_FAIL_RESTORE_ADD
 	  (ANT_DONGLE_MATTER_TEST_FAIL_RESTORE_READS) is off. Ignored without
 	  an index.
 
+config ANT_DONGLE_MATTER_TEST_BR_CLEAR_FAULT
+	int "BENCH ONLY: report the bridge store clear as failed (0 = off)"
+	depends on ANT_DONGLE_MATTER
+	range 0 2
+	default 0
+	help
+	  Bench support for the no-fabric bridge store clear
+	  (src/matter/bridge_storage_codec.h, NoFabricClear). Set by
+	  bench_br_clear_fault.conf, never by a shipping configuration. With 0
+	  the fault code folds away.
+
+	  src/matter/core/bridge_storage_manager.cpp skips the br/ delete and
+	  reports it failed, leaving br/ as it was:
+	    1  at last-fabric removal only. Expect the removal's "bridge store
+	       NOT cleared" error, then at the reboot "No Matter fabric at
+	       boot: bridge store cleared": the new fabric sees no old
+	       endpoint.
+	    2  at removal and at every boot with no fabric. Expect "No Matter
+	       fabric at boot: bridge store NOT cleared ... bridged endpoints
+	       off": commissioning works, no bridged endpoint is served.
+	  Each skipped clear logs one LOG_WRN beginning "BENCH:". ANT+
+	  pairings (radiant/bind/...) are never touched.
+
 config ANT_DONGLE_RADAR
 	bool "Decode ANT+ bike radar (device type 0x28)"
 	depends on ANT_DONGLE_PROFILES_EXTRA
