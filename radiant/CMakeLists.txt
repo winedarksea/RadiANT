@@ -393,6 +393,9 @@ if(CONFIG_RADIANT_BLE)
     src/ble/radiant_ble_ftms_core.c
     src/ble/radiant_ble_ftms.c
   )
+  # The SC Control Point core CSCS, RSCS and CPS share. Kernel-free, also
+  # compiled, unmodified, by radiant/tests/ble on native_sim.
+  zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_SC src/ble/radiant_ble_sc_core.c)
   # The Heart Rate Service. radiant_ble_hrs_encode.c is kernel-free and is
   # also compiled, unmodified, by radiant/tests/sensor on native_sim.
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_HRS
