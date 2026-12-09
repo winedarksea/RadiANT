@@ -2402,7 +2402,7 @@ ZTEST(matter_storage, test_forget_later_write_unlists_kept_record)
 	 * writes still fail: flash lists 1 beside the kept record, so it stays. */
 	zassert_false(ram.Contains(1));
 	zassert_false(s.Forget(ram, 1));
-	zassert_equal(s.listWrites, 2u, "the list was not written for an unlisted index");
+	zassert_equal(s.listWrites, 2u, "the list is written even for an index RAM does not list");
 	zassert_true(s.record[1], "record deleted while flash still lists it");
 
 	/* Writes work again: removing 2 writes [0], which drops 1 as well. */
@@ -2412,7 +2412,7 @@ ZTEST(matter_storage, test_forget_later_write_unlists_kept_record)
 	zassert_true(ListIs(ram, onlyZero, ARRAY_SIZE(onlyZero)));
 
 	zassert_equal(s.Boot(loaded), 0u, "a slot is reserved as unreadable (ghost)");
-	zassert_true(ListIs(loaded, onlyZero, ARRAY_SIZE(onlyZero)), "index 1 still listed");
+	zassert_true(ListIs(loaded, onlyZero, ARRAY_SIZE(onlyZero)), "index 1 is not listed after the later write");
 	zassert_true(s.record[1], "the unlisted record stays until overwritten");
 
 	/* Only an unreadable list's probe finds it, and it reads. */
