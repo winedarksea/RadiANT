@@ -4815,7 +4815,12 @@ radiant_ant_err_t radiant_ant_adv_burst_config_get(uint8_t request_type, uint8_t
 	} else {
 		memset(config, 0,
 		       RADIANT_WIRE_MESG_CONFIG_ADV_BURST_REQ_CAPABILITIES_SIZE);
-		config[0] = (uint8_t)RADIANT_WIRE_ADV_BURST_MODES_SIZE_24_BYTES;
+		/* radiant_burst.c sends 8-byte packets on air, so 8 is the maximum
+		 * reported. Reporting a smaller maximum than the block size is allowed
+		 * (ANT Message Protocol Rev 5.1, local copy, hash unverified: sec 9.5.7.7
+		 * and p.83). Config set still accepts 16/24-byte blocks; they are
+		 * fragmented into 8-byte packets. */
+		config[0] = (uint8_t)RADIANT_WIRE_ADV_BURST_MODES_SIZE_8_BYTES;
 		/* Supported modes: none. Nothing hops, so advertising hopping would
 		 * mislead a host. */
 		config[1] = 0u;

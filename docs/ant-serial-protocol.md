@@ -655,9 +655,9 @@ Fields of MESG_CONFIG_ADV_BURST.
 |---|---|---|---|
 | `RADIANT_WIRE_ADV_BURST_MODE_DISABLE` | `0x00` | Enable byte: off. The shipping default. | tools (ant_features) |
 | `RADIANT_WIRE_ADV_BURST_MODE_ENABLE` | `0x01` | Enable byte: on. | tools (ant_features) |
-| `RADIANT_WIRE_ADV_BURST_MODES_SIZE_8_BYTES` | `0x01` | RF payload size code: 8 bytes. | inferred + verify:sdk-ant-shim |
-| `RADIANT_WIRE_ADV_BURST_MODES_SIZE_16_BYTES` | `0x02` | RF payload size code: 16 bytes. | inferred + verify:sdk-ant-shim |
-| `RADIANT_WIRE_ADV_BURST_MODES_SIZE_24_BYTES` | `0x03` | RF payload size code: 24 bytes. What the stub advertises and what ant_features.py configures. | stub, tools |
+| `RADIANT_WIRE_ADV_BURST_MODES_SIZE_8_BYTES` | `0x01` | RF payload size code: 8 bytes. The maximum packet size the capabilities form reports, and the size of every packet radiant sends on air. Rev 5.1 (local copy, hash unverified) sec 9.5.2.27 p.82 and sec 9.5.7.7 p.123 define the codes; p.83 allows a device with limited buffering to report a smaller maximum. | inferred + verify:sdk-ant-shim; spec |
+| `RADIANT_WIRE_ADV_BURST_MODES_SIZE_16_BYTES` | `0x02` | RF payload size code: 16 bytes. Accepted by config set and fragmented into 8-byte packets on air; not advertised. | inferred + verify:sdk-ant-shim; spec |
+| `RADIANT_WIRE_ADV_BURST_MODES_SIZE_24_BYTES` | `0x03` | RF payload size code: 24 bytes. Accepted by config set (ant_features.py configures it) and fragmented into 8-byte packets on air; not advertised. | tools, stub; spec |
 | `RADIANT_WIRE_ADV_BURST_MODES_FREQ_HOP` | `0x01` | Optional-modes bit: frequency hopping. | stub, tools |
 
 ## Selective data update
@@ -788,7 +788,7 @@ Not a bitfield: the value is 0.
 
 | Bit | Mask | Name | Set? | Meaning |
 |---|---|---|---|---|
-| 0 | `0x01` | `RADIANT_WIRE_CAPABILITIES_ADVANCED_BURST_ENABLED` | **yes** | MESG_CONFIG_ADV_BURST (0x78) and 24-byte burst packets. |
+| 0 | `0x01` | `RADIANT_WIRE_CAPABILITIES_ADVANCED_BURST_ENABLED` | **yes** | MESG_CONFIG_ADV_BURST (0x78). The capabilities form of 0x78 reports 8 bytes as the maximum packet size, and packets on air are 8 bytes. Larger configured blocks (16/24) are accepted and fragmented. Citation: ANT Message Protocol and Usage Rev 5.1 (local copy, hash unverified), sec 9.5.7.7 and p.83 (reporting a smaller maximum is allowed). |
 | 1 | `0x02` | `RADIANT_WIRE_CAPABILITIES_EVENT_BUFFERING_ENABLED` | no | MESG_EVENT_BUFFERING_CONFIG (0x74). The one bit this firmware honestly reports as zero, because sdk-ant has no API for it. |
 | 2 | `0x04` | `RADIANT_WIRE_CAPABILITIES_EVENT_FILTERING_ENABLED` | **yes** | MESG_EVENT_FILTER_CONFIG (0x79). RadiANT honours it. |
 | 3 | `0x08` | `RADIANT_WIRE_CAPABILITIES_HIGH_DUTY_SEARCH_ENABLED` | **yes** | MESG_HIGH_DUTY_SEARCH_MODE (0x77). Advertised and not bridged, on purpose - see the README. |

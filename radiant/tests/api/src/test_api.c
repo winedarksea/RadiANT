@@ -8551,7 +8551,9 @@ ZTEST(api, test_advanced_burst_capabilities_advertise_no_frequency_hopping)
 
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
 		      radiant_ant_adv_burst_config_get(0u, cfg));
-	zassert_equal((uint8_t)RADIANT_WIRE_ADV_BURST_MODES_SIZE_24_BYTES, cfg[0]);
+	/* radiant_burst sends 8-byte packets on air; the advertised maximum must match. */
+	zassert_equal((uint8_t)RADIANT_WIRE_ADV_BURST_MODES_SIZE_8_BYTES, cfg[0],
+		      "advertised packet size code is 0x%02x", cfg[0]);
 	zassert_equal(0u, cfg[1] & (uint8_t)RADIANT_WIRE_ADV_BURST_MODES_FREQ_HOP,
 		      "frequency hopping is advertised (modes 0x%02x)", cfg[1]);
 
