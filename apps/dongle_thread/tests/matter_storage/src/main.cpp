@@ -2271,6 +2271,159 @@ ZTEST(matter_storage, test_stored_list_probe_rebuilds_in_slot_order)
 	zassert_equal(two.idx[1], 1u);
 }
 
+/* ---- a failed list write during removal (review 2026-12-08) ------------- */
+
+namespace
+{
+/*
+ * A model of the bridge store: br/brd_ids as last written, which br/brd/<i>
+ * records exist, and a fault that fails list writes. Persist() and Delete()
+ * are what ant_bridge.cpp's PersistIndexes() and RemoveBridgedDevice() do to
+ * it; Boot() is RestoreFromList()'s split of the loaded list into slots that
+ * restore (a readable record: an unclaimed endpoint) and slots it reserves
+ * because the record does not read.
+ */
+struct ModelStore {
+	uint8_t ids[16];
+	uint8_t idsCount;
+	bool record[16];
+	bool failListWrites;
+	unsigned int listWrites;
+
+	bool Persist(const StoredIndexes::List<16> &l)
+	{
+		listWrites++;
+		if (failListWrites) {
+			return false;
+		}
+		memcpy(ids, l.idx, l.count);
+		idsCount = l.count;
+		return true;
+	}
+
+	void Delete(uint8_t i)
+	{
+		record[i] = false;
+	}
+
+	bool Forget(StoredIndexes::List<16> &l, uint8_t i)
+	{
+		return StoredIndexes::Forget(
+			l, i, [this](const StoredIndexes::List<16> &w) { return Persist(w); },
+			[this](uint8_t k) { Delete(k); });
+	}
+
+	/* The next boot: the loaded list, and how many of its slots are
+	 * reserved as unreadable (a listed index with no record). */
+	unsigned int Boot(StoredIndexes::List<16> &loaded) const
+	{
+		unsigned int reserved = 0;
+
+		(void)StoredIndexes::Sanitize(ids, idsCount, 16, loaded);
+		for (uint8_t k = 0; k < loaded.count; k++) {
+			reserved += record[loaded.idx[k]] ? 0u : 1u;
+		}
+		return reserved;
+	}
+};
+
+/* Records at 0, 1 and 2, listed in that (creation) order, loaded into `ram`. */
+void ThreeStored(ModelStore &s, StoredIndexes::List<16> &ram)
+{
+	static const uint8_t three[] = { 0, 1, 2 };
+
+	memset(&s, 0, sizeof(s));
+	memcpy(s.ids, three, sizeof(three));
+	s.idsCount = sizeof(three);
+	s.record[0] = s.record[1] = s.record[2] = true;
+	zassert_false(StoredIndexes::Sanitize(s.ids, s.idsCount, 16, ram));
+}
+} /* namespace */
+
+/*
+ * The TODO's regression: the list write fails on one removal, then a reboot.
+ * The record must still be there, so the boot reserves nothing and the
+ * endpoint comes back as an ordinary unclaimed one, in its creation-order
+ * place. Before the fix the record was deleted anyway and the boot reserved
+ * index 1 as unreadable for good.
+ */
+ZTEST(matter_storage, test_forget_failed_list_write_keeps_record_no_ghost)
+{
+	ModelStore s;
+	StoredIndexes::List<16> ram = {};
+	StoredIndexes::List<16> loaded = {};
+	static const uint8_t ramAfter[] = { 0, 2 };
+	static const uint8_t asBefore[] = { 0, 1, 2 };
+
+	ThreeStored(s, ram);
+
+	s.failListWrites = true;
+	zassert_false(s.Forget(ram, 1), "reported deleted after a failed list write");
+	zassert_equal(s.listWrites, 1u);
+	zassert_true(s.record[1], "record deleted while flash still lists it");
+	zassert_true(ListIs(ram, ramAfter, ARRAY_SIZE(ramAfter)), "RAM keeps the removal");
+
+	/* Reboot with the fault gone: the old list, every record readable. */
+	s.failListWrites = false;
+	zassert_equal(s.Boot(loaded), 0u, "a slot is reserved as unreadable (ghost)");
+	zassert_true(ListIs(loaded, asBefore, ARRAY_SIZE(asBefore)), "the record restores in its own place");
+
+	/* That boot's retirement of the unclaimed endpoint now works. */
+	zassert_true(s.Forget(loaded, 1));
+	zassert_false(s.record[1]);
+	zassert_equal(s.Boot(loaded), 0u);
+	zassert_true(ListIs(loaded, ramAfter, ARRAY_SIZE(ramAfter)));
+}
+
+/*
+ * The same boot goes on: a later removal's list write succeeds and drops the
+ * index the failed one could not, leaving an unlisted record (benign: nothing
+ * restores it, the next record at that slot overwrites it, and only the probe
+ * of an unreadable list would bring it back, as an unclaimed endpoint). And
+ * the write gates the delete even for an index RAM no longer lists: a device
+ * created at the freed slot whose record store failed (so it is not listed)
+ * and is then unbound must not delete a record flash still lists.
+ */
+ZTEST(matter_storage, test_forget_later_write_unlists_kept_record)
+{
+	ModelStore s;
+	StoredIndexes::List<16> ram = {};
+	StoredIndexes::List<16> loaded = {};
+	static const uint8_t onlyZero[] = { 0 };
+	static const uint8_t probed[] = { 0, 1 };
+
+	ThreeStored(s, ram);
+
+	s.failListWrites = true;
+	zassert_false(s.Forget(ram, 1));
+	zassert_true(s.record[1]);
+
+	/* Created at slot 1, record store failed (not listed), unbound while list
+	 * writes still fail: flash lists 1 beside the kept record, so it stays. */
+	zassert_false(ram.Contains(1));
+	zassert_false(s.Forget(ram, 1));
+	zassert_equal(s.listWrites, 2u, "the list is written even for an index RAM does not list");
+	zassert_true(s.record[1], "record deleted while flash still lists it");
+
+	/* Writes work again: removing 2 writes [0], which drops 1 as well. */
+	s.failListWrites = false;
+	zassert_true(s.Forget(ram, 2));
+	zassert_false(s.record[2]);
+	zassert_true(ListIs(ram, onlyZero, ARRAY_SIZE(onlyZero)));
+
+	zassert_equal(s.Boot(loaded), 0u, "a slot is reserved as unreadable (ghost)");
+	zassert_true(ListIs(loaded, onlyZero, ARRAY_SIZE(onlyZero)), "index 1 is not listed after the later write");
+	zassert_true(s.record[1], "the unlisted record stays until overwritten");
+
+	/* Only an unreadable list's probe finds it, and it reads. */
+	memset(sProbeHas, 0, sizeof(sProbeHas));
+	for (uint8_t i = 0; i < 16; i++) {
+		sProbeHas[i] = s.record[i];
+	}
+	zassert_equal(StoredIndexes::Probe(16, ProbeHas, loaded), 2u);
+	zassert_true(ListIs(loaded, probed, ARRAY_SIZE(probed)));
+}
+
 /* ---- what Init() does with the store it finds (StoreStartup) ----------- */
 
 ZTEST(matter_storage, test_store_startup_read_version)
