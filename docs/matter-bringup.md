@@ -213,6 +213,10 @@ build and each figure is the linker's own `RAM: ... B  256 KB  ...%` line.
 | 1 | `CONFIG_CHIP_NFC_ONBOARDING_PAYLOAD=n` | 253 116 | **−40** | 680 256 | **−1 144** |
 | 2 | `CONFIG_HEAP_MEM_POOL_SIZE=8192` | **228 532** | **−24 584** | 680 256 | 0 |
 | | **total** | **228 532** | **−24 624** | **680 256** | **−1 144** |
+| 3 (2026-12-09, full Matter plane) | `CONFIG_HEAP_MEM_POOL_SIZE=0` | 260 084 → **251 780** | **−8 304** | 859 640 → 859 568 | −72 |
+
+Step 3 was measured on the current image, not the vendored-core stage above,
+so its baseline is that day's release-config build.
 
 **Step 2 is the finding.** `thread.conf` sets `CONFIG_HEAP_MEM_POOL_SIZE=32768`
 and calls it "the heap OpenThread wants". On the Matter arm that is not what it
@@ -251,11 +255,17 @@ are static. Zephyr's own required-minimum machinery agrees: **no subsystem in
 this build declares a `CONFIG_HEAP_MEM_POOL_ADD_SIZE_*` symbol at all**, so the
 computed requirement is zero.
 
-8192 rather than 0 is margin, not a measurement. **The `nm` check must be re-run
-whenever new code lands** — the command is in `matter.conf` beside the line —
-because a kernel heap that is too small fails at runtime in an image that
-configures, compiles, links and boots. Its last run, on the full Matter arm on
-both the nRF54L15 and the nRF52840, holds. The line is **restated in `matter.conf` rather
+**Step 3 took it to 0, which is safer than any margin.** In Zephyr v3.4.0,
+`kernel/mempool.c` compiles `k_malloc`, `k_calloc`, `k_realloc`,
+`k_aligned_alloc`, `k_thread_system_pool_assign` and `_system_heap` only when
+`K_HEAP_MEM_POOL_SIZE > 0`, so a future caller fails **at link time** instead of
+getting a runtime NULL from a pool sized by guesswork. `k_free` stays defined and
+is safe on NULL; `lib/net_buf/buf.c`'s heap pools compile out too. The 8192
+"margin" needed a hand-run `nm` check after every merge; the linker now does it
+on every build. Kconfig fallout: mcumgr `img_mgmt` and `settings_mgmt`,
+`FILE_SYSTEM`, FatFs and Zephyr CoAP all `depends on HEAP_MEM_POOL_SIZE > 0` and
+would silently vanish if enabled on this arm. Any change that wants them
+(BT-SMP DFU, for example) must restate a measured heap. The line is **restated in `matter.conf` rather
 than edited in `thread.conf`**, so the non-Matter arms keep the images their
 section 7.4 numbers were taken on.
 
@@ -549,7 +559,7 @@ different and more informative answer than `n`.
 | `CONFIG_CHIP_USE_OPENTHREAD_ENDPOINT` | **ABSENT** | — | **ABSENT** | — |
 | `CONFIG_PICOLIBC` | y | — | y | — |
 | `CONFIG_CHIP_MALLOC_SYS_HEAP_OVERRIDE` / `_SIZE` | y / 10240 | — | y / 10240 | — |
-| `CONFIG_HEAP_MEM_POOL_SIZE` | **8192** | **8192** | 32768 | — |
+| `CONFIG_HEAP_MEM_POOL_SIZE` | **0** | **0** | 32768 | — |
 | `CONFIG_CHIP_NFC_ONBOARDING_PAYLOAD` | **not set** | — | y | — |
 | `CONFIG_NFC_T2T_NRFXLIB` | not set | — | — | — |
 | `CONFIG_CHIP_SYSTEM_PACKETBUFFER_POOL_SIZE` | 15 | — | — | — |
