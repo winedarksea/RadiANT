@@ -210,7 +210,21 @@ int treadmill_state_set_limits(struct treadmill_state *s,
  *
  * Neither talks to the actuator - the caller passes the adopted value to
  * treadmill_source and maps that result at its own radio's edge.
+ *
+ * THE TARGET MOVES ONLY AFTER THE SOURCE ACCEPTS. A target the actuator
+ * refused would be a lie that other code acts on (FTMS Reset decides from
+ * target_incline_centi_pct whether the deck needs levelling). So a caller
+ * works out the adopted value with the const preview functions below, drives
+ * it, and calls request_*()/command_*() with that value only on acceptance:
+ *
+ *   preview_incline()        what request_incline() would adopt (the clamp).
+ *   check_incline/_speed()   what command_*() would answer: 0 or -ERANGE.
  */
+int32_t treadmill_state_preview_incline(const struct treadmill_state *s,
+					int32_t centi_pct);
+int treadmill_state_check_incline(const struct treadmill_state *s,
+				  int32_t centi_pct);
+int treadmill_state_check_speed(const struct treadmill_state *s, uint32_t mm_s);
 int32_t treadmill_state_request_incline(struct treadmill_state *s,
 					int32_t centi_pct);
 uint32_t treadmill_state_request_speed(struct treadmill_state *s,

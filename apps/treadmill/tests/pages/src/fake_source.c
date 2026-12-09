@@ -62,5 +62,6 @@ int treadmill_source_workout_resume(void)
 int treadmill_source_workout_stop(void)
 {
 	fake.stop_calls++;
+	fake.incline_calls_at_stop = fake.incline_calls;
 	return fake.stop_rc;
 }
