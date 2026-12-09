@@ -485,6 +485,13 @@ FTMS Stop and Pause, and Reset's speed half need no authorisation. Reset stops
 the belt **first**, then levels the deck. A Reset whose incline half is needed
 (an incline capability and a target that is not already 0) and refused still
 stops the belt and answers `0x04`; with no incline half to run it succeeds.
+Reset's speed half is `set_speed(0)`, or the stop hook when the source has no
+speed control (`set_speed` answers `-ENOTSUP`); it succeeds only if one of them
+accepted the stop, so a Reset on a source with neither answers `0x04`, as FTMS
+Stop does there. A target (incline or speed) changes only when the source
+accepts the command, so a refused "incline 0" cannot make a raised deck look
+level to the next Reset. A speed-0 target is the exception: a requested stop
+zeroes the target whatever the driver said.
 **Watch for this with apps:** many FTMS apps send Reset straight after Request
 Control. On a machine at rest with the deck inclined and
 `CONFIG_TREADMILL_REMOTE_START=n`, that Reset needs an incline move the rule

@@ -26,8 +26,9 @@ void treadmill_cmd_bind(const struct treadmill_cmd_cfg *c)
 	cfg = *c;
 }
 
-/* -ENOTSUP from a source is "nothing to move here", not a refusal: a Stop or
- * Reset on a machine with a fixed deck or a self-paced belt succeeds. */
+/* -ENOTSUP from the DECK is "nothing to move here", not a refusal: Reset's
+ * incline half on a machine with a fixed deck succeeds. Not used for the belt:
+ * a stop that nothing accepted is not a success (treadmill_cmd_ftms_reset()). */
 static int accepted_or_rc(int rc)
 {
 	return (rc == -ENOTSUP) ? 0 : rc;
@@ -162,9 +163,13 @@ uint8_t treadmill_cmd_fec_track_resistance(int32_t grade_centi, uint32_t rx_epoc
 		return front;
 	}
 	/* A simulation grade: CLAMPED to the machine range and answered PASS -
-	 * the road may be steeper than the deck. */
-	adopted = treadmill_state_request_incline(cfg.state, grade_centi);
+	 * the road may be steeper than the deck. The clamped value is what is
+	 * driven, and it becomes the target only if the source accepts it. */
+	adopted = treadmill_state_preview_incline(cfg.state, grade_centi);
 	rc = treadmill_cmd_drive_incline(TREADMILL_MOTION_SIM_GRADE, adopted, rx_epoch, true);
+	if (rc == 0) {
+		(void)treadmill_state_request_incline(cfg.state, adopted);
+	}
 	return fec_status_for(rc);
 }
 
@@ -194,9 +199,14 @@ int treadmill_cmd_grade_provider(int32_t grade_centi)
 	if (rc != 0) {
 		return rc; /* dropped, target untouched */
 	}
-	adopted = treadmill_state_request_incline(cfg.state, grade_centi);
-	return treadmill_cmd_drive_incline(TREADMILL_MOTION_SIM_GRADE, adopted,
-					   cfg.session->epoch, token);
+	/* Clamped as page 51 is; the target moves only if the source accepts. */
+	adopted = treadmill_state_preview_incline(cfg.state, grade_centi);
+	rc = treadmill_cmd_drive_incline(TREADMILL_MOTION_SIM_GRADE, adopted,
+					 cfg.session->epoch, token);
+	if (rc == 0) {
+		(void)treadmill_state_request_incline(cfg.state, adopted);
+	}
+	return rc;
 }
 
 /* ── FTMS ───────────────────────────────────────────────────────────────── */
@@ -212,7 +222,6 @@ int treadmill_cmd_ftms_set_target(struct radiant_ble_ftms_target *t, uint32_t ep
 	switch (t->op) {
 	case RADIANT_BLE_FTMS_OP_SET_SPEED: {
 		uint32_t mm_s = treadmill_mm_s_from_ftms_speed(t->v.speed_centi_kph);
-		uint32_t adopted = 0u;
 
 		if (!cfg.speed_cmd) {
 			return -ENOTSUP;
@@ -222,22 +231,26 @@ int treadmill_cmd_ftms_set_target(struct radiant_ble_ftms_target *t, uint32_t ep
 			return rc;
 		}
 		/* EXPLICIT: refused out of range, target unchanged. */
-		rc = treadmill_state_command_speed(cfg.state, mm_s, &adopted);
+		rc = treadmill_state_check_speed(cfg.state, mm_s);
 		if (rc != 0) {
 			return rc;
 		}
-		rc = treadmill_cmd_drive_speed(TREADMILL_MOTION_SPEED, adopted, epoch, token);
-		if (adopted == 0u) {
-			/* A requested stop counts whatever the driver said. */
+		rc = treadmill_cmd_drive_speed(TREADMILL_MOTION_SPEED, mm_s, epoch, token);
+		if (mm_s == 0u) {
+			/* A requested stop counts whatever the driver said: the
+			 * target follows it (as FTMS Stop's does) and the belt
+			 * stops counting as moving. */
+			(void)treadmill_state_command_speed(cfg.state, 0u, NULL);
 			treadmill_session_note_stop(cfg.session);
 		} else if (rc == 0) {
+			/* Any other target moves only once the source accepts. */
+			(void)treadmill_state_command_speed(cfg.state, mm_s, NULL);
 			treadmill_session_note_start(cfg.session);
 		}
 		return rc;
 	}
 	case RADIANT_BLE_FTMS_OP_SET_INCLINE: {
 		int32_t centi = treadmill_fec_incline_from_ftms(t->v.incline_deci);
-		int32_t adopted = 0;
 
 		if (!cfg.incline_cmd) {
 			return -ENOTSUP;
@@ -246,11 +259,19 @@ int treadmill_cmd_ftms_set_target(struct radiant_ble_ftms_target *t, uint32_t ep
 		if (rc != 0) {
 			return rc;
 		}
-		rc = treadmill_state_command_incline(cfg.state, centi, &adopted);
+		/* EXPLICIT: refused out of range, target unchanged. */
+		rc = treadmill_state_check_incline(cfg.state, centi);
 		if (rc != 0) {
 			return rc;
 		}
-		return treadmill_cmd_drive_incline(TREADMILL_MOTION_INCLINE, adopted, epoch, token);
+		/* The target moves only once the source accepts: Reset reads it
+		 * to decide whether the deck needs levelling, so a refused
+		 * "incline 0" must not make a raised deck look level. */
+		rc = treadmill_cmd_drive_incline(TREADMILL_MOTION_INCLINE, centi, epoch, token);
+		if (rc == 0) {
+			(void)treadmill_state_command_incline(cfg.state, centi, NULL);
+		}
+		return rc;
 	}
 	default:
 		return -ENOTSUP;
@@ -317,10 +338,21 @@ int treadmill_cmd_ftms_reset(bool motion_ok, uint32_t epoch, void *ctx)
 	 * The session is told about the stop only AFTER both halves: the
 	 * incline door must judge the machine as it was when the Reset was
 	 * authorised, not as the speed half has just left it.
+	 *
+	 * The speed half succeeds only if something ACCEPTED the stop. A source
+	 * without speed control answers set_speed(0) with -ENOTSUP, which stops
+	 * nothing: its stop hook is then the way to stop the belt (the stop
+	 * door falls back to set_speed(0) again if there is no hook - a
+	 * harmless repeat). -ENOTSUP from both is a Reset that could not stop
+	 * the belt: 0x04, as FTMS Stop answers on the same machine, never a
+	 * success that would put Training Status to Idle over a belt that may
+	 * still be running.
 	 */
 	(void)treadmill_state_command_speed(cfg.state, 0u, &adopted_speed);
-	speed_rc = accepted_or_rc(treadmill_cmd_drive_speed(TREADMILL_MOTION_STOP, 0u, epoch,
-							    false));
+	speed_rc = treadmill_cmd_drive_speed(TREADMILL_MOTION_STOP, 0u, epoch, false);
+	if (speed_rc == -ENOTSUP) {
+		speed_rc = treadmill_cmd_drive_stop(false);
+	}
 
 	if (motion_ok && reset_needs_incline()) {
 		incline_rc = treadmill_cmd_drive_incline(TREADMILL_MOTION_RESET_INCLINE, 0, epoch,
