@@ -119,16 +119,23 @@ sensors stay refused until the bridge's storage is cleared.
 
 - when the last Matter fabric is removed, a FabricTable delegate clears `br/`
   synchronously and seals it: no `br/` write until the reboot that CHIP's
-  erase-and-reboot performs;
+  erase-and-reboot performs. If a fabric is added inside CHIP's delay, CHIP
+  skips that reboot, so the bridge reboots by itself about 10 s later;
 - at every boot with an empty fabric table, before devices are restored or
-  endpoints allocated. An already-empty `br/` is not erased again, so a
-  bridge waiting to be commissioned does no writes.
+  endpoints allocated. An already-empty `br/` is not erased again. A `br/`
+  holding only `br/ver` is erased and rewritten at each such boot.
 
-If the erase fails or keys remain, bridged endpoints are refused, while
-commissioning, the root, the aggregator and endpoint 2 keep working. The boot
-clear is the backstop for a failed removal clear. There is no `br_reset`
-marker any more. A boot with no fabric deletes a leftover `br_reset` from
-older firmware, best effort, and that key decides nothing.
+A failed clear is sticky. If either clear fails or keys remain, the bridge
+writes `br_refuse`, a key outside `br/` and outside `radiant/bind/`. While
+that key exists, every boot, with or without fabrics, retries the clear and
+refuses bridged endpoints until a clear is verified. Only then is
+`br_refuse` deleted. So a bridge that failed its clear and was then
+recommissioned does not hand the old records to the new fabric. Refused
+means commissioning, the root, the aggregator and endpoint 2 keep working,
+but no bridged endpoint is restored or created. If the `br_refuse` write
+fails too, the bridge logs it; nothing more can hold the refusal. There is
+no `br_reset` marker any more. A boot with no fabric deletes a leftover
+`br_reset` from older firmware, best effort, and that key decides nothing.
 
 Accepted edges: an uncommissioned bridge rebuilds its endpoints and ids on
 each boot, and a fabric table that fails to load and reads as 0 fabrics also
@@ -268,9 +275,12 @@ record's read or add fail. With the index at -1 nothing is compiled, and the
 release check refuses any other value.
 
 Bench check: `CONFIG_ANT_DONGLE_MATTER_TEST_BR_CLEAR_FAULT` (0 off, 1 or 2)
-makes the no-fabric `br/` clear report failure, as `bench_br_clear_fault.conf`
-sets it. 1 skips the removal clear; 2 also skips the boot clear. The release
-check refuses any value but 0.
+makes the `br/` clear report failure, as `bench_br_clear_fault.conf` sets it.
+1 skips the removal clear only, so the next boot clears and lifts
+`br_refuse`. 2 also skips every boot clear, so the bridge stays refused
+across recommissioning and reboots; flashing an image without the fault
+(settings kept) then clears `br/` and deletes `br_refuse`. The release check
+refuses any value but 0.
 
 **What the tests cover, and what they do not.** The counter arithmetic
 (upstream's raise and wrap guard included), the stored value's codec, the

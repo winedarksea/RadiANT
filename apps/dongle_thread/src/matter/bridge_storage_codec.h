@@ -1122,8 +1122,13 @@ constexpr uint8_t kEndpointHighWaterMarkerValue = 1;
  * Init() finds `otherKeys` with ONE pass over the br/ subtree, so the answer
  * does not depend on any build's slot count (a record at a slot this build
  * cannot restore still counts) and costs one settings scan, the price of a
- * single NonSecureHasEntry(). The settings name match keeps br_reset (the
- * pending-reset key older firmware wrote, NoFabricClear) out of the br/ subtree.
+ * single NonSecureHasEntry(). The settings name match keeps br_reset and
+ * br_refuse (NoFabricClear) out of the br/ subtree. "Truly empty" is what
+ * that scan and a direct settings_get_val_len() on the fixed keys (br/ver,
+ * br/brd_cnt, br/brd_ids, br/brd_ep_hw, br/brd_ep_mk) can see: the scan
+ * cannot report an iteration the backend failed (settings_load_subtree_direct()
+ * drops csi_load's result), so a store that hides every key from both - only
+ * records br/brd/<n> left, and an iteration that fails - reads as empty.
  *
  * Telling "absent" from "unreadable" (ReadVersion()) works as for the list
  * and the endpoint mark: NonSecureLoad() fails alike for a missing key and a
@@ -1196,9 +1201,14 @@ inline bool NeedsStoreProbe(Version version)
  *     That is the same condition NCS's AppFabricTableDelegate uses to close
  *     the commissioning window and schedule the erase-and-reboot
  *     (CONFIG_CHIP_LAST_FABRIC_REMOVED_ERASE_AND_REBOOT), so the ~1 s before
- *     the reboot holds no stale records; the store also stops writing br/
- *     until the reboot, so live endpoints still in RAM cannot write a list
- *     back. A failure there is only logged: the boot rule is the backstop.
+ *     the reboot holds no stale records IN STORAGE. The live endpoints stay
+ *     in RAM until the reboot, and the store stops writing br/ so they cannot
+ *     write a list back. NCS reboots only if the table is still empty when
+ *     its timer fires, so the bridge arms its own reboot a little later: a
+ *     fabric added inside the delay cannot leave the store sealed. The same
+ *     callback also fires when a fail-safe expires after AddNOC on a fresh
+ *     bridge (FabricTable::Delete() notifies whatever was deleted); clearing
+ *     an empty br/ then is harmless, and NCS reboots alike.
  *   - AT EVERY BOOT WITH AN EMPTY FABRIC TABLE, in BridgeStorageManager::Init()
  *     before the store version is checked or anything is restored. PostServerInit()
  *     runs inside DoInitChipServer(), one work item on the CHIP event loop,
@@ -1206,24 +1216,45 @@ inline bool NeedsStoreProbe(Version version)
  *     that same loop, so no PASE exchange can be served before the clear
  *     has finished, although Server::Init() has already opened the window.
  *
+ * A FAILED CLEAR IS STICKY. Either clear that fails writes br_refuse, a key
+ * outside br/ (and outside radiant/bind/...). While it is there EVERY boot,
+ * with fabrics or without, retries the clear and refuses the restore until a
+ * clear is verified; only then is br_refuse deleted. Without it a bridge that
+ * failed its clear, was commissioned and rebooted would restore the old
+ * records to the new fabric. If the br_refuse write itself fails that is
+ * logged and nothing more can be done: the residual is a store that refuses
+ * deletes AND writes, and is recommissioned before any boot clears it.
+ *
  * The clear is confirmed by probing br/ again: settings_load_subtree_direct()
  * returns 0 whatever its callbacks did, so a key that is still there after the
- * clear is a failure (`residue`), the same as the clear reporting one.
+ * clear is a failure (`residue`), the same as the clear reporting one. That
+ * subtree scan cannot see an iteration the backend failed (the load ignores
+ * csi_load's result), so the probe also asks settings_get_val_len() - ZMS's
+ * direct lookup, not the scan - for the fixed keys br/ver, br/brd_cnt,
+ * br/brd_ids, br/brd_ep_hw and br/brd_ep_mk. A record br/brd/<n> left behind
+ * by a failed iteration beside none of those is not seen.
  *
- *   fabrics   clear     residue   Outcome
- *   > 0       -         -         Keep     (br/ untouched; restore as usual)
- *   0         ok        none      Cleared  (start from an empty store)
- *   0         failed    any       Refuse   (Init() fails: no bridged endpoint)
- *   0         ok        found     Refuse
+ *   fabrics  br_refuse  clear   residue  Outcome  br_refuse afterwards
+ *   > 0      absent     -       -        Keep     absent (br/ untouched)
+ *   0        any        ok      none     Cleared  deleted if it was there
+ *   any      present    ok      none     Cleared  deleted
+ *   0        any        failed  any      Refuse   written if it was not there
+ *   any      present    failed  any      Refuse   kept
+ *   (residue found counts as failed)
  *
  * Refuse leaves what StoreStartup's refusal leaves (above): commissioning,
  * root, aggregator and endpoint 2 keep working, no bridged endpoint is
  * restored or created, so the records stay unreadable over Matter.
  *
+ * Reading br_refuse and br_reset: settings_get_val_len() on ZMS returns 0
+ * for a missing key and for a read error alike, so a read error reads as
+ * "absent" for both. LegacyMarker::Unknown (a negative length) is kept for
+ * backends that report one; it is not expected on ZMS.
+ *
  * br_reset, the pending-reset key older firmware wrote outside br/ on CHIP's
  * kFactoryReset event, plays no part any more. A boot with no fabric deletes
- * it if it is there (`retireMarker`); a failure to read or delete it is only
- * logged, because nothing reads it now. With fabrics present it is left alone.
+ * it if it is there (`retireMarker`); a failure to delete it is only logged,
+ * because nothing reads it now. With fabrics present it is left alone.
  *
  * Accepted consequences: an uncommissioned bridge rebuilds its endpoints and
  * endpoint ids at every boot, and a fabric table that fails to load and reads
@@ -1233,35 +1264,37 @@ namespace NoFabricClear
 {
 
 enum class Outcome : uint8_t {
-	Keep,    /* fabrics remain: br/ untouched */
-	Cleared, /* no fabric: br/ cleared and probed empty */
-	Refuse,  /* no fabric and br/ not cleared: Init() fails */
+	Keep,    /* fabrics remain, no br_refuse: br/ untouched */
+	Cleared, /* br/ cleared and probed empty */
+	Refuse,  /* br/ had to be cleared and was not: Init() fails */
 };
 
-/* What settings_get_val_len("br_reset") said: < 0 an error, 0 no key,
- * > 0 the key is there. */
+/* What settings_get_val_len("br_reset") said: < 0 an error (not expected on
+ * ZMS, see above), 0 no key, > 0 the key is there. */
 enum class LegacyMarker : uint8_t {
 	Absent,
 	Present,
-	Unknown, /* the read failed */
+	Unknown, /* the read reported an error */
 };
 
 LegacyMarker ReadLegacyMarker(long valueLength);
 
-/* True when the clear has to run at all. */
-inline bool NeedsClear(size_t fabricCount)
+/* True when the clear has to run at all. refusalPending: br_refuse is there. */
+inline bool NeedsClear(size_t fabricCount, bool refusalPending)
 {
-	return fabricCount == 0;
+	return fabricCount == 0 || refusalPending;
 }
 
 struct Decision {
 	Outcome outcome;
-	bool retireMarker; /* delete br_reset (best effort) */
+	bool retireMarker;  /* delete br_reset (best effort) */
+	bool writeRefusal;  /* write br_refuse: a clear that was needed failed */
+	bool deleteRefusal; /* delete br_refuse: a clear was verified */
 };
 
-/* The table above. clearOk and residue are ignored while fabrics remain
- * (nothing was cleared); marker only decides retireMarker. */
-Decision Classify(size_t fabricCount, LegacyMarker marker, bool clearOk, bool residue);
+/* The table above. clearOk and residue are ignored when no clear was needed
+ * (nothing ran); marker only decides retireMarker. */
+Decision Classify(size_t fabricCount, bool refusalPending, LegacyMarker marker, bool clearOk, bool residue);
 
 } /* namespace NoFabricClear */
 } /* namespace RadiantMatter */

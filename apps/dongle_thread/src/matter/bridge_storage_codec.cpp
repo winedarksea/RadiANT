@@ -426,12 +426,17 @@ LegacyMarker ReadLegacyMarker(long valueLength)
 	return valueLength == 0 ? LegacyMarker::Absent : LegacyMarker::Present;
 }
 
-Decision Classify(size_t fabricCount, LegacyMarker marker, bool clearOk, bool residue)
+Decision Classify(size_t fabricCount, bool refusalPending, LegacyMarker marker, bool clearOk, bool residue)
 {
-	if (!NeedsClear(fabricCount)) {
-		return Decision{ Outcome::Keep, false };
+	if (!NeedsClear(fabricCount, refusalPending)) {
+		return Decision{ Outcome::Keep, false, false, false };
 	}
-	return Decision{ clearOk && !residue ? Outcome::Cleared : Outcome::Refuse, marker != LegacyMarker::Absent };
+
+	const bool cleared = clearOk && !residue;
+
+	return Decision{ cleared ? Outcome::Cleared : Outcome::Refuse,
+			 fabricCount == 0 && marker != LegacyMarker::Absent, !cleared && !refusalPending,
+			 cleared && refusalPending };
 }
 
 } /* namespace NoFabricClear */

@@ -2378,39 +2378,58 @@ ZTEST(matter_storage, test_store_startup_populated_store_without_version_refused
 /* ---- no fabric, no bridge store (NoFabricClear) ------------------------- */
 
 /* An empty fabric table, a clear that worked and a br/ that probes empty:
- * the only way to Cleared. Without br_reset nothing is retired. */
+ * Cleared. Without br_reset or br_refuse nothing is retired or written. */
 ZTEST(matter_storage, test_no_fabric_clean_clear_is_cleared)
 {
 	using namespace NoFabricClear;
-	const Decision d = Classify(0, LegacyMarker::Absent, true, false);
+	const Decision d = Classify(0, false, LegacyMarker::Absent, true, false);
 
-	zassert_true(NeedsClear(0));
+	zassert_true(NeedsClear(0, false));
 	zassert_equal(d.outcome, Outcome::Cleared);
 	zassert_false(d.retireMarker);
+	zassert_false(d.writeRefusal);
+	zassert_false(d.deleteRefusal);
 }
 
-/* The clear failed: refused, whatever the probe said afterwards. */
-ZTEST(matter_storage, test_no_fabric_failed_clear_refuses)
+/* The clear failed: refused whatever the probe said afterwards, and the
+ * refusal is recorded (br_refuse) unless it already is. */
+ZTEST(matter_storage, test_no_fabric_failed_clear_refuses_and_records)
 {
 	using namespace NoFabricClear;
 
-	zassert_equal(Classify(0, LegacyMarker::Absent, false, false).outcome, Outcome::Refuse);
-	zassert_equal(Classify(0, LegacyMarker::Absent, false, true).outcome, Outcome::Refuse);
-	zassert_equal(Classify(0, LegacyMarker::Present, false, false).outcome, Outcome::Refuse);
+	for (int residue = 0; residue < 2; residue++) {
+		const Decision d = Classify(0, false, LegacyMarker::Absent, false, residue != 0);
+
+		zassert_equal(d.outcome, Outcome::Refuse);
+		zassert_true(d.writeRefusal);
+		zassert_false(d.deleteRefusal);
+	}
+	zassert_equal(Classify(0, false, LegacyMarker::Present, false, false).outcome, Outcome::Refuse);
+
+	const Decision again = Classify(0, true, LegacyMarker::Absent, false, false);
+
+	zassert_equal(again.outcome, Outcome::Refuse);
+	zassert_false(again.writeRefusal, "br_refuse rewritten");
+	zassert_false(again.deleteRefusal);
 }
 
 /* The clear reported success but a key is still under br/
- * (settings_load_subtree_direct() returns 0 whatever happened): refused. */
+ * (settings_load_subtree_direct() returns 0 whatever happened): refused and
+ * recorded, as a failed clear. */
 ZTEST(matter_storage, test_no_fabric_residue_after_clear_refuses)
 {
 	using namespace NoFabricClear;
+	const Decision d = Classify(0, false, LegacyMarker::Absent, true, true);
 
-	zassert_equal(Classify(0, LegacyMarker::Absent, true, true).outcome, Outcome::Refuse);
-	zassert_equal(Classify(0, LegacyMarker::Unknown, true, true).outcome, Outcome::Refuse);
+	zassert_equal(d.outcome, Outcome::Refuse);
+	zassert_true(d.writeRefusal);
+	zassert_equal(Classify(0, true, LegacyMarker::Absent, true, true).outcome, Outcome::Refuse);
+	zassert_false(Classify(0, true, LegacyMarker::Absent, true, true).deleteRefusal);
 }
 
-/* Fabrics remain: br/ is kept whatever the clear inputs say (nothing ran),
- * and a br_reset older firmware left is not touched. */
+/* Fabrics remain and nothing was refused: br/ is kept whatever the clear
+ * inputs say (nothing ran), and a br_reset older firmware left is not
+ * touched. */
 ZTEST(matter_storage, test_fabrics_present_keep_the_store)
 {
 	using namespace NoFabricClear;
@@ -2418,21 +2437,73 @@ ZTEST(matter_storage, test_fabrics_present_keep_the_store)
 	static const size_t counts[] = { 1, 2, 5, 254, 255 };
 
 	for (size_t c = 0; c < ARRAY_SIZE(counts); c++) {
-		zassert_false(NeedsClear(counts[c]));
+		zassert_false(NeedsClear(counts[c], false));
 		for (size_t m = 0; m < ARRAY_SIZE(markers); m++) {
 			for (int bits = 0; bits < 4; bits++) {
-				const Decision d = Classify(counts[c], markers[m], (bits & 1) != 0, (bits & 2) != 0);
+				const Decision d = Classify(counts[c], false, markers[m], (bits & 1) != 0, (bits & 2) != 0);
 
 				zassert_equal(d.outcome, Outcome::Keep, "count %u", static_cast<unsigned int>(counts[c]));
-				zassert_false(d.retireMarker, "count %u", static_cast<unsigned int>(counts[c]));
+				zassert_false(d.retireMarker || d.writeRefusal || d.deleteRefusal, "count %u",
+					      static_cast<unsigned int>(counts[c]));
 			}
 		}
 	}
 }
 
+/* A FAILED CLEAR IS STICKY. The review's sequence: the clear fails with no
+ * fabric (refused, br_refuse written), the bridge is commissioned, and the
+ * next boot - fabrics present - must still clear before restoring: with the
+ * fault still there it stays refused, and once a clear is verified br_refuse
+ * goes and the bridge starts from an empty store. */
+ZTEST(matter_storage, test_failed_clear_stays_refused_after_commissioning)
+{
+	using namespace NoFabricClear;
+
+	/* Boot 1, no fabric, the clear fails. */
+	const Decision boot1 = Classify(0, false, LegacyMarker::Absent, false, false);
+
+	zassert_equal(boot1.outcome, Outcome::Refuse);
+	zassert_true(boot1.writeRefusal);
+
+	/* Commissioned; boot 2 has a fabric and br_refuse. */
+	zassert_true(NeedsClear(1, true));
+
+	const Decision stillFailing = Classify(1, true, LegacyMarker::Absent, false, false);
+
+	zassert_equal(stillFailing.outcome, Outcome::Refuse, "old records restored to the new fabric");
+	zassert_false(stillFailing.writeRefusal);
+	zassert_false(stillFailing.deleteRefusal);
+	zassert_equal(Classify(1, true, LegacyMarker::Absent, true, true).outcome, Outcome::Refuse);
+
+	/* Boot 3: the clear works. */
+	const Decision healed = Classify(1, true, LegacyMarker::Absent, true, false);
+
+	zassert_equal(healed.outcome, Outcome::Cleared);
+	zassert_true(healed.deleteRefusal);
+	zassert_false(healed.writeRefusal);
+
+	/* Boot 4: fabric, no br_refuse: back to Keep. */
+	zassert_equal(Classify(1, false, LegacyMarker::Absent, true, false).outcome, Outcome::Keep);
+}
+
+/* The removal-time clear failing records the refusal; succeeding over an
+ * earlier refusal lifts it. */
+ZTEST(matter_storage, test_removal_clear_records_and_lifts_the_refusal)
+{
+	using namespace NoFabricClear;
+
+	zassert_true(Classify(0, false, LegacyMarker::Absent, false, false).writeRefusal);
+
+	const Decision lifted = Classify(0, true, LegacyMarker::Absent, true, false);
+
+	zassert_equal(lifted.outcome, Outcome::Cleared);
+	zassert_true(lifted.deleteRefusal);
+}
+
 /* br_reset from older firmware: only a boot with no fabric retires it, and
- * it never decides the outcome - a stale one with fabrics present keeps br/,
- * one that cannot be read is still retired, best effort. */
+ * it never decides the outcome - a stale one with fabrics present keeps br/.
+ * A negative length (Unknown) is not expected on ZMS, where a read error
+ * reads as 0, but a backend that reports one still gets the key retired. */
 ZTEST(matter_storage, test_legacy_reset_marker_is_retired_not_obeyed)
 {
 	using namespace NoFabricClear;
@@ -2443,19 +2514,22 @@ ZTEST(matter_storage, test_legacy_reset_marker_is_retired_not_obeyed)
 	zassert_equal(ReadLegacyMarker(1), LegacyMarker::Present);
 	zassert_equal(ReadLegacyMarker(64), LegacyMarker::Present);
 
-	const Decision present = Classify(0, LegacyMarker::Present, true, false);
-	const Decision unknown = Classify(0, LegacyMarker::Unknown, true, false);
+	const Decision present = Classify(0, false, LegacyMarker::Present, true, false);
+	const Decision unknown = Classify(0, false, LegacyMarker::Unknown, true, false);
 
 	zassert_equal(present.outcome, Outcome::Cleared);
 	zassert_true(present.retireMarker);
 	zassert_equal(unknown.outcome, Outcome::Cleared);
 	zassert_true(unknown.retireMarker);
-	zassert_true(Classify(0, LegacyMarker::Present, false, false).retireMarker);
+	zassert_true(Classify(0, false, LegacyMarker::Present, false, false).retireMarker);
 
-	const Decision stale = Classify(1, LegacyMarker::Present, true, false);
+	const Decision stale = Classify(1, false, LegacyMarker::Present, true, false);
 
 	zassert_equal(stale.outcome, Outcome::Keep);
 	zassert_false(stale.retireMarker);
+
+	/* With fabrics and br_refuse the clear runs, but br_reset stays. */
+	zassert_false(Classify(1, true, LegacyMarker::Present, true, false).retireMarker);
 }
 
 ZTEST(matter_storage, test_evicted_keys_ring)
