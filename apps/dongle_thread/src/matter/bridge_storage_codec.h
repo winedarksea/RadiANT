@@ -897,9 +897,10 @@ template <size_t N> bool Sanitize(const uint8_t *in, size_t n, uint8_t max, List
  *               The list is REBUILT by probing the record keys (Probe()): every
  *               slot whose br/brd/<i> exists, in slot order - creation order
  *               is lost, so the boot logs an error - and written back once.
- *               An emptied bridge has removed every record before its list
- *               (ant_bridge.cpp removes the record, then persists), so a stale
- *               or unreadable brd_ids beside no records probes to nothing.
+ *               A stale or unreadable brd_ids beside no records probes to
+ *               nothing. A record a removal kept because its list write
+ *               failed (Forget() below) is readable, so it probes back and
+ *               restores as an unclaimed endpoint.
  */
 enum class ListLoad : uint8_t {
 	Absent,
@@ -928,6 +929,56 @@ template <size_t N, class HasRecord> uint8_t Probe(uint8_t max, HasRecord hasRec
 		}
 	}
 	return out.count;
+}
+
+/*
+ * REMOVING A STORED RECORD (ant_bridge.cpp ForgetStoredRecord()): unlist it,
+ * write the list, and delete the record ONLY IF THE LIST WROTE (review
+ * 2026-12-08). The list in flash must never name a record that is gone: the
+ * next boot cannot read such a record, reserves its slot as unreadable, and
+ * reads it again every minute for good, since storage cannot tell a missing
+ * key from a failed read. Unlisting first closed the power-loss window
+ * (2572ae8a); deleting after a FAILED list write reopened it, because the old
+ * list, still naming the index, stayed in flash.
+ *
+ * On a failed write the index stays out of `list` (RAM) and the record stays
+ * in flash. Flash then holds the old list naming a readable record, which the
+ * next boot restores as an ordinary unclaimed endpoint. The purge keys
+ * (sPurgeKeys) are RAM and gone after a reboot, so only the orphan collector
+ * retires it, and only when the bridge is full: until then it is an
+ * unreachable, unclaimed endpoint. That is the state a power loss between the
+ * in-RAM removal and the list write already leaves (2572ae8a's accepted
+ * order), and strictly better than the old permanent unreadable reservation.
+ * Any later successful write in the same boot (any create, removal or rename
+ * that lists) writes `list` without the index, which leaves an unlisted
+ * record: nothing restores it and the next record stored at that slot
+ * overwrites it.
+ *
+ * NOT put back in the list (the other fix considered): the caller has already
+ * removed the endpoint and freed its slot, so a new device can take the slot
+ * this boot. Re-listed, that device's record would inherit the removed
+ * record's place in creation order and count as the oldest after a reboot
+ * (PickOldest collects it first); for the orphan collector, which frees a slot
+ * only because the bridge is full, that is every time. Keeping the slot
+ * reserved instead would cost the bridge a device until reboot and make the
+ * collection free nothing.
+ *
+ * `persist(list)` writes `list` and is true only if every key landed;
+ * `deleteRecord(index)` deletes br/brd/<index>. The list is written even when
+ * `index` was not in it: an earlier failed write may have left flash naming
+ * it. True if the list wrote and the delete was attempted. A failed delete is
+ * not reported: it leaves an unlisted leftover record, which the next store at
+ * that slot overwrites.
+ */
+template <size_t N, class Persist, class DeleteRecord>
+bool Forget(List<N> &list, uint8_t index, Persist persist, DeleteRecord deleteRecord)
+{
+	(void)list.Remove(index);
+	if (!persist(static_cast<const List<N> &>(list))) {
+		return false;
+	}
+	deleteRecord(index);
+	return true;
 }
 
 } /* namespace StoredIndexes */
