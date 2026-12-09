@@ -8566,6 +8566,24 @@ ZTEST(api, test_advanced_burst_capabilities_advertise_8_bytes_and_no_frequency_h
  * 8 bytes, so the radio sends what it reports). Before enabling, the same
  * sizes are refused (test_burst_tx_refuses_what_it_cannot_send).
  */
+/*
+ * A multi-packet burst may retry before it gives up, so wait period by period
+ * (bounded) until the channel has reported `want` TX_FAILED events, then run
+ * a few more periods to catch a duplicate.
+ */
+static void wait_for_tx_failed(uint32_t want)
+{
+	for (int i = 0; i < 64 &&
+	     count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED) < want; i++) {
+		fake_radio_advance(PERIOD_US);
+		drain();
+	}
+	for (int i = 0; i < 8; i++) {
+		fake_radio_advance(PERIOD_US);
+		drain();
+	}
+}
+
 ZTEST(api, test_advanced_burst_accepts_16_and_24_byte_blocks_once_enabled)
 {
 	/* [enable, size code 0x03 (24 bytes), required, 0, 0, optional, 0, 0]:
@@ -8585,20 +8603,18 @@ ZTEST(api, test_advanced_burst_accepts_16_and_24_byte_blocks_once_enabled)
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
 		      radiant_ant_burst_tx(CH, 16u, blk, seg),
 		      "a 16-byte block was refused with advanced burst enabled");
-	fake_radio_advance(PERIOD_US + RADIANT_TRANSFER_REPLY_US +
-			   RADIANT_TRANSFER_ACK_GUARD_US + 1000u);
-	drain();
+	wait_for_tx_failed(1u);
 	zassert_equal(1u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED),
 		      "the unanswered 16-byte burst did not end in exactly one TX_FAILED");
 
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
 		      radiant_ant_burst_tx(CH, 24u, blk, seg),
 		      "a 24-byte block was refused with advanced burst enabled");
-	fake_radio_advance(PERIOD_US + RADIANT_TRANSFER_REPLY_US +
-			   RADIANT_TRANSFER_ACK_GUARD_US + 1000u);
-	drain();
+	wait_for_tx_failed(2u);
 	zassert_equal(2u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED),
 		      "the unanswered 24-byte burst did not end in its own TX_FAILED");
+	zassert_equal(0u, count_channel_events(CH, RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED),
+		      "an unanswered burst reported completion");
 
 	/* Sizes outside 8/16/24 stay refused whether or not burst is enabled. */
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_INVALID_MESSAGE,
