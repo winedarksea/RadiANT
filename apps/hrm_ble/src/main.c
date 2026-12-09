@@ -36,7 +36,7 @@
 #include <radiant/radiant_node_ident.h>
 #include <radiant/radiant_product.h>
 #include "hrm_sensor.h"
-#include "hrm_publish.h"
+#include <radiant/radiant_sensor_hr.h>
 #include "hrm_standby.h"
 
 #if defined(CONFIG_HRM_BLE_HRS)
@@ -76,10 +76,10 @@ static struct radiant_profile_hr hr;
  * says what each consumer tolerates.
  *
  * It must divide the 1 Hz BLE notification period, so every notification
- * lands on a tick (hrm_publish_ble_step() accumulates the period).
+ * lands on a tick (radiant_sensor_hr_ble_step() accumulates the period).
  */
 #define NODE_TICK_MS ((uint32_t)CONFIG_HRM_NODE_TICK_MS)
-BUILD_ASSERT((HRM_PUBLISH_NOTIFY_MS % CONFIG_HRM_NODE_TICK_MS) == 0,
+BUILD_ASSERT((RADIANT_SENSOR_HR_NOTIFY_MS % CONFIG_HRM_NODE_TICK_MS) == 0,
 	     "CONFIG_HRM_NODE_TICK_MS must divide the 1000 ms BLE notification "
 	     "period, or notifications jitter by up to a tick");
 
@@ -147,12 +147,12 @@ static void ant_apply(uint32_t act)
  * work here keeps that at two contexts however the source is driven, including
  * from an ISR. hrm_sensor.h's header states the rule in full.
  *
- * ONE SNAPSHOT, TWO RADIOS (src/hrm_publish.h). Every report updates `pub`;
+ * ONE SNAPSHOT, TWO RADIOS (<radiant/radiant_sensor_hr.h>). Every report updates `pub`;
  * ANT+ byte 7 and the BLE measurement are both read from it, so a receiver on
  * either radio cannot see a rate the other does not - and BLE no longer
  * depends on whether the driver reports beats, rates or both.
  */
-static struct hrm_publish pub;
+static struct radiant_sensor_hr pub;
 
 /* The last byte 7 handed to radiant_profile_hr. */
 static uint8_t applied_bpm = RADIANT_PROFILE_HR_INVALID_BPM;
@@ -165,7 +165,7 @@ static uint32_t now_ms(void)
 /* Byte 7 follows the snapshot: the rate, or 0 when stale or without contact. */
 static void apply_bpm(uint32_t now)
 {
-	uint8_t bpm = hrm_publish_bpm(&pub, now);
+	uint8_t bpm = radiant_sensor_hr_bpm(&pub, now);
 
 	if (bpm != applied_bpm) {
 		applied_bpm = bpm;
@@ -177,14 +177,14 @@ void hrm_node_deliver_rate(uint8_t bpm)
 {
 	uint32_t now = now_ms();
 
-	hrm_publish_rate(&pub, bpm, now);
+	radiant_sensor_hr_rate(&pub, bpm, now);
 	apply_bpm(now);
 }
 
 void hrm_node_deliver_beat(uint16_t seq, uint16_t event_time)
 {
 	uint32_t now = now_ms();
-	uint16_t beats = hrm_publish_beat(&pub, seq, event_time, now);
+	uint16_t beats = radiant_sensor_hr_beat(&pub, seq, event_time, now);
 
 	/*
 	 * More than one only after a ring overflow, with the newest beat's
@@ -203,7 +203,7 @@ void hrm_node_deliver_contact(bool detected)
 {
 	uint32_t now = now_ms();
 
-	hrm_publish_contact(&pub, detected, now);
+	radiant_sensor_hr_contact(&pub, detected, now);
 	LOG_INF("skin contact %s", detected ? "detected" : "lost");
 	apply_bpm(now);
 
@@ -226,16 +226,16 @@ static void ble_publish(uint32_t now)
 	struct radiant_ble_hrs_meas m;
 	size_t rr_sent = 0u;
 
-	/* The decision is hrm_publish_ble_step() (kernel-free, tested); this
+	/* The decision is radiant_sensor_hr_ble_step() (kernel-free, tested); this
 	 * is only the radio half. */
-	if (!hrm_publish_ble_step(&pub, now, hrm_ble_subscribed(),
+	if (!radiant_sensor_hr_ble_step(&pub, now, hrm_ble_subscribed(),
 				  hrm_ble_take_disconnect(), &m)) {
 		return;
 	}
 	/* HRS 1.0 3.1.1.5: what did not fit waits for the next notification,
 	 * and a failed notification consumes nothing. */
 	if (hrm_ble_notify(&m, &rr_sent) > 0) {
-		hrm_publish_rr_consume(&pub, rr_sent);
+		radiant_sensor_hr_rr_consume(&pub, rr_sent);
 	}
 }
 #endif
@@ -292,7 +292,7 @@ static void node_tick_fn(struct k_work *w)
 	if (!hrm_standby_asleep(&sb)) {
 		/* A rate nobody refreshed within CONFIG_HRM_BPM_STALE_MS goes
 		 * invalid on both radios here. */
-		if (hrm_publish_tick(&pub, now)) {
+		if (radiant_sensor_hr_tick(&pub, now)) {
 			LOG_INF("heart rate stale: no report for %u ms",
 				(unsigned)CONFIG_HRM_BPM_STALE_MS);
 		}
@@ -544,7 +544,7 @@ int main(void)
 	 * a source may report from its start(), and the workqueue that
 	 * delivers it preempts this thread. Contact support is the driver's
 	 * declared capability and never changes after this. */
-	hrm_publish_init(&pub, hrm_sensor_contact_supported(), CONFIG_HRM_BPM_STALE_MS);
+	radiant_sensor_hr_init(&pub, hrm_sensor_contact_supported(), CONFIG_HRM_BPM_STALE_MS);
 
 	/* The channel owner, before the source starts for the same reason:
 	 * its first contact report lands here. Standby needs a source that

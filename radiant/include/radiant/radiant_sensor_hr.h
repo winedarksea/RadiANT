@@ -1,34 +1,38 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
  *
- * One snapshot drives both radios.
+ * radiant_sensor_hr.h - one heart-rate snapshot drives both radios: the ANT+
+ * 0x78 master (radiant_profile_hr.h) and the SIG Heart Rate Service
+ * (radiant_ble_hrs.h). CONFIG_RADIANT_SENSOR_HR. Moved into the module from
+ * apps/hrm_ble/src/hrm_publish.{h,c}, unchanged in behaviour.
  *
- * WHAT IT REPLACED. The beat work handler used to call radiant_profile_hr_*
- * and bt_hrs_notify() directly, and only on a beat: a driver that reported
- * only a rate (the documented hrm_sensor_report_rate() path) updated ANT+
- * byte 7 and never notified BLE; a rate, once reported, never went stale; and
- * the beat path kept a count and one instant, so coalesced beats lost their
- * intervals.
+ * WHAT IT REPLACED. hrm_ble's beat work handler used to call
+ * radiant_profile_hr_* and bt_hrs_notify() directly, and only on a beat: a
+ * driver that reported only a rate updated ANT+ byte 7 and never notified BLE;
+ * a rate, once reported, never went stale; and the beat path kept a count and
+ * one instant, so coalesced beats lost their intervals.
  *
  * WHAT IT IS. A kernel-free state machine fed by the sensor's three reports
- * and read by both radios:
+ * (rate, beat, contact) and read by both radios:
  *
  *   { reported bpm, freshness, deadline, contact, RR baseline, recent RR,
  *     pending RR[] }
  *
- *   - ANT+: hrm_publish_beat() returns how many beats to add to the page-0
- *     accumulators (the count and event time stay frozen without beats), and
- *     hrm_publish_bpm() is byte 7: a valid rate, or 0.
- *   - BLE: hrm_publish_ble_step() is the node tick's whole BLE decision - a
- *     dropped link clears pending RR, nobody subscribed clears it too, and
+ *   - ANT+: radiant_sensor_hr_beat() returns how many beats to add to the
+ *     page-0 accumulators (the count and event time stay frozen without
+ *     beats), and radiant_sensor_hr_bpm() is byte 7: a valid rate, or 0.
+ *   - BLE: radiant_sensor_hr_ble_step() is the node tick's whole BLE decision
+ *     - a dropped link clears pending RR, nobody subscribed clears it too, and
  *     while a collector is subscribed a measurement is due once a second.
- *     hrm_publish_rr_consume() then removes exactly the intervals a
+ *     radiant_sensor_hr_rr_consume() then removes exactly the intervals a
  *     successful notification carried.
  *
- * THE RULES, each stated by a test in apps/hrm_ble/tests/publish:
+ * THE RULES, each stated by a test in radiant/tests/sensor (and, against
+ * apps/hrm_ble's beat ring, in apps/hrm_ble/tests/publish):
  *   - Every rate report (a repeat of the same value included) and every beat
- *     refreshes the deadline (CONFIG_HRM_BPM_STALE_MS); when it passes, bpm is
- *     invalid on both radios. A rate of 0 is invalid at once.
+ *     refreshes the deadline (`stale_ms`, hrm_ble's CONFIG_HRM_BPM_STALE_MS);
+ *     when it passes, bpm is invalid on both radios. A rate of 0 is invalid
+ *     at once.
  *     The deadline is checked on every report as well as on the tick, in
  *     DELIVERY time: a report arriving after it is a gap even if no tick ran
  *     in between - and so is a worker stall longer than the stale limit,
@@ -53,12 +57,18 @@
  *     loss. A disconnect, or no subscriber at a tick, clears it, so a
  *     collector never receives intervals from before it subscribed.
  *
- * ONE CONTEXT. Every function here is called from the system workqueue only
- * (the sensor worker and the node tick both run there); nothing is locked.
+ * ONE CONTEXT. Every function here is called from one context only (in
+ * hrm_ble the system workqueue: the sensor worker and the node tick both run
+ * there); nothing is locked.
+ *
+ * stale_ms: below 64 000 (hrm_ble allows 2500..60000). Above 32 000 the 64 s
+ * event-time wrap guard falls below the stale limit, and genuine intervals
+ * between 64 000 - stale_ms and stale_ms are dropped (legal: a missing
+ * interval is allowed, a wrong one is not).
  */
 
-#ifndef HRM_PUBLISH_H_
-#define HRM_PUBLISH_H_
+#ifndef RADIANT_SENSOR_HR_H_
+#define RADIANT_SENSOR_HR_H_
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -66,18 +76,22 @@
 
 #include <radiant/radiant_ble_hrs.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Pending RR-Intervals between notifications: 16 covers 4 s at 220 bpm, and
  * more than a 23-byte ATT MTU can carry (9). The oldest are dropped first. */
-#define HRM_PUBLISH_RR_MAX 16u
+#define RADIANT_SENSOR_HR_RR_MAX 16u
 
 /* Recent valid RR-Intervals kept for a derived rate. */
-#define HRM_PUBLISH_DERIVE_N 4u
+#define RADIANT_SENSOR_HR_DERIVE_N 4u
 
 /* The BLE notification period. HRS leaves it to the sensor; 1 s is what
- * collectors expect and is the HRM_BLE connection interval as well. */
-#define HRM_PUBLISH_NOTIFY_MS 1000u
+ * collectors expect, and a 1 s connection interval suits it. */
+#define RADIANT_SENSOR_HR_NOTIFY_MS 1000u
 
-struct hrm_publish {
+struct radiant_sensor_hr {
 	uint32_t stale_ms;
 	bool contact_supported;  /* fixed at init */
 	bool contact;            /* detected; always true when unsupported */
@@ -92,11 +106,11 @@ struct hrm_publish {
 	uint16_t baseline_time;  /* 1/1024 s */
 	uint32_t baseline_ms;    /* delivery time of the baseline beat */
 
-	uint16_t recent[HRM_PUBLISH_DERIVE_N]; /* valid RR, ring, for derive */
+	uint16_t recent[RADIANT_SENSOR_HR_DERIVE_N]; /* valid RR, ring, for derive */
 	uint8_t recent_count;
 	uint8_t recent_next;
 
-	uint16_t rr[HRM_PUBLISH_RR_MAX]; /* pending, oldest first */
+	uint16_t rr[RADIANT_SENSOR_HR_RR_MAX]; /* pending, oldest first */
 	uint8_t rr_count;
 
 	bool notifying;
@@ -108,30 +122,30 @@ struct hrm_publish {
 	uint32_t rr_skipped;
 };
 
-void hrm_publish_init(struct hrm_publish *p, bool contact_supported, uint32_t stale_ms);
+void radiant_sensor_hr_init(struct radiant_sensor_hr *p, bool contact_supported, uint32_t stale_ms);
 
 /* A rate report. 0 is RADIANT_PROFILE_HR_INVALID_BPM: invalid at once. Without
  * contact it is ignored - a strap off the chest has no rate to report. */
-void hrm_publish_rate(struct hrm_publish *p, uint8_t bpm, uint32_t now_ms);
+void radiant_sensor_hr_rate(struct radiant_sensor_hr *p, uint8_t bpm, uint32_t now_ms);
 
 /*
- * A beat record from the ring (seq, event_time in 1/1024 s). Returns how many
+ * A beat record (seq, event_time in 1/1024 s). Returns how many
  * beats to add to the ANT+ accumulators with `event_time` - 1 normally, more
  * after a ring overflow, 0 for a seq already accounted for.
  */
-uint16_t hrm_publish_beat(struct hrm_publish *p, uint16_t seq, uint16_t event_time,
+uint16_t radiant_sensor_hr_beat(struct radiant_sensor_hr *p, uint16_t seq, uint16_t event_time,
 			  uint32_t now_ms);
 
 /* A contact report. Ignored when the driver declared no contact support. */
-void hrm_publish_contact(struct hrm_publish *p, bool detected, uint32_t now_ms);
+void radiant_sensor_hr_contact(struct radiant_sensor_hr *p, bool detected, uint32_t now_ms);
 
 /* Byte 7 / the BLE rate: the fresh reported rate, else the rate derived from
  * recent RR-Intervals, else 0 - and 0 when stale or without contact. */
-uint8_t hrm_publish_bpm(const struct hrm_publish *p, uint32_t now_ms);
+uint8_t radiant_sensor_hr_bpm(const struct radiant_sensor_hr *p, uint32_t now_ms);
 
 /* Housekeeping from the node tick: an expired deadline is a gap. Returns true
  * when the rate went invalid on this call. */
-bool hrm_publish_tick(struct hrm_publish *p, uint32_t now_ms);
+bool radiant_sensor_hr_tick(struct radiant_sensor_hr *p, uint32_t now_ms);
 
 /*
  * The node tick's BLE decision, kernel-free. `disconnected`: a link dropped
@@ -139,20 +153,24 @@ bool hrm_publish_tick(struct hrm_publish *p, uint32_t now_ms);
  * notifications on (without one, pending RR is cleared and the cadence
  * restarts, so the next subscriber is notified at once). Returns true when a
  * measurement is due, with *m filled; the caller notifies it and, on success,
- * calls hrm_publish_rr_consume() with the number of intervals sent.
+ * calls radiant_sensor_hr_rr_consume() with the number of intervals sent.
  */
-bool hrm_publish_ble_step(struct hrm_publish *p, uint32_t now_ms, bool subscribed,
+bool radiant_sensor_hr_ble_step(struct radiant_sensor_hr *p, uint32_t now_ms, bool subscribed,
 			  bool disconnected, struct radiant_ble_hrs_meas *m);
 
 /* The measurement as it stands. m->rr points into `p` and stays valid until
  * the next call that changes pending RR. */
-void hrm_publish_meas(const struct hrm_publish *p, uint32_t now_ms,
+void radiant_sensor_hr_meas(const struct radiant_sensor_hr *p, uint32_t now_ms,
 		      struct radiant_ble_hrs_meas *m);
 
 /* Remove the `n` oldest pending RR - those a notification carried. */
-void hrm_publish_rr_consume(struct hrm_publish *p, size_t n);
+void radiant_sensor_hr_rr_consume(struct radiant_sensor_hr *p, size_t n);
 
 /* Drop all pending RR: on a disconnect, and with nobody subscribed. */
-void hrm_publish_rr_clear(struct hrm_publish *p);
+void radiant_sensor_hr_rr_clear(struct radiant_sensor_hr *p);
 
-#endif /* HRM_PUBLISH_H_ */
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* RADIANT_SENSOR_HR_H_ */

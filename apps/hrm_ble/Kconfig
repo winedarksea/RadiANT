@@ -136,6 +136,8 @@ menuconfig HRM
 	# CONFIG_RADIANT_PRODUCT_MANUFACTURER_ID.
 	select RADIANT_PRODUCT
 	select RADIANT_PRODUCT_APP_UNIT_BOOT
+	# The snapshot both radios read (<radiant/radiant_sensor_hr.h>).
+	select RADIANT_SENSOR_HR
 	help
 	  A RadiANT NODE: radiant driving a master channel with
 	  radiant/src/profiles/radiant_profile_hr.c on top, broadcasting ANT+ heart rate
@@ -346,7 +348,7 @@ config HRM_NODE_TICK_MS
 	      notification time and is exact either way. Contact loss is
 	      not on the tick at all - it reaches both radios at once;
 	    - the 1 Hz BLE Measurement: its cadence accumulates the period
-	      (hrm_publish.c), so with a tick that divides 1000 every
+	      (radiant_sensor_hr.c), so with a tick that divides 1000 every
 	      notification lands exactly on one. main.c checks at build
 	      time that it does;
 	    - the BLE-suppression rule and the off-body grace: up to one

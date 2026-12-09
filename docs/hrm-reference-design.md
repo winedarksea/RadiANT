@@ -187,7 +187,7 @@ interval. A beat that finds the ring full is not stored but still advances the
 sequence number, so the ANT+ event count stays exact and the intervals across
 the overflow are dropped — a missing RR-Interval is legal, a wrong one is not.
 
-Each record updates **one snapshot** (`src/hrm_publish.h`):
+Each record updates **one snapshot** (the module's `<radiant/radiant_sensor_hr.h>`):
 `{bpm, stale deadline, contact, RR baseline, pending RR}`. ANT+ byte 7 and the
 BLE Heart Rate Measurement are both read from it, so a receiver on either radio
 cannot see a rate the other does not. BLE notifies at **1 Hz** while a collector
