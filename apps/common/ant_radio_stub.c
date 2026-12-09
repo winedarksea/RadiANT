@@ -226,7 +226,9 @@ radiant_ant_err_t radiant_ant_adv_burst_config_get(uint8_t request_type, uint8_t
 	} else {
 		memset(config, 0,
 		       RADIANT_WIRE_MESG_CONFIG_ADV_BURST_REQ_CAPABILITIES_SIZE);
-		config[0] = RADIANT_WIRE_ADV_BURST_MODES_SIZE_24_BYTES;
+		/* 8 bytes: what the stub sends on air, matching radiant_ant.c (ANT
+		 * MPU Rev 5.1 sec 9.5.7.7, p.83). */
+		config[0] = RADIANT_WIRE_ADV_BURST_MODES_SIZE_8_BYTES;
 		/* No supported modes: the stub hops on nothing (2026-11-11). */
 		config[1] = 0;
 	}
