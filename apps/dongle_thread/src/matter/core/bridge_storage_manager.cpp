@@ -188,8 +188,9 @@ bool BridgeStorageManager::ClearIfNoFabric()
 		return true; /* Keep: fabrics remain, and so does br/ */
 	}
 
-	/* An empty store is not cleared again: no write at all on the boots of
-	 * a bridge waiting to be commissioned. A probe that cannot look says
+	/* An empty br/ is not cleared again. One that holds only br/ver (an
+	 * uncommissioned bridge that heard no sensor last boot) is: a delete and
+	 * CheckStoreVersion()'s rewrite per boot. A probe that cannot look says
 	 * "not empty", so the clear runs and fails. */
 	const bool hadKeys = BridgeSubtreeHasKeys();
 	bool clearOk = true;
