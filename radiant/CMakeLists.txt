@@ -380,6 +380,11 @@ if(CONFIG_RADIANT_BLE)
   )
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_CONN_POLICY src/ble/radiant_ble_conn.c)
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_PAIRING_WINDOW src/ble/radiant_ble_pairing.c)
+  # The pairing key: CONFIG_RADIANT_BLE_PAIRING_KEY is an input code, 0 = none
+  # (CMake reads "0" as false).
+  if(CONFIG_RADIANT_BLE_PAIRING_KEY)
+    zephyr_library_sources(src/ble/radiant_ble_pairing_key.c)
+  endif()
   # The Fitness Machine Service core. radiant_ble_ftms_core.c is kernel-free
   # and also compiled, unmodified, by radiant/tests/ftms and
   # apps/treadmill/tests/pages on native_sim.

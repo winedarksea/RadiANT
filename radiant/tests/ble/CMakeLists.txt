@@ -19,6 +19,7 @@ project(radiant_ble_tests)
 target_sources(app PRIVATE
   src/test_ble_policy.c
   src/test_product.c
+  src/test_pairing_key.c
   ../../src/ble/radiant_ble_policy.c
   ../../src/ble/radiant_product.c
   ../../src/profiles/radiant_profile_common.c
