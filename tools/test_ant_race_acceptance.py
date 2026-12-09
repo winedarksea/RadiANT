@@ -1969,12 +1969,13 @@ def crank_ride(power=None, *, finish, gun=GUN_S, tail=TAIL_S, policy=None,
 def edit_feed(w, fn, eid="A"):
     """The receipt with the scored feed edited by `fn` (the receipt is a
     pure function of the feed the server holds), and the scored joules
-    the edit added over the race."""
+    the edit added over the race. Judged directly: the served receipt
+    latches once final (R157) and would not show the edit."""
     fs = w.entrant(eid).feed
     keep = fs.samples
     fs.samples = fn(list(keep))
     try:
-        r = w.receipt(eid)
+        r = srv._Judge(w.server, w.entrant(eid), w.now).receipt()
         a, b = w.server.race.gun_us, w.entrant(eid).finished
         gain = srv.ScoredTrace(fs.samples, True).energy(a, b) - \
             srv.ScoredTrace(keep, True).energy(a, b)

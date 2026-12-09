@@ -406,7 +406,10 @@ def receipts(bench: Bench) -> tuple:
     p300 = bench.server.p
     bench.server.p = srv.replace(p300, eligibility_threshold_s=60)
     try:
-        rc60 = bench.server.receipt(EID, bench.now)
+        # A what-if under another threshold, judged directly: the served
+        # receipt latches once final (R157) and would repeat `rc`.
+        rc60 = srv._Judge(bench.server, bench.server.entrants[EID],
+                          bench.now).receipt()
     finally:
         bench.server.p = p300
     return rc, rc60

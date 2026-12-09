@@ -73,6 +73,7 @@ from __future__ import annotations
 import argparse
 import bisect
 import collections
+import copy
 import hashlib
 import json
 import logging
@@ -806,6 +807,14 @@ class EntrantState:
         self.feed = None                      # FeedState
         self.finished = None                  # crossing time
         self.final_at = None                  # first final receipt served
+        # R157: the first final receipt, and the first final W/kg receipt
+        # of each interval ((kind, index) -> [at, receipt, trust state]),
+        # served from then on; the trust state (revocations) each was last
+        # served under, so a later revocation is noted once.
+        self.final_receipt = None
+        self.final_end = None                 # the race end it latched at
+        self.final_trust = None
+        self.final_wkg = {}
         # R185: digest -> [opening object, first arrival, the opens in
         # flight it was offered to], and (object, certificate, verifier
         # key, context hash) -> cheap check.
@@ -869,6 +878,7 @@ class FeedState:
         self.samples = []                     # (t0 us, t1 us, w, fresh, ch)
         self.last_seq = -1
         self.closed = False
+        self.closed_at = None                 # server time of close_feed
         self.stats = collections.Counter()
 
 
@@ -1255,7 +1265,12 @@ class RaceServer:
         line): the close is sent at once."""
         self._clock(now)
         st = self.entrants[eid]
-        st.finished = crossing_us
+        if st.final_receipt is not None:
+            # R157: the race span of a final receipt never moves.
+            st.note(now, "finish not applied: the receipt is final (R157)",
+                    crossing_us)
+        else:
+            st.finished = crossing_us
         self.close_entrant(eid, now, crossing_us)
 
     def close_entrant(self, eid: str, now: int, crossing=None) -> None:
@@ -1484,23 +1499,63 @@ class RaceServer:
         if kind not in ("windows", "segments", "decisive") or index < 0:
             raise ValueError("select a race window, segment or decisive interval")
         at = self.now if now is None else now
+        st = self.entrants[eid]
         race = self.receipt(eid, at)
+        held = st.final_wkg.get((kind, index))
+        if held is not None and at >= held[0]:
+            # R157: the first final W/kg receipt is served for every time at
+            # or after the race end it latched at (held[0]); a revocation
+            # learned after it is noted, not applied.
+            trust_held = [held[2]]
+            _trust_changed_note(self, st, trust_held, self.now,
+                                "revocation learned after final W/kg "
+                                "receipt; not applied (R157)", (kind, index))
+            held[2] = trust_held[0]
+            return copy.deepcopy(held[1])
         scale = self.scales.get(eid)
         weigh_in = None if scale is None else scale.accepted
+        # `issued_at_us` is the weigh-in's time: its request (_on_weigh_in).
         if weigh_in is not None and weigh_in.issued_at_us > at:
             weigh_in = None
+        scale_chain = None
+        if weigh_in is not None and weigh_in.verified:
+            scale_chain = self._weigh_in_trust(scale, weigh_in)
         rows = race[kind]
         result = _combine_wkg(race, rows[index] if index < len(rows) else None,
                               weigh_in,
                               self.race.weigh_in_window_us,
                               None if scale is None else scale.platform_weight_centi_kg,
-                              self.race.weight_tolerance_centi_kg)
+                              self.race.weight_tolerance_centi_kg,
+                              scale_chain)
         latest = None if scale is None else scale.latest
-        if weigh_in is None and latest is not None and \
+        if scale_chain is not None and not scale_chain.accepted:
+            # Why the accepted weigh-in no longer counts.
+            result["weigh_in_reasons"] = list(scale_chain.reasons)
+        elif weigh_in is None and latest is not None and \
                 not latest.verified and latest.issued_at_us <= at:
             # Why the latest weigh-in by `at` did not count.
             result["weigh_in_reasons"] = list(latest.reasons)
+        # Final as the race receipt is (_receipt): not preliminary, for a
+        # time at or after the entrant's race end and not after the clock.
+        # A latch is never replaced (held is None here only if none).
+        end = st.finished or self.race.end_us
+        if held is None and not race["preliminary"] and at <= self.now and \
+                end is not None and at >= end:
+            st.final_wkg[(kind, index)] = [end, copy.deepcopy(result),
+                                           _trust_state(self)]
         return result
+
+    def _weigh_in_trust(self, scale: ScaleState, weigh_in: WeighInReceipt):
+        """The scale's chain rechecked with every revocation the server
+        holds now, at the time of the weigh-in (12.2.9, as revoked_after
+        does for the power device): a revocation learned after intake but
+        effective by the weigh-in withdraws the reading. The weigh-in's
+        time is its request's (`issued_at_us`). Every accepted (verified)
+        reading carries its certificate."""
+        return self.trust.check_chain(
+            weigh_in.cert_bytes,
+            max(0, self.race.unix_s(weigh_in.issued_at_us)),
+            serving=scale.cfg.channel.channel_id())
 
     def _poll_entrant(self, st: EntrantState, now: int) -> None:
         # R185: the reboot caps are recomputed first, so no session is
@@ -2156,13 +2211,18 @@ class RaceServer:
         if (req is None or req.purpose != "weigh-in" or
                 req.next_index < len(req.frames)):
             return
+        # The weigh-in's time is its request's, on the server clock: trust
+        # is judged there, at intake and again at adjudication
+        # (_weigh_in_trust), never at the (later) arrival.
         receipt = verify_weigh_in(
             scale.cert_bytes, obj, trust=self.trust, nonce=req.nonce,
             serving=scale.cfg.channel.channel_id(), policy=scale.policy,
-            now_us=now, unix_s=self.race.unix_s(now), replay=self.event.weight_replay)
+            now_us=req.issued, unix_s=self.race.unix_s(req.issued),
+            replay=self.event.weight_replay)
         if not receipt.authenticated:
             scale.completed.clear()
             return
+        receipt = replace(receipt, received_at_us=now)
         scale.latest = receipt
         if receipt.verified:
             age = receipt.signed_age_c64
@@ -2951,6 +3011,12 @@ class RaceServer:
         st = self.entrants[eid]
         fs = st.feed
         inp = fs.input
+        # A closed feed takes nothing more: a delayed or retried record can
+        # never fill time a final verdict judged (an open feed keeps the
+        # receipt preliminary, so no receipt is final before the close).
+        if fs.closed:
+            fs.stats["after_close"] += 1
+            return
         if isinstance(rec, pv.Feed):
             if fs.header is not None:
                 fs.stats["feed_repeated"] += 1
@@ -2976,8 +3042,12 @@ class RaceServer:
         fs.stats["samples"] += 1
 
     def close_feed(self, input_name: str) -> None:
-        """The feed input ended: time it never scored is unscored."""
-        self.entrants[self.by_feed[input_name]].feed.closed = True
+        """The feed input ended: time it never scored is unscored, and no
+        later record is accepted (`after_close`)."""
+        fs = self.entrants[self.by_feed[input_name]].feed
+        if not fs.closed:
+            fs.closed = True
+            fs.closed_at = self.now
 
     def _feed_refusal(self, st, rec: pv.Feed):
         """12.2.7, 12.4.4: origin is configuration. Only the reference live
@@ -4983,9 +5053,12 @@ class _Judge:
                         or not chains)
         judged = [w for w in windows + segments + decisive
                   if w["verdict"] != V_PENDING]
-        # R148: preliminary, not final, while a close is still due.
+        # R148: preliminary, not final, while a close is still due; and
+        # while the scored feed input is open (12.4.4: records may still
+        # come, so time it has not scored is not yet unscored for good).
         pending = close_due or any(w["verdict"] == V_PENDING
-                                   for w in rows + eligibility_rows)
+                                   for w in rows + eligibility_rows) or \
+            (feed is not None and not feed.closed)
         finish = self.finish_view(chains)
         # R95, R102, R103, R110, R114: claimed only when every judged
         # window and straddle is verified, at least one window was judged,
@@ -5365,24 +5438,63 @@ class _Judge:
                              for r in st.sessions]}
 
 
+def _trust_state(self):
+    """What the trust layer has applied that can change a verdict: the
+    revocation set and the lists that failed (12.1.12)."""
+    rv = getattr(self.trust, "revocations", None)
+    if rv is None:
+        return None
+    return rv.snapshot(), len(rv.failures)
+
+
+def _trust_changed_note(self, st, held: list, at, what: str, detail=None):
+    """R157: a revocation learned after a final receipt is not applied; it
+    is noted once per change of the trust state. `held[0]` is the state
+    the latched receipt was last served under."""
+    now_state = _trust_state(self)
+    if now_state != held[0]:
+        held[0] = now_state
+        st.note(at, what, detail)
+
+
 def _receipt(self, eid: str, now: int | None = None) -> dict:
     """The receipt for one entrant (12.2.8): a pure function of what the
-    server holds. The first one served final (not preliminary) is
-    recorded (`final_at`): R157, a final receipt never changes, so from
-    then on a reboot proof no longer moves any bound (_reboot_ends)."""
+    server holds until it goes final. R157: the first one served final
+    (not preliminary, which needs the scored feed closed, for a time at or
+    after the entrant's race end, its finish or the race's end, and not
+    after the server clock) is latched (`final_at`, `final_end`,
+    `final_receipt`) and served, as a copy, for every time at or after
+    that race end: no later record, finish, reboot proof, fault or
+    revocation changes it (a revocation learned after it is noted, not
+    applied). A receipt for a time before the race end is not final and
+    is still computed."""
     st = self.entrants[eid]
     at = self.now if now is None else now
-    rc = _Judge(self, st, at).receipt()
+    if st.final_receipt is not None and at >= st.final_end:
+        held = [st.final_trust]
+        _trust_changed_note(self, st, held, self.now,
+                            "revocation learned after final receipt; not "
+                            "applied (R157)")
+        st.final_trust = held[0]
+        return copy.deepcopy(st.final_receipt)
+    judge = _Judge(self, st, at)
+    rc = judge.receipt()
+    end = judge.race_span()[1]
     # A preview at a future time freezes nothing.
-    if not rc["preliminary"] and st.final_at is None and at <= self.now:
+    if not rc["preliminary"] and st.final_at is None and at <= self.now \
+            and end is not None and at >= end:
         st.final_at = at
+        st.final_end = end
+        st.final_receipt = copy.deepcopy(rc)
+        st.final_trust = _trust_state(self)
     return rc
 
 
 def _combine_wkg(race: dict, interval: dict | None,
                  weigh_in: WeighInReceipt | None,
                  league_window: tuple[int, int] | None,
-                 platform_weight: int | None, tolerance: int) -> dict:
+                 platform_weight: int | None, tolerance: int,
+                 scale_chain=None) -> dict:
     result = {"verdict": WKG_UNVERIFIED,
               "race": race["race"], "entrant": race["entrant"],
               "weight_kg": None,
@@ -5392,6 +5504,12 @@ def _combine_wkg(race: dict, interval: dict | None,
     if (weigh_in is None or not weigh_in.verified or league_window is None or
             not league_window[0] <= weigh_in.issued_at_us <= league_window[1]):
         result["reason"] = "no verified weigh-in within the league window"
+        return result
+    if scale_chain is not None and not scale_chain.accepted:
+        # The scale's trust rechecked at adjudication (12.2.9).
+        result["reason"] = "weigh-in scale revoked" if any(
+            r.startswith("revoked-") for r in scale_chain.reasons) \
+            else "weigh-in scale no longer trusted"
         return result
     result["weight_kg"] = weigh_in.weight_kg
     result["weigh_in_at_us"] = weigh_in.issued_at_us
