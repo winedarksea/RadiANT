@@ -1565,7 +1565,7 @@ that takes 24-byte host blocks and can never send one. The capabilities form of
 0x78 reports 8 bytes as the maximum packet size. On the core and stub backends
 packets on air are 8 bytes, and host blocks of 16 or 24 bytes are still
 accepted and fragmented; the sdk-ant backend passes the SoftDevice's reply
-through. ANT Message Protocol and Usage Rev 5.1 (local copy, hash unverified):
+through. ANT Message Protocol and Usage Rev 5.1:
 sec 9.5.7.7 p.123 defines the capability maximum as a size the device can send
 or receive; sec 9.5.2.27 pp.82-83 allows a smaller maximum.
 

@@ -3212,7 +3212,11 @@ authenticates.
   recorded once, at the server time it arrived. While the input is open the
   entrant's receipt stays preliminary (12.2.6), so a record that arrives late
   but before the close is still scored. No bound ends an input that is never
-  closed: the platform closes it.
+  closed: the platform closes it. The server never closes a feed on its own. The
+  race platform decides when the race is over and closes the feed. Platforms
+  are expected to keep the feed open about 5 to 60 s after the race end and then
+  close it; this is a platform expectation, not a server rule. Tests close at
+  whatever time suits them.
 - **The event term follows the server's configuration** of the input and the
   authenticated session: the channel type used for `g_sched` is the session's,
   never a sample's `ch`, and `P_event` is verified-side (12.2.7).

@@ -1263,11 +1263,10 @@
 /*
  * RF payload size code: 8 bytes. The capabilities form reports this as the
  * maximum packet size, and the core and stub backends send every packet on
- * air at this size. ANT Message Protocol and Usage Rev 5.1 (local copy, hash
- * unverified): sec 9.5.7.7 p.123 defines the capability maximum as a size the
- * device can send or receive; sec 9.5.2.27 pp.82-83 lets a device with
- * limited buffering set a smaller maximum packet size. [inferred +
- * verify:sdk-ant-shim]
+ * air at this size. ANT Message Protocol and Usage Rev 5.1: sec 9.5.7.7 p.123
+ * defines the capability maximum as a size the device can send or receive;
+ * sec 9.5.2.27 pp.82-83 lets a device with limited buffering set a smaller
+ * maximum packet size. [inferred + verify:sdk-ant-shim]
  */
 #define RADIANT_WIRE_ADV_BURST_MODES_SIZE_8_BYTES            0x01
 
@@ -1623,8 +1622,7 @@
  * as the maximum packet size. On the core and stub backends, packets on air
  * are 8 bytes; host blocks (16/24) are accepted and fragmented. sdk-ant
  * passes the SoftDevice's reply through. ANT Message Protocol and Usage Rev
- * 5.1 (local copy, hash unverified): sec 9.5.7.7 p.123, sec 9.5.2.27
- * pp.82-83. [stub, tools]
+ * 5.1: sec 9.5.7.7 p.123, sec 9.5.2.27 pp.82-83. [stub, tools]
  */
 #define RADIANT_WIRE_CAPABILITIES_ADVANCED_BURST_ENABLED     0x01
 

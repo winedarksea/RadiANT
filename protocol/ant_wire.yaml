@@ -1534,7 +1534,7 @@ constant_groups:
          desc: "RF payload size code: 8 bytes. The capabilities form reports
                 this as the maximum packet size, and the core and stub backends
                 send every packet on air at this size. ANT Message Protocol and
-                Usage Rev 5.1 (local copy, hash unverified): sec 9.5.7.7 p.123
+                Usage Rev 5.1: sec 9.5.7.7 p.123
                 defines the capability maximum as a size the device can send or
                 receive; sec 9.5.2.27 pp.82-83 lets a device with limited
                 buffering set a smaller maximum packet size.",
@@ -1869,8 +1869,8 @@ capabilities:
                   reports 8 bytes as the maximum packet size. On the core and
                   stub backends, packets on air are 8 bytes; host blocks (16/24)
                   are accepted and fragmented. sdk-ant passes the SoftDevice's
-                  reply through. ANT Message Protocol and Usage Rev 5.1 (local
-                  copy, hash unverified): sec 9.5.7.7 p.123, sec 9.5.2.27
+                  reply through. ANT Message Protocol and Usage Rev 5.1:
+                  sec 9.5.7.7 p.123, sec 9.5.2.27
                   pp.82-83.",
            source: "stub, tools"}
         - {name: CAPABILITIES_EVENT_BUFFERING_ENABLED, value: 0x02,
