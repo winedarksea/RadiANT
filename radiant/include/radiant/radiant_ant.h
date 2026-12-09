@@ -90,20 +90,6 @@ struct radiant_ant_msg {
 	uint8_t len;
 
 	/*
-	 * Never on the wire. On EVENT_TRANSFER_TX_COMPLETED and _TX_FAILED from
-	 * the RadiANT core: how many radiant_ant_burst_tx() blocks this terminal
-	 * hands back, 0, 1 or 2 - the block in flight, unless NEXT_DATA_BLOCK
-	 * already returned it, and the block staged behind it. 0 on every other
-	 * message and on the terminal of acknowledged data. The terminal can
-	 * reach the bridge after a new burst on the same channel has been
-	 * accepted, so "every block the channel holds" frees the new burst's
-	 * block too; this count does not (see the burst contract below). The
-	 * sdk-ant and stub backends leave it 0 and the bridge does not read it
-	 * for them.
-	 */
-	uint8_t blocks_released;
-
-	/*
 	 * The message body, exactly as it goes on the wire. data[0] is the
 	 * channel number for channel-scoped messages, else the first payload
 	 * byte.
@@ -115,6 +101,23 @@ struct radiant_ant_msg {
 	 * Never NULL - a bodyless message has len == 0 and data still valid.
 	 */
 	const uint8_t *data;
+
+	/*
+	 * Never on the wire. On EVENT_TRANSFER_TX_COMPLETED and _TX_FAILED from
+	 * the RadiANT core: how many radiant_ant_burst_tx() blocks this terminal
+	 * hands back: the block in flight, unless NEXT_DATA_BLOCK already
+	 * returned it, the block staged behind it, and any block whose own
+	 * release event the full event ring dropped since the channel's last
+	 * terminal. 0 on every other message and on the terminal of
+	 * acknowledged data with nothing owed. The terminal can
+	 * reach the bridge after a new burst on the same channel has been
+	 * accepted, so "every block the channel holds" frees the new burst's
+	 * block too; this count does not (see the burst contract below). The
+	 * sdk-ant and stub backends leave it 0 and the bridge does not read it
+	 * for them. Last, after data, so a positional {id, len, data}
+	 * initialiser still compiles.
+	 */
+	uint8_t blocks_released;
 };
 
 /*
@@ -184,7 +187,8 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg);
  *       TX_COMPLETED/TX_FAILED instead, exactly once - never also
  *       NEXT_DATA_BLOCK. On the RadiANT core a terminal also returns any
  *       earlier block NEXT_DATA_BLOCK has not (a failure mid-transfer, the
- *       staged block), and blocks_released counts exactly what it returns:
+ *       staged block, a block whose NEXT_DATA_BLOCK the full event ring
+ *       dropped), and blocks_released counts exactly what it returns:
  *       the backend may accept the next transfer's blocks before the bridge
  *       sees the terminal, and those are not the terminal's to free.
  *   B5. Never raise NEXT_DATA_BLOCK for a block that was never accepted -
