@@ -3286,10 +3286,23 @@ signed weigh-in.
   withdraws the reading: `weigh-in scale revoked`, or `weigh-in scale no
   longer trusted` for another chain failure (one learned before intake
   refuses the reading there). A revocation effective after the weigh-in's
-  time keeps it, even when effective before the reading arrived. The first
-  final W/kg receipt per interval is latched as the race receipt is (12.2.6),
-  served for every time at or after the race end and never replaced, and a
-  revocation learned after it is noted, not applied (R157).
+  time keeps it, even when effective before the reading arrived.
+- **Final only when the weigh-in input is closed.** A W/kg receipt carries
+  `preliminary` as the race receipt does. It is preliminary while the race
+  receipt is, and also while the league could still accept a weigh-in for
+  the entrant that would count: until the league window's end by the server
+  clock, and past it while a request issued inside the window can still
+  deliver its reading (until that request's deadline, which the window end
+  caps). With no league window configured no weigh-in can be requested or
+  count, so the W/kg receipt is final with the race receipt. The first final
+  W/kg receipt per interval is latched as the race receipt is (12.2.6),
+  served for every time at or after the race end, or the latest weigh-in
+  request if later (the latest `request_weigh_in`, answered or not, or the
+  later statement request a reading is timed at), and never replaced, and
+  a revocation learned after it is noted, not applied (R157). The reasons a
+  W/kg receipt gives for an unverified reading come from the latest
+  authenticated reading, which a later request that delivers nothing does
+  not clear.
 
 A signed weigh-in attests to the certified scale's reading. A league's
 video can provide rider identity and show the weighing conditions, including
