@@ -161,7 +161,7 @@ ZTEST(ble_adv_payload, test_invalid_configs)
 {
 	static const uint16_t uuids[5] = { 1, 2, 3, 4, 5 };
 	static const uint8_t svc[RADIANT_BLE_ADV_SVC_DATA_MAX + 1] = { 0 };
-	struct radiant_ble_adv_payload_cfg cfg;
+	struct radiant_ble_adv_payload_cfg cfg = { 0 };
 
 	zassert_equal(radiant_ble_adv_payload_build(NULL, &cfg), -EINVAL);
 	zassert_equal(radiant_ble_adv_payload_build(&p, NULL), -EINVAL);
