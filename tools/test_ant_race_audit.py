@@ -55,12 +55,13 @@ def set_feed(samples, a_us, b_us, *, watts=None, add_w=0.0):
 
 
 def edited_receipt(w, fn, eid="A"):
-    """The receipt with the scored feed edited by fn (restored after)."""
+    """The receipt with the scored feed edited by fn (restored after),
+    judged directly: the served receipt latches once final (R157)."""
     fs = w.entrant(eid).feed
     keep = fs.samples
     fs.samples = fn(list(keep))
     try:
-        return w.receipt(eid)
+        return srv._Judge(w.server, w.entrant(eid), w.now).receipt()
     finally:
         fs.samples = keep
 
