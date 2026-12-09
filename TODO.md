@@ -164,6 +164,27 @@ Checks and decisions left over from work that has otherwise landed.
   (restored endpoints Reachable true, Occupancy 0, measured values null); a
   long-press unbind removes the endpoints. `l15_commission.py subscribe`
   covers all of these attributes.
+- [ ] **A failed list write during removal leaves a ghost reservation**
+  (review 2026-12-08). `ForgetStoredRecord()` (`ant_bridge.cpp` ~:596)
+  unlists the index, calls `PersistIndexes()` and then deletes the record.
+  `PersistIndexes()` returns void and only logs a failed write, so the delete
+  goes ahead and flash is left with a listed index and no record: the state
+  2572ae8a removed for power loss. Reached by an unbind
+  (`RemoveEndpointForRow()`), an orphan collection or any retirement
+  (`RetireRestored()`). RAM is correct, so a later successful list write in
+  the same boot repairs it. Otherwise the next boot cannot load the record,
+  reserves the slot (`RestoreFromList()`), and reads it again every minute
+  for ever: storage cannot tell a missing key from a failed read. The entry
+  takes one of the 16 device slots, has no UniqueID for the purge to match,
+  and only `Orphans::PickOldest` can reach it, in list order, so a full
+  bridge can evict older healthy unclaimed endpoints first. Needs a settings
+  write to fail; not seen on hardware. Fix: have `PersistIndexes()` return a
+  bool (both keys written), and on failure keep the record and put the index
+  back in `sStored`. A record that is still listed and readable restores as an
+  ordinary unclaimed endpoint that the purge and collector can retire.
+  Regression: fault-inject the list write on one removal, reboot, and check
+  that no slot is reserved and the endpoint comes back unclaimed (or that a
+  later removal rewrote the list).
 
 # MPSL
 
@@ -246,8 +267,23 @@ noticeably degrade primary functionality, such as receiving a heart rate strap.
 - [ ] **0xAA from a master.** No non-RadiANT slave's 0xAA reply offset has been
   recorded. In the fixed leg (442d4f7) our slave also counted rx_fail 8 and one
   go_to_search on broadcasts (control: 2 and 0). Not investigated.
-- [ ] **Advanced burst.** True 16/24-byte packets on air (today a 24-byte block
-  goes out as three 8-byte packets), the retry-extension byte
+- [ ] **Advanced burst is advertised but not on air.** Two parts.
+  *Advertising (review 2026-12-08), fix first:* the capabilities reply sets
+  `ADVANCED_BURST_ENABLED` (`radiant_ant.c` ~:5361), the capabilities form of
+  0x78 answers `ADV_BURST_MODES_SIZE_24_BYTES` (~:4818), and the config read
+  echoes what the host set. But the config set only stores the bytes; its one
+  effect is to let `radiant_ant_burst_tx()` accept 16- and 24-byte blocks
+  (~:5228), which `radiant_burst.c` sends as legacy 8-byte packets. The data
+  arrives intact (legacy burst is valid on air). A host that sizes its
+  transfers or timeouts from the advertised packet size gets about a third of
+  the throughput it was promised. Not established: whether a real
+  advanced-burst peer would send us 16/24-byte packets we cannot receive.
+  Interim fix: advertise `ADV_BURST_MODES_SIZE_8_BYTES` only (or drop the
+  capability bit) until the radio path below exists, keeping 16/24-byte blocks
+  accepted and fragmented; check against the ANT spec what a host may do once
+  told 8 bytes only. The stub backend (`ant_radio_stub.c` ~:116, ~:229)
+  advertises the same and should match.
+  *Feature:* true 16/24-byte packets on air, the retry-extension byte
   (`api_adv_burst[10]`, stored and never read), and the stall count and retry
   defaults (sdk-ant reads back stall 3210).
 - [ ] **A burst on an open slave channel is untested.**
