@@ -316,6 +316,13 @@ ZTEST(radiant_profile_bsc, test_stale_holds_then_reports_zero)
 	zassert_equal(feed(&c, 2048u, 3u, 4250u, KIND_CAD, 0u, &r), RADIANT_PROFILE_BSC_STALE,
 		      NULL);
 	zassert_equal(r.value, 0u, NULL);
+
+	/* Pedalling resumes 4000 ms after the last event, inside the wrap
+	 * guard: the baseline survived the stop, so the first event is NEW
+	 * (2048 ticks, 3 revs, 9000). */
+	zassert_equal(feed(&c, 4096u, 6u, 5000u, KIND_CAD, 0u, &r), RADIANT_PROFILE_BSC_NEW,
+		      NULL);
+	zassert_equal(r.value, 9000u, NULL);
 }
 
 ZTEST(radiant_profile_bsc, test_stale_limit_is_configurable)
@@ -366,6 +373,13 @@ ZTEST(radiant_profile_bsc, test_gap_over_60s_rebaselines_and_boundary_is_inclusi
 	zassert_equal(feed(&c, 8192u, 12u, 121251u, KIND_CAD, 0u, &r), RADIANT_PROFILE_BSC_NEW,
 		      NULL);
 	zassert_equal(r.value, 9000u, NULL);
+
+	/* An aliased event time: one rev 64.5 s later reads as d_time 512
+	 * (65.5 s of ticks wrapped to 0.5 s), which unguarded would be
+	 * (6144000 + 256) / 512 = 12000, 120 rpm. The guard re-baselines. */
+	zassert_equal(feed(&c, 8704u, 13u, 185751u, KIND_CAD, 0u, &r),
+		      RADIANT_PROFILE_BSC_BASELINE, NULL);
+	zassert_equal(r.value, 0u, NULL);
 }
 
 ZTEST(radiant_profile_bsc, test_cadence_out_of_bounds_rebaselines)
@@ -406,15 +420,21 @@ ZTEST(radiant_profile_bsc, test_cadence_out_of_bounds_rebaselines)
 		      NULL);
 	zassert_equal(r.value, 9000u, NULL);
 
-	/* Revolutions with no event time move: not a sensor. Re-baseline. */
+	/* Revolutions moved but the event time did not: no new event. Held,
+	 * and the reference stays at (2048, 3), so the next real event
+	 * differences against the last good one: (4096 - 2048, 6 - 3) = 9000. */
 	radiant_profile_bsc_calc_init(&c, 0u);
 	zassert_equal(feed(&c, 0u, 0u, 0u, KIND_CAD, 0u, &r), RADIANT_PROFILE_BSC_BASELINE,
 		      NULL);
-	zassert_equal(feed(&c, 0u, 5u, 1000u, KIND_CAD, 0u, &r), RADIANT_PROFILE_BSC_BASELINE,
+	zassert_equal(feed(&c, 2048u, 3u, 1000u, KIND_CAD, 0u, &r), RADIANT_PROFILE_BSC_NEW,
 		      NULL);
-	zassert_equal(feed(&c, 2048u, 8u, 2000u, KIND_CAD, 0u, &r), RADIANT_PROFILE_BSC_NEW,
+	zassert_equal(feed(&c, 2048u, 4u, 2000u, KIND_CAD, 0u, &r), RADIANT_PROFILE_BSC_HELD,
 		      NULL);
 	zassert_equal(r.value, 9000u, NULL);
+	zassert_equal(feed(&c, 4096u, 6u, 3000u, KIND_CAD, 0u, &r), RADIANT_PROFILE_BSC_NEW,
+		      NULL);
+	zassert_equal(r.value, 9000u, NULL);
+	zassert_equal(r.d_revs, 3u, NULL);
 }
 
 ZTEST(radiant_profile_bsc, test_speed_out_of_bounds_rebaselines)
@@ -499,6 +519,9 @@ ZTEST(radiant_profile_bsc, test_page_tracker_reports_the_page_of_the_changing_fr
 	zassert_equal(radiant_profile_bsc_page(&tr, 0x01u), 1, NULL);
 	zassert_equal(radiant_profile_bsc_page(&tr, 0x84u), 4, NULL);
 	zassert_equal(radiant_profile_bsc_page(&tr, 0x05u), 5, NULL);
+	/* Once valid it stays valid, repeats included. */
+	zassert_equal(radiant_profile_bsc_page(&tr, 0x05u), 5, NULL);
+	zassert_equal(radiant_profile_bsc_page(&tr, 0x00u), 0, NULL);
 
 	/* Unknown pages decode as nothing. */
 	zassert_equal(radiant_profile_bsc_decode_page1(page4, &oper_s), -EINVAL, NULL);

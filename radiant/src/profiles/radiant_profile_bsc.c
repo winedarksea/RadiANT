@@ -334,10 +334,11 @@ int radiant_profile_bsc_calc_update(struct radiant_profile_bsc_calc *calc,
 	since = t_ms - calc->last_event_ms;
 
 	if (d_time == 0u) {
-		if (d_revs != 0u) {
-			/* Revolutions without an event time: not a sensor. */
-			return rebase(calc, ev, t_ms);
-		}
+		/* No new event, whatever the revolution count says: a count
+		 * that moved without its event time is not an interval, and
+		 * leaving the reference alone means one bad frame costs
+		 * nothing - the next real event still differences against the
+		 * last good one. */
 		if (since >= (uint32_t)calc->stale_ds * 100u) {
 			/* Stopped. Keep the baseline: the next revolution's
 			 * d_time is still exact if it comes inside the wrap

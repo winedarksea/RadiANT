@@ -371,9 +371,10 @@ void ant_dongle_rx_tap(const struct radiant_ant_msg *msg)
 	 * sensor cannot: 0x79 has no page byte at all, byte [0] is the low half
 	 * of the cadence event time, so about 12 % of its frames land in
 	 * 0x40-0x5D and would be handed to radiant_common_adapter as page 80 or
-	 * 84 garbage. 0x7A/0x7B pages are 0-3 (bit 7 a toggle), never in that
-	 * range, and the profile defines no common pages; they are skipped too
-	 * so the three stay one rule (radiant_profile_bsc.h, trap 1).
+	 * 84 garbage. 0x7A/0x7B define pages 0-3 only (bit 7 a toggle) and no
+	 * common pages, but a legacy sensor's byte [0] is undefined until it
+	 * has changed once (radiant_profile_bsc.h, trap 2) and can land in that
+	 * range too, so all three device types skip the path.
 	 *
 	 * NOT REACHABLE TODAY: a binding only comes from self_channels.c's
 	 * search rows (and their flash restore), and none is for these device
