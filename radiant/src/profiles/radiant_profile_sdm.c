@@ -528,3 +528,16 @@ uint32_t radiant_profile_sdm_messages(const struct radiant_profile_sdm *sdm)
 {
 	return (sdm == NULL) ? 0u : sdm->messages;
 }
+
+void radiant_profile_sdm_set_battery(struct radiant_profile_sdm *sdm, uint8_t battery)
+{
+	uint8_t use_state;
+
+	if (sdm == NULL) {
+		return;
+	}
+	sdm->cfg.battery = (uint8_t)(battery & 0x03u);
+	radiant_profile_sdm_status_split(sdm->supp.status, NULL, NULL, NULL, &use_state);
+	sdm->supp.status = radiant_profile_sdm_status(sdm->cfg.location, sdm->cfg.battery,
+						      sdm->cfg.health, use_state);
+}

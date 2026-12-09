@@ -569,3 +569,12 @@ enum radiant_profile_slot_kind radiant_profile_rd_next(struct radiant_profile_rd
 	}
 	return radiant_profile_sched_next(&rd->sched, body);
 }
+
+void radiant_profile_rd_set_battery(struct radiant_profile_rd *rd,
+				  const struct radiant_profile_common_battery *b)
+{
+	if (rd == NULL || b == NULL) {
+		return;
+	}
+	rd->cfg.battery = *b;
+}
