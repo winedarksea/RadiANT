@@ -56,6 +56,9 @@ class WeighInReceipt:
     # The certificate the reading verified under, kept so the race server
     # can recheck the scale's trust at adjudication (not in to_obj).
     cert_bytes: bytes | None = None
+    # Server time the signed reading arrived; `issued_at_us` is the
+    # weigh-in's own time (the race server passes its request's).
+    received_at_us: int | None = None
 
     @property
     def calibration_clock(self) -> str | None:

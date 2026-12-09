@@ -204,7 +204,8 @@ class TestRaceWeighIn(unittest.TestCase):
     FINAL_RACE = {"race": "race", "entrant": "E1", "preliminary": False,
                   "eligibility": {"eligible": True},
                   "origin": {"scored_power_verified": True},
-                  "windows": [],
+                  "windows": [{"verdict": srv.V_VERIFIED, "verified_j": 2400,
+                               "seconds": 16}],
                   "decisive": [{"verdict": srv.V_VERIFIED, "verified_j": 4800,
                                 "seconds": 16}]}
 
@@ -259,9 +260,10 @@ class TestRaceWeighIn(unittest.TestCase):
             self.server.record_platform_weight("E1", 6500)
             self.assertEqual(self.server.wkg_receipt("E1"), claim)
             self.assertEqual(self.server.wkg_receipt("E1"), claim)
-            # Another interval is its own receipt, judged now.
+            # Another interval is its own receipt, first served now: the
+            # revocation, learned before it, applies to it.
             other = self.server.wkg_receipt("E1", kind="windows")
-        self.assertNotEqual(other, claim)
+        self.assertEqual(other["reason"], "weigh-in scale revoked")
         notes = [n for n in self.server.entrants["E1"].notes
                  if n[1] == "revocation learned after final W/kg receipt; "
                  "not applied (R157)"]
@@ -291,3 +293,68 @@ class TestRaceWeighIn(unittest.TestCase):
                           return_value=self.FINAL_RACE):
             claim = self.server.wkg_receipt("E1")
         self.assertEqual(claim["reason"], "weigh-in scale revoked")
+
+    def test_a_final_wkg_latch_is_never_replaced(self):
+        """A W/kg receipt for an earlier final time (at or after the race
+        end, before the first one served) returns the latched receipt; it
+        neither recomputes under a later revocation nor replaces it."""
+        self.build(min_sequence=1, held_list=True)
+        self.fetch()
+        server = self.server
+        server._clock(self.now + 3 * srv.US)
+        end = server.now - 2 * srv.US
+        server.race.end_us = end
+        with patch.object(server, "receipt", return_value=self.FINAL_RACE):
+            first = server.wkg_receipt("E1")
+            self.revoke_scale(1)
+            self.assertEqual(server.wkg_receipt("E1", now=end), first)
+            self.assertEqual(server.wkg_receipt("E1"), first)
+        self.assertEqual(server.entrants["E1"].final_wkg[("decisive", 0)][0],
+                         end)
+
+    def weigh_in_times(self):
+        """(request, arrival) server times of this fixture's weigh-in, from
+        a pilot run (the simulated transfer is deterministic)."""
+        self.build(min_sequence=1, held_list=True)
+        self.fetch()
+        acc = self.server.scales["E1"].accepted
+        return acc.issued_at_us, acc.received_at_us
+
+    def test_weigh_in_time_is_its_request(self):
+        """Review of finding 3: trust is judged at the weigh-in's time, its
+        request, not at the reading's later arrival, at intake and at
+        adjudication alike. A revocation effective between request and
+        arrival keeps the reading whenever it is learned; one effective by
+        the request withdraws it (at intake if known then)."""
+        req, got = self.weigh_in_times()
+        mid_s = (req + got) // 2 // srv.US
+        self.assertLess(req // srv.US, mid_s)               # precondition
+        self.assertLessEqual(mid_s * srv.US, got)
+        cases = ((mid_s, True, srv.WKG_CALCULATED),
+                 (mid_s, False, srv.WKG_CALCULATED),
+                 (req // srv.US, True, None),
+                 (req // srv.US, False, srv.WKG_UNVERIFIED))
+        for effective_s, before, verdict in cases:
+            with self.subTest(effective_s=effective_s, before_intake=before):
+                self.build(min_sequence=1, held_list=True)
+                if before:
+                    self.revoke_scale(effective_s)
+                self.fetch()
+                acc = self.server.scales["E1"].accepted
+                if verdict is None:
+                    # Known at intake and effective by the request: the
+                    # reading is refused there (untrusted).
+                    self.assertIsNone(acc)
+                    continue
+                self.assertEqual((acc.issued_at_us, acc.received_at_us),
+                                 (req, got))
+                if not before:
+                    self.revoke_scale(effective_s)
+                with patch.object(self.server, "receipt",
+                                  return_value=self.FINAL_RACE):
+                    claim = self.server.wkg_receipt("E1")
+                self.assertEqual(claim["verdict"], verdict, claim)
+                if verdict == srv.WKG_CALCULATED:
+                    self.assertEqual(claim["weigh_in_at_us"], req)
+                else:
+                    self.assertEqual(claim["reason"], "weigh-in scale revoked")
