@@ -16,6 +16,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, __file__.rsplit("\\", 1)[0].rsplit("/", 1)[0])
 
@@ -913,6 +915,19 @@ class TestTransmitterView(unittest.TestCase):
         self.assertIsNone(power["tx_sent_pct"])
         md = ac.render_markdown(rig, s, [rec])
         self.assertIn("transmitter sent %", md)
+        # Review 2026-12-09 P3: the sent share covers the transmitter's
+        # whole run, margin included, and says so (ant_sim gives totals
+        # only, so it cannot be cut to the receivers' window).
+        self.assertIn("transmitter sent % (whole tx run incl. margin)", md)
+        self.assertNotIn("against the receivers'", md)   # older record
+        rec["seconds"], rec["tx_seconds"] = 300.0, 330.0
+        s = ac.build_summary(rig, [rec])
+        view = s["rounds"][0]["metrics"]["ramp transmitters"]["2"]
+        self.assertEqual((view[0]["tx_sent_window_s"],
+                          view[0]["rx_window_s"]), (330.0, 300.0))
+        md = ac.render_markdown(rig, s, [rec])
+        self.assertIn("startup and shutdown margin included (330 s against "
+                      "the receivers' 300 s)", md)
         self.assertIn("| #54253 | radar | 86.63 | 10.00 | 9.00 |", md)
         # Information only: no verdict is added for it.
         self.assertEqual({v["metric"] for v in s["verdicts"]},
@@ -993,6 +1008,55 @@ class TestAcquireJitter(unittest.TestCase):
         rig = ac.parse_rig(ac.apply_overrides(
             raw, ["phases.acquire.jitter=false"]))
         self.assertFalse(rig.phase("acquire")["jitter"])
+
+    def run_cycles(self, jitter, end_by=25.0, seconds=10.0, cycles=5):
+        """_acquire_cycles on a fake clock: sleep and each receiver run
+        advance it. Returns (cycle start times, warnings)."""
+        clock = [0.0]
+        starts = []
+
+        def fake_run(targets, secs, numbers, extra, out, **_kw):
+            starts.append(clock[0])
+            clock[0] += secs
+            return [{"data": {"derived": {"time_to_first_packet_s": 1.0}}}]
+
+        def fake_sleep(s):
+            clock[0] += s
+
+        warnings = []
+        with patch.object(ac.time, "monotonic", lambda: clock[0]), \
+                patch.object(ac.time, "sleep", fake_sleep), \
+                patch.object(ac, "run_targets", fake_run), \
+                patch.object(ac, "_targets", lambda receivers: receivers):
+            ac._acquire_cycles(SimpleNamespace(out=Path(".")), None,
+                               [SimpleNamespace(name="rx")], cycles, seconds,
+                               [1], "power", "t", end_by, [], warnings,
+                               jitter)
+        return starts, warnings
+
+    def test_the_deadline_holds_for_the_jittered_start(self):
+        """Review 2026-12-09 P3: the end_by check runs after the delay is
+        drawn, so no cycle starts after its latest safe start. Seed 4
+        with a 10 s jitter: the third cycle's check is at 23.39 s, inside
+        end_by (25 s), but its 3.96 s delay would start it at 27.35 s."""
+        plan = ac.acquire_jitter_plan(dict(ac.PHASE_DEFAULTS["acquire"],
+                                           jitter_seed=4, jitter_max_s=10.0))
+        starts, warnings = self.run_cycles(plan)
+        self.assertEqual(len(starts), 2)
+        self.assertTrue(all(s <= 25.0 for s in starts), starts)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("stopped after 2 cycles", warnings[0])
+        self.assertIn("3.96 s start jitter", warnings[0])
+        # Only the delays slept are recorded, and the seed reproduces them.
+        again = ac.acquire_jitter_plan(dict(ac.PHASE_DEFAULTS["acquire"],
+                                            jitter_seed=4, jitter_max_s=10.0))
+        self.assertEqual(plan["delays_s"],
+                         [round(again["rng"].uniform(0.0, 10.0), 4)
+                          for _ in range(2)])
+        # Without jitter the check is unchanged: a start at end_by runs.
+        starts, warnings = self.run_cycles(None, end_by=20.0)
+        self.assertEqual(starts, [0.0, 10.0, 20.0])
+        self.assertNotIn("jitter", warnings[0])
 
 
 @unittest.skipIf(ant_probe is None, "pyusb is not installed")
