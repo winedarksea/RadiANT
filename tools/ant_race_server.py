@@ -1535,15 +1535,43 @@ class RaceServer:
                 not latest.verified and latest.issued_at_us <= at:
             # Why the latest weigh-in by `at` did not count.
             result["weigh_in_reasons"] = list(latest.reasons)
+        # Preliminary as the race receipt is, and also while the weigh-in
+        # input is open: the league may still accept a weigh-in that
+        # would count (_weigh_in_open).
+        result["preliminary"] = bool(race["preliminary"]) or \
+            self._weigh_in_open(scale)
         # Final as the race receipt is (_receipt): not preliminary, for a
-        # time at or after the entrant's race end and not after the clock.
-        # A latch is never replaced (held is None here only if none).
+        # time at or after the entrant's race end and not after the clock,
+        # and only once no weigh-in can still change it. It latches from
+        # the race end, or from the latest weigh-in request if later, so a
+        # time before that request (which leaves it out) is still
+        # computed. A latch is never replaced (held is None here only if
+        # none).
         end = st.finished or self.race.end_us
-        if held is None and not race["preliminary"] and at <= self.now and \
-                end is not None and at >= end:
+        if end is not None and scale is not None:
+            end = max([end] + [w.issued_at_us for w in
+                               (scale.accepted, latest) if w is not None])
+        if held is None and not result["preliminary"] and at <= self.now \
+                and end is not None and at >= end:
             st.final_wkg[(kind, index)] = [end, copy.deepcopy(result),
                                            _trust_state(self)]
         return result
+
+    def _weigh_in_open(self, scale: ScaleState | None) -> bool:
+        """True while a weigh-in that would count can still be accepted
+        for this entrant (12.4.6): the league window has not closed by
+        the server clock (request_weigh_in takes requests while now <
+        its end), or a request issued inside it is still in flight (its
+        reading is taken while now <= `deadline_us`, which the window
+        end caps). With no window configured, or no scale, no weigh-in
+        can be requested or count (request_weigh_in, _combine_wkg), so
+        the input is closed and the receipt is final with the race's."""
+        window = self.race.weigh_in_window_us
+        if scale is None or window is None:
+            return False
+        if self.now < window[1]:
+            return True
+        return scale.challenge is not None and self.now <= scale.deadline_us
 
     def _weigh_in_trust(self, scale: ScaleState, weigh_in: WeighInReceipt):
         """The scale's chain rechecked with every revocation the server
