@@ -164,8 +164,9 @@ class TestRaceWeighIn(unittest.TestCase):
             self.assertEqual(self.server.wkg_receipt("E1", now=ahead)["verdict"],
                              srv.WKG_UNVERIFIED)
             race["origin"]["scored_power_verified"] = True
-            # Served at the server clock after the race ended it is final
-            # and latches.
+            # Served at the server clock after the race ended and the
+            # weigh-in window closed it is final and latches.
+            self.server._clock(40 * srv.US)
             self.server.race.end_us = self.server.now
             claim = self.server.wkg_receipt("E1")
             self.assertEqual(claim["verdict"], srv.WKG_VERIFIED)
@@ -251,11 +252,13 @@ class TestRaceWeighIn(unittest.TestCase):
         self.build(min_sequence=1, held_list=True)
         _nonce, reading = self.fetch()
         self.assertTrue(reading["verified"], reading)
+        self.server._clock(40 * srv.US)          # the window has closed
         self.server.race.end_us = self.server.now
         with patch.object(self.server, "receipt",
                           return_value=self.FINAL_RACE):
             claim = self.server.wkg_receipt("E1")
             self.assertEqual(claim["verdict"], srv.WKG_CALCULATED)
+            self.assertFalse(claim["preliminary"])
             self.revoke_scale(1)
             self.server.record_platform_weight("E1", 6500)
             self.assertEqual(self.server.wkg_receipt("E1"), claim)
@@ -276,6 +279,7 @@ class TestRaceWeighIn(unittest.TestCase):
         either still applies."""
         self.build(min_sequence=1, held_list=True)
         self.fetch()
+        self.server._clock(40 * srv.US)          # the window has closed
         race = dict(self.FINAL_RACE, preliminary=True)
         self.server.race.end_us = self.server.now
         with patch.object(self.server, "receipt", return_value=race):
@@ -301,7 +305,7 @@ class TestRaceWeighIn(unittest.TestCase):
         self.build(min_sequence=1, held_list=True)
         self.fetch()
         server = self.server
-        server._clock(self.now + 3 * srv.US)
+        server._clock(40 * srv.US + 3 * srv.US)
         end = server.now - 2 * srv.US
         server.race.end_us = end
         with patch.object(server, "receipt", return_value=self.FINAL_RACE):
@@ -311,6 +315,159 @@ class TestRaceWeighIn(unittest.TestCase):
             self.assertEqual(server.wkg_receipt("E1"), first)
         self.assertEqual(server.entrants["E1"].final_wkg[("decisive", 0)][0],
                          end)
+
+    def test_wkg_stays_preliminary_while_the_window_is_open(self):
+        """Review 2026-12-09 P2: a final race receipt does not make the
+        W/kg receipt final while the league still accepts weigh-ins. An
+        interval queried before a valid in-window weigh-in is not latched
+        as unverified: afterwards it and another interval both use the
+        reading. Once the window closes the receipt latches, and a later
+        revocation is only noted (R157)."""
+        self.build(min_sequence=1, held_list=True)
+        server = self.server
+        server._clock(self.now)
+        server.race.end_us = server.now
+        with patch.object(server, "receipt", return_value=self.FINAL_RACE):
+            early = server.wkg_receipt("E1")
+            self.assertEqual(early["verdict"], srv.WKG_UNVERIFIED)
+            self.assertTrue(early["preliminary"])
+            self.assertEqual(server.entrants["E1"].final_wkg, {})
+            _nonce, reading = self.fetch()
+            self.assertTrue(reading["verified"], reading)
+            first = server.wkg_receipt("E1")
+            other = server.wkg_receipt("E1", kind="windows")
+            for claim in (first, other):
+                self.assertEqual(claim["verdict"], srv.WKG_CALCULATED, claim)
+                self.assertTrue(claim["preliminary"])
+                self.assertEqual(claim["weight_kg"], 75)
+            self.assertEqual(first["weigh_in_at_us"], other["weigh_in_at_us"])
+            self.assertEqual(server.entrants["E1"].final_wkg, {})
+            # The window closes: the receipt is final and latches.
+            server._clock(40 * srv.US)
+            final = server.wkg_receipt("E1")
+            self.assertFalse(final["preliminary"])
+            self.assertEqual(final["verdict"], srv.WKG_CALCULATED)
+            self.assertIn(("decisive", 0), server.entrants["E1"].final_wkg)
+            with self.assertRaises(ValueError):
+                server.request_weigh_in("E1", server.now)
+            self.revoke_scale(1)
+            server.record_platform_weight("E1", 6500)
+            server._clock(60 * srv.US)
+            self.assertEqual(server.wkg_receipt("E1"), final)
+        notes = [n for n in server.entrants["E1"].notes
+                 if n[1] == "revocation learned after final W/kg receipt; "
+                 "not applied (R157)"]
+        self.assertEqual(len(notes), 1)
+
+    def test_wkg_waits_for_a_weigh_in_in_flight_at_the_window_end(self):
+        """A request issued inside the window may still deliver its
+        reading at the window's end (its deadline, which the window end
+        caps): until that deadline passes, the W/kg receipt stays
+        preliminary and nothing latches; a reading taken then counts."""
+        self.build(min_sequence=1, held_list=True)
+        server = self.server
+        server._clock(39 * srv.US)
+        server.race.end_us = server.now
+        server.request_weigh_in("E1", server.now)
+        self.assertEqual(server.scales["E1"].deadline_us, 40 * srv.US)
+        with patch.object(server, "receipt", return_value=self.FINAL_RACE):
+            server._clock(40 * srv.US)
+            pending = server.wkg_receipt("E1")
+            self.assertTrue(pending["preliminary"])
+            self.assertEqual(server.entrants["E1"].final_wkg, {})
+            # Past the deadline the request can no longer deliver.
+            server._clock(40 * srv.US + 1)
+            claim = server.wkg_receipt("E1")
+            self.assertFalse(claim["preliminary"])
+            self.assertEqual(claim["verdict"], srv.WKG_UNVERIFIED)
+            self.assertIn(("decisive", 0), server.entrants["E1"].final_wkg)
+
+        # A reading delivered at the window's end: during its intake the
+        # receipt is still preliminary; after it, the reading counts.
+        req, got = self.weigh_in_times()
+        self.build(min_sequence=1, held_list=True)
+        server = self.server
+        server.race.weigh_in_window_us = (srv.US, got)
+        server.race.end_us = 0
+        seen = []
+        intake = server._on_weigh_in
+
+        def watch(scale, obj, now):
+            seen.append((server.now, server.wkg_receipt("E1")))
+            intake(scale, obj, now)
+
+        with patch.object(server, "receipt", return_value=self.FINAL_RACE), \
+                patch.object(server, "_on_weigh_in", side_effect=watch):
+            _nonce, reading = self.fetch()
+            self.assertTrue(reading["verified"], reading)
+            self.assertEqual(server.scales["E1"].accepted.issued_at_us, req)
+            self.assertEqual(seen[-1][0], got)
+            self.assertTrue(seen[-1][1]["preliminary"])
+            self.assertEqual(server.entrants["E1"].final_wkg, {})
+            claim = server.wkg_receipt("E1")
+        self.assertFalse(claim["preliminary"])
+        self.assertEqual(claim["verdict"], srv.WKG_CALCULATED)
+        self.assertEqual(claim["weigh_in_at_us"], req)
+
+    def test_the_latch_starts_no_earlier_than_the_weigh_in(self):
+        """Review of 3532aa9b: the race ends at 5 s, the weigh-in is
+        requested at 9 s (its reading's own request later still), the
+        window closes at 40 s. The latch starts at the reading's request,
+        so a receipt for 6 s, before any weigh-in, is computed: no
+        weigh-in, not the latched reading."""
+        self.build()
+        server = self.server
+        server.race.end_us = 5 * srv.US
+        self.now = 9 * srv.US
+        _nonce, reading = self.fetch()
+        self.assertTrue(reading["verified"], reading)
+        acc = server.scales["E1"].accepted
+        self.assertGreater(acc.issued_at_us, 9 * srv.US)
+        server._clock(40 * srv.US)
+        with patch.object(server, "receipt", return_value=self.FINAL_RACE):
+            final = server.wkg_receipt("E1")
+            early = server.wkg_receipt("E1", now=6 * srv.US)
+            again = server.wkg_receipt("E1", now=acc.issued_at_us)
+        self.assertEqual(final["verdict"], srv.WKG_CALCULATED)
+        self.assertEqual(server.entrants["E1"].final_wkg[("decisive", 0)][0],
+                         acc.issued_at_us)
+        self.assertEqual(early["verdict"], srv.WKG_UNVERIFIED, early)
+        self.assertIsNone(early["weight_kg"])
+        self.assertNotIn("weigh_in_at_us", early)
+        self.assertEqual(again, final)
+
+    def test_a_later_request_that_times_out(self):
+        """A request that never delivers moves the latch to its time and
+        leaves the earlier unverified reading's reasons in the receipt."""
+        self.build(min_sequence=1)
+        server = self.server
+        server.race.end_us = 5 * srv.US
+        _nonce, reading = self.fetch()
+        self.assertFalse(reading["verified"], reading)
+        server._clock(30 * srv.US)
+        server.request_weigh_in("E1", server.now)
+        self.assertIsNone(server.weigh_in_receipt("E1"))
+        server._clock(40 * srv.US + 1)       # past its deadline
+        with patch.object(server, "receipt", return_value=self.FINAL_RACE):
+            claim = server.wkg_receipt("E1")
+        self.assertFalse(claim["preliminary"])
+        self.assertIn(sim.trust.E_STALE, claim["weigh_in_reasons"])
+        self.assertEqual(server.entrants["E1"].final_wkg[("decisive", 0)][0],
+                         30 * srv.US)
+
+    def test_wkg_without_a_window_is_final_with_the_race(self):
+        """With no league window no weigh-in can be requested or count,
+        so the W/kg receipt is final (unverified) with the race receipt."""
+        self.build()
+        server = self.server
+        server.race.weigh_in_window_us = None
+        server._clock(self.now)
+        server.race.end_us = server.now
+        with patch.object(server, "receipt", return_value=self.FINAL_RACE):
+            claim = server.wkg_receipt("E1")
+        self.assertFalse(claim["preliminary"])
+        self.assertEqual(claim["verdict"], srv.WKG_UNVERIFIED)
+        self.assertIn(("decisive", 0), server.entrants["E1"].final_wkg)
 
     def weigh_in_times(self):
         """(request, arrival) server times of this fixture's weigh-in, from

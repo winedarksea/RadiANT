@@ -948,7 +948,10 @@ def parse_sim_log(text: str) -> dict:
 def ramp_transmitter_view(rec: dict) -> list[dict]:
     """Per sensor of one ramp window: receiver loss beside the share of its
     slots the transmitter actually sent. Information only; no verdict reads
-    it."""
+    it. The sent share covers the transmitter's whole run, margin included
+    (`tx_sent_window_s`, from the record's `tx_seconds`), not only the
+    receivers' `seconds`: ant_sim reports end-of-run totals only, so a slot
+    skipped in the margin counts here though no receiver was listening."""
     sent: dict[int, float] = {}
     for status in (rec.get("transmitters") or {}).values():
         for dn, pct in (status.get("tx_sent_pct") or {}).items():
@@ -958,7 +961,9 @@ def ramp_transmitter_view(rec: dict) -> list[dict]:
         profiles = rec.get("profiles") or []
         row = {"device_number": dn,
                "profile": profiles[idx] if idx < len(profiles) else None,
-               "tx_sent_pct": sent.get(dn), "rx_loss_pct": {}}
+               "tx_sent_pct": sent.get(dn),
+               "tx_sent_window_s": rec.get("tx_seconds"),
+               "rx_window_s": rec.get("seconds"), "rx_loss_pct": {}}
         for rx, res in (rec.get("results") or {}).items():
             if res.get("capacity_limited"):
                 continue
@@ -1736,12 +1741,22 @@ def render_markdown(rig: Rig, summary: dict, records: list[dict]) -> str:
             for r in view:
                 rxs += [rx for rx in r["rx_loss_pct"] if rx not in rxs]
             rxs.sort(key=lambda rx: rx != summary["reference"])
+            tx_s = view[0].get("tx_sent_window_s") if view else None
+            rx_s = view[0].get("rx_window_s") if view else None
+            span = (f" ({_fmt(tx_s, '.0f')} s against the receivers' "
+                    f"{_fmt(rx_s, '.0f')} s)"
+                    if tx_s is not None and rx_s is not None else "")
             lines += [f"### {n} sensors: receiver loss % beside transmitter "
                       "sent % (information only)", "",
                       "Sent % is the transmitter's EVENT_TX count over its "
                       "expected slots: a slot it skipped is lost on every "
-                      "receiver.", "",
-                      "| sensor | profile | transmitter sent % | "
+                      "receiver. It covers the transmitter's whole run, "
+                      "startup and shutdown margin included" + span +
+                      ", not only the receivers' window: a slot skipped in "
+                      "the margin lowers it though no receiver was "
+                      "listening.", "",
+                      "| sensor | profile | transmitter sent % (whole tx "
+                      "run incl. margin) | "
                       + " | ".join(f"{rx} loss %" for rx in rxs) + " |",
                       "|---|---|---|" + "---|" * len(rxs)]
             for r in view:
@@ -2215,8 +2230,12 @@ def _window(bench: Bench, rnd: Round, phase: str, rep: int,
                   f"--device-number {numbers})")
     status, sim_warn = _finish_sims(bench, sims, seconds + margin_s)
     warnings += sim_warn
+    # `tx_seconds`: the transmitters' whole run (receiver `seconds` plus
+    # the startup/shutdown margin), the window their EVENT_TX counts
+    # (tx_sent_pct) cover.
     record = {"phase": phase, "round": rnd.name, "rep": rep,
-              "seconds": seconds, "profiles": profiles,
+              "seconds": seconds, "tx_seconds": seconds + margin_s,
+              "profiles": profiles,
               "device_numbers": numbers, "transmitters": status,
               "results": results, "warnings": warnings, "commands": commands}
     if consoles:
@@ -2298,15 +2317,22 @@ def _acquire_cycles(bench: Bench, rnd: Round, receivers: list[Device],
                     out_cycles: list, warnings: list[str],
                     jitter: dict | None = None) -> None:
     for i in range(cycles):
-        if time.monotonic() > end_by:
+        # One delay for all receivers: they open together, so the
+        # comparison stays paired while the phase moves. It is drawn
+        # before the deadline check, which must hold for the cycle's
+        # actual (jittered) start. Only delays slept are recorded: the
+        # seed reproduces the whole draw sequence, and the one drawn for
+        # a cycle never run is simply its next value.
+        delay = (jitter["rng"].uniform(0.0, jitter["max_s"])
+                 if jitter is not None else 0.0)
+        if time.monotonic() + delay > end_by:
+            after = (f" after its {delay:.2f} s start jitter"
+                     if jitter is not None else "")
             warnings.append(f"stopped after {i} cycles: the transmitter's "
-                            f"window would end inside the next one "
+                            f"window would end inside the next one{after} "
                             f"(raise cycle_overhead_s)")
             break
         if jitter is not None:
-            # One delay for all receivers: they open together, so the
-            # comparison stays paired while the phase moves.
-            delay = jitter["rng"].uniform(0.0, jitter["max_s"])
             jitter["delays_s"].append(round(delay, 4))
             time.sleep(delay)
         rows = run_targets(_targets(receivers), seconds, numbers,
