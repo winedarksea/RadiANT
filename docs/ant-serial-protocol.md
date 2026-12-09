@@ -544,6 +544,8 @@ Low two bits of byte 1 of a MESG_CHANNEL_STATUS reply.
 | `RADIANT_WIRE_STATUS_TRACKING_CHANNEL` | `0x03` | Open and tracking a master. | rev5.1 sec 9.5.7.1 + verify:sdk-ant-shim |
 | `RADIANT_WIRE_STATUS_CHANNEL_STATE_MASK` | `0x03` | The bits above; the rest of the byte carries network number and channel type. | rev5.1 sec 9.5.7.1 + verify:sdk-ant-shim |
 
+Bits 3:2 hold the network number, but only mod 4: the field is two bits wide. Networks 4-7 therefore read back as networks 0-3 (network 5 reads as 1). This is a property of the field width, shared by every 8-network device (sdk-ant, the Garmin USB-m stick and radiant), not a defect in any one of them. A host that uses networks 4-7 must keep the full network number itself.
+
 ## Radio transmit power levels
 
 Byte 1 of MESG_RADIO_TX_POWER (device-wide) and byte 1 of MESG_CHANNEL_RADIO_TX_POWER (per channel). The dBm figures are the levels a retail ANT stick exposes; what a given radio actually emits is a property of the part.
@@ -713,7 +715,7 @@ Byte [1] of MESG_RADIANT_PAIRING (0xF5). NOT ANT protocol - ours. Sub-commands r
 
 ## Capabilities reply, decoded
 
-`MESG_CAPABILITIES` (`0x54`) carries 9 bytes. This firmware on nRF52840 over USB. No capture of the nRF54L15 over UART reply is recorded.
+`MESG_CAPABILITIES` (`0x54`) carries 9 bytes. The example below is the sdk-ant / Garmin USB-m reference reply, captured from an nRF52840 over USB. Byte 0 is max channels and byte 1 is max networks, so this reference reports 8 channels and 8 networks. radiant reports 32 channels and 8 networks in the same two bytes. No capture of the nRF54L15 over UART reply is recorded.
 
 ```
 A4 09 54 08 08 00 B2 32 00 FD 8D 0F 06

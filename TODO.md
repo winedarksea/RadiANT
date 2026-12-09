@@ -1300,4 +1300,3 @@ scheduling and recovery, the nRF54L15 Matter bridge, and fitness-device apps.
   [index persistence](apps/dongle_thread/src/matter/ant/ant_bridge.cpp#L530),
   [slot allocation](apps/dongle_thread/src/matter/core/bridge_manager.cpp#L330).
 
-- Possibly increase the RadiANT network count from 3 to 8 (although no documented use cases for more than 3 exist yet)

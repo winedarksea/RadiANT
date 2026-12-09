@@ -310,8 +310,9 @@ static struct radiant_search   api_search;
 static uint8_t api_net_addr[API_NETWORKS][RADIANT_NET_ADDR_LEN];
 
 /* Which api_net_addr[] rows a host installed. An all-zero row looks like
- * a real address, and a channel tracked on one hears nothing, so assign to
- * an unset network is refused. Only the ANT+ key is accepted. */
+ * a real address and a channel tracked on one hears nothing, so the sweep
+ * never chooses an unset row while a set one exists, and an assign to an
+ * unset network is accepted with a warning (radiant_ant_channel_assign()). */
 static bool api_net_valid[API_NETWORKS];
 
 /* [enable, rf payload size, required modes, 0, 0, optional modes, 0, 0,

@@ -1308,7 +1308,8 @@ radiant_channel_err_t radiant_channel_status_get(uint8_t channel, uint8_t *out)
 
 	/* Rev 5.1 section 9.5.7.1: state in bits 1:0, network in bits 3:2,
 	 * channel type in bits 7:4. Type values already sit in the top nibble
-	 * so they're masked across, not shifted. */
+	 * so they're masked across, not shifted. The network field is two bits,
+	 * so networks 4..7 read as network mod 4 (the mask does that). */
 	status = (uint8_t)(c->type & RADIANT_CH_STATUS_TYPE_MASK);
 	status |= (uint8_t)(((uint8_t)(c->network << RADIANT_CH_STATUS_NETWORK_SHIFT)) &
 			    RADIANT_CH_STATUS_NETWORK_MASK);

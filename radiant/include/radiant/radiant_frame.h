@@ -118,7 +118,8 @@ extern "C" {
  * Two bytes, the only key-dependent thing in the frame. ANT+ network key
  * B9 A5 21 FB BD 72 C3 45 corresponds to A6 C5; the key->address function is
  * unknown outside Garmin, not needed, and not to be fitted from samples
- * (docs/ant-radio-link.md). ant_net.c holds the one-entry table; every
+ * (docs/ant-radio-link.md). radiant/src/ant_api/radiant_ant.c holds the
+ * one-entry table (api_net_addr[], radiant_ant_network_address_set()); every
  * function here takes the address as an argument rather than assuming ANT+.
  * ---------------------------------------------------------------------------
  */
