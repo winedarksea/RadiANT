@@ -965,14 +965,20 @@ ADV_BURST_MODE_DISABLE = 0x00
 # Enable byte: on. [tools (ant_features)]
 ADV_BURST_MODE_ENABLE = 0x01
 
-# RF payload size code: 8 bytes. [inferred + verify:sdk-ant-shim]
+# RF payload size code: 8 bytes. The maximum packet size the capabilities form
+# reports, and the size of every packet radiant sends on air. Rev 5.1 (local
+# copy, hash unverified) sec 9.5.2.27 p.82 and sec 9.5.7.7 p.123 define the
+# codes; p.83 allows a device with limited buffering to report a smaller
+# maximum. [inferred + verify:sdk-ant-shim]
 ADV_BURST_MODES_SIZE_8_BYTES = 0x01
 
-# RF payload size code: 16 bytes. [inferred + verify:sdk-ant-shim]
+# RF payload size code: 16 bytes. Accepted by config set and fragmented into
+# 8-byte packets on air; not advertised. [inferred + verify:sdk-ant-shim]
 ADV_BURST_MODES_SIZE_16_BYTES = 0x02
 
-# RF payload size code: 24 bytes. What the stub advertises and what
-# ant_features.py configures. [stub, tools]
+# RF payload size code: 24 bytes. Accepted by config set (ant_features.py
+# configures it) and fragmented into 8-byte packets on air; not advertised.
+# [stub, tools]
 ADV_BURST_MODES_SIZE_24_BYTES = 0x03
 
 # Optional-modes bit: frequency hopping. [stub, tools]
@@ -1243,7 +1249,10 @@ CAPABILITIES_FS_ANTFS_ENABLED = 0x40
 # FIT1 support. [rev5.1 sec 9.5.7.4 + verify:sdk-ant-shim]
 CAPABILITIES_FIT1_ENABLED = 0x80
 
-# MESG_CONFIG_ADV_BURST (0x78) and 24-byte burst packets. [stub, tools]
+# MESG_CONFIG_ADV_BURST (0x78). The capabilities form of 0x78 reports 8 bytes
+# as the maximum packet size, and packets on air are 8 bytes. Larger configured
+# blocks (16/24) are accepted and fragmented. Rev 5.1 (local copy, hash
+# unverified) sec 9.5.7.7 and p.83. [stub, tools]
 CAPABILITIES_ADVANCED_BURST_ENABLED = 0x01
 
 # MESG_EVENT_BUFFERING_CONFIG (0x74). The one bit this firmware honestly
@@ -2429,7 +2438,7 @@ CAPABILITY_BYTES = {
     5: ('max_sensrcore_channels', (
     )),
     6: ('advanced_options_3', (
-        (0x01, 'CAPABILITIES_ADVANCED_BURST_ENABLED', 'MESG_CONFIG_ADV_BURST (0x78) and 24-byte burst packets.'),
+        (0x01, 'CAPABILITIES_ADVANCED_BURST_ENABLED', 'MESG_CONFIG_ADV_BURST (0x78). The capabilities form of 0x78 reports 8 bytes as the maximum packet size, and packets on air are 8 bytes. Larger configured blocks (16/24) are accepted and fragmented. Rev 5.1 (local copy, hash unverified) sec 9.5.7.7 and p.83.'),
         (0x02, 'CAPABILITIES_EVENT_BUFFERING_ENABLED', 'MESG_EVENT_BUFFERING_CONFIG (0x74). The one bit this firmware honestly reports as zero, because sdk-ant has no API for it.'),
         (0x04, 'CAPABILITIES_EVENT_FILTERING_ENABLED', 'MESG_EVENT_FILTER_CONFIG (0x79). RadiANT honours it.'),
         (0x08, 'CAPABILITIES_HIGH_DUTY_SEARCH_ENABLED', 'MESG_HIGH_DUTY_SEARCH_MODE (0x77). Advertised and not bridged, on purpose - see the README.'),
