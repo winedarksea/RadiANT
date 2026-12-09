@@ -185,7 +185,9 @@ Checks and decisions left over from work that has otherwise landed.
   Regression: fault-inject the list write on one removal, reboot, and check
   that no slot is reserved and the endpoint comes back unclaimed (or that a
   later removal rewrote the list).
-  DONE, fixed in 5e72f664 (option b: keep the record).
+  DONE, fixed in 5e72f664 differently from the fix proposed above: on a failed
+  list write the record is kept and the index stays out of `sStored`, because
+  re-listing it would let a new device inherit the old list position.
 - [ ] **Kept-record corner cases after a failed Matter list write** (review
   2026-12-09, after 5e72f664). Both need the list write to keep failing for
   the rest of the boot. (1) A new device that reuses the slot restores at the
