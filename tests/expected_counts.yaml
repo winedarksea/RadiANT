@@ -500,7 +500,8 @@ min_scenarios: 58
 # 2026-12-09 (bluefin bl6f, wip/ble-6b): 20161 (+39: ble_source 16, binding 2 x 11 unit scenarios, binding_store 1).
 # merged over review fixes (20124) + 3 ble_decode (bluefin blfa 20127): 20127 + 39 = 20166 expected.
 # 2026-12-09 (wip/ble-6b review 1): 20169, +3 radiant.ble_source.
-min_testcases: 20169
+# 2026-12-09 (wip/ble-6b review 2): 20171, +2 radiant.ble_source.
+min_testcases: 20171
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1216,4 +1217,5 @@ min_cases.radiant.api.multi_addr: 177
 # clamps; per-peer state and reconnect; derived uuid across a reboot; BLE beside ANT rows; slots,
 # forget, refusals: 15) and the zbus sink (transport per sample: 1).
 # 2026-12-09 (bluefin, wip/ble-6b review 1): 19, +3 - a refused attach leaks no row, a reused slot releases the old row, forget by identity spares a slot reuser.
-min_cases.radiant.ble_source: 19
+# 2026-12-09 (wip/ble-6b review 2): 21, +2 - a full table attach evicts before it restores; no row gives the slot back.
+min_cases.radiant.ble_source: 21
