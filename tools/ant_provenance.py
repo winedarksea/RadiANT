@@ -178,6 +178,29 @@ def label(name: str) -> bytes:
 
 LABELS = {name: label(name) for name in LABEL_TEXTS}
 
+# 12.1.3 suites (ADR 0030). Certificate byte 0 names the suite; suite 1 is
+# P-256 and the only production suite. 0xF0..0xFE are experimental: a
+# production verifier rejects them, only test images and test tools use
+# them. 0x00 is the request selector "the device's own suite" and never a
+# certificate's; 0x02..0xEF and 0xFF are reserved.
+SUITE_DEFAULT = 0x00
+SUITE_P256 = 0x01
+SUITE_EXPERIMENTAL = range(0xF0, 0xFF)
+PRODUCTION_SUITES = frozenset({SUITE_P256})
+LABEL_SUITE_OFFSET = 31        # byte 31 of a signing label is the suite
+
+
+def suite_label(name: str, suite: int) -> bytes:
+    """The label a signer of `suite` uses (12.1.2): byte 31 carries the
+    suite id, except for suite 1, whose labels are the table's bytes. The
+    KDF label is not a signing label and never carries one."""
+    base = LABELS[name]
+    if suite in (SUITE_DEFAULT, SUITE_P256) or name == "label_kdf":
+        return base
+    if not 0 < suite < 0xFF:
+        raise MalformedError("suite 0x%02X is reserved" % suite)
+    return base[:LABEL_SUITE_OFFSET] + bytes([suite])
+
 # 12.1.4 enumerations.
 ASSURANCE_MAX = 3
 PROFILE_BITS = {0: 0x0B, 1: 0x11, 2: 0x77}  # bit -> device type
@@ -487,9 +510,15 @@ class Certificate:
 
     def __post_init__(self):
         what = "batch certificate" if self.batch else "certificate"
-        if _uint(self.version, 8, "version") != 1:
-            raise MalformedError("%s version %d; only 1 is defined"
-                                 % (what, self.version))
+        # Byte 0 is the suite (12.1.3; it was "version"): this codec is
+        # the production one, suite 1 only.
+        if _uint(self.version, 8, "suite") != SUITE_P256:
+            if self.version in SUITE_EXPERIMENTAL:
+                raise MalformedError("%s suite 0x%02X is experimental; a "
+                                     "production verifier never accepts it"
+                                     % (what, self.version))
+            raise MalformedError("%s suite 0x%02X; only suite 1 (P-256) is "
+                                 "defined" % (what, self.version))
         if _uint(self.assurance, 8, "assurance level") > ASSURANCE_MAX:
             raise MalformedError("assurance level %d is reserved (4..255)"
                                  % self.assurance)
@@ -1618,26 +1647,41 @@ def join_request(frames) -> tuple:
                                                  for i in range(first.count))
 
 
-def get_cert_payload() -> bytes:
-    return bytes(5)
+def _selector(sel: int, suites, what: str) -> int:
+    """A request's suite selector (12.3.3): 0, or a suite the device holds.
+    Anything else is malformed (NOT_SUPPORTED detail 1), which is also what
+    a device without selectors answers for the then-reserved byte."""
+    if sel != SUITE_DEFAULT and sel not in suites:
+        raise MalformedError("%s suite selector 0x%02X names a suite this "
+                             "device does not hold" % (what, sel))
+    return sel
 
 
-def decode_get_cert_payload(payload) -> None:
+def get_cert_payload(suite: int = SUITE_DEFAULT) -> bytes:
+    """[0] the suite selector (0 = the device's own), [1..4] reserved."""
+    return bytes([_uint(suite, 8, "suite selector")]) + bytes(4)
+
+
+def decode_get_cert_payload(payload, suites=PRODUCTION_SUITES) -> int:
+    """The selector. `suites` are the ones the device holds."""
     payload = _exact(payload, 5, "GET_CERT payload")
-    if any(payload):
-        raise MalformedError("GET_CERT's five payload bytes are reserved")
+    if any(payload[1:]):
+        raise MalformedError("GET_CERT payload bytes 1..4 are reserved")
+    return _selector(payload[0], suites, "GET_CERT")
 
 
-def get_statement_payload(nonce: bytes) -> bytes:
-    """4 reserved bytes, then the 16-byte nonce (the last frame carries 40
-    nonce bits)."""
-    return bytes(4) + _exact(nonce, NONCE_LEN, "nonce")
+def get_statement_payload(nonce: bytes, suite: int = SUITE_DEFAULT) -> bytes:
+    """The suite selector, 3 reserved bytes, then the 16-byte nonce (the
+    last frame carries 40 nonce bits)."""
+    return bytes([_uint(suite, 8, "suite selector")]) + bytes(3) + \
+        _exact(nonce, NONCE_LEN, "nonce")
 
 
-def decode_get_statement_payload(payload) -> bytes:
+def decode_get_statement_payload(payload, suites=PRODUCTION_SUITES) -> bytes:
     payload = _exact(payload, 20, "GET_STATEMENT payload")
-    if any(payload[:4]):
-        raise MalformedError("GET_STATEMENT payload bytes 0..3 are reserved")
+    if any(payload[1:4]):
+        raise MalformedError("GET_STATEMENT payload bytes 1..3 are reserved")
+    _selector(payload[0], suites, "GET_STATEMENT")
     return payload[4:]
 
 

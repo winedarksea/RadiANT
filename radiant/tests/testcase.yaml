@@ -225,6 +225,27 @@ tests:
       - CONFIG_RADIANT_SEC_PROVENANCE_PSA=n
       - CONFIG_RADIANT_SEC_PROVENANCE_BOOT_INIT=n
 
+  # The same with large-object carriage compiled in (12.3.16, ADR 0030;
+  # CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ, default n and never in a release
+  # image). test_prov_lobj.c (an 8 KB object repaired through injected
+  # segment loss, the GET_SEGMENTS refusals, cap and hold) exists only here;
+  # every other provenance case must pass unchanged beside it.
+  radiant.unit.provenance_lobj:
+    timeout: 300
+    tags:
+      - radiant
+      - radiant_sec
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_RADIANT_SEC=y
+      - CONFIG_RADIANT_SEC_PROVENANCE=y
+      - CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ=y
+      - CONFIG_RADIANT_SEC_PROVENANCE_PSA=n
+      - CONFIG_RADIANT_SEC_PROVENANCE_BOOT_INIT=n
+
   # Provenance through mbedTLS's PSA Crypto (TF-PSA-Crypto) on native_sim:
   # the real P-256, SHA-256 and HKDF behind the seam. No other test config in
   # this repository enables PSA; the provider settings live in

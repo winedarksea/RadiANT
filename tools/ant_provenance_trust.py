@@ -276,8 +276,33 @@ def _canonical_id(text: str, what: str, hi: int) -> int:
     return int(text)
 
 
-def _point(data: bytes, what: str) -> bytes:
-    """A validated compressed key (12, every public key validated)."""
+# Registry `alg` names (12.1.3 suites, ADR 0030). A production verifier
+# accepts only "p256" (suite 1); an entry without `alg` is "p256". A test
+# registry read by a test verifier may name an experimental suite, which
+# production never accepts.
+ALG_P256 = "p256"
+PRODUCTION_ALGS = frozenset({ALG_P256})
+
+
+def _alg(obj, what, allowed=PRODUCTION_ALGS) -> str:
+    """A root's or batch's optional `alg`: "p256" when absent."""
+    if "alg" not in obj:
+        return ALG_P256
+    alg = _str(obj, "alg", what, nonempty=True)
+    if alg not in allowed:
+        raise TrustConfigError("%s: alg %r is not accepted here (a production "
+                               "verifier accepts %r only; experimental suites "
+                               "belong in a test registry, ADR 0030)"
+                               % (what, alg, ALG_P256))
+    return alg
+
+
+def _point(data: bytes, what: str, alg: str = ALG_P256) -> bytes:
+    """A validated public key of suite `alg` (12, every public key
+    validated). Suite 1 keys are compressed SEC 1 points."""
+    if alg != ALG_P256:
+        raise TrustConfigError("%s: no public-key check for alg %r in this "
+                               "verifier" % (what, alg))
     try:
         pv._compressed_key(data, what)
     except pv.MalformedError as exc:
@@ -565,9 +590,9 @@ REGISTRY_KEYS = ("schema", "manufacturer_id", "manufacturer",
                  "development_only", "roots", "batches", "revocations")
 REGISTRY_OPTIONAL = ("note",)
 REGISTRY_ROOT_KEYS = ("key", "key_id", "not_before", "not_after")
-REGISTRY_ROOT_OPTIONAL = ("rollover", "note")
+REGISTRY_ROOT_OPTIONAL = ("alg", "rollover", "note")
 REGISTRY_BATCH_KEYS = ("cert",)
-REGISTRY_BATCH_OPTIONAL = ("note",)
+REGISTRY_BATCH_OPTIONAL = ("alg", "note")
 REGISTRY_LIST_KEYS = ("list",)
 REGISTRY_LIST_OPTIONAL = ("note",)
 REGISTRY_FILE = re.compile(r"([0-9]{5})-[a-z0-9][a-z0-9-]*\.json")
@@ -582,6 +607,7 @@ class RegistryRoot:
     not_after: int
     rollover: bytes = b""        # the handover signed by the predecessor
     note: str = ""
+    alg: str = ALG_P256          # 12.1.3 suite (registry `alg`)
 
     @property
     def key_id(self) -> bytes:
@@ -622,7 +648,8 @@ def parse_registry_entry(obj, path="<registry>") -> RegistryEntry:
     for i, r in enumerate(obj["roots"]):
         w = "%s root %d" % (what, i)
         _keys(r, w, REGISTRY_ROOT_KEYS, REGISTRY_ROOT_OPTIONAL)
-        key = _point(_hex(r, "key", w, pv.COMPRESSED_LEN), w + " key")
+        alg = _alg(r, w)
+        key = _point(_hex(r, "key", w, pv.COMPRESSED_LEN), w + " key", alg)
         if _hex(r, "key_id", w, 8) != pv.key_id(key):
             raise TrustConfigError("%s: key_id is not SHA-256(key)[0..7]" % w)
         nb, na = _int(r, "not_before", w), _int(r, "not_after", w)
@@ -632,11 +659,13 @@ def parse_registry_entry(obj, path="<registry>") -> RegistryEntry:
         rollover = _hex(r, "rollover", w, pv.ROLLOVER_LEN) \
             if "rollover" in r else b""
         roots.append(RegistryRoot(mfr, key, nb, na, rollover,
-                                  _str(r, "note", w) if "note" in r else ""))
+                                  _str(r, "note", w) if "note" in r else "",
+                                  alg))
     batches = []
     for i, b in enumerate(obj["batches"]):
         w = "%s batch %d" % (what, i)
         _keys(b, w, REGISTRY_BATCH_KEYS, REGISTRY_BATCH_OPTIONAL)
+        _alg(b, w)
         try:
             batches.append(pv.Certificate.decode(
                 _hex(b, "cert", w, pv.CERT_LEN), batch=True))

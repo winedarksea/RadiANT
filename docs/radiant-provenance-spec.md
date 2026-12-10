@@ -145,6 +145,12 @@ object kinds can share a signing input.
 | `label_rekey` | `RadiANT pv1 rekey endorsement` | **reserved**: re-key endorsement, KMU phase (12.1.12) |
 | `label_rollover` | `RadiANT pv1 root rollover` | root rollover (12.1.12) |
 
+- **Each suite signs under its own labels (12.1.3, ADR 0030).** A signer of
+  suite `S` other than 1 uses the label above with byte 31 set to `S`. No
+  label text is longer than 30 bytes, so byte 31 is `0x00` in suite 1 and
+  suite 1's labels are exactly the table's. A signature therefore never
+  verifies under another suite. `label_kdf` derives and does not sign: it
+  never carries a suite.
 - **A negative object fails closed.** A verifier that knows only the positive
   labels cannot verify a negative statement or close, because the label is
   inside the signed bytes.
@@ -163,7 +169,7 @@ issuer's signature over `label_cert || cert[0..55]`.
 
 | Offset | Size | Field | Rule |
 |---|---|---|---|
-| 0 | 1 | version | `0x01` (beta: structure versions stay at 1) |
+| 0 | 1 | suite | `0x01`, P-256 (below; the byte was "version" and its value is unchanged) |
 | 1 | 1 | assurance level | 12.1.4 table; must not exceed the batch's maximum |
 | 2 | 8 | issuer key id | `key_id` of the batch key that signed it |
 | 10 | 2 | manufacturer id | ANT manufacturer id; `255` = development |
@@ -191,6 +197,32 @@ signed by a root key, with these meanings:
 | equipment type | `0` = any; otherwise every device certificate under it must carry this type |
 | device public key | the batch public key |
 
+**Suites (ADR 0030).** Byte 0 names the certificate's signature suite. A
+suite fixes the device key's sizes, the signature's size and the signing
+labels (12.1.2). The suite of a device certificate is the suite of every
+object that device signs.
+
+| Suite | Meaning |
+|---|---|
+| `0x01` | P-256: compressed SEC 1 key (33 B), ECDSA with SHA-256, raw `r \|\| s` (64 B). Every object in this section as written |
+| `0x02`–`0xEF` | Reserved for future production suites |
+| `0xF0`–`0xFE` | Experimental. A production verifier always rejects them; only test images and test tools use them |
+| `0x00`, `0xFF` | Reserved (`0x00` is the request selector "the device's own suite", 12.3.3, never a certificate's) |
+
+- **This section specifies suite 1 only.** A later suite is added by a
+  later revision as a table entry: its key and signature sizes, which change
+  the certificate length (`23 + key + signature`) and the signature's length
+  in each object, and nothing else. Session keys (12.1.7, ECDH and HKDF on
+  P-256) are not suite-dependent.
+- **A verifier accepts a set of suites; devices never need each other's.**
+  The device never verifies a signature, so boards of different suites can
+  serve side by side under one registry (registry `alg`,
+  [provenance-registry.md](provenance-registry.md)).
+- **Batch and root keys sign in the device certificate's suite.** A chain
+  never mixes suites.
+- No suite 1 object is larger than 190 bytes, so suite 1 never uses the
+  large-object carriage (12.3.16).
+
 **Chain rules (a verifier shall apply every one; any failure rejects the
 chain):**
 
@@ -203,7 +235,8 @@ chain):**
    under `label_cert`; its manufacturer id equals the batch's; its assurance
    level is at most the batch's maximum; its permitted-profile set is a subset
    of the batch's; model and equipment type match where the batch names them.
-4. Every reserved value (12.1.13) is rejected: a version other than 1, an
+4. Every reserved value (12.1.13) is rejected: a suite the verifier does not
+   accept (a production verifier accepts suite 1 only), an
    assurance level above 3, a permitted-profile bit that is not defined, an
    equipment type that is not defined.
 5. No revocation in force names the device key fingerprint, the device or
@@ -1308,6 +1341,10 @@ defines it. Each costs nothing now and needs no version change later.
 | `label_rekey` | any signature | KMU phase |
 | `label_rollover` on anything but a rollover object | any signature | (registry use only) |
 | statement subtype `0x03` | `TBS` (and the carriage's object header) | a later close with trace digest |
+| certificate suite `0x02`..`0xEF`, `0x00`, `0xFF` | certificate byte 0 | a later revision (a production suite) |
+| certificate suite `0xF0`..`0xFE` | certificate byte 0 | never in production: experimental (12.1.3) |
+| a suite selector naming a suite the device does not hold | GET_CERT, GET_STATEMENT byte 0 | (the device answers NOT_SUPPORTED, detail 1) |
+| request op 6 GET_SEGMENTS and response subtype bit 7 | request frame, object header | large-object carriage (12.3.16), only for an object over 190 B |
 | session control sub-op 3 | control frame | a later revision (authenticated admission) |
 | any request op not in 12.3.3 | request frame | a later revision |
 | every field marked reserved, every enum value marked reserved | anywhere | |
@@ -2362,9 +2399,12 @@ context hash preimage).
   verifier to device (`RADIANT_SEC_COMPAT_SUBTYPE_PROV_V2D`).
 - **Weight Scale (`0x77`) carries only `0xF6`** (12.3.15). Heart rate's
   7-bit page number cannot carry either page (11.8).
-- **No bursts.** Requests are acknowledged frames; objects are broadcast
-  frames. Neither FE-C application handles inbound bursts, and a burst fails
-  whole.
+- **No bursts on the serving channel.** Requests are acknowledged frames;
+  objects are broadcast frames. Neither FE-C application handles inbound
+  bursts, and a burst fails whole. Every suite 1 object uses these pages
+  only. An object over 190 bytes (only an experimental suite has one today)
+  is announced here and sent by the large-object carriage, on a channel of
+  its own (12.3.16).
 - A vendor's private use of `0xF5`/`0xF6` on these types is unknowable. A
   collision fails closed: a foreign page does not verify.
 
@@ -2389,13 +2429,20 @@ context hash preimage).
 | Op | Name | Frames | Payload, concatenated in index order |
 |---|---|---|---|
 | 0 | reserved | | answered NOT_SUPPORTED (detail 0) |
-| 1 | GET_CERT | 1 | 5 reserved bytes. Also the probe (12.3.13) |
-| 2 | GET_STATEMENT | 4 | 4 reserved bytes, then the nonce (16 B), so the last frame carries 40 nonce bits |
+| 1 | GET_CERT | 1 | `[0]` suite selector, then 4 reserved bytes. Also the probe (12.3.13) |
+| 2 | GET_STATEMENT | 4 | `[0]` suite selector, 3 reserved bytes, then the nonce (16 B), so the last frame carries 40 nonce bits |
 | 3 | RESEND | 1 | `[0]` kind (bits 7..6), transfer toggle (bit 5), slot (bit 4: closes, and kind 1 with H = 1; else 0), H held opening statement (bit 3, kind 1 only), reserved (bits 2..0); `[1..4]` missing-frame mask `u32`, bit `i` = frame `i` missing |
 | 4 | OPEN_SESSION | 16 | verifier key `X || Y` (64 B), T byte (T code in bits 1..0, bits 7..2 reserved), context hash (15 B): exactly 80 bytes; the last frame carries context-hash bytes 10..14 (40 unpredictable bits, 12.1.6) |
 | 5 | SESSION_CTL | 1 | `[0]` slot (bit 7), sub-op (bits 6..5), T code (bits 4..3), counter low 3 (bits 2..0); `[1..4]` the tag's first four bytes (12.3.7) |
-| 6..15 | reserved | | answered NOT_SUPPORTED (detail 0), no other effect |
+| 6 | GET_SEGMENTS | 1 | large-object carriage only (12.3.16): `[0]` kind (bits 7..6), transfer toggle (bit 5), reserved (bits 4..0); `[1]` first segment `f`; `[2..4]` segment mask, 24 bits LE, bit `i` = segment `f + i` wanted. A device without large-object carriage answers NOT_SUPPORTED (detail 0) |
+| 7..15 | reserved | | answered NOT_SUPPORTED (detail 0), no other effect |
 
+- **The suite selector (ADR 0030).** `0` asks for the device's own suite;
+  any other value names a suite. A device answers a suite it does not hold
+  with NOT_SUPPORTED, detail 1, and nothing else; that is also what a device
+  built before selectors answers, since the byte was reserved. A
+  production device holds suite 1 only, so it serves selectors `0` and
+  `0x01`. A verifier sends `0` unless it means a specific suite.
 - **Reserved bits and bytes are checked.** A request with a non-zero reserved
   bit or byte is answered NOT_SUPPORTED (detail 1) and has no other effect.
 - **RESEND works the same for certificates, statements and closes.** It names
@@ -3035,6 +3082,64 @@ The relay sends page 58 as an acknowledged frame once per observed wake
 when page 1 advertises user profile exchange. Its `0xFFFF` profile ID and
 display capability bit 7 request weight-only operation.
 
+#### 12.3.16 Large-object carriage (ADR 0030)
+
+**Reserved now, built behind `CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ`
+(default n), and used only for an object over 190 bytes. No suite 1 object
+is one, so a suite 1 device and verifier never use this subsection.** It
+exists so a suite whose signatures run to kilobytes (a post-quantum
+candidate, 2.4 to 17 KB) can be carried without changing anything above.
+
+- **Segments.** An object of length `L` (`u16`, at most 16 384) is split
+  into `n = ceil(L / 256)` segments of 256 bytes, the last one shorter.
+  Segment `i` holds object bytes `256 i` up to `256 i + 255`. A lost
+  segment costs only itself.
+- **The descriptor, on the serving channel.** When the object a request
+  starts is over 190 bytes, the device sends instead, as that request's
+  object (12.3.5, same kind and toggle), a **descriptor** whose header
+  subtype has **bit 7 set** (the object's own subtype in bits 6..0). Its
+  12 bytes: object length `u16`, segment count `u8`, transfer RF channel
+  `u8` (2400 + n MHz), channel period `u16` (1/32768 s), the transfer
+  channel ID (`devnum u16 || devtype u8 || txtype u8`), and two reserved
+  bytes. A verifier that does not know bit 7 rejects the descriptor as a
+  reserved subtype, so it fails closed.
+- **The transfer channel.** After sending the descriptor's first pass, the
+  device opens a master channel with the descriptor's parameters and sends
+  each segment as one outbound burst. Every RF channel, period and channel
+  ID value is a Kconfig default the descriptor carries (provisional, 12.5):
+  the transfer channel shall not use the serving channel's RF channel
+  (ANT+ is 2457 MHz) and shall not reuse its channel ID. The device closes
+  the channel when every segment has been sent and no GET_SEGMENTS has
+  arrived for the hold (12.3.6), or at the hold's cap.
+- **A segment burst.** Packet 0: `[0]` kind (bits 7..6), transfer toggle
+  (bit 5), reserved (bits 4..0); `[1]` segment index; `[2..3]` object
+  length `u16`; `[4..5]` this segment's length `u16`; `[6..7]` reserved.
+  Then the segment bytes, eight per packet, the last packet padded with
+  `0x00`. A burst that arrives short or with a header that disagrees with
+  the descriptor is discarded whole and requested again.
+- **Repair.** The relay sends GET_SEGMENTS (op 6, 12.3.3) as an
+  acknowledged frame on the serving channel naming the segments it lacks.
+  The device sends those segments again, in index order, on the transfer
+  channel. A GET_SEGMENTS is like a RESEND: never BUSY, never a
+  pre-emption, and an exact repeat is ignored. It has its own cap per
+  object (`CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ_REQ_MAX`, 16,
+  provisional), since one object has up to 64 segments; past it the device
+  answers RATE_LIMITED, detail 255. Kind 2, a reserved bit, an empty mask
+  or one naming no segment of the object is malformed (NOT_SUPPORTED,
+  detail 1); a kind and toggle naming no held object gets detail 2.
+- **What is signed does not change.** The verifier reassembles the object
+  and checks it exactly as if it had arrived in frames. Segments,
+  descriptors and bursts are carriage, outside every signature and MAC.
+- **Airtime.** Unlike every other provenance page, a burst adds air rather
+  than taking an existing slot. A transfer is short-lived and on its own RF
+  channel; the room-scale cost of several trainers transferring at once is
+  measured in the ADR 0030 bench before any production suite uses it.
+- **Bluetooth LE (12.7).** The same segments travel in the existing GATT
+  envelope, one segment per object transfer: a notification of kind `5`
+  carries `[0]` object kind, `[1]` segment index, `[2..3]` object length
+  `u16`, then the segment. The central requests segments with request
+  opcode `6` and the GET_SEGMENTS payload.
+
 ### 12.4 Reference host interfaces
 
 Nothing on the air depends on this section. It pins what the reference relay,
@@ -3360,6 +3465,7 @@ lists which bench run settles each decision.
 | hold time | 30 s after the last frame | Kconfig |
 | rate limits | 12.3.10 | Kconfig |
 | "no provenance" probe count | 6, 2 s apart | policy |
+| large-object transfer channel (12.3.16): RF channel, period, channel ID | set by phase 2 of ADR 0030, never 2457 MHz; carried in each descriptor | Kconfig |
 
 ### 12.6 What this section does not prove
 
@@ -3488,7 +3594,9 @@ acts as the untrusted relay and forwards objects to the verifier.
 Certificates, statements and signed closes use the encodings and signature
 domains in 12.1. Session keys, the MAC inputs, the time echo and the close
 latch follow the same rules. The BLE checkpoint carries the complete tick,
-accumulator and epoch, and the first eight bytes of the CMAC. The verifier
+accumulator and epoch, and the first eight bytes of the CMAC. An object
+over 190 bytes (an experimental suite's) uses the segment form of 12.3.16;
+suite 1 never does. The verifier
 has one candidate for each complete field. ATT MTU limits segment the
 transfer independently of the ANT slot schedule and recovery bitmask.
 

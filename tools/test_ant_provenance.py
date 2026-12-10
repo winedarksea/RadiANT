@@ -719,6 +719,59 @@ class TestSessionPages(unittest.TestCase):
 # ── Request frames ──────────────────────────────────────────────────────────
 
 
+class TestSuites(unittest.TestCase):
+    """ADR 0030: the suite byte, the per-suite labels and the selector."""
+
+    def test_suite_1_labels_are_the_table_and_others_carry_byte_31(self):
+        for name in pv.LABEL_TEXTS:
+            with self.subTest(label=name):
+                self.assertEqual(pv.LABELS[name][31], 0)
+                self.assertEqual(pv.suite_label(name, pv.SUITE_P256),
+                                 pv.LABELS[name])
+                self.assertEqual(pv.suite_label(name, pv.SUITE_DEFAULT),
+                                 pv.LABELS[name])
+                other = pv.suite_label(name, 0xF0)
+                if name == "label_kdf":
+                    self.assertEqual(other, pv.LABELS[name])
+                else:
+                    self.assertEqual(other[:31], pv.LABELS[name][:31])
+                    self.assertEqual(other[31], 0xF0)
+
+    def test_certificate_suite_byte(self):
+        raw = bytearray(CERT.encode())
+        self.assertEqual(raw[0], pv.SUITE_P256)
+        for suite in (0x00, 0x02, 0xEF, 0xF0, 0xFE, 0xFF):
+            raw[0] = suite
+            with self.subTest(suite=suite), \
+                    self.assertRaises(pv.MalformedError) as cm:
+                pv.Certificate.decode(bytes(raw))
+            if suite in pv.SUITE_EXPERIMENTAL:
+                self.assertIn("experimental", str(cm.exception))
+
+    def test_selectors(self):
+        self.assertEqual(pv.get_cert_payload(), bytes(5))
+        self.assertEqual(pv.get_statement_payload(NONCE), bytes(4) + NONCE)
+        for sel in (pv.SUITE_DEFAULT, pv.SUITE_P256):
+            self.assertEqual(pv.decode_get_cert_payload(
+                pv.get_cert_payload(sel)), sel)
+            self.assertEqual(pv.decode_get_statement_payload(
+                pv.get_statement_payload(NONCE, sel)), NONCE)
+        for sel in (0x02, 0xF0, 0xFF):
+            with self.subTest(sel=sel):
+                with self.assertRaises(pv.MalformedError):
+                    pv.decode_get_cert_payload(pv.get_cert_payload(sel))
+                with self.assertRaises(pv.MalformedError):
+                    pv.decode_get_statement_payload(
+                        pv.get_statement_payload(NONCE, sel))
+                # A device holding that suite serves it.
+                self.assertEqual(pv.decode_get_cert_payload(
+                    pv.get_cert_payload(sel), suites={sel}), sel)
+        with self.assertRaises(pv.MalformedError):
+            pv.decode_get_cert_payload(bytes([0, 0, 0, 0, 1]))
+        with self.assertRaises(pv.MalformedError):
+            pv.decode_get_statement_payload(bytes([0, 0, 1, 0]) + NONCE)
+
+
 class TestRequests(unittest.TestCase):
     def test_frame_layout(self):
         (frame,) = pv.split_request(pv.OP_GET_CERT, 5, pv.get_cert_payload())
@@ -792,8 +845,12 @@ class TestRequests(unittest.TestCase):
     def test_reserved_payload_bits(self):
         with self.assertRaises(MalformedError):
             pv.decode_get_cert_payload(bytes([0, 0, 0, 0, 1]))
-        with self.assertRaises(MalformedError):
-            pv.decode_get_statement_payload(bytes([1]) + bytes(19))
+        # Byte 0 is the suite selector (ADR 0030): 1 is served, 2 is not.
+        self.assertEqual(pv.decode_get_statement_payload(
+            bytes([1]) + bytes(19)), bytes(16))
+        for raw in (bytes([2]) + bytes(19), bytes([0, 0, 0, 1]) + bytes(16)):
+            with self.assertRaises(MalformedError):
+                pv.decode_get_statement_payload(raw)
         for bit in range(3):
             raw = pv.Resend(1, 0, 0, 1).payload()
             raw = bytes([raw[0] | (1 << bit)]) + raw[1:]

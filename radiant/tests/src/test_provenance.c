@@ -720,7 +720,13 @@ ZTEST(provenance, test_a_late_repeat_of_the_final_frame_creates_nothing)
 
 ZTEST(provenance, test_an_unknown_op_gets_not_supported_and_nothing_else)
 {
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+	/* Op 6 is GET_SEGMENTS there (test_prov_lobj.c). */
+	static const uint8_t ops[] = { 0u, 7u, 9u, 15u };
+#else
+	/* Op 6 (GET_SEGMENTS, 12.3.16) is unknown without large objects. */
 	static const uint8_t ops[] = { 0u, 6u, 7u, 9u, 15u };
+#endif
 	uint32_t ctr = radiant_sec_prov_statement_counter();
 	uint32_t calls = fake_prov_crypto_calls();
 	uint8_t f[8];
@@ -2768,6 +2774,83 @@ ZTEST(provenance, test_labels_are_the_section_12_1_2_text_zero_padded)
 	memcpy(want, "RadiANT pv1 negative close", 26u);
 	radiant_sec_prov_label(RADIANT_SEC_PROV_LABEL_CLOSE_NEG, l);
 	zassert_mem_equal(l, want, 32u);
+}
+
+/* ── Suites (12.1.2, 12.1.3, 12.3.3; ADR 0030) ───────────────────────── */
+
+ZTEST(provenance, test_suite_labels_carry_the_suite_in_byte_31_except_suite_1)
+{
+	uint8_t s1[32];
+	uint8_t l[32];
+
+	for (uint32_t w = 0u; w < RADIANT_SEC_PROV_LABEL_COUNT; w++) {
+		radiant_sec_prov_label((enum radiant_sec_prov_label)w, s1);
+		zassert_equal(s1[31], 0u, "label %u uses byte 31", w);
+		radiant_sec_prov_label_suite((enum radiant_sec_prov_label)w, 0x01u, l);
+		zassert_mem_equal(l, s1, 32u, "suite 1 label %u changed", w);
+		radiant_sec_prov_label_suite((enum radiant_sec_prov_label)w, 0x00u, l);
+		zassert_mem_equal(l, s1, 32u, "selector-0 label %u changed", w);
+		radiant_sec_prov_label_suite((enum radiant_sec_prov_label)w, 0xF0u, l);
+		if (w == RADIANT_SEC_PROV_LABEL_KDF) {
+			zassert_mem_equal(l, s1, 32u, "the KDF label took a suite");
+		} else {
+			zassert_mem_equal(l, s1, 31u);
+			zassert_equal(l[31], 0xF0u);
+		}
+	}
+	zassert_equal(radiant_sec_prov_device_suite()->id, RADIANT_SEC_PROV_SUITE_P256);
+	zassert_equal(radiant_sec_prov_device_suite()->sig_bytes, 64u);
+	zassert_equal(radiant_sec_prov_device_suite()->pub_bytes, 33u);
+	zassert_equal(RADIANT_SEC_PROV_CERT_BYTES, 120u);
+	zassert_equal(RADIANT_SEC_PROV_CERT_SIGNED, 56u);
+	zassert_equal(RADIANT_SEC_PROV_OBJ_PLAIN_BYTES, 118u);
+	zassert_equal(RADIANT_SEC_PROV_OBJ_OPEN_BYTES, 152u);
+	zassert_equal(RADIANT_SEC_PROV_OBJ_CLOSE_BYTES, 127u);
+}
+
+ZTEST(provenance, test_get_cert_selector_0_and_1_serve_suite_1_others_are_malformed)
+{
+	static const uint8_t sel_refused[] = { 0x02u, 0x7Fu, 0xEFu, 0xF0u, 0xFEu, 0xFFu };
+	uint8_t pl[5] = {0};
+	uint8_t f[8];
+	struct pt_obj o;
+	uint32_t n;
+
+	pl[0] = 0x01u;
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 1u, pl);
+	zassert_true(pt_send(f));
+	n = drain_all();
+	zassert_equal(n, 21u);
+	pt_obj_init(&o, RADIANT_SEC_PROV_KIND_CERT);
+	for (uint32_t i = 0u; i < n; i++) {
+		zassert_true(pt_obj_feed(&o, pages[i]));
+	}
+	zassert_true(pt_obj_done(&o));
+	zassert_mem_equal(o.b, cert_held, 120u);
+	for (uint32_t i = 0u; i < ARRAY_SIZE(sel_refused); i++) {
+		k_sleep(K_SECONDS(3));
+		pl[0] = sel_refused[i];
+		pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, (uint8_t)(2u + i), pl);
+		(void)pt_send(f);
+		n = drain_all();
+		zassert_equal(n, 1u, "selector 0x%02x", sel_refused[i]);
+		zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2],
+				       RADIANT_SEC_PROV_NS_MALFORMED),
+			     "selector 0x%02x", sel_refused[i]);
+	}
+	/* GET_STATEMENT: byte 0 is the selector too. */
+	k_sleep(K_SECONDS(3));
+	{
+		uint8_t p20[20] = { 0xF0u, 0, 0, 0 };
+
+		pt_send_range(RADIANT_SEC_PROV_OP_GET_STATEMENT, 9u, 4u, p20, 0u, 3u);
+		settle();
+		n = drain_all();
+		zassert_true(status_of(n, RADIANT_SEC_PROV_ST_NOT_SUPPORTED,
+				       (RADIANT_SEC_PROV_OP_GET_STATEMENT << 4) | 9u,
+				       RADIANT_SEC_PROV_NS_MALFORMED));
+		zassert_equal(n, 1u);
+	}
 }
 
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE && !CONFIG_RADIANT_SEC_PROVENANCE_PSA */
