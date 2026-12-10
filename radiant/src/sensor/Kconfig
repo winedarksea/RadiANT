@@ -20,12 +20,16 @@ config RADIANT_SENSOR_HR
 config RADIANT_SENSOR_RSC
 	bool "running publisher: one snapshot for ANT+ SDM 0x7C and BLE RSCS (radiant_sensor_rsc.h)"
 	select RADIANT_BLE_RSCS_ENCODE
+	select RADIANT_PROFILES
 	help
 	  The kernel-free running snapshot a foot pod feeds with speed,
 	  cadence and stride reports and both radios read: the ANT+ SDM
-	  master (radiant_profile_sdm_set_motion / _set_accumulators; link
-	  radiant_profile_sdm.c, or CONFIG_RADIANT_PROFILES) and the RSC
-	  Measurement with total distance and Set Cumulative Value.
+	  master (radiant_profile_sdm_set_motion / _set_accumulators) and the
+	  RSC Measurement with total distance and Set Cumulative Value.
+	  Selects RADIANT_PROFILES, which builds radiant_profile_sdm.c (the
+	  publisher calls it), as RADIANT_BRIDGE does: an application that
+	  enables this must not also list radiant_profile_sdm.c (or any other
+	  profile file) in its own sources, or the link sees each twice.
 	  Staleness and the 1 Hz notification cadence are its rules. See
 	  <radiant/radiant_sensor_rsc.h>.
 
