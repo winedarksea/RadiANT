@@ -1274,8 +1274,10 @@ static int api_xfer_setup(uint8_t ch)
 	return radiant_transfer_init(&api_xfer[ch], &cfg);
 }
 
-/* Acquisition resolves wildcards after open() copied the ID. Refresh only
- * an idle engine, and never discard an owned burst block. */
+/* Acquisition resolves wildcards after open() copied the ID, and a re-key
+ * moves the network address. Refresh only an idle engine, and never discard
+ * an owned burst block: the address and the filter move together, since
+ * decode_rx() rebuilds the received address from cfg.net_addr. */
 static void api_xfer_refresh_id(uint8_t ch)
 {
 	struct radiant_channel_id id;
@@ -1287,10 +1289,12 @@ static void api_xfer_refresh_id(uint8_t ch)
 	    radiant_channel_id_get(ch, &id) != RADIANT_CH_OK) {
 		return;
 	}
-	n = radiant_frame_addr(RADIANT_FRAME_CFG_TRACKING, t->cfg.net_addr,
+	n = radiant_frame_addr(RADIANT_FRAME_CFG_TRACKING, api_net_addr_for(ch),
 			       &id, addr, sizeof(addr));
 	if (n > 0) {
 		t->cfg.id = id;
+		memcpy(t->cfg.net_addr, api_net_addr_for(ch),
+		       sizeof(t->cfg.net_addr));
 		memcpy(t->filter.addr, addr, (size_t)n);
 		t->filter.addr_len = (uint8_t)n;
 	}
@@ -4802,6 +4806,7 @@ radiant_ant_err_t radiant_ant_network_address_set(uint8_t network, const uint8_t
 	uint8_t sweep_was[RADIANT_NET_ADDR_LEN];
 	bool    native;
 	bool    changed;
+	unsigned int ckey;
 
 	if (network >= API_NETWORKS) {
 		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_NETWORK_NUMBER;
@@ -4828,8 +4833,11 @@ radiant_ant_err_t radiant_ant_network_address_set(uint8_t network, const uint8_t
 		  memcmp(api_net_addr[network], addr, sizeof(addr)) != 0;
 
 	/* A re-key with a different key takes effect: channels read their
-	 * network's address at every post (api_net_addr_for()). */
+	 * network's address at every post (api_net_addr_for()), and the radio
+	 * interrupt reads it per tracked frame, so no torn write. */
+	ckey = radiant_event_crit_enter();
 	memcpy(api_net_addr[network], addr, sizeof(addr));
+	radiant_event_crit_exit(ckey);
 	/* The only place this is ever set. Everything above this line can fail,
 	 * and each failure path returns without reaching here. */
 	api_net_valid[network] = true;
@@ -4837,15 +4845,13 @@ radiant_ant_err_t radiant_ant_network_address_set(uint8_t network, const uint8_t
 	/* A searching channel on this network chose whether to declare its RF
 	 * from the old address (api_search_begin()); drop it from the sweep and
 	 * the next pump re-begins it against the new one. An open channel's
-	 * transfer engine copied the address at open (api_xfer_setup()): give it
-	 * the new one, and rebuild its receive filter now if it is idle (else at
-	 * its next acquisition or held command, api_xfer_refresh_id()). Under the
-	 * critical section, since the engine is also driven from the radio
-	 * interrupt. */
+	 * transfer engine copied the address at open (api_xfer_setup()): if it
+	 * is idle, give it the new address and filter together now; a busy one
+	 * keeps the old pair, consistent, until its next acquisition or held
+	 * command (api_xfer_refresh_id()). Under the critical section, since
+	 * the engine is also driven from the radio interrupt. */
 	if (changed) {
 		for (uint8_t ch = 0u; ch < API_CHANNELS; ch++) {
-			unsigned int key;
-
 			if (radiant_channel_network_get(ch) != network) {
 				continue;
 			}
@@ -4853,10 +4859,9 @@ radiant_ant_err_t radiant_ant_network_address_set(uint8_t network, const uint8_t
 				api_pump_kick_locked();
 			}
 			if (api_xfer[ch].ready) {
-				key = radiant_event_crit_enter();
-				memcpy(api_xfer[ch].cfg.net_addr, addr, sizeof(addr));
+				ckey = radiant_event_crit_enter();
 				api_xfer_refresh_id(ch);
-				radiant_event_crit_exit(key);
+				radiant_event_crit_exit(ckey);
 			}
 		}
 	}
