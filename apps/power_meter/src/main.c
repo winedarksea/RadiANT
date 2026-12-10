@@ -861,6 +861,25 @@ static void meter_work_fn(struct k_work *w)
 		LOG_INF("sw0: rider %s (%u W, %u rpm)", on ? "pedalling" : "stopped", power_w,
 			cadence_rpm);
 	}
+	{
+		/* The one place the crank floor holds, whatever set the rider:
+		 * the shell's check is feedback only, and sw0 may resume a slow
+		 * cadence remembered in TIME mode (or a mode switch the shell
+		 * raced). Slower than the floor, a revolution is a coast and
+		 * nothing would move. */
+		enum meter_mode next = mode_pending >= 0 ? (enum meter_mode)mode_pending : mode;
+
+		if (next == METER_CRANK && cadence_rpm != 0u &&
+		    cadence_rpm < METER_MIN_CRANK_RPM) {
+			LOG_WRN("crank cadence %u rpm raised to %u (STALE_MS %d)", cadence_rpm,
+				METER_MIN_CRANK_RPM, CONFIG_POWER_METER_STALE_MS);
+			cadence_rpm = (uint8_t)METER_MIN_CRANK_RPM;
+		}
+		if (next == METER_CRANK && ride.cadence_rpm != 0u &&
+		    ride.cadence_rpm < METER_MIN_CRANK_RPM) {
+			ride.cadence_rpm = (uint8_t)METER_MIN_CRANK_RPM;
+		}
+	}
 	if (sleep_closing) {
 		meter_sleep_step(now);
 		return;
@@ -943,8 +962,10 @@ static void meter_print(const struct shell *sh)
 		    md == METER_CRANK ? " (no provenance on a torque rotation, 12.3.12)" : "");
 }
 
-/* The mode and cadence the rider will have once pending shell requests
- * apply (a scheduler-locked snapshot of the workqueue's values). */
+/* The mode and cadence the rider will have once pending shell requests and
+ * an in-flight mode switch apply (a scheduler-locked snapshot of the
+ * workqueue's values). Feedback for the shell only: meter_work enforces the
+ * crank floor itself, so a race here cannot get a slow crank rider on air. */
 static void meter_effective(enum meter_mode *md, long *cad)
 {
 	atomic_val_t m;
@@ -953,7 +974,13 @@ static void meter_effective(enum meter_mode *md, long *cad)
 	k_sched_lock();
 	m = atomic_get(&mode_req);
 	c = atomic_get(&cadence_req);
-	*md = (m >= 0) ? (enum meter_mode)m : mode;
+	if (m >= 0) {
+		*md = (enum meter_mode)m;
+	} else if (mode_pending >= 0) {
+		*md = (enum meter_mode)mode_pending;
+	} else {
+		*md = mode;
+	}
 	*cad = (c >= 0) ? (long)c : (long)cadence_rpm;
 	k_sched_unlock();
 }
