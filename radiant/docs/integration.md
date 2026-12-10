@@ -288,3 +288,13 @@ native_sim under `tests/ble` and `tests/sensor`, and a thin Zephyr glue file.
   frequently changing value at most every `_FLUSH_MIN_S` seconds (a failed
   write backs off from 1 s, doubling to 5 min), and anything
   dirty on BLE disconnect.
+- **Measurement decoders** (`radiant_ble_decode.h`,
+  `CONFIG_RADIANT_BLE_DECODE`), for a receiver. Pure functions from the bytes
+  of a notification to a struct: Heart Rate Measurement (0x2A37), Cycling
+  Power Measurement (0x2A63), CSC (0x2A5B), RSC (0x2A53), FTMS Indoor Bike
+  Data (0x2AD2) and Treadmill Data (0x2ACD). Every optional field has a
+  `has_*` flag and is checked against the length (`-EMSGSIZE` for a
+  truncated record, never an over-read); RFU flag bits and trailing bytes are
+  ignored. Values stay in the characteristic's units. HRS RR-Intervals are
+  read in place (`radiant_ble_dec_hrs_rr()`), so the buffer must outlive the
+  decoded struct. Usable from any central; tested under `tests/ble_decode`.
