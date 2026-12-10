@@ -286,7 +286,9 @@ native_sim under `tests/ble`, `tests/sensor` and `tests/cps`, and a thin Zephyr 
   calibration seam: the driver's `zero_offset()` hook is reached from ANT+
   page 0x01 (`radiant_sensor_power_ant_cal()`) and from the CPS Control Point
   (`radiant_sensor_power_ble_cal()`), one at a time, and
-  `radiant_sensor_power_cal_result()` answers the radio that asked. Not
+  `radiant_sensor_power_cal_result()` (with the token the hook was given; a
+  stale token is dropped) answers the radio that asked. Before you stop
+  ticking it (a sleep), call `radiant_sensor_power_cal_cancel()`. Not
   thread-safe: call it under the same lock as the power master. The app links
   the power profile and the energy accumulator. `apps/power_meter` is the
   worked example (`ble.conf`, `dual.conf`).
