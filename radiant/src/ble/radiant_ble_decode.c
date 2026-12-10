@@ -1,0 +1,408 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * radiant_ble_decode.c - the SIG fitness measurement decoders, pure
+ * functions: no kernel, no Bluetooth host. Compiled into an image by
+ * CONFIG_RADIANT_BLE_DECODE and, unmodified, by radiant/tests/ble_decode on
+ * native_sim. See <radiant/radiant_ble_decode.h>.
+ *
+ * Every read goes through the cursor below, which refuses a field the
+ * remaining bytes cannot hold and latches the failure; each decoder checks
+ * the latch once at the end. Nothing here indexes `buf` directly.
+ */
+
+#include <errno.h>
+#include <string.h>
+
+#include <radiant/radiant_ble_decode.h>
+
+struct cursor {
+	const uint8_t *buf;
+	size_t len;
+	size_t off;
+	bool short_read;
+};
+
+/* The next n bytes, or NULL (and the latch set) when fewer remain. */
+static const uint8_t *take(struct cursor *c, size_t n)
+{
+	const uint8_t *p;
+
+	if (c->short_read || n > c->len - c->off) {
+		c->short_read = true;
+		return NULL;
+	}
+	p = &c->buf[c->off];
+	c->off += n;
+	return p;
+}
+
+static uint8_t get_u8(struct cursor *c)
+{
+	const uint8_t *p = take(c, 1u);
+
+	return (p != NULL) ? p[0] : 0u;
+}
+
+static uint16_t get_u16(struct cursor *c)
+{
+	const uint8_t *p = take(c, 2u);
+
+	return (p != NULL) ? (uint16_t)(p[0] | ((uint16_t)p[1] << 8)) : 0u;
+}
+
+static int16_t get_s16(struct cursor *c)
+{
+	return (int16_t)get_u16(c);
+}
+
+static uint32_t get_u24(struct cursor *c)
+{
+	const uint8_t *p = take(c, 3u);
+
+	return (p != NULL) ? ((uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+			      ((uint32_t)p[2] << 16))
+			   : 0u;
+}
+
+static uint32_t get_u32(struct cursor *c)
+{
+	const uint8_t *p = take(c, 4u);
+
+	return (p != NULL) ? ((uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+			      ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24))
+			   : 0u;
+}
+
+/* The decoders' common ending: the byte count, or -EMSGSIZE (and *out
+ * zeroed again, so no has_* survives a failed decode). */
+static int finish(const struct cursor *c, void *out, size_t out_size)
+{
+	if (c->short_read) {
+		memset(out, 0, out_size);
+		return -EMSGSIZE;
+	}
+	return (int)c->off;
+}
+
+/* ── HRS ─────────────────────────────────────────────────────────────────── */
+
+int radiant_ble_decode_hrs(const uint8_t *buf, size_t len,
+			   struct radiant_ble_dec_hrs *out)
+{
+	struct cursor c = { .buf = buf, .len = len };
+	size_t rest;
+
+	if (buf == NULL || out == NULL) {
+		return -EINVAL;
+	}
+	memset(out, 0, sizeof(*out));
+
+	out->flags = get_u8(&c);
+	out->bpm_uint16 = (out->flags & RADIANT_BLE_DEC_HRS_UINT16) != 0u;
+	out->bpm = out->bpm_uint16 ? get_u16(&c) : get_u8(&c);
+	out->contact_supported = (out->flags & RADIANT_BLE_DEC_HRS_CONTACT_SUPP) != 0u;
+	out->contact_detected = out->contact_supported &&
+				(out->flags & RADIANT_BLE_DEC_HRS_CONTACT) != 0u;
+	if ((out->flags & RADIANT_BLE_DEC_HRS_ENERGY) != 0u) {
+		out->has_energy = true;
+		out->energy_kj = get_u16(&c);
+	}
+	if ((out->flags & RADIANT_BLE_DEC_HRS_RR) != 0u && !c.short_read) {
+		/* The RR-Intervals run to the end of the value: at least one
+		 * whole interval, and no half of one. */
+		rest = c.len - c.off;
+		if (rest < 2u || (rest % 2u) != 0u) {
+			c.short_read = true;
+		} else {
+			out->has_rr = true;
+			out->rr_count = rest / 2u;
+			out->rr_raw = take(&c, rest);
+		}
+	}
+	return finish(&c, out, sizeof(*out));
+}
+
+uint16_t radiant_ble_dec_hrs_rr(const struct radiant_ble_dec_hrs *m, size_t i)
+{
+	if (m == NULL || !m->has_rr || m->rr_raw == NULL || i >= m->rr_count) {
+		return 0u;
+	}
+	return (uint16_t)(m->rr_raw[2u * i] | ((uint16_t)m->rr_raw[2u * i + 1u] << 8));
+}
+
+/* ── CPS ─────────────────────────────────────────────────────────────────── */
+
+int radiant_ble_decode_cps(const uint8_t *buf, size_t len,
+			   struct radiant_ble_dec_cps *out)
+{
+	struct cursor c = { .buf = buf, .len = len };
+	uint16_t f;
+	uint32_t angles;
+
+	if (buf == NULL || out == NULL) {
+		return -EINVAL;
+	}
+	memset(out, 0, sizeof(*out));
+
+	f = get_u16(&c);
+	out->flags = f;
+	out->power_w = get_s16(&c);
+	out->balance_ref_left = (f & RADIANT_BLE_DEC_CPS_BALANCE_REF_LEFT) != 0u;
+	out->torque_crank_based = (f & RADIANT_BLE_DEC_CPS_TORQUE_CRANK) != 0u;
+	out->offset_compensation = (f & RADIANT_BLE_DEC_CPS_OFFSET_COMP) != 0u;
+
+	/* The optional fields, in the order of their flag bits (CPS 1.1
+	 * 3.2, the characteristic's field order). */
+	if ((f & RADIANT_BLE_DEC_CPS_BALANCE) != 0u) {
+		out->has_balance = true;
+		out->balance_half_pct = get_u8(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CPS_ACC_TORQUE) != 0u) {
+		out->has_acc_torque = true;
+		out->acc_torque_32nds_nm = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CPS_WHEEL) != 0u) {
+		out->has_wheel = true;
+		out->wheel_revs = get_u32(&c);
+		out->wheel_event_2048ths = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CPS_CRANK) != 0u) {
+		out->has_crank = true;
+		out->crank_revs = get_u16(&c);
+		out->crank_event_1024ths = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CPS_EXTREME_FORCE) != 0u) {
+		out->has_extreme_force = true;
+		out->force_max_n = get_s16(&c);
+		out->force_min_n = get_s16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CPS_EXTREME_TORQUE) != 0u) {
+		out->has_extreme_torque = true;
+		out->torque_max_32nds_nm = get_s16(&c);
+		out->torque_min_32nds_nm = get_s16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CPS_EXTREME_ANGLES) != 0u) {
+		out->has_extreme_angles = true;
+		angles = get_u24(&c);
+		out->angle_max_deg = (uint16_t)(angles & 0x0FFFu);
+		out->angle_min_deg = (uint16_t)(angles >> 12);
+	}
+	if ((f & RADIANT_BLE_DEC_CPS_TOP_DEAD_SPOT) != 0u) {
+		out->has_top_dead_spot = true;
+		out->top_dead_spot_deg = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CPS_BOTTOM_DEAD_SPOT) != 0u) {
+		out->has_bottom_dead_spot = true;
+		out->bottom_dead_spot_deg = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_CPS_ACC_ENERGY) != 0u) {
+		out->has_acc_energy = true;
+		out->acc_energy_kj = get_u16(&c);
+	}
+	return finish(&c, out, sizeof(*out));
+}
+
+/* ── CSC ─────────────────────────────────────────────────────────────────── */
+
+int radiant_ble_decode_csc(const uint8_t *buf, size_t len,
+			   struct radiant_ble_dec_csc *out)
+{
+	struct cursor c = { .buf = buf, .len = len };
+
+	if (buf == NULL || out == NULL) {
+		return -EINVAL;
+	}
+	memset(out, 0, sizeof(*out));
+
+	out->flags = get_u8(&c);
+	if ((out->flags & RADIANT_BLE_DEC_CSC_WHEEL) != 0u) {
+		out->has_wheel = true;
+		out->wheel_revs = get_u32(&c);
+		out->wheel_event_1024ths = get_u16(&c);
+	}
+	if ((out->flags & RADIANT_BLE_DEC_CSC_CRANK) != 0u) {
+		out->has_crank = true;
+		out->crank_revs = get_u16(&c);
+		out->crank_event_1024ths = get_u16(&c);
+	}
+	return finish(&c, out, sizeof(*out));
+}
+
+/* ── RSC ─────────────────────────────────────────────────────────────────── */
+
+int radiant_ble_decode_rsc(const uint8_t *buf, size_t len,
+			   struct radiant_ble_dec_rsc *out)
+{
+	struct cursor c = { .buf = buf, .len = len };
+
+	if (buf == NULL || out == NULL) {
+		return -EINVAL;
+	}
+	memset(out, 0, sizeof(*out));
+
+	out->flags = get_u8(&c);
+	out->speed_256ths_mps = get_u16(&c);
+	out->cadence_spm = get_u8(&c);
+	out->running = (out->flags & RADIANT_BLE_DEC_RSC_RUNNING) != 0u;
+	if ((out->flags & RADIANT_BLE_DEC_RSC_STRIDE) != 0u) {
+		out->has_stride = true;
+		out->stride_cm = get_u16(&c);
+	}
+	if ((out->flags & RADIANT_BLE_DEC_RSC_DISTANCE) != 0u) {
+		out->has_distance = true;
+		out->distance_dm = get_u32(&c);
+	}
+	return finish(&c, out, sizeof(*out));
+}
+
+/* ── FTMS ────────────────────────────────────────────────────────────────── */
+
+static void get_energy(struct cursor *c, struct radiant_ble_dec_ftms_energy *e)
+{
+	e->total_kcal = get_u16(c);
+	e->per_hour_kcal = get_u16(c);
+	e->per_minute_kcal = get_u8(c);
+}
+
+int radiant_ble_decode_ftms_bike(const uint8_t *buf, size_t len,
+				 struct radiant_ble_dec_ftms_bike *out)
+{
+	struct cursor c = { .buf = buf, .len = len };
+	uint16_t f;
+
+	if (buf == NULL || out == NULL) {
+		return -EINVAL;
+	}
+	memset(out, 0, sizeof(*out));
+
+	f = get_u16(&c);
+	out->flags = f;
+	out->more_data = (f & RADIANT_BLE_DEC_IBD_MORE_DATA) != 0u;
+	/* Fields in flag-bit order (FTMS 1.0 Table 4.9). */
+	if (!out->more_data && !c.short_read) {
+		out->has_speed = true;
+		out->speed_centi_kph = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_IBD_AVG_SPEED) != 0u) {
+		out->has_avg_speed = true;
+		out->avg_speed_centi_kph = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_IBD_CADENCE) != 0u) {
+		out->has_cadence = true;
+		out->cadence_half_rpm = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_IBD_AVG_CADENCE) != 0u) {
+		out->has_avg_cadence = true;
+		out->avg_cadence_half_rpm = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_IBD_DISTANCE) != 0u) {
+		out->has_distance = true;
+		out->distance_m = get_u24(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_IBD_RESISTANCE) != 0u) {
+		out->has_resistance = true;
+		out->resistance = get_s16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_IBD_POWER) != 0u) {
+		out->has_power = true;
+		out->power_w = get_s16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_IBD_AVG_POWER) != 0u) {
+		out->has_avg_power = true;
+		out->avg_power_w = get_s16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_IBD_ENERGY) != 0u) {
+		out->has_energy = true;
+		get_energy(&c, &out->energy);
+	}
+	if ((f & RADIANT_BLE_DEC_IBD_HEART_RATE) != 0u) {
+		out->has_heart_rate = true;
+		out->heart_rate_bpm = get_u8(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_IBD_MET) != 0u) {
+		out->has_met = true;
+		out->met_tenths = get_u8(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_IBD_ELAPSED) != 0u) {
+		out->has_elapsed = true;
+		out->elapsed_s = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_IBD_REMAINING) != 0u) {
+		out->has_remaining = true;
+		out->remaining_s = get_u16(&c);
+	}
+	return finish(&c, out, sizeof(*out));
+}
+
+int radiant_ble_decode_ftms_treadmill(const uint8_t *buf, size_t len,
+				      struct radiant_ble_dec_ftms_treadmill *out)
+{
+	struct cursor c = { .buf = buf, .len = len };
+	uint16_t f;
+
+	if (buf == NULL || out == NULL) {
+		return -EINVAL;
+	}
+	memset(out, 0, sizeof(*out));
+
+	f = get_u16(&c);
+	out->flags = f;
+	out->more_data = (f & RADIANT_BLE_DEC_TMD_MORE_DATA) != 0u;
+	/* Fields in flag-bit order (FTMS 1.0 Table 4.5). */
+	if (!out->more_data && !c.short_read) {
+		out->has_speed = true;
+		out->speed_centi_kph = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_TMD_AVG_SPEED) != 0u) {
+		out->has_avg_speed = true;
+		out->avg_speed_centi_kph = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_TMD_DISTANCE) != 0u) {
+		out->has_distance = true;
+		out->distance_m = get_u24(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_TMD_INCLINATION) != 0u) {
+		out->has_inclination = true;
+		out->inclination_tenth_pct = get_s16(&c);
+		out->ramp_angle_tenth_deg = get_s16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_TMD_ELEVATION) != 0u) {
+		out->has_elevation = true;
+		out->pos_elevation_dm = get_u16(&c);
+		out->neg_elevation_dm = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_TMD_PACE) != 0u) {
+		out->has_pace = true;
+		out->pace_tenth_km_per_min = get_u8(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_TMD_AVG_PACE) != 0u) {
+		out->has_avg_pace = true;
+		out->avg_pace_tenth_km_per_min = get_u8(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_TMD_ENERGY) != 0u) {
+		out->has_energy = true;
+		get_energy(&c, &out->energy);
+	}
+	if ((f & RADIANT_BLE_DEC_TMD_HEART_RATE) != 0u) {
+		out->has_heart_rate = true;
+		out->heart_rate_bpm = get_u8(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_TMD_MET) != 0u) {
+		out->has_met = true;
+		out->met_tenths = get_u8(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_TMD_ELAPSED) != 0u) {
+		out->has_elapsed = true;
+		out->elapsed_s = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_TMD_REMAINING) != 0u) {
+		out->has_remaining = true;
+		out->remaining_s = get_u16(&c);
+	}
+	if ((f & RADIANT_BLE_DEC_TMD_FORCE_POWER) != 0u) {
+		out->has_force_power = true;
+		out->force_on_belt_n = get_s16(&c);
+		out->power_w = get_s16(&c);
+	}
+	return finish(&c, out, sizeof(*out));
+}
