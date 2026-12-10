@@ -4850,6 +4850,7 @@ radiant_ant_err_t radiant_ant_network_address_set(uint8_t network, const uint8_t
 	uint8_t sweep_was[RADIANT_NET_ADDR_LEN];
 	bool    native;
 	bool    changed;
+	bool    first_key;
 	unsigned int ckey;
 
 	if (network >= API_NETWORKS) {
@@ -4870,6 +4871,7 @@ radiant_ant_err_t radiant_ant_network_address_set(uint8_t network, const uint8_t
 
 	k_mutex_lock(&api_lock, K_FOREVER);
 	memcpy(sweep_was, api_net_addr[api_search_net()], sizeof(sweep_was));
+	first_key = !api_net_valid[api_search_net()];
 	changed = !api_net_valid[network] ||
 		  memcmp(api_net_addr[network], addr, sizeof(addr)) != 0;
 
@@ -4891,9 +4893,21 @@ radiant_ant_err_t radiant_ant_network_address_set(uint8_t network, const uint8_t
 	 * keeps the old pair, consistent, until its next acquisition or held
 	 * command (api_xfer_refresh_id()). Under the critical section, since
 	 * the engine is also driven from the radio interrupt. */
-	if (changed) {
+	if (changed) { /* always so when first_key: that network had no key */
 		for (uint8_t ch = 0u; ch < API_CHANNELS; ch++) {
 			if (radiant_channel_network_get(ch) != network) {
+				/* The first key anywhere also ends the keyless
+				 * era for every UNKEYED network: its searches
+				 * declared their RF (api_search_begin()'s
+				 * `addressed`) and must stop steering the sweep.
+				 * The sweep's address may not change (the public
+				 * key is the 5B 25 it already heard), so no
+				 * re-init would re-begin them. */
+				if (first_key && !api_net_keyed(ch) &&
+				    radiant_search_end(&api_search, ch) ==
+					    RADIANT_SEARCH_OK) {
+					api_pump_kick_locked();
+				}
 				continue;
 			}
 			if (radiant_search_end(&api_search, ch) == RADIANT_SEARCH_OK) {

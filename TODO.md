@@ -1300,3 +1300,7 @@ scheduling and recovery, the nRF54L15 Matter bridge, and fitness-device apps.
   [index persistence](apps/dongle_thread/src/matter/ant/ant_bridge.cpp#L530),
   [slot allocation](apps/dongle_thread/src/matter/core/bridge_manager.cpp#L330).
 
+
+## General Items
+- Frequency hopping needs more implementation but is currently not done because the need for it isn't clear
+- Large object transport also needs more implementation work, but also is holding on clearer use cases
