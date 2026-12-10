@@ -37,6 +37,8 @@ target_sources(app PRIVATE
   ../../src/profiles/radiant_profile_sched.c
   ../../src/profiles/radiant_profile_telemetry.c
   ../../src/profiles/radiant_profile_bits.c
+  ../../src/profiles/radiant_profile_schedule.c
+  ../../src/profiles/radiant_profile_handoff.c
   ../../src/ble/radiant_ble_cscs_encode.c
   ../../src/ble/radiant_ble_sc_core.c
   ../../src/sensor/radiant_sensor_csc.c
