@@ -11,7 +11,7 @@ reads.
 
 ## [Unreleased]
 
-## [1.3.0]
+## [1.3.0] - 2026-12-10
 
 RadiANT 1.3.0 ships six release images, one per board variant: the Feather
 nRF52840 with or without LED activity, the Nordic nRF52840 Dongle, the Pro
