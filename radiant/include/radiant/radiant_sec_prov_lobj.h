@@ -61,8 +61,11 @@ int radiant_sec_prov_lobj_start(uint32_t now_ms, uint8_t kind, uint8_t subtype,
 				const struct radiant_sec_prov_lobj_chan *chan,
 				uint8_t desc[RADIANT_SEC_PROV_LOBJ_DESC_BYTES]);
 
-/* A GET_SEGMENTS payload (5 bytes, 12.3.3). One of the answers above. */
-int radiant_sec_prov_lobj_request(uint32_t now_ms, const uint8_t payload[5]);
+/* A GET_SEGMENTS payload (5 bytes, 12.3.3) under request transfer id
+ * `transfer_id` (0..15); an exact repeat is the same transfer id and payload.
+ * One of the answers above. */
+int radiant_sec_prov_lobj_request(uint32_t now_ms, uint8_t transfer_id,
+				  const uint8_t payload[5]);
 
 /* Is an object held (the transfer channel should be open)? Ends the hold
  * first when it has expired (30 s after the last burst, 5 min cap). */

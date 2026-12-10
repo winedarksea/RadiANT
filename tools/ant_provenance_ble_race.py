@@ -19,6 +19,127 @@ import ant_provenance_trust as trust
 import ant_race_server as race
 
 
+class SegmentReceiver:
+    """A large object over BLE (12.3.16): its 12-byte descriptor, the kind-5
+    segments, and GET_SEGMENTS repair once the segments go quiet. Clock-free
+    (every instant is an argument, in microseconds) so it runs without a
+    radio. At most `max_rounds` repair rounds and `max_requests` requests
+    per object (the device's default cap is 16), then the object is given
+    up and listed in `failed`.
+
+    The device counts every accepted GET_SEGMENTS toward its cap, even one
+    naming only segments still in its first pass (which it sends anyway,
+    in ascending order). So until the last segment has arrived, and before
+    any repair round, a stall must last `first_pass_quiet_us` (default four
+    times `quiet_us`) before a repair is asked; after that `quiet_us`
+    applies."""
+
+    def __init__(self, *, quiet_us=1_500_000, first_pass_quiet_us=None,
+                 max_rounds=4, max_requests=16, first_tid=1):
+        self.quiet_us = quiet_us
+        self.first_pass_quiet_us = (4 * quiet_us if first_pass_quiet_us is None
+                                    else first_pass_quiet_us)
+        self.max_rounds = max_rounds
+        self.max_requests = max_requests
+        self.tid = first_tid & 0x0F
+        self.assembler = None
+        self.last_us = 0
+        self.highest = -1       # highest segment index held of this object
+        self.rounds = 0
+        self.requests = 0
+        self.completed = []     # (kind, toggle, object bytes)
+        self.failed = []        # (kind, toggle, missing segment indexes)
+        self.duplicates = 0
+        self.refused = 0
+
+    def descriptor(self, kind, toggle, data, now_us):
+        """A 12-byte descriptor under §12 `kind` and `toggle` starts an
+        object, replacing any unfinished one (which is listed in `failed`).
+        True when accepted; a descriptor that does not decode, or a toggle
+        other than 0 or 1, is refused and changes nothing."""
+        try:
+            if toggle not in (0, 1):
+                raise ValueError(f"descriptor under transfer id {toggle}")
+            desc = pv.LargeObjectDescriptor.decode(data)
+        except ValueError:      # MalformedError is a ValueError
+            self.refused += 1
+            return False
+        a = self.assembler
+        if a is not None and (a.kind, a.toggle, a.desc) == (kind, toggle, desc):
+            return True         # the same object announced again: keep it
+        if a is not None:
+            self.failed.append((a.kind, a.toggle, a.missing()))
+        self.assembler = pv.LargeObjectAssembler(kind, toggle, desc)
+        self.last_us = now_us
+        self.highest = -1
+        self.rounds = 0
+        self.requests = 0
+        return True
+
+    def segment(self, toggle, body, now_us):
+        """One joined kind-5 body under envelope transfer ID `toggle`. The
+        whole object when this segment completed it, else None. A body
+        that does not decode, or names another object, is refused; a
+        repeat of a held segment must match it (first copy wins)."""
+        a = self.assembler
+        try:
+            seg = ble.decode_segment(body)
+        except ValueError:
+            self.refused += 1
+            return None
+        if a is None or (seg.kind, toggle, seg.object_length) != \
+                (a.kind, a.toggle, a.desc.length):
+            self.refused += 1
+            return None
+        repeat = seg.index in a.parts
+        if not a.feed_segment(seg.index, seg.data):
+            # A refused (differing) copy is not progress: it must not
+            # postpone repair.
+            self.refused += 1
+            return None
+        self.last_us = now_us
+        self.highest = max(self.highest, seg.index)
+        if repeat:
+            self.duplicates += 1
+            return None
+        if not a.done():
+            return None
+        obj = a.object()
+        self.completed.append((a.kind, a.toggle, obj))
+        self.assembler = None
+        return obj
+
+    def repairs(self, now_us):
+        """[(transfer id, GET_SEGMENTS payload)] to send now: every missing
+        segment, once no segment has arrived for `quiet_us` (the first pass,
+        or the last repair, is over); `first_pass_quiet_us` while the first
+        pass may still be running (no round yet, last segment not seen).
+        Each request takes a fresh transfer ID, so a re-ask of the same
+        segments is not an exact repeat."""
+        a = self.assembler
+        if a is None:
+            return []
+        in_first_pass = self.rounds == 0 and self.highest < a.desc.segments - 1
+        quiet = self.first_pass_quiet_us if in_first_pass else self.quiet_us
+        if now_us - self.last_us < quiet:
+            return []
+        out = []
+        if self.rounds < self.max_rounds:
+            for payload in a.requests():
+                if self.requests >= self.max_requests:
+                    break
+                out.append((self.tid, payload))
+                self.tid = (self.tid + 1) & 0x0F
+                self.requests += 1
+        if not out:
+            self.failed.append((a.kind, a.toggle, a.missing()))
+            self.assembler = None
+            return []
+        self.rounds += 1
+        self.last_us = now_us
+        return out
+
+
 class Link:
     """GATT framing and the existing server relay records."""
 
@@ -35,6 +156,8 @@ class Link:
         self.fragments = []
         self.fragment_count = 0
         self.seq = 0
+        self.large = SegmentReceiver()
+        self.write_errors = 0   # GET_SEGMENTS writes the device refused
         entrant = race.EntrantConfig("rider", token, channel,
                                      race.FeedInput("bench"),
                                      provenance_carriage="ble")
@@ -62,7 +185,9 @@ class Link:
         if index == 0:
             self.fragments = []
             self.fragment_count = count
-        if not 1 <= count <= 16 or count != self.fragment_count or \
+        # The count is the envelope's one byte; nothing in 12.7 caps it
+        # lower. A kind-5 segment body (260 B) is 17 fragments at MTU 23.
+        if not 1 <= count <= ble.BLE_MAX_FRAGMENTS or count != self.fragment_count or \
                 index != len(self.fragments):
             raise ValueError("out-of-order BLE object fragment")
         self.fragments.append(frame)
@@ -78,6 +203,21 @@ class Link:
         for fragment in ble.fragment_request(op, body, self.client.mtu_size, tid):
             await self.client.write_gatt_char(ble.REQUEST_UUID, fragment, response=True)
         return started
+
+    async def send_repairs(self):
+        """GET_SEGMENTS for a large object's missing segments, when due. A
+        write the device refuses (an ATT error, e.g. its request bucket) is
+        counted in `write_errors` and the run goes on: the object's round
+        and request caps still bound it. Caught broadly, since Bleak's
+        error types differ by backend and Bleak is not imported here."""
+        for tid, payload in self.large.repairs(self.now()):
+            for fragment in ble.get_segments_writes(payload, tid, self.client.mtu_size):
+                try:
+                    await self.client.write_gatt_char(ble.REQUEST_UUID, fragment,
+                                                      response=True)
+                except Exception:   # noqa: BLE001 - bleak/WinRT/OS errors alike
+                    self.write_errors += 1
+                    break           # the rest of this request is moot
 
     async def fetch(self, op, tid, body, expected_kind):
         started = await self.write(op, tid, body)
@@ -119,6 +259,23 @@ class Link:
             return
         kind, tid, data = item
         now = self.now()
+        if kind == ble.BLE_KIND_SEGMENT:
+            # The race server has no large-object path (no suite 1 object is
+            # one); a whole object is kept in self.large.completed.
+            if self.large.segment(tid, data, now) is not None:
+                started = self.timings.get("large_sent")
+                if started is not None:
+                    self.timings.setdefault(
+                        "large", round((received - started) / 1000, 3))
+            return
+        if kind in (pv.KIND_CERT, pv.KIND_STATEMENT, ble.BLE_KIND_CLOSE) and \
+                len(data) == pv.LOBJ_DESC_LEN:
+            # BLE carries no subtype, so a descriptor (12.3.16) is told by
+            # its length: no ordinary object is 12 bytes.
+            logical = pv.KIND_CLOSE if kind == ble.BLE_KIND_CLOSE else kind
+            if self.large.descriptor(logical, tid, data, now):
+                self.timings.setdefault("large_sent", received)
+            return
         if kind == ble.BLE_KIND_SESSION:
             self.server.handle_ble_page("ble", data, now)
             return
@@ -169,6 +326,7 @@ class Link:
         while self.now() < until:
             self.server.poll(self.now())
             await self.send_requests()
+            await self.send_repairs()
             try:
                 received, fragment = await asyncio.wait_for(self.notifications.get(), 0.05)
             except TimeoutError:
@@ -215,7 +373,7 @@ async def bench(args):
             raise RuntimeError(f"certificate {chain.reasons}; statement {checked.reasons}")
         await link.run(token, args.timeout)
         sessions = link.summaries()
-        passed = not link.entrant.faults and any(
+        race_verified = not link.entrant.faults and any(
             session["close_verified"] and session["final_verified"] and session["released"]
             and session["keepalive_echoes"] and not session["failure_budget_used"]
                     and any(right[0] == left[0] + 1 and right[1] == left[1] == 0
@@ -223,14 +381,29 @@ async def bench(args):
                     for left, right in pairwise(session["checkpoints"]))
             for session in sessions
         )
+        # A large object given up, or still unfinished at the end, fails
+        # the run even when the race itself verified.
+        unfinished = link.large.assembler
+        large_objects_ok = not link.large.failed and unfinished is None
         return {
-            "passed": passed,
+            "passed": race_verified and large_objects_ok,
+            "race_verified": race_verified,
+            "large_objects_ok": large_objects_ok,
             "att_mtu": client.mtu_size,
             "request_to_object_ms": {k: v for k, v in link.timings.items()
                                      if not k.endswith("_sent")},
             "certificate": chain.to_obj(),
             "statement": checked.to_obj(),
             "sessions": sessions,
+            "large_objects": {
+                "completed": [[k, t, len(o)] for k, t, o in link.large.completed],
+                "failed": link.large.failed,
+                "unfinished": None if unfinished is None else
+                [unfinished.kind, unfinished.toggle, unfinished.missing()],
+                "duplicates": link.large.duplicates,
+                "refused": link.large.refused,
+                "write_errors": link.write_errors,
+            },
             "server_stats": dict(link.entrant.stats),
             "server_notes": list(link.entrant.notes)[-32:],
         }
@@ -251,6 +424,9 @@ def main(argv=None):
     output = json.dumps(result, indent=2) + "\n"
     args.output.write_text(output, encoding="utf-8")
     print(output, end="")
+    print(f"race_verified={result['race_verified']} "
+          f"large_objects_ok={result['large_objects_ok']} "
+          f"passed={result['passed']}")
     return 0 if result["passed"] else 1
 
 

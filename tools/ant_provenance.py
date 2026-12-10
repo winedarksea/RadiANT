@@ -1930,9 +1930,11 @@ class SegmentBurst:
 
 
 class LargeObjectAssembler:
-    """A verifier's reassembly of one large object from segment bursts, and
-    the GET_SEGMENTS requests that repair it. A burst that disagrees with
-    the descriptor is discarded whole (12.3.16)."""
+    """A verifier's reassembly of one large object from segments, and the
+    GET_SEGMENTS requests that repair it. A segment that disagrees with the
+    descriptor is discarded whole (12.3.16). feed() takes an ANT segment
+    burst; feed_segment() takes a segment already out of its carriage's
+    header (BLE kind 5, 12.7), and feed() ends in it."""
 
     def __init__(self, kind: int, toggle: int, desc: LargeObjectDescriptor):
         self.kind, self.toggle, self.desc = kind, toggle, desc
@@ -1942,21 +1944,30 @@ class LargeObjectAssembler:
         return min(LOBJ_SEG_LEN, self.desc.length - i * LOBJ_SEG_LEN)
 
     def feed(self, burst) -> bool:
-        """True when the burst was a segment of this object. The first copy
-        of a segment is kept: a repeat (a repair crossing a late original)
-        must match it, and one that does not is refused, so a bad copy can
-        never silently replace a good one and leave nothing to repair."""
+        """True when the ANT burst was a segment of this object (its header
+        names this kind, toggle and length); see feed_segment()."""
         try:
             s = SegmentBurst.decode(burst)
         except MalformedError:
             return False
         if (s.kind, s.toggle, s.object_length) != \
-                (self.kind, self.toggle, self.desc.length) or \
-                s.index >= self.desc.segments or \
-                len(s.data) != self._seg_len(s.index):
+                (self.kind, self.toggle, self.desc.length):
             return False
-        have = self.parts.setdefault(s.index, s.data)
-        return have == s.data
+        return self.feed_segment(s.index, s.data)
+
+    def feed_segment(self, index: int, data) -> bool:
+        """True when `data` is segment `index` of this object: in range and
+        exactly that segment's length. The first copy of a segment is kept:
+        a repeat (a repair crossing a late original) must match it, and one
+        that does not is refused, so a bad copy can never silently replace
+        a good one and leave nothing to repair. The caller has already
+        matched the carriage header's kind, toggle and object length."""
+        data = bytes(data)
+        if not 0 <= index < self.desc.segments or \
+                len(data) != self._seg_len(index):
+            return False
+        have = self.parts.setdefault(index, data)
+        return have == data
 
     def missing(self) -> list:
         return [i for i in range(self.desc.segments) if i not in self.parts]
