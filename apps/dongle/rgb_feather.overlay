@@ -2,10 +2,9 @@
 
 /*
  * The Adafruit Feather nRF52840 Express's on-board NeoPixel (P0.16), wired up
- * for CONFIG_ANT_DONGLE_RGB_LED. Applied by the Feather's RELEASE build row,
- * via -DEXTRA_DTC_OVERLAY_FILE=rgb_feather.overlay, in both
- * scripts/build_all.ps1 and .github/workflows/release.yml's build-core matrix.
- * The activity indicator is part of the shipping image.
+ * for CONFIG_ANT_DONGLE_RGB_LED. The `release` target in scripts/build_all.ps1
+ * and the `ship-feather` job in .github/workflows/release.yml pair this overlay
+ * with rgb.conf to build radiant_dongle.uf2 with the RGB activity indicator.
  *
  * WHY THIS IS STILL NOT IN boards/adafruit_feather_nrf52840_nrf52840_uf2.overlay,
  * NOW THAT IT SHIPS. The reason changed and the answer did not.
