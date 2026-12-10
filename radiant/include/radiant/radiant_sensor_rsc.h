@@ -23,11 +23,19 @@
  *     radiant_sensor_rsc_meas() is the measurement as it stands.
  *
  * THE RULES, each stated by a test in radiant/tests/sensor:
- *   - Every report refreshes the deadline (`stale_ms`). When it passes,
- *     speed and cadence are 0 on both radios and the SDM use state is
- *     INACTIVE. The accumulators never go back.
+ *   - Every report refreshes the deadline (`stale_ms`) of EVERY field, not
+ *     just the fields it carries: a stride-only report keeps the last
+ *     motion report's speed and cadence alive for another `stale_ms`. A
+ *     sensor whose two reports can fail independently must keep sending
+ *     motion (0 when it has nothing) or accept that. When the deadline
+ *     passes, speed and cadence are 0 on both radios and the SDM use state
+ *     is INACTIVE. The accumulators never go back.
  *   - Active time (SDM page 1's time) runs only while the sensor is fresh
  *     and moving (speed > 0), charged in delivery time between calls.
+ *     A DELIBERATE DEVIATION THE RECEIVER CAN SEE: the SDM profile says
+ *     page 1's time starts when the SDM is powered on; this reports moving
+ *     time instead, so a watch's elapsed time from this pod stops while the
+ *     runner stands still, and does not match its own clock.
  *   - CADENCE IS STRIDES IN, STEPS OUT ON BLE: SDM gets the strides/min
  *     integer and 1/16 nibble, RSC gets twice that, rounded
  *     (radiant_ble_rscs_cadence_from_strides16()).
@@ -42,8 +50,10 @@
  *     RADIANT_BLE_RSCS_RUNNING_MM_S).
  *
  * ONE CONTEXT. Every function here is called from one context only; nothing
- * is locked. The RSCS Control Point action (Bluetooth RX thread) hands Set
- * Cumulative Value to that context before calling radiant_sensor_rsc_set_total().
+ * is locked. The RSCS Control Point's set_cumulative action runs on the
+ * Bluetooth RX thread: it must hand Set Cumulative Value to the publisher's
+ * context (a work item, a message queue) and call
+ * radiant_sensor_rsc_set_total() there, never directly.
  */
 
 #ifndef RADIANT_SENSOR_RSC_H_
@@ -89,10 +99,17 @@ struct radiant_sensor_rsc {
 	uint32_t next_notify_ms;
 };
 
-/* stale_ms: a report older than this is a gap (must be > 0). running_mm_s: the
- * walking/running split, 0 for RADIANT_BLE_RSCS_RUNNING_MM_S. */
-void radiant_sensor_rsc_init(struct radiant_sensor_rsc *p, uint32_t stale_ms,
-			     uint32_t running_mm_s);
+/*
+ * stale_ms: a report older than this is a gap. running_mm_s: the
+ * walking/running split, 0 for RADIANT_BLE_RSCS_RUNNING_MM_S.
+ *
+ * Returns 0, or -EINVAL (and *p untouched) for a NULL p, stale_ms == 0 (every
+ * reading would be stale on arrival) or stale_ms >= 2^31 (the deadline is
+ * compared across the 32-bit millisecond wrap, so it must lie within half
+ * the clock's range). Nothing is clamped silently.
+ */
+int radiant_sensor_rsc_init(struct radiant_sensor_rsc *p, uint32_t stale_ms,
+			    uint32_t running_mm_s);
 
 /* Instantaneous speed (mm/s) and cadence (strides/min in 1/16). */
 void radiant_sensor_rsc_motion(struct radiant_sensor_rsc *p, uint32_t speed_mm_s,

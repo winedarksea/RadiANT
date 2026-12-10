@@ -5,6 +5,7 @@
  * Kernel-free; compiled unmodified by radiant/tests/sensor on native_sim.
  */
 
+#include <errno.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -60,15 +61,18 @@ static void refresh(struct radiant_sensor_rsc *p, uint32_t now_ms)
 	p->reported = true;
 }
 
-void radiant_sensor_rsc_init(struct radiant_sensor_rsc *p, uint32_t stale_ms,
-			     uint32_t running_mm_s)
+int radiant_sensor_rsc_init(struct radiant_sensor_rsc *p, uint32_t stale_ms,
+			    uint32_t running_mm_s)
 {
-	if (p == NULL) {
-		return;
+	/* at_or_after() compares across the wrap with a signed difference, so
+	 * a deadline 2^31 ms or more ahead would read as already past. */
+	if (p == NULL || stale_ms == 0u || stale_ms >= 0x80000000u) {
+		return -EINVAL;
 	}
 	memset(p, 0, sizeof(*p));
-	p->stale_ms = (stale_ms == 0u) ? 1u : stale_ms;
+	p->stale_ms = stale_ms;
 	p->running_mm_s = (running_mm_s == 0u) ? RADIANT_BLE_RSCS_RUNNING_MM_S : running_mm_s;
+	return 0;
 }
 
 void radiant_sensor_rsc_motion(struct radiant_sensor_rsc *p, uint32_t speed_mm_s,

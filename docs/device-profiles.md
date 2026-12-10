@@ -1804,6 +1804,15 @@ than one channel with a wider page set.
    `radiant_ble_rscs_cadence_from_strides16()` in `<radiant/radiant_ble_rscs.h>` — or exactly one
    of the three outputs this project emits will be wrong by a factor of two.
 
+**Page 1's time: a deliberate deviation in `radiant_sensor_rsc`.** The profile
+says the time "starts when the SDM is powered on". The running publisher
+(`<radiant/radiant_sensor_rsc.h>`, the foot-pod path) feeds page 1 with
+**moving time** instead: it advances only while the reading is fresh and the
+speed is above 0. A receiver can see this: elapsed time from such a pod stops
+while the runner stands still and drifts from the receiver's own clock.
+`apps/treadmill` does not use the publisher; it sends its own session time
+(in-use time, `treadmill_state.elapsed_ms`).
+
 **The interleave** is `1, 1, X, X` repeating for 64 messages, then pages 80 and
 81 twice consecutively: a 66-message cycle, where X alternates between page 2
 and page 3 group by group. As with FE-C, 66 is not 121, so the common pair
