@@ -254,9 +254,12 @@ native_sim under `tests/ble` and `tests/sensor`, and a thin Zephyr glue file.
 - **SC Control Point core** (`radiant_ble_sc.h`, `CONFIG_RADIANT_BLE_SC`).
   `radiant_ble_sc_cp_decide()` turns a CSCS/RSCS SC Control Point write into
   either an ATT error or an action plus the response to indicate. The
-  `radiant_ble_sc_dialect_cps` table gives the Cycling Power opcodes, response
-  code and ATT errors, so a CPS Control Point can reuse the same core. The app
-  owns the GATT service and performs the action.
+  `radiant_ble_sc_dialect_cps` table gives the Cycling Power numbering of the
+  common procedures (opcodes, response code, ATT errors). The CPS-only
+  procedures (Set Crank Length, Start Offset Compensation, ...) are not
+  implemented; Phase 2 adds a CPS layer on top that decides those and passes
+  the rest to this core. The app owns the GATT service and performs the
+  action.
 - **Pairing key** (`CONFIG_RADIANT_BLE_PAIRING_KEY=<input key code>`). Holding
   that key for `_HOLD_MS` opens the pairing window for `_WINDOW_S` seconds.
   The key comes from the Zephyr input subsystem (`gpio-keys` or any other
@@ -267,14 +270,21 @@ native_sim under `tests/ble` and `tests/sensor`, and a thin Zephyr glue file.
 - **Battery** (`radiant_battery.h`, `CONFIG_RADIANT_BATTERY`). One runtime
   battery state, set by the app (`radiant_battery_set()`) or polled from the
   `radiant,battery` chosen node (a `fuel_gauge` device, or a voltage sensor
-  read through an OCV table). When `CONFIG_BT_BAS` is on, the state feeds BAS
-  and BAS level status. ANT+ page 82 and the SDM status code use
-  `radiant_battery_get_ant82()` / `_get_sdm()` with the
-  `radiant_profile_*_set_battery()` setters. The battery id stays with the
-  caller.
+  read through an OCV table; a failed read keeps the last good value, and a
+  device that is late to come up is picked up at the next poll). When
+  `CONFIG_BT_BAS` is on, the state feeds BAS and BAS level status; with no
+  known charge, Battery Level reads 0 % beside BLS "Unknown" (never Zephyr's
+  boot-time 100 %). ANT+ page 82 and the SDM status code use
+  `radiant_battery_get_ant82(count, index)` / `_get_sdm()` with the
+  `radiant_profile_*_set_battery()` setters, which are not thread-safe: call
+  them from the master's own context. Page 82's battery identifier is `0xFF`
+  (not used) for a single battery. Start a state from
+  `radiant_battery_state_init()`: an operating time you give wins, the uptime
+  is only the fallback and restarts on every reboot.
 - **Persisted settings** (`radiant_sensor_settings.h`,
   `CONFIG_RADIANT_SENSOR_SETTINGS`). Small key/value settings (wheel size,
   calibration offset, location) in the `rsens` settings subtree. Writes are
   coalesced: a control-point change is written after `_SET_GUARD_MS`, a
-  frequently changing value at most every `_FLUSH_MIN_S` seconds, and anything
+  frequently changing value at most every `_FLUSH_MIN_S` seconds (a failed
+  write backs off from 1 s, doubling to 5 min), and anything
   dirty on BLE disconnect.
