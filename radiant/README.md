@@ -33,7 +33,7 @@ manifest:
       path: modules/lib/radiant
 ```
 
-The first release containing the API below is the one after v1.2.0.
+The API shown below requires RadiANT v1.3.0 or later.
 
 That entry is all west needs: the repository root carries a `zephyr/module.yml`
 that points at the module. Add only this project, and do not `import:` this
