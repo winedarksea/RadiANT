@@ -1573,6 +1573,26 @@ config RADIANT_BRIDGE_MATTER_MAP
 	  contains no Matter call and builds without connectedhomeip.
 	  Registers radiant_matter_sink.
 
+config RADIANT_ZBUS_SINK
+	bool "republish bridge samples on a zbus channel (radiant_zbus_sink.h)"
+	depends on ZBUS
+	help
+	  A sink that republishes every sample on the zbus channel
+	  radiant_sample_chan as a struct radiant_zbus_sample (the sample and
+	  its binding's transport), so a watch or head-unit UI subscribes
+	  the Zephyr way. Thread context only, like every sink; the sensor
+	  path never touches zbus. Registers radiant_zbus_sink.
+
+config RADIANT_ZBUS_SINK_TIMEOUT_MS
+	int "zbus publish timeout, ms"
+	depends on RADIANT_ZBUS_SINK
+	range 0 1000
+	default 10
+	help
+	  How long the bridge drain waits for the channel (a slow listener
+	  or subscriber holds it). A sample that times out is dropped and
+	  counted in radiant_zbus_sink_dropped().
+
 endif # RADIANT_BRIDGE
 
 config RADIANT_ANT_API

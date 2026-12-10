@@ -17,23 +17,36 @@ void radiant_binding_init(void)
 	memset(table, 0, sizeof(table));
 }
 
-static bool same_key(const struct radiant_binding *b, uint16_t devnum,
-		     uint8_t devtype, uint8_t trans_type)
+static bool same_key(const struct radiant_binding *b, uint8_t transport,
+		     uint16_t devnum, uint8_t devtype, uint8_t trans_type)
 {
-	return b->used && b->devnum == devnum && b->devtype == devtype &&
-	       b->trans_type == trans_type;
+	return b->used && b->transport == transport && b->devnum == devnum &&
+	       b->devtype == devtype && b->trans_type == trans_type;
 }
 
-uint32_t radiant_binding_find(uint16_t devnum, uint8_t devtype, uint8_t trans_type)
+static bool transport_ok(uint8_t transport)
+{
+	return transport == RADIANT_BINDING_TRANSPORT_ANT ||
+	       transport == RADIANT_BINDING_TRANSPORT_BLE;
+}
+
+uint32_t radiant_binding_find_on(uint8_t transport, uint16_t devnum,
+				 uint8_t devtype, uint8_t trans_type)
 {
 	uint32_t i;
 
 	for (i = 0u; i < RADIANT_BINDING_MAX; i++) {
-		if (same_key(&table[i], devnum, devtype, trans_type)) {
+		if (same_key(&table[i], transport, devnum, devtype, trans_type)) {
 			return i;
 		}
 	}
 	return RADIANT_BINDING_NONE;
+}
+
+uint32_t radiant_binding_find(uint16_t devnum, uint8_t devtype, uint8_t trans_type)
+{
+	return radiant_binding_find_on(RADIANT_BINDING_TRANSPORT_ANT, devnum,
+				       devtype, trans_type);
 }
 
 static bool uuid_in_use(uint64_t uuid)
@@ -74,11 +87,13 @@ static uint64_t new_uuid(void)
 	return uuid;
 }
 
-static void fill(struct radiant_binding *b, uint16_t devnum, uint8_t devtype,
-		 uint8_t trans_type, uint64_t uuid, const char *label)
+static void fill(struct radiant_binding *b, uint8_t transport, uint16_t devnum,
+		 uint8_t devtype, uint8_t trans_type, uint64_t uuid,
+		 const char *label)
 {
 	memset(b, 0, sizeof(*b));
 	b->used = true;
+	b->transport = transport;
 	b->devnum = devnum;
 	b->devtype = devtype;
 	b->trans_type = trans_type;
@@ -88,13 +103,17 @@ static void fill(struct radiant_binding *b, uint16_t devnum, uint8_t devtype,
 	}
 }
 
-int radiant_binding_bind(uint16_t devnum, uint8_t devtype, uint8_t trans_type,
-		     const char *label, uint32_t *source_out)
+int radiant_binding_bind_on(uint8_t transport, uint16_t devnum, uint8_t devtype,
+			    uint8_t trans_type, const char *label,
+			    uint32_t *source_out)
 {
 	uint32_t existing;
 	uint32_t i;
 
-	existing = radiant_binding_find(devnum, devtype, trans_type);
+	if (!transport_ok(transport)) {
+		return -EINVAL;
+	}
+	existing = radiant_binding_find_on(transport, devnum, devtype, trans_type);
 	if (existing != RADIANT_BINDING_NONE) {
 		if (source_out != NULL) {
 			*source_out = existing;
@@ -104,8 +123,8 @@ int radiant_binding_bind(uint16_t devnum, uint8_t devtype, uint8_t trans_type,
 
 	for (i = 0u; i < RADIANT_BINDING_MAX; i++) {
 		if (!table[i].used) {
-			fill(&table[i], devnum, devtype, trans_type, new_uuid(),
-			     label);
+			fill(&table[i], transport, devnum, devtype, trans_type,
+			     new_uuid(), label);
 			if (source_out != NULL) {
 				*source_out = i;
 			}
@@ -116,18 +135,26 @@ int radiant_binding_bind(uint16_t devnum, uint8_t devtype, uint8_t trans_type,
 	return -ENOSPC;
 }
 
-int radiant_binding_restore(uint16_t devnum, uint8_t devtype, uint8_t trans_type,
-			    uint64_t uuid, const char *label, uint16_t period,
-			    uint32_t *source_out)
+int radiant_binding_bind(uint16_t devnum, uint8_t devtype, uint8_t trans_type,
+		     const char *label, uint32_t *source_out)
+{
+	return radiant_binding_bind_on(RADIANT_BINDING_TRANSPORT_ANT, devnum,
+				       devtype, trans_type, label, source_out);
+}
+
+int radiant_binding_restore_on(uint8_t transport, uint16_t devnum,
+			       uint8_t devtype, uint8_t trans_type,
+			       uint64_t uuid, const char *label,
+			       uint16_t period, uint32_t *source_out)
 {
 	uint32_t existing;
 	uint32_t i;
 
-	if (uuid == 0u) {
+	if (uuid == 0u || !transport_ok(transport)) {
 		return -EINVAL;
 	}
 
-	existing = radiant_binding_find(devnum, devtype, trans_type);
+	existing = radiant_binding_find_on(transport, devnum, devtype, trans_type);
 	if (existing != RADIANT_BINDING_NONE) {
 		if (source_out != NULL) {
 			*source_out = existing;
@@ -144,7 +171,8 @@ int radiant_binding_restore(uint16_t devnum, uint8_t devtype, uint8_t trans_type
 
 	for (i = 0u; i < RADIANT_BINDING_MAX; i++) {
 		if (!table[i].used) {
-			fill(&table[i], devnum, devtype, trans_type, uuid, label);
+			fill(&table[i], transport, devnum, devtype, trans_type,
+			     uuid, label);
 			table[i].period = period;
 			if (source_out != NULL) {
 				*source_out = i;
@@ -154,6 +182,15 @@ int radiant_binding_restore(uint16_t devnum, uint8_t devtype, uint8_t trans_type
 	}
 
 	return -ENOSPC;
+}
+
+int radiant_binding_restore(uint16_t devnum, uint8_t devtype, uint8_t trans_type,
+			    uint64_t uuid, const char *label, uint16_t period,
+			    uint32_t *source_out)
+{
+	return radiant_binding_restore_on(RADIANT_BINDING_TRANSPORT_ANT, devnum,
+					  devtype, trans_type, uuid, label,
+					  period, source_out);
 }
 
 int radiant_binding_set_period(uint32_t source, uint16_t period)

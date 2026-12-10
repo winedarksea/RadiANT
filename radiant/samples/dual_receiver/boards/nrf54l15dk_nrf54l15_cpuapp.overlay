@@ -1,0 +1,14 @@
+/*
+ * nRF54L15 DK: the timer radiant's nrf backend owns outright (as
+ * apps/power_meter's overlay). Required by the backend; not sample-specific.
+ */
+
+/ {
+	chosen {
+		radiant,radio-timer = &timer20;
+	};
+};
+
+&timer20 {
+	status = "okay";
+};

@@ -98,6 +98,18 @@ size_t binding_record_encode(const struct binding_record *r, uint8_t *buf,
 int binding_record_decode(const uint8_t *buf, size_t len,
 			  struct binding_record *r);
 
+/*
+ * Whether `b` is a row this store keeps: an ANT row
+ * (RADIANT_BINDING_TRANSPORT_ANT). A row of any other transport (a BLE peer
+ * bound by radiant_ble_source) is skipped by save and evict. The record has
+ * no transport byte - v1 is pinned - so storing a BLE row would bring it back
+ * after a reboot as an ANT channel ID, and its key (a hash of the peer's
+ * address) could overwrite or evict a real ANT record with the same
+ * (devnum, devtype, trans). A BLE row needs no record anyway: its uuid is
+ * derived from the identity address every boot. False for NULL.
+ */
+bool binding_store_keeps(const struct radiant_binding *b);
+
 /* ── Settings I/O (binding_store.c) ─────────────────────────────────────── */
 
 /*
@@ -125,13 +137,15 @@ bool binding_store_lookup(uint16_t devnum, uint8_t devtype, uint8_t trans,
  * Save `b` as the newest record: in the slot that already holds its channel
  * ID, else a free one, else over the oldest record whose channel ID is not
  * bound now. Returns 0 or a negative errno (the binding itself is unaffected
- * either way: it just will not survive a reboot).
+ * either way: it just will not survive a reboot); -ENOTSUP, writing nothing,
+ * for a row binding_store_keeps() refuses.
  */
 int binding_store_save(const struct radiant_binding *b);
 
 /*
  * A USER EVICTION: delete the record for `b`'s channel ID, then call
- * binding_store_on_evict(b->uuid). Called with the binding still in the table
+ * binding_store_on_evict(b->uuid). For a row binding_store_keeps() refuses
+ * no record is touched; the hook is still called. Called with the binding still in the table
  * (before radiant_binding_unbind()). Never called for a host-takes-channel
  * release, which keeps the record.
  */
