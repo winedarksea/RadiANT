@@ -287,6 +287,10 @@ int binding_store_save(const struct radiant_binding *b)
 	if (b == NULL) {
 		return -EINVAL;
 	}
+	if (!binding_store_keeps(b)) {
+		/* A BLE row: see binding_store_keeps(). */
+		return -ENOTSUP;
+	}
 
 	memset(&rec, 0, sizeof(rec));
 	rec.devnum = b->devnum;
@@ -333,6 +337,12 @@ void binding_store_evict(const struct radiant_binding *b)
 		return;
 	}
 	uuid = b->uuid;
+	if (!binding_store_keeps(b)) {
+		/* No record to delete, and find_slot() could match an ANT
+		 * record with the same three bytes. */
+		binding_store_on_evict(uuid);
+		return;
+	}
 
 	k_mutex_lock(&cache_lock, K_FOREVER);
 	slot = find_slot(b->devnum, b->devtype, b->trans_type);
