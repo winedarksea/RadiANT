@@ -118,7 +118,9 @@
 # radiant.api.multi_addr (the unit and api suites with
 # CONFIG_RADIANT_SEARCH_MULTI_ADDR=y; test_search_multi.c exists only there).
 # 2026-12-09: 53 (wip/ble-1): radiant.sensor (radiant/tests/sensor).
-min_scenarios: 53
+# 2026-12-09: 54 (wip/ble-5): scale.wss (apps/scale/tests/wss: the WSS and BCS
+# encoders), reached through `-T app/apps/scale/tests`.
+min_scenarios: 54
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -477,7 +479,8 @@ min_scenarios: 53
 # 2026-12-09 (bluefin bl1d): 18207 - review round 1 (+6 radiant.sensor, +2 radiant.ble) and master's
 # test_event.c case in each of the ten radiant.unit scenarios.
 # 2026-12-09 (bluefin bl1m, master da13db29 = wip/ble-1 + wip/net8): 19969 observed, all passed.
-min_testcases: 19969
+# 2026-12-09 (bluefin bl5b, wip/ble-5): 19988 - radiant.ftms +7 (FTMS data encoders), scale.wss 12 new.
+min_testcases: 19988
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -975,6 +978,11 @@ min_cases.dongle_thread.mqtt_backoff: 11
 # restarting the count, the provenance hold, the uptime wrap, the hour ceiling,
 # a wake's full count, and the sw0 stop/resume toggle.
 min_cases.power_meter.idle: 12
+# scale.wss (2026-12-09, bluefin bl5b, wip/ble-5): the scale's first suite - the
+# Weight Measurement bytes it indicates (as the old hand-written service), the
+# SI/imperial conversions, every optional field, Measurement Unsuccessful, the
+# Feature resolution codes, and the encoder-only Body Composition record.
+min_cases.scale.wss: 12
 # radiant.unit.rules_outputs_off (2026-11-26): radiant.unit with
 # RADIANT_BRIDGE_RULES_OUT_ZONE3=n and _AT_REST=n. radiant.unit minus the 7
 # rules cases that skip for a compiled-out output, plus the scenario-only case.
@@ -1016,7 +1024,9 @@ min_cases.radiant.ble: 74
 # Training Status, status and Service Data bytes).
 # 2026-11-28: 25 (mp3g), the receipt epoch and over-long writes.
 # 2026-11-28: 27 (mp4e), passive Start and the applied-value status.
-min_cases.radiant.ftms: 27
+# 2026-12-09: 34 (bluefin bl5b, wip/ble-5): +7 Treadmill Data / Indoor Bike Data
+# encoder vectors (radiant_ble_ftms_data.c, moved out of the two apps).
+min_cases.radiant.ftms: 34
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,
