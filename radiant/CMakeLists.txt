@@ -224,6 +224,7 @@ if(CONFIG_RADIANT_BRIDGE)
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BRIDGE_RULES src/bridge/radiant_rules.c)
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BRIDGE_LIVENESS src/bridge/radiant_liveness.c)
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BRIDGE_MATTER_MAP src/bridge/radiant_matter.c)
+  zephyr_library_sources_ifdef(CONFIG_RADIANT_ZBUS_SINK src/bridge/radiant_zbus_sink.c)
   # Without this the sink list's start and end symbols do not exist.
   zephyr_linker_sources(SECTIONS src/bridge/radiant_bridge_sections.ld)
 endif()
@@ -371,6 +372,12 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_CTRL_ARBITER src/ble/radiant_ctrl_ar
 # Bluetooth host; also compiled, unmodified, by radiant/tests/ble_decode on
 # native_sim.
 zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_DECODE src/ble/radiant_ble_decode.c)
+# The BLE source (a BLE sensor onto the sample bus through the ANT+ adapters)
+# needs no Bluetooth host either and is also compiled, unmodified, by
+# radiant/tests/ble_source on native_sim. The central is GATT glue over the
+# stock Zephyr host (radiant/tests/ble_build compiles it).
+zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_SOURCE src/ble/radiant_ble_source.c)
+zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_CENTRAL src/ble/radiant_ble_central.c)
 
 if(CONFIG_RADIANT_BLE_PAIRING_WINDOW AND CONFIG_BT_KEYS_OVERWRITE_OLDEST)
   message(FATAL_ERROR
