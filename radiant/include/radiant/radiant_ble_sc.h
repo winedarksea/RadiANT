@@ -97,8 +97,8 @@ extern "C" {
 /* ── ATT errors a control-point write is refused with ───────────────────── */
 #define RADIANT_BLE_SC_ATT_IN_PROGRESS  0x80u /* CSCS/RSCS */
 #define RADIANT_BLE_SC_ATT_CCC          0x81u /* CSCS/RSCS */
-#define RADIANT_BLE_ATT_IN_PROGRESS     0xFEu /* Core Spec Supplement (CPS) */
-#define RADIANT_BLE_ATT_CCC_IMPROPER    0xFDu /* Core Spec Supplement (CPS) */
+#define RADIANT_BLE_ATT_IN_PROGRESS     0xFEu /* CSS Part B (CPS) [recalled, unverified] */
+#define RADIANT_BLE_ATT_CCC_IMPROPER    0xFDu /* CSS Part B (CPS) [recalled, unverified] */
 #define RADIANT_BLE_ATT_INVALID_ATT_LEN 0x0Du /* an empty write */
 
 /* A control point's numbering of the common procedures. An op of 0 is
