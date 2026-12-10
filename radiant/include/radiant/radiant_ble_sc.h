@@ -24,12 +24,15 @@
  * Configured; CPS uses the Core Specification Supplement's common 0xFE and
  * 0xFD.
  *
- * HOW CPS LAYERS ON TOP. radiant_ble_sc_cp_decide() runs the ATT checks and the
- * common procedures; an op code it does not know comes back as
- * RADIANT_BLE_SC_ACT_UNKNOWN_OP with result Op Code Not Supported. A CPS core
- * then decides its own op codes (Set Crank Length 0x04, Start Offset
- * Compensation 0x0C, ...) from the same request and frames its answer with
- * radiant_ble_sc_cp_response() - or answers the UNKNOWN_OP result as it is.
+ * HOW A CPS LAYER WOULD SIT ON TOP (not written yet: Phase 2).
+ * radiant_ble_sc_cp_decide() runs the ATT checks and the common procedures
+ * with the CPS dialect; an op code it does not know comes back as
+ * RADIANT_BLE_SC_ACT_UNKNOWN_OP with result Op Code Not Supported. A CPS
+ * layer can then decide its own op codes (Set Crank Length 0x04, Start
+ * Offset Compensation 0x0C, ...) from the same request and frame its answer
+ * with radiant_ble_sc_cp_response() - or answer the UNKNOWN_OP result as it
+ * is. Today only the dialect table (op codes, response code, ATT errors)
+ * exists; no CPS-specific op code is decided here.
  *
  * THE PATTERN is radiant_ble_ftms_core.c's: a pure decision (no kernel, no
  * Bluetooth host, radiant/tests/ble runs the decision table on native_sim),
