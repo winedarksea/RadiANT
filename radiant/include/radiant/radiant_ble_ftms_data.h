@@ -29,7 +29,14 @@
  *     Force On Belt AND Power Output.
  *   - bits 13..15 are reserved in both records: -EINVAL.
  *
- * SPLITTING. A record with every field (34 / 30 bytes) exceeds the 20-byte
+ * FIELD WIDTHS follow the GATT Specification Supplement (2025-01-15, 3.241
+ * Treadmill Data, 3.127 Indoor Bike Data), with ONE exception kept for the
+ * smart trainer's on-air bytes: Indoor Bike Data's Resistance Level is
+ * written as FTMS 1.0's sint16 (the GSS has uint8 x10). Treadmill Data's pace
+ * fields are the GSS's uint16 seconds (FTMS 1.0's XML had uint8 0.1 km/min);
+ * no application sets them.
+ *
+ * SPLITTING. A record with every field (36 / 30 bytes) exceeds the 20-byte
  * payload of a default 23-byte ATT_MTU; FTMS 1.0 then splits it across
  * notifications with More Data. The encoder does not split: it returns
  * -ENOMEM when `cap` cannot hold what the flags select, and a caller whose
@@ -72,7 +79,7 @@ extern "C" {
 #define RADIANT_BLE_FTMS_TD_RESERVED        0xE000u
 
 /* Every field present (More Data clear). */
-#define RADIANT_BLE_FTMS_TD_MAX 34u
+#define RADIANT_BLE_FTMS_TD_MAX 36u
 
 struct radiant_ble_ftms_treadmill_data {
 	uint16_t flags;                /* as on the air */
@@ -83,8 +90,8 @@ struct radiant_ble_ftms_treadmill_data {
 	int16_t  ramp_angle;           /* 0.1 degree */
 	uint16_t pos_elevation;        /* 0.1 m */
 	uint16_t neg_elevation;        /* 0.1 m */
-	uint8_t  inst_pace;            /* uint8, 0.1 km/min (FTMS 1.0) */
-	uint8_t  avg_pace;             /* uint8, 0.1 km/min */
+	uint16_t inst_pace_s;          /* uint16, seconds (GSS; FTMS 1.0 had uint8) */
+	uint16_t avg_pace_s;           /* uint16, seconds */
 	uint16_t total_energy_kcal;
 	uint16_t energy_per_hour_kcal;
 	uint8_t  energy_per_minute_kcal;
@@ -130,7 +137,12 @@ struct radiant_ble_ftms_indoor_bike_data {
 	uint16_t cadence;              /* Instantaneous Cadence, 0.5 /min */
 	uint16_t avg_cadence;          /* 0.5 /min */
 	uint32_t total_distance_m;     /* uint24, low 24 bits sent */
-	int16_t  resistance;           /* Resistance Level, unitless */
+	/* Resistance Level, sint16 resolution 1 as FTMS 1.0 and
+	 * apps/smart_trainer send it. NOTE: the current GATT Specification
+	 * Supplement (2025-01-15, 3.127) makes it uint8 with resolution 10;
+	 * kept sint16 here so the trainer's bytes do not change - an owner
+	 * decision, see the Phase 5 report. */
+	int16_t  resistance;
 	int16_t  power_w;              /* Instantaneous Power */
 	int16_t  avg_power_w;
 	uint16_t total_energy_kcal;

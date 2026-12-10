@@ -46,8 +46,8 @@ int radiant_ble_ftms_treadmill_data_len(uint16_t flags)
 	n += ((flags & RADIANT_BLE_FTMS_TD_TOTAL_DISTANCE) != 0u) ? 3 : 0;
 	n += ((flags & RADIANT_BLE_FTMS_TD_INCLINATION) != 0u) ? 4 : 0;
 	n += ((flags & RADIANT_BLE_FTMS_TD_ELEVATION_GAIN) != 0u) ? 4 : 0;
-	n += ((flags & RADIANT_BLE_FTMS_TD_INST_PACE) != 0u) ? 1 : 0;
-	n += ((flags & RADIANT_BLE_FTMS_TD_AVERAGE_PACE) != 0u) ? 1 : 0;
+	n += ((flags & RADIANT_BLE_FTMS_TD_INST_PACE) != 0u) ? 2 : 0;
+	n += ((flags & RADIANT_BLE_FTMS_TD_AVERAGE_PACE) != 0u) ? 2 : 0;
 	n += ((flags & RADIANT_BLE_FTMS_TD_EXPENDED_ENERGY) != 0u) ? 5 : 0;
 	n += ((flags & RADIANT_BLE_FTMS_TD_HEART_RATE) != 0u) ? 1 : 0;
 	n += ((flags & RADIANT_BLE_FTMS_TD_METABOLIC_EQUIV) != 0u) ? 1 : 0;
@@ -95,10 +95,10 @@ int radiant_ble_ftms_treadmill_data_encode(const struct radiant_ble_ftms_treadmi
 		le16(&w, d->neg_elevation);
 	}
 	if ((f & RADIANT_BLE_FTMS_TD_INST_PACE) != 0u) {
-		u8(&w, d->inst_pace);
+		le16(&w, d->inst_pace_s);
 	}
 	if ((f & RADIANT_BLE_FTMS_TD_AVERAGE_PACE) != 0u) {
-		u8(&w, d->avg_pace);
+		le16(&w, d->avg_pace_s);
 	}
 	if ((f & RADIANT_BLE_FTMS_TD_EXPENDED_ENERGY) != 0u) {
 		le16(&w, d->total_energy_kcal);
