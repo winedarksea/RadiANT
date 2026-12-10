@@ -28,6 +28,7 @@
 #include <zephyr/bluetooth/byteorder.h>
 
 #include <radiant/radiant_ble_adv.h>
+#include <radiant/radiant_ble_adv_payload.h>
 #include <radiant/radiant_ble_dis.h>
 #include <radiant/radiant_ble_hrs.h>
 
@@ -50,39 +51,34 @@ static atomic_t disconnect_seen;
 	(IS_ENABLED(CONFIG_RADIANT_BLE_NAME_DEVNUM_SUFFIX) ? RADIANT_BLE_NAME_SUFFIX_MAX : 0u)
 
 /*
+ * The payload is built by radiant_ble_adv_payload (radiant_ble_adv_payload.h),
+ * which checks the 31-byte budget itself:
+ *
+ *   advertising data: flags 3 + the HRS UUID 4 + the name 2 + N
+ *   scan response:    the appearance (CONFIG_BT_DEVICE_APPEARANCE, 833 Heart
+ *                     Rate Belt, defaulted in apps/hrm_ble/Kconfig) 4
+ *
  * The name goes in the advertising payload, not just the GAP Device Name
- * characteristic, so an unconnected scanner sees a name rather than a bare MAC.
+ * characteristic, so an unconnected scanner sees a name rather than a bare MAC;
+ * the appearance in the scan response, so an active scanner (nRF Connect, a
+ * phone's pairing screen) still sees the icon before connecting.
  *
- * THE BUDGET IS 22 CHARACTERS, and it is worth the arithmetic because the file
- * this replaced said "~24" from memory and was wrong. Against the 31-byte
- * legacy advertising payload, each AD structure costs a length byte and a type
- * byte on top of its data:
- *
- *   flags        1 + 1 + 1 =  3
- *   UUID16 list  1 + 1 + 2 =  4
- *   name         1 + 1 + N =  2 + N
- *                            ------
- *                            9 + N  <=  31   ->   N <= 22
- *
- * "RadiANT HR" is 10, so the default has 12 characters of headroom - and with
+ * THE NAME BUDGET IS 22 CHARACTERS (9 + N <= 31). "RadiANT HR" is 10, so the
+ * default has 12 characters of headroom - and with
  * CONFIG_RADIANT_BLE_NAME_DEVNUM_SUFFIX the " <devnum>" suffix takes up to 6
- * of them. A product name that overruns is not a warning: bt_le_adv_start()
- * returns -EINVAL on every attempt, and the node transmits ANT+ perfectly and
- * never advertises, with the only evidence a log line on a board that has no
- * console attached. Hence a BUILD_ASSERT rather than a runtime check.
+ * of them. The builder refuses an over-long payload at start-up, but a node
+ * that never advertises shows that only in a log on a board that may have no
+ * console attached, so the budget stays a BUILD_ASSERT as well.
  */
-BUILD_ASSERT(sizeof(CONFIG_BT_DEVICE_NAME) - 1u + NAME_SUFFIX_BUDGET <= 22u,
+BUILD_ASSERT(RADIANT_BLE_ADV_BYTES_FLAGS + RADIANT_BLE_ADV_BYTES_UUID16(1u) +
+		     RADIANT_BLE_ADV_BYTES_NAME(sizeof(CONFIG_BT_DEVICE_NAME) - 1u +
+						NAME_SUFFIX_BUDGET) <=
+	     RADIANT_BLE_ADV_DATA_MAX,
 	     "CONFIG_BT_DEVICE_NAME (plus the 6-character devnum suffix when "
 	     "CONFIG_RADIANT_BLE_NAME_DEVNUM_SUFFIX is on) does not fit the "
 	     "31-byte legacy advertising payload beside the flags and the HRS "
 	     "UUID: the budget is 22 characters (3 + 4 + 2 + N <= 31). Over it, "
-	     "bt_le_adv_start() returns -EINVAL and the node silently never "
-	     "advertises.");
-
-/* The advertised name: CONFIG_BT_DEVICE_NAME, or "<name> <devnum>" once
- * hrm_ble_start() has written it. */
-static char adv_name[sizeof(CONFIG_BT_DEVICE_NAME) + RADIANT_BLE_NAME_SUFFIX_MAX] =
-	CONFIG_BT_DEVICE_NAME;
+	     "the node never advertises.");
 
 #if defined(CONFIG_RADIANT_BLE_NAME_DEVNUM_SUFFIX)
 /* bt_set_name() refuses a name longer than its store with -ENOMEM. */
@@ -92,27 +88,7 @@ BUILD_ASSERT(sizeof(CONFIG_BT_DEVICE_NAME) - 1u + RADIANT_BLE_NAME_SUFFIX_MAX <=
 	     "CONFIG_BT_DEVICE_NAME_MAX");
 #endif
 
-#define AD_NAME 2
-
-static struct bt_data ad[] = {
-	BT_DATA_BYTES(BT_DATA_FLAGS, (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR)),
-	BT_DATA_BYTES(BT_DATA_UUID16_ALL,
-		      BT_UUID_16_ENCODE(BT_UUID_HRS_VAL)),
-	[AD_NAME] = BT_DATA(BT_DATA_NAME_COMPLETE, adv_name,
-			    sizeof(CONFIG_BT_DEVICE_NAME) - 1u),
-};
-
-/*
- * The appearance (833, Heart Rate Belt - CONFIG_BT_DEVICE_APPEARANCE, defaulted
- * in apps/hrm_ble/Kconfig) in the SCAN RESPONSE, not the advertising payload:
- * the payload's 22-character name budget above stays as it was, and an active
- * scanner - nRF Connect, a phone's pairing screen - still sees the icon before
- * connecting. GAP's Appearance characteristic carries it after.
- */
-static const struct bt_data sd[] = {
-	BT_DATA_BYTES(BT_DATA_GAP_APPEARANCE,
-		      BT_BYTES_LIST_LE16(CONFIG_BT_DEVICE_APPEARANCE)),
-};
+static const uint16_t adv_uuids[] = { BT_UUID_HRS_VAL };
 
 /*
  * ONE definition of what "advertising" means for this node, registered with
@@ -237,30 +213,23 @@ int hrm_ble_start(uint16_t devnum, uint32_t serial)
 	 * Kconfig strings and is not a reason to stay invisible. */
 	(void)radiant_ble_dis_apply(serial);
 
-#if defined(CONFIG_RADIANT_BLE_NAME_DEVNUM_SUFFIX)
-	{
-		int n = radiant_ble_name_with_devnum(adv_name, sizeof(adv_name),
-						     CONFIG_BT_DEVICE_NAME, devnum);
-
-		if (n > 0) {
-			ad[AD_NAME].data_len = (uint8_t)n;
-			err = bt_set_name(adv_name);
-			if (err != 0) {
-				LOG_WRN("bt_set_name(%s): %d", adv_name, err);
-			}
-		}
-	}
-#else
-	ARG_UNUSED(devnum);
-#endif
-
 	adv_param = *BT_LE_ADV_CONN_FAST_1;
 	adv_param.interval_min = ADV_UNITS(CONFIG_HRM_BLE_ADV_INTERVAL_MS);
 	adv_param.interval_max = ADV_UNITS(CONFIG_HRM_BLE_ADV_INTERVAL_MS) + 16u;
 
-	err = radiant_ble_adv_init(&adv_param, ad, ARRAY_SIZE(ad), sd, ARRAY_SIZE(sd));
+	/* The name (with the devnum suffix under
+	 * CONFIG_RADIANT_BLE_NAME_DEVNUM_SUFFIX, also given to bt_set_name()), the
+	 * HRS UUID and the appearance; registered with radiant_ble_adv. */
+	err = radiant_ble_adv_payload_init(&adv_param, &(const struct radiant_ble_adv_payload_cfg){
+		.uuid16 = adv_uuids,
+		.uuid16_count = ARRAY_SIZE(adv_uuids),
+		.appearance_in = RADIANT_BLE_ADV_IN_SD,
+		.name_in = RADIANT_BLE_ADV_IN_AD,
+		.name = CONFIG_BT_DEVICE_NAME,
+		.devnum = devnum,
+	});
 	if (err != 0) {
-		LOG_ERR("radiant_ble_adv_init: %d", err);
+		LOG_ERR("radiant_ble_adv_payload_init: %d", err);
 		return err;
 	}
 
@@ -276,6 +245,6 @@ int hrm_ble_start(uint16_t devnum, uint32_t serial)
 	}
 
 	LOG_INF("BLE: SIG HRS advertising every %u ms as '%s'",
-		(unsigned)CONFIG_HRM_BLE_ADV_INTERVAL_MS, adv_name);
+		(unsigned)CONFIG_HRM_BLE_ADV_INTERVAL_MS, radiant_ble_adv_payload_name());
 	return 0;
 }

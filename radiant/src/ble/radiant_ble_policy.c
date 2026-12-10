@@ -382,3 +382,45 @@ int radiant_ble_lru_decode(const uint8_t *in, size_t len,
 	}
 	return (int)count;
 }
+
+/* ── The pairing key's long press ─────────────────────────────────────────── */
+
+enum radiant_ble_key_action radiant_ble_key_event(struct radiant_ble_key_state *k,
+						  int32_t value, int64_t now_ms)
+{
+	if (k == NULL) {
+		return RADIANT_BLE_KEY_NONE;
+	}
+	if (value != 0) {
+		/* A press, or an auto-repeat of one already down. */
+		if (k->down) {
+			return RADIANT_BLE_KEY_NONE;
+		}
+		k->down = true;
+		/* Contact bounce after the window opened: a re-press inside the
+		 * settle time continues the press that fired, so it cannot
+		 * re-open the window (and restart its clock). */
+		if (k->fired && now_ms - k->up_ms < RADIANT_BLE_KEY_SETTLE_MS) {
+			return RADIANT_BLE_KEY_NONE;
+		}
+		k->fired = false;
+		k->down_ms = now_ms;
+		return RADIANT_BLE_KEY_ARM;
+	}
+	if (!k->down) {
+		return RADIANT_BLE_KEY_NONE;
+	}
+	k->down = false;
+	k->up_ms = now_ms;
+	return k->fired ? RADIANT_BLE_KEY_NONE : RADIANT_BLE_KEY_DISARM;
+}
+
+bool radiant_ble_key_due(struct radiant_ble_key_state *k, int64_t now_ms,
+			 uint32_t hold_ms)
+{
+	if (k == NULL || !k->down || k->fired || now_ms - k->down_ms < (int64_t)hold_ms) {
+		return false;
+	}
+	k->fired = true;
+	return true;
+}

@@ -378,10 +378,16 @@ if(CONFIG_RADIANT_BLE)
   zephyr_library_sources(
     src/ble/radiant_ble_policy.c
     src/ble/radiant_ble_adv.c
+    src/ble/radiant_ble_adv_payload.c
     src/ble/radiant_ble_dis.c
   )
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_CONN_POLICY src/ble/radiant_ble_conn.c)
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_PAIRING_WINDOW src/ble/radiant_ble_pairing.c)
+  # The pairing key: CONFIG_RADIANT_BLE_PAIRING_KEY is an input code, 0 = none
+  # (CMake reads "0" as false).
+  if(CONFIG_RADIANT_BLE_PAIRING_KEY)
+    zephyr_library_sources(src/ble/radiant_ble_pairing_key.c)
+  endif()
   # The Fitness Machine Service core. radiant_ble_ftms_core.c is kernel-free
   # and also compiled, unmodified, by radiant/tests/ftms and
   # apps/treadmill/tests/pages on native_sim.
@@ -389,13 +395,31 @@ if(CONFIG_RADIANT_BLE)
     src/ble/radiant_ble_ftms_core.c
     src/ble/radiant_ble_ftms.c
   )
+  # The SC Control Point core CSCS, RSCS and CPS share. Kernel-free, also
+  # compiled, unmodified, by radiant/tests/ble on native_sim.
+  zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_SC src/ble/radiant_ble_sc_core.c)
   # The Heart Rate Service. radiant_ble_hrs_encode.c is kernel-free and is
-  # also compiled, unmodified, by apps/hrm_ble/tests/publish on native_sim.
+  # also compiled, unmodified, by radiant/tests/sensor on native_sim.
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_HRS
     src/ble/radiant_ble_hrs_encode.c
     src/ble/radiant_ble_hrs.c
   )
 endif()
+
+# ── Sensor plumbing (src/sensor/Kconfig) ──────────────────────────────────
+#
+# The publisher and the pure halves (radiant_battery_map.c,
+# radiant_sensor_settings_core.c) are kernel-free and also compiled,
+# unmodified, by radiant/tests/sensor on native_sim.
+zephyr_library_sources_ifdef(CONFIG_RADIANT_SENSOR_HR src/sensor/radiant_sensor_hr.c)
+zephyr_library_sources_ifdef(CONFIG_RADIANT_BATTERY
+  src/sensor/radiant_battery_map.c
+  src/sensor/radiant_battery.c
+)
+zephyr_library_sources_ifdef(CONFIG_RADIANT_SENSOR_SETTINGS
+  src/sensor/radiant_sensor_settings_core.c
+  src/sensor/radiant_sensor_settings.c
+)
 
 # X25519, under its own symbol and in src/ext/ because it is a standard
 # algorithm rather than RadiANT protocol logic - the directory is the signal

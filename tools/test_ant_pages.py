@@ -1093,6 +1093,21 @@ class TestCommonPages(unittest.TestCase):
         self.assertEqual(got["coarse_voltage"], 3)
         self.assertEqual(got["status"], 3)
         self.assertAlmostEqual(got["voltage"], 3.5)
+        # Table 6-13: one battery leaves the identifier unused (0xFF), not
+        # 0x00, which reads as zero batteries.
+        self.assertEqual(raw[2], 0xFF)
+        self.assertIsNone(got["battery_count"])
+        self.assertIsNone(got["battery_index"])
+
+    def test_page_82_battery_identifier_nibbles(self):
+        self.assertEqual(ap.battery_identifier(), 0xFF)
+        self.assertEqual(ap.battery_identifier(2, 1), 0x12)
+        raw = ap.encode_common_82(0, 3, 2, battery_id=ap.battery_identifier(2, 1))
+        got = ap.decode_common_82(raw)
+        self.assertEqual(got["battery_count"], 2)
+        self.assertEqual(got["battery_index"], 1)
+        with self.assertRaises(ValueError):
+            ap.battery_identifier(16, 0)
 
 
 class TestCommonPage84(unittest.TestCase):

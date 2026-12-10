@@ -530,3 +530,12 @@ enum radiant_profile_radar_slot radiant_profile_radar_next(struct radiant_profil
 	}
 	return fill_targets(r, false, body);
 }
+
+void radiant_profile_radar_set_battery(struct radiant_profile_radar *r,
+				  const struct radiant_profile_common_battery *b)
+{
+	if (r == NULL || b == NULL) {
+		return;
+	}
+	r->cfg.battery = *b;
+}

@@ -1,13 +1,14 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
  *
- * The snapshot both radios read. Pure: no kernel, no radio. See hrm_publish.h
- * for the rules; apps/hrm_ble/tests/publish states each one as a test.
+ * The snapshot both radios read. Pure: no kernel, no radio. See
+ * <radiant/radiant_sensor_hr.h> for the rules; radiant/tests/sensor states each
+ * one as a test.
  */
 
 #include <string.h>
 
-#include "hrm_publish.h"
+#include <radiant/radiant_sensor_hr.h>
 
 /* Modular "now has reached t", valid for differences under 2^31 ms. */
 static bool reached(uint32_t now_ms, uint32_t t_ms)
@@ -17,7 +18,7 @@ static bool reached(uint32_t now_ms, uint32_t t_ms)
 
 /* The longest interval reported as an RR-Interval, in 1/1024 s: the stale
  * limit. Anything longer is a gap, whatever the clock says. */
-static uint32_t rr_limit_1024(const struct hrm_publish *p)
+static uint32_t rr_limit_1024(const struct radiant_sensor_hr *p)
 {
 	uint32_t lim = (uint32_t)(((uint64_t)p->stale_ms * 1024u) / 1000u);
 
@@ -38,14 +39,14 @@ static uint32_t rr_limit_1024(const struct hrm_publish *p)
  *
  * With stale above 32 s the guard falls below stale, so genuine intervals
  * between 64 000 - stale and stale ms are dropped too (legal; see the
- * HRM_BPM_STALE_MS help).
+ * stale_ms note in radiant_sensor_hr.h).
  */
-static uint32_t wrap_guard_ms(const struct hrm_publish *p)
+static uint32_t wrap_guard_ms(const struct radiant_sensor_hr *p)
 {
 	return 64000u - p->stale_ms;
 }
 
-static void refresh(struct hrm_publish *p, uint32_t now_ms)
+static void refresh(struct radiant_sensor_hr *p, uint32_t now_ms)
 {
 	p->deadline_ms = now_ms + p->stale_ms;
 	p->armed = true;
@@ -53,7 +54,7 @@ static void refresh(struct hrm_publish *p, uint32_t now_ms)
 
 /* A gap - contact loss or expiry. No interval spans it, the recent intervals
  * no longer describe the heart, and the old reported rate is not revived. */
-static void gap(struct hrm_publish *p)
+static void gap(struct radiant_sensor_hr *p)
 {
 	p->have_baseline = false;
 	p->recent_count = 0u;
@@ -61,25 +62,25 @@ static void gap(struct hrm_publish *p)
 	p->rate_fresh = false;
 }
 
-static void rr_push(struct hrm_publish *p, uint16_t rr)
+static void rr_push(struct radiant_sensor_hr *p, uint16_t rr)
 {
-	if (p->rr_count == HRM_PUBLISH_RR_MAX) {
+	if (p->rr_count == RADIANT_SENSOR_HR_RR_MAX) {
 		/* Full: the oldest goes - the one legal loss. */
-		memmove(&p->rr[0], &p->rr[1], (HRM_PUBLISH_RR_MAX - 1u) * sizeof(p->rr[0]));
+		memmove(&p->rr[0], &p->rr[1], (RADIANT_SENSOR_HR_RR_MAX - 1u) * sizeof(p->rr[0]));
 		p->rr_count--;
 		p->rr_skipped++;
 	}
 	p->rr[p->rr_count++] = rr;
 
 	p->recent[p->recent_next] = rr;
-	p->recent_next = (uint8_t)((p->recent_next + 1u) % HRM_PUBLISH_DERIVE_N);
-	if (p->recent_count < HRM_PUBLISH_DERIVE_N) {
+	p->recent_next = (uint8_t)((p->recent_next + 1u) % RADIANT_SENSOR_HR_DERIVE_N);
+	if (p->recent_count < RADIANT_SENSOR_HR_DERIVE_N) {
 		p->recent_count++;
 	}
 }
 
 /* 60 * 1024 / mean(recent), rounded; 0 with no interval yet. */
-static uint8_t derived_bpm(const struct hrm_publish *p)
+static uint8_t derived_bpm(const struct radiant_sensor_hr *p)
 {
 	uint32_t sum = 0u;
 	uint32_t bpm;
@@ -104,7 +105,7 @@ static uint8_t derived_bpm(const struct hrm_publish *p)
  * would carry the old rate (or intervals from before the silence) straight
  * across the gap and byte 7 would never drop to 0.
  */
-static bool expire_if_due(struct hrm_publish *p, uint32_t now_ms)
+static bool expire_if_due(struct radiant_sensor_hr *p, uint32_t now_ms)
 {
 	if (p->armed && reached(now_ms, p->deadline_ms)) {
 		p->armed = false;
@@ -114,19 +115,19 @@ static bool expire_if_due(struct hrm_publish *p, uint32_t now_ms)
 	return false;
 }
 
-void hrm_publish_init(struct hrm_publish *p, bool contact_supported, uint32_t stale_ms)
+void radiant_sensor_hr_init(struct radiant_sensor_hr *p, bool contact_supported, uint32_t stale_ms)
 {
 	memset(p, 0, sizeof(*p));
 	p->stale_ms = stale_ms;
 	p->contact_supported = contact_supported;
 	/* Start "detected". A sensor without contact support is always taken
 	 * to have contact; one with it is believed until its first
-	 * hrm_sensor_report_contact(false), so a driver that supports contact
+	 * contact report of false, so a driver that supports contact
 	 * but reports it only on change still publishes from its first beat. */
 	p->contact = true;
 }
 
-void hrm_publish_rate(struct hrm_publish *p, uint8_t bpm, uint32_t now_ms)
+void radiant_sensor_hr_rate(struct radiant_sensor_hr *p, uint8_t bpm, uint32_t now_ms)
 {
 	(void)expire_if_due(p, now_ms);
 	if (!p->contact) {
@@ -144,7 +145,7 @@ void hrm_publish_rate(struct hrm_publish *p, uint8_t bpm, uint32_t now_ms)
 	refresh(p, now_ms);
 }
 
-uint16_t hrm_publish_beat(struct hrm_publish *p, uint16_t seq, uint16_t event_time,
+uint16_t radiant_sensor_hr_beat(struct radiant_sensor_hr *p, uint16_t seq, uint16_t event_time,
 			  uint32_t now_ms)
 {
 	uint16_t n = (uint16_t)(seq - p->last_seq);
@@ -194,7 +195,7 @@ uint16_t hrm_publish_beat(struct hrm_publish *p, uint16_t seq, uint16_t event_ti
 	return n;
 }
 
-void hrm_publish_contact(struct hrm_publish *p, bool detected, uint32_t now_ms)
+void radiant_sensor_hr_contact(struct radiant_sensor_hr *p, bool detected, uint32_t now_ms)
 {
 	(void)now_ms;
 
@@ -204,12 +205,12 @@ void hrm_publish_contact(struct hrm_publish *p, bool detected, uint32_t now_ms)
 	if (!detected) {
 		p->armed = false;
 		gap(p);
-		hrm_publish_rr_clear(p);
+		radiant_sensor_hr_rr_clear(p);
 	}
 	p->contact = detected;
 }
 
-uint8_t hrm_publish_bpm(const struct hrm_publish *p, uint32_t now_ms)
+uint8_t radiant_sensor_hr_bpm(const struct radiant_sensor_hr *p, uint32_t now_ms)
 {
 	if (!p->contact || !p->armed || reached(now_ms, p->deadline_ms)) {
 		return 0u;
@@ -217,51 +218,51 @@ uint8_t hrm_publish_bpm(const struct hrm_publish *p, uint32_t now_ms)
 	return p->rate_fresh ? p->bpm : derived_bpm(p);
 }
 
-bool hrm_publish_tick(struct hrm_publish *p, uint32_t now_ms)
+bool radiant_sensor_hr_tick(struct radiant_sensor_hr *p, uint32_t now_ms)
 {
 	return expire_if_due(p, now_ms);
 }
 
-bool hrm_publish_ble_step(struct hrm_publish *p, uint32_t now_ms, bool subscribed,
+bool radiant_sensor_hr_ble_step(struct radiant_sensor_hr *p, uint32_t now_ms, bool subscribed,
 			  bool disconnected, struct radiant_ble_hrs_meas *m)
 {
 	if (disconnected) {
-		hrm_publish_rr_clear(p);
+		radiant_sensor_hr_rr_clear(p);
 	}
 	if (!subscribed) {
-		hrm_publish_rr_clear(p);
+		radiant_sensor_hr_rr_clear(p);
 		p->notifying = false;
 		return false;
 	}
 	if (!p->notifying) {
 		p->notifying = true;
-		p->next_notify_ms = now_ms + HRM_PUBLISH_NOTIFY_MS;
+		p->next_notify_ms = now_ms + RADIANT_SENSOR_HR_NOTIFY_MS;
 	} else if (!reached(now_ms, p->next_notify_ms)) {
 		return false;
 	} else {
 		/* Accumulate the period rather than re-anchor to the tick, so
 		 * the average stays 1 Hz on a 100 ms tick (the hrm_sim_sched
 		 * lesson); re-anchor only after falling a whole period behind. */
-		p->next_notify_ms += HRM_PUBLISH_NOTIFY_MS;
+		p->next_notify_ms += RADIANT_SENSOR_HR_NOTIFY_MS;
 		if (reached(now_ms, p->next_notify_ms)) {
-			p->next_notify_ms = now_ms + HRM_PUBLISH_NOTIFY_MS;
+			p->next_notify_ms = now_ms + RADIANT_SENSOR_HR_NOTIFY_MS;
 		}
 	}
-	hrm_publish_meas(p, now_ms, m);
+	radiant_sensor_hr_meas(p, now_ms, m);
 	return true;
 }
 
-void hrm_publish_meas(const struct hrm_publish *p, uint32_t now_ms,
+void radiant_sensor_hr_meas(const struct radiant_sensor_hr *p, uint32_t now_ms,
 		      struct radiant_ble_hrs_meas *m)
 {
-	m->bpm = hrm_publish_bpm(p, now_ms);
+	m->bpm = radiant_sensor_hr_bpm(p, now_ms);
 	m->contact_supported = p->contact_supported;
 	m->contact_detected = p->contact_supported && p->contact;
 	m->rr = p->rr;
 	m->rr_count = p->rr_count;
 }
 
-void hrm_publish_rr_consume(struct hrm_publish *p, size_t n)
+void radiant_sensor_hr_rr_consume(struct radiant_sensor_hr *p, size_t n)
 {
 	if (n >= p->rr_count) {
 		p->rr_count = 0u;
@@ -271,7 +272,7 @@ void hrm_publish_rr_consume(struct hrm_publish *p, size_t n)
 	p->rr_count = (uint8_t)(p->rr_count - n);
 }
 
-void hrm_publish_rr_clear(struct hrm_publish *p)
+void radiant_sensor_hr_rr_clear(struct radiant_sensor_hr *p)
 {
 	p->rr_count = 0u;
 }

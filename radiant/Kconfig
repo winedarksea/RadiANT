@@ -2670,5 +2670,8 @@ config RADIANT_SEARCH_DENIAL_ESCAPE_RUN
 # tree) and silently loads nothing from here.
 orsource "src/ble/Kconfig"
 
+# The sensor publishers and shared sensor plumbing, all opt-in.
+orsource "src/sensor/Kconfig"
+
 endif # RADIANT
 

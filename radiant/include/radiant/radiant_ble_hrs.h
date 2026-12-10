@@ -25,7 +25,7 @@
  * good practice, not something HRP requires.
  *
  * The encoder is a pure function (radiant_ble_hrs_encode.c, no kernel, no
- * Bluetooth host) and is compiled unmodified by apps/hrm_ble/tests/publish on
+ * Bluetooth host) and is compiled unmodified by radiant/tests/sensor on
  * native_sim. radiant_ble_hrs.c is the GATT glue.
  */
 #ifndef RADIANT_BLE_HRS_H_
