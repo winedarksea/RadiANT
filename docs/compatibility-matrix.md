@@ -182,6 +182,38 @@ For the trainer rows, C6 also checks that the controlling app's ERG or SIM
 targets took effect. The saved power follows the target the app set. A trainer
 that reports data but ignores control fails C6.
 
+### 4.4 Power meter (`apps/power_meter`, dual preset)
+
+| Row | Device / app | Radio | Device firmware / app version | Board | Image hash | RadiANT commit |
+|---|---|---|---|---|---|---|
+| PM-1 | Garmin watch or Edge, Power sensor (owner names model) | ANT+ Bicycle Power (0x0B) | | | | |
+| PM-2 | A phone + nRF Connect for Mobile | BLE CPS (0x1818) | | | | |
+| PM-3 | Zwift (CPS) | BLE CPS (0x1818) | | | | |
+
+| Check | PM-1 off | PM-1 on | PM-2 off | PM-2 on | PM-3 off | PM-3 on |
+|---|---|---|---|---|---|---|
+| C1 discovery ≤ 10 s | | | | | | |
+| C2 first pairing | | | | | | |
+| C3 bonded reconnect, window closed | N/A | N/A | N/A | N/A | N/A | N/A |
+| C4a link drop | | | | | | |
+| C4b out of range | | | | | | |
+| C4c power cycle | | | | | | |
+| C5 bonds full / replaced phone | N/A | N/A | N/A | N/A | N/A | N/A |
+| C6 data in saved activity | | | | | | |
+| C7 ANT+ loss (abs %, Δ pp) | — | | — | | — | |
+| Zero offset reaches the driver | | | | | N/A | N/A |
+
+CPS needs no security, so the power meter keeps no bonds: C3 and C5 are N/A
+and C2 is "connected, data shows". C6 is power and cadence (Zwift takes
+cadence from the CPS crank revolution data). The zero-offset row: a manual
+zero from the Garmin (page 0x01) and a Start Offset Compensation from nRF
+Connect (Control Point 0x0C) each log one calibration on the device console
+and are answered on the radio that asked; a second request during the first
+is refused.
+
+SIG qualification of the Cycling Power Service implementation
+(`radiant_ble_cps`) remains the manufacturer's job, as for HRS and FTMS.
+
 ---
 
 ## 5. Protocol preconditions (Windows host radio)
