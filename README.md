@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/radiant-logo.svg" alt="RadiANT logo" width="240">
+  <img src="docs/assets/radiant-logo.png" alt="RadiANT logo" width="240">
 </p>
 
 # Radiant: ANT+ Spec Compatible RF Protocol Library
