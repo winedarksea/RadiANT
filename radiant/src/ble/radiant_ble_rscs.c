@@ -69,6 +69,33 @@ static uint8_t location = CONFIG_RADIANT_BLE_RSCS_LOCATION;
 
 static const struct radiant_ble_rscs_ops *ops;
 
+/* ── Reads ──────────────────────────────────────────────────────────────── */
+
+static ssize_t read_feature(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+			    void *buf, uint16_t len, uint16_t offset)
+{
+	return bt_gatt_attr_read(conn, attr, buf, len, offset, &features_le,
+				 sizeof(features_le));
+}
+
+static ssize_t read_location(struct bt_conn *conn, const struct bt_gatt_attr *attr,
+			     void *buf, uint16_t len, uint16_t offset)
+{
+	uint8_t loc = location;
+
+	return bt_gatt_attr_read(conn, attr, buf, len, offset, &loc, sizeof(loc));
+}
+
+static void meas_ccc_changed(const struct bt_gatt_attr *attr, uint16_t value)
+{
+	ARG_UNUSED(attr);
+	LOG_INF("RSCS notifications %s", (value == BT_GATT_CCC_NOTIFY) ? "on" : "off");
+}
+
+/* ── SC Control Point ───────────────────────────────────────────────────── */
+
+#if defined(CONFIG_RADIANT_BLE_RSCS_CONTROL_POINT)
+
 /* The previous Control Point response not yet confirmed (SC CP: Procedure
  * Already In Progress). */
 static atomic_t indicating;
@@ -97,33 +124,6 @@ static void sensor_desc(struct radiant_ble_sc_sensor *s, uint8_t *locs)
 	s->locations = locs;
 	s->n_locations = (uint8_t)supported_locations(locs);
 }
-
-/* ── Reads ──────────────────────────────────────────────────────────────── */
-
-static ssize_t read_feature(struct bt_conn *conn, const struct bt_gatt_attr *attr,
-			    void *buf, uint16_t len, uint16_t offset)
-{
-	return bt_gatt_attr_read(conn, attr, buf, len, offset, &features_le,
-				 sizeof(features_le));
-}
-
-static ssize_t read_location(struct bt_conn *conn, const struct bt_gatt_attr *attr,
-			     void *buf, uint16_t len, uint16_t offset)
-{
-	uint8_t loc = location;
-
-	return bt_gatt_attr_read(conn, attr, buf, len, offset, &loc, sizeof(loc));
-}
-
-static void meas_ccc_changed(const struct bt_gatt_attr *attr, uint16_t value)
-{
-	ARG_UNUSED(attr);
-	LOG_INF("RSCS notifications %s", (value == BT_GATT_CCC_NOTIFY) ? "on" : "off");
-}
-
-/* ── SC Control Point ───────────────────────────────────────────────────── */
-
-#if defined(CONFIG_RADIANT_BLE_RSCS_CONTROL_POINT)
 
 static void ind_destroy(struct bt_gatt_indicate_params *params)
 {

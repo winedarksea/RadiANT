@@ -359,7 +359,7 @@ $nodeTargets = @(
 # apps/treadmill, the fitness-equipment reference design. A third list for the
 # same reason $nodeTargets isn't part of $targets, with its own fields:
 # TREADMILL_SOURCE (SIMULATED/CUSTOM, not HRM_SENSOR's three arms) and its own
-# BLE symbol set (TREADMILL_BLE selects BT_RSCS and BT_SMP, not HRM's set).
+# BLE symbol set (TREADMILL_BLE selects RADIANT_BLE_RSCS and BT_SMP, not HRM's set).
 #
 # Asserted below: the HAL backend and source arm (same rationale as the node
 # rows), CONFIG_TREADMILL_ANT_SDM in BOTH directions (fec_only proves the
@@ -1030,7 +1030,7 @@ try {
                 foreach ($sym in @('CONFIG_TREADMILL_BLE=y',
                                    'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y',
                                    'CONFIG_MPSL_TIMESLOT_SESSION_COUNT=2',
-                                   'CONFIG_BT_RSCS=y',
+                                   'CONFIG_RADIANT_BLE_RSCS=y',
                                    'CONFIG_BT_SMP=y',
                                    'CONFIG_BT_LL_SOFTDEVICE=y')) {
                     if (-not ($cfg | Where-Object { $_ -eq $sym })) {

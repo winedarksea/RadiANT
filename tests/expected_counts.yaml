@@ -477,7 +477,10 @@ min_scenarios: 53
 # 2026-12-09 (bluefin bl1d): 18207 - review round 1 (+6 radiant.sensor, +2 radiant.ble) and master's
 # test_event.c case in each of the ten radiant.unit scenarios.
 # 2026-12-09 (bluefin bl1m, master da13db29 = wip/ble-1 + wip/net8): 19969 observed, all passed.
-min_testcases: 19969
+# 2026-12-09 (bluefin bl4a, wip/ble-4): 19987 - BLE plan Phase 4: radiant.sensor 55 -> 71 (7 RSC
+# encoder + 9 running publisher cases), treadmill.pages 79 -> 81 (RSC golden vectors and the
+# byte-identity sweep against the old bt_rscs output).
+min_testcases: 19987
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -768,7 +771,8 @@ min_cases.hrm_ble.standby: 20
 # 2026-12-08: 79 (bluefin ftmsr1): +5 Reset stops a belt without speed control with its
 # stop hook (a self-paced belt with neither still Resets); refused incline/grade/
 # page 51/speed commands leave the target (a refused incline 0 cannot skip Reset levelling).
-min_cases.treadmill.pages: 79
+# 2026-12-09 (wip/ble-4): +2, RSC parity with the old bt_rscs path (src/rsc.c).
+min_cases.treadmill.pages: 81
 min_cases.treadmill.hr_rx: 3
 # 2026-11-20: +3 (HAL drift item 5, as radiant.unit).
 # 2026-11-20: +1 (the ETIME retry re-read, as radiant.unit).
@@ -1134,7 +1138,8 @@ min_cases.radiant.unit.provenance_ble: 1725
 # moved from hrm_ble.publish), radiant_sensor_hr (20: 18 moved, plus the sequence-jump and wrap cases),
 # radiant_battery mapping (12) and the persisted settings core (11).
 # 2026-12-09 (bluefin bl1d, wip/ble-1 review 1): 55, +3 battery (identifier nibbles, operating time, read errors) and +3 settings (backoff, one-at-a-time pass, stale-key eviction).
-min_cases.radiant.sensor: 55
+# 2026-12-09 (bluefin bl4a, wip/ble-4): +16, test_rscs_encode.c (7) and test_sensor_rsc.c (9).
+min_cases.radiant.sensor: 71
 
 min_cases.radiant.unit.provenance_ble: 1702
 # radiant.unit.multi_addr (2026-12-09, bluefin c2): every radiant.unit case
