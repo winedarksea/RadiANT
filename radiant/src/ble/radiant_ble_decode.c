@@ -278,7 +278,7 @@ int radiant_ble_decode_ftms_bike(const uint8_t *buf, size_t len,
 	f = get_u16(&c);
 	out->flags = f;
 	out->more_data = (f & RADIANT_BLE_DEC_IBD_MORE_DATA) != 0u;
-	/* Fields in flag-bit order (FTMS 1.0 Table 4.9). */
+	/* Fields in flag-bit order (GSS 3.127, Table 3.211). */
 	if (!out->more_data && !c.short_read) {
 		out->has_speed = true;
 		out->speed_centi_kph = get_u16(&c);
@@ -301,7 +301,7 @@ int radiant_ble_decode_ftms_bike(const uint8_t *buf, size_t len,
 	}
 	if ((f & RADIANT_BLE_DEC_IBD_RESISTANCE) != 0u) {
 		out->has_resistance = true;
-		out->resistance = get_s16(&c);
+		out->resistance_raw = get_u8(&c);
 	}
 	if ((f & RADIANT_BLE_DEC_IBD_POWER) != 0u) {
 		out->has_power = true;
@@ -348,7 +348,7 @@ int radiant_ble_decode_ftms_treadmill(const uint8_t *buf, size_t len,
 	f = get_u16(&c);
 	out->flags = f;
 	out->more_data = (f & RADIANT_BLE_DEC_TMD_MORE_DATA) != 0u;
-	/* Fields in flag-bit order (FTMS 1.0 Table 4.5). */
+	/* Fields in flag-bit order (GSS 3.241, Table 3.356). */
 	if (!out->more_data && !c.short_read) {
 		out->has_speed = true;
 		out->speed_centi_kph = get_u16(&c);
@@ -373,11 +373,11 @@ int radiant_ble_decode_ftms_treadmill(const uint8_t *buf, size_t len,
 	}
 	if ((f & RADIANT_BLE_DEC_TMD_PACE) != 0u) {
 		out->has_pace = true;
-		out->pace_tenth_km_per_min = get_u8(&c);
+		out->pace_s_per_500m = get_u16(&c);
 	}
 	if ((f & RADIANT_BLE_DEC_TMD_AVG_PACE) != 0u) {
 		out->has_avg_pace = true;
-		out->avg_pace_tenth_km_per_min = get_u8(&c);
+		out->avg_pace_s_per_500m = get_u16(&c);
 	}
 	if ((f & RADIANT_BLE_DEC_TMD_ENERGY) != 0u) {
 		out->has_energy = true;

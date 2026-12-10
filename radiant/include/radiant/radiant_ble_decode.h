@@ -8,8 +8,14 @@
  *   0x2A63 Cycling Power Measurement       (CPS 1.1)
  *   0x2A5B CSC Measurement                 (CSCS 1.0)
  *   0x2A53 RSC Measurement                 (RSCS 1.0)
- *   0x2AD2 Indoor Bike Data                (FTMS 1.0, Table 4.9)
- *   0x2ACD Treadmill Data                  (FTMS 1.0, Table 4.5)
+ *   0x2AD2 Indoor Bike Data                (GSS 3.127)
+ *   0x2ACD Treadmill Data                  (GSS 3.241)
+ *
+ * FTMS field types are the GATT Specification Supplement's (2025-01-15),
+ * which FTMS 1.0.1 defers to. Two differ from the FTMS 1.0 tables: Indoor
+ * Bike Resistance Level is uint8 (FTMS 1.0: sint16) and Treadmill Pace is
+ * uint16 seconds per 500 m (FTMS 1.0: uint8 0.1 km/min). A device built to
+ * the old tables that sets either flag misaligns every later field.
  *
  * PURE. No kernel, no Bluetooth host: bytes in, a struct out. They build on
  * stock Zephyr and on a host with no Bluetooth at all, and radiant/tests/
@@ -218,7 +224,7 @@ int radiant_ble_decode_rsc(const uint8_t *buf, size_t len,
 
 /* ── FTMS shared pieces ──────────────────────────────────────────────────── */
 
-/* Expended Energy, one flag for three fields (FTMS 1.0 4.9.1.11 / 4.8.1.12):
+/* Expended Energy, one flag for three fields (GSS 3.127 / 3.241):
  * Total Energy uint16 kcal, Energy Per Hour uint16 kcal, Energy Per Minute
  * uint8 kcal. FTMS has the server send 0xFFFF / 0xFF for a sub-field it does
  * not support; they are passed through as is. */
@@ -228,7 +234,7 @@ struct radiant_ble_dec_ftms_energy {
 	uint8_t per_minute_kcal;
 };
 
-/* ── Indoor Bike Data (0x2AD2, FTMS 1.0 4.9) ─────────────────────────────── */
+/* ── Indoor Bike Data (0x2AD2, GSS 3.127) ───────────────────────────────── */
 
 /* Flag bits (uint16); bits 13..15 RFU. Bit 0 is INVERTED: clear means
  * Instantaneous Speed is present; set ("More Data") means it is absent and
@@ -264,9 +270,10 @@ struct radiant_ble_dec_ftms_bike {
 	/* Total Distance, uint24 m. */
 	bool has_distance;
 	uint32_t distance_m;
-	/* Resistance Level, sint16, unitless (resolution 1). */
+	/* Resistance Level, uint8, unitless. GSS 3.127 gives M = 1, d = 1,
+	 * b = 0: the level is raw x 10. The raw byte is kept. */
 	bool has_resistance;
-	int16_t resistance;
+	uint8_t resistance_raw;
 	/* Instantaneous / Average Power, sint16 W. */
 	bool has_power;
 	int16_t power_w;
@@ -290,7 +297,7 @@ struct radiant_ble_dec_ftms_bike {
 int radiant_ble_decode_ftms_bike(const uint8_t *buf, size_t len,
 				 struct radiant_ble_dec_ftms_bike *out);
 
-/* ── Treadmill Data (0x2ACD, FTMS 1.0 4.8) ───────────────────────────────── */
+/* ── Treadmill Data (0x2ACD, GSS 3.241) ─────────────────────────────────── */
 
 /* Flag bits (uint16); bits 13..15 RFU. Bit 0 is INVERTED as in Indoor Bike
  * Data. Bit 3 gates Inclination AND Ramp Angle Setting, bit 4 the Positive
@@ -330,18 +337,19 @@ struct radiant_ble_dec_ftms_treadmill {
 	bool has_elevation;
 	uint16_t pos_elevation_dm;
 	uint16_t neg_elevation_dm;
-	/* Instantaneous / Average Pace, uint8 in 0.1 km/min (FTMS 1.0
-	 * Table 4.5). */
+	/* Instantaneous / Average Pace, uint16 seconds per 500 m (GSS
+	 * 3.241). */
 	bool has_pace;
-	uint8_t pace_tenth_km_per_min;
+	uint16_t pace_s_per_500m;
 	bool has_avg_pace;
-	uint8_t avg_pace_tenth_km_per_min;
+	uint16_t avg_pace_s_per_500m;
 	bool has_energy;
 	struct radiant_ble_dec_ftms_energy energy;
 	/* Heart Rate, uint8 bpm. */
 	bool has_heart_rate;
 	uint8_t heart_rate_bpm;
-	/* Metabolic Equivalent, uint8 in 0.1 MET. */
+	/* Metabolic Equivalent, uint8 in 0.1 MET (FTMS 1.0 and Indoor Bike
+	 * Data; GSS 3.241 states no resolution for the treadmill's). */
 	bool has_met;
 	uint8_t met_tenths;
 	/* Elapsed / Remaining Time, uint16 s. */
