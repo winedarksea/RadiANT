@@ -120,7 +120,10 @@
 # 2026-12-09: 53 (wip/ble-1): radiant.sensor (radiant/tests/sensor).
 # 2026-12-09: 54 (wip/ble-6): radiant.ble_decode (radiant/tests/ble_decode).
 # 2026-12-09: 55 (wip/ble-2 merge): radiant.cps (radiant/tests/cps: CPS encoder, control point, power publisher).
-min_scenarios: 55
+# 2026-12-09: 55 (wip/ble-5): scale.wss (apps/scale/tests/wss: the WSS and BCS
+# encoders), reached through `-T app/apps/scale/tests`.
+# 2026-12-09: 56 (wip/ble-5 merge): radiant.cps + scale.wss.
+min_scenarios: 56
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -486,7 +489,11 @@ min_scenarios: 55
 # 2026-12-09 (wip/ble-2): +38, radiant.cps.
 # 2026-12-09 (wip/ble-2 review 1): +3 radiant.cps (stale calibration token, cancel, energy past 2^32 J).
 # 2026-12-09 (wip/ble-2 merge): 20059 + 41 radiant.cps = 20100 expected.
-min_testcases: 20100
+# 2026-12-09 (bluefin bl5c, wip/ble-5): +19 - radiant.ftms +7 (FTMS data encoders), scale.wss 12 new.
+# 2026-12-09 (bluefin bl5d, wip/ble-5 review 1): 20041 - +2 FTMS encoder/decoder round trips
+# (radiant.ble_decode), +1 scale.wss Feature check.
+# 2026-12-09 (wip/ble-5 merge): 20100 + 22 (ble-5 over 20019) = 20122 expected.
+min_testcases: 20122
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -986,6 +993,12 @@ min_cases.dongle_thread.mqtt_backoff: 11
 # restarting the count, the provenance hold, the uptime wrap, the hour ceiling,
 # a wake's full count, and the sw0 stop/resume toggle.
 min_cases.power_meter.idle: 12
+# scale.wss (2026-12-09, bluefin bl5b, wip/ble-5): the scale's first suite - the
+# Weight Measurement bytes it indicates (as the old hand-written service), the
+# SI/imperial conversions, every optional field, Measurement Unsuccessful, the
+# Feature resolution codes, and the encoder-only Body Composition record.
+# 2026-12-09 (bl5d, review 1): 13, the measurement-fits-Feature check.
+min_cases.scale.wss: 13
 # radiant.unit.rules_outputs_off (2026-11-26): radiant.unit with
 # RADIANT_BRIDGE_RULES_OUT_ZONE3=n and _AT_REST=n. radiant.unit minus the 7
 # rules cases that skip for a compiled-out output, plus the scenario-only case.
@@ -1027,7 +1040,9 @@ min_cases.radiant.ble: 74
 # Training Status, status and Service Data bytes).
 # 2026-11-28: 25 (mp3g), the receipt epoch and over-long writes.
 # 2026-11-28: 27 (mp4e), passive Start and the applied-value status.
-min_cases.radiant.ftms: 27
+# 2026-12-09: 34 (bluefin bl5b, wip/ble-5): +7 Treadmill Data / Indoor Bike Data
+# encoder vectors (radiant_ble_ftms_data.c, moved out of the two apps).
+min_cases.radiant.ftms: 34
 # smart_trainer.glue (2026-11-28, mp4): 6 equipment-state, 3 seam<->model glue
 # and 12 command-path cases (cassandra mp4c).
 # 2026-11-28: 30 (mp4e): reset per source shape, clamped grade status,
@@ -1157,7 +1172,9 @@ min_cases.radiant.sensor: 92
 # receiver-side decoders for HRS, CPS, CSC, RSC and FTMS bike/treadmill data: spec vectors for every
 # flag and field, truncation at every byte, a random-bytes sweep, the HRS encoder round trip.
 # 2026-12-09 (bluefin bl6c): 50, +1 legacy sint16-resistance case after the GSS type fixes.
-min_cases.radiant.ble_decode: 50
+# 2026-12-09 (bl5d, wip/ble-5): 52 - Resistance Level read as sint16 (the legacy case
+# became the smart-trainer record case), +2 encoder/decoder round trips.
+min_cases.radiant.ble_decode: 52
 
 # radiant.cps (2026-12-09, wip/ble-2): CPS measurement encoder, CPS control point
 # decisions/responses and the radiant_sensor_power publisher.

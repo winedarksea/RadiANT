@@ -12,10 +12,13 @@
  *   0x2ACD Treadmill Data                  (GSS 3.241)
  *
  * FTMS field types are the GATT Specification Supplement's (2025-01-15),
- * which FTMS 1.0.1 defers to. Two differ from the FTMS 1.0 tables: Indoor
- * Bike Resistance Level is uint8 (FTMS 1.0: sint16) and Treadmill Pace is
- * uint16 seconds per 500 m (FTMS 1.0: uint8 0.1 km/min). A device built to
- * the old tables that sets either flag misaligns every later field.
+ * which FTMS 1.0.1 defers to, with ONE exception: Indoor Bike Resistance
+ * Level is read as sint16, resolution 1, per FTMS 1.0 and deployed devices
+ * (trainers and apps in the field, and apps/smart_trainer, send it so); GSS
+ * 2025 lists uint8 x10. A one-byte parse of a two-byte field shifts every
+ * later field (power, energy, elapsed time), so the decoder follows what is
+ * on the air (owner decision 2026-12-09). Treadmill Pace is the GSS's uint16
+ * seconds per 500 m (FTMS 1.0: uint8 0.1 km/min).
  *
  * PURE. No kernel, no Bluetooth host: bytes in, a struct out. They build on
  * stock Zephyr and on a host with no Bluetooth at all, and radiant/tests/
@@ -270,10 +273,11 @@ struct radiant_ble_dec_ftms_bike {
 	/* Total Distance, uint24 m. */
 	bool has_distance;
 	uint32_t distance_m;
-	/* Resistance Level, uint8, unitless. GSS 3.127 gives M = 1, d = 1,
-	 * b = 0: the level is raw x 10. The raw byte is kept. */
+	/* Resistance Level, sint16, unitless, resolution 1, per FTMS 1.0 and
+	 * deployed devices. (GSS 2025 3.127 lists uint8 with d = 1; see the
+	 * header comment.) */
 	bool has_resistance;
-	uint8_t resistance_raw;
+	int16_t resistance;
 	/* Instantaneous / Average Power, sint16 W. */
 	bool has_power;
 	int16_t power_w;

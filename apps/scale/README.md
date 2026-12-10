@@ -3,13 +3,18 @@
 ## Optional Bluetooth Weight Scale Service
 
 The optional BLE build adds the SIG Weight Scale Service (WSS, `0x181D`) and
-Device Information Service alongside ANT+. It advertises `0x181D`; the feature
-characteristic reports the configured weight resolution and no optional
-fields, and each completed stable reading is sent once as an encrypted Weight
-Measurement indication (`0x2A9D`) in SI units. The field's wire unit is
-0.005 kg; the Feature value reflects the configured scale resolution (0.1 kg
-by default). The reading is unchanged by BLE; an
-indication is sent only when a bonded/encrypted central has enabled indications.
+the Device Information Service alongside ANT+, on the shared RadiANT BLE layer
+(`radiant_ble_wss`, advertising lifecycle, connection policy, DIS from
+`CONFIG_RADIANT_PRODUCT_*`). It advertises `0x181D` with appearance 3200
+(Generic Weight Scale) every second; the Feature characteristic reports the
+configured weight resolution and no optional fields, and each completed
+stable reading is sent once to each bonded, subscribed central as an encrypted
+Weight Measurement indication
+(`0x2A9D`) in SI units. The field's wire unit is 0.005 kg; the Feature value
+reflects the configured scale resolution (0.1 kg by default). The reading is
+unchanged by BLE; an indication is sent only when a bonded/encrypted central
+has enabled indications, and a reading without a time stamp is held for five
+minutes for a late subscriber.
 
 Build with the optional overlay:
 
@@ -17,9 +22,14 @@ Build with the optional overlay:
 west build -b nrf54l15dk/nrf54l15/cpuapp -s <repo>/apps/scale --no-sysbuild -- -DEXTRA_CONF_FILE=ble.conf
 ```
 
-The image is bondable and stores bonds/CCCD state in settings. BLE pairing,
-reconnection behavior beyond that basic persistence, and multi-central operation
-have not been characterized.
+New bonds are accepted only inside a pairing window: two minutes after
+power-on, or after `scale pair` on the shell (`CONFIG_RADIANT_BLE_PAIRING_WINDOW`
+in `ble.conf`; two bonds, the least recently used replaced). Bonds and CCCD
+state persist in settings. Multi-central operation has not been characterized.
+
+The encoders (`radiant_ble_wss_encode.c`, and the encoder-only Body Composition
+record behind `CONFIG_RADIANT_BLE_BCS`) are tested on native_sim by
+`apps/scale/tests/wss`.
 
 The simulator broadcasts the ANT+ Weight Scale profile on device type `0x77`
 at 4 Hz. Its default device number is 4250. Provenance is enabled in the

@@ -211,6 +211,9 @@ static bool provenance_busy(void)
 static void sleep_work_fn(struct k_work *work)
 {
 	ARG_UNUSED(work);
+#if defined(CONFIG_SCALE_BLE)
+	scale_ble_tick();
+#endif
 	uint32_t now = k_uptime_get_32();
 	bool cap_expired = (uint32_t)(now - wake_started_ms) >= WAKE_CAP_MS;
 	if (!cap_expired && (stepped_on || provenance_busy() ||
@@ -384,6 +387,19 @@ static int cmd_scale(const struct shell *sh, size_t argc, char **argv)
 		shell_print(sh, "load set to %u.%02u kg", load_kg_100 / 100u, load_kg_100 % 100u);
 		return 0;
 	}
+#if defined(CONFIG_SCALE_BLE)
+	if (argc == 2u && strcmp(argv[1], "pair") == 0) {
+		int rc = scale_ble_pairing_window(CONFIG_SCALE_BLE_PAIRING_WINDOW_S);
+
+		if (rc != 0) {
+			shell_error(sh, "pairing window not opened (%d)", rc);
+			return rc;
+		}
+		shell_print(sh, "BLE pairing window open for %u s",
+			    (unsigned)CONFIG_SCALE_BLE_PAIRING_WINDOW_S);
+		return 0;
+	}
+#endif
 	if (argc == 3u && strcmp(argv[1], "step") == 0 &&
 	    (strcmp(argv[2], "on") == 0 || strcmp(argv[2], "off") == 0)) {
 		bool was_on = stepped_on;
@@ -523,12 +539,13 @@ static int cmd_scale(const struct shell *sh, size_t argc, char **argv)
 			    messages);
 		return 0;
 	}
-	shell_error(sh, "scale [load=kg] | step on|off | stable yes|no | zero | calibrate METHOD");
+	shell_error(sh, "scale [load=kg] | step on|off | stable yes|no | zero | calibrate METHOD"
+		    " | pair");
 	return -EINVAL;
 }
 
 SHELL_CMD_ARG_REGISTER(scale, NULL,
-	"simulated scale: load=kg, step on|off, stable yes|no, zero, calibrate METHOD",
+	"simulated scale: load=kg, step on|off, stable yes|no, zero, calibrate METHOD, pair",
 	cmd_scale, 1, 3);
 
 int main(void)
@@ -566,7 +583,8 @@ int main(void)
 		return 0;
 	}
 #if defined(CONFIG_SCALE_BLE)
-	if (scale_ble_start() != 0) {
+	/* The DIS serial is page 81's: the device number. */
+	if (scale_ble_start(CONFIG_SCALE_DEVICE_NUMBER, CONFIG_SCALE_DEVICE_NUMBER) != 0) {
 		LOG_ERR("BLE WSS startup failed");
 	}
 #endif
