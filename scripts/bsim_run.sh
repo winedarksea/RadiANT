@@ -9,7 +9,7 @@
 #       get its own; the logs of the two-device runs go to <outdir>/runs/.
 #   -n  no build: run the images already in ${BSIM_OUT_PATH}/bin.
 #   test  names from radiant/tests/bsim/test_scripts (hrs cps cscs rscs wss
-#       ftms_bike ftms_treadmill pairing); default all.
+#       wss_two ftms_bike ftms_treadmill pairing rc); default all.
 #
 # Needs a Linux host with a built BabbleSim and, in the environment,
 # ZEPHYR_BASE, BSIM_OUT_PATH and BSIM_COMPONENTS_PATH, with the Zephyr Python
