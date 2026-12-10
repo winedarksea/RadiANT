@@ -1,11 +1,11 @@
 {
   "tool": "ant_conformance.py",
   "format": "antser-v1",
-  "antser_path": "archive\\captures\\serial\\conformance-nrf-radiant.antser",
-  "sha256": "3104ad795da0e6c7fd511ecd3eedc65d36c2f1f489eea2f9229d6b109ee5fe0c",
+  "antser_path": "C:/Users/Colin/AppData/Local/Temp/claude/s/103760458496/scratchpad/conf_net8.antser",
+  "sha256": "4b7a600fa1aa4d7d9c5f573812e1f453d2e61855c6d2ec21ec4aa9b27010aa23",
   "cases": 296,
-  "records": 1319,
-  "replies": 635,
+  "records": 1318,
+  "replies": 634,
   "messages_exercised": 50,
   "silent_cases": [],
   "unexpected_replies": [],
@@ -23,8 +23,20 @@
       "why": "radiant implements background scan mode, so this would fill the transcript with whatever sensors happen to be in the room"
     },
     {
+      "what": "MESG_SET_128BIT_NETWORK_KEY_ID",
+      "why": "listed in ant_wire.yaml only so key redaction knows it; a reference stick that implements it would take the probe's bytes as a network key"
+    },
+    {
+      "what": "MESG_CRYPTO_KEY_NVM_OP_ID",
+      "why": "same reason: a store writes an encryption key into the reference stick's NVM, where it outlives the run"
+    },
+    {
       "what": "MESG_RSSI_SEARCH_THRESHOLD_ID",
       "why": "numeric id unresolved without sdk-ant: Proximity search threshold expressed in RSSI rather than in the proximity bins MESG_PROX_SEARCH_CONFIG (0x71) uses. Implied by the ANT_DLL export ANT_RSSI_SetSearchThreshold. Believed to sit in the 0xC0 block of AP2-era extension messages, but no value in that block is corroborated by anything in this repository - the whole host-callable API in archive/host-api/ant_dll_exports.json tops out at 0x7B - so no number is recorded here. The Wave 2 shim looked and came back empty as well: sdk-ant v2.1.0 defines no such id anywhere in its headers or sources, so this stays unresolved rather than merely unverified."
+    },
+    {
+      "what": "MESG_RADIANT_DIAG_ID",
+      "why": "a RadiANT extension message. Nothing implements these yet, so a case for one would record INVALID_MESSAGE today and mean something else in Phase 7 - which is the one thing a transcript diffed across firmware revisions must not do. Add them when the extensions land."
     },
     {
       "what": "MESG_RADIANT_EPOCH_ID",
@@ -44,6 +56,10 @@
     },
     {
       "what": "MESG_RADIANT_SEC_STATUS_ID",
+      "why": "a RadiANT extension message. Nothing implements these yet, so a case for one would record INVALID_MESSAGE today and mean something else in Phase 7 - which is the one thing a transcript diffed across firmware revisions must not do. Add them when the extensions land."
+    },
+    {
+      "what": "MESG_RADIANT_SEC_VERDICT_ID",
       "why": "a RadiANT extension message. Nothing implements these yet, so a case for one would record INVALID_MESSAGE today and mean something else in Phase 7 - which is the one thing a transcript diffed across firmware revisions must not do. Add them when the extensions land."
     },
     {
@@ -205,7 +221,7 @@
     {
       "name": "46-network-key/malformed-long",
       "records": 4,
-      "sha256": "557eb51b2459eccb89dab1149f2fa03021ae3bfce204fbe278b5fe951a4ebb0e"
+      "sha256": "276f0c184a3c0be9b7c92bada429e4ed3909bc268b08434ecb9edac4dccb98a4"
     },
     {
       "name": "46-network-key/malformed-oob-index",
@@ -215,7 +231,7 @@
     {
       "name": "46-network-key/malformed-param-ff",
       "records": 4,
-      "sha256": "0698af3dd98049e7bf34ff80af8c20b055612c2043f91c2ddbfca1c4c07a62f7"
+      "sha256": "e0bbd7971e53a2258168ec29200940716dbdf0d82c925769ed4985998f991b50"
     },
     {
       "name": "46-network-key/malformed-checksum",
@@ -890,7 +906,7 @@
     {
       "name": "71-prox-search-config/malformed-long",
       "records": 6,
-      "sha256": "38d426da19eea0e1ebfc2fae45a9d957363524bf2c68e1c6e1473b47eca0fd50"
+      "sha256": "f3eb5fb28ebeff1d1a550abb6318c788725fb058d9a4014b5ed1b8778301b595"
     },
     {
       "name": "71-prox-search-config/malformed-oob-index",
@@ -1390,7 +1406,7 @@
     {
       "name": "4d-request-capabilities-0/valid",
       "records": 4,
-      "sha256": "c7dbf5363ac412f93c1ffe0915601f2c9633bceca7b7a29361b1a0fb9ca536c7"
+      "sha256": "eba24c02e3a4f2200dcb7e4093273210fef5f9a3657c67ca8e177697b72eded4"
     },
     {
       "name": "4d-request-version-0/valid",
@@ -1450,7 +1466,7 @@
     {
       "name": "4d-request-config-adv-burst-0/valid",
       "records": 4,
-      "sha256": "b0a747812ed1da861cbaac345ca4a59cc90ab0efd6feb8d3c31b31ab72bf12dc"
+      "sha256": "849a347d38eabb7fe2169108002dfb31874cb2ee197ed4721ab9c3859061cdba"
     },
     {
       "name": "4d-request-config-adv-burst-1/valid",
@@ -1514,8 +1530,8 @@
     },
     {
       "name": "frame/malformed-oversize",
-      "records": 4,
-      "sha256": "0b484521285bb84b46918dc272f3f7a286b363d2b9f28dab6ea85fe3719d3a33"
+      "records": 3,
+      "sha256": "09bdcf6d6da315028b9529430789dd3ec452e3d0271d3d352e43e69ca32b032c"
     },
     {
       "name": "frame/malformed-sync",
