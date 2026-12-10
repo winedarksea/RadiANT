@@ -71,9 +71,64 @@ static bool scanning;
 static bool auto_running;
 static bool accept_dirty;
 static struct bt_conn *pending; /* our explicit bt_conn_le_create() */
-/* A pending connection forget_all() cancelled: refused if it completes
- * anyway (the cancel races the controller), so it never bonds. */
-static struct bt_conn *cancelled;
+/*
+ * Connections forget_all() cancelled or disconnected before connected() had
+ * seen them: our pending bt_conn_le_create(), and an auto-connect that
+ * completed while forget_all() held the mutex (connected() was waiting on
+ * it, so there was no peer entry to disconnect, and bt_conn_create_auto_stop()
+ * no longer applied). connected() refuses each one, so none of them requests
+ * security and bonds after the bonds were deleted. Each entry holds a
+ * reference. While any is outstanding no new connection is created, so a
+ * second forget_all() cannot race the first's leftovers.
+ */
+#define REFUSE_MAX (CONFIG_BT_MAX_CONN + 1)
+static struct bt_conn *refused[REFUSE_MAX];
+
+static bool refused_any(void)
+{
+	for (size_t i = 0u; i < REFUSE_MAX; i++) {
+		if (refused[i] != NULL) {
+			return true;
+		}
+	}
+	return false;
+}
+
+static bool refused_has(const struct bt_conn *conn)
+{
+	for (size_t i = 0u; i < REFUSE_MAX; i++) {
+		if (refused[i] == conn) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Takes over the caller's reference. False (reference dropped) if full. */
+static bool refuse_add(struct bt_conn *conn)
+{
+	for (size_t i = 0u; i < REFUSE_MAX; i++) {
+		if (refused[i] == NULL) {
+			refused[i] = conn;
+			return true;
+		}
+	}
+	bt_conn_unref(conn);
+	return false;
+}
+
+/* True if conn was refused; its entry and reference are released. */
+static bool refuse_take(struct bt_conn *conn)
+{
+	for (size_t i = 0u; i < REFUSE_MAX; i++) {
+		if (refused[i] == conn) {
+			bt_conn_unref(refused[i]);
+			refused[i] = NULL;
+			return true;
+		}
+	}
+	return false;
+}
 
 static void kick_fn(struct k_work *w);
 static K_WORK_DEFINE(kick_work, kick_fn);
@@ -273,11 +328,12 @@ static void kick_fn(struct k_work *w)
 
 	bt_foreach_bond(BT_ID_DEFAULT, bond_count, &bw);
 	slot_free = connected_count() < MAX_PEERS;
-	want_scan = window_open && pending == NULL && room_for_new();
+	want_scan = window_open && pending == NULL && !refused_any() &&
+		    room_for_new();
 	/* The controller scans for bonded sensors only while one is missing:
 	 * with every bond connected this costs no radio time at all. */
-	want_auto = !window_open && pending == NULL && slot_free &&
-		    bw.missing > 0u;
+	want_auto = !window_open && pending == NULL && !refused_any() &&
+		    slot_free && bw.missing > 0u;
 
 	if (scanning && !want_scan) {
 		(void)bt_le_scan_stop();
@@ -365,7 +421,7 @@ static void device_found(const bt_addr_le_t *addr, int8_t rssi, uint8_t type,
 	}
 
 	k_mutex_lock(&mtx, K_FOREVER);
-	if (!window_open || !scanning || pending != NULL ||
+	if (!window_open || !scanning || pending != NULL || refused_any() ||
 	    (peer_by_addr(addr) != NULL && peer_by_addr(addr)->conn != NULL)) {
 		k_mutex_unlock(&mtx);
 		return;
@@ -634,9 +690,7 @@ static void connected(struct bt_conn *conn, uint8_t err)
 	}
 
 	k_mutex_lock(&mtx, K_FOREVER);
-	if (conn == cancelled) {
-		bt_conn_unref(cancelled);
-		cancelled = NULL;
+	if (refuse_take(conn)) {
 		k_mutex_unlock(&mtx);
 		if (err == 0u) {
 			(void)bt_conn_disconnect(conn,
@@ -702,6 +756,10 @@ static void disconnected(struct bt_conn *conn, uint8_t reason)
 	struct peer *p;
 
 	k_mutex_lock(&mtx, K_FOREVER);
+	/* A refused connection that connected() had already passed (one it
+	 * was disconnecting itself, for want of a slot) ends here instead;
+	 * left listed it would block new connections for good. */
+	(void)refuse_take(conn);
 	p = peer_by_conn(conn);
 	if (p != NULL) {
 		LOG_INF("sensor disconnected (0x%02x)", reason);
@@ -808,6 +866,20 @@ uint32_t radiant_ble_central_connected(void)
 	return n;
 }
 
+static void refuse_unknown(struct bt_conn *conn, void *user_data)
+{
+	struct bt_conn_info info;
+
+	ARG_UNUSED(user_data);
+	if (bt_conn_get_info(conn, &info) != 0 ||
+	    info.role != BT_CONN_ROLE_CENTRAL || peer_by_conn(conn) != NULL ||
+	    refused_has(conn)) {
+		return;
+	}
+	(void)bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+	(void)refuse_add(bt_conn_ref(conn));
+}
+
 int radiant_ble_central_forget_all(void)
 {
 	int rc;
@@ -827,15 +899,16 @@ int radiant_ble_central_forget_all(void)
 	}
 	/* A connection we are still creating has no peer entry yet. The
 	 * disconnect cancels it; if it completes first, connected() refuses
-	 * it (it is `cancelled`) before it can request security and bond. */
+	 * it before it can request security and bond. */
 	if (pending != NULL) {
 		(void)bt_conn_disconnect(pending, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
-		if (cancelled != NULL) {
-			bt_conn_unref(cancelled);
-		}
-		cancelled = pending; /* our reference moves with it */
+		(void)refuse_add(pending); /* our reference moves with it */
 		pending = NULL;
 	}
+	/* And any connection we are central of that has no peer entry: an
+	 * auto-connect that completed while we held the mutex, its
+	 * connected() still waiting for it. */
+	bt_conn_foreach(BT_CONN_TYPE_LE, refuse_unknown, NULL);
 	/* bond_deleted() forgets each bonded peer's sources. */
 	rc = bt_unpair(BT_ID_DEFAULT, BT_ADDR_LE_ANY);
 	for (size_t i = 0u; i < MAX_PEERS; i++) {

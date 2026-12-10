@@ -635,6 +635,62 @@ ZTEST(radiant_ble_source, test_reused_slot_releases_old_row)
 	zassert_equal(rows_bound(), 4u);
 }
 
+/* With the shared table full, the row a reused detached slot frees is the
+ * room the new peer needs: the attach must succeed, not fail on -ENOSPC. */
+ZTEST(radiant_ble_source, test_full_table_attach_evicts_before_restore)
+{
+	struct radiant_ble_source *s[4];
+	struct radiant_ble_source *b;
+	bt_addr_le_t addr = peer_b;
+	uint32_t ant;
+
+	for (uint32_t i = 0u; i < 4u; i++) {
+		addr.a.val[0] = (uint8_t)(0x40u + i);
+		s[i] = radiant_ble_source_attach(&addr, RADIANT_BLE_SOURCE_HR);
+		zassert_not_null(s[i]);
+	}
+	for (uint32_t i = 0u; i < RADIANT_BINDING_MAX - 4u; i++) {
+		zassert_equal(radiant_binding_bind((uint16_t)(1000u + i), 0x78u, 1u,
+						   NULL, &ant), 0);
+	}
+	zassert_equal(rows_bound(), RADIANT_BINDING_MAX);
+
+	radiant_ble_source_detach(s[2]);
+	addr.a.val[0] = 0x77u;
+	b = radiant_ble_source_attach(&addr, RADIANT_BLE_SOURCE_CSC);
+	zassert_equal(b, s[2], "the detached slot is reused");
+	zassert_not_null(radiant_binding_get(radiant_ble_source_binding(b)));
+	zassert_equal(rows_bound(), RADIANT_BINDING_MAX);
+
+	/* Full table and every slot attached: refused, nothing changes. */
+	addr.a.val[0] = 0x78u;
+	zassert_is_null(radiant_ble_source_attach(&addr, RADIANT_BLE_SOURCE_HR));
+	zassert_equal(rows_bound(), RADIANT_BINDING_MAX);
+}
+
+/* A free source slot but no free row (the table full of ANT+ rows): the
+ * attach is refused and gives the slot back. */
+ZTEST(radiant_ble_source, test_no_row_gives_slot_back)
+{
+	bt_addr_le_t addr = peer_b;
+	uint32_t ant;
+
+	for (uint32_t i = 0u; i < RADIANT_BINDING_MAX; i++) {
+		zassert_equal(radiant_binding_bind((uint16_t)(2000u + i), 0x78u, 1u,
+						   NULL, &ant), 0);
+	}
+	/* More refusals than the pool has slots (4): a kept slot would run
+	 * the pool dry. */
+	for (uint32_t i = 0u; i < 6u; i++) {
+		addr.a.val[0] = (uint8_t)(0x30u + i);
+		zassert_is_null(radiant_ble_source_attach(&addr,
+							  RADIANT_BLE_SOURCE_HR));
+	}
+	zassert_equal(radiant_binding_unbind(ant), 0);
+	zassert_not_null(radiant_ble_source_attach(&peer_a, RADIANT_BLE_SOURCE_HR));
+	zassert_equal(rows_bound(), RADIANT_BINDING_MAX);
+}
+
 /* A handle kept across a disconnect may name a slot another peer now owns:
  * forgetting the first peer by identity must leave the second alone. */
 ZTEST(radiant_ble_source, test_forget_identity_spares_slot_reuser)

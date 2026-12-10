@@ -415,7 +415,12 @@ the native_sim suites; see `docs/testing.md`, "BabbleSim GATT loop tests".
   the same every boot without a store. Pass the IDENTITY address (after
   pairing, `bt_conn_get_dst()` resolves it), not a resolvable private one.
   RSC is not mapped yet (no ANT+ SDM adapter to match). No Bluetooth host
-  needed; tested under `tests/ble_source`.
+  needed; tested under `tests/ble_source`. Binding announcements are not an
+  ordered log: an unbind (a reused detached slot, a forget) and its
+  `binding_changed(index, NULL)` are separate steps, so an ANT+ bind on
+  another thread can take that index in between and a sink can see the new
+  row announced before the old row's NULL. A sink should check
+  `radiant_binding_get(index)` when it handles each announcement.
 - **BLE central** (`radiant_ble_central.h`, `CONFIG_RADIANT_BLE_CENTRAL`), a
   replaceable reference on stock Zephyr APIs. Call
   `radiant_ble_central_init()` after `bt_enable()` and `settings_load()`, and
