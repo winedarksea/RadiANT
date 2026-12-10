@@ -332,6 +332,7 @@ if(CONFIG_RADIANT_PRODUCT)
          "${CONFIG_BT_DEVICE_NAME}" STREQUAL "Zephyr" OR
          "${CONFIG_BT_DEVICE_NAME}" STREQUAL "RadiANT HR" OR
          "${CONFIG_BT_DEVICE_NAME}" STREQUAL "RadiANT Treadmill" OR
+         "${CONFIG_BT_DEVICE_NAME}" STREQUAL "RadiANT Power" OR
          "${CONFIG_BT_DEVICE_NAME}" MATCHES "^Your ")
         radiant_strict_error(
           "CONFIG_BT_DEVICE_NAME is a default or product.conf.example name "
