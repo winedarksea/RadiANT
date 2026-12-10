@@ -188,8 +188,8 @@ int radiant_profile_fec_decode_settings(const uint8_t *body,
  *
  * STRIDES, NOT STEPS, AND THE FACTOR IS TWO. One stride is two footfalls. BLE
  * RSC's cadence is steps per minute and every real client expects steps there,
- * so rsc_cadence = this x 2 - see treadmill_rsc_cadence_from_strides() in
- * apps/treadmill. One conversion helper and one test, or exactly one of the
+ * so rsc_cadence = this x 2 - see radiant_ble_rscs_cadence_from_strides16() in
+ * <radiant/radiant_ble_rscs.h>. One conversion helper and one test, or exactly one of the
  * three outputs this project emits will be wrong.
  */
 #define RADIANT_PROFILE_FEC_TREADMILL_CAP_NEG_VERTICAL (1u << 0)

@@ -8,7 +8,7 @@
 # <radiant/radiant_ble_conn.h>, <radiant/radiant_ble_dis.h>,
 # <radiant/radiant_ble_pairing.h>, <radiant/radiant_ctrl_arbiter.h>,
 # <radiant/radiant_ble_ftms.h>, <radiant/radiant_ble_adv_payload.h>,
-# <radiant/radiant_ble_sc.h>.
+# <radiant/radiant_ble_sc.h>, <radiant/radiant_ble_rscs.h>.
 
 menuconfig RADIANT_PRODUCT
 	bool "product identity record (radiant_product.h)"
@@ -166,6 +166,13 @@ config RADIANT_CTRL_ARBITER
 	  71 REJECTED, FTMS 0x05). NOT a suppression rule: every transmitter
 	  keeps running for every listener. Kernel-free; every caller must run
 	  on the system workqueue. See <radiant/radiant_ctrl_arbiter.h>.
+
+config RADIANT_BLE_RSCS_ENCODE
+	bool
+	help
+	  The kernel-free RSC Measurement encoder and its unit helpers
+	  (radiant_ble_rscs_encode.c). Selected by RADIANT_BLE_RSCS and by
+	  RADIANT_SENSOR_RSC; no Bluetooth needed.
 
 menuconfig RADIANT_BLE
 	bool "shared BLE peripheral layer (radiant_ble_*.h)"
@@ -375,6 +382,92 @@ config RADIANT_BLE_HRS_BODY_SENSOR_LOCATION
 	help
 	  The value of the read-only Body Sensor Location characteristic.
 	  A chest strap is 1. Values 7..255 are reserved.
+
+config RADIANT_BLE_RSCS
+	bool "SIG Running Speed and Cadence Service (radiant_ble_rscs.h)"
+	depends on !BT_RSCS
+	select RADIANT_BLE_SC
+	select RADIANT_BLE_RSCS_ENCODE
+	help
+	  The Running Speed and Cadence Service (RSCS 1.0, 0x1814) for a
+	  running sensor or treadmill that also broadcasts ANT+ SDM: RSC
+	  Measurement notifications from a pure encoder, RSC Feature and
+	  Sensor Location reads, and the SC Control Point (Set Cumulative
+	  Value, Start Sensor Calibration, Update Sensor Location, Request
+	  Supported Sensor Locations) through the radiant_ble_sc core. The
+	  Feature bits and locations below are the whole GATT table: there
+	  is no init call that could be forgotten. Builds on stock Zephyr.
+	  See <radiant/radiant_ble_rscs.h>.
+
+	  Excludes NCS's BT_RSCS: two RSC services in one GATT database
+	  would leave a collector to pick one at random.
+
+if RADIANT_BLE_RSCS
+
+config RADIANT_BLE_RSCS_STRIDE_LENGTH
+	bool "Feature: Instantaneous Stride Length"
+	default y
+
+config RADIANT_BLE_RSCS_TOTAL_DISTANCE
+	bool "Feature: Total Distance (and Set Cumulative Value)"
+	default y
+	help
+	  RSCS 1.0 makes Set Cumulative Value mandatory with Total Distance,
+	  so this also puts the SC Control Point in the table. Whether a
+	  client may really reset the distance is the application's
+	  set_cumulative action (struct radiant_ble_rscs_ops).
+
+config RADIANT_BLE_RSCS_WALKING_RUNNING
+	bool "Feature: Walking or Running Status"
+	default y
+
+config RADIANT_BLE_RSCS_CALIBRATION
+	bool "Feature: Sensor Calibration Procedure"
+	help
+	  Start Sensor Calibration reaches the application's calibrate
+	  action.
+
+config RADIANT_BLE_RSCS_MULTIPLE_LOCATIONS
+	bool "Feature: Multiple Sensor Locations"
+	help
+	  Update Sensor Location and Request Supported Sensor Locations, over
+	  RADIANT_BLE_RSCS_LOCATIONS_MASK. A chosen location persists with
+	  CONFIG_RADIANT_SENSOR_SETTINGS (radiant_ble_rscs_restore()).
+
+config RADIANT_BLE_RSCS_LOCATION
+	int "Sensor Location (0 Other, 1 Top of shoe, 2 In shoe, 3 Hip, ...)"
+	range 0 16
+	default 0
+	help
+	  The initial Sensor Location (0x2A5D). A treadmill is 0 (Other).
+	  Values 17..255 are reserved.
+
+config RADIANT_BLE_RSCS_LOCATIONS_MASK
+	hex "supported Sensor Locations, bit N = location N"
+	depends on RADIANT_BLE_RSCS_MULTIPLE_LOCATIONS
+	range 0x1 0x1FFFF
+	default 0xF
+	help
+	  0xF is Other, Top of shoe, In shoe and Hip. Must include
+	  RADIANT_BLE_RSCS_LOCATION (a BUILD_ASSERT checks).
+
+config RADIANT_BLE_RSCS_CONTROL_POINT
+	def_bool RADIANT_BLE_RSCS_TOTAL_DISTANCE || RADIANT_BLE_RSCS_CALIBRATION || RADIANT_BLE_RSCS_MULTIPLE_LOCATIONS
+	help
+	  RSCS 1.0: the SC Control Point is mandatory with any of these
+	  features and excluded otherwise.
+
+config RADIANT_BLE_RSCS_PERSIST_TOTAL
+	bool "persist Total Distance with radiant_sensor_settings"
+	depends on RADIANT_SENSOR_SETTINGS && RADIANT_BLE_RSCS_TOTAL_DISTANCE
+	default y if RADIANT_SENSOR_RSC
+	help
+	  Keeps the notified Total Distance as a running value (written on a
+	  disconnect, rate-limited) and a Set Cumulative Value as a set
+	  change; radiant_ble_rscs_stored_total() returns it after
+	  settings_load() for the application to seed its accumulator.
+
+endif # RADIANT_BLE_RSCS
 
 module = RADIANT_BLE
 module-str = radiant BLE layer
