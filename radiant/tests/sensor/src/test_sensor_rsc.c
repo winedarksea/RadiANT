@@ -10,6 +10,7 @@
  * the master. The page bytes they produce are test_profile_sdm.c's business.
  */
 
+#include <errno.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -64,7 +65,7 @@ static void rsc_reset(void *f)
 {
 	ARG_UNUSED(f);
 	memset(&fake, 0, sizeof(fake));
-	radiant_sensor_rsc_init(&p, STALE_MS, 0u);
+	zassert_ok(radiant_sensor_rsc_init(&p, STALE_MS, 0u));
 }
 
 ZTEST_SUITE(radiant_sensor_rsc, NULL, NULL, rsc_reset, NULL, NULL);
@@ -107,7 +108,7 @@ ZTEST(radiant_sensor_rsc, test_walking_below_the_split)
 	zassert_true(m.running);
 
 	/* A sensor-specific split. */
-	radiant_sensor_rsc_init(&p, STALE_MS, 1500u);
+	zassert_ok(radiant_sensor_rsc_init(&p, STALE_MS, 1500u));
 	radiant_sensor_rsc_motion(&p, 1600u, 60u * 16u, 0u);
 	radiant_sensor_rsc_meas(&p, 0u, &m);
 	zassert_true(m.running);
@@ -137,6 +138,33 @@ ZTEST(radiant_sensor_rsc, test_stale_zeroes_motion_keeps_accumulators)
 	zassert_false(fake.active, "SDM use state INACTIVE");
 	zassert_equal(fake.speed_mm_s, 0u);
 	zassert_equal(fake.strides, 4u);
+}
+
+ZTEST(radiant_sensor_rsc, test_init_rejects_bad_stale)
+{
+	struct radiant_sensor_rsc q;
+
+	memset(&q, 0xA5, sizeof(q));
+	zassert_equal(radiant_sensor_rsc_init(NULL, STALE_MS, 0u), -EINVAL);
+	zassert_equal(radiant_sensor_rsc_init(&q, 0u, 0u), -EINVAL,
+		      "0: every reading stale on arrival");
+	zassert_equal(radiant_sensor_rsc_init(&q, 0x80000000u, 0u), -EINVAL,
+		      "2^31: the wrap compare would read the deadline as past");
+	zassert_equal(radiant_sensor_rsc_init(&q, UINT32_MAX, 0u), -EINVAL);
+	zassert_equal(q.stale_ms, 0xA5A5A5A5u, "a refused init leaves *p alone");
+	zassert_ok(radiant_sensor_rsc_init(&q, 0x7FFFFFFFu, 0u));
+	zassert_equal(q.stale_ms, 0x7FFFFFFFu, "kept as given, not clamped");
+	zassert_ok(radiant_sensor_rsc_init(&q, 1u, 0u));
+}
+
+ZTEST(radiant_sensor_rsc, test_stride_report_keeps_speed_alive)
+{
+	/* Stated in the header: a stride-only report refreshes the deadline
+	 * of the speed and cadence the last motion report set. */
+	radiant_sensor_rsc_motion(&p, 3000u, 85u * 16u, 0u);
+	radiant_sensor_rsc_strides(&p, 1u, 2000u, STALE_MS - 1u);
+	zassert_equal(radiant_sensor_rsc_speed_mm_s(&p, 2u * STALE_MS - 2u), 3000u);
+	zassert_equal(radiant_sensor_rsc_speed_mm_s(&p, 2u * STALE_MS - 1u), 0u);
 }
 
 ZTEST(radiant_sensor_rsc, test_stride_report_never_revives_old_speed)
