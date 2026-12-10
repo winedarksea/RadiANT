@@ -1,8 +1,8 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
  *
- * radiant_ble_decode_ftms_bike() (Indoor Bike Data 0x2AD2, FTMS 1.0 4.9) and
- * radiant_ble_decode_ftms_treadmill() (Treadmill Data 0x2ACD, FTMS 1.0 4.8):
+ * radiant_ble_decode_ftms_bike() (Indoor Bike Data 0x2AD2, GSS 3.127) and
+ * radiant_ble_decode_ftms_treadmill() (Treadmill Data 0x2ACD, GSS 3.241):
  * the inverted bit 0 ("More Data": clear = Instantaneous Speed present), every
  * field alone and all together, the sint16 and uint24 fields, the multi-field
  * flags (Expended Energy, Inclination + Ramp Angle, the elevation pair, Force
@@ -34,7 +34,7 @@ static const uint8_t ibd_all[] = {
 	0xB4, 0x00,                   /* cadence 90 rpm */
 	0xAA, 0x00,                   /* avg cadence 85 rpm */
 	0x56, 0x34, 0x12,             /* distance 0x123456 m */
-	0xFB, 0xFF,                   /* resistance -5 */
+	0x07,                         /* resistance raw 7 (level 70) */
 	0xFA, 0x00,                   /* power 250 W */
 	0xFF, 0xFF,                   /* avg power -1 W */
 	0x02, 0x01, 0x04, 0x03, 0x05, /* energy 0x0102 / 0x0304 / 5 kcal */
@@ -72,8 +72,8 @@ ZTEST(radiant_ble_decode_ftms, test_bike_every_field)
 {
 	struct radiant_ble_dec_ftms_bike m;
 
-	zassert_equal(sizeof(ibd_all), 30);
-	zassert_equal(radiant_ble_decode_ftms_bike(ibd_all, sizeof(ibd_all), &m), 30);
+	zassert_equal(sizeof(ibd_all), 29);
+	zassert_equal(radiant_ble_decode_ftms_bike(ibd_all, sizeof(ibd_all), &m), 29);
 	zassert_equal(m.flags, 0x1FFE);
 	zassert_true(m.has_speed);
 	zassert_equal(m.speed_centi_kph, 2500);
@@ -86,7 +86,7 @@ ZTEST(radiant_ble_decode_ftms, test_bike_every_field)
 	zassert_true(m.has_distance);
 	zassert_equal(m.distance_m, 0x123456u);
 	zassert_true(m.has_resistance);
-	zassert_equal(m.resistance, -5);
+	zassert_equal(m.resistance_raw, 7);
 	zassert_true(m.has_power);
 	zassert_equal(m.power_w, 250);
 	zassert_true(m.has_avg_power);
@@ -134,7 +134,7 @@ ZTEST(radiant_ble_decode_ftms, test_bike_each_field_alone)
 	} fields[] = {
 		{ RADIANT_BLE_DEC_IBD_AVG_SPEED, 2 },  { RADIANT_BLE_DEC_IBD_CADENCE, 2 },
 		{ RADIANT_BLE_DEC_IBD_AVG_CADENCE, 2 }, { RADIANT_BLE_DEC_IBD_DISTANCE, 3 },
-		{ RADIANT_BLE_DEC_IBD_RESISTANCE, 2 }, { RADIANT_BLE_DEC_IBD_POWER, 2 },
+		{ RADIANT_BLE_DEC_IBD_RESISTANCE, 1 }, { RADIANT_BLE_DEC_IBD_POWER, 2 },
 		{ RADIANT_BLE_DEC_IBD_AVG_POWER, 2 },  { RADIANT_BLE_DEC_IBD_ENERGY, 5 },
 		{ RADIANT_BLE_DEC_IBD_HEART_RATE, 1 }, { RADIANT_BLE_DEC_IBD_MET, 1 },
 		{ RADIANT_BLE_DEC_IBD_ELAPSED, 2 },    { RADIANT_BLE_DEC_IBD_REMAINING, 2 },
@@ -159,21 +159,43 @@ ZTEST(radiant_ble_decode_ftms, test_bike_each_field_alone)
 
 ZTEST(radiant_ble_decode_ftms, test_bike_smart_trainer_layout)
 {
-	/* apps/smart_trainer's record: speed, cadence, distance, resistance,
-	 * power, elapsed (flags 0x0874, 15 bytes). 32.40 km/h, 92 rpm, 5000 m,
-	 * level 12, 215 W, 600 s. */
+	/* apps/smart_trainer's record without the resistance field: speed,
+	 * cadence, distance, power, elapsed (flags 0x0854, 13 bytes). 32.40
+	 * km/h, 92 rpm, 5000 m, 215 W, 600 s. */
+	const uint8_t v[] = { 0x54, 0x08, 0xA8, 0x0C, 0xB8, 0x00, 0x88, 0x13, 0x00,
+			      0xD7, 0x00, 0x58, 0x02 };
+	struct radiant_ble_dec_ftms_bike m;
+
+	zassert_equal(radiant_ble_decode_ftms_bike(v, sizeof(v), &m), 13);
+	zassert_equal(m.speed_centi_kph, 3240);
+	zassert_equal(m.cadence_half_rpm, 184);
+	zassert_equal(m.distance_m, 5000);
+	zassert_false(m.has_resistance);
+	zassert_equal(m.power_w, 215);
+	zassert_equal(m.elapsed_s, 600);
+	zassert_false(m.has_avg_speed || m.has_energy || m.has_heart_rate);
+	check_truncation(dec_bike, v, sizeof(v), sizeof(m));
+}
+
+ZTEST(radiant_ble_decode_ftms, test_bike_legacy_sint16_resistance)
+{
+	/* LEGACY FORMAT: the bytes apps/smart_trainer sends today (flags
+	 * 0x0874, 15 bytes) carry Resistance Level as FTMS 1.0's sint16 (here
+	 * level 12 = 0x0C 0x00). The GSS field is one byte, so a conforming
+	 * decoder reads raw 12, then takes 0x00 0xD7 as the power and 0x00
+	 * 0x58 as the elapsed time, and leaves the last byte as trailing.
+	 * This pins what such a record decodes to; the encoder is Phase 5's. */
 	const uint8_t v[] = { 0x74, 0x08, 0xA8, 0x0C, 0xB8, 0x00, 0x88, 0x13, 0x00,
 			      0x0C, 0x00, 0xD7, 0x00, 0x58, 0x02 };
 	struct radiant_ble_dec_ftms_bike m;
 
-	zassert_equal(radiant_ble_decode_ftms_bike(v, sizeof(v), &m), 15);
+	zassert_equal(radiant_ble_decode_ftms_bike(v, sizeof(v), &m), 14);
 	zassert_equal(m.speed_centi_kph, 3240);
-	zassert_equal(m.cadence_half_rpm, 184);
 	zassert_equal(m.distance_m, 5000);
-	zassert_equal(m.resistance, 12);
-	zassert_equal(m.power_w, 215);
-	zassert_equal(m.elapsed_s, 600);
-	zassert_false(m.has_avg_speed || m.has_energy || m.has_heart_rate);
+	zassert_true(m.has_resistance);
+	zassert_equal(m.resistance_raw, 12);
+	zassert_equal(m.power_w, (int16_t)0xD700);
+	zassert_equal(m.elapsed_s, 0x5800);
 }
 
 ZTEST(radiant_ble_decode_ftms, test_bike_rfu_and_trailing_ignored)
@@ -198,8 +220,8 @@ static const uint8_t tmd_all[] = {
 	0xFF, 0x7F,                   /* ramp angle 0x7FFF (not supported) */
 	0x7B, 0x00,                   /* +elevation 12.3 m */
 	0xC8, 0x01,                   /* -elevation 45.6 m */
-	0x3C,                         /* pace 6.0 km/min */
-	0x37,                         /* avg pace 5.5 km/min */
+	0x96, 0x00,                   /* pace 150 s / 500 m */
+	0xA5, 0x00,                   /* avg pace 165 s / 500 m */
 	0x02, 0x01, 0x04, 0x03, 0x05, /* energy */
 	0x96,                         /* HR 150 */
 	0x63,                         /* MET 9.9 */
@@ -213,8 +235,8 @@ ZTEST(radiant_ble_decode_ftms, test_treadmill_every_field)
 {
 	struct radiant_ble_dec_ftms_treadmill m;
 
-	zassert_equal(sizeof(tmd_all), 34);
-	zassert_equal(radiant_ble_decode_ftms_treadmill(tmd_all, sizeof(tmd_all), &m), 34);
+	zassert_equal(sizeof(tmd_all), 36);
+	zassert_equal(radiant_ble_decode_ftms_treadmill(tmd_all, sizeof(tmd_all), &m), 36);
 	zassert_equal(m.flags, 0x1FFE);
 	zassert_false(m.more_data);
 	zassert_true(m.has_speed);
@@ -230,9 +252,9 @@ ZTEST(radiant_ble_decode_ftms, test_treadmill_every_field)
 	zassert_equal(m.pos_elevation_dm, 123);
 	zassert_equal(m.neg_elevation_dm, 456);
 	zassert_true(m.has_pace);
-	zassert_equal(m.pace_tenth_km_per_min, 60);
+	zassert_equal(m.pace_s_per_500m, 150);
 	zassert_true(m.has_avg_pace);
-	zassert_equal(m.avg_pace_tenth_km_per_min, 55);
+	zassert_equal(m.avg_pace_s_per_500m, 165);
 	zassert_true(m.has_energy);
 	zassert_equal(m.energy.total_kcal, 0x0102);
 	zassert_equal(m.energy.per_hour_kcal, 0x0304);
@@ -278,7 +300,7 @@ ZTEST(radiant_ble_decode_ftms, test_treadmill_each_field_alone)
 	} fields[] = {
 		{ RADIANT_BLE_DEC_TMD_AVG_SPEED, 2 },   { RADIANT_BLE_DEC_TMD_DISTANCE, 3 },
 		{ RADIANT_BLE_DEC_TMD_INCLINATION, 4 }, { RADIANT_BLE_DEC_TMD_ELEVATION, 4 },
-		{ RADIANT_BLE_DEC_TMD_PACE, 1 },        { RADIANT_BLE_DEC_TMD_AVG_PACE, 1 },
+		{ RADIANT_BLE_DEC_TMD_PACE, 2 },        { RADIANT_BLE_DEC_TMD_AVG_PACE, 2 },
 		{ RADIANT_BLE_DEC_TMD_ENERGY, 5 },      { RADIANT_BLE_DEC_TMD_HEART_RATE, 1 },
 		{ RADIANT_BLE_DEC_TMD_MET, 1 },         { RADIANT_BLE_DEC_TMD_ELAPSED, 2 },
 		{ RADIANT_BLE_DEC_TMD_REMAINING, 2 },   { RADIANT_BLE_DEC_TMD_FORCE_POWER, 4 },
