@@ -51,7 +51,9 @@ paragraph exists to prevent.
   **8134**) is what anything that only knows foot pods pairs with, including
   Zwift Run and most watches.
 - **Two BLE services.** FTMS (`0x1826`, hand-written — neither Zephyr nor NCS
-  ships it) and RSC (`0x1814`, NCS's `bt_rscs_*`).
+  ships it; the module's `radiant_ble_ftms`) and RSC (`0x1814`, the module's
+  `radiant_ble_rscs`, which replaced NCS's `bt_rscs_*` so the service builds on
+  stock Zephyr and is never published uninitialised).
 - **One state struct** in SI units that all four read, and **one function** that
   both control paths land on.
 - Optionally a **third ANT+ channel**, a heart-rate slave, whose bpm reaches
@@ -282,8 +284,11 @@ footfalls, so RSC's number is twice FE-C's and twice SDM's. Nordic's
 **steps** — strides would be 75–90 and no runner has a 170 stride/min gait.
 Steps is what real clients expect.
 
-So: one conversion function per direction, all in `treadmill_state.h`, each with
-a case in `apps/treadmill/tests/pages/`. Not one of them is inlined at a call
+So: one conversion function per direction, each with a case in a test: the
+FE-C/FTMS ones in `treadmill_state.h` (`apps/treadmill/tests/pages/`), the RSC
+ones in `<radiant/radiant_ble_rscs.h>` (`radiant/tests/sensor`, mapped from the
+treadmill state by `treadmill_rsc.c`, whose bytes `tests/pages` checks against
+the old `bt_rscs` output). Not one of them is inlined at a call
 site.
 
 **The incline pair is the second trap.** FE-C is 0.01 % and FTMS is 0.1 %, so a

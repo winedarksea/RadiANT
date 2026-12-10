@@ -38,8 +38,8 @@
  *    steps per minute is at 85 strides per minute here. FE-C page 19 also
  *    counts strides; BLE RSC counts STEPS and every real client expects steps
  *    there. That is one conversion in one direction, and the whole reason
- *    apps/treadmill has a single helper for it with its own unit test - see
- *    treadmill_rsc_cadence_from_strides().
+ *    there is a single helper for it with its own unit test - see
+ *    radiant_ble_rscs_cadence_from_strides16() in <radiant/radiant_ble_rscs.h>.
  */
 
 #ifndef RADIANT_PROFILE_SDM_H_

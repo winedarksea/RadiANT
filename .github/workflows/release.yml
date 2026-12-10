@@ -1999,7 +1999,7 @@ jobs:
               CONFIG_RADIANT_PRODUCT_MANUFACTURER_ID=65534
               CONFIG_RADIANT_BLE_FTMS=y
               CONFIG_RADIANT_BLE_FTMS_TREADMILL=y
-              CONFIG_BT_RSCS=y
+              CONFIG_RADIANT_BLE_RSCS=y
               CONFIG_TREADMILL=y
               CONFIG_RADIANT_CTRL_ARBITER=y
               CONFIG_TREADMILL_ANT_SDM=y
@@ -2049,7 +2049,7 @@ jobs:
               # CONFIG_TREADMILL_ANT_SDM is not set
           - name: "treadmill: FTMS + RSC"
             # CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL,
-            # CONFIG_MPSL_TIMESLOT_SESSION_COUNT, CONFIG_BT_RSCS and
+            # CONFIG_MPSL_TIMESLOT_SESSION_COUNT, CONFIG_RADIANT_BLE_RSCS and
             # CONFIG_BT_SMP are asserted here even though ble.conf sets none of
             # them. That is exactly why: they come from `select`s and a
             # `default` on TREADMILL_BLE in apps/treadmill/Kconfig, and a
@@ -2069,7 +2069,11 @@ jobs:
               CONFIG_MPSL_TIMESLOT_SESSION_COUNT=2
               CONFIG_TREADMILL_BLE=y
               CONFIG_BT=y
-              CONFIG_BT_RSCS=y
+              CONFIG_RADIANT_BLE_RSCS=y
+              # TREADMILL_BLE reaches RADIANT_BLE_RSCS by `select`, which
+              # ignores its `depends on !BT_RSCS`; two RSC services would
+              # otherwise build green.
+              # CONFIG_BT_RSCS is not set
               CONFIG_BT_SMP=y
               CONFIG_BT_SETTINGS=y
               # BT_LL_SOFTDEVICE was the one this row did not assert while the
