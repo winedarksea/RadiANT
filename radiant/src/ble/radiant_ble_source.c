@@ -202,6 +202,8 @@ struct radiant_ble_source *radiant_ble_source_attach(const bt_addr_le_t *identit
 	uint8_t trans;
 	uint64_t uuid;
 	uint32_t binding;
+	uint32_t evicted = RADIANT_BINDING_NONE;
+	bool existed;
 	bool fresh;
 	k_spinlock_key_t key;
 	int rc;
@@ -213,7 +215,10 @@ struct radiant_ble_source *radiant_ble_source_attach(const bt_addr_le_t *identit
 
 	/* The binding first, outside the slot lock: the table has no lock of
 	 * its own and every writer of it runs in thread context. Restoring the
-	 * same (key, uuid) again is a no-op returning the same row. */
+	 * same (key, uuid) again is a no-op returning the same row, so note
+	 * whether this call is what created it. */
+	existed = radiant_binding_find_on(RADIANT_BINDING_TRANSPORT_BLE, devnum,
+					  devtype, trans) != RADIANT_BINDING_NONE;
 	rc = radiant_binding_restore_on(RADIANT_BINDING_TRANSPORT_BLE, devnum,
 					devtype, trans, uuid, NULL,
 					RADIANT_BLE_SOURCE_PERIOD, &binding);
@@ -225,13 +230,25 @@ struct radiant_ble_source *radiant_ble_source_attach(const bt_addr_le_t *identit
 	s = pick_slot(identity, kind);
 	if (s == NULL) {
 		k_spin_unlock(&lock, key);
+		/* No slot: give back a row this call made, so a refused attach
+		 * costs the shared table nothing. A row that already existed
+		 * belongs to whoever made it. */
+		if (!existed) {
+			(void)radiant_binding_unbind(binding);
+		}
 		return NULL;
 	}
 	fresh = !(s->in_use && s->kind == kind &&
 		  bt_addr_le_eq(&s->identity, identity));
 	if (fresh) {
-		/* A free slot, or the oldest detached peer's (whose binding
-		 * stays: it is still a known sensor, just not connected). */
+		/* A free slot, or the oldest detached peer's. That peer loses
+		 * its slot and with it its binding: nothing would ever release
+		 * the row otherwise, and the table (8 rows) is shared with
+		 * ANT+. Its uuid is derived, so it comes back the same if the
+		 * peer is attached again. */
+		if (s->in_use && s->binding != binding) {
+			evicted = s->binding;
+		}
 		s->in_use = true;
 		s->kind = kind;
 		bt_addr_le_copy(&s->identity, identity);
@@ -242,8 +259,37 @@ struct radiant_ble_source *radiant_ble_source_attach(const bt_addr_le_t *identit
 	s->used_seq = ++seq;
 	k_spin_unlock(&lock, key);
 
+	if (evicted != RADIANT_BINDING_NONE &&
+	    radiant_binding_unbind(evicted) == 0) {
+		radiant_bridge_binding_changed(evicted, NULL);
+	}
 	radiant_bridge_binding_changed(binding, radiant_binding_get(binding));
 	return s;
+}
+
+void radiant_ble_source_forget_identity(const bt_addr_le_t *identity)
+{
+	uint32_t gone[SOURCE_MAX];
+	size_t n = 0u;
+	k_spinlock_key_t key;
+
+	if (identity == NULL) {
+		return;
+	}
+	key = k_spin_lock(&lock);
+	for (size_t i = 0u; i < SOURCE_MAX; i++) {
+		if (slots[i].in_use && bt_addr_le_eq(&slots[i].identity, identity)) {
+			gone[n++] = slots[i].binding;
+			memset(&slots[i], 0, sizeof(slots[i]));
+		}
+	}
+	k_spin_unlock(&lock, key);
+
+	for (size_t i = 0u; i < n; i++) {
+		if (radiant_binding_unbind(gone[i]) == 0) {
+			radiant_bridge_binding_changed(gone[i], NULL);
+		}
+	}
 }
 
 void radiant_ble_source_detach(struct radiant_ble_source *src)
