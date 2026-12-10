@@ -10,7 +10,9 @@
  * a user action, not automatic reconciliation); radiant_binding_restore()
  * puts back a stored uuid/label/period, is idempotent for the same identity,
  * refuses a conflicting one, and is what lets an application keep a uuid
- * across an unbind and a reboot.
+ * across an unbind and a reboot. The RAM-only transport is part of the key:
+ * a BLE row and an ANT row with equal ids are two bindings, each lookup finds
+ * its own, and an unknown transport is refused.
  */
 
 #include <errno.h>
@@ -219,6 +221,59 @@ ZTEST(radiant_binding, test_restore_after_unbind_keeps_the_uuid)
 	zassert_equal(radiant_binding_bind(43u, 0x0Bu, 5u, NULL, &other), 0);
 	zassert_not_equal(radiant_binding_get(other)->uuid, kept);
 	zassert_not_equal(radiant_binding_get(other)->uuid, 0u);
+}
+
+/* The RAM-only transport is part of the key: a BLE peer whose hashed devnum
+ * equals an ANT strap's device number is a second binding, not that strap. */
+ZTEST(radiant_binding, test_ble_and_ant_rows_with_equal_ids_do_not_collide)
+{
+	uint32_t ant, ble, again;
+
+	zassert_equal(radiant_binding_bind(11625u, 0x78u, 1u, NULL, &ant), 0);
+	zassert_equal(radiant_binding_restore_on(RADIANT_BINDING_TRANSPORT_BLE,
+						 11625u, 0x78u, 1u,
+						 0xB1E0000000000001ull, NULL,
+						 32768u, &ble), 0);
+	zassert_not_equal(ble, ant);
+	zassert_equal(radiant_binding_get(ant)->transport,
+		      RADIANT_BINDING_TRANSPORT_ANT);
+	zassert_equal(radiant_binding_get(ble)->transport,
+		      RADIANT_BINDING_TRANSPORT_BLE);
+	zassert_equal(radiant_binding_get(ble)->period, 32768u);
+
+	/* Each lookup finds its own transport's row only. */
+	zassert_equal(radiant_binding_find(11625u, 0x78u, 1u), ant);
+	zassert_equal(radiant_binding_find_on(RADIANT_BINDING_TRANSPORT_BLE,
+					      11625u, 0x78u, 1u), ble);
+
+	/* bind() on the ANT key resolves to the ANT row, bind_on() on the
+	 * BLE key to the BLE row. */
+	zassert_equal(radiant_binding_bind(11625u, 0x78u, 1u, NULL, &again), 0);
+	zassert_equal(again, ant);
+	zassert_equal(radiant_binding_bind_on(RADIANT_BINDING_TRANSPORT_BLE,
+					      11625u, 0x78u, 1u, NULL,
+					      &again), 0);
+	zassert_equal(again, ble);
+
+	/* Unbinding one leaves the other. */
+	zassert_equal(radiant_binding_unbind(ant), 0);
+	zassert_equal(radiant_binding_find(11625u, 0x78u, 1u),
+		      RADIANT_BINDING_NONE);
+	zassert_equal(radiant_binding_find_on(RADIANT_BINDING_TRANSPORT_BLE,
+					      11625u, 0x78u, 1u), ble);
+}
+
+ZTEST(radiant_binding, test_unknown_transport_is_refused)
+{
+	uint32_t source = 99u;
+
+	zassert_equal(radiant_binding_bind_on(2u, 1u, 0x78u, 1u, NULL, &source),
+		      -EINVAL);
+	zassert_equal(radiant_binding_restore_on(7u, 1u, 0x78u, 1u, 5u, NULL,
+						 0u, &source), -EINVAL);
+	zassert_equal(source, 99u);
+	zassert_equal(radiant_binding_find_on(2u, 1u, 0x78u, 1u),
+		      RADIANT_BINDING_NONE);
 }
 
 static void *binding_setup(void)

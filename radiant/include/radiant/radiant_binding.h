@@ -43,11 +43,33 @@ extern "C" {
  * (radiant_bridge.h), which is a real, reserved, out-of-band source. */
 #define RADIANT_BINDING_NONE UINT32_MAX
 
+/*
+ * struct radiant_binding::transport. RAM ONLY: no stored record carries it
+ * (apps/dongle_thread's v1 35-byte record is unchanged and keeps ANT rows
+ * only), so a row's transport is whatever the code that bound it said this
+ * boot. 0 is ANT so that every existing bind/restore/find, and every row a
+ * memset() clears, stays an ANT row.
+ */
+#define RADIANT_BINDING_TRANSPORT_ANT 0u
+#define RADIANT_BINDING_TRANSPORT_BLE 1u
+
 struct radiant_binding {
 	bool     used;
 	uint16_t devnum;
 	uint8_t  devtype;
 	uint8_t  trans_type;
+
+	/*
+	 * RADIANT_BINDING_TRANSPORT_*, part of the key: an ANT row and a BLE
+	 * row with equal (devnum, devtype, trans_type) are two bindings. RAM
+	 * only (see RADIANT_BINDING_TRANSPORT_ANT). A BLE row's devtype is the
+	 * ANT+ equivalent (0x78 HR, 0x0B power, 0x79 speed/cadence) so naming
+	 * and rules treat it unchanged; its devnum and trans_type are hashed
+	 * from the peer's identity address, for display only; its uuid is
+	 * derived from that address, so it is the same every boot without a
+	 * store (radiant_ble_source.h).
+	 */
+	uint8_t  transport;
 
 	/* "What a human calls it." Empty ("") until a caller sets one; a
 	 * binding with no label is still a binding. */
@@ -107,6 +129,22 @@ int radiant_binding_restore(uint16_t devnum, uint8_t devtype, uint8_t trans_type
 /* Look up an existing binding by (devnum, devtype, trans_type) without
  * creating one. RADIANT_BINDING_NONE on a miss. */
 uint32_t radiant_binding_find(uint16_t devnum, uint8_t devtype, uint8_t trans_type);
+
+/*
+ * The same three calls on an explicit transport. radiant_binding_bind(),
+ * _restore() and _find() above are these with RADIANT_BINDING_TRANSPORT_ANT,
+ * so every existing caller keeps meaning ANT. -EINVAL for a transport other
+ * than ANT or BLE.
+ */
+int radiant_binding_bind_on(uint8_t transport, uint16_t devnum, uint8_t devtype,
+			    uint8_t trans_type, const char *label,
+			    uint32_t *source_out);
+int radiant_binding_restore_on(uint8_t transport, uint16_t devnum,
+			       uint8_t devtype, uint8_t trans_type,
+			       uint64_t uuid, const char *label,
+			       uint16_t period, uint32_t *source_out);
+uint32_t radiant_binding_find_on(uint8_t transport, uint16_t devnum,
+				 uint8_t devtype, uint8_t trans_type);
 
 /*
  * Record the channel period (32768 Hz counts) for an existing binding.

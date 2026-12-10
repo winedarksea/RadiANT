@@ -125,7 +125,8 @@
 # 2026-12-09: 56 (wip/ble-5 merge): radiant.cps + scale.wss.
 # 2026-12-09: 57 (review fixes): radiant.sensor_settings_glue (radiant/tests/sensor_settings_glue:
 # flush against a write pass in flight, over the real settings subsystem).
-min_scenarios: 57
+# 2026-12-09 (bluefin bl6f, wip/ble-6b): 58 with the review-fix scenario, + radiant.ble_source.
+min_scenarios: 58
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -496,7 +497,9 @@ min_scenarios: 57
 # (radiant.ble_decode), +1 scale.wss Feature check.
 # 2026-12-09 (wip/ble-5 merge): 20100 + 22 (ble-5 over 20019) = 20122 expected.
 # 2026-12-09 (review fixes): +2 radiant.sensor_settings_glue = 20124 expected.
-min_testcases: 20124
+# 2026-12-09 (bluefin bl6f, wip/ble-6b): 20161 (+39: ble_source 16, binding 2 x 11 unit scenarios, binding_store 1).
+# merged over review fixes (20124) + 3 ble_decode (bluefin blfa 20127): 20127 + 39 = 20166 expected.
+min_testcases: 20166
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -569,7 +572,8 @@ min_testcases: 20124
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
 # 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
 # 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
-min_cases.radiant.unit: 1499
+# 2026-12-09 (bluefin bl6f, wip/ble-6b): +2 test_binding.c (BLE/ANT rows with equal ids, unknown transport); raised to the observed count, which also takes up older slack.
+min_cases.radiant.unit: 1503
 # 2026-11-24: raised to the observed count on 430562b (was 1163).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -600,7 +604,8 @@ min_cases.radiant.unit: 1499
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
 # 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
 # 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
-min_cases.radiant.unit.sec_modes: 1499
+# 2026-12-09 (bluefin bl6f, wip/ble-6b): +2 test_binding.c (BLE/ANT rows with equal ids, unknown transport); raised to the observed count, which also takes up older slack.
+min_cases.radiant.unit.sec_modes: 1503
 # 2026-11-24: raised to the observed count on 430562b (was 1099).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -631,7 +636,8 @@ min_cases.radiant.unit.sec_modes: 1499
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
 # 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
 # 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
-min_cases.radiant.unit.no_pairing: 1422
+# 2026-12-09 (bluefin bl6f, wip/ble-6b): +2 test_binding.c (BLE/ANT rows with equal ids, unknown transport); raised to the observed count, which also takes up older slack.
+min_cases.radiant.unit.no_pairing: 1426
 # radiant.unit.pairing_no_rng: 1218, the observed count on sec/item8-pair-rng
 # (2026-11-20), including test_pair_begin_without_an_rng_uses_the_kdf_scalar.
 # +4 (HAL drift item 5 settled, as radiant.unit).
@@ -671,7 +677,8 @@ min_cases.radiant.unit.no_pairing: 1422
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
 # 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
 # 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
-min_cases.radiant.unit.pairing_no_rng: 1486
+# 2026-12-09 (bluefin bl6f, wip/ble-6b): +2 test_binding.c (BLE/ANT rows with equal ids, unknown transport); raised to the observed count, which also takes up older slack.
+min_cases.radiant.unit.pairing_no_rng: 1490
 # 2026-11-24: raised to the observed count on 430562b (was 91).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
@@ -833,7 +840,8 @@ min_cases.treadmill.hr_rx: 3
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
 # 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
 # 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
-min_cases.radiant.unit.ack_faults: 1508
+# 2026-12-09 (bluefin bl6f, wip/ble-6b): +2 test_binding.c (BLE/ANT rows with equal ids, unknown transport); raised to the observed count, which also takes up older slack.
+min_cases.radiant.unit.ack_faults: 1512
 # radiant.unit.diag: the unit suites with CONFIG_RADIANT_DIAG_COUNTERS.
 # 1127 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the four page-9/page-12 scheduler cases.
@@ -879,7 +887,8 @@ min_cases.radiant.unit.ack_faults: 1508
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
 # 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
 # 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
-min_cases.radiant.unit.diag: 1510
+# 2026-12-09 (bluefin bl6f, wip/ble-6b): +2 test_binding.c (BLE/ANT rows with equal ids, unknown transport); raised to the observed count, which also takes up older slack.
+min_cases.radiant.unit.diag: 1514
 # 2026-11-29: 15 (pv6ac): package 6a - a late model tick credits the time
 # that passed (page 25 copied from the energy accumulator).
 min_cases.trainer.model: 15
@@ -979,7 +988,8 @@ min_cases.dongle_thread.matter_storage: 100
 min_cases.radiant.backend_cc26xx.short_match: 1
 # dongle_thread.binding_store (2026-11-26): the self-channel binding record
 # codec - round trips, the pinned v1 layout, encode and decode refusals.
-min_cases.dongle_thread.binding_store: 6
+# 2026-12-09 (bluefin bl6f, wip/ble-6b): +1, binding_store_keeps() - the store keeps ANT rows only.
+min_cases.dongle_thread.binding_store: 7
 # dongle_thread.factory_reset_hold (2026-12-04): the sw0 factory-reset hold -
 # checkpoints and countdown for 10, 15, 30 and 60 s holds, late runs, the
 # uptime wrap, and the ISR/work-item model: a continuous hold resets at the
@@ -1026,7 +1036,8 @@ min_cases.scale.wss: 13
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
 # 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
 # 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
-min_cases.radiant.unit.rules_outputs_off: 1493
+# 2026-12-09 (bluefin bl6f, wip/ble-6b): +2 test_binding.c (BLE/ANT rows with equal ids, unknown transport); raised to the observed count, which also takes up older slack.
+min_cases.radiant.unit.rules_outputs_off: 1497
 # radiant.ble (2026-11-27): radiant/tests/ble - advertising restart, backoff
 # and watchdog, the connection-parameter rule, the per-unit name, the pairing
 # window, pages 80/81 and the DIS strings from radiant_product, the strict
@@ -1115,7 +1126,8 @@ min_cases.smart_trainer.node_unprovisioned: 1
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
 # 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
 # 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
-min_cases.radiant.unit.provenance: 1724
+# 2026-12-09 (bluefin bl6f, wip/ble-6b): +2 test_binding.c (BLE/ANT rows with equal ids, unknown transport); raised to the observed count, which also takes up older slack.
+min_cases.radiant.unit.provenance: 1728
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. One
@@ -1145,7 +1157,8 @@ min_cases.radiant.unit.provenance: 1724
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
 # 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
 # 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
-min_cases.radiant.unit.provenance_psa: 1607
+# 2026-12-09 (bluefin bl6f, wip/ble-6b): +2 test_binding.c (BLE/ANT rows with equal ids, unknown transport); raised to the observed count, which also takes up older slack.
+min_cases.radiant.unit.provenance_psa: 1611
 # radiant.unit.provenance_ble (2026-12-01, bluefin m3ble, 16755/40): the unit
 # suites with the Bluetooth carriage compiled in (12.7). Every case of
 # radiant.unit.provenance (1647 on this run, with test_prov_glue.c's
@@ -1157,7 +1170,8 @@ min_cases.radiant.unit.provenance_psa: 1607
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
 # 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
 # 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
-min_cases.radiant.unit.provenance_ble: 1725
+# 2026-12-09 (wip/ble-6b merge): +2 test_binding.c (BLE/ANT rows with equal ids, unknown transport).
+min_cases.radiant.unit.provenance_ble: 1727
 
 # radiant.sensor (2026-12-09, bluefin bl1c, wip/ble-1): radiant/tests/sensor - the HRS encoder (6,
 # moved from hrm_ble.publish), radiant_sensor_hr (20: 18 moved, plus the sequence-jump and wrap cases),
@@ -1190,8 +1204,14 @@ min_cases.radiant.cps: 41
 
 # radiant.unit.multi_addr (2026-12-09, bluefin c2): every radiant.unit case
 # (1494 on this run) plus test_search_multi.c's 8.
-min_cases.radiant.unit.multi_addr: 1509
+# 2026-12-09 (bluefin bl6f, wip/ble-6b): +2 test_binding.c (BLE/ANT rows with equal ids, unknown transport); raised to the observed count, which also takes up older slack.
+min_cases.radiant.unit.multi_addr: 1511
 # radiant.api.multi_addr (2026-12-09, bluefin c2): radiant.api's 179 less the
 # three single-address-only cases, plus the mixed ANT+/private case.
 min_cases.radiant.api.multi_addr: 177
 
+# radiant.ble_source (2026-12-09, bluefin bl6f, wip/ble-6b): radiant/tests/ble_source - the BLE source
+# (each kind's BLE samples equal the ANT+ adapter's for the same reading; RR and synthesised beats,
+# clamps; per-peer state and reconnect; derived uuid across a reboot; BLE beside ANT rows; slots,
+# forget, refusals: 15) and the zbus sink (transport per sample: 1).
+min_cases.radiant.ble_source: 16

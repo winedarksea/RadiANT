@@ -181,6 +181,117 @@ config RADIANT_BLE_DECODE
 	  Bluetooth host: usable with any central, ours or the product's.
 	  See <radiant/radiant_ble_decode.h>.
 
+config RADIANT_BLE_SOURCE
+	bool "BLE fitness sensors onto the sample bus (radiant_ble_source.h)"
+	depends on RADIANT_BRIDGE
+	select RADIANT_BLE_DECODE
+	help
+	  The entry point a central (ours or the product's) calls for each
+	  connected BLE sensor: attach(identity, kind), then every Heart
+	  Rate, Cycling Power or CSC Measurement notification. Each record
+	  is turned into the ANT+ page the equivalent ANT+ sensor would send
+	  and goes through that ANT+ adapter, so a BLE sensor posts the same
+	  field ids, types and value series as its ANT+ twin and every sink
+	  treats them alike. Binds the peer as a RAM-only BLE row with a uuid
+	  derived from its identity address. No Bluetooth host needed.
+	  See <radiant/radiant_ble_source.h>.
+
+config RADIANT_BLE_SOURCE_MAX
+	int "BLE sources (peer and kind pairs) kept at once"
+	depends on RADIANT_BLE_SOURCE
+	range 1 8
+	default 4
+	help
+	  One per connected peer and measurement kind, plus room for
+	  disconnected peers whose accumulators are kept for a reconnect.
+	  Each source is also a binding table row (RADIANT_BINDING_MAX, 8,
+	  shared with ANT).
+
+config RADIANT_BLE_CENTRAL
+	bool "minimal BLE central for fitness sensors (radiant_ble_central.h)"
+	depends on RADIANT_BLE_SOURCE && BT_CENTRAL && BT_SMP && BT_GATT_CLIENT
+	select BT_GATT_AUTO_DISCOVER_CCC
+	select BT_FILTER_ACCEPT_LIST
+	help
+	  A REPLACEABLE REFERENCE, not a framework: a product with its own
+	  central code calls radiant_ble_source directly and leaves this off.
+	  Stock Zephyr host APIs only. It never scans continuously: a new
+	  sensor is found by a bounded scan inside a pairing window
+	  (radiant_ble_central_pair_window_open()), matched on the HRS, CPS
+	  or CSCS UUID in its advertising, connected and bonded (Just Works).
+	  Bonded sensors go on the filter accept list and
+	  bt_conn_le_create_auto() reconnects them in the controller, only
+	  while one is missing. Measurements are found with
+	  bt_gatt_discover, their CCC by BT_GATT_AUTO_DISCOVER_CCC, and a
+	  bonded reconnect is resubscribed by BT_GATT_AUTO_RESUBSCRIBE. The
+	  connection interval moves to about 1 s once subscribed.
+	  See <radiant/radiant_ble_central.h>.
+
+if RADIANT_BLE_CENTRAL
+
+config RADIANT_BLE_CENTRAL_MAX_PEERS
+	int "sensors connected at once"
+	range 1 4
+	default 2
+	help
+	  Each peer keeps its subscriptions while disconnected (the host
+	  resubscribes a bonded peer from them), so CONFIG_BT_MAX_PAIRED must
+	  not exceed this, and CONFIG_BT_MAX_CONN must be at least this.
+
+config RADIANT_BLE_CENTRAL_SCAN_INTERVAL_MS
+	int "pairing-window scan interval, ms"
+	range 10 10240
+	default 100
+
+config RADIANT_BLE_CENTRAL_SCAN_WINDOW_MS
+	int "pairing-window scan window, ms"
+	range 3 10240
+	default 30
+	help
+	  Scanning happens only while a pairing window is open, and the
+	  window is bounded. The duty is still radio time ANT+ does not get:
+	  30/100 leaves 70 % of the window to it.
+
+config RADIANT_BLE_CENTRAL_RECONNECT_INTERVAL_MS
+	int "bonded-reconnect scan interval, ms"
+	range 10 10240
+	default 1280
+	help
+	  bt_conn_le_create_auto()'s scan, run by the controller only while
+	  a bonded sensor is not connected. Zephyr's default (60 ms interval,
+	  30 ms window) is a 50 % duty; this default with the 30 ms window is
+	  about 2.3 %, at the cost of a slower reconnect.
+
+config RADIANT_BLE_CENTRAL_RECONNECT_WINDOW_MS
+	int "bonded-reconnect scan window, ms"
+	range 3 10240
+	default 30
+
+config RADIANT_BLE_CENTRAL_CONN_INTERVAL_UNITS
+	int "connection interval once subscribed, 1.25 ms units"
+	range 6 3200
+	default 800
+	help
+	  800 is 1 s, latency 0: the measurement characteristics notify at
+	  about 1 Hz, and a long interval keeps BLE's share of the radio
+	  small beside ANT+. Discovery runs at the controller's connect
+	  interval first (a few hundred ms of exchanges instead of tens of
+	  seconds at 1 s).
+
+config RADIANT_BLE_CENTRAL_SUPERVISION_TIMEOUT_10MS
+	int "supervision timeout, 10 ms units"
+	range 10 3200
+	default 600
+	help
+	  Must exceed (1 + latency) * interval * 2; 6 s against a 1 s
+	  interval.
+
+module = RADIANT_BLE_CENTRAL
+module-str = radiant BLE central
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # RADIANT_BLE_CENTRAL
+
 config RADIANT_BLE_RSCS_ENCODE
 	bool
 	help

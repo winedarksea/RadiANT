@@ -195,4 +195,27 @@ ZTEST(binding_store_codec, test_decode_refusals)
 	assert_refused(bad, BINDING_RECORD_LEN, -EINVAL);
 }
 
+/* The store keeps ANT rows only: a BLE row (RAM-only transport, hashed key)
+ * must never be written into the transport-less v1 record. */
+ZTEST(binding_store_codec, test_keeps_ant_rows_only)
+{
+	struct radiant_binding b;
+
+	memset(&b, 0, sizeof(b));
+	b.used = true;
+	b.devnum = 11625u;
+	b.devtype = 0x78u;
+	b.trans_type = 1u;
+	b.uuid = 5u;
+	zassert_true(binding_store_keeps(&b));
+
+	b.transport = RADIANT_BINDING_TRANSPORT_BLE;
+	zassert_false(binding_store_keeps(&b));
+
+	b.transport = 2u;
+	zassert_false(binding_store_keeps(&b));
+
+	zassert_false(binding_store_keeps(NULL));
+}
+
 ZTEST_SUITE(binding_store_codec, NULL, NULL, NULL, NULL, NULL);

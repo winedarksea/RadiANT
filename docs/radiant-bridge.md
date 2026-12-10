@@ -884,8 +884,19 @@ this one exists. Same packet loss, two unrelated blast radii.
 | Thread SED, fast poll | us | us only | Safe |
 | Thread MED | nobody; always-on by default | us only, MAC retries cover most | Acceptable |
 | BLE peripheral in a connection | the central picked the anchor | our link only | Acceptable |
-| BLE mesh relay / observer | continuous scan | others' traffic | **Refuse** |
+| BLE central, connection-only, bounded scan (`radiant_ble_central`) | us — we pick the anchor and a ~1 s interval; scanning only inside a pairing window, and the controller's accept-list reconnect scan only while a bonded sensor is missing | our sensors' links only | Acceptable |
+| BLE mesh relay / observer, or any continuous scan | continuous scan | others' traffic | **Refuse** |
 | Thread Router / Leader / Border Router | everyone | children, routes, SRP, the partition | **Refuse** |
+
+The BLE central row is the receiver's (a watch or head unit collecting BLE
+sensors beside ANT+, `radiant/samples/dual_receiver`). It is acceptable for the
+same reason the peripheral row is, with the anchor on our side: a missed
+connection event costs our own sensor link one 1 s notification. What keeps it
+out of the Refuse row is that it never scans continuously: a new sensor is found
+by a bounded scan inside a pairing window, and a bonded one by
+`bt_conn_le_create_auto()` at a ~2 % reconnect duty
+(`CONFIG_RADIANT_BLE_CENTRAL_RECONNECT_*`) that stops once every bond is
+connected. Its coexistence cost against ANT+ has not been measured yet.
 
 **Preference order for the bridge: CSL child, then fast-poll SED, then MED.** A
 sleepy role is *better* for coexistence, not worse, because it hands us our own

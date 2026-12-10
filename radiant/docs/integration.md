@@ -240,7 +240,8 @@ step preconditioning the next.
 ## BLE and sensor building blocks
 
 These are for a product that is itself a sensor (a heart-rate strap, a trainer,
-a treadmill) and speaks BLE beside ANT+. Each has a pure core, tested on
+a treadmill) and speaks BLE beside ANT+, and (the last four) for a receiver
+that collects BLE sensors beside ANT+ ones. Each has a pure core, tested on
 native_sim under `tests/ble`, `tests/sensor` and `tests/cps`, and a thin Zephyr glue file.
 
 - **Advertising payload** (`radiant_ble_adv_payload.h`, part of
@@ -395,3 +396,37 @@ native_sim under `tests/ble`, `tests/sensor` and `tests/cps`, and a thin Zephyr 
   ignored. Values stay in the characteristic's units. HRS RR-Intervals are
   read in place (`radiant_ble_dec_hrs_rr()`), so the buffer must outlive the
   decoded struct. Usable from any central; tested under `tests/ble_decode`.
+- **BLE source** (`radiant_ble_source.h`, `CONFIG_RADIANT_BLE_SOURCE`, needs
+  `CONFIG_RADIANT_BRIDGE`), for a receiver. The entry point your own central
+  calls: `radiant_ble_source_attach(identity, kind)` when a Heart Rate, Cycling
+  Power or CSC Measurement is subscribed, `radiant_ble_source_on_notify(src,
+  uuid16, data, len, t_us)` for each notification, `_detach()` on a disconnect
+  (per-peer state is kept for the reconnect), `_forget()` when the bond is
+  deleted. Each record is turned into the ANT+ page the equivalent ANT+
+  sensor sends and goes through the ANT+ adapter, so a BLE sensor's samples
+  have exactly the field ids, types and values of its ANT+ twin (HR 0x78,
+  power 0x0B, speed/cadence 0x79) and every sink handles them unchanged. The
+  peer is bound as a BLE row (`struct radiant_binding::transport`, RAM only)
+  with a uuid derived from its identity address, so MQTT/Matter identity is
+  the same every boot without a store. Pass the IDENTITY address (after
+  pairing, `bt_conn_get_dst()` resolves it), not a resolvable private one.
+  RSC is not mapped yet (no ANT+ SDM adapter to match). No Bluetooth host
+  needed; tested under `tests/ble_source`.
+- **BLE central** (`radiant_ble_central.h`, `CONFIG_RADIANT_BLE_CENTRAL`), a
+  replaceable reference on stock Zephyr APIs. Call
+  `radiant_ble_central_init()` after `bt_enable()` and `settings_load()`, and
+  `radiant_ble_central_pair_window_open(seconds)` from a button or shell: only
+  then does it scan (bounded, active, matching the HRS/CPS/CSCS UUIDs), and
+  it connects, bonds Just Works and subscribes. Bonded sensors reconnect
+  through the filter accept list and `bt_conn_le_create_auto()`, which runs
+  only while one is missing, at a low duty (`_RECONNECT_INTERVAL_MS` /
+  `_WINDOW_MS`); the host resubscribes them (`BT_GATT_AUTO_RESUBSCRIBE`). The
+  connection interval moves to ~1 s once subscribed. `CONFIG_BT_MAX_PAIRED`
+  must not exceed `_MAX_PEERS` (2); `radiant_ble_central_forget_all()` clears
+  the bonds. A sensor that refuses to bond streams but reconnects only through
+  a new window. `radiant/samples/dual_receiver` is the worked example.
+- **zbus sink** (`radiant_zbus_sink.h`, `CONFIG_RADIANT_ZBUS_SINK`, needs
+  `CONFIG_ZBUS`). Republishes every drained sample on `radiant_sample_chan`
+  as a `struct radiant_zbus_sample` (the sample plus its binding's transport),
+  so a UI adds a zbus listener instead of a sink. Only the drain publishes;
+  the sensor path never touches zbus.
