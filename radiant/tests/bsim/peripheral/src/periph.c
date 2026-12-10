@@ -73,6 +73,8 @@ static atomic_t cps_wheel;       /* the CPS wheel count the measurement carries 
 static atomic_t cps_wheel_set;   /* 0 = never called */
 static atomic_t cps_cal_done;    /* BLE calibrations reported to CPS */
 static atomic_t hr_notified;
+static atomic_t csc_notified;
+static atomic_t pwr_notified;
 static atomic_t ftms_ticks;
 
 /* The connection, for the pass checks. */
@@ -85,10 +87,17 @@ static atomic_t pairings_failed;
 
 /* ── Connection and pairing observers ───────────────────────────────────── */
 
+/* The newest link, referenced, for a test that drops it itself (periph_rc).
+ * Connection callbacks run on one thread; the test reads it after they ran. */
+static struct bt_conn *cur_conn;
+
 static void on_connected(struct bt_conn *conn, uint8_t err)
 {
-	ARG_UNUSED(conn);
 	if (err == 0u) {
+		if (cur_conn != NULL) {
+			bt_conn_unref(cur_conn);
+		}
+		cur_conn = bt_conn_ref(conn);
 		atomic_inc(&connections);
 		printk("periph: connected\n");
 	}
@@ -101,7 +110,10 @@ static void on_disconnected(struct bt_conn *conn, uint8_t reason)
 {
 	int n;
 
-	ARG_UNUSED(conn);
+	if (conn == cur_conn) {
+		bt_conn_unref(cur_conn);
+		cur_conn = NULL;
+	}
 	n = (int)atomic_inc(&disconnections) + 1;
 	printk("periph: disconnected (0x%02x), #%d\n", reason, n);
 	if (on_disconnect_hook != NULL) {
@@ -461,8 +473,8 @@ static void produce_csc(struct producer *pr, uint32_t now)
 	(void)radiant_sensor_csc_crank(&csc, 1u, (uint16_t)(pr->csc_crank_in * LOOP_CSC_CRANK_T));
 	due = radiant_sensor_csc_ble_step(&csc, now, radiant_ble_cscs_subscribed(), &m);
 	k_mutex_unlock(&pub_lock);
-	if (due) {
-		(void)radiant_ble_cscs_notify(&m);
+	if (due && radiant_ble_cscs_notify(&m) > 0) {
+		atomic_inc(&csc_notified);
 	}
 }
 
@@ -504,7 +516,9 @@ static void produce_power(void)
 	m.wheel_present = true;
 	m.wheel_revs = (uint32_t)atomic_get(&cps_wheel);
 	m.wheel_time_2048 = LOOP_CPS_WHEEL_TIME;
-	(void)radiant_ble_cps_notify(&m);
+	if (radiant_ble_cps_notify(&m) > 0) {
+		atomic_inc(&pwr_notified);
+	}
 }
 
 static void produce_wss(struct producer *pr)
@@ -532,36 +546,56 @@ static void produce_ftms(uint32_t now)
 	}
 }
 
-/* Run the producer until the central has disconnected `disc` times. */
-static void run_producer(uint32_t drive, int disc)
+static void producer_init(struct producer *pr, uint32_t drive)
 {
-	struct producer pr = { .drive = drive };
+	*pr = (struct producer){ .drive = drive };
+	pr->beat_due_ms = k_uptime_get_32();
+}
 
-	pr.beat_due_ms = k_uptime_get_32();
-	while (atomic_get(&disconnections) < disc) {
+/* Run the producer until `done()`; `pr` carries over between calls. */
+static void run_producer_until(struct producer *pr, bool (*done)(void))
+{
+	while (!done()) {
 		uint32_t now = k_uptime_get_32();
 
-		if (drive & DRIVE_HR) {
-			produce_hr(&pr, now);
+		if (pr->drive & DRIVE_HR) {
+			produce_hr(pr, now);
 		}
-		if (drive & DRIVE_CSC) {
-			produce_csc(&pr, now);
+		if (pr->drive & DRIVE_CSC) {
+			produce_csc(pr, now);
 		}
-		if (drive & DRIVE_RSC) {
+		if (pr->drive & DRIVE_RSC) {
 			produce_rsc(now);
 		}
-		if (drive & DRIVE_PWR) {
+		if (pr->drive & DRIVE_PWR) {
 			produce_power();
 		}
-		if (drive & DRIVE_WSS) {
-			produce_wss(&pr);
+		if (pr->drive & DRIVE_WSS) {
+			produce_wss(pr);
 		}
-		if (drive & DRIVE_FTMS) {
+		if (pr->drive & DRIVE_FTMS) {
 			produce_ftms(now);
 		}
 		radiant_ble_adv_watchdog();
 		k_sleep(K_MSEC(LOOP_TICK_MS));
 	}
+}
+
+static int disc_target;
+
+static bool disc_reached(void)
+{
+	return atomic_get(&disconnections) >= disc_target;
+}
+
+/* Run the producer until the central has disconnected `disc` times. */
+static void run_producer(uint32_t drive, int disc)
+{
+	struct producer pr;
+
+	producer_init(&pr, drive);
+	disc_target = disc;
+	run_producer_until(&pr, disc_reached);
 }
 
 /* ── Tests ──────────────────────────────────────────────────────────────── */
@@ -677,6 +711,140 @@ static void test_pairing(void)
 	periph_pass("periph_pairing");
 }
 
+/*
+ * The radiant_ble_central loop (central_rc). The module's central bonds and
+ * subscribes to HRS, CPS and CSCS; once each has notified a few times this
+ * side closes its window and drops the link, and the bonded central must
+ * come back on its own (accept list), encrypt with the stored key and get
+ * notifications again.
+ */
+static uint32_t rc_hr_base;
+
+static bool rc_flowing(void)
+{
+	/* The central waits for 3 samples of each; the first CSC record
+	 * yields no cadence (no previous event), and the 1 s interval the
+	 * central moves to delays the rest, so give it ample. */
+	return atomic_get(&hr_notified) >= 10 && atomic_get(&csc_notified) >= 10 &&
+	       atomic_get(&pwr_notified) >= 10;
+}
+
+static bool rc_dropped(void)
+{
+	return atomic_get(&disconnections) >= 1;
+}
+
+static bool rc_resumed(void)
+{
+	return atomic_get(&connections) >= 2 && atomic_get(&encrypted_closed) >= 1 &&
+	       atomic_get(&hr_notified) >= (atomic_val_t)(rc_hr_base + 3u);
+}
+
+static int64_t rc_linger_end;
+
+static bool rc_lingered(void)
+{
+	return k_uptime_get() >= rc_linger_end;
+}
+
+static void test_rc(void)
+{
+	struct producer pr;
+	int err;
+
+	TEST_START("periph_rc");
+	setup(true);
+	producer_init(&pr, DRIVE_HR | DRIVE_CSC | DRIVE_PWR);
+	run_producer_until(&pr, rc_flowing);
+	LOOP_CHECK(atomic_get(&encrypted_links) == 1 && atomic_get(&pairings_ok) == 1,
+		   "first link: encrypted %ld, pairings %ld", (long)atomic_get(&encrypted_links),
+		   (long)atomic_get(&pairings_ok));
+
+	radiant_ble_pairing_window_close();
+	LOOP_CHECK(cur_conn != NULL, "no link to drop");
+	err = bt_conn_disconnect(cur_conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+	LOOP_CHECK(err == 0, "bt_conn_disconnect %d", err);
+	printk("periph: window closed, link dropped\n");
+	run_producer_until(&pr, rc_dropped);
+	rc_hr_base = (uint32_t)atomic_get(&hr_notified);
+	run_producer_until(&pr, rc_resumed);
+	LOOP_CHECK(atomic_get(&pairings_ok) == 1, "re-paired: pairings %ld",
+		   (long)atomic_get(&pairings_ok));
+
+	/* The central passes on its own count of resumed samples; keep them
+	 * coming until it has, since leaving ends the simulation. */
+	rc_linger_end = k_uptime_get() + 4000;
+	run_producer_until(&pr, rc_lingered);
+	TEST_PASS_AND_EXIT("periph_rc");
+}
+
+/*
+ * central_rc_forget's two sensors (rc_forget.sh), both this image. The first
+ * bonds and streams, then stops advertising (so its bond cannot bring it
+ * back) and drops the link, and idles: it never exits, the second ends the
+ * simulation. The second starts advertising once the first is gone, bonds,
+ * and streams through the central's bond delete of the first.
+ */
+#define RC_SECOND_START_MS 20000
+#define RC_SECOND_NOTIFIES 18
+
+static void test_rc_first(void)
+{
+	struct producer pr;
+	int err;
+
+	TEST_START("periph_rc_first");
+	setup(true);
+	producer_init(&pr, DRIVE_HR | DRIVE_CSC | DRIVE_PWR);
+	run_producer_until(&pr, rc_flowing);
+	LOOP_CHECK(atomic_get(&pairings_ok) == 1, "pairings %ld", (long)atomic_get(&pairings_ok));
+	LOOP_CHECK(radiant_ble_adv_suspend() == 0, "adv suspend");
+	LOOP_CHECK(cur_conn != NULL, "no link to drop");
+	err = bt_conn_disconnect(cur_conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+	LOOP_CHECK(err == 0, "bt_conn_disconnect %d", err);
+	printk("periph: first sensor gone\n");
+	TEST_PASS("periph_rc_first");
+	k_sleep(K_FOREVER);
+}
+
+static bool rc_second_done(void)
+{
+	return atomic_get(&hr_notified) >= RC_SECOND_NOTIFIES;
+}
+
+static void test_rc_second(void)
+{
+	struct producer pr;
+
+	TEST_START("periph_rc_second");
+	k_sleep(K_MSEC(RC_SECOND_START_MS));
+	setup(true);
+	producer_init(&pr, DRIVE_HR | DRIVE_CSC | DRIVE_PWR);
+	run_producer_until(&pr, rc_second_done);
+	LOOP_CHECK(atomic_get(&pairings_ok) == 1 && atomic_get(&disconnections) == 0,
+		   "pairings %ld, disconnections %ld", (long)atomic_get(&pairings_ok),
+		   (long)atomic_get(&disconnections));
+	periph_pass("periph_rc_second");
+}
+
+/*
+ * WSS with two collectors (radiant.bsim.peripheral_two_links, two links).
+ * One held reading: central A subscribes and takes it; central B subscribes
+ * later while A stays subscribed and must get the same reading without a
+ * new measurement (610048f3: each link's CCC write wakes delivery).
+ */
+static void test_wss2(void)
+{
+	TEST_START("periph_wss2");
+	setup(true);
+	run_producer(DRIVE_WSS, 2);
+	LOOP_CHECK(atomic_get(&connections) == 2, "connections %ld",
+		   (long)atomic_get(&connections));
+	LOOP_CHECK(atomic_get(&encrypted_links) == 2, "encrypted links %ld",
+		   (long)atomic_get(&encrypted_links));
+	periph_pass("periph_wss2");
+}
+
 static const struct bst_test_instance periph_tests[] = {
 	LOOP_TEST("periph_hrs", test_hrs),
 	LOOP_TEST("periph_cps", test_cps),
@@ -685,6 +853,10 @@ static const struct bst_test_instance periph_tests[] = {
 	LOOP_TEST("periph_wss", test_wss),
 	LOOP_TEST("periph_ftms", test_ftms),
 	LOOP_TEST("periph_pairing", test_pairing),
+	LOOP_TEST("periph_rc", test_rc),
+	LOOP_TEST("periph_rc_first", test_rc_first),
+	LOOP_TEST("periph_rc_second", test_rc_second),
+	LOOP_TEST("periph_wss2", test_wss2),
 	BSTEST_END_MARKER,
 };
 

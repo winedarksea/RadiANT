@@ -16,7 +16,14 @@ project(radiant_bsim_central)
 add_subdirectory(${ZEPHYR_BASE}/tests/bsim/babblekit babblekit)
 target_link_libraries(app PRIVATE babblekit)
 
-target_sources(app PRIVATE src/main.c src/central_tests.c src/loop_central.c)
+target_sources(app PRIVATE src/main.c)
+if(CONFIG_RADIANT_BLE_CENTRAL)
+  # radiant.bsim.central_rc: the module's own central does the Bluetooth
+  # side; src/central_rc_tests.c says why it is a separate image.
+  target_sources(app PRIVATE src/central_rc_tests.c)
+else()
+  target_sources(app PRIVATE src/central_tests.c src/loop_central.c)
+endif()
 target_include_directories(app PRIVATE ../common)
 
 zephyr_include_directories(

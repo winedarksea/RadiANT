@@ -101,6 +101,9 @@ size_t loop_central_read(uint16_t handle, uint8_t *buf, size_t cap);
  * handles are dropped. Fails the test after `timeout`. */
 void loop_central_wait_value(uint16_t handle, struct loop_value *out, k_timeout_t timeout);
 
+/* The next queued value from any handle, or false after `timeout`. */
+bool loop_central_try_value(struct loop_value *out, k_timeout_t timeout);
+
 /* Drop every queued value. */
 void loop_central_flush(void);
 

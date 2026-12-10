@@ -408,6 +408,11 @@ void loop_central_wait_value(uint16_t handle, struct loop_value *out, k_timeout_
 	}
 }
 
+bool loop_central_try_value(struct loop_value *out, k_timeout_t timeout)
+{
+	return k_msgq_get(&value_q, out, timeout) == 0;
+}
+
 void loop_central_flush(void)
 {
 	k_msgq_purge(&value_q);

@@ -14,3 +14,26 @@ tests:
     harness: bsim
     harness_config:
       bsim_exe_name: radiant_bsim_central
+  # The same image with radiant_ble_central doing the scan, bond, discovery,
+  # subscription and bonded reconnect, and radiant_ble_source posting the
+  # samples (src/central_rc_tests.c). Two peers; three BLE sources, one
+  # peer's worth, so a second peer must take the first one's detached slots
+  # (rc_forget.sh).
+  radiant.bsim.central_rc:
+    build_only: true
+    tags:
+      - radiant
+      - radiant_ble
+      - bsim
+    platform_allow:
+      - nrf52_bsim/native
+    harness: bsim
+    extra_configs:
+      - CONFIG_RADIANT_BRIDGE=y
+      - CONFIG_RADIANT_BLE_SOURCE=y
+      - CONFIG_RADIANT_BLE_CENTRAL=y
+      - CONFIG_RADIANT_BLE_CENTRAL_MAX_PEERS=2
+      - CONFIG_RADIANT_BLE_SOURCE_MAX=3
+      - CONFIG_BT_MAX_CONN=2
+    harness_config:
+      bsim_exe_name: radiant_bsim_central_rc
