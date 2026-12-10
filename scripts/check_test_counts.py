@@ -48,12 +48,21 @@ def read_expected() -> dict[str, int]:
     if not EXPECTED.is_file():
         raise SystemExit(f"No expectations file at {EXPECTED}")
     out: dict[str, int] = {}
-    for line in EXPECTED.read_text(encoding="utf-8").splitlines():
+    seen_at: dict[str, int] = {}
+    for lineno, line in enumerate(EXPECTED.read_text(encoding="utf-8").splitlines(), 1):
         line = line.split("#", 1)[0].strip()
         # Keys may carry a scenario name (min_cases.radiant.api: 40), so dots
         # and digits are allowed after the first character.
         m = re.match(r"^([a-z_][a-z0-9_.]*)\s*:\s*(\d+)$", line)
         if m:
+            # A key given twice (a merge that kept both sides) would let the
+            # later value win silently, lowering a floor nobody meant to
+            # lower. Refuse it and name both lines.
+            if m.group(1) in seen_at:
+                raise SystemExit(
+                    f"{EXPECTED}:{lineno}: {m.group(1)} is already set on line "
+                    f"{seen_at[m.group(1)]}; keep one value")
+            seen_at[m.group(1)] = lineno
             out[m.group(1)] = int(m.group(2))
     for key in ("min_scenarios", "min_testcases"):
         if key not in out:

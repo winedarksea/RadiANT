@@ -93,6 +93,28 @@ def _green_report():
     return _report(_suites_from(_green_plan(ctc.read_expected())))
 
 
+class DuplicateKeysAreRefused(unittest.TestCase):
+    """A merge that keeps both sides of a floor must not lower it silently."""
+
+    def test_a_repeated_key_is_an_error_naming_both_lines(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "expected_counts.yaml"
+            path.write_text("min_scenarios: 1\nmin_testcases: 1\n"
+                            "min_cases.a: 10\n# comment\nmin_cases.a: 9\n",
+                            encoding="utf-8")
+            saved = ctc.EXPECTED
+            ctc.EXPECTED = path
+            try:
+                with self.assertRaises(SystemExit) as cm:
+                    ctc.read_expected()
+            finally:
+                ctc.EXPECTED = saved
+        self.assertIn(":5: min_cases.a is already set on line 3", str(cm.exception))
+
+    def test_the_real_file_has_none(self):
+        ctc.read_expected()
+
+
 class BuildFailureIsReportedAsOne(unittest.TestCase):
     """The shape of the red run: seven scenarios errored, two ran."""
 
