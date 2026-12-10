@@ -241,7 +241,7 @@ config POWER_METER_STALE_MS
 	  radiant_sensor_power's stale limit. In CRANK mode it is also the
 	  revolution length that counts as a coast: a revolution this long
 	  or longer (12 rpm at 5000) is not credited, and the next one starts
-	  a new baseline. The shell refuses cadences that slow. When stale, BLE
+	  a new baseline. In CRANK mode the shell refuses cadences that slow. When stale, BLE
 	  reports 0 W; ANT+ pages repeat (CRANK) or show 0 W (TIME).
 
 config POWER_METER_BLE
