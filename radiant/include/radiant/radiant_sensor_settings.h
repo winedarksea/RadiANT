@@ -56,6 +56,12 @@ extern "C" {
 #define RADIANT_SENSOR_SETTINGS_VAL_MAX 8u
 /* "Nothing is due". */
 #define RADIANT_SENSOR_SETTINGS_NEVER UINT32_MAX
+/* After a write pass with a failure the next attempt waits at least this
+ * long, doubling per failed pass up to the cap, whatever the guard and flush
+ * periods are (both may be 0): a persistent flash error must not spin the
+ * workqueue. */
+#define RADIANT_SENSOR_SETTINGS_RETRY_MIN_MS 1000u
+#define RADIANT_SENSOR_SETTINGS_RETRY_MAX_MS 300000u
 
 /* ── Kernel-free decisions ──────────────────────────────────────────────── */
 
@@ -69,7 +75,9 @@ struct radiant_sensor_settings_entry {
 	uint8_t val[RADIANT_SENSOR_SETTINGS_VAL_MAX];
 	uint8_t len;
 	bool    used;
-	bool    dirty; /* differs from what was last written or loaded */
+	bool    dirty;   /* differs from what was last written or loaded */
+	bool    pending; /* taken by the current write pass, not written yet */
+	bool    claimed; /* put or got since boot: a live key, never evicted */
 };
 
 struct radiant_sensor_settings_core {
@@ -81,6 +89,8 @@ struct radiant_sensor_settings_core {
 	bool     written;       /* last_write_ms is meaningful */
 	bool     urgent;        /* a set change is pending */
 	bool     flush_wanted;  /* a disconnect asked for the running values */
+	bool     pass_failed;   /* a write of the current pass failed */
+	uint32_t retry_ms;      /* backoff after failed passes; 0 = none */
 };
 
 void radiant_sensor_settings_core_init(struct radiant_sensor_settings_core *c,
@@ -96,6 +106,11 @@ bool radiant_sensor_settings_key_valid(const char *key);
  * (RADIANT_SENSOR_SETTINGS_NEVER when none is), or -EINVAL for a bad key or
  * length, -ENOMEM when the table is full. A value equal to the stored one
  * changes nothing (and a SET of it does not make running values urgent).
+ *
+ * A full table gives up a slot that only settings_load() filled - a stored
+ * key nobody has put or got since boot, e.g. one a firmware update retired -
+ * so stale flash entries never lock out a live key. Its flash record stays;
+ * it is only forgotten in RAM.
  */
 int64_t radiant_sensor_settings_core_put(struct radiant_sensor_settings_core *c,
 					 const char *key, const void *val, size_t len,
@@ -110,8 +125,8 @@ int radiant_sensor_settings_core_load(struct radiant_sensor_settings_core *c,
 				      const char *key, const void *val, size_t len);
 
 /* Copy a value into buf[cap]. Returns its length, -ENOENT, or -ENOMEM when
- * cap is too small. */
-int radiant_sensor_settings_core_get(const struct radiant_sensor_settings_core *c,
+ * cap is too small. A key that is found becomes a live key (never evicted). */
+int radiant_sensor_settings_core_get(struct radiant_sensor_settings_core *c,
 				     const char *key, void *buf, size_t cap);
 
 /* A link dropped: the running values are wanted. Returns the delay until a
@@ -123,7 +138,8 @@ uint32_t radiant_sensor_settings_core_disconnect(struct radiant_sensor_settings_
  * The delay until a write is due: NEVER with nothing dirty, or dirty running
  * values nobody asked for yet; for a pending set change, what is left of
  * set_guard_ms since the last write; for a requested flush, what is left of
- * flush_min_ms. 0 when due (and always 0 before the first write).
+ * flush_min_ms; never less than what is left of retry_ms after a failed
+ * pass. 0 when due (and always 0 before the first write).
  */
 uint32_t radiant_sensor_settings_core_due_in(const struct radiant_sensor_settings_core *c,
 					     uint32_t now_ms);
@@ -131,15 +147,22 @@ uint32_t radiant_sensor_settings_core_due_in(const struct radiant_sensor_setting
 /* Whether any entry is dirty. */
 bool radiant_sensor_settings_core_dirty(const struct radiant_sensor_settings_core *c);
 
-/* A write pass took every dirty entry at `now_ms`: all clean, nothing
- * pending. */
+/*
+ * A write pass. _written() starts it at `now_ms`: every dirty entry becomes
+ * pending (clean), nothing is urgent. _next() then hands out the pending
+ * entries one at a time (a copy; 0, or -ENOENT when none is left), so the
+ * writer needs one entry of stack, not a table. _failed() puts a key back
+ * (dirty, retried as a flush), and _pass_end() closes the pass: after a
+ * failure the next write waits at least retry_ms (RETRY_MIN_MS, doubling per
+ * failed pass to RETRY_MAX_MS); a clean pass clears the backoff.
+ */
 void radiant_sensor_settings_core_written(struct radiant_sensor_settings_core *c,
 					  uint32_t now_ms);
-
-/* Writing `key` failed: dirty again, and retried as a flush (flush_min_ms
- * after this pass). */
+int radiant_sensor_settings_core_next(struct radiant_sensor_settings_core *c,
+				      struct radiant_sensor_settings_entry *out);
 void radiant_sensor_settings_core_failed(struct radiant_sensor_settings_core *c,
 					 const char *key);
+void radiant_sensor_settings_core_pass_end(struct radiant_sensor_settings_core *c);
 
 /* ── Zephyr glue (CONFIG_RADIANT_SENSOR_SETTINGS) ─────────────────────────── */
 

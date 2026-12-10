@@ -60,12 +60,13 @@ static void schedule(uint32_t due_in)
 	}
 }
 
-/* One write pass: every dirty entry, then mark them written. */
+/* One write pass: every dirty entry, one at a time - one entry of stack
+ * (about 24 bytes), not a table copy, because this runs on the system
+ * workqueue, whose stack an OpenThread image pins small. */
 static int write_pass(void)
 {
-	struct radiant_sensor_settings_entry snap[ARRAY_SIZE(entries)];
+	struct radiant_sensor_settings_entry one;
 	char name[sizeof(SUBTREE) + RADIANT_SENSOR_SETTINGS_KEY_MAX + 1u];
-	size_t n = 0u;
 	k_spinlock_key_t key;
 	int first_err = 0;
 	uint32_t due;
@@ -73,32 +74,34 @@ static int write_pass(void)
 	k_mutex_lock(&write_mutex, K_FOREVER);
 	key = k_spin_lock(&lock);
 	ensure_core();
-	for (size_t i = 0u; i < ARRAY_SIZE(entries); i++) {
-		if (entries[i].used && entries[i].dirty) {
-			snap[n++] = entries[i];
-		}
-	}
 	radiant_sensor_settings_core_written(&core, now_ms());
 	k_spin_unlock(&lock, key);
 
-	for (size_t i = 0u; i < n; i++) {
+	for (;;) {
 		int err;
 
+		key = k_spin_lock(&lock);
+		err = radiant_sensor_settings_core_next(&core, &one);
+		k_spin_unlock(&lock, key);
+		if (err != 0) {
+			break;
+		}
 		(void)snprintf(name, sizeof(name), SUBTREE "/%.*s",
-			       (int)RADIANT_SENSOR_SETTINGS_KEY_MAX, snap[i].key);
-		err = settings_save_one(name, snap[i].val, snap[i].len);
+			       (int)RADIANT_SENSOR_SETTINGS_KEY_MAX, one.key);
+		err = settings_save_one(name, one.val, one.len);
 		if (err != 0) {
 			LOG_ERR("settings_save_one(%s): %d", name, err);
 			if (first_err == 0) {
 				first_err = err;
 			}
 			key = k_spin_lock(&lock);
-			radiant_sensor_settings_core_failed(&core, snap[i].key);
+			radiant_sensor_settings_core_failed(&core, one.key);
 			k_spin_unlock(&lock, key);
 		}
 	}
 
 	key = k_spin_lock(&lock);
+	radiant_sensor_settings_core_pass_end(&core);
 	due = radiant_sensor_settings_core_due_in(&core, now_ms());
 	k_spin_unlock(&lock, key);
 	schedule(due);
