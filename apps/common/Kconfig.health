@@ -21,7 +21,7 @@ config ANT_DONGLE_HEALTH_COUNTERS
 	select RADIANT_ANT_HEALTH_HOOK
 	help
 	  Counts silent, dongle-side loss - USB TX queue drops, event-queue
-	  overflows, RX backpressure, refused network keys, scheduler misses
+	  overflows, RX backpressure, malformed network-key requests, scheduler misses
 	  and denials, burst back-pressure stalls, and the two halves of the
 	  sweep's declined-to-post reason - and answers them to a host that
 	  sends MESG_REQUEST (0x4D) for 0xF6. See apps/common/ant_health.h.

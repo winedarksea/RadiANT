@@ -23,7 +23,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | ADR | Title | Status | Decision in one line |
 |---|---|---|---|
 | [0001](#adr-0001) | Backend selection and the release default | Accepted | Releases are built from `-DANT_RADIO=core`; `sdk_ant` stays a hand-built A/B reference and `stub` the seam's proof |
-| [0002](#adr-0002) | Clean-room policy | Accepted, amended by ADR 0008 | No `libant.a` internals ever; `radiant/**` link-layer code is strict clean-room; ANT+ profile layouts are open spec |
+| [0002](#adr-0002) | Clean-room policy | Accepted, amended by ADR 0008, ADR 0029 | No `libant.a` internals ever; `radiant/**` link-layer code is strict clean-room; ANT+ profile layouts are open spec |
 | [0003](#adr-0003) | Naming, trademark and USB identity | Accepted, amended by ADR 0017 | The name is RadiANT with a mandatory "compatible, not endorsed" qualifier; `0FCF:1009` stays, the descriptor strings are ours; composite USB is Proposed (not built) |
 | [0004](#adr-0004) | Licence: Apache-2.0 | Accepted | Apache-2.0 for its express patent grant and retaliation clause, with `NOTICE` carrying the trademark statement |
 | [0005](#adr-0005) | Extensions live inside the ANT+ network | Accepted, amended by ADR 0007, ADR 0012 and ADR 0016 | Every RadiANT extension is on network `A6 C5`, RF 57, through four extension axes; no second network |
@@ -50,6 +50,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | [0026](#adr-0026) | Device provenance: the decision gate | Accepted | Where provenance pages ride (`0x0B`, FE-C slot 3) and the rule that provisional values never touch a wire field or frozen vector |
 | [0027](#adr-0027) | Hobby Matter release uses the test DAC and default passcode | Accepted | Deliberate, visible, refused by the release check unless the row opts in |
 | [0028](#adr-0028) | Matter endpoint identity is frozen at first release | Accepted | UniqueID derivation and bridge store names and versions change only with a boot-time migration |
+| [0029](#adr-0029) | Any network key, with a RadiANT-native address | Accepted | Keys outside the permitted table get RadiANT's own published address: RadiANT-to-RadiANT only, never Garmin's function |
 
 ---
 
@@ -110,7 +111,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0002"></a>
 ## ADR 0002 — Clean-room policy
 
-- **Status:** Accepted, amended by ADR 0008.
+- **Status:** Accepted, amended by ADR 0008, ADR 0029.
 - **Decision:** The posture is graded, and the line between the grades is a
   directory boundary. The profile-scope rule below is ADR 0008's correction,
   folded in.
@@ -160,9 +161,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     line containing `Provenance:` in the first 40 lines", 55 of the 96 `.c`
     files under `radiant/src` (recursive) lack the statement; 48 of them never
     use the word "provenance" anywhere in the file.
-  - `ant_network_address_set()` stays limited to a table seeded with the ANT+
-    key and returns `INVALID_PARAMETER_PROVIDED` for any other key
-    (`radiant/src/ant_api/radiant_ant.c`). The key-to-address function is
+  - Network keys: see [ADR 0029](#adr-0029). The known-key table holds only
+    permitted sources (the ANT+ key); Garmin's key-to-address function is
     never fitted from samples.
 - **Evidence:** none beyond this record; the policy is enforced by how work is
   handed out. Related: [third-party.md](third-party.md).
@@ -1306,3 +1306,59 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 - **Evidence:** `archive/benchmarks/2026-12-03-matter-create-debounce/`,
   `archive/benchmarks/2026-12-05-matter-ep-freeze/`. Detail:
   [radiant-bridge.md §8.6](radiant-bridge.md#86-what-the-bridge-stores-and-what-boot-does-with-an-unreadable-store), [matter-bringup.md](matter-bringup.md).
+
+<a id="adr-0029"></a>
+## ADR 0029 — Any network key, with a RadiANT-native address
+
+- **Status:** Accepted. Amends ADR 0002 (its network-key bullet).
+- **Decision:**
+  - The known-key table stays limited to permitted sources. Today that is the
+    ANT+ key `B9 A5 21 FB BD 72 C3 45` → `A6 C5`.
+  - Every other key is accepted (`NO_ERROR`) and mapped by a RadiANT-native
+    function designed here and published in
+    [ant-radio-link.md](ant-radio-link.md#the-radiant-native-address-for-every-other-key-inferred-design-adr-0029)
+    (`radiant_net_addr_native()`): CRC-16/CCITT-FALSE over a fixed domain
+    string, a seed byte and the key, re-seeded until the address is not
+    reserved (`A6 C5`, `00 00`, `FF FF`, within Hamming distance 3 of `A6 C5`,
+    or a poor sync word).
+  - The native address is **RadiANT-to-RadiANT only, never interoperable with
+    Garmin ANT devices**, frozen once released, and **never adjusted toward or
+    compared against Garmin emissions**. The never-fit rule is unchanged.
+  - User-entered key→address pairs observed from owned hardware stay out of
+    scope; the licence question stays deferred, as in
+    [sdk-ant-contract.md](sdk-ant-contract.md).
+  - A network key is not security. The address is two bytes and anyone can
+    compute it from the key: it separates networks, it does not hide them.
+    Privacy is the RadiANT security layer's job (ADR 0006).
+  - The search sweep hears one address by default: network 0's if keyed, else
+    the lowest keyed network's. A search on a private network beside a keyed
+    ANT+ network 0 acquires nothing there (it is told so once, in the log;
+    a background scan there still hears the sweep's address, as a keyless one
+    always did); the sweep re-initialises only when the address it should
+    hear changes.
+  - `CONFIG_RADIANT_SEARCH_MULTI_ADDR` (default **n**, compiled out) lets the
+    sweep take turns, one set each, on the distinct addresses that have a
+    searching channel (at most `_MAX`, default 2). Each address keeps its own
+    cursor, frequency and seen entries, and a frame reaches only channels on
+    its address. With one such address it is the single-address sweep; with
+    two, each gets half the sweep, so ANT+ discovery slows while a private
+    search is open. Off by default because a host that keeps one open all the
+    time (Zwift's network 1/2 scans) would pay that for the whole session.
+- **Why:** A host that keys a private network got `INVALID_PARAMETER_PROVIDED`
+  and had no recovery, while a Garmin stick accepts any key. Between RadiANT
+  devices the address only has to be agreed, not Garmin's, so a published
+  function of our own gives private networks without touching the clean-room
+  line. Zwift's startup keys (`e8e432681d5647c5` on network 1, zeros on
+  network 2) are now accepted; it still finds its sensors on network 0, and
+  those keys no longer re-initialise the ANT+ sweep.
+- **Constraints on code:** `radiant_ant_network_address_set()` is the only
+  place a key becomes an address. The function and its vectors
+  (`test_the_native_address_matches_its_frozen_vectors`) are frozen: a failing
+  vector means the code broke, never "update the vector". A/B work against
+  `libant.a` uses the ANT+ key, the only key both map alike. The 0xF6 reply
+  counts native keys at [34..35]; `key_rejects` [10..11] now counts only
+  malformed requests. ADR 0005 is untouched: RadiANT's own extensions stay on
+  `A6 C5`.
+- **Evidence:** unit tests in `radiant/tests/api` (vectors, the reserved rule,
+  Zwift's three keys with one re-init, re-key, RF declaration). On-air
+  RadiANT-to-RadiANT and Garmin non-interop: pending the bench sitting.

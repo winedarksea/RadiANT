@@ -431,8 +431,9 @@ static uint8_t build_peer_frame(uint8_t *out, uint8_t ctrl, const uint8_t *paylo
 
 /*
  * Zwift sets three network keys at startup and cycles channel 0 across
- * networks 0, 1 and 2 every ~4-5 s. Only the ANT+ key is accepted, so networks
- * 1 and 2 never get an address.
+ * networks 0, 1 and 2 every ~4-5 s. Since ADR 0029 all three keys are
+ * accepted (1 and 2 get RadiANT-native addresses); before it, only the ANT+
+ * key was, and networks 1 and 2 never got an address.
  *
  * This test used to pin the OPPOSITE contract - that such an assign is refused
  * with RADIANT_WIRE_INVALID_NETWORK_NUMBER - and a live capture of real Zwift proved
@@ -447,10 +448,9 @@ static uint8_t build_peer_frame(uint8_t *out, uint8_t ctrl, const uint8_t *paylo
  */
 ZTEST(api, test_an_assign_to_a_network_with_no_key_is_accepted)
 {
-	/* Any key that is not the published ANT+ one. The table is closed by
-	 * policy (see radiant_ant_network_address_set), so this stands in for every
-	 * key a host might offer, including the two Zwift actually sends. */
-	static const uint8_t bogus_key[8] = {
+	/* Any key that is not the published ANT+ one: since ADR 0029 it is
+	 * accepted with a RadiANT-native address. */
+	static const uint8_t other_key[8] = {
 		0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88
 	};
 
@@ -464,11 +464,10 @@ ZTEST(api, test_an_assign_to_a_network_with_no_key_is_accepted)
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
 		      radiant_ant_channel_unassign(CH));
 
-	/* Network 2: a key was offered and REJECTED. Still refuse the key -
-	 * that half was never in doubt - but the assign that follows must not
-	 * inherit the refusal. */
-	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_INVALID_PARAMETER_PROVIDED,
-		      radiant_ant_network_address_set(2u, bogus_key));
+	/* Network 2: a non-ANT+ key. Accepted (ADR 0029, which inverted the
+	 * refusal this line used to pin), and so is the assign after it. */
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(2u, other_key));
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
 		      radiant_ant_channel_assign(CH, (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY,2u, 0u));
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
@@ -496,6 +495,25 @@ ZTEST(api, test_an_assign_to_a_network_with_no_key_is_accepted)
 		      radiant_ant_channel_assign(CH, (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY,
 					  (uint8_t)RADIANT_CHANNEL_NETWORK_COUNT, 0u),
 		      "an out-of-range network number must still be refused");
+
+	api_assert_no_viol();
+}
+
+/* The highest network takes a key and an assign; one past it is a
+ * network-number error on both, not a parameter error. */
+ZTEST(api, test_network_seven_works_and_eight_is_out_of_range)
+{
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(7u, ant_plus_key));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_assign(CH, (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE, 7u, 0u));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_unassign(CH));
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_INVALID_NETWORK_NUMBER,
+		      radiant_ant_network_address_set(8u, ant_plus_key));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_INVALID_NETWORK_NUMBER,
+		      radiant_ant_channel_assign(CH, (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE, 8u, 0u));
 
 	api_assert_no_viol();
 }
@@ -3308,6 +3326,280 @@ ZTEST(api, test_a_keyless_scan_on_rf_53_leaves_the_sweep_on_57_and_hears_it)
 	end_of_test();
 }
 
+/* ---------------------------------------------------------------------------
+ * ADR 0029: RadiANT-native network addresses
+ * ---------------------------------------------------------------------------
+ */
+
+/* Zwift's two non-ANT+ keys (archive/host-api/2026-08-10-zwift-session-
+ * decoded.txt) and two more. */
+static const uint8_t zwift_net1_key[8] = { 0xE8, 0xE4, 0x32, 0x68, 0x1D, 0x56, 0x47, 0xC5 };
+static const uint8_t zero_key[8];
+static const uint8_t key_1122[8] = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88 };
+static const uint8_t key_one[8] = { 0, 0, 0, 0, 0, 0, 0, 0x01 };
+
+/* FROZEN VECTORS. A change here splits every private network in the field:
+ * do not "fix" a vector, fix the code. key_one's seed 0 gives B9 3F, a run of
+ * six ones on air, so it exercises the re-seed. */
+ZTEST(api, test_the_native_address_matches_its_frozen_vectors)
+{
+	static const struct {
+		const uint8_t *key;
+		uint8_t a0, a1;
+	} v[] = {
+		{ zwift_net1_key, 0x72u, 0x18u },
+		{ zero_key, 0xA9u, 0x1Eu },
+		{ key_1122, 0xC5u, 0x95u },
+		{ key_one, 0x52u, 0x1Cu },
+	};
+	static const uint8_t b93f[2] = { 0xB9u, 0x3Fu };
+
+	for (size_t i = 0u; i < ARRAY_SIZE(v); i++) {
+		uint8_t out[RADIANT_NET_ADDR_LEN] = { 0u };
+
+		radiant_net_addr_native(v[i].key, out);
+		zassert_true(out[0] == v[i].a0 && out[1] == v[i].a1,
+			     "vector %u: %02X %02X, frozen %02X %02X", (unsigned int)i,
+			     out[0], out[1], v[i].a0, v[i].a1);
+	}
+	zassert_true(radiant_net_addr_reserved(b93f), "B9 3F must need a re-seed");
+	/* The fallback is its own constant, so no vector above can be it. */
+	zassert_false(v[1].a0 == RADIANT_NET_ADDR_NATIVE_FALLBACK_0 &&
+		      v[1].a1 == RADIANT_NET_ADDR_NATIVE_FALLBACK_1);
+}
+
+/* The reserved rule, checked from both sides. */
+ZTEST(api, test_the_native_address_is_never_reserved)
+{
+	static const uint8_t reserved[][2] = {
+		{ 0xA6u, 0xC5u }, { 0x00u, 0x00u }, { 0xFFu, 0xFFu },
+		{ 0xA6u, 0xC4u },              /* one bit from ANT+ */
+		{ 0x55u, 0x55u },              /* preamble-like: 15 transitions */
+		{ 0x0Fu, 0xF0u },              /* two transitions */
+	};
+	uint8_t first[RADIANT_NET_ADDR_LEN];
+	unsigned int same = 0u;
+
+	for (size_t i = 0u; i < ARRAY_SIZE(reserved); i++) {
+		zassert_true(radiant_net_addr_reserved(reserved[i]), "entry %u",
+			     (unsigned int)i);
+	}
+
+	radiant_net_addr_native(ant_plus_key, first);
+	for (uint32_t i = 0u; i < 4096u; i++) {
+		uint8_t key[8] = { 0u };
+		uint8_t out[RADIANT_NET_ADDR_LEN];
+		uint8_t again[RADIANT_NET_ADDR_LEN];
+
+		key[0] = (uint8_t)i;
+		key[3] = (uint8_t)(i >> 8);
+		key[7] = 0x5Au;
+		radiant_net_addr_native(key, out);
+		radiant_net_addr_native(key, again);
+		zassert_mem_equal(out, again, 2u, "not deterministic");
+		zassert_false(radiant_net_addr_reserved(out), "key %u -> %02X %02X",
+			      (unsigned int)i, out[0], out[1]);
+		zassert_false(out[0] == 0xA6u && out[1] == 0xC5u);
+		if (memcmp(out, first, 2u) == 0) {
+			same++;
+		}
+	}
+	/* Two bytes collide sometimes; a function that ignored the key would
+	 * collide every time. */
+	zassert_true(same < 16u, "%u of 4096 keys share one address", same);
+}
+
+/* Zwift's startup: ANT+ on 0, its own key on 1, zeros on 2 - all accepted, and
+ * only the first moves the sweep's address, so only it re-initialises the
+ * sweep (losing its phase and seen cache). */
+ZTEST(api, test_zwifts_three_keys_are_accepted_and_reinit_the_sweep_once)
+{
+	uint32_t r0 = radiant_api_stats_get()->search_reinits;
+	uint32_t n0 = radiant_api_stats_get()->native_keys;
+
+	/* The fixture starts with no key anywhere, so the ANT+ key on network 0
+	 * moves the sweep off the zero address: the one re-init. */
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(0u, ant_plus_key));
+	zassert_equal(r0 + 1u, radiant_api_stats_get()->search_reinits,
+		      "the first network-0 key did not re-initialise the sweep");
+	r0++;
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(1u, zwift_net1_key));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(2u, zero_key));
+	zassert_equal(r0, radiant_api_stats_get()->search_reinits,
+		      "a key on network 1 or 2 re-initialised the ANT+ sweep");
+	/* Re-sending a key changes nothing either. */
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(0u, ant_plus_key));
+	zassert_equal(r0, radiant_api_stats_get()->search_reinits);
+	zassert_equal(n0 + 2u, radiant_api_stats_get()->native_keys);
+
+	api_assert_no_viol();
+}
+
+/* A private key on network 1 alone: the sweep hears its native address, and a
+ * re-key with another key moves it (the second key takes effect). */
+ZTEST(api, test_a_rekey_with_another_key_moves_the_address)
+{
+	const struct fake_radio_arm *w;
+	uint8_t a1[RADIANT_NET_ADDR_LEN];
+	uint8_t a2[RADIANT_NET_ADDR_LEN];
+
+	api_long_match();
+
+	radiant_net_addr_native(zwift_net1_key, a1);
+	radiant_net_addr_native(key_1122, a2);
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(1u, zwift_net1_key));
+	open_wildcard_slave(CH, 1u, (uint8_t)RF_INDEX);
+	w = armed_search_window();
+	zassert_true(w->filters[0].addr[0] == a1[0] && w->filters[0].addr[1] == a1[1],
+		     "sweep on %02x %02x, want the native %02x %02x",
+		     w->filters[0].addr[0], w->filters[0].addr[1], a1[0], a1[1]);
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(1u, key_1122));
+	w = sweep_window_on(a2[0], a2[1], (uint8_t)RF_INDEX, 2000000u);
+	zassert_not_null(w, "the re-key never reached the sweep");
+
+	end_of_test();
+}
+
+/* ANT+ on 0 and a private key on 1: a slave on network 1 at RF 66 is on an
+ * address the sweep does not hear, so it must not drag the ANT+ sweep to 66.
+ * (The same slave keyed with the ANT+ key does move it:
+ * test_a_slave_keyed_mid_search_declares_its_frequency.) */
+#if !defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+ZTEST(api, test_a_private_network_channel_does_not_declare_rf_to_the_ant_plus_sweep)
+{
+	const struct fake_radio_arm *w;
+
+	api_long_match();
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(0u, ant_plus_key));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(1u, key_1122));
+	open_wildcard_slave(CH, 1u, 66u);
+
+	w = armed_search_window();
+	zassert_true(w->filters[0].addr[0] == 0xA6u && w->filters[0].addr[1] == 0xC5u);
+	zassert_equal((uint8_t)RF_INDEX, w->rf_index,
+		      "a private-network slave on 66 pulled the ANT+ sweep to RF %u",
+		      (unsigned int)w->rf_index);
+	/* ...and it stays put for a while, not just on the first window. */
+	zassert_is_null(sweep_window_on(0xA6u, 0xC5u, 66u, 1000000u));
+
+	end_of_test();
+}
+
+/* The sweep is on ANT+; an ACQUIRE slave on private network 1 must not take
+ * the ANT+ device it hears, which it would then track on its own address and
+ * lose at once. It stays searching. */
+ZTEST(api, test_a_private_network_acquire_does_not_take_an_ant_plus_device)
+{
+	const struct fake_radio_arm *w;
+	uint16_t dev;
+
+	api_long_match();
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(0u, ant_plus_key));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(1u, key_1122));
+	open_wildcard_slave(CH, 1u, (uint8_t)RF_INDEX);
+
+	w = armed_search_window();
+	zassert_true(w->filters[0].addr[0] == 0xA6u && w->filters[0].addr[1] == 0xC5u);
+	air_device(w, 0u, 0x0500u, 0x0Bu, 1000u, &dev);
+	fake_radio_advance_past_close(w->t_close);
+	drain();
+	zassert_equal(RADIANT_CH_STATE_SEARCHING, radiant_channel_state_get(CH),
+		      "the network-1 slave took ANT+ device #%u", (unsigned int)dev);
+	end_of_test();
+}
+
+/* Zwift's real startup keys networks 1 and 2 (now accepted) and keeps
+ * background scans on them: such a scan is still offered what the ANT+ sweep
+ * hears, exactly as when those networks were keyless. */
+ZTEST(api, test_a_keyed_private_scan_still_hears_the_ant_plus_sweep)
+{
+	const struct fake_radio_arm *w;
+	uint16_t dev;
+
+	api_long_match();
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(1u, zwift_net1_key));
+	open_keyless_scan(CH, 1u, 53u); /* keys network 0 with ANT+ first */
+	w = armed_search_window();
+	zassert_equal((uint8_t)RF_INDEX, w->rf_index);
+	zassert_true(w->filters[0].addr[0] == 0xA6u && w->filters[0].addr[1] == 0xC5u);
+	air_device(w, 0u, 0x0500u, 0x0Bu, 1000u, &dev);
+	fake_radio_advance_past_close(w->t_close);
+	drain();
+	zassert_true(count_bcast_from(dev) >= 1u,
+		     "the keyed network-1 scan was not offered #%u",
+		     (unsigned int)dev);
+	end_of_test();
+}
+
+#else /* CONFIG_RADIANT_SEARCH_MULTI_ADDR */
+
+/* With the option on, the same mixed setup sweeps both addresses: a wildcard
+ * slave on ANT+ network 0 and one on private network 1 (both RF 57). The
+ * private master is found on its own address and only by the channel on that
+ * network; the ANT+ slave keeps searching. */
+ZTEST(api, test_multi_addr_finds_a_private_master_beside_an_ant_plus_search)
+{
+	const struct fake_radio_arm *w;
+	uint8_t k[RADIANT_NET_ADDR_LEN];
+	uint8_t frame[FAKE_RADIO_AIR_FRAME_MAX];
+	uint8_t len;
+	uint16_t dev;
+	radiant_time_t now;
+
+	api_long_match();
+
+	radiant_net_addr_native(key_1122, k);
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(0u, ant_plus_key));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(1u, key_1122));
+	open_wildcard_slave(CH, 0u, (uint8_t)RF_INDEX);
+	open_wildcard_slave(1u, 1u, (uint8_t)RF_INDEX);
+
+	zassert_not_null(sweep_window_on(0xA6u, 0xC5u, (uint8_t)RF_INDEX, 2000000u),
+			 "the ANT+ address dropped out of the sweep");
+	w = sweep_window_on(k[0], k[1], (uint8_t)RF_INDEX, 2000000u);
+	zassert_not_null(w, "the private address never got a sweep window");
+
+	now = radiant_radio_now();
+	dev = (uint16_t)(0x0700u | w->filters[0].addr[2]);
+	len = fake_radio_build_ant_frame(frame, dev, 0x0Bu, 5u, peer_payload);
+	frame[0] = k[0];
+	frame[1] = k[1];
+	zassert_equal(RADIANT_RADIO_OK_RC,
+		      fake_radio_air_frame((now > w->t_open ? now : w->t_open) + 1000u,
+					   frame, len));
+	fake_radio_advance_past_close(w->t_close);
+	drain();
+
+	zassert_equal(RADIANT_CH_STATE_TRACKING, radiant_channel_state_get(1u),
+		      "the private-network slave did not acquire its master (%d)",
+		      (int)radiant_channel_state_get(1u));
+	zassert_equal(RADIANT_CH_STATE_SEARCHING, radiant_channel_state_get(CH),
+		      "the ANT+ slave took a device heard on the private address");
+
+	(void)radiant_ant_channel_close(1u);
+	fake_radio_advance(1000u);
+	drain();
+	end_of_test();
+}
+#endif /* CONFIG_RADIANT_SEARCH_MULTI_ADDR */
+
 /* Does the armed window carry this device-number low byte in a filter? */
 static bool window_has_lo(const struct fake_radio_arm *w, uint8_t lo)
 {
@@ -3633,6 +3925,10 @@ ZTEST(api, test_capabilities_claim_only_what_is_implemented)
 	adv3 = caps[RADIANT_WIRE_CAPABILITIES_OFFSET_ADVANCED_OPTIONS_3];
 
 	zassert_equal(0x05u, adv3, "advanced_options_3 is 0x%02x", adv3);
+	/* Max networks: eight, as libant and the Garmin USB-m report. */
+	zassert_equal(8u, caps[RADIANT_WIRE_CAPABILITIES_OFFSET_MAX_NETWORKS]);
+	zassert_equal((uint8_t)RADIANT_CHANNEL_NETWORK_COUNT,
+		      caps[RADIANT_WIRE_CAPABILITIES_OFFSET_MAX_NETWORKS]);
 	zassert_true((adv3 & RADIANT_WIRE_CAPABILITIES_EVENT_FILTERING_ENABLED) != 0u);
 	zassert_true((adv3 & RADIANT_WIRE_CAPABILITIES_ADVANCED_BURST_ENABLED) != 0u);
 	zassert_equal(0u, adv3 & RADIANT_WIRE_CAPABILITIES_SEARCH_SHARING_ENABLED);

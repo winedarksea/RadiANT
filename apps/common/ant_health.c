@@ -88,6 +88,9 @@ void radiant_ant_health_note(enum radiant_ant_health_event e)
 	case RADIANT_ANT_HEALTH_KEY_REJECT:
 		ant_health_note(ANT_HEALTH_KEY_REJECT);
 		break;
+	case RADIANT_ANT_HEALTH_NATIVE_KEY:
+		ant_health_note(ANT_HEALTH_NATIVE_KEYS);
+		break;
 	default:
 		break;
 	}
@@ -258,6 +261,23 @@ size_t ant_health_fill(uint8_t *out, size_t cap)
 		}
 		out[32] = (uint8_t)(n & 0xFFu);
 		out[33] = (uint8_t)((n >> 8) & 0xFFu);
+	}
+
+	/* [34..35] network keys given a RadiANT-native address (ADR 0029),
+	 * ANT_HEALTH_NOT_MEASURED where the backend maps keys itself. Saturates
+	 * like the rest, one short of the sentinel. */
+	{
+		uint32_t n = ANT_HEALTH_NOT_MEASURED;
+
+#if defined(CONFIG_RADIANT_ANT_HEALTH_HOOK)
+		n = (uint32_t)atomic_get(&counters[ANT_HEALTH_NATIVE_KEYS]);
+		if (n > ANT_HEALTH_MEASURED_MAX) {
+			n = ANT_HEALTH_MEASURED_MAX;
+			atomic_set(&saturated, 1);
+		}
+#endif
+		out[34] = (uint8_t)(n & 0xFFu);
+		out[35] = (uint8_t)((n >> 8) & 0xFFu);
 	}
 
 	/* [1] again: put_u16() and the clamp above can set the flag after

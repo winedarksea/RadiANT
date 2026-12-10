@@ -1884,7 +1884,7 @@ ZTEST(radiant_channel, test_status_byte_carries_type_network_and_state)
 
 		zassert_equal(RADIANT_CH_OK, radiant_channel_assign(i, types[i], net, 0u));
 		zassert_equal(RADIANT_CH_OK, radiant_channel_status_get(i, &status));
-		zassert_equal((uint8_t)(types[i] | (uint8_t)(net << 2) |
+		zassert_equal((uint8_t)(types[i] | (uint8_t)((net & 3u) << 2) |
 					RADIANT_CH_STATUS_ASSIGNED),
 			      status, "0x%02x %u -> 0x%02x",
 			      types[i], net, status);
@@ -1894,7 +1894,7 @@ ZTEST(radiant_channel, test_status_byte_carries_type_network_and_state)
 						 TEST_TRANSTYPE));
 		zassert_equal(RADIANT_CH_OK, radiant_channel_open(i, 0u, t0));
 		zassert_equal(RADIANT_CH_OK, radiant_channel_status_get(i, &status));
-		zassert_equal((uint8_t)(types[i] | (uint8_t)(net << 2) |
+		zassert_equal((uint8_t)(types[i] | (uint8_t)((net & 3u) << 2) |
 					(master ? RADIANT_CH_STATUS_TRACKING
 						: RADIANT_CH_STATUS_SEARCHING)),
 			      status, "0x%02x -> 0x%02x", types[i],
@@ -1903,6 +1903,29 @@ ZTEST(radiant_channel, test_status_byte_carries_type_network_and_state)
 
 		zassert_equal(RADIANT_CH_OK, radiant_channel_close(i, t0));
 	}
+
+	radio_clean();
+}
+
+/* Eight networks, two status bits (Rev 5.1 9.5.7.1): the field carries the
+ * network mod 4, so network 5 reads as 1 and nothing spills into the type
+ * nibble. Any eight-network device aliases the same way. */
+ZTEST(radiant_channel, test_status_byte_aliases_networks_above_three)
+{
+	uint8_t status = 0u;
+
+	up();
+	zassert_equal(RADIANT_CH_OK, radiant_channel_assign(0u, TYPE_SLAVE, 5u, 0u));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_status_get(0u, &status));
+	zassert_equal(0x04u, status & RADIANT_CH_STATUS_NETWORK_MASK,
+		      "network 5 -> bits 01, got 0x%02x", status);
+	zassert_equal((uint8_t)(TYPE_SLAVE | 0x04u | RADIANT_CH_STATUS_ASSIGNED), status);
+
+	zassert_equal(RADIANT_CH_OK, radiant_channel_assign(1u, TYPE_MASTER, 7u, 0u));
+	zassert_equal(RADIANT_CH_OK, radiant_channel_status_get(1u, &status));
+	zassert_equal((uint8_t)(TYPE_MASTER | 0x0Cu | RADIANT_CH_STATUS_ASSIGNED), status,
+		      "network 7 -> bits 11, got 0x%02x", status);
+	zassert_equal(7u, radiant_channel_network_get(1u));
 
 	radio_clean();
 }

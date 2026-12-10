@@ -162,11 +162,44 @@ frame is therefore the 2-byte network address, and for ANT+ that address is publ
 `B9 A5 21 FB BD 72 C3 45` (already in `tools/ant_scan.py:55`) corresponds to `A6 C5`
 `[rtl_433]` `[patent US8855246B2]`.
 
-The **key → address algorithm is unknown to anyone outside Garmin and is not needed**. `ant_net.c`
-holds a small table seeded with that one pair and returns an invalid-parameter error for any other
-key. That is a permanent, documented limitation, not a to-do. Do **not** attempt to fit the function
+The **key → address algorithm is unknown to anyone outside Garmin and is not needed**.
+`radiant/src/ant_api/radiant_ant.c` (`radiant_ant_network_address_set()`)
+holds a small table seeded with that one pair. Do **not** attempt to fit Garmin's function
 from observed samples — that is the single activity here most likely to be characterised as
 reverse-engineering, and it buys a capability nothing in the plan needs.
+
+### The RadiANT-native address for every other key `[inferred]` (design, ADR 0029)
+
+Every key not in the table gets an address from RadiANT's own function, designed here, not
+recovered from anywhere. Two RadiANT devices given the same key agree on it; **no Garmin ANT device
+does**, and none is expected to — the function is never adjusted toward, or compared against,
+Garmin emissions. It is frozen once released (`radiant_net_addr_native()` in
+`radiant/src/radiant_frame.c`, vectors in `radiant/tests/api/src/test_api.c`):
+
+```
+for seed in 0..255:
+    c = crc16_ccitt_false(0xFFFF, "RadiANT net-addr v1")   # 19 ASCII bytes, no NUL
+    c = crc16_ccitt_false(c, [seed])
+    c = crc16_ccitt_false(c, key[0..7])
+    address = [c >> 8, c & 0xFF]                            # first byte on air first
+    if not reserved(address): return address
+return [5A, 93]                                            # unreachable in practice
+```
+
+`reserved` is: `A6 C5`, `00 00`, `FF FF`; anything within Hamming distance 3 of `A6 C5` (a few bit
+errors never cross between a private network and ANT+); and a poor sync word, judged on the 16 bits
+in transmission order (each byte LSBit-first, first byte first): fewer than 4 or more than 11 bit
+transitions, or a run of more than 5 equal bits. The upper transition bound also keeps clear of the
+long alternating runs the nRF demodulator slips on (below). About 79 % of the 16-bit space passes.
+
+| key | address |
+|---|---|
+| `E8 E4 32 68 1D 56 47 C5` | `72 18` |
+| `00 00 00 00 00 00 00 00` | `A9 1E` |
+| `11 22 33 44 55 66 77 88` | `C5 95` |
+| `00 00 00 00 00 00 00 01` | `52 1C` (seed 0 gave `B9 3F`, a six-bit run) |
+
+A network address is separation, not security: two bytes, and anyone can compute it from the key.
 
 ## Why the mapping works at all
 

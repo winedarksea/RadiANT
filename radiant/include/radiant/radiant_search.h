@@ -147,6 +147,13 @@ extern "C" {
 #define RADIANT_SEARCH_RF_CURSORS 4
 #endif
 
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+/* Network addresses the sweep takes turns on (ADR 0029). The current one is
+ * live in the instance; the others are parked, each with its own cursor,
+ * frequency and pass state. */
+#define RADIANT_SEARCH_LANES CONFIG_RADIANT_SEARCH_MULTI_ADDR_MAX
+#endif
+
 /*
  * THE FIRST REVISIT GAP, in round-robin sets. An ACQUIRE channel that knows
  * which set holds its device (it named the device number, or the seen cache
@@ -286,6 +293,18 @@ struct radiant_search_id_filter {
 	 * frame for every channel before the offer loop.
 	 */
 	int8_t   min_rssi_dbm;
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+	/*
+	 * The network address this channel searches on. has_addr false means
+	 * the primary address (cfg.net_addr at radiant_search_init()), which is
+	 * what every caller got before the option existed. The sweep takes
+	 * turns, one set at a time, on the distinct addresses its active
+	 * channels want, and a frame is offered only to channels on the address
+	 * it was heard on. See CONFIG_RADIANT_SEARCH_MULTI_ADDR.
+	 */
+	bool     has_addr;
+	uint8_t  net_addr[RADIANT_NET_ADDR_LEN];
+#endif
 };
 
 enum radiant_search_mode {
@@ -380,9 +399,9 @@ struct radiant_search_cbs {
  * ---------------------------------------------------------------------------
  */
 struct radiant_search_cfg {
-	/* The two network-address bytes, first on air first. ant_net.c owns the
-	 * key -> address table; this module takes the answer as an argument so
-	 * the pairing is written down in exactly one place. */
+	/* The two network-address bytes, first on air first. radiant_ant.c owns
+	 * the key -> address table; this module takes the answer as an argument
+	 * so the pairing is written down in exactly one place. */
 	uint8_t net_addr[RADIANT_NET_ADDR_LEN];
 
 	/* 2400 + N MHz. ANT+ is RADIANT_RF_INDEX_ANT_PLUS, and that every channel
@@ -497,6 +516,11 @@ struct radiant_search_stats {
 	 * threshold (radiant_search_id_filter.min_rssi_dbm): too weak, or no
 	 * RSSI. Per channel offered, like permit_rejected. */
 	uint32_t prox_rejected;
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+	/* Times the sweep moved from one network address to another at a set
+	 * boundary. Zero while only one address is wanted. */
+	uint32_t lane_switches;
+#endif
 #if defined(CONFIG_RADIANT_SEARCH_DENIAL_ESCAPE)
 	/* Times a run of denials credited a quantum so the set could finish.
 	 * Nonzero means the sweep was refused the air long enough to have
@@ -544,8 +568,30 @@ struct radiant_search_seen {
 	uint8_t                   rf; /* the frequency it was heard on (fits the
 				       * padding before the 64-bit t_seen) */
 	struct radiant_channel_id id;
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+	uint8_t                   addr[RADIANT_NET_ADDR_LEN]; /* heard on */
+#endif
 	radiant_time_t            t_seen;
 };
+
+/* A frequency's parked round-robin cursor; rf_plus1 0 is a free entry. */
+struct radiant_search_rf_cursor {
+	uint8_t  rf_plus1;
+	uint16_t next_set;
+};
+
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+/* A network address the sweep is not on right now, parked at a set boundary
+ * with everything that is per address. */
+struct radiant_search_lane {
+	bool     used;
+	uint8_t  addr[RADIANT_NET_ADDR_LEN];
+	uint8_t  rf_index;
+	bool     pass_done;
+	uint16_t next_set;
+	struct radiant_search_rf_cursor rf_cursor[RADIANT_SEARCH_RF_CURSORS];
+};
+#endif
 
 struct radiant_search {
 	bool                         inited;
@@ -612,10 +658,17 @@ struct radiant_search {
 	/* Cursors parked by a move of frequency, oldest first; rf_plus1 0 is a
 	 * free entry. The current frequency's cursor is next_set, never here.
 	 * See RADIANT_SEARCH_RF_CURSORS. */
-	struct {
-		uint8_t  rf_plus1;
-		uint16_t next_set;
-	} rf_cursor[RADIANT_SEARCH_RF_CURSORS];
+	struct radiant_search_rf_cursor rf_cursor[RADIANT_SEARCH_RF_CURSORS];
+
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+	/* cfg.net_addr is the address of the CURRENT lane; home_addr is the
+	 * primary one, what an undeclared channel (has_addr false) searches.
+	 * steer_addr tags each steer entry like steer_rf. */
+	uint8_t                    home_addr[RADIANT_NET_ADDR_LEN];
+	uint8_t                    steer_addr[RADIANT_SEARCH_STEER_ENTRIES]
+					     [RADIANT_NET_ADDR_LEN];
+	struct radiant_search_lane lanes[RADIANT_SEARCH_LANES];
+#endif
 
 	struct radiant_search_chan chans[RADIANT_SEARCH_MAX_CHANNELS];
 	struct radiant_search_seen seen[RADIANT_SEARCH_SEEN_ENTRIES];
@@ -950,6 +1003,16 @@ int radiant_search_begin_rf(struct radiant_search *s, uint8_t channel,
 
 /* The frequency the sweep is on now (cfg.rf_index until a retune). */
 uint8_t radiant_search_rf_get(const struct radiant_search *s);
+
+#if defined(CONFIG_RADIANT_SEARCH_MULTI_ADDR)
+/* radiant_search_seen_note_rf() for a device heard on a known network
+ * address (a tracked slave on a private network). Without it, a note is
+ * filed under the primary address. */
+void radiant_search_seen_note_addr(struct radiant_search *s,
+				   const struct radiant_channel_id *id,
+				   radiant_time_t now, uint8_t rf_index,
+				   const uint8_t addr[RADIANT_NET_ADDR_LEN]);
+#endif
 
 /* The most recently seen unexpired device matching want, if any. */
 bool radiant_search_seen_lookup(const struct radiant_search *s,

@@ -51,6 +51,14 @@
 #include "ant_reset_cause.h"
 #include "ant_serial_bridge.h"
 #include <radiant/radiant_wire.h>
+#if defined(CONFIG_RADIANT)
+#include <radiant/radiant_channel.h>
+
+/* Every network the stack accepts a key on must have a host-state row, or a
+ * key the host wrote would read back as never written. */
+BUILD_ASSERT(ANT_BRIDGE_HOST_NETWORKS >= RADIANT_CHANNEL_NETWORK_COUNT,
+	     "bridge host-state rows fewer than the stack's networks");
+#endif
 
 LOG_MODULE_REGISTER(ant_bridge, LOG_LEVEL_INF);
 

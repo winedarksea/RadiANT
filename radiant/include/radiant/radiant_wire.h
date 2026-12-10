@@ -1913,15 +1913,16 @@
  * that queue has been, in frames, out of ANT_TX_QUEUE_DEPTH; [5] deepest the
  * radio event queue has been, out of its own depth; [6..7] event-queue
  * overflow marks; [8..9] times bulk-OUT was left unarmed for host
- * backpressure; [10..11] frames refused for an unusable network key; [12..13]
- * scheduler windows missed; [14..15] failed; [16..17] denied by the arbiter;
- * [18..19] burst transfers that hit the 1000 ms back-pressure stall; [20..21]
- * search windows the pump declined to post WHILE a channel was still
- * searching and its slot was held for something else, which is discovery work
- * outstanding that could not get on the air; [22..23] bytes discarded by the
- * host-frame parser while hunting for SYNC (0xA4), i.e. framing lost
- * outright, plus one per partial frame abandoned at a stream boundary (a new
- * USB session, or a SYNC after host silence mid-frame longer than
+ * backpressure; [10..11] malformed network-key requests (since ADR 0029 every
+ * well-formed key is accepted, so a core build reads 0); [12..13] scheduler
+ * windows missed; [14..15] failed; [16..17] denied by the arbiter; [18..19]
+ * burst transfers that hit the 1000 ms back-pressure stall; [20..21] search
+ * windows the pump declined to post WHILE a channel was still searching and
+ * its slot was held for something else, which is discovery work outstanding
+ * that could not get on the air; [22..23] bytes discarded by the host-frame
+ * parser while hunting for SYNC (0xA4), i.e. framing lost outright, plus one
+ * per partial frame abandoned at a stream boundary (a new USB session, or a
+ * SYNC after host silence mid-frame longer than
  * CONFIG_ANT_DONGLE_HOST_FRAME_GAP_MS, default 20 ms); [24..25] frames that
  * reached a full, in-range XOR checksum and failed it - framed but corrupt,
  * kept apart from [22..23] on purpose (one points at a host out of step, the
@@ -1941,16 +1942,20 @@
  * however many bytes were lost: a floor on lost bytes, not a count. Measured
  * only on a UART transport whose driver reports overruns (cc13xx_cc26xx, nRF
  * UARTE); host_desync/host_csum move with it. It saturates like the rest
- * (flag in [1]) but at 65534. NOT MEASURED: an optional field this build or
- * transport cannot measure reads 0xFFFF (never 0, which would claim none),
- * and a measured count never reaches 0xFFFF. Firmware since 2026-11-16 always
- * answers 34 bytes; earlier firmware answered 30 bytes, or 32 with coverage,
- * leaving absent fields out instead. A reader treats an absent field and
- * 0xFFFF alike. All the others are u16 LE and all saturate rather than wrap,
- * which is what the flag in [1] is for: it distinguishes 65535 from
- * 65535-and-counting. VERSIONING: fields are only ever added at the end and
- * an offset is never reused. The structure version stays 1 throughout the
- * beta, whatever is added, so a reader tells which fields exist from the body
+ * (flag in [1]) but at 65534. [34..35] OPTIONAL, native_keys: network keys
+ * given a RadiANT-native address (ADR 0029), i.e. private networks only
+ * RadiANT devices hear; measured only where the radiant runtime maps keys
+ * (CONFIG_RADIANT_ANT_HEALTH_HOOK). Saturates like [32..33]. NOT MEASURED: an
+ * optional field this build or transport cannot measure reads 0xFFFF (never
+ * 0, which would claim none), and a measured count never reaches 0xFFFF.
+ * Firmware since 2026-12-09 always answers 36 bytes, from 2026-11-16 34
+ * bytes; earlier firmware answered 30 bytes, or 32 with coverage, leaving
+ * absent fields out instead. A reader treats an absent field and 0xFFFF
+ * alike. All the others are u16 LE and all saturate rather than wrap, which
+ * is what the flag in [1] is for: it distinguishes 65535 from 65535-and-
+ * counting. VERSIONING: fields are only ever added at the end and an offset
+ * is never reused. The structure version stays 1 throughout the beta,
+ * whatever is added, so a reader tells which fields exist from the body
  * length and treats the version as nothing more than a sanity check. A reader
  * refuses a body shorter than it needs, and decodes the fields it knows from
  * a longer body. THE OTHER HALF OF [20..21] IS DELIBERATELY ABSENT. A decline

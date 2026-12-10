@@ -58,13 +58,18 @@ extern "C" {
 #define RADIANT_CHANNEL_COUNT 32u
 
 /*
- * Networks, indexing the keys ant_net.c holds. Three is what every host
- * expects; a host that configures network 1 and gets INVALID_NETWORK_NUMBER
- * concludes the dongle is broken rather than frugal. ant_net.c owns the
- * keys, this module owns only the range check (radiant_ant_channel_assign() must
- * refuse a bad network before any key lookup).
+ * Networks. Eight, as libant and the Garmin USB-m report in the capabilities
+ * reply: a host that keys network 3..7 and gets INVALID_NETWORK_NUMBER
+ * concludes the dongle is broken rather than frugal. A network costs only its
+ * two address bytes and a valid flag (radiant_ant.c owns the key -> address
+ * table); this module owns only the range check, so radiant_channel_assign()
+ * refuses a bad network before any key lookup.
+ *
+ * The channel status byte has two bits for the network (Rev 5.1 9.5.7.1), so
+ * networks 4..7 read back as 0..3 there. That is the field's width, shared by
+ * every eight-network device; see RADIANT_CH_STATUS_NETWORK_MASK.
  */
-#define RADIANT_CHANNEL_NETWORK_COUNT 3u
+#define RADIANT_CHANNEL_NETWORK_COUNT 8u
 
 /* ---------------------------------------------------------------------------
  * Response codes - the wire bytes, checked against radiant_wire.h at the
@@ -113,7 +118,11 @@ typedef uint8_t radiant_channel_err_t;
 /* Rest of the byte, per Rev 5.1 9.5.7.1: bits 3:2 network, bits 7:4 channel
  * type. Type values already live in the top nibble (SLAVE 0x00 ..
  * MASTER_TX_ONLY 0x50) so it's copied, not shifted - a mistake here is
- * invisible until a host reads channel type zero on a live master. */
+ * invisible until a host reads channel type zero on a live master.
+ *
+ * Bits 3:2 carry the network number mod 4: with eight networks, network 5
+ * reads as 1. Not a bug to fix here - the field is two bits wide on the wire
+ * (any eight-network device aliases the same way). */
 #define RADIANT_CH_STATUS_NETWORK_SHIFT 2u
 #define RADIANT_CH_STATUS_NETWORK_MASK  0x0Cu
 #define RADIANT_CH_STATUS_TYPE_MASK     0xF0u
