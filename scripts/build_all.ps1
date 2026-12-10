@@ -1031,6 +1031,10 @@ try {
                                    'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y',
                                    'CONFIG_MPSL_TIMESLOT_SESSION_COUNT=2',
                                    'CONFIG_RADIANT_BLE_RSCS=y',
+                                   # TREADMILL_BLE reaches RADIANT_BLE_RSCS by
+                                   # `select`, which ignores its `depends on
+                                   # !BT_RSCS`: only this line catches both.
+                                   '# CONFIG_BT_RSCS is not set',
                                    'CONFIG_BT_SMP=y',
                                    'CONFIG_BT_LL_SOFTDEVICE=y')) {
                     if (-not ($cfg | Where-Object { $_ -eq $sym })) {
