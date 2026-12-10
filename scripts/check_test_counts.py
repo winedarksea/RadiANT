@@ -113,7 +113,10 @@ def summarise(report: Path) -> Summary:
             status = (case.get("status") or "").lower()
             # Twister reports skipped/filtered cases too; they are not failures
             # and not evidence of coverage, so they count toward neither.
-            if status in ("skipped", "filtered", "none", ""):
+            # "not run" is a build_only scenario that built (e.g.
+            # radiant.ble_build.cscs); its build failing is caught above as a
+            # suite-level error.
+            if status in ("skipped", "filtered", "none", "", "not run"):
                 continue
             if status == "passed":
                 s.executed += 1
