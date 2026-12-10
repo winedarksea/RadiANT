@@ -54,16 +54,18 @@ static void pairing_key_cb(struct input_event *evt, void *user_data)
 	if (evt->type != INPUT_EV_KEY || evt->code != CONFIG_RADIANT_BLE_PAIRING_KEY) {
 		return;
 	}
+	/* The timer call stays inside the lock (both calls are ISR-safe), so
+	 * the timer always matches the state: outside it, with synchronous
+	 * input, press N's late DISARM could cancel press N+1's ARM. */
 	key = k_spin_lock(&key_lock);
 	act = radiant_ble_key_event(&key_state, evt->value, k_uptime_get());
-	k_spin_unlock(&key_lock, key);
-
 	if (act == RADIANT_BLE_KEY_ARM) {
 		(void)k_work_reschedule(&hold_work,
 					K_MSEC(CONFIG_RADIANT_BLE_PAIRING_KEY_HOLD_MS));
 	} else if (act == RADIANT_BLE_KEY_DISARM) {
 		(void)k_work_cancel_delayable(&hold_work);
 	}
+	k_spin_unlock(&key_lock, key);
 }
 
 INPUT_CALLBACK_DEFINE(NULL, pairing_key_cb, NULL);
