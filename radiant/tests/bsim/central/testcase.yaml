@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# BabbleSim GATT loop tests, the test central. Build-only, like
+# ../peripheral/testcase.yaml (see there).
+tests:
+  radiant.bsim.central:
+    build_only: true
+    tags:
+      - radiant
+      - radiant_ble
+      - bsim
+    platform_allow:
+      - nrf52_bsim/native
+    harness: bsim
+    harness_config:
+      bsim_exe_name: radiant_bsim_central

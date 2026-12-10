@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# BabbleSim GATT loop tests, peripheral images. BUILD-ONLY: twister's bsim
+# harness builds each image and copies it to ${BSIM_OUT_PATH}/bin; the
+# two-device runs are ../test_scripts/*.sh (scripts/bsim_run.sh does both).
+# nrf52_bsim/native only, so the native_sim runs of radiant/tests filter these
+# out - they need BabbleSim, which the ztest job does not have.
+common:
+  build_only: true
+  tags:
+    - radiant
+    - radiant_ble
+    - bsim
+  platform_allow:
+    - nrf52_bsim/native
+  harness: bsim
+tests:
+  radiant.bsim.peripheral:
+    harness_config:
+      bsim_exe_name: radiant_bsim_peripheral
+  # One image serves one FTMS machine type.
+  radiant.bsim.peripheral_treadmill:
+    extra_configs:
+      - CONFIG_RADIANT_BLE_FTMS_INDOOR_BIKE=n
+      - CONFIG_RADIANT_BLE_FTMS_TREADMILL=y
+    harness_config:
+      bsim_exe_name: radiant_bsim_peripheral_treadmill

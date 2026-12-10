@@ -243,6 +243,10 @@ These are for a product that is itself a sensor (a heart-rate strap, a trainer,
 a treadmill) and speaks BLE beside ANT+, and (the last four) for a receiver
 that collects BLE sensors beside ANT+ ones. Each has a pure core, tested on
 native_sim under `tests/ble`, `tests/sensor` and `tests/cps`, and a thin Zephyr glue file.
+The glue is exercised over the air by BabbleSim loop tests under `tests/bsim`
+(two simulated nRF52s: our peripheral against a test central, one test per
+service plus the control points and the pairing window), run separately from
+the native_sim suites; see `docs/testing.md`, "BabbleSim GATT loop tests".
 
 - **Advertising payload** (`radiant_ble_adv_payload.h`, part of
   `CONFIG_RADIANT_BLE`). Fill a `struct radiant_ble_adv_payload_cfg` with the
