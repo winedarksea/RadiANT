@@ -23,6 +23,7 @@ target_sources(app PRIVATE
   # apps/trainer model, reused in place as in the application.
   ../../../trainer/src/trainer_model.c
   ${R}/src/ble/radiant_ble_ftms_core.c
+  ${R}/src/ble/radiant_ble_ftms_data.c
   ${R}/src/ble/radiant_ctrl_arbiter.c
   # The FE-C master, for the decoders and the page-70/71 round trips.
   ${R}/src/profiles/radiant_profile_fec_tx.c

@@ -395,12 +395,14 @@ if(CONFIG_RADIANT_BLE)
   if(CONFIG_RADIANT_BLE_PAIRING_KEY)
     zephyr_library_sources(src/ble/radiant_ble_pairing_key.c)
   endif()
-  # The Fitness Machine Service core. radiant_ble_ftms_core.c is kernel-free
-  # and also compiled, unmodified, by radiant/tests/ftms and
-  # apps/treadmill/tests/pages on native_sim.
+  # The Fitness Machine Service core. radiant_ble_ftms_core.c and the data
+  # record encoders (radiant_ble_ftms_data.c) are kernel-free and also
+  # compiled, unmodified, by radiant/tests/ftms, apps/treadmill/tests/pages
+  # and apps/smart_trainer/tests/glue on native_sim.
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_FTMS
     src/ble/radiant_ble_ftms_core.c
     src/ble/radiant_ble_ftms.c
+    src/ble/radiant_ble_ftms_data.c
   )
   # The SC Control Point core CSCS, RSCS and CPS share. Kernel-free, also
   # compiled, unmodified, by radiant/tests/ble on native_sim.
@@ -428,6 +430,14 @@ if(CONFIG_RADIANT_BLE)
     src/ble/radiant_ble_cps_core.c
     src/ble/radiant_ble_cps.c
   )
+  # The Weight Scale Service, and the encoder-only Body Composition record.
+  # The encoders are kernel-free and also compiled, unmodified, by
+  # apps/scale/tests/wss on native_sim.
+  zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_WSS
+    src/ble/radiant_ble_wss_encode.c
+    src/ble/radiant_ble_wss.c
+  )
+  zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_BCS src/ble/radiant_ble_bcs_encode.c)
 endif()
 
 # ── Sensor plumbing (src/sensor/Kconfig) ──────────────────────────────────

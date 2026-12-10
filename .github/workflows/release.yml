@@ -3505,7 +3505,8 @@ jobs:
       # class-4 weigh-in served on 0x77. Nothing else builds it, so without
       # this a compile break there goes unseen. Built as its README does
       # (--no-sysbuild), with provenance on (the default) on both SoCs, and
-      # off on nRF54L15 (the legacy-only build). The .config read-back is
+      # off on nRF54L15 (the legacy-only build), and with the BLE Weight Scale
+      # Service (ble.conf, radiant_ble_wss) on nRF54L15. The .config read-back is
       # the check that matters: a -D that did not take still builds green.
       - name: The weight scale simulator builds, with and without provenance
         run: |
@@ -3529,6 +3530,7 @@ jobs:
           nrf54l15dk/nrf54l15/cpuapp|scale-l15||CONFIG_RADIANT_SEC_PROVENANCE=y
           nrf52840dk/nrf52840|scale-52840||CONFIG_RADIANT_SEC_PROVENANCE=y
           nrf54l15dk/nrf54l15/cpuapp|scale-l15-off|-DCONFIG_RADIANT_SEC_PROVENANCE=n|# CONFIG_RADIANT_SEC_PROVENANCE is not set
+          nrf54l15dk/nrf54l15/cpuapp|scale-l15-ble|-DEXTRA_CONF_FILE=ble.conf|CONFIG_RADIANT_BLE_WSS=y
           ROWS
 
       # The seam, as a grep. radiant_sec.h says policy calls modes and modes

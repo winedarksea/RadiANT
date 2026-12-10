@@ -33,6 +33,29 @@ config MPSL_TIMESLOT_SESSION_COUNT
 	default 2 if SCALE_BLE && RADIANT_GATE_MPSL_D2
 	default 1 if SCALE_BLE
 
+# The PPCP characteristic and the shared connection-parameter policy, as in
+# apps/hrm_ble/Kconfig (see that file's block on these symbols): one long
+# interval, latency 0, shapes BLE's demand around the ANT+ slot through the
+# MPSL gate. Placed before Kconfig.zephyr so these defaults come first.
+config BT_PERIPHERAL_PREF_MIN_INT
+	default SCALE_BLE_MIN_CONN_INTERVAL_UNITS if SCALE_BLE
+
+config BT_PERIPHERAL_PREF_MAX_INT
+	default SCALE_BLE_MIN_CONN_INTERVAL_UNITS if SCALE_BLE
+
+config BT_PERIPHERAL_PREF_LATENCY
+	default 0 if SCALE_BLE
+
+config BT_PERIPHERAL_PREF_TIMEOUT
+	default 400 if SCALE_BLE
+
+config RADIANT_BLE_CONN_MIN_INTERVAL_UNITS
+	default SCALE_BLE_MIN_CONN_INTERVAL_UNITS if SCALE_BLE
+
+# Generic Weight Scale (Assigned Numbers, appearance category 0x032).
+config BT_DEVICE_APPEARANCE
+	default 3200 if SCALE_BLE
+
 source "Kconfig.zephyr"
 
 menuconfig SCALE
@@ -70,10 +93,40 @@ config SCALE_BLE
 	select BT_SETTINGS
 	select BT_LL_SOFTDEVICE
 	select RADIANT_BACKEND_NRF_GATE_MPSL
-	select BT_DIS
+	# The shared BLE layer (advertising lifecycle, connection policy, DIS
+	# from radiant_product) and its Weight Scale Service.
+	select RADIANT_BLE
+	select RADIANT_BLE_WSS
 	help
 	  Advertise the standard Bluetooth SIG Weight Scale Service beside ANT+.
 	  Measurements are indicated only after a stable simulator reading and
 	  require an encrypted, bondable Bluetooth connection.
+
+config SCALE_BLE_ADV_INTERVAL_MS
+	int "BLE advertising interval, milliseconds"
+	depends on SCALE_BLE
+	range 100 10000
+	default 1000
+	help
+	  Air taken from the ANT+ master through the MPSL gate; a scale is
+	  stepped on, not raced, so 1 s costs a phone only a short wait.
+
+config SCALE_BLE_MIN_CONN_INTERVAL_UNITS
+	int "shortest connection interval to accept, 1.25 ms units"
+	depends on SCALE_BLE
+	range 6 3200
+	default 800
+	help
+	  800 is 1 s, as apps/hrm_ble: a weight reading is one indication.
+
+config SCALE_BLE_PAIRING_WINDOW_S
+	int "pairing window the `scale pair` command opens, seconds"
+	depends on SCALE_BLE
+	range 1 600
+	default 120
+	help
+	  With CONFIG_RADIANT_BLE_PAIRING_WINDOW (ble.conf), new bonds are
+	  accepted only while a window is open: at boot
+	  (RADIANT_BLE_PAIRING_WINDOW_AT_BOOT_S) or after `scale pair`.
 
 endif
