@@ -86,10 +86,19 @@ struct radiant_profile_common_battery {
 	uint8_t  coarse_voltage;     /* volts, low nibble */
 	uint8_t  status;             /* PROFILE_COMMON_BATTERY_*, 3 bits */
 	bool     resolution_16s;     /* false = 2 s units, which is bit 7 SET */
-	uint8_t  battery_id;         /* 0x00 when there is only one battery */
+	/* Byte [2], Battery Identifier (Common Data Pages 6.11.1, Table 6-13):
+	 * bits 3..0 the number of batteries, bits 7..4 this battery's
+	 * identifier. A count of 0 means the field is not used and the byte
+	 * goes out as 0xFF, the spec's "not used" value - so a zero-initialised
+	 * struct, the single-battery case, says "not used" rather than "zero
+	 * batteries". Either nibble above 15 makes radiant_profile_common_82()
+	 * return -EINVAL. */
+	uint8_t  battery_count;      /* 0 = not used (0xFF), else 1..15 */
+	uint8_t  battery_index;      /* identifier, 0..15; ignored when count is 0 */
 };
 
-/* Each writes eight bytes and returns 0, or -EINVAL for a null argument.
+/* Each writes eight bytes and returns 0, or -EINVAL for a null argument
+ * (page 82 also for a battery count or identifier above 15).
  * Reserved bytes are written too (0xFF), not skipped, so an uninitialised
  * body never puts stack contents on the air. */
 int radiant_profile_common_80(const struct radiant_profile_common_id *id, uint8_t *body);

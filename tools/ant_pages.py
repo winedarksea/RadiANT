@@ -2269,14 +2269,26 @@ def decode_common_81(payload: bytes) -> dict:
     }
 
 
+def battery_identifier(count: int = 0, index: int = 0) -> int:
+    """Page 82 byte 2 (Common Data Pages 6.11.1, Table 6-13): number of
+    batteries in bits 3..0, this battery's identifier in bits 7..4, 0xFF when
+    not used (count 0, the single-battery case). Mirrors
+    radiant_profile_common_82()."""
+    if not 0 <= count <= 15 or not 0 <= index <= 15:
+        raise ValueError("battery count and identifier are nibbles")
+    return INVALID_U8 if count == 0 else (count | (index << 4))
+
+
 def encode_common_82(fractional_voltage: int, coarse_voltage: int,
                      status: int, operating_time: int = 0,
-                     time_resolution_16s: bool = False) -> bytes:
+                     time_resolution_16s: bool = False,
+                     battery_id: int = INVALID_U8) -> bytes:
     """Page 82, Battery Status. Emitted by aerosense's declared TX API.
 
         [0]    page 0x52
         [1]    reserved, 0xFF
-        [2]    battery identifier, 0x00 when there is only one battery
+        [2]    battery identifier: the raw byte, battery_identifier() packs
+               it (count in bits 3..0, id in bits 7..4, 0xFF = not used)
         [3..5] cumulative operating time (LE, 24-bit)
         [6]    fractional battery voltage, 1/256 V
         [7]    coarse voltage (low nibble) and status (bits 4..6), bit 7 is
@@ -2289,7 +2301,7 @@ def encode_common_82(fractional_voltage: int, coarse_voltage: int,
     return bytes([
         PAGE_COMMON_BATTERY,
         INVALID_U8,
-        0x00,
+        _u8(battery_id),
         operating_time & 0xFF,
         (operating_time >> 8) & 0xFF,
         (operating_time >> 16) & 0xFF,
@@ -2302,6 +2314,9 @@ def decode_common_82(payload: bytes) -> dict:
     return {
         "page": payload[0],
         "battery_id": payload[2],
+        # Table 6-13's nibbles; None when the field is not used (0xFF).
+        "battery_count": None if payload[2] == INVALID_U8 else payload[2] & 0x0F,
+        "battery_index": None if payload[2] == INVALID_U8 else payload[2] >> 4,
         "operating_time": int.from_bytes(payload[3:6], "little"),
         "fractional_voltage": payload[6],
         "coarse_voltage": payload[7] & 0x0F,

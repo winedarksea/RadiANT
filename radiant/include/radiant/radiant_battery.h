@@ -23,7 +23,15 @@
  *     (battery present, wired external power, charge state, charge level).
  *     Zephyr itself raises the Battery Critical Status bit (CONFIG_BT_BAS_BCS)
  *     when the charge level is Critical (BAS 1.1 3.4.1.1), so the critical
- *     path is one decision here, not two.
+ *     path is one decision here, not two. Zephyr clears that bit only on a
+ *     known non-critical level, so on Critical -> Unknown the glue passes
+ *     through Low first (Zephyr's BCS setter is not public API).
+ *     BATTERY LEVEL HAS NO "UNKNOWN" VALUE, and Zephyr starts it at 100 %.
+ *     The glue never leaves that fabricated full battery up: with no
+ *     battery fitted, or no known state of charge, it sets Battery Level to
+ *     0 % beside BLS charge level Unknown - once at boot (SYS_INIT, before
+ *     any reading) and whenever the state becomes unknown. A client should
+ *     read the two together.
  *
  * The mapping is pure (radiant_battery_map.c: no kernel, no Bluetooth host)
  * and radiant/tests/sensor runs it on native_sim: one descriptive level from
@@ -42,11 +50,20 @@
  *   - CONFIG_RADIANT_BATTERY_INPUT_MANUAL: nothing polled;
  *     radiant_battery_set() only. The setter works with every input.
  *
- * THREADING. radiant_battery_set()/_get() may be called from any thread.
- * The listener and every BAS call run on the system workqueue. A master's
- * _set_battery() setter is the application's to call, from the context that
- * drives that master (the listener is a convenient place only when that
- * context is the system workqueue).
+ * READ ERRORS. A failed read (an I2C NACK, an ADC error, a device not ready
+ * yet) keeps the last good value; only RADIANT_BATTERY_READ_FAIL_LIMIT polls
+ * in a row that fail turn the failed fields unknown. A device not ready at
+ * boot is polled at the normal period until it is.
+ *
+ * THREADING. radiant_battery_set()/_get()/_get_ant82()/_get_sdm() may be
+ * called from any thread. The listener and every BAS call run on the system
+ * workqueue. The masters' _set_battery() setters are NOT thread-safe (the
+ * profile code is kernel-free and holds no lock): call one only from the
+ * context that drives that master's next()/page build - its own thread or
+ * timer - e.g. by reading radiant_battery_get_ant82() there each time, or
+ * by having the listener post to that thread. Calling a setter from the
+ * listener is correct only when the master itself runs on the system
+ * workqueue.
  */
 #ifndef RADIANT_BATTERY_H_
 #define RADIANT_BATTERY_H_
@@ -87,11 +104,52 @@ struct radiant_battery_state {
 	bool     present;          /* a battery is fitted (false: mains only) */
 	uint8_t  charge;           /* enum radiant_battery_charge */
 	uint8_t  wired;            /* enum radiant_battery_wired */
-	uint32_t operating_time_s; /* since the battery went in (page 82) */
+	uint32_t operating_time_s; /* since the battery went in (page 82), or
+				    * RADIANT_BATTERY_OPTIME_UNKNOWN */
 };
 
-/* A state with nothing known: present, everything else unknown. */
+#define RADIANT_BATTERY_OPTIME_UNKNOWN 0xFFFFFFFFu
+
+/* A state with nothing known: present, everything else unknown. Start every
+ * state given to radiant_battery_set() from this, so a field the caller does
+ * not know (operating time in particular) says so. */
 void radiant_battery_state_init(struct radiant_battery_state *s);
+
+/*
+ * The operating time to report: `given_s` when the caller supplied one;
+ * otherwise the uptime when `uptime_fallback` (Kconfig
+ * RADIANT_BATTERY_OPERATING_TIME_UPTIME), else unknown. The uptime restarts
+ * on EVERY reboot, while page 82 means "since the battery went in": a node
+ * that reboots on its battery should keep its own count, persisted with
+ * radiant_sensor_settings, and pass it in.
+ */
+uint32_t radiant_battery_operating_time(uint32_t given_s, uint32_t uptime_s, bool uptime_fallback);
+
+/* One poll of the input. `want` is what this input reads, `ok` what came
+ * back; RADIANT_BATTERY_READ_* bits. */
+#define RADIANT_BATTERY_READ_SOC     0x01u
+#define RADIANT_BATTERY_READ_MV      0x02u
+#define RADIANT_BATTERY_READ_PRESENT 0x04u
+#define RADIANT_BATTERY_READ_FAIL_LIMIT 3u /* polls in a row before unknown */
+
+struct radiant_battery_read {
+	uint8_t  want;
+	uint8_t  ok;
+	uint8_t  soc_pct;
+	uint16_t mv;
+	bool     present;
+};
+
+/*
+ * Merge a poll into the state: each field that came back overwrites; one
+ * that failed keeps its last good value until `fail_limit` polls in a row
+ * have had a failure (`*fails` counts them, reset by a complete poll), then
+ * the failed state-of-charge and voltage become unknown. Presence is never
+ * changed by a failure.
+ */
+void radiant_battery_merge_read(struct radiant_battery_state *s,
+				const struct radiant_battery_read *r, uint8_t *fails,
+				uint8_t fail_limit);
 
 /* ── The one decision every radio reads ─────────────────────────────────── */
 
@@ -128,12 +186,14 @@ enum radiant_battery_level radiant_battery_level(const struct radiant_battery_st
  * invalid, also for an unknown or >= 15 V reading, with fractional 0xFF) and
  * the remainder in 1/256 V. Status: the level as page 82 numbers it (1 New ..
  * 5 Critical, 7 Invalid for UNKNOWN). Operating time in 2 s units while it
- * fits 24 bits (388 days), then 16 s units, saturating. `battery_id` is byte
- * 2 as the caller numbers its batteries (radiant_profile_common.h).
+ * fits 24 bits (388 days), then 16 s units, saturating; an unknown time is
+ * 0. Byte 2: `battery_count` batteries (0 = field not used, sent as 0xFF:
+ * the usual single-battery node) and this one's `battery_index`, packed by
+ * radiant_profile_common_82(); either above 15 is treated as 0.
  */
 void radiant_battery_ant82(const struct radiant_battery_state *s,
-			   enum radiant_battery_level level, uint8_t battery_id,
-			   struct radiant_profile_common_battery *out);
+			   enum radiant_battery_level level, uint8_t battery_count,
+			   uint8_t battery_index, struct radiant_profile_common_battery *out);
 
 /* Page 82's descriptive status value for a level (7 for UNKNOWN). */
 uint8_t radiant_battery_ant82_status(enum radiant_battery_level level);
@@ -154,8 +214,8 @@ uint8_t radiant_battery_sdm(const struct radiant_battery_state *s,
 #define RADIANT_BATTERY_BAS_LEVEL_CRITICAL 3u
 
 struct radiant_battery_bas {
-	bool    level_valid;  /* false: leave Battery Level as it is */
-	uint8_t level_pct;    /* Battery Level 0..100 */
+	bool    level_valid;  /* false: level_pct is the 0 % stand-in (none known) */
+	uint8_t level_pct;    /* Battery Level 0..100; 0 when !level_valid */
 	uint8_t present;      /* 0 not present, 1 present */
 	uint8_t wired;        /* enum radiant_battery_wired (BLS numbering) */
 	uint8_t charge_state; /* enum radiant_battery_charge (BLS numbering) */
@@ -192,16 +252,19 @@ extern const int32_t radiant_battery_ocv_li_ion[RADIANT_BATTERY_OCV_POINTS];
  */
 int radiant_battery_set(const struct radiant_battery_state *s);
 
-/* The current state. With CONFIG_RADIANT_BATTERY_OPERATING_TIME_UPTIME the
- * operating time is the uptime in seconds (a node that boots when its battery
- * goes in), else whatever radiant_battery_set() last gave. */
+/* The current state. The operating time is what radiant_battery_set() last
+ * gave; when that is RADIANT_BATTERY_OPTIME_UNKNOWN and
+ * CONFIG_RADIANT_BATTERY_OPERATING_TIME_UPTIME is on, the uptime in seconds
+ * instead (see radiant_battery_operating_time() for why that resets). */
 void radiant_battery_get(struct radiant_battery_state *out);
 
 /* The current level, from the Kconfig thresholds. */
 enum radiant_battery_level radiant_battery_get_level(void);
 
-/* Page 82 for a master's _set_battery() from the current state. */
-void radiant_battery_get_ant82(uint8_t battery_id, struct radiant_profile_common_battery *out);
+/* Page 82 for a master's _set_battery() from the current state (byte 2 as
+ * radiant_battery_ant82()). */
+void radiant_battery_get_ant82(uint8_t battery_count, uint8_t battery_index,
+			       struct radiant_profile_common_battery *out);
 
 /* The SDM 2-bit code from the current state. */
 uint8_t radiant_battery_get_sdm(void);

@@ -68,13 +68,13 @@ static struct radiant_battery_bas bas_sent;
 static bool bas_sent_once;
 #endif
 
+/* The application's own operating time wins; the uptime is only the fallback
+ * for a state that has none (radiant_battery_operating_time()). */
 static void fill_operating_time(struct radiant_battery_state *s)
 {
-#if defined(CONFIG_RADIANT_BATTERY_OPERATING_TIME_UPTIME)
-	s->operating_time_s = k_uptime_seconds();
-#else
-	ARG_UNUSED(s);
-#endif
+	s->operating_time_s = radiant_battery_operating_time(
+		s->operating_time_s, (uint32_t)k_uptime_seconds(),
+		IS_ENABLED(CONFIG_RADIANT_BATTERY_OPERATING_TIME_UPTIME));
 }
 
 #if defined(CONFIG_BT_BAS)
@@ -87,8 +87,9 @@ static void bas_apply(const struct radiant_battery_state *s, enum radiant_batter
 
 	radiant_battery_bas(s, level, &b);
 
-	if (b.level_valid && (!bas_sent_once || !bas_sent.level_valid ||
-			      b.level_pct != bas_sent.level_pct)) {
+	/* Always set, including the 0 % stand-in for "not known": Zephyr's
+	 * Battery Level starts at a fabricated 100 % (radiant_battery.h). */
+	if (!bas_sent_once || b.level_pct != bas_sent.level_pct) {
 		err = bt_bas_set_battery_level(b.level_pct);
 		if (err != 0 && err != -ENOTCONN) {
 			LOG_DBG("bt_bas_set_battery_level(%u): %d", b.level_pct, err);
@@ -107,7 +108,16 @@ static void bas_apply(const struct radiant_battery_state *s, enum radiant_batter
 			(enum bt_bas_bls_battery_charge_state)b.charge_state);
 	}
 	/* With CONFIG_BT_BAS_BCS, Zephyr raises/clears the Battery Critical
-	 * Status bit from this call (BAS 1.1 3.4.1.1). */
+	 * Status bit from this call (BAS 1.1 3.4.1.1) - but clears it only on
+	 * a KNOWN non-critical level, so Critical -> Unknown would leave it
+	 * set. Its BCS setter is internal, so pass through Low (which clears
+	 * it) on the way to Unknown. */
+#if defined(CONFIG_BT_BAS_BCS)
+	if (bas_sent_once && bas_sent.charge_level == RADIANT_BATTERY_BAS_LEVEL_CRITICAL &&
+	    b.charge_level == RADIANT_BATTERY_BAS_LEVEL_UNKNOWN) {
+		bt_bas_bls_set_battery_charge_level(BT_BAS_BLS_CHARGE_LEVEL_LOW);
+	}
+#endif
 	if (!bas_sent_once || b.charge_level != bas_sent.charge_level) {
 		bt_bas_bls_set_battery_charge_level(
 			(enum bt_bas_bls_battery_charge_level)b.charge_level);
@@ -150,6 +160,15 @@ static void publish_handler(struct k_work *work)
 	k_spin_unlock(&lock, key);
 
 	if (!valid) {
+		/* Nothing known yet (the boot-time submit): BAS still gets the
+		 * defined "unknown" pair instead of Zephyr's 100 %, the
+		 * listener hears nothing until there is a reading. */
+#if defined(CONFIG_BT_BAS)
+		if (!bas_sent_once) {
+			radiant_battery_state_init(&s);
+			bas_apply(&s, RADIANT_BATTERY_LEVEL_UNKNOWN);
+		}
+#endif
 		return;
 	}
 	fill_operating_time(&s);
@@ -216,12 +235,14 @@ enum radiant_battery_level radiant_battery_get_level(void)
 	return radiant_battery_level(&s, &thresholds);
 }
 
-void radiant_battery_get_ant82(uint8_t battery_id, struct radiant_profile_common_battery *out)
+void radiant_battery_get_ant82(uint8_t battery_count, uint8_t battery_index,
+			       struct radiant_profile_common_battery *out)
 {
 	struct radiant_battery_state s;
 
 	radiant_battery_get(&s);
-	radiant_battery_ant82(&s, radiant_battery_level(&s, &thresholds), battery_id, out);
+	radiant_battery_ant82(&s, radiant_battery_level(&s, &thresholds), battery_count,
+			      battery_index, out);
 }
 
 uint8_t radiant_battery_get_sdm(void)
@@ -259,9 +280,14 @@ void radiant_battery_set_ocv_table(const int32_t ocv_uv[RADIANT_BATTERY_OCV_POIN
 
 #if BATTERY_POLLED
 
+/* Owned by poll_work (the system workqueue): polls in a row with a failure. */
+static uint8_t read_fails;
+
 /* The input's reading, merged into the state: it owns soc_pct, mv and
- * present; charge and wired stay as radiant_battery_set() left them. */
-static void merge_reading(uint8_t soc, uint16_t mv, bool present)
+ * present; charge, wired and operating time stay as radiant_battery_set()
+ * left them. A failed field keeps its last good value
+ * (radiant_battery_merge_read()). */
+static void merge_reading(const struct radiant_battery_read *r)
 {
 	k_spinlock_key_t key = k_spin_lock(&lock);
 
@@ -269,11 +295,26 @@ static void merge_reading(uint8_t soc, uint16_t mv, bool present)
 		radiant_battery_state_init(&state);
 		state_valid = true;
 	}
-	state.soc_pct = soc;
-	state.mv = mv;
-	state.present = present;
+	radiant_battery_merge_read(&state, r, &read_fails, RADIANT_BATTERY_READ_FAIL_LIMIT);
 	k_spin_unlock(&lock, key);
 	(void)k_work_submit(&publish_work);
+}
+
+/* A device that was not ready at boot may come up later (a regulator, a
+ * deferred init): checked on every poll, logged once per outage. */
+static bool input_ready(void)
+{
+	static bool warned;
+
+	if (device_is_ready(battery_dev)) {
+		warned = false;
+		return true;
+	}
+	if (!warned) {
+		LOG_WRN("radiant,battery device %s not ready; polling on", battery_dev->name);
+		warned = true;
+	}
+	return false;
 }
 
 static uint16_t uv_to_mv(int64_t uv)
@@ -289,46 +330,60 @@ static uint16_t uv_to_mv(int64_t uv)
 static void read_input(void)
 {
 	union fuel_gauge_prop_val v;
-	uint8_t soc = RADIANT_BATTERY_SOC_UNKNOWN;
-	uint16_t mv = RADIANT_BATTERY_MV_UNKNOWN;
-	bool present = true;
+	/* Presence is optional in fuel gauge drivers: not wanted, so its
+	 * absence is not a failure. */
+	struct radiant_battery_read r = {
+		.want = RADIANT_BATTERY_READ_SOC | RADIANT_BATTERY_READ_MV,
+	};
 
-	if (fuel_gauge_get_prop(battery_dev, FUEL_GAUGE_RELATIVE_STATE_OF_CHARGE, &v) == 0 &&
-	    v.relative_state_of_charge <= 100u) {
-		soc = v.relative_state_of_charge;
+	if (input_ready()) {
+		if (fuel_gauge_get_prop(battery_dev, FUEL_GAUGE_RELATIVE_STATE_OF_CHARGE, &v) == 0 &&
+		    v.relative_state_of_charge <= 100u) {
+			r.soc_pct = v.relative_state_of_charge;
+			r.ok |= RADIANT_BATTERY_READ_SOC;
+		}
+		if (fuel_gauge_get_prop(battery_dev, FUEL_GAUGE_VOLTAGE, &v) == 0) {
+			r.mv = uv_to_mv(v.voltage);
+			r.ok |= RADIANT_BATTERY_READ_MV;
+		}
+		if (fuel_gauge_get_prop(battery_dev, FUEL_GAUGE_PRESENT_STATE, &v) == 0) {
+			r.present = v.present_state;
+			r.ok |= RADIANT_BATTERY_READ_PRESENT;
+		}
 	}
-	if (fuel_gauge_get_prop(battery_dev, FUEL_GAUGE_VOLTAGE, &v) == 0) {
-		mv = uv_to_mv(v.voltage);
-	}
-	if (fuel_gauge_get_prop(battery_dev, FUEL_GAUGE_PRESENT_STATE, &v) == 0) {
-		present = v.present_state;
-	}
-	merge_reading(soc, mv, present);
+	merge_reading(&r);
 }
 #else /* CONFIG_RADIANT_BATTERY_INPUT_VOLTAGE */
 static void read_input(void)
 {
 	struct sensor_value val;
 	int32_t table[RADIANT_BATTERY_OCV_POINTS];
+	struct radiant_battery_read r = {
+		.want = RADIANT_BATTERY_READ_SOC | RADIANT_BATTERY_READ_MV,
+	};
 	k_spinlock_key_t key;
 	int64_t uv;
-	int err;
+	int err = -ENODEV;
 
-	err = sensor_sample_fetch_chan(battery_dev, SENSOR_CHAN_VOLTAGE);
-	if (err == 0) {
-		err = sensor_channel_get(battery_dev, SENSOR_CHAN_VOLTAGE, &val);
+	if (input_ready()) {
+		err = sensor_sample_fetch_chan(battery_dev, SENSOR_CHAN_VOLTAGE);
+		if (err == 0) {
+			err = sensor_channel_get(battery_dev, SENSOR_CHAN_VOLTAGE, &val);
+		}
 	}
 	if (err != 0) {
 		LOG_DBG("voltage read: %d", err);
-		merge_reading(RADIANT_BATTERY_SOC_UNKNOWN, RADIANT_BATTERY_MV_UNKNOWN, true);
+		merge_reading(&r);
 		return;
 	}
 	uv = sensor_value_to_micro(&val);
 	key = k_spin_lock(&lock);
 	memcpy(table, ocv_table, sizeof(table));
 	k_spin_unlock(&lock, key);
-	merge_reading(radiant_battery_soc_from_ocv(table, (uv > 0) ? (uint32_t)uv : 0u),
-		      uv_to_mv(uv), true);
+	r.soc_pct = radiant_battery_soc_from_ocv(table, (uv > 0) ? (uint32_t)uv : 0u);
+	r.mv = uv_to_mv(uv);
+	r.ok = RADIANT_BATTERY_READ_SOC | RADIANT_BATTERY_READ_MV;
+	merge_reading(&r);
 }
 #endif
 
@@ -347,21 +402,15 @@ void radiant_battery_poll_now(void)
 	(void)k_work_reschedule(&poll_work, K_NO_WAIT);
 }
 
-static int battery_sys_init(void)
+static void battery_poll_start(void)
 {
 #if defined(CONFIG_RADIANT_BATTERY_INPUT_VOLTAGE)
 	memcpy(ocv_table, radiant_battery_ocv_li_ion, sizeof(ocv_table));
 #endif
-	if (!device_is_ready(battery_dev)) {
-		LOG_ERR("radiant,battery device %s not ready; battery state stays unknown",
-			battery_dev->name);
-		return 0;
-	}
+	/* Not gated on device_is_ready(): read_input() checks every poll, so
+	 * a device that comes up late is picked up. */
 	(void)k_work_schedule(&poll_work, K_NO_WAIT);
-	return 0;
 }
-
-SYS_INIT(battery_sys_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
 
 #else /* !BATTERY_POLLED */
 
@@ -369,4 +418,18 @@ void radiant_battery_poll_now(void)
 {
 }
 
+static void battery_poll_start(void)
+{
+}
+
 #endif /* BATTERY_POLLED */
+
+static int battery_sys_init(void)
+{
+	battery_poll_start();
+	/* BAS gets the defined "unknown" pair before any reading. */
+	(void)k_work_submit(&publish_work);
+	return 0;
+}
+
+SYS_INIT(battery_sys_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);

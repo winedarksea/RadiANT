@@ -71,11 +71,17 @@ config RADIANT_BATTERY_POLL_S
 	default 60
 
 config RADIANT_BATTERY_OPERATING_TIME_UPTIME
-	bool "page 82 operating time is the uptime"
+	bool "page 82 operating time falls back to the uptime"
 	default y
 	help
-	  For a node that boots when its battery goes in. Off, the
-	  operating time is whatever radiant_battery_set() last gave.
+	  When radiant_battery_set() gave no operating time
+	  (RADIANT_BATTERY_OPTIME_UNKNOWN, as radiant_battery_state_init()
+	  leaves it), report the uptime instead. A value the application
+	  gives always wins. The uptime restarts on every reboot, while
+	  page 82 means "since the battery went in": right for a node that
+	  only boots when its battery goes in. Anything else keeps its own
+	  count (persisted with radiant_sensor_settings) and passes it in.
+	  Off, an unknown operating time goes out as 0.
 
 config RADIANT_BATTERY_NEW_PCT
 	int "state of charge at or above which the level is New (0 = never)"

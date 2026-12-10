@@ -40,6 +40,55 @@ void radiant_battery_state_init(struct radiant_battery_state *s)
 	s->present = true;
 	s->charge = RADIANT_BATTERY_CHARGE_UNKNOWN;
 	s->wired = RADIANT_BATTERY_WIRED_UNKNOWN;
+	s->operating_time_s = RADIANT_BATTERY_OPTIME_UNKNOWN;
+}
+
+uint32_t radiant_battery_operating_time(uint32_t given_s, uint32_t uptime_s, bool uptime_fallback)
+{
+	if (given_s != RADIANT_BATTERY_OPTIME_UNKNOWN) {
+		return given_s;
+	}
+	return uptime_fallback ? uptime_s : RADIANT_BATTERY_OPTIME_UNKNOWN;
+}
+
+void radiant_battery_merge_read(struct radiant_battery_state *s,
+				const struct radiant_battery_read *r, uint8_t *fails,
+				uint8_t fail_limit)
+{
+	uint8_t ok;
+
+	if (s == NULL || r == NULL || fails == NULL) {
+		return;
+	}
+	ok = r->ok;
+	if (ok & RADIANT_BATTERY_READ_SOC) {
+		s->soc_pct = r->soc_pct;
+	}
+	if (ok & RADIANT_BATTERY_READ_MV) {
+		s->mv = r->mv;
+	}
+	if (ok & RADIANT_BATTERY_READ_PRESENT) {
+		s->present = r->present;
+	}
+	if ((ok & r->want) == r->want) {
+		*fails = 0u;
+		return;
+	}
+	/* Something asked for did not come back: keep the last good value
+	 * until fail_limit polls in a row have failed, then say unknown.
+	 * "Present" is never invented from a failure. */
+	if (*fails < UINT8_MAX) {
+		(*fails)++;
+	}
+	if (*fails < fail_limit) {
+		return;
+	}
+	if ((r->want & RADIANT_BATTERY_READ_SOC) && !(ok & RADIANT_BATTERY_READ_SOC)) {
+		s->soc_pct = RADIANT_BATTERY_SOC_UNKNOWN;
+	}
+	if ((r->want & RADIANT_BATTERY_READ_MV) && !(ok & RADIANT_BATTERY_READ_MV)) {
+		s->mv = RADIANT_BATTERY_MV_UNKNOWN;
+	}
 }
 
 enum radiant_battery_level radiant_battery_level(const struct radiant_battery_state *s,
@@ -85,16 +134,18 @@ uint8_t radiant_battery_ant82_status(enum radiant_battery_level level)
 }
 
 void radiant_battery_ant82(const struct radiant_battery_state *s,
-			   enum radiant_battery_level level, uint8_t battery_id,
-			   struct radiant_profile_common_battery *out)
+			   enum radiant_battery_level level, uint8_t battery_count,
+			   uint8_t battery_index, struct radiant_profile_common_battery *out)
 {
 	uint32_t t;
+	uint32_t op_s;
 
 	if (out == NULL) {
 		return;
 	}
 	memset(out, 0, sizeof(*out));
-	out->battery_id = battery_id;
+	out->battery_count = (battery_count > 0x0Fu) ? 0u : battery_count;
+	out->battery_index = (battery_index > 0x0Fu) ? 0u : battery_index;
 	out->status = radiant_battery_ant82_status(level);
 	out->coarse_voltage = ANT82_COARSE_INVALID;
 	out->fractional_voltage = RADIANT_PROFILE_COMMON_INVALID_U8;
@@ -112,13 +163,15 @@ void radiant_battery_ant82(const struct radiant_battery_state *s,
 		out->fractional_voltage = (uint8_t)((frac > 255u) ? 255u : frac);
 	}
 
-	/* 2 s units while they fit; 16 s units after; saturate. */
-	t = s->operating_time_s / 2u;
+	/* 2 s units while they fit; 16 s units after; saturate. The field has
+	 * no "not known" value: an unknown time goes out as 0. */
+	op_s = (s->operating_time_s == RADIANT_BATTERY_OPTIME_UNKNOWN) ? 0u : s->operating_time_s;
+	t = op_s / 2u;
 	if (t <= ANT82_TIME_MAX) {
 		out->resolution_16s = false;
 		out->operating_time = t;
 	} else {
-		t = s->operating_time_s / 16u;
+		t = op_s / 16u;
 		out->resolution_16s = true;
 		out->operating_time = (t > ANT82_TIME_MAX) ? ANT82_TIME_MAX : t;
 	}
