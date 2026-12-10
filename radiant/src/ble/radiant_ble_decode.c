@@ -301,7 +301,9 @@ int radiant_ble_decode_ftms_bike(const uint8_t *buf, size_t len,
 	}
 	if ((f & RADIANT_BLE_DEC_IBD_RESISTANCE) != 0u) {
 		out->has_resistance = true;
-		out->resistance_raw = get_u8(&c);
+		/* sint16 per FTMS 1.0 and deployed devices, not GSS 2025's
+		 * uint8 (header comment). */
+		out->resistance = get_s16(&c);
 	}
 	if ((f & RADIANT_BLE_DEC_IBD_POWER) != 0u) {
 		out->has_power = true;

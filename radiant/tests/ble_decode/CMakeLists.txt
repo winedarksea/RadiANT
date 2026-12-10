@@ -27,7 +27,9 @@ target_sources(app PRIVATE
   src/test_decode_csc_rsc.c
   src/test_decode_ftms.c
   src/test_decode_robust.c
+  src/test_roundtrip_ftms.c
   ../../src/ble/radiant_ble_decode.c
+  ../../src/ble/radiant_ble_ftms_data.c
   ../../src/ble/radiant_ble_hrs_encode.c
 )
 target_include_directories(app PRIVATE ../../include)
