@@ -55,7 +55,8 @@ int radiant_profile_common_82(const struct radiant_profile_common_battery *b, ui
 {
 	uint8_t descriptor;
 
-	if (b == NULL || body == NULL) {
+	if (b == NULL || body == NULL || b->battery_count > 0x0Fu ||
+	    b->battery_index > 0x0Fu) {
 		return -EINVAL;
 	}
 
@@ -70,7 +71,11 @@ int radiant_profile_common_82(const struct radiant_profile_common_battery *b, ui
 
 	body[0] = RADIANT_PROFILE_COMMON_PAGE_82;
 	body[1] = RADIANT_PROFILE_COMMON_INVALID_U8; /* reserved */
-	body[2] = b->battery_id;
+	/* Table 6-13: count in bits 3..0, identifier in bits 7..4, 0xFF when
+	 * the field is not used (count 0). */
+	body[2] = (b->battery_count == 0u)
+			  ? RADIANT_PROFILE_COMMON_INVALID_U8
+			  : (uint8_t)(b->battery_count | (b->battery_index << 4));
 	body[3] = (uint8_t)(b->operating_time & 0xFFu);
 	body[4] = (uint8_t)((b->operating_time >> 8) & 0xFFu);
 	body[5] = (uint8_t)((b->operating_time >> 16) & 0xFFu);

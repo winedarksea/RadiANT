@@ -319,6 +319,14 @@ enum radiant_profile_slot_kind radiant_profile_sdm_next(struct radiant_profile_s
 
 uint32_t radiant_profile_sdm_messages(const struct radiant_profile_sdm *sdm);
 
+/*
+ * The status byte's battery field from now on: a RADIANT_PROFILE_SDM_BATTERY_*
+ * code (radiant_battery_sdm() maps a runtime battery onto it). The use state
+ * and the other standing fields are kept. Call from the context that drives
+ * radiant_profile_sdm_next().
+ */
+void radiant_profile_sdm_set_battery(struct radiant_profile_sdm *sdm, uint8_t battery);
+
 #ifdef __cplusplus
 }
 #endif

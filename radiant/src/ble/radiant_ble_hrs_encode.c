@@ -2,7 +2,7 @@
 /*
  * radiant_ble_hrs_encode.c - the Heart Rate Measurement encoder, a pure
  * function: no kernel, no Bluetooth host. Compiled into an image by
- * CONFIG_RADIANT_BLE_HRS and, unmodified, by apps/hrm_ble/tests/publish on
+ * CONFIG_RADIANT_BLE_HRS and, unmodified, by radiant/tests/sensor on
  * native_sim. See <radiant/radiant_ble_hrs.h>.
  */
 

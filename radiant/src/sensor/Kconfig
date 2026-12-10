@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Sensor plumbing shared by the dual ANT+/BLE sensor designs: the publishers
+# (one snapshot drives both radios). Sourced from radiant/Kconfig inside
+# `if RADIANT`. Every symbol is opt-in and costs nothing when off.
+#
+# docs: <radiant/radiant_sensor_hr.h>, <radiant/radiant_battery.h>,
+# <radiant/radiant_sensor_settings.h>.
+
+config RADIANT_SENSOR_HR
+	bool "heart-rate publisher: one snapshot for ANT+ 0x78 and BLE HRS (radiant_sensor_hr.h)"
+	help
+	  The kernel-free heart-rate snapshot a dual sensor feeds with rate,
+	  beat and contact reports and both radios read: the ANT+ page-0
+	  accumulators and byte 7, and the HRS Heart Rate Measurement with
+	  its pending RR-Intervals. Staleness, contact loss, RR gaps and the
+	  1 Hz notification cadence are its rules. apps/hrm_ble selects it.
+	  See <radiant/radiant_sensor_hr.h>.
+
+menuconfig RADIANT_BATTERY
+	bool "runtime battery state for ANT+ page 82, SDM and BLE BAS (radiant_battery.h)"
+	help
+	  One battery state (state of charge, voltage, presence, charge
+	  state, operating time) that every radio reads: ANT+ common page 82
+	  through each master's _set_battery() setter, the SDM status byte's
+	  battery code, and Zephyr's Battery Service (CONFIG_BT_BAS, with the
+	  Battery Level Status and Battery Critical Status characteristics
+	  when CONFIG_BT_BAS_BLS / CONFIG_BT_BAS_BCS are on). No battery
+	  service of our own. The mapping is a pure function tested on
+	  native_sim. See <radiant/radiant_battery.h>.
+
+# A macro argument list splits on commas, so the chosen name goes in a variable
+# (Zephyr's own DT_CHOSEN_Z_* pattern).
+DT_CHOSEN_RADIANT_BATTERY := radiant,battery
+
+if RADIANT_BATTERY
+
+choice RADIANT_BATTERY_INPUT
+	prompt "battery input"
+	default RADIANT_BATTERY_INPUT_VOLTAGE if $(dt_chosen_has_compat,$(DT_CHOSEN_RADIANT_BATTERY),voltage-divider)
+	default RADIANT_BATTERY_INPUT_FUEL_GAUGE if FUEL_GAUGE && $(dt_chosen_enabled,$(DT_CHOSEN_RADIANT_BATTERY))
+	default RADIANT_BATTERY_INPUT_MANUAL
+
+config RADIANT_BATTERY_INPUT_MANUAL
+	bool "manual: radiant_battery_set() only"
+
+config RADIANT_BATTERY_INPUT_FUEL_GAUGE
+	bool "Zephyr fuel_gauge device at the chosen node radiant,battery"
+	depends on FUEL_GAUGE
+	depends on $(dt_chosen_enabled,$(DT_CHOSEN_RADIANT_BATTERY))
+	help
+	  Polls FUEL_GAUGE_RELATIVE_STATE_OF_CHARGE, FUEL_GAUGE_VOLTAGE and
+	  FUEL_GAUGE_PRESENT_STATE. A voltage divider plus an OCV table can
+	  be a fuel gauge too: Zephyr's zephyr,fuel-gauge-composite over it.
+
+config RADIANT_BATTERY_INPUT_VOLTAGE
+	bool "Zephyr voltage sensor (voltage-divider) at radiant,battery, through an OCV table"
+	depends on SENSOR
+	depends on $(dt_chosen_enabled,$(DT_CHOSEN_RADIANT_BATTERY))
+	help
+	  Reads SENSOR_CHAN_VOLTAGE and maps it through an 11-point OCV
+	  table (radiant_battery_set_ocv_table(); a generic single-cell
+	  Li-ion curve until the application sets its own).
+
+endchoice
+
+config RADIANT_BATTERY_POLL_S
+	int "input poll period, seconds"
+	depends on !RADIANT_BATTERY_INPUT_MANUAL
+	range 1 3600
+	default 60
+
+config RADIANT_BATTERY_OPERATING_TIME_UPTIME
+	bool "page 82 operating time falls back to the uptime"
+	default y
+	help
+	  When radiant_battery_set() gave no operating time
+	  (RADIANT_BATTERY_OPTIME_UNKNOWN, as radiant_battery_state_init()
+	  leaves it), report the uptime instead. A value the application
+	  gives always wins. The uptime restarts on every reboot, while
+	  page 82 means "since the battery went in": right for a node that
+	  only boots when its battery goes in. Anything else keeps its own
+	  count (persisted with radiant_sensor_settings) and passes it in.
+	  Off, an unknown operating time goes out as 0.
+
+config RADIANT_BATTERY_NEW_PCT
+	int "state of charge at or above which the level is New (0 = never)"
+	range 0 100
+	default 0
+	help
+	  ANT+ page 82 and the SDM status byte have a "New" level; a
+	  rechargeable product usually never claims it.
+
+config RADIANT_BATTERY_OK_PCT
+	int "state of charge below which the level is OK rather than Good"
+	range 0 100
+	default 40
+
+config RADIANT_BATTERY_LOW_PCT
+	int "state of charge at or below which the level is Low"
+	range 0 100
+	default 15
+
+config RADIANT_BATTERY_CRITICAL_PCT
+	int "state of charge at or below which the level is Critical"
+	range 0 100
+	default 5
+	help
+	  Critical is page 82 status 5, SDM "Low", and BAS Battery Charge
+	  Level Critical, which raises the Battery Critical Status bit when
+	  CONFIG_BT_BAS_BCS is on.
+
+module = RADIANT_BATTERY
+module-str = radiant battery state
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # RADIANT_BATTERY
+
+menuconfig RADIANT_SENSOR_SETTINGS
+	bool "persisted, rate-limited sensor settings over Zephyr settings (radiant_sensor_settings.h)"
+	depends on SETTINGS
+	help
+	  A few small values a sensor keeps across a power cycle (crank
+	  length, sensor location, cumulative counts, a calibration offset)
+	  under "rsens/<key>" in Zephyr settings - the backend the bonds
+	  already use. A set change is written soon; a running value only on
+	  a disconnect or with the next set change, never per event. See
+	  <radiant/radiant_sensor_settings.h>.
+
+if RADIANT_SENSOR_SETTINGS
+
+config RADIANT_SENSOR_SETTINGS_MAX_ENTRIES
+	int "number of keys"
+	range 1 32
+	default 8
+
+config RADIANT_SENSOR_SETTINGS_SET_GUARD_MS
+	int "least gap between writes for a set change, ms"
+	range 0 600000
+	default 1000
+	help
+	  A burst of set changes (a phone rewriting the sensor location)
+	  costs one flash write per this period, not one per write.
+
+config RADIANT_SENSOR_SETTINGS_FLUSH_MIN_S
+	int "least gap between writes for running values, seconds"
+	range 0 86400
+	default 60
+	help
+	  A disconnect writes the running values (counts) at most this
+	  often; one inside the period is deferred to its end, not dropped.
+
+config RADIANT_SENSOR_SETTINGS_FLUSH_ON_DISCONNECT
+	bool "write running values when a Bluetooth link drops"
+	depends on BT_CONN
+	default y
+
+module = RADIANT_SENSOR_SETTINGS
+module-str = radiant sensor settings
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # RADIANT_SENSOR_SETTINGS

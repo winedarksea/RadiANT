@@ -115,6 +115,8 @@ Other boards are likely possible to configure, fairly easily in the case of othe
 | Sample bus, sinks, profile adapters | `CONFIG_RADIANT_BRIDGE` | `<radiant/radiant_bridge.h>` and others |
 | Rule, liveness and Matter-map sinks on the bus | `CONFIG_RADIANT_BRIDGE_RULES`, `_LIVENESS`, `_MATTER_MAP` | `<radiant/radiant_rules.h>`, `<radiant/radiant_liveness.h>`, `<radiant/radiant_matter.h>` |
 | Payload authentication and encryption | `CONFIG_RADIANT_SEC` | `<radiant/radiant_sec.h>` |
+| BLE advertising, pairing window, HRS/FTMS encoders, SC Control Point core | `CONFIG_RADIANT_BLE` (and `_HRS`, `_FTMS`, `_SC`, `_PAIRING_KEY`) | `<radiant/radiant_ble_adv.h>`, `<radiant/radiant_ble_adv_payload.h>`, `<radiant/radiant_ble_sc.h>` and others |
+| Sensor plumbing: HR publisher, battery state, persisted settings | `CONFIG_RADIANT_SENSOR_HR`, `CONFIG_RADIANT_BATTERY`, `CONFIG_RADIANT_SENSOR_SETTINGS` | `<radiant/radiant_sensor_hr.h>`, `<radiant/radiant_battery.h>`, `<radiant/radiant_sensor_settings.h>` |
 
 Code you do not call is dropped at link time, so the profile and bridge switches
 cost nothing until you use them. A sink is the exception: the linker keeps it

@@ -154,7 +154,8 @@ def reencode_common(payload: bytes) -> bytes:
         return ap.encode_common_82(got["fractional_voltage"],
                                    got["coarse_voltage"], got["status"],
                                    got["operating_time"],
-                                   got["time_resolution_16s"])
+                                   got["time_resolution_16s"],
+                                   got["battery_id"])
     raise AssertionError(f"page 0x{page:02X} is not a common page")
 
 

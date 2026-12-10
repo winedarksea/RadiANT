@@ -117,7 +117,8 @@
 # 2026-12-09: 52 (wip/net8, ADR 0029): radiant.unit.multi_addr and
 # radiant.api.multi_addr (the unit and api suites with
 # CONFIG_RADIANT_SEARCH_MULTI_ADDR=y; test_search_multi.c exists only there).
-min_scenarios: 52
+# 2026-12-09: 53 (wip/ble-1): radiant.sensor (radiant/tests/sensor).
+min_scenarios: 53
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -470,7 +471,12 @@ min_scenarios: 52
 # 2026-12-09 (bluefin bsc1): +190 (19 bike speed and cadence cases x 10 radiant.unit scenarios).
 # 2026-12-09 (wip/net8): +1679, the floors of radiant.unit.multi_addr (1502) and
 # radiant.api.multi_addr (177).
-min_testcases: 19704
+# 2026-12-09 (bluefin bl1c, wip/ble-1): 18189, the observed total: radiant.sensor 49 new, hrm_ble.publish
+# -24 (moved there), radiant.ble 51 -> 72 and +7 test_profile_battery.c cases in each of the ten
+# radiant.unit scenarios.
+# 2026-12-09 (bluefin bl1d): 18207 - review round 1 (+6 radiant.sensor, +2 radiant.ble) and master's
+# test_event.c case in each of the ten radiant.unit scenarios.
+min_testcases: 21386
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -541,7 +547,9 @@ min_testcases: 19704
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
 # 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
-min_cases.radiant.unit: 1476
+# 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
+# 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
+min_cases.radiant.unit: 1499
 # 2026-11-24: raised to the observed count on 430562b (was 1163).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -570,7 +578,9 @@ min_cases.radiant.unit: 1476
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
 # 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
-min_cases.radiant.unit.sec_modes: 1476
+# 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
+# 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
+min_cases.radiant.unit.sec_modes: 1499
 # 2026-11-24: raised to the observed count on 430562b (was 1099).
 # 2026-11-25: +25 (bike radar: radiant_profile_radar 16, radiant_radar_adapter 8,
 # transfer: a Garmin Varia's 0xF3 ack completes 1).
@@ -599,7 +609,9 @@ min_cases.radiant.unit.sec_modes: 1476
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
 # 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
-min_cases.radiant.unit.no_pairing: 1399
+# 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
+# 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
+min_cases.radiant.unit.no_pairing: 1422
 # radiant.unit.pairing_no_rng: 1218, the observed count on sec/item8-pair-rng
 # (2026-11-20), including test_pair_begin_without_an_rng_uses_the_kdf_scalar.
 # +4 (HAL drift item 5 settled, as radiant.unit).
@@ -637,7 +649,9 @@ min_cases.radiant.unit.no_pairing: 1399
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
 # 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
-min_cases.radiant.unit.pairing_no_rng: 1463
+# 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
+# 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
+min_cases.radiant.unit.pairing_no_rng: 1486
 # 2026-11-24: raised to the observed count on 430562b (was 91).
 # 2026-11-24: +9 (wip/s24-ttype: transmission type on clean tracked frames).
 # 2026-11-29 (pv6ag): +1, package 6a fix round 2 - test_sec_only_unassign_clears_a_masters_broadcast_buffer.
@@ -732,7 +746,10 @@ min_cases.hrm_ble.sim_sched: 4
 # expiry on both radios, contact loss, disconnect, the 1 Hz cadence).
 # 2026-11-27: 29 (+10, the Phase 2 review fixes, see min_testcases).
 # 2026-11-27: 31 (+2, the re-review fixes).
-min_cases.hrm_ble.publish: 31
+# 2026-12-09 (bluefin bl1c, wip/ble-1): LOWERED 31 -> 7. hrm_publish moved into the module as
+# radiant_sensor_hr, and its 18 ring-free cases plus the 6 HRS encoder cases moved with it to
+# radiant.sensor; the ring overflow/wrap cases and the 5 hrm_pass cases stay here.
+min_cases.hrm_ble.publish: 7
 # hrm_ble.standby (2026-12-05): apps/hrm_ble/tests/standby - the channel owner
 # and off-body standby (contact, grace, standby, wake, the BLE suppression
 # rule, operating time excluding standby).
@@ -792,7 +809,9 @@ min_cases.treadmill.hr_rx: 3
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
 # 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
-min_cases.radiant.unit.ack_faults: 1485
+# 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
+# 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
+min_cases.radiant.unit.ack_faults: 1508
 # radiant.unit.diag: the unit suites with CONFIG_RADIANT_DIAG_COUNTERS.
 # 1127 (2026-11-16, Bluefin twister on fix/diag-page9-done-cb): the observed
 # count, including the four page-9/page-12 scheduler cases.
@@ -836,7 +855,9 @@ min_cases.radiant.unit.ack_faults: 1485
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
 # 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
-min_cases.radiant.unit.diag: 1487
+# 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
+# 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
+min_cases.radiant.unit.diag: 1510
 # 2026-11-29: 15 (pv6ac): package 6a - a late model tick credits the time
 # that passed (page 25 copied from the energy accumulator).
 min_cases.trainer.model: 15
@@ -975,7 +996,9 @@ min_cases.power_meter.idle: 12
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
 # 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
-min_cases.radiant.unit.rules_outputs_off: 1470
+# 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
+# 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
+min_cases.radiant.unit.rules_outputs_off: 1493
 # radiant.ble (2026-11-27): radiant/tests/ble - advertising restart, backoff
 # and watchdog, the connection-parameter rule, the per-unit name, the pairing
 # window, pages 80/81 and the DIS strings from radiant_product, the strict
@@ -983,7 +1006,10 @@ min_cases.radiant.unit.rules_outputs_off: 1470
 # 2026-11-27: 48 after the review fixes (+9, see min_testcases).
 # 2026-11-27: 49 (+1, the LRU re-key case).
 # 2026-11-27: 51 (+2, the spare-slot over-capacity cases).
-min_cases.radiant.ble: 51
+# 2026-12-09 (bluefin bl1c, wip/ble-1): 72 - pairing key (5), advertising payload builder (8),
+# SC Control Point core (7); raised to the observed count.
+# 2026-12-09 (bluefin bl1d, wip/ble-1 review 1): 74, +2 pairing-key bounce cases.
+min_cases.radiant.ble: 74
 # radiant.ftms (2026-11-27): 8 arbiter cases (6 moved from treadmill.pages)
 # and 15 FTMS core cases (the decision-table sweep, explicit rows, execution,
 # Training Status, status and Service Data bytes).
@@ -1057,7 +1083,9 @@ min_cases.smart_trainer.node_unprovisioned: 1
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
 # 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
-min_cases.radiant.unit.provenance: 1701
+# 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
+# 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
+min_cases.radiant.unit.provenance: 1724
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. One
@@ -1085,7 +1113,9 @@ min_cases.radiant.unit.provenance: 1701
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
 # 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
-min_cases.radiant.unit.provenance_psa: 1584
+# 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
+# 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
+min_cases.radiant.unit.provenance_psa: 1607
 # radiant.unit.provenance_ble (2026-12-01, bluefin m3ble, 16755/40): the unit
 # suites with the Bluetooth carriage compiled in (12.7). Every case of
 # radiant.unit.provenance (1647 on this run, with test_prov_glue.c's
@@ -1095,6 +1125,16 @@ min_cases.radiant.unit.provenance_psa: 1584
 # 2026-12-04 (bluefin smfix): +2 radiant_sec cases (a full queue charges the evicted channel, and a self-eviction).
 # 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
+# 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
+# 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
+min_cases.radiant.unit.provenance_ble: 1725
+
+# radiant.sensor (2026-12-09, bluefin bl1c, wip/ble-1): radiant/tests/sensor - the HRS encoder (6,
+# moved from hrm_ble.publish), radiant_sensor_hr (20: 18 moved, plus the sequence-jump and wrap cases),
+# radiant_battery mapping (12) and the persisted settings core (11).
+# 2026-12-09 (bluefin bl1d, wip/ble-1 review 1): 55, +3 battery (identifier nibbles, operating time, read errors) and +3 settings (backoff, one-at-a-time pass, stale-key eviction).
+min_cases.radiant.sensor: 55
+
 min_cases.radiant.unit.provenance_ble: 1702
 # radiant.unit.multi_addr (2026-12-09, bluefin c2): every radiant.unit case
 # (1494 on this run) plus test_search_multi.c's 8.
@@ -1102,3 +1142,4 @@ min_cases.radiant.unit.multi_addr: 1502
 # radiant.api.multi_addr (2026-12-09, bluefin c2): radiant.api's 179 less the
 # three single-address-only cases, plus the mixed ANT+/private case.
 min_cases.radiant.api.multi_addr: 177
+

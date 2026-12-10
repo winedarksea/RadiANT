@@ -272,6 +272,16 @@ int radiant_profile_radar_rx(struct radiant_profile_radar *r, const uint8_t *bod
 enum radiant_profile_radar_slot radiant_profile_radar_next(struct radiant_profile_radar *r,
 							   uint8_t *body);
 
+/*
+ * Page 82 from now on carries `b` (copied). The runtime path for a battery
+ * that changes: radiant_battery_ant82() fills `b` from <radiant/radiant_battery.h>.
+ * cfg.battery is only the value at init. Call from the context that drives
+ * radiant_profile_radar_next(). Page 82 is on the air only when the master has it
+ * in its schedule (common_82_every, or the profile's own rotation).
+ */
+void radiant_profile_radar_set_battery(struct radiant_profile_radar *r,
+				  const struct radiant_profile_common_battery *b);
+
 #ifdef __cplusplus
 }
 #endif

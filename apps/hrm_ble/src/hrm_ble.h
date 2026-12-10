@@ -18,7 +18,7 @@
  * The service itself is radiant_ble_hrs (CONFIG_RADIANT_BLE_HRS): contact
  * support kept apart from status, RR-Intervals, no Control Point. main.c
  * notifies it at 1 Hz from the same snapshot that feeds ANT+ byte 7
- * (src/hrm_publish.h), so the two radios cannot disagree about the rate.
+ * (<radiant/radiant_sensor_hr.h>), so the two radios cannot disagree about the rate.
  *
  * Not Garmin-protocol-compatible and no running dynamics - this is the standard
  * SIG service only (not Garmin's proprietary Multi-Link/GFDI). See

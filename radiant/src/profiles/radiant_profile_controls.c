@@ -279,3 +279,12 @@ enum radiant_profile_slot_kind radiant_profile_controls_next(struct radiant_prof
 	}
 	return radiant_profile_sched_next(&ctrl->sched, body);
 }
+
+void radiant_profile_controls_set_battery(struct radiant_profile_controls *ctrl,
+				  const struct radiant_profile_common_battery *b)
+{
+	if (ctrl == NULL || b == NULL) {
+		return;
+	}
+	ctrl->cfg.battery = *b;
+}

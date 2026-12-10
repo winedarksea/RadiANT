@@ -99,10 +99,11 @@ radiant_assert_backend("hrm_ble")
 target_sources(app PRIVATE
   src/main.c
   src/hrm_sensor.c
-  # The beat ring and the snapshot both radios read. Kernel-free, and compiled
-  # unmodified by apps/hrm_ble/tests/publish on native_sim.
+  # The beat ring and the worker's pass order. Kernel-free, and compiled
+  # unmodified by apps/hrm_ble/tests/publish on native_sim. The snapshot both
+  # radios read is the module's radiant_sensor_hr.c (CONFIG_RADIANT_SENSOR_HR,
+  # selected by CONFIG_HRM).
   src/hrm_beat_ring.c
-  src/hrm_publish.c
   src/hrm_sensor_pass.c
   # The channel owner and off-body standby. Kernel-free, compiled unmodified
   # by apps/hrm_ble/tests/standby on native_sim.

@@ -810,3 +810,12 @@ enum radiant_profile_slot_kind radiant_profile_power_next(struct radiant_profile
 	power_slot_end(pw, kind);
 	return kind;
 }
+
+void radiant_profile_power_set_battery(struct radiant_profile_power *pw,
+				  const struct radiant_profile_common_battery *b)
+{
+	if (pw == NULL || b == NULL) {
+		return;
+	}
+	pw->cfg.battery = *b;
+}

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# The heart-rate node's publish path: beat ring, snapshot, HRS encoder. Reached
+# The heart-rate node's publish path: beat ring and pass order against the
+# module snapshot (its own suite is radiant.sensor). Reached
 # by the ztest job's `-T app/apps/hrm_ble/tests` (twister walks
 # subdirectories).
 #

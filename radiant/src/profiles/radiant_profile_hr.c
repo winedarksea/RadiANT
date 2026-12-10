@@ -364,3 +364,12 @@ enum radiant_profile_slot_kind radiant_profile_hr_next(struct radiant_profile_hr
 	}
 	return kind;
 }
+
+void radiant_profile_hr_set_battery(struct radiant_profile_hr *hr,
+				  const struct radiant_profile_common_battery *b)
+{
+	if (hr == NULL || b == NULL) {
+		return;
+	}
+	hr->cfg.battery = *b;
+}

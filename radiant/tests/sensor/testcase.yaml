@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The sensor plumbing's kernel-free halves. Reached by the ztest job's
+# `-T app/radiant/tests` (twister walks subdirectories).
+tests:
+  radiant.sensor:
+    tags:
+      - radiant
+      - radiant_sensor
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
