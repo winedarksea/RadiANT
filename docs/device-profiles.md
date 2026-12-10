@@ -508,6 +508,23 @@ order. `[ref v1.3.0]` Pages `0x04` and `0x05` belong to later profile
 revisions, not to v1.3.0. A page above 3 decodes as unknown, never as one of
 the pages above. `[inferred]`
 
+Page `0x04` (battery status) comes from a later profile revision that is not
+held locally: byte 1 reserved `0xFF`, byte 2 fractional battery voltage
+(1/256 V), byte 3 bits 0..3 coarse voltage and bits 4..6 battery status (common
+page 82 numbering), bit 7 reserved. `radiant_profile_bsc_encode_page4()` and
+`_decode_page4()` implement it; the bridge adapter still treats it as an
+unknown page. `[recalled, unverified]`
+
+#### The transmit side
+
+`radiant_profile_bsc_tx` (`radiant_profile_bsc_tx.h`) is the master, reusing the
+encoders above over `radiant_profile_sched`. 0x79 sends the combined page every
+message. 0x7A/0x7B send page 0 with one background page every 65th message,
+rotating 1, 2, 3 (and 4 when `battery_page` is set); the toggle flips every 4
+messages, background pages included. There are no common pages, so the
+scheduler's page 80/81 slots fall through to data. `radiant_sensor_csc` feeds it
+and BLE CSCS from the same driver events.
+
 #### The legacy rule
 
 A legacy sensor does not put a page number in byte 0. It sends a constant or
@@ -2562,7 +2579,7 @@ is the change that matters more than the depth column did.
 | `0x30` | Tire Pressure Monitor | Not implemented | open-source only |
 | `0x73` | Dropper Seatpost | Not implemented | open-source, name matches the official list exactly |
 | `0x78` | Heart Rate | Implemented, §3.2 | — |
-| `0x79`/`0x7A`/`0x7B` | Bike Speed and Cadence family | Implemented (decode + calculator, C and Python), §3.3; bridge adapter, no dongle search rows | — |
+| `0x79`/`0x7A`/`0x7B` | Bike Speed and Cadence family | Implemented (decode + calculator, C and Python; C master `radiant_profile_bsc_tx`), §3.3; bridge adapter, no dongle search rows | — |
 | `0x7C` | Stride-Based Speed and Distance | Implemented (encode)|
 | `0x7F` | Core Temperature | Not implemented, reference-only §3.8 | vendor code |
 | unverified | Multi-Sport Speed and Distance | Real profile, confirmed via the official list; **device type number could not be verified from any source worth trusting** — a single low-quality search result claimed `15` and is explicitly not transcribed here | unverified |
