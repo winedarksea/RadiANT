@@ -112,3 +112,8 @@ int binding_record_decode(const uint8_t *buf, size_t len,
 	}
 	return 0;
 }
+
+bool binding_store_keeps(const struct radiant_binding *b)
+{
+	return b != NULL && b->transport == RADIANT_BINDING_TRANSPORT_ANT;
+}
