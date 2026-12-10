@@ -264,10 +264,12 @@ static void publish_fec(void)
 #if defined(CONFIG_TREADMILL_ANT_SDM)
 static void publish_sdm(void)
 {
-	radiant_profile_sdm_set_motion(&sdm, state.belt_speed_mm_s,
-			       treadmill_cadence_strides_min(
-				       state.cadence_strides_min_16),
-			       (uint8_t)(state.cadence_strides_min_16 & 0x0Fu),
+	uint8_t cad_whole;
+	uint8_t cad_frac;
+
+	/* floor + fraction; the rounded FE-C value here read 85.5 as 86.5. */
+	treadmill_sdm_cadence(state.cadence_strides_min_16, &cad_whole, &cad_frac);
+	radiant_profile_sdm_set_motion(&sdm, state.belt_speed_mm_s, cad_whole, cad_frac,
 			       state.state == TREADMILL_STATE_IN_USE);
 	radiant_profile_sdm_set_accumulators(&sdm, state.elapsed_ms, state.distance_mm,
 				     state.strides, SDM_LATENCY_32);

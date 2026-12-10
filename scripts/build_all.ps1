@@ -359,7 +359,7 @@ $nodeTargets = @(
 # apps/treadmill, the fitness-equipment reference design. A third list for the
 # same reason $nodeTargets isn't part of $targets, with its own fields:
 # TREADMILL_SOURCE (SIMULATED/CUSTOM, not HRM_SENSOR's three arms) and its own
-# BLE symbol set (TREADMILL_BLE selects BT_RSCS and BT_SMP, not HRM's set).
+# BLE symbol set (TREADMILL_BLE selects RADIANT_BLE_RSCS and BT_SMP, not HRM's set).
 #
 # Asserted below: the HAL backend and source arm (same rationale as the node
 # rows), CONFIG_TREADMILL_ANT_SDM in BOTH directions (fec_only proves the
@@ -396,7 +396,9 @@ $treadmillTargets = @(
     @{ dir='tread_dual';       board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='dual.conf;../../tests/product_test.conf'; sdm=$true; ble=$true; assert_config=@('CONFIG_RADIANT_PRODUCT_STRICT=y', 'CONFIG_RADIANT_BLE=y', 'CONFIG_BT_DIS=y', 'CONFIG_RADIANT_PRODUCT_MANUFACTURER_ID=65534',
         # The enabled profiles: FTMS (the shared core, treadmill machine type), RSC, FE-C (always
         # built into CONFIG_TREADMILL; the arbiter gates its control pages) and SDM.
-        'CONFIG_RADIANT_BLE_FTMS=y', 'CONFIG_RADIANT_BLE_FTMS_TREADMILL=y', 'CONFIG_BT_RSCS=y', 'CONFIG_TREADMILL=y',
+        'CONFIG_RADIANT_BLE_FTMS=y', 'CONFIG_RADIANT_BLE_FTMS_TREADMILL=y', 'CONFIG_TREADMILL=y',
+        # RSC is the module's radiant_ble_rscs (Phase 4 of the BLE plan), never NCS's bt_rscs.
+        'CONFIG_RADIANT_BLE_RSCS=y', 'CONFIG_RADIANT_BLE_RSCS_CONTROL_POINT=y', '# CONFIG_BT_RSCS is not set',
         'CONFIG_RADIANT_CTRL_ARBITER=y', 'CONFIG_TREADMILL_ANT_SDM=y',
         # The advertised capabilities, and the safety default that remote start stays off.
         'CONFIG_TREADMILL_CAP_SPEED_TARGET=y', 'CONFIG_TREADMILL_CAP_INCLINE_TARGET=y', '# CONFIG_TREADMILL_REMOTE_START is not set',
@@ -1028,7 +1030,11 @@ try {
                 foreach ($sym in @('CONFIG_TREADMILL_BLE=y',
                                    'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y',
                                    'CONFIG_MPSL_TIMESLOT_SESSION_COUNT=2',
-                                   'CONFIG_BT_RSCS=y',
+                                   'CONFIG_RADIANT_BLE_RSCS=y',
+                                   # TREADMILL_BLE reaches RADIANT_BLE_RSCS by
+                                   # `select`, which ignores its `depends on
+                                   # !BT_RSCS`: only this line catches both.
+                                   '# CONFIG_BT_RSCS is not set',
                                    'CONFIG_BT_SMP=y',
                                    'CONFIG_BT_LL_SOFTDEVICE=y')) {
                     if (-not ($cfg | Where-Object { $_ -eq $sym })) {

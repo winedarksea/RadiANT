@@ -416,6 +416,11 @@ if(CONFIG_RADIANT_BLE)
     src/ble/radiant_ble_hrs_encode.c
     src/ble/radiant_ble_hrs.c
   )
+  # The Running Speed and Cadence Service (the encoder is listed below, with
+  # the publisher that shares it).
+  zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_RSCS
+    src/ble/radiant_ble_rscs.c
+  )
 endif()
 
 # ── Sensor plumbing (src/sensor/Kconfig) ──────────────────────────────────
@@ -425,6 +430,10 @@ endif()
 # unmodified, by radiant/tests/sensor on native_sim.
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SENSOR_HR src/sensor/radiant_sensor_hr.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SENSOR_CSC src/sensor/radiant_sensor_csc.c)
+# The RSC encoder (kernel-free, also compiled by radiant/tests/sensor and
+# apps/treadmill/tests/pages), shared by RADIANT_BLE_RSCS and the publisher.
+zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_RSCS_ENCODE src/ble/radiant_ble_rscs_encode.c)
+zephyr_library_sources_ifdef(CONFIG_RADIANT_SENSOR_RSC src/sensor/radiant_sensor_rsc.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_BATTERY
   src/sensor/radiant_battery_map.c
   src/sensor/radiant_battery.c

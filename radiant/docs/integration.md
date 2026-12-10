@@ -296,6 +296,27 @@ native_sim under `tests/ble` and `tests/sensor`, and a thin Zephyr glue file.
   FE-C `next()`, or hop it to the workqueue. One Control Point procedure is
   in flight at a time across all connections.
   `radiant/tests/ble_build/src/main.c` shows the wiring.
+- **Running Speed and Cadence Service** (`radiant_ble_rscs.h`,
+  `CONFIG_RADIANT_BLE_RSCS`). RSCS on stock Zephyr, in place of NCS's
+  `bt_rscs`. The Feature bits, the Sensor Location and the supported
+  locations are Kconfig (`CONFIG_RADIANT_BLE_RSCS_*`), so the GATT table never
+  depends on an init call; the SC Control Point (present when Total Distance,
+  calibration or multiple locations is on) runs on the SC core, and
+  `radiant_ble_rscs_register()` attaches the Set Cumulative Value, calibration
+  and location actions. `radiant_ble_rscs_encode()` and the unit helpers
+  (speed in 1/256 m/s, cadence in STEPS per minute from SDM strides, total
+  distance in 0.1 m) are pure. With `CONFIG_RADIANT_SENSOR_SETTINGS` a chosen
+  location persists (`radiant_ble_rscs_restore()` after `settings_load()`),
+  and `CONFIG_RADIANT_BLE_RSCS_PERSIST_TOTAL` keeps the total distance
+  (`radiant_ble_rscs_stored_total()`). `apps/treadmill` uses it.
+- **Running publisher** (`radiant_sensor_rsc.h`, `CONFIG_RADIANT_SENSOR_RSC`).
+  One snapshot fed with speed, cadence and stride reports drives the ANT+ SDM
+  master (`radiant_sensor_rsc_to_sdm()`: motion, moving time, distance,
+  strides, latency) and the RSC Measurement (`radiant_sensor_rsc_ble_step()`,
+  1 Hz while subscribed). A stale reading zeroes speed and cadence on both;
+  Set Cumulative Value moves the BLE total only. Single context: hand the
+  Control Point action (BT RX thread) to it before calling
+  `radiant_sensor_rsc_set_total()`.
 - **Battery** (`radiant_battery.h`, `CONFIG_RADIANT_BATTERY`). One runtime
   battery state, set by the app (`radiant_battery_set()`) or polled from the
   `radiant,battery` chosen node (a `fuel_gauge` device, or a voltage sensor

@@ -16,7 +16,8 @@
  *   - the actuators and the motion authorisation, which are treadmill_cmd.c -
  *     every one behind treadmill_motion_permitted();
  *   - the session (main.c) for Training Status and the epoch;
- *   - RSC, which NCS ships (nrf/subsys/bluetooth/services/rscs.c);
+ *   - RSC, radiant's own service (radiant/src/ble/radiant_ble_rscs.c, no
+ *     longer NCS's bt_rscs), with the state mapped by treadmill_rsc.c;
  *   - advertising through radiant_ble_adv, with the FTMS Service Data element;
  *   - the grade provider seam.
  *
@@ -45,12 +46,11 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/settings/settings.h>
 
-#include <bluetooth/services/rscs.h>
-
 #include <radiant/radiant_ble_adv.h>
 #include <radiant/radiant_ble_adv_payload.h>
 #include <radiant/radiant_ble_dis.h>
 #include <radiant/radiant_ble_ftms.h>
+#include <radiant/radiant_ble_rscs.h>
 #if defined(CONFIG_RADIANT_CTRL_ARBITER)
 #include <radiant/radiant_ctrl_arbiter.h>
 #endif
@@ -58,6 +58,7 @@
 #include "treadmill_ble.h"
 #include "treadmill_cmd.h"
 #include "treadmill_ftms_data.h"
+#include "treadmill_rsc.h"
 #include "treadmill_session.h"
 #include "treadmill_state.h"
 
@@ -84,7 +85,6 @@ static treadmill_ble_grade_provider_t grade_provider;
 static void *grade_provider_user;
 
 static uint32_t last_notify_ms;
-static bool     rsc_notify_enabled;
 static bool     heart_rate_field;
 
 /* FTMS Reset's view: workqueue-owned (reset_view and encode both run there). */
@@ -178,42 +178,17 @@ void treadmill_ble_session_changed(enum treadmill_run prev, enum treadmill_run n
 
 static void notify_rsc(const struct treadmill_state *s)
 {
-	struct bt_rscs_measurement m;
+	struct radiant_ble_rscs_meas m;
 
-	if (!rsc_notify_enabled) {
+	/* Per connection, not a flag the last CCC write set for everyone. */
+	if (!radiant_ble_rscs_subscribed()) {
 		return;
 	}
-
-	memset(&m, 0, sizeof(m));
-	m.inst_speed = treadmill_rsc_speed_from_mm_s(s->belt_speed_mm_s);
-	/*
-	 * STEPS PER MINUTE, NOT STRIDES, and this is the one line of the whole
-	 * application most likely to be wrong by a factor of two.
-	 *
-	 * rscs.h comments this field as "1 unit = 1 stride/minute", but
-	 * Nordic's own sample (nrf/samples/bluetooth/peripheral_rscs) simulates
-	 * 150-180, which is steps - strides would be 75-90 and no runner has a
-	 * 170 stride/min gait. Steps is also what real clients expect. FE-C
-	 * page 19 and ANT+ SDM both count STRIDES, so the conversion is a
-	 * doubling and it lives in exactly one function with its own unit test.
-	 */
-	m.inst_cadence =
-		treadmill_rsc_cadence_from_strides(s->cadence_strides_min_16);
-	m.is_inst_stride_len = true;
-	/* RSC's stride length is 100 units = 1 m, i.e. centimetres - the same
-	 * unit as FE-C page 17's cycle length, which is the one piece of luck
-	 * in this application. */
-	m.inst_stride_length =
-		treadmill_stride_length_cm(s->distance_mm, s->strides);
-	m.is_total_distance = true;
-	/* 0.1 m units - see treadmill_rsc_total_distance_dm(). Metres here
-	 * reported a tenth of the distance run. */
-	m.total_distance = treadmill_rsc_total_distance_dm(s->distance_mm);
-	/* "Running" above about 2.2 m/s is the conventional split and it is a
-	 * display hint, not a measurement. */
-	m.is_running = (s->belt_speed_mm_s >= 2200u);
-
-	(void)bt_rscs_measurement_send(NULL, &m);
+	/* The mapping (steps not strides, 0.1 m distance, the running split)
+	 * is treadmill_rsc.c, tested byte for byte against the old bt_rscs
+	 * output in tests/pages. */
+	treadmill_rsc_meas(s, &m);
+	(void)radiant_ble_rscs_notify(&m);
 }
 
 void treadmill_ble_state_changed(const struct treadmill_state *s)
@@ -379,30 +354,27 @@ bool treadmill_ble_connected(void)
 	return atomic_get(&connections) != 0;
 }
 
-static void rscs_evt_handler(enum bt_rscs_evt evt)
+static int rscs_set_cumulative(uint32_t total_distance, void *user)
 {
-	rsc_notify_enabled = (evt == RSCS_EVT_MEAS_NOTIFY_ENABLE);
-}
-
-static int rscs_set_cumulative(uint32_t total_distance)
-{
-	/* The one SC Control Point procedure worth implementing: a client
-	 * setting the cumulative distance. Refused rather than obeyed, and the
-	 * refusal is the honest answer - this node's distance accumulator is
-	 * shared with two ANT+ masters and a BLE client rewriting it would
-	 * make the same treadmill report two different totals on two radios. */
+	/* A client setting the cumulative distance (SC Control Point). Refused
+	 * rather than obeyed, and the refusal is the honest answer - this
+	 * node's distance accumulator is shared with two ANT+ masters and a BLE
+	 * client rewriting it would make the same treadmill report two
+	 * different totals on two radios. -EPERM answers Operation Failed,
+	 * what bt_rscs answered for the same refusal; the op itself exists
+	 * (RSCS makes it mandatory with Total Distance). */
 	ARG_UNUSED(total_distance);
-	return -ENOTSUP;
+	ARG_UNUSED(user);
+	return -EPERM;
 }
 
-static const struct bt_rscs_cp_cb rscs_cp_cb = {
+static const struct radiant_ble_rscs_ops rscs_ops = {
 	.set_cumulative = rscs_set_cumulative,
 };
 
 int treadmill_ble_start(uint16_t devnum, uint32_t serial, const struct treadmill_caps *caps)
 {
-	struct bt_rscs_init_params rscs_params;
-	int                        err;
+	int err;
 
 	/* The FTMS machine, before anything can connect: what it advertises is
 	 * what its driver can do (treadmill_caps.c). */
@@ -472,32 +444,14 @@ int treadmill_ble_start(uint16_t devnum, uint32_t serial, const struct treadmill
 		}
 	}
 
-	memset(&rscs_params, 0, sizeof(rscs_params));
-	rscs_params.location = RSC_LOC_OTHER; /* a treadmill is not a foot pod */
-	rscs_params.supported_locations.other = 1;
-	rscs_params.features.inst_stride_len = 1;
-	rscs_params.features.total_distance = 1;
-	rscs_params.features.walking_or_running = 1;
-	rscs_params.evt_handler = rscs_evt_handler;
-	rscs_params.cp_cb = &rscs_cp_cb;
-
 	/*
-	 * CONFIG_BT_RSCS=y PUBLISHES THE SERVICE WHETHER OR NOT THIS IS
-	 * CALLED - rscs.c uses a static BT_GATT_SERVICE_DEFINE - so a build
-	 * that enabled the symbol and forgot the init would advertise a
-	 * service whose features and location are whatever zeroed memory says.
-	 * Failing loudly here is this repository's house answer to that.
-	 *
-	 * Note it also publishes Sensor Location (0x2A5D) and SC Control Point
-	 * (0x2A55) whether a treadmill wants them or not.
+	 * RSC: the GATT table is Kconfig (CONFIG_RADIANT_BLE_RSCS_*: stride
+	 * length, total distance, walking/running; location Other - a treadmill
+	 * is not a foot pod), so there is no init that could be skipped and
+	 * leave an uninitialised service published, which was bt_rscs's trap.
+	 * This only attaches the Control Point action.
 	 */
-	err = bt_rscs_init(&rscs_params);
-	if (err != 0) {
-		LOG_ERR("bt_rscs_init: %d - the RSC service is published by "
-			"CONFIG_BT_RSCS regardless, so this build would "
-			"advertise an uninitialised one", err);
-		return err;
-	}
+	(void)radiant_ble_rscs_register(&rscs_ops);
 
 	/* DIS from radiant_product and the unit's serial - after
 	 * settings_load() above, which would otherwise replace the values with

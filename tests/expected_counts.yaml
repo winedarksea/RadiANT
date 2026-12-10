@@ -481,7 +481,8 @@ min_scenarios: 54
 # 2026-12-09 (bluefin bl6a, wip/ble-6): +49, the new radiant.ble_decode scenario.
 # 2026-12-09 (bluefin bl6c, wip/ble-6): +1, the legacy sint16-resistance Indoor Bike Data case.
 # 2026-12-09 (wip/ble-3 merge): +19 radiant.sensor (speed/cadence) on top of 20019 - expected 20038, re-measured below.
-min_testcases: 20038
+# 2026-12-09 (wip/ble-4 merge): +21 (radiant.sensor +18, treadmill.pages +3) on top of 20038 - expected 20059.
+min_testcases: 20059
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -772,7 +773,9 @@ min_cases.hrm_ble.standby: 20
 # 2026-12-08: 79 (bluefin ftmsr1): +5 Reset stops a belt without speed control with its
 # stop hook (a self-paced belt with neither still Resets); refused incline/grade/
 # page 51/speed commands leave the target (a refused incline 0 cannot skip Reset levelling).
-min_cases.treadmill.pages: 79
+# 2026-12-09 (wip/ble-4): +2, RSC parity with the old bt_rscs path (src/rsc.c).
+# 2026-12-09 (bluefin bl4b, wip/ble-4 review 1): +1, SDM cadence is floor plus fraction.
+min_cases.treadmill.pages: 82
 min_cases.treadmill.hr_rx: 3
 # 2026-11-20: +3 (HAL drift item 5, as radiant.unit).
 # 2026-11-20: +1 (the ETIME retry re-read, as radiant.unit).
@@ -1140,7 +1143,11 @@ min_cases.radiant.unit.provenance_ble: 1725
 # 2026-12-09 (bluefin bl1d, wip/ble-1 review 1): 55, +3 battery (identifier nibbles, operating time, read errors) and +3 settings (backoff, one-at-a-time pass, stale-key eviction).
 # 2026-12-09 (bluefin bl3b, wip/ble-3): 74, +19 speed/cadence: the BSC master over the page scheduler (7), the CSCS
 # encoder and the SC Control Point in its CSCS dialect (5), radiant_sensor_csc (7).
-min_cases.radiant.sensor: 74
+
+# 2026-12-09 (bluefin bl4a, wip/ble-4): +16, test_rscs_encode.c (7) and test_sensor_rsc.c (9).
+# 2026-12-09 (bluefin bl4b, wip/ble-4 review 1): +2, init refuses bad stale_ms; a stride-only report keeps the speed alive.
+# 2026-12-09 (wip/ble-4 merge): 92 = 74 (ble-3) + 18 (ble-4: RSC encoder 7, running publisher 11).
+min_cases.radiant.sensor: 92
 
 # radiant.ble_decode (2026-12-09, bluefin bl6a, wip/ble-6): radiant/tests/ble_decode - the
 # receiver-side decoders for HRS, CPS, CSC, RSC and FTMS bike/treadmill data: spec vectors for every

@@ -272,7 +272,7 @@ void treadmill_state_set_user_mass(struct treadmill_state *s,
  *   ANT+ SDM       strides per minute, 1/16  (same quantity, finer)
  *   BLE RSC        STEPS per minute          (twice the number)
  *
- * Nordic's rscs.h comments its cadence field as "1 unit = 1 stride/minute",
+ * Nordic's rscs.h (which this node no longer uses) commented its cadence field as "1 unit = 1 stride/minute",
  * but its own sample (nrf/samples/bluetooth/peripheral_rscs/src/main.c)
  * simulates 150-180, which is steps: strides would be 75-90. Steps per minute
  * is what real clients expect and what this node emits. If exactly one of the
@@ -282,8 +282,16 @@ void treadmill_state_set_user_mass(struct treadmill_state *s,
 /* Whole strides per minute, for FE-C page 19. Rounds to nearest. */
 uint8_t treadmill_cadence_strides_min(uint32_t strides_min_16);
 
-/* Whole STEPS per minute, for BLE RSC. Twice the strides, clamped at 255. */
-uint8_t treadmill_rsc_cadence_from_strides(uint32_t strides_min_16);
+/*
+ * The ANT+ SDM split of the same cadence: *whole = floor(strides/16) and
+ * *frac = the 1/16 remainder, saturating at 255 + 15/16. NOT the rounded
+ * FE-C value plus the fraction: 85.5 strides/min would then read 86.5.
+ */
+void treadmill_sdm_cadence(uint32_t strides_min_16, uint8_t *whole, uint8_t *frac);
+
+/* Whole STEPS per minute, for BLE RSC, is radiant_ble_rscs_cadence_from_strides16()
+ * in <radiant/radiant_ble_rscs.h> (moved into the module with the RSC service):
+ * twice the strides, doubled before rounding, clamped at 255. */
 
 /*
  * FE-C's 0.01 % to FTMS's 0.1 %, rounding to nearest and away from zero so a
@@ -305,14 +313,10 @@ uint16_t treadmill_ftms_speed_from_mm_s(uint32_t mm_s);
 /* FTMS's 0.01 km/h back to mm/s. */
 uint32_t treadmill_mm_s_from_ftms_speed(uint16_t centi_kph);
 
-/* mm/s to BLE RSC's 1/256 m/s. */
-uint16_t treadmill_rsc_speed_from_mm_s(uint32_t mm_s);
-
-/* RSC Total Distance is 0.1 m, NOT metres - rscs.h's "1 unit = 1 meter" is
- * wrong (the RSC Measurement characteristic defines 1/10 m). FTMS Total
- * Distance IS metres; the two fields look alike. Wraps at 32 bits, as the
- * field does. */
-uint32_t treadmill_rsc_total_distance_dm(uint64_t distance_mm);
+/* BLE RSC's speed (1/256 m/s) and Total Distance (0.1 m, NOT metres - FTMS
+ * Total Distance IS metres; the two fields look alike) are
+ * radiant_ble_rscs_speed_from_mm_s() and radiant_ble_rscs_total_distance_dm()
+ * in <radiant/radiant_ble_rscs.h>; treadmill_rsc.c maps this state onto them. */
 
 /* Stride length in 0.01 m, from distance and stride count - FE-C page 17's
  * "cycle length" and RSC's "instantaneous stride length" are the same
