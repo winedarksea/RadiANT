@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The SIG fitness measurement decoders (radiant_ble_decode). Reached by the
+# ztest job's `-T app/radiant/tests` (twister walks subdirectories).
+tests:
+  radiant.ble_decode:
+    tags:
+      - radiant
+      - radiant_ble
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim

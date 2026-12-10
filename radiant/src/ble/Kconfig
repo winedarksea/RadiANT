@@ -168,6 +168,18 @@ config RADIANT_CTRL_ARBITER
 	  keeps running for every listener. Kernel-free; every caller must run
 	  on the system workqueue. See <radiant/radiant_ctrl_arbiter.h>.
 
+config RADIANT_BLE_DECODE
+	bool "SIG fitness measurement decoders (radiant_ble_decode.h)"
+	help
+	  Pure decoders for what a receiver gets as notifications: Heart
+	  Rate Measurement (0x2A37), Cycling Power Measurement (0x2A63), CSC
+	  Measurement (0x2A5B), RSC Measurement (0x2A53), and FTMS Indoor
+	  Bike Data (0x2AD2) and Treadmill Data (0x2ACD). Every optional
+	  field is bounds-checked against the received length and carries a
+	  presence flag; RFU flag bits are ignored. No kernel and no
+	  Bluetooth host: usable with any central, ours or the product's.
+	  See <radiant/radiant_ble_decode.h>.
+
 menuconfig RADIANT_BLE
 	bool "shared BLE peripheral layer (radiant_ble_*.h)"
 	depends on BT_PERIPHERAL

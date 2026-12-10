@@ -305,3 +305,13 @@ native_sim under `tests/ble` and `tests/sensor`, and a thin Zephyr glue file.
 - **Body Composition record** (`radiant_ble_bcs.h`, `CONFIG_RADIANT_BLE_BCS`,
   off by default). Encoder only for 0x2A9C and the 0x2A9B Feature value; no
   GATT service is registered.
+- **Measurement decoders** (`radiant_ble_decode.h`,
+  `CONFIG_RADIANT_BLE_DECODE`), for a receiver. Pure functions from the bytes
+  of a notification to a struct: Heart Rate Measurement (0x2A37), Cycling
+  Power Measurement (0x2A63), CSC (0x2A5B), RSC (0x2A53), FTMS Indoor Bike
+  Data (0x2AD2) and Treadmill Data (0x2ACD). Every optional field has a
+  `has_*` flag and is checked against the length (`-EMSGSIZE` for a
+  truncated record, never an over-read); RFU flag bits and trailing bytes are
+  ignored. Values stay in the characteristic's units. HRS RR-Intervals are
+  read in place (`radiant_ble_dec_hrs_rr()`), so the buffer must outlive the
+  decoded struct. Usable from any central; tested under `tests/ble_decode`.
