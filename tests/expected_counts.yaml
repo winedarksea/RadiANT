@@ -483,7 +483,9 @@ min_scenarios: 55
 # 2026-12-09 (bluefin bl6a, wip/ble-6): +49, the new radiant.ble_decode scenario.
 # 2026-12-09 (bluefin bl6c, wip/ble-6): +1, the legacy sint16-resistance Indoor Bike Data case.
 # 2026-12-09 (bluefin bl5c, wip/ble-5): +19 - radiant.ftms +7 (FTMS data encoders), scale.wss 12 new.
-min_testcases: 20038
+# 2026-12-09 (bluefin bl5d, wip/ble-5 review 1): 20041 - +2 FTMS encoder/decoder round trips
+# (radiant.ble_decode), +1 scale.wss Feature check.
+min_testcases: 20041
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -985,7 +987,8 @@ min_cases.power_meter.idle: 12
 # Weight Measurement bytes it indicates (as the old hand-written service), the
 # SI/imperial conversions, every optional field, Measurement Unsuccessful, the
 # Feature resolution codes, and the encoder-only Body Composition record.
-min_cases.scale.wss: 12
+# 2026-12-09 (bl5d, review 1): 13, the measurement-fits-Feature check.
+min_cases.scale.wss: 13
 # radiant.unit.rules_outputs_off (2026-11-26): radiant.unit with
 # RADIANT_BRIDGE_RULES_OUT_ZONE3=n and _AT_REST=n. radiant.unit minus the 7
 # rules cases that skip for a compiled-out output, plus the scenario-only case.
@@ -1153,7 +1156,9 @@ min_cases.radiant.sensor: 55
 # receiver-side decoders for HRS, CPS, CSC, RSC and FTMS bike/treadmill data: spec vectors for every
 # flag and field, truncation at every byte, a random-bytes sweep, the HRS encoder round trip.
 # 2026-12-09 (bluefin bl6c): 50, +1 legacy sint16-resistance case after the GSS type fixes.
-min_cases.radiant.ble_decode: 50
+# 2026-12-09 (bl5d, wip/ble-5): 52 - Resistance Level read as sint16 (the legacy case
+# became the smart-trainer record case), +2 encoder/decoder round trips.
+min_cases.radiant.ble_decode: 52
 
 min_cases.radiant.unit.provenance_ble: 1702
 # radiant.unit.multi_addr (2026-12-09, bluefin c2): every radiant.unit case
