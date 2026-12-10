@@ -143,12 +143,12 @@ void trainer_equip_echo(const struct trainer_equip *e,
  *   bit 11     Elapsed Time          uint16 s
  * and the Fitness Machine Features that go with them (Table 4.3: cadence,
  * total distance, resistance level, power measurement, elapsed time).
+ *
+ * The bytes come from the module's pure encoder
+ * (radiant_ble_ftms_indoor_bike_data_encode(), <radiant/radiant_ble_ftms_data.h>,
+ * which also names the flag bits); this function chooses the fields and
+ * converts the equipment state into them.
  */
-#define TRAINER_IBD_FLAG_CADENCE    (1u << 2)
-#define TRAINER_IBD_FLAG_DISTANCE   (1u << 4)
-#define TRAINER_IBD_FLAG_RESISTANCE (1u << 5)
-#define TRAINER_IBD_FLAG_POWER      (1u << 6)
-#define TRAINER_IBD_FLAG_ELAPSED    (1u << 11)
 #define TRAINER_IBD_LEN             15u
 
 /* Encode one record into `buf` (at least TRAINER_IBD_LEN). Length, or
