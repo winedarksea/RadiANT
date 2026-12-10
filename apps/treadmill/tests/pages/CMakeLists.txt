@@ -50,6 +50,7 @@ target_sources(app PRIVATE
   ../../src/treadmill_cmd.c
   ../../src/treadmill_caps.c
   ../../src/treadmill_ftms_data.c
+  ../../../../radiant/src/ble/radiant_ble_ftms_data.c
   ../../../../radiant/src/ble/radiant_ble_ftms_core.c
   ../../../../radiant/src/profiles/radiant_profile_fec_inbox.c
   # The real FE-C/FTMS arbiter, so the token paths are exercised for real.

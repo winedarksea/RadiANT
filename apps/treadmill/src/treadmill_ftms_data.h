@@ -14,6 +14,10 @@
  * there is one client anyway. If an accumulator falls below its baseline (the
  * session itself restarted underneath), that field re-bases to zero.
  *
+ * The bytes come from the module's pure encoder
+ * (radiant_ble_ftms_treadmill_data_encode(), <radiant/radiant_ble_ftms_data.h>);
+ * this file chooses the fields and converts the treadmill's state into them.
+ *
  * Record layout and traps (Table 4.5): bit 0 "More Data" is INVERTED (clear
  * means Instantaneous Speed present); bit 3 covers Inclination AND Ramp Angle;
  * bit 4 covers the positive/negative elevation PAIR. Without a heart-rate

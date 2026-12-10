@@ -5,7 +5,8 @@
 # arbiter (radiant_ctrl_arbiter.c) and the FTMS core (radiant_ble_ftms_core.c:
 # the Control Point decision table, procedure execution against fake machine
 # hooks, the Fitness Machine Status builder, Training Status and the
-# advertising Service Data).
+# advertising Service Data) and the data record encoders
+# (radiant_ble_ftms_data.c: Treadmill Data, Indoor Bike Data).
 #
 # Both source files are compiled unmodified, exactly as radiant/CMakeLists.txt
 # compiles them into an image. The GATT glue (radiant_ble_ftms.c) needs a
@@ -19,7 +20,9 @@ project(radiant_ftms_tests)
 target_sources(app PRIVATE
   src/test_ctrl_arbiter.c
   src/test_ftms_core.c
+  src/test_ftms_data.c
   ../../src/ble/radiant_ctrl_arbiter.c
   ../../src/ble/radiant_ble_ftms_core.c
+  ../../src/ble/radiant_ble_ftms_data.c
 )
 target_include_directories(app PRIVATE ../../include)

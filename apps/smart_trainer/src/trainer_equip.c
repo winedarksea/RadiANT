@@ -7,13 +7,9 @@
 #include <errno.h>
 #include <string.h>
 
-#include "trainer_equip.h"
+#include <radiant/radiant_ble_ftms_data.h>
 
-static void put_le16(uint8_t *out, uint16_t v)
-{
-	out[0] = (uint8_t)(v & 0xFFu);
-	out[1] = (uint8_t)(v >> 8);
-}
+#include "trainer_equip.h"
 
 static void default_sim(struct trainer_sim_params *p)
 {
@@ -258,14 +254,16 @@ void trainer_equip_echo(const struct trainer_equip *e,
 
 int trainer_equip_ibd_encode(const struct trainer_equip *e, uint8_t *buf, size_t cap)
 {
-	uint16_t flags = TRAINER_IBD_FLAG_CADENCE | TRAINER_IBD_FLAG_DISTANCE |
-			 TRAINER_IBD_FLAG_RESISTANCE | TRAINER_IBD_FLAG_POWER |
-			 TRAINER_IBD_FLAG_ELAPSED;
+	/* Bit 0 (More Data) clear: Instantaneous Speed present. */
+	struct radiant_ble_ftms_indoor_bike_data d = {
+		.flags = RADIANT_BLE_FTMS_IBD_INST_CADENCE | RADIANT_BLE_FTMS_IBD_TOTAL_DISTANCE |
+			 RADIANT_BLE_FTMS_IBD_RESISTANCE | RADIANT_BLE_FTMS_IBD_INST_POWER |
+			 RADIANT_BLE_FTMS_IBD_ELAPSED_TIME,
+	};
 	uint32_t speed;
 	uint32_t dist_m;
 	uint32_t elapsed_s;
 	int32_t pm;
-	size_t n = 0u;
 
 	if (e == NULL || buf == NULL) {
 		return -EINVAL;
@@ -274,39 +272,26 @@ int trainer_equip_ibd_encode(const struct trainer_equip *e, uint8_t *buf, size_t
 		return -ENOSPC;
 	}
 
-	put_le16(&buf[n], flags);
-	n += 2u;
-
 	/* 0.01 km/h = mm/s x 0.36. No sentinel in FTMS: an unknown speed is
 	 * sent as 0. */
 	speed = e->rep.speed_valid ? (e->rep.speed_mm_s * 36u + 50u) / 100u : 0u;
-	put_le16(&buf[n], (uint16_t)((speed > 0xFFFFu) ? 0xFFFFu : speed));
-	n += 2u;
+	d.speed = (uint16_t)((speed > 0xFFFFu) ? 0xFFFFu : speed);
 
 	/* 0.5 /min units. */
-	put_le16(&buf[n], e->rep.cadence_valid ? (uint16_t)(e->rep.cadence_rpm * 2u) : 0u);
-	n += 2u;
+	d.cadence = e->rep.cadence_valid ? (uint16_t)(e->rep.cadence_rpm * 2u) : 0u;
 
 	dist_m = (uint32_t)((e->distance_um - e->ftms_distance_base_um) / 1000000u);
-	if (dist_m > 0xFFFFFFu) {
-		dist_m = 0xFFFFFFu;
-	}
-	buf[n++] = (uint8_t)(dist_m & 0xFFu);
-	buf[n++] = (uint8_t)((dist_m >> 8) & 0xFFu);
-	buf[n++] = (uint8_t)((dist_m >> 16) & 0xFFu);
+	d.total_distance_m = (dist_m > 0xFFFFFFu) ? 0xFFFFFFu : dist_m;
 
 	/* Resolution 1 (FTMS 1.0 Table 4.9), in the level scale of the
 	 * Supported Resistance Level Range: level = per mille / 50. */
 	pm = trainer_equip_resistance_permille(e);
-	put_le16(&buf[n], (uint16_t)(int16_t)((pm < 0) ? 0 : (pm + 25) / 50));
-	n += 2u;
+	d.resistance = (int16_t)((pm < 0) ? 0 : (pm + 25) / 50);
 
-	put_le16(&buf[n], (uint16_t)(int16_t)(e->rep.power_valid ? e->rep.power_w : 0));
-	n += 2u;
+	d.power_w = (int16_t)(e->rep.power_valid ? e->rep.power_w : 0);
 
 	elapsed_s = (e->elapsed_ms - e->ftms_elapsed_base_ms) / 1000u;
-	put_le16(&buf[n], (uint16_t)((elapsed_s > 0xFFFFu) ? 0xFFFFu : elapsed_s));
-	n += 2u;
+	d.elapsed_s = (uint16_t)((elapsed_s > 0xFFFFu) ? 0xFFFFu : elapsed_s);
 
-	return (int)n;
+	return radiant_ble_ftms_indoor_bike_data_encode(&d, buf, cap);
 }
