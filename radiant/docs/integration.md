@@ -288,3 +288,20 @@ native_sim under `tests/ble` and `tests/sensor`, and a thin Zephyr glue file.
   frequently changing value at most every `_FLUSH_MIN_S` seconds (a failed
   write backs off from 1 s, doubling to 5 min), and anything
   dirty on BLE disconnect.
+- **FTMS data records** (`radiant_ble_ftms_data.h`, part of
+  `CONFIG_RADIANT_BLE_FTMS`). Pure encoders for Treadmill Data (0x2ACD) and
+  Indoor Bike Data (0x2AD2). The struct is the record: `flags` exactly as on
+  the air (bit 0 "More Data" clear = speed present) and each value already in
+  the record's unit. The app picks the fields and converts its own state; the
+  encoder writes the selected fields in order (`-ENOMEM` when `cap` is short;
+  it does not split a long record).
+- **Weight Scale Service** (`radiant_ble_wss.h`, `CONFIG_RADIANT_BLE_WSS`).
+  Weight Measurement (0x2A9D, indicate) and Feature (0x2A9E). Call
+  `radiant_ble_wss_set_feature()` once and `radiant_ble_wss_measurement()` for
+  each stable reading; the service holds it, indicates it once to an encrypted
+  subscriber (late subscribers included), and drops an untimed reading after
+  `_HOLD_S`. `radiant_ble_wss_weight_si()` / `_imperial()` convert from
+  0.01 kg. Pure encoder tested in `apps/scale/tests/wss`.
+- **Body Composition record** (`radiant_ble_bcs.h`, `CONFIG_RADIANT_BLE_BCS`,
+  off by default). Encoder only for 0x2A9C and the 0x2A9B Feature value; no
+  GATT service is registered.
