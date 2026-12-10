@@ -101,7 +101,8 @@ endif()
 
 if(CONFIG_TREADMILL_BLE)
   target_sources(app PRIVATE src/treadmill_ble.c
-                             src/treadmill_ftms_data.c)
+                             src/treadmill_ftms_data.c
+                             src/treadmill_rsc.c)
 endif()
 
 if(CONFIG_TREADMILL_HR_RX)

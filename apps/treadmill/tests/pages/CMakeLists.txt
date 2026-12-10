@@ -50,6 +50,11 @@ target_sources(app PRIVATE
   ../../src/treadmill_cmd.c
   ../../src/treadmill_caps.c
   ../../src/treadmill_ftms_data.c
+  # RSC parity: the treadmill state as an RSC Measurement through the module's
+  # encoder, byte for byte against what NCS's bt_rscs sent (src/rsc.c).
+  src/rsc.c
+  ../../src/treadmill_rsc.c
+  ../../../../radiant/src/ble/radiant_ble_rscs_encode.c
   ../../../../radiant/src/ble/radiant_ble_ftms_core.c
   ../../../../radiant/src/profiles/radiant_profile_fec_inbox.c
   # The real FE-C/FTMS arbiter, so the token paths are exercised for real.

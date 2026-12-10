@@ -1801,7 +1801,7 @@ than one channel with a wider page set.
    steps per minute is at 85 strides per minute here. FE-C page 19 also counts
    strides; **BLE RSC counts steps** and every real client expects steps there.
    One conversion, one direction, one helper —
-   `treadmill_rsc_cadence_from_strides()` in `apps/treadmill` — or exactly one
+   `radiant_ble_rscs_cadence_from_strides16()` in `<radiant/radiant_ble_rscs.h>` — or exactly one
    of the three outputs this project emits will be wrong by a factor of two.
 
 **The interleave** is `1, 1, X, X` repeating for 64 messages, then pages 80 and

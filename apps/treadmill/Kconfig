@@ -355,7 +355,9 @@ config TREADMILL_MAX_INCLINE_DECI
 config TREADMILL_BLE
 	bool "also advertise FTMS and RSC over BLE"
 	depends on BT && BT_PERIPHERAL
-	select BT_RSCS
+	# RSC is radiant's own service (no NCS bt_rscs): its GATT table is
+	# Kconfig, so nothing published depends on an init call.
+	select RADIANT_BLE_RSCS
 	select BT_SMP
 	# The shared BLE layer: advertising restart/backoff/watchdog, the
 	# connection-parameter policy and DIS (radiant/src/ble).
@@ -395,7 +397,8 @@ config TREADMILL_BLE
 	select BT_LL_SOFTDEVICE
 	help
 	  FTMS (0x1826, hand-written - neither Zephyr nor NCS ships it) and RSC
-	  (0x1814, NCS's bt_rscs_*), beside two ANT+ masters on one radio.
+	  (0x1814, radiant_ble_rscs - the module's own, on stock Zephyr),
+	  beside two ANT+ masters on one radio.
 
 	  BT_SMP IS SELECTED AND IT IS NOT OPTIONAL DRESSING. FTMS Table 4.1
 	  gives the Fitness Machine Control Point security permission

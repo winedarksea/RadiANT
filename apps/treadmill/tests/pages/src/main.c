@@ -33,6 +33,8 @@
 
 #include <zephyr/ztest.h>
 
+#include <radiant/radiant_ble_rscs.h>
+
 #include "treadmill_state.h"
 
 /* ── The conversions ────────────────────────────────────────────────────── */
@@ -45,7 +47,7 @@ ZTEST(treadmill_pages, test_strides_become_steps_and_the_factor_is_two)
 
 	zassert_equal(treadmill_cadence_strides_min(cadence_16), 85u,
 		      "FE-C page 19 counts STRIDES");
-	zassert_equal(treadmill_rsc_cadence_from_strides(cadence_16), 170u,
+	zassert_equal(radiant_ble_rscs_cadence_from_strides16(cadence_16), 170u,
 		      "BLE RSC counts STEPS - one stride is two footfalls, and "
 		      "rscs.h's 'stride/minute' comment disagrees with "
 		      "Nordic's own sample, which simulates 150-180");
@@ -53,15 +55,15 @@ ZTEST(treadmill_pages, test_strides_become_steps_and_the_factor_is_two)
 	/* Half a stride. The doubling happens BEFORE the rounding, so 85.5
 	 * strides is 171 steps and not 172. */
 	cadence_16 = 85u * 16u + 8u;
-	zassert_equal(treadmill_rsc_cadence_from_strides(cadence_16), 171u,
+	zassert_equal(radiant_ble_rscs_cadence_from_strides16(cadence_16), 171u,
 		      NULL);
 
 	/* Zero is a real answer - a standing runner - and not "unknown". */
-	zassert_equal(treadmill_rsc_cadence_from_strides(0u), 0u, NULL);
+	zassert_equal(radiant_ble_rscs_cadence_from_strides16(0u), 0u, NULL);
 
 	/* Clamped, not wrapped: a wrapped 256 steps/min would read as
 	 * standing still. */
-	zassert_equal(treadmill_rsc_cadence_from_strides(200u * 16u), 255u,
+	zassert_equal(radiant_ble_rscs_cadence_from_strides16(200u * 16u), 255u,
 		      NULL);
 }
 
@@ -111,8 +113,8 @@ ZTEST(treadmill_pages, test_speed_conversions)
 	}
 
 	/* BLE RSC is 1/256 m/s, a different denominator again. */
-	zassert_equal(treadmill_rsc_speed_from_mm_s(1000u), 256u, NULL);
-	zassert_equal(treadmill_rsc_speed_from_mm_s(3000u), 768u, NULL);
+	zassert_equal(radiant_ble_rscs_speed_from_mm_s(1000u), 256u, NULL);
+	zassert_equal(radiant_ble_rscs_speed_from_mm_s(3000u), 768u, NULL);
 }
 
 ZTEST(treadmill_pages, test_stride_length)
@@ -227,11 +229,11 @@ ZTEST(treadmill_pages, test_descent_counts_up_in_its_own_accumulator)
  */
 ZTEST(treadmill_pages, test_rsc_total_distance_is_in_decimetres)
 {
-	zassert_equal(treadmill_rsc_total_distance_dm(1000000u), 10000u,
+	zassert_equal(radiant_ble_rscs_total_distance_dm(1000000u), 10000u,
 		      "1 km must be 10000 x 0.1 m - rscs.h's '1 unit = 1 "
 		      "meter' is wrong");
-	zassert_equal(treadmill_rsc_total_distance_dm(150u), 1u, NULL);
-	zassert_equal(treadmill_rsc_total_distance_dm(99u), 0u, NULL);
+	zassert_equal(radiant_ble_rscs_total_distance_dm(150u), 1u, NULL);
+	zassert_equal(radiant_ble_rscs_total_distance_dm(99u), 0u, NULL);
 }
 
 /*
