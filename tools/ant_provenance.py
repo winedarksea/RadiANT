@@ -1837,6 +1837,151 @@ def decode_request(op: int, payload):
     raise UnknownOpError("op %d is reserved" % op)
 
 
+# ── 12.3.16 Large-object carriage (ADR 0030) ────────────────────────────────
+#
+# Only for an object over 190 bytes; no suite 1 object is one. Op 6 stays out
+# of OPS: a production device without large-object carriage answers it as an
+# unknown op, and the reference model is that device.
+
+OP_GET_SEGMENTS = 6
+LOBJ_SEG_LEN = 256
+LOBJ_MAX_SEGS = 64
+LOBJ_MAX_LEN = LOBJ_SEG_LEN * LOBJ_MAX_SEGS     # 16 384
+LOBJ_DESC_LEN = 12
+LOBJ_DESC_FLAG = 0x80                           # subtype bit 7
+LOBJ_HDR_LEN = 8
+LOBJ_MASK_BITS = 24
+OBJECT_MAX_LEN = 190             # the page carriage's limit (12.3.5)
+
+
+@dataclass(frozen=True)
+class LargeObjectDescriptor:
+    """The 12-byte descriptor a device sends in place of an object over 190
+    bytes (12.3.16), under that object's kind and toggle, subtype bit 7."""
+
+    length: int
+    segments: int
+    rf: int
+    period: int
+    channel_id: bytes
+
+    @classmethod
+    def decode(cls, data) -> "LargeObjectDescriptor":
+        data = _exact(data, LOBJ_DESC_LEN, "large-object descriptor")
+        length = int.from_bytes(data[0:2], "little")
+        nseg = data[2]
+        if not OBJECT_MAX_LEN < length <= LOBJ_MAX_LEN:
+            raise MalformedError("large-object length %d is outside 191..%d"
+                                 % (length, LOBJ_MAX_LEN))
+        if nseg != -(-length // LOBJ_SEG_LEN):
+            raise MalformedError("descriptor says %d segments for %d bytes"
+                                 % (nseg, length))
+        if any(data[10:12]):
+            raise MalformedError("descriptor bytes 10..11 are reserved")
+        return cls(length, nseg, data[3], int.from_bytes(data[4:6], "little"),
+                   bytes(data[6:10]))
+
+    def encode(self) -> bytes:
+        return (_le(self.length, 2) + bytes([self.segments, self.rf])
+                + _le(self.period, 2) + _exact(self.channel_id, 4, "channel ID")
+                + bytes(2))
+
+
+def get_segments_payload(kind: int, toggle: int, first: int,
+                         mask24: int) -> bytes:
+    """GET_SEGMENTS (op 6): kind | toggle, the first segment, a 24-bit mask
+    (bit i = segment first + i)."""
+    if kind not in (KIND_CERT, KIND_STATEMENT, KIND_CLOSE) or toggle not in (0, 1):
+        raise MalformedError("GET_SEGMENTS names kind %d toggle %d"
+                             % (kind, toggle))
+    if not 0 <= first < LOBJ_MAX_SEGS or not 0 < mask24 < (1 << LOBJ_MASK_BITS):
+        raise MalformedError("GET_SEGMENTS first %d mask 0x%x" % (first, mask24))
+    return bytes([(kind << 6) | (toggle << 5), first]) + _le(mask24, 3)
+
+
+@dataclass(frozen=True)
+class SegmentBurst:
+    kind: int
+    toggle: int
+    index: int
+    object_length: int
+    data: bytes
+
+    @classmethod
+    def decode(cls, burst) -> "SegmentBurst":
+        """One segment's burst: an 8-byte header packet, then the segment
+        padded to a multiple of 8 (12.3.16)."""
+        burst = bytes(burst)
+        if len(burst) < LOBJ_HDR_LEN + 8 or len(burst) % 8:
+            raise MalformedError("segment burst of %d bytes" % len(burst))
+        h = burst[:LOBJ_HDR_LEN]
+        if h[0] & 0x1F or any(h[6:8]):
+            raise MalformedError("segment header reserved bits set")
+        seg_len = int.from_bytes(h[4:6], "little")
+        olen = int.from_bytes(h[2:4], "little")
+        body = burst[LOBJ_HDR_LEN:]
+        if not 0 < seg_len <= LOBJ_SEG_LEN or \
+                len(body) != (seg_len + 7) // 8 * 8:
+            raise MalformedError("segment length %d in a %d-byte burst"
+                                 % (seg_len, len(burst)))
+        if any(body[seg_len:]):
+            raise MalformedError("segment padding is not zero")
+        return cls(h[0] >> 6, (h[0] >> 5) & 1, h[1], olen, body[:seg_len])
+
+
+class LargeObjectAssembler:
+    """A verifier's reassembly of one large object from segment bursts, and
+    the GET_SEGMENTS requests that repair it. A burst that disagrees with
+    the descriptor is discarded whole (12.3.16)."""
+
+    def __init__(self, kind: int, toggle: int, desc: LargeObjectDescriptor):
+        self.kind, self.toggle, self.desc = kind, toggle, desc
+        self.parts = {}
+
+    def _seg_len(self, i: int) -> int:
+        return min(LOBJ_SEG_LEN, self.desc.length - i * LOBJ_SEG_LEN)
+
+    def feed(self, burst) -> bool:
+        """True when the burst was a segment of this object."""
+        try:
+            s = SegmentBurst.decode(burst)
+        except MalformedError:
+            return False
+        if (s.kind, s.toggle, s.object_length) != \
+                (self.kind, self.toggle, self.desc.length) or \
+                s.index >= self.desc.segments or \
+                len(s.data) != self._seg_len(s.index):
+            return False
+        self.parts[s.index] = s.data
+        return True
+
+    def missing(self) -> list:
+        return [i for i in range(self.desc.segments) if i not in self.parts]
+
+    def done(self) -> bool:
+        return not self.missing()
+
+    def requests(self) -> list:
+        """GET_SEGMENTS payloads naming every missing segment, 24 at a time
+        from the lowest missing one."""
+        out, miss = [], self.missing()
+        while miss:
+            first = miss[0]
+            mask = 0
+            for i in miss:
+                if i - first < LOBJ_MASK_BITS:
+                    mask |= 1 << (i - first)
+            out.append(get_segments_payload(self.kind, self.toggle, first, mask))
+            miss = [i for i in miss if i - first >= LOBJ_MASK_BITS]
+        return out
+
+    def object(self) -> bytes:
+        if not self.done():
+            raise MalformedError("large object incomplete; missing %s"
+                                 % self.missing())
+        return b"".join(self.parts[i] for i in range(self.desc.segments))
+
+
 # ── 12.3.5 Response frames and status (0xF6, outbound broadcast) ────────────
 
 OBJECT_SHAPES = {   # (kind, subtype) -> object length
