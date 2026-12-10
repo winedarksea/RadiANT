@@ -254,7 +254,7 @@ static void load_page(void)
  * publisher's one calibration seam from either radio (under pw_lock). It
  * answers at once: success, offset 0.
  */
-static int meter_zero_offset(void *user)
+static int meter_zero_offset(void *user, uint32_t token)
 {
 	ARG_UNUSED(user);
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
@@ -272,7 +272,7 @@ static int meter_zero_offset(void *user)
 		LOG_INF("calibration within 10 s of the last: stored result");
 	}
 #endif
-	(void)radiant_sensor_power_cal_result(&sp, true, 0);
+	(void)radiant_sensor_power_cal_result(&sp, token, true, 0);
 	return 0;
 }
 
@@ -728,6 +728,13 @@ static bool meter_sleep_begin(uint64_t now)
 	/* Off air with the master it served, as at a mode switch. */
 	prov_glue_unserve();
 #endif
+	/* Nothing ticks the publisher while asleep, so nothing would time out
+	 * a calibration still in flight and every later request would be
+	 * refused until wake: fail it now, to the radio that asked (its token
+	 * goes stale, so a late driver answer is dropped). */
+	k_mutex_lock(&pw_lock, K_FOREVER);
+	(void)radiant_sensor_power_cal_cancel(&sp);
+	k_mutex_unlock(&pw_lock);
 	sleep_closing = true;
 	LOG_INF("idle %u s: closing", (unsigned)CONFIG_POWER_METER_IDLE_SLEEP_S);
 	return true;
@@ -1115,6 +1122,9 @@ static void meter_ble_cal_done(bool success, int16_t raw_offset, void *user)
 	LOG_INF("CPS offset compensation: %s (%d)", success ? "done" : "failed", raw_offset);
 }
 
+/* Called on the BT RX thread (Control Point write), which blocks on pw_lock
+ * here and in the other meter_* ops; no holder of pw_lock waits on the BT
+ * host, so no cycle (review 2026-12-09). */
 int meter_offset_request(void)
 {
 	int rc;
@@ -1179,7 +1189,8 @@ static void meter_settings_restore(void)
 	uint16_t half_mm;
 	uint8_t  loc;
 	uint32_t revs = 0u;
-	uint32_t joules = 0u;
+	uint64_t joules = 0u;
+	uint32_t joules32;
 	int      err;
 
 	err = settings_subsys_init();
@@ -1199,7 +1210,15 @@ static void meter_settings_restore(void)
 		sensor_location = loc; /* meter_ble_start() checks it */
 	}
 	(void)radiant_sensor_settings_get(KEY_REVS, &revs, sizeof(revs));
-	(void)radiant_sensor_settings_get(KEY_ENERGY, &joules, sizeof(joules));
+	/* UINT64 joules; a 4-byte value is the UINT32 an earlier image wrote,
+	 * taken as is (the next update rewrites it as 8). */
+	err = radiant_sensor_settings_get(KEY_ENERGY, &joules, sizeof(joules));
+	if (err == (int)sizeof(joules32)) {
+		memcpy(&joules32, &joules, sizeof(joules32));
+		joules = joules32;
+	} else if (err != (int)sizeof(joules)) {
+		joules = 0u;
+	}
 	k_mutex_lock(&pw_lock, K_FOREVER);
 	radiant_sensor_power_restore(&sp, revs, joules);
 	k_mutex_unlock(&pw_lock);
@@ -1215,7 +1234,7 @@ static void ble_work_fn(struct k_work *w)
 	uint64_t now = node_clock_now();
 	bool     subscribed = meter_ble_subscribed();
 	uint32_t revs;
-	uint32_t joules;
+	uint64_t joules;
 	bool     due;
 
 	ARG_UNUSED(w);

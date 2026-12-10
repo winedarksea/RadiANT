@@ -32,7 +32,8 @@
  *     torque (CRANK mode), and accumulated energy in kJ.
  *
  * LIFETIME COUNTERS. Crank revolutions (UINT32; CPS carries the low 16 bits)
- * and energy (UINT32 joules; CPS carries kJ, modulo 65536) count from the
+ * and energy (UINT64 joules, so only the CPS kJ field wraps, modulo 65536
+ * kJ; the accumulator under it counts one boot in UINT32 J) count from the
  * values radiant_sensor_power_restore() gives at boot - the application
  * persists radiant_sensor_power_lifetime() with radiant_sensor_settings_update()
  * (a running value: written on a disconnect, never per revolution).
@@ -54,12 +55,17 @@
  * One calibration at a time: a request from either radio while another is in
  * flight is refused (ANT+: a failure response 0xAF; BLE: -EBUSY, which the
  * Control Point answers Operation Failed). The driver reports with
- * radiant_sensor_power_cal_result(), from inside the hook or later, and the
+ * radiant_sensor_power_cal_result(), from inside the hook or later, passing
+ * the token the hook was given: a result carrying any other token (a
+ * calibration already timed out or cancelled, whose slot a newer request from
+ * the other radio may hold) is dropped, never routed to the newer one. The
  * result goes back to whichever radio asked: page 0x01 0xAC/0xAF with the
  * offset through the power master, or the BLE callback (the CPS glue's
  * radiant_ble_cps_offset_done(): Success with the SINT16 offset, or
  * Operation Failed). A driver that never answers is failed after
- * `cal_timeout_ms` by radiant_sensor_power_tick(). An ANT+ auto zero
+ * `cal_timeout_ms` by radiant_sensor_power_tick(); an application that stops
+ * ticking (a sleep) fails it first with radiant_sensor_power_cal_cancel(), so
+ * the slot is not held while nothing can time it out. An ANT+ auto zero
  * configuration request (0xAB) is refused: auto zero is not supported.
  *
  * TIME is the device clock in counts of 1/32768 s (RADIANT_PROFILE_ENERGY_HZ),
@@ -108,10 +114,11 @@ enum radiant_sensor_power_origin {
 
 /* The driver's calibration hook. zero_offset(): start a zero offset
  * calibration; return 0 when started (the result follows with
- * radiant_sensor_power_cal_result(), which it may call before returning), or
- * a negative errno when it cannot (the request fails). NULL: not supported. */
+ * radiant_sensor_power_cal_result(..., token, ...), which it may call before
+ * returning), or a negative errno when it cannot (the request fails). The
+ * token names this request; hand it back unchanged. NULL: not supported. */
 struct radiant_sensor_power_driver {
-	int (*zero_offset)(void *user);
+	int (*zero_offset)(void *user, uint32_t token);
 	void *user;
 };
 
@@ -173,7 +180,7 @@ struct radiant_sensor_power {
 	uint32_t crank_revs;
 	uint16_t crank_time_1024;
 	bool have_crank_event;
-	uint32_t energy_base_j;   /* lifetime joules before this boot */
+	uint64_t energy_base_j;   /* lifetime joules before this boot */
 
 	/* Pedal balance (radiant_sensor_power_set_balance()). */
 	bool balance_valid;
@@ -187,6 +194,7 @@ struct radiant_sensor_power {
 	/* The calibration seam. */
 	enum radiant_sensor_power_origin cal_origin;
 	uint64_t cal_deadline;
+	uint32_t cal_token;       /* the request in flight's token; never 0 */
 	int16_t last_offset;
 	uint32_t cals;            /* calibrations completed (diagnostic) */
 };
@@ -251,9 +259,9 @@ bool radiant_sensor_power_ble_step(struct radiant_sensor_power *p, uint64_t now,
 
 /* Lifetime counters, to persist, and to restore at boot (before reports). */
 void radiant_sensor_power_lifetime(const struct radiant_sensor_power *p, uint32_t *crank_revs,
-				   uint32_t *energy_j);
+				   uint64_t *energy_j);
 void radiant_sensor_power_restore(struct radiant_sensor_power *p, uint32_t crank_revs,
-				  uint32_t energy_j);
+				  uint64_t energy_j);
 
 /*
  * An ANT+ page 0x01 request (the acknowledged data body). Returns 0 when a
@@ -275,10 +283,17 @@ int radiant_sensor_power_ant_cal(struct radiant_sensor_power *p, const uint8_t *
  */
 int radiant_sensor_power_ble_cal(struct radiant_sensor_power *p, uint64_t now);
 
-/* The driver's result. Routes it to the origin and returns that origin, or
- * RADIANT_SENSOR_POWER_CAL_NONE (nothing in flight: ignored). */
+/* The driver's result for the request `token` names. Routes it to the
+ * origin and returns that origin, or RADIANT_SENSOR_POWER_CAL_NONE (nothing in
+ * flight, or a stale token - a request already failed: dropped). */
 enum radiant_sensor_power_origin radiant_sensor_power_cal_result(struct radiant_sensor_power *p,
-								 bool success, int16_t offset);
+								 uint32_t token, bool success,
+								 int16_t offset);
+
+/* Fail the calibration in flight now, to its origin (as the timeout does);
+ * its token goes stale. For an application about to stop calling
+ * radiant_sensor_power_tick() (a sleep). Returns the origin failed, or NONE. */
+enum radiant_sensor_power_origin radiant_sensor_power_cal_cancel(struct radiant_sensor_power *p);
 
 /* Whether a calibration is in flight. */
 bool radiant_sensor_power_cal_busy(const struct radiant_sensor_power *p);

@@ -257,7 +257,7 @@ bool radiant_sensor_power_tick(struct radiant_sensor_power *p, uint64_t now)
 	bool went = false;
 
 	if (p->cal_origin != RADIANT_SENSOR_POWER_CAL_NONE && reached(now, p->cal_deadline)) {
-		(void)radiant_sensor_power_cal_result(p, false, 0);
+		(void)radiant_sensor_power_cal_cancel(p);
 	}
 	if (p->armed && reached(now, p->deadline)) {
 		p->armed = false;
@@ -289,7 +289,7 @@ void radiant_sensor_power_meas(const struct radiant_sensor_power *p, uint64_t no
 {
 	uint16_t w = radiant_sensor_power_watts(p, now);
 	uint32_t revs;
-	uint32_t joules;
+	uint64_t joules;
 
 	memset(m, 0, sizeof(*m));
 	m->power_w = (w > RADIANT_SENSOR_POWER_BLE_MAX_W) ? RADIANT_SENSOR_POWER_BLE_MAX_W
@@ -342,7 +342,7 @@ bool radiant_sensor_power_ble_step(struct radiant_sensor_power *p, uint64_t now,
 }
 
 void radiant_sensor_power_lifetime(const struct radiant_sensor_power *p, uint32_t *crank_revs,
-				   uint32_t *energy_j)
+				   uint64_t *energy_j)
 {
 	if (crank_revs != NULL) {
 		*crank_revs = p->crank_revs;
@@ -353,11 +353,13 @@ void radiant_sensor_power_lifetime(const struct radiant_sensor_power *p, uint32_
 }
 
 void radiant_sensor_power_restore(struct radiant_sensor_power *p, uint32_t crank_revs,
-				  uint32_t energy_j)
+				  uint64_t energy_j)
 {
+	uint32_t boot = radiant_profile_energy_joules(p->cfg.energy);
+
 	p->crank_revs = crank_revs;
 	/* The accumulator counts this boot; the base is what came before. */
-	p->energy_base_j = energy_j - radiant_profile_energy_joules(p->cfg.energy);
+	p->energy_base_j = energy_j >= boot ? energy_j - boot : 0u;
 }
 
 /* ── The calibration seam ───────────────────────────────────────────────── */
@@ -372,15 +374,21 @@ bool radiant_sensor_power_cal_busy(const struct radiant_sensor_power *p)
 static int cal_start(struct radiant_sensor_power *p, enum radiant_sensor_power_origin origin,
 		     uint64_t now)
 {
+	uint32_t token;
 	int rc;
 
 	if (p->cfg.driver.zero_offset == NULL) {
 		return -ENOTSUP;
 	}
+	p->cal_token++;
+	if (p->cal_token == 0u) {
+		p->cal_token = 1u;
+	}
+	token = p->cal_token;
 	p->cal_origin = origin;
 	p->cal_deadline = now + p->cal_ticks;
-	rc = p->cfg.driver.zero_offset(p->cfg.driver.user);
-	if (rc != 0 && p->cal_origin == origin) {
+	rc = p->cfg.driver.zero_offset(p->cfg.driver.user, token);
+	if (rc != 0 && p->cal_origin == origin && p->cal_token == token) {
 		p->cal_origin = RADIANT_SENSOR_POWER_CAL_NONE;
 		return rc;
 	}
@@ -432,8 +440,8 @@ int radiant_sensor_power_ble_cal(struct radiant_sensor_power *p, uint64_t now)
 	return cal_start(p, RADIANT_SENSOR_POWER_CAL_BLE, now);
 }
 
-enum radiant_sensor_power_origin radiant_sensor_power_cal_result(struct radiant_sensor_power *p,
-								 bool success, int16_t offset)
+static enum radiant_sensor_power_origin cal_finish(struct radiant_sensor_power *p, bool success,
+						    int16_t offset)
 {
 	enum radiant_sensor_power_origin origin = p->cal_origin;
 
@@ -453,4 +461,21 @@ enum radiant_sensor_power_origin radiant_sensor_power_cal_result(struct radiant_
 		p->cfg.ble_cal_done(success, offset, p->cfg.ble_user);
 	}
 	return origin;
+}
+
+enum radiant_sensor_power_origin radiant_sensor_power_cal_result(struct radiant_sensor_power *p,
+								 uint32_t token, bool success,
+								 int16_t offset)
+{
+	/* A stale token: that request was already failed (timeout, cancel), and
+	 * the slot may now be another radio's - never hand it this result. */
+	if (p->cal_origin == RADIANT_SENSOR_POWER_CAL_NONE || token != p->cal_token) {
+		return RADIANT_SENSOR_POWER_CAL_NONE;
+	}
+	return cal_finish(p, success, offset);
+}
+
+enum radiant_sensor_power_origin radiant_sensor_power_cal_cancel(struct radiant_sensor_power *p)
+{
+	return cal_finish(p, false, 0);
 }

@@ -26,19 +26,21 @@ static int zero_calls;
 static int zero_rc;
 static bool zero_sync;      /* answer from inside the hook */
 static int16_t zero_offset_val;
+static uint32_t zero_token; /* the token the hook was last given */
 static int ble_calls;
 static bool ble_success;
 static int16_t ble_offset;
 
-static int fake_zero(void *user)
+static int fake_zero(void *user, uint32_t token)
 {
 	ARG_UNUSED(user);
 	zero_calls++;
+	zero_token = token;
 	if (zero_rc != 0) {
 		return zero_rc;
 	}
 	if (zero_sync) {
-		(void)radiant_sensor_power_cal_result(&sp, true, zero_offset_val);
+		(void)radiant_sensor_power_cal_result(&sp, token, true, zero_offset_val);
 	}
 	return 0;
 }
@@ -83,6 +85,7 @@ static void setup_mode(enum radiant_sensor_power_mode mode)
 	zero_rc = 0;
 	zero_sync = false;
 	zero_offset_val = 0;
+	zero_token = 0;
 	ble_calls = 0;
 	ble_success = false;
 	ble_offset = 0;
@@ -305,7 +308,7 @@ ZTEST(sensor_power, test_counter_rollover_and_lifetime)
 {
 	struct radiant_ble_cps_meas m;
 	uint32_t revs;
-	uint32_t joules;
+	uint64_t joules;
 
 	setup_mode(RADIANT_SENSOR_POWER_CRANK);
 	radiant_sensor_power_restore(&sp, 0xFFFFu, 65535999u);
@@ -327,7 +330,7 @@ ZTEST(sensor_power, test_counter_rollover_and_lifetime)
 
 ZTEST(sensor_power, test_restore_after_riding)
 {
-	uint32_t joules;
+	uint64_t joules;
 
 	setup_mode(RADIANT_SENSOR_POWER_PERIODIC);
 	zassert_ok(upd(MS(1000), (uint32_t)MS(1000), 400u, 90u));
@@ -406,11 +409,11 @@ ZTEST(sensor_power, test_cal_from_ant_returns_to_ant)
 	zassert_equal(radiant_sensor_power_ble_cal(&sp, 0u), -EBUSY, "one at a time");
 	zassert_equal(zero_calls, 1);
 
-	zassert_equal(radiant_sensor_power_cal_result(&sp, true, -7), RADIANT_SENSOR_POWER_CAL_ANT);
+	zassert_equal(radiant_sensor_power_cal_result(&sp, zero_token, true, -7), RADIANT_SENSOR_POWER_CAL_ANT);
 	expect_ant_response(true, -7);
 	zassert_equal(ble_calls, 0, "the BLE side never hears of it");
 	zassert_false(radiant_sensor_power_cal_busy(&sp));
-	zassert_equal(radiant_sensor_power_cal_result(&sp, true, 1), RADIANT_SENSOR_POWER_CAL_NONE);
+	zassert_equal(radiant_sensor_power_cal_result(&sp, zero_token, true, 1), RADIANT_SENSOR_POWER_CAL_NONE);
 }
 
 ZTEST(sensor_power, test_cal_from_ble_returns_to_ble)
@@ -423,7 +426,7 @@ ZTEST(sensor_power, test_cal_from_ble_returns_to_ble)
 	expect_ant_response(false, 0);
 	zassert_equal(zero_calls, 1);
 
-	zassert_equal(radiant_sensor_power_cal_result(&sp, true, 321),
+	zassert_equal(radiant_sensor_power_cal_result(&sp, zero_token, true, 321),
 		      RADIANT_SENSOR_POWER_CAL_BLE);
 	zassert_equal(ble_calls, 1);
 	zassert_true(ble_success);
@@ -477,8 +480,71 @@ ZTEST(sensor_power, test_cal_timeout_fails_to_origin)
 	zassert_false(ble_success);
 	zassert_false(radiant_sensor_power_cal_busy(&sp));
 	/* A late driver answer is ignored. */
-	zassert_equal(radiant_sensor_power_cal_result(&sp, true, 5), RADIANT_SENSOR_POWER_CAL_NONE);
+	zassert_equal(radiant_sensor_power_cal_result(&sp, zero_token, true, 5), RADIANT_SENSOR_POWER_CAL_NONE);
 	zassert_equal(ble_calls, 1);
+}
+
+ZTEST(sensor_power, test_cal_late_result_not_routed_to_newer_request)
+{
+	uint32_t ant_token;
+
+	setup_mode(RADIANT_SENSOR_POWER_PERIODIC);
+	/* ANT+ starts one; the driver goes quiet; the timeout fails it to ANT+. */
+	zassert_ok(radiant_sensor_power_ant_cal(&sp, manual_zero, 0u));
+	ant_token = zero_token;
+	(void)radiant_sensor_power_tick(&sp, MS(10000));
+	expect_ant_response(false, 0);
+	zassert_false(radiant_sensor_power_cal_busy(&sp));
+
+	/* BLE starts a new one; then the ANT+ request's answer arrives late. */
+	zassert_ok(radiant_sensor_power_ble_cal(&sp, MS(10001)));
+	zassert_not_equal(zero_token, ant_token, "each request has its own token");
+	zassert_equal(radiant_sensor_power_cal_result(&sp, ant_token, true, 99),
+		      RADIANT_SENSOR_POWER_CAL_NONE, "a stale token is dropped");
+	zassert_equal(ble_calls, 0, "BLE never hears the ANT+ request's result");
+	zassert_true(radiant_sensor_power_cal_busy(&sp), "the BLE request still waits");
+	zassert_equal(sp.last_offset, 0);
+
+	/* Its own answer still lands. */
+	zassert_equal(radiant_sensor_power_cal_result(&sp, zero_token, true, 12),
+		      RADIANT_SENSOR_POWER_CAL_BLE);
+	zassert_equal(ble_calls, 1);
+	zassert_true(ble_success);
+	zassert_equal(ble_offset, 12);
+}
+
+ZTEST(sensor_power, test_cal_cancel_fails_to_origin)
+{
+	uint32_t t;
+
+	setup_mode(RADIANT_SENSOR_POWER_PERIODIC);
+	zassert_equal(radiant_sensor_power_cal_cancel(&sp), RADIANT_SENSOR_POWER_CAL_NONE);
+	zassert_ok(radiant_sensor_power_ble_cal(&sp, 0u));
+	t = zero_token;
+	zassert_equal(radiant_sensor_power_cal_cancel(&sp), RADIANT_SENSOR_POWER_CAL_BLE);
+	zassert_equal(ble_calls, 1);
+	zassert_false(ble_success, "cancelled = failed, to the radio that asked");
+	zassert_false(radiant_sensor_power_cal_busy(&sp), "the slot is free again");
+	zassert_equal(radiant_sensor_power_cal_result(&sp, t, true, 3),
+		      RADIANT_SENSOR_POWER_CAL_NONE, "the cancelled token is stale");
+	zassert_ok(radiant_sensor_power_ant_cal(&sp, manual_zero, 0u));
+	zassert_true(radiant_sensor_power_cal_busy(&sp));
+}
+
+ZTEST(sensor_power, test_lifetime_energy_past_4gj)
+{
+	struct radiant_ble_cps_meas m;
+	uint64_t joules;
+	uint64_t base = 0xFFFFFF00ull; /* 256 J short of 2^32 */
+
+	setup_mode(RADIANT_SENSOR_POWER_PERIODIC);
+	radiant_sensor_power_restore(&sp, 0u, base);
+	zassert_ok(upd(MS(1000), (uint32_t)MS(1000), 400u, 90u));
+	radiant_sensor_power_lifetime(&sp, NULL, &joules);
+	zassert_equal(joules, base + 400u, "no wrap at 2^32 J");
+	radiant_sensor_power_meas(&sp, MS(1000), &m);
+	zassert_equal(m.energy_kj, (uint16_t)((base + 400u) / 1000u),
+		      "only the kJ field wraps, modulo 65536 kJ");
 }
 
 ZTEST(sensor_power, test_cal_without_hook)
