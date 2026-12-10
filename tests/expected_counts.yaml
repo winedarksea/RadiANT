@@ -477,7 +477,8 @@ min_scenarios: 53
 # 2026-12-09 (bluefin bl1d): 18207 - review round 1 (+6 radiant.sensor, +2 radiant.ble) and master's
 # test_event.c case in each of the ten radiant.unit scenarios.
 # 2026-12-09 (bluefin bl1m, master da13db29 = wip/ble-1 + wip/net8): 19969 observed, all passed.
-min_testcases: 19969
+# 2026-12-09 (wip/ble-3): 19988, +19 radiant.sensor (speed/cadence).
+min_testcases: 19988
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1134,7 +1135,9 @@ min_cases.radiant.unit.provenance_ble: 1725
 # moved from hrm_ble.publish), radiant_sensor_hr (20: 18 moved, plus the sequence-jump and wrap cases),
 # radiant_battery mapping (12) and the persisted settings core (11).
 # 2026-12-09 (bluefin bl1d, wip/ble-1 review 1): 55, +3 battery (identifier nibbles, operating time, read errors) and +3 settings (backoff, one-at-a-time pass, stale-key eviction).
-min_cases.radiant.sensor: 55
+# 2026-12-09 (bluefin bl3b, wip/ble-3): 74, +19 speed/cadence: the BSC master over the page scheduler (7), the CSCS
+# encoder and the SC Control Point in its CSCS dialect (5), radiant_sensor_csc (7).
+min_cases.radiant.sensor: 74
 
 min_cases.radiant.unit.provenance_ble: 1702
 # radiant.unit.multi_addr (2026-12-09, bluefin c2): every radiant.unit case
