@@ -414,6 +414,23 @@ config RADIANT_BLE_CSCS_MULTI_LOCATION
 	  Request Supported Sensor Locations. The supported list is given to
 	  radiant_ble_cscs_register() (at least two locations).
 
+config RADIANT_BLE_CSCS_PERSIST_S
+	int "CSCS: write the running wheel count at most every N seconds (0 = on disconnect only)"
+	depends on RADIANT_BLE_CSCS && RADIANT_SENSOR_SETTINGS
+	range 0 86400
+	default 600
+	help
+	  The lifetime wheel count is a running value: held in RAM and
+	  written on a Bluetooth disconnect. Without a periodic write too, a
+	  power cut mid-ride restores the count from the last disconnect and
+	  a collector sees it go backwards. With N > 0 the count recorded
+	  through radiant_ble_cscs_record_wheel() (radiant_ble_cscs_notify()
+	  calls it) is also written at most every N seconds while it changes
+	  - one small settings record per 10 minutes by default, negligible
+	  wear. A power cut still loses up to N seconds (plus the settings
+	  helper's RADIANT_SENSOR_SETTINGS_FLUSH_MIN_S deferral) of
+	  revolutions.
+
 module = RADIANT_BLE
 module-str = radiant BLE layer
 source "subsys/logging/Kconfig.template.log_config"

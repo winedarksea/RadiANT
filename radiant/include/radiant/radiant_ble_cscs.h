@@ -102,6 +102,23 @@ struct radiant_ble_cscs_sensor {
  */
 int radiant_ble_cscs_register(const struct radiant_ble_cscs_sensor *s);
 
+/*
+ * Record the lifetime wheel count as a running value (with
+ * CONFIG_RADIANT_SENSOR_SETTINGS; a no-op without): written on a disconnect
+ * and, with CONFIG_RADIANT_BLE_CSCS_PERSIST_S > 0, at most every that many
+ * seconds while it changes. radiant_ble_cscs_notify() calls it; call it from
+ * the tick as well (radiant_sensor_csc_wheel_total()) so a ride with no BLE
+ * collector is recorded too.
+ *
+ * THE RESIDUAL WINDOW: after a power cut the restored count lags by the
+ * revolutions since the last write - up to PERSIST_S (+ FLUSH_MIN_S) of
+ * riding - so a collector that keeps its own baseline across the power cut
+ * sees the count go backwards once. A disconnect (the usual case: the sensor
+ * is gone from the collector's view) writes the exact count.
+ * System workqueue (the publisher's context).
+ */
+void radiant_ble_cscs_record_wheel(uint32_t wheel_revs);
+
 /* The current Sensor Location. */
 uint8_t radiant_ble_cscs_location(void);
 
@@ -112,8 +129,12 @@ bool radiant_ble_cscs_subscribed(void);
  * Notify `m` to every subscribed connection; parts the build does not
  * support are dropped. Returns how many connections accepted it, or a
  * negative errno when none did and the encode failed. With
- * CONFIG_RADIANT_SENSOR_SETTINGS the wheel count is recorded as a running
- * value (written on a disconnect, rate-limited). Thread context only.
+ * CONFIG_RADIANT_SENSOR_SETTINGS the wheel count is recorded
+ * (radiant_ble_cscs_record_wheel()). Thread context only.
+ *
+ * One Control Point procedure is in flight at a time across ALL connections
+ * (from the accepted write until its indication is confirmed): a second
+ * collector writing meanwhile gets ATT 0x80 Procedure Already In Progress.
  */
 int radiant_ble_cscs_notify(const struct radiant_ble_cscs_meas *m);
 

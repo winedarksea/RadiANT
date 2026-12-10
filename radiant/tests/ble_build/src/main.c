@@ -1,10 +1,14 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
  * A dual ANT+/BLE speed and cadence sensor's wiring, compiled and never run
- * (radiant.ble_build.cscs is build-only). One context - the system workqueue
- * - drives the publisher, the ANT+ master and the CSCS notifications, as
+ * (radiant.ble_build.cscs is build-only). The system workqueue drives the
+ * publisher, the ANT+ master's setters and the CSCS notifications, as
  * <radiant/radiant_sensor_csc.h> requires; the SC Control Point's Set
- * Cumulative Value callback runs there too.
+ * Cumulative Value callback runs there too. A driver reporting from an ISR
+ * hops to the workqueue before calling csc_wheel_event()/csc_crank_event().
+ * The ANT+ transmit slot (csc_ant_slot(), on the preemptible radiant event
+ * thread) locks the scheduler around next(), so neither tears the other's
+ * time/revs pair (<radiant/radiant_profile_bsc_tx.h>, THREADING).
  *
  * Not shown: the ANT+ channel (radiant_ant_* with the master's period from
  * radiant_profile_bsc_tx_period()), advertising (radiant_ble_adv_payload with
@@ -60,11 +64,16 @@ void csc_crank_event(uint16_t revs, uint16_t t_1024)
 	radiant_profile_bsc_tx_set_crank(&bsc, &ev);
 }
 
-/* The ANT+ transmit slot's body (from the channel's completion callback in a
- * real node). */
+/* The ANT+ transmit slot's body, on the radiant event thread. Locked against
+ * the setters on the workqueue, as apps/treadmill locks its FE-C next(). */
 enum radiant_profile_slot_kind csc_ant_slot(uint8_t *body)
 {
-	return radiant_profile_bsc_tx_next(&bsc, body);
+	enum radiant_profile_slot_kind kind;
+
+	k_sched_lock();
+	kind = radiant_profile_bsc_tx_next(&bsc, body);
+	k_sched_unlock();
+	return kind;
 }
 
 static void tick_fn(struct k_work *w)
@@ -72,6 +81,9 @@ static void tick_fn(struct k_work *w)
 	struct radiant_ble_cscs_meas m;
 
 	ARG_UNUSED(w);
+	/* Recorded with or without a BLE collector: a power cut mid-ride loses
+	 * at most CONFIG_RADIANT_BLE_CSCS_PERSIST_S of revolutions. */
+	radiant_ble_cscs_record_wheel(radiant_sensor_csc_wheel_total(&csc));
 	if (radiant_sensor_csc_ble_step(&csc, k_uptime_get_32(), radiant_ble_cscs_subscribed(),
 					&m)) {
 		(void)radiant_ble_cscs_notify(&m);

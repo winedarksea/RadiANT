@@ -31,9 +31,13 @@
  *     derives zero itself. A driver that stops reporting leaves both radios
  *     repeating the last event, which reads the same way.
  *
- * ONE CONTEXT. Every function is called from one context (with
- * CONFIG_RADIANT_BLE_CSCS, the system workqueue: its Set Cumulative Value
- * callback runs there); nothing is locked.
+ * ONE CONTEXT. Every function is called from one context: the system
+ * workqueue (with CONFIG_RADIANT_BLE_CSCS its Set Cumulative Value callback
+ * runs there); nothing is locked. A driver that reports from an ISR or
+ * another thread hops to the workqueue first (a k_work item, or a message
+ * queue the workqueue drains) - never call these from the ISR. The ANT+
+ * master's next() on the event thread is locked against the setters as
+ * radiant_profile_bsc_tx.h describes.
  */
 
 #ifndef RADIANT_SENSOR_CSC_H_
