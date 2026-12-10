@@ -1639,11 +1639,16 @@ static void preempt_holding(void)
 {
 	if (s.obj.live && s.obj.first_pass == 0u) {
 		xfer_wipe(&s.obj);
-#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
-		/* The descriptor and its segments go together (12.3.16). */
-		radiant_sec_prov_lobj_drop();
-#endif
 	}
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+	/* The descriptor and its segments go together (12.3.16). The store can
+	 * outlive its descriptor's hold (its own hold runs from the last
+	 * burst), so it is dropped here even when the descriptor already
+	 * expired; only a descriptor still in its first pass keeps it. */
+	if (!(s.obj.live && s.obj.first_pass != 0u)) {
+		radiant_sec_prov_lobj_drop();
+	}
+#endif
 }
 
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)

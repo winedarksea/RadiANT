@@ -3087,8 +3087,8 @@ display capability bit 7 request weight-only operation.
 **Reserved now, built behind `CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ`
 (default n), and used only for an object over 190 bytes. No suite 1 object
 is one, so a suite 1 device and verifier never use this subsection.** It
-exists so a suite whose signatures run to kilobytes (a post-quantum
-candidate, 2.4 to 17 KB) can be carried without changing anything above.
+exists so a suite whose signatures run to kilobytes (up to 16 KB) can be
+carried without changing anything above.
 
 - **Segments.** An object of length `L` (`u16`, at most 16 384) is split
   into `n = ceil(L / 256)` segments of 256 bytes, the last one shorter.

@@ -48,7 +48,7 @@ extern "C" {
  * signature's size and the signed labels (12.1.2: byte 31 of every label is
  * the suite id, 0 for suite 1). Suite 1 is P-256 and is the only production
  * suite. 0xF0..0xFE are experimental: production verifiers reject them and
- * only test images (CONFIG_RADIANT_SEC_PROVENANCE_TEST_SUITE_*) carry one.
+ * only test images would carry one (none is built yet, ADR 0030).
  * Sessions (ECDH, HKDF, SHA-256, peer_check) are not suite-dependent.
  */
 #define RADIANT_SEC_PROV_SUITE_DEFAULT   0x00u /* selector: the device's own */

@@ -71,16 +71,16 @@ static uint16_t seg_len(uint8_t i)
 
 static int8_t lowest(uint64_t m)
 {
-	for (uint8_t i = 0u; i < 64u; i++) {
-		if ((m & (UINT64_C(1) << i)) != 0u) {
-			return (int8_t)i;
-		}
-	}
-	return -1;
+	return (m == 0u) ? -1 : (int8_t)__builtin_ctzll(m);
 }
 
 void radiant_sec_prov_lobj_drop(void)
 {
+	/* An idle store is already wiped (zeroed BSS, or the last drop): skip
+	 * the 16 KB wipe on every accepted request. */
+	if (!lo.live) {
+		return;
+	}
 	radiant_sec_wipe(&lo, sizeof(lo));
 }
 
