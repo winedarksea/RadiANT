@@ -195,19 +195,34 @@ BT_GATT_SERVICE_DEFINE(radiant_rscs_svc,
  * (4-5), Location decl/value (6-7), Control Point declaration (8). */
 #define CP_ATTR (&radiant_rscs_svc.attrs[8])
 
+/* The confirmation, or its failure (timeout, disconnect). The procedure's
+ * effect (a Set Cumulative Value already applied and persisted) stands
+ * either way, as with NCS's bt_rscs: only the response was lost, so say so. */
+static void ind_done(struct bt_conn *conn, struct bt_gatt_indicate_params *params, uint8_t err)
+{
+	ARG_UNUSED(conn);
+	ARG_UNUSED(params);
+	if (err != 0u) {
+		LOG_WRN("RSCS Control Point indication not confirmed: ATT 0x%02x", err);
+	}
+}
+
 static void indicate(struct bt_conn *conn, size_t n)
 {
 	int err;
 
 	ind_params.attr = CP_ATTR;
-	ind_params.func = NULL;
+	ind_params.func = ind_done;
 	ind_params.destroy = ind_destroy;
 	ind_params.data = ind_buf;
 	ind_params.len = (uint16_t)n;
 	err = bt_gatt_indicate(conn, &ind_params);
 	if (err != 0) {
 		atomic_clear(&indicating);
-		LOG_WRN("RSCS Control Point indication: %d", err);
+		/* The write itself already succeeded (its effect stands, as with
+		 * NCS's bt_rscs); the client just never hears the result. */
+		LOG_WRN("RSCS Control Point indication not sent (%d): the procedure "
+			"ran, its response is lost", err);
 	}
 }
 
