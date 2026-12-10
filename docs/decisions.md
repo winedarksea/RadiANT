@@ -50,7 +50,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | [0026](#adr-0026) | Device provenance: the decision gate | Accepted | Where provenance pages ride (`0x0B`, FE-C slot 3) and the rule that provisional values never touch a wire field or frozen vector |
 | [0027](#adr-0027) | Hobby Matter release uses the test DAC and default passcode | Accepted | Deliberate, visible, refused by the release check unless the row opts in |
 | [0028](#adr-0028) | Matter endpoint identity is frozen at first release | Accepted | UniqueID derivation and bridge store names and versions change only with a boot-time migration |
-| [0029](#adr-0029) | Any network key, with a RadiANT-native address | Accepted | Keys outside the permitted table get RadiANT's own published address: RadiANT-to-RadiANT only, never Garmin's function |
+| [0029](#adr-0029) | Any network key, with a RadiANT-native address | Accepted, amended 2026-12-09 | Published keys (ANT+, public, ANT-FS) map to their real addresses; unkeyed networks are the public network; every other key gets RadiANT's own published address, never Garmin's function |
 | [0030](#adr-0030) | Provenance crypto suites and large-object carriage | Accepted | P-256 stays the only production suite; a one-byte suite id and a large-object carriage let another scheme be added beside it, and PQ candidates are tested off the production path |
 
 ---
@@ -163,8 +163,8 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     files under `radiant/src` (recursive) lack the statement; 48 of them never
     use the word "provenance" anywhere in the file.
   - Network keys: see [ADR 0029](#adr-0029). The known-key table holds only
-    permitted sources (the ANT+ key); Garmin's key-to-address function is
-    never fitted from samples.
+    published keys (ANT+, public, ANT-FS); Garmin's key-to-address function
+    is never fitted from samples.
 - **Evidence:** none beyond this record; the policy is enforced by how work is
   handed out. Related: [third-party.md](third-party.md).
 
@@ -1363,6 +1363,38 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 - **Evidence:** unit tests in `radiant/tests/api` (vectors, the reserved rule,
   Zwift's three keys with one re-init, re-key, RF declaration). On-air
   RadiANT-to-RadiANT and Garmin non-interop: pending the bench sitting.
+- **Amendment 2026-12-09 (owner ruling): published keys.**
+  - Measuring the on-air address of a key Garmin **publishes** (its public
+    network-keys page) from owned hardware is permitted. It is one measurement
+    per published key, not a fit: fitting Garmin's function from samples, and
+    measuring unpublished keys, stay forbidden.
+  - The known-key table now holds three published keys: ANT+ → `A6 C5`, the
+    public network key `E8 E4 21 3B 55 7A 67 C1` → `5B 25`, and ANT-FS
+    `A8 A4 23 B9 F5 5E 63 C1` → `3B A3`. Method and runs are in
+    [ant-radio-link.md](ant-radio-link.md#known-keys-measured-2026-12-09).
+    The Garmin developer key is not in the table: the USB-m given it stays on
+    the public network, so its address is unknown.
+  - The all-zero key maps to `5B 25`. ANT does not accept it (Garmin's page
+    calls it invalid), and a USB-m given it stays on the public network.
+    Zwift writes it on network 2, so that scan is the public network, as on a
+    real stick.
+  - A network with no key installed is on the public network (`5B 25`), as
+    Rev 5.1 sec 5.2.5 and 9.5.2.7 describe. It still counts as unkeyed for
+    the sweep: the sweep never prefers it over a keyed network, and once any
+    key is installed an unkeyed channel is offered what the sweep hears, as
+    before. With no key anywhere the sweep is on the public network and an
+    unkeyed channel declares its RF.
+  - The native function's reserved set now also excludes `5B 25`, `3B A3`
+    and their Hamming-distance-3 neighbours. This landed before any release
+    carried the native function, and no frozen vector moved.
+  - A/B work against `libant.a` may use any of the three known keys.
+  - Evidence: unit tests (`test_the_published_keys_map_to_their_measured_addresses`,
+    `test_an_unkeyed_slave_searches_the_public_network_on_its_own_rf`, the
+    reserved rule), full CI twister list green (20,187 cases, 58 scenarios).
+    On air, Pro Micro (nRF core backend) against the Garmin USB-m at RF 66,
+    both directions: public, ANT-FS, all-zero and unkeyed network 0 all
+    interoperate (28–43 broadcasts of ~40–48 sent, first at ~0.25 s, the same
+    as a same-window ANT+ control); a private key still hears 0 both ways.
 
 <a id="adr-0030"></a>
 ## ADR 0030 — Provenance crypto suites and large-object carriage
@@ -1382,11 +1414,13 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     confidence in ML-DSA-44 is limited (published theoretical attack work),
     so any choice today would be speculative.
   - **Threat and scope.** A quantum computer that runs Shor's algorithm
-    recovers a P-256 private key from its public key, one key at a time;
-    that forges statements for that device or batch, not for the scheme.
-    Agility is forward-only: a later suite protects races signed under it,
-    and races already signed under P-256 stay as strong as P-256 is when
-    they are checked. Re-signing old races is out of scope.
+    recovers a P-256 private key from its public key, one key at a time.
+    Every key is public, so the target is a root (a whole manufacturer),
+    not one device: migration goes roots and batches first, device keys
+    last. The concern is forward-only: live races must verify correctly
+    after P-256 falls. Forgeries for races finished before a break do not
+    matter, so archival signatures and re-signing history are out of
+    scope.
   - **One suite byte, algorithm-neutral.** Certificate byte 0 (it was
     "version", always `0x01`) names the suite. `0x01` is P-256 and its
     objects are byte-identical to before. `0x02`–`0xEF` are reserved for
