@@ -24,6 +24,7 @@
           "key_id": {"type": "string", "pattern": "^[0-9a-f]{16}$", "description": "SHA-256(key)[0..7]"},
           "not_before": {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "unix seconds, inclusive"},
           "not_after": {"type": "integer", "minimum": 0, "maximum": 4294967295, "description": "unix seconds, inclusive"},
+          "alg": {"const": "p256", "description": "signature suite (security 12.1.3, ADR 0030); absent means p256, the only suite a production registry carries"},
           "rollover": {"type": "string", "pattern": "^[0-9a-f]{230}$", "description": "115-byte rollover (security 12.1.12) handing over to this root, signed by the outgoing root"},
           "note": {"type": "string"}
         }
@@ -37,6 +38,7 @@
         "additionalProperties": false,
         "properties": {
           "cert": {"type": "string", "pattern": "^[0-9a-f]{240}$", "description": "120-byte batch certificate, signed by one of this entry's roots"},
+          "alg": {"const": "p256", "description": "signature suite (security 12.1.3, ADR 0030); absent means p256"},
           "note": {"type": "string"}
         }
       }

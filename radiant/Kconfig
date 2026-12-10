@@ -2294,6 +2294,61 @@ config RADIANT_SEC_PROVENANCE_TEST_HOOKS
 	  provenance row asserts it is off and that none of its symbols is
 	  linked.
 
+config RADIANT_SEC_PROVENANCE_LARGE_OBJ
+	bool "provenance large-object carriage (ADR 0030, experimental)"
+	depends on RADIANT_SEC_PROVENANCE
+	help
+	  Section 12.3.16: an object over 190 bytes travels in segments of at
+	  most 256 bytes, announced by a descriptor on the serving channel and
+	  sent as bursts on a short-lived transfer channel, with GET_SEGMENTS
+	  (op 6) repairing lost segments. No suite 1 (P-256) object is ever
+	  over 190 bytes, so this is for experimental suites in test images
+	  only and stays out of release images (ADR 0030). With it off, op 6
+	  is an unknown op (NOT_SUPPORTED, detail 0).
+
+if RADIANT_SEC_PROVENANCE_LARGE_OBJ
+
+config RADIANT_SEC_PROVENANCE_LARGE_OBJ_MAX_BYTES
+	int "largest object the large-object store holds (bytes)"
+	default 16384
+	range 191 16384
+	help
+	  One static buffer of this size. ML-DSA-44 objects are about
+	  2.5 KB, SLH-DSA-128s about 8 KB and SLH-DSA-128f about 17 KB.
+
+config RADIANT_SEC_PROVENANCE_LARGE_OBJ_REQ_MAX
+	int "GET_SEGMENTS requests per large object (provisional)"
+	default 16
+	range 1 255
+	help
+	  Section 12.3.16. Unauthenticated, like RESEND, so capped; an exact
+	  repeat counts once.
+
+config RADIANT_SEC_PROVENANCE_LARGE_OBJ_RF
+	int "transfer channel RF channel, 2400 + n MHz (provisional)"
+	default 66
+	range 0 124
+	help
+	  Section 12.3.16: never the serving channel's (ANT+ is 57,
+	  2457 MHz). Carried in every descriptor, so a verifier reads it
+	  from the air.
+
+config RADIANT_SEC_PROVENANCE_LARGE_OBJ_PERIOD
+	int "transfer channel period (1/32768 s, provisional)"
+	default 4096
+	range 512 65535
+
+config RADIANT_SEC_PROVENANCE_LARGE_OBJ_TXTYPE_XOR
+	hex "transfer channel transmission type: the serving one XOR this (provisional)"
+	default 0x08
+	range 0x01 0xFF
+	help
+	  Section 12.3.16: the transfer channel never reuses the serving
+	  channel ID. Same device number and type; this flips a
+	  transmission-type bit. Carried in every descriptor.
+
+endif
+
 config RADIANT_SEC_PROVENANCE_HOLD_S
 	int "hold a sent object for RESEND this long after its last frame (s, provisional)"
 	default 30

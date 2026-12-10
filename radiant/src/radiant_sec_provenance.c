@@ -34,6 +34,9 @@
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
 #include <radiant/radiant_sec_prov_session.h>
 #endif
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+#include <radiant/radiant_sec_prov_lobj.h>
+#endif
 
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 
@@ -97,6 +100,56 @@ void radiant_sec_prov_label(enum radiant_sec_prov_label which,
 	memcpy(out, label_text[which], n);
 }
 
+void radiant_sec_prov_label_suite(enum radiant_sec_prov_label which, uint8_t suite,
+				  uint8_t out[RADIANT_SEC_PROV_LABEL_BYTES])
+{
+	radiant_sec_prov_label(which, out);
+	if (suite != RADIANT_SEC_PROV_SUITE_DEFAULT && suite != RADIANT_SEC_PROV_SUITE_P256 &&
+	    which != RADIANT_SEC_PROV_LABEL_KDF) {
+		out[RADIANT_SEC_PROV_LABEL_SUITE_OFF] = suite;
+	}
+}
+
+/* ── Suites (12.1.3, ADR 0030) ─────────────────────────────────────────── */
+
+/* The suite this device signs with. A production build has suite 1 only;
+ * every object length and offset below is taken from it. */
+static const struct radiant_sec_prov_suite *dev_suite(void)
+{
+	return &radiant_sec_prov_suite_p256;
+}
+
+const struct radiant_sec_prov_suite *radiant_sec_prov_device_suite(void)
+{
+	return dev_suite();
+}
+
+/* A request's suite selector (GET_CERT payload byte 0, GET_STATEMENT
+ * payload byte 0; 12.3.3): 0 asks for the device's own suite, any other
+ * value names one. NULL for a suite this device does not hold, which the
+ * request answers NOT_SUPPORTED detail 1 (what a device without selectors
+ * answered for a non-zero reserved byte). */
+static const struct radiant_sec_prov_suite *suite_for(uint8_t selector)
+{
+	const struct radiant_sec_prov_suite *su = dev_suite();
+
+	if (selector == RADIANT_SEC_PROV_SUITE_DEFAULT || selector == su->id) {
+		return su;
+	}
+	return NULL;
+}
+
+/* Every buffer below is sized for suite 1; a build whose device suite were
+ * larger would need the large-object store (ADR 0030). */
+_Static_assert(RADIANT_SEC_PROV_SIG_MAX == RADIANT_SEC_PROV_S1_SIG_BYTES &&
+	       RADIANT_SEC_PROV_PUB_MAX == RADIANT_SEC_PROV_S1_PUB_BYTES,
+	       "the page carriage's buffers hold suite 1 objects only");
+_Static_assert(RADIANT_SEC_PROV_CERT_BYTES <= RADIANT_SEC_PROV_OBJ_MAX_BYTES &&
+	       RADIANT_SEC_PROV_OBJ_PLAIN_BYTES <= RADIANT_SEC_PROV_OBJ_MAX_BYTES &&
+	       RADIANT_SEC_PROV_OBJ_OPEN_BYTES <= RADIANT_SEC_PROV_OBJ_MAX_BYTES &&
+	       RADIANT_SEC_PROV_OBJ_CLOSE_BYTES <= RADIANT_SEC_PROV_OBJ_MAX_BYTES,
+	       "the page carriage holds objects of 190 B or less");
+
 /* Op frame counts (12.3.3); 0 = not an op. */
 static uint8_t op_frames(uint8_t op)
 {
@@ -106,6 +159,10 @@ static uint8_t op_frames(uint8_t op)
 	case RADIANT_SEC_PROV_OP_RESEND:        return 1u;
 	case RADIANT_SEC_PROV_OP_OPEN_SESSION:  return 16u;
 	case RADIANT_SEC_PROV_OP_SESSION_CTL:   return 1u;
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+	/* Without large-object carriage op 6 is an unknown op (12.3.3). */
+	case RADIANT_SEC_PROV_OP_GET_SEGMENTS:  return 1u;
+#endif
 	default:                                return 0u;
 	}
 }
@@ -120,8 +177,8 @@ struct xfer {
 	uint8_t  subtype;
 	uint8_t  toggle;
 	uint8_t  nframes;
-	uint8_t  len;
 	uint8_t  open_slot;     /* 0xFF unless an opening statement */
+	uint16_t len;           /* <= RADIANT_SEC_PROV_OBJ_MAX_BYTES on pages */
 	uint32_t first_pass;    /* frames not yet sent once */
 	uint32_t pending;       /* frames to emit: first pass and RESENDs */
 	bool     emitted;
@@ -358,7 +415,7 @@ static uint32_t frames_mask(uint8_t n)
 
 /* Object bytes in frame i: four in frame 0 after the two-byte header, six
  * in every later frame (12.3.5). */
-static uint8_t frames_for(uint8_t len)
+static uint8_t frames_for(uint16_t len)
 {
 	return (uint8_t)(1u + ((uint32_t)len - 4u + 5u) / 6u);
 }
@@ -470,6 +527,9 @@ void radiant_sec_prov_reset(void)
 		slot_wipe_keys(&s.slots[i], false);
 	}
 	radiant_sec_wipe(&s, sizeof(s));
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+	radiant_sec_prov_lobj_drop();
+#endif
 	s.generation = gen + 1u;
 	radiant_sec_prov_tx_hint = 0u;
 	radiant_sec_prov_timer_hint = 0u;
@@ -486,7 +546,7 @@ int radiant_sec_prov_cert_check(const uint8_t cert[RADIANT_SEC_PROV_CERT_BYTES],
 		return RADIANT_SEC_EINVAL;
 	}
 	pub = cert + RADIANT_SEC_PROV_CERT_PUB_OFF;
-	if (cert[0] != 0x01u) {                      /* version */
+	if (cert[0] != dev_suite()->id) {            /* suite (was "version") */
 		return RADIANT_SEC_EINVAL;
 	}
 	if (cert[1] > 3u) {                          /* assurance level */
@@ -502,10 +562,11 @@ int radiant_sec_prov_cert_check(const uint8_t cert[RADIANT_SEC_PROV_CERT_BYTES],
 	    (cert[22] != 4u && (cert[15] & 0x04u) != 0u)) {
 		return RADIANT_SEC_EINVAL; /* scale class/profile is exclusive */
 	}
-	if (pub[0] != 0x02u && pub[0] != 0x03u) {
+	if (dev_suite()->id == RADIANT_SEC_PROV_SUITE_P256 &&
+	    pub[0] != 0x02u && pub[0] != 0x03u) {
 		return RADIANT_SEC_EINVAL;
 	}
-	if (memcmp(pub, dev_pub_c, RADIANT_SEC_PROV_PUB_C_BYTES) != 0) {
+	if (memcmp(pub, dev_pub_c, dev_suite()->pub_bytes) != 0) {
 		return RADIANT_SEC_EBADMAC;
 	}
 	return RADIANT_SEC_OK;
@@ -543,7 +604,7 @@ enum radiant_sec_prov_state radiant_sec_prov_boot(const uint8_t *cert,
 
 	/* cert_hash = SHA-256(label_cert || cert[0..55]) (12.1.1): over the
 	 * signed bytes, never the signature. */
-	radiant_sec_prov_label(RADIANT_SEC_PROV_LABEL_CERT, pre);
+	radiant_sec_prov_label_suite(RADIANT_SEC_PROV_LABEL_CERT, dev_suite()->id, pre);
 	memcpy(pre + RADIANT_SEC_PROV_LABEL_BYTES, cert, RADIANT_SEC_PROV_CERT_SIGNED);
 	rc = radiant_sec_prov_crypto_sha256(pre, sizeof(pre), s.cert_hash);
 	if (rc != RADIANT_SEC_OK) {
@@ -797,14 +858,14 @@ static bool device_sending(void)
 }
 
 static bool xfer_start(struct xfer *x, uint32_t now, uint8_t kind, uint8_t subtype,
-		       const uint8_t *data, uint8_t len)
+		       const uint8_t *data, uint16_t len)
 {
 	size_t cap;
 	uint8_t *b;
 
 	xfer_wipe(x);
 	b = xfer_buf(x, &cap);
-	if (b == NULL || len < 4u || len > cap) {
+	if (b == NULL || len < 4u || len > cap || len > RADIANT_SEC_PROV_OBJ_MAX_BYTES) {
 		/* Never: every caller passes its own kind's fixed length. */
 		s.stats.job_failures++;
 		return false;
@@ -840,7 +901,7 @@ static void xfer_frame(const struct xfer *x, uint8_t idx, uint8_t out[8])
 	out[0] = RADIANT_SEC_PROV_PAGE_FRAME;
 	out[1] = (uint8_t)((x->kind << 6) | (x->toggle << 5) | (idx & 0x1Fu));
 	if (idx == 0u) {
-		out[2] = x->len;
+		out[2] = (uint8_t)x->len; /* <= 190: xfer_start() */
 		out[3] = x->subtype;
 		memcpy(out + 4, b, 4u);
 		return;
@@ -1578,8 +1639,60 @@ static void preempt_holding(void)
 {
 	if (s.obj.live && s.obj.first_pass == 0u) {
 		xfer_wipe(&s.obj);
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+		/* The descriptor and its segments go together (12.3.16). */
+		radiant_sec_prov_lobj_drop();
+#endif
 	}
 }
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+/* An object over 190 bytes (12.3.16): the segments go to the large-object
+ * store, and the shared buffer carries its 12-byte descriptor under the
+ * object's kind and toggle with subtype bit 7 set. */
+/* Only a test image makes an object this large today (no suite 1 object
+ * is), hence unused in an image without the test hooks. */
+__attribute__((unused))
+static bool start_large(uint32_t now, uint8_t kind, uint8_t subtype, const uint8_t *data,
+			uint16_t len)
+{
+	struct radiant_sec_prov_lobj_chan ch;
+	uint8_t desc[RADIANT_SEC_PROV_LOBJ_DESC_BYTES];
+
+	ch.rf = (uint8_t)CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ_RF;
+	ch.period = (uint16_t)CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ_PERIOD;
+	memcpy(ch.channel_id, s.cfg.channel_id, sizeof(ch.channel_id));
+	ch.channel_id[3] ^= (uint8_t)CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ_TXTYPE_XOR;
+	if (radiant_sec_prov_lobj_start(now, kind, subtype, s.next_toggle, data, len, &ch,
+					desc) != RADIANT_SEC_OK) {
+		return false;
+	}
+	if (!xfer_start(&s.obj, now, kind, (uint8_t)(subtype | RADIANT_SEC_PROV_LOBJ_DESC_FLAG),
+			desc, sizeof(desc))) {
+		radiant_sec_prov_lobj_drop();
+		return false;
+	}
+	return true;
+}
+
+static void on_get_segments(uint32_t now, const uint8_t f[8])
+{
+	switch (radiant_sec_prov_lobj_request(now, f + 3)) {
+	case RADIANT_SEC_PROV_LOBJ_MALFORMED:
+		status(now, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2], RADIANT_SEC_PROV_NS_MALFORMED);
+		break;
+	case RADIANT_SEC_PROV_LOBJ_NOT_HELD:
+		status(now, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2], RADIANT_SEC_PROV_NS_NOT_HELD);
+		break;
+	case RADIANT_SEC_PROV_LOBJ_CAPPED:
+		status(now, RADIANT_SEC_PROV_ST_RATE_LIMITED, f[2], 255u);
+		break;
+	default:
+		/* Accepted, or an exact repeat: nothing on the serving channel. */
+		break;
+	}
+}
+#endif
 
 static void queue_job(enum radiant_sec_prov_job_kind kind, uint8_t slot, uint8_t req,
 		      const uint8_t *data, size_t len)
@@ -1596,7 +1709,8 @@ static void queue_job(enum radiant_sec_prov_job_kind kind, uint8_t slot, uint8_t
 
 static void on_get_cert(uint32_t now, const uint8_t f[8])
 {
-	if (!all_zero(f + 3, 5u)) {
+	/* [3] the suite selector, [4..7] reserved (12.3.3). */
+	if (suite_for(f[3]) == NULL || !all_zero(f + 4, 4u)) {
 		status(now, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2], RADIANT_SEC_PROV_NS_MALFORMED);
 		return;
 	}
@@ -1822,7 +1936,8 @@ static void on_statement_complete(uint32_t now, uint8_t req, const uint8_t *p)
 {
 	uint32_t wait;
 
-	if (!all_zero(p, 4u)) {
+	/* [0] the suite selector, [1..3] reserved (12.3.3). */
+	if (suite_for(p[0]) == NULL || !all_zero(p + 1, 3u)) {
 		status(now, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, req, RADIANT_SEC_PROV_NS_MALFORMED);
 		return;
 	}
@@ -1946,6 +2061,11 @@ static enum radiant_sec_prov_rx rx_frame(uint32_t now_ms,
 		case RADIANT_SEC_PROV_OP_SESSION_CTL:
 			on_session_ctl(now_ms, frame);
 			break;
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+		case RADIANT_SEC_PROV_OP_GET_SEGMENTS:
+			on_get_segments(now_ms, frame);
+			break;
+#endif
 		default:
 			on_multi(now_ms, frame, idx, count);
 			break;
@@ -2119,10 +2239,19 @@ bool radiant_sec_prov_job_ready(void)
 #define TBS_CLOSE_MAN   (TBS_HEAD + RADIANT_SEC_PROV_HASH_BYTES)          /* 102 */
 #define TBS_CLOSE_TAIL  (TBS_CLOSE_MAN + RADIANT_SEC_PROV_MANIFEST_BYTES) /* 156 */
 
+/* Offsets inside the objects (12.1.6, 12.1.11): the manifest first, the
+ * signature last, whatever the suite's signature length. */
+#define OBJ_PLAIN_SIG   RADIANT_SEC_PROV_MANIFEST_BYTES                       /* 54 */
+#define OBJ_OPEN_EPH    RADIANT_SEC_PROV_MANIFEST_BYTES                       /* 54 */
+#define OBJ_OPEN_SB     (OBJ_OPEN_EPH + RADIANT_SEC_PROV_PUB_C_BYTES)         /* 87 */
+#define OBJ_OPEN_SIG    (OBJ_OPEN_SB + 1u)                                    /* 88 */
+#define OBJ_CLOSE_TAIL  RADIANT_SEC_PROV_MANIFEST_BYTES                       /* 54 */
+#define OBJ_CLOSE_SIG   (OBJ_CLOSE_TAIL + RADIANT_SEC_PROV_CLOSE_TAIL_BYTES)  /* 63 */
+
 static void tbs_head(uint8_t *t, enum radiant_sec_prov_label label, uint8_t subtype,
 		     uint8_t op)
 {
-	radiant_sec_prov_label(label, t);
+	radiant_sec_prov_label_suite(label, dev_suite()->id, t);
 	memcpy(t + 32u, s.cert_hash, 32u);
 	memcpy(t + 64u, s.cfg.channel_id, 4u);
 	t[68] = subtype;
@@ -2306,7 +2435,7 @@ void radiant_sec_prov_job_run(struct radiant_sec_prov_job *job)
 		radiant_sec_wipe(z, sizeof(z));
 	}
 	if (rc == RADIANT_SEC_OK) {
-		rc = radiant_sec_prov_crypto_sign(job->tbs, job->tbs_len, job->sig);
+		rc = dev_suite()->sign(job->tbs, job->tbs_len, job->sig);
 	}
 	job->rc = rc;
 }
@@ -2357,11 +2486,12 @@ static void finish_open(uint32_t now, struct radiant_sec_prov_job *job)
 	memcpy(sl->open_hash, job->open_hash, sizeof(sl->open_hash));
 	/* manifest || device_eph_pub || session_byte || signature (12.1.6). */
 	memcpy(obj, job->tbs + TBS_OPEN_MAN, RADIANT_SEC_PROV_MANIFEST_BYTES);
-	memcpy(obj + 54u, job->eph_pub_c, RADIANT_SEC_PROV_PUB_C_BYTES);
-	obj[87] = job->tbs[TBS_OPEN_SB];
-	memcpy(obj + 88u, job->sig, RADIANT_SEC_PROV_SIG_BYTES);
+	memcpy(obj + OBJ_OPEN_EPH, job->eph_pub_c, RADIANT_SEC_PROV_PUB_C_BYTES);
+	obj[OBJ_OPEN_SB] = job->tbs[TBS_OPEN_SB];
+	memcpy(obj + OBJ_OPEN_SIG, job->sig, dev_suite()->sig_bytes);
 	if (!xfer_start(&s.opening[job->slot], now, RADIANT_SEC_PROV_KIND_STATEMENT,
-			RADIANT_SEC_PROV_SUBTYPE_OPEN, obj, sizeof(obj))) {
+			RADIANT_SEC_PROV_SUBTYPE_OPEN, obj,
+			RADIANT_SEC_PROV_OBJ_OPEN_LEN(dev_suite()->sig_bytes))) {
 		slot_free(job->slot);
 		radiant_sec_wipe(obj, sizeof(obj));
 		return;
@@ -2405,10 +2535,11 @@ static void finish_close(uint32_t now, struct radiant_sec_prov_job *job)
 	s.close_waiting[job->slot] = false;
 	/* manifest || close_tail || signature (12.1.11). */
 	memcpy(obj, job->tbs + TBS_CLOSE_MAN, RADIANT_SEC_PROV_MANIFEST_BYTES);
-	memcpy(obj + 54u, job->tbs + TBS_CLOSE_TAIL, RADIANT_SEC_PROV_CLOSE_TAIL_BYTES);
-	memcpy(obj + 63u, job->sig, RADIANT_SEC_PROV_SIG_BYTES);
+	memcpy(obj + OBJ_CLOSE_TAIL, job->tbs + TBS_CLOSE_TAIL,
+	       RADIANT_SEC_PROV_CLOSE_TAIL_BYTES);
+	memcpy(obj + OBJ_CLOSE_SIG, job->sig, dev_suite()->sig_bytes);
 	if (!xfer_start(c, now, RADIANT_SEC_PROV_KIND_CLOSE, RADIANT_SEC_PROV_SUBTYPE_CLOSE,
-			obj, sizeof(obj))) {
+			obj, RADIANT_SEC_PROV_OBJ_CLOSE_LEN(dev_suite()->sig_bytes))) {
 		slot_free(job->slot);
 		radiant_sec_wipe(obj, sizeof(obj));
 		return;
@@ -2455,9 +2586,10 @@ void radiant_sec_prov_job_finish(uint32_t now_ms, struct radiant_sec_prov_job *j
 		sig_spent(now_ms);
 		/* manifest || signature (12.1.6). */
 		memcpy(obj, job->tbs + TBS_PLAIN_MAN, RADIANT_SEC_PROV_MANIFEST_BYTES);
-		memcpy(obj + 54u, job->sig, RADIANT_SEC_PROV_SIG_BYTES);
+		memcpy(obj + OBJ_PLAIN_SIG, job->sig, dev_suite()->sig_bytes);
 		(void)xfer_start(&s.obj, now_ms, RADIANT_SEC_PROV_KIND_STATEMENT,
-				 RADIANT_SEC_PROV_SUBTYPE_PLAIN, obj, sizeof(obj));
+				 RADIANT_SEC_PROV_SUBTYPE_PLAIN, obj,
+				 RADIANT_SEC_PROV_OBJ_PLAIN_LEN(dev_suite()->sig_bytes));
 		s.stats.signatures++;
 		radiant_sec_wipe(obj, sizeof(obj));
 		break;
@@ -2839,6 +2971,26 @@ void radiant_sec_prov_test_statement_counter(uint32_t ctr)
 {
 	s.stmt_ctr = ctr;
 }
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+int radiant_sec_prov_test_large_object(uint32_t now_ms, uint8_t kind, uint8_t subtype,
+				       const uint8_t *data, uint16_t len)
+{
+	housekeeping(now_ms);
+	if (!radiant_sec_prov_serving()) {
+		return RADIANT_SEC_ESTATE;
+	}
+	if (device_sending()) {
+		return RADIANT_SEC_EAGAIN;
+	}
+	preempt_holding();
+	if (!start_large(now_ms, kind, subtype, data, len)) {
+		return RADIANT_SEC_EINVAL;
+	}
+	update_hint();
+	return RADIANT_SEC_OK;
+}
+#endif
 #endif
 
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE */
