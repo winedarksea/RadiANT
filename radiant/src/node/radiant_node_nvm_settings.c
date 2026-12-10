@@ -51,6 +51,9 @@
 #include <zephyr/settings/settings.h>
 
 #include <radiant/radiant_node_nvm.h>
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+#include <radiant/radiant_sec_provenance.h>
+#endif
 
 #define SUBTREE "radiant"
 
@@ -86,8 +89,10 @@ static struct record records[] = {
 	{ RADIANT_NODE_NVM_KEY_EPOCH, &cache_epoch, sizeof(cache_epoch), false, false },
 	{ RADIANT_NODE_NVM_KEY_FMT, &cache_fmt, sizeof(cache_fmt), false, false },
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
-	{ RADIANT_NODE_NVM_KEY_PROV_KEY, NULL, 32u, false, false },
-	{ RADIANT_NODE_NVM_KEY_PROV_CERT, NULL, 120u, false, false },
+	/* The device suite's sizes (radiant_sec_provenance_crypto.h; suite 1:
+	 * 32 and 120). */
+	{ RADIANT_NODE_NVM_KEY_PROV_KEY, NULL, RADIANT_SEC_PROV_PRIV_BYTES, false, false },
+	{ RADIANT_NODE_NVM_KEY_PROV_CERT, NULL, RADIANT_SEC_PROV_CERT_BYTES, false, false },
 	{ RADIANT_NODE_NVM_KEY_PROV_BOOT, &cache_prov_boot, sizeof(cache_prov_boot), false, false },
 #endif
 };

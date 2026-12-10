@@ -66,6 +66,10 @@ static size_t request_size(uint8_t op)
 	switch (op) {
 	case RADIANT_SEC_PROV_OP_GET_CERT:
 	case RADIANT_SEC_PROV_OP_SESSION_CTL: return 5u;
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+	/* Large-object carriage only (12.3.16, ADR 0030). */
+	case RADIANT_SEC_PROV_OP_GET_SEGMENTS: return 5u;
+#endif
 	case RADIANT_SEC_PROV_OP_GET_STATEMENT: return 20u;
 	case RADIANT_SEC_PROV_OP_OPEN_SESSION: return 80u;
 	default: return 0u;
@@ -236,7 +240,7 @@ BT_CONN_CB_DEFINE(trainer_prov_ble_conn_cb) = {
 /* One notification: true when a fragment went out and another may follow. */
 static bool send_one(void)
 {
-	uint8_t wire[RADIANT_SEC_PROV_OBJ_MAX_BYTES + BLE_HEADER];
+	uint8_t wire[RADIANT_SEC_PROV_BLE_OBJ_BYTES + BLE_HEADER];
 	uint16_t max_chunk, n;
 	struct bt_conn *conn;
 	k_spinlock_key_t key;

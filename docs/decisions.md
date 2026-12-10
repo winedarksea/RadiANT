@@ -51,6 +51,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | [0027](#adr-0027) | Hobby Matter release uses the test DAC and default passcode | Accepted | Deliberate, visible, refused by the release check unless the row opts in |
 | [0028](#adr-0028) | Matter endpoint identity is frozen at first release | Accepted | UniqueID derivation and bridge store names and versions change only with a boot-time migration |
 | [0029](#adr-0029) | Any network key, with a RadiANT-native address | Accepted | Keys outside the permitted table get RadiANT's own published address: RadiANT-to-RadiANT only, never Garmin's function |
+| [0030](#adr-0030) | Provenance crypto suites and large-object carriage | Accepted | P-256 stays the only production suite; a one-byte suite id and a large-object carriage let another scheme be added beside it, and PQ candidates are tested off the production path |
 
 ---
 
@@ -1362,3 +1363,86 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 - **Evidence:** unit tests in `radiant/tests/api` (vectors, the reserved rule,
   Zwift's three keys with one re-init, re-key, RF declaration). On-air
   RadiANT-to-RadiANT and Garmin non-interop: pending the bench sitting.
+
+<a id="adr-0030"></a>
+## ADR 0030 — Provenance crypto suites and large-object carriage
+
+- **Status:** Accepted (owner ruling 2026-12-09). Phase 0 (spec, registry)
+  and phase 1 (suite-shaped firmware) are built. Phase 2 (large-object
+  carriage, Kconfig default n) has its core, op 6, BLE kind-5 segments and
+  the host reassembler built; the ANT transfer-channel burst sender, the
+  host burst receiver and the transfer benches are not. Phase 3 measured
+  ML-DSA-44 and ML-KEM-768 on test images (evidence); the end-to-end
+  experimental suite (test backend, `0xF0` verifier, two-board run) and the
+  SLH-DSA spike are not built.
+- **Decision:**
+  - **P-256 stays the production algorithm**, kept reliable and efficient.
+    Post-quantum algorithms are tested, never written into the spec or into
+    production code, until a later owner ruling chooses one. The owner's
+    confidence in ML-DSA-44 is limited (published theoretical attack work),
+    so any choice today would be speculative.
+  - **Threat and scope.** A quantum computer that runs Shor's algorithm
+    recovers a P-256 private key from its public key, one key at a time;
+    that forges statements for that device or batch, not for the scheme.
+    Agility is forward-only: a later suite protects races signed under it,
+    and races already signed under P-256 stay as strong as P-256 is when
+    they are checked. Re-signing old races is out of scope.
+  - **One suite byte, algorithm-neutral.** Certificate byte 0 (it was
+    "version", always `0x01`) names the suite. `0x01` is P-256 and its
+    objects are byte-identical to before. `0x02`–`0xEF` are reserved for
+    future production suites, `0xF0`–`0xFE` are experimental (a production
+    verifier always rejects them; only test images and test tools use them),
+    and `0x00` and `0xFF` are reserved. A v1 receiver already rejects any
+    byte 0 other than `0x01`, so nothing is bumped
+    ([beta: structure versions stay at 1](radiant-provenance-spec.md#1213-certificate-and-batch-certificate)).
+  - **A request selects a suite.** GET_CERT payload byte 0 and GET_STATEMENT
+    payload byte 0 (both reserved before) carry a selector: `0` asks for
+    the device's own suite, any other value names one. A device answers a
+    suite it does not hold with NOT_SUPPORTED detail 1, which is what a
+    device without selectors already answered for that byte.
+  - **Each suite signs under its own labels**: byte 31 of every signing
+    label carries the suite id (no label text is longer than 30 bytes), and
+    suite 1 keeps the table's bytes unchanged. A signature cannot be
+    replayed across suites. The session KDF label is not a signing label
+    and never carries a suite.
+  - **Mixed fleets need nothing from the devices.** The device never
+    verifies a signature; a suite is a property of its certificate, and the
+    verifier accepts a set of suites. Registry roots and batches get an
+    optional `"alg"`; a production registry carries only `"p256"`.
+  - **Large-object carriage**, algorithm-neutral, for objects up to about
+    16 KB (a PQ signature is 2.4–17 KB). Object lengths are `u16`, objects
+    travel in segments of at most 256 B with a segment bitmap driving
+    resends (a lost burst costs one segment), over BLE in the existing
+    envelope and over ANT as outbound bursts on a **short-lived dedicated
+    transfer channel**, so FE-C and power head units never see a burst; a
+    new acked `0xF6` op from the reserved range requests segments. Bursts
+    on the shared channel stay forbidden (12.3.1) and would need bench
+    evidence with Garmin and Zwift listening. **Suite 1 never uses it:**
+    every suite 1 object stays on the existing page and BLE formats.
+  - **Production status.** Suite-shaped firmware and `u16` lengths are in
+    production code with no behaviour change. Large-object carriage is
+    behind `CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ` (default n) and stays out
+    of release images until a non-P-256 suite exists. Experimental suites
+    exist only in test images and test tools.
+  - Approving this decision is the owner ruling ADR 0026 requires for a
+    section 12 wire reservation.
+- **Why:** nothing on the wire, in the registry or in the firmware named an
+  algorithm, every object size was a literal and objects were capped at
+  190 B, so a second scheme meant rewriting the core. The suite byte and the
+  segment carriage make a later scheme a backend, a suite number and a table
+  entry, and let P-256 boards and boards on a newer scheme verify side by
+  side under one registry. Testing candidates now, off the production path,
+  tells us what they cost on our SoCs before anyone has to choose.
+- **Constraints on code:** `struct radiant_sec_prov_suite`
+  (`radiant/include/radiant/radiant_sec_provenance_crypto.h`) is the only
+  place a suite's sizes and key operations live; the core takes every object
+  length and signature offset from `radiant_sec_prov_device_suite()`, and a
+  static assert keeps every page-carried object at 190 B or less. The
+  frozen vectors in `tools/vectors/provenance/set1/` never change for this.
+  `tools/ant_provenance.py` and `tools/ant_provenance_trust.py` are the
+  production verifier and accept suite 1 and `alg` `"p256"` only.
+- **Evidence:** [evidence/adr/0030.md](evidence/adr/0030.md) (the candidate
+  list, the NCS v3.4.0 survey with file references, the phase 1
+  measurements). Specification:
+  [radiant-provenance-spec.md](radiant-provenance-spec.md) §12.1.3 (suites),
+  §12.1.13 and §12.3.16 (large-object carriage).

@@ -415,7 +415,7 @@ static enum radiant_sec_prov_state boot(void)
 		}
 		LOG_INF("provenance: device key generated");
 	}
-	if (radiant_sec_prov_crypto_key_load(priv, p.pub_c) != RADIANT_SEC_OK) {
+	if (radiant_sec_prov_device_suite()->key_load(priv, p.pub_c) != RADIANT_SEC_OK) {
 		st = RADIANT_SEC_PROV_DISABLED_CRYPTO;
 		goto out;
 	}
@@ -606,6 +606,61 @@ void radiant_node_provenance_tx_commit(void)
 	locked(commit_fn, NULL);
 }
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+struct lobj_arg {
+	struct radiant_sec_prov_lobj_chan *chan;
+	uint8_t *out;
+	size_t cap;
+	size_t n;
+	bool live;
+};
+
+static void lobj_chan_fn(void *arg)
+{
+	struct lobj_arg *a = arg;
+
+	a->live = radiant_sec_prov_lobj_live(k_uptime_get_32()) &&
+		  radiant_sec_prov_lobj_chan(a->chan);
+}
+
+bool radiant_node_provenance_lobj_chan(struct radiant_sec_prov_lobj_chan *out)
+{
+	struct lobj_arg a = { .chan = out };
+
+	if (out == NULL) {
+		return false;
+	}
+	locked(lobj_chan_fn, &a);
+	return a.live;
+}
+
+static void lobj_peek_fn(void *arg)
+{
+	struct lobj_arg *a = arg;
+
+	a->n = radiant_sec_prov_lobj_peek(k_uptime_get_32(), a->out, a->cap);
+}
+
+size_t radiant_node_provenance_lobj_peek(uint8_t *out, size_t cap)
+{
+	struct lobj_arg a = { .out = out, .cap = cap };
+
+	locked(lobj_peek_fn, &a);
+	return a.n;
+}
+
+static void lobj_commit_fn(void *arg)
+{
+	ARG_UNUSED(arg);
+	radiant_sec_prov_lobj_commit(k_uptime_get_32());
+}
+
+void radiant_node_provenance_lobj_commit(void)
+{
+	locked(lobj_commit_fn, NULL);
+}
+#endif
+
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
 struct ble_request_arg {
 	uint8_t op;
@@ -657,9 +712,16 @@ bool radiant_node_provenance_ble_object_take(struct radiant_sec_prov_ble_object 
 {
 	struct ble_peek_arg a = { .out = out, .got = false };
 
-	if (!radiant_node_provenance_tx_pending() || out == NULL) {
+	if (out == NULL) {
 		return false;
 	}
+#if !defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+	/* The lock-free hint covers the page carriage only; large-object
+	 * segments (12.3.16) have none, so those builds always look. */
+	if (!radiant_node_provenance_tx_pending()) {
+		return false;
+	}
+#endif
 	locked(ble_peek_fn, &a);
 	return a.got;
 }

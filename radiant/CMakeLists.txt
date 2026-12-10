@@ -149,6 +149,7 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_COMPAT src/radiant_sec_compat.c)
 # radiant_node_nvm.h backend or fails to link, exactly as node identity does.
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_PROVENANCE src/radiant_sec_provenance.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_PROVENANCE src/radiant_sec_prov_session.c)
+zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ src/radiant_sec_prov_lobj.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_PROVENANCE src/node/radiant_node_provenance.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SEC_PROVENANCE_PSA src/radiant_sec_provenance_psa.c)
 # Test only: the size row's stand-in caller (Kconfig help says why).

@@ -2101,6 +2101,33 @@ def load_checker():
 
 
 class TestRegistryChecker(unittest.TestCase):
+    def test_alg_p256_is_accepted_and_every_other_alg_refused(self):
+        # ADR 0030: optional `alg` on roots and batches; production accepts
+        # "p256" only, and an absent alg is "p256".
+        def put(where, value):
+            def change(doc):
+                for item in doc[where]:
+                    item["alg"] = value
+            return change
+
+        self.assertEqual(self.mutate(put("roots", "p256")), [])
+        self.assertEqual(self.mutate(put("batches", "p256")), [])
+        for where in ("roots", "batches"):
+            for value in ("mldsa44", "P256", "", 1):
+                with self.subTest(where=where, alg=value):
+                    errors = self.mutate(put(where, value))
+                    self.assertTrue(errors and all(
+                        e.startswith("[%s]" % trust.RULE_PARSE)
+                        for e in errors), errors)
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = F.fixture_registry()
+            doc["roots"][0]["alg"] = "p256"
+            (Path(tmp) / "00255-radiant-development.json").write_text(
+                json.dumps(doc), encoding="utf-8")
+            roots = trust.Registry.load(tmp).roots()
+            self.assertTrue(roots and all(r.alg == trust.ALG_P256
+                                          for r in roots))
+
     def test_committed_registries_are_clean(self):
         checker = load_checker()
         self.assertEqual(run_json(checker.main, []).count("OK"), 1)
