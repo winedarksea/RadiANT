@@ -43,7 +43,12 @@ local to BLE and is outside the signed or MACed payload.
 
 The suite selector and kind `5` come from ADR 0030. A suite 1 trainer
 serves selectors `0` and `1` and never sends kind `5`; every suite 1 object
-fits one transfer of the envelope above.
+fits one transfer of the envelope above. A kind `5` body carries the
+segment with no padding, `min(256, L - 256 i)` bytes, so a full segment is
+260 bytes: 17 fragments at the default MTU. The fragment count is the
+envelope's one byte, and a central must accept any count up to 255. A
+GET_SEGMENTS that repeats the last one's transfer ID and payload is an
+exact repeat and is ignored; a new transfer ID asks again.
 
 A checkpoint body is 21 bytes. The first three bytes are subtype `1`, slot,
 and T code. They are followed by the 32-bit tick, 16-bit epoch, 32-bit

@@ -1682,7 +1682,9 @@ static bool start_large(uint32_t now, uint8_t kind, uint8_t subtype, const uint8
 
 static void on_get_segments(uint32_t now, const uint8_t f[8])
 {
-	switch (radiant_sec_prov_lobj_request(now, f + 3)) {
+	/* [2] low nibble is the transfer id: part of the exact-repeat key, as
+	 * RESEND's (12.3.3). */
+	switch (radiant_sec_prov_lobj_request(now, (uint8_t)(f[2] & 0x0Fu), f + 3)) {
 	case RADIANT_SEC_PROV_LOBJ_MALFORMED:
 		status(now, RADIANT_SEC_PROV_ST_NOT_SUPPORTED, f[2], RADIANT_SEC_PROV_NS_MALFORMED);
 		break;

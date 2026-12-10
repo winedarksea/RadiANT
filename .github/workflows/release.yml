@@ -3501,6 +3501,101 @@ jobs:
           ROWS
           exit "${fail}"
 
+      # THE PROVENANCE LARGE-OBJECT ROW (ADR 0030, section 12.3.16):
+      # CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ is default n, test images
+      # only, and in no board conf, so nothing else builds it and its cost
+      # was never measured. apps/smart_trainer's dual preset with the TEST
+      # identity and BLE provenance carriage (provenance_ble.conf, the
+      # segments go out as BLE kind-5 notifications), without and with
+      # provenance_large_obj.conf (the default 16384 B store). Measured
+      # 2026-12-10 (local builds, NCS v3.4.0, df344fbc plus the lobj working
+      # tree of that day), flash (text + data) / RAM (data + bss) over the
+      # same image without it:
+      #   nRF54L15:  +876 / +16 783
+      #   nRF52840:  +884 / +16 783
+      # RAM is the store (`lo`, 16 448 B: the 16 384 B buffer and its
+      # segment state) plus the BLE side's flag; flash is the GET_SEGMENTS
+      # request, peek/commit/drop and the kind-5 path. Nothing in a suite 1
+      # image starts a large object, so radiant_sec_prov_lobj_start() is not
+      # linked: an experimental suite that calls it adds its code on top.
+      # Ceilings at the measurement plus 5 % (rounded up to 8 B), as the
+      # trainer and treadmill rows: nRF54L15 920 / 17 624, nRF52840 936 /
+      # 17 624. RAISING A CEILING NEEDS THE OWNER, with this breakdown updated.
+      - name: The provenance large-object row stays inside its ceilings
+        env:
+          SIZE: ${{ steps.binutils.outputs.size }}
+          NM: ${{ steps.binutils.outputs.nm }}
+        run: |
+          set -euo pipefail
+          fail=0
+          base='dual.conf;../../tests/product_test.conf;provenance_ble.conf'
+          # board | flash ceiling | RAM ceiling (bytes over the same BLE
+          # provenance image without large objects)
+          while IFS='|' read -r board fceil rceil; do
+            [[ -z "${board}" ]] && continue
+            tag="$(echo "${board}" | tr '/' '_')"
+            west build app/apps/smart_trainer -b "${board}" -d "lo-${tag}-off" -p always \
+              -- -DRADIANT_BACKEND=nrf "-Dsmart_trainer_EXTRA_CONF_FILE=${base}"
+            west build app/apps/smart_trainer -b "${board}" -d "lo-${tag}-on" -p always \
+              -- -DRADIANT_BACKEND=nrf "-Dsmart_trainer_EXTRA_CONF_FILE=${base};provenance_large_obj.conf"
+            off="$(find "lo-${tag}-off" -name .config -path '*/smart_trainer/*' -print -quit)"
+            cfg="$(find "lo-${tag}-on" -name .config -path '*/smart_trainer/*' -print -quit)"
+            # Both images carry provenance over BLE; only one carries large
+            # objects, at the store size the ceilings were measured with. A
+            # fragment that did not take still builds green.
+            for c in "${off}" "${cfg}"; do
+              grep -qx 'CONFIG_RADIANT_SEC_PROVENANCE=y' "${c}"
+              grep -qx 'CONFIG_SMART_TRAINER_BLE_PROVENANCE=y' "${c}"
+              grep -qx 'CONFIG_RADIANT_SEC_PROVENANCE_BLE=y' "${c}"
+            done
+            grep -qx '# CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ is not set' "${off}"
+            grep -qx 'CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ=y' "${cfg}"
+            grep -qx 'CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ_MAX_BYTES=16384' "${cfg}"
+            elf_off="$(find "lo-${tag}-off" -name zephyr.elf -path '*/smart_trainer/*' -print -quit)"
+            elf_on="$(find "lo-${tag}-on" -name zephyr.elf -path '*/smart_trainer/*' -print -quit)"
+            # nm into a variable first, so an nm failure trips set -e
+            # instead of reading as "no such symbol".
+            syms_off="$("${NM}" --defined-only "${elf_off}" | awk '{print $NF}')"
+            syms_on="$("${NM}" --defined-only "${elf_on}" | awk '{print $NF}')"
+            test -n "${syms_off}"
+            test -n "${syms_on}"
+            for s in radiant_sec_prov_lobj_request radiant_sec_prov_lobj_peek radiant_sec_prov_lobj_commit; do
+              if ! grep -qx "${s}" <<<"${syms_on}"; then
+                echo "::error::${board}: ${s} is not linked with large objects on"
+                fail=1
+              fi
+            done
+            if grep -E '^radiant_sec_prov_lobj_' <<<"${syms_off}"; then
+              echo "::error::${board}: a large-object symbol is linked with it off"
+              fail=1
+            fi
+            if grep -E 'test_eph|test_fail_signs|radiant_sec_prov_test_|radiant_sec_prov_crypto_test_' \
+                 <<<"${syms_on}"; then
+              echo "::error::${board}: a provenance test-hook symbol is linked"
+              fail=1
+            fi
+            sz() {
+              "${SIZE}" "$(find "$1" -name zephyr.elf -path '*/smart_trainer/*' -print -quit)" |
+                awk 'NR == 2 { print $1 + $2, $2 + $3 }'
+            }
+            read -r f0 r0 < <(sz "lo-${tag}-off")
+            read -r f1 r1 < <(sz "lo-${tag}-on")
+            df=$(( f1 - f0 )); dr=$(( r1 - r0 ))
+            echo "${board}: large objects cost +${df} B flash (ceiling ${fceil}), +${dr} B RAM (ceiling ${rceil})"
+            if (( df > fceil )); then
+              echo "::error::${board}: large-object flash +${df} B over its ceiling ${fceil}"
+              fail=1
+            fi
+            if (( dr > rceil )); then
+              echo "::error::${board}: large-object RAM +${dr} B over its ceiling ${rceil}"
+              fail=1
+            fi
+          done <<'ROWS'
+          nrf54l15dk/nrf54l15/cpuapp|920|17624
+          nrf52840dk/nrf52840|936|17624
+          ROWS
+          exit "${fail}"
+
       # THE WEIGHT SCALE SIMULATOR (provenance milestone 2): apps/scale, the
       # class-4 weigh-in served on 0x77. Nothing else builds it, so without
       # this a compile break there goes unseen. Built as its README does
