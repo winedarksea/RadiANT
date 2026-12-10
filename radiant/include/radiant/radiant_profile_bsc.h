@@ -57,13 +57,16 @@ extern "C" {
 #define RADIANT_PROFILE_BSC_PERIOD_CADENCE  8102u /* ~4.04 Hz */
 #define RADIANT_PROFILE_BSC_PERIOD_SPEED    8118u /* ~4.04 Hz */
 
-/* 0x7A/0x7B pages (byte 0, bits 0..6). Pages 4 and 5 exist in later profile
- * revisions and are not in the source this was built from: they decode as an
- * unknown page, never as one of these. */
+/* 0x7A/0x7B pages (byte 0, bits 0..6). Page 4 (battery status) is from a
+ * later profile revision than the source the rest was built from, and only
+ * radiant_profile_bsc_encode_page4()/_decode_page4() know it; page 5 exists
+ * there too and is not implemented. The bridge adapter still treats both as
+ * unknown pages, never as one of 0..3. */
 #define RADIANT_PROFILE_BSC_PAGE_DEFAULT   0x00u
 #define RADIANT_PROFILE_BSC_PAGE_OPER_TIME 0x01u
 #define RADIANT_PROFILE_BSC_PAGE_MFR       0x02u
 #define RADIANT_PROFILE_BSC_PAGE_PRODUCT   0x03u
+#define RADIANT_PROFILE_BSC_PAGE_BATTERY   0x04u
 #define RADIANT_PROFILE_BSC_PAGE_MASK      0x7Fu
 #define RADIANT_PROFILE_BSC_TOGGLE_MASK    0x80u
 
@@ -105,6 +108,15 @@ int radiant_profile_bsc_decode_page2(const uint8_t *body8, uint8_t *mfr_id,
 /* Page 3: hardware version, software version, model number (bytes 1..3). */
 int radiant_profile_bsc_decode_page3(const uint8_t *body8, uint8_t *hw_version,
 				     uint8_t *sw_version, uint8_t *model);
+
+/* Page 4, battery status [recalled from the Bike Speed and Cadence profile
+ * Rev 2.x; no local copy of that revision]: byte 1 reserved (0xFF), byte 2
+ * fractional battery voltage (1/256 V), byte 3 bits 0..3 coarse battery
+ * voltage (V, 0x0F invalid), bits 4..6 battery status (common page 82's
+ * numbering), bit 7 reserved (0). The same two bytes as common page 82's
+ * bytes 6..7, less page 82's resolution bit. */
+int radiant_profile_bsc_decode_page4(const uint8_t *body8, uint8_t *fractional_voltage,
+				     uint8_t *coarse_voltage, uint8_t *status);
 
 /* The full 32-bit serial number: page 2's upper half over the device number. */
 static inline uint32_t radiant_profile_bsc_serial(uint16_t serial_hi,
@@ -148,6 +160,12 @@ int radiant_profile_bsc_encode_page2(bool toggle, uint8_t mfr_id, uint16_t seria
 				     uint8_t *out8);
 int radiant_profile_bsc_encode_page3(bool toggle, uint8_t hw_version,
 				     uint8_t sw_version, uint8_t model,
+				     const struct radiant_profile_bsc_event *ev,
+				     uint8_t *out8);
+/* Page 4 (see radiant_profile_bsc_decode_page4()). coarse_voltage is masked
+ * to 4 bits and status to 3. */
+int radiant_profile_bsc_encode_page4(bool toggle, uint8_t fractional_voltage,
+				     uint8_t coarse_voltage, uint8_t status,
 				     const struct radiant_profile_bsc_event *ev,
 				     uint8_t *out8);
 

@@ -266,3 +266,45 @@ class ARealFailedAssertionStillFails(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NotRunIsExemptOnlyWhenBuiltOnly(unittest.TestCase):
+    """A build_only scenario's case is "not run" with reason "Test was built
+    only": neither a failure nor coverage. Any other "not run" - twister's
+    "Nowhere to run", say - fails with the scenario named."""
+
+    def _with(self, case, suite_reason=None):
+        plan = _green_plan(ctc.read_expected())
+        suites = _suites_from(plan)
+        suites.append({
+            "name": "app/some/tests/extra.build",
+            "status": "not run",
+            "reason": suite_reason,
+            "testcases": [case],
+        })
+        path = _report(suites)
+        try:
+            return (plan,) + _run(path)
+        finally:
+            path.unlink(missing_ok=True)
+
+    def test_built_only_counts_toward_neither(self):
+        case = _case("extra.build", "not run")
+        case["reason"] = "Test was built only"
+        plan, rc, out, err = self._with(case)
+        self.assertEqual(rc, 0, err)
+        self.assertIn(f"| scenarios | {len(plan)} |", out)
+        self.assertIn(f"| test cases executed | {sum(n for _, n in plan)} |", out)
+
+    def test_nowhere_to_run_fails_named(self):
+        case = _case("extra.build", "not run")
+        case["reason"] = "Nowhere to run"
+        _, rc, _, err = self._with(case)
+        self.assertEqual(rc, 1)
+        self.assertIn("extra.build", err)
+        self.assertIn("Nowhere to run", err)
+
+    def test_no_reason_fails(self):
+        _, rc, _, err = self._with(_case("extra.build", "not run"))
+        self.assertEqual(rc, 1)
+        self.assertIn("extra.build", err)

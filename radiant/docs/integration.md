@@ -267,6 +267,35 @@ native_sim under `tests/ble` and `tests/sensor`, and a thin Zephyr glue file.
 - **HR publisher** (`radiant_sensor_hr.h`, `CONFIG_RADIANT_SENSOR_HR`).
   Turns a beat queue into HR plus RR intervals for both ANT+ and BLE HRS
   output; moved here from `apps/hrm_ble`.
+- **Speed/cadence** (`radiant_sensor_csc.h` `CONFIG_RADIANT_SENSOR_CSC`,
+  `radiant_ble_cscs.h` `CONFIG_RADIANT_BLE_CSCS`, `radiant_profile_bsc_tx.h`
+  with `CONFIG_RADIANT_PROFILES`). The driver reports wheel and crank
+  revolutions (`radiant_sensor_csc_wheel()` / `_crank()`, n revolutions, the
+  newest at a 1/1024 s event time). The publisher hands the ANT+ events to the
+  Bike Speed and Cadence master (`radiant_profile_bsc_tx_set_wheel()` /
+  `_set_crank()`; combined 0x79, or 0x7A/0x7B with background pages 1–3, and
+  page 4 if `battery_page` is set) and the CSC Measurement to
+  `radiant_ble_cscs_notify()` once a second (`radiant_sensor_csc_ble_step()`).
+  The BLE wheel count is a u32 lifetime count that Set Cumulative Value
+  replaces; the ANT+ u16 accumulator never jumps. Register the CSCS sensor
+  (`radiant_ble_cscs_register()`, with `radiant_sensor_csc_set_cumulative_cb`)
+  after `settings_load()`: with `CONFIG_RADIANT_SENSOR_SETTINGS` the stored
+  wheel count and sensor location come back. The running wheel count is
+  written on a disconnect and, mid-ride, at most every
+  `CONFIG_RADIANT_BLE_CSCS_PERSIST_S` (600 s) through
+  `radiant_ble_cscs_record_wheel()`: a power cut loses at most that window,
+  after which a collector that kept its baseline sees the count step back
+  once. Wheel, crank and multiple locations are build-time features
+  (`CONFIG_RADIANT_BLE_CSCS_WHEEL`, `_CRANK`, `_MULTI_LOCATION`).
+  Threading: the publisher, the `radiant_profile_bsc_tx_set_*()` calls and
+  the CSCS calls run on the system workqueue; a driver reporting from an ISR
+  or another thread hops there first. `radiant_profile_bsc_tx_next()` runs in
+  the ANT transmit path on the preemptible event thread, so it must not
+  preempt a setter (or be preempted by one): wrap it in
+  `k_sched_lock()`/`k_sched_unlock()`, as `apps/treadmill` does around its
+  FE-C `next()`, or hop it to the workqueue. One Control Point procedure is
+  in flight at a time across all connections.
+  `radiant/tests/ble_build/src/main.c` shows the wiring.
 - **Battery** (`radiant_battery.h`, `CONFIG_RADIANT_BATTERY`). One runtime
   battery state, set by the app (`radiant_battery_set()`) or polled from the
   `radiant,battery` chosen node (a `fuel_gauge` device, or a voltage sensor

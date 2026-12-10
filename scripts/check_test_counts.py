@@ -90,6 +90,9 @@ class Summary:
 # the build failed.
 SUITE_BROKEN = ("error", "blocked")
 
+# Twister's case-level reason for a build_only scenario that built.
+BUILT_ONLY_REASON = "Test was built only"
+
 
 def summarise(report: Path) -> Summary:
     # utf-8-sig, not utf-8: a BOM is invalid JSON to json.loads, and anything
@@ -114,6 +117,22 @@ def summarise(report: Path) -> Summary:
             # Twister reports skipped/filtered cases too; they are not failures
             # and not evidence of coverage, so they count toward neither.
             if status in ("skipped", "filtered", "none", ""):
+                continue
+            # "not run" is coverage-neutral ONLY for a scenario twister built
+            # on purpose and did not run - build_only: true (e.g.
+            # radiant.ble_build.cscs), reason "Test was built only"; a failed
+            # build is caught above as a suite-level error. Any other "not
+            # run" (twister's "Nowhere to run", a runnable suite that never
+            # ran) is a loss of coverage and fails, named.
+            if status == "not run":
+                reason = (case.get("reason") or suite.get("reason") or "")
+                if reason.strip() == BUILT_ONLY_REASON:
+                    continue
+                s.executed += 1
+                s.failed += 1
+                s.failing.append(
+                    f"{name}: {case.get('identifier', '?')} [not run: "
+                    f"{reason.strip() or 'no reason given'}]")
                 continue
             if status == "passed":
                 s.executed += 1

@@ -182,6 +182,17 @@ For the trainer rows, C6 also checks that the controlling app's ERG or SIM
 targets took effect. The saved power follows the target the app set. A trainer
 that reports data but ignores control fails C6.
 
+### 4.4 Speed/cadence (module only: `radiant_ble_cscs`, `radiant_sensor_csc`, `radiant_profile_bsc_tx`)
+
+There is no application yet, so there is no row to run. The pieces are tested
+on native_sim (`radiant.sensor`) and the GATT glue is compiled by the
+build-only `radiant.ble_build.cscs` scenario. A product built on them adds rows
+here: a Garmin with a Bike Speed and Cadence sensor (ANT+ 0x79, or 0x7A/0x7B),
+and nRF Connect or Zwift on BLE CSCS (0x1816), with C1–C7 as above. CSCS has an
+SC Control Point, so its rows also check Set Cumulative Value and Update Sensor
+Location from nRF Connect. SIG qualification of the CSCS implementation stays
+the manufacturer's job (§7), as for HRS and FTMS.
+
 ---
 
 ## 5. Protocol preconditions (Windows host radio)
