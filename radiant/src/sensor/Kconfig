@@ -17,6 +17,16 @@ config RADIANT_SENSOR_HR
 	  1 Hz notification cadence are its rules. apps/hrm_ble selects it.
 	  See <radiant/radiant_sensor_hr.h>.
 
+config RADIANT_SENSOR_CSC
+	bool "speed/cadence publisher: one snapshot for ANT+ BSC and BLE CSCS (radiant_sensor_csc.h)"
+	help
+	  The kernel-free speed/cadence snapshot a dual sensor feeds with
+	  wheel and crank events and both radios read: the ANT+ Bike Speed
+	  and Cadence events (radiant_profile_bsc_tx.h) and the CSCS
+	  Measurement, with a u32 lifetime wheel count that Set Cumulative
+	  Value replaces without disturbing the ANT+ accumulator. See
+	  <radiant/radiant_sensor_csc.h>.
+
 menuconfig RADIANT_BATTERY
 	bool "runtime battery state for ANT+ page 82, SDM and BLE BAS (radiant_battery.h)"
 	help

@@ -376,6 +376,44 @@ config RADIANT_BLE_HRS_BODY_SENSOR_LOCATION
 	  The value of the read-only Body Sensor Location characteristic.
 	  A chest strap is 1. Values 7..255 are reserved.
 
+config RADIANT_BLE_CSCS
+	bool "SIG Cycling Speed and Cadence Service (radiant_ble_cscs.h)"
+	select RADIANT_BLE_SC
+	help
+	  The Cycling Speed and Cadence Service (CSCS 1.0) for a sensor that
+	  also broadcasts ANT+ Bike Speed and Cadence: CSC Measurement
+	  notifications (u32 wheel revolutions + 1/1024 s event time, u16
+	  crank revolutions + 1/1024 s event time), CSC Feature, Sensor
+	  Location, and the SC Control Point (Set Cumulative Value, Update
+	  Sensor Location, Request Supported Sensor Locations) decided by the
+	  RADIANT_BLE_SC core. With RADIANT_SENSOR_SETTINGS the wheel count
+	  and the location survive a power cycle. The Measurement bytes come
+	  from a pure encoder, radiant_ble_cscs_encode(). Neither Zephyr nor
+	  NCS ships this service. See <radiant/radiant_ble_cscs.h>.
+
+config RADIANT_BLE_CSCS_WHEEL
+	bool "CSCS: wheel revolution data (speed)"
+	depends on RADIANT_BLE_CSCS
+	default y
+	help
+	  CSC Feature bit 0. Brings the SC Control Point with it (Set
+	  Cumulative Value).
+
+config RADIANT_BLE_CSCS_CRANK
+	bool "CSCS: crank revolution data (cadence)"
+	depends on RADIANT_BLE_CSCS
+	default y
+	help
+	  CSC Feature bit 1.
+
+config RADIANT_BLE_CSCS_MULTI_LOCATION
+	bool "CSCS: multiple sensor locations"
+	depends on RADIANT_BLE_CSCS
+	help
+	  CSC Feature bit 2: the Control Point's Update Sensor Location and
+	  Request Supported Sensor Locations. The supported list is given to
+	  radiant_ble_cscs_register() (at least two locations).
+
 module = RADIANT_BLE
 module-str = radiant BLE layer
 source "subsys/logging/Kconfig.template.log_config"

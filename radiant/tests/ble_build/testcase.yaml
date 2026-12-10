@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Build-only: the CSCS GATT glue against the real Bluetooth host. native_sim
+# is built by the ztest job's twister run (`-T app/radiant/tests` walks into
+# this directory; a build-only scenario counts toward no floor, but a build
+# failure fails the job); nrf54l15dk/nrf54l15/cpuapp by a twister run on that
+# platform or a hand `west build`.
+tests:
+  radiant.ble_build.cscs:
+    build_only: true
+    tags:
+      - radiant
+      - radiant_ble
+    platform_allow:
+      - native_sim
+      - nrf54l15dk/nrf54l15/cpuapp
+    integration_platforms:
+      - native_sim
+      - nrf54l15dk/nrf54l15/cpuapp

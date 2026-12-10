@@ -172,6 +172,7 @@ if(CONFIG_RADIANT_PROFILES)
   zephyr_library_sources(
     src/profiles/radiant_profile_bits.c
     src/profiles/radiant_profile_bsc.c
+    src/profiles/radiant_profile_bsc_tx.c
     src/profiles/radiant_profile_command.c
     src/profiles/radiant_profile_common.c
     src/profiles/radiant_profile_compat.c
@@ -400,6 +401,12 @@ if(CONFIG_RADIANT_BLE)
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_SC src/ble/radiant_ble_sc_core.c)
   # The Heart Rate Service. radiant_ble_hrs_encode.c is kernel-free and is
   # also compiled, unmodified, by radiant/tests/sensor on native_sim.
+  # The Cycling Speed and Cadence Service. radiant_ble_cscs_encode.c is
+  # kernel-free and is also compiled, unmodified, by radiant/tests/sensor.
+  zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_CSCS
+    src/ble/radiant_ble_cscs_encode.c
+    src/ble/radiant_ble_cscs.c
+  )
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_HRS
     src/ble/radiant_ble_hrs_encode.c
     src/ble/radiant_ble_hrs.c
@@ -412,6 +419,7 @@ endif()
 # radiant_sensor_settings_core.c) are kernel-free and also compiled,
 # unmodified, by radiant/tests/sensor on native_sim.
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SENSOR_HR src/sensor/radiant_sensor_hr.c)
+zephyr_library_sources_ifdef(CONFIG_RADIANT_SENSOR_CSC src/sensor/radiant_sensor_csc.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_BATTERY
   src/sensor/radiant_battery_map.c
   src/sensor/radiant_battery.c
