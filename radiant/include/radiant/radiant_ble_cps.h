@@ -25,21 +25,29 @@
  * with radiant_ble_sc_dialect_cps (Set Cumulative Value 0x01, Update Sensor
  * Location 0x02, Request Supported Sensor Locations 0x03; Response Code 0x20;
  * ATT errors 0xFE Procedure Already In Progress and 0xFD Client
- * Characteristic Configuration Descriptor Improperly Configured). This layer
+ * Characteristic Configuration Descriptor Improperly Configured - the common
+ * profile and service error codes of the Core Specification Supplement,
+ * Part B, which CPS 1.1 refers to [recalled, unverified: no copy of either
+ * document here]). This layer
  * adds the CPS-only op codes:
  *
  *   0x04 Set Crank Length      UINT16, 1/2 mm. Needs Crank Length Adjustment
  *                              Supported (feature bit 12). A length outside
  *                              110.0 .. 236.5 mm is Invalid Parameter (the
- *                              range ANT+ Bicycle Power's crank parameters
- *                              page uses; CPS states no range).
+ *                              range of ANT+ Bicycle Power Device Profile
+ *                              Rev 5.1 section 15.2.1, Crank Parameters
+ *                              subpage 0x01: 0.5 mm steps, 110 to 236.5 mm;
+ *                              CPS 1.1 states no range [recalled]).
  *   0x05 Request Crank Length  answered with the UINT16 length. Bit 12.
  *   0x0C Start Offset          needs Offset Compensation Supported (bit 9).
  *        Compensation          ASYNCHRONOUS: the write is accepted, the
  *                              procedure stays in progress (further writes
  *                              get 0xFE) until the driver's result is
  *                              indicated: Success with the SINT16 raw offset,
- *                              or Operation Failed.
+ *                              or Operation Failed (the SINT16 response
+ *                              parameter is CPS 1.1's Control Point
+ *                              procedure, not the GSS [recalled,
+ *                              unverified]).
  *
  * and answers every other op code - Set/Request Chain Length 0x06/0x07,
  * Chain Weight 0x08/0x09, Span Length 0x0A/0x0B, Mask Measurement Content
@@ -143,7 +151,8 @@ extern "C" {
 #define RADIANT_BLE_CPS_OP_REQUEST_CAL_DATE     0x0Fu
 #define RADIANT_BLE_CPS_OP_START_ENHANCED_OFFSET 0x10u
 
-/* Crank length, 1/2 mm: 110.0 .. 236.5 mm. */
+/* Crank length, 1/2 mm: 110.0 .. 236.5 mm (ANT+ Bicycle Power Rev 5.1
+ * section 15.2.1; see the Control Point notes above). */
 #define RADIANT_BLE_CPS_CRANK_MIN_HALF_MM 220u
 #define RADIANT_BLE_CPS_CRANK_MAX_HALF_MM 473u
 
@@ -191,9 +200,10 @@ struct radiant_ble_cps_meas {
 int radiant_ble_cps_encode(const struct radiant_ble_cps_meas *m, uint32_t features,
 			   uint8_t *buf, size_t cap);
 
-/* Whether a feature word only promises what is implemented here, and is
- * consistent: bits 20-21 not 11, Offset Compensation Indicator only with
- * Offset Compensation. */
+/* Whether a feature word only promises what is implemented here
+ * (RADIANT_BLE_CPS_F_IMPLEMENTED) and does not use the reserved Distributed
+ * System Support value (bits 20-21 = 11). No other dependency between bits
+ * is checked. */
 bool radiant_ble_cps_features_valid(uint32_t features);
 
 /* Whether `half_mm` is a crank length Set Crank Length accepts. */
