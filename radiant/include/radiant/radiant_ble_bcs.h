@@ -21,7 +21,10 @@
  *   Lean, Body Water) and Weight, each uint16 0.005 kg / 0.01 lb, Impedance
  *   uint16 0.1 ohm (between Body Water Mass and Weight), Height uint16
  *   0.001 m / 0.1 in.
- *   Body Fat Percentage 0xFFFF is Measurement Unsuccessful.
+ *   Body Fat Percentage 0xFFFF is Measurement Unsuccessful (BCS 1.0; not in
+ *   the GSS text [recalled, unverified]).
+ *   Impedance: the GSS 2025 text says 0.1 ohm while its represented-values
+ *   line says d = -2; 0.1 ohm is kept here (it matches BCS 1.0's table).
  *
  * Every field: 30 bytes, over the 20-byte default notification payload. BCS
  * then splits the record (flag bit 12); this encoder does not, it returns

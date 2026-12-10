@@ -164,6 +164,34 @@ ZTEST(scale_wss, test_feature_bits)
 		      (0x0Fu << 3) | (0x07u << 7));
 }
 
+/* A measurement may carry only the optional fields its Feature declares. */
+ZTEST(scale_wss, test_meas_fits_feature)
+{
+	struct radiant_ble_wss_meas m = { .weight = 15000u };
+	uint32_t none = radiant_ble_wss_feature(false, false, false, 3u, 0u);
+	uint32_t all = radiant_ble_wss_feature(true, true, true, 3u, 3u);
+
+	zassert_true(radiant_ble_wss_meas_fits_feature(&m, none), "weight only");
+	m.has_time = true;
+	zassert_false(radiant_ble_wss_meas_fits_feature(&m, none));
+	zassert_true(radiant_ble_wss_meas_fits_feature(&m, RADIANT_BLE_WSS_FEAT_TIME_STAMP));
+	m.has_time = false;
+	m.has_user = true;
+	zassert_false(radiant_ble_wss_meas_fits_feature(&m, RADIANT_BLE_WSS_FEAT_TIME_STAMP));
+	zassert_true(radiant_ble_wss_meas_fits_feature(&m, RADIANT_BLE_WSS_FEAT_MULTI_USER));
+	m.has_user = false;
+	m.has_bmi_height = true;
+	zassert_false(radiant_ble_wss_meas_fits_feature(&m, RADIANT_BLE_WSS_FEAT_MULTI_USER));
+	zassert_true(radiant_ble_wss_meas_fits_feature(&m, RADIANT_BLE_WSS_FEAT_BMI));
+	m.has_time = true;
+	m.has_user = true;
+	zassert_true(radiant_ble_wss_meas_fits_feature(&m, all));
+	/* An unsuccessful measurement sends no optional field. */
+	m.weight = RADIANT_BLE_WSS_WEIGHT_UNSUCCESSFUL;
+	zassert_true(radiant_ble_wss_meas_fits_feature(&m, none));
+	zassert_false(radiant_ble_wss_meas_fits_feature(NULL, all));
+}
+
 /* ── Body Composition Measurement (encoder only) ────────────────────────── */
 
 ZTEST(scale_wss, test_bcs_minimal_and_weight_height)
