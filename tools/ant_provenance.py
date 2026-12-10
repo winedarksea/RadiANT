@@ -1865,21 +1865,21 @@ class LargeObjectDescriptor:
     period: int
     channel_id: bytes
 
+    def __post_init__(self):
+        if not OBJECT_MAX_LEN < self.length <= LOBJ_MAX_LEN:
+            raise MalformedError("large-object length %d is outside 191..%d"
+                                 % (self.length, LOBJ_MAX_LEN))
+        if self.segments != -(-self.length // LOBJ_SEG_LEN):
+            raise MalformedError("descriptor says %d segments for %d bytes"
+                                 % (self.segments, self.length))
+
     @classmethod
     def decode(cls, data) -> "LargeObjectDescriptor":
         data = _exact(data, LOBJ_DESC_LEN, "large-object descriptor")
-        length = int.from_bytes(data[0:2], "little")
-        nseg = data[2]
-        if not OBJECT_MAX_LEN < length <= LOBJ_MAX_LEN:
-            raise MalformedError("large-object length %d is outside 191..%d"
-                                 % (length, LOBJ_MAX_LEN))
-        if nseg != -(-length // LOBJ_SEG_LEN):
-            raise MalformedError("descriptor says %d segments for %d bytes"
-                                 % (nseg, length))
         if any(data[10:12]):
             raise MalformedError("descriptor bytes 10..11 are reserved")
-        return cls(length, nseg, data[3], int.from_bytes(data[4:6], "little"),
-                   bytes(data[6:10]))
+        return cls(int.from_bytes(data[0:2], "little"), data[2], data[3],
+                   int.from_bytes(data[4:6], "little"), bytes(data[6:10]))
 
     def encode(self) -> bytes:
         return (_le(self.length, 2) + bytes([self.segments, self.rf])
@@ -1942,7 +1942,10 @@ class LargeObjectAssembler:
         return min(LOBJ_SEG_LEN, self.desc.length - i * LOBJ_SEG_LEN)
 
     def feed(self, burst) -> bool:
-        """True when the burst was a segment of this object."""
+        """True when the burst was a segment of this object. The first copy
+        of a segment is kept: a repeat (a repair crossing a late original)
+        must match it, and one that does not is refused, so a bad copy can
+        never silently replace a good one and leave nothing to repair."""
         try:
             s = SegmentBurst.decode(burst)
         except MalformedError:
@@ -1952,8 +1955,8 @@ class LargeObjectAssembler:
                 s.index >= self.desc.segments or \
                 len(s.data) != self._seg_len(s.index):
             return False
-        self.parts[s.index] = s.data
-        return True
+        have = self.parts.setdefault(s.index, s.data)
+        return have == s.data
 
     def missing(self) -> list:
         return [i for i in range(self.desc.segments) if i not in self.parts]

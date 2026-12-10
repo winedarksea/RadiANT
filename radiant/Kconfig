@@ -2298,10 +2298,10 @@ config RADIANT_SEC_PROVENANCE_LARGE_OBJ
 	bool "provenance large-object carriage (ADR 0030, experimental)"
 	depends on RADIANT_SEC_PROVENANCE
 	help
-	  Section 12.3.16: an object over 190 bytes travels in segments of at
-	  most 256 bytes, announced by a descriptor on the serving channel and
-	  sent as bursts on a short-lived transfer channel, with GET_SEGMENTS
-	  (op 6) repairing lost segments. No suite 1 (P-256) object is ever
+	  Section 12.3.16: an object over 190 bytes is held in segments of at
+	  most 256 bytes and served by GET_SEGMENTS (op 6) and BLE kind-5
+	  notifications. The ANT transfer-channel burst sender is not built
+	  yet (ADR 0030); the node exposes the descriptor's parameters for it. No suite 1 (P-256) object is ever
 	  over 190 bytes, so this is for experimental suites in test images
 	  only and stays out of release images (ADR 0030). With it off, op 6
 	  is an unknown op (NOT_SUPPORTED, detail 0).
@@ -2313,8 +2313,8 @@ config RADIANT_SEC_PROVENANCE_LARGE_OBJ_MAX_BYTES
 	default 16384
 	range 191 16384
 	help
-	  One static buffer of this size. ML-DSA-44 objects are about
-	  2.5 KB, SLH-DSA-128s about 8 KB and SLH-DSA-128f about 17 KB.
+	  One static buffer of this size: the largest certificate or
+	  statement an experimental suite produces (ADR 0030 lists sizes).
 
 config RADIANT_SEC_PROVENANCE_LARGE_OBJ_REQ_MAX
 	int "GET_SEGMENTS requests per large object (provisional)"

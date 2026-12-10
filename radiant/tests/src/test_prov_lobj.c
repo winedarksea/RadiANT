@@ -273,6 +273,27 @@ ZTEST(provenance_lobj, test_refusals_repeat_cap_and_hold)
 	}
 }
 
+/* The store's hold runs from its last burst, so it can outlive the
+ * descriptor's. A new accepted request still drops it with the descriptor
+ * (12.3.6, 12.3.16): nothing is left on the transfer channel. */
+ZTEST(provenance_lobj, test_new_request_drops_a_store_its_descriptor_outlived)
+{
+	struct radiant_sec_prov_lobj_chan ch;
+	uint8_t f[8];
+	uint8_t toggle = start_and_read_descriptor();
+
+	k_sleep(K_SECONDS(CONFIG_RADIANT_SEC_PROVENANCE_HOLD_S - 5));
+	(void)pump(NULL, 0u, toggle);
+	k_sleep(K_SECONDS(10));
+	/* The descriptor's hold is over; the store's is not. */
+	zassert_true(radiant_node_provenance_lobj_chan(&ch));
+	pt_frame(f, 0u, 1u, RADIANT_SEC_PROV_OP_GET_CERT, 1u, NULL);
+	zassert_true(pt_send(f));
+	(void)pt_drain(pages, ARRAY_SIZE(pages));
+	zassert_false(radiant_node_provenance_lobj_chan(&ch),
+		      "a new request left the old object on the transfer channel");
+}
+
 ZTEST(provenance_lobj, test_suite_1_objects_never_take_the_large_path)
 {
 	uint8_t f[8];

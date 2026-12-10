@@ -1368,15 +1368,25 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 ## ADR 0030 — Provenance crypto suites and large-object carriage
 
 - **Status:** Accepted (owner ruling 2026-12-09). Phase 0 (spec, registry)
-  and phase 1 (suite-shaped firmware) are built; phase 2 (large-object
-  carriage, Kconfig default n) and phase 3 (post-quantum candidates in test
-  images) are not yet built.
+  and phase 1 (suite-shaped firmware) are built. Phase 2 (large-object
+  carriage, Kconfig default n) has its core, op 6, BLE kind-5 segments and
+  the host reassembler built; the ANT transfer-channel burst sender, the
+  host burst receiver and the transfer benches are not. Phase 3 measured
+  ML-DSA-44 and ML-KEM-768 on test images (evidence); the end-to-end
+  experimental suite (test backend, `0xF0` verifier, two-board run) and the
+  SLH-DSA spike are not built.
 - **Decision:**
   - **P-256 stays the production algorithm**, kept reliable and efficient.
     Post-quantum algorithms are tested, never written into the spec or into
     production code, until a later owner ruling chooses one. The owner's
     confidence in ML-DSA-44 is limited (published theoretical attack work),
     so any choice today would be speculative.
+  - **Threat and scope.** A quantum computer that runs Shor's algorithm
+    recovers a P-256 private key from its public key, one key at a time;
+    that forges statements for that device or batch, not for the scheme.
+    Agility is forward-only: a later suite protects races signed under it,
+    and races already signed under P-256 stay as strong as P-256 is when
+    they are checked. Re-signing old races is out of scope.
   - **One suite byte, algorithm-neutral.** Certificate byte 0 (it was
     "version", always `0x01`) names the suite. `0x01` is P-256 and its
     objects are byte-identical to before. `0x02`–`0xEF` are reserved for

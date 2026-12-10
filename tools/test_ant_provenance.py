@@ -831,6 +831,17 @@ class TestLargeObjects(unittest.TestCase):
             self.assertTrue(a.feed(self.burst(1, 0, i, 2500, segs[i])))
         self.assertTrue(a.done())
         self.assertEqual(a.object(), obj)
+        # A repeat of a held segment must match it; a differing one is
+        # refused and the first copy stays.
+        self.assertTrue(a.feed(self.burst(1, 0, 4, 2500, segs[4])))
+        self.assertFalse(a.feed(self.burst(1, 0, 4, 2500, bytes(256))))
+        self.assertEqual(a.object(), obj)
+
+    def test_descriptor_constructor_checks(self):
+        for length, nseg in ((2500, 3), (190, 1), (16385, 65)):
+            with self.subTest(length=length), \
+                    self.assertRaises(pv.MalformedError):
+                pv.LargeObjectDescriptor(length, nseg, 66, 4096, bytes(4))
 
     def test_requests_split_at_24(self):
         d = pv.LargeObjectDescriptor(16384, 64, 66, 4096, bytes(4))
