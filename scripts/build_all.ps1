@@ -426,6 +426,9 @@ $trainerDualAsserts = @('CONFIG_RADIANT_PRODUCT_STRICT=y', 'CONFIG_RADIANT_BLE=y
     'CONFIG_RADIANT_CTRL_ARBITER=y',
     'CONFIG_SMART_TRAINER_CAP_ERG=y', 'CONFIG_SMART_TRAINER_CAP_RESISTANCE=y', 'CONFIG_SMART_TRAINER_CAP_SIM=y',
     'CONFIG_RADIANT_BLE_PAIRING_WINDOW=y')
+$trainerLobjAsserts = $trainerDualAsserts + @('CONFIG_SMART_TRAINER_BLE_PROVENANCE=y',
+    'CONFIG_RADIANT_SEC_PROVENANCE_BLE=y', 'CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ=y',
+    'CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ_MAX_BYTES=16384')
 # ---- The smart trainer ---------------------------------------------------------
 #
 # apps/smart_trainer, the FE-C + FTMS Indoor Bike reference design (Phase 4).
@@ -446,6 +449,11 @@ $trainerTargets = @(
     @{ dir='trainer_dual';       board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='dual.conf;../../tests/product_test.conf'; ble=$true; assert_config=$trainerDualAsserts }
     @{ dir='trainer_dual_52840'; board='nrf52840dk/nrf52840';        source='SIMULATED'; conf='dual.conf;../../tests/product_test.conf'; ble=$true; assert_config=$trainerDualAsserts }
     @{ dir='trainer_dual_fail';  board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='dual.conf'; expect_fail='CONFIG_RADIANT_PRODUCT_STRICT refuses this product identity' }
+    # Experimental large-object carriage (ADR 0030, test images only) over BLE
+    # provenance, on both SoC families: the "on" image of release.yml's
+    # zero-cost large-object size row, so a compile break shows up here too.
+    @{ dir='trainer_lobj';       board='nrf54l15dk/nrf54l15/cpuapp'; source='SIMULATED'; conf='dual.conf;../../tests/product_test.conf;provenance_ble.conf;provenance_large_obj.conf'; ble=$true; assert_config=$trainerLobjAsserts }
+    @{ dir='trainer_lobj_52840'; board='nrf52840dk/nrf52840';        source='SIMULATED'; conf='dual.conf;../../tests/product_test.conf;provenance_ble.conf;provenance_large_obj.conf'; ble=$true; assert_config=$trainerLobjAsserts }
 )
 
 # ---- The power meter -------------------------------------------------------

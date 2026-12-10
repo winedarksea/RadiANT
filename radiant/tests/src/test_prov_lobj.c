@@ -273,6 +273,29 @@ ZTEST(provenance_lobj, test_refusals_repeat_cap_and_hold)
 	}
 }
 
+/* An exact repeat is the same transfer id and payload, as RESEND's (12.3.3,
+ * 12.3.16): the same payload under a new transfer id is a new request, sent
+ * again and counted; only a repeat of the last one is ignored. */
+ZTEST(provenance_lobj, test_repeat_is_keyed_on_transfer_id_and_payload)
+{
+	uint8_t toggle = start_and_read_descriptor();
+
+	(void)pump(NULL, 0u, toggle);
+	get_segments(1u, RADIANT_SEC_PROV_KIND_CERT, toggle, 3u, 1u);
+	zassert_equal(pump(NULL, 0u, toggle), 1u);
+	k_sleep(K_MSEC(250));
+	/* Same payload, new transfer id: not a repeat. */
+	get_segments(2u, RADIANT_SEC_PROV_KIND_CERT, toggle, 3u, 1u);
+	zassert_equal(pump(NULL, 0u, toggle), 1u,
+		      "the same payload under a new transfer id was taken as a repeat");
+	k_sleep(K_MSEC(250));
+	/* Same transfer id and payload as the last: ignored. */
+	get_segments(2u, RADIANT_SEC_PROV_KIND_CERT, toggle, 3u, 1u);
+	zassert_equal(pump(NULL, 0u, toggle), 0u);
+	/* Nothing on the serving channel for any of them. */
+	zassert_equal(pt_drain(pages, ARRAY_SIZE(pages)), 0u);
+}
+
 /* The store's hold runs from its last burst, so it can outlive the
  * descriptor's. A new accepted request still drops it with the descriptor
  * (12.3.6, 12.3.16): nothing is left on the transfer channel. */
