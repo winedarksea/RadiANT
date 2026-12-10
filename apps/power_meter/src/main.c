@@ -153,7 +153,7 @@ static struct radiant_sensor_power sp;
 static uint16_t meter_devnum = CONFIG_POWER_METER_DEVICE_NUMBER;
 static uint32_t meter_serial = CONFIG_POWER_METER_DEVICE_NUMBER;
 
-/* The slowest cadence the shell takes: one revolution must end before
+/* The slowest cadence the shell takes in CRANK mode: one revolution must end before
  * CONFIG_POWER_METER_STALE_MS, or radiant_sensor_power counts it as a coast
  * (12 rpm is exactly 5 s, so 13 at the default 5000). */
 #define METER_MIN_CRANK_RPM (60000u / CONFIG_POWER_METER_STALE_MS + 1u)
@@ -943,6 +943,29 @@ static void meter_print(const struct shell *sh)
 		    md == METER_CRANK ? " (no provenance on a torque rotation, 12.3.12)" : "");
 }
 
+/* The mode and cadence the rider will have once pending shell requests
+ * apply (a scheduler-locked snapshot of the workqueue's values). */
+static void meter_effective(enum meter_mode *md, long *cad)
+{
+	atomic_val_t m;
+	atomic_val_t c;
+
+	k_sched_lock();
+	m = atomic_get(&mode_req);
+	c = atomic_get(&cadence_req);
+	*md = (m >= 0) ? (enum meter_mode)m : mode;
+	*cad = (c >= 0) ? (long)c : (long)cadence_rpm;
+	k_sched_unlock();
+}
+
+/* CRANK only: a revolution this slow outlasts the stale limit and counts as
+ * a coast, so nothing would move. TIME refreshes power on its own tick and
+ * takes any cadence. */
+static bool meter_too_slow_for_crank(enum meter_mode md, long cad)
+{
+	return md == METER_CRANK && cad > 0 && cad < (long)METER_MIN_CRANK_RPM;
+}
+
 /* `meter [power=W] [cadence=RPM]`, `meter mode time|crank`. */
 static int cmd_meter(const struct shell *sh, size_t argc, char **argv)
 {
@@ -953,6 +976,15 @@ static int cmd_meter(const struct shell *sh, size_t argc, char **argv)
 		if (strcmp(argv[2], "time") == 0) {
 			atomic_set(&mode_req, METER_TIME);
 		} else if (strcmp(argv[2], "crank") == 0) {
+			enum meter_mode md;
+			long cad;
+
+			meter_effective(&md, &cad);
+			if (meter_too_slow_for_crank(METER_CRANK, cad)) {
+				shell_error(sh, "cadence %ld rpm is below crank mode's %u (STALE_MS %d)",
+					    cad, METER_MIN_CRANK_RPM, CONFIG_POWER_METER_STALE_MS);
+				return -EINVAL;
+			}
 			atomic_set(&mode_req, METER_CRANK);
 		} else {
 			shell_error(sh, "mode is time or crank");
@@ -973,12 +1005,17 @@ static int cmd_meter(const struct shell *sh, size_t argc, char **argv)
 				return -EINVAL;
 			}
 		} else if (strncmp(argv[i], "cadence=", 8) == 0) {
+			enum meter_mode md;
+			long cur;
+
 			cadence = strtol(argv[i] + 8, &end, 0);
-			if (*end != '\0' || cadence < 0 || cadence > 254 ||
-			    (cadence > 0 && cadence < (long)METER_MIN_CRANK_RPM)) {
-				/* A slower revolution outlasts the stale limit
-				 * and counts as a coast: nothing would move. */
-				shell_error(sh, "cadence is 0 or %u..254 rpm (STALE_MS %d)",
+			if (*end != '\0' || cadence < 0 || cadence > 254) {
+				shell_error(sh, "cadence is 0..254 rpm");
+				return -EINVAL;
+			}
+			meter_effective(&md, &cur);
+			if (meter_too_slow_for_crank(md, cadence)) {
+				shell_error(sh, "crank mode takes cadence 0 or %u..254 rpm (STALE_MS %d)",
 					    METER_MIN_CRANK_RPM, CONFIG_POWER_METER_STALE_MS);
 				return -EINVAL;
 			}
