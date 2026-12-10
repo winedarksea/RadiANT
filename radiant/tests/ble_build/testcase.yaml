@@ -17,3 +17,17 @@ tests:
     integration_platforms:
       - native_sim
       - nrf54l15dk/nrf54l15/cpuapp
+  # The reference BLE central (radiant_ble_central.c) against the real host,
+  # with the BLE source and the zbus sink. native_sim only here; the
+  # nrf54l15dk build with ANT+ beside it is radiant/samples/dual_receiver.
+  radiant.ble_build.central:
+    build_only: true
+    extra_args:
+      - CONF_FILE=central.conf
+    tags:
+      - radiant
+      - radiant_ble
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
