@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The Cycling Power Service core and the power publisher. Reached by the
+# ztest job's `-T app/radiant/tests` (twister walks subdirectories).
+tests:
+  radiant.cps:
+    tags:
+      - radiant
+      - radiant_cps
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim

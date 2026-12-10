@@ -404,6 +404,12 @@ if(CONFIG_RADIANT_BLE)
     src/ble/radiant_ble_hrs_encode.c
     src/ble/radiant_ble_hrs.c
   )
+  # The Cycling Power Service. radiant_ble_cps_core.c is kernel-free and is
+  # also compiled, unmodified, by radiant/tests/cps on native_sim.
+  zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_CPS
+    src/ble/radiant_ble_cps_core.c
+    src/ble/radiant_ble_cps.c
+  )
 endif()
 
 # ── Sensor plumbing (src/sensor/Kconfig) ──────────────────────────────────
@@ -412,6 +418,10 @@ endif()
 # radiant_sensor_settings_core.c) are kernel-free and also compiled,
 # unmodified, by radiant/tests/sensor on native_sim.
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SENSOR_HR src/sensor/radiant_sensor_hr.c)
+# The power publisher; kernel-free, also compiled by radiant/tests/cps. The
+# power profile and energy accumulator it drives are linked by the application
+# (or CONFIG_RADIANT_PROFILES).
+zephyr_library_sources_ifdef(CONFIG_RADIANT_SENSOR_POWER src/sensor/radiant_sensor_power.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_BATTERY
   src/sensor/radiant_battery_map.c
   src/sensor/radiant_battery.c
