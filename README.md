@@ -7,8 +7,6 @@ The goal of this project is to implement an open source radio library that is co
 
 The main advantages of an ANT+ compatible spec are: simplicity (compare against the 3000+ page bluetooth specs), low battery usage, minimal airtime usage in congested environements, reliable "one to many" broadcasts, and standardized protocols for common fitness devices. While fitness devices are the main focus, other uses include sensor networks, asset tracking, and beacons.
 
-Note that the primary ANT+ patents have expired and Garmin has made public many of the ANT+ spec documents in the middle of 2025. Some parts are still closed (libant.a for example) but this is a clean room design (we don't even have access to that source code) supported by sniffing and modeling the unencrypted ANT+ packets from real devices. 
-
 The main ANT+ patents have expired, and in mid-2025 Garmin published many of the ANT+ specification documents. Some parts are still closed, `libant.a` for example. RadiANT is a clean-room design: we have never had access to that source code, and worked from the published documents and from sniffing the unencrypted packets of real devices.
 
 RadiANT is ANT+ *compatible*. It is not ANT+ certified and has no official link to ANT+, Garmin or Dynastream. See [Licensing and identity](#licensing-and-identity).
