@@ -16,16 +16,20 @@ reads.
 RadiANT 1.3.0 ships six release images, one per board variant: the Feather
 nRF52840 with or without LED activity, the Nordic nRF52840 Dongle, the Pro
 Micro nRF52840 with a crystal, a variant of that image with payload security,
-and the Pro Micro without a crystal. Wildcard search is on by default, which
-raises discovery from about 0.5-1 to 4-12 sightings/s, and the dongle now
-reports a serial number, so Zwift reconnects faster: its reset-to-first-key
-time drops from 42-94 s to 11-15 s. Proximity search (`0x71`) accepts bins
-1-10, and a host tool that dies mid-frame no longer swallows the next tool's
-first command. Two changes break existing setups: firmware integrators must
-move to the `radiant_*` / `RADIANT_*` names and `<radiant/...>` headers, and
-nodes generate their own device numbers instead of 4242/4243, so receivers
-re-pair once. "Known issues", at the end of these notes, lists what does not
-work yet and what has not been verified.
+and the Pro Micro without a crystal. Those six dongle images are the only
+binaries in the release. Everything else in these notes is source you build
+yourself: the node and reference apps, the bridge with its Matter and MQTT
+sinks, the battery builds, provenance, the BLE profiles and the TI dongle.
+Wildcard search is on by default, which raises discovery from about 0.5-1 to
+4-12 sightings/s, and the dongle now reports a serial number, so Zwift
+reconnects faster: its reset-to-first-key time drops from 42-94 s to 11-15 s.
+Hosts get eight networks, and the dongle accepts any network key. Proximity
+search (`0x71`) accepts bins 1-10, and a host tool that dies mid-frame no
+longer swallows the next tool's first command. Two changes break existing
+setups: firmware integrators must move to the `radiant_*` / `RADIANT_*` names
+and `<radiant/...>` headers, and nodes generate their own device numbers
+instead of 4242/4243, so receivers re-pair once. "Known issues", at the end
+of these notes, lists what does not work yet and what has not been verified.
 
 ### Added
 
@@ -50,16 +54,41 @@ work yet and what has not been verified.
   Zephyr ([radiant/README.md](radiant/README.md)). **Renamed since v1.2.0:**
   `antr_` is `radiant_ant_`, `ANTW_` is `RADIANT_WIRE_`, `profile_`/`node_`
   are `radiant_profile_`/`radiant_node_`, `MATTER_*` is `RADIANT_MATTER_*`,
-  and every header is `<radiant/...>`.
+  and every header is `<radiant/...>`. The common battery page's
+  `battery_id` is now `battery_count`/`battery_index`.
+- **Eight networks, and any network key** (ADR 0029). The dongle reports and
+  accepts eight networks (it was three). The ANT+, public and ANT-FS keys map
+  to the addresses Garmin hardware uses. A network with no key, or with the
+  all-zero key, is the public network. Any other key is now accepted (it was
+  refused with `INVALID_PARAMETER_PROVIDED`) and gets a RadiANT-native
+  address, so only RadiANT devices hear that network, never Garmin ones. The
+  channel status byte reports networks 4-7 as 0-3, because its network field
+  is two bits wide. Zwift's startup keys are accepted and no longer restart
+  the ANT+ search. Off by default, `CONFIG_RADIANT_SEARCH_MULTI_ADDR` lets the
+  search take turns between addresses.
+- **BLE fitness profiles in the module** (source only): Cycling Power (with
+  offset compensation), Cycling Speed and Cadence, Running Speed and Cadence,
+  Weight Scale and Body Composition, FTMS data encoders and Battery Service.
+  Each has an ANT+ publisher that feeds both radios from one reading
+  (`radiant_sensor_*`). The receive side has bounds-checked decoders and
+  `radiant_ble_central`, which scans only in the pairing window and
+  reconnects to bonded sensors on its own. BLE records reach the bridge
+  through the ANT+ adapters (`radiant/samples/dual_receiver`).
+  `apps/power_meter` and `apps/treadmill` build BLE-only (`ble.conf`) or dual
+  (`dual.conf`), and `apps/scale` builds `ble.conf`. On air, CPS, RSCS, FTMS
+  and WSS match the ANT+ pages sent beside them.
+- **ANT+ bike speed and cadence** (`0x79`/`0x7A`/`0x7B`): a decoder, a
+  speed/cadence calculator and a bridge adapter, checked on air against a
+  simulator, plus a master for all three types.
 - **Low power for battery nodes:** `CONFIG_RADIANT_NRF_LOW_POWER` releases the
   HFXO and radio timer between slots (needs an LF crystal; no longer
   experimental, still default n); `CONFIG_RADIANT_CC26XX_XOSC_HF_RELEASE` is
   the TI equivalent. Estimated nRF54L15 idle: ~811 to ~36-41 µA (not metered).
 - **Battery builds for the power meter and the heart-rate node**
-  (`lowpower.conf` with `boards/sense_wake_<board>.overlay`): no log, console
-  or UART; the meter closes its channel after 120 s without motion and wakes
-  on `sw0`; the HR node stands by 15 s after skin contact is lost. Add
-  `console_on.conf` to get the log back
+  (`lowpower.conf` with `apps/<app>/boards/sense_wake_<board>.overlay`): no
+  log, console or UART; the meter closes its channel after 120 s without
+  motion and wakes on `sw0`; the HR node stands by 15 s after skin contact is
+  lost. Add `console_on.conf` to get the log back
   ([docs/battery-builds.md](docs/battery-builds.md)).
 - **Device provenance (verified race power), development grade.** A device
   with a manufacturer-certified P-256 key signs what it measured, and a race
@@ -68,7 +97,8 @@ work yet and what has not been verified.
   `apps/treadmill` (FE-C only); experimental on a weight scale and over BLE.
   An unprovisioned unit transmits as if it were off; the demo root's key is
   public; dongle images keep it off. See
-  [docs/radiant-security.md](docs/radiant-security.md) section 12 and the
+  [docs/radiant-provenance-spec.md](docs/radiant-provenance-spec.md)
+  (section 12) and the
   [manufacturer guide](docs/provenance-manufacturer-guide.md).
 - **ANT+ Bike Radar (0x28):** a radar master and a bridge adapter
   (`CONFIG_ANT_DONGLE_RADAR`), checked against Varia RTL510, RTL515 and RearVue
@@ -98,8 +128,9 @@ work yet and what has not been verified.
   off), and the radio hot path is compiled at -O2.
 - **Damaged host frames:** LEN 39-255 is dropped and counted in `0xF6`
   `host_desync`, and a failed checksum byte of `0xA4` starts the next frame.
-- **`0xF6` is 34 bytes** (adds `uart_rx_overruns`); an unmeasurable field reads
-  `0xFFFF`.
+- **`0xF6` is 36 bytes** (adds `uart_rx_overruns` and `native_keys`); an
+  unmeasurable field reads `0xFFFF`, and `key_rejects` counts only malformed
+  key requests.
 - **A held acknowledged command fails right after `RX_FAIL_GO_TO_SEARCH`,** as
   on a Garmin; one sent while searching goes out on the reacquiring frame.
 - **Capabilities claim less** (search sharing, selective data update,
@@ -149,8 +180,8 @@ work yet and what has not been verified.
   as a slave RadiANT answers at +2190 µs (at +1560 a Garmin master saw every
   message fail).
 - **A tracked frame that does not decode is a miss,** so a lost sensor no
-  longer stays tracked, and the frame after acquisition is no longer lost
-  (~2 %). MPSL builds no longer assert `69:108`.
+  longer stays tracked, and when no other channel is searching the frame
+  after acquisition is no longer lost. MPSL builds no longer assert `69:108`.
 - **`SYSTEM_RESET` is answered in 2.6-5.4 ms,** not ~52 ms; no STARTUP is lost.
 - **TI:** the dongle keeps answering host commands under load; channels retune
   away from 2457 MHz; carrier-offset loss (up to 87 %) is gone; slave
@@ -189,6 +220,10 @@ work yet and what has not been verified.
   belt runs. A self-paced belt with neither still Resets. A refused incline or
   speed command no longer changes the stored target, so a later Reset still
   levels the deck.
+- **Two transmitted pages were wrong:** the common battery page (82) sent
+  battery identifier `0x00` for a single battery, which reads as zero
+  batteries; it now sends `0xFF`, as the ANT+ table gives it. The treadmill's
+  SDM cadence rounded its whole part, so 85.5 strides/min read as 86.5.
 - **USB burst buffers:** a burst's late completion no longer frees the buffer
   a following burst is sending from, which could corrupt that burst's payload.
 - **Matter endpoint removal:** if writing the endpoint list fails, the stored
@@ -217,16 +252,27 @@ of the six images, only `radiant_dongle_promicro_security.uf2` has it.
   is the explicit exception), and so do diagnostic traces and the Zwift
   shim's log; the verification tool binds a wildcard channel to its sender
   and needs fresh attestation evidence before it passes a run.
+- **Windows flashers:** an image path, `.ccxml` path or probe serial holding
+  shell metacharacters (`&`, `%VAR%`, braces) can no longer run commands.
+  `flash_uf2.ps1` passes the paths to `cmd` only through environment
+  variables. `flash_ti.ps1` calls `DSLite.exe` directly instead of
+  `dslite.bat`, gives OpenOCD a fixed file name, and refuses a serial that is
+  not alphanumeric.
 - **Releases (CI):** every image and `.sha256` sidecar is checked against the
-  matrix and attested by GitHub; verify as [SECURITY.md](SECURITY.md) says.
+  matrix, and the release job requests a GitHub build-provenance attestation
+  for each one; verify as [SECURITY.md](SECURITY.md) says.
 
 ### Known issues
 
 - MPSL builds cannot run multi-packet bursts or burst retries.
 - On MPSL a scan beside several tracked channels can be slow (one Zwift
   observation, not measured: 3 frames in 3.66 s with three pinned channels).
-- The battery builds are not yet verified on hardware, and the heart-rate
-  node's ANT+ and BLE together has not been run on air.
+- A channel that acquires while another channel is searching can still lose
+  the frame after acquisition (about 2 % of acquisitions).
+- Battery builds: the power meter's sleep and wake passed on the nRF54L15 DK.
+  The heart-rate node's standby passed only in part: re-wear, the
+  `ble_suppress.conf` repeat and the under-15 s control have not been run. No
+  battery build has been checked on an nRF52840.
 - Verified-power scoring values are provisional: the race server's reference
   policy (`m1-provisional`) was set before the bench and may change.
 - The MQTT sink has never run against a real broker.
