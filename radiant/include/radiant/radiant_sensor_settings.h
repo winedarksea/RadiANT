@@ -181,7 +181,10 @@ int radiant_sensor_settings_get(const char *key, void *buf, size_t cap);
 void radiant_sensor_settings_disconnected(void);
 
 /* Write everything pending now, in the caller's thread, ignoring the rate
- * limit (a controlled power-down). Returns 0 or the first settings error. */
+ * limit (a controlled power-down). A background write already in flight is
+ * waited for, so on return every value set before the call has reached
+ * storage or failed. Returns 0 or the first settings error of this call's
+ * own pass. */
 int radiant_sensor_settings_flush(void);
 
 #ifdef __cplusplus

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+tests:
+  radiant.sensor_settings_glue:
+    tags:
+      - radiant
+      - radiant_sensor
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
