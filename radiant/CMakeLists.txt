@@ -406,6 +406,14 @@ if(CONFIG_RADIANT_BLE)
     src/ble/radiant_ble_hrs_encode.c
     src/ble/radiant_ble_hrs.c
   )
+  # The Weight Scale Service, and the encoder-only Body Composition record.
+  # The encoders are kernel-free and also compiled, unmodified, by
+  # apps/scale/tests/wss on native_sim.
+  zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_WSS
+    src/ble/radiant_ble_wss_encode.c
+    src/ble/radiant_ble_wss.c
+  )
+  zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_BCS src/ble/radiant_ble_bcs_encode.c)
 endif()
 
 # ── Sensor plumbing (src/sensor/Kconfig) ──────────────────────────────────

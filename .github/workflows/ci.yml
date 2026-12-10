@@ -247,6 +247,8 @@ jobs:
           # seam<->model glue and command paths (Phase 4).
           # app/apps/power_meter/tests is the power meter's idle-sleep decision
           # and sw0 toggle (battery mode, stream C).
+          # app/apps/scale/tests is the scale's BLE records: the module's WSS
+          # and BCS encoders (BLE plan Phase 5).
           "${zephyr_base}/scripts/twister" \
             -T app/radiant/tests \
             -T app/apps/hrm_ble/tests \
@@ -255,6 +257,7 @@ jobs:
             -T app/apps/dongle_thread/tests \
             -T app/apps/smart_trainer/tests \
             -T app/apps/power_meter/tests \
+            -T app/apps/scale/tests \
             -p native_sim \
             --inline-logs \
             -v

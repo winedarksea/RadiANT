@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The scale's BLE records, the module's pure encoders as apps/scale uses them:
+# Weight Measurement (0x2A9D) and Weight Scale Feature (0x2A9E) from
+# radiant_ble_wss_encode.c, and the encoder-only Body Composition Measurement
+# (0x2A9C) from radiant_ble_bcs_encode.c. The scale's first native_sim suite.
+#
+# On Windows there is no native_sim (no host C compiler):
+#
+#   .\scripts\run_ztest_hw.ps1 -App apps\scale\tests\wss
+tests:
+  scale.wss:
+    tags:
+      - radiant
+      - radiant_ble
+      - scale
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
