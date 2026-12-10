@@ -1,4 +1,4 @@
-"""net8 hardware checks (ADR 0029). Run with the NCS python, tools/ on argv.
+"""net8 hardware checks (ADR 0029). Run with the NCS python; imports tools/ from this repo.
 
 status <dev>             : channel status byte for a slave assigned on nets 0..7
 link <mdev> <sdev> <net> <keyhex|antplus> [seconds]
@@ -7,7 +7,8 @@ link <mdev> <sdev> <net> <keyhex|antplus> [seconds]
 dev = usb:<serial suffix> | port:COMx
 """
 import sys, time
-sys.path.insert(0, r"C:\Users\Colin\ant_dongle\tools")
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 from ant_probe import EP_OUT, FrameReader, frame, open_device, reset_stack, expect  # noqa
 from ant_scan import ANT_PLUS_KEY, command  # noqa
 
