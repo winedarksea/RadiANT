@@ -8,7 +8,8 @@ the Device Information Service alongside ANT+, on the shared RadiANT BLE layer
 `CONFIG_RADIANT_PRODUCT_*`). It advertises `0x181D` with appearance 3200
 (Generic Weight Scale) every second; the Feature characteristic reports the
 configured weight resolution and no optional fields, and each completed
-stable reading is sent once as an encrypted Weight Measurement indication
+stable reading is sent once to each bonded, subscribed central as an encrypted
+Weight Measurement indication
 (`0x2A9D`) in SI units. The field's wire unit is 0.005 kg; the Feature value
 reflects the configured scale resolution (0.1 kg by default). The reading is
 unchanged by BLE; an indication is sent only when a bonded/encrypted central

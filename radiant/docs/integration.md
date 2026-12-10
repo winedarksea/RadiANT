@@ -298,9 +298,11 @@ native_sim under `tests/ble` and `tests/sensor`, and a thin Zephyr glue file.
 - **Weight Scale Service** (`radiant_ble_wss.h`, `CONFIG_RADIANT_BLE_WSS`).
   Weight Measurement (0x2A9D, indicate) and Feature (0x2A9E). Call
   `radiant_ble_wss_set_feature()` once and `radiant_ble_wss_measurement()` for
-  each stable reading; the service holds it, indicates it once to an encrypted
-  subscriber (late subscribers included), and drops an untimed reading after
-  `_HOLD_S`. `radiant_ble_wss_weight_si()` / `_imperial()` convert from
+  each stable reading (refused with `-EINVAL` if it carries a field the
+  Feature does not declare); the service holds it, indicates it once to each
+  encrypted subscriber (late and second collectors included, a peer that
+  confirmed it not again on reconnect), from the system workqueue, and drops
+  an untimed reading after `_HOLD_S`. `radiant_ble_wss_weight_si()` / `_imperial()` convert from
   0.01 kg. Pure encoder tested in `apps/scale/tests/wss`.
 - **Body Composition record** (`radiant_ble_bcs.h`, `CONFIG_RADIANT_BLE_BCS`,
   off by default). Encoder only for 0x2A9C and the 0x2A9B Feature value; no

@@ -113,3 +113,23 @@ uint32_t radiant_ble_wss_feature(bool time_stamp, bool multi_user, bool bmi,
 	f |= ((uint32_t)height_res_code & 0x07u) << RADIANT_BLE_WSS_FEAT_HEIGHT_RES_SHIFT;
 	return f;
 }
+
+bool radiant_ble_wss_meas_fits_feature(const struct radiant_ble_wss_meas *m, uint32_t feature)
+{
+	if (m == NULL) {
+		return false;
+	}
+	if (m->weight == RADIANT_BLE_WSS_WEIGHT_UNSUCCESSFUL) {
+		return true;
+	}
+	if (m->has_time && (feature & RADIANT_BLE_WSS_FEAT_TIME_STAMP) == 0u) {
+		return false;
+	}
+	if (m->has_user && (feature & RADIANT_BLE_WSS_FEAT_MULTI_USER) == 0u) {
+		return false;
+	}
+	if (m->has_bmi_height && (feature & RADIANT_BLE_WSS_FEAT_BMI) == 0u) {
+		return false;
+	}
+	return true;
+}

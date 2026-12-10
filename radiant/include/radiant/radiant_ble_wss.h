@@ -16,7 +16,8 @@
  *     bit 2  User ID present
  *     bit 3  BMI and Height present (the pair)
  *   Weight     uint16  SI 0.005 kg, Imperial 0.01 lb; 0xFFFF = Measurement
- *                      Unsuccessful
+ *                      Unsuccessful (WSS 1.0, not in the GSS text
+ *                      [recalled, unverified])
  *   Time Stamp 7 bytes  Date Time: year uint16, month, day, hours, minutes,
  *                      seconds
  *   User ID    uint8   255 = unknown user
@@ -124,20 +125,31 @@ uint8_t radiant_ble_wss_weight_res_code(uint32_t res_10g);
 uint32_t radiant_ble_wss_feature(bool time_stamp, bool multi_user, bool bmi,
 				 uint8_t weight_res_code, uint8_t height_res_code);
 
+/* True when every optional field `m` carries has its Feature bit set: Time
+ * Stamp needs Time Stamp Supported, User ID needs Multiple Users Supported,
+ * BMI and Height need BMI Supported. An unsuccessful measurement carries no
+ * optional field, so it always fits. False for a NULL `m`. */
+bool radiant_ble_wss_meas_fits_feature(const struct radiant_ble_wss_meas *m, uint32_t feature);
+
 /* ── GATT glue (radiant_ble_wss.c, CONFIG_RADIANT_BLE_WSS) ──────────────── */
 
 /*
  * The service holds ONE reading - the last stable result - and indicates it
- * (encrypted links only: the CCC needs encryption to be written) to a
- * subscribed collector, once:
- *   - a reading confirmed by any collector is not sent again (a later
- *     subscriber or reconnect gets only a newer one);
- *   - a subscriber that arrives late, or encrypts late, gets the held reading;
+ * (encrypted links only: the CCC needs encryption to be written) ONCE PER
+ * PEER:
+ *   - each subscribed, encrypted link gets the held reading once, whenever it
+ *     subscribes or encrypts - a second or a late collector included;
+ *   - a peer that confirmed it is remembered by address (the identity address
+ *     for a bonded peer) until the next reading or a clear, so its reconnect
+ *     does not repeat it;
  *   - without a Time Stamp, a held reading expires after
  *     CONFIG_RADIANT_BLE_WSS_HOLD_S (it would otherwise be attributed to the
  *     moment it arrives);
- *   - one indication in flight at a time; a failed one is not retried on the
- *     same link until its subscription or security changes.
+ *   - one indication in flight at a time, sent from the system workqueue,
+ *     never from the caller's thread or a Bluetooth callback;
+ *   - a transient send failure (no buffer, busy) is retried after 100 ms,
+ *     doubling to 1.6 s, up to 8 times; a refused or unconfirmed indication
+ *     is not retried on that link until its subscription or security changes.
  * On connection the service asks for security (bt_conn_set_security L2), so
  * a phone pairs - inside the pairing window, with
  * CONFIG_RADIANT_BLE_PAIRING_WINDOW - before it tries the CCC.
@@ -147,12 +159,14 @@ uint32_t radiant_ble_wss_feature(bool time_stamp, bool multi_user, bool bmi,
  * resolution not specified). Any time. */
 void radiant_ble_wss_set_feature(uint32_t feature);
 
-/* Hold `m` as the new reading and indicate it where possible. Returns 0 or
- * -EINVAL. Thread context. */
+/* Hold `m` as the new reading; the work item indicates it. Returns 0, or
+ * -EINVAL for NULL or a field the Feature value does not declare
+ * (radiant_ble_wss_meas_fits_feature()). Thread context. */
 int radiant_ble_wss_measurement(const struct radiant_ble_wss_meas *m);
 
 /* Drop the held reading (step-off before stable, a zero, a new weigh-in
- * starting). Thread context. */
+ * starting): it is not sent to anyone again. An indication of it already in
+ * flight can still land. Thread context. */
 void radiant_ble_wss_clear(void);
 
 #ifdef __cplusplus
