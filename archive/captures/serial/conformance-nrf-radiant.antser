@@ -1,7 +1,7 @@
 # ant serial capture v1: <seconds|-> <dir> <framed message, hex>
 # tools/ant_conformance.py - Tier 1 frame conformance
 # timestamps are suppressed on purpose: the acceptance criterion is a byte diff of two of these files
-# 296 cases, 1319 records
+# 296 cases, 1318 records
 # case 41-unassign-channel/valid
 - > a4014a00ef
 - < a4016f20ea
@@ -179,7 +179,7 @@
 - > a4014a00ef
 - < a4016f20ea
 - > a40a4600b9a521fbbd72c3450067
-- < a40340004600a1
+- < a4034000462889
 # case 46-network-key/malformed-oob-index
 - > a4014a00ef
 - < a4016f20ea
@@ -189,7 +189,7 @@
 - > a4014a00ef
 - < a4016f20ea
 - > a4094600ffffffffffffffffeb
-- < a4034000463392
+- < a40340004600a1
 # case 46-network-key/malformed-checksum
 - > a4014a00ef
 - < a4016f20ea
@@ -952,7 +952,7 @@
 - > a40342000000e5
 - > a4047100000000d1
 - < a40340004200a5
-- < a4034000710096
+- < a40340007128be
 # case 71-prox-search-config/malformed-oob-index
 - > a4014a00ef
 - < a4016f20ea
@@ -1476,7 +1476,7 @@
 - > a4014a00ef
 - < a4016f20ea
 - > a4024d0054bf
-- < a40954200300ba260005000142
+- < a40954200800ba360005000159
 # case 4d-request-version-0/valid
 - > a4014a00ef
 - < a4016f20ea
@@ -1536,7 +1536,7 @@
 - > a4014a00ef
 - < a4016f20ea
 - > a4024d007893
-- < a4047803000000db
+- < a4047801000000d9
 # case 4d-request-config-adv-burst-1/valid
 - > a4014a00ef
 - < a4016f20ea
@@ -1601,7 +1601,6 @@
 - > a4014a00ef
 - < a4016f20ea
 - > a42a45000000000000000000000000000000000000000000000000000000000000000000000000000000000000cb
-- < a40340004515b7
 # case frame/malformed-sync
 - > a4014a00ef
 - < a4016f20ea

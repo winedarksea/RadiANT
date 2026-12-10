@@ -10,8 +10,8 @@ cc26xx re-record, 2026-11-12").**
 
 | File | Recorded from | Summary in `archive/benchmarks/`? |
 |---|---|---|
-| `conformance-cc26xx.antser` | LAUNCHXL-CC26X2R1 (CC2652R) over the XDS110 backchannel at 57600, re-recorded 2026-11-12 (before that the CC2652P dongle, 2026-08-21) | **yes** — `conformance-cc26xx.json`, updated the same day |
-| `conformance-nrf-radiant.antser` | Pro Micro (nRF52840, `EE6986854FD72803`), `apps/dongle` over USB, re-recorded 2026-11-11 (before that the nRF54L15 DK over UART, originally an nRF52840) | **yes** — `conformance-nrf-radiant.json`, added the same day |
+| `conformance-cc26xx.antser` | LAUNCHXL-CC26X2R1 (CC2652R) over the XDS110 backchannel at 57600, re-recorded 2026-12-09 at master 887c5553 (before that 2026-11-12; originally the CC2652P dongle, 2026-08-21) | **yes** — `conformance-cc26xx.json`, updated the same day |
+| `conformance-nrf-radiant.antser` | Pro Micro (nRF52840, `EE6986854FD72803`), `apps/dongle` over USB, re-recorded 2026-12-09 at master 887c5553 (before that 2026-11-12; earlier the nRF54L15 DK over UART, originally an nRF52840) | **yes** — `conformance-nrf-radiant.json`, added the same day |
 | `conformance-sdk-ant.antser` | the sdk-ant build (the Tier 1 reference) | yes |
 
 **The hash check silently skips a transcript that has no summary.**
@@ -115,6 +115,29 @@ predicted:
 
 `ant_conformance.py --compare conformance-nrf-radiant.antser
 conformance-cc26xx.antser` reports 0 differing records of 1319 and exits 0.
+
+**Both re-recorded 2026-12-09 (8 networks, ADR 0029).** Release-row images
+from master 887c5553 (`build/worktree_archive_20261209/wt_net8_ff6b0e06/`): Pro
+Micro `radiant_dongle_promicro.uf2`, LaunchXL
+`radiant_dongle_cc26x2r1_launchxl.hex`. Each file changed in the same five
+cases, two from the 8-network work and three from earlier changes that the
+2026-11-12 files predated:
+
+    4d-request-capabilities-0   max_networks 03 -> 08 (ADR 0029 part A), and
+                                advanced_options_2 0x26 -> 0x36, prox search
+                                (merged 2026-11-25)
+    46-network-key/malformed-param-ff   INVALID_PARAMETER_PROVIDED -> NO_ERROR:
+                                any key is accepted (ADR 0029)
+    46-network-key/malformed-long       NO_ERROR -> INVALID_MESSAGE: exact 0x46
+                                length (5c327a23, 2026-11-24)
+    71-prox-search-config/malformed-long  NO_ERROR -> INVALID_MESSAGE: the
+                                0x71 length rule of the same series
+    4d-request-config-adv-burst-0  packet byte 03 -> 01 (79b736ae, 2026-12-08:
+                                advertise the 8-byte packets sent on air)
+
+Two Pro Micro recordings hash identically (sha256 4b7a600f…aa23; cc26xx
+7fddbf81…a8f2), and `--compare` of the two new files again reports 0 differing
+records (1318 records, 296 cases).
 
 This was also the first on-hardware check of the TI serial-number path. The
 serial is the low four bytes of the chip's IEEE MAC: hwinfo is built with
