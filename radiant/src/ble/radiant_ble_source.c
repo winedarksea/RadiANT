@@ -203,7 +203,6 @@ struct radiant_ble_source *radiant_ble_source_attach(const bt_addr_le_t *identit
 	uint64_t uuid;
 	uint32_t binding;
 	uint32_t evicted = RADIANT_BINDING_NONE;
-	bool existed;
 	bool fresh;
 	k_spinlock_key_t key;
 	int rc;
@@ -213,29 +212,15 @@ struct radiant_ble_source *radiant_ble_source_attach(const bt_addr_le_t *identit
 	}
 	radiant_ble_source_identity(identity, devtype, &devnum, &trans, &uuid);
 
-	/* The binding first, outside the slot lock: the table has no lock of
-	 * its own and every writer of it runs in thread context. Restoring the
-	 * same (key, uuid) again is a no-op returning the same row, so note
-	 * whether this call is what created it. */
-	existed = radiant_binding_find_on(RADIANT_BINDING_TRANSPORT_BLE, devnum,
-					  devtype, trans) != RADIANT_BINDING_NONE;
-	rc = radiant_binding_restore_on(RADIANT_BINDING_TRANSPORT_BLE, devnum,
-					devtype, trans, uuid, NULL,
-					RADIANT_BLE_SOURCE_PERIOD, &binding);
-	if (rc != 0) {
-		return NULL;
-	}
-
+	/* The slot FIRST, so a refused attach touches the binding table not at
+	 * all, and so that reusing a detached peer's slot frees its row before
+	 * this peer's row is made: with the shared 8-row table full, the
+	 * evicted row is the room the new one needs. A claimed slot is marked
+	 * attached at once, so no other attach can pick it meanwhile. */
 	key = k_spin_lock(&lock);
 	s = pick_slot(identity, kind);
 	if (s == NULL) {
 		k_spin_unlock(&lock, key);
-		/* No slot: give back a row this call made, so a refused attach
-		 * costs the shared table nothing. A row that already existed
-		 * belongs to whoever made it. */
-		if (!existed) {
-			(void)radiant_binding_unbind(binding);
-		}
 		return NULL;
 	}
 	fresh = !(s->in_use && s->kind == kind &&
@@ -243,26 +228,56 @@ struct radiant_ble_source *radiant_ble_source_attach(const bt_addr_le_t *identit
 	if (fresh) {
 		/* A free slot, or the oldest detached peer's. That peer loses
 		 * its slot and with it its binding: nothing would ever release
-		 * the row otherwise, and the table (8 rows) is shared with
-		 * ANT+. Its uuid is derived, so it comes back the same if the
-		 * peer is attached again. */
-		if (s->in_use && s->binding != binding) {
+		 * the row otherwise. Its uuid is derived, so it comes back the
+		 * same if the peer is attached again. */
+		if (s->in_use) {
 			evicted = s->binding;
 		}
 		s->in_use = true;
 		s->kind = kind;
 		bt_addr_le_copy(&s->identity, identity);
+		s->binding = RADIANT_BINDING_NONE;
 		state_init(s);
 	}
-	s->binding = binding;
 	s->attached = true;
 	s->used_seq = ++seq;
 	k_spin_unlock(&lock, key);
 
+	/*
+	 * The table has no lock of its own; every writer of it runs in thread
+	 * context. NOT ATOMIC with the announcements: the unbind and the
+	 * binding_changed() calls below are separate steps, and a sink may
+	 * block in binding_changed(), so a bind on another thread (an ANT+
+	 * bind) can take a freed index in between and a sink can see
+	 * (index, row) arrive before (index, NULL). A sink must treat each
+	 * announcement against radiant_binding_get() at the time it handles
+	 * it, not as an ordered log (radiant/docs/integration.md).
+	 */
 	if (evicted != RADIANT_BINDING_NONE &&
 	    radiant_binding_unbind(evicted) == 0) {
 		radiant_bridge_binding_changed(evicted, NULL);
 	}
+
+	/* Restoring the same (key, uuid) again is a no-op returning the same
+	 * row, which is the reconnect case. */
+	rc = radiant_binding_restore_on(RADIANT_BINDING_TRANSPORT_BLE, devnum,
+					devtype, trans, uuid, NULL,
+					RADIANT_BLE_SOURCE_PERIOD, &binding);
+	key = k_spin_lock(&lock);
+	if (rc != 0) {
+		/* No row (table full of ANT+ rows, or a uuid clash): give the
+		 * slot back rather than stream into no source. */
+		if (fresh) {
+			memset(s, 0, sizeof(*s));
+		} else {
+			s->attached = false;
+		}
+		k_spin_unlock(&lock, key);
+		return NULL;
+	}
+	s->binding = binding;
+	k_spin_unlock(&lock, key);
+
 	radiant_bridge_binding_changed(binding, radiant_binding_get(binding));
 	return s;
 }
@@ -285,6 +300,8 @@ void radiant_ble_source_forget_identity(const bt_addr_le_t *identity)
 	}
 	k_spin_unlock(&lock, key);
 
+	/* Unbind and announce are separate steps, as in attach(): another
+	 * thread's bind can reuse the index in between. */
 	for (size_t i = 0u; i < n; i++) {
 		if (radiant_binding_unbind(gone[i]) == 0) {
 			radiant_bridge_binding_changed(gone[i], NULL);
