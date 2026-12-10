@@ -2462,8 +2462,9 @@ config RADIANT_SEARCH_MULTI_ADDR
 	  RADIANT_SEARCH_MULTI_ADDR_MAX), one sweep set per address in turn.
 	  Each address keeps its own round-robin cursor, frequency and seen
 	  entries, and a frame is offered only to channels on the address it
-	  was heard on. With one such address the sweep is exactly as with the
-	  option off.
+	  was heard on. With only the primary address (network 0, or the
+	  lowest keyed network) the sweep is exactly as with the option off;
+	  a lone search on another address moves the sweep to that address.
 
 	  THE COST: while searches on two addresses are open, each address gets
 	  half the sweep, so ANT+ discovery takes about twice as long. A host

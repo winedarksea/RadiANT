@@ -1796,7 +1796,14 @@ static void seen_note_full(struct radiant_search *s, const struct radiant_channe
 #endif
 
 	/* Refresh in place if already known, so a sensor transmitting four
-	 * times a second doesn't evict the fifteen others in four seconds. */
+	 * times a second doesn't evict the fifteen others in four seconds. One
+	 * entry per device: a transmitter is on one frequency and one address
+	 * at a time, so the latest sighting moves it (frequency and address
+	 * both). Two devices sharing an ID on two addresses therefore share one
+	 * entry and only the last one heard is steered to; a lost steer, never
+	 * a wrong claim (the address filter and permit still apply).
+	 * test_a_tracked_slaves_device_is_cached_on_its_own_frequency holds the
+	 * move. */
 	for (uint8_t i = 0; i < (uint8_t)RADIANT_SEARCH_SEEN_ENTRIES; i++) {
 		if (s->seen[i].valid && same_device(&s->seen[i].id, id)) {
 			s->seen[i].id = *id;
