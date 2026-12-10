@@ -3121,7 +3121,10 @@ carried without changing anything above.
   acknowledged frame on the serving channel naming the segments it lacks.
   The device sends those segments again, in index order, on the transfer
   channel. A GET_SEGMENTS is like a RESEND: never BUSY, never a
-  pre-emption, and an exact repeat is ignored. It has its own cap per
+  pre-emption, and an exact repeat of the object's last GET_SEGMENTS (same
+  transfer id and payload, sent again after a lost ACK, as for RESEND) is
+  ignored and counts once toward the cap; the same payload under a new
+  transfer id is a new request. It has its own cap per
   object (`CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ_REQ_MAX`, 16,
   provisional), since one object has up to 64 segments; past it the device
   answers RATE_LIMITED, detail 255. Kind 2, a reserved bit, an empty mask

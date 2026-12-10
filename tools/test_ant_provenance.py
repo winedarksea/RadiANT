@@ -837,6 +837,25 @@ class TestLargeObjects(unittest.TestCase):
         self.assertFalse(a.feed(self.burst(1, 0, 4, 2500, bytes(256))))
         self.assertEqual(a.object(), obj)
 
+    def test_feed_segment_is_carriage_neutral(self):
+        # The entry point a BLE kind-5 receiver uses: no ANT header, the
+        # same range, length and first-copy-wins rules as feed().
+        obj = bytes((i * 5) & 0xFF for i in range(600))
+        d = pv.LargeObjectDescriptor(600, 3, 66, 4096, bytes(4))
+        a = pv.LargeObjectAssembler(pv.KIND_CERT, 1, d)
+        segs = [obj[0:256], obj[256:512], obj[512:600]]
+        self.assertFalse(a.feed_segment(3, segs[2]))          # past the object
+        self.assertFalse(a.feed_segment(2, segs[1]))          # wrong length
+        self.assertFalse(a.feed_segment(-1, segs[0]))
+        self.assertTrue(a.feed_segment(0, segs[0]))
+        self.assertTrue(a.feed_segment(0, bytearray(segs[0])))  # same copy
+        self.assertFalse(a.feed_segment(0, bytes(256)))       # differing
+        self.assertEqual(a.missing(), [1, 2])
+        # The ANT path ends in the same store.
+        self.assertTrue(a.feed(self.burst(0, 1, 1, 600, segs[1])))
+        self.assertTrue(a.feed_segment(2, segs[2]))
+        self.assertEqual(a.object(), obj)
+
     def test_descriptor_constructor_checks(self):
         for length, nseg in ((2500, 3), (190, 1), (16385, 65)):
             with self.subTest(length=length), \

@@ -30,7 +30,8 @@ _Static_assert(LOBJ_MAX > RADIANT_SEC_PROV_OBJ_MAX_BYTES &&
 	       LOBJ_MAX <= RADIANT_SEC_PROV_LOBJ_SEG_BYTES * RADIANT_SEC_PROV_LOBJ_MAX_SEGS,
 	       "a large object is 191..16384 bytes");
 
-/* GET_SEGMENTS has its own cap (12.3.16); an exact repeat counts once. */
+/* GET_SEGMENTS has its own cap (12.3.16); an exact repeat (same transfer id
+ * and payload) counts once. */
 #define RESEND_CAP ((uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ_REQ_MAX)
 #define HOLD_MS ((uint32_t)CONFIG_RADIANT_SEC_PROVENANCE_HOLD_S * 1000u)
 
@@ -48,7 +49,7 @@ static struct {
 	uint32_t last_ms;
 	uint32_t requests;     /* GET_SEGMENTS counted toward the cap */
 	bool     have_last;
-	uint8_t  last_req[5];
+	uint8_t  last_req[6];  /* transfer id || payload */
 	bool     peeked;
 	uint8_t  peek_seg;
 	struct radiant_sec_prov_lobj_chan chan;
@@ -142,7 +143,8 @@ int radiant_sec_prov_lobj_start(uint32_t now_ms, uint8_t kind, uint8_t subtype,
 	return RADIANT_SEC_OK;
 }
 
-int radiant_sec_prov_lobj_request(uint32_t now_ms, const uint8_t payload[5])
+int radiant_sec_prov_lobj_request(uint32_t now_ms, uint8_t transfer_id,
+				  const uint8_t payload[5])
 {
 	uint8_t kind = payload[0] >> 6;
 	uint8_t toggle = (payload[0] >> 5) & 1u;
@@ -150,6 +152,7 @@ int radiant_sec_prov_lobj_request(uint32_t now_ms, const uint8_t payload[5])
 	uint32_t m24 = (uint32_t)payload[2] | ((uint32_t)payload[3] << 8) |
 		       ((uint32_t)payload[4] << 16);
 	uint64_t want;
+	uint8_t key[6];
 
 	expire(now_ms);
 	if ((payload[0] & 0x1Fu) != 0u || kind == RADIANT_SEC_PROV_KIND_STATUS ||
@@ -164,7 +167,12 @@ int radiant_sec_prov_lobj_request(uint32_t now_ms, const uint8_t payload[5])
 		/* Names no segment of the object: empty, as RESEND (12.3.3). */
 		return RADIANT_SEC_PROV_LOBJ_MALFORMED;
 	}
-	if (lo.have_last && memcmp(lo.last_req, payload, 5u) == 0) {
+	/* An exact repeat is the same transfer id and payload (a lost ACK), as
+	 * RESEND's (12.3.3): the same payload under a new transfer id is a new
+	 * request. */
+	key[0] = transfer_id;
+	memcpy(key + 1, payload, 5u);
+	if (lo.have_last && memcmp(lo.last_req, key, sizeof(key)) == 0) {
 		return RADIANT_SEC_PROV_LOBJ_REPEAT;
 	}
 	if (lo.requests >= RESEND_CAP) {
@@ -172,7 +180,7 @@ int radiant_sec_prov_lobj_request(uint32_t now_ms, const uint8_t payload[5])
 	}
 	lo.requests++;
 	lo.have_last = true;
-	memcpy(lo.last_req, payload, 5u);
+	memcpy(lo.last_req, key, sizeof(key));
 	/* Segments still in the first pass go out anyway (12.3.5's rule). */
 	lo.repair |= want & ~lo.first_pass;
 	lo.peeked = false;
