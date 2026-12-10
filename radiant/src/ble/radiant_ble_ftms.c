@@ -73,10 +73,13 @@ static struct bt_gatt_indicate_params cp_ind_params;
 static atomic_t cp_indicating;
 static uint8_t cp_ind_data[3];
 
+#if defined(CONFIG_RADIANT_CTRL_ARBITER)
+/* The arbiter's clock; nothing else here needs one. */
 static uint32_t now_ms(void)
 {
 	return (uint32_t)k_uptime_get_32();
 }
+#endif
 
 /* ── Read handlers ──────────────────────────────────────────────────────── */
 
