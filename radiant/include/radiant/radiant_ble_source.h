@@ -54,7 +54,8 @@
  * them: the next attach() of the same identity and kind gets the same source
  * back, so accumulators stay monotone across a reconnect, as rx_tap keeps an
  * ANT adapter across a dropout. A detached source is only reused for another
- * peer when every slot is taken.
+ * peer when every slot is taken; that peer's binding is then released (and
+ * announced as an unbind), since nothing else would ever release it.
  *
  * BINDING. attach() binds the peer in the binding table as a BLE row
  * (RADIANT_BINDING_TRANSPORT_BLE, RAM only): devtype the ANT+ equivalent;
@@ -117,12 +118,24 @@ int radiant_ble_source_on_notify(struct radiant_ble_source *src,
 				 uint16_t char_uuid16, const uint8_t *data,
 				 size_t len, uint64_t t_us);
 
-/* The peer disconnected. The binding and the per-peer state are kept. */
+/* The peer disconnected. The binding and the per-peer state are kept until
+ * the slot is reused for another peer. Drop the handle after this call (see
+ * radiant_ble_source_forget_identity()). */
 void radiant_ble_source_detach(struct radiant_ble_source *src);
 
 /* The peer is gone for good (its bond was deleted): unbind, announce the
  * unbind (NULL binding) and free the slot. */
 void radiant_ble_source_forget(struct radiant_ble_source *src);
+
+/*
+ * The same for every source of one identity address, found by address rather
+ * than by handle. A handle is a slot, and a DETACHED slot can be handed to
+ * another peer (attach() reuses the oldest detached one when the pool is
+ * full), so a caller that kept a handle across a disconnect would forget
+ * the new owner. Keep handles only while the peer is attached; afterwards
+ * use this. Does nothing for an identity with no slot.
+ */
+void radiant_ble_source_forget_identity(const bt_addr_le_t *identity);
 
 /* The binding table index (struct radiant_sample::source), or
  * RADIANT_BINDING_NONE for NULL. */
