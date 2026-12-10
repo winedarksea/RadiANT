@@ -4,7 +4,8 @@
 # (one snapshot drives both radios). Sourced from radiant/Kconfig inside
 # `if RADIANT`. Every symbol is opt-in and costs nothing when off.
 #
-# docs: <radiant/radiant_sensor_hr.h>, <radiant/radiant_sensor_rsc.h>, <radiant/radiant_battery.h>,
+# docs: <radiant/radiant_sensor_hr.h>, <radiant/radiant_sensor_rsc.h>, <radiant/radiant_sensor_power.h>,
+# <radiant/radiant_battery.h>,
 # <radiant/radiant_sensor_settings.h>.
 
 config RADIANT_SENSOR_HR
@@ -42,6 +43,20 @@ config RADIANT_SENSOR_RSC
 	  profile file) in its own sources, or the link sees each twice.
 	  Staleness and the 1 Hz notification cadence are its rules. See
 	  <radiant/radiant_sensor_rsc.h>.
+
+config RADIANT_SENSOR_POWER
+	bool "power publisher: one snapshot for ANT+ 0x0B and BLE CPS (radiant_sensor_power.h)"
+	help
+	  The kernel-free power snapshot a dual power meter feeds with
+	  periodic power/cadence reports or per-crank-revolution events
+	  (event time plus torque or energy) and both radios read: the ANT+
+	  Bicycle Power master's pages 0x10 and 0x12 through the device's one
+	  energy accumulator, and the CPS Measurement. It keeps the lifetime
+	  crank and energy counters, handles staleness, and owns the one
+	  calibration seam both ANT+ page 0x01 and the CPS Start Offset
+	  Compensation reach. The application links the power profile and
+	  the energy accumulator (radiant/src/profiles), as apps/power_meter
+	  does. See <radiant/radiant_sensor_power.h>.
 
 menuconfig RADIANT_BATTERY
 	bool "runtime battery state for ANT+ page 82, SDM and BLE BAS (radiant_battery.h)"

@@ -24,12 +24,34 @@ list(APPEND EXTRA_CONF_FILE "${power_meter_backend_conf}")
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(radiant_power_meter)
 
+# The BLE interlock from the other side, as apps/hrm_ble's: CONFIG_BT without
+# POWER_METER_BLE (which selects the MPSL gate) makes the nrf backend
+# unselectable and Kconfig falls back to the null radio in silence. Before
+# radiant_assert_backend(), so this message is the one read.
+if(CONFIG_BT AND NOT CONFIG_POWER_METER_BLE)
+  message(FATAL_ERROR
+    "power_meter: CONFIG_BT is set but CONFIG_POWER_METER_BLE is not.\n"
+    "  The nrf backend has `depends on !BT || RADIANT_BACKEND_NRF_GATE_MPSL`: "
+    "BT without the gate silently builds the null backend. Turn BLE on "
+    "through this application's symbol, which selects the gate:\n"
+    "    west build ... -- -Dpower_meter_EXTRA_CONF_FILE=ble.conf")
+endif()
+
 radiant_assert_backend("power_meter")
 
 target_sources(app PRIVATE
   src/main.c
   src/meter_idle.c
 )
+target_sources_ifdef(CONFIG_POWER_METER_BLE app PRIVATE src/meter_ble.c)
+# The node identity (ble.conf, dual.conf): the device number and serial from
+# radiant_product_unit_boot(), the settings-backed NVM it needs.
+if(CONFIG_RADIANT_NODE_IDENT)
+  target_sources(app PRIVATE ../../radiant/src/node/radiant_node_ident.c)
+  if(NOT CONFIG_RADIANT_SEC_PROVENANCE)
+    target_sources(app PRIVATE ../../radiant/src/node/radiant_node_nvm_settings.c)
+  endif()
+endif()
 
 # The radiant_ant_* adapter, as every radiant application uses it.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../common/sources.cmake")

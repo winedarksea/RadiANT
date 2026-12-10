@@ -333,6 +333,7 @@ if(CONFIG_RADIANT_PRODUCT)
          "${CONFIG_BT_DEVICE_NAME}" STREQUAL "Zephyr" OR
          "${CONFIG_BT_DEVICE_NAME}" STREQUAL "RadiANT HR" OR
          "${CONFIG_BT_DEVICE_NAME}" STREQUAL "RadiANT Treadmill" OR
+         "${CONFIG_BT_DEVICE_NAME}" STREQUAL "RadiANT Power" OR
          "${CONFIG_BT_DEVICE_NAME}" MATCHES "^Your ")
         radiant_strict_error(
           "CONFIG_BT_DEVICE_NAME is a default or product.conf.example name "
@@ -421,6 +422,12 @@ if(CONFIG_RADIANT_BLE)
   zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_RSCS
     src/ble/radiant_ble_rscs.c
   )
+  # The Cycling Power Service. radiant_ble_cps_core.c is kernel-free and is
+  # also compiled, unmodified, by radiant/tests/cps on native_sim.
+  zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_CPS
+    src/ble/radiant_ble_cps_core.c
+    src/ble/radiant_ble_cps.c
+  )
 endif()
 
 # ── Sensor plumbing (src/sensor/Kconfig) ──────────────────────────────────
@@ -434,6 +441,10 @@ zephyr_library_sources_ifdef(CONFIG_RADIANT_SENSOR_CSC src/sensor/radiant_sensor
 # apps/treadmill/tests/pages), shared by RADIANT_BLE_RSCS and the publisher.
 zephyr_library_sources_ifdef(CONFIG_RADIANT_BLE_RSCS_ENCODE src/ble/radiant_ble_rscs_encode.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_SENSOR_RSC src/sensor/radiant_sensor_rsc.c)
+# The power publisher; kernel-free, also compiled by radiant/tests/cps. The
+# power profile and energy accumulator it drives are linked by the application
+# (or CONFIG_RADIANT_PROFILES).
+zephyr_library_sources_ifdef(CONFIG_RADIANT_SENSOR_POWER src/sensor/radiant_sensor_power.c)
 zephyr_library_sources_ifdef(CONFIG_RADIANT_BATTERY
   src/sensor/radiant_battery_map.c
   src/sensor/radiant_battery.c

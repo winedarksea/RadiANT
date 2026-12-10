@@ -119,7 +119,8 @@
 # CONFIG_RADIANT_SEARCH_MULTI_ADDR=y; test_search_multi.c exists only there).
 # 2026-12-09: 53 (wip/ble-1): radiant.sensor (radiant/tests/sensor).
 # 2026-12-09: 54 (wip/ble-6): radiant.ble_decode (radiant/tests/ble_decode).
-min_scenarios: 54
+# 2026-12-09: 55 (wip/ble-2 merge): radiant.cps (radiant/tests/cps: CPS encoder, control point, power publisher).
+min_scenarios: 55
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -482,7 +483,10 @@ min_scenarios: 54
 # 2026-12-09 (bluefin bl6c, wip/ble-6): +1, the legacy sint16-resistance Indoor Bike Data case.
 # 2026-12-09 (wip/ble-3 merge): +19 radiant.sensor (speed/cadence) on top of 20019 - expected 20038, re-measured below.
 # 2026-12-09 (wip/ble-4 merge): +21 (radiant.sensor +18, treadmill.pages +3) on top of 20038 - expected 20059.
-min_testcases: 20059
+# 2026-12-09 (wip/ble-2): +38, radiant.cps.
+# 2026-12-09 (wip/ble-2 review 1): +3 radiant.cps (stale calibration token, cancel, energy past 2^32 J).
+# 2026-12-09 (wip/ble-2 merge): 20059 + 41 radiant.cps = 20100 expected.
+min_testcases: 20100
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1154,6 +1158,11 @@ min_cases.radiant.sensor: 92
 # flag and field, truncation at every byte, a random-bytes sweep, the HRS encoder round trip.
 # 2026-12-09 (bluefin bl6c): 50, +1 legacy sint16-resistance case after the GSS type fixes.
 min_cases.radiant.ble_decode: 50
+
+# radiant.cps (2026-12-09, wip/ble-2): CPS measurement encoder, CPS control point
+# decisions/responses and the radiant_sensor_power publisher.
+# 2026-12-09 review 1: 41 (+3 calibration token / cancel / UINT64 energy).
+min_cases.radiant.cps: 41
 
 min_cases.radiant.unit.provenance_ble: 1702
 # radiant.unit.multi_addr (2026-12-09, bluefin c2): every radiant.unit case

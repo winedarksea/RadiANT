@@ -24,15 +24,15 @@
  * Configured; CPS uses the Core Specification Supplement's common 0xFE and
  * 0xFD.
  *
- * HOW A CPS LAYER WOULD SIT ON TOP (not written yet: Phase 2).
+ * HOW THE CPS LAYER SITS ON TOP (radiant_ble_cps.h).
  * radiant_ble_sc_cp_decide() runs the ATT checks and the common procedures
  * with the CPS dialect; an op code it does not know comes back as
- * RADIANT_BLE_SC_ACT_UNKNOWN_OP with result Op Code Not Supported. A CPS
- * layer can then decide its own op codes (Set Crank Length 0x04, Start
- * Offset Compensation 0x0C, ...) from the same request and frame its answer
- * with radiant_ble_sc_cp_response() - or answer the UNKNOWN_OP result as it
- * is. Today only the dialect table (op codes, response code, ATT errors)
- * exists; no CPS-specific op code is decided here.
+ * RADIANT_BLE_SC_ACT_UNKNOWN_OP with result Op Code Not Supported.
+ * radiant_ble_cps_cp_decide() then decides its own op codes (Set/Request
+ * Crank Length 0x04/0x05, Start Offset Compensation 0x0C) from the same
+ * request and frames its answer with radiant_ble_sc_cp_response(); every
+ * other op keeps the UNKNOWN_OP result. No CPS-specific op code is decided
+ * here.
  *
  * THE PATTERN is radiant_ble_ftms_core.c's: a pure decision (no kernel, no
  * Bluetooth host, radiant/tests/ble runs the decision table on native_sim),
@@ -97,8 +97,8 @@ extern "C" {
 /* ── ATT errors a control-point write is refused with ───────────────────── */
 #define RADIANT_BLE_SC_ATT_IN_PROGRESS  0x80u /* CSCS/RSCS */
 #define RADIANT_BLE_SC_ATT_CCC          0x81u /* CSCS/RSCS */
-#define RADIANT_BLE_ATT_IN_PROGRESS     0xFEu /* Core Spec Supplement (CPS) */
-#define RADIANT_BLE_ATT_CCC_IMPROPER    0xFDu /* Core Spec Supplement (CPS) */
+#define RADIANT_BLE_ATT_IN_PROGRESS     0xFEu /* CSS Part B (CPS) [recalled, unverified] */
+#define RADIANT_BLE_ATT_CCC_IMPROPER    0xFDu /* CSS Part B (CPS) [recalled, unverified] */
 #define RADIANT_BLE_ATT_INVALID_ATT_LEN 0x0Du /* an empty write */
 
 /* A control point's numbering of the common procedures. An op of 0 is

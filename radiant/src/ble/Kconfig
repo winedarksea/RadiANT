@@ -8,7 +8,7 @@
 # <radiant/radiant_ble_conn.h>, <radiant/radiant_ble_dis.h>,
 # <radiant/radiant_ble_pairing.h>, <radiant/radiant_ctrl_arbiter.h>,
 # <radiant/radiant_ble_ftms.h>, <radiant/radiant_ble_adv_payload.h>,
-# <radiant/radiant_ble_sc.h>, <radiant/radiant_ble_rscs.h>.
+# <radiant/radiant_ble_sc.h>, <radiant/radiant_ble_rscs.h>, <radiant/radiant_ble_cps.h>.
 
 menuconfig RADIANT_PRODUCT
 	bool "product identity record (radiant_product.h)"
@@ -131,7 +131,7 @@ config RADIANT_PRODUCT_STRICT
 	    still a product.conf.example value (anything starting "Your ");
 	  - with BLE on, CONFIG_BT_DEVICE_NAME is empty, Zephyr's "Zephyr",
 	    an application's development name ("RadiANT HR",
-	    "RadiANT Treadmill") or starts with "Your ";
+	    "RadiANT Treadmill", "RadiANT Power") or starts with "Your ";
 	  - the application has no node identity (CONFIG_RADIANT_NODE_IDENT)
 	    or does not take its device number from radiant_product_unit_boot()
 	    (RADIANT_PRODUCT_APP_UNIT_BOOT) - either way a shared or fixed
@@ -535,6 +535,23 @@ config RADIANT_BLE_RSCS_PERSIST_TOTAL
 	  settings_load() for the application to seed its accumulator.
 
 endif # RADIANT_BLE_RSCS
+
+config RADIANT_BLE_CPS
+	bool "SIG Cycling Power Service (radiant_ble_cps.h)"
+	select RADIANT_BLE_SC
+	help
+	  The Cycling Power Service (CPS 1.1) for a power meter that also
+	  broadcasts ANT+ Bicycle Power: Measurement notifications (power,
+	  pedal balance, accumulated torque, wheel and crank revolution data,
+	  accumulated energy) from a pure encoder, the Feature word, Sensor
+	  Location, and the Control Point - the common procedures through
+	  the shared SC core's CPS dialect, plus Set/Request Crank Length and
+	  an asynchronous Start Offset Compensation whose result the
+	  application reports with radiant_ble_cps_offset_done(). No
+	  security: CPS requires none. Neither Zephyr nor NCS has a CPS.
+	  The application configures it with radiant_ble_cps_init() and
+	  notifies from radiant_sensor_power.h's snapshot. See
+	  <radiant/radiant_ble_cps.h>.
 
 module = RADIANT_BLE
 module-str = radiant BLE layer

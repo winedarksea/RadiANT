@@ -81,7 +81,7 @@
     "*nrf54l15dk*" or "*launchxl*" does not pull them in ("*promicro*" still
     matches hrtx_promicro_lp by its directory): -Only "hrtx_*", -Only ti_hr_tx.
     The power meter rows (apps/power_meter) match on directory as well:
-    -Only "pm_*".
+    -Only "pm_*" (-Only "pm_dual*" for the ANT+/BLE CPS presets).
 
 .PARAMETER SkipDfu
     Do not package the dongle DFU zip (which needs nrfutil).
@@ -456,7 +456,7 @@ $trainerTargets = @(
 # by default. -Only matches the directory: -Only "pm_*".
 #
 # Asserted below: the HAL, provenance on (it stays on in the battery build;
-# it costs no crypto per update), BT off, RADIANT_NRF_LOW_POWER in both
+# it costs no crypto per update), BT off (on, with the MPSL gate, in the pm_dual rows), RADIANT_NRF_LOW_POWER in both
 # directions, and on the lowpower rows SERIAL, LOG and SHELL off, the sw0
 # sense mask in zephyr.dts and the board's DC/DC main stage, plus each row's
 # own lines. The battery preset is lowpower.conf (POWER_METER_BATTERY) with
@@ -465,6 +465,12 @@ $pmBatteryAsserts = @('CONFIG_POWER_METER_BATTERY=y', 'CONFIG_POWER_METER_IDLE_S
     'CONFIG_POWER_METER_SIM_BUTTON=y')
 $pmPlainAsserts = @('CONFIG_SHELL=y', '# CONFIG_POWER_METER_BATTERY is not set', 'CONFIG_POWER_METER_IDLE_SLEEP_S=0',
     '# CONFIG_POWER_METER_SIM_BUTTON is not set')
+$pmDualAsserts = @('CONFIG_POWER_METER_BLE=y', 'CONFIG_RADIANT_BLE=y', 'CONFIG_RADIANT_BLE_CPS=y',
+    'CONFIG_RADIANT_BLE_SC=y', 'CONFIG_RADIANT_SENSOR_POWER=y', 'CONFIG_BT_DIS=y',
+    'CONFIG_RADIANT_PRODUCT_STRICT=y', 'CONFIG_RADIANT_PRODUCT_MANUFACTURER_ID=65534',
+    'CONFIG_RADIANT_NODE_IDENT=y', 'CONFIG_RADIANT_PRODUCT_APP_UNIT_BOOT=y',
+    'CONFIG_BT_DEVICE_APPEARANCE=1156', 'CONFIG_RADIANT_SENSOR_SETTINGS=y',
+    'CONFIG_BT_GATT_CACHING=y', 'CONFIG_BT_GATT_SERVICE_CHANGED=y', 'CONFIG_SHELL=y')
 $powerMeterTargets = @(
     @{ dir='pm_l15';         board='nrf54l15dk/nrf54l15/cpuapp'; conf=$null;           lp=$false; assert_config=$pmPlainAsserts }
     @{ dir='pm_52840dk';     board='nrf52840dk/nrf52840';        conf=$null;           lp=$false; assert_config=$pmPlainAsserts }
@@ -477,6 +483,17 @@ $powerMeterTargets = @(
     # shell back on last, for `meter` and the sleep/wake log lines.
     @{ dir='pm_l15_lp_bench'; board='nrf54l15dk/nrf54l15/cpuapp'; conf='lowpower.conf;power_diag_quiet.conf;console_on.conf'; lp=$true; overlay=$senseL15; sense=$senseL15Dts;
        assert_config=@('CONFIG_RADIANT_POWER_DIAG=y', 'CONFIG_RADIANT_POWER_DIAG_LOG_S=0', 'CONFIG_RADIANT_NRF_LP_STATS=y', 'CONFIG_SHELL=y', 'CONFIG_LOG=y', 'CONFIG_SERIAL=y') + $pmBatteryAsserts }
+    # The named dual-radio preset (dual.conf: ANT+ 0x0B + BLE CPS, strict
+    # identity) with the TEST identity on both SoC families, and without any
+    # identity (must fail to configure). Asserted beside the BLE interlock
+    # below: the CPS and the publisher, DIS, strict identity and the node
+    # identity it needs, the Cycling: Power Sensor appearance (0x0484 =
+    # 1156), the persisted sensor settings, and GATT caching / Service
+    # Changed (the service set varies with Kconfig, so a bonded phone needs
+    # the database hash).
+    @{ dir='pm_dual';        board='nrf54l15dk/nrf54l15/cpuapp'; conf='dual.conf;../../tests/product_test.conf'; lp=$false; ble=$true; assert_config=$pmDualAsserts }
+    @{ dir='pm_dual_52840';  board='nrf52840dk/nrf52840';        conf='dual.conf;../../tests/product_test.conf'; lp=$false; ble=$true; assert_config=$pmDualAsserts }
+    @{ dir='pm_dual_fail';   board='nrf54l15dk/nrf54l15/cpuapp'; conf='dual.conf'; expect_fail='CONFIG_RADIANT_PRODUCT_STRICT refuses this product identity' }
 )
 
 # ---- The heart-rate transmitter sample ---------------------------------------
@@ -1178,7 +1195,19 @@ try {
 
             $log = Join-Path $env:TEMP "build_$($t.dir).log"
             $rc = Invoke-West @('-z', $zephyr, 'build', '-s', $powerMeterApp,
-                                '-d', $out, '-b', $t.board, '-p', 'always') $extra $log
+                                '-d', $out, '-b', $t.board, '-p', 'always') $extra $log `
+                              -MergeStderr:([bool]$t.expect_fail)
+            if ($t.expect_fail) {
+                if ($rc -eq 0) {
+                    throw "power_meter $($t.dir): configured and built, but must be refused ('$($t.expect_fail)')"
+                }
+                if (-not (Select-String -Path $log -SimpleMatch $t.expect_fail -Quiet)) {
+                    Get-Content $log -Tail 30
+                    throw "power_meter $($t.dir): failed, but not with '$($t.expect_fail)'; full log at $log"
+                }
+                Write-Host "  ok: refused as expected ('$($t.expect_fail)')"
+                continue
+            }
             if ($rc -ne 0) {
                 Get-Content $log -Tail 30
                 throw "build failed for power_meter $($t.dir); full log at $log"
@@ -1187,8 +1216,14 @@ try {
             $zdir = Join-Path $out 'power_meter\zephyr'
             $cfg = Get-Content (Join-Path $zdir '.config')
             $want = "CONFIG_RADIANT_BACKEND_$($RadiantBackend.ToUpper())=y"
+            # The BLE interlock: the gate, its sessions and the SDC come from
+            # `select`/`default` on POWER_METER_BLE, not from the fragment.
+            $bleLines = if ($t.ble) {
+                @('CONFIG_POWER_METER_BLE=y', 'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y',
+                  'CONFIG_MPSL_TIMESLOT_SESSION_COUNT=2', 'CONFIG_BT_LL_SOFTDEVICE=y')
+            } else { @('# CONFIG_BT is not set') }
             foreach ($line in @($want, 'CONFIG_POWER_METER=y', 'CONFIG_POWER_METER_BOOT_TIME=y',
-                                '# CONFIG_BT is not set', 'CONFIG_RADIANT_SEC_PROVENANCE=y') + @($t.assert_config)) {
+                                'CONFIG_RADIANT_SEC_PROVENANCE=y') + $bleLines + @($t.assert_config)) {
                 if (-not $line) { continue }
                 if ($cfg -cnotcontains $line) {
                     throw "power_meter $($t.dir): expected '$line' in .config"
@@ -1216,7 +1251,7 @@ try {
                     throw "power_meter $($t.dir): the main regulator is not on DC/DC in zephyr.dts"
                 }
             }
-            $note = if ($t.lowpower) { 'battery preset' } elseif ($t.lp) { 'battery preset, bench console' } else { 'shell build' }
+            $note = if ($t.ble) { 'ANT+ 0x0B + BLE CPS + MPSL gate' } elseif ($t.lowpower) { 'battery preset' } elseif ($t.lp) { 'battery preset, bench console' } else { 'shell build' }
             Write-Host ("  ok: {0} HAL, provenance on, {1}" -f $RadiantBackend, $note)
         }
     }
