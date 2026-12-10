@@ -508,7 +508,8 @@ min_scenarios: 59
 # radiant.unit.provenance_lobj scenario (1733) and two test_provenance.c suite
 # cases (selector, labels) in each provenance scenario.
 # 2026-12-09 (bluefin pq3): 21910, +2 in radiant.unit.provenance_lobj (BLE on there).
-min_testcases: 21910
+# 2026-12-10 (bluefin pq4): 21911, +1 in radiant.unit.provenance_lobj.
+min_testcases: 21911
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1185,8 +1186,9 @@ min_cases.radiant.unit.provenance_psa: 1611
 min_cases.radiant.unit.provenance_ble: 1731
 # radiant.unit.provenance_lobj (2026-12-09, bluefin pq2, wip/prov-suite, ADR
 # 0030): every case of radiant.unit.provenance_ble (1731, BLE carriage on)
-# plus test_prov_lobj.c's four (bluefin pq3).
-min_cases.radiant.unit.provenance_lobj: 1735
+# plus test_prov_lobj.c's four (bluefin pq3); five since the review fix
+# (bluefin pq4).
+min_cases.radiant.unit.provenance_lobj: 1736
 
 # radiant.sensor (2026-12-09, bluefin bl1c, wip/ble-1): radiant/tests/sensor - the HRS encoder (6,
 # moved from hrm_ble.publish), radiant_sensor_hr (20: 18 moved, plus the sequence-jump and wrap cases),
