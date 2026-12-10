@@ -479,7 +479,8 @@ min_scenarios: 54
 # test_event.c case in each of the ten radiant.unit scenarios.
 # 2026-12-09 (bluefin bl1m, master da13db29 = wip/ble-1 + wip/net8): 19969 observed, all passed.
 # 2026-12-09 (wip/ble-2): +38, radiant.cps.
-min_testcases: 20007
+# 2026-12-09 (wip/ble-2 review 1): +3 radiant.cps (stale calibration token, cancel, energy past 2^32 J).
+min_testcases: 20010
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1140,7 +1141,8 @@ min_cases.radiant.sensor: 55
 
 # radiant.cps (2026-12-09, wip/ble-2): CPS measurement encoder, CPS control point
 # decisions/responses and the radiant_sensor_power publisher.
-min_cases.radiant.cps: 38
+# 2026-12-09 review 1: 41 (+3 calibration token / cancel / UINT64 energy).
+min_cases.radiant.cps: 41
 
 min_cases.radiant.unit.provenance_ble: 1702
 # radiant.unit.multi_addr (2026-12-09, bluefin c2): every radiant.unit case
