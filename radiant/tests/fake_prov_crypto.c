@@ -119,6 +119,21 @@ int radiant_sec_prov_crypto_key_load(const uint8_t priv[32], uint8_t pub_c[33])
 	return RADIANT_SEC_OK;
 }
 
+int radiant_sec_prov_crypto_pub_export(uint8_t pub_c[33])
+{
+	uint8_t h[32];
+
+	calls++;
+	if (!loaded) {
+		memset(pub_c, 0, 33u);
+		return RADIANT_SEC_ENOKEY;
+	}
+	hash2((const uint8_t *)"pub", 3u, priv_loaded, 32u, h);
+	pub_c[0] = (uint8_t)(0x02u | (h[0] & 1u));
+	memcpy(pub_c + 1, h, 32u);
+	return RADIANT_SEC_OK;
+}
+
 void radiant_sec_prov_crypto_key_unload(void)
 {
 	loaded = false;
@@ -236,3 +251,15 @@ void radiant_sec_prov_crypto_test_next_eph(const uint8_t *priv)
 {
 	(void)priv;
 }
+
+/* Suite 1, as the PSA seam exports it (radiant_sec_provenance_crypto.h). */
+const struct radiant_sec_prov_suite radiant_sec_prov_suite_p256 = {
+	.id          = RADIANT_SEC_PROV_SUITE_P256,
+	.key_id_rule = RADIANT_SEC_PROV_KEYID_SHA256_8,
+	.priv_bytes  = RADIANT_SEC_PROV_S1_PRIV_BYTES,
+	.pub_bytes   = RADIANT_SEC_PROV_S1_PUB_BYTES,
+	.sig_bytes   = RADIANT_SEC_PROV_S1_SIG_BYTES,
+	.key_load    = radiant_sec_prov_crypto_key_load,
+	.pub_export  = radiant_sec_prov_crypto_pub_export,
+	.sign        = radiant_sec_prov_crypto_sign,
+};

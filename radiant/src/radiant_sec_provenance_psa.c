@@ -202,6 +202,28 @@ static int seam_key_load(const uint8_t priv[RADIANT_SEC_PROV_PRIV_BYTES],
 	return rc;
 }
 
+static int seam_pub_export(uint8_t pub_c[RADIANT_SEC_PROV_PUB_C_BYTES])
+{
+	uint8_t xy[RADIANT_SEC_PROV_PUB_XY_BYTES];
+	int rc;
+
+	if (pub_c == NULL) {
+		return RADIANT_SEC_EINVAL;
+	}
+	if (dev_key == PSA_KEY_ID_NULL) {
+		zero(pub_c, RADIANT_SEC_PROV_PUB_C_BYTES);
+		return RADIANT_SEC_ENOKEY;
+	}
+	rc = export_xy(dev_key, xy);
+	if (rc == RADIANT_SEC_OK) {
+		radiant_sec_prov_compress(xy, pub_c);
+	} else {
+		zero(pub_c, RADIANT_SEC_PROV_PUB_C_BYTES);
+	}
+	radiant_sec_wipe(xy, sizeof(xy));
+	return rc;
+}
+
 static void seam_key_unload(void)
 {
 	if (dev_key != PSA_KEY_ID_NULL) {
@@ -522,6 +544,16 @@ int radiant_sec_prov_crypto_key_load(const uint8_t priv[RADIANT_SEC_PROV_PRIV_BY
 	return rc;
 }
 
+int radiant_sec_prov_crypto_pub_export(uint8_t pub_c[RADIANT_SEC_PROV_PUB_C_BYTES])
+{
+	int rc;
+
+	SEAM_LOCK();
+	rc = seam_pub_export(pub_c);
+	SEAM_UNLOCK();
+	return rc;
+}
+
 void radiant_sec_prov_crypto_key_unload(void)
 {
 	SEAM_LOCK();
@@ -625,3 +657,15 @@ int radiant_sec_prov_crypto_random(uint8_t *out, size_t len)
 	SEAM_UNLOCK();
 	return rc;
 }
+
+/* Suite 1 (spec 12.1.3, ADR 0030): this backend's device-key operations. */
+const struct radiant_sec_prov_suite radiant_sec_prov_suite_p256 = {
+	.id          = RADIANT_SEC_PROV_SUITE_P256,
+	.key_id_rule = RADIANT_SEC_PROV_KEYID_SHA256_8,
+	.priv_bytes  = RADIANT_SEC_PROV_S1_PRIV_BYTES,
+	.pub_bytes   = RADIANT_SEC_PROV_S1_PUB_BYTES,
+	.sig_bytes   = RADIANT_SEC_PROV_S1_SIG_BYTES,
+	.key_load    = radiant_sec_prov_crypto_key_load,
+	.pub_export  = radiant_sec_prov_crypto_pub_export,
+	.sign        = radiant_sec_prov_crypto_sign,
+};

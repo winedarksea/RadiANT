@@ -178,6 +178,29 @@ def label(name: str) -> bytes:
 
 LABELS = {name: label(name) for name in LABEL_TEXTS}
 
+# 12.1.3 suites (ADR 0030). Certificate byte 0 names the suite; suite 1 is
+# P-256 and the only production suite. 0xF0..0xFE are experimental: a
+# production verifier rejects them, only test images and test tools use
+# them. 0x00 is the request selector "the device's own suite" and never a
+# certificate's; 0x02..0xEF and 0xFF are reserved.
+SUITE_DEFAULT = 0x00
+SUITE_P256 = 0x01
+SUITE_EXPERIMENTAL = range(0xF0, 0xFF)
+PRODUCTION_SUITES = frozenset({SUITE_P256})
+LABEL_SUITE_OFFSET = 31        # byte 31 of a signing label is the suite
+
+
+def suite_label(name: str, suite: int) -> bytes:
+    """The label a signer of `suite` uses (12.1.2): byte 31 carries the
+    suite id, except for suite 1, whose labels are the table's bytes. The
+    KDF label is not a signing label and never carries one."""
+    base = LABELS[name]
+    if suite in (SUITE_DEFAULT, SUITE_P256) or name == "label_kdf":
+        return base
+    if not 0 < suite < 0xFF:
+        raise MalformedError("suite 0x%02X is reserved" % suite)
+    return base[:LABEL_SUITE_OFFSET] + bytes([suite])
+
 # 12.1.4 enumerations.
 ASSURANCE_MAX = 3
 PROFILE_BITS = {0: 0x0B, 1: 0x11, 2: 0x77}  # bit -> device type
@@ -487,9 +510,15 @@ class Certificate:
 
     def __post_init__(self):
         what = "batch certificate" if self.batch else "certificate"
-        if _uint(self.version, 8, "version") != 1:
-            raise MalformedError("%s version %d; only 1 is defined"
-                                 % (what, self.version))
+        # Byte 0 is the suite (12.1.3; it was "version"): this codec is
+        # the production one, suite 1 only.
+        if _uint(self.version, 8, "suite") != SUITE_P256:
+            if self.version in SUITE_EXPERIMENTAL:
+                raise MalformedError("%s suite 0x%02X is experimental; a "
+                                     "production verifier never accepts it"
+                                     % (what, self.version))
+            raise MalformedError("%s suite 0x%02X; only suite 1 (P-256) is "
+                                 "defined" % (what, self.version))
         if _uint(self.assurance, 8, "assurance level") > ASSURANCE_MAX:
             raise MalformedError("assurance level %d is reserved (4..255)"
                                  % self.assurance)
@@ -1618,26 +1647,41 @@ def join_request(frames) -> tuple:
                                                  for i in range(first.count))
 
 
-def get_cert_payload() -> bytes:
-    return bytes(5)
+def _selector(sel: int, suites, what: str) -> int:
+    """A request's suite selector (12.3.3): 0, or a suite the device holds.
+    Anything else is malformed (NOT_SUPPORTED detail 1), which is also what
+    a device without selectors answers for the then-reserved byte."""
+    if sel != SUITE_DEFAULT and sel not in suites:
+        raise MalformedError("%s suite selector 0x%02X names a suite this "
+                             "device does not hold" % (what, sel))
+    return sel
 
 
-def decode_get_cert_payload(payload) -> None:
+def get_cert_payload(suite: int = SUITE_DEFAULT) -> bytes:
+    """[0] the suite selector (0 = the device's own), [1..4] reserved."""
+    return bytes([_uint(suite, 8, "suite selector")]) + bytes(4)
+
+
+def decode_get_cert_payload(payload, suites=PRODUCTION_SUITES) -> int:
+    """The selector. `suites` are the ones the device holds."""
     payload = _exact(payload, 5, "GET_CERT payload")
-    if any(payload):
-        raise MalformedError("GET_CERT's five payload bytes are reserved")
+    if any(payload[1:]):
+        raise MalformedError("GET_CERT payload bytes 1..4 are reserved")
+    return _selector(payload[0], suites, "GET_CERT")
 
 
-def get_statement_payload(nonce: bytes) -> bytes:
-    """4 reserved bytes, then the 16-byte nonce (the last frame carries 40
-    nonce bits)."""
-    return bytes(4) + _exact(nonce, NONCE_LEN, "nonce")
+def get_statement_payload(nonce: bytes, suite: int = SUITE_DEFAULT) -> bytes:
+    """The suite selector, 3 reserved bytes, then the 16-byte nonce (the
+    last frame carries 40 nonce bits)."""
+    return bytes([_uint(suite, 8, "suite selector")]) + bytes(3) + \
+        _exact(nonce, NONCE_LEN, "nonce")
 
 
-def decode_get_statement_payload(payload) -> bytes:
+def decode_get_statement_payload(payload, suites=PRODUCTION_SUITES) -> bytes:
     payload = _exact(payload, 20, "GET_STATEMENT payload")
-    if any(payload[:4]):
-        raise MalformedError("GET_STATEMENT payload bytes 0..3 are reserved")
+    if any(payload[1:4]):
+        raise MalformedError("GET_STATEMENT payload bytes 1..3 are reserved")
+    _selector(payload[0], suites, "GET_STATEMENT")
     return payload[4:]
 
 
@@ -1791,6 +1835,154 @@ def decode_request(op: int, payload):
     if op == OP_SESSION_CTL:
         return SessionCtl.decode(payload)
     raise UnknownOpError("op %d is reserved" % op)
+
+
+# ── 12.3.16 Large-object carriage (ADR 0030) ────────────────────────────────
+#
+# Only for an object over 190 bytes; no suite 1 object is one. Op 6 stays out
+# of OPS: a production device without large-object carriage answers it as an
+# unknown op, and the reference model is that device.
+
+OP_GET_SEGMENTS = 6
+LOBJ_SEG_LEN = 256
+LOBJ_MAX_SEGS = 64
+LOBJ_MAX_LEN = LOBJ_SEG_LEN * LOBJ_MAX_SEGS     # 16 384
+LOBJ_DESC_LEN = 12
+LOBJ_DESC_FLAG = 0x80                           # subtype bit 7
+LOBJ_HDR_LEN = 8
+LOBJ_MASK_BITS = 24
+OBJECT_MAX_LEN = 190             # the page carriage's limit (12.3.5)
+
+
+@dataclass(frozen=True)
+class LargeObjectDescriptor:
+    """The 12-byte descriptor a device sends in place of an object over 190
+    bytes (12.3.16), under that object's kind and toggle, subtype bit 7."""
+
+    length: int
+    segments: int
+    rf: int
+    period: int
+    channel_id: bytes
+
+    def __post_init__(self):
+        if not OBJECT_MAX_LEN < self.length <= LOBJ_MAX_LEN:
+            raise MalformedError("large-object length %d is outside 191..%d"
+                                 % (self.length, LOBJ_MAX_LEN))
+        if self.segments != -(-self.length // LOBJ_SEG_LEN):
+            raise MalformedError("descriptor says %d segments for %d bytes"
+                                 % (self.segments, self.length))
+
+    @classmethod
+    def decode(cls, data) -> "LargeObjectDescriptor":
+        data = _exact(data, LOBJ_DESC_LEN, "large-object descriptor")
+        if any(data[10:12]):
+            raise MalformedError("descriptor bytes 10..11 are reserved")
+        return cls(int.from_bytes(data[0:2], "little"), data[2], data[3],
+                   int.from_bytes(data[4:6], "little"), bytes(data[6:10]))
+
+    def encode(self) -> bytes:
+        return (_le(self.length, 2) + bytes([self.segments, self.rf])
+                + _le(self.period, 2) + _exact(self.channel_id, 4, "channel ID")
+                + bytes(2))
+
+
+def get_segments_payload(kind: int, toggle: int, first: int,
+                         mask24: int) -> bytes:
+    """GET_SEGMENTS (op 6): kind | toggle, the first segment, a 24-bit mask
+    (bit i = segment first + i)."""
+    if kind not in (KIND_CERT, KIND_STATEMENT, KIND_CLOSE) or toggle not in (0, 1):
+        raise MalformedError("GET_SEGMENTS names kind %d toggle %d"
+                             % (kind, toggle))
+    if not 0 <= first < LOBJ_MAX_SEGS or not 0 < mask24 < (1 << LOBJ_MASK_BITS):
+        raise MalformedError("GET_SEGMENTS first %d mask 0x%x" % (first, mask24))
+    return bytes([(kind << 6) | (toggle << 5), first]) + _le(mask24, 3)
+
+
+@dataclass(frozen=True)
+class SegmentBurst:
+    kind: int
+    toggle: int
+    index: int
+    object_length: int
+    data: bytes
+
+    @classmethod
+    def decode(cls, burst) -> "SegmentBurst":
+        """One segment's burst: an 8-byte header packet, then the segment
+        padded to a multiple of 8 (12.3.16)."""
+        burst = bytes(burst)
+        if len(burst) < LOBJ_HDR_LEN + 8 or len(burst) % 8:
+            raise MalformedError("segment burst of %d bytes" % len(burst))
+        h = burst[:LOBJ_HDR_LEN]
+        if h[0] & 0x1F or any(h[6:8]):
+            raise MalformedError("segment header reserved bits set")
+        seg_len = int.from_bytes(h[4:6], "little")
+        olen = int.from_bytes(h[2:4], "little")
+        body = burst[LOBJ_HDR_LEN:]
+        if not 0 < seg_len <= LOBJ_SEG_LEN or \
+                len(body) != (seg_len + 7) // 8 * 8:
+            raise MalformedError("segment length %d in a %d-byte burst"
+                                 % (seg_len, len(burst)))
+        if any(body[seg_len:]):
+            raise MalformedError("segment padding is not zero")
+        return cls(h[0] >> 6, (h[0] >> 5) & 1, h[1], olen, body[:seg_len])
+
+
+class LargeObjectAssembler:
+    """A verifier's reassembly of one large object from segment bursts, and
+    the GET_SEGMENTS requests that repair it. A burst that disagrees with
+    the descriptor is discarded whole (12.3.16)."""
+
+    def __init__(self, kind: int, toggle: int, desc: LargeObjectDescriptor):
+        self.kind, self.toggle, self.desc = kind, toggle, desc
+        self.parts = {}
+
+    def _seg_len(self, i: int) -> int:
+        return min(LOBJ_SEG_LEN, self.desc.length - i * LOBJ_SEG_LEN)
+
+    def feed(self, burst) -> bool:
+        """True when the burst was a segment of this object. The first copy
+        of a segment is kept: a repeat (a repair crossing a late original)
+        must match it, and one that does not is refused, so a bad copy can
+        never silently replace a good one and leave nothing to repair."""
+        try:
+            s = SegmentBurst.decode(burst)
+        except MalformedError:
+            return False
+        if (s.kind, s.toggle, s.object_length) != \
+                (self.kind, self.toggle, self.desc.length) or \
+                s.index >= self.desc.segments or \
+                len(s.data) != self._seg_len(s.index):
+            return False
+        have = self.parts.setdefault(s.index, s.data)
+        return have == s.data
+
+    def missing(self) -> list:
+        return [i for i in range(self.desc.segments) if i not in self.parts]
+
+    def done(self) -> bool:
+        return not self.missing()
+
+    def requests(self) -> list:
+        """GET_SEGMENTS payloads naming every missing segment, 24 at a time
+        from the lowest missing one."""
+        out, miss = [], self.missing()
+        while miss:
+            first = miss[0]
+            mask = 0
+            for i in miss:
+                if i - first < LOBJ_MASK_BITS:
+                    mask |= 1 << (i - first)
+            out.append(get_segments_payload(self.kind, self.toggle, first, mask))
+            miss = [i for i in miss if i - first >= LOBJ_MASK_BITS]
+        return out
+
+    def object(self) -> bytes:
+        if not self.done():
+            raise MalformedError("large object incomplete; missing %s"
+                                 % self.missing())
+        return b"".join(self.parts[i] for i in range(self.desc.segments))
 
 
 # ── 12.3.5 Response frames and status (0xF6, outbound broadcast) ────────────

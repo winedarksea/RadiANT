@@ -719,6 +719,141 @@ class TestSessionPages(unittest.TestCase):
 # ── Request frames ──────────────────────────────────────────────────────────
 
 
+class TestSuites(unittest.TestCase):
+    """ADR 0030: the suite byte, the per-suite labels and the selector."""
+
+    def test_suite_1_labels_are_the_table_and_others_carry_byte_31(self):
+        for name in pv.LABEL_TEXTS:
+            with self.subTest(label=name):
+                self.assertEqual(pv.LABELS[name][31], 0)
+                self.assertEqual(pv.suite_label(name, pv.SUITE_P256),
+                                 pv.LABELS[name])
+                self.assertEqual(pv.suite_label(name, pv.SUITE_DEFAULT),
+                                 pv.LABELS[name])
+                other = pv.suite_label(name, 0xF0)
+                if name == "label_kdf":
+                    self.assertEqual(other, pv.LABELS[name])
+                else:
+                    self.assertEqual(other[:31], pv.LABELS[name][:31])
+                    self.assertEqual(other[31], 0xF0)
+
+    def test_certificate_suite_byte(self):
+        raw = bytearray(CERT.encode())
+        self.assertEqual(raw[0], pv.SUITE_P256)
+        for suite in (0x00, 0x02, 0xEF, 0xF0, 0xFE, 0xFF):
+            raw[0] = suite
+            with self.subTest(suite=suite), \
+                    self.assertRaises(pv.MalformedError) as cm:
+                pv.Certificate.decode(bytes(raw))
+            if suite in pv.SUITE_EXPERIMENTAL:
+                self.assertIn("experimental", str(cm.exception))
+
+    def test_selectors(self):
+        self.assertEqual(pv.get_cert_payload(), bytes(5))
+        self.assertEqual(pv.get_statement_payload(NONCE), bytes(4) + NONCE)
+        for sel in (pv.SUITE_DEFAULT, pv.SUITE_P256):
+            self.assertEqual(pv.decode_get_cert_payload(
+                pv.get_cert_payload(sel)), sel)
+            self.assertEqual(pv.decode_get_statement_payload(
+                pv.get_statement_payload(NONCE, sel)), NONCE)
+        for sel in (0x02, 0xF0, 0xFF):
+            with self.subTest(sel=sel):
+                with self.assertRaises(pv.MalformedError):
+                    pv.decode_get_cert_payload(pv.get_cert_payload(sel))
+                with self.assertRaises(pv.MalformedError):
+                    pv.decode_get_statement_payload(
+                        pv.get_statement_payload(NONCE, sel))
+                # A device holding that suite serves it.
+                self.assertEqual(pv.decode_get_cert_payload(
+                    pv.get_cert_payload(sel), suites={sel}), sel)
+        with self.assertRaises(pv.MalformedError):
+            pv.decode_get_cert_payload(bytes([0, 0, 0, 0, 1]))
+        with self.assertRaises(pv.MalformedError):
+            pv.decode_get_statement_payload(bytes([0, 0, 1, 0]) + NONCE)
+
+
+class TestLargeObjects(unittest.TestCase):
+    """12.3.16: the descriptor, segment bursts, reassembly and repair. The
+    bytes are built here from the spec text, as the firmware's ztest
+    (radiant/tests/src/test_prov_lobj.c) builds its own."""
+
+    def burst(self, kind, toggle, idx, olen, data):
+        body = data + bytes(-len(data) % 8)
+        return bytes([(kind << 6) | (toggle << 5), idx]) + \
+            olen.to_bytes(2, "little") + len(data).to_bytes(2, "little") + \
+            bytes(2) + body
+
+    def test_descriptor(self):
+        raw = bytes([0x00, 0x20, 32, 66, 0x00, 0x10, 0x34, 0x12, 0x0B, 0x0D,
+                     0, 0])
+        d = pv.LargeObjectDescriptor.decode(raw)
+        self.assertEqual((d.length, d.segments, d.rf, d.period),
+                         (8192, 32, 66, 4096))
+        self.assertEqual(d.channel_id, bytes([0x34, 0x12, 0x0B, 0x0D]))
+        self.assertEqual(d.encode(), raw)
+        for bad in (bytes([190, 0, 1]) + raw[3:],          # fits the pages
+                    raw[:2] + bytes([31]) + raw[3:],         # wrong count
+                    raw[:11] + b"\x01",                       # reserved
+                    bytes([0x01, 0x40, 64]) + raw[3:]):      # > 16 KB
+            with self.subTest(bad=bad.hex()), \
+                    self.assertRaises(pv.MalformedError):
+                pv.LargeObjectDescriptor.decode(bad)
+
+    def test_get_segments_payload(self):
+        self.assertEqual(pv.get_segments_payload(pv.KIND_CERT, 1, 3, 0x000005),
+                         bytes([0x20, 3, 5, 0, 0]))
+        for args in ((pv.KIND_STATUS, 0, 0, 1), (0, 0, 64, 1), (0, 0, 0, 0),
+                     (0, 0, 0, 1 << 24)):
+            with self.subTest(args=args), self.assertRaises(pv.MalformedError):
+                pv.get_segments_payload(*args)
+
+    def test_reassembly_through_loss(self):
+        obj = bytes((i * 7 + (i >> 8)) & 0xFF for i in range(2500))
+        d = pv.LargeObjectDescriptor(2500, 10, 66, 4096, bytes(4))
+        a = pv.LargeObjectAssembler(pv.KIND_STATEMENT, 0, d)
+        segs = [obj[i:i + 256] for i in range(0, 2500, 256)]
+        self.assertEqual(len(segs[-1]), 196)
+        for i, s in enumerate(segs):
+            if i % 3 != 1:
+                self.assertTrue(a.feed(self.burst(1, 0, i, 2500, s)))
+        self.assertEqual(a.missing(), [1, 4, 7])
+        self.assertEqual(a.requests(),
+                         [pv.get_segments_payload(1, 0, 1, 0b1001001)])
+        # Bursts that disagree with the descriptor are discarded whole.
+        self.assertFalse(a.feed(self.burst(1, 1, 1, 2500, segs[1])))
+        self.assertFalse(a.feed(self.burst(1, 0, 1, 2600, segs[1])))
+        self.assertFalse(a.feed(self.burst(1, 0, 1, 2500, segs[1][:100])))
+        self.assertFalse(a.feed(self.burst(1, 0, 10, 2500, segs[1])))
+        self.assertFalse(a.feed(self.burst(1, 0, 1, 2500, segs[1])[:-8]))
+        with self.assertRaises(pv.MalformedError):
+            a.object()
+        for i in (1, 4, 7):
+            self.assertTrue(a.feed(self.burst(1, 0, i, 2500, segs[i])))
+        self.assertTrue(a.done())
+        self.assertEqual(a.object(), obj)
+        # A repeat of a held segment must match it; a differing one is
+        # refused and the first copy stays.
+        self.assertTrue(a.feed(self.burst(1, 0, 4, 2500, segs[4])))
+        self.assertFalse(a.feed(self.burst(1, 0, 4, 2500, bytes(256))))
+        self.assertEqual(a.object(), obj)
+
+    def test_descriptor_constructor_checks(self):
+        for length, nseg in ((2500, 3), (190, 1), (16385, 65)):
+            with self.subTest(length=length), \
+                    self.assertRaises(pv.MalformedError):
+                pv.LargeObjectDescriptor(length, nseg, 66, 4096, bytes(4))
+
+    def test_requests_split_at_24(self):
+        d = pv.LargeObjectDescriptor(16384, 64, 66, 4096, bytes(4))
+        a = pv.LargeObjectAssembler(pv.KIND_CERT, 0, d)
+        reqs = a.requests()
+        self.assertEqual([r[1] for r in reqs], [0, 24, 48])
+        self.assertEqual(reqs[2][2:], (0xFFFF).to_bytes(3, "little"))
+
+    def test_op_6_is_not_a_production_op(self):
+        self.assertNotIn(pv.OP_GET_SEGMENTS, pv.OPS)
+
+
 class TestRequests(unittest.TestCase):
     def test_frame_layout(self):
         (frame,) = pv.split_request(pv.OP_GET_CERT, 5, pv.get_cert_payload())
@@ -792,8 +927,12 @@ class TestRequests(unittest.TestCase):
     def test_reserved_payload_bits(self):
         with self.assertRaises(MalformedError):
             pv.decode_get_cert_payload(bytes([0, 0, 0, 0, 1]))
-        with self.assertRaises(MalformedError):
-            pv.decode_get_statement_payload(bytes([1]) + bytes(19))
+        # Byte 0 is the suite selector (ADR 0030): 1 is served, 2 is not.
+        self.assertEqual(pv.decode_get_statement_payload(
+            bytes([1]) + bytes(19)), bytes(16))
+        for raw in (bytes([2]) + bytes(19), bytes([0, 0, 0, 1]) + bytes(16)):
+            with self.assertRaises(MalformedError):
+                pv.decode_get_statement_payload(raw)
         for bit in range(3):
             raw = pv.Resend(1, 0, 0, 1).payload()
             raw = bytes([raw[0] | (1 << bit)]) + raw[1:]

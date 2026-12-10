@@ -126,7 +126,10 @@
 # 2026-12-09: 57 (review fixes): radiant.sensor_settings_glue (radiant/tests/sensor_settings_glue:
 # flush against a write pass in flight, over the real settings subsystem).
 # 2026-12-09 (bluefin bl6f, wip/ble-6b): 58 with the review-fix scenario, + radiant.ble_source.
-min_scenarios: 58
+# 2026-12-09: 59 (wip/prov-suite, ADR 0030): radiant.unit.provenance_lobj (the
+# unit suites with CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ=y; test_prov_lobj.c
+# exists only there).
+min_scenarios: 59
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -501,7 +504,12 @@ min_scenarios: 58
 # merged over review fixes (20124) + 3 ble_decode (bluefin blfa 20127): 20127 + 39 = 20166 expected.
 # 2026-12-09 (wip/ble-6b review 1): 20169, +3 radiant.ble_source.
 # 2026-12-09 (wip/ble-6b review 2): 20171, +2 radiant.ble_source.
-min_testcases: 20171
+# 2026-12-09 (bluefin pq2, wip/prov-suite): 21908, the observed count: the new
+# radiant.unit.provenance_lobj scenario (1733) and two test_provenance.c suite
+# cases (selector, labels) in each provenance scenario.
+# 2026-12-09 (bluefin pq3): 21910, +2 in radiant.unit.provenance_lobj (BLE on there).
+# 2026-12-10 (bluefin pq4): 21911, +1 in radiant.unit.provenance_lobj.
+min_testcases: 21911
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1129,7 +1137,8 @@ min_cases.smart_trainer.node_unprovisioned: 1
 # 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
 # 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
 # 2026-12-09 (bluefin bl6f, wip/ble-6b): +2 test_binding.c (BLE/ANT rows with equal ids, unknown transport); raised to the observed count, which also takes up older slack.
-min_cases.radiant.unit.provenance: 1728
+# 2026-12-09 (bluefin pq2, wip/prov-suite): +2 test_provenance.c suite cases (ADR 0030).
+min_cases.radiant.unit.provenance: 1730
 # radiant.unit.provenance_psa (2026-11-29, provenance package 5, cassandra
 # pv5s): the unit suites through mbedTLS's PSA (provenance_psa.conf, four key
 # slots); test_provenance_psa.c's published vectors and end-to-end cases. One
@@ -1173,7 +1182,13 @@ min_cases.radiant.unit.provenance_psa: 1611
 # 2026-12-09 (bluefin bl1c, wip/ble-1): +7 test_profile_battery.c (the page-82 battery setters); raised to the observed count, which also takes up older slack.
 # 2026-12-09 (bluefin bl1d): +1, the test_event.c case from master 178f7e62 (merged into wip/ble-1).
 # 2026-12-09 (wip/ble-6b merge): +2 test_binding.c (BLE/ANT rows with equal ids, unknown transport).
-min_cases.radiant.unit.provenance_ble: 1727
+# 2026-12-09 (bluefin pq2, wip/prov-suite): +2 test_provenance.c suite cases.
+min_cases.radiant.unit.provenance_ble: 1731
+# radiant.unit.provenance_lobj (2026-12-09, bluefin pq2, wip/prov-suite, ADR
+# 0030): every case of radiant.unit.provenance_ble (1731, BLE carriage on)
+# plus test_prov_lobj.c's four (bluefin pq3); five since the review fix
+# (bluefin pq4).
+min_cases.radiant.unit.provenance_lobj: 1736
 
 # radiant.sensor (2026-12-09, bluefin bl1c, wip/ble-1): radiant/tests/sensor - the HRS encoder (6,
 # moved from hrm_ble.publish), radiant_sensor_hr (20: 18 moved, plus the sequence-jump and wrap cases),

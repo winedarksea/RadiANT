@@ -46,10 +46,22 @@ extern "C" {
 
 /* ── Object sizes (12.1) ───────────────────────────────────────────────── */
 
-#define RADIANT_SEC_PROV_CERT_BYTES       120u
-#define RADIANT_SEC_PROV_CERT_SIGNED      56u
+/* Certificate layout for a suite with `pub`-byte public keys and `sig`-byte
+ * signatures (12.1.3): 23 fixed bytes, the device key, the issuer
+ * signature. Byte 0 is the suite. */
 #define RADIANT_SEC_PROV_CERT_PUB_OFF     23u
+#define RADIANT_SEC_PROV_CERT_SIGNED_LEN(pub) (RADIANT_SEC_PROV_CERT_PUB_OFF + (pub))
+#define RADIANT_SEC_PROV_CERT_LEN(pub, sig)   (RADIANT_SEC_PROV_CERT_SIGNED_LEN(pub) + (sig))
+
+/* Suite 1's certificate: 56 signed bytes, then a 64-byte signature. */
+#define RADIANT_SEC_PROV_CERT_BYTES \
+	RADIANT_SEC_PROV_CERT_LEN(RADIANT_SEC_PROV_S1_PUB_BYTES, RADIANT_SEC_PROV_S1_SIG_BYTES)
+#define RADIANT_SEC_PROV_CERT_SIGNED \
+	RADIANT_SEC_PROV_CERT_SIGNED_LEN(RADIANT_SEC_PROV_S1_PUB_BYTES)
 #define RADIANT_SEC_PROV_LABEL_BYTES      32u
+/* Byte 31 of a label carries the suite id, 0 for suite 1 (12.1.2). No label
+ * text is longer than 30 bytes. */
+#define RADIANT_SEC_PROV_LABEL_SUITE_OFF  31u
 #define RADIANT_SEC_PROV_MANIFEST_BYTES   54u
 #define RADIANT_SEC_PROV_CLOSE_TAIL_BYTES 9u
 #define RADIANT_SEC_PROV_NONCE_BYTES      16u
@@ -72,11 +84,31 @@ extern "C" {
  * folds it when the port has no R72 fold for the opening manifest. */
 #define RADIANT_SEC_PROV_MAN_DEV_NORM     41u
 
-/* Statement objects (12.1.6) and the close (12.1.11). */
-#define RADIANT_SEC_PROV_OBJ_PLAIN_BYTES  118u
-#define RADIANT_SEC_PROV_OBJ_OPEN_BYTES   152u
-#define RADIANT_SEC_PROV_OBJ_CLOSE_BYTES  127u
+/* Statement objects (12.1.6) and the close (12.1.11) for a suite with
+ * `sig`-byte signatures. The opening statement's device ephemeral key is a
+ * session key (P-256 ECDH in every suite), not the suite's. */
+#define RADIANT_SEC_PROV_OBJ_PLAIN_LEN(sig) (RADIANT_SEC_PROV_MANIFEST_BYTES + (sig))
+#define RADIANT_SEC_PROV_OBJ_OPEN_LEN(sig) \
+	(RADIANT_SEC_PROV_MANIFEST_BYTES + RADIANT_SEC_PROV_PUB_C_BYTES + 1u + (sig))
+#define RADIANT_SEC_PROV_OBJ_CLOSE_LEN(sig) \
+	(RADIANT_SEC_PROV_MANIFEST_BYTES + RADIANT_SEC_PROV_CLOSE_TAIL_BYTES + (sig))
+
+/* Suite 1's objects: 118, 152 and 127 bytes. */
+#define RADIANT_SEC_PROV_OBJ_PLAIN_BYTES RADIANT_SEC_PROV_OBJ_PLAIN_LEN(RADIANT_SEC_PROV_S1_SIG_BYTES)
+#define RADIANT_SEC_PROV_OBJ_OPEN_BYTES  RADIANT_SEC_PROV_OBJ_OPEN_LEN(RADIANT_SEC_PROV_S1_SIG_BYTES)
+#define RADIANT_SEC_PROV_OBJ_CLOSE_BYTES RADIANT_SEC_PROV_OBJ_CLOSE_LEN(RADIANT_SEC_PROV_S1_SIG_BYTES)
+
+/* The page carriage's limit (12.3.5: a u8 length, at most 32 frames). A
+ * larger object travels only by large-object carriage (ADR 0030); no
+ * suite 1 object ever does. */
 #define RADIANT_SEC_PROV_OBJ_MAX_BYTES    190u
+
+/* The largest object of each kind over the suites this build enables. */
+#define RADIANT_SEC_PROV_CERT_MAX_BYTES \
+	RADIANT_SEC_PROV_CERT_LEN(RADIANT_SEC_PROV_PUB_MAX, RADIANT_SEC_PROV_SIG_MAX)
+#define RADIANT_SEC_PROV_OBJ_PLAIN_MAX RADIANT_SEC_PROV_OBJ_PLAIN_LEN(RADIANT_SEC_PROV_SIG_MAX)
+#define RADIANT_SEC_PROV_OBJ_OPEN_MAX  RADIANT_SEC_PROV_OBJ_OPEN_LEN(RADIANT_SEC_PROV_SIG_MAX)
+#define RADIANT_SEC_PROV_OBJ_CLOSE_MAX RADIANT_SEC_PROV_OBJ_CLOSE_LEN(RADIANT_SEC_PROV_SIG_MAX)
 
 #define RADIANT_SEC_PROV_SUBTYPE_PLAIN    0x00u
 #define RADIANT_SEC_PROV_SUBTYPE_OPEN     0x01u
@@ -99,6 +131,8 @@ extern "C" {
 #define RADIANT_SEC_PROV_OP_RESEND        3u
 #define RADIANT_SEC_PROV_OP_OPEN_SESSION  4u
 #define RADIANT_SEC_PROV_OP_SESSION_CTL   5u
+/* Large-object carriage only (12.3.16, ADR 0030); otherwise an unknown op. */
+#define RADIANT_SEC_PROV_OP_GET_SEGMENTS  6u
 
 #define RADIANT_SEC_PROV_KIND_CERT        0u
 #define RADIANT_SEC_PROV_KIND_STATEMENT   1u
@@ -146,7 +180,9 @@ void radiant_sec_prov_reset(void);
 
 /*
  * Structural certificate check against our own key (12.1.3, 12.1.4,
- * 12.1.8 "Boot check"): version 1, assurance level <= 3, a non-empty
+ * 12.1.8 "Boot check"): the device's suite in byte 0 (suite 1, 0x01, in
+ * every production build; the byte was "version"), assurance level <= 3, a
+ * non-empty
  * permitted-profile set with no reserved bit (bits 0..2 name 0x0B, 0x11,
  * and 0x77), a defined equipment type (1..4), a compressed key prefix,
  * and the certificate's device public key byte-equal to `dev_pub_c`. The
@@ -224,12 +260,20 @@ enum radiant_sec_prov_rx radiant_sec_prov_rx(uint32_t now_ms,
  * §12, but bypass ANT frame reassembly. Object reads return canonical signed
  * object bytes, not ANT F6 fragments. This API is serialized by api_lock. */
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+/* Kind 5 carries one large-object segment (12.3.16): object kind, segment
+ * index, u16 object length, then up to 256 bytes. */
+#define RADIANT_SEC_PROV_BLE_KIND_SEGMENT 5u
+#define RADIANT_SEC_PROV_BLE_OBJ_BYTES    (4u + 256u)
+#else
+#define RADIANT_SEC_PROV_BLE_OBJ_BYTES    RADIANT_SEC_PROV_OBJ_MAX_BYTES
+#endif
 struct radiant_sec_prov_ble_object {
 	uint8_t kind;
 	uint8_t subtype;
 	uint8_t transfer_id;
 	uint16_t len;
-	uint8_t bytes[RADIANT_SEC_PROV_OBJ_MAX_BYTES];
+	uint8_t bytes[RADIANT_SEC_PROV_BLE_OBJ_BYTES];
 };
 int radiant_sec_prov_ble_request(uint32_t now_ms, uint8_t op, uint8_t transfer_id,
 				const uint8_t *payload, size_t len);
@@ -664,6 +708,14 @@ uint32_t radiant_sec_prov_statement_counter(void);
  */
 void radiant_sec_prov_test_resend_max(uint32_t max);
 void radiant_sec_prov_test_statement_counter(uint32_t ctr);
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+/* Start carrying `data` (191..LARGE_OBJ_MAX_BYTES) as if a request had
+ * produced it: the descriptor on the page carriage, the segments in the
+ * large-object store (12.3.16). No production object is that large, so
+ * only a test can make one. RADIANT_SEC_EAGAIN while sending. */
+int radiant_sec_prov_test_large_object(uint32_t now_ms, uint8_t kind, uint8_t subtype,
+				       const uint8_t *data, uint16_t len);
+#endif
 #endif
 
 /* The 32-byte domain labels (12.1.2), for the session layer and tests. */
@@ -682,6 +734,18 @@ enum radiant_sec_prov_label {
 };
 void radiant_sec_prov_label(enum radiant_sec_prov_label which,
 			    uint8_t out[RADIANT_SEC_PROV_LABEL_BYTES]);
+
+/* The suite this device's key and certificate belong to (12.1.3, ADR 0030):
+ * suite 1 in every production build. The node port loads the key through
+ * it and sizes the "atk" and "atc" records from it. */
+const struct radiant_sec_prov_suite *radiant_sec_prov_device_suite(void);
+
+/* The label as a signer of suite `suite` uses it (12.1.2): byte 31 is the
+ * suite id, except for suite 1 (and the selector value 0), whose labels are
+ * the table's bytes unchanged. The session KDF label never carries a suite:
+ * it is not a signing label. */
+void radiant_sec_prov_label_suite(enum radiant_sec_prov_label which, uint8_t suite,
+				  uint8_t out[RADIANT_SEC_PROV_LABEL_BYTES]);
 
 /* SEC 1 2.3.3 point compression of an uncompressed X || Y. */
 void radiant_sec_prov_compress(const uint8_t xy[RADIANT_SEC_PROV_PUB_XY_BYTES],

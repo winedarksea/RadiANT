@@ -40,8 +40,10 @@ is its JSON Schema, and the checker enforces the same key sets.
   "note": "...",
   "roots": [{"key": "<33-byte compressed hex>", "key_id": "<8-byte hex>",
              "not_before": 1767225600, "not_after": 4102444800,
+             "alg": "p256 (optional)",
              "rollover": "<115-byte hex, optional>", "note": "..."}],
-  "batches": [{"cert": "<120-byte batch certificate hex>", "note": "..."}],
+  "batches": [{"cert": "<120-byte batch certificate hex>",
+               "alg": "p256 (optional)", "note": "..."}],
   "revocations": [{"list": "<signed revocation list hex>", "note": "..."}]
 }
 ```
@@ -55,6 +57,12 @@ fails the check instead of being silently ignored.
 - `manufacturer_id` matches the file name, and each id has one file.
 - Every root key is a valid compressed P-256 point, `key_id` is
   `SHA-256(key)[0..7]`, and no key is listed twice.
+- `alg`, where present on a root or batch, is `"p256"`: the signature suite
+  ([spec 12.1.3](radiant-provenance-spec.md#1213-certificate-and-batch-certificate),
+  ADR 0030). An entry without it is `"p256"`. This registry and the
+  production verifier accept no other value. Experimental suites
+  (`0xF0`–`0xFE`) appear only in a test registry read by a test verifier,
+  never here.
 - `development_only` is true for manufacturer 255 (ANT's development id) and
   for no other. That entry publishes the RadiANT demo root, and no other
   entry lists it or any other published development key as a root or as a

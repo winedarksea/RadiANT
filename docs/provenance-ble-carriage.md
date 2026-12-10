@@ -26,10 +26,11 @@ local to BLE and is outside the signed or MACed payload.
 
 | Request opcode | Body |
 | --- | --- |
-| `1` GET_CERT | Five zero bytes |
-| `2` GET_STATEMENT | Four zero bytes and a 16-byte verifier nonce |
+| `1` GET_CERT | Suite selector byte (`0` = the device's own suite), then four zero bytes |
+| `2` GET_STATEMENT | Suite selector byte, three zero bytes and a 16-byte verifier nonce |
 | `4` OPEN_SESSION | 64-byte verifier public key, T code byte and 15-byte context hash |
 | `5` SESSION_CTL | The five-byte session-control encoding from §12.3.3 |
+| `6` GET_SEGMENTS | Large-object carriage only: the five-byte payload from §12.3.3 |
 
 | Notification kind | Assembled body |
 | --- | --- |
@@ -38,6 +39,11 @@ local to BLE and is outside the signed or MACed payload.
 | `2` | Seven-byte advisory status body from §12.3.5 without the page number |
 | `3` | Session checkpoint or compact notice |
 | `4` | 127-byte signed close |
+| `5` | One large-object segment (§12.3.16): object kind, segment index, `u16` object length, then up to 256 bytes |
+
+The suite selector and kind `5` come from ADR 0030. A suite 1 trainer
+serves selectors `0` and `1` and never sends kind `5`; every suite 1 object
+fits one transfer of the envelope above.
 
 A checkpoint body is 21 bytes. The first three bytes are subtype `1`, slot,
 and T code. They are followed by the 32-bit tick, 16-bit epoch, 32-bit

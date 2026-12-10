@@ -89,6 +89,16 @@ bool radiant_node_provenance_tx_pending(void);
 bool radiant_node_provenance_tx_peek(uint8_t out[RADIANT_SEC_PROV_PAGE_BYTES]);
 void radiant_node_provenance_tx_commit(void);
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+#include <radiant/radiant_sec_prov_lobj.h>
+/* The large-object carriage's side (12.3.16): the transfer channel's
+ * driver asks whether an object is held and on which channel, then takes
+ * one segment burst at a time (peek, send, commit), each under api_lock. */
+bool radiant_node_provenance_lobj_chan(struct radiant_sec_prov_lobj_chan *out);
+size_t radiant_node_provenance_lobj_peek(uint8_t *out, size_t cap);
+void radiant_node_provenance_lobj_commit(void);
+#endif
+
 /* Bluetooth carriage adapter. The request is a complete logical §12
  * payload; the core maps it to its request parser under api_lock. */
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
