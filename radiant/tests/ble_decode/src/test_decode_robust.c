@@ -94,3 +94,29 @@ ZTEST(radiant_ble_decode_robust, test_all_flags_set)
 			     decoders[d].name, rc);
 	}
 }
+
+ZTEST(radiant_ble_decode_robust, test_null_buffer_clears_output)
+{
+	/* The header's promise: on ANY error every has_* is false, including
+	 * a NULL buffer with a stale output from an earlier packet. */
+	union any_dec out;
+
+	memset(&out, 0xA5, sizeof(out));
+	zassert_equal(radiant_ble_decode_hrs(NULL, 4, &out.hrs), -EINVAL);
+	zassert_true(all_zero(&out.hrs, sizeof(out.hrs)));
+	memset(&out, 0xA5, sizeof(out));
+	zassert_equal(radiant_ble_decode_cps(NULL, 4, &out.cps), -EINVAL);
+	zassert_true(all_zero(&out.cps, sizeof(out.cps)));
+	memset(&out, 0xA5, sizeof(out));
+	zassert_equal(radiant_ble_decode_csc(NULL, 4, &out.csc), -EINVAL);
+	zassert_true(all_zero(&out.csc, sizeof(out.csc)));
+	memset(&out, 0xA5, sizeof(out));
+	zassert_equal(radiant_ble_decode_rsc(NULL, 4, &out.rsc), -EINVAL);
+	zassert_true(all_zero(&out.rsc, sizeof(out.rsc)));
+	memset(&out, 0xA5, sizeof(out));
+	zassert_equal(radiant_ble_decode_ftms_bike(NULL, 4, &out.bike), -EINVAL);
+	zassert_true(all_zero(&out.bike, sizeof(out.bike)));
+	memset(&out, 0xA5, sizeof(out));
+	zassert_equal(radiant_ble_decode_ftms_treadmill(NULL, 4, &out.tmd), -EINVAL);
+	zassert_true(all_zero(&out.tmd, sizeof(out.tmd)));
+}

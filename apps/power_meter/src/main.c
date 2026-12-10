@@ -153,6 +153,11 @@ static struct radiant_sensor_power sp;
 static uint16_t meter_devnum = CONFIG_POWER_METER_DEVICE_NUMBER;
 static uint32_t meter_serial = CONFIG_POWER_METER_DEVICE_NUMBER;
 
+/* The slowest cadence the shell takes: one revolution must end before
+ * CONFIG_POWER_METER_STALE_MS, or radiant_sensor_power counts it as a coast
+ * (12 rpm is exactly 5 s, so 13 at the default 5000). */
+#define METER_MIN_CRANK_RPM (60000u / CONFIG_POWER_METER_STALE_MS + 1u)
+
 /* Workqueue-only. */
 static enum meter_mode mode;
 static uint16_t        power_w = 200u;
@@ -969,8 +974,12 @@ static int cmd_meter(const struct shell *sh, size_t argc, char **argv)
 			}
 		} else if (strncmp(argv[i], "cadence=", 8) == 0) {
 			cadence = strtol(argv[i] + 8, &end, 0);
-			if (*end != '\0' || cadence < 0 || cadence > 254) {
-				shell_error(sh, "cadence is 0..254 rpm");
+			if (*end != '\0' || cadence < 0 || cadence > 254 ||
+			    (cadence > 0 && cadence < (long)METER_MIN_CRANK_RPM)) {
+				/* A slower revolution outlasts the stale limit
+				 * and counts as a coast: nothing would move. */
+				shell_error(sh, "cadence is 0 or %u..254 rpm (STALE_MS %d)",
+					    METER_MIN_CRANK_RPM, CONFIG_POWER_METER_STALE_MS);
 				return -EINVAL;
 			}
 		} else {
