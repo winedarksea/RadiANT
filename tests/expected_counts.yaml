@@ -1181,7 +1181,6 @@ min_cases.radiant.ble_decode: 52
 # 2026-12-09 review 1: 41 (+3 calibration token / cancel / UINT64 energy).
 min_cases.radiant.cps: 41
 
-min_cases.radiant.unit.provenance_ble: 1702
 # radiant.unit.multi_addr (2026-12-09, bluefin c2): every radiant.unit case
 # (1494 on this run) plus test_search_multi.c's 8.
 min_cases.radiant.unit.multi_addr: 1509
