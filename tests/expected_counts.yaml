@@ -123,7 +123,9 @@
 # 2026-12-09: 55 (wip/ble-5): scale.wss (apps/scale/tests/wss: the WSS and BCS
 # encoders), reached through `-T app/apps/scale/tests`.
 # 2026-12-09: 56 (wip/ble-5 merge): radiant.cps + scale.wss.
-min_scenarios: 56
+# 2026-12-09: 57 (review fixes): radiant.sensor_settings_glue (radiant/tests/sensor_settings_glue:
+# flush against a write pass in flight, over the real settings subsystem).
+min_scenarios: 57
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -493,7 +495,8 @@ min_scenarios: 56
 # 2026-12-09 (bluefin bl5d, wip/ble-5 review 1): 20041 - +2 FTMS encoder/decoder round trips
 # (radiant.ble_decode), +1 scale.wss Feature check.
 # 2026-12-09 (wip/ble-5 merge): 20100 + 22 (ble-5 over 20019) = 20122 expected.
-min_testcases: 20122
+# 2026-12-09 (review fixes): +2 radiant.sensor_settings_glue = 20124 expected.
+min_testcases: 20124
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1168,6 +1171,10 @@ min_cases.radiant.unit.provenance_ble: 1725
 # 2026-12-09 (wip/ble-4 merge): 92 = 74 (ble-3) + 18 (ble-4: RSC encoder 7, running publisher 11).
 min_cases.radiant.sensor: 92
 
+# radiant.sensor_settings_glue (2026-12-09, review fixes): radiant_sensor_settings_flush()
+# waits for a write already in flight, and a value set mid-write is stored by the next flush.
+min_cases.radiant.sensor_settings_glue: 2
+
 # radiant.ble_decode (2026-12-09, bluefin bl6a, wip/ble-6): radiant/tests/ble_decode - the
 # receiver-side decoders for HRS, CPS, CSC, RSC and FTMS bike/treadmill data: spec vectors for every
 # flag and field, truncation at every byte, a random-bytes sweep, the HRS encoder round trip.
@@ -1181,7 +1188,6 @@ min_cases.radiant.ble_decode: 52
 # 2026-12-09 review 1: 41 (+3 calibration token / cancel / UINT64 energy).
 min_cases.radiant.cps: 41
 
-min_cases.radiant.unit.provenance_ble: 1702
 # radiant.unit.multi_addr (2026-12-09, bluefin c2): every radiant.unit case
 # (1494 on this run) plus test_search_multi.c's 8.
 min_cases.radiant.unit.multi_addr: 1509

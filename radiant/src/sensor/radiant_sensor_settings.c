@@ -178,12 +178,24 @@ void radiant_sensor_settings_disconnected(void)
 int radiant_sensor_settings_flush(void)
 {
 	bool dirty;
-	k_spinlock_key_t key = k_spin_lock(&lock);
+	int rc = 0;
+	k_spinlock_key_t key;
 
+	/* Wait out a pass already in flight first: it took its entries (and
+	 * cleared their dirty marks) before saving them, so the marks alone
+	 * would say "nothing to do" while that save is still running, and a
+	 * shutdown after this returned could lose it. write_pass() takes the
+	 * mutex again; Zephyr mutexes nest for their owner. */
+	k_mutex_lock(&write_mutex, K_FOREVER);
+	key = k_spin_lock(&lock);
 	ensure_core();
 	dirty = radiant_sensor_settings_core_dirty(&core);
 	k_spin_unlock(&lock, key);
-	return dirty ? write_pass() : 0;
+	if (dirty) {
+		rc = write_pass();
+	}
+	k_mutex_unlock(&write_mutex);
+	return rc;
 }
 
 static int h_set(const char *name, size_t len, settings_read_cb read_cb, void *cb_arg)
