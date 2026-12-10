@@ -403,6 +403,18 @@ uint8_t treadmill_cadence_strides_min(uint32_t strides_min_16)
 	return (whole > 255u) ? 255u : (uint8_t)whole;
 }
 
+void treadmill_sdm_cadence(uint32_t strides_min_16, uint8_t *whole, uint8_t *frac)
+{
+	/* Truncate, not round: the fraction carries the rest. */
+	if (strides_min_16 > (255u * 16u + 15u)) {
+		*whole = 255u;
+		*frac = 15u;
+	} else {
+		*whole = (uint8_t)(strides_min_16 / 16u);
+		*frac = (uint8_t)(strides_min_16 % 16u);
+	}
+}
+
 int16_t treadmill_ftms_incline_from_fec(int32_t centi_pct)
 {
 	/* Saturate first, which also keeps INT32_MIN away from the negation

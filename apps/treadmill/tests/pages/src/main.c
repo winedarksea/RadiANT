@@ -67,6 +67,34 @@ ZTEST(treadmill_pages, test_strides_become_steps_and_the_factor_is_two)
 		      NULL);
 }
 
+ZTEST(treadmill_pages, test_sdm_cadence_is_floor_plus_fraction)
+{
+	uint8_t whole;
+	uint8_t frac;
+
+	/* 85.5 strides/min: 85 + 8/16. The old path sent the ROUNDED FE-C
+	 * value (86) plus the fraction, which a receiver read as 86.5. */
+	treadmill_sdm_cadence(85u * 16u + 8u, &whole, &frac);
+	zassert_equal(whole, 85u, "the fraction must not be counted twice");
+	zassert_equal(frac, 8u, NULL);
+
+	treadmill_sdm_cadence(85u * 16u + 15u, &whole, &frac);
+	zassert_equal(whole, 85u, NULL);
+	zassert_equal(frac, 15u, NULL);
+
+	treadmill_sdm_cadence(0u, &whole, &frac);
+	zassert_equal(whole, 0u, NULL);
+	zassert_equal(frac, 0u, NULL);
+
+	/* Saturates at 255 + 15/16, never wraps. */
+	treadmill_sdm_cadence(255u * 16u + 15u, &whole, &frac);
+	zassert_equal(whole, 255u, NULL);
+	zassert_equal(frac, 15u, NULL);
+	treadmill_sdm_cadence(300u * 16u + 3u, &whole, &frac);
+	zassert_equal(whole, 255u, NULL);
+	zassert_equal(frac, 15u, NULL);
+}
+
 ZTEST(treadmill_pages, test_incline_scales_between_fec_and_ftms)
 {
 	/* +3.00 % is 300 in FE-C's 0.01 % and 30 in FTMS's 0.1 %. A missing

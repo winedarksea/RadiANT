@@ -282,6 +282,13 @@ void treadmill_state_set_user_mass(struct treadmill_state *s,
 /* Whole strides per minute, for FE-C page 19. Rounds to nearest. */
 uint8_t treadmill_cadence_strides_min(uint32_t strides_min_16);
 
+/*
+ * The ANT+ SDM split of the same cadence: *whole = floor(strides/16) and
+ * *frac = the 1/16 remainder, saturating at 255 + 15/16. NOT the rounded
+ * FE-C value plus the fraction: 85.5 strides/min would then read 86.5.
+ */
+void treadmill_sdm_cadence(uint32_t strides_min_16, uint8_t *whole, uint8_t *frac);
+
 /* Whole STEPS per minute, for BLE RSC, is radiant_ble_rscs_cadence_from_strides16()
  * in <radiant/radiant_ble_rscs.h> (moved into the module with the RSC service):
  * twice the strides, doubled before rounding, clamped at 255. */
