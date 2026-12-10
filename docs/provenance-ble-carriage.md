@@ -70,7 +70,8 @@ ANT repeats notices to cover broadcast loss.
 
 The trainer sends up to 16 notifications on each 250 ms node tick and stops
 early when the stack has no buffer. An object waits up to one tick before
-its first fragment.
+its first fragment. A full kind-5 segment is 17 fragments at the default
+MTU, so it spans two 16-notification ticks.
 
 The proof uses a one-second base tick. T codes 0 to 3 represent 1, 2, 4
 and 8 seconds respectively. Device time in echoes and closes still counts
