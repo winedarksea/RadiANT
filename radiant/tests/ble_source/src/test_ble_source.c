@@ -12,7 +12,8 @@
  * and survives a detach/attach; the BLE row's uuid is derived and stable
  * across a "reboot" (binding table and source pool cleared), and a BLE row
  * never collides with an ANT row of equal ids; slots, forget, and the error
- * returns.
+ * returns; a refused attach leaks no row, a reused detached slot releases
+ * the old peer's row, and forgetting by identity spares a slot reuser.
  */
 
 #include <errno.h>
@@ -544,6 +545,131 @@ ZTEST(radiant_ble_source, test_slots_reuse_oldest_detached)
 	radiant_ble_source_detach(s[1]);
 	/* s[1] was attached earlier than s[2]: it is the oldest detached. */
 	zassert_equal(radiant_ble_source_attach(&addr, RADIANT_BLE_SOURCE_HR), s[1]);
+}
+
+static uint32_t rows_bound(void)
+{
+	uint32_t n = 0u;
+
+	for (uint32_t i = 0u; i < RADIANT_BINDING_MAX; i++) {
+		if (radiant_binding_get(i) != NULL) {
+			n++;
+		}
+	}
+	return n;
+}
+
+/* A refused attach (every slot attached) gives back the row it made. */
+ZTEST(radiant_ble_source, test_refused_attach_leaves_no_row)
+{
+	bt_addr_le_t addr = peer_b;
+	uint32_t before;
+
+	for (uint32_t i = 0u; i < 4u; i++) {
+		addr.a.val[0] = (uint8_t)(0x40u + i);
+		zassert_not_null(radiant_ble_source_attach(&addr,
+							   RADIANT_BLE_SOURCE_HR));
+	}
+	before = rows_bound();
+	zassert_equal(before, 4u);
+
+	for (uint32_t i = 0u; i < 3u; i++) {
+		addr.a.val[0] = (uint8_t)(0x50u + i);
+		zassert_is_null(radiant_ble_source_attach(&addr,
+							  RADIANT_BLE_SOURCE_HR));
+		zassert_equal(rows_bound(), before, "attempt %u leaked a row", i);
+	}
+	/* A refused attach whose row already existed (another owner made it)
+	 * leaves that row alone. */
+	{
+		uint16_t devnum;
+		uint8_t tt;
+		uint64_t uuid;
+		uint32_t row;
+
+		addr.a.val[0] = 0x5Fu;
+		radiant_ble_source_identity(&addr, 0x78u, &devnum, &tt, &uuid);
+		zassert_equal(radiant_binding_restore_on(
+				      RADIANT_BINDING_TRANSPORT_BLE, devnum, 0x78u,
+				      tt, uuid, NULL, RADIANT_BLE_SOURCE_PERIOD,
+				      &row), 0);
+		zassert_is_null(radiant_ble_source_attach(&addr,
+							  RADIANT_BLE_SOURCE_HR));
+		zassert_not_null(radiant_binding_get(row));
+		zassert_equal(rows_bound(), before + 1u);
+	}
+}
+
+/* Reusing a detached slot releases the old peer's row: one row per slot. */
+ZTEST(radiant_ble_source, test_reused_slot_releases_old_row)
+{
+	struct radiant_ble_source *s[4];
+	struct radiant_ble_source *b;
+	bt_addr_le_t addr = peer_b;
+	uint32_t old_row;
+
+	for (uint32_t i = 0u; i < 4u; i++) {
+		addr.a.val[0] = (uint8_t)(0x40u + i);
+		s[i] = radiant_ble_source_attach(&addr, RADIANT_BLE_SOURCE_HR);
+		zassert_not_null(s[i]);
+	}
+	old_row = radiant_ble_source_binding(s[0]);
+	radiant_ble_source_detach(s[0]);
+
+	addr.a.val[0] = 0x60u;
+	b = radiant_ble_source_attach(&addr, RADIANT_BLE_SOURCE_POWER);
+	zassert_equal(b, s[0], "the detached slot is reused");
+	zassert_equal(rows_bound(), 4u, "exactly one row per live slot");
+	zassert_not_equal(radiant_ble_source_binding(b), RADIANT_BINDING_NONE);
+	/* The old peer's row is gone (unless the new one took its index). */
+	if (radiant_ble_source_binding(b) != old_row) {
+		zassert_is_null(radiant_binding_get(old_row));
+	}
+	zassert_equal(radiant_binding_get(radiant_ble_source_binding(b))->devtype,
+		      0x0Bu);
+
+	/* The evicted peer coming back gets its derived uuid again. */
+	radiant_ble_source_detach(s[1]);
+	addr.a.val[0] = 0x40u;
+	zassert_not_null(radiant_ble_source_attach(&addr, RADIANT_BLE_SOURCE_HR));
+	zassert_equal(rows_bound(), 4u);
+}
+
+/* A handle kept across a disconnect may name a slot another peer now owns:
+ * forgetting the first peer by identity must leave the second alone. */
+ZTEST(radiant_ble_source, test_forget_identity_spares_slot_reuser)
+{
+	static const uint8_t hr80[] = { 0x00, 80 };
+	struct radiant_ble_source *s[4];
+	struct radiant_ble_source *b;
+	bt_addr_le_t addr = peer_b;
+	bt_addr_le_t gone;
+	uint32_t b_row;
+
+	for (uint32_t i = 0u; i < 4u; i++) {
+		addr.a.val[0] = (uint8_t)(0x40u + i);
+		s[i] = radiant_ble_source_attach(&addr, RADIANT_BLE_SOURCE_HR);
+	}
+	gone = peer_b;
+	gone.a.val[0] = 0x40u;
+	radiant_ble_source_detach(s[0]);
+	addr.a.val[0] = 0x70u;
+	b = radiant_ble_source_attach(&addr, RADIANT_BLE_SOURCE_HR);
+	zassert_equal(b, s[0]);
+	b_row = radiant_ble_source_binding(b);
+
+	/* The first peer's bond is deleted. */
+	radiant_ble_source_forget_identity(&gone);
+	zassert_equal(radiant_ble_source_binding(b), b_row);
+	zassert_not_null(radiant_binding_get(b_row));
+	zassert_equal(radiant_ble_source_on_notify(
+			      b, RADIANT_BLE_UUID16_HEART_RATE_MEAS, hr80,
+			      sizeof(hr80), 0u), 1);
+
+	/* Forgetting the reuser by identity does release it. */
+	radiant_ble_source_forget_identity(&addr);
+	zassert_is_null(radiant_binding_get(b_row));
+	zassert_equal(rows_bound(), 3u);
 }
 
 ZTEST(radiant_ble_source, test_forget_unbinds)

@@ -66,6 +66,7 @@ struct ant_rx {
 	uint16_t devnum;
 	uint8_t trans;
 	uint32_t source;
+	int64_t full_logged_ms; /* last "table full" message, bind_work only */
 	union {
 		struct radiant_hr_adapter hr;
 		struct radiant_power_adapter power;
@@ -98,8 +99,17 @@ static void bind_fn(struct k_work *w)
 		}
 		if (radiant_binding_bind(r->devnum, r->devtype, r->trans, NULL,
 					 &source) != 0) {
-			printk("ANT+ 0x%02x %u: binding table full\n", r->devtype,
-			       r->devnum);
+			int64_t now = k_uptime_get();
+
+			/* Let the next packet queue another try: a row may
+			 * free up (a BLE peer forgotten). Say so at most every
+			 * 10 s, not at the packet rate. */
+			if (r->full_logged_ms == 0 || now - r->full_logged_ms >= 10000) {
+				r->full_logged_ms = (now != 0) ? now : 1;
+				printk("ANT+ 0x%02x %u: binding table full\n",
+				       r->devtype, r->devnum);
+			}
+			atomic_set(&r->pending, 0);
 			continue;
 		}
 		(void)radiant_binding_set_period(source, r->period);
