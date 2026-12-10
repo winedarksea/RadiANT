@@ -220,6 +220,12 @@ int radiant_sensor_power_update(struct radiant_sensor_power *p,
 int radiant_sensor_power_revolution(struct radiant_sensor_power *p,
 				    const struct radiant_sensor_power_rev *r);
 
+/* CRANK: a revolution starts at `time_1024` (a stroke after a coast, when the
+ * driver knows the start rather than a previous end): a baseline, nothing
+ * credited. */
+void radiant_sensor_power_crank_baseline(struct radiant_sensor_power *p, uint16_t time_1024,
+					 uint64_t now);
+
 /* Pedal balance: `percent` 0..100, the right pedal's share when `right`,
  * else an undifferentiated share; percent > 100 clears it. Page 0x10's
  * byte 2 and the CPS Pedal Power Balance (reference left when known). */

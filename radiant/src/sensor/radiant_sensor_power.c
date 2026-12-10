@@ -218,6 +218,14 @@ int radiant_sensor_power_revolution(struct radiant_sensor_power *p,
 	return 1;
 }
 
+void radiant_sensor_power_crank_baseline(struct radiant_sensor_power *p, uint16_t time_1024,
+					 uint64_t now)
+{
+	p->have_baseline = true;
+	p->last_time_1024 = time_1024;
+	refresh(p, now);
+}
+
 void radiant_sensor_power_set_balance(struct radiant_sensor_power *p, uint8_t percent,
 				      bool right)
 {
