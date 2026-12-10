@@ -71,6 +71,9 @@ static bool scanning;
 static bool auto_running;
 static bool accept_dirty;
 static struct bt_conn *pending; /* our explicit bt_conn_le_create() */
+/* A pending connection forget_all() cancelled: refused if it completes
+ * anyway (the cancel races the controller), so it never bonds. */
+static struct bt_conn *cancelled;
 
 static void kick_fn(struct k_work *w);
 static K_WORK_DEFINE(kick_work, kick_fn);
@@ -186,18 +189,25 @@ static bool room_for_new(void)
 	return reusable > waiting;
 }
 
+/* By identity, never through a kept handle: a detached source slot may have
+ * been handed to another peer since (radiant_ble_source_forget_identity()). */
 static void forget_sources(struct peer *p)
 {
+	if (p->used) {
+		radiant_ble_source_forget_identity(&p->addr);
+	}
 	for (size_t k = 0u; k < N_KINDS; k++) {
-		radiant_ble_source_forget(p->subs[k].src);
 		p->subs[k].src = NULL;
 	}
 }
 
+/* The handles are dropped here: once detached, a slot can be reused for
+ * another peer, and on_subscribed() attaches again on the reconnect. */
 static void detach_sources(struct peer *p)
 {
 	for (size_t k = 0u; k < N_KINDS; k++) {
 		radiant_ble_source_detach(p->subs[k].src);
+		p->subs[k].src = NULL;
 	}
 }
 
@@ -624,6 +634,17 @@ static void connected(struct bt_conn *conn, uint8_t err)
 	}
 
 	k_mutex_lock(&mtx, K_FOREVER);
+	if (conn == cancelled) {
+		bt_conn_unref(cancelled);
+		cancelled = NULL;
+		k_mutex_unlock(&mtx);
+		if (err == 0u) {
+			(void)bt_conn_disconnect(conn,
+						 BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+		}
+		kick();
+		return;
+	}
 	ours = (conn == pending);
 	if (ours) {
 		bt_conn_unref(pending);
@@ -803,6 +824,17 @@ int radiant_ble_central_forget_all(void)
 			(void)bt_conn_disconnect(peers[i].conn,
 						 BT_HCI_ERR_REMOTE_USER_TERM_CONN);
 		}
+	}
+	/* A connection we are still creating has no peer entry yet. The
+	 * disconnect cancels it; if it completes first, connected() refuses
+	 * it (it is `cancelled`) before it can request security and bond. */
+	if (pending != NULL) {
+		(void)bt_conn_disconnect(pending, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+		if (cancelled != NULL) {
+			bt_conn_unref(cancelled);
+		}
+		cancelled = pending; /* our reference moves with it */
+		pending = NULL;
 	}
 	/* bond_deleted() forgets each bonded peer's sources. */
 	rc = bt_unpair(BT_ID_DEFAULT, BT_ADDR_LE_ANY);
