@@ -145,6 +145,11 @@ nRF Connect log export, held for ≥ 5 min.
 | TM-1 | Garmin watch, Foot Pod sensor (owner names model) | ANT+ SDM (0x7C) | | | | |
 | TM-2 | Zwift (FTMS) | BLE FTMS (0x1826) | | | | |
 | TM-3 | A phone FTMS app (owner names app + phone) | BLE FTMS (0x1826) | | | | |
+| TM-4 | nRF Connect or a running app reading RSC (owner names app + phone) | BLE RSCS (0x1814, `radiant_ble_rscs`) | | | | |
+
+TM-4 takes C1 and C6 only (RSC needs no bond): speed, cadence in steps/min
+(twice the SDM strides), stride length and total distance in 0.1 m, read
+against TM-1 in the same window.
 
 | Check | TM-1 off | TM-1 on | TM-2 off | TM-2 on | TM-3 off | TM-3 on |
 |---|---|---|---|---|---|---|
