@@ -48,6 +48,9 @@ if [ $# -eq 0 ]; then
 	set -- $(cd "$scripts" && ls [a-z]*.sh | sed 's/\.sh$//')
 fi
 
+# The build log sits beside the outdir; twister makes the outdir, not its parent.
+mkdir -p "$(dirname "$outdir")"
+
 if [ "$build" -eq 1 ]; then
 	echo "== build: twister -T radiant/tests/bsim -p nrf52_bsim/native -O $outdir"
 	"$ZEPHYR_BASE/scripts/twister" -T "$repo/radiant/tests/bsim" -p nrf52_bsim/native \
