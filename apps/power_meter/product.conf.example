@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Your product's identity, for dual.conf. Copy to product.conf and fill in
+# every value; strict mode refuses these placeholders.
+
+CONFIG_RADIANT_PRODUCT_MANUFACTURER_ID=255
+CONFIG_RADIANT_PRODUCT_MANUFACTURER_NAME="Your Company"
+CONFIG_RADIANT_PRODUCT_MODEL_NUMBER=1
+CONFIG_RADIANT_PRODUCT_MODEL_NAME="Your Power Meter"
+CONFIG_RADIANT_PRODUCT_HW_REV=1
+
+CONFIG_BT_DEVICE_NAME="Your Power Meter"
