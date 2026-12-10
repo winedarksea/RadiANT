@@ -241,7 +241,7 @@ step preconditioning the next.
 
 These are for a product that is itself a sensor (a heart-rate strap, a trainer,
 a treadmill) and speaks BLE beside ANT+. Each has a pure core, tested on
-native_sim under `tests/ble` and `tests/sensor`, and a thin Zephyr glue file.
+native_sim under `tests/ble`, `tests/sensor` and `tests/cps`, and a thin Zephyr glue file.
 
 - **Advertising payload** (`radiant_ble_adv_payload.h`, part of
   `CONFIG_RADIANT_BLE`). Fill a `struct radiant_ble_adv_payload_cfg` with the
@@ -256,14 +256,40 @@ native_sim under `tests/ble` and `tests/sensor`, and a thin Zephyr glue file.
   either an ATT error or an action plus the response to indicate. The
   `radiant_ble_sc_dialect_cps` table gives the Cycling Power numbering of the
   common procedures (opcodes, response code, ATT errors). The CPS-only
-  procedures (Set Crank Length, Start Offset Compensation, ...) are not
-  implemented; Phase 2 adds a CPS layer on top that decides those and passes
-  the rest to this core. The app owns the GATT service and performs the
-  action.
+  procedures are decided by `radiant_ble_cps` on top of it (below). The app
+  owns the GATT service and performs the action.
 - **Pairing key** (`CONFIG_RADIANT_BLE_PAIRING_KEY=<input key code>`). Holding
   that key for `_HOLD_MS` opens the pairing window for `_WINDOW_S` seconds.
   The key comes from the Zephyr input subsystem (`gpio-keys` or any other
   input driver).
+- **Cycling Power Service** (`radiant_ble_cps.h`, `CONFIG_RADIANT_BLE_CPS`).
+  Measurement 0x2A63 from a pure encoder (power, pedal balance, accumulated
+  torque, wheel and crank revolution data, accumulated energy in kJ; fields
+  whose Feature bit is clear are dropped), Feature 0x2A65, Sensor Location,
+  and the Control Point 0x2A66: the common procedures through the SC core's
+  CPS dialect, Set/Request Crank Length (1/2 mm, 110.0..236.5 mm), and Start
+  Offset Compensation, which is asynchronous: the app's
+  `start_offset_compensation` callback starts it and
+  `radiant_ble_cps_offset_done()` indicates the SINT16 offset or Operation
+  Failed (the procedure stays in progress until then; other writes get
+  0xFE). Every other op code is Op Code Not Supported. Configure it with
+  `radiant_ble_cps_init()` (feature word, supported locations, callbacks)
+  before advertising, and notify with `radiant_ble_cps_notify()`.
+- **Power publisher** (`radiant_sensor_power.h`, `CONFIG_RADIANT_SENSOR_POWER`).
+  The driver reports periodic power and cadence, or one event per crank
+  revolution (event time in 1/1024 s, torque or energy). The publisher
+  credits the device's one energy accumulator, drives the ANT+ power master
+  (pages 0x10 and 0x12) and fills the CPS snapshot from the same report,
+  synthesises crank data from the cadence for a power-only driver, keeps the
+  lifetime crank and energy counters (persist them with
+  `radiant_sensor_settings_update()`), and handles staleness. It owns the one
+  calibration seam: the driver's `zero_offset()` hook is reached from ANT+
+  page 0x01 (`radiant_sensor_power_ant_cal()`) and from the CPS Control Point
+  (`radiant_sensor_power_ble_cal()`), one at a time, and
+  `radiant_sensor_power_cal_result()` answers the radio that asked. Not
+  thread-safe: call it under the same lock as the power master. The app links
+  the power profile and the energy accumulator. `apps/power_meter` is the
+  worked example (`ble.conf`, `dual.conf`).
 - **HR publisher** (`radiant_sensor_hr.h`, `CONFIG_RADIANT_SENSOR_HR`).
   Turns a beat queue into HR plus RR intervals for both ANT+ and BLE HRS
   output; moved here from `apps/hrm_ble`.

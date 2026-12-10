@@ -131,7 +131,7 @@ config RADIANT_PRODUCT_STRICT
 	    still a product.conf.example value (anything starting "Your ");
 	  - with BLE on, CONFIG_BT_DEVICE_NAME is empty, Zephyr's "Zephyr",
 	    an application's development name ("RadiANT HR",
-	    "RadiANT Treadmill") or starts with "Your ";
+	    "RadiANT Treadmill", "RadiANT Power") or starts with "Your ";
 	  - the application has no node identity (CONFIG_RADIANT_NODE_IDENT)
 	    or does not take its device number from radiant_product_unit_boot()
 	    (RADIANT_PRODUCT_APP_UNIT_BOOT) - either way a shared or fixed
