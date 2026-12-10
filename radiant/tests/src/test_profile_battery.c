@@ -29,7 +29,8 @@ static const struct radiant_profile_common_battery runtime_batt = {
 	.coarse_voltage = 3u,
 	.status = RADIANT_PROFILE_COMMON_BATTERY_LOW,
 	.resolution_16s = false,
-	.battery_id = 0x00u,
+	.battery_count = 2u, /* battery 1 of 2: byte 2 = 0x12 */
+	.battery_index = 1u,
 };
 
 static void id_fill(struct radiant_profile_common_id *id)

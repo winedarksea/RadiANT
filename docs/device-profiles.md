@@ -584,7 +584,7 @@ from it. The calculator, its bounds and the stale limit are this project's own.
 |---|---|---|
 | 0 | page number | `0x52` |
 | 1 | reserved | `0xFF` |
-| 2 | battery identifier | u8, `0x00` when there is only one battery |
+| 2 | battery identifier | bits 3..0 number of batteries, bits 7..4 identifier; `0xFF` = not used (a single-battery node). Common Data Pages Table 6-13. `0x00` would read as zero batteries |
 | 3..5 | cumulative operating time | u24 LE |
 | 6 | fractional battery voltage | u8, 1/256 V |
 | 7 | coarse voltage (bits 3..0), status (bits 6..4), time resolution (bit 7) | bit 7: 0 = 16 s units, 1 = 2 s units |
