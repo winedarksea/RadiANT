@@ -802,19 +802,25 @@ radiant_ant_err_t radiant_ant_id_list_config(uint8_t channel, uint8_t size,
  * @param key      8 bytes. Copied before this returns.
  *
  * Any 8-byte key is accepted (ADR 0029):
- *   - the ANT+ key (B9A521FBBD72C345) maps to the ANT+ address A6 C5;
+ *   - the published keys map to their real addresses, so Garmin ANT devices
+ *     on them are heard: ANT+ (B9A521FBBD72C345) -> A6 C5, the public network
+ *     key (E8E4213B557A67C1) -> 5B 25, ANT-FS (A8A423B9F55E63C1) -> 3B A3;
+ *   - the all-zero key, which ANT does not accept, leaves the network on the
+ *     public network (5B 25), as a Garmin USB-m does;
  *   - any other key maps to a RadiANT-native address (radiant_net_addr_native()),
  *     which only RadiANT devices on the same key hear. Garmin ANT devices on
  *     that key are not heard, and never will be.
  * Garmin's key -> address function is not public and is not recovered from
- * samples (that would be reverse-engineering), so only the ANT+ pair is
- * known; every other key gets the RadiANT-native address.
+ * samples (that would be reverse-engineering); the public and ANT-FS
+ * addresses are single measurements of published keys (docs/ant-radio-link.md,
+ * "Known keys").
+ * A network with no key installed is on the public network.
  *
  * A re-key with a different key takes effect. The search sweep re-initialises
  * only when the address it hears changes.
  *
  * sdk-ant computes the address for every key (libant.a), so A/B comparisons
- * against it must use the ANT+ key: the only key both backends map alike.
+ * against it must use a known key (ANT+, public or ANT-FS).
  *
  * Returns 0 (NO_ERROR) for any well-formed key, RADIANT_WIRE_INVALID_NETWORK_NUMBER
  * for network >= 8, or RADIANT_WIRE_INVALID_PARAMETER_PROVIDED only for a NULL key.

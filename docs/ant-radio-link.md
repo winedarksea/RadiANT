@@ -164,9 +164,46 @@ frame is therefore the 2-byte network address, and for ANT+ that address is publ
 
 The **key → address algorithm is unknown to anyone outside Garmin and is not needed**.
 `radiant/src/ant_api/radiant_ant.c` (`radiant_ant_network_address_set()`)
-holds a small table seeded with that one pair. Do **not** attempt to fit Garmin's function
+holds a small table of published keys (below). Do **not** attempt to fit Garmin's function
 from observed samples — that is the single activity here most likely to be characterised as
 reverse-engineering, and it buys a capability nothing in the plan needs.
+
+### Known keys (measured 2026-12-09)
+
+Garmin publishes four 64-bit keys on its network-keys page
+(developer.garmin.com/ant-program/ant-ant-plus/network-keys/, no login). The owner ruled
+(ADR 0029 amendment) that measuring the address of a *published* key from owned hardware is
+permitted: one measurement per key, nothing fitted, no unpublished key measured.
+
+| Key | Bytes | Address | Source |
+|---|---|---|---|
+| ANT+ | `B9 A5 21 FB BD 72 C3 45` | `A6 C5` | `[rtl_433]` `[patent US8855246B2]` `[measured]` |
+| Public network | `E8 E4 21 3B 55 7A 67 C1` | `5B 25` | `[measured]` 77/79, and 78/78 with no key set on network 0 |
+| ANT-FS | `A8 A4 23 B9 F5 5E 63 C1` | `3B A3` | `[measured]` 78/78 |
+| Garmin developer | `E8 E4 33 A9 D0 56 C1 43` | unknown | the USB-m given it stays on `5B 25` (refused); not in the table |
+| all zeros | `00 …` | `5B 25` | not a valid ANT key; the USB-m given it stays on the public network `[measured]` |
+
+An unkeyed network is the public network: the USB-m on network 0 with no Set Network Key
+transmits on `5B 25` `[measured]`, as Rev 5.1 sec 5.2.5 says (network 0 defaults to the public
+key). A key the USB-m refuses leaves it on the public network, even when another key was set
+on that network just before (ANT-FS, then the developer key or zeros, gave `5B 25`, not
+`3B A3`). Rev 5.1 sec 9.5.2.7 says such a key leaves the previous one in place; this stick
+does not.
+
+**Method.** A Garmin USB-m was the master on each key in turn, with a channel ID chosen for the
+run (`#0x3A6C`, type `0x19`, trans `0x05`, RF 66, period 8192) and a different payload every
+slot. An nRF54L15 DK matched the four bytes **after** the unknown address, `[6C 3A 19 05]`, as a
+4-byte radio address (`BALEN = 3` plus prefix), took `[control][8 payload][CRC]` raw with the
+hardware CRC off, and printed it. The CRC covers the address, and from init `0xFFFF` the
+register after the two address bytes is a bijection of them, so each clean frame admits exactly
+one address; the run takes the majority. The ANT+ key was the positive control, before and
+after: `A6 C5` on 56/60 and 78/78 frames. The receiver held bit sync without a preamble in
+front of the match. The scratch spike lives outside the repository.
+
+**Interop, on the shipped code path:** the Pro Micro (nRF core backend) against the USB-m at
+RF 66 on network 1, both directions. The public key, ANT-FS, all zeros and unkeyed network 0
+all interoperate, at the same rate as a same-window ANT+ control (28–43 of ~40–48 broadcasts,
+first at ~0.25 s). A private key still gives 0 both ways.
 
 ### The RadiANT-native address for every other key `[inferred]` (design, ADR 0029)
 
@@ -186,8 +223,10 @@ for seed in 0..255:
 return [5A, 93]                                            # unreachable in practice
 ```
 
-`reserved` is: `A6 C5`, `00 00`, `FF FF`; anything within Hamming distance 3 of `A6 C5` (a few bit
-errors never cross between a private network and ANT+); and a poor sync word, judged on the 16 bits
+`reserved` is: `A6 C5`, `5B 25`, `3B A3`, `00 00`, `FF FF`; anything within Hamming distance 3 of
+the three known addresses (a few bit errors never cross between a private network and a known
+one; `5B 25` and `3B A3` were added 2026-12-09, before any release carried the function, and no
+vector below moved); and a poor sync word, judged on the 16 bits
 in transmission order (each byte LSBit-first, first byte first): fewer than 4 or more than 11 bit
 transitions, or a run of more than 5 equal bits. The upper transition bound also keeps clear of the
 long alternating runs the nRF demodulator slips on (below). About 79 % of the 16-bit space passes.

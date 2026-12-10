@@ -115,19 +115,28 @@ extern "C" {
 /* ---------------------------------------------------------------------------
  * The network address
  *
- * Two bytes, the only key-dependent thing in the frame. ANT+ network key
- * B9 A5 21 FB BD 72 C3 45 corresponds to A6 C5; the key->address function is
- * unknown outside Garmin, not needed, and not to be fitted from samples
- * (docs/ant-radio-link.md). radiant/src/ant_api/radiant_ant.c holds the
- * one-entry table (api_net_addr[], radiant_ant_network_address_set()); every
- * other key gets radiant_net_addr_native() below (ADR 0029). Every function
- * here takes the address as an argument rather than assuming ANT+.
+ * Two bytes, the only key-dependent thing in the frame. The key->address
+ * function is unknown outside Garmin, not needed, and not to be fitted from
+ * samples (docs/ant-radio-link.md). Three published keys have known addresses
+ * (ADR 0029 as amended 2026-12-09): ANT+ B9 A5 21 FB BD 72 C3 45 -> A6 C5
+ * [rtl_433] [patent] [measured]; the public network key
+ * E8 E4 21 3B 55 7A 67 C1 -> 5B 25 and ANT-FS A8 A4 23 B9 F5 5E 63 C1 -> 3B A3
+ * [measured, docs/ant-radio-link.md "Known keys"]. radiant_ant.c holds
+ * the known-key table (radiant_ant_network_address_set()); every other key
+ * gets radiant_net_addr_native() below. Every function here takes the address
+ * as an argument rather than assuming ANT+.
  * ---------------------------------------------------------------------------
  */
 #define RADIANT_NET_ADDR_LEN 2
 
 #define RADIANT_NET_ADDR_ANT_PLUS_0 0xA6u  /* first byte on air */
 #define RADIANT_NET_ADDR_ANT_PLUS_1 0xC5u
+/* The public network: the key every ANT device starts with on network 0
+ * (Rev 5.1 sec 5.2.5), and so the address of an unkeyed network. */
+#define RADIANT_NET_ADDR_PUBLIC_0   0x5Bu
+#define RADIANT_NET_ADDR_PUBLIC_1   0x25u
+#define RADIANT_NET_ADDR_ANT_FS_0   0x3Bu
+#define RADIANT_NET_ADDR_ANT_FS_1   0xA3u
 
 /* The same two bytes as an array, for passing to the functions below. */
 extern const uint8_t radiant_net_addr_ant_plus[RADIANT_NET_ADDR_LEN];
@@ -196,9 +205,11 @@ uint16_t radiant_crc16(uint16_t seed, const uint8_t *data, size_t len);
 
 /*
  * An address the native function never returns:
- *   - A6 C5 (ANT+), 00 00 and FF FF;
- *   - within Hamming distance 3 of A6 C5, so a few bit errors never turn a
- *     private frame into an ANT+ one or back;
+ *   - A6 C5 (ANT+), 5B 25 (public), 3B A3 (ANT-FS), 00 00 and FF FF;
+ *   - within Hamming distance 3 of any of those three known addresses, so a
+ *     few bit errors never turn a private frame into a known network's one or
+ *     back (the public and ANT-FS balls were added 2026-12-09, before any
+ *     release carried the native function; no frozen vector moved);
  *   - a poor sync word, judged on the 16 bits in transmission order (each
  *     byte LSB first, first byte first): fewer than 4 or more than 11 bit
  *     transitions (too flat, or preamble-like), or a run of more than 5

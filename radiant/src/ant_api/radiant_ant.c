@@ -36,10 +36,14 @@
  *
  * Key -> address (ADR 0029, amending ADR 0002). Garmin's derivation is not
  * public and is never fitted from samples, so the known-key table below holds
- * only the ANT+ key (-> A6 C5). Every other key is accepted and given the
- * RadiANT-native address, radiant_net_addr_native(): RadiANT devices sharing a
- * key hear each other, and Garmin ANT devices on that key are NOT heard. For
- * A/B work against libant.a, use the ANT+ key, the only one both map alike.
+ * only published keys whose address is known: ANT+ (-> A6 C5), the public
+ * network key (-> 5B 25) and ANT-FS (-> 3B A3); the last two were measured
+ * from owned hardware on 2026-12-09 (docs/ant-radio-link.md, "Known keys"). An unkeyed
+ * network is on the public network, as on a real ANT part. Every other key is
+ * accepted and given the RadiANT-native address, radiant_net_addr_native():
+ * RadiANT devices sharing a key hear each other, and Garmin ANT devices on
+ * that key are NOT heard. For A/B work against libant.a, use one of the three
+ * known keys.
  */
 
 #include <string.h>
@@ -210,9 +214,38 @@ BUILD_ASSERT(API_EVENT_PRIORITY > RADIANT_ANT_HOST_THREAD_PRIORITY,
  * ---------------------------------------------------------------------------
  */
 
-static const uint8_t api_ant_plus_key[8] = {
-	0xB9u, 0xA5u, 0x21u, 0xFBu, 0xBDu, 0x72u, 0xC3u, 0x45u
+/* Keys from Garmin's public network-keys page. The ANT+ address is
+ * [rtl_433] [patent US8855246B2] [measured]; the public and ANT-FS ones are
+ * [measured] (docs/ant-radio-link.md "Known keys": Garmin USB-m transmitting, CRC-solved,
+ * against an A6 C5 control). The all-zero key is not a valid ANT key: a Garmin
+ * USB-m given it (or any key it does not accept) stays on the public network,
+ * measured the same way, so it maps to the public address here too. Zwift
+ * writes it on network 2. */
+static const struct {
+	uint8_t key[8];
+	uint8_t addr[RADIANT_NET_ADDR_LEN];
+} api_known_keys[] = {
+	{ { 0xB9u, 0xA5u, 0x21u, 0xFBu, 0xBDu, 0x72u, 0xC3u, 0x45u },
+	  { RADIANT_NET_ADDR_ANT_PLUS_0, RADIANT_NET_ADDR_ANT_PLUS_1 } },
+	{ { 0xE8u, 0xE4u, 0x21u, 0x3Bu, 0x55u, 0x7Au, 0x67u, 0xC1u },
+	  { RADIANT_NET_ADDR_PUBLIC_0, RADIANT_NET_ADDR_PUBLIC_1 } },
+	{ { 0xA8u, 0xA4u, 0x23u, 0xB9u, 0xF5u, 0x5Eu, 0x63u, 0xC1u },
+	  { RADIANT_NET_ADDR_ANT_FS_0, RADIANT_NET_ADDR_ANT_FS_1 } },
+	{ { 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u },
+	  { RADIANT_NET_ADDR_PUBLIC_0, RADIANT_NET_ADDR_PUBLIC_1 } },
 };
+
+/* The known address for key, or false. */
+static bool api_known_key_addr(const uint8_t *key, uint8_t out[RADIANT_NET_ADDR_LEN])
+{
+	for (size_t i = 0u; i < ARRAY_SIZE(api_known_keys); i++) {
+		if (memcmp(key, api_known_keys[i].key, sizeof(api_known_keys[i].key)) == 0) {
+			memcpy(out, api_known_keys[i].addr, RADIANT_NET_ADDR_LEN);
+			return true;
+		}
+	}
+	return false;
+}
 
 /* ---------------------------------------------------------------------------
  * State
@@ -320,10 +353,11 @@ static struct radiant_search   api_search;
 
 static uint8_t api_net_addr[API_NETWORKS][RADIANT_NET_ADDR_LEN];
 
-/* Which api_net_addr[] rows a host installed. An all-zero row looks like
- * a real address and a channel tracked on one hears nothing, so the sweep
- * never chooses an unset row while a set one exists, and an assign to an
- * unset network is accepted with a warning (radiant_ant_channel_assign()). */
+/* Which api_net_addr[] rows a host installed. An uninstalled row holds the
+ * public network's address (api_reset_state()), as a real ANT part's
+ * networks default to the public key (Rev 5.1 sec 5.2.5, 9.5.2.7). The sweep
+ * still never chooses an unset row while a set one exists, and an assign to
+ * an unset network is accepted with a note (radiant_ant_channel_assign()). */
 static bool api_net_valid[API_NETWORKS];
 
 /* [enable, rf payload size, required modes, 0, 0, optional modes, 0, 0,
@@ -1439,8 +1473,8 @@ static void api_ack_pending_lost_track(uint8_t ch)
 
 /* The network whose address the sweep hears: network 0, where nearly every
  * host installs the ANT+ key. If only another network has a key, the lowest
- * such network instead of the all-zero address. With no key anywhere it stays
- * on network 0. */
+ * such network instead of network 0's unkeyed (public) address. With no key
+ * anywhere it stays on network 0, the public network, as a real ANT part. */
 static uint8_t api_search_net(void)
 {
 	if (!api_net_valid[0]) {
@@ -2085,6 +2119,13 @@ static void api_search_begin(uint8_t ch, radiant_time_t now)
 	struct radiant_search_id_filter want;
 	struct radiant_channel_id       id;
 	enum radiant_search_mode        mode;
+	/* Does this channel's network address mean something to the sweep? A
+	 * keyed network's does. So does an unkeyed one's while NO network has a
+	 * key: the sweep is then on network 0's public address (5B 25), and every
+	 * unkeyed network is genuinely on the public network, as on a real ANT
+	 * part, so its RF is where its devices are. Once any key is installed an
+	 * unkeyed channel goes back to being offered what the sweep hears. */
+	const bool addressed = api_net_keyed(ch) || !api_net_valid[api_search_net()];
 
 	if (radiant_channel_id_get(ch, &id) != RADIANT_CH_OK) {
 		return;
@@ -2114,11 +2155,11 @@ static void api_search_begin(uint8_t ch, radiant_time_t now)
 	 * declared, and followed within that address's turns. A keyless channel
 	 * declares neither and hears the primary address, as before.
 	 */
-	if (api_net_keyed(ch)) {
+	if (addressed) {
 		want.has_addr = true;
 		memcpy(want.net_addr, api_net_addr_for(ch), RADIANT_NET_ADDR_LEN);
 	}
-	if (api_net_keyed(ch)) {
+	if (addressed) {
 #else
 	/*
 	 * A channel on the sweep's own address declares its RF, and the sweep
@@ -2128,9 +2169,9 @@ static void api_search_begin(uint8_t ch, radiant_time_t now)
 	 * the sweep off the frequency they are on. Such a channel is still offered
 	 * what the sweep hears, as a keyless channel always was.
 	 */
-	api_ch[ch].offaddr_acquire = api_net_keyed(ch) && !api_ch_on_sweep_addr(ch) &&
+	api_ch[ch].offaddr_acquire = addressed && !api_ch_on_sweep_addr(ch) &&
 				     mode == RADIANT_SEARCH_MODE_ACQUIRE;
-	if (api_net_keyed(ch) && !api_ch_on_sweep_addr(ch) &&
+	if (addressed && !api_ch_on_sweep_addr(ch) &&
 	    !api_ch[ch].offaddr_logged) {
 		api_ch[ch].offaddr_logged = true;
 		LOG_INF("ch%u searches network %u, whose address the sweep does "
@@ -2139,7 +2180,7 @@ static void api_search_begin(uint8_t ch, radiant_time_t now)
 			"(see CONFIG_RADIANT_SEARCH_MULTI_ADDR)",
 			ch, radiant_channel_network_get(ch));
 	}
-	if (api_net_keyed(ch) && api_ch_on_sweep_addr(ch)) {
+	if (addressed && api_ch_on_sweep_addr(ch)) {
 #endif
 		(void)radiant_search_begin_rf(&api_search, ch, mode, &want, now,
 					      RADIANT_SEARCH_TIMEOUT_NONE,
@@ -4114,7 +4155,10 @@ static void api_reset_state(void)
 	uint8_t i;
 
 	memset(api_ch, 0, sizeof(api_ch));
-	memset(api_net_addr, 0, sizeof(api_net_addr));
+	for (i = 0u; i < API_NETWORKS; i++) {
+		api_net_addr[i][0] = RADIANT_NET_ADDR_PUBLIC_0;
+		api_net_addr[i][1] = RADIANT_NET_ADDR_PUBLIC_1;
+	}
 	memset(api_net_valid, 0, sizeof(api_net_valid));
 	memset(api_adv_burst, 0, sizeof(api_adv_burst));
 	memset(api_sdu_mask, 0, sizeof(api_sdu_mask));
@@ -4323,16 +4367,16 @@ radiant_ant_err_t radiant_ant_channel_assign(uint8_t channel, uint8_t type, uint
 	/*
 	 * An in-range network with no installed key is accepted with a warning, not
 	 * refused: a refused assign leaves a host with no recovery path, and it can
-	 * spin on close forever. A background scan on a keyless network still reports
-	 * ANT+ devices, since the sweep uses the lowest keyed network's address. Only a
-	 * channel that tracks on the zero address hears nothing. Prefer a warning the
-	 * maintainer can read over an error the host cannot act on. Out-of-range network
-	 * numbers are still refused by radiant_channel_assign().
+	 * spin on close forever. A keyless network is the public network (5B 25),
+	 * as on a real ANT part. A background scan on it still reports what the
+	 * sweep hears, which is the lowest keyed network's address once any key is
+	 * installed. Out-of-range network numbers are still refused by
+	 * radiant_channel_assign().
 	 */
 	if (network > 0u && network < API_NETWORKS && !api_net_valid[network]) {
-		LOG_WRN("ch%u assigned to network %u, which has no address "
-			"installed - a background scan still works (the sweep "
-			"uses the lowest keyed network), but tracking on it will hear nothing",
+		LOG_INF("ch%u assigned to network %u, which has no key installed: "
+			"it is on the public network (5B 25); a background scan "
+			"hears the sweep's address",
 			channel, network);
 	}
 
@@ -4817,14 +4861,11 @@ radiant_ant_err_t radiant_ant_network_address_set(uint8_t network, const uint8_t
 		return (radiant_ant_err_t)RADIANT_WIRE_INVALID_PARAMETER_PROVIDED;
 	}
 
-	/* The known-key table (the ANT+ key, a permitted source) first; every
-	 * other key gets the RadiANT-native address. */
-	native = memcmp(key, api_ant_plus_key, sizeof(api_ant_plus_key)) != 0;
+	/* The known-key table (published keys only) first; every other key
+	 * gets the RadiANT-native address. */
+	native = !api_known_key_addr(key, addr);
 	if (native) {
 		radiant_net_addr_native(key, addr);
-	} else {
-		addr[0] = RADIANT_NET_ADDR_ANT_PLUS_0;
-		addr[1] = RADIANT_NET_ADDR_ANT_PLUS_1;
 	}
 
 	k_mutex_lock(&api_lock, K_FOREVER);

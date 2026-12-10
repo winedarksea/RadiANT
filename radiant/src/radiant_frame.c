@@ -104,10 +104,12 @@ uint16_t radiant_crc16(uint16_t seed, const uint8_t *data, size_t len)
 
 bool radiant_net_addr_reserved(const uint8_t addr[RADIANT_NET_ADDR_LEN])
 {
+	static const uint16_t known[] = {
+		(uint16_t)((RADIANT_NET_ADDR_ANT_PLUS_0 << 8) | RADIANT_NET_ADDR_ANT_PLUS_1),
+		(uint16_t)((RADIANT_NET_ADDR_PUBLIC_0 << 8) | RADIANT_NET_ADDR_PUBLIC_1),
+		(uint16_t)((RADIANT_NET_ADDR_ANT_FS_0 << 8) | RADIANT_NET_ADDR_ANT_FS_1),
+	};
 	uint16_t v = (uint16_t)(((uint16_t)addr[0] << 8) | addr[1]);
-	uint16_t d = (uint16_t)(v ^ (uint16_t)((RADIANT_NET_ADDR_ANT_PLUS_0 << 8) |
-					   RADIANT_NET_ADDR_ANT_PLUS_1));
-	unsigned int ham = 0u;
 	unsigned int transitions = 0u;
 	unsigned int run = 1u;
 	unsigned int longest = 1u;
@@ -116,11 +118,16 @@ bool radiant_net_addr_reserved(const uint8_t addr[RADIANT_NET_ADDR_LEN])
 	if (v == 0x0000u || v == 0xFFFFu) {
 		return true;
 	}
-	for (; d != 0u; d &= (uint16_t)(d - 1u)) {
-		ham++;
-	}
-	if (ham < 4u) { /* A6 C5 itself is distance 0 */
-		return true;
+	for (size_t k = 0u; k < sizeof(known) / sizeof(known[0]); k++) {
+		unsigned int ham = 0u;
+
+		for (uint16_t d = (uint16_t)(v ^ known[k]); d != 0u;
+		     d &= (uint16_t)(d - 1u)) {
+			ham++;
+		}
+		if (ham < 4u) { /* the known address itself is distance 0 */
+			return true;
+		}
 	}
 
 	/* Transmission order: byte 0 then byte 1, each LSB first. */

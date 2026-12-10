@@ -2891,7 +2891,7 @@ ZTEST(api, test_a_key_resent_while_the_last_carrier_chunk_runs_does_not_orphan_i
 /*
  * The FIRST key install landing while the last carrier's chunk runs. The
  * deferral the test above pins is free for a re-sent key - same address - but
- * before any key the sweep runs on the all-zero address, and a deferred
+ * before any key the sweep runs on the public address, and a deferred
  * install that nothing applied later left it there until the next reset: no
  * wildcard channel acquired an ANT+ device again. A host that opens a channel
  * before installing its key is out of sequence, but the key it then gives
@@ -2922,11 +2922,12 @@ ZTEST(api, test_a_first_key_deferred_by_a_live_chunk_still_reaches_the_sweep)
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR, radiant_ant_channel_open(CH));
 
 	w = armed_search_window();
-	zassert_true(w->filters[0].addr[0] == 0u && w->filters[0].addr[1] == 0u,
-		     "setup: a keyless sweep did not run on the zero address "
+	zassert_true(w->filters[0].addr[0] == RADIANT_NET_ADDR_PUBLIC_0 &&
+		     w->filters[0].addr[1] == RADIANT_NET_ADDR_PUBLIC_1,
+		     "setup: a keyless sweep did not run on the public address "
 		     "(%02x %02x)", w->filters[0].addr[0], w->filters[0].addr[1]);
 
-	/* Acquire inside the chunk on that zero address, so the chunk stays
+	/* Acquire inside the chunk on that public address, so the chunk stays
 	 * live with no searcher left - the state the deferral fires in. */
 	dev = (uint16_t)(0x0500u | w->filters[0].addr[2]);
 	len = fake_radio_build_ant_frame(frame, dev, 0x0Bu, 5u, peer_payload);
@@ -3016,7 +3017,7 @@ ZTEST(api, test_a_key_on_network_1_only_moves_the_sweep_to_the_ant_plus_address)
 	w = armed_search_window();
 	zassert_true(w->filters[0].addr[0] == 0xA6u && w->filters[0].addr[1] == 0xC5u,
 		     "the sweep is on %02x %02x after the key went to network 1 "
-		     "only: it still searches network 0's empty address",
+		     "only: it still searches network 0's unkeyed address",
 		     w->filters[0].addr[0], w->filters[0].addr[1]);
 
 	end_of_test();
@@ -3062,8 +3063,9 @@ static void expect_mid_search_key_reaches_the_sweep(uint8_t network)
 
 	open_wildcard_slave(CH, network, (uint8_t)RF_INDEX);
 	w = armed_search_window();
-	zassert_true(w->filters[0].addr[0] == 0u && w->filters[0].addr[1] == 0u,
-		     "setup: a keyless sweep did not run on the zero address "
+	zassert_true(w->filters[0].addr[0] == RADIANT_NET_ADDR_PUBLIC_0 &&
+		     w->filters[0].addr[1] == RADIANT_NET_ADDR_PUBLIC_1,
+		     "setup: a keyless sweep did not run on the public address "
 		     "(%02x %02x)", w->filters[0].addr[0], w->filters[0].addr[1]);
 	zassert_equal(RADIANT_CH_STATE_SEARCHING, radiant_channel_state_get(CH));
 
@@ -3071,7 +3073,7 @@ static void expect_mid_search_key_reaches_the_sweep(uint8_t network)
 		      radiant_ant_network_address_set(network, ant_plus_key));
 
 	w = sweep_window_on(0xA6u, 0xC5u, (uint8_t)RF_INDEX, 2000000u);
-	zassert_not_null(w, "network %u: the sweep never left the zero address "
+	zassert_not_null(w, "network %u: the sweep never left the public address "
 			 "after the ANT+ key was installed mid-search",
 			 (unsigned int)network);
 
@@ -3134,9 +3136,10 @@ ZTEST(api, test_closing_and_retrying_the_key_keeps_the_ant_plus_sweep)
 	end_of_test();
 }
 
-/* A slave on 66 opened before its network had a key searches keyless, which
- * declares no frequency, so the sweep stays on 57. Once the key arrives the
- * channel is keyed and must declare 66, or it never hears its master. */
+/* A slave on 66 opened before any network had a key is on the public network
+ * (5B 25) and the sweep follows it to 66. Once the ANT+ key arrives on its
+ * network the channel is keyed and must declare 66 on A6 C5, or it never
+ * hears its master. */
 ZTEST(api, test_a_slave_keyed_mid_search_declares_its_frequency)
 {
 	const struct fake_radio_arm *w;
@@ -3144,10 +3147,8 @@ ZTEST(api, test_a_slave_keyed_mid_search_declares_its_frequency)
 	api_long_match();
 
 	open_wildcard_slave(CH, 1u, 66u);
-	w = armed_search_window();
-	zassert_equal((uint8_t)RF_INDEX, w->rf_index,
-		      "setup: a keyless slave on 66 moved the sweep to RF %u",
-		      (unsigned int)w->rf_index);
+	w = sweep_window_on(RADIANT_NET_ADDR_PUBLIC_0, RADIANT_NET_ADDR_PUBLIC_1, 66u, 2000000u);
+	zassert_not_null(w, "setup: an unkeyed slave on 66 did not search 5b 25 on 66");
 
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
 		      radiant_ant_network_address_set(1u, ant_plus_key));
@@ -3374,6 +3375,8 @@ ZTEST(api, test_the_native_address_is_never_reserved)
 	static const uint8_t reserved[][2] = {
 		{ 0xA6u, 0xC5u }, { 0x00u, 0x00u }, { 0xFFu, 0xFFu },
 		{ 0xA6u, 0xC4u },              /* one bit from ANT+ */
+		{ 0x5Bu, 0x25u }, { 0x3Bu, 0xA3u }, /* public, ANT-FS */
+		{ 0x5Bu, 0x24u }, { 0x3Bu, 0xA0u }, /* bits from those */
 		{ 0x55u, 0x55u },              /* preamble-like: 15 transitions */
 		{ 0x0Fu, 0xF0u },              /* two transitions */
 	};
@@ -3400,6 +3403,8 @@ ZTEST(api, test_the_native_address_is_never_reserved)
 		zassert_false(radiant_net_addr_reserved(out), "key %u -> %02X %02X",
 			      (unsigned int)i, out[0], out[1]);
 		zassert_false(out[0] == 0xA6u && out[1] == 0xC5u);
+		zassert_false(out[0] == 0x5Bu && out[1] == 0x25u);
+		zassert_false(out[0] == 0x3Bu && out[1] == 0xA3u);
 		if (memcmp(out, first, 2u) == 0) {
 			same++;
 		}
@@ -3411,14 +3416,15 @@ ZTEST(api, test_the_native_address_is_never_reserved)
 
 /* Zwift's startup: ANT+ on 0, its own key on 1, zeros on 2 - all accepted, and
  * only the first moves the sweep's address, so only it re-initialises the
- * sweep (losing its phase and seen cache). */
+ * sweep (losing its phase and seen cache). Only Zwift's own key is native:
+ * zeros leave network 2 on the public network. */
 ZTEST(api, test_zwifts_three_keys_are_accepted_and_reinit_the_sweep_once)
 {
 	uint32_t r0 = radiant_api_stats_get()->search_reinits;
 	uint32_t n0 = radiant_api_stats_get()->native_keys;
 
 	/* The fixture starts with no key anywhere, so the ANT+ key on network 0
-	 * moves the sweep off the zero address: the one re-init. */
+	 * moves the sweep off the public address: the one re-init. */
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
 		      radiant_ant_network_address_set(0u, ant_plus_key));
 	zassert_equal(r0 + 1u, radiant_api_stats_get()->search_reinits,
@@ -3434,9 +3440,81 @@ ZTEST(api, test_zwifts_three_keys_are_accepted_and_reinit_the_sweep_once)
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
 		      radiant_ant_network_address_set(0u, ant_plus_key));
 	zassert_equal(r0, radiant_api_stats_get()->search_reinits);
-	zassert_equal(n0 + 2u, radiant_api_stats_get()->native_keys);
+	zassert_equal(n0 + 1u, radiant_api_stats_get()->native_keys);
 
 	api_assert_no_viol();
+}
+
+/*
+ * The published keys with measured addresses (docs/ant-radio-link.md,
+ * 2026-12-09): the public network key -> 5B 25, ANT-FS -> 3B A3, and the
+ * all-zero key, which a Garmin USB-m does not accept, stays on 5B 25. None of
+ * them is native, and the sweep hears the real address.
+ */
+ZTEST(api, test_the_published_keys_map_to_their_measured_addresses)
+{
+	static const uint8_t public_key[8] = { 0xE8, 0xE4, 0x21, 0x3B, 0x55, 0x7A, 0x67, 0xC1 };
+	static const uint8_t antfs_key[8] = { 0xA8, 0xA4, 0x23, 0xB9, 0xF5, 0x5E, 0x63, 0xC1 };
+	const struct fake_radio_arm *w;
+	uint32_t n0 = radiant_api_stats_get()->native_keys;
+
+	api_long_match();
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(1u, antfs_key));
+	open_wildcard_slave(CH, 1u, (uint8_t)RF_INDEX);
+	w = armed_search_window();
+	zassert_true(w->filters[0].addr[0] == 0x3Bu && w->filters[0].addr[1] == 0xA3u,
+		     "ANT-FS sweep on %02x %02x, want 3b a3",
+		     w->filters[0].addr[0], w->filters[0].addr[1]);
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(1u, public_key));
+	w = sweep_window_on(0x5Bu, 0x25u, (uint8_t)RF_INDEX, 2000000u);
+	zassert_not_null(w, "the public key never moved the sweep to 5b 25");
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(1u, antfs_key));
+	w = sweep_window_on(0x3Bu, 0xA3u, (uint8_t)RF_INDEX, 2000000u);
+	zassert_not_null(w, "re-keying to ANT-FS never moved the sweep back");
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(1u, zero_key));
+	w = sweep_window_on(0x5Bu, 0x25u, (uint8_t)RF_INDEX, 2000000u);
+	zassert_not_null(w, "the zero key did not leave the network on 5b 25");
+
+	zassert_equal(n0, radiant_api_stats_get()->native_keys,
+		      "a published key was counted as native");
+
+	end_of_test();
+}
+
+/*
+ * No key anywhere: network 0 is the public network (Rev 5.1 sec 5.2.5), so a
+ * plain slave on it at RF 66 searches 5B 25 on 66. Found on air 2026-12-09: a
+ * keyless channel declared no RF, the sweep stayed on 57, and an unkeyed
+ * Garmin master on 66 was never acquired.
+ */
+ZTEST(api, test_an_unkeyed_slave_searches_the_public_network_on_its_own_rf)
+{
+	const struct fake_radio_arm *w;
+
+	api_long_match();
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_assign(CH, (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY,
+						 0u, 0u));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_id_set(CH, 0u, 0u, 0u));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_period_set(CH, RADIANT_CHANNEL_PERIOD_ANT_PLUS));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_radio_freq_set(CH, 66u));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR, radiant_ant_channel_open(CH));
+
+	w = sweep_window_on(RADIANT_NET_ADDR_PUBLIC_0, RADIANT_NET_ADDR_PUBLIC_1, 66u, 2000000u);
+	zassert_not_null(w, "an unkeyed slave on RF 66 never moved the sweep to 5b 25 on 66");
+
+	end_of_test();
 }
 
 /* A private key on network 1 alone: the sweep hears its native address, and a
@@ -3615,7 +3693,7 @@ static bool window_has_lo(const struct fake_radio_arm *w, uint8_t lo)
  * A tracked slave notes its device in the seen cache on ITS channel's
  * frequency, not on whatever the sweep happens to be on. Setup: a keyless
  * channel on RF 71 acquires #D off the 57 sweep and tracks it on network 2's
- * zero address. A tracked frame arrives, so D is
+ * unkeyed (public, 5B 25) address. A tracked frame arrives, so D is
  * noted - as heard on 71. A keyed wildcard slave on 57 then starts searching:
  * the cache must not steer it to a device heard on another frequency, so its
  * first window is the round-robin's next set, not D's set again.
@@ -3643,12 +3721,12 @@ ZTEST(api, test_a_tracked_slaves_device_is_cached_on_its_own_frequency)
 	zassert_equal(RADIANT_CH_STATE_TRACKING, radiant_channel_state_get(CH),
 		      "setup: the keyless slave did not acquire");
 
-	/* The tracked channel hears network 2's own (all-zero) address: queue a
-	 * few of its device's frames on that address, one per period from the
-	 * acquisition, and let the tracked slots run. */
+	/* The tracked channel hears network 2's own (unkeyed: public) address:
+	 * queue a few of its device's frames on that address, one per period
+	 * from the acquisition, and let the tracked slots run. */
 	len = fake_radio_build_ant_frame(frame, dev, 0x0Bu, 5u, peer_payload);
-	frame[0] = 0u;
-	frame[1] = 0u;
+	frame[0] = RADIANT_NET_ADDR_PUBLIC_0;
+	frame[1] = RADIANT_NET_ADDR_PUBLIC_1;
 	zassert_equal(6u, fake_radio_air_master(t_acq + PERIOD_US,
 						PERIOD_US, 6u, frame, len));
 	run_virtual_us(4u * PERIOD_US);
