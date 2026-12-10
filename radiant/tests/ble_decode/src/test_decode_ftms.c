@@ -103,7 +103,8 @@ ZTEST(radiant_ble_decode_ftms, test_bike_every_field)
 	zassert_equal(m.elapsed_s, 3600);
 	zassert_true(m.has_remaining);
 	zassert_equal(m.remaining_s, 0xFFFF);
-	check_truncation(dec_bike, ibd_all, sizeof(ibd_all), sizeof(m));
+	check_truncation_narrow(dec_bike, ibd_all, sizeof(ibd_all), sizeof(m),
+				sizeof(ibd_all) - 1u);
 }
 
 static uint16_t bike_present(const struct radiant_ble_dec_ftms_bike *m)
@@ -153,7 +154,9 @@ ZTEST(radiant_ble_decode_ftms, test_bike_each_field_alone)
 			      fields[i].bit);
 		zassert_false(m.has_speed);
 		zassert_equal(bike_present(&m), fields[i].bit, "bit %#x", fields[i].bit);
-		check_truncation(dec_bike, v, len, sizeof(m));
+		check_truncation_narrow(dec_bike, v, len, sizeof(m),
+					fields[i].bit == RADIANT_BLE_DEC_IBD_RESISTANCE ? len - 1u
+											    : SIZE_MAX);
 	}
 }
 
@@ -193,7 +196,7 @@ ZTEST(radiant_ble_decode_ftms, test_bike_smart_trainer_record_with_resistance)
 	zassert_equal(m.resistance, 12);
 	zassert_equal(m.power_w, 215);
 	zassert_equal(m.elapsed_s, 600);
-	check_truncation(dec_bike, v, sizeof(v), sizeof(m));
+	check_truncation_narrow(dec_bike, v, sizeof(v), sizeof(m), sizeof(v) - 1u);
 
 	/* A negative level. */
 	const uint8_t neg[] = { 0x21, 0x00, 0xFE, 0xFF };
@@ -273,7 +276,8 @@ ZTEST(radiant_ble_decode_ftms, test_treadmill_every_field)
 	zassert_true(m.has_force_power);
 	zassert_equal(m.force_on_belt_n, -20);
 	zassert_equal(m.power_w, 300);
-	check_truncation(dec_tmd, tmd_all, sizeof(tmd_all), sizeof(m));
+	check_truncation_narrow(dec_tmd, tmd_all, sizeof(tmd_all), sizeof(m),
+				sizeof(tmd_all) - 2u);
 }
 
 static uint16_t tmd_present(const struct radiant_ble_dec_ftms_treadmill *m)
@@ -323,7 +327,11 @@ ZTEST(radiant_ble_decode_ftms, test_treadmill_each_field_alone)
 		zassert_false(m.has_speed);
 		zassert_true(m.more_data);
 		zassert_equal(tmd_present(&m), fields[i].bit, "bit %#x", fields[i].bit);
-		check_truncation(dec_tmd, v, len, sizeof(m));
+		check_truncation_narrow(dec_tmd, v, len, sizeof(m),
+					(fields[i].bit == RADIANT_BLE_DEC_TMD_PACE ||
+					 fields[i].bit == RADIANT_BLE_DEC_TMD_AVG_PACE)
+						? len - 1u
+						: SIZE_MAX);
 	}
 }
 
@@ -388,3 +396,61 @@ ZTEST(radiant_ble_decode_ftms, test_null_and_empty)
 /* The module FTMS data encoders (wip/ble-5: Indoor Bike Data and Treadmill
  * Data, moving from apps/smart_trainer and apps/treadmill) -> the decoders
  * above: cases go here when they merge. */
+
+ZTEST(radiant_ble_decode_ftms, test_bike_gss_uint8_resistance)
+{
+	/* GSS 2025's layout: Resistance Level uint8 x10 (level 5 -> 50),
+	 * then Instantaneous Power. Flags 0x0060, 5 bytes, More Data clear:
+	 * speed, resistance, power. 30.00 km/h, 200 W. */
+	const uint8_t v[] = { 0x60, 0x00, 0xB8, 0x0B, 0x05, 0xC8, 0x00 };
+	struct radiant_ble_dec_ftms_bike m;
+
+	zassert_equal(radiant_ble_decode_ftms_bike(v, sizeof(v), &m), (int)sizeof(v));
+	zassert_equal(m.speed_centi_kph, 3000);
+	zassert_true(m.has_resistance);
+	zassert_true(m.resistance_narrow);
+	zassert_equal(m.resistance, 50);
+	zassert_true(m.has_power);
+	zassert_equal(m.power_w, 200);
+
+	/* Two bytes short of the sint16 layout is neither: refused. */
+	zassert_equal(radiant_ble_decode_ftms_bike(v, sizeof(v) - 1u, &m), -EMSGSIZE);
+	zassert_false(m.has_resistance || m.has_speed);
+
+	/* The sint16 layout still wins when it fits, and is not marked. */
+	const uint8_t w[] = { 0x60, 0x00, 0xB8, 0x0B, 0x05, 0x00, 0xC8, 0x00 };
+	zassert_equal(radiant_ble_decode_ftms_bike(w, sizeof(w), &m), (int)sizeof(w));
+	zassert_false(m.resistance_narrow);
+	zassert_equal(m.resistance, 5);
+	zassert_equal(m.power_w, 200);
+}
+
+ZTEST(radiant_ble_decode_ftms, test_treadmill_ftms10_uint8_pace)
+{
+	/* FTMS 1.0's layout: Instantaneous Pace uint8 in 0.1 km/min, then
+	 * Elapsed Time. Flags 0x0420: speed, pace, elapsed. 12.00 km/h =
+	 * 0.2 km/min -> pace byte 2 -> 150 s / 500 m; elapsed 754 s. */
+	const uint8_t v[] = { 0x20, 0x04, 0xB0, 0x04, 0x02, 0xF2, 0x02 };
+	struct radiant_ble_dec_ftms_treadmill m;
+
+	zassert_equal(radiant_ble_decode_ftms_treadmill(v, sizeof(v), &m), (int)sizeof(v));
+	zassert_equal(m.speed_centi_kph, 1200);
+	zassert_true(m.has_pace);
+	zassert_true(m.pace_narrow);
+	zassert_equal(m.pace_s_per_500m, 150);
+	zassert_true(m.has_elapsed);
+	zassert_equal(m.elapsed_s, 754);
+
+	/* Both paces narrow: two bytes short of the uint16 layout. A stopped
+	 * belt (0) stays 0. */
+	const uint8_t both[] = { 0x60, 0x00, 0x00, 0x00, 0x00, 0x03 };
+	zassert_equal(radiant_ble_decode_ftms_treadmill(both, sizeof(both), &m),
+		      (int)sizeof(both));
+	zassert_true(m.pace_narrow);
+	zassert_equal(m.pace_s_per_500m, 0);
+	zassert_equal(m.avg_pace_s_per_500m, 100);
+
+	/* One byte short with both paces flagged is neither layout. */
+	zassert_equal(radiant_ble_decode_ftms_treadmill(both, sizeof(both) - 1u, &m), -EMSGSIZE);
+	zassert_false(m.has_pace || m.has_speed);
+}

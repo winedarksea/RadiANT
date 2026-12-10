@@ -20,6 +20,11 @@
  * on the air (owner decision 2026-12-09). Treadmill Pace is the GSS's uint16
  * seconds per 500 m (FTMS 1.0: uint8 0.1 km/min).
  *
+ * BOTH WIDTHS. When the chosen width runs short and the packet ends exactly
+ * where the narrow width (GSS uint8 x10 resistance, FTMS 1.0 uint8 pace)
+ * would end it, the narrow reading is kept, scaled to the same units, and
+ * resistance_narrow / pace_narrow is set. Any other length is -EMSGSIZE.
+ *
  * PURE. No kernel, no Bluetooth host: bytes in, a struct out. They build on
  * stock Zephyr and on a host with no Bluetooth at all, and radiant/tests/
  * ble_decode compiles them unmodified on native_sim.
@@ -278,6 +283,8 @@ struct radiant_ble_dec_ftms_bike {
 	 * header comment.) */
 	bool has_resistance;
 	int16_t resistance;
+	/* The packet carried GSS 2025's uint8 x10; resistance is that x10. */
+	bool resistance_narrow;
 	/* Instantaneous / Average Power, sint16 W. */
 	bool has_power;
 	int16_t power_w;
@@ -347,6 +354,9 @@ struct radiant_ble_dec_ftms_treadmill {
 	uint16_t pace_s_per_500m;
 	bool has_avg_pace;
 	uint16_t avg_pace_s_per_500m;
+	/* The packet carried FTMS 1.0's uint8 0.1 km/min, converted to s per
+	 * 500 m (300 / value, rounded; 0 = stopped). */
+	bool pace_narrow;
 	bool has_energy;
 	struct radiant_ble_dec_ftms_energy energy;
 	/* Heart Rate, uint8 bpm. */
