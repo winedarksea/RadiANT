@@ -25,8 +25,17 @@
  * No common pages: the profile carries its own manufacturer (2) and product
  * (3) pages, so the scheduler's page 80/81 slots fall through to data.
  *
- * Pure: no Zephyr header, no float. Call every function from the one context
- * that drives radiant_profile_bsc_tx_next().
+ * Pure: no Zephyr header, no float, no lock.
+ *
+ * THREADING: the setters and radiant_profile_bsc_tx_next() must not preempt
+ * each other - a setter preempted half-way through its 4-byte copy, or a
+ * next() preempted between reading time and revs, puts a torn time/revs pair
+ * on the air. In a node the setters run on the system workqueue (where
+ * radiant_sensor_csc is driven) and next() in the ANT transmit path on the
+ * radiant event thread, which is preemptible. Either wrap next() in
+ * k_sched_lock()/k_sched_unlock() there (apps/treadmill does this around
+ * radiant_profile_fec_tx_next() against its workqueue publisher; the call is
+ * short), or hop next() onto the workqueue. Never call a setter from an ISR.
  */
 
 #ifndef RADIANT_PROFILE_BSC_TX_H_

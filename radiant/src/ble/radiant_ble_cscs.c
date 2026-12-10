@@ -96,9 +96,16 @@ BT_GATT_SERVICE_DEFINE(radiant_cscs_svc,
 	CSCS_CP_ATTRS
 );
 
-/* Characteristic declarations: bt_gatt_notify/indicate and
- * bt_gatt_is_subscribed accept them and find the value and the CCC. */
-#define MEAS_ATTR (&radiant_cscs_svc.attrs[1])
+/* Resolved by UUID, not by attrs[] index (radiant_ble_ftms.c's rule), so a
+ * change to the table above cannot repoint a notification or an indication at
+ * the wrong attribute. The value attributes: bt_gatt_notify/indicate and
+ * bt_gatt_is_subscribed find the CCC after them. */
+static const struct bt_gatt_attr *find_attr(const struct bt_uuid *uuid)
+{
+	return bt_gatt_find_by_uuid(radiant_cscs_svc.attrs, radiant_cscs_svc.attr_count, uuid);
+}
+
+#define MEAS_ATTR find_attr(BT_UUID_CSC_MEASUREMENT)
 
 static void persist(const char *key, const void *val, size_t len, bool set)
 {
@@ -117,7 +124,7 @@ static void persist(const char *key, const void *val, size_t len, bool set)
 #endif
 }
 
-static void persist_wheel(uint32_t revs, bool set)
+static __maybe_unused void persist_wheel(uint32_t revs, bool set)
 {
 	uint8_t le[4];
 
@@ -128,7 +135,7 @@ static void persist_wheel(uint32_t revs, bool set)
 /* ── The SC Control Point ───────────────────────────────────────────────── */
 
 #if CSCS_HAS_CP
-#define CP_ATTR (&radiant_cscs_svc.attrs[8])
+#define CP_ATTR find_attr(BT_UUID_SC_CONTROL_POINT)
 
 static struct bt_gatt_indicate_params cp_ind_params;
 static uint8_t cp_ind_data[3u + RADIANT_BLE_SC_LOCATIONS_MAX];
@@ -300,6 +307,39 @@ int radiant_ble_cscs_register(const struct radiant_ble_cscs_sensor *s)
 	return 0;
 }
 
+void radiant_ble_cscs_record_wheel(uint32_t wheel_revs)
+{
+#if defined(CONFIG_RADIANT_SENSOR_SETTINGS)
+	/* One context (the system workqueue), like every caller here. */
+	static uint32_t last_flush_ms;
+	static bool started;
+	uint32_t now = k_uptime_get_32();
+
+	/* A running value: RAM, written on a disconnect ... */
+	persist_wheel(wheel_revs, false);
+#if defined(CONFIG_RADIANT_BLE_CSCS_PERSIST_S) && (CONFIG_RADIANT_BLE_CSCS_PERSIST_S > 0)
+	/* ... and, mid-ride, at most every PERSIST_S: a power cut otherwise
+	 * restores the count from the last disconnect, and the collector sees
+	 * it go backwards. An unchanged count is not dirty, so a parked bike
+	 * writes nothing. The settings helper's FLUSH_MIN_S still applies. */
+	if (!started) {
+		started = true;
+		last_flush_ms = now;
+	} else if ((uint32_t)(now - last_flush_ms) >=
+		   (uint32_t)CONFIG_RADIANT_BLE_CSCS_PERSIST_S * 1000u) {
+		last_flush_ms = now;
+		radiant_sensor_settings_disconnected();
+	}
+#else
+	ARG_UNUSED(now);
+	ARG_UNUSED(started);
+	ARG_UNUSED(last_flush_ms);
+#endif
+#else
+	ARG_UNUSED(wheel_revs);
+#endif
+}
+
 uint8_t radiant_ble_cscs_location(void)
 {
 	return location;
@@ -355,8 +395,7 @@ int radiant_ble_cscs_notify(const struct radiant_ble_cscs_meas *m)
 	mm.wheel_present = mm.wheel_present && HAS_WHEEL;
 	mm.crank_present = mm.crank_present && HAS_CRANK;
 	if (mm.wheel_present) {
-		/* A running value: RAM until a disconnect writes it. */
-		persist_wheel(mm.wheel_revs, false);
+		radiant_ble_cscs_record_wheel(mm.wheel_revs);
 	}
 
 	len = radiant_ble_cscs_encode(&mm, buf, sizeof(buf));

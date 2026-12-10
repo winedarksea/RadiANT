@@ -505,15 +505,16 @@ messages. `[ref v1.3.0]`
 Page `0x00` is the main page. The transmitter sends one background page
 (`0x01`, `0x02` or `0x03`) every 65th message, rotating through them in that
 order. `[ref v1.3.0]` Pages `0x04` and `0x05` belong to later profile
-revisions, not to v1.3.0. A page above 3 decodes as unknown, never as one of
-the pages above. `[inferred]`
+revisions, not to v1.3.0. In the bridge adapter (the receive path), a page
+above 3 is unknown, never one of the pages above. `[inferred]`
 
 Page `0x04` (battery status) comes from a later profile revision that is not
 held locally: byte 1 reserved `0xFF`, byte 2 fractional battery voltage
 (1/256 V), byte 3 bits 0..3 coarse voltage and bits 4..6 battery status (common
-page 82 numbering), bit 7 reserved. `radiant_profile_bsc_encode_page4()` and
-`_decode_page4()` implement it; the bridge adapter still treats it as an
-unknown page. `[recalled, unverified]`
+page 82 numbering), bit 7 reserved. Only the codec functions
+`radiant_profile_bsc_encode_page4()` / `_decode_page4()` and the master's
+opt-in `battery_page` (off by default) use it. `[recalled, unverified]`
+Page `0x05` is not implemented.
 
 #### The transmit side
 
