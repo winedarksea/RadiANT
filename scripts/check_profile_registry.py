@@ -590,6 +590,15 @@ def load_module(path, problems):
     if not path.exists():
         problems.add(path, 0, "file does not exist")
         return None
+    # Reuse a module already imported from this same file. The unit tests
+    # import this checker in-process; executing a second copy and replacing
+    # the sys.modules entry would split class identity between modules that
+    # imported the old copy (ant_provenance_verifier) and code that imports
+    # the new one, so a valid ant_provenance object fails isinstance checks.
+    loaded = sys.modules.get(path.stem)
+    loaded_file = getattr(loaded, "__file__", None)
+    if loaded_file and Path(loaded_file).resolve() == path.resolve():
+        return loaded
     spec = importlib.util.spec_from_file_location(path.stem, path)
     module = importlib.util.module_from_spec(spec)
     # Registered BEFORE exec_module, which is the documented recipe and not
