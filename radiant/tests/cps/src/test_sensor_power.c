@@ -237,6 +237,20 @@ ZTEST(sensor_power, test_coast_is_a_new_baseline)
 	zassert_equal(pw.crank.event_count, 2u);
 }
 
+ZTEST(sensor_power, test_explicit_baseline)
+{
+	setup_mode(RADIANT_SENSOR_POWER_CRANK);
+	zassert_equal(rev_torque(0u, 0u, 500u), 0);
+	zassert_equal(rev_torque(683u * 32u, 683u, 500u), 1);
+	/* A one-second coast, then the driver says where the next stroke
+	 * starts: the coast is not a revolution. */
+	radiant_sensor_power_crank_baseline(&sp, 683u + 1707u, 683u * 32u + MS(1667));
+	zassert_equal(pw.crank.event_count, 1u);
+	zassert_equal(rev_torque(683u * 32u + MS(1667) + 683u * 32u, 683u * 2u + 1707u, 500u),
+		      1);
+	zassert_equal(pw.crank.acc_period, 2u * 1366u, "the coast is in no period");
+}
+
 ZTEST(sensor_power, test_long_revolution_is_a_coast)
 {
 	setup_mode(RADIANT_SENSOR_POWER_CRANK);
