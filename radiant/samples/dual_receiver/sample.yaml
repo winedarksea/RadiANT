@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+
+sample:
+  name: RadiANT dual ANT+/BLE receiver
+common:
+  tags:
+    - radiant
+    - radiant_ble
+  build_only: true
+tests:
+  # The MPSL gate and the SoftDevice Controller are NCS components, so this
+  # builds only in an NCS workspace (not on the native_sim twister server).
+  sample.radiant.dual_receiver:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+    integration_platforms:
+      - nrf54l15dk/nrf54l15/cpuapp
