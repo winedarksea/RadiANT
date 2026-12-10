@@ -3623,7 +3623,10 @@ jobs:
             grep -qx 'CONFIG_SCALE=y' "${cfg}"
             grep -qx "${want}" "${cfg}"
             # Ruling R152: no generic memory shell in a provenance image.
-            if grep -qx 'CONFIG_DEVMEM_SHELL=y' "${cfg}"; then
+            # Only there: the legacy-only row (scale-l15-off) is not one,
+            # and Zephyr's default turns DEVMEM_SHELL on with the shell.
+            if grep -qx 'CONFIG_RADIANT_SEC_PROVENANCE=y' "${cfg}" &&
+               grep -qx 'CONFIG_DEVMEM_SHELL=y' "${cfg}"; then
               echo "::error::${dir}: CONFIG_DEVMEM_SHELL is on"
               exit 1
             fi
