@@ -160,15 +160,30 @@ static uint32_t connected_count(void)
 	return n;
 }
 
-/* Slots a NEW sensor could take: not connected and not holding a bond. */
+static void bond_unslotted(const struct bt_bond_info *info, void *user_data)
+{
+	uint32_t *n = user_data;
+
+	if (peer_by_addr(&info->addr) == NULL) {
+		(*n)++;
+	}
+}
+
+/* Room for a NEW sensor: more reusable slots than bonds still waiting for
+ * one (after a reboot a bond has no slot until it first reconnects, and it
+ * must find one free when it does). */
 static bool room_for_new(void)
 {
+	uint32_t reusable = 0u;
+	uint32_t waiting = 0u;
+
 	for (size_t i = 0u; i < MAX_PEERS; i++) {
 		if (peer_reusable(&peers[i])) {
-			return true;
+			reusable++;
 		}
 	}
-	return false;
+	bt_foreach_bond(BT_ID_DEFAULT, bond_unslotted, &waiting);
+	return reusable > waiting;
 }
 
 static void forget_sources(struct peer *p)

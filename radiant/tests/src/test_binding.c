@@ -10,7 +10,9 @@
  * a user action, not automatic reconciliation); radiant_binding_restore()
  * puts back a stored uuid/label/period, is idempotent for the same identity,
  * refuses a conflicting one, and is what lets an application keep a uuid
- * across an unbind and a reboot.
+ * across an unbind and a reboot. The RAM-only transport is part of the key:
+ * a BLE row and an ANT row with equal ids are two bindings, each lookup finds
+ * its own, and an unknown transport is refused.
  */
 
 #include <errno.h>
