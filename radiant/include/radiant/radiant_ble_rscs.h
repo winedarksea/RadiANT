@@ -32,8 +32,9 @@
  *                   bit 1 Total Distance present,
  *                   bit 2 Walking (0) or Running (1) status
  *   speed   UINT16  1/256 m/s
- *   cadence UINT8   1/min - STEPS per minute (ANT+ SDM and FE-C count
- *                   strides; one stride is two steps)
+ *   cadence UINT8   1/min - steps per minute (RSCS practice; the GSS says
+ *                   only 1/min). ANT+ SDM and FE-C count strides; one
+ *                   stride is two steps
  *   stride  UINT16  1/100 m (present with bit 0)
  *   total   UINT32  1/10 m, NOT metres (present with bit 1)
  *
@@ -126,7 +127,10 @@ uint16_t radiant_ble_rscs_stride_cm(uint32_t speed_mm_s, uint32_t strides_min_16
 /*
  * The SC Control Point actions. Every member may be NULL. They run in the
  * Bluetooth RX thread: hand the work to your own context when the state they
- * touch belongs to another (radiant_sensor_rsc is single-context).
+ * touch belongs to another. In particular radiant_sensor_rsc is
+ * single-context: a set_cumulative that feeds it must hop to the publisher's
+ * context (work item, message queue) and call radiant_sensor_rsc_set_total()
+ * there, never from this callback.
  *
  *   set_cumulative: a client set Total Distance (1/10 m). Return 0 to
  *     accept; -ENOTSUP answers Op Code Not Supported, -EINVAL / -ERANGE
