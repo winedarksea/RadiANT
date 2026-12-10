@@ -167,6 +167,22 @@ int radiant_profile_bsc_decode_page3(const uint8_t *body8, uint8_t *hw_version,
 	return 0;
 }
 
+int radiant_profile_bsc_decode_page4(const uint8_t *body8, uint8_t *fractional_voltage,
+				     uint8_t *coarse_voltage, uint8_t *status)
+{
+	if (body8 == NULL || fractional_voltage == NULL || coarse_voltage == NULL ||
+	    status == NULL) {
+		return -EINVAL;
+	}
+	if (!page_is(body8, RADIANT_PROFILE_BSC_PAGE_BATTERY)) {
+		return -EINVAL;
+	}
+	*fractional_voltage = body8[2];
+	*coarse_voltage = (uint8_t)(body8[3] & 0x0Fu);
+	*status = (uint8_t)((body8[3] >> 4) & 0x07u);
+	return 0;
+}
+
 /* ---------------------------------------------------------------------------
  * Encoders
  * ---------------------------------------------------------------------------
@@ -253,6 +269,21 @@ int radiant_profile_bsc_encode_page3(bool toggle, uint8_t hw_version,
 	out8[1] = hw_version;
 	out8[2] = sw_version;
 	out8[3] = model;
+	return 0;
+}
+
+int radiant_profile_bsc_encode_page4(bool toggle, uint8_t fractional_voltage,
+				     uint8_t coarse_voltage, uint8_t status,
+				     const struct radiant_profile_bsc_event *ev,
+				     uint8_t *out8)
+{
+	if (ev == NULL || out8 == NULL) {
+		return -EINVAL;
+	}
+	put_page_head(out8, RADIANT_PROFILE_BSC_PAGE_BATTERY, toggle, ev);
+	out8[1] = 0xFFu;
+	out8[2] = fractional_voltage;
+	out8[3] = (uint8_t)((coarse_voltage & 0x0Fu) | ((status & 0x07u) << 4));
 	return 0;
 }
 
