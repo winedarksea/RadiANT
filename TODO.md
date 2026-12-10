@@ -999,6 +999,32 @@ standby (`CONFIG_PM`) is deferred (owner, 2026-11-19).
   `docs/decisions.md`; still to do: one short current architecture and
   design-principles document, supported by the integration, security and
   backend references.
+- [ ] **One manifest for the six shipping images** (build/CI, not started;
+  scoped 2026-12-10). Board, conf, overlay, transport, package, artifact name,
+  flash offset and `ASSERT_CONFIG` are written twice, in
+  `scripts/build_all.ps1`'s `release=$true` rows and in release.yml's six
+  `ship-*` jobs, and `scripts/check_release_artifacts.py` regex-scrapes
+  `ARTIFACT:` out of the workflow. The copies have already drifted: the
+  local Feather RGB row asserts nothing (CI asserts `RGB_LED`,
+  `WS2812_STRIP_SPI`, `LED_STRIP`), and five of six local rows skip
+  `CRC_REPAIR`/`PROFILE_SANITY`/`HOT_PATH_O2`, so a local build passes images
+  the release lane rejects. Plan:
+  - `release/shipping.toml` (TOML, so the assertion rationale keeps its
+    comments; the publisher reads it with stdlib `tomllib`, and
+    `build_all.ps1` gets JSON from it via the NCS Python, since PS 5.1 has no
+    TOML parser). Bench-only rows stay handwritten in `build_all.ps1`.
+  - **Keep six separate `ship-*` jobs; do not make them a `fromJSON` matrix.**
+    The publisher downloads each upload by its artifact ID, from per-job
+    outputs, and matrix legs share one output (last writer wins). Each job
+    shrinks to its name plus `SHIP_ROW: <key>`. A step in `core-steps`
+    loads that row into `GITHUB_ENV`, checking every field (a newline in a
+    value would inject other variables).
+  - The checker drops the regex parser: it reads the manifest and fails if
+    the set of `ship-*` jobs differs from the manifest's rows. Update
+    `tools/test_check_release_artifacts.py` and `tools/test_ci_actions.py`.
+  - Proof needs one `workflow_dispatch` run of release.yml; nothing local
+    exercises the workflow half. The names in README.md (:330) and
+    docs/architecture.md (:356) stay handwritten unless a check is added.
 - [ ] **`radiant_bridge.h` lacks the `0x27` time-interval field** (library).
   Its comment (:30-31) calls `0x27` unallocated, but `tools/ant_pages.py`
   `TLM_TYPES` and `docs/radiant-telemetry.md` §7 allocate it. Add
@@ -1304,3 +1330,4 @@ scheduling and recovery, the nRF54L15 Matter bridge, and fitness-device apps.
 ## General Items
 - Frequency hopping needs more implementation but is currently not done because the need for it isn't clear
 - Large object transport also needs more implementation work, but also is holding on clearer use cases
+- ANT+ transmits every period whether or not anything changed. A BLE strap can notify only when there's a new value. Potentially worth exploring a variation on sleep power save when no data is change (or reduce frequency)

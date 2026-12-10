@@ -5,7 +5,7 @@ Notable changes only, newest first. Format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 **This file has a length budget, like `README.md` does.** If it grows past
-roughly 200 lines, drop the oldest entries rather than letting it become a
+roughly 300 lines, drop the oldest entries rather than letting it become a
 second copy of `git log` — a changelog nobody finishes reading is one nobody
 reads.
 
