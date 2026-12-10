@@ -240,7 +240,15 @@ BT_CONN_CB_DEFINE(trainer_prov_ble_conn_cb) = {
 /* One notification: true when a fragment went out and another may follow. */
 static bool send_one(void)
 {
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+	/* Static: keeps the 260 B kind-5 body off the system work queue's
+	 * stack. Safe because send_one has one caller context, the node tick
+	 * work item (node_tick_fn -> trainer_ble_tick -> trainer_prov_ble_tick).
+	 */
+	static uint8_t wire[RADIANT_SEC_PROV_BLE_OBJ_BYTES + BLE_HEADER];
+#else
 	uint8_t wire[RADIANT_SEC_PROV_BLE_OBJ_BYTES + BLE_HEADER];
+#endif
 	uint16_t max_chunk, n;
 	struct bt_conn *conn;
 	k_spinlock_key_t key;

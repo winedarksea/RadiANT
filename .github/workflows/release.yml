@@ -3507,20 +3507,26 @@ jobs:
       # was never measured. apps/smart_trainer's dual preset with the TEST
       # identity and BLE provenance carriage (provenance_ble.conf, the
       # segments go out as BLE kind-5 notifications), without and with
-      # provenance_large_obj.conf (the default 16384 B store). Measured
-      # 2026-12-10 (local builds, NCS v3.4.0, df344fbc plus the lobj working
-      # tree of that day), flash (text + data) / RAM (data + bss) over the
-      # same image without it:
-      #   nRF54L15:  +876 / +16 783
-      #   nRF52840:  +884 / +16 783
-      # RAM is the store (`lo`, 16 448 B: the 16 384 B buffer and its
-      # segment state) plus the BLE side's flag; flash is the GET_SEGMENTS
-      # request, peek/commit/drop and the kind-5 path. Nothing in a suite 1
-      # image starts a large object, so radiant_sec_prov_lobj_start() is not
-      # linked: an experimental suite that calls it adds its code on top.
+      # provenance_large_obj.conf (the default 16384 B store). Measured on
+      # 1d721499 plus this fix, 2026-12-10 (local sysbuild builds, NCS
+      # v3.4.0), flash (text + data) / RAM (data + bss) over the same image
+      # without it:
+      #   nRF54L15:  +884 / +17 047   (347 000 -> 347 884, 97 307 -> 114 354)
+      #   nRF52840:  +892 / +17 047   (342 352 -> 343 244, 97 918 -> 114 965)
+      # RAM, by nm: the store (`lo`, 16 448 B: the 16 384 B buffer and its
+      # segment state), ble_lobj_peek's `static burst` (264 B, one segment
+      # with its header), trainer_prov_ble.c's `pending` object growing by
+      # 70 B (196 -> 266, a 260 B kind-5 body in place of 190 B),
+      # send_one()'s `wire`, static only with large objects so the 264 B
+      # notification buffer stays off the system work queue's stack (264 B),
+      # and the BLE side's flag (1 B): 16 448 + 264 + 70 + 264 + 1 = 17 047.
+      # Flash is the GET_SEGMENTS request, peek/commit/drop and the kind-5
+      # path. Nothing in a suite 1 image starts a large object, so
+      # radiant_sec_prov_lobj_start() is not linked: an experimental suite
+      # that calls it adds its code on top.
       # Ceilings at the measurement plus 5 % (rounded up to 8 B), as the
-      # trainer and treadmill rows: nRF54L15 920 / 17 624, nRF52840 936 /
-      # 17 624. RAISING A CEILING NEEDS THE OWNER, with this breakdown updated.
+      # trainer and treadmill rows: nRF54L15 936 / 17 904, nRF52840 944 /
+      # 17 904. RAISING A CEILING NEEDS THE OWNER, with this breakdown updated.
       - name: The provenance large-object row stays inside its ceilings
         env:
           SIZE: ${{ steps.binutils.outputs.size }}
@@ -3591,8 +3597,8 @@ jobs:
               fail=1
             fi
           done <<'ROWS'
-          nrf54l15dk/nrf54l15/cpuapp|920|17624
-          nrf52840dk/nrf52840|936|17624
+          nrf54l15dk/nrf54l15/cpuapp|936|17904
+          nrf52840dk/nrf52840|944|17904
           ROWS
           exit "${fail}"
 

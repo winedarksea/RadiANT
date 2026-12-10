@@ -225,6 +225,14 @@ class FakeClient:
         self.writes.append((uuid, bytes(data), response))
 
 
+class RefusingClient(FakeClient):
+    """A GATT client whose write fails as Bleak does on an ATT error."""
+
+    async def write_gatt_char(self, uuid, data, response):
+        self.writes.append((uuid, bytes(data), response))
+        raise OSError("ATT error 0x13 (value not allowed)")
+
+
 class FakeClock:
     def __init__(self):
         self.ns = 0
@@ -284,6 +292,21 @@ class LargeObjectBleTests(unittest.TestCase):
             with self.subTest(name), self.assertRaises(ValueError):
                 ble.decode_segment(bad)
 
+    def test_decode_segment_length_boundaries(self):
+        # 191: one segment of 191 bytes. 16384: 64 full segments.
+        small = bytes(range(191))
+        seg = ble.decode_segment(ble.segment_body(1, 0, 191, small))
+        self.assertEqual((seg.index, seg.object_length, seg.data), (0, 191, small))
+        with self.assertRaises(ValueError):
+            ble.decode_segment(ble.segment_body(1, 1, 191, small[:1]))
+        big = bytes(256)
+        last = ble.decode_segment(ble.segment_body(0, 63, 16384, big))
+        self.assertEqual((last.index, len(last.data)), (63, 256))
+        with self.assertRaises(ValueError):
+            ble.decode_segment(ble.segment_body(0, 63, 16384, big[:-1]))
+        with self.assertRaises(ValueError):
+            ble.decode_segment(ble.segment_body(0, 64, 16384, big))
+
     def test_get_segments_writes(self):
         payload = self.pv.get_segments_payload(self.pv.KIND_STATEMENT, 1, 9, 1)
         (write,) = ble.get_segments_writes(payload, 7)
@@ -293,6 +316,16 @@ class LargeObjectBleTests(unittest.TestCase):
                          (payload[:2] + bytes(3), 0), (payload, 16)):
             with self.subTest(bad=bad.hex(), tid=tid), self.assertRaises(ValueError):
                 ble.get_segments_writes(bad, tid)
+
+    def test_get_segments_first_segment_boundary(self):
+        payload = self.pv.get_segments_payload(self.pv.KIND_CERT, 0, 63, 1)
+        self.assertEqual(payload[1], 63)
+        (write,) = ble.get_segments_writes(payload, 0)
+        self.assertEqual(write[4:], payload)
+        with self.assertRaises(self.pv.MalformedError):
+            self.pv.get_segments_payload(self.pv.KIND_CERT, 0, 64, 1)
+        with self.assertRaises(ValueError):
+            ble.get_segments_writes(payload[:1] + bytes((64,)) + payload[2:], 0)
 
     def test_full_reassembly_through_fragments_at_mtu_23_and_247(self):
         # MTU 23: 16-byte fragments, so a full segment body (260 B) is 17
@@ -326,10 +359,14 @@ class LargeObjectBleTests(unittest.TestCase):
             if i not in (1, 4, 7, 9):
                 self.notify(link, ble.BLE_KIND_SEGMENT, 0,
                             ble.segment_body(0, i, OBJ_LEN, s), 23)
-        # Not yet quiet: nothing asked.
+        # Not yet quiet: nothing asked. The last segment (9) never came, so
+        # the first pass may still be running: 2 s is not quiet enough.
         asyncio.run(link.send_repairs())
         self.assertEqual(link.client.writes, [])
         clock.ns += 2_000_000_000
+        asyncio.run(link.send_repairs())
+        self.assertEqual(link.client.writes, [])
+        clock.ns += 4_000_000_000
         asyncio.run(link.send_repairs())
         want = self.pv.get_segments_payload(self.pv.KIND_CERT, 0, 1, 0b101001001)
         self.assertEqual(want, bytes((0x00, 1, 0x49, 0x01, 0x00)))
@@ -353,7 +390,8 @@ class LargeObjectBleTests(unittest.TestCase):
 
     def test_same_missing_set_is_reasked_under_a_new_transfer_id(self):
         import ant_provenance_ble_race as br
-        r = br.SegmentReceiver(quiet_us=1000, max_rounds=3)
+        r = br.SegmentReceiver(quiet_us=1000, first_pass_quiet_us=1000,
+                               max_rounds=3)
         r.descriptor(self.pv.KIND_CERT, 1, self.desc.encode(), 0)
         reqs = [r.repairs(t) for t in (1000, 1500, 2000, 3000, 4000)]
         self.assertEqual([len(q) for q in reqs], [1, 0, 1, 1, 0])
@@ -401,6 +439,116 @@ class LargeObjectBleTests(unittest.TestCase):
             out = r.segment(0, ble.segment_body(0, i, OBJ_LEN, s), 5) or out
         self.assertEqual(out, OBJ)
         self.assertEqual(r.duplicates, 2)
+
+    def test_first_pass_stall_waits_for_the_long_quiet(self):
+        import ant_provenance_ble_race as br
+        r = br.SegmentReceiver(quiet_us=1000)
+        self.assertEqual(r.first_pass_quiet_us, 4000)
+        segs = segments()
+        r.descriptor(self.pv.KIND_CERT, 0, self.desc.encode(), 0)
+        for i in range(5):                          # stalls after segment 4
+            r.segment(0, ble.segment_body(0, i, OBJ_LEN, segs[i]), 100)
+        self.assertEqual(r.repairs(1100), [])
+        self.assertEqual(r.repairs(4099), [])
+        (req,) = r.repairs(4100)
+        self.assertEqual(req[1], self.pv.get_segments_payload(0, 0, 5, 0x1F))
+        # Once a round has gone out the first pass is over: normal quiet.
+        self.assertEqual(r.repairs(5099), [])
+        self.assertEqual(len(r.repairs(5100)), 1)
+
+    def test_after_the_last_segment_the_normal_quiet_applies(self):
+        import ant_provenance_ble_race as br
+        r = br.SegmentReceiver(quiet_us=1000)
+        segs = segments()
+        r.descriptor(self.pv.KIND_CERT, 0, self.desc.encode(), 0)
+        for i, s in enumerate(segs):
+            if i != 3:
+                r.segment(0, ble.segment_body(0, i, OBJ_LEN, s), 100)
+        self.assertEqual(r.highest, 9)
+        self.assertEqual(r.repairs(1099), [])
+        (req,) = r.repairs(1100)
+        self.assertEqual(req[1], self.pv.get_segments_payload(0, 0, 3, 1))
+
+    def test_replaced_descriptor_lands_in_failed(self):
+        import ant_provenance_ble_race as br
+        r = br.SegmentReceiver()
+        segs = segments()
+        self.assertTrue(r.descriptor(self.pv.KIND_CERT, 0, self.desc.encode(), 0))
+        r.segment(0, ble.segment_body(0, 0, OBJ_LEN, segs[0]), 1)
+        self.assertTrue(r.descriptor(self.pv.KIND_STATEMENT, 1, self.desc.encode(), 2))
+        self.assertEqual(r.failed, [(self.pv.KIND_CERT, 0, list(range(1, 10)))])
+        self.assertEqual((r.assembler.kind, r.assembler.toggle),
+                         (self.pv.KIND_STATEMENT, 1))
+        self.assertEqual(r.highest, -1)
+
+    def test_repeated_descriptor_keeps_the_object(self):
+        import ant_provenance_ble_race as br
+        r = br.SegmentReceiver()
+        segs = segments()
+        self.assertTrue(r.descriptor(self.pv.KIND_CERT, 0, self.desc.encode(), 0))
+        held = r.assembler
+        r.segment(0, ble.segment_body(0, 0, OBJ_LEN, segs[0]), 1)
+        self.assertTrue(r.descriptor(self.pv.KIND_CERT, 0, self.desc.encode(), 2))
+        self.assertIs(r.assembler, held)
+        self.assertEqual(r.failed, [])
+        self.assertIn(0, held.parts)
+
+    def test_malformed_descriptor_and_bad_toggle_are_refused(self):
+        import ant_provenance_ble_race as br
+        r = br.SegmentReceiver()
+        good = self.desc.encode()
+        r.descriptor(self.pv.KIND_CERT, 0, good, 0)
+        held = r.assembler
+        for name, toggle, data in (
+                ("reserved bytes", 0, good[:10] + b"\x01\x00"),
+                ("segment count", 0, good[:2] + bytes((9,)) + good[3:]),
+                ("length 190", 0, (190).to_bytes(2, "little") + bytes((1,)) + good[3:]),
+                ("short", 0, good[:11]),
+                ("toggle 2", 2, good),
+                ("toggle 15", 15, good)):
+            with self.subTest(name):
+                self.assertFalse(r.descriptor(self.pv.KIND_CERT, toggle, data, 5))
+        self.assertEqual(r.refused, 6)
+        self.assertIs(r.assembler, held, "a refused descriptor replaced the object")
+        self.assertEqual(r.failed, [])
+        # Through the link: no raise, no timing.
+        link, _ = self.link(23)
+        self.notify(link, self.pv.KIND_CERT, 2, good, 23)
+        self.notify(link, self.pv.KIND_CERT, 0, good[:10] + b"\xff\xff", 23)
+        self.assertEqual(link.large.refused, 2)
+        self.assertIsNone(link.large.assembler)
+        self.assertNotIn("large_sent", link.timings)
+
+    def test_refused_write_is_counted_and_the_run_goes_on(self):
+        import asyncio
+        link, clock = self.link(23)
+        link.client = RefusingClient(23)
+        link.large.max_rounds = 2
+        self.notify(link, self.pv.KIND_CERT, 0, self.desc.encode(), 23)
+        clock.ns += 6_000_000_000
+        asyncio.run(link.send_repairs())
+        self.assertEqual((link.write_errors, len(link.client.writes)), (1, 1))
+        clock.ns += 2_000_000_000
+        asyncio.run(link.send_repairs())
+        self.assertEqual(link.write_errors, 2)
+        # The round cap still bounds it: given up, nothing more written.
+        clock.ns += 2_000_000_000
+        asyncio.run(link.send_repairs())
+        self.assertEqual(link.write_errors, 2)
+        self.assertEqual(len(link.large.failed), 1)
+        self.assertIsNone(link.large.assembler)
+
+    def test_refused_differing_copy_does_not_postpone_repair(self):
+        import ant_provenance_ble_race as br
+        r = br.SegmentReceiver(quiet_us=1000)
+        segs = segments()
+        r.descriptor(self.pv.KIND_CERT, 0, self.desc.encode(), 0)
+        for i, s in enumerate(segs):
+            if i != 5:
+                r.segment(0, ble.segment_body(0, i, OBJ_LEN, s), 100)
+        self.assertIsNone(r.segment(0, ble.segment_body(0, 2, OBJ_LEN, bytes(256)), 900))
+        self.assertEqual((r.refused, r.last_us), (1, 100))
+        self.assertEqual(len(r.repairs(1100)), 1)
 
     def test_bench_accepts_more_than_16_fragments(self):
         link, _ = self.link(23)
