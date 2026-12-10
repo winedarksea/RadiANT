@@ -9,7 +9,7 @@
 #       get its own; the logs of the two-device runs go to <outdir>/runs/.
 #   -n  no build: run the images already in ${BSIM_OUT_PATH}/bin.
 #   test  names from radiant/tests/bsim/test_scripts (hrs cps cscs rscs wss
-#       ftms_bike ftms_treadmill pairing); default all.
+#       wss_two ftms_bike ftms_treadmill pairing rc); default all.
 #
 # Needs a Linux host with a built BabbleSim and, in the environment,
 # ZEPHYR_BASE, BSIM_OUT_PATH and BSIM_COMPONENTS_PATH, with the Zephyr Python
@@ -47,6 +47,9 @@ scripts="$repo/radiant/tests/bsim/test_scripts"
 if [ $# -eq 0 ]; then
 	set -- $(cd "$scripts" && ls [a-z]*.sh | sed 's/\.sh$//')
 fi
+
+# The build log sits beside the outdir; twister makes the outdir, not its parent.
+mkdir -p "$(dirname "$outdir")"
 
 if [ "$build" -eq 1 ]; then
 	echo "== build: twister -T radiant/tests/bsim -p nrf52_bsim/native -O $outdir"

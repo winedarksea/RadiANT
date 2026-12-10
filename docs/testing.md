@@ -216,8 +216,8 @@ both. `radiant/tests/bsim/` holds:
 
 | Path | What it is |
 |---|---|
-| `peripheral/` | Our peripheral. HRS, CPS, CSCS, RSCS, WSS and FTMS share one GATT table, with the `RADIANT_BLE` advertising and pairing-window layers. A producer feeds the `radiant_sensor_*` publishers (HR, CSC, RSC, power) and the module APIs (WSS, FTMS) on a 100 ms tick, the way an application does. Two scenarios: `radiant.bsim.peripheral` (FTMS indoor bike) and `radiant.bsim.peripheral_treadmill`, because one image serves one machine type. |
-| `central/` | The test central, `radiant.bsim.central`. All Bluetooth calls go through `src/loop_central.{h,c}`, which uses stock Zephyr host APIs only: scan, `bt_conn_le_create`, `bt_conn_le_create_auto` with the filter accept list, `bt_gatt_discover`, `bt_gatt_subscribe` with `BT_GATT_AUTO_DISCOVER_CCC`, write and read. When `radiant_ble_central` lands (BLE plan Phase 6), re-implement that one file on top of it. Measurements are decoded with `radiant_ble_decode`. WSS has no decoder there, so its three bytes are checked by hand. |
+| `peripheral/` | Our peripheral. HRS, CPS, CSCS, RSCS, WSS and FTMS share one GATT table, with the `RADIANT_BLE` advertising and pairing-window layers. A producer feeds the `radiant_sensor_*` publishers (HR, CSC, RSC, power) and the module APIs (WSS, FTMS) on a 100 ms tick, the way an application does. Three scenarios: `radiant.bsim.peripheral` (FTMS indoor bike), `radiant.bsim.peripheral_treadmill`, because one image serves one machine type, and `radiant.bsim.peripheral_two_links` (`CONFIG_BT_MAX_CONN=2`, for two collectors at once). |
+| `central/` | Two test centrals. `radiant.bsim.central` sends all its Bluetooth calls through `src/loop_central.{h,c}`, which uses stock Zephyr host APIs only: scan, `bt_conn_le_create`, `bt_conn_le_create_auto` with the filter accept list, `bt_gatt_discover`, `bt_gatt_subscribe` with `BT_GATT_AUTO_DISCOVER_CCC`, write and read. Measurements are decoded with `radiant_ble_decode`. WSS has no decoder there, so its three bytes are checked by hand. `radiant.bsim.central_rc` is the same directory built with `radiant_ble_central` and `radiant_ble_source` (`src/central_rc_tests.c`): the module's central scans, bonds, discovers, subscribes and reconnects, and a bridge sink checks the samples. It is a separate image because `radiant_ble_central`'s connection callbacks are static (`BT_CONN_CB_DEFINE`) and would take over the raw connections the control-point and ATT-error tests need. Its API is a manager (window, connected count, forget), not discover/subscribe primitives, so those tests, and RSCS, WSS and FTMS, which it does not subscribe, stay on `loop_central`. |
 | `common/loop_values.h` | The injected values and the expected wire values, shared by both images. Where the wire value is a module conversion (RSC speed, cadence, stride; WSS weight), the peripheral checks at start-up that the module still produces the literal the central expects. |
 | `test_scripts/*.sh` | One simulation per test: central, peripheral and `bs_2G4_phy_v1`. |
 
@@ -230,8 +230,11 @@ The tests, one script each:
 | `cscs` | Feature, Sensor Location. A write before indications are on gets ATT 0x81. Wheel and crank event times stay tied to the injected counts. Start Calibration gets `10 02 02` (Op Code Not Supported). Set Cumulative Value gets `10 01 01` and the publisher's wheel count moves to the set value. |
 | `rscs` | Feature. ATT 0x81 before indications are on. Speed, cadence (steps) and stride equal the module's conversions of the injected motion, and Total Distance grows 3 m/s. Set Cumulative Value gets `10 01 01` and moves Total Distance. |
 | `wss` | The scale asks for security at connect. Over the encrypted link the central reads the Feature and gets one Weight Measurement indication: 72.50 kg as 14500 × 0.005 kg. |
+| `wss_two` | Three devices: two collectors of the `radiant.bsim.central` image and the two-link peripheral. A subscribes and takes the one held reading. B connects 5 s later, encrypts and subscribes while A stays subscribed, and must get the same reading within 1 s of its CCC write with no new measurement (each link's CCC write wakes delivery). |
 | `ftms_bike`, `ftms_treadmill` | Every field of Indoor Bike Data or Treadmill Data decodes to the injected record, including a negative resistance and a negative inclination, and no unflagged field is reported |
 | `pairing` | The window is closed at boot and the new bond is refused: the central sees Pairing Failed, Unspecified Reason. The peripheral opens the window on that disconnect and the central bonds. The peripheral closes the window again, and the bonded central reconnects through `bt_conn_le_create_auto` and encrypts with the stored key, with no pairing. |
+| `rc` | `radiant.bsim.central_rc`: the module's central finds the peripheral by its UUIDs, bonds and subscribes to HRS, CPS and CSCS. Samples on a BLE binding row carry 142 bpm, 250 W and a 1024 mHz cadence. Both windows close and the peripheral drops the link; the bond brings the central back through the accept list, the host resubscribes, and heart-rate samples resume. |
+| `rc_forget` | `radiant.bsim.central_rc` with two peripherals and `CONFIG_RADIANT_BLE_SOURCE_MAX=3`, one peer's worth. The first sensor bonds, streams, stops advertising and leaves. The second bonds and takes the first one's three detached source slots. `bt_unpair` deletes the first sensor's bond, and the second must keep streaming. |
 
 Both devices judge each test. The central checks the air. The peripheral
 checks its own side when the central disconnects: the Control Point action
@@ -243,7 +246,7 @@ Run them with:
 
 ```sh
 . /ws/bsim/env.sh                    # Bluefin, inside the radiant-twister container
-scripts/bsim_run.sh -O /ws/bsim/tw_<tag>          # build, then run all eight
+scripts/bsim_run.sh -O /ws/bsim/tw_<tag>          # build, then run all eleven
 scripts/bsim_run.sh -n -O /ws/bsim/tw_<tag> cps   # run one, no rebuild
 ```
 
@@ -259,7 +262,7 @@ NCS `bsim_west` pin by plain clones; `/ws/bsim/RECIPE.md` has the steps.
 
 **This is a separate run, not a ninth `-T` root of the native_sim job, and it
 has no floor in `tests/expected_counts.yaml`.** `radiant/tests/bsim` sits
-under `radiant/tests`, so twister discovers its three scenarios in the
+under `radiant/tests`, so twister discovers its five scenarios in the
 standard run, but their `platform_allow` is `nrf52_bsim/native` only. On
 `-p native_sim` they are filtered, and `check_test_counts.py` counts only
 scenarios that executed a case, so the standard counts do not move. The bsim
@@ -273,7 +276,7 @@ GitHub CI yet.** The CI workspace could host it. NCS's manifest filters the
 build BabbleSim with `make everything` in `tools/bsim` (a few minutes; cache
 `BSIM_OUT_PATH` keyed on the `bsim_west` revision), and then run
 `scripts/bsim_run.sh`. It needs the `gcc-multilib` the ztest job already
-installs. The three images take about 30 s to build and the eight runs
+installs. The five images take about a minute to build and the eleven runs
 seconds. That job belongs beside `ztest`, not inside it, so a BabbleSim
 problem cannot turn the unit-test check red. It has not been added because it
 cannot be validated without a push.

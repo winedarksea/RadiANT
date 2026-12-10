@@ -383,6 +383,80 @@ static void test_wss(void)
 	finish("central_wss");
 }
 
+/*
+ * WSS with two collectors (wss_two.sh): A at device 0, B at device 2, both
+ * this image, against the two-link peripheral. The scale holds one reading.
+ * A subscribes and takes it, then stays connected and subscribed while B
+ * connects, encrypts and subscribes; B must get the held reading within
+ * WSS2_B_DEADLINE_MS of its CCC write, with no new measurement taken.
+ */
+#define WSS2_B_DELAY_MS    5000
+#define WSS2_A_HOLD_MS     12000
+#define WSS2_B_DEADLINE_MS 1000
+
+static uint16_t wss2_discover(struct loop_svc *svc)
+{
+	loop_central_wait_security(BT_SECURITY_L2);
+	loop_central_discover(UUID_WSS, svc);
+	return loop_central_chrc(svc, UUID_WSS_MEAS);
+}
+
+static void wss2_check(const struct loop_value *v, const char *who)
+{
+	printk("central %s: WSS weight %u (len %u)\n", who, sys_get_le16(&v->data[1]), v->len);
+	LOOP_CHECK(v->len == 3u && sys_get_le16(&v->data[1]) == LOOP_WSS_WEIGHT_SI,
+		   "%s: Weight Measurement", who);
+}
+
+static void test_wss2_a(void)
+{
+	struct loop_svc svc;
+	struct loop_value v;
+	uint16_t meas;
+	int repeats = 0;
+	int64_t end;
+
+	TEST_START("central_wss2_a");
+	start();
+	meas = wss2_discover(&svc);
+	LOOP_CHECK(loop_central_subscribe(&svc, meas, BT_GATT_CCC_INDICATE) == 0u, "subscribe");
+	loop_central_wait_value(meas, &v, VALUE_TIMEOUT);
+	wss2_check(&v, "A");
+
+	/* Stay connected and subscribed while B arrives. Repeats on this link
+	 * are counted for the log only. */
+	end = k_uptime_get() + WSS2_A_HOLD_MS;
+	while (k_uptime_get() < end) {
+		if (loop_central_try_value(&v, K_MSEC(LOOP_TICK_MS)) && v.handle == meas) {
+			repeats++;
+		}
+	}
+	printk("central A: %d repeat indications while B subscribed\n", repeats);
+	finish("central_wss2_a");
+}
+
+static void test_wss2_b(void)
+{
+	struct loop_svc svc;
+	struct loop_value v;
+	uint16_t meas;
+	int64_t t0;
+	int64_t took;
+
+	TEST_START("central_wss2_b");
+	k_sleep(K_MSEC(WSS2_B_DELAY_MS));
+	start();
+	meas = wss2_discover(&svc);
+	t0 = k_uptime_get();
+	LOOP_CHECK(loop_central_subscribe(&svc, meas, BT_GATT_CCC_INDICATE) == 0u, "subscribe");
+	loop_central_wait_value(meas, &v, K_MSEC(WSS2_B_DEADLINE_MS));
+	took = k_uptime_get() - t0;
+	printk("central B: held reading %lld ms after the CCC write\n", (long long)took);
+	wss2_check(&v, "B");
+	LOOP_CHECK(took <= WSS2_B_DEADLINE_MS, "B waited %lld ms", (long long)took);
+	finish("central_wss2_b");
+}
+
 /* ── FTMS ───────────────────────────────────────────────────────────────── */
 
 static void test_ftms_bike(void)
@@ -499,6 +573,8 @@ static const struct bst_test_instance central_tests[] = {
 	LOOP_TEST("central_ftms_bike", test_ftms_bike),
 	LOOP_TEST("central_ftms_treadmill", test_ftms_treadmill),
 	LOOP_TEST("central_pairing", test_pairing),
+	LOOP_TEST("central_wss2_a", test_wss2_a),
+	LOOP_TEST("central_wss2_b", test_wss2_b),
 	BSTEST_END_MARKER,
 };
 

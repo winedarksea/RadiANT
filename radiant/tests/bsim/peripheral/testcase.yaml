@@ -25,3 +25,9 @@ tests:
       - CONFIG_RADIANT_BLE_FTMS_TREADMILL=y
     harness_config:
       bsim_exe_name: radiant_bsim_peripheral_treadmill
+  # Two links at once, for the WSS two-collector case (wss_two.sh).
+  radiant.bsim.peripheral_two_links:
+    extra_configs:
+      - CONFIG_BT_MAX_CONN=2
+    harness_config:
+      bsim_exe_name: radiant_bsim_peripheral_two_links
