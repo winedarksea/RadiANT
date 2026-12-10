@@ -2448,6 +2448,40 @@ config RADIANT_SEARCH_COVERAGE
 	  cursor on a new frequency and the mask goes with it, because a phase
 	  heard on one frequency is not covered on another.
 
+config RADIANT_SEARCH_MULTI_ADDR
+	bool "search sweep shares its time across network addresses"
+	default n
+	help
+	  Let the search sweep hear more than one network address (ADR 0029).
+	  Off, the sweep hears one address: network 0's if it has a key, else
+	  the lowest keyed network's. A search on a private network beside a
+	  keyed ANT+ network 0 then finds nothing on its own address.
+
+	  On, the sweep covers the distinct addresses of keyed networks that
+	  currently have a searching channel (up to
+	  RADIANT_SEARCH_MULTI_ADDR_MAX), one sweep set per address in turn.
+	  Each address keeps its own round-robin cursor, frequency and seen
+	  entries, and a frame is offered only to channels on the address it
+	  was heard on. With only the primary address (network 0, or the
+	  lowest keyed network) the sweep is exactly as with the option off;
+	  a lone search on another address moves the sweep to that address.
+
+	  THE COST: while searches on two addresses are open, each address gets
+	  half the sweep, so ANT+ discovery takes about twice as long. A host
+	  that keeps a private-network search open all the time (Zwift's
+	  network 1 and 2 scans) pays that for the whole session. Searches on a
+	  keyless network still hear only the primary address.
+
+config RADIANT_SEARCH_MULTI_ADDR_MAX
+	int "most network addresses the sweep rotates across"
+	depends on RADIANT_SEARCH_MULTI_ADDR
+	range 2 8
+	default 2
+	help
+	  Distinct addresses the sweep takes turns on. A searching channel on
+	  an address beyond this many hears nothing until one frees up. Each
+	  costs a saved cursor table (about 24 bytes of RAM).
+
 config RADIANT_DIAG_COUNTERS
 	bool "diagnostic counters for MESG_RADIANT_DIAG (0xF7)"
 	default n

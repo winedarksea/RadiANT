@@ -37,7 +37,7 @@ LOG_MODULE_REGISTER(ant_radio_stub, LOG_LEVEL_INF);
  * even conditionally.
  */
 #define STUB_MAX_CHANNELS  8
-#define STUB_MAX_NETWORKS  3
+#define STUB_MAX_NETWORKS  8
 
 /* 20-byte MESG_VERSION_ID payload. Deliberately not a real ANT version string
  * so a stub image is identifiable from the host side.

@@ -52,7 +52,8 @@ enum ant_health_counter {
 	 * is the usual reason TX_DROP is non-zero, and reading them together
 	 * is what separates "our bug" from "their bug". */
 	ANT_HEALTH_RX_BACKPRESSURE,
-	/* A frame refused for an unusable network key. */
+	/* A malformed network-key request. Since ADR 0029 every well-formed key
+	 * is accepted, so this stays 0 on a core build. */
 	ANT_HEALTH_KEY_REJECT,
 	/* Scheduler windows that never opened, by reason. DENIED is the
 	 * arbiter's, and is expected to be large in an arbitrated build - the
@@ -130,6 +131,11 @@ enum ant_health_counter {
 	 * FIFO off and dropped a byte every few tens of seconds under load
 	 * (archive/benchmarks/2026-11-16-ti-cmd-stall/). */
 	ANT_HEALTH_UART_RX_OVERRUN,
+	/* A network key given a RadiANT-native address (ADR 0029): a private
+	 * network that only RadiANT devices hear. Measured only on a build with
+	 * CONFIG_RADIANT_ANT_HEALTH_HOOK; [34..35] reads ANT_HEALTH_NOT_MEASURED
+	 * otherwise (the sdk_ant and stub backends map keys themselves). */
+	ANT_HEALTH_NATIVE_KEYS,
 
 	ANT_HEALTH_COUNT
 };
@@ -145,14 +151,14 @@ enum ant_health_counter {
  * version at out[0] stays 1 throughout the beta. */
 #define ANT_HEALTH_PAYLOAD_LEN 30u
 
-/* What ant_health_fill() writes: every field through [32..33]. The optional
+/* What ant_health_fill() writes: every field through [34..35]. The optional
  * fields from [30] on read ANT_HEALTH_NOT_MEASURED where this build or
  * transport cannot measure them - never 0, which would claim "none" - and
  * clamp at ANT_HEALTH_MEASURED_MAX so a real count never reads as the
  * sentinel. (Until 2026-11-16 a build without coverage answered 30 bytes
  * and one with it 32; [32..33] needs [30..31] present, so the sentinel
- * replaced the absence.) */
-#define ANT_HEALTH_BODY_LEN 34u
+ * replaced the absence; [34..35] native_keys was appended 2026-12-09.) */
+#define ANT_HEALTH_BODY_LEN 36u
 #define ANT_HEALTH_NOT_MEASURED 0xFFFFu
 #define ANT_HEALTH_MEASURED_MAX 0xFFFEu
 

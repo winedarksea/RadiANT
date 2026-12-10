@@ -124,6 +124,26 @@ class DecodeTest(unittest.TestCase):
         got = h.decode(_body(1, h.PAYLOAD_LEN + 2))
         self.assertNotIn("uart_rx_overruns", got)
 
+    def test_a_36_byte_body_decodes_native_keys(self):
+        # [34..35] native_keys (ADR 0029): a 36-byte reply carries it.
+        body = bytearray(_body(1, h.PAYLOAD_LEN + 6))
+        body[34] = 0x03
+        body[35] = 0x00
+        got = h.decode(bytes(body))
+        self.assertEqual(3, got["native_keys"])
+
+    def test_a_36_byte_body_with_not_measured_native_keys_has_no_key(self):
+        # 0xFFFF in [34..35]: this build has no health hook, so the count is
+        # not measured and must not read as 0.
+        body = bytearray(_body(1, h.PAYLOAD_LEN + 6))
+        body[34:36] = bytes([0xFF] * 2)
+        got = h.decode(bytes(body))
+        self.assertNotIn("native_keys", got)
+
+    def test_a_34_byte_body_has_no_native_keys_key(self):
+        got = h.decode(_body(1, h.PAYLOAD_LEN + 4))
+        self.assertNotIn("native_keys", got)
+
     def test_saturated_flag(self):
         body = bytearray(_body(1, h.PAYLOAD_LEN))
         body[1] = 0x01

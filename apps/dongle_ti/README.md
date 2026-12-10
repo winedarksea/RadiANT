@@ -29,7 +29,7 @@ ANT+ sensors - a heart rate strap and a trainer - and decodes their device
 numbers and profiles.
 
     [1/3] reset          OK: startup, reason 0x00 (STARTUP_POWER_ON_RESET)
-    [2/3] capabilities   OK: max channels: 32, max networks: 3
+    [2/3] capabilities   OK: max channels: 32, max networks: 8
     [3/3] version        OK: 'RADIANT0.01B00'
 
 ## The two boards

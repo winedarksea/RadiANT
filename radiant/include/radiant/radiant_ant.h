@@ -801,19 +801,23 @@ radiant_ant_err_t radiant_ant_id_list_config(uint8_t channel, uint8_t size,
  *                 host puts the ANT+ key.
  * @param key      8 bytes. Copied before this returns.
  *
- * PERMANENT LIMITATION, not a to-do. The on-air network address is derived
- * from the key by a non-public function this project will not attempt to
- * recover (fitting it from samples would be reverse-engineering). A
- * clean-room backend holds a small key -> address table, seeded with the
- * published ANT+ pair (B9A521FBBD72C345 -> A6 C5), and returns
- * RADIANT_WIRE_INVALID_PARAMETER_PROVIDED for any other key. This costs nothing on
- * the path anyone actually runs, since every ANT+ profile uses that one key.
+ * Any 8-byte key is accepted (ADR 0029):
+ *   - the ANT+ key (B9A521FBBD72C345) maps to the ANT+ address A6 C5;
+ *   - any other key maps to a RadiANT-native address (radiant_net_addr_native()),
+ *     which only RadiANT devices on the same key hear. Garmin ANT devices on
+ *     that key are not heard, and never will be.
+ * Garmin's key -> address function is not public and is not recovered from
+ * samples (that would be reverse-engineering), so only the ANT+ pair is
+ * known; every other key gets the RadiANT-native address.
  *
- * sdk-ant has no such limitation - libant.a computes the address - so A/B
- * comparisons between backends must use the ANT+ key, not an arbitrary one.
+ * A re-key with a different key takes effect. The search sweep re-initialises
+ * only when the address it hears changes.
  *
- * Returns 0, RADIANT_WIRE_INVALID_NETWORK_NUMBER, or RADIANT_WIRE_INVALID_PARAMETER_PROVIDED
- * for a key whose network address the backend cannot derive.
+ * sdk-ant computes the address for every key (libant.a), so A/B comparisons
+ * against it must use the ANT+ key: the only key both backends map alike.
+ *
+ * Returns 0 (NO_ERROR) for any well-formed key, RADIANT_WIRE_INVALID_NETWORK_NUMBER
+ * for network >= 8, or RADIANT_WIRE_INVALID_PARAMETER_PROVIDED only for a NULL key.
  */
 radiant_ant_err_t radiant_ant_network_address_set(uint8_t network, const uint8_t *key);
 
@@ -1402,7 +1406,8 @@ radiant_ant_err_t radiant_ant_reply_stats_get(uint8_t channel, struct radiant_an
  * sweep window that could not get on the air while a channel was still
  * searching, a received frame whose channel op had already moved on, a
  * scheduler window that never opened (MISSED, FAILED, or DENIED by the
- * arbiter), or a frame refused for an unusable network key. The dongle
+ * arbiter), a malformed network-key request, or a key given a RadiANT-native
+ * address. The dongle
  * application counts them for its 0xF6 health reply.
  *
  * OFF BY DEFAULT. Without CONFIG_RADIANT_ANT_HEALTH_HOOK every call compiles
@@ -1420,6 +1425,8 @@ enum radiant_ant_health_event {
 	RADIANT_ANT_HEALTH_SCHED_FAILED,
 	RADIANT_ANT_HEALTH_SCHED_DENIED,
 	RADIANT_ANT_HEALTH_KEY_REJECT,
+	/* A key accepted with a RadiANT-native address (ADR 0029). */
+	RADIANT_ANT_HEALTH_NATIVE_KEY,
 };
 
 #if defined(CONFIG_RADIANT_ANT_HEALTH_HOOK)

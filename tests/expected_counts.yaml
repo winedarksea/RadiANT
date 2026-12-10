@@ -114,7 +114,10 @@
 # lp_cb_rtc and lp_e2 (the low-power backend with each LP timeline option on,
 # and all three together) and radiant.api.reply_window (the api suite with the
 # master turnaround narrowed through its new knobs).
-min_scenarios: 50
+# 2026-12-09: 52 (wip/net8, ADR 0029): radiant.unit.multi_addr and
+# radiant.api.multi_addr (the unit and api suites with
+# CONFIG_RADIANT_SEARCH_MULTI_ADDR=y; test_search_multi.c exists only there).
+min_scenarios: 52
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -465,7 +468,9 @@ min_scenarios: 50
 # 2026-12-09: +2 (wip/matter-idx-write): a failed list write during removal
 # keeps the record (matter_storage).
 # 2026-12-09 (bluefin bsc1): +190 (19 bike speed and cadence cases x 10 radiant.unit scenarios).
-min_testcases: 18025
+# 2026-12-09 (wip/net8): +1679, the floors of radiant.unit.multi_addr (1502) and
+# radiant.api.multi_addr (177).
+min_testcases: 19704
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1091,3 +1096,9 @@ min_cases.radiant.unit.provenance_psa: 1584
 # 2026-12-05 (cassandra bata3): +1 (wip/bat-a: test_sched.c, radiant_sched_recheck_at).
 # 2026-12-09 (bluefin bsc1): +19 (bike speed and cadence: radiant_profile_bsc 15, radiant_bsc_adapter 4).
 min_cases.radiant.unit.provenance_ble: 1702
+# radiant.unit.multi_addr (2026-12-09, bluefin c2): every radiant.unit case
+# (1494 on this run) plus test_search_multi.c's 8.
+min_cases.radiant.unit.multi_addr: 1502
+# radiant.api.multi_addr (2026-12-09, bluefin c2): radiant.api's 179 less the
+# three single-address-only cases, plus the mixed ANT+/private case.
+min_cases.radiant.api.multi_addr: 177
