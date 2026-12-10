@@ -21,17 +21,32 @@
  *          together, and a coasting rider (cadence 0) sends no update at all,
  *          so the last pages repeat (section 10.4.1.2).
  *
- * ENERGY IS CREDITED IN EXACTLY ONE PLACE (docs/radiant-provenance-spec.md 12.1.8):
- * meter_update(), with P and the interval the value covers - the measured
- * time since the last update in TIME mode, the revolution's own duration in
- * CRANK mode (a coast credits nothing; the first stroke after one credits
- * one stroke). Page 0x10 copies its event count and accumulated power from
- * the same accumulator.
+ * ONE SNAPSHOT, BOTH RADIOS. The simulated driver reports to the module's
+ * power publisher (radiant_sensor_power.h): a periodic report every tick in
+ * TIME mode, one revolution event (event time in 1/1024 s and the
+ * revolution's energy) per revolution in CRANK mode. The publisher drives the
+ * ANT+ master (pages 0x10 and 0x12) and, with CONFIG_POWER_METER_BLE, the SIG
+ * Cycling Power Service's snapshot (meter_ble.c) from the same report.
  *
- * Calibration: a manual zero request (page 0x01, 0xAA) succeeds at once with
- * calibration data 0 (nothing here has a zero offset); an auto zero
- * configuration request fails, auto zero not supported. The response goes out
- * through the power master's own schedule.
+ * ENERGY IS CREDITED IN EXACTLY ONE PLACE (docs/radiant-provenance-spec.md 12.1.8):
+ * the publisher, called only from meter_update(), with P and the interval the
+ * value covers - the measured time since the last update in TIME mode, the
+ * revolution's own duration in CRANK mode (a coast credits nothing; the first
+ * stroke after one is a baseline). Page 0x10 copies its event count and
+ * accumulated power from the same accumulator.
+ *
+ * Calibration: one seam (radiant_sensor_power's) reached from an ANT+ page
+ * 0x01 manual zero (0xAA) and from the CPS Control Point's Start Offset
+ * Compensation; one at a time, the result back to whichever radio asked. The
+ * simulated zero_offset() hook succeeds at once with offset 0 (nothing here
+ * has a zero offset). An auto zero configuration request fails, auto zero
+ * not supported. The ANT+ response goes out through the power master's own
+ * schedule.
+ *
+ * DEVICE NUMBER. The ANT+-only builds transmit on the fixed
+ * CONFIG_POWER_METER_DEVICE_NUMBER. With a node identity (ble.conf,
+ * dual.conf: CONFIG_RADIANT_NODE_IDENT) the number and serial come from
+ * radiant_product_unit_boot(), as apps/hrm_ble and apps/smart_trainer.
  *
  * Device provenance (12.3.12; CONFIG_RADIANT_SEC_PROVENANCE, on by default
  * here, apps/power_meter/Kconfig) serves on 0x0B only in TIME mode: no
@@ -61,8 +76,17 @@
 #include <radiant/radiant_profile_common.h>
 #include <radiant/radiant_profile_energy.h>
 #include <radiant/radiant_profile_power.h>
+#include <radiant/radiant_sensor_power.h>
 #include "node_clock.h"
 #include "meter_idle.h"
+#if defined(CONFIG_POWER_METER_BLE)
+#include <radiant/radiant_ble_cps.h>
+#include "meter_ble.h"
+#endif
+#if defined(CONFIG_RADIANT_SENSOR_SETTINGS)
+#include <zephyr/settings/settings.h>
+#include <radiant/radiant_sensor_settings.h>
+#endif
 #if defined(CONFIG_POWER_METER_SIM_BUTTON)
 #include <zephyr/drivers/gpio.h>
 #include <hal/nrf_gpio.h>
@@ -89,14 +113,12 @@ static const uint8_t ant_plus_key[8] = {
  * meter looks at the cadence again. */
 #define TICK_MS 250u
 
-/* 1/32768 s per 1/2048 s: the crank period field's unit. */
-#define TICKS_PER_PERIOD_UNIT (NODE_CLOCK_HZ / 2048u)
+/* 1/32768 s per 1/1024 s: the revolution event time's unit. */
+#define TICKS_PER_1024 (NODE_CLOCK_HZ / 1024u)
 
-/* 2 x pi x 1024 x 10^6, rounded: watt-ticks to page 0x12's 1/32 N.m.
- * torque [N.m] = E / (2 pi) per revolution, E = P x dt [J] = watt-ticks /
- * 32768, so 1/32 N.m units = watt-ticks x 32 / (32768 x 2 pi)
- * = watt-ticks / (1024 x 2 pi). */
-#define WT_PER_TORQUE_UNIT_E6 6433981132ull
+/* A calibration the driver never answers fails after this long (well inside
+ * the 30 s a CPS client waits for its Control Point indication). */
+#define CAL_TIMEOUT_MS 10000u
 
 enum meter_mode {
 	METER_TIME = 0,
@@ -121,14 +143,23 @@ static struct radiant_profile_power  pw;
 static struct radiant_profile_energy energy;
 static K_MUTEX_DEFINE(pw_lock);
 
+/* The publisher both radios read (radiant_sensor_power.h). Under pw_lock,
+ * like the master it drives: every report, the calibration seam (its driver
+ * hook runs inside), the BLE tick. */
+static struct radiant_sensor_power sp;
+
+/* The device number and serial: the fixed Kconfig number, or the node
+ * identity's (CONFIG_RADIANT_NODE_IDENT). Set once in main(). */
+static uint16_t meter_devnum = CONFIG_POWER_METER_DEVICE_NUMBER;
+static uint32_t meter_serial = CONFIG_POWER_METER_DEVICE_NUMBER;
+
 /* Workqueue-only. */
 static enum meter_mode mode;
 static uint16_t        power_w = 200u;
 static uint8_t         cadence_rpm = 90u;
 static uint64_t        cover_from;   /* where the next update's interval starts */
 static bool            coasting;     /* CRANK: no revolution in progress */
-static uint64_t        crank_ticks;  /* CRANK: revolution time, 1/32768 s, total */
-static uint64_t        crank_wt;     /* CRANK: watt-ticks credited by revolutions */
+static uint64_t        crank_wt;     /* CRANK: watt-ticks of the revolutions, total */
 static int             mode_pending = -1; /* a switch waiting for the close */
 static struct meter_idle idle;       /* CONFIG_POWER_METER_IDLE_SLEEP_S */
 static struct meter_ride ride = {    /* what sw0 resumes */
@@ -218,56 +249,45 @@ static void load_page(void)
 	k_mutex_unlock(&pw_lock);
 }
 
+/*
+ * The zero_offset() hook of the simulated driver, reached through the
+ * publisher's one calibration seam from either radio (under pw_lock). It
+ * answers at once: success, offset 0.
+ */
+static int meter_zero_offset(void *user)
+{
+	ARG_UNUSED(user);
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	/* A triggered calibration (docs/radiant-provenance-spec.md 12.1.8, epoch
+	 * rule 2): the settings latch (point 4), method 3 (manual zero),
+	 * calibration state bit 5 (over the air: an unauthenticated request,
+	 * ANT+ page 0x01 or the CPS Control Point alike, 12.1.4), the
+	 * calibration age restarted, and an epoch bump. Ruling R77: within 10 s
+	 * of the last calibration performed, the request is answered with that
+	 * calibration's stored result and performs none. This simulator's
+	 * result is always the same (success, data 0), so the response below
+	 * IS the stored one. Recorded in CRANK mode too: the measurement state
+	 * is the device's, whichever rotation it sends. */
+	if (prov_glue_calibrate(RADIANT_PROFILE_PROV_CAL_MANUAL, true) == -EALREADY) {
+		LOG_INF("calibration within 10 s of the last: stored result");
+	}
+#endif
+	(void)radiant_sensor_power_cal_result(&sp, true, 0);
+	return 0;
+}
+
 /* A page 0x01 request, acknowledged data from the display (section 14). */
 static void calibration_request(const uint8_t *body)
 {
-	uint8_t cal_id;
-	uint8_t auto_zero;
-
-	if (radiant_profile_power_decode_cal_request(body, &cal_id, &auto_zero) != 0 ||
-	    (cal_id != RADIANT_PROFILE_POWER_CAL_MANUAL_ZERO &&
-	     cal_id != RADIANT_PROFILE_POWER_CAL_AUTO_ZERO_CFG)) {
-		return;
-	}
-	ARG_UNUSED(auto_zero);
+	int rc;
 
 	k_mutex_lock(&pw_lock, K_FOREVER);
-	if (radiant_profile_power_cal_request(&pw) == 0) {
-#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
-		if (cal_id == RADIANT_PROFILE_POWER_CAL_MANUAL_ZERO) {
-			/* A triggered calibration (docs/radiant-provenance-spec.md
-			 * 12.1.8, epoch rule 2): the settings latch (point 4),
-			 * then method 3 (manual zero), calibration state bit 5
-			 * (over the air: an unauthenticated page from any radio,
-			 * 12.1.4), the calibration age restarted, and an epoch
-			 * bump; within 10 s of the last calibration performed
-			 * none of that (ruling R77, below), so a request stream
-			 * bumps at most once per 10 s. The one place a
-			 * calibration is triggered in this image; a refused auto
-			 * zero request (0xAB) and a repeat (-EALREADY) change
-			 * nothing. Recorded in CRANK mode too: the measurement
-			 * state is the device's, whichever rotation it sends. */
-			if (prov_glue_calibrate(RADIANT_PROFILE_PROV_CAL_MANUAL, true) ==
-			    -EALREADY) {
-				/* Ruling R77: within 10 s of the last
-				 * calibration performed, the request is
-				 * answered with that calibration's stored
-				 * result and performs none - no setting, no
-				 * epoch bump. This simulator's result is
-				 * always the same (success, data 0, no auto
-				 * zero), so the response below IS the stored
-				 * one. */
-				LOG_INF("calibration within 10 s of the last: stored result");
-			}
-		}
-#endif
-		(void)radiant_profile_power_cal_respond(
-			&pw, cal_id == RADIANT_PROFILE_POWER_CAL_MANUAL_ZERO,
-			RADIANT_PROFILE_POWER_AUTO_ZERO_NONE, 0);
-		LOG_INF("calibration request 0x%02x: %s", cal_id,
-			cal_id == RADIANT_PROFILE_POWER_CAL_MANUAL_ZERO ? "zeroed" : "refused");
-	}
+	rc = radiant_sensor_power_ant_cal(&sp, body, node_clock_now());
 	k_mutex_unlock(&pw_lock);
+	if (rc != -EALREADY && rc != -EINVAL) {
+		LOG_INF("ANT+ calibration request 0x%02x: %s (%d)", body[1],
+			rc == 0 ? "zeroed" : "refused", rc);
+	}
 }
 
 void radiant_ant_on_message(const struct radiant_ant_msg *msg)
@@ -374,8 +394,7 @@ static int master_init(enum meter_mode m)
 	int                              err;
 
 	memset(&cfg, 0, sizeof(cfg));
-	(void)radiant_product_fill_common_id(radiant_product_get(),
-					     CONFIG_POWER_METER_DEVICE_NUMBER, &cfg.id);
+	(void)radiant_product_fill_common_id(radiant_product_get(), meter_serial, &cfg.id);
 	if (m == METER_TIME) {
 		cfg.pages[0] = RADIANT_PROFILE_POWER_PAGE_STANDARD;
 		cfg.n_pages = 1u;
@@ -393,6 +412,8 @@ static int master_init(enum meter_mode m)
 	err = radiant_profile_power_init(&pw, &cfg);
 	if (err == 0) {
 		radiant_profile_power_event(&pw, &energy, cadence_rpm);
+		radiant_sensor_power_set_mode(&sp, m == METER_CRANK ? RADIANT_SENSOR_POWER_CRANK
+								    : RADIANT_SENSOR_POWER_PERIODIC);
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 		if (m == METER_TIME && prov_glue_serving()) {
 			err = radiant_profile_power_set_ext(&pw, &prov_glue_power_ext);
@@ -426,7 +447,7 @@ static int master_init(enum meter_mode m)
 static void meter_provenance_init(void)
 {
 	struct prov_glue_cfg cfg;
-	uint16_t             devnum = CONFIG_POWER_METER_DEVICE_NUMBER;
+	uint16_t             devnum = meter_devnum;
 	int                  err;
 
 	if (radiant_node_provenance_state() != RADIANT_SEC_PROV_ACTIVE) {
@@ -438,6 +459,11 @@ static void meter_provenance_init(void)
 	cfg.prov.fields.left_gain = RADIANT_PROFILE_PROV_GAIN_UNITY;
 	cfg.prov.fields.right_gain = RADIANT_PROFILE_PROV_GAIN_UNAVAILABLE;
 	cfg.prov.fields.crank_length = 125u; /* (172.5 mm - 110 mm) / 0.5 mm */
+#if defined(CONFIG_POWER_METER_BLE)
+	/* The persisted CPS crank length (meter_crank_length_set()). */
+	cfg.prov.fields.crank_length = (uint8_t)(meter_crank_length() -
+						 RADIANT_BLE_CPS_CRANK_MIN_HALF_MM);
+#endif
 	cfg.prov.fields.field_status = RADIANT_PROFILE_PROV_STATUS(
 		RADIANT_PROFILE_PROV_STATUS_FACTORY, RADIANT_PROFILE_PROV_STATUS_UNAVAILABLE,
 		RADIANT_PROFILE_PROV_STATUS_USER);
@@ -496,45 +522,43 @@ int prov_glue_app_close_channels(void)
 
 /*
  * THE ONE PLACE THIS DEVICE CREDITS ENERGY (docs/radiant-provenance-spec.md 12.1.8):
- * P over (now - dt, now], then page 0x10 copies the legacy pair. With
- * provenance, latch point 1 runs inside radiant_profile_energy_update(),
- * through the hook prov_glue_init() installed, before the update is credited
- * (under pw_lock, here).
+ * the publisher, from here only. P over (now - dt, now] - a periodic report,
+ * or in CRANK mode one revolution event (event time on the device clock in
+ * 1/1024 s, the revolution's energy as a difference of running watt-tick
+ * totals, so no rounding accumulates) - then page 0x10 copies the legacy
+ * pair, page 0x12 advances, and the CPS snapshot follows. With provenance,
+ * latch point 1 runs inside radiant_profile_energy_update(), through the hook
+ * prov_glue_init() installed, before the update is credited (under pw_lock,
+ * here). A part revolution (`revolution` false in CRANK mode: a mode switch
+ * or a sleep) is a periodic report with no crank data.
  */
 static void meter_update(uint64_t now, uint32_t dt, bool revolution)
 {
-	struct radiant_profile_energy_update u = {
-		.end = now,
-		.dt = dt,
-		.power_w = power_w,
-	};
-
-	/* The update and the pages it feeds in one step under pw_lock, so a
-	 * reader on the radio path (EVENT_TX) never sees energy and page 0x10
-	 * from different updates. */
+	/* One step under pw_lock, so a reader on the radio path (EVENT_TX)
+	 * never sees energy and page 0x10 from different updates. */
 	k_mutex_lock(&pw_lock, K_FOREVER);
-	if (radiant_profile_energy_update(&energy, &u) != 0) {
-		k_mutex_unlock(&pw_lock);
-		return;
-	}
 	if (mode == METER_CRANK && revolution) {
-		/* Page 0x12's accumulators, from the same revolution: the
-		 * period field is the revolution time in 1/2048 s and the
-		 * torque the revolution's energy over 2 pi. Both differences
-		 * of running totals, so no rounding accumulates. */
-		uint64_t ticks_before = crank_ticks;
 		uint64_t wt_before = crank_wt;
+		struct radiant_sensor_power_rev r = {
+			.now = now,
+			.time_1024 = (uint16_t)(now / TICKS_PER_1024),
+			.by_energy = true,
+		};
 
-		crank_ticks += dt;
 		crank_wt += (uint64_t)power_w * dt;
-		radiant_profile_power_torque_event(
-			&pw, true,
-			(uint16_t)(crank_ticks / TICKS_PER_PERIOD_UNIT -
-				   ticks_before / TICKS_PER_PERIOD_UNIT),
-			(uint16_t)((crank_wt * 1000000ull) / WT_PER_TORQUE_UNIT_E6 -
-				   (wt_before * 1000000ull) / WT_PER_TORQUE_UNIT_E6));
+		r.energy_mj = (uint32_t)((crank_wt * 1000u) / NODE_CLOCK_HZ -
+					 (wt_before * 1000u) / NODE_CLOCK_HZ);
+		(void)radiant_sensor_power_revolution(&sp, &r);
+	} else {
+		struct radiant_sensor_power_sample u = {
+			.end = now,
+			.dt = dt,
+			.power_w = power_w,
+			.cadence_rpm = cadence_rpm,
+		};
+
+		(void)radiant_sensor_power_update(&sp, &u);
 	}
-	radiant_profile_power_event(&pw, &energy, cadence_rpm);
 	k_mutex_unlock(&pw_lock);
 }
 
@@ -575,7 +599,7 @@ static int meter_reopen(void)
 		}
 	}
 	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR ||
-	    channel_setup(CONFIG_POWER_METER_DEVICE_NUMBER) != 0) {
+	    channel_setup(meter_devnum) != 0) {
 		LOG_ERR("mode %s: unassign/setup failed: %d", mode_names[mode], (int)rc);
 		return -EIO;
 	}
@@ -863,8 +887,11 @@ static void meter_work_fn(struct k_work *w)
 	}
 	if (coasting) {
 		/* The first stroke after a coast starts now: the coast is
-		 * not part of it. */
+		 * not part of it - a baseline for the publisher. */
 		coasting = false;
+		k_mutex_lock(&pw_lock, K_FOREVER);
+		radiant_sensor_power_crank_baseline(&sp, (uint16_t)(now / TICKS_PER_1024), now);
+		k_mutex_unlock(&pw_lock);
 	} else if (now > cover_from && now - cover_from <= UINT32_MAX) {
 		/* A revolution ended: P over its own duration. */
 		meter_update(now, (uint32_t)(now - cover_from), true);
@@ -896,7 +923,7 @@ static void meter_print(const struct shell *sh)
 	k_sched_unlock();
 
 	shell_print(sh, "mode=%s power=%u W cadence=%u rpm device=#%u%s", mode_names[md], p, c,
-		    CONFIG_POWER_METER_DEVICE_NUMBER,
+		    meter_devnum,
 		    atomic_get(&meter_asleep) ? " (asleep)" : "");
 	shell_print(sh, "energy=%u J updates=%u events=%u acc_power=%u W%s",
 		    (unsigned)radiant_profile_energy_joules(&en), (unsigned)en.updates,
@@ -1053,6 +1080,169 @@ static int sw0_init(void)
 }
 #endif /* CONFIG_POWER_METER_SIM_BUTTON */
 
+#if defined(CONFIG_RADIANT_NODE_IDENT) && defined(CONFIG_RADIANT_SEC_PROVENANCE)
+/* The identity boot under the port's lock, as apps/smart_trainer: provenance
+ * shares the node NVM records. */
+static void unit_boot_fn(void *arg)
+{
+	(void)radiant_product_unit_boot(CONFIG_POWER_METER_DEVICE_NUMBER, arg);
+}
+#endif
+
+/* ── The Cycling Power Service's side (CONFIG_POWER_METER_BLE) ─────────── */
+
+#if defined(CONFIG_POWER_METER_BLE)
+
+/* The BLE tick: staleness and the calibration timeout, the 1 Hz Measurement,
+ * the lifetime counters into the settings table (RAM; written on a
+ * disconnect), the advertising watchdog. System workqueue, like meter_work. */
+#define BLE_TICK_MS 250u
+
+/* The persisted settings (radiant_sensor_settings, "rsens/<key>"). */
+#define KEY_CRANK  "cps_crank"
+#define KEY_LOC    "cps_loc"
+#define KEY_REVS   "pm_revs"
+#define KEY_ENERGY "pm_energy"
+
+static uint16_t crank_half_mm = CONFIG_POWER_METER_CRANK_LENGTH_HALF_MM;
+static uint8_t  sensor_location = RADIANT_BLE_SC_LOC_LEFT_CRANK;
+
+/* The publisher's BLE result path: the Control Point indication. */
+static void meter_ble_cal_done(bool success, int16_t raw_offset, void *user)
+{
+	ARG_UNUSED(user);
+	radiant_ble_cps_offset_done(success, raw_offset);
+	LOG_INF("CPS offset compensation: %s (%d)", success ? "done" : "failed", raw_offset);
+}
+
+int meter_offset_request(void)
+{
+	int rc;
+
+	k_mutex_lock(&pw_lock, K_FOREVER);
+	rc = radiant_sensor_power_ble_cal(&sp, node_clock_now());
+	k_mutex_unlock(&pw_lock);
+	if (rc != 0) {
+		LOG_INF("CPS offset compensation refused (%d)", rc);
+	}
+	return rc;
+}
+
+int meter_crank_length_set(uint16_t half_mm)
+{
+	if (!radiant_ble_cps_crank_length_valid(half_mm)) {
+		return -EINVAL;
+	}
+	k_mutex_lock(&pw_lock, K_FOREVER);
+	crank_half_mm = half_mm;
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+	{
+		/* The settings record's crank length (12.1.5, user-set):
+		 * latch point 4 and an epoch bump when it moves. */
+		struct radiant_profile_prov_fields f;
+
+		memset(&f, 0, sizeof(f));
+		f.crank_length = (uint8_t)(half_mm - RADIANT_BLE_CPS_CRANK_MIN_HALF_MM);
+		(void)prov_glue_change(&f, RADIANT_PROFILE_PROV_F_CRANK);
+	}
+#endif
+	k_mutex_unlock(&pw_lock);
+	LOG_INF("crank length %u.%u mm", half_mm / 2u, (half_mm % 2u) * 5u);
+#if defined(CONFIG_RADIANT_SENSOR_SETTINGS)
+	return radiant_sensor_settings_set(KEY_CRANK, &half_mm, sizeof(half_mm));
+#else
+	return 0;
+#endif
+}
+
+uint16_t meter_crank_length(void)
+{
+	return crank_half_mm;
+}
+
+int meter_location_set(uint8_t location)
+{
+	sensor_location = location;
+	LOG_INF("sensor location %u", location);
+#if defined(CONFIG_RADIANT_SENSOR_SETTINGS)
+	return radiant_sensor_settings_set(KEY_LOC, &location, sizeof(location));
+#else
+	return 0;
+#endif
+}
+
+/* Stored values, before anything reports (settings_load() is ours to call:
+ * no bonds here). */
+static void meter_settings_restore(void)
+{
+#if defined(CONFIG_RADIANT_SENSOR_SETTINGS)
+	uint16_t half_mm;
+	uint8_t  loc;
+	uint32_t revs = 0u;
+	uint32_t joules = 0u;
+	int      err;
+
+	err = settings_subsys_init();
+	if (err == 0) {
+		err = settings_load_subtree("rsens");
+	}
+	if (err != 0) {
+		LOG_WRN("sensor settings not loaded (%d): defaults", err);
+		return;
+	}
+	if (radiant_sensor_settings_get(KEY_CRANK, &half_mm, sizeof(half_mm)) ==
+		    (int)sizeof(half_mm) &&
+	    radiant_ble_cps_crank_length_valid(half_mm)) {
+		crank_half_mm = half_mm;
+	}
+	if (radiant_sensor_settings_get(KEY_LOC, &loc, sizeof(loc)) == (int)sizeof(loc)) {
+		sensor_location = loc; /* meter_ble_start() checks it */
+	}
+	(void)radiant_sensor_settings_get(KEY_REVS, &revs, sizeof(revs));
+	(void)radiant_sensor_settings_get(KEY_ENERGY, &joules, sizeof(joules));
+	k_mutex_lock(&pw_lock, K_FOREVER);
+	radiant_sensor_power_restore(&sp, revs, joules);
+	k_mutex_unlock(&pw_lock);
+#endif
+}
+
+static void ble_work_fn(struct k_work *w);
+static K_WORK_DELAYABLE_DEFINE(ble_work, ble_work_fn);
+
+static void ble_work_fn(struct k_work *w)
+{
+	struct radiant_ble_cps_meas m;
+	uint64_t now = node_clock_now();
+	bool     subscribed = meter_ble_subscribed();
+	uint32_t revs;
+	uint32_t joules;
+	bool     due;
+
+	ARG_UNUSED(w);
+	k_mutex_lock(&pw_lock, K_FOREVER);
+	/* Not while asleep or closing for sleep: a sleeping meter's silence
+	 * is not a stale driver, and nothing may move the master then. */
+	if (!sleep_closing && !atomic_get(&meter_asleep)) {
+		(void)radiant_sensor_power_tick(&sp, now);
+	}
+	due = radiant_sensor_power_ble_step(&sp, now, subscribed, &m);
+	radiant_sensor_power_lifetime(&sp, &revs, &joules);
+	k_mutex_unlock(&pw_lock);
+
+	if (due) {
+		(void)meter_ble_notify(&m);
+	}
+#if defined(CONFIG_RADIANT_SENSOR_SETTINGS)
+	/* Running values: RAM only, written when a link drops. */
+	(void)radiant_sensor_settings_update(KEY_REVS, &revs, sizeof(revs));
+	(void)radiant_sensor_settings_update(KEY_ENERGY, &joules, sizeof(joules));
+#endif
+	meter_ble_tick();
+	(void)k_work_schedule(&ble_work, K_MSEC(BLE_TICK_MS));
+}
+
+#endif /* CONFIG_POWER_METER_BLE */
+
 /* ── Boot ───────────────────────────────────────────────────────────────── */
 
 int main(void)
@@ -1060,21 +1250,61 @@ int main(void)
 	uint64_t now;
 
 	mode = IS_ENABLED(CONFIG_POWER_METER_BOOT_CRANK) ? METER_CRANK : METER_TIME;
-	LOG_INF("RadiANT power meter: ANT+ 0x0B Bicycle Power, device #%u, %s mode",
-		CONFIG_POWER_METER_DEVICE_NUMBER, mode_names[mode]);
+	LOG_INF("RadiANT power meter: ANT+ 0x0B Bicycle Power%s, %s mode",
+		IS_ENABLED(CONFIG_POWER_METER_BLE) ? " + BLE CPS" : "", mode_names[mode]);
 
 	if (radiant_ant_init() != RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		LOG_ERR("radiant_ant_init failed");
 		return 0;
 	}
 
+#if defined(CONFIG_RADIANT_NODE_IDENT)
+	{
+		/* Per-unit device number and serial (ADR 0009/0020). A strict
+		 * build does not return until the identity boots; a
+		 * development build falls back to the Kconfig number, logged. */
+		struct radiant_product_unit unit;
+
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE)
+		(void)radiant_ant_provenance_locked(unit_boot_fn, &unit);
+#else
+		(void)radiant_product_unit_boot(CONFIG_POWER_METER_DEVICE_NUMBER, &unit);
+#endif
+		meter_devnum = unit.devnum;
+		meter_serial = unit.serial;
+	}
+#endif
+
 	/* The device clock starts; no energy and no legacy event before the
-	 * first update. */
+	 * first update. The publisher reports into the master and the
+	 * accumulator from here on. */
 	radiant_profile_energy_init(&energy);
 	now = node_clock_now();
 	(void)radiant_profile_energy_start(&energy, now);
 	cover_from = now;
 	coasting = true;
+	{
+		struct radiant_sensor_power_cfg scfg = {
+			.pw = &pw,
+			.energy = &energy,
+			.mode = (mode == METER_CRANK) ? RADIANT_SENSOR_POWER_CRANK
+						      : RADIANT_SENSOR_POWER_PERIODIC,
+			.stale_ms = CONFIG_POWER_METER_STALE_MS,
+			.cal_timeout_ms = CAL_TIMEOUT_MS,
+			.driver = { .zero_offset = meter_zero_offset },
+#if defined(CONFIG_POWER_METER_BLE)
+			.ble_cal_done = meter_ble_cal_done,
+#endif
+		};
+
+		if (radiant_sensor_power_init(&sp, &scfg) != 0) {
+			LOG_ERR("radiant_sensor_power_init failed");
+			return 0;
+		}
+	}
+#if defined(CONFIG_POWER_METER_BLE)
+	meter_settings_restore();
+#endif
 
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE)
 	/* Before the master's init, which installs the client when served, and
@@ -1091,7 +1321,7 @@ int main(void)
 		LOG_ERR("network key");
 		return 0;
 	}
-	if (channel_setup(CONFIG_POWER_METER_DEVICE_NUMBER) != 0 || channel_open() != 0) {
+	if (channel_setup(meter_devnum) != 0 || channel_open() != 0) {
 		return 0;
 	}
 
@@ -1106,6 +1336,16 @@ int main(void)
 		}
 	}
 #endif
-	LOG_INF("transmitting: device #%u", CONFIG_POWER_METER_DEVICE_NUMBER);
+	LOG_INF("transmitting: device #%u", meter_devnum);
+#if defined(CONFIG_POWER_METER_BLE)
+	/* BLE after ANT+ is on the air: a controller that fails to come up
+	 * leaves an ANT+-only meter, not a dead one. */
+	if (meter_ble_start(meter_devnum, meter_serial, sensor_location) == 0) {
+		sensor_location = radiant_ble_cps_location();
+		(void)k_work_schedule(&ble_work, K_MSEC(BLE_TICK_MS));
+	} else {
+		LOG_ERR("BLE unavailable: ANT+ only");
+	}
+#endif
 	return 0;
 }

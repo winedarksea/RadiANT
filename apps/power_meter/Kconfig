@@ -65,6 +65,37 @@ config KERNEL_SHELL
 	bool
 	default n if RADIANT_SEC_PROVENANCE
 
+# -- The BLE half's defaults on symbols other files define ------------------
+#
+# Before Kconfig.zephyr, or they are silently dead (Kconfig takes the first
+# default whose condition holds, in parse order) - the same placement and the
+# same reasons as apps/hrm_ble/Kconfig, which states them at length: the MPSL
+# gate's timeslot sessions (one, plus one for D2), PPCP and the connection
+# policy at one 1 s interval with latency 0 and a 4 s timeout (the intervals
+# ARE the arbitration against the ANT+ master), and the GAP appearance.
+config MPSL_TIMESLOT_SESSION_COUNT
+	default 2 if POWER_METER_BLE && RADIANT_GATE_MPSL_D2
+	default 1 if POWER_METER_BLE
+
+config BT_PERIPHERAL_PREF_MIN_INT
+	default POWER_METER_BLE_MIN_CONN_INTERVAL_UNITS if POWER_METER_BLE
+
+config BT_PERIPHERAL_PREF_MAX_INT
+	default POWER_METER_BLE_MIN_CONN_INTERVAL_UNITS if POWER_METER_BLE
+
+config BT_PERIPHERAL_PREF_LATENCY
+	default 0 if POWER_METER_BLE
+
+config BT_PERIPHERAL_PREF_TIMEOUT
+	default 400 if POWER_METER_BLE
+
+config RADIANT_BLE_CONN_MIN_INTERVAL_UNITS
+	default POWER_METER_BLE_MIN_CONN_INTERVAL_UNITS if POWER_METER_BLE
+
+# 0x0484 = 1156, "Cycling: Power Sensor" (category 0x012, sub-category 4).
+config BT_DEVICE_APPEARANCE
+	default 1156 if POWER_METER_BLE
+
 source "Kconfig.zephyr"
 
 menuconfig POWER_METER
@@ -72,6 +103,13 @@ menuconfig POWER_METER
 	default y
 	# Pages 80/81 from the product record.
 	select RADIANT_PRODUCT
+	# The publisher: one snapshot for ANT+ 0x0B and (POWER_METER_BLE) CPS,
+	# and the one calibration seam both radios reach.
+	select RADIANT_SENSOR_POWER
+	# With a node identity (ble.conf, dual.conf) the device number and
+	# serial come from radiant_product_unit_boot(); without one (the
+	# ANT+-only builds) the fixed POWER_METER_DEVICE_NUMBER, as before.
+	select RADIANT_PRODUCT_APP_UNIT_BOOT if RADIANT_NODE_IDENT
 	help
 	  A RadiANT node that is an ANT+ Bicycle Power sensor (device type
 	  0x0B, the 8182 period). The rider's power and cadence come from the
@@ -194,6 +232,66 @@ config POWER_METER_SIM_BUTTON
 	  the variable power_meter_sw0_sense holds the pin's SENSE field
 	  after set-up (0 = none, i.e. an IN channel; 2 or 3 = sensed) for a
 	  build with no console (scripts/jlink_peek.ps1 -ExtraSymbol).
+
+config POWER_METER_STALE_MS
+	int "a power reading nobody refreshes goes stale after this many ms"
+	range 1000 30000
+	default 5000
+	help
+	  radiant_sensor_power's stale limit. In CRANK mode it is also the
+	  longest revolution counted (12 rpm at 5000): a longer one is a coast,
+	  and the next revolution starts a new baseline. When stale, BLE
+	  reports 0 W; ANT+ pages repeat (CRANK) or show 0 W (TIME).
+
+config POWER_METER_BLE
+	bool "also advertise the SIG Cycling Power Service over BLE"
+	depends on BT && BT_PERIPHERAL
+	# radiant_ble_cps (CPS 1.1) over the shared layer: advertising
+	# lifecycle, connection policy, DIS from radiant_product.
+	select RADIANT_BLE
+	select RADIANT_BLE_CPS
+	# The interlock, as apps/hrm_ble's HRM_BLE_HRS states it: CONFIG_BT
+	# without the gate silently falls back to the null radio backend.
+	# CMakeLists.txt refuses CONFIG_BT without this symbol.
+	select RADIANT_BACKEND_NRF_GATE_MPSL
+	select BT_LL_SOFTDEVICE
+	help
+	  The SoftDevice Controller beside the ANT+ 0x0B master, serving the
+	  Cycling Power Service from the same snapshot (radiant_sensor_power):
+	  Measurement notifications at 1 Hz with power, crank revolution data
+	  (real in crank mode, from the cadence in time mode), crank torque
+	  and accumulated energy; Sensor Location (persisted); Set/Request
+	  Crank Length (persisted); Start Offset Compensation, which reaches
+	  the same zero-offset hook as an ANT+ page 0x01 manual zero. No
+	  pairing: CPS requires no security. Turn on with ble.conf (or the
+	  dual.conf product preset).
+
+config POWER_METER_BLE_ADV_INTERVAL_MS
+	int "BLE advertising interval, milliseconds"
+	depends on POWER_METER_BLE
+	range 100 10000
+	default 1000
+	help
+	  As apps/hrm_ble's: a long interval is the share of the radio left
+	  to ANT+, not a power trade. Budget a long scan to find the node.
+
+config POWER_METER_BLE_MIN_CONN_INTERVAL_UNITS
+	int "shortest connection interval to accept, 1.25 ms units"
+	depends on POWER_METER_BLE
+	range 6 3200
+	default 800
+	help
+	  800 is 1 s, matching the 1 Hz Measurement. Enforced through
+	  RADIANT_BLE_CONN_MIN_INTERVAL_UNITS.
+
+config POWER_METER_CRANK_LENGTH_HALF_MM
+	int "crank length at first boot, 1/2 mm"
+	depends on POWER_METER_BLE
+	range 220 473
+	default 345
+	help
+	  172.5 mm. CPS Set Crank Length changes it and it is persisted
+	  (radiant_sensor_settings); provenance's crank length field follows.
 
 module = POWER_METER
 module-str = power_meter
