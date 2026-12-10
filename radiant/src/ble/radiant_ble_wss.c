@@ -43,6 +43,8 @@ LOG_MODULE_DECLARE(radiant_ble_adv, CONFIG_RADIANT_BLE_LOG_LEVEL);
 #define RETRY_MIN_MS    100u
 #define RETRY_MAX_MS    1600u
 #define RETRY_MAX_TRIES 8u
+/* After a link's CCC write, before the worker looks (see ccc_write()). */
+#define CCC_WRITE_SETTLE_MS 20u
 
 /* Peers remembered as having confirmed the current reading. Past this many
  * collectors per reading the oldest is forgotten (it could then be sent the
@@ -74,6 +76,7 @@ static struct bt_gatt_indicate_params ind_params;
 static uint8_t ind_buf[RADIANT_BLE_WSS_MEAS_MAX];
 
 static void retry_fn(struct k_work *work);
+static void forget_link(struct bt_conn *conn);
 static K_WORK_DELAYABLE_DEFINE(retry_work, retry_fn);
 
 static void kick(void)
@@ -121,6 +124,23 @@ static void ccc_changed(const struct bt_gatt_attr *attr, uint16_t value)
 	kick();
 }
 
+/*
+ * Every link's own CCC write. Zephyr calls ccc_changed() only when the
+ * aggregate over all links changes, so a second peer subscribing while the
+ * first stays subscribed would not wake delivery. Called before the host
+ * stores the value: the worker looks a little later, by which time
+ * bt_gatt_is_subscribed() sees it.
+ */
+static ssize_t ccc_write(struct bt_conn *conn, const struct bt_gatt_attr *attr, uint16_t value)
+{
+	ARG_UNUSED(attr);
+	if ((value & BT_GATT_CCC_INDICATE) != 0u) {
+		forget_link(conn);
+		(void)k_work_reschedule(&retry_work, K_MSEC(CCC_WRITE_SETTLE_MS));
+	}
+	return sizeof(value);
+}
+
 static ssize_t read_feature(struct bt_conn *conn, const struct bt_gatt_attr *attr,
 			    void *buf, uint16_t len, uint16_t offset)
 {
@@ -134,7 +154,8 @@ BT_GATT_SERVICE_DEFINE(radiant_wss_svc,
 	BT_GATT_PRIMARY_SERVICE(BT_UUID_WSS),
 	BT_GATT_CHARACTERISTIC(BT_UUID_GATT_WM, BT_GATT_CHRC_INDICATE,
 			       BT_GATT_PERM_NONE, NULL, NULL, NULL),
-	BT_GATT_CCC(ccc_changed, BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT),
+	BT_GATT_CCC_WITH_WRITE_CB(ccc_changed, ccc_write,
+				  BT_GATT_PERM_READ_ENCRYPT | BT_GATT_PERM_WRITE_ENCRYPT),
 	BT_GATT_CHARACTERISTIC(BT_UUID_GATT_WSF, BT_GATT_CHRC_READ,
 			       BT_GATT_PERM_READ_ENCRYPT, read_feature, NULL, NULL),
 );

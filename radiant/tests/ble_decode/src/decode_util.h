@@ -71,8 +71,11 @@ static inline bool all_zero(const void *p, size_t n)
  * pattern, so a decoder that read past `len` would see plausible data rather
  * than zeros. Valid only for fixed layouts (not HRS RR runs).
  */
-static inline void check_truncation(decode_fn fn, const uint8_t *vec, size_t len,
-				    size_t out_size)
+/* Every prefix of vec is -EMSGSIZE with the output cleared, except the one of
+ * narrow_len bytes, which is the narrow FTMS layout (resistance or pace one
+ * byte each) and decodes whole. narrow_len = SIZE_MAX: no such prefix. */
+static inline void check_truncation_narrow(decode_fn fn, const uint8_t *vec, size_t len,
+					   size_t out_size, size_t narrow_len)
 {
 	uint8_t scratch[96];
 	union any_dec out;
@@ -86,9 +89,19 @@ static inline void check_truncation(decode_fn fn, const uint8_t *vec, size_t len
 		memset(scratch, 0x5A, sizeof(scratch));
 		memcpy(at, vec, n);
 		memset(&out, 0xA5, sizeof(out));
+		if (n == narrow_len) {
+			zassert_equal(fn(at, n, &out), (int)n, "narrow layout at %zu", n);
+			continue;
+		}
 		zassert_equal(fn(at, n, &out), -EMSGSIZE, "prefix %zu of %zu", n, len);
 		zassert_true(all_zero(&out, out_size), "output not cleared at prefix %zu", n);
 	}
+}
+
+static inline void check_truncation(decode_fn fn, const uint8_t *vec, size_t len,
+				    size_t out_size)
+{
+	check_truncation_narrow(fn, vec, len, out_size, SIZE_MAX);
 }
 
 #endif /* DECODE_UTIL_H_ */

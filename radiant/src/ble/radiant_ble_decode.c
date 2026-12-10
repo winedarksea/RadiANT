@@ -92,10 +92,13 @@ int radiant_ble_decode_hrs(const uint8_t *buf, size_t len,
 	struct cursor c = { .buf = buf, .len = len };
 	size_t rest;
 
-	if (buf == NULL || out == NULL) {
+	if (out == NULL) {
 		return -EINVAL;
 	}
 	memset(out, 0, sizeof(*out));
+	if (buf == NULL) {
+		return -EINVAL;
+	}
 
 	out->flags = get_u8(&c);
 	out->bpm_uint16 = (out->flags & RADIANT_BLE_DEC_HRS_UINT16) != 0u;
@@ -139,10 +142,13 @@ int radiant_ble_decode_cps(const uint8_t *buf, size_t len,
 	uint16_t f;
 	uint32_t angles;
 
-	if (buf == NULL || out == NULL) {
+	if (out == NULL) {
 		return -EINVAL;
 	}
 	memset(out, 0, sizeof(*out));
+	if (buf == NULL) {
+		return -EINVAL;
+	}
 
 	f = get_u16(&c);
 	out->flags = f;
@@ -209,10 +215,13 @@ int radiant_ble_decode_csc(const uint8_t *buf, size_t len,
 {
 	struct cursor c = { .buf = buf, .len = len };
 
-	if (buf == NULL || out == NULL) {
+	if (out == NULL) {
 		return -EINVAL;
 	}
 	memset(out, 0, sizeof(*out));
+	if (buf == NULL) {
+		return -EINVAL;
+	}
 
 	out->flags = get_u8(&c);
 	if ((out->flags & RADIANT_BLE_DEC_CSC_WHEEL) != 0u) {
@@ -235,10 +244,13 @@ int radiant_ble_decode_rsc(const uint8_t *buf, size_t len,
 {
 	struct cursor c = { .buf = buf, .len = len };
 
-	if (buf == NULL || out == NULL) {
+	if (out == NULL) {
 		return -EINVAL;
 	}
 	memset(out, 0, sizeof(*out));
+	if (buf == NULL) {
+		return -EINVAL;
+	}
 
 	out->flags = get_u8(&c);
 	out->speed_256ths_mps = get_u16(&c);
@@ -264,17 +276,23 @@ static void get_energy(struct cursor *c, struct radiant_ble_dec_ftms_energy *e)
 	e->per_minute_kcal = get_u8(c);
 }
 
-int radiant_ble_decode_ftms_bike(const uint8_t *buf, size_t len,
-				 struct radiant_ble_dec_ftms_bike *out)
+/*
+ * THE OTHER LAYOUT. Two FTMS fields have two widths on the air: Indoor Bike
+ * Resistance Level (sint16 resolution 1 per FTMS 1.0 and deployed devices;
+ * uint8 x10 per GSS 2025) and Treadmill Instantaneous / Average Pace (uint16
+ * s per 500 m per GSS; uint8 0.1 km/min per FTMS 1.0). Each decoder reads the
+ * chosen width first. Only when that runs short does it read the narrow width,
+ * and it keeps the result only if the packet then ends exactly on its last
+ * field: one byte short per narrow field is the narrow layout, not a
+ * truncated packet. Any other length stays -EMSGSIZE.
+ */
+static int decode_ftms_bike(const uint8_t *buf, size_t len, struct radiant_ble_dec_ftms_bike *out,
+			    bool narrow)
 {
 	struct cursor c = { .buf = buf, .len = len };
 	uint16_t f;
 
-	if (buf == NULL || out == NULL) {
-		return -EINVAL;
-	}
 	memset(out, 0, sizeof(*out));
-
 	f = get_u16(&c);
 	out->flags = f;
 	out->more_data = (f & RADIANT_BLE_DEC_IBD_MORE_DATA) != 0u;
@@ -301,9 +319,14 @@ int radiant_ble_decode_ftms_bike(const uint8_t *buf, size_t len,
 	}
 	if ((f & RADIANT_BLE_DEC_IBD_RESISTANCE) != 0u) {
 		out->has_resistance = true;
-		/* sint16 per FTMS 1.0 and deployed devices, not GSS 2025's
-		 * uint8 (header comment). */
-		out->resistance = get_s16(&c);
+		/* sint16 per FTMS 1.0 and deployed devices first; GSS 2025's
+		 * uint8 x10 is the narrow layout (header comment). */
+		if (narrow) {
+			out->resistance_narrow = true;
+			out->resistance = (int16_t)(get_u8(&c) * 10);
+		} else {
+			out->resistance = get_s16(&c);
+		}
 	}
 	if ((f & RADIANT_BLE_DEC_IBD_POWER) != 0u) {
 		out->has_power = true;
@@ -336,17 +359,44 @@ int radiant_ble_decode_ftms_bike(const uint8_t *buf, size_t len,
 	return finish(&c, out, sizeof(*out));
 }
 
-int radiant_ble_decode_ftms_treadmill(const uint8_t *buf, size_t len,
-				      struct radiant_ble_dec_ftms_treadmill *out)
+int radiant_ble_decode_ftms_bike(const uint8_t *buf, size_t len,
+				 struct radiant_ble_dec_ftms_bike *out)
+{
+	int rc;
+
+	if (out == NULL) {
+		return -EINVAL;
+	}
+	memset(out, 0, sizeof(*out));
+	if (buf == NULL) {
+		return -EINVAL;
+	}
+	rc = decode_ftms_bike(buf, len, out, false);
+	if (rc == -EMSGSIZE && len >= 2u &&
+	    ((buf[0] | ((uint16_t)buf[1] << 8)) & RADIANT_BLE_DEC_IBD_RESISTANCE) != 0u) {
+		rc = decode_ftms_bike(buf, len, out, true);
+		if (rc >= 0 && (size_t)rc != len) {
+			memset(out, 0, sizeof(*out));
+			rc = -EMSGSIZE;
+		}
+	}
+	return rc;
+}
+
+/* FTMS 1.0 pace, uint8 in 0.1 km/min, as s per 500 m: 300 / p, rounded. A
+ * stopped belt (0) stays 0, which the uint16 layout cannot mean otherwise. */
+static uint16_t pace_of_ftms10(uint8_t p)
+{
+	return (p == 0u) ? 0u : (uint16_t)((300u + p / 2u) / p);
+}
+
+static int decode_ftms_treadmill(const uint8_t *buf, size_t len,
+				 struct radiant_ble_dec_ftms_treadmill *out, bool narrow)
 {
 	struct cursor c = { .buf = buf, .len = len };
 	uint16_t f;
 
-	if (buf == NULL || out == NULL) {
-		return -EINVAL;
-	}
 	memset(out, 0, sizeof(*out));
-
 	f = get_u16(&c);
 	out->flags = f;
 	out->more_data = (f & RADIANT_BLE_DEC_TMD_MORE_DATA) != 0u;
@@ -375,12 +425,13 @@ int radiant_ble_decode_ftms_treadmill(const uint8_t *buf, size_t len,
 	}
 	if ((f & RADIANT_BLE_DEC_TMD_PACE) != 0u) {
 		out->has_pace = true;
-		out->pace_s_per_500m = get_u16(&c);
+		out->pace_s_per_500m = narrow ? pace_of_ftms10(get_u8(&c)) : get_u16(&c);
 	}
 	if ((f & RADIANT_BLE_DEC_TMD_AVG_PACE) != 0u) {
 		out->has_avg_pace = true;
-		out->avg_pace_s_per_500m = get_u16(&c);
+		out->avg_pace_s_per_500m = narrow ? pace_of_ftms10(get_u8(&c)) : get_u16(&c);
 	}
+	out->pace_narrow = narrow && (out->has_pace || out->has_avg_pace);
 	if ((f & RADIANT_BLE_DEC_TMD_ENERGY) != 0u) {
 		out->has_energy = true;
 		get_energy(&c, &out->energy);
@@ -407,4 +458,29 @@ int radiant_ble_decode_ftms_treadmill(const uint8_t *buf, size_t len,
 		out->power_w = get_s16(&c);
 	}
 	return finish(&c, out, sizeof(*out));
+}
+
+int radiant_ble_decode_ftms_treadmill(const uint8_t *buf, size_t len,
+				      struct radiant_ble_dec_ftms_treadmill *out)
+{
+	int rc;
+
+	if (out == NULL) {
+		return -EINVAL;
+	}
+	memset(out, 0, sizeof(*out));
+	if (buf == NULL) {
+		return -EINVAL;
+	}
+	rc = decode_ftms_treadmill(buf, len, out, false);
+	if (rc == -EMSGSIZE && len >= 2u &&
+	    ((buf[0] | ((uint16_t)buf[1] << 8)) &
+	     (RADIANT_BLE_DEC_TMD_PACE | RADIANT_BLE_DEC_TMD_AVG_PACE)) != 0u) {
+		rc = decode_ftms_treadmill(buf, len, out, true);
+		if (rc >= 0 && (size_t)rc != len) {
+			memset(out, 0, sizeof(*out));
+			rc = -EMSGSIZE;
+		}
+	}
+	return rc;
 }
