@@ -876,7 +876,14 @@ static void refuse_unknown(struct bt_conn *conn, void *user_data)
 	    refused_has(conn)) {
 		return;
 	}
-	(void)bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
+	/* -ENOTCONN: the walk found a connection that is already down and
+	 * kept alive only by someone's reference. Its disconnected() has run
+	 * (or never will), so nothing would ever take a refusal back out, and
+	 * a stuck entry stops scanning and bonded reconnects for good. Any
+	 * other failure (no HCI buffer) leaves it connected: refuse it. */
+	if (bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN) == -ENOTCONN) {
+		return;
+	}
 	(void)refuse_add(bt_conn_ref(conn));
 }
 

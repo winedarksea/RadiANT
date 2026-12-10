@@ -100,6 +100,10 @@ struct radiant_ble_source;
  * free slot, else the oldest detached one. Binds it and announces the
  * binding. NULL when `identity` is NULL, `kind` is unknown, every slot is
  * attached, or the binding table refuses (full, or the derived uuid clashes).
+ *
+ * attach(), forget() and forget_identity() take a mutex: thread context
+ * only, and safe to call concurrently. A binding_changed() sink must not call
+ * them back.
  */
 struct radiant_ble_source *radiant_ble_source_attach(const bt_addr_le_t *identity,
 						     enum radiant_ble_source_kind kind);

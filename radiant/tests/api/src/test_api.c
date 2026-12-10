@@ -3517,6 +3517,43 @@ ZTEST(api, test_an_unkeyed_slave_searches_the_public_network_on_its_own_rf)
 	end_of_test();
 }
 
+/*
+ * ...and the first key anywhere ends that: the same unkeyed search, opened
+ * before the key, must stop steering the sweep to 66, as it would have had it
+ * opened after. The public key on network 1 is the hard case: it maps to the
+ * 5B 25 the sweep already hears, so no re-init re-begins the search, and the
+ * key's own network has no channel to refresh (review 2026-12-10).
+ */
+ZTEST(api, test_the_first_key_stops_an_unkeyed_search_steering_the_sweep)
+{
+	static const uint8_t public_key[8] = { 0xE8, 0xE4, 0x21, 0x3B, 0x55, 0x7A, 0x67, 0xC1 };
+	const struct fake_radio_arm *w;
+
+	api_long_match();
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_assign(CH, (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY,
+						 0u, 0u));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_id_set(CH, 0u, 0u, 0u));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_period_set(CH, RADIANT_CHANNEL_PERIOD_ANT_PLUS));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_radio_freq_set(CH, 66u));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR, radiant_ant_channel_open(CH));
+	w = sweep_window_on(RADIANT_NET_ADDR_PUBLIC_0, RADIANT_NET_ADDR_PUBLIC_1, 66u, 2000000u);
+	zassert_not_null(w, "setup: an unkeyed slave on RF 66 did not search 5b 25 on 66");
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_network_address_set(1u, public_key));
+	w = sweep_window_on(RADIANT_NET_ADDR_PUBLIC_0, RADIANT_NET_ADDR_PUBLIC_1,
+			    (uint8_t)RF_INDEX, 2000000u);
+	zassert_not_null(w, "after the first key the unkeyed search still held "
+			 "the sweep on RF 66");
+
+	end_of_test();
+}
+
 /* A private key on network 1 alone: the sweep hears its native address, and a
  * re-key with another key moves it (the second key takes effect). */
 ZTEST(api, test_a_rekey_with_another_key_moves_the_address)

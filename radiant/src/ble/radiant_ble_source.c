@@ -77,6 +77,12 @@ struct radiant_ble_source {
 static struct radiant_ble_source slots[SOURCE_MAX];
 static uint32_t seq;
 static struct k_spinlock lock;
+/* Serializes attach() against forget()/forget_identity(). attach() drops
+ * the spinlock while it restores the row, and a forget in that gap would
+ * free the slot under it: the restored row then leaks or lands on a peer
+ * that took the slot since. Neither side can repair it alone, since the row
+ * the restore returned may be the one the forget is unbinding. */
+static K_MUTEX_DEFINE(table_mtx);
 
 uint8_t radiant_ble_source_devtype(enum radiant_ble_source_kind kind)
 {
@@ -193,7 +199,7 @@ static struct radiant_ble_source *pick_slot(const bt_addr_le_t *identity,
 	return oldest;
 }
 
-struct radiant_ble_source *radiant_ble_source_attach(const bt_addr_le_t *identity,
+static struct radiant_ble_source *attach_locked(const bt_addr_le_t *identity,
 						     enum radiant_ble_source_kind kind)
 {
 	struct radiant_ble_source *s;
@@ -282,7 +288,7 @@ struct radiant_ble_source *radiant_ble_source_attach(const bt_addr_le_t *identit
 	return s;
 }
 
-void radiant_ble_source_forget_identity(const bt_addr_le_t *identity)
+static void forget_identity_locked(const bt_addr_le_t *identity)
 {
 	uint32_t gone[SOURCE_MAX];
 	size_t n = 0u;
@@ -321,7 +327,7 @@ void radiant_ble_source_detach(struct radiant_ble_source *src)
 	k_spin_unlock(&lock, key);
 }
 
-void radiant_ble_source_forget(struct radiant_ble_source *src)
+static void forget_locked(struct radiant_ble_source *src)
 {
 	uint32_t binding;
 	k_spinlock_key_t key;
@@ -341,6 +347,31 @@ void radiant_ble_source_forget(struct radiant_ble_source *src)
 	if (radiant_binding_unbind(binding) == 0) {
 		radiant_bridge_binding_changed(binding, NULL);
 	}
+}
+
+struct radiant_ble_source *radiant_ble_source_attach(const bt_addr_le_t *identity,
+						     enum radiant_ble_source_kind kind)
+{
+	struct radiant_ble_source *s;
+
+	k_mutex_lock(&table_mtx, K_FOREVER);
+	s = attach_locked(identity, kind);
+	k_mutex_unlock(&table_mtx);
+	return s;
+}
+
+void radiant_ble_source_forget_identity(const bt_addr_le_t *identity)
+{
+	k_mutex_lock(&table_mtx, K_FOREVER);
+	forget_identity_locked(identity);
+	k_mutex_unlock(&table_mtx);
+}
+
+void radiant_ble_source_forget(struct radiant_ble_source *src)
+{
+	k_mutex_lock(&table_mtx, K_FOREVER);
+	forget_locked(src);
+	k_mutex_unlock(&table_mtx);
 }
 
 uint32_t radiant_ble_source_binding(const struct radiant_ble_source *src)

@@ -875,10 +875,10 @@ static void meter_work_fn(struct k_work *w)
 				METER_MIN_CRANK_RPM, CONFIG_POWER_METER_STALE_MS);
 			cadence_rpm = (uint8_t)METER_MIN_CRANK_RPM;
 		}
-		if (next == METER_CRANK && ride.cadence_rpm != 0u &&
-		    ride.cadence_rpm < METER_MIN_CRANK_RPM) {
-			ride.cadence_rpm = (uint8_t)METER_MIN_CRANK_RPM;
-		}
+		/* The remembered rider (ride) is left alone: a sw0 resume
+		 * copies it into cadence_rpm above, in this same tick, and the
+		 * floor then applies only if CRANK is what it resumes into. A
+		 * stopped rider's TIME cadence survives a CRANK round trip. */
 	}
 	if (sleep_closing) {
 		meter_sleep_step(now);
