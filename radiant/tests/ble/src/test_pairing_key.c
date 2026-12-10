@@ -66,3 +66,27 @@ ZTEST(ble_pairing_key, test_stray_release_and_null)
 	zassert_equal(radiant_ble_key_event(NULL, 1, 0), RADIANT_BLE_KEY_NONE);
 	zassert_false(radiant_ble_key_due(NULL, 0, HOLD));
 }
+
+ZTEST(ble_pairing_key, test_bounce_after_firing_does_not_reopen)
+{
+	zassert_equal(radiant_ble_key_event(&k, 1, 0), RADIANT_BLE_KEY_ARM);
+	zassert_true(radiant_ble_key_due(&k, HOLD, HOLD));
+	/* Still held; the contact bounces at 4 s. */
+	zassert_equal(radiant_ble_key_event(&k, 0, 4000), RADIANT_BLE_KEY_NONE);
+	zassert_equal(radiant_ble_key_event(&k, 1, 4000 + RADIANT_BLE_KEY_SETTLE_MS - 1),
+		      RADIANT_BLE_KEY_NONE, "bounce continues the press that fired");
+	zassert_false(radiant_ble_key_due(&k, 4000 + 2 * HOLD, HOLD), "no second window");
+	/* A real new press after the settle time is a new press. */
+	(void)radiant_ble_key_event(&k, 0, 12000);
+	zassert_equal(radiant_ble_key_event(&k, 1, 12000 + RADIANT_BLE_KEY_SETTLE_MS),
+		      RADIANT_BLE_KEY_ARM);
+	zassert_true(radiant_ble_key_due(&k, 12000 + RADIANT_BLE_KEY_SETTLE_MS + HOLD, HOLD));
+}
+
+ZTEST(ble_pairing_key, test_quick_repress_after_short_press_arms)
+{
+	/* The settle rule only follows a press that fired. */
+	zassert_equal(radiant_ble_key_event(&k, 1, 0), RADIANT_BLE_KEY_ARM);
+	zassert_equal(radiant_ble_key_event(&k, 0, 100), RADIANT_BLE_KEY_DISARM);
+	zassert_equal(radiant_ble_key_event(&k, 1, 150), RADIANT_BLE_KEY_ARM);
+}

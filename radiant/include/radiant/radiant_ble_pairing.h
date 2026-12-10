@@ -136,9 +136,13 @@ int radiant_ble_lru_decode(const uint8_t *in, size_t len,
  * authorisation as a console button. The window opens when the key has been
  * held CONFIG_RADIANT_BLE_PAIRING_KEY_HOLD_MS, while it is still down, once
  * per press; a shorter press does nothing (it stays free for the product's
- * own short-press action). The decisions are these two kernel-free
+ * own short-press action). After the window opened, a release and re-press
+ * within RADIANT_BLE_KEY_SETTLE_MS is contact bounce of the same press and
+ * cannot open it again; a new long press after that can (re-opening the
+ * window restarts its clock). The decisions are these two kernel-free
  * functions; radiant_ble_pairing_key.c is the INPUT_CALLBACK_DEFINE glue.
  */
+#define RADIANT_BLE_KEY_SETTLE_MS 500
 enum radiant_ble_key_action {
 	RADIANT_BLE_KEY_NONE = 0,
 	RADIANT_BLE_KEY_ARM,    /* pressed: start the hold timer */
@@ -147,6 +151,7 @@ enum radiant_ble_key_action {
 
 struct radiant_ble_key_state {
 	int64_t down_ms;
+	int64_t up_ms; /* the last release */
 	bool down;
 	bool fired; /* this press has already opened the window */
 };
