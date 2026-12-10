@@ -403,23 +403,6 @@ uint8_t treadmill_cadence_strides_min(uint32_t strides_min_16)
 	return (whole > 255u) ? 255u : (uint8_t)whole;
 }
 
-uint8_t treadmill_rsc_cadence_from_strides(uint32_t strides_min_16)
-{
-	/*
-	 * TIMES TWO, and this is the line the whole cadence trap comes down to.
-	 * One stride is two footfalls. FE-C page 19 and ANT+ SDM both count
-	 * strides; BLE RSC counts STEPS, whatever Nordic's rscs.h comment says
-	 * about its own field - its sample simulates 150-180, which is steps
-	 * for a runner and would be an impossible stride rate.
-	 *
-	 * The doubling happens BEFORE the rounding so that 85.5 strides/min is
-	 * 171 steps rather than 172.
-	 */
-	uint32_t steps = (strides_min_16 * 2u + 8u) / 16u;
-
-	return (steps > 255u) ? 255u : (uint8_t)steps;
-}
-
 int16_t treadmill_ftms_incline_from_fec(int32_t centi_pct)
 {
 	/* Saturate first, which also keeps INT32_MIN away from the negation
@@ -456,18 +439,6 @@ uint16_t treadmill_ftms_speed_from_mm_s(uint32_t mm_s)
 uint32_t treadmill_mm_s_from_ftms_speed(uint16_t centi_kph)
 {
 	return ((uint32_t)centi_kph * 100u + 18u) / 36u;
-}
-
-uint16_t treadmill_rsc_speed_from_mm_s(uint32_t mm_s)
-{
-	uint32_t units = (mm_s * 256u + 500u) / 1000u;
-
-	return (units > 0xFFFFu) ? 0xFFFFu : (uint16_t)units;
-}
-
-uint32_t treadmill_rsc_total_distance_dm(uint64_t distance_mm)
-{
-	return (uint32_t)((distance_mm / 100u) & 0xFFFFFFFFu);
 }
 
 uint8_t treadmill_stride_length_cm(uint64_t distance_mm, uint32_t strides)
