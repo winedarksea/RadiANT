@@ -206,6 +206,78 @@ The `git init` is there because `west init -l` expects a manifest repository and
 run:** without `loginctl enable-linger`, a rootless Podman container is sent
 SIGTERM when its owner's last session ends, and `nohup` does not prevent it.
 
+### BabbleSim GATT loop tests
+
+The native_sim suites test the BLE services' pure cores. The GATT glue around
+them, meaning the attribute tables, CCCs, notifications, control-point
+indications and the pairing window, needs a real host and controller. Two
+simulated nRF52s (`nrf52_bsim/native`) on BabbleSim's 2.4 GHz phy provide
+both. `radiant/tests/bsim/` holds:
+
+| Path | What it is |
+|---|---|
+| `peripheral/` | Our peripheral. HRS, CPS, CSCS, RSCS, WSS and FTMS share one GATT table, with the `RADIANT_BLE` advertising and pairing-window layers. A producer feeds the `radiant_sensor_*` publishers (HR, CSC, RSC, power) and the module APIs (WSS, FTMS) on a 100 ms tick, the way an application does. Two scenarios: `radiant.bsim.peripheral` (FTMS indoor bike) and `radiant.bsim.peripheral_treadmill`, because one image serves one machine type. |
+| `central/` | The test central, `radiant.bsim.central`. All Bluetooth calls go through `src/loop_central.{h,c}`, which uses stock Zephyr host APIs only: scan, `bt_conn_le_create`, `bt_conn_le_create_auto` with the filter accept list, `bt_gatt_discover`, `bt_gatt_subscribe` with `BT_GATT_AUTO_DISCOVER_CCC`, write and read. When `radiant_ble_central` lands (BLE plan Phase 6), re-implement that one file on top of it. Measurements are decoded with `radiant_ble_decode`. WSS has no decoder there, so its three bytes are checked by hand. |
+| `common/loop_values.h` | The injected values and the expected wire values, shared by both images. Where the wire value is a module conversion (RSC speed, cadence, stride; WSS weight), the peripheral checks at start-up that the module still produces the literal the central expects. |
+| `test_scripts/*.sh` | One simulation per test: central, peripheral and `bs_2G4_phy_v1`. |
+
+The tests, one script each:
+
+| Test | Checks |
+|---|---|
+| `hrs` | Body Sensor Location, then four notifications: 142 bpm as UINT8, contact supported and detected, every RR-Interval equal to the injected 432/1024 s, at least 6 of them |
+| `cps` | Feature word. A Control Point write before indications are on gets ATT 0xFD. Measurements carry 250 W, wheel, crank and energy, and no unclaimed fields. Set Cumulative Value gets response `20 01 01` and the next measurement carries the new wheel count. Start Offset Compensation goes through the publisher's calibration seam to a simulated driver that answers 300 ms later; the response is `20 0C 01` plus the raw offset (-37). |
+| `cscs` | Feature, Sensor Location. A write before indications are on gets ATT 0x81. Wheel and crank event times stay tied to the injected counts. Start Calibration gets `10 02 02` (Op Code Not Supported). Set Cumulative Value gets `10 01 01` and the publisher's wheel count moves to the set value. |
+| `rscs` | Feature. ATT 0x81 before indications are on. Speed, cadence (steps) and stride equal the module's conversions of the injected motion, and Total Distance grows 3 m/s. Set Cumulative Value gets `10 01 01` and moves Total Distance. |
+| `wss` | The scale asks for security at connect. Over the encrypted link the central reads the Feature and gets one Weight Measurement indication: 72.50 kg as 14500 × 0.005 kg. |
+| `ftms_bike`, `ftms_treadmill` | Every field of Indoor Bike Data or Treadmill Data decodes to the injected record, including a negative resistance and a negative inclination, and no unflagged field is reported |
+| `pairing` | The window is closed at boot and the new bond is refused: the central sees Pairing Failed, Unspecified Reason. The peripheral opens the window on that disconnect and the central bonds. The peripheral closes the window again, and the bonded central reconnects through `bt_conn_le_create_auto` and encrypts with the stored key, with no pairing. |
+
+Both devices judge each test. The central checks the air. The peripheral
+checks its own side when the central disconnects: the Control Point action
+reached the publisher, the refusal came from the window, and so on. Each
+device fails itself after 60 s of simulated time. A whole run takes a few
+seconds of wall time.
+
+Run them with:
+
+```sh
+. /ws/bsim/env.sh                    # Bluefin, inside the radiant-twister container
+scripts/bsim_run.sh -O /ws/bsim/tw_<tag>          # build, then run all eight
+scripts/bsim_run.sh -n -O /ws/bsim/tw_<tag> cps   # run one, no rebuild
+```
+
+`bsim_run.sh` first runs twister over `radiant/tests/bsim` on
+`nrf52_bsim/native`. The scenarios are build-only, and the `bsim` harness
+copies each image to `${BSIM_OUT_PATH}/bin`. It then runs the test scripts in
+parallel and prints one `PASS`/`FAIL` line per test and a `RESULT` line. Logs
+go to `<outdir>/runs/<test>.log`. Any Linux host with a built BabbleSim works.
+Set `ZEPHYR_BASE`, `BSIM_OUT_PATH`, `BSIM_COMPONENTS_PATH` and the Zephyr
+Python requirements. On Bluefin, BabbleSim is built under `/ws/bsim` from the
+NCS `bsim_west` pin by plain clones; `/ws/bsim/RECIPE.md` has the steps.
+`west update` there would move the shared workspace, so it is not used.
+
+**This is a separate run, not a ninth `-T` root of the native_sim job, and it
+has no floor in `tests/expected_counts.yaml`.** `radiant/tests/bsim` sits
+under `radiant/tests`, so twister discovers its three scenarios in the
+standard run, but their `platform_allow` is `nrf52_bsim/native` only. On
+`-p native_sim` they are filtered, and `check_test_counts.py` counts only
+scenarios that executed a case, so the standard counts do not move. The bsim
+scenarios are build-only even on their own platform: twister counts no
+testcase, and the result is the `RESULT` line of `bsim_run.sh`.
+
+**Where it runs: Bluefin, and Cassandra once BabbleSim is built there. Not
+GitHub CI yet.** The CI workspace could host it. NCS's manifest filters the
+`babblesim` group, so a job would set `manifest.group-filter` to
+`+babblesim` (or clone the pinned components as the Bluefin recipe does),
+build BabbleSim with `make everything` in `tools/bsim` (a few minutes; cache
+`BSIM_OUT_PATH` keyed on the `bsim_west` revision), and then run
+`scripts/bsim_run.sh`. It needs the `gcc-multilib` the ztest job already
+installs. The three images take about 30 s to build and the eight runs
+seconds. That job belongs beside `ztest`, not inside it, so a BabbleSim
+problem cannot turn the unit-test check red. It has not been added because it
+cannot be validated without a push.
+
 ### No CI job needs a secret
 
 **There is no secret in either lane, including the job that publishes.**
