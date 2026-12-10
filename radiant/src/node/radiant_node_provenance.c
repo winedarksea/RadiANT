@@ -712,9 +712,16 @@ bool radiant_node_provenance_ble_object_take(struct radiant_sec_prov_ble_object 
 {
 	struct ble_peek_arg a = { .out = out, .got = false };
 
-	if (!radiant_node_provenance_tx_pending() || out == NULL) {
+	if (out == NULL) {
 		return false;
 	}
+#if !defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+	/* The lock-free hint covers the page carriage only; large-object
+	 * segments (12.3.16) have none, so those builds always look. */
+	if (!radiant_node_provenance_tx_pending()) {
+		return false;
+	}
+#endif
 	locked(ble_peek_fn, &a);
 	return a.got;
 }

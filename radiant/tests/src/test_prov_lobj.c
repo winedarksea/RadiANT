@@ -299,4 +299,58 @@ ZTEST(provenance_lobj, test_suite_1_objects_never_take_the_large_path)
 		      RADIANT_SEC_EINVAL);
 }
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+ZTEST(provenance_lobj, test_ble_carries_the_descriptor_then_kind_5_segments)
+{
+	static struct radiant_sec_prov_ble_object b;
+	bool desc = false;
+	uint32_t n = 0u;
+	uint8_t pl[5];
+
+	zassert_ok(radiant_sec_prov_test_large_object(k_uptime_get_32(),
+						      RADIANT_SEC_PROV_KIND_STATEMENT, 0x00u,
+						      obj, OBJ_LEN));
+	while (radiant_node_provenance_ble_object_take(&b)) {
+		zassert_true(n++ < 100u);
+		if (b.kind == RADIANT_SEC_PROV_KIND_STATEMENT) {
+			/* The descriptor: 12 bytes, subtype bit 7. */
+			zassert_equal(b.subtype, 0x80u);
+			zassert_equal(b.len, 12u);
+			zassert_equal(b.bytes[0] | (b.bytes[1] << 8), OBJ_LEN);
+			desc = true;
+			continue;
+		}
+		zassert_true(desc, "a segment before its descriptor");
+		zassert_equal(b.kind, RADIANT_SEC_PROV_BLE_KIND_SEGMENT);
+		zassert_equal(b.bytes[0], RADIANT_SEC_PROV_KIND_STATEMENT);
+		zassert_equal(b.bytes[2] | (b.bytes[3] << 8), OBJ_LEN);
+		zassert_equal(b.len, 4u + 256u);
+		zassert_true(b.bytes[1] < NSEG);
+		if (b.bytes[1] == 9u) {
+			continue; /* lost */
+		}
+		memcpy(got + 256u * b.bytes[1], b.bytes + 4, 256u);
+		have |= UINT64_C(1) << b.bytes[1];
+	}
+	zassert_true(desc);
+	zassert_equal(have, ((UINT64_C(1) << NSEG) - 1u) & ~(UINT64_C(1) << 9));
+	/* GET_SEGMENTS as a BLE request (opcode 6). */
+	pl[0] = (uint8_t)(RADIANT_SEC_PROV_KIND_STATEMENT << 6);
+	pl[1] = 9u;
+	pl[2] = 1u;
+	pl[3] = 0u;
+	pl[4] = 0u;
+	/* The object's toggle is the descriptor's: the first object after
+	 * boot, toggle 0. */
+	zassert_ok(radiant_node_provenance_ble_request(RADIANT_SEC_PROV_OP_GET_SEGMENTS, 2u,
+						       pl, sizeof(pl)));
+	zassert_true(radiant_node_provenance_ble_object_take(&b));
+	zassert_equal(b.kind, RADIANT_SEC_PROV_BLE_KIND_SEGMENT);
+	zassert_equal(b.bytes[1], 9u);
+	memcpy(got + 256u * 9u, b.bytes + 4, 256u);
+	zassert_false(radiant_node_provenance_ble_object_take(&b));
+	zassert_mem_equal(got, obj, OBJ_LEN);
+}
+#endif
+
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ && !CONFIG_RADIANT_SEC_PROVENANCE_PSA */

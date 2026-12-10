@@ -2094,6 +2094,9 @@ int radiant_sec_prov_ble_request(uint32_t now_ms, uint8_t op, uint8_t transfer_i
 	switch (op) {
 	case RADIANT_SEC_PROV_OP_GET_CERT:
 	case RADIANT_SEC_PROV_OP_SESSION_CTL: expected = 5u; break;
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+	case RADIANT_SEC_PROV_OP_GET_SEGMENTS: expected = 5u; break;
+#endif
 	case RADIANT_SEC_PROV_OP_GET_STATEMENT: expected = 20u; break;
 	case RADIANT_SEC_PROV_OP_OPEN_SESSION: expected = 80u; break;
 	default: return RADIANT_SEC_EINVAL;
@@ -2135,6 +2138,36 @@ int radiant_sec_prov_ble_request(uint32_t now_ms, uint8_t op, uint8_t transfer_i
 	return RADIANT_SEC_OK;
 }
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+static bool ble_lobj_peeked;
+
+/* With nothing due on the page carriage, the next large-object segment as
+ * one BLE transfer of kind 5 (12.3.16). */
+static bool ble_lobj_peek(uint32_t now_ms, struct radiant_sec_prov_ble_object *out)
+{
+	static uint8_t burst[RADIANT_SEC_PROV_LOBJ_BURST_MAX];
+	size_t n = radiant_sec_prov_lobj_peek(now_ms, burst, sizeof(burst));
+	uint16_t seg_len;
+
+	if (n == 0u) {
+		return false;
+	}
+	seg_len = (uint16_t)(burst[4] | (burst[5] << 8));
+	memset(out, 0, sizeof(*out));
+	out->kind = RADIANT_SEC_PROV_BLE_KIND_SEGMENT;
+	out->subtype = 0u;
+	out->transfer_id = (uint8_t)((burst[0] >> 5) & 1u);
+	out->bytes[0] = (uint8_t)(burst[0] >> 6);  /* object kind */
+	out->bytes[1] = burst[1];                  /* segment index */
+	out->bytes[2] = burst[2];                  /* object length */
+	out->bytes[3] = burst[3];
+	memcpy(out->bytes + 4, burst + RADIANT_SEC_PROV_LOBJ_HDR_BYTES, seg_len);
+	out->len = (uint16_t)(4u + seg_len);
+	ble_lobj_peeked = true;
+	return true;
+}
+#endif
+
 bool radiant_sec_prov_ble_object_peek(uint32_t now_ms,
 				      struct radiant_sec_prov_ble_object *out)
 {
@@ -2143,6 +2176,12 @@ bool radiant_sec_prov_ble_object_peek(uint32_t now_ms,
 	const uint8_t *src = NULL;
 	struct xfer *x = NULL;
 
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+	ble_lobj_peeked = false;
+	if (out != NULL && !radiant_sec_prov_tx_peek(now_ms, page)) {
+		return ble_lobj_peek(now_ms, out);
+	}
+#endif
 	if (out == NULL || !radiant_sec_prov_tx_peek(now_ms, page)) {
 		return false;
 	}
@@ -2211,6 +2250,13 @@ bool radiant_sec_prov_ble_object_peek(uint32_t now_ms,
 
 void radiant_sec_prov_ble_object_commit(uint32_t now_ms)
 {
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+	if (ble_lobj_peeked) {
+		ble_lobj_peeked = false;
+		radiant_sec_prov_lobj_commit(now_ms);
+		return;
+	}
+#endif
 	radiant_sec_prov_tx_commit(now_ms);
 }
 #endif

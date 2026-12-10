@@ -260,12 +260,20 @@ enum radiant_sec_prov_rx radiant_sec_prov_rx(uint32_t now_ms,
  * §12, but bypass ANT frame reassembly. Object reads return canonical signed
  * object bytes, not ANT F6 fragments. This API is serialized by api_lock. */
 #if defined(CONFIG_RADIANT_SEC_PROVENANCE_BLE)
+#if defined(CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ)
+/* Kind 5 carries one large-object segment (12.3.16): object kind, segment
+ * index, u16 object length, then up to 256 bytes. */
+#define RADIANT_SEC_PROV_BLE_KIND_SEGMENT 5u
+#define RADIANT_SEC_PROV_BLE_OBJ_BYTES    (4u + 256u)
+#else
+#define RADIANT_SEC_PROV_BLE_OBJ_BYTES    RADIANT_SEC_PROV_OBJ_MAX_BYTES
+#endif
 struct radiant_sec_prov_ble_object {
 	uint8_t kind;
 	uint8_t subtype;
 	uint8_t transfer_id;
 	uint16_t len;
-	uint8_t bytes[RADIANT_SEC_PROV_OBJ_MAX_BYTES];
+	uint8_t bytes[RADIANT_SEC_PROV_BLE_OBJ_BYTES];
 };
 int radiant_sec_prov_ble_request(uint32_t now_ms, uint8_t op, uint8_t transfer_id,
 				const uint8_t *payload, size_t len);
