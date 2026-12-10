@@ -43,3 +43,20 @@ tests:
       - RADIANT_BACKEND=nrf
       - power_meter_EXTRA_CONF_FILE=lowpower.conf
       - power_meter_EXTRA_DTC_OVERLAY_FILE=boards/sense_wake_nrf52840dk_nrf52840.overlay
+
+  # The dual-radio preset (ANT+ 0x0B + BLE CPS, strict identity) with the
+  # test identity; build_all.ps1's pm_dual rows and release.yml read the
+  # .config back.
+  power_meter.dual:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - power_meter_EXTRA_CONF_FILE="dual.conf;../../tests/product_test.conf"
+
+  power_meter.dual_nrf52840:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - power_meter_EXTRA_CONF_FILE="dual.conf;../../tests/product_test.conf"

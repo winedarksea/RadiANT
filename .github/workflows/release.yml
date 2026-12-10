@@ -2645,6 +2645,9 @@ jobs:
   # no BLE and no MPSL gate, device provenance ON by default (package 6b,
   # ADR 0026, provisional) with its settings backend, and what provenance
   # costs it reported against the same image built with no_provenance.conf.
+  # Plus the dual preset (dual.conf: ANT+ 0x0B + the BLE Cycling Power
+  # Service, strict identity) with the test identity on both DKs, and bare,
+  # which must fail to configure.
   build-power-meter:
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
@@ -2659,8 +2662,59 @@ jobs:
         include:
           - name: "power_meter: Bicycle Power sim (nRF54L15)"
             board: nrf54l15dk/nrf54l15/cpuapp
+            plain: true
           - name: "power_meter: Bicycle Power sim (nRF52840)"
             board: nrf52840dk/nrf52840
+            plain: true
+          # The BLE half comes from POWER_METER_BLE's selects and defaults,
+          # not from the fragment: the gate, its two timeslot sessions, the
+          # SDC, the CPS and the appearance are asserted for that reason.
+          - name: "power_meter: dual preset, test identity (nRF54L15)"
+            board: nrf54l15dk/nrf54l15/cpuapp
+            image_conf: "dual.conf;../../tests/product_test.conf"
+            assert_symbols: |
+              CONFIG_POWER_METER_BLE=y
+              CONFIG_RADIANT_BACKEND_NRF=y
+              CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y
+              CONFIG_MPSL_TIMESLOT_SESSION_COUNT=2
+              CONFIG_BT_LL_SOFTDEVICE=y
+              CONFIG_RADIANT_BLE=y
+              CONFIG_RADIANT_BLE_CPS=y
+              CONFIG_RADIANT_SENSOR_POWER=y
+              CONFIG_BT_DIS=y
+              CONFIG_BT_DEVICE_APPEARANCE=1156
+              CONFIG_RADIANT_PRODUCT_STRICT=y
+              CONFIG_RADIANT_PRODUCT_MANUFACTURER_ID=65534
+              CONFIG_RADIANT_NODE_IDENT=y
+              CONFIG_RADIANT_SENSOR_SETTINGS=y
+              CONFIG_BT_GATT_CACHING=y
+              CONFIG_BT_GATT_SERVICE_CHANGED=y
+              CONFIG_RADIANT_SEC_PROVENANCE=y
+          - name: "power_meter: dual preset, test identity (nRF52840)"
+            board: nrf52840dk/nrf52840
+            image_conf: "dual.conf;../../tests/product_test.conf"
+            assert_symbols: |
+              CONFIG_POWER_METER_BLE=y
+              CONFIG_RADIANT_BACKEND_NRF=y
+              CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y
+              CONFIG_MPSL_TIMESLOT_SESSION_COUNT=2
+              CONFIG_BT_LL_SOFTDEVICE=y
+              CONFIG_RADIANT_BLE=y
+              CONFIG_RADIANT_BLE_CPS=y
+              CONFIG_RADIANT_SENSOR_POWER=y
+              CONFIG_BT_DIS=y
+              CONFIG_BT_DEVICE_APPEARANCE=1156
+              CONFIG_RADIANT_PRODUCT_STRICT=y
+              CONFIG_RADIANT_PRODUCT_MANUFACTURER_ID=65534
+              CONFIG_RADIANT_NODE_IDENT=y
+              CONFIG_RADIANT_SENSOR_SETTINGS=y
+              CONFIG_BT_GATT_CACHING=y
+              CONFIG_BT_GATT_SERVICE_CHANGED=y
+              CONFIG_RADIANT_SEC_PROVENANCE=y
+          - name: "power_meter: dual preset without an identity is refused"
+            board: nrf54l15dk/nrf54l15/cpuapp
+            image_conf: dual.conf
+            expect_fail: "CONFIG_RADIANT_PRODUCT_STRICT refuses this product identity"
 
     steps:
       - name: Checkout application
@@ -2689,15 +2743,46 @@ jobs:
       - name: Build
         env:
           BOARD: ${{ matrix.board }}
+          IMAGE_CONF: ${{ matrix.image_conf }}
+          EXPECT_FAIL: ${{ matrix.expect_fail }}
         run: |
           set -euxo pipefail
+          extra=("-DRADIANT_BACKEND=nrf")
+          # IMAGE-SCOPED: the prefix is the application directory's basename
+          # (see build-node for what a wrong one silently does).
+          if [[ -n "${IMAGE_CONF}" ]]; then
+            extra+=("-Dpower_meter_EXTRA_CONF_FILE=${IMAGE_CONF}")
+          fi
+          if [[ -n "${EXPECT_FAIL}" ]]; then
+            if west build app/apps/power_meter -b "${BOARD}" -d build -p always \
+                 -- "${extra[@]}" > build.log 2>&1; then
+              cat build.log
+              echo "::error::configured and built, but must be refused: ${EXPECT_FAIL}"
+              exit 1
+            fi
+            if ! grep -qF "${EXPECT_FAIL}" build.log; then
+              tail -50 build.log
+              echo "::error::failed, but not with: ${EXPECT_FAIL}"
+              exit 1
+            fi
+            echo "refused as expected: ${EXPECT_FAIL}"
+            exit 0
+          fi
           west build app/apps/power_meter \
             -b "${BOARD}" \
             -d build \
             -p always \
-            -- -DRADIANT_BACKEND=nrf
+            -- "${extra[@]}"
+
+      - name: Verify the dual preset's configuration took effect
+        if: matrix.image_conf != '' && matrix.expect_fail == ''
+        uses: ./app/.github/actions/assert-kconfig
+        with:
+          path-filter: "*power_meter*"
+          expect: ${{ matrix.assert_symbols }}
 
       - name: Verify the configuration that was asked for took effect
+        if: matrix.plain
         uses: ./app/.github/actions/assert-kconfig
         with:
           path-filter: "*power_meter*"
@@ -2722,10 +2807,12 @@ jobs:
       # date, device and kernel shells off in the provenance image), local
       # builds: nRF54L15 +62 036 / +17 362, nRF52840 +60 304 / +16 316.
       - name: Resolve arm-zephyr-eabi binutils
+        if: matrix.plain
         id: binutils
         uses: ./app/.github/actions/arm-binutils
 
       - name: Report what provenance costs the power meter
+        if: matrix.plain
         env:
           BOARD: ${{ matrix.board }}
           SIZE: ${{ steps.binutils.outputs.size }}
