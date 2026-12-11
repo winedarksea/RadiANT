@@ -114,7 +114,7 @@ int radiant_profile_common_decode_84(const uint8_t *body, struct radiant_profile
 	return 0;
 }
 
-/* â”€â”€ Page 70, Request Data Page â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── Page 70, Request Data Page ─────────────────────────────────────────── */
 
 int radiant_profile_common_decode_70(const uint8_t *body, struct radiant_profile_common_70 *out)
 {
@@ -159,7 +159,7 @@ int radiant_profile_common_encode_70(uint8_t page, uint8_t response, uint8_t *bo
 	return 0;
 }
 
-/* â”€â”€ Page 88, Sensor Location â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */
+/* ── Page 88, Sensor Location ───────────────────────────────────────────── */
 
 int radiant_profile_common_88(uint8_t location, uint8_t *body)
 {
