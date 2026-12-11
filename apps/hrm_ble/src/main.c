@@ -42,6 +42,9 @@
 #if defined(CONFIG_HRM_BLE_HRS)
 #include "hrm_ble.h"
 #endif
+#if defined(CONFIG_HRM_RUNNING_DYNAMICS)
+#include "hrm_rd.h"
+#endif
 
 LOG_MODULE_REGISTER(hrm, CONFIG_HRM_LOG_LEVEL);
 
@@ -284,6 +287,12 @@ static void node_tick_fn(struct k_work *w)
 	}
 	ant_apply(act);
 
+#if defined(CONFIG_HRM_RUNNING_DYNAMICS)
+	/* The RD channel follows the heart-rate channel: standby and BLE
+	 * suppression end the session (src/hrm_rd.h). */
+	hrm_rd_tick(&hr, now, sb.ch == HRM_CH_OPEN);
+#endif
+
 	/* Awake time only (page 1 counts the monitor's ACTIVE time; see
 	 * src/hrm_standby.h). An uptime delta, not a count of wake-ups: a
 	 * sum of tick periods drifted slow by every late wake-up. */
@@ -355,10 +364,29 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 		return;
 	}
 
+#if defined(CONFIG_HRM_RUNNING_DYNAMICS)
+	/* A display's pages: page 0x4A and page 70 on the heart-rate channel,
+	 * pings, page 0x4B and page 70 on the RD channel. Queued for the node
+	 * tick; nothing else in this node listens on its masters. */
+	if ((msg->id == RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID ||
+	     msg->id == RADIANT_WIRE_MESG_EXT_ACKNOWLEDGED_DATA_ID ||
+	     msg->id == RADIANT_WIRE_MESG_BROADCAST_DATA_ID ||
+	     msg->id == RADIANT_WIRE_MESG_EXT_BROADCAST_DATA_ID) &&
+	    msg->len >= 9u) {
+		hrm_rd_rx(msg->data[0], &msg->data[1]);
+		return;
+	}
+#endif
+
 	if (msg->id == RADIANT_WIRE_MESG_RESPONSE_EVENT_ID &&
 	    msg->len >= RADIANT_WIRE_MESG_RESPONSE_EVENT_SIZE) {
 		/* data[0] channel, data[1] the message id being responded to
 		 * (0 for an event), data[2] the code. */
+#if defined(CONFIG_HRM_RUNNING_DYNAMICS)
+		if (hrm_rd_on_event(msg->data[0], msg->data[2])) {
+			return;
+		}
+#endif
 		if (msg->data[0] != HR_CHANNEL) {
 			return;
 		}
@@ -533,12 +561,28 @@ int main(void)
 	cfg.hw_version = product->hw_rev;
 	cfg.sw_version = product->sw_rev_main;
 	cfg.common_82_every = 0u; /* no battery page rotation on a DK */
+#if defined(CONFIG_HRM_RUNNING_DYNAMICS)
+	/* Page 70 for page 0x4A: a display asking who leads (MD_HRR_002). */
+	cfg.request_page = hrm_rd_hr_request_page;
+#endif
 
 	err = radiant_profile_hr_init(&hr, &cfg);
 	if (err != 0) {
 		LOG_ERR("radiant_profile_hr_init: %d", err);
 		return 0;
 	}
+
+#if defined(CONFIG_HRM_RUNNING_DYNAMICS)
+	/* Before the heart-rate channel opens: a display may send page 0x4A
+	 * at its first slot. Page 4 byte [1] reads 0 from here on - "RD
+	 * capable, RD closed" - instead of 0xFF. */
+	err = hrm_rd_init(&cfg.id, devnum, node_kick);
+	if (err != 0) {
+		LOG_ERR("hrm_rd_init: %d", err);
+		return 0;
+	}
+	radiant_profile_hr_set_page4_byte1(&hr, RADIANT_PROFILE_RD_RF_ENUM_INVALID);
+#endif
 
 	/* The snapshot both radios read, before the first report can arrive:
 	 * a source may report from its start(), and the workqueue that
