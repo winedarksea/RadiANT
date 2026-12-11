@@ -24,7 +24,9 @@
  *
  * RECEIVE ONLY by default: nothing here transmits unless
  * CONFIG_ANT_DONGLE_RD_REQUEST, which adds the active display of Fig 4-6
- * (radiant_profile_rd_hrrd) - page 0x4A only when byte [1] is exactly 0.
+ * (radiant_profile_rd_hrrd): page 0x4A only when this strap's own page 4
+ * said byte [1] = 0; page 70 and the 1 Hz ping only while it names a
+ * frequency (1-4).
  *
  * The RD source is a binding of its own (rx_tap.c's 0x1E arm decodes it),
  * labelled like its heart-rate parent, and never stored: it is derived again
@@ -120,6 +122,13 @@ void rd_link_on_hr_page(uint32_t source, uint8_t page, const uint8_t *body)
 		k_spin_unlock(&mb_lock, key);
 	}
 #endif
+}
+
+void rd_link_source_bound(uint32_t source)
+{
+	if (source < RADIANT_BINDING_MAX) {
+		(void)atomic_set(&hr_byte1[source], 0);
+	}
 }
 
 void rd_link_on_event(const struct radiant_ant_msg *msg)
@@ -260,6 +269,10 @@ static void pick_parent(void)
 
 			disp_ok = radiant_profile_rd_hrrd_init(&disp, &cfg) == 0;
 			(void)atomic_set(&mb_tx_result, 0);
+			k_spinlock_key_t key = k_spin_lock(&mb_lock);
+
+			mb_reply_pending = false;
+			k_spin_unlock(&mb_lock, key);
 		}
 #endif
 		(void)atomic_set(&parent_src_tap, (atomic_val_t)s);
@@ -420,6 +433,9 @@ void rd_link_poll(uint32_t now_ms, uint32_t reset_gen)
 	if (parent != RADIANT_BINDING_NONE) {
 		if (channel_of(parent) != parent_ch) {
 			drop_parent("heart rate unpaired");
+		} else if (radiant_binding_get(parent) == NULL ||
+			   radiant_binding_get(parent)->devnum != parent_devnum) {
+			drop_parent("heart rate rebound to another strap");
 		} else if (says_not_rd(parent)) {
 			drop_parent("page 4 byte 1 is not an RD value");
 		}

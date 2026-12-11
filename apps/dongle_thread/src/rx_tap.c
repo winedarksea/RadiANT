@@ -183,6 +183,9 @@ int ant_bridge_channel_bind(uint8_t channel, uint32_t source)
 	}
 
 	radiant_hr_adapter_init(&hr_adapters[source]);
+#ifdef CONFIG_ANT_DONGLE_RD_LINK
+	rd_link_source_bound(source);
+#endif
 #ifdef CONFIG_ANT_DONGLE_PROFILES_EXTRA
 	/*
 	 * EVERY adapter is reset here, not just the one this binding's device
