@@ -376,11 +376,14 @@ ZTEST(radiant_light_master, test_pattern_clock_levels)
 		      RADIANT_PROFILE_LIGHT_LEVEL_OFF);
 	zassert_equal(radiant_light_master_level(&lm, 900000u, NULL),
 		      RADIANT_PROFILE_LIGHT_LEVEL_HIGH);
-	/* Eight ticks of 124.6 ms = 997 ms: 3 ms before the next pulse. */
+	/* Eight ticks of 124.6 ms = 997.07 ms: still inside the pulse, and
+	 * 3 ms later the next period starts dark. */
 	for (int i = 0; i < 8; i++) {
 		radiant_light_master_tick(&lm);
 	}
 	zassert_equal(radiant_light_master_level(&lm, 0u, NULL),
+		      RADIANT_PROFILE_LIGHT_LEVEL_HIGH);
+	zassert_equal(radiant_light_master_level(&lm, 3000u, NULL),
 		      RADIANT_PROFILE_LIGHT_LEVEL_OFF);
 	zassert_equal(radiant_light_master_level(&lm, 903000u, NULL),
 		      RADIANT_PROFILE_LIGHT_LEVEL_HIGH);
