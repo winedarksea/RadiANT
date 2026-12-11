@@ -142,6 +142,7 @@ ANT_PAGES_TYPES = [
     ("CTRL_DEVICE_TYPE", "CTRL_PERIOD"),
     ("RDR_DEVICE_TYPE", "RDR_PERIOD"),
     ("SHF_DEVICE_TYPE", "SHF_PERIOD"),
+    ("LGT_DEVICE_TYPE", "LGT_PERIOD"),
     # The treadmill's two masters, cross-checked like the rest: 8134 and 8192
     # are one digit apart, and a channel told the wrong one simply never opens.
     ("FEC_DEVICE_TYPE", "FEC_PERIOD"),
@@ -168,6 +169,7 @@ ANT_PAGES_PERIOD_SETS = [
     ("CTRL_DEVICE_TYPE", "CTRL_PERIOD", "CTRL_PERIODS"),
     ("RDR_DEVICE_TYPE", "RDR_PERIOD", "RDR_PERIODS"),
     ("SHF_DEVICE_TYPE", "SHF_PERIOD", "SHF_PERIODS"),
+    ("LGT_DEVICE_TYPE", "LGT_PERIOD", "LGT_PERIODS"),
     ("FEC_DEVICE_TYPE", "FEC_PERIOD", "FEC_PERIODS"),
     ("SDM_DEVICE_TYPE", "SDM_PERIOD", "SDM_PERIODS"),
 ]

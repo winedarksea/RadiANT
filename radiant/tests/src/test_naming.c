@@ -75,6 +75,19 @@ ZTEST(radiant_naming, test_base_names_come_from_the_device_type)
 			  "Environment 4211");
 }
 
+ZTEST(radiant_naming, test_bike_light_names)
+{
+	/* A RearVue 820 tail light: on/off is the headline, the rest suffixed. */
+	zassert_str_equal(name_of(0x23u, 25738u, 0u, NULL, RADIANT_FIELD_BOOLEAN_STATE, 0x00u),
+			  "Bike Light 25738");
+	zassert_str_equal(name_of(0x23u, 25738u, 0u, NULL, RADIANT_FIELD_ENUM_GENERIC, 0x17u),
+			  "Bike Light 25738 Mode");
+	zassert_str_equal(name_of(0x23u, 25738u, 0u, NULL, RADIANT_FIELD_PERCENTAGE, 0x18u),
+			  "Bike Light 25738 Intensity");
+	zassert_str_equal(name_of(0x23u, 25738u, 0u, NULL, RADIANT_FIELD_BOOLEAN_STATE, 0x10u),
+			  "Bike Light 25738 Available");
+}
+
 ZTEST(radiant_naming, test_an_unknown_device_type_still_gets_a_usable_name)
 {
 	/* Not the hex device type: a user cannot act on "0x5C". The device
@@ -189,6 +202,12 @@ ZTEST(radiant_naming, test_the_series_a_real_sensor_carries_all_get_their_own_na
 		{ RADIANT_FIELD_SPEED, 0x13u },        { RADIANT_FIELD_ENUM_GENERIC, 0x14u },
 		{ RADIANT_FIELD_ENUM_GENERIC, 0x15u }, { RADIANT_FIELD_ENUM_GENERIC, 0x16u },
 	};
+	static const struct field light[] = {
+		{ RADIANT_FIELD_BOOLEAN_STATE, 0x00u }, { RADIANT_FIELD_BOOLEAN_STATE, 0x10u },
+		{ RADIANT_FIELD_ENUM_GENERIC, 0x17u },  { RADIANT_FIELD_PERCENTAGE, 0x18u },
+		{ RADIANT_FIELD_ENUM_GENERIC, 0x19u },  { RADIANT_FIELD_ENUM_GENERIC, 0x1Au },
+		{ RADIANT_FIELD_BOOLEAN_STATE, 0x1Bu }, { RADIANT_FIELD_ENUM_GENERIC, 0x1Cu },
+	};
 	/* radiant_bsc_adapter.h: the combined sensor posts both halves. */
 	static const struct field bsc[] = {
 		{ RADIANT_FIELD_FREQUENCY, 0x00u },   { RADIANT_FIELD_REVOLUTIONS, 0x01u },
@@ -214,6 +233,7 @@ ZTEST(radiant_naming, test_the_series_a_real_sensor_carries_all_get_their_own_na
 		{ "environment", DEVTYPE_ENV, 0u, env, ARRAY_SIZE(env) },
 		{ "running dynamics", 0x1Eu, 0u, rd, ARRAY_SIZE(rd) },
 		{ "bike radar", 0x28u, 0u, radar, ARRAY_SIZE(radar) },
+		{ "bike light", 0x23u, 0u, light, ARRAY_SIZE(light) },
 		{ "speed and cadence", 0x79u, 0u, bsc, ARRAY_SIZE(bsc) },
 		{ "an unknown device type", 0x5Cu, 0u, hr, ARRAY_SIZE(hr) },
 	};

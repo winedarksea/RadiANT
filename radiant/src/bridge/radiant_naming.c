@@ -81,6 +81,8 @@ static const struct base_row base_names[] = {
 	/* radiant_rd_adapter.c: running dynamics pods and HR-RD straps. */
 	{ 0x1Eu, "Running" },
 	{ 0x28u, "Radar" },
+	/* radiant_light_adapter.c: a light's broadcast channel. */
+	{ 0x23u, "Bike Light" },
 	{ 0x7Cu, "Stride" },
 	/* radiant_bsc_adapter.c. Like "Running", compiled and tested but not
 	 * reachable in the dongle image (no search rows). The speed-only
@@ -215,6 +217,15 @@ static const struct suffix_row suffix_names[] = {
 	{ RADIANT_FIELD_ENUM_GENERIC, 0x14u, "Side" },
 	{ RADIANT_FIELD_ENUM_GENERIC, 0x15u, "Status" },
 	{ RADIANT_FIELD_ENUM_GENERIC, 0x16u, "Error" },
+
+	/* radiant_light_adapter.c (0x23). On is id 0, the bare name; Available
+	 * is the radar's row above (same meaning); the rest are 0x17-0x1C. */
+	{ RADIANT_FIELD_ENUM_GENERIC, 0x17u, "Mode" },
+	{ RADIANT_FIELD_PERCENTAGE, 0x18u, "Intensity" },
+	{ RADIANT_FIELD_ENUM_GENERIC, 0x19u, "Type" },
+	{ RADIANT_FIELD_ENUM_GENERIC, 0x1Au, "Battery" },
+	{ RADIANT_FIELD_BOOLEAN_STATE, 0x1Bu, "Connected" },
+	{ RADIANT_FIELD_ENUM_GENERIC, 0x1Cu, "Index" },
 
 	/* radiant_bsc_adapter.c (0x79/0x7A/0x7B). Cadence is id 0, the bare
 	 * name. Id 0x02 is skipped because (DURATION, 0x02) is "Beat Time". */

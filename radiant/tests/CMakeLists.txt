@@ -226,6 +226,8 @@ target_sources(app PRIVATE
   # radiant_profile_rd.c line below records - the suites are globbed and the
   # implementations are not.
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_radar.c"
+  # Bike Lights (0x23/0x24): page codecs. Listed for the same reason.
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_light.c"
   # Weight Scale (0x77): page codecs plus a master. Listed for the reason the
   # radiant_profile_rd.c line below records - test_profile_scale.c is globbed
   # into every unit image, and without this line all of them fail to link.
@@ -327,6 +329,7 @@ target_sources(app PRIVATE
   # The bike radar adapter (0x28): nearest target, threat, the 2 s
   # target-unavailable timeout. Includes radiant_profile_radar.h for the codecs.
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/bridge/radiant_radar_adapter.c"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/bridge/radiant_light_adapter.c"
   # P6: the binding table (section 5) and the rule evaluator (section 6.1/6.2).
   # radiant_rules.c registers itself as an ordinary RADIANT_SINK_DEFINE()
   # sink, so it needs nothing from CMake beyond being compiled and linked -

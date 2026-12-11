@@ -140,6 +140,7 @@ registry that records only its successes invites the same proposal again.
 | `0x19` | Environment | 65535 | no — decoded in C only, `radiant/src/profiles/radiant_profile_env.c` |
 | `0x1E` | Running Dynamics | 4096 | pages `0x00`, `0x01`, `0x10`, `0x20`, `0x4A` |
 | `0x22` | Shifting | 8192 | pages `0x01`-`0x05`, `0x46`, `0x4E`, `0x4F` (§3.20) |
+| `0x23` | Bike Lights | 4084 | pages `0x01`-`0x06`, `0x10`-`0x13`, `0x20`-`0x23`, `0x46`; `0x24` shared layout (§3.21) |
 | `0x28` | Bike Radar | 4084 | pages `0x01`, `0x02`, `0x30`, `0x31`, `0x46`, `0x57` (§3.18) |
 | `0x29` | Tracker (Asset Tracker) | 2048 | pages `0x01`, `0x02`, `0x03`, `0x10`, `0x11`, `0x20` |
 | `0x78` | Heart Rate | 8070 | pages `0x00`, `0x01`, `0x02`, `0x03`, `0x04` |
@@ -1956,7 +1957,7 @@ order and should be confirmed against the labels.
 | 25738 | `0x75` | 4684 | `0x42` | `0x43` / `0x00` | `0xD8F7648A` | RearVue 820 |
 
 Every unit also opens a Bike Lights `0x23` channel on the same device number and
-transmission type (§3.19 when it lands), 12.5 ms (~410 counts) from the radar's
+transmission type (§3.21), 12.5 ms (~410 counts) from the radar's
 slot: radar after light on the RTL510/515, before it on the RearVue `[on-air: c2]`.
 All three set the light's page 1 byte 2 bit 1, "Bike Radar Supported" (Bike
 Lights Rev 2.0 §7.4.2; byte 2 = `0x2A`: radar supported, taillight, battery
@@ -2139,6 +2140,75 @@ shift-sweep|front|events|trim` (a recorded groupset plays back through
 `--profile replay`). Tests: `radiant/tests/src/test_profile_shift.c`, whose
 `cert_` cases are the wire-level steps of the certification instructions, and
 `TestShiftingPages` / `TestShiftingLeader` in `tools/test_ant_pages.py`.
+
+### 3.21 Bike Lights, device types `0x23` and `0x24`
+
+Source: ANT+ Device Profile - Bike Lights Rev 2.0 (D00001621, deprecated, used
+"as is"), sections 5-8, cross-checked on air against three Garmin units
+(Varia RTL510 #27467, RTL515 #59429, RearVue 820 #25738) and a Garmin Edge as
+the controller: `tools/vectors/varia-light-onair.antcap` and the 2026-11-25
+c2/c3/c7 sessions (about 80 000 light frames).
+
+Two channels, both RF 57 at 4084 counts (~8.02 Hz):
+
+- `0x23`, each light's own **broadcast** channel, transmission type low nibble 5. Every light opens it; it carries the light's state, and a main light also relays its secondaries' pages on it.
+- `0x24`, the **shared** channel a main light opens for its secondaries once a controller has formed a network: shared bidirectional master, a 1-byte shared address, transmission type low nibble 6. On it **bytes 0 and 1 swap**: byte 0 is the light index (the shared address), byte 1 the page number. The codecs work on the broadcast layout; `radiant_profile_light_to_shared()` / `_from_shared()` convert.
+
+| Page | Contents |
+|---|---|
+| `0x01` | Light State. Byte 1 light index (0 unconnected, 1 main, 2-63 secondary); byte 2 bit 1 bike radar supported, bits 2-4 light type, bits 5-7 battery level; byte 3 bits 0-2 sub-light count; byte 4 the sequence number of the last page 34 received (or controller id of the last page 32/33), `0xFF` none; byte 5 beam focus %; byte 6 bit 1 high beam, bits 2-7 mode (0 off, 1-14 standard, 48-63 custom); byte 7 intensity %, `0xFD` brake, `0xFE` auto, `0xFF` invalid |
+| `0x02` | Light Capabilities: auto-intensity and beam support, mode count, battery capacity (200 mAh), secondary count, focus/intensity capability, standard-modes bit field (modes 1-14), sync brake, supported light types |
+| `0x03`, `0x04`, `0x06` | Sub-light state (two per page, A and A+1), capabilities, and custom-mode support |
+| `0x05` | Mode Description, on request: pattern (steady, random, defined), segment time (10 ms), duration, colour, twelve 2-bit segments |
+| `0x10`, `0x11` | Connected lights' manufacturer and product information, with a light index; used on the shared channel instead of common 80/81 |
+| `0x12` | Main light's channel ID (broadcast only, no light index) |
+| `0x13` | Supplementary info: battery % |
+| `0x20`-`0x23` | Commands: Disconnect, Connect, Light Settings, Channel Period Decimation |
+| `0x46` | Common page 70; byte 1 is the light index, descriptor 1 the sub-light or mode number |
+
+**What the library does.** `radiant_profile_light` has encode and decode for
+every page above. `radiant_light_adapter` publishes a light's broadcast channel
+onto the sample bus: on/off (mode != 0; bit 1 is high/low beam, not on/off),
+mode, intensity, light type, battery, connected and light index, plus an
+"available" flag. The dongle discovers `0x23` behind
+`CONFIG_ANT_DONGLE_BIKE_LIGHTS` (default n until the live gate passes, like
+the radar). It decodes only and does not command a light.
+
+**The light's own state.** A main light broadcasts its own page 1 under index 1
+**and relays each secondary's page 1** (index 2-63) on the same channel, while
+a secondary keeps broadcasting its own page 1 under its index. The adapter
+takes the lowest index heard as the light itself; a higher index is adopted
+only after the current one has been silent for 2 s, which is how a light
+joining a network moves from 0 to 1 or 2.
+
+**Liveness.** Bike Lights defines no display timeout. The adapter uses the
+radar's 2 s, keyed on **any light page** rather than on page 1. A connected
+light's own page 1 was up to 1.37 s apart with no loss at all, so a page-1
+timer would flap at this room's loss; the light pages together never left a gap
+over 1 s (p99.9 0.62 s).
+
+**Findings.**
+
+| Item | Spec | Seen on air | Handling |
+|---|---|---|---|
+| Page 1 byte 3 bits 3-7 | reserved, 0 | `0x08` (bit 3 set) on all three units | carried in `byte3_reserved`, never interpreted; a fresh struct encodes 0 |
+| Page 2 byte 4, secondary count | Table 7-8: "4 bits", range 4-63 | RearVue `0x57` (23), RTL515/510 `0x47` (7) | decoded as bits 0-5; six bits are needed for the stated range |
+| Page 1 byte 4 on the RearVue 820 | last command's sequence number | its own counter (`0x60`, `0x61`, ...) between commands; the RTL515 echoes page 34's sequence (`0x81`, `0x83`, `0x84`) | decoded as the field; a controller confirms on the destination light, as 5.4.1 says |
+| Page 33 byte 7 from the Edge | main light's transmission type | `0x76` for a `0x75` main light: the **shared** channel's | carried as `main_trans`; it is what a secondary opens its shared slave with |
+| Page 9 | pages 7-15 reserved | RearVue 820, on request | decoded as opaque, never interpreted |
+| Page 0 on `0x24` | not defined | the RearVue's first frame after opening the shared channel: address 1, all zero | decoded as opaque (its buffer before the first page) |
+| Page `0xF3` | manufacturer range | all three units, on request | decoded as opaque |
+| Defined pattern ending "off" | 7.8.6.1: not allowed (reads as a shorter pattern) | - | encoders reject an all-off pattern; a caller rotates "H, off" to "off, H" (the Beacon modes of the light master are written that way) |
+| Disconnect byte 2 | Table 7-32 "reserved, 0x00"; 7.16.2 "controller id" | - | 7.16.2 followed |
+| Power down | - | RearVue 120 s after the Edge's last frame, RTL515 30 s later | recorded for the controller |
+
+**Code.** `radiant/include/radiant/radiant_profile_light.h`,
+`radiant/src/profiles/radiant_profile_light.c`,
+`radiant/src/bridge/radiant_light_adapter.c`, `tools/ant_pages.py` `LGT_*` and
+`encode_lgt_page()`. Tests: `radiant/tests/src/test_profile_light.c`,
+`test_light_adapter.c`, and `TestLightPages` / `TestVariaGolden` in
+`tools/test_ant_pages.py`, where every frame of the light vector decodes and
+re-encodes byte for byte.
 
 ## 4. Two vocabulary types this document allocates
 
@@ -2725,8 +2795,8 @@ is the change that matters more than the depth column did.
 | `0x29` | Tracker (Asset Tracker) | Implemented, §3.15 | — |
 | `0x1F` | Muscle Oxygen | Not implemented |  |
 | `0x22` | Shifting | Implemented (codecs, leader, sim), §3.20; no bridge by owner decision | primary spec (Shifting Rev 2, May 2024, API level 1) |
-| `0x23` | Bike Lights | Not implemented | primary spec (D00001621 Rev 2.0, deprecated) |
-| `0x24` | Bike Lights, shared channel (main light to secondary lights) | Not implemented | primary spec (D00001621 Rev 2.0, deprecated): a shared master/slave channel opened between lights, not by a display |
+| `0x23` | Bike Lights | Implemented (codecs, adapter), §3.21; dongle row behind `CONFIG_ANT_DONGLE_BIKE_LIGHTS`, default n | primary spec (D00001621 Rev 2.0, deprecated) + on-air verified (three Garmin units, Edge) |
+| `0x24` | Bike Lights, shared channel (main light to secondary lights) | Codecs only (shared layout), §3.21; no shared channel yet | primary spec (D00001621 Rev 2.0, deprecated): a shared master/slave channel opened between lights, not by a display |
 | `0x28` | Bike Radar | Implemented (codecs, master, adapter), §3.18 | primary spec + on-air verified (three Garmin units) |
 | `0x30` | Tire Pressure Monitor | Not implemented | open-source only |
 | `0x73` | Dropper Seatpost | Not implemented | primary spec (D00001638 Rev 1.0, deprecated) |

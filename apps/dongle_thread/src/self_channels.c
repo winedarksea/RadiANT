@@ -217,6 +217,12 @@ static const struct self_profile self_profiles[] = {
 	 * on the same device number; only 0x28 is discovered here. */
 	{ 0x28u, 4084u, SELF_SEARCH_TICKS_25_S, "bike radar" },
 #endif
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHTS
+	/* RADIANT_PROFILE_LIGHT_PERIOD: 4084 counts, the same as the radar's (a
+	 * combined unit runs both on one device number and ttype 0x05; the two
+	 * bind as separate sources - bindings key on the device type). */
+	{ 0x23u, 4084u, SELF_SEARCH_TICKS_25_S, "bike light" },
+#endif
 };
 
 #define SELF_PROFILE_N ARRAY_SIZE(self_profiles)
