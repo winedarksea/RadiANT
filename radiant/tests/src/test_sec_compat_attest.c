@@ -205,11 +205,13 @@ static void setup_pair_unclaimed(uint8_t tx_sw, uint8_t rx_sw,
 }
 
 /*
- * The pair as every case below means it: a receiver that has heard this
- * sender's beacon, so the sender has claimed compat and a failed page is a
- * forgery (radiant_sec_compat_rx_claim()). The claim is the sender's hint at
- * ITS epoch; a receiver holding another epoch is not claimed by it, and its
- * failures are foreign until a page verifies.
+ * The pair as every case below means it: a receiver that has been following
+ * this sender, so the sender has claimed compat and a failed page is a forgery
+ * (radiant_sec_compat_rx_claim(), docs/radiant-security-compat.md 11.8). The
+ * claim is the sender's beacon hint at the epoch the RECEIVER holds - the one
+ * it was following the sender in - and it survives the receiver's later epoch
+ * changes, as a claim does. test_an_unclaimed_sender_fails_foreign... is the
+ * case without one.
  */
 static void setup_pair(uint8_t tx_sw, uint8_t rx_sw, uint32_t tx_epoch,
 		       uint32_t rx_epoch)
@@ -218,8 +220,8 @@ static void setup_pair(uint8_t tx_sw, uint8_t rx_sw, uint32_t tx_epoch,
 
 	setup_pair_unclaimed(tx_sw, rx_sw, tx_epoch, rx_epoch);
 	zassert_equal(RADIANT_SEC_OK,
-		      radiant_sec_compat_hint(TX_CH, tx_epoch, hint));
-	(void)radiant_sec_compat_rx_claim(RX_CH, hint);
+		      radiant_sec_compat_hint(TX_CH, rx_epoch, hint));
+	zassert_equal(RADIANT_SEC_OK, radiant_sec_compat_rx_claim(RX_CH, hint));
 }
 
 /* One transmitted slot, as a profile would drive it: ask whether it owes an
@@ -2052,13 +2054,15 @@ ZTEST(sec_compat_stream, test_a_new_root_drops_the_tier1_verdict_until_new_evide
 	zassert_equal(RADIANT_SEC_VERDICT_CLEAR,
 		      radiant_sec_compat_last_verdict(RX_CH));
 
-	/* Rearmed: still nothing, and the old root's next page fails. */
+	/* Rearmed: still nothing, and the old root's next page fails - as a
+	 * foreign page, since the new root dropped the sender's claim and
+	 * nothing under it has claimed it since. */
 	zassert_ok(radiant_sec_compat_set_epoch(RX_CH, 909u, T_ORIGIN, 0u,
 						TEST_PERIOD));
 	zassert_equal(RADIANT_SEC_VERDICT_UNVERIFIED,
 		      radiant_sec_compat_stream_verdict(RX_CH, rx_time(t)));
 	t = tier1_page(T_ORIGIN, 2u, 0u, air);
-	zassert_equal(RADIANT_SEC_EBADMAC, deliver(air, t));
+	zassert_equal(RADIANT_SEC_EFOREIGN, deliver(air, t));
 	zassert_equal(RADIANT_SEC_VERDICT_UNVERIFIED,
 		      radiant_sec_compat_stream_verdict(RX_CH, rx_time(t)));
 
@@ -2120,8 +2124,16 @@ ZTEST(sec_compat_stream, test_a_new_root_drops_the_tier2_verdict_until_new_evide
 	for (i = TEST_N; i < 2u * TEST_N; i++) {
 		(void)slot_at(i, true);
 	}
-	zassert_equal(1u, verdicts(RADIANT_SEC_COMPAT_SUBTYPE_TIER_II,
+	/* Foreign, not a forgery: the new root dropped the sender's claim. */
+	zassert_equal(0u, verdicts(RADIANT_SEC_COMPAT_SUBTYPE_TIER_II,
 				   RADIANT_SEC_VERDICT_UNVERIFIED));
+	{
+		struct radiant_sec_compat_stats st;
+
+		radiant_sec_compat_get_stats(RX_CH, &st);
+		zassert_equal(1u, st.foreign, "%u", st.foreign);
+		zassert_equal(0u, st.tier2_unverified, "%u", st.tier2_unverified);
+	}
 	zassert_equal(RADIANT_SEC_VERDICT_UNVERIFIED,
 		      radiant_sec_compat_stream_verdict(RX_CH, t_of(2u * TEST_N)));
 
