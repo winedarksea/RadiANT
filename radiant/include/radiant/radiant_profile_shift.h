@@ -221,7 +221,12 @@ struct radiant_profile_shift_component {
 struct radiant_profile_shift_cfg {
 	uint8_t api_level;       /* 0 or 1 */
 	bool    events;          /* page 2 supported (needs level 1) */
-	bool    functions;       /* page 3 supported (needs level 1) */
+	/* Page 3 supported (needs level 1). Without `events` too, a change of
+	 * function sets cannot be announced (no System "configuration changed"
+	 * event), so a follower only sees it when it next requests page 3 - on
+	 * connection, per Table 6. Legal (every page is optional) but rarely what
+	 * a groupset wants. */
+	bool    functions;
 	bool    trim;            /* page 4 supported (needs level 1) */
 	uint8_t n_components;    /* 1..RADIANT_PROFILE_SHIFT_MAX_COMPONENTS */
 	struct radiant_profile_shift_component comp[RADIANT_PROFILE_SHIFT_MAX_COMPONENTS];

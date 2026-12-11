@@ -1716,11 +1716,12 @@ class ShiftingLeader:
 
     components: list of dicts {"id": component id, "hw": , "mfr": ,
     "model": , "sw": , "sw_supp": , "serial": , "battery": None or
-    (fractional_voltage, coarse_voltage, status)}."""
+    (fractional_voltage, coarse_voltage, status[, operating_time])}."""
 
     def __init__(self, components, api_level: int = 1, events: bool = True,
                  functions: bool = True, trim: bool = True):
-        if api_level not in (0, 1) or not components or len(components) > 8:
+        if api_level not in (0, 1) or not components or len(components) > 8 \
+                or any(not 0 <= c["id"] <= 15 for c in components):
             raise ValueError("bad configuration")
         if api_level == 0 and (events or functions or trim):
             raise ValueError("pages 2-4 need API level 1")
@@ -1774,6 +1775,8 @@ class ShiftingLeader:
     def set_functions(self, flags) -> bool:
         if not self.functions_on:
             raise ValueError("page 3 not supported")
+        if len(flags) > 8:
+            raise ValueError("eight function sets")
         flags = list(flags) + [0] * (8 - len(flags))
         encode_shf_functions(flags)
         if flags == self.flags:
@@ -1829,10 +1832,11 @@ class ShiftingLeader:
 
     def _p82(self, i):
         c = self.components[i]
-        frac, coarse, status = c["battery"]
+        frac, coarse, status, *rest = c["battery"]
+        n = sum(1 for x in self.components if x.get("battery") is not None)
         return encode_common_82(frac, coarse, status,
-                                battery_id=len(self.components)
-                                | (c["id"] << 4))
+                                operating_time=rest[0] if rest else 0,
+                                battery_id=n | (c["id"] << 4))
 
     def _page(self, page, desc1=0):
         if page == PAGE_SHF_STATUS:

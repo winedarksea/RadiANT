@@ -1498,7 +1498,7 @@ class TestShiftingLeader(unittest.TestCase):
                 seen79.add(raw[1] >> 4)
             elif raw[0] == 0x52:
                 n82 += 1
-                self.assertEqual(raw[2], 0x43)
+                self.assertEqual(raw[2], 0x42)
         self.assertEqual(seen78, {0, 2, 4})
         self.assertEqual(seen79, {0, 2, 4})
         self.assertGreaterEqual(n82, 9)
@@ -1508,7 +1508,7 @@ class TestShiftingLeader(unittest.TestCase):
         req = lambda d1, cnt, page, cmd=1: bytes(  # noqa: E731
             [0x46, 0xFF, 0xFF, d1, 0xFF, cnt, page, cmd])
         self.assertTrue(lead.rx(req(2, 3, 0x52)))
-        self.assertEqual([lead.next()[2] for _ in range(3)], [0x23] * 3)
+        self.assertEqual([lead.next()[2] for _ in range(3)], [0x22] * 3)
         self.assertFalse(lead.rx(req(0xFF, 2, 5)))
         self.assertTrue(lead.rx(req(0, 2, 5)))
         self.assertEqual(lead.next()[0], 5)
