@@ -1465,3 +1465,39 @@ class TestShiftingSensor(unittest.TestCase):
         trims = {ap.decode_shf_trim(f)["trim_rear"]
                  for f in self._frames("trim", 15.0) if f[0] == 4}
         self.assertEqual(trims, set(range(9)))
+
+
+
+class TestBikeLightSensor(unittest.TestCase):
+    """The bike light sim runs ap.LightMaster: every frame of every scenario
+    decodes as a 0x23 page, and an Edge's Connect makes it a main light."""
+
+    def _sensor(self, scenario: str):
+        return ant_sim.BikeLightSensor(0, 0x3A17, 5,
+                                       ant_sim.Signal(0, 0, random.Random(0)),
+                                       ant_sim.Signal(0, 0, random.Random(0)),
+                                       scenario=scenario)
+
+    def test_every_scenario_emits_only_light_pages(self):
+        for scenario in ant_sim.BikeLightSensor.SCENARIOS:
+            s = self._sensor(scenario)
+            frames = [s.next_payload() for _ in range(int(90 * 8))]
+            self.assertTrue({f[0] for f in frames} <= {1, 2, 80, 81}, scenario)
+            for f in frames:
+                self.assertNotIn("raw", ap.decode(f, ap.LGT_DEVICE_TYPE))
+
+    def test_modes_and_battery_scenarios_move(self):
+        s = self._sensor("modes")
+        modes = {ap.decode_lgt_state(f)["mode"]
+                 for f in (s.next_payload() for _ in range(60 * 8)) if f[0] == 1}
+        self.assertGreaterEqual(len(modes), 5)
+        s = self._sensor("low-battery")
+        levels = {ap.decode_lgt_state(f)["battery"]
+                  for f in (s.next_payload() for _ in range(70 * 8)) if f[0] == 1}
+        self.assertEqual(levels, {2, 3, 4, 5})
+
+    def test_an_edge_connect_reaches_the_master(self):
+        s = self._sensor("taillight")
+        s.on_rx(bytes([0x21, 0x01, 0xFF, 0x04, 0x58, 0x8A, 0x64, 0x76]))
+        self.assertEqual(s.master.role, ap.LGT_MAIN)
+        self.assertEqual(ap.decode_lgt_state(s.next_payload())["light_index"], 1)

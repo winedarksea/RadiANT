@@ -2202,13 +2202,56 @@ over 1 s (p99.9 0.62 s).
 | Disconnect byte 2 | Table 7-32 "reserved, 0x00"; 7.16.2 "controller id" | - | 7.16.2 followed |
 | Power down | - | RearVue 120 s after the Edge's last frame, RTL515 30 s later | recorded for the controller |
 
+**The light side.** `radiant_light_master` is what a bike light's own
+firmware runs, in the shape of the radar master: a state machine with no I/O.
+The app calls `radiant_light_master_next()` on each `EVENT_TX` of its `0x23`
+channel and sends the page it returns. It feeds every page a controller sends
+to `radiant_light_master_rx()`, and it opens or closes the `0x24` channel when
+`radiant_light_master_action()` says so. It counts time in broadcast messages.
+
+- Unconnected: `1, 2, 80, 81` repeating, as the RearVue sends it (the Varias add a second page 1). Page 1 goes out three times after every change (7.3.2), and page 70 is answered with broadcasts (7.22.3.3: two copies when the request says 0 or "until acknowledged").
+- Connect (7.17.1). Index 1 makes the light the main light. With N secondaries it asks for a shared master on its own device number with transmission type `upper nibble | 6`. It polls each secondary with page 70, twice in a row (7.3.3.2), and relays each one's page 1 after its own `1, 2, 80, 81`. Index 2-63 makes it a secondary: it asks for a shared slave to the device and type the Connect names, and answers there under its index. A connected light never changes its index, and ignores `0xFF`. A main light refuses a Connect for more secondaries than it can poll (8).
+- Light Settings (7.18): applied to the light itself when the index is its own or 0 and the light type matches. A main light forwards a command for one secondary acknowledged, and a command for every light as two broadcasts at address 0. Page 1 carries the sequence number either way (5.4.1). An unsupported mode ignores the whole command (7.18.9). Beam "off" turns the light off.
+- Disconnect, and the controller timeout (5.2.5: two minutes, 963 messages, with no controller page, page 18 included): a main light sends Disconnect at address 0 four times (7.16.1), then closes the shared channel. A secondary leaves on a Disconnect for itself or for all, or when the app reports the shared channel lost. Page 35 (decimation) is optional and not offered.
+
+**RadiANT conventions beyond the spec.** These are documented here; there is no ADR.
+
+| Convention | What | Why |
+|---|---|---|
+| Nominal timing | Standard flash modes always run at Table 5-1's segment times: slow flash 1000 ms, fast flash 250 ms, turn signals and hazard 500 ms, self-cancelling turn signals for 4 s. Page 5 says so. | The spec gives "~" values. Lights from different makers blink in step only if they agree on the period. |
+| Beacon, mode 63 | 1 s period, 100 ms pulse, off between: page 5 `defined`, 10 ms x 10, segments `0,0,0,0,0,0,0,0,0,H`, the pulse last (7.8.6.1). | Attention without annoyance. 1 Hz is inside the aircraft anti-collision range (40-100 flashes/min) and far below the 3-30 Hz photosensitive band. A pulse is seen at about peak x duration below ~100 ms (Bloch, Blondel-Rey), so 100 ms looks about 33 % as bright as steady, against about 5 % for 10 ms. |
+| Beacon + steady, mode 62 | As 63, low between pulses. | For night, group rides, and places where a light must stay lit. |
+| Beacon level | High for tail and side lights, medium for a headlight, so oncoming traffic is not dazzled. Configurable. | |
+| Phase marker | Page `0xF8` on the shared channel, address 0, about once a second (every 8th shared message). It carries the mode and the messages since the pattern started. A secondary running that mode sets its pattern clock from it. | The spec shares a clock but no phase origin. With the marker, every RadiANT light of a network starts its pattern at the same instant: one strong flash instead of scattered blinks. Recognised by page, signature `0x52` and version 1. Other lights ignore an unknown page. |
+
+Modes 62 and 63 are plain custom modes to any controller, and page 5
+describes them exactly, so an Edge can list and select them. The maker's own
+custom modes count down from 61. Brightness figures are from the
+photometry literature. No study measured annoyance directly, which is an open
+point. Lights that do not run RadiANT (the Varias) blink in step only by
+chance.
+
+**Pattern clock.** `radiant_light_master_tick()` is called on each event of
+the reference channel: a main light's `0x24` transmissions (its `0x23` ones
+when it has no secondaries), or a secondary's own timer at the channel
+period. `radiant_light_master_level(us)` gives the output level `us` after
+the last tick. The app has no on-air transmit timestamp (`EVENT_TX` carries
+none), so the clock is the message count. This is the jitter of the event
+thread, not of the radio. Steady modes give their level, and random modes
+give high and leave the pattern to the app.
+
 **Code.** `radiant/include/radiant/radiant_profile_light.h`,
 `radiant/src/profiles/radiant_profile_light.c`,
-`radiant/src/bridge/radiant_light_adapter.c`, `tools/ant_pages.py` `LGT_*` and
-`encode_lgt_page()`. Tests: `radiant/tests/src/test_profile_light.c`,
-`test_light_adapter.c`, and `TestLightPages` / `TestVariaGolden` in
-`tools/test_ant_pages.py`, where every frame of the light vector decodes and
-re-encodes byte for byte.
+`radiant/include/radiant/radiant_light_master.h`,
+`radiant/src/profiles/radiant_light_master.c`,
+`radiant/src/bridge/radiant_light_adapter.c`, `tools/ant_pages.py` `LGT_*`,
+`LightMaster` and `encode_lgt_page()`, and `tools/ant_sim.py --profile
+bike-light` (the broadcast channel only). Tests:
+`radiant/tests/src/test_profile_light.c`, `test_light_master.c`,
+`test_light_adapter.c`, and `TestLightPages` / `TestVariaGolden` /
+`TestLightMaster` in `tools/test_ant_pages.py`, where every frame of the light
+vector decodes and re-encodes byte for byte. The C and Python light masters
+share their test cases.
 
 ## 4. Two vocabulary types this document allocates
 

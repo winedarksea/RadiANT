@@ -1528,6 +1528,83 @@ def replay_frames(records, period_s: float, fill_gaps: bool) -> list[bytes]:
         frames.append(cur.payload)
     return frames
 
+class BikeLightSensor(Sensor):
+    """ANT+ Bike Lights (0x23) light: the broadcast channel of a bike light.
+
+    Page selection and command handling are ap.LightMaster (the mirror of
+    radiant_light_master.c): 1, 2, 80, 81 repeating, page 1 three times after
+    each change, page 70 answers, Connect / Light Settings / Disconnect from a
+    controller (an Edge) through on_rx(), the 2-minute controller timeout.
+    It runs the broadcast channel only: a Connect that makes it a main light
+    with secondaries, or a secondary, is accepted and reported, but the 0x24
+    shared channel is not opened by this tool. A recorded light plays back
+    through --replay.
+
+    Scenarios (--light-scenario):
+      taillight    steady, slow and fast flash, Beacon pair; starts steady
+      headlight    steady levels and flashes; Beacon pulses at medium
+      modes        a taillight that changes its own mode every 10 s
+      low-battery  a taillight whose battery runs good, ok, low, critical
+                   over 80 s
+    """
+
+    device_type = ap.LGT_DEVICE_TYPE
+    period = ap.LGT_PERIOD
+    label = "bike light"
+    SCENARIOS = ("taillight", "headlight", "modes", "low-battery")
+
+    def __init__(self, *args, scenario: str = "taillight", **kwargs):
+        super().__init__(*args, **kwargs)
+        if scenario not in self.SCENARIOS:
+            raise ValueError(f"unknown bike light scenario {scenario!r}")
+        self.scenario = scenario
+        head = scenario == "headlight"
+        std = sum(1 << m for m in ((1, 2, 3, 4, 5, 6, 7) if head else (1, 6, 7)))
+        self.master = ap.LightMaster(
+            0 if head else 2, std, beacon_modes=True, beam=head,
+            intensity_capable=True, battery=2, initial_mode=1,
+            hw_revision=HW_REVISION, manufacturer_id=MANUFACTURER_ID,
+            model_number=MODEL_NUMBER, sw_main=SW_REVISION,
+            serial_number=0xFFFFFFFF if self.serial_number is None
+            else self.serial_number,
+            device_number=self.device_number, trans_type=self.trans_type)
+        self.cycle = [m for m in range(1, 64) if self.master.mode_supported(m)]
+        self.label = f"bike light ({scenario})"
+        self.step = -1
+        self.seen = None
+
+    def advance(self) -> None:
+        if self.scenario == "modes":
+            step = int(self.t // 10)
+            if step != self.step:
+                self.step = step
+                mode = self.cycle[step % len(self.cycle)]
+                self.master.rx(ap.encode_lgt_settings(
+                    0, 0, (0x40 + step) & 0xFF, mode=mode, beam=ap.LGT_BEAM_LOW))
+        elif self.scenario == "low-battery":
+            step = min(int(self.t // 20), 3)
+            self.master.set_battery((2, 3, 4, 5)[step])
+
+    def on_rx(self, payload: bytes) -> None:
+        if self.master.rx(payload):
+            print(f"  bike light: controller sent {payload.hex()}")
+        a = self.master.action()
+        if a is not None:
+            print(f"  bike light: network asks to {a[0]} (device {a[1]}, "
+                  f"tt {a[2]:#04x}); the shared channel is not opened by "
+                  "this tool")
+        state = (self.master.role, self.master.index, self.master.mode)
+        if state != self.seen:
+            self.seen = state
+            print(f"  bike light: {state[0]}, index {state[1]}, mode {state[2]}")
+
+    def next_payload(self) -> bytes:
+        self.t += self.period_s
+        self.messages += 1
+        self.advance()
+        return self.master.next()
+
+
 
 SENSORS = {
     "power": StandardPowerSensor,
@@ -1547,6 +1624,7 @@ SENSORS = {
     "sdm": StrideSensor,
     "radar": RadarSensor,
     "shifting": ShiftingSensor,
+    "bike-light": BikeLightSensor,
 }
 
 # Which profiles --attest can be applied to. Device type 0x79 is absent
@@ -1832,6 +1910,10 @@ def main() -> int:
                         choices=RadarSensor.SCENARIOS,
                         help="traffic script for --profile radar (see "
                              "RadarSensor; default: car)")
+    parser.add_argument("--light-scenario", default="taillight",
+                        choices=BikeLightSensor.SCENARIOS,
+                        help="light for --profile bike-light (see "
+                             "BikeLightSensor; default: taillight)")
     parser.add_argument("--shift-scenario", default="shift-sweep",
                         choices=ShiftingSensor.SCENARIOS,
                         help="ride script for --profile shifting (see "
@@ -1974,6 +2056,8 @@ def main() -> int:
                 kwargs = dict(scenario=args.radar_scenario)
             elif name == "shifting":
                 kwargs = dict(scenario=args.shift_scenario)
+            elif name == "bike-light":
+                kwargs = dict(scenario=args.light_scenario)
             sensor = SENSORS[name](
                 args.channel + index, base_device_number + index,
                 args.trans_type,
