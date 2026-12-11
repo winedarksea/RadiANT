@@ -120,6 +120,12 @@ HWS_SPEED_COEF = 5.6         # ml O2/kg/min per (m/s)^2/m
 HWS_BLEND_FROM_MM_S = 1600   # HWS alone up to here ...
 HWS_BLEND_TO_MM_S = 1900     # ... LCDA's level term alone from here
 HEIGHT_MIN_MM, HEIGHT_MAX_MM = 1000, 2500
+# Ages above this are treated as unknown: Mifflin's -5 A term would take the
+# resting rate towards zero.
+AGE_MAX_Y = 120
+# Mifflin is floored at this fraction of the default resting rate, so an
+# extreme profile cannot report a resting rate near zero.
+REST_FLOOR_FRACTION = 0.5
 
 # ── Grids ───────────────────────────────────────────────────────────────────
 # Walking level term: 0..3.0 m/s in 0.05 m/s. Above 3 m/s nobody walks; a
@@ -181,9 +187,10 @@ def estimate_mw(speed_mm_s, grade_centi, gait, mass_kg, height_mm=0, age_y=0, se
     """
     if not HEIGHT_MIN_MM <= height_mm <= HEIGHT_MAX_MM:
         height_mm = 0
-    complete = height_mm > 0 and age_y > 0 and sex in (1, 2)
+    complete = height_mm > 0 and 0 < age_y <= AGE_MAX_Y and sex in (1, 2)
     if complete:
-        resting = mifflin_w(mass_kg, height_mm / 10.0, age_y, sex == 1)
+        resting = max(mifflin_w(mass_kg, height_mm / 10.0, age_y, sex == 1),
+                      mass_kg * STAND_W_KG / STAND_PER_REST * REST_FLOOR_FRACTION)
         standing = resting * STAND_PER_REST
     else:
         resting = mass_kg * STAND_W_KG / STAND_PER_REST
@@ -274,6 +281,10 @@ def render_tables() -> str:
            "/* Heights outside this span are treated as unknown, mm. */",
            "#define TE_HEIGHT_MIN_MM %d" % HEIGHT_MIN_MM,
            "#define TE_HEIGHT_MAX_MM %d" % HEIGHT_MAX_MM,
+           "/* Ages above this are treated as unknown, years. */",
+           "#define TE_AGE_MAX_Y %d" % AGE_MAX_Y,
+           "/* Mifflin's floor, per mille of the default resting rate. */",
+           "#define TE_REST_FLOOR_X1000 %d" % round(REST_FLOOR_FRACTION * 1000),
            "/* RE3 level (Looney 2025 Eq. 1): 4.43 + 1.51 S + 0.37 S^2, mW/kg. */",
            "#define TE_RE3_C0 4430",
            "#define TE_RE3_C1 1510",
