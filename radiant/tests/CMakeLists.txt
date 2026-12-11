@@ -236,6 +236,8 @@ target_sources(app PRIVATE
   # for a while: the RD phase added the decoder, the adapter in src/bridge and
   # the test, and the adapter's own CMake entry below, but never this line.
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_rd.c"
+  # The session-leader state machines (strap, HR-RD display, pod display).
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_rd_session.c"
   # The Matter plan's packages A and B: the two page codecs that give the
   # derived booleans a source. radiant_profile_fec.c is Fitness Equipment (0x11), the
   # indoor-trainer path, whose page 16 carries an explicit equipment STATE -

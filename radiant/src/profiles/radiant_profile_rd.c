@@ -426,6 +426,31 @@ uint8_t radiant_profile_rd_rf_index_enum(uint8_t rf_freq)
 
 /* ── The master ─────────────────────────────────────────────────────────── */
 
+/* The pages this master serves on request: 80, 81, 82 when it has a
+ * battery in its schedule, 88 when it has a location. -ENOTSUP otherwise. */
+static int rd_encode_requested(const struct radiant_profile_rd *rd, uint8_t page,
+			       uint8_t *body)
+{
+	switch (page) {
+	case RADIANT_PROFILE_COMMON_PAGE_80:
+		return radiant_profile_common_80(&rd->cfg.id, body);
+	case RADIANT_PROFILE_COMMON_PAGE_81:
+		return radiant_profile_common_81(&rd->cfg.id, body);
+	case RADIANT_PROFILE_COMMON_PAGE_82:
+		if (rd->cfg.common_82_every == 0u) {
+			return -ENOTSUP;
+		}
+		return radiant_profile_common_82(&rd->cfg.battery, body);
+	case RADIANT_PROFILE_COMMON_PAGE_88:
+		if (!rd->cfg.have_location) {
+			return -ENOTSUP;
+		}
+		return radiant_profile_common_88(rd->cfg.location, body);
+	default:
+		return -ENOTSUP;
+	}
+}
+
 static int rd_data_page(uint8_t page, uint8_t counter, uint8_t *body,
 			void *user)
 {
@@ -439,12 +464,24 @@ static int rd_data_page(uint8_t page, uint8_t counter, uint8_t *body,
 		return -EINVAL;
 	}
 
+	/* A page 70 request takes this data slot. */
+	if (rd->on_request_left != 0u) {
+		int rc = rd_encode_requested(rd, rd->on_request_page, body);
+
+		rd->on_request_left--;
+		if (rc == 0) {
+			return 0;
+		}
+		/* Unreachable unless cfg changed under a pending request; fall
+		 * back to the rotation rather than send nothing. */
+	}
+
 	if (page == RADIANT_PROFILE_RD_PAGE_B) {
 		return radiant_profile_rd_encode_b(&rd->m, rd->session_leader, body);
 	}
-	/* The bidirectional-support bit: this pod can take a session leader
-	 * and be told the display's speed. An HR-RD strap reports 0. */
-	return radiant_profile_rd_encode_a(&rd->m, !rd->cfg.hr_rd, body);
+	/* The bidirectional-support bit (MD_RD_002) comes from cfg, and init
+	 * clears it on an HR-RD strap. */
+	return radiant_profile_rd_encode_a(&rd->m, rd->cfg.bidirectional, body);
 }
 
 static int rd_common_80(uint8_t *body, void *user)
@@ -485,8 +522,22 @@ int radiant_profile_rd_init(struct radiant_profile_rd *rd, const struct radiant_
 		return -EINVAL;
 	}
 
+	/* 4.4.1.1: the leader timeout "shall be greater than 5 seconds". */
+	if (cfg->leader_timeout_ms != 0u &&
+	    cfg->leader_timeout_ms <= RADIANT_PROFILE_RD_LEADER_TIMEOUT_MIN_MS) {
+		return -EINVAL;
+	}
+
 	memset(rd, 0, sizeof(*rd));
 	rd->cfg = *cfg;
+	if (rd->cfg.leader_timeout_ms == 0u) {
+		rd->cfg.leader_timeout_ms = RADIANT_PROFILE_RD_LEADER_TIMEOUT_DEFAULT_MS;
+	}
+	/* Table 6-8: the bidirectional flag "is only used for Running
+	 * Dynamics, not HR-Running Dynamics". */
+	if (rd->cfg.hr_rd) {
+		rd->cfg.bidirectional = false;
+	}
 	rd->rotation[0] = RADIANT_PROFILE_RD_PAGE_A;
 	rd->rotation[1] = RADIANT_PROFILE_RD_PAGE_B;
 	rd->session_leader = cfg->hr_rd ? RADIANT_PROFILE_RD_LEADER_HR_RD
@@ -526,7 +577,8 @@ void radiant_profile_rd_add_steps(struct radiant_profile_rd *rd, uint8_t steps)
 	}
 }
 
-int radiant_profile_rd_claim_leader(struct radiant_profile_rd *rd, uint16_t leader_id)
+int radiant_profile_rd_claim_leader(struct radiant_profile_rd *rd, uint16_t leader_id,
+				    uint32_t now_ms)
 {
 	if (rd == NULL || leader_id == RADIANT_PROFILE_RD_LEADER_NONE) {
 		return -EINVAL;
@@ -542,10 +594,12 @@ int radiant_profile_rd_claim_leader(struct radiant_profile_rd *rd, uint16_t lead
 		return -EBUSY;
 	}
 	rd->session_leader = leader_id;
+	rd->leader_seen_ms = now_ms;
 	return 0;
 }
 
-int radiant_profile_rd_apply_speed(struct radiant_profile_rd *rd, const uint8_t *body)
+int radiant_profile_rd_apply_speed(struct radiant_profile_rd *rd, const uint8_t *body,
+				   uint32_t now_ms)
 {
 	uint16_t speed;
 	int      rc;
@@ -559,7 +613,65 @@ int radiant_profile_rd_apply_speed(struct radiant_profile_rd *rd, const uint8_t 
 	}
 	rd->leader_speed_256 = speed;
 	rd->have_leader_speed = (speed != RADIANT_PROFILE_RD_SPEED_INVALID);
+	/* Only the leader transmits on the back channel (4.4), so a page 0x10
+	 * is the leader being heard, whatever speed it carries. */
+	if (!rd->cfg.hr_rd && rd->session_leader != RADIANT_PROFILE_RD_LEADER_NONE) {
+		rd->leader_seen_ms = now_ms;
+	}
 	return 0;
+}
+
+bool radiant_profile_rd_tick(struct radiant_profile_rd *rd, uint32_t now_ms)
+{
+	if (rd == NULL || rd->cfg.hr_rd ||
+	    rd->session_leader == RADIANT_PROFILE_RD_LEADER_NONE) {
+		return false;
+	}
+	/* Unsigned difference: correct across a wrap of the millisecond
+	 * clock, for any silence shorter than 49 days. */
+	if ((uint32_t)(now_ms - rd->leader_seen_ms) < rd->cfg.leader_timeout_ms) {
+		return false;
+	}
+	rd->session_leader = RADIANT_PROFILE_RD_LEADER_NONE;
+	rd->leader_speed_256 = RADIANT_PROFILE_RD_SPEED_INVALID;
+	rd->have_leader_speed = false;
+	return true;
+}
+
+int radiant_profile_rd_request(struct radiant_profile_rd *rd, uint8_t page, uint8_t count)
+{
+	uint8_t scratch[8];
+	int     rc;
+
+	if (rd == NULL) {
+		return -EINVAL;
+	}
+	/* Built once now only to learn whether the page is servable; the copy
+	 * that goes out is built in its slot, from the state of that moment. */
+	rc = rd_encode_requested(rd, page, scratch);
+	if (rc != 0) {
+		return rc;
+	}
+	rd->on_request_page = page;
+	rd->on_request_left = (count == 0u) ? 1u : count;
+	return 0;
+}
+
+int radiant_profile_rd_handle_request(struct radiant_profile_rd *rd, const uint8_t *body)
+{
+	struct radiant_profile_common_70 req;
+	int rc;
+
+	if (rd == NULL) {
+		return -EINVAL;
+	}
+	rc = radiant_profile_common_decode_70(body, &req);
+	if (rc != 0) {
+		return rc;
+	}
+	return radiant_profile_rd_request(rd, req.page,
+					  req.until_ack ? RADIANT_PROFILE_RD_REQUEST_UNTIL_ACK_COPIES
+							: req.count);
 }
 
 enum radiant_profile_slot_kind radiant_profile_rd_next(struct radiant_profile_rd *rd, uint8_t *body)

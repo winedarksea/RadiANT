@@ -139,10 +139,11 @@ int radiant_profile_hr_encode_previous_beat(const struct radiant_profile_hr *hr,
 	if (hr == NULL) {
 		return -EINVAL;
 	}
-	/* Byte [1] is manufacturer-specific, 0xFF when unused; bytes [2..3]
-	 * are the PREVIOUS heartbeat event time, giving an R-R interval
-	 * against bytes [4..5] from one packet. */
-	body3[0] = RADIANT_PROFILE_COMMON_INVALID_U8;
+	/* Byte [1] is manufacturer-specific, 0xFF when unused - or an HR-RD
+	 * strap's RD frequency enum (radiant_profile_hr_set_page4_byte1());
+	 * bytes [2..3] are the PREVIOUS heartbeat event time, giving an R-R
+	 * interval against bytes [4..5] from one packet. */
+	body3[0] = hr->page4_byte1;
 	body3[1] = (uint8_t)(hr->previous_event_time & 0xFFu);
 	body3[2] = (uint8_t)((hr->previous_event_time >> 8) & 0xFFu);
 	return hr_page(hr, RADIANT_PROFILE_HR_PAGE_PREVIOUS_BEAT, body3, toggle, out);
@@ -171,6 +172,29 @@ static bool hr_toggle_cb(void *user)
  * this profile's rotation is not round-robin - page 0x04 goes out every data
  * slot except one in 64, which takes the next background page instead.
  */
+/* The pages this master serves on request, WITHOUT the toggle. */
+static int hr_encode_requested(const struct radiant_profile_hr *hr, uint8_t page,
+			       uint8_t *body)
+{
+	switch (page) {
+	case RADIANT_PROFILE_COMMON_PAGE_80:
+		return radiant_profile_common_80(&hr->cfg.id, body);
+	case RADIANT_PROFILE_COMMON_PAGE_81:
+		return radiant_profile_common_81(&hr->cfg.id, body);
+	case RADIANT_PROFILE_COMMON_PAGE_82:
+		if (hr->cfg.common_82_every != 0u) {
+			return radiant_profile_common_82(&hr->cfg.battery, body);
+		}
+		break;
+	default:
+		break;
+	}
+	if (hr->cfg.request_page == NULL) {
+		return -ENOTSUP;
+	}
+	return hr->cfg.request_page(page, body, hr->cfg.request_user);
+}
+
 static int hr_data_page(uint8_t page, uint8_t counter, uint8_t *body,
 			void *user)
 {
@@ -188,6 +212,22 @@ static int hr_data_page(uint8_t page, uint8_t counter, uint8_t *body,
 	}
 
 	toggle = radiant_profile_hr_toggle(hr);
+
+	/* A page 70 request takes the slot BEFORE the data-page count moves,
+	 * so the one-in-64 background page is delayed, not lost. */
+	if (hr->on_request_left != 0u) {
+		int rc = hr_encode_requested(hr, hr->on_request_page, body);
+
+		hr->on_request_left--;
+		if (rc == 0) {
+			if (toggle) {
+				body[0] |= RADIANT_PROFILE_HR_PAGE_TOGGLE;
+			}
+			return 0;
+		}
+		/* The builder changed its mind: send the rotation's page. */
+	}
+
 	hr->data_pages++;
 
 	if ((hr->data_pages % RADIANT_PROFILE_HR_BACKGROUND_INTERVAL) != 0u) {
@@ -270,6 +310,7 @@ int radiant_profile_hr_init(struct radiant_profile_hr *hr, const struct radiant_
 
 	memset(hr, 0, sizeof(*hr));
 	hr->cfg = *cfg;
+	hr->page4_byte1 = RADIANT_PROFILE_COMMON_INVALID_U8;
 	hr->rotation[0] = RADIANT_PROFILE_HR_PAGE_PREVIOUS_BEAT;
 
 	memset(&sched_cfg, 0, sizeof(sched_cfg));
@@ -372,4 +413,45 @@ void radiant_profile_hr_set_battery(struct radiant_profile_hr *hr,
 		return;
 	}
 	hr->cfg.battery = *b;
+}
+
+void radiant_profile_hr_set_page4_byte1(struct radiant_profile_hr *hr, uint8_t v)
+{
+	if (hr != NULL) {
+		hr->page4_byte1 = v;
+	}
+}
+
+int radiant_profile_hr_request(struct radiant_profile_hr *hr, uint8_t page, uint8_t count)
+{
+	uint8_t scratch[8];
+	int     rc;
+
+	if (hr == NULL) {
+		return -EINVAL;
+	}
+	rc = hr_encode_requested(hr, page, scratch);
+	if (rc != 0) {
+		return rc;
+	}
+	hr->on_request_page = page;
+	hr->on_request_left = (count == 0u) ? 1u : count;
+	return 0;
+}
+
+int radiant_profile_hr_handle_request(struct radiant_profile_hr *hr, const uint8_t *body)
+{
+	struct radiant_profile_common_70 req;
+	int rc;
+
+	if (hr == NULL) {
+		return -EINVAL;
+	}
+	rc = radiant_profile_common_decode_70(body, &req);
+	if (rc != 0) {
+		return rc;
+	}
+	return radiant_profile_hr_request(hr, req.page,
+					  req.until_ack ? RADIANT_PROFILE_HR_REQUEST_UNTIL_ACK_COPIES
+							: req.count);
 }

@@ -174,11 +174,11 @@ ZTEST(radiant_naming, test_the_series_a_real_sensor_carries_all_get_their_own_na
 	static const struct field env[] = {
 		{ RADIANT_FIELD_TEMPERATURE, 0x00u }, { RADIANT_FIELD_EVENT_COUNT, 0x01u },
 	};
-	/* radiant_rd_adapter.c. Not linked into the dongle image, but compiled
-	 * and tested - and its id 0 is vertical oscillation rather than a
+	/* radiant_rd_adapter.c. Its id 0 is vertical oscillation rather than a
 	 * headline reading, which is why it has an explicit row. */
 	static const struct field rd[] = {
-		{ RADIANT_FIELD_LENGTH, 0x00u },     { RADIANT_FIELD_PERCENTAGE, 0x02u },
+		{ RADIANT_FIELD_LENGTH, 0x00u },     { RADIANT_FIELD_CADENCE, 0x01u },
+		{ RADIANT_FIELD_PERCENTAGE, 0x02u }, { RADIANT_FIELD_TIME_INTERVAL, 0x03u },
 		{ RADIANT_FIELD_EVENT_COUNT, 0x04u }, { RADIANT_FIELD_PERCENTAGE, 0x05u },
 		{ RADIANT_FIELD_PERCENTAGE, 0x06u },  { RADIANT_FIELD_LENGTH, 0x07u },
 	};

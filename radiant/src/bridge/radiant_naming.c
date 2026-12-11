@@ -78,9 +78,7 @@ static const struct base_row base_names[] = {
 	{ 0x78u, "Heart Rate" },
 	{ 0x0Bu, "Power" },
 	{ 0x19u, "Environment" },
-	/* Not linked in the production dongle image (see apps/dongle_thread's
-	 * CMakeLists.txt on radiant_rd_adapter.c) but compiled and tested, so
-	 * the name is here rather than appearing as "Sensor" the day it is. */
+	/* radiant_rd_adapter.c: running dynamics pods and HR-RD straps. */
 	{ 0x1Eu, "Running" },
 	{ 0x28u, "Radar" },
 	{ 0x7Cu, "Stride" },
@@ -198,11 +196,11 @@ static const struct suffix_row suffix_names[] = {
 	{ RADIANT_FIELD_TEMPERATURE, 0x27u, "Temp Min" },
 	{ RADIANT_FIELD_TEMPERATURE, 0x28u, "Temp Max" },
 
-	/* radiant_rd_adapter.c. Not linked into the production dongle image
-	 * (see apps/dongle_thread/CMakeLists.txt) but compiled and tested, so
-	 * its rows are here for the same reason "Running" is in base_names[]. */
+	/* radiant_rd_adapter.c, all eight metrics. */
 	{ RADIANT_FIELD_LENGTH, 0x00u, "Vert Osc" },
+	{ RADIANT_FIELD_CADENCE, 0x01u, "Cadence" },
 	{ RADIANT_FIELD_PERCENTAGE, 0x02u, "Stance" },
+	{ RADIANT_FIELD_TIME_INTERVAL, 0x03u, "Contact" },
 	{ RADIANT_FIELD_EVENT_COUNT, 0x04u, "Steps" },
 	{ RADIANT_FIELD_PERCENTAGE, 0x05u, "Balance" },
 	{ RADIANT_FIELD_PERCENTAGE, 0x06u, "Vert Ratio" },

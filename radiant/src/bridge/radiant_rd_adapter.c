@@ -67,8 +67,19 @@ static uint32_t decode_a(struct radiant_rd_adapter *a, uint32_t source,
 		n++;
 	}
 
-	/* Cadence and ground contact time are decoded into a->m above but
-	 * deliberately not posted - see the header. */
+	/* Cadence: 1/32 strides/min is exactly 3125 * 10^-5 per minute. */
+	if (a->m.cadence_32 != RADIANT_PROFILE_RD_INVALID_CADENCE) {
+		post(source, RADIANT_RD_FIELD_CADENCE, RADIANT_FIELD_CADENCE, 0u, -5,
+		     (int64_t)a->m.cadence_32 * RD_THIRTYSECOND_SCALE, t_us);
+		n++;
+	}
+
+	/* Ground contact time: whole milliseconds, an instantaneous span. */
+	if (a->m.gct_ms != RADIANT_PROFILE_RD_INVALID_GCT) {
+		post(source, RADIANT_RD_FIELD_GCT, RADIANT_FIELD_TIME_INTERVAL, 0u, -3,
+		     (int64_t)a->m.gct_ms, t_us);
+		n++;
+	}
 
 	if (!a->have_prev_steps) {
 		a->have_prev_steps = true;
