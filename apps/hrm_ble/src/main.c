@@ -322,7 +322,11 @@ static void node_tick_fn(struct k_work *w)
 
 	/* Asleep with the channel closed, nothing is left for a tick to do:
 	 * the next run is a contact regain's node_kick(). */
-	if (hrm_standby_ticking(&sb)) {
+	if (hrm_standby_ticking(&sb)
+#if defined(CONFIG_HRM_RUNNING_DYNAMICS)
+	    || !hrm_rd_channel_closed()
+#endif
+	    ) {
 		k_work_schedule(&node_tick, K_MSEC(NODE_TICK_MS));
 	}
 }
