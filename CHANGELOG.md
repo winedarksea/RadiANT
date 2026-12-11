@@ -26,6 +26,10 @@ reads.
 
 ### Added
 
+- ANT+ Shifting (device type `0x22`, Rev 2, API level 1): page codecs for
+  pages 1-5 and common pages 78/79, a leader on `radiant_profile_sched`, the
+  Python mirror and a simulator profile (`--profile shifting`). No bridge
+  (`docs/device-profiles.md` 3.20).
 - ANT+ Running Dynamics (`0x1E`), send and receive. `apps/hrm_ble` with
   `rd.conf` is an HR-RD strap. Its second channel opens when a display asks
   for it with page `0x4A`, and closes on the profile's 30 s / 10 s ping
