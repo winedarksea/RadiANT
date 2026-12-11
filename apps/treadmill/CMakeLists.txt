@@ -80,6 +80,9 @@ target_sources(app PRIVATE
   src/main.c
   src/treadmill_source.c
   src/treadmill_state.c
+  # The calorie estimate (models and papers in the file). Kernel-free;
+  # tests/energy and tests/pages compile it.
+  src/treadmill_energy.c
   src/treadmill_session.c
   # Every path that can move the machine, behind the one motion rule, and
   # the capability derivation. Kernel-free; tests/pages compiles both.

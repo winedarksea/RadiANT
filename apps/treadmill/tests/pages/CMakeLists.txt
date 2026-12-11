@@ -38,6 +38,7 @@ project(treadmill_pages_test)
 target_sources(app PRIVATE
   src/main.c
   ../../src/treadmill_state.c
+  ../../src/treadmill_energy.c
   # The session state machine and the motion rule - kernel-free like the
   # state module, so every transition and every gate condition is a case.
   src/session.c

@@ -54,6 +54,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "treadmill_energy.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -109,7 +111,7 @@ struct treadmill_state {
 	uint32_t vertical_carry;      /* units of 1/10000 mm - the denominator
 				       * of `mm x centi_percent`, not a length */
 	/* The REMAINDER of the energy divide, in the numerator's own units
-	 * (1/1.2e9 of a milli-kcal). Carried rather than dropped for the same
+	 * (mW x ms = microjoules; 4 184 000 of them make a milli-kcal). Carried rather than dropped for the same
 	 * reason distance_carry_um is: a tick's worth of rounding is nothing
 	 * and an hour's worth of it is a visible error. */
 	uint32_t energy_carry;
@@ -128,10 +130,30 @@ struct treadmill_state {
 	uint8_t state; /* TREADMILL_STATE_* */
 	bool    lap_toggle;
 
-	/* The user's mass, from FE-C page 55 if a controller ever sends one.
-	 * 0.01 kg, and 0 means "not supplied" - the calorie estimate then uses
-	 * TREADMILL_DEFAULT_MASS_10G and says so. */
-	uint16_t user_mass_10g;
+	/* ── The calorie estimate's inputs (treadmill_energy.h) ──────────── */
+
+	/* What is known about the user: mass from FE-C page 55 or the source,
+	 * height/age/sex from the source only. 0 in a field is "not known"; an
+	 * unknown mass uses TREADMILL_DEFAULT_MASS_10G. The LATEST NON-ZERO
+	 * write of each field wins, whoever wrote it. Not part of the reported
+	 * state. */
+	struct treadmill_energy_profile profile;
+	/* The estimator's gait hysteresis, and the source's gait override
+	 * (TREADMILL_GAIT_AUTO for none). energy_gait is the gait the last tick
+	 * evaluated, for tests and logs. */
+	struct treadmill_energy_ctx energy_ctx;
+	uint8_t gait_hint;
+	uint8_t energy_gait;
+	/* true: report net (gross - resting) instead of gross. From
+	 * CONFIG_TREADMILL_ENERGY_NET via treadmill_state_set_energy_config(). */
+	bool energy_net;
+	/* A rate the SOURCE computed (a console MCU's own figure), mW, used as
+	 * it stands instead of the estimate while fresh: ext_rate_age_ms counts
+	 * tick time since the last report and the figure lapses past
+	 * TREADMILL_EXT_RATE_STALE_MS. No clock: the tick is the clock. */
+	uint32_t ext_rate_mw;
+	uint32_t ext_rate_age_ms;
+	bool ext_rate_valid;
 
 	/* ── The machine's commandable range ─────────────────────────────── */
 
@@ -145,10 +167,9 @@ struct treadmill_state {
 	uint32_t max_speed_mm_s;
 };
 
-/* 75.00 kg. A number has to be picked for the calorie estimate and an
- * unsupplied mass is the common case; picking one and naming it is better than
- * reporting no calories at all, and page 18 is optional anyway. */
-#define TREADMILL_DEFAULT_MASS_10G 7500u
+/* How long a source-reported energy rate stands without a fresh report. Three
+ * seconds: a console reporting once a second can miss two. */
+#define TREADMILL_EXT_RATE_STALE_MS 3000u
 
 void treadmill_state_init(struct treadmill_state *s);
 
@@ -257,9 +278,30 @@ void treadmill_state_set_derived_state(struct treadmill_state *s, uint8_t fe_sta
  * FINISHED, which is what a899c1c toggled on. */
 void treadmill_state_lap(struct treadmill_state *s);
 
-/* FE-C page 55's user weight, 0.01 kg. */
+/* FE-C page 55's user weight, 0.01 kg. 0 leaves the current mass. */
 void treadmill_state_set_user_mass(struct treadmill_state *s,
 				   uint16_t mass_10g);
+
+/* The source's user profile. Each NON-ZERO field replaces the stored one;
+ * a zero field leaves it (zero is "this writer does not know"). Page 55 and
+ * the source can both set the mass: the later non-zero write wins. */
+void treadmill_state_set_profile(struct treadmill_state *s,
+				 const struct treadmill_energy_profile *p);
+
+/* The source's gait override; TREADMILL_GAIT_AUTO hands the choice back to
+ * the speed thresholds. Anything else is ignored. */
+void treadmill_state_set_gait_hint(struct treadmill_state *s, uint8_t gait);
+
+/* A metabolic rate the source computed itself, mW. Published as it stands
+ * (neither the estimate nor the gross/net choice applies) until it is
+ * TREADMILL_EXT_RATE_STALE_MS of tick time old. */
+void treadmill_state_set_external_rate(struct treadmill_state *s, uint32_t mw);
+
+/* The estimate's build-time choices: the walk-run thresholds (0 = default)
+ * and gross or net. Once, at boot; treadmill_state_init() sets the defaults
+ * (2100 / 1900 mm/s, gross). */
+void treadmill_state_set_energy_config(struct treadmill_state *s, uint32_t run_above_mm_s,
+				       uint32_t walk_below_mm_s, bool net);
 
 /* ---------------------------------------------------------------------------
  * The conversions. ONE function per direction, each unit-tested.

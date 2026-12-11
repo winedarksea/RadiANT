@@ -373,6 +373,10 @@ jobs:
       # transfer. The model and race-server tests consume them in host-tests.
       - run: python tools/gen_weight_vectors.py --check
 
+      # The treadmill calorie estimate's integer tables and the ztest's
+      # float-reference vectors, both from tools/gen_treadmill_energy.py.
+      - run: python tools/gen_treadmill_energy.py --check
+
       # The provenance trust fixtures and the published development registry
       # entry: deterministic development keys and RFC 6979 signatures, so a
       # hand edit to either fails here.

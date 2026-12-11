@@ -397,6 +397,14 @@ struct radiant_ble_ftms_machine {
 	/* Encode the data record (Treadmill Data, Indoor Bike Data) for one
 	 * notification of at most `cap` bytes. Length or negative errno. */
 	int (*encode_data)(uint8_t *buf, size_t cap, void *ctx);
+	/* OR, for a record that may exceed one notification: encode part
+	 * `part` (0, 1, ...) of an FTMS §4.19 split for `cap` bytes, returning
+	 * its length, 0 after the last part, or a negative errno. The core
+	 * sends the parts back to back, in order, to each client at its own
+	 * MTU, and stops at the first 0, error or failed notify. Part 0 is
+	 * where a machine snapshots its values: every part of one record must
+	 * come from the same snapshot. When set, encode_data is not used. */
+	int (*encode_data_part)(uint8_t *buf, size_t cap, unsigned int part, void *ctx);
 	/* The machine's session now. System workqueue. */
 	void (*session)(struct radiant_ble_ftms_session *out, void *ctx);
 	/* The session epoch now. CALLED FROM THE BT RX THREAD at receipt of

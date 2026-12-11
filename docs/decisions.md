@@ -1480,3 +1480,50 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   measurements). Specification:
   [radiant-provenance-spec.md](radiant-provenance-spec.md) §12.1.3 (suites),
   §12.1.13 and §12.3.16 (large-object carriage).
+
+## ADR 0031 — The treadmill calorie estimate: current models, unchanged ANT+ wire
+
+- **Status:** Accepted (owner decisions 2026-12-11: gross by default with a
+  net choice, BLE through the FTMS §4.19 split, the full personal profile
+  through the source seam).
+- **Context:** `apps/treadmill` estimated energy with the ACSM equation. On
+  the RE3 paper's data ACSM's level-running error is 15.6 % RMSD against
+  9.2 % for RE3; it cannot model downhill, and it treats walking and running
+  as one line.
+- **Decision:**
+  - **Models** (`apps/treadmill/src/treadmill_energy.c`; citations, page
+    and equation numbers in `tools/gen_treadmill_energy.py`). Walking: LCDA
+    graded walking (Looney et al. 2019). Walking with a known height: the
+    Height-Weight-Speed model (Weyand et al. 2013) on the flat plus LCDA's
+    grade term, which is zero at 0 %; HWS's quadratic is blended into LCDA's
+    level term between 1.6 and 1.9 m/s (the top of its data), because alone
+    it would put a ~36 % step at the walk-run switch. Running: RE3 graded running (Looney,
+    Hoogkamer & Kram 2025, Eq. 4 with the erratum's "+ 43"). Resting:
+    Mifflin-St Jeor when height, age and sex are known. Gait is chosen by
+    speed with hysteresis (2100 / 1900 mm/s), or by the source.
+  - **Standing vs resting.** LCDA's 1.44 W/kg constant is a standing rate,
+    and RE3's paper treats it the same way. Ludlow & Weyand 2017 put the
+    walking literature's standing rates at 1.4x supine rest, so a known
+    resting rate R replaces 1.44 W/kg x mass with 1.4 x R, and the default
+    resting rate is 1.44 / 1.4 = 1.03 W/kg. Net is gross minus resting.
+  - **Small-MCU form.** Integer only, no kernel. The exponential grade terms
+    are generated 1-D tables (~0.5 KB). All three models separate into a
+    level term plus speed x a grade function. A console MCU can take the
+    file as it is, or report its own figure
+    (`treadmill_source_report_energy_rate()`), which is published instead.
+  - **The ANT+ wire does not change.** Page 18 already carries a rate and a
+    total; FE-C slot 4's rotation is untouched. METs stay unreported. BLE
+    gains Expended Energy, split across two notifications at the default
+    MTU; the split is in the treadmill layer, and the FTMS core gained only
+    an optional per-part encode callback.
+- **Known limits.** Weyand et al. 2021 (J Appl Physiol 131:1272, n = 7,
+  overground with terrain factors) found LCDA over-predicting free walking
+  by 20 % and their own Minimum Mechanics equation by 4 %. That study is
+  small and was run by the Minimum Mechanics authors, and LCDA was fitted
+  to treadmill data, which is this product's case; it was not adopted. A
+  cadence-based walking equation (Moore et al. 2021, MSSE 53:165) is not needed, because a
+  treadmill knows its speed.
+- **Evidence:** `tools/test_gen_treadmill_energy.py` (paper check values:
+  RE3's vertical-km example, LCDA's 1.39 m/s optimum, RE3's downhill
+  minimum, Mifflin textbook cases; table error < 1 %),
+  `apps/treadmill/tests/energy`.

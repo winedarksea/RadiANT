@@ -78,7 +78,11 @@ void treadmill_state_init(struct treadmill_state *s)
 	 * "unoccupied", so starting anywhere else would publish a treadmill in
 	 * use at power-up. */
 	s->state = TREADMILL_STATE_READY;
-	s->user_mass_10g = 0u; /* not supplied; see TREADMILL_DEFAULT_MASS_10G */
+	/* profile zeroed by the memset: nothing known; see
+	 * TREADMILL_DEFAULT_MASS_10G. Gross, default walk-run thresholds. */
+	treadmill_energy_init(&s->energy_ctx, 0u, 0u);
+	s->gait_hint = TREADMILL_GAIT_AUTO;
+	s->energy_gait = TREADMILL_GAIT_WALK;
 	/* The wire's range until the app says what the machine can do. */
 	s->min_incline_centi_pct = INCLINE_MIN_CENTI_PCT;
 	s->max_incline_centi_pct = INCLINE_MAX_CENTI_PCT;
@@ -258,8 +262,54 @@ void treadmill_state_lap(struct treadmill_state *s)
 
 void treadmill_state_set_user_mass(struct treadmill_state *s, uint16_t mass_10g)
 {
+	if (s != NULL && mass_10g != 0u) {
+		s->profile.mass_10g = mass_10g;
+	}
+}
+
+void treadmill_state_set_profile(struct treadmill_state *s,
+				 const struct treadmill_energy_profile *p)
+{
+	if (s == NULL || p == NULL) {
+		return;
+	}
+	if (p->mass_10g != 0u) {
+		s->profile.mass_10g = p->mass_10g;
+	}
+	if (p->height_mm != 0u) {
+		s->profile.height_mm = p->height_mm;
+	}
+	if (p->age_y != 0u) {
+		s->profile.age_y = p->age_y;
+	}
+	if (p->sex != TREADMILL_SEX_UNKNOWN) {
+		s->profile.sex = p->sex;
+	}
+}
+
+void treadmill_state_set_gait_hint(struct treadmill_state *s, uint8_t gait)
+{
+	if (s != NULL && (gait == TREADMILL_GAIT_AUTO || gait == TREADMILL_GAIT_WALK ||
+			  gait == TREADMILL_GAIT_RUN)) {
+		s->gait_hint = gait;
+	}
+}
+
+void treadmill_state_set_external_rate(struct treadmill_state *s, uint32_t mw)
+{
 	if (s != NULL) {
-		s->user_mass_10g = mass_10g;
+		s->ext_rate_mw = mw;
+		s->ext_rate_age_ms = 0u;
+		s->ext_rate_valid = true;
+	}
+}
+
+void treadmill_state_set_energy_config(struct treadmill_state *s, uint32_t run_above_mm_s,
+				       uint32_t walk_below_mm_s, bool net)
+{
+	if (s != NULL) {
+		treadmill_energy_init(&s->energy_ctx, run_above_mm_s, walk_below_mm_s);
+		s->energy_net = net;
 	}
 }
 
@@ -326,70 +376,60 @@ void treadmill_state_tick(struct treadmill_state *s, uint32_t dt_ms)
 
 	/*
 	 * Energy, and it is an ESTIMATE that this file does not pretend
-	 * otherwise about. The ACSM walking/running equation in the form every
-	 * treadmill console uses:
+	 * otherwise about: treadmill_energy.c holds the models (LCDA walking,
+	 * HWS with a known height, RE3 running, Mifflin-St Jeor rest) and their
+	 * papers. The result feeds FE-C page 18, SDM page 3 and FTMS Expended
+	 * Energy, all optional; no control decision anywhere depends on it.
 	 *
-	 *   VO2 (ml/kg/min) = 0.2 * v + 0.9 * v * grade + 3.5,  v in m/min
-	 *   kcal/min        = VO2 * mass_kg / 200
-	 *
-	 * Rearranged into integers with the units this struct carries. The
-	 * result feeds FE-C page 18, which is OPTIONAL, and nothing else - no
-	 * control decision anywhere depends on it, which is the only reason a
-	 * population-average equation is acceptable at all.
+	 * A rate the source computed itself wins while it is fresh - the
+	 * console-MCU path - and is published as it stands.
 	 */
 	{
-		uint32_t mass_10g = (s->user_mass_10g != 0u)
-					    ? s->user_mass_10g
-					    : TREADMILL_DEFAULT_MASS_10G;
-		/* v in metres per minute, from mm/s: * 60 / 1000. Kept in
-		 * milli-m/min to preserve the fraction. */
-		uint64_t v_mmm = (uint64_t)s->belt_speed_mm_s * 60u;
-		/* 0.2 * v + 3.5, in milli-ml/kg/min. */
-		int64_t vo2_mmlkgmin = (int64_t)((v_mmm * 2u) / 10u) + 3500;
-		/* 0.9 * v * grade, where grade is a FRACTION - so the 0.01 %
-		 * unit divides by 10000, not by 100. Getting that wrong makes
-		 * a 1 % incline burn as much as a 100 % one. */
-		vo2_mmlkgmin += ((int64_t)v_mmm * 9 *
-				 (int64_t)s->incline_centi_pct) /
-				(10 * 10000);
-		if (vo2_mmlkgmin < 0) {
-			vo2_mmlkgmin = 0; /* a steep enough descent is not
-					   * negative work, it is just cheap */
+		uint32_t mw;
+
+		if (s->ext_rate_valid) {
+			s->ext_rate_age_ms = (s->ext_rate_age_ms > UINT32_MAX - dt_ms)
+						     ? UINT32_MAX
+						     : s->ext_rate_age_ms + dt_ms;
+			if (s->ext_rate_age_ms > TREADMILL_EXT_RATE_STALE_MS) {
+				s->ext_rate_valid = false;
+			}
+		}
+
+		if (s->ext_rate_valid) {
+			mw = s->ext_rate_mw;
+		} else {
+			struct treadmill_energy_in in = {
+				.speed_mm_s = s->belt_speed_mm_s,
+				.grade_centi_pct = s->incline_centi_pct,
+				.gait_hint = s->gait_hint,
+			};
+			struct treadmill_energy_out out;
+
+			treadmill_energy_eval(&s->energy_ctx, &s->profile, &in, &out);
+			s->energy_gait = out.gait;
+			mw = s->energy_net ? out.gross_mw - out.resting_mw : out.gross_mw;
 		}
 
 		{
 			/*
-			 * kcal/min = VO2 (ml/kg/min) * mass_kg / 200, then
-			 * scaled by dt. Every scale factor folded into one
-			 * divisor, derived rather than tuned:
-			 *
-			 *   vo2_mmlkgmin  is 1e-3 ml/kg/min
-			 *   mass_10g      is 1e-2 kg
-			 *   / 200         ml -> kcal
-			 *   * dt_ms/60000 per-minute -> per-tick
-			 *   * 1000        kcal -> milli-kcal
-			 *
-			 *   1e-3 * 1e-2 / 200 / 60000 * 1000 = 1 / 1.2e9
-			 *
-			 * One divide, done last, so nothing is rounded twice.
-			 * The product peaks around 5e12 for an implausible
-			 * runner and a 1 s tick - four orders inside uint64.
+			 * mW x ms = microjoules, and a milli-kcal is 4.184 J =
+			 * 4 184 000 uJ: one divide, done last, so nothing is
+			 * rounded twice. The product is at most 2^32 mW x
+			 * 2^32 ms = 2^64 only for absurd inputs; a 20 kW
+			 * figure on a 1 s tick is 2e10, nine orders inside.
 			 */
-			uint64_t num = (uint64_t)vo2_mmlkgmin *
-				       (uint64_t)mass_10g * (uint64_t)dt_ms;
+			uint64_t num = (uint64_t)mw * (uint64_t)dt_ms;
 
-			/* The RATE, from the same product without dt: mkcal
-			 * per tick x 36000 / dt_ms = vo2 * mass * 36000 / 1.2e9
-			 * = vo2 * mass * 3 / 1e5, in 0.1 kcal/h. Set here, on
-			 * the tick, so a publish between ticks cannot read a
-			 * zero delta (FE-C page 18 used to flicker to 0). */
-			s->burn_rate_deci = (uint32_t)(((uint64_t)vo2_mmlkgmin *
-							(uint64_t)mass_10g * 3u) /
-						       100000u);
+			/* The RATE in 0.1 kcal/h: mW x 3600 s/h / 4184 J/kcal
+			 * / 1000 mW/W x 10 = mW x 36 / 4184. Set here, on the
+			 * tick, so a publish between ticks cannot read a zero
+			 * delta (FE-C page 18 used to flicker to 0). */
+			s->burn_rate_deci = (uint32_t)(((uint64_t)mw * 36u) / 4184u);
 
 			num += s->energy_carry;
-			s->energy_mkcal += num / 1200000000ull;
-			s->energy_carry = (uint32_t)(num % 1200000000ull);
+			s->energy_mkcal += num / 4184000ull;
+			s->energy_carry = (uint32_t)(num % 4184000ull);
 		}
 	}
 }

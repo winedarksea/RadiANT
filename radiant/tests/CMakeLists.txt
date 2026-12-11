@@ -159,8 +159,11 @@ if(CONFIG_RADIANT_SEC_PROVENANCE)
       # (ruling R151).
       set(RADIANT_TESTS_APPS_TREADMILL "${CMAKE_CURRENT_SOURCE_DIR}/../../apps/treadmill/src")
       if(EXISTS "${RADIANT_TESTS_APPS_TREADMILL}/treadmill_prov.c")
+        # treadmill_energy.c is the state module's calorie estimate, which
+        # its tick calls (also kernel-free).
         target_sources(app PRIVATE "${RADIANT_TESTS_APPS_TREADMILL}/treadmill_prov.c"
-                                   "${RADIANT_TESTS_APPS_TREADMILL}/treadmill_state.c")
+                                   "${RADIANT_TESTS_APPS_TREADMILL}/treadmill_state.c"
+                                   "${RADIANT_TESTS_APPS_TREADMILL}/treadmill_energy.c")
         target_include_directories(app PRIVATE "${RADIANT_TESTS_APPS_TREADMILL}")
         target_compile_definitions(app PRIVATE RADIANT_TESTS_HAVE_TREADMILL_PROV=1)
       endif()

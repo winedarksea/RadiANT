@@ -23,6 +23,7 @@
 #include <zephyr/ztest.h>
 
 #include <radiant/radiant_ble_ftms.h>
+#include <radiant/radiant_ble_ftms_data.h>
 #include <radiant/radiant_ctrl_arbiter.h>
 #include <radiant/radiant_profile_fec_inbox.h>
 #include <radiant/radiant_profile_fec_tx.h>
@@ -714,6 +715,13 @@ ZTEST(treadmill_cmd, test_capabilities_follow_the_source)
 	cfg.heart_rate = true;
 	treadmill_caps_derive(&src, &cfg, &c);
 	zassert_not_equal(c.ftms_features & RADIANT_BLE_FTMS_FMF_HEART_RATE, 0u, NULL);
+
+	/* Expended Energy follows the one calorie switch. */
+	zassert_equal(c.ftms_features & RADIANT_BLE_FTMS_FMF_EXPENDED_ENERGY, 0u, NULL);
+	cfg.energy = true;
+	treadmill_caps_derive(&src, &cfg, &c);
+	zassert_not_equal(c.ftms_features & RADIANT_BLE_FTMS_FMF_EXPENDED_ENERGY, 0u, NULL);
+	zassert_true(c.energy, NULL);
 }
 
 ZTEST(treadmill_cmd, test_undeclared_capabilities_are_not_supported)
@@ -740,14 +748,14 @@ ZTEST(treadmill_cmd, test_reset_zeroes_the_ftms_view_and_not_ant)
 	for (int i = 0; i < 600; i++) {
 		treadmill_state_tick(&st, 100u); /* a minute */
 	}
-	len = treadmill_ftms_data_encode(&st, &b, false, rec, sizeof(rec));
+	len = treadmill_ftms_data_encode(&st, &b, false, false, rec, sizeof(rec));
 	zassert_equal(len, 17, NULL);
 	zassert_equal(rec[4] | (rec[5] << 8) | (rec[6] << 16), 180, "180 m before Reset");
 	zassert_equal(rec[15] | (rec[16] << 8), 60, "60 s before Reset");
 
 	/* FTMS Reset. */
 	treadmill_ftms_baseline_capture(&b, &st);
-	(void)treadmill_ftms_data_encode(&st, &b, false, rec, sizeof(rec));
+	(void)treadmill_ftms_data_encode(&st, &b, false, false, rec, sizeof(rec));
 	zassert_equal(rec[4] | rec[5] | rec[6], 0, "distance zeroed");
 	zassert_equal(rec[11] | rec[12], 0, "elevation zeroed");
 	zassert_equal(rec[15] | rec[16], 0, "elapsed time zeroed");
@@ -757,13 +765,13 @@ ZTEST(treadmill_cmd, test_reset_zeroes_the_ftms_view_and_not_ant)
 	for (int i = 0; i < 100; i++) {
 		treadmill_state_tick(&st, 100u);
 	}
-	(void)treadmill_ftms_data_encode(&st, &b, false, rec, sizeof(rec));
+	(void)treadmill_ftms_data_encode(&st, &b, false, false, rec, sizeof(rec));
 	zassert_equal(rec[4], 30, "30 m since Reset");
 	zassert_equal(rec[15], 10, "10 s since Reset");
 
 	/* The session restarted underneath: re-base to zero, no wrap. */
 	treadmill_state_init(&st);
-	(void)treadmill_ftms_data_encode(&st, &b, false, rec, sizeof(rec));
+	(void)treadmill_ftms_data_encode(&st, &b, false, false, rec, sizeof(rec));
 	zassert_equal(rec[4] | rec[5] | rec[6], 0, NULL);
 	zassert_equal(rec[15] | rec[16], 0, NULL);
 	zassert_equal(b.distance_mm, 0u, NULL);
@@ -775,13 +783,149 @@ ZTEST(treadmill_cmd, test_heart_rate_field_follows_the_capability)
 	uint8_t rec[TREADMILL_FTMS_DATA_MAX];
 
 	treadmill_state_set_heart_rate(&st, 150u, true);
-	zassert_equal(treadmill_ftms_data_encode(&st, &b, true, rec, sizeof(rec)), 18, NULL);
+	zassert_equal(treadmill_ftms_data_encode(&st, &b, true, false, rec, sizeof(rec)), 18, NULL);
 	zassert_not_equal(rec[1] & 0x01, 0, "flag bit 8");
 	zassert_equal(rec[15], 150, NULL);
-	zassert_equal(treadmill_ftms_data_encode(&st, &b, false, rec, sizeof(rec)), 17, NULL);
+	zassert_equal(treadmill_ftms_data_encode(&st, &b, false, false, rec, sizeof(rec)), 17, NULL);
 	zassert_equal(rec[1] & 0x01, 0, NULL);
 	zassert_equal(rec[0] & 0x01, 0, "bit 0 clear: speed present");
-	zassert_equal(treadmill_ftms_data_encode(&st, &b, true, rec, 17), -ENOMEM, NULL);
+	zassert_equal(treadmill_ftms_data_encode(&st, &b, true, false, rec, 17), -ENOMEM, NULL);
+}
+
+/* ── FTMS 4.19: the split record ────────────────────────────────────────── */
+
+/* Every field of the full record, by flag bit, with its length - to check the
+ * parts put each field in exactly one part, byte for byte. */
+static const uint8_t td_len[13] = { 2, 2, 3, 4, 4, 2, 2, 5, 1, 1, 2, 2, 4 };
+
+/* Reassemble parts into the field bytes of an unsplit record and compare. */
+static void check_split(const struct radiant_ble_ftms_treadmill_data *d, size_t cap,
+			unsigned int want_parts)
+{
+	uint8_t whole[TREADMILL_FTMS_DATA_MAX];
+	uint8_t field_at[13][8];
+	uint16_t seen = 0u;
+	unsigned int parts = 0u;
+	int wlen = radiant_ble_ftms_treadmill_data_encode(d, whole, sizeof(whole));
+
+	zassert_true(wlen > 0, NULL);
+	/* The unsplit record's fields, by bit. */
+	{
+		size_t off = 2u;
+
+		for (unsigned int bit = 0u; bit <= 12u; bit++) {
+			bool present = (bit == 0u) ? ((d->flags & 1u) == 0u)
+						   : ((d->flags & (1u << bit)) != 0u);
+			if (present) {
+				memcpy(field_at[bit], &whole[off], td_len[bit]);
+				off += td_len[bit];
+			}
+		}
+	}
+	for (unsigned int part = 0u;; part++) {
+		uint8_t buf[64];
+		int len = treadmill_ftms_data_part(d, part, buf, cap);
+		uint16_t flags;
+		size_t off = 2u;
+
+		zassert_true(len >= 0, "part %u: %d", part, len);
+		if (len == 0) {
+			break;
+		}
+		zassert_true((size_t)len <= cap, "part %u is %d > %u", part, len,
+			     (unsigned int)cap);
+		parts++;
+		flags = (uint16_t)(buf[0] | (buf[1] << 8));
+		for (unsigned int bit = 0u; bit <= 12u; bit++) {
+			bool present = (bit == 0u) ? ((flags & 1u) == 0u)
+						   : ((flags & (1u << bit)) != 0u);
+			if (!present) {
+				continue;
+			}
+			zassert_equal(seen & (1u << bit), 0u, "bit %u in two parts", bit);
+			seen |= (uint16_t)(1u << bit);
+			zassert_mem_equal(&buf[off], field_at[bit], td_len[bit], "bit %u bytes",
+					  bit);
+			off += td_len[bit];
+		}
+		zassert_equal(off, (size_t)len, NULL);
+		/* More Data on all but the last; the last carries the speed. */
+		if (treadmill_ftms_data_part(d, part + 1u, buf, cap) > 0) {
+			zassert_not_equal(flags & RADIANT_BLE_FTMS_TD_MORE_DATA, 0u,
+					  "part %u is not the last: More Data set", part);
+		} else {
+			zassert_equal(flags & RADIANT_BLE_FTMS_TD_MORE_DATA, 0u,
+				      "the last part: More Data clear, speed present");
+		}
+	}
+	zassert_equal(parts, want_parts, "%u parts", parts);
+	zassert_equal(seen, (uint16_t)((d->flags & ~1u) | 1u), "every field once");
+}
+
+ZTEST(treadmill_cmd, test_split_record_reassembles)
+{
+	struct treadmill_ftms_baseline b = { 0 };
+	struct radiant_ble_ftms_treadmill_data d;
+
+	treadmill_state_set_speed(&st, 3000u);
+	treadmill_state_set_incline(&st, 250);
+	treadmill_state_set_heart_rate(&st, 140u, true);
+	for (int i = 0; i < 600; i++) {
+		treadmill_state_tick(&st, 100u);
+	}
+
+	/* Without energy the record fits a default MTU: one notification. */
+	treadmill_ftms_data_fill(&st, &b, true, false, &d);
+	check_split(&d, 20u, 1u);
+
+	/* With energy and HR, 23 bytes: two parts at the default MTU, one at
+	 * a larger MTU. */
+	treadmill_ftms_data_fill(&st, &b, true, true, &d);
+	zassert_equal(radiant_ble_ftms_treadmill_data_len(d.flags), 23, NULL);
+	check_split(&d, 20u, 2u);
+	check_split(&d, 23u, 1u);
+	check_split(&d, 244u, 1u);
+	check_split(&d, TREADMILL_FTMS_PART_MIN_CAP, 4u);
+
+	/* Energy values: a minute at RE3's 3 m/s, 2.5 % rate. */
+	zassert_true(d.total_energy_kcal >= 12u && d.total_energy_kcal <= 18u, "%u kcal",
+		     d.total_energy_kcal);
+	zassert_equal(d.energy_per_hour_kcal, st.burn_rate_deci / 10u, NULL);
+	zassert_equal(d.energy_per_minute_kcal, st.burn_rate_deci / 600u, NULL);
+
+	/* Too small to hold a part. */
+	{
+		uint8_t buf[8];
+
+		zassert_equal(treadmill_ftms_data_part(&d, 0u, buf, 8u), -ENOMEM, NULL);
+	}
+}
+
+ZTEST(treadmill_cmd, test_reset_zeroes_ftms_energy_and_not_ant)
+{
+	struct treadmill_ftms_baseline b = { 0 };
+	struct radiant_ble_ftms_treadmill_data d;
+	uint64_t ant_mkcal;
+
+	treadmill_state_set_speed(&st, 3000u);
+	for (int i = 0; i < 600; i++) {
+		treadmill_state_tick(&st, 100u);
+	}
+	treadmill_ftms_data_fill(&st, &b, false, true, &d);
+	zassert_true(d.total_energy_kcal > 0u, NULL);
+
+	treadmill_ftms_baseline_capture(&b, &st); /* FTMS Reset */
+	ant_mkcal = st.energy_mkcal;
+	treadmill_ftms_data_fill(&st, &b, false, true, &d);
+	zassert_equal(d.total_energy_kcal, 0u, "energy zeroed by Reset");
+	zassert_true(d.energy_per_hour_kcal > 0u, "the rate is not an accumulator");
+	zassert_equal(st.energy_mkcal, ant_mkcal, "page 18's total did not move");
+
+	/* The session restarted underneath: re-base to zero, no wrap. */
+	treadmill_state_init(&st);
+	treadmill_ftms_data_fill(&st, &b, false, true, &d);
+	zassert_equal(d.total_energy_kcal, 0u, NULL);
+	zassert_equal(b.energy_mkcal, 0u, NULL);
 }
 
 /* ── The lap event (P7) ─────────────────────────────────────────────────── */

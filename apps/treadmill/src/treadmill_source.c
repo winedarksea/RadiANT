@@ -59,6 +59,17 @@ static atomic_t reported_state = ATOMIC_INIT(TREADMILL_STATE_READY);
 static atomic_t stride_count;
 static uint16_t producer_strides;
 
+/* The calorie inputs. The profile is two words, so it is published under a
+ * sequence count (odd while the single producer writes): a reader that sees
+ * the count move retries rather than pairing one report's mass with another's
+ * age. The rate is one word plus a report count. */
+static atomic_t reported_profile_mh;   /* mass_10g | height_mm << 16 */
+static atomic_t reported_profile_as;   /* age_y | sex << 8 */
+static atomic_t profile_seq;
+static atomic_t reported_energy_mw;
+static atomic_t energy_seq;
+static atomic_t reported_gait = ATOMIC_INIT(TREADMILL_GAIT_AUTO);
+
 static void report_work_fn(struct k_work *w);
 static K_WORK_DEFINE(report_work, report_work_fn);
 
@@ -276,6 +287,30 @@ void treadmill_source_report_state(uint8_t fe_state)
 	k_work_submit(&report_work);
 }
 
+void treadmill_source_report_user_profile(uint16_t mass_10g, uint16_t height_mm,
+					  uint8_t age_y, uint8_t sex)
+{
+	(void)atomic_inc(&profile_seq); /* odd: writing */
+	atomic_set(&reported_profile_mh,
+		   (atomic_val_t)((uint32_t)mass_10g | ((uint32_t)height_mm << 16)));
+	atomic_set(&reported_profile_as, (atomic_val_t)((uint32_t)age_y | ((uint32_t)sex << 8)));
+	(void)atomic_inc(&profile_seq); /* even: done */
+	k_work_submit(&report_work);
+}
+
+void treadmill_source_report_gait(uint8_t gait)
+{
+	atomic_set(&reported_gait, (atomic_val_t)gait);
+	k_work_submit(&report_work);
+}
+
+void treadmill_source_report_energy_rate(uint32_t mw)
+{
+	atomic_set(&reported_energy_mw, (atomic_val_t)mw);
+	(void)atomic_inc(&energy_seq);
+	k_work_submit(&report_work);
+}
+
 void treadmill_source_report_stride(void)
 {
 	producer_strides++;
@@ -440,4 +475,40 @@ uint32_t treadmill_source_last_cadence_16(void)
 uint8_t treadmill_source_last_state(void)
 {
 	return (uint8_t)atomic_get(&reported_state);
+}
+
+bool treadmill_source_last_user_profile(struct treadmill_energy_profile *out, uint32_t *count)
+{
+	/* NO RETRY LOOP. The producer may be a thread below the workqueue's
+	 * priority, and spinning here while it sits half-way through a write
+	 * would never let it finish. A torn read is refused instead; the
+	 * producer's own k_work_submit() after its write delivers again. */
+	uint32_t seq = (uint32_t)atomic_get(&profile_seq);
+	uint32_t mh = (uint32_t)atomic_get(&reported_profile_mh);
+	uint32_t as = (uint32_t)atomic_get(&reported_profile_as);
+
+	if ((seq & 1u) != 0u || seq != (uint32_t)atomic_get(&profile_seq)) {
+		return false;
+	}
+	out->mass_10g = (uint16_t)(mh & 0xFFFFu);
+	out->height_mm = (uint16_t)(mh >> 16);
+	out->age_y = (uint8_t)(as & 0xFFu);
+	out->sex = (uint8_t)((as >> 8) & 0xFFu);
+	*count = seq / 2u;
+	return true;
+}
+
+uint32_t treadmill_source_last_energy_rate(uint32_t *mw)
+{
+	/* Count after value: the producer stores the value first, so a count
+	 * seen here never runs ahead of its value. */
+	uint32_t seq = (uint32_t)atomic_get(&energy_seq);
+
+	*mw = (uint32_t)atomic_get(&reported_energy_mw);
+	return seq;
+}
+
+uint8_t treadmill_source_last_gait(void)
+{
+	return (uint8_t)atomic_get(&reported_gait);
 }

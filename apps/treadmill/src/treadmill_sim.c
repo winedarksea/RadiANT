@@ -315,6 +315,16 @@ static int sim_start(const struct treadmill_source *src)
 	/* The seam requires the key's state once at start. */
 	(void)treadmill_source_report_event(sim.key_in ? TREADMILL_EVT_SAFETY_KEY_IN
 						       : TREADMILL_EVT_SAFETY_KEY_OUT);
+	/* The calorie inputs. This machine knows no user and cannot tell the
+	 * gait or compute its own rate, so by default it reports none of the
+	 * three and the node estimates from speed, grade and page 55's mass.
+	 * The demo profile exercises the height and resting-rate paths. */
+#if defined(CONFIG_TREADMILL_SIM_USER_PROFILE)
+	treadmill_source_report_user_profile(CONFIG_TREADMILL_SIM_USER_MASS_10G,
+					     CONFIG_TREADMILL_SIM_USER_HEIGHT_MM,
+					     CONFIG_TREADMILL_SIM_USER_AGE_Y,
+					     CONFIG_TREADMILL_SIM_USER_SEX);
+#endif
 	k_work_schedule(&sim_tick, K_MSEC(SIM_TICK_MS));
 	LOG_INF("simulated treadmill: a 150 s workout on repeat, 0 to 3.0 m/s; "
 		"remote control %s", sim.remote_enabled ? "enabled" : "disabled");

@@ -163,18 +163,70 @@ config TREADMILL_ANT_SDM
 	  symbol is what a bench operator turns off to find out.
 
 config TREADMILL_FEC_METABOLIC
-	bool "emit FE-C page 18 (METs, calories)"
+	bool "report the calorie estimate (FE-C page 18, BLE FTMS Expended Energy)"
 	help
-	  Optional in the profile and off by default here. The number behind
-	  it is an ACSM population-average estimate computed in
-	  src/treadmill_state.c from belt speed, grade and a user mass that a
-	  controller may never have sent - see that file for the equation and
-	  its assumptions. Nothing anywhere depends on it, which is the only
-	  reason a population average is acceptable at all.
+	  The one switch for every calorie output: FE-C page 18 (calorie
+	  total and burn rate), SDM page 3 and its page 22 calories bit (with
+	  TREADMILL_ANT_SDM) and, with BLE, FTMS Treadmill Data's Expended
+	  Energy field and the matching Fitness Machine Feature bit. Optional
+	  in every profile and off by default here.
+
+	  The number is an ESTIMATE from belt speed, grade and what is known
+	  about the user, in src/treadmill_energy.c (papers and equations
+	  there and in tools/gen_treadmill_energy.py):
+	    - walking: the LCDA graded walking equation (Looney et al. 2019);
+	      with the user's height, the Height-Weight-Speed model (Weyand
+	      et al. 2013) on the flat plus LCDA's grade term;
+	    - running: the RE3 graded running equation (Looney, Hoogkamer &
+	      Kram 2025);
+	    - resting rate: Mifflin-St Jeor when height, age and sex are
+	      known, a population figure otherwise.
+	  Mass comes from FE-C page 55 or the source, 75 kg if neither says.
+	  Even the best of these miss an individual by roughly 5-12 %. A
+	  console that computes its own figure reports it through
+	  treadmill_source_report_energy_rate() and that is published instead.
 
 	  METs are deliberately NOT reported even when this is on: a METs
 	  field reads as a physiological statement about the person on the
 	  belt in a way a calorie counter on a console does not.
+
+choice TREADMILL_ENERGY_BASIS
+	prompt "calorie estimate: gross or net"
+	default TREADMILL_ENERGY_GROSS
+	help
+	  What every calorie output counts. Applies to the estimate only; a
+	  source-reported rate is published as the source means it.
+
+config TREADMILL_ENERGY_GROSS
+	bool "gross - everything burned, resting included"
+	help
+	  What treadmill consoles and most apps show, and what FTMS and FE-C
+	  receivers generally assume.
+
+config TREADMILL_ENERGY_NET
+	bool "net - above the resting rate"
+	help
+	  Gross minus the resting rate (Mifflin-St Jeor with a full profile,
+	  a population figure otherwise): the energy the exercise added. A
+	  stopped belt still counts standing above resting, a little.
+
+endchoice
+
+config TREADMILL_ENERGY_RUN_ABOVE_MM_S
+	int "calorie estimate: switch to the running model at (mm/s)"
+	range 1000 4000
+	default 2100
+	help
+	  With TREADMILL_ENERGY_WALK_BELOW_MM_S, a hysteresis band around the
+	  ~2.0 m/s where people change from walking to running, so a belt
+	  hovering near it does not flip models every tick. The walking model's
+	  data stop at 1.96 m/s. A source that knows the gait overrides both
+	  with treadmill_source_report_gait().
+
+config TREADMILL_ENERGY_WALK_BELOW_MM_S
+	int "calorie estimate: back to the walking model below (mm/s)"
+	range 1000 4000
+	default 1900
 
 # ── The source seam ─────────────────────────────────────────────────────────
 #
@@ -224,6 +276,40 @@ config TREADMILL_SOURCE_CUSTOM
 	  "unoccupied", which is the safe direction to be wrong in.
 
 endchoice
+
+config TREADMILL_SIM_USER_PROFILE
+	bool "simulator: report a demo user profile"
+	depends on TREADMILL_SOURCE_SIMULATED
+	help
+	  The simulator reports no user profile by default, like most real
+	  consoles. With this on it reports the profile below once at boot
+	  through treadmill_source_report_user_profile(), so the Height-Weight-
+	  Speed and Mifflin-St Jeor paths of the calorie estimate run on a
+	  bench. A FE-C page 55 mass sent later still replaces its mass.
+
+if TREADMILL_SIM_USER_PROFILE
+
+config TREADMILL_SIM_USER_MASS_10G
+	int "simulator: user mass (0.01 kg, 0 = unknown)"
+	range 0 65534
+	default 7000
+
+config TREADMILL_SIM_USER_HEIGHT_MM
+	int "simulator: user height (mm, 0 = unknown)"
+	range 0 2500
+	default 1750
+
+config TREADMILL_SIM_USER_AGE_Y
+	int "simulator: user age (years, 0 = unknown)"
+	range 0 120
+	default 35
+
+config TREADMILL_SIM_USER_SEX
+	int "simulator: user sex (0 unknown, 1 male, 2 female)"
+	range 0 2
+	default 0
+
+endif
 
 config TREADMILL_SIM_REMOTE_ENABLED
 	bool "simulator: remote control enabled at boot"

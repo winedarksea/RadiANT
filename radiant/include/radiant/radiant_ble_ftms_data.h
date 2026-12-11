@@ -41,8 +41,10 @@
  * payload of a default 23-byte ATT_MTU; FTMS 1.0 then splits it across
  * notifications with More Data. The encoder does not split: it returns
  * -ENOMEM when `cap` cannot hold what the flags select, and a caller whose
- * record may be long sends the parts itself. Both reference machines'
- * records fit 20 bytes.
+ * record may be long sends the parts itself (radiant_ble_ftms_machine's
+ * encode_data_part). The smart trainer's record fits 20 bytes; the
+ * treadmill's does not once it carries Expended Energy, and
+ * apps/treadmill/src/treadmill_ftms_data.c splits it.
  *
  * Kernel-free (radiant_ble_ftms_data.c): compiled into an image with
  * CONFIG_RADIANT_BLE_FTMS and, unmodified, by radiant/tests/ftms,
