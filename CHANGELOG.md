@@ -26,6 +26,12 @@ reads.
 
 ### Added
 
+- ANT+ Bike Lights (device types `0x23`/`0x24`, Rev 2.0): page codecs for
+  pages 1-6, 16-19 and the commands 32-35, the shared-channel layout, the
+  Python mirror, and a bridge adapter publishing on/off, mode, intensity,
+  type, battery and connection. The dongle row is behind
+  `CONFIG_ANT_DONGLE_BIKE_LIGHTS` (default n); decode only
+  (`docs/device-profiles.md` 3.21).
 - ANT+ Shifting (device type `0x22`, Rev 2, API level 1): page codecs for
   pages 1-5 and common pages 78/79, a leader on `radiant_profile_sched`, the
   Python mirror and a simulator profile (`--profile shifting`). No bridge

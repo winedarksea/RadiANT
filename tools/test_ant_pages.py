@@ -1654,6 +1654,222 @@ class TestVariaGolden(unittest.TestCase):
         self.assertTrue(b)
         self.assertTrue(all(p[2] == 0x01 for p in b))
 
+    LIGHT = _os.path.join(_os.path.dirname(__file__), "vectors",
+                          "varia-light-onair.antcap")
+
+    def test_every_light_frame_decodes_and_reencodes(self):
+        recs = ap.read_capture_records(self.LIGHT)
+        self.assertEqual(len(recs), 97)
+        n = 0
+        for r in recs:
+            with self.subTest(frame=r.payload.hex()):
+                d = ap.decode(r.payload, r.device_type)
+                self.assertNotIn("raw", d)
+                if d["page"] in (0x50, 0x51):
+                    continue        # common pages: their own golden tests
+                self.assertEqual(ap.encode_lgt_page(d), r.payload)
+                n += 1
+        self.assertGreater(n, 80)
+
+    def test_light_reserved_forms_seen_on_air(self):
+        recs = ap.read_capture_records(self.LIGHT)
+        st = [ap.decode(r.payload, r.device_type) for r in recs
+              if r.payload[0] == ap.PAGE_LGT_STATE]
+        # Byte 3 bit 3 (reserved, spec 0) is 1 on every unit.
+        self.assertEqual({d["byte3_reserved"] for d in st}, {1})
+        self.assertEqual({d["byte2_bit0"] | d["byte6_bit0"] for d in st}, {0})
+        caps = [ap.decode(r.payload, r.device_type) for r in recs
+                if r.payload[0] == ap.PAGE_LGT_CAPS]
+        # 0x57 / 0x47: the count needs bits 0-5 (Table 7-8's "4 bits" is short).
+        self.assertEqual({d["n_secondaries"] for d in caps}, {23, 7})
+        # RearVue 820's undocumented page 9 and the 0xF3 manufacturer page.
+        pages = {r.payload[0] for r in recs}
+        self.assertTrue({0x09, 0xF3} <= pages)
+
+    EDGE = ["2101010458 8a6476", "2102ff0458 8a6476",
+            "2201288004 1012ff", "2202288104 1012ff", "2201f88204 1001ff",
+            "2202f88304 1001ff", "2200f88404 1001ff",
+            "46ffffffff 805001", "46ffffffff 820201"]
+
+    def test_edge_commands_reencode(self):
+        for h in self.EDGE:
+            p = bytes.fromhex(h.replace(" ", ""))
+            with self.subTest(frame=h):
+                self.assertEqual(ap.encode_lgt_page(ap.decode(p, ap.LGT_DEVICE_TYPE)), p)
+        d = ap.decode(bytes.fromhex("21010104588a6476"), ap.LGT_DEVICE_TYPE)
+        self.assertEqual((d["main_device"], d["main_trans"] & 0x0F, d["state"]),
+                         (25738, ap.LGT_SHARED_TT_LSN, 3))
+
+    def test_whole_light_session_corpus(self):
+        import glob
+        here = self._os.path.dirname(__file__)
+        files = sorted(glob.glob(self._os.path.join(
+            here, "..", "archive", "captures", "radio",
+            "2026-11-25-varia-c[237]-*.antcap")))
+        if not files:
+            self.skipTest("session captures not present")
+        n = 0
+        for path in files:
+            for r in ap.read_capture_records(path):
+                if r.device_type not in (ap.LGT_DEVICE_TYPE, ap.LGT_SHARED_DEVICE_TYPE):
+                    continue
+                d = ap.decode(r.payload, r.device_type)
+                self.assertNotIn("raw", d, f"{path}: {r.payload.hex()}")
+                if d["page"] not in (0x50, 0x51):
+                    bc = (ap.lgt_from_shared(r.payload)
+                          if r.device_type == ap.LGT_SHARED_DEVICE_TYPE else r.payload)
+                    self.assertEqual(ap.encode_lgt_page(d), bytes(bc), path)
+                n += 1
+        self.assertGreater(n, 100)
+
+
+class TestLightPages(unittest.TestCase):
+    """Bike Lights codecs; same vectors as radiant/tests/src/test_profile_light.c."""
+
+    def test_fresh_state_encodes_spec_reserved(self):
+        p = ap.encode_lgt_state(1, 0, 2, 1, n_sublights=2,
+                                intensity=ap.LGT_INTENSITY_AUTO)
+        self.assertEqual(p.hex(), "01014002ffff04fe")
+
+    def test_state_rejects_reserved(self):
+        for m in range(15, 48):
+            with self.assertRaises(ValueError):
+                ap.encode_lgt_state(1, 0, 1, m)
+        ap.encode_lgt_state(1, 0, 1, 63)
+        with self.assertRaises(ValueError):
+            ap.encode_lgt_state(1, 0, 1, 1, intensity=101)
+        ap.encode_lgt_state(1, 0, 1, 1, intensity=ap.LGT_INTENSITY_BRAKE)
+        with self.assertRaises(ValueError):
+            ap.encode_lgt_state(64, 0, 1, 1)
+
+    def test_caps_mask_spans_both_bytes(self):
+        modes = sum(1 << m for m in range(1, 15))
+        p = ap.encode_lgt_caps(1, n_modes=14, n_secondaries=63, sync_brake=True,
+                               intensity_capable=True, std_modes=modes)
+        self.assertEqual(p[4:7].hex(), "bffeff")
+        self.assertEqual(ap.decode_lgt_caps(p)["std_modes"], modes)
+        with self.assertRaises(ValueError):
+            ap.encode_lgt_caps(1, std_modes=1)
+
+    def test_sub_state_pairs(self):
+        a = {"index": 3, "light_type": 4, "toggle": True, "high_beam": True,
+             "mode": 11, "intensity": 0x7E, "battery_low": True}
+        b = {"index": 4, "light_type": 5, "mode": 13, "intensity": 50}
+        p = ap.encode_lgt_sub_state(1, [a, b])
+        self.assertEqual(p.hex(), "0301a32efe053432")
+        d = ap.decode_lgt_sub_state(p)
+        self.assertEqual([s["index"] for s in d["sub"]], [3, 4])
+        self.assertEqual(ap.encode_lgt_sub_state(1, [a])[5:].hex(), "000000")
+        with self.assertRaises(ValueError):
+            ap.encode_lgt_sub_state(1, [a, dict(b, index=2)])
+        with self.assertRaises(ValueError):
+            ap.encode_lgt_sub_state(1, [dict(a, index=4)])
+
+    def test_sub_caps_and_sub_modes(self):
+        p = ap.encode_lgt_sub_caps(1, 2, beam=True, n_modes=6, part_of_principal=True,
+                                   std_modes=(1 << 1) | (1 << 14), light_types=1)
+        self.assertEqual(p.hex(), "04011a0aff024001")
+        self.assertEqual(ap.encode_lgt_sub_modes(1, 2, 0x8001).hex(), "0601020000000180")
+
+    def test_spec_mode_pattern_example(self):
+        # 7.8.6.1: O O O M O H H => byte 5 0x80, byte 6 0x3C, byte 7 0x00.
+        seg = [0, 0, 0, 2, 0, 3, 3]
+        p = ap.encode_lgt_mode(1, 48, ap.LGT_PATTERN_DEFINED, seg, segment_10ms=5)
+        self.assertEqual(p.hex(), "0501b0050080" + "3c00")
+        self.assertEqual(ap.lgt_mode_segments(seg), 7)
+        self.assertEqual(ap.decode_lgt_mode(p)["seg"], seg + [0] * 5)
+
+    def test_beacon_rotated_to_end_lit(self):
+        seg = [0] * 11 + [3]
+        p = ap.encode_lgt_mode(1, 63, ap.LGT_PATTERN_DEFINED, seg, segment_10ms=10,
+                               colour=3)
+        self.assertEqual((p[4], p[7]), (0x60, 0xC0))
+        self.assertEqual(ap.lgt_mode_segments(seg), 12)
+        self.assertEqual(ap.lgt_mode_segments([3] + [0] * 11), 1)
+
+    def test_mode_rejects(self):
+        with self.assertRaises(ValueError):
+            ap.encode_lgt_mode(1, 50, ap.LGT_PATTERN_DEFINED, [3])
+        with self.assertRaises(ValueError):
+            ap.encode_lgt_mode(1, 50, ap.LGT_PATTERN_DEFINED, [0], segment_10ms=1)
+        with self.assertRaises(ValueError):
+            ap.encode_lgt_mode(1, 50, 3, [3], segment_10ms=1)
+        ap.encode_lgt_mode(1, 50, ap.LGT_PATTERN_STEADY)
+
+    def test_ident_main_id_supplement(self):
+        self.assertEqual(ap.encode_lgt_mfr(2, 0x0A, 1, 0x0E08).hex(), "1002000a0100080e")
+        self.assertEqual(ap.encode_lgt_product(2, 0xFF, 0x28, 0xCD0FE825).hex(),
+                         "1102ff2825e80fcd")
+        p = ap.encode_lgt_main_id(25738, 0x75)
+        self.assertEqual(p.hex(), "12ffffffff8a6475")
+        with self.assertRaises(ValueError):
+            ap.lgt_to_shared(p)
+        self.assertEqual(ap.encode_lgt_supplement(1, 0, 75).hex(), "130100000000004b")
+        with self.assertRaises(ValueError):
+            ap.encode_lgt_supplement(1, 0, 101)
+
+    def test_settings_rejects(self):
+        ap.encode_lgt_settings(1, 4, 0, light_type=2)
+        for t in (1, 6, 8, 14):
+            with self.assertRaises(ValueError):
+                ap.encode_lgt_settings(1, 4, 0, light_type=t)
+        with self.assertRaises(ValueError):
+            ap.encode_lgt_settings(1, 4, 0, auto_setting=3)
+        with self.assertRaises(ValueError):
+            ap.encode_lgt_settings(1, 4, 0, mode=20)
+
+    def test_disconnect_decimation(self):
+        self.assertEqual(ap.encode_lgt_disconnect(0, 4).hex(), "2000040000000000")
+        self.assertEqual(ap.encode_lgt_decimation(30000, 1).hex(), "23ffffffff307501")
+        with self.assertRaises(ValueError):
+            ap.encode_lgt_decimation(1, 2)
+
+    def test_reserved_values_rejected_as_in_c(self):
+        bad = [
+            lambda: ap.encode_lgt_state(1, 1, 1, 1),             # type 1
+            lambda: ap.encode_lgt_state(1, 6, 1, 1),             # type 6
+            lambda: ap.encode_lgt_state(1, 0, 0, 1),             # battery 0
+            lambda: ap.encode_lgt_state(1, 0, 1, 1, beam_focus=101),
+            lambda: ap.encode_lgt_state(1, 0, 1, 1, n_sublights=5),
+            lambda: ap.encode_lgt_state(1, 0, 1, 1, seq=256),
+            lambda: ap.encode_lgt_caps(1, n_secondaries=3),
+            lambda: ap.encode_lgt_caps(1, n_secondaries=64),
+            lambda: ap.encode_lgt_sub_caps(1, 5),
+            lambda: ap.encode_lgt_sub_modes(1, 0, 0),
+            lambda: ap.encode_lgt_mode(1, 20, ap.LGT_PATTERN_STEADY),
+            lambda: ap.encode_lgt_mode(1, 50, ap.LGT_PATTERN_STEADY, colour=5),
+            lambda: ap.encode_lgt_mode(1, 50, ap.LGT_PATTERN_STEADY, [4]),
+            lambda: ap.encode_lgt_supplement(1, 5, 50),
+            lambda: ap.encode_lgt_connect(0, 4, 1, 0x76),
+            lambda: ap.encode_lgt_connect(1, 4, 1, 0x76, n_secondaries=0),
+            lambda: ap.encode_lgt_connect(1, 4, 1, 0x76, n_secondaries=63),
+            lambda: ap.encode_lgt_connect(1, 4, 1, 0x76, light_type=1),
+            lambda: ap.encode_lgt_request(1, 5, 48, 0),
+        ]
+        for i, f in enumerate(bad):
+            with self.subTest(case=i), self.assertRaises(ValueError):
+                f()
+        a = {"index": 3, "light_type": 0, "mode": 11, "intensity": 0x7F}
+        ap.encode_lgt_sub_state(1, [a])
+        for k, v in (("intensity", 101), ("mode", 20), ("light_type", 6)):
+            with self.assertRaises(ValueError):
+                ap.encode_lgt_sub_state(1, [dict(a, **{k: v})])
+        # The absent A+1 (index 0) is still checked, as in C.
+        with self.assertRaises(ValueError):
+            ap.encode_lgt_sub_state(1, [a, dict(a, index=0, light_type=8)])
+        ap.encode_lgt_mode(1, 50, ap.LGT_PATTERN_STEADY, colour=7)
+        ap.encode_lgt_connect(0xFF, 4, 1, 0x76, n_secondaries=1)
+
+    def test_shared_exchange(self):
+        # RearVue 820 -> RTL515 request on 0x24, and the RTL515's reply.
+        d = ap.decode(bytes.fromhex("0246ffffff010101"), ap.LGT_SHARED_DEVICE_TYPE)
+        self.assertEqual((d["light_index"], d["requested_page"], d["shared"]),
+                         (2, 1, True))
+        rep = bytes.fromhex("02012a0804ff101a")
+        self.assertEqual(ap.lgt_from_shared(rep).hex(), "01022a0804ff101a")
+        self.assertEqual(ap.lgt_to_shared(ap.lgt_from_shared(rep)), rep)
+        self.assertEqual(ap.decode(rep, ap.LGT_SHARED_DEVICE_TYPE)["mode"], 4)
+
 
 class TestRadarMaster(unittest.TestCase):
     """ap.RadarMaster mirrors radiant_profile_radar_next(); same cases as
