@@ -397,7 +397,7 @@ class Radio:
             raise RuntimeError(f"{name} refused")
 
     def open_slave(self, ch: int, devnum: int, dtype: int, tt: int, freq: int,
-                   period: int) -> None:
+                   period: int, low_priority: bool = False) -> None:
         w = self.w
         self.cmd(w.MESG_ASSIGN_CHANNEL_ID, bytes([ch, 0x00, 0]), f"ch{ch} assign slave")
         self.cmd(w.MESG_CHANNEL_ID_ID, bytes([ch, devnum & 0xFF, devnum >> 8, dtype, tt]),
@@ -405,7 +405,14 @@ class Radio:
         self.cmd(w.MESG_CHANNEL_RADIO_FREQ_ID, bytes([ch, freq]), f"ch{ch} rf {freq}")
         self.cmd(w.MESG_CHANNEL_MESG_PERIOD_ID, bytes([ch, period & 0xFF, period >> 8]),
                  f"ch{ch} period")
-        self.cmd(w.MESG_CHANNEL_SEARCH_TIMEOUT_ID, bytes([ch, 0xFF]), f"ch{ch} search")
+        if low_priority:
+            # Search for ever without interrupting the other channel: on a
+            # stock ANT stick high-priority search can cost the heart-rate
+            # channel the very page 4s the hunt follows.
+            self.cmd(w.MESG_SET_LP_SEARCH_TIMEOUT_ID, bytes([ch, 0xFF]), f"ch{ch} lp search")
+            self.cmd(w.MESG_CHANNEL_SEARCH_TIMEOUT_ID, bytes([ch, 0x00]), f"ch{ch} search")
+        else:
+            self.cmd(w.MESG_CHANNEL_SEARCH_TIMEOUT_ID, bytes([ch, 0xFF]), f"ch{ch} search")
         self.cmd(w.MESG_OPEN_CHANNEL_ID, bytes([ch]), f"ch{ch} open")
 
     def close_and_unassign(self, ch: int) -> None:
@@ -425,8 +432,13 @@ class Radio:
             if mid == w.MESG_RESPONSE_EVENT_ID and len(b) >= 3 and b[0] == ch \
                     and b[1] == w.MESG_CLOSE_CHANNEL_ID and b[2] != 0:
                 break  # not open
+            if mid in (w.MESG_BROADCAST_DATA_ID, w.MESG_ACKNOWLEDGED_DATA_ID) \
+                    and len(b) >= 1 and b[0] == ch:
+                continue  # the old frequency's frames: not for the new one
             self.pending.append(r)
-        self.dev.write(self.ep_out, w.frame(w.MESG_UNASSIGN_CHANNEL_ID, bytes([ch])))
+        if not self._command(self.dev, self.reader, w.MESG_UNASSIGN_CHANNEL_ID,
+                             bytes([ch]), f"ch{ch} unassign"):
+            raise RuntimeError(f"ch{ch} did not close and unassign; reset the dongle")
 
     def send(self, ch: int, body: bytes, acked: bool) -> None:
         w = self.w
@@ -524,10 +536,14 @@ def run_strap(radio: Radio, run: Run, args) -> None:
             radio.close_and_unassign(CH_RD)
         rd_freq = freq
         if freq:
+            if not run.hr_dev:
+                # Never a wildcard RD search: it would take any strap's.
+                rd_freq = 0
+                return
             # The strap's device number, type 0x1E, any transmission type
             # (the HRM-Pro reuses its heart-rate tt; the profile says 1).
-            radio.open_slave(CH_RD, run.hr_dev or 0, ap.RD_DEVICE_TYPE, 0, freq,
-                             ap.RD_PERIOD_HR_RD)
+            radio.open_slave(CH_RD, run.hr_dev, ap.RD_DEVICE_TYPE, 0, freq,
+                             ap.RD_PERIOD_HR_RD, low_priority=True)
             run.note(f"RD slave on RF {freq}")
 
     def do(act: Action) -> None:
@@ -583,8 +599,10 @@ def run_strap(radio: Radio, run: Run, args) -> None:
                     run.note(f"page 0x4A {'acknowledged' if ok else 'not acknowledged'}")
                     disp.on_open_cmd_result(ok, now)
                 elif ch == CH_RD and code == radio.w.EVENT_CHANNEL_CLOSED:
-                    run.note("RD slave closed (search timeout)")
+                    run.note("RD slave closed")
                     rd_freq = 0
+                    if hunt:
+                        hunt.freq = 0  # reopen on the next tick, byte 1 or not
                     radio.dev.write(radio.ep_out,
                                     radio.w.frame(radio.w.MESG_UNASSIGN_CHANNEL_ID,
                                                   bytes([CH_RD])))
@@ -650,6 +668,10 @@ def parse(argv=None):
         p.error("--lead is for --pod")
     if args.mode == "hrrd" and not args.device:
         p.error("--hrrd needs --device: never ask a strap you did not pick")
+    if args.lead and not args.device:
+        p.error("--lead needs --device: never ask a pod you did not pick")
+    if args.speed is not None and not 0.0 <= args.speed < ap.RD_SPEED_INVALID_INT:
+        p.error(f"--speed: 0 to {ap.RD_SPEED_INVALID_INT - 1}.996 m/s")
     return args
 
 
