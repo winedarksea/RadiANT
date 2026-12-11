@@ -188,6 +188,7 @@ if(CONFIG_RADIANT_PROFILES)
     src/profiles/radiant_profile_handoff.c
     src/profiles/radiant_profile_hr.c
     src/profiles/radiant_profile_lev.c
+    src/profiles/radiant_profile_light.c
     src/profiles/radiant_profile_power.c
     src/profiles/radiant_profile_power_decode.c
     src/profiles/radiant_profile_private.c
@@ -213,6 +214,7 @@ if(CONFIG_RADIANT_BRIDGE)
     src/bridge/radiant_env_adapter.c
     src/bridge/radiant_rd_adapter.c
     src/bridge/radiant_radar_adapter.c
+    src/bridge/radiant_light_adapter.c
     src/bridge/radiant_binding.c
     # Pure helpers with no sink, here so radiant/tests can drive them.
     src/bridge/radiant_naming.c

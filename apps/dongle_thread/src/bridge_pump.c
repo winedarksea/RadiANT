@@ -146,7 +146,7 @@ static void pump_thread_fn(void *a, void *b, void *c)
 
 		/* Before the drain, so an "unavailable" it posts goes out on
 		 * this pass rather than the next. */
-		ant_bridge_radar_tick(ant_bridge_now_us());
+		ant_bridge_timeout_tick(ant_bridge_now_us());
 		(void)radiant_bridge_drain();
 
 		if (k_uptime_get() >= next_tick_ms) {
