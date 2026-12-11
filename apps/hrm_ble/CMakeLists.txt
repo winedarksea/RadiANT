@@ -189,3 +189,19 @@ target_sources(app PRIVATE
 if(CONFIG_HRM_BLE_HRS)
   target_sources(app PRIVATE src/hrm_ble.c)
 endif()
+
+# ── Running dynamics (CONFIG_HRM_RUNNING_DYNAMICS, rd.conf) ────────────────
+#
+# The HR-RD strap's second channel: the RD page encoders, the session-leader
+# machine, and the source seam's simulator unless the integrator brings one.
+if(CONFIG_HRM_RUNNING_DYNAMICS)
+  target_sources(app PRIVATE
+    src/hrm_rd.c
+    src/hrm_rd_metrics.c
+    ../../radiant/src/profiles/radiant_profile_rd.c
+    ../../radiant/src/profiles/radiant_profile_rd_session.c
+  )
+  if(CONFIG_HRM_RD_SENSOR_SIMULATED)
+    target_sources(app PRIVATE src/rd_sensor_sim.c)
+  endif()
+endif()
