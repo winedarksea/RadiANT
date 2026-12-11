@@ -309,12 +309,10 @@ vocabulary follows this shape, and the ones that need it today are event time
 per-beat spacing that HRV is computed from — is an instantaneous duration, and
 `0x37` cannot carry it: `0x37` is in the accumulating class and section 7
 requires the accumulate bit there. `0x27` time interval, canonical unit s, is
-that type. It is allocated in `radiant-telemetry.md` and mirrored in
-`tools/ant_pages.py`, but the C copy of the vocabulary,
-`radiant/include/radiant/radiant_bridge.h`, does not define it and its comment
-still calls it proposed, so no adapter posts RR interval. A type present in one
-copy and not another is exactly the drift the mirrors exist to prevent; the
-three have to agree before anything posts it.
+that type. It is allocated in all three copies of the vocabulary
+(`radiant-telemetry.md`, `tools/ant_pages.py` and
+`radiant/include/radiant/radiant_bridge.h`). Its first poster is the running
+dynamics adapter (ground contact time); no adapter posts RR interval yet.
 
 ### 3.3 The bus is a queue, and it drops rather than blocks
 

@@ -436,7 +436,7 @@ ZTEST(radiant_profile_rd, test_hr_rd_strap_reports_the_invalid_leader)
 
 	/* Session leadership on an HR-RD strap is settled by page 74 on the
 	 * heart-rate channel, so page 0x20 is refused here. */
-	zassert_equal(radiant_profile_rd_claim_leader(&rd, 0x2A2Bu), -EINVAL);
+	zassert_equal(radiant_profile_rd_claim_leader(&rd, 0x2A2Bu, 0u), -EINVAL);
 }
 
 ZTEST(radiant_profile_rd, test_session_leader_is_first_come)
@@ -444,11 +444,11 @@ ZTEST(radiant_profile_rd, test_session_leader_is_first_come)
 	struct radiant_profile_rd rd;
 
 	rd_init_default(&rd, false);
-	zassert_equal(radiant_profile_rd_claim_leader(&rd, RADIANT_PROFILE_RD_LEADER_NONE),
+	zassert_equal(radiant_profile_rd_claim_leader(&rd, RADIANT_PROFILE_RD_LEADER_NONE, 0u),
 		      -EINVAL);
-	zassert_equal(radiant_profile_rd_claim_leader(&rd, 0x2A2Bu), 0);
-	zassert_equal(radiant_profile_rd_claim_leader(&rd, 0x2A2Bu), 0);
-	zassert_equal(radiant_profile_rd_claim_leader(&rd, 0x0102u), -EBUSY);
+	zassert_equal(radiant_profile_rd_claim_leader(&rd, 0x2A2Bu, 0u), 0);
+	zassert_equal(radiant_profile_rd_claim_leader(&rd, 0x2A2Bu, 0u), 0);
+	zassert_equal(radiant_profile_rd_claim_leader(&rd, 0x0102u, 0u), -EBUSY);
 }
 
 ZTEST(radiant_profile_rd, test_step_count_wraps_at_128)
@@ -471,18 +471,230 @@ ZTEST(radiant_profile_rd, test_back_channel_speed_is_applied)
 	zassert_false(rd.have_leader_speed);
 
 	zassert_equal(radiant_profile_rd_encode_speed(4u * 256u, body), 0);
-	zassert_equal(radiant_profile_rd_apply_speed(&rd, body), 0);
+	zassert_equal(radiant_profile_rd_apply_speed(&rd, body, 0u), 0);
 	zassert_true(rd.have_leader_speed);
 	zassert_equal(rd.leader_speed_256, 4u * 256u);
 
 	zassert_equal(radiant_profile_rd_encode_speed(RADIANT_PROFILE_RD_SPEED_INVALID, body), 0);
-	zassert_equal(radiant_profile_rd_apply_speed(&rd, body), 0);
+	zassert_equal(radiant_profile_rd_apply_speed(&rd, body, 0u), 0);
 	zassert_false(rd.have_leader_speed);
+}
+
+/* ── Bidirectional flag, leader timeout, page 70, page 88 ────────────────── */
+
+static void rd_init_cfg(struct radiant_profile_rd *rd, struct radiant_profile_rd_cfg *cfg)
+{
+	cfg->id.manufacturer_id = 0x00FFu;
+	cfg->id.model_number = 0x1234u;
+	cfg->id.sw_revision_supplemental = RADIANT_PROFILE_COMMON_INVALID_U8;
+	cfg->id.serial_number = RADIANT_PROFILE_COMMON_INVALID_U32;
+	zassert_equal(radiant_profile_rd_init(rd, cfg), 0);
+}
+
+static uint8_t first_page_a_byte2(struct radiant_profile_rd *rd)
+{
+	uint8_t body[8];
+
+	for (int i = 0; i < 8; i++) {
+		if (radiant_profile_rd_next(rd, body) == RADIANT_PROFILE_SLOT_DATA &&
+		    body[0] == RADIANT_PROFILE_RD_PAGE_A) {
+			return body[2];
+		}
+	}
+	zassert_unreachable("no page 0x00");
+	return 0u;
+}
+
+ZTEST(radiant_profile_rd, test_bidirectional_flag_comes_from_cfg)
+{
+	struct radiant_profile_rd rd;
+	struct radiant_profile_rd_cfg cfg;
+	struct radiant_profile_rd_metrics m = sample_metrics();
+
+	/* MD_RD_002: a capability, not "not an HR-RD strap". */
+	memset(&cfg, 0, sizeof(cfg));
+	rd_init_cfg(&rd, &cfg);
+	radiant_profile_rd_set_metrics(&rd, &m);
+	zassert_equal(first_page_a_byte2(&rd) & 0x40u, 0u);
+
+	cfg.bidirectional = true;
+	rd_init_cfg(&rd, &cfg);
+	radiant_profile_rd_set_metrics(&rd, &m);
+	zassert_equal(first_page_a_byte2(&rd) & 0x40u, 0x40u);
+
+	/* Table 6-8: unused on HR-RD, so init clears it. */
+	cfg.hr_rd = true;
+	rd_init_cfg(&rd, &cfg);
+	radiant_profile_rd_set_metrics(&rd, &m);
+	zassert_false(rd.cfg.bidirectional);
+	zassert_equal(first_page_a_byte2(&rd) & 0x40u, 0u);
+}
+
+ZTEST(radiant_profile_rd, test_leader_timeout_must_exceed_five_seconds)
+{
+	struct radiant_profile_rd rd;
+	struct radiant_profile_rd_cfg cfg;
+
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.leader_timeout_ms = 5000u;
+	zassert_equal(radiant_profile_rd_init(&rd, &cfg), -EINVAL);
+	cfg.leader_timeout_ms = 1u;
+	zassert_equal(radiant_profile_rd_init(&rd, &cfg), -EINVAL);
+	cfg.leader_timeout_ms = 5001u;
+	zassert_equal(radiant_profile_rd_init(&rd, &cfg), 0);
+	cfg.leader_timeout_ms = 0u;
+	zassert_equal(radiant_profile_rd_init(&rd, &cfg), 0);
+	zassert_equal(rd.cfg.leader_timeout_ms, RADIANT_PROFILE_RD_LEADER_TIMEOUT_DEFAULT_MS);
+}
+
+ZTEST(radiant_profile_rd, test_leader_expires_exactly_at_the_timeout)
+{
+	struct radiant_profile_rd rd;
+	uint8_t body[8];
+
+	rd_init_default(&rd, false);
+	zassert_equal(radiant_profile_rd_claim_leader(&rd, 0x2A2Bu, 1000u), 0);
+	zassert_equal(radiant_profile_rd_encode_speed(3u * 256u, body), 0);
+
+	/* A ping at 5000 restarts the 10 s clock. */
+	zassert_false(radiant_profile_rd_tick(&rd, 5000u));
+	zassert_equal(radiant_profile_rd_apply_speed(&rd, body, 5000u), 0);
+	zassert_false(radiant_profile_rd_tick(&rd, 14999u));
+	zassert_equal(rd.session_leader, 0x2A2Bu);
+	zassert_true(radiant_profile_rd_tick(&rd, 15000u));
+	zassert_equal(rd.session_leader, RADIANT_PROFILE_RD_LEADER_NONE);
+	zassert_false(rd.have_leader_speed);
+	zassert_false(radiant_profile_rd_tick(&rd, 30000u));
+
+	/* Free again: a second display can claim. */
+	zassert_equal(radiant_profile_rd_claim_leader(&rd, 0x0102u, 30000u), 0);
+}
+
+ZTEST(radiant_profile_rd, test_leader_timeout_survives_clock_wrap)
+{
+	struct radiant_profile_rd rd;
+
+	rd_init_default(&rd, false);
+	zassert_equal(radiant_profile_rd_claim_leader(&rd, 7u, 0xFFFFF000u), 0);
+	/* 0x1000 ms before the wrap + 5000 after = ~9.1 s: still held. */
+	zassert_false(radiant_profile_rd_tick(&rd, 5000u));
+	zassert_true(radiant_profile_rd_tick(&rd, 10000u - 0x1000u));
+}
+
+ZTEST(radiant_profile_rd, test_hr_rd_strap_has_no_leader_timeout)
+{
+	struct radiant_profile_rd rd;
+
+	rd_init_default(&rd, true);
+	zassert_false(radiant_profile_rd_tick(&rd, 1000000u));
+	zassert_equal(rd.session_leader, RADIANT_PROFILE_RD_LEADER_HR_RD);
+}
+
+static int count_page(struct radiant_profile_rd *rd, uint8_t page, int messages)
+{
+	uint8_t body[8];
+	int     n = 0;
+
+	for (int i = 0; i < messages; i++) {
+		(void)radiant_profile_rd_next(rd, body);
+		if (body[0] == page) {
+			n++;
+		}
+	}
+	return n;
+}
+
+ZTEST(radiant_profile_rd, test_page_70_serves_80_81_82_88)
+{
+	struct radiant_profile_rd rd;
+	struct radiant_profile_rd_cfg cfg;
+	uint8_t req[8];
+
+	memset(&cfg, 0, sizeof(cfg));
+	rd_init_cfg(&rd, &cfg);
+
+	/* No battery scheduled, no location: 82 and 88 refused. */
+	zassert_equal(radiant_profile_rd_request(&rd, RADIANT_PROFILE_COMMON_PAGE_82, 1u),
+		      -ENOTSUP);
+	zassert_equal(radiant_profile_rd_request(&rd, RADIANT_PROFILE_COMMON_PAGE_88, 1u),
+		      -ENOTSUP);
+	zassert_equal(radiant_profile_rd_request(&rd, RADIANT_PROFILE_RD_PAGE_A, 1u), -ENOTSUP);
+	zassert_equal(radiant_profile_rd_request(&rd, 0x4Au, 1u), -ENOTSUP);
+
+	zassert_equal(radiant_profile_rd_request(&rd, RADIANT_PROFILE_COMMON_PAGE_81, 3u), 0);
+	/* Three copies within the next three data slots (none of the first
+	 * three messages is the engine's 119/120 common slot). */
+	zassert_equal(count_page(&rd, RADIANT_PROFILE_COMMON_PAGE_81, 3), 3);
+	zassert_equal(count_page(&rd, RADIANT_PROFILE_COMMON_PAGE_81, 10), 0);
+
+	cfg.have_location = true;
+	cfg.location = 2u;
+	cfg.common_82_every = 200u;
+	rd_init_cfg(&rd, &cfg);
+	zassert_equal(radiant_profile_common_encode_70(RADIANT_PROFILE_COMMON_PAGE_88, 2u, req), 0);
+	zassert_equal(radiant_profile_rd_handle_request(&rd, req), 0);
+	zassert_equal(count_page(&rd, RADIANT_PROFILE_COMMON_PAGE_88, 4), 2);
+	zassert_equal(radiant_profile_rd_request(&rd, RADIANT_PROFILE_COMMON_PAGE_82, 1u), 0);
+	zassert_equal(count_page(&rd, RADIANT_PROFILE_COMMON_PAGE_82, 1), 1);
+
+	/* 0x80, "until acknowledged": bounded broadcast copies. */
+	zassert_equal(radiant_profile_common_encode_70(RADIANT_PROFILE_COMMON_PAGE_80, 0x80u, req),
+		      0);
+	zassert_equal(radiant_profile_rd_handle_request(&rd, req), 0);
+	zassert_equal(rd.on_request_left, RADIANT_PROFILE_RD_REQUEST_UNTIL_ACK_COPIES);
+}
+
+ZTEST(radiant_profile_rd, test_page_70_parser)
+{
+	struct radiant_profile_common_70 r;
+	uint8_t body[8];
+
+	zassert_equal(radiant_profile_common_encode_70(0x58u, 0x00u, body), -EINVAL);
+	zassert_equal(radiant_profile_common_encode_70(0x58u, 0x84u, body), 0);
+	/* Hand-placed: Table 6-14. */
+	const uint8_t want[8] = { 0x46, 0xFF, 0xFF, 0xFF, 0xFF, 0x84, 0x58, 0x01 };
+
+	zassert_mem_equal(body, want, 8);
+	zassert_equal(radiant_profile_common_decode_70(body, &r), 0);
+	zassert_equal(r.page, 0x58u);
+	zassert_equal(r.count, 4u);
+	zassert_true(r.acked);
+	zassert_false(r.until_ack);
+
+	body[7] = 0x02u;
+	zassert_equal(radiant_profile_common_decode_70(body, &r), -ENOTSUP);
+	body[7] = 0x01u;
+	body[5] = 0x00u;
+	zassert_equal(radiant_profile_common_decode_70(body, &r), -EINVAL);
+	body[5] = 0x80u;
+	zassert_equal(radiant_profile_common_decode_70(body, &r), 0);
+	zassert_true(r.until_ack);
+	body[0] = 0x47u;
+	zassert_equal(radiant_profile_common_decode_70(body, &r), -EINVAL);
+}
+
+ZTEST(radiant_profile_rd, test_page_88_layout)
+{
+	const uint8_t want[8] = { 0x58, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x05 };
+	uint8_t body[8];
+	uint8_t loc = 0u;
+
+	zassert_equal(radiant_profile_common_88(5u, body), 0);
+	zassert_mem_equal(body, want, 8);
+	zassert_equal(radiant_profile_common_decode_88(body, &loc), 0);
+	zassert_equal(loc, 5u);
+	body[0] = 0x57u;
+	zassert_equal(radiant_profile_common_decode_88(body, &loc), -EINVAL);
+}
+
+ZTEST(radiant_profile_rd, test_close_session_page_number)
+{
+	zassert_equal(RADIANT_PROFILE_RD_PAGE_CLOSE_SESSION, 0x4Bu);
 }
 
 /* ── The sample-bus adapter ─────────────────────────────────────────────── */
 
-ZTEST(radiant_profile_rd, test_adapter_publishes_the_six_mapped_metrics)
+ZTEST(radiant_profile_rd, test_adapter_publishes_all_eight_metrics)
 {
 	struct radiant_rd_adapter a;
 	struct radiant_profile_rd_metrics m = sample_metrics();
@@ -496,12 +708,12 @@ ZTEST(radiant_profile_rd, test_adapter_publishes_the_six_mapped_metrics)
 	 * step delta - the same first-call rule as the heart-rate adapter. */
 	zassert_equal(radiant_profile_rd_encode_a(&m, false, body), 0);
 	n = radiant_rd_adapter_decode(&a, 1u, body, 1000u);
-	zassert_equal(n, 2u);
+	zassert_equal(n, 4u);
 
 	m.step_count = (uint8_t)(RD_STEPS + 5u);
 	zassert_equal(radiant_profile_rd_encode_a(&m, false, body), 0);
 	n = radiant_rd_adapter_decode(&a, 1u, body, 2000u);
-	zassert_equal(n, 3u);
+	zassert_equal(n, 5u);
 
 	zassert_equal(radiant_profile_rd_encode_b(&m, RADIANT_PROFILE_RD_LEADER_NONE, body), 0);
 	n = radiant_rd_adapter_decode(&a, 1u, body, 3000u);
@@ -573,6 +785,83 @@ ZTEST(radiant_profile_rd, test_adapter_step_delta_wraps_in_seven_bits)
 	zassert_equal(radiant_profile_rd_encode_a(&m, false, body), 0);
 	zassert_equal(radiant_rd_adapter_decode(&a, 1u, body, 2000u), 2u);
 	zassert_equal(a.prev_step_count, 3u);
+}
+
+/* A capture sink of this suite's own, filtered to one source so the other
+ * suites' producers in this application never land in it. */
+#define RD_CAP_SOURCE 0x0052D001u
+#define RD_CAP_MAX    16
+
+static struct radiant_sample rdcap_buf[RD_CAP_MAX];
+static uint32_t              rdcap_n;
+
+static bool rdcap_want(const struct radiant_sample *s)
+{
+	return s->source == RD_CAP_SOURCE;
+}
+
+static void rdcap_publish(const struct radiant_sample *s)
+{
+	if (rdcap_n < RD_CAP_MAX) {
+		rdcap_buf[rdcap_n++] = *s;
+	}
+}
+
+RADIANT_SINK_DEFINE(test_rd_sink, rdcap_want, rdcap_publish, NULL);
+
+static const struct radiant_sample *rdcap_find(uint8_t field_id)
+{
+	for (uint32_t i = 0u; i < rdcap_n; i++) {
+		if (rdcap_buf[i].field_id == field_id) {
+			return &rdcap_buf[i];
+		}
+	}
+	return NULL;
+}
+
+static void rdcap_expect(uint8_t field_id, uint8_t type, int8_t exp, int64_t raw)
+{
+	const struct radiant_sample *s = rdcap_find(field_id);
+
+	zassert_not_null(s, "field %u not posted", field_id);
+	zassert_equal(s->field_type, type, "field %u type 0x%02x", field_id, s->field_type);
+	zassert_equal(s->exp, exp, "field %u exp %d", field_id, s->exp);
+	zassert_equal(s->raw, raw, "field %u raw %lld", field_id, (long long)s->raw);
+}
+
+ZTEST(radiant_profile_rd, test_adapter_types_and_exponents)
+{
+	struct radiant_rd_adapter a;
+	struct radiant_profile_rd_metrics m = sample_metrics();
+	uint8_t body[8];
+
+	radiant_bridge_reset();
+	rdcap_n = 0u;
+	radiant_rd_adapter_init(&a);
+
+	zassert_equal(radiant_profile_rd_encode_a(&m, false, body), 0);
+	(void)radiant_rd_adapter_decode(&a, RD_CAP_SOURCE, body, 1000u);
+	m.step_count = (uint8_t)(RD_STEPS + 5u);
+	zassert_equal(radiant_profile_rd_encode_a(&m, false, body), 0);
+	(void)radiant_rd_adapter_decode(&a, RD_CAP_SOURCE, body, 2000u);
+	zassert_equal(radiant_profile_rd_encode_b(&m, RADIANT_PROFILE_RD_LEADER_NONE, body), 0);
+	(void)radiant_rd_adapter_decode(&a, RD_CAP_SOURCE, body, 3000u);
+	(void)radiant_bridge_drain();
+
+	/* 180.25 strides/min = 5768/32 -> 5768 * 3125 e-5 = 180.25. */
+	rdcap_expect(RADIANT_RD_FIELD_CADENCE, RADIANT_FIELD_CADENCE, -5,
+		     (int64_t)RD_CADENCE_32 * 3125);
+	rdcap_expect(RADIANT_RD_FIELD_GCT, RADIANT_FIELD_TIME_INTERVAL, -3, RD_GCT_MS);
+	rdcap_expect(RADIANT_RD_FIELD_VERTICAL_OSC, RADIANT_FIELD_LENGTH, -6,
+		     (int64_t)RD_VO_QUARTER * 250);
+	rdcap_expect(RADIANT_RD_FIELD_STANCE_TIME, RADIANT_FIELD_PERCENTAGE, -2,
+		     (int64_t)RD_STANCE_Q * 25);
+	rdcap_expect(RADIANT_RD_FIELD_STEP_COUNT, RADIANT_FIELD_EVENT_COUNT, 0, 5);
+	rdcap_expect(RADIANT_RD_FIELD_BALANCE, RADIANT_FIELD_PERCENTAGE, -5,
+		     (int64_t)RD_BALANCE_32 * 3125);
+	rdcap_expect(RADIANT_RD_FIELD_VERT_RATIO, RADIANT_FIELD_PERCENTAGE, -5,
+		     (int64_t)RD_VERT_RATIO * 3125);
+	rdcap_expect(RADIANT_RD_FIELD_STEP_LENGTH, RADIANT_FIELD_LENGTH, -3, RD_STEP_LEN_MM);
 }
 
 ZTEST_SUITE(radiant_profile_rd, NULL, NULL, NULL, NULL, NULL);

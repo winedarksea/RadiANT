@@ -26,10 +26,10 @@ extern "C" {
 
 /* ---------------------------------------------------------------------------
  * Section 7 vocabulary. Instantaneous (0x01-0x2F) and accumulating
- * (0x30-0x3F) classes are decimal-scaled: value_SI = raw * 10^exp. 0x26
- * heart rate is bpm, the one stated non-SI exception. 0x27 time interval is
- * proposed, not allocated (section 3.2) - absent here until allocated in
- * all three vocabulary copies at once.
+ * (0x30-0x3F) classes are decimal-scaled: value_SI = raw * 10^exp. The two
+ * stated non-SI exceptions are 0x26 heart rate (bpm) and 0x29 cadence
+ * (1/min). A type is allocated in every copy at once - this header,
+ * docs/radiant-telemetry.md section 7 and tools/ant_pages.py TLM_TYPES.
  * ---------------------------------------------------------------------------
  */
 #define RADIANT_FIELD_BOOLEAN_STATE       0x01u /* canonical unit: none (0/1) */
@@ -60,8 +60,10 @@ extern "C" {
 #define RADIANT_FIELD_SOUND_PRESSURE      0x23u /* dB SPL */
 #define RADIANT_FIELD_PERCENTAGE          0x24u /* % */
 #define RADIANT_FIELD_BATTERY_SOC         0x25u /* % */
-#define RADIANT_FIELD_HEART_RATE          0x26u /* bpm - non-SI, the stated exception */
+#define RADIANT_FIELD_HEART_RATE          0x26u /* bpm - non-SI, stated exception */
+#define RADIANT_FIELD_TIME_INTERVAL       0x27u /* s - an instantaneous span, not 0x37 */
 #define RADIANT_FIELD_SUBSTANCE_CONC      0x28u /* mol/m^3 */
+#define RADIANT_FIELD_CADENCE             0x29u /* 1/min - non-SI, stated exception */
 
 #define RADIANT_FIELD_ENERGY              0x30u /* J - accumulating */
 #define RADIANT_FIELD_CHARGE              0x31u /* C - accumulating */

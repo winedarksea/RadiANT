@@ -174,6 +174,53 @@ struct radiant_profile_common_84 {
  */
 int radiant_profile_common_decode_84(const uint8_t *body, struct radiant_profile_common_84 *out);
 
+/* ---------------------------------------------------------------------------
+ * Page 70, Request Data Page, and page 88, Sensor Location.
+ *
+ * Page 70 is the display's: it names a page and how to send it, and the
+ * sensor answers in its own rotation. The parser below is the part every
+ * master shares. What a master does with the result (which pages it
+ * serves, whether it honours bit 7) stays with that master's profile.
+ *
+ * Page 88 carries one byte, the FIT body_location enum, in byte [7]; bytes
+ * [1..6] are reserved 0xFF. Its layout is given in the Running Dynamics
+ * profile (D00001679 Rev 1.1 table 6-15), the only document here that
+ * prints it.
+ * ---------------------------------------------------------------------------
+ */
+#define RADIANT_PROFILE_COMMON_PAGE_70 0x46u
+#define RADIANT_PROFILE_COMMON_PAGE_88 0x58u
+
+/* Byte [7] of page 70: 1 is Request Data Page. 2 (ANT-FS session), 3 (from
+ * slave) and 4 (data page set) are other commands. */
+#define RADIANT_PROFILE_COMMON_REQUEST_CMD_DATA_PAGE 1u
+
+struct radiant_profile_common_70 {
+	uint8_t page;        /* byte [6], the page asked for */
+	uint8_t count;       /* byte [5] bits 0..6; 0 only when until_ack */
+	bool    acked;       /* byte [5] bit 7 */
+	bool    until_ack;   /* byte [5] == 0x80 */
+	uint8_t descriptor1; /* byte [3] */
+	uint8_t descriptor2; /* byte [4] */
+};
+
+/*
+ * Parses a page 70 body. 0 on success; -EINVAL for a null argument, a byte
+ * [0] other than 0x46, or byte [5] == 0x00 (the document's "invalid");
+ * -ENOTSUP for a command type other than Request Data Page.
+ */
+int radiant_profile_common_decode_70(const uint8_t *body, struct radiant_profile_common_70 *out);
+
+/* Builds a page 70 body asking for `page`, `response` going into byte [5]
+ * as is (count in bits 0..6, bit 7 = acknowledged). Descriptors and byte
+ * [1..2] are 0xFF. -EINVAL for a null body or response 0x00. */
+int radiant_profile_common_encode_70(uint8_t page, uint8_t response, uint8_t *body);
+
+/* Page 88. -EINVAL for a null argument or (decode) a byte [0] other than
+ * 0x58. Whether a sensor has a location to report is the profile's call. */
+int radiant_profile_common_88(uint8_t location, uint8_t *body);
+int radiant_profile_common_decode_88(const uint8_t *body, uint8_t *location);
+
 #ifdef __cplusplus
 }
 #endif
