@@ -133,7 +133,24 @@ struct radiant_profile_hr_cfg {
 	 * good answer for a strap with a coin cell it cannot measure. */
 	uint16_t common_82_every;
 	struct radiant_profile_common_battery battery;
+
+	/*
+	 * Page 70: pages beyond 80/81/82 that this strap can send on request,
+	 * built by the node. NULL serves only 80, 81 and (when scheduled) 82.
+	 * Called with the page asked for; writes eight bytes WITHOUT the toggle
+	 * (the master adds it) and returns 0, or -ENOTSUP for a page it does
+	 * not serve. Called from the context that drives _next(), once when
+	 * the request arrives (to refuse an unservable page) and once per copy.
+	 * An HR-RD strap serves page 0x4A through this
+	 * (radiant_profile_rd_session_open_cmd_body()).
+	 */
+	int (*request_page)(uint8_t page, uint8_t *body, void *user);
+	void *request_user;
 };
+
+/* Page 70 copies sent for a request whose byte [5] is 0x80 ("until
+ * acknowledged"): replies here are broadcast, so it is bounded instead. */
+#define RADIANT_PROFILE_HR_REQUEST_UNTIL_ACK_COPIES 4u
 
 struct radiant_profile_hr {
 	struct radiant_profile_hr_cfg cfg;
@@ -156,6 +173,14 @@ struct radiant_profile_hr {
 	uint8_t  beats;
 	uint8_t  computed_hr;
 	uint32_t operating_time_2s;
+
+	/* Page 0x04 byte [1]. 0xFF ("not used") by default; an HR-RD strap
+	 * writes its RD frequency enum here, 0 while the RD channel is closed. */
+	uint8_t  page4_byte1;
+
+	/* One pending page 70 request; a new one replaces it whole. */
+	uint8_t  on_request_page;
+	uint8_t  on_request_left;
 
 	uint8_t  rotation[1];
 };
@@ -248,6 +273,27 @@ enum radiant_profile_slot_kind radiant_profile_hr_next(struct radiant_profile_hr
  */
 void radiant_profile_hr_set_battery(struct radiant_profile_hr *hr,
 				  const struct radiant_profile_common_battery *b);
+
+/*
+ * Page 0x04 byte [1] from now on. Init leaves it 0xFF, the HR profile's "not
+ * used". An RD-capable strap writes radiant_profile_rd_session_rf_enum():
+ * 0 while its RD channel is closed, 1-4 while open (D00001679 6.9.2).
+ */
+void radiant_profile_hr_set_page4_byte1(struct radiant_profile_hr *hr, uint8_t v);
+
+/*
+ * Page 70 for this master: queue `count` broadcast copies of `page` (0 is
+ * taken as 1). Served: 0x50, 0x51, 0x52 when common_82_every is set, and
+ * whatever cfg.request_page builds. -ENOTSUP otherwise, -EINVAL for a null
+ * hr. Each copy takes one data slot in place of a page 0x04 (or the
+ * background page due there, which then goes out in the next data slot's
+ * place), and carries the toggle like every page on this device type.
+ */
+int radiant_profile_hr_request(struct radiant_profile_hr *hr, uint8_t page, uint8_t count);
+
+/* The same from a page 70 body heard on the channel. Bit 7 is not honoured;
+ * 0x80 sends RADIANT_PROFILE_HR_REQUEST_UNTIL_ACK_COPIES copies. */
+int radiant_profile_hr_handle_request(struct radiant_profile_hr *hr, const uint8_t *body);
 
 #ifdef __cplusplus
 }

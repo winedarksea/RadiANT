@@ -193,6 +193,7 @@ if(CONFIG_RADIANT_PROFILES)
     src/profiles/radiant_profile_private.c
     src/profiles/radiant_profile_radar.c
     src/profiles/radiant_profile_rd.c
+    src/profiles/radiant_profile_rd_session.c
     src/profiles/radiant_profile_sched.c
     src/profiles/radiant_profile_scale.c
     src/profiles/radiant_profile_schedule.c

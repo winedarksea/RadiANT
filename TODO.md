@@ -1025,11 +1025,12 @@ standby (`CONFIG_PM`) is deferred (owner, 2026-11-19).
   - Proof needs one `workflow_dispatch` run of release.yml; nothing local
     exercises the workflow half. The names in README.md (:330) and
     docs/architecture.md (:356) stay handwritten unless a check is added.
-- [ ] **`radiant_bridge.h` lacks the `0x27` time-interval field** (library).
-  Its comment (:30-31) calls `0x27` unallocated, but `tools/ant_pages.py`
-  `TLM_TYPES` and `docs/radiant-telemetry.md` §7 allocate it. Add
-  `RADIANT_FIELD_TIME_INTERVAL 0x27u` and fix the comment so the three
-  vocabulary copies agree. Found by the telemetry doc rewrite (2026-12-06).
+- [x] **`radiant_bridge.h` lacks the `0x27` time-interval field** (library).
+  Done 2026-12-11 with the running dynamics work, which also allocated `0x29`
+  cadence in all three copies.
+- [ ] **Power adapter cadence onto `0x29`** (library). `radiant_power_adapter.h`
+  still leaves crank rpm unpublished for want of a type; `0x29` cadence (1/min)
+  now exists. Follow-up from the running dynamics plan (2026-12-11).
 - [ ] **List RadiANT in Zephyr's External Modules docs. Deferred until the
   project matures** (owner 2026-11-22); still the eventual aim, and nothing
   blocks it now that the root `zephyr/module.yml` exists. Open a "New External

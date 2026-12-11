@@ -117,6 +117,54 @@ extern "C" {
 #define RADIANT_PROFILE_RD_PAGE_OPEN_CHANNEL   0x4Au
 
 /*
+ * Page 75 (0x4B), Close Session. Table 6-6 lists it ("transmitted from the
+ * display to the sensor as an acknowledge message") but the document prints
+ * no byte layout for it. A sensor here acts on byte [0] alone and reads
+ * nothing else; RadiANT's own displays never send it - they end a session by
+ * no longer pinging, which the sensor's 10 s timeout turns into the same
+ * close.
+ */
+#define RADIANT_PROFILE_RD_PAGE_CLOSE_SESSION  0x4Bu
+
+/*
+ * Session timers, in milliseconds.
+ *
+ *   LEADER_TIMEOUT  standalone pod: drop a session leader not heard from for
+ *                   this long (4.4.1.1: manufacturer's choice, "greater than
+ *                   5 seconds"). The cfg default; init refuses <= 5000.
+ *   FIRST_PING      HR-RD strap: after opening the RD channel, wait this long
+ *                   for the leader's first page 0x10 (Fig 4-5: 30 s).
+ *   PING            HR-RD strap: then close if no page 0x10 for this long
+ *                   (Fig 4-5 and 4.2: 10 s).
+ *   PING_INTERVAL   HR-RD display: the leader pings at 1 Hz (Fig 4-6).
+ *   OPEN_WAIT       HR-RD display: after an acknowledged page 0x4A, how long
+ *                   to wait for page 4 byte [1] to name a frequency before
+ *                   sending it again. Ours, not the document's.
+ *   OPEN_ROUND      HR-RD display: after a round of OPEN_CMD_TRIES failed
+ *                   attempts, the pause before the next round. Ours.
+ */
+#define RADIANT_PROFILE_RD_LEADER_TIMEOUT_DEFAULT_MS 10000u
+#define RADIANT_PROFILE_RD_LEADER_TIMEOUT_MIN_MS     5000u /* exclusive */
+#define RADIANT_PROFILE_RD_SESSION_FIRST_PING_MS     30000u
+#define RADIANT_PROFILE_RD_SESSION_PING_MS           10000u
+#define RADIANT_PROFILE_RD_PING_INTERVAL_MS          1000u
+#define RADIANT_PROFILE_RD_OPEN_WAIT_MS              5000u
+#define RADIANT_PROFILE_RD_OPEN_ROUND_MS             30000u
+
+/* Display attempts: page 0x4A (Fig 4-6 "retry if necessary", bounded here),
+ * the page 70 request for page 0x4A (Fig 4-6 "number of requests > 3"), and
+ * page 0x20 on a standalone pod. */
+#define RADIANT_PROFILE_RD_OPEN_CMD_TRIES   3u
+#define RADIANT_PROFILE_RD_REQUEST_4A_TRIES 3u
+#define RADIANT_PROFILE_RD_LEADER_REQ_TRIES 3u
+
+/* Page 70 copies sent for a request whose byte [5] is 0x80 ("until
+ * acknowledged"). Replies on this profile are broadcast (6.10.1.2 tells
+ * displays to ask for broadcast only), so "until acknowledged" cannot end on
+ * an acknowledgement and is bounded instead. */
+#define RADIANT_PROFILE_RD_REQUEST_UNTIL_ACK_COPIES 4u
+
+/*
  * The invalid-value sentinels are ZERO for every measurement here, not the
  * 0xFF/0xFFFF the common pages use. A decoder reaching for the common
  * sentinel would read "no motion detected" as a real measurement.
@@ -198,6 +246,22 @@ struct radiant_profile_rd_cfg {
 	 * are the caller's to set - nothing here opens a channel. */
 	bool hr_rd;
 
+	/* Page 0x00 byte [2] bit 6, the bidirectional-support flag (MD_RD_002):
+	 * this pod takes page 0x20 and page 0x10. Forced false when hr_rd -
+	 * the field is "only used for Running Dynamics". */
+	bool bidirectional;
+
+	/* Standalone pod: drop a session leader not heard from for this long.
+	 * 0 = RADIANT_PROFILE_RD_LEADER_TIMEOUT_DEFAULT_MS; 1..5000 is refused
+	 * by init (4.4.1.1 requires more than 5 s). Unused when hr_rd. */
+	uint32_t leader_timeout_ms;
+
+	/* Common page 88's FIT body_location, served on request only and only
+	 * when have_location is set. A flag rather than a sentinel: a
+	 * zero-initialised cfg must not claim location 0 (FIT left_leg). */
+	bool    have_location;
+	uint8_t location;
+
 	/* Page 82 every N data slots; 0 means never. */
 	uint16_t common_82_every;
 	struct radiant_profile_common_battery battery;
@@ -217,6 +281,16 @@ struct radiant_profile_rd {
 	 * RADIANT_PROFILE_RD_SPEED_INVALID means nothing has been heard. */
 	uint16_t leader_speed_256;
 	bool     have_leader_speed;
+
+	/* When the leader was last heard (page 0x20 or 0x10), for the
+	 * standalone leader timeout. Compared by unsigned difference, so a
+	 * wrapping millisecond clock is fine. */
+	uint32_t leader_seen_ms;
+
+	/* One pending page 70 request: the page and the copies still owed.
+	 * A new request replaces it whole. */
+	uint8_t on_request_page;
+	uint8_t on_request_left;
 
 	uint8_t rotation[2];
 };
@@ -318,16 +392,44 @@ void radiant_profile_rd_set_metrics(struct radiant_profile_rd *rd,
 void radiant_profile_rd_add_steps(struct radiant_profile_rd *rd, uint8_t steps);
 
 /*
- * A display claimed session leadership with page 0x20.
+ * A display claimed session leadership with page 0x20, heard at `now_ms`.
  *
  * Returns 0 if accepted, -EBUSY if a different display already holds it (a
  * sensor with a leader does not change leader on request), -EINVAL on an id
- * of 0 or an HR-RD strap (leader negotiated via page 74 instead).
+ * of 0 or an HR-RD strap (leader negotiated via page 74 instead). The same
+ * leader asking again is accepted and refreshes its timer.
  */
-int radiant_profile_rd_claim_leader(struct radiant_profile_rd *rd, uint16_t leader_id);
+int radiant_profile_rd_claim_leader(struct radiant_profile_rd *rd, uint16_t leader_id,
+				    uint32_t now_ms);
 
-/* The display's speed from a page 0x10 on the back channel. */
-int radiant_profile_rd_apply_speed(struct radiant_profile_rd *rd, const uint8_t *body);
+/* The display's speed from a page 0x10 on the back channel, heard at
+ * `now_ms`. On a standalone pod with a leader it also refreshes the
+ * leader's timer: page 0x10 is how a leader stays one. */
+int radiant_profile_rd_apply_speed(struct radiant_profile_rd *rd, const uint8_t *body,
+				   uint32_t now_ms);
+
+/*
+ * The standalone pod's session-leader timeout (MD_RD_003/004). Call at least
+ * once a second. When the leader has not been heard from for
+ * cfg.leader_timeout_ms, the leader goes back to NONE and the leader's speed
+ * is forgotten. Returns true on the call that released a leader. Does nothing
+ * on an HR-RD strap, whose session lives in struct radiant_profile_rd_session.
+ */
+bool radiant_profile_rd_tick(struct radiant_profile_rd *rd, uint32_t now_ms);
+
+/*
+ * Page 70 for this master: queue `count` broadcast copies of `page` (0 is
+ * taken as 1). Served: 0x50, 0x51, 0x52 when cfg.common_82_every is set, and
+ * 0x58 when cfg.have_location is set. -ENOTSUP for anything else, -EINVAL for a
+ * null rd. The copies replace main pages one for one, so the rotation's
+ * two-page alternation skips a page per copy.
+ */
+int radiant_profile_rd_request(struct radiant_profile_rd *rd, uint8_t page, uint8_t count);
+
+/* The same from a page 70 body as heard on the channel. Bit 7 (acknowledged
+ * reply) is not honoured - see RADIANT_PROFILE_RD_REQUEST_UNTIL_ACK_COPIES.
+ * Errors are radiant_profile_common_decode_70()'s and _request()'s. */
+int radiant_profile_rd_handle_request(struct radiant_profile_rd *rd, const uint8_t *body);
 
 /*
  * Fill `body` with the next message and say what it was.

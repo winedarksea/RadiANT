@@ -638,6 +638,27 @@ PAGE_RD_B = 0x01
 PAGE_RD_SPEED = 0x10
 PAGE_RD_LEADER_REQUEST = 0x20
 PAGE_RD_OPEN_CHANNEL = 0x4A
+# Page 75, Close Session: listed in table 6-6 with NO byte layout. A sensor
+# acts on byte [0] alone (radiant_profile_rd_session.c).
+PAGE_RD_CLOSE_SESSION = 0x4B
+
+# Common page 88, Sensor Location (table 6-15): FIT body_location in byte [7].
+PAGE_COMMON_SENSOR_LOCATION = 0x58
+
+# Session timers in ms (section 4.4), as radiant_profile_rd.h names them.
+RD_LEADER_TIMEOUT_DEFAULT_MS = 10000   # standalone pod; must exceed 5000
+RD_LEADER_TIMEOUT_MIN_MS = 5000        # exclusive
+RD_SESSION_FIRST_PING_MS = 30000       # HR-RD strap: first ping after opening
+RD_SESSION_PING_MS = 10000             # HR-RD strap: between pings
+RD_PING_INTERVAL_MS = 1000             # HR-RD display: 1 Hz pings
+RD_OPEN_WAIT_MS = 5000                 # HR-RD display: ack'd 0x4A, no enum yet
+RD_OPEN_ROUND_MS = 30000               # HR-RD display: pause between rounds of tries
+RD_OPEN_CMD_TRIES = 3
+RD_REQUEST_4A_TRIES = 3
+RD_LEADER_REQ_TRIES = 3
+
+# What an RD master serves on page 70: 80, 81, plus 82 / 88 when configured.
+RD_REQUESTABLE = (0x50, 0x51, 0x52, PAGE_COMMON_SENSOR_LOCATION)
 
 # Every measurement on this profile spells "invalid / no motion detected" as
 # ZERO, not as INVALID_U8. A decoder reaching for the common sentinel reads a
@@ -790,6 +811,9 @@ def encode_rd_speed(speed_256: int | None) -> bytes:
     else:
         _rd_check("speed_256", speed_256, RD_SPEED_INVALID_INT * 256 - 1)
         whole, frac = divmod(speed_256, RD_SPEED_PER_MPS)
+        # 0xFF is the fraction's own sentinel: 255/256 goes out as 254/256.
+        if frac == RD_SPEED_INVALID_FRAC:
+            frac -= 1
     return bytes([PAGE_RD_SPEED,
                   (whole & 0x0F) | ((frac & 0x0F) << 4),
                   ((frac >> 4) & 0x0F) | 0xF0]) + bytes([INVALID_U8] * 5)
@@ -850,6 +874,30 @@ def decode_rd_open_channel(payload: bytes) -> dict:
     }
 
 
+def encode_rd_open_channel_reply(leader_id_24: int | None,
+                                 rf_freq: int | None = None) -> bytes:
+    """The page 0x4A a strap sends back on request (MD_HRR_002).
+
+    With no session (leader None) the leader is reset to 0 and the frequency
+    byte is 0xFF; radiant_profile_rd_session_open_cmd_body() builds the same.
+    """
+    if leader_id_24 is None:
+        return (bytes([PAGE_RD_OPEN_CHANNEL, 0, 0, 0, RD_DEVICE_TYPE, INVALID_U8])
+                + _le16(RD_PERIOD_HR_RD))
+    return encode_rd_open_channel(leader_id_24, rf_freq)
+
+
+def encode_common_88(location: int) -> bytes:
+    """Common page 88, Sensor Location: bytes [1..6] reserved 0xFF."""
+    if not 0 <= location <= 0xFF:
+        raise ValueError("body_location is one byte")
+    return bytes([PAGE_COMMON_SENSOR_LOCATION] + [INVALID_U8] * 6 + [location])
+
+
+def decode_common_88(payload: bytes) -> dict:
+    return {"page": PAGE_COMMON_SENSOR_LOCATION, "location": payload[7]}
+
+
 def rd_rf_from_hr_page4(manufacturer_byte: int) -> int | None:
     """The RF index an HR-RD strap advertises in heart-rate page 0x04 byte [1].
 
@@ -866,6 +914,8 @@ _RD_DECODERS = {
     PAGE_RD_SPEED: decode_rd_speed,
     PAGE_RD_LEADER_REQUEST: decode_rd_leader_request,
     PAGE_RD_OPEN_CHANNEL: decode_rd_open_channel,
+    PAGE_RD_CLOSE_SESSION: lambda p: {"page": PAGE_RD_CLOSE_SESSION},
+    PAGE_COMMON_SENSOR_LOCATION: decode_common_88,
 }
 
 
@@ -3226,6 +3276,10 @@ TLM_TYPES = {
     # vocabulary into near-duplicate types. 1 mmol/L is EXACTLY 1 mol/m^3, so
     # the canonical SI unit is already the clinical one.
     0x28: ("substance concentration", "mol/m^3"),
+    # Events per minute: running strides/min, pedal rpm. Non-SI, the second of
+    # the two exceptions - every ANT+ and BLE profile carrying a cadence states
+    # it per minute, and RD's 1/32 strides/min is exact at raw*3125, exp -5.
+    0x29: ("cadence", "1/min"),           # non-SI, one of the two exceptions
     0x30: ("energy", "J"),
     0x31: ("charge", "C"),
     0x32: ("volume", "m^3"),
