@@ -114,7 +114,9 @@ uint32_t treadmill_energy_mifflin_mw(const struct treadmill_energy_profile *p)
 	int64_t mkcal_day;
 	uint32_t mass_10g;
 
-	if (p == NULL || p->height_mm == 0u || p->age_y == 0u ||
+	int64_t floor_mkcal_day;
+
+	if (p == NULL || p->height_mm == 0u || p->age_y == 0u || p->age_y > TE_AGE_MAX_Y ||
 	    (p->sex != TREADMILL_SEX_MALE && p->sex != TREADMILL_SEX_FEMALE)) {
 		return 0u;
 	}
@@ -124,6 +126,14 @@ uint32_t treadmill_energy_mifflin_mw(const struct treadmill_energy_profile *p)
 	 * kcal = 625 x height_mm mkcal. */
 	mkcal_day = 100 * (int64_t)mass_10g + 625 * (int64_t)p->height_mm -
 		    5000 * (int64_t)p->age_y + ((p->sex == TREADMILL_SEX_MALE) ? 5000 : -161000);
+	/* Floor: half the default resting rate for this mass, so an extreme
+	 * profile (very light, very short, very old) cannot report a resting
+	 * rate near zero. mW/kg x kg -> mkcal/day = mW x 86400 / 4184. */
+	floor_mkcal_day = ((int64_t)mass_10g * TE_REST_DEFAULT_MW_KG / 100) *
+			  TE_REST_FLOOR_X1000 / 1000 * 86400 / 4184;
+	if (mkcal_day < floor_mkcal_day) {
+		mkcal_day = floor_mkcal_day;
+	}
 	if (mkcal_day <= 0) {
 		return 0u;
 	}

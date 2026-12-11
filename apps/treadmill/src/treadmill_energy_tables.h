@@ -34,6 +34,10 @@
 /* Heights outside this span are treated as unknown, mm. */
 #define TE_HEIGHT_MIN_MM 1000
 #define TE_HEIGHT_MAX_MM 2500
+/* Ages above this are treated as unknown, years. */
+#define TE_AGE_MAX_Y 120
+/* Mifflin's floor, per mille of the default resting rate. */
+#define TE_REST_FLOOR_X1000 500
 /* RE3 level (Looney 2025 Eq. 1): 4.43 + 1.51 S + 0.37 S^2, mW/kg. */
 #define TE_RE3_C0 4430
 #define TE_RE3_C1 1510

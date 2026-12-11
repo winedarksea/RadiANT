@@ -299,6 +299,35 @@ ZTEST(treadmill_energy, test_implausible_height_is_ignored)
 	zassert_equal(a.gross_mw, b.gross_mw, NULL);
 }
 
+ZTEST(treadmill_energy, test_extreme_profile_keeps_a_sane_resting_rate)
+{
+	struct treadmill_energy_profile p = {
+		.height_mm = 1000u, .age_y = 120u, .sex = TREADMILL_SEX_FEMALE
+	};
+	uint32_t prev = 0u;
+
+	/* An impossible age is unknown, not a Mifflin input. */
+	p.mass_10g = 8000u;
+	p.age_y = 255u;
+	zassert_equal(treadmill_energy_mifflin_mw(&p), 0u, NULL);
+
+	/* At the oldest accepted age Mifflin would go to zero and below for a
+	 * light, short person: the floor (half the default resting rate) keeps
+	 * it sane, and the rate never falls as mass rises. */
+	p.age_y = 120u;
+	for (uint32_t m = 100u; m <= 15000u; m += 50u) {
+		uint32_t r;
+
+		p.mass_10g = (uint16_t)m;
+		r = treadmill_energy_mifflin_mw(&p);
+		/* 1029 mW/kg is TE_REST_DEFAULT_MW_KG (generated table header). */
+		zassert_true(r >= (m * 1029u / 100u) / 2u - 2u,
+			     "%u x10 g: %u mW", m, r);
+		zassert_true(r >= prev, "%u x10 g: %u < %u mW", m, r, prev);
+		prev = r;
+	}
+}
+
 /* ── Through the state integrator ───────────────────────────────────────── */
 
 static void run_ms(struct treadmill_state *s, uint32_t ms)

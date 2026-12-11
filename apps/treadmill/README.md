@@ -52,7 +52,9 @@ in `tools/gen_treadmill_energy.py`:
   walk-run switch. The blend is this project's choice, not from a paper.
 - **Running:** RE3 graded running (Looney, Hoogkamer & Kram 2025, Eq. 4 with
   the erratum's "+ 43").
-- **Resting:** Mifflin-St Jeor when height, age and sex are known.
+- **Resting:** Mifflin-St Jeor when height, age and sex are known. Ages above
+  120 count as unknown, and the result is floored at half the default resting
+  rate, so an extreme profile cannot report a resting rate near zero.
 - **Gait:** chosen by speed with hysteresis (run at 2100 mm/s, walk again
   below 1900 mm/s, both Kconfig), or by the source
   (`treadmill_source_report_gait()`).
