@@ -167,6 +167,7 @@ static void set_mode(struct radiant_light_master *m, uint8_t mode)
 	 * timed mode it replaced. */
 	if (!timed(m, m->mode)) {
 		m->prev_mode = m->mode;
+		m->prev_intensity = m->intensity;
 	}
 	m->mode = mode;
 	m->intensity = default_intensity(mode);
@@ -203,6 +204,9 @@ static void to_unconnected(struct radiant_light_master *m, bool tell_secondaries
 	m->n_secondaries = 0u;
 	m->fwd_left = 0u;
 	m->sreq_left = 0u;
+	m->poll_i = 0u;
+	m->poll_left = 0u;
+	m->relay_next = 0u;
 	memset(m->sec, 0, sizeof(m->sec));
 	event(m);
 }
@@ -214,7 +218,11 @@ int radiant_light_master_init(struct radiant_light_master *m,
 
 	if (m == NULL || cfg == NULL || !type_ok(cfg->light_type) ||
 	    cfg->n_custom > RADIANT_LIGHT_MAX_CUSTOM ||
-	    (cfg->std_modes & (uint16_t)~0x7FFEu) != 0u) {
+	    (cfg->std_modes & (uint16_t)~0x7FFEu) != 0u ||
+	    cfg->battery < RADIANT_PROFILE_LIGHT_BATTERY_NEW ||
+	    cfg->battery > RADIANT_PROFILE_LIGHT_BATTERY_INVALID ||
+	    cfg->beacon_level > RADIANT_PROFILE_LIGHT_LEVEL_HIGH ||
+	    cfg->device_number == 0u) {
 		return -EINVAL;
 	}
 	memset(m, 0, sizeof(*m));
@@ -236,6 +244,7 @@ int radiant_light_master_init(struct radiant_light_master *m,
 	m->mode = cfg->initial_mode;
 	m->prev_mode = cfg->initial_mode;
 	m->intensity = default_intensity(cfg->initial_mode);
+	m->prev_intensity = m->intensity;
 	return 0;
 }
 
@@ -411,7 +420,8 @@ static int apply_settings(struct radiant_light_master *m,
 	if (s->mode != 0u && !mode_supported(m, s->mode)) {
 		return -ENOTSUP;
 	}
-	if (type_matches(m, s->light_type)) {
+	/* A command for one sub-light is not this light's: it has none. */
+	if (type_matches(m, s->light_type) && (s->sub_index == 0u || s->all_sublights)) {
 		if (s->beam == RADIANT_PROFILE_LIGHT_BEAM_OFF) {
 			set_mode(m, 0u);
 		} else {
@@ -422,7 +432,8 @@ static int apply_settings(struct radiant_light_master *m,
 				m->high_beam = s->beam == RADIANT_PROFILE_LIGHT_BEAM_HIGH;
 			}
 		}
-		if (s->adjust_intensity && s->adjustment <= 100u && m->mode != 0u) {
+		if (m->cfg.intensity_capable && s->adjust_intensity &&
+		    s->adjustment <= 100u && m->mode != 0u) {
 			m->intensity = s->adjustment;
 		}
 		output(m);
@@ -458,12 +469,38 @@ static void apply_connect_state(struct radiant_light_master *m, uint8_t state)
 	}
 }
 
+static struct radiant_light_secondary *find_sec(struct radiant_light_master *m,
+						uint8_t index)
+{
+	for (uint8_t i = 0u; i < m->n_secondaries; i++) {
+		if (m->sec[i].index == index) {
+			return &m->sec[i];
+		}
+	}
+	return NULL;
+}
+
+static void forward(struct radiant_light_master *m, const uint8_t *body, bool acked)
+{
+	memcpy(m->fwd, body, 8u);
+	(void)radiant_profile_light_to_shared(m->fwd);
+	m->fwd_acked = acked;
+	/* An acknowledged forward is the engine's to retry; a broadcast to
+	 * every secondary goes twice, like a poll (7.3.3.2). */
+	m->fwd_left = acked ? 1u : 2u;
+}
+
 static int rx_connect(struct radiant_light_master *m, const uint8_t *body)
 {
 	struct radiant_profile_light_connect c;
 
 	if (radiant_profile_light_decode_connect(body, &c) != 0) {
 		return -EINVAL;
+	}
+	if (m->disc_left > 0u) {
+		/* Still telling the old network's secondaries; the shared
+		 * channel closes after that, so a new network waits. */
+		return -ENOTSUP;
 	}
 	if (c.light_index == RADIANT_PROFILE_LIGHT_INDEX_NO_CHANGE) {
 		/* 7.17.1: only an unconnected light takes it. */
@@ -474,29 +511,46 @@ static int rx_connect(struct radiant_light_master *m, const uint8_t *body)
 		uint8_t n = c.n_secondaries == 0xFFu ? 0u : c.n_secondaries;
 
 		if (m->role == RADIANT_LIGHT_SECONDARY ||
-		    (m->role == RADIANT_LIGHT_MAIN && n != m->n_secondaries) ||
+		    (m->role == RADIANT_LIGHT_MAIN && n < m->n_secondaries) ||
 		    n > RADIANT_LIGHT_MAX_SECONDARIES) {
-			/* A connected light never changes its index (7.17.1);
-			 * more secondaries than it can poll: refused whole. */
+			/* A connected light never changes its index (7.17.1), a
+			 * network only grows (5.2.6.1), and more secondaries than
+			 * it can poll are refused whole. */
 			return -ENOTSUP;
 		}
 		if (m->role == RADIANT_LIGHT_UNCONNECTED) {
 			m->role = RADIANT_LIGHT_MAIN;
 			m->index = RADIANT_PROFILE_LIGHT_INDEX_MAIN;
-			m->n_secondaries = n;
-			for (uint8_t i = 0u; i < n; i++) {
-				m->sec[i].index = (uint8_t)(i + 2u); /* 5.2.3.2: from 2 */
-			}
-			if (n > 0u) {
+		}
+		if (n > m->n_secondaries) {
+			/* 5.2.3.2: indices from 2, in order; 5.2.6.1: a later
+			 * Connect with a higher count adds the next ones. */
+			if (m->n_secondaries == 0u) {
+				m->poll_i = (uint8_t)(n - 1u); /* first poll: slot 0 */
 				set_action(m, RADIANT_LIGHT_ACT_OPEN_SHARED_MASTER,
 					   m->cfg.device_number,
 					   (uint8_t)((m->cfg.trans_type & 0xF0u) |
 						     RADIANT_PROFILE_LIGHT_SHARED_TT_LSN));
 			}
+			for (uint8_t i = m->n_secondaries; i < n; i++) {
+				memset(&m->sec[i], 0, sizeof(m->sec[i]));
+				m->sec[i].index = (uint8_t)(i + 2u);
+			}
+			m->n_secondaries = n;
 		}
 	} else if (c.light_index >= 2u && c.light_index <= RADIANT_PROFILE_LIGHT_INDEX_MAX) {
-		if (m->role == RADIANT_LIGHT_MAIN ||
-		    (m->role == RADIANT_LIGHT_SECONDARY && c.light_index != m->index)) {
+		if (m->role == RADIANT_LIGHT_MAIN) {
+			/* 7.17.1: a Connect for a secondary reaching the main
+			 * is forwarded to it. */
+			if (find_sec(m, c.light_index) == NULL) {
+				return -ENOTSUP;
+			}
+			forward(m, body, true);
+			m->seq = c.controller_id;
+			event(m);
+			return 0;
+		}
+		if (m->role == RADIANT_LIGHT_SECONDARY && c.light_index != m->index) {
 			return -ENOTSUP;
 		}
 		if (m->role == RADIANT_LIGHT_UNCONNECTED) {
@@ -519,27 +573,6 @@ static int rx_connect(struct radiant_light_master *m, const uint8_t *body)
 	apply_connect_state(m, c.state);
 	event(m);
 	return 0;
-}
-
-static struct radiant_light_secondary *find_sec(struct radiant_light_master *m,
-						uint8_t index)
-{
-	for (uint8_t i = 0u; i < m->n_secondaries; i++) {
-		if (m->sec[i].index == index) {
-			return &m->sec[i];
-		}
-	}
-	return NULL;
-}
-
-static void forward(struct radiant_light_master *m, const uint8_t *body, bool acked)
-{
-	memcpy(m->fwd, body, 8u);
-	(void)radiant_profile_light_to_shared(m->fwd);
-	m->fwd_acked = acked;
-	/* An acknowledged forward is the engine's to retry; a broadcast to
-	 * every secondary goes twice, like a poll (7.3.3.2). */
-	m->fwd_left = acked ? 1u : 2u;
 }
 
 static int rx_settings(struct radiant_light_master *m, const uint8_t *body)
@@ -622,6 +655,9 @@ static int rx_disconnect(struct radiant_light_master *m, const uint8_t *body, bo
 		return -ENOTSUP;
 	}
 	forward(m, body, true);
+	/* 5.2.6.2: no longer polled or relayed; its slot stays, so the
+	 * indices of the others do not move. */
+	sec->index = 0u;
 	sec->heard = false;
 	m->seq = cid;
 	event(m);
@@ -751,9 +787,33 @@ int radiant_light_master_next_shared(struct radiant_light_master *m, uint8_t *bo
 						  (uint16_t)(m->tick - m->pattern_start),
 						  body);
 	}
-	/* 7.3.3.2: page 70 to each secondary in turn, twice each. */
+	/* 7.3.3.2: page 70 to each secondary in turn, twice each. One that
+	 * has not answered for RADIANT_LIGHT_MISSED_ROUNDS rounds is no
+	 * longer relayed (it is still polled, so it can come back). */
+	if (m->sec[m->poll_i].index == 0u) {
+		/* Disconnected mid-round: index 0 would address every light. */
+		m->poll_left = 0u;
+	}
 	if (m->poll_left == 0u) {
-		m->poll_i = (uint8_t)((m->poll_i + 1u) % m->n_secondaries);
+		uint8_t k;
+
+		for (k = 0u; k < m->n_secondaries; k++) {
+			m->poll_i = (uint8_t)((m->poll_i + 1u) % m->n_secondaries);
+			if (m->sec[m->poll_i].index != 0u) {
+				break;
+			}
+		}
+		if (k == m->n_secondaries) {
+			/* Every secondary disconnected: the marker alone. */
+			return radiant_light_phase_encode(
+				m->mode, (uint16_t)(m->tick - m->pattern_start), body);
+		}
+		if (m->sec[m->poll_i].missed < 0xFFu) {
+			m->sec[m->poll_i].missed++;
+		}
+		if (m->sec[m->poll_i].missed > RADIANT_LIGHT_MISSED_ROUNDS) {
+			m->sec[m->poll_i].heard = false;
+		}
 		m->poll_left = 2u;
 	}
 	m->poll_left--;
@@ -784,6 +844,7 @@ int radiant_light_master_rx_shared(struct radiant_light_master *m, const uint8_t
 		}
 		memcpy(sec->page1, b, 8u);
 		sec->heard = true;
+		sec->missed = 0u;
 		return 0;
 	}
 	if (m->role != RADIANT_LIGHT_SECONDARY) {
@@ -837,7 +898,8 @@ enum radiant_light_action radiant_light_master_action(struct radiant_light_maste
 
 void radiant_light_master_set_battery(struct radiant_light_master *m, uint8_t level)
 {
-	if (m != NULL && level != m->battery) {
+	if (m != NULL && level >= RADIANT_PROFILE_LIGHT_BATTERY_NEW &&
+	    level <= RADIANT_PROFILE_LIGHT_BATTERY_INVALID && level != m->battery) {
 		m->battery = level;
 		event(m);
 	}
@@ -861,7 +923,10 @@ void radiant_light_master_tick(struct radiant_light_master *m)
 	if (m->mode != 0u && radiant_light_master_mode_desc(m, m->mode, &d) == 0 &&
 	    d.duration_s != 0u &&
 	    ticks_us(m->tick - m->pattern_start) >= (uint64_t)d.duration_s * 1000000u) {
+		uint8_t intensity = m->prev_intensity;
+
 		set_mode(m, m->prev_mode);
+		m->intensity = intensity;
 		output(m);
 		event(m);
 	}

@@ -5979,6 +5979,7 @@ LGT_DISCONNECT_REPEATS = 4
 LGT_REQUEST_DEFAULT = 2
 LGT_MAX_SECONDARIES = 8
 LGT_MAX_CUSTOM = 4
+LGT_MISSED_ROUNDS = 4  # poll rounds without page 1 before a secondary is not relayed
 LGT_LEVEL_OFF, LGT_LEVEL_LOW, LGT_LEVEL_MED, LGT_LEVEL_HIGH = 0, 1, 2, 3
 LGT_UNCONNECTED, LGT_MAIN, LGT_SECONDARY = "unconnected", "main", "secondary"
 LGT_ACT_OPEN_SHARED_MASTER = "open-shared-master"
@@ -6014,10 +6015,12 @@ class LightMaster:
                  intensity_capable=False, battery_capacity=0xFF, battery=2,
                  initial_mode=0, hw_revision=1, manufacturer_id=255,
                  model_number=1, sw_main=1, sw_supplemental=0xFF,
-                 serial_number=0xFFFFFFFF, device_number=0, trans_type=0x05,
+                 serial_number=0xFFFFFFFF, device_number=1, trans_type=0x05,
                  controller_timeout_msgs=0):
         _lgt_type(light_type)
-        if std_modes & ~0x7FFE or len(custom) > LGT_MAX_CUSTOM:
+        if (std_modes & ~0x7FFE or len(custom) > LGT_MAX_CUSTOM
+                or not 1 <= battery <= 7 or beacon_level > LGT_LEVEL_HIGH
+                or device_number == 0):
             raise ValueError("bad light configuration")
         self.light_type, self.std_modes = light_type, std_modes
         self.beacon_modes, self.beacon_level_cfg = beacon_modes, beacon_level
@@ -6045,12 +6048,12 @@ class LightMaster:
         self.seq = LGT_SEQ_UNINIT
         self.mode = self.prev_mode = initial_mode
         self.high_beam = False
-        self.intensity = self._default_intensity(initial_mode)
+        self.intensity = self.prev_intensity = self._default_intensity(initial_mode)
         self.m = self.ctrl_last = self.slot = self.event_left = 0
         self.req = None                    # [page, descriptor, copies left]
         self.relay_next = 0
         self.main_device = self.main_trans = 0
-        self.secondaries = []              # [index, page1 or None]
+        self.secondaries = []              # [index or 0, page1 or None, missed]
         self.sm = self.poll_i = self.poll_left = 0
         self.fwd, self.fwd_left, self.fwd_acked = b"", 0, False
         self.disc_left = 0
@@ -6139,7 +6142,7 @@ class LightMaster:
         if mode == self.mode:
             return
         if not self._timed(self.mode):
-            self.prev_mode = self.mode
+            self.prev_mode, self.prev_intensity = self.mode, self.intensity
         self.mode = mode
         self.intensity = self._default_intensity(mode)
         self.pattern_start = self.tick_n
@@ -6156,6 +6159,7 @@ class LightMaster:
             self.pending = (LGT_ACT_CLOSE_SHARED, 0, 0)
         self.role, self.index = LGT_UNCONNECTED, 0
         self.secondaries, self.fwd_left, self.sreq = [], 0, None
+        self.poll_i = self.poll_left = self.relay_next = 0
         self._event()
 
     def action(self):
@@ -6244,7 +6248,8 @@ class LightMaster:
     def _apply_settings(self, s: dict) -> bool:
         if s["mode"] and not self.mode_supported(s["mode"]):
             return False
-        if self._type_matches(s["light_type"]):
+        if self._type_matches(s["light_type"]) and (s["sub_index"] == 0
+                                                     or s["all_sublights"]):
             if s["beam"] == LGT_BEAM_OFF:
                 self._set_mode(0)
             else:
@@ -6252,7 +6257,8 @@ class LightMaster:
                     self._set_mode(s["mode"])
                 if self.beam and s["beam"] != LGT_BEAM_KEEP:
                     self.high_beam = s["beam"] == 3
-            if s["adjust_intensity"] and s["adjustment"] <= 100 and self.mode:
+            if (self.intensity_capable and s["adjust_intensity"]
+                    and s["adjustment"] <= 100 and self.mode):
                 self.intensity = s["adjustment"]
             self._output()
         self.seq = s["seq"]
@@ -6272,26 +6278,38 @@ class LightMaster:
             self._set_mode(mode)
             self._output()
 
-    def _rx_connect(self, c: dict) -> bool:
+    def _rx_connect(self, body: bytes) -> bool:
+        c = decode_lgt_connect(body)
         idx = c["light_index"]
+        if self.disc_left:
+            return False
         if idx == LGT_INDEX_NO_CHANGE:
             if self.role != LGT_UNCONNECTED:
                 return False
         elif idx == LGT_INDEX_MAIN:
             n = 0 if c["n_secondaries"] == 0xFF else c["n_secondaries"]
             if (self.role == LGT_SECONDARY
-                    or (self.role == LGT_MAIN and n != len(self.secondaries))
+                    or (self.role == LGT_MAIN and n < len(self.secondaries))
                     or n > LGT_MAX_SECONDARIES):
                 return False
             if self.role == LGT_UNCONNECTED:
                 self.role, self.index = LGT_MAIN, 1
-                self.secondaries = [[i + 2, None] for i in range(n)]
-                if n:
+            if n > len(self.secondaries):
+                if not self.secondaries:
+                    self.poll_i = n - 1
                     self.pending = (LGT_ACT_OPEN_SHARED_MASTER, self.device_number,
                                     (self.trans_type & 0xF0) | LGT_SHARED_TT_LSN)
+                self.secondaries += [[i + 2, None, 0]
+                                     for i in range(len(self.secondaries), n)]
         elif 2 <= idx <= LGT_INDEX_MAX:
-            if self.role == LGT_MAIN or (self.role == LGT_SECONDARY
-                                         and idx != self.index):
+            if self.role == LGT_MAIN:
+                if self._find_sec(idx) is None:
+                    return False
+                self._forward(body, True)
+                self.seq = c["controller_id"]
+                self._event()
+                return True
+            if self.role == LGT_SECONDARY and idx != self.index:
                 return False
             if self.role == LGT_UNCONNECTED:
                 if not c["main_device"] or not c["main_trans"]:
@@ -6359,7 +6377,7 @@ class LightMaster:
         if sec is None:
             return False
         self._forward(body, True)
-        sec[1] = None
+        sec[0], sec[1] = 0, None
         self.seq = d["controller_id"]
         self._event()
         return True
@@ -6382,7 +6400,7 @@ class LightMaster:
         """A controller page on the broadcast channel. True when acted on."""
         self.ctrl_last = self.m
         if body[0] == PAGE_LGT_CONNECT:
-            return self._rx_connect(decode_lgt_connect(body))
+            return self._rx_connect(body)
         if body[0] == PAGE_LGT_SETTINGS:
             return self._rx_settings(body)
         if body[0] == PAGE_LGT_DISCONNECT:
@@ -6418,8 +6436,21 @@ class LightMaster:
         if self.sm % LGT_PHASE_EVERY == 0:
             return encode_lgt_phase(self.mode,
                                     (self.tick_n - self.pattern_start) & 0xFFFF), False
+        if not self.secondaries[self.poll_i][0]:
+            self.poll_left = 0           # disconnected mid-round
         if self.poll_left == 0:
-            self.poll_i = (self.poll_i + 1) % len(self.secondaries)
+            n = len(self.secondaries)
+            for _ in range(n):
+                self.poll_i = (self.poll_i + 1) % n
+                if self.secondaries[self.poll_i][0]:
+                    break
+            else:
+                return encode_lgt_phase(self.mode,
+                                        (self.tick_n - self.pattern_start) & 0xFFFF), False
+            sec = self.secondaries[self.poll_i]
+            sec[2] = min(sec[2] + 1, 0xFF)
+            if sec[2] > LGT_MISSED_ROUNDS:
+                sec[1] = None
             self.poll_left = 2
         self.poll_left -= 1
         return lgt_to_shared(encode_lgt_request(self.secondaries[self.poll_i][0],
@@ -6431,7 +6462,7 @@ class LightMaster:
             sec = self._find_sec(b[1])
             if b[0] != PAGE_LGT_STATE or sec is None:
                 return False
-            sec[1] = b
+            sec[1], sec[2] = b, 0
             return True
         if self.role != LGT_SECONDARY:
             return False
@@ -6455,7 +6486,7 @@ class LightMaster:
             self._to_unconnected(False)
 
     def set_battery(self, level: int) -> None:
-        if level != self.battery:
+        if 1 <= level <= 7 and level != self.battery:
             self.battery = level
             self._event()
 
@@ -6469,7 +6500,9 @@ class LightMaster:
         d = self.mode_desc(self.mode) if self.mode else None
         if (d and d["duration_s"] and self._ticks_us(self.tick_n - self.pattern_start)
                 >= d["duration_s"] * 1000000):
+            intensity = self.prev_intensity
             self._set_mode(self.prev_mode)
+            self.intensity = intensity
             self._output()
             self._event()
 

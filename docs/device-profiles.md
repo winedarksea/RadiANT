@@ -2207,12 +2207,15 @@ firmware runs, in the shape of the radar master: a state machine with no I/O.
 The app calls `radiant_light_master_next()` on each `EVENT_TX` of its `0x23`
 channel and sends the page it returns. It feeds every page a controller sends
 to `radiant_light_master_rx()`, and it opens or closes the `0x24` channel when
-`radiant_light_master_action()` says so. It counts time in broadcast messages.
+`radiant_light_master_action()` says so. That is a single slot: the app reads
+it after every call, or a later change replaces an unread one. Forwards to
+secondaries are a single slot too; a second command arriving before the first
+went out replaces it, as a controller retries an unacknowledged one. It counts time in broadcast messages.
 
 - Unconnected: `1, 2, 80, 81` repeating, as the RearVue sends it (the Varias add a second page 1). Page 1 goes out three times after every change (7.3.2), and page 70 is answered with broadcasts (7.22.3.3: two copies when the request says 0 or "until acknowledged").
-- Connect (7.17.1). Index 1 makes the light the main light. With N secondaries it asks for a shared master on its own device number with transmission type `upper nibble | 6`. It polls each secondary with page 70, twice in a row (7.3.3.2), and relays each one's page 1 after its own `1, 2, 80, 81`. Index 2-63 makes it a secondary: it asks for a shared slave to the device and type the Connect names, and answers there under its index. A connected light never changes its index, and ignores `0xFF`. A main light refuses a Connect for more secondaries than it can poll (8).
-- Light Settings (7.18): applied to the light itself when the index is its own or 0 and the light type matches. A main light forwards a command for one secondary acknowledged, and a command for every light as two broadcasts at address 0. Page 1 carries the sequence number either way (5.4.1). An unsupported mode ignores the whole command (7.18.9). Beam "off" turns the light off.
-- Disconnect, and the controller timeout (5.2.5: two minutes, 963 messages, with no controller page, page 18 included): a main light sends Disconnect at address 0 four times (7.16.1), then closes the shared channel. A secondary leaves on a Disconnect for itself or for all, or when the app reports the shared channel lost. Page 35 (decimation) is optional and not offered.
+- Connect (7.17.1). Index 1 makes the light the main light. With N secondaries it asks for a shared master on its own device number with transmission type `upper nibble | 6`. It polls each secondary with page 70, twice in a row (7.3.3.2), and relays each one's page 1 after its own `1, 2, 80, 81`. Index 2-63 makes it a secondary: it asks for a shared slave to the device and type the Connect names, and answers there under its index. A connected light never changes its index, and ignores `0xFF`. A main light refuses a Connect for more secondaries than it can poll (8). A later Connect with a higher count adds the next indices (5.2.6.1); a lower one is refused. A Connect for one of its secondaries is forwarded to it, acknowledged (7.17.1). While a main light is still sending its Disconnects, a new Connect is refused.
+- Light Settings (7.18): applied to the light itself when the index is its own or 0 and the light type matches. A command for one sub-light is not applied: these lights have none. An intensity adjustment applies only to a light that reports itself intensity-capable, and a timed mode returns to the intensity it interrupted. A main light forwards a command for one secondary acknowledged, and a command for every light as two broadcasts at address 0. Page 1 carries the sequence number either way (5.4.1). An unsupported mode ignores the whole command (7.18.9). Beam "off" turns the light off.
+- Disconnect, and the controller timeout (5.2.5: two minutes, 963 messages, with no controller page, page 18 included; 5.5 for the disconnect it causes): a main light sends Disconnect at address 0 four times (7.16.1), then closes the shared channel. A Disconnect for one secondary is forwarded to it, and that secondary is no longer polled or relayed (5.2.6.2). A secondary that misses four poll rounds is no longer relayed until it answers again. A secondary leaves on a Disconnect for itself or for all, or when the app reports the shared channel lost. Page 35 (decimation) is optional and not offered.
 
 **RadiANT conventions beyond the spec.** These are documented here; there is no ADR.
 
@@ -2231,10 +2234,12 @@ photometry literature. No study measured annoyance directly, which is an open
 point. Lights that do not run RadiANT (the Varias) blink in step only by
 chance.
 
-**Pattern clock.** `radiant_light_master_tick()` is called on each event of
-the reference channel: a main light's `0x24` transmissions (its `0x23` ones
-when it has no secondaries), or a secondary's own timer at the channel
-period. `radiant_light_master_level(us)` gives the output level `us` after
+**Pattern clock.** `radiant_light_master_tick()` is called once per message
+of the reference channel: a main light after each `0x24` transmission (`0x23`
+when it has no secondaries), a secondary on its own timer at the channel
+period. A secondary passes a received `0x24` frame to
+`radiant_light_master_rx_shared()` before that message's tick, as the main
+built its marker before its own. `radiant_light_master_level(us)` gives the output level `us` after
 the last tick. The app has no on-air transmit timestamp (`EVENT_TX` carries
 none), so the clock is the message count. This is the jitter of the event
 thread, not of the radio. Steady modes give their level, and random modes
