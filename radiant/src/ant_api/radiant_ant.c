@@ -298,6 +298,12 @@ struct api_chan {
 	bool ack_pending;
 	uint8_t ack_data[RADIANT_TRANSFER_PKT_BYTES];
 	radiant_time_t ack_deadline;
+	/* A shared slave's own address (channel type 0x20): the first two
+	 * bytes of the host's last broadcast or acknowledged write, as MP
+	 * Rev 5.1 sec 8.2 p.47 configures it. Compared at the width the
+	 * received frame's transmission type gives (api_shared_to()). */
+	uint8_t shared_addr[2];
+	bool    shared_addr_set;
 
 #if defined(CONFIG_RADIANT_SEC)
 	/* The current slot's ciphertext, sent as the ack payload so host
@@ -1060,6 +1066,120 @@ static void api_xfer_rx_data(void *ctx, const uint8_t *payload, uint8_t len,
 	api_post_rx(ch, msg_id, &id, &hal, payload, len, seq, last);
 }
 
+/*
+ * Shared channels (MP Rev 5.1 sec 5.6, sec 8.2). The shared address replaces
+ * payload byte 0 when transmission type bits 1:0 are 10 (one byte), and bytes
+ * 0-1 otherwise: 11 is two bytes, and sec 8.2.1 says older modules use two
+ * whatever the type says. A shared slave releases a master's frame only when
+ * the address is its own or 0, and answers in the reverse window only when it
+ * is its own (sec 5.6 p.26: "ANT will only release the data to the slave's
+ * host if the shared address field matches ... or ... holds a value 0"). A
+ * frame for another slave still syncs the channel. Its own address is
+ * whatever the host's writes carry (sec 8.2 p.47); before the first write it
+ * has none, and only address 0 gets through. A shared master (0x30) needs
+ * nothing: its host writes the address into each payload, and it hears every
+ * slave's reply.
+ */
+enum api_shared_dest {
+	API_SHARED_NA,    /* not a shared slave: nothing filtered */
+	API_SHARED_MINE,  /* this slave's own, non-zero address */
+	API_SHARED_ALL,   /* address 0: every slave, nobody replies */
+	API_SHARED_OTHER  /* another slave's, or this one has none yet */
+};
+
+static bool api_is_shared_slave(uint8_t ch)
+{
+	return radiant_channel_type_get(ch) ==
+	       (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SHARED_SLAVE;
+}
+
+static uint8_t api_shared_width(uint8_t trans_type)
+{
+	return ((trans_type & 0x03u) == 0x02u) ? 1u : 2u;
+}
+
+static enum api_shared_dest api_shared_to(uint8_t ch, const uint8_t *payload,
+					  uint8_t len, uint8_t trans_type)
+{
+	const struct api_chan *c = &api_ch[ch];
+	uint8_t w = api_shared_width(trans_type);
+	bool    zero = true;
+
+	if (!api_is_shared_slave(ch)) {
+		return API_SHARED_NA;
+	}
+	if (payload == NULL || len < w) {
+		return API_SHARED_OTHER;
+	}
+	for (uint8_t i = 0u; i < w; i++) {
+		if (payload[i] != 0u) {
+			zero = false;
+		}
+	}
+	if (zero) {
+		return API_SHARED_ALL;
+	}
+	if (c->shared_addr_set && memcmp(payload, c->shared_addr, w) == 0) {
+		return API_SHARED_MINE;
+	}
+	return API_SHARED_OTHER;
+}
+
+/* Whether a master frame of this destination opens this slave's reverse
+ * window: on a shared slave only its own address does (sec 5.6). */
+static bool api_shared_may_reply(enum api_shared_dest to)
+{
+	return to == API_SHARED_NA || to == API_SHARED_MINE;
+}
+
+/* A host write on a shared slave sets its address. Caller holds the event
+ * critical section, which the radio IRQ's api_shared_to() reads under. */
+static void api_shared_learn(uint8_t ch, const uint8_t *data)
+{
+	if (api_is_shared_slave(ch)) {
+		memcpy(api_ch[ch].shared_addr, data, sizeof(api_ch[ch].shared_addr));
+		api_ch[ch].shared_addr_set = true;
+	}
+}
+
+/*
+ * An acknowledged or burst packet heard on a shared slave. True: hand it to
+ * the transfer engine as on any channel. The first packet of a master's
+ * transfer is its slot opener (0xAA/0x8A) and carries the address; the rest of
+ * a burst does not (sec 5.6 p.27), so a continuation reaching an idle engine
+ * belongs to a burst this slave did not accept and is dropped. Acknowledged
+ * data for all slaves (address 0) is delivered here without an
+ * acknowledgement; a burst for all slaves is dropped, since no slave
+ * acknowledges its packet 0 and the master fails it there.
+ */
+static bool api_shared_exchange(uint8_t ch, const struct radiant_frame *f,
+				uint8_t trans_type)
+{
+	enum api_shared_dest to;
+
+	if (!api_is_shared_slave(ch) || !radiant_transfer_is_idle(&api_xfer[ch])) {
+		/* An engine mid-transfer decides for itself: WAIT_NEXT is a
+		 * burst this slave already accepted. */
+		return true;
+	}
+	if (!radiant_ctrl_is_slot_opener(f->ctrl_byte)) {
+		api_stats.shared_rx_other++;
+		return false;
+	}
+	to = api_shared_to(ch, f->payload, f->payload_len, trans_type);
+	if (to == API_SHARED_MINE) {
+		return true;
+	}
+	if (to == API_SHARED_ALL && radiant_ctrl_is_last(f->ctrl_byte)) {
+		api_stats.shared_ack_to_all++;
+		api_xfer_rx_data((void *)(uintptr_t)ch, f->payload, f->payload_len,
+				 true);
+		return false;
+	}
+	api_stats.shared_rx_other++;
+	return false;
+}
+
 static bool api_xfer_broadcast(void *ctx, uint8_t out[RADIANT_TRANSFER_PKT_BYTES])
 {
 	uint8_t ch = (uint8_t)(uintptr_t)ctx;
@@ -1388,7 +1508,8 @@ static void api_post_slave_bcast(uint8_t ch, radiant_time_t t_sync)
 	unsigned int               key;
 
 	if (!api_ch[ch].bcast_pending || api_ch[ch].ack_pending ||
-	    radiant_channel_type_get(ch) != (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE ||
+	    (radiant_channel_type_get(ch) != (uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SLAVE &&
+	     !api_is_shared_slave(ch)) ||
 	    radiant_sec_channel_is_secured(ch) ||
 	    radiant_channel_state_get(ch) != RADIANT_CH_STATE_TRACKING ||
 	    !radiant_transfer_is_idle(&api_xfer[ch])) {
@@ -1771,6 +1892,7 @@ static void api_search_acquired(uint8_t channel,
 	uint8_t              msg_id = (uint8_t)RADIANT_WIRE_MESG_BROADCAST_DATA_ID;
 	uint8_t              seq = 0u;
 	int8_t               prox_dbm = 0;
+	enum api_shared_dest shared;
 
 	(void)user;
 	if (!api_ch_valid(channel) || r == NULL) {
@@ -1860,9 +1982,19 @@ static void api_search_acquired(uint8_t channel,
 		}
 	}
 #endif
+	/* A shared slave's acquiring broadcast is filtered as a tracked one
+	 * (api_shared_to()); a scan's is not, as a scan is no shared slave's. */
+	shared = is_scan ? API_SHARED_NA
+			 : api_shared_to(channel, r->frame.payload,
+					 r->frame.payload_len, r->id.trans_type);
 	if (post && !exchange) {
-		api_post_rx_prox(channel, msg_id, &r->id, &hal, r->frame.payload,
-				 r->frame.payload_len, seq, last, prox_dbm);
+		if (shared == API_SHARED_OTHER) {
+			api_stats.shared_rx_other++;
+		} else {
+			api_post_rx_prox(channel, msg_id, &r->id, &hal,
+					 r->frame.payload, r->frame.payload_len,
+					 seq, last, prox_dbm);
+		}
 	}
 
 	/*
@@ -1889,7 +2021,8 @@ static void api_search_acquired(uint8_t channel,
 
 	/* After radiant_search_end(), for the reason the held command below
 	 * gives. A frame the policy guard dropped (D15) is not delivered. */
-	if (exchange && post) {
+	if (exchange && post &&
+	    api_shared_exchange(channel, &r->frame, r->id.trans_type)) {
 		api_search_acquired_exchange(channel, r);
 	}
 
@@ -1922,7 +2055,7 @@ static void api_search_acquired(uint8_t channel,
 	 * window, where only a broadcast sends a held command.
 	 */
 	if (post && !is_scan && !exchange && api_ch[channel].ack_pending &&
-	    !radiant_channel_is_master(channel) &&
+	    !radiant_channel_is_master(channel) && api_shared_may_reply(shared) &&
 	    radiant_ctrl_is_master_opener(r->frame.ctrl_byte) &&
 	    r->t_sync_exact &&
 	    radiant_radio_now() +
@@ -2832,6 +2965,7 @@ static bool api_tracked_frame(uint8_t ch, const struct radiant_rx_event *evt,
 	const struct radiant_rx_event *heard = evt; /* as received, for the bit diag */
 #endif
 	enum radiant_msg_type     mt;
+	enum api_shared_dest      shared;
 	int                   n;
 	int                   rc;
 
@@ -3042,14 +3176,23 @@ static bool api_tracked_frame(uint8_t ch, const struct radiant_rx_event *evt,
 #endif
 		/* After the policy guard, so a frame it defers or drops never
 		 * opens a pending command's slot. Only a master's frame opens
-		 * one: another slave's 0x02 reply in a widened window does not. */
+		 * one: another slave's 0x02 reply in a widened window does not.
+		 * On a shared slave, only a master frame with its own address
+		 * (api_shared_to()). */
+		shared = api_shared_to(ch, f.payload, f.payload_len, w.body[0]);
 		if (crc_failed || radiant_channel_is_master(ch) ||
-		    !radiant_ctrl_is_slot_opener(f.ctrl_byte)) {
+		    !radiant_ctrl_is_slot_opener(f.ctrl_byte) ||
+		    !api_shared_may_reply(shared)) {
 			/* nothing to send from this frame */
 		} else if (api_ch[ch].ack_pending) {
 			api_ack_pending_send(ch, evt->t_sync);
 		} else if (api_ch[ch].bcast_pending) {
 			api_post_slave_bcast(ch, evt->t_sync);
+		}
+		if (shared == API_SHARED_OTHER) {
+			/* Synced on, not released (sec 5.6). */
+			api_stats.shared_rx_other++;
+			break;
 		}
 		/* crc_repaired means repaired AND delivered: counted only once the
 		 * host queue took the frame, so a repair the policy guard held or
@@ -3082,6 +3225,9 @@ static bool api_tracked_frame(uint8_t ch, const struct radiant_rx_event *evt,
 #endif
 		/* radiant_transfer_on_data() arms the ack within 1.55 ms, before the
 		 * payload goes up. The host message is posted from api_xfer_rx_data(). */
+		if (!api_shared_exchange(ch, &f, w.body[0])) {
+			break;
+		}
 		/* Kept out of the LOG_DBG argument list: side effects there vanish
 		 * in release builds. */
 		api_stats.rx_on_data++;
@@ -5108,6 +5254,7 @@ radiant_ant_err_t radiant_ant_broadcast_message_tx(uint8_t channel, uint8_t size
 	memcpy(api_ch[channel].bcast, data, RADIANT_WIRE_ANT_MAX_PAYLOAD_SIZE);
 	api_ch[channel].bcast_valid = true;
 	api_ch[channel].bcast_pending = true;
+	api_shared_learn(channel, data);
 	api_ch[channel].bcast_gen++;
 	/* A host write supersedes the repeat of the last transfer packet. */
 	api_ch[channel].last_tx_newer = false;
@@ -5391,6 +5538,7 @@ radiant_ant_err_t radiant_ant_acknowledge_message_tx(uint8_t channel, uint8_t si
 		memcpy(api_ch[channel].ack_data, data, size);
 		api_ch[channel].ack_deadline = radiant_radio_now() + wait;
 		api_ch[channel].ack_pending = true;
+		api_shared_learn(channel, data);
 		radiant_event_crit_exit(key);
 		/* Nothing is posted (the next master frame sends it), but its
 		 * expiry is a deadline the event thread must now wake for. */
@@ -5438,6 +5586,14 @@ radiant_ant_err_t radiant_ant_burst_tx(uint8_t channel, uint16_t size, uint8_t *
 	 * MASTER_TX_ONLY never listens for the acknowledgement. */
 	if (radiant_channel_type_get(channel) == RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY ||
 	    radiant_channel_type_get(channel) == RADIANT_WIRE_CHANNEL_TYPE_MASTER_TX_ONLY) {
+		return (radiant_ant_err_t)RADIANT_WIRE_CHANNEL_IN_WRONG_STATE;
+	}
+	/* A shared slave may burst only into the reverse window of a master
+	 * frame carrying its address (MP Rev 5.1 sec 5.6), and the burst
+	 * engine places packet 0 after any master frame. Refused rather than
+	 * sent out of turn; inbound bursts addressed to it, and a shared
+	 * master's bursts, are supported. */
+	if (api_is_shared_slave(channel)) {
 		return (radiant_ant_err_t)RADIANT_WIRE_CHANNEL_IN_WRONG_STATE;
 	}
 
