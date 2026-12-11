@@ -122,9 +122,13 @@ class HrrdTests(unittest.TestCase):
         self.assertEqual((act.kind, act.rf_freq), ("OPEN_RD_SLAVE", 75))
 
     def test_not_rd(self):
-        d = rdd.HrrdDisplay(False, LEADER, 39)
-        self.assertEqual(d.on_page4(0xFF, 0).kind, "NONE")
-        self.assertEqual(d.state, d.NOT_RD)
+        for byte1 in (0xFF, 0xFE, 5, 0x80):
+            d = rdd.HrrdDisplay(False, LEADER, 39)
+            self.assertEqual(d.on_page4(byte1, 0).kind, "NONE")
+            self.assertEqual(d.state, d.NOT_RD)
+            for t in range(0, 40000, 500):
+                self.assertEqual(d.on_page4(byte1, t).kind, "NONE")
+                self.assertEqual(d.tick(t).kind, "NONE")
 
     def test_bad_cfg(self):
         with self.assertRaises(ValueError):
@@ -165,7 +169,7 @@ class PodTests(unittest.TestCase):
                 speeds += 1
         self.assertEqual(requests, 1)
         self.assertTrue(p.leader)
-        self.assertAlmostEqual(speeds, 18, delta=2)
+        self.assertEqual(speeds, 18)
 
     def test_respects_bidir_other_leader_and_receive_only(self):
         for p, bidir, leader in ((rdd.PodDisplay(True, 0x1234), False, 0),
@@ -230,7 +234,7 @@ class HuntTests(unittest.TestCase):
         self.assertEqual(h.step(100), 61)
         self.assertEqual(h.step(100000), 61)
         h.on_byte1(0)
-        self.assertNotEqual(h.step(200000), 0)
+        self.assertEqual(h.step(200000), 39)
         h.on_byte1(0xFF)
         self.assertEqual(h.step(200100), 0)
         self.assertEqual(h.step(900000), 0)
@@ -283,6 +287,18 @@ class ArgTests(unittest.TestCase):
     def test_lead_only_for_pod(self):
         with self.assertRaises(SystemExit):
             rdd.parse(["--passive", "--lead"])
+
+    def test_lead_needs_a_device(self):
+        with self.assertRaises(SystemExit):
+            rdd.parse(["--pod", "--lead"])
+        self.assertTrue(rdd.parse(["--pod", "--lead", "--device", "7"]).lead)
+
+    def test_speed_range(self):
+        with self.assertRaises(SystemExit):
+            rdd.parse(["--passive", "--speed", "15"])
+        with self.assertRaises(SystemExit):
+            rdd.parse(["--passive", "--speed", "-1"])
+        self.assertEqual(rdd.parse(["--passive", "--speed", "14.9"]).speed, 14.9)
 
 
 if __name__ == "__main__":

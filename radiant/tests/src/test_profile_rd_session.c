@@ -767,7 +767,7 @@ ZTEST(radiant_profile_rd_session, test_hunt_byte1_wins_and_not_rd_closes)
 	zassert_equal(radiant_profile_rd_hunt_tick(&h, 100000u), 61u); /* even unheard */
 	/* Byte [1] back to 0: hunting again. */
 	radiant_profile_rd_hunt_on_byte1(&h, 0u);
-	zassert_not_equal(radiant_profile_rd_hunt_tick(&h, 200000u), 0u);
+	zassert_equal(radiant_profile_rd_hunt_tick(&h, 200000u), 39u); /* index resumes */
 	/* 0xFF: not an RD strap, never listen. */
 	radiant_profile_rd_hunt_on_byte1(&h, 0xFFu);
 	zassert_equal(radiant_profile_rd_hunt_tick(&h, 200100u), 0u);
