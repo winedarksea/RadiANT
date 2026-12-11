@@ -62,10 +62,11 @@ uint32_t ant_bridge_channel_source(uint8_t channel);
  * them apart. */
 uint32_t ant_bridge_unbound_drops(void);
 
-/* Bike radar target timeout (2 s, spec 6.4.1): ticks every bound 0x28
- * binding's adapter. Called from bridge_pump.c's loop; a no-op without
- * CONFIG_ANT_DONGLE_RADAR. */
-void ant_bridge_radar_tick(uint64_t now_us);
+/* The adapters' time rules: the bike radar's 2 s target timeout (spec 6.4.1)
+ * for every bound 0x28 binding and the bike light's 2 s AVAILABLE timeout for
+ * every bound 0x23. Called from bridge_pump.c's loop; a no-op without
+ * CONFIG_ANT_DONGLE_RADAR and CONFIG_ANT_DONGLE_BIKE_LIGHTS. */
+void ant_bridge_timeout_tick(uint64_t now_us);
 
 /*
  * Open the pairing window (CONFIG_ANT_DONGLE_PAIRING_WINDOW_S seconds) as

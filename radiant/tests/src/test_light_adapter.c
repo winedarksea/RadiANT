@@ -1,0 +1,250 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * test_light_adapter.c - Bike Lights 0x23 onto the sample bus: on/off from
+ * the mode (not the beam bit), the light's own page 1 picked out from the
+ * secondaries a main light relays, the index move when a light joins a
+ * network, and AVAILABLE on any page with the 2 s timeout.
+ */
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <zephyr/toolchain.h>
+#include <zephyr/ztest.h>
+
+#include <radiant/radiant_binding.h>
+#include <radiant/radiant_bridge.h>
+#include <radiant/radiant_light_adapter.h>
+#include <radiant/radiant_profile_light.h>
+
+#define SRC     0x2323u
+#define CAP_MAX 48
+
+static struct radiant_sample cap[CAP_MAX];
+static uint32_t              cap_n;
+
+static bool cap_want(const struct radiant_sample *s)
+{
+	return s->source == SRC;
+}
+
+static void cap_publish(const struct radiant_sample *s)
+{
+	if (cap_n < CAP_MAX) {
+		cap[cap_n++] = *s;
+	}
+}
+
+RADIANT_SINK_DEFINE(test_light_sink, cap_want, cap_publish, NULL);
+
+static const struct radiant_sample *find(uint8_t field_id)
+{
+	const struct radiant_sample *hit = NULL;
+
+	for (uint32_t i = 0u; i < cap_n; i++) {
+		if (cap[i].field_id == field_id) {
+			hit = &cap[i];
+		}
+	}
+	return hit;
+}
+
+#define REQUIRE(_s, _f)                                                       \
+	do {                                                                  \
+		(_s) = find(_f);                                              \
+		zassert_not_null((_s), "field %u not posted", (_f));          \
+		if ((_s) == NULL) {                                           \
+			return;                                               \
+		}                                                             \
+	} while (0)
+
+static struct radiant_light_adapter ad;
+
+static void reset(void *unused)
+{
+	ARG_UNUSED(unused);
+	radiant_bridge_reset();
+	radiant_binding_init();
+	memset(cap, 0, sizeof(cap));
+	cap_n = 0u;
+	radiant_light_adapter_init(&ad);
+}
+
+static void drain(void)
+{
+	cap_n = 0u;
+	(void)radiant_bridge_drain();
+}
+
+ZTEST_SUITE(radiant_light_adapter, NULL, NULL, reset, NULL, NULL);
+
+/* RearVue 820 frames, 2026-11-25 c2: unconnected (index 0), then as main
+ * light (1) relaying the RTL515 at index 2. */
+static const uint8_t rv_unconnected_off_high[8] = {0x01, 0x00, 0x2A, 0x08, 0x7D, 0xFF, 0x02, 0x00};
+static const uint8_t rv_main_mode4[8] = {0x01, 0x01, 0x2A, 0x08, 0x7A, 0xFF, 0x12, 0x00};
+static const uint8_t rv_relay_515[8] = {0x01, 0x02, 0x2A, 0x08, 0x04, 0xFF, 0x10, 0x1A};
+static const uint8_t rv_caps[8] = {0x02, 0x00, 0x10, 0x07, 0x57, 0xF0, 0x00, 0x04};
+
+ZTEST(radiant_light_adapter, test_unavailable_until_first_page)
+{
+	const struct radiant_sample *s;
+
+	radiant_light_adapter_tick(&ad, SRC, 1000u);
+	drain();
+	REQUIRE(s, RADIANT_LIGHT_FIELD_AVAILABLE);
+	zassert_equal(s->raw, 0);
+}
+
+ZTEST(radiant_light_adapter, test_beam_bit_is_not_on)
+{
+	const struct radiant_sample *s;
+
+	/* Mode 0 with the high-beam bit set: the light is OFF (Table 7-7). */
+	radiant_light_adapter_decode(&ad, SRC, rv_unconnected_off_high, 1000u);
+	drain();
+	REQUIRE(s, RADIANT_LIGHT_FIELD_AVAILABLE);
+	zassert_equal(s->raw, 1);
+	REQUIRE(s, RADIANT_LIGHT_FIELD_ON);
+	zassert_equal(s->raw, 0);
+	zassert_equal(s->field_type, RADIANT_FIELD_BOOLEAN_STATE);
+	REQUIRE(s, RADIANT_LIGHT_FIELD_CONNECTED);
+	zassert_equal(s->raw, 0);
+	REQUIRE(s, RADIANT_LIGHT_FIELD_LIGHT_TYPE);
+	zassert_equal(s->raw, RADIANT_PROFILE_LIGHT_TYPE_TAILLIGHT);
+	REQUIRE(s, RADIANT_LIGHT_FIELD_BATTERY);
+	zassert_equal(s->raw, RADIANT_PROFILE_LIGHT_BATTERY_NEW);
+	REQUIRE(s, RADIANT_LIGHT_FIELD_INTENSITY);
+	zassert_equal(s->raw, 0);
+	zassert_equal(s->field_type, RADIANT_FIELD_PERCENTAGE);
+}
+
+ZTEST(radiant_light_adapter, test_relayed_secondary_is_not_the_light)
+{
+	const struct radiant_sample *s;
+
+	radiant_light_adapter_decode(&ad, SRC, rv_main_mode4, 1000u);
+	drain();
+	REQUIRE(s, RADIANT_LIGHT_FIELD_MODE);
+	zassert_equal(s->raw, 4);
+	REQUIRE(s, RADIANT_LIGHT_FIELD_LIGHT_INDEX);
+	zassert_equal(s->raw, 1);
+	REQUIRE(s, RADIANT_LIGHT_FIELD_CONNECTED);
+	zassert_equal(s->raw, 1);
+
+	/* The relayed RTL515 at index 2, with intensity 26 %: not posted. */
+	radiant_light_adapter_decode(&ad, SRC, rv_relay_515, 1125000u);
+	drain();
+	zassert_equal(cap_n, 0u, "a relayed secondary posted %u samples", cap_n);
+
+	/* Own page again, unchanged: nothing new either. */
+	radiant_light_adapter_decode(&ad, SRC, rv_main_mode4, 1625000u);
+	drain();
+	zassert_equal(cap_n, 0u);
+}
+
+ZTEST(radiant_light_adapter, test_disconnect_adopts_index_0_at_once)
+{
+	const struct radiant_sample *s;
+
+	radiant_light_adapter_decode(&ad, SRC, rv_main_mode4, 1000u);
+	radiant_light_adapter_decode(&ad, SRC, rv_unconnected_off_high, 200000u);
+	drain();
+	REQUIRE(s, RADIANT_LIGHT_FIELD_CONNECTED);
+	zassert_equal(s->raw, 0);
+	REQUIRE(s, RADIANT_LIGHT_FIELD_ON);
+	zassert_equal(s->raw, 0);
+}
+
+ZTEST(radiant_light_adapter, test_joining_a_network_moves_index_after_hold)
+{
+	const struct radiant_sample *s;
+
+	radiant_light_adapter_decode(&ad, SRC, rv_unconnected_off_high, 0u);
+	drain();
+	/* Index 1 heard while index 0 is still current: held. */
+	radiant_light_adapter_decode(&ad, SRC, rv_main_mode4, 500000u);
+	drain();
+	zassert_is_null(find(RADIANT_LIGHT_FIELD_CONNECTED));
+	/* Index 0 no longer heard for the hold time: index 1 is the light. */
+	radiant_light_adapter_decode(&ad, SRC, rv_main_mode4,
+				     RADIANT_LIGHT_INDEX_HOLD_US + 1u);
+	drain();
+	REQUIRE(s, RADIANT_LIGHT_FIELD_CONNECTED);
+	zassert_equal(s->raw, 1);
+	REQUIRE(s, RADIANT_LIGHT_FIELD_ON);
+	zassert_equal(s->raw, 1);
+}
+
+ZTEST(radiant_light_adapter, test_any_page_keeps_it_available)
+{
+	const struct radiant_sample *s;
+	uint64_t t = 0u;
+
+	radiant_light_adapter_decode(&ad, SRC, rv_main_mode4, t);
+	drain();
+	/* Only page 2 for 5 s: still available - liveness is any page. */
+	for (int i = 0; i < 40; i++) {
+		t += 125000u;
+		radiant_light_adapter_decode(&ad, SRC, rv_caps, t);
+		radiant_light_adapter_tick(&ad, SRC, t);
+	}
+	drain();
+	zassert_is_null(find(RADIANT_LIGHT_FIELD_AVAILABLE));
+
+	radiant_light_adapter_tick(&ad, SRC, t + RADIANT_LIGHT_TIMEOUT_US - 1u);
+	drain();
+	zassert_is_null(find(RADIANT_LIGHT_FIELD_AVAILABLE));
+	radiant_light_adapter_tick(&ad, SRC, t + RADIANT_LIGHT_TIMEOUT_US);
+	drain();
+	REQUIRE(s, RADIANT_LIGHT_FIELD_AVAILABLE);
+	zassert_equal(s->raw, 0);
+	radiant_light_adapter_tick(&ad, SRC, t + 2u * RADIANT_LIGHT_TIMEOUT_US);
+	drain();
+	zassert_equal(cap_n, 0u, "unavailable posts once");
+
+	/* Back: available, and every value posts again. */
+	radiant_light_adapter_decode(&ad, SRC, rv_main_mode4, t + 3u * RADIANT_LIGHT_TIMEOUT_US);
+	drain();
+	REQUIRE(s, RADIANT_LIGHT_FIELD_AVAILABLE);
+	zassert_equal(s->raw, 1);
+	REQUIRE(s, RADIANT_LIGHT_FIELD_MODE);
+	zassert_equal(s->raw, 4);
+}
+
+ZTEST(radiant_light_adapter, test_intensity_sentinels_post_nothing)
+{
+	struct radiant_profile_light_state st = {
+		.light_index = 0u, .light_type = 0u, .battery = 2u, .mode = 9u,
+		.intensity = RADIANT_PROFILE_LIGHT_INTENSITY_AUTO,
+	};
+	uint8_t body[8];
+	const struct radiant_sample *s;
+
+	zassert_equal(radiant_profile_light_encode_state(&st, body), 0);
+	radiant_light_adapter_decode(&ad, SRC, body, 1000u);
+	drain();
+	zassert_is_null(find(RADIANT_LIGHT_FIELD_INTENSITY));
+	REQUIRE(s, RADIANT_LIGHT_FIELD_MODE);
+	zassert_equal(s->raw, RADIANT_PROFILE_LIGHT_MODE_AUTO);
+
+	st.intensity = 60u;
+	zassert_equal(radiant_profile_light_encode_state(&st, body), 0);
+	radiant_light_adapter_decode(&ad, SRC, body, 2000u);
+	drain();
+	REQUIRE(s, RADIANT_LIGHT_FIELD_INTENSITY);
+	zassert_equal(s->raw, 60);
+}
+
+ZTEST(radiant_light_adapter, test_repost_every_n_own_pages)
+{
+	uint32_t total = 0u;
+
+	radiant_light_adapter_decode(&ad, SRC, rv_main_mode4, 0u);
+	drain();
+	for (uint32_t i = 1u; i < RADIANT_LIGHT_REPOST; i++) {
+		total += radiant_light_adapter_decode(&ad, SRC, rv_main_mode4, i * 500000u);
+	}
+	zassert_true(total >= 7u, "the N-th own page re-posts everything (%u)", total);
+	zassert_true(total <= 8u, "and only then (%u)", total);
+}

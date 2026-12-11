@@ -5069,11 +5069,507 @@ def decode_hr(payload: bytes) -> dict:
     return {"page": number, "toggle": toggle, "raw": bytes(payload)}
 
 
+# ---------------------------------------------------------------------------
+# Bike Lights (0x23 broadcast, 0x24 shared) - mirror of radiant_profile_light.c
+# ---------------------------------------------------------------------------
+# ANT+ Bike Lights Rev 2.0 (D00001621, deprecated "as is"), sections 6-7, and
+# three Garmin units on air (tools/vectors/varia-light-onair.antcap). Every
+# codec works on the BROADCAST layout (byte 0 page, byte 1 light index); the
+# shared channel swaps the two (lgt_to_shared / lgt_from_shared). Field names
+# are the C struct members'; decode_* returns them with "page", and
+# encode_lgt_page(d) re-encodes any decoded light page byte for byte.
+
+LGT_DEVICE_TYPE = 0x23
+LGT_SHARED_DEVICE_TYPE = 0x24
+LGT_PERIOD = 4084           # ~8.02 Hz; measured 4084 on all three units
+LGT_PERIODS = (LGT_PERIOD,)
+LGT_RF_FREQ = 57
+LGT_TRANS_TYPE = 0x05
+LGT_SHARED_TT_LSN = 0x06
+
+PAGE_LGT_STATE = 0x01
+PAGE_LGT_CAPS = 0x02
+PAGE_LGT_SUB_STATE = 0x03
+PAGE_LGT_SUB_CAPS = 0x04
+PAGE_LGT_MODE = 0x05
+PAGE_LGT_SUB_MODES = 0x06
+PAGE_LGT_UNDOCUMENTED_9 = 0x09  # RearVue 820, on request; pages 7-15 reserved
+PAGE_LGT_MFR = 0x10
+PAGE_LGT_PRODUCT = 0x11
+PAGE_LGT_MAIN_ID = 0x12
+PAGE_LGT_SUPPLEMENT = 0x13
+PAGE_LGT_DISCONNECT = 0x20
+PAGE_LGT_CONNECT = 0x21
+PAGE_LGT_SETTINGS = 0x22
+PAGE_LGT_DECIMATION = 0x23
+
+LGT_INDEX_MAIN = 1
+LGT_INDEX_MAX = 63
+LGT_INDEX_NO_CHANGE = 0xFF
+
+LGT_TYPE = {0: "headlight", 2: "taillight", 3: "signal (configurable)",
+            4: "signal left", 5: "signal right", 7: "other"}
+LGT_BATTERY = {1: "new", 2: "good", 3: "ok", 4: "low", 5: "critical",
+               6: "charging", 7: "invalid"}
+LGT_MODE_STANDARD_LAST = 14
+LGT_MODE_CUSTOM_FIRST = 48
+LGT_MODE_CUSTOM_LAST = 63
+LGT_INTENSITY_BRAKE = 0xFD
+LGT_INTENSITY_AUTO = 0xFE
+LGT_INTENSITY_INVALID = 0xFF
+LGT_SEQ_UNINIT = 0xFF
+LGT_FOCUS_NONE = 0xFF
+LGT_PATTERN_STEADY, LGT_PATTERN_RANDOM, LGT_PATTERN_DEFINED = 0, 1, 2
+LGT_LEVEL_OFF, LGT_LEVEL_LOW, LGT_LEVEL_MED, LGT_LEVEL_HIGH = 0, 1, 2, 3
+LGT_SEGMENTS = 12
+LGT_CONNECT_STATE = {0: "keep", 1: "off", 2: "flashing", 3: "steady"}
+LGT_BEAM_KEEP, LGT_BEAM_OFF, LGT_BEAM_LOW, LGT_BEAM_HIGH = 0, 1, 2, 3
+LGT_CMD_TYPE_ANY = 15
+
+
+def lgt_mode_defined(mode: int) -> bool:
+    return (0 <= mode <= LGT_MODE_STANDARD_LAST
+            or LGT_MODE_CUSTOM_FIRST <= mode <= LGT_MODE_CUSTOM_LAST)
+
+
+def _lgt_index(i: int) -> None:
+    if not 0 <= i <= LGT_INDEX_MAX:
+        raise ValueError(f"light index {i}")
+
+
+def _lgt_range(name: str, v: int, hi: int, lo: int = 0) -> None:
+    if not lo <= v <= hi:
+        raise ValueError(f"{name} {v}")
+
+
+def encode_lgt_state(light_index: int, light_type: int, battery: int, mode: int, *,
+                     radar_supported: bool = False, n_sublights: int = 0,
+                     seq: int = LGT_SEQ_UNINIT, beam_focus: int = LGT_FOCUS_NONE,
+                     high_beam: bool = False, intensity: int = LGT_INTENSITY_INVALID,
+                     byte3_reserved: int = 0, byte2_bit0: int = 0,
+                     byte6_bit0: int = 0) -> bytes:
+    _lgt_index(light_index)
+    _lgt_range("light type", light_type, 7)
+    _lgt_range("battery", battery, 7)
+    _lgt_range("sub-lights", n_sublights, 4)
+    _lgt_range("byte 3 reserved", byte3_reserved, 0x1F)
+    _lgt_range("byte 2 bit 0", byte2_bit0, 1)
+    _lgt_range("byte 6 bit 0", byte6_bit0, 1)
+    if not lgt_mode_defined(mode):
+        raise ValueError(f"reserved mode {mode}")
+    if 100 < intensity < LGT_INTENSITY_BRAKE or not 0 <= intensity <= 0xFF:
+        raise ValueError(f"intensity {intensity}")
+    return bytes([PAGE_LGT_STATE, light_index,
+                  byte2_bit0 | (0x02 if radar_supported else 0) | (light_type << 2)
+                  | (battery << 5),
+                  n_sublights | (byte3_reserved << 3), seq & 0xFF, beam_focus & 0xFF,
+                  byte6_bit0 | (0x02 if high_beam else 0) | (mode << 2), intensity])
+
+
+def decode_lgt_state(p: bytes) -> dict:
+    return {"page": PAGE_LGT_STATE, "light_index": p[1],
+            "byte2_bit0": p[2] & 1, "radar_supported": bool(p[2] & 0x02),
+            "light_type": (p[2] >> 2) & 7, "battery": p[2] >> 5,
+            "n_sublights": p[3] & 7, "byte3_reserved": p[3] >> 3, "seq": p[4],
+            "beam_focus": p[5], "byte6_bit0": p[6] & 1,
+            "high_beam": bool(p[6] & 0x02), "mode": p[6] >> 2, "intensity": p[7]}
+
+
+def _lgt_modes_bytes(std_modes: int, modes_reserved: int, sync_brake: bool):
+    if std_modes & 0x8001 or not 0 <= std_modes <= 0xFFFF:
+        raise ValueError(f"standard mode mask {std_modes:#x}")
+    _lgt_range("modes reserved", modes_reserved, 1)
+    return [(std_modes & 0xFE) | modes_reserved,
+            ((std_modes >> 8) & 0x7F) | (0x80 if sync_brake else 0)]
+
+
+def _lgt_props(auto_intensity: bool, beam: bool, n_modes: int) -> int:
+    _lgt_range("modes", n_modes, 63)
+    return (1 if auto_intensity else 0) | (0x02 if beam else 0) | (n_modes << 2)
+
+
+def encode_lgt_caps(light_index: int, *, auto_intensity: bool = False,
+                    beam: bool = False, n_modes: int = 0,
+                    battery_capacity: int = 0xFF, n_secondaries: int = 4,
+                    focus_incapable: bool = False, intensity_capable: bool = False,
+                    std_modes: int = 0, sync_brake: bool = False,
+                    light_types: int = 0, modes_reserved: int = 0) -> bytes:
+    _lgt_index(light_index)
+    _lgt_range("secondaries", n_secondaries, 63)
+    return bytes([PAGE_LGT_CAPS, light_index,
+                  _lgt_props(auto_intensity, beam, n_modes), battery_capacity,
+                  n_secondaries | (0x40 if focus_incapable else 0)
+                  | (0x80 if intensity_capable else 0)]
+                 + _lgt_modes_bytes(std_modes, modes_reserved, sync_brake)
+                 + [light_types])
+
+
+def _lgt_decode_modes(p: bytes) -> dict:
+    return {"modes_reserved": p[5] & 1,
+            "std_modes": (p[5] & 0xFE) | ((p[6] & 0x7F) << 8),
+            "sync_brake": bool(p[6] & 0x80), "light_types": p[7]}
+
+
+def decode_lgt_caps(p: bytes) -> dict:
+    d = {"page": PAGE_LGT_CAPS, "light_index": p[1],
+         "auto_intensity": bool(p[2] & 1), "beam": bool(p[2] & 2),
+         "n_modes": p[2] >> 2, "battery_capacity": p[3],
+         # Table 7-8 says 4 bits with a range of 4-63; the RearVue's 0x57 needs
+         # six. Decoded as bits 0-5 (docs/device-profiles.md 3.21).
+         "n_secondaries": p[4] & 0x3F, "focus_incapable": bool(p[4] & 0x40),
+         "intensity_capable": bool(p[4] & 0x80)}
+    d.update(_lgt_decode_modes(p))
+    return d
+
+
+def _lgt_sub_bytes(s: dict, first: bool):
+    _lgt_range("sub-light type", s["light_type"], 7)
+    _lgt_range("sub-light mode", s["mode"], 63)
+    _lgt_range("sub-light intensity", s["intensity"], 0x7F)
+    head = (s["light_type"] << 3) | s["index"] if first else s["light_type"]
+    return [head | (0x80 if s.get("toggle") else 0),
+            (0x02 if s.get("high_beam") else 0) | (s["mode"] << 2),
+            s["intensity"] | (0x80 if s.get("battery_low") else 0)]
+
+
+def encode_lgt_sub_state(light_index: int, sub: list) -> bytes:
+    _lgt_index(light_index)
+    a, b = sub[0], sub[1] if len(sub) > 1 else None
+    _lgt_range("sub-light A index", a["index"], 3, 1)
+    out = [PAGE_LGT_SUB_STATE, light_index] + _lgt_sub_bytes(a, True)
+    if b is None or b["index"] == 0:
+        return bytes(out + [0, 0, 0])
+    if b["index"] != a["index"] + 1:
+        raise ValueError("second sub-light must be A+1")
+    return bytes(out + _lgt_sub_bytes(b, False))
+
+
+def decode_lgt_sub_state(p: bytes) -> dict:
+    a = {"index": p[2] & 7, "light_type": (p[2] >> 3) & 7,
+         "toggle": bool(p[2] & 0x80), "high_beam": bool(p[3] & 2),
+         "mode": p[3] >> 2, "intensity": p[4] & 0x7F,
+         "battery_low": bool(p[4] & 0x80)}
+    b = {"index": 0 if p[5] == p[6] == p[7] == 0 else a["index"] + 1,
+         "light_type": p[5] & 7, "toggle": bool(p[5] & 0x80),
+         "high_beam": bool(p[6] & 2), "mode": p[6] >> 2,
+         "intensity": p[7] & 0x7F, "battery_low": bool(p[7] & 0x80)}
+    return {"page": PAGE_LGT_SUB_STATE, "light_index": p[1], "sub": [a, b]}
+
+
+def encode_lgt_sub_caps(light_index: int, sub_index: int, *,
+                        auto_intensity: bool = False, beam: bool = False,
+                        n_modes: int = 0, part_of_principal: bool = False,
+                        battery_capacity: int = 0xFF, std_modes: int = 0,
+                        sync_brake: bool = False, light_types: int = 0,
+                        modes_reserved: int = 0) -> bytes:
+    _lgt_index(light_index)
+    _lgt_range("sub-light index", sub_index, 4, 1)
+    return bytes([PAGE_LGT_SUB_CAPS, light_index,
+                  _lgt_props(auto_intensity, beam, n_modes),
+                  sub_index | (0x08 if part_of_principal else 0), battery_capacity]
+                 + _lgt_modes_bytes(std_modes, modes_reserved, sync_brake)
+                 + [light_types])
+
+
+def decode_lgt_sub_caps(p: bytes) -> dict:
+    d = {"page": PAGE_LGT_SUB_CAPS, "light_index": p[1],
+         "auto_intensity": bool(p[2] & 1), "beam": bool(p[2] & 2),
+         "n_modes": p[2] >> 2, "sub_index": p[3] & 7,
+         "part_of_principal": bool(p[3] & 8), "battery_capacity": p[4]}
+    d.update(_lgt_decode_modes(p))
+    return d
+
+
+def lgt_mode_segments(seg) -> int:
+    """Segments in a defined pattern: last lit segment's index + 1."""
+    n = 0
+    for i, s in enumerate(seg):
+        if s:
+            n = i + 1
+    return n
+
+
+def encode_lgt_mode(light_index: int, mode: int, pattern: int, seg=(), *,
+                    segment_10ms: int = 0, duration_s: int = 0,
+                    colour: int = 0) -> bytes:
+    """A defined pattern must end lit (7.8.6.1): rotate "H, off" to "off, H"
+    before calling, or the trailing offs read back as a shorter pattern."""
+    _lgt_index(light_index)
+    _lgt_range("mode", mode, 63)
+    _lgt_range("pattern", pattern, LGT_PATTERN_DEFINED)
+    _lgt_range("duration", duration_s, 31)
+    _lgt_range("colour", colour, 7)
+    seg = list(seg) + [0] * (LGT_SEGMENTS - len(seg))
+    if len(seg) != LGT_SEGMENTS or any(not 0 <= s <= 3 for s in seg):
+        raise ValueError(f"segments {seg}")
+    if pattern == LGT_PATTERN_DEFINED and (segment_10ms == 0
+                                           or lgt_mode_segments(seg) == 0):
+        raise ValueError("defined pattern needs a segment time and a lit segment")
+    return bytes([PAGE_LGT_MODE, light_index, mode | (pattern << 6), segment_10ms,
+                  duration_s | (colour << 5)]
+                 + [seg[4 * i] | (seg[4 * i + 1] << 2) | (seg[4 * i + 2] << 4)
+                    | (seg[4 * i + 3] << 6) for i in range(3)])
+
+
+def decode_lgt_mode(p: bytes) -> dict:
+    return {"page": PAGE_LGT_MODE, "light_index": p[1], "mode": p[2] & 0x3F,
+            "pattern": p[2] >> 6, "segment_10ms": p[3],
+            "duration_s": p[4] & 0x1F, "colour": p[4] >> 5,
+            "seg": [(p[5 + i // 4] >> (2 * (i % 4))) & 3
+                    for i in range(LGT_SEGMENTS)]}
+
+
+def encode_lgt_sub_modes(light_index: int, sub_index: int,
+                         custom_modes: int) -> bytes:
+    """custom_modes: bit N = custom mode 48 + N (Table 7-24)."""
+    _lgt_index(light_index)
+    _lgt_range("sub-light index", sub_index, 4, 1)
+    return bytes([PAGE_LGT_SUB_MODES, light_index, sub_index, 0, 0, 0,
+                  custom_modes & 0xFF, (custom_modes >> 8) & 0xFF])
+
+
+def decode_lgt_sub_modes(p: bytes) -> dict:
+    return {"page": PAGE_LGT_SUB_MODES, "light_index": p[1], "sub_index": p[2] & 7,
+            "custom_modes": p[6] | (p[7] << 8)}
+
+
+def encode_lgt_mfr(light_index: int, hw_revision: int, manufacturer_id: int,
+                   model_number: int) -> bytes:
+    _lgt_index(light_index)
+    return bytes([PAGE_LGT_MFR, light_index, 0, hw_revision]) \
+        + manufacturer_id.to_bytes(2, "little") + model_number.to_bytes(2, "little")
+
+
+def decode_lgt_mfr(p: bytes) -> dict:
+    return {"page": PAGE_LGT_MFR, "light_index": p[1], "hw_revision": p[3],
+            "manufacturer_id": p[4] | (p[5] << 8), "model_number": p[6] | (p[7] << 8)}
+
+
+def encode_lgt_product(light_index: int, sw_supplemental: int, sw_main: int,
+                       serial_number: int) -> bytes:
+    _lgt_index(light_index)
+    return bytes([PAGE_LGT_PRODUCT, light_index, sw_supplemental, sw_main]) \
+        + serial_number.to_bytes(4, "little")
+
+
+def decode_lgt_product(p: bytes) -> dict:
+    return {"page": PAGE_LGT_PRODUCT, "light_index": p[1], "sw_supplemental": p[2],
+            "sw_main": p[3], "serial_number": int.from_bytes(p[4:8], "little")}
+
+
+def encode_lgt_main_id(device_number: int, trans_type: int) -> bytes:
+    return bytes([PAGE_LGT_MAIN_ID, 0xFF, 0xFF, 0xFF, 0xFF]) \
+        + device_number.to_bytes(2, "little") + bytes([trans_type])
+
+
+def decode_lgt_main_id(p: bytes) -> dict:
+    return {"page": PAGE_LGT_MAIN_ID, "device_number": p[5] | (p[6] << 8),
+            "trans_type": p[7]}
+
+
+def encode_lgt_supplement(light_index: int, sub_index: int,
+                          battery_pct: int) -> bytes:
+    _lgt_index(light_index)
+    _lgt_range("sub-light index", sub_index, 4)
+    if battery_pct > 100 and battery_pct != 0xFF:
+        raise ValueError(f"battery {battery_pct}")
+    return bytes([PAGE_LGT_SUPPLEMENT, light_index, sub_index, 0, 0, 0, 0,
+                  battery_pct])
+
+
+def decode_lgt_supplement(p: bytes) -> dict:
+    return {"page": PAGE_LGT_SUPPLEMENT, "light_index": p[1], "sub_index": p[2] & 7,
+            "battery_pct": p[7]}
+
+
+def encode_lgt_disconnect(light_index: int, controller_id: int) -> bytes:
+    # Table 7-32 prints "reserved, 0x00" for byte 2; 7.16.2 has the
+    # controller fill it. 7.16.2 is followed.
+    _lgt_index(light_index)
+    return bytes([PAGE_LGT_DISCONNECT, light_index, controller_id, 0, 0, 0, 0, 0])
+
+
+def decode_lgt_disconnect(p: bytes) -> dict:
+    return {"page": PAGE_LGT_DISCONNECT, "light_index": p[1], "controller_id": p[2]}
+
+
+def encode_lgt_connect(light_index: int, controller_id: int, main_device: int,
+                       main_trans: int, *, n_secondaries: int = 0xFF,
+                       sub_index: int = 0, state: int = 0,
+                       light_type: int = 0) -> bytes:
+    """main_trans: the Edge sends the SHARED channel's tt (0x76 for a 0x75
+    main light), which is what the secondary opens its shared slave with."""
+    if light_index != LGT_INDEX_NO_CHANGE:
+        _lgt_range("light index", light_index, LGT_INDEX_MAX, 1)
+    if n_secondaries != 0xFF:
+        _lgt_range("secondaries", n_secondaries, 62)
+    _lgt_range("sub-light index", sub_index, 4)
+    _lgt_range("state", state, 3)
+    _lgt_range("light type", light_type, 7)
+    return bytes([PAGE_LGT_CONNECT, light_index, n_secondaries, controller_id,
+                  sub_index | (state << 3) | (light_type << 5)]) \
+        + main_device.to_bytes(2, "little") + bytes([main_trans])
+
+
+def decode_lgt_connect(p: bytes) -> dict:
+    return {"page": PAGE_LGT_CONNECT, "light_index": p[1], "n_secondaries": p[2],
+            "controller_id": p[3], "sub_index": p[4] & 7, "state": (p[4] >> 3) & 3,
+            "light_type": p[4] >> 5, "main_device": p[5] | (p[6] << 8),
+            "main_trans": p[7]}
+
+
+def encode_lgt_settings(light_index: int, controller_id: int, seq: int, *,
+                        sub_index: int = 0, all_sublights: bool = False,
+                        light_type: int = LGT_CMD_TYPE_ANY, auto_setting: int = 0,
+                        brake_setting: int = 0, keep_focus: bool = False,
+                        adjust_intensity: bool = False, beam: int = LGT_BEAM_KEEP,
+                        mode: int = 0, adjustment: int = 0xFF) -> bytes:
+    _lgt_index(light_index)
+    _lgt_range("sub-light index", sub_index, 4)
+    _lgt_range("light type", light_type, 15)
+    if light_type in (1, 6) or 8 <= light_type <= 14:
+        raise ValueError(f"reserved command light type {light_type}")
+    _lgt_range("auto", auto_setting, 2)
+    _lgt_range("brake", brake_setting, 2)
+    _lgt_range("beam", beam, 3)
+    if mode != 0 and not lgt_mode_defined(mode):
+        raise ValueError(f"reserved mode {mode}")
+    return bytes([PAGE_LGT_SETTINGS, light_index,
+                  sub_index | (0x08 if all_sublights else 0) | (light_type << 4),
+                  seq & 0xFF, controller_id,
+                  auto_setting | (brake_setting << 2) | (0x10 if keep_focus else 0)
+                  | (0x20 if adjust_intensity else 0),
+                  beam | (mode << 2), adjustment])
+
+
+def decode_lgt_settings(p: bytes) -> dict:
+    return {"page": PAGE_LGT_SETTINGS, "light_index": p[1], "sub_index": p[2] & 7,
+            "all_sublights": bool(p[2] & 8), "light_type": p[2] >> 4, "seq": p[3],
+            "controller_id": p[4], "auto_setting": p[5] & 3,
+            "brake_setting": (p[5] >> 2) & 3, "keep_focus": bool(p[5] & 0x10),
+            "adjust_intensity": bool(p[5] & 0x20), "beam": p[6] & 3,
+            "mode": p[6] >> 2, "adjustment": p[7]}
+
+
+def encode_lgt_decimation(timeout_ms: int, rate: int) -> bytes:
+    _lgt_range("rate", rate, 1)
+    return bytes([PAGE_LGT_DECIMATION, 0xFF, 0xFF, 0xFF, 0xFF]) \
+        + timeout_ms.to_bytes(2, "little") + bytes([rate])
+
+
+def decode_lgt_decimation(p: bytes) -> dict:
+    return {"page": PAGE_LGT_DECIMATION, "timeout_ms": p[5] | (p[6] << 8),
+            "rate": p[7]}
+
+
+def encode_lgt_request(light_index: int, requested_page: int,
+                       descriptor1: int = 0xFF, response: int = 0x80) -> bytes:
+    """Page 70 as Bike Lights uses it: byte 1 the light index (0xFF when the
+    requested page has none), descriptor 1 the sub-light or mode number."""
+    if light_index != 0xFF:
+        _lgt_index(light_index)
+    if response == 0:
+        raise ValueError("response 0 is invalid")
+    return bytes([PAGE_COMMON_REQUEST, light_index, 0xFF, descriptor1, 0xFF,
+                  response, requested_page, 0x01])
+
+
+def decode_lgt_request(p: bytes) -> dict:
+    if p[7] != 0x01 or p[5] == 0:
+        return {"page": PAGE_COMMON_REQUEST, "raw": p}
+    return {"page": PAGE_COMMON_REQUEST, "light_index": p[1],
+            "requested_page": p[6], "descriptor1": p[3], "response": p[5]}
+
+
+def decode_lgt_opaque(p: bytes) -> dict:
+    """Carried, never interpreted: page 9 (RearVue 820, on request; pages
+    7-15 are reserved), page 0 (the RearVue's first frame on a newly opened
+    0x24 channel is address 1, all zero - its buffer before the first page),
+    and the manufacturer range 0xF0-0xFF."""
+    key = "manufacturer_specific" if p[0] >= 0xF0 else "undocumented"
+    return {"page": p[0], key: True, "data": bytes(p[1:8])}
+
+
+def lgt_to_shared(p: bytes) -> bytes:
+    if p[0] == PAGE_LGT_MAIN_ID:
+        raise ValueError("page 18 has no light index")
+    return bytes([p[1], p[0]]) + bytes(p[2:8])
+
+
+def lgt_from_shared(p: bytes) -> bytes:
+    return bytes([p[1], p[0]]) + bytes(p[2:8])
+
+
+_LGT_DECODERS = {
+    0x00: decode_lgt_opaque,
+    PAGE_LGT_STATE: decode_lgt_state,
+    PAGE_LGT_CAPS: decode_lgt_caps,
+    PAGE_LGT_SUB_STATE: decode_lgt_sub_state,
+    PAGE_LGT_SUB_CAPS: decode_lgt_sub_caps,
+    PAGE_LGT_MODE: decode_lgt_mode,
+    PAGE_LGT_SUB_MODES: decode_lgt_sub_modes,
+    PAGE_LGT_UNDOCUMENTED_9: decode_lgt_opaque,
+    PAGE_LGT_MFR: decode_lgt_mfr,
+    PAGE_LGT_PRODUCT: decode_lgt_product,
+    PAGE_LGT_MAIN_ID: decode_lgt_main_id,
+    PAGE_LGT_SUPPLEMENT: decode_lgt_supplement,
+    PAGE_LGT_DISCONNECT: decode_lgt_disconnect,
+    PAGE_LGT_CONNECT: decode_lgt_connect,
+    PAGE_LGT_SETTINGS: decode_lgt_settings,
+    PAGE_LGT_DECIMATION: decode_lgt_decimation,
+    PAGE_COMMON_REQUEST: decode_lgt_request,
+}
+_LGT_DECODERS.update({p: decode_lgt_opaque for p in range(0xF0, 0x100)})
+
+
+def _lgt_kw(d: dict, *drop) -> dict:
+    return {k: v for k, v in d.items() if k not in ("page", "shared") + drop}
+
+
+def encode_lgt_page(d: dict) -> bytes:
+    """Re-encode any dict a light decoder returned (broadcast layout)."""
+    p = d["page"]
+    if p == PAGE_LGT_STATE:
+        return encode_lgt_state(**_lgt_kw(d))
+    if p == PAGE_LGT_CAPS:
+        return encode_lgt_caps(**_lgt_kw(d))
+    if p == PAGE_LGT_SUB_STATE:
+        return encode_lgt_sub_state(d["light_index"], d["sub"])
+    if p == PAGE_LGT_SUB_CAPS:
+        return encode_lgt_sub_caps(**_lgt_kw(d))
+    if p == PAGE_LGT_MODE:
+        return encode_lgt_mode(**_lgt_kw(d))
+    if p == PAGE_LGT_SUB_MODES:
+        return encode_lgt_sub_modes(**_lgt_kw(d))
+    if p == PAGE_LGT_MFR:
+        return encode_lgt_mfr(**_lgt_kw(d))
+    if p == PAGE_LGT_PRODUCT:
+        return encode_lgt_product(**_lgt_kw(d))
+    if p == PAGE_LGT_MAIN_ID:
+        return encode_lgt_main_id(**_lgt_kw(d))
+    if p == PAGE_LGT_SUPPLEMENT:
+        return encode_lgt_supplement(**_lgt_kw(d))
+    if p == PAGE_LGT_DISCONNECT:
+        return encode_lgt_disconnect(**_lgt_kw(d))
+    if p == PAGE_LGT_CONNECT:
+        return encode_lgt_connect(**_lgt_kw(d))
+    if p == PAGE_LGT_SETTINGS:
+        return encode_lgt_settings(**_lgt_kw(d))
+    if p == PAGE_LGT_DECIMATION:
+        return encode_lgt_decimation(**_lgt_kw(d))
+    if p == PAGE_COMMON_REQUEST and "raw" not in d:
+        return encode_lgt_request(**_lgt_kw(d))
+    if "data" in d:
+        return bytes([p]) + d["data"]
+    raise ValueError(f"no light encoder for page {p:#x}")
+
+
 _TYPE_DECODERS = {
     RD_DEVICE_TYPE: _RD_DECODERS,
     TRK_DEVICE_TYPE: _TRK_DECODERS,
     CTRL_DEVICE_TYPE: _CTRL_DECODERS,
     RDR_DEVICE_TYPE: _RDR_DECODERS,
+    LGT_DEVICE_TYPE: _LGT_DECODERS,
 }
 
 
@@ -5110,6 +5606,15 @@ def decode(payload: bytes, device_type: int) -> dict:
 
     if device_type == HRM_DEVICE_TYPE:
         return decode_hr(payload)
+
+    # Bike Lights' shared channel carries the broadcast pages with bytes 0
+    # and 1 swapped (light index first): swap back, then decode as 0x23.
+    if device_type == LGT_SHARED_DEVICE_TYPE:
+        bc = lgt_from_shared(payload)
+        decoder = _LGT_DECODERS.get(bc[0])
+        result = decoder(bc) if decoder else {"page": bc[0], "raw": payload}
+        result["shared"] = True
+        return result
 
     # FE-C and SDM are dispatched on the DEVICE TYPE before payload[0] is
     # looked at, and that ordering is load-bearing rather than tidy: module
@@ -5346,6 +5851,12 @@ PROFILES = {
         "period": RDR_PERIOD,
         "pages": (PAGE_RDR_TARGETS_A,),
         "label": "bike radar, device type 0x28",
+    },
+    "bike_lights": {
+        "device_type": LGT_DEVICE_TYPE,
+        "period": LGT_PERIOD,
+        "pages": (PAGE_LGT_STATE,),
+        "label": "bike light (broadcast channel), device type 0x23",
     },
     "sdm": {
         "device_type": SDM_DEVICE_TYPE,

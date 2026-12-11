@@ -94,6 +94,10 @@
 #include <radiant/radiant_profile_radar.h>
 #include <radiant/radiant_radar_adapter.h>
 #endif
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHTS
+#include <radiant/radiant_light_adapter.h>
+#include <radiant/radiant_profile_light.h>
+#endif
 
 #include "bridge_app.h"
 
@@ -168,6 +172,13 @@ static struct radiant_env_adapter   env_adapters[RADIANT_BINDING_MAX];
 static struct radiant_radar_adapter radar_adapters[RADIANT_BINDING_MAX];
 #endif
 
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHTS
+/* Bike light (0x23, the light's broadcast channel). Its AVAILABLE goes 0 after
+ * 2 s with no light page, a time rule like the radar's, so it is ticked from
+ * bridge_pump.c's loop too. */
+static struct radiant_light_adapter light_adapters[RADIANT_BINDING_MAX];
+#endif
+
 int ant_bridge_channel_bind(uint8_t channel, uint32_t source)
 {
 	if (channel >= TAP_CHANNELS || source >= RADIANT_BINDING_MAX) {
@@ -196,6 +207,9 @@ int ant_bridge_channel_bind(uint8_t channel, uint32_t source)
 #ifdef CONFIG_ANT_DONGLE_RADAR
 	radiant_radar_adapter_init(&radar_adapters[source]);
 #endif
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHTS
+	radiant_light_adapter_init(&light_adapters[source]);
+#endif
 	chan_source[channel] = source;
 	return 0;
 }
@@ -220,16 +234,27 @@ uint32_t ant_bridge_unbound_drops(void)
 	return unbound_drops;
 }
 
-void ant_bridge_radar_tick(uint64_t now_us)
+void ant_bridge_timeout_tick(uint64_t now_us)
 {
-#ifdef CONFIG_ANT_DONGLE_RADAR
+#if defined(CONFIG_ANT_DONGLE_RADAR) || defined(CONFIG_ANT_DONGLE_BIKE_LIGHTS)
 	for (uint32_t source = 0u; source < RADIANT_BINDING_MAX; source++) {
 		const struct radiant_binding *b = radiant_binding_get(source);
 
-		if (b != NULL && b->devtype == RADIANT_PROFILE_RADAR_DEVICE_TYPE) {
+		if (b == NULL) {
+			continue;
+		}
+#ifdef CONFIG_ANT_DONGLE_RADAR
+		if (b->devtype == RADIANT_PROFILE_RADAR_DEVICE_TYPE) {
 			(void)radiant_radar_adapter_tick(&radar_adapters[source],
 							 source, now_us);
 		}
+#endif
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHTS
+		if (b->devtype == RADIANT_PROFILE_LIGHT_DEVICE_TYPE) {
+			(void)radiant_light_adapter_tick(&light_adapters[source],
+							 source, now_us);
+		}
+#endif
 	}
 #else
 	ARG_UNUSED(now_us);
@@ -473,6 +498,13 @@ void ant_dongle_rx_tap(const struct radiant_ant_msg *msg)
 #ifdef CONFIG_ANT_DONGLE_RADAR
 	else if (b->devtype == RADIANT_PROFILE_RADAR_DEVICE_TYPE) {
 		(void)radiant_radar_adapter_decode(&radar_adapters[source], source,
+						   &msg->data[1],
+						   ant_bridge_now_us());
+	}
+#endif
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHTS
+	else if (b->devtype == RADIANT_PROFILE_LIGHT_DEVICE_TYPE) {
+		(void)radiant_light_adapter_decode(&light_adapters[source], source,
 						   &msg->data[1],
 						   ant_bridge_now_us());
 	}
