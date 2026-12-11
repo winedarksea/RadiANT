@@ -53,6 +53,40 @@ bool radiant_profile_compat_is_compat_page(uint8_t byte0)
 	       page == RADIANT_PROFILE_COMPAT_PAGE_ATTEST_II;
 }
 
+/*
+ * A beacon frame 0 as encode_beacon() below builds it: index 0 in byte [1]'s
+ * high nibble, version 1, reserved bits [3] 7:6 and byte [7] clear. Structure
+ * only; the hint inside is judged by radiant_sec_compat_rx_claim().
+ */
+static bool beacon_frame0_well_formed(const uint8_t *body)
+{
+	return (body[1] >> 4) == RADIANT_PROFILE_COMPAT_FRAME_BEACON_0 &&
+	       (body[2] >> 4) == RADIANT_PROFILE_COMPAT_VERSION &&
+	       (body[3] & 0xC0u) == 0u && body[7] == 0u;
+}
+
+int radiant_profile_compat_rx(uint8_t ch, const uint8_t *body, bool toggle,
+			      uint64_t t_sync)
+{
+	uint8_t page;
+	uint8_t sub = 0u;
+
+	if (body == NULL) {
+		return -EINVAL;
+	}
+	page = toggle ? (uint8_t)(body[0] & RADIANT_PROFILE_COMPAT_PAGE_MASK) : body[0];
+
+	if (page == RADIANT_PROFILE_COMPAT_PAGE_BEACON && beacon_frame0_well_formed(body)) {
+		/* A hint that is not this key's claims nothing and is not an
+		 * error: a stale epoch or another key group. */
+		(void)radiant_sec_compat_rx_claim(ch, &body[4]);
+	} else if (page == RADIANT_PROFILE_COMPAT_PAGE_ATTEST_I ||
+		   page == RADIANT_PROFILE_COMPAT_PAGE_ATTEST_II) {
+		sub = (uint8_t)(page & 0x0Fu);
+	}
+	return radiant_sec_compat_rx(ch, sub, body, RADIANT_PROFILE_COMPAT_FRAME_LEN, t_sync);
+}
+
 static bool toggle_now(const struct radiant_profile_compat *pc)
 {
 	if (pc->cfg.toggle == NULL) {

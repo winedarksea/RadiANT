@@ -96,6 +96,12 @@ extern "C" {
  * channel). A secured-range page is withheld rather than sent in the clear;
  * the same call succeeds once radiant_sec_set_epoch() arms the channel. */
 #define RADIANT_SEC_EUNARMED -8
+/* A compat attestation page number from a sender that has not claimed compat
+ * on this channel, whose tag did not verify: another vendor's page on the same
+ * number (a Garmin HRM-Pro sends its own 0x71 and 0x72 on device type 0x78),
+ * not a forgery. Counted apart and reported as nothing
+ * (docs/radiant-security-compat.md section 11.8). */
+#define RADIANT_SEC_EFOREIGN -9
 
 /*
  * An opaque key handle. NEVER a `const uint8_t key[16]` at a call site.

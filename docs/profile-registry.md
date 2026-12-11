@@ -348,7 +348,7 @@ rule this registry already states for device types.
 | `0x78` | `0x50` | Common page 80, manufacturer | `ant_pages.encode_common_80` | Byte-exact ANT+, and it carries the toggle in bit 7 like every page here |
 | `0x78` | `0x51` | Common page 81, product | `ant_pages.encode_common_81` | Byte-exact ANT+ |
 | `0x78` | `0x70` | RadiANT compat beacon | `ant_pages.encode_compat_beacon` | The same number as on `0x0B`, so a receiver has one rule |
-| `0x78` | `0x71-0x72` | RadiANT compat attestation | `ant_pages.encode_compat_attest_tier1` | The same numbers as on `0x0B` |
+| `0x78` | `0x71-0x72` | RadiANT compat attestation | `ant_pages.encode_compat_attest_tier1` | The same numbers as on `0x0B`. **Collides:** a Garmin HRM-Pro sends HR pages `0x71`/`0x72` of its own (on air 2026-12-11). A failed page counts as a forgery only after the sender claimed compat (matching beacon hint or a verified page); before that it is `foreign`. `radiant-security-compat.md` 11.8 |
 | `0x1E` | `0x00` | Running Dynamics A | `ant_pages.encode_rd_a` | Main page; cadence, vertical oscillation, ground contact time, stance time %, step count. Ground contact time keeps its **three low** bits in byte `[4]` and its eight high bits in byte `[5]` |
 | `0x1E` | `0x01` | Running Dynamics B | `ant_pages.encode_rd_b` | Main page; ground contact balance, vertical ratio, step length, module orientation, session leader id |
 | `0x1E` | `0x10` | Session Leader Speed Metrics | `ant_pages.encode_rd_speed` | Back channel, display -> sensor. Two sentinels of two different widths, either one invalidating the speed |

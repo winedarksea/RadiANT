@@ -893,6 +893,59 @@ attestation MAC failing closed; and the heart-rate toggle-bit sequence must not
 be disturbed by inserted pages, which is **a bench question against a real head
 unit, not a documentation question**.
 
+#### The collision is real on heart rate, and the receiver rule that answers it
+
+**`0x71` and `0x72` collide on `0x78`.** A Garmin HRM-Pro (device type `0x78`,
+transmission type `0xD1`) sends heart-rate pages `0x71` and `0x72` of its own,
+in bursts, toggle bit included (heard on air 2026-12-11, receive-only:
+`72 01 49 20 fb 96 0f 52` and its toggled copy `0xF2`, and `71 01 00 ff ..`;
+bytes `[4..7]` are the heart-rate shared tail, and what bytes `[1..3]` mean is
+not established). It sent no `0x70`. Every RadiANT receiver tracking that strap
+hears them, and to the compat layer they are attestation pages whose tags fail.
+The allocation stays where it is: the HR namespace is 7 bits and the compat
+numbers must be the same on every compat profile, so moving them only moves the
+collision to whichever vendor uses the new numbers.
+
+**The rule: a failed attestation page is a forgery only from a sender that has
+claimed compat.** A sender claims compat on a channel by either
+
+- a beacon frame 0 (page `0x70`, frame index 0, version 1, reserved bits clear)
+  whose key-group hint is the one the receiver's key gives at its held base
+  epoch, which another vendor's page matches with probability 2^-24; or
+- an attestation page that verifies.
+
+Every attestation page is still tried, so a genuine `advertise = off` sensor
+verifies and thereby claims. But a page that fails **before** the claim is
+counted in `foreign` (`struct radiant_sec_compat_stats`), returns
+`RADIANT_SEC_EFOREIGN`, and reports nothing: no verdict through
+`radiant_sec_compat_verdict()`, no `tier1_unverified`/`tier2_unverified`, last
+verdict unchanged. A page that fails **after** it is a forgery, exactly as
+before. The claim says what the sender is, not which epoch it is in, so an
+epoch change keeps it and only a new root (`set_key`) or releasing the channel
+clears it. `radiant_profile_compat_rx()` is the page layer's half: it maps byte
+`[0]` to the subtype (with the toggle bit off on `0x78` only, since `0xF1` on
+`0x0B` is a manufacturer page) and hands a well-formed beacon frame 0's hint to
+`radiant_sec_compat_rx_claim()`. `tools/ant_verify.py` applies the same rule.
+
+What this costs, and why it costs nothing that matters: a forger who sends bad
+attestation pages to a receiver that has heard neither a beacon nor a verified
+page is counted as foreign rather than as a forger. The stream verdict is
+untouched by the rule — a pinned stream that nothing has verified is
+`UNVERIFIED` either way — so the forger gains nothing but anonymity in a
+counter. A forger who replays the sensor's beacon first has claimed compat on
+its behalf and is counted. A receiver holding the **wrong key** for a genuine
+sensor also sees foreign pages, not failures: its hint does not match, which is
+the honest reading (nothing on air proves that sender is compat under this key).
+
+**Heart-rate decoding is not this layer's business.** The bridge's heart-rate
+decoder reads bytes `[4..7]` of every `0x78` page, so the HRM-Pro's `0x71` and
+`0x72` decode as the heart-rate pages they are. The converse is open: a
+genuine RadiANT Tier I or Tier II page has tag bytes at `[4..7]`, and
+`radiant_hr_adapter_decode()` reads them as heart rate today on any channel
+that tracks a compat strap (`apps/dongle_thread/src/rx_tap.c` has no compat
+filter). Skipping `0x71`/`0x72` there would be safe for the HRM-Pro too (every
+page repeats the tail), but it is not done here.
+
 **Provenance (section 12) is a separate allocation and the two-number rule does
 not cover it.** It uses `0xF5` and `0xF6` (`0xF0 | sub`, subtypes 5 and 6), in
 the manufacturer-specific range `0xE0`-`0xFF` that only **non-toggle** device
