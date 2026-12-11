@@ -140,6 +140,8 @@ extern "C" {
  *   OPEN_WAIT       HR-RD display: after an acknowledged page 0x4A, how long
  *                   to wait for page 4 byte [1] to name a frequency before
  *                   sending it again. Ours, not the document's.
+ *   OPEN_ROUND      HR-RD display: after a round of OPEN_CMD_TRIES failed
+ *                   attempts, the pause before the next round. Ours.
  */
 #define RADIANT_PROFILE_RD_LEADER_TIMEOUT_DEFAULT_MS 10000u
 #define RADIANT_PROFILE_RD_LEADER_TIMEOUT_MIN_MS     5000u /* exclusive */
@@ -147,6 +149,7 @@ extern "C" {
 #define RADIANT_PROFILE_RD_SESSION_PING_MS           10000u
 #define RADIANT_PROFILE_RD_PING_INTERVAL_MS          1000u
 #define RADIANT_PROFILE_RD_OPEN_WAIT_MS              5000u
+#define RADIANT_PROFILE_RD_OPEN_ROUND_MS             30000u
 
 /* Display attempts: page 0x4A (Fig 4-6 "retry if necessary", bounded here),
  * the page 70 request for page 0x4A (Fig 4-6 "number of requests > 3"), and

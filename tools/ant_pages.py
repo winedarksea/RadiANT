@@ -652,6 +652,7 @@ RD_SESSION_FIRST_PING_MS = 30000       # HR-RD strap: first ping after opening
 RD_SESSION_PING_MS = 10000             # HR-RD strap: between pings
 RD_PING_INTERVAL_MS = 1000             # HR-RD display: 1 Hz pings
 RD_OPEN_WAIT_MS = 5000                 # HR-RD display: ack'd 0x4A, no enum yet
+RD_OPEN_ROUND_MS = 30000               # HR-RD display: pause between rounds of tries
 RD_OPEN_CMD_TRIES = 3
 RD_REQUEST_4A_TRIES = 3
 RD_LEADER_REQ_TRIES = 3
@@ -810,6 +811,9 @@ def encode_rd_speed(speed_256: int | None) -> bytes:
     else:
         _rd_check("speed_256", speed_256, RD_SPEED_INVALID_INT * 256 - 1)
         whole, frac = divmod(speed_256, RD_SPEED_PER_MPS)
+        # 0xFF is the fraction's own sentinel: 255/256 goes out as 254/256.
+        if frac == RD_SPEED_INVALID_FRAC:
+            frac -= 1
     return bytes([PAGE_RD_SPEED,
                   (whole & 0x0F) | ((frac & 0x0F) << 4),
                   ((frac >> 4) & 0x0F) | 0xF0]) + bytes([INVALID_U8] * 5)
