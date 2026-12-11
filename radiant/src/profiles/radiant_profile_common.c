@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /*
- * radiant_profile_common.c - ANT+ common pages 80, 81 and 82 (encode) and 84 (decode).
+ * radiant_profile_common.c - ANT+ common pages 80, 81, 82 and 88 (encode), 84 and 88
+ * (decode), and the page 70 request parser.
  *
  * Provenance: docs/device-profiles.md section "Common pages" (formerly
  * docs/ant-plus-profiles.md, absorbed into it) and its mirror
@@ -110,5 +111,78 @@ int radiant_profile_common_decode_84(const uint8_t *body, struct radiant_profile
 	out->slot[1].subpage = body[3];
 	out->slot[1].raw = (uint16_t)body[6] | ((uint16_t)body[7] << 8);
 
+	return 0;
+}
+
+/* ── Page 70, Request Data Page ─────────────────────────────────────────── */
+
+int radiant_profile_common_decode_70(const uint8_t *body, struct radiant_profile_common_70 *out)
+{
+	if (body == NULL || out == NULL) {
+		return -EINVAL;
+	}
+	if (body[0] != RADIANT_PROFILE_COMMON_PAGE_70) {
+		return -EINVAL;
+	}
+	if (body[7] != RADIANT_PROFILE_COMMON_REQUEST_CMD_DATA_PAGE) {
+		return -ENOTSUP;
+	}
+	/* Byte [5]: 0x00 is the document's "invalid", 0x80 is "until a
+	 * successful acknowledge". */
+	if (body[5] == 0u) {
+		return -EINVAL;
+	}
+
+	out->page = body[6];
+	out->count = (uint8_t)(body[5] & 0x7Fu);
+	out->acked = (body[5] & 0x80u) != 0u;
+	out->until_ack = (body[5] == 0x80u);
+	out->descriptor1 = body[3];
+	out->descriptor2 = body[4];
+	return 0;
+}
+
+int radiant_profile_common_encode_70(uint8_t page, uint8_t response, uint8_t *body)
+{
+	if (body == NULL || response == 0u) {
+		return -EINVAL;
+	}
+
+	body[0] = RADIANT_PROFILE_COMMON_PAGE_70;
+	body[1] = RADIANT_PROFILE_COMMON_INVALID_U8; /* reserved */
+	body[2] = RADIANT_PROFILE_COMMON_INVALID_U8; /* reserved */
+	body[3] = RADIANT_PROFILE_COMMON_INVALID_U8; /* descriptor 1: no subpage */
+	body[4] = RADIANT_PROFILE_COMMON_INVALID_U8; /* descriptor 2: no subpage */
+	body[5] = response;
+	body[6] = page;
+	body[7] = RADIANT_PROFILE_COMMON_REQUEST_CMD_DATA_PAGE;
+	return 0;
+}
+
+/* ── Page 88, Sensor Location ───────────────────────────────────────────── */
+
+int radiant_profile_common_88(uint8_t location, uint8_t *body)
+{
+	if (body == NULL) {
+		return -EINVAL;
+	}
+
+	body[0] = RADIANT_PROFILE_COMMON_PAGE_88;
+	for (int i = 1; i < 7; i++) {
+		body[i] = RADIANT_PROFILE_COMMON_INVALID_U8; /* reserved */
+	}
+	body[7] = location;
+	return 0;
+}
+
+int radiant_profile_common_decode_88(const uint8_t *body, uint8_t *location)
+{
+	if (body == NULL || location == NULL) {
+		return -EINVAL;
+	}
+	if (body[0] != RADIANT_PROFILE_COMMON_PAGE_88) {
+		return -EINVAL;
+	}
+	*location = body[7];
 	return 0;
 }

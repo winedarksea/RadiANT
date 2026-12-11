@@ -570,6 +570,40 @@ class TestRunningDynamicsPages(unittest.TestCase):
         self.assertEqual(ap.RD_PERIOD_HR_RD, ap.HRM_PERIOD)
         self.assertEqual(ap.RD_PERIODS, (4096, 8070))
 
+    def test_page_88_layout(self):
+        # Table 6-15, hand-placed; test_profile_rd.c test_page_88_layout has
+        # the same vector.
+        self.assertEqual(ap.encode_common_88(5),
+                         bytes([0x58, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x05]))
+        self.assertEqual(ap.decode_common_88(ap.encode_common_88(9))["location"], 9)
+        with self.assertRaises(ValueError):
+            ap.encode_common_88(256)
+
+    def test_page_70_request_layout(self):
+        # Table 6-14; test_profile_rd.c test_page_70_parser has this vector.
+        self.assertEqual(ap.encode_common_70(0x58, count=4, acked=True),
+                         bytes([0x46, 0xFF, 0xFF, 0xFF, 0xFF, 0x84, 0x58, 0x01]))
+
+    def test_open_channel_reply(self):
+        # test_profile_rd_session.c test_open_cmd_reply_body.
+        self.assertEqual(ap.encode_rd_open_channel_reply(None),
+                         bytes([0x4A, 0, 0, 0, 0x1E, 0xFF, 0x86, 0x1F]))
+        self.assertEqual(ap.encode_rd_open_channel_reply(0xABCDEF, 61),
+                         bytes([0x4A, 0xEF, 0xCD, 0xAB, 0x1E, 61, 0x86, 0x1F]))
+
+    def test_close_session_and_timers(self):
+        self.assertEqual(ap.PAGE_RD_CLOSE_SESSION, 0x4B)
+        self.assertEqual(ap.decode(bytes([0x4B] + [0xFF] * 7),
+                                   ap.RD_DEVICE_TYPE)["page"], 0x4B)
+        self.assertGreater(ap.RD_LEADER_TIMEOUT_DEFAULT_MS,
+                           ap.RD_LEADER_TIMEOUT_MIN_MS)
+        self.assertEqual((ap.RD_SESSION_FIRST_PING_MS, ap.RD_SESSION_PING_MS),
+                         (30000, 10000))
+
+    def test_cadence_type_allocated(self):
+        self.assertEqual(ap.TLM_TYPES[0x29], ("cadence", "1/min"))
+        self.assertEqual(ap.TLM_TYPES[0x27], ("time interval", "s"))
+
 
 class TestTrackerPages(unittest.TestCase):
     """ANT+ Tracker"""

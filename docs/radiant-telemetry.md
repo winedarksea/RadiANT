@@ -762,7 +762,7 @@ no per-vendor code. Adding a field to a node adds zero lines to the bridge.
 Canonical units are SI wherever an SI unit exists. There are exactly two
 exceptions, both noted in the table, both because every other system in the
 chain (ANT+, BLE, Matter) already uses the non-SI unit and converting twice
-would only create rounding.
+would only create rounding: `0x26` heart rate (bpm) and `0x29` cadence (1/min).
 
 **SI is the contract; Matter is an alignment.** A field type owes the vocabulary
 a canonical unit and a scale — that is what makes it a field type. Where a
@@ -804,6 +804,12 @@ per-beat spacing HRV is computed from — is an *instantaneous* duration, which
 requires the accumulate bit. A CGM's reading-age field is the same quantity
 (`docs/device-profiles.md` section 4). `0x28` substance concentration is
 allocated for the same reason: two unrelated users.
+
+**`0x29` cadence is events per minute.** Running dynamics reports strides/min in
+1/32 steps (exact at raw × 3125, exp −5), and the bicycle power and speed/cadence
+profiles report crank rpm. Those are two unrelated users of one quantity, so it
+is a type. Hz would be the SI unit, but no profile in the chain states cadence
+that way, so this is the second stated exception.
 
 **The allocation rule: in every copy of the table at once, or not at all.**
 The table is mirrored in `tools/ant_pages.py` (`TLM_TYPES`), and a type that
@@ -850,6 +856,7 @@ evidence that it is a *type*.
 | `0x26` | heart rate | **bpm** (non-SI, exception) | *(no cluster; see below)* | — |
 | `0x27` | time interval | s | — | — |
 | `0x28` | substance concentration | mol/m^3 | — | — |
+| `0x29` | cadence | **1/min** (non-SI, exception) | — | — |
 
 **Diagnostic use of `0x10`, beyond a sensor node.** `radiant_radio_nrf.c` samples
 RSSI raw - nRF52840 errata 153 says the reading has a temperature-dependent

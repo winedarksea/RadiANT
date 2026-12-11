@@ -11,19 +11,13 @@
  * No radiant header, direct or transitive - same claim
  * radiant_hr_adapter.h makes.
  *
- * Two of the eight metrics are decoded but deliberately not published:
- * cadence (strides/min) and ground contact time (ms) have no home in the
- * section 7 vocabulary (mirrored across docs/radiant-telemetry.md section 7,
- * tools/ant_pages.py, radiant_bridge.h and the registry - allocating a type
- * in only one would be exactly the drift the mirror exists to prevent).
- * Ground contact time is the same unallocated slot as 0x27 time interval;
- * cadence is a second non-SI-rate gap like 0x26 heart rate. Both are still
- * readable from the struct radiant_profile_rd_metrics this adapter fills (hence
- * radiant_rd_adapter_decode() takes and keeps one rather than decoding into
- * a local) - nothing silently dropped.
+ * All eight metrics are published, each exact rather than approximated
+ * (section 7 vocabulary, mirrored across docs/radiant-telemetry.md section 7,
+ * tools/ant_pages.py and radiant_bridge.h):
  *
- * The six that do map are exact, not approximated:
- *
+ *   cadence               0x29 cadence     raw in 1/32 strides/min * 3125,
+ *                                          exp -5 (1/min)
+ *   ground contact time   0x27 time interval raw in ms, exp -3
  *   vertical oscillation  0x14 length      raw in micrometres, exp -6 (a
  *                                          quarter-millimetre is 250 um, so no
  *                                          rounding happens anywhere)
@@ -35,7 +29,10 @@
  *
  * The two percentage scales differ because the two wire scales do: 1/4 % is
  * exactly 25 * 10^-2 and 1/32 % is exactly 3125 * 10^-5. Neither loses a bit,
- * which is the property that made 0x24 usable for both.
+ * which is the property that made 0x24 usable for both. Cadence uses the
+ * same 1/32 construction. The decoded struct radiant_profile_rd_metrics is
+ * also kept in the adapter, so the walking and orientation flags stay
+ * readable.
  */
 
 #ifndef RADIANT_RD_ADAPTER_H_
@@ -52,12 +49,12 @@ extern "C" {
 #endif
 
 /* field_id assignments within one RD source (field_id stability: see
- * radiant_common_adapter.h). Gaps at 1 and 3 are reserved for cadence/GCT so
- * a future vocabulary allocation doesn't renumber the six that ship today. */
+ * radiant_common_adapter.h). 1 and 3 were held for cadence and ground contact
+ * time until their types were allocated, so nothing was renumbered. */
 #define RADIANT_RD_FIELD_VERTICAL_OSC 0u /* 0x14 length, instantaneous */
-#define RADIANT_RD_FIELD_CADENCE      1u /* RESERVED - no vocabulary type yet */
+#define RADIANT_RD_FIELD_CADENCE      1u /* 0x29 cadence, instantaneous */
 #define RADIANT_RD_FIELD_STANCE_TIME  2u /* 0x24 percentage, instantaneous */
-#define RADIANT_RD_FIELD_GCT          3u /* RESERVED - no vocabulary type yet */
+#define RADIANT_RD_FIELD_GCT          3u /* 0x27 time interval, instantaneous */
 #define RADIANT_RD_FIELD_STEP_COUNT   4u /* 0x36 event count, accumulating */
 #define RADIANT_RD_FIELD_BALANCE      5u /* 0x24 percentage, instantaneous */
 #define RADIANT_RD_FIELD_VERT_RATIO   6u /* 0x24 percentage, instantaneous */
@@ -89,7 +86,7 @@ void radiant_rd_adapter_init(struct radiant_rd_adapter *a);
  * other page (0x10/0x20/0x4A included - display conversation, not
  * measurement) is ignored and returns 0. `t_us` is the t_sync heard at.
  *
- * Returns samples posted: up to 3 for page 0x00, up to 3 for page 0x01,
+ * Returns samples posted: up to 5 for page 0x00, up to 3 for page 0x01,
  * fewer when a field is marked invalid (never published as a zero). The
  * first page 0x00 an instance sees publishes no step count (first-call
  * baseline: see radiant_common_adapter.h).
