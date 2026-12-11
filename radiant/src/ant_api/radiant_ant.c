@@ -1157,20 +1157,26 @@ static bool api_shared_exchange(uint8_t ch, const struct radiant_frame *f,
 {
 	enum api_shared_dest to;
 
-	if (!api_is_shared_slave(ch) || !radiant_transfer_is_idle(&api_xfer[ch])) {
-		/* An engine mid-transfer decides for itself: WAIT_NEXT is a
-		 * burst this slave already accepted. */
+	if (!api_is_shared_slave(ch)) {
 		return true;
 	}
 	if (!radiant_ctrl_is_slot_opener(f->ctrl_byte)) {
+		/* No address. A busy engine decides for itself (WAIT_NEXT is a
+		 * burst this slave accepted); an idle one has none to continue. */
+		if (!radiant_transfer_is_idle(&api_xfer[ch])) {
+			return true;
+		}
 		api_stats.shared_rx_other++;
 		return false;
 	}
+	/* An opener carries the address in every engine state: one for
+	 * another slave inside an accepted burst's window is still not ours. */
 	to = api_shared_to(ch, f->payload, f->payload_len, trans_type);
 	if (to == API_SHARED_MINE) {
 		return true;
 	}
-	if (to == API_SHARED_ALL && radiant_ctrl_is_last(f->ctrl_byte)) {
+	if (to == API_SHARED_ALL && radiant_ctrl_is_last(f->ctrl_byte) &&
+	    radiant_transfer_is_idle(&api_xfer[ch])) {
 		api_stats.shared_ack_to_all++;
 		api_xfer_rx_data((void *)(uintptr_t)ch, f->payload, f->payload_len,
 				 true);
@@ -1957,8 +1963,13 @@ static void api_search_acquired(uint8_t channel,
 	 * (review 2026-11-14, item 1). The search acquires on acknowledged data
 	 * too, so the message type is passed as the tracked switch does: D15
 	 * drops a secured-range page that is not a broadcast. A deferred or
-	 * dropped frame has still acquired the channel above. */
-	{
+	 * dropped frame has still acquired the channel above. A shared
+	 * slave's frame for another slave skips it (filtered below), as the
+	 * tracked switch does. */
+	shared = is_scan ? API_SHARED_NA
+			 : api_shared_to(channel, r->frame.payload,
+					 r->frame.payload_len, r->id.trans_type);
+	if (shared != API_SHARED_OTHER) {
 		int sec = radiant_sec_rx_ingest(
 			channel, r->frame.payload, r->frame.payload_len,
 			mt == RADIANT_MSG_BROADCAST, (uint64_t)r->t_sync);
@@ -1983,7 +1994,8 @@ static void api_search_acquired(uint8_t channel,
 	}
 #endif
 	/* A shared slave's acquiring broadcast is filtered as a tracked one
-	 * (api_shared_to()); a scan's is not, as a scan is no shared slave's. */
+	 * (api_shared_to()); a scan's is not, as a scan is no shared slave's.
+	 * Computed here too for builds without CONFIG_RADIANT_SEC. */
 	shared = is_scan ? API_SHARED_NA
 			 : api_shared_to(channel, r->frame.payload,
 					 r->frame.payload_len, r->id.trans_type);
@@ -3159,6 +3171,14 @@ static bool api_tracked_frame(uint8_t ch, const struct radiant_rx_event *evt,
 		(unsigned)api_ch[ch].bcast_valid);
 	switch (mt) {
 	case RADIANT_MSG_BROADCAST:
+		/* A shared slave's frame for another slave is synced on and goes
+		 * no further (sec 5.6): ahead of the policy guard, which would
+		 * otherwise hold it and deliver it later, unfiltered. */
+		shared = api_shared_to(ch, f.payload, f.payload_len, w.body[0]);
+		if (shared == API_SHARED_OTHER) {
+			api_stats.shared_rx_other++;
+			break;
+		}
 #if defined(CONFIG_RADIANT_SEC)
 		/*
 		 * RX policy guard: classification only, no crypto, so it is safe in ISR context.
@@ -3179,7 +3199,6 @@ static bool api_tracked_frame(uint8_t ch, const struct radiant_rx_event *evt,
 		 * one: another slave's 0x02 reply in a widened window does not.
 		 * On a shared slave, only a master frame with its own address
 		 * (api_shared_to()). */
-		shared = api_shared_to(ch, f.payload, f.payload_len, w.body[0]);
 		if (crc_failed || radiant_channel_is_master(ch) ||
 		    !radiant_ctrl_is_slot_opener(f.ctrl_byte) ||
 		    !api_shared_may_reply(shared)) {
@@ -3188,11 +3207,6 @@ static bool api_tracked_frame(uint8_t ch, const struct radiant_rx_event *evt,
 			api_ack_pending_send(ch, evt->t_sync);
 		} else if (api_ch[ch].bcast_pending) {
 			api_post_slave_bcast(ch, evt->t_sync);
-		}
-		if (shared == API_SHARED_OTHER) {
-			/* Synced on, not released (sec 5.6). */
-			api_stats.shared_rx_other++;
-			break;
 		}
 		/* crc_repaired means repaired AND delivered: counted only once the
 		 * host queue took the frame, so a repair the policy guard held or
@@ -5522,6 +5536,15 @@ radiant_ant_err_t radiant_ant_acknowledge_message_tx(uint8_t channel, uint8_t si
 		return (radiant_ant_err_t)RADIANT_WIRE_TRANSFER_IN_PROGRESS;
 	}
 	api_xfer_refresh_id(channel);
+	/* A shared slave sends only from a master frame carrying its address
+	 * (sec 5.6); the projected slot below answers whatever frame comes
+	 * next, so a shared slave that cannot hold the write refuses it. */
+	if (api_is_shared_slave(channel) &&
+	    (!api_xfer[channel].ready || radiant_sec_channel_is_secured(channel))) {
+		radiant_event_crit_exit(key);
+		k_mutex_unlock(&api_lock);
+		return (radiant_ant_err_t)RADIANT_WIRE_CHANNEL_IN_WRONG_STATE;
+	}
 	/* A secured channel takes the projected slot below, never a received
 	 * frame (see api_ack_pending_send()). */
 	if (!radiant_channel_is_master(channel) && api_xfer[channel].ready &&

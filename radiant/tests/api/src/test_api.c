@@ -11225,16 +11225,21 @@ ZTEST(api, test_shared_slave_drops_a_burst_for_another_slave_whole)
 	static const uint8_t first[8] = { 0x09u, 0x00u, 1, 2, 3, 4, 5, 6 };
 	static const uint8_t middle[8] = { 0xA1u, 0xA2u, 1, 2, 3, 4, 5, 6 };
 	static const uint8_t last[8] = { 0x09u, 0x00u, 9, 9, 9, 9, 9, 9 };
+	uint8_t  ack0 = radiant_transfer_reply_ctrl(RADIANT_CTRL_BURST_OPEN_SEQ0);
 	uint16_t dev;
 	uint32_t others;
+	uint32_t acks;
 
 	api_long_match();
 	open_and_acquire_shared_slave(SHARED_TT_2B, &dev);
 	shared_host_write(0x03u, 0x00u);
 	shared_clear_log();
 	others = s->shared_rx_other;
+	acks = count_tx_with_ctrl(ack0);
 
 	(void)air_shared(dev, RADIANT_CTRL_BURST_OPEN_SEQ0, SHARED_TT_2B, first);
+	zassert_equal(acks, count_tx_with_ctrl(ack0),
+		      "packet 0 of another slave's burst was acknowledged");
 	(void)air_shared(dev, RADIANT_CTRL_BURST_SEQ1, SHARED_TT_2B, middle);
 	(void)air_shared(dev, RADIANT_CTRL_BURST_LAST_SEQ0, SHARED_TT_2B, last);
 
@@ -11280,8 +11285,8 @@ ZTEST(api, test_shared_slave_holds_its_acknowledged_write_until_addressed)
 }
 
 /* A shared slave refuses to originate a burst (the engine cannot hold packet
- * 0 for its own address); the status byte reports both shared types. */
-ZTEST(api, test_shared_slave_refuses_bursts_and_status_reports_shared_types)
+ * 0 for its own address), and its status byte reports type 0x20. */
+ZTEST(api, test_shared_slave_refuses_bursts_and_reports_its_type)
 {
 	uint8_t  blk[8] = { 0x01u, 0x00u, 1, 2, 3, 4, 5, 6 };
 	uint8_t  status = 0u;
@@ -11298,9 +11303,13 @@ ZTEST(api, test_shared_slave_refuses_bursts_and_status_reports_shared_types)
 	zassert_equal((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SHARED_SLAVE,
 		      (uint8_t)(status & 0xF0u));
 	end_of_test();
+}
 
-	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
-		      radiant_ant_channel_unassign(CH));
+/* An assigned shared master reports type 0x30 in its status byte. */
+ZTEST(api, test_shared_master_status_reports_its_type)
+{
+	uint8_t status = 0u;
+
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
 		      radiant_ant_channel_assign(CH,
 			(uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SHARED_MASTER, 0u, 0u));
@@ -11310,4 +11319,38 @@ ZTEST(api, test_shared_slave_refuses_bursts_and_status_reports_shared_types)
 		      (uint8_t)(status & 0xF0u));
 	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
 		      radiant_ant_channel_unassign(CH));
+	api_assert_no_viol();
+}
+
+/* Review 2026-12-11: a slot opener for another slave arriving while this
+ * slave is inside a burst it accepted is still not its own: not acknowledged
+ * and not delivered. */
+ZTEST(api, test_shared_slave_mid_burst_opener_for_another_slave_is_refused)
+{
+	static const uint8_t mine0[8] = { 0x03u, 0x00u, 1, 2, 3, 4, 5, 6 };
+	static const uint8_t other[8] = { 0x05u, 0x00u, 7, 7, 7, 7, 7, 7 };
+	uint8_t  ack0 = radiant_transfer_reply_ctrl(RADIANT_CTRL_BURST_OPEN_SEQ0);
+	uint8_t  ackd = radiant_transfer_reply_ctrl(RADIANT_CTRL_ACK_DATA_OPEN);
+	uint16_t dev;
+	uint32_t acks0;
+	uint32_t acksd;
+
+	api_long_match();
+	open_and_acquire_shared_slave(SHARED_TT_2B, &dev);
+	shared_host_write(0x03u, 0x00u);
+	(void)air_shared(dev, RADIANT_CTRL_BROADCAST, SHARED_TT_2B, mine0);
+	shared_clear_log();
+	acks0 = count_tx_with_ctrl(ack0);
+	acksd = count_tx_with_ctrl(ackd);
+
+	(void)air_shared(dev, RADIANT_CTRL_BURST_OPEN_SEQ0, SHARED_TT_2B, mine0);
+	zassert_equal(acks0 + 1u, count_tx_with_ctrl(ack0),
+		      "setup: packet 0 of its own burst was not acknowledged");
+	(void)air_shared(dev, RADIANT_CTRL_ACK_DATA_OPEN, SHARED_TT_2B, other);
+	zassert_equal(acksd, count_tx_with_ctrl(ackd),
+		      "an opener for another slave was acknowledged mid-burst");
+	zassert_equal(0u, count_msgs((uint8_t)RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID),
+		      "an opener for another slave was delivered mid-burst");
+
+	end_of_test();
 }
