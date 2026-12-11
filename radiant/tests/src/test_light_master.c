@@ -92,6 +92,23 @@ ZTEST(radiant_light_master, test_init_refuses_bad_config)
 	zassert_equal(radiant_light_master_init(&lm, &c), 0);
 	zassert_equal(lm.cfg.custom[0].mode, 61u, "custom modes count down from 61 "
 		      "below the Beacon pair");
+	c = tail_cfg();
+	c.battery = 0u; /* Table 7-6 reserved */
+	zassert_equal(radiant_light_master_init(&lm, &c), -EINVAL);
+	c.battery = 8u;
+	zassert_equal(radiant_light_master_init(&lm, &c), -EINVAL);
+	c = tail_cfg();
+	c.beacon_level = RADIANT_PROFILE_LIGHT_LEVEL_HIGH + 1u;
+	zassert_equal(radiant_light_master_init(&lm, &c), -EINVAL);
+	c = tail_cfg();
+	c.device_number = 0u;
+	zassert_equal(radiant_light_master_init(&lm, &c), -EINVAL);
+	c = tail_cfg();
+	zassert_equal(radiant_light_master_init(&lm, &c), 0);
+	radiant_light_master_set_battery(&lm, 0u);
+	zassert_equal(lm.battery, RADIANT_PROFILE_LIGHT_BATTERY_GOOD, "level 0 ignored");
+	radiant_light_master_set_battery(&lm, 4u);
+	zassert_equal(lm.battery, 4u);
 }
 
 /* 7.3.2: an unconnected light repeats 1, 2, 80, 81 with index 0. */
@@ -176,7 +193,9 @@ ZTEST(radiant_light_master, test_connected_light_keeps_its_index)
 
 	init_tail(&lm);
 	zassert_equal(radiant_light_master_rx(&lm, edge_connect_main), 0);
-	zassert_equal(radiant_light_master_rx(&lm, edge_connect_sec), -ENOTSUP);
+	memcpy(c, edge_connect_sec, 8u);
+	c[1] = 3u; /* not one of its secondaries */
+	zassert_equal(radiant_light_master_rx(&lm, c), -ENOTSUP);
 	memcpy(c, edge_connect_main, 8u);
 	c[1] = 0xFFu;
 	zassert_equal(radiant_light_master_rx(&lm, c), -ENOTSUP);
@@ -419,19 +438,18 @@ ZTEST(radiant_light_master, test_phase_marker_aligns_a_secondary)
 	zassert_not_equal(lm.tick - lm.pattern_start, lm2.tick - lm2.pattern_start,
 			  "setup: the two lights should start out of phase");
 
+	/* The header's order: the main builds a message, the secondary
+	 * receives it, then both tick for that message. */
 	for (int i = 0; i < 16 && marker_at < 0; i++) {
 		zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), 0);
-		radiant_light_master_tick(&lm);
-		radiant_light_master_tick(&lm2);
 		if (radiant_light_phase_decode(body, &mode, &since) == 0) {
 			marker_at = i;
 			zassert_equal(mode, RADIANT_LIGHT_MODE_BEACON);
 			zassert_equal(body[0], 0u, "address 0");
-			/* Delivered as the main sent it, at the same tick. */
-			lm2.tick--;
 			zassert_equal(radiant_light_master_rx_shared(&lm2, body), 0);
-			lm2.tick++;
 		}
+		radiant_light_master_tick(&lm);
+		radiant_light_master_tick(&lm2);
 	}
 	zassert_true(marker_at >= 0, "no marker in 16 shared messages");
 	zassert_equal(lm.tick - lm.pattern_start, lm2.tick - lm2.pattern_start,
@@ -525,6 +543,199 @@ ZTEST(radiant_light_master, test_secondary_leaves_the_network)
 	radiant_light_master_shared_lost(&lm);
 	zassert_equal(lm.role, RADIANT_LIGHT_UNCONNECTED);
 	zassert_equal(radiant_light_master_action(&lm, &a), RADIANT_LIGHT_ACT_CLOSE_SHARED);
+}
+
+/* Settings bytes: page 34 to `index`, light type 2 (taillight). */
+static void settings(uint8_t *b, uint8_t index, uint8_t sub, uint8_t byte5, uint8_t mode,
+		     uint8_t adj)
+{
+	b[0] = RADIANT_PROFILE_LIGHT_PAGE_SETTINGS;
+	b[1] = index;
+	b[2] = (uint8_t)(0x20u | sub);
+	b[3] = 0x90u;
+	b[4] = 4u;
+	b[5] = byte5;
+	b[6] = (uint8_t)(mode << 2);
+	b[7] = adj;
+}
+
+static void connect_main(struct radiant_light_master *m, uint8_t n)
+{
+	uint8_t c[8];
+
+	memcpy(c, edge_connect_main, 8u);
+	c[2] = n;
+	zassert_equal(radiant_light_master_rx(m, c), 0);
+}
+
+/* 5.2.6.1: a later Connect with more secondaries grows the network (no
+ * second open); fewer is refused. 7.17.1: a Connect for a known secondary
+ * reaching the main is forwarded to it, acknowledged; an unknown one is
+ * refused. 7.3.3.2: the first poll goes to the first secondary. */
+ZTEST(radiant_light_master, test_main_network_grows_and_forwards_connect)
+{
+	struct radiant_light_action_args a;
+	uint8_t c[8];
+	uint8_t body[8];
+	bool    acked;
+
+	init_tail(&lm);
+	connect_main(&lm, 1u);
+	zassert_equal(radiant_light_master_action(&lm, &a),
+		      RADIANT_LIGHT_ACT_OPEN_SHARED_MASTER);
+	zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), 0);
+	zassert_equal(body[0], 2u, "first poll: light 2");
+	zassert_false(acked);
+	connect_main(&lm, 2u);
+	zassert_equal(radiant_light_master_action(&lm, &a), RADIANT_LIGHT_ACT_NONE);
+	zassert_equal(lm.n_secondaries, 2u);
+	zassert_equal(lm.sec[1].index, 3u);
+	memcpy(c, edge_connect_main, 8u);
+	zassert_equal(radiant_light_master_rx(&lm, c), -ENOTSUP, "shrink");
+	zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), 0);
+	zassert_equal(body[0], 2u, "second poll of light 2");
+
+	memcpy(c, edge_connect_sec, 8u);
+	c[1] = 3u;
+	zassert_equal(radiant_light_master_rx(&lm, c), 0);
+	zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), 0);
+	zassert_true(acked);
+	zassert_equal(body[0], 3u);
+	zassert_equal(body[1], RADIANT_PROFILE_LIGHT_PAGE_CONNECT);
+	c[1] = 5u;
+	zassert_equal(radiant_light_master_rx(&lm, c), -ENOTSUP);
+}
+
+/* While the main still tells its secondaries to disconnect, a new Connect
+ * is refused; once the shared channel closes it is taken. */
+ZTEST(radiant_light_master, test_connect_waits_for_the_disconnect_window)
+{
+	struct radiant_light_action_args a;
+	uint8_t body[8];
+	bool    acked;
+
+	init_tail(&lm);
+	connect_main(&lm, 1u);
+	(void)radiant_light_master_action(&lm, &a);
+	zassert_equal(radiant_profile_light_encode_disconnect(0u, 4u, body), 0);
+	zassert_equal(radiant_light_master_rx(&lm, body), 0);
+	zassert_equal(radiant_light_master_rx(&lm, edge_connect_main), -ENOTSUP);
+	for (int i = 0; i < RADIANT_LIGHT_DISCONNECT_REPEATS; i++) {
+		zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), 0);
+	}
+	zassert_equal(radiant_light_master_action(&lm, &a), RADIANT_LIGHT_ACT_CLOSE_SHARED);
+	zassert_equal(radiant_light_master_rx(&lm, edge_connect_main), 0);
+	zassert_equal(radiant_light_master_action(&lm, &a),
+		      RADIANT_LIGHT_ACT_OPEN_SHARED_MASTER);
+}
+
+/* 5.2.6.2: a disconnected secondary is no longer polled; with none left
+ * the shared channel carries only the phase marker. */
+ZTEST(radiant_light_master, test_disconnected_secondary_is_not_polled)
+{
+	struct radiant_light_action_args a;
+	uint8_t body[8];
+	uint8_t mode;
+	uint16_t since;
+	bool    acked;
+
+	init_tail(&lm);
+	connect_main(&lm, 2u);
+	(void)radiant_light_master_action(&lm, &a);
+	zassert_equal(radiant_profile_light_encode_disconnect(2u, 4u, body), 0);
+	zassert_equal(radiant_light_master_rx(&lm, body), 0);
+	zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), 0);
+	zassert_true(acked, "the disconnect is forwarded");
+	zassert_equal(body[0], 2u);
+	for (int i = 0; i < 24; i++) {
+		zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), 0);
+		if (body[1] == RADIANT_PROFILE_LIGHT_PAGE_REQUEST) {
+			zassert_equal(body[0], 3u, "message %d polls light %u", i, body[0]);
+		}
+	}
+	zassert_equal(radiant_profile_light_encode_disconnect(3u, 4u, body), 0);
+	zassert_equal(radiant_light_master_rx(&lm, body), 0);
+	zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), 0);
+	for (int i = 0; i < 12; i++) {
+		zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), 0);
+		zassert_equal(radiant_light_phase_decode(body, &mode, &since), 0,
+			      "message %d is not the marker", i);
+	}
+}
+
+/* A secondary that stops answering is relayed no longer after
+ * RADIANT_LIGHT_MISSED_ROUNDS unanswered poll rounds; an answer brings it
+ * back. */
+ZTEST(radiant_light_master, test_silent_secondary_is_no_longer_relayed)
+{
+	struct radiant_light_action_args a;
+	uint8_t body[8];
+	uint8_t reply[8];
+	bool    acked;
+	int     polls = 0;
+
+	init_tail(&lm);
+	init_tail(&lm2);
+	zassert_equal(radiant_light_master_rx(&lm, edge_connect_main), 0);
+	zassert_equal(radiant_light_master_rx(&lm2, edge_connect_sec), 0);
+	(void)radiant_light_master_action(&lm, &a);
+	(void)radiant_light_master_action(&lm2, &a);
+	zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), 0);
+	zassert_equal(radiant_light_master_next_shared(&lm2, reply, &acked), 0);
+	zassert_equal(radiant_light_master_rx_shared(&lm, reply), 0);
+	zassert_true(lm.sec[0].heard);
+	/* Finish this round, then RADIANT_LIGHT_MISSED_ROUNDS more. */
+	while (polls < 1 + 2 * (int)RADIANT_LIGHT_MISSED_ROUNDS) {
+		zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), 0);
+		polls += (body[1] == RADIANT_PROFILE_LIGHT_PAGE_REQUEST);
+	}
+	zassert_true(lm.sec[0].heard, "after %u silent rounds", RADIANT_LIGHT_MISSED_ROUNDS);
+	do {
+		zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), 0);
+	} while (body[1] != RADIANT_PROFILE_LIGHT_PAGE_REQUEST);
+	zassert_false(lm.sec[0].heard);
+	zassert_equal(radiant_light_master_rx_shared(&lm, reply), 0);
+	zassert_true(lm.sec[0].heard);
+}
+
+/* Intensity: only an intensity-capable light takes an adjustment; a timed
+ * mode returns to the earlier intensity; a command for one sub-light is
+ * not applied by a light without sub-lights. */
+ZTEST(radiant_light_master, test_intensity_and_sub_light_commands)
+{
+	struct radiant_light_master_cfg c = tail_cfg();
+	uint8_t set[8];
+
+	c.intensity_capable = false;
+	c.initial_mode = RADIANT_PROFILE_LIGHT_MODE_STEADY_100;
+	zassert_equal(radiant_light_master_init(&lm, &c), 0);
+	settings(set, 0u, 0u, 0x20u, 0u, 30u);
+	zassert_equal(radiant_light_master_rx(&lm, set), 0);
+	zassert_equal(lm.intensity, 100u, "not intensity capable");
+
+	c = tail_cfg();
+	c.initial_mode = RADIANT_PROFILE_LIGHT_MODE_STEADY_100;
+	zassert_equal(radiant_light_master_init(&lm, &c), 0);
+	zassert_equal(radiant_light_master_rx(&lm, set), 0);
+	zassert_equal(lm.intensity, 30u);
+	settings(set, 0u, 0u, 0u, RADIANT_PROFILE_LIGHT_MODE_TURN_L_SELF, 0xFFu);
+	zassert_equal(radiant_light_master_rx(&lm, set), 0);
+	zassert_equal(lm.intensity, 100u);
+	for (int i = 0; i < 33; i++) {
+		radiant_light_master_tick(&lm);
+	}
+	zassert_equal(lm.mode, RADIANT_PROFILE_LIGHT_MODE_STEADY_100);
+	zassert_equal(lm.intensity, 30u, "intensity before the turn signal");
+
+	applied = 0u;
+	settings(set, 0u, 1u, 0u, 4u, 0xFFu);
+	zassert_equal(radiant_light_master_rx(&lm, set), 0);
+	zassert_equal(applied, 0u, "sub-light 1 command applied");
+	zassert_equal(lm.mode, RADIANT_PROFILE_LIGHT_MODE_STEADY_100);
+	zassert_equal(lm.seq, 0x90u, "the command is still acknowledged");
+	settings(set, 0u, 1u | 8u, 0u, 4u, 0xFFu);
+	zassert_equal(radiant_light_master_rx(&lm, set), 0);
+	zassert_equal(lm.mode, 4u, "all sub-lights");
 }
 
 ZTEST_SUITE(radiant_light_master, NULL, NULL, NULL, NULL, NULL);

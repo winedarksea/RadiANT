@@ -73,6 +73,8 @@ extern "C" {
 #define RADIANT_LIGHT_MAX_SECONDARIES 8u
 /* Maker custom modes beside the Beacon pair. */
 #define RADIANT_LIGHT_MAX_CUSTOM 4u
+/* Poll rounds without a page 1 before a secondary is no longer relayed. */
+#define RADIANT_LIGHT_MISSED_ROUNDS 4u
 
 enum radiant_light_role {
 	RADIANT_LIGHT_UNCONNECTED = 0,
@@ -123,8 +125,9 @@ struct radiant_light_master_cfg {
 };
 
 struct radiant_light_secondary {
-	uint8_t index;   /* 2-63, 0 = slot free */
+	uint8_t index;   /* 2-63, 0 = slot free or disconnected */
 	bool    heard;   /* page 1 received since connect */
+	uint8_t missed;  /* poll rounds since its last page 1 */
 	uint8_t page1[8]; /* latest page 1, broadcast layout */
 };
 
@@ -136,6 +139,7 @@ struct radiant_light_master {
 	uint8_t  seq;
 	uint8_t  mode;
 	uint8_t  prev_mode;       /* restored when a timed mode ends */
+	uint8_t  prev_intensity;  /* and its intensity */
 	bool     high_beam;
 	uint8_t  intensity;
 	uint8_t  battery;
@@ -172,8 +176,9 @@ struct radiant_light_master {
 };
 
 /* -EINVAL for a NULL argument, a reserved light type, more custom modes
- * than fit, a custom mode that does not encode, or an initial mode the
- * light does not support. */
+ * than fit, a custom mode that does not encode, an initial mode the light
+ * does not support, a battery level outside 1-7 (Table 7-6), a beacon level
+ * above HIGH, or device number 0. */
 int radiant_light_master_init(struct radiant_light_master *m,
 			      const struct radiant_light_master_cfg *cfg);
 
@@ -193,7 +198,8 @@ int radiant_light_master_rx(struct radiant_light_master *m, const uint8_t *body)
  * *acked is set. Secondary: the page to keep in the shared slave's
  * broadcast buffer (the core sends it only in a window addressed to this
  * light); call after each received shared frame. -EAGAIN when the light
- * has no shared channel. */
+ * has no shared channel. A command forwarded to secondaries waits in one
+ * slot: a second one before the first went out replaces it. */
 int radiant_light_master_next_shared(struct radiant_light_master *m, uint8_t *body,
 				     bool *acked);
 
@@ -206,18 +212,23 @@ int radiant_light_master_rx_shared(struct radiant_light_master *m, const uint8_t
  * back to unconnected. */
 void radiant_light_master_shared_lost(struct radiant_light_master *m);
 
-/* Pending channel change, cleared by the read. */
+/* Pending channel change, cleared by the read. One slot: read it after
+ * every call that can change the role (rx, rx_shared, next, next_shared,
+ * shared_lost), or a later change replaces an unread one. */
 enum radiant_light_action radiant_light_master_action(struct radiant_light_master *m,
 						      struct radiant_light_action_args *args);
 
-/* Battery level for page 1 (an event: page 1 is repeated). */
+/* Battery level for page 1 (an event: page 1 is repeated). A level outside
+ * 1-7 is ignored. */
 void radiant_light_master_set_battery(struct radiant_light_master *m, uint8_t level);
 
 /*
- * The pattern clock. Call radiant_light_master_tick() on each event of the
- * reference channel: a main light's 0x24 transmissions (its 0x23 ones when
- * it has no shared channel), a secondary's received 0x24 frames, and the
- * app's own timer for a missed one. radiant_light_master_level() gives the
+ * The pattern clock. Call radiant_light_master_tick() once per message of
+ * the reference channel: a main light after each 0x24 transmission (0x23
+ * when it has no secondaries), a secondary on its own timer at the channel
+ * period. Order on a secondary: a received 0x24 frame goes to
+ * radiant_light_master_rx_shared() BEFORE that message's tick, as the main
+ * built the phase marker before its own. radiant_light_master_level() gives the
  * output level (RADIANT_PROFILE_LIGHT_LEVEL_*) `us` after the last tick, and
  * the segment index through *segment when not NULL.
  */
