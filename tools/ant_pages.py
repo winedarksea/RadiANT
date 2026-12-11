@@ -1981,10 +1981,11 @@ _FEC_DECODERS = {
 #   1. THE PERIOD IS 8134. Not 8070 (heart rate), not 8192 (FE-C). A receiver
 #      told the wrong period never opens the channel and nothing anywhere names
 #      the period as the reason.
-#   2. THERE IS NO 0xFF SENTINEL. An unused field is ZERO here and validity is
-#      out of band, in page 22's capability bits. 0xFF in a cadence byte is a
-#      real 255 strides/min. Nothing below writes INVALID_U8 and that is not an
-#      oversight.
+#   2. THERE IS NO 0xFF SENTINEL FOR MEASUREMENTS. An unused measurement is
+#      ZERO here and validity is out of band, in page 22's capability bits.
+#      0xFF in a cadence byte is a real 255 strides/min. RESERVED bytes are the
+#      opposite and are 0xFF (Rev 1.6 Tables 8, 9 and 11: page 2 bytes 1, 2, 6;
+#      page 3 bytes 1, 2; page 22 bytes 2-7).
 #   3. "PAGE 16" IS 0x10 AND "PAGE 22" IS 0x16 - the same two digits, and they
 #      swap for anybody reading one in the other base. Both spellings are on
 #      every constant.
@@ -2035,9 +2036,11 @@ SDM_CAD_FRAC_DEN = 16
 SDM_LATENCY_DEN = 32
 SDM_SPEED_MAX_MM_S = 15996    # the integer part is a NIBBLE
 
-# The interleave: 1, 1, X, X for 64 messages, then the common pair
-# consecutively - a 66-message cycle, which is not the 121 of
-# COMMON_PAGE_INTERVAL and not the 66 of FE-C by coincidence either.
+# The interleave: 1, 1, X, X for 64 messages, then ONE common page twice
+# consecutively (80, 80 in one cycle; 81, 81 in the next) - a 66-message
+# cycle, which is not the 121 of COMMON_PAGE_INTERVAL and not the 66 of FE-C
+# by coincidence either. X is page 3 in alternate groups only when page 22
+# declares calories. Mirrors radiant_profile_sdm.c.
 SDM_GROUP_SLOTS = 4
 SDM_DATA_MESSAGES = 64
 SDM_CYCLE = SDM_DATA_MESSAGES + 2
@@ -2117,17 +2120,18 @@ def encode_sdm_supplementary(page: int, cadence_strides_min: int,
     """Pages 2 (0x02) Base and 3 (0x03) Calories - one template.
 
     The only difference is byte [6], which carries accumulated calories on page
-    3 and is reserved on page 2. Reserved is 0x00 here, not 0xFF - trap 2.
+    3 and is reserved on page 2. Reserved is 0xFF (Tables 8 and 9); an unused
+    MEASUREMENT is 0x00 - the two halves of trap 2.
     """
     if page not in (PAGE_SDM_BASE, PAGE_SDM_CALORIES):
         raise ValueError("the supplementary template is pages 2 and 3 only")
     if not 0 <= cadence_frac_16 <= 0x0F or not 0 <= speed_int_mps <= 0x0F:
         raise ValueError("byte [4] is two nibbles")
     return bytes([
-        page, 0x00, 0x00, _u8(cadence_strides_min),
+        page, 0xFF, 0xFF, _u8(cadence_strides_min),
         (cadence_frac_16 << 4) | speed_int_mps,
         _u8(speed_frac_256),
-        _u8(calories) if page == PAGE_SDM_CALORIES else 0x00,
+        _u8(calories) if page == PAGE_SDM_CALORIES else 0xFF,
         _u8(status),
     ])
 
@@ -2178,7 +2182,9 @@ def encode_sdm_capabilities(flags: int) -> bytes:
     convention: a sensor that never answers it is a sensor whose zeros a
     receiver cannot tell from readings.
     """
-    return bytes([PAGE_SDM_CAPABILITIES, _u8(flags), 0, 0, 0, 0, 0, 0])
+    # Bytes 2-7: Table 11, "Set all bytes to 0xFF".
+    return bytes([PAGE_SDM_CAPABILITIES, _u8(flags),
+                  0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF])
 
 
 def decode_sdm_capabilities(payload: bytes) -> dict:

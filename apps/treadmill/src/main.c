@@ -780,6 +780,30 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 #endif
 		queue_control_page(&msg->data[1]);
 	}
+
+#if defined(CONFIG_TREADMILL_ANT_SDM)
+	/*
+	 * A DISPLAY'S PAGE 70 ON THE SDM CHANNEL. Rev 1.6 6.7.1 [MD_0013]: the
+	 * SDM "shall be able to transmit the capabilities page upon request",
+	 * and page 22 is this profile's only validity signal - a display that
+	 * asks for it and hears nothing assumes every field is valid,
+	 * calories included. Before 2026-12-11 this branch did not exist and
+	 * the request was dropped.
+	 *
+	 * No workqueue hop: it touches only the on-request slot, which
+	 * load_sdm_page() reads on this same thread (radiant_event). An
+	 * unsupported page or command type is answered by not responding, as
+	 * Common Pages expects.
+	 */
+	if ((msg->id == RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID ||
+	     msg->id == RADIANT_WIRE_MESG_EXT_ACKNOWLEDGED_DATA_ID) &&
+	    msg->len >= 9u && msg->data[0] == SDM_CHANNEL &&
+	    msg->data[1] == RADIANT_PROFILE_SDM_PAGE_REQUEST) {
+		int rc = radiant_profile_sdm_handle_request(&sdm, &msg->data[1]);
+
+		LOG_DBG("SDM page 70 for page 0x%02x: %d", msg->data[7], rc);
+	}
+#endif
 }
 
 static int ant_master_start(uint8_t channel, uint16_t devnum,
@@ -1114,7 +1138,10 @@ int main(void)
 		/* On this profile the capability bits ARE the validity signal -
 		 * there is no 0xFF sentinel anywhere - so these must name
 		 * exactly the fields this machine really produces. No calories
-		 * bit unless page 18's estimate is compiled in. */
+		 * bit unless page 18's estimate is compiled in - and without
+		 * the bit the master sends no page 3 either, so the estimate
+		 * never reaches a foot-pod receiver by the back door. Page 22
+		 * itself goes out on request (radiant_ant_on_message()). */
 		sdm_cfg.caps.flags = RADIANT_PROFILE_SDM_CAP_TIME |
 				     RADIANT_PROFILE_SDM_CAP_DISTANCE |
 				     RADIANT_PROFILE_SDM_CAP_SPEED |

@@ -65,22 +65,25 @@
 # nibble and speed integer 3 m/s in the LOW nibble, speed fraction 128 x
 # 1/256 m/s = 3.5 m/s, 77 strides, update latency 4 x 1/32 s.
 2.000000 7C 1093 01642ac883804d04
-# Page 2 (0x02) Base: bytes 1, 2 and 6 reserved AND ZERO - this profile has no
-# 0xFF sentinel anywhere, which is the reverse of every other profile in this
-# tree. Cadence 85 strides/min + 8 x 1/16, speed as above, status 0x81 =
+# Page 2 (0x02) Base: bytes 1, 2 and 6 RESERVED AND 0xFF (Rev 1.6 Table 8).
+# Re-read 2026-12-11: this file had them as 0x00, conflating reserved bytes
+# with the profile's real rule that an unused MEASUREMENT is 0x00 rather than
+# a sentinel. Cadence 85 strides/min + 8 x 1/16, speed as above, status 0x81 =
 # location Other (a treadmill is not on anybody's shoe) with use state Active.
 # Byte 4 is two nibbles again, cadence fraction high and speed integer low.
-2.250000 7C 1093 0200005583800081
+2.250000 7C 1093 02ffff558380ff81
 # Page 3 (0x03) Calories: the page 2 template with accumulated 123 kcal in byte
-# 6 - the ONLY byte that differs between the two.
-2.500000 7C 1093 0300005583807b81
+# 6 - the ONLY byte that differs between the two. Bytes 1 and 2 reserved, 0xFF
+# (Table 9).
+2.500000 7C 1093 03ffff5583807b81
 # Page 16 DECIMAL (0x10) Distance and Strides Summary: strides 0x123456 as a
 # 24-bit little-endian, distance 0x89ABCDEF as a 32-bit little-endian in
 # 1/256 m. Session totals for displaying, unlike page 1's rolling accumulators
 # for differencing.
 2.750000 7C 1093 10563412efcdab89
 # Page 22 DECIMAL (0x16) Capabilities: flags 0x17 = time, distance, speed and
-# cadence supported; latency and calories not. ON THIS PROFILE THIS PAGE IS THE
-# VALIDITY CONVENTION - there are no sentinels, so a sensor that never answers
-# it is a sensor whose zeros a receiver cannot tell from readings.
-3.000000 7C 1093 1617000000000000
+# cadence supported; latency and calories not; bytes 2-7 reserved, 0xFF
+# (Table 11). ON THIS PROFILE THIS PAGE IS THE VALIDITY CONVENTION - there are
+# no sentinels, so a sensor that never answers it is a sensor whose zeros a
+# receiver cannot tell from readings.
+3.000000 7C 1093 1617ffffffffffff

@@ -1331,3 +1331,4 @@ scheduling and recovery, the nRF54L15 Matter bridge, and fitness-device apps.
 - Frequency hopping needs more implementation but is currently not done because the need for it isn't clear
 - Large object transport also needs more implementation work, but also is holding on clearer use cases
 - ANT+ transmits every period whether or not anything changed. A BLE strap can notify only when there's a new value. Potentially worth exploring a variation on sleep power save when no data is change (or reduce frequency)
+- Update all versions (CI, Nordic SDK, etc) to latest versions, although probably not USB_NEXT yet

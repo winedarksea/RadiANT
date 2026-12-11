@@ -20,13 +20,19 @@
  *    channel simply never opens and nothing anywhere names the period as the
  *    reason. This project has already lost bench sessions to exactly that.
  *
- * 2. THERE IS NO 0xFF INVALID CONVENTION. Every other profile in this
- *    directory marks an absent field with all ones. Here an unused field is
- *    ZERO and validity is out of band, in page 22's capability bits. So 0xFF
- *    in a distance byte is 255 metres, 0xFF in a cadence byte is 255
- *    strides/min, and a decoder that reached for the familiar sentinel would
- *    delete real readings. Nothing in this file writes
- *    RADIANT_PROFILE_COMMON_INVALID_U8 and that is not an oversight.
+ * 2. THERE IS NO 0xFF INVALID CONVENTION FOR MEASUREMENTS. Every other
+ *    profile in this directory marks an absent field with all ones. Here an
+ *    unused MEASUREMENT field is ZERO ("Set to 0x00 when unused", Rev 1.6
+ *    Tables 5, 6, 8, 9) and validity is out of band, in page 22's capability
+ *    bits. So 0xFF in a distance byte is 255 metres, 0xFF in a cadence byte
+ *    is 255 strides/min, and a decoder that reached for the familiar
+ *    sentinel would delete real readings.
+ *
+ *    RESERVED BYTES ARE THE OPPOSITE, AND ARE 0xFF: page 2 bytes 1, 2 and 6
+ *    (Table 8), page 3 bytes 1 and 2 (Table 9) and page 22 bytes 2-7
+ *    (Table 11). Until 2026-12-11 this file wrote 0x00 there too, reading
+ *    "unused" and "reserved" as one rule; they are two, and both are the
+ *    document's.
  *
  * 3. "PAGE 16" IS 0x10 AND "PAGE 22" IS 0x16, AND THE DIGITS ARE THE SAME
  *    TWO. The document names pages in decimal and the wire carries hex, so the
@@ -164,12 +170,13 @@ int radiant_profile_sdm_decode_default(const uint8_t *body,
  * Pages 2 (0x02) Base and 3 (0x03) Calories - ONE template, two page numbers
  * ---------------------------------------------------------------------------
  *   [0] page number
- *   [1] reserved, 0x00 (NOT 0xFF - see trap 2)
- *   [2] reserved, 0x00
- *   [3] cadence, integer strides/min
+ *   [1] reserved, 0xFF (Tables 8 and 9 - reserved, unlike unused, is all
+ *       ones; see trap 2)
+ *   [2] reserved, 0xFF
+ *   [3] cadence, integer strides/min (0x00 when unused)
  *   [4] bits 7..4 cadence fractional (1/16); bits 3..0 speed integer (m/s)
  *   [5] speed fractional, 1/256 m/s
- *   [6] page 3: accumulated calories (kcal, accumulator). Page 2: reserved 0x00
+ *   [6] page 3: accumulated calories (kcal, accumulator). Page 2: reserved 0xFF
  *   [7] status byte
  *
  * One struct and one encoder taking the page number, rather than two of each,
@@ -218,11 +225,14 @@ int radiant_profile_sdm_decode_summary(const uint8_t *body,
  * ---------------------------------------------------------------------------
  *   [0]    page number, 0x16
  *   [1]    capability flags
- *   [2..7] reserved, 0x00
+ *   [2..7] reserved, 0xFF (Table 11, "Set all bytes to 0xFF")
  *
  * This page IS the validity convention this profile has instead of sentinels
  * (trap 2). A sensor that never answers page 22 is a sensor whose zeros a
- * receiver cannot distinguish from readings.
+ * receiver cannot distinguish from readings - and Rev 1.6 6.7.1 tells such a
+ * receiver to assume time, distance, speed, latency, cadence AND calories are
+ * all valid. So a node must route page 70 to
+ * radiant_profile_sdm_handle_request(), or this page never goes out.
  */
 #define RADIANT_PROFILE_SDM_CAP_TIME     (1u << 0)
 #define RADIANT_PROFILE_SDM_CAP_DISTANCE (1u << 1)
@@ -243,9 +253,23 @@ int radiant_profile_sdm_decode_capabilities(const uint8_t *body,
 /* ---------------------------------------------------------------------------
  * The master
  * ---------------------------------------------------------------------------
- * The interleave: 1, 1, X, X repeating for 64 messages, then the common pair
- * twice consecutively - a 66-message cycle. X alternates between page 2 and
- * page 3 group by group, so each appears in eight of the sixteen groups.
+ * The interleave: 1, 1, X, X repeating for 64 messages, then ONE common page
+ * sent twice consecutively - a 66-message cycle. The common page alternates
+ * cycle by cycle: 80, 80 in one cycle, 81, 81 in the next.
+ *
+ * TWICE CONSECUTIVELY MEANS THE SAME PAGE TWICE (Rev 1.6 6.3.1, Figure 4),
+ * so that a receiver listening at the 2 Hz minimum (every other message)
+ * still hears it. Until 2026-12-11 this master sent 80 then 81 instead. The
+ * cycle is even, so a half-rate receiver locked to one phase heard only one
+ * of the two pages, the same one every cycle, forever. Each page now goes out
+ * twice every 132 messages, inside the "at least twice every 260 messages"
+ * the same section asks for.
+ *
+ * X alternates between page 2 and page 3 group by group, so each appears in
+ * eight of the sixteen groups - WHEN cfg.caps declares calories. Without
+ * RADIANT_PROFILE_SDM_CAP_CALORIES every X is page 2: Table 9 says page 3's
+ * calorie byte "must be set" whenever the page is used, so a node with no
+ * calorie figure must not send the page at all.
  *
  * 66 IS NOT 121, so - exactly as in radiant_profile_fec_tx.c, and for exactly the same
  * reason - the common pair cannot come out of radiant_profile_sched.c's built-in
@@ -267,7 +291,8 @@ struct radiant_profile_sdm_cfg {
 	uint8_t health;
 
 	/* Page 22's answer. Set the bits whose fields this machine really
-	 * produces; on this profile that IS the validity signal. */
+	 * produces; on this profile that IS the validity signal. The calories
+	 * bit also decides whether page 3 is in the rotation at all. */
 	struct radiant_profile_sdm_capabilities caps;
 };
 
@@ -288,6 +313,8 @@ struct radiant_profile_sdm {
 
 	uint8_t on_request_page;
 	uint8_t on_request_left;
+	/* This group's X pair belongs to the request (latched at slot 2). */
+	bool    on_request_in_group;
 
 	uint8_t rotation[1];
 };
@@ -314,6 +341,40 @@ void radiant_profile_sdm_set_calories(struct radiant_profile_sdm *sdm, uint8_t k
 /* A request arrived. 0, or -ENOTSUP for a page this master cannot produce on
  * request (supported: 16 decimal, 22 decimal, 80, 81). */
 int radiant_profile_sdm_request(struct radiant_profile_sdm *sdm, uint8_t page, uint8_t count);
+
+/* Common page 70 (0x46), Request Data Page. */
+#define RADIANT_PROFILE_SDM_PAGE_REQUEST 0x46u
+#define RADIANT_PROFILE_SDM_REQUEST_CMD_DATA_PAGE 0x01u
+
+/* Page 70 byte 5 = 0x80 ("until a successful acknowledge") is answered with
+ * this many broadcast copies; see radiant_profile_sdm_handle_request(). */
+#define RADIANT_PROFILE_SDM_REQUEST_UNTIL_ACK_COUNT 4u
+
+/*
+ * A whole received page 70, decoded and scheduled: the entry point a node
+ * uses. Call it with the eight-byte body of an acknowledged message received
+ * on the SDM master's channel (Rev 1.6 6.8.1: a display sends page 70
+ * acknowledged), from the context that drives radiant_profile_sdm_next().
+ *
+ *   - command type 1 (request data page) only; anything else -ENOTSUP;
+ *   - bits 0-6 of byte 5 are the copy count; 0x00 is invalid (-EINVAL);
+ *   - 0x80 ("until acknowledged") sends
+ *     RADIANT_PROFILE_SDM_REQUEST_UNTIL_ACK_COUNT broadcast copies.
+ *
+ * THE REPLY IS ALWAYS BROADCAST, and that is a known gap rather than the
+ * profile's rule. FE-C forbids acknowledged replies; SDM does not, and
+ * Rev 1.6 6.6 says that a sensor which supports requests "shall [MD_0013]"
+ * support every requested transmission response type, acknowledged included.
+ * An acknowledged reply on a master channel ends its slot with
+ * EVENT_TRANSFER_TX_COMPLETED/FAILED instead of EVENT_TX, which the node's
+ * page pacing would also have to handle. It is left for a change that can be
+ * checked on air.
+ *
+ * Returns 0; -ENOTSUP for a page this master does not serve (see
+ * radiant_profile_sdm_request()) or another command type; -EINVAL for a body
+ * that is not page 70 or has count 0x00.
+ */
+int radiant_profile_sdm_handle_request(struct radiant_profile_sdm *sdm, const uint8_t *body);
 
 enum radiant_profile_slot_kind radiant_profile_sdm_next(struct radiant_profile_sdm *sdm, uint8_t *body);
 

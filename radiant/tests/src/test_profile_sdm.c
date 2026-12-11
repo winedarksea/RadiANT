@@ -137,7 +137,7 @@ ZTEST(radiant_profile_sdm, test_default_page_layout_and_round_trip)
 	zassert_equal(radiant_profile_sdm_encode_default(&in, body), -EINVAL, NULL);
 }
 
-ZTEST(radiant_profile_sdm, test_reserved_bytes_are_zero_not_all_ones)
+ZTEST(radiant_profile_sdm, test_reserved_bytes_are_all_ones_unused_fields_zero)
 {
 	struct radiant_profile_sdm_supplementary in;
 	uint8_t                          body[8];
@@ -153,12 +153,22 @@ ZTEST(radiant_profile_sdm, test_reserved_bytes_are_zero_not_all_ones)
 	zassert_equal(radiant_profile_sdm_encode_supplementary(RADIANT_PROFILE_SDM_PAGE_BASE,
 						       &in, body),
 		      0, NULL);
-	/* TRAP 2, and it is the opposite of every other profile in this tree:
-	 * an unused field here is 0x00, and validity is out of band in page
-	 * 22. 0xFF in any of these bytes would be a real reading. */
-	zassert_equal(body[1], 0x00u, NULL);
-	zassert_equal(body[2], 0x00u, NULL);
-	zassert_equal(body[6], 0x00u);
+	/* TRAP 2 has two halves. RESERVED bytes are 0xFF (Rev 1.6 Table 8:
+	 * page 2 bytes 1, 2 and 6)... */
+	zassert_equal(body[1], 0xFFu, NULL);
+	zassert_equal(body[2], 0xFFu, NULL);
+	zassert_equal(body[6], 0xFFu);
+	/* ...and an unused MEASUREMENT field is 0x00, never the familiar
+	 * sentinel: the cadence fraction and the speed fraction were not set. */
+	zassert_equal(body[4] >> 4, 0u);
+	zassert_equal(body[5], 0x00u);
+
+	zassert_equal(radiant_profile_sdm_encode_supplementary(RADIANT_PROFILE_SDM_PAGE_CALORIES,
+							       &in, body),
+		      0, NULL);
+	/* Table 9: page 3 bytes 1 and 2. */
+	zassert_equal(body[1], 0xFFu, NULL);
+	zassert_equal(body[2], 0xFFu, NULL);
 }
 
 ZTEST(radiant_profile_sdm, test_pages_2_and_3_differ_in_exactly_one_byte)
@@ -185,7 +195,7 @@ ZTEST(radiant_profile_sdm, test_pages_2_and_3_differ_in_exactly_one_byte)
 
 	zassert_equal(base[0], RADIANT_PROFILE_SDM_PAGE_BASE, NULL);
 	zassert_equal(cal[0], RADIANT_PROFILE_SDM_PAGE_CALORIES, NULL);
-	zassert_equal(base[6], 0x00u, NULL);
+	zassert_equal(base[6], 0xFFu, NULL); /* reserved, Table 8 */
 	zassert_equal(cal[6], 123u, NULL);
 	/* Everything between the page number and the calories byte is
 	 * identical, which is what makes one template correct. */
@@ -247,8 +257,9 @@ ZTEST(radiant_profile_sdm, test_capabilities_page_is_the_validity_convention)
 	zassert_equal(radiant_profile_sdm_encode_capabilities(&in, body), 0, NULL);
 	zassert_equal(body[0], RADIANT_PROFILE_SDM_PAGE_CAPABILITIES, NULL);
 	zassert_equal(body[1], 0x17u, NULL);
+	/* Table 11: "Set all bytes to 0xFF". */
 	for (size_t i = 2; i < 8u; i++) {
-		zassert_equal(body[i], 0x00u);
+		zassert_equal(body[i], 0xFFu);
 	}
 
 	zassert_equal(radiant_profile_sdm_decode_capabilities(body, &out), 0, NULL);
@@ -287,7 +298,7 @@ ZTEST(radiant_profile_sdm, test_accumulators_use_the_right_denominator_each)
 
 #define SDM_RUN_MESSAGES 264u
 
-ZTEST(radiant_profile_sdm, test_interleave_is_1_1_x_x_with_a_consecutive_common_pair)
+ZTEST(radiant_profile_sdm, test_interleave_is_1_1_x_x_with_each_common_page_twice)
 {
 	struct radiant_profile_sdm     sdm;
 	struct radiant_profile_sdm_cfg cfg;
@@ -295,14 +306,15 @@ ZTEST(radiant_profile_sdm, test_interleave_is_1_1_x_x_with_a_consecutive_common_
 	uint8_t                body[8];
 	uint32_t               n_80 = 0u;
 	uint32_t               n_81 = 0u;
-	uint32_t               pairs = 0u;
+	uint32_t               doubles = 0u;
 	uint32_t               n_page2 = 0u;
 	uint32_t               n_page3 = 0u;
 
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.id.manufacturer_id = 255u;
 	cfg.location = RADIANT_PROFILE_SDM_LOC_OTHER;
-	cfg.caps.flags = RADIANT_PROFILE_SDM_CAP_SPEED | RADIANT_PROFILE_SDM_CAP_DISTANCE;
+	cfg.caps.flags = RADIANT_PROFILE_SDM_CAP_SPEED | RADIANT_PROFILE_SDM_CAP_DISTANCE |
+			 RADIANT_PROFILE_SDM_CAP_CALORIES;
 	zassert_equal(radiant_profile_sdm_init(&sdm, &cfg), 0, NULL);
 
 	for (uint32_t i = 0; i < SDM_RUN_MESSAGES; i++) {
@@ -311,14 +323,20 @@ ZTEST(radiant_profile_sdm, test_interleave_is_1_1_x_x_with_a_consecutive_common_
 		zassert_not_equal(kind, RADIANT_PROFILE_SLOT_IDLE, NULL);
 		pages[i] = body[0];
 
-		if (body[0] == RADIANT_PROFILE_COMMON_PAGE_80) {
-			zassert_equal(kind, RADIANT_PROFILE_SLOT_COMMON_80, NULL);
-			n_80++;
-		} else if (body[0] == RADIANT_PROFILE_COMMON_PAGE_81) {
-			zassert_equal(kind, RADIANT_PROFILE_SLOT_COMMON_81, NULL);
-			n_81++;
-			if (i > 0u && pages[i - 1u] == RADIANT_PROFILE_COMMON_PAGE_80) {
-				pairs++;
+		if (body[0] == RADIANT_PROFILE_COMMON_PAGE_80 ||
+		    body[0] == RADIANT_PROFILE_COMMON_PAGE_81) {
+			zassert_equal(kind,
+				      (body[0] == RADIANT_PROFILE_COMMON_PAGE_80)
+					      ? RADIANT_PROFILE_SLOT_COMMON_80
+					      : RADIANT_PROFILE_SLOT_COMMON_81,
+				      NULL);
+			if (body[0] == RADIANT_PROFILE_COMMON_PAGE_80) {
+				n_80++;
+			} else {
+				n_81++;
+			}
+			if (i > 0u && pages[i - 1u] == body[0]) {
+				doubles++;
 			}
 		} else if (body[0] == RADIANT_PROFILE_SDM_PAGE_BASE) {
 			n_page2++;
@@ -340,14 +358,34 @@ ZTEST(radiant_profile_sdm, test_interleave_is_1_1_x_x_with_a_consecutive_common_
 		}
 	}
 
-	/* The pair lands on messages 64 and 65 of a 66-message cycle. */
+	/* Messages 64 and 65 of a 66-message cycle carry ONE common page twice
+	 * (Rev 1.6 6.3.1): 80, 80 in the first cycle and 81, 81 in the next. */
 	zassert_equal(pages[RADIANT_PROFILE_SDM_DATA_MESSAGES], RADIANT_PROFILE_COMMON_PAGE_80,
 		      NULL);
 	zassert_equal(pages[RADIANT_PROFILE_SDM_DATA_MESSAGES + 1u],
+		      RADIANT_PROFILE_COMMON_PAGE_80, NULL);
+	zassert_equal(pages[RADIANT_PROFILE_SDM_CYCLE + RADIANT_PROFILE_SDM_DATA_MESSAGES],
+		      RADIANT_PROFILE_COMMON_PAGE_81, NULL);
+	zassert_equal(pages[RADIANT_PROFILE_SDM_CYCLE + RADIANT_PROFILE_SDM_DATA_MESSAGES + 1u],
 		      RADIANT_PROFILE_COMMON_PAGE_81, NULL);
 	zassert_equal(n_80, n_81, NULL);
-	zassert_equal(pairs, n_81);
-	zassert_equal(n_80, SDM_RUN_MESSAGES / RADIANT_PROFILE_SDM_CYCLE, NULL);
+	zassert_equal(doubles * 2u, n_80 + n_81);
+	zassert_equal(n_80 + n_81, 2u * (SDM_RUN_MESSAGES / RADIANT_PROFILE_SDM_CYCLE), NULL);
+
+	/* The point of "twice consecutively": a receiver at the 2 Hz minimum
+	 * hears every other message, and on EITHER phase it must still get
+	 * both 80 and 81. With 80 then 81 in one cycle and an even cycle
+	 * length, one phase only ever heard 80 and the other only 81. */
+	for (uint32_t phase = 0u; phase < 2u; phase++) {
+		bool got_80 = false;
+		bool got_81 = false;
+
+		for (uint32_t i = phase; i < SDM_RUN_MESSAGES; i += 2u) {
+			got_80 = got_80 || (pages[i] == RADIANT_PROFILE_COMMON_PAGE_80);
+			got_81 = got_81 || (pages[i] == RADIANT_PROFILE_COMMON_PAGE_81);
+		}
+		zassert_true(got_80 && got_81, "phase %u", phase);
+	}
 
 	/* Pages 2 and 3 share the X slots evenly, group by group. */
 	zassert_true(n_page2 > 0u && n_page3 > 0u, NULL);
@@ -362,11 +400,12 @@ ZTEST(radiant_profile_sdm, test_interleave_is_1_1_x_x_with_a_consecutive_common_
 		      NULL);
 }
 
-ZTEST(radiant_profile_sdm, test_on_request_takes_the_second_x_slot_only)
+ZTEST(radiant_profile_sdm, test_on_request_takes_one_x_pair)
 {
 	struct radiant_profile_sdm     sdm;
 	struct radiant_profile_sdm_cfg cfg;
 	uint8_t                body[8];
+	uint8_t                pages[16];
 	uint32_t               seen = 0u;
 	uint32_t               page1_seen = 0u;
 
@@ -383,16 +422,111 @@ ZTEST(radiant_profile_sdm, test_on_request_takes_the_second_x_slot_only)
 
 	for (uint32_t i = 0; i < 16u; i++) {
 		(void)radiant_profile_sdm_next(&sdm, body);
+		pages[i] = body[0];
 		if (body[0] == RADIANT_PROFILE_SDM_PAGE_CAPABILITIES) {
 			seen++;
-			zassert_equal(i % RADIANT_PROFILE_SDM_GROUP_SLOTS, 3u);
 		} else if (body[0] == RADIANT_PROFILE_SDM_PAGE_DEFAULT) {
 			page1_seen++;
 		}
 	}
 
+	/* Both copies in the first X pair, back to back (6.3.1 "twice
+	 * consecutively"): one even and one odd message, so a 2 Hz display
+	 * hears it on either phase. Page 1's pairs are untouched. */
 	zassert_equal(seen, 2u, NULL);
+	zassert_equal(pages[2], RADIANT_PROFILE_SDM_PAGE_CAPABILITIES);
+	zassert_equal(pages[3], RADIANT_PROFILE_SDM_PAGE_CAPABILITIES);
 	zassert_equal(page1_seen, 8u);
+
+	/* A request that lands between slots 2 and 3 waits for the next pair
+	 * instead of starting an unpaired copy at slot 3. */
+	zassert_equal(radiant_profile_sdm_init(&sdm, &cfg), 0, NULL);
+	for (uint32_t i = 0; i < 3u; i++) {
+		(void)radiant_profile_sdm_next(&sdm, body);
+	}
+	zassert_equal(radiant_profile_sdm_request(&sdm, RADIANT_PROFILE_SDM_PAGE_CAPABILITIES,
+					  2u),
+		      0, NULL);
+	for (uint32_t i = 3u; i < 16u; i++) {
+		(void)radiant_profile_sdm_next(&sdm, body);
+		pages[i] = body[0];
+	}
+	zassert_not_equal(pages[3], RADIANT_PROFILE_SDM_PAGE_CAPABILITIES);
+	zassert_equal(pages[6], RADIANT_PROFILE_SDM_PAGE_CAPABILITIES);
+	zassert_equal(pages[7], RADIANT_PROFILE_SDM_PAGE_CAPABILITIES);
+}
+
+ZTEST(radiant_profile_sdm, test_no_page_3_without_a_calorie_figure)
+{
+	struct radiant_profile_sdm     sdm;
+	struct radiant_profile_sdm_cfg cfg;
+	uint8_t                body[8];
+	uint32_t               n_page2 = 0u;
+
+	/* Table 9: if page 3 is used its calorie byte "must be set". A node
+	 * whose page 22 says calories are not valid sends no page 3 at all;
+	 * every X slot is page 2. */
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.location = RADIANT_PROFILE_SDM_LOC_OTHER;
+	cfg.caps.flags = RADIANT_PROFILE_SDM_CAP_SPEED | RADIANT_PROFILE_SDM_CAP_CADENCE;
+	zassert_equal(radiant_profile_sdm_init(&sdm, &cfg), 0, NULL);
+	radiant_profile_sdm_set_calories(&sdm, 42u);
+
+	for (uint32_t i = 0; i < SDM_RUN_MESSAGES; i++) {
+		(void)radiant_profile_sdm_next(&sdm, body);
+		zassert_not_equal(body[0], RADIANT_PROFILE_SDM_PAGE_CALORIES, "message %u", i);
+		if (body[0] == RADIANT_PROFILE_SDM_PAGE_BASE) {
+			n_page2++;
+		}
+	}
+	/* 16 groups a cycle, two X slots each, four cycles. */
+	zassert_equal(n_page2, 4u * 16u * 2u);
+}
+
+ZTEST(radiant_profile_sdm, test_page_70_schedules_the_requested_page)
+{
+	struct radiant_profile_sdm     sdm;
+	struct radiant_profile_sdm_cfg cfg;
+	uint8_t                body[8];
+	uint32_t               seen = 0u;
+	/* Common page 70: reserved, reserved, descriptor 1, descriptor 2,
+	 * "send 2 times", page 22 decimal, command type 1. */
+	uint8_t req[8] = { 0x46u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0x02u, 0x16u, 0x01u };
+
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.location = RADIANT_PROFILE_SDM_LOC_OTHER;
+	cfg.caps.flags = RADIANT_PROFILE_SDM_CAP_SPEED | RADIANT_PROFILE_SDM_CAP_CADENCE;
+	zassert_equal(radiant_profile_sdm_init(&sdm, &cfg), 0, NULL);
+
+	zassert_equal(radiant_profile_sdm_handle_request(&sdm, req), 0);
+	for (uint32_t i = 0; i < 16u; i++) {
+		(void)radiant_profile_sdm_next(&sdm, body);
+		if (body[0] == RADIANT_PROFILE_SDM_PAGE_CAPABILITIES) {
+			seen++;
+			zassert_equal(body[1], cfg.caps.flags);
+		}
+	}
+	zassert_equal(seen, 2u);
+
+	/* 0x80, "until acknowledged": answered with broadcast copies. */
+	req[5] = 0x80u;
+	zassert_equal(radiant_profile_sdm_handle_request(&sdm, req), 0);
+	zassert_equal(sdm.on_request_left, RADIANT_PROFILE_SDM_REQUEST_UNTIL_ACK_COUNT);
+
+	/* 0x00 is invalid; a page this master does not keep is not served;
+	 * only command type 1; only page 70. */
+	req[5] = 0x00u;
+	zassert_equal(radiant_profile_sdm_handle_request(&sdm, req), -EINVAL);
+	req[5] = 0x01u;
+	req[6] = RADIANT_PROFILE_SDM_PAGE_DEFAULT;
+	zassert_equal(radiant_profile_sdm_handle_request(&sdm, req), -ENOTSUP);
+	req[6] = RADIANT_PROFILE_SDM_PAGE_SUMMARY;
+	req[7] = 0x02u;
+	zassert_equal(radiant_profile_sdm_handle_request(&sdm, req), -ENOTSUP);
+	req[7] = 0x01u;
+	req[0] = 0x47u;
+	zassert_equal(radiant_profile_sdm_handle_request(&sdm, req), -EINVAL);
+	zassert_equal(radiant_profile_sdm_handle_request(NULL, req), -EINVAL);
 }
 
 /*
@@ -406,16 +540,16 @@ static const uint8_t golden_sdm_page_1[8] = {
 	0x01u, 0x64u, 0x2Au, 0xC8u, 0x83u, 0x80u, 0x4Du, 0x04u
 };
 static const uint8_t golden_sdm_page_2[8] = {
-	0x02u, 0x00u, 0x00u, 0x55u, 0x83u, 0x80u, 0x00u, 0x81u
+	0x02u, 0xFFu, 0xFFu, 0x55u, 0x83u, 0x80u, 0xFFu, 0x81u
 };
 static const uint8_t golden_sdm_page_3[8] = {
-	0x03u, 0x00u, 0x00u, 0x55u, 0x83u, 0x80u, 0x7Bu, 0x81u
+	0x03u, 0xFFu, 0xFFu, 0x55u, 0x83u, 0x80u, 0x7Bu, 0x81u
 };
 static const uint8_t golden_sdm_page_16[8] = {
 	0x10u, 0x56u, 0x34u, 0x12u, 0xEFu, 0xCDu, 0xABu, 0x89u
 };
 static const uint8_t golden_sdm_page_22[8] = {
-	0x16u, 0x17u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u
+	0x16u, 0x17u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu
 };
 
 ZTEST(radiant_profile_sdm, test_golden_vectors)
