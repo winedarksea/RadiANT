@@ -139,6 +139,7 @@ registry that records only its successes invites the same proposal again.
 | `0x14` | Light Electric Vehicle (LEV) | 8192 | no — encoded and decoded in C only, `radiant/src/profiles/radiant_profile_lev.c` |
 | `0x19` | Environment | 65535 | no — decoded in C only, `radiant/src/profiles/radiant_profile_env.c` |
 | `0x1E` | Running Dynamics | 4096 | pages `0x00`, `0x01`, `0x10`, `0x20`, `0x4A` |
+| `0x22` | Shifting | 8192 | pages `0x01`-`0x05`, `0x46`, `0x4E`, `0x4F` (§3.20) |
 | `0x28` | Bike Radar | 4084 | pages `0x01`, `0x02`, `0x30`, `0x31`, `0x46`, `0x57` (§3.18) |
 | `0x29` | Tracker (Asset Tracker) | 2048 | pages `0x01`, `0x02`, `0x03`, `0x10`, `0x11`, `0x20` |
 | `0x78` | Heart Rate | 8070 | pages `0x00`, `0x01`, `0x02`, `0x03`, `0x04` |
@@ -2085,6 +2086,60 @@ A completed reading keeps broadcasting after the rider steps off (section
 3.3). The signed statement carries the scale reading,
 timing, and settings described in [section 12](radiant-provenance-spec.md#1215-the-manifest-and-the-measurement-settings-record).
 
+---
+
+### 3.20 Shifting, device type `0x22`
+
+Source: ANT+ Device Profile - Shifting Rev 2 (May 2024, API level 1), plus the
+Shifting 2 certification test instructions (Leader Rev 4, Follower Rev 3).
+The shifting system is the **leader** (bi-directional master), the display the
+**follower**: RF 57, period 8192 (4 Hz), transmission type low nibble 5. The
+leader sends broadcast only.
+
+**No bridge and no dongle search row, by owner decision (2026-12-11):** gear
+state has no Matter or MQTT use. The library has the codecs and a leader; a
+display decodes with the codecs.
+
+| Page | Contents | API level |
+|---|---|---|
+| `0x01` | Shift System Status. Byte 1 shift event count (advances only when a byte 3-7 field changes); byte 2 bits 0-3 the trim sequence (`0xF` when page 4 is not requestable), bits 4-7 reserved `0xF`; byte 3 current gear rear (bits 0-4, 31 unknown) and front (bits 5-7, 7 unknown); byte 4 the gear totals (0 unknown); bytes 5-6 invalid inboard/outboard shift counts, rear then front; byte 7 shift failure counts. Every count is a nibble that rolls over. A known gear is always below a known total. | 0 |
+| `0x02` | Events. Byte 1 event count, bytes 2-6 the five most recent events (newest first): id in bits 0-3, type in bits 4-5 (single, double, long press, system), bits 6-7 reserved 0. Ids 1-8 are function sets; id 15 with type System is "configuration changed"; other non-zero combinations are reserved and ignored. | 1 |
+| `0x03` | Function Set Configuration: one nibble per function set (1 = byte 1 low nibble ... 8 = byte 4 high nibble). Bit 0 unused, bits 1-3 single/double/long press enabled. Bytes 5-7 reserved 0. | 1 |
+| `0x04` | Trim Index. Byte 1 the trim sequence (in step with page 1), bytes 2-3 the outboard-most index rear/front, bytes 4-5 the current index rear/front. | 1 |
+| `0x05` | API Level. Byte 1 type (0 leader, 1 follower), bytes 2-5 the level, little endian; bytes 6-7 `FF FF`. Answered to page 70 only when descriptor 1 is 0. | 1 |
+| `0x46` | Common page 70. Count 1-127; the reply-with-ack bit is ignored and replies are broadcast. Count 0 is not a permitted value and is ignored. Descriptor 1 picks the component for 78/79/82. | 0 |
+| `0x4E`, `0x4F` | Common pages 78 and 79, multi-component manufacturer and product information. Used instead of 80/81. Byte 2 (78) or byte 1 (79): component count in bits 0-3, component identifier in bits 4-7. | 0 |
+| `0x52` | Common page 82 for the component with the lowest battery; others on request. | 0 |
+
+**What the leader sends.** `radiant_profile_shift` is built on
+`radiant_profile_sched` with a one-page rotation:
+
+- Page 1 fills the data slots. After a status change it goes out in the next two slots.
+- At API level 1, page 2 takes every fourth data slot (about 1 Hz) and two slots after each event. Page 5 takes one data slot in 60 (every 15 s).
+- Pages 3 and 4 are on change only, four copies each. A function-set change also records a System "configuration changed" event, which is what tells a follower to request page 3 again (Table 6).
+- Pages 78 and 79 take messages 119 and 120 of the 121-message cycle, one component per cycle in turn. Each component's pair therefore repeats every `30 s x n` components. Section 9.3 asks for about 65 s and allows faster with several components.
+- Page 82 goes out once in 240 data slots (about 60 s).
+- Page 70 replies interrupt every slot except 119 and 120.
+
+A level-0 leader has no pages 2-5 and does not answer a page 5 request, which
+is how a follower detects level 0 (8.8.1).
+
+**Findings.** The AXS capture sitting is still to be done (owner bench, see
+the plan's Phase 1 bench list). Until then every row above is spec-only.
+
+| Item | Spec | Seen on air | Handling |
+|---|---|---|---|
+| API level of a SRAM AXS groupset | level 0 or 1 | not yet captured | both decode |
+
+**Code.** `radiant/include/radiant/radiant_profile_shift.h`,
+`radiant/src/profiles/radiant_profile_shift.c` (codecs and leader), pages 78/79
+in `radiant_profile_common.c`, `tools/ant_pages.py` `SHF_*` and
+`ShiftingLeader`, `tools/ant_sim.py --profile shifting --shift-scenario
+shift-sweep|front|events|trim` (a recorded groupset plays back through
+`--profile replay`). Tests: `radiant/tests/src/test_profile_shift.c`, whose
+`cert_` cases are the wire-level steps of the certification instructions, and
+`TestShiftingPages` / `TestShiftingLeader` in `tools/test_ant_pages.py`.
+
 ## 4. Two vocabulary types this document allocates
 
 Both recipes and both device types below need quantities the section 7
@@ -2669,11 +2724,13 @@ is the change that matters more than the depth column did.
 | `0x1E` | Running Dynamics | Implemented, §3.13 | — |
 | `0x29` | Tracker (Asset Tracker) | Implemented, §3.15 | — |
 | `0x1F` | Muscle Oxygen | Not implemented |  |
-| `0x22` | Shifting | Not implemented | open-source only |
-| `0x23` | Bike Lights | Not implemented | primary spec (publicly mirrored PDF) |
+| `0x22` | Shifting | Implemented (codecs, leader, sim), §3.20; no bridge by owner decision | primary spec (Shifting Rev 2, May 2024, API level 1) |
+| `0x23` | Bike Lights | Not implemented | primary spec (D00001621 Rev 2.0, deprecated) |
+| `0x24` | Bike Lights, shared channel (main light to secondary lights) | Not implemented | primary spec (D00001621 Rev 2.0, deprecated): a shared master/slave channel opened between lights, not by a display |
 | `0x28` | Bike Radar | Implemented (codecs, master, adapter), §3.18 | primary spec + on-air verified (three Garmin units) |
 | `0x30` | Tire Pressure Monitor | Not implemented | open-source only |
-| `0x73` | Dropper Seatpost | Not implemented | open-source, name matches the official list exactly |
+| `0x73` | Dropper Seatpost | Not implemented | primary spec (D00001638 Rev 1.0, deprecated) |
+| `0x74` | Suspension | Not implemented | primary spec (D000001612 Rev 2.0, deprecated) |
 | `0x78` | Heart Rate | Implemented, §3.2 | — |
 | `0x79`/`0x7A`/`0x7B` | Bike Speed and Cadence family | Implemented (decode + calculator, C and Python; C master `radiant_profile_bsc_tx`), §3.3; bridge adapter, no dongle search rows | — |
 | `0x7C` | Stride-Based Speed and Distance | Implemented (encode)|
@@ -2681,7 +2738,7 @@ is the change that matters more than the depth column did.
 | unverified | Multi-Sport Speed and Distance | Real profile, confirmed via the official list; **device type number could not be verified from any source worth trusting** — a single low-quality search result claimed `15` and is explicitly not transcribed here | unverified |
 | unverified | Racquet | Real profile, device type not found | unverified |
 | unverified | Extended Display (marketed as "Varia Vision") | Real profile, device type not found | unverified |
-| unverified | Suspension | Real profile, device type not found | unverified |
+| `0x10` on the Garmin Developer network | Ranging | Not pursued. A Garmin profile, not ANT+: Garmin Developer network key, RF 66 (2466 MHz). Its `0x10` does not collide with Controls `0x10`, which lives on the ANT+ network | primary spec (D0001697 Ranging 1.0, deprecated) |
 | n/a | Sync | Governs ANT-FS file-transfer session behaviour rather than broadcasting sensor data; not a device-type profile in the sense every other row is | — |
 
 **Reading the confidence column.** "Primary spec" and "vendor code" mean a
