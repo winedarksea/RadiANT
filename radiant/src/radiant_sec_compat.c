@@ -170,6 +170,13 @@ struct compat_ctx {
 	uint16_t base_devnum;  /* provisioning time, in the KDF */
 
 	bool     epoch_set;
+	/* The sender claimed compat on this channel: an attestation page
+	 * verified, or radiant_sec_compat_rx_claim() matched a beacon's hint.
+	 * Until then a failed attestation page is foreign, not a forgery
+	 * (radiant_sec_compat.h). Outside the RX block on purpose: it says what
+	 * the sender is, so an epoch change keeps it and only set_key() and
+	 * release clear it. */
+	bool     claimed;
 	/* base_epoch is what was set/adopted; `wraps` is rollovers since;
 	 * epoch = base_epoch + wraps. Kept apart so a wrap is reproducible
 	 * from time alone rather than requiring witnessed history. */
@@ -543,6 +550,7 @@ int radiant_sec_compat_set_key(uint8_t ch, const uint8_t *root, size_t bits,
 	 * needs no clearing here: nothing transmits or receives until
 	 * set_epoch, which clears it. */
 	rx_forget(c);
+	c->claimed = false;
 
 	/* K_id is epoch-less - the "id" label uses epoch 0 - so it is derived
 	 * once here and survives every wrap, every recovery and every adopted
@@ -1001,6 +1009,15 @@ static void rx_absorb(struct compat_ctx *c, const uint8_t *pay)
 #define COMPAT_JITTER_PERIODS 4u
 #define COMPAT_SLEW_SHIFT     12u
 
+/* A failed attestation page from a sender that never claimed compat: another
+ * vendor's page on the same number, so counted apart and reported as nothing -
+ * no verdict hook, last_verdict untouched (radiant_sec_compat.h). */
+static int rx_foreign(struct compat_ctx *c)
+{
+	stat_bump(&c->stats.foreign);
+	return RADIANT_SEC_EFOREIGN;
+}
+
 /* The tail both tiers' verdicts share: record it, tell the port, answer. */
 static int rx_verdict(struct compat_ctx *c, uint8_t sub, uint16_t index,
 		      enum radiant_sec_verdict verdict)
@@ -1152,6 +1169,9 @@ static int rx_tier1(struct compat_ctx *c, const uint8_t *pay, uint64_t t_sync)
 		c->rx_t1_any = true;
 		c->rx_t1_ok = true;
 		c->rx_t1_us = t_sync;
+		c->claimed = true;
+	} else if (!c->claimed) {
+		return rx_foreign(c);
 	} else {
 		verdict = RADIANT_SEC_VERDICT_UNVERIFIED;
 		stat_bump(&c->stats.tier1_unverified);
@@ -1202,18 +1222,21 @@ static int rx_tier2(struct compat_ctx *c, const uint8_t *pay, uint64_t t_sync)
 		radiant_sec_wipe(tag, sizeof(tag));
 	}
 
-	if (verdict == RADIANT_SEC_VERDICT_VERIFIED) {
-		stat_bump(&c->stats.tier2_verified);
-		c->rx_t2_last = window;
-		c->rx_t2_any = true;
-	} else {
-		stat_bump(&c->stats.tier2_unverified);
-	}
-
 	/* The next window starts clean whatever this one's verdict was, which
 	 * is what bounds the damage of one lost packet to one window. */
 	c->rx_absorbed = 0u;
 	c->rx_overflow = false;
+
+	if (verdict == RADIANT_SEC_VERDICT_VERIFIED) {
+		stat_bump(&c->stats.tier2_verified);
+		c->rx_t2_last = window;
+		c->rx_t2_any = true;
+		c->claimed = true;
+	} else if (!c->claimed) {
+		return rx_foreign(c);
+	} else {
+		stat_bump(&c->stats.tier2_unverified);
+	}
 
 	c->rx_t2_ok = (verdict == RADIANT_SEC_VERDICT_VERIFIED);
 	if (c->rx_t2_ok) {
@@ -1263,6 +1286,35 @@ int radiant_sec_compat_rx(uint8_t ch, uint8_t sub, const uint8_t *pay,
 		return rx_tier2(c, pay, t_sync);
 	}
 	return RADIANT_SEC_EINVAL;
+}
+
+static int hint_of(const struct radiant_sec_key *k_id, uint32_t epoch,
+		   uint8_t out[RADIANT_SEC_COMPAT_HINT_BYTES]);
+
+int radiant_sec_compat_rx_claim(uint8_t ch,
+				const uint8_t hint[RADIANT_SEC_COMPAT_HINT_BYTES])
+{
+	struct compat_ctx *c = ctx_of(ch);
+	uint8_t            want[RADIANT_SEC_COMPAT_HINT_BYTES];
+	int                rc;
+
+	if (c == NULL || !c->used) {
+		return RADIANT_SEC_ENOKEY;
+	}
+	if (!c->epoch_set || hint == NULL) {
+		return RADIANT_SEC_EINVAL;
+	}
+	/* The base epoch, as the sender's beacon carries it: a sender's hint
+	 * does not move with its counter wraps (radiant_profile_compat_init()). */
+	rc = hint_of(&c->k_id, c->base_epoch, want);
+	if (rc != RADIANT_SEC_OK) {
+		return rc;
+	}
+	if (!radiant_sec_ct_equal(want, hint, sizeof(want))) {
+		return RADIANT_SEC_EBADMAC;
+	}
+	c->claimed = true;
+	return RADIANT_SEC_OK;
 }
 
 /* ── Epoch recovery ─────────────────────────────────────────────────────── */

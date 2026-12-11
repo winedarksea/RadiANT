@@ -248,6 +248,11 @@ struct radiant_sec_compat_stats {
 	 * here so a compat-only node counts them without a secured context
 	 * being created to hold the number. */
 	uint32_t enrolments;
+	/* Attestation page numbers that failed before the sender claimed compat
+	 * on this channel (radiant_sec_compat_rx_claim() below): another
+	 * vendor's pages on the same numbers, NOT forgeries, so never in the
+	 * two _unverified counters and never through the verdict hook. */
+	uint32_t foreign;
 };
 
 #if defined(CONFIG_RADIANT_SEC_COMPAT)
@@ -487,14 +492,39 @@ int radiant_sec_compat_tx_sent(uint8_t ch, const uint8_t *pay, uint8_t len);
  * matter how rarely it is sent. Tier II can only be judged when its window
  * closes, which is what one lost packet costs.
  *
+ * A FAILED PAGE IS A FORGERY ONLY FROM A SENDER THAT CLAIMED COMPAT. The page
+ * numbers are not unique to RadiANT: a Garmin HRM-Pro sends its own 0x71 and
+ * 0x72 on device type 0x78 (docs/radiant-security-compat.md section 11.8). So
+ * every attestation page is still verified, and one that verifies claims the
+ * sender, but a page that fails before the sender has claimed compat - by a
+ * verified page, or by a beacon whose key-group hint matches
+ * (radiant_sec_compat_rx_claim()) - is counted in `foreign` and returns
+ * RADIANT_SEC_EFOREIGN: no verdict hook, no _unverified count, last verdict
+ * unchanged. The stream verdict is unaffected either way: a pinned stream that
+ * nothing has verified is UNVERIFIED, which is the security property.
+ *
  * Returns RADIANT_SEC_OK, RADIANT_SEC_EBADMAC when a tag did not verify,
- * RADIANT_SEC_EREPLAY for a counter already seen or a Tier I page later than
- * the phase learned from earlier pages allows (docs/radiant-security-compat.md 11.4),
- * or another negative code. The verdict also arrives through the hook below,
- * and the last one is readable.
+ * RADIANT_SEC_EFOREIGN for the unclaimed case above, RADIANT_SEC_EREPLAY for a
+ * counter already seen or a Tier I page later than the phase learned from
+ * earlier pages allows (docs/radiant-security-compat.md 11.4), or another
+ * negative code. The verdict also arrives through the hook below, and the last
+ * one is readable.
  */
 int radiant_sec_compat_rx(uint8_t ch, uint8_t sub, const uint8_t *pay,
 			  uint8_t len, uint64_t t_sync);
+
+/*
+ * The sender claimed compat: the layer above decoded a well-formed beacon
+ * frame 0 and hands its key-group hint here. It claims only if the hint is
+ * the one the held key gives at the held base epoch, so another vendor's page
+ * on the beacon's number claims nothing (2^-24). Kept until the next
+ * set_key(), across epoch changes: it says what the sender is, not which
+ * epoch it is in. Returns RADIANT_SEC_OK when claimed, RADIANT_SEC_EBADMAC
+ * when the hint is not this key's (not counted: a stale epoch or another key
+ * group, not an attack), or another negative code.
+ */
+int radiant_sec_compat_rx_claim(uint8_t ch,
+				const uint8_t hint[RADIANT_SEC_COMPAT_HINT_BYTES]);
 
 /*
  * Where a verdict goes. A DIRECT CALL, NOT A CALLBACK TABLE, for the reason
@@ -845,6 +875,12 @@ static inline int radiant_sec_compat_rx(uint8_t ch, uint8_t sub,
 {
 	(void)ch; (void)sub; (void)pay; (void)len; (void)t_sync;
 	return RADIANT_SEC_OK;
+}
+
+static inline int radiant_sec_compat_rx_claim(uint8_t ch, const uint8_t *hint)
+{
+	(void)ch; (void)hint;
+	return RADIANT_SEC_ENOTSUP;
 }
 
 static inline enum radiant_sec_verdict radiant_sec_compat_last_verdict(uint8_t ch)
