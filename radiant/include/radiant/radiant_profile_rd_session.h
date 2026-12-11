@@ -246,6 +246,52 @@ void radiant_profile_rd_pod_on_ack_result(struct radiant_profile_rd_pod *d, bool
 
 void radiant_profile_rd_pod_set_speed(struct radiant_profile_rd_pod *d, uint16_t speed_256);
 
+/* ── The passive RD-channel hunt ──────────────────────────────────────── */
+
+/*
+ * Where a receive-only HR-RD display should listen when page 4 byte [1]
+ * does not say. Seen on a Garmin HRM-Pro (receive-only capture,
+ * 2026-12-11): the RD channel moves between the four frequencies, and
+ * page 4 can be absent for minutes while a watch leads, so following byte
+ * [1] alone can wait indefinitely. The RD channel uses the heart-rate
+ * channel's device number, so a slave with that number can step through
+ * the four frequencies until one is heard.
+ *
+ *   byte [1] names a frequency   listen there (it always wins)
+ *   byte [1] is not an RD value  close: not an RD strap
+ *   heard within LOST_MS         stay
+ *   otherwise                    step to the next frequency every DWELL_MS;
+ *                                after all four unheard, close for PAUSE_MS
+ *                                (an RD-less strap costs one sweep a minute)
+ */
+#define RADIANT_PROFILE_RD_HUNT_DWELL_MS 2500u
+#define RADIANT_PROFILE_RD_HUNT_LOST_MS  5000u
+#define RADIANT_PROFILE_RD_HUNT_PAUSE_MS 60000u
+
+struct radiant_profile_rd_hunt {
+	uint8_t  freq;        /* where to listen: 3/39/61/75, or 0 = closed */
+	uint8_t  byte1_freq;  /* what page 4 last said, 0 if nothing */
+	bool     not_rd;      /* page 4 byte [1] was manufacturer data */
+	uint8_t  index;       /* the hunt's place in the four */
+	uint8_t  misses;      /* frequencies tried unheard */
+	bool     paused;
+	bool     heard;
+	uint32_t since_ms;    /* tuned or paused at */
+	uint32_t heard_ms;
+};
+
+void radiant_profile_rd_hunt_init(struct radiant_profile_rd_hunt *h);
+
+/* Page 4 byte [1] from the strap. */
+void radiant_profile_rd_hunt_on_byte1(struct radiant_profile_rd_hunt *h, uint8_t byte1);
+
+/* The RD slave heard the strap (or is tracking it) at `now_ms`. */
+void radiant_profile_rd_hunt_on_heard(struct radiant_profile_rd_hunt *h, uint32_t now_ms);
+
+/* Where to listen now: a frequency, or 0 for closed. Call at least once a
+ * second; a change from the last call means retune. */
+uint8_t radiant_profile_rd_hunt_tick(struct radiant_profile_rd_hunt *h, uint32_t now_ms);
+
 #ifdef __cplusplus
 }
 #endif
