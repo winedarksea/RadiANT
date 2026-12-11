@@ -228,6 +228,8 @@ target_sources(app PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_radar.c"
   # Bike Lights (0x23/0x24): page codecs. Listed for the same reason.
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_light.c"
+  # The light side (radiant_light_master). Listed for the same reason.
+  "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_light_master.c"
   # Weight Scale (0x77): page codecs plus a master. Listed for the reason the
   # radiant_profile_rd.c line below records - test_profile_scale.c is globbed
   # into every unit image, and without this line all of them fail to link.
