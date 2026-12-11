@@ -26,6 +26,14 @@ reads.
 
 ### Added
 
+- Bike Lights, the light side: `radiant_light_master` (and its Python
+  mirror `ant_pages.LightMaster`, `ant_sim.py --profile bike-light`) runs a
+  bike light's broadcast channel. It handles Connect, Light Settings,
+  Disconnect and page 70, the main and secondary roles on the `0x24` shared
+  channel, and the controller timeout. RadiANT conventions: two Beacon modes
+  (63, 62: a 100 ms pulse each second), nominal flash timings, and a phase
+  marker page `0xF8`, so RadiANT lights in one network flash together.
+
 - Shared channels (channel types `0x20`/`0x30`, MP Rev 5.1 sec 5.6) now act
   as the spec says instead of running as plain channels. A shared slave
   releases a master frame only when its address (byte 0, or bytes 0-1, by
