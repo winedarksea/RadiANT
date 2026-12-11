@@ -173,8 +173,8 @@ static uint8_t sub_of(const uint8_t *pay)
 	return page & 0x0Fu;
 }
 
-static void setup_pair(uint8_t tx_sw, uint8_t rx_sw, uint32_t tx_epoch,
-		       uint32_t rx_epoch)
+static void setup_pair_unclaimed(uint8_t tx_sw, uint8_t rx_sw,
+				 uint32_t tx_epoch, uint32_t rx_epoch)
 {
 	radiant_sec_compat_reset();
 	vlog_n = 0u;
@@ -202,6 +202,24 @@ static void setup_pair(uint8_t tx_sw, uint8_t rx_sw, uint32_t tx_epoch,
 		      radiant_sec_compat_set_epoch(RX_CH, rx_epoch, T_ORIGIN, 0u,
 						   TEST_PERIOD));
 	tx_n = 0u;
+}
+
+/*
+ * The pair as every case below means it: a receiver that has heard this
+ * sender's beacon, so the sender has claimed compat and a failed page is a
+ * forgery (radiant_sec_compat_rx_claim()). The claim is the sender's hint at
+ * ITS epoch; a receiver holding another epoch is not claimed by it, and its
+ * failures are foreign until a page verifies.
+ */
+static void setup_pair(uint8_t tx_sw, uint8_t rx_sw, uint32_t tx_epoch,
+		       uint32_t rx_epoch)
+{
+	uint8_t hint[RADIANT_SEC_COMPAT_HINT_BYTES];
+
+	setup_pair_unclaimed(tx_sw, rx_sw, tx_epoch, rx_epoch);
+	zassert_equal(RADIANT_SEC_OK,
+		      radiant_sec_compat_hint(TX_CH, tx_epoch, hint));
+	(void)radiant_sec_compat_rx_claim(RX_CH, hint);
 }
 
 /* One transmitted slot, as a profile would drive it: ask whether it owes an
@@ -2119,4 +2137,101 @@ ZTEST(sec_compat_stream, test_a_new_root_drops_the_tier2_verdict_until_new_evide
 		      radiant_sec_compat_stream_verdict(RX_CH, t_of(3u * TEST_N)));
 	zassert_equal(RADIANT_SEC_VERDICT_VERIFIED,
 		      radiant_sec_compat_last_verdict(RX_CH));
+}
+
+/* ═══ Another vendor's pages on the attestation numbers ══════════════════ */
+
+/*
+ * docs/radiant-security-compat.md section 11.8: the page numbers are not
+ * RadiANT's alone (a Garmin HRM-Pro sends its own 0x71 and 0x72), so a page
+ * that fails before the sender claimed compat is foreign - counted apart, no
+ * verdict - and one that fails after the claim is a forgery, as it always was.
+ * Bytes are the HRM-Pro's 0x72 as captured, and its 0x71's first four bytes
+ * with a stand-in tail.
+ */
+ZTEST(sec_compat_stream, test_an_unclaimed_sender_fails_foreign_and_a_claimed_one_forged)
+{
+	static const uint8_t garmin71[RADIANT_SEC_COMPAT_MSG_BYTES] = {
+		0x71, 0x01, 0x00, 0xff, 0x30, 0x9a, 0x10, 0x52,
+	};
+	static const uint8_t garmin72[RADIANT_SEC_COMPAT_MSG_BYTES] = {
+		0x72, 0x01, 0x49, 0x20, 0xfb, 0x96, 0x0f, 0x52,
+	};
+	struct radiant_sec_compat_stats st;
+	uint8_t                         hint[RADIANT_SEC_COMPAT_HINT_BYTES];
+	uint8_t                         wrong[RADIANT_SEC_COMPAT_HINT_BYTES];
+
+	setup_pair_unclaimed(BOTH_TIERS, BOTH_TIERS, 61u, 61u);
+
+	zassert_equal(RADIANT_SEC_EFOREIGN, deliver_rx(garmin71, t_of(0u)));
+	zassert_equal(RADIANT_SEC_EFOREIGN, deliver_rx(garmin72, t_of(1u)));
+	radiant_sec_compat_get_stats(RX_CH, &st);
+	zassert_equal(2u, st.foreign, "%u", st.foreign);
+	zassert_equal(0u, st.tier1_unverified + st.tier2_unverified);
+	zassert_equal(0u, vlog_n, "%u verdicts reported", vlog_n);
+	zassert_equal(RADIANT_SEC_VERDICT_CLEAR,
+		      radiant_sec_compat_last_verdict(RX_CH));
+
+	/* A hint that is not this key's at this epoch claims nothing. */
+	zassert_equal(RADIANT_SEC_OK, radiant_sec_compat_hint(TX_CH, 61u, hint));
+	memcpy(wrong, hint, sizeof(wrong));
+	wrong[2] ^= 0x80u;
+	zassert_equal(RADIANT_SEC_EBADMAC, radiant_sec_compat_rx_claim(RX_CH, wrong));
+	zassert_equal(RADIANT_SEC_EFOREIGN, deliver_rx(garmin71, t_of(2u)));
+
+	/* The sender's own hint claims, and the same bytes are now forgeries:
+	 * counted, and reported through the hook. */
+	zassert_equal(RADIANT_SEC_OK, radiant_sec_compat_rx_claim(RX_CH, hint));
+	zassert_equal(RADIANT_SEC_EBADMAC, deliver_rx(garmin71, t_of(3u)));
+	zassert_equal(RADIANT_SEC_EBADMAC, deliver_rx(garmin72, t_of(4u)));
+	radiant_sec_compat_get_stats(RX_CH, &st);
+	zassert_equal(3u, st.foreign, "%u", st.foreign);
+	zassert_equal(1u, st.tier1_unverified, "%u", st.tier1_unverified);
+	zassert_equal(1u, st.tier2_unverified, "%u", st.tier2_unverified);
+	zassert_equal(1u, verdicts(RADIANT_SEC_COMPAT_SUBTYPE_TIER_I,
+				   RADIANT_SEC_VERDICT_UNVERIFIED));
+	zassert_equal(1u, verdicts(RADIANT_SEC_COMPAT_SUBTYPE_TIER_II,
+				   RADIANT_SEC_VERDICT_UNVERIFIED));
+
+	/* The claim is about the sender, so a new epoch keeps it... */
+	zassert_equal(RADIANT_SEC_OK, radiant_sec_compat_adopt_epoch(RX_CH, 62u, 0u));
+	zassert_equal(RADIANT_SEC_EBADMAC, deliver_rx(garmin71, t_of(5u)));
+
+	/* ...and a new root drops it. */
+	zassert_equal(RADIANT_SEC_OK,
+		      radiant_sec_compat_set_key(RX_CH, new_root, 128, TEST_DEVNUM));
+	zassert_equal(RADIANT_SEC_OK,
+		      radiant_sec_compat_configure(RX_CH, BOTH_TIERS, TEST_N, TEST_T_S));
+	zassert_equal(RADIANT_SEC_OK,
+		      radiant_sec_compat_set_epoch(RX_CH, 61u, T_ORIGIN, 0u,
+						   TEST_PERIOD));
+	zassert_equal(RADIANT_SEC_EFOREIGN, deliver_rx(garmin71, t_of(6u)));
+}
+
+/* A genuine stream claims by verifying, with no beacon: the advertise = off
+ * case, and the reason a page is tried at all before a claim. */
+ZTEST(sec_compat_stream, test_a_verified_page_is_the_claim)
+{
+	struct radiant_sec_compat_stats st;
+	uint8_t                         air[RADIANT_SEC_COMPAT_MSG_BYTES];
+	uint8_t                         bad[RADIANT_SEC_COMPAT_MSG_BYTES];
+	uint32_t                        i;
+	int                             rc = RADIANT_SEC_EINVAL;
+
+	setup_pair_unclaimed(BOTH_TIERS, BOTH_TIERS, 63u, 63u);
+
+	(void)slot_run(0u, true, -1, air, &rc);
+	zassert_equal(RADIANT_SEC_COMPAT_SUBTYPE_TIER_I, sub_of(air));
+	zassert_equal(RADIANT_SEC_OK, rc, "%d", rc);
+
+	/* Window 0 with a flipped bit: judged as a forgery now. */
+	for (i = 1u; i < TEST_N; i++) {
+		(void)slot_run(i, true, (i == 3u) ? (4 * 8 + 2) : -1, bad, &rc);
+	}
+	zassert_equal(RADIANT_SEC_COMPAT_SUBTYPE_TIER_II, sub_of(bad));
+	zassert_equal(RADIANT_SEC_EBADMAC, rc, "%d", rc);
+	radiant_sec_compat_get_stats(RX_CH, &st);
+	zassert_equal(1u, st.tier1_verified);
+	zassert_equal(1u, st.tier2_unverified, "%u", st.tier2_unverified);
+	zassert_equal(0u, st.foreign, "%u", st.foreign);
 }

@@ -823,3 +823,214 @@ ZTEST(radiant_profile_compat, test_emit_captures_for_the_python_cross_check)
 	dump_capture("compat-power", RADIANT_PROFILE_POWER_DEVICE_TYPE, TEST_DEVNUM,
 		     period_us(RADIANT_PROFILE_POWER_PERIOD));
 }
+
+/* ═══ Another vendor's pages on the compat numbers ═══════════════════════ */
+
+/*
+ * A Garmin HRM-Pro (device type 0x78, device 42347, transmission type 0xD1)
+ * sends HR pages 0x71 and 0x72 of its own, heard on air 2026-12-11
+ * (docs/radiant-security-compat.md section 11.8). Bytes as captured where the
+ * capture has them: 0x72 was `72 01 49 20 fb 96 0f 52`, its toggled copy
+ * 0xF2; 0x71 only as `71 01 00 ff ..`, so its bytes [4..7] here are an HR
+ * shared tail (event time, beat count, bpm) standing in for what was not
+ * written down. The main page 0x0A and page 0x04 carry the same tail.
+ */
+#define GARMIN_PERIOD 8070u
+#define RX_BOTH ((uint8_t)(RADIANT_SEC_COMPAT_SW_TIER_I | \
+			   RADIANT_SEC_COMPAT_SW_TIER_II | \
+			   RADIANT_SEC_COMPAT_SW_PIN))
+
+static const uint8_t garmin_stream[][8] = {
+	{ 0x0A, 0xFF, 0x00, 0x00, 0xfb, 0x96, 0x0f, 0x52 },
+	{ 0x72, 0x01, 0x49, 0x20, 0xfb, 0x96, 0x0f, 0x52 },
+	{ 0x8A, 0xFF, 0x00, 0x00, 0xfb, 0x96, 0x0f, 0x52 },
+	{ 0xF2, 0x01, 0x49, 0x20, 0xfb, 0x96, 0x0f, 0x52 },
+	{ 0x71, 0x01, 0x00, 0xff, 0x30, 0x9a, 0x10, 0x52 },
+	{ 0xF1, 0x01, 0x00, 0xff, 0x30, 0x9a, 0x10, 0x52 },
+	{ 0x04, 0x01, 0x00, 0x00, 0x30, 0x9a, 0x10, 0x52 },
+};
+
+#define GARMIN_N        ARRAY_SIZE(garmin_stream)
+#define GARMIN_ATTEST_N 4u   /* the 0x71/0x72 pages above, toggled or not */
+
+static bool garmin_is_attest_number(const uint8_t *b)
+{
+	uint8_t page = (uint8_t)(b[0] & RADIANT_PROFILE_COMPAT_PAGE_MASK);
+
+	return page == RADIANT_PROFILE_COMPAT_PAGE_ATTEST_I ||
+	       page == RADIANT_PROFILE_COMPAT_PAGE_ATTEST_II;
+}
+
+/* Feed the Garmin stream from `t0`; return how many came back foreign. */
+static uint32_t feed_garmin(uint64_t t0, int want_attest_rc)
+{
+	uint64_t period = period_us(GARMIN_PERIOD);
+	uint32_t i, foreign = 0u;
+	int      rc;
+
+	for (i = 0u; i < GARMIN_N; i++) {
+		rc = radiant_profile_compat_rx(RX_CH, garmin_stream[i], true,
+					       t0 + (uint64_t)i * period);
+		if (garmin_is_attest_number(garmin_stream[i])) {
+			zassert_equal(want_attest_rc, rc, "page 0x%02X: %d",
+				      garmin_stream[i][0], rc);
+		} else {
+			zassert_equal(RADIANT_SEC_OK, rc, "page 0x%02X: %d",
+				      garmin_stream[i][0], rc);
+		}
+		if (rc == RADIANT_SEC_EFOREIGN) {
+			foreign++;
+		}
+	}
+	return foreign;
+}
+
+ZTEST(radiant_profile_compat, test_garmin_hr_pages_are_foreign_not_forgeries)
+{
+	struct radiant_sec_compat_stats st;
+
+	keys_up(TX_SWITCHES, RX_BOTH, GARMIN_PERIOD);
+
+	zassert_equal(GARMIN_ATTEST_N,
+		      feed_garmin(T_ORIGIN, RADIANT_SEC_EFOREIGN));
+
+	radiant_sec_compat_get_stats(RX_CH, &st);
+	zassert_equal(GARMIN_ATTEST_N, st.foreign, "%u", st.foreign);
+	/* Not an attestation failure: neither forgery counter moved, nothing
+	 * was judged, and no replay was charged either. */
+	zassert_equal(0u, st.tier1_unverified);
+	zassert_equal(0u, st.tier2_unverified);
+	zassert_equal(0u, st.tier1_verified + st.tier2_verified);
+	zassert_equal(0u, st.tier1_replays + st.tier2_replays);
+	zassert_equal(RADIANT_SEC_VERDICT_CLEAR,
+		      radiant_sec_compat_last_verdict(RX_CH));
+
+	/* And no security property bought it: a pinned stream nothing has
+	 * verified is still UNVERIFIED, never VERIFIED and never CLEAR. */
+	zassert_equal(RADIANT_SEC_VERDICT_UNVERIFIED,
+		      radiant_sec_compat_stream_verdict(
+			      RX_CH, T_ORIGIN + GARMIN_N * period_us(GARMIN_PERIOD)));
+}
+
+/* A sender that put a beacon with this key's hint on the air has claimed
+ * compat, and a failed attestation page from it is a forgery again. */
+ZTEST(radiant_profile_compat, test_a_forged_page_after_a_beacon_claim_is_counted)
+{
+	struct radiant_profile_hr       hr;
+	struct radiant_profile_hr_cfg   cfg;
+	struct radiant_profile_compat   pc;
+	struct radiant_sec_compat_stats st;
+	const uint8_t                  *beacon = NULL;
+	uint8_t                         other[8];
+	uint32_t                        i;
+
+	keys_up(TX_SWITCHES, RX_BOTH, RADIANT_PROFILE_HR_PERIOD);
+	hr_cfg_fill(&cfg);
+	zassert_equal(0, radiant_profile_hr_init(&hr, &cfg));
+	compat_up(&pc);
+	zassert_equal(0, radiant_profile_hr_set_compat(&hr, &pc));
+	run_hr(&hr, NULL, SLOTS);   /* sent, not received */
+
+	for (i = 0u; i < log_n && i < SLOTS; i++) {
+		const uint8_t *b = log_buf[i].body;
+
+		if ((b[0] & RADIANT_PROFILE_COMPAT_PAGE_MASK) ==
+			    RADIANT_PROFILE_COMPAT_PAGE_BEACON &&
+		    (b[1] >> 4) == RADIANT_PROFILE_COMPAT_FRAME_BEACON_0) {
+			beacon = b;
+			break;
+		}
+	}
+	zassert_not_null(beacon, "no beacon frame 0 in %u slots", SLOTS);
+
+	/* A beacon whose hint is another key's claims nothing. */
+	memcpy(other, beacon, sizeof(other));
+	other[5] ^= 0x01u;
+	zassert_equal(RADIANT_SEC_OK,
+		      radiant_profile_compat_rx(RX_CH, other, true, T_ORIGIN));
+	zassert_equal(GARMIN_ATTEST_N,
+		      feed_garmin(T_ORIGIN + US_PER_S, RADIANT_SEC_EFOREIGN));
+
+	/* This key's hint claims; the same pages are now forgeries. */
+	zassert_equal(RADIANT_SEC_OK,
+		      radiant_profile_compat_rx(RX_CH, beacon, true,
+						T_ORIGIN + 2u * US_PER_S));
+	zassert_equal(0u, feed_garmin(T_ORIGIN + 3u * US_PER_S,
+				      RADIANT_SEC_EBADMAC));
+
+	radiant_sec_compat_get_stats(RX_CH, &st);
+	zassert_equal(GARMIN_ATTEST_N, st.foreign, "%u", st.foreign);
+	zassert_equal(2u, st.tier1_unverified, "%u", st.tier1_unverified);
+	zassert_equal(2u, st.tier2_unverified, "%u", st.tier2_unverified);
+	zassert_equal(RADIANT_SEC_VERDICT_UNVERIFIED,
+		      radiant_sec_compat_last_verdict(RX_CH));
+}
+
+/* No beacon at all (advertise = off is a supported mode): a genuine page still
+ * verifies through the helper, and that verification is the claim. */
+ZTEST(radiant_profile_compat, test_a_verified_page_claims_without_a_beacon)
+{
+	struct radiant_profile_hr       hr;
+	struct radiant_profile_hr_cfg   cfg;
+	struct radiant_profile_compat   pc;
+	struct radiant_sec_compat_stats st;
+	uint64_t                        period = period_us(RADIANT_PROFILE_HR_PERIOD);
+	uint64_t                        end;
+	uint32_t                        i;
+
+	keys_up(TX_SWITCHES, RX_SWITCHES, RADIANT_PROFILE_HR_PERIOD);
+	hr_cfg_fill(&cfg);
+	zassert_equal(0, radiant_profile_hr_init(&hr, &cfg));
+	compat_up(&pc);
+	zassert_equal(0, radiant_profile_hr_set_compat(&hr, &pc));
+	run_hr(&hr, NULL, SLOTS);
+
+	for (i = 0u; i < log_n && i < SLOTS; i++) {
+		const uint8_t *b = log_buf[i].body;
+
+		if ((b[0] & RADIANT_PROFILE_COMPAT_PAGE_MASK) ==
+		    RADIANT_PROFILE_COMPAT_PAGE_BEACON) {
+			continue;   /* as if advertise were off */
+		}
+		zassert_equal(RADIANT_SEC_OK,
+			      radiant_profile_compat_rx(RX_CH, b, true,
+							T_ORIGIN + (uint64_t)i * period),
+			      "slot %u page 0x%02X", i, b[0]);
+	}
+	radiant_sec_compat_get_stats(RX_CH, &st);
+	zassert_true(st.tier1_verified >= 2u, "%u", st.tier1_verified);
+
+	/* A Tier I forgery after the lock: the interval after the last one sent
+	 * (past the floor), at its start (inside the phase slack), and a tag
+	 * nobody computed - counted, not foreign. */
+	end = T_ORIGIN + (uint64_t)SLOTS * period;
+	{
+		uint8_t  forged[8] = { RADIANT_PROFILE_COMPAT_PAGE_ATTEST_I, 0, 0,
+				       0xDE, 0xAD, 0xBE, 0xEF, 0x5A };
+		uint32_t k = (uint32_t)((end - T_ORIGIN) /
+					((uint64_t)TEST_T_S * US_PER_S)) + 1u;
+		uint64_t at = T_ORIGIN + (uint64_t)k * TEST_T_S * US_PER_S;
+
+		forged[1] = (uint8_t)(k & 0xFFu);
+		forged[2] = (uint8_t)(k >> 8);
+		zassert_equal(RADIANT_SEC_EBADMAC,
+			      radiant_profile_compat_rx(RX_CH, forged, true, at));
+	}
+	radiant_sec_compat_get_stats(RX_CH, &st);
+	zassert_equal(1u, st.tier1_unverified, "%u", st.tier1_unverified);
+	zassert_equal(0u, st.foreign, "%u", st.foreign);
+}
+
+/* Bicycle power's byte [0] is a whole page number: 0xF1 there is a
+ * manufacturer page, never Tier I, and costs nothing. */
+ZTEST(radiant_profile_compat, test_power_manufacturer_page_0xf1_is_not_tier1)
+{
+	static const uint8_t mfr[8] = { 0xF1, 0x01, 0x00, 0xff, 0x00, 0x00, 0x00, 0x00 };
+	struct radiant_sec_compat_stats st;
+
+	keys_up(TX_SWITCHES, RX_BOTH, RADIANT_PROFILE_POWER_PERIOD);
+	zassert_equal(RADIANT_SEC_OK,
+		      radiant_profile_compat_rx(RX_CH, mfr, false, T_ORIGIN));
+	radiant_sec_compat_get_stats(RX_CH, &st);
+	zassert_equal(0u, st.foreign + st.tier1_unverified + st.tier1_verified);
+}
