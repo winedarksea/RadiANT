@@ -13,6 +13,11 @@ reads.
 
 ### Changed
 
+- Compat: a failed Tier I/II attestation page counts as a forgery only once
+  the sender has claimed compat on that channel (a matching beacon, or a
+  verified page). Before that it is counted as foreign. A Garmin HRM-Pro
+  sends heart-rate pages `0x71`/`0x72` of its own.
+
 - Treadmill calorie estimate: ACSM replaced with LCDA graded walking, the
   Height-Weight-Speed model when the user's height is known, RE3 graded
   running and a Mifflin-St Jeor resting rate (see `apps/treadmill/README.md`). Gross by default,
@@ -21,6 +26,17 @@ reads.
 
 ### Added
 
+- ANT+ Running Dynamics (`0x1E`), send and receive. `apps/hrm_ble` with
+  `rd.conf` is an HR-RD strap. Its second channel opens when a display asks
+  for it with page `0x4A`, and closes on the profile's 30 s / 10 s ping
+  timers. The figures come from a pull seam, with a simulator. The Matter
+  bridge (`apps/dongle_thread`) decodes standalone pods. It follows a paired
+  heart-rate strap to its RD channel on one reserved channel, receive only by
+  default (`CONFIG_ANT_DONGLE_RD_LINK`; `CONFIG_ANT_DONGLE_RD_REQUEST` makes
+  it ask). All eight metrics are published, with cadence on new vocabulary
+  type `0x29` and ground contact time on `0x27`. `tools/rd_display.py` is a
+  host-side display. The profile's page 70, page 88, page `0x4B` and the
+  session-leader timers are in `radiant/`.
 - Treadmill BLE: FTMS Expended Energy, behind the same switch as FE-C page 18.
   At the default MTU the Treadmill Data record is split into two
   notifications (FTMS §4.19).
