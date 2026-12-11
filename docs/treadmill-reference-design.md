@@ -49,7 +49,14 @@ paragraph exists to prevent.
 - **Two ANT+ masters.** FE-C (`0x11`, period 8192) is what a control-capable
   head unit pairs with; Stride Based Speed and Distance (`0x7C`, period
   **8134**) is what anything that only knows foot pods pairs with, including
-  Zwift Run and most watches.
+  Zwift Run and most watches. A treadmill that sends only SDM is a legitimate
+  product too (some do), but it gives up control: SDM has no command pages.
+  This node sends both, and `fec_only.conf` drops SDM. The SDM master answers
+  a display's page 70 with page 22 (capabilities, its only validity signal)
+  or page 16 (totals). It sends page 3 only when calories are declared, and
+  sends each common page twice in a row (80, 80, then 81, 81 a cycle later)
+  so a 2 Hz receiver hears both. Since 2026-12-11; before that, page 22 was
+  never sent and a half-rate receiver got only one of 80 or 81.
 - **Two BLE services.** FTMS (`0x1826`, hand-written — neither Zephyr nor NCS
   ships it; the module's `radiant_ble_ftms`) and RSC (`0x1814`, the module's
   `radiant_ble_rscs`, which replaced NCS's `bt_rscs_*` so the service builds on
@@ -75,6 +82,46 @@ paragraph exists to prevent.
   `apps/dongle_thread` receiving FE-C, not on the treadmill. See §8, and
   [ADR 0011](decisions.md#adr-0011) for why the alternative is
   refused rather than deferred.
+- **Not the smart trainer.** See §1a.
+
+---
+
+## 1a. Treadmill or smart trainer: pick one
+
+[`apps/smart_trainer`](smart-trainer-reference-design.md) is the bike
+counterpart, and the two look alike: both speak ANT+ FE-C and BLE FTMS, both
+take commands from either radio, and both use the same arbiter. They are still
+two products with different seams, different commands and different safety
+rules. Start from the one that matches your machine and do not mix the two.
+(`apps/trainer` is a third thing: an FE-C simulator and bench instrument, not
+a reference design.)
+
+| | `apps/treadmill` | `apps/smart_trainer` |
+|---|---|---|
+| FE-C equipment type | 19, treadmill | 25, trainer |
+| FE-C pages sent | 16, 17 (incline), 19 (cadence, vertical distance), optionally 18 | 16, 17 (resistance), 25 (trainer power and cadence) |
+| Second ANT+ master | SDM `0x7C` at 8134, for watches and Zwift Run | none |
+| FE-C commands acted on | 51 (grade → deck incline). 50 is accepted and ignored. 48 and 49 answer NOT_SUPPORTED | 48 (resistance), 49 (target power), 50 and 51 (road simulation), 55 |
+| BLE services | FTMS Treadmill Data `0x2ACD` + RSC `0x1814` | FTMS Indoor Bike Data `0x2AD2` |
+| FTMS targets | speed `0x02`, inclination `0x03` | resistance `0x04`, power `0x05`, simulation `0x11`, wheel `0x12` |
+| What a command moves | a belt and a deck that carry a person | a brake |
+| Motion rule and safety key | **yes** (§4b): remote start is off by default, and a key pull latches a stop | no: the rider supplies all motion |
+| Seam | `treadmill_source.h`: `set_speed`, `set_incline`, workout hooks, `remote_motion_allowed` | `trainer_source.h`: `set_target_power`, `set_resistance`, `set_sim`, `set_user` |
+| Kconfig prefix | `TREADMILL_*` | `SMART_TRAINER_*` |
+| Fallback device number | 4243 | 4245 |
+
+**Shared code lives in the module, never in either app:** the FTMS service and
+its Control Point decision table (`radiant_ble_ftms`), the Treadmill Data and
+Indoor Bike Data encoders (`radiant_ble_ftms_data`), the control-owner token
+(`radiant_ctrl_arbiter`), the FE-C master (`radiant_profile_fec_tx`), product
+identity and the BLE pairing window. Neither app includes a header from the
+other. Copy-paste between them is limited to board overlays and build
+plumbing, and those comments say where each was copied from.
+
+**Incline is not grade.** A trainer turns FE-C page 51's grade into brake
+force with road physics. A treadmill tilts its deck to the grade, clamped to
+the machine's range. The two answer the same page with different physical
+results, and neither app's handling is right for the other's machine.
 
 ---
 

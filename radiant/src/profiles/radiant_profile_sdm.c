@@ -18,9 +18,10 @@
 #include <radiant/radiant_profile_sched.h>
 #include <radiant/radiant_profile_sdm.h>
 
-/* Nothing in this file writes an all-ones sentinel. Trap 2 in the header: on
- * this profile an unused field is zero and validity lives in page 22. */
-#define SDM_RESERVED 0x00u
+/* Trap 2 in the header: an unused MEASUREMENT field is zero and validity
+ * lives in page 22, but a RESERVED byte is 0xFF (Rev 1.6 Tables 8, 9, 11).
+ * This constant is only ever written to reserved bytes. */
+#define SDM_RESERVED 0xFFu
 
 uint8_t radiant_profile_sdm_status(uint8_t location, uint8_t battery, uint8_t health,
 			   uint8_t use_state)
@@ -225,7 +226,7 @@ int radiant_profile_sdm_encode_capabilities(const struct radiant_profile_sdm_cap
 
 	out[0] = RADIANT_PROFILE_SDM_PAGE_CAPABILITIES;
 	out[1] = in->flags;
-	memset(&out[2], SDM_RESERVED, 6);
+	memset(&out[2], SDM_RESERVED, 6); /* Table 11: "Set all bytes to 0xFF" */
 	return 0;
 }
 
@@ -258,13 +259,20 @@ static int sdm_common_81(struct radiant_profile_sdm *sdm, uint8_t *body)
 	return radiant_profile_common_81(&sdm->cfg.id, body);
 }
 
-/* Messages 64 and 65 of the 66-message cycle carry the pair. Expressed against
- * `messages % RADIANT_PROFILE_SDM_CYCLE` rather than against the group counter,
- * because the pair is two messages inside a four-message group grid and does
- * not line up with it. */
+/* Messages 64 and 65 of the 66-message cycle carry the common page, twice.
+ * Expressed against `messages % RADIANT_PROFILE_SDM_CYCLE` rather than against
+ * the group counter, because the pair is two messages inside a four-message
+ * group grid and does not line up with it. */
 static uint32_t sdm_cycle_pos(const struct radiant_profile_sdm *sdm)
 {
 	return sdm->messages % RADIANT_PROFILE_SDM_CYCLE;
+}
+
+/* 80 in even cycles, 81 in odd ones: the same page in both slots of a cycle,
+ * so a receiver hearing every other message still gets it (header). */
+static bool sdm_cycle_is_80(const struct radiant_profile_sdm *sdm)
+{
+	return ((sdm->messages / RADIANT_PROFILE_SDM_CYCLE) % 2u) == 0u;
 }
 
 static bool sdm_claim(uint32_t m, uint8_t *body, void *user)
@@ -279,13 +287,12 @@ static bool sdm_claim(uint32_t m, uint8_t *body, void *user)
 	}
 
 	pos = sdm_cycle_pos(sdm);
-	if (pos == RADIANT_PROFILE_SDM_DATA_MESSAGES) {
-		return sdm_common_80(sdm, body) == 0;
+	if (pos != RADIANT_PROFILE_SDM_DATA_MESSAGES &&
+	    pos != RADIANT_PROFILE_SDM_DATA_MESSAGES + 1u) {
+		return false;
 	}
-	if (pos == RADIANT_PROFILE_SDM_DATA_MESSAGES + 1u) {
-		return sdm_common_81(sdm, body) == 0;
-	}
-	return false;
+	return (sdm_cycle_is_80(sdm) ? sdm_common_80(sdm, body)
+				     : sdm_common_81(sdm, body)) == 0;
 }
 
 static int sdm_encode_page(struct radiant_profile_sdm *sdm, uint8_t page, uint8_t *body)
@@ -315,11 +322,15 @@ static int sdm_encode_page(struct radiant_profile_sdm *sdm, uint8_t page, uint8_
  * `page` from the engine's rotation is ignored for the reason radiant_profile_hr.c and
  * radiant_profile_fec_tx.c ignore it - the rotation is a shape, not a page list.
  *
- * An on-request page takes the SECOND X slot only (group_slot 3). The first X
- * is left alone so that whichever of pages 2 and 3 this group carries still
- * goes out at least once, and the page 1 pair is never displaced: page 1
- * carries the stride and distance accumulators, which are the fields a
- * receiver differences, and dropping one costs a sample rather than a page.
+ * An on-request page takes BOTH X slots of a group, starting only at slot 2,
+ * so its copies go out "twice consecutively" (6.3.1) like every other SDM
+ * page. That matters for the same reason the common pages pair up: slot 3 is
+ * always an odd message (the 66-message cycle is even), so a page sent only
+ * there was never heard by a 2 Hz display on the even phase. Until
+ * 2026-12-11 this took slot 3 alone. The group whose X pair is taken skips
+ * one page 2/3; the next group carries it. The page 1 pair is never
+ * displaced: page 1 carries the stride and distance accumulators, which are
+ * the fields a receiver differences.
  */
 static int sdm_data_page(uint8_t page, uint8_t counter, uint8_t *body,
 			 void *user)
@@ -333,7 +344,14 @@ static int sdm_data_page(uint8_t page, uint8_t counter, uint8_t *body,
 		return -EINVAL;
 	}
 
-	if (sdm->group_slot == 3u && sdm->on_request_left != 0u) {
+	/* Latch at slot 2: a request that lands between slots 2 and 3 waits for
+	 * the next group rather than starting an unpaired copy at slot 3. */
+	if (sdm->group_slot == 2u) {
+		sdm->on_request_in_group = (sdm->on_request_left != 0u);
+	}
+
+	if (sdm->group_slot >= 2u && sdm->on_request_in_group &&
+	    sdm->on_request_left != 0u) {
 		int rc = sdm_encode_page(sdm, sdm->on_request_page, body);
 
 		if (rc == 0) {
@@ -346,8 +364,11 @@ static int sdm_data_page(uint8_t page, uint8_t counter, uint8_t *body,
 		return sdm_encode_page(sdm, RADIANT_PROFILE_SDM_PAGE_DEFAULT, body);
 	}
 
+	/* Page 3 only with a calorie figure behind it: Table 9's calorie byte
+	 * "must be set" whenever the page is used. */
 	return sdm_encode_page(sdm,
-			       sdm->group_is_calories
+			       (sdm->group_is_calories &&
+				(sdm->cfg.caps.flags & RADIANT_PROFILE_SDM_CAP_CALORIES) != 0u)
 				       ? RADIANT_PROFILE_SDM_PAGE_CALORIES
 				       : RADIANT_PROFILE_SDM_PAGE_BASE,
 			       body);
@@ -483,6 +504,37 @@ int radiant_profile_sdm_request(struct radiant_profile_sdm *sdm, uint8_t page, u
 	sdm->on_request_page = page;
 	sdm->on_request_left = (count == 0u) ? 1u : count;
 	return 0;
+}
+
+int radiant_profile_sdm_handle_request(struct radiant_profile_sdm *sdm, const uint8_t *body)
+{
+	uint8_t count;
+
+	if (sdm == NULL || body == NULL) {
+		return -EINVAL;
+	}
+	if (body[0] != RADIANT_PROFILE_SDM_PAGE_REQUEST) {
+		return -EINVAL;
+	}
+	/* Byte 7: command type 1 only. 2 (ANT-FS session), 3 (from slave) and
+	 * 4 (data page set) are not this master's to serve. */
+	if (body[7] != RADIANT_PROFILE_SDM_REQUEST_CMD_DATA_PAGE) {
+		return -ENOTSUP;
+	}
+
+	/* Byte 5, Common Pages: bits 0-6 are the count, bit 7 asks for an
+	 * acknowledged reply, 0x80 means "until a successful acknowledge" and
+	 * 0x00 is invalid. The reply is broadcast either way; see the header
+	 * for why that is a gap and not the profile's rule. */
+	count = (uint8_t)(body[5] & 0x7Fu);
+	if (count == 0u) {
+		if ((body[5] & 0x80u) == 0u) {
+			return -EINVAL;
+		}
+		count = RADIANT_PROFILE_SDM_REQUEST_UNTIL_ACK_COUNT;
+	}
+
+	return radiant_profile_sdm_request(sdm, body[6], count);
 }
 
 enum radiant_profile_slot_kind radiant_profile_sdm_next(struct radiant_profile_sdm *sdm, uint8_t *body)

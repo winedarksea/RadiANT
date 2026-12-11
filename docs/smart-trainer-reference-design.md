@@ -10,6 +10,13 @@ instrument used for bench work, and it refuses BLE by design. The two share one
 file: `apps/trainer/src/trainer_model.c`, the FE-C §8.8.4 physics behind this
 app's simulated source. It is compiled in place, not copied.
 
+It is not `apps/treadmill` either. The treadmill is the fitness-equipment
+design for a machine that moves a person: FE-C equipment type 19, an SDM
+foot-pod master, FTMS Treadmill Data and RSC, speed and incline commands, and
+a motion rule with a safety key. The two share module code only. See
+[`treadmill-reference-design.md`](treadmill-reference-design.md) §1a for a
+side-by-side table.
+
 ## 1. Build
 
 | Build | Command (`-Dsmart_trainer_EXTRA_CONF_FILE=`) | Rows |

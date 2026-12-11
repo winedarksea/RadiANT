@@ -622,12 +622,12 @@ class TestTreadmillGoldenPages(unittest.TestCase):
         # The only byte that differs between the two pages.
         self.assertEqual(base[1:6], cal[1:6])
         self.assertEqual(base[7], cal[7])
-        self.assertEqual(base[6], 0)
+        self.assertEqual(base[6], 0xFF)
         self.assertEqual(cal[6], 123)
-        # And the reserved bytes really are zero: there is no 0xFF sentinel
-        # anywhere on this profile, which is the reverse of every other one.
-        self.assertEqual(base[1], 0)
-        self.assertEqual(base[2], 0)
+        # Reserved bytes are 0xFF (Rev 1.6 Tables 8 and 9), even though an
+        # unused MEASUREMENT on this profile is 0x00 rather than a sentinel.
+        self.assertEqual(base[1], 0xFF)
+        self.assertEqual(base[2], 0xFF)
 
         status = ap.sdm_status_split(base[7])
         self.assertEqual(status["location"], ap.SDM_LOC_OTHER)

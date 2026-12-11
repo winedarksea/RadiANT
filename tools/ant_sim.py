@@ -1122,9 +1122,14 @@ class StrideSensor(Sensor):
     either of those never opens the channel at all - with nothing on either
     side naming the period as the reason.
 
-    AND THERE IS NO 0xFF SENTINEL ANYWHERE ON THIS PROFILE. An unused field is
-    zero and validity is out of band in page 22, which is the reverse of every
-    other profile in this file.
+    AND THERE IS NO 0xFF SENTINEL FOR MEASUREMENTS ON THIS PROFILE. An unused
+    measurement is zero and validity is out of band in page 22, which is the
+    reverse of every other profile in this file. Reserved bytes are still 0xFF
+    (ap.encode_sdm_supplementary).
+
+    The common-page rotation is the generic one of Sensor, not the profile's
+    one-page-twice-every-66 (radiant_profile_sdm.c): this is a receiver
+    stimulus, and nothing here claims to be a conformant SDM master.
     """
 
     device_type = ap.SDM_DEVICE_TYPE

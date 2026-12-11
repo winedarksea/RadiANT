@@ -1022,12 +1022,18 @@ class TestStrideBasedSpeedAndDistancePages(unittest.TestCase):
         with self.assertRaises(ValueError):
             ap.encode_sdm_default(0, 0, 0, 8, 16, 0, 0, 0)
 
-    def test_reserved_bytes_are_zero_not_all_ones(self):
-        # Trap 2, and it is the opposite of every other profile in this file.
+    def test_reserved_bytes_are_all_ones_unused_fields_zero(self):
+        # Trap 2 has two halves: reserved bytes are 0xFF (Rev 1.6 Tables 8
+        # and 9), an unused measurement is 0x00 - never the sentinel.
         raw = ap.encode_sdm_supplementary(ap.PAGE_SDM_BASE, 85, 0, 3, 0, 0x81)
-        self.assertEqual(raw[1], 0x00)
-        self.assertEqual(raw[2], 0x00)
-        self.assertEqual(raw[6], 0x00)
+        self.assertEqual(raw[1], 0xFF)
+        self.assertEqual(raw[2], 0xFF)
+        self.assertEqual(raw[6], 0xFF)
+        self.assertEqual(raw[4] >> 4, 0)
+        self.assertEqual(raw[5], 0x00)
+        cal = ap.encode_sdm_supplementary(ap.PAGE_SDM_CALORIES, 85, 0, 3, 0,
+                                          0x81, calories=7)
+        self.assertEqual(cal[1:3], b"\xff\xff")
 
     def test_pages_2_and_3_differ_in_exactly_one_byte(self):
         base = ap.encode_sdm_supplementary(ap.PAGE_SDM_BASE, 85, 8, 3, 64,
@@ -1036,7 +1042,7 @@ class TestStrideBasedSpeedAndDistancePages(unittest.TestCase):
                                           0x81, calories=123)
         self.assertEqual(base[1:6], cal[1:6])
         self.assertEqual(base[7], cal[7])
-        self.assertEqual(base[6], 0)
+        self.assertEqual(base[6], 0xFF)  # reserved on page 2
         self.assertEqual(cal[6], 123)
         self.assertEqual(ap.decode_sdm_supplementary(cal)["calories"], 123)
         self.assertEqual(ap.decode_sdm_supplementary(base)["calories"], 0)
@@ -1057,7 +1063,7 @@ class TestStrideBasedSpeedAndDistancePages(unittest.TestCase):
         raw = ap.encode_sdm_capabilities(ap.SDM_CAP_TIME | ap.SDM_CAP_DISTANCE |
                                          ap.SDM_CAP_SPEED | ap.SDM_CAP_CADENCE)
         self.assertEqual(raw[1], 0x17)
-        self.assertEqual(raw[2:8], b"\x00" * 6)
+        self.assertEqual(raw[2:8], b"\xff" * 6)  # Table 11
         self.assertEqual(ap.decode_sdm_capabilities(raw)["flags"], 0x17)
 
 
