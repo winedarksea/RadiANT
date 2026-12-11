@@ -63,6 +63,9 @@ static const uint8_t ant_plus_key[8] = {
  * 8070 will not find a strap transmitting at anything else.
  */
 #define HR_DEVICE_TYPE   0x78u
+/* Transmission type 5, matching apps/sim and tools/ant_sim.py - part of the
+ * channel id a receiver matches on. The RD channel copies it (hrm_rd.c). */
+#define HR_TRANS_TYPE    5u
 #define HR_PERIOD_COUNTS 8070u
 #define HR_RF_FREQ       57u
 #define HR_CHANNEL       0u
@@ -424,9 +427,7 @@ static int ant_setup(void)
 	}
 	hr_assigned = true;
 
-	/* Transmission type 5, matching apps/sim and tools/ant_sim.py - part of
-	 * the channel id a receiver matches on. */
-	rc = radiant_ant_channel_id_set(HR_CHANNEL, hr_devnum, HR_DEVICE_TYPE, 5u);
+	rc = radiant_ant_channel_id_set(HR_CHANNEL, hr_devnum, HR_DEVICE_TYPE, HR_TRANS_TYPE);
 	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		LOG_ERR("channel id: %d", (int)rc);
 		return -EIO;
@@ -580,7 +581,7 @@ int main(void)
 	/* Before the heart-rate channel opens: a display may send page 0x4A
 	 * at its first slot. Page 4 byte [1] reads 0 from here on - "RD
 	 * capable, RD closed" - instead of 0xFF. */
-	err = hrm_rd_init(&cfg.id, devnum, node_kick);
+	err = hrm_rd_init(&cfg.id, devnum, HR_TRANS_TYPE, node_kick);
 	if (err != 0) {
 		LOG_ERR("hrm_rd_init: %d", err);
 		return 0;

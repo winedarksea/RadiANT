@@ -581,9 +581,12 @@ and the session rules.
 2. A display sends page `0x4A` on the heart-rate channel naming a frequency
    (2403, 2439, 2461 or 2475 MHz). The first valid one makes that display the
    session leader; any later one is ignored until the session ends.
-3. The node opens an RD master there: same device number, transmission type 1,
-   period 8070. Byte `[1]` now names the frequency (1-4). A page 70 for `0x4A`
-   on the heart-rate channel answers who leads.
+3. The node opens an RD master there. Its channel id is the heart-rate one
+   with device type `0x1E`: the same device number and the same transmission
+   type. The profile says type 1, but a Garmin watch only finds the channel
+   when the two types match. The period is 8070. Byte `[1]` now names the
+   frequency (1-4). A page 70 for `0x4A` on the heart-rate channel answers
+   who leads.
 4. The leader pings with page `0x10` (its speed). No first ping within 30 s,
    or a 10 s gap later, closes the channel and releases the leader; so does
    page `0x4B`, off-body standby, and BLE suppression closing the heart-rate

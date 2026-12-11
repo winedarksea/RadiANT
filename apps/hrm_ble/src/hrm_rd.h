@@ -39,10 +39,12 @@
 /* The RD master's channel number; the heart-rate master is channel 0. */
 #define HRM_RD_CHANNEL 1u
 
-/* Before the heart-rate channel opens. `kick` runs the node tick now (it is
- * called from the event thread). 0 or -errno. */
+/* Before the heart-rate channel opens. `devnum` and `trans_type` are the
+ * heart-rate channel's: the RD channel carries the same channel id apart
+ * from the device type (see hrm_rd.c, rd_open). `kick` runs the node tick
+ * now (it is called from the event thread). 0 or -errno. */
 int hrm_rd_init(const struct radiant_profile_common_id *id, uint16_t devnum,
-		void (*kick)(void));
+		uint8_t trans_type, void (*kick)(void));
 
 /* A data message heard on `channel` (the heart-rate or the RD channel),
  * body = the 8 payload bytes. Event thread. */

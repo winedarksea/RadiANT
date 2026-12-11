@@ -1426,7 +1426,12 @@ and this is the fact that decides how a receiver finds the running dynamics:
    whole of it.
 2. The running dynamics ride a **second channel**, device type `0x1E` again but
    period 8070 and transmission type 1, on one of four permitted RF indices
-   (3 / 39 / 61 / 75) rather than the ANT+ 57.
+   (3 / 39 / 61 / 75) rather than the ANT+ 57. **Deployed devices differ on
+   the transmission type**: a Garmin HRM-Pro puts its heart-rate type (0xD1)
+   on both channels. A Garmin watch never found an RD channel at type 1 beside
+   a type 5 heart rate, but pinged at once when both were 5 (bench
+   2026-12-11). So `apps/hrm_ble` copies the heart-rate type, and
+   RadiANT's receivers search with type 0 (any).
 3. A display opens it by sending page `0x4A` as an acknowledged message **on
    the heart-rate channel** after pairing, naming the RF index, the device type
    and the period. A strap with no session leader opens the RD channel where it
