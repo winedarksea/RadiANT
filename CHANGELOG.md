@@ -15,7 +15,7 @@ reads.
 
 - Treadmill calorie estimate: ACSM replaced with LCDA graded walking, the
   Height-Weight-Speed model when the user's height is known, RE3 graded
-  running and a Mifflin-St Jeor resting rate (ADR 0031). Gross by default,
+  running and a Mifflin-St Jeor resting rate (see `apps/treadmill/README.md`). Gross by default,
   `CONFIG_TREADMILL_ENERGY_NET` for net. The source can report a user
   profile, the gait, or its own rate. The ANT+ wire is unchanged.
 

@@ -37,6 +37,45 @@ from FE-C page 55 or the source (75 kg if neither); height, age and sex from
 figure reports it with `treadmill_source_report_energy_rate()` and that is
 published instead.
 
+### How the estimate is made
+
+ACSM, the previous model, is a single line for walking and one for running,
+cannot model downhill, and on RE3's data misses level running by 15.6 % RMSD
+against 9.2 % for RE3. The current models, with page and equation references
+in `tools/gen_treadmill_energy.py`:
+
+- **Walking:** LCDA graded walking (Looney et al. 2019, MSSE 51:1954, Eq. 2).
+- **Walking, height known:** the Height-Weight-Speed model (Weyand et al.
+  2013, J Appl Physiol 115:1332) on the flat plus LCDA's grade term, which is
+  zero at 0 %. HWS is blended linearly into LCDA's level term between 1.6 and
+  1.9 m/s, the top of its data; alone it would put a ~36 % step at the
+  walk-run switch. The blend is this project's choice, not from a paper.
+- **Running:** RE3 graded running (Looney, Hoogkamer & Kram 2025, Eq. 4 with
+  the erratum's "+ 43").
+- **Resting:** Mifflin-St Jeor when height, age and sex are known.
+- **Gait:** chosen by speed with hysteresis (run at 2100 mm/s, walk again
+  below 1900 mm/s, both Kconfig), or by the source
+  (`treadmill_source_report_gait()`).
+
+LCDA's 1.44 W/kg constant is a standing rate, and RE3 treats it the same way.
+Ludlow & Weyand 2017 put standing at 1.4x supine rest, so a known resting rate
+R replaces 1.44 W/kg x mass with 1.4 x R, and the default resting rate is
+1.44 / 1.4 = 1.03 W/kg. Net is gross minus resting; gross never falls below
+resting.
+
+The code is integer only and calls no kernel, so a console MCU can take
+`src/treadmill_energy.c` as it is. The exponential grade terms are generated
+1-D tables (~0.5 KB; `python tools/gen_treadmill_energy.py`, checked in CI
+with `--check`). The ANT+ wire does not change: page 18 already carries a rate
+and a total, FE-C's page rotation is untouched, and METs stay unreported.
+
+Known limits: Weyand et al. 2021 (J Appl Physiol 131:1272, n = 7, overground)
+found LCDA over-predicting free walking by about 20 %. That study is small, was
+run by the authors of a competing equation, and LCDA was fitted to treadmill
+data, which is this product's case, so LCDA stays. Tests:
+`tools/test_gen_treadmill_energy.py` (the papers' check values, table error
+under 1 %) and `tests/energy`.
+
 ## Where to start
 
 1. Copy `src/treadmill_source_custom.c` and fill in your driver. Read
