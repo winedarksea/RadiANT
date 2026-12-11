@@ -89,6 +89,10 @@
 #include <radiant/radiant_env_adapter.h>
 #include <radiant/radiant_power_adapter.h>
 #include <radiant/radiant_profile_bsc.h>
+#include <radiant/radiant_rd_adapter.h>
+#endif
+#ifdef CONFIG_ANT_DONGLE_RD_LINK
+#include "rd_link.h"
 #endif
 #ifdef CONFIG_ANT_DONGLE_RADAR
 #include <radiant/radiant_profile_radar.h>
@@ -158,6 +162,10 @@ static struct radiant_common_adapter common_adapters[RADIANT_BINDING_MAX];
  */
 static struct radiant_power_adapter power_adapters[RADIANT_BINDING_MAX];
 static struct radiant_env_adapter   env_adapters[RADIANT_BINDING_MAX];
+/* Running dynamics (0x1E): a standalone pod from self_channels.c's row, or an
+ * HR-RD strap's RD channel bound by src/rd_link.c - its own binding either
+ * way, so the step-count accumulator belongs to that source. */
+static struct radiant_rd_adapter    rd_adapters[RADIANT_BINDING_MAX];
 #endif /* CONFIG_ANT_DONGLE_PROFILES_EXTRA */
 
 #ifdef CONFIG_ANT_DONGLE_RADAR
@@ -192,6 +200,7 @@ int ant_bridge_channel_bind(uint8_t channel, uint32_t source)
 	radiant_common_adapter_init(&common_adapters[source]);
 	radiant_power_adapter_init(&power_adapters[source]);
 	radiant_env_adapter_init(&env_adapters[source]);
+	radiant_rd_adapter_init(&rd_adapters[source]);
 #endif
 #ifdef CONFIG_ANT_DONGLE_RADAR
 	radiant_radar_adapter_init(&radar_adapters[source]);
@@ -248,6 +257,15 @@ void ant_dongle_rx_tap(const struct radiant_ant_msg *msg)
 	if (msg == NULL || msg->data == NULL) {
 		return;
 	}
+
+#ifdef CONFIG_ANT_DONGLE_RD_LINK
+	/* The linked RD channel's active half needs its transfer outcomes;
+	 * rd_link only copies them for its own thread. */
+	if (msg->id == RADIANT_WIRE_MESG_RESPONSE_EVENT_ID) {
+		rd_link_on_event(msg);
+		return;
+	}
+#endif
 
 	/*
 	 * Broadcast only. Acknowledged and burst data carry sensor payloads
@@ -364,6 +382,11 @@ void ant_dongle_rx_tap(const struct radiant_ant_msg *msg)
 	 */
 	if (b->devtype == 0x78u) {
 		page &= 0x7Fu;
+#ifdef CONFIG_ANT_DONGLE_RD_LINK
+		/* Page 4 byte [1] (the RD frequency enum) and a strap's page
+		 * 0x4A reply, for src/rd_link.c: copied, then on as before. */
+		rd_link_on_hr_page(source, page, &msg->data[1]);
+#endif
 	}
 
 	/*
@@ -434,11 +457,9 @@ void ant_dongle_rx_tap(const struct radiant_ant_msg *msg)
 	/*
 	 * Below here: device-type dispatch, as before.
 	 *
-	 * Only 0x78 today. radiant_rd_adapter.c exists and is tested, but
-	 * running dynamics arrives on its own channel with its own binding and
-	 * has no bench evidence behind it yet; adding the case here without
-	 * that is how an untested path acquires the appearance of a shipped
-	 * one.
+	 * Running dynamics (0x1E) arrives on its own channel with its own
+	 * binding: a standalone pod, or an HR-RD strap's RD channel that
+	 * src/rd_link.c bound.
 	 *
 	 * >>> NEW PROFILE ADAPTERS GO HERE, one `else if` per device type. <<<
 	 * Each needs its own per-binding adapter array beside hr_adapters[] and
@@ -451,9 +472,18 @@ void ant_dongle_rx_tap(const struct radiant_ant_msg *msg)
 	 * not a second decision.
 	 */
 	if (b->devtype == 0x78u) {
-		(void)radiant_hr_adapter_decode(&hr_adapters[source], source,
-						&msg->data[1],
-						ant_bridge_now_us());
+		/* Pages 0x70-0x72 (toggle masked) are RadiANT's compat beacon
+		 * and attestation pages, whose bytes [4..7] are tag, not heart
+		 * rate - and also a Garmin HRM-Pro's own pages of the same
+		 * numbers (docs/radiant-security-compat.md 11.8). Skipped: every
+		 * other heart-rate page repeats the rate, so nothing is lost. */
+		uint8_t hr_page = msg->data[1] & 0x7Fu;
+
+		if (hr_page < 0x70u || hr_page > 0x72u) {
+			(void)radiant_hr_adapter_decode(&hr_adapters[source], source,
+							&msg->data[1],
+							ant_bridge_now_us());
+		}
 	}
 #ifdef CONFIG_ANT_DONGLE_PROFILES_EXTRA
 	else if (b->devtype == 0x0Bu) {
@@ -468,6 +498,9 @@ void ant_dongle_rx_tap(const struct radiant_ant_msg *msg)
 		(void)radiant_env_adapter_decode(&env_adapters[source], source,
 						 &msg->data[1],
 						 ant_bridge_now_us());
+	} else if (b->devtype == 0x1Eu) {
+		(void)radiant_rd_adapter_decode(&rd_adapters[source], source,
+						&msg->data[1], ant_bridge_now_us());
 	}
 #endif /* CONFIG_ANT_DONGLE_PROFILES_EXTRA */
 #ifdef CONFIG_ANT_DONGLE_RADAR
