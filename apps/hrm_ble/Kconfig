@@ -519,6 +519,50 @@ config HRM_SUPPRESS_ANT_WHEN_CONNECTED
 	  power, but a watch listening on ANT+ loses the strap while the phone
 	  is connected.
 
+config HRM_RUNNING_DYNAMICS
+	bool "HR-RD strap: ANT+ Running Dynamics on a second channel"
+	default n
+	help
+	  Makes the strap an HR-RD sensor (ANT+ Running Dynamics, device type
+	  0x1E, D00001679 Rev 1.1 section 4.2). The RD channel stays closed
+	  until a display sends page 0x4A on the heart-rate channel; it then
+	  opens on the frequency asked for (3, 39, 61 or 75), with the heart
+	  rate channel's device number, transmission type 1 and period 8070,
+	  and page 4 byte [1] reports it. The display keeps it open with a
+	  page 0x10 ping at least every 10 s (30 s for the first). Standby and
+	  BLE suppression end the session with the heart-rate channel.
+
+	  Page 4 byte [1] reads 0 ("RD capable, closed") with this on, 0xFF
+	  without. Adds one ANT channel, which the MPSL gate arbitrates like
+	  the first. rd.conf turns it on. See src/hrm_rd.h.
+
+if HRM_RUNNING_DYNAMICS
+
+choice HRM_RD_SENSOR
+	prompt "running-dynamics source"
+	default HRM_RD_SENSOR_SIMULATED
+	help
+	  Which implementation of src/rd_sensor.h's pull seam is compiled in.
+	  As for heart rate, there is no fallback from CUSTOM to the simulator.
+
+config HRM_RD_SENSOR_SIMULATED
+	bool "simulated - an easy run, no hardware"
+	help
+	  src/rd_sensor_sim.c: cadence 85-90 strides/min, ground contact time
+	  ~240 ms, vertical oscillation ~90 mm, stance ~35 %, balance ~50 %,
+	  wandering slowly so a display shows changing numbers.
+
+config HRM_RD_SENSOR_CUSTOM
+	bool "custom - your driver provides rd_sensor_get()"
+	help
+	  Nothing in this tree implements the seam under this option: your
+	  code defines rd_sensor_get(). The link fails without it, which is
+	  the intended failure.
+
+endchoice
+
+endif # HRM_RUNNING_DYNAMICS
+
 module = HRM
 module-str = hrm
 source "subsys/logging/Kconfig.template.log_config"

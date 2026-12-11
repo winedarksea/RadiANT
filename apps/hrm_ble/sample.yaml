@@ -99,6 +99,23 @@ tests:
       - RADIANT_BACKEND=nrf
       - hrm_ble_EXTRA_CONF_FILE="ble.conf;ble_suppress.conf"
 
+  # The HR-RD strap (rd.conf): the RD channel, its session machine and the
+  # simulated source. The only builds of src/hrm_rd.c, so keep both rows:
+  # the nRF52840 row is the one with the tighter RAM.
+  hrm_ble.rd:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - hrm_ble_EXTRA_CONF_FILE="ble.conf;rd.conf"
+
+  hrm_ble.rd_nrf52840:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
+      - hrm_ble_EXTRA_CONF_FILE=rd.conf
+
   # THE SEAM'S SECOND IMPLEMENTATION.
   #
   # A seam with one implementation is indistinguishable from a direct call with

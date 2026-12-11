@@ -65,7 +65,7 @@
  * profiles at once (8070 counts finds heart-rate straps and nothing else - a
  * power meter's slot is 8182 counts away). Hence a table of {device type,
  * period} rows. CONFIG_ANT_DONGLE_PROFILES_EXTRA decides how many rows there
- * are: off, one (heart rate, the only thing rx_tap.c then decodes); on, five.
+ * are: off, one (heart rate, the only thing rx_tap.c then decodes); on, six.
  * There is one code path either way.
  */
 
@@ -87,12 +87,15 @@
 
 #include "binding_store.h"
 #include "bridge_app.h"
+#ifdef CONFIG_ANT_DONGLE_RD_LINK
+#include "rd_link.h"
+#endif
 
 LOG_MODULE_REGISTER(self_channels, LOG_LEVEL_INF);
 
 #define SELF_N CONFIG_ANT_DONGLE_SELF_CHANNELS
 
-BUILD_ASSERT(SELF_N <= ANT_BRIDGE_SELF_CHANNEL_TOP + 1,
+BUILD_ASSERT(SELF_N + ANT_BRIDGE_RD_LINK_CHANNELS <= ANT_BRIDGE_SELF_CHANNEL_TOP + 1,
 	     "More self-driven channels were asked for than the ANT stack has "
 	     "allocated.");
 
@@ -199,6 +202,14 @@ static const struct self_profile self_profiles[] = {
 	 */
 	{ 0x19u, 8192u,  SELF_SEARCH_TICKS_45_S, "environment (4 Hz)" },
 	{ 0x19u, 65535u, SELF_SEARCH_TICKS_45_S, "environment (0.5 Hz)" },
+
+	/* RADIANT_PROFILE_RD_PERIOD, radiant/include/radiant/radiant_profile_rd.h:
+	 * 4096 counts, 8 Hz - a STANDALONE running dynamics pod (RF 57). An
+	 * HR-RD strap's RD channel is not found here: it is at 8070 on one of
+	 * four other frequencies, and src/rd_link.c follows it from the
+	 * heart-rate binding. Receive only: the bridge never sends a pod page
+	 * 0x20 (it is not a display that needs to lead). */
+	{ 0x1Eu, 4096u, SELF_SEARCH_TICKS_25_S, "running dynamics" },
 #endif
 #ifdef CONFIG_ANT_DONGLE_RADAR
 	/* RADIANT_PROFILE_RADAR_PERIOD: 4084 counts, ~8.02 Hz (measured 4084.0 on
@@ -1672,6 +1683,12 @@ static void self_thread_fn(void *a, void *b, void *c)
 			}
 			act(i, radiant_self_decide(&in), booting);
 		}
+
+#ifdef CONFIG_ANT_DONGLE_RD_LINK
+		/* The linked RD channel, after the self channels' binds and
+		 * releases this poll: it follows a heart-rate binding. */
+		rd_link_poll(now, gen);
+#endif
 
 		booting = false;
 		k_sleep(K_SECONDS(1));

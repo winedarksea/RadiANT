@@ -346,7 +346,7 @@ rule this registry already states for device types.
 | `0x78` | `0x01` | Cumulative operating time | `ant_pages.encode_hr_cumulative_time` | Background page; u24 LE, 2 s units |
 | `0x78` | `0x02` | Manufacturer information | `ant_pages.encode_hr_manufacturer` | Background page; 8-bit manufacturer id, not common page 80's 16 |
 | `0x78` | `0x03` | Product information | `ant_pages.encode_hr_product` | Background page |
-| `0x78` | `0x04` | Previous heartbeat time | `ant_pages.encode_hr_previous_beat` | Main page; two event times on one page give an R-R interval from one packet |
+| `0x78` | `0x04` | Previous heartbeat time | `ant_pages.encode_hr_previous_beat` | Main page; two event times on one page give an R-R interval from one packet. **Byte `[1]` on an HR-RD strap is the RD frequency enum** (1 = 2403, 2 = 2439, 3 = 2475, 4 = 2461 MHz; 0 = RD capable, closed); on any other strap it is manufacturer data, `0xFF` from RadiANT, and must not be interpreted (`docs/device-profiles.md` 3.13) |
 | `0x78` | `0x50` | Common page 80, manufacturer | `ant_pages.encode_common_80` | Byte-exact ANT+, and it carries the toggle in bit 7 like every page here |
 | `0x78` | `0x51` | Common page 81, product | `ant_pages.encode_common_81` | Byte-exact ANT+ |
 | `0x78` | `0x70` | RadiANT compat beacon | `ant_pages.encode_compat_beacon` | The same number as on `0x0B`, so a receiver has one rule |
@@ -355,7 +355,9 @@ rule this registry already states for device types.
 | `0x1E` | `0x01` | Running Dynamics B | `ant_pages.encode_rd_b` | Main page; ground contact balance, vertical ratio, step length, module orientation, session leader id |
 | `0x1E` | `0x10` | Session Leader Speed Metrics | `ant_pages.encode_rd_speed` | Back channel, display -> sensor. Two sentinels of two different widths, either one invalidating the speed |
 | `0x1E` | `0x20` | Session Leader Request | `ant_pages.encode_rd_leader_request` | Acknowledged message, display -> sensor. Not used by an HR-RD strap |
-| `0x1E` | `0x4A` | Open Channel Command | `ant_pages.encode_rd_open_channel` | **Rides the `0x78` channel, not this one**: it is what tells an HR-RD strap where to open its RD channel |
+| `0x1E` | `0x4A` | Open Channel Command | `ant_pages.encode_rd_open_channel` | **Rides the `0x78` channel, not this one**: it is what tells an HR-RD strap where to open its RD channel. Also the strap's reply to a page 70 for `0x4A` (leader 0, frequency `0xFF` with no session: `ant_pages.encode_rd_open_channel_reply`) |
+| `0x1E` | `0x4B` | Close session | — | Display -> sensor; named in the document's Fig 4-5 with **no layout given**. A sensor acts on byte `[0]` alone; RadiANT's displays never send it |
+| `0x1E` | `0x46` | Common page 70, request data page | `ant_pages.encode_common_70` | Display -> sensor, broadcast. An RD master serves 80, 81, 82 (when scheduled) and 88; on the heart-rate channel an HR-RD strap also serves `0x4A`. "Until acknowledged" is answered with 4 broadcast copies |
 | `0x22` | `0x01` | Shift System Status | `ant_pages.encode_shf_status` | Gears rear (5 bits, 31 unknown) and front (3 bits, 7 unknown), totals, invalid-shift and failure nibbles; event count advances only on a change of those |
 | `0x22` | `0x02` | Events | `ant_pages.encode_shf_events` | Five most recent (type, id), newest first; API level 1 |
 | `0x22` | `0x03` | Function Set Configuration | `ant_pages.encode_shf_functions` | Eight nibbles, bit 0 unused; API level 1 |
@@ -364,6 +366,7 @@ rule this registry already states for device types.
 | `0x22` | `0x46` | Common page 70, request | `ant_pages.encode_common_70` | Count 1-127, reply-with-ack ignored; descriptor 1 picks a component |
 | `0x22` | `0x4E` | Common page 78, multi-component manufacturer | `ant_pages.encode_common_78` | Component count and identifier in byte 2 |
 | `0x22` | `0x4F` | Common page 79, multi-component product | `ant_pages.encode_common_79` | Component count and identifier in byte 1 |
+| `0x1E` | `0x58` | Common page 88, sensor location | `ant_pages.encode_common_88` | FIT `body_location` in byte `[7]`, bytes `[1..6]` reserved `0xFF`. On request only, and only when the sensor declares a location |
 | `0x28` | `0x30` | Radar Targets A | `ant_pages.encode_rdr_targets` | Targets 1-4: threat and side 2 bits each, range 6 bits each (3.125 m), closing speed 4 bits each (3.04 m/s) |
 | `0x28` | `0x31` | Radar Targets B | `ant_pages.encode_rdr_targets` | Targets 5-8, same layout; alternates with `0x30` above four targets |
 | `0x28` | `0x01` | Device Status | `ant_pages.encode_rdr_status` | State in bits 0-1; reserved bits `0x3F` (spec, RTL515/RearVue) or `0x00` (legacy, RTL510); byte 7 bit 0 is an **inverted** clear-targets flag |
