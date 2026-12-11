@@ -69,10 +69,10 @@ LOG_MODULE_DECLARE(treadmill, CONFIG_TREADMILL_LOG_LEVEL);
 
 /* The ranges this machine advertises: the transport-neutral machine range. */
 #define SPEED_MAX_CENTI_KPH ((int32_t)CONFIG_TREADMILL_MAX_SPEED_CENTI_KPH)
-#define SPEED_STEP_CENTI_KPH 10u /* 0.10 km/h */
+#define SPEED_STEP_CENTI_KPH ((uint32_t)CONFIG_TREADMILL_SPEED_STEP_CENTI_KPH)
 #define INCLINE_MIN_DECI ((int32_t)CONFIG_TREADMILL_MIN_INCLINE_DECI)
 #define INCLINE_MAX_DECI ((int32_t)CONFIG_TREADMILL_MAX_INCLINE_DECI)
-#define INCLINE_STEP_DECI 5u /* 0.5 % */
+#define INCLINE_STEP_DECI ((uint32_t)CONFIG_TREADMILL_INCLINE_STEP_DECI)
 
 BUILD_ASSERT(TREADMILL_FTMS_DATA_MAX <= 20u,
 	     "the Treadmill Data record must fit the 20-byte payload of a default "

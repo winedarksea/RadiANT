@@ -315,6 +315,13 @@ struct radiant_profile_sdm {
 	uint8_t on_request_left;
 	/* This group's X pair belongs to the request (latched at slot 2). */
 	bool    on_request_in_group;
+	/* Page 70 byte 5 bit 7: answer with acknowledged messages. */
+	bool    on_request_acked;
+	/* Byte 5 = 0x80: stop at the first acknowledged copy. */
+	bool    on_request_until_ack;
+	/* The page the last radiant_profile_sdm_next() returned is an
+	 * acknowledged reply, and its outcome has not been reported yet. */
+	bool    reply_acked;
 
 	uint8_t rotation[1];
 };
@@ -338,17 +345,25 @@ void radiant_profile_sdm_set_accumulators(struct radiant_profile_sdm *sdm, uint3
 /* Page 3's accumulated calories. */
 void radiant_profile_sdm_set_calories(struct radiant_profile_sdm *sdm, uint8_t kcal);
 
-/* A request arrived. 0, or -ENOTSUP for a page this master cannot produce on
- * request (supported: 16 decimal, 22 decimal, 80, 81). */
+/* A request arrived, to be answered with `count` BROADCAST copies (0 is taken
+ * as 1). 0, or -ENOTSUP for a page this master cannot produce on request
+ * (supported: 16 decimal, 22 decimal, 80, 81). */
 int radiant_profile_sdm_request(struct radiant_profile_sdm *sdm, uint8_t page, uint8_t count);
 
 /* Common page 70 (0x46), Request Data Page. */
 #define RADIANT_PROFILE_SDM_PAGE_REQUEST 0x46u
 #define RADIANT_PROFILE_SDM_REQUEST_CMD_DATA_PAGE 0x01u
 
-/* Page 70 byte 5 = 0x80 ("until a successful acknowledge") is answered with
- * this many broadcast copies; see radiant_profile_sdm_handle_request(). */
-#define RADIANT_PROFILE_SDM_REQUEST_UNTIL_ACK_COUNT 4u
+/*
+ * Page 70 byte 5 = 0x80 asks for acknowledged copies "until a successful
+ * acknowledgement" (Common Pages Rev 3.1 6.2.3.1). The document sets no
+ * limit; this is the one this master sets, so that a display that asks and
+ * then walks away does not own the X slots - and with them page 2's cadence
+ * and status - for the rest of the session. Sixteen copies is eight groups,
+ * about 8 s: at this project's 5-8 % bench loss floor a present display
+ * misses sixteen in a row with a probability below 1e-17.
+ */
+#define RADIANT_PROFILE_SDM_REQUEST_UNTIL_ACK_MAX 16u
 
 /*
  * A whole received page 70, decoded and scheduled: the entry point a node
@@ -358,17 +373,24 @@ int radiant_profile_sdm_request(struct radiant_profile_sdm *sdm, uint8_t page, u
  *
  *   - command type 1 (request data page) only; anything else -ENOTSUP;
  *   - bits 0-6 of byte 5 are the copy count; 0x00 is invalid (-EINVAL);
- *   - 0x80 ("until acknowledged") sends
- *     RADIANT_PROFILE_SDM_REQUEST_UNTIL_ACK_COUNT broadcast copies.
+ *   - bit 7 asks for ACKNOWLEDGED copies; 0x80 alone asks for them until one
+ *     is acknowledged (at most RADIANT_PROFILE_SDM_REQUEST_UNTIL_ACK_MAX).
  *
- * THE REPLY IS ALWAYS BROADCAST, and that is a known gap rather than the
- * profile's rule. FE-C forbids acknowledged replies; SDM does not, and
- * Rev 1.6 6.6 says that a sensor which supports requests "shall [MD_0013]"
- * support every requested transmission response type, acknowledged included.
- * An acknowledged reply on a master channel ends its slot with
- * EVENT_TRANSFER_TX_COMPLETED/FAILED instead of EVENT_TX, which the node's
- * page pacing would also have to handle. It is left for a change that can be
- * checked on air.
+ * WHY ACKNOWLEDGED REPLIES EXIST HERE AT ALL. Rev 1.6 tells a display to
+ * request broadcast (8, 6.8.2) and a sensor to send broadcast only (8,
+ * MD_0006) - and then, in 6.6 and 6.8.2, that a sensor which supports
+ * request pages "shall [MD_0013]" support every requested transmission
+ * response type anyway, which Common Pages 6.2.3 repeats for every device.
+ * The specific rule is the one followed: broadcast unless a display sets bit
+ * 7, and a display that does is required to decode acknowledged data from the
+ * sensor (8, SD_0010). FE-C is different and forbids it outright, which is
+ * why radiant_profile_fec_tx.c answers bit 7 with broadcast.
+ *
+ * A node sends a page for which radiant_profile_sdm_reply_acked() is true
+ * with the acknowledged-data call instead of broadcast, and reports its end
+ * with radiant_profile_sdm_reply_result(). That slot ends with
+ * EVENT_TRANSFER_TX_COMPLETED or _FAILED and NO EVENT_TX, so the node's page
+ * pacing must load the next page on those two events as well.
  *
  * Returns 0; -ENOTSUP for a page this master does not serve (see
  * radiant_profile_sdm_request()) or another command type; -EINVAL for a body
@@ -377,6 +399,21 @@ int radiant_profile_sdm_request(struct radiant_profile_sdm *sdm, uint8_t page, u
 int radiant_profile_sdm_handle_request(struct radiant_profile_sdm *sdm, const uint8_t *body);
 
 enum radiant_profile_slot_kind radiant_profile_sdm_next(struct radiant_profile_sdm *sdm, uint8_t *body);
+
+/* True when the page the last radiant_profile_sdm_next() returned is an
+ * acknowledged reply to page 70 (see radiant_profile_sdm_handle_request()). */
+bool radiant_profile_sdm_reply_acked(const struct radiant_profile_sdm *sdm);
+
+/*
+ * The end of an acknowledged reply: true on EVENT_TRANSFER_TX_COMPLETED, false
+ * on _FAILED or when the radio refused the acknowledged send (the node then
+ * broadcasts the same page instead). A success ends a 0x80 request; every
+ * other outcome changes nothing, the copy was already counted. Ignored when no
+ * acknowledged reply is outstanding, so a request that arrived while one was in
+ * flight is not cancelled by the old one's outcome. Same context as
+ * radiant_profile_sdm_next().
+ */
+void radiant_profile_sdm_reply_result(struct radiant_profile_sdm *sdm, bool acknowledged);
 
 uint32_t radiant_profile_sdm_messages(const struct radiant_profile_sdm *sdm);
 

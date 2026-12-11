@@ -454,6 +454,28 @@ ZTEST(radiant_profile_sdm, test_on_request_takes_one_x_pair)
 	zassert_not_equal(pages[3], RADIANT_PROFILE_SDM_PAGE_CAPABILITIES);
 	zassert_equal(pages[6], RADIANT_PROFILE_SDM_PAGE_CAPABILITIES);
 	zassert_equal(pages[7], RADIANT_PROFILE_SDM_PAGE_CAPABILITIES);
+
+	/* The same when an older request holds the pair: page 22's first copy
+	 * went out at slot 2, page 16 replaces it before slot 3, and page 16
+	 * still waits for the next pair. */
+	zassert_equal(radiant_profile_sdm_init(&sdm, &cfg), 0, NULL);
+	zassert_equal(radiant_profile_sdm_request(&sdm, RADIANT_PROFILE_SDM_PAGE_CAPABILITIES,
+					  2u),
+		      0, NULL);
+	for (uint32_t i = 0; i < 3u; i++) {
+		(void)radiant_profile_sdm_next(&sdm, body);
+		pages[i] = body[0];
+	}
+	zassert_equal(pages[2], RADIANT_PROFILE_SDM_PAGE_CAPABILITIES);
+	zassert_equal(radiant_profile_sdm_request(&sdm, RADIANT_PROFILE_SDM_PAGE_SUMMARY, 2u),
+		      0, NULL);
+	for (uint32_t i = 3u; i < 16u; i++) {
+		(void)radiant_profile_sdm_next(&sdm, body);
+		pages[i] = body[0];
+	}
+	zassert_equal(pages[3], RADIANT_PROFILE_SDM_PAGE_BASE);
+	zassert_equal(pages[6], RADIANT_PROFILE_SDM_PAGE_SUMMARY);
+	zassert_equal(pages[7], RADIANT_PROFILE_SDM_PAGE_SUMMARY);
 }
 
 ZTEST(radiant_profile_sdm, test_no_page_3_without_a_calorie_figure)
@@ -508,10 +530,12 @@ ZTEST(radiant_profile_sdm, test_page_70_schedules_the_requested_page)
 	}
 	zassert_equal(seen, 2u);
 
-	/* 0x80, "until acknowledged": answered with broadcast copies. */
+	/* 0x80, "until acknowledged": acknowledged copies, bounded. */
 	req[5] = 0x80u;
 	zassert_equal(radiant_profile_sdm_handle_request(&sdm, req), 0);
-	zassert_equal(sdm.on_request_left, RADIANT_PROFILE_SDM_REQUEST_UNTIL_ACK_COUNT);
+	zassert_equal(sdm.on_request_left, RADIANT_PROFILE_SDM_REQUEST_UNTIL_ACK_MAX);
+	zassert_true(sdm.on_request_acked);
+	zassert_true(sdm.on_request_until_ack);
 
 	/* 0x00 is invalid; a page this master does not keep is not served;
 	 * only command type 1; only page 70. */
@@ -527,6 +551,120 @@ ZTEST(radiant_profile_sdm, test_page_70_schedules_the_requested_page)
 	req[0] = 0x47u;
 	zassert_equal(radiant_profile_sdm_handle_request(&sdm, req), -EINVAL);
 	zassert_equal(radiant_profile_sdm_handle_request(NULL, req), -EINVAL);
+}
+
+/* Advance to the next on-request copy, reporting `ack` for every acknowledged
+ * reply on the way, as a node does on EVENT_TRANSFER_TX_COMPLETED/_FAILED.
+ * Returns the message index of the copy, or UINT32_MAX if none came within
+ * `limit` messages. */
+static uint32_t next_reply(struct radiant_profile_sdm *sdm, uint8_t page, bool ack,
+			   uint32_t limit, bool *acked)
+{
+	uint8_t body[8];
+
+	for (uint32_t i = 0; i < limit; i++) {
+		(void)radiant_profile_sdm_next(sdm, body);
+		bool is_acked = radiant_profile_sdm_reply_acked(sdm);
+
+		if (body[0] != page) {
+			zassert_false(is_acked, "a rotation page marked acknowledged");
+			continue;
+		}
+		*acked = is_acked;
+		radiant_profile_sdm_reply_result(sdm, ack);
+		return i;
+	}
+	return UINT32_MAX;
+}
+
+ZTEST(radiant_profile_sdm, test_page_70_acknowledged_reply)
+{
+	struct radiant_profile_sdm     sdm;
+	struct radiant_profile_sdm_cfg cfg;
+	uint8_t                        body[8];
+	bool                           acked = false;
+	uint32_t                       copies = 0u;
+	/* Byte 5 bit 7 set, count 2: two acknowledged copies of page 22. */
+	uint8_t req[8] = { 0x46u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0x82u, 0x16u, 0x01u };
+
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.location = RADIANT_PROFILE_SDM_LOC_OTHER;
+	cfg.caps.flags = RADIANT_PROFILE_SDM_CAP_SPEED;
+	zassert_equal(radiant_profile_sdm_init(&sdm, &cfg), 0, NULL);
+
+	/* Count N with bit 7: N acknowledged copies, success or not - the count
+	 * is the display's, and only 0x80 stops early. */
+	zassert_equal(radiant_profile_sdm_handle_request(&sdm, req), 0);
+	while (next_reply(&sdm, RADIANT_PROFILE_SDM_PAGE_CAPABILITIES, true, 16u, &acked) !=
+	       UINT32_MAX) {
+		zassert_true(acked);
+		copies++;
+	}
+	zassert_equal(copies, 2u);
+
+	/* Bit 7 clear: broadcast, never marked. */
+	req[5] = 0x02u;
+	zassert_equal(radiant_profile_sdm_handle_request(&sdm, req), 0);
+	zassert_not_equal(next_reply(&sdm, RADIANT_PROFILE_SDM_PAGE_CAPABILITIES, true, 16u,
+				     &acked),
+			  UINT32_MAX);
+	zassert_false(acked);
+
+	/* 0x80: failures keep it going, the first success stops it - and the
+	 * group's second X slot is page 2 again, not another copy. */
+	zassert_equal(radiant_profile_sdm_init(&sdm, &cfg), 0, NULL);
+	req[5] = 0x80u;
+	zassert_equal(radiant_profile_sdm_handle_request(&sdm, req), 0);
+	for (uint32_t n = 0; n < 3u; n++) {
+		zassert_not_equal(next_reply(&sdm, RADIANT_PROFILE_SDM_PAGE_CAPABILITIES, false,
+					     16u, &acked),
+				  UINT32_MAX, "failed copy %u", n);
+		zassert_true(acked);
+	}
+	/* Copy 4 is the second X slot of the second group: slot 3. */
+	zassert_equal(next_reply(&sdm, RADIANT_PROFILE_SDM_PAGE_CAPABILITIES, true, 16u,
+				 &acked),
+		      0u);
+	zassert_equal(sdm.on_request_left, 0u);
+	zassert_equal(next_reply(&sdm, RADIANT_PROFILE_SDM_PAGE_CAPABILITIES, true, 64u,
+				 &acked),
+		      UINT32_MAX);
+
+	/* Copy 1 acknowledged at slot 2: slot 3 carries page 2. */
+	zassert_equal(radiant_profile_sdm_init(&sdm, &cfg), 0, NULL);
+	zassert_equal(radiant_profile_sdm_handle_request(&sdm, req), 0);
+	zassert_equal(next_reply(&sdm, RADIANT_PROFILE_SDM_PAGE_CAPABILITIES, true, 16u,
+				 &acked),
+		      2u);
+	(void)radiant_profile_sdm_next(&sdm, body);
+	zassert_equal(body[0], RADIANT_PROFILE_SDM_PAGE_BASE);
+	zassert_false(radiant_profile_sdm_reply_acked(&sdm));
+
+	/* 0x80 to a display that never acknowledges: bounded. */
+	zassert_equal(radiant_profile_sdm_init(&sdm, &cfg), 0, NULL);
+	zassert_equal(radiant_profile_sdm_handle_request(&sdm, req), 0);
+	copies = 0u;
+	while (next_reply(&sdm, RADIANT_PROFILE_SDM_PAGE_CAPABILITIES, false, 16u, &acked) !=
+	       UINT32_MAX) {
+		copies++;
+	}
+	zassert_equal(copies, RADIANT_PROFILE_SDM_REQUEST_UNTIL_ACK_MAX);
+
+	/* A new request while an acknowledged copy is in flight is not
+	 * cancelled by the old copy's success. */
+	zassert_equal(radiant_profile_sdm_init(&sdm, &cfg), 0, NULL);
+	zassert_equal(radiant_profile_sdm_handle_request(&sdm, req), 0);
+	for (uint32_t i = 0; i < 3u; i++) {
+		(void)radiant_profile_sdm_next(&sdm, body);
+	}
+	zassert_true(radiant_profile_sdm_reply_acked(&sdm));
+	zassert_equal(radiant_profile_sdm_handle_request(&sdm, req), 0);
+	radiant_profile_sdm_reply_result(&sdm, true);
+	zassert_equal(sdm.on_request_left, RADIANT_PROFILE_SDM_REQUEST_UNTIL_ACK_MAX);
+
+	/* NULL is safe on both new calls. */
+	zassert_false(radiant_profile_sdm_reply_acked(NULL));
+	radiant_profile_sdm_reply_result(NULL, true);
 }
 
 /*

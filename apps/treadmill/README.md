@@ -13,6 +13,7 @@ The full guide is
 | ANT+ | Stride Based Speed and Distance (SDM), device type `0x7C` | watches and apps that only know foot pods, e.g. Zwift Run |
 | BLE (`ble.conf`) | FTMS with Treadmill Data | phone and tablet apps |
 | BLE (`ble.conf`) | Running Speed and Cadence (RSC) | apps that only know foot pods |
+| ANT+ receive (`hr_rx.conf`, optional) | Heart rate, device type `0x78` | the runner's chest strap; the bpm goes out on FE-C page 16 and FTMS Treadmill Data |
 
 Incline commands come from FE-C page 51 (the grade becomes the deck incline,
 clamped to your range) and from FTMS Set Target Inclination (`0x03`). Speed
@@ -30,7 +31,9 @@ tilt the deck remotely.
    `product.conf.example` and set your identity). The prefix must be
    `treadmill_`, or the fragments are dropped without an error.
 3. Set your machine's speed and incline range (`CONFIG_TREADMILL_MAX_SPEED_CENTI_KPH`,
-   `CONFIG_TREADMILL_MIN_INCLINE_DECI`, `CONFIG_TREADMILL_MAX_INCLINE_DECI`).
+   `CONFIG_TREADMILL_MIN_INCLINE_DECI`, `CONFIG_TREADMILL_MAX_INCLINE_DECI`)
+   and the steps apps offer (`CONFIG_TREADMILL_INCLINE_STEP_DECI`,
+   `CONFIG_TREADMILL_SPEED_STEP_CENTI_KPH`).
 4. Work through the production checklist (guide §6).
 
 ## This is not the bike trainer
