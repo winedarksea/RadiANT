@@ -60,6 +60,11 @@ bool hrm_rd_on_event(uint8_t channel, uint8_t code);
  */
 void hrm_rd_tick(struct radiant_profile_hr *hr, uint32_t now_ms, bool hr_on_air);
 
+/* The RD channel is closed (not open, not closing). Workqueue. main.c keeps
+ * the node tick running until it is, so a refused close is retried even in
+ * standby, when the heart-rate channel no longer needs the tick. */
+bool hrm_rd_channel_closed(void);
+
 /* struct radiant_profile_hr_cfg.request_page: page 0x4A on request. */
 int hrm_rd_hr_request_page(uint8_t page, uint8_t *body, void *user);
 

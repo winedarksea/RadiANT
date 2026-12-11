@@ -202,7 +202,10 @@ static void rd_reconcile(bool hr_on_air)
 {
 	uint8_t want = (rds.open && hr_on_air) ? rds.rf_freq : 0u;
 
-	if (atomic_clear(&rd_closed_seen) && rd_ch == RD_CH_CLOSING) {
+	/* Taken in any state, not only CLOSING: a close nobody asked for
+	 * (a stack reset) leaves the channel closed whatever this file
+	 * thought, and the code below then reopens it if a session wants it. */
+	if (atomic_clear(&rd_closed_seen)) {
 		rd_ch = RD_CH_CLOSED;
 	}
 
@@ -297,9 +300,13 @@ void hrm_rd_tick(struct radiant_profile_hr *hr, uint32_t now_ms, bool hr_on_air)
 	if (radiant_profile_rd_session_tick(&rds, now_ms) == RADIANT_PROFILE_RD_SESSION_CLOSE) {
 		LOG_INF("RD session timed out: no ping from the leader");
 	}
-	if (!hr_on_air &&
-	    radiant_profile_rd_session_end(&rds) == RADIANT_PROFILE_RD_SESSION_CLOSE) {
-		LOG_INF("RD session ended with the heart-rate channel");
+	if (!hr_on_air) {
+		if (radiant_profile_rd_session_end(&rds) == RADIANT_PROFILE_RD_SESSION_CLOSE) {
+			LOG_INF("RD session ended with the heart-rate channel");
+		}
+		/* The tick stops in standby: the first one after it must not
+		 * integrate the whole gap at the last cadence as steps. */
+		steps.started = false;
 	}
 	if (!rds.open) {
 		/* Session over: the next leader's speed is its own. */
@@ -310,6 +317,11 @@ void hrm_rd_tick(struct radiant_profile_hr *hr, uint32_t now_ms, bool hr_on_air)
 	apply_reading(now_ms);
 	radiant_profile_hr_set_page4_byte1(hr, radiant_profile_rd_session_rf_enum(&rds));
 	rd_reconcile(hr_on_air);
+}
+
+bool hrm_rd_channel_closed(void)
+{
+	return rd_ch == RD_CH_CLOSED;
 }
 
 int hrm_rd_hr_request_page(uint8_t page, uint8_t *body, void *user)
