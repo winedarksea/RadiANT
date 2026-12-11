@@ -272,6 +272,17 @@ ZTEST(radiant_profile_rd, test_speed_stops_below_fifteen_mps)
 	 * and the range stops at 14.996 m/s. */
 	zassert_equal(radiant_profile_rd_encode_speed(15u * 256u, body), -EINVAL);
 	zassert_equal(radiant_profile_rd_encode_speed(14u * 256u + 255u, body), 0);
+	{
+		uint16_t back;
+
+		/* A fraction of 0xFF is its own sentinel: sent as 0xFE so the
+		 * reading survives. */
+		zassert_equal(radiant_profile_rd_decode_speed(body, &back), 0);
+		zassert_equal(back, 14u * 256u + 254u);
+		zassert_equal(radiant_profile_rd_encode_speed(3u * 256u + 255u, body), 0);
+		zassert_equal(radiant_profile_rd_decode_speed(body, &back), 0);
+		zassert_equal(back, 3u * 256u + 254u);
+	}
 }
 
 ZTEST(radiant_profile_rd, test_leader_request)

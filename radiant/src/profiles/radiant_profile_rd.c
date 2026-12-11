@@ -267,6 +267,12 @@ int radiant_profile_rd_encode_speed(uint16_t speed_256, uint8_t *out)
 		}
 		whole = (uint8_t)(speed_256 / RADIANT_PROFILE_RD_SPEED_PER_MPS);
 		frac = (uint8_t)(speed_256 % RADIANT_PROFILE_RD_SPEED_PER_MPS);
+		/* 0xFF is the fraction's own sentinel (Table 6-10), and a
+		 * receiver drops the reading on either: 255/256 goes out as
+		 * 254/256 instead, 4 mm/s slow. */
+		if (frac == RADIANT_PROFILE_RD_SPEED_INVALID_FRAC) {
+			frac = RADIANT_PROFILE_RD_SPEED_INVALID_FRAC - 1u;
+		}
 	}
 
 	out[0] = RADIANT_PROFILE_RD_PAGE_SPEED;

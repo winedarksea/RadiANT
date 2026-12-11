@@ -83,6 +83,26 @@ ZTEST(radiant_profile_rd_session, test_invalid_open_commands_are_ignored)
 	zassert_equal(radiant_profile_rd_session_rf_enum(&s), 0u);
 }
 
+ZTEST(radiant_profile_rd_session, test_open_cmd_toggle_and_reset_leader)
+{
+	struct radiant_profile_rd_session s;
+	uint8_t body[8];
+
+	/* Leader id 0 is the strap's own "reset" value: refused. */
+	radiant_profile_rd_session_init(&s);
+	open_cmd(body, 0u, RADIANT_PROFILE_RD_RF_2439);
+	zassert_equal(radiant_profile_rd_session_on_open_cmd(&s, body, 0u),
+		      RADIANT_PROFILE_RD_SESSION_NONE);
+	zassert_false(s.open);
+
+	/* The heart-rate channel's toggle bit set on the display's 0x4A. */
+	open_cmd(body, LEADER, RADIANT_PROFILE_RD_RF_2439);
+	body[0] |= 0x80u;
+	zassert_equal(radiant_profile_rd_session_on_open_cmd(&s, body, 0u),
+		      RADIANT_PROFILE_RD_SESSION_OPEN);
+	zassert_equal(s.rf_freq, 39u);
+}
+
 ZTEST(radiant_profile_rd_session, test_second_display_is_ignored)
 {
 	struct radiant_profile_rd_session s;
@@ -405,15 +425,43 @@ ZTEST(radiant_profile_rd_session, test_hrrd_open_cmd_tries_are_bounded)
 	struct radiant_profile_rd_hrrd_action act;
 	int sends = 0;
 
+	uint32_t last = 0u;
+
 	hrrd_init(&d, false);
 	for (int i = 0; i < 10; i++) {
 		radiant_profile_rd_hrrd_on_page4(&d, 0u, (uint32_t)i * 250u, &act);
 		if (act.kind == RADIANT_PROFILE_RD_HRRD_SEND_OPEN_CMD) {
 			sends++;
-			radiant_profile_rd_hrrd_on_open_cmd_result(&d, false, (uint32_t)i * 250u);
+			last = (uint32_t)i * 250u;
+			radiant_profile_rd_hrrd_on_open_cmd_result(&d, false, last);
 		}
 	}
 	zassert_equal(sends, RADIANT_PROFILE_RD_OPEN_CMD_TRIES);
+
+	/* A round, not for ever: quiet until OPEN_ROUND_MS after the last
+	 * attempt, then a fresh round (a strap back in range). */
+	radiant_profile_rd_hrrd_on_page4(&d, 0u, last + RADIANT_PROFILE_RD_OPEN_ROUND_MS - 1u,
+					 &act);
+	zassert_equal(act.kind, RADIANT_PROFILE_RD_HRRD_NONE);
+	radiant_profile_rd_hrrd_on_page4(&d, 0u, last + RADIANT_PROFILE_RD_OPEN_ROUND_MS, &act);
+	zassert_equal(act.kind, RADIANT_PROFILE_RD_HRRD_SEND_OPEN_CMD);
+}
+
+ZTEST(radiant_profile_rd_session, test_hrrd_lost_outcome_times_out)
+{
+	struct radiant_profile_rd_hrrd d;
+	struct radiant_profile_rd_hrrd_action act;
+
+	hrrd_init(&d, false);
+	radiant_profile_rd_hrrd_on_page4(&d, 0u, 1000u, &act);
+	zassert_equal(act.kind, RADIANT_PROFILE_RD_HRRD_SEND_OPEN_CMD);
+	/* No _on_open_cmd_result() ever comes. */
+	radiant_profile_rd_hrrd_tick(&d, 1000u + RADIANT_PROFILE_RD_OPEN_WAIT_MS - 1u, &act);
+	zassert_equal(d.state, RADIANT_PROFILE_RD_HRRD_SENDING);
+	radiant_profile_rd_hrrd_tick(&d, 1000u + RADIANT_PROFILE_RD_OPEN_WAIT_MS, &act);
+	zassert_equal(d.state, RADIANT_PROFILE_RD_HRRD_WAIT);
+	radiant_profile_rd_hrrd_on_page4(&d, 0u, 1000u + RADIANT_PROFILE_RD_OPEN_WAIT_MS, &act);
+	zassert_equal(act.kind, RADIANT_PROFILE_RD_HRRD_SEND_OPEN_CMD);
 }
 
 ZTEST(radiant_profile_rd_session, test_hrrd_acked_but_never_opened_resends_after_wait)
@@ -629,6 +677,40 @@ ZTEST(radiant_profile_rd_session, test_pod_request_attempts_are_bounded)
 		if (act.kind == RADIANT_PROFILE_RD_POD_SEND_LEADER_REQUEST) {
 			requests++;
 			radiant_profile_rd_pod_on_ack_result(&d, (i & 2) != 0);
+		}
+	}
+	zassert_equal(requests, RADIANT_PROFILE_RD_LEADER_REQ_TRIES);
+}
+
+ZTEST(radiant_profile_rd_session, test_pod_asks_again_after_losing_leadership)
+{
+	struct radiant_profile_rd_pod d;
+	struct radiant_profile_rd_pod_action act;
+	uint8_t body[8];
+	int requests = 0;
+
+	zassert_equal(radiant_profile_rd_pod_init(&d, true, 0x1234u), 0);
+	/* Two unacknowledged tries, then the pod names us. */
+	for (int i = 0; i < 40 && !d.leader; i++) {
+		pod_page((i & 1) ? RADIANT_PROFILE_RD_PAGE_B : RADIANT_PROFILE_RD_PAGE_A, true,
+			 (requests >= 3) ? 0x1234u : RADIANT_PROFILE_RD_LEADER_NONE, body);
+		radiant_profile_rd_pod_on_page(&d, body, &act);
+		if (act.kind == RADIANT_PROFILE_RD_POD_SEND_LEADER_REQUEST) {
+			requests++;
+			radiant_profile_rd_pod_on_ack_result(&d, requests == 3);
+		}
+	}
+	zassert_true(d.leader);
+
+	/* The pod releases us (leader timeout): a fresh budget. */
+	requests = 0;
+	for (int i = 0; i < 200; i++) {
+		pod_page((i & 1) ? RADIANT_PROFILE_RD_PAGE_B : RADIANT_PROFILE_RD_PAGE_A, true,
+			 RADIANT_PROFILE_RD_LEADER_NONE, body);
+		radiant_profile_rd_pod_on_page(&d, body, &act);
+		if (act.kind == RADIANT_PROFILE_RD_POD_SEND_LEADER_REQUEST) {
+			requests++;
+			radiant_profile_rd_pod_on_ack_result(&d, false);
 		}
 	}
 	zassert_equal(requests, RADIANT_PROFILE_RD_LEADER_REQ_TRIES);

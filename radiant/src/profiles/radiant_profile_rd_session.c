@@ -47,6 +47,7 @@ enum radiant_profile_rd_session_action
 radiant_profile_rd_session_on_open_cmd(struct radiant_profile_rd_session *s,
 				       const uint8_t *body, uint32_t now_ms)
 {
+	uint8_t  page[8];
 	uint32_t leader;
 	uint8_t  freq;
 	uint16_t period;
@@ -61,10 +62,18 @@ radiant_profile_rd_session_on_open_cmd(struct radiant_profile_rd_session *s,
 	}
 	/* Device type 30 is checked by the decoder; the frequency and period
 	 * rules (6.9.1.3, 6.9.1.4) here. */
-	if (radiant_profile_rd_decode_open_channel(body, &leader, &freq, &period) != 0) {
+	/* Heard on the heart-rate channel, whose pages carry the toggle in
+	 * byte [0] bit 7: a display that sets it on its own 0x4A is still
+	 * asking. */
+	memcpy(page, body, sizeof(page));
+	page[0] &= 0x7Fu;
+	if (radiant_profile_rd_decode_open_channel(page, &leader, &freq, &period) != 0) {
 		return RADIANT_PROFILE_RD_SESSION_NONE;
 	}
-	if (radiant_profile_rd_rf_index_enum(freq) == RADIANT_PROFILE_RD_RF_ENUM_INVALID ||
+	/* Leader id 0 is the strap's own "reset" value (MD_HRR_002), never a
+	 * display's. */
+	if (leader == 0u ||
+	    radiant_profile_rd_rf_index_enum(freq) == RADIANT_PROFILE_RD_RF_ENUM_INVALID ||
 	    period != RADIANT_PROFILE_RD_PERIOD_HR_RD) {
 		return RADIANT_PROFILE_RD_SESSION_NONE;
 	}
@@ -258,7 +267,13 @@ void radiant_profile_rd_hrrd_on_page4(struct radiant_profile_rd_hrrd *d, uint8_t
 	}
 	d->state = RADIANT_PROFILE_RD_HRRD_WAIT;
 	if (d->open_tries >= RADIANT_PROFILE_RD_OPEN_CMD_TRIES) {
-		return; /* given up; still follows byte [1] if another display asks */
+		/* A round of tries failed. Follow byte [1] meanwhile (another
+		 * display may ask), and start a new round after a pause - a
+		 * strap that was out of range comes back. */
+		if (!elapsed(now_ms, d->last_ms, RADIANT_PROFILE_RD_OPEN_ROUND_MS)) {
+			return;
+		}
+		d->open_tries = 0u;
 	}
 	if (radiant_profile_rd_encode_open_channel(d->cfg.leader_24, d->cfg.rf_freq,
 						   RADIANT_PROFILE_RD_PERIOD_HR_RD,
@@ -338,6 +353,15 @@ void radiant_profile_rd_hrrd_tick(struct radiant_profile_rd_hrrd *d, uint32_t no
 	}
 
 	switch (d->state) {
+	case RADIANT_PROFILE_RD_HRRD_SENDING:
+		/* The outcome should always come (TRANSFER_TX_COMPLETED or
+		 * _FAILED); if it is lost, count the attempt as failed rather
+		 * than wait for ever. */
+		if (elapsed(now_ms, d->last_ms, RADIANT_PROFILE_RD_OPEN_WAIT_MS)) {
+			d->state = RADIANT_PROFILE_RD_HRRD_WAIT;
+		}
+		return;
+
 	case RADIANT_PROFILE_RD_HRRD_WAIT_ENUM:
 		/* Acknowledged but byte [1] never named a frequency: let the
 		 * next page 4 reading 0 send again. */
@@ -421,6 +445,10 @@ void radiant_profile_rd_pod_on_page(struct radiant_profile_rd_pod *d, const uint
 		   radiant_profile_rd_decode_b(body, &m, &leader) == 0) {
 		leader_heard = true;
 		d->leader = d->request && (leader == d->my_id);
+		if (d->leader) {
+			/* Leadership won: a fresh budget for when it is lost. */
+			d->tries = 0u;
+		}
 	}
 	if (d->hold != 0u) {
 		d->hold--;
