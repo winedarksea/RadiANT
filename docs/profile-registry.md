@@ -192,6 +192,8 @@ window and costs nothing extra.
 | `0x19` | Environment | ant-plus-reserved | Garmin / ANT+ | 2025-06-30 | 65535 | no | no | **Decoded** in `radiant/src/profiles/radiant_profile_env.c` — pages 0 and 1, receive only. Temperature only, and it has **no sensor placement field**, which is why physiological temperature is a `0x60` recipe rather than an additive page here. **Two periods, not a default and an alternate**: 65535 (0.5 Hz) and 8192 (4 Hz), both legal, page 0 declaring which a given sensor uses — so a receiver must try both. Not in `tools/ant_pages.py`. `docs/device-profiles.md` 3.7 |
 | `0x1E` | Running Dynamics | ant-plus-reserved | Garmin / ANT+ | 2025-06-30 | 4096 | no | no | Implemented in `tools/ant_pages.py` and `radiant/src/profiles/radiant_profile_rd.c`; pages `0x00`, `0x01`, `0x10`, `0x20`, `0x4A`. **Two periods**: 4096 (8 Hz) for a standalone pod, 8070 for the RD channel an HR-RD strap opens beside its heart-rate channel — both below. **Byte 0 is the whole page number; there is no page-change toggle**, unlike `0x78`. `docs/device-profiles.md` 3.13 |
 | `0x22` | Shifting | ant-plus-reserved | Garmin / ANT+ | 2026-12-11 | 8192 | no | no | Implemented in `tools/ant_pages.py` and `radiant/src/profiles/radiant_profile_shift.c`; pages `0x01`-`0x05`, `0x46`, `0x4E`, `0x4F`, `0x52`. Shifting Rev 2, API level 1. Multi-component common pages 78/79 replace 80/81. No bridge by owner decision. `docs/device-profiles.md` 3.20 |
+| `0x23` | Bike Lights | ant-plus-reserved | Garmin / ANT+ | 2026-12-11 | 4084 | no | no | Implemented in `tools/ant_pages.py` and `radiant/src/profiles/radiant_profile_light.c`; pages `0x01`-`0x06`, `0x10`-`0x13`, `0x20`-`0x23`, `0x46`, decode and encode; `radiant_light_adapter.c` publishes the light. Bike Lights Rev 2.0 (deprecated). Cross-checked on air against three Garmin units and an Edge. **A main light relays its secondaries' page 1 on its own channel**; page 9 (RearVue) and `0xF3` are heard and not interpreted. `docs/device-profiles.md` 3.21 |
+| `0x24` | Bike Lights, shared channel | ant-plus-reserved | Garmin / ANT+ | 2026-12-11 | 4084 | no | no | The channel a main light opens for its secondaries: shared bidirectional master, 1-byte address, ttype low nibble 6. **Bytes 0 and 1 swap** relative to `0x23` (light index first); codecs convert (`lgt_to_shared` / `lgt_from_shared`). No RadiANT channel opens it yet. `docs/device-profiles.md` 3.21 |
 | `0x28` | Bike Radar | ant-plus-reserved | Garmin / ANT+ | 2026-11-25 | 4084 | no | no | Implemented in `tools/ant_pages.py` and `radiant/src/profiles/radiant_profile_radar.c`; pages `0x01`, `0x02`, `0x30`, `0x31`, `0x46`, `0x57`. Cross-checked on air against three Garmin units (Varia RTL510, RTL515, RearVue 820). **A combined radar/tail light also opens Bike Lights `0x23` on the same device number.** Targets are not guaranteed sorted; threat 0 means no target. `docs/device-profiles.md` 3.18 |
 | `0x29` | Tracker (Asset Tracker) | ant-plus-reserved | Dynastream / ANT+ | 2025-06-30 | 2048 | no | no | Implemented in `tools/ant_pages.py` and `radiant/src/profiles/radiant_profile_tracker.c`; pages `0x01`, `0x02`, `0x03`, `0x10`, `0x11`, `0x20`. One tracker reports many assets by a 5-bit **asset index**, not a device number. **Location is split across two pages**: page `0x01` carries latitude's low 16 bits, page `0x02` carries the high 16 bits and all of longitude. `docs/device-profiles.md` 3.15 |
 | `0x60` | RadiANT Generic Telemetry | radiant | RadiANT project | 2026-08-08 | per-node | per-node | per-node | The envelope in `docs/radiant-telemetry.md`; period is announced in descriptor frame 0. Implemented in `radiant/src/profiles/` and mirrored in `tools/ant_pages.py`. `LR PHY` is `per-node` from ADR 0007: a `0x60` node may run LE Coded S=8, and announces the rate in its schedule block. `Adaptive freq` is `per-node` from ADR 0012: a `0x60` node may move to a quieter RF index, announcing it in page `0x13` first. A node that switched to private mode is exactly this type |
@@ -233,6 +235,8 @@ is enumerated here and in `tools/ant_pages.py` where
 | `0x1E` | HR-RD strap's run channel | 8070 | ~4.06 Hz | `RD_PERIOD_HR_RD` |
 | `0x28` | standard (default) | 4084 | ~8.02 Hz | `RDR_PERIOD` |
 | `0x22` | standard (default) | 8192 | 4 Hz | `SHF_PERIOD` |
+| `0x23` | standard (default) | 4084 | ~8.02 Hz | `LGT_PERIOD` |
+| `0x24` | shared channel | 4084 | ~8.02 Hz | `LGT_PERIOD` |
 | `0x10` | standard (default) | 8192 | 4 Hz | `CTRL_PERIOD` |
 | `0x29` | standard (default) | 2048 | 16 Hz | `TRK_PERIOD` |
 | `0x11` | standard (default) | 8192 | 4 Hz | `FEC_PERIOD` |
@@ -366,6 +370,21 @@ rule this registry already states for device types.
 | `0x22` | `0x46` | Common page 70, request | `ant_pages.encode_common_70` | Count 1-127, reply-with-ack ignored; descriptor 1 picks a component |
 | `0x22` | `0x4E` | Common page 78, multi-component manufacturer | `ant_pages.encode_common_78` | Component count and identifier in byte 2 |
 | `0x22` | `0x4F` | Common page 79, multi-component product | `ant_pages.encode_common_79` | Component count and identifier in byte 1 |
+| `0x23` | `0x01` | Light State | `ant_pages.encode_lgt_state` | Light index, radar-supported bit, type, battery, sub-light count, last command sequence, focus, beam and mode, intensity. Byte 3 bit 3 set by every Garmin unit (reserved, carried) |
+| `0x23` | `0x02` | Light Capabilities | `ant_pages.encode_lgt_caps` | Secondary count decoded as 6 bits (Table 7-8 says 4; the RearVue sends `0x57`) |
+| `0x23` | `0x03` | Sub-light State | `ant_pages.encode_lgt_sub_state` | Two sub-lights per page, A and A+1; all-zero A+1 = absent |
+| `0x23` | `0x04` | Sub-light Capabilities | `ant_pages.encode_lgt_sub_caps` | Capabilities of one sub-light, 1-4, with a part-of-principal-light flag |
+| `0x23` | `0x05` | Mode Description | `ant_pages.encode_lgt_mode` | Twelve 2-bit segments; a defined pattern must end lit |
+| `0x23` | `0x06` | Sub-light Mode Support | `ant_pages.encode_lgt_sub_modes` | Custom modes 48-63 |
+| `0x23` | `0x10` | Connected Lights' Manufacturer Info | `ant_pages.encode_lgt_mfr` | Page 80 with a light index |
+| `0x23` | `0x11` | Connected Lights' Product Info | `ant_pages.encode_lgt_product` | Page 81 with a light index |
+| `0x23` | `0x12` | Main Light's Channel ID | `ant_pages.encode_lgt_main_id` | Broadcast only; no light index |
+| `0x23` | `0x13` | Supplementary Info | `ant_pages.encode_lgt_supplement` | Battery % |
+| `0x23` | `0x20` | Disconnect | `ant_pages.encode_lgt_disconnect` | Command; light index 0 = all |
+| `0x23` | `0x21` | Connect | `ant_pages.encode_lgt_connect` | Command; byte 7 is the shared channel's ttype as the Edge sends it |
+| `0x23` | `0x22` | Light Settings | `ant_pages.encode_lgt_settings` | Command; sequence echoed in page 1 byte 4 |
+| `0x23` | `0x23` | Channel Period Decimation | `ant_pages.encode_lgt_decimation` | Command |
+| `0x23` | `0x46` | Common page 70, request | `ant_pages.encode_lgt_request` | Byte 1 the light index, descriptor 1 the sub-light or mode |
 | `0x1E` | `0x58` | Common page 88, sensor location | `ant_pages.encode_common_88` | FIT `body_location` in byte `[7]`, bytes `[1..6]` reserved `0xFF`. On request only, and only when the sensor declares a location |
 | `0x28` | `0x30` | Radar Targets A | `ant_pages.encode_rdr_targets` | Targets 1-4: threat and side 2 bits each, range 6 bits each (3.125 m), closing speed 4 bits each (3.04 m/s) |
 | `0x28` | `0x31` | Radar Targets B | `ant_pages.encode_rdr_targets` | Targets 5-8, same layout; alternates with `0x30` above four targets |
