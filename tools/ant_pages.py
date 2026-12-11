@@ -1897,13 +1897,20 @@ class ShiftingLeader:
     def _data(self) -> bytes:
         n = self.data_slots
         self.data_slots += 1
-        for attr, page in (("status_left", PAGE_SHF_STATUS),
-                           ("events_left", PAGE_SHF_EVENTS),
-                           ("functions_left", PAGE_SHF_FUNCTIONS),
-                           ("trim_left", PAGE_SHF_TRIM)):
-            if getattr(self, attr):
-                setattr(self, attr, getattr(self, attr) - 1)
-                return self._page(page)
+        # Plain attributes, no getattr/setattr: the race scorer's
+        # independence test refuses dynamic references in this module.
+        if self.status_left:
+            self.status_left -= 1
+            return self._page(PAGE_SHF_STATUS)
+        if self.events_left:
+            self.events_left -= 1
+            return self._page(PAGE_SHF_EVENTS)
+        if self.functions_left:
+            self.functions_left -= 1
+            return self._page(PAGE_SHF_FUNCTIONS)
+        if self.trim_left:
+            self.trim_left -= 1
+            return self._page(PAGE_SHF_TRIM)
         if self.api_level >= 1:
             if n % SHF_API_EVERY == SHF_API_EVERY // 2:
                 return self._page(PAGE_SHF_API)

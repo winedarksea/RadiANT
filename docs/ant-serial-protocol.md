@@ -515,8 +515,8 @@ Byte 1 of MESG_ASSIGN_CHANNEL.
 |---|---|---|---|
 | `RADIANT_WIRE_CHANNEL_TYPE_SLAVE` | `0x00` | Bidirectional receive. What every host opens to hear a sensor. | tools (ant_verify) |
 | `RADIANT_WIRE_CHANNEL_TYPE_MASTER` | `0x10` | Bidirectional transmit. What ant_sim.py asks for to make this dongle impersonate a sensor. | tools (ant_sim) |
-| `RADIANT_WIRE_CHANNEL_TYPE_SHARED_SLAVE` | `0x20` | Shared bidirectional receive. | rev5.1 sec 5.2.1 + verify:sdk-ant-shim |
-| `RADIANT_WIRE_CHANNEL_TYPE_SHARED_MASTER` | `0x30` | Shared bidirectional transmit. | rev5.1 sec 5.2.1 + verify:sdk-ant-shim |
+| `RADIANT_WIRE_CHANNEL_TYPE_SHARED_SLAVE` | `0x20` | Shared bidirectional receive (rev5.1 sec 5.6, sec 8.2). The shared address is payload byte 0 when transmission type bits 1:0 are 10, else bytes 0-1. RadiANT releases a master frame only when that address is the slave's own or 0, and answers (broadcast or held acknowledged write) only its own. The slave's own address is the first bytes of the host's last broadcast or acknowledged write; before one, only address 0 gets through. Acknowledged data for all slaves is delivered unacknowledged. A shared slave may not originate a burst (CHANNEL_IN_WRONG_STATE). | rev5.1 sec 5.2.1 + verify:sdk-ant-shim |
+| `RADIANT_WIRE_CHANNEL_TYPE_SHARED_MASTER` | `0x30` | Shared bidirectional transmit. Radio behaviour is a bidirectional master's: the host writes each slave's address into the payload, and every slave's reply is heard. | rev5.1 sec 5.2.1 + verify:sdk-ant-shim |
 | `RADIANT_WIRE_CHANNEL_TYPE_SLAVE_RX_ONLY` | `0x40` | Receive only - never transmits, so it cannot acknowledge. | rev5.1 sec 5.2.1 + verify:sdk-ant-shim |
 | `RADIANT_WIRE_CHANNEL_TYPE_MASTER_TX_ONLY` | `0x50` | Transmit only - never opens a receive window. | rev5.1 sec 5.2.1 + verify:sdk-ant-shim |
 

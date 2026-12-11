@@ -26,6 +26,12 @@ reads.
 
 ### Added
 
+- Shared channels (channel types `0x20`/`0x30`, MP Rev 5.1 sec 5.6) now act
+  as the spec says instead of running as plain channels. A shared slave
+  releases a master frame only when its address (byte 0, or bytes 0-1, by
+  transmission type) is its own or 0, and answers only its own. It takes its
+  address from the host's writes. It refuses to originate a burst.
+
 - ANT+ Bike Lights (device types `0x23`/`0x24`, Rev 2.0): page codecs for
   pages 1-6, 16-19 and the commands 32-35, the shared-channel layout, the
   Python mirror, and a bridge adapter publishing on/off, mode, intensity,
