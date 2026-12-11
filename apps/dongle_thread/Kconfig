@@ -654,6 +654,55 @@ config ANT_DONGLE_RADAR
 	  and clearing within 2 s) has passed on this image. Telemetry only:
 	  not a certified radar display.
 
+config ANT_DONGLE_RD_LINK
+	bool "Receive an HR-RD strap's running dynamics (linked RD channel)"
+	depends on ANT_DONGLE_PROFILES_EXTRA && ANT_DONGLE_SELF_CHANNELS > 0
+	default y
+	help
+	  src/rd_link.c. A chest strap that also measures running dynamics
+	  (an HR-RD strap, e.g. a Garmin HRM-Pro) sends them on a second
+	  channel: device type 0x1E, period 8070, the heart-rate channel's
+	  device number, on one of four frequencies (2403, 2439, 2461 or
+	  2475 MHz) that heart-rate page 4 byte [1] names. With this on, the
+	  bridge reserves ONE more channel, just below the self channels,
+	  and listens there for a paired heart-rate strap's RD channel: on the
+	  frequency byte [1] names, or, while byte [1] says nothing, stepping
+	  through the four (radiant_profile_rd_hunt; the HRM-Pro goes minutes
+	  without a page 4 while a watch leads it). A strap whose byte [1] is
+	  manufacturer data is not an RD strap and costs nothing; an RD-capable
+	  strap that is not running costs one four-step sweep a minute.
+
+	  RECEIVE ONLY unless ANT_DONGLE_RD_REQUEST: the bridge never
+	  transmits to the strap, so it cannot disturb a watch that leads the
+	  session. The RD source is a binding of its own, named after the
+	  heart-rate strap, and is not stored: it is derived again each
+	  session. The CAPABILITIES reply offers the host one channel fewer.
+
+config ANT_DONGLE_RD_REQUEST
+	bool "Ask an idle HR-RD strap for running dynamics (session leader)"
+	depends on ANT_DONGLE_RD_LINK
+	default n
+	help
+	  The active HR-RD display (D00001679 Rev 1.1 Fig 4-6): when a paired
+	  strap's page 4 byte [1] reads exactly 0 (RD capable, RD channel
+	  closed), send it page 0x4A acknowledged on the heart-rate channel
+	  asking for running dynamics on ANT_DONGLE_RD_RF, check with page 70
+	  who leads, and if it is the bridge, keep the session alive with a
+	  page 0x10 ping every second. The speed in the ping is "invalid".
+	  Never sent for any other byte [1]. Default n: a bridge that leads
+	  takes the session from a watch the user starts later (the strap
+	  serves the first display to ask).
+
+config ANT_DONGLE_RD_RF
+	int "RD frequency to ask for (3, 39, 61 or 75)"
+	depends on ANT_DONGLE_RD_REQUEST
+	default 39
+	range 3 75
+	help
+	  The RF index of the RD channel the bridge asks for: 3 = 2403 MHz,
+	  39 = 2439, 61 = 2461, 75 = 2475. Other values in the range are
+	  refused at build time (src/rd_link.c).
+
 config ANT_DONGLE_PROFILES_EXTRA
 	bool "Decode more than heart rate: power, FE-C, environment, common pages"
 	default y if ANT_DONGLE_MATTER
@@ -677,7 +726,7 @@ config ANT_DONGLE_PROFILES_EXTRA
 	    0x19 environment. With this symbol n it is the 0x78-only tap it has
 	    always been, byte for byte.
 
-	    src/self_channels.c discovers over a five-row {device type, period}
+	    src/self_channels.c discovers over a six-row {device type, period}
 	    table and rotates a row on every search timeout. With this symbol n
 	    the table has one row, heart rate (0x78 at 8070), because that is
 	    all rx_tap.c then decodes; it is the same code path either way.

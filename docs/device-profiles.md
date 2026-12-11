@@ -1426,7 +1426,12 @@ and this is the fact that decides how a receiver finds the running dynamics:
    whole of it.
 2. The running dynamics ride a **second channel**, device type `0x1E` again but
    period 8070 and transmission type 1, on one of four permitted RF indices
-   (3 / 39 / 61 / 75) rather than the ANT+ 57.
+   (3 / 39 / 61 / 75) rather than the ANT+ 57. **Deployed devices differ on
+   the transmission type**: a Garmin HRM-Pro puts its heart-rate type (0xD1)
+   on both channels. A Garmin watch never found an RD channel at type 1 beside
+   a type 5 heart rate, but pinged at once when both were 5 (bench
+   2026-12-11). So `apps/hrm_ble` copies the heart-rate type, and
+   RadiANT's receivers search with type 0 (any).
 3. A display opens it by sending page `0x4A` as an acknowledged message **on
    the heart-rate channel** after pairing, naming the RF index, the device type
    and the period. A strap with no session leader opens the RD channel where it
@@ -1442,7 +1447,72 @@ not open, and — critically — **any value outside the enumeration must not be
 interpreted**, because on a strap without running dynamics that byte is
 ordinary manufacturer-specific data. `radiant_profile_rd_rf_enum_index()` returns 0 for
 both cases so that "do not interpret" is the default rather than something a
-caller remembers. This is also why `radiant_profile_hr.c` writes `0xFF` there.
+caller remembers. This is also why `radiant_profile_hr.c` writes `0xFF` there
+by default; an HR-RD strap writes the enumeration instead, and **0 while its RD
+channel is closed** — 0, not `0xFF`, is what tells a display "RD capable, ask
+me" (`radiant_profile_hr_set_page4_byte1()`).
+
+#### The session leader (D00001679 Rev 1.1 §4.4)
+
+One display leads the session; the others only receive. The machines are
+pure, in `radiant/src/profiles/radiant_profile_rd_session.c`, and
+`tools/rd_display.py` mirrors the display halves.
+
+| Who | Rule | Timer |
+|---|---|---|
+| HR-RD strap | the first valid page `0x4A` latches the leader; any later one, from anyone, is ignored | — |
+| HR-RD strap | close the RD channel and release the leader if the first page `0x10` ping does not come | 30 s after opening |
+| HR-RD strap | the same between pings | 10 s |
+| HR-RD strap | page `0x4B` closes at once | — |
+| HR-RD display | sends page `0x4A` only when byte `[1]` is exactly 0; pings with page `0x10` at 1 Hz while leading | 1 s |
+| HR-RD display | page 70 asking the strap for page `0x4A` names the leader; after 3 unanswered, it only receives | 1 s apart |
+| Standalone pod | drops a leader not heard from (page `0x20` or `0x10`) | > 5 s required, 10 s default |
+| Pod display | page `0x20` only to a pod whose page `0x00` bidirectional bit is set and whose page `0x01` names no leader; then page `0x10` on every other message | — |
+
+A strap validates page `0x4A` fully: device type 30, one of the four
+frequencies, period 8070, and a leader id other than 0 (0 is the strap's own
+"reset" value in its page `0x4A` reply). A display's retries are bounded, which
+the document leaves open ("retry if necessary"): 3 page `0x4A` attempts a round
+with a 30 s pause between rounds, 3 page 70 requests, 3 page `0x20` attempts
+(a fresh budget once leadership is won). A passive display — the bridge's
+default — never transmits anything to the sensor.
+
+#### Pages 70, 88 and `0x4B`
+
+- **Page 70** is served on both channels of an HR-RD strap: on the RD channel
+  for pages 80, 81, 82 (when the battery page is scheduled) and 88; on the
+  heart-rate channel for 80, 81, 82 and **`0x4A`**, which is how a display asks
+  who leads (MD_HRR_002). A strap with no session answers `0x4A` with leader 0
+  and frequency `0xFF`. The display sends the request itself acknowledged
+  (§6.10.1, "shall"), and asks for broadcast replies (§6.10.1.2). On the
+  2026-12-11 bench a broadcast request never reached our strap. Replies are
+  broadcast; a request for acknowledged replies gets 4 broadcast copies
+  instead. Heart-rate replies carry the
+  page-change toggle like every page on that device type.
+- **Page 88** (sensor location, the FIT `body_location` in byte `[7]`) is
+  served on request only, and only when the sensor declares a location.
+- **Page `0x4B`** (close session) is named in Fig 4-5 and given no layout
+  anywhere in the document. The sensor acts on byte `[0]` alone; RadiANT's
+  displays never send it (stopping the pings ends a session as surely).
+
+#### On the air: a Garmin HRM-Pro
+
+Receive-only captures, 2026-12-11, with a Garmin watch leading
+(`docs/evidence/device-profiles/rd-hrm-pro-onair-2026-12-11.md`). Where the
+strap departs from the document, RadiANT follows the strap on receive:
+
+- The RD channel uses the heart-rate channel's device number **and its
+  transmission type** (`0xD1` here, not 1). RadiANT's receivers search with
+  transmission type 0 (wildcard); its strap sends 1, as written.
+- The strap **moves its RD channel** between the four frequencies during a
+  session, and HR page 4 can be **absent for minutes** while a watch leads
+  (it reappeared about every 10 s once the watch left run mode). A display
+  that only follows byte `[1]` can wait indefinitely, so RadiANT's passive
+  receivers also hunt: step through the four frequencies with the strap's
+  device number (`radiant_profile_rd_hunt`).
+- Page `0x01`'s session-leader field read 8265, not the `0xFFFF` the
+  document gives an HR-RD strap, and page `0x00`'s bidirectional bit read 1.
+  Both are decoded and reported as heard; nothing acts on them.
 
 #### The page numbers do not collide with the RadiANT compat pages
 
@@ -1454,16 +1524,32 @@ reserved ranges are 2–15, 17–31 and 33–63. The two allocations are disjoin
 twice over: different device types, and no shared number. No compat client is
 attached to this profile.
 
+The strap's **heart-rate** channel is another matter: a Garmin HRM-Pro sends
+heart-rate pages `0x71` and `0x72` of its own, which do share numbers with
+section 3.5's compat pages (`docs/evidence/device-profiles/rd-hrm-pro-onair-2026-12-11.md`).
+How a RadiANT receiver tells them apart is section 3.5's subject, not this
+profile's.
+
 #### What RadiANT does with it
 
-`radiant/src/bridge/radiant_rd_adapter.c` decodes both main pages onto the sample bus.
-Six of the eight metrics map onto the section 7 vocabulary exactly and are
-published today; **cadence and ground contact time are not**, and that is a
-vocabulary gap rather than a decoder gap — see `docs/radiant-bridge.md` and the
-note in that adapter's header. Nothing is silently dropped: the decoder parses
-every field, and the two unpublished ones are readable from
-`struct radiant_profile_rd_metrics` by any caller that wants them before the vocabulary
-question is settled.
+- **Sends.** `apps/hrm_ble` is an HR-RD strap with `rd.conf`
+  (`CONFIG_HRM_RUNNING_DYNAMICS`): the RD channel opens when a display asks
+  with page `0x4A`, on the frequency asked for, and closes on the strap timers,
+  page `0x4B`, off-body standby or BLE suppression. The figures come through a
+  pull seam (`src/rd_sensor.h`) with a simulator; step length and vertical
+  ratio are derived from the leader's page `0x10` speed when the source leaves
+  them 0. See `docs/hrm-reference-design.md`.
+- **Bridge.** `radiant/src/bridge/radiant_rd_adapter.c` publishes **all eight
+  metrics**: cadence on vocabulary type `0x29` and ground contact time on
+  `0x27` (section 4 and `docs/radiant-telemetry.md`), the other six on types
+  they already had. `apps/dongle_thread` (with
+  `CONFIG_ANT_DONGLE_PROFILES_EXTRA`) discovers standalone pods with a
+  self-channel row, and follows a paired heart-rate strap to its RD channel on
+  one reserved channel (`src/rd_link.c`, `CONFIG_ANT_DONGLE_RD_LINK`). It
+  receives only, unless `CONFIG_ANT_DONGLE_RD_REQUEST` makes it an active
+  HR-RD display.
+- **Host.** `tools/rd_display.py` is the same display on a transparent
+  dongle: `--passive`, `--hrrd` (active, needs `--device`), `--pod`.
 
 #### Independent corroboration: the HRM 600's BLE side, and why it does not touch this section
 

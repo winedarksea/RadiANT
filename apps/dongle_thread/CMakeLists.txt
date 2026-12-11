@@ -150,10 +150,10 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../common/sources.cmake")
 # like "no sensors in range". src/bridge_pump.c logs the count at boot for that
 # reason: "bridge: 0 sinks" is the failure announcing itself.
 #
-# radiant_rd_adapter.c is compiled by the module and deliberately NOT CALLED
-# here, so it is not linked. It is tested (radiant/tests builds it), but the
-# running-dynamics adapter has no bench evidence behind it yet, and linking it
-# would make an untested path look like a shipped one.
+# radiant_rd_adapter.c is called from src/rx_tap.c's 0x1E arm under
+# CONFIG_ANT_DONGLE_PROFILES_EXTRA: a standalone pod from the self-channel row,
+# or an HR-RD strap's RD channel that src/rd_link.c (CONFIG_ANT_DONGLE_RD_LINK)
+# follows from its heart-rate binding.
 #
 # radiant_matter.c is on ITS OWN Kconfig symbol (CONFIG_ANT_DONGLE_MATTER_MAP),
 # not on CONFIG_CHIP. It contains no CHIP call at all: it is the section 8.1
@@ -356,6 +356,9 @@ if(CONFIG_ANT_DONGLE_SELF_CHANNELS GREATER 0)
   # where radiant/tests can reach them (this app's sources it cannot); the
   # module compiles that file under CONFIG_RADIANT_BRIDGE. See that header.
   target_sources(app PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/self_channels.c")
+  # The linked RD channel, polled from self_channels.c's thread.
+  target_sources_ifdef(CONFIG_ANT_DONGLE_RD_LINK app PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/rd_link.c")
   # Pairings that survive a reboot. Always compiled with the self channels:
   # without CONFIG_ANT_DONGLE_BINDING_STORE its I/O is a no-op (binding_store.h).
   target_sources(app PRIVATE

@@ -497,3 +497,86 @@ void radiant_profile_rd_pod_set_speed(struct radiant_profile_rd_pod *d, uint16_t
 		d->speed_256 = speed_256;
 	}
 }
+
+/* ── The passive RD-channel hunt ──────────────────────────────────────── */
+
+static const uint8_t hunt_freqs[4] = {
+	RADIANT_PROFILE_RD_RF_2403, RADIANT_PROFILE_RD_RF_2439,
+	RADIANT_PROFILE_RD_RF_2461, RADIANT_PROFILE_RD_RF_2475,
+};
+
+void radiant_profile_rd_hunt_init(struct radiant_profile_rd_hunt *h)
+{
+	if (h != NULL) {
+		memset(h, 0, sizeof(*h));
+		h->index = (uint8_t)(sizeof(hunt_freqs) - 1u); /* first step: 2403 */
+	}
+}
+
+void radiant_profile_rd_hunt_on_byte1(struct radiant_profile_rd_hunt *h, uint8_t byte1)
+{
+	if (h == NULL) {
+		return;
+	}
+	h->byte1_freq = radiant_profile_rd_rf_enum_index(byte1);
+	h->not_rd = (h->byte1_freq == 0u && byte1 != RADIANT_PROFILE_RD_RF_ENUM_INVALID);
+}
+
+void radiant_profile_rd_hunt_on_heard(struct radiant_profile_rd_hunt *h, uint32_t now_ms)
+{
+	if (h != NULL) {
+		h->heard = true;
+		h->heard_ms = now_ms;
+		h->misses = 0u;
+	}
+}
+
+static void hunt_tune(struct radiant_profile_rd_hunt *h, uint8_t freq, uint32_t now_ms)
+{
+	h->freq = freq;
+	h->since_ms = now_ms;
+	h->heard = false;
+}
+
+uint8_t radiant_profile_rd_hunt_tick(struct radiant_profile_rd_hunt *h, uint32_t now_ms)
+{
+	if (h == NULL) {
+		return 0u;
+	}
+	if (h->byte1_freq != 0u) {
+		h->paused = false;
+		if (h->freq != h->byte1_freq) {
+			hunt_tune(h, h->byte1_freq, now_ms);
+		}
+		return h->freq;
+	}
+	if (h->not_rd) {
+		h->freq = 0u;
+		return 0u;
+	}
+	if (h->freq != 0u && h->heard &&
+	    !elapsed(now_ms, h->heard_ms, RADIANT_PROFILE_RD_HUNT_LOST_MS)) {
+		return h->freq;
+	}
+	if (h->paused) {
+		if (!elapsed(now_ms, h->since_ms, RADIANT_PROFILE_RD_HUNT_PAUSE_MS)) {
+			return 0u;
+		}
+		h->paused = false;
+		h->misses = 0u;
+	} else if (h->freq != 0u) {
+		if (!h->heard && !elapsed(now_ms, h->since_ms, RADIANT_PROFILE_RD_HUNT_DWELL_MS)) {
+			return h->freq;
+		}
+		h->misses++;
+		if (h->misses >= sizeof(hunt_freqs)) {
+			h->paused = true;
+			h->since_ms = now_ms;
+			h->freq = 0u;
+			return 0u;
+		}
+	}
+	h->index = (uint8_t)((h->index + 1u) % sizeof(hunt_freqs));
+	hunt_tune(h, hunt_freqs[h->index], now_ms);
+	return h->freq;
+}
