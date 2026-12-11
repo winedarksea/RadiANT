@@ -1497,6 +1497,444 @@ class RadarMaster:
 
 
 # ---------------------------------------------------------------------------
+# Shifting, device type 0x22
+# ---------------------------------------------------------------------------
+#
+# Mirror of radiant/src/profiles/radiant_profile_shift.c. Source: ANT+ Device
+# Profile - Shifting Rev 2 (2024, API level 1), sections 8.4-8.14 and 9.3.
+# Leader = shifting system (master), follower = display. Reserved fields go
+# out at their static value and are never interpreted; reserved values are
+# never encoded (ValueError). docs/device-profiles.md 3.20.
+# ---------------------------------------------------------------------------
+
+SHF_DEVICE_TYPE = 0x22
+SHF_PERIOD = 8192           # 4 Hz
+SHF_PERIODS = (SHF_PERIOD,)
+SHF_RF_FREQ = 57
+SHF_TRANS_TYPE = 0x05
+SHF_API_LEVEL = 1
+
+PAGE_SHF_STATUS = 0x01
+PAGE_SHF_EVENTS = 0x02
+PAGE_SHF_FUNCTIONS = 0x03
+PAGE_SHF_TRIM = 0x04
+PAGE_SHF_API = 0x05
+PAGE_COMMON_MULTI_MANUFACTURER = 0x4E   # common page 78
+PAGE_COMMON_MULTI_PRODUCT = 0x4F        # common page 79
+
+SHF_GEAR_REAR_UNKNOWN = 31
+SHF_GEAR_FRONT_UNKNOWN = 7
+SHF_TRIM_SEQ_UNDEFINED = 0x0F
+SHF_EVENT_TYPES = {0: "single press", 1: "double press", 2: "long press",
+                   3: "system"}
+SHF_EVENT_SYSTEM = 3
+SHF_EVENT_CONFIG_CHANGED = 15
+SHF_FS_SINGLE, SHF_FS_DOUBLE, SHF_FS_LONG = 0x02, 0x04, 0x08
+SHF_FS_MASK = 0x0E
+SHF_COMPONENTS = {0: "system", 1: "front derailleur", 2: "rear derailleur",
+                  3: "left shifter", 4: "right shifter", 5: "shifter",
+                  6: "left extension shifter", 7: "right extension shifter",
+                  8: "extension shifter 1", 9: "left extension shifter 2",
+                  10: "right extension shifter 2", 11: "extension shifter 2",
+                  15: "unknown"}
+
+# Leader cadence: radiant_profile_shift.h.
+SHF_EVENT_COPIES = 2
+SHF_CHANGE_COPIES = 4
+SHF_EVENTS_EVERY = 4
+SHF_API_EVERY = 60
+SHF_BATTERY_EVERY = 240
+SHF_CYCLE = 121             # radiant_profile_sched: 78 at 119, 79 at 120
+
+
+def _shf_gear_ok(gear: int, unknown: int, total: int) -> bool:
+    return gear == unknown or total == 0 or gear < total
+
+
+def encode_shf_status(event_count: int, gear_rear: int, gear_front: int,
+                      total_rear: int, total_front: int, trim_seq: int = 0,
+                      invalid_in_rear: int = 0, invalid_out_rear: int = 0,
+                      invalid_in_front: int = 0, invalid_out_front: int = 0,
+                      fail_rear: int = 0, fail_front: int = 0) -> bytes:
+    nibbles = (trim_seq, invalid_in_rear, invalid_out_rear, invalid_in_front,
+               invalid_out_front, fail_rear, fail_front)
+    if any(not 0 <= v <= 15 for v in nibbles) or not 0 <= gear_rear <= 31 \
+            or not 0 <= gear_front <= 7 or not 0 <= total_rear <= 31 \
+            or not 0 <= total_front <= 7:
+        raise ValueError("field out of range")
+    if not _shf_gear_ok(gear_rear, SHF_GEAR_REAR_UNKNOWN, total_rear) or \
+            not _shf_gear_ok(gear_front, SHF_GEAR_FRONT_UNKNOWN, total_front):
+        raise ValueError("current gear must be below the total")
+    return bytes([PAGE_SHF_STATUS, event_count & 0xFF, 0xF0 | trim_seq,
+                  gear_rear | (gear_front << 5),
+                  total_rear | (total_front << 5),
+                  invalid_in_rear | (invalid_out_rear << 4),
+                  invalid_in_front | (invalid_out_front << 4),
+                  fail_rear | (fail_front << 4)])
+
+
+def decode_shf_status(payload: bytes) -> dict:
+    return {"page": PAGE_SHF_STATUS, "event_count": payload[1],
+            "trim_seq": payload[2] & 0x0F,
+            "gear_rear": payload[3] & 0x1F, "gear_front": payload[3] >> 5,
+            "total_rear": payload[4] & 0x1F, "total_front": payload[4] >> 5,
+            "invalid_in_rear": payload[5] & 0x0F,
+            "invalid_out_rear": payload[5] >> 4,
+            "invalid_in_front": payload[6] & 0x0F,
+            "invalid_out_front": payload[6] >> 4,
+            "fail_rear": payload[7] & 0x0F, "fail_front": payload[7] >> 4}
+
+
+def shf_event_valid(event_type: int, event_id: int) -> bool:
+    """Table 11: False for a reserved combination a follower must ignore."""
+    if not 0 <= event_type <= 3 or not 0 <= event_id <= 15:
+        return False
+    if event_id == 0:
+        return True
+    if event_type == SHF_EVENT_SYSTEM:
+        return event_id == SHF_EVENT_CONFIG_CHANGED
+    return 1 <= event_id <= 8
+
+
+def encode_shf_events(event_count: int, events) -> bytes:
+    """events: up to five (type, id) tuples, most recent first."""
+    events = list(events)[:5] + [(0, 0)] * (5 - len(list(events)[:5]))
+    if not all(shf_event_valid(t, i) for t, i in events):
+        raise ValueError("reserved event combination")
+    return bytes([PAGE_SHF_EVENTS, event_count & 0xFF]
+                 + [i | (t << 4) for t, i in events] + [0])
+
+
+def decode_shf_events(payload: bytes) -> dict:
+    events = []
+    for b in payload[2:7]:
+        t, i = (b >> 4) & 3, b & 0x0F
+        events.append({"type": t, "id": i, "valid": shf_event_valid(t, i)})
+    return {"page": PAGE_SHF_EVENTS, "event_count": payload[1],
+            "events": events}
+
+
+def encode_shf_functions(flags) -> bytes:
+    """flags: eight nibbles, function set 1 first (SHF_FS_* bits)."""
+    flags = list(flags) + [0] * (8 - len(flags))
+    if any(f & ~SHF_FS_MASK for f in flags):
+        raise ValueError("bit 0 is unused; only SHF_FS_MASK bits")
+    return bytes([PAGE_SHF_FUNCTIONS]
+                 + [flags[2 * i] | (flags[2 * i + 1] << 4) for i in range(4)]
+                 + [0, 0, 0])
+
+
+def decode_shf_functions(payload: bytes) -> dict:
+    flags = []
+    for b in payload[1:5]:
+        flags += [b & SHF_FS_MASK, (b >> 4) & SHF_FS_MASK]
+    return {"page": PAGE_SHF_FUNCTIONS, "flags": flags}
+
+
+def encode_shf_trim(trim_seq: int, max_rear: int, max_front: int,
+                    trim_rear: int, trim_front: int) -> bytes:
+    if not 0 <= trim_seq <= 15 or trim_rear > max_rear or trim_front > max_front:
+        raise ValueError("trim index above its outboard-most position")
+    return bytes([PAGE_SHF_TRIM, trim_seq, max_rear, max_front, trim_rear,
+                  trim_front, 0, 0])
+
+
+def decode_shf_trim(payload: bytes) -> dict:
+    return {"page": PAGE_SHF_TRIM, "trim_seq": payload[1] & 0x0F,
+            "max_rear": payload[2], "max_front": payload[3],
+            "trim_rear": payload[4], "trim_front": payload[5]}
+
+
+def encode_shf_api(api_type: int, level: int) -> bytes:
+    if api_type not in (0, 1):
+        raise ValueError("reserved API level type")
+    return bytes([PAGE_SHF_API, api_type]) + (level & 0xFFFFFFFF).to_bytes(
+        4, "little") + b"\xff\xff"
+
+
+def decode_shf_api(payload: bytes) -> dict:
+    return {"page": PAGE_SHF_API, "type": payload[1],
+            "level": int.from_bytes(payload[2:6], "little")}
+
+
+def _multi_byte(count: int, component: int) -> int:
+    if not 0 <= count <= 15 or not 0 <= component <= 15:
+        raise ValueError("count and component are nibbles")
+    return 0xFF if count == 0 else count | (component << 4)
+
+
+def encode_common_78(count: int, component: int, hw_revision: int,
+                     manufacturer_id: int, model_number: int) -> bytes:
+    """Common page 78, multi-component manufacturer's information."""
+    return bytes([PAGE_COMMON_MULTI_MANUFACTURER, 0xFF,
+                  _multi_byte(count, component), hw_revision & 0xFF]) + \
+        (manufacturer_id & 0xFFFF).to_bytes(2, "little") + \
+        (model_number & 0xFFFF).to_bytes(2, "little")
+
+
+def decode_common_78(payload: bytes) -> dict:
+    return {"page": PAGE_COMMON_MULTI_MANUFACTURER,
+            "count": payload[2] & 0x0F, "component": payload[2] >> 4,
+            "hw_revision": payload[3],
+            "manufacturer_id": int.from_bytes(payload[4:6], "little"),
+            "model_number": int.from_bytes(payload[6:8], "little")}
+
+
+def encode_common_79(count: int, component: int, sw_revision_main: int,
+                     serial_number: int = 0xFFFFFFFF,
+                     sw_revision_supplemental: int = 0xFF) -> bytes:
+    """Common page 79, multi-component product information."""
+    return bytes([PAGE_COMMON_MULTI_PRODUCT, _multi_byte(count, component),
+                  sw_revision_supplemental & 0xFF, sw_revision_main & 0xFF]) + \
+        (serial_number & 0xFFFFFFFF).to_bytes(4, "little")
+
+
+def decode_common_79(payload: bytes) -> dict:
+    return {"page": PAGE_COMMON_MULTI_PRODUCT,
+            "count": payload[1] & 0x0F, "component": payload[1] >> 4,
+            "sw_revision_supplemental": payload[2],
+            "sw_revision_main": payload[3],
+            "serial_number": int.from_bytes(payload[4:8], "little")}
+
+
+_SHF_DECODERS = {
+    PAGE_SHF_STATUS: decode_shf_status,
+    PAGE_SHF_EVENTS: decode_shf_events,
+    PAGE_SHF_FUNCTIONS: decode_shf_functions,
+    PAGE_SHF_TRIM: decode_shf_trim,
+    PAGE_SHF_API: decode_shf_api,
+    PAGE_COMMON_MULTI_MANUFACTURER: decode_common_78,
+    PAGE_COMMON_MULTI_PRODUCT: decode_common_79,
+    PAGE_COMMON_REQUEST: decode_common_70,
+}
+
+
+class ShiftingLeader:
+    """Mirror of radiant_profile_shift_next(): which page a shifting system
+    sends next, slot for slot, including radiant_profile_sched's 121-message
+    cycle (78 at message 119, 79 at 120, one component per cycle).
+
+    components: list of dicts {"id": component id, "hw": , "mfr": ,
+    "model": , "sw": , "sw_supp": , "serial": , "battery": None or
+    (fractional_voltage, coarse_voltage, status[, operating_time])}."""
+
+    def __init__(self, components, api_level: int = 1, events: bool = True,
+                 functions: bool = True, trim: bool = True):
+        if api_level not in (0, 1) or not components or len(components) > 8 \
+                or any(not 0 <= c["id"] <= 15 for c in components):
+            raise ValueError("bad configuration")
+        if api_level == 0 and (events or functions or trim):
+            raise ValueError("pages 2-4 need API level 1")
+        self.components = list(components)
+        self.api_level = api_level
+        self.events_on, self.functions_on, self.trim_on = events, functions, trim
+        self.status = dict(event_count=0, trim_seq=0 if trim else 0x0F,
+                           gear_rear=31, gear_front=7, total_rear=0,
+                           total_front=0, invalid_in_rear=0,
+                           invalid_out_rear=0, invalid_in_front=0,
+                           invalid_out_front=0, fail_rear=0, fail_front=0)
+        self.event_count = 0
+        self.events = [(0, 0)] * 5
+        self.flags = [0] * 8
+        self.trim = dict(trim_seq=0, max_rear=0, max_front=0, trim_rear=0,
+                         trim_front=0)
+        self.m = 0
+        self.data_slots = 0
+        self.data_since_82 = 0
+        self.comp_rr = 0
+        self.status_left = self.events_left = 0
+        self.functions_left = self.trim_left = 0
+        self.req = None             # [page, descriptor1, left]
+        self.follower_api = None
+
+    # -- state ---------------------------------------------------------
+    def set_status(self, **fields) -> bool:
+        new = dict(self.status)
+        new.update({k: v for k, v in fields.items()
+                    if k not in ("event_count", "trim_seq")})
+        encode_shf_status(**new)    # raises on an invalid state
+        if new == self.status:
+            return False
+        new["event_count"] = (self.status["event_count"] + 1) & 0xFF
+        self.status = new
+        self.status_left = SHF_EVENT_COPIES
+        return True
+
+    def _push_event(self, event_type: int, event_id: int) -> None:
+        self.events = [(event_type, event_id)] + self.events[:4]
+        self.event_count = (self.event_count + 1) & 0xFF
+        self.events_left = SHF_EVENT_COPIES
+
+    def add_event(self, event_type: int, event_id: int) -> None:
+        if not self.events_on:
+            raise ValueError("page 2 not supported")
+        if event_id == 0 or not shf_event_valid(event_type, event_id):
+            raise ValueError("reserved or empty event")
+        self._push_event(event_type, event_id)
+
+    def set_functions(self, flags) -> bool:
+        if not self.functions_on:
+            raise ValueError("page 3 not supported")
+        if len(flags) > 8:
+            raise ValueError("eight function sets")
+        flags = list(flags) + [0] * (8 - len(flags))
+        encode_shf_functions(flags)
+        if flags == self.flags:
+            return False
+        self.flags = flags
+        self.functions_left = SHF_CHANGE_COPIES
+        if self.events_on:
+            self._push_event(SHF_EVENT_SYSTEM, SHF_EVENT_CONFIG_CHANGED)
+        return True
+
+    def set_trim(self, max_rear, max_front, trim_rear, trim_front) -> bool:
+        if not self.trim_on:
+            raise ValueError("page 4 not supported")
+        new = dict(trim_seq=self.trim["trim_seq"], max_rear=max_rear,
+                   max_front=max_front, trim_rear=trim_rear,
+                   trim_front=trim_front)
+        encode_shf_trim(**new)
+        if new == self.trim:
+            return False
+        new["trim_seq"] = (self.trim["trim_seq"] + 1) & 0x0F
+        self.trim = new
+        self.status["trim_seq"] = new["trim_seq"]
+        self.trim_left = SHF_CHANGE_COPIES
+        return True
+
+    # -- pages ---------------------------------------------------------
+    def _find(self, component_id):
+        for i, c in enumerate(self.components):
+            if c["id"] == component_id:
+                return i
+        return None
+
+    def _lowest_battery(self):
+        best, rank = None, -1
+        for i, c in enumerate(self.components):
+            if c.get("battery") is None:
+                continue
+            r = c["battery"][2] if 1 <= c["battery"][2] <= 5 else 0
+            if r > rank:
+                best, rank = i, r
+        return best
+
+    def _p78(self, i):
+        c = self.components[i]
+        return encode_common_78(len(self.components), c["id"], c["hw"],
+                                c["mfr"], c["model"])
+
+    def _p79(self, i):
+        c = self.components[i]
+        return encode_common_79(len(self.components), c["id"], c["sw"],
+                                c.get("serial", 0xFFFFFFFF),
+                                c.get("sw_supp", 0xFF))
+
+    def _p82(self, i):
+        c = self.components[i]
+        frac, coarse, status, *rest = c["battery"]
+        n = sum(1 for x in self.components if x.get("battery") is not None)
+        return encode_common_82(frac, coarse, status,
+                                operating_time=rest[0] if rest else 0,
+                                battery_id=n | (c["id"] << 4))
+
+    def _page(self, page, desc1=0):
+        if page == PAGE_SHF_STATUS:
+            return encode_shf_status(**self.status)
+        if page == PAGE_SHF_EVENTS:
+            return encode_shf_events(self.event_count, self.events)
+        if page == PAGE_SHF_FUNCTIONS:
+            return encode_shf_functions(self.flags)
+        if page == PAGE_SHF_TRIM:
+            return encode_shf_trim(**self.trim)
+        if page == PAGE_SHF_API:
+            return encode_shf_api(0, self.api_level)
+        if page in (PAGE_COMMON_MULTI_MANUFACTURER, PAGE_COMMON_MULTI_PRODUCT):
+            i = self.comp_rr if desc1 == 0xFF else self._find(desc1)
+            if i is None:
+                return None
+            return self._p78(i) if page == PAGE_COMMON_MULTI_MANUFACTURER \
+                else self._p79(i)
+        if page == PAGE_COMMON_BATTERY:
+            i = self._lowest_battery() if desc1 == 0xFF else self._find(desc1)
+            if i is None or self.components[i].get("battery") is None:
+                return None
+            return self._p82(i)
+        return None
+
+    def _serves(self, page, desc1) -> bool:
+        if page == PAGE_SHF_STATUS:
+            return True
+        if page == PAGE_SHF_EVENTS:
+            return self.events_on
+        if page == PAGE_SHF_FUNCTIONS:
+            return self.functions_on
+        if page == PAGE_SHF_TRIM:
+            return self.trim_on
+        if page == PAGE_SHF_API:
+            return self.api_level >= 1 and desc1 == 0
+        if page in (PAGE_COMMON_MULTI_MANUFACTURER, PAGE_COMMON_MULTI_PRODUCT):
+            return desc1 == 0xFF or self._find(desc1) is not None
+        if page == PAGE_COMMON_BATTERY:
+            return self._page(page, desc1) is not None
+        return False
+
+    def rx(self, payload: bytes) -> bool:
+        """A page from the display. True when acted on."""
+        if payload[0] == PAGE_SHF_API:
+            if payload[1] != 1:
+                return False
+            self.follower_api = int.from_bytes(payload[2:6], "little")
+            return True
+        if payload[0] != PAGE_COMMON_REQUEST or payload[7] != 0x01:
+            return False
+        count = payload[5] & 0x7F      # bit 7 ignored: replies are broadcast
+        if count == 0 or not self._serves(payload[6], payload[3]):
+            return False
+        self.req = [payload[6], payload[3], count]
+        return True
+
+    def _data(self) -> bytes:
+        n = self.data_slots
+        self.data_slots += 1
+        for attr, page in (("status_left", PAGE_SHF_STATUS),
+                           ("events_left", PAGE_SHF_EVENTS),
+                           ("functions_left", PAGE_SHF_FUNCTIONS),
+                           ("trim_left", PAGE_SHF_TRIM)):
+            if getattr(self, attr):
+                setattr(self, attr, getattr(self, attr) - 1)
+                return self._page(page)
+        if self.api_level >= 1:
+            if n % SHF_API_EVERY == SHF_API_EVERY // 2:
+                return self._page(PAGE_SHF_API)
+            if self.events_on and n % SHF_EVENTS_EVERY == SHF_EVENTS_EVERY - 1:
+                return self._page(PAGE_SHF_EVENTS)
+        return self._page(PAGE_SHF_STATUS)
+
+    def next(self) -> bytes:
+        m = self.m
+        self.m = (m + 1) % SHF_CYCLE
+        if m == SHF_CYCLE - 2:
+            return self._p78(self.comp_rr)
+        if m == SHF_CYCLE - 1:
+            out = self._p79(self.comp_rr)
+            self.comp_rr = (self.comp_rr + 1) % len(self.components)
+            return out
+        if self.req and self.req[2]:
+            out = self._page(self.req[0], self.req[1])
+            if out is not None:
+                self.req[2] -= 1
+                return out
+            self.req = None
+        if self._lowest_battery() is not None:
+            self.data_since_82 += 1
+            if self.data_since_82 >= SHF_BATTERY_EVERY:
+                self.data_since_82 = 0
+                return self._p82(self._lowest_battery())
+        return self._data()
+
+
+# ---------------------------------------------------------------------------
 # Fitness Equipment Control (FE-C), device type 0x11
 # ---------------------------------------------------------------------------
 #
@@ -5590,6 +6028,7 @@ _TYPE_DECODERS = {
     CTRL_DEVICE_TYPE: _CTRL_DECODERS,
     RDR_DEVICE_TYPE: _RDR_DECODERS,
     LGT_DEVICE_TYPE: _LGT_DECODERS,
+    SHF_DEVICE_TYPE: _SHF_DECODERS,
 }
 
 
@@ -5877,6 +6316,12 @@ PROFILES = {
         "period": LGT_PERIOD,
         "pages": (PAGE_LGT_STATE,),
         "label": "bike light (broadcast channel), device type 0x23",
+    },
+    "shifting": {
+        "device_type": SHF_DEVICE_TYPE,
+        "period": SHF_PERIOD,
+        "pages": (PAGE_SHF_STATUS, PAGE_SHF_EVENTS),
+        "label": "shifting, device type 0x22",
     },
     "sdm": {
         "device_type": SDM_DEVICE_TYPE,

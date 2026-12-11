@@ -186,3 +186,84 @@ int radiant_profile_common_decode_88(const uint8_t *body, uint8_t *location)
 	*location = body[7];
 	return 0;
 }
+
+/* ── Pages 78 and 79, multi-component manufacturer and product ─────────── */
+
+static int multi_byte(uint8_t count, uint8_t component, uint8_t *out)
+{
+	if (count > 0x0Fu || component > 0x0Fu) {
+		return -EINVAL;
+	}
+	*out = (count == 0u) ? RADIANT_PROFILE_COMMON_INVALID_U8
+			     : (uint8_t)(count | (uint8_t)(component << 4));
+	return 0;
+}
+
+int radiant_profile_common_78(const struct radiant_profile_common_id *id,
+			      uint8_t count, uint8_t component, uint8_t *body)
+{
+	uint8_t comp;
+
+	if (id == NULL || body == NULL || multi_byte(count, component, &comp) != 0) {
+		return -EINVAL;
+	}
+
+	body[0] = RADIANT_PROFILE_COMMON_PAGE_78;
+	body[1] = RADIANT_PROFILE_COMMON_INVALID_U8; /* reserved */
+	body[2] = comp;
+	body[3] = id->hw_revision;
+	body[4] = (uint8_t)(id->manufacturer_id & 0xFFu);
+	body[5] = (uint8_t)((id->manufacturer_id >> 8) & 0xFFu);
+	body[6] = (uint8_t)(id->model_number & 0xFFu);
+	body[7] = (uint8_t)((id->model_number >> 8) & 0xFFu);
+	return 0;
+}
+
+int radiant_profile_common_79(const struct radiant_profile_common_id *id,
+			      uint8_t count, uint8_t component, uint8_t *body)
+{
+	uint8_t comp;
+
+	if (id == NULL || body == NULL || multi_byte(count, component, &comp) != 0) {
+		return -EINVAL;
+	}
+
+	body[0] = RADIANT_PROFILE_COMMON_PAGE_79;
+	body[1] = comp;
+	body[2] = id->sw_revision_supplemental;
+	body[3] = id->sw_revision_main;
+	body[4] = (uint8_t)(id->serial_number & 0xFFu);
+	body[5] = (uint8_t)((id->serial_number >> 8) & 0xFFu);
+	body[6] = (uint8_t)((id->serial_number >> 16) & 0xFFu);
+	body[7] = (uint8_t)((id->serial_number >> 24) & 0xFFu);
+	return 0;
+}
+
+int radiant_profile_common_decode_78(const uint8_t *body,
+				     struct radiant_profile_common_multi *out)
+{
+	if (body == NULL || out == NULL || body[0] != RADIANT_PROFILE_COMMON_PAGE_78) {
+		return -EINVAL;
+	}
+	out->count = (uint8_t)(body[2] & 0x0Fu);
+	out->component = (uint8_t)(body[2] >> 4);
+	out->id.hw_revision = body[3];
+	out->id.manufacturer_id = (uint16_t)(body[4] | ((uint16_t)body[5] << 8));
+	out->id.model_number = (uint16_t)(body[6] | ((uint16_t)body[7] << 8));
+	return 0;
+}
+
+int radiant_profile_common_decode_79(const uint8_t *body,
+				     struct radiant_profile_common_multi *out)
+{
+	if (body == NULL || out == NULL || body[0] != RADIANT_PROFILE_COMMON_PAGE_79) {
+		return -EINVAL;
+	}
+	out->count = (uint8_t)(body[1] & 0x0Fu);
+	out->component = (uint8_t)(body[1] >> 4);
+	out->id.sw_revision_supplemental = body[2];
+	out->id.sw_revision_main = body[3];
+	out->id.serial_number = (uint32_t)body[4] | ((uint32_t)body[5] << 8) |
+				((uint32_t)body[6] << 16) | ((uint32_t)body[7] << 24);
+	return 0;
+}

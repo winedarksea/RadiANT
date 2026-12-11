@@ -221,6 +221,45 @@ int radiant_profile_common_encode_70(uint8_t page, uint8_t response, uint8_t *bo
 int radiant_profile_common_88(uint8_t location, uint8_t *body);
 int radiant_profile_common_decode_88(const uint8_t *body, uint8_t *location);
 
+/* ---------------------------------------------------------------------------
+ * Pages 78 and 79, Multi-component System Manufacturer's and Product
+ * Information. Page 80/81's fields plus a component byte: number of
+ * components in bits 3..0, this component's identifier in bits 7..4, both 15
+ * (byte 0xFF) when unused. Page 78 carries it in byte [2] (byte [1] reserved
+ * 0xFF); page 79 in byte [1]. Layout from ANT+ Device Profile - Shifting Rev 2
+ * sections 8.11 and 8.12, the only local document that prints them; the
+ * component identifier table is the profile's (Shifting: Table 21).
+ *
+ * Same convention as page 82's battery byte: count 0 means "not used" and
+ * goes out as 0xFF whatever `component` says.
+ * ---------------------------------------------------------------------------
+ */
+#define RADIANT_PROFILE_COMMON_PAGE_78 0x4Eu
+#define RADIANT_PROFILE_COMMON_PAGE_79 0x4Fu
+
+/* The 15/15 "both fields unused" value of the component byte. */
+#define RADIANT_PROFILE_COMMON_COMPONENT_UNUSED 0x0Fu
+
+struct radiant_profile_common_multi {
+	uint8_t count;     /* 0..15; 15 with component 15 = unused */
+	uint8_t component; /* 0..15 */
+	struct radiant_profile_common_id id; /* 78: hw/mfr/model; 79: sw/serial */
+};
+
+/* 0, or -EINVAL for a null argument or a count or component above 15. */
+int radiant_profile_common_78(const struct radiant_profile_common_id *id,
+			      uint8_t count, uint8_t component, uint8_t *body);
+int radiant_profile_common_79(const struct radiant_profile_common_id *id,
+			      uint8_t count, uint8_t component, uint8_t *body);
+
+/* Fill the fields the page carries and leave the others untouched. -EINVAL
+ * for a null argument or the wrong page number. Reserved byte [1] of page 78
+ * is not checked. */
+int radiant_profile_common_decode_78(const uint8_t *body,
+				     struct radiant_profile_common_multi *out);
+int radiant_profile_common_decode_79(const uint8_t *body,
+				     struct radiant_profile_common_multi *out);
+
 #ifdef __cplusplus
 }
 #endif

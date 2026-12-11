@@ -716,4 +716,62 @@ ZTEST(radiant_profile_rd_session, test_pod_asks_again_after_losing_leadership)
 	zassert_equal(requests, RADIANT_PROFILE_RD_LEADER_REQ_TRIES);
 }
 
+/* ── The passive hunt ─────────────────────────────────────────────────── */
+
+ZTEST(radiant_profile_rd_session, test_hunt_steps_then_pauses)
+{
+	struct radiant_profile_rd_hunt h;
+	static const uint8_t order[4] = {3u, 39u, 61u, 75u};
+	uint32_t t = 0u;
+
+	radiant_profile_rd_hunt_init(&h);
+	for (int i = 0; i < 4; i++) {
+		zassert_equal(radiant_profile_rd_hunt_tick(&h, t), order[i]);
+		zassert_equal(radiant_profile_rd_hunt_tick(&h, t + RADIANT_PROFILE_RD_HUNT_DWELL_MS - 1u),
+			      order[i]);
+		t += RADIANT_PROFILE_RD_HUNT_DWELL_MS;
+	}
+	/* All four unheard: closed for the pause, then a new sweep. */
+	zassert_equal(radiant_profile_rd_hunt_tick(&h, t), 0u);
+	zassert_equal(radiant_profile_rd_hunt_tick(&h, t + RADIANT_PROFILE_RD_HUNT_PAUSE_MS - 1u), 0u);
+	zassert_equal(radiant_profile_rd_hunt_tick(&h, t + RADIANT_PROFILE_RD_HUNT_PAUSE_MS), 3u);
+}
+
+ZTEST(radiant_profile_rd_session, test_hunt_stays_while_heard)
+{
+	struct radiant_profile_rd_hunt h;
+	uint32_t t;
+
+	radiant_profile_rd_hunt_init(&h);
+	zassert_equal(radiant_profile_rd_hunt_tick(&h, 0u), 3u);
+	zassert_equal(radiant_profile_rd_hunt_tick(&h, 2500u), 39u);
+	for (t = 3000u; t < 60000u; t += 500u) {
+		radiant_profile_rd_hunt_on_heard(&h, t);
+		zassert_equal(radiant_profile_rd_hunt_tick(&h, t), 39u);
+	}
+	/* Silent from the last heard: stays until LOST_MS, then moves on. */
+	t -= 500u;
+	zassert_equal(radiant_profile_rd_hunt_tick(&h, t + RADIANT_PROFILE_RD_HUNT_LOST_MS - 1u),
+		      39u);
+	zassert_equal(radiant_profile_rd_hunt_tick(&h, t + RADIANT_PROFILE_RD_HUNT_LOST_MS), 61u);
+}
+
+ZTEST(radiant_profile_rd_session, test_hunt_byte1_wins_and_not_rd_closes)
+{
+	struct radiant_profile_rd_hunt h;
+
+	radiant_profile_rd_hunt_init(&h);
+	(void)radiant_profile_rd_hunt_tick(&h, 0u);
+	radiant_profile_rd_hunt_on_byte1(&h, RADIANT_PROFILE_RD_RF_ENUM_2461);
+	zassert_equal(radiant_profile_rd_hunt_tick(&h, 100u), 61u);
+	zassert_equal(radiant_profile_rd_hunt_tick(&h, 100000u), 61u); /* even unheard */
+	/* Byte [1] back to 0: hunting again. */
+	radiant_profile_rd_hunt_on_byte1(&h, 0u);
+	zassert_equal(radiant_profile_rd_hunt_tick(&h, 200000u), 39u); /* index resumes */
+	/* 0xFF: not an RD strap, never listen. */
+	radiant_profile_rd_hunt_on_byte1(&h, 0xFFu);
+	zassert_equal(radiant_profile_rd_hunt_tick(&h, 200100u), 0u);
+	zassert_equal(radiant_profile_rd_hunt_tick(&h, 900000u), 0u);
+}
+
 ZTEST_SUITE(radiant_profile_rd_session, NULL, NULL, NULL, NULL, NULL);
