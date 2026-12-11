@@ -1327,6 +1327,206 @@ class TestDispatch(unittest.TestCase):
         self.assertEqual(ap.PROFILES["fec-bike"]["pages"], (0x10, 0x19))
 
 
+class TestShiftingPages(unittest.TestCase):
+    """Mirrors radiant/tests/src/test_profile_shift.c byte for byte."""
+
+    def test_status_bit_placement(self):
+        raw = ap.encode_shf_status(7, 10, 2, 12, 3, trim_seq=3,
+                                   invalid_in_rear=1, invalid_out_rear=2,
+                                   invalid_in_front=3, invalid_out_front=4,
+                                   fail_rear=5, fail_front=6)
+        self.assertEqual(raw, bytes([0x01, 0x07, 0xF3, 0x4A, 0x6C, 0x21,
+                                     0x43, 0x65]))
+        got = ap.decode(raw, ap.SHF_DEVICE_TYPE)
+        self.assertEqual(got["gear_rear"], 10)
+        self.assertEqual(got["total_front"], 3)
+        self.assertEqual(got["fail_front"], 6)
+        self.assertEqual(ap.encode_shf_status(**{k: v for k, v in got.items()
+                                                 if k != "page"}), raw)
+
+    def test_gear_rule(self):
+        with self.assertRaises(ValueError):
+            ap.encode_shf_status(0, 12, 7, 12, 0)
+        ap.encode_shf_status(0, 31, 7, 12, 0)
+        ap.encode_shf_status(0, 20, 7, 0, 0)
+        with self.assertRaises(ValueError):
+            ap.encode_shf_status(0, 0, 7, 0, 0, invalid_in_rear=16)
+
+    def test_reserved_nibble_not_interpreted(self):
+        got = ap.decode_shf_status(bytes([1, 0, 0x0F, 0, 0, 0, 0, 0]))
+        self.assertEqual(got["trim_seq"], 0x0F)
+
+    def test_events(self):
+        raw = ap.encode_shf_events(9, [(3, 15), (1, 2), (2, 8)])
+        self.assertEqual(raw, bytes([0x02, 0x09, 0x3F, 0x12, 0x28, 0, 0, 0]))
+        got = ap.decode(raw, ap.SHF_DEVICE_TYPE)
+        self.assertEqual(got["events"][0], {"type": 3, "id": 15, "valid": True})
+        for bad in ((0, 9), (3, 1)):
+            with self.assertRaises(ValueError):
+                ap.encode_shf_events(0, [bad])
+        self.assertFalse(ap.shf_event_valid(0, 15))
+        self.assertTrue(ap.shf_event_valid(3, 0))
+        got = ap.decode_shf_events(bytes([2, 0, 0xFF, 0, 0, 0, 0, 0]))
+        self.assertEqual((got["events"][0]["type"], got["events"][0]["id"]),
+                         (3, 15))
+
+    def test_functions(self):
+        flags = [ap.SHF_FS_SINGLE, ap.SHF_FS_MASK, ap.SHF_FS_DOUBLE,
+                 ap.SHF_FS_LONG, 0, 0, 0, ap.SHF_FS_MASK]
+        raw = ap.encode_shf_functions(flags)
+        self.assertEqual(raw, bytes([0x03, 0xE2, 0x84, 0x00, 0xE0, 0, 0, 0]))
+        noisy = bytearray(raw)
+        noisy[1] |= 0x11
+        self.assertEqual(ap.decode_shf_functions(bytes(noisy))["flags"], flags)
+        with self.assertRaises(ValueError):
+            ap.encode_shf_functions([1])
+
+    def test_trim(self):
+        raw = ap.encode_shf_trim(5, 30, 10, 15, 10)
+        self.assertEqual(raw, bytes([0x04, 0x05, 0x1E, 0x0A, 0x0F, 0x0A, 0, 0]))
+        self.assertEqual(ap.decode_shf_trim(raw)["trim_rear"], 15)
+        with self.assertRaises(ValueError):
+            ap.encode_shf_trim(5, 30, 10, 15, 11)
+
+    def test_api(self):
+        raw = ap.encode_shf_api(0, 1)
+        self.assertEqual(raw, bytes([5, 0, 1, 0, 0, 0, 0xFF, 0xFF]))
+        self.assertEqual(ap.decode_shf_api(raw)["level"], 1)
+        with self.assertRaises(ValueError):
+            ap.encode_shf_api(2, 1)
+
+    def test_common_78_79(self):
+        raw = ap.encode_common_78(3, 2, 2, 255, 200)
+        self.assertEqual(raw, bytes([0x4E, 0xFF, 0x23, 0x02, 0xFF, 0x00,
+                                     0xC8, 0x00]))
+        self.assertEqual(ap.decode(raw, ap.SHF_DEVICE_TYPE)["component"], 2)
+        raw = ap.encode_common_79(3, 2, 20, 0x22222222)
+        self.assertEqual(raw, bytes([0x4F, 0x23, 0xFF, 0x14, 0x22, 0x22,
+                                     0x22, 0x22]))
+        self.assertEqual(ap.encode_common_78(0, 9, 2, 255, 200)[2], 0xFF)
+        with self.assertRaises(ValueError):
+            ap.encode_common_79(16, 0, 1)
+
+    def test_profile_entry(self):
+        self.assertEqual(ap.PROFILES["shifting"]["device_type"], 0x22)
+        self.assertEqual(ap.PROFILES["shifting"]["period"], 8192)
+
+
+def _shf_components():
+    return [
+        {"id": 0, "hw": 1, "mfr": 255, "model": 100, "sw": 10,
+         "serial": 0x11111111, "battery": None},
+        {"id": 2, "hw": 2, "mfr": 255, "model": 200, "sw": 20,
+         "serial": 0x22222222, "battery": (0, 7, 2)},
+        {"id": 4, "hw": 3, "mfr": 255, "model": 300, "sw": 30,
+         "serial": 0x33333333, "battery": (0, 2, 4)},
+    ]
+
+
+class TestShiftingLeader(unittest.TestCase):
+    """The leader's cadence and request rules; same numbers as the C suite."""
+
+    def run_pages(self, leader, n):
+        counts = {}
+        for _ in range(n):
+            p = leader.next()[0]
+            counts[p] = counts.get(p, 0) + 1
+        return counts
+
+    def test_level0_only_level0_pages(self):
+        lead = ap.ShiftingLeader(_shf_components(), api_level=0, events=False,
+                                 functions=False, trim=False)
+        c = self.run_pages(lead, 1210)
+        self.assertFalse(any(c.get(p) for p in (2, 3, 4, 5)))
+        self.assertEqual(c[0x4E], 10)
+        self.assertEqual(c[0x4F], 10)
+        self.assertEqual(lead.next()[2] & 0x0F, 0x0F)
+        self.assertFalse(lead.rx(bytes([0x46, 0xFF, 0xFF, 0, 0xFF, 2, 5, 1])))
+        with self.assertRaises(ValueError):
+            ap.ShiftingLeader(_shf_components(), api_level=0)
+
+    def test_level1_cadence(self):
+        c = self.run_pages(ap.ShiftingLeader(_shf_components()), 960)
+        self.assertAlmostEqual(c[2], 240, delta=6)
+        self.assertAlmostEqual(c[5], 16, delta=1)
+        self.assertAlmostEqual(c[0x52], 4, delta=1)
+        self.assertNotIn(3, c)
+        self.assertNotIn(0x50, c)
+
+    def test_gear_range_and_counts(self):
+        lead = ap.ShiftingLeader(_shf_components())
+        for g in range(12):
+            self.assertTrue(lead.set_status(gear_rear=g, total_rear=12,
+                                            total_front=2))
+            self.assertEqual(lead.next()[3] & 0x1F, g)
+        self.assertTrue(lead.set_status(invalid_out_rear=1))
+        raw = lead.next()
+        self.assertEqual(raw[1], 13)
+        self.assertFalse(lead.set_status(invalid_out_rear=1))
+        with self.assertRaises(ValueError):
+            lead.set_status(gear_rear=12)
+
+    def test_functions_emit_config_event_then_page3(self):
+        lead = ap.ShiftingLeader(_shf_components())
+        self.assertTrue(lead.set_functions([ap.SHF_FS_MASK] * 8))
+        self.assertFalse(lead.set_functions([ap.SHF_FS_MASK] * 8))
+        first = ap.decode_shf_events(lead.next())
+        self.assertEqual(first["events"][0]["id"], 15)
+        pages = [lead.next()[0] for _ in range(8)]
+        self.assertEqual(pages.count(3), 4)
+
+    def test_trim_in_step_without_event_count(self):
+        lead = ap.ShiftingLeader(_shf_components())
+        count0 = lead.next()[1]
+        for i in range(1, 7):
+            self.assertTrue(lead.set_trim(4, 2, min(i, 4), max(0, i - 4)))
+            self.assertEqual(ap.decode_shf_trim(lead.next())["trim_seq"], i)
+        raw = lead.next()
+        while raw[0] != 1:
+            raw = lead.next()
+        self.assertEqual(raw[2] & 0x0F, 6)
+        self.assertEqual(raw[1], count0)
+
+    def test_multi_component_and_lowest_battery(self):
+        lead = ap.ShiftingLeader(_shf_components())
+        seen78, seen79, n82 = set(), set(), 0
+        for _ in range(2400):
+            raw = lead.next()
+            if raw[0] == 0x4E:
+                seen78.add(raw[2] >> 4)
+            elif raw[0] == 0x4F:
+                seen79.add(raw[1] >> 4)
+            elif raw[0] == 0x52:
+                n82 += 1
+                self.assertEqual(raw[2], 0x42)
+        self.assertEqual(seen78, {0, 2, 4})
+        self.assertEqual(seen79, {0, 2, 4})
+        self.assertGreaterEqual(n82, 9)
+
+    def test_request_rules(self):
+        lead = ap.ShiftingLeader(_shf_components())
+        req = lambda d1, cnt, page, cmd=1: bytes(  # noqa: E731
+            [0x46, 0xFF, 0xFF, d1, 0xFF, cnt, page, cmd])
+        self.assertTrue(lead.rx(req(2, 3, 0x52)))
+        self.assertEqual([lead.next()[2] for _ in range(3)], [0x22] * 3)
+        self.assertFalse(lead.rx(req(0xFF, 2, 5)))
+        self.assertTrue(lead.rx(req(0, 2, 5)))
+        self.assertEqual(lead.next()[0], 5)
+        self.assertTrue(lead.rx(req(0xFF, 0x82, 1)))
+        self.assertEqual(lead.req[2], 2)
+        self.assertFalse(lead.rx(req(0xFF, 0x80, 1)))
+        self.assertFalse(lead.rx(req(0xFF, 1, 1, cmd=2)))
+        self.assertFalse(lead.rx(req(0xFF, 1, 0x3F)))
+        self.assertFalse(lead.rx(req(0, 1, 0x52)))
+        self.assertFalse(lead.rx(req(9, 1, 0x4F)))
+
+    def test_follower_api_level(self):
+        lead = ap.ShiftingLeader(_shf_components())
+        self.assertFalse(lead.rx(bytes([5, 0, 1, 0, 0, 0, 0xFF, 0xFF])))
+        self.assertTrue(lead.rx(bytes([5, 1, 1, 0, 0, 0, 0xFF, 0xFF])))
+        self.assertEqual(lead.follower_api, 1)
+
+
 class TestRadarPages(unittest.TestCase):
     """Bike Radar 0x28. Vectors mirror radiant/tests/src/test_profile_radar.c."""
 
