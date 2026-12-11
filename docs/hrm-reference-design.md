@@ -65,6 +65,7 @@ through the manifest.
 | `ble.conf;ble_suppress.conf` | …but ANT+ stops for the duration of a BLE connection |
 | `sensor_example.conf` | the seam's second implementation instead of the simulator |
 | `sensor_custom.conf` | no implementation of the seam at all — the integrator's starting point |
+| `rd.conf` (alone or after `ble.conf`) | an HR-RD strap: ANT+ Running Dynamics on a second channel when a display asks for it (§7a) |
 | `lowpower.conf` (alone or after `ble.conf`) | the battery preset (`CONFIG_HRM_BATTERY`): no log, console or UART driver; off-body standby after 15 s without skin contact; the node tick at 500 ms instead of 100 ms; the HFXO released between slots where the board allows. Build it with `boards/sense_wake_<board>.overlay`. See [`battery-builds.md`](battery-builds.md) |
 
 ### The one flag people get wrong
@@ -562,6 +563,58 @@ looking like a radio fault.
 
 The cost of the long interval is discovery latency, and that cost is the ≥ 90 s
 floor above. It is a real trade, made deliberately, in one direction.
+
+---
+
+## 7a. Running dynamics: the HR-RD strap (`rd.conf`)
+
+`CONFIG_HRM_RUNNING_DYNAMICS` makes the node an HR-RD strap, the shape of a
+Garmin HRM-Pro: running dynamics (ANT+ device type `0x1E`) on a second channel
+beside heart rate. The profile is D00001679 Rev 1.1 (deprecated by the ANT
+team, still what watches speak); `docs/device-profiles.md` §3.13 has the pages
+and the session rules.
+
+**What happens on the air.**
+
+1. Heart-rate page 4 byte `[1]` reads `0` instead of `0xFF`: "RD capable, RD
+   channel closed".
+2. A display sends page `0x4A` on the heart-rate channel naming a frequency
+   (2403, 2439, 2461 or 2475 MHz). The first valid one makes that display the
+   session leader; any later one is ignored until the session ends.
+3. The node opens an RD master there: same device number, transmission type 1,
+   period 8070. Byte `[1]` now names the frequency (1-4). A page 70 for `0x4A`
+   on the heart-rate channel answers who leads.
+4. The leader pings with page `0x10` (its speed). No first ping within 30 s,
+   or a 10 s gap later, closes the channel and releases the leader; so does
+   page `0x4B`, off-body standby, and BLE suppression closing the heart-rate
+   channel.
+
+**The source seam** is `src/rd_sensor.h`, and it is **pull**, the opposite of
+the heart-rate seam, because these are filtered per-stride figures rather than
+edges whose instant matters: the node tick asks `read(now_ms)` for cadence,
+ground contact time, vertical oscillation, stance, balance, step length,
+vertical ratio and the walking flag, in physical units. `src/rd_sensor_sim.c`
+is the reference (an easy run, `CONFIG_HRM_RD_SENSOR_SIMULATED`);
+`CONFIG_HRM_RD_SENSOR_CUSTOM` compiles none, and your code defines
+`rd_sensor_get()`. A source without a speed estimate leaves step length and
+vertical ratio 0: the node derives them from the leader's page `0x10` speed
+(`src/hrm_rd_metrics.c`, tested on native_sim by `tests/rd_metrics`), and uses
+a nominal metre without one. The step count integrates cadence (two steps a
+stride), restarting after standby rather than counting the gap.
+
+**Contexts.** The two-context rule of §3 holds: the radiant event thread only
+queues a display's pages into a four-entry inbox (`src/hrm_rd.c`) and encodes
+the next RD page under `k_sched_lock()`; the node tick owns the session, both
+profiles' RD state and the channel. The RD channel is always reopened from a
+fresh assign, for the stale-buffer reason `ant_reopen()` gives.
+
+**Cost** on the nRF52840: 3.8 KB of flash and 384 B of RAM, and one more ANT
+channel for the MPSL gate to arbitrate (no extra timeslot session).
+
+**Bench.** `tools/rd_display.py --hrrd --device <n>` is an active HR-RD
+display on a transparent dongle; `--passive` only listens. A Garmin watch
+paired to the node is the other check: it should show running dynamics in a
+run activity.
 
 ---
 
