@@ -2583,11 +2583,13 @@ is the change that matters more than the depth column did.
 | `0x1E` | Running Dynamics | Implemented, §3.13 | — |
 | `0x29` | Tracker (Asset Tracker) | Implemented, §3.15 | — |
 | `0x1F` | Muscle Oxygen | Not implemented |  |
-| `0x22` | Shifting | Not implemented | open-source only |
-| `0x23` | Bike Lights | Not implemented | primary spec (publicly mirrored PDF) |
+| `0x22` | Shifting | Not implemented | primary spec (Shifting Rev 2, May 2024, API level 1) |
+| `0x23` | Bike Lights | Not implemented | primary spec (D00001621 Rev 2.0, deprecated) |
+| `0x24` | Bike Lights, shared channel (main light to secondary lights) | Not implemented | primary spec (D00001621 Rev 2.0, deprecated): a shared master/slave channel opened between lights, not by a display |
 | `0x28` | Bike Radar | Implemented (codecs, master, adapter), §3.18 | primary spec + on-air verified (three Garmin units) |
 | `0x30` | Tire Pressure Monitor | Not implemented | open-source only |
-| `0x73` | Dropper Seatpost | Not implemented | open-source, name matches the official list exactly |
+| `0x73` | Dropper Seatpost | Not implemented | primary spec (D00001638 Rev 1.0, deprecated) |
+| `0x74` | Suspension | Not implemented | primary spec (D000001612 Rev 2.0, deprecated) |
 | `0x78` | Heart Rate | Implemented, §3.2 | — |
 | `0x79`/`0x7A`/`0x7B` | Bike Speed and Cadence family | Implemented (decode + calculator, C and Python; C master `radiant_profile_bsc_tx`), §3.3; bridge adapter, no dongle search rows | — |
 | `0x7C` | Stride-Based Speed and Distance | Implemented (encode)|
@@ -2595,7 +2597,7 @@ is the change that matters more than the depth column did.
 | unverified | Multi-Sport Speed and Distance | Real profile, confirmed via the official list; **device type number could not be verified from any source worth trusting** — a single low-quality search result claimed `15` and is explicitly not transcribed here | unverified |
 | unverified | Racquet | Real profile, device type not found | unverified |
 | unverified | Extended Display (marketed as "Varia Vision") | Real profile, device type not found | unverified |
-| unverified | Suspension | Real profile, device type not found | unverified |
+| `0x10` on the Garmin Developer network | Ranging | Not pursued. A Garmin profile, not ANT+: Garmin Developer network key, RF 66 (2466 MHz). Its `0x10` does not collide with Controls `0x10`, which lives on the ANT+ network | primary spec (D0001697 Ranging 1.0, deprecated) |
 | n/a | Sync | Governs ANT-FS file-transfer session behaviour rather than broadcasting sensor data; not a device-type profile in the sense every other row is | — |
 
 **Reading the confidence column.** "Primary spec" and "vendor code" mean a
