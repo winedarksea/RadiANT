@@ -10974,3 +10974,340 @@ ZTEST(api, test_a_refused_arm_keeps_the_thread_on_the_tick_until_it_arms)
 	(void)run_one_master_slot();
 	end_of_test();
 }
+
+/*
+ * Shared channels, MP Rev 5.1 sec 5.6 / sec 8.2 (bike lights 0x24 run one). A
+ * shared slave (0x20) takes its address from the first one or two bytes of its
+ * host's writes; the transmission type's bits 1:0 give the width (10: one
+ * byte, otherwise two). It releases a master frame only when the address is
+ * its own or 0, and answers in the reverse window only when it is its own.
+ * A frame for another slave still syncs the channel.
+ */
+#define SHARED_TT_1B 0x06u /* bits 1:0 = 10, as the bike lights 0x24 channel */
+#define SHARED_TT_2B 0x07u /* bits 1:0 = 11 */
+
+static void open_and_acquire_shared_slave(uint8_t trans_type, uint16_t *out_dev)
+{
+	const struct fake_radio_arm *w;
+	uint8_t                      frame[FAKE_RADIO_AIR_FRAME_MAX];
+	uint8_t                      len;
+	uint16_t                     number;
+
+	open_wildcard_slave_of_type((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SHARED_SLAVE);
+	w = armed_search_window();
+	number = (uint16_t)(0x0500u | (w->filters[0].wild_last
+					       ? 0u : w->filters[0].addr[2]));
+	/* peer_payload starts C0 00: another slave's address at either width,
+	 * so the acquiring frame is not released (checked by the callers that
+	 * care). */
+	len = fake_radio_build_ant_frame(frame, number, 0x0Bu, trans_type,
+					 peer_payload);
+	zassert_equal(RADIANT_RADIO_OK_RC,
+		      fake_radio_air_frame(w->t_open + 1000u, frame, len));
+	fake_radio_advance_past_close(w->t_close);
+	drain();
+	zassert_equal(RADIANT_CH_STATE_TRACKING, radiant_channel_state_get(CH),
+		      "setup: the shared slave did not acquire");
+	*out_dev = number;
+	run_housekeeping();
+}
+
+/* One clean master frame in the current tracked window with this payload. */
+static radiant_time_t air_shared(uint16_t dev, uint8_t ctrl, uint8_t trans_type,
+				 const uint8_t payload[8])
+{
+	const struct fake_radio_arm *w;
+	uint8_t                      frame[FAKE_RADIO_AIR_FRAME_MAX];
+	uint8_t                      len;
+	radiant_time_t               t;
+	radiant_time_t               until;
+
+	if (fake_radio_is_idle()) {
+		run_housekeeping();
+	}
+	w = last_arm_of(FAKE_RADIO_ARM_RX);
+	zassert_not_null(w, "setup: no tracked window armed");
+	zassert_false(w->terminated, "setup: the tracked window had already ended");
+
+	len = fake_radio_build_ant_frame(frame, dev, 0x0Bu, trans_type, payload);
+	frame[6] = ctrl;
+	t = w->t_open + ((w->t_close - w->t_open) / 4u);
+	zassert_equal(RADIANT_RADIO_OK_RC, fake_radio_air_frame(t, frame, len));
+
+	until = t + RADIANT_TRANSFER_SLOT_REPLY_US + 1000u;
+	if (until < w->t_close + 1000u) {
+		until = w->t_close + 1000u;
+	}
+	fake_radio_advance_to(until);
+	drain();
+	return t;
+}
+
+static void shared_host_write(uint8_t a0, uint8_t a1)
+{
+	uint8_t buf[8] = { a0, a1, 0x11u, 0x22u, 0x33u, 0x44u, 0x55u, 0x66u };
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_broadcast_message_tx(CH, 8u, buf));
+	drain();
+}
+
+static void shared_clear_log(void)
+{
+	memset(msglog, 0, sizeof(msglog));
+	n_msg = 0u;
+}
+
+/* Two-byte address: another slave's frame is synced on but neither released
+ * nor answered; address 0 is released and not answered; its own address is
+ * released and answered with the pending write. Ordered so the write stays
+ * pending until the control. */
+ZTEST(api, test_shared_slave_two_byte_address_filter_and_reply_gate)
+{
+	const struct radiant_api_stats *s = radiant_api_stats_get();
+	static const uint8_t other[8] = { 0x02u, 0x02u, 1, 2, 3, 4, 5, 6 };
+	static const uint8_t low_same[8] = { 0x02u, 0x00u, 1, 2, 3, 4, 5, 6 };
+	static const uint8_t all[8] = { 0x00u, 0x00u, 1, 2, 3, 4, 5, 6 };
+	static const uint8_t mine[8] = { 0x02u, 0x01u, 1, 2, 3, 4, 5, 6 };
+	uint16_t       dev;
+	uint32_t       sent;
+	uint32_t       others;
+	radiant_time_t t;
+
+	api_long_match();
+	open_and_acquire_shared_slave(SHARED_TT_2B, &dev);
+	shared_host_write(0x02u, 0x01u); /* address 0x0102 */
+	shared_clear_log();
+	sent = count_tx_with_ctrl(RADIANT_CTRL_SLAVE_BROADCAST);
+	others = s->shared_rx_other;
+
+	t = air_shared(dev, RADIANT_CTRL_BROADCAST, SHARED_TT_2B, other);
+	zassert_equal(0u, count_msgs((uint8_t)RADIANT_WIRE_MESG_BROADCAST_DATA_ID),
+		      "another slave's frame reached the host");
+	zassert_equal(sent, count_tx_with_ctrl(RADIANT_CTRL_SLAVE_BROADCAST),
+		      "another slave's frame opened this slave's reverse window");
+	zassert_equal(t + PERIOD_US, radiant_channel_next_slot(CH),
+		      "another slave's frame did not sync the channel");
+	zassert_equal(others + 1u, s->shared_rx_other);
+
+	/* Matching low byte only: a two-byte address compares both. */
+	(void)air_shared(dev, RADIANT_CTRL_BROADCAST, SHARED_TT_2B, low_same);
+	zassert_equal(0u, count_msgs((uint8_t)RADIANT_WIRE_MESG_BROADCAST_DATA_ID),
+		      "a two-byte address matched on its low byte alone");
+	zassert_equal(others + 2u, s->shared_rx_other);
+
+	(void)air_shared(dev, RADIANT_CTRL_BROADCAST, SHARED_TT_2B, all);
+	zassert_equal(1u, count_msgs((uint8_t)RADIANT_WIRE_MESG_BROADCAST_DATA_ID),
+		      "a frame for all slaves was not released");
+	zassert_equal(sent, count_tx_with_ctrl(RADIANT_CTRL_SLAVE_BROADCAST),
+		      "a frame for all slaves was answered (sec 5.6: none may)");
+
+	(void)air_shared(dev, RADIANT_CTRL_BROADCAST, SHARED_TT_2B, mine);
+	zassert_equal(2u, count_msgs((uint8_t)RADIANT_WIRE_MESG_BROADCAST_DATA_ID),
+		      "control: its own frame was not released");
+	zassert_equal(sent + 1u, count_tx_with_ctrl(RADIANT_CTRL_SLAVE_BROADCAST),
+		      "control: its own frame did not send the pending write");
+	zassert_equal(others + 2u, s->shared_rx_other);
+
+	end_of_test();
+}
+
+/* One-byte address (bits 1:0 = 10): only byte 0 is the address, so byte 1 is
+ * data and does not take part in the match. The acquiring frame (C0 ...) was
+ * another slave's and stayed with the radio. */
+ZTEST(api, test_shared_slave_one_byte_address_ignores_byte_one)
+{
+	static const uint8_t mine[8] = { 0x05u, 0x99u, 1, 2, 3, 4, 5, 6 };
+	static const uint8_t other[8] = { 0x06u, 0xAAu, 1, 2, 3, 4, 5, 6 };
+	static const uint8_t all[8] = { 0x00u, 0x77u, 1, 2, 3, 4, 5, 6 };
+	uint16_t dev;
+	uint32_t sent;
+
+	api_long_match();
+	shared_clear_log();
+	open_and_acquire_shared_slave(SHARED_TT_1B, &dev);
+	zassert_equal(0u, count_msgs((uint8_t)RADIANT_WIRE_MESG_BROADCAST_DATA_ID),
+		      "the acquiring frame for another slave reached the host");
+	shared_host_write(0x05u, 0xAAu);
+	shared_clear_log();
+	sent = count_tx_with_ctrl(RADIANT_CTRL_SLAVE_BROADCAST);
+
+	(void)air_shared(dev, RADIANT_CTRL_BROADCAST, SHARED_TT_1B, other);
+	zassert_equal(0u, count_msgs((uint8_t)RADIANT_WIRE_MESG_BROADCAST_DATA_ID),
+		      "another slave's one-byte address was released");
+
+	(void)air_shared(dev, RADIANT_CTRL_BROADCAST, SHARED_TT_1B, all);
+	zassert_equal(1u, count_msgs((uint8_t)RADIANT_WIRE_MESG_BROADCAST_DATA_ID),
+		      "address 0 with data in byte 1 was not taken as all slaves");
+	zassert_equal(sent, count_tx_with_ctrl(RADIANT_CTRL_SLAVE_BROADCAST));
+
+	(void)air_shared(dev, RADIANT_CTRL_BROADCAST, SHARED_TT_1B, mine);
+	zassert_equal(2u, count_msgs((uint8_t)RADIANT_WIRE_MESG_BROADCAST_DATA_ID),
+		      "its own one-byte address was not released");
+	zassert_equal(sent + 1u, count_tx_with_ctrl(RADIANT_CTRL_SLAVE_BROADCAST),
+		      "its own one-byte address did not open the reverse window");
+
+	end_of_test();
+}
+
+/* Before the host's first write the slave has no address: only address 0
+ * gets through (sec 8.2 p.47, the write is what configures it). */
+ZTEST(api, test_shared_slave_without_an_address_hears_only_address_zero)
+{
+	static const uint8_t addressed[8] = { 0x01u, 0x00u, 1, 2, 3, 4, 5, 6 };
+	static const uint8_t all[8] = { 0x00u, 0x00u, 1, 2, 3, 4, 5, 6 };
+	uint16_t dev;
+
+	api_long_match();
+	open_and_acquire_shared_slave(SHARED_TT_2B, &dev);
+	shared_clear_log();
+
+	(void)air_shared(dev, RADIANT_CTRL_BROADCAST, SHARED_TT_2B, addressed);
+	zassert_equal(0u, count_msgs((uint8_t)RADIANT_WIRE_MESG_BROADCAST_DATA_ID),
+		      "a slave with no address took an addressed frame");
+	(void)air_shared(dev, RADIANT_CTRL_BROADCAST, SHARED_TT_2B, all);
+	zassert_equal(1u, count_msgs((uint8_t)RADIANT_WIRE_MESG_BROADCAST_DATA_ID));
+
+	end_of_test();
+}
+
+/* A master's acknowledged data: for another slave, neither acknowledged nor
+ * delivered; for all slaves, delivered and not acknowledged (sec 5.6 p.27);
+ * for this slave, both. */
+ZTEST(api, test_shared_slave_acknowledges_only_its_own_acknowledged_data)
+{
+	const struct radiant_api_stats *s = radiant_api_stats_get();
+	static const uint8_t other[8] = { 0x07u, 0x00u, 1, 2, 3, 4, 5, 6 };
+	static const uint8_t all[8] = { 0x00u, 0x00u, 1, 2, 3, 4, 5, 6 };
+	static const uint8_t mine[8] = { 0x03u, 0x00u, 1, 2, 3, 4, 5, 6 };
+	uint8_t  ack = radiant_transfer_reply_ctrl(RADIANT_CTRL_ACK_DATA_OPEN);
+	uint16_t dev;
+	uint32_t acks;
+	uint32_t to_all;
+
+	api_long_match();
+	open_and_acquire_shared_slave(SHARED_TT_2B, &dev);
+	shared_host_write(0x03u, 0x00u);
+	/* Let the pending write go, so no slave broadcast competes below. */
+	(void)air_shared(dev, RADIANT_CTRL_BROADCAST, SHARED_TT_2B, mine);
+	shared_clear_log();
+	acks = count_tx_with_ctrl(ack);
+	to_all = s->shared_ack_to_all;
+
+	(void)air_shared(dev, RADIANT_CTRL_ACK_DATA_OPEN, SHARED_TT_2B, other);
+	zassert_equal(acks, count_tx_with_ctrl(ack),
+		      "another slave's acknowledged data was acknowledged");
+	zassert_equal(0u, count_msgs((uint8_t)RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID),
+		      "another slave's acknowledged data was delivered");
+
+	(void)air_shared(dev, RADIANT_CTRL_ACK_DATA_OPEN, SHARED_TT_2B, all);
+	zassert_equal(acks, count_tx_with_ctrl(ack),
+		      "acknowledged data for all slaves was acknowledged");
+	zassert_equal(1u, count_msgs((uint8_t)RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID),
+		      "acknowledged data for all slaves was not delivered");
+	zassert_equal(to_all + 1u, s->shared_ack_to_all);
+
+	(void)air_shared(dev, RADIANT_CTRL_ACK_DATA_OPEN, SHARED_TT_2B, mine);
+	zassert_equal(acks + 1u, count_tx_with_ctrl(ack),
+		      "control: its own acknowledged data was not acknowledged");
+	zassert_equal(2u, count_msgs((uint8_t)RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID),
+		      "control: its own acknowledged data was not delivered");
+
+	end_of_test();
+}
+
+/* A burst for another slave: packet 0 carries the address and is refused,
+ * and the continuations, which carry none, are dropped with it rather than
+ * taken as the start of something this slave accepted. */
+ZTEST(api, test_shared_slave_drops_a_burst_for_another_slave_whole)
+{
+	const struct radiant_api_stats *s = radiant_api_stats_get();
+	static const uint8_t first[8] = { 0x09u, 0x00u, 1, 2, 3, 4, 5, 6 };
+	static const uint8_t middle[8] = { 0xA1u, 0xA2u, 1, 2, 3, 4, 5, 6 };
+	static const uint8_t last[8] = { 0x09u, 0x00u, 9, 9, 9, 9, 9, 9 };
+	uint16_t dev;
+	uint32_t others;
+
+	api_long_match();
+	open_and_acquire_shared_slave(SHARED_TT_2B, &dev);
+	shared_host_write(0x03u, 0x00u);
+	shared_clear_log();
+	others = s->shared_rx_other;
+
+	(void)air_shared(dev, RADIANT_CTRL_BURST_OPEN_SEQ0, SHARED_TT_2B, first);
+	(void)air_shared(dev, RADIANT_CTRL_BURST_SEQ1, SHARED_TT_2B, middle);
+	(void)air_shared(dev, RADIANT_CTRL_BURST_LAST_SEQ0, SHARED_TT_2B, last);
+
+	zassert_equal(0u, count_msgs((uint8_t)RADIANT_WIRE_MESG_BURST_DATA_ID),
+		      "a packet of another slave's burst was delivered");
+	zassert_equal(0u, count_msgs((uint8_t)RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID),
+		      "the last packet of another slave's burst came up as "
+		      "acknowledged data");
+	zassert_equal(others + 3u, s->shared_rx_other);
+
+	end_of_test();
+}
+
+/* A held acknowledged write goes only in the reverse window of a frame
+ * carrying this slave's address: a frame for another slave or for all
+ * leaves it pending. The slave's in-slot acknowledged data is 0xA2. */
+ZTEST(api, test_shared_slave_holds_its_acknowledged_write_until_addressed)
+{
+	static const uint8_t other[8] = { 0x08u, 0x00u, 1, 2, 3, 4, 5, 6 };
+	static const uint8_t all[8] = { 0x00u, 0x00u, 1, 2, 3, 4, 5, 6 };
+	static const uint8_t mine[8] = { 0x04u, 0x00u, 1, 2, 3, 4, 5, 6 };
+	uint8_t  cmd[8] = { 0x04u, 0x00u, 0xC1u, 0xC2u, 0xC3u, 0xC4u, 0xC5u, 0xC6u };
+	uint16_t dev;
+	uint32_t sent;
+
+	api_long_match();
+	open_and_acquire_shared_slave(SHARED_TT_2B, &dev);
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_acknowledge_message_tx(CH, 8u, cmd));
+	drain();
+	sent = count_tx_with_ctrl(RADIANT_CTRL_BURST_LAST_SEQ0);
+
+	(void)air_shared(dev, RADIANT_CTRL_BROADCAST, SHARED_TT_2B, other);
+	(void)air_shared(dev, RADIANT_CTRL_BROADCAST, SHARED_TT_2B, all);
+	zassert_equal(sent, count_tx_with_ctrl(RADIANT_CTRL_BURST_LAST_SEQ0),
+		      "the held write went out in a window not addressed to it");
+
+	(void)air_shared(dev, RADIANT_CTRL_BROADCAST, SHARED_TT_2B, mine);
+	zassert_equal(sent + 1u, count_tx_with_ctrl(RADIANT_CTRL_BURST_LAST_SEQ0),
+		      "control: its own frame did not send the held write");
+
+	end_of_test();
+}
+
+/* A shared slave refuses to originate a burst (the engine cannot hold packet
+ * 0 for its own address); the status byte reports both shared types. */
+ZTEST(api, test_shared_slave_refuses_bursts_and_status_reports_shared_types)
+{
+	uint8_t  blk[8] = { 0x01u, 0x00u, 1, 2, 3, 4, 5, 6 };
+	uint8_t  status = 0u;
+	uint16_t dev;
+
+	api_long_match();
+	open_and_acquire_shared_slave(SHARED_TT_2B, &dev);
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_CHANNEL_IN_WRONG_STATE,
+		      radiant_ant_burst_tx(CH, 8u, blk,
+					   RADIANT_ANT_BURST_SEGMENT_START |
+						   RADIANT_ANT_BURST_SEGMENT_END));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_status_get(CH, &status));
+	zassert_equal((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SHARED_SLAVE,
+		      (uint8_t)(status & 0xF0u));
+	end_of_test();
+
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_unassign(CH));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_assign(CH,
+			(uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SHARED_MASTER, 0u, 0u));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_status_get(CH, &status));
+	zassert_equal((uint8_t)RADIANT_WIRE_CHANNEL_TYPE_SHARED_MASTER,
+		      (uint8_t)(status & 0xF0u));
+	zassert_equal((radiant_ant_err_t)RADIANT_WIRE_RESPONSE_NO_ERROR,
+		      radiant_ant_channel_unassign(CH));
+}

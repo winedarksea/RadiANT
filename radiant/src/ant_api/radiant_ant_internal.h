@@ -252,6 +252,18 @@ struct radiant_api_stats {
 	uint32_t wakes_tick;
 	uint32_t wakes_deadline;
 	uint32_t wakes_idle;
+	/*
+	 * Shared slave (channel type 0x20, MP Rev 5.1 sec 5.6): master frames
+	 * the slave neither releases nor answers - addressed to another slave,
+	 * or to this one before its host has written an address, plus a burst
+	 * not addressed to it (packet 0 and every continuation) and a burst for
+	 * all slaves (sec 5.6: none acknowledges it, so it never gets past
+	 * packet 0). They still sync the channel. Debug log and tests only.
+	 */
+	uint32_t shared_rx_other;
+	/* Acknowledged data a master addressed to all slaves (address 0):
+	 * delivered to the host, never acknowledged (sec 5.6 p.27). */
+	uint32_t shared_ack_to_all;
 };
 
 const struct radiant_api_stats *radiant_api_stats_get(void);
