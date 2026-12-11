@@ -143,6 +143,40 @@ ZTEST(radiant_light_adapter, test_relayed_secondary_is_not_the_light)
 	zassert_equal(cap_n, 0u);
 }
 
+ZTEST(radiant_light_adapter, test_relayed_index_heard_first_is_held)
+{
+	const struct radiant_sample *s;
+
+	/* Joining mid-rotation: the main light's relay of index 2 comes first. */
+	radiant_light_adapter_decode(&ad, SRC, rv_relay_515, 0u);
+	drain();
+	zassert_is_null(find(RADIANT_LIGHT_FIELD_LIGHT_INDEX));
+	zassert_is_null(find(RADIANT_LIGHT_FIELD_MODE));
+	radiant_light_adapter_decode(&ad, SRC, rv_main_mode4, 250000u);
+	drain();
+	REQUIRE(s, RADIANT_LIGHT_FIELD_LIGHT_INDEX);
+	zassert_equal(s->raw, 1);
+	REQUIRE(s, RADIANT_LIGHT_FIELD_MODE);
+	zassert_equal(s->raw, 4);
+}
+
+ZTEST(radiant_light_adapter, test_secondary_alone_publishes_after_hold)
+{
+	const struct radiant_sample *s;
+
+	/* An RTL515 connected as secondary 2: only its own index 2 is heard. */
+	radiant_light_adapter_decode(&ad, SRC, rv_relay_515, 0u);
+	radiant_light_adapter_decode(&ad, SRC, rv_relay_515, 1000000u);
+	drain();
+	zassert_is_null(find(RADIANT_LIGHT_FIELD_LIGHT_INDEX));
+	radiant_light_adapter_decode(&ad, SRC, rv_relay_515, RADIANT_LIGHT_INDEX_HOLD_US);
+	drain();
+	REQUIRE(s, RADIANT_LIGHT_FIELD_LIGHT_INDEX);
+	zassert_equal(s->raw, 2);
+	REQUIRE(s, RADIANT_LIGHT_FIELD_INTENSITY);
+	zassert_equal(s->raw, 26);
+}
+
 ZTEST(radiant_light_adapter, test_disconnect_adopts_index_0_at_once)
 {
 	const struct radiant_sample *s;
@@ -245,6 +279,6 @@ ZTEST(radiant_light_adapter, test_repost_every_n_own_pages)
 	for (uint32_t i = 1u; i < RADIANT_LIGHT_REPOST; i++) {
 		total += radiant_light_adapter_decode(&ad, SRC, rv_main_mode4, i * 500000u);
 	}
-	zassert_true(total >= 7u, "the N-th own page re-posts everything (%u)", total);
-	zassert_true(total <= 8u, "and only then (%u)", total);
+	/* AVAILABLE, ON, MODE, INTENSITY, TYPE, BATTERY, CONNECTED, INDEX. */
+	zassert_equal(total, 8u, "the N-th own page re-posts everything, once (%u)", total);
 }

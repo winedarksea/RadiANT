@@ -67,15 +67,39 @@ static uint32_t post_if(int32_t *last, int32_t value, bool force, uint32_t sourc
 	return 1u;
 }
 
+static bool adopt(struct radiant_light_adapter *a, uint8_t index, uint64_t t_us)
+{
+	a->own_index = index;
+	a->have_own = true;
+	a->have_cand = false;
+	a->own_seen_us = t_us;
+	return true;
+}
+
 /* Is this page 1 the light's own state (see the header)? */
 static bool own_state(struct radiant_light_adapter *a, uint8_t index, uint64_t t_us)
 {
-	if (!a->have_own || index <= a->own_index ||
-	    t_us - a->own_seen_us >= RADIANT_LIGHT_INDEX_HOLD_US) {
-		a->own_index = index;
-		a->have_own = true;
-		a->own_seen_us = t_us;
-		return true;
+	if (!a->have_own) {
+		/* 0 (unconnected) and 1 (main) are only ever the light itself. */
+		if (index <= RADIANT_PROFILE_LIGHT_INDEX_MAIN) {
+			return adopt(a, index, t_us);
+		}
+		/* 2-63 heard first may be a main light's relayed secondary: hold
+		 * it, and let a lower index heard meanwhile win. */
+		if (!a->have_cand || index < a->cand_index) {
+			a->cand_index = index;
+			a->cand_since_us = t_us;
+			a->have_cand = true;
+			return false;
+		}
+		if (index == a->cand_index &&
+		    t_us - a->cand_since_us >= RADIANT_LIGHT_INDEX_HOLD_US) {
+			return adopt(a, index, t_us);
+		}
+		return false;
+	}
+	if (index <= a->own_index || t_us - a->own_seen_us >= RADIANT_LIGHT_INDEX_HOLD_US) {
+		return adopt(a, index, t_us);
 	}
 	return false;
 }
@@ -147,6 +171,7 @@ uint32_t radiant_light_adapter_tick(struct radiant_light_adapter *a, uint32_t so
 	if (a->heard && now_us - a->last_any_us >= RADIANT_LIGHT_TIMEOUT_US) {
 		a->heard = false;
 		a->have_own = false;
+		a->have_cand = false;
 		forget_values(a);
 		return post_available(a, source, false, false, now_us);
 	}

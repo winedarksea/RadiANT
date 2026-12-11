@@ -5142,6 +5142,12 @@ def _lgt_range(name: str, v: int, hi: int, lo: int = 0) -> None:
         raise ValueError(f"{name} {v}")
 
 
+def _lgt_type(light_type: int) -> None:
+    # Table 7-5: 1 and 6 are reserved, "do not use".
+    if not 0 <= light_type <= 7 or light_type in (1, 6):
+        raise ValueError(f"light type {light_type}")
+
+
 def encode_lgt_state(light_index: int, light_type: int, battery: int, mode: int, *,
                      radar_supported: bool = False, n_sublights: int = 0,
                      seq: int = LGT_SEQ_UNINIT, beam_focus: int = LGT_FOCUS_NONE,
@@ -5149,9 +5155,12 @@ def encode_lgt_state(light_index: int, light_type: int, battery: int, mode: int,
                      byte3_reserved: int = 0, byte2_bit0: int = 0,
                      byte6_bit0: int = 0) -> bytes:
     _lgt_index(light_index)
-    _lgt_range("light type", light_type, 7)
-    _lgt_range("battery", battery, 7)
+    _lgt_type(light_type)
+    _lgt_range("battery", battery, 7, 1)     # 0 reserved (Table 7-6)
     _lgt_range("sub-lights", n_sublights, 4)
+    _lgt_range("seq", seq, 0xFF)
+    if beam_focus > 100 and beam_focus != LGT_FOCUS_NONE:
+        raise ValueError(f"beam focus {beam_focus}")
     _lgt_range("byte 3 reserved", byte3_reserved, 0x1F)
     _lgt_range("byte 2 bit 0", byte2_bit0, 1)
     _lgt_range("byte 6 bit 0", byte6_bit0, 1)
@@ -5162,7 +5171,7 @@ def encode_lgt_state(light_index: int, light_type: int, battery: int, mode: int,
     return bytes([PAGE_LGT_STATE, light_index,
                   byte2_bit0 | (0x02 if radar_supported else 0) | (light_type << 2)
                   | (battery << 5),
-                  n_sublights | (byte3_reserved << 3), seq & 0xFF, beam_focus & 0xFF,
+                  n_sublights | (byte3_reserved << 3), seq, beam_focus,
                   byte6_bit0 | (0x02 if high_beam else 0) | (mode << 2), intensity])
 
 
@@ -5195,7 +5204,7 @@ def encode_lgt_caps(light_index: int, *, auto_intensity: bool = False,
                     std_modes: int = 0, sync_brake: bool = False,
                     light_types: int = 0, modes_reserved: int = 0) -> bytes:
     _lgt_index(light_index)
-    _lgt_range("secondaries", n_secondaries, 63)
+    _lgt_range("secondaries", n_secondaries, 63, 4)  # 7.5.2: at least 4
     return bytes([PAGE_LGT_CAPS, light_index,
                   _lgt_props(auto_intensity, beam, n_modes), battery_capacity,
                   n_secondaries | (0x40 if focus_incapable else 0)
@@ -5222,10 +5231,15 @@ def decode_lgt_caps(p: bytes) -> dict:
     return d
 
 
+def _lgt_sub_check(s: dict) -> None:
+    _lgt_type(s["light_type"])
+    if not lgt_mode_defined(s["mode"]):
+        raise ValueError(f"sub-light mode {s['mode']}")
+    if not (0 <= s["intensity"] <= 100 or s["intensity"] in (0x7E, 0x7F)):
+        raise ValueError(f"sub-light intensity {s['intensity']}")
+
+
 def _lgt_sub_bytes(s: dict, first: bool):
-    _lgt_range("sub-light type", s["light_type"], 7)
-    _lgt_range("sub-light mode", s["mode"], 63)
-    _lgt_range("sub-light intensity", s["intensity"], 0x7F)
     head = (s["light_type"] << 3) | s["index"] if first else s["light_type"]
     return [head | (0x80 if s.get("toggle") else 0),
             (0x02 if s.get("high_beam") else 0) | (s["mode"] << 2),
@@ -5236,6 +5250,9 @@ def encode_lgt_sub_state(light_index: int, sub: list) -> bytes:
     _lgt_index(light_index)
     a, b = sub[0], sub[1] if len(sub) > 1 else None
     _lgt_range("sub-light A index", a["index"], 3, 1)
+    _lgt_sub_check(a)
+    if b is not None:
+        _lgt_sub_check(b)    # as C: checked even when absent (index 0)
     out = [PAGE_LGT_SUB_STATE, light_index] + _lgt_sub_bytes(a, True)
     if b is None or b["index"] == 0:
         return bytes(out + [0, 0, 0])
@@ -5295,10 +5312,12 @@ def encode_lgt_mode(light_index: int, mode: int, pattern: int, seg=(), *,
     """A defined pattern must end lit (7.8.6.1): rotate "H, off" to "off, H"
     before calling, or the trailing offs read back as a shorter pattern."""
     _lgt_index(light_index)
-    _lgt_range("mode", mode, 63)
+    if not lgt_mode_defined(mode):
+        raise ValueError(f"reserved mode {mode}")
     _lgt_range("pattern", pattern, LGT_PATTERN_DEFINED)
     _lgt_range("duration", duration_s, 31)
-    _lgt_range("colour", colour, 7)
+    if colour not in (0, 1, 2, 3, 7):       # 4-6 reserved (Table 7-18)
+        raise ValueError(f"colour {colour}")
     seg = list(seg) + [0] * (LGT_SEGMENTS - len(seg))
     if len(seg) != LGT_SEGMENTS or any(not 0 <= s <= 3 for s in seg):
         raise ValueError(f"segments {seg}")
@@ -5402,10 +5421,10 @@ def encode_lgt_connect(light_index: int, controller_id: int, main_device: int,
     if light_index != LGT_INDEX_NO_CHANGE:
         _lgt_range("light index", light_index, LGT_INDEX_MAX, 1)
     if n_secondaries != 0xFF:
-        _lgt_range("secondaries", n_secondaries, 62)
+        _lgt_range("secondaries", n_secondaries, 62, 1)
     _lgt_range("sub-light index", sub_index, 4)
     _lgt_range("state", state, 3)
-    _lgt_range("light type", light_type, 7)
+    _lgt_type(light_type)
     return bytes([PAGE_LGT_CONNECT, light_index, n_secondaries, controller_id,
                   sub_index | (state << 3) | (light_type << 5)]) \
         + main_device.to_bytes(2, "little") + bytes([main_trans])
@@ -5429,6 +5448,7 @@ def encode_lgt_settings(light_index: int, controller_id: int, seq: int, *,
     _lgt_range("light type", light_type, 15)
     if light_type in (1, 6) or 8 <= light_type <= 14:
         raise ValueError(f"reserved command light type {light_type}")
+    _lgt_range("seq", seq, 0xFF)
     _lgt_range("auto", auto_setting, 2)
     _lgt_range("brake", brake_setting, 2)
     _lgt_range("beam", beam, 3)
@@ -5436,7 +5456,7 @@ def encode_lgt_settings(light_index: int, controller_id: int, seq: int, *,
         raise ValueError(f"reserved mode {mode}")
     return bytes([PAGE_LGT_SETTINGS, light_index,
                   sub_index | (0x08 if all_sublights else 0) | (light_type << 4),
-                  seq & 0xFF, controller_id,
+                  seq, controller_id,
                   auto_setting | (brake_setting << 2) | (0x10 if keep_focus else 0)
                   | (0x20 if adjust_intensity else 0),
                   beam | (mode << 2), adjustment])

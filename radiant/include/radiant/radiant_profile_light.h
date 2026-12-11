@@ -26,10 +26,14 @@
  * ---------------------------------------------------------------------------
  * Reserved bits
  * ---------------------------------------------------------------------------
- * Reserved fields are never interpreted. Where a Garmin unit puts something
- * other than the spec value in one, the struct carries the raw bits in a
- * `*_reserved` member so a decode re-encodes byte for byte; a fresh struct
- * (zeroed) encodes the spec value.
+ * Reserved fields are never interpreted, and an encoder writes their spec
+ * value. Where a Garmin unit was HEARD putting something else in one (page 1
+ * byte 3 bits 3-7, and for symmetry page 1 byte 2 bit 0, byte 6 bit 0 and
+ * the reserved bit 0 of the standard-modes field on pages 2 and 4), the
+ * struct carries the raw bits in a `*_reserved` / `*_bit0` member so every
+ * frame heard on air re-encodes byte for byte; a fresh struct (zeroed)
+ * encodes the spec value. Other reserved bits are dropped on decode: a frame
+ * setting them would re-encode with the spec value (none has been heard).
  */
 
 #ifndef RADIANT_PROFILE_LIGHT_H_
