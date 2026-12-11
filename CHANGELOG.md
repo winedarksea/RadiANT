@@ -21,6 +21,10 @@ reads.
 
 ### Added
 
+- ANT+ Shifting (device type `0x22`, Rev 2, API level 1): page codecs for
+  pages 1-5 and common pages 78/79, a leader on `radiant_profile_sched`, the
+  Python mirror and a simulator profile (`--profile shifting`). No bridge
+  (`docs/device-profiles.md` 3.20).
 - Treadmill BLE: FTMS Expended Energy, behind the same switch as FE-C page 18.
   At the default MTU the Treadmill Data record is split into two
   notifications (FTMS §4.19).

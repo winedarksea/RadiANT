@@ -1347,6 +1347,107 @@ class RadarSensor(Sensor):
         return payload
 
 
+class ShiftingSensor(Sensor):
+    """ANT+ Shifting (0x22) leader: an electronic groupset going through a
+    scripted ride.
+
+    Page selection is ap.ShiftingLeader (the mirror of radiant_profile_shift.c):
+    page 1 with page 2 every 4th data slot and page 5 one in 60, pages 78/79
+    per component at messages 119/120 of 121, page 82 for the lowest battery.
+    Page 70 requests from a display reach it through on_rx(). A recorded
+    groupset plays back through --profile replay instead.
+
+    Scenarios (--shift-scenario):
+      shift-sweep  12-speed rear: up the cassette one gear a second, down
+                   again, then one shift past each end (invalid shift counts)
+      front        2x: front shifts every 5 s, rear holds
+      events       function sets 1-4, single/double/long press in turn, and
+                   a configuration change every 30 s (page 3)
+      trim         rear and front trim walk inboard-most to outboard-most
+    Components: system, rear derailleur, right shifter (the last two report
+    batteries; the shifter's is the lower).
+    """
+
+    device_type = ap.SHF_DEVICE_TYPE
+    period = ap.SHF_PERIOD
+    label = "shifting"
+    SCENARIOS = ("shift-sweep", "front", "events", "trim")
+    REAR, FRONT = 12, 2
+
+    def __init__(self, *args, scenario: str = "shift-sweep", **kwargs):
+        super().__init__(*args, **kwargs)
+        if scenario not in self.SCENARIOS:
+            raise ValueError(f"unknown shifting scenario {scenario!r}")
+        self.scenario = scenario
+        comps = [
+            {"id": 0, "hw": HW_REVISION, "mfr": MANUFACTURER_ID,
+             "model": MODEL_NUMBER, "sw": SW_REVISION,
+             "serial": self.serial_number, "battery": None},
+            {"id": 2, "hw": HW_REVISION, "mfr": MANUFACTURER_ID,
+             "model": MODEL_NUMBER + 1, "sw": SW_REVISION,
+             "serial": self.serial_number + 1, "battery": (0x80, 7, 2)},
+            {"id": 4, "hw": HW_REVISION, "mfr": MANUFACTURER_ID,
+             "model": MODEL_NUMBER + 2, "sw": SW_REVISION,
+             "serial": self.serial_number + 2, "battery": (0x40, 2, 3)},
+        ]
+        self.leader = ap.ShiftingLeader(comps)
+        self.leader.set_status(gear_rear=0, gear_front=0,
+                               total_rear=self.REAR, total_front=self.FRONT)
+        self.leader.set_functions([ap.SHF_FS_MASK] * 4 + [0] * 4)
+        self.label = f"shifting ({scenario})"
+        self.step = -1
+
+    def advance(self) -> None:
+        s, lead = self.scenario, self.leader
+        if s == "shift-sweep":
+            step = int(self.t)                 # one action a second
+            if step == self.step:
+                return
+            self.step = step
+            k = step % (2 * self.REAR + 2)
+            st = lead.status
+            if k < self.REAR:
+                lead.set_status(gear_rear=k)
+            elif k < 2 * self.REAR:
+                lead.set_status(gear_rear=2 * self.REAR - 1 - k)
+            elif k == 2 * self.REAR:            # past the inboard-most
+                lead.set_status(invalid_in_rear=(st["invalid_in_rear"] + 1) % 16)
+            else:                              # past the outboard-most
+                lead.set_status(gear_rear=self.REAR - 1,
+                                invalid_out_rear=(st["invalid_out_rear"] + 1) % 16)
+        elif s == "front":
+            step = int(self.t // 5)
+            if step != self.step:
+                self.step = step
+                lead.set_status(gear_front=step % self.FRONT, gear_rear=5)
+        elif s == "events":
+            step = int(self.t // 2)
+            if step != self.step:
+                self.step = step
+                if step % 15 == 14:
+                    flags = [ap.SHF_FS_MASK] * 4 + [0] * 4
+                    flags[step // 15 % 4] = ap.SHF_FS_SINGLE
+                    lead.set_functions(flags)
+                else:
+                    lead.add_event(step % 3, 1 + (step // 3) % 4)
+        elif s == "trim":
+            step = int(self.t)
+            if step != self.step:
+                self.step = step
+                k = step % 12
+                lead.set_trim(8, 3, min(k, 8), max(0, min(k - 8, 3)))
+
+    def on_rx(self, payload: bytes) -> None:
+        if self.leader.rx(payload):
+            print(f"  shifting: display sent {payload.hex()}")
+
+    def next_payload(self) -> bytes:
+        self.t += self.period_s
+        self.messages += 1
+        self.advance()
+        return self.leader.next()
+
+
 class ReplaySensor(Sensor):
     """Plays a captured device's payloads back, in order, one per EVENT_TX.
 
@@ -1445,6 +1546,7 @@ SENSORS = {
     "fec-treadmill": TreadmillSensor,
     "sdm": StrideSensor,
     "radar": RadarSensor,
+    "shifting": ShiftingSensor,
 }
 
 # Which profiles --attest can be applied to. Device type 0x79 is absent
@@ -1730,6 +1832,10 @@ def main() -> int:
                         choices=RadarSensor.SCENARIOS,
                         help="traffic script for --profile radar (see "
                              "RadarSensor; default: car)")
+    parser.add_argument("--shift-scenario", default="shift-sweep",
+                        choices=ShiftingSensor.SCENARIOS,
+                        help="ride script for --profile shifting (see "
+                             "ShiftingSensor; default: shift-sweep)")
     parser.add_argument("--bpm", type=float, default=DEFAULT_BPM,
                         help=f"heart rate to simulate, in beats per minute "
                              f"(default: {DEFAULT_BPM:.0f})")
@@ -1866,6 +1972,8 @@ def main() -> int:
                 kwargs = dict(bpm=args.bpm, page84_at=args.page84)
             elif name == "radar":
                 kwargs = dict(scenario=args.radar_scenario)
+            elif name == "shifting":
+                kwargs = dict(scenario=args.shift_scenario)
             sensor = SENSORS[name](
                 args.channel + index, base_device_number + index,
                 args.trans_type,
