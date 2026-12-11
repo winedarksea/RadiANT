@@ -291,6 +291,8 @@ static void do_action(const struct radiant_profile_rd_hrrd_action *a, bool track
 
 	switch (a->kind) {
 	case RADIANT_PROFILE_RD_HRRD_SEND_OPEN_CMD:
+		/* Only this transfer's outcome may reach the session. */
+		(void)atomic_set(&mb_tx_result, 0);
 		rc = radiant_ant_acknowledge_message_tx(parent_ch, 8u, a->body);
 		LOG_INF("RD link: asking device %u for running dynamics on RF %u (%d)",
 			parent_devnum, CONFIG_ANT_DONGLE_RD_RF, (int)rc);
@@ -299,7 +301,10 @@ static void do_action(const struct radiant_profile_rd_hrrd_action *a, bool track
 		}
 		break;
 	case RADIANT_PROFILE_RD_HRRD_REQUEST_4A:
-		(void)radiant_ant_broadcast_message_tx(parent_ch, 8u, a->body);
+		/* D00001679 6.10.1: page 70 goes acknowledged (the reply comes
+		 * back broadcast). Its result lands while the session is in
+		 * VERIFY, which ignores transfer results. */
+		(void)radiant_ant_acknowledge_message_tx(parent_ch, 8u, a->body);
 		break;
 	case RADIANT_PROFILE_RD_HRRD_PING:
 		if (tracking) {

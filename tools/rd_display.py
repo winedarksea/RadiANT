@@ -339,7 +339,7 @@ def figures(page_a: dict | None, page_b: dict | None) -> dict:
     """Pages 0x00/0x01 in physical units; None for an invalid field."""
     out: dict = {}
     if page_a:
-        out["cadence_spm"] = (page_a["cadence_32"] / ap.RD_CADENCE_PER_STRIDE_MIN
+        out["cadence_strides_min"] = (page_a["cadence_32"] / ap.RD_CADENCE_PER_STRIDE_MIN
                               if page_a["cadence_32"] else None)
         out["gct_ms"] = page_a["gct_ms"] or None
         out["vert_osc_mm"] = (page_a["vert_osc_quarter_mm"] / ap.RD_VERT_OSC_PER_MM
@@ -363,7 +363,7 @@ def format_figures(f: dict) -> str:
     def v(key, fmt):
         x = f.get(key)
         return "--" if x is None else format(x, fmt)
-    return (f"cad {v('cadence_spm', '.1f')} spm  gct {v('gct_ms', 'd')} ms  "
+    return (f"cad {v('cadence_strides_min', '.1f')} str/min  gct {v('gct_ms', 'd')} ms  "
             f"vo {v('vert_osc_mm', '.1f')} mm  stance {v('stance_pct', '.2f')} %  "
             f"bal {v('balance_left_pct', '.2f')} %L  vr {v('vert_ratio_pct', '.2f')} %  "
             f"step {v('step_length_mm', 'd')} mm  steps {v('step_count', 'd')}  "
@@ -555,7 +555,10 @@ def run_strap(radio: Radio, run: Run, args) -> None:
         if act.kind == "SEND_OPEN_CMD":
             radio.send(CH_A, act.body, acked=True)
         elif act.kind == "REQUEST_4A":
-            radio.send(CH_A, act.body, acked=False)
+            # D00001679 6.10.1: the display sends page 70 acknowledged;
+            # only the strap's reply is a broadcast. Its transfer result
+            # arrives in VERIFY, where on_open_cmd_result ignores it.
+            radio.send(CH_A, act.body, acked=True)
         elif act.kind == "PING":
             radio.send(CH_RD, act.body, acked=False)
         elif act.kind == "OPEN_RD_SLAVE":
