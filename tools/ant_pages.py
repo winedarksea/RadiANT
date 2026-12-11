@@ -2199,6 +2199,114 @@ _SDM_DECODERS = {
     PAGE_SDM_CAPABILITIES: decode_sdm_capabilities,
 }
 
+# The pages an SDM master serves on request (radiant_profile_sdm_request()).
+SDM_REQUESTABLE = (PAGE_SDM_SUMMARY, PAGE_SDM_CAPABILITIES,
+                   PAGE_COMMON_MANUFACTURER, PAGE_COMMON_PRODUCT)
+# Page 70 byte 5 = 0x80, "until acknowledged": this master's cap, as
+# RADIANT_PROFILE_SDM_REQUEST_UNTIL_ACK_MAX.
+SDM_REQUEST_UNTIL_ACK_MAX = 16
+
+
+class SdmMaster:
+    """Mirror of radiant_profile_sdm_next(): which page an SDM sends next.
+
+    caps is page 22's flags byte; it also decides whether page 3 is in the
+    rotation (Table 9: no calorie figure, no page 3). common is
+    {0x50: payload, 0x51: payload}. next(encode) asks encode(page) for the
+    bytes of pages 1, 2, 3, 16 and 22.
+
+    After next(), reply_acked says whether that page is an acknowledged reply
+    to page 70; the caller sends it as acknowledged data and reports the
+    transfer's end with reply_result(). Same cases as test_profile_sdm.c.
+    """
+
+    def __init__(self, caps: int, common: dict):
+        self.caps = caps
+        self.common = common
+        self.messages = 0
+        self.group_slot = 0
+        self.group_is_calories = False
+        self.req_page = 0
+        self.req_left = 0
+        self.req_in_group = False
+        self.req_acked = False
+        self.req_until_ack = False
+        self.reply_acked = False
+
+    def request(self, page: int, count: int) -> bool:
+        """radiant_profile_sdm_request(): broadcast copies. False = refused."""
+        if page not in SDM_REQUESTABLE:
+            return False
+        self.req_page = page
+        self.req_left = count or 1
+        self.req_acked = False
+        self.req_until_ack = False
+        self.reply_acked = False
+        self.req_in_group = False
+        return True
+
+    def rx(self, payload: bytes) -> bool:
+        """radiant_profile_sdm_handle_request(). True if a reply was scheduled."""
+        if len(payload) < 8 or payload[0] != PAGE_COMMON_REQUEST:
+            return False
+        if payload[7] != 0x01:
+            return False
+        acked = bool(payload[5] & 0x80)
+        count = payload[5] & 0x7F
+        until_ack = count == 0
+        if until_ack:
+            if not acked:
+                return False
+            count = SDM_REQUEST_UNTIL_ACK_MAX
+        if not self.request(payload[6], count):
+            return False
+        self.req_acked = acked
+        self.req_until_ack = until_ack
+        return True
+
+    def reply_result(self, acknowledged: bool) -> None:
+        if not self.reply_acked:
+            return
+        self.reply_acked = False
+        if acknowledged and self.req_until_ack:
+            self.req_left = 0
+
+    def _page(self, page: int, encode) -> bytes:
+        if page in self.common:
+            return self.common[page]
+        return encode(page)
+
+    def next(self, encode) -> bytes:
+        self.reply_acked = False
+        pos = self.messages % SDM_CYCLE
+        if pos >= SDM_DATA_MESSAGES:
+            even = (self.messages // SDM_CYCLE) % 2 == 0
+            payload = self.common[PAGE_COMMON_MANUFACTURER if even
+                                  else PAGE_COMMON_PRODUCT]
+        else:
+            if self.group_slot == 2:
+                self.req_in_group = self.req_left != 0
+            if self.group_slot >= 2 and self.req_in_group and self.req_left:
+                payload = self._page(self.req_page, encode)
+                self.req_left -= 1
+                self.reply_acked = self.req_acked
+            elif self.group_slot < 2:
+                payload = encode(PAGE_SDM_DEFAULT)
+            else:
+                payload = encode(
+                    PAGE_SDM_CALORIES
+                    if self.group_is_calories and self.caps & SDM_CAP_CALORIES
+                    else PAGE_SDM_BASE)
+
+        self.messages += 1
+        self.group_slot += 1
+        if self.group_slot >= SDM_GROUP_SLOTS:
+            self.group_slot = 0
+            self.group_is_calories = not self.group_is_calories
+        if self.messages % SDM_CYCLE == 0:
+            self.group_slot = 0
+        return payload
+
 
 # ---------------------------------------------------------------------------
 # Common pages

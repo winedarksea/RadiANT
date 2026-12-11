@@ -73,6 +73,9 @@ from ant_session import (  # noqa: E402
 )
 from ant_wire import (  # noqa: E402
     EVENT_CHANNEL_COLLISION,
+    EVENT_TRANSFER_TX_COMPLETED,
+    EVENT_TRANSFER_TX_FAILED,
+    MESG_ACKNOWLEDGED_DATA_ID,
     MESG_CHANNEL_RADIO_TX_POWER_ID,
     MESG_EVENT_ID,
 )
@@ -1127,18 +1130,23 @@ class StrideSensor(Sensor):
     reverse of every other profile in this file. Reserved bytes are still 0xFF
     (ap.encode_sdm_supplementary).
 
-    The common-page rotation is the generic one of Sensor, not the profile's
-    one-page-twice-every-66 (radiant_profile_sdm.c): this is a receiver
-    stimulus, and nothing here claims to be a conformant SDM master.
+    A CONFORMANT SDM MASTER, the same one the firmware runs: the page choice
+    is ap.SdmMaster, the mirror of radiant_profile_sdm.c - 1, 1, X, X for 64
+    messages, then one common page twice (80, 80 in one cycle, 81, 81 in the
+    next), page 3 only because CAPS declares calories. A display's page 70
+    reaches it through on_rx(), and pages 16 and 22 are answered as asked,
+    acknowledged included (run() sends those as acknowledged data and paces on
+    EVENT_TRANSFER_TX_COMPLETED/_FAILED).
     """
 
     device_type = ap.SDM_DEVICE_TYPE
     period = ap.SDM_PERIOD
     label = "stride-based speed and distance, device type 0x7C"
 
-    # 1, 1, X, X - the profile's own interleave, with X alternating between
-    # page 2 and page 3 group by group.
-    GROUP = 4
+    # Page 22: every field this simulation produces, calories included -
+    # which is also what puts page 3 in the rotation.
+    CAPS = (ap.SDM_CAP_TIME | ap.SDM_CAP_DISTANCE | ap.SDM_CAP_SPEED |
+            ap.SDM_CAP_LATENCY | ap.SDM_CAP_CADENCE | ap.SDM_CAP_CALORIES)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -1147,8 +1155,36 @@ class StrideSensor(Sensor):
         self.elapsed_ms = 0.0
         self.strides = 0.0
         self.calories = 0.0
-        self.slot = 0
-        self.group = 0
+        self.master = ap.SdmMaster(self.CAPS, {
+            ap.PAGE_COMMON_MANUFACTURER: ap.encode_common_80(
+                HW_REVISION, MANUFACTURER_ID, MODEL_NUMBER),
+            ap.PAGE_COMMON_PRODUCT: ap.encode_common_81(
+                SW_REVISION, self.serial_number),
+        })
+
+    @property
+    def reply_acked(self) -> bool:
+        """The page next_payload() just returned goes out acknowledged."""
+        return self.master.reply_acked
+
+    def on_rx(self, payload: bytes) -> None:
+        if self.master.rx(payload):
+            print(f"  sdm: display requested page 0x{payload[6]:02x} "
+                  f"x{payload[5] & 0x7F or 'until-ack'}"
+                  f"{' acknowledged' if payload[5] & 0x80 else ''}")
+
+    def on_transfer_end(self, completed: bool) -> None:
+        self.master.reply_result(completed)
+
+    def next_payload(self) -> bytes:
+        self.t += self.period_s
+        self.messages += 1
+        self.advance(self.period_s)
+        # Re-read each time: --privacy-pages sets serial_number after
+        # construction.
+        self.master.common[ap.PAGE_COMMON_PRODUCT] = ap.encode_common_81(
+            SW_REVISION, self.serial_number)
+        return self.master.next(self.encode_page)
 
     def advance(self, dt: float) -> None:
         cycle = self.t % 150.0
@@ -1179,16 +1215,19 @@ class StrideSensor(Sensor):
             return 0
         return int(round((62.6 + 6.1 * self.speed_mm_s / 1000.0) * 16))
 
-    def data_page(self) -> bytes:
-        position = self.slot % self.GROUP
-        self.slot += 1
-        if position == self.GROUP - 1:
-            self.group += 1
-
+    def encode_page(self, page: int) -> bytes:
+        """The bytes of one SDM data page, from the simulated state."""
         speed_int, speed_frac = ap.sdm_speed_split(
             min(int(self.speed_mm_s), ap.SDM_SPEED_MAX_MM_S))
 
-        if position < 2:
+        if page == ap.PAGE_SDM_CAPABILITIES:
+            return ap.encode_sdm_capabilities(self.CAPS)
+        if page == ap.PAGE_SDM_SUMMARY:
+            return ap.encode_sdm_summary(
+                int(self.strides) & 0xFFFFFF,
+                int(self.distance_mm * ap.SDM_SPEED_FRAC_DEN / 1000.0)
+                & 0xFFFFFFFF)
+        if page == ap.PAGE_SDM_DEFAULT:
             return ap.encode_sdm_default(
                 time_frac_200=int((self.elapsed_ms % 1000.0) *
                                   ap.SDM_TIME_FRAC_DEN / 1000.0),
@@ -1202,8 +1241,6 @@ class StrideSensor(Sensor):
                 latency_32=3)
 
         cadence_16 = self._cadence_16()
-        page = (ap.PAGE_SDM_CALORIES if (self.group % 2)
-                else ap.PAGE_SDM_BASE)
         return ap.encode_sdm_supplementary(
             page,
             cadence_strides_min=cadence_16 // 16,
@@ -1452,8 +1489,13 @@ def run(dev, reader, sensors: list[Sensor], seconds: float,
             # transmit. --dry-run has no such constraint and is exact.
             stats[sensor.channel]["skipped"] += 1
             return
-        dev.write(EP_OUT, frame(MESG_BROADCAST_DATA_ID,
-                                bytes([sensor.channel]) + payload))
+        # An acknowledged reply a display asked for (StrideSensor's page 70
+        # answers). Its slot ends with EVENT_TRANSFER_TX_COMPLETED or _FAILED
+        # and no EVENT_TX, which the loop below paces on as well.
+        msg_id = (MESG_ACKNOWLEDGED_DATA_ID
+                  if getattr(sensor, "reply_acked", False)
+                  else MESG_BROADCAST_DATA_ID)
+        dev.write(EP_OUT, frame(msg_id, bytes([sensor.channel]) + payload))
         stats[sensor.channel]["sent"] += 1
 
     while time.monotonic() < end:
@@ -1465,6 +1507,20 @@ def run(dev, reader, sensors: list[Sensor], seconds: float,
                     and body[0] in by_channel):
                 stats[body[0]]["events"] += 1
                 send(by_channel[body[0]])
+            elif (msg_id == MESG_RESPONSE_EVENT_ID and len(body) >= 3
+                  and body[1] == MESG_EVENT_ID
+                  and body[2] in (EVENT_TRANSFER_TX_COMPLETED,
+                                  EVENT_TRANSFER_TX_FAILED)
+                  and body[0] in by_channel):
+                # The end of an acknowledged slot: the outcome first, so a
+                # "send until acknowledged" reply stops before the next page
+                # is chosen, then the next page.
+                sensor = by_channel[body[0]]
+                if hasattr(sensor, "on_transfer_end"):
+                    sensor.on_transfer_end(
+                        body[2] == EVENT_TRANSFER_TX_COMPLETED)
+                stats[body[0]]["events"] += 1
+                send(sensor)
             elif (msg_id == MESG_RESPONSE_EVENT_ID and len(body) >= 3
                   and body[1] == MESG_EVENT_ID
                   and body[2] == EVENT_CHANNEL_COLLISION

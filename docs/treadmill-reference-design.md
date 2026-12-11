@@ -53,10 +53,13 @@ paragraph exists to prevent.
   product too (some do), but it gives up control: SDM has no command pages.
   This node sends both, and `fec_only.conf` drops SDM. The SDM master answers
   a display's page 70 with page 22 (capabilities, its only validity signal)
-  or page 16 (totals). It sends page 3 only when calories are declared, and
-  sends each common page twice in a row (80, 80, then 81, 81 a cycle later)
-  so a 2 Hz receiver hears both. Since 2026-12-11; before that, page 22 was
-  never sent and a half-rate receiver got only one of 80 or 81.
+  or page 16 (totals), as broadcast or, when the request asks for it, as
+  acknowledged data (until acknowledged for `0x80`, at most 16 copies). It
+  sends page 3 only when calories are declared, and sends each common page
+  twice in a row (80, 80, then 81, 81 a cycle later) so a 2 Hz receiver hears
+  both. Since 2026-12-11; before that, page 22 was never sent and a half-rate
+  receiver got only one of 80 or 81. Acknowledged replies are tested in
+  ztest and the simulator, not yet on air.
 - **Two BLE services.** FTMS (`0x1826`, hand-written — neither Zephyr nor NCS
   ships it; the module's `radiant_ble_ftms`) and RSC (`0x1814`, the module's
   `radiant_ble_rscs`, which replaced NCS's `bt_rscs_*` so the service builds on

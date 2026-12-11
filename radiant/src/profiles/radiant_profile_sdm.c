@@ -356,6 +356,11 @@ static int sdm_data_page(uint8_t page, uint8_t counter, uint8_t *body,
 
 		if (rc == 0) {
 			sdm->on_request_left--;
+			/* The node sends this one acknowledged; a 0x80 request's
+			 * success arrives in reply_result() before the next slot
+			 * is encoded, so the group's second X slot reverts to
+			 * page 2/3 once a copy has been acknowledged. */
+			sdm->reply_acked = sdm->on_request_acked;
 		}
 		return rc;
 	}
@@ -503,12 +508,25 @@ int radiant_profile_sdm_request(struct radiant_profile_sdm *sdm, uint8_t page, u
 
 	sdm->on_request_page = page;
 	sdm->on_request_left = (count == 0u) ? 1u : count;
+	/* A new request supersedes the old one whole, including the outcome of
+	 * an acknowledged copy of it still in flight (reply_result()). */
+	sdm->on_request_acked = false;
+	sdm->on_request_until_ack = false;
+	sdm->reply_acked = false;
+	/* And its claim on this group's X pair: a request landing between
+	 * slots 2 and 3 while an older one holds the pair waits for the next
+	 * slot 2, as one landing on an idle group does, rather than starting
+	 * unpaired at slot 3. */
+	sdm->on_request_in_group = false;
 	return 0;
 }
 
 int radiant_profile_sdm_handle_request(struct radiant_profile_sdm *sdm, const uint8_t *body)
 {
 	uint8_t count;
+	bool    acked;
+	bool    until_ack;
+	int     rc;
 
 	if (sdm == NULL || body == NULL) {
 		return -EINVAL;
@@ -522,19 +540,41 @@ int radiant_profile_sdm_handle_request(struct radiant_profile_sdm *sdm, const ui
 		return -ENOTSUP;
 	}
 
-	/* Byte 5, Common Pages: bits 0-6 are the count, bit 7 asks for an
-	 * acknowledged reply, 0x80 means "until a successful acknowledge" and
-	 * 0x00 is invalid. The reply is broadcast either way; see the header
-	 * for why that is a gap and not the profile's rule. */
+	/* Byte 5, Common Pages 6.2.3: bits 0-6 are the count, bit 7 asks for
+	 * acknowledged copies, 0x80 means "until a successful acknowledge" and
+	 * 0x00 is invalid. The header says why bit 7 is honoured here. */
+	acked = ((body[5] & 0x80u) != 0u);
 	count = (uint8_t)(body[5] & 0x7Fu);
-	if (count == 0u) {
-		if ((body[5] & 0x80u) == 0u) {
+	until_ack = (count == 0u);
+	if (until_ack) {
+		if (!acked) {
 			return -EINVAL;
 		}
-		count = RADIANT_PROFILE_SDM_REQUEST_UNTIL_ACK_COUNT;
+		count = RADIANT_PROFILE_SDM_REQUEST_UNTIL_ACK_MAX;
 	}
 
-	return radiant_profile_sdm_request(sdm, body[6], count);
+	rc = radiant_profile_sdm_request(sdm, body[6], count);
+	if (rc == 0) {
+		sdm->on_request_acked = acked;
+		sdm->on_request_until_ack = until_ack;
+	}
+	return rc;
+}
+
+bool radiant_profile_sdm_reply_acked(const struct radiant_profile_sdm *sdm)
+{
+	return (sdm != NULL) && sdm->reply_acked;
+}
+
+void radiant_profile_sdm_reply_result(struct radiant_profile_sdm *sdm, bool acknowledged)
+{
+	if (sdm == NULL || !sdm->reply_acked) {
+		return;
+	}
+	sdm->reply_acked = false;
+	if (acknowledged && sdm->on_request_until_ack) {
+		sdm->on_request_left = 0u;
+	}
 }
 
 enum radiant_profile_slot_kind radiant_profile_sdm_next(struct radiant_profile_sdm *sdm, uint8_t *body)
@@ -545,6 +585,9 @@ enum radiant_profile_slot_kind radiant_profile_sdm_next(struct radiant_profile_s
 		return RADIANT_PROFILE_SLOT_IDLE;
 	}
 
+	/* Describes the page returned below and nothing older: sdm_data_page()
+	 * sets it again if this one is an acknowledged reply. */
+	sdm->reply_acked = false;
 	kind = radiant_profile_sched_next(&sdm->sched, body);
 
 	if (kind == RADIANT_PROFILE_SLOT_CLIENT) {

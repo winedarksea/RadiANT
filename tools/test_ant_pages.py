@@ -3263,5 +3263,122 @@ class TestAgainstTheAerosenseDecoders(unittest.TestCase):
         self.assertEqual(correct_delta, 100)
 
 
+class TestSdmMaster(unittest.TestCase):
+    """ap.SdmMaster mirrors radiant_profile_sdm_next(); same cases as
+    radiant/tests/src/test_profile_sdm.c."""
+
+    COMMON = {0x50: bytes([0x50]) + bytes(7), 0x51: bytes([0x51]) + bytes(7)}
+    CAPS = ap.SDM_CAP_SPEED
+
+    @staticmethod
+    def encode(page: int) -> bytes:
+        return bytes([page]) + bytes(7)
+
+    def run_pages(self, m, n: int) -> list:
+        return [m.next(self.encode)[0] for _ in range(n)]
+
+    def test_interleave_and_common_pair(self):
+        m = ap.SdmMaster(self.CAPS | ap.SDM_CAP_CALORIES, self.COMMON)
+        pages = self.run_pages(m, 2 * ap.SDM_CYCLE)
+        for g in range(16):
+            x = 0x03 if g % 2 else 0x02
+            self.assertEqual(pages[4 * g:4 * g + 4], [1, 1, x, x], g)
+        self.assertEqual(pages[64:66], [0x50, 0x50])
+        self.assertEqual(pages[66:70], [1, 1, 2, 2])
+        self.assertEqual(pages[130:132], [0x51, 0x51])
+        # A 2 Hz receiver on either phase hears both common pages.
+        for phase in (0, 1):
+            heard = set(pages[phase::2])
+            self.assertTrue({0x50, 0x51} <= heard, phase)
+
+    def test_no_page_3_without_a_calorie_figure(self):
+        m = ap.SdmMaster(self.CAPS, self.COMMON)
+        pages = self.run_pages(m, 4 * ap.SDM_CYCLE)
+        self.assertNotIn(0x03, pages)
+        self.assertEqual(pages.count(0x02), 4 * 16 * 2)
+
+    def test_on_request_takes_one_x_pair(self):
+        m = ap.SdmMaster(self.CAPS, self.COMMON)
+        self.assertTrue(m.request(ap.PAGE_SDM_CAPABILITIES, 2))
+        self.assertFalse(m.request(ap.PAGE_SDM_DEFAULT, 1))
+        pages = self.run_pages(m, 16)
+        self.assertEqual(pages[2:4], [0x16, 0x16])
+        self.assertEqual(pages.count(0x16), 2)
+        self.assertEqual(pages.count(0x01), 8)
+        # Landing between slots 2 and 3: waits for the next pair.
+        m = ap.SdmMaster(self.CAPS, self.COMMON)
+        pages = self.run_pages(m, 3)
+        m.request(ap.PAGE_SDM_CAPABILITIES, 2)
+        pages += self.run_pages(m, 13)
+        self.assertNotEqual(pages[3], 0x16)
+        self.assertEqual(pages[6:8], [0x16, 0x16])
+        # The same when an older request holds the pair.
+        m = ap.SdmMaster(self.CAPS, self.COMMON)
+        m.request(ap.PAGE_SDM_CAPABILITIES, 2)
+        pages = self.run_pages(m, 3)
+        self.assertEqual(pages[2], 0x16)
+        m.request(ap.PAGE_SDM_SUMMARY, 2)
+        pages += self.run_pages(m, 13)
+        self.assertEqual(pages[3], 0x02)
+        self.assertEqual(pages[6:8], [0x10, 0x10])
+
+    def test_page_70_count_and_validation(self):
+        m = ap.SdmMaster(self.CAPS, self.COMMON)
+        self.assertTrue(m.rx(ap.encode_common_70(0x16, count=2)))
+        self.assertEqual(self.run_pages(m, 16).count(0x16), 2)
+        self.assertTrue(m.rx(ap.encode_common_70(0x16, count=0, acked=True)))
+        self.assertEqual(m.req_left, ap.SDM_REQUEST_UNTIL_ACK_MAX)
+        self.assertFalse(m.rx(ap.encode_common_70(0x16, count=0)))
+        self.assertFalse(m.rx(ap.encode_common_70(ap.PAGE_SDM_DEFAULT, 1)))
+        bad_type = bytearray(ap.encode_common_70(0x10, 1))
+        bad_type[7] = 0x02
+        self.assertFalse(m.rx(bytes(bad_type)))
+
+    def next_reply(self, m, ack: bool, limit: int = 16):
+        """(index, acked) of the next page-22 copy, reporting `ack` for it."""
+        for i in range(limit):
+            page = m.next(self.encode)[0]
+            if page != 0x16:
+                self.assertFalse(m.reply_acked)
+                continue
+            acked = m.reply_acked
+            m.reply_result(ack)
+            return i, acked
+        return None, None
+
+    def test_acknowledged_reply(self):
+        m = ap.SdmMaster(self.CAPS, self.COMMON)
+        m.rx(ap.encode_common_70(0x16, count=2, acked=True))
+        got = [self.next_reply(m, True) for _ in range(3)]
+        self.assertEqual(got, [(2, True), (0, True), (None, None)])
+        # 0x80: three failures, then a success at slot 3 ends it.
+        m = ap.SdmMaster(self.CAPS, self.COMMON)
+        m.rx(ap.encode_common_70(0x16, count=0, acked=True))
+        self.assertEqual([self.next_reply(m, False)[0] for _ in range(3)],
+                         [2, 0, 2])
+        self.assertEqual(self.next_reply(m, True), (0, True))
+        self.assertEqual(self.next_reply(m, True, 64), (None, None))
+        # Success at slot 2: slot 3 is page 2 again.
+        m = ap.SdmMaster(self.CAPS, self.COMMON)
+        m.rx(ap.encode_common_70(0x16, count=0, acked=True))
+        self.assertEqual(self.next_reply(m, True), (2, True))
+        self.assertEqual(m.next(self.encode)[0], 0x02)
+        # A display that never acknowledges: bounded.
+        m = ap.SdmMaster(self.CAPS, self.COMMON)
+        m.rx(ap.encode_common_70(0x16, count=0, acked=True))
+        n = 0
+        while self.next_reply(m, False)[0] is not None:
+            n += 1
+        self.assertEqual(n, ap.SDM_REQUEST_UNTIL_ACK_MAX)
+        # A new request is not cancelled by the old copy's success.
+        m = ap.SdmMaster(self.CAPS, self.COMMON)
+        m.rx(ap.encode_common_70(0x16, count=0, acked=True))
+        self.run_pages(m, 3)
+        self.assertTrue(m.reply_acked)
+        m.rx(ap.encode_common_70(0x16, count=0, acked=True))
+        m.reply_result(True)
+        self.assertEqual(m.req_left, ap.SDM_REQUEST_UNTIL_ACK_MAX)
+
+
 if __name__ == "__main__":
     unittest.main()

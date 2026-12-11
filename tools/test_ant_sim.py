@@ -1364,5 +1364,57 @@ class TestRunPacing(unittest.TestCase):
                                    "900 EVENT_TX, 60 collisions")
 
 
+@unittest.skipIf(ant_sim is None, "pyusb is not installed")
+class TestStrideSensorConforms(unittest.TestCase):
+    """StrideSensor runs ap.SdmMaster: the profile's own interleave, and
+    page 70 answered as asked."""
+
+    def test_rotation_is_the_profiles(self):
+        sensor = build("sdm")
+        pages = [sensor.next_payload() for _ in range(2 * ap.SDM_CYCLE)]
+        ids = [p[0] for p in pages]
+        self.assertEqual(ids[:8], [1, 1, 2, 2, 1, 1, 3, 3])
+        self.assertEqual(ids[64:66], [0x50, 0x50])
+        self.assertEqual(ids[130:132], [0x51, 0x51])
+        # Page 3 is legitimate here: the sensor declares calories.
+        self.assertTrue(sensor.CAPS & ap.SDM_CAP_CALORIES)
+
+    def test_page_22_on_request(self):
+        sensor = build("sdm")
+        sensor.on_rx(ap.encode_common_70(ap.PAGE_SDM_CAPABILITIES, count=2))
+        pages = [sensor.next_payload() for _ in range(8)]
+        self.assertEqual(pages[2], ap.encode_sdm_capabilities(sensor.CAPS))
+        self.assertEqual(pages[3], pages[2])
+        self.assertFalse(sensor.reply_acked)
+
+    def test_acknowledged_reply_through_run(self):
+        # A request for one acknowledged copy: run() writes it as 0x4F and
+        # paces the next page on EVENT_TRANSFER_TX_COMPLETED.
+        sensor = build("sdm")
+        sensor.on_rx(ap.encode_common_70(ap.PAGE_SDM_SUMMARY, count=0,
+                                         acked=True))
+        written = []
+
+        class Dev:
+            def write(self, _ep, data):
+                written.append(bytes(data))
+
+        ev = ant_sim.MESG_RESPONSE_EVENT_ID
+        tx = (ev, bytes([0, ant_sim.MESG_EVENT_ID, ant_sim.EVENT_TX]))
+        done = (ev, bytes([0, ant_sim.MESG_EVENT_ID,
+                           ant_sim.EVENT_TRANSFER_TX_COMPLETED]))
+        # Messages 0, 1 are page 1; the third send is the acknowledged
+        # reply; its completion paces the fourth, which is page 2 again.
+        timed = [(0.02, tx), (0.04, tx), (0.06, tx), (0.08, done)]
+        stats = ant_sim.run(Dev(), _ScriptedReader(timed), [sensor], 0.2,
+                            False)
+        ids = [(w[2], w[4]) for w in written]
+        self.assertEqual(ids, [(0x4E, 0x01), (0x4E, 0x01),
+                               (0x4F, ap.PAGE_SDM_SUMMARY), (0x4E, 0x02)])
+        self.assertEqual(stats[0]["events"], 4)
+        self.assertEqual(stats[0]["fallback"], 0)
+        self.assertEqual(sensor.master.req_left, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

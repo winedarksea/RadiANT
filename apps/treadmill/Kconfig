@@ -350,6 +350,27 @@ config TREADMILL_MAX_INCLINE_DECI
 	  The highest the deck may be commanded. 150 is 15.0 %. Same clamp
 	  and refusal split as the minimum.
 
+config TREADMILL_INCLINE_STEP_DECI
+	int "smallest incline change the deck makes, 0.1 %"
+	range 1 100
+	default 5
+	help
+	  The Minimum Increment field of FTMS's Supported Inclination Range
+	  when BLE is on: 5 is 0.5 %, the usual step of a commercial deck.
+	  An app uses it to size its +/- buttons. It is advertised, not
+	  enforced: a command between two steps still reaches set_incline()
+	  as sent, and rounding it to what the actuator can do is the
+	  driver's job. ANT+ FE-C carries no step at all.
+
+config TREADMILL_SPEED_STEP_CENTI_KPH
+	int "smallest speed change the belt makes, 0.01 km/h"
+	range 1 100
+	default 10
+	help
+	  The Minimum Increment field of FTMS's Supported Speed Range when
+	  BLE is on: 10 is 0.10 km/h. Advertised, not enforced, as for the
+	  incline step.
+
 # ── The BLE side ────────────────────────────────────────────────────────────
 
 config TREADMILL_BLE

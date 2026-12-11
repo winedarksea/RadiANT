@@ -704,18 +704,38 @@ static void load_fec_page(void)
 #endif /* CONFIG_RADIANT_SEC_PROVENANCE */
 
 #if defined(CONFIG_TREADMILL_ANT_SDM)
+/*
+ * Paced by EVENT_TX like FE-C, and ALSO by EVENT_TRANSFER_TX_COMPLETED and
+ * _FAILED: a page-70 reply the display asked to have acknowledged goes out as
+ * acknowledged data, and that slot ends with one of those two and no EVENT_TX
+ * (radiant_profile_sdm_handle_request()). Without the second trigger the
+ * channel would stop being refilled after the first acknowledged reply and
+ * repeat it for the rest of the session.
+ */
 static void load_sdm_page(void)
 {
 	uint8_t body[8];
 	enum radiant_profile_slot_kind kind;
+	bool acked;
 
 	/* As load_fec_page(): SDM page 1's distance_m/distance_frac pair torn
 	 * across a metre roll-over reads as a 255 m jump. */
 	k_sched_lock();
 	kind = radiant_profile_sdm_next(&sdm, body);
+	acked = radiant_profile_sdm_reply_acked(&sdm);
 	k_sched_unlock();
 	if (kind == RADIANT_PROFILE_SLOT_IDLE) {
 		return;
+	}
+	if (acked) {
+		if (radiant_ant_acknowledge_message_tx(SDM_CHANNEL, sizeof(body), body) ==
+		    RADIANT_WIRE_RESPONSE_NO_ERROR) {
+			return; /* the transfer's end event loads the next page */
+		}
+		/* Refused (a secured master, a transfer still in flight): the
+		 * copy still goes out, as broadcast, and counts as not
+		 * acknowledged. */
+		radiant_profile_sdm_reply_result(&sdm, false);
 	}
 	(void)radiant_ant_broadcast_message_tx(SDM_CHANNEL, sizeof(body), body);
 }
@@ -743,6 +763,18 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 	    msg->len >= RADIANT_WIRE_MESG_RESPONSE_EVENT_SIZE) {
 		/* data[0] channel, data[1] the message id being responded to
 		 * (0 for an event), data[2] the code. */
+#if defined(CONFIG_TREADMILL_ANT_SDM)
+		if (msg->data[0] == SDM_CHANNEL &&
+		    (msg->data[2] == RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED ||
+		     msg->data[2] == RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED)) {
+			/* The end of an acknowledged page-70 reply, and of its
+			 * slot (load_sdm_page()). */
+			radiant_profile_sdm_reply_result(
+				&sdm, msg->data[2] == RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED);
+			load_sdm_page();
+			return;
+		}
+#endif
 		if (msg->data[2] != RADIANT_WIRE_EVENT_TX) {
 			return;
 		}
