@@ -53,6 +53,8 @@ CH_RD = 1  # the HR-RD strap's RD channel
 HUNT_DWELL_MS = 2500
 # RD channel heard nothing for this long: lost, hunt again.
 HUNT_LOST_MS = 5000
+# All four heard nothing: rest this long before the next sweep.
+HUNT_PAUSE_MS = 60000
 
 
 # ── Pure session machines (mirrors of radiant_profile_rd_session.c) ─────
@@ -256,50 +258,79 @@ class PodDisplay:
 
 
 class PassiveHunt:
-    """Where the passive RD slave should listen.
+    """Where the passive RD slave should listen: a mirror of
+    radiant_profile_rd_hunt (radiant_profile_rd_session.h).
 
-    Page 4 byte [1] wins whenever it names a frequency. Otherwise, once the
-    strap's device number is known, step through the four RD frequencies
-    until one is heard, stay while it keeps being heard, and hunt again
-    when it falls silent - the HRM-Pro moves its RD channel and may go
-    minutes without a page 4 (docs/evidence/device-profiles/
-    rd-hrm-pro-onair-2026-12-11.md)."""
+    Page 4 byte [1] wins whenever it names a frequency, and a byte [1] that
+    is not an RD value closes the hunt. Otherwise step through the four RD
+    frequencies every HUNT_DWELL_MS, stay while the strap is heard, and
+    after all four unheard close for HUNT_PAUSE_MS. The HRM-Pro moves its RD
+    channel and may go minutes without a page 4 (docs/evidence/
+    device-profiles/rd-hrm-pro-onair-2026-12-11.md). The tool only starts
+    hunting once it knows the strap's device number."""
 
     def __init__(self):
-        self.freq = 0           # where the RD slave listens; 0 = closed
+        self.freq = 0
         self.byte1_freq = 0
-        self.index = -1
-        self.since_ms = 0       # tuned at
-        self.heard_ms: int | None = None
+        self.not_rd = False
+        self.index = len(ap.RD_RF_FREQS) - 1
+        self.misses = 0
+        self.paused = False
+        self.heard = False
+        self.since_ms = 0
+        self.heard_ms = 0
 
     def on_byte1(self, byte1: int) -> None:
         self.byte1_freq = ap.rd_rf_from_hr_page4(byte1) or 0
+        self.not_rd = self.byte1_freq == 0 and byte1 != 0
 
     def on_rd_heard(self, now_ms: int) -> None:
+        self.heard = True
         self.heard_ms = now_ms
-
-    def tick(self, now_ms: int, devnum_known: bool) -> int | None:
-        """A frequency to retune to, or None to stay."""
-        if self.byte1_freq:
-            if self.freq != self.byte1_freq:
-                self._tune(self.byte1_freq, now_ms)
-                return self.freq
-            return None
-        if not devnum_known:
-            return None
-        if (self.freq and self.heard_ms is not None
-                and not _elapsed(now_ms, self.heard_ms, HUNT_LOST_MS)):
-            return None
-        if self.freq and not _elapsed(now_ms, self.since_ms, HUNT_DWELL_MS):
-            return None
-        self.index = (self.index + 1) % len(ap.RD_RF_FREQS)
-        self._tune(ap.RD_RF_FREQS[self.index], now_ms)
-        return self.freq
+        self.misses = 0
 
     def _tune(self, freq: int, now_ms: int) -> None:
         self.freq = freq
         self.since_ms = now_ms
-        self.heard_ms = None
+        self.heard = False
+
+    def step(self, now_ms: int) -> int:
+        """radiant_profile_rd_hunt_tick(): where to listen, 0 = closed."""
+        if self.byte1_freq:
+            self.paused = False
+            if self.freq != self.byte1_freq:
+                self._tune(self.byte1_freq, now_ms)
+            return self.freq
+        if self.not_rd:
+            self.freq = 0
+            return 0
+        if self.freq and self.heard and not _elapsed(now_ms, self.heard_ms, HUNT_LOST_MS):
+            return self.freq
+        if self.paused:
+            if not _elapsed(now_ms, self.since_ms, HUNT_PAUSE_MS):
+                return 0
+            self.paused = False
+            self.misses = 0
+        elif self.freq:
+            if not self.heard and not _elapsed(now_ms, self.since_ms, HUNT_DWELL_MS):
+                return self.freq
+            self.misses += 1
+            if self.misses >= len(ap.RD_RF_FREQS):
+                self.paused = True
+                self.since_ms = now_ms
+                self.freq = 0
+                return 0
+        self.index = (self.index + 1) % len(ap.RD_RF_FREQS)
+        self._tune(ap.RD_RF_FREQS[self.index], now_ms)
+        return self.freq
+
+    def tick(self, now_ms: int, devnum_known: bool) -> int | None:
+        """A frequency to retune to (0 = close), or None to stay."""
+        if not devnum_known and not self.byte1_freq:
+            return None
+        before = self.freq
+        after = self.step(now_ms)
+        return None if after == before else after
 
 
 # ── Figures ──────────────────────────────────────────────────────────────

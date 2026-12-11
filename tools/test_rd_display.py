@@ -192,40 +192,61 @@ class PodTests(unittest.TestCase):
 
 
 class HuntTests(unittest.TestCase):
+    """The same cases as test_profile_rd_session.c's test_hunt_*."""
+
     def test_waits_for_the_device_number(self):
         h = rdd.PassiveHunt()
         self.assertIsNone(h.tick(0, devnum_known=False))
-        self.assertEqual(h.tick(0, devnum_known=True), ap.RD_RF_FREQS[0])
+        self.assertEqual(h.tick(0, devnum_known=True), 3)
 
-    def test_steps_through_the_four_then_stays_when_heard(self):
+    def test_steps_then_pauses(self):
         h = rdd.PassiveHunt()
-        seen = [h.tick(0, True)]
         t = 0
-        while len(seen) < 5:
-            t += 100
-            f = h.tick(t, True)
-            if f is not None:
-                seen.append(f)
-        self.assertEqual(seen[:4], list(ap.RD_RF_FREQS))
-        self.assertEqual(seen[4], ap.RD_RF_FREQS[0])  # wraps
-        # Heard: stays put while it keeps being heard.
-        h.on_rd_heard(t)
-        for u in range(t, t + 4000, 100):
-            h.on_rd_heard(u)
-            self.assertIsNone(h.tick(u, True))
-        # Silent for HUNT_LOST_MS: moves on.
-        last = t + 3900
-        self.assertIsNone(h.tick(last + rdd.HUNT_LOST_MS - 1, True))
-        self.assertIsNotNone(h.tick(last + rdd.HUNT_LOST_MS, True))
+        for f in (3, 39, 61, 75):
+            self.assertEqual(h.step(t), f)
+            self.assertEqual(h.step(t + rdd.HUNT_DWELL_MS - 1), f)
+            t += rdd.HUNT_DWELL_MS
+        self.assertEqual(h.step(t), 0)
+        self.assertEqual(h.step(t + rdd.HUNT_PAUSE_MS - 1), 0)
+        self.assertEqual(h.step(t + rdd.HUNT_PAUSE_MS), 3)
 
-    def test_byte1_wins(self):
+    def test_stays_while_heard(self):
         h = rdd.PassiveHunt()
-        h.tick(0, True)
+        self.assertEqual(h.step(0), 3)
+        self.assertEqual(h.step(2500), 39)
+        t = 3000
+        while t < 60000:
+            h.on_rd_heard(t)
+            self.assertEqual(h.step(t), 39)
+            t += 500
+        t -= 500
+        self.assertEqual(h.step(t + rdd.HUNT_LOST_MS - 1), 39)
+        self.assertEqual(h.step(t + rdd.HUNT_LOST_MS), 61)
+
+    def test_byte1_wins_and_not_rd_closes(self):
+        h = rdd.PassiveHunt()
+        h.step(0)
         h.on_byte1(4)  # 2461 MHz = RF 61
-        self.assertEqual(h.tick(100, True), 61)
-        self.assertIsNone(h.tick(10000, True))  # stays even unheard
+        self.assertEqual(h.step(100), 61)
+        self.assertEqual(h.step(100000), 61)
         h.on_byte1(0)
-        self.assertIsNotNone(h.tick(20000, True))
+        self.assertNotEqual(h.step(200000), 0)
+        h.on_byte1(0xFF)
+        self.assertEqual(h.step(200100), 0)
+        self.assertEqual(h.step(900000), 0)
+
+    def test_constants_match_c(self):
+        import re
+        import os
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "radiant",
+                            "include", "radiant", "radiant_profile_rd_session.h")
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        for name, value in (("DWELL", rdd.HUNT_DWELL_MS), ("LOST", rdd.HUNT_LOST_MS),
+                            ("PAUSE", rdd.HUNT_PAUSE_MS)):
+            m = re.search(rf"RADIANT_PROFILE_RD_HUNT_{name}_MS\s+(\d+)u", text)
+            self.assertIsNotNone(m, name)
+            self.assertEqual(int(m.group(1)), value, name)
 
 
 class FigureTests(unittest.TestCase):
