@@ -1070,8 +1070,13 @@ class TestCompatTierIIBoundedWindow(unittest.TestCase):
     N = 8
 
     def verifier(self, window=N, period_s=None):
-        return ant_verify.CompatVerifier(self.ROOT, self.EPOCH, self.DEVNUM,
-                                         window=window, period_s=period_s)
+        v = ant_verify.CompatVerifier(self.ROOT, self.EPOCH, self.DEVNUM,
+                                      window=window, period_s=period_s)
+        # A sender that already claimed compat (its beacon was heard), so a
+        # forged first page is a failure: TestCompatForeignPages covers the
+        # unclaimed case.
+        v.claimed = True
+        return v
 
     def window(self, v, index: int, covered: int | None = None,
                forge: bool = False) -> list:
@@ -1211,6 +1216,8 @@ class TestCompatTierIAuthenticatedFloor(unittest.TestCase):
 
     def setUp(self):
         self.v = ant_verify.CompatVerifier(self.ROOT, self.EPOCH, self.DEVNUM)
+        # Claimed, as in TestCompatTierIIBoundedWindow.verifier().
+        self.v.claimed = True
 
     def genuine(self, counter: int) -> bytes:
         tag = ant_verify.rc.compat_tier1_tag(self.v.k_auth, self.EPOCH,
@@ -1308,6 +1315,69 @@ class TestCompatTierIAuthenticatedFloor(unittest.TestCase):
 
 
 @unittest.skipIf(ant_verify is None, "pyusb is not installed")
+class TestCompatForeignPages(unittest.TestCase):
+    """Another vendor's pages on the attestation numbers are not failures.
+
+    A Garmin HRM-Pro (device type 0x78) sends HR pages 0x71 and 0x72 of its
+    own (docs/radiant-security-compat.md section 11.8). Before the sender has
+    claimed compat - a beacon frame 0 with this key's hint, or a verified page
+    - a failed attestation page is counted in `foreign` and judged as nothing,
+    as radiant_sec_compat.c does. After the claim it is a failure again.
+    """
+
+    ROOT = bytes(range(16))
+    EPOCH = 7
+    DEVNUM = 42347
+    # The HRM-Pro's 0x72 as captured (and toggled), and its 0x71's first four
+    # bytes with an HR shared tail standing in for the rest.
+    GARMIN = [bytes.fromhex(h) for h in (
+        "0aff0000fb960f52", "720149" "20fb960f52",
+        "f2014920fb960f52", "710100ff309a1052", "f10100ff309a1052",
+        "04010000309a1052")]
+    ATTEST = 4
+
+    def feed_garmin(self, v) -> list:
+        return [v.feed(p, 0.25 * i) for i, p in enumerate(self.GARMIN)]
+
+    def test_garmin_pages_are_foreign_not_failures(self):
+        for window in (None, 8):
+            with self.subTest(window=window):
+                v = ant_verify.CompatVerifier(self.ROOT, self.EPOCH,
+                                              self.DEVNUM, window=window,
+                                              period_s=8070 / 32768)
+                outcomes = self.feed_garmin(v)
+                self.assertNotIn(ant_verify.ATTEST_UNVERIFIED, outcomes)
+                summary = v.summary()
+                # With a window, a Tier II page closing a short window is
+                # LOST (nothing to check), not a tag failure, here as ever.
+                self.assertEqual(summary["foreign"],
+                                 self.ATTEST if window is None else 2)
+                self.assertFalse(summary["claimed"])
+                self.assertEqual(summary["tier_i"]["unverified"], 0)
+                self.assertEqual(summary["tier_ii"]["unverified"], 0)
+                # Still not verified: attestation was expected and none came.
+                self.assertEqual(summary["verdict"],
+                                 ant_verify.ATTEST_UNVERIFIED)
+                self.assertNotEqual(summary["reason"],
+                                    ant_verify.REASON_FAILED)
+
+    def test_after_a_beacon_claim_the_same_pages_fail(self):
+        v = ant_verify.CompatVerifier(self.ROOT, self.EPOCH, self.DEVNUM)
+        wrong = bytes(b ^ 0xFF for b in v.expected_hint)
+        v.feed(ant_verify.ap.encode_compat_beacon(
+            ant_verify.ap.CompatBeacon(key_group_hint=wrong))[0])
+        self.assertFalse(v.claimed)
+        v.feed(ant_verify.ap.encode_compat_beacon(
+            ant_verify.ap.CompatBeacon(key_group_hint=v.expected_hint))[0])
+        self.assertTrue(v.claimed)
+        outcomes = self.feed_garmin(v)
+        self.assertEqual(outcomes.count(ant_verify.ATTEST_UNVERIFIED),
+                         self.ATTEST)
+        summary = v.summary()
+        self.assertEqual(summary["foreign"], 0)
+        self.assertEqual(summary["reason"], ant_verify.REASON_FAILED)
+
+
 class TestCompatTierICounterWrap(unittest.TestCase):
     """The 16-bit Tier I counter wraps after 65536 intervals and the wrap
     advances the epoch by 1 on both sides (docs/radiant-security.md 3.5). As

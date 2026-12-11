@@ -273,6 +273,14 @@ class CompatVerifier:
         self.hint_matches = 0
         self.announce_verified = 0
         self.announce_unverified = 0
+        # The sender claimed compat: a beacon frame 0 with this key's hint,
+        # or a page that verified (radiant_sec_compat.c `claimed`). Until
+        # then a failed attestation page is FOREIGN - another vendor's page
+        # on the same number, as a Garmin HRM-Pro's own 0x71/0x72 - and is
+        # counted in `foreign` only, never as a failure
+        # (docs/radiant-security-compat.md section 11.8).
+        self.claimed = False
+        self.foreign = 0
 
         # The last VERIFIED Tier I counter, in full (wraps << 16 | on-air
         # bits): the replay floor, as rx_t1_last in radiant_sec_compat.c,
@@ -385,6 +393,7 @@ class CompatVerifier:
         if (index == ap.COMPAT_FRAME_BEACON_0
                 and got["key_group_hint"] == self.expected_hint):
             self.hint_matches += 1
+            self.claimed = True
         if (ap.COMPAT_FRAME_BEACON_0 in self._frames
                 and ap.COMPAT_FRAME_BEACON_1 in self._frames):
             try:
@@ -474,8 +483,12 @@ class CompatVerifier:
                 if missing > 0:
                     self.tier1[ATTEST_LOST] += missing
             self.t1_floor = counter
+            self.claimed = True
             self.tier1[ATTEST_VERIFIED] += 1
             return ATTEST_VERIFIED
+        if not self.claimed:
+            self.foreign += 1
+            return None
         self.tier1[ATTEST_UNVERIFIED] += 1
         return ATTEST_UNVERIFIED
 
@@ -549,6 +562,9 @@ class CompatVerifier:
         self.t2_last_seen_t = t
 
         if self.window is None:
+            if not self.claimed:
+                self.foreign += 1
+                return None
             self.tier2["unconfigured"] += 1
             return ATTEST_UNVERIFIED
         if overflow or len(covered) < self.window - 1:
@@ -572,6 +588,9 @@ class CompatVerifier:
             if expected == got["tag"]:
                 break
         else:
+            if not self.claimed:
+                self.foreign += 1
+                return None
             self.tier2[ATTEST_UNVERIFIED] += 1
             return ATTEST_UNVERIFIED
         if index != self.last_window_index:
@@ -580,6 +599,7 @@ class CompatVerifier:
             self.last_window_index = index
         self.t2_floor = index
         self.t2_next = index + 1
+        self.claimed = True
         self.tier2[ATTEST_VERIFIED] += 1
         return ATTEST_VERIFIED
 
@@ -724,6 +744,10 @@ class CompatVerifier:
             "beacon_frames": self.beacon_frames,
             "beacon_malformed": self.beacon_malformed,
             "key_group_hint_matches": self.hint_matches,
+            # Attestation page numbers that failed before the sender claimed
+            # compat: another vendor's pages, not failures.
+            "claimed": self.claimed,
+            "foreign": self.foreign,
             "beacon": None if self.beacon is None else {
                 "version": self.beacon.version,
                 "attest_available": self.beacon.attest_available,

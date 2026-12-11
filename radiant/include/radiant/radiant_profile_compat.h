@@ -383,6 +383,29 @@ void radiant_profile_compat_sent(struct radiant_profile_compat *pc, const uint8_
  * ask "is this page mine", so that a profile never has to name 0x70. */
 bool radiant_profile_compat_is_compat_page(uint8_t byte0);
 
+/*
+ * The receive side, one call per received message on a compat channel: maps
+ * byte [0] to the attestation subtype, hands a well-formed beacon frame 0's
+ * key-group hint to the attestation layer as the sender's claim to be a
+ * compat node, and feeds every message to radiant_sec_compat_rx().
+ *
+ * THE PAGE NUMBERS COLLIDE. A Garmin HRM-Pro (device type 0x78) sends its own
+ * pages 0x71 and 0x72, which are not RadiANT attestation pages
+ * (docs/radiant-security-compat.md section 11.8). They are still tried, fail,
+ * and come back as -9 (RADIANT_SEC_EFOREIGN) with nothing reported,
+ * because the sender never claimed compat: no matching beacon hint and no
+ * verified page. A failed page after a claim is a forgery, as before. The
+ * page's bytes [4..7] are not this function's business: heart rate's decoder
+ * reads them on every page, a Garmin 0x71/0x72 included.
+ *
+ * `toggle` is true on a device type whose byte [0] bit 7 is a page-change
+ * toggle (heart rate); false on bicycle power, where 0xF1 is a manufacturer
+ * page and not 0x71. Returns radiant_sec_compat_rx()'s code (int: this header
+ * names no radiant_sec type), or -EINVAL for a NULL body.
+ */
+int radiant_profile_compat_rx(uint8_t ch, const uint8_t *body, bool toggle,
+			      uint64_t t_sync);
+
 #ifdef __cplusplus
 }
 #endif

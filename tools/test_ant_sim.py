@@ -262,7 +262,12 @@ class TestAttestedStream(unittest.TestCase):
         summary = analyse_attested(sensor, records, key=bytes(16))
         attestation = summary["attestation"]
         self.assertEqual(attestation["verdict"], ant_verify.ATTEST_UNVERIFIED)
-        self.assertGreater(attestation["tier_i"]["unverified"], 0)
+        # The beacon's hint is not this key's, so the sender never claimed
+        # compat for this receiver: its pages are foreign, not forgeries
+        # (docs/radiant-security-compat.md section 11.8). Still UNVERIFIED,
+        # and the stream still fails.
+        self.assertGreater(attestation["foreign"], 0)
+        self.assertEqual(attestation["tier_i"]["unverified"], 0)
         self.assertEqual(attestation["tier_i"]["verified"], 0)
         self.assertFalse(summary["pass"])
 
