@@ -22,6 +22,21 @@ gate: a control-owner token, plus a motion rule that needs the safety key and
 "remote control" enabled at the console before anything can start the belt or
 tilt the deck remotely.
 
+## Calories (`CONFIG_TREADMILL_FEC_METABOLIC`)
+
+One switch turns on every calorie output: FE-C page 18, SDM page 3 and FTMS
+Expended Energy. On BLE the record then goes out in two notifications at the
+default MTU (FTMS §4.19). The figure is an **estimate** from belt speed, grade
+and what is known about the user (`src/treadmill_energy.c`):
+LCDA graded walking, the Height-Weight-Speed model when the user's height is
+known, RE3 graded running, and Mifflin-St Jeor resting rate when height, age
+and sex are known. The default is gross; `CONFIG_TREADMILL_ENERGY_NET` reports
+net. Even the best equations miss an individual by about 5-12 %. Mass comes
+from FE-C page 55 or the source (75 kg if neither); height, age and sex from
+`treadmill_source_report_user_profile()`. A console that computes its own
+figure reports it with `treadmill_source_report_energy_rate()` and that is
+published instead.
+
 ## Where to start
 
 1. Copy `src/treadmill_source_custom.c` and fill in your driver. Read

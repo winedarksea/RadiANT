@@ -54,6 +54,10 @@ BUILD_ASSERT(IS_ENABLED(CONFIG_RADIANT_BLE_FTMS_TREADMILL) +
 /* The largest data record a notification carries; a larger ATT MTU only
  * means more room than any record here uses. */
 #define DATA_BUF_MAX 64u
+/* The most notifications one split record may take. A 36-byte Treadmill
+ * Data record at the default 20-byte payload needs three; the bound only
+ * stops a machine callback that never returns 0. */
+#define DATA_PARTS_MAX 4u
 
 static const struct radiant_ble_ftms_machine *machine;
 
@@ -322,6 +326,19 @@ static void notify_data_one(struct bt_conn *conn, void *user_data)
 	if (cap > sizeof(buf)) {
 		cap = sizeof(buf);
 	}
+	if (machine->encode_data_part != NULL) {
+		/* FTMS §4.19: the parts back to back, in order. A failed notify
+		 * ends the record: a later part without its predecessors is
+		 * still a valid record, but sending on into a full buffer only
+		 * fails again. */
+		for (unsigned int part = 0u; part < DATA_PARTS_MAX; part++) {
+			len = machine->encode_data_part(buf, cap, part, machine->ctx);
+			if (len <= 0 || bt_gatt_notify(conn, attr, buf, (uint16_t)len) != 0) {
+				break;
+			}
+		}
+		return;
+	}
 	len = machine->encode_data(buf, cap, machine->ctx);
 	if (len > 0) {
 		(void)bt_gatt_notify(conn, attr, buf, (uint16_t)len);
@@ -332,7 +349,8 @@ void radiant_ble_ftms_notify_data(void)
 {
 	const struct bt_gatt_attr *attr = data_attr();
 
-	if (machine == NULL || machine->encode_data == NULL || attr == NULL) {
+	if (machine == NULL || (machine->encode_data == NULL && machine->encode_data_part == NULL) ||
+	    attr == NULL) {
 		return;
 	}
 	bt_conn_foreach(BT_CONN_TYPE_LE, notify_data_one, (void *)attr);

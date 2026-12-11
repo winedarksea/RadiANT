@@ -67,6 +67,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "treadmill_energy.h"
+
 struct treadmill_source;
 
 struct treadmill_source_api {
@@ -261,6 +263,33 @@ void treadmill_source_report_cadence_16(uint32_t strides_min_16);
 void treadmill_source_report_state(uint8_t fe_state);
 
 /*
+ * The calorie estimate's inputs (treadmill_energy.h). All three are optional:
+ * a source that calls none of them gets the estimate from speed, grade and
+ * whatever mass FE-C page 55 supplied (75 kg otherwise). Same report path as
+ * above: an atomic store and one k_work_submit(), no new context.
+ */
+
+/* What the console knows about the user: mass 0.01 kg, height mm, age years,
+ * sex TREADMILL_SEX_*; 0 for any field it does not know. Each non-zero field
+ * replaces the stored one; a later FE-C page 55 mass replaces this mass, and
+ * a later report replaces page 55's. With height known, walking uses the
+ * Height-Weight-Speed model; with height, age and sex, the resting rate is
+ * Mifflin-St Jeor's instead of a population average. */
+void treadmill_source_report_user_profile(uint16_t mass_10g, uint16_t height_mm,
+					  uint8_t age_y, uint8_t sex);
+
+/* The gait, for a machine that can tell (a deck sensor, motor current):
+ * TREADMILL_GAIT_WALK or _RUN overrides the speed thresholds, and
+ * TREADMILL_GAIT_AUTO hands the choice back to them. */
+void treadmill_source_report_gait(uint8_t gait);
+
+/* A metabolic rate the console computed itself, mW (gross or net: whatever
+ * the console means is published as it stands). It replaces the estimate on
+ * every calorie output while fresh: report it at least every
+ * TREADMILL_EXT_RATE_STALE_MS (3 s), or the estimate takes over again. */
+void treadmill_source_report_energy_rate(uint32_t mw);
+
+/*
  * Things that HAPPENED at the machine, as opposed to levels it is at. Each is
  * delivered once, in order (a small queue, not a level word: two presses must
  * not coalesce into one).
@@ -353,5 +382,15 @@ uint32_t treadmill_source_last_speed(void);
 int32_t treadmill_source_last_incline(void);
 uint32_t treadmill_source_last_cadence_16(void);
 uint8_t treadmill_source_last_state(void);
+
+/* The calorie inputs. The profile and the rate come with a report COUNT (0 =
+ * never reported) so the application applies each report once: a page 55
+ * mass written after a source profile must not be overwritten by re-reading
+ * the same old report on every delivery. The profile read returns false (and
+ * writes nothing) if it raced a report in progress; that report's own submit
+ * delivers again. The gait is a plain level. */
+bool treadmill_source_last_user_profile(struct treadmill_energy_profile *out, uint32_t *count);
+uint32_t treadmill_source_last_energy_rate(uint32_t *mw);
+uint8_t treadmill_source_last_gait(void);
 
 #endif /* TREADMILL_SOURCE_H_ */

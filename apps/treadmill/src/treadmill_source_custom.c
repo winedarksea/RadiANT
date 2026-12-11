@@ -51,6 +51,15 @@
  *      report path is built for. Read src/treadmill_source.h's rule 1 first;
  *      it is the non-obvious part.
  *
+ *   5. Optionally, the calorie inputs, if your console has them:
+ *      treadmill_source_report_user_profile() (the user's mass, height, age
+ *      and sex, from the console's user menu), _report_gait() (if a deck or
+ *      motor sensor can tell walking from running) and
+ *      _report_energy_rate() (if the console computes its own calories,
+ *      which then replace the node's estimate on every output - report it
+ *      at least every 3 s). Leave all three out and the node estimates from
+ *      speed and grade alone.
+ *
  * _report_state() is the one that is easy to leave out and the one that costs
  * the most: it is the FE state that FE-C page 16 carries, that a dongle
  * decodes, and that becomes a gym's occupancy signal. A machine that never

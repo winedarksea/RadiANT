@@ -22,10 +22,14 @@ void treadmill_caps_derive(const struct treadmill_source_caps *src,
 	out->speed_cmd = src->set_speed && cfg->allow_speed;
 	out->incline_cmd = src->set_incline && cfg->allow_incline;
 	out->heart_rate = cfg->heart_rate;
+	out->energy = cfg->energy;
 
 	out->ftms_features = FMF_ALWAYS;
 	if (out->heart_rate) {
 		out->ftms_features |= RADIANT_BLE_FTMS_FMF_HEART_RATE;
+	}
+	if (out->energy) {
+		out->ftms_features |= RADIANT_BLE_FTMS_FMF_EXPENDED_ENERGY;
 	}
 	if (out->speed_cmd) {
 		out->ftms_targets |= RADIANT_BLE_FTMS_TSF_SPEED;

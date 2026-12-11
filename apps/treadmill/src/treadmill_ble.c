@@ -50,6 +50,7 @@
 #include <radiant/radiant_ble_adv_payload.h>
 #include <radiant/radiant_ble_dis.h>
 #include <radiant/radiant_ble_ftms.h>
+#include <radiant/radiant_ble_ftms_data.h>
 #include <radiant/radiant_ble_rscs.h>
 #if defined(CONFIG_RADIANT_CTRL_ARBITER)
 #include <radiant/radiant_ctrl_arbiter.h>
@@ -74,9 +75,9 @@ LOG_MODULE_DECLARE(treadmill, CONFIG_TREADMILL_LOG_LEVEL);
 #define INCLINE_MAX_DECI ((int32_t)CONFIG_TREADMILL_MAX_INCLINE_DECI)
 #define INCLINE_STEP_DECI ((uint32_t)CONFIG_TREADMILL_INCLINE_STEP_DECI)
 
-BUILD_ASSERT(TREADMILL_FTMS_DATA_MAX <= 20u,
-	     "the Treadmill Data record must fit the 20-byte payload of a default "
-	     "23-byte ATT_MTU; FTMS 4.19's split is deliberately never exercised");
+BUILD_ASSERT(TREADMILL_FTMS_PART_MIN_CAP <= 20u,
+	     "every part of a split Treadmill Data record must fit the 20-byte "
+	     "payload of a default 23-byte ATT_MTU (FTMS 4.19)");
 
 static atomic_t connections;
 
@@ -86,6 +87,7 @@ static void *grade_provider_user;
 
 static uint32_t last_notify_ms;
 static bool     heart_rate_field;
+static bool     energy_field;
 
 /* FTMS Reset's view: workqueue-owned (reset_view and encode both run there). */
 static struct treadmill_ftms_baseline ftms_baseline;
@@ -123,11 +125,19 @@ static uint32_t machine_epoch(void *ctx)
 	return treadmill_node_epoch(); /* atomic: called on the BT RX thread */
 }
 
-static int machine_encode(uint8_t *buf, size_t cap, void *ctx)
+/* FTMS 4.19: with Expended Energy the record outgrows a 20-byte payload and
+ * goes out in parts. Part 0 snapshots the state; the rest of the record's
+ * parts come from that snapshot, so they describe one instant. Workqueue. */
+static int machine_encode_part(uint8_t *buf, size_t cap, unsigned int part, void *ctx)
 {
+	static struct radiant_ble_ftms_treadmill_data snap;
+
 	ARG_UNUSED(ctx);
-	return treadmill_ftms_data_encode(treadmill_node_state(), &ftms_baseline,
-					  heart_rate_field, buf, cap);
+	if (part == 0u) {
+		treadmill_ftms_data_fill(treadmill_node_state(), &ftms_baseline,
+					 heart_rate_field, energy_field, &snap);
+	}
+	return treadmill_ftms_data_part(&snap, part, buf, cap);
 }
 
 static void machine_reset_done(void *ctx)
@@ -159,7 +169,7 @@ static struct radiant_ble_ftms_machine ftms_machine = {
 		.reset = treadmill_cmd_ftms_reset,
 	},
 	.auth = { .check = treadmill_cmd_ftms_auth },
-	.encode_data = machine_encode,
+	.encode_data_part = machine_encode_part,
 	.session = machine_session,
 	.epoch = machine_epoch,
 	.reset_done = machine_reset_done,
@@ -379,6 +389,7 @@ int treadmill_ble_start(uint16_t devnum, uint32_t serial, const struct treadmill
 	/* The FTMS machine, before anything can connect: what it advertises is
 	 * what its driver can do (treadmill_caps.c). */
 	heart_rate_field = caps->heart_rate;
+	energy_field = caps->energy;
 	ftms_machine.caps.features = caps->ftms_features;
 	ftms_machine.caps.targets = caps->ftms_targets;
 	ftms_machine.caps.speed = (struct radiant_ble_ftms_range){

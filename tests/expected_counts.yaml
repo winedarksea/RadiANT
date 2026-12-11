@@ -129,7 +129,9 @@
 # 2026-12-09: 59 (wip/prov-suite, ADR 0030): radiant.unit.provenance_lobj (the
 # unit suites with CONFIG_RADIANT_SEC_PROVENANCE_LARGE_OBJ=y; test_prov_lobj.c
 # exists only there).
-min_scenarios: 59
+# 2026-12-11: 60: treadmill.energy (apps/treadmill/tests/energy: the calorie
+# estimate against the generated float-reference vectors).
+min_scenarios: 60
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -511,7 +513,9 @@ min_scenarios: 59
 # 2026-12-10 (bluefin pq4): 21911, +1 in radiant.unit.provenance_lobj.
 # 2026-12-10 (bluefin lo1, wip/prov-lobj on df344fbc): 21928, +1 in
 # radiant.unit.provenance_lobj, the rest from df344fbc's cases.
-min_testcases: 21928
+# 2026-12-11: 21945, +15 treadmill.energy (new) and +2 treadmill.pages (FTMS
+# record split, Reset baseline of Expended Energy).
+min_testcases: 21945
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -808,8 +812,11 @@ min_cases.hrm_ble.standby: 20
 # page 51/speed commands leave the target (a refused incline 0 cannot skip Reset levelling).
 # 2026-12-09 (wip/ble-4): +2, RSC parity with the old bt_rscs path (src/rsc.c).
 # 2026-12-09 (bluefin bl4b, wip/ble-4 review 1): +1, SDM cadence is floor plus fraction.
-min_cases.treadmill.pages: 82
+# 2026-12-11: +2, the FTMS 4.19 split record and Expended Energy's Reset baseline.
+min_cases.treadmill.pages: 84
 min_cases.treadmill.hr_rx: 3
+# 2026-12-11: new, the calorie estimate (treadmill_energy.c).
+min_cases.treadmill.energy: 15
 # 2026-11-20: +3 (HAL drift item 5, as radiant.unit).
 # 2026-11-20: +1 (the ETIME retry re-read, as radiant.unit).
 # 2026-11-20: +5 (command: the extended sequence, as radiant.unit).

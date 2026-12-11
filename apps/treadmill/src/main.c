@@ -364,6 +364,28 @@ void treadmill_node_deliver(uint32_t strides)
 				       treadmill_source_last_cadence_16());
 	treadmill_state_add_strides(&state, strides);
 
+	/* The calorie inputs. The profile and the external rate apply once per
+	 * REPORT (by count), so a page 55 mass that arrived after the source's
+	 * profile stands until the source reports again. */
+	{
+		static uint32_t applied_profile;
+		static uint32_t applied_rate;
+		struct treadmill_energy_profile p;
+		uint32_t mw;
+		uint32_t n;
+
+		if (treadmill_source_last_user_profile(&p, &n) && n != applied_profile) {
+			applied_profile = n;
+			treadmill_state_set_profile(&state, &p);
+		}
+		n = treadmill_source_last_energy_rate(&mw);
+		if (n != applied_rate) {
+			applied_rate = n;
+			treadmill_state_set_external_rate(&state, mw);
+		}
+		treadmill_state_set_gait_hint(&state, treadmill_source_last_gait());
+	}
+
 	if (fe != fed_fe_state) {
 		fed_fe_state = fe;
 		if (fe == TREADMILL_STATE_FINISHED) {
@@ -1082,6 +1104,9 @@ int main(void)
 	devnum = unit.devnum;
 
 	treadmill_state_init(&state);
+	treadmill_state_set_energy_config(&state, CONFIG_TREADMILL_ENERGY_RUN_ABOVE_MM_S,
+					  CONFIG_TREADMILL_ENERGY_WALK_BELOW_MM_S,
+					  IS_ENABLED(CONFIG_TREADMILL_ENERGY_NET));
 	treadmill_session_init(&session, &motion_policy);
 	atomic_set(&session_epoch, (atomic_val_t)session.epoch);
 	/* A key report the source made before the session existed would
@@ -1107,6 +1132,7 @@ int main(void)
 			.allow_speed = IS_ENABLED(CONFIG_TREADMILL_CAP_SPEED_TARGET),
 			.allow_incline = IS_ENABLED(CONFIG_TREADMILL_CAP_INCLINE_TARGET),
 			.heart_rate = IS_ENABLED(CONFIG_TREADMILL_HR_RX),
+			.energy = IS_ENABLED(CONFIG_TREADMILL_FEC_METABOLIC),
 		};
 		struct treadmill_cmd_cfg cmd_cfg = {
 			.state = &state,

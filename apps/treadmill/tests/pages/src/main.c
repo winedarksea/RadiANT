@@ -283,14 +283,16 @@ ZTEST(treadmill_pages, test_burn_rate_is_the_estimates_rate_and_survives_a_repor
 	treadmill_state_set_incline(&s, 0);
 	run(&s, 10u);
 
-	/* VO2 39 500 milli-ml/kg/min x 7500 x 3 / 1e5 = 8887 (888.7 kcal/h). */
-	zassert_equal(s.burn_rate_deci, 8887u, "burn rate %u, want 8887",
+	/* RE3 at 3 m/s (running: above the 2.1 m/s switch), 75 kg, no profile:
+	 * 1.44 x 75 standing + (4.43 + 4.53 + 3.33 - 1.44) W/kg x 75
+	 * = 921 750 mW, and 921 750 x 36 / 4184 = 7930 (793.0 kcal/h). */
+	zassert_equal(s.burn_rate_deci, 7930u, "burn rate %u, want 7930",
 		      (unsigned int)s.burn_rate_deci);
 
 	/* What a source report does between ticks: must not disturb it. */
 	treadmill_state_set_speed(&s, 3000u);
 	treadmill_state_add_strides(&s, 1u);
-	zassert_equal(s.burn_rate_deci, 8887u,
+	zassert_equal(s.burn_rate_deci, 7930u,
 		      "a report between ticks changed the rate to %u",
 		      (unsigned int)s.burn_rate_deci);
 
@@ -320,21 +322,22 @@ ZTEST(treadmill_pages, test_energy_is_in_the_right_order_of_magnitude)
 	kcal = (uint32_t)(s.energy_mkcal / 1000u);
 
 	/*
-	 * ACSM at 180 m/min: VO2 = 0.2 x 180 + 3.5 = 39.5 ml/kg/min, so
-	 * 39.5 x 75 / 200 = 14.8 kcal/min = 889 kcal/h.
+	 * RE3 at 3 m/s: 12.29 W/kg gross x 75 kg = 921.75 W, and
+	 * 921.75 x 3600 / 4184 = 793 kcal/h. (ACSM said 889: RE3 is the lower
+	 * and, on the paper's data, the closer figure.)
 	 *
 	 * Asserted as a BAND and not a number, deliberately. The equation is a
 	 * population average with no measurement in it and the exact figure is
-	 * not a property worth pinning; what IS worth pinning is that the
-	 * scale factors are right, because a wrong one lands three orders out
-	 * and the milli-kcal carry is what stops it landing an order low.
+	 * pinned in tests/energy; what IS worth pinning here is that the scale
+	 * factors are right, because a wrong one lands three orders out and
+	 * the milli-kcal carry is what stops it landing an order low.
 	 */
-	zassert_true(kcal > 800u && kcal < 980u,
-		     "expected ~889 kcal/h, got %u - check the 1.2e9 divisor "
+	zassert_true(kcal > 740u && kcal < 850u,
+		     "expected ~793 kcal/h, got %u - check the 4 184 000 divisor "
 		     "in treadmill_state_tick()", kcal);
 
-	/* An incline costs more, and the grade term's divisor is 10000 there
-	 * too - a 100x error would be visible as a wildly larger number. */
+	/* An incline costs more, and the grade is in 0.01 % - a 100x unit
+	 * error would be visible as a wildly larger number. */
 	{
 		struct treadmill_state up;
 		uint32_t               up_kcal;
@@ -349,8 +352,8 @@ ZTEST(treadmill_pages, test_energy_is_in_the_right_order_of_magnitude)
 
 		zassert_true(up_kcal > kcal, NULL);
 		zassert_true(up_kcal < kcal * 2u,
-			     "a 5 %% grade adds about 20 %%, not 100x - if it "
-			     "did, the grade term's divisor is 100 short");
+			     "a 5 %% grade adds about 30 %% (RE3), not 100x - if "
+			     "it did, the grade is being read in the wrong unit");
 	}
 }
 

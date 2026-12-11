@@ -33,12 +33,14 @@ struct treadmill_caps_cfg {
 	bool allow_speed;   /* CONFIG_TREADMILL_CAP_SPEED_TARGET */
 	bool allow_incline; /* CONFIG_TREADMILL_CAP_INCLINE_TARGET */
 	bool heart_rate;    /* CONFIG_TREADMILL_HR_RX */
+	bool energy;        /* CONFIG_TREADMILL_FEC_METABOLIC */
 };
 
 struct treadmill_caps {
 	bool speed_cmd;      /* FTMS 0x02 honoured */
 	bool incline_cmd;    /* FTMS 0x03 and FE-C page 51 honoured */
 	bool heart_rate;     /* HR feature bit and Treadmill Data field */
+	bool energy;         /* Expended Energy feature bit and field */
 	uint32_t ftms_features; /* Fitness Machine Features */
 	uint32_t ftms_targets;  /* Target Setting Features */
 	bool fec_simulation; /* FE-C page 54 Simulation mode bit */

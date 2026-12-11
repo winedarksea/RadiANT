@@ -11,6 +11,20 @@ reads.
 
 ## [Unreleased]
 
+### Changed
+
+- Treadmill calorie estimate: ACSM replaced with LCDA graded walking, the
+  Height-Weight-Speed model when the user's height is known, RE3 graded
+  running and a Mifflin-St Jeor resting rate (ADR 0031). Gross by default,
+  `CONFIG_TREADMILL_ENERGY_NET` for net. The source can report a user
+  profile, the gait, or its own rate. The ANT+ wire is unchanged.
+
+### Added
+
+- Treadmill BLE: FTMS Expended Energy, behind the same switch as FE-C page 18.
+  At the default MTU the Treadmill Data record is split into two
+  notifications (FTMS §4.19).
+
 ## [1.3.0] - 2026-12-10
 
 RadiANT 1.3.0 ships six release images, one per board variant: the Feather

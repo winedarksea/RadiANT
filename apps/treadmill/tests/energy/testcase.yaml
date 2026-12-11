@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The treadmill's calorie estimate (src/treadmill_energy.c) and its use by the
+# state integrator: the generated float-reference vectors, the composite and
+# baseline rules, gait hysteresis, clamps and the external-rate override.
+#
+# Kernel-free, so native_sim. On Windows there is no native_sim:
+#
+#   .\scripts\run_ztest_hw.ps1 -App apps\treadmill\tests\energy -NcsVersion v3.4.0
+tests:
+  treadmill.energy:
+    tags:
+      - radiant
+      - treadmill
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
