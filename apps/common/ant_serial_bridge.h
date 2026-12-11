@@ -44,9 +44,21 @@ extern "C" {
 #else
 #define ANT_BRIDGE_SELF_CHANNEL_TOP 7
 #endif
-/* The lowest self channel; every channel below it is the host's. */
+/* apps/dongle_thread's linked RD channel (CONFIG_ANT_DONGLE_RD_LINK): one
+ * more channel the bridge drives, directly below the self channels. */
+#if defined(CONFIG_ANT_DONGLE_RD_LINK)
+#define ANT_BRIDGE_RD_LINK_CHANNELS 1
+#else
+#define ANT_BRIDGE_RD_LINK_CHANNELS 0
+#endif
+/* The lowest channel the bridge drives; every channel below it is the
+ * host's. */
 #define ANT_BRIDGE_SELF_CHANNEL_LOWEST \
-	(ANT_BRIDGE_SELF_CHANNEL_TOP + 1 - CONFIG_ANT_DONGLE_SELF_CHANNELS)
+	(ANT_BRIDGE_SELF_CHANNEL_TOP + 1 - CONFIG_ANT_DONGLE_SELF_CHANNELS - \
+	 ANT_BRIDGE_RD_LINK_CHANNELS)
+#if defined(CONFIG_ANT_DONGLE_RD_LINK)
+#define ANT_BRIDGE_RD_LINK_CHANNEL ANT_BRIDGE_SELF_CHANNEL_LOWEST
+#endif
 #endif
 
 /* Networks whose host key writes are tracked. A write to a higher network

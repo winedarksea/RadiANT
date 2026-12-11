@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The HR-RD strap's running-dynamics arithmetic: wire scales, step length
+# and vertical ratio from the leader's speed, clamps, the step integrator.
+tests:
+  hrm_ble.rd_metrics:
+    tags:
+      - radiant
+      - hrm_ble
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
