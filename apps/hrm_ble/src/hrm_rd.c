@@ -32,6 +32,7 @@ static struct radiant_profile_rd rdp;
 static struct radiant_profile_rd_session rds;
 static const struct rd_sensor_api *src;
 static uint16_t rd_devnum;
+static uint8_t  rd_trans_type;
 static void (*node_kick)(void);
 
 /* ── The inbox: event thread in, workqueue out ───────────────────────── */
@@ -175,9 +176,17 @@ static int rd_open(uint8_t freq)
 	}
 	rd_assigned = true;
 
-	/* 4.2: the heart-rate channel's device number, transmission type 1. */
+	/*
+	 * The heart-rate channel's device number AND transmission type. 4.2
+	 * says transmission type 1, but a Garmin watch does not find an RD
+	 * channel whose type differs from the heart-rate one: on the
+	 * 2026-12-11 bench it sent 0x4A every 10 s and never pinged a tt 1 RD
+	 * channel beside a tt 5 heart rate, and pinged at once when both were
+	 * 5. A Garmin HRM-Pro puts 0xD1 on both. Devices over the document
+	 * (docs/device-profiles.md 3.13).
+	 */
 	rc = radiant_ant_channel_id_set(HRM_RD_CHANNEL, rd_devnum, RADIANT_PROFILE_RD_DEVICE_TYPE,
-					RADIANT_PROFILE_RD_TRANS_TYPE_HR_RD);
+					rd_trans_type);
 	if (rc == RADIANT_WIRE_RESPONSE_NO_ERROR) {
 		rc = radiant_ant_channel_period_set(HRM_RD_CHANNEL,
 						    RADIANT_PROFILE_RD_PERIOD_HR_RD);
@@ -334,7 +343,7 @@ int hrm_rd_hr_request_page(uint8_t page, uint8_t *body, void *user)
 }
 
 int hrm_rd_init(const struct radiant_profile_common_id *id, uint16_t devnum,
-		void (*kick)(void))
+		uint8_t trans_type, void (*kick)(void))
 {
 	struct radiant_profile_rd_cfg cfg;
 	int err;
@@ -351,6 +360,7 @@ int hrm_rd_init(const struct radiant_profile_common_id *id, uint16_t devnum,
 	}
 	radiant_profile_rd_session_init(&rds);
 	rd_devnum = devnum;
+	rd_trans_type = trans_type;
 	node_kick = kick;
 
 	src = rd_sensor_get();

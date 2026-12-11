@@ -83,6 +83,9 @@ extern "C" {
  * to the optional 20-bit device-number extension, so these are the values a
  * sensor that does not extend its device number transmits. */
 #define RADIANT_PROFILE_RD_TRANS_TYPE       0x05u
+/* The document's value. Deployed straps (a Garmin HRM-Pro) and watches use
+ * the heart-rate channel's type instead; apps/hrm_ble does the same
+ * (docs/device-profiles.md 3.13). */
 #define RADIANT_PROFILE_RD_TRANS_TYPE_HR_RD 0x01u
 
 /* RF index for a standalone pod: 57, the ANT+ public frequency, spelled as an

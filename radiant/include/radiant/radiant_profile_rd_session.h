@@ -44,8 +44,9 @@ extern "C" {
 
 enum radiant_profile_rd_session_action {
 	RADIANT_PROFILE_RD_SESSION_NONE = 0,
-	/* Open the RD master: device type 0x1E, transmission type 1, period
-	 * 8070, on session.rf_freq. */
+	/* Open the RD master: device type 0x1E, the heart-rate channel's
+	 * device number and transmission type, period 8070, on
+	 * session.rf_freq. */
 	RADIANT_PROFILE_RD_SESSION_OPEN,
 	/* Close the RD master. The leader is already released. */
 	RADIANT_PROFILE_RD_SESSION_CLOSE,
