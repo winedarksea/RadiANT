@@ -20,6 +20,10 @@
  * body = the 8 payload bytes. Event thread. */
 void rd_link_on_hr_page(uint32_t source, uint8_t page, const uint8_t *body);
 
+/* A binding index was (re)bound: forget the page 4 byte [1] the previous
+ * sensor on it reported, so a new strap is judged on its own pages. */
+void rd_link_source_bound(uint32_t source);
+
 /* A response/event message (RESPONSE_EVENT). Event thread. */
 void rd_link_on_event(const struct radiant_ant_msg *msg);
 
