@@ -1423,3 +1423,45 @@ class TestStrideSensorConforms(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(ant_sim is None, "pyusb is not installed")
+class TestShiftingSensor(unittest.TestCase):
+    """The shifting sim drives ap.ShiftingLeader through each scenario and
+    every frame it emits decodes as a defined 0x22 page."""
+
+    DEFINED = {0x01, 0x02, 0x03, 0x04, 0x05, 0x4E, 0x4F, 0x52}
+
+    def _frames(self, scenario: str, seconds: float = 70.0):
+        s = ant_sim.ShiftingSensor(0, 0x3A17, 5,
+                                   ant_sim.Signal(0, 0, random.Random(0)),
+                                   ant_sim.Signal(0, 0, random.Random(0)),
+                                   scenario=scenario)
+        return [s.next_payload() for _ in range(int(seconds * 4))]
+
+    def test_every_scenario_emits_only_defined_pages(self):
+        for scenario in ant_sim.ShiftingSensor.SCENARIOS:
+            frames = self._frames(scenario)
+            self.assertTrue({f[0] for f in frames} <= self.DEFINED, scenario)
+            for f in frames:
+                self.assertNotIn("raw", ap.decode(f, ap.SHF_DEVICE_TYPE))
+
+    def test_sweep_covers_the_cassette_and_both_ends(self):
+        gears = set()
+        last = None
+        for f in self._frames("shift-sweep", 30.0):
+            if f[0] == ap.PAGE_SHF_STATUS:
+                gears.add(f[3] & 0x1F)
+                last = ap.decode_shf_status(f)
+        self.assertEqual(gears, set(range(12)))
+        self.assertEqual(last["invalid_in_rear"], 1)
+        self.assertEqual(last["invalid_out_rear"], 1)
+
+    def test_events_and_trim_scenarios_move_their_pages(self):
+        ev = [ap.decode_shf_events(f) for f in self._frames("events")
+              if f[0] == ap.PAGE_SHF_EVENTS]
+        self.assertGreater(ev[-1]["event_count"], 20)
+        self.assertIn(0x03, {f[0] for f in self._frames("events")})
+        trims = {ap.decode_shf_trim(f)["trim_rear"]
+                 for f in self._frames("trim", 15.0) if f[0] == 4}
+        self.assertEqual(trims, set(range(9)))
