@@ -28,13 +28,22 @@ static bool index_ok(uint8_t light_index)
 	return light_index <= RADIANT_PROFILE_LIGHT_INDEX_MAX;
 }
 
+/* Table 7-5: 1 and 6 are reserved, "do not use". */
+static bool type_ok(uint8_t light_type)
+{
+	return light_type <= 7u && light_type != 1u && light_type != 6u;
+}
+
 /* ── Page 1 ──────────────────────────────────────────────────────────── */
 
 int radiant_profile_light_encode_state(const struct radiant_profile_light_state *s,
 				       uint8_t *body)
 {
+	/* Battery 0 is reserved (Table 7-6); beam focus is 0-100 % or 0xFF. */
 	if (s == NULL || body == NULL || !index_ok(s->light_index) ||
-	    s->light_type > 7u || s->battery > 7u || s->n_sublights > 4u ||
+	    !type_ok(s->light_type) || s->battery < 1u || s->battery > 7u ||
+	    s->n_sublights > 4u ||
+	    (s->beam_focus > 100u && s->beam_focus != RADIANT_PROFILE_LIGHT_FOCUS_NONE) ||
 	    s->mode > 63u || s->byte3_reserved > 0x1Fu || s->byte2_bit0 > 1u ||
 	    s->byte6_bit0 > 1u) {
 		return -EINVAL;
@@ -83,8 +92,9 @@ int radiant_profile_light_decode_state(const uint8_t *body,
 int radiant_profile_light_encode_caps(const struct radiant_profile_light_caps *c,
 				      uint8_t *body)
 {
+	/* 7.5.2: every light supports at least 4 secondaries (Table 7-8: 4-63). */
 	if (c == NULL || body == NULL || !index_ok(c->light_index) || c->n_modes > 63u ||
-	    c->n_secondaries > 63u || c->modes_reserved > 1u ||
+	    c->n_secondaries < 4u || c->n_secondaries > 63u || c->modes_reserved > 1u ||
 	    (c->std_modes & 0x8001u) != 0u) {
 		return -EINVAL;
 	}
@@ -126,9 +136,11 @@ int radiant_profile_light_decode_caps(const uint8_t *body,
 
 /* ── Page 3 ──────────────────────────────────────────────────────────── */
 
+/* Intensity: 0-100 %, 0x7E auto, 0x7F invalid (Table 7-14). */
 static bool sub_ok(const struct radiant_profile_light_sub *s)
 {
-	return s->light_type <= 7u && s->mode <= 63u && s->intensity <= 0x7Fu;
+	return type_ok(s->light_type) && radiant_profile_light_mode_defined(s->mode) &&
+	       (s->intensity <= 100u || s->intensity == 0x7Eu || s->intensity == 0x7Fu);
 }
 
 int radiant_profile_light_encode_sub_state(const struct radiant_profile_light_sub_state *s,
@@ -185,6 +197,9 @@ int radiant_profile_light_decode_sub_state(const uint8_t *body,
 	a->mode = (uint8_t)(body[3] >> 2);
 	a->intensity = (uint8_t)(body[4] & 0x7Fu);
 	a->battery_low = (body[4] & 0x80u) != 0u;
+	/* All-zero bytes 5-7 are 7.6.1's "no sub-light A+1". A real A+1 that
+	 * is a headlight, off, at 0 % with its toggle clear encodes the same:
+	 * the wire format cannot tell them apart, and this reads it as absent. */
 	b->index = (body[5] == 0u && body[6] == 0u && body[7] == 0u)
 			   ? 0u
 			   : (uint8_t)(a->index + 1u);
@@ -288,9 +303,11 @@ uint8_t radiant_profile_light_mode_segments(const struct radiant_profile_light_m
 int radiant_profile_light_encode_mode(const struct radiant_profile_light_mode_desc *m,
 				      uint8_t *body)
 {
-	if (m == NULL || body == NULL || !index_ok(m->light_index) || m->mode > 63u ||
+	/* Colours 4-6 are reserved (Table 7-18). */
+	if (m == NULL || body == NULL || !index_ok(m->light_index) ||
+	    !radiant_profile_light_mode_defined(m->mode) ||
 	    m->pattern > RADIANT_PROFILE_LIGHT_PATTERN_DEFINED || m->duration_s > 31u ||
-	    m->colour > 7u) {
+	    (m->colour > 3u && m->colour != 7u)) {
 		return -EINVAL;
 	}
 	for (unsigned int i = 0u; i < RADIANT_PROFILE_LIGHT_SEGMENTS; i++) {
@@ -492,14 +509,14 @@ int radiant_profile_light_encode_connect(const struct radiant_profile_light_conn
 					 uint8_t *body)
 {
 	if (c == NULL || body == NULL || c->sub_index > 4u || c->state > 3u ||
-	    c->light_type > 7u) {
+	    !type_ok(c->light_type)) {
 		return -EINVAL;
 	}
 	if (c->light_index != RADIANT_PROFILE_LIGHT_INDEX_NO_CHANGE &&
 	    (c->light_index < 1u || c->light_index > RADIANT_PROFILE_LIGHT_INDEX_MAX)) {
 		return -EINVAL;
 	}
-	if (c->n_secondaries != 0xFFu && c->n_secondaries > 62u) {
+	if (c->n_secondaries != 0xFFu && (c->n_secondaries < 1u || c->n_secondaries > 62u)) {
 		return -EINVAL;
 	}
 	body[0] = RADIANT_PROFILE_LIGHT_PAGE_CONNECT;

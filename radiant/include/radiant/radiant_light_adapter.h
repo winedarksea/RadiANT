@@ -11,7 +11,12 @@
  * the lowest index heard: a frame with a lower or equal index than the
  * current one is adopted at once, a higher one only when the current index
  * has not been heard for RADIANT_LIGHT_INDEX_HOLD_US (a light joining a
- * network moves 0 -> 1 or 2). Relayed secondaries are not published.
+ * network moves 0 -> 1 or 2). With no index yet (after bind or a timeout),
+ * 0 and 1 are adopted at once - they are only ever the light itself - while
+ * 2-63 is held for RADIANT_LIGHT_INDEX_HOLD_US in case it is a main light's
+ * relayed secondary heard before the main's own index 1. A secondary light
+ * therefore first publishes 2 s after it is heard. Relayed secondaries are
+ * not published.
  *
  * What is published, per light source:
  *   ON           boolean: mode != 0 (Table 7-7: mode 0 is "beam off"; bit 1
@@ -75,8 +80,11 @@ extern "C" {
 struct radiant_light_adapter {
 	uint64_t last_any_us;     /* any page from the light */
 	uint64_t own_seen_us;     /* last page 1 with the own index */
+	uint64_t cand_since_us;   /* first heard, the held candidate index */
 	uint8_t  own_index;
+	uint8_t  cand_index;      /* 2-63 heard with no own index yet */
 	bool     have_own;        /* own_index is valid */
+	bool     have_cand;
 	bool     heard;           /* at least one page since unavailable */
 	bool     available;
 	bool     posted_available;

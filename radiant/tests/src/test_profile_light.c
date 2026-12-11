@@ -2,8 +2,12 @@
 /*
  * test_profile_light.c - ANT+ Bike Lights 0x23/0x24 page codecs. Vectors
  * mirror tools/test_ant_pages.py's TestLightPages; the "varia_" vectors are
- * frames heard on air (tools/vectors/varia-light-onair.antcap and the
- * 2026-11-25 Edge sessions), the "cert_" cases walk field ranges, and the
+ * frames heard on air: the page 1/2 rows from
+ * tools/vectors/varia-light-onair.antcap, the Edge commands and the
+ * shared-channel exchange from the 2026-11-25 c2/c3/c7 sessions
+ * (archive/captures/radio/2026-11-25-varia-c*, removed from the tree in
+ * 5c0e8dea, in git at b74d1f28; four copies of each Edge frame). The "cert_"
+ * cases walk field ranges, and the
  * "spec_" cases are the document's own worked examples.
  */
 
@@ -90,7 +94,10 @@ ZTEST(radiant_profile_light, test_fresh_state_encodes_spec_reserved)
 
 ZTEST(radiant_profile_light, test_cert_state_rejects_reserved_values)
 {
-	struct radiant_profile_light_state s = {.light_index = 1u, .mode = 1u, .intensity = 100u};
+	struct radiant_profile_light_state s = {
+		.light_index = 1u, .battery = RADIANT_PROFILE_LIGHT_BATTERY_OK, .mode = 1u,
+		.beam_focus = 100u, .intensity = 100u,
+	};
 	uint8_t body[8];
 
 	zassert_equal(radiant_profile_light_encode_state(&s, body), 0);
@@ -109,6 +116,20 @@ ZTEST(radiant_profile_light, test_cert_state_rejects_reserved_values)
 	s.light_index = 1u;
 	s.n_sublights = 5u;
 	zassert_equal(radiant_profile_light_encode_state(&s, body), -EINVAL);
+	s.n_sublights = 0u;
+	s.light_type = 1u; /* Table 7-5: 1 and 6 reserved */
+	zassert_equal(radiant_profile_light_encode_state(&s, body), -EINVAL);
+	s.light_type = 6u;
+	zassert_equal(radiant_profile_light_encode_state(&s, body), -EINVAL);
+	s.light_type = RADIANT_PROFILE_LIGHT_TYPE_OTHER;
+	zassert_equal(radiant_profile_light_encode_state(&s, body), 0);
+	s.battery = 0u; /* Table 7-6: reserved */
+	zassert_equal(radiant_profile_light_encode_state(&s, body), -EINVAL);
+	s.battery = RADIANT_PROFILE_LIGHT_BATTERY_INVALID;
+	s.beam_focus = 101u;
+	zassert_equal(radiant_profile_light_encode_state(&s, body), -EINVAL);
+	s.beam_focus = RADIANT_PROFILE_LIGHT_FOCUS_NONE;
+	zassert_equal(radiant_profile_light_encode_state(&s, body), 0);
 }
 
 ZTEST(radiant_profile_light, test_mode_defined)
@@ -177,6 +198,10 @@ ZTEST(radiant_profile_light, test_cert_caps_mode_mask_spans_both_bytes)
 	c.std_modes &= (uint16_t)~RADIANT_PROFILE_LIGHT_MODE_BIT(0);
 	c.n_secondaries = 64u;
 	zassert_equal(radiant_profile_light_encode_caps(&c, body), -EINVAL);
+	c.n_secondaries = 3u; /* 7.5.2: at least 4 */
+	zassert_equal(radiant_profile_light_encode_caps(&c, body), -EINVAL);
+	c.n_secondaries = 4u;
+	zassert_equal(radiant_profile_light_encode_caps(&c, body), 0);
 }
 
 ZTEST(radiant_profile_light, test_sub_state_pairs)
@@ -214,6 +239,16 @@ ZTEST(radiant_profile_light, test_sub_state_pairs)
 	zassert_equal(radiant_profile_light_encode_sub_state(&s, body), -EINVAL);
 	s.sub[1].index = 0u;
 	s.sub[0].index = 4u; /* A is 1-3 */
+	zassert_equal(radiant_profile_light_encode_sub_state(&s, body), -EINVAL);
+	s.sub[0].index = 3u;
+	s.sub[0].intensity = 101u; /* 0-100, 0x7E, 0x7F */
+	zassert_equal(radiant_profile_light_encode_sub_state(&s, body), -EINVAL);
+	s.sub[0].intensity = 0x7Fu;
+	zassert_equal(radiant_profile_light_encode_sub_state(&s, body), 0);
+	s.sub[0].mode = 20u;
+	zassert_equal(radiant_profile_light_encode_sub_state(&s, body), -EINVAL);
+	s.sub[0].mode = 11u;
+	s.sub[0].light_type = 6u;
 	zassert_equal(radiant_profile_light_encode_sub_state(&s, body), -EINVAL);
 }
 
@@ -317,6 +352,14 @@ ZTEST(radiant_profile_light, test_cert_mode_rejects)
 	zassert_equal(radiant_profile_light_encode_mode(&m, body), 0, "steady needs no segments");
 	m.seg[3] = 4u;
 	zassert_equal(radiant_profile_light_encode_mode(&m, body), -EINVAL);
+	m.seg[3] = 0u;
+	m.mode = 20u; /* reserved mode number */
+	zassert_equal(radiant_profile_light_encode_mode(&m, body), -EINVAL);
+	m.mode = 50u;
+	m.colour = 5u; /* colours 4-6 reserved */
+	zassert_equal(radiant_profile_light_encode_mode(&m, body), -EINVAL);
+	m.colour = 7u;
+	zassert_equal(radiant_profile_light_encode_mode(&m, body), 0);
 }
 
 ZTEST(radiant_profile_light, test_ident_pages)
@@ -404,6 +447,11 @@ ZTEST(radiant_profile_light, test_varia_connect_reencodes)
 	c.light_index = RADIANT_PROFILE_LIGHT_INDEX_NO_CHANGE;
 	zassert_equal(radiant_profile_light_encode_connect(&c, body), 0);
 	c.n_secondaries = 63u;
+	zassert_equal(radiant_profile_light_encode_connect(&c, body), -EINVAL);
+	c.n_secondaries = 0u; /* 1-62 or 0xFF */
+	zassert_equal(radiant_profile_light_encode_connect(&c, body), -EINVAL);
+	c.n_secondaries = 1u;
+	c.light_type = 1u;
 	zassert_equal(radiant_profile_light_encode_connect(&c, body), -EINVAL);
 }
 

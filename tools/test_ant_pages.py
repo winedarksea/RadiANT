@@ -1624,6 +1624,42 @@ class TestLightPages(unittest.TestCase):
         with self.assertRaises(ValueError):
             ap.encode_lgt_decimation(1, 2)
 
+    def test_reserved_values_rejected_as_in_c(self):
+        bad = [
+            lambda: ap.encode_lgt_state(1, 1, 1, 1),             # type 1
+            lambda: ap.encode_lgt_state(1, 6, 1, 1),             # type 6
+            lambda: ap.encode_lgt_state(1, 0, 0, 1),             # battery 0
+            lambda: ap.encode_lgt_state(1, 0, 1, 1, beam_focus=101),
+            lambda: ap.encode_lgt_state(1, 0, 1, 1, n_sublights=5),
+            lambda: ap.encode_lgt_state(1, 0, 1, 1, seq=256),
+            lambda: ap.encode_lgt_caps(1, n_secondaries=3),
+            lambda: ap.encode_lgt_caps(1, n_secondaries=64),
+            lambda: ap.encode_lgt_sub_caps(1, 5),
+            lambda: ap.encode_lgt_sub_modes(1, 0, 0),
+            lambda: ap.encode_lgt_mode(1, 20, ap.LGT_PATTERN_STEADY),
+            lambda: ap.encode_lgt_mode(1, 50, ap.LGT_PATTERN_STEADY, colour=5),
+            lambda: ap.encode_lgt_mode(1, 50, ap.LGT_PATTERN_STEADY, [4]),
+            lambda: ap.encode_lgt_supplement(1, 5, 50),
+            lambda: ap.encode_lgt_connect(0, 4, 1, 0x76),
+            lambda: ap.encode_lgt_connect(1, 4, 1, 0x76, n_secondaries=0),
+            lambda: ap.encode_lgt_connect(1, 4, 1, 0x76, n_secondaries=63),
+            lambda: ap.encode_lgt_connect(1, 4, 1, 0x76, light_type=1),
+            lambda: ap.encode_lgt_request(1, 5, 48, 0),
+        ]
+        for i, f in enumerate(bad):
+            with self.subTest(case=i), self.assertRaises(ValueError):
+                f()
+        a = {"index": 3, "light_type": 0, "mode": 11, "intensity": 0x7F}
+        ap.encode_lgt_sub_state(1, [a])
+        for k, v in (("intensity", 101), ("mode", 20), ("light_type", 6)):
+            with self.assertRaises(ValueError):
+                ap.encode_lgt_sub_state(1, [dict(a, **{k: v})])
+        # The absent A+1 (index 0) is still checked, as in C.
+        with self.assertRaises(ValueError):
+            ap.encode_lgt_sub_state(1, [a, dict(a, index=0, light_type=8)])
+        ap.encode_lgt_mode(1, 50, ap.LGT_PATTERN_STEADY, colour=7)
+        ap.encode_lgt_connect(0xFF, 4, 1, 0x76, n_secondaries=1)
+
     def test_shared_exchange(self):
         # RearVue 820 -> RTL515 request on 0x24, and the RTL515's reply.
         d = ap.decode(bytes.fromhex("0246ffffff010101"), ap.LGT_SHARED_DEVICE_TYPE)
