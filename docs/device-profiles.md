@@ -1478,8 +1478,11 @@ default — never transmits anything to the sensor.
   for pages 80, 81, 82 (when the battery page is scheduled) and 88; on the
   heart-rate channel for 80, 81, 82 and **`0x4A`**, which is how a display asks
   who leads (MD_HRR_002). A strap with no session answers `0x4A` with leader 0
-  and frequency `0xFF`. Replies are broadcast; a request for acknowledged
-  replies gets 4 broadcast copies instead. Heart-rate replies carry the
+  and frequency `0xFF`. The display sends the request itself acknowledged
+  (§6.10.1, "shall"), and asks for broadcast replies (§6.10.1.2). On the
+  2026-12-11 bench a broadcast request never reached our strap. Replies are
+  broadcast; a request for acknowledged replies gets 4 broadcast copies
+  instead. Heart-rate replies carry the
   page-change toggle like every page on that device type.
 - **Page 88** (sensor location, the FIT `body_location` in byte `[7]`) is
   served on request only, and only when the sensor declares a location.

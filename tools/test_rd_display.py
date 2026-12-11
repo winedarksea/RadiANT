@@ -260,7 +260,7 @@ class FigureTests(unittest.TestCase):
         b = ap.decode_rd_b(ap.encode_rd_b(balance_32=50 * 32, vert_ratio_32=9 * 32,
                                           step_length_mm=1000))
         f = rdd.figures(a, b)
-        self.assertEqual(f["cadence_spm"], 88.0)
+        self.assertEqual(f["cadence_strides_min"], 88.0)
         self.assertEqual(f["gct_ms"], 240)
         self.assertEqual(f["vert_osc_mm"], 90.0)
         self.assertEqual(f["stance_pct"], 35.0)
@@ -268,14 +268,14 @@ class FigureTests(unittest.TestCase):
         self.assertEqual(f["vert_ratio_pct"], 9.0)
         self.assertEqual(f["step_length_mm"], 1000)
         self.assertEqual(f["step_count"], 12)
-        self.assertIn("cad 88.0 spm", rdd.format_figures(f))
+        self.assertIn("cad 88.0 str/min", rdd.format_figures(f))
 
     def test_invalid_fields_are_none(self):
         a = ap.decode_rd_a(bytes([0, 0, 0, 0, 0, 0, 0, 0]))
         f = rdd.figures(a, None)
-        self.assertIsNone(f["cadence_spm"])
+        self.assertIsNone(f["cadence_strides_min"])
         self.assertIsNone(f["gct_ms"])
-        self.assertIn("cad -- spm", rdd.format_figures(f))
+        self.assertIn("cad -- str/min", rdd.format_figures(f))
 
 
 class ArgTests(unittest.TestCase):
