@@ -441,7 +441,8 @@ ZTEST(radiant_profile_shift, test_cert_multi_component_info_and_battery)
 			seen79[body[1] >> 4] = true;
 		} else if (body[0] == 0x52u) {
 			n82++;
-			zassert_equal(body[2], 0x43u, "right shifter (Low) is lowest");
+			/* 2 batteries (the system component has none), id 4. */
+			zassert_equal(body[2], 0x42u, "right shifter (Low) is lowest");
 		}
 	}
 	zassert_true(seen78[0] && seen78[2] && seen78[4]);
@@ -461,7 +462,7 @@ ZTEST(radiant_profile_shift, test_request_by_component)
 	zassert_equal(radiant_profile_shift_rx(&sh, req82_rd), 0);
 	for (unsigned int i = 0u; i < 3u; i++) {
 		zassert_equal(next_page(body), 0x52u);
-		zassert_equal(body[2], 0x23u, "rear derailleur's battery");
+		zassert_equal(body[2], 0x22u, "rear derailleur's battery");
 	}
 	zassert_equal(next_page(body), 0x01u);
 	zassert_equal(radiant_profile_shift_rx(&sh, req78_sys), 0);

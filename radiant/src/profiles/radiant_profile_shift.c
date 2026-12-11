@@ -287,12 +287,23 @@ static int build_79(const struct radiant_profile_shift *sh, unsigned int i, uint
 					 sh->cfg.comp[i].component_id, body);
 }
 
+static uint8_t battery_count(const struct radiant_profile_shift *sh)
+{
+	uint8_t n = 0u;
+
+	for (unsigned int i = 0u; i < sh->cfg.n_components; i++) {
+		n += sh->cfg.comp[i].has_battery ? 1u : 0u;
+	}
+	return n;
+}
+
 static int build_82(const struct radiant_profile_shift *sh, unsigned int i, uint8_t *body)
 {
 	struct radiant_profile_common_battery b = sh->cfg.comp[i].battery;
 
-	/* The battery identifier byte shares page 78's identifier table. */
-	b.battery_count = sh->cfg.n_components;
+	/* 8.13: "total number of batteries in the system", not components; the
+	 * identifier shares page 78's component table. */
+	b.battery_count = battery_count(sh);
 	b.battery_index = sh->cfg.comp[i].component_id;
 	return radiant_profile_common_82(&b, body);
 }
