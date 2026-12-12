@@ -6,9 +6,10 @@
  * MQTT are in light_ctrl.c and mqtt_sink.c.
  *
  * Command topic:  radiant/<bridge id>/<binding uuid>/light/set
- * Payloads:       "connect", "mode <1-63>", "off", "disconnect"
+ * Payloads:       "connect", "mode <1-63>[ all]", "off[ all]", "disconnect",
+ *                 "join <main light's binding uuid, 16 lower-case hex>"
  * Result topic:   radiant/<bridge id>/<binding uuid>/light/result
- * Result payload: "<command> <ok|failed|lost|busy|no_light|refused>"
+ * Result payload: "<command> <ok|failed|lost|busy|no_light|no_network|refused>"
  */
 
 #ifndef LIGHT_CTRL_CMD_H_
@@ -26,12 +27,16 @@ enum light_ctrl_op {
 	LIGHT_CTRL_OP_MODE,
 	LIGHT_CTRL_OP_OFF,
 	LIGHT_CTRL_OP_DISCONNECT,
+	LIGHT_CTRL_OP_JOIN,
 };
 
 struct light_ctrl_req {
-	uint32_t source; /* binding index */
-	uint8_t  op;     /* enum light_ctrl_op */
-	uint8_t  mode;   /* LIGHT_CTRL_OP_MODE: 1-63 */
+	uint32_t source;      /* binding index */
+	uint8_t  op;          /* enum light_ctrl_op */
+	uint8_t  mode;        /* LIGHT_CTRL_OP_MODE: 1-63 */
+	bool     all;         /* mode/off: every light of this main's network */
+	uint64_t main_uuid;   /* LIGHT_CTRL_OP_JOIN: the main light's binding */
+	uint32_t main_source; /* ...its binding index, filled by the caller */
 };
 
 static inline const char *light_ctrl_op_name(uint8_t op)
@@ -41,6 +46,7 @@ static inline const char *light_ctrl_op_name(uint8_t op)
 	case LIGHT_CTRL_OP_MODE:       return "mode";
 	case LIGHT_CTRL_OP_OFF:        return "off";
 	case LIGHT_CTRL_OP_DISCONNECT: return "disconnect";
+	case LIGHT_CTRL_OP_JOIN:       return "join";
 	default:                       return "?";
 	}
 }
@@ -50,6 +56,28 @@ static inline bool light_ctrl_word(const char *p, size_t len, const char *w)
 	size_t n = strlen(w);
 
 	return len == n && memcmp(p, w, n) == 0;
+}
+
+/* 16 lower-case hex digits (the sink writes lower case). 0, or -EINVAL. */
+static inline int light_ctrl_hex16(const char *p, uint64_t *out)
+{
+	uint64_t v = 0u;
+
+	for (size_t i = 0u; i < 16u; i++) {
+		char c = p[i];
+		uint8_t d;
+
+		if (c >= '0' && c <= '9') {
+			d = (uint8_t)(c - '0');
+		} else if (c >= 'a' && c <= 'f') {
+			d = (uint8_t)(c - 'a' + 10);
+		} else {
+			return -EINVAL;
+		}
+		v = (v << 4) | d;
+	}
+	*out = v;
+	return 0;
 }
 
 /* A command payload (not NUL-terminated; trailing spaces, CR and LF
@@ -64,6 +92,21 @@ static inline int light_ctrl_parse(const char *p, size_t len, struct light_ctrl_
 		len--;
 	}
 	r->mode = 0u;
+	r->all = false;
+	r->main_uuid = 0u;
+	if (len > 4u && memcmp(&p[len - 4u], " all", 4u) == 0 &&
+	    (light_ctrl_word(p, len - 4u, "off") ||
+	     (len - 4u > 5u && memcmp(p, "mode ", 5u) == 0))) {
+		r->all = true;
+		len -= 4u;
+	}
+	if (len == 5u + 16u && memcmp(p, "join ", 5u) == 0) {
+		if (light_ctrl_hex16(&p[5], &r->main_uuid) != 0) {
+			return -EINVAL;
+		}
+		r->op = LIGHT_CTRL_OP_JOIN;
+		return 0;
+	}
 	if (light_ctrl_word(p, len, "connect")) {
 		r->op = LIGHT_CTRL_OP_CONNECT;
 		return 0;
@@ -105,7 +148,6 @@ static inline int light_ctrl_topic_uuid(const char *t, size_t len, const char *b
 	size_t hl = sizeof(head) - 1u;
 	size_t bl;
 	size_t tl = sizeof(tail) - 1u;
-	uint64_t v = 0u;
 
 	if (t == NULL || bridge == NULL || uuid == NULL) {
 		return -EINVAL;
@@ -116,21 +158,7 @@ static inline int light_ctrl_topic_uuid(const char *t, size_t len, const char *b
 	    memcmp(t + hl + bl + 1u + 16u, tail, tl) != 0) {
 		return -EINVAL;
 	}
-	for (size_t i = 0u; i < 16u; i++) {
-		char c = t[hl + bl + 1u + i];
-		uint8_t d;
-
-		if (c >= '0' && c <= '9') {
-			d = (uint8_t)(c - '0');
-		} else if (c >= 'a' && c <= 'f') {
-			d = (uint8_t)(c - 'a' + 10);
-		} else {
-			return -EINVAL; /* the sink writes lower case */
-		}
-		v = (v << 4) | d;
-	}
-	*uuid = v;
-	return 0;
+	return light_ctrl_hex16(&t[hl + bl + 1u], uuid);
 }
 
 #endif /* LIGHT_CTRL_CMD_H_ */
