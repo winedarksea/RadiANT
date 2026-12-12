@@ -15,7 +15,10 @@
  * feeds the light and loads the next page; a work item makes the channel
  * changes; a timer ticks a secondary's pattern clock between the frames it
  * hears; the LED thread samples radiant_light_master_level() every 500 us.
- * `lock` covers the light and the clock.
+ * `lock` covers the light, the clock, open_kind and the secondary's timer.
+ * No radiant_ant_* call is made under it: a call that can change the light's
+ * wanted channel only notes it (take_action), and the caller kicks the work
+ * item after its own transmission (kick).
  *
  * LEDs: led0 is lit at any level but off, led1 (if the board has one) at
  * HIGH only, so Beacon + steady shows its base on led0 and its pulse on
@@ -48,6 +51,16 @@ LOG_MODULE_REGISTER(bike_light, LOG_LEVEL_INF);
  * units), then radiant_light_master_shared_lost(). */
 #define SHARED_SEARCH_TIMEOUT 12u
 #define LED_POLL_US 500
+/* The work item waits this long (50 ms steps) for EVENT_CHANNEL_CLOSED
+ * before it unassigns anyway. */
+#define CLOSE_WAIT_STEPS 40
+
+/* The channel period, 4084 / 32768 s: exact in ticks on a 32768 Hz clock. */
+#if CONFIG_SYS_CLOCK_TICKS_PER_SEC == 32768
+#define PERIOD_TIMEOUT K_TICKS(RADIANT_PROFILE_LIGHT_PERIOD)
+#else
+#define PERIOD_TIMEOUT K_USEC(LIGHT_CLOCK_PERIOD_US)
+#endif
 
 static const uint8_t ant_plus_key[8] = {0xB9, 0xA5, 0x21, 0xFB, 0xBD, 0x72, 0xC3, 0x45};
 
@@ -63,8 +76,14 @@ static enum shared_kind want_kind;       /* under lock */
 static struct radiant_light_action_args want_args;
 static enum shared_kind cur_kind;        /* the work item's */
 static struct radiant_light_action_args cur_args;
-static volatile enum shared_kind open_kind; /* what the events may assume */
-static volatile bool closing;            /* we closed it: not a loss */
+/* What the events may assume is open: set under `lock` once the channel
+ * opened, cleared under `lock` before it is closed, so no event of a
+ * channel on its way out is taken for the next one's. */
+static enum shared_kind open_kind;
+static bool closing;                     /* the work item's: a close started */
+static atomic_t closed_seen;             /* EVENT_CHANNEL_CLOSED since then */
+static uint8_t close_waits;
+static bool kick_wanted;                 /* under lock: the work item must run */
 
 static void shared_work_fn(struct k_work *w);
 static K_WORK_DELAYABLE_DEFINE(shared_work, shared_work_fn);
@@ -76,7 +95,9 @@ static uint32_t now_us(void)
 	return (uint32_t)k_ticks_to_us_floor64(k_uptime_ticks());
 }
 
-/* After every call that can change the role, `lock` held. */
+/* After every call that can change the role, `lock` held. Notes what the
+ * light wants; the caller calls kick() once it released the lock and sent
+ * its frame. */
 static void take_action(void)
 {
 	struct radiant_light_action_args a;
@@ -97,7 +118,20 @@ static void take_action(void)
 	default:
 		return;
 	}
-	(void)k_work_reschedule(&shared_work, K_NO_WAIT);
+	kick_wanted = true;
+}
+
+static void kick(void)
+{
+	bool k;
+	k_spinlock_key_t key = k_spin_lock(&lock);
+
+	k = kick_wanted;
+	kick_wanted = false;
+	k_spin_unlock(&lock, key);
+	if (k) {
+		(void)k_work_reschedule(&shared_work, K_NO_WAIT);
+	}
 }
 
 static int shared_open(enum shared_kind kind, const struct radiant_light_action_args *a)
@@ -120,20 +154,21 @@ static int shared_open(enum shared_kind kind, const struct radiant_light_action_
 		(void)radiant_ant_channel_unassign(SHARED_CH);
 		return -EIO;
 	}
-	/* The first frame before the channel opens: a master's first message,
-	 * a slave's reply buffer (which also sets its shared address). */
-	key = k_spin_lock(&lock);
-	(void)radiant_light_master_next_shared(&lm, body, &acked);
-	take_action();
-	k_spin_unlock(&lock, key);
-	(void)radiant_ant_broadcast_message_tx(SHARED_CH, 8u, body);
-	open_kind = kind;
 	if (radiant_ant_channel_open(SHARED_CH) != 0) {
 		LOG_ERR("shared channel open refused");
-		open_kind = SH_NONE;
 		(void)radiant_ant_channel_unassign(SHARED_CH);
 		return -EIO;
 	}
+	/* The first frame once it is open (a write before is refused): a
+	 * master's first message, a slave's reply buffer, which also sets its
+	 * shared address. */
+	key = k_spin_lock(&lock);
+	(void)radiant_light_master_next_shared(&lm, body, &acked);
+	take_action();
+	open_kind = kind;
+	k_spin_unlock(&lock, key);
+	(void)radiant_ant_broadcast_message_tx(SHARED_CH, 8u, body);
+	kick();
 	LOG_INF("shared %s open: #%u tt 0x%02x",
 		kind == SH_MASTER ? "master" : "slave", a->device_number, a->trans_type);
 	return 0;
@@ -157,16 +192,28 @@ static void shared_work_fn(struct k_work *w)
 	    (kind != cur_kind || a.device_number != cur_args.device_number ||
 	     a.trans_type != cur_args.trans_type)) {
 		if (!closing) {
+			bool lost;
+
 			closing = true;
+			close_waits = 0u;
+			key = k_spin_lock(&lock);
+			lost = open_kind == SH_NONE; /* the slave closed itself */
+			open_kind = SH_NONE;         /* 0x23 is the reference again */
 			k_timer_stop(&secondary_timer);
-			(void)radiant_ant_channel_close(SHARED_CH);
+			k_spin_unlock(&lock, key);
+			if (!lost) {
+				(void)radiant_ant_channel_close(SHARED_CH);
+			}
 		}
-		if (radiant_ant_channel_unassign(SHARED_CH) != 0) {
+		/* Unassign only after its EVENT_CHANNEL_CLOSED went by, so
+		 * no event of this channel is read as the next one's. */
+		if ((atomic_get(&closed_seen) == 0 && close_waits++ < CLOSE_WAIT_STEPS) ||
+		    radiant_ant_channel_unassign(SHARED_CH) != 0) {
 			(void)k_work_reschedule(&shared_work, K_MSEC(50));
 			return;
 		}
+		(void)atomic_set(&closed_seen, 0);
 		closing = false;
-		open_kind = SH_NONE;
 		cur_kind = SH_NONE;
 		LOG_INF("shared channel closed");
 	}
@@ -206,6 +253,14 @@ static bool is_data(uint8_t id)
 	       id == RADIANT_WIRE_MESG_BURST_DATA_ID;
 }
 
+/* `lock` held: a transmission of the reference channel. */
+static void clock_tx(void)
+{
+	for (uint32_t n = light_clock_tx(&clk, now_us()); n > 0u; n--) {
+		radiant_light_master_tick(&lm);
+	}
+}
+
 static void on_light_tx(void)
 {
 	uint8_t body[8];
@@ -216,31 +271,37 @@ static void on_light_tx(void)
 	/* The 0x23 channel is the reference while there is no shared master
 	 * (a secondary has its timer). */
 	if (open_kind == SH_NONE) {
-		clock_event(false);
+		clock_tx();
 	}
 	k_spin_unlock(&lock, key);
 	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
+	kick();
 }
 
 static void on_shared_master_tx(void)
 {
 	uint8_t body[8];
 	bool acked = false;
+	bool have;
+	radiant_ant_err_t rc = RADIANT_WIRE_RESPONSE_NO_ERROR;
 	k_spinlock_key_t key = k_spin_lock(&lock);
 
-	if (radiant_light_master_next_shared(&lm, body, &acked) != 0) {
-		take_action();
+	if (open_kind != SH_MASTER) {
 		k_spin_unlock(&lock, key);
 		return;
 	}
+	have = radiant_light_master_next_shared(&lm, body, &acked) == 0;
 	take_action();
-	clock_event(false);
+	clock_tx();
 	k_spin_unlock(&lock, key);
-	if (acked) {
-		(void)radiant_ant_acknowledge_message_tx(SHARED_CH, 8u, body);
-	} else {
-		(void)radiant_ant_broadcast_message_tx(SHARED_CH, 8u, body);
+	if (have) {
+		rc = acked ? radiant_ant_acknowledge_message_tx(SHARED_CH, 8u, body) :
+			     radiant_ant_broadcast_message_tx(SHARED_CH, 8u, body);
 	}
+	if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
+		LOG_DBG("shared frame 0x%02x refused: %d", body[1], (int)rc);
+	}
+	kick();
 }
 
 static void on_shared_rx(const uint8_t *frame)
@@ -250,6 +311,10 @@ static void on_shared_rx(const uint8_t *frame)
 	bool have_reply = false;
 	k_spinlock_key_t key = k_spin_lock(&lock);
 
+	if (open_kind == SH_NONE) {
+		k_spin_unlock(&lock, key);
+		return;
+	}
 	(void)radiant_light_master_rx_shared(&lm, frame);
 	take_action();
 	if (open_kind == SH_SLAVE) {
@@ -258,16 +323,17 @@ static void on_shared_rx(const uint8_t *frame)
 		clock_event(true);
 		have_reply = radiant_light_master_next_shared(&lm, reply, &acked) == 0;
 		take_action();
+		/* Re-lock the timer to this frame (one addressed to this
+		 * light or to every light; the others never reach us): the
+		 * next message is a period on, heard or not. Under the lock,
+		 * so a close cannot stop it in between. */
+		k_timer_start(&secondary_timer, PERIOD_TIMEOUT, PERIOD_TIMEOUT);
 	}
 	k_spin_unlock(&lock, key);
-	if (open_kind == SH_SLAVE) {
-		/* Re-lock the timer to this frame: the next message is a
-		 * period on, whether or not it is addressed to this light. */
-		k_timer_start(&secondary_timer, K_NSEC(124633789), K_NSEC(124633789));
-		if (have_reply) {
-			(void)radiant_ant_broadcast_message_tx(SHARED_CH, 8u, reply);
-		}
+	if (have_reply) {
+		(void)radiant_ant_broadcast_message_tx(SHARED_CH, 8u, reply);
 	}
+	kick();
 }
 
 void radiant_ant_on_message(const struct radiant_ant_msg *msg)
@@ -283,22 +349,30 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 
 		if (ch == LIGHT_CH && code == RADIANT_WIRE_EVENT_TX) {
 			on_light_tx();
-		} else if (ch == SHARED_CH && open_kind == SH_MASTER &&
+		} else if (ch == SHARED_CH &&
 			   (code == RADIANT_WIRE_EVENT_TX ||
 			    code == RADIANT_WIRE_EVENT_TRANSFER_TX_COMPLETED ||
 			    code == RADIANT_WIRE_EVENT_TRANSFER_TX_FAILED)) {
 			/* An acknowledged message ends in a transfer event
-			 * instead of EVENT_TX: either way, one message. */
+			 * instead of EVENT_TX (and none comes while it is in
+			 * flight: clock_tx counts the periods). */
 			on_shared_master_tx();
-		} else if (ch == SHARED_CH && code == RADIANT_WIRE_EVENT_CHANNEL_CLOSED &&
-			   open_kind == SH_SLAVE && !closing) {
-			/* Its search timed out: the main light is gone (5.2.5). */
+		} else if (ch == SHARED_CH && code == RADIANT_WIRE_EVENT_CHANNEL_CLOSED) {
 			k_spinlock_key_t key = k_spin_lock(&lock);
 
-			LOG_INF("shared slave lost the main light");
-			radiant_light_master_shared_lost(&lm);
-			take_action();
+			if (open_kind == SH_SLAVE) {
+				/* Not closed by us (that clears open_kind
+				 * first): its search timed out, the main light
+				 * is gone (5.2.5). */
+				LOG_INF("shared slave lost the main light");
+				open_kind = SH_NONE;
+				k_timer_stop(&secondary_timer);
+				radiant_light_master_shared_lost(&lm);
+				take_action();
+			}
 			k_spin_unlock(&lock, key);
+			(void)atomic_set(&closed_seen, 1);
+			kick();
 		}
 		return;
 	}
@@ -309,8 +383,9 @@ void radiant_ant_on_message(const struct radiant_ant_msg *msg)
 
 			take_action();
 			k_spin_unlock(&lock, key);
+			kick();
 			LOG_DBG("controller page 0x%02x: %d", msg->data[1], rc);
-		} else if (msg->data[0] == SHARED_CH && open_kind != SH_NONE) {
+		} else if (msg->data[0] == SHARED_CH) {
 			on_shared_rx(&msg->data[1]);
 		}
 	}
@@ -422,6 +497,7 @@ static int cmd_mode(const struct shell *sh, size_t argc, char **argv)
 		take_action();
 	}
 	k_spin_unlock(&lock, key);
+	kick();
 	if (rc != 0) {
 		shell_error(sh, "refused: %d", rc);
 	}
@@ -467,6 +543,7 @@ int main(void)
 	cfg.device_number = CONFIG_BIKE_LIGHT_DEVICE_NUMBER;
 	cfg.trans_type = CONFIG_BIKE_LIGHT_TRANS_TYPE;
 	cfg.apply = apply;
+	(void)atomic_set(&closed_seen, 0);
 	err = radiant_light_master_init(&lm, &cfg);
 	if (err != 0) {
 		LOG_ERR("radiant_light_master_init: %d", err);
@@ -491,6 +568,11 @@ int main(void)
 		LOG_ERR("0x23 channel set-up refused");
 		return 0;
 	}
+	if (radiant_ant_channel_open(LIGHT_CH) != RADIANT_WIRE_RESPONSE_NO_ERROR) {
+		LOG_ERR("0x23 channel open refused");
+		return 0;
+	}
+	/* The first page once it is open (a write before is refused). */
 	{
 		k_spinlock_key_t key = k_spin_lock(&lock);
 
@@ -499,9 +581,6 @@ int main(void)
 		k_spin_unlock(&lock, key);
 	}
 	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
-	if (radiant_ant_channel_open(LIGHT_CH) != RADIANT_WIRE_RESPONSE_NO_ERROR) {
-		LOG_ERR("0x23 channel open refused");
-		return 0;
-	}
+	kick();
 	return 0;
 }

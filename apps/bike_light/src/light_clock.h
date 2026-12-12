@@ -44,6 +44,32 @@ static inline bool light_clock_event(struct light_clock *c, uint32_t now_us, boo
 	return true;
 }
 
+/* A transmission of the reference channel (EVENT_TX, or the transfer event
+ * that replaces it for an acknowledged message): the ticks the caller owes,
+ * one per whole period since the last tick, rounded to the nearest. A
+ * message the radio reported no EVENT_TX for (an acknowledged one in
+ * flight) or whose event was lost is counted all the same. At least 1, at
+ * most LIGHT_CLOCK_MAX_CATCHUP (a long silence is not replayed). */
+#define LIGHT_CLOCK_MAX_CATCHUP 16u
+
+static inline uint32_t light_clock_tx(struct light_clock *c, uint32_t now_us)
+{
+	uint32_t n = 1u;
+
+	if (c->have) {
+		n = ((uint32_t)(now_us - c->last_us) + LIGHT_CLOCK_PERIOD_US / 2u) /
+		    LIGHT_CLOCK_PERIOD_US;
+		if (n == 0u) {
+			n = 1u;
+		} else if (n > LIGHT_CLOCK_MAX_CATCHUP) {
+			n = LIGHT_CLOCK_MAX_CATCHUP;
+		}
+	}
+	c->last_us = now_us;
+	c->have = true;
+	return n;
+}
+
 /* Microseconds since the last tick, for radiant_light_master_level(). */
 static inline uint32_t light_clock_since(const struct light_clock *c, uint32_t now_us)
 {

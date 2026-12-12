@@ -33,7 +33,9 @@ Settings for every light would, to check the LED without a controller (it
 counts as a controller message).
 
 **Clock.** A main light ticks its pattern clock on each transmission of the
-shared channel (the `0x23` channel while it has none). A secondary hears
+shared channel (the `0x23` channel while it has none), once per whole
+period since the last: an acknowledged message in flight reports no
+`EVENT_TX`, and is counted all the same. A secondary hears
 only the shared frames addressed to it or to every light, so it ticks on a
 timer at the channel period, re-locked to each frame it hears
 (`src/light_clock.h`, tested in `tests/clock`). The phase marker
