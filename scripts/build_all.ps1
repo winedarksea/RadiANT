@@ -81,7 +81,8 @@
     "*nrf54l15dk*" or "*launchxl*" does not pull them in ("*promicro*" still
     matches hrtx_promicro_lp by its directory): -Only "hrtx_*", -Only ti_hr_tx.
     The power meter rows (apps/power_meter) match on directory as well:
-    -Only "pm_*" (-Only "pm_dual*" for the ANT+/BLE CPS presets).
+    -Only "pm_*" (-Only "pm_dual*" for the ANT+/BLE CPS presets). So do the
+    speed/cadence sample's (radiant/samples/csc_sensor): -Only "csc_*".
 
 .PARAMETER SkipDfu
     Do not package the dongle DFU zip (which needs nrfutil).
@@ -545,6 +546,31 @@ $sampleTargets = @(
     # it is up, so only the stack's own request duty means anything here.
     @{ dir='hrtx_promicro_lp_pd'; board='promicro_nrf52840/nrf52840/uf2'; artifact='radiant_hrtx_promicro_lp_pd.uf2'; pkg='uf2'; radiant='nrf'; conf='lowpower.conf;power_diag.conf;console_cdc_promicro.conf'; lowpower=$false; one_way=$false; overlay='dcdc_promicro.overlay;console_cdc_promicro.overlay'; dcdc=$true; lp=$true; assert_config=@('CONFIG_RADIANT_POWER_DIAG=y', 'CONFIG_RADIANT_NRF_LP_STATS=y', 'CONFIG_BOARD_SERIAL_BACKEND_CDC_ACM=y', 'CONFIG_LOG=y', 'CONFIG_SERIAL=y', 'CONFIG_UART_CONSOLE=y') }
 )
+# ---- The speed/cadence sensor sample -----------------------------------------
+#
+# radiant/samples/csc_sensor, the module-level dual-radio example: ANT+ only,
+# BLE only and both, on both DKs, with sysbuild and the image-scoped
+# csc_sensor_EXTRA_CONF_FILE the README tells a user to type. Asserted below:
+# the HAL (nrf with the live-radio check on the ANT+ presets; none on the BLE
+# one, which links no radio backend), one channel on the ANT+ presets, the
+# MPSL gate and the SoftDevice Controller on the dual ones, and the row's own
+# lines. csc_nogate is CONFIG_BT reached without CSC_SENSOR_BLE, so without the
+# gate: it must be refused, not built on the null radio. -Only "csc_*".
+$cscAntAsserts = @('CONFIG_CSC_SENSOR_ANT=y', 'CONFIG_RADIANT_BACKEND_NRF=y', 'CONFIG_RADIANT_BACKEND_REQUIRE_LIVE=y',
+    'CONFIG_RADIANT_MAX_CHANNELS=1', 'CONFIG_CSC_SENSOR_DEVICE_TYPE=0x79')
+$cscBleAsserts = @('CONFIG_CSC_SENSOR_BLE=y', 'CONFIG_RADIANT_BLE_CSCS=y', 'CONFIG_RADIANT_BLE_CSCS_WHEEL=y',
+    'CONFIG_RADIANT_BLE_CSCS_CRANK=y', 'CONFIG_RADIANT_SENSOR_CSC=y', 'CONFIG_BT_DEVICE_APPEARANCE=1157', 'CONFIG_BT_PERIPHERAL_PREF_TIMEOUT=400')
+$cscDualAsserts = $cscAntAsserts + $cscBleAsserts + @('CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y', 'CONFIG_BT_LL_SOFTDEVICE=y', 'CONFIG_MPSL_TIMESLOT_SESSION_COUNT=2')
+$cscTargets = @(
+    @{ dir='csc_ant';        board='nrf54l15dk/nrf54l15/cpuapp'; conf='ant.conf';  assert_config=$cscAntAsserts + @('# CONFIG_BT is not set') }
+    @{ dir='csc_ant_52840';  board='nrf52840dk/nrf52840';        conf='ant.conf';  assert_config=$cscAntAsserts + @('# CONFIG_BT is not set') }
+    @{ dir='csc_ble';        board='nrf54l15dk/nrf54l15/cpuapp'; conf='ble.conf';  assert_config=$cscBleAsserts + @('CONFIG_RADIANT_BACKEND_NONE=y', '# CONFIG_CSC_SENSOR_ANT is not set') }
+    @{ dir='csc_ble_52840';  board='nrf52840dk/nrf52840';        conf='ble.conf';  assert_config=$cscBleAsserts + @('CONFIG_RADIANT_BACKEND_NONE=y', '# CONFIG_CSC_SENSOR_ANT is not set') }
+    @{ dir='csc_dual';       board='nrf54l15dk/nrf54l15/cpuapp'; conf='dual.conf'; assert_config=$cscDualAsserts }
+    @{ dir='csc_dual_52840'; board='nrf52840dk/nrf52840';        conf='dual.conf'; assert_config=$cscDualAsserts }
+    @{ dir='csc_nogate';     board='nrf54l15dk/nrf54l15/cpuapp'; conf='ant.conf;nogate.conf'; expect_fail='building the NULL radio backend' }
+)
+
 # The TI LaunchXL, under the same hal_ti condition as the dongle_ti rows above
 # (skipped with their message when it is absent). Not in the sample's
 # sample.yaml: CI has no hal_ti.
@@ -1359,6 +1385,49 @@ try {
             if ($t.dcdc) { $notes += 'REG1 DC/DC' }
             if ($t.one_way) { $notes += 'MASTER_TX_ONLY' } else { $notes += 'bidirectional MASTER' }
             Write-Host ("  ok: {0} HAL, {1}" -f $t.radiant, ($notes -join ', '))
+        }
+    }
+
+    # ---- The speed/cadence sensor sample --------------------------------------
+    #
+    # Sysbuild, so the conf is IMAGE-SCOPED: the prefix is the sample
+    # directory's basename, and a wrong prefix is silently ignored - which is
+    # what the .config read-back below is for.
+    if ($Backend -eq 'core') {
+        $cscApp = Join-Path $repo 'radiant\samples\csc_sensor'
+        foreach ($t in $cscTargets) {
+            if ($t.dir -notlike $Only) { continue }
+
+            $out = Join-Path $repo "build\$($t.dir)"
+            Write-Host "`n=== csc_sensor $($t.dir)  [$($t.board)]" -ForegroundColor Cyan
+            $extra = @('--', "-Dcsc_sensor_EXTRA_CONF_FILE=$($t.conf)")
+            $log = Join-Path $env:TEMP "build_$($t.dir).log"
+            $rc = Invoke-West @('-z', $zephyr, 'build', '-s', $cscApp, '--sysbuild',
+                                '-d', $out, '-b', $t.board, '-p', 'always') $extra $log `
+                              -MergeStderr:([bool]$t.expect_fail)
+            if ($t.expect_fail) {
+                if ($rc -eq 0) {
+                    throw "csc_sensor $($t.dir): configured and built, but must be refused ('$($t.expect_fail)')"
+                }
+                if (-not (Select-String -Path $log -SimpleMatch $t.expect_fail -Quiet)) {
+                    Get-Content $log -Tail 30
+                    throw "csc_sensor $($t.dir): failed, but not with '$($t.expect_fail)'; full log at $log"
+                }
+                Write-Host "  ok: refused as expected ('$($t.expect_fail)')"
+                continue
+            }
+            if ($rc -ne 0) {
+                Get-Content $log -Tail 30
+                throw "build failed for csc_sensor $($t.dir); full log at $log"
+            }
+            $cfg = Get-Content (Join-Path $out 'csc_sensor\zephyr\.config')
+            foreach ($line in @($t.assert_config)) {
+                if (-not $line) { continue }
+                if ($cfg -cnotcontains $line) {
+                    throw "csc_sensor $($t.dir): expected '$line' in .config"
+                }
+            }
+            Write-Host "  ok: $($t.conf)"
         }
     }
 } finally {

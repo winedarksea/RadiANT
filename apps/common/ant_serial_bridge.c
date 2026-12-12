@@ -58,6 +58,11 @@
  * key the host wrote would read back as never written. */
 BUILD_ASSERT(ANT_BRIDGE_HOST_NETWORKS >= RADIANT_CHANNEL_NETWORK_COUNT,
 	     "bridge host-state rows fewer than the stack's networks");
+
+/* A host reads the channel count from the capabilities reply and expects a
+ * stick's. CONFIG_RADIANT_MAX_CHANNELS is for sensors; a dongle never shrinks. */
+BUILD_ASSERT(RADIANT_CHANNEL_COUNT == 32u,
+	     "a serial bridge must keep CONFIG_RADIANT_MAX_CHANNELS at 32");
 #endif
 
 LOG_MODULE_REGISTER(ant_bridge, LOG_LEVEL_INF);

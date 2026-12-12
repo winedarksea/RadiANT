@@ -1,0 +1,29 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The timer RadiANT's nRF backend uses. */
+/ {
+	chosen {
+		radiant,radio-timer = &timer20;
+	};
+};
+
+&timer20 {
+	status = "okay";
+};
+
+/*
+ * The wheel and crank inputs are the sw0 and sw1 aliases: the DK's first two
+ * buttons. For a reed switch on your own board, point them at its pin, with a
+ * pull-up, active low (the switch pulls it to ground), for example:
+ *
+ *	/ {
+ *		reed: reed {
+ *			compatible = "gpio-keys";
+ *			wheel: wheel {
+ *				gpios = <&gpio1 10 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+ *			};
+ *		};
+ *		aliases {
+ *			sw0 = &wheel;
+ *		};
+ *	};
+ */

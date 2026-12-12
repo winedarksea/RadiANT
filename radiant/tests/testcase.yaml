@@ -296,3 +296,18 @@ tests:
       - native_sim
     extra_configs:
       - CONFIG_RADIANT_SEARCH_MULTI_ADDR=y
+
+  # The unit suites sized for a sensor: CONFIG_RADIANT_MAX_CHANNELS=4. Every
+  # per-channel array shrinks, the event queue drops to 32 slots, and the
+  # cases that probe RADIANT_CHANNEL_COUNT as the first bad channel probe 4.
+  # Cases that need more channels than that skip themselves here.
+  radiant.unit.ch4:
+    timeout: 300
+    tags:
+      - radiant
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_RADIANT_MAX_CHANNELS=4

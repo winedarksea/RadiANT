@@ -20,6 +20,9 @@ west flash
 
 [`samples/hr_receiver`](samples/hr_receiver/) prints each sensor it hears.
 [`samples/hr_transmitter`](samples/hr_transmitter/) pretends to be a strap.
+[`samples/csc_sensor`](samples/csc_sensor/) is the dual-radio example: a speed and
+cadence sensor on ANT+, BLE or both from one snapshot, with its flash and RAM cost
+in each form.
 
 **2. Add the module to your project.** With west, add this to your manifest and
 run `west update`:
@@ -69,17 +72,19 @@ channels (TIMER3 here is an nRF52 example; on nRF54L, TIMER21 would do):
 implement `radiant_ant_on_message()`. The [integration guide](docs/integration.md) walks
 through it, and the receiver sample is under 100 lines including comments.
 
-**Check you got a real radio:**
+**Size it.** `CONFIG_RADIANT_MAX_CHANNELS` (default 32) sets how many channels the
+stack holds. A sensor that opens one channel sets it to 1, and RadiANT's
+per-channel RAM drops from about 20 KB to a few hundred bytes. Keep 32 in a dongle
+or anything else that answers a host's capabilities request.
 
-```sh
-grep CONFIG_RADIANT_BACKEND_ build/zephyr/.config
-```
-
-(With sysbuild the file is at `build/<your app>/zephyr/.config`.) The backend is
-chosen from your SoC. `CONFIG_RADIANT_BACKEND_NULL=y` means the image cannot
-transmit or receive, and on real hardware the build warns you. The usual cause is
+**Make sure you got a real radio:** set `CONFIG_RADIANT_BACKEND_REQUIRE_LIVE=y`.
+The backend is chosen from your SoC, and a configuration that cannot use it falls
+back to the null backend, which boots and never transmits or receives. Without the
+option the build only warns; with it, the build fails. The usual cause is
 `CONFIG_BT=y` without `CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y`, which needs the
-Nordic Connect SDK.
+Nordic Connect SDK. To see which backend you got, read
+`CONFIG_RADIANT_BACKEND_` in `build/zephyr/.config` (with sysbuild,
+`build/<your app>/zephyr/.config`).
 
 ## Supported hardware
 

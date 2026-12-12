@@ -13,7 +13,7 @@ the image being released. Results from an earlier image hash do not carry over.
 The protocol tools in §5 are preconditions: run them before the device rows. They
 catch on the bench, in minutes, the failures a device row would otherwise find in
 an afternoon. They do not replace any row, and they are not Bluetooth SIG
-qualification or ANT+ certification (§7).
+qualification (§7).
 
 ---
 
@@ -187,16 +187,50 @@ For the trainer rows, C6 also checks that the controlling app's ERG or SIM
 targets took effect. The saved power follows the target the app set. A trainer
 that reports data but ignores control fails C6.
 
-### 4.4 Speed/cadence (module only: `radiant_ble_cscs`, `radiant_sensor_csc`, `radiant_profile_bsc_tx`)
+### 4.4 Speed/cadence (`radiant/samples/csc_sensor`, dual preset)
 
-There is no application yet, so there is no row to run. The pieces are tested
-on native_sim (`radiant.sensor`) and the GATT glue is compiled by the
-build-only `radiant.ble_build.cscs` scenario. A product built on them adds rows
-here: a Garmin with a Bike Speed and Cadence sensor (ANT+ 0x79, or 0x7A/0x7B),
-and nRF Connect or Zwift on BLE CSCS (0x1816), with C1–C7 as above. CSCS has an
-SC Control Point, so its rows also check Set Cumulative Value and Update Sensor
-Location from nRF Connect. SIG qualification of the CSCS implementation stays
-the manufacturer's job (§7), as for HRS and FTMS.
+The module's dual-radio example: `radiant_sensor_csc` feeding
+`radiant_profile_bsc_tx` (ANT+ 0x79) and `radiant_ble_cscs` (BLE CSCS 0x1816).
+The pieces are also tested on native_sim (`radiant.sensor`). A product built
+from the sample runs these rows on its own image. CSCS has an SC Control Point,
+so the BLE rows also check Set Cumulative Value: the BLE lifetime count jumps
+and the ANT+ revolution delta does not. The sample offers one sensor location,
+so Update Sensor Location is refused there; a product with several checks it
+too.
+
+| Row | Device / app | Radio | Device firmware / app version | Board | Image hash | RadiANT commit |
+|---|---|---|---|---|---|---|
+| CSC-1 | Garmin head unit, Speed/Cadence sensor (owner names model) | ANT+ BSC (0x79) | | | | |
+| CSC-2 | A phone + nRF Connect for Mobile | BLE CSCS (0x1816) | | | | |
+| CSC-3 | Zwift (CSCS) | BLE CSCS (0x1816) | | | | |
+
+| Check | CSC-1 off | CSC-1 on | CSC-2 off | CSC-2 on | CSC-3 off | CSC-3 on |
+|---|---|---|---|---|---|---|
+| C1 discovery ≤ 10 s | | | | | | |
+| C2 first pairing | | | | | | |
+| C3 bonded reconnect, window closed | N/A | N/A | N/A | N/A | N/A | N/A |
+| C4a link drop | | | | | | |
+| C4b out of range | | | | | | |
+| C4c power cycle | | | | | | |
+| C5 bonds full / replaced phone | N/A | N/A | N/A | N/A | N/A | N/A |
+| C6 data in saved activity | | | | | | |
+| C7 ANT+ loss (abs %, Δ pp) | — | | — | | — | |
+| SC Control Point: Set Cumulative Value | N/A | N/A | | | N/A | N/A |
+
+CSCS needs no security and the sample keeps no bonds, so C3 and C5 are N/A and
+C2 is "connected, data shows", as for the power meter. SIG qualification of the
+CSCS implementation stays the manufacturer's job (§7), as for HRS and FTMS.
+
+Bench check, not a row above (2026-12-12, L15 dual image at 25 km/h and
+90 rpm, `CONFIG_CSC_SENSOR_SIM_KMH=25`). A Garmin USB-m stick running
+`tools/ant_verify.py` heard 0x79 #38914 at 24.98 km/h and 90.00 rpm with no
+accumulator violations. Loss over three 10-minute windows, each beside a
+USB-stick 0x79 control: dual 5.80 % and 5.18 % (controls 0.61 % and 0.78 %),
+ANT+ only 3.86 % (control 0.65 %). The sensor's own counter showed about 1.5 %
+of ANT+ slots ceded to BLE. A Windows BLE central (Bleak, matched by address)
+saw CSC Measurement at 1 Hz, 25.00 km/h and 90.00 rpm. Set Cumulative Value
+returned Success and moved the BLE count while the ANT+ accumulators stayed
+continuous. The rows above still need the real devices.
 
 ### 4.5 Power meter (`apps/power_meter`, dual preset)
 
@@ -354,8 +388,14 @@ matrix does them:
 
 - **Bluetooth SIG qualification:** the product listing and its QDID. The tools
   in §5 follow the FTMS test suite's shape, but they are not a qualification run.
-- **ANT+ interoperability and certification checks**, for each device profile
-  the product claims.
+- **ANT+ interoperability testing**, for each device profile the product
+  claims, against the receivers its buyers use. Garmin closed the ANT+
+  membership and certification programs on 2025-06-30, so there is no
+  certification to apply for. The device profiles are still published, and
+  the ANT+ adopter terms, including the use of the ANT+ network key, still
+  apply to the product. A device type or page outside the published profiles
+  is claimed in this project's public [profile registry](profile-registry.md)
+  ([ADR 0005](decisions.md#adr-0005)).
 - **Regulatory testing** (FCC, ISED, CE/RED, and the rest) for the product's
   radio, antenna and enclosure.
 

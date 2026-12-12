@@ -54,8 +54,18 @@ extern "C" {
  * ---------------------------------------------------------------------------
  */
 
-/* The serial protocol's ceiling: the burst header's low five bits. */
+/*
+ * Channel slots. 32 is the serial protocol's ceiling (the burst header's low
+ * five bits) and the default. A sensor that opens one channel sets
+ * CONFIG_RADIANT_MAX_CHANNELS to 1 and every per-channel array shrinks with
+ * it; radiant_sched.h and radiant_search.h derive from the same symbol. Host
+ * tools and tests built without Kconfig keep 32.
+ */
+#if defined(CONFIG_RADIANT_MAX_CHANNELS)
+#define RADIANT_CHANNEL_COUNT (CONFIG_RADIANT_MAX_CHANNELS + 0u)
+#else
 #define RADIANT_CHANNEL_COUNT 32u
+#endif
 
 /*
  * Networks. Eight, as libant and the Garmin USB-m report in the capabilities

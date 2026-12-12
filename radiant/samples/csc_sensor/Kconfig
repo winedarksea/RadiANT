@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: Apache-2.0
+
+mainmenu "RadiANT speed/cadence sensor"
+
+config CSC_SENSOR_ANT
+	bool "ANT+ Bike Speed and Cadence master"
+	default y
+	select RADIANT_ANT_API
+	select RADIANT_PROFILES
+	select RADIANT_SENSOR_CSC
+	select HWINFO
+	help
+	  Broadcast the ANT+ Bike Speed and Cadence profile on one master
+	  channel (radiant_profile_bsc_tx). Sets CONFIG_RADIANT_MAX_CHANNELS
+	  to 1 by default, since this is the only channel the sensor opens.
+
+config CSC_SENSOR_BLE
+	bool "BLE Cycling Speed and Cadence Service"
+	depends on BT && BT_PERIPHERAL
+	select RADIANT_BLE
+	select RADIANT_BLE_CSCS
+	select RADIANT_SENSOR_CSC
+	select HWINFO
+	help
+	  Serve the SIG Cycling Speed and Cadence Service (radiant_ble_cscs)
+	  from the same snapshot as the ANT+ side (radiant_sensor_csc).
+
+config CSC_SENSOR_DUAL
+	def_bool CSC_SENSOR_ANT && CSC_SENSOR_BLE
+	# Both radios on one RADIO peripheral: the MPSL gate arbitrates them,
+	# and the SoftDevice Controller is the controller that works with it.
+	# Without the gate the nrf backend is unselectable and Kconfig falls
+	# back to the null radio; CMakeLists.txt also refuses that case.
+	select RADIANT_BACKEND_NRF_GATE_MPSL
+	select BT_LL_SOFTDEVICE
+
+choice CSC_SENSOR_KIND
+	prompt "What the sensor measures"
+	default CSC_SENSOR_COMBINED
+
+config CSC_SENSOR_COMBINED
+	bool "speed and cadence (ANT+ device type 0x79)"
+
+config CSC_SENSOR_CADENCE
+	bool "cadence only (ANT+ device type 0x7A)"
+
+config CSC_SENSOR_SPEED
+	bool "speed only (ANT+ device type 0x7B)"
+
+endchoice
+
+config CSC_SENSOR_DEVICE_TYPE
+	hex
+	default 0x7A if CSC_SENSOR_CADENCE
+	default 0x7B if CSC_SENSOR_SPEED
+	default 0x79
+	help
+	  The ANT+ device type, from CSC_SENSOR_KIND.
+
+config CSC_SENSOR_WHEEL_MM
+	int "Wheel circumference for the simulator, mm"
+	range 500 4000
+	default 2096
+	help
+	  700x23c is 2096 mm. Only the simulator uses it: a real sensor
+	  reports revolutions and the receiver applies its own circumference.
+
+config CSC_SENSOR_SIM_KMH
+	int "Simulated speed, km/h (0 = off: use the buttons)"
+	range 0 99
+	default 0
+	help
+	  Above 0, timers generate wheel revolutions at this speed (and crank
+	  revolutions at CSC_SENSOR_SIM_RPM), so a DK runs with no button
+	  pressed. At 0 the sw0 and sw1 edges are the wheel and crank.
+
+config CSC_SENSOR_SIM_RPM
+	int "Simulated cadence, rpm"
+	range 1 250
+	default 90
+	depends on CSC_SENSOR_SIM_KMH > 0
+
+# A sensor opens one channel; the default 32 is for a dongle.
+config RADIANT_MAX_CHANNELS
+	default 1 if CSC_SENSOR_ANT
+
+# The BLE features follow the kind, so the GATT table never offers data the
+# sensor cannot produce.
+config RADIANT_BLE_CSCS_WHEEL
+	default n if CSC_SENSOR_CADENCE
+
+config RADIANT_BLE_CSCS_CRANK
+	default n if CSC_SENSOR_SPEED
+
+# These defaults must sit before `source "Kconfig.zephyr"`: Kconfig takes the
+# first default whose condition holds (see apps/hrm_ble/Kconfig).
+#
+# The parameters this sensor asks for itself (PPCP, and the update Zephyr sends
+# 5 s into a connection) match the interval the connection policy enforces
+# (RADIANT_BLE_CONN_MIN_INTERVAL_UNITS, 800 = 1 s). Zephyr's own 30-50 ms ask
+# would crowd out the ANT+ channel on the dual preset, and its 420 ms
+# supervision timeout cannot hold a 1 s interval: the policy refuses to build.
+config BT_PERIPHERAL_PREF_MIN_INT
+	default RADIANT_BLE_CONN_MIN_INTERVAL_UNITS if CSC_SENSOR_BLE
+
+config BT_PERIPHERAL_PREF_MAX_INT
+	default RADIANT_BLE_CONN_MIN_INTERVAL_UNITS if CSC_SENSOR_BLE
+
+config BT_PERIPHERAL_PREF_LATENCY
+	default 0 if CSC_SENSOR_BLE
+
+config BT_PERIPHERAL_PREF_TIMEOUT
+	default 400 if CSC_SENSOR_BLE
+
+# MPSL sizes its timeslot pool from this, and nrfxlib defaults it to 0: the
+# dual image would boot and never get air. One session for the gate, plus one
+# for RADIANT_GATE_MPSL_D2. Flash sync's session is counted separately.
+config MPSL_TIMESLOT_SESSION_COUNT
+	default 2 if CSC_SENSOR_DUAL && RADIANT_GATE_MPSL_D2
+	default 1 if CSC_SENSOR_DUAL
+
+source "Kconfig.zephyr"

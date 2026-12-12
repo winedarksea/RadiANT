@@ -1,0 +1,20 @@
+# Size budget for the csc_sensor presets on nrf54l15dk/nrf54l15/cpuapp, NCS
+# v3.4.0, checked by scripts/check_csc_size.py in release.yml's
+# build-csc-sensor job. Flash is text + data and RAM is data + bss, in bytes.
+#
+# Each budget is the size measured on 2026-12-12 plus about 3 %, rounded up to
+# 256 B. Measured: ant 85792 / 16460, ble 146964 / 30680, dual 205076 / 47084.
+# A change that crosses a budget should either shrink or raise the number here
+# on purpose, with the reason in the commit message.
+
+[ant]
+flash = 88064
+ram = 17152
+
+[ble]
+flash = 151552
+ram = 31744
+
+[dual]
+flash = 210944
+ram = 48640
