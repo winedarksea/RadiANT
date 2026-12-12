@@ -1377,6 +1377,36 @@ class TestCompatForeignPages(unittest.TestCase):
         self.assertEqual(summary["foreign"], 0)
         self.assertEqual(summary["reason"], ant_verify.REASON_FAILED)
 
+    def test_foreign_tier2_pages_leave_loss_and_observation_alone(self):
+        # Another vendor's full window with a tag that cannot verify: foreign,
+        # and nothing else. Pages at window indices 3 and 17 used to add 13
+        # lost windows between them (and move the observation the next page
+        # resolves against) before being classified (review 2026-12-11).
+        n = 8
+        v = ant_verify.CompatVerifier(self.ROOT, self.EPOCH, self.DEVNUM,
+                                      window=n, period_s=8070 / 32768)
+        for i, index in enumerate((3, 17)):
+            for k in range(n - 1):
+                v.feed(bytes([0x04, k, 0, 0, 0, 0, 0, 0]), 1.0 * i)
+            self.assertIsNone(v.feed(ant_verify.ap.encode_compat_attest_tier2(
+                index, bytes(6)), 1.0 * i))
+        summary = v.summary()
+        self.assertEqual(summary["foreign"], 2)
+        self.assertEqual(summary["tier_ii"]["lost"], 0)
+        self.assertEqual(summary["tier_ii"]["unverified"], 0)
+        self.assertIsNone(v.last_window_index)
+        self.assertIsNone(v.t2_last_seen_t)
+        # The genuine sender's first window still verifies, with no loss
+        # charged for the foreign pages before it.
+        msgs = [bytes([0x04, k, 1, 0, 0, 0, 0, 0]) for k in range(n - 1)]
+        for m in msgs:
+            v.feed(m, 3.0)
+        tag = ant_verify.rc.compat_tier2_tag(v.k_auth, self.EPOCH, self.DEVNUM,
+                                             0, msgs, late=True)
+        self.assertEqual(v.feed(ant_verify.ap.encode_compat_attest_tier2(
+            0, tag), 3.0), ant_verify.ATTEST_VERIFIED)
+        self.assertEqual(v.summary()["tier_ii"]["lost"], 0)
+
 
 class TestCompatTierICounterWrap(unittest.TestCase):
     """The 16-bit Tier I counter wraps after 65536 intervals and the wrap
