@@ -675,15 +675,17 @@ config ANT_DONGLE_BIKE_LIGHT_CONTROL
 	depends on ANT_DONGLE_MQTT_SINK
 	default n
 	help
-	  The dongle as an ANT+ Bike Lights controller for one light at a
-	  time (src/light_ctrl.c, radiant_light_controller): commands on the
-	  MQTT topic radiant/<bridge>/<uuid>/light/set ("connect",
-	  "mode <n>", "off", "disconnect"), each confirmed by the light's
-	  page 1 and reported on .../light/result; page 18 keep-alive while
-	  connected. Sends acknowledged data on the light's self channel.
+	  The dongle as an ANT+ Bike Lights controller for up to 4 bound
+	  lights (src/light_ctrl.c, radiant_light_controller): commands on
+	  the MQTT topic radiant/<bridge>/<uuid>/light/set ("connect",
+	  "mode <n>", "off", "disconnect", and for a network "join <main
+	  uuid>", "mode <n> all", "off all"), each confirmed by the light's
+	  page 1 and reported on .../light/result; page 18 keep-alive to each
+	  main light. Sends acknowledged data on the lights' self channels.
 
-	  Default n until the live gate (a real Varia turned on, changed and
-	  turned off, 20/20 confirmed within 2 s) has passed.
+	  Default n until the live gates (a real Varia turned on, changed and
+	  turned off, 20/20 confirmed within 2 s; two Varias in a network)
+	  have passed.
 
 config ANT_DONGLE_RD_LINK
 	bool "Receive an HR-RD strap's running dynamics (linked RD channel)"
