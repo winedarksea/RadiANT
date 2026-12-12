@@ -11354,3 +11354,98 @@ ZTEST(api, test_shared_slave_mid_burst_opener_for_another_slave_is_refused)
 
 	end_of_test();
 }
+
+/* Every transmit the radio accepted, whatever its control byte. */
+static uint32_t count_tx_all(void)
+{
+	uint32_t n = fake_radio_arm_count();
+	uint32_t found = 0u;
+	uint32_t i;
+
+	for (i = 0u; i < n; i++) {
+		const struct fake_radio_arm *a = fake_radio_arm(i);
+
+		if (a != NULL && a->kind == FAKE_RADIO_ARM_TX &&
+		    a->rc == RADIANT_RADIO_OK_RC) {
+			found++;
+		}
+	}
+	return found;
+}
+
+/* Review 2026-12-11 (2): the test above counts acknowledgements of the
+ * opener's own kind, so it missed what the WAIT_NEXT path did with it. 0xAA
+ * is BURST_LAST with the burst's sequence bit 0, so the engine took the
+ * other slave's opener for a duplicate of packet 0 and replayed packet 0's
+ * acknowledgement. Nothing may be transmitted for it. */
+ZTEST(api, test_shared_slave_mid_burst_foreign_opener_replays_no_ack)
+{
+	const struct radiant_api_stats *s = radiant_api_stats_get();
+	static const uint8_t mine0[8] = { 0x03u, 0x00u, 1, 2, 3, 4, 5, 6 };
+	static const uint8_t other[8] = { 0x05u, 0x00u, 7, 7, 7, 7, 7, 7 };
+	uint8_t  ack0 = radiant_transfer_reply_ctrl(RADIANT_CTRL_BURST_OPEN_SEQ0);
+	uint16_t dev;
+	uint32_t acks0;
+	uint32_t sent;
+	uint32_t others;
+
+	api_long_match();
+	open_and_acquire_shared_slave(SHARED_TT_2B, &dev);
+	shared_host_write(0x03u, 0x00u);
+	(void)air_shared(dev, RADIANT_CTRL_BROADCAST, SHARED_TT_2B, mine0);
+	acks0 = count_tx_with_ctrl(ack0);
+
+	(void)air_shared(dev, RADIANT_CTRL_BURST_OPEN_SEQ0, SHARED_TT_2B, mine0);
+	zassert_equal(acks0 + 1u, count_tx_with_ctrl(ack0),
+		      "setup: packet 0 of its own burst was not acknowledged");
+	sent = count_tx_all();
+	others = s->shared_rx_other;
+
+	(void)air_shared(dev, RADIANT_CTRL_ACK_DATA_OPEN, SHARED_TT_2B, other);
+	zassert_equal(acks0 + 1u, count_tx_with_ctrl(ack0),
+		      "packet 0's acknowledgement was replayed for another "
+		      "slave's opener");
+	zassert_equal(sent, count_tx_all(),
+		      "something was transmitted for another slave's opener");
+	zassert_equal(others + 1u, s->shared_rx_other,
+		      "the other slave's opener was not counted as filtered");
+
+	end_of_test();
+}
+
+/* The same window, an opener for another slave with the other sequence bit:
+ * the engine took it for the burst's next packet, acknowledged it and
+ * released it to this slave's host. */
+ZTEST(api, test_shared_slave_mid_burst_foreign_opener_is_no_continuation)
+{
+	static const uint8_t mine0[8] = { 0x03u, 0x00u, 1, 2, 3, 4, 5, 6 };
+	static const uint8_t other[8] = { 0x05u, 0x00u, 7, 7, 7, 7, 7, 7 };
+	uint8_t  ack0 = radiant_transfer_reply_ctrl(RADIANT_CTRL_BURST_OPEN_SEQ0);
+	uint8_t  open1 = (uint8_t)(RADIANT_CTRL_BURST_OPEN_SEQ0 | RADIANT_CTRL_SEQ);
+	uint16_t dev;
+	uint32_t acks0;
+	uint32_t sent;
+
+	api_long_match();
+	open_and_acquire_shared_slave(SHARED_TT_2B, &dev);
+	shared_host_write(0x03u, 0x00u);
+	(void)air_shared(dev, RADIANT_CTRL_BROADCAST, SHARED_TT_2B, mine0);
+	acks0 = count_tx_with_ctrl(ack0);
+
+	(void)air_shared(dev, RADIANT_CTRL_BURST_OPEN_SEQ0, SHARED_TT_2B, mine0);
+	zassert_equal(acks0 + 1u, count_tx_with_ctrl(ack0),
+		      "setup: packet 0 of its own burst was not acknowledged");
+	shared_clear_log();
+	sent = count_tx_all();
+
+	(void)air_shared(dev, open1, SHARED_TT_2B, other);
+	zassert_equal(sent, count_tx_all(),
+		      "another slave's opener was acknowledged as the next "
+		      "packet");
+	zassert_equal(0u, count_msgs((uint8_t)RADIANT_WIRE_MESG_BURST_DATA_ID),
+		      "another slave's opener was delivered as burst data");
+	zassert_equal(0u, count_msgs((uint8_t)RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID),
+		      "another slave's opener was delivered");
+
+	end_of_test();
+}
