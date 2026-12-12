@@ -6523,6 +6523,156 @@ class LightMaster:
         return d["seg"][pos // seg_us], pos // seg_us
 
 
+LGT_CTRL_KEEPALIVE_MS = 20000     # 5.2.4: at least every 30 s
+LGT_CTRL_KEEPALIVE_MAX_MS = 29000
+LGT_CTRL_CONFIRM_MS = 2000
+LGT_CTRL_TRIES = 4
+LGT_CTRL_CONNECT, LGT_CTRL_SETTINGS, LGT_CTRL_DISCONNECT = "connect", "settings", "disconnect"
+LGT_CTRL_OK, LGT_CTRL_FAILED, LGT_CTRL_LOST = "ok", "failed", "lost"
+
+
+class LightController:
+    """A controller for one light (L2), the mirror of
+    radiant_light_controller.c: rx() each page from the light, next(now_ms)
+    for a frame to send ACKNOWLEDGED (bytes or None), tx_result(ok, now_ms)
+    for that transfer's event. Finished commands are appended to `done` as
+    (command, result). Same rules, order and numbers as the C controller."""
+
+    def __init__(self, controller_id: int, now_ms: int = 0, *, keepalive_ms=0,
+                 confirm_ms=0, tries=0):
+        if keepalive_ms > LGT_CTRL_KEEPALIVE_MAX_MS:
+            raise ValueError("keep-alive over 29 s")
+        self.controller_id = controller_id
+        self.keepalive_ms = keepalive_ms or LGT_CTRL_KEEPALIVE_MS
+        self.confirm_ms = confirm_ms or LGT_CTRL_CONFIRM_MS
+        self.tries = tries or LGT_CTRL_TRIES
+        if self.keepalive_ms <= self.confirm_ms:
+            raise ValueError("keep-alive not above the confirm time")
+        self.device_number = self.trans_type = 0
+        self.state = None                  # last own page 1, decoded
+        self.connected = False
+        self.next_seq = 0
+        self.cmd = None
+        self.body = b""
+        self.seq = 0
+        self.sends = 0
+        self.send_now = False
+        self.t_sent = 0
+        self.tx = None                     # "cmd" / "keepalive" until tx_result
+        self.t_tx = 0
+        self.last_tx = now_ms & 0xFFFFFFFF
+        self.done = []
+
+    @staticmethod
+    def _due(now: int, since: int, ms: int) -> bool:
+        return (now - since) & 0xFFFFFFFF >= ms
+
+    def set_light(self, device_number: int, trans_type: int) -> None:
+        if not device_number:
+            raise ValueError("device number 0")
+        self.device_number, self.trans_type = device_number, trans_type
+
+    def busy(self) -> bool:
+        return self.cmd is not None
+
+    def _start(self, cmd: str, body: bytes) -> None:
+        if self.cmd is not None:
+            raise RuntimeError("busy")
+        self.cmd, self.body, self.sends, self.send_now = cmd, body, 0, True
+
+    def connect(self, state: int = 0) -> None:
+        if self.cmd is not None:
+            raise RuntimeError("busy")
+        if not self.device_number:
+            raise RuntimeError("no light")
+        if self.state is None:
+            raise RuntimeError("no page 1 yet")  # 7.17.6: send its own type
+        self._start(LGT_CTRL_CONNECT, encode_lgt_connect(
+            LGT_INDEX_MAIN, self.controller_id, self.device_number,
+            (self.trans_type & 0xF0) | LGT_SHARED_TT_LSN, state=state,
+            light_type=self.state["light_type"]))
+
+    def settings(self, light_index: int = 0, **kw) -> None:
+        if light_index > LGT_INDEX_MAIN:
+            raise ValueError("L3 is Phase 4b")
+        if self.cmd is not None:
+            raise RuntimeError("busy")
+        if self.next_seq == LGT_SEQ_UNINIT:
+            self.next_seq = 0
+        if self.state is not None and self.next_seq == self.state["seq"]:
+            self.next_seq = (self.next_seq + 1) % LGT_SEQ_UNINIT
+        body = encode_lgt_settings(light_index, self.controller_id, self.next_seq, **kw)
+        self.seq = self.next_seq
+        self.next_seq = (self.next_seq + 1) % LGT_SEQ_UNINIT
+        self._start(LGT_CTRL_SETTINGS, body)
+
+    def disconnect(self) -> None:
+        self._start(LGT_CTRL_DISCONNECT, encode_lgt_disconnect(0, self.controller_id))
+
+    def _finish(self, result: str) -> None:
+        self.done.append((self.cmd, result))
+        self.cmd, self.send_now = None, False
+
+    def _confirms(self) -> bool:
+        st = self.state
+        if self.cmd == LGT_CTRL_CONNECT:
+            return st["light_index"] == LGT_INDEX_MAIN and st["seq"] == self.controller_id
+        if self.cmd == LGT_CTRL_SETTINGS:
+            return st["seq"] == self.seq
+        return st["light_index"] == 0
+
+    def rx(self, body: bytes, now_ms: int = 0) -> None:
+        if len(body) != 8 or body[0] != PAGE_LGT_STATE or body[1] > LGT_INDEX_MAIN:
+            return
+        self.state = decode_lgt_state(body)
+        if self.cmd is not None and self.sends and self._confirms():
+            if self.cmd == LGT_CTRL_CONNECT:
+                self.connected = True
+            elif self.cmd == LGT_CTRL_DISCONNECT:
+                self.connected = False
+            self._finish(LGT_CTRL_OK)
+            return
+        if self.connected and self.state["light_index"] == 0:
+            self.connected = False
+
+    def next(self, now_ms: int):
+        now_ms &= 0xFFFFFFFF
+        if self.tx is not None:
+            if not self._due(now_ms, self.t_tx, self.confirm_ms):
+                return None
+            self.tx_result(False, now_ms)
+        if (self.cmd is not None and not self.send_now
+                and self._due(now_ms, self.t_sent, self.confirm_ms)):
+            self.send_now = True
+        if self.cmd is not None and self.send_now:
+            if self.sends >= self.tries:
+                self._finish(LGT_CTRL_FAILED)
+                return None
+            self.sends += 1
+            self.send_now = False
+            self.t_sent = self.t_tx = self.last_tx = now_ms
+            self.tx = "cmd"
+            return self.body
+        if (self.connected and self.cmd is None
+                and self._due(now_ms, self.last_tx, self.keepalive_ms)):
+            self.tx = "keepalive"
+            self.t_tx = self.last_tx = now_ms
+            return encode_lgt_main_id(self.device_number, self.trans_type)
+        return None
+
+    def tx_result(self, ok: bool, now_ms: int = 0) -> None:
+        if self.tx == "cmd" and not ok and self.cmd is not None:
+            self.send_now = True
+        elif self.tx == "keepalive" and not ok:
+            self.last_tx = (now_ms - (self.keepalive_ms - self.confirm_ms)) & 0xFFFFFFFF
+        self.tx = None
+
+    def lost(self) -> None:
+        self.connected, self.state, self.tx = False, None, None
+        if self.cmd is not None:
+            self._finish(LGT_CTRL_LOST)
+
+
 _LGT_DECODERS = {
     0x00: decode_lgt_opaque,
     PAGE_LGT_STATE: decode_lgt_state,
