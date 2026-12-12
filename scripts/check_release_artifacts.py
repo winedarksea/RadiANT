@@ -3,10 +3,13 @@
 exactly those files for the release.
 
 The expected names come from the shipping jobs in .github/workflows/release.yml.
-The publisher downloads the exact uploads by ID. This script requires that:
+Each ship-* job names one image in its env as ARTIFACT, and may name more as
+ARTIFACT_<SUFFIX> (the Matter job ships a hex and an .ota). Each name is its
+own upload. The publisher downloads the exact uploads by ID. This script
+requires that:
 
   - the downloads directory holds exactly one `release-<artifact>` directory
-    per shipping job, and no other entry;
+    per shipping image, and no other entry;
   - each of those holds exactly `<artifact>` and `<artifact>.sha256`, as
     regular files, and nothing else;
   - the sidecar is one sha256sum line naming `<artifact>` by its bare name,
@@ -45,28 +48,37 @@ def _value(raw):
 
 
 def shipping_jobs(workflow_text):
-    """Return the artifact name declared by each ship-* job, in file order."""
+    """Return {job: [artifact names]} for each ship-* job, in file order: its
+    ARTIFACT first, then any ARTIFACT_<SUFFIX> in the order written."""
     jobs = re.split(r"^  ([A-Za-z0-9_-]+):[ \t]*$", workflow_text, flags=re.M)
     names = {}
+    seen = set()
     for job, body in zip(jobs[1::2], jobs[2::2]):
         if not job.startswith("ship-"):
             continue
         env = re.search(r"^    env:[ \t]*\n((?:^ {6}[^\n]*\n)*)", body, re.M)
-        artifacts = re.findall(r"^      ARTIFACT:[ \t]*(.*)$", env[1], re.M) if env else []
-        if len(artifacts) != 1 or not (name := _value(artifacts[0])):
+        keys = re.findall(r"^      (ARTIFACT(?:_[A-Z0-9]+)?):[ \t]*(.*)$", env[1], re.M) if env else []
+        main = [v for k, v in keys if k == "ARTIFACT"]
+        if len(main) != 1 or not _value(main[0]):
             raise CheckError(f"{job}: expected exactly one ARTIFACT setting")
-        if not NAME_RE.fullmatch(name) or name.endswith(".sha256"):
-            raise CheckError(f"release artifact name {name!r} is not a plain file name")
-        if name in names.values():
-            raise CheckError(f"release artifact {name!r} appears twice")
-        names[job] = name
+        seen_keys = [k for k, _ in keys]
+        if len(set(seen_keys)) != len(seen_keys):
+            raise CheckError(f"{job}: an ARTIFACT_<SUFFIX> setting appears twice")
+        job_names = [_value(main[0])] + [_value(v) for k, v in keys if k != "ARTIFACT"]
+        for name in job_names:
+            if not name or not NAME_RE.fullmatch(name) or name.endswith(".sha256"):
+                raise CheckError(f"release artifact name {name!r} is not a plain file name")
+            if name in seen or job_names.count(name) > 1:
+                raise CheckError(f"release artifact {name!r} appears twice")
+            seen.add(name)
+        names[job] = job_names
     if not names:
         raise CheckError("no shipping jobs found")
     return names
 
 
 def release_artifacts(workflow_text):
-    return list(shipping_jobs(workflow_text).values())
+    return [n for job in shipping_jobs(workflow_text).values() for n in job]
 
 
 def _sha256(path):

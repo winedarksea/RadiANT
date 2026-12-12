@@ -1,0 +1,31 @@
+/*
+ * Seeed XIAO nRF54LM20A - every apps/dongle_thread arm.
+ *
+ * uart20 (to the SAMD11 USB bridge) stays the console, as the board has it.
+ * The ANT serial bridge goes to uart21 on header pins D6/D7; see the .conf.
+ * The partition layout for the Matter release arm (MCUboot, OTA slot on the
+ * external SPI NOR, factory data) is NOT here: it lives in
+ * matter_release_xiao.overlay, so the arms without a bootloader keep the
+ * board's own layout.
+ */
+
+/ {
+	aliases {
+		ant-uart = &uart21;
+	};
+
+	chosen {
+		/*
+		 * The TIMER radiant's nrf backend owns outright. TIMER20, as on
+		 * the nRF54L15 DK; see apps/dongle/boards/
+		 * nrf54lm20dk_nrf54lm20a_cpuapp.overlay for the MPSL caveat
+		 * (TIMER20 measured free of MPSL on the L15 only; TIMER22 is
+		 * the fallback).
+		 */
+		radiant,radio-timer = &timer20;
+	};
+};
+
+&timer20 {
+	status = "okay";
+};

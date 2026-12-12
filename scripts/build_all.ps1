@@ -83,9 +83,15 @@
     The power meter rows (apps/power_meter) match on directory as well:
     -Only "pm_*" (-Only "pm_dual*" for the ANT+/BLE CPS presets). So do the
     speed/cadence sample's (radiant/samples/csc_sensor): -Only "csc_*".
+    And the Matter release images: -Only "matter_*".
 
 .PARAMETER SkipDfu
     Do not package the dongle DFU zip (which needs nrfutil).
+
+.PARAMETER MatterKey
+    The MCUboot signing key (PEM) for the Matter release rows. Defaults to
+    $env:RADIANT_MCUBOOT_KEY; with neither, those rows are skipped. Use a dev
+    key locally: published images are signed in CI with the release key.
 
 .EXAMPLE
     .\scripts\build_all.ps1
@@ -103,7 +109,8 @@ param(
     [string]$SdkAntDir = '',
     [string]$HalTiDir = '',
     [string]$Only = '*',
-    [switch]$SkipDfu
+    [switch]$SkipDfu,
+    [string]$MatterKey = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -589,6 +596,52 @@ if ($Backend -eq 'core' -and $halTiModule) {
     # log and console back on.
     $sampleTargets += @{ dir='ti_hr_tx_lp_pd'; board='cc26x2r1_launchxl'; artifact='radiant_hrtx_cc26x2r1_launchxl_lp_pd.hex'; pkg='hex'; radiant='cc26xx'; conf='ti_lowpower.conf;power_diag.conf;console_on.conf'; lowpower=$false; one_way=$false; modules=$halTiModule; assert_config=@('CONFIG_RADIANT_CC26XX_XOSC_HF_RELEASE=y', 'CONFIG_RADIANT_CC26XX_RF_HWATTRS=y', 'CONFIG_RADIANT_POWER_DIAG=y', 'CONFIG_LOG=y', 'CONFIG_SERIAL=y', 'CONFIG_UART_CONSOLE=y') }
 }
+
+# ---- The Matter release images ---------------------------------------------
+#
+# apps/dongle_thread as a signed Matter bridge: sysbuild with MCUboot, Matter
+# OTA and generated factory data (test DAC, accepted for the hobby release:
+# docs/decisions.md#adr-0027). Each row ships two files: the merged hex for a
+# first flash and the .ota for updates.
+#
+# THE SIGNING KEY. MCUboot checks the image against the key compiled into it,
+# so the key decides which updates a board in the field will take. A release
+# is signed in CI from a GitHub secret. A local build needs -MatterKey <pem>
+# or $env:RADIANT_MCUBOOT_KEY (a dev key; never publish what it signs). With
+# neither, the Matter rows are skipped: MCUboot's default is a public test
+# key that anyone can sign with, and a key from inside the NCS tree is refused
+# for the same reason.
+#
+# The checks mirror release.yml's L15 Matter row and its release list, plus
+# what makes this a release: MCUboot, the OTA requestor, factory data, the
+# heap at 0, and the key that sysbuild actually used. -Only "matter_*".
+$matterReleaseAsserts = @(
+    'CONFIG_CHIP=y', 'CONFIG_BT=y', 'CONFIG_ANT_DONGLE_MATTER=y', 'CONFIG_ANT_DONGLE_MATTER_MAP=y',
+    'CONFIG_ANT_DONGLE_MATTER_DISCOVERY_SWITCH=y', '# CONFIG_RADIANT_MATTER_BIKE_LIGHT is not set',
+    'CONFIG_CHIP_ENABLE_PAIRING_AUTOSTART=y', 'CONFIG_CHIP_BLE_ADVERTISING_DURATION=15',
+    'CONFIG_CHIP_LAST_FABRIC_REMOVED_ERASE_AND_REBOOT=y', 'CONFIG_OPENTHREAD_MANUAL_START=y',
+    '# CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT is not set', 'CONFIG_OPENTHREAD_SLAAC=y',
+    'CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS=30000', 'CONFIG_OPENTHREAD_MTD=y', '# CONFIG_OPENTHREAD_FTD is not set',
+    'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y', 'CONFIG_ANT_DONGLE_RADIO_CORE=y', 'CONFIG_RADIANT_BACKEND_NRF=y',
+    '# CONFIG_RADIANT_ACK_FAULTS is not set',
+    'CONFIG_BOOTLOADER_MCUBOOT=y', 'CONFIG_CHIP_OTA_REQUESTOR=y', 'CONFIG_CHIP_FACTORY_DATA=y',
+    'CONFIG_CHIP_FACTORY_DATA_BUILD=y', 'CONFIG_HEAP_MEM_POOL_SIZE=0')
+# release.yml's RELEASE LIST (.github/actions/assert-kconfig) with the test
+# credentials accepted. Keep in step with it.
+$matterReleaseRefuse = @(
+    'CONFIG_ANT_DONGLE_BENCH_THREAD_CREDENTIALS=y', 'CONFIG_OPENTHREAD_MANUAL_START!=y',
+    'CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT=y', 'CONFIG_ANT_DONGLE_MATTER_BENCH_EP_HW_POKE!=-1',
+    'CONFIG_ANT_DONGLE_MATTER_TEST_FAIL_RESTORE_INDEX!=-1', 'CONFIG_ANT_DONGLE_MATTER_TEST_BR_CLEAR_FAULT!=0')
+$matterElfSymbols = @('ant_matter_factory_reset_schedule', 'radiant_radio_init', 'radiant_sched_tick',
+    'radiant_matter_row', 'radiant_matter_convert', 'radiant_matter_endpoint_for', 'radiant_matter_sink', 'ant_rgb_led_set_mode')
+$matterSinks = @('radiant_liveness_sink', 'radiant_matter_glue_sink', 'radiant_rules_sink', 'radiant_matter_sink')
+$matterTargets = @(
+    @{ dir='matter_xiao'; board='xiao_nrf54lm20a/nrf54lm20a/cpuapp'; artifact='radiant_matter_xiao_nrf54lm20a.hex'; ota='radiant_matter_xiao_nrf54lm20a.ota';
+       conf='thread.conf;matter.conf;matter_release.conf;rgb_pwm.conf'; overlay='matter_release_xiao.overlay;../dongle/rgb_xiao_nrf54lm20a.overlay';
+       sysbuild_conf='matter_release_sysbuild.conf'; release=$true; board_root=$true;
+       assert_config=$matterReleaseAsserts + @('CONFIG_ANT_DONGLE_RGB_LED=y', 'CONFIG_PWM=y', '# CONFIG_LED_STRIP is not set');
+       assert_sysbuild=@('SB_CONFIG_MATTER=y', 'SB_CONFIG_BOOTLOADER_MCUBOOT=y', 'SB_CONFIG_MATTER_OTA=y', 'SB_CONFIG_MATTER_FACTORY_DATA_GENERATE=y', 'SB_CONFIG_MERGED_HEX_FILES=y') }
+)
 
 if (-not (Get-Command west -ErrorAction SilentlyContinue)) {
     throw "west is not on PATH. Dot-source the environment first:`n" +
@@ -1435,6 +1488,91 @@ try {
                 }
             }
             Write-Host "  ok: $($t.conf)"
+        }
+    }
+    # ---- The Matter release images --------------------------------------------
+    if ($Backend -eq 'core' -and @($matterTargets | Where-Object { $_.dir -like $Only }).Count -gt 0) {
+        $keyFile = if ($MatterKey) { $MatterKey } elseif ($env:RADIANT_MCUBOOT_KEY) { $env:RADIANT_MCUBOOT_KEY } else { $null }
+        if (-not $keyFile) {
+            Write-Host "`n=== Matter rows skipped: no MCUboot signing key (-MatterKey or `$env:RADIANT_MCUBOOT_KEY) ===" -ForegroundColor Yellow
+        } else {
+            if (-not (Test-Path $keyFile)) { throw "MCUboot signing key not found: $keyFile" }
+            $keyFile = (Resolve-Path $keyFile).Path -replace '\\', '/'
+            if ($keyFile -like 'C:/ncs/*') {
+                throw "refusing $keyFile`: a key from the NCS tree is a public test key"
+            }
+            $threadApp = Join-Path $repo 'apps\dongle_thread'
+            foreach ($t in $matterTargets) {
+                if ($t.dir -notlike $Only) { continue }
+                $out = Join-Path $repo "build\$($t.dir)"
+                Write-Host "`n=== $($t.artifact)  [$($t.board)]  Matter" -ForegroundColor Cyan
+                # A fragment, not -DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE: a quoted
+                # Kconfig string does not survive the trip through west and
+                # PowerShell. Outside $out because -p always empties it.
+                $keyConf = Join-Path $repo "build\$($t.dir)_signing_key.conf"
+                [IO.File]::WriteAllText($keyConf, "SB_CONFIG_BOOT_SIGNATURE_KEY_FILE=`"$keyFile`"`n")
+                $extra = @('--', "-DANT_RADIO=core", "-DRADIANT_BACKEND=nrf",
+                           "-DEXTRA_CONF_FILE=$($t.conf)", "-DEXTRA_DTC_OVERLAY_FILE=$($t.overlay)",
+                           "-DSB_EXTRA_CONF_FILE=$($t.sysbuild_conf);$($keyConf -replace '\\', '/')")
+                if ($t.board_root) { $extra += "-DBOARD_ROOT=$($repo -replace '\\', '/')" }
+                $log = Join-Path $env:TEMP "build_$($t.dir).log"
+                $rc = Invoke-West @('-z', $zephyr, 'build', '-s', $threadApp, '--sysbuild',
+                                    '-d', $out, '-b', $t.board, '-p', 'always') $extra $log
+                if ($rc -ne 0) {
+                    Get-Content $log -Tail 30
+                    throw "build failed for $($t.dir); full log at $log"
+                }
+                $cfg = Get-Content (Join-Path $out 'dongle_thread\zephyr\.config')
+                foreach ($line in @($t.assert_config)) {
+                    if ($cfg -cnotcontains $line) { throw "$($t.dir): expected '$line' in .config" }
+                }
+                foreach ($rule in $matterReleaseRefuse) {
+                    $neg = $rule -match '!='
+                    $sym, $val = $rule -split '!?=', 2
+                    $got = $null
+                    foreach ($l in $cfg) {
+                        if ($l -ceq "# $sym is not set") { $got = 'n'; break }
+                        if ($l.StartsWith("$sym=")) { $got = $l.Substring($sym.Length + 1); break }
+                    }
+                    if ($null -eq $got) { continue }
+                    if (($neg -and $got -ne $val) -or (-not $neg -and $got -eq $val)) {
+                        throw "$($t.dir): release check refuses $sym=$got"
+                    }
+                }
+                $sb = Get-Content (Join-Path $out 'zephyr\.config')
+                foreach ($line in @($t.assert_sysbuild) + "SB_CONFIG_BOOT_SIGNATURE_KEY_FILE=`"$keyFile`"") {
+                    if ($sb -cnotcontains $line) { throw "$($t.dir): expected '$line' in sysbuild .config" }
+                }
+                # What the linker kept (release.yml's assert-symbols steps):
+                # the ANT radio, the Matter plane and the four sinks, exactly.
+                if (-not $script:nmTool) {
+                    $found = Get-Command 'arm-zephyr-eabi-nm.exe' -ErrorAction SilentlyContinue
+                    $script:nmTool = if ($found) { $found.Source } else {
+                        @(Get-ChildItem 'C:\ncs\toolchains' -Recurse -Filter 'arm-zephyr-eabi-nm.exe' -ErrorAction SilentlyContinue | Select-Object -First 1)[0].FullName
+                    }
+                }
+                $elfPath = Join-Path $out 'dongle_thread\zephyr\zephyr.elf'
+                $syms = @(& $script:nmTool --defined-only $elfPath | ForEach-Object { (-split $_)[-1] })
+                foreach ($sym in $matterElfSymbols) {
+                    if ($syms -cnotcontains $sym) { throw "$($t.dir): $sym is not defined in the ELF" }
+                }
+                if (-not ($syms | Where-Object { $_ -clike '_ZN4chip*' })) { throw "$($t.dir): no chip:: symbols in the ELF" }
+                $sinks = @($syms | Where-Object { $_ -cmatch '^radiant_\w+_sink$' } | Sort-Object -Unique)
+                if (($sinks -join ',') -cne (($matterSinks | Sort-Object) -join ',')) {
+                    throw "$($t.dir): sinks are '$($sinks -join ', ')', expected '$($matterSinks -join ', ')'"
+                }
+                if ($syms | Where-Object { $_ -match '(?i)provenance' }) { throw "$($t.dir): provenance symbol in the image" }
+                $hex = Join-Path $out ("merged_{0}.hex" -f ($t.board -replace '/', '_'))
+                $ota = Join-Path $out 'matter.ota'
+                foreach ($f in @($hex, $ota)) { if (-not (Test-Path $f)) { throw "$($t.dir): no $f" } }
+                Copy-Item $hex (Join-Path $dist $t.artifact) -Force
+                Copy-Item $ota (Join-Path $dist $t.ota) -Force
+                Write-Host "  ok: MCUboot + OTA + factory data, signed with $keyFile"
+                if ($t.release) {
+                    Write-Host "  NOTE: signed with a local key. A published image is signed in CI." -ForegroundColor Yellow
+                }
+                $built += $t
+            }
         }
     }
 } finally {

@@ -320,7 +320,7 @@ a fork gets the whole release matrix. `ztest` is the only C verification that
 runs on every change; [`docs/testing.md`](docs/testing.md) covers running it
 yourself.
 
-The release lane attaches six artifacts to a `v*` release:
+The release lane attaches eight artifacts to a `v*` release:
 
 | Artifact | Board |
 |---|---|
@@ -330,6 +330,8 @@ The release lane attaches six artifacts to a `v*` release:
 | `radiant_dongle_promicro.uf2` | Pro Micro nRF52840, with a 32.768 kHz crystal |
 | `radiant_dongle_promicro_synth.uf2` | Pro Micro nRF52840, clock synthesized for boards without one |
 | `radiant_dongle_promicro_security.uf2` | Pro Micro nRF52840 with a crystal, plus RadiANT payload security (`security.conf`) |
+| `radiant_matter_xiao_nrf54lm20a.hex` | Seeed XIAO nRF54LM20A as a Matter-over-Thread bridge: MCUboot and the signed image, for a first flash with `scripts/flash_xiao.ps1` |
+| `radiant_matter_xiao_nrf54lm20a.ota` | The same image as a Matter OTA update, for a controller's OTA provider |
 
 Four more are built to keep them compiling but are not uploaded:
 `radiant_dongle_feather_usbd.uf2` (new USB stack), `radiant_dongle_nrf54l15dk.hex`

@@ -1,0 +1,22 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * BENCH ONLY, XIAO nRF54LM20A: the ANT wire on uart20 (the SAMD11 CDC port)
+ * at 57600, the console off. See bench_xiao_wire.conf.
+ */
+/ {
+	aliases {
+		ant-uart = &uart20;
+	};
+
+	chosen {
+		/delete-property/ zephyr,console;
+		/delete-property/ zephyr,shell-uart;
+		/delete-property/ zephyr,uart-mcumgr;
+		/delete-property/ zephyr,bt-mon-uart;
+		/delete-property/ zephyr,bt-c2h-uart;
+	};
+};
+
+&uart20 {
+	current-speed = <57600>;
+};
