@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The bike light fixture: build_only, as apps/trainer (its behaviour needs a
+# radio and a controller; the light's logic is radiant_light_master's ztests,
+# the clock lock is tests/clock).
+sample:
+  name: RadiANT bike light
+common:
+  build_only: true
+  sysbuild: true
+  tags:
+    - radiant
+    - bike_light
+
+tests:
+  bike_light.ant:
+    platform_allow:
+      - nrf54l15dk/nrf54l15/cpuapp
+    extra_args:
+      - RADIANT_BACKEND=nrf
+
+  bike_light.ant_nrf52840:
+    platform_allow:
+      - nrf52840dk/nrf52840
+    extra_args:
+      - RADIANT_BACKEND=nrf
