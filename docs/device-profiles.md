@@ -2276,10 +2276,20 @@ The rules it follows:
 A controller learns its light's role from the Connect it confirmed: index 1
 makes it the main's, 2-63 a secondary's. A main's controller treats page 1
 under index 0 or 1 as its light's own and 2-63 as relayed. A secondary's
-controller treats its index as its own. Either becomes unconnected when its
-light's own page 1 shows index 0. A secondary's controller refuses another
-light's index; a main's refuses to make its light a secondary, and the
-reverse.
+controller treats its index as its own. A controller with no role yet treats
+2-63 as its light's own until it hears index 1 on that channel (then the
+light is a main and relays), so a light that is already another network's
+secondary still has a page 1 to read. Either becomes unconnected when its
+light's own page 1 shows index 0. A secondary's controller refuses index 1
+and another light's index; a main's refuses to make its light a secondary,
+and the reverse.
+
+A light refuses a Connect for fewer secondaries than it has (a network only
+grows) or for more than it can poll, and page 1 does not change, so the
+controller ID it already shows would confirm the refused Connect. The
+controller therefore refuses both itself: it keeps the count of its last
+confirmed Connect and reads page 2's count (never relayed, 7.3.3). Before
+page 2 is heard the light decides, and the Connect fails.
 
 `radiant_light_net_plan()` decides what to do with the lights a scan found
 (5.2.2, 5.2.3.1). All at index 0: form, with the strongest light (by RSSI,
