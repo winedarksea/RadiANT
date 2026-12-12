@@ -60,13 +60,17 @@ int csc_ble_start(struct radiant_sensor_csc *csc, uint16_t devnum, uint32_t seri
 	(void)radiant_ble_dis_apply(serial);
 
 	/* One location, so no Update Sensor Location procedure. Set Cumulative
-	 * Value replaces the BLE lifetime count only (radiant_sensor_csc.h). */
-	err = radiant_ble_cscs_register(&(const struct radiant_ble_cscs_sensor){
+	 * Value replaces the BLE lifetime count only (radiant_sensor_csc.h).
+	 * Static: the service keeps this pointer and calls set_cumulative
+	 * through it for as long as it runs. */
+	static struct radiant_ble_cscs_sensor cscs_sensor = {
 		.location = IS_ENABLED(CONFIG_CSC_SENSOR_CADENCE) ? RADIANT_BLE_SC_LOC_LEFT_CRANK
 								  : RADIANT_BLE_SC_LOC_REAR_WHEEL,
 		.set_cumulative = radiant_sensor_csc_set_cumulative_cb,
-		.ctx = csc,
-	});
+	};
+
+	cscs_sensor.ctx = csc;
+	err = radiant_ble_cscs_register(&cscs_sensor);
 	if (err != 0) {
 		printk("radiant_ble_cscs_register: %d\n", err);
 		return err;

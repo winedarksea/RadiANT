@@ -221,6 +221,17 @@ CSCS needs no security and the sample keeps no bonds, so C3 and C5 are N/A and
 C2 is "connected, data shows", as for the power meter. SIG qualification of the
 CSCS implementation stays the manufacturer's job (§7), as for HRS and FTMS.
 
+Bench check, not a row above (2026-12-12, L15 dual image at 25 km/h and
+90 rpm, `CONFIG_CSC_SENSOR_SIM_KMH=25`). A Garmin USB-m stick running
+`tools/ant_verify.py` heard 0x79 #38914 at 24.98 km/h and 90.00 rpm with no
+accumulator violations. Loss over three 10-minute windows, each beside a
+USB-stick 0x79 control: dual 5.80 % and 5.18 % (controls 0.61 % and 0.78 %),
+ANT+ only 3.86 % (control 0.65 %). The sensor's own counter showed about 1.5 %
+of ANT+ slots ceded to BLE. A Windows BLE central (Bleak, matched by address)
+saw CSC Measurement at 1 Hz, 25.00 km/h and 90.00 rpm. Set Cumulative Value
+returned Success and moved the BLE count while the ANT+ accumulators stayed
+continuous. The rows above still need the real devices.
+
 ### 4.5 Power meter (`apps/power_meter`, dual preset)
 
 | Row | Device / app | Radio | Device firmware / app version | Board | Image hash | RadiANT commit |
