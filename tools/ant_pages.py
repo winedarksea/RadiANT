@@ -6154,7 +6154,9 @@ class LightMaster:
     def _to_unconnected(self, tell: bool) -> None:
         had = self._shared_open()
         if self.role == LGT_MAIN and self.secondaries and tell:
-            self.disc_left = LGT_DISCONNECT_REPEATS
+            # The disconnects, then the call that closes (once the last
+            # one went out).
+            self.disc_left = LGT_DISCONNECT_REPEATS + 1
         elif had:
             self.pending = (LGT_ACT_CLOSE_SHARED, 0, 0)
         self.role, self.index = LGT_UNCONNECTED, 0
@@ -6425,7 +6427,9 @@ class LightMaster:
         if self.disc_left:
             self.disc_left -= 1
             if self.disc_left == 0:
+                # The last Disconnect's EVENT_TX: it went out; close now.
                 self.pending = (LGT_ACT_CLOSE_SHARED, 0, 0)
+                return None
             return lgt_to_shared(encode_lgt_disconnect(0, self.controller_id)), False
         if self.role != LGT_MAIN or not self.secondaries:
             return None
