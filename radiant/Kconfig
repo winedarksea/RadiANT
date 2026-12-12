@@ -1606,6 +1606,23 @@ config RADIANT_BRIDGE_MATTER_MAP
 	  contains no Matter call and builds without connectedhomeip.
 	  Registers radiant_matter_sink.
 
+config RADIANT_MATTER_BIKE_LIGHT
+	bool "Matter: a bike light as an On/Off Light (experimental)"
+	depends on RADIANT_BRIDGE_MATTER_MAP
+	default n
+	help
+	  EXPERIMENTAL, and off in every default image. With it off, an ANT+
+	  bike light (device type 0x23) is refused by the Matter plane:
+	  radiant_matter_devtype_admitted() is false for it, the application's
+	  glue forgets its source, and none of the code below is compiled.
+
+	  On: a source the application marks with
+	  radiant_matter_set_light_source() gets one row, its ON field
+	  (RADIANT_LIGHT_FIELD_ON, a boolean) as an On/Off Light (0x0100)
+	  endpoint with the On/Off cluster's OnOff attribute. Its other fields
+	  have no row. Commanding the light from Matter is the application's
+	  part (apps/dongle_thread: CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL).
+
 config RADIANT_ZBUS_SINK
 	bool "republish bridge samples on a zbus channel (radiant_zbus_sink.h)"
 	depends on ZBUS

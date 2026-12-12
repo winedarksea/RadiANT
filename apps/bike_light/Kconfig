@@ -34,6 +34,12 @@ config BIKE_LIGHT_INITIAL_MODE
 	int "Mode at power-up (0 off)"
 	range 0 63
 	default 0
+	help
+	  One of the modes the light advertises (src/light_glue.h): 0 off,
+	  1 steady, 6 slow flash, 7 fast flash, 62 Beacon + steady, 63
+	  Beacon. Any other fails the build (a BUILD_ASSERT in src/main.c):
+	  radiant_light_master_init() would refuse it and the light would
+	  never open its channel.
 
 endmenu
 

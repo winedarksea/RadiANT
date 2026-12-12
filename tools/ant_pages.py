@@ -1597,8 +1597,12 @@ def shf_event_valid(event_type: int, event_id: int) -> bool:
 
 
 def encode_shf_events(event_count: int, events) -> bytes:
-    """events: up to five (type, id) tuples, most recent first."""
-    events = list(events)[:5] + [(0, 0)] * (5 - len(list(events)[:5]))
+    """events: up to five (type, id) tuples, most recent first; any
+    iterable, read once. More than five is an error, not a truncation."""
+    events = list(events)
+    if len(events) > 5:
+        raise ValueError("five events at most")
+    events += [(0, 0)] * (5 - len(events))
     if not all(shf_event_valid(t, i) for t, i in events):
         raise ValueError("reserved event combination")
     return bytes([PAGE_SHF_EVENTS, event_count & 0xFF]
@@ -1615,8 +1619,12 @@ def decode_shf_events(payload: bytes) -> dict:
 
 
 def encode_shf_functions(flags) -> bytes:
-    """flags: eight nibbles, function set 1 first (SHF_FS_* bits)."""
-    flags = list(flags) + [0] * (8 - len(flags))
+    """flags: up to eight nibbles, function set 1 first (SHF_FS_* bits);
+    any iterable, read once. More than eight is an error."""
+    flags = list(flags)
+    if len(flags) > 8:
+        raise ValueError("eight function sets")
+    flags += [0] * (8 - len(flags))
     if any(f & ~SHF_FS_MASK for f in flags):
         raise ValueError("bit 0 is unused; only SHF_FS_MASK bits")
     return bytes([PAGE_SHF_FUNCTIONS]
@@ -1775,9 +1783,10 @@ class ShiftingLeader:
     def set_functions(self, flags) -> bool:
         if not self.functions_on:
             raise ValueError("page 3 not supported")
+        flags = list(flags)
         if len(flags) > 8:
             raise ValueError("eight function sets")
-        flags = list(flags) + [0] * (8 - len(flags))
+        flags += [0] * (8 - len(flags))
         encode_shf_functions(flags)
         if flags == self.flags:
             return False
@@ -6154,7 +6163,9 @@ class LightMaster:
     def _to_unconnected(self, tell: bool) -> None:
         had = self._shared_open()
         if self.role == LGT_MAIN and self.secondaries and tell:
-            self.disc_left = LGT_DISCONNECT_REPEATS
+            # The disconnects, then the call that closes (once the last
+            # one went out).
+            self.disc_left = LGT_DISCONNECT_REPEATS + 1
         elif had:
             self.pending = (LGT_ACT_CLOSE_SHARED, 0, 0)
         self.role, self.index = LGT_UNCONNECTED, 0
@@ -6425,7 +6436,9 @@ class LightMaster:
         if self.disc_left:
             self.disc_left -= 1
             if self.disc_left == 0:
+                # The last Disconnect's EVENT_TX: it went out; close now.
                 self.pending = (LGT_ACT_CLOSE_SHARED, 0, 0)
+                return None
             return lgt_to_shared(encode_lgt_disconnect(0, self.controller_id)), False
         if self.role != LGT_MAIN or not self.secondaries:
             return None

@@ -433,6 +433,7 @@ static int publish_raw(const char *topic, const char *payload, bool retain);
 
 struct light_res {
 	uint32_t source;
+	uint64_t uuid; /* the request's; 0: the binding's at publish time */
 	uint8_t  op;
 	char     result[10];
 };
@@ -442,12 +443,14 @@ static struct light_res light_res[LIGHT_RESULTS];
 static uint8_t light_n;
 static bool light_sub_wanted;
 
-void light_ctrl_publish_result(uint32_t source, uint8_t op, const char *result)
+void light_ctrl_publish_result(uint32_t source, uint64_t uuid, uint8_t op,
+			       const char *result)
 {
 	k_spinlock_key_t key = k_spin_lock(&light_lock);
 
 	if (light_n < LIGHT_RESULTS) {
 		light_res[light_n].source = source;
+		light_res[light_n].uuid = uuid;
 		light_res[light_n].op = op;
 		(void)strncpy(light_res[light_n].result, result,
 			      sizeof(light_res[light_n].result) - 1u);
@@ -505,6 +508,7 @@ static void light_on_publish(struct mqtt_client *c, const struct mqtt_publish_pa
 		LOG_WRN("light: no binding for that uuid");
 		return;
 	}
+	r.uuid = uuid;
 	r.main_source = RADIANT_BINDING_NONE;
 	if (r.op == LIGHT_CTRL_OP_JOIN) {
 		for (uint32_t i = 0u; i < RADIANT_BINDING_MAX; i++) {
@@ -554,10 +558,15 @@ static void light_service(void)
 		char uuid[17];
 		char payload[24];
 
-		if (b == NULL) {
+		/* Under the uuid the command named: the binding at that
+		 * index may be another light's by now. */
+		if (out[i].uuid != 0u) {
+			uuid_str(out[i].uuid, uuid, sizeof(uuid));
+		} else if (b != NULL) {
+			uuid_str(b->uuid, uuid, sizeof(uuid));
+		} else {
 			continue;
 		}
-		uuid_str(b->uuid, uuid, sizeof(uuid));
 		(void)snprintf(work_topic, sizeof(work_topic), "radiant/%s/%s/light/result",
 			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, uuid);
 		(void)snprintf(payload, sizeof(payload), "%s %s",

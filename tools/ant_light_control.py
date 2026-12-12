@@ -60,6 +60,7 @@ from ant_wire import (EVENT_CHANNEL_CLOSED, EVENT_RX_SEARCH_TIMEOUT,  # noqa: E4
                       MESG_RESPONSE_EVENT_ID)
 
 STEADY = 3      # Connect light state (7.17.5)
+READY_TIMEOUT_S = 30.0   # every light's first page 1, after the slaves opened
 
 
 def parse_steps(text: str) -> list[tuple[str, int, int | None]]:
@@ -301,8 +302,11 @@ def now_ms() -> int:
     return int(time.monotonic() * 1000) & 0xFFFFFFFF
 
 
-def run(dev, reader, steps, controller_id: int, lights) -> bool:
-    """`lights`: (device number, trans type) per channel 0, 1, ..."""
+def run(dev, reader, steps, controller_id: int, lights,
+        ready_timeout: float = READY_TIMEOUT_S) -> bool:
+    """`lights`: (device number, trans type) per channel 0, 1, ...
+    False if any step failed, a light was lost (also during a wait), or a
+    light's page 1 did not come within `ready_timeout` seconds."""
     from ant_probe import EP_OUT, frame
 
     def sender(channel):
@@ -332,9 +336,18 @@ def run(dev, reader, steps, controller_id: int, lights) -> bool:
                 pump(end)
             print(f"  wait {step[1]} s: connected="
                   f"{[s.ctl.connected for s in sessions]}")
+            if net.lost():
+                print("  a light was lost")
+                return False
             continue
-        while not net.ready() and not net.lost():   # Connect needs page 1
-            pump(time.monotonic() + 0.25)
+        ready_end = time.monotonic() + ready_timeout
+        while not net.ready() and not net.lost() \
+                and time.monotonic() < ready_end:   # Connect needs page 1
+            pump(min(ready_end, time.monotonic() + 0.25))
+        if not net.ready():
+            print("  a light was lost" if net.lost() else
+                  f"  no page 1 from every light in {ready_timeout:g} s")
+            return False
         net.begin(step, now_ms())
         end = time.monotonic() + 30.0 * max(1, len(net.queue))
         result = net.poll()

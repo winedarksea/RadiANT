@@ -163,7 +163,8 @@ struct radiant_light_master {
 	uint8_t  fwd[8];          /* command forwarded to secondaries */
 	uint8_t  fwd_left;
 	bool     fwd_acked;
-	uint8_t  disc_left;       /* disconnects owed before closing */
+	uint8_t  disc_left;       /* shared messages owed before closing: the
+				   * disconnects, then the call that closes */
 	uint8_t  sreq_page;       /* secondary: page the main asked for */
 	uint8_t  sreq_desc;
 	uint8_t  sreq_left;
@@ -194,8 +195,12 @@ void radiant_light_master_next(struct radiant_light_master *m, uint8_t *body);
 int radiant_light_master_rx(struct radiant_light_master *m, const uint8_t *body);
 
 /* Next page for the 0x24 shared channel, SHARED layout. Main: call once per
- * shared-channel message and send it as broadcast, or as acknowledged when
- * *acked is set. Secondary: the page to keep in the shared slave's
+ * shared-channel message (on its EVENT_TX: the page goes out a period
+ * later) and send it as broadcast, or as acknowledged when *acked is set.
+ * After a Disconnect the main sends RADIANT_LIGHT_DISCONNECT_REPEATS of
+ * them and asks for the close (radiant_light_master_action()) on the call
+ * after the last, once that one has gone out, returning -EAGAIN; asked
+ * with it, the close would drop it from the radio's buffer. Secondary: the page to keep in the shared slave's
  * broadcast buffer (the core sends it only in a window addressed to this
  * light); call after each received shared frame. -EAGAIN when the light
  * has no shared channel. A command forwarded to secondaries waits in one
@@ -226,9 +231,11 @@ void radiant_light_master_set_battery(struct radiant_light_master *m, uint8_t le
  * The pattern clock. Call radiant_light_master_tick() once per message of
  * the reference channel: a main light after each 0x24 transmission (0x23
  * when it has no secondaries), a secondary on its own timer at the channel
- * period. Order on a secondary: a received 0x24 frame goes to
- * radiant_light_master_rx_shared() BEFORE that message's tick, as the main
- * built the phase marker before its own. radiant_light_master_level() gives the
+ * period. Order on a main: on the EVENT_TX, the tick for the message that
+ * went out BEFORE radiant_light_master_next_shared() builds the next one,
+ * so a phase marker carries the count it goes out at. Order on a
+ * secondary: a received 0x24 frame goes to radiant_light_master_rx_shared()
+ * BEFORE that message's tick. radiant_light_master_level() gives the
  * output level (RADIANT_PROFILE_LIGHT_LEVEL_*) `us` after the last tick, and
  * the segment index through *segment when not NULL.
  */

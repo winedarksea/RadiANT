@@ -21,7 +21,8 @@ file and takes only images that can reboot to its bootloader over USB.
 **Settings** (`Kconfig`): device number (one per board), transmission type
 (`0x05`; the shared channel uses its upper nibble with `6`), light type
 (taillight), manufacturer ID (255; give the boards of the blink gate
-different ones), and the mode at power-up.
+different ones), and the mode at power-up: one the light advertises (0
+off, 1, 6, 7, 62 or 63, `src/light_glue.h`); any other fails the build.
 
 **LEDs.** `led0` is lit at any level but off. `led1`, if the board has one,
 is lit at HIGH only, so Beacon + steady (mode 62) shows its base on `led0`
@@ -35,7 +36,9 @@ counts as a controller message).
 **Clock.** A main light ticks its pattern clock on each transmission of the
 shared channel (the `0x23` channel while it has none), once per whole
 period since the last: an acknowledged message in flight reports no
-`EVENT_TX`, and is counted all the same. A secondary hears
+`EVENT_TX`, and is counted all the same. It ticks before it loads the next
+frame, which goes out a period later, so a phase marker carries the count
+it goes out at (`src/light_glue.h`, tested in `tests/clock`). A secondary hears
 only the shared frames addressed to it or to every light, so it ticks on a
 timer at the channel period, re-locked to each frame it hears
 (`src/light_clock.h`, tested in `tests/clock`). The phase marker
