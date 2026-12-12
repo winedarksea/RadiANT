@@ -1,0 +1,74 @@
+# Matter/ANT+ coexistence A/B/A on the Seeed XIAO nRF54LM20A (XIAO plan, bench
+# item 6). Same method as 2026-12-05-coex.toml, on the XIAO.
+#
+#   python tools/ant_compare.py --rig tools/compare_rigs/2026-12-12-xiao-coex.toml \
+#       --phases loss --out archive/benchmarks/2026-12-12-xiao-matter/coex/<leg>
+#
+# Legs (outer gate legs fixed, the two Matter legs in a coin-flipped order):
+#   gate1   build/cx_gate_xiao   (gate.conf;health.conf;rgb_pwm.conf;bench_xiao_wire.conf:
+#                                 ANT only, same MPSL gate, no settings)
+#   sub     build/cx_matter_xiao (the release Matter row + health.conf +
+#           bench_xiao_wire.conf), attached as node 0x5E, a subscription running
+#   idle    cx_matter_xiao, same boot, subscription stopped
+#   gate2   cx_gate_xiao again
+#
+# The ANT wire is on the SAMD11's CDC port (COM13, 57600, DTR) in every leg,
+# so the XIAO has no console during the run: read tools/ant_health.py
+# --port COM13 --baud 57600 before and after each leg for the MPSL gate counters.
+# cx_gate_xiao has no settings subsystem and ends far below 0x1f1000, so flashing
+# it leaves the Matter store alone; the Matter legs need no recommissioning.
+
+[meta]
+name = "2026-12-12-xiao-coex"
+results_dir = "archive/benchmarks/2026-12-12-xiao-matter/coex"
+caveats = [
+  "The transmitter is ant_sim.py on the Feather (EVENT_TX-paced host master), not a sensor's own firmware.",
+  "No room is quiet here (bench-gates-at-current-room): only the DUT-minus-reference gap in one window carries weight.",
+  "No second radiant receiver: the Pro Micro was not on the bench on 2026-12-12, so the Garmin is the only control.",
+  "Nothing is bound on the XIAO in any leg and Discovery is off (see the leg README).",
+]
+
+[placement]
+notes = "Desk bench, nothing moved between legs. Feather, Garmin and the XIAO on PC USB. Distances not measured; the 0 values below are placeholders, not measurements."
+[placement.positions]
+Feather = "PC USB, fixed for all legs (transmitter)"
+Garmin  = "PC USB (reference)"
+XIAO    = "PC USB through its SAMD11 (DUT)"
+[placement.distances_cm]
+"Feather-Garmin" = 0
+"Feather-XIAO" = 0
+
+[[device]]
+name = "Garmin"
+address = "usb:006"
+stack = "reference"
+notes = "Garmin ANT USB-m, 0FCF:1009, libusb-win32"
+
+[[device]]
+name = "XIAO"
+address = "port:COM13"
+baud = 57600
+stack = "radiant"
+part = "nrf54lm20a"
+notes = "Seeed XIAO nRF54LM20A (SAMD11 probe 36356CFE), apps/dongle_thread binary wire over uart20; image per leg, see the leg README"
+
+[[device]]
+name = "Feather"
+address = "usb:755972D7183A6183"
+stack = "radiant"
+part = "nrf52840"
+transmit = true
+device_number_base = 55100
+notes = "Adafruit Feather nRF52840, RadiANT USB stick image; transmits only"
+
+[[round]]
+name = "T"
+transmitters = ["Feather"]
+phases = ["loss"]
+device_number_offset = 0
+notes = "Feather transmits a power master; Garmin and XIAO receive"
+
+[phases.loss]
+seconds = 150
+repeats = 2
+max_gap_spread_pp = 1.0

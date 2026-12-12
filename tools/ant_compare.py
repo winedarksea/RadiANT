@@ -1994,7 +1994,11 @@ def _slug(name: str) -> str:
 
 
 def _targets(devs: list[Device]) -> list[Target]:
-    return [d.target for d in devs]
+    """The receivers as ant_multi_verify targets, each port target carrying
+    its rig `baud` (run_targets() otherwise opens every port at 115200)."""
+    return [d.target if d.is_usb else Target(d.target.name, d.target.kind,
+                                             d.target.value, d.baud)
+            for d in devs]
 
 
 def _start_consoles(bench: Bench, rnd: Round, tag: str) -> list:
