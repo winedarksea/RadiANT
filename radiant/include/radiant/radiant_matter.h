@@ -301,8 +301,9 @@ bool radiant_matter_convert_with(const struct radiant_sample *s,
  */
 /*
  * 16: room for section 8.1's worked example plus temperature/humidity/
- * pressure/battery rows. Compile-time constant, not Kconfig, like the rest of
- * src/bridge. A measured field takes a slot only once it is confirmed
+ * pressure/battery rows. CONFIG_RADIANT_MATTER_MAX_ENDPOINTS overrides it on
+ * a part with more RAM (2026-12-12, XIAO nRF54LM20A). A measured field takes
+ * a slot only once it is confirmed
  * (radiant_matter_set_create_after() above), so a one-off stray frame does
  * not use one. Overrunning it logs a warning; the sensor just doesn't
  * appear (see endpoint_get_or_add()) - never a silent drop.
@@ -330,7 +331,11 @@ bool radiant_matter_convert_with(const struct radiant_sample *s,
  * So the ceiling is real, documented, and announced by the warning rather
  * than discovered as a missing entity.
  */
+#if defined(CONFIG_RADIANT_MATTER_MAX_ENDPOINTS)
+#define RADIANT_MATTER_MAX_ENDPOINTS (CONFIG_RADIANT_MATTER_MAX_ENDPOINTS + 0u)
+#else
 #define RADIANT_MATTER_MAX_ENDPOINTS 16u
+#endif
 
 /*
  * `endpoint_id` IS AN OPAQUE KEY, NOT A CHIP ENDPOINT NUMBER (trap 6).

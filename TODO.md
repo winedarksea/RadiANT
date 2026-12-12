@@ -21,6 +21,19 @@ Checks and decisions left over from work that has otherwise landed.
   controller. Confirm that a sleeping sensor shows idle, not "No Response",
   and that "ANT+ Discovery" appears as a switch or outlet and pairs a sensor.
 
+- [ ] **MCUboot release key for the XIAO Matter image** (2026-12-12). Before
+  the next tag: generate an ed25519 key offline
+  (`imgtool keygen -k radiant_mcuboot_release.pem -t ed25519`), keep it out of
+  the repository and off this PC's working trees, and store it as the
+  repository secret `RADIANT_MCUBOOT_SIGNING_KEY`. Until the secret exists,
+  `ship-xiao-matter` fails on purpose, and so does `publish`, which needs it.
+  Every board shipped with an image signed by this key accepts updates only
+  from it: losing it strands them on their current version, and leaking it
+  lets anyone sign an update they will take. Then run one `workflow_dispatch`
+  of `release.yml` and check that `ship-xiao-matter` passes. It is the first
+  Linux run of the factory-data and signing tools, and their lock
+  (`.github/matter-release-requirements.txt`) is untested on a runner.
+
 - [ ] **Release workflow.** One `workflow_dispatch` run of `release.yml` before
   the next tag. It is the first real Linux run of the pinned nrfutil bootstrap
   and of the hash-locked Matter gate install (sec review 2026-11-20 item 8,

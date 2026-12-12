@@ -36,12 +36,34 @@ rsource "../common/Kconfig.activity"
 # CONFIG_ANT_DONGLE_HEARTBEAT_LED and friends: the mono led0 flash and its
 # off-switch, shared with apps/dongle and apps/dongle_ti.
 #
-# THIS APPLICATION DOES GET IT, unlike Kconfig.rgb_led which it deliberately
-# does not source. The RGB exclusion is about the ws2812 transport under MPSL's
-# zero-latency timeslot handler; this is one gpio_pin_set_dt() from a
-# preemptible thread, with no irq_lock(), no DMA and nothing in interrupt
-# context, so there is nothing for that argument to apply to.
+# This is one gpio_pin_set_dt() from a preemptible thread, with no irq_lock(),
+# no DMA and nothing in interrupt context, so MPSL's zero-latency timeslot
+# handler has nothing to wait on.
 rsource "../common/Kconfig.heartbeat_led"
+
+# CONFIG_ANT_DONGLE_RGB_LED: the activity-rate RGB indicator, for the
+# DISCRETE-LED (PWM) backend only - three pwm-leds aliased rgb-pwm-red/-green/
+# -blue, as on the Seeed XIAO nRF54LM20A. src/led_state.c refuses a smart-LED
+# (rgb-led0) build at compile time.
+#
+# The no-cost argument, redone for MPSL. Under MPSL the radio's timeslot
+# signal handler is a zero-latency IRQ: nothing can mask it, so the question
+# is not "can the LED delay the radio ISR" (it cannot) but "can the LED path
+# hold anything the radio path needs". It cannot: an update is
+# pwm_set_pulse_dt() per channel from a thread below the ANT host thread's
+# priority; the nrfx PWM driver writes compare values to RAM and starts a
+# one-shot sequence load with NRFX_PWM_FLAG_NO_EVT_FINISHED, so there is no
+# per-update interrupt, no irq_lock(), no lock shared with the radio, and no
+# use of the TIMER or (D)PPI channels radiant owns. PWM20's EasyDMA reads the
+# four compare words once per update. The ws2812_spi (smart-LED) argument
+# has NOT been redone for MPSL, hence the refusal. Bench-confirmed by the
+# Matter release arm's coexistence short run (docs/matter-bringup.md).
+#
+# In this application the LED also shows two Matter states over the
+# activity rotation (src/led_state.c): a slow blue pulse while commissioning
+# BLE advertising runs, and a white blink while the ANT+ pairing window is
+# open. CONFIG_NCS_SAMPLE_MATTER_LEDS stays n.
+rsource "../common/Kconfig.rgb_led"
 
 # CONFIG_ANT_DONGLE_HEALTH_COUNTERS: the 0xF6 reply, shared with apps/dongle.
 rsource "../common/Kconfig.health"
@@ -859,7 +881,7 @@ config ANT_DONGLE_BENCH_THREAD_CREDENTIALS
 	  release check refuses any image that has it set.
 
 config ANT_DONGLE_TEST_MATTER_CREDENTIALS
-	def_bool CHIP_FACTORY_DATA_NONE
+	def_bool CHIP_FACTORY_DATA_NONE || CHIP_FACTORY_DATA_USE_DEFAULT_CERTS
 	depends on CHIP
 	help
 	  Derived, not set: y whenever CHIP_FACTORY_DATA_NONE is, so no
@@ -869,6 +891,12 @@ config ANT_DONGLE_TEST_MATTER_CREDENTIALS
 	  data partition, CHIP falls back to its built-in test device
 	  attestation certificate and the default setup passcode 20202021, so
 	  every image of this build has the same onboarding code.
+
+	  Also y when factory data IS generated but from CHIP's pre-generated
+	  development certificates (CHIP_FACTORY_DATA_USE_DEFAULT_CERTS, the
+	  default cert source): the Matter release arm
+	  (matter_release.conf) does that, and its DAC is just as much a test
+	  DAC and its passcode just as much the default.
 
 	  The hobby release accepts this on purpose; see
 	  docs/decisions.md#adr-0027 for why, and for what
