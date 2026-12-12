@@ -2312,9 +2312,11 @@ flight and once a second otherwise. Commands arrive on MQTT
 main light. `join <main uuid>` on another light's topic runs steps 1 and 2:
 the main light with one more secondary, then the light as that secondary.
 A network cannot shrink (5.2.6.1), so a join whose light never connects
-leaves the main light one index ahead. The next join on that main light
-fills that index instead of growing it again, so a retried join costs no
-capacity. A queued command is checked when its turn comes against the
+leaves the main light one index ahead. That light's next join fills that
+index instead of growing it again, so a retried join costs no capacity.
+Another light's join grows the network as before: the first light may have
+joined without being heard, and two lights on one index would be worse
+than one index left unused per light that failed. A queued command is checked when its turn comes against the
 binding uuid it named, and so is a join's main light, so a rebound index
 never gets another light's command.
 After that, `mode`/`off` on a secondary's topic go through its main light,

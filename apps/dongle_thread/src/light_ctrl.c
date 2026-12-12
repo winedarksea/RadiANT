@@ -76,10 +76,14 @@ struct light_slot {
 	uint64_t uuid;    /* ...and its binding's uuid */
 	uint8_t  main;    /* secondary we connected: its main light's slot */
 	/* Main light: the secondary index a join grew it for whose light never
-	 * connected (failed, lost, refused), 0 none. The next join fills it
-	 * rather than grow again: a network only grows (5.2.6.1), so a failed
-	 * join cannot be rolled back, and each retry would cost an index. */
+	 * connected (failed, lost, refused), 0 none, and that light's binding
+	 * uuid. That light's next join fills it rather than grow again: a
+	 * network only grows (5.2.6.1), so a failed join cannot be rolled back,
+	 * and each retry would cost an index. Another light's join grows as
+	 * before: the first light may have joined unconfirmed, and two lights
+	 * on one index is worse than one index unused. */
 	uint8_t  spare;
+	uint64_t spare_uuid;
 };
 
 static struct light_slot slots[LIGHT_CTRL_SLOTS];
@@ -187,11 +191,13 @@ static void on_done(void *ctx, enum radiant_light_ctrl_cmd cmd,
 		cur_issued = false;
 		cur_slot = NO_SLOT;
 		slots[cur_main].spare = (uint8_t)(slots[cur_main].ctl.n_secondaries + 1u);
+		slots[cur_main].spare_uuid = slots[cur_light].uuid;
 		return;
 	}
 	if (cur.op == LIGHT_CTRL_OP_JOIN && r == RADIANT_LIGHT_CTRL_OK) {
 		slots[cur_light].main = cur_main;
 		slots[cur_main].spare = 0u;
+		slots[cur_main].spare_uuid = 0u;
 	}
 	finish(result_name(r));
 }
@@ -240,6 +246,7 @@ static void drop_slot(uint8_t i)
 	radiant_light_ctrl_lost(&s->ctl);
 	s->main = NO_SLOT;
 	s->spare = 0u;
+	s->spare_uuid = 0u;
 	for (size_t k = 0u; k < ARRAY_SIZE(slots); k++) {
 		if (slots[k].main == i) {
 			slots[k].main = NO_SLOT;
@@ -300,6 +307,7 @@ static uint8_t slot_for(uint32_t source, uint8_t ch, uint32_t now)
 		slots[i].uuid = b->uuid;
 		slots[i].main = NO_SLOT;
 		slots[i].spare = 0u;
+		slots[i].spare_uuid = 0u;
 		slots[i].ch = NO_CHANNEL;
 	}
 	if (slots[i].ch != ch) {
@@ -409,9 +417,10 @@ static int issue_join(void)
 		if (l->ctl.role != 0u) {
 			return -EINVAL;
 		}
-		if (m->spare != 0u && m->spare == m->ctl.n_secondaries + 1u) {
-			/* An earlier join grew it for a light that never
-			 * connected: that index is still empty. Fill it. */
+		if (m->spare != 0u && m->spare == m->ctl.n_secondaries + 1u &&
+		    m->spare_uuid == l->uuid) {
+			/* This light's earlier join grew it and never
+			 * connected: its index is still its own. Fill it. */
 			cur_join_stage = 1u;
 			goto secondary;
 		}
@@ -505,6 +514,7 @@ static void poll_slot(struct light_slot *s, uint32_t now)
 	}
 	if (s->ctl.role != RADIANT_LIGHT_CTRL_ROLE_MAIN) {
 		s->spare = 0u;
+		s->spare_uuid = 0u;
 	}
 	res = atomic_set(&s->tx_res, 0);
 	if (res != 0) {
