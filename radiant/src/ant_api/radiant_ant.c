@@ -1186,6 +1186,44 @@ static bool api_shared_exchange(uint8_t ch, const struct radiant_frame *f,
 	return false;
 }
 
+/*
+ * A shared slave's burst continuation window heard a master's slot opener
+ * that is not addressed to it. Only an opener carries the address (sec 5.6
+ * p.27), and the master's retry of packet 0 still carries this slave's, so
+ * that one stays the engine's to deduplicate.
+ */
+static bool api_shared_foreign_opener(uint8_t ch, const struct radiant_rx_event *evt)
+{
+	struct radiant_channel_id id;
+	struct radiant_frame_wire w;
+	struct radiant_frame      f;
+	int                       n;
+
+	if (!api_is_shared_slave(ch) || evt->status != RADIANT_RADIO_STATUS_OK ||
+	    evt->body == NULL || evt->body_len == 0u ||
+	    (size_t)evt->body_len > sizeof(w.body) ||
+	    radiant_channel_id_get(ch, &id) != RADIANT_CH_OK) {
+		return false;
+	}
+	memset(&w, 0, sizeof(w));
+	n = radiant_frame_addr(RADIANT_FRAME_CFG_TRACKING, api_net_addr_for(ch), &id,
+			       w.addr, sizeof(w.addr));
+	if (n < 0) {
+		return false;
+	}
+	w.addr_len = (uint8_t)n;
+	memcpy(w.body, evt->body, evt->body_len);
+	w.body_len = evt->body_len;
+	if (radiant_frame_decode(RADIANT_FRAME_CFG_TRACKING, &w,
+				 RADIANT_FRAME_TRUSTED_CRC, &f) != RADIANT_FRAME_OK) {
+		return false;
+	}
+	return radiant_ctrl_is_master_opener(f.ctrl_byte) &&
+	       radiant_frame_msg_type(f.ctrl_byte) != RADIANT_MSG_BROADCAST &&
+	       api_shared_to(ch, f.payload, f.payload_len, w.body[0]) !=
+		       API_SHARED_MINE;
+}
+
 static bool api_xfer_broadcast(void *ctx, uint8_t out[RADIANT_TRANSFER_PKT_BYTES])
 {
 	uint8_t ch = (uint8_t)(uintptr_t)ctx;
@@ -3329,6 +3367,19 @@ static void api_sched_rx(uint8_t ch, uint8_t filter_index,
 	 * burst packet would walk it by 3.11 ms. The one frame handed back is a
 	 * broadcast, which ends the burst. */
 	if (radiant_transfer_state(&api_xfer[ch]) == RADIANT_TRANSFER_STATE_WAIT_NEXT) {
+		if (api_shared_foreign_opener(ch, evt)) {
+			/* The master opened a transfer for another slave (or
+			 * for all): the burst this slave accepted is over, as
+			 * with a broadcast in the window. Not the engine's:
+			 * it would take 0xAA for a duplicate of packet 0 and
+			 * replay that ACK, or another seq-1 opener for the
+			 * next packet. The frame goes on as a tracked one,
+			 * where api_shared_exchange() filters it. */
+			(void)radiant_transfer_abort(&api_xfer[ch]);
+			api_xfer_inbound_ended((void *)(uintptr_t)ch);
+			(void)api_tracked_frame(ch, evt, false);
+			return;
+		}
 		api_stats.rx_to_xfer++;
 		if (!radiant_transfer_on_rx_event(&api_xfer[ch], evt)) {
 			(void)api_tracked_frame(ch, evt, false);
