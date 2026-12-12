@@ -39,7 +39,7 @@ void light_ctrl_on_event(const struct radiant_ant_msg *msg);
 /* The self thread's wait between polls, `ms` in all. */
 void light_ctrl_idle(uint32_t ms);
 
-/* Where a result goes: mqtt_sink.c when the sink is built, else the log. */
+/* Where a result goes: mqtt_sink.c (the option depends on the sink). */
 void light_ctrl_publish_result(uint32_t source, uint8_t op, const char *result);
 
 #endif /* LIGHT_CTRL_H_ */
