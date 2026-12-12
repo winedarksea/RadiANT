@@ -1662,11 +1662,16 @@ does not subscribe to it yet.
 
 The `light/` pair exists only with `CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL`
 (default n). `light/set` takes `connect`, `mode <1-63>`, `off` or
-`disconnect` for a bound `0x23` light. `light/result` answers each with
+`disconnect` for a bound `0x23` light, and for a network: `join <uuid>` (this
+light joins the network of the main light with that binding uuid, 16
+lower-case hex digits), and `mode <1-63> all` and `off all` on the main
+light's topic (every light). `light/result` answers each with
 `<command> ok`, `failed` (never confirmed by the light's page 1), `lost` (the
-light went away), `busy` (the queue of 4 was full), `no_light` (that uuid is
-not a bound light) or `refused`. One light is commanded at a time; while
-connected the dongle keeps it with a page 18 every 20 s. See
+light went away), `busy` (the queue of 4 was full, or 4 connected lights
+already hold every controller), `no_light` (that uuid is not a bound light on
+a self channel), `no_network` (join: that main light is not one this dongle
+connected) or `refused`. One command runs at a time. While connected, the
+dongle keeps each main light with a page 18 every 20 s. See
 `docs/device-profiles.md` §3.21 and `apps/dongle_thread/src/light_ctrl.h`. A
 field key is a number, with an optional `d`, so `light` cannot collide with
 one.

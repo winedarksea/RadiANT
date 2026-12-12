@@ -465,7 +465,7 @@ void light_ctrl_publish_result(uint32_t source, uint8_t op, const char *result)
  * in step whatever it is), then queue the command if it is one. */
 static void light_on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p)
 {
-	char payload[16];
+	char payload[32]; /* "join " and 16 hex digits, with room */
 	size_t len = p->message.payload.len;
 	size_t got = 0u;
 	struct light_ctrl_req r;
@@ -504,6 +504,18 @@ static void light_on_publish(struct mqtt_client *c, const struct mqtt_publish_pa
 	if (r.source == RADIANT_BINDING_NONE) {
 		LOG_WRN("light: no binding for that uuid");
 		return;
+	}
+	r.main_source = RADIANT_BINDING_NONE;
+	if (r.op == LIGHT_CTRL_OP_JOIN) {
+		for (uint32_t i = 0u; i < RADIANT_BINDING_MAX; i++) {
+			const struct radiant_binding *b = radiant_binding_get(i);
+
+			if (b != NULL && b->uuid == r.main_uuid) {
+				r.main_source = i;
+				break;
+			}
+		}
+		/* No such binding: light_ctrl answers "no_network". */
 	}
 	(void)light_ctrl_request(&r);
 }

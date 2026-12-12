@@ -2220,8 +2220,8 @@ went out replaces it, as a controller retries an unacknowledged one. It counts t
 - Disconnect, and the controller timeout (5.2.5: two minutes, 963 messages, with no controller page, page 18 included; 5.5 for the disconnect it causes): a main light sends Disconnect at address 0 four times (7.16.1), then closes the shared channel. A Disconnect for one secondary is forwarded to it, and that secondary is no longer polled or relayed (5.2.6.2). A secondary that misses four poll rounds is no longer relayed until it answers again. A secondary leaves on a Disconnect for itself or for all, or when the app reports the shared channel lost. Page 35 (decimation) is optional and not offered.
 
 **The controller side.** `radiant_light_controller` is what a head unit, a
-watch app or the dongle runs to command one light (L2; network forming is
-Phase 4b). It is a state machine with no I/O and a free-running millisecond
+watch app or the dongle runs to command a light (L2), and, one controller
+per light, to form a network of them (L3). It is a state machine with no I/O and a free-running millisecond
 clock that may wrap. Using it from an app:
 
 1. Open a bidirectional `0x23` slave to the light (4084 counts, 57). Once it
@@ -2253,13 +2253,74 @@ The rules it follows:
   spec's 30 s and well inside the light's 2-minute timeout. A failed one is
   retried 2 s later, not at every call.
 
-In the dongle, `src/light_ctrl.c` runs it on the self-channel thread, in the
-same split as `rd_link.c`. The RX tap only copies page 1 and the transfer
-events, and the polling thread makes every send. That thread polls every
-125 ms while a command is in flight and once a second otherwise. Commands
-arrive on MQTT (`docs/radiant-bridge.md` §9.1). On the host,
+**A network (L3).** The controller forms one the way the Edge did on air
+(decoded from the bench captures):
+
+1. On the main light's channel, `radiant_light_ctrl_connect_main()` with the
+   number of secondaries: `21 01 <n> <cid> ...`. A later call with a higher
+   number grows the network (5.2.6.1).
+2. On each other light's own channel, after the main light confirmed,
+   `radiant_light_ctrl_connect_secondary()` with its index (2, 3, ... in
+   order, 5.2.3.2) and the main light's channel ID. The Edge sends `0xFF` in
+   the count field and the shared transmission type in byte 7:
+   `21 02 FF 04 58 8A 64 76`. It is done when that light's own page 1 shows
+   the index and the controller ID.
+3. Light Settings for one light go to the main light's controller with that
+   light's index, as the Edge sent them. The main light forwards them, and
+   the page 1 it relays for that index confirms them (5.4.1). Index 0 reaches
+   every light and is confirmed by the main light's own page 1.
+4. Only the main light's controller sends the keep-alive (5.2.4). A
+   secondary's controller has done its job once the light joined. Its channel
+   may close (5.2.3.3), or stay open to watch the light's own page 1.
+
+A controller learns its light's role from the Connect it confirmed: index 1
+makes it the main's, 2-63 a secondary's. A main's controller treats page 1
+under index 0 or 1 as its light's own and 2-63 as relayed. A secondary's
+controller treats its index as its own. A controller with no role yet treats
+2-63 as its light's own until it hears index 1 on that channel (then the
+light is a main and relays), so a light that is already another network's
+secondary still has a page 1 to read. Either becomes unconnected when its
+light's own page 1 shows index 0. A secondary's controller refuses index 1
+and another light's index; a main's refuses to make its light a secondary,
+and the reverse.
+
+A light refuses a Connect for fewer secondaries than it has (a network only
+grows) or for more than it can poll, and page 1 does not change, so the
+controller ID it already shows would confirm the refused Connect. The
+controller therefore refuses both itself: it keeps the count of its last
+confirmed Connect and reads page 2's count (never relayed, 7.3.3). Before
+page 2 is heard the light decides, and the Connect fails.
+
+`radiant_light_net_plan()` decides what to do with the lights a scan found
+(5.2.2, 5.2.3.1). All at index 0: form, with the strongest light (by RSSI,
+else the first seen) that can poll all the others as the main (page 2's
+count, 4 when unknown), the rest as secondaries in order. Some connected and
+some not, with one changed in the last 5 s: wait, since another controller
+may be forming a network (5.2.2.2). Otherwise join the main light if it is in
+the list, or ask a connected light for page 18 to find it (5.2.2.1). The
+planner never proposes to recreate a network: that is the user's call alone
+(5.2.2). The app sends a Disconnect, then plans again.
+
+In the dongle, `src/light_ctrl.c` runs one controller per bound light (up to
+4) on the self-channel thread, in the same split as `rd_link.c`. The RX tap
+only copies page 1 and the transfer events, and the polling thread makes
+every send. That thread polls every 125 ms while a command or transfer is in
+flight and once a second otherwise. Commands arrive on MQTT
+(`docs/radiant-bridge.md` §9.1), one at a time. `connect` makes a light a
+main light. `join <main uuid>` on another light's topic runs steps 1 and 2:
+the main light with one more secondary, then the light as that secondary.
+After that, `mode`/`off` on a secondary's topic go through its main light,
+and `mode N all`/`off all` on the main light's topic reach every light. A
+connected light keeps its controller. A command for a fifth light takes an
+idle controller, or is answered `busy`, so no network lapses. Each light
+must be bound and pinned to a self channel. Removing one secondary (5.2.6.2)
+is not offered: `disconnect` on the main light takes every light. After a
+reboot the dongle does not know the roles again. A network it formed then
+lapses on the lights' 2-minute timeout, unless commanded again. On the host,
 `tools/ant_light_control.py` drives the Python mirror
 (`ant_pages.LightController`) over any ANT stick, for the bench probes.
+`--device a,b` opens a channel per light and forms a network: the first
+light is the main light, and `mode:N@I` goes through it to light index I.
 
 **RadiANT conventions beyond the spec.** These are documented here; there is no ADR.
 
