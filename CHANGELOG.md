@@ -26,6 +26,14 @@ reads.
 
 ### Added
 
+- Matter, experimental and off by default: a bound ANT+ bike light as an
+  On/Off Light endpoint (`CONFIG_RADIANT_MATTER_BIKE_LIGHT`,
+  `apps/dongle_thread/matter_bike_light.conf`). OnOff follows the light's
+  own state; On/Off/Toggle go to the light through the light controller.
+  Without the option a light's binding is refused by the Matter plane.
+  Light commands now carry the binding's uuid, so a command queued before the
+  index is rebound is answered `no_light` instead of reaching the new device.
+
 - Bike Lights, the controller side: `radiant_light_controller` (and its
   Python mirror `ant_pages.LightController`) commands one light with Connect,
   Light Settings and Disconnect. Each is confirmed by the light's page 1, and
