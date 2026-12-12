@@ -554,6 +554,18 @@ class CompatVerifier:
             self.tier2["replay"] += 1
             self.tier2[ATTEST_UNVERIFIED] += 1
             return ATTEST_UNVERIFIED
+        if not self.claimed and (self.window is None or not (
+                overflow or len(covered) < self.window - 1)) \
+                and self._t2_match(candidates, covered, got["tag"]) is None:
+            # Classified first, as rx_tier2() does: a page whose tag can be
+            # checked (or that has no window to check against) and does not
+            # verify, before the sender claimed compat, is another vendor's.
+            # It is counted in `foreign` and touches nothing else - not the
+            # loss count, not the window observation the next page is
+            # resolved against (docs/radiant-security-compat.md section
+            # 11.8). A short window has nothing to check: LOST, below.
+            self.foreign += 1
+            return None
         if self.last_window_index is not None:
             missing = index - self.last_window_index - 1
             if missing > 0:
@@ -562,9 +574,6 @@ class CompatVerifier:
         self.t2_last_seen_t = t
 
         if self.window is None:
-            if not self.claimed:
-                self.foreign += 1
-                return None
             self.tier2["unconfigured"] += 1
             return ATTEST_UNVERIFIED
         if overflow or len(covered) < self.window - 1:
@@ -581,16 +590,8 @@ class CompatVerifier:
 
         # Under the epoch Tier I's wraps have reached: rx_tier2() tags under
         # c->epoch, which the same counter wraps advance.
-        for index in candidates:
-            expected = rc.compat_tier2_tag(self.k_auth, self.epoch_now,
-                                           self.devnum, index, covered,
-                                           late=True)
-            if expected == got["tag"]:
-                break
-        else:
-            if not self.claimed:
-                self.foreign += 1
-                return None
+        index = self._t2_match(candidates, covered, got["tag"])
+        if index is None:
             self.tier2[ATTEST_UNVERIFIED] += 1
             return ATTEST_UNVERIFIED
         if index != self.last_window_index:
@@ -602,6 +603,19 @@ class CompatVerifier:
         self.claimed = True
         self.tier2[ATTEST_VERIFIED] += 1
         return ATTEST_VERIFIED
+
+    def _t2_match(self, candidates, covered, tag: bytes):
+        """The candidate window index whose tag over `covered` is `tag`, else
+        None (also None with no window configured). Reads state only."""
+        if self.window is None:
+            return None
+        for index in candidates:
+            expected = rc.compat_tier2_tag(self.k_auth, self.epoch_now,
+                                           self.devnum, index, covered,
+                                           late=True)
+            if expected == tag:
+                return index
+        return None
 
     # -- results ----------------------------------------------------------
 
