@@ -66,7 +66,30 @@ sensor opens one channel. Every per-channel array in the stack shrinks with it,
 and at 16 channels or fewer the event queue drops from 64 to 32 slots. The
 default of 32 is for a dongle, whose host expects a stick's channel count.
 
-SIZE_TABLE
+Measured on `nrf54l15dk/nrf54l15/cpuapp` with NCS v3.4.0 (2026-12-12). Flash
+is text + data and RAM is data + bss, as `arm-zephyr-eabi-size` reports them for
+the application image (`build/csc_sensor/zephyr/zephyr.elf`). RAM includes every
+thread stack, the BLE host's buffers and the controller's memory pool.
+
+| Preset | Flash (B) | RAM (B) |
+|---|---:|---:|
+| `ble.conf`, BLE only | 146 964 | 30 660 |
+| `ant.conf`, ANT+ only | 85 472 | 16 460 |
+| `dual.conf`, ANT+ and BLE | 204 756 | 47 064 |
+| Cost of adding ANT+ to a BLE sensor (dual minus BLE only) | +57 792 | +16 404 |
+| `ant.conf` at `CONFIG_RADIANT_MAX_CHANNELS=32` | 88 372 | 35 604 |
+
+The cost of adding ANT+ covers the ANT+ stack, the nRF radio backend and the
+MPSL timeslot gate that lets ANT+ share the radio with the SoftDevice
+Controller. At one channel
+the ANT+ only image needs 19 144 B less RAM than at 32.
+
+On `nrf52840dk/nrf52840` the same presets measure 77 372 / 16 839 (ANT+ only),
+139 780 / 26 445 (BLE only) and 195 196 / 42 810 (dual).
+
+`size_budget.toml` holds these L15 numbers plus about 3 %. The release workflow
+builds the three presets and fails if one grows past its budget. A size change
+should either shrink back or raise the budget on purpose.
 
 ## What you still have to do
 
