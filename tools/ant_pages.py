@@ -6529,6 +6529,13 @@ LGT_CTRL_CONFIRM_MS = 2000
 LGT_CTRL_TRIES = 4
 LGT_CTRL_CONNECT, LGT_CTRL_SETTINGS, LGT_CTRL_DISCONNECT = "connect", "settings", "disconnect"
 LGT_CTRL_OK, LGT_CTRL_FAILED, LGT_CTRL_LOST = "ok", "failed", "lost"
+LGT_CTRL_ROLE_MAIN, LGT_CTRL_ROLE_SECONDARY = 1, 2
+LGT_RSSI_NONE = -128
+LGT_NET_MAX = 16
+LGT_NET_SETTLE_MS = 5000               # 5.2.2.2: "at least 5 seconds"
+LGT_NET_DEFAULT_SECONDARIES = 4        # 5.2.3.1
+LGT_PLAN_NONE, LGT_PLAN_FORM, LGT_PLAN_JOIN, LGT_PLAN_ASK_MAIN, LGT_PLAN_WAIT = (
+    "none", "form", "join", "ask_main", "wait")
 
 
 class LightController:
@@ -6554,6 +6561,9 @@ class LightController:
         self.device_number = self.trans_type = 0
         self.state = None                  # last own page 1, decoded
         self.connected = False
+        self.role = 0                      # LGT_CTRL_ROLE_*, once connected
+        self.own_index = 0                 # index this light's own page 1 carries
+        self.target = 0                    # light index that must echo the command
         self.next_seq = 0
         self.cmd = None
         self.body = b""
@@ -6583,23 +6593,48 @@ class LightController:
             raise RuntimeError("busy")
         self.cmd, self.body, self.sends, self.send_now = cmd, body, 0, True
 
-    def connect(self, state: int = 0) -> None:
-        if not 0 <= state <= 3:
-            raise ValueError("connect state 0-3")  # before busy, as the C
+    def _connect_to(self, state, index, n_field, main_device, main_trans):
         if self.cmd is not None:
             raise RuntimeError("busy")
         if not self.device_number:
             raise RuntimeError("no light")
         if self.state is None:
             raise RuntimeError("no page 1 yet")  # 7.17.6: send its own type
-        self._start(LGT_CTRL_CONNECT, encode_lgt_connect(
-            LGT_INDEX_MAIN, self.controller_id, self.device_number,
-            (self.trans_type & 0xF0) | LGT_SHARED_TT_LSN, state=state,
-            light_type=self.state["light_type"]))
+        body = encode_lgt_connect(
+            index, self.controller_id, main_device,
+            (main_trans & 0xF0) | LGT_SHARED_TT_LSN, n_secondaries=n_field,
+            state=state, light_type=self.state["light_type"])
+        self.target = index
+        self._start(LGT_CTRL_CONNECT, body)
+
+    def connect_main(self, state: int = 0, n_secondaries: int = 0) -> None:
+        """Index 1 with the number of secondaries it polls, 0-62 (0 is sent
+        as 0xFF); a higher number later grows the network (5.2.6.1)."""
+        if (not 0 <= state <= 3 or not 0 <= n_secondaries <= 62
+                or self.role == LGT_CTRL_ROLE_SECONDARY):
+            raise ValueError("connect state 0-3, secondaries 0-62, not a secondary")
+        self._connect_to(state, LGT_INDEX_MAIN, n_secondaries or 0xFF,
+                         self.device_number, self.trans_type)
+
+    def connect_secondary(self, state: int, index: int, main_device: int,
+                          main_trans_type: int) -> None:
+        """On the secondary's own channel: index 2-63 and the main light's
+        channel ID (its BROADCAST trans type). No keep-alive follows."""
+        if (not 0 <= state <= 3 or not 2 <= index <= LGT_INDEX_MAX
+                or not 1 <= main_device <= 0xFFFF or not 0 <= main_trans_type <= 0xFF
+                or self.role == LGT_CTRL_ROLE_MAIN):
+            raise ValueError("connect state 0-3, index 2-63, main device, not a main")
+        self._connect_to(state, index, 0xFF, main_device, main_trans_type)
+
+    def connect(self, state: int = 0) -> None:
+        self.connect_main(state, 0)
 
     def settings(self, light_index: int = 0, **kw) -> None:
-        if light_index > LGT_INDEX_MAIN:
-            raise ValueError("L3 is Phase 4b")
+        if (not 0 <= light_index <= LGT_INDEX_MAX
+                or (light_index > LGT_INDEX_MAIN and self.role != LGT_CTRL_ROLE_MAIN
+                    and light_index != self.own_index)):
+            # Another light's index needs the main light to forward it.
+            raise ValueError("light index 0, own, or a secondary's on a main")
         if self.cmd is not None:
             raise RuntimeError("busy")
         if self.next_seq == LGT_SEQ_UNINIT:
@@ -6609,36 +6644,63 @@ class LightController:
         body = encode_lgt_settings(light_index, self.controller_id, self.next_seq, **kw)
         self.seq = self.next_seq
         self.next_seq = (self.next_seq + 1) % LGT_SEQ_UNINIT
+        self.target = light_index if light_index >= 2 and light_index != self.own_index else 0
         self._start(LGT_CTRL_SETTINGS, body)
 
     def disconnect(self) -> None:
-        self._start(LGT_CTRL_DISCONNECT, encode_lgt_disconnect(0, self.controller_id))
+        body = encode_lgt_disconnect(0, self.controller_id)
+        if self.cmd is not None:
+            raise RuntimeError("busy")
+        self.target = 0
+        self._start(LGT_CTRL_DISCONNECT, body)
 
     def _finish(self, result: str) -> None:
         self.done.append((self.cmd, result))
         self.cmd, self.send_now = None, False
 
-    def _confirms(self) -> bool:
-        st = self.state
+    def _confirms(self, st: dict, own: bool) -> bool:
         if self.cmd == LGT_CTRL_CONNECT:
-            return st["light_index"] == LGT_INDEX_MAIN and st["seq"] == self.controller_id
+            return (own and st["light_index"] == self.target
+                    and st["seq"] == self.controller_id)
         if self.cmd == LGT_CTRL_SETTINGS:
-            return st["seq"] == self.seq
-        return st["light_index"] == 0
+            if self.target == 0:
+                return own and st["seq"] == self.seq
+            return not own and st["light_index"] == self.target and st["seq"] == self.seq
+        if self.cmd == LGT_CTRL_DISCONNECT:
+            return own and st["light_index"] == 0
+        return False
+
+    def _own_page(self, index: int) -> bool:
+        if index <= LGT_INDEX_MAIN:
+            return self.role != LGT_CTRL_ROLE_SECONDARY or index == 0
+        return index == self.own_index or (
+            self.cmd == LGT_CTRL_CONNECT and index == self.target
+            and self.role != LGT_CTRL_ROLE_MAIN and self.target >= 2)
+
+    def _unconnected(self) -> None:
+        self.connected, self.role, self.own_index = False, 0, 0
 
     def rx(self, body: bytes, now_ms: int) -> None:
-        if len(body) != 8 or body[0] != PAGE_LGT_STATE or body[1] > LGT_INDEX_MAIN:
+        if len(body) != 8 or body[0] != PAGE_LGT_STATE:
             return
-        self.state = decode_lgt_state(body)
-        if self.cmd is not None and self.sends and self._confirms():
+        try:
+            st = decode_lgt_state(body)
+        except ValueError:
+            return
+        own = self._own_page(st["light_index"])
+        if own:
+            self.state = st
+        if self.cmd is not None and self.sends and self._confirms(st, own):
             if self.cmd == LGT_CTRL_CONNECT:
-                self.connected = True
+                self.connected, self.own_index = True, self.target
+                self.role = (LGT_CTRL_ROLE_MAIN if self.target == LGT_INDEX_MAIN
+                             else LGT_CTRL_ROLE_SECONDARY)
             elif self.cmd == LGT_CTRL_DISCONNECT:
-                self.connected = False
+                self._unconnected()
             self._finish(LGT_CTRL_OK)
             return
-        if self.connected and self.state["light_index"] == 0:
-            self.connected = False
+        if own and self.connected and st["light_index"] == 0:
+            self._unconnected()
 
     def next(self, now_ms: int):
         now_ms &= 0xFFFFFFFF
@@ -6658,7 +6720,7 @@ class LightController:
             self.t_sent = self.t_tx = self.last_tx = now_ms
             self.tx = "cmd"
             return self.body
-        if (self.connected and self.cmd is None
+        if (self.connected and self.role == LGT_CTRL_ROLE_MAIN and self.cmd is None
                 and self._due(now_ms, self.last_tx, self.keepalive_ms)):
             self.tx = "keepalive"
             self.t_tx = self.last_tx = now_ms
@@ -6673,9 +6735,55 @@ class LightController:
         self.tx = None
 
     def lost(self) -> None:
-        self.connected, self.state, self.tx = False, None, None
+        self._unconnected()
+        self.state, self.tx = None, None
         if self.cmd is not None:
             self._finish(LGT_CTRL_LOST)
+
+
+def lgt_net_plan(seen: list, now_ms: int) -> dict:
+    """What to do with the lights a scan found (5.2.2, 5.2.3.1), the mirror
+    of radiant_light_net_plan(). `seen`: dicts with light_index, rssi
+    (LGT_RSSI_NONE unknown), max_secondaries (0 unknown) and changed_ms.
+    Returns {"kind", "main", "secondary"} with list positions."""
+    if len(seen) > LGT_NET_MAX:
+        raise ValueError(f"more than {LGT_NET_MAX} lights")
+    plan = {"kind": LGT_PLAN_NONE, "main": 0, "secondary": []}
+    if not seen:
+        return plan
+    now_ms &= 0xFFFFFFFF
+
+    def cap(l):
+        return l["max_secondaries"] or LGT_NET_DEFAULT_SECONDARIES
+
+    def strongest(need, need_cap):
+        best = None
+        for i, l in enumerate(seen):
+            if need_cap and cap(l) < need:
+                continue
+            if best is None or l["rssi"] > seen[best]["rssi"]:
+                best = i
+        return best
+
+    connected = [i for i, l in enumerate(seen) if l["light_index"]]
+    settling = any((now_ms - l["changed_ms"]) & 0xFFFFFFFF < LGT_NET_SETTLE_MS
+                   for l in seen)
+    if not connected:
+        m = strongest(len(seen) - 1, True)
+        if m is None:
+            m = strongest(0, False)
+        plan.update(kind=LGT_PLAN_FORM, main=m,
+                    secondary=[i for i in range(len(seen)) if i != m][:cap(seen[m])])
+        return plan
+    if len(connected) < len(seen) and settling:
+        plan["kind"] = LGT_PLAN_WAIT
+        return plan
+    mains = [i for i in connected if seen[i]["light_index"] == LGT_INDEX_MAIN]
+    if mains:
+        plan.update(kind=LGT_PLAN_JOIN, main=mains[0])
+    else:
+        plan.update(kind=LGT_PLAN_ASK_MAIN, main=connected[0])
+    return plan
 
 
 _LGT_DECODERS = {

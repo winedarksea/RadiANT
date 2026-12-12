@@ -400,4 +400,293 @@ ZTEST(radiant_light_ctrl, test_lost_light_and_arguments)
 	zassert_equal(n_done, 1u);
 }
 
+/* L3: a second light and its controller, on their own channel. */
+#define DEV2 59429u
+#define TT2  0xF5u
+
+static struct radiant_light_ctrl ctl2;
+static struct radiant_light_master light2;
+static unsigned int ctl2_sends;
+
+static void init_net(uint32_t now)
+{
+	struct radiant_light_ctrl_cfg cfg = {
+		.controller_id = CID,
+		.done = on_done,
+	};
+
+	init_light();
+
+	init_ctl(now);
+	{
+		struct radiant_light_master_cfg c = light.cfg;
+
+		c.device_number = DEV2;
+		c.trans_type = TT2;
+		zassert_equal(radiant_light_master_init(&light2, &c), 0);
+	}
+	zassert_equal(radiant_light_ctrl_init(&ctl2, &cfg, now), 0);
+	zassert_equal(radiant_light_ctrl_set_light(&ctl2, DEV2, TT2), 0);
+	ctl2_sends = 0u;
+}
+
+static void send_one(struct radiant_light_ctrl *c, struct radiant_light_master *l,
+		     uint32_t now, unsigned int *count)
+{
+	uint8_t body[8];
+
+	if (radiant_light_ctrl_next(c, now, body) == 1) {
+		if (count != NULL) {
+			(*count)++;
+		}
+		(void)radiant_light_master_rx(l, body);
+		radiant_light_ctrl_tx_result(c, true, now);
+	}
+}
+
+/* One message of every channel: both controllers may send on their light's
+ * broadcast channel, the main light runs a shared-channel message (the
+ * secondary hears what is addressed to it or to every light, and answers
+ * in a window addressed to it), both lights broadcast, both tick. */
+static void net_period(uint32_t *now)
+{
+	struct radiant_light_action_args a;
+	uint8_t body[8];
+	uint8_t reply[8];
+	bool acked;
+
+	send_one(&ctl, &light, *now, NULL);
+	send_one(&ctl2, &light2, *now, &ctl2_sends);
+	(void)radiant_light_master_action(&light, &a);
+	(void)radiant_light_master_action(&light2, &a);
+	if (light.role == RADIANT_LIGHT_MAIN && light2.role == RADIANT_LIGHT_SECONDARY &&
+	    radiant_light_master_next_shared(&light, body, &acked) == 0) {
+		if (body[0] == 0u || body[0] == light2.index) {
+			(void)radiant_light_master_rx_shared(&light2, body);
+		}
+		if (body[0] == light2.index &&
+		    radiant_light_master_next_shared(&light2, reply, &acked) == 0) {
+			(void)radiant_light_master_rx_shared(&light, reply);
+		}
+	}
+	(void)radiant_light_master_action(&light, &a);
+	(void)radiant_light_master_action(&light2, &a);
+	radiant_light_master_next(&light, body);
+	radiant_light_ctrl_rx(&ctl, body, *now);
+	radiant_light_master_next(&light2, body);
+	radiant_light_ctrl_rx(&ctl2, body, *now);
+	radiant_light_master_tick(&light);
+	radiant_light_master_tick(&light2);
+	*now += MSG_MS;
+}
+
+static int net_until_done(uint32_t *now, int max)
+{
+	unsigned int before = n_done;
+
+	for (int i = 0; i < max; i++) {
+		net_period(now);
+		if (n_done != before) {
+			return i + 1;
+		}
+	}
+	return -1;
+}
+
+static void form_net(uint32_t *now)
+{
+	int n;
+
+	net_period(now);
+	zassert_equal(radiant_light_ctrl_connect_main(&ctl,
+		      RADIANT_PROFILE_LIGHT_CONNECT_STATE_STEADY, 1u), 0);
+	zassert_equal(ctl.body[1], 1u);
+	zassert_equal(ctl.body[2], 1u, "one secondary");
+	n = net_until_done(now, 16);
+	zassert_true(n > 0 && last_result == RADIANT_LIGHT_CTRL_OK, "main: %d", n);
+	zassert_equal(ctl.role, RADIANT_LIGHT_CTRL_ROLE_MAIN);
+	zassert_equal(light.role, RADIANT_LIGHT_MAIN);
+
+	zassert_equal(radiant_light_ctrl_connect_secondary(&ctl2,
+		      RADIANT_PROFILE_LIGHT_CONNECT_STATE_STEADY, 2u, DEV, TT), 0);
+	/* The Edge's frame: 21 02 FF 04 58 8A 64 76. */
+	zassert_equal(ctl2.body[1], 2u);
+	zassert_equal(ctl2.body[2], 0xFFu);
+	zassert_equal(ctl2.body[3], CID);
+	zassert_equal(ctl2.body[4], 0x58u, "steady, taillight");
+	zassert_equal(ctl2.body[5] | (ctl2.body[6] << 8), DEV);
+	zassert_equal(ctl2.body[7], 0x76u, "the shared trans type");
+	n = net_until_done(now, 16);
+	zassert_true(n > 0 && last_result == RADIANT_LIGHT_CTRL_OK, "secondary: %d", n);
+	zassert_equal(last_cmd, RADIANT_LIGHT_CTRL_CONNECT);
+	zassert_equal(ctl2.role, RADIANT_LIGHT_CTRL_ROLE_SECONDARY);
+	zassert_equal(ctl2.own_index, 2u);
+	zassert_equal(light2.role, RADIANT_LIGHT_SECONDARY);
+	zassert_equal(light2.index, 2u);
+	zassert_equal(light2.main_device, DEV);
+}
+
+/* L3 as the Edge forms it: Connect index 1 with one secondary to the main
+ * light, Connect index 2 with the main's channel ID to the other light, then
+ * settings for light 2 through the main, confirmed by the page 1 it relays.
+ * The secondary's own settings go to its own channel; another light's index
+ * is refused there. */
+ZTEST(radiant_light_ctrl, test_network_formed_like_the_edge)
+{
+	struct radiant_profile_light_settings s;
+	uint8_t main_mode;
+	uint32_t now = 1000u;
+	int n;
+
+	init_net(now);
+	form_net(&now);
+	zassert_equal(radiant_light_ctrl_connect_main(&ctl2, 0u, 1u), -EINVAL,
+		      "a secondary's controller cannot make it a main");
+	zassert_equal(radiant_light_ctrl_connect_secondary(&ctl, 0u, 2u, DEV2, TT2), -EINVAL,
+		      "a main's controller cannot make it a secondary");
+
+	main_mode = light.mode;
+	s = mode_cmd(6u);
+	s.light_index = 2u;
+	zassert_equal(radiant_light_ctrl_settings(&ctl, &s), 0);
+	zassert_equal(ctl.target, 2u);
+	n = net_until_done(&now, 48);
+	zassert_true(n > 0 && last_result == RADIANT_LIGHT_CTRL_OK, "relayed: %d", n);
+	zassert_equal(light2.mode, 6u);
+	zassert_equal(light.mode, main_mode, "the main light kept its mode");
+	zassert_equal(ctl.state.light_index, 1u, "the relayed page 1 is not the main's");
+
+	s.light_index = 3u;
+	zassert_equal(radiant_light_ctrl_settings(&ctl2, &s), -EINVAL);
+	s.light_index = 2u;
+	s.mode = 7u;
+	zassert_equal(radiant_light_ctrl_settings(&ctl2, &s), 0);
+	zassert_equal(ctl2.target, 0u, "its own page 1 confirms it");
+	n = net_until_done(&now, 16);
+	zassert_true(n > 0 && last_result == RADIANT_LIGHT_CTRL_OK, "own: %d", n);
+	zassert_equal(light2.mode, 7u);
+}
+
+/* 5.2.4: only the main light's controller keeps the network alive. */
+ZTEST(radiant_light_ctrl, test_keepalive_from_the_main_only)
+{
+	uint8_t body[8];
+	uint32_t now = 1000u;
+	unsigned int sends;
+
+	init_net(now);
+	form_net(&now);
+	sends = ctl2_sends;
+	for (int i = 0; i < 200; i++) { /* 25 s */
+		net_period(&now);
+	}
+	zassert_equal(ctl2_sends, sends, "the secondary's controller sent again");
+	zassert_true(ctl2.connected);
+	zassert_equal(light2.role, RADIANT_LIGHT_SECONDARY);
+	now += RADIANT_LIGHT_CTRL_KEEPALIVE_MS;
+	zassert_equal(radiant_light_ctrl_next(&ctl2, now, body), 0);
+	zassert_equal(radiant_light_ctrl_next(&ctl, now, body), 1);
+	zassert_equal(body[0], RADIANT_PROFILE_LIGHT_PAGE_MAIN_ID);
+}
+
+/* 5.2.6.1: a Connect to the main light with a higher count grows the
+ * network; the main light's controller may do it, and the secondary's
+ * controller hears its light's own page 1 under index 2. */
+ZTEST(radiant_light_ctrl, test_grow_and_own_index)
+{
+	uint32_t now = 1000u;
+	int n;
+
+	init_net(now);
+	form_net(&now);
+	zassert_equal(radiant_light_ctrl_connect_main(&ctl, 0u, 2u), 0);
+	zassert_equal(ctl.body[2], 2u);
+	n = net_until_done(&now, 16);
+	zassert_true(n > 0 && last_result == RADIANT_LIGHT_CTRL_OK, "grow: %d", n);
+	zassert_equal(light.n_secondaries, 2u);
+	zassert_equal(ctl2.state.light_index, 2u, "its own page 1, index 2");
+	zassert_equal(radiant_light_ctrl_connect_main(&ctl, 0u, 63u), -EINVAL);
+
+	/* A Disconnect for every light: both controllers are unconnected
+	 * once their light's own page 1 shows index 0. */
+	zassert_equal(radiant_light_ctrl_disconnect(&ctl), 0);
+	n = net_until_done(&now, 16);
+	zassert_true(n > 0 && last_result == RADIANT_LIGHT_CTRL_OK, "disconnect: %d", n);
+	zassert_equal(ctl.role, 0u);
+	for (int i = 0; i < 48 && ctl2.connected; i++) {
+		net_period(&now);
+	}
+	zassert_false(ctl2.connected, "the secondary never left");
+	zassert_equal(ctl2.role, 0u);
+	zassert_equal(ctl2.own_index, 0u);
+}
+
+/* The planner (5.2.2, 5.2.3.1). */
+ZTEST(radiant_light_ctrl, test_net_plan)
+{
+	struct radiant_light_seen l[3];
+	struct radiant_light_plan p;
+	const uint32_t now = 100000u;
+
+	memset(l, 0, sizeof(l));
+	for (int i = 0; i < 3; i++) {
+		l[i].device_number = (uint16_t)(100 + i);
+		l[i].rssi = (int8_t)(-70 + 5 * i);
+		l[i].changed_ms = 0u;
+	}
+	zassert_equal(radiant_light_net_plan(l, 0u, now, &p), 0);
+	zassert_equal(p.kind, RADIANT_LIGHT_PLAN_NONE);
+	zassert_equal(radiant_light_net_plan(NULL, 1u, now, &p), -EINVAL);
+	zassert_equal(radiant_light_net_plan(l, RADIANT_LIGHT_NET_MAX + 1u, now, &p), -EINVAL);
+
+	/* All unconnected: the strongest is the main, the rest in order. */
+	zassert_equal(radiant_light_net_plan(l, 3u, now, &p), 0);
+	zassert_equal(p.kind, RADIANT_LIGHT_PLAN_FORM);
+	zassert_equal(p.main, 2u);
+	zassert_equal(p.n_secondaries, 2u);
+	zassert_equal(p.secondary[0], 0u);
+	zassert_equal(p.secondary[1], 1u);
+	/* Unknown RSSI: the first seen. */
+	for (int i = 0; i < 3; i++) {
+		l[i].rssi = RADIANT_LIGHT_RSSI_NONE;
+	}
+	zassert_equal(radiant_light_net_plan(l, 3u, now, &p), 0);
+	zassert_equal(p.main, 0u);
+	/* A main that cannot poll the others is passed over... */
+	l[0].max_secondaries = 1u;
+	zassert_equal(radiant_light_net_plan(l, 3u, now, &p), 0);
+	zassert_equal(p.main, 1u);
+	/* ...unless none can: the strongest, and what it cannot poll is left out. */
+	l[1].max_secondaries = 1u;
+	l[2].max_secondaries = 1u;
+	zassert_equal(radiant_light_net_plan(l, 3u, now, &p), 0);
+	zassert_equal(p.main, 0u);
+	zassert_equal(p.n_secondaries, 1u);
+	zassert_equal(p.secondary[0], 1u);
+
+	/* Mixed and changing: wait, across a clock wrap too. */
+	l[1].light_index = 2u;
+	l[1].changed_ms = now - 4999u;
+	zassert_equal(radiant_light_net_plan(l, 3u, now, &p), 0);
+	zassert_equal(p.kind, RADIANT_LIGHT_PLAN_WAIT);
+	l[1].changed_ms = 0xFFFFFFFFu - 100u;
+	zassert_equal(radiant_light_net_plan(l, 3u, 4000u, &p), 0);
+	zassert_equal(p.kind, RADIANT_LIGHT_PLAN_WAIT);
+	/* Settled with no main light in sight: ask the connected one. */
+	l[1].changed_ms = now - 5000u;
+	zassert_equal(radiant_light_net_plan(l, 3u, now, &p), 0);
+	zassert_equal(p.kind, RADIANT_LIGHT_PLAN_ASK_MAIN);
+	zassert_equal(p.main, 1u);
+	/* The main light in sight: join it. */
+	l[2].light_index = 1u;
+	zassert_equal(radiant_light_net_plan(l, 3u, now, &p), 0);
+	zassert_equal(p.kind, RADIANT_LIGHT_PLAN_JOIN);
+	zassert_equal(p.main, 2u);
+	/* All connected never waits: nothing is changing state. */
+	l[0].light_index = 3u;
+	l[0].changed_ms = now;
+	zassert_equal(radiant_light_net_plan(l, 3u, now, &p), 0);
+	zassert_equal(p.kind, RADIANT_LIGHT_PLAN_JOIN);
+}
+
 ZTEST_SUITE(radiant_light_ctrl, NULL, NULL, NULL, NULL, NULL);

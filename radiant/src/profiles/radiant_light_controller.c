@@ -81,13 +81,11 @@ static void start(struct radiant_light_ctrl *c, enum radiant_light_ctrl_cmd cmd)
 	c->send_now = true;
 }
 
-int radiant_light_ctrl_connect(struct radiant_light_ctrl *c, uint8_t state)
+static int connect_to(struct radiant_light_ctrl *c, uint8_t state, uint8_t index,
+		      uint8_t n_field, uint16_t main_device, uint8_t main_trans)
 {
 	struct radiant_profile_light_connect k;
 
-	if (c == NULL || state > RADIANT_PROFILE_LIGHT_CONNECT_STATE_STEADY) {
-		return -EINVAL;
-	}
 	if (c->cmd != RADIANT_LIGHT_CTRL_NONE) {
 		return -EBUSY;
 	}
@@ -99,20 +97,53 @@ int radiant_light_ctrl_connect(struct radiant_light_ctrl *c, uint8_t state)
 		return -EAGAIN;
 	}
 	memset(&k, 0, sizeof(k));
-	k.light_index = RADIANT_PROFILE_LIGHT_INDEX_MAIN;
-	k.n_secondaries = 0xFFu; /* none: the field's invalid value */
+	k.light_index = index;
+	k.n_secondaries = n_field;
 	k.controller_id = c->cfg.controller_id;
 	k.state = state;
 	k.light_type = c->state.light_type;
 	/* 7.17.7: the main light's channel ID; the Edge puts the SHARED
-	 * channel's trans type in byte 7 (0x76 for a 0x75 light). */
-	k.main_device = c->device_number;
-	k.main_trans = (uint8_t)((c->trans_type & 0xF0u) | RADIANT_PROFILE_LIGHT_SHARED_TT_LSN);
+	 * channel's trans type in byte 7 (0x76 for a 0x75 light), in the
+	 * main's Connect and in each secondary's alike. */
+	k.main_device = main_device;
+	k.main_trans = (uint8_t)((main_trans & 0xF0u) | RADIANT_PROFILE_LIGHT_SHARED_TT_LSN);
 	if (radiant_profile_light_encode_connect(&k, c->body) != 0) {
 		return -EINVAL;
 	}
+	c->target = index;
 	start(c, RADIANT_LIGHT_CTRL_CONNECT);
 	return 0;
+}
+
+int radiant_light_ctrl_connect_main(struct radiant_light_ctrl *c, uint8_t state,
+				    uint8_t n_secondaries)
+{
+	if (c == NULL || state > RADIANT_PROFILE_LIGHT_CONNECT_STATE_STEADY ||
+	    n_secondaries > 62u ||
+	    c->role == RADIANT_LIGHT_CTRL_ROLE_SECONDARY) {
+		return -EINVAL;
+	}
+	return connect_to(c, state, RADIANT_PROFILE_LIGHT_INDEX_MAIN,
+			  n_secondaries == 0u ? 0xFFu : n_secondaries,
+			  c->device_number, c->trans_type);
+}
+
+int radiant_light_ctrl_connect_secondary(struct radiant_light_ctrl *c, uint8_t state,
+					 uint8_t index, uint16_t main_device,
+					 uint8_t main_trans_type)
+{
+	if (c == NULL || state > RADIANT_PROFILE_LIGHT_CONNECT_STATE_STEADY ||
+	    index < 2u || index > RADIANT_PROFILE_LIGHT_INDEX_MAX || main_device == 0u ||
+	    c->role == RADIANT_LIGHT_CTRL_ROLE_MAIN) {
+		return -EINVAL;
+	}
+	/* The Edge sends 0xFF ("no change") in a secondary's count field. */
+	return connect_to(c, state, index, 0xFFu, main_device, main_trans_type);
+}
+
+int radiant_light_ctrl_connect(struct radiant_light_ctrl *c, uint8_t state)
+{
+	return radiant_light_ctrl_connect_main(c, state, 0u);
 }
 
 int radiant_light_ctrl_settings(struct radiant_light_ctrl *c,
@@ -120,7 +151,10 @@ int radiant_light_ctrl_settings(struct radiant_light_ctrl *c,
 {
 	struct radiant_profile_light_settings k;
 
-	if (c == NULL || s == NULL || s->light_index > RADIANT_PROFILE_LIGHT_INDEX_MAIN) {
+	if (c == NULL || s == NULL || s->light_index > RADIANT_PROFILE_LIGHT_INDEX_MAX ||
+	    (s->light_index > RADIANT_PROFILE_LIGHT_INDEX_MAIN &&
+	     c->role != RADIANT_LIGHT_CTRL_ROLE_MAIN && s->light_index != c->own_index)) {
+		/* Another light's index needs the main light to forward it. */
 		return -EINVAL;
 	}
 	if (c->cmd != RADIANT_LIGHT_CTRL_NONE) {
@@ -142,6 +176,9 @@ int radiant_light_ctrl_settings(struct radiant_light_ctrl *c,
 	}
 	c->seq = k.seq;
 	c->next_seq = (uint8_t)((c->next_seq + 1u) % RADIANT_PROFILE_LIGHT_SEQ_UNINIT);
+	/* 0 (every light) and this light's own index are echoed by its own
+	 * page 1 (the main light's, 5.4.1); a secondary's by its relayed one. */
+	c->target = (k.light_index >= 2u && k.light_index != c->own_index) ? k.light_index : 0u;
 	start(c, RADIANT_LIGHT_CTRL_SETTINGS);
 	return 0;
 }
@@ -156,26 +193,43 @@ int radiant_light_ctrl_disconnect(struct radiant_light_ctrl *c)
 	}
 	/* 5.5: index 0, every light of the network. */
 	(void)radiant_profile_light_encode_disconnect(0u, c->cfg.controller_id, c->body);
+	c->target = 0u;
 	start(c, RADIANT_LIGHT_CTRL_DISCONNECT);
 	return 0;
 }
 
-static bool confirms(const struct radiant_light_ctrl *c)
+/* `own`: the light's own page 1 (else one it relays, 7.3.3). */
+static bool confirms(const struct radiant_light_ctrl *c,
+		     const struct radiant_profile_light_state *st, bool own)
 {
-	const struct radiant_profile_light_state *st = &c->state;
-
 	switch (c->cmd) {
 	case RADIANT_LIGHT_CTRL_CONNECT:
 		/* 7.4.7: page 1 carries the controller ID of the last Connect. */
-		return st->light_index == RADIANT_PROFILE_LIGHT_INDEX_MAIN &&
+		return own && st->light_index == c->target &&
 		       st->seq == c->cfg.controller_id;
 	case RADIANT_LIGHT_CTRL_SETTINGS:
-		return st->seq == c->seq;
+		return c->target == 0u ? own && st->seq == c->seq
+				       : !own && st->light_index == c->target &&
+						 st->seq == c->seq;
 	case RADIANT_LIGHT_CTRL_DISCONNECT:
-		return st->light_index == 0u;
+		return own && st->light_index == 0u;
 	default:
 		return false;
 	}
+}
+
+/* Is a page 1 with this index the light's own? A main or unconnected light
+ * sends its own under 0 or 1 and relays its secondaries' under 2-63; a
+ * secondary sends its own under its index (0 once it left). A Connect in
+ * flight makes its target index own too. */
+static bool own_page(const struct radiant_light_ctrl *c, uint8_t index)
+{
+	if (index <= RADIANT_PROFILE_LIGHT_INDEX_MAIN) {
+		return c->role != RADIANT_LIGHT_CTRL_ROLE_SECONDARY || index == 0u;
+	}
+	return index == c->own_index ||
+	       (c->cmd == RADIANT_LIGHT_CTRL_CONNECT && index == c->target &&
+		c->role != RADIANT_LIGHT_CTRL_ROLE_MAIN && c->target >= 2u);
 }
 
 void radiant_light_ctrl_rx(struct radiant_light_ctrl *c, const uint8_t *body,
@@ -183,28 +237,39 @@ void radiant_light_ctrl_rx(struct radiant_light_ctrl *c, const uint8_t *body,
 {
 	struct radiant_profile_light_state st;
 
+	bool own;
+
 	(void)now_ms;
 	if (c == NULL || body == NULL ||
 	    body[0] != RADIANT_PROFILE_LIGHT_PAGE_STATE ||
-	    radiant_profile_light_decode_state(body, &st) != 0 ||
-	    st.light_index > RADIANT_PROFILE_LIGHT_INDEX_MAIN) {
-		/* Not this light's own page 1 (a relayed secondary's, 7.3.3). */
+	    radiant_profile_light_decode_state(body, &st) != 0) {
 		return;
 	}
-	c->state = st;
-	c->state_valid = true;
-	if (c->cmd != RADIANT_LIGHT_CTRL_NONE && c->sends > 0u && confirms(c)) {
+	own = own_page(c, st.light_index);
+	if (own) {
+		c->state = st;
+		c->state_valid = true;
+	}
+	if (c->cmd != RADIANT_LIGHT_CTRL_NONE && c->sends > 0u && confirms(c, &st, own)) {
 		if (c->cmd == RADIANT_LIGHT_CTRL_CONNECT) {
 			c->connected = true;
+			c->own_index = c->target;
+			c->role = c->target == RADIANT_PROFILE_LIGHT_INDEX_MAIN ?
+					  RADIANT_LIGHT_CTRL_ROLE_MAIN :
+					  RADIANT_LIGHT_CTRL_ROLE_SECONDARY;
 		} else if (c->cmd == RADIANT_LIGHT_CTRL_DISCONNECT) {
 			c->connected = false;
+			c->role = 0u;
+			c->own_index = 0u;
 		}
 		finish(c, RADIANT_LIGHT_CTRL_OK);
 		return;
 	}
-	if (c->connected && st.light_index == 0u) {
+	if (own && c->connected && st.light_index == 0u) {
 		/* It left on its own: its timeout, a button, another controller. */
 		c->connected = false;
+		c->role = 0u;
+		c->own_index = 0u;
 	}
 }
 
@@ -239,7 +304,8 @@ int radiant_light_ctrl_next(struct radiant_light_ctrl *c, uint32_t now_ms, uint8
 		memcpy(body, c->body, 8u);
 		return 1;
 	}
-	if (c->connected && c->cmd == RADIANT_LIGHT_CTRL_NONE &&
+	if (c->connected && c->role == RADIANT_LIGHT_CTRL_ROLE_MAIN &&
+	    c->cmd == RADIANT_LIGHT_CTRL_NONE &&
 	    due(now_ms, c->last_tx, c->cfg.keepalive_ms)) {
 		/* 5.2.4: page 18 when nothing else went out. */
 		(void)radiant_profile_light_encode_main_id(c->device_number, c->trans_type, body);
@@ -282,8 +348,96 @@ void radiant_light_ctrl_lost(struct radiant_light_ctrl *c)
 	}
 	c->connected = false;
 	c->state_valid = false;
+	c->role = 0u;
+	c->own_index = 0u;
 	c->tx = RADIANT_LIGHT_CTRL_TX_NONE;
 	if (c->cmd != RADIANT_LIGHT_CTRL_NONE) {
 		finish(c, RADIANT_LIGHT_CTRL_LOST);
 	}
+}
+
+static uint8_t capacity(const struct radiant_light_seen *l)
+{
+	return l->max_secondaries != 0u ? l->max_secondaries
+					: RADIANT_LIGHT_NET_DEFAULT_SECONDARIES;
+}
+
+/* Index of the strongest light, among those that can poll `need` others when
+ * `need_cap`; first seen wins a tie and an unknown RSSI. 0xFF for none. */
+static uint8_t strongest(const struct radiant_light_seen *seen, uint8_t n, uint8_t need,
+			 bool need_cap)
+{
+	uint8_t best = 0xFFu;
+
+	for (uint8_t i = 0u; i < n; i++) {
+		if (need_cap && capacity(&seen[i]) < need) {
+			continue;
+		}
+		if (best == 0xFFu || seen[i].rssi > seen[best].rssi) {
+			best = i;
+		}
+	}
+	return best;
+}
+
+int radiant_light_net_plan(const struct radiant_light_seen *seen, uint8_t n,
+			   uint32_t now_ms, struct radiant_light_plan *p)
+{
+	uint8_t connected = 0u;
+	uint8_t main = 0xFFu;
+	uint8_t any_connected = 0xFFu;
+	bool settling = false;
+
+	if (seen == NULL || p == NULL || n > RADIANT_LIGHT_NET_MAX) {
+		return -EINVAL;
+	}
+	memset(p, 0, sizeof(*p));
+	if (n == 0u) {
+		return 0;
+	}
+	for (uint8_t i = 0u; i < n; i++) {
+		if (seen[i].light_index != 0u) {
+			connected++;
+			if (any_connected == 0xFFu) {
+				any_connected = i;
+			}
+			if (seen[i].light_index == RADIANT_PROFILE_LIGHT_INDEX_MAIN &&
+			    main == 0xFFu) {
+				main = i;
+			}
+		}
+		if ((uint32_t)(now_ms - seen[i].changed_ms) < RADIANT_LIGHT_NET_SETTLE_MS) {
+			settling = true;
+		}
+	}
+	if (connected == 0u) {
+		uint8_t m = strongest(seen, n, (uint8_t)(n - 1u), true);
+		uint8_t cap;
+
+		if (m == 0xFFu) {
+			m = strongest(seen, n, 0u, false);
+		}
+		cap = capacity(&seen[m]);
+		p->kind = RADIANT_LIGHT_PLAN_FORM;
+		p->main = m;
+		for (uint8_t i = 0u; i < n && p->n_secondaries < cap; i++) {
+			if (i != m) {
+				p->secondary[p->n_secondaries++] = i;
+			}
+		}
+		return 0;
+	}
+	if (connected < n && settling) {
+		p->kind = RADIANT_LIGHT_PLAN_WAIT;
+		return 0;
+	}
+	/* 5.2.2: one connected light is enough to join, not to form. */
+	if (main != 0xFFu) {
+		p->kind = RADIANT_LIGHT_PLAN_JOIN;
+		p->main = main;
+	} else {
+		p->kind = RADIANT_LIGHT_PLAN_ASK_MAIN;
+		p->main = any_connected;
+	}
+	return 0;
 }
