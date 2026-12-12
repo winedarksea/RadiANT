@@ -104,8 +104,13 @@ extern "C" {
  */
 
 /* Channel slots. 32 is the serial protocol's ceiling (burst header's low five
- * bits), and sizing for it now is cheaper than widening later. */
+ * bits) and the default; CONFIG_RADIANT_MAX_CHANNELS shrinks it for a sensor.
+ * Must equal RADIANT_CHANNEL_COUNT (asserted in radiant_ant.c). */
+#if defined(CONFIG_RADIANT_MAX_CHANNELS)
+#define RADIANT_SCHED_MAX_CHANNELS (CONFIG_RADIANT_MAX_CHANNELS + 0u)
+#else
 #define RADIANT_SCHED_MAX_CHANNELS 32u
+#endif
 
 /*
  * Static ceiling on filters in one hardware window - an allocation bound (the

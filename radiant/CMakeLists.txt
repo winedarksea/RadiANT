@@ -501,8 +501,14 @@ if(CONFIG_RADIANT_BACKEND_NULL)
   zephyr_library_sources(src/radiant_radio_null.c)
   # native_sim has no radio, so null is simply correct there. Anywhere else this
   # image will boot and never hear anything, which looks like a dead antenna.
+  # CONFIG_RADIANT_BACKEND_REQUIRE_LIVE makes it an error, for images that ship.
   if(NOT CONFIG_ARCH_POSIX)
-    message(WARNING
+    if(CONFIG_RADIANT_BACKEND_REQUIRE_LIVE)
+      set(radiant_null_level FATAL_ERROR)
+    else()
+      set(radiant_null_level WARNING)
+    endif()
+    message(${radiant_null_level}
       "radiant: building the NULL radio backend for ${BOARD}. This image "
       "cannot transmit or receive. If that is not what you want, set "
       "CONFIG_RADIANT_BACKEND_NRF=y or CONFIG_RADIANT_BACKEND_CC26XX=y and "
