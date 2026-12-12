@@ -4,9 +4,8 @@
  *
  * Wheel and crank revolutions arrive as GPIO edges (sw0 and sw1 on a DK stand
  * in for a reed switch and a crank magnet) or from a simulator timer. The ISR
- * timestamps the edge and hands it to the system workqueue through a message
- * queue, because radiant_sensor_csc is driven from one context and never from
- * an ISR. The workqueue updates the snapshot and gives each radio its view:
+ * counts the edge and keeps its timestamp for the system workqueue, because
+ * radiant_sensor_csc is driven from one context and never from an ISR. The workqueue updates the snapshot and gives each radio its view:
  * the ANT+ master its newest events, the BLE service a Measurement a second.
  */
 
@@ -14,6 +13,8 @@
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/hwinfo.h>
 #include <zephyr/sys/byteorder.h>
+#include <zephyr/spinlock.h>
+#include <string.h>
 
 #include <radiant/radiant_sensor_csc.h>
 
@@ -28,12 +29,16 @@
 
 enum rev_kind { REV_WHEEL, REV_CRANK };
 
-struct rev {
-	uint8_t  kind;
-	uint16_t time_1024; /* the edge, in 1/1024 s */
+/* Edges the workqueue has not taken yet, per kind. A count, not a queue of
+ * edges: however late the workqueue runs, no revolution is lost, and the
+ * snapshot gets them all with the newest edge's time. */
+struct rev_pending {
+	uint16_t revs;
+	uint16_t time_1024; /* the newest edge, in 1/1024 s */
 };
 
-K_MSGQ_DEFINE(rev_q, sizeof(struct rev), 16, 2);
+static struct rev_pending rev_pending[2];
+static struct k_spinlock rev_lock;
 
 static struct radiant_sensor_csc csc;
 
@@ -44,15 +49,23 @@ static uint16_t now_1024(void)
 
 static void rev_work_fn(struct k_work *w)
 {
-	struct rev r;
+	struct rev_pending got[2];
+	k_spinlock_key_t key;
 
 	ARG_UNUSED(w);
-	while (k_msgq_get(&rev_q, &r, K_NO_WAIT) == 0) {
-		if (r.kind == REV_WHEEL) {
-			(void)radiant_sensor_csc_wheel(&csc, 1u, r.time_1024);
-		} else {
-			(void)radiant_sensor_csc_crank(&csc, 1u, r.time_1024);
-		}
+	key = k_spin_lock(&rev_lock);
+	memcpy(got, rev_pending, sizeof(got));
+	rev_pending[REV_WHEEL].revs = 0u;
+	rev_pending[REV_CRANK].revs = 0u;
+	k_spin_unlock(&rev_lock, key);
+
+	if (got[REV_WHEEL].revs != 0u) {
+		(void)radiant_sensor_csc_wheel(&csc, got[REV_WHEEL].revs,
+					       got[REV_WHEEL].time_1024);
+	}
+	if (got[REV_CRANK].revs != 0u) {
+		(void)radiant_sensor_csc_crank(&csc, got[REV_CRANK].revs,
+					       got[REV_CRANK].time_1024);
 	}
 #if defined(CONFIG_CSC_SENSOR_ANT)
 	csc_ant_update(&csc, k_uptime_seconds());
@@ -60,13 +73,18 @@ static void rev_work_fn(struct k_work *w)
 }
 static K_WORK_DEFINE(rev_work, rev_work_fn);
 
-/* ISR context: timestamp, queue, wake the workqueue. A full queue drops the
- * edge; the next one still carries the right cumulative time. */
+/* ISR context: count, timestamp, wake the workqueue. The count saturates
+ * rather than wrap; 65535 edges is minutes of a stalled workqueue. */
 static void rev_isr(enum rev_kind kind)
 {
-	struct rev r = { .kind = (uint8_t)kind, .time_1024 = now_1024() };
+	k_spinlock_key_t key = k_spin_lock(&rev_lock);
+	struct rev_pending *p = &rev_pending[kind];
 
-	(void)k_msgq_put(&rev_q, &r, K_NO_WAIT);
+	if (p->revs != UINT16_MAX) {
+		p->revs++;
+	}
+	p->time_1024 = now_1024();
+	k_spin_unlock(&rev_lock, key);
 	k_work_submit(&rev_work);
 }
 
