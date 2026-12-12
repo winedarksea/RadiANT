@@ -11413,15 +11413,17 @@ ZTEST(api, test_shared_slave_mid_burst_foreign_opener_replays_no_ack)
 	end_of_test();
 }
 
-/* The same window, an opener for another slave with the other sequence bit:
- * the engine took it for the burst's next packet, acknowledged it and
- * released it to this slave's host. */
+/* The same window after packet 1 (sequence bit 1): another slave's 0x8A,
+ * sequence bit 0, was taken for the burst's next packet, acknowledged and
+ * released to this slave's host as burst data. */
 ZTEST(api, test_shared_slave_mid_burst_foreign_opener_is_no_continuation)
 {
 	static const uint8_t mine0[8] = { 0x03u, 0x00u, 1, 2, 3, 4, 5, 6 };
 	static const uint8_t other[8] = { 0x05u, 0x00u, 7, 7, 7, 7, 7, 7 };
 	uint8_t  ack0 = radiant_transfer_reply_ctrl(RADIANT_CTRL_BURST_OPEN_SEQ0);
-	uint8_t  open1 = (uint8_t)(RADIANT_CTRL_BURST_OPEN_SEQ0 | RADIANT_CTRL_SEQ);
+	static const uint8_t mine1[8] = { 8, 8, 8, 8, 8, 8, 8, 8 };
+	uint8_t  ack1 = radiant_transfer_reply_ctrl(RADIANT_CTRL_BURST_SEQ1);
+	uint32_t acks1;
 	uint16_t dev;
 	uint32_t acks0;
 	uint32_t sent;
@@ -11431,14 +11433,18 @@ ZTEST(api, test_shared_slave_mid_burst_foreign_opener_is_no_continuation)
 	shared_host_write(0x03u, 0x00u);
 	(void)air_shared(dev, RADIANT_CTRL_BROADCAST, SHARED_TT_2B, mine0);
 	acks0 = count_tx_with_ctrl(ack0);
+	acks1 = count_tx_with_ctrl(ack1);
 
 	(void)air_shared(dev, RADIANT_CTRL_BURST_OPEN_SEQ0, SHARED_TT_2B, mine0);
 	zassert_equal(acks0 + 1u, count_tx_with_ctrl(ack0),
 		      "setup: packet 0 of its own burst was not acknowledged");
+	(void)air_shared(dev, RADIANT_CTRL_BURST_SEQ1, SHARED_TT_2B, mine1);
+	zassert_equal(acks1 + 1u, count_tx_with_ctrl(ack1),
+		      "setup: packet 1 of its own burst was not acknowledged");
 	shared_clear_log();
 	sent = count_tx_all();
 
-	(void)air_shared(dev, open1, SHARED_TT_2B, other);
+	(void)air_shared(dev, RADIANT_CTRL_BURST_OPEN_SEQ0, SHARED_TT_2B, other);
 	zassert_equal(sent, count_tx_all(),
 		      "another slave's opener was acknowledged as the next "
 		      "packet");
