@@ -249,6 +249,8 @@ jobs:
           # and sw0 toggle (battery mode, stream C).
           # app/apps/scale/tests is the scale's BLE records: the module's WSS
           # and BCS encoders (BLE plan Phase 5).
+          # app/apps/bike_light/tests is the bike light fixture's pattern-clock
+          # lock (src/light_clock.h).
           "${zephyr_base}/scripts/twister" \
             -T app/radiant/tests \
             -T app/apps/hrm_ble/tests \
@@ -258,6 +260,7 @@ jobs:
             -T app/apps/smart_trainer/tests \
             -T app/apps/power_meter/tests \
             -T app/apps/scale/tests \
+            -T app/apps/bike_light/tests \
             -p native_sim \
             --inline-logs \
             -v

@@ -1,0 +1,44 @@
+# RadiANT bike light
+
+An ANT+ bike light on a board: `radiant_light_master` on the light's `0x23`
+channel, the `0x24` shared channel once a controller puts it in a network,
+and the board's LEDs driven by the pattern clock. It is the fixture for the
+Bike Lights bench gates in `docs/device-profiles.md` §3.21: a controller (a
+Garmin Edge, the dongle with `CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL`, or
+`tools/ant_light_control.py`) connects it, forms a network with it and
+changes its mode, and several of these flash in step.
+
+```
+west build -b nrf54l15dk/nrf54l15/cpuapp apps/bike_light -- \
+    -DRADIANT_BACKEND=nrf -DCONFIG_BIKE_LIGHT_DEVICE_NUMBER=23002 \
+    -DCONFIG_BIKE_LIGHT_MANUFACTURER_ID=1
+```
+
+Builds for `nrf54l15dk/nrf54l15/cpuapp` and `nrf52840dk/nrf52840`
+(`sample.yaml`). The Pro Micro is not a target: it has no LED in its board
+file and takes only images that can reboot to its bootloader over USB.
+
+**Settings** (`Kconfig`): device number (one per board), transmission type
+(`0x05`; the shared channel uses its upper nibble with `6`), light type
+(taillight), manufacturer ID (255; give the boards of the blink gate
+different ones), and the mode at power-up.
+
+**LEDs.** `led0` is lit at any level but off. `led1`, if the board has one,
+is lit at HIGH only, so Beacon + steady (mode 62) shows its base on `led0`
+and its 100 ms pulse on `led1`. Put the logic analyser on these pins.
+
+**Shell** (the console VCOM): `light status` prints the role, index, mode,
+secondaries and pattern clock; `light mode <0-63>` sets the mode as a Light
+Settings for every light would, to check the LED without a controller (it
+counts as a controller message).
+
+**Clock.** A main light ticks its pattern clock on each transmission of the
+shared channel (the `0x23` channel while it has none), once per whole
+period since the last: an acknowledged message in flight reports no
+`EVENT_TX`, and is counted all the same. A secondary hears
+only the shared frames addressed to it or to every light, so it ticks on a
+timer at the channel period, re-locked to each frame it hears
+(`src/light_clock.h`, tested in `tests/clock`). The phase marker
+(page `0xF8`) then aligns its pattern with the main's. The LED thread
+samples `radiant_light_master_level()` every 500 us, so an edge is late by
+up to 0.5 ms plus the event thread's latency.
