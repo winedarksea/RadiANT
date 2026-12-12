@@ -40,6 +40,7 @@
 #include <radiant/radiant_radio_hal.h>
 
 #include "../fake_radio.h"
+#include "../full_table.h"
 
 #include <radiant/radiant_profile_handoff.h>
 #include <radiant/radiant_profile_schedule.h>
@@ -672,6 +673,8 @@ ZTEST(schedule, test_an_all_defaulted_block_changes_no_scheduler_decision)
 	struct radiant_profile_descriptor got;
 	radiant_time_t t0;
 	uint32_t miss;
+
+	RADIANT_TEST_FULL_TABLE();
 
 	zassert_ok(radiant_radio_init(&radio_cbs, NULL));
 	zassert_ok(radiant_radio_enable());

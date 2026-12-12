@@ -36,6 +36,13 @@ reads.
   own state; On/Off/Toggle go to the light through the light controller.
   Without the option a light's binding is refused by the Matter plane.
 
+- `radiant/samples/csc_sensor`: a speed and cadence sensor on ANT+ (0x79),
+  BLE CSCS or both, built from the module alone, with its flash and RAM in
+  each form. `CONFIG_RADIANT_MAX_CHANNELS` (default 32) sizes every
+  per-channel array and the event queue; a one-channel sensor saves about
+  20 KB of RAM. `CONFIG_RADIANT_BACKEND_REQUIRE_LIVE` turns the null-backend
+  warning into a build error.
+
 - Bike Lights, the controller side: `radiant_light_controller` (and its
   Python mirror `ant_pages.LightController`) commands one light with Connect,
   Light Settings and Disconnect. Each is confirmed by the light's page 1, and

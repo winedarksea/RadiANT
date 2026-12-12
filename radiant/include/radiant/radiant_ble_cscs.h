@@ -95,7 +95,9 @@ struct radiant_ble_cscs_sensor {
 };
 
 /*
- * Register the sensor (once; -EALREADY after). Checks the locations against
+ * Register the sensor (once; -EALREADY after). The service keeps the pointer,
+ * not a copy: `s` must outlive the registration, so pass a static, not a
+ * compound literal or a local. Checks the locations against
  * the build's features (-EINVAL). With CONFIG_RADIANT_SENSOR_SETTINGS, a
  * stored location (if still supported) replaces `location` and a stored wheel
  * count is handed to set_cumulative(): call it after settings_load().

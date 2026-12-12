@@ -45,6 +45,39 @@ module = RADIANT
 module-str = radiant
 source "subsys/logging/Kconfig.template.log_config"
 
+config RADIANT_MAX_CHANNELS
+	int "Channel slots"
+	range 1 32
+	default 32
+	help
+	  How many ANT channels the stack can hold open at once. Every
+	  per-channel array (the channel table, the scheduler slots, the
+	  search state, the transfer engine and the radiant_ant_* API state)
+	  is sized by it, and at 16 or fewer the event queue halves to 32
+	  slots. At 32 those arrays take about 20 KB of RAM; at 1 they take
+	  a few hundred bytes.
+
+	  Set it to the number of channels the application opens: 1 for a
+	  sensor that transmits one profile, 2 for a sensor that also listens
+	  on a second channel. Channel numbers 0 .. N-1 are valid; the
+	  radiant_ant_* calls refuse the rest with RADIANT_WIRE_INVALID_MESSAGE,
+	  as they refuse channel 32 at the default.
+
+	  The ANT serial bridge (the dongle apps) must keep 32, because the
+	  host reads the channel count from the capabilities reply and a
+	  dongle that reports fewer than a stick does is treated as broken.
+	  apps/common/ant_serial_bridge.c asserts it.
+
+config RADIANT_BACKEND_REQUIRE_LIVE
+	bool "Refuse to build without a real radio backend"
+	help
+	  Turn the null-backend warning into a build error. Set it in any
+	  image that ships on hardware: with it, a configuration that lands
+	  on RADIANT_BACKEND_NULL (CONFIG_BT without the MPSL gate is the
+	  usual cause) fails at CMake configure time instead of producing an
+	  image that boots, answers every call with OK and never hears
+	  anything. No effect on native_sim, where null is correct.
+
 choice RADIANT_BACKEND
 	prompt "radiant radio backend"
 	# The radio the silicon actually has, and null only where it has none.

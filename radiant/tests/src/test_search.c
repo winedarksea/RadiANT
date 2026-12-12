@@ -40,6 +40,7 @@
 #include <zephyr/ztest.h>
 
 #include "../fake_radio.h"
+#include "../full_table.h"
 
 #include <radiant/radiant_frame.h>
 #include <radiant/radiant_radio_hal.h>
@@ -2142,6 +2143,8 @@ ZTEST(radiant_search, test_second_window_while_one_is_armed_is_refused)
 
 ZTEST(radiant_search, test_search_timeout_fires_and_the_channel_leaves)
 {
+	RADIANT_TEST_FULL_TABLE();
+
 	bring_up(false);
 
 	/* Two dwells' worth, so the timeout lands mid-sweep with nothing heard. */

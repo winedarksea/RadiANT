@@ -138,7 +138,9 @@
 # 2026-12-11: 63, radiant.unit.matter_bike_light (the unit suites with CONFIG_RADIANT_MATTER_BIKE_LIGHT=y).
 # 2026-12-11 (bluefin rvlc2): 64, dongle_thread.light_ctrl (src/light_ctrl.c against fake
 # lights), through `-T app/apps/dongle_thread/tests`.
-min_scenarios: 64
+# 2026-12-12 (merge of wip/csc-sensor): 66, radiant.unit.ch4 and radiant.api.ch4 (CONFIG_RADIANT_MAX_CHANNELS=4:
+# the stack sized for a sensor).
+min_scenarios: 66
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -1388,3 +1390,11 @@ min_cases.radiant.ble_source: 21
 # Floor = radiant.unit's + 2 (Bluefin runs a constant 34 fewer than CI).
 # 2026-12-11: +1 (merge of wip/rv-bl: test_light_master.c close waits for the last Disconnect).
 min_cases.radiant.unit.matter_bike_light: 1596
+# radiant.unit.ch4 (2026-12-11, bluefin csc4, wip/csc-sensor): the unit suites at
+# CONFIG_RADIANT_MAX_CHANNELS=4. test_sched.c, test_ed.c and the bridge suites
+# are left out (fixed channels above 3; the bridge asserts 32), and 17 cases
+# written against the full table skip (radiant/tests/full_table.h).
+min_cases.radiant.unit.ch4: 1452
+# radiant.api.ch4 (2026-12-11, bluefin csc4): every radiant.api case at 4 channels,
+# without the bridge's burst-buffer ledger.
+min_cases.radiant.api.ch4: 186

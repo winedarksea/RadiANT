@@ -16,6 +16,7 @@
 #if defined(CONFIG_RADIANT_SEC_PAIRING_X25519)
 
 #include <zephyr/ztest.h>
+#include "../full_table.h"
 #include <string.h>
 
 #include <radiant/radiant_sec.h>
@@ -221,6 +222,8 @@ ZTEST(sec_pair, test_two_ends_reach_the_same_fingerprint)
 	uint32_t fp_a = 0;
 	uint32_t fp_b = 1;
 
+	RADIANT_TEST_FULL_TABLE();
+
 	give_id(A_CH, A_DEVNUM);
 	give_id(B_CH, B_DEVNUM);
 	keys_cross(A_CH, scalar_a, B_CH, scalar_b);
@@ -405,6 +408,8 @@ ZTEST(sec_pair, test_every_step_is_refused_out_of_order)
  */
 ZTEST(sec_pair, test_a_man_in_the_middle_cannot_match_both_fingerprints)
 {
+	RADIANT_TEST_FULL_TABLE();
+
 	/* M's nonce towards B (as initiator), and the one it commits to A. */
 	static const uint8_t nm_to_b[16] = {
 		0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67,
@@ -550,6 +555,8 @@ ZTEST(sec_pair, test_enrolment_pairs_through_the_uncommitted_path)
 	uint32_t fp_b = 1u;
 	uint32_t fp = 2u;
 
+	RADIANT_TEST_FULL_TABLE();
+
 	/* radiant_profile_enrol.c's path on a sensor that holds no root yet: there is
 	 * nothing to deliver and nobody to lock out, so the exchange's
 	 * enrolment root becomes A's first, and B receives that one wrapped.
@@ -613,6 +620,8 @@ ZTEST(sec_pair, test_enrolment_delivers_the_live_root_and_leaves_it_running)
 	uint32_t fp_a = 0u;
 	uint32_t fp_b = 1u;
 
+	RADIANT_TEST_FULL_TABLE();
+
 	live_up();
 	give_id(B_CH, B_DEVNUM);
 	enrol(wrapped, &fp_a, &fp_b);
@@ -642,6 +651,8 @@ ZTEST(sec_pair, test_a_tampered_wrapped_root_installs_nothing)
 	uint32_t fp_a = 0u;
 	uint32_t fp_b = 0u;
 	uint8_t  i;
+
+	RADIANT_TEST_FULL_TABLE();
 
 	/* Encrypt-then-MAC: one flipped bit anywhere, ciphertext or tag, and
 	 * nothing is decrypted or installed. The join survives each refusal,
