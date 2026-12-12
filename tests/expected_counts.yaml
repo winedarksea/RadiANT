@@ -533,7 +533,8 @@ min_scenarios: 64
 # radiant.unit.matter_bike_light scenario at its floor, 1594).
 # 2026-12-11 (bluefin mt5): +1, the lost-light case in radiant.unit.matter_bike_light.
 # 2026-12-11 (bluefin rvlc2): +6 (dongle_thread.light_ctrl, new).
-min_testcases: 24708
+# 2026-12-11 (bluefin rvlc3): +1 (dongle_thread.light_ctrl: another light never takes a failed light's index).
+min_testcases: 24709
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1089,7 +1090,8 @@ min_cases.dongle_thread.light_ctrl_cmd: 4
 # fake lights - a queued command and a join's main light checked against the
 # uuid they were queued for, results under that uuid (rebound index, queue
 # full), a failed join's grown index filled by the retry, the next join after.
-min_cases.dongle_thread.light_ctrl: 6
+# 7 (bluefin rvlc3): another light's join grows past a failed light's index.
+min_cases.dongle_thread.light_ctrl: 7
 # bike_light.clock (2026-12-11): when the bike light fixture's pattern clock
 # ticks - first event, timer period, a frame re-locking without a second
 # tick, a frame after a gap, wrap, a transmission counting the periods since

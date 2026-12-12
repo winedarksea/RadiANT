@@ -6,7 +6,8 @@
  * Covers: a queued command checked against the binding it was queued for
  * (the light's and a join's main light's), its result under that uuid
  * rather than the index's current one, and a failed join's grown index
- * filled by the next join instead of growing the main light again.
+ * filled by that light's next join instead of growing the main light again,
+ * and never by another light's.
  *
  * The lights are fakes behind the acknowledged-transfer sink: each Connect,
  * Settings and Disconnect changes the page 1 the test broadcasts for it
@@ -331,8 +332,11 @@ ZTEST(light_ctrl, test_failed_join_retry_fills_the_index_it_grew)
 	b->deaf = true;
 	zassert_ok(request(LIGHT_CTRL_OP_JOIN, 1u, B_UUID, 0u, A_UUID));
 	expect(wait_result(2u), 1u, B_UUID, LIGHT_CTRL_OP_JOIN, "failed");
+	/* The spare index is the one the light was told: the new highest,
+	 * after the main light confirmed the grow (0 -> 1 secondaries). */
 	zassert_equal(a->n_sec, 1u);
 	zassert_equal(b->sec_index, 2u);
+	zassert_equal(b->sec_index, a->n_sec + 1u);
 
 	/* Again: the index it grew is still empty, so no second grow. */
 	zassert_ok(request(LIGHT_CTRL_OP_JOIN, 1u, B_UUID, 0u, A_UUID));
@@ -348,6 +352,39 @@ ZTEST(light_ctrl, test_failed_join_retry_fills_the_index_it_grew)
 	zassert_equal(a->n_sec, 1u);
 	zassert_equal(a->main_connects, 2u);
 	zassert_equal(b->index, 2u);
+}
+
+ZTEST(light_ctrl, test_another_light_does_not_take_a_failed_lights_index)
+{
+	struct fake_light *a = add_light(0u, 7u, 0x1111u, A_UUID);
+	struct fake_light *b = add_light(1u, 6u, 0x2222u, B_UUID);
+	struct fake_light *c = add_light(2u, 5u, 0x3333u, C_UUID);
+
+	zassert_ok(request(LIGHT_CTRL_OP_CONNECT, 0u, A_UUID, RADIANT_BINDING_NONE, 0u));
+	expect(wait_result(1u), 0u, A_UUID, LIGHT_CTRL_OP_CONNECT, "ok");
+	b->deaf = true;
+	zassert_ok(request(LIGHT_CTRL_OP_JOIN, 1u, B_UUID, 0u, A_UUID));
+	expect(wait_result(2u), 1u, B_UUID, LIGHT_CTRL_OP_JOIN, "failed");
+	zassert_equal(a->n_sec, 1u);
+	zassert_equal(b->sec_index, 2u);
+
+	/* B may have joined unconfirmed: C grows the main light again and
+	 * takes the next index, never B's. */
+	zassert_ok(request(LIGHT_CTRL_OP_JOIN, 2u, C_UUID, 0u, A_UUID));
+	expect(wait_result(3u), 2u, C_UUID, LIGHT_CTRL_OP_JOIN, "ok");
+	zassert_equal(a->n_sec, 2u);
+	zassert_equal(a->main_connects, 3u);
+	zassert_equal(c->sec_index, 3u);
+	zassert_equal(c->index, 3u);
+
+	/* C's grow took the spare's place: B's retry grows once more, to the
+	 * next index (index 2 stays unused, one per failed light). */
+	b->deaf = false;
+	zassert_ok(request(LIGHT_CTRL_OP_JOIN, 1u, B_UUID, 0u, A_UUID));
+	expect(wait_result(4u), 1u, B_UUID, LIGHT_CTRL_OP_JOIN, "ok");
+	zassert_equal(a->n_sec, 3u);
+	zassert_equal(a->main_connects, 4u);
+	zassert_equal(b->index, 4u);
 }
 
 ZTEST(light_ctrl, test_next_join_after_a_filled_index_grows_again)
