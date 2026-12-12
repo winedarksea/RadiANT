@@ -9,6 +9,8 @@
 #include <string.h>
 
 #include <radiant/radiant_matter.h>
+#include <radiant/radiant_light_adapter.h>
+#include <radiant/radiant_profile_light.h>
 
 /* Fixed level, no Kconfig symbol - nothing in src/bridge carries its own
  * configuration. */
@@ -191,6 +193,8 @@ static const struct radiant_matter_type_map type_map[] = {
  * a user already has (section 8.3b argues the alternatives). It is outside the
  * table above so that radiant_matter_row() can decline it until an image opts
  * in; this file has no Kconfig by design, so the opt-in is a runtime switch.
+ * (The bike light row below is the one exception: an opt-in whose code must be
+ * absent from default images, CONFIG_RADIANT_MATTER_BIKE_LIGHT.)
  *
  * Home Assistant displays exactly the bpm figure (unit shown: m^3/h).
  * MeasuredValue holds bpm x 10 because the cluster's unit is 0.1 m^3/h and
@@ -220,6 +224,64 @@ static atomic_t hr_passenger;
 void radiant_matter_set_hr_passenger(bool on)
 {
 	(void)atomic_set(&hr_passenger, on ? 1 : 0);
+}
+
+bool radiant_matter_devtype_admitted(uint8_t ant_devtype)
+{
+	return ant_devtype != RADIANT_PROFILE_LIGHT_DEVICE_TYPE ||
+	       IS_ENABLED(CONFIG_RADIANT_MATTER_BIKE_LIGHT);
+}
+
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
+/*
+ * A BIKE LIGHT AS AN ON/OFF LIGHT (CONFIG_RADIANT_MATTER_BIKE_LIGHT, off by
+ * default). Keyed on the SOURCE, not the field type: a boolean is the commonest
+ * type on the bus (a radar's Available, a light's own Available and Connected),
+ * and only a light's ON field (mode != off, radiant_light_adapter.c) is the
+ * light being on. So the row is outside the table, and radiant_matter_row()
+ * never returns it; row_for() does, for a source the glue marked.
+ *
+ * ON CHANGE ONLY, like occupancy: the adapter posts ON on change and every
+ * ~16 s, and the attribute holds the last value written.
+ */
+static const struct radiant_matter_type_map bike_light_row = {
+	.field_type = RADIANT_FIELD_BOOLEAN_STATE,
+	.device_type = RADIANT_MATTER_DEVTYPE_ON_OFF_LIGHT,
+	.cluster = RADIANT_MATTER_CLUSTER_ON_OFF,
+	.attribute = RADIANT_MATTER_ATTR_ON_OFF,
+	.mul = 1, .div = 1, .offset = 0,
+	.deadband = RADIANT_MATTER_DEADBAND_ON_CHANGE,
+	.heartbeat_s = 60u,
+};
+
+/* Sources marked as bike lights. Bit per binding index, 32 covers
+ * RADIANT_BINDING_MAX (8). */
+static atomic_t light_sources;
+
+void radiant_matter_set_light_source(uint32_t source, bool light)
+{
+	if (source >= 32u) {
+		return;
+	}
+	if (light) {
+		(void)atomic_or(&light_sources, (atomic_val_t)BIT(source));
+	} else {
+		(void)atomic_and(&light_sources, ~(atomic_val_t)BIT(source));
+	}
+}
+#endif /* CONFIG_RADIANT_MATTER_BIKE_LIGHT */
+
+/* The row for this sample: radiant_matter_row() of its type, except on a
+ * bike light source, where only the ON field has one. */
+static const struct radiant_matter_type_map *row_for(const struct radiant_sample *s)
+{
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
+	if (s->source < 32u && atomic_test_bit(&light_sources, s->source)) {
+		return (s->field_type == RADIANT_FIELD_BOOLEAN_STATE &&
+			s->field_id == RADIANT_LIGHT_FIELD_ON) ? &bike_light_row : NULL;
+	}
+#endif
+	return radiant_matter_row(s->field_type);
 }
 
 const struct radiant_matter_type_map *radiant_matter_row(uint8_t field_type)
@@ -349,7 +411,7 @@ bool radiant_matter_convert(const struct radiant_sample *s, int64_t *out)
 	if (s == NULL) {
 		return false;
 	}
-	row = radiant_matter_row(s->field_type);
+	row = row_for(s);
 	if (row == NULL) {
 		return false;
 	}
@@ -896,7 +958,7 @@ static bool matter_want(const struct radiant_sample *s)
 	 * rows for a handful of them. Declining here keeps power, cadence
 	 * etc. out of publish() (section 8.1), and heart rate too unless
 	 * the section 8.3b passenger is switched on. */
-	return radiant_matter_row(s->field_type) != NULL;
+	return row_for(s) != NULL;
 }
 
 /* True for a row whose value is a measurement (temperature, humidity,
@@ -955,7 +1017,7 @@ static void matter_publish(const struct radiant_sample *s)
 		return;
 	}
 
-	row = radiant_matter_row(s->field_type);
+	row = row_for(s);
 	if (row == NULL) {
 		return;
 	}
