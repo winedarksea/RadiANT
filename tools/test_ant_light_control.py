@@ -2,6 +2,7 @@
 """tools/ant_light_control.py without a stick: the session against
 ap.LightMaster, frame for frame as the stick would deliver them."""
 
+import time
 import unittest
 
 import ant_light_control as lc
@@ -182,6 +183,61 @@ class TestNetwork(unittest.TestCase):
         self.net.begin(lc.parse_steps("mode:6@2")[0], self.t)
         self.assertTrue(self.net.poll().startswith("refused: "),
                         "light 2 through a light that is no main")
+
+
+class _FakeDev:
+    def write(self, ep, data):
+        pass
+
+
+class _FakeReader:
+    """next_frame() hands out `frames` one by one, then nothing (as the
+    stick's silence), without busy-spinning."""
+
+    def __init__(self, frames=()):
+        self.frames = list(frames)
+
+    def next_frame(self, until):
+        if self.frames:
+            return self.frames.pop(0)
+        time.sleep(0.01)
+        return None
+
+
+class TestRun(unittest.TestCase):
+    """run() against a stick that says little: it must end, and say failure
+    where a light is lost or never heard (review 2026-12-11)."""
+
+    LIGHTS = [(12345, 0x75)]
+
+    def lost_frame(self):
+        return (MESG_RESPONSE_EVENT_ID,
+                bytes([0, MESG_EVENT_ID, EVENT_RX_SEARCH_TIMEOUT]))
+
+    def test_a_wait_fails_when_the_channel_is_lost(self):
+        r = _FakeReader([self.lost_frame()])
+        ok = lc.run(_FakeDev(), r, [("wait", 2, None)], 0x52, self.LIGHTS)
+        self.assertFalse(ok)
+
+    def test_a_quiet_wait_is_ok(self):
+        r = _FakeReader()
+        self.assertTrue(lc.run(_FakeDev(), r, [("wait", 0, None)], 0x52,
+                               self.LIGHTS))
+
+    def test_the_first_page_1_wait_has_a_deadline(self):
+        t0 = time.monotonic()
+        ok = lc.run(_FakeDev(), _FakeReader(), [("mode", 6, None)], 0x52,
+                    self.LIGHTS, ready_timeout=0.3)
+        self.assertFalse(ok)
+        self.assertLess(time.monotonic() - t0, 5.0)
+
+    def test_a_loss_before_page_1_fails_at_once(self):
+        t0 = time.monotonic()
+        r = _FakeReader([self.lost_frame()])
+        ok = lc.run(_FakeDev(), r, [("connect", 0, None)], 0x52, self.LIGHTS,
+                    ready_timeout=5.0)
+        self.assertFalse(ok)
+        self.assertLess(time.monotonic() - t0, 2.0)
 
 
 if __name__ == "__main__":
