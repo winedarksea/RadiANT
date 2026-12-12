@@ -1,0 +1,38 @@
+/*
+ * Seeed XIAO nRF54LM20A - ANT serial on uart20, the line to the SAMD11's USB
+ * serial bridge (nRF TX P1.11, RX P1.10). There are no flow-control lines.
+ *
+ * The board definition makes uart20 the console; this build has no console
+ * (see the .conf), so the chosen console nodes are cleared and uart20 belongs
+ * to ANT alone.
+ */
+
+/ {
+	aliases {
+		ant-uart = &uart20;
+	};
+
+	chosen {
+		/delete-property/ zephyr,console;
+		/delete-property/ zephyr,shell-uart;
+		/delete-property/ zephyr,uart-mcumgr;
+		/delete-property/ zephyr,bt-mon-uart;
+		/delete-property/ zephyr,bt-c2h-uart;
+
+		/*
+		 * The TIMER radiant's nrf backend owns outright; see
+		 * nrf54lm20dk_nrf54lm20a_cpuapp.overlay for why it is named
+		 * here and for the MPSL caveat (TIMER20 measured free of MPSL
+		 * on the L15 only; TIMER22 is the fallback).
+		 */
+		radiant,radio-timer = &timer20;
+	};
+};
+
+&uart20 {
+	current-speed = <57600>;
+};
+
+&timer20 {
+	status = "okay";
+};

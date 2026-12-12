@@ -30,6 +30,13 @@ reads.
 
 ### Added
 
+- Seeed XIAO nRF54LM20A: the board, backported from upstream Zephyr
+  (`boards/seeed/xiao_nrf54lm20a/`), a UART dongle image at 57600 through the
+  board's debugger port (`radiant_dongle_xiao_nrf54lm20a.hex`, not a release
+  artifact), `scripts/flash_xiao.ps1`, and `run_ztest_hw.ps1 -Board` support.
+  The RGB activity LED gains a PWM backend for boards whose LED is three PWM
+  channels rather than a strip.
+
 - Matter, experimental and off by default: a bound ANT+ bike light as an
   On/Off Light endpoint (`CONFIG_RADIANT_MATTER_BIKE_LIGHT`,
   `apps/dongle_thread/matter_bike_light.conf`). OnOff follows the light's

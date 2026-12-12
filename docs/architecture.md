@@ -17,7 +17,7 @@ to the reference that owns the detail. This page owns none of it.
 |---|---|---|
 | `radiant/` | The clean-room ANT link layer as a Zephyr module: channel state machines, search, the radio scheduler, the event queue, transfers, payload security, profile codecs (`src/profiles/`), the sample bus and sinks (`src/bridge/`), BLE helpers (`src/ble/`), node identity (`src/node/`) and the radio backends | [`radiant/README.md`](../radiant/README.md) |
 | `apps/common/` | The dongle firmware shared by `apps/dongle`, `apps/dongle_thread` and `apps/dongle_ti`: the transports, the ANT serial bridge and the boot sequence | [`backends.md`](backends.md#transports) |
-| `apps/dongle/` | The USB dongle. All six released images are built from it ([§7](#7-shipping-configurations)) | [`../README.md`](../README.md) |
+| `apps/dongle/` | The USB dongle. Six of the released images are built from it ([§7](#7-shipping-configurations)) | [`../README.md`](../README.md) |
 | `apps/dongle_thread/` | The same dongle plus a second stack: Thread, BLE, the MQTT bridge or the Matter bridge | [`radiant-bridge.md`](radiant-bridge.md), [`matter-bringup.md`](matter-bringup.md) |
 | `apps/dongle_ti/` | The dongle on a TI CC26x2 LaunchXL, through radiant's `cc26xx` backend | [`backends.md`](backends.md#ti-coexistence) |
 | `apps/hrm_ble`, `apps/treadmill`, `apps/smart_trainer`, `apps/power_meter` | Sensor and equipment nodes: RadiANT transmits as a master with a profile on top, optionally beside BLE: HRS (`hrm_ble`), FTMS + RSC (`treadmill`), FTMS (`smart_trainer`), CPS (`power_meter`, `ble.conf`/`dual.conf`) | [`hrm-reference-design.md`](hrm-reference-design.md), [`treadmill-reference-design.md`](treadmill-reference-design.md), [`smart-trainer-reference-design.md`](smart-trainer-reference-design.md), [`battery-builds.md`](battery-builds.md) |
@@ -342,10 +342,14 @@ passcode, deliberately and visibly ([ADR 0027](decisions.md#adr-0027),
 
 ## 7. Shipping configurations
 
-A release attaches six images. Each is a `ship-*` job in
+A release attaches eight files from seven `ship-*` jobs in
 `.github/workflows/release.yml`, and the `publish` job refuses to run without
-an artifact from each of the six. All six build `apps/dongle` with
-`-DANT_RADIO=core` on the legacy USB stack (`TRANSPORT: USB_LEGACY`).
+every one of them. Six are USB dongle images, which build `apps/dongle` with
+`-DANT_RADIO=core` on the legacy USB stack (`TRANSPORT: USB_LEGACY`). The
+seventh job builds the Matter bridge (`apps/dongle_thread`) for the Seeed XIAO
+nRF54LM20A and ships two files: a merged hex with MCUboot, and the same image
+as a Matter `.ota`. That image is signed with the release key from the
+`RADIANT_MCUBOOT_SIGNING_KEY` secret, and the job fails without it.
 
 | Job | Board | Extra conf | Artifact |
 |---|---|---|---|
@@ -355,15 +359,18 @@ an artifact from each of the six. All six build `apps/dongle` with
 | `ship-promicro` | `promicro_nrf52840/nrf52840/uf2` | none | `radiant_dongle_promicro.uf2` |
 | `ship-promicro-synth` | `promicro_nrf52840/nrf52840/uf2` | `synth.conf` (no 32.768 kHz crystal) | `radiant_dongle_promicro_synth.uf2` |
 | `ship-promicro-security` | `promicro_nrf52840/nrf52840/uf2` | `security.conf` (`CONFIG_RADIANT_SEC`, host messages `0xF1`-`0xF4`) | `radiant_dongle_promicro_security.uf2` |
+| `ship-xiao-matter` | `xiao_nrf54lm20a/nrf54lm20a/cpuapp` (in `boards/seeed/`) | `thread.conf;matter.conf;matter_release.conf;rgb_pwm.conf`, sysbuild `matter_release_sysbuild.conf` | `radiant_matter_xiao_nrf54lm20a.hex`, `.ota` |
 
-Every row asserts its `.config`, including `CONFIG_RADIANT_CRC_REPAIR=y`,
-`CONFIG_RADIANT_PROFILE_SANITY=y` and `CONFIG_RADIANT_HOT_PATH_O2=y`.
+Every dongle row asserts its `.config`, including `CONFIG_RADIANT_CRC_REPAIR=y`,
+`CONFIG_RADIANT_PROFILE_SANITY=y` and `CONFIG_RADIANT_HOT_PATH_O2=y`. The
+Matter row asserts the L15 Matter gate's list and release check, plus MCUboot,
+the OTA requestor, factory data and the signing key sysbuild used.
 
 The other applications are build gates, not release assets. `build-new-apps`
 (`apps/dongle_thread` and `apps/dongle_ti`), `build-node`, `build-treadmill`,
 `build-smart-trainer`, `build-trainer` and `build-power-meter` build and assert
 their configurations on every release, and `publish` waits for all of them.
-The MQTT bridge is source-only, and the Matter image is built from the steps in
+The MQTT bridge is source-only. On the nRF54L15 DK the Matter image is built from the steps in
 [`apps/dongle_thread/README.md`](../apps/dongle_thread/README.md#matter-onboarding-on-the-nrf54l15-dk).
 [`backends.md` § Build targets](backends.md#build-targets) lists every board
 and build.

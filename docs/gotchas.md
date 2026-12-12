@@ -218,3 +218,32 @@ from the outside.
   nRF54L. The low-power timebase anchors the radio TIMER only on LF compare
   events for that reason ([backends.md](backends.md#low-power-timebase-and-the-power-proxy),
   [spike B1](evidence/spike-lp-clock-results.md)).
+- <a id="xiao-nrf54lm20a"></a>**The Seeed XIAO nRF54LM20A cannot be a USB dongle.** The nRF54LM20A's
+  own USB is not wired to the connector. The USB-C port belongs to a SAMD11
+  that runs a CMSIS-DAP debugger plus a CDC bridge (`2886:0068`, rev 0x0100).
+  So the board runs the UART transport only: `uart20` at 57600 through the
+  SAMD11's CDC port (build_all row `xiao`, not a release row). The gate for
+  replacing the SAMD11 firmware (2026-12-12 desk research) failed: there is no
+  USB-only update path. Every published recovery needs an SWD probe on the
+  `SWDIO2`/`SWCLK2` back pads (Seeed forum "How to unbrick a dead XIAO
+  nRF54L15/LM20A"; github darkfader/xiao-nrf54l15-samd11-fix), and Seeed
+  publishes no stock image. The candidate board for an nRF54LM20 Zwift stick is
+  Nordic's nRF54LM20 Dongle, which has native USB and is in NCS v3.4.0. Other
+  traps on this board:
+  - The SAMD11 CDC sends nothing until the host asserts **DTR**.
+    `run_ztest_hw.ps1 -Board xiao_nrf54lm20a/...` sets it by default.
+  - The toolchain has no OpenOCD, and pyOCD has no nRF54LM20A target.
+    `scripts/flash_xiao.py` writes RRAM through the AHB-AP (RRAMC `CONFIG`
+    0x101, `READY` at +0x400, not the event at +0x104). It must open with
+    pyOCD's `nrf54l` target: AP0's ROM table BASE reads "not present", and the
+    generic target finds no core.
+  - The factory demo is APPROTECT-locked (CTRL-AP readback impossible; the AHB-AP
+    `CSW` DeviceEn bit is the lock flag, not CTRL-AP offset 0x0C).
+    `flash_xiao.py recover` erases it.
+  - The RGB LED is three PWM channels on `pwm20` (P1.22 red, P1.24 green,
+    P1.23 blue, active low), not a strip. `led0` is the blue pin, so an RGB
+    build has to delete the `led0` alias or the heartbeat fights the PWM.
+  - A devicetree child with no `status` counts as enabled even when its parent
+    bus is disabled. The board's nPM1300 hangs off a disabled `gpio-i2c`, and
+    `mfd_npm13xx` still compiled and failed to link until each child got
+    `status = "disabled"`.

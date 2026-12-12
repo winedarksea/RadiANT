@@ -1,0 +1,75 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/*
+ * The Matter release arm's partition layout on the Seeed XIAO nRF54LM20A,
+ * applied to the application AND to MCUboot (sysbuild/mcuboot/boards/
+ * xiao_nrf54lm20a_nrf54lm20a_cpuapp.overlay includes this file), because
+ * the two must agree byte for byte on where the slots are.
+ *
+ * The same layout as the NCS v3.4.0 Matter samples use on the nRF54LM20 DK
+ * (nrf/dts/samples/matter/nrf54lm20_cpuapp_partitions.dtsi), with the
+ * secondary slot on this board's 8 MB PY25Q64HA SPI NOR instead of the DK's
+ * MX25R64:
+ *
+ *   RRAM 0x000000  MCUboot        52 KB
+ *        0x00d000  image-0      1932 KB  (the running application)
+ *        0x1f0000  factory data    4 KB  (test DAC/PAI, owner ruling)
+ *        0x1f1000  storage        48 KB  (settings: fabrics, bindings)
+ *   NOR  0x000000  image-1      1932 KB  (the OTA download slot)
+ */
+
+/delete-node/ &boot_partition;
+/delete-node/ &slot0_partition;
+/delete-node/ &slot1_partition;
+/delete-node/ &storage_partition;
+
+/ {
+	chosen {
+		nordic,pm-ext-flash = &py25q64;
+	};
+};
+
+&cpuapp_rram {
+	reg = <0x0 DT_SIZE_K(2036)>;
+
+	partitions {
+		boot_partition: partition@0 {
+			compatible = "zephyr,mapped-partition";
+			label = "mcuboot";
+			reg = <0x00000000 DT_SIZE_K(52)>;
+		};
+
+		slot0_partition: partition@d000 {
+			compatible = "zephyr,mapped-partition";
+			label = "image-0";
+			reg = <0x0000d000 DT_SIZE_K(1932)>;
+		};
+
+		factory_data_partition: partition@1f0000 {
+			compatible = "zephyr,mapped-partition";
+			label = "factory-data";
+			reg = <0x001f0000 DT_SIZE_K(4)>;
+		};
+
+		storage_partition: partition@1f1000 {
+			compatible = "zephyr,mapped-partition";
+			label = "storage";
+			reg = <0x001f1000 DT_SIZE_K(48)>;
+		};
+	};
+};
+
+&py25q64 {
+	status = "okay";
+
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		slot1_partition: partition@0 {
+			label = "image-1";
+			reg = <0x00000000 DT_SIZE_K(1932)>;
+		};
+	};
+};

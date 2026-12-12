@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The extra Python packages release.yml's signed Matter image needs on top of
+# matter-gate-requirements.txt (code generation) and
+# release-build-requirements.txt (west, intelhex, jsonschema, click, pyyaml).
+# Installed the same way and under the same rules as those two:
+#   pip install --force-reinstall --require-hashes --no-deps
+#     --only-binary :all: -r <this file>
+#
+# Target: CPython 3.12 on x86_64 glibc Linux (setup-python "3.12" on
+# ubuntu-24.04).
+#
+# Why these: the build runs four Python tools that a plain CHIP build does
+# not. MCUboot's imgtool signs the image (cryptography, cbor2).
+# generate_nrfconnect_chip_factory_data.py writes the factory data partition
+# (cryptography, and spake2p.py imports ecdsa for the verifier); its
+# partition step imports cbor2. ota_image_tool.py and
+# dfu_multi_image_tool.py use only the standard library and CHIP's own tree.
+# cffi and pycparser are cryptography's; six is ecdsa's. qrcode is optional
+# in the factory data script (it only prints the onboarding QR) and is left
+# out.
+#
+# Versions match the NCS v3.4.0 toolchain bundle dcbdc366a1, which every
+# local Matter release build has passed with.
+#
+# Generated 2026-12-12 from PyPI: `pip download --only-binary=:all:
+# --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64
+# --python-version 3.12 --implementation cp cryptography==46.0.7 cffi==2.0.0
+# pycparser==2.23 cbor2==5.9.0 ecdsa==0.19.2 six==1.17.0`, then sha256 of each
+# wheel, cross-checked against the digests PyPI's JSON API publishes (all six
+# matched).
+
+cbor2==5.9.0 \
+    --hash=sha256:4cd43d8fc374b31643b2830910f28177a606a7bc84975a62675dd3f2e320fc7b
+cffi==2.0.0 \
+    --hash=sha256:3e17ed538242334bf70832644a32a7aae3d83b57567f9fd60a26257e992b79ba
+cryptography==46.0.7 \
+    --hash=sha256:420b1e4109cc95f0e5700eed79908cef9268265c773d3a66f7af1eef53d409ef
+ecdsa==0.19.2 \
+    --hash=sha256:840f5dc5e375c68f36c1a7a5b9caad28f95daa65185c9253c0c08dd952bb7399
+pycparser==2.23 \
+    --hash=sha256:e5c6e8d3fbad53479cab09ac03729e0a9faf2bee3db8208a550daf5af81a5934
+six==1.17.0 \
+    --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274
