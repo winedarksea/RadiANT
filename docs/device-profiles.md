@@ -2174,7 +2174,9 @@ mode, intensity, light type, battery, connected and light index, plus an
 `CONFIG_ANT_DONGLE_BIKE_LIGHTS` (default n until the live gate passes, like
 the radar). Commanding a light is a second option,
 `CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL` (default n, see "The controller side"
-below).
+below). In a Matter image a light can also be an On/Off Light endpoint,
+`CONFIG_RADIANT_MATTER_BIKE_LIGHT` (experimental, default n,
+[radiant-bridge.md §8.3c](radiant-bridge.md)).
 
 **The light's own state.** A main light broadcasts its own page 1 under index 1
 **and relays each secondary's page 1** (index 2-63) on the same channel, while
