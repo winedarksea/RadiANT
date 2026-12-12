@@ -39,6 +39,7 @@
 
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
+#include "../full_table.h"
 
 #include <radiant/radiant_event.h>
 #include <radiant/radiant_frame.h>
@@ -696,6 +697,8 @@ ZTEST(radiant_event, test_thirty_two_channels_neither_overflow_nor_reorder)
 	uint8_t             payload[RADIANT_FRAME_PAYLOAD_STD];
 	uint8_t             ch;
 	uint32_t            i;
+
+	RADIANT_TEST_FULL_TABLE();
 
 	zassert_true(RADIANT_EVENT_CHANNEL_MAX >= 31u);
 

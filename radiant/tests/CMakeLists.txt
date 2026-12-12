@@ -46,10 +46,23 @@ endif()
 # test_bridge_parser.c and test_bridge_trace*.c include
 # apps/common/ant_serial_bridge.c (parser only),
 # whose quoted includes resolve beside it and through the ant/ forwarders below.
-if(NOT EXISTS "${RADIANT_TESTS_APPS_COMMON}/ant_serial_bridge.c")
+# The serial bridge is a dongle and asserts 32 channels, so a sized-down
+# scenario (radiant.unit.ch4, CONFIG_RADIANT_MAX_CHANNELS=4) leaves it out too.
+if(NOT EXISTS "${RADIANT_TESTS_APPS_COMMON}/ant_serial_bridge.c" OR
+   NOT CONFIG_RADIANT_MAX_CHANNELS EQUAL 32)
   list(REMOVE_ITEM suite_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/test_bridge_parser.c")
   list(REMOVE_ITEM suite_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/test_bridge_trace.c"
                                 "${CMAKE_CURRENT_SOURCE_DIR}/src/test_bridge_trace_sec.c")
+endif()
+# Suites whose fixtures address fixed channels above a sensor's count: the ED
+# suite tracks eight and measures on channel 20, and the scheduler suite loads
+# eight to thirty-two slots and indexes its logs by channel number. An index
+# past a 4-slot array is memory corruption, not a skip, so they are left out
+# rather than run. They run in every 32-channel scenario; the sized-down one
+# proves the arrays shrink and every count-agnostic suite still passes.
+if(NOT CONFIG_RADIANT_MAX_CHANNELS EQUAL 32)
+  list(REMOVE_ITEM suite_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/test_ed.c"
+                                "${CMAKE_CURRENT_SOURCE_DIR}/src/test_sched.c")
 endif()
 # The nRF54L15 DK hardware image (board conf boards/nrf54l15dk_nrf54l15_cpuapp.conf,
 # scripts/run_ztest_hw.ps1) leaves out the two provenance seam suites: the FE-C

@@ -37,6 +37,7 @@
 #include <radiant/radiant_event.h>
 #include <radiant/radiant_frame.h>
 #include "../fake_radio.h"
+#include "../full_table.h"
 
 /* Pinned by literal (review 2026-10-31, E1-6): every test below derives its
  * expectation from the same macro it checks, so without these an edit moves
@@ -458,6 +459,8 @@ ZTEST(radiant_channel, test_thirty_two_channels_are_independent)
 	radiant_time_t t0;
 	uint8_t i;
 
+	RADIANT_TEST_FULL_TABLE();
+
 	up();
 	t0 = radiant_radio_now();
 
@@ -668,6 +671,8 @@ ZTEST(radiant_channel, test_out_of_range_channel_is_invalid_message)
 ZTEST(radiant_channel, test_bad_parameter_values_and_bad_network)
 {
 	uint8_t i;
+
+	RADIANT_TEST_FULL_TABLE();
 
 	/* The network number has its own code, and it is checked AFTER the
 	 * state - an already-assigned channel is WRONG_STATE whatever network
@@ -900,6 +905,8 @@ ZTEST(radiant_channel, test_earliest_slot_picks_the_soonest_open_channel)
 	radiant_time_t t0;
 	uint8_t which = 0xFFu;
 
+	RADIANT_TEST_FULL_TABLE();
+
 	up();
 	t0 = radiant_radio_now();
 
@@ -938,6 +945,8 @@ ZTEST(radiant_channel, test_earliest_slot_picks_the_soonest_open_channel)
 ZTEST(radiant_channel, test_search_timeout_expiry_closes_the_channel)
 {
 	radiant_time_t t0;
+
+	RADIANT_TEST_FULL_TABLE();
 
 	up();
 	t0 = radiant_radio_now();
@@ -1138,6 +1147,8 @@ ZTEST(radiant_channel, test_late_terminal_event_after_reopen_is_stale)
 	radiant_time_t t0;
 	uint32_t op_old;
 	uint32_t op_new;
+
+	RADIANT_TEST_FULL_TABLE();
 
 	up();
 	t0 = radiant_radio_now();
@@ -1675,6 +1686,8 @@ ZTEST(radiant_channel, test_guard_is_the_ceiling_for_channels_with_no_estimator)
 {
 	radiant_time_t t0;
 
+	RADIANT_TEST_FULL_TABLE();
+
 	up();
 	t0 = radiant_radio_now();
 
@@ -1731,6 +1744,8 @@ ZTEST(radiant_channel, test_stack_reset_closes_and_unassigns_everything)
 	radiant_time_t t0;
 	uint8_t i;
 	uint8_t status = 0xFFu;
+
+	RADIANT_TEST_FULL_TABLE();
 
 	up();
 	t0 = radiant_radio_now();
@@ -1890,6 +1905,8 @@ ZTEST(radiant_channel, test_status_byte_carries_type_network_and_state)
 	radiant_time_t t0;
 	uint8_t status = 0u;
 	uint8_t i;
+
+	RADIANT_TEST_FULL_TABLE();
 
 	up();
 	t0 = radiant_radio_now();
@@ -2229,6 +2246,8 @@ ZTEST(radiant_channel, test_prox_search_is_one_shot)
 	uint8_t t = 0xEEu;
 	uint8_t c = 0u;
 	int8_t dbm = 1;
+
+	RADIANT_TEST_FULL_TABLE();
 
 	up();
 	t0 = radiant_radio_now();

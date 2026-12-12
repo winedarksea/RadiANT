@@ -44,7 +44,9 @@ file(GLOB suite_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c")
 # burst-buffer ledger, which test_api.c runs from the real core's transfer
 # events. Guarded like the parent's bridge suites, so this application still
 # configures when radiant/ is built away from the rest of the repository.
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../apps/common/ant_serial_bridge.c")
+# The bridge asserts 32 channels, so radiant.api.ch4 builds without it.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../../../apps/common/ant_serial_bridge.c" AND
+   CONFIG_RADIANT_MAX_CHANNELS EQUAL 32)
   target_compile_definitions(app PRIVATE RADIANT_TESTS_HAVE_BRIDGE=1)
 else()
   list(REMOVE_ITEM suite_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/bridge_burst_bufs.c")
