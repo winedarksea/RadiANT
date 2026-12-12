@@ -1723,7 +1723,8 @@ The `light/` pair exists only with `CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL`
 `disconnect` for a bound `0x23` light, and for a network: `join <uuid>` (this
 light joins the network of the main light with that binding uuid, 16
 lower-case hex digits), and `mode <1-63> all` and `off all` on the main
-light's topic (every light). `light/result` answers each with
+light's topic (every light). `light/result` answers each, on the topic of the uuid the command was
+sent to (even if that index is another light's by then), with
 `<command> ok`, `failed` (never confirmed by the light's page 1), `lost` (the
 light went away), `busy` (the queue of 4 was full, or 4 connected lights
 already hold every controller), `no_light` (that uuid is not a bound light on

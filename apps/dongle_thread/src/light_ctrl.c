@@ -46,9 +46,11 @@ static K_SEM_DEFINE(wake, 0, 1);
 /* No MQTT in this image (a Matter one, CONFIG_RADIANT_MATTER_BIKE_LIGHT): a
  * result is the log line finish() writes, and a command's effect shows as the
  * light's own state on its OnOff attribute. */
-void light_ctrl_publish_result(uint32_t source, uint8_t op, const char *result)
+void light_ctrl_publish_result(uint32_t source, uint64_t uuid, uint8_t op,
+			       const char *result)
 {
 	ARG_UNUSED(source);
+	ARG_UNUSED(uuid);
 	ARG_UNUSED(op);
 	ARG_UNUSED(result);
 }
@@ -71,7 +73,17 @@ struct light_slot {
 	uint32_t src;
 	uint8_t  ch;
 	uint16_t devnum;  /* the light the controller was set up for */
+	uint64_t uuid;    /* ...and its binding's uuid */
 	uint8_t  main;    /* secondary we connected: its main light's slot */
+	/* Main light: the secondary index a join grew it for whose light never
+	 * connected (failed, lost, refused), 0 none, and that light's binding
+	 * uuid. That light's next join fills it rather than grow again: a
+	 * network only grows (5.2.6.1), so a failed join cannot be rolled back,
+	 * and each retry would cost an index. Another light's join grows as
+	 * before: the first light may have joined unconfirmed, and two lights
+	 * on one index is worse than one index unused. */
+	uint8_t  spare;
+	uint64_t spare_uuid;
 };
 
 static struct light_slot slots[LIGHT_CTRL_SLOTS];
@@ -80,7 +92,7 @@ static struct k_spinlock slot_lock;
 int light_ctrl_request(const struct light_ctrl_req *r)
 {
 	if (k_msgq_put(&req_q, r, K_NO_WAIT) != 0) {
-		light_ctrl_publish_result(r->source, r->op, "busy");
+		light_ctrl_publish_result(r->source, r->uuid, r->op, "busy");
 		return -ENOBUFS;
 	}
 	k_sem_give(&wake);
@@ -152,7 +164,9 @@ static const char *result_name(enum radiant_light_ctrl_result r)
 static void finish(const char *result)
 {
 	LOG_INF("light %u: %s %s", cur.source, light_ctrl_op_name(cur.op), result);
-	light_ctrl_publish_result(cur.source, cur.op, result);
+	/* Under the uuid it was queued for: the index may name another light
+	 * by now. */
+	light_ctrl_publish_result(cur.source, cur.uuid, cur.op, result);
 	cur_active = false;
 	cur_issued = false;
 	cur_slot = NO_SLOT;
@@ -176,10 +190,14 @@ static void on_done(void *ctx, enum radiant_light_ctrl_cmd cmd,
 		cur_join_stage = 1u;
 		cur_issued = false;
 		cur_slot = NO_SLOT;
+		slots[cur_main].spare = (uint8_t)(slots[cur_main].ctl.n_secondaries + 1u);
+		slots[cur_main].spare_uuid = slots[cur_light].uuid;
 		return;
 	}
 	if (cur.op == LIGHT_CTRL_OP_JOIN && r == RADIANT_LIGHT_CTRL_OK) {
 		slots[cur_light].main = cur_main;
+		slots[cur_main].spare = 0u;
+		slots[cur_main].spare_uuid = 0u;
 	}
 	finish(result_name(r));
 }
@@ -227,6 +245,8 @@ static void drop_slot(uint8_t i)
 	/* Ends the command it carries "lost" (on_done). */
 	radiant_light_ctrl_lost(&s->ctl);
 	s->main = NO_SLOT;
+	s->spare = 0u;
+	s->spare_uuid = 0u;
 	for (size_t k = 0u; k < ARRAY_SIZE(slots); k++) {
 		if (slots[k].main == i) {
 			slots[k].main = NO_SLOT;
@@ -284,7 +304,10 @@ static uint8_t slot_for(uint32_t source, uint8_t ch, uint32_t now)
 		(void)radiant_light_ctrl_set_light(&slots[i].ctl, b->devnum, b->trans_type);
 		slots[i].src = source;
 		slots[i].devnum = b->devnum;
+		slots[i].uuid = b->uuid;
 		slots[i].main = NO_SLOT;
+		slots[i].spare = 0u;
+		slots[i].spare_uuid = 0u;
 		slots[i].ch = NO_CHANNEL;
 	}
 	if (slots[i].ch != ch) {
@@ -325,9 +348,17 @@ static bool take(uint32_t now)
 		return true;
 	}
 	if (r.op == LIGHT_CTRL_OP_JOIN) {
-		/* slot_of(NONE) would find a free slot. */
+		const struct radiant_binding *mb = radiant_binding_get(r.main_source);
+
+		/* slot_of(NONE) would find a free slot. The main light is
+		 * checked as the light is: still the binding it named. */
 		cur_main = (r.main_source == RADIANT_BINDING_NONE || r.main_source == r.source) ?
 				   NO_SLOT : slot_of(r.main_source);
+		if (cur_main != NO_SLOT && r.main_uuid != 0u &&
+		    (mb == NULL || mb->uuid != r.main_uuid ||
+		     slots[cur_main].uuid != r.main_uuid)) {
+			cur_main = NO_SLOT;
+		}
 		if (cur_main == NO_SLOT ||
 		    slots[cur_main].ctl.role != RADIANT_LIGHT_CTRL_ROLE_MAIN) {
 			/* A network this dongle formed: "connect" the main
@@ -374,8 +405,7 @@ static int issue_join(void)
 	struct light_slot *l = &slots[cur_light];
 	struct light_slot *m = &slots[cur_main];
 
-	if (m->ctl.role != RADIANT_LIGHT_CTRL_ROLE_MAIN ||
-	    m->ctl.n_secondaries >= RADIANT_PROFILE_LIGHT_INDEX_MAX - 1u) {
+	if (m->ctl.role != RADIANT_LIGHT_CTRL_ROLE_MAIN) {
 		return -EINVAL;
 	}
 	if (cur_join_stage == 0u) {
@@ -387,12 +417,23 @@ static int issue_join(void)
 		if (l->ctl.role != 0u) {
 			return -EINVAL;
 		}
+		if (m->spare != 0u && m->spare == m->ctl.n_secondaries + 1u &&
+		    m->spare_uuid == l->uuid) {
+			/* This light's earlier join grew it and never
+			 * connected: its index is still its own. Fill it. */
+			cur_join_stage = 1u;
+			goto secondary;
+		}
+		if (m->ctl.n_secondaries >= RADIANT_PROFILE_LIGHT_INDEX_MAX - 1u) {
+			return -EINVAL;
+		}
 		/* 5.2.6.1: the main light first, with one more secondary. */
 		cur_slot = cur_main;
 		return radiant_light_ctrl_connect_main(
 			&m->ctl, RADIANT_PROFILE_LIGHT_CONNECT_STATE_KEEP,
 			(uint8_t)(m->ctl.n_secondaries + 1u));
 	}
+secondary:
 	/* Then the light, on its own channel: the new highest index (n
 	 * secondaries are 2 .. n + 1) and the main light's channel ID. */
 	return radiant_light_ctrl_connect_secondary(
@@ -471,6 +512,10 @@ static void poll_slot(struct light_slot *s, uint32_t now)
 	if (s->ctl.role != RADIANT_LIGHT_CTRL_ROLE_SECONDARY) {
 		s->main = NO_SLOT;
 	}
+	if (s->ctl.role != RADIANT_LIGHT_CTRL_ROLE_MAIN) {
+		s->spare = 0u;
+		s->spare_uuid = 0u;
+	}
 	res = atomic_set(&s->tx_res, 0);
 	if (res != 0) {
 		radiant_light_ctrl_tx_result(&s->ctl, res == 1, now);
@@ -501,7 +546,7 @@ static void poll(uint32_t now)
 		}
 		b = radiant_binding_get(slots[i].src);
 		if (channel_of(slots[i].src) != slots[i].ch || b == NULL ||
-		    b->devnum != slots[i].devnum) {
+		    b->devnum != slots[i].devnum || b->uuid != slots[i].uuid) {
 			/* Released, evicted, re-pinned elsewhere or re-bound to
 			 * another light. */
 			drop_slot(i);

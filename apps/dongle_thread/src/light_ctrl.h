@@ -54,8 +54,11 @@ void light_ctrl_on_event(const struct radiant_ant_msg *msg);
 /* The self thread's wait between polls, `ms` in all. */
 void light_ctrl_idle(uint32_t ms);
 
-/* Where a result goes: mqtt_sink.c (the option depends on the sink). */
-void light_ctrl_publish_result(uint32_t source, uint8_t op, const char *result);
+/* Where a result goes: mqtt_sink.c (the option depends on the sink). `uuid`
+ * is the request's (struct light_ctrl_req), the light it was queued for, since
+ * the binding at `source` may name another light by then; 0 when unchecked. */
+void light_ctrl_publish_result(uint32_t source, uint64_t uuid, uint8_t op,
+			       const char *result);
 
 #ifdef __cplusplus
 }
