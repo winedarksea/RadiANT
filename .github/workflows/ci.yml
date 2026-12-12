@@ -526,6 +526,16 @@ jobs:
             grep -qx 'CONFIG_RADIANT_BACKEND_NRF=y' \
               "build/${sample}/zephyr/.config" build/zephyr/.config 2>/dev/null
           done
+          # The speed/cadence sample's ANT+ preset (the dual and BLE ones need
+          # sysbuild and the SoftDevice Controller; scripts/build_all.ps1 and
+          # release.yml build those). One channel, and the real radio.
+          ZEPHYR_TOOLCHAIN_VARIANT=host west build --no-sysbuild \
+            /tmp/radiant-isolated/samples/csc_sensor -b native_sim \
+            -d build -p always -- -DEXTRA_CONF_FILE=ant.conf
+          west build --no-sysbuild /tmp/radiant-isolated/samples/csc_sensor \
+            -b nrf52840dk/nrf52840 -d build -p always -- -DEXTRA_CONF_FILE=ant.conf
+          grep -qx 'CONFIG_RADIANT_BACKEND_NRF=y' build/zephyr/.config
+          grep -qx 'CONFIG_RADIANT_MAX_CHANNELS=1' build/zephyr/.config
 
   # Everything else in this workflow builds against the Nordic Connect SDK, so
   # none of it can notice radiant/ depending on that SDK. This job has no NCS in
@@ -580,6 +590,13 @@ jobs:
               -b nrf52840dk/nrf52840 -d build -p always
             grep -qx 'CONFIG_RADIANT_BACKEND_NRF=y' build/zephyr/.config
           done
+          # The speed/cadence sample's ANT+ preset: nothing in it may need NCS.
+          ZEPHYR_TOOLCHAIN_VARIANT=host west build app/radiant/samples/csc_sensor \
+            -b native_sim -d build -p always -- -DEXTRA_CONF_FILE=ant.conf
+          west build app/radiant/samples/csc_sensor -b nrf52840dk/nrf52840 \
+            -d build -p always -- -DEXTRA_CONF_FILE=ant.conf
+          grep -qx 'CONFIG_RADIANT_BACKEND_NRF=y' build/zephyr/.config
+          grep -qx 'CONFIG_RADIANT_MAX_CHANNELS=1' build/zephyr/.config
           # The transmitter's battery fragment, here on stock Zephyr so a
           # symbol only NCS defines (NCS_BOOT_BANNER, say) cannot creep into
           # it. The read-back proves the fragment reached the image.

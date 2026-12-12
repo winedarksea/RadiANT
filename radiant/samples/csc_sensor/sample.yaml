@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+
+sample:
+  name: RadiANT speed/cadence sensor (ANT+, BLE or both)
+common:
+  tags:
+    - radiant
+  build_only: true
+tests:
+  # ANT+ only. native_sim builds the null radio (no REQUIRE_LIVE there).
+  sample.radiant.csc_sensor.ant:
+    extra_args:
+      - EXTRA_CONF_FILE=ant.conf
+    platform_allow:
+      - native_sim
+      - nrf52840dk/nrf52840
+      - nrf54l15dk/nrf54l15/cpuapp
+    integration_platforms:
+      - native_sim
+      - nrf54l15dk/nrf54l15/cpuapp
+  # BLE only: the Cycling Speed and Cadence Service.
+  sample.radiant.csc_sensor.ble:
+    sysbuild: true
+    extra_args:
+      - csc_sensor_EXTRA_CONF_FILE=ble.conf
+    platform_allow:
+      - nrf52840dk/nrf52840
+      - nrf54l15dk/nrf54l15/cpuapp
+    integration_platforms:
+      - nrf54l15dk/nrf54l15/cpuapp
+  # Both radios through the MPSL gate (Nordic Connect SDK only).
+  sample.radiant.csc_sensor.dual:
+    sysbuild: true
+    extra_args:
+      - csc_sensor_EXTRA_CONF_FILE=dual.conf
+    platform_allow:
+      - nrf52840dk/nrf52840
+      - nrf54l15dk/nrf54l15/cpuapp
+    integration_platforms:
+      - nrf54l15dk/nrf54l15/cpuapp
