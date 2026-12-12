@@ -1381,6 +1381,34 @@ class TestShiftingPages(unittest.TestCase):
         with self.assertRaises(ValueError):
             ap.encode_shf_functions([1])
 
+    def test_encoders_take_any_iterable_and_always_make_eight_bytes(self):
+        # A one-shot iterator was read twice (the padding count saw it empty)
+        # and made a nine-byte page (review 2026-12-11).
+        raw = ap.encode_shf_events(9, iter([(3, 15)]))
+        self.assertEqual(raw, bytes([0x02, 0x09, 0x3F, 0, 0, 0, 0, 0]))
+        self.assertEqual(ap.encode_shf_events(9, (e for e in [(3, 15)])), raw)
+        self.assertEqual(ap.encode_shf_events(0, [(1, 1)] * 5)[2:7],
+                         bytes([0x11] * 5))
+        self.assertEqual(len(ap.encode_shf_events(0, [])), 8)
+        raw = ap.encode_shf_functions(iter([ap.SHF_FS_SINGLE, ap.SHF_FS_MASK]))
+        self.assertEqual(raw, bytes([0x03, 0xE2, 0, 0, 0, 0, 0, 0]))
+        self.assertEqual(len(ap.encode_shf_functions([])), 8)
+        lead = ap.ShiftingLeader(_shf_components())
+        lead.set_functions(f for f in [ap.SHF_FS_SINGLE])
+        self.assertEqual(lead.flags[:2], [ap.SHF_FS_SINGLE, 0])
+
+    def test_encoders_refuse_what_does_not_fit(self):
+        # Page 3 holds eight function sets and page 2 five events; a ninth
+        # flag or a sixth event was dropped without a word.
+        with self.assertRaises(ValueError):
+            ap.encode_shf_functions([ap.SHF_FS_SINGLE] * 9)
+        with self.assertRaises(ValueError):
+            ap.encode_shf_functions(iter([0] * 9))
+        with self.assertRaises(ValueError):
+            ap.encode_shf_events(0, [(1, 1)] * 6)
+        with self.assertRaises(ValueError):
+            ap.encode_shf_events(0, iter([(1, 1)] * 6))
+
     def test_trim(self):
         raw = ap.encode_shf_trim(5, 30, 10, 15, 10)
         self.assertEqual(raw, bytes([0x04, 0x05, 0x1E, 0x0A, 0x0F, 0x0A, 0, 0]))
