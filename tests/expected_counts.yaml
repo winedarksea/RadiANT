@@ -136,7 +136,9 @@
 # 2026-12-11: 62, bike_light.clock (apps/bike_light/tests/clock: the pattern
 # clock's lock to received shared frames), through `-T app/apps/bike_light/tests`.
 # 2026-12-11: 63, radiant.unit.matter_bike_light (the unit suites with CONFIG_RADIANT_MATTER_BIKE_LIGHT=y).
-min_scenarios: 63
+# 2026-12-11 (bluefin rvlc2): 64, dongle_thread.light_ctrl (src/light_ctrl.c against fake
+# lights), through `-T app/apps/dongle_thread/tests`.
+min_scenarios: 64
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -530,7 +532,9 @@ min_scenarios: 63
 # 2026-12-11 (bluefin mt1/mt2): +1618 (2 Matter bike light cases x 12 radiant.unit scenarios, and the new
 # radiant.unit.matter_bike_light scenario at its floor, 1594).
 # 2026-12-11 (bluefin mt5): +1, the lost-light case in radiant.unit.matter_bike_light.
-min_testcases: 24702
+# 2026-12-11 (bluefin rvlc2): +6 (dongle_thread.light_ctrl, new).
+# 2026-12-11 (bluefin rvlc3): +1 (dongle_thread.light_ctrl: another light never takes a failed light's index).
+min_testcases: 24709
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1082,6 +1086,12 @@ min_cases.dongle_thread.mqtt_backoff: 11
 # dongle_thread.light_ctrl_cmd (2026-12-11): the bike light command text -
 # four commands, mode bounds, topics for this bridge only, op names.
 min_cases.dongle_thread.light_ctrl_cmd: 4
+# dongle_thread.light_ctrl (2026-12-11, bluefin rvlc2): src/light_ctrl.c against
+# fake lights - a queued command and a join's main light checked against the
+# uuid they were queued for, results under that uuid (rebound index, queue
+# full), a failed join's grown index filled by the retry, the next join after.
+# 7 (bluefin rvlc3): another light's join grows past a failed light's index.
+min_cases.dongle_thread.light_ctrl: 7
 # bike_light.clock (2026-12-11): when the bike light fixture's pattern clock
 # ticks - first event, timer period, a frame re-locking without a second
 # tick, a frame after a gap, wrap, a transmission counting the periods since
