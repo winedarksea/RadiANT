@@ -91,13 +91,31 @@ On `nrf52840dk/nrf52840` the same presets measure 77 372 / 16 839 (ANT+ only),
 builds the three presets and fails if one grows past its budget. A size change
 should either shrink back or raise the budget on purpose.
 
+## Current (estimates, not measurements)
+
+There is no current meter on this bench. With
+`../hr_transmitter/power_diag_quiet.conf` added, `scripts/jlink_peek.ps1` reads
+the stack's on-time counters over SWD, and `tools/ant_power_est.py` multiplies
+them by the datasheet currents. On the nRF54L15 DK at 25 km/h (2026-12-12):
+
+| Preset | Estimate | Of which radio | What dominates |
+|---|---:|---:|---|
+| `ant.conf` | ~800 µA | ~12 µA | HFXO held (~240 µA) and constant-latency mode held (~550 µA) |
+| `dual.conf` | ~260 µA + BLE | ~11 µA | HFXO held (~240 µA); MPSL leaves constant latency off |
+
+The dual figure leaves out the SoftDevice Controller's BLE advertising and
+connection events, which the counters do not see. The sample keeps the HFXO
+running between transmits, so neither number is what a battery sensor should
+draw. `radiant/samples/hr_transmitter`'s `lowpower.conf` shows how to release
+the HFXO between transmits; this sample has no such option yet.
+
 ## What you still have to do
 
 The sample shows the firmware side. Certification, qualification, regulatory
 testing and your own identity values are yours: see
 [section 7 of the compatibility matrix](../../../docs/compatibility-matrix.md#7-what-remains-the-manufacturers-job).
 The rows a speed/cadence product runs are in its
-[section 4.4](../../../docs/compatibility-matrix.md#44-speedcadence-radiantsamplescsc_sensor).
+[section 4.4](../../../docs/compatibility-matrix.md#44-speedcadence-radiantsamplescsc_sensor-dual-preset).
 
 Set Cumulative Value (BLE) changes the BLE lifetime wheel count only. The ANT+
 revolution count keeps counting from where it was, so an ANT+ receiver never
