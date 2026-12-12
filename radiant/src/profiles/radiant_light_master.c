@@ -194,8 +194,9 @@ static void to_unconnected(struct radiant_light_master *m, bool tell_secondaries
 
 	if (m->role == RADIANT_LIGHT_MAIN && m->n_secondaries > 0u && tell_secondaries) {
 		/* 7.16.1 / 5.5: the main tells every secondary first; the
-		 * shared channel closes after the last disconnect. */
-		m->disc_left = RADIANT_LIGHT_DISCONNECT_REPEATS;
+		 * shared channel closes after the last disconnect went out
+		 * (the call after it: radiant_light_master_next_shared()). */
+		m->disc_left = RADIANT_LIGHT_DISCONNECT_REPEATS + 1u;
 	} else if (had_shared) {
 		set_action(m, RADIANT_LIGHT_ACT_CLOSE_SHARED, 0u, 0u);
 	}
@@ -765,11 +766,15 @@ int radiant_light_master_next_shared(struct radiant_light_master *m, uint8_t *bo
 		return 0;
 	}
 	if (m->disc_left > 0u) {
+		if (--m->disc_left == 0u) {
+			/* This call is the last Disconnect's EVENT_TX: it has
+			 * gone out. Closing with it still in the buffer would
+			 * have dropped it (7.16.1 wants all four). */
+			set_action(m, RADIANT_LIGHT_ACT_CLOSE_SHARED, 0u, 0u);
+			return -EAGAIN;
+		}
 		(void)radiant_profile_light_encode_disconnect(0u, m->controller_id, body);
 		(void)radiant_profile_light_to_shared(body);
-		if (--m->disc_left == 0u) {
-			set_action(m, RADIANT_LIGHT_ACT_CLOSE_SHARED, 0u, 0u);
-		}
 		return 0;
 	}
 	if (m->role != RADIANT_LIGHT_MAIN || m->n_secondaries == 0u) {
