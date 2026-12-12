@@ -73,9 +73,9 @@ thread stack, the BLE host's buffers and the controller's memory pool.
 
 | Preset | Flash (B) | RAM (B) |
 |---|---:|---:|
-| `ble.conf`, BLE only | 146 964 | 30 660 |
+| `ble.conf`, BLE only | 146 964 | 30 680 |
 | `ant.conf`, ANT+ only | 85 472 | 16 460 |
-| `dual.conf`, ANT+ and BLE | 204 756 | 47 064 |
+| `dual.conf`, ANT+ and BLE | 204 756 | 47 084 |
 | Cost of adding ANT+ to a BLE sensor (dual minus BLE only) | +57 792 | +16 404 |
 | `ant.conf` at `CONFIG_RADIANT_MAX_CHANNELS=32` | 88 372 | 35 604 |
 
