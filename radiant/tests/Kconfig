@@ -58,4 +58,12 @@ config RADIANT_BRIDGE_RULES_OUT_IN_USE
 	bool "test image: derive In Use"
 	default y
 
+# The Matter bike light (radiant.unit.matter_bike_light), repeated from
+# radiant/Kconfig for the same reason as the rules outputs above: there it
+# depends on RADIANT_BRIDGE_MATTER_MAP, which this image leaves off because it
+# compiles radiant_matter.c directly. Same name, same default.
+config RADIANT_MATTER_BIKE_LIGHT
+	bool "test image: a bike light as a Matter On/Off Light"
+	default n
+
 source "Kconfig.zephyr"

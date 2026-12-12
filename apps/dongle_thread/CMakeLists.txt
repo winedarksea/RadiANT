@@ -330,6 +330,10 @@ if(CONFIG_CHIP)
     # MatterPostAttributeChangeCallback(), which nothing else in the image does.
     target_sources_ifdef(CONFIG_ANT_DONGLE_MATTER_DISCOVERY_SWITCH app PRIVATE
       "${CMAKE_CURRENT_SOURCE_DIR}/src/matter/ant/discovery_switch.cpp")
+    # A bike light as an On/Off Light: experimental, default n, and absent
+    # from every default image (radiant/Kconfig RADIANT_MATTER_BIKE_LIGHT).
+    target_sources_ifdef(CONFIG_RADIANT_MATTER_BIKE_LIGHT app PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/src/matter/bridged_device_types/onoff_light.cpp")
   endif()
 
   # Compiles src/matter/default_zap/zap-generated/ into the matter-data-model

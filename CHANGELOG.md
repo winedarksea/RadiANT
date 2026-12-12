@@ -13,6 +13,10 @@ reads.
 
 ### Changed
 
+- Bike light commands (MQTT `light/set`) carry the binding's uuid: one
+  queued before the index is rebound to another device is answered
+  `no_light` instead of reaching the new device.
+
 - Compat: a failed Tier I/II attestation page counts as a forgery only once
   the sender has claimed compat on that channel (a matching beacon, or a
   verified page). Before that it is counted as foreign. A Garmin HRM-Pro
@@ -25,6 +29,12 @@ reads.
   profile, the gait, or its own rate. The ANT+ wire is unchanged.
 
 ### Added
+
+- Matter, experimental and off by default: a bound ANT+ bike light as an
+  On/Off Light endpoint (`CONFIG_RADIANT_MATTER_BIKE_LIGHT`,
+  `apps/dongle_thread/matter_bike_light.conf`). OnOff follows the light's
+  own state; On/Off/Toggle go to the light through the light controller.
+  Without the option a light's binding is refused by the Matter plane.
 
 - `radiant/samples/csc_sensor`: a speed and cadence sensor on ANT+ (0x79),
   BLE CSCS or both, built from the module alone, with its flash and RAM in

@@ -145,6 +145,7 @@ struct radiant_matter_type_map {
 #define RADIANT_MATTER_DEVTYPE_HUMIDITY_SENSOR    0x0307u
 #define RADIANT_MATTER_DEVTYPE_PRESSURE_SENSOR    0x0305u
 #define RADIANT_MATTER_DEVTYPE_FLOW_SENSOR        0x0306u /* section 8.3b passenger only */
+#define RADIANT_MATTER_DEVTYPE_ON_OFF_LIGHT       0x0100u /* CONFIG_RADIANT_MATTER_BIKE_LIGHT only */
 
 #define RADIANT_MATTER_CLUSTER_TEMP_MEASUREMENT     0x0402u
 #define RADIANT_MATTER_CLUSTER_PRESSURE_MEASUREMENT 0x0403u
@@ -152,10 +153,12 @@ struct radiant_matter_type_map {
 #define RADIANT_MATTER_CLUSTER_REL_HUMIDITY         0x0405u
 #define RADIANT_MATTER_CLUSTER_OCCUPANCY_SENSING    0x0406u
 #define RADIANT_MATTER_CLUSTER_POWER_SOURCE         0x002Fu
+#define RADIANT_MATTER_CLUSTER_ON_OFF               0x0006u
 
 #define RADIANT_MATTER_ATTR_MEASURED_VALUE          0x0000u
 #define RADIANT_MATTER_ATTR_OCCUPANCY               0x0000u
 #define RADIANT_MATTER_ATTR_BAT_PERCENT_REMAINING   0x000Cu
+#define RADIANT_MATTER_ATTR_ON_OFF                  0x0000u
 
 /* Occupancy Sensing. `OccupancySensorType` is an enum and
  * `OccupancySensorTypeBitmap` a bitmap over the same four kinds, so the two
@@ -211,6 +214,28 @@ const struct radiant_matter_type_map *radiant_matter_row(uint8_t field_type);
  * the endpoint table is not a change of the image's configuration.
  */
 void radiant_matter_set_hr_passenger(bool on);
+
+/*
+ * THE ONE GUARD ON ANT DEVICE TYPES. False for a bike light (0x23) unless
+ * CONFIG_RADIANT_MATTER_BIKE_LIGHT is on; true for every other type. The
+ * application's glue asks it when a source is bound and forgets a refused
+ * source (radiant_matter_forget_source()), so none of its samples reaches the
+ * Matter plane. Pure.
+ */
+bool radiant_matter_devtype_admitted(uint8_t ant_devtype);
+
+/*
+ * CONFIG_RADIANT_MATTER_BIKE_LIGHT only (not defined otherwise): `source` is,
+ * or is no longer, an ANT+ bike light. A light source's ON field
+ * (RADIANT_LIGHT_FIELD_ON) gets an On/Off Light endpoint; its other fields,
+ * and every field type the table above would otherwise map, get none. Set on
+ * every bind of the index, before its samples flow. Safe from any thread.
+ * Binding state, so NOT cleared by radiant_matter_reset(). Lost (Available 0,
+ * or a STALE ON): OnOff is written 0.
+ */
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
+void radiant_matter_set_light_source(uint32_t source, bool light);
+#endif
 
 /*
  * CONFIRM BEFORE CREATING. A measured (source, field_id, field_type) gets an
