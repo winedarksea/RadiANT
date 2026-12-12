@@ -34,6 +34,9 @@ LOG_MODULE_REGISTER(light_ctrl, LOG_LEVEL_INF);
 #define FAST_POLL_MS 125u
 /* A Connect waits for the light's first page 1 (7.17.6) this long. */
 #define PAGE1_WAIT_MS 5000u
+/* A command waits this long for a controller still busy with one a
+ * dropped request left behind (4 tries, 2 s apart). */
+#define BUSY_WAIT_MS 10000u
 #define CONTROLLER_ID 0x52u /* 7.17.3: no serial; fixed */
 
 K_MSGQ_DEFINE(req_q, sizeof(struct light_ctrl_req), 4, 8);
@@ -56,7 +59,6 @@ struct light_slot {
 	uint32_t src;
 	uint8_t  ch;
 	uint16_t devnum;  /* the light the controller was set up for */
-	uint8_t  n_sec;   /* main: the secondaries we connected (5.2.6.1) */
 	uint8_t  main;    /* secondary we connected: its main light's slot */
 };
 
@@ -157,8 +159,8 @@ static void on_done(void *ctx, enum radiant_light_ctrl_cmd cmd,
 	}
 	if (cur.op == LIGHT_CTRL_OP_JOIN && cur_join_stage == 0u &&
 	    r == RADIANT_LIGHT_CTRL_OK) {
-		/* The main light now polls one more: connect the light. */
-		slots[cur_main].n_sec++;
+		/* The main light now polls one more (its controller keeps
+		 * the count): connect the light. */
 		cur_join_stage = 1u;
 		cur_issued = false;
 		cur_slot = NO_SLOT;
@@ -212,7 +214,6 @@ static void drop_slot(uint8_t i)
 	set_tap(s, RADIANT_BINDING_NONE, NO_CHANNEL);
 	/* Ends the command it carries "lost" (on_done). */
 	radiant_light_ctrl_lost(&s->ctl);
-	s->n_sec = 0u;
 	s->main = NO_SLOT;
 	for (size_t k = 0u; k < ARRAY_SIZE(slots); k++) {
 		if (slots[k].main == i) {
@@ -271,7 +272,6 @@ static uint8_t slot_for(uint32_t source, uint8_t ch, uint32_t now)
 		(void)radiant_light_ctrl_set_light(&slots[i].ctl, b->devnum, b->trans_type);
 		slots[i].src = source;
 		slots[i].devnum = b->devnum;
-		slots[i].n_sec = 0u;
 		slots[i].main = NO_SLOT;
 		slots[i].ch = NO_CHANNEL;
 	}
@@ -304,7 +304,9 @@ static bool take(uint32_t now)
 		return true;
 	}
 	if (r.op == LIGHT_CTRL_OP_JOIN) {
-		cur_main = r.main_source == r.source ? NO_SLOT : slot_of(r.main_source);
+		/* slot_of(NONE) would find a free slot. */
+		cur_main = (r.main_source == RADIANT_BINDING_NONE || r.main_source == r.source) ?
+				   NO_SLOT : slot_of(r.main_source);
 		if (cur_main == NO_SLOT ||
 		    slots[cur_main].ctl.role != RADIANT_LIGHT_CTRL_ROLE_MAIN) {
 			/* A network this dongle formed: "connect" the main
@@ -352,21 +354,29 @@ static int issue_join(void)
 	struct light_slot *m = &slots[cur_main];
 
 	if (m->ctl.role != RADIANT_LIGHT_CTRL_ROLE_MAIN ||
-	    m->n_sec >= RADIANT_PROFILE_LIGHT_INDEX_MAX - 1u) {
+	    m->ctl.n_secondaries >= RADIANT_PROFILE_LIGHT_INDEX_MAX - 1u) {
 		return -EINVAL;
 	}
 	if (cur_join_stage == 0u) {
+		/* Everything stage 1 needs, before the main light grows: the
+		 * light's page 1 (its type, 7.17.6) and no role of ours. */
+		if (!l->ctl.state_valid) {
+			return -EAGAIN;
+		}
+		if (l->ctl.role != 0u) {
+			return -EINVAL;
+		}
 		/* 5.2.6.1: the main light first, with one more secondary. */
 		cur_slot = cur_main;
 		return radiant_light_ctrl_connect_main(
 			&m->ctl, RADIANT_PROFILE_LIGHT_CONNECT_STATE_KEEP,
-			(uint8_t)(m->n_sec + 1u));
+			(uint8_t)(m->ctl.n_secondaries + 1u));
 	}
-	/* Then the light, on its own channel: the new highest index and the
-	 * main light's channel ID. */
+	/* Then the light, on its own channel: the new highest index (n
+	 * secondaries are 2 .. n + 1) and the main light's channel ID. */
 	return radiant_light_ctrl_connect_secondary(
 		&l->ctl, RADIANT_PROFILE_LIGHT_CONNECT_STATE_KEEP,
-		(uint8_t)(m->n_sec + 1u), m->devnum, m->ctl.trans_type);
+		(uint8_t)(m->ctl.n_secondaries + 1u), m->devnum, m->ctl.trans_type);
 }
 
 static void issue(uint32_t now)
@@ -385,7 +395,7 @@ static void issue(uint32_t now)
 		 * light with secondaries for fewer, which it refuses. */
 		rc = radiant_light_ctrl_connect_main(&l->ctl,
 						     RADIANT_PROFILE_LIGHT_CONNECT_STATE_KEEP,
-						     l->n_sec);
+						     l->ctl.n_secondaries);
 		break;
 	case LIGHT_CTRL_OP_MODE:
 		s.beam = RADIANT_PROFILE_LIGHT_BEAM_LOW;
@@ -413,6 +423,9 @@ static void issue(uint32_t now)
 		cur_issued = true;
 	} else if (rc == -EAGAIN && (uint32_t)(now - cur_since) < PAGE1_WAIT_MS) {
 		/* No page 1 yet: again next poll. */
+	} else if (rc == -EBUSY && (uint32_t)(now - cur_since) < BUSY_WAIT_MS) {
+		/* A command a dropped request left on this controller: it
+		 * ends within its tries. */
 	} else {
 		finish(rc == -EAGAIN ? "lost" : "refused");
 	}
@@ -433,9 +446,6 @@ static void poll_slot(struct light_slot *s, uint32_t now)
 	k_spin_unlock(&slot_lock, key);
 	if (fresh) {
 		radiant_light_ctrl_rx(&s->ctl, page, now);
-	}
-	if (s->ctl.role != RADIANT_LIGHT_CTRL_ROLE_MAIN) {
-		s->n_sec = 0u; /* our network left, or never was */
 	}
 	if (s->ctl.role != RADIANT_LIGHT_CTRL_ROLE_SECONDARY) {
 		s->main = NO_SLOT;
@@ -499,7 +509,8 @@ static bool busy(void)
 	}
 	for (size_t i = 0u; i < ARRAY_SIZE(slots); i++) {
 		if (slots[i].src != RADIANT_BINDING_NONE &&
-		    slots[i].ctl.tx != RADIANT_LIGHT_CTRL_TX_NONE) {
+		    (slots[i].ctl.tx != RADIANT_LIGHT_CTRL_TX_NONE ||
+		     radiant_light_ctrl_busy(&slots[i].ctl))) {
 			return true;
 		}
 	}

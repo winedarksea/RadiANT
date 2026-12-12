@@ -6564,6 +6564,9 @@ class LightController:
         self.role = 0                      # LGT_CTRL_ROLE_*, once connected
         self.own_index = 0                 # index this light's own page 1 carries
         self.target = 0                    # light index that must echo the command
+        self.n_secondaries = 0             # main: count of its last confirmed Connect
+        self.max_secondaries = 0           # page 2: how many it can poll, 0 unknown
+        self.seen_main = False             # index 1 heard here since its last index 0
         self.next_seq = 0
         self.cmd = None
         self.body = b""
@@ -6611,8 +6614,13 @@ class LightController:
         """Index 1 with the number of secondaries it polls, 0-62 (0 is sent
         as 0xFF); a higher number later grows the network (5.2.6.1)."""
         if (not 0 <= state <= 3 or not 0 <= n_secondaries <= 62
-                or self.role == LGT_CTRL_ROLE_SECONDARY):
-            raise ValueError("connect state 0-3, secondaries 0-62, not a secondary")
+                or self.role == LGT_CTRL_ROLE_SECONDARY
+                or (self.role == LGT_CTRL_ROLE_MAIN and n_secondaries < self.n_secondaries)
+                or (self.max_secondaries and n_secondaries > self.max_secondaries)):
+            # A network only grows (5.2.6.1), and a light refuses more than
+            # it can poll, both without changing page 1, which shows our ID.
+            raise ValueError("connect state 0-3, secondaries 0-62 within page 2's "
+                             "count and not fewer than now, not a secondary")
         self._connect_to(state, LGT_INDEX_MAIN, n_secondaries or 0xFF,
                          self.device_number, self.trans_type)
 
@@ -6632,18 +6640,18 @@ class LightController:
     def settings(self, light_index: int = 0, **kw) -> None:
         if (not 0 <= light_index <= LGT_INDEX_MAX
                 or (light_index > LGT_INDEX_MAIN and self.role != LGT_CTRL_ROLE_MAIN
-                    and light_index != self.own_index)):
+                    and light_index != self.own_index)
+                or (light_index == LGT_INDEX_MAIN and self.role == LGT_CTRL_ROLE_SECONDARY)):
             # Another light's index needs the main light to forward it.
             raise ValueError("light index 0, own, or a secondary's on a main")
         if self.cmd is not None:
             raise RuntimeError("busy")
-        if self.next_seq == LGT_SEQ_UNINIT:
-            self.next_seq = 0
-        if self.state is not None and self.next_seq == self.state["seq"]:
-            self.next_seq = (self.next_seq + 1) % LGT_SEQ_UNINIT
-        body = encode_lgt_settings(light_index, self.controller_id, self.next_seq, **kw)
-        self.seq = self.next_seq
-        self.next_seq = (self.next_seq + 1) % LGT_SEQ_UNINIT
+        seq = 0 if self.next_seq == LGT_SEQ_UNINIT else self.next_seq
+        if self.state is not None and seq == self.state["seq"]:
+            seq = (seq + 1) % LGT_SEQ_UNINIT
+        body = encode_lgt_settings(light_index, self.controller_id, seq, **kw)
+        self.seq = seq
+        self.next_seq = (seq + 1) % LGT_SEQ_UNINIT
         self.target = light_index if light_index >= 2 and light_index != self.own_index else 0
         self._start(LGT_CTRL_SETTINGS, body)
 
@@ -6673,28 +6681,37 @@ class LightController:
     def _own_page(self, index: int) -> bool:
         if index <= LGT_INDEX_MAIN:
             return self.role != LGT_CTRL_ROLE_SECONDARY or index == 0
-        return index == self.own_index or (
-            self.cmd == LGT_CTRL_CONNECT and index == self.target
-            and self.role != LGT_CTRL_ROLE_MAIN and self.target >= 2)
+        if self.role == 0:
+            return not self.seen_main
+        return index == self.own_index
 
     def _unconnected(self) -> None:
-        self.connected, self.role, self.own_index = False, 0, 0
+        self.connected, self.role, self.own_index, self.n_secondaries = False, 0, 0, 0
 
     def rx(self, body: bytes, now_ms: int) -> None:
-        if len(body) != 8 or body[0] != PAGE_LGT_STATE:
+        if len(body) != 8:
             return
-        try:
-            st = decode_lgt_state(body)
-        except ValueError:
+        if body[0] == PAGE_LGT_CAPS:         # never relayed (7.3.3): its own
+            self.max_secondaries = decode_lgt_caps(body)["n_secondaries"]
             return
+        if body[0] != PAGE_LGT_STATE:
+            return
+        st = decode_lgt_state(body)
         own = self._own_page(st["light_index"])
         if own:
             self.state = st
+            if st["light_index"] == LGT_INDEX_MAIN:
+                self.seen_main = True
+            elif st["light_index"] == 0:
+                self.seen_main = False
         if self.cmd is not None and self.sends and self._confirms(st, own):
             if self.cmd == LGT_CTRL_CONNECT:
                 self.connected, self.own_index = True, self.target
-                self.role = (LGT_CTRL_ROLE_MAIN if self.target == LGT_INDEX_MAIN
-                             else LGT_CTRL_ROLE_SECONDARY)
+                if self.target == LGT_INDEX_MAIN:
+                    self.role = LGT_CTRL_ROLE_MAIN
+                    self.n_secondaries = 0 if self.body[2] == 0xFF else self.body[2]
+                else:
+                    self.role = LGT_CTRL_ROLE_SECONDARY
             elif self.cmd == LGT_CTRL_DISCONNECT:
                 self._unconnected()
             self._finish(LGT_CTRL_OK)
@@ -6736,7 +6753,7 @@ class LightController:
 
     def lost(self) -> None:
         self._unconnected()
-        self.state, self.tx = None, None
+        self.state, self.tx, self.seen_main, self.max_secondaries = None, None, False, 0
         if self.cmd is not None:
             self._finish(LGT_CTRL_LOST)
 

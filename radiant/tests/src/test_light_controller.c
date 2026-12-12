@@ -342,27 +342,52 @@ ZTEST(radiant_light_ctrl, test_sequence_numbers)
 	zassert_equal(ctl.seq, 0u, "255 is invalid");
 }
 
-/* A relayed secondary's page 1 (index 2) is not this light's. */
-ZTEST(radiant_light_ctrl, test_relayed_page1_is_ignored)
+static void page1(uint8_t index, uint8_t seq, uint8_t *b)
 {
-	struct radiant_profile_light_settings s = mode_cmd(6u);
 	struct radiant_profile_light_state st;
-	uint8_t b[8];
 
-	init_ctl(0u);
-	zassert_equal(radiant_light_ctrl_settings(&ctl, &s), 0);
-	zassert_equal(radiant_light_ctrl_next(&ctl, 0u, b), 1);
 	memset(&st, 0, sizeof(st));
-	st.light_index = 2u;
+	st.light_index = index;
 	st.light_type = RADIANT_PROFILE_LIGHT_TYPE_TAILLIGHT;
 	st.battery = RADIANT_PROFILE_LIGHT_BATTERY_GOOD;
-	st.seq = ctl.seq;
+	st.seq = seq;
 	st.intensity = 0xFFu;
 	st.beam_focus = 0xFFu;
 	zassert_equal(radiant_profile_light_encode_state(&st, b), 0);
+}
+
+/* On a main light's channel (index 1 heard), a relayed secondary's page 1
+ * (index 2) is not this light's. On a light that never showed index 1, it
+ * is: a secondary of another controller's network, which a Connect as
+ * secondary needs page 1 of (7.17.6). */
+ZTEST(radiant_light_ctrl, test_relayed_page1_is_ignored)
+{
+	struct radiant_profile_light_settings s = mode_cmd(6u);
+	uint8_t b[8];
+
+	init_ctl(0u);
+	page1(1u, 9u, b);
+	radiant_light_ctrl_rx(&ctl, b, 0u);
+	zassert_true(ctl.seen_main);
+	zassert_equal(radiant_light_ctrl_settings(&ctl, &s), 0);
+	zassert_equal(radiant_light_ctrl_next(&ctl, 0u, b), 1);
+	page1(2u, ctl.seq, b);
 	radiant_light_ctrl_rx(&ctl, b, 1u);
 	zassert_true(radiant_light_ctrl_busy(&ctl));
-	zassert_false(ctl.state_valid);
+	zassert_equal(ctl.state.light_index, 1u);
+
+	init_ctl(0u);
+	page1(2u, 9u, b);
+	radiant_light_ctrl_rx(&ctl, b, 0u);
+	zassert_true(ctl.state_valid, "its own page 1 under index 2");
+	zassert_equal(ctl.state.light_index, 2u);
+	page1(0u, 9u, b);
+	radiant_light_ctrl_rx(&ctl, b, 0u);
+	page1(1u, 9u, b);
+	radiant_light_ctrl_rx(&ctl, b, 0u);
+	page1(2u, 9u, b);
+	radiant_light_ctrl_rx(&ctl, b, 0u);
+	zassert_equal(ctl.state.light_index, 1u, "a main now: index 2 is relayed");
 }
 
 /* The light is lost with a command in flight: LOST, and the late event of
@@ -688,6 +713,45 @@ ZTEST(radiant_light_ctrl, test_net_plan)
 	l[0].changed_ms = now;
 	zassert_equal(radiant_light_net_plan(l, 3u, now, &p), 0);
 	zassert_equal(p.kind, RADIANT_LIGHT_PLAN_JOIN);
+}
+
+/* Review fixes: a network only grows and only as far as page 2 says
+ * (the light refuses either without changing page 1, which already shows
+ * our ID); a secondary cannot address index 1; a refused Settings does not
+ * use up a sequence number. */
+ZTEST(radiant_light_ctrl, test_counts_and_refusals)
+{
+	struct radiant_profile_light_settings s;
+	uint32_t now = 1000u;
+	uint8_t seq;
+
+	init_net(now);
+	net_period(&now);
+	zassert_equal(radiant_light_ctrl_connect_main(&ctl, 0u, 9u), 0,
+		      "page 2 not heard yet: the light decides");
+	zassert_true(net_until_done(&now, 80) > 0, "4 tries, 2 s apart");
+	zassert_equal(last_result, RADIANT_LIGHT_CTRL_FAILED, "it refused (8 max)");
+	for (int i = 0; i < 8 && ctl.max_secondaries == 0u; i++) {
+		net_period(&now);
+	}
+	zassert_equal(ctl.max_secondaries, RADIANT_LIGHT_MAX_SECONDARIES);
+	zassert_equal(radiant_light_ctrl_connect_main(&ctl, 0u, 9u), -EINVAL);
+	form_net(&now);
+	zassert_equal(ctl.n_secondaries, 1u);
+	zassert_equal(radiant_light_ctrl_connect_main(&ctl, 0u, 0u), -EINVAL,
+		      "0xFF would ask for fewer");
+	zassert_equal(radiant_light_ctrl_connect(&ctl, 0u), -EINVAL);
+	zassert_equal(radiant_light_ctrl_connect_main(&ctl, 0u, 1u), 0, "the same count");
+	zassert_true(net_until_done(&now, 16) > 0 && last_result == RADIANT_LIGHT_CTRL_OK);
+
+	s = mode_cmd(6u);
+	s.light_index = 1u;
+	zassert_equal(radiant_light_ctrl_settings(&ctl2, &s), -EINVAL);
+	seq = ctl2.next_seq;
+	s.light_index = 2u;
+	s.mode = 16u; /* not a mode that encodes */
+	zassert_equal(radiant_light_ctrl_settings(&ctl2, &s), -EINVAL);
+	zassert_equal(ctl2.next_seq, seq, "a refused command used no number");
 }
 
 ZTEST_SUITE(radiant_light_ctrl, NULL, NULL, NULL, NULL, NULL);
