@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+
+menu "RadiANT bike light"
+
+config BIKE_LIGHT_DEVICE_NUMBER
+	int "ANT+ device number of the light's 0x23 channel"
+	range 1 65535
+	default 23001
+	help
+	  Give each board of a network gate its own (e.g. 23001, 23002, 23003).
+
+config BIKE_LIGHT_TRANS_TYPE
+	hex "Transmission type of the 0x23 channel"
+	range 0x01 0xff
+	default 0x05
+	help
+	  The shared channel uses the upper nibble with low nibble 6
+	  (Table 7-37).
+
+config BIKE_LIGHT_TYPE
+	int "Light type (Table 7-6: 0 headlight, 2 taillight, ...)"
+	range 0 4
+	default 2
+
+config BIKE_LIGHT_MANUFACTURER_ID
+	int "Manufacturer ID on pages 80/16"
+	range 0 65535
+	default 255
+	help
+	  255 is the development ID. The blink-sync gate runs boards with
+	  different IDs, to show the phase marker works across makers.
+
+config BIKE_LIGHT_INITIAL_MODE
+	int "Mode at power-up (0 off)"
+	range 0 63
+	default 0
+
+endmenu
+
+source "Kconfig.zephyr"

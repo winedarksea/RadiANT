@@ -2357,11 +2357,13 @@ give high and leave the pattern to the app.
 `radiant/include/radiant/radiant_light_controller.h`,
 `radiant/src/profiles/radiant_light_controller.c`,
 `apps/dongle_thread/src/light_ctrl.c`, `tools/ant_light_control.py`,
+`apps/bike_light` (the light on a board, the bench fixture),
 `radiant/src/bridge/radiant_light_adapter.c`, `tools/ant_pages.py` `LGT_*`,
 `LightMaster` and `encode_lgt_page()`, and `tools/ant_sim.py --profile
 bike-light` (the broadcast channel only). Tests:
 `radiant/tests/src/test_profile_light.c`, `test_light_master.c`,
 `test_light_controller.c`, `apps/dongle_thread/tests/light_ctrl_cmd`,
+`apps/bike_light/tests/clock`,
 `test_light_adapter.c`, and `TestLightPages` / `TestVariaGolden` /
 `TestLightMaster` / `TestLightController` in `tools/test_ant_pages.py`, where every frame of the light
 vector decodes and re-encodes byte for byte. The C and Python light masters
@@ -2953,7 +2955,7 @@ is the change that matters more than the depth column did.
 | `0x1F` | Muscle Oxygen | Not implemented |  |
 | `0x22` | Shifting | Implemented (codecs, leader, sim), §3.20; no bridge by owner decision | primary spec (Shifting Rev 2, May 2024, API level 1) |
 | `0x23` | Bike Lights | Implemented (codecs, adapter), §3.21; dongle row behind `CONFIG_ANT_DONGLE_BIKE_LIGHTS`, default n | primary spec (D00001621 Rev 2.0, deprecated) + on-air verified (three Garmin units, Edge) |
-| `0x24` | Bike Lights, shared channel (main light to secondary lights) | Codecs only (shared layout), §3.21; no shared channel yet | primary spec (D00001621 Rev 2.0, deprecated): a shared master/slave channel opened between lights, not by a display |
+| `0x24` | Bike Lights, shared channel (main light to secondary lights) | Codecs (shared layout), the light side's shared master and slave (`radiant_light_master`, `apps/bike_light`), §3.21 | primary spec (D00001621 Rev 2.0, deprecated): a shared master/slave channel opened between lights, not by a display |
 | `0x28` | Bike Radar | Implemented (codecs, master, adapter), §3.18 | primary spec + on-air verified (three Garmin units) |
 | `0x30` | Tire Pressure Monitor | Not implemented | open-source only |
 | `0x73` | Dropper Seatpost | Not implemented | primary spec (D00001638 Rev 1.0, deprecated) |
