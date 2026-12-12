@@ -253,6 +253,7 @@ are in [Build targets](docs/backends.md#build-targets).
 | New USB stack, on a Feather | `adafruit_feather_nrf52840/nrf52840/uf2` | `next.conf` |
 | nRF54L15 DK — UART transport, no USB in silicon | `nrf54l15dk/nrf54l15/cpuapp` | — |
 | nRF54LM20A DK | `nrf54lm20dk/nrf54lm20a/cpuapp` | — |
+| Seeed XIAO nRF54LM20A — UART at 57600 through the on-board debugger's serial port | `xiao_nrf54lm20a/nrf54lm20a/cpuapp`, plus `-DBOARD_ROOT=<repo>` | `rgb.conf`, overlay `rgb_xiao_nrf54lm20a.overlay` |
 | No radio, USB half only | any | `stub.conf` |
 | Flash-backed logging with no debugger | any | `diag.conf` |
 | Encryption writes compiled in | any | `encryption.conf` |
@@ -330,9 +331,11 @@ The release lane attaches six artifacts to a `v*` release:
 | `radiant_dongle_promicro_synth.uf2` | Pro Micro nRF52840, clock synthesized for boards without one |
 | `radiant_dongle_promicro_security.uf2` | Pro Micro nRF52840 with a crystal, plus RadiANT payload security (`security.conf`) |
 
-Three more are built to keep them compiling but are not uploaded:
+Four more are built to keep them compiling but are not uploaded:
 `radiant_dongle_feather_usbd.uf2` (new USB stack), `radiant_dongle_nrf54l15dk.hex`
-(UART, because the part has no USB) and `radiant_dongle_nrf54lm20dk.hex`. Before
+(UART, because the part has no USB), `radiant_dongle_nrf54lm20dk.hex` and
+`radiant_dongle_xiao_nrf54lm20a.hex` (UART: the XIAO's USB port belongs to its
+debugger, see [gotchas](docs/gotchas.md#xiao-nrf54lm20a)). Before
 packaging, each entry asserts that `CONFIG_FLASH_LOAD_OFFSET` agrees with
 Partition Manager's `app` address and that the expected transport was compiled.
 A mismatched address builds without complaint and produces an image that

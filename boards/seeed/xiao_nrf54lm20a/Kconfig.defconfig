@@ -1,0 +1,16 @@
+# Copyright (c) 2025 Seeed Technology Co., Ltd.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Changed for RadiANT from upstream Zephyr; see README.md.
+#
+# Upstream enables SENSOR and REGULATOR here so the nPM1300 charger raises
+# the VBUS current limit before the Sense variant's LDO1 starts. This
+# backport keeps the PMIC node disabled (the 3V3 rail comes up from the
+# PMIC's strap resistors with no firmware), so neither default is needed.
+
+if BOARD_XIAO_NRF54LM20A_NRF54LM20A_CPUAPP
+
+config HW_STACK_PROTECTION
+	default ARCH_HAS_STACK_PROTECTION
+
+endif # BOARD_XIAO_NRF54LM20A_NRF54LM20A_CPUAPP

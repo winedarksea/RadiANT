@@ -170,6 +170,11 @@ $targets = @(
     @{ dir='feather_next';   board='adafruit_feather_nrf52840/nrf52840/uf2'; artifact='radiant_dongle_feather_usbd.uf2';      pkg='uf2'; offset=0x26000; transport='USB_NEXT';   conf='next.conf';   release=$false }
     @{ dir='l15';            board='nrf54l15dk/nrf54l15/cpuapp';             artifact='radiant_dongle_nrf54l15dk.hex';        pkg='hex'; offset=0x0;     transport='UART';       conf=$null;         release=$false }
     @{ dir='lm20';           board='nrf54lm20dk/nrf54lm20a/cpuapp';          artifact='radiant_dongle_nrf54lm20dk.hex';       pkg='hex'; offset=0x0;     transport='USB_NEXT';   conf=$null;         release=$false }
+    # Seeed XIAO nRF54LM20A: the nRF's USB is not wired, so ANT leaves over
+    # uart20 through the on-board SAMD11's USB serial bridge, at 57600. The
+    # board definition is this repository's (board_root). The RGB LED is three
+    # discrete LEDs on pwm20, so rgb.conf selects PWM, never LED_STRIP.
+    @{ dir='xiao';           board='xiao_nrf54lm20a/nrf54lm20a/cpuapp';      artifact='radiant_dongle_xiao_nrf54lm20a.hex';   pkg='hex'; offset=0x0;     transport='UART';       conf='rgb.conf';    release=$false; overlay='rgb_xiao_nrf54lm20a.overlay'; board_root=$true; baud=57600; assert_config=@('CONFIG_ANT_DONGLE_RGB_LED=y', 'CONFIG_PWM=y', '# CONFIG_LED_STRIP is not set', '# CONFIG_CONSOLE is not set') }
 )
 
 # Default-off fragments, gated on core only: CONFIG_RADIANT_SEC depends on
@@ -646,6 +651,8 @@ try {
         # and an overlay are read by different tools/stages, and a row that
         # silently dropped its overlay would still build - the wrong image.
         if ($t.overlay) { $extra += "-DEXTRA_DTC_OVERLAY_FILE=$($t.overlay)" }
+        # Boards defined in this repository (boards/<vendor>/<board>).
+        if ($t.board_root) { $extra += "-DBOARD_ROOT=$($repo -replace '\\', '/')" }
 
         # Do not redirect stderr: PowerShell 5.1 wraps a native command's
         # stderr in ErrorRecords and reports failure even on exit code 0.
@@ -711,8 +718,8 @@ try {
             }
         }
 
-        # 5. The ANT UART's baud, only asserted for TI (the one board not at
-        # 115200). CONFIG_ANT_DONGLE_UART_BAUD's 57600 comes from a `default
+        # 5. The ANT UART's baud, asserted for the rows not at 115200 (TI and
+        # the XIAO nRF54LM20A). CONFIG_ANT_DONGLE_UART_BAUD's 57600 comes from a `default
         # ... if SOC_SERIES_CC13X2_CC26X2` - exactly the kind of symbol this
         # project has had renamed out from under it before. If it is renamed,
         # the default silently reverts to 115200 and only this check notices.

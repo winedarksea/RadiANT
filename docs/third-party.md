@@ -31,6 +31,7 @@ Where the two disagree, the ADR wins.
 | NCS Matter bridge core (`apps/dongle_thread/src/matter/core/`) | `LicenseRef-Nordic-5-Clause` | Yes — vendored verbatim | Yes, freely |
 | NCS Matter bridge ZAP output (`.../matter/default_zap/zap-generated/`) | Apache-2.0 (long form, no SPDX line) | Yes — vendored verbatim | Yes, freely |
 | NCS Matter bridge ZAP source (`bridge.zap`, `bridge.matter`) | Unmarked upstream — see note below | Yes — vendored verbatim | Yes, freely |
+| Zephyr's `xiao_nrf54lm20a` board (`boards/seeed/xiao_nrf54lm20a/`) | Apache-2.0 | Yes, backported, some files changed | Yes, freely |
 | rtl_433 | GPL-3.0-or-later | No | Facts only, never expression |
 | ANT Message Protocol Rev 5.1 (D00000652) | Free download, Garmin copyright | No — pointers only | Yes, freely |
 | ANT+ device profile documents | Not freely redistributable, Garmin copyright | No | Only for `radiant/src/profiles/`, `tools/ant_pages.py`, profile docs |
@@ -97,6 +98,24 @@ must not be. See [`decisions.md#adr-0002`](decisions.md#adr-0002).
 by this repository. Same licence as this project, so there is no compatibility
 question and no notice obligation beyond the one Apache-2.0 already imposes.
 Read freely — it is the platform this firmware is written against.
+
+## Zephyr's XIAO nRF54LM20A board, backported (`boards/seeed/xiao_nrf54lm20a/`)
+
+**Licence.** Apache-2.0, the same as this project.
+
+**Source.** Zephyr `main` at commit
+`1bb704fee7298612c990eba0f4599d076066a8ea`, path
+`boards/seeed/xiao_nrf54lm20a/`, plus the shared
+`openocd_nrf54l.cfg` it sources. NCS v3.4.0's Zephyr predates the board.
+
+**Posture.** *Backported, partly changed.* The connector, pinctrl,
+`pre_dt_board.cmake` and both OpenOCD files are copied unchanged, except that
+`support/openocd.cfg` sources its helper from beside itself. The board
+metadata, Kconfig, `board.cmake`, defconfig, `.dts` and common `.dtsi` were
+changed for NCS v3.4.0 and for the ANT images. Apache-2.0 4(b) asks for a
+notice in changed files: each one says so in its header, and the board's
+`README.md` lists what changed. Delete the directory once the NCS release in
+use ships the board upstream.
 
 ## nRF Connect SDK (`sdk-nrf`, `nrfxlib`, HALs)
 

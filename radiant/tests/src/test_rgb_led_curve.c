@@ -205,3 +205,79 @@ ZTEST(rgb_led_curve, test_gap_matches_the_documented_shape)
 	/* And the floor is a floor: no rate beyond it goes lower. */
 	zassert_equal(ant_activity_gap_ms(UINT32_MAX, GAP_DEFAULT), 150u);
 }
+
+/*
+ * The colour half, shared by the led_strip and the discrete-PWM backends since
+ * the XIAO nRF54LM20A brought three plain LEDs. The budget is the invariant:
+ * no channel ever exceeds `val`, one channel always sits at it (the LED never
+ * goes dark mid-rotation) and one is always off (full saturation).
+ */
+ZTEST(rgb_led_curve, test_hue_to_rgb_stays_inside_the_budget)
+{
+	const uint8_t vals[] = { 1u, 17u, 255u };
+
+	for (size_t v = 0; v < ARRAY_SIZE(vals); v++) {
+		for (uint32_t hue = 0u; hue < ANT_RGB_LED_HUE_MAX; hue++) {
+			uint8_t c[3];
+			int at_val = 0, off = 0;
+
+			ant_rgb_led_hue_to_rgb(hue, vals[v], c);
+			for (int i = 0; i < 3; i++) {
+				zassert_true(c[i] <= vals[v], "hue %u ch %d", hue, i);
+				at_val += (c[i] == vals[v]);
+				off += (c[i] == 0u);
+			}
+			zassert_true(at_val >= 1, "hue %u: no channel at val", hue);
+			zassert_true(off >= 1, "hue %u: no channel off", hue);
+		}
+	}
+}
+
+/* The wheel's anchor points: red, green and blue at the sector starts. */
+ZTEST(rgb_led_curve, test_hue_to_rgb_primaries)
+{
+	uint8_t c[3];
+
+	ant_rgb_led_hue_to_rgb(0u, 17u, c);
+	zassert_true(c[0] == 17u && c[1] == 0u && c[2] == 0u);
+	ant_rgb_led_hue_to_rgb(2u * 256u, 17u, c);
+	zassert_true(c[0] == 0u && c[1] == 17u && c[2] == 0u);
+	ant_rgb_led_hue_to_rgb(4u * 256u, 17u, c);
+	zassert_true(c[0] == 0u && c[1] == 0u && c[2] == 17u);
+	/* A full turn wraps. */
+	ant_rgb_led_hue_to_rgb(ANT_RGB_LED_HUE_MAX, 17u, c);
+	zassert_true(c[0] == 17u && c[1] == 0u && c[2] == 0u);
+}
+
+/* The "waiting to be commissioned" pulse: dark at the ends, val at the middle,
+ * never above val, and symmetric. */
+ZTEST(rgb_led_curve, test_pulse_is_a_bounded_triangle)
+{
+	const uint32_t period = 3000u;
+
+	zassert_equal(ant_rgb_led_pulse_level(0u, period, 17u), 0u);
+	zassert_equal(ant_rgb_led_pulse_level(period / 2u, period, 17u), 17u);
+	zassert_equal(ant_rgb_led_pulse_level(period, period, 17u), 0u);
+	for (uint32_t t = 0u; t < 2u * period; t += 25u) {
+		uint8_t a = ant_rgb_led_pulse_level(t, period, 17u);
+
+		zassert_true(a <= 17u, "t %u", t);
+		zassert_equal(a, ant_rgb_led_pulse_level(period - (t % period),
+							 period, 17u), "t %u", t);
+	}
+	/* A degenerate period never divides by zero. */
+	zassert_equal(ant_rgb_led_pulse_level(5u, 1u, 17u), 17u);
+}
+
+/* The "pairing window open" blink: half on, half off. */
+ZTEST(rgb_led_curve, test_blink_is_half_on)
+{
+	uint32_t on = 0u;
+
+	for (uint32_t t = 0u; t < 500u; t++) {
+		on += ant_rgb_led_blink_on(t, 500u) ? 1u : 0u;
+	}
+	zassert_equal(on, 250u);
+	zassert_true(ant_rgb_led_blink_on(0u, 500u));
+	zassert_false(ant_rgb_led_blink_on(250u, 500u));
+}

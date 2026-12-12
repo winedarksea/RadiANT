@@ -1379,6 +1379,19 @@ half the nRF52840 boards cannot — ANT, MPSL and the clock on nRF54L silicon.
 `zephyr_udc0`. That target is a real dongle build and uses the new USB stack
 because DWC2 leaves no alternative. Build-only so far — no hardware here.
 
+**The Seeed XIAO nRF54LM20A does not wire that USB.** Its USB-C port belongs to
+a SAMD11 that runs a CMSIS-DAP debugger and a serial bridge, so the XIAO is a
+UART target: `uart20` at 57600, through the SAMD11's CDC port. The board is
+backported from upstream Zephyr into `boards/seeed/xiao_nrf54lm20a/` (pass
+`-DBOARD_ROOT=<repo>`), is flashed with `scripts/flash_xiao.ps1`, and runs the
+RGB LED as three `pwm20` channels (`rgb_xiao_nrf54lm20a.overlay`). Verified
+2026-12-12: `ant_probe` passes over COM13; `ant_verify` against a 200 W power
+simulator heard 482 of 482 broadcasts, with a same-window Garmin control at
+480 of 482; `ant_conformance` matches the nRF reference transcript record for
+record. Replacing the SAMD11 firmware to make it a USB stick needs an SWD probe
+on the back pads, so a USB stick on this SoC needs a different board
+([gotchas](gotchas.md#xiao-nrf54lm20a)).
+
 Flashing either DK needs SEGGER J-Link installed. Without it `nrfutil device
 list` still finds the board over its board-controller interface, and the
 `JLINK` mass-storage volume will accept a copied hex and then reject it with

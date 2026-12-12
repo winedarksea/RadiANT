@@ -85,3 +85,42 @@ uint32_t ant_activity_gap_ms(uint32_t rate_mpps, uint32_t gap_idle_ms)
 	 */
 	return (gap_ms == 0u) ? 1u : gap_ms;
 }
+
+void ant_rgb_led_hue_to_rgb(uint32_t hue, uint8_t val, uint8_t out[3])
+{
+	uint32_t sector = (hue >> 8) % ANT_RGB_LED_HUE_SECTORS;
+	uint32_t frac = hue & 0xffu;
+	uint8_t up = (uint8_t)((frac * val) / 255u);
+	uint8_t down = (uint8_t)(val - up);
+
+	switch (sector) {
+	case 0u:  out[0] = val;  out[1] = up;   out[2] = 0u;   break;
+	case 1u:  out[0] = down; out[1] = val;  out[2] = 0u;   break;
+	case 2u:  out[0] = 0u;   out[1] = val;  out[2] = up;   break;
+	case 3u:  out[0] = 0u;   out[1] = down; out[2] = val;  break;
+	case 4u:  out[0] = up;   out[1] = 0u;   out[2] = val;  break;
+	default:  out[0] = val;  out[1] = 0u;   out[2] = down; break;
+	}
+}
+
+uint8_t ant_rgb_led_pulse_level(uint32_t t_ms, uint32_t period_ms, uint8_t val)
+{
+	uint32_t half = period_ms / 2u;
+	uint32_t ph = t_ms % period_ms;
+
+	if (half == 0u) {
+		return val;
+	}
+	if (ph > half) {
+		ph = period_ms - ph;
+	}
+	if (ph > half) {
+		ph = half;
+	}
+	return (uint8_t)((ph * val) / half);
+}
+
+int ant_rgb_led_blink_on(uint32_t t_ms, uint32_t period_ms)
+{
+	return (t_ms % period_ms) < (period_ms / 2u);
+}

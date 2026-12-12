@@ -1,21 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 #
-# The activity-rate RGB indicator's own symbols, rsourced only by apps/dongle -
-# the same arrangement as Kconfig.health and Kconfig.dongle_main beside it.
+# The activity-rate RGB indicator's own symbols, rsourced by apps/dongle and
+# apps/dongle_thread - the same arrangement as Kconfig.health and
+# Kconfig.dongle_main beside it.
 #
-# apps/dongle_thread does not source it, and that is a scope decision rather
-# than an oversight. The no-cost-to-the-radio argument in ant_rgb_led.c rests on
-# the nRF52840 radio ISR being an ordinary maskable interrupt at priority 0;
-# under MPSL the timeslot signal handler is a ZERO-LATENCY IRQ and the whole
-# analysis has to be redone from scratch. apps/dongle_thread also does not build
-# for the Feather at all, so there is nothing to indicate on yet.
+# apps/dongle_thread sources it for the discrete-LED (PWM) backend only; see
+# the comment above its rsource for the no-cost argument redone for MPSL. The smart-LED
+# (ws2812_spi) backend's argument rests on the nRF52840 radio ISR being an
+# ordinary maskable interrupt at priority 0 and has not been redone for MPSL,
+# whose timeslot signal handler is a zero-latency IRQ.
 #
 # apps/hrm_ble and apps/treadmill do not source it either: neither is a receiver,
 # so "how much traffic is being heard" is not a question they can answer.
 
 config ANT_DONGLE_RGB_LED
-	bool "Rotate a smart LED's hue at a speed set by ANT+ receive activity"
-	select LED_STRIP
+	bool "Rotate an RGB LED's hue at a speed set by ANT+ receive activity"
+	select LED_STRIP if $(dt_alias_enabled,rgb-led0)
+	select PWM if !$(dt_alias_enabled,rgb-led0)
 	select ANT_DONGLE_ACTIVITY_COUNT
 	select ANT_DONGLE_ACTIVITY_CLAIMED
 	help
@@ -75,6 +76,14 @@ config ANT_DONGLE_RGB_LED
 	  module finds its LED through the `rgb-led0` devicetree alias. Any board
 	  with a smart LED needs apps/dongle/rgb_<board>.overlay declaring the
 	  node and that alias, plus one build row; nothing in C or Kconfig moves.
+
+	  A board with three discrete LEDs instead (red, green, blue on PWM
+	  pins, such as the Seeed XIAO nRF54LM20A) gives the aliases
+	  `rgb-pwm-red`, `rgb-pwm-green` and `rgb-pwm-blue`, each a `pwm-leds`
+	  child; see apps/dongle/rgb_xiao_nrf54lm20a.overlay. The module then
+	  drives them with pwm_set_pulse_dt() (no per-update interrupt, no
+	  irq_lock()) instead of a led_strip, and this symbol selects PWM rather
+	  than LED_STRIP. `rgb-led0` wins if both are present.
 	  The node must NOT go in a boards/<board>.overlay file - those apply to
 	  every build for that board, and merely enabling a ws2812 compatible
 	  flips CONFIG_WS2812_STRIP_SPI to y and pulls the driver into the stock
@@ -121,6 +130,6 @@ config ANT_DONGLE_RGB_LED_STACK_SIZE
 	range 512 4096
 	help
 	  The loop itself is integer arithmetic over a handful of locals; the
-	  stack is sized for the SPI driver call underneath it.
+	  stack is sized for the SPI or PWM driver call underneath it.
 
 endif # ANT_DONGLE_RGB_LED
