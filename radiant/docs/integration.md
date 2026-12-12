@@ -328,6 +328,13 @@ the native_sim suites; see `docs/testing.md`, "BabbleSim GATT loop tests".
   `k_sched_lock()`/`k_sched_unlock()`, as `apps/treadmill` does around its
   FE-C `next()`, or hop it to the workqueue. One Control Point procedure is
   in flight at a time across all connections.
+  [`samples/csc_sensor`](../samples/csc_sensor/) is the worked example, built
+  from the module alone: GPIO edges through a message queue to the workqueue,
+  one master channel with `CONFIG_RADIANT_MAX_CHANNELS=1`, and the ANT+-only,
+  BLE-only and dual presets. The dual one is the sysbuild path, with the
+  image-scoped `csc_sensor_EXTRA_CONF_FILE`, the MPSL gate the BLE and ANT+
+  options select together, and `CONFIG_RADIANT_BACKEND_REQUIRE_LIVE`; its
+  README has the size of each preset.
   `radiant/tests/ble_build/src/main.c` shows the wiring.
 - **Running Speed and Cadence Service** (`radiant_ble_rscs.h`,
   `CONFIG_RADIANT_BLE_RSCS`). RSCS on stock Zephyr, in place of NCS's

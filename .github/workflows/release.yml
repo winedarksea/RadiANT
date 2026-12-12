@@ -2514,6 +2514,87 @@ jobs:
             exit 1
           fi
 
+  # radiant/samples/csc_sensor: the module's dual-radio example, built the
+  # three ways its README publishes (ANT+ only, BLE only, both) on the nRF54L15
+  # DK, each held to radiant/samples/csc_sensor/size_budget.toml. A breach
+  # means the stack or the sample grew: measure again and justify a raise in
+  # that file. The ANT+ presets must have the real radio (and refuse the null
+  # one: CONFIG_RADIANT_BACKEND_REQUIRE_LIVE), one channel, and on dual the
+  # MPSL gate. The table goes to the job summary.
+  build-csc-sensor:
+    name: "csc_sensor: three presets and their size budgets"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout application
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: app
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up Zephyr workspace and toolchain
+        uses: zephyrproject-rtos/action-zephyr-setup@cc223fe61661d8573c1cd3f95f72f90cce729ae9 # v1.0.16
+        with:
+          app-path: app
+          toolchains: arm-zephyr-eabi
+
+      - name: Cache ccache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/ccache
+          key: ccache-csc-sensor-${{ github.sha }}
+          restore-keys: |
+            ccache-csc-sensor-
+
+      - name: Build the three presets
+        run: |
+          set -euxo pipefail
+          for preset in ant ble dual; do
+            # IMAGE-SCOPED: the prefix is the sample directory's basename.
+            west build --sysbuild app/radiant/samples/csc_sensor \
+              -b nrf54l15dk/nrf54l15/cpuapp -d "build-${preset}" -p always \
+              -- "-Dcsc_sensor_EXTRA_CONF_FILE=${preset}.conf"
+          done
+
+      - name: Assert the radio each preset got
+        run: |
+          set -euo pipefail
+          need() { grep -qx "$2" "build-$1/csc_sensor/zephyr/.config" ||
+                   { echo "::error::csc_sensor $1: expected '$2'"; exit 1; }; }
+          for preset in ant dual; do
+            need "${preset}" 'CONFIG_RADIANT_BACKEND_NRF=y'
+            need "${preset}" '# CONFIG_RADIANT_BACKEND_NULL is not set'
+            need "${preset}" 'CONFIG_RADIANT_BACKEND_REQUIRE_LIVE=y'
+            need "${preset}" 'CONFIG_RADIANT_MAX_CHANNELS=1'
+          done
+          need dual 'CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y'
+          need dual 'CONFIG_BT_LL_SOFTDEVICE=y'
+          need ble 'CONFIG_RADIANT_BLE_CSCS=y'
+          need ble '# CONFIG_CSC_SENSOR_ANT is not set'
+
+      - name: Resolve arm-zephyr-eabi binutils
+        id: binutils
+        uses: ./app/.github/actions/arm-binutils
+
+      - name: Hold each preset to its size budget
+        env:
+          SIZE: ${{ steps.binutils.outputs.size }}
+        run: |
+          set -euo pipefail
+          python3 app/scripts/check_csc_size.py \
+            app/radiant/samples/csc_sensor/size_budget.toml "${SIZE}" \
+            ant=build-ant/csc_sensor/zephyr/zephyr.elf \
+            ble=build-ble/csc_sensor/zephyr/zephyr.elf \
+            dual=build-dual/csc_sensor/zephyr/zephyr.elf | tee size_table.md
+          { echo "### csc_sensor on nrf54l15dk (flash = text + data, RAM = data + bss)"
+            cat size_table.md; } >> "${GITHUB_STEP_SUMMARY}"
+
   # apps/trainer: an FE-C bike trainer SIMULATOR, in two images. The
   # INSTRUMENT rows (prj.conf + instrument.conf) carry programmable ACK faults,
   # for measuring a dongle's ACK window against known, injected behaviour: the
@@ -4444,6 +4525,7 @@ jobs:
       - build-smart-trainer
       - build-trainer
       - build-power-meter
+      - build-csc-sensor
       - zero-cost
       - honest-corpus
     runs-on: ubuntu-24.04
