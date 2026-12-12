@@ -26,6 +26,15 @@ reads.
 
 ### Added
 
+- Bike Lights, the controller side: `radiant_light_controller` (and its
+  Python mirror `ant_pages.LightController`) commands one light with Connect,
+  Light Settings and Disconnect. Each is confirmed by the light's page 1, and
+  retried as spec section 5.4.1 says. While connected, it sends the page 18
+  keep-alive. `CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL` (default n) lets the
+  dongle take these commands over MQTT (`radiant/<bridge>/<uuid>/light/set`)
+  and report each result. `tools/ant_light_control.py` drives a light from a
+  host through any ANT stick.
+
 - Bike Lights, the light side: `radiant_light_master` (and its Python
   mirror `ant_pages.LightMaster`, `ant_sim.py --profile bike-light`) runs a
   bike light's broadcast channel. It handles Connect, Light Settings,

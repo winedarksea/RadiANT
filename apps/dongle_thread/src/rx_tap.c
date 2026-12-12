@@ -93,6 +93,9 @@
 #endif
 #ifdef CONFIG_ANT_DONGLE_RD_LINK
 #include "rd_link.h"
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
+#include "light_ctrl.h"
+#endif
 #endif
 #ifdef CONFIG_ANT_DONGLE_RADAR
 #include <radiant/radiant_profile_radar.h>
@@ -286,11 +289,16 @@ void ant_dongle_rx_tap(const struct radiant_ant_msg *msg)
 		return;
 	}
 
-#ifdef CONFIG_ANT_DONGLE_RD_LINK
-	/* The linked RD channel's active half needs its transfer outcomes;
-	 * rd_link only copies them for its own thread. */
+#if defined(CONFIG_ANT_DONGLE_RD_LINK) || defined(CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL)
+	/* The linked RD channel's active half and the light controller need
+	 * their transfer outcomes; each only copies them for its own thread. */
 	if (msg->id == RADIANT_WIRE_MESG_RESPONSE_EVENT_ID) {
+#ifdef CONFIG_ANT_DONGLE_RD_LINK
 		rd_link_on_event(msg);
+#endif
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
+		light_ctrl_on_event(msg);
+#endif
 		return;
 	}
 #endif
@@ -540,6 +548,9 @@ void ant_dongle_rx_tap(const struct radiant_ant_msg *msg)
 #endif
 #ifdef CONFIG_ANT_DONGLE_BIKE_LIGHTS
 	else if (b->devtype == RADIANT_PROFILE_LIGHT_DEVICE_TYPE) {
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
+		light_ctrl_on_page(source, &msg->data[1]);
+#endif
 		(void)radiant_light_adapter_decode(&light_adapters[source], source,
 						   &msg->data[1],
 						   ant_bridge_now_us());

@@ -1653,10 +1653,23 @@ radiant/<bridge_id>/status                         retained, LWT
 radiant/<bridge_id>/<binding_uuid>/status          retained, per-sensor liveness
 radiant/<bridge_id>/<binding_uuid>/<field_key>     the value
 radiant/<bridge_id>/<binding_uuid>/cmd/<field_id>  inbound; becomes page 0x10
+radiant/<bridge_id>/<binding_uuid>/light/set       inbound; a bike light command
+radiant/<bridge_id>/<binding_uuid>/light/result    the command's outcome
 ```
 
 The `cmd/` topic is reserved for the reverse path of §12's phase 7. The sink
 does not subscribe to it yet.
+
+The `light/` pair exists only with `CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL`
+(default n). `light/set` takes `connect`, `mode <1-63>`, `off` or
+`disconnect` for a bound `0x23` light. `light/result` answers each with
+`<command> ok`, `failed` (never confirmed by the light's page 1), `lost` (the
+light went away), `busy` (the queue of 4 was full), `no_light` (that uuid is
+not a bound light) or `refused`. One light is commanded at a time; while
+connected the dongle keeps it with a page 18 every 20 s. See
+`docs/device-profiles.md` §3.21 and `apps/dongle_thread/src/light_ctrl.h`. A
+field key is a number, with an optional `d`, so `light` cannot collide with
+one.
 
 `binding_uuid`, not a device number — section 5.
 
