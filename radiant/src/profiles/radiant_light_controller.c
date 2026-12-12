@@ -120,7 +120,9 @@ int radiant_light_ctrl_connect_main(struct radiant_light_ctrl *c, uint8_t state,
 {
 	if (c == NULL || state > RADIANT_PROFILE_LIGHT_CONNECT_STATE_STEADY ||
 	    n_secondaries > 62u ||
-	    c->role == RADIANT_LIGHT_CTRL_ROLE_SECONDARY) {
+	    c->role == RADIANT_LIGHT_CTRL_ROLE_SECONDARY ||
+	    (c->role == RADIANT_LIGHT_CTRL_ROLE_MAIN && n_secondaries < c->n_secondaries) ||
+	    (c->max_secondaries != 0u && n_secondaries > c->max_secondaries)) {
 		return -EINVAL;
 	}
 	return connect_to(c, state, RADIANT_PROFILE_LIGHT_INDEX_MAIN,
@@ -153,7 +155,9 @@ int radiant_light_ctrl_settings(struct radiant_light_ctrl *c,
 
 	if (c == NULL || s == NULL || s->light_index > RADIANT_PROFILE_LIGHT_INDEX_MAX ||
 	    (s->light_index > RADIANT_PROFILE_LIGHT_INDEX_MAIN &&
-	     c->role != RADIANT_LIGHT_CTRL_ROLE_MAIN && s->light_index != c->own_index)) {
+	     c->role != RADIANT_LIGHT_CTRL_ROLE_MAIN && s->light_index != c->own_index) ||
+	    (s->light_index == RADIANT_PROFILE_LIGHT_INDEX_MAIN &&
+	     c->role == RADIANT_LIGHT_CTRL_ROLE_SECONDARY)) {
 		/* Another light's index needs the main light to forward it. */
 		return -EINVAL;
 	}
@@ -164,18 +168,15 @@ int radiant_light_ctrl_settings(struct radiant_light_ctrl *c,
 	k.controller_id = c->cfg.controller_id;
 	/* 7.18: a new number per command, 255 invalid. Never the one page 1
 	 * shows now, so an old echo cannot confirm a new command. */
-	if (c->next_seq == RADIANT_PROFILE_LIGHT_SEQ_UNINIT) {
-		c->next_seq = 0u;
+	k.seq = c->next_seq == RADIANT_PROFILE_LIGHT_SEQ_UNINIT ? 0u : c->next_seq;
+	if (c->state_valid && k.seq == c->state.seq) {
+		k.seq = (uint8_t)((k.seq + 1u) % RADIANT_PROFILE_LIGHT_SEQ_UNINIT);
 	}
-	if (c->state_valid && c->next_seq == c->state.seq) {
-		c->next_seq = (uint8_t)((c->next_seq + 1u) % RADIANT_PROFILE_LIGHT_SEQ_UNINIT);
-	}
-	k.seq = c->next_seq;
 	if (radiant_profile_light_encode_settings(&k, c->body) != 0) {
 		return -EINVAL;
 	}
 	c->seq = k.seq;
-	c->next_seq = (uint8_t)((c->next_seq + 1u) % RADIANT_PROFILE_LIGHT_SEQ_UNINIT);
+	c->next_seq = (uint8_t)((k.seq + 1u) % RADIANT_PROFILE_LIGHT_SEQ_UNINIT);
 	/* 0 (every light) and this light's own index are echoed by its own
 	 * page 1 (the main light's, 5.4.1); a secondary's by its relayed one. */
 	c->target = (k.light_index >= 2u && k.light_index != c->own_index) ? k.light_index : 0u;
@@ -218,30 +219,50 @@ static bool confirms(const struct radiant_light_ctrl *c,
 	}
 }
 
-/* Is a page 1 with this index the light's own? A main or unconnected light
- * sends its own under 0 or 1 and relays its secondaries' under 2-63; a
- * secondary sends its own under its index (0 once it left). A Connect in
- * flight makes its target index own too. */
+/* Is a page 1 with this index the light's own? A main light sends its own
+ * under 1 and relays its secondaries' under 2-63; a secondary sends its own
+ * under its index (0 once it left). A light we hold no role for is a main
+ * once index 1 was heard on its channel, else a secondary of another
+ * controller's network (or about to become ours). */
 static bool own_page(const struct radiant_light_ctrl *c, uint8_t index)
 {
 	if (index <= RADIANT_PROFILE_LIGHT_INDEX_MAIN) {
 		return c->role != RADIANT_LIGHT_CTRL_ROLE_SECONDARY || index == 0u;
 	}
-	return index == c->own_index ||
-	       (c->cmd == RADIANT_LIGHT_CTRL_CONNECT && index == c->target &&
-		c->role != RADIANT_LIGHT_CTRL_ROLE_MAIN && c->target >= 2u);
+	if (c->role == 0u) {
+		return !c->seen_main;
+	}
+	return index == c->own_index;
+}
+
+static void unconnected(struct radiant_light_ctrl *c)
+{
+	c->connected = false;
+	c->role = 0u;
+	c->own_index = 0u;
+	c->n_secondaries = 0u;
 }
 
 void radiant_light_ctrl_rx(struct radiant_light_ctrl *c, const uint8_t *body,
 			   uint32_t now_ms)
 {
 	struct radiant_profile_light_state st;
-
 	bool own;
 
 	(void)now_ms;
-	if (c == NULL || body == NULL ||
-	    body[0] != RADIANT_PROFILE_LIGHT_PAGE_STATE ||
+	if (c == NULL || body == NULL) {
+		return;
+	}
+	if (body[0] == RADIANT_PROFILE_LIGHT_PAGE_CAPS) {
+		struct radiant_profile_light_caps caps;
+
+		/* Never relayed (7.3.3 relays pages 1 and 3): its own. */
+		if (radiant_profile_light_decode_caps(body, &caps) == 0) {
+			c->max_secondaries = caps.n_secondaries;
+		}
+		return;
+	}
+	if (body[0] != RADIANT_PROFILE_LIGHT_PAGE_STATE ||
 	    radiant_profile_light_decode_state(body, &st) != 0) {
 		return;
 	}
@@ -249,27 +270,32 @@ void radiant_light_ctrl_rx(struct radiant_light_ctrl *c, const uint8_t *body,
 	if (own) {
 		c->state = st;
 		c->state_valid = true;
+		if (st.light_index == RADIANT_PROFILE_LIGHT_INDEX_MAIN) {
+			c->seen_main = true;
+		} else if (st.light_index == 0u) {
+			c->seen_main = false;
+		}
 	}
 	if (c->cmd != RADIANT_LIGHT_CTRL_NONE && c->sends > 0u && confirms(c, &st, own)) {
 		if (c->cmd == RADIANT_LIGHT_CTRL_CONNECT) {
 			c->connected = true;
 			c->own_index = c->target;
-			c->role = c->target == RADIANT_PROFILE_LIGHT_INDEX_MAIN ?
-					  RADIANT_LIGHT_CTRL_ROLE_MAIN :
-					  RADIANT_LIGHT_CTRL_ROLE_SECONDARY;
+			if (c->target == RADIANT_PROFILE_LIGHT_INDEX_MAIN) {
+				c->role = RADIANT_LIGHT_CTRL_ROLE_MAIN;
+				/* Byte 2, the count the light took. */
+				c->n_secondaries = c->body[2] == 0xFFu ? 0u : c->body[2];
+			} else {
+				c->role = RADIANT_LIGHT_CTRL_ROLE_SECONDARY;
+			}
 		} else if (c->cmd == RADIANT_LIGHT_CTRL_DISCONNECT) {
-			c->connected = false;
-			c->role = 0u;
-			c->own_index = 0u;
+			unconnected(c);
 		}
 		finish(c, RADIANT_LIGHT_CTRL_OK);
 		return;
 	}
 	if (own && c->connected && st.light_index == 0u) {
 		/* It left on its own: its timeout, a button, another controller. */
-		c->connected = false;
-		c->role = 0u;
-		c->own_index = 0u;
+		unconnected(c);
 	}
 }
 
@@ -346,10 +372,10 @@ void radiant_light_ctrl_lost(struct radiant_light_ctrl *c)
 	if (c == NULL) {
 		return;
 	}
-	c->connected = false;
+	unconnected(c);
 	c->state_valid = false;
-	c->role = 0u;
-	c->own_index = 0u;
+	c->seen_main = false;
+	c->max_secondaries = 0u;
 	c->tx = RADIANT_LIGHT_CTRL_TX_NONE;
 	if (c->cmd != RADIANT_LIGHT_CTRL_NONE) {
 		finish(c, RADIANT_LIGHT_CTRL_LOST);

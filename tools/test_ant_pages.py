@@ -4323,11 +4323,48 @@ class TestLightController(unittest.TestCase):
 
     def test_relayed_page1_is_ignored(self):
         c = self.ctl()
+        c.rx(ap.encode_lgt_state(1, 2, 2, 0, seq=9), 0)
+        self.assertTrue(c.seen_main)
         c.settings(mode=6)
         c.next(0)
         c.rx(ap.encode_lgt_state(2, 2, 2, 0, seq=c.seq), 1)
         self.assertTrue(c.busy())
-        self.assertIsNone(c.state)
+        self.assertEqual(c.state["light_index"], 1)
+        c = self.ctl()
+        c.rx(ap.encode_lgt_state(2, 2, 2, 0, seq=9), 0)
+        self.assertEqual(c.state["light_index"], 2, "its own, a secondary")
+        for i in (0, 1, 2):
+            c.rx(ap.encode_lgt_state(i, 2, 2, 0, seq=9), 0)
+        self.assertEqual(c.state["light_index"], 1, "a main now: index 2 relayed")
+
+    def test_counts_and_refusals(self):
+        self.net()
+        self.net_period()
+        self.c.connect_main(0, 9)
+        self.assertGreater(self.net_until_done(80), 0)   # 4 tries, 2 s apart
+        self.assertEqual(self.c.done[-1], (ap.LGT_CTRL_CONNECT, ap.LGT_CTRL_FAILED))
+        for _ in range(8):
+            if self.c.max_secondaries:
+                break
+            self.net_period()
+        self.assertEqual(self.c.max_secondaries, ap.LGT_MAX_SECONDARIES)
+        with self.assertRaises(ValueError):
+            self.c.connect_main(0, 9)
+        self.form_net()
+        self.assertEqual(self.c.n_secondaries, 1)
+        with self.assertRaises(ValueError):
+            self.c.connect_main(0, 0)
+        with self.assertRaises(ValueError):
+            self.c.connect(0)
+        self.c.connect_main(0, 1)
+        self.assertGreater(self.net_until_done(), 0)
+        self.assertEqual(self.c.done[-1], (ap.LGT_CTRL_CONNECT, ap.LGT_CTRL_OK))
+        with self.assertRaises(ValueError):
+            self.c2.settings(light_index=1, mode=6)
+        seq = self.c2.next_seq
+        with self.assertRaises(ValueError):
+            self.c2.settings(light_index=2, mode=16)
+        self.assertEqual(self.c2.next_seq, seq)
 
     def test_lost_light_and_arguments(self):
         c = self.ctl()

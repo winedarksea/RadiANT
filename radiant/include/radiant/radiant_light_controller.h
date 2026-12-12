@@ -101,6 +101,12 @@ struct radiant_light_ctrl {
 	uint8_t  role;           /* RADIANT_LIGHT_CTRL_ROLE_*, once connected */
 	uint8_t  own_index;      /* the index this light's own page 1 carries */
 	uint8_t  target;         /* the light index the command must be echoed by */
+	uint8_t  n_secondaries;  /* main: the count its last confirmed Connect set */
+	uint8_t  max_secondaries; /* page 2: how many it can poll, 0 unknown */
+	/* Page 1 under index 1 heard on this channel since its last index 0:
+	 * the light is a main light, so index 2-63 there is relayed. Without
+	 * it an unknown light's index 2-63 is its own (a secondary). */
+	bool     seen_main;
 	uint8_t  next_seq;
 	/* The command in flight. */
 	enum radiant_light_ctrl_cmd cmd;
@@ -132,7 +138,10 @@ int radiant_light_ctrl_set_light(struct radiant_light_ctrl *c, uint16_t device_n
 int radiant_light_ctrl_connect(struct radiant_light_ctrl *c, uint8_t state);
 /* The same with the number of secondaries the main light polls, 0-62 (0 is
  * sent as 0xFF, none). Done when page 1 shows index 1 and our controller
- * ID. On a connected main light, a higher number grows the network. */
+ * ID. On a connected main light, a higher number grows the network.
+ * -EINVAL for fewer than its last confirmed Connect set (a network only
+ * grows, 5.2.6.1) or more than page 2 says it can poll: the light would
+ * refuse either without changing page 1, which already shows our ID. */
 int radiant_light_ctrl_connect_main(struct radiant_light_ctrl *c, uint8_t state,
 				    uint8_t n_secondaries);
 /* On a secondary's own channel: index 2-63, and the main light's device
@@ -144,8 +153,9 @@ int radiant_light_ctrl_connect_secondary(struct radiant_light_ctrl *c, uint8_t s
 					 uint8_t main_trans_type);
 /* The settings to send: light_index 0 (every light), this light's own
  * index, or, on a main light, a secondary's index 2-63, confirmed by its
- * relayed page 1. The controller fills controller_id and the sequence
- * number. */
+ * relayed page 1. Index 1 is refused on a secondary. The controller fills
+ * controller_id and the sequence number, which a refused command does not
+ * use up. */
 int radiant_light_ctrl_settings(struct radiant_light_ctrl *c,
 				const struct radiant_profile_light_settings *s);
 int radiant_light_ctrl_disconnect(struct radiant_light_ctrl *c);
