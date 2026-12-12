@@ -52,6 +52,10 @@ class Target:
     name: str
     kind: str  # "usb" or "port"
     value: str
+    # A port target's own baud. None: run_targets()'s one baud for all. Set
+    # by ant_compare.py from the rig's per-device `baud`, which used to stop
+    # at the rig: the 57600 XIAO wire was opened at 115200 (2026-12-12).
+    baud: int | None = None
 
 
 def parse_target(spec: str) -> Target:
@@ -87,7 +91,7 @@ def child_command(t: Target, seconds: float, device_numbers: list[int],
     if t.kind == "usb":
         cmd += ["--serial", t.value]
     else:
-        cmd += ["--port", t.value, "--baud", str(baud)]
+        cmd += ["--port", t.value, "--baud", str(t.baud or baud)]
     if record_path is not None:
         cmd += ["--record", str(record_path)]
     cmd += list(extra)
