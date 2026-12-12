@@ -135,7 +135,9 @@
 # payloads and topics, src/light_ctrl_cmd.h), through `-T app/apps/dongle_thread/tests`.
 # 2026-12-11: 62, bike_light.clock (apps/bike_light/tests/clock: the pattern
 # clock's lock to received shared frames), through `-T app/apps/bike_light/tests`.
-min_scenarios: 62
+# 2026-12-11: 64, radiant.unit.ch4 and radiant.api.ch4 (CONFIG_RADIANT_MAX_CHANNELS=4:
+# the stack sized for a sensor).
+min_scenarios: 64
 
 # Total ztest cases twister executes, summed over every scenario. It equals the
 # sum of the per-scenario floors below, so the backstop and the floors cannot
@@ -1331,3 +1333,12 @@ min_cases.radiant.api.multi_addr: 186
 # 2026-12-09 (bluefin, wip/ble-6b review 1): 19, +3 - a refused attach leaks no row, a reused slot releases the old row, forget by identity spares a slot reuser.
 # 2026-12-09 (wip/ble-6b review 2): 21, +2 - a full table attach evicts before it restores; no row gives the slot back.
 min_cases.radiant.ble_source: 21
+
+# radiant.unit.ch4 (2026-12-11, bluefin csc4, wip/csc-sensor): the unit suites at
+# CONFIG_RADIANT_MAX_CHANNELS=4. test_sched.c, test_ed.c and the bridge suites
+# are left out (fixed channels above 3; the bridge asserts 32), and 17 cases
+# written against the full table skip (radiant/tests/full_table.h).
+min_cases.radiant.unit.ch4: 1452
+# radiant.api.ch4 (2026-12-11, bluefin csc4): every radiant.api case at 4 channels,
+# without the bridge's burst-buffer ledger.
+min_cases.radiant.api.ch4: 186
