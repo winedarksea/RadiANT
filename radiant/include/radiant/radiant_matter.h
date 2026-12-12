@@ -230,9 +230,12 @@ bool radiant_matter_devtype_admitted(uint8_t ant_devtype);
  * (RADIANT_LIGHT_FIELD_ON) gets an On/Off Light endpoint; its other fields,
  * and every field type the table above would otherwise map, get none. Set on
  * every bind of the index, before its samples flow. Safe from any thread.
- * Binding state, so NOT cleared by radiant_matter_reset().
+ * Binding state, so NOT cleared by radiant_matter_reset(). Lost (Available 0,
+ * or a STALE ON): OnOff is written 0.
  */
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
 void radiant_matter_set_light_source(uint32_t source, bool light);
+#endif
 
 /*
  * CONFIRM BEFORE CREATING. A measured (source, field_id, field_type) gets an

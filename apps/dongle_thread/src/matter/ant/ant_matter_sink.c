@@ -97,12 +97,17 @@ static void matter_glue_binding_changed(uint32_t source, const struct radiant_bi
 		radiant_matter_forget_source(source);
 		return;
 	}
-	atomic_clear_bit(&refused, source);
 #if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
-	/* Before the admit below, so the light's first sample finds it. */
-	radiant_matter_set_light_source(source, b != NULL &&
-					b->devtype == RADIANT_PROFILE_LIGHT_DEVICE_TYPE);
+	/* At a bind, before anything admits the source, so the light's first
+	 * sample finds it. Not at an unbind: the forget below blocks the
+	 * source, and clearing the mark first would let a departing light's
+	 * queued ON reach the ordinary table in between. */
+	if (b != NULL) {
+		radiant_matter_set_light_source(source,
+						b->devtype == RADIANT_PROFILE_LIGHT_DEVICE_TYPE);
+	}
 #endif
+	atomic_clear_bit(&refused, source);
 
 	/* The glue first: on an unbind that marks its rows for removal. */
 	ant_matter_binding_changed(source, b);

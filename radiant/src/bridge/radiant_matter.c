@@ -241,8 +241,9 @@ bool radiant_matter_devtype_admitted(uint8_t ant_devtype)
  * light being on. So the row is outside the table, and radiant_matter_row()
  * never returns it; row_for() does, for a source the glue marked.
  *
- * ON CHANGE ONLY, like occupancy: the adapter posts ON on change and every
- * ~16 s, and the attribute holds the last value written.
+ * ON CHANGE, like occupancy: the adapter posts ON on change and every ~16 s,
+ * and the attribute holds the last value written (the 60 s heartbeat only
+ * re-admits a repeated value). Lost: written 0, see light_lost().
  */
 static const struct radiant_matter_type_map bike_light_row = {
 	.field_type = RADIANT_FIELD_BOOLEAN_STATE,
@@ -952,8 +953,35 @@ __weak void radiant_matter_attr_write(uint16_t endpoint_id, uint32_t cluster,
 	ARG_UNUSED(value);
 }
 
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
+/*
+ * A MARKED LIGHT WENT AWAY: its adapter's Available = 0 (2 s without a light
+ * page), or the liveness sink's STALE re-post of its ON field. The attribute
+ * holds the last page 1 otherwise, and a light out of range would read "on"
+ * for ever - and CHIP's on-off-server would then swallow an On (it writes
+ * nothing when OnOff already reads the target value, so no command reaches
+ * the light). OnOff goes 0 instead: "not known to be on", the occupancy rule
+ * (the rules engine clears its outputs at the stale edge). Reachable is not
+ * touched; it means bound (owner decision 2026-12-01).
+ */
+static bool light_lost(const struct radiant_sample *s)
+{
+	if (s->source >= 32u || !atomic_test_bit(&light_sources, s->source) ||
+	    s->field_type != RADIANT_FIELD_BOOLEAN_STATE) {
+		return false;
+	}
+	return (s->field_id == RADIANT_LIGHT_FIELD_AVAILABLE && s->raw == 0) ||
+	       (s->field_id == RADIANT_LIGHT_FIELD_ON && (s->flags & RADIANT_SAMPLE_STALE) != 0u);
+}
+#endif
+
 static bool matter_want(const struct radiant_sample *s)
 {
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
+	if (light_lost(s)) {
+		return true;
+	}
+#endif
 	/* Real filter: the bus carries every field, the Matter plane has
 	 * rows for a handful of them. Declining here keeps power, cadence
 	 * etc. out of publish() (section 8.1), and heart rate too unless
@@ -994,6 +1022,27 @@ static void deadband_forget(const struct radiant_sample *s)
 	}
 }
 
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
+/* light_lost(): OnOff 0 on the light's endpoint if it has one (looked up, not
+ * created), and the ON deadband forgotten so the light's next page 1 is
+ * written at once. */
+static void light_write_off(const struct radiant_sample *s)
+{
+	struct radiant_sample on = *s;
+	const struct radiant_matter_endpoint *e;
+
+	on.field_id = RADIANT_LIGHT_FIELD_ON;
+	on.field_type = RADIANT_FIELD_BOOLEAN_STATE;
+	e = radiant_matter_endpoint_for(on.source, on.field_id, on.field_type);
+	if (e == NULL) {
+		return;
+	}
+	deadband_forget(&on);
+	radiant_matter_attr_write(e->endpoint_id, RADIANT_MATTER_CLUSTER_ON_OFF,
+				  RADIANT_MATTER_ATTR_ON_OFF, 0);
+}
+#endif
+
 static void matter_publish(const struct radiant_sample *s)
 {
 	const struct radiant_matter_type_map *row;
@@ -1016,6 +1065,13 @@ static void matter_publish(const struct radiant_sample *s)
 	if (s->source < 32u && atomic_test_bit(&forgotten, s->source)) {
 		return;
 	}
+
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
+	if (light_lost(s)) {
+		light_write_off(s);
+		return;
+	}
+#endif
 
 	row = row_for(s);
 	if (row == NULL) {

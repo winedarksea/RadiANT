@@ -22,9 +22,15 @@
  * which queues the request for the light (light_ctrl.c, through
  * RadiantMatter::LightCommand()) and returns without storing the value. The
  * attribute changes when the light reports the change, about a second later.
- * So it never shows a state the light is not in, and there is nothing to
- * revert after a failure: a command the light refuses, misses or never
- * receives leaves the attribute where the light is.
+ * So it shows the light's last report, never a commanded state, and there is
+ * nothing to revert after a failure: a command the light refuses, misses or
+ * never receives leaves the attribute where the light is. A light no longer
+ * heard (2 s) reads off (radiant_matter.c light_lost()).
+ *
+ * WHY THE LOST EDGE MATTERS: the on-off-server writes nothing - so nothing is
+ * sent - when OnOff already reads the command's value. A stale "on" would
+ * swallow every On. In the ~1 s before the light reports a command, a second
+ * Toggle reads the old value too (On, On).
  *
  * A request that cannot be queued (no such light any more, the queue full,
  * light control not in the image) fails the command. One that is queued

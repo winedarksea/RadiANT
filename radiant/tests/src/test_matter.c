@@ -784,6 +784,15 @@ ZTEST(radiant_matter, test_a_light_on_field_on_an_unmarked_source_has_no_endpoin
 
 	zassert_equal(last.writes, 0u);
 	zassert_equal(radiant_matter_endpoint_count(), 0u);
+
+	/* What the glue does with a refused binding (the option off): forget
+	 * the source. Then even the field a light has that the table does map,
+	 * its common-page battery, creates nothing. */
+	radiant_matter_forget_source(3u);
+	s = mk(3u, 0x20u, RADIANT_FIELD_BATTERY_SOC, 90, 0);
+	post_drain(&s);
+	zassert_equal(last.writes, 0u);
+	zassert_equal(radiant_matter_endpoint_count(), 0u);
 }
 
 #if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
@@ -847,13 +856,89 @@ ZTEST(radiant_matter, test_a_marked_light_is_one_on_off_light_endpoint)
 	zassert_equal(radiant_matter_endpoint_count(), 1u);
 	zassert_equal(n_writes, 2u);
 
+	/* Converted through the same row: ON is 0/1, the others decline. */
+	s = mk(3u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	zassert_true(radiant_matter_convert(&s, &v));
+	zassert_equal(v, 1);
+	s = mk(3u, RADIANT_LIGHT_FIELD_MODE, RADIANT_FIELD_ENUM_GENERIC, 1, 0);
+	zassert_false(radiant_matter_convert(&s, &v));
+
 	/* Unmarked (the index rebound to something else): its booleans have
-	 * no row again, and an ordinary row is back. */
+	 * no row again, and an ordinary row is back for the source. */
 	radiant_matter_set_light_source(3u, false);
 	s = mk(3u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
 	post_drain(&s);
 	zassert_equal(n_writes, 2u);
-	zassert_not_null(radiant_matter_row(RADIANT_FIELD_BATTERY_SOC));
+	s = mk(3u, 0x22u, RADIANT_FIELD_TEMPERATURE, 29815, -2);
+	post_drain(&s);
+	zassert_equal(find_write(RADIANT_MATTER_CLUSTER_TEMP_MEASUREMENT,
+				 RADIANT_MATTER_ATTR_MEASURED_VALUE, &v, NULL),
+		      1);
+	zassert_equal(v, 2500);
+}
+
+ZTEST(radiant_matter, test_a_light_no_longer_heard_reads_off)
+{
+	struct radiant_sample s;
+	uint16_t ep;
+	int64_t v;
+
+	radiant_matter_set_light_source(3u, true);
+
+	/* Lost before it ever had an endpoint: nothing to clear, none made. */
+	s = mk(3u, RADIANT_LIGHT_FIELD_AVAILABLE, RADIANT_FIELD_BOOLEAN_STATE, 0, 0);
+	post_drain(&s);
+	zassert_equal(radiant_matter_endpoint_count(), 0u);
+	zassert_equal(n_writes, 0u);
+
+	s = mk(3u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	post_drain(&s);
+	zassert_equal(find_write(RADIANT_MATTER_CLUSTER_ON_OFF, RADIANT_MATTER_ATTR_ON_OFF, &v, &ep),
+		      1);
+	zassert_equal(v, 1);
+
+	/* The adapter's 2 s timeout: Available 0. Without the lost edge the
+	 * endpoint would read on for ever (and CHIP would swallow an On). */
+	s = mk(3u, RADIANT_LIGHT_FIELD_AVAILABLE, RADIANT_FIELD_BOOLEAN_STATE, 0, 0);
+	post_drain(&s);
+	zassert_equal(n_writes, 2u);
+	zassert_equal(last.endpoint_id, ep);
+	zassert_equal(last.cluster, RADIANT_MATTER_CLUSTER_ON_OFF);
+	zassert_equal(last.value, 0);
+
+	/* Heard again, still on: written at once, the deadband forgotten. */
+	s = mk(3u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	post_drain(&s);
+	zassert_equal(n_writes, 3u);
+	zassert_equal(last.value, 1);
+
+	/* The liveness sink's STALE re-post of ON = 1: off, not on. */
+	s = mk(3u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	s.flags = RADIANT_SAMPLE_STALE;
+	post_drain(&s);
+	zassert_equal(n_writes, 4u);
+	zassert_equal(last.value, 0);
+
+	/* Available 1 is not an edge. */
+	s = mk(3u, RADIANT_LIGHT_FIELD_AVAILABLE, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	post_drain(&s);
+	zassert_equal(n_writes, 4u);
+
+	/* Forgotten (unbound): nothing, the lost edge included; admitted
+	 * again (rebound): the light's next page 1 makes its endpoint anew. */
+	radiant_matter_forget_source(3u);
+	s = mk(3u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	post_drain(&s);
+	s = mk(3u, RADIANT_LIGHT_FIELD_AVAILABLE, RADIANT_FIELD_BOOLEAN_STATE, 0, 0);
+	post_drain(&s);
+	zassert_equal(n_writes, 4u);
+	zassert_equal(radiant_matter_endpoint_count(), 0u);
+	radiant_matter_admit_source(3u);
+	s = mk(3u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	post_drain(&s);
+	zassert_equal(n_writes, 5u);
+	zassert_equal(last.value, 1);
+	zassert_equal(radiant_matter_endpoint_count(), 1u);
 }
 #endif /* CONFIG_RADIANT_MATTER_BIKE_LIGHT */
 
