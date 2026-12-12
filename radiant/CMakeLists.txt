@@ -189,6 +189,7 @@ if(CONFIG_RADIANT_PROFILES)
     src/profiles/radiant_profile_hr.c
     src/profiles/radiant_profile_lev.c
     src/profiles/radiant_profile_light.c
+    src/profiles/radiant_light_master.c
     src/profiles/radiant_profile_power.c
     src/profiles/radiant_profile_power_decode.c
     src/profiles/radiant_profile_private.c
