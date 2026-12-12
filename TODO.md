@@ -994,6 +994,13 @@ standby (`CONFIG_PM`) is deferred (owner, 2026-11-19).
 - [ ] **Move nRF52/53 to USB_NEXT** (firmware, bench, deferred). Nordic USBD
   parts default to `ANT_DONGLE_TRANSPORT_USB_LEGACY`; USB_NEXT is opt-in
   (`apps/dongle/next.conf`).
+- [ ] **A USB Zwift stick on the nRF54LM20** (2026-12-12, XIAO plan phase 4
+  stopped at gate A). The Seeed XIAO nRF54LM20A's USB-C goes to a SAMD11
+  debugger, and its firmware cannot be replaced over USB alone (needs an SWD
+  probe on the back pads; see [gotchas](docs/gotchas.md#xiao-nrf54lm20a)). The
+  `xiao` build_all row stays a non-release UART image for tool users. The
+  candidate board is Nordic's nRF54LM20 Dongle (native USB, in NCS v3.4.0):
+  buy one and add a USB row.
 - [ ] **Finish the docs cleanup.** Users should be able to understand RadiANT
   as it works today without reconstructing its history. The ADRs are now one
   `docs/decisions.md`; still to do: one short current architecture and

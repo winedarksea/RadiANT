@@ -46,6 +46,10 @@
 #define LONG_RUN  (CYCLE * 83u)
 #else
 #define LONG_RUN  (CYCLE * 4u)
+/* run() keeps every slot in arrays of LONG_RUN, so on hardware the eight-cycle
+ * runs shrink to four. Four still meets the page 80/81 pair at every phase. */
+#undef RUN_SLOTS
+#define RUN_SLOTS LONG_RUN
 #endif
 
 #define PAGE_STD    RADIANT_PROFILE_POWER_PAGE_STANDARD
