@@ -89,6 +89,9 @@
 #include "bridge_app.h"
 #ifdef CONFIG_ANT_DONGLE_RD_LINK
 #include "rd_link.h"
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
+#include "light_ctrl.h"
+#endif
 #endif
 
 LOG_MODULE_REGISTER(self_channels, LOG_LEVEL_INF);
@@ -1697,7 +1700,13 @@ static void self_thread_fn(void *a, void *b, void *c)
 #endif
 
 		booting = false;
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
+		/* The same 1 s, polling a bike light command every 125 ms while
+		 * one is in flight (light_ctrl.h). */
+		light_ctrl_idle(1000u);
+#else
 		k_sleep(K_SECONDS(1));
+#endif
 	}
 }
 
