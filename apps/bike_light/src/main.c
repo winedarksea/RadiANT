@@ -55,6 +55,9 @@ LOG_MODULE_REGISTER(bike_light, LOG_LEVEL_INF);
 /* The work item waits this long (50 ms steps) for EVENT_CHANNEL_CLOSED
  * before it unassigns anyway. */
 #define CLOSE_WAIT_STEPS 40
+/* A shared channel that would not open is tried again after this long, for
+ * as long as the light still wants it. */
+#define SHARED_RETRY_MS 1000
 
 /* The channel period, 4084 / 32768 s: exact in ticks on a 32768 Hz clock. */
 #if CONFIG_SYS_CLOCK_TICKS_PER_SEC == 32768
@@ -222,6 +225,10 @@ static void shared_work_fn(struct k_work *w)
 		if (shared_open(kind, &a) == 0) {
 			cur_kind = kind;
 			cur_args = a;
+		} else {
+			/* Nothing else would run this again until the light
+			 * changes its mind: the role would stay unserved. */
+			(void)k_work_reschedule(&shared_work, K_MSEC(SHARED_RETRY_MS));
 		}
 	}
 }
@@ -265,13 +272,13 @@ static void on_light_tx(void)
 	uint8_t body[8];
 	k_spinlock_key_t key = k_spin_lock(&lock);
 
-	radiant_light_master_next(&lm, body);
-	take_action();
 	/* The 0x23 channel is the reference while there is no shared master
-	 * (a secondary has its timer). */
+	 * (a secondary has its timer). The tick first: light_glue.h. */
 	if (open_kind == SH_NONE) {
 		clock_tx();
 	}
+	radiant_light_master_next(&lm, body);
+	take_action();
 	k_spin_unlock(&lock, key);
 	(void)radiant_ant_broadcast_message_tx(LIGHT_CH, 8u, body);
 	kick();
@@ -511,6 +518,11 @@ SHELL_STATIC_SUBCMD_SET_CREATE(light_cmds,
 SHELL_CMD_REGISTER(light, &light_cmds, "bike light", NULL);
 
 /* ── Start ────────────────────────────────────────────────────────────── */
+
+/* radiant_light_master_init() refuses a power-up mode the light does not
+ * advertise, and the light would never reach the air. */
+BUILD_ASSERT(BIKE_LIGHT_MODE_ADVERTISED(CONFIG_BIKE_LIGHT_INITIAL_MODE),
+	     "CONFIG_BIKE_LIGHT_INITIAL_MODE must be 0, 1, 6, 7, 62 or 63 (light_glue.h)");
 
 static void apply(void *ctx, uint8_t mode, bool high_beam, uint8_t intensity)
 {
