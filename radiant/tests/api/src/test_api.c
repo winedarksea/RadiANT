@@ -11484,3 +11484,47 @@ ZTEST(api, test_shared_slave_mid_burst_foreign_opener_is_no_continuation)
 
 	end_of_test();
 }
+
+/* Review 2026-12-12: a frame on the same address bytes but another
+ * transmission type is another sensor's. Heard in the continuation window as
+ * an opener for another slave, it ended the accepted burst before anything
+ * checked its type, so the real sender's next packet went unacknowledged. */
+ZTEST(api, test_shared_slave_mid_burst_other_ttype_keeps_burst)
+{
+	const struct radiant_api_stats *s = radiant_api_stats_get();
+	static const uint8_t mine0[8] = { 0x03u, 0x00u, 1, 2, 3, 4, 5, 6 };
+	static const uint8_t other[8] = { 0x05u, 0x00u, 7, 7, 7, 7, 7, 7 };
+	static const uint8_t mine1[8] = { 8, 8, 8, 8, 8, 8, 8, 8 };
+	uint8_t  ack0 = radiant_transfer_reply_ctrl(RADIANT_CTRL_BURST_OPEN_SEQ0);
+	uint8_t  ack1 = radiant_transfer_reply_ctrl(RADIANT_CTRL_BURST_SEQ1);
+	uint16_t dev;
+	uint32_t acks0;
+	uint32_t acks1;
+	uint32_t sent;
+	uint32_t foreign;
+
+	api_long_match();
+	open_and_acquire_shared_slave(SHARED_TT_2B, &dev);
+	shared_host_write(0x03u, 0x00u);
+	(void)air_shared(dev, RADIANT_CTRL_BROADCAST, SHARED_TT_2B, mine0);
+	acks0 = count_tx_with_ctrl(ack0);
+	acks1 = count_tx_with_ctrl(ack1);
+
+	(void)air_shared(dev, RADIANT_CTRL_BURST_OPEN_SEQ0, SHARED_TT_2B, mine0);
+	zassert_equal(acks0 + 1u, count_tx_with_ctrl(ack0),
+		      "setup: packet 0 of its own burst was not acknowledged");
+	sent = count_tx_all();
+	foreign = s->rx_ttype_mismatch;
+
+	air_shared_next(dev, RADIANT_CTRL_ACK_DATA_OPEN, SHARED_TT_1B, other);
+	zassert_equal(sent, count_tx_all(),
+		      "something was transmitted for another sensor's frame");
+	zassert_equal(foreign + 1u, s->rx_ttype_mismatch,
+		      "another sensor's frame was not counted as foreign");
+
+	air_shared_next(dev, RADIANT_CTRL_BURST_SEQ1, SHARED_TT_2B, mine1);
+	zassert_equal(acks1 + 1u, count_tx_with_ctrl(ack1),
+		      "another sensor's frame ended the accepted burst");
+
+	end_of_test();
+}
