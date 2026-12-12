@@ -293,6 +293,9 @@ ZTEST(radiant_light_master, test_controller_timeout_boundary)
 		zassert_equal(body[0], 0u);
 		zassert_equal(body[1], RADIANT_PROFILE_LIGHT_PAGE_DISCONNECT);
 	}
+	zassert_equal(radiant_light_master_action(&lm, &a), RADIANT_LIGHT_ACT_NONE,
+		      "closed with the fourth still to go out");
+	zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), -EAGAIN);
 	zassert_equal(radiant_light_master_action(&lm, &a), RADIANT_LIGHT_ACT_CLOSE_SHARED);
 	zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), -EAGAIN);
 
@@ -623,10 +626,45 @@ ZTEST(radiant_light_master, test_connect_waits_for_the_disconnect_window)
 	for (int i = 0; i < RADIANT_LIGHT_DISCONNECT_REPEATS; i++) {
 		zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), 0);
 	}
+	zassert_equal(radiant_light_master_rx(&lm, edge_connect_main), -ENOTSUP,
+		      "the last disconnect has not gone out");
+	zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), -EAGAIN);
 	zassert_equal(radiant_light_master_action(&lm, &a), RADIANT_LIGHT_ACT_CLOSE_SHARED);
 	zassert_equal(radiant_light_master_rx(&lm, edge_connect_main), 0);
 	zassert_equal(radiant_light_master_action(&lm, &a),
 		      RADIANT_LIGHT_ACT_OPEN_SHARED_MASTER);
+}
+
+/* 7.16.1: four Disconnects go out before the shared channel closes. The
+ * frame next_shared returns goes out a period later (ANT's buffered model),
+ * and the next call is that transmission's EVENT_TX: the close comes on the
+ * call after the fourth, never with it - a close at once would drop the
+ * fourth from the radio's buffer (radiant_channel.c closes a master with no
+ * operation bound at once). */
+ZTEST(radiant_light_master, test_close_waits_for_the_last_disconnect)
+{
+	struct radiant_light_action_args a;
+	uint8_t body[8];
+	bool    acked;
+
+	init_tail(&lm);
+	connect_main(&lm, 2u);
+	(void)radiant_light_master_action(&lm, &a);
+	zassert_equal(radiant_profile_light_encode_disconnect(0u, 4u, body), 0);
+	zassert_equal(radiant_light_master_rx(&lm, body), 0);
+	for (int i = 0; i < (int)RADIANT_LIGHT_DISCONNECT_REPEATS; i++) {
+		zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), 0);
+		zassert_false(acked);
+		zassert_equal(body[0], 0u, "to every secondary");
+		zassert_equal(body[1], RADIANT_PROFILE_LIGHT_PAGE_DISCONNECT);
+		zassert_equal(radiant_light_master_action(&lm, &a), RADIANT_LIGHT_ACT_NONE,
+			      "close asked with disconnect %d still to go out", i + 1);
+	}
+	/* The fourth's EVENT_TX: nothing more to send, now close. */
+	zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), -EAGAIN);
+	zassert_equal(radiant_light_master_action(&lm, &a), RADIANT_LIGHT_ACT_CLOSE_SHARED);
+	zassert_equal(radiant_light_master_next_shared(&lm, body, &acked), -EAGAIN);
+	zassert_equal(radiant_light_master_action(&lm, &a), RADIANT_LIGHT_ACT_NONE, "once");
 }
 
 /* 5.2.6.2: a disconnected secondary is no longer polled; with none left

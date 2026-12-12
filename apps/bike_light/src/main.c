@@ -41,6 +41,7 @@
 #include <radiant/radiant_wire.h>
 
 #include "light_clock.h"
+#include "light_glue.h"
 
 LOG_MODULE_REGISTER(bike_light, LOG_LEVEL_INF);
 
@@ -256,9 +257,7 @@ static bool is_data(uint8_t id)
 /* `lock` held: a transmission of the reference channel. */
 static void clock_tx(void)
 {
-	for (uint32_t n = light_clock_tx(&clk, now_us()); n > 0u; n--) {
-		radiant_light_master_tick(&lm);
-	}
+	light_tx_ticks(&lm, &clk, now_us());
 }
 
 static void on_light_tx(void)
@@ -290,9 +289,8 @@ static void on_shared_master_tx(void)
 		k_spin_unlock(&lock, key);
 		return;
 	}
-	have = radiant_light_master_next_shared(&lm, body, &acked) == 0;
+	have = light_main_shared_tx(&lm, &clk, now_us(), body, &acked) == 0;
 	take_action();
-	clock_tx();
 	k_spin_unlock(&lock, key);
 	if (have) {
 		rc = acked ? radiant_ant_acknowledge_message_tx(SHARED_CH, 8u, body) :
@@ -315,12 +313,14 @@ static void on_shared_rx(const uint8_t *frame)
 		k_spin_unlock(&lock, key);
 		return;
 	}
-	(void)radiant_light_master_rx_shared(&lm, frame);
+	if (open_kind == SH_SLAVE) {
+		/* The frame first, then its tick (light_glue.h). */
+		(void)light_secondary_rx(&lm, &clk, now_us(), frame);
+	} else {
+		(void)radiant_light_master_rx_shared(&lm, frame);
+	}
 	take_action();
 	if (open_kind == SH_SLAVE) {
-		/* The frame first, then its tick (the main built its phase
-		 * marker before its own tick). */
-		clock_event(true);
 		have_reply = radiant_light_master_next_shared(&lm, reply, &acked) == 0;
 		take_action();
 		/* Re-lock the timer to this frame (one addressed to this
@@ -526,11 +526,8 @@ int main(void)
 
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.light_type = CONFIG_BIKE_LIGHT_TYPE;
-	/* Steady, slow flash, fast flash (Table 5-1's 1, 6, 7), and the
-	 * RadiANT Beacon pair 63/62. */
-	cfg.std_modes = RADIANT_PROFILE_LIGHT_MODE_BIT(1) | RADIANT_PROFILE_LIGHT_MODE_BIT(6) |
-			RADIANT_PROFILE_LIGHT_MODE_BIT(7);
-	cfg.beacon_modes = true;
+	cfg.std_modes = BIKE_LIGHT_STD_MODES;
+	cfg.beacon_modes = BIKE_LIGHT_BEACON_MODES;
 	cfg.battery_capacity = 0xFFu;
 	cfg.battery = RADIANT_PROFILE_LIGHT_BATTERY_GOOD;
 	cfg.initial_mode = CONFIG_BIKE_LIGHT_INITIAL_MODE;
