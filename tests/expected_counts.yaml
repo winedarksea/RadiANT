@@ -529,7 +529,8 @@ min_scenarios: 63
 # 2026-12-11 (bluefin bl2): +5 (bike_light.clock).
 # 2026-12-11 (bluefin mt1/mt2): +1618 (2 Matter bike light cases x 12 radiant.unit scenarios, and the new
 # radiant.unit.matter_bike_light scenario at its floor, 1594).
-min_testcases: 24701
+# 2026-12-11 (bluefin mt5): +1, the lost-light case in radiant.unit.matter_bike_light.
+min_testcases: 24702
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1349,5 +1350,6 @@ min_cases.radiant.ble_source: 21
 
 # radiant.unit.matter_bike_light (2026-12-11, bluefin mt2: 1560): every radiant.unit case with
 # CONFIG_RADIANT_MATTER_BIKE_LIGHT=y, plus test_matter.c's marked-light case, which exists only here.
-# Floor = radiant.unit's + 1 (Bluefin runs a constant 34 fewer than CI).
-min_cases.radiant.unit.matter_bike_light: 1594
+# 2026-12-11 (bluefin mt5: 1561): +1, the lost-light case (review fix), also only here.
+# Floor = radiant.unit's + 2 (Bluefin runs a constant 34 fewer than CI).
+min_cases.radiant.unit.matter_bike_light: 1595
