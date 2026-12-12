@@ -932,12 +932,17 @@ ZTEST(radiant_matter, test_a_light_no_longer_heard_reads_off)
 	s = mk(3u, RADIANT_LIGHT_FIELD_AVAILABLE, RADIANT_FIELD_BOOLEAN_STATE, 0, 0);
 	post_drain(&s);
 	zassert_equal(n_writes, 4u);
-	zassert_equal(radiant_matter_endpoint_count(), 0u);
+	/* Released (endpoint_count() is the high-water mark, not live ones). */
+	zassert_is_null(radiant_matter_endpoint_for(3u, RADIANT_LIGHT_FIELD_ON,
+						    RADIANT_FIELD_BOOLEAN_STATE));
 	radiant_matter_admit_source(3u);
 	s = mk(3u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
 	post_drain(&s);
 	zassert_equal(n_writes, 5u);
 	zassert_equal(last.value, 1);
+	zassert_not_null(radiant_matter_endpoint_for(3u, RADIANT_LIGHT_FIELD_ON,
+						     RADIANT_FIELD_BOOLEAN_STATE));
+	/* The released slot is reused, not a second one. */
 	zassert_equal(radiant_matter_endpoint_count(), 1u);
 }
 #endif /* CONFIG_RADIANT_MATTER_BIKE_LIGHT */
