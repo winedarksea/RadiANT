@@ -34,6 +34,59 @@ Checks and decisions left over from work that has otherwise landed.
   Linux run of the factory-data and signing tools, and their lock
   (`.github/matter-release-requirements.txt`) is untested on a runner.
 
+- [ ] **XIAO Matter OTA on the bench** (2026-12-12, XIAO plan bench item 5;
+  [record](archive/benchmarks/2026-12-12-xiao-matter/README.md#5-ota-not-run)).
+  Owner step first: Bluefin has no Matter OTA provider. A from-source build
+  of `chip-ota-provider-app` (`~/chip-ota`, podman Ubuntu 24.04, the NCS
+  connectedhomeip tree) stops at ZAP generation for want of `zap-cli`
+  (pinned v2025.10.23-nightly). Put `zap-cli` or a provider binary on
+  Bluefin. Then:
+  - serve `build/ota_v2/radiant_matter_xiao_nrf54lm20a.ota` (1.3.1) to the
+    1.3.0 board with `~/radiant-ble-hci/ota.sh provider|announce 0x5E`;
+  - check the download to external flash, the swap, SoftwareVersion 1.3.1
+    and the bindings kept;
+  - cut power mid-download and mid-swap, and check that it recovers.
+
+- [ ] **XIAO: a Matter image with no log backend does not come up**
+  (2026-12-12; [record](archive/benchmarks/2026-12-12-xiao-matter/README.md#6-coexistence-coex)).
+  `bench_xiao_wire.conf` on the Matter release row (UART console off, no log
+  backend left) gave an image that answered neither the wire nor CASE. PC
+  samples showed early boot code and MCUboot, which looks like a reboot loop.
+  Adding an RTT backend made it boot normally. Bench-only today, because
+  release images keep the console, but unexplained. Capture the fault, for
+  example with `CONFIG_RESET_ON_FATAL_ERROR=n` and a halt, or by reading the
+  retained fault over pyOCD.
+
+- [ ] **XIAO plan phase 2b: 8 self channels need the self-channel top
+  moved** (2026-12-12, stopped per the plan). The self channels sit from
+  channel 7 downward on every radiant build
+  (`apps/common/ant_serial_bridge.h`: 7 when
+  `CONFIG_ANT_TOTAL_CHANNELS_ALLOCATED` is undefined). The Matter release row
+  also has the RD link below them, so 7 + RD fails
+  `BUILD_ASSERT(ANT_BRIDGE_SELF_CHANNEL_LOWEST > 0)` and 6 is the most that
+  leaves the host channel 0. `apps/dongle_thread/matter_lm20.conf` (48
+  endpoints) is in no row. Owner call:
+  - (a) move the top to radiant's channel count (31), so the self channels use
+    24–31. The CAPABILITIES cap then tells hosts 24 instead of 8 minus the
+    self channels. That changes the wire reply of every bridge image and needs
+    a check against the Zwift/host tests.
+  - (b) ship the LM20 row with 6 self channels and 48 endpoints.
+
+  A second limit sits below both options. `apps/dongle_thread/src/bridge_pump.c`
+  asserts `SELF_CHANNELS x RADIANT_LIVENESS_FIELDS_PER_SOURCE (8) + 8 <=
+  RADIANT_BRIDGE_RING_CAP`, and the ring is a fixed 32
+  (`radiant/include/radiant/radiant_bridge.h`). So any image with more than 3
+  self channels fails to build today; the Kconfig range of 0–8 and the "Kconfig
+  allows 8" comment are untrue. Size the ring from the self-channel count (and
+  measure the RAM) before either option. No RAM figure for 48 endpoints was
+  taken.
+
+- [ ] **Factory-reset hold has no countdown on the LED** (2026-12-12). On
+  the XIAO the owner released early twice, believing the 30 s was up. Each
+  hold past 3 s evicted the newest sensor, so the result looked like "bindings
+  gone, fabric kept". A distinct LED state from 10 s to 30 s would make it
+  clear.
+
 - [ ] **Release workflow.** One `workflow_dispatch` run of `release.yml` before
   the next tag. It is the first real Linux run of the pinned nrfutil bootstrap
   and of the hash-locked Matter gate install (sec review 2026-11-20 item 8,

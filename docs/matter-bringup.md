@@ -425,6 +425,35 @@ figures are in the build history):
 (trap 19): its server's init callback runs on every dynamic endpoint and writes
 back into the application's external-storage callback.
 
+### 2.8 Seeed XIAO nRF54LM20A: the release row with MCUboot and OTA
+
+The `matter_xiao` row of `build_all.ps1` (2026-12-12, e9984d0b) is the first
+Matter image with MCUboot, OTA and generated factory data. It is the release row
+plus `rgb_pwm.conf`, built with `HEAP_MEM_POOL_SIZE=0` and signed with ed25519.
+The secondary slot is on the XIAO's SPI NOR. Linker `Memory region / Used Size`,
+NCS v3.4.0:
+
+| image | FLASH | region | % | RAM | region | % |
+|---|---:|---:|---:|---:|---:|---:|
+| app (`dongle_thread`) | 909 376 B | 1 949 552 B | 46.65 % | 257 028 B | 511 KB | 49.12 % |
+| MCUboot | 39 972 B | 52 KB | 75.07 % | 26 048 B | 511 KB | 4.98 % |
+
+- **RAM is no longer the wall on this part.** About 255 KB of the app's 511 KB
+  is free.
+- **The RGB LED costs little:** the same row without `rgb_pwm.conf` was
+  906 132 B / 255 780 B.
+- **The OTA image** (`matter.ota`, 909 693 B) carries version `1.3.0+0`. It
+  comes from `apps/dongle_thread/VERSION`, which must equal the root `VERSION`
+  (`tools/test_ci_actions.py`). Without that file every version field reads 0.
+- **The larger bridge (8 self channels, 48 endpoints, `matter_lm20.conf`) is
+  not in any row.** Two compile-time limits stop it, and neither is about RAM:
+  - The self channels sit from channel 7 downward, below the RD link.
+  - The sample bus ring is a fixed 32 entries, so no image builds with more than
+    3 self channels.
+
+  See TODO.md. The bench sitting is in
+  [archive/benchmarks/2026-12-12-xiao-matter](../archive/benchmarks/2026-12-12-xiao-matter/README.md).
+
 ---
 
 ## 3. The vendored NCS files — a maintenance liability list
