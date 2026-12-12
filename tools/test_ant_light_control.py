@@ -15,9 +15,12 @@ from ant_wire import (EVENT_RX_SEARCH_TIMEOUT, EVENT_TRANSFER_TX_COMPLETED,
 class TestParseSteps(unittest.TestCase):
     def test_steps(self):
         self.assertEqual(lc.parse_steps("connect, mode:6,off,wait:3,disconnect"),
-                         [("connect", 0), ("mode", 6), ("off", 0), ("wait", 3),
-                          ("disconnect", 0)])
-        for bad in ("mode", "mode:0", "mode:64", "off:1", "dance", "wait:x"):
+                         [("connect", 0, None), ("mode", 6, None), ("off", 0, None),
+                          ("wait", 3, None), ("disconnect", 0, None)])
+        self.assertEqual(lc.parse_steps("mode:6@2,off@0"),
+                         [("mode", 6, 2), ("off", 0, 0)])
+        for bad in ("mode", "mode:0", "mode:64", "off:1", "dance", "wait:x",
+                    "mode:6@64", "connect@1", "off@x", "wait:3@2"):
             with self.assertRaises(ValueError, msg=bad):
                 lc.parse_steps(bad)
 
@@ -29,6 +32,7 @@ class TestLightSession(unittest.TestCase):
         self.sent = []
         self.s = lc.LightSession(self.sent.append, 0x52, 0)
         self.s.ctl.set_light(25738, 0x75)
+        self.net = lc.Lights([self.s])
         self.t = 0
         self.fail_next = 0
 
@@ -51,12 +55,12 @@ class TestLightSession(unittest.TestCase):
     def step(self, step, limit=40):
         while self.s.ctl.state is None:
             self.tick()
-        n = len(self.s.ctl.done)
-        self.s.begin(step)
+        self.net.begin(step, self.t)
         for _ in range(limit):
+            r = self.net.poll()
+            if r is not None:
+                return r
             self.tick()
-            if len(self.s.ctl.done) > n:
-                return self.s.ctl.done[-1][1]
         return None
 
     def test_session(self):
@@ -69,13 +73,14 @@ class TestLightSession(unittest.TestCase):
 
     def test_failed_transfers_are_retried(self):
         self.fail_next = 2
-        self.assertEqual(self.step(("mode", 6)), ap.LGT_CTRL_OK)
+        self.assertEqual(self.step(("mode", 6, None)), ap.LGT_CTRL_OK)
         self.assertEqual(self.s.ctl.sends, 3)
         self.assertEqual(self.light.mode, 6)
 
     def test_refusal_and_search_timeout(self):
         self.tick()
-        self.s.begin(("mode", 6))
+        self.net.begin(("mode", 6, None), self.t)
+        self.assertIsNone(self.net.poll())
         self.s.on_frame(MESG_BROADCAST_DATA_ID, bytes([0]) + self.light.next(), 0)
         self.s.on_frame(MESG_RESPONSE_EVENT_ID,
                         bytes([0, MESG_ACKNOWLEDGED_DATA_ID, 0x1F]), 1)
@@ -88,10 +93,95 @@ class TestLightSession(unittest.TestCase):
 
     def test_sends_only_after_a_broadcast(self):
         self.tick()
-        self.s.begin(("mode", 6))
+        self.net.begin(("mode", 6, None), self.t)
+        self.assertIsNone(self.net.poll())
         self.s.on_frame(MESG_RESPONSE_EVENT_ID,
                         bytes([0, MESG_EVENT_ID, EVENT_TRANSFER_TX_COMPLETED]), 1)
         self.assertEqual(self.sent, [])
+
+
+class TestNetwork(unittest.TestCase):
+    """Two lights on channels 0 and 1, the Edge's pair: forming, settings
+    through the main light, and the 5.2.2 refusal."""
+
+    def setUp(self):
+        self.lm = [ap.LightMaster(2, (1 << 1) | (1 << 6) | (1 << 7), battery=2,
+                                  device_number=d, trans_type=t)
+                   for d, t in ((25738, 0x75), (59429, 0xF5))]
+        self.sent = [[], []]
+        self.sessions = []
+        for ch, lm in enumerate(self.lm):
+            s = lc.LightSession(self.sent[ch].append, 4, 0)
+            s.ctl.set_light(lm.device_number, lm.trans_type)
+            self.sessions.append(s)
+        self.net = lc.Lights(self.sessions)
+        self.t = 0
+
+    def tick(self):
+        main, sec = self.lm
+        for ch, lm in enumerate(self.lm):
+            n = len(self.sent[ch])
+            self.net.on_frame(MESG_BROADCAST_DATA_ID, bytes([ch]) + lm.next(), self.t)
+            if len(self.sent[ch]) > n:
+                lm.rx(self.sent[ch][-1])
+                self.net.on_frame(MESG_RESPONSE_EVENT_ID, bytes(
+                    [ch, MESG_EVENT_ID, EVENT_TRANSFER_TX_COMPLETED]), self.t + 20)
+            lm.action()
+        if sec.role == ap.LGT_SECONDARY:
+            r = main.next_shared()
+            if r is not None:
+                if r[0][0] in (0, sec.index):
+                    sec.rx_shared(r[0])
+                if r[0][0] == sec.index:
+                    reply = sec.next_shared()
+                    if reply is not None:
+                        main.rx_shared(reply[0])
+        for lm in self.lm:
+            lm.action()
+            lm.tick()
+        self.t += 125
+
+    def step(self, text, limit=120):
+        while not self.net.ready():
+            self.tick()
+        self.net.begin(lc.parse_steps(text)[0], self.t)
+        for _ in range(limit):
+            r = self.net.poll()
+            if r is not None:
+                return r
+            self.tick()
+        return None
+
+    def test_form_and_command(self):
+        self.assertEqual(self.step("connect"), ap.LGT_CTRL_OK)
+        self.assertEqual(self.sent[0][0][:3], bytes([0x21, 1, 1]))
+        self.assertEqual(self.sent[1][0], bytes.fromhex("2102FF04588A6476"))
+        self.assertEqual((self.lm[0].role, self.lm[1].role, self.lm[1].index),
+                         (ap.LGT_MAIN, ap.LGT_SECONDARY, 2))
+        n0, n1 = len(self.sent[0]), len(self.sent[1])
+        self.assertEqual(self.step("mode:6@2"), ap.LGT_CTRL_OK)
+        self.assertEqual(len(self.sent[1]), n1, "through the main light only")
+        self.assertGreater(len(self.sent[0]), n0)
+        self.assertEqual(self.lm[1].mode, 6)
+        self.assertNotEqual(self.lm[0].mode, 6)
+        self.assertEqual(self.step("mode:7"), ap.LGT_CTRL_OK)
+        self.assertEqual((self.lm[0].mode, self.lm[1].mode), (7, 7))
+        self.assertEqual(self.step("disconnect"), ap.LGT_CTRL_OK)
+        for _ in range(48):
+            self.tick()
+        self.assertEqual([lm.role for lm in self.lm], [ap.LGT_UNCONNECTED] * 2)
+
+    def test_existing_network_is_not_reformed(self):
+        self.assertEqual(self.step("connect"), ap.LGT_CTRL_OK)
+        r = self.step("connect")
+        self.assertTrue(r.startswith("not formed: "), r)
+
+    def test_a_refused_command_stops_the_step(self):
+        while not self.net.ready():
+            self.tick()
+        self.net.begin(lc.parse_steps("mode:6@2")[0], self.t)
+        self.assertTrue(self.net.poll().startswith("refused: "),
+                        "light 2 through a light that is no main")
 
 
 if __name__ == "__main__":

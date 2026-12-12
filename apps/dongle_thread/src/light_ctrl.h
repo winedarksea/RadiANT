@@ -12,9 +12,17 @@
  *   radiant_ant_* call: light_ctrl_idle() stands in for its 1 s sleep, and
  *   polls every 125 ms while a command or a transfer is in flight.
  *
- * One light at a time (L2). A request for another light takes the
- * controller over; the first light then drops its network on its own 2 min
- * timeout (5.2.5).
+ * One controller per light, up to LIGHT_CTRL_SLOTS, one request at a time.
+ * A light the dongle connected keeps its slot (and its keep-alive) while it
+ * is connected; a request for one more light takes an idle slot, or is
+ * answered "busy".
+ *
+ * A network (L3): "connect" makes a light a main light; "join <main uuid>"
+ * on another light's topic grows the main light by one secondary and
+ * connects the light as that secondary, on its own channel (5.2.6.1, as the
+ * Edge does). Each light must be bound and pinned to a self channel. A
+ * secondary's "mode"/"off" then go through its main light with its index;
+ * "mode N all"/"off all" on the main light's topic reach every light.
  */
 
 #ifndef LIGHT_CTRL_H_
@@ -25,6 +33,8 @@
 #include <radiant/radiant_ant.h>
 
 #include "light_ctrl_cmd.h"
+
+#define LIGHT_CTRL_SLOTS 4
 
 /* Any thread. 0, or -ENOBUFS when the queue (4) is full. The result is
  * published either way. */

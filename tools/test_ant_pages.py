@@ -4323,11 +4323,48 @@ class TestLightController(unittest.TestCase):
 
     def test_relayed_page1_is_ignored(self):
         c = self.ctl()
+        c.rx(ap.encode_lgt_state(1, 2, 2, 0, seq=9), 0)
+        self.assertTrue(c.seen_main)
         c.settings(mode=6)
         c.next(0)
         c.rx(ap.encode_lgt_state(2, 2, 2, 0, seq=c.seq), 1)
         self.assertTrue(c.busy())
-        self.assertIsNone(c.state)
+        self.assertEqual(c.state["light_index"], 1)
+        c = self.ctl()
+        c.rx(ap.encode_lgt_state(2, 2, 2, 0, seq=9), 0)
+        self.assertEqual(c.state["light_index"], 2, "its own, a secondary")
+        for i in (0, 1, 2):
+            c.rx(ap.encode_lgt_state(i, 2, 2, 0, seq=9), 0)
+        self.assertEqual(c.state["light_index"], 1, "a main now: index 2 relayed")
+
+    def test_counts_and_refusals(self):
+        self.net()
+        self.net_period()
+        self.c.connect_main(0, 9)
+        self.assertGreater(self.net_until_done(80), 0)   # 4 tries, 2 s apart
+        self.assertEqual(self.c.done[-1], (ap.LGT_CTRL_CONNECT, ap.LGT_CTRL_FAILED))
+        for _ in range(8):
+            if self.c.max_secondaries:
+                break
+            self.net_period()
+        self.assertEqual(self.c.max_secondaries, ap.LGT_MAX_SECONDARIES)
+        with self.assertRaises(ValueError):
+            self.c.connect_main(0, 9)
+        self.form_net()
+        self.assertEqual(self.c.n_secondaries, 1)
+        with self.assertRaises(ValueError):
+            self.c.connect_main(0, 0)
+        with self.assertRaises(ValueError):
+            self.c.connect(0)
+        self.c.connect_main(0, 1)
+        self.assertGreater(self.net_until_done(), 0)
+        self.assertEqual(self.c.done[-1], (ap.LGT_CTRL_CONNECT, ap.LGT_CTRL_OK))
+        with self.assertRaises(ValueError):
+            self.c2.settings(light_index=1, mode=6)
+        seq = self.c2.next_seq
+        with self.assertRaises(ValueError):
+            self.c2.settings(light_index=2, mode=16)
+        self.assertEqual(self.c2.next_seq, seq)
 
     def test_lost_light_and_arguments(self):
         c = self.ctl()
@@ -4343,7 +4380,7 @@ class TestLightController(unittest.TestCase):
         with self.assertRaises(ValueError):
             c.set_light(0, 0x75)
         with self.assertRaises(ValueError):
-            c.settings(light_index=2)
+            c.settings(light_index=2)   # another light's index, not a main
         c = self.ctl()
         c.settings(light_index=1, mode=6)
         c.next(0)
@@ -4352,6 +4389,162 @@ class TestLightController(unittest.TestCase):
         c.tx_result(False, 5)
         self.assertIsNone(c.next(6))
         self.assertEqual(len(c.done), 1)
+
+    # -- L3: a second light and its controller, on their own channel --
+    DEV2, TT2 = 59429, 0xF5
+
+    def net(self):
+        self.lm = self.light()
+        self.lm2 = ap.LightMaster(2, (1 << 1) | (1 << 6) | (1 << 7), battery=2,
+                                  device_number=self.DEV2, trans_type=self.TT2)
+        self.c = self.ctl(self.now)
+        self.c2 = ap.LightController(self.CID, self.now)
+        self.c2.set_light(self.DEV2, self.TT2)
+        self.c2_sends = 0
+
+    def _send(self, c, lm):
+        body = c.next(self.now)
+        if body is not None:
+            lm.rx(body)
+            c.tx_result(True, self.now)
+            return 1
+        return 0
+
+    def net_period(self):
+        self._send(self.c, self.lm)
+        self.c2_sends += self._send(self.c2, self.lm2)
+        self.lm.action()
+        self.lm2.action()
+        # The main may still owe disconnects after it left (no role test).
+        if self.lm2.role == ap.LGT_SECONDARY:
+            r = self.lm.next_shared()
+            if r is not None:
+                body = r[0]
+                if body[0] in (0, self.lm2.index):
+                    self.lm2.rx_shared(body)
+                if body[0] == self.lm2.index:
+                    reply = self.lm2.next_shared()
+                    if reply is not None:
+                        self.lm.rx_shared(reply[0])
+        self.lm.action()
+        self.lm2.action()
+        self.c.rx(self.lm.next(), self.now)
+        self.c2.rx(self.lm2.next(), self.now)
+        self.lm.tick()
+        self.lm2.tick()
+        self.now = (self.now + self.MSG_MS) & 0xFFFFFFFF
+
+    def net_until_done(self, limit=16):
+        n = len(self.c.done) + len(self.c2.done)
+        for i in range(limit):
+            self.net_period()
+            if len(self.c.done) + len(self.c2.done) != n:
+                return i + 1
+        return -1
+
+    def form_net(self):
+        self.net_period()
+        self.c.connect_main(3, 1)
+        self.assertEqual(self.c.body[1:3], bytes([1, 1]))
+        self.assertGreater(self.net_until_done(), 0)
+        self.assertEqual(self.c.done[-1], (ap.LGT_CTRL_CONNECT, ap.LGT_CTRL_OK))
+        self.assertEqual(self.c.role, ap.LGT_CTRL_ROLE_MAIN)
+        self.assertEqual(self.lm.role, ap.LGT_MAIN)
+        self.c2.connect_secondary(3, 2, self.DEV, self.TT)
+        self.assertEqual(self.c2.body, bytes.fromhex("2102FF04588A6476"))
+        self.assertGreater(self.net_until_done(), 0)
+        self.assertEqual(self.c2.done[-1], (ap.LGT_CTRL_CONNECT, ap.LGT_CTRL_OK))
+        self.assertEqual((self.c2.role, self.c2.own_index),
+                         (ap.LGT_CTRL_ROLE_SECONDARY, 2))
+        self.assertEqual((self.lm2.role, self.lm2.index, self.lm2.main_device),
+                         (ap.LGT_SECONDARY, 2, self.DEV))
+
+    def test_network_formed_like_the_edge(self):
+        self.net()
+        self.form_net()
+        with self.assertRaises(ValueError):
+            self.c2.connect_main(0, 1)
+        with self.assertRaises(ValueError):
+            self.c.connect_secondary(0, 2, self.DEV2, self.TT2)
+        main_mode = self.lm.mode
+        self.c.settings(light_index=2, beam=ap.LGT_BEAM_LOW, mode=6)
+        self.assertEqual(self.c.target, 2)
+        self.assertGreater(self.net_until_done(48), 0)
+        self.assertEqual(self.c.done[-1], (ap.LGT_CTRL_SETTINGS, ap.LGT_CTRL_OK))
+        self.assertEqual((self.lm2.mode, self.lm.mode), (6, main_mode))
+        self.assertEqual(self.c.state["light_index"], 1)
+        with self.assertRaises(ValueError):
+            self.c2.settings(light_index=3, mode=7)
+        self.c2.settings(light_index=2, beam=ap.LGT_BEAM_LOW, mode=7)
+        self.assertEqual(self.c2.target, 0)
+        self.assertGreater(self.net_until_done(), 0)
+        self.assertEqual(self.c2.done[-1], (ap.LGT_CTRL_SETTINGS, ap.LGT_CTRL_OK))
+        self.assertEqual(self.lm2.mode, 7)
+
+    def test_keepalive_from_the_main_only(self):
+        self.net()
+        self.form_net()
+        sends = self.c2_sends
+        for _ in range(200):
+            self.net_period()
+        self.assertEqual(self.c2_sends, sends)
+        self.assertTrue(self.c2.connected)
+        self.assertEqual(self.lm2.role, ap.LGT_SECONDARY)
+        later = self.now + ap.LGT_CTRL_KEEPALIVE_MS
+        self.assertIsNone(self.c2.next(later))
+        self.assertEqual(self.c.next(later)[0], ap.PAGE_LGT_MAIN_ID)
+
+    def test_grow_and_own_index(self):
+        self.net()
+        self.form_net()
+        self.c.connect_main(0, 2)
+        self.assertEqual(self.c.body[2], 2)
+        self.assertGreater(self.net_until_done(), 0)
+        self.assertEqual(self.c.done[-1], (ap.LGT_CTRL_CONNECT, ap.LGT_CTRL_OK))
+        self.assertEqual(len(self.lm.secondaries), 2)
+        self.assertEqual(self.c2.state["light_index"], 2)
+        with self.assertRaises(ValueError):
+            self.c.connect_main(0, 63)
+        self.c.disconnect()
+        self.assertGreater(self.net_until_done(), 0)
+        self.assertEqual(self.c.done[-1], (ap.LGT_CTRL_DISCONNECT, ap.LGT_CTRL_OK))
+        self.assertEqual(self.c.role, 0)
+        for _ in range(48):
+            if not self.c2.connected:
+                break
+            self.net_period()
+        self.assertFalse(self.c2.connected)
+        self.assertEqual((self.c2.role, self.c2.own_index), (0, 0))
+
+    def test_net_plan(self):
+        now = 100000
+        l = [dict(device_number=100 + i, trans_type=0, light_index=0,
+                  rssi=-70 + 5 * i, max_secondaries=0, changed_ms=0) for i in range(3)]
+        self.assertEqual(ap.lgt_net_plan([], now)["kind"], ap.LGT_PLAN_NONE)
+        with self.assertRaises(ValueError):
+            ap.lgt_net_plan(l * 6, now)
+        p = ap.lgt_net_plan(l, now)
+        self.assertEqual((p["kind"], p["main"], p["secondary"]), (ap.LGT_PLAN_FORM, 2, [0, 1]))
+        for d in l:
+            d["rssi"] = ap.LGT_RSSI_NONE
+        self.assertEqual(ap.lgt_net_plan(l, now)["main"], 0)
+        l[0]["max_secondaries"] = 1
+        self.assertEqual(ap.lgt_net_plan(l, now)["main"], 1)
+        l[1]["max_secondaries"] = l[2]["max_secondaries"] = 1
+        p = ap.lgt_net_plan(l, now)
+        self.assertEqual((p["main"], p["secondary"]), (0, [1]))
+        l[1]["light_index"], l[1]["changed_ms"] = 2, now - 4999
+        self.assertEqual(ap.lgt_net_plan(l, now)["kind"], ap.LGT_PLAN_WAIT)
+        l[1]["changed_ms"] = 0xFFFFFFFF - 100
+        self.assertEqual(ap.lgt_net_plan(l, 4000)["kind"], ap.LGT_PLAN_WAIT)
+        l[1]["changed_ms"] = now - 5000
+        p = ap.lgt_net_plan(l, now)
+        self.assertEqual((p["kind"], p["main"]), (ap.LGT_PLAN_ASK_MAIN, 1))
+        l[2]["light_index"] = 1
+        p = ap.lgt_net_plan(l, now)
+        self.assertEqual((p["kind"], p["main"]), (ap.LGT_PLAN_JOIN, 2))
+        l[0]["light_index"], l[0]["changed_ms"] = 3, now
+        self.assertEqual(ap.lgt_net_plan(l, now)["kind"], ap.LGT_PLAN_JOIN)
 
 
 if __name__ == "__main__":

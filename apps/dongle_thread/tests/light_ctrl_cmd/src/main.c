@@ -3,8 +3,8 @@
  *
  * Provenance: original work, against apps/dongle_thread/src/light_ctrl_cmd.h.
  *
- * Covers: the four commands and their trailing whitespace; mode bounds and
- * malformed numbers; topics for this bridge only, lower-case hex only, exact
+ * Covers: the commands and their trailing whitespace; mode bounds and
+ * malformed numbers; " all" on mode/off only; join's uuid; topics for this bridge only, lower-case hex only, exact
  * length; the op names the result payload uses.
  */
 
@@ -35,6 +35,19 @@ ZTEST(light_ctrl_cmd, test_commands)
 	zassert_equal(parse("mode 63\n", &r), 0);
 	zassert_equal(r.mode, 63u);
 	zassert_equal(r.op, LIGHT_CTRL_OP_MODE);
+	zassert_false(r.all);
+	zassert_equal(parse("mode 7 all", &r), 0);
+	zassert_equal(r.op, LIGHT_CTRL_OP_MODE);
+	zassert_equal(r.mode, 7u);
+	zassert_true(r.all);
+	zassert_equal(parse("off all\n", &r), 0);
+	zassert_equal(r.op, LIGHT_CTRL_OP_OFF);
+	zassert_true(r.all);
+	zassert_equal(parse("off", &r), 0);
+	zassert_false(r.all, "cleared by each parse");
+	zassert_equal(parse("join 0123456789abcdef", &r), 0);
+	zassert_equal(r.op, LIGHT_CTRL_OP_JOIN);
+	zassert_equal(r.main_uuid, 0x0123456789abcdefull);
 }
 
 ZTEST(light_ctrl_cmd, test_malformed)
@@ -42,6 +55,9 @@ ZTEST(light_ctrl_cmd, test_malformed)
 	static const char *const bad[] = {
 		"", "Connect", "connectx", "mode", "mode ", "mode 0", "mode 64",
 		"mode 6x", "mode -1", "mode 006", " off", "on",
+		"connect all", "disconnect all", "mode all", "all", "off  all",
+		"join", "join 0123456789abcde", "join 0123456789ABCDEF",
+		"join 0123456789abcdef0", "join 0123456789abcdef all",
 	};
 	struct light_ctrl_req r;
 
@@ -80,6 +96,7 @@ ZTEST(light_ctrl_cmd, test_op_names)
 	zassert_str_equal(light_ctrl_op_name(LIGHT_CTRL_OP_MODE), "mode");
 	zassert_str_equal(light_ctrl_op_name(LIGHT_CTRL_OP_OFF), "off");
 	zassert_str_equal(light_ctrl_op_name(LIGHT_CTRL_OP_DISCONNECT), "disconnect");
+	zassert_str_equal(light_ctrl_op_name(LIGHT_CTRL_OP_JOIN), "join");
 	zassert_str_equal(light_ctrl_op_name(0u), "?");
 }
 

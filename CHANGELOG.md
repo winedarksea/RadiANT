@@ -33,7 +33,14 @@ reads.
   keep-alive. `CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL` (default n) lets the
   dongle take these commands over MQTT (`radiant/<bridge>/<uuid>/light/set`)
   and report each result. `tools/ant_light_control.py` drives a light from a
-  host through any ANT stick.
+  host through any ANT stick. Networks (L3), formed as the Edge forms them:
+  the main light connected with its secondary count, each secondary on its
+  own channel with its index and the main light's channel ID, and settings
+  for one light sent through the main light and confirmed by the page 1 it
+  relays. `radiant_light_net_plan()` (and `ant_pages.lgt_net_plan`) decides
+  between forming, joining and waiting (spec 5.2.2). Over MQTT: `join
+  <main uuid>`, `mode N all`, `off all`; on the host: `--device a,b` and
+  `mode:N@I`.
 
 - Bike Lights, the light side: `radiant_light_master` (and its Python
   mirror `ant_pages.LightMaster`, `ant_sim.py --profile bike-light`) runs a
