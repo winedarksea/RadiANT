@@ -672,7 +672,7 @@ config ANT_DONGLE_BIKE_LIGHTS
 config ANT_DONGLE_BIKE_LIGHT_CONTROL
 	bool "Command bound ANT+ bike lights (connect, mode, off, disconnect)"
 	depends on ANT_DONGLE_BIKE_LIGHTS && ANT_DONGLE_SELF_CHANNELS > 0
-	depends on ANT_DONGLE_MQTT_SINK || ANT_DONGLE_MATTER
+	depends on ANT_DONGLE_MQTT_SINK || RADIANT_MATTER_BIKE_LIGHT
 	default n
 	help
 	  The dongle as an ANT+ Bike Lights controller for up to 4 bound

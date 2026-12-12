@@ -2333,7 +2333,11 @@ CHIP_ERROR RadiantMatter::LightCommand(chip::EndpointId endpoint, bool on)
 	LOG_INF("matter: endpoint %u -> light %u %s", endpoint, (unsigned int)r.source,
 		on ? "on" : "off");
 	/* k_msgq_put(K_NO_WAIT) and a semaphore: never blocks. */
-	return light_ctrl_request(&r) == 0 ? CHIP_NO_ERROR : CHIP_ERROR_BUSY;
+	if (light_ctrl_request(&r) != 0) {
+		LOG_WRN("matter: light %u busy (queue full)", (unsigned int)r.source);
+		return CHIP_ERROR_BUSY;
+	}
+	return CHIP_NO_ERROR;
 #else
 	ARG_UNUSED(endpoint);
 	ARG_UNUSED(on);

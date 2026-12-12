@@ -1498,9 +1498,9 @@ on with the light decoder and `CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL`.
 at each bind and treats a refused binding as the index unbound: rows dropped,
 the source forgotten by `radiant_matter.c`, its samples not passed on. The
 On/Off Light row, its device type and the command path are not compiled. (A
-light's fields would map to nothing anyway, since a boolean has no row; the
-guard makes that a rule rather than an accident.) The release row asserts the
-symbol is not set.
+light's booleans have no row anyway, and its common-page battery maps only to
+Power Source, which the glue declines; the guard makes that a rule rather than
+an accident.) The release row asserts the symbol is not set.
 
 **On, one endpoint per light.** The row is keyed on the source, not on the
 field type, because booleans are common (a radar's Available, the light's own
@@ -1515,8 +1515,16 @@ write to the external attribute lands in the device's `HandleWrite()`. That
 queues a request for the light (`light_ctrl.c`: On resumes the last mode the
 light was seen in, mode 1 if none; Off is mode off) and returns without
 storing anything. The attribute changes when the light's page 1 does, about a
-second later. It never shows a state the light is not in, so a refused or lost
-command needs no revert. A request that cannot be queued (no bound light behind
+second later. It shows the light's last report, never a commanded state, so a
+refused or lost command needs no revert.
+
+**A light no longer heard reads off.** The adapter's Available = 0 (2 s
+without a light page) or a STALE re-post of ON writes OnOff 0, the occupancy
+rule ("not known to be on"); Reachable still means bound. Without it a light
+out of range would read "on" for ever, and the on-off-server, which writes
+nothing when OnOff already reads the command's value, would swallow every On.
+In the ~1 s before the light reports a command, a second Toggle reads the old
+value too, so two quick Toggles give On, On. A request that cannot be queued (no bound light behind
 the endpoint, the queue full) fails the command; a queued one succeeds at once,
 because the CHIP thread never waits for the radio. Each request carries the
 binding's uuid and is answered `no_light` if the index was rebound before its
