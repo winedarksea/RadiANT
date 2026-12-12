@@ -37,6 +37,7 @@ struct light_ctrl_req {
 	bool     all;         /* mode/off: every light of this main's network */
 	uint64_t main_uuid;   /* LIGHT_CTRL_OP_JOIN: the main light's binding */
 	uint32_t main_source; /* ...its binding index, filled by the caller */
+	uint64_t uuid;        /* the binding's uuid when queued; 0: not checked */
 };
 
 static inline const char *light_ctrl_op_name(uint8_t op)
@@ -93,6 +94,7 @@ static inline int light_ctrl_parse(const char *p, size_t len, struct light_ctrl_
 	}
 	r->mode = 0u;
 	r->all = false;
+	r->uuid = 0u;
 	r->main_uuid = 0u;
 	if (len > 4u && memcmp(&p[len - 4u], " all", 4u) == 0 &&
 	    (light_ctrl_word(p, len - 4u, "off") ||

@@ -42,6 +42,18 @@ LOG_MODULE_REGISTER(light_ctrl, LOG_LEVEL_INF);
 K_MSGQ_DEFINE(req_q, sizeof(struct light_ctrl_req), 4, 8);
 static K_SEM_DEFINE(wake, 0, 1);
 
+#if !defined(CONFIG_ANT_DONGLE_MQTT_SINK)
+/* No MQTT in this image (a Matter one, CONFIG_RADIANT_MATTER_BIKE_LIGHT): a
+ * result is the log line finish() writes, and a command's effect shows as the
+ * light's own state on its OnOff attribute. */
+void light_ctrl_publish_result(uint32_t source, uint8_t op, const char *result)
+{
+	ARG_UNUSED(source);
+	ARG_UNUSED(op);
+	ARG_UNUSED(result);
+}
+#endif
+
 /*
  * One slot per light the dongle commands: its controller, and what the RX
  * tap copied for it. The tap's fields (src_tap, ch_tap, page, fresh,
@@ -298,6 +310,15 @@ static bool take(uint32_t now)
 	cur_join_stage = 0u;
 	cur_since = now;
 	ch = light_channel(r.source);
+	if (ch != NO_CHANNEL && r.uuid != 0u) {
+		/* Queued for one light, and the index may have been rebound to
+		 * another since (an unbind, a pairing): not that one. */
+		const struct radiant_binding *b = radiant_binding_get(r.source);
+
+		if (b == NULL || b->uuid != r.uuid) {
+			ch = NO_CHANNEL;
+		}
+	}
 	cur_light = ch == NO_CHANNEL ? NO_SLOT : slot_for(r.source, ch, now);
 	if (cur_light == NO_SLOT) {
 		finish(ch == NO_CHANNEL ? "no_light" : "busy");

@@ -36,6 +36,11 @@
 
 #define LIGHT_CTRL_SLOTS 4
 
+/* C linkage: the Matter glue (ant_bridge.cpp) queues requests too. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* Any thread. 0, or -ENOBUFS when the queue (4) is full. The result is
  * published either way. */
 int light_ctrl_request(const struct light_ctrl_req *r);
@@ -51,5 +56,9 @@ void light_ctrl_idle(uint32_t ms);
 
 /* Where a result goes: mqtt_sink.c (the option depends on the sink). */
 void light_ctrl_publish_result(uint32_t source, uint8_t op, const char *result);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* LIGHT_CTRL_H_ */

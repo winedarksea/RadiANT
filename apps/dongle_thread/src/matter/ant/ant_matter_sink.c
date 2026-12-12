@@ -42,8 +42,17 @@
 #include <radiant/radiant_binding.h>
 #include <radiant/radiant_bridge.h>
 #include <radiant/radiant_matter.h>
+#include <radiant/radiant_profile_light.h>
 
 #include "ant_matter.h"
+
+/*
+ * Sources whose binding the Matter plane refuses
+ * (radiant_matter_devtype_admitted(): a bike light unless
+ * CONFIG_RADIANT_MATTER_BIKE_LIGHT). Bit per binding index; set and cleared
+ * at each bind, read by publish().
+ */
+static atomic_t refused;
 
 /* Everything. See the header comment: the flags on a declined field are still
  * this sink's business. Returning true unconditionally is cheaper than any
@@ -62,6 +71,9 @@ static void matter_glue_publish(const struct radiant_sample *s)
 		 * binding, no endpoint and no reachability. */
 		return;
 	}
+	if (atomic_test_bit(&refused, s->source)) {
+		return;
+	}
 	ant_matter_note_sample(s->source, s->flags, s->field_type, s->field_id,
 			       s->raw);
 }
@@ -71,6 +83,32 @@ static void matter_glue_binding_changed(uint32_t source, const struct radiant_bi
 	if (source >= RADIANT_BINDING_MAX) {
 		return;
 	}
+
+	/*
+	 * THE GUARD (radiant_matter.h). A refused binding is, to the Matter
+	 * plane, the index unbound: the glue drops whatever an earlier binding
+	 * left there, radiant_matter.c forgets the source - so none of its
+	 * samples creates or writes anything - and this sink stops passing them
+	 * on. The next admitted bind of the index clears all three.
+	 */
+	if (b != NULL && !radiant_matter_devtype_admitted(b->devtype)) {
+		atomic_set_bit(&refused, source);
+		ant_matter_binding_changed(source, NULL);
+		radiant_matter_forget_source(source);
+		return;
+	}
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
+	/* At a bind, before anything admits the source, so the light's first
+	 * sample finds it. Not at an unbind: the forget below blocks the
+	 * source, and clearing the mark first would let a departing light's
+	 * queued ON reach the ordinary table in between. */
+	if (b != NULL) {
+		radiant_matter_set_light_source(source,
+						b->devtype == RADIANT_PROFILE_LIGHT_DEVICE_TYPE);
+	}
+#endif
+	atomic_clear_bit(&refused, source);
+
 	/* The glue first: on an unbind that marks its rows for removal. */
 	ant_matter_binding_changed(source, b);
 

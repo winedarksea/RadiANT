@@ -17,7 +17,9 @@
 #include <radiant/radiant_common_adapter.h>
 #include <radiant/radiant_env_adapter.h>
 #include <radiant/radiant_hr_adapter.h>
+#include <radiant/radiant_light_adapter.h>
 #include <radiant/radiant_matter.h>
+#include <radiant/radiant_profile_light.h>
 #include <radiant/radiant_rules.h>
 
 /* ---------------------------------------------------------------------------
@@ -99,6 +101,12 @@ static void matter_before(void *f)
 	/* Not part of reset (see radiant_matter.h), so every case starts
 	 * from the shipped default explicitly. */
 	radiant_matter_set_hr_passenger(false);
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
+	/* Binding state, not reset by radiant_matter_reset() either. */
+	for (uint32_t i = 0u; i < 32u; i++) {
+		radiant_matter_set_light_source(i, false);
+	}
+#endif
 	/* First-sight creation, so the single-sample cases below keep testing
 	 * what they were written for. The confirmation gate has its own cases
 	 * (which set the shipped default), and radiant_matter_combo runs the
@@ -741,6 +749,203 @@ ZTEST(radiant_matter, test_wind_has_no_row_and_that_is_the_design)
 	zassert_is_null(radiant_matter_row(RADIANT_FIELD_SPEED));
 	zassert_is_null(radiant_matter_row(RADIANT_FIELD_ANGLE));
 }
+
+/* ---------------------------------------------------------------------------
+ * The bike light (CONFIG_RADIANT_MATTER_BIKE_LIGHT, off by default and
+ * staying off). radiant.unit runs these with it off; the
+ * radiant.unit.matter_bike_light scenario with it on, where the last case
+ * exists only.
+ * ---------------------------------------------------------------------------
+ */
+
+ZTEST(radiant_matter, test_a_bike_light_is_admitted_only_with_the_option)
+{
+	/* The one guard: the glue forgets a refused source at its bind. */
+	zassert_equal(radiant_matter_devtype_admitted(RADIANT_PROFILE_LIGHT_DEVICE_TYPE),
+		      IS_ENABLED(CONFIG_RADIANT_MATTER_BIKE_LIGHT));
+	zassert_true(radiant_matter_devtype_admitted(0x78u)); /* heart rate */
+	zassert_true(radiant_matter_devtype_admitted(0x0Bu)); /* power */
+	zassert_true(radiant_matter_devtype_admitted(0x11u)); /* fitness equipment */
+	zassert_true(radiant_matter_devtype_admitted(0x28u)); /* radar */
+	zassert_true(radiant_matter_devtype_admitted(0x00u));
+}
+
+ZTEST(radiant_matter, test_a_light_on_field_on_an_unmarked_source_has_no_endpoint)
+{
+	struct radiant_sample s;
+
+	/* A boolean has no row of its own, so a light's fields reach nothing
+	 * unless its source was marked (with the option on) - and a radar's
+	 * Available, also a boolean, never does. */
+	s = mk(3u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	post_drain(&s);
+	s = mk(3u, RADIANT_LIGHT_FIELD_AVAILABLE, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	post_drain(&s);
+
+	zassert_equal(last.writes, 0u);
+	zassert_equal(radiant_matter_endpoint_count(), 0u);
+
+	/* What the glue does with a refused binding (the option off): forget
+	 * the source. Then even the field a light has that the table does map,
+	 * its common-page battery, creates nothing. */
+	radiant_matter_forget_source(3u);
+	s = mk(3u, 0x20u, RADIANT_FIELD_BATTERY_SOC, 90, 0);
+	post_drain(&s);
+	zassert_equal(last.writes, 0u);
+	zassert_equal(radiant_matter_endpoint_count(), 0u);
+}
+
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
+ZTEST(radiant_matter, test_a_marked_light_is_one_on_off_light_endpoint)
+{
+	static const struct {
+		uint8_t field_id;
+		uint8_t field_type;
+		int64_t raw;
+	} others[] = {
+		{ RADIANT_LIGHT_FIELD_AVAILABLE, RADIANT_FIELD_BOOLEAN_STATE, 1 },
+		{ RADIANT_LIGHT_FIELD_MODE, RADIANT_FIELD_ENUM_GENERIC, 1 },
+		{ RADIANT_LIGHT_FIELD_INTENSITY, RADIANT_FIELD_PERCENTAGE, 80 },
+		{ RADIANT_LIGHT_FIELD_LIGHT_TYPE, RADIANT_FIELD_ENUM_GENERIC, 2 },
+		{ RADIANT_LIGHT_FIELD_BATTERY, RADIANT_FIELD_ENUM_GENERIC, 3 },
+		{ RADIANT_LIGHT_FIELD_CONNECTED, RADIANT_FIELD_BOOLEAN_STATE, 1 },
+		{ RADIANT_LIGHT_FIELD_LIGHT_INDEX, RADIANT_FIELD_ENUM_GENERIC, 1 },
+		/* A common-page battery: the table's Power Source row, which a
+		 * light source does not get. */
+		{ 0x20u, RADIANT_FIELD_BATTERY_SOC, 90 },
+	};
+	const struct radiant_matter_endpoint *e;
+	struct radiant_sample s;
+	uint16_t ep;
+	int64_t v;
+
+	radiant_matter_set_light_source(3u, true);
+
+	s = mk(3u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	post_drain(&s);
+	zassert_equal(radiant_matter_endpoint_count(), 1u);
+	e = radiant_matter_endpoint_at(0u);
+	zassert_not_null(e);
+	zassert_equal(e->device_type, RADIANT_MATTER_DEVTYPE_ON_OFF_LIGHT);
+	zassert_equal(e->device_type, 0x0100u);
+	zassert_equal(e->source, 3u);
+	zassert_equal(find_write(RADIANT_MATTER_CLUSTER_ON_OFF, RADIANT_MATTER_ATTR_ON_OFF, &v, &ep),
+		      1);
+	zassert_equal(v, 1);
+	zassert_equal(ep, e->endpoint_id);
+
+	for (size_t i = 0u; i < ARRAY_SIZE(others); i++) {
+		s = mk(3u, others[i].field_id, others[i].field_type, others[i].raw, 0);
+		post_drain(&s);
+	}
+	zassert_equal(radiant_matter_endpoint_count(), 1u, "got %u",
+		      (unsigned int)radiant_matter_endpoint_count());
+	zassert_equal(n_writes, 1u, "got %u", (unsigned int)n_writes);
+
+	/* Off: the same endpoint, written 0. */
+	s = mk(3u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 0, 0);
+	post_drain(&s);
+	zassert_equal(n_writes, 2u);
+	zassert_equal(last.cluster, RADIANT_MATTER_CLUSTER_ON_OFF);
+	zassert_equal(last.endpoint_id, ep);
+	zassert_equal(last.value, 0);
+
+	/* Another source, unmarked: nothing. */
+	s = mk(4u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	post_drain(&s);
+	zassert_equal(radiant_matter_endpoint_count(), 1u);
+	zassert_equal(n_writes, 2u);
+
+	/* Converted through the same row: ON is 0/1, the others decline. */
+	s = mk(3u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	zassert_true(radiant_matter_convert(&s, &v));
+	zassert_equal(v, 1);
+	s = mk(3u, RADIANT_LIGHT_FIELD_MODE, RADIANT_FIELD_ENUM_GENERIC, 1, 0);
+	zassert_false(radiant_matter_convert(&s, &v));
+
+	/* Unmarked (the index rebound to something else): its booleans have
+	 * no row again, and an ordinary row is back for the source. */
+	radiant_matter_set_light_source(3u, false);
+	s = mk(3u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	post_drain(&s);
+	zassert_equal(n_writes, 2u);
+	s = mk(3u, 0x22u, RADIANT_FIELD_TEMPERATURE, 29815, -2);
+	post_drain(&s);
+	zassert_equal(find_write(RADIANT_MATTER_CLUSTER_TEMP_MEASUREMENT,
+				 RADIANT_MATTER_ATTR_MEASURED_VALUE, &v, NULL),
+		      1);
+	zassert_equal(v, 2500);
+}
+
+ZTEST(radiant_matter, test_a_light_no_longer_heard_reads_off)
+{
+	struct radiant_sample s;
+	uint16_t ep;
+	int64_t v;
+
+	radiant_matter_set_light_source(3u, true);
+
+	/* Lost before it ever had an endpoint: nothing to clear, none made. */
+	s = mk(3u, RADIANT_LIGHT_FIELD_AVAILABLE, RADIANT_FIELD_BOOLEAN_STATE, 0, 0);
+	post_drain(&s);
+	zassert_equal(radiant_matter_endpoint_count(), 0u);
+	zassert_equal(n_writes, 0u);
+
+	s = mk(3u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	post_drain(&s);
+	zassert_equal(find_write(RADIANT_MATTER_CLUSTER_ON_OFF, RADIANT_MATTER_ATTR_ON_OFF, &v, &ep),
+		      1);
+	zassert_equal(v, 1);
+
+	/* The adapter's 2 s timeout: Available 0. Without the lost edge the
+	 * endpoint would read on for ever (and CHIP would swallow an On). */
+	s = mk(3u, RADIANT_LIGHT_FIELD_AVAILABLE, RADIANT_FIELD_BOOLEAN_STATE, 0, 0);
+	post_drain(&s);
+	zassert_equal(n_writes, 2u);
+	zassert_equal(last.endpoint_id, ep);
+	zassert_equal(last.cluster, RADIANT_MATTER_CLUSTER_ON_OFF);
+	zassert_equal(last.value, 0);
+
+	/* Heard again, still on: written at once, the deadband forgotten. */
+	s = mk(3u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	post_drain(&s);
+	zassert_equal(n_writes, 3u);
+	zassert_equal(last.value, 1);
+
+	/* The liveness sink's STALE re-post of ON = 1: off, not on. */
+	s = mk(3u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	s.flags = RADIANT_SAMPLE_STALE;
+	post_drain(&s);
+	zassert_equal(n_writes, 4u);
+	zassert_equal(last.value, 0);
+
+	/* Available 1 is not an edge. */
+	s = mk(3u, RADIANT_LIGHT_FIELD_AVAILABLE, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	post_drain(&s);
+	zassert_equal(n_writes, 4u);
+
+	/* Forgotten (unbound): nothing, the lost edge included; admitted
+	 * again (rebound): the light's next page 1 makes its endpoint anew. */
+	radiant_matter_forget_source(3u);
+	s = mk(3u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	post_drain(&s);
+	s = mk(3u, RADIANT_LIGHT_FIELD_AVAILABLE, RADIANT_FIELD_BOOLEAN_STATE, 0, 0);
+	post_drain(&s);
+	zassert_equal(n_writes, 4u);
+	/* Released (endpoint_count() is the high-water mark, not live ones). */
+	zassert_is_null(radiant_matter_endpoint_for(3u, RADIANT_LIGHT_FIELD_ON,
+						    RADIANT_FIELD_BOOLEAN_STATE));
+	radiant_matter_admit_source(3u);
+	s = mk(3u, RADIANT_LIGHT_FIELD_ON, RADIANT_FIELD_BOOLEAN_STATE, 1, 0);
+	post_drain(&s);
+	zassert_equal(n_writes, 5u);
+	zassert_equal(last.value, 1);
+	zassert_not_null(radiant_matter_endpoint_for(3u, RADIANT_LIGHT_FIELD_ON,
+						     RADIANT_FIELD_BOOLEAN_STATE));
+	/* The released slot is reused, not a second one. */
+	zassert_equal(radiant_matter_endpoint_count(), 1u);
+}
+#endif /* CONFIG_RADIANT_MATTER_BIKE_LIGHT */
 
 /* ---------------------------------------------------------------------------
  * Package E6 - the deadbands
