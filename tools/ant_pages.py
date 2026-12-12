@@ -6540,8 +6540,11 @@ class LightController:
 
     def __init__(self, controller_id: int, now_ms: int = 0, *, keepalive_ms=0,
                  confirm_ms=0, tries=0):
-        if keepalive_ms > LGT_CTRL_KEEPALIVE_MAX_MS:
-            raise ValueError("keep-alive over 29 s")
+        for name, v, top in (("controller id", controller_id, 0xFF),
+                             ("keep-alive", keepalive_ms, LGT_CTRL_KEEPALIVE_MAX_MS),
+                             ("confirm", confirm_ms, 0xFFFFFFFF), ("tries", tries, 0xFF)):
+            if not 0 <= v <= top:
+                raise ValueError(f"{name} {v} out of range")
         self.controller_id = controller_id
         self.keepalive_ms = keepalive_ms or LGT_CTRL_KEEPALIVE_MS
         self.confirm_ms = confirm_ms or LGT_CTRL_CONFIRM_MS
@@ -6568,8 +6571,8 @@ class LightController:
         return (now - since) & 0xFFFFFFFF >= ms
 
     def set_light(self, device_number: int, trans_type: int) -> None:
-        if not device_number:
-            raise ValueError("device number 0")
+        if not 1 <= device_number <= 0xFFFF or not 0 <= trans_type <= 0xFF:
+            raise ValueError("device number 1-65535, trans type 0-255")
         self.device_number, self.trans_type = device_number, trans_type
 
     def busy(self) -> bool:
@@ -6581,6 +6584,8 @@ class LightController:
         self.cmd, self.body, self.sends, self.send_now = cmd, body, 0, True
 
     def connect(self, state: int = 0) -> None:
+        if not 0 <= state <= 3:
+            raise ValueError("connect state 0-3")  # before busy, as the C
         if self.cmd is not None:
             raise RuntimeError("busy")
         if not self.device_number:
@@ -6621,7 +6626,7 @@ class LightController:
             return st["seq"] == self.seq
         return st["light_index"] == 0
 
-    def rx(self, body: bytes, now_ms: int = 0) -> None:
+    def rx(self, body: bytes, now_ms: int) -> None:
         if len(body) != 8 or body[0] != PAGE_LGT_STATE or body[1] > LGT_INDEX_MAIN:
             return
         self.state = decode_lgt_state(body)
@@ -6660,7 +6665,7 @@ class LightController:
             return encode_lgt_main_id(self.device_number, self.trans_type)
         return None
 
-    def tx_result(self, ok: bool, now_ms: int = 0) -> None:
+    def tx_result(self, ok: bool, now_ms: int) -> None:
         if self.tx == "cmd" and not ok and self.cmd is not None:
             self.send_now = True
         elif self.tx == "keepalive" and not ok:

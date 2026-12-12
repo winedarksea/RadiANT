@@ -373,7 +373,10 @@ ZTEST(radiant_light_ctrl, test_lost_light_and_arguments)
 	struct radiant_profile_light_settings s = mode_cmd(6u);
 	uint8_t b[8];
 
+	init_ctl(0u);
+	zassert_equal(radiant_light_ctrl_connect(&ctl, 4u), -EINVAL, "the argument first");
 	zassert_equal(radiant_light_ctrl_init(&ctl, &cfg, 0u), -EINVAL, "over 29 s");
+	zassert_equal(ctl.device_number, DEV, "a refused cfg changes nothing");
 	cfg.keepalive_ms = 1000u;
 	cfg.confirm_ms = 1000u;
 	zassert_equal(radiant_light_ctrl_init(&ctl, &cfg, 0u), -EINVAL);
