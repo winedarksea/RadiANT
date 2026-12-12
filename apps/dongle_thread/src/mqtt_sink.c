@@ -78,6 +78,9 @@
 
 #include "bridge_app.h"
 #include "mqtt_backoff.h"
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
+#include "light_ctrl.h"
+#endif
 
 LOG_MODULE_REGISTER(mqtt_sink, LOG_LEVEL_INF);
 
@@ -416,6 +419,138 @@ static uint64_t bound_uuid[RADIANT_BINDING_MAX];
 
 static void arm_backoff(void);
 
+/* -- Bike light commands (CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL) --------------
+ *
+ * In: radiant/<bridge>/<uuid>/light/set, parsed in the event handler (on this
+ * file's keepalive thread, inside mqtt_input) and queued to light_ctrl.c. Out:
+ * the result, handed over by the self-channel thread through light_res[] and
+ * published by the keepalive thread, so no radio thread waits on a socket.
+ */
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
+static int publish_raw(const char *topic, const char *payload, bool retain);
+
+#define LIGHT_RESULTS 4u
+
+struct light_res {
+	uint32_t source;
+	uint8_t  op;
+	char     result[10];
+};
+
+static struct k_spinlock light_lock;
+static struct light_res light_res[LIGHT_RESULTS];
+static uint8_t light_n;
+static bool light_sub_wanted;
+
+void light_ctrl_publish_result(uint32_t source, uint8_t op, const char *result)
+{
+	k_spinlock_key_t key = k_spin_lock(&light_lock);
+
+	if (light_n < LIGHT_RESULTS) {
+		light_res[light_n].source = source;
+		light_res[light_n].op = op;
+		(void)strncpy(light_res[light_n].result, result,
+			      sizeof(light_res[light_n].result) - 1u);
+		light_res[light_n].result[sizeof(light_res[light_n].result) - 1u] = '\0';
+		light_n++;
+	}
+	k_spin_unlock(&light_lock, key);
+}
+
+/* A PUBLISH from the broker: read its whole payload (the stream must stay
+ * in step whatever it is), then queue the command if it is one. */
+static void light_on_publish(struct mqtt_client *c, const struct mqtt_publish_param *p)
+{
+	char payload[16];
+	size_t len = p->message.payload.len;
+	size_t got = 0u;
+	struct light_ctrl_req r;
+	uint64_t uuid;
+
+	while (got < len) {
+		uint8_t chunk[16];
+		size_t n = MIN(len - got, sizeof(chunk));
+		int rc = mqtt_read_publish_payload_blocking(c, chunk, n);
+
+		if (rc <= 0) {
+			return;
+		}
+		if (got < sizeof(payload)) {
+			memcpy(&payload[got], chunk, MIN((size_t)rc, sizeof(payload) - got));
+		}
+		got += (size_t)rc;
+	}
+	if (len > sizeof(payload) ||
+	    light_ctrl_topic_uuid((const char *)p->message.topic.topic.utf8,
+				  p->message.topic.topic.size,
+				  CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, &uuid) != 0 ||
+	    light_ctrl_parse(payload, len, &r) != 0) {
+		LOG_WRN("light: ignored a command (%u bytes)", (unsigned int)len);
+		return;
+	}
+	r.source = RADIANT_BINDING_NONE;
+	for (uint32_t i = 0u; i < RADIANT_BINDING_MAX; i++) {
+		const struct radiant_binding *b = radiant_binding_get(i);
+
+		if (b != NULL && b->uuid == uuid) {
+			r.source = i;
+			break;
+		}
+	}
+	if (r.source == RADIANT_BINDING_NONE) {
+		LOG_WRN("light: no binding for that uuid");
+		return;
+	}
+	(void)light_ctrl_request(&r);
+}
+
+/* Keepalive thread, `lock` held, connected. */
+static void light_service(void)
+{
+	struct light_res out[LIGHT_RESULTS];
+	uint8_t n;
+	k_spinlock_key_t key;
+
+	if (light_sub_wanted) {
+		static char sub_topic[TOPIC_MAX];
+		struct mqtt_topic t;
+		struct mqtt_subscription_list list;
+
+		(void)snprintf(sub_topic, sizeof(sub_topic), "radiant/%s/+/light/set",
+			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID);
+		t.topic.utf8 = (const uint8_t *)sub_topic;
+		t.topic.size = strlen(sub_topic);
+		t.qos = MQTT_QOS_0_AT_MOST_ONCE;
+		list.list = &t;
+		list.list_count = 1u;
+		list.message_id = 1u;
+		if (mqtt_subscribe(&client, &list) == 0) {
+			light_sub_wanted = false;
+		}
+	}
+	key = k_spin_lock(&light_lock);
+	n = light_n;
+	memcpy(out, light_res, sizeof(out));
+	light_n = 0u;
+	k_spin_unlock(&light_lock, key);
+	for (uint8_t i = 0u; i < n; i++) {
+		const struct radiant_binding *b = radiant_binding_get(out[i].source);
+		char uuid[17];
+		char payload[24];
+
+		if (b == NULL) {
+			continue;
+		}
+		uuid_str(b->uuid, uuid, sizeof(uuid));
+		(void)snprintf(work_topic, sizeof(work_topic), "radiant/%s/%s/light/result",
+			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, uuid);
+		(void)snprintf(payload, sizeof(payload), "%s %s",
+			       light_ctrl_op_name(out[i].op), out[i].result);
+		(void)publish_raw(work_topic, payload, false);
+	}
+}
+#endif /* CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL */
+
 static void mqtt_evt_handler(struct mqtt_client *c, const struct mqtt_evt *evt)
 {
 	ARG_UNUSED(c);
@@ -427,6 +562,9 @@ static void mqtt_evt_handler(struct mqtt_client *c, const struct mqtt_evt *evt)
 			connected = false;
 		} else {
 			connected = true;
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
+			light_sub_wanted = true;
+#endif
 			LOG_INF("connected to broker %s:%d",
 				CONFIG_ANT_DONGLE_MQTT_BROKER,
 				CONFIG_ANT_DONGLE_MQTT_PORT);
@@ -444,6 +582,11 @@ static void mqtt_evt_handler(struct mqtt_client *c, const struct mqtt_evt *evt)
 		 * touches any of this (see there). */
 		arm_backoff();
 		break;
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
+	case MQTT_EVT_PUBLISH:
+		light_on_publish(c, &evt->param.publish);
+		break;
+#endif
 	default:
 		break;
 	}
@@ -1360,6 +1503,11 @@ static void mqtt_keepalive_fn(void *a, void *b, void *c)
 			(void)keepalive_connect();
 		}
 		drain_owed();
+#ifdef CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL
+		if (connected) {
+			light_service();
+		}
+#endif
 
 		/*
 		 * Once a minute, on the same console everything else in this

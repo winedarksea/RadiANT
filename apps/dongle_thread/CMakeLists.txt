@@ -359,6 +359,9 @@ if(CONFIG_ANT_DONGLE_SELF_CHANNELS GREATER 0)
   # The linked RD channel, polled from self_channels.c's thread.
   target_sources_ifdef(CONFIG_ANT_DONGLE_RD_LINK app PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/rd_link.c")
+  # Commanding a bound bike light, also from that thread (light_ctrl.h).
+  target_sources_ifdef(CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL app PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/light_ctrl.c")
   # Pairings that survive a reboot. Always compiled with the self channels:
   # without CONFIG_ANT_DONGLE_BINDING_STORE its I/O is a no-op (binding_store.h).
   target_sources(app PRIVATE

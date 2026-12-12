@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The bike light command payloads and topics (src/light_ctrl_cmd.h): pure
+# parsing, so native_sim is the right place.
+tests:
+  dongle_thread.light_ctrl_cmd:
+    tags:
+      - radiant
+      - bridge
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
