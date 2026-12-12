@@ -11488,7 +11488,10 @@ ZTEST(api, test_shared_slave_mid_burst_foreign_opener_is_no_continuation)
 /* Review 2026-12-12: a frame on the same address bytes but another
  * transmission type is another sensor's. Heard in the continuation window as
  * an opener for another slave, it ended the accepted burst before anything
- * checked its type, so the real sender's next packet went unacknowledged. */
+ * checked its type, so the real sender's next packet went unacknowledged.
+ * Ignored, it leaves the window as if empty: the engine repeats packet 0's
+ * acknowledgement, as for a lost packet, and the sender retries into the
+ * window after it. */
 ZTEST(api, test_shared_slave_mid_burst_other_ttype_keeps_burst)
 {
 	const struct radiant_api_stats *s = radiant_api_stats_get();
@@ -11497,10 +11500,11 @@ ZTEST(api, test_shared_slave_mid_burst_other_ttype_keeps_burst)
 	static const uint8_t mine1[8] = { 8, 8, 8, 8, 8, 8, 8, 8 };
 	uint8_t  ack0 = radiant_transfer_reply_ctrl(RADIANT_CTRL_BURST_OPEN_SEQ0);
 	uint8_t  ack1 = radiant_transfer_reply_ctrl(RADIANT_CTRL_BURST_SEQ1);
+	uint8_t  ackd = radiant_transfer_reply_ctrl(RADIANT_CTRL_ACK_DATA_OPEN);
 	uint16_t dev;
 	uint32_t acks0;
 	uint32_t acks1;
-	uint32_t sent;
+	uint32_t acksd;
 	uint32_t foreign;
 
 	api_long_match();
@@ -11513,18 +11517,30 @@ ZTEST(api, test_shared_slave_mid_burst_other_ttype_keeps_burst)
 	(void)air_shared(dev, RADIANT_CTRL_BURST_OPEN_SEQ0, SHARED_TT_2B, mine0);
 	zassert_equal(acks0 + 1u, count_tx_with_ctrl(ack0),
 		      "setup: packet 0 of its own burst was not acknowledged");
-	sent = count_tx_all();
+	acksd = count_tx_with_ctrl(ackd);
 	foreign = s->rx_ttype_mismatch;
 
 	air_shared_next(dev, RADIANT_CTRL_ACK_DATA_OPEN, SHARED_TT_1B, other);
-	zassert_equal(sent, count_tx_all(),
-		      "something was transmitted for another sensor's frame");
+	zassert_equal(acksd, count_tx_with_ctrl(ackd),
+		      "another sensor's opener was acknowledged");
 	zassert_equal(foreign + 1u, s->rx_ttype_mismatch,
 		      "another sensor's frame was not counted as foreign");
 
+	/* The window after the repeated acknowledgement. */
+	for (int i = 0; i < 40; i++) {
+		const struct fake_radio_arm *w = last_arm_of(FAKE_RADIO_ARM_RX);
+
+		if (w != NULL && !w->terminated) {
+			break;
+		}
+		fake_radio_advance(250u);
+		drain();
+	}
 	air_shared_next(dev, RADIANT_CTRL_BURST_SEQ1, SHARED_TT_2B, mine1);
 	zassert_equal(acks1 + 1u, count_tx_with_ctrl(ack1),
 		      "another sensor's frame ended the accepted burst");
+	zassert_equal(0u, count_msgs((uint8_t)RADIANT_WIRE_MESG_ACKNOWLEDGED_DATA_ID),
+		      "another sensor's opener was delivered");
 
 	end_of_test();
 }
