@@ -1375,6 +1375,39 @@ ZTEST(radiant_matter, test_the_endpoint_ceiling_announces_itself)
 }
 
 /*
+ * The nRF54LM20A image (apps/dongle_thread/matter_lm20.conf) raises the table
+ * to 48 so eight bound sensors fit: a heart-rate binding announces five
+ * endpoints, so eight need 40. Runs in radiant.unit.matter48; with the default
+ * 16 the case is skipped, because the budget does not close there by design.
+ */
+ZTEST(radiant_matter, test_eight_full_bindings_fit_a_48_endpoint_table)
+{
+	struct radiant_sample s;
+	uint32_t src;
+	uint8_t f;
+
+	if (RADIANT_MATTER_MAX_ENDPOINTS < 8u * 5u) {
+		ztest_test_skip();
+	}
+	for (src = 1u; src <= 8u; src++) {
+		for (f = 0u; f < 5u; f++) {
+			s = mk(src, f, RADIANT_FIELD_OCCUPANCY, 1, 0);
+			s.flags = RADIANT_SAMPLE_DERIVED;
+			radiant_bridge_post(&s);
+			radiant_bridge_drain();
+		}
+	}
+	zassert_equal(radiant_matter_endpoint_count(), 40u);
+	for (src = 1u; src <= 8u; src++) {
+		for (f = 0u; f < 5u; f++) {
+			zassert_not_null(radiant_matter_endpoint_for(src, f, RADIANT_FIELD_OCCUPANCY),
+					 "source %u field %u has no endpoint", (unsigned int)src,
+					 (unsigned int)f);
+		}
+	}
+}
+
+/*
  * The self channels evict a paired sensor to pair a new one, and the binding
  * index is then reused. Without a release, the table only grows: a bridge that
  * re-pairs often hits the ceiling above with two sensors in the house.
