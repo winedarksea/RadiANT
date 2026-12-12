@@ -4284,7 +4284,7 @@ class TestLightController(unittest.TestCase):
         c.tx_result(False, t)
         self.assertIsNone(c.next(t + 1))
         self.assertIsNotNone(c.next((t + ap.LGT_CTRL_CONFIRM_MS) & 0xFFFFFFFF))
-        c.tx_result(True)
+        c.tx_result(True, t)
         self.assertEqual(len(c.done), 1)
 
     def test_keepalive_holds_the_light(self):
@@ -4310,7 +4310,7 @@ class TestLightController(unittest.TestCase):
 
     def test_sequence_numbers(self):
         c = self.ctl()
-        c.rx(ap.encode_lgt_state(0, 2, 2, 0, seq=0))
+        c.rx(ap.encode_lgt_state(0, 2, 2, 0, seq=0), 0)
         c.settings(mode=6)
         self.assertEqual(c.seq, 1)
         c.lost()
@@ -4330,6 +4330,9 @@ class TestLightController(unittest.TestCase):
         self.assertIsNone(c.state)
 
     def test_lost_light_and_arguments(self):
+        c = self.ctl()
+        with self.assertRaises(ValueError):
+            c.connect(4)          # the argument first, as the C (-EINVAL)
         with self.assertRaises(ValueError):
             ap.LightController(4, keepalive_ms=30000)
         with self.assertRaises(ValueError):

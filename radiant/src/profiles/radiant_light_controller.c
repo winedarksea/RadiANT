@@ -32,24 +32,28 @@ static void finish(struct radiant_light_ctrl *c, enum radiant_light_ctrl_result 
 int radiant_light_ctrl_init(struct radiant_light_ctrl *c,
 			    const struct radiant_light_ctrl_cfg *cfg, uint32_t now_ms)
 {
-	if (c == NULL || cfg == NULL ||
-	    cfg->keepalive_ms > RADIANT_LIGHT_CTRL_KEEPALIVE_MAX_MS) {
+	struct radiant_light_ctrl_cfg k;
+
+	if (c == NULL || cfg == NULL) {
+		return -EINVAL;
+	}
+	/* Validated on a copy: a refused cfg leaves the controller as it was. */
+	k = *cfg;
+	if (k.keepalive_ms == 0u) {
+		k.keepalive_ms = RADIANT_LIGHT_CTRL_KEEPALIVE_MS;
+	}
+	if (k.confirm_ms == 0u) {
+		k.confirm_ms = RADIANT_LIGHT_CTRL_CONFIRM_MS;
+	}
+	if (k.tries == 0u) {
+		k.tries = RADIANT_LIGHT_CTRL_TRIES;
+	}
+	if (k.keepalive_ms > RADIANT_LIGHT_CTRL_KEEPALIVE_MAX_MS ||
+	    k.keepalive_ms <= k.confirm_ms) {
 		return -EINVAL;
 	}
 	memset(c, 0, sizeof(*c));
-	c->cfg = *cfg;
-	if (c->cfg.keepalive_ms == 0u) {
-		c->cfg.keepalive_ms = RADIANT_LIGHT_CTRL_KEEPALIVE_MS;
-	}
-	if (c->cfg.confirm_ms == 0u) {
-		c->cfg.confirm_ms = RADIANT_LIGHT_CTRL_CONFIRM_MS;
-	}
-	if (c->cfg.tries == 0u) {
-		c->cfg.tries = RADIANT_LIGHT_CTRL_TRIES;
-	}
-	if (c->cfg.keepalive_ms <= c->cfg.confirm_ms) {
-		return -EINVAL;
-	}
+	c->cfg = k;
 	c->last_tx = now_ms;
 	return 0;
 }
