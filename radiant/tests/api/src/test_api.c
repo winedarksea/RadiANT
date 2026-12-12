@@ -11413,6 +11413,28 @@ ZTEST(api, test_shared_slave_mid_burst_foreign_opener_replays_no_ack)
 	end_of_test();
 }
 
+/* A burst continuation packet in the open continuation window, advancing only
+ * past its acknowledgement (REPLY_US), so the next window is still ahead:
+ * air_shared()'s longer advance would let it close empty. */
+static void air_shared_next(uint16_t dev, uint8_t ctrl, uint8_t trans_type,
+			    const uint8_t payload[8])
+{
+	const struct fake_radio_arm *w;
+	uint8_t                      frame[FAKE_RADIO_AIR_FRAME_MAX];
+	uint8_t                      len;
+	radiant_time_t               t;
+
+	w = last_arm_of(FAKE_RADIO_ARM_RX);
+	zassert_not_null(w, "setup: no continuation window armed");
+	zassert_false(w->terminated, "setup: the continuation window had ended");
+	len = fake_radio_build_ant_frame(frame, dev, 0x0Bu, trans_type, payload);
+	frame[6] = ctrl;
+	t = w->t_open + ((w->t_close - w->t_open) / 2u);
+	zassert_equal(RADIANT_RADIO_OK_RC, fake_radio_air_frame(t, frame, len));
+	fake_radio_advance_to(t + RADIANT_TRANSFER_REPLY_US + 300u);
+	drain();
+}
+
 /* The same window after packet 1 (sequence bit 1): another slave's 0x8A,
  * sequence bit 0, was taken for the burst's next packet, acknowledged and
  * released to this slave's host as burst data. */
@@ -11438,7 +11460,7 @@ ZTEST(api, test_shared_slave_mid_burst_foreign_opener_is_no_continuation)
 	(void)air_shared(dev, RADIANT_CTRL_BURST_OPEN_SEQ0, SHARED_TT_2B, mine0);
 	zassert_equal(acks0 + 1u, count_tx_with_ctrl(ack0),
 		      "setup: packet 0 of its own burst was not acknowledged");
-	(void)air_shared(dev, RADIANT_CTRL_BURST_SEQ1, SHARED_TT_2B, mine1);
+	air_shared_next(dev, RADIANT_CTRL_BURST_SEQ1, SHARED_TT_2B, mine1);
 	zassert_equal(acks1 + 1u, count_tx_with_ctrl(ack1),
 		      "setup: packet 1 of its own burst was not acknowledged");
 	shared_clear_log();
