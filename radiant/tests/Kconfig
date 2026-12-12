@@ -66,4 +66,11 @@ config RADIANT_MATTER_BIKE_LIGHT
 	bool "test image: a bike light as a Matter On/Off Light"
 	default n
 
+# The Matter endpoint table size (radiant.unit.matter48), repeated from
+# radiant/Kconfig for the same reason as the bike light above. Same name, same
+# default.
+config RADIANT_MATTER_MAX_ENDPOINTS
+	int "test image: Matter endpoint table size"
+	default 16
+
 source "Kconfig.zephyr"

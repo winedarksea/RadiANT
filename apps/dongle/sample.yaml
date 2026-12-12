@@ -86,3 +86,17 @@ tests:
     tags: ant usb dongle nrf54 usbd
     build_only: true
     extra_args: ANT_RADIO=core
+  # Seeed XIAO nRF54LM20A: a board this repository defines (twister needs
+  # --board-root <repo>). UART at 57600 through the board's SAMD11 debugger,
+  # whose USB port is the only one wired; the RGB LED is three PWM channels.
+  # This is what scripts/build_all.ps1's `xiao` row builds.
+  sample.radiant_dongle.xiao_nrf54lm20a:
+    platform_allow: xiao_nrf54lm20a/nrf54lm20a/cpuapp
+    integration_platforms:
+      - xiao_nrf54lm20a/nrf54lm20a/cpuapp
+    tags: ant uart dongle nrf54 rgb
+    build_only: true
+    extra_args:
+      - ANT_RADIO=core
+      - EXTRA_CONF_FILE=rgb.conf
+      - EXTRA_DTC_OVERLAY_FILE=rgb_xiao_nrf54lm20a.overlay

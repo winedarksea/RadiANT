@@ -69,6 +69,21 @@ class TestRigFile(unittest.TestCase):
                             rig.device_number(rig.round("A"), "5340",
                                               "acquire"))
 
+    def test_a_port_receivers_rig_baud_reaches_ant_verify(self):
+        # 2026-12-12: the XIAO's 57600 wire was opened at run_targets()'s
+        # one default 115200, and every loss window read "no startup message".
+        import ant_multi_verify as mv
+        raw = minimal_raw()
+        raw["device"].append({"name": "UART", "address": "port:COM13",
+                              "baud": 57600, "part": "nrf54lm20a"})
+        rig = ac.parse_rig(raw)
+        devs = [rig.devices["UART"], rig.devices["R1"]]
+        cmds = [mv.child_command(t, 1.0, [1], [], Path("x.json"))
+                for t in ac._targets(devs)]
+        uart = cmds[0]
+        self.assertEqual(uart[uart.index("--baud") + 1], "57600")
+        self.assertNotIn("--baud", cmds[1])
+
     def test_overrides_are_typed(self):
         rig = ac.load_rig(RIG, ["phases.loss.seconds=30",
                                 "phases.ladder.rungs=levels"])

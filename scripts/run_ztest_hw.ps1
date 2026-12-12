@@ -42,6 +42,11 @@
 
 .PARAMETER Board
     Zephyr board target. Defaults to the nRF5340 DK's application core.
+    xiao_nrf54lm20a/nrf54lm20a/cpuapp builds with this repository as
+    BOARD_ROOT (boards/seeed/xiao_nrf54lm20a) and flashes through the board's
+    own SAMD11 CMSIS-DAP with scripts\flash_xiao.py instead of J-Link; Port
+    and Serial then default to that board's (COM13, probe 36356CFE), and Dtr
+    defaults on (the SAMD11 bridge is silent without it).
 
 .PARAMETER Port
     VCOM carrying the console. On the nRF5340 DK this is the SECOND enumerated
@@ -112,6 +117,19 @@ $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path $PSScriptRoot -Parent
 
+# The XIAO nRF54LM20A has no J-Link: its debugger is a SAMD11 CMSIS-DAP, and
+# its board definition lives in this repository.
+$isXiao = $Board -like 'xiao_nrf54lm20a/*'
+if ($isXiao) {
+    if (-not $PSBoundParameters.ContainsKey('Port'))   { $Port   = 'COM13' }
+    if (-not $PSBoundParameters.ContainsKey('Serial')) { $Serial = '36356CFE' }
+    # The SAMD11's CDC bridge sends nothing to a host that has not raised
+    # DTR: measured, a run without it captured zero bytes.
+    if (-not $PSBoundParameters.ContainsKey('Dtr'))    { $Dtr = [switch]$true }
+}
+$python = 'C:\ncs\toolchains\dcbdc366a1\opt\bin\python.exe'
+$flashXiao = Join-Path $PSScriptRoot 'flash_xiao.py'
+
 $appPath = Join-Path $repo $App
 if (-not (Test-Path (Join-Path $appPath 'CMakeLists.txt'))) {
     throw "no ztest application at $appPath (App is relative to the repo root)"
@@ -149,10 +167,10 @@ if (-not $SkipBuild) {
     Push-Location "C:\ncs\$NcsVersion"
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
+    $defs = @($ExtraConfig | ForEach-Object { "-D$_" })
+    if ($isXiao) { $defs += "-DBOARD_ROOT=$($repo -replace '\\','/')" }
     $cmakeArgs = @()
-    if ($ExtraConfig.Count -gt 0) {
-        $cmakeArgs = @('--') + ($ExtraConfig | ForEach-Object { "-D$_" })
-    }
+    if ($defs.Count -gt 0) { $cmakeArgs = @('--') + $defs }
     try {
         west -z "C:\ncs\$NcsVersion\zephyr" build `
             -s $appPath -b $Board -d $out -p always --no-sysbuild `
@@ -168,7 +186,7 @@ if (-not $SkipBuild) {
 if (-not (Test-Path $hex)) { throw "no image at $hex" }
 
 $jlink = 'C:\Program Files\SEGGER\JLink_V966\JLink.exe'
-if (-not (Test-Path $jlink)) { throw "no JLink.exe at $jlink" }
+if (-not $isXiao -and -not (Test-Path $jlink)) { throw "no JLink.exe at $jlink" }
 
 $tmp = Join-Path ([IO.Path]::GetTempPath()) 'radiant_ztest'
 New-Item -ItemType Directory -Force $tmp | Out-Null
@@ -197,8 +215,14 @@ New-JLinkScript $flashScript "loadfile $hex"
 New-JLinkScript $goScript    "g"
 
 Write-Host "flashing $hex -> $Board ($Serial)" -ForegroundColor Cyan
-& $jlink -NoGui 1 -SelectEmuBySN $Serial -CommanderScript $flashScript > (Join-Path $tmp 'flash.log')
-if ($LASTEXITCODE -ne 0) { throw "JLink flash failed; see $tmp\flash.log" }
+if ($isXiao) {
+    # Leave the core halted: the console must be open before it runs.
+    & $python $flashXiao --probe $Serial flash --hex $hex --no-reset > (Join-Path $tmp 'flash.log') 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "flash_xiao.py failed; see $tmp\flash.log" }
+} else {
+    & $jlink -NoGui 1 -SelectEmuBySN $Serial -CommanderScript $flashScript > (Join-Path $tmp 'flash.log')
+    if ($LASTEXITCODE -ne 0) { throw "JLink flash failed; see $tmp\flash.log" }
+}
 
 # Open the console BEFORE releasing the core. ztest starts running microseconds
 # after reset and the whole run takes under a second, so a listener that opens
@@ -237,8 +261,13 @@ function Get-LastRun([string]$s) {
 # A go script that failed was never checked: it is a probe fault, reported as
 # itself rather than as whatever the console happened to show.
 try {
-    & $jlink -NoGui 1 -SelectEmuBySN $Serial -CommanderScript $goScript > (Join-Path $tmp 'go.log')
-    if ($LASTEXITCODE -ne 0) { throw "JLink go (reset and run) failed; see $tmp\go.log" }
+    if ($isXiao) {
+        & $python $flashXiao --probe $Serial reset > (Join-Path $tmp 'go.log') 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "flash_xiao.py reset failed; see $tmp\go.log" }
+    } else {
+        & $jlink -NoGui 1 -SelectEmuBySN $Serial -CommanderScript $goScript > (Join-Path $tmp 'go.log')
+        if ($LASTEXITCODE -ne 0) { throw "JLink go (reset and run) failed; see $tmp\go.log" }
+    }
 
     $sb = New-Object System.Text.StringBuilder
     $deadline = (Get-Date).AddSeconds($Seconds)

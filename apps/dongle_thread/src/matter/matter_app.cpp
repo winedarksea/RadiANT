@@ -66,6 +66,7 @@
 
 #include "ant/ant_bridge.h"
 #include "ant/ant_matter.h"
+#include "../led_state.h"
 
 #include "app/matter_event_handler.h"
 #include "app/matter_init.h"
@@ -122,6 +123,32 @@ static_assert(kMatterAppPriority > RADIANT_ANT_HOST_THREAD_PRIORITY,
 	      "It is not the CHIP event loop - that is Nordic's thread at K_PRIO_PREEMPT(1) and is "
 	      "trap 9's subject - but it is ours, and ours has no business preempting a receive window.");
 
+#if defined(CONFIG_ANT_DONGLE_RGB_LED)
+/*
+ * Commissioning advertising, for the RGB indicator's blue pulse (src/
+ * led_state.c). A second event handler beside NCS's DefaultEventHandler, which
+ * stays registered; this one only copies one flag out.
+ */
+void LedEventHandler(const ChipDeviceEvent *event, intptr_t)
+{
+	if (event->Type == DeviceEventType::kCHIPoBLEAdvertisingChange) {
+		led_state_matter_advertising(event->CHIPoBLEAdvertisingChange.Result == kActivity_Started);
+	}
+}
+
+void LedRegister()
+{
+	PlatformMgr().LockChipStack();
+	PlatformMgr().AddEventHandler(LedEventHandler, 0);
+	/* Autostart may have begun advertising inside StartServer(), before
+	 * this handler existed to see the event. */
+	led_state_matter_advertising(ConnectivityMgr().IsBLEAdvertising());
+	PlatformMgr().UnlockChipStack();
+}
+#else
+void LedRegister() {}
+#endif
+
 K_THREAD_STACK_DEFINE(sMatterAppStack, kMatterAppStackSize);
 k_thread sMatterAppThread;
 
@@ -155,6 +182,7 @@ void MatterAppThreadFn(void *, void *, void *)
 	}
 
 	LOG_INF("Matter server started; ANT+ bridge is live");
+	LedRegister();
 
 	/*
 	 * The APPLICATION task queue, not the CHIP event loop - the loop above

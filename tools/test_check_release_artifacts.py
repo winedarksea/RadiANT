@@ -68,7 +68,7 @@ def make_artifact(root, name, data=None, files=None):
 
 
 class ParseTest(unittest.TestCase):
-    def test_real_workflow_has_the_six_shipping_jobs(self):
+    def test_real_workflow_has_the_eight_shipping_images(self):
         names = cra.release_artifacts(WORKFLOW.read_text(encoding="utf-8"))
         self.assertEqual(names, [
             "radiant_dongle.uf2",
@@ -77,6 +77,8 @@ class ParseTest(unittest.TestCase):
             "radiant_dongle_promicro.uf2",
             "radiant_dongle_promicro_synth.uf2",
             "radiant_dongle_promicro_security.uf2",
+            "radiant_matter_xiao_nrf54lm20a.hex",
+            "radiant_matter_xiao_nrf54lm20a.ota",
         ])
 
     def test_publisher_downloads_only_the_shipping_job_outputs(self):
@@ -84,9 +86,20 @@ class ParseTest(unittest.TestCase):
         shipping_jobs = set(cra.shipping_jobs(workflow))
         publish = workflow.split("\n  publish:\n", 1)[1].split("\n  honest-corpus:\n", 1)[0]
         dependencies = set(re.findall(r"^      - (ship-[\w-]+)$", publish, re.M))
-        sources = re.findall(r"\$\{\{ needs\.([\w-]+)\.outputs\.artifact-id \}\}", publish)
+        sources = re.findall(r"\$\{\{ needs\.([\w-]+)\.outputs\.(artifact-id[\w-]*) \}\}", publish)
         self.assertEqual(dependencies, shipping_jobs)
-        self.assertCountEqual(sources, shipping_jobs)
+        # One output per image: artifact-id for ARTIFACT, artifact-id-<x>
+        # for ARTIFACT_<X>.
+        want = []
+        for job, names in cra.shipping_jobs(workflow).items():
+            body = workflow.split(f"\n  {job}:\n", 1)[1]
+            keys = re.findall(r"^      (ARTIFACT(?:_[A-Z0-9]+)?):", body.split("\n    steps", 1)[0], re.M)
+            self.assertEqual(len(keys), len(names), job)
+            want += [(job, "artifact-id" + k[len("ARTIFACT"):].lower().replace("_", "-")) for k in keys]
+            for k in keys[1:]:
+                out = "artifact-id" + k[len("ARTIFACT"):].lower().replace("_", "-")
+                self.assertRegex(body, rf"(?m)^      {re.escape(out)}: \$\{{\{{ steps\.[\w-]+\.outputs\.artifact-id \}}\}}$", job)
+        self.assertCountEqual(sources, want)
         download = publish.split("uses: actions/download-artifact@", 1)[1]
         download = download.split("\n      - ", 1)[0]
         self.assertIn("artifact-ids: ${{ steps.shipping.outputs.artifact-ids }}", download)
@@ -114,6 +127,29 @@ class ParseTest(unittest.TestCase):
         bad = MINI.replace('      ARTIFACT: "c.zip"\n',
                            '      ARTIFACT: "c.zip"\n      ARTIFACT: d.uf2\n')
         with self.assertRaisesRegex(cra.CheckError, "expected exactly one ARTIFACT"):
+            cra.release_artifacts(bad)
+
+    def test_a_job_may_ship_more_than_one_image(self):
+        two = MINI.replace('      ARTIFACT: "c.zip"\n',
+                           '      ARTIFACT: "c.zip"\n      ARTIFACT_OTA: c.ota\n')
+        self.assertEqual(cra.release_artifacts(two), ["a.uf2", "c.zip", "c.ota"])
+        self.assertEqual(cra.shipping_jobs(two)["ship-c"], ["c.zip", "c.ota"])
+
+    def test_an_extra_image_still_needs_the_main_one(self):
+        bad = MINI.replace('      ARTIFACT: "c.zip"\n', '      ARTIFACT_OTA: c.ota\n')
+        with self.assertRaisesRegex(cra.CheckError, "expected exactly one ARTIFACT"):
+            cra.release_artifacts(bad)
+
+    def test_an_extra_image_setting_twice(self):
+        bad = MINI.replace('      ARTIFACT: "c.zip"\n',
+                           '      ARTIFACT: "c.zip"\n      ARTIFACT_OTA: c.ota\n      ARTIFACT_OTA: d.ota\n')
+        with self.assertRaisesRegex(cra.CheckError, "appears twice"):
+            cra.release_artifacts(bad)
+
+    def test_an_extra_image_with_a_duplicate_name(self):
+        bad = MINI.replace('      ARTIFACT: "c.zip"\n',
+                           '      ARTIFACT: "c.zip"\n      ARTIFACT_OTA: a.uf2\n')
+        with self.assertRaisesRegex(cra.CheckError, "appears twice"):
             cra.release_artifacts(bad)
 
     def test_no_shipping_jobs(self):

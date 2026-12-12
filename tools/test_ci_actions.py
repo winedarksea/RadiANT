@@ -1005,6 +1005,116 @@ class TheWorkflowsThemselvesAreWellFormed(unittest.TestCase):
                                  f"{name}: west.yml and the frozen manifest "
                                  "disagree; regenerate the frozen file")
 
+    # ── ship-xiao-matter: the signed Matter image (2026-12-12) ─────────────
+    #
+    # It has its own steps, copied from build-core's, because it is a sysbuild
+    # Matter build. These hold the copy to build-core's rules and pins, and
+    # pin down the signing-key handling.
+
+    def xiao_matter(self):
+        return self.job_steps(self.RELEASE, "ship-xiao-matter")
+
+    def test_xiao_matter_runs_only_allowlisted_actions_with_no_cache(self):
+        offenders = []
+        for step in self.xiao_matter():
+            if step["uses"] and not step["uses"].startswith(self.ALLOWED_USES):
+                offenders.append(f"{self.where(step)}: uses {step['uses']}")
+            for key in step["with"]:
+                if key.startswith("cache"):
+                    offenders.append(f"{self.where(step)}: with {key}:")
+            for pattern, what in self.FORBIDDEN_RUN:
+                if re.search(pattern, step["run"] or ""):
+                    offenders.append(f"{self.where(step)}: {what}")
+        self.assertEqual(offenders, [], "\n  ".join([""] + offenders))
+
+    def test_xiao_matter_pip_installs_are_hash_locked(self):
+        installs = [c for s in self.xiao_matter() for c in self.commands(s["run"])
+                    if re.search(r"\bpip3?\s+install\b", c)]
+        self.assertEqual(len(installs), 1, installs)
+        for flag in ("--require-hashes", "--no-deps", "--force-reinstall",
+                     "--only-binary :all:",
+                     "-r app/.github/release-build-requirements.txt",
+                     "-r app/.github/matter-gate-requirements.txt",
+                     "-r app/.github/matter-release-requirements.txt"):
+            self.assertIn(flag, installs[0])
+        lock = REPO / ".github" / "matter-release-requirements.txt"
+        reqs = re.sub(r"\\\n\s*", " ", lock.read_text(encoding="utf-8"))
+        pins = [ln for ln in reqs.splitlines()
+                if ln.strip() and not ln.lstrip().startswith("#")]
+        self.assertTrue(pins)
+        for pin in pins:
+            self.assertRegex(pin, r"^[A-Za-z0-9_.-]+==\S+\s+"
+                                  r"(--hash=sha256:[0-9a-f]{64}\s*)+$", pin)
+
+    def test_xiao_matter_downloads_match_build_cores_pins(self):
+        """The SDK and toolchain are build-core's, byte for byte; every other
+        download is a *_URL with a *_SHA256 checked under set -e."""
+        def pins(steps):
+            return {k: v for st in steps for k, v in st["env"].items()
+                    if k.endswith(("_URL", "_SHA256", "_VERSION"))}
+        core = pins(self.build_core())
+        mine = pins(self.xiao_matter())
+        for k in ("ZEPHYR_SDK_VERSION", "ZEPHYR_SDK_URL", "ZEPHYR_SDK_SHA256",
+                  "ARM_TOOLCHAIN_URL", "ARM_TOOLCHAIN_SHA256"):
+            self.assertIn(k, core)
+            self.assertEqual(mine.get(k), core[k], f"{k} differs from build-core")
+        for step in self.xiao_matter():
+            run = step["run"] or ""
+            if not re.search(r"\b(curl|wget)\b", run):
+                continue
+            self.assertNotRegex(run, r"https?://", self.where(step))
+            self.assertRegex(run, r"(?m)^\s*set -[a-z]*e", self.where(step))
+            self.assertIn("sha256sum -c", run, self.where(step))
+            for k in [k[:-4] for k in step["env"] if k.endswith("_URL")]:
+                self.assertRegex(step["env"].get(f"{k}_SHA256", ""), r"^[0-9a-f]{64}$")
+                self.assertIn(f"${{{k}_SHA256}}", run)
+
+    def test_xiao_matter_gn_is_the_gate_rows_gn(self):
+        text = self.RELEASE.read_text(encoding="utf-8")
+        gate_rev = re.search(r"gn_rev=([0-9a-f]{40})", text).group(1)
+        gate_sha = re.search(r"gn_sha256=([0-9a-f]{64})", text).group(1)
+        env = {k: v for st in self.xiao_matter() for k, v in st["env"].items()}
+        self.assertEqual(env["GN_REV"], gate_rev)
+        self.assertEqual(env["GN_SHA256"], gate_sha)
+        self.assertTrue(env["GN_URL"].endswith(f"git_revision:{gate_rev}"))
+
+    def test_xiao_matter_uses_the_frozen_manifest(self):
+        init = [c.strip() for s in self.xiao_matter()
+                for c in self.commands(s["run"]) if "west init" in c]
+        self.assertEqual(
+            init, ["west init -l app --mf .github/west-release-frozen.yml"])
+
+    def test_xiao_matter_signing_key_comes_from_the_secret_or_fails(self):
+        steps = self.xiao_matter()
+        names = [s["name"] for s in steps]
+        key = steps[names.index("Write the signing key")]
+        self.assertEqual(key["env"].get("MCUBOOT_KEY"),
+                         "${{ secrets.RADIANT_MCUBOOT_SIGNING_KEY }}")
+        run = key["run"]
+        self.assertRegex(run, r'if \[\[ -z "\$\{MCUBOOT_KEY\}" \]\]; then')
+        self.assertIn("exit 1", run.split("fi", 1)[0])
+        self.assertIn("find bootloader/mcuboot -name '*.pem'", run)
+        # Before the build, removed after it whatever happened, and the
+        # sysbuild .config is read back for the key actually used.
+        self.assertLess(names.index("Write the signing key"), names.index("Build"))
+        rm = steps[names.index("Remove the signing key")]
+        self.assertGreater(names.index("Remove the signing key"), names.index("Build"))
+        self.assertIn("always()", rm.get("if", "") or self.RELEASE.read_text(
+            encoding="utf-8").splitlines()[rm["line"]])
+        verify = steps[names.index("Verify the sysbuild configuration")]
+        self.assertIn("SB_CONFIG_BOOT_SIGNATURE_KEY_FILE", verify["run"])
+        build = steps[names.index("Build")]
+        self.assertNotIn("SB_CONFIG_BOOT_SIGNATURE_KEY_FILE", build["run"])
+
+    def test_dongle_thread_version_is_the_root_version(self):
+        """NCS reads <app>/VERSION for the Matter software version and the
+        MCUboot image version. Without it every OTA image says version 0 and
+        no controller ever offers an update."""
+        self.assertEqual(
+            (REPO / "apps" / "dongle_thread" / "VERSION").read_bytes().replace(b"\r\n", b"\n"),
+            (REPO / "VERSION").read_bytes().replace(b"\r\n", b"\n"),
+            "apps/dongle_thread/VERSION must equal the root VERSION; bump both")
+
     # ── release trust order: verify-tag, then publish (v1.3.0 Phase B) ──────
     #
     # A tag run executes the TAGGED commit's own release.yml, so none of this

@@ -23,16 +23,35 @@
  * The render thread runs at CONFIG_ANT_DONGLE_RGB_LED_PRIO, numerically below
  * the serial bridge (5) and the radiant API event thread (6), so it cannot
  * preempt any ANT work even when it does run.
+ *
+ * TWO OUTPUT BACKENDS, chosen from devicetree at build time:
+ *
+ * - `rgb-led0`: one smart LED on a led_strip driver (the Feather's NeoPixel,
+ *   ws2812_spi), as above.
+ * - `rgb-pwm-red`, `rgb-pwm-green`, `rgb-pwm-blue`: three discrete LEDs, each a
+ *   `pwm-leds` child (the Seeed XIAO nRF54LM20A). An update is pwm_set_pulse_dt()
+ *   per channel: the nrfx PWM driver writes the compare values to RAM and
+ *   starts a one-shot sequence load with NRFX_PWM_FLAG_NO_EVT_FINISHED, so
+ *   there is no per-update interrupt and no irq_lock() anywhere in the path.
+ *   That is what makes the backend safe under MPSL too, where the radio's
+ *   timeslot handler is a zero-latency IRQ: nothing here masks interrupts, and
+ *   a PWM register write is not something a ZLI can wait on. The one wait in
+ *   the driver - for the peripheral to stop after every channel was at 0 %
+ *   or 100 % - is a busy loop of at most one PWM period in this preemptible
+ *   thread.
+ *
+ * The hue, pulse and blink arithmetic is shared and lives in
+ * ant_rgb_led_curve.c, where the ztest suite can reach it.
  */
 
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
-#include <zephyr/drivers/led_strip.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
 
 #include "ant_activity.h"
+#include "ant_rgb_led.h"
 #include "ant_rgb_led_curve.h"
 
 /*
@@ -42,14 +61,87 @@
  * is enabled but silently inert" is the same shape. If the symbol is on, the
  * board must have said where the LED is.
  */
-#if !DT_NODE_HAS_STATUS(DT_ALIAS(rgb_led0), okay)
-#error "CONFIG_ANT_DONGLE_RGB_LED=y but there is no enabled `rgb-led0` devicetree alias. \
-Add an overlay declaring the LED node and aliasing it - see apps/dongle/rgb_feather.overlay."
+#if DT_NODE_HAS_STATUS(DT_ALIAS(rgb_led0), okay)
+#define RGB_BACKEND_STRIP 1
+#include <zephyr/drivers/led_strip.h>
+#elif DT_NODE_EXISTS(DT_ALIAS(rgb_pwm_red)) && \
+	DT_NODE_EXISTS(DT_ALIAS(rgb_pwm_green)) && \
+	DT_NODE_EXISTS(DT_ALIAS(rgb_pwm_blue))
+#define RGB_BACKEND_PWM 1
+#include <zephyr/drivers/pwm.h>
+#else
+#error "CONFIG_ANT_DONGLE_RGB_LED=y but devicetree names no LED: give either an enabled \
+`rgb-led0` alias (a smart LED, see apps/dongle/rgb_feather.overlay) or all three of \
+`rgb-pwm-red`, `rgb-pwm-green`, `rgb-pwm-blue` (see apps/dongle/rgb_xiao_nrf54lm20a.overlay)."
 #endif
 
 LOG_MODULE_REGISTER(ant_rgb_led, LOG_LEVEL_INF);
 
+#if defined(RGB_BACKEND_STRIP)
 static const struct device *const strip = DEVICE_DT_GET(DT_ALIAS(rgb_led0));
+
+static bool out_ready(void)
+{
+	if (!device_is_ready(strip)) {
+		LOG_ERR("rgb-led0 (%s) not ready; indicator disabled", strip->name);
+		return false;
+	}
+	LOG_INF("rgb indicator up on %s", strip->name);
+	return true;
+}
+
+static int out_write(const uint8_t rgb[3])
+{
+	struct led_rgb px = { .r = rgb[0], .g = rgb[1], .b = rgb[2] };
+
+	return led_strip_update_rgb(strip, &px, 1);
+}
+#else /* RGB_BACKEND_PWM */
+static const struct pwm_dt_spec pwm_ch[3] = {
+	PWM_DT_SPEC_GET(DT_ALIAS(rgb_pwm_red)),
+	PWM_DT_SPEC_GET(DT_ALIAS(rgb_pwm_green)),
+	PWM_DT_SPEC_GET(DT_ALIAS(rgb_pwm_blue)),
+};
+
+static bool out_ready(void)
+{
+	for (int i = 0; i < 3; i++) {
+		if (!pwm_is_ready_dt(&pwm_ch[i])) {
+			LOG_ERR("rgb pwm channel %d (%s) not ready; indicator disabled",
+				i, pwm_ch[i].dev->name);
+			return false;
+		}
+	}
+	LOG_INF("rgb indicator up on %s (pwm)", pwm_ch[0].dev->name);
+	return true;
+}
+
+static int out_write(const uint8_t rgb[3])
+{
+	int ret = 0;
+
+	for (int i = 0; i < 3; i++) {
+		uint32_t pulse = (uint32_t)(((uint64_t)pwm_ch[i].period * rgb[i]) / 255u);
+		int r = pwm_set_pulse_dt(&pwm_ch[i], pulse);
+
+		if (r != 0 && ret == 0) {
+			ret = r;
+		}
+	}
+	return ret;
+}
+#endif /* RGB_BACKEND_PWM */
+
+/* Pulse and blink periods for the override modes. */
+#define PULSE_PERIOD_MS 3000u
+#define BLINK_PERIOD_MS  500u
+
+static atomic_t rgb_mode = ATOMIC_INIT(ANT_RGB_LED_ACTIVITY);
+
+void ant_rgb_led_set_mode(enum ant_rgb_led_mode mode)
+{
+	atomic_set(&rgb_mode, (atomic_val_t)mode);
+}
 
 #define TICK_MS        CONFIG_ANT_DONGLE_RGB_LED_TICK_MS
 
@@ -61,32 +153,11 @@ static const struct device *const strip = DEVICE_DT_GET(DT_ALIAS(rgb_led0));
  */
 #define EWMA_SHIFT     5u
 
-/*
- * Full-saturation hue to RGB. `val` is the brightness ceiling, so the LED never
- * leaves the configured budget: one channel sits at `val`, one ramps between 0
- * and `val`, and the third is off.
- */
-static void hue_to_rgb(uint32_t hue, uint8_t val, struct led_rgb *px)
-{
-	uint32_t sector = (hue >> 8) % ANT_RGB_LED_HUE_SECTORS;
-	uint32_t frac = hue & 0xffu;
-	uint8_t up = (uint8_t)((frac * val) / 255u);
-	uint8_t down = (uint8_t)(val - up);
-
-	switch (sector) {
-	case 0u:  px->r = val;  px->g = up;   px->b = 0u;   break;
-	case 1u:  px->r = down; px->g = val;  px->b = 0u;   break;
-	case 2u:  px->r = 0u;   px->g = val;  px->b = up;   break;
-	case 3u:  px->r = 0u;   px->g = down; px->b = val;  break;
-	case 4u:  px->r = up;   px->g = 0u;   px->b = val;  break;
-	default:  px->r = val;  px->g = 0u;   px->b = down; break;
-	}
-}
-
 static void ant_rgb_led_thread(void *a, void *b, void *c)
 {
-	struct led_rgb px = { 0 };
+	uint8_t rgb[3] = { 0 };
 	uint32_t hue_q = 0u;
+	uint32_t t_ms = 0u;
 	uint32_t rate_mpps = 0u;
 	bool complained = false;
 
@@ -99,13 +170,9 @@ static void ant_rgb_led_thread(void *a, void *b, void *c)
 	 * will not become ready later, and a thread spinning on it would be a
 	 * wakeup per tick forever for no output.
 	 */
-	if (!device_is_ready(strip)) {
-		LOG_ERR("rgb-led0 (%s) not ready; indicator disabled",
-			strip->name);
+	if (!out_ready()) {
 		return;
 	}
-
-	LOG_INF("rgb indicator up on %s", strip->name);
 
 	while (1) {
 		uint32_t n = (uint32_t)atomic_clear(&ant_activity_pkts);
@@ -129,10 +196,35 @@ static void ant_rgb_led_thread(void *a, void *b, void *c)
 			hue_q -= ANT_RGB_LED_HUE_Q_MAX;
 		}
 
-		hue_to_rgb(hue_q >> ANT_RGB_LED_HUE_FRAC_BITS,
-			   CONFIG_ANT_DONGLE_RGB_LED_BRIGHTNESS, &px);
+		/*
+		 * The activity measurement above runs in every mode, so handing
+		 * the LED back to ANT_RGB_LED_ACTIVITY resumes at the current
+		 * rate rather than ramping up from zero.
+		 */
+		const uint8_t val = CONFIG_ANT_DONGLE_RGB_LED_BRIGHTNESS;
 
-		int ret = led_strip_update_rgb(strip, &px, 1);
+		t_ms += TICK_MS;
+		switch ((enum ant_rgb_led_mode)atomic_get(&rgb_mode)) {
+		case ANT_RGB_LED_PULSE_BLUE:
+			rgb[0] = 0u;
+			rgb[1] = 0u;
+			rgb[2] = ant_rgb_led_pulse_level(t_ms, PULSE_PERIOD_MS, val);
+			break;
+		case ANT_RGB_LED_BLINK_WHITE: {
+			uint8_t w = ant_rgb_led_blink_on(t_ms, BLINK_PERIOD_MS) ? val : 0u;
+
+			rgb[0] = w;
+			rgb[1] = w;
+			rgb[2] = w;
+			break;
+		}
+		default:
+			ant_rgb_led_hue_to_rgb(hue_q >> ANT_RGB_LED_HUE_FRAC_BITS,
+					       val, rgb);
+			break;
+		}
+
+		int ret = out_write(rgb);
 
 		/*
 		 * Logged once. A per-tick error message at 40 Hz would flood the
@@ -140,7 +232,7 @@ static void ant_rgb_led_thread(void *a, void *b, void *c)
 		 */
 		if (ret != 0 && !complained) {
 			complained = true;
-			LOG_ERR("led_strip_update_rgb failed: %d", ret);
+			LOG_ERR("rgb LED update failed: %d", ret);
 		}
 
 		k_sleep(K_MSEC(TICK_MS));

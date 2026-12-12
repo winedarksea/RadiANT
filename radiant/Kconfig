@@ -1606,6 +1606,19 @@ config RADIANT_BRIDGE_MATTER_MAP
 	  contains no Matter call and builds without connectedhomeip.
 	  Registers radiant_matter_sink.
 
+config RADIANT_MATTER_MAX_ENDPOINTS
+	int "Matter: endpoint table size"
+	depends on RADIANT_BRIDGE_MATTER_MAP
+	default 16
+	range 4 254
+	help
+	  Rows in radiant_matter.c's endpoint table (RADIANT_MATTER_MAX_ENDPOINTS
+	  in radiant_matter.h, which falls back to 16 without Kconfig). It must
+	  equal the application's CHIP dynamic endpoint count: apps/dongle_thread
+	  static_asserts the two together. Each row costs a Descriptor instance, a
+	  DataVersion array and a shadow row, so raise it only on a part with the
+	  RAM (the XIAO nRF54LM20A image does; the nRF54L15 keeps 16).
+
 config RADIANT_MATTER_BIKE_LIGHT
 	bool "Matter: a bike light as an On/Off Light (experimental)"
 	depends on RADIANT_BRIDGE_MATTER_MAP

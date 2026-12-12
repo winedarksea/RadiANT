@@ -75,4 +75,26 @@ uint32_t ant_rgb_led_hue_step(uint32_t rate_mpps, uint32_t tick_ms);
  */
 uint32_t ant_activity_gap_ms(uint32_t rate_mpps, uint32_t gap_idle_ms);
 
+/*
+ * Full-saturation hue to red/green/blue levels, out[0..2]. `hue` is in
+ * 0..ANT_RGB_LED_HUE_MAX-1 (larger values wrap). `val` is the brightness
+ * ceiling, so the LED never leaves the configured budget: one channel sits at
+ * `val`, one ramps between 0 and `val`, and the third is off. Shared by both
+ * output backends (led_strip and discrete PWM LEDs).
+ */
+void ant_rgb_led_hue_to_rgb(uint32_t hue, uint8_t val, uint8_t out[3]);
+
+/*
+ * Brightness of a slow pulse at time `t_ms` into a `period_ms` cycle: a
+ * triangle from 0 up to `val` at half period and back. `period_ms` must be
+ * non-zero.
+ */
+uint8_t ant_rgb_led_pulse_level(uint32_t t_ms, uint32_t period_ms, uint8_t val);
+
+/*
+ * Whether a blink is in its on half at time `t_ms` into a `period_ms` cycle
+ * (on for the first half). `period_ms` must be non-zero.
+ */
+int ant_rgb_led_blink_on(uint32_t t_ms, uint32_t period_ms);
+
 #endif /* ANT_RGB_LED_CURVE_H_ */

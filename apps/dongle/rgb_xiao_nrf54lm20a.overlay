@@ -1,0 +1,61 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/*
+ * The Seeed XIAO nRF54LM20A's RGB LED, wired up for CONFIG_ANT_DONGLE_RGB_LED.
+ * Pair with rgb.conf, as the Feather pairs rgb_feather.overlay.
+ *
+ * It is three discrete LEDs, not a smart LED: common anode to 3V3, each
+ * cathode on its own pin, on when the pin is low. pwm20 already drives them
+ * from the board definition (boards/seeed/xiao_nrf54lm20a: OUT0 red P1.22,
+ * OUT1 blue P1.23, OUT2 green P1.24), so this only adds a pwm-leds node with
+ * a period short enough not to flicker, and the three aliases
+ * apps/common/ant_rgb_led.c looks for.
+ *
+ * Why 1 ms rather than the board's 20 ms: 50 Hz PWM on a small LED is a
+ * visible flicker at low duty, and the indicator spends most of its time at
+ * about 7 % (CONFIG_ANT_DONGLE_RGB_LED_BRIGHTNESS 17). At pwm20's 16 MHz
+ * clock, 1 ms is 16 000 counts: still far finer than the 255 levels used.
+ *
+ * Kept out of boards/ for the same reason as rgb_feather.overlay: the
+ * `zero-cost` job needs a build of this board with the feature off.
+ */
+
+#include <zephyr/dt-bindings/pwm/pwm.h>
+
+/ {
+	rgb_pwm_leds {
+		compatible = "pwm-leds";
+
+		rgb_pwm_red: rgb_pwm_red {
+			pwms = <&pwm20 0 PWM_MSEC(1) PWM_POLARITY_INVERTED>;
+			label = "RGB red";
+		};
+
+		rgb_pwm_blue: rgb_pwm_blue {
+			pwms = <&pwm20 1 PWM_MSEC(1) PWM_POLARITY_INVERTED>;
+			label = "RGB blue";
+		};
+
+		rgb_pwm_green: rgb_pwm_green {
+			pwms = <&pwm20 2 PWM_MSEC(1) PWM_POLARITY_INVERTED>;
+			label = "RGB green";
+		};
+	};
+
+	aliases {
+		/*
+		 * The board's led0 is the blue LED's GPIO (P1.23), the same pin
+		 * as pwm20 OUT1 here. The mono heartbeat (ant_heartbeat_led.c)
+		 * drives led0 whenever the alias exists, so with it left in,
+		 * two drivers would fight over one pin. Deleting the alias makes
+		 * the heartbeat compile to nothing on this build, as quiet.conf
+		 * does on the Feather.
+		 */
+		/delete-property/ led0;
+
+		/* The names apps/common/ant_rgb_led.c knows. */
+		rgb-pwm-red = &rgb_pwm_red;
+		rgb-pwm-green = &rgb_pwm_green;
+		rgb-pwm-blue = &rgb_pwm_blue;
+	};
+};
