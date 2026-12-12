@@ -6,7 +6,7 @@
  * Covers: the first event ticks; timer ticks a period apart; a frame right
  * after a timer tick re-locks without a second tick; a frame after a missed
  * timer tick ticks; a timer expiry just after a frame does not tick twice;
- * clock wrap.
+ * clock wrap; a transmission counts the periods since the last one.
  */
 
 #include <zephyr/ztest.h>
@@ -56,6 +56,22 @@ ZTEST(light_clock, test_wrap)
 	zassert_false(light_clock_event(&c, 0x00000010u, true));
 	zassert_equal(light_clock_since(&c, 0x00000020u), 0x10u);
 	zassert_true(light_clock_event(&c, 0x00000010u + P, false));
+}
+
+ZTEST(light_clock, test_tx_counts_periods)
+{
+	struct light_clock c = {0};
+
+	zassert_equal(light_clock_tx(&c, 1000u), 1u, "first");
+	zassert_equal(light_clock_tx(&c, 1000u + P), 1u);
+	/* An acknowledged message had no EVENT_TX: two periods. */
+	zassert_equal(light_clock_tx(&c, 1000u + 3u * P + 900u), 2u);
+	/* Event latency jitter: still one. */
+	zassert_equal(light_clock_tx(&c, 1000u + 4u * P + 2000u), 1u);
+	zassert_equal(light_clock_tx(&c, 1000u + 4u * P + 2100u), 1u, "never 0");
+	zassert_equal(light_clock_tx(&c, 1000u + 400u * P), LIGHT_CLOCK_MAX_CATCHUP);
+	zassert_equal(light_clock_tx(&c, 0xFFFFFFFFu), LIGHT_CLOCK_MAX_CATCHUP);
+	zassert_equal(light_clock_tx(&c, 0xFFFFFFFFu + P), 1u, "across the wrap");
 }
 
 ZTEST_SUITE(light_clock, NULL, NULL, NULL, NULL, NULL);

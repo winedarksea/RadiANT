@@ -525,8 +525,8 @@ min_scenarios: 62
 # 2026-12-11 (bluefin lm3): +240 (20 light master cases x 12 radiant.unit scenarios).
 # 2026-12-11 (bluefin lc2): +148 (12 light controller cases x 12 radiant.unit scenarios, +4 dongle_thread.light_ctrl_cmd).
 # 2026-12-11 (bluefin ln3): +60 (5 light controller cases x 12 radiant.unit scenarios).
-# 2026-12-11 (bluefin bl1): +4 (bike_light.clock).
-min_testcases: 23082
+# 2026-12-11 (bluefin bl2): +5 (bike_light.clock).
+min_testcases: 23083
 
 # Per-scenario floors (review 2026-10-31, E3-1). One floor per scenario,
 # because the global count above sums them - three run the whole
@@ -1074,8 +1074,9 @@ min_cases.dongle_thread.mqtt_backoff: 11
 min_cases.dongle_thread.light_ctrl_cmd: 4
 # bike_light.clock (2026-12-11): when the bike light fixture's pattern clock
 # ticks - first event, timer period, a frame re-locking without a second
-# tick, a frame after a gap, wrap.
-min_cases.bike_light.clock: 4
+# tick, a frame after a gap, wrap, a transmission counting the periods since
+# the last.
+min_cases.bike_light.clock: 5
 # power_meter.idle (2026-12-05, battery mode stream C): what is motion in TIME
 # and CRANK mode, sleep 0 never sleeps, exactly N s of continuous idle, motion
 # restarting the count, the provenance hold, the uptime wrap, the hour ceiling,
