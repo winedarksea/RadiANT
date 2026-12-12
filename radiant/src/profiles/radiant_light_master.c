@@ -1,0 +1,967 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/*
+ * ANT+ Bike Lights light side: see radiant_light_master.h. Section numbers
+ * are Bike Lights Rev 2.0 (D00001621); the measured behaviour of the Garmin
+ * units it copies is in docs/device-profiles.md 3.21.
+ */
+
+#include <errno.h>
+#include <string.h>
+
+#include <radiant/radiant_light_master.h>
+
+/* One broadcast/shared message at 4084 counts, in microseconds (x1e6/32768). */
+#define MSG_US_NUM (4084ull * 1000000ull)
+#define MSG_US_DEN 32768ull
+
+static bool type_ok(uint8_t t)
+{
+	return t <= 7u && t != 1u && t != 6u;
+}
+
+static uint8_t first_custom(const struct radiant_light_master *m)
+{
+	return m->cfg.beacon_modes ? 61u : 63u;
+}
+
+static bool mode_supported(const struct radiant_light_master *m, uint8_t mode)
+{
+	if (mode == 0u) {
+		return true;
+	}
+	if (mode <= RADIANT_PROFILE_LIGHT_MODE_STANDARD_LAST) {
+		return (m->cfg.std_modes & RADIANT_PROFILE_LIGHT_MODE_BIT(mode)) != 0u;
+	}
+	if (m->cfg.beacon_modes &&
+	    (mode == RADIANT_LIGHT_MODE_BEACON || mode == RADIANT_LIGHT_MODE_BEACON_STEADY)) {
+		return true;
+	}
+	return mode <= first_custom(m) &&
+	       (uint8_t)(first_custom(m) - mode) < m->cfg.n_custom;
+}
+
+static uint8_t n_modes(const struct radiant_light_master *m)
+{
+	uint8_t n = 0u;
+
+	for (uint8_t i = 1u; i <= RADIANT_PROFILE_LIGHT_MODE_STANDARD_LAST; i++) {
+		if ((m->cfg.std_modes & RADIANT_PROFILE_LIGHT_MODE_BIT(i)) != 0u) {
+			n++;
+		}
+	}
+	return (uint8_t)(n + (m->cfg.beacon_modes ? 2u : 0u) + m->cfg.n_custom);
+}
+
+static uint8_t beacon_level(const struct radiant_light_master *m)
+{
+	if (m->cfg.beacon_level != 0u) {
+		return m->cfg.beacon_level;
+	}
+	return m->cfg.light_type == RADIANT_PROFILE_LIGHT_TYPE_HEADLIGHT
+		       ? RADIANT_PROFILE_LIGHT_LEVEL_MED
+		       : RADIANT_PROFILE_LIGHT_LEVEL_HIGH;
+}
+
+static void defined2(struct radiant_profile_light_mode_desc *d, uint8_t seg_10ms)
+{
+	/* Off then on, written lit-last (7.8.6.1). */
+	d->pattern = RADIANT_PROFILE_LIGHT_PATTERN_DEFINED;
+	d->segment_10ms = seg_10ms;
+	d->seg[0] = RADIANT_PROFILE_LIGHT_LEVEL_OFF;
+	d->seg[1] = RADIANT_PROFILE_LIGHT_LEVEL_HIGH;
+}
+
+int radiant_light_master_mode_desc(const struct radiant_light_master *m, uint8_t mode,
+				   struct radiant_profile_light_mode_desc *out)
+{
+	if (m == NULL || out == NULL || mode == 0u || !mode_supported(m, mode)) {
+		return -ENOTSUP;
+	}
+	memset(out, 0, sizeof(*out));
+	if (mode > RADIANT_PROFILE_LIGHT_MODE_STANDARD_LAST &&
+	    mode != RADIANT_LIGHT_MODE_BEACON && mode != RADIANT_LIGHT_MODE_BEACON_STEADY) {
+		*out = m->cfg.custom[first_custom(m) - mode];
+	} else if (mode == RADIANT_LIGHT_MODE_BEACON ||
+		   mode == RADIANT_LIGHT_MODE_BEACON_STEADY) {
+		/* RadiANT Beacon: 1 s period, 100 ms pulse; between pulses off
+		 * (63) or low (62). Lit-last: the pulse is segment 9. */
+		uint8_t base = mode == RADIANT_LIGHT_MODE_BEACON
+				       ? RADIANT_PROFILE_LIGHT_LEVEL_OFF
+				       : RADIANT_PROFILE_LIGHT_LEVEL_LOW;
+
+		out->pattern = RADIANT_PROFILE_LIGHT_PATTERN_DEFINED;
+		out->segment_10ms = 10u;
+		for (uint8_t i = 0u; i < 9u; i++) {
+			out->seg[i] = base;
+		}
+		out->seg[9] = beacon_level(m);
+	} else if (mode <= RADIANT_PROFILE_LIGHT_MODE_STEADY_20) {
+		/* Table 5-1: steady at 81-100 % down to 0-20 %. */
+		static const uint8_t lv[5] = {
+			RADIANT_PROFILE_LIGHT_LEVEL_HIGH, RADIANT_PROFILE_LIGHT_LEVEL_HIGH,
+			RADIANT_PROFILE_LIGHT_LEVEL_MED, RADIANT_PROFILE_LIGHT_LEVEL_LOW,
+			RADIANT_PROFILE_LIGHT_LEVEL_LOW,
+		};
+
+		out->pattern = RADIANT_PROFILE_LIGHT_PATTERN_STEADY;
+		out->seg[0] = lv[mode - 1u];
+	} else if (mode == RADIANT_PROFILE_LIGHT_MODE_SLOW_FLASH) {
+		defined2(out, 100u); /* Table 5-1: ~1000 ms */
+	} else if (mode == RADIANT_PROFILE_LIGHT_MODE_FAST_FLASH) {
+		defined2(out, 25u);  /* ~250 ms */
+	} else if (mode == RADIANT_PROFILE_LIGHT_MODE_RANDOM_FLASH ||
+		   mode == RADIANT_PROFILE_LIGHT_MODE_AUTO) {
+		out->pattern = RADIANT_PROFILE_LIGHT_PATTERN_RANDOM;
+	} else {
+		/* Turn signals and hazard: ~500 ms; 10 and 12 cancel after 4 s. */
+		defined2(out, 50u);
+		if (mode == RADIANT_PROFILE_LIGHT_MODE_TURN_L_SELF ||
+		    mode == RADIANT_PROFILE_LIGHT_MODE_TURN_R_SELF) {
+			out->duration_s = 4u;
+		}
+	}
+	out->mode = mode;
+	out->light_index = m->index;
+	return 0;
+}
+
+static uint8_t default_intensity(uint8_t mode)
+{
+	static const uint8_t steady[5] = { 100u, 80u, 60u, 40u, 20u };
+
+	if (mode == 0u) {
+		return 0u;
+	}
+	if (mode <= RADIANT_PROFILE_LIGHT_MODE_STEADY_20) {
+		return steady[mode - 1u];
+	}
+	return 100u;
+}
+
+static void event(struct radiant_light_master *m)
+{
+	m->event_left = RADIANT_LIGHT_EVENT_REPEATS;
+}
+
+static void output(struct radiant_light_master *m)
+{
+	if (m->cfg.apply != NULL) {
+		m->cfg.apply(m->cfg.ctx, m->mode, m->high_beam, m->intensity);
+	}
+}
+
+static bool timed(const struct radiant_light_master *m, uint8_t mode)
+{
+	struct radiant_profile_light_mode_desc d;
+
+	return mode != 0u && radiant_light_master_mode_desc(m, mode, &d) == 0 &&
+	       d.duration_s != 0u;
+}
+
+static void set_mode(struct radiant_light_master *m, uint8_t mode)
+{
+	if (mode == m->mode) {
+		return;
+	}
+	/* A timed mode returns to the last untimed one, not to another
+	 * timed mode it replaced. */
+	if (!timed(m, m->mode)) {
+		m->prev_mode = m->mode;
+		m->prev_intensity = m->intensity;
+	}
+	m->mode = mode;
+	m->intensity = default_intensity(mode);
+	m->pattern_start = m->tick;
+}
+
+static void set_action(struct radiant_light_master *m, enum radiant_light_action a,
+		       uint16_t dev, uint8_t tt)
+{
+	m->action = a;
+	m->action_args.device_number = dev;
+	m->action_args.trans_type = tt;
+}
+
+static bool shared_open(const struct radiant_light_master *m)
+{
+	return (m->role == RADIANT_LIGHT_MAIN && m->n_secondaries > 0u) ||
+	       m->role == RADIANT_LIGHT_SECONDARY || m->disc_left > 0u;
+}
+
+static void to_unconnected(struct radiant_light_master *m, bool tell_secondaries)
+{
+	bool had_shared = shared_open(m);
+
+	if (m->role == RADIANT_LIGHT_MAIN && m->n_secondaries > 0u && tell_secondaries) {
+		/* 7.16.1 / 5.5: the main tells every secondary first; the
+		 * shared channel closes after the last disconnect. */
+		m->disc_left = RADIANT_LIGHT_DISCONNECT_REPEATS;
+	} else if (had_shared) {
+		set_action(m, RADIANT_LIGHT_ACT_CLOSE_SHARED, 0u, 0u);
+	}
+	m->role = RADIANT_LIGHT_UNCONNECTED;
+	m->index = 0u;
+	m->n_secondaries = 0u;
+	m->fwd_left = 0u;
+	m->sreq_left = 0u;
+	m->poll_i = 0u;
+	m->poll_left = 0u;
+	m->relay_next = 0u;
+	memset(m->sec, 0, sizeof(m->sec));
+	event(m);
+}
+
+int radiant_light_master_init(struct radiant_light_master *m,
+			      const struct radiant_light_master_cfg *cfg)
+{
+	uint8_t body[8];
+
+	if (m == NULL || cfg == NULL || !type_ok(cfg->light_type) ||
+	    cfg->n_custom > RADIANT_LIGHT_MAX_CUSTOM ||
+	    (cfg->std_modes & (uint16_t)~0x7FFEu) != 0u ||
+	    cfg->battery < RADIANT_PROFILE_LIGHT_BATTERY_NEW ||
+	    cfg->battery > RADIANT_PROFILE_LIGHT_BATTERY_INVALID ||
+	    cfg->beacon_level > RADIANT_PROFILE_LIGHT_LEVEL_HIGH ||
+	    cfg->device_number == 0u) {
+		return -EINVAL;
+	}
+	memset(m, 0, sizeof(*m));
+	m->cfg = *cfg;
+	for (uint8_t i = 0u; i < cfg->n_custom; i++) {
+		m->cfg.custom[i].mode = (uint8_t)(first_custom(m) - i);
+		if (radiant_profile_light_encode_mode(&m->cfg.custom[i], body) != 0) {
+			return -EINVAL;
+		}
+	}
+	if (m->cfg.controller_timeout_msgs == 0u) {
+		m->cfg.controller_timeout_msgs = RADIANT_LIGHT_CONTROLLER_TIMEOUT_MSGS;
+	}
+	if (!mode_supported(m, cfg->initial_mode)) {
+		return -EINVAL;
+	}
+	m->seq = RADIANT_PROFILE_LIGHT_SEQ_UNINIT;
+	m->battery = cfg->battery;
+	m->mode = cfg->initial_mode;
+	m->prev_mode = cfg->initial_mode;
+	m->intensity = default_intensity(cfg->initial_mode);
+	m->prev_intensity = m->intensity;
+	return 0;
+}
+
+static void page1(const struct radiant_light_master *m, uint8_t *body)
+{
+	struct radiant_profile_light_state s;
+
+	memset(&s, 0, sizeof(s));
+	s.light_index = m->index;
+	s.radar_supported = m->cfg.radar_supported;
+	s.light_type = m->cfg.light_type;
+	s.battery = m->battery;
+	s.seq = m->seq;
+	s.beam_focus = RADIANT_PROFILE_LIGHT_FOCUS_NONE;
+	s.high_beam = m->high_beam;
+	s.mode = m->mode;
+	s.intensity = m->cfg.intensity_capable ? m->intensity
+					       : RADIANT_PROFILE_LIGHT_INTENSITY_INVALID;
+	(void)radiant_profile_light_encode_state(&s, body);
+}
+
+static void page2(const struct radiant_light_master *m, uint8_t *body)
+{
+	struct radiant_profile_light_caps c;
+
+	memset(&c, 0, sizeof(c));
+	c.light_index = m->index;
+	c.beam = m->cfg.beam;
+	c.n_modes = n_modes(m);
+	c.battery_capacity = m->cfg.battery_capacity;
+	c.n_secondaries = RADIANT_LIGHT_MAX_SECONDARIES;
+	c.focus_incapable = true;
+	c.intensity_capable = m->cfg.intensity_capable;
+	c.std_modes = m->cfg.std_modes;
+	c.light_types = (uint8_t)(1u << m->cfg.light_type);
+	(void)radiant_profile_light_encode_caps(&c, body);
+}
+
+static void ident(const struct radiant_light_master *m, uint8_t page, uint8_t *body)
+{
+	struct radiant_profile_light_ident i;
+
+	memset(&i, 0, sizeof(i));
+	i.light_index = m->index;
+	i.hw_revision = m->cfg.id.hw_revision;
+	i.manufacturer_id = m->cfg.id.manufacturer_id;
+	i.model_number = m->cfg.id.model_number;
+	i.sw_supplemental = m->cfg.id.sw_revision_supplemental;
+	i.sw_main = m->cfg.id.sw_revision_main;
+	i.serial_number = m->cfg.id.serial_number;
+	if (page == RADIANT_PROFILE_LIGHT_PAGE_MFR) {
+		(void)radiant_profile_light_encode_mfr(&i, body);
+	} else {
+		(void)radiant_profile_light_encode_product(&i, body);
+	}
+}
+
+/* A page by number, as a request names it. false when not served. */
+static bool page_for(const struct radiant_light_master *m, uint8_t page, uint8_t desc,
+		     uint8_t *body)
+{
+	struct radiant_profile_light_mode_desc d;
+
+	switch (page) {
+	case RADIANT_PROFILE_LIGHT_PAGE_STATE:
+		page1(m, body);
+		return true;
+	case RADIANT_PROFILE_LIGHT_PAGE_CAPS:
+		page2(m, body);
+		return true;
+	case RADIANT_PROFILE_LIGHT_PAGE_MODE:
+		return radiant_light_master_mode_desc(m, desc, &d) == 0 &&
+		       radiant_profile_light_encode_mode(&d, body) == 0;
+	case RADIANT_PROFILE_LIGHT_PAGE_MFR:
+	case RADIANT_PROFILE_LIGHT_PAGE_PRODUCT:
+		ident(m, page, body);
+		return true;
+	case 80u:
+		return radiant_profile_common_80(&m->cfg.id, body) == 0;
+	case 81u:
+		return radiant_profile_common_81(&m->cfg.id, body) == 0;
+	default:
+		return false;
+	}
+}
+
+static uint8_t request_count(uint8_t response)
+{
+	uint8_t n = (uint8_t)(response & 0x7Fu);
+
+	/* 0x80 (until acknowledged) and a count of 0: the default. Replies
+	 * go out as broadcast whatever bit 7 asks (7.22.3.3). */
+	return n == 0u ? RADIANT_LIGHT_REQUEST_DEFAULT : n;
+}
+
+void radiant_light_master_next(struct radiant_light_master *m, uint8_t *body)
+{
+	if (m == NULL || body == NULL) {
+		return;
+	}
+	m->m++;
+	if (m->role == RADIANT_LIGHT_MAIN &&
+	    m->m - m->ctrl_last > m->cfg.controller_timeout_msgs) {
+		/* 5.2.5: no controller for 2 min. */
+		to_unconnected(m, true);
+	}
+	if (m->event_left > 0u) {
+		m->event_left--;
+		page1(m, body);
+		return;
+	}
+	if (m->req_left > 0u) {
+		m->req_left--;
+		if (page_for(m, m->req_page, m->req_desc, body)) {
+			return;
+		}
+		m->req_left = 0u;
+	}
+	/* 7.3.2: 1, 2, 80, 81; a main light with secondaries relays one
+	 * secondary's page 1 after each round (7.3.3). */
+	for (;;) {
+		uint8_t s = m->slot++;
+
+		if (m->slot > 4u) {
+			m->slot = 0u;
+		}
+		switch (s) {
+		case 0u:
+			page1(m, body);
+			return;
+		case 1u:
+			page2(m, body);
+			return;
+		case 2u:
+			(void)radiant_profile_common_80(&m->cfg.id, body);
+			return;
+		case 3u:
+			(void)radiant_profile_common_81(&m->cfg.id, body);
+			return;
+		default:
+			if (m->role == RADIANT_LIGHT_MAIN) {
+				for (uint8_t k = 0u; k < m->n_secondaries; k++) {
+					struct radiant_light_secondary *sec =
+						&m->sec[m->relay_next];
+
+					m->relay_next = (uint8_t)((m->relay_next + 1u) %
+								  m->n_secondaries);
+					if (sec->heard) {
+						memcpy(body, sec->page1, 8u);
+						return;
+					}
+				}
+			}
+			break; /* nothing to relay: on to page 1 */
+		}
+	}
+}
+
+static bool type_matches(const struct radiant_light_master *m, uint8_t cmd_type)
+{
+	return cmd_type == RADIANT_PROFILE_LIGHT_CMD_TYPE_ANY ||
+	       cmd_type == m->cfg.light_type ||
+	       (cmd_type == RADIANT_PROFILE_LIGHT_CMD_TYPE_ALL_SIGNALS &&
+		(m->cfg.light_type == RADIANT_PROFILE_LIGHT_TYPE_SIGNAL_LEFT ||
+		 m->cfg.light_type == RADIANT_PROFILE_LIGHT_TYPE_SIGNAL_RIGHT));
+}
+
+/* Apply a Light Settings page to this light. -ENOTSUP for an unsupported
+ * mode (7.18.9: the whole command is ignored). */
+static int apply_settings(struct radiant_light_master *m,
+			  const struct radiant_profile_light_settings *s)
+{
+	if (s->mode != 0u && !mode_supported(m, s->mode)) {
+		return -ENOTSUP;
+	}
+	/* A command for one sub-light is not this light's: it has none. */
+	if (type_matches(m, s->light_type) && (s->sub_index == 0u || s->all_sublights)) {
+		if (s->beam == RADIANT_PROFILE_LIGHT_BEAM_OFF) {
+			set_mode(m, 0u);
+		} else {
+			if (s->mode != 0u) {
+				set_mode(m, s->mode);
+			}
+			if (m->cfg.beam && s->beam != RADIANT_PROFILE_LIGHT_BEAM_KEEP) {
+				m->high_beam = s->beam == RADIANT_PROFILE_LIGHT_BEAM_HIGH;
+			}
+		}
+		if (m->cfg.intensity_capable && s->adjust_intensity &&
+		    s->adjustment <= 100u && m->mode != 0u) {
+			m->intensity = s->adjustment;
+		}
+		output(m);
+	}
+	m->seq = s->seq;
+	event(m);
+	return 0;
+}
+
+static void apply_connect_state(struct radiant_light_master *m, uint8_t state)
+{
+	uint8_t mode = m->mode;
+
+	if (state == RADIANT_PROFILE_LIGHT_CONNECT_STATE_OFF) {
+		mode = 0u;
+	} else if (state == RADIANT_PROFILE_LIGHT_CONNECT_STATE_FLASHING) {
+		mode = mode_supported(m, RADIANT_PROFILE_LIGHT_MODE_SLOW_FLASH)
+			       ? RADIANT_PROFILE_LIGHT_MODE_SLOW_FLASH
+		       : mode_supported(m, RADIANT_PROFILE_LIGHT_MODE_FAST_FLASH)
+			       ? RADIANT_PROFILE_LIGHT_MODE_FAST_FLASH
+			       : mode;
+	} else if (state == RADIANT_PROFILE_LIGHT_CONNECT_STATE_STEADY) {
+		for (uint8_t i = 1u; i <= RADIANT_PROFILE_LIGHT_MODE_STEADY_20; i++) {
+			if (mode_supported(m, i)) {
+				mode = i;
+				break;
+			}
+		}
+	}
+	if (mode != m->mode) {
+		set_mode(m, mode);
+		output(m);
+	}
+}
+
+static struct radiant_light_secondary *find_sec(struct radiant_light_master *m,
+						uint8_t index)
+{
+	for (uint8_t i = 0u; i < m->n_secondaries; i++) {
+		if (m->sec[i].index == index) {
+			return &m->sec[i];
+		}
+	}
+	return NULL;
+}
+
+static void forward(struct radiant_light_master *m, const uint8_t *body, bool acked)
+{
+	memcpy(m->fwd, body, 8u);
+	(void)radiant_profile_light_to_shared(m->fwd);
+	m->fwd_acked = acked;
+	/* An acknowledged forward is the engine's to retry; a broadcast to
+	 * every secondary goes twice, like a poll (7.3.3.2). */
+	m->fwd_left = acked ? 1u : 2u;
+}
+
+static int rx_connect(struct radiant_light_master *m, const uint8_t *body)
+{
+	struct radiant_profile_light_connect c;
+
+	if (radiant_profile_light_decode_connect(body, &c) != 0) {
+		return -EINVAL;
+	}
+	if (m->disc_left > 0u) {
+		/* Still telling the old network's secondaries; the shared
+		 * channel closes after that, so a new network waits. */
+		return -ENOTSUP;
+	}
+	if (c.light_index == RADIANT_PROFILE_LIGHT_INDEX_NO_CHANGE) {
+		/* 7.17.1: only an unconnected light takes it. */
+		if (m->role != RADIANT_LIGHT_UNCONNECTED) {
+			return -ENOTSUP;
+		}
+	} else if (c.light_index == RADIANT_PROFILE_LIGHT_INDEX_MAIN) {
+		uint8_t n = c.n_secondaries == 0xFFu ? 0u : c.n_secondaries;
+
+		if (m->role == RADIANT_LIGHT_SECONDARY ||
+		    (m->role == RADIANT_LIGHT_MAIN && n < m->n_secondaries) ||
+		    n > RADIANT_LIGHT_MAX_SECONDARIES) {
+			/* A connected light never changes its index (7.17.1), a
+			 * network only grows (5.2.6.1), and more secondaries than
+			 * it can poll are refused whole. */
+			return -ENOTSUP;
+		}
+		if (m->role == RADIANT_LIGHT_UNCONNECTED) {
+			m->role = RADIANT_LIGHT_MAIN;
+			m->index = RADIANT_PROFILE_LIGHT_INDEX_MAIN;
+		}
+		if (n > m->n_secondaries) {
+			/* 5.2.3.2: indices from 2, in order; 5.2.6.1: a later
+			 * Connect with a higher count adds the next ones. */
+			if (m->n_secondaries == 0u) {
+				m->poll_i = (uint8_t)(n - 1u); /* first poll: slot 0 */
+				set_action(m, RADIANT_LIGHT_ACT_OPEN_SHARED_MASTER,
+					   m->cfg.device_number,
+					   (uint8_t)((m->cfg.trans_type & 0xF0u) |
+						     RADIANT_PROFILE_LIGHT_SHARED_TT_LSN));
+			}
+			for (uint8_t i = m->n_secondaries; i < n; i++) {
+				memset(&m->sec[i], 0, sizeof(m->sec[i]));
+				m->sec[i].index = (uint8_t)(i + 2u);
+			}
+			m->n_secondaries = n;
+		}
+	} else if (c.light_index >= 2u && c.light_index <= RADIANT_PROFILE_LIGHT_INDEX_MAX) {
+		if (m->role == RADIANT_LIGHT_MAIN) {
+			/* 7.17.1: a Connect for a secondary reaching the main
+			 * is forwarded to it. */
+			if (find_sec(m, c.light_index) == NULL) {
+				return -ENOTSUP;
+			}
+			forward(m, body, true);
+			m->seq = c.controller_id;
+			event(m);
+			return 0;
+		}
+		if (m->role == RADIANT_LIGHT_SECONDARY && c.light_index != m->index) {
+			return -ENOTSUP;
+		}
+		if (m->role == RADIANT_LIGHT_UNCONNECTED) {
+			/* 7.17.7: the main light's channel must be valid. */
+			if (c.main_device == 0u || c.main_trans == 0u) {
+				return -ENOTSUP;
+			}
+			m->role = RADIANT_LIGHT_SECONDARY;
+			m->index = c.light_index;
+			m->main_device = c.main_device;
+			m->main_trans = c.main_trans;
+			set_action(m, RADIANT_LIGHT_ACT_OPEN_SHARED_SLAVE, c.main_device,
+				   c.main_trans);
+		}
+	} else {
+		return -ENOTSUP;
+	}
+	m->controller_id = c.controller_id;
+	m->seq = c.controller_id; /* 7.4.7 */
+	apply_connect_state(m, c.state);
+	event(m);
+	return 0;
+}
+
+static int rx_settings(struct radiant_light_master *m, const uint8_t *body)
+{
+	struct radiant_profile_light_settings s;
+	struct radiant_light_secondary *sec;
+
+	if (radiant_profile_light_decode_settings(body, &s) != 0) {
+		return -EINVAL;
+	}
+	/* A main light forwards a mode it lacks itself: a secondary may have
+	 * it. Only a command for this light alone is refused here. */
+	if (s.mode != 0u && !mode_supported(m, s.mode) &&
+	    (m->role != RADIANT_LIGHT_MAIN ||
+	     s.light_index == RADIANT_PROFILE_LIGHT_INDEX_MAIN)) {
+		return -ENOTSUP;
+	}
+	switch (m->role) {
+	case RADIANT_LIGHT_MAIN:
+		if (s.light_index == 0u) {
+			forward(m, body, false);
+			if (apply_settings(m, &s) != 0) {
+				m->seq = s.seq; /* forwarded; the main still confirms */
+				event(m);
+			}
+			return 0;
+		}
+		if (s.light_index == RADIANT_PROFILE_LIGHT_INDEX_MAIN) {
+			return apply_settings(m, &s);
+		}
+		sec = find_sec(m, s.light_index);
+		if (sec == NULL) {
+			return -ENOTSUP;
+		}
+		forward(m, body, true);
+		m->seq = s.seq; /* 5.4.1: checked on index 1 and the destination */
+		event(m);
+		return 0;
+	case RADIANT_LIGHT_SECONDARY:
+	case RADIANT_LIGHT_UNCONNECTED:
+	default:
+		if (s.light_index != 0u && s.light_index != m->index) {
+			return -ENOTSUP;
+		}
+		return apply_settings(m, &s);
+	}
+}
+
+static int rx_disconnect(struct radiant_light_master *m, const uint8_t *body, bool shared)
+{
+	uint8_t index;
+	uint8_t cid;
+	struct radiant_light_secondary *sec;
+
+	if (radiant_profile_light_decode_disconnect(body, &index, &cid) != 0) {
+		return -EINVAL;
+	}
+	if (m->role == RADIANT_LIGHT_UNCONNECTED) {
+		return -ENOTSUP;
+	}
+	if (m->role == RADIANT_LIGHT_SECONDARY) {
+		if (index != 0u && index != m->index) {
+			return -ENOTSUP;
+		}
+		to_unconnected(m, false);
+		m->seq = cid;
+		return 0;
+	}
+	/* Main. */
+	if (shared) {
+		return -ENOTSUP;
+	}
+	if (index == 0u || index == RADIANT_PROFILE_LIGHT_INDEX_MAIN) {
+		to_unconnected(m, true);
+		m->seq = cid;
+		return 0;
+	}
+	sec = find_sec(m, index);
+	if (sec == NULL) {
+		return -ENOTSUP;
+	}
+	forward(m, body, true);
+	/* 5.2.6.2: no longer polled or relayed; its slot stays, so the
+	 * indices of the others do not move. */
+	sec->index = 0u;
+	sec->heard = false;
+	m->seq = cid;
+	event(m);
+	return 0;
+}
+
+static int rx_request(struct radiant_light_master *m, const uint8_t *body, bool shared)
+{
+	uint8_t index;
+	uint8_t page;
+	uint8_t desc;
+	uint8_t response;
+	uint8_t probe[8];
+
+	if (radiant_profile_light_decode_request(body, &index, &page, &desc, &response) != 0) {
+		return -EINVAL;
+	}
+	if ((index != 0xFFu && index != m->index) || !page_for(m, page, desc, probe)) {
+		return -ENOTSUP;
+	}
+	if (shared) {
+		m->sreq_page = page;
+		m->sreq_desc = desc;
+		m->sreq_left = request_count(response);
+	} else {
+		m->req_page = page;
+		m->req_desc = desc;
+		m->req_left = request_count(response);
+	}
+	return 0;
+}
+
+int radiant_light_master_rx(struct radiant_light_master *m, const uint8_t *body)
+{
+	if (m == NULL || body == NULL) {
+		return -EINVAL;
+	}
+	/* 5.2.5: any controller message keeps a main light connected. */
+	m->ctrl_last = m->m;
+	switch (body[0]) {
+	case RADIANT_PROFILE_LIGHT_PAGE_CONNECT:
+		return rx_connect(m, body);
+	case RADIANT_PROFILE_LIGHT_PAGE_SETTINGS:
+		return rx_settings(m, body);
+	case RADIANT_PROFILE_LIGHT_PAGE_DISCONNECT:
+		return rx_disconnect(m, body, false);
+	case RADIANT_PROFILE_LIGHT_PAGE_REQUEST:
+		return rx_request(m, body, false);
+	case RADIANT_PROFILE_LIGHT_PAGE_MAIN_ID:
+		return 0; /* 5.2.4 keep-alive */
+	default:
+		/* Page 35 (decimation) is optional and not offered. */
+		return -ENOTSUP;
+	}
+}
+
+int radiant_light_phase_encode(uint8_t mode, uint16_t since_start, uint8_t *body)
+{
+	if (body == NULL || mode > RADIANT_PROFILE_LIGHT_MODE_CUSTOM_LAST) {
+		return -EINVAL;
+	}
+	body[0] = 0u; /* shared address: every secondary */
+	body[1] = RADIANT_LIGHT_PAGE_PHASE;
+	body[2] = RADIANT_LIGHT_PHASE_SIGNATURE;
+	body[3] = RADIANT_LIGHT_PHASE_VERSION;
+	body[4] = mode;
+	body[5] = (uint8_t)(since_start & 0xFFu);
+	body[6] = (uint8_t)(since_start >> 8);
+	body[7] = 0xFFu;
+	return 0;
+}
+
+int radiant_light_phase_decode(const uint8_t *body, uint8_t *mode, uint16_t *since_start)
+{
+	if (body == NULL || mode == NULL || since_start == NULL ||
+	    body[1] != RADIANT_LIGHT_PAGE_PHASE ||
+	    body[2] != RADIANT_LIGHT_PHASE_SIGNATURE ||
+	    body[3] != RADIANT_LIGHT_PHASE_VERSION ||
+	    body[4] > RADIANT_PROFILE_LIGHT_MODE_CUSTOM_LAST) {
+		return -EINVAL;
+	}
+	*mode = body[4];
+	*since_start = (uint16_t)(body[5] | ((uint16_t)body[6] << 8));
+	return 0;
+}
+
+int radiant_light_master_next_shared(struct radiant_light_master *m, uint8_t *body,
+				     bool *acked)
+{
+	if (m == NULL || body == NULL || acked == NULL) {
+		return -EINVAL;
+	}
+	*acked = false;
+	if (m->role == RADIANT_LIGHT_SECONDARY) {
+		if (m->sreq_left > 0u) {
+			m->sreq_left--;
+			if (page_for(m, m->sreq_page, m->sreq_desc, body)) {
+				(void)radiant_profile_light_to_shared(body);
+				return 0;
+			}
+			m->sreq_left = 0u;
+		}
+		page1(m, body);
+		(void)radiant_profile_light_to_shared(body);
+		return 0;
+	}
+	if (m->disc_left > 0u) {
+		(void)radiant_profile_light_encode_disconnect(0u, m->controller_id, body);
+		(void)radiant_profile_light_to_shared(body);
+		if (--m->disc_left == 0u) {
+			set_action(m, RADIANT_LIGHT_ACT_CLOSE_SHARED, 0u, 0u);
+		}
+		return 0;
+	}
+	if (m->role != RADIANT_LIGHT_MAIN || m->n_secondaries == 0u) {
+		return -EAGAIN;
+	}
+	m->sm++;
+	if (m->fwd_left > 0u) {
+		m->fwd_left--;
+		memcpy(body, m->fwd, 8u);
+		*acked = m->fwd_acked;
+		return 0;
+	}
+	if (m->sm % RADIANT_LIGHT_PHASE_EVERY == 0u) {
+		return radiant_light_phase_encode(m->mode,
+						  (uint16_t)(m->tick - m->pattern_start),
+						  body);
+	}
+	/* 7.3.3.2: page 70 to each secondary in turn, twice each. One that
+	 * has not answered for RADIANT_LIGHT_MISSED_ROUNDS rounds is no
+	 * longer relayed (it is still polled, so it can come back). */
+	if (m->sec[m->poll_i].index == 0u) {
+		/* Disconnected mid-round: index 0 would address every light. */
+		m->poll_left = 0u;
+	}
+	if (m->poll_left == 0u) {
+		uint8_t k;
+
+		for (k = 0u; k < m->n_secondaries; k++) {
+			m->poll_i = (uint8_t)((m->poll_i + 1u) % m->n_secondaries);
+			if (m->sec[m->poll_i].index != 0u) {
+				break;
+			}
+		}
+		if (k == m->n_secondaries) {
+			/* Every secondary disconnected: the marker alone. */
+			return radiant_light_phase_encode(
+				m->mode, (uint16_t)(m->tick - m->pattern_start), body);
+		}
+		if (m->sec[m->poll_i].missed < 0xFFu) {
+			m->sec[m->poll_i].missed++;
+		}
+		if (m->sec[m->poll_i].missed > RADIANT_LIGHT_MISSED_ROUNDS) {
+			m->sec[m->poll_i].heard = false;
+		}
+		m->poll_left = 2u;
+	}
+	m->poll_left--;
+	(void)radiant_profile_light_encode_request(m->sec[m->poll_i].index,
+						   RADIANT_PROFILE_LIGHT_PAGE_STATE, 0xFFu,
+						   0x01u, body);
+	(void)radiant_profile_light_to_shared(body);
+	return 0;
+}
+
+int radiant_light_master_rx_shared(struct radiant_light_master *m, const uint8_t *body)
+{
+	uint8_t b[8];
+	uint8_t mode;
+	uint16_t since;
+
+	if (m == NULL || body == NULL) {
+		return -EINVAL;
+	}
+	if (m->role == RADIANT_LIGHT_MAIN) {
+		struct radiant_light_secondary *sec;
+
+		memcpy(b, body, 8u);
+		radiant_profile_light_from_shared(b);
+		sec = find_sec(m, b[1]);
+		if (b[0] != RADIANT_PROFILE_LIGHT_PAGE_STATE || sec == NULL) {
+			return -ENOTSUP;
+		}
+		memcpy(sec->page1, b, 8u);
+		sec->heard = true;
+		sec->missed = 0u;
+		return 0;
+	}
+	if (m->role != RADIANT_LIGHT_SECONDARY) {
+		return -ENOTSUP;
+	}
+	if (radiant_light_phase_decode(body, &mode, &since) == 0) {
+		/* Align only on the mode it is running, so a marker sent
+		 * across a mode change does not shift the new pattern. */
+		if (mode != m->mode) {
+			return -ENOTSUP;
+		}
+		m->pattern_start = m->tick - since;
+		return 0;
+	}
+	memcpy(b, body, 8u);
+	radiant_profile_light_from_shared(b);
+	switch (b[0]) {
+	case RADIANT_PROFILE_LIGHT_PAGE_SETTINGS:
+		return rx_settings(m, b);
+	case RADIANT_PROFILE_LIGHT_PAGE_DISCONNECT:
+		return rx_disconnect(m, b, true);
+	case RADIANT_PROFILE_LIGHT_PAGE_REQUEST:
+		return rx_request(m, b, true);
+	default:
+		return -ENOTSUP;
+	}
+}
+
+void radiant_light_master_shared_lost(struct radiant_light_master *m)
+{
+	if (m != NULL && m->role == RADIANT_LIGHT_SECONDARY) {
+		to_unconnected(m, false);
+	}
+}
+
+enum radiant_light_action radiant_light_master_action(struct radiant_light_master *m,
+						      struct radiant_light_action_args *args)
+{
+	enum radiant_light_action a;
+
+	if (m == NULL) {
+		return RADIANT_LIGHT_ACT_NONE;
+	}
+	a = m->action;
+	if (args != NULL) {
+		*args = m->action_args;
+	}
+	m->action = RADIANT_LIGHT_ACT_NONE;
+	return a;
+}
+
+void radiant_light_master_set_battery(struct radiant_light_master *m, uint8_t level)
+{
+	if (m != NULL && level >= RADIANT_PROFILE_LIGHT_BATTERY_NEW &&
+	    level <= RADIANT_PROFILE_LIGHT_BATTERY_INVALID && level != m->battery) {
+		m->battery = level;
+		event(m);
+	}
+}
+
+static uint64_t ticks_us(uint32_t ticks)
+{
+	return ((uint64_t)ticks * MSG_US_NUM) / MSG_US_DEN;
+}
+
+void radiant_light_master_tick(struct radiant_light_master *m)
+{
+	struct radiant_profile_light_mode_desc d;
+
+	if (m == NULL) {
+		return;
+	}
+	m->tick++;
+	/* A timed mode (Table 5-1: self-cancelling turn signals, 4 s) ends
+	 * by returning to the mode before it. */
+	if (m->mode != 0u && radiant_light_master_mode_desc(m, m->mode, &d) == 0 &&
+	    d.duration_s != 0u &&
+	    ticks_us(m->tick - m->pattern_start) >= (uint64_t)d.duration_s * 1000000u) {
+		uint8_t intensity = m->prev_intensity;
+
+		set_mode(m, m->prev_mode);
+		m->intensity = intensity;
+		output(m);
+		event(m);
+	}
+}
+
+uint8_t radiant_light_master_level(const struct radiant_light_master *m, uint32_t us,
+				   uint8_t *segment)
+{
+	struct radiant_profile_light_mode_desc d;
+	uint8_t  n;
+	uint64_t seg_us;
+	uint64_t pos;
+	uint8_t  s;
+
+	if (segment != NULL) {
+		*segment = 0u;
+	}
+	if (m == NULL || m->mode == 0u || radiant_light_master_mode_desc(m, m->mode, &d) != 0) {
+		return RADIANT_PROFILE_LIGHT_LEVEL_OFF;
+	}
+	if (d.pattern == RADIANT_PROFILE_LIGHT_PATTERN_STEADY) {
+		return d.seg[0] != 0u ? d.seg[0] : RADIANT_PROFILE_LIGHT_LEVEL_HIGH;
+	}
+	if (d.pattern != RADIANT_PROFILE_LIGHT_PATTERN_DEFINED) {
+		return RADIANT_PROFILE_LIGHT_LEVEL_HIGH; /* random: the app's */
+	}
+	n = radiant_profile_light_mode_segments(&d);
+	seg_us = (uint64_t)d.segment_10ms * 10000u;
+	if (n == 0u || seg_us == 0u) {
+		return RADIANT_PROFILE_LIGHT_LEVEL_OFF;
+	}
+	pos = (ticks_us(m->tick - m->pattern_start) + us) % (seg_us * n);
+	s = (uint8_t)(pos / seg_us);
+	if (segment != NULL) {
+		*segment = s;
+	}
+	return d.seg[s];
+}

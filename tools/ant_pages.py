@@ -5965,6 +5965,564 @@ def lgt_from_shared(p: bytes) -> bytes:
     return bytes([p[1], p[0]]) + bytes(p[2:8])
 
 
+# -- The light side: the mirror of radiant/src/profiles/radiant_light_master.c --
+
+LGT_MODE_BEACON = 63
+LGT_MODE_BEACON_STEADY = 62
+LGT_PAGE_PHASE = 0xF8              # RadiANT phase marker, 0x24 at address 0
+LGT_PHASE_SIGNATURE = 0x52
+LGT_PHASE_VERSION = 0x01
+LGT_PHASE_EVERY = 8
+LGT_CONTROLLER_TIMEOUT_MSGS = 963  # 2 min at 4084 counts
+LGT_EVENT_REPEATS = 3
+LGT_DISCONNECT_REPEATS = 4
+LGT_REQUEST_DEFAULT = 2
+LGT_MAX_SECONDARIES = 8
+LGT_MAX_CUSTOM = 4
+LGT_MISSED_ROUNDS = 4  # poll rounds without page 1 before a secondary is not relayed
+LGT_LEVEL_OFF, LGT_LEVEL_LOW, LGT_LEVEL_MED, LGT_LEVEL_HIGH = 0, 1, 2, 3
+LGT_UNCONNECTED, LGT_MAIN, LGT_SECONDARY = "unconnected", "main", "secondary"
+LGT_ACT_OPEN_SHARED_MASTER = "open-shared-master"
+LGT_ACT_OPEN_SHARED_SLAVE = "open-shared-slave"
+LGT_ACT_CLOSE_SHARED = "close-shared"
+_LGT_MSG_US_NUM = 4084 * 1000000
+_LGT_MSG_US_DEN = 32768
+
+
+def encode_lgt_phase(mode: int, since_start: int) -> bytes:
+    """RadiANT phase marker, SHARED layout (address 0)."""
+    _lgt_range("mode", mode, LGT_MODE_CUSTOM_LAST)
+    return bytes([0, LGT_PAGE_PHASE, LGT_PHASE_SIGNATURE, LGT_PHASE_VERSION, mode,
+                  since_start & 0xFF, (since_start >> 8) & 0xFF, 0xFF])
+
+
+def decode_lgt_phase(p: bytes):
+    """(mode, since_start), or None unless page, signature and version match."""
+    if (p[1] != LGT_PAGE_PHASE or p[2] != LGT_PHASE_SIGNATURE
+            or p[3] != LGT_PHASE_VERSION or p[4] > LGT_MODE_CUSTOM_LAST):
+        return None
+    return p[4], p[5] | (p[6] << 8)
+
+
+class LightMaster:
+    """A bike light's own side: next() once per 0x23 broadcast message,
+    rx() for controller pages, next_shared()/rx_shared() on the 0x24 shared
+    channel, action() for channel changes, tick()/level() for the pattern
+    clock. Same rules, order and numbers as the C master."""
+
+    def __init__(self, light_type: int, std_modes: int, *, beacon_modes=True,
+                 beacon_level=0, custom=(), radar_supported=False, beam=False,
+                 intensity_capable=False, battery_capacity=0xFF, battery=2,
+                 initial_mode=0, hw_revision=1, manufacturer_id=255,
+                 model_number=1, sw_main=1, sw_supplemental=0xFF,
+                 serial_number=0xFFFFFFFF, device_number=1, trans_type=0x05,
+                 controller_timeout_msgs=0):
+        _lgt_type(light_type)
+        if (std_modes & ~0x7FFE or len(custom) > LGT_MAX_CUSTOM
+                or not 1 <= battery <= 7 or beacon_level > LGT_LEVEL_HIGH
+                or device_number == 0):
+            raise ValueError("bad light configuration")
+        self.light_type, self.std_modes = light_type, std_modes
+        self.beacon_modes, self.beacon_level_cfg = beacon_modes, beacon_level
+        first = 61 if beacon_modes else 63
+        self.custom = []
+        for i, c in enumerate(custom):
+            d = dict(c, mode=first - i)
+            encode_lgt_mode(0, d["mode"], d["pattern"], d.get("seg", ()),
+                            segment_10ms=d.get("segment_10ms", 0),
+                            duration_s=d.get("duration_s", 0),
+                            colour=d.get("colour", 0))
+            self.custom.append(d)
+        self.radar_supported, self.beam = radar_supported, beam
+        self.intensity_capable = intensity_capable
+        self.battery_capacity, self.battery = battery_capacity, battery
+        self.ident = dict(hw_revision=hw_revision, manufacturer_id=manufacturer_id,
+                          model_number=model_number, sw_main=sw_main,
+                          sw_supplemental=sw_supplemental,
+                          serial_number=serial_number)
+        self.device_number, self.trans_type = device_number, trans_type
+        self.timeout = controller_timeout_msgs or LGT_CONTROLLER_TIMEOUT_MSGS
+        if not self.mode_supported(initial_mode):
+            raise ValueError(f"initial mode {initial_mode} not supported")
+        self.role, self.index, self.controller_id = LGT_UNCONNECTED, 0, 0
+        self.seq = LGT_SEQ_UNINIT
+        self.mode = self.prev_mode = initial_mode
+        self.high_beam = False
+        self.intensity = self.prev_intensity = self._default_intensity(initial_mode)
+        self.m = self.ctrl_last = self.slot = self.event_left = 0
+        self.req = None                    # [page, descriptor, copies left]
+        self.relay_next = 0
+        self.main_device = self.main_trans = 0
+        self.secondaries = []              # [index or 0, page1 or None, missed]
+        self.sm = self.poll_i = self.poll_left = 0
+        self.fwd, self.fwd_left, self.fwd_acked = b"", 0, False
+        self.disc_left = 0
+        self.sreq = None
+        self.tick_n = self.pattern_start = 0
+        self.pending = None                # (action, device, trans)
+        self.applied = []                  # (mode, high_beam, intensity)
+
+    # -- modes --
+    def _first_custom(self) -> int:
+        return 61 if self.beacon_modes else 63
+
+    def mode_supported(self, mode: int) -> bool:
+        if mode == 0:
+            return True
+        if mode <= LGT_MODE_STANDARD_LAST:
+            return bool(self.std_modes & (1 << mode))
+        if self.beacon_modes and mode in (LGT_MODE_BEACON, LGT_MODE_BEACON_STEADY):
+            return True
+        return 0 <= self._first_custom() - mode < len(self.custom)
+
+    def n_modes(self) -> int:
+        return (bin(self.std_modes).count("1") + (2 if self.beacon_modes else 0)
+                + len(self.custom))
+
+    def _beacon_level(self) -> int:
+        if self.beacon_level_cfg:
+            return self.beacon_level_cfg
+        return LGT_LEVEL_MED if self.light_type == 0 else LGT_LEVEL_HIGH
+
+    def mode_desc(self, mode: int):
+        """dict(pattern, segment_10ms, duration_s, colour, seg) or None."""
+        if mode == 0 or not self.mode_supported(mode):
+            return None
+        d = dict(pattern=LGT_PATTERN_STEADY, segment_10ms=0, duration_s=0,
+                 colour=0, seg=[0] * LGT_SEGMENTS)
+        if mode > LGT_MODE_STANDARD_LAST and mode not in (LGT_MODE_BEACON,
+                                                          LGT_MODE_BEACON_STEADY):
+            c = self.custom[self._first_custom() - mode]
+            d.update(pattern=c["pattern"], segment_10ms=c.get("segment_10ms", 0),
+                     duration_s=c.get("duration_s", 0), colour=c.get("colour", 0),
+                     seg=(list(c.get("seg", ())) + [0] * LGT_SEGMENTS)[:LGT_SEGMENTS])
+        elif mode in (LGT_MODE_BEACON, LGT_MODE_BEACON_STEADY):
+            base = LGT_LEVEL_OFF if mode == LGT_MODE_BEACON else LGT_LEVEL_LOW
+            d.update(pattern=LGT_PATTERN_DEFINED, segment_10ms=10,
+                     seg=[base] * 9 + [self._beacon_level()] + [0, 0])
+        elif mode <= 5:
+            d["seg"][0] = (LGT_LEVEL_HIGH, LGT_LEVEL_HIGH, LGT_LEVEL_MED,
+                           LGT_LEVEL_LOW, LGT_LEVEL_LOW)[mode - 1]
+        elif mode in (6, 7):
+            d.update(pattern=LGT_PATTERN_DEFINED, segment_10ms=100 if mode == 6 else 25)
+            d["seg"][1] = LGT_LEVEL_HIGH
+        elif mode in (8, 9):
+            d["pattern"] = LGT_PATTERN_RANDOM
+        else:
+            d.update(pattern=LGT_PATTERN_DEFINED, segment_10ms=50,
+                     duration_s=4 if mode in (10, 12) else 0)
+            d["seg"][1] = LGT_LEVEL_HIGH
+        return d
+
+    def _mode_page(self, mode: int):
+        d = self.mode_desc(mode)
+        if d is None:
+            return None
+        return encode_lgt_mode(self.index, mode, d["pattern"], d["seg"],
+                               segment_10ms=d["segment_10ms"],
+                               duration_s=d["duration_s"], colour=d["colour"])
+
+    @staticmethod
+    def _default_intensity(mode: int) -> int:
+        if mode == 0:
+            return 0
+        return (100, 80, 60, 40, 20)[mode - 1] if mode <= 5 else 100
+
+    def _timed(self, mode: int) -> bool:
+        d = self.mode_desc(mode) if mode else None
+        return bool(d and d["duration_s"])
+
+    def _event(self) -> None:
+        self.event_left = LGT_EVENT_REPEATS
+
+    def _output(self) -> None:
+        self.applied.append((self.mode, self.high_beam, self.intensity))
+
+    def _set_mode(self, mode: int) -> None:
+        if mode == self.mode:
+            return
+        if not self._timed(self.mode):
+            self.prev_mode, self.prev_intensity = self.mode, self.intensity
+        self.mode = mode
+        self.intensity = self._default_intensity(mode)
+        self.pattern_start = self.tick_n
+
+    def _shared_open(self) -> bool:
+        return ((self.role == LGT_MAIN and self.secondaries)
+                or self.role == LGT_SECONDARY or self.disc_left > 0)
+
+    def _to_unconnected(self, tell: bool) -> None:
+        had = self._shared_open()
+        if self.role == LGT_MAIN and self.secondaries and tell:
+            self.disc_left = LGT_DISCONNECT_REPEATS
+        elif had:
+            self.pending = (LGT_ACT_CLOSE_SHARED, 0, 0)
+        self.role, self.index = LGT_UNCONNECTED, 0
+        self.secondaries, self.fwd_left, self.sreq = [], 0, None
+        self.poll_i = self.poll_left = self.relay_next = 0
+        self._event()
+
+    def action(self):
+        a, self.pending = self.pending, None
+        return a
+
+    # -- pages --
+    def _page1(self) -> bytes:
+        return encode_lgt_state(
+            self.index, self.light_type, self.battery, self.mode,
+            radar_supported=self.radar_supported, seq=self.seq,
+            high_beam=self.high_beam,
+            intensity=self.intensity if self.intensity_capable
+            else LGT_INTENSITY_INVALID)
+
+    def _page2(self) -> bytes:
+        return encode_lgt_caps(
+            self.index, beam=self.beam, n_modes=self.n_modes(),
+            battery_capacity=self.battery_capacity,
+            n_secondaries=LGT_MAX_SECONDARIES, focus_incapable=True,
+            intensity_capable=self.intensity_capable, std_modes=self.std_modes,
+            light_types=1 << self.light_type)
+
+    def _page_for(self, page: int, desc: int):
+        i = self.ident
+        if page == PAGE_LGT_STATE:
+            return self._page1()
+        if page == PAGE_LGT_CAPS:
+            return self._page2()
+        if page == PAGE_LGT_MODE:
+            return self._mode_page(desc)
+        if page == PAGE_LGT_MFR:
+            return encode_lgt_mfr(self.index, i["hw_revision"],
+                                  i["manufacturer_id"], i["model_number"])
+        if page == PAGE_LGT_PRODUCT:
+            return encode_lgt_product(self.index, i["sw_supplemental"],
+                                      i["sw_main"], i["serial_number"])
+        if page == 80:
+            return encode_common_80(i["hw_revision"], i["manufacturer_id"],
+                                    i["model_number"])
+        if page == 81:
+            return encode_common_81(i["sw_main"], i["serial_number"],
+                                    i["sw_supplemental"])
+        return None
+
+    @staticmethod
+    def _count(response: int) -> int:
+        return (response & 0x7F) or LGT_REQUEST_DEFAULT
+
+    def next(self) -> bytes:
+        self.m += 1
+        if self.role == LGT_MAIN and self.m - self.ctrl_last > self.timeout:
+            self._to_unconnected(True)
+        if self.event_left:
+            self.event_left -= 1
+            return self._page1()
+        if self.req:
+            self.req[2] -= 1
+            body = self._page_for(self.req[0], self.req[1])
+            if self.req[2] == 0:
+                self.req = None
+            if body is not None:
+                return body
+            self.req = None
+        while True:
+            s = self.slot
+            self.slot = 0 if self.slot + 1 > 4 else self.slot + 1
+            if s == 0:
+                return self._page1()
+            if s == 1:
+                return self._page2()
+            if s in (2, 3):
+                return self._page_for(80 + s - 2, 0)
+            if self.role == LGT_MAIN:
+                for _ in range(len(self.secondaries)):
+                    sec = self.secondaries[self.relay_next]
+                    self.relay_next = (self.relay_next + 1) % len(self.secondaries)
+                    if sec[1] is not None:
+                        return sec[1]
+
+    # -- commands --
+    def _type_matches(self, t: int) -> bool:
+        return (t == LGT_CMD_TYPE_ANY or t == self.light_type
+                or (t == 3 and self.light_type in (4, 5)))
+
+    def _apply_settings(self, s: dict) -> bool:
+        if s["mode"] and not self.mode_supported(s["mode"]):
+            return False
+        if self._type_matches(s["light_type"]) and (s["sub_index"] == 0
+                                                     or s["all_sublights"]):
+            if s["beam"] == LGT_BEAM_OFF:
+                self._set_mode(0)
+            else:
+                if s["mode"]:
+                    self._set_mode(s["mode"])
+                if self.beam and s["beam"] != LGT_BEAM_KEEP:
+                    self.high_beam = s["beam"] == 3
+            if (self.intensity_capable and s["adjust_intensity"]
+                    and s["adjustment"] <= 100 and self.mode):
+                self.intensity = s["adjustment"]
+            self._output()
+        self.seq = s["seq"]
+        self._event()
+        return True
+
+    def _connect_state(self, state: int) -> None:
+        mode = self.mode
+        if state == 1:
+            mode = 0
+        elif state == 2:
+            mode = 6 if self.mode_supported(6) else 7 if self.mode_supported(7) \
+                else mode
+        elif state == 3:
+            mode = next((i for i in range(1, 6) if self.mode_supported(i)), mode)
+        if mode != self.mode:
+            self._set_mode(mode)
+            self._output()
+
+    def _rx_connect(self, body: bytes) -> bool:
+        c = decode_lgt_connect(body)
+        idx = c["light_index"]
+        if self.disc_left:
+            return False
+        if idx == LGT_INDEX_NO_CHANGE:
+            if self.role != LGT_UNCONNECTED:
+                return False
+        elif idx == LGT_INDEX_MAIN:
+            n = 0 if c["n_secondaries"] == 0xFF else c["n_secondaries"]
+            if (self.role == LGT_SECONDARY
+                    or (self.role == LGT_MAIN and n < len(self.secondaries))
+                    or n > LGT_MAX_SECONDARIES):
+                return False
+            if self.role == LGT_UNCONNECTED:
+                self.role, self.index = LGT_MAIN, 1
+            if n > len(self.secondaries):
+                if not self.secondaries:
+                    self.poll_i = n - 1
+                    self.pending = (LGT_ACT_OPEN_SHARED_MASTER, self.device_number,
+                                    (self.trans_type & 0xF0) | LGT_SHARED_TT_LSN)
+                self.secondaries += [[i + 2, None, 0]
+                                     for i in range(len(self.secondaries), n)]
+        elif 2 <= idx <= LGT_INDEX_MAX:
+            if self.role == LGT_MAIN:
+                if self._find_sec(idx) is None:
+                    return False
+                self._forward(body, True)
+                self.seq = c["controller_id"]
+                self._event()
+                return True
+            if self.role == LGT_SECONDARY and idx != self.index:
+                return False
+            if self.role == LGT_UNCONNECTED:
+                if not c["main_device"] or not c["main_trans"]:
+                    return False
+                self.role, self.index = LGT_SECONDARY, idx
+                self.main_device, self.main_trans = c["main_device"], c["main_trans"]
+                self.pending = (LGT_ACT_OPEN_SHARED_SLAVE, c["main_device"],
+                                c["main_trans"])
+        else:
+            return False
+        self.controller_id = self.seq = c["controller_id"]
+        self._connect_state(c["state"])
+        self._event()
+        return True
+
+    def _find_sec(self, index: int):
+        return next((s for s in self.secondaries if s[0] == index), None)
+
+    def _forward(self, body: bytes, acked: bool) -> None:
+        self.fwd, self.fwd_acked = lgt_to_shared(body), acked
+        self.fwd_left = 1 if acked else 2
+
+    def _rx_settings(self, body: bytes) -> bool:
+        s = decode_lgt_settings(body)
+        if (s["mode"] and not self.mode_supported(s["mode"])
+                and (self.role != LGT_MAIN or s["light_index"] == 1)):
+            return False
+        if self.role == LGT_MAIN:
+            if s["light_index"] == 0:
+                self._forward(body, False)
+                if not self._apply_settings(s):
+                    self.seq = s["seq"]
+                    self._event()
+                return True
+            if s["light_index"] == 1:
+                return self._apply_settings(s)
+            if self._find_sec(s["light_index"]) is None:
+                return False
+            self._forward(body, True)
+            self.seq = s["seq"]
+            self._event()
+            return True
+        if s["light_index"] not in (0, self.index):
+            return False
+        return self._apply_settings(s)
+
+    def _rx_disconnect(self, body: bytes, shared: bool) -> bool:
+        d = decode_lgt_disconnect(body)
+        idx = d["light_index"]
+        if self.role == LGT_UNCONNECTED:
+            return False
+        if self.role == LGT_SECONDARY:
+            if idx not in (0, self.index):
+                return False
+            self._to_unconnected(False)
+            self.seq = d["controller_id"]
+            return True
+        if shared:
+            return False
+        if idx in (0, 1):
+            self._to_unconnected(True)
+            self.seq = d["controller_id"]
+            return True
+        sec = self._find_sec(idx)
+        if sec is None:
+            return False
+        self._forward(body, True)
+        sec[0], sec[1] = 0, None
+        self.seq = d["controller_id"]
+        self._event()
+        return True
+
+    def _rx_request(self, body: bytes, shared: bool) -> bool:
+        r = decode_lgt_request(body)
+        if "requested_page" not in r:
+            return False
+        if (r["light_index"] not in (0xFF, self.index)
+                or self._page_for(r["requested_page"], r["descriptor1"]) is None):
+            return False
+        req = [r["requested_page"], r["descriptor1"], self._count(r["response"])]
+        if shared:
+            self.sreq = req
+        else:
+            self.req = req
+        return True
+
+    def rx(self, body: bytes) -> bool:
+        """A controller page on the broadcast channel. True when acted on."""
+        self.ctrl_last = self.m
+        if body[0] == PAGE_LGT_CONNECT:
+            return self._rx_connect(body)
+        if body[0] == PAGE_LGT_SETTINGS:
+            return self._rx_settings(body)
+        if body[0] == PAGE_LGT_DISCONNECT:
+            return self._rx_disconnect(body, False)
+        if body[0] == PAGE_COMMON_REQUEST:
+            return self._rx_request(body, False)
+        return body[0] == PAGE_LGT_MAIN_ID
+
+    # -- shared channel --
+    def next_shared(self):
+        """(body in shared layout, acked) or None without a shared channel."""
+        if self.role == LGT_SECONDARY:
+            if self.sreq:
+                self.sreq[2] -= 1
+                body = self._page_for(self.sreq[0], self.sreq[1])
+                if self.sreq[2] == 0:
+                    self.sreq = None
+                if body is not None:
+                    return lgt_to_shared(body), False
+                self.sreq = None
+            return lgt_to_shared(self._page1()), False
+        if self.disc_left:
+            self.disc_left -= 1
+            if self.disc_left == 0:
+                self.pending = (LGT_ACT_CLOSE_SHARED, 0, 0)
+            return lgt_to_shared(encode_lgt_disconnect(0, self.controller_id)), False
+        if self.role != LGT_MAIN or not self.secondaries:
+            return None
+        self.sm += 1
+        if self.fwd_left:
+            self.fwd_left -= 1
+            return self.fwd, self.fwd_acked
+        if self.sm % LGT_PHASE_EVERY == 0:
+            return encode_lgt_phase(self.mode,
+                                    (self.tick_n - self.pattern_start) & 0xFFFF), False
+        if not self.secondaries[self.poll_i][0]:
+            self.poll_left = 0           # disconnected mid-round
+        if self.poll_left == 0:
+            n = len(self.secondaries)
+            for _ in range(n):
+                self.poll_i = (self.poll_i + 1) % n
+                if self.secondaries[self.poll_i][0]:
+                    break
+            else:
+                return encode_lgt_phase(self.mode,
+                                        (self.tick_n - self.pattern_start) & 0xFFFF), False
+            sec = self.secondaries[self.poll_i]
+            sec[2] = min(sec[2] + 1, 0xFF)
+            if sec[2] > LGT_MISSED_ROUNDS:
+                sec[1] = None
+            self.poll_left = 2
+        self.poll_left -= 1
+        return lgt_to_shared(encode_lgt_request(self.secondaries[self.poll_i][0],
+                                                PAGE_LGT_STATE, 0xFF, 0x01)), False
+
+    def rx_shared(self, body: bytes) -> bool:
+        if self.role == LGT_MAIN:
+            b = lgt_from_shared(body)
+            sec = self._find_sec(b[1])
+            if b[0] != PAGE_LGT_STATE or sec is None:
+                return False
+            sec[1], sec[2] = b, 0
+            return True
+        if self.role != LGT_SECONDARY:
+            return False
+        ph = decode_lgt_phase(body)
+        if ph is not None:
+            if ph[0] != self.mode:
+                return False
+            self.pattern_start = self.tick_n - ph[1]
+            return True
+        b = lgt_from_shared(body)
+        if b[0] == PAGE_LGT_SETTINGS:
+            return self._rx_settings(b)
+        if b[0] == PAGE_LGT_DISCONNECT:
+            return self._rx_disconnect(b, True)
+        if b[0] == PAGE_COMMON_REQUEST:
+            return self._rx_request(b, True)
+        return False
+
+    def shared_lost(self) -> None:
+        if self.role == LGT_SECONDARY:
+            self._to_unconnected(False)
+
+    def set_battery(self, level: int) -> None:
+        if 1 <= level <= 7 and level != self.battery:
+            self.battery = level
+            self._event()
+
+    # -- pattern clock --
+    @staticmethod
+    def _ticks_us(ticks: int) -> int:
+        return ticks * _LGT_MSG_US_NUM // _LGT_MSG_US_DEN
+
+    def tick(self) -> None:
+        self.tick_n += 1
+        d = self.mode_desc(self.mode) if self.mode else None
+        if (d and d["duration_s"] and self._ticks_us(self.tick_n - self.pattern_start)
+                >= d["duration_s"] * 1000000):
+            intensity = self.prev_intensity
+            self._set_mode(self.prev_mode)
+            self.intensity = intensity
+            self._output()
+            self._event()
+
+    def level(self, us: int = 0):
+        """(level, segment) `us` after the last tick."""
+        d = self.mode_desc(self.mode) if self.mode else None
+        if d is None:
+            return LGT_LEVEL_OFF, 0
+        if d["pattern"] == LGT_PATTERN_STEADY:
+            return (d["seg"][0] or LGT_LEVEL_HIGH), 0
+        if d["pattern"] != LGT_PATTERN_DEFINED:
+            return LGT_LEVEL_HIGH, 0
+        n = lgt_mode_segments(d["seg"])
+        seg_us = d["segment_10ms"] * 10000
+        if not n or not seg_us:
+            return LGT_LEVEL_OFF, 0
+        pos = (self._ticks_us(self.tick_n - self.pattern_start) + us) % (seg_us * n)
+        return d["seg"][pos // seg_us], pos // seg_us
+
+
 _LGT_DECODERS = {
     0x00: decode_lgt_opaque,
     PAGE_LGT_STATE: decode_lgt_state,
@@ -6076,6 +6634,11 @@ def decode(payload: bytes, device_type: int) -> dict:
     # Bike Lights' shared channel carries the broadcast pages with bytes 0
     # and 1 swapped (light index first): swap back, then decode as 0x23.
     if device_type == LGT_SHARED_DEVICE_TYPE:
+        phase = decode_lgt_phase(payload)
+        if phase is not None:           # RadiANT phase marker, address 0
+            return {"page": LGT_PAGE_PHASE, "light_index": payload[0],
+                    "mode": phase[0], "since_start": phase[1], "shared": True,
+                    "radiant_phase": True}
         bc = lgt_from_shared(payload)
         decoder = _LGT_DECODERS.get(bc[0])
         result = decoder(bc) if decoder else {"page": bc[0], "raw": payload}

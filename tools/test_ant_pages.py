@@ -3830,5 +3830,336 @@ class TestSdmMaster(unittest.TestCase):
         self.assertEqual(m.req_left, ap.SDM_REQUEST_UNTIL_ACK_MAX)
 
 
+
+class TestLightMaster(unittest.TestCase):
+    """ap.LightMaster, the mirror of radiant_light_master.c: the same cases
+    as radiant/tests/src/test_light_master.c, with the same Edge frames."""
+
+    CONNECT_MAIN = bytes([0x21, 0x01, 0x01, 0x04, 0x58, 0x8A, 0x64, 0x76])
+    CONNECT_SEC = bytes([0x21, 0x02, 0xFF, 0x04, 0x58, 0x8A, 0x64, 0x76])
+    SET_1 = bytes([0x22, 0x01, 0x28, 0x80, 0x04, 0x10, 0x12, 0xFF])
+    SET_2 = bytes([0x22, 0x02, 0x28, 0x81, 0x04, 0x10, 0x12, 0xFF])
+    OFF_ALL = bytes([0x22, 0x00, 0xF8, 0x84, 0x04, 0x10, 0x01, 0xFF])
+    STD = (1 << 1) | (1 << 4) | (1 << 6) | (1 << 7) | (1 << 10)
+
+    def tail(self, **kw):
+        args = dict(battery=2, intensity_capable=True, manufacturer_id=255,
+                    model_number=1, serial_number=0x12345678,
+                    device_number=25738, trans_type=0x75)
+        args.update(kw)
+        return ap.LightMaster(2, self.STD, **args)
+
+    @staticmethod
+    def settings(base: bytes, mode: int, beam: int = 2, index=None) -> bytes:
+        b = bytearray(base)
+        b[6] = (mode << 2) | beam
+        if index is not None:
+            b[1] = index
+        return bytes(b)
+
+    def test_unconnected_pattern(self):
+        m = self.tail()
+        pages = [m.next()[0] for _ in range(12)]
+        self.assertEqual(pages, [1, 2, 80, 81] * 3)
+        caps = ap.decode_lgt_caps(m._page2())
+        self.assertEqual(caps["n_modes"], 7)
+        self.assertIsNone(m.action())
+
+    def test_edge_connect_makes_a_main_light(self):
+        m = self.tail()
+        self.assertTrue(m.rx(self.CONNECT_MAIN))
+        self.assertEqual(m.action(), (ap.LGT_ACT_OPEN_SHARED_MASTER, 25738, 0x76))
+        self.assertIsNone(m.action())
+        for _ in range(3):
+            s = ap.decode_lgt_state(m.next())
+            self.assertEqual((s["light_index"], s["seq"], s["mode"]), (1, 4, 1))
+        self.assertEqual(len(m.applied), 1)
+
+    def test_edge_connect_makes_a_secondary(self):
+        m = self.tail()
+        self.assertIsNone(m.next_shared())
+        self.assertTrue(m.rx(self.CONNECT_SEC))
+        self.assertEqual(m.action(), (ap.LGT_ACT_OPEN_SHARED_SLAVE, 25738, 0x76))
+        body, acked = m.next_shared()
+        self.assertEqual(body[:2], bytes([2, 1]))
+        self.assertFalse(acked)
+
+    def test_connected_light_keeps_its_index(self):
+        m = self.tail()
+        m.rx(self.CONNECT_MAIN)
+        self.assertFalse(m.rx(bytes([0x21, 3]) + self.CONNECT_SEC[2:]))
+        self.assertFalse(m.rx(bytes([0x21, 0xFF]) + self.CONNECT_MAIN[2:]))
+        self.assertEqual(m.index, 1)
+        m2 = self.tail()
+        self.assertFalse(m2.rx(self.CONNECT_SEC[:5] + bytes([0, 0, 0x76])))
+        self.assertEqual(m2.role, ap.LGT_UNCONNECTED)
+
+    def test_edge_settings_through_a_main_light(self):
+        m = self.tail()
+        m.rx(self.CONNECT_MAIN)
+        self.assertTrue(m.rx(self.SET_1))
+        self.assertEqual((m.mode, m.high_beam), (4, False))
+        self.assertEqual(ap.decode_lgt_state(m.next())["seq"], 0x80)
+        self.assertTrue(m.rx(self.SET_2))
+        body, acked = m.next_shared()
+        self.assertTrue(acked)
+        self.assertEqual(body[:2], bytes([2, ap.PAGE_LGT_SETTINGS]))
+        self.assertEqual(m.seq, 0x81)
+        self.assertTrue(m.rx(self.OFF_ALL))
+        self.assertEqual(m.mode, 0)
+        for _ in range(2):
+            body, acked = m.next_shared()
+            self.assertFalse(acked)
+            self.assertEqual(body[:2], bytes([0, ap.PAGE_LGT_SETTINGS]))
+        self.assertEqual(m.seq, 0x84)
+
+    def test_unsupported_mode_is_ignored(self):
+        m = self.tail()
+        hazard = self.settings(self.SET_1, 14, index=0)
+        self.assertFalse(m.rx(hazard))
+        self.assertEqual((m.seq, m.mode), (ap.LGT_SEQ_UNINIT, 0))
+        other = bytearray(self.settings(self.SET_1, 1, index=0))
+        other[2] = 0 << 4               # headlight
+        self.assertTrue(m.rx(bytes(other)))
+        self.assertEqual((m.mode, m.seq), (0, 0x80))
+
+    def test_controller_timeout_boundary(self):
+        m = self.tail()
+        m.rx(self.CONNECT_MAIN)
+        m.action()
+        for _ in range(ap.LGT_CONTROLLER_TIMEOUT_MSGS):
+            m.next()
+        self.assertEqual(m.role, ap.LGT_MAIN)
+        body = m.next()
+        self.assertEqual((m.role, body[0], body[1]), (ap.LGT_UNCONNECTED, 1, 0))
+        for _ in range(4):
+            self.assertIsNone(m.action())
+            body, _ = m.next_shared()
+            self.assertEqual(body[:2], bytes([0, ap.PAGE_LGT_DISCONNECT]))
+        self.assertEqual(m.action()[0], ap.LGT_ACT_CLOSE_SHARED)
+        self.assertIsNone(m.next_shared())
+        m = self.tail()
+        m.rx(self.CONNECT_MAIN)
+        for _ in range(ap.LGT_CONTROLLER_TIMEOUT_MSGS):
+            m.next()
+        self.assertTrue(m.rx(ap.encode_lgt_main_id(25738, 0x75)))
+        m.next()
+        self.assertEqual(m.role, ap.LGT_MAIN)
+
+    def test_request_for_the_beacon_description(self):
+        m = self.tail()
+        self.assertTrue(m.rx(ap.encode_lgt_request(0xFF, 5, ap.LGT_MODE_BEACON, 0x80)))
+        for _ in range(2):
+            body = m.next()
+            self.assertEqual(ap.decode_lgt_mode(body)["mode"], ap.LGT_MODE_BEACON)
+        self.assertEqual(m.next()[0], 1)
+        self.assertFalse(m.rx(ap.encode_lgt_request(5, 1, 0xFF, 0x02)))
+        self.assertFalse(m.rx(ap.encode_lgt_request(0xFF, 5, 50, 0x02)))
+
+    def test_beacon_descriptions(self):
+        m = self.tail()
+        d = ap.decode_lgt_mode(m._mode_page(ap.LGT_MODE_BEACON))
+        self.assertEqual((d["pattern"], d["segment_10ms"]), (ap.LGT_PATTERN_DEFINED, 10))
+        self.assertEqual(d["seg"][:10], [0] * 9 + [3])
+        self.assertEqual(ap.lgt_mode_segments(d["seg"]), 10)
+        d = ap.decode_lgt_mode(m._mode_page(ap.LGT_MODE_BEACON_STEADY))
+        self.assertEqual((d["seg"][0], d["seg"][9]), (1, 3))
+        head = ap.LightMaster(0, self.STD)
+        self.assertEqual(ap.decode_lgt_mode(head._mode_page(63))["seg"][9], 2)
+        self.assertIsNone(ap.LightMaster(0, self.STD, beacon_modes=False).mode_desc(63))
+
+    def test_pattern_clock_levels(self):
+        m = self.tail(initial_mode=6)
+        self.assertEqual(m.level(0), (0, 0))
+        self.assertEqual(m.level(999999)[0], 0)
+        self.assertEqual(m.level(1000000), (3, 1))
+        self.assertEqual(m.level(2000000)[0], 0)
+        m = self.tail(initial_mode=63)
+        self.assertEqual(m.level(899999)[0], 0)
+        self.assertEqual(m.level(900000)[0], 3)
+        for _ in range(8):
+            m.tick()
+        self.assertEqual(m.level(0)[0], 3)
+        self.assertEqual(m.level(3000)[0], 0)
+        self.assertEqual(m.level(903000)[0], 3)
+
+    def test_phase_marker_aligns_a_secondary(self):
+        main, sec = self.tail(), self.tail()
+        main.rx(self.CONNECT_MAIN)
+        sec.rx(self.CONNECT_SEC)
+        beacon = self.settings(self.OFF_ALL, 63)
+        main.rx(beacon)
+        for _ in range(3):
+            main.tick()
+        sec.rx(beacon)
+        self.assertNotEqual(main.tick_n - main.pattern_start,
+                            sec.tick_n - sec.pattern_start)
+        marker = None
+        for _ in range(16):
+            body, _ = main.next_shared()
+            if ap.decode_lgt_phase(body) is not None:
+                marker = body
+                self.assertEqual(ap.decode_lgt_phase(body)[0], 63)
+                self.assertTrue(sec.rx_shared(body))
+            main.tick()
+            sec.tick()
+            if marker:
+                break
+        self.assertIsNotNone(marker)
+        self.assertEqual(main.tick_n - main.pattern_start,
+                         sec.tick_n - sec.pattern_start)
+        for us in range(0, 1000000, 50000):
+            self.assertEqual(main.level(us), sec.level(us))
+        self.assertIsNone(ap.decode_lgt_phase(marker[:2] + b"\x00" + marker[3:]))
+        with self.assertRaises(ValueError):
+            ap.encode_lgt_phase(64, 0)
+
+    def test_init_validation_and_battery(self):
+        for kw in (dict(battery=0), dict(battery=8), dict(beacon_level=4),
+                   dict(device_number=0)):
+            with self.assertRaises(ValueError, msg=kw):
+                self.tail(**kw)
+        m = self.tail()
+        m.set_battery(0)
+        self.assertEqual(m.battery, 2)
+        m.set_battery(4)
+        self.assertEqual(m.battery, 4)
+
+    def connect_main(self, m, n):
+        self.assertTrue(m.rx(bytes([0x21, 1, n]) + self.CONNECT_MAIN[3:]))
+
+    @staticmethod
+    def light_settings(index, sub, byte5, mode, adj):
+        return bytes([0x22, index, 0x20 | sub, 0x90, 4, byte5, mode << 2, adj])
+
+    def test_main_network_grows_and_forwards_connect(self):
+        m = self.tail()
+        self.connect_main(m, 1)
+        self.assertEqual(m.action()[0], ap.LGT_ACT_OPEN_SHARED_MASTER)
+        body, acked = m.next_shared()
+        self.assertEqual(body[0], 2)
+        self.assertFalse(acked)
+        self.connect_main(m, 2)
+        self.assertIsNone(m.action())
+        self.assertEqual([s[0] for s in m.secondaries], [2, 3])
+        self.assertFalse(m.rx(self.CONNECT_MAIN))
+        m.next_shared()  # the second poll of light 2
+        self.assertTrue(m.rx(bytes([0x21, 3]) + self.CONNECT_SEC[2:]))
+        body, acked = m.next_shared()
+        self.assertTrue(acked)
+        self.assertEqual(body[:2], bytes([3, ap.PAGE_LGT_CONNECT]))
+        self.assertFalse(m.rx(bytes([0x21, 5]) + self.CONNECT_SEC[2:]))
+
+    def test_connect_waits_for_the_disconnect_window(self):
+        m = self.tail()
+        self.connect_main(m, 1)
+        m.action()
+        self.assertTrue(m.rx(ap.encode_lgt_disconnect(0, 4)))
+        self.assertFalse(m.rx(self.CONNECT_MAIN))
+        for _ in range(ap.LGT_DISCONNECT_REPEATS):
+            self.assertIsNotNone(m.next_shared())
+        self.assertEqual(m.action()[0], ap.LGT_ACT_CLOSE_SHARED)
+        self.assertTrue(m.rx(self.CONNECT_MAIN))
+        self.assertEqual(m.action()[0], ap.LGT_ACT_OPEN_SHARED_MASTER)
+
+    def test_disconnected_secondary_is_not_polled(self):
+        m = self.tail()
+        self.connect_main(m, 2)
+        m.action()
+        self.assertTrue(m.rx(ap.encode_lgt_disconnect(2, 4)))
+        body, acked = m.next_shared()
+        self.assertTrue(acked)
+        self.assertEqual(body[0], 2)
+        for _ in range(24):
+            body, _ = m.next_shared()
+            if body[1] == ap.PAGE_COMMON_REQUEST:
+                self.assertEqual(body[0], 3)
+        self.assertTrue(m.rx(ap.encode_lgt_disconnect(3, 4)))
+        m.next_shared()
+        for _ in range(12):
+            self.assertIsNotNone(ap.decode_lgt_phase(m.next_shared()[0]))
+
+    def test_silent_secondary_is_no_longer_relayed(self):
+        main, sec = self.tail(), self.tail()
+        main.rx(self.CONNECT_MAIN)
+        sec.rx(self.CONNECT_SEC)
+        main.next_shared()
+        reply, _ = sec.next_shared()
+        self.assertTrue(main.rx_shared(reply))
+        polls = 0
+        while polls < 1 + 2 * ap.LGT_MISSED_ROUNDS:
+            body, _ = main.next_shared()
+            polls += body[1] == ap.PAGE_COMMON_REQUEST
+        self.assertIsNotNone(main.secondaries[0][1])
+        while main.next_shared()[0][1] != ap.PAGE_COMMON_REQUEST:
+            pass
+        self.assertIsNone(main.secondaries[0][1])
+        self.assertTrue(main.rx_shared(reply))
+        self.assertIsNotNone(main.secondaries[0][1])
+
+    def test_intensity_and_sub_light_commands(self):
+        adj = self.light_settings(0, 0, 0x20, 0, 30)
+        m = self.tail(intensity_capable=False, initial_mode=1)
+        self.assertTrue(m.rx(adj))
+        self.assertEqual(m.intensity, 100)
+        m = self.tail(initial_mode=1)
+        self.assertTrue(m.rx(adj))
+        self.assertEqual(m.intensity, 30)
+        self.assertTrue(m.rx(self.light_settings(0, 0, 0, 10, 0xFF)))
+        self.assertEqual(m.intensity, 100)
+        for _ in range(33):
+            m.tick()
+        self.assertEqual((m.mode, m.intensity), (1, 30))
+        n = len(m.applied)
+        self.assertTrue(m.rx(self.light_settings(0, 1, 0, 4, 0xFF)))
+        self.assertEqual(len(m.applied), n)
+        self.assertEqual(m.mode, 1)
+        self.assertEqual(m.seq, 0x90)
+        self.assertTrue(m.rx(self.light_settings(0, 1 | 8, 0, 4, 0xFF)))
+        self.assertEqual(m.mode, 4)
+
+    def test_turn_signal_cancels_itself(self):
+        m = self.tail(initial_mode=1)
+        self.assertTrue(m.rx(self.settings(self.OFF_ALL, 10)))
+        for _ in range(32):
+            m.tick()
+        self.assertEqual(m.mode, 10)
+        m.tick()
+        self.assertEqual(m.mode, 1)
+        self.assertEqual(m.applied[-1][0], 1)
+
+    def test_main_polls_and_relays_a_secondary(self):
+        main, sec = self.tail(), self.tail()
+        main.rx(self.CONNECT_MAIN)
+        sec.rx(self.CONNECT_SEC)
+        for _ in range(2):
+            body, _ = main.next_shared()
+            self.assertEqual(body[:2], bytes([2, ap.PAGE_COMMON_REQUEST]))
+        self.assertTrue(main.rx_shared(sec.next_shared()[0]))
+        for _ in range(3):
+            main.next()
+        seq = [main.next() for _ in range(5)]
+        self.assertEqual(seq[4][:2], bytes([1, 2]))
+
+    def test_secondary_leaves_the_network(self):
+        m = self.tail()
+        m.rx(self.CONNECT_SEC)
+        m.action()
+        self.assertTrue(m.rx_shared(ap.lgt_to_shared(ap.encode_lgt_disconnect(0, 4))))
+        self.assertEqual((m.role, m.index), (ap.LGT_UNCONNECTED, 0))
+        self.assertEqual(m.action()[0], ap.LGT_ACT_CLOSE_SHARED)
+        m.rx(self.CONNECT_SEC)
+        m.action()
+        m.shared_lost()
+        self.assertEqual(m.role, ap.LGT_UNCONNECTED)
+        self.assertEqual(m.action()[0], ap.LGT_ACT_CLOSE_SHARED)
+
+    def test_every_page_decodes(self):
+        m = self.tail()
+        m.rx(self.CONNECT_MAIN)
+        for _ in range(40):
+            self.assertNotIn("raw", ap.decode(m.next(), ap.LGT_DEVICE_TYPE))
+
+
 if __name__ == "__main__":
     unittest.main()
