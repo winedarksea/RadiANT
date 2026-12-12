@@ -4161,5 +4161,198 @@ class TestLightMaster(unittest.TestCase):
             self.assertNotIn("raw", ap.decode(m.next(), ap.LGT_DEVICE_TYPE))
 
 
+class TestLightController(unittest.TestCase):
+    """ap.LightController, the mirror of radiant_light_controller.c: the same
+    cases as radiant/tests/src/test_light_controller.c, against
+    ap.LightMaster as the light."""
+
+    DEV, TT, CID, MSG_MS = 25738, 0x75, 4, 125
+
+    def setUp(self):
+        self.now = 1000
+
+    def light(self):
+        return ap.LightMaster(2, (1 << 1) | (1 << 6) | (1 << 7), battery=2,
+                              device_number=self.DEV, trans_type=self.TT)
+
+    def ctl(self, now=0, **kw):
+        c = ap.LightController(self.CID, now, **kw)
+        c.set_light(self.DEV, self.TT)
+        return c
+
+    def period(self, c, lm, deliver=True):
+        body = c.next(self.now)
+        if body is not None:
+            if deliver:
+                lm.rx(body)
+            c.tx_result(deliver, self.now)
+        c.rx(lm.next(), self.now)
+        self.now = (self.now + self.MSG_MS) & 0xFFFFFFFF
+
+    def run_until_done(self, c, lm, limit=16):
+        n = len(c.done)
+        for i in range(limit):
+            self.period(c, lm)
+            if len(c.done) != n:
+                return i + 1
+        return -1
+
+    def test_session_against_our_light(self):
+        lm, c = self.light(), self.ctl(self.now)
+        with self.assertRaises(RuntimeError):
+            c.connect()
+        self.period(c, lm)
+        c.connect()
+        self.assertEqual(c.body[4] >> 5, 2)
+        self.assertGreater(self.run_until_done(c, lm), 0)
+        self.assertEqual(c.done[-1], (ap.LGT_CTRL_CONNECT, ap.LGT_CTRL_OK))
+        self.assertTrue(c.connected)
+        self.assertEqual(lm.role, ap.LGT_MAIN)
+        c.settings(beam=ap.LGT_BEAM_LOW, mode=6)
+        with self.assertRaises(RuntimeError):
+            c.settings(mode=6)
+        self.assertGreater(self.run_until_done(c, lm), 0)
+        self.assertEqual(c.done[-1], (ap.LGT_CTRL_SETTINGS, ap.LGT_CTRL_OK))
+        self.assertEqual((lm.mode, c.state["mode"]), (6, 6))
+        c.settings(beam=ap.LGT_BEAM_OFF)
+        self.assertGreater(self.run_until_done(c, lm), 0)
+        self.assertEqual(lm.mode, 0)
+        c.disconnect()
+        self.assertGreater(self.run_until_done(c, lm), 0)
+        self.assertEqual(c.done[-1], (ap.LGT_CTRL_DISCONNECT, ap.LGT_CTRL_OK))
+        self.assertFalse(c.connected)
+        self.assertEqual(lm.role, ap.LGT_UNCONNECTED)
+
+    def test_settings_without_connect(self):
+        lm, c = self.light(), self.ctl(self.now)
+        c.settings(beam=ap.LGT_BEAM_LOW, mode=7)
+        self.assertGreater(self.run_until_done(c, lm), 0)
+        self.assertEqual(c.done[-1][1], ap.LGT_CTRL_OK)
+        self.assertEqual(lm.mode, 7)
+        self.assertFalse(c.connected)
+
+    def test_failed_transfer_is_resent_unchanged(self):
+        c = self.ctl()
+        c.settings(mode=6)
+        a = c.next(0)
+        self.assertIsNone(c.next(10))
+        c.tx_result(False, 20)
+        self.assertEqual(c.next(30), a)
+        self.assertEqual(c.sends, 2)
+
+    def test_unconfirmed_command_fails_after_its_tries(self):
+        c = self.ctl()
+        c.settings(mode=6)
+        sends = 0
+        for t in range(0, 20 * ap.LGT_CTRL_CONFIRM_MS, 100):
+            if c.next(t) is not None:
+                sends += 1
+                c.tx_result(True, t)
+        self.assertEqual(sends, ap.LGT_CTRL_TRIES)
+        self.assertEqual(c.done, [(ap.LGT_CTRL_SETTINGS, ap.LGT_CTRL_FAILED)])
+        self.assertFalse(c.busy())
+
+    def test_confirm_boundary_across_clock_wrap(self):
+        t0 = 0xFFFFFF00
+        c = self.ctl(t0)
+        c.settings(mode=6)
+        self.assertIsNotNone(c.next(t0))
+        c.tx_result(True, t0 + 5)
+        self.assertIsNone(c.next((t0 + ap.LGT_CTRL_CONFIRM_MS - 1) & 0xFFFFFFFF))
+        self.assertIsNotNone(c.next((t0 + ap.LGT_CTRL_CONFIRM_MS) & 0xFFFFFFFF))
+
+    def test_lost_tx_event(self):
+        c = self.ctl()
+        c.settings(mode=6)
+        self.assertIsNotNone(c.next(0))
+        self.assertIsNone(c.next(ap.LGT_CTRL_CONFIRM_MS - 1))
+        self.assertIsNotNone(c.next(ap.LGT_CTRL_CONFIRM_MS))
+        self.assertEqual(c.sends, 2)
+
+    def test_keepalive_timing(self):
+        self.now = 0xFFFF0000
+        lm, c = self.light(), self.ctl(self.now)
+        self.period(c, lm)
+        c.connect()
+        self.assertGreater(self.run_until_done(c, lm), 0)
+        t = c.last_tx
+        k = ap.LGT_CTRL_KEEPALIVE_MS
+        self.assertIsNone(c.next((t + k - 1) & 0xFFFFFFFF))
+        body = c.next((t + k) & 0xFFFFFFFF)
+        self.assertEqual(ap.decode_lgt_main_id(body)["device_number"], self.DEV)
+        t = (t + k) & 0xFFFFFFFF
+        c.tx_result(False, t)
+        self.assertIsNone(c.next(t + 1))
+        self.assertIsNotNone(c.next((t + ap.LGT_CTRL_CONFIRM_MS) & 0xFFFFFFFF))
+        c.tx_result(True, t)
+        self.assertEqual(len(c.done), 1)
+
+    def test_keepalive_holds_the_light(self):
+        lm, c = self.light(), self.ctl(self.now)
+        self.period(c, lm)
+        c.connect()
+        self.assertGreater(self.run_until_done(c, lm), 0)
+        for _ in range(5 * 60 * 8):
+            self.period(c, lm)
+        self.assertEqual(lm.role, ap.LGT_MAIN)
+        self.assertTrue(c.connected)
+
+    def test_light_leaves_on_its_own(self):
+        lm, c = self.light(), self.ctl(self.now)
+        self.period(c, lm)
+        c.connect()
+        self.assertGreater(self.run_until_done(c, lm), 0)
+        for _ in range(ap.LGT_CONTROLLER_TIMEOUT_MSGS + 5):
+            c.rx(lm.next(), self.now)
+        self.assertEqual(lm.role, ap.LGT_UNCONNECTED)
+        self.assertFalse(c.connected)
+        self.assertIsNone(c.next(self.now + 60000))
+
+    def test_sequence_numbers(self):
+        c = self.ctl()
+        c.rx(ap.encode_lgt_state(0, 2, 2, 0, seq=0), 0)
+        c.settings(mode=6)
+        self.assertEqual(c.seq, 1)
+        c.lost()
+        c.next_seq = 254
+        c.settings(mode=6)
+        self.assertEqual(c.seq, 254)
+        c.lost()
+        c.settings(mode=6)
+        self.assertEqual(c.seq, 0)
+
+    def test_relayed_page1_is_ignored(self):
+        c = self.ctl()
+        c.settings(mode=6)
+        c.next(0)
+        c.rx(ap.encode_lgt_state(2, 2, 2, 0, seq=c.seq), 1)
+        self.assertTrue(c.busy())
+        self.assertIsNone(c.state)
+
+    def test_lost_light_and_arguments(self):
+        c = self.ctl()
+        with self.assertRaises(ValueError):
+            c.connect(4)          # the argument first, as the C (-EINVAL)
+        with self.assertRaises(ValueError):
+            ap.LightController(4, keepalive_ms=30000)
+        with self.assertRaises(ValueError):
+            ap.LightController(4, keepalive_ms=1000, confirm_ms=1000)
+        c = ap.LightController(4)
+        with self.assertRaises(RuntimeError):
+            c.connect()
+        with self.assertRaises(ValueError):
+            c.set_light(0, 0x75)
+        with self.assertRaises(ValueError):
+            c.settings(light_index=2)
+        c = self.ctl()
+        c.settings(light_index=1, mode=6)
+        c.next(0)
+        c.lost()
+        self.assertEqual(c.done, [(ap.LGT_CTRL_SETTINGS, ap.LGT_CTRL_LOST)])
+        c.tx_result(False, 5)
+        self.assertIsNone(c.next(6))
+        self.assertEqual(len(c.done), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
