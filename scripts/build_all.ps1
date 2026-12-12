@@ -559,8 +559,8 @@ $sampleTargets = @(
 $cscAntAsserts = @('CONFIG_CSC_SENSOR_ANT=y', 'CONFIG_RADIANT_BACKEND_NRF=y', 'CONFIG_RADIANT_BACKEND_REQUIRE_LIVE=y',
     'CONFIG_RADIANT_MAX_CHANNELS=1', 'CONFIG_CSC_SENSOR_DEVICE_TYPE=0x79')
 $cscBleAsserts = @('CONFIG_CSC_SENSOR_BLE=y', 'CONFIG_RADIANT_BLE_CSCS=y', 'CONFIG_RADIANT_BLE_CSCS_WHEEL=y',
-    'CONFIG_RADIANT_BLE_CSCS_CRANK=y', 'CONFIG_RADIANT_SENSOR_CSC=y', 'CONFIG_BT_DEVICE_APPEARANCE=1157')
-$cscDualAsserts = $cscAntAsserts + $cscBleAsserts + @('CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y', 'CONFIG_BT_LL_SOFTDEVICE=y')
+    'CONFIG_RADIANT_BLE_CSCS_CRANK=y', 'CONFIG_RADIANT_SENSOR_CSC=y', 'CONFIG_BT_DEVICE_APPEARANCE=1157', 'CONFIG_BT_PERIPHERAL_PREF_TIMEOUT=400')
+$cscDualAsserts = $cscAntAsserts + $cscBleAsserts + @('CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y', 'CONFIG_BT_LL_SOFTDEVICE=y', 'CONFIG_MPSL_TIMESLOT_SESSION_COUNT=2')
 $cscTargets = @(
     @{ dir='csc_ant';        board='nrf54l15dk/nrf54l15/cpuapp'; conf='ant.conf';  assert_config=$cscAntAsserts + @('# CONFIG_BT is not set') }
     @{ dir='csc_ant_52840';  board='nrf52840dk/nrf52840';        conf='ant.conf';  assert_config=$cscAntAsserts + @('# CONFIG_BT is not set') }

@@ -92,4 +92,31 @@ config RADIANT_BLE_CSCS_WHEEL
 config RADIANT_BLE_CSCS_CRANK
 	default n if CSC_SENSOR_SPEED
 
+# These defaults must sit before `source "Kconfig.zephyr"`: Kconfig takes the
+# first default whose condition holds (see apps/hrm_ble/Kconfig).
+#
+# The parameters this sensor asks for itself (PPCP, and the update Zephyr sends
+# 5 s into a connection) match the interval the connection policy enforces
+# (RADIANT_BLE_CONN_MIN_INTERVAL_UNITS, 800 = 1 s). Zephyr's own 30-50 ms ask
+# would crowd out the ANT+ channel on the dual preset, and its 420 ms
+# supervision timeout cannot hold a 1 s interval: the policy refuses to build.
+config BT_PERIPHERAL_PREF_MIN_INT
+	default RADIANT_BLE_CONN_MIN_INTERVAL_UNITS if CSC_SENSOR_BLE
+
+config BT_PERIPHERAL_PREF_MAX_INT
+	default RADIANT_BLE_CONN_MIN_INTERVAL_UNITS if CSC_SENSOR_BLE
+
+config BT_PERIPHERAL_PREF_LATENCY
+	default 0 if CSC_SENSOR_BLE
+
+config BT_PERIPHERAL_PREF_TIMEOUT
+	default 400 if CSC_SENSOR_BLE
+
+# MPSL sizes its timeslot pool from this, and nrfxlib defaults it to 0: the
+# dual image would boot and never get air. One session for the gate, plus one
+# for RADIANT_GATE_MPSL_D2. Flash sync's session is counted separately.
+config MPSL_TIMESLOT_SESSION_COUNT
+	default 2 if CSC_SENSOR_DUAL && RADIANT_GATE_MPSL_D2
+	default 1 if CSC_SENSOR_DUAL
+
 source "Kconfig.zephyr"
