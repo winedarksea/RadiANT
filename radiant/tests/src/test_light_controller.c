@@ -459,7 +459,8 @@ static void net_period(uint32_t *now)
 	send_one(&ctl2, &light2, *now, &ctl2_sends);
 	(void)radiant_light_master_action(&light, &a);
 	(void)radiant_light_master_action(&light2, &a);
-	if (light.role == RADIANT_LIGHT_MAIN && light2.role == RADIANT_LIGHT_SECONDARY &&
+	/* The main may still owe disconnects after it left: no role test. */
+	if (light2.role == RADIANT_LIGHT_SECONDARY &&
 	    radiant_light_master_next_shared(&light, body, &acked) == 0) {
 		if (body[0] == 0u || body[0] == light2.index) {
 			(void)radiant_light_master_rx_shared(&light2, body);
