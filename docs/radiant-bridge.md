@@ -1484,6 +1484,64 @@ rate streams, so that heartbeat really does fire, unlike the change-only
 occupancy row's. The endpoint is one more per strap out of the 16 of §8.1.
 `radiant_matter_reset()` does not turn the switch off.
 
+### 8.3c A bike light as an On/Off Light — experimental, and off
+
+An ANT+ bike light (`0x23`) is the one bound device the bridge can also
+command, so it is the one with an obvious Matter shape: an **On/Off Light
+(`0x0100`)** whose OnOff is the light being on. It is behind
+`CONFIG_RADIANT_MATTER_BIKE_LIGHT` (radiant/Kconfig, **default n, and it stays
+n**: no image ships it). `apps/dongle_thread/matter_bike_light.conf` turns it
+on with the light decoder and `CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL`.
+
+**Off, a light never reaches the Matter plane.** One guard,
+`radiant_matter_devtype_admitted()`, is false for `0x23`; the glue sink asks it
+at each bind and treats a refused binding as the index unbound: rows dropped,
+the source forgotten by `radiant_matter.c`, its samples not passed on. The
+On/Off Light row, its device type and the command path are not compiled. (A
+light's booleans have no row anyway, and its common-page battery maps only to
+Power Source, which the glue declines; the guard makes that a rule rather than
+an accident.) The release row asserts the symbol is not set.
+
+**On, one endpoint per light.** The row is keyed on the source, not on the
+field type, because booleans are common (a radar's Available, the light's own
+Available and Connected): the glue marks a light's source
+(`radiant_matter_set_light_source()`) and only its ON field
+(`mode != 0`, `radiant_light_adapter.c`) gets a row, change-only like
+occupancy. Its other fields, the common-page battery included, get none.
+
+**The attribute is the light, not the command.** On/Off/Toggle reach CHIP's
+on-off-server, already in the image for the ANT+ Discovery switch on endpoint 2, whose
+write to the external attribute lands in the device's `HandleWrite()`. That
+queues a request for the light (`light_ctrl.c`: On resumes the last mode the
+light was seen in, mode 1 if none; Off is mode off) and returns without
+storing anything. The attribute changes when the light's page 1 does, about a
+second later. It shows the light's last report, never a commanded state, so a
+refused or lost command needs no revert.
+
+**A light no longer heard reads off.** The adapter's Available = 0 (2 s
+without a light page) or a STALE re-post of ON writes OnOff 0, the occupancy
+rule ("not known to be on"); Reachable still means bound. Without it a light
+out of range would read "on" for ever, and the on-off-server, which writes
+nothing when OnOff already reads the command's value, would swallow every On.
+In the ~1 s before the light reports a command, a second Toggle reads the old
+value too, so two quick Toggles give On, On. A request that cannot be queued (no bound light behind
+the endpoint, the queue full) fails the command; a queued one succeeds at once,
+because the CHIP thread never waits for the radio. Each request carries the
+binding's uuid and is answered `no_light` if the index was rebound before its
+turn. Results are logged; a Matter image has no MQTT.
+
+**Not certifiable, and not meant to be.** Feature map 0 (no Lighting feature),
+so no Groups, Scenes, OnTime or StartUpOnOff. With Lighting, the server's init
+would write OnOff from StartUpOnOff at every endpoint creation, which here
+would be a radio command nobody asked for. No ZAP change: the on-off-server and
+its three commands are already compiled, and a dynamic endpoint lists them
+itself.
+
+**Known gaps.** A stored On/Off Light endpoint restored by an image without
+the option is a type that image does not serve; it keeps its slot until the
+orphan collector takes it, like any other unknown type. Mode and network
+control stay on MQTT.
+
 ### 8.4 The dongle as a Matter client — the latency floor
 
 For "elevated HR → fan on", the dongle does not need to represent heart rate in
@@ -1669,7 +1727,8 @@ light's topic (every light). `light/result` answers each with
 `<command> ok`, `failed` (never confirmed by the light's page 1), `lost` (the
 light went away), `busy` (the queue of 4 was full, or 4 connected lights
 already hold every controller), `no_light` (that uuid is not a bound light on
-a self channel), `no_network` (join: that main light is not one this dongle
+a self channel, or no longer the binding at that index when the command's
+turn came), `no_network` (join: that main light is not one this dongle
 connected) or `refused`. One command runs at a time. While connected, the
 dongle keeps each main light with a page 18 every 20 s. See
 `docs/device-profiles.md` §3.21 and `apps/dongle_thread/src/light_ctrl.h`. A

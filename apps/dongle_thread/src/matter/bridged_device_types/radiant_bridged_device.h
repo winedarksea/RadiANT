@@ -70,6 +70,7 @@ constexpr uint16_t kDeviceTypeTemperatureSensor = 0x0302;
 constexpr uint16_t kDeviceTypePressureSensor = 0x0305;
 constexpr uint16_t kDeviceTypeFlowSensor = 0x0306; /* docs/radiant-bridge.md 8.3b passenger only */
 constexpr uint16_t kDeviceTypeHumiditySensor = 0x0307;
+constexpr uint16_t kDeviceTypeOnOffLight = 0x0100; /* CONFIG_RADIANT_MATTER_BIKE_LIGHT only */
 
 /* Matter device-type revisions, as of the 1.4 Device Library. Wrong ones do
  * not fail a build and do not fail commissioning; they show up as a
@@ -80,6 +81,7 @@ constexpr uint8_t kTemperatureSensorDeviceVersion = 2;
 constexpr uint8_t kHumiditySensorDeviceVersion = 2;
 constexpr uint8_t kPressureSensorDeviceVersion = 2;
 constexpr uint8_t kFlowSensorDeviceVersion = 2;
+constexpr uint8_t kOnOffLightDeviceVersion = 3;
 
 /*
  * The null reading, as it arrives in the int64_t contract (reason 2 above):

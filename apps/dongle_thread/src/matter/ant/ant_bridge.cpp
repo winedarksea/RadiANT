@@ -114,6 +114,15 @@
 #include "discovery_switch.h"
 #endif
 #include "bridged_device_types/occupancy_sensor.h"
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
+#include "ant_bridge.h"
+#include "bridged_device_types/onoff_light.h"
+#if defined(CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL)
+#include "light_ctrl.h"
+#endif
+#include <radiant/radiant_light_adapter.h>
+#include <radiant/radiant_profile_light.h>
+#endif
 
 #include "bridge_manager.h"
 #include "bridge_storage_manager.h"
@@ -161,6 +170,7 @@ static_assert(RadiantMatter::kDeviceTypeTemperatureSensor == RADIANT_MATTER_DEVT
 static_assert(RadiantMatter::kDeviceTypeHumiditySensor == RADIANT_MATTER_DEVTYPE_HUMIDITY_SENSOR, "");
 static_assert(RadiantMatter::kDeviceTypePressureSensor == RADIANT_MATTER_DEVTYPE_PRESSURE_SENSOR, "");
 static_assert(RadiantMatter::kDeviceTypeFlowSensor == RADIANT_MATTER_DEVTYPE_FLOW_SENSOR, "");
+static_assert(RadiantMatter::kDeviceTypeOnOffLight == RADIANT_MATTER_DEVTYPE_ON_OFF_LIGHT, "");
 /* The null reading crosses the same boundary (bridged_device_types/
  * measurement_sensor.cpp stores it as the attribute's own null). */
 static_assert(RadiantMatter::kValueNull == RADIANT_MATTER_VALUE_NULL, "");
@@ -244,6 +254,15 @@ struct SourceState {
 	uint16_t devnum;
 	uint8_t subtype;
 	bool labelDirty;
+
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
+	/* A bike light's: the binding's uuid, which a command carries so it
+	 * cannot reach a light rebound to this index after it was queued; and
+	 * the last mode other than off its page 1 showed (learned from
+	 * traffic like the subtype, 0 until then), which On resumes. */
+	uint64_t uuid;
+	uint8_t lightOnMode;
+#endif
 };
 
 SourceState sSources[RADIANT_BINDING_MAX];
@@ -539,6 +558,11 @@ bool ClusterIsServed(uint32_t cluster)
 	 * effect - docs/radiant-bridge.md section 8.3b. */
 	case Clusters::FlowMeasurement::Id:
 		return true;
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
+	/* A bike light's state (radiant_matter.c's light row). */
+	case Clusters::OnOff::Id:
+		return true;
+#endif
 	default:
 		/* Power Source, today. See "WHAT THIS FILE DOES NOT DO". */
 		return false;
@@ -559,6 +583,10 @@ Nrf::MatterBridgedDevice *MakeDevice(uint16_t deviceType, const char *uniqueID, 
 	case RadiantMatter::kDeviceTypePressureSensor:
 	case RadiantMatter::kDeviceTypeFlowSensor:
 		return chip::Platform::New<MeasurementSensorDevice>(deviceType, uniqueID, label);
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
+	case RadiantMatter::kDeviceTypeOnOffLight:
+		return chip::Platform::New<OnOffLightDevice>(uniqueID, label);
+#endif
 	default:
 		return nullptr;
 	}
@@ -2127,6 +2155,16 @@ extern "C" void ant_matter_note_sample(uint32_t source, uint8_t flags, uint8_t f
 		}
 	}
 
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
+	/* A bike light's mode, gated on the device type like the subtype. Off
+	 * (0) is not remembered: On resumes the mode the light was last on in. */
+	if (field_type == RADIANT_FIELD_ENUM_GENERIC && field_id == RADIANT_LIGHT_FIELD_MODE &&
+	    sSources[source].devtype == RADIANT_PROFILE_LIGHT_DEVICE_TYPE && raw >= 1 &&
+	    raw <= RADIANT_PROFILE_LIGHT_MODE_CUSTOM_LAST) {
+		sSources[source].lightOnMode = static_cast<uint8_t>(raw);
+	}
+#endif
+
 	/*
 	 * NO REACHABILITY HERE (owner decision 2026-12-01). Reachable means
 	 * BOUND, and only ant_matter_binding_changed() writes it. A STALE sample
@@ -2209,6 +2247,10 @@ extern "C" void ant_matter_binding_changed(uint32_t source, const struct radiant
 		sRestoredReachDirty = true;
 		sSources[source].labelDirty = false;
 		sSources[source].subtype = 0u;
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
+		sSources[source].uuid = 0u;
+		sSources[source].lightOnMode = 0u;
+#endif
 		for (Row &r : sRows) {
 			if (r.used && r.source == source) {
 				r.needRemove = true;
@@ -2234,6 +2276,14 @@ extern "C" void ant_matter_binding_changed(uint32_t source, const struct radiant
 		sSources[source].devtype = b->devtype;
 		sSources[source].devnum = b->devnum;
 		sSources[source].subtype = 0u;
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
+		if (sSources[source].uuid != b->uuid) {
+			/* Another light (or the same one re-paired): its mode
+			 * is learned again. */
+			sSources[source].lightOnMode = 0u;
+		}
+		sSources[source].uuid = b->uuid;
+#endif
 		/* A re-bind can change the device number or the human label of
 		 * a source whose endpoints already exist, so the name has to be
 		 * pushed rather than only used at creation. Harmless on a fresh
@@ -2244,3 +2294,54 @@ extern "C" void ant_matter_binding_changed(uint32_t source, const struct radiant
 
 	k_mutex_unlock(&sShadowLock);
 }
+
+#if defined(CONFIG_RADIANT_MATTER_BIKE_LIGHT)
+/* ant_bridge.h. CHIP thread: the row's chipEndpoint is that thread's, its
+ * source and the binding's state the pump's, under sShadowLock (held only for
+ * the copy). */
+CHIP_ERROR RadiantMatter::LightCommand(chip::EndpointId endpoint, bool on)
+{
+#if defined(CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL)
+	struct light_ctrl_req r;
+	bool found = false;
+
+	memset(&r, 0, sizeof(r));
+	k_mutex_lock(&sShadowLock, K_FOREVER);
+	for (const Row &row : sRows) {
+		if (!row.used || row.needRemove || row.chipEndpoint != endpoint ||
+		    row.deviceType != RadiantMatter::kDeviceTypeOnOffLight || row.source >= RADIANT_BINDING_MAX) {
+			continue;
+		}
+		const SourceState &src = sSources[row.source];
+
+		if (src.bound && src.devtype == RADIANT_PROFILE_LIGHT_DEVICE_TYPE && src.uuid != 0u) {
+			r.source = row.source;
+			r.uuid = src.uuid;
+			r.mode = src.lightOnMode != 0u ? src.lightOnMode : RADIANT_PROFILE_LIGHT_MODE_STEADY_100;
+			found = true;
+		}
+		break;
+	}
+	k_mutex_unlock(&sShadowLock);
+
+	if (!found) {
+		LOG_WRN("matter: on/off for endpoint %u, which has no bound light", endpoint);
+		return CHIP_ERROR_INCORRECT_STATE;
+	}
+	r.op = on ? LIGHT_CTRL_OP_MODE : LIGHT_CTRL_OP_OFF;
+	r.main_source = RADIANT_BINDING_NONE;
+	LOG_INF("matter: endpoint %u -> light %u %s", endpoint, (unsigned int)r.source,
+		on ? "on" : "off");
+	/* k_msgq_put(K_NO_WAIT) and a semaphore: never blocks. */
+	if (light_ctrl_request(&r) != 0) {
+		LOG_WRN("matter: light %u busy (queue full)", (unsigned int)r.source);
+		return CHIP_ERROR_BUSY;
+	}
+	return CHIP_NO_ERROR;
+#else
+	ARG_UNUSED(endpoint);
+	ARG_UNUSED(on);
+	return CHIP_ERROR_UNSUPPORTED_CHIP_FEATURE;
+#endif
+}
+#endif /* CONFIG_RADIANT_MATTER_BIKE_LIGHT */

@@ -505,6 +505,7 @@ static void light_on_publish(struct mqtt_client *c, const struct mqtt_publish_pa
 		LOG_WRN("light: no binding for that uuid");
 		return;
 	}
+	r.uuid = uuid;
 	r.main_source = RADIANT_BINDING_NONE;
 	if (r.op == LIGHT_CTRL_OP_JOIN) {
 		for (uint32_t i = 0u; i < RADIANT_BINDING_MAX; i++) {
