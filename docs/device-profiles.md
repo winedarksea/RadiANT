@@ -2172,7 +2172,9 @@ onto the sample bus: on/off (mode != 0; bit 1 is high/low beam, not on/off),
 mode, intensity, light type, battery, connected and light index, plus an
 "available" flag. The dongle discovers `0x23` behind
 `CONFIG_ANT_DONGLE_BIKE_LIGHTS` (default n until the live gate passes, like
-the radar). It decodes only and does not command a light.
+the radar). Commanding a light is a second option,
+`CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL` (default n, see "The controller side"
+below).
 
 **The light's own state.** A main light broadcasts its own page 1 under index 1
 **and relays each secondary's page 1** (index 2-63) on the same channel, while
@@ -2217,6 +2219,48 @@ went out replaces it, as a controller retries an unacknowledged one. It counts t
 - Light Settings (7.18): applied to the light itself when the index is its own or 0 and the light type matches. A command for one sub-light is not applied: these lights have none. An intensity adjustment applies only to a light that reports itself intensity-capable, and a timed mode returns to the intensity it interrupted. A main light forwards a command for one secondary acknowledged, and a command for every light as two broadcasts at address 0. Page 1 carries the sequence number either way (5.4.1). An unsupported mode ignores the whole command (7.18.9). Beam "off" turns the light off.
 - Disconnect, and the controller timeout (5.2.5: two minutes, 963 messages, with no controller page, page 18 included; 5.5 for the disconnect it causes): a main light sends Disconnect at address 0 four times (7.16.1), then closes the shared channel. A Disconnect for one secondary is forwarded to it, and that secondary is no longer polled or relayed (5.2.6.2). A secondary that misses four poll rounds is no longer relayed until it answers again. A secondary leaves on a Disconnect for itself or for all, or when the app reports the shared channel lost. Page 35 (decimation) is optional and not offered.
 
+**The controller side.** `radiant_light_controller` is what a head unit, a
+watch app or the dongle runs to command one light (L2; network forming is
+Phase 4b). It is a state machine with no I/O and a free-running millisecond
+clock that may wrap. Using it from an app:
+
+1. Open a bidirectional `0x23` slave to the light (4084 counts, 57). Once it
+   tracks, pass the light's channel ID to `radiant_light_ctrl_set_light()`.
+2. Feed every page the light sends to `radiant_light_ctrl_rx()`.
+3. At least once per channel period, call `radiant_light_ctrl_next()`. When it
+   returns 1, send the frame it gives as acknowledged data, then report that
+   transfer's `EVENT_TRANSFER_TX_COMPLETED` or `_FAILED` to
+   `radiant_light_ctrl_tx_result()`. It hands out one frame at a time.
+4. Start a command with `radiant_light_ctrl_connect()`, `_settings()` or
+   `_disconnect()`, and hear its result through `cfg.done`: ok, failed or
+   lost.
+
+The rules it follows:
+
+- Connect (7.17) makes the light a main light. It carries the light's own
+  type back, so it waits for the first page 1 (7.17.6), and the shared
+  channel's transmission type in byte 7, as the Edge sends it. It is done when
+  page 1 shows index 1 and the controller ID (7.4.7).
+- Light Settings (7.18) is done when page 1 echoes its sequence number. The
+  number increments per command, skips 255 and skips the value page 1 shows
+  now, so an old echo cannot confirm a new command. Settings work without a
+  Connect too (5.6).
+- Disconnect is sent at index 0 (5.5) and is done when page 1 shows index 0.
+- Retries (5.4.1): a failed transfer goes again at once with the same
+  sequence number. A delivered command that is not echoed within 2 s goes
+  again. After 4 sends, the command fails.
+- Keep-alive (5.2.4): while connected and idle, page 18 every 20 s, under the
+  spec's 30 s and well inside the light's 2-minute timeout. A failed one is
+  retried 2 s later, not at every call.
+
+In the dongle, `src/light_ctrl.c` runs it on the self-channel thread, in the
+same split as `rd_link.c`. The RX tap only copies page 1 and the transfer
+events, and the polling thread makes every send. That thread polls every
+125 ms while a command is in flight and once a second otherwise. Commands
+arrive on MQTT (`docs/radiant-bridge.md` §9.1). On the host,
+`tools/ant_light_control.py` drives the Python mirror
+(`ant_pages.LightController`) over any ANT stick, for the bench probes.
+
 **RadiANT conventions beyond the spec.** These are documented here; there is no ADR.
 
 | Convention | What | Why |
@@ -2249,12 +2293,16 @@ give high and leave the pattern to the app.
 `radiant/src/profiles/radiant_profile_light.c`,
 `radiant/include/radiant/radiant_light_master.h`,
 `radiant/src/profiles/radiant_light_master.c`,
+`radiant/include/radiant/radiant_light_controller.h`,
+`radiant/src/profiles/radiant_light_controller.c`,
+`apps/dongle_thread/src/light_ctrl.c`, `tools/ant_light_control.py`,
 `radiant/src/bridge/radiant_light_adapter.c`, `tools/ant_pages.py` `LGT_*`,
 `LightMaster` and `encode_lgt_page()`, and `tools/ant_sim.py --profile
 bike-light` (the broadcast channel only). Tests:
 `radiant/tests/src/test_profile_light.c`, `test_light_master.c`,
+`test_light_controller.c`, `apps/dongle_thread/tests/light_ctrl_cmd`,
 `test_light_adapter.c`, and `TestLightPages` / `TestVariaGolden` /
-`TestLightMaster` in `tools/test_ant_pages.py`, where every frame of the light
+`TestLightMaster` / `TestLightController` in `tools/test_ant_pages.py`, where every frame of the light
 vector decodes and re-encodes byte for byte. The C and Python light masters
 share their test cases.
 
