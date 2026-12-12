@@ -107,9 +107,15 @@ extern "C" {
  */
 
 /* Channels that may be searching at once. 32 is the project ceiling (serial
- * protocol's burst header, low five bits), sized in from the start. */
+ * protocol's burst header, low five bits) and the default;
+ * CONFIG_RADIANT_MAX_CHANNELS shrinks it with the channel count. A -D
+ * override still wins, and must not be below RADIANT_CHANNEL_COUNT. */
 #ifndef RADIANT_SEARCH_MAX_CHANNELS
+#if defined(CONFIG_RADIANT_MAX_CHANNELS)
+#define RADIANT_SEARCH_MAX_CHANNELS (CONFIG_RADIANT_MAX_CHANNELS + 0)
+#else
 #define RADIANT_SEARCH_MAX_CHANNELS 32
+#endif
 #endif
 
 /*

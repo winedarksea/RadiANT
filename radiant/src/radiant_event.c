@@ -32,6 +32,7 @@
 
 #include <string.h>
 
+#include <radiant/radiant_channel.h> /* RADIANT_CHANNEL_COUNT, for the depth rule */
 #include <radiant/radiant_event.h>
 
 /* ---------------------------------------------------------------------------
@@ -44,7 +45,7 @@
  * ISR. Both properties are load-bearing, so both are checked. */
 _Static_assert((RADIANT_EVENT_QUEUE_DEPTH & (RADIANT_EVENT_QUEUE_DEPTH - 1u)) == 0u,
 	       "RADIANT_EVENT_QUEUE_DEPTH must be a power of two");
-_Static_assert(RADIANT_EVENT_QUEUE_DEPTH >= 32u + RADIANT_EVENT_TERMINAL_RESERVE,
+_Static_assert(RADIANT_EVENT_QUEUE_DEPTH >= RADIANT_CHANNEL_COUNT + RADIANT_EVENT_TERMINAL_RESERVE,
 	       "fewer data slots than channels can lose a message with the "
 	       "drain running normally");
 _Static_assert(RADIANT_EVENT_QUEUE_DEPTH <= 4096u,

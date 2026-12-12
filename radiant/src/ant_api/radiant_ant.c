@@ -93,12 +93,13 @@ BUILD_ASSERT(RADIANT_TRANSFER_SEG_END == RADIANT_ANT_BURST_SEGMENT_END,
 	     "burst segment drift: END");
 
 /* The channel ceiling must agree everywhere it sizes an array. The wire limit
- * is the burst header's low five bits. */
+ * is the burst header's low five bits, which still carry any channel below a
+ * smaller CONFIG_RADIANT_MAX_CHANNELS, so that check is an upper bound. */
 BUILD_ASSERT(RADIANT_CHANNEL_COUNT == RADIANT_SCHED_MAX_CHANNELS,
 	     "channel count drift: radiant_channel vs radiant_sched");
 BUILD_ASSERT(RADIANT_CHANNEL_COUNT <= (RADIANT_SEARCH_MAX_CHANNELS),
 	     "channel count drift: radiant_channel vs radiant_search");
-BUILD_ASSERT(RADIANT_CHANNEL_COUNT == (RADIANT_WIRE_BURST_HEADER_CHANNEL_MASK + 1),
+BUILD_ASSERT(RADIANT_CHANNEL_COUNT <= (RADIANT_WIRE_BURST_HEADER_CHANNEL_MASK + 1),
 	     "channel count drift: radiant_channel vs the burst header");
 
 /* ---------------------------------------------------------------------------

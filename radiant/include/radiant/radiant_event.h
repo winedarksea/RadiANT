@@ -140,19 +140,27 @@ extern "C" {
  * Queued messages. Must be a power of two - the ring masks rather than
  * divides, since the producer runs in a radio ISR.
  *
- * 64 slots, 48 of them for data (RADIANT_EVENT_TERMINAL_RESERVE below), is
- * ~375 ms of data headroom at 128 msg/s (32 channels at 4 Hz). NOTE: the
- * 51-packet burst Spike B part 2 captured fitted in 64 with no drain at all
- * and no longer does in 48; it arrives at air rate, with the drain woken per
- * packet, so it overflows only if the drain stalls for most of it. Costs
- * ~3 KB static RAM. Override with -DRADIANT_EVENT_QUEUE_DEPTH=<n>; it must
- * leave 32 data slots (one per channel, the fewest that can't lose a message
- * to one slot's worth of simultaneous arrivals) above the reserve, so
- * n >= 32 + RADIANT_EVENT_TERMINAL_RESERVE (48 by default), which with the
- * power-of-two rule makes 64 the smallest depth that builds.
+ * At 32 channels (the default), 64 slots, 48 of them for data
+ * (RADIANT_EVENT_TERMINAL_RESERVE below), is ~375 ms of data headroom at
+ * 128 msg/s (32 channels at 4 Hz). NOTE: the 51-packet burst Spike B part 2
+ * captured fitted in 64 with no drain at all and no longer does in 48; it
+ * arrives at air rate, with the drain woken per packet, so it overflows only
+ * if the drain stalls for most of it. Costs ~3 KB static RAM (~50 B a slot).
+ *
+ * The rule: the depth must leave one data slot per channel (the fewest that
+ * can't lose a message to one slot's worth of simultaneous arrivals) above
+ * the reserve, so n >= RADIANT_CHANNEL_COUNT + RADIANT_EVENT_TERMINAL_RESERVE,
+ * and with the power-of-two rule the default is 64 above 16 channels and 32
+ * at 16 or fewer (CONFIG_RADIANT_MAX_CHANNELS), which halves the cost for a
+ * sensor. Override with -DRADIANT_EVENT_QUEUE_DEPTH=<n>; radiant_event.c
+ * asserts the rule.
  */
 #ifndef RADIANT_EVENT_QUEUE_DEPTH
+#if defined(CONFIG_RADIANT_MAX_CHANNELS) && (CONFIG_RADIANT_MAX_CHANNELS <= 16)
+#define RADIANT_EVENT_QUEUE_DEPTH  32u
+#else
 #define RADIANT_EVENT_QUEUE_DEPTH  64u
+#endif
 #endif
 
 /*

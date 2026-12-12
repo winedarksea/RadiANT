@@ -152,3 +152,17 @@ tests:
       - native_sim
     extra_configs:
       - CONFIG_RADIANT_SEARCH_MULTI_ADDR=y
+
+  # The api suite sized for a sensor: CONFIG_RADIANT_MAX_CHANNELS=4. The
+  # bad-channel cases already use RADIANT_CHANNEL_COUNT, so here they prove a
+  # sized-down stack refuses channel 4; cases that need more channels skip.
+  radiant.api.ch4:
+    tags:
+      - radiant
+      - radiant_api
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
+    extra_configs:
+      - CONFIG_RADIANT_MAX_CHANNELS=4

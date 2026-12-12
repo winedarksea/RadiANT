@@ -34,6 +34,7 @@
 #include <zephyr/ztest.h>
 
 #include <radiant/radiant_channel.h>
+#include <radiant/radiant_event.h>
 #include <radiant/radiant_frame.h>
 #include "../fake_radio.h"
 
@@ -238,12 +239,30 @@ ZTEST_SUITE(radiant_channel, NULL, NULL, before, NULL, NULL);
  * ---------------------------------------------------------------------------
  */
 
+ZTEST(radiant_channel, test_event_queue_depth_follows_the_count)
+{
+	/* 64 above 16 channels, 32 at 16 or fewer: the smallest power of two
+	 * that leaves one data slot per channel above the terminal reserve. */
+	if (RADIANT_CHANNEL_COUNT <= 16u) {
+		zassert_equal(32u, RADIANT_EVENT_QUEUE_DEPTH);
+	} else {
+		zassert_equal(64u, RADIANT_EVENT_QUEUE_DEPTH);
+	}
+	zassert_true(RADIANT_EVENT_QUEUE_DEPTH >=
+		     RADIANT_CHANNEL_COUNT + RADIANT_EVENT_TERMINAL_RESERVE);
+}
+
 ZTEST(radiant_channel, test_thirty_two_channels_and_nothing_beyond)
 {
 	uint8_t status = 0xFFu;
 	uint8_t i;
 
+	/* The count is what Kconfig asked for, and the default is the serial
+	 * protocol's 32 (radiant.unit.ch4 sizes it down). */
+	zassert_equal((uint32_t)CONFIG_RADIANT_MAX_CHANNELS, RADIANT_CHANNEL_COUNT);
+#if CONFIG_RADIANT_MAX_CHANNELS == 32
 	zassert_equal(32u, RADIANT_CHANNEL_COUNT);
+#endif
 
 	for (i = 0u; i < RADIANT_CHANNEL_COUNT; i++) {
 		zassert_equal(RADIANT_CH_STATE_UNASSIGNED,
