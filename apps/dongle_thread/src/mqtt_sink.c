@@ -453,8 +453,12 @@ void light_ctrl_publish_result(uint32_t source, uint8_t op, const char *result)
 			      sizeof(light_res[light_n].result) - 1u);
 		light_res[light_n].result[sizeof(light_res[light_n].result) - 1u] = '\0';
 		light_n++;
+		k_spin_unlock(&light_lock, key);
+		return;
 	}
 	k_spin_unlock(&light_lock, key);
+	LOG_WRN("light %u: result \"%s %s\" dropped, %u pending", source,
+		light_ctrl_op_name(op), result, LIGHT_RESULTS);
 }
 
 /* A PUBLISH from the broker: read its whole payload (the stream must stay
@@ -546,7 +550,10 @@ static void light_service(void)
 			       CONFIG_ANT_DONGLE_MQTT_BRIDGE_ID, uuid);
 		(void)snprintf(payload, sizeof(payload), "%s %s",
 			       light_ctrl_op_name(out[i].op), out[i].result);
-		(void)publish_raw(work_topic, payload, false);
+		if (publish_raw(work_topic, payload, false) != 0) {
+			LOG_WRN("light %u: result \"%s\" not published", out[i].source,
+				payload);
+		}
 	}
 }
 #endif /* CONFIG_ANT_DONGLE_BIKE_LIGHT_CONTROL */

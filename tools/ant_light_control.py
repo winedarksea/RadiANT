@@ -95,7 +95,10 @@ class LightSession:
         if msg_id != MESG_RESPONSE_EVENT_ID or len(body) < 3:
             return
         if body[1] == MESG_ACKNOWLEDGED_DATA_ID and body[2] != 0:
-            self.ctl.tx_result(False, now_ms)   # refused by the stick
+            # Refused by the stick, never on air: a command waits confirm_ms
+            # as if unanswered instead of burning a try at once (as
+            # apps/dongle_thread/src/light_ctrl.c does).
+            self.ctl.tx_result(self.ctl.tx == "cmd", now_ms)
         elif body[1] == MESG_EVENT_ID:
             if body[2] == EVENT_TRANSFER_TX_COMPLETED:
                 self.ctl.tx_result(True, now_ms)
@@ -108,12 +111,16 @@ class LightSession:
     def begin(self, step: tuple[str, int]) -> None:
         name, n = step
         self.started_ms = None
+        # This light: index 1 once it is a main light, else 0 (an
+        # unconnected light ignores any other index).
+        st = self.ctl.state
+        index = ap.LGT_INDEX_MAIN if st and st["light_index"] == ap.LGT_INDEX_MAIN else 0
         if name == "connect":
             self.ctl.connect()
         elif name == "mode":
-            self.ctl.settings(beam=ap.LGT_BEAM_LOW, mode=n)
+            self.ctl.settings(index, beam=ap.LGT_BEAM_LOW, mode=n)
         elif name == "off":
-            self.ctl.settings(beam=ap.LGT_BEAM_OFF)
+            self.ctl.settings(index, beam=ap.LGT_BEAM_OFF)
         elif name == "disconnect":
             self.ctl.disconnect()
 

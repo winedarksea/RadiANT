@@ -62,6 +62,8 @@ class TestLightSession(unittest.TestCase):
     def test_session(self):
         for step in lc.parse_steps("connect,mode:6,off,disconnect"):
             self.assertEqual(self.step(step), ap.LGT_CTRL_OK, step)
+            if step[0] == "mode":
+                self.assertEqual(self.sent[-1][1], 1, "addressed to the main light")
         self.assertEqual(self.light.role, ap.LGT_UNCONNECTED)
         self.assertEqual(self.light.mode, 0)
 
@@ -77,7 +79,8 @@ class TestLightSession(unittest.TestCase):
         self.s.on_frame(MESG_BROADCAST_DATA_ID, bytes([0]) + self.light.next(), 0)
         self.s.on_frame(MESG_RESPONSE_EVENT_ID,
                         bytes([0, MESG_ACKNOWLEDGED_DATA_ID, 0x1F]), 1)
-        self.assertTrue(self.s.ctl.send_now, "a refused transfer is due again")
+        self.assertFalse(self.s.ctl.send_now, "a refusal waits confirm_ms")
+        self.assertIsNone(self.s.ctl.tx)
         self.s.on_frame(MESG_RESPONSE_EVENT_ID,
                         bytes([0, MESG_EVENT_ID, EVENT_RX_SEARCH_TIMEOUT]), 2)
         self.assertTrue(self.s.lost)

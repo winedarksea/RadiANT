@@ -58,20 +58,24 @@ void light_ctrl_on_page(uint32_t source, const uint8_t *body)
 {
 	k_spinlock_key_t key;
 
-	if (body[0] != RADIANT_PROFILE_LIGHT_PAGE_STATE ||
-	    source != (uint32_t)atomic_get(&src_tap)) {
+	if (body[0] != RADIANT_PROFILE_LIGHT_PAGE_STATE) {
 		return;
 	}
+	/* The source is checked under the lock take() switches it under, so
+	 * a page of the previous light cannot land after the switch. */
 	key = k_spin_lock(&slot_lock);
-	memcpy(slot_page, body, sizeof(slot_page));
-	slot_fresh = true;
+	if (source == (uint32_t)atomic_get(&src_tap)) {
+		memcpy(slot_page, body, sizeof(slot_page));
+		slot_fresh = true;
+	}
 	k_spin_unlock(&slot_lock, key);
 }
 
 void light_ctrl_on_event(const struct radiant_ant_msg *msg)
 {
-	/* data[0] channel, data[1] 0 for an event, data[2] the code. */
-	if (msg->len < 3u || msg->data[1] != 0u ||
+	/* data[0] channel, data[1] MESG_EVENT_ID (0x01) for a channel event,
+	 * data[2] the code. */
+	if (msg->len < 3u || msg->data[1] != RADIANT_WIRE_MESG_EVENT_ID ||
 	    msg->data[0] != (uint8_t)atomic_get(&ch_tap)) {
 		return;
 	}
@@ -87,6 +91,7 @@ void light_ctrl_on_event(const struct radiant_ant_msg *msg)
 static struct radiant_light_ctrl ctl;
 static uint32_t cur_src = RADIANT_BINDING_NONE;
 static uint8_t cur_ch = NO_CHANNEL;
+static uint16_t cur_devnum;  /* the light the controller was set up for */
 static struct light_ctrl_req cur;
 static bool cur_active;  /* a request taken, its result not published */
 static bool cur_issued;  /* handed to the controller */
@@ -168,14 +173,17 @@ static bool take(uint32_t now)
 		(void)radiant_light_ctrl_init(&ctl, &cfg, now);
 		(void)radiant_light_ctrl_set_light(&ctl, b->devnum, b->trans_type);
 		cur_src = r.source;
+		cur_devnum = b->devnum;
 		key = k_spin_lock(&slot_lock);
+		(void)atomic_set(&src_tap, (atomic_val_t)r.source);
 		slot_fresh = false;
 		k_spin_unlock(&slot_lock, key);
-		(void)atomic_set(&tx_res, 0);
-		(void)atomic_set(&src_tap, (atomic_val_t)r.source);
 	}
-	cur_ch = ch;
-	(void)atomic_set(&ch_tap, ch);
+	if (ch != cur_ch) {
+		cur_ch = ch;
+		(void)atomic_set(&ch_tap, ch);
+		(void)atomic_set(&tx_res, 0); /* after the switch: none of the old */
+	}
 	return true;
 }
 
@@ -185,6 +193,12 @@ static void issue(uint32_t now)
 	int rc;
 
 	memset(&s, 0, sizeof(s));
+	/* This light: index 1 once it is a main light, 0 while unconnected
+	 * (it ignores any other index). Index 0 on a network a head unit
+	 * formed would reach every light of it. */
+	s.light_index = (ctl.state_valid &&
+			 ctl.state.light_index == RADIANT_PROFILE_LIGHT_INDEX_MAIN) ?
+				RADIANT_PROFILE_LIGHT_INDEX_MAIN : 0u;
 	s.light_type = RADIANT_PROFILE_LIGHT_CMD_TYPE_ANY;
 	s.adjustment = 0xFFu;
 	switch (cur.op) {
@@ -224,8 +238,11 @@ static void poll(uint32_t now)
 	atomic_val_t res;
 	uint8_t body[8];
 
-	if (cur_src != RADIANT_BINDING_NONE && channel_of(cur_src) != cur_ch) {
-		/* Released, evicted or re-pinned elsewhere mid-session. */
+	if (cur_src != RADIANT_BINDING_NONE &&
+	    (channel_of(cur_src) != cur_ch || radiant_binding_get(cur_src) == NULL ||
+	     radiant_binding_get(cur_src)->devnum != cur_devnum)) {
+		/* Released, evicted, re-pinned elsewhere or re-bound to another
+		 * light mid-session. */
 		drop_light();
 		if (cur_active && !cur_issued) {
 			finish("lost");
@@ -258,7 +275,12 @@ static void poll(uint32_t now)
 		(void)atomic_set(&tx_res, 0);
 		rc = radiant_ant_acknowledge_message_tx(cur_ch, 8u, body);
 		if (rc != RADIANT_WIRE_RESPONSE_NO_ERROR) {
-			radiant_light_ctrl_tx_result(&ctl, false, now);
+			/* Refused here, never on air (a transfer in progress):
+			 * a command waits confirm_ms as if unanswered rather
+			 * than burning its tries 125 ms apart; a keep-alive is
+			 * retried confirm_ms later either way. */
+			radiant_light_ctrl_tx_result(&ctl,
+						     ctl.tx == RADIANT_LIGHT_CTRL_TX_CMD, now);
 		}
 	}
 }
@@ -287,12 +309,3 @@ void light_ctrl_idle(uint32_t ms)
 		poll(k_uptime_get_32());
 	}
 }
-
-#if !defined(CONFIG_ANT_DONGLE_MQTT_SINK)
-void light_ctrl_publish_result(uint32_t source, uint8_t op, const char *result)
-{
-	ARG_UNUSED(source);
-	ARG_UNUSED(op);
-	ARG_UNUSED(result);
-}
-#endif
