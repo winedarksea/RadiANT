@@ -51,10 +51,8 @@ static inline void light_tx_ticks(struct radiant_light_master *lm, struct light_
 static inline int light_main_shared_tx(struct radiant_light_master *lm, struct light_clock *clk,
 				       uint32_t now_us, uint8_t *body, bool *acked)
 {
-	int rc = radiant_light_master_next_shared(lm, body, acked);
-
 	light_tx_ticks(lm, clk, now_us);
-	return rc;
+	return radiant_light_master_next_shared(lm, body, acked);
 }
 
 /* A secondary's received shared frame: the frame first, then its tick (the

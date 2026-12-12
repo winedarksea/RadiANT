@@ -3936,6 +3936,8 @@ class TestLightMaster(unittest.TestCase):
             self.assertIsNone(m.action())
             body, _ = m.next_shared()
             self.assertEqual(body[:2], bytes([0, ap.PAGE_LGT_DISCONNECT]))
+        self.assertIsNone(m.action(), "closed with the fourth still to go out")
+        self.assertIsNone(m.next_shared())
         self.assertEqual(m.action()[0], ap.LGT_ACT_CLOSE_SHARED)
         self.assertIsNone(m.next_shared())
         m = self.tail()
@@ -4058,6 +4060,8 @@ class TestLightMaster(unittest.TestCase):
         self.assertFalse(m.rx(self.CONNECT_MAIN))
         for _ in range(ap.LGT_DISCONNECT_REPEATS):
             self.assertIsNotNone(m.next_shared())
+        self.assertFalse(m.rx(self.CONNECT_MAIN), "the last has not gone out")
+        self.assertIsNone(m.next_shared())
         self.assertEqual(m.action()[0], ap.LGT_ACT_CLOSE_SHARED)
         self.assertTrue(m.rx(self.CONNECT_MAIN))
         self.assertEqual(m.action()[0], ap.LGT_ACT_OPEN_SHARED_MASTER)
