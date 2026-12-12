@@ -74,18 +74,18 @@ thread stack, the BLE host's buffers and the controller's memory pool.
 | Preset | Flash (B) | RAM (B) |
 |---|---:|---:|
 | `ble.conf`, BLE only | 146 964 | 30 680 |
-| `ant.conf`, ANT+ only | 85 472 | 16 460 |
-| `dual.conf`, ANT+ and BLE | 204 756 | 47 084 |
-| Cost of adding ANT+ to a BLE sensor (dual minus BLE only) | +57 792 | +16 404 |
-| `ant.conf` at `CONFIG_RADIANT_MAX_CHANNELS=32` | 88 372 | 35 604 |
+| `ant.conf`, ANT+ only | 85 792 | 16 460 |
+| `dual.conf`, ANT+ and BLE | 205 076 | 47 084 |
+| Cost of adding ANT+ to a BLE sensor (dual minus BLE only) | +58 112 | +16 404 |
+| `ant.conf` at `CONFIG_RADIANT_MAX_CHANNELS=32` | 88 712 | 35 604 |
 
 The cost of adding ANT+ covers the ANT+ stack, the nRF radio backend and the
 MPSL timeslot gate that lets ANT+ share the radio with the SoftDevice
 Controller. At one channel
 the ANT+ only image needs 19 144 B less RAM than at 32.
 
-On `nrf52840dk/nrf52840` the same presets measure 77 372 / 16 839 (ANT+ only),
-139 780 / 26 445 (BLE only) and 195 196 / 42 810 (dual).
+On `nrf52840dk/nrf52840` the same presets measure 77 692 / 16 839 (ANT+ only),
+139 780 / 26 465 (BLE only) and 195 516 / 42 830 (dual).
 
 `size_budget.toml` holds these L15 numbers plus about 3 %. The release workflow
 builds the three presets and fails if one grows past its budget. A size change

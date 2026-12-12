@@ -3,7 +3,7 @@
 # build-csc-sensor job. Flash is text + data and RAM is data + bss, in bytes.
 #
 # Each budget is the size measured on 2026-12-12 plus about 3 %, rounded up to
-# 256 B. Measured: ant 85472 / 16460, ble 146964 / 30680, dual 204756 / 47084.
+# 256 B. Measured: ant 85792 / 16460, ble 146964 / 30680, dual 205076 / 47084.
 # A change that crosses a budget should either shrink or raise the number here
 # on purpose, with the reason in the commit message.
 
