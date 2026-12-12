@@ -2311,6 +2311,12 @@ flight and once a second otherwise. Commands arrive on MQTT
 (`docs/radiant-bridge.md` §9.1), one at a time. `connect` makes a light a
 main light. `join <main uuid>` on another light's topic runs steps 1 and 2:
 the main light with one more secondary, then the light as that secondary.
+A network cannot shrink (5.2.6.1), so a join whose light never connects
+leaves the main light one index ahead. The next join on that main light
+fills that index instead of growing it again, so a retried join costs no
+capacity. A queued command is checked when its turn comes against the
+binding uuid it named, and so is a join's main light, so a rebound index
+never gets another light's command.
 After that, `mode`/`off` on a secondary's topic go through its main light,
 and `mode N all`/`off all` on the main light's topic reach every light. A
 connected light keeps its controller. A command for a fifth light takes an
@@ -2365,6 +2371,7 @@ give high and leave the pattern to the app.
 bike-light` (the broadcast channel only). Tests:
 `radiant/tests/src/test_profile_light.c`, `test_light_master.c`,
 `test_light_controller.c`, `apps/dongle_thread/tests/light_ctrl_cmd`,
+`apps/dongle_thread/tests/light_ctrl`,
 `apps/bike_light/tests/clock`,
 `test_light_adapter.c`, and `TestLightPages` / `TestVariaGolden` /
 `TestLightMaster` / `TestLightController` in `tools/test_ant_pages.py`, where every frame of the light

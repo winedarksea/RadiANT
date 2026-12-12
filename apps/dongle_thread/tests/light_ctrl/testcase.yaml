@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The bike light controller (src/light_ctrl.c) against fake lights: which
+# light a queued command reaches and whose uuid its result carries, and what
+# a failed join costs the main light.
+tests:
+  dongle_thread.light_ctrl:
+    tags:
+      - radiant
+      - bridge
+    platform_allow:
+      - native_sim
+    integration_platforms:
+      - native_sim
