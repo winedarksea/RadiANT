@@ -445,11 +445,17 @@ NCS v3.4.0:
 - **The OTA image** (`matter.ota`, 909 693 B) carries version `1.3.0+0`. It
   comes from `apps/dongle_thread/VERSION`, which must equal the root `VERSION`
   (`tools/test_ci_actions.py`). Without that file every version field reads 0.
-- **The larger bridge (8 self channels, 48 endpoints, `matter_lm20.conf`) is
-  not in any row.** Two compile-time limits stop it, and neither is about RAM:
-  - The self channels sit from channel 7 downward, below the RD link.
-  - The sample bus ring is a fixed 32 entries, so no image builds with more than
-    3 self channels.
+- **The larger bridge (6 self channels, 48 endpoints, `matter_lm20.conf`)
+  builds, and is not in any row yet.** RAM 270 164 B / 511 KB (51.63 %),
+  13 136 B more than the release row. FLASH 910 832 B (46.72 %). The plan
+  asked for 8, and three compile-time limits stood in the way:
+  - The self channels sit from channel 7 downward, below the RD link, so 6
+    is the most. Moving them was not taken, since it changes every bridge's
+    CAPABILITIES reply.
+  - The sample bus ring was a fixed 32 entries, which allowed at most 3 self
+    channels. It is now `CONFIG_RADIANT_BRIDGE_RING_CAP`, and the app raises
+    it only above 3 channels (56 at 6).
+  - The bridge's reserved-index mask was 32 bits; it is now 64.
 
   See TODO.md. The bench sitting is in
   [archive/benchmarks/2026-12-12-xiao-matter](../archive/benchmarks/2026-12-12-xiao-matter/README.md).

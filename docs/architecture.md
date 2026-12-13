@@ -329,7 +329,7 @@ store it finds:
 - Anything else: refuse. Nothing is written, Matter keeps running with no
   bridged endpoints, and the ANT side runs.
 
-A Matter factory reset or the 30 s `sw0` hold clears a refused store
+A Matter factory reset or the 20 s `sw0` hold clears a refused store
 ([`radiant-bridge.md` §8.6](radiant-bridge.md#86-what-the-bridge-stores-and-what-boot-does-with-an-unreadable-store)).
 The `sw0` hold is the full reset: it erases the whole storage partition, so
 the ANT+ pairings, Matter fabrics and Thread dataset go with it

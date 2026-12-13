@@ -110,17 +110,17 @@ public:
 	void ReserveIndex(uint8_t index)
 	{
 		if (index < kMaxBridgedDevices) {
-			mReserved |= (1u << index);
+			mReserved |= (uint64_t{ 1 } << index);
 		}
 	}
 	void ReleaseIndex(uint8_t index)
 	{
 		if (index < kMaxBridgedDevices) {
-			mReserved &= ~(1u << index);
+			mReserved &= ~(uint64_t{ 1 } << index);
 		}
 	}
-	bool IsReserved(uint8_t index) const { return index < kMaxBridgedDevices && (mReserved & (1u << index)) != 0; }
-	uint8_t ReservedCount() const { return static_cast<uint8_t>(__builtin_popcount(mReserved)); }
+	bool IsReserved(uint8_t index) const { return index < kMaxBridgedDevices && (mReserved & (uint64_t{ 1 } << index)) != 0; }
+	uint8_t ReservedCount() const { return static_cast<uint8_t>(__builtin_popcountll(mReserved)); }
 
 	/* RadiANT (review 2026-12-05): a stored record that was not restored still
 	 * owns its endpoint id. Raises the next-id counter past it, so no new
@@ -291,8 +291,8 @@ private:
 	uint8_t mDevicesIndexes[BridgeManager::kMaxBridgedDevices] = { 0 };
 	uint8_t mDevicesIndexesCounter;
 	/* RadiANT: the reserved slots, one bit per index (ReserveIndex()). */
-	uint32_t mReserved = 0;
-	static_assert(kMaxBridgedDevices <= 32, "mReserved has one bit per bridged device index");
+	uint64_t mReserved = 0;
+	static_assert(kMaxBridgedDevices <= 64, "mReserved has one bit per bridged device index");
 
 	chip::EndpointId mFirstDynamicEndpointId;
 	chip::EndpointId mCurrentDynamicEndpointId;
