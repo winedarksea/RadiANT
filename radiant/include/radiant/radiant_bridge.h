@@ -163,13 +163,18 @@ struct radiant_binding;
 #define RADIANT_BRIDGE_DIAG_FIELD_DROPPED 0u
 
 /*
- * The bus ring's depth. 32: absorbs ~4 decode-to-drain periods for an
- * 8-sensor deployment at ~4 Hz each producing up to 3 records (HR adapter
- * worst case) - generous, and still well under a kilobyte. Not yet a Kconfig
- * choice. Public so an application can assert a burst it produces fits
- * (apps/dongle_thread's bridge_pump.c does, for the liveness STALE burst).
+ * The bus ring's depth: CONFIG_RADIANT_BRIDGE_RING_CAP, 32 by default and
+ * outside Kconfig. 32 absorbs ~4 decode-to-drain periods for an 8-sensor
+ * deployment at ~4 Hz each producing up to 3 records (HR adapter worst case).
+ * Public so an application can assert a burst it produces fits
+ * (apps/dongle_thread's bridge_pump.c does, for the liveness STALE burst, and
+ * its Kconfig raises the default with the self-channel count).
  */
+#if defined(CONFIG_RADIANT_BRIDGE_RING_CAP)
+#define RADIANT_BRIDGE_RING_CAP ((unsigned int)CONFIG_RADIANT_BRIDGE_RING_CAP)
+#else
 #define RADIANT_BRIDGE_RING_CAP 32u
+#endif
 
 /* ---------------------------------------------------------------------------
  * The bus. Ring buffer, drops oldest and counts drops (section 3.3).

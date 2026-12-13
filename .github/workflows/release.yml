@@ -1144,7 +1144,7 @@ jobs:
             CONFIG_OPENTHREAD_MANUAL_START=y
             # CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT is not set
             CONFIG_OPENTHREAD_SLAAC=y
-            CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS=30000
+            CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS=20000
             CONFIG_OPENTHREAD_MTD=y
             # CONFIG_OPENTHREAD_FTD is not set
             CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y
@@ -1369,11 +1369,11 @@ jobs:
             assert_symbol: CONFIG_RADIANT_BACKEND_NRF_GATE_MPSL=y
             assert_core: "true"
             assert_sinks: "true"
-            # The sw0 30 s factory reset (src/factory_reset.c) is the only way
+            # The sw0 20 s factory reset (src/factory_reset.c) is the only way
             # to wipe a source-built bridge; a Kconfig dependency change that
             # dropped it would still build.
             assert_config: |
-              CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS=30000
+              CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS=20000
               CONFIG_OPENTHREAD_MTD=y
               # CONFIG_OPENTHREAD_FTD is not set
           # ── THE MATTER ARM (plan package E8) ─────────────────────────────
@@ -1474,7 +1474,7 @@ jobs:
               CONFIG_OPENTHREAD_MANUAL_START=y
               # CONFIG_OPENTHREAD_OPERATIONAL_DATASET_AUTO_INIT is not set
               CONFIG_OPENTHREAD_SLAAC=y
-              CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS=30000
+              CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS=20000
               CONFIG_OPENTHREAD_MTD=y
               # CONFIG_OPENTHREAD_FTD is not set
             assert_elf_symbols: |

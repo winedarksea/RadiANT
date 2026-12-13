@@ -58,7 +58,8 @@ BUILD_ASSERT(PUMP_PRIORITY > RADIANT_ANT_HOST_THREAD_PRIORITY,
  * it, before anything drains, and the latch means a record overwritten here is
  * never re-posted. Each self channel feeds one source at a time, so the burst
  * is at most SELF_CHANNELS x FIELDS_PER_SOURCE; leave headroom for the tap
- * posting concurrently (review 2026-10-31, C1-1: ships at 2, Kconfig allows 8).
+ * posting concurrently (review 2026-10-31, C1-1: ships at 2, Kconfig allows 6;
+ * the app Kconfig raises CONFIG_RADIANT_BRIDGE_RING_CAP above 3 channels).
  */
 BUILD_ASSERT(CONFIG_ANT_DONGLE_SELF_CHANNELS * RADIANT_LIVENESS_FIELDS_PER_SOURCE + 8 <=
 	     RADIANT_BRIDGE_RING_CAP,
