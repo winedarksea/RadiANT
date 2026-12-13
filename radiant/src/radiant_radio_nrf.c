@@ -6,9 +6,11 @@
  * Nordic headers and specs. Nothing from sdk-ant, libant or ANT+ profile
  * documents (ADR 0002).
  *
- * Register facts were measured on nRF54L15. nRF52840 is predicted to match
- * except ramp-up and TIMING/RXGAIN. Not yet closed: PPI-vs-DPPI routing via
- * nrfx_gppi_conn_alloc(), and the errata-153 RSSI table (vendor-sourced).
+ * Register facts were first measured on nRF54L15. They hold on nRF52840 apart
+ * from ramp-up and TIMING/RXGAIN, PPI routing via nrfx_gppi_conn_alloc()
+ * included: the Feather, Pro Micro and Dongle release images run this backend
+ * on air. nRF54L05/L10 share the nRF54L15 RADIO (DK-emulated, on air
+ * 2026-12-13). Still vendor-sourced: the errata-153 RSSI table.
  *
  * Hardware limit: caps.max_filters is 8 for SEARCH, but TRACKING gets only two
  * distinct bases. Logical 0 is BASE0+PREFIX0.AP0; logical 1..7 are BASE1+AP1..AP7.

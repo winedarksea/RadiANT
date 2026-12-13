@@ -1,0 +1,3 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* nrf54l10 (emulated on the nRF54L15 DK): same timer as the L15. */
+#include "nrf54l15dk_nrf54l15_cpuapp.overlay"
