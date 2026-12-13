@@ -17,7 +17,7 @@
  * Checked throughout, on every light: no dark interval longer than its
  * mode's (+2 ms of sampling), no flash longer than its mode's + 250 ms,
  * none cut by more than 20 ms. And per scenario: when the lights come into
- * step (within 2 ms of cycle position), and which of them moved.
+ * step (within 4 ms of cycle position), and which of them moved.
  */
 
 #include <zephyr/ztest.h>
@@ -32,7 +32,9 @@
 #define MS        1000000ull
 #define SEC       1000000000ull
 #define MSG_NS(k) (((uint64_t)(k) * 4084000000000ull) / 32768u)
-#define TOL_CNT   66 /* 2 ms */
+/* In step: within 4 ms. Two +-50 ppm crystals part by up to 2 ms between
+ * 20 s windows, plus event jitter and the half-median step. */
+#define TOL_CNT   131
 #define QCAP      2048
 
 enum kind { K_SOLO, K_MAIN, K_SEC, K_FSEC };
@@ -280,6 +282,8 @@ static void power_on(uint8_t i)
 	c.device_number = l->dev;
 	c.trans_type = 0x75u;
 	c.group_sync = true;
+	/* A rider's controller stays: no 5.2.5 timeout within a scenario. */
+	c.controller_timeout_msgs = UINT16_MAX;
 	l->gen++;
 	l->tgen++;
 	memset(&l->clk, 0, sizeof(l->clk));
@@ -507,8 +511,10 @@ static void sample(uint64_t t)
 			continue;
 		}
 		if (l->lm.locked != l->was_locked) {
+			/* The first marker's jump: the runs either side are
+			 * partial. Measuring starts again at the next edge. */
 			l->was_locked = l->lm.locked;
-			l->run_ok = false;
+			l->started = false;
 		}
 		lit = radiant_light_master_level(&l->lm, light_clock_since(&l->clk, local_us(l, t)),
 						 NULL) != RADIANT_PROFILE_LIGHT_LEVEL_OFF;
@@ -619,7 +625,8 @@ static int32_t spread(const uint8_t *ids, uint8_t n)
 }
 
 /* Runs to `t_end` in 100 ms steps; the time from which `ids` stayed within
- * 2 ms of each other to the end (NONE: not at the end). */
+ * 4 ms of each other to the end (NONE: not at the end). */
+
 static uint64_t in_step_from(const uint8_t *ids, uint8_t n, uint64_t t_end)
 {
 	uint64_t from = NONE;
@@ -741,6 +748,7 @@ ZTEST(light_group, test_rider_joins_and_leaves)
 		run_until(now_ns + 2u * SEC);
 	}
 	from = in_step_from(ids, 3u, now_ns + 180u * SEC);
+	report("three riders", from);
 	zassert_true(from != NONE, "the three never came into step");
 	for (uint8_t i = 0u; i < 3u; i++) {
 		sw[i] = switches(ids[i]);

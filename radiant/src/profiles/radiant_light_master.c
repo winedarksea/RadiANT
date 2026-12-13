@@ -219,6 +219,8 @@ static void set_mode(struct radiant_light_master *m, uint8_t mode)
 		m->phase_origin = m->tick;
 		m->phase_cnt = 0u;
 		m->hold_left = 0u;
+		m->corr_set = false;
+		m->drift = 0;
 	}
 }
 
@@ -994,16 +996,20 @@ int radiant_light_master_rx_shared(struct radiant_light_master *m, const uint8_t
 					(int32_t)MSG_CNT +
 				((int32_t)m->phase_cnt - (int32_t)cnt);
 
-		if (m->locked && ahead > RADIANT_LIGHT_SYNC_SMALL &&
+		if (m->locked && ahead > RADIANT_LIGHT_MARKER_JITTER &&
 		    ahead < (int32_t)(RADIANT_LIGHT_SYNC_CYCLE / 2u) && has_phase(m)) {
 			/* Ahead (its main held, or a tick too many): hold lit
-			 * segments rather than jump back over a dark one. */
+			 * segments rather than jump back over a dark one. Within
+			 * a marker's jitter, set: a dark segment grows by under
+			 * 1 ms. */
 			m->hold_left = (uint32_t)ahead;
 		} else {
 			m->phase_origin = m->tick - p.net_count;
 			m->phase_cnt = cnt;
 			m->hold_left = 0u;
 		}
+		m->corr_set = false; /* the marker's phase wins */
+		m->drift = 0;
 		m->locked = true;
 		m->marker_heard = true;
 		m->marker_tick = m->tick;
@@ -1136,25 +1142,67 @@ void radiant_light_master_tick(struct radiant_light_master *m)
 		uint32_t c = m->hold_left;
 
 		if (pattern(m, &d, &n, &seg_us)) {
-			c = us_cnt(held_us(m, &d, n, seg_us, MSG_US));
+			uint64_t h = held_us(m, &d, n, seg_us, MSG_US);
+
+			/* Rounded down, and 2 us short of the floors in base_us(): a
+			 * hold that ends the message frozen at a flash's first
+			 * instant must leave the position inside the flash, not a
+			 * count before it in the dark segment (a 1 ms blip). */
+			c = (uint32_t)(((h > 2u ? h - 2u : 0u) * 512u) / 15625u);
 			c = c < m->hold_left ? c : m->hold_left;
 			c = c < m->hold_budget ? c : m->hold_budget;
+			if (c > 0u && m->hold_budget == RADIANT_LIGHT_HOLD_BUDGET) {
+				/* First use of a full budget: its cycle starts. */
+				m->refill_tick = m->tick;
+			}
 			m->hold_budget -= c;
 			m->held_cycle += c;
 		}
 		/* A mode with no phase takes the rest at once. */
 		shift_phase(m, -(int32_t)c);
 		m->hold_left -= c;
+		if (m->hold_left < 2u) {
+			m->hold_left = 0u; /* the rounding's last 60 us: dropped */
+		}
+	}
+	if (m->corr_set) {
+		/* A group correction, from this message's first instant. */
+		m->corr_set = false;
+		m->hold_left = 0u;
+		if (m->corr < 0 && has_phase(m)) {
+			/* Back: held while lit, so no dark segment grows. */
+			m->hold_left = (uint32_t)-m->corr;
+		} else {
+			shift_phase(m, m->corr);
+		}
+	}
+	if (m->drift != 0) {
+		int32_t c = m->drift;
+
+		m->drift = 0;
+		if (c < 0 && has_phase(m)) {
+			m->hold_left += (uint32_t)-c;
+		} else if (c > 0 && m->hold_left > 0u) {
+			uint32_t off = (uint32_t)c < m->hold_left ? (uint32_t)c : m->hold_left;
+
+			m->hold_left -= off;
+			shift_phase(m, c - (int32_t)off);
+		} else {
+			shift_phase(m, c);
+		}
 	}
 	m->tick++;
 	{
-		/* The hold budget comes back once the pattern has been dark
-		 * (a tick in an off segment) and RADIANT_LIGHT_HOLD_CYCLE_MSGS
-		 * have passed, so one flash is never held twice: a flash runs
-		 * at most RADIANT_LIGHT_HOLD_BUDGET longer. A pattern that is
-		 * never dark has no flash to stretch: every cycle. */
+		/* The hold budget comes back at a tick in an off segment, once
+		 * RADIANT_LIGHT_HOLD_CYCLE_MSGS have passed since it was first
+		 * spent: a flash runs at
+		 * most RADIANT_LIGHT_HOLD_BUDGET longer, as the budget never
+		 * comes back while one is lit. A pattern that is never dark
+		 * has no flash to stretch: every cycle. One whose dark
+		 * segments all fall between ticks: every 4 cycles (8 s). */
 		bool dark = false;
 		bool has_dark = false;
+		uint32_t since = m->tick - m->refill_tick;
 
 		if (pattern(m, &d, &n, &seg_us)) {
 			for (uint8_t i = 0u; i < n; i++) {
@@ -1163,16 +1211,14 @@ void radiant_light_master_tick(struct radiant_light_master *m)
 			dark = radiant_light_master_level(m, 0u, NULL) ==
 			       RADIANT_PROFILE_LIGHT_LEVEL_OFF;
 		}
-		m->dark_seen = m->dark_seen || dark;
-		if (m->tick - m->refill_tick >= RADIANT_LIGHT_HOLD_CYCLE_MSGS &&
-		    (m->dark_seen || !has_dark)) {
+		if (since >= 4u * RADIANT_LIGHT_HOLD_CYCLE_MSGS ||
+		    (since >= RADIANT_LIGHT_HOLD_CYCLE_MSGS && (dark || !has_dark))) {
 			if (m->held_cycle > m->held_max) {
 				m->held_max = m->held_cycle;
 			}
 			m->held_cycle = 0u;
 			m->hold_budget = RADIANT_LIGHT_HOLD_BUDGET;
 			m->refill_tick = m->tick;
-			m->dark_seen = false;
 		}
 	}
 	/* A timed mode (Table 5-1: self-cancelling turn signals, 4 s) ends
@@ -1274,15 +1320,21 @@ void radiant_light_master_group_correct(struct radiant_light_master *m, int32_t 
 	if (m == NULL) {
 		return;
 	}
-	m->hold_left = 0u;
-	if (counts < -RADIANT_LIGHT_SYNC_SMALL && has_phase(m)) {
-		m->hold_left = (uint32_t)-counts;
-	} else {
-		shift_phase(m, counts);
+	m->corr = counts;
+	m->corr_set = true;
+}
+
+void radiant_light_master_group_drift(struct radiant_light_master *m, int32_t counts)
+{
+	if (m != NULL) {
+		m->drift += counts;
 	}
 }
 
 bool radiant_light_master_group_busy(const struct radiant_light_master *m)
 {
-	return m != NULL && m->hold_left > 0u;
+	/* A small hold finishes within a flash; the 0xF9 goes on meanwhile. */
+	return m != NULL &&
+	       (m->hold_left > (uint32_t)RADIANT_LIGHT_SYNC_SMALL ||
+		(m->corr_set && m->corr < -RADIANT_LIGHT_SYNC_SMALL && has_phase(m)));
 }

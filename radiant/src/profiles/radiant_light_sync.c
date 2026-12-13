@@ -140,7 +140,21 @@ static int32_t median(int32_t *v, uint8_t n)
 	if ((n & 1u) != 0u) {
 		return v[n / 2u];
 	}
-	return (v[n / 2u - 1u] + v[n / 2u]) / 2;
+	{
+		int32_t mean = (v[n / 2u - 1u] + v[n / 2u]) / 2;
+
+		/* Two middles far apart (a subgroup rejoining: a member in step
+		 * and one 300 ms behind): the mean would move the light half
+		 * way, and a second large move trip the breaker. The one
+		 * farther out moves it once. */
+		if (mean > RADIANT_LIGHT_SYNC_SMALL) {
+			return v[n / 2u];
+		}
+		if (mean < -RADIANT_LIGHT_SYNC_SMALL) {
+			return v[n / 2u - 1u];
+		}
+		return mean;
+	}
 }
 
 /* Median offset of the members of `domain` heard this window, members proper
@@ -175,12 +189,21 @@ static bool domain_median(const struct radiant_light_sync *s, uint16_t domain, i
 	return true;
 }
 
+/* A new reference: the rate is against the old one. */
+static void rate_reset(struct radiant_light_sync *s)
+{
+	s->rate = 0;
+	s->rate_acc = 0;
+	s->rate_ref = false;
+}
+
 static void found(struct radiant_light_sync *s)
 {
 	s->domain = s->self;
 	s->born_ms = s->now_ms;
 	s->last_member_ms = s->now_ms;
-	s->cand_domain = 0u;
+	s->n_cand = 0u;
+	rate_reset(s);
 }
 
 static void restart(struct radiant_light_sync *s)
@@ -192,6 +215,8 @@ static void restart(struct radiant_light_sync *s)
 	s->n_heard = 0u;
 	s->pending_set = false;
 	s->follow_known = false;
+	s->drift = 0;
+	s->step_ms = s->now_ms;
 }
 
 static void breaker_event(struct radiant_light_sync *s)
@@ -262,10 +287,11 @@ static void switch_to(struct radiant_light_sync *s, uint16_t domain, uint8_t cod
 	s->sw_ms[n++] = s->now_ms;
 	s->n_sw = n;
 	s->stats.switches++;
+	rate_reset(s);
 	s->domain = domain;
 	s->born_ms = s->now_ms - code_floor_ms(code);
 	s->last_member_ms = s->now_ms;
-	s->cand_domain = 0u;
+	s->n_cand = 0u;
 	if (n > RADIANT_LIGHT_SYNC_MAX_SWITCHES) {
 		breaker_event(s);
 		if (s->tripped) {
@@ -283,14 +309,32 @@ static void switch_to(struct radiant_light_sync *s, uint16_t domain, uint8_t cod
 
 static void evaluate_lead(struct radiant_light_sync *s, bool busy)
 {
-	uint16_t best = 0u;
-	uint8_t best_code = 0u;
+	struct {
+		uint16_t domain;
+		uint8_t  code;
+		int32_t  med;
+	} c[RADIANT_LIGHT_SYNC_MEMBERS];
+	uint8_t n_c = 0u;
 	uint8_t code = own_code(s);
+	bool prev = s->cand_window + 1u == s->window_no;
 	int32_t med;
 	uint8_t n;
 
+	if (busy) {
+		/* Mid-hold: offsets measured now are against a phase still
+		 * moving. Members heard still keep the lease. */
+		for (uint8_t i = 0u; i < s->n_heard; i++) {
+			if (s->heard[i].domain == s->domain) {
+				s->last_member_ms = s->now_ms;
+			}
+		}
+		s->n_cand = 0u;
+		return;
+	}
+	/* The domains heard, each with the eldest age claimed for it. */
 	for (uint8_t i = 0u; i < s->n_heard; i++) {
 		const struct radiant_light_sync_heard *h = &s->heard[i];
+		uint8_t k = 0u;
 
 		if (h->domain == s->domain) {
 			s->last_member_ms = s->now_ms;
@@ -299,47 +343,106 @@ static void evaluate_lead(struct radiant_light_sync *s, bool busy)
 				s->born_ms = s->now_ms - code_floor_ms(h->age);
 				code = h->age;
 			}
-		} else if (best == 0u || better(h->age, h->domain, best_code, best)) {
-			best = h->domain;
-			best_code = h->age;
+			continue;
+		}
+		while (k < n_c && c[k].domain != h->domain) {
+			k++;
+		}
+		if (k == n_c) {
+			c[n_c].domain = h->domain;
+			c[n_c].code = h->age;
+			n_c++;
+		} else if (h->age > c[k].code) {
+			c[k].code = h->age;
 		}
 	}
-	if (best != 0u) {
-		for (uint8_t i = 0u; i < s->n_heard; i++) {
-			if (s->heard[i].domain == best && s->heard[i].age > best_code) {
-				best_code = s->heard[i].age;
+	/* Keep the better ones, best first. */
+	{
+		uint8_t m = 0u;
+
+		for (uint8_t k = 0u; k < n_c; k++) {
+			uint8_t j;
+
+			if (!better(c[k].code, c[k].domain, code, s->domain) ||
+			    !domain_median(s, c[k].domain, &c[k].med, &n)) {
+				continue;
+			}
+			j = m++;
+			c[j] = c[k];
+			while (j > 0u && better(c[j].code, c[j].domain, c[j - 1u].code,
+						c[j - 1u].domain)) {
+				uint16_t d = c[j].domain;
+				uint8_t cd = c[j].code;
+				int32_t md = c[j].med;
+
+				c[j] = c[j - 1u];
+				c[j - 1u].domain = d;
+				c[j - 1u].code = cd;
+				c[j - 1u].med = md;
+				j--;
+			}
+		}
+		n_c = m;
+	}
+	/* Switch to the best heard in two windows in a row, consistently. */
+	for (uint8_t k = 0u; prev && k < n_c; k++) {
+		for (uint8_t j = 0u; j < s->n_cand; j++) {
+			int16_t d = wrap16(c[k].med - s->cand[j].off);
+
+			if (s->cand[j].domain == c[k].domain &&
+			    d <= (int16_t)RADIANT_LIGHT_SYNC_CONSISTENT &&
+			    d >= -(int16_t)RADIANT_LIGHT_SYNC_CONSISTENT) {
+				switch_to(s, c[k].domain, c[k].code, c[k].med);
+				return;
 			}
 		}
 	}
-	if (best != 0u && better(best_code, best, code, s->domain) &&
-	    domain_median(s, best, &med, &n)) {
-		if (s->cand_domain == best && s->cand_window + 1u == s->window_no &&
-		    wrap16(med - s->cand_off) <= RADIANT_LIGHT_SYNC_CONSISTENT &&
-		    wrap16(med - s->cand_off) >= -RADIANT_LIGHT_SYNC_CONSISTENT) {
-			switch_to(s, best, best_code, med);
-			return;
-		}
-		s->cand_domain = best;
-		s->cand_off = med;
-		s->cand_window = s->window_no;
-	} else {
-		s->cand_domain = 0u;
+	s->n_cand = n_c < RADIANT_LIGHT_SYNC_CANDS ? n_c : (uint8_t)RADIANT_LIGHT_SYNC_CANDS;
+	for (uint8_t k = 0u; k < s->n_cand; k++) {
+		s->cand[k].domain = c[k].domain;
+		s->cand[k].off = wrap16(c[k].med);
 	}
-	if (busy || !domain_median(s, s->domain, &med, &n)) {
+	s->cand_window = s->window_no;
+	if (!domain_median(s, s->domain, &med, &n)) {
 		return;
 	}
 	s->stats.last_median = (int16_t)med;
 	s->stats.last_members = n;
 	if (med >= -RADIANT_LIGHT_SYNC_SMALL && med <= RADIANT_LIGHT_SYNC_SMALL) {
+		uint32_t dt = s->now_ms - s->rate_ms;
+
 		set_pending(s, -med / 2);
 		if (s->pending_set) {
 			s->stats.corrections++;
 		}
+		/* What is left after the last window's correction is drift:
+		 * a quarter of it into the rate (each side of a pair takes a
+		 * quarter, so half of their relative drift a window). Only an
+		 * offset two crystals could drift to (100 ppm, plus 1 ms of
+		 * jitter): a larger one is a step (a rejoin), not a rate. */
+		if (s->rate_ref && dt >= 1000u &&
+		    (uint32_t)(med < 0 ? -med : med) <=
+			    (uint32_t)(((uint64_t)dt * 3277u) / 1000000u) + 33u) {
+			/* With a leak of 1/8 toward 0: a bias every light shares
+			 * (its 0xF9 stamped a little late, say) reads as drift to
+			 * all of them alike and would walk every rate to the
+			 * limit; the leak holds that to ~20 ppm, and leaves ~1/5
+			 * of a real drift to the phase steps. */
+			int32_t r = s->rate - s->rate / 8 +
+				    (int32_t)(((int64_t)-med * 1000000) / (int64_t)dt) / 4;
+
+			s->rate = r > RADIANT_LIGHT_SYNC_RATE_MAX    ? RADIANT_LIGHT_SYNC_RATE_MAX
+				  : r < -RADIANT_LIGHT_SYNC_RATE_MAX ? -RADIANT_LIGHT_SYNC_RATE_MAX
+								     : r;
+		}
+		s->rate_ms = s->now_ms;
+		s->rate_ref = true;
 	} else if (med > 0) {
 		/* Ahead by over 20 ms (a split and a rejoin): this light moves,
 		 * the one behind holds. Not a switch, so it counts against the
 		 * breaker. */
 		s->stats.large++;
+		s->rate_ref = false; /* not drift */
 		breaker_event(s);
 		if (!s->tripped) {
 			set_pending(s, -med);
@@ -375,11 +478,16 @@ void radiant_light_sync_init(struct radiant_light_sync *s, uint16_t self, uint32
 bool radiant_light_sync_step(struct radiant_light_sync *s, uint32_t now_ms,
 			     enum radiant_light_sync_role role, uint16_t main_dev, bool busy)
 {
+	uint32_t dt;
+
 	if (s == NULL) {
 		return false;
 	}
+	dt = now_ms - s->step_ms;
+	s->step_ms = now_ms;
 	s->now_ms = now_ms;
 	s->role = (uint8_t)role;
+	s->busy = busy;
 	if (role == RADIANT_LIGHT_SYNC_OFF) {
 		/* Mode 0, a rider's "sync off", a main's: no scan, no 0xF9.
 		 * Back on, it starts with the boot burst again. */
@@ -406,6 +514,16 @@ bool radiant_light_sync_step(struct radiant_light_sync *s, uint32_t now_ms,
 		/* Alone for 5 min: a new domain, same phase, nothing visible. */
 		found(s);
 	}
+	if (role == RADIANT_LIGHT_SYNC_LEAD && !busy && s->rate != 0 && dt <= 10000u) {
+		int32_t c;
+
+		s->rate_acc += s->rate * (int32_t)dt;
+		c = s->rate_acc / 1000000;
+		if (c != 0) {
+			s->rate_acc -= c * 1000000;
+			s->drift += c;
+		}
+	}
 	if (s->in_window) {
 		if (!reached(now_ms, s->window_start_ms + RADIANT_LIGHT_SYNC_WINDOW_MS)) {
 			return true;
@@ -415,7 +533,7 @@ bool radiant_light_sync_step(struct radiant_light_sync *s, uint32_t now_ms,
 		if (role == RADIANT_LIGHT_SYNC_LEAD) {
 			evaluate_lead(s, busy);
 		} else {
-			s->cand_domain = 0u;
+			s->n_cand = 0u;
 			evaluate_follow(s, main_dev);
 		}
 		s->next_window_ms = s->window_start_ms +
@@ -470,14 +588,30 @@ bool radiant_light_sync_take(struct radiant_light_sync *s, int32_t *counts)
 	*counts = s->pending;
 	s->pending_set = false;
 	/* A candidate's offset was measured against the phase before this. */
-	s->cand_off = wrap16(s->cand_off + s->pending);
+	for (uint8_t k = 0u; k < s->n_cand; k++) {
+		s->cand[k].off = wrap16(s->cand[k].off + s->pending);
+	}
+	return true;
+}
+
+bool radiant_light_sync_take_drift(struct radiant_light_sync *s, int32_t *counts)
+{
+	if (s == NULL || counts == NULL || s->drift == 0) {
+		return false;
+	}
+	*counts = s->drift;
+	s->drift = 0;
+	for (uint8_t k = 0u; k < s->n_cand; k++) {
+		s->cand[k].off = wrap16(s->cand[k].off + *counts);
+	}
 	return true;
 }
 
 bool radiant_light_sync_advert(const struct radiant_light_sync *s, uint16_t *domain,
 			       uint8_t *age_byte)
 {
-	if (s == NULL || domain == NULL || age_byte == NULL || !s->active || s->tripped) {
+	if (s == NULL || domain == NULL || age_byte == NULL || !s->active || s->tripped ||
+	    s->busy) {
 		return false;
 	}
 	*domain = s->domain;

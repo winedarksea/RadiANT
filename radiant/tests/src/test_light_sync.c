@@ -292,6 +292,65 @@ ZTEST(radiant_light_sync, test_large_offset_only_ahead_moves)
 	zassert_equal(take(), 0);
 }
 
+/* A rejoining subgroup: one member in step, one 370 ms behind. The light
+ * ahead moves once, all the way, not half way and again. */
+ZTEST(radiant_light_sync, test_two_far_apart_middles_move_once)
+{
+	setup();
+	open_window(LEAD);
+	hear(200u, 100u, 0u, false, 0);
+	hear(300u, 100u, 0u, false, 12000);
+	close_window(LEAD, 0u, false);
+	zassert_equal(take(), -12000);
+	zassert_equal(s.stats.large, 1u);
+}
+
+/* A light 50 ppm fast against its one member: the rate takes the drift,
+ * so between windows the error stays under 1 ms. */
+ZTEST(radiant_light_sync, test_rate_tracks_a_50_ppm_drift)
+{
+	const int64_t d = 1638; /* counts per 1000 s: 50 ppm */
+	int64_t err = 0;        /* own - member, counts x 1e6 */
+	uint32_t last;
+	int32_t worst = 0;
+
+	setup();
+	last = now;
+	for (int w = 0; w < 40; w++) {
+		int32_t c;
+
+		open_window(LEAD);
+		err += d * (int64_t)(now - last);
+		last = now;
+		hear(200u, 100u, 0u, false, (int16_t)(err / 1000000));
+		close_window(LEAD, 0u, false);
+		err += d * (int64_t)(now - last);
+		last = now;
+		if (w >= 20) {
+			worst = MAX(worst, (int32_t)(err > 0 ? err : -err) / 1000000);
+		}
+		if (radiant_light_sync_take(&s, &c)) {
+			err += (int64_t)c * 1000000;
+		}
+		if (radiant_light_sync_take_drift(&s, &c)) {
+			err += (int64_t)c * 1000000;
+		}
+	}
+	/* The leak leaves a third of it, one-sided (the member does not move). */
+	zassert_true(s.rate <= -900 && s.rate >= -1800, "rate %d", s.rate);
+	zassert_true(worst <= 33, "worst %d counts", worst);
+	/* A switch drops it: the rate was against the old domain (13 min
+	 * old by now: an older one). */
+	open_window(LEAD);
+	hear(500u, 500u, 9u, false, 100);
+	close_window(LEAD, 0u, false);
+	open_window(LEAD);
+	hear(500u, 500u, 9u, false, 100);
+	close_window(LEAD, 0u, false);
+	zassert_equal(s.domain, 500u);
+	zassert_equal(s.rate, 0);
+}
+
 ZTEST(radiant_light_sync, test_busy_skips_corrections)
 {
 	setup();
@@ -299,6 +358,21 @@ ZTEST(radiant_light_sync, test_busy_skips_corrections)
 	hear(200u, 100u, 0u, false, 100);
 	close_window(LEAD, 0u, true);
 	zassert_equal(take(), 0, "still absorbing the last one");
+	{
+		uint16_t d;
+		uint8_t a;
+
+		zassert_false(radiant_light_sync_advert(&s, &d, &a), "no 0xF9 mid-hold");
+		open_window(LEAD);
+		hear(300u, 50u, 9u, false, 1000); /* an older domain: not taken */
+		close_window(LEAD, 0u, true);
+		open_window(LEAD);
+		hear(300u, 50u, 9u, false, 1000);
+		hear(200u, 100u, 0u, false, 100);
+		close_window(LEAD, 0u, true);
+		zassert_equal(s.stats.switches, 0u, "no switch mid-hold");
+		zassert_equal(s.last_member_ms, now, "a member still keeps the lease");
+	}
 }
 
 ZTEST(radiant_light_sync, test_members_table_is_bounded)
@@ -392,6 +466,25 @@ ZTEST(radiant_light_sync, test_inconsistent_or_gapped_domain_is_not_adopted)
 	hear(500u, 500u, 4u, false, 2400);
 	close_window(LEAD, 0u, false);
 	zassert_equal(s.domain, 500u);
+}
+
+/* A spoofer minting ever-better domains, one per frame, does not block a
+ * steady better domain heard behind it. */
+ZTEST(radiant_light_sync, test_a_jumping_best_does_not_block_a_steady_one)
+{
+	setup();
+	open_window(LEAD);
+	hear(0xBADu, 7u, 9u, false, 1234);
+	hear(500u, 500u, 2u, false, 2000);
+	close_window(LEAD, 0u, false);
+	zassert_equal(s.n_cand, 2u);
+	zassert_equal(s.cand[0].domain, 7u, "best first");
+	open_window(LEAD);
+	hear(0xBADu, 8u, 9u, false, -3000); /* a new domain each time */
+	hear(500u, 500u, 2u, false, 2000 + 20);
+	close_window(LEAD, 0u, false);
+	zassert_equal(s.domain, 500u, "the steady one, in two windows");
+	zassert_equal(s.stats.switches, 1u);
 }
 
 ZTEST(radiant_light_sync, test_younger_domain_is_not_adopted_and_ties_go_to_lower_id)

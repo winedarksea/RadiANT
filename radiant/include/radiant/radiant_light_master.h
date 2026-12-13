@@ -82,6 +82,8 @@ extern "C" {
  * pattern has been dark and at least this many messages (~2 s) passed. */
 #define RADIANT_LIGHT_HOLD_BUDGET     8192u
 #define RADIANT_LIGHT_HOLD_CYCLE_MSGS 16u
+/* A secondary further ahead of its marker than this (1 ms) holds. */
+#define RADIANT_LIGHT_MARKER_JITTER 33
 
 /* 2 min of broadcast messages at 4084 counts: 120 * 32768 / 4084. */
 #define RADIANT_LIGHT_CONTROLLER_TIMEOUT_MSGS 963u
@@ -223,8 +225,10 @@ struct radiant_light_master {
 	uint32_t hold_budget;
 	uint32_t held_cycle;      /* absorbed since the budget came back */
 	uint32_t held_max;        /* the most absorbed on one budget */
-	uint32_t refill_tick;     /* tick the budget last came back */
-	bool     dark_seen;       /* a tick in an off segment since then */
+	uint32_t refill_tick;     /* tick the budget was first spent */
+	int32_t  corr;            /* a group correction, applied at the tick */
+	bool     corr_set;
+	int32_t  drift;           /* group drift, added at the tick */
 	/* Group sync. */
 	bool     rider_sync_off;  /* page 0xFA said off (until switched off) */
 	bool     group_due;       /* a 0xF9 is owed in the 0x23 rotation */
@@ -302,7 +306,7 @@ void radiant_light_master_set_battery(struct radiant_light_master *m, uint8_t le
  * the timer that already fired for it, or by a tick now), THEN the frame
  * goes to radiant_light_master_rx_shared(), so a marker sets the count of
  * the message it came in. Every marker heard re-sets the phase, so one
- * heard marker corrects any miscount; a secondary found more than 20 ms
+ * heard marker corrects any miscount; a secondary found more than 1 ms
  * (and under 1 s) ahead holds lit segments until it is back in step,
  * rather than jumping back (radiant_light_master_group_correct()'s rule).
  * A light on its own (unconnected, or a main with no secondaries) starts
@@ -330,13 +334,20 @@ enum radiant_light_sync_role radiant_light_master_group_role(const struct radian
 /* What the 0xF9 carries (radiant_light_sync_advert()); domain 0: none. */
 void radiant_light_master_group_set(struct radiant_light_master *m, uint16_t domain,
 				    uint8_t age_byte);
-/* Move the phase by `counts` (negative: back). Applied at once within
- * RADIANT_LIGHT_SYNC_SMALL, or in a mode with no phase (steady, random,
- * off); a larger move back is held out of lit segments, at most
- * RADIANT_LIGHT_HOLD_BUDGET per cycle; a larger move forward (never asked
- * by radiant_light_sync) is applied at once. Replaces a hold in progress. */
+/* Move the phase by `counts` (negative: back), from the next tick: a hold
+ * started mid-message would count the part already shown. Replaces one not
+ * yet applied. A move back is held out of
+ * lit segments, at most RADIANT_LIGHT_HOLD_BUDGET per flash, so no dark
+ * segment ever grows; a move forward (only ever small from
+ * radiant_light_sync: it shortens a segment by up to 20 ms) and any move in
+ * a mode with no phase (steady, random, off) are applied at once. Replaces
+ * a hold in progress. */
 void radiant_light_master_group_correct(struct radiant_light_master *m, int32_t counts);
-/* A hold is still being absorbed. */
+/* Add `counts` of drift (radiant_light_sync_take_drift()) from the next tick:
+ * back onto a hold, forward off one first. */
+void radiant_light_master_group_drift(struct radiant_light_master *m, int32_t counts);
+/* A hold of more than RADIANT_LIGHT_SYNC_SMALL is still being absorbed: the
+ * light's position is not yet the one it chose. */
 bool radiant_light_master_group_busy(const struct radiant_light_master *m);
 /* The position in the 2 s cycle, in counts, `us` after the last tick. */
 uint16_t radiant_light_master_cycle_pos(const struct radiant_light_master *m, uint32_t us);

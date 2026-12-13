@@ -77,6 +77,9 @@ extern "C" {
 #define RADIANT_LIGHT_SYNC_TRIP_MS      1800000u /* 30 min */
 #define RADIANT_LIGHT_SYNC_MAX_SWITCHES 6u       /* in 10 min */
 #define RADIANT_LIGHT_SYNC_LEFT         4u       /* domains remembered */
+#define RADIANT_LIGHT_SYNC_CANDS        4u       /* candidates kept a window */
+/* Rate (own clock against its domain's), in counts per 1000 s: 200 ppm. */
+#define RADIANT_LIGHT_SYNC_RATE_MAX     6554
 
 /* Page 0xF9's fields. */
 struct radiant_light_group {
@@ -113,6 +116,12 @@ struct radiant_light_sync_heard {
 	int16_t  off;
 };
 
+/* A better domain heard in a window, and its median offset. */
+struct radiant_light_sync_cand {
+	uint16_t domain;
+	int16_t  off;
+};
+
 struct radiant_light_sync_stats {
 	uint32_t windows;
 	uint32_t heard;
@@ -130,6 +139,7 @@ struct radiant_light_sync {
 	bool     active;          /* role was not OFF at the last step */
 	bool     in_window;
 	bool     tripped;
+	bool     busy;            /* the master was holding at the last step */
 	bool     follow_known;    /* follower: heard its main's 0xF9 */
 	uint8_t  role;            /* enum radiant_light_sync_role, last step */
 	uint16_t domain;
@@ -143,9 +153,20 @@ struct radiant_light_sync {
 	uint32_t window_no;
 	struct radiant_light_sync_heard heard[RADIANT_LIGHT_SYNC_MEMBERS];
 	uint8_t  n_heard;
-	/* Switch hysteresis: the better domain heard in the last window. */
-	uint16_t cand_domain;
-	int32_t  cand_off;
+	/* Switch hysteresis: the best domains (better than its own) heard in
+	 * the last window, best first. One that jumps (a spoofer) or appears
+	 * once never blocks a steady one behind it. */
+	struct radiant_light_sync_cand cand[RADIANT_LIGHT_SYNC_CANDS];
+	/* Frequency: the drift each window sees, a quarter at a time, applied
+	 * between windows a count at a time. Two +-50 ppm crystals would
+	 * otherwise part by 2 ms per 20 s window. */
+	int32_t  rate;            /* counts per 1000 s, +-RADIANT_LIGHT_SYNC_RATE_MAX */
+	int32_t  rate_acc;        /* not yet issued, counts x 1e6 */
+	int32_t  drift;           /* issued, not yet taken */
+	uint32_t rate_ms;         /* last rate update */
+	bool     rate_ref;        /* rate_ms is valid */
+	uint32_t step_ms;         /* last step */
+	uint8_t  n_cand;
 	uint32_t cand_window;
 	/* Domains left, for flip-backs. */
 	uint16_t left[RADIANT_LIGHT_SYNC_LEFT];
@@ -178,7 +199,9 @@ void radiant_light_sync_init(struct radiant_light_sync *s, uint16_t self, uint32
 /* Call often (every message is plenty): runs the window schedule, the lease
  * and the breaker, and evaluates a window as it closes. `main_dev` is the
  * main light's device number (FOLLOW). `busy`: the light master is still
- * absorbing a large correction, so this window's offsets are not acted on.
+ * absorbing a large correction (radiant_light_master_group_busy()): its
+ * position is not yet the one it chose, so it neither acts on a window nor
+ * sends a 0xF9 (others would take it for a member out of step).
  * True while a scan window should be open. */
 bool radiant_light_sync_step(struct radiant_light_sync *s, uint32_t now_ms,
 			     enum radiant_light_sync_role role, uint16_t main_dev, bool busy);
@@ -193,7 +216,13 @@ void radiant_light_sync_heard(struct radiant_light_sync *s, uint16_t dev,
  * phase back, by holding), consumed by the read. False when none. */
 bool radiant_light_sync_take(struct radiant_light_sync *s, int32_t *counts);
 
-/* What this light's 0xF9 carries now (pos aside). False: send none. */
+/* The drift correction issued since the last read, in counts (a count or
+ * two at a time): added to the phase, never replacing a correction (pass it
+ * to radiant_light_master_group_drift()). False when none. */
+bool radiant_light_sync_take_drift(struct radiant_light_sync *s, int32_t *counts);
+
+/* What this light's 0xF9 carries now (pos aside). False: send none (off,
+ * tripped, busy, or a follower that has not heard its main yet). */
 bool radiant_light_sync_advert(const struct radiant_light_sync *s, uint16_t *domain,
 			       uint8_t *age_byte);
 

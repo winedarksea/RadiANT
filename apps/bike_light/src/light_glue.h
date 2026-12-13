@@ -123,7 +123,11 @@ static inline bool light_group_step(struct radiant_light_master *lm, struct radi
 	if (radiant_light_sync_take(s, &c)) {
 		radiant_light_master_group_correct(lm, c);
 	}
-	if (radiant_light_sync_advert(s, &domain, &age)) {
+	if (radiant_light_sync_take_drift(s, &c)) {
+		radiant_light_master_group_drift(lm, c);
+	}
+	/* A correction just taken may have started a hold: no 0xF9 until done. */
+	if (!radiant_light_master_group_busy(lm) && radiant_light_sync_advert(s, &domain, &age)) {
 		radiant_light_master_group_set(lm, domain, age);
 	} else {
 		radiant_light_master_group_set(lm, 0u, 0u);
