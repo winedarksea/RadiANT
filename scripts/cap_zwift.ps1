@@ -364,7 +364,7 @@ if ($size -gt 24) {
     # 24 bytes is a bare pcap file header - a capture that ran but saw nothing.
     Write-Host ("Wrote {0} ({1:N0} bytes)" -f $Out, $size) -ForegroundColor Green
     Write-Host "Decode with:"
-    Write-Host "  C:\ncs\toolchains\dcbdc366a1\opt\bin\python.exe tools\decode_pcap.py `"$Out`" --summary"
+    Write-Host "  C:\ncs\toolchains\5f5ef0cea0\opt\bin\python.exe tools\decode_pcap.py `"$Out`" --summary"
     Write-Host "File size alone does not establish valid ANT traffic. Check decoded message counts" -ForegroundColor DarkGray
     Write-Host "and diagnostics; use --raw for unframed bytes (ANT frames start a4)." -ForegroundColor DarkGray
 } elseif ($size -ge 0) {

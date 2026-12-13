@@ -14,9 +14,9 @@
 # two images" arrangement would hide which of them was last programmed - which
 # is the first thing you want to know when the network core is silent.
 #
-#   . .\scripts\env.ps1 -NcsVersion v3.4.0
-#   Push-Location C:\ncs\v3.4.0
-#   west -z C:\ncs\v3.4.0\zephyr build `
+#   . .\scripts\env.ps1 -NcsVersion v3.4.3
+#   Push-Location C:\ncs\v3.4.3
+#   west -z C:\ncs\v3.4.3\zephyr build `
 #        -s <repo>\apps\dongle\nrf5340_appcore `
 #        -d <repo>\build\nrf5340_appcore `
 #        -b nrf5340dk/nrf5340/cpuapp -p always

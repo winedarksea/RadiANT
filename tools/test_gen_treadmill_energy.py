@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Checks for tools/gen_treadmill_energy.py.
 
-    C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe -m unittest tools\\test_gen_treadmill_energy.py
+    C:\\ncs\\toolchains\\5f5ef0cea0\\opt\\bin\\python.exe -m unittest tools\\test_gen_treadmill_energy.py
 
 1. Each float model against the values and properties its paper states.
 2. The tables, interpolated the way treadmill_energy.c interpolates them,

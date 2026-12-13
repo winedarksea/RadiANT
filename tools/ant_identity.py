@@ -2,11 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Device-number provisioning: the three identity tiers, and a re-roll command.
 
-    C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe tools\\ant_identity.py show
-    C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe tools\\ant_identity.py provision --tier 0
-    C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe tools\\ant_identity.py reroll
+    C:\\ncs\\toolchains\\5f5ef0cea0\\opt\\bin\\python.exe tools\\ant_identity.py show
+    C:\\ncs\\toolchains\\5f5ef0cea0\\opt\\bin\\python.exe tools\\ant_identity.py provision --tier 0
+    C:\\ncs\\toolchains\\5f5ef0cea0\\opt\\bin\\python.exe tools\\ant_identity.py reroll
 
-    C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe tools\\ant_identity.py check 54100
+    C:\\ncs\\toolchains\\5f5ef0cea0\\opt\\bin\\python.exe tools\\ant_identity.py check 54100
 
 Exit status: 0 on success; 1 if `show` or `reroll` is run with no identity
 file yet provisioned; 2 if `check` finds a number that nRF receivers find

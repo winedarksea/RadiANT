@@ -6,8 +6,8 @@ READMEs under `archive/`. Each item says where it came from, so the original
 finding can be found with `git log -S` on an older TODO.md.
 
 Bench rules: one agent on the bench at a time; Python is
-`C:\ncs\toolchains\dcbdc366a1\opt\bin\python.exe`; run
-`. .\scripts\env.ps1 -NcsVersion v3.4.0` before git or west; flash DKs only
+`C:\ncs\toolchains\5f5ef0cea0\opt\bin\python.exe`; run
+`. .\scripts\env.ps1 -NcsVersion v3.4.3` before git or west; flash DKs only
 with `scripts/flash_sim_jlink.ps1` (never a hand-written J-Link
 CommanderScript); never kill ant_sim; Feather flashes are rationed, reflash the
 nRF52840 Dongle over DFU.

@@ -31,7 +31,7 @@ The tests refuse to run (setUpModule fails) when a source file is newer than
 the DLLs in out/, or a DLL lacks the shim's version resource: a stale out/
 once let these tests pass on a build without the key masking. Set
 RADIANT_SHIM_OUT=<dir> to test DLLs elsewhere (that dir and its test/).
-Run:  C:/ncs/toolchains/dcbdc366a1/opt/bin/python.exe tools/zwift_shim/test_shim_log.py
+Run:  C:/ncs/toolchains/5f5ef0cea0/opt/bin/python.exe tools/zwift_shim/test_shim_log.py
 """
 import ctypes
 import ctypes.wintypes

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Generate the treadmill energy-estimate tables and their ztest vectors.
 
-    C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe tools\\gen_treadmill_energy.py
-    C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe tools\\gen_treadmill_energy.py --check
+    C:\\ncs\\toolchains\\5f5ef0cea0\\opt\\bin\\python.exe tools\\gen_treadmill_energy.py
+    C:\\ncs\\toolchains\\5f5ef0cea0\\opt\\bin\\python.exe tools\\gen_treadmill_energy.py --check
 
 Outputs (both committed):
 

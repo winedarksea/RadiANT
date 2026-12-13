@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Render protocol/ant_wire.yaml into the three committed outputs.
 
-    C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe scripts\\gen_ant_wire.py
-    C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe scripts\\gen_ant_wire.py --check
+    C:\\ncs\\toolchains\\5f5ef0cea0\\opt\\bin\\python.exe scripts\\gen_ant_wire.py
+    C:\\ncs\\toolchains\\5f5ef0cea0\\opt\\bin\\python.exe scripts\\gen_ant_wire.py --check
 
 Outputs:
 

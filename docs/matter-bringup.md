@@ -30,11 +30,11 @@ to all the existing coexistence arms, whose section 7.4 baselines have to stay
 comparable. `matter_sysbuild.conf` is named on the command line instead.
 
 ```powershell
-. .\scripts\env.ps1 -NcsVersion v3.4.0
+. .\scripts\env.ps1 -NcsVersion v3.4.3
 $ErrorActionPreference = 'Continue'   # AFTER env.ps1, never before
-Push-Location C:\ncs\v3.4.0
+Push-Location C:\ncs\v3.4.3
 
-west -z C:\ncs\v3.4.0\zephyr build -s <repo>\apps\dongle_thread `
+west -z C:\ncs\v3.4.3\zephyr build -s <repo>\apps\dongle_thread `
      -d <repo>\build\m_ram -b nrf54l15dk/nrf54l15/cpuapp -p always -- `
      "-DANT_RADIO=core" "-DRADIANT_BACKEND=nrf" `
      "-DEXTRA_CONF_FILE=thread.conf;matter.conf" `

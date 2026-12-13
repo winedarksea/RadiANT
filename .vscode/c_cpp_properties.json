@@ -6,17 +6,17 @@
                 "${workspaceFolder}/src/**",
                 "${env:SDK_ANT_DIR}/include",
                 "${env:SDK_ANT_DIR}/init",
-                "C:/ncs/v3.4.0/zephyr/include",
-                "C:/ncs/v3.4.0/zephyr/subsys/usb/device",
-                "C:/ncs/v3.4.0/zephyr/soc/nordic/nrf52/**",
-                "C:/ncs/v3.4.0/modules/hal/nordic/nrfx/**",
+                "C:/ncs/v3.4.3/zephyr/include",
+                "C:/ncs/v3.4.3/zephyr/subsys/usb/device",
+                "C:/ncs/v3.4.3/zephyr/soc/nordic/nrf52/**",
+                "C:/ncs/v3.4.3/modules/hal/nordic/nrfx/**",
                 "${workspaceFolder}/build/stage1/zephyr/include/generated"
             ],
             "defines": [],
             "forcedInclude": [
                 "${workspaceFolder}/build/stage1/zephyr/include/generated/zephyr/autoconf.h"
             ],
-            "compilerPath": "C:/ncs/toolchains/dcbdc366a1/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc.exe",
+            "compilerPath": "C:/ncs/toolchains/5f5ef0cea0/opt/zephyr-sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc.exe",
             "cStandard": "c11",
             "cppStandard": "c++17",
             "intelliSenseMode": "windows-gcc-arm"

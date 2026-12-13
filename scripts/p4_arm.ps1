@@ -70,7 +70,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-$py   = 'C:\ncs\toolchains\dcbdc366a1\opt\bin\python.exe'
+$py   = 'C:\ncs\toolchains\5f5ef0cea0\opt\bin\python.exe'
 
 $outDir = Join-Path $repo 'build\p4logs'
 New-Item -ItemType Directory -Force $outDir | Out-Null

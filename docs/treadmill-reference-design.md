@@ -794,7 +794,7 @@ CI runs them with twister on `native_sim` (`.github/workflows/ci.yml`). On
 Windows, which has no `native_sim`, run them on a DK:
 
 ```
-.\scripts\run_ztest_hw.ps1 -App apps\treadmill\tests\pages -NcsVersion v3.4.0
+.\scripts\run_ztest_hw.ps1 -App apps\treadmill\tests\pages -NcsVersion v3.4.3
 ```
 
 **Pass:** every suite reports `SUITE PASS` with `fail = 0`, and

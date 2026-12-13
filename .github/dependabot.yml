@@ -14,3 +14,16 @@ updates:
       actions:
         patterns:
           - "*"
+
+  # The hash-locked Python requirement files release.yml installs
+  # (.github/*requirements*.txt). A PR here still needs each file's header
+  # recipe re-run by hand: the wheel must be checked against PyPI's digest and
+  # the locked install tested on Python 3.12 / ubuntu-24.04 before merging.
+  - package-ecosystem: pip
+    directory: /.github
+    schedule:
+      interval: monthly
+    groups:
+      python:
+        patterns:
+          - "*"

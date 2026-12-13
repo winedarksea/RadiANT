@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The host-side mirror of radiant/src/radiant_sec_aes.c.
 
-    C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe -m unittest tools.test_radiant_crypto
+    C:\\ncs\\toolchains\\5f5ef0cea0\\opt\\bin\\python.exe -m unittest tools.test_radiant_crypto
 
 AES-128, AES-CMAC (RFC 4493), AES-CTR (SP 800-38A) and the SP 800-108
 counter-mode KDF, in pure Python with no dependency of any kind - the

@@ -6,7 +6,7 @@
 #
 # Kernel-free, so native_sim. On Windows there is no native_sim:
 #
-#   .\scripts\run_ztest_hw.ps1 -App apps\treadmill\tests\energy -NcsVersion v3.4.0
+#   .\scripts\run_ztest_hw.ps1 -App apps\treadmill\tests\energy -NcsVersion v3.4.3
 tests:
   treadmill.energy:
     tags:

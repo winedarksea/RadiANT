@@ -165,7 +165,7 @@ param(
     [string]$SymbolAddress,
     [int]$SymbolSize = 0,
     [string]$ExtraSymbol,
-    [string]$NmExe = 'C:\ncs\toolchains\dcbdc366a1\opt\zephyr-sdk\gnu\arm-zephyr-eabi\bin\arm-zephyr-eabi-nm.exe',
+    [string]$NmExe = 'C:\ncs\toolchains\5f5ef0cea0\opt\zephyr-sdk\gnu\arm-zephyr-eabi\bin\arm-zephyr-eabi-nm.exe',
     [switch]$Decode,
     [string]$Json,
     [switch]$NonSecure,
@@ -223,7 +223,7 @@ $DiagMinSpanMs = 2500   # minimum planned sleep between the before and after dum
 # ---------------------------------------------------------------------------
 # Register map. Addresses are [int64] (L suffix): PowerShell 5.1 reads a hex
 # literal at or above 0x80000000 as a NEGATIVE int32.
-# MDK headers: C:\ncs\v3.4.0\modules\hal\nordic\nrfx\bsp\stable\mdk\
+# MDK headers: C:\ncs\v3.4.3\modules\hal\nordic\nrfx\bsp\stable\mdk\
 # ---------------------------------------------------------------------------
 
 # Cortex-M Debug Halting Control and Status Register (ARMv7-M / ARMv8-M).

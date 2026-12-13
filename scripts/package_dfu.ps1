@@ -130,7 +130,7 @@ $env:NRFUTIL_HOME = $null
 
 try {
     # The nrfutil core, pinned the same way: release.yml bootstraps core
-    # $NrfutilCoreVersion from a hashed tarball, and the NCS v3.4.0 toolchain
+    # $NrfutilCoreVersion from a hashed tarball, and the NCS v3.4.3 toolchain
     # bundle ships the same build. A different core (a self-upgraded one, or
     # another bundle's) is refused so local and CI packages come from the same
     # tool. First line: "nrfutil 8.2.0 (c910332 2026-04-21)".
@@ -139,7 +139,7 @@ try {
     $coreFirst = [string]@($coreProbe)[0]
     if ($LASTEXITCODE -ne 0 -or -not $coreFirst.StartsWith("nrfutil $NrfutilCoreVersion ")) {
         throw ("$NrfutilPath reports '$coreFirst', but this script packages with nrfutil core " +
-               "$NrfutilCoreVersion (the version release.yml pins). Use the NCS v3.4.0 toolchain " +
+               "$NrfutilCoreVersion (the version release.yml pins). Use the NCS v3.4.3 toolchain " +
                "bundle's nrfutil (pass -NrfutilPath), or: nrfutil self-upgrade --to-version $NrfutilCoreVersion")
     }
 

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Machine-check the RadiANT profile registry and the docs that mirror it.
 
-    C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe scripts\\check_profile_registry.py
+    C:\\ncs\\toolchains\\5f5ef0cea0\\opt\\bin\\python.exe scripts\\check_profile_registry.py
 
 A device type registry is a coordination point, and a coordination point that
 nobody validates decays into a list of near-misses: two rows claiming 0x60, a

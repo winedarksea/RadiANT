@@ -549,7 +549,7 @@ elseif(CONFIG_RADIANT_BACKEND_CC26XX)
       "so it is never present unless it has been fetched deliberately:\n"
       "  .\\scripts\\fetch_hal_ti.ps1\n"
       "and then passed on the command line:\n"
-      "  -DEXTRA_ZEPHYR_MODULES=C:/ncs/v3.4.0/modules/hal/ti")
+      "  -DEXTRA_ZEPHYR_MODULES=C:/ncs/v3.4.3/modules/hal/ti")
   endif()
 
   # (1) and (2): hal_ti compiles RFCC26X2_multiMode.c - the RF driver -
