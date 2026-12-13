@@ -3,7 +3,7 @@
 """Flash, read back, recover and reset the nRF54LM20A on a Seeed XIAO
 nRF54LM20A through the board's own SAMD11 CMSIS-DAP probe.
 
-Why this exists: the NCS v3.4.0 toolchain bundle ships no OpenOCD, and
+Why this exists: the NCS v3.4.3 toolchain bundle ships no OpenOCD, and
 pyOCD 0.42 has no nRF54LM20A target (its `nrf54l` target is the L15, with a
 1524 KB map). The nRF54L RRAM needs no flash algorithm, though: with
 RRAMC.CONFIG.WEN set it takes plain AHB-AP writes, which is all upstream

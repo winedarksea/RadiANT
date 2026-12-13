@@ -582,8 +582,8 @@ jobs:
       # 2. The core. The launcher is only a bootstrapper: on first use it
       #    downloads whatever core Nordic's bootstrap.json names (9.0.0, a new
       #    major, when this was pinned). NRFUTIL_BOOTSTRAP_TARBALL_PATH makes it
-      #    install a local tarball instead - 8.2.0, the core the NCS v3.4.0
-      #    toolchain bundle ships (same build, c910332) - into a fresh
+      #    install a local tarball instead - 8.2.0, the core the NCS v3.4.3
+      #    toolchain bundle 5f5ef0cea0 ships (same build, c910332, as v3.4.0's) - into a fresh
       #    NRFUTIL_HOME under RUNNER_TEMP, and the step fails if any other
       #    core answers. If a future launcher stops honouring that variable,
       #    the documented fallback is
@@ -1683,7 +1683,8 @@ jobs:
           # this row inside CHIP's own tree with "Can't include this header
           # from here" at zzz_generated/app-common/clusters/ZoneManagement/
           # Structs.h - nothing of ours. This is the gn the NCS toolchain
-          # bundle dcbdc366a1 ships (`gn --version` = 2223 (6e8e0d6d4a15)),
+          # bundle 5f5ef0cea0 (NCS v3.4.3) ships (`gn --version` = 2223
+          # (6e8e0d6d4a15), unchanged from v3.4.0's dcbdc366a1),
           # i.e. the one every local Matter build here has passed with. Move
           # it when west.yml moves the toolchain, and check the version
           # printed below against the bundle's.

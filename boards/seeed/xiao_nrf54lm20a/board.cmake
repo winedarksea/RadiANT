@@ -3,7 +3,7 @@
 #
 # Backported from upstream Zephyr; see README.md. This repository flashes the
 # board with scripts/flash_xiao.ps1 (pyOCD over the on-board SAMD11
-# CMSIS-DAP), because the NCS v3.4.0 toolchain bundle ships no OpenOCD. The
+# CMSIS-DAP), because the NCS v3.4.3 toolchain bundle ships no OpenOCD. The
 # OpenOCD runner is kept for anyone who has an OpenOCD that knows the part.
 
 if(CONFIG_SOC_NRF54LM20A_CPUAPP)

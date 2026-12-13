@@ -13,6 +13,11 @@ reads.
 
 ### Changed
 
+- Built against nRF Connect SDK v3.4.3 (Zephyr 4.4.2), up from v3.4.0. v3.4
+  is the last NCS line with nRF52 support. Release-lane Python locks
+  refreshed (cryptography 51.0.1, semver 3.2.1) and the CI actions moved to
+  their current majors (Node 24).
+
 - Bridge factory reset: hold `sw0` for 20 s, not 30 s. The 3 s evict and
   the pairing press are unchanged.
 

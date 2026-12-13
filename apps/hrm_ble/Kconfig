@@ -41,7 +41,7 @@ rsource "../common/Kconfig.ant_api"
 # one for RADIANT_GATE_MPSL_D2's second session (default y on every MPSL gate
 # build). Both are opened at radio init and held for the whole uptime.
 #
-# NOT the flash-sync driver's session. NCS v3.4.0 sizes MPSL's pool as
+# NOT the flash-sync driver's session. NCS v3.4.x (v3.4.0, v3.4.3) sizes MPSL's pool as
 # MPSL_TIMESLOT_SESSION_COUNT + SOC_FLASH_NRF_RADIO_SYNC_MPSL_TIMESLOT_SESSION_COUNT
 # (nrf/subsys/mpsl/init/mpsl_init.c), and that second symbol is already 1
 # whenever SOC_FLASH_NRF_RADIO_SYNC_MPSL is (the default with MPSL). But the
