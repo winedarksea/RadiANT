@@ -13,6 +13,14 @@ reads.
 
 ### Changed
 
+- Bridge factory reset: hold `sw0` for 20 s, not 30 s. The 3 s evict and
+  the pairing press are unchanged.
+
+- Bridge self channels: `CONFIG_ANT_DONGLE_SELF_CHANNELS` allows up to 6
+  (was 0–8, but more than 3 never built). Above 3 the sample bus ring
+  (`CONFIG_RADIANT_BRIDGE_RING_CAP`, new, default 32) grows to fit; the
+  shipped images keep 2.
+
 - Bike light commands (MQTT `light/set`) carry the binding's uuid: one
   queued before the index is rebound to another device is answered
   `no_light` instead of reaching the new device.
