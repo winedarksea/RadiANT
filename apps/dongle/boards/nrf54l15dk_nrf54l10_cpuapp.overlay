@@ -1,0 +1,5 @@
+/*
+ * nrf54l10 on the nRF54L15 DK (the DK emulates it: same die family, smaller
+ * memory). Same radio, UART and timer as the L15, so the same board file.
+ */
+#include "nrf54l15dk_nrf54l15_cpuapp.overlay"
