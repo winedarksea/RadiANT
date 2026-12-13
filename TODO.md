@@ -34,18 +34,12 @@ Checks and decisions left over from work that has otherwise landed.
   Linux run of the factory-data and signing tools, and their lock
   (`.github/matter-release-requirements.txt`) is untested on a runner.
 
-- [ ] **XIAO Matter OTA on the bench** (2026-12-12, XIAO plan bench item 5;
-  [record](archive/benchmarks/2026-12-12-xiao-matter/README.md#5-ota-not-run)).
-  Owner step first: Bluefin has no Matter OTA provider. A from-source build
-  of `chip-ota-provider-app` (`~/chip-ota`, podman Ubuntu 24.04, the NCS
-  connectedhomeip tree) stops at ZAP generation for want of `zap-cli`
-  (pinned v2025.10.23-nightly). Put `zap-cli` or a provider binary on
-  Bluefin. Then:
-  - serve `build/ota_v2/radiant_matter_xiao_nrf54lm20a.ota` (1.3.1) to the
-    1.3.0 board with `~/radiant-ble-hci/ota.sh provider|announce 0x5E`;
-  - check the download to external flash, the swap, SoftwareVersion 1.3.1
-    and the bindings kept;
-  - cut power mid-download and mid-swap, and check that it recovers.
+- [x] **XIAO Matter OTA on the bench** (2026-12-13, XIAO plan bench item 5;
+  [record](archive/benchmarks/2026-12-12-xiao-matter/README.md#5-ota-130--131-pass-interrupted-ota-skipped-owner-12-13)).
+  1.3.0 → 1.3.1 in about 7 min over Thread, endpoints 10–16 kept. The
+  provider is built from source on Bluefin (`~/chip-ota`). Not done, by owner
+  decision: power cut mid-download and mid-swap, and an on-board check of
+  the 20 s factory-reset hold.
 
 - [ ] **XIAO: a Matter image with no log backend does not come up**
   (2026-12-12; [record](archive/benchmarks/2026-12-12-xiao-matter/README.md#6-coexistence-coex)).

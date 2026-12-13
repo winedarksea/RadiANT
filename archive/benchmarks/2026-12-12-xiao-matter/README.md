@@ -13,7 +13,7 @@ published.
 | 2 | Commission over BLE + Thread, bind HR + power, read | **PASS** |
 | 3 | Reboot and power-cycle persistence | **PASS** |
 | 4 | Factory reset by long press, recommission | **PASS** on the second try (see below) |
-| 5 | OTA, then interrupted OTA | **NOT RUN**: no OTA provider on Bluefin (see below) |
+| 5 | OTA, then interrupted OTA | **PASS** for 1.3.0 → 1.3.1 (7 min, endpoints kept); interrupted leg skipped by owner |
 | 6 | Coexistence short run | **PASS**: every leg Equal to the reference |
 | 7 | Overnight soak | **PASS**: 16 h, no restart, endpoints 10–16 Reachable after (`soak/summary.md`) |
 
@@ -78,24 +78,33 @@ The owner saw the blue pulse again, and the board was recommissioned as node
 **0x5E** in 21.8 s. **Not a defect.** It is a usability point: the LED gives no
 countdown, so the hold looks finished long before 30 s.
 
-## 5. OTA: not run
+## 5. OTA: 1.3.0 → 1.3.1 PASS; interrupted OTA skipped (owner, 12-13)
 
-- **Images:** v1.3.0 is the image on the board. The candidate is
-  `build/ota_v2/radiant_matter_xiao_nrf54lm20a.ota`, built with the app VERSION
-  set to 1.3.1 for the build only. Its header and MCUboot version read
-  `1.3.1+0`, SHA-256 `9e59b37e...c54b07`.
-- **Controller side:** `~/radiant-ble-hci/xiao_ota.py` and `ota.sh` on Bluefin
-  are ready: commission the provider over IP, write its ACL, AnnounceOTAProvider,
-  poll UpdateState and SoftwareVersion.
-- **Blocker:** there is no `chip-ota-provider-app` on Bluefin.
-  - Downloading Home Assistant's prebuilt one was refused by the session's
-    permission check.
-  - Building it from the NCS copy of connectedhomeip (`~/chip-ota`, a podman
-    Ubuntu 24.04 container) got through gn but stopped at ZAP generation: it
-    needs `zap-cli` (pinned v2025.10.23-nightly), and fetching it was refused
-    the same way.
-- **Owner step:** put `zap-cli` (or a provider binary) on Bluefin, then run
-  item 5 with the files above.
+- **Image:** `build/ota_v3/radiant_matter_xiao_nrf54lm20a.ota`, built from
+  e38f22b4 (20 s factory-reset hold) with the app VERSION set to 1.3.1 for
+  the build only. Header and MCUboot version `1.3.1+0`, SHA-256
+  `597e3036...8d979959`. Signed with the dev key: bench only. (`build/ota_v2`,
+  built before the 20 s change, is superseded.)
+- **Provider:** `chip-ota-provider-app` built from the NCS copy of
+  connectedhomeip in the `chip-ota` podman container on Bluefin, with zap-cli
+  v2025.10.23-nightly (owner-approved download, 12-12). Run with
+  `-f xiao_v1.3.1.ota --passcode 20202022 --discriminator 3841`.
+- **Run, 2026-12-13** (`xiao_ota.py`, node 0x5E, provider node 0x7001):
+
+| Time | SoftwareVersion | UpdateState |
+|---|---|---|
+| 08:07:10 | — | provider commissioned in 0.4 s, ACL write Success |
+| 08:07:18 | 1.3.0+0 | Idle → AnnounceOTAProvider sent → Querying |
+| 08:07:28 | 1.3.0+0 | Downloading (BDX, 1 KB blocks) |
+| 08:14:22 | — | read timeout: rebooting into the new image |
+| 08:14:33 | 1.3.1+0 (16974080) | Idle |
+
+- About 7 minutes for 910 KB over Thread. The provider logged ApplyUpdateRequest
+  and then NotifyUpdateApplied for version 16974080.
+- After the update `br1209.sh read 0x5E` gave PartsList `[1, 2, 10..16]`, all
+  Reachable: fabric, bindings and endpoint IDs survived.
+- The interrupted-OTA leg and an on-board check of the 20 s hold were skipped
+  by owner decision.
 
 ## 6. Coexistence (`coex/`)
 
