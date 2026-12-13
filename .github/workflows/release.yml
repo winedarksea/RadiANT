@@ -495,12 +495,12 @@ jobs:
       # (when PM is on) PM's `app` to all equal the expected offset.
       #
       # partitions.yml is only checked when CONFIG_PARTITION_MANAGER_ENABLED=y.
-      # On NCS v3.4.0 these builds do not enable Partition Manager at all, so the
-      # devicetree code partition decides the link address and partitions.yml
-      # is never written; reading it unconditionally failed every offset row
-      # with FileNotFoundError. The v3.2.4 builds did enable it. If PM comes
-      # back, its check comes back with it, and the hex check catches a
-      # mislinked image either way.
+      # On NCS v3.4.x (re-checked at v3.4.3) these builds do not enable Partition
+      # Manager at all, so the devicetree code partition decides the link
+      # address and partitions.yml is never written; reading it
+      # unconditionally failed every offset row with FileNotFoundError. The
+      # v3.2.4 builds did enable it. If PM comes back, its check comes back
+      # with it, and the hex check catches a mislinked image either way.
       - name: Verify link address
         if: env.OFFSET != ''
         env:
