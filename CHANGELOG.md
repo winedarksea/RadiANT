@@ -86,8 +86,10 @@ reads.
   bike light's broadcast channel. It handles Connect, Light Settings,
   Disconnect and page 70, the main and secondary roles on the `0x24` shared
   channel, and the controller timeout. RadiANT conventions: two Beacon modes
-  (63, 62: a 100 ms pulse each second), nominal flash timings, and a phase
-  marker page `0xF8`, so RadiANT lights in one network flash together.
+  (63, 62: a 100 ms pulse each second), nominal flash timings, and a network
+  clock page `0xF8`: every RadiANT light in a network takes its phase from
+  the main's message count, so lights in one mode flash together and lights
+  in different modes flash on shared edges, from different makers too.
 
 - Shared channels (channel types `0x20`/`0x30`, MP Rev 5.1 sec 5.6) now act
   as the spec says instead of running as plain channels. A shared slave

@@ -2340,7 +2340,7 @@ light is the main light, and `mode:N@I` goes through it to light index I.
 | Beacon, mode 63 | 1 s period, 100 ms pulse, off between: page 5 `defined`, 10 ms x 10, segments `0,0,0,0,0,0,0,0,0,H`, the pulse last (7.8.6.1). | Attention without annoyance. 1 Hz is inside the aircraft anti-collision range (40-100 flashes/min) and far below the 3-30 Hz photosensitive band. A pulse is seen at about peak x duration below ~100 ms (Bloch, Blondel-Rey), so 100 ms looks about 33 % as bright as steady, against about 5 % for 10 ms. |
 | Beacon + steady, mode 62 | As 63, low between pulses. | For night, group rides, and places where a light must stay lit. |
 | Beacon level | High for tail and side lights, medium for a headlight, so oncoming traffic is not dazzled. Configurable. | |
-| Phase marker | Page `0xF8` on the shared channel, address 0, about once a second (every 8th shared message). It carries the mode and the messages since the pattern started. A secondary running that mode sets its pattern clock from it. | The spec shares a clock but no phase origin. With the marker, every RadiANT light of a network starts its pattern at the same instant: one strong flash instead of scattered blinks. Recognised by page, signature `0x52` and version 1. Other lights ignore an unknown page. |
+| Network clock | Page `0xF8` on the shared channel, address 0, about once a second (every 8th shared message; a forwarded command delays it by a message, never drops it). Bytes 5-6 carry the **network count**: the main's message count, modulo 65 536, of the message that carries the marker. Every RadiANT secondary takes its pattern phase from it, whatever mode either light runs. Byte 4 bits 0-5 carry the main's mode, for sniffers only; bit 7 is "group sync off" and byte 7 a sub-message offset in 1/256 of a message (both for group sync across riders; a main sends 0 today, and a secondary already applies byte 7). | The spec shares a clock but no phase origin. Lights in the same mode flash at the same instant, one strong flash instead of scattered blinks, even when a controller sets their modes one light at a time (an Edge does). Lights in different modes still flash on shared edges: every standard and Beacon period divides 2 s. Recognised by page, signature `0x52` and version 1. Other lights ignore an unknown page. |
 
 Modes 62 and 63 are plain custom modes to any controller, and page 5
 describes them exactly, so an Edge can list and select them. The maker's own
@@ -2349,15 +2349,35 @@ photometry literature. No study measured annoyance directly, which is an open
 point. Lights that do not run RadiANT (the Varias) blink in step only by
 chance.
 
+Limits of the network clock:
+- **Foreign main.** When the main is not a RadiANT light (a Varia, or
+  whichever light an Edge made main), nobody sends `0xF8`, and RadiANT
+  secondaries keep the phase they started with: in step only by chance. The
+  dongle keeps the spec's rule (5.2.3.1: the strongest light becomes the
+  main) rather than prefer a RadiANT light.
+- **Custom periods.** The count wraps every 65 536 messages, 8168 s, a whole
+  number of every period that divides 2 s, so standard and Beacon patterns run
+  on across the wrap. A maker's custom mode whose period does not divide
+  8168 s slips once at the wrap, every ~2.3 h, on every light alike.
+
 **Pattern clock.** `radiant_light_master_tick()` is called once per message
 of the reference channel: a main light after each `0x24` transmission (`0x23`
 when it has no secondaries), a secondary on its own timer at the channel
-period. On its `EVENT_TX` a main ticks for the message that went out
-before it builds the next (which goes out a period later), so a marker
-carries the count it goes out at; built first, every secondary ran a period
-(~125 ms) behind. A secondary passes a received `0x24` frame to
-`radiant_light_master_rx_shared()` before that message's tick. `radiant_light_master_level(us)` gives the output level `us` after
-the last tick. The app has no on-air transmit timestamp (`EVENT_TX` carries
+period, re-locked to each frame it hears. The pattern position is the network
+count, `(uint16_t)(tick - phase_origin)` messages, plus the marker's
+sub-message offset. On its `EVENT_TX` a main ticks for the message that went
+out, then builds the next (which goes out a period later); a marker carries
+the count of the message it goes out in, one more than the main's count when
+it builds it. A secondary first counts the message a frame came in (the timer
+may already have fired for it: `light_clock_event()` never counts one message
+twice), then passes the frame to `radiant_light_master_rx_shared()`, which
+sets the phase from any marker. The timer and the frame arrive at nearly the
+same moment in either order, and both orders give the same lock. The latest
+marker always wins, so one heard marker corrects any miscount, whatever the
+loss. A light on its own restarts its pattern at a mode change; a light in a
+network keeps the network's phase, and a timed mode (the 4 s turn signals)
+runs from its own mode change. `radiant_light_master_level(us)` gives the
+output level `us` after the last tick. The app has no on-air transmit timestamp (`EVENT_TX` carries
 none), so the clock is the message count. This is the jitter of the event
 thread, not of the radio. Steady modes give their level, and random modes
 give high and leave the pattern to the app.

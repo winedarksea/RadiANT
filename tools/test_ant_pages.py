@@ -4013,37 +4013,6 @@ class TestLightMaster(unittest.TestCase):
         self.assertEqual(m.level(3000)[0], 0)
         self.assertEqual(m.level(903000)[0], 3)
 
-    def test_phase_marker_aligns_a_secondary(self):
-        main, sec = self.tail(), self.tail()
-        main.rx(self.CONNECT_MAIN)
-        sec.rx(self.CONNECT_SEC)
-        beacon = self.settings(self.OFF_ALL, 63)
-        main.rx(beacon)
-        for _ in range(3):
-            main.tick()
-        sec.rx(beacon)
-        self.assertNotEqual(main.tick_n - main.pattern_start,
-                            sec.tick_n - sec.pattern_start)
-        marker = None
-        for _ in range(16):
-            body, _ = main.next_shared()
-            if ap.decode_lgt_phase(body) is not None:
-                marker = body
-                self.assertEqual(ap.decode_lgt_phase(body)[0], 63)
-                self.assertTrue(sec.rx_shared(body))
-            main.tick()
-            sec.tick()
-            if marker:
-                break
-        self.assertIsNotNone(marker)
-        self.assertEqual(main.tick_n - main.pattern_start,
-                         sec.tick_n - sec.pattern_start)
-        for us in range(0, 1000000, 50000):
-            self.assertEqual(main.level(us), sec.level(us))
-        self.assertIsNone(ap.decode_lgt_phase(marker[:2] + b"\x00" + marker[3:]))
-        with self.assertRaises(ValueError):
-            ap.encode_lgt_phase(64, 0)
-
     def test_init_validation_and_battery(self):
         for kw in (dict(battery=0), dict(battery=8), dict(beacon_level=4),
                    dict(device_number=0)):
@@ -4110,6 +4079,223 @@ class TestLightMaster(unittest.TestCase):
         m.next_shared()
         for _ in range(12):
             self.assertIsNotNone(ap.decode_lgt_phase(m.next_shared()[0]))
+
+    # -- the network clock (radiant/tests/src/test_light_master.c) --
+    @staticmethod
+    def net_count(m):
+        return (m.tick_n - m.phase_origin) & 0xFFFF
+
+    @staticmethod
+    def net_msg(main, secs, body):
+        """One shared message in the header's order: each secondary counts
+        it, then takes the frame if addressed to it or to all; the main
+        ticks on its EVENT_TX and builds the next."""
+        for s in secs:
+            s.tick()
+            if body[0] in (0, s.index):
+                s.rx_shared(body)
+        main.tick()
+        return main.next_shared()[0]
+
+    def join(self, m, index):
+        self.assertTrue(m.rx(bytes([0x21, index]) + self.CONNECT_SEC[2:]))
+        self.assertEqual(m.action()[0], ap.LGT_ACT_OPEN_SHARED_SLAVE)
+
+    def set_mode(self, m, index, mode):
+        self.assertTrue(m.rx(self.settings(self.OFF_ALL, mode, beam=0, index=index)))
+
+    def test_phase_marker_aligns_a_secondary(self):
+        main, sec = self.tail(), self.tail()
+        self.connect_main(main, 1)
+        main.action()
+        self.join(sec, 2)
+        self.set_mode(main, 1, 63)
+        for _ in range(3):
+            main.tick()
+        for _ in range(8):
+            sec.tick()
+        self.set_mode(sec, 0, 63)
+        self.assertNotEqual(self.net_count(main), self.net_count(sec))
+        body, marker = main.next_shared()[0], None
+        for _ in range(16):
+            ph = ap.decode_lgt_phase(body)
+            if ph is not None:
+                marker = body
+                self.assertEqual((ph["mode"], ph["sync_off"], ph["sub"]), (63, False, 0))
+            body = self.net_msg(main, [sec], body)
+            if marker:
+                break
+        self.assertIsNotNone(marker)
+        self.assertEqual(self.net_count(main), self.net_count(sec))
+        for us in range(0, 1000000, 50000):
+            self.assertEqual(main.level(us), sec.level(us))
+        self.assertIsNone(ap.decode_lgt_phase(marker[:2] + b"\x00" + marker[3:]))
+        with self.assertRaises(ValueError):
+            ap.encode_lgt_phase(64, 0)
+
+    def test_phase_marker_layout(self):
+        body = ap.encode_lgt_phase(63, 0x1234, True, 0x80)
+        self.assertEqual(body, bytes([0x00, 0xF8, 0x52, 0x01, 0xBF, 0x34, 0x12, 0x80]))
+        self.assertEqual(ap.decode_lgt_phase(body[:4] + b"\x7F" + body[5:]),
+                         {"mode": 63, "sync_off": False, "net_count": 0x1234, "sub": 0x80})
+        self.assertIsNone(ap.decode_lgt_phase(body[:3] + b"\x02" + body[4:]))
+        d = ap.decode(body, ap.LGT_SHARED_DEVICE_TYPE)
+        self.assertEqual((d["page"], d["net_count"], d["sync_off"]), (0xF8, 0x1234, True))
+
+    def test_marker_carries_its_own_message_count(self):
+        m = self.tail()
+        self.connect_main(m, 1)
+        m.action()
+        for _ in range(5):
+            m.tick()
+        body, found = m.next_shared()[0], 0
+        for _ in range(40):
+            ph = ap.decode_lgt_phase(body)
+            if ph is not None:
+                self.assertEqual(ph["net_count"], (self.net_count(m) + 1) & 0xFFFF)
+            body = self.net_msg(m, [], body)
+            if ph is not None:
+                self.assertEqual(self.net_count(m), ph["net_count"])
+                found += 1
+        self.assertGreaterEqual(found, 4)
+
+    def head(self, **kw):
+        return ap.LightMaster(0, self.STD, battery=2, manufacturer_id=1,
+                              device_number=4001, **kw)
+
+    def dim(self, **kw):
+        odd = dict(pattern=ap.LGT_PATTERN_DEFINED, segment_10ms=30, seg=(0, 3))
+        return ap.LightMaster(2, self.STD, battery=2, beacon_level=1, custom=[odd],
+                              manufacturer_id=70, device_number=4002, **kw)
+
+    def test_steady_main_keeps_flashing_secondaries_in_step(self):
+        main, s2, s3 = self.head(initial_mode=1), self.tail(), self.dim()
+        self.connect_main(main, 2)
+        main.action()
+        self.join(s2, 2)
+        self.join(s3, 3)
+        for _ in range(5):
+            s2.tick()
+        for _ in range(11):
+            s3.tick()
+        self.assertNotEqual(self.net_count(s2), self.net_count(s3))
+        body = main.next_shared()[0]
+        for i in range(24):
+            if i == 2:
+                self.set_mode(s2, 0, 6)
+            if i == 13:
+                self.set_mode(s3, 0, 6)
+            body = self.net_msg(main, [s2, s3], body)
+        self.assertEqual(self.net_count(s2), self.net_count(main))
+        self.assertEqual(self.net_count(s3), self.net_count(main))
+        self.set_mode(main, 1, 6)
+        for _ in range(20):
+            for us in range(0, 124000, 4000):
+                self.assertEqual(s2.level(us)[0], main.level(us)[0])
+                self.assertEqual(s3.level(us)[0], main.level(us)[0])
+            body = self.net_msg(main, [s2, s3], body)
+
+    def test_makers_share_edges_in_shared_modes(self):
+        main, s2, s3 = self.tail(), self.head(), self.dim()
+        self.connect_main(main, 2)
+        main.action()
+        self.join(s2, 2)
+        self.join(s3, 3)
+        for _ in range(5):
+            s2.tick()
+        for _ in range(11):
+            s3.tick()
+        self.assertNotEqual(self.net_count(s2), self.net_count(s3))
+        body = main.next_shared()[0]
+        for mode in (6, 7, 63):
+            self.set_mode(s3, 0, 61)
+            for i in range(20):
+                if i == 1:
+                    self.set_mode(s2, 0, mode)
+                elif i == 6:
+                    self.set_mode(s3, 0, mode)
+                elif i == 11:
+                    self.set_mode(main, 1, mode)
+                body = self.net_msg(main, [s2, s3], body)
+            for _ in range(17):
+                for us in range(0, 124000, 2000):
+                    on = main.level(us)[0] != 0
+                    self.assertEqual(s2.level(us)[0] != 0, on, (mode, us))
+                    self.assertEqual(s3.level(us)[0] != 0, on, (mode, us))
+                body = self.net_msg(main, [s2, s3], body)
+
+    def test_custom_63_without_beacon_modes(self):
+        odd = dict(pattern=ap.LGT_PATTERN_DEFINED, segment_10ms=30, seg=(0, 0, 3))
+        m = ap.LightMaster(2, self.STD, battery=2, beacon_modes=False, custom=[odd])
+        self.assertEqual(m.mode_desc(63)["segment_10ms"], 30)
+        self.assertIsNone(m.mode_desc(62))
+        m.mode = 63
+        self.assertEqual(m.level(610000)[0], 3)
+
+    def test_mode_change_keeps_the_network_phase(self):
+        m = self.tail()
+        for _ in range(3):
+            m.tick()
+        self.set_mode(m, 0, 6)
+        self.assertEqual(self.net_count(m), 0)
+        self.assertEqual(m.level(0)[0], 0)
+        m = self.tail()
+        self.connect_main(m, 1)
+        m.action()
+        for _ in range(3):
+            m.tick()
+        self.set_mode(m, 1, 6)
+        self.assertEqual((self.net_count(m), m.mode_start), (3, 3))
+        m = self.tail()
+        self.connect_main(m, 0)
+        for _ in range(3):
+            m.tick()
+        self.set_mode(m, 1, 6)
+        self.assertEqual(self.net_count(m), 0, "a main alone restarts")
+
+    def test_turn_signal_cancels_four_seconds_after_its_change(self):
+        m = self.tail()
+        self.connect_main(m, 1)
+        m.action()
+        self.set_mode(m, 1, 1)
+        for _ in range(100):
+            m.tick()
+        self.set_mode(m, 1, 10)
+        for _ in range(32):
+            m.tick()
+        self.assertEqual(m.mode, 10)
+        m.tick()
+        self.assertEqual((m.mode, self.net_count(m)), (1, 133))
+
+    def test_patterns_run_on_across_the_count_wrap(self):
+        m = self.tail()
+        for mode in (6, 7, 10, 63, 62):
+            m.mode = mode
+            d = m.mode_desc(mode)
+            seg_us = d["segment_10ms"] * 10000
+            period = seg_us * ap.lgt_mode_segments(d["seg"])
+            for k in range(65520, 65560):
+                m.tick_n, m.phase_origin = k + 0x01000000, 0x01000000
+                for us in range(1000, 124000, 10000):
+                    pos = (k * 4084000000 // 32768 + us) % period
+                    self.assertEqual(m.level(us)[0], d["seg"][pos // seg_us], (mode, k))
+
+    def test_forward_delays_the_marker_without_dropping_it(self):
+        m = self.tail()
+        self.connect_main(m, 1)
+        m.action()
+        while m.sm != ap.LGT_PHASE_EVERY - 1:
+            m.next_shared()
+        self.set_mode(m, 0, 6)
+        for _ in range(2):
+            self.assertEqual(m.next_shared()[0][1], ap.PAGE_LGT_SETTINGS)
+        self.assertIsNotNone(ap.decode_lgt_phase(m.next_shared()[0]))
+        while m.sm % ap.LGT_PHASE_EVERY != ap.LGT_PHASE_EVERY - 1:
+            m.next_shared()
+        self.set_mode(m, 2, 6)
+        self.assertTrue(m.next_shared()[1])
+        self.assertIsNotNone(ap.decode_lgt_phase(m.next_shared()[0]))
+        self.assertEqual(m.next_shared()[0][1], ap.PAGE_COMMON_REQUEST)
 
     def test_silent_secondary_is_no_longer_relayed(self):
         main, sec = self.tail(), self.tail()
