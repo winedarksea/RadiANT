@@ -11,6 +11,8 @@ reads.
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-13
+
 ### Changed
 
 - Bridge factory reset: hold `sw0` for 20 s, not 30 s. The 3 s evict and
