@@ -15,7 +15,7 @@ published.
 | 4 | Factory reset by long press, recommission | **PASS** on the second try (see below) |
 | 5 | OTA, then interrupted OTA | **NOT RUN**: no OTA provider on Bluefin (see below) |
 | 6 | Coexistence short run | **PASS**: every leg Equal to the reference |
-| 7 | Overnight soak | **RUNNING**, started 13:49 CST; to be read on 12-13 |
+| 7 | Overnight soak | **PASS**: 16 h, no restart, endpoints 10–16 Reachable after (`soak/summary.md`) |
 
 ## Rig
 
@@ -163,3 +163,9 @@ To read the soak:
   after boot.
 - Check that the uptime stamps never restart.
 - Run `br1209.sh read 0x5E`: expect PartsList `[1, 2, 10..16]`, all Reachable.
+
+**Result, read 2026-12-13 07:56: PASS.** No boot banner, fault or assert in
+16 h. Both sims passed. `br1209.sh read 0x5E` afterwards gave PartsList
+`[1, 2, 10..16]`, all Reachable. The 465 liveness dropouts were spread evenly
+over the night (103 / 122 / 119 / 121 per quarter), so the rate did not grow.
+Details in `soak/summary.md`.
