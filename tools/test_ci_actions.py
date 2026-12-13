@@ -1084,27 +1084,21 @@ class TheWorkflowsThemselvesAreWellFormed(unittest.TestCase):
         self.assertEqual(
             init, ["west init -l app --mf .github/west-release-frozen.yml"])
 
-    def test_xiao_matter_signing_key_comes_from_the_secret_or_fails(self):
+    def test_xiao_matter_is_signed_with_mcuboots_default_key(self):
+        """A hobby example has no manufacturer key (ADR 0027): the image is
+        signed with MCUboot's default ed25519 key, the same for every release,
+        so every shipped board takes every later one. No secret, and the
+        sysbuild .config is read back to pin the key and its type."""
         steps = self.xiao_matter()
         names = [s["name"] for s in steps]
-        key = steps[names.index("Write the signing key")]
-        self.assertEqual(key["env"].get("MCUBOOT_KEY"),
-                         "${{ secrets.RADIANT_MCUBOOT_SIGNING_KEY }}")
-        run = key["run"]
-        self.assertRegex(run, r'if \[\[ -z "\$\{MCUBOOT_KEY\}" \]\]; then')
-        self.assertIn("exit 1", run.split("fi", 1)[0])
-        self.assertIn("find bootloader/mcuboot -name '*.pem'", run)
-        # Before the build, removed after it whatever happened, and the
-        # sysbuild .config is read back for the key actually used.
-        self.assertLess(names.index("Write the signing key"), names.index("Build"))
-        rm = steps[names.index("Remove the signing key")]
-        self.assertGreater(names.index("Remove the signing key"), names.index("Build"))
-        self.assertIn("always()", rm.get("if", "") or self.RELEASE.read_text(
-            encoding="utf-8").splitlines()[rm["line"]])
-        verify = steps[names.index("Verify the sysbuild configuration")]
-        self.assertIn("SB_CONFIG_BOOT_SIGNATURE_KEY_FILE", verify["run"])
+        for s in steps:
+            self.assertNotIn("secrets.", str(s.get("env")) + str(s.get("run")),
+                             s.get("name"))
         build = steps[names.index("Build")]
         self.assertNotIn("SB_CONFIG_BOOT_SIGNATURE_KEY_FILE", build["run"])
+        verify = steps[names.index("Verify the sysbuild configuration")]["run"]
+        self.assertIn("SB_CONFIG_BOOT_SIGNATURE_TYPE_ED25519=y", verify)
+        self.assertIn("/bootloader/mcuboot/root-ed25519\\.pem", verify)
 
     def test_dongle_thread_version_is_the_root_version(self):
         """NCS reads <app>/VERSION for the Matter software version and the

@@ -949,13 +949,17 @@ jobs:
   # the same pins and the same rules (hash-locked pip, digest-checked
   # downloads, the frozen manifest, no caches).
   #
-  # THE SIGNING KEY is the repository secret RADIANT_MCUBOOT_SIGNING_KEY, an
-  # ed25519 PEM. MCUboot on a board accepts only images signed with the key
-  # it was built with, so this key decides which updates every shipped board
-  # will take. With the secret unset the job FAILS rather than falling back:
-  # sysbuild's default is MCUboot's public test key, and an image signed with
-  # it can be replaced by anyone. A key whose public half matches any key in
-  # the MCUboot tree is refused for the same reason.
+  # THE SIGNING KEY is MCUboot's default ed25519 key (root-ed25519.pem in the
+  # MCUboot tree), on purpose, for the same reason ADR 0027 accepts the test
+  # DAC: this is a hobby example, not a product, and there is no manufacturer
+  # to hold a private key. Anyone can sign an image with that key, but to
+  # deliver it to a board they need administrator rights on its Matter fabric
+  # or its debug port, and either one already lets them replace the firmware.
+  # Every release uses the same key, so every shipped board takes every later
+  # release. The verify step pins the default key and ed25519 so a change to
+  # either is caught: it would strand the boards already shipped. A fork that
+  # ships a product sets its own SB_CONFIG_BOOT_SIGNATURE_KEY_FILE
+  # (docs/decisions.md#adr-0027).
   #
   # The release checks are the L15 Matter row's in build-new-apps, release
   # list and all, plus what makes this one a release: MCUboot, the OTA
@@ -1063,33 +1067,6 @@ jobs:
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
           "${HOME}/.local/bin/gn" --version | grep -q "(${GN_REV:0:12})"
 
-      # The key reaches sysbuild through a fragment, never the command line,
-      # and is deleted in the last step whatever happens before it.
-      - name: Write the signing key
-        env:
-          MCUBOOT_KEY: ${{ secrets.RADIANT_MCUBOOT_SIGNING_KEY }}
-        run: |
-          set -euo pipefail
-          if [[ -z "${MCUBOOT_KEY}" ]]; then
-            echo "::error::secret RADIANT_MCUBOOT_SIGNING_KEY is not set; refusing to sign with MCUboot's public test key"
-            exit 1
-          fi
-          key="${RUNNER_TEMP}/mcuboot_release.pem"
-          (umask 077 && printf '%s\n' "${MCUBOOT_KEY}" > "${key}")
-          if ! openssl pkey -in "${key}" -noout -text 2>/dev/null | grep -q '^ED25519 Private-Key'; then
-            echo "::error::RADIANT_MCUBOOT_SIGNING_KEY is not an ed25519 private key in PEM form"
-            exit 1
-          fi
-          ours="$(openssl pkey -in "${key}" -pubout)"
-          while IFS= read -r -d '' pem; do
-            if [[ "$(openssl pkey -in "${pem}" -pubout 2>/dev/null)" == "${ours}" ]]; then
-              echo "::error::the signing key is MCUboot's published test key (${pem})"
-              exit 1
-            fi
-          done < <(find bootloader/mcuboot -name '*.pem' -print0)
-          printf 'SB_CONFIG_BOOT_SIGNATURE_KEY_FILE="%s"\n' "${key}" > "${RUNNER_TEMP}/sb_signing_key.conf"
-          echo "MCUBOOT_KEY_FILE=${key}" >> "${GITHUB_ENV}"
-
       - name: Build
         env:
           CCACHE_DISABLE: "1"
@@ -1106,24 +1083,22 @@ jobs:
             "-DBOARD_ROOT=${GITHUB_WORKSPACE}/app" \
             "-DEXTRA_CONF_FILE=${EXTRA_CONF}" \
             "-DEXTRA_DTC_OVERLAY_FILE=${EXTRA_OVERLAY}" \
-            "-DSB_EXTRA_CONF_FILE=${SYSBUILD_CONF};${RUNNER_TEMP}/sb_signing_key.conf"
-
-      - name: Remove the signing key
-        if: always()
-        run: rm -f "${RUNNER_TEMP}/mcuboot_release.pem" "${RUNNER_TEMP}/sb_signing_key.conf"
+            "-DSB_EXTRA_CONF_FILE=${SYSBUILD_CONF}"
 
       # Sysbuild's own .config (SB_CONFIG_* only): the release parts are on
-      # and the image was signed with the key written above, not a default.
+      # and the image is signed with MCUboot's default ed25519 key, the same
+      # key for every release (see the job's note on the key).
       - name: Verify the sysbuild configuration
         run: |
           set -euo pipefail
           sb="build/zephyr/.config"
           for want in SB_CONFIG_MATTER=y SB_CONFIG_BOOTLOADER_MCUBOOT=y \
                       SB_CONFIG_MATTER_OTA=y SB_CONFIG_MATTER_FACTORY_DATA_GENERATE=y \
-                      SB_CONFIG_MERGED_HEX_FILES=y \
-                      "SB_CONFIG_BOOT_SIGNATURE_KEY_FILE=\"${MCUBOOT_KEY_FILE}\""; do
+                      SB_CONFIG_MERGED_HEX_FILES=y SB_CONFIG_BOOT_SIGNATURE_TYPE_ED25519=y; do
             grep -qxF "${want}" "${sb}" || { echo "::error::expected ${want} in ${sb}"; exit 1; }
           done
+          grep -qE '^SB_CONFIG_BOOT_SIGNATURE_KEY_FILE=".*/bootloader/mcuboot/root-ed25519\.pem"$' "${sb}" \
+            || { echo "::error::the image is not signed with MCUboot's default ed25519 key"; exit 1; }
 
       - name: Verify the image configuration
         uses: ./app/.github/actions/assert-kconfig

@@ -348,8 +348,8 @@ every one of them. Six are USB dongle images, which build `apps/dongle` with
 `-DANT_RADIO=core` on the legacy USB stack (`TRANSPORT: USB_LEGACY`). The
 seventh job builds the Matter bridge (`apps/dongle_thread`) for the Seeed XIAO
 nRF54LM20A and ships two files: a merged hex with MCUboot, and the same image
-as a Matter `.ota`. That image is signed with the release key from the
-`RADIANT_MCUBOOT_SIGNING_KEY` secret, and the job fails without it.
+as a Matter `.ota`. That image is signed with MCUboot's default ed25519 key,
+on purpose ([ADR 0027](decisions.md#adr-0027)).
 
 | Job | Board | Extra conf | Artifact |
 |---|---|---|---|

@@ -89,9 +89,10 @@
     Do not package the dongle DFU zip (which needs nrfutil).
 
 .PARAMETER MatterKey
-    The MCUboot signing key (PEM) for the Matter release rows. Defaults to
-    $env:RADIANT_MCUBOOT_KEY; with neither, those rows are skipped. Use a dev
-    key locally: published images are signed in CI with the release key.
+    An MCUboot signing key (PEM) for the Matter release rows. Defaults to
+    $env:RADIANT_MCUBOOT_KEY; with neither, the rows use MCUboot's default
+    ed25519 key, as the published release does (docs/decisions.md#adr-0027).
+    A board takes OTA updates only from the key its MCUboot was built with.
 
 .EXAMPLE
     .\scripts\build_all.ps1
@@ -605,12 +606,10 @@ if ($Backend -eq 'core' -and $halTiModule) {
 # first flash and the .ota for updates.
 #
 # THE SIGNING KEY. MCUboot checks the image against the key compiled into it,
-# so the key decides which updates a board in the field will take. A release
-# is signed in CI from a GitHub secret. A local build needs -MatterKey <pem>
-# or $env:RADIANT_MCUBOOT_KEY (a dev key; never publish what it signs). With
-# neither, the Matter rows are skipped: MCUboot's default is a public test
-# key that anyone can sign with, and a key from inside the NCS tree is refused
-# for the same reason.
+# so the key decides which updates a board will take. The release uses
+# MCUboot's default ed25519 key on purpose (a hobby example has no
+# manufacturer key; docs/decisions.md#adr-0027), and so does this row unless
+# -MatterKey <pem> or $env:RADIANT_MCUBOOT_KEY names another one.
 #
 # The checks mirror release.yml's L15 Matter row and its release list, plus
 # what makes this a release: MCUboot, the OTA requestor, factory data, the
@@ -1493,86 +1492,89 @@ try {
     # ---- The Matter release images --------------------------------------------
     if ($Backend -eq 'core' -and @($matterTargets | Where-Object { $_.dir -like $Only }).Count -gt 0) {
         $keyFile = if ($MatterKey) { $MatterKey } elseif ($env:RADIANT_MCUBOOT_KEY) { $env:RADIANT_MCUBOOT_KEY } else { $null }
-        if (-not $keyFile) {
-            Write-Host "`n=== Matter rows skipped: no MCUboot signing key (-MatterKey or `$env:RADIANT_MCUBOOT_KEY) ===" -ForegroundColor Yellow
-        } else {
+        if ($keyFile) {
             if (-not (Test-Path $keyFile)) { throw "MCUboot signing key not found: $keyFile" }
             $keyFile = (Resolve-Path $keyFile).Path -replace '\\', '/'
-            if ($keyFile -like 'C:/ncs/*') {
-                throw "refusing $keyFile`: a key from the NCS tree is a public test key"
-            }
-            $threadApp = Join-Path $repo 'apps\dongle_thread'
-            foreach ($t in $matterTargets) {
-                if ($t.dir -notlike $Only) { continue }
-                $out = Join-Path $repo "build\$($t.dir)"
-                Write-Host "`n=== $($t.artifact)  [$($t.board)]  Matter" -ForegroundColor Cyan
-                # A fragment, not -DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE: a quoted
-                # Kconfig string does not survive the trip through west and
-                # PowerShell. Outside $out because -p always empties it.
+        }
+        $threadApp = Join-Path $repo 'apps\dongle_thread'
+        foreach ($t in $matterTargets) {
+            if ($t.dir -notlike $Only) { continue }
+            $out = Join-Path $repo "build\$($t.dir)"
+            Write-Host "`n=== $($t.artifact)  [$($t.board)]  Matter" -ForegroundColor Cyan
+            # A fragment, not -DSB_CONFIG_BOOT_SIGNATURE_KEY_FILE: a quoted
+            # Kconfig string does not survive the trip through west and
+            # PowerShell. Outside $out because -p always empties it.
+            $sbConf = $t.sysbuild_conf
+            if ($keyFile) {
                 $keyConf = Join-Path $repo "build\$($t.dir)_signing_key.conf"
                 [IO.File]::WriteAllText($keyConf, "SB_CONFIG_BOOT_SIGNATURE_KEY_FILE=`"$keyFile`"`n")
-                $extra = @('--', "-DANT_RADIO=core", "-DRADIANT_BACKEND=nrf",
-                           "-DEXTRA_CONF_FILE=$($t.conf)", "-DEXTRA_DTC_OVERLAY_FILE=$($t.overlay)",
-                           "-DSB_EXTRA_CONF_FILE=$($t.sysbuild_conf);$($keyConf -replace '\\', '/')")
-                if ($t.board_root) { $extra += "-DBOARD_ROOT=$($repo -replace '\\', '/')" }
-                $log = Join-Path $env:TEMP "build_$($t.dir).log"
-                $rc = Invoke-West @('-z', $zephyr, 'build', '-s', $threadApp, '--sysbuild',
-                                    '-d', $out, '-b', $t.board, '-p', 'always') $extra $log
-                if ($rc -ne 0) {
-                    Get-Content $log -Tail 30
-                    throw "build failed for $($t.dir); full log at $log"
-                }
-                $cfg = Get-Content (Join-Path $out 'dongle_thread\zephyr\.config')
-                foreach ($line in @($t.assert_config)) {
-                    if ($cfg -cnotcontains $line) { throw "$($t.dir): expected '$line' in .config" }
-                }
-                foreach ($rule in $matterReleaseRefuse) {
-                    $neg = $rule -match '!='
-                    $sym, $val = $rule -split '!?=', 2
-                    $got = $null
-                    foreach ($l in $cfg) {
-                        if ($l -ceq "# $sym is not set") { $got = 'n'; break }
-                        if ($l.StartsWith("$sym=")) { $got = $l.Substring($sym.Length + 1); break }
-                    }
-                    if ($null -eq $got) { continue }
-                    if (($neg -and $got -ne $val) -or (-not $neg -and $got -eq $val)) {
-                        throw "$($t.dir): release check refuses $sym=$got"
-                    }
-                }
-                $sb = Get-Content (Join-Path $out 'zephyr\.config')
-                foreach ($line in @($t.assert_sysbuild) + "SB_CONFIG_BOOT_SIGNATURE_KEY_FILE=`"$keyFile`"") {
-                    if ($sb -cnotcontains $line) { throw "$($t.dir): expected '$line' in sysbuild .config" }
-                }
-                # What the linker kept (release.yml's assert-symbols steps):
-                # the ANT radio, the Matter plane and the four sinks, exactly.
-                if (-not $script:nmTool) {
-                    $found = Get-Command 'arm-zephyr-eabi-nm.exe' -ErrorAction SilentlyContinue
-                    $script:nmTool = if ($found) { $found.Source } else {
-                        @(Get-ChildItem 'C:\ncs\toolchains' -Recurse -Filter 'arm-zephyr-eabi-nm.exe' -ErrorAction SilentlyContinue | Select-Object -First 1)[0].FullName
-                    }
-                }
-                $elfPath = Join-Path $out 'dongle_thread\zephyr\zephyr.elf'
-                $syms = @(& $script:nmTool --defined-only $elfPath | ForEach-Object { (-split $_)[-1] })
-                foreach ($sym in $matterElfSymbols) {
-                    if ($syms -cnotcontains $sym) { throw "$($t.dir): $sym is not defined in the ELF" }
-                }
-                if (-not ($syms | Where-Object { $_ -clike '_ZN4chip*' })) { throw "$($t.dir): no chip:: symbols in the ELF" }
-                $sinks = @($syms | Where-Object { $_ -cmatch '^radiant_\w+_sink$' } | Sort-Object -Unique)
-                if (($sinks -join ',') -cne (($matterSinks | Sort-Object) -join ',')) {
-                    throw "$($t.dir): sinks are '$($sinks -join ', ')', expected '$($matterSinks -join ', ')'"
-                }
-                if ($syms | Where-Object { $_ -match '(?i)provenance' }) { throw "$($t.dir): provenance symbol in the image" }
-                $hex = Join-Path $out ("merged_{0}.hex" -f ($t.board -replace '/', '_'))
-                $ota = Join-Path $out 'matter.ota'
-                foreach ($f in @($hex, $ota)) { if (-not (Test-Path $f)) { throw "$($t.dir): no $f" } }
-                Copy-Item $hex (Join-Path $dist $t.artifact) -Force
-                Copy-Item $ota (Join-Path $dist $t.ota) -Force
-                Write-Host "  ok: MCUboot + OTA + factory data, signed with $keyFile"
-                if ($t.release) {
-                    Write-Host "  NOTE: signed with a local key. A published image is signed in CI." -ForegroundColor Yellow
-                }
-                $built += $t
+                $sbConf += ";$($keyConf -replace '\\', '/')"
             }
+            $extra = @('--', "-DANT_RADIO=core", "-DRADIANT_BACKEND=nrf",
+                       "-DEXTRA_CONF_FILE=$($t.conf)", "-DEXTRA_DTC_OVERLAY_FILE=$($t.overlay)",
+                       "-DSB_EXTRA_CONF_FILE=$sbConf")
+            if ($t.board_root) { $extra += "-DBOARD_ROOT=$($repo -replace '\\', '/')" }
+            $log = Join-Path $env:TEMP "build_$($t.dir).log"
+            $rc = Invoke-West @('-z', $zephyr, 'build', '-s', $threadApp, '--sysbuild',
+                                '-d', $out, '-b', $t.board, '-p', 'always') $extra $log
+            if ($rc -ne 0) {
+                Get-Content $log -Tail 30
+                throw "build failed for $($t.dir); full log at $log"
+            }
+            $cfg = Get-Content (Join-Path $out 'dongle_thread\zephyr\.config')
+            foreach ($line in @($t.assert_config)) {
+                if ($cfg -cnotcontains $line) { throw "$($t.dir): expected '$line' in .config" }
+            }
+            foreach ($rule in $matterReleaseRefuse) {
+                $neg = $rule -match '!='
+                $sym, $val = $rule -split '!?=', 2
+                $got = $null
+                foreach ($l in $cfg) {
+                    if ($l -ceq "# $sym is not set") { $got = 'n'; break }
+                    if ($l.StartsWith("$sym=")) { $got = $l.Substring($sym.Length + 1); break }
+                }
+                if ($null -eq $got) { continue }
+                if (($neg -and $got -ne $val) -or (-not $neg -and $got -eq $val)) {
+                    throw "$($t.dir): release check refuses $sym=$got"
+                }
+            }
+            $sb = Get-Content (Join-Path $out 'zephyr\.config')
+            foreach ($line in @($t.assert_sysbuild) + 'SB_CONFIG_BOOT_SIGNATURE_TYPE_ED25519=y') {
+                if ($sb -cnotcontains $line) { throw "$($t.dir): expected '$line' in sysbuild .config" }
+            }
+            $keyLine = @($sb | Where-Object { $_ -clike 'SB_CONFIG_BOOT_SIGNATURE_KEY_FILE=*' })[0]
+            $keyWant = if ($keyFile) { "SB_CONFIG_BOOT_SIGNATURE_KEY_FILE=`"$keyFile`"" } else { 'SB_CONFIG_BOOT_SIGNATURE_KEY_FILE="*/bootloader/mcuboot/root-ed25519.pem"' }
+            if ($keyLine -cnotlike $keyWant) { throw "$($t.dir): sysbuild signed with $keyLine, expected $keyWant" }
+            $keyUsed = ($keyLine -split '=', 2)[1].Trim('"')
+            # What the linker kept (release.yml's assert-symbols steps):
+            # the ANT radio, the Matter plane and the four sinks, exactly.
+            if (-not $script:nmTool) {
+                $found = Get-Command 'arm-zephyr-eabi-nm.exe' -ErrorAction SilentlyContinue
+                $script:nmTool = if ($found) { $found.Source } else {
+                    @(Get-ChildItem 'C:\ncs\toolchains' -Recurse -Filter 'arm-zephyr-eabi-nm.exe' -ErrorAction SilentlyContinue | Select-Object -First 1)[0].FullName
+                }
+            }
+            $elfPath = Join-Path $out 'dongle_thread\zephyr\zephyr.elf'
+            $syms = @(& $script:nmTool --defined-only $elfPath | ForEach-Object { (-split $_)[-1] })
+            foreach ($sym in $matterElfSymbols) {
+                if ($syms -cnotcontains $sym) { throw "$($t.dir): $sym is not defined in the ELF" }
+            }
+            if (-not ($syms | Where-Object { $_ -clike '_ZN4chip*' })) { throw "$($t.dir): no chip:: symbols in the ELF" }
+            $sinks = @($syms | Where-Object { $_ -cmatch '^radiant_\w+_sink$' } | Sort-Object -Unique)
+            if (($sinks -join ',') -cne (($matterSinks | Sort-Object) -join ',')) {
+                throw "$($t.dir): sinks are '$($sinks -join ', ')', expected '$($matterSinks -join ', ')'"
+            }
+            if ($syms | Where-Object { $_ -match '(?i)provenance' }) { throw "$($t.dir): provenance symbol in the image" }
+            $hex = Join-Path $out ("merged_{0}.hex" -f ($t.board -replace '/', '_'))
+            $ota = Join-Path $out 'matter.ota'
+            foreach ($f in @($hex, $ota)) { if (-not (Test-Path $f)) { throw "$($t.dir): no $f" } }
+            Copy-Item $hex (Join-Path $dist $t.artifact) -Force
+            Copy-Item $ota (Join-Path $dist $t.ota) -Force
+            Write-Host "  ok: MCUboot + OTA + factory data, signed with $keyUsed"
+            if ($t.release -and $keyFile) {
+                Write-Host "  NOTE: signed with $keyFile, not the release's default key: a board flashed with this image takes OTA only from that key." -ForegroundColor Yellow
+            }
+            $built += $t
         }
     }
 } finally {

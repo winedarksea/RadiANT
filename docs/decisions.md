@@ -48,10 +48,10 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 | [0024](#adr-0024) | Contended slots alternate the loser; a scheduler drop is a collision | Accepted | Neither channel loses two contended slots in a row, and a scheduler-dropped slot raises `EVENT_CHANNEL_COLLISION`, never toward search |
 | [0025](#adr-0025) | A power proxy and an LF-anchored timebase | Accepted | A pinned SWD-read power struct replaces a meter; the HFXO is released in idle gaps with time kept on the LF counter |
 | [0026](#adr-0026) | Device provenance: the decision gate | Accepted | Where provenance pages ride (`0x0B`, FE-C slot 3) and the rule that provisional values never touch a wire field or frozen vector |
-| [0027](#adr-0027) | Hobby Matter release uses the test DAC and default passcode | Accepted | Deliberate, visible, refused by the release check unless the row opts in |
+| [0027](#adr-0027) | Hobby Matter release uses the test DAC, default passcode and default MCUboot key | Accepted | Deliberate, visible, refused by the release check unless the row opts in |
 | [0028](#adr-0028) | Matter endpoint identity is frozen at first release | Accepted | UniqueID derivation and bridge store names and versions change only with a boot-time migration |
 | [0029](#adr-0029) | Any network key, with a RadiANT-native address | Accepted, amended 2026-12-09 | Published keys (ANT+, public, ANT-FS) map to their real addresses; unkeyed networks are the public network; every other key gets RadiANT's own published address, never Garmin's function |
-| [0030](#adr-0030) | Provenance crypto suites and large-object carriage | Accepted | P-256 stays the only production suite; a one-byte suite id and a large-object carriage let another scheme be added beside it, and PQ candidates are tested off the production path |
+| [0030](#adr-0030) | Provenance crypto suites and large-object carriage | Accepted | P-256 stays the only production suite for now; a one-byte suite id and a large-object carriage let another scheme be added beside it, and PQ candidates are tested off the production path |
 
 ---
 
@@ -1244,7 +1244,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0027"></a>
 ## ADR 0027 — The hobby Matter release commissions with the test DAC and the default passcode
 
-- **Status:** Accepted.
+- **Status:** Accepted. Amended 2026-12-13: the MCUboot signing key too.
 - **Decision:** The published Matter image of `apps/dongle_thread` (built with
   `CONFIG_CHIP_FACTORY_DATA_NONE=y`) uses CHIP's test Device Attestation
   Certificate and the default passcode 20202021, on purpose and visibly:
@@ -1253,20 +1253,28 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   release check refuses the symbol, `CHIP_FACTORY_DATA_NONE=y` or
   `CHIP_FACTORY_DATA_USE_DEFAULT_CERTS=y` unless the row says
   `accept_test_matter_credentials: "true"`; `apps/dongle_thread/README.md`
-  tells the user.
+  tells the user. The image that ships with MCUboot (the XIAO nRF54LM20A) is
+  signed with MCUboot's default ed25519 key, `root-ed25519.pem`, for the same
+  reason: there is no manufacturer to hold a private key. The release
+  workflow pins that key and the ed25519 type.
 - **Why:** The target has no display, no label and no console a user can open,
   so a per-device passcode would be unreadable. The passcode works only in the
   15-minute commissioning window while the fabric table is empty; later
   administrators are added through windows an existing administrator opens.
   The bridge exposes sensors only, whose values are unauthenticated ANT+
-  anyway, and the test DAC proves nothing nobody relies on. CHIP's own
+  anyway, and the test DAC proves nothing nobody relies on. Anyone can sign
+  an image with the default MCUboot key, but delivering it needs
+  administrator rights on the fabric (to point the board at an OTA provider)
+  or the debug port, and either already lets them replace the firmware. A
+  stable key means every shipped board takes every later release. CHIP's own
   controllers commission it once told to trust the test PAA; Home Assistant,
   Apple Home and Google Home behaviour is **not verified** on this bridge.
 - **Constraints on code:** reopen the decision for an actuator endpoint, a way
   to show a code, distribution beyond hobbyists or certification, a major
   controller refusing test-attested devices, or a reported hijack. Reversing it
-  is deleting the `accept_test_matter_credentials` line. The MQTT image carries
-  no Matter credentials.
+  is deleting the `accept_test_matter_credentials` line. Changing the MCUboot
+  key strands every board already shipped on its version, and they need a
+  reflash over the debug port. The MQTT image carries no Matter credentials.
 - **Evidence:** `archive/benchmarks/2026-12-05-matter-ep-freeze/`.
   Detail: [matter-bringup.md](matter-bringup.md).
 

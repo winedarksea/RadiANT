@@ -21,18 +21,13 @@ Checks and decisions left over from work that has otherwise landed.
   controller. Confirm that a sleeping sensor shows idle, not "No Response",
   and that "ANT+ Discovery" appears as a switch or outlet and pairs a sensor.
 
-- [ ] **MCUboot release key for the XIAO Matter image** (2026-12-12). Before
-  the next tag: generate an ed25519 key offline
-  (`imgtool keygen -k radiant_mcuboot_release.pem -t ed25519`), keep it out of
-  the repository and off this PC's working trees, and store it as the
-  repository secret `RADIANT_MCUBOOT_SIGNING_KEY`. Until the secret exists,
-  `ship-xiao-matter` fails on purpose, and so does `publish`, which needs it.
-  Every board shipped with an image signed by this key accepts updates only
-  from it: losing it strands them on their current version, and leaking it
-  lets anyone sign an update they will take. Then run one `workflow_dispatch`
-  of `release.yml` and check that `ship-xiao-matter` passes. It is the first
-  Linux run of the factory-data and signing tools, and their lock
-  (`.github/matter-release-requirements.txt`) is untested on a runner.
+- [ ] **First CI run of the XIAO Matter job** (2026-12-12; amended
+  2026-12-13). No secret is needed now: the image is signed with MCUboot's
+  default ed25519 key ([ADR 0027](docs/decisions.md#adr-0027)). Before the
+  next tag, run one `workflow_dispatch` of `release.yml` and check that
+  `ship-xiao-matter` passes. It is the first Linux run of the factory-data and
+  signing tools, and their lock (`.github/matter-release-requirements.txt`) is
+  untested on a runner.
 
 - [x] **XIAO Matter OTA on the bench** (2026-12-13, XIAO plan bench item 5;
   [record](archive/benchmarks/2026-12-12-xiao-matter/README.md#5-ota-130--131-pass-interrupted-ota-skipped-owner-12-13)).
