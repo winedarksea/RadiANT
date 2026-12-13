@@ -678,10 +678,10 @@ static int cmd_sync(const struct shell *sh, size_t argc, char **argv)
 		    radiant_light_sync_age_code(s.now_ms - s.born_ms), pos,
 		    scan_is_open ? "open" : "closed");
 	shell_print(sh, "last window: %u heard, %u members, median %d counts; pending %d; "
-		    "hold left %u, longest hold %u counts",
+		    "hold left %u, longest hold %u counts; rate %d counts/1000 s",
 		    s.n_heard, s.stats.last_members, s.stats.last_median,
 		    s.pending_set ? (int)s.pending : 0, (unsigned int)hold_left,
-		    (unsigned int)held_max);
+		    (unsigned int)held_max, (int)s.rate);
 	shell_print(sh, "windows %u heard %u corrections %u large %u switches %u "
 		    "flip-backs %u trips %u", s.stats.windows, s.stats.heard,
 		    s.stats.corrections, s.stats.large, s.stats.switches, s.stats.flip_backs,

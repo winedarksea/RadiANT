@@ -31,7 +31,9 @@ and its 100 ms pulse on `led1`. Put the logic analyser on these pins.
 **Shell** (the console VCOM): `light status` prints the role, index, mode,
 secondaries and network count; `light mode <0-63>` sets the mode as a Light
 Settings for every light would, to check the LED without a controller (it
-counts as a controller message).
+counts as a controller message). `light sync` prints the group sync role, domain
+and age, the cycle position, whether the scan is open, and any hold under
+way; `light sync off|on` acts as a controller's page `0xFA` would.
 
 **Clock.** A main light ticks its pattern clock on each transmission of the
 shared channel (the `0x23` channel while it has none), once per whole
@@ -53,3 +55,18 @@ main's network position; and a secondary under a RearVue 820 main's measured
 timing counting each message exactly once. The LED thread
 samples `radiant_light_master_level()` every 500 us, so an edge is late by
 up to 0.5 ms plus the event thread's latency.
+
+**Group sync across riders** (`CONFIG_RADIANT_LIGHT_GROUP_SYNC=y` in
+`prj.conf`, `docs/device-profiles.md` §3.21). The light sends page `0xF9`
+every 8th message of its `0x23` rotation, its position stamped for the
+frame's transmission (`light_group_tx_us()`, 150 us after the event). A
+second channel, `SCAN_CH`, is a receive-only background scan for device
+type `0x23` with RX timestamps, opened for 1.1 s every 20 s (every 5 s in the
+first minute) at the lowest search priority. `light_group_step()` runs every
+100 ms: it opens and closes the scan, and passes the sync module's
+corrections to the light master, which applies them at the next tick. The
+app reads every time from `radiant_radio_now()`, so an RX timestamp and a
+tick share one clock. `tests/clock/src/group.c` runs whole riders in model
+time (own crystals, own clocks, event jitter, loss) through this same glue.
+It checks that the lights come into step and that no light's flash or dark
+run ever breaks its mode's.
