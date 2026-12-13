@@ -1161,7 +1161,7 @@ ZTEST(radiant_light_master, test_marker_sub_offset_shifts_the_pattern)
 	ph.sub = 128u;
 	zassert_equal(radiant_light_phase_encode(&ph, body), 0);
 	zassert_equal(radiant_light_master_rx_shared(&lm2, body), 0);
-	zassert_equal(lm2.phase_sub, 128u);
+	zassert_equal(lm2.phase_cnt, 2042u, "half of 4084 counts");
 	zassert_equal(net_count(&lm), net_count(&lm2));
 
 	for (uint32_t us = 0u; us < 2000000u; us += 5000u) {

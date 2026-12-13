@@ -210,7 +210,9 @@ static uint8_t want_level(const struct light *l, uint64_t t)
 	x = l->lm;
 	x.tick = m->lm.tick;
 	x.phase_origin = m->lm.phase_origin;
-	x.phase_sub = m->lm.phase_sub;
+	x.phase_cnt = m->lm.phase_cnt;
+	x.hold_left = m->lm.hold_left;
+	x.hold_budget = m->lm.hold_budget;
 	return radiant_light_master_level(&x, light_clock_since(&m->clk, local_us(m, t)), NULL);
 }
 

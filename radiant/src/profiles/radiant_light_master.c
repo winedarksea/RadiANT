@@ -13,6 +13,35 @@
 /* One broadcast/shared message at 4084 counts, in microseconds (x1e6/32768). */
 #define MSG_US_NUM (4084ull * 1000000ull)
 #define MSG_US_DEN 32768ull
+#define MSG_CNT    RADIANT_LIGHT_MSG_COUNTS
+/* A message, rounded to the microsecond (the hold committed at a tick). */
+#define MSG_US     124634u
+
+static uint64_t cnt_us(uint64_t cnt)
+{
+	return (cnt * 15625u) / 512u;
+}
+
+static uint32_t us_cnt(uint64_t us)
+{
+	return (uint32_t)((us * 512u + 7812u) / 15625u);
+}
+
+/* Move the phase by `c` counts (negative: back), whole messages into
+ * phase_origin. The network count is tick - phase_origin. */
+static void shift_phase(struct radiant_light_master *m, int32_t c)
+{
+	int32_t t = (int32_t)m->phase_cnt + c;
+	int32_t msgs = t / (int32_t)MSG_CNT;
+	int32_t r = t % (int32_t)MSG_CNT;
+
+	if (r < 0) {
+		r += (int32_t)MSG_CNT;
+		msgs--;
+	}
+	m->phase_cnt = (uint16_t)r;
+	m->phase_origin -= (uint32_t)msgs;
+}
 
 static bool type_ok(uint8_t t)
 {
@@ -161,6 +190,11 @@ static bool timed(const struct radiant_light_master *m, uint8_t mode)
 	       d.duration_s != 0u;
 }
 
+static bool group_on(const struct radiant_light_master *m)
+{
+	return m->cfg.group_sync && !m->rider_sync_off;
+}
+
 static void set_mode(struct radiant_light_master *m, uint8_t mode)
 {
 	if (mode == m->mode) {
@@ -175,14 +209,16 @@ static void set_mode(struct radiant_light_master *m, uint8_t mode)
 	m->mode = mode;
 	m->intensity = default_intensity(mode);
 	m->mode_start = m->tick;
-	if (m->role == RADIANT_LIGHT_UNCONNECTED ||
-	    (m->role == RADIANT_LIGHT_MAIN && m->n_secondaries == 0u)) {
+	if ((m->role == RADIANT_LIGHT_UNCONNECTED ||
+	     (m->role == RADIANT_LIGHT_MAIN && m->n_secondaries == 0u)) && !group_on(m)) {
 		/* A light on its own (a controller's main with no secondaries
 		 * too) starts its pattern at the change. One in a network
 		 * keeps the network's phase, so its lights stay in step
-		 * whichever of them changes mode, and when. */
+		 * whichever of them changes mode, and when; one in group sync
+		 * keeps the group's. */
 		m->phase_origin = m->tick;
-		m->phase_sub = 0u;
+		m->phase_cnt = 0u;
+		m->hold_left = 0u;
 	}
 }
 
@@ -221,6 +257,9 @@ static void to_unconnected(struct radiant_light_master *m, bool tell_secondaries
 	m->poll_left = 0u;
 	m->relay_next = 0u;
 	m->marker_due = false;
+	m->locked = false;
+	m->marker_heard = false;
+	m->main_sync_off = false;
 	memset(m->sec, 0, sizeof(m->sec));
 	event(m);
 }
@@ -259,6 +298,7 @@ int radiant_light_master_init(struct radiant_light_master *m,
 	m->prev_mode = cfg->initial_mode;
 	m->intensity = default_intensity(cfg->initial_mode);
 	m->prev_intensity = m->intensity;
+	m->hold_budget = RADIANT_LIGHT_HOLD_BUDGET;
 	return 0;
 }
 
@@ -354,12 +394,33 @@ static uint8_t request_count(uint8_t response)
 	return n == 0u ? RADIANT_LIGHT_REQUEST_DEFAULT : n;
 }
 
+/* The 0xF9 for a frame going out `tx_us` after the last tick. */
+static bool group_page(const struct radiant_light_master *m, uint32_t tx_us, uint8_t *body)
+{
+	struct radiant_light_group g;
+
+	g.pos = radiant_light_master_cycle_pos(m, tx_us);
+	g.domain = m->group_domain;
+	g.age = (uint8_t)(m->group_age & (uint8_t)~RADIANT_LIGHT_GROUP_RELAY);
+	g.relay = (m->group_age & RADIANT_LIGHT_GROUP_RELAY) != 0u;
+	return radiant_light_group_encode(&g, body) == 0;
+}
+
 void radiant_light_master_next(struct radiant_light_master *m, uint8_t *body)
+{
+	radiant_light_master_next_at(m, body, MSG_US);
+}
+
+void radiant_light_master_next_at(struct radiant_light_master *m, uint8_t *body,
+				  uint32_t tx_us)
 {
 	if (m == NULL || body == NULL) {
 		return;
 	}
 	m->m++;
+	if (m->m % RADIANT_LIGHT_GROUP_EVERY == 0u) {
+		m->group_due = true;
+	}
 	if (m->role == RADIANT_LIGHT_MAIN &&
 	    m->m - m->ctrl_last > m->cfg.controller_timeout_msgs) {
 		/* 5.2.5: no controller for 2 min. */
@@ -376,6 +437,15 @@ void radiant_light_master_next(struct radiant_light_master *m, uint8_t *body)
 			return;
 		}
 		m->req_left = 0u;
+	}
+	if (m->group_due) {
+		/* Group sync: one rotation slot every 8th message, owed (not
+		 * dropped) while page 1 events and requests go first. */
+		m->group_due = false;
+		if (radiant_light_master_group_role(m) != RADIANT_LIGHT_SYNC_OFF &&
+		    m->group_domain != 0u && group_page(m, tx_us, body)) {
+			return;
+		}
 	}
 	/* 7.3.2: 1, 2, 80, 81; a main light with secondaries relays one
 	 * secondary's page 1 after each round (7.3.3). */
@@ -503,6 +573,8 @@ static void forward(struct radiant_light_master *m, const uint8_t *body, bool ac
 	 * every secondary goes twice, like a poll (7.3.3.2). */
 	m->fwd_left = acked ? 1u : 2u;
 }
+
+static bool has_phase(const struct radiant_light_master *m);
 
 static int rx_connect(struct radiant_light_master *m, const uint8_t *body)
 {
@@ -704,6 +776,26 @@ static int rx_request(struct radiant_light_master *m, const uint8_t *body, bool 
 	return 0;
 }
 
+static int rx_group_cmd(struct radiant_light_master *m, const uint8_t *body)
+{
+	struct radiant_light_group_cmd c;
+
+	if (radiant_light_group_cmd_decode(body, &c) != 0) {
+		return -EINVAL;
+	}
+	/* Built without group sync: ignored as any unknown page, so page 1
+	 * does not echo seq and the controller reports "failed". A main takes
+	 * it for its network (the marker carries it); a secondary under a
+	 * foreign main for itself; nobody for another light. */
+	if (!m->cfg.group_sync || (c.index != 0u && c.index != m->index)) {
+		return -ENOTSUP;
+	}
+	m->rider_sync_off = !c.on;
+	m->seq = c.seq;
+	event(m);
+	return 0;
+}
+
 int radiant_light_master_rx(struct radiant_light_master *m, const uint8_t *body)
 {
 	if (m == NULL || body == NULL) {
@@ -722,6 +814,8 @@ int radiant_light_master_rx(struct radiant_light_master *m, const uint8_t *body)
 		return rx_request(m, body, false);
 	case RADIANT_PROFILE_LIGHT_PAGE_MAIN_ID:
 		return 0; /* 5.2.4 keep-alive */
+	case RADIANT_LIGHT_PAGE_GROUP_CMD:
+		return rx_group_cmd(m, body);
 	default:
 		/* Page 35 (decimation) is optional and not offered. */
 		return -ENOTSUP;
@@ -763,11 +857,17 @@ int radiant_light_phase_decode(const uint8_t *body, struct radiant_light_phase *
 static int marker(struct radiant_light_master *m, uint8_t *body)
 {
 	struct radiant_light_phase p;
+	uint32_t sub = ((uint32_t)m->phase_cnt * 256u + MSG_CNT / 2u) / MSG_CNT;
 
 	p.mode = m->mode;
-	p.sync_off = false;
+	/* The network leaves group sync as one unit (0xFA to the main). */
+	p.sync_off = !group_on(m);
 	p.net_count = (uint16_t)(m->tick + 1u - m->phase_origin);
-	p.sub = m->phase_sub;
+	if (sub == 256u) {
+		sub = 0u;
+		p.net_count++;
+	}
+	p.sub = (uint8_t)sub;
 	m->marker_due = false;
 	return radiant_light_phase_encode(&p, body);
 }
@@ -886,8 +986,25 @@ int radiant_light_master_rx_shared(struct radiant_light_master *m, const uint8_t
 		/* The network clock, whatever mode either light runs. This
 		 * message is already counted (radiant_light_master_tick()'s
 		 * order), so the count is now's; the latest marker wins. */
-		m->phase_origin = m->tick - p.net_count;
-		m->phase_sub = p.sub;
+		uint16_t cnt = (uint16_t)(((uint32_t)p.sub * MSG_CNT + 128u) / 256u);
+		int32_t ahead = (int32_t)(int16_t)(uint16_t)(m->tick - m->phase_origin - p.net_count) *
+					(int32_t)MSG_CNT +
+				((int32_t)m->phase_cnt - (int32_t)cnt);
+
+		if (m->locked && ahead > RADIANT_LIGHT_SYNC_SMALL &&
+		    ahead < (int32_t)(RADIANT_LIGHT_SYNC_CYCLE / 2u) && has_phase(m)) {
+			/* Ahead (its main held, or a tick too many): hold lit
+			 * segments rather than jump back over a dark one. */
+			m->hold_left = (uint32_t)ahead;
+		} else {
+			m->phase_origin = m->tick - p.net_count;
+			m->phase_cnt = cnt;
+			m->hold_left = 0u;
+		}
+		m->locked = true;
+		m->marker_heard = true;
+		m->marker_tick = m->tick;
+		m->main_sync_off = p.sync_off;
 		return 0;
 	}
 	memcpy(b, body, 8u);
@@ -941,14 +1058,99 @@ static uint64_t ticks_us(uint32_t ticks)
 	return ((uint64_t)ticks * MSG_US_NUM) / MSG_US_DEN;
 }
 
+/* The defined pattern of the current mode: false for off, steady, random. */
+static bool pattern(const struct radiant_light_master *m,
+		    struct radiant_profile_light_mode_desc *d, uint8_t *n, uint64_t *seg_us)
+{
+	if (m->mode == 0u || radiant_light_master_mode_desc(m, m->mode, d) != 0 ||
+	    d->pattern != RADIANT_PROFILE_LIGHT_PATTERN_DEFINED) {
+		return false;
+	}
+	*n = radiant_profile_light_mode_segments(d);
+	*seg_us = (uint64_t)d->segment_10ms * 10000u;
+	return *n != 0u && *seg_us != 0u;
+}
+
+static bool has_phase(const struct radiant_light_master *m)
+{
+	struct radiant_profile_light_mode_desc d;
+	uint8_t n;
+	uint64_t seg_us;
+
+	return pattern(m, &d, &n, &seg_us);
+}
+
+/* Position at the last tick, in us from network count 0 (mod 8168 s). */
+static uint64_t base_us(const struct radiant_light_master *m)
+{
+	return ticks_us((uint16_t)(m->tick - m->phase_origin)) + cnt_us(m->phase_cnt);
+}
+
+/* Microseconds of the first `us` after the last tick that a hold keeps the
+ * pattern still: only while the PATTERN is lit, and no more than the hold
+ * owed and this cycle's budget allow. An off segment is never lengthened. */
+static uint64_t held_us(const struct radiant_light_master *m,
+			const struct radiant_profile_light_mode_desc *d, uint8_t n,
+			uint64_t seg_us, uint64_t us)
+{
+	uint64_t allow = cnt_us(m->hold_left < m->hold_budget ? m->hold_left : m->hold_budget);
+	uint64_t period = seg_us * n;
+	uint64_t p = base_us(m);
+	uint64_t held = 0u;
+
+	/* Two periods reach a lit segment if the pattern has one. */
+	for (uint32_t k = 0u; k < 2u * n + 2u && us > 0u && held < allow; k++) {
+		uint64_t q = p % period;
+
+		if (d->seg[q / seg_us] != RADIANT_PROFILE_LIGHT_LEVEL_OFF) {
+			uint64_t h = us < allow - held ? us : allow - held;
+
+			held += h;
+			us -= h;
+		} else {
+			uint64_t adv = seg_us - q % seg_us;
+
+			adv = us < adv ? us : adv;
+			p += adv;
+			us -= adv;
+		}
+	}
+	return held;
+}
+
 void radiant_light_master_tick(struct radiant_light_master *m)
 {
 	struct radiant_profile_light_mode_desc d;
+	uint8_t n;
+	uint64_t seg_us;
 
 	if (m == NULL) {
 		return;
 	}
+	if (m->hold_left > 0u) {
+		/* Commit what the last message held (its level() already
+		 * showed it), so the marker and 0xF9 carry the light's phase. */
+		uint32_t c = m->hold_left;
+
+		if (pattern(m, &d, &n, &seg_us)) {
+			c = us_cnt(held_us(m, &d, n, seg_us, MSG_US));
+			c = c < m->hold_left ? c : m->hold_left;
+			c = c < m->hold_budget ? c : m->hold_budget;
+			m->hold_budget -= c;
+			m->held_cycle += c;
+		}
+		/* A mode with no phase takes the rest at once. */
+		shift_phase(m, -(int32_t)c);
+		m->hold_left -= c;
+	}
 	m->tick++;
+	if (m->tick % RADIANT_LIGHT_HOLD_CYCLE_MSGS == 0u) {
+		if (m->held_cycle > m->held_max) {
+			m->held_max = m->held_cycle;
+		}
+		m->held_cycle = 0u;
+		m->hold_budget = RADIANT_LIGHT_HOLD_BUDGET;
+	}
 	/* A timed mode (Table 5-1: self-cancelling turn signals, 4 s) ends
 	 * by returning to the mode before it. */
 	if (m->mode != 0u && radiant_light_master_mode_desc(m, m->mode, &d) == 0 &&
@@ -990,13 +1192,70 @@ uint8_t radiant_light_master_level(const struct radiant_light_master *m, uint32_
 		return RADIANT_PROFILE_LIGHT_LEVEL_OFF;
 	}
 	/* The network count: 16 bits wrap at 8168 s, a whole number of every
-	 * period that divides 2 s, so the pattern runs on across the wrap. */
-	pos = (ticks_us((uint16_t)(m->tick - m->phase_origin)) + us +
-	       ((uint64_t)m->phase_sub * MSG_US_NUM) / (MSG_US_DEN * 256u)) %
+	 * period that divides 2 s, so the pattern runs on across the wrap. A
+	 * hold keeps a lit segment on for longer. */
+	pos = (base_us(m) + us - (m->hold_left > 0u ? held_us(m, &d, n, seg_us, us) : 0u)) %
 	      (seg_us * n);
 	s = (uint8_t)(pos / seg_us);
 	if (segment != NULL) {
 		*segment = s;
 	}
 	return d.seg[s];
+}
+
+uint16_t radiant_light_master_cycle_pos(const struct radiant_light_master *m, uint32_t us)
+{
+	struct radiant_profile_light_mode_desc d;
+	uint8_t n;
+	uint64_t seg_us;
+	uint64_t run = us;
+
+	if (m == NULL) {
+		return 0u;
+	}
+	if (m->hold_left > 0u && pattern(m, &d, &n, &seg_us)) {
+		run -= held_us(m, &d, n, seg_us, us);
+	}
+	/* 65536 messages of 4084 counts are a whole number of 2 s cycles. */
+	return (uint16_t)((uint32_t)(uint16_t)(m->tick - m->phase_origin) * MSG_CNT +
+			  m->phase_cnt + us_cnt(run));
+}
+
+enum radiant_light_sync_role radiant_light_master_group_role(const struct radiant_light_master *m)
+{
+	if (m == NULL || !group_on(m) || m->mode == 0u) {
+		return RADIANT_LIGHT_SYNC_OFF;
+	}
+	if (m->role == RADIANT_LIGHT_SECONDARY && m->marker_heard &&
+	    m->tick - m->marker_tick < RADIANT_LIGHT_FOREIGN_MSGS) {
+		return m->main_sync_off ? RADIANT_LIGHT_SYNC_OFF : RADIANT_LIGHT_SYNC_FOLLOW;
+	}
+	return RADIANT_LIGHT_SYNC_LEAD;
+}
+
+void radiant_light_master_group_set(struct radiant_light_master *m, uint16_t domain,
+				    uint8_t age_byte)
+{
+	if (m != NULL) {
+		m->group_domain = domain;
+		m->group_age = age_byte;
+	}
+}
+
+void radiant_light_master_group_correct(struct radiant_light_master *m, int32_t counts)
+{
+	if (m == NULL) {
+		return;
+	}
+	m->hold_left = 0u;
+	if (counts < -RADIANT_LIGHT_SYNC_SMALL && has_phase(m)) {
+		m->hold_left = (uint32_t)-counts;
+	} else {
+		shift_phase(m, counts);
+	}
+}
+
+bool radiant_light_master_group_busy(const struct radiant_light_master *m)
+{
+	return m != NULL && m->hold_left > 0u;
 }

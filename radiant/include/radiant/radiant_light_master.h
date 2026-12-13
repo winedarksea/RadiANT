@@ -30,6 +30,12 @@
  *   takes its pattern phase from it, whatever mode it runs. Lights in one
  *   mode flash together; lights in different modes flash on shared edges
  *   (every standard and Beacon period divides 2 s).
+ * - Group sync across riders (cfg.group_sync): page 0xF9 in the 0x23
+ *   rotation and the decisions of radiant_light_sync.h, which the app joins
+ *   to this master (radiant_light_master_group_*()). A rider turns it off
+ *   with page 0xFA until the light is next switched on. Sync never makes the
+ *   light darker for longer than its mode does: a correction over 20 ms is
+ *   absorbed only by holding lit segments longer, at most 250 ms per 2 s.
  *
  * Not thread safe: every call for one master from one context.
  */
@@ -40,6 +46,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <radiant/radiant_light_sync.h>
 #include <radiant/radiant_profile_common.h>
 #include <radiant/radiant_profile_light.h>
 
@@ -66,6 +73,14 @@ extern "C" {
 #define RADIANT_LIGHT_PHASE_SYNC_OFF  0x80u
 /* Shared-channel messages between markers: ~1 s. */
 #define RADIANT_LIGHT_PHASE_EVERY     8u
+/* One message in counts of 1/32768 s (RADIANT_PROFILE_LIGHT_PERIOD). */
+#define RADIANT_LIGHT_MSG_COUNTS      4084u
+/* A secondary that has heard no marker for this many messages (10 s) has a
+ * foreign main: it takes part in group sync on its own. */
+#define RADIANT_LIGHT_FOREIGN_MSGS    80u
+/* Holds: at most this many counts (250 ms) per this many messages (~2 s). */
+#define RADIANT_LIGHT_HOLD_BUDGET     8192u
+#define RADIANT_LIGHT_HOLD_CYCLE_MSGS 16u
 
 /* 2 min of broadcast messages at 4084 counts: 120 * 32768 / 4084. */
 #define RADIANT_LIGHT_CONTROLLER_TIMEOUT_MSGS 963u
@@ -124,6 +139,8 @@ struct radiant_light_master_cfg {
 	uint8_t  battery_capacity;  /* 200 mAh units, 0xFF unknown */
 	uint8_t  battery;           /* RADIANT_PROFILE_LIGHT_BATTERY_* */
 	uint8_t  initial_mode;      /* 0 = off */
+	bool     group_sync;        /* takes part in group sync across riders
+				     * (0xF9, 0xFA); a maker's build switch */
 	struct radiant_profile_common_id id; /* pages 80/81, 16/17 */
 	uint16_t device_number;     /* own 0x23 channel ID */
 	uint8_t  trans_type;
@@ -186,15 +203,30 @@ struct radiant_light_master {
 	uint8_t  sreq_desc;
 	uint8_t  sreq_left;
 	/* Pattern clock, in ticks of the reference channel. The pattern
-	 * position is (uint16_t)(tick - phase_origin) messages plus phase_sub
-	 * 256ths: the network count, the same on every light of a network. */
+	 * position is (uint16_t)(tick - phase_origin) messages plus phase_cnt
+	 * counts: the network count, the same on every light of a network. */
 	uint32_t tick;
 	uint32_t phase_origin;    /* tick at network count 0 */
 	uint32_t mode_start;      /* tick the current mode began (timed modes) */
-	uint8_t  phase_sub;       /* 1/256 of a message, from the marker */
+	uint16_t phase_cnt;       /* counts past the message, 0..4083 */
 	bool     marker_due;      /* main: a marker is owed: set every
 				   * RADIANT_LIGHT_PHASE_EVERY shared
 				   * messages, cleared when one is sent */
+	bool     locked;          /* secondary: has a marker's phase */
+	bool     marker_heard;    /* secondary: a marker since connecting */
+	bool     main_sync_off;   /* secondary: its main's marker says off */
+	uint32_t marker_tick;     /* secondary: tick of the last marker */
+	/* Holds (moving the phase back without a dark gap): counts still to
+	 * absorb, and what this ~2 s cycle may still absorb. */
+	uint32_t hold_left;
+	uint32_t hold_budget;
+	uint32_t held_cycle;      /* absorbed this cycle (diagnostics) */
+	uint32_t held_max;        /* the most absorbed in one cycle */
+	/* Group sync. */
+	bool     rider_sync_off;  /* page 0xFA said off (until switched off) */
+	bool     group_due;       /* a 0xF9 is owed in the 0x23 rotation */
+	uint16_t group_domain;    /* what it carries; 0: none */
+	uint8_t  group_age;       /* age byte, relay bit included */
 	/* Pending channel action. */
 	enum radiant_light_action action;
 	struct radiant_light_action_args action_args;
@@ -208,8 +240,12 @@ int radiant_light_master_init(struct radiant_light_master *m,
 			      const struct radiant_light_master_cfg *cfg);
 
 /* Next page for the 0x23 broadcast channel, broadcast layout. Call once
- * per message. */
+ * per message. radiant_light_master_next_at() also says when the frame goes
+ * out, `tx_us` after the last tick, which a 0xF9 needs; plain
+ * radiant_light_master_next() assumes a message after it. */
 void radiant_light_master_next(struct radiant_light_master *m, uint8_t *body);
+void radiant_light_master_next_at(struct radiant_light_master *m, uint8_t *body,
+				  uint32_t tx_us);
 
 /* A page a controller sent on the broadcast channel (acknowledged or not):
  * Connect, Light Settings, Disconnect, page 70 (and any other page, which
@@ -263,15 +299,41 @@ void radiant_light_master_set_battery(struct radiant_light_master *m, uint8_t le
  * the timer that already fired for it, or by a tick now), THEN the frame
  * goes to radiant_light_master_rx_shared(), so a marker sets the count of
  * the message it came in. Every marker heard re-sets the phase, so one
- * heard marker corrects any miscount. A light on its own (unconnected, or
- * a main with no secondaries) starts its pattern at a mode change; a light
- * in a network keeps the network's phase across mode changes. radiant_light_master_level() gives the output level
+ * heard marker corrects any miscount; a secondary found more than 20 ms
+ * (and under 1 s) ahead holds lit segments until it is back in step,
+ * rather than jumping back (radiant_light_master_group_correct()'s rule).
+ * A light on its own (unconnected, or a main with no secondaries) starts
+ * its pattern at a mode change, unless it takes part in group sync; a light
+ * in a network keeps the network's phase across mode changes. Holds move
+ * the phase only at a tick, so the marker and 0xF9 carry what the light
+ * shows. radiant_light_master_level() gives the output level
  * (RADIANT_PROFILE_LIGHT_LEVEL_*) `us` after the last tick, and the segment
  * index through *segment when not NULL.
  */
 void radiant_light_master_tick(struct radiant_light_master *m);
 uint8_t radiant_light_master_level(const struct radiant_light_master *m, uint32_t us,
 				   uint8_t *segment);
+
+/*
+ * Group sync glue (radiant_light_sync.h). The role: OFF without
+ * cfg.group_sync, after a rider's 0xFA off, in mode 0, or as a secondary
+ * whose RadiANT main says off; FOLLOW for a secondary that heard its main's
+ * marker in the last RADIANT_LIGHT_FOREIGN_MSGS messages; LEAD otherwise.
+ */
+enum radiant_light_sync_role radiant_light_master_group_role(const struct radiant_light_master *m);
+/* What the 0xF9 carries (radiant_light_sync_advert()); domain 0: none. */
+void radiant_light_master_group_set(struct radiant_light_master *m, uint16_t domain,
+				    uint8_t age_byte);
+/* Move the phase by `counts` (negative: back). Applied at once within
+ * RADIANT_LIGHT_SYNC_SMALL, or in a mode with no phase (steady, random,
+ * off); a larger move back is held out of lit segments, at most
+ * RADIANT_LIGHT_HOLD_BUDGET per cycle; a larger move forward (never asked
+ * by radiant_light_sync) is applied at once. Replaces a hold in progress. */
+void radiant_light_master_group_correct(struct radiant_light_master *m, int32_t counts);
+/* A hold is still being absorbed. */
+bool radiant_light_master_group_busy(const struct radiant_light_master *m);
+/* The position in the 2 s cycle, in counts, `us` after the last tick. */
+uint16_t radiant_light_master_cycle_pos(const struct radiant_light_master *m, uint32_t us);
 
 /* Page 5 for a mode this light supports, -ENOTSUP otherwise. */
 int radiant_light_master_mode_desc(const struct radiant_light_master *m, uint8_t mode,

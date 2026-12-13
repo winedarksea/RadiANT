@@ -8,6 +8,7 @@ target_include_directories(app PRIVATE ../../src ../../../../radiant/include)
 # light_glue.h runs radiant_light_master: the light and what it links against.
 target_sources(app PRIVATE
   ../../../../radiant/src/profiles/radiant_light_master.c
+  ../../../../radiant/src/profiles/radiant_light_sync.c
   ../../../../radiant/src/profiles/radiant_profile_light.c
   ../../../../radiant/src/profiles/radiant_profile_common.c
   ../../../../radiant/src/profiles/radiant_profile_bits.c
