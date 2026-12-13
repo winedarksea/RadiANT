@@ -1142,6 +1142,39 @@ ZTEST(radiant_light_master, test_patterns_run_on_across_the_count_wrap)
 	}
 }
 
+/* The marker's byte 7 places the secondary a fraction of a message later:
+ * 128/256 is half a message, about 62.3 ms on the pattern. */
+ZTEST(radiant_light_master, test_marker_sub_offset_shifts_the_pattern)
+{
+	struct radiant_light_phase ph = {.mode = RADIANT_LIGHT_MODE_BEACON, .net_count = 7u};
+	uint8_t body[8];
+	uint32_t moved = 0u;
+
+	init_tail(&lm);
+	init_tail(&lm2);
+	join(&lm, 2u);
+	join(&lm2, 3u);
+	set_mode_cmd(&lm, 0u, RADIANT_LIGHT_MODE_BEACON);
+	set_mode_cmd(&lm2, 0u, RADIANT_LIGHT_MODE_BEACON);
+	zassert_equal(radiant_light_phase_encode(&ph, body), 0);
+	zassert_equal(radiant_light_master_rx_shared(&lm, body), 0);
+	ph.sub = 128u;
+	zassert_equal(radiant_light_phase_encode(&ph, body), 0);
+	zassert_equal(radiant_light_master_rx_shared(&lm2, body), 0);
+	zassert_equal(lm2.phase_sub, 128u);
+	zassert_equal(net_count(&lm), net_count(&lm2));
+
+	for (uint32_t us = 0u; us < 2000000u; us += 5000u) {
+		/* 7 messages, then half of one: 7.5 * 4084 / 32768 s. */
+		uint64_t pos = 7ull * 4084000000ull / 32768u + 4084000000ull / 65536u + us;
+		uint8_t want = ref_level(&lm2, RADIANT_LIGHT_MODE_BEACON, pos);
+
+		zassert_equal(radiant_light_master_level(&lm2, us, NULL), want, "at %u us", us);
+		moved += radiant_light_master_level(&lm, us, NULL) != want;
+	}
+	zassert_true(moved > 0u, "byte 7 did not move the pattern");
+}
+
 /* A forwarded command takes the marker's slot: the marker goes out after
  * it, not a second later. */
 ZTEST(radiant_light_master, test_forward_delays_the_marker_without_dropping_it)

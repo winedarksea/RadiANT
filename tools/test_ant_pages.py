@@ -4280,6 +4280,27 @@ class TestLightMaster(unittest.TestCase):
                     pos = (k * 4084000000 // 32768 + us) % period
                     self.assertEqual(m.level(us)[0], d["seg"][pos // seg_us], (mode, k))
 
+    def test_marker_sub_offset_shifts_the_pattern(self):
+        a, b = self.tail(), self.tail()
+        self.join(a, 2)
+        self.join(b, 3)
+        for m in (a, b):
+            self.set_mode(m, 0, 63)
+        a.rx_shared(ap.encode_lgt_phase(63, 7))
+        b.rx_shared(ap.encode_lgt_phase(63, 7, sub=128))
+        self.assertEqual(b.phase_sub, 128)
+        self.assertEqual(self.net_count(a), self.net_count(b))
+        d = b.mode_desc(63)
+        seg_us = d["segment_10ms"] * 10000
+        period = seg_us * ap.lgt_mode_segments(d["seg"])
+        moved = 0
+        for us in range(0, 2000000, 5000):
+            pos = (7 * 4084000000 // 32768 + 4084000000 // 65536 + us) % period
+            want = d["seg"][pos // seg_us]
+            self.assertEqual(b.level(us)[0], want, us)
+            moved += a.level(us)[0] != want
+        self.assertGreater(moved, 0)
+
     def test_forward_delays_the_marker_without_dropping_it(self):
         m = self.tail()
         self.connect_main(m, 1)
