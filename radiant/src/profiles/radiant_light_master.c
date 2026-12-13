@@ -646,6 +646,9 @@ static int rx_connect(struct radiant_light_master *m, const uint8_t *body)
 			}
 			m->role = RADIANT_LIGHT_SECONDARY;
 			m->index = c.light_index;
+			/* Group sync waits RADIANT_LIGHT_FOREIGN_MSGS for a
+			 * marker before it takes the main for a foreign one. */
+			m->marker_tick = m->tick;
 			m->main_device = c.main_device;
 			m->main_trans = c.main_trans;
 			set_action(m, RADIANT_LIGHT_ACT_OPEN_SHARED_SLAVE, c.main_device,
@@ -861,7 +864,7 @@ static int marker(struct radiant_light_master *m, uint8_t *body)
 
 	p.mode = m->mode;
 	/* The network leaves group sync as one unit (0xFA to the main). */
-	p.sync_off = !group_on(m);
+	p.sync_off = m->rider_sync_off;
 	p.net_count = (uint16_t)(m->tick + 1u - m->phase_origin);
 	if (sub == 256u) {
 		sub = 0u;
@@ -1144,12 +1147,33 @@ void radiant_light_master_tick(struct radiant_light_master *m)
 		m->hold_left -= c;
 	}
 	m->tick++;
-	if (m->tick % RADIANT_LIGHT_HOLD_CYCLE_MSGS == 0u) {
-		if (m->held_cycle > m->held_max) {
-			m->held_max = m->held_cycle;
+	{
+		/* The hold budget comes back once the pattern has been dark
+		 * (a tick in an off segment) and RADIANT_LIGHT_HOLD_CYCLE_MSGS
+		 * have passed, so one flash is never held twice: a flash runs
+		 * at most RADIANT_LIGHT_HOLD_BUDGET longer. A pattern that is
+		 * never dark has no flash to stretch: every cycle. */
+		bool dark = false;
+		bool has_dark = false;
+
+		if (pattern(m, &d, &n, &seg_us)) {
+			for (uint8_t i = 0u; i < n; i++) {
+				has_dark = has_dark || d.seg[i] == RADIANT_PROFILE_LIGHT_LEVEL_OFF;
+			}
+			dark = radiant_light_master_level(m, 0u, NULL) ==
+			       RADIANT_PROFILE_LIGHT_LEVEL_OFF;
 		}
-		m->held_cycle = 0u;
-		m->hold_budget = RADIANT_LIGHT_HOLD_BUDGET;
+		m->dark_seen = m->dark_seen || dark;
+		if (m->tick - m->refill_tick >= RADIANT_LIGHT_HOLD_CYCLE_MSGS &&
+		    (m->dark_seen || !has_dark)) {
+			if (m->held_cycle > m->held_max) {
+				m->held_max = m->held_cycle;
+			}
+			m->held_cycle = 0u;
+			m->hold_budget = RADIANT_LIGHT_HOLD_BUDGET;
+			m->refill_tick = m->tick;
+			m->dark_seen = false;
+		}
 	}
 	/* A timed mode (Table 5-1: self-cancelling turn signals, 4 s) ends
 	 * by returning to the mode before it. */
@@ -1226,9 +1250,12 @@ enum radiant_light_sync_role radiant_light_master_group_role(const struct radian
 	if (m == NULL || !group_on(m) || m->mode == 0u) {
 		return RADIANT_LIGHT_SYNC_OFF;
 	}
-	if (m->role == RADIANT_LIGHT_SECONDARY && m->marker_heard &&
+	if (m->role == RADIANT_LIGHT_SECONDARY &&
 	    m->tick - m->marker_tick < RADIANT_LIGHT_FOREIGN_MSGS) {
-		return m->main_sync_off ? RADIANT_LIGHT_SYNC_OFF : RADIANT_LIGHT_SYNC_FOLLOW;
+		/* Following its RadiANT main; or just connected, waiting to
+		 * learn whether the main sends markers. */
+		return !m->marker_heard || m->main_sync_off ? RADIANT_LIGHT_SYNC_OFF
+							     : RADIANT_LIGHT_SYNC_FOLLOW;
 	}
 	return RADIANT_LIGHT_SYNC_LEAD;
 }

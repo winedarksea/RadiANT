@@ -142,6 +142,10 @@ ZTEST(radiant_light_sync, test_decoders_fuzz)
 			b[0] = (i & 2) != 0 ? 0xF9u : 0xFAu;
 			b[(i & 2) != 0 ? 1 : 2] = 0x52u;
 			b[(i & 2) != 0 ? 2 : 3] = 0x01u;
+			if ((i & 2) == 0 && (i & 4) != 0) {
+				b[1] &= 0x3Fu;
+				b[5] &= 0x01u;
+			}
 		}
 		if (radiant_light_group_decode(b, &g) == 0) {
 			ok_g++;

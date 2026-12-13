@@ -23,6 +23,11 @@
  * Edge does). Each light must be bound and pinned to a self channel. A
  * secondary's "mode"/"off" then go through its main light with its index;
  * "mode N all"/"off all" on the main light's topic reach every light.
+ *
+ * "sync off"/"sync on": group sync across riders (RadiANT page 0xFA), on the
+ * light's own channel. On a main light's topic it is the whole network's
+ * (index 1: the main light carries it to its secondaries). A light without
+ * it never echoes: "failed".
  */
 
 #ifndef LIGHT_CTRL_H_

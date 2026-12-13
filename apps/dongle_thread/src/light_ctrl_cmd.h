@@ -7,7 +7,8 @@
  *
  * Command topic:  radiant/<bridge id>/<binding uuid>/light/set
  * Payloads:       "connect", "mode <1-63>[ all]", "off[ all]", "disconnect",
- *                 "join <main light's binding uuid, 16 lower-case hex>"
+ *                 "join <main light's binding uuid, 16 lower-case hex>",
+ *                 "sync off", "sync on" (group sync across riders, page 0xFA)
  * Result topic:   radiant/<bridge id>/<binding uuid>/light/result
  * Result payload: "<command> <ok|failed|lost|busy|no_light|no_network|refused>"
  */
@@ -28,6 +29,7 @@ enum light_ctrl_op {
 	LIGHT_CTRL_OP_OFF,
 	LIGHT_CTRL_OP_DISCONNECT,
 	LIGHT_CTRL_OP_JOIN,
+	LIGHT_CTRL_OP_SYNC,
 };
 
 struct light_ctrl_req {
@@ -35,6 +37,7 @@ struct light_ctrl_req {
 	uint8_t  op;          /* enum light_ctrl_op */
 	uint8_t  mode;        /* LIGHT_CTRL_OP_MODE: 1-63 */
 	bool     all;         /* mode/off: every light of this main's network */
+	bool     sync_on;     /* LIGHT_CTRL_OP_SYNC: on, else off */
 	uint64_t main_uuid;   /* LIGHT_CTRL_OP_JOIN: the main light's binding */
 	uint32_t main_source; /* ...its binding index, filled by the caller */
 	uint64_t uuid;        /* the binding's uuid when queued; 0: not checked */
@@ -48,6 +51,7 @@ static inline const char *light_ctrl_op_name(uint8_t op)
 	case LIGHT_CTRL_OP_OFF:        return "off";
 	case LIGHT_CTRL_OP_DISCONNECT: return "disconnect";
 	case LIGHT_CTRL_OP_JOIN:       return "join";
+	case LIGHT_CTRL_OP_SYNC:       return "sync";
 	default:                       return "?";
 	}
 }
@@ -94,6 +98,7 @@ static inline int light_ctrl_parse(const char *p, size_t len, struct light_ctrl_
 	}
 	r->mode = 0u;
 	r->all = false;
+	r->sync_on = false;
 	r->uuid = 0u;
 	r->main_uuid = 0u;
 	if (len > 4u && memcmp(&p[len - 4u], " all", 4u) == 0 &&
@@ -119,6 +124,11 @@ static inline int light_ctrl_parse(const char *p, size_t len, struct light_ctrl_
 	}
 	if (light_ctrl_word(p, len, "disconnect")) {
 		r->op = LIGHT_CTRL_OP_DISCONNECT;
+		return 0;
+	}
+	if (light_ctrl_word(p, len, "sync off") || light_ctrl_word(p, len, "sync on")) {
+		r->op = LIGHT_CTRL_OP_SYNC;
+		r->sync_on = len == 7u;
 		return 0;
 	}
 	if (len >= 6u && len <= 7u && memcmp(p, "mode ", 5u) == 0) {

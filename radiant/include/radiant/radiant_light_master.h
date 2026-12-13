@@ -78,7 +78,8 @@ extern "C" {
 /* A secondary that has heard no marker for this many messages (10 s) has a
  * foreign main: it takes part in group sync on its own. */
 #define RADIANT_LIGHT_FOREIGN_MSGS    80u
-/* Holds: at most this many counts (250 ms) per this many messages (~2 s). */
+/* Holds: at most this many counts (250 ms) per flash, given back once the
+ * pattern has been dark and at least this many messages (~2 s) passed. */
 #define RADIANT_LIGHT_HOLD_BUDGET     8192u
 #define RADIANT_LIGHT_HOLD_CYCLE_MSGS 16u
 
@@ -220,8 +221,10 @@ struct radiant_light_master {
 	 * absorb, and what this ~2 s cycle may still absorb. */
 	uint32_t hold_left;
 	uint32_t hold_budget;
-	uint32_t held_cycle;      /* absorbed this cycle (diagnostics) */
-	uint32_t held_max;        /* the most absorbed in one cycle */
+	uint32_t held_cycle;      /* absorbed since the budget came back */
+	uint32_t held_max;        /* the most absorbed on one budget */
+	uint32_t refill_tick;     /* tick the budget last came back */
+	bool     dark_seen;       /* a tick in an off segment since then */
 	/* Group sync. */
 	bool     rider_sync_off;  /* page 0xFA said off (until switched off) */
 	bool     group_due;       /* a 0xF9 is owed in the 0x23 rotation */
@@ -317,8 +320,11 @@ uint8_t radiant_light_master_level(const struct radiant_light_master *m, uint32_
 /*
  * Group sync glue (radiant_light_sync.h). The role: OFF without
  * cfg.group_sync, after a rider's 0xFA off, in mode 0, or as a secondary
- * whose RadiANT main says off; FOLLOW for a secondary that heard its main's
- * marker in the last RADIANT_LIGHT_FOREIGN_MSGS messages; LEAD otherwise.
+ * whose RadiANT main says off, or in its first RADIANT_LIGHT_FOREIGN_MSGS
+ * messages as a secondary with no marker yet; FOLLOW for a secondary that
+ * heard its main's marker in the last RADIANT_LIGHT_FOREIGN_MSGS messages;
+ * LEAD otherwise (a secondary that has heard none for that long has a
+ * foreign main).
  */
 enum radiant_light_sync_role radiant_light_master_group_role(const struct radiant_light_master *m);
 /* What the 0xF9 carries (radiant_light_sync_advert()); domain 0: none. */

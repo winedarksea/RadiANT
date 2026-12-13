@@ -2233,9 +2233,10 @@ clock that may wrap. Using it from an app:
    returns 1, send the frame it gives as acknowledged data, then report that
    transfer's `EVENT_TRANSFER_TX_COMPLETED` or `_FAILED` to
    `radiant_light_ctrl_tx_result()`. It hands out one frame at a time.
-4. Start a command with `radiant_light_ctrl_connect()`, `_settings()` or
-   `_disconnect()`, and hear its result through `cfg.done`: ok, failed or
-   lost.
+4. Start a command with `radiant_light_ctrl_connect()`, `_settings()`,
+   `_disconnect()` or `_group_sync()` (RadiANT page `0xFA`, confirmed by
+   page 1's sequence echo like Light Settings), and hear its result through
+   `cfg.done`: ok, failed or lost.
 
 The rules it follows:
 
@@ -2320,7 +2321,11 @@ than one index left unused per light that failed. A queued command is checked wh
 binding uuid it named, and so is a join's main light, so a rebound index
 never gets another light's command.
 After that, `mode`/`off` on a secondary's topic go through its main light,
-and `mode N all`/`off all` on the main light's topic reach every light. A
+and `mode N all`/`off all` on the main light's topic reach every light.
+`sync off`/`sync on` (RadiANT page `0xFA`, group sync across riders) go to
+the light on its own channel under its own index; on the main light (index
+1) they are the whole network's, which the main light carries to its
+secondaries. A light without group sync never echoes them: `failed`. A
 connected light keeps its controller. A command for a fifth light takes an
 idle controller, or is answered `busy`, so no network lapses. Each light
 must be bound and pinned to a self channel. Removing one secondary (5.2.6.2)

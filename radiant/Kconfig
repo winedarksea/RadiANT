@@ -1468,6 +1468,19 @@ config RADIANT_BRIDGE
 	  register a sink have a symbol each below, because a sink is kept
 	  by the linker whether or not anything calls it.
 
+config RADIANT_LIGHT_GROUP_SYNC
+	bool "Bike Lights: group sync across riders (a light's build switch)"
+	help
+	  For firmware that runs radiant_light_master as a bike light
+	  (apps/bike_light sets it). On: the light joins RadiANT lights on
+	  other riders in one blink phase (radiant_light_sync.h): page 0xF9
+	  in its 0x23 rotation, a background scan of 1.1 s every 20 s, and
+	  page 0xFA from a controller turns it off until the light is next
+	  switched on. Off: the light never scans, never sends 0xF9 and
+	  ignores 0xFA; it still follows its own network's 0xF8 marker.
+	  radiant itself reads nothing from it: the application passes it on
+	  as radiant_light_master_cfg.group_sync.
+
 if RADIANT_BRIDGE
 
 config RADIANT_BRIDGE_RING_CAP

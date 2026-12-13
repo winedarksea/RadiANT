@@ -5998,6 +5998,19 @@ LGT_ACT_OPEN_SHARED_SLAVE = "open-shared-slave"
 LGT_ACT_CLOSE_SHARED = "close-shared"
 _LGT_MSG_US_NUM = 4084 * 1000000
 _LGT_MSG_US_DEN = 32768
+LGT_MSG_COUNTS = 4084              # one message in counts of 1/32768 s
+_LGT_MSG_US = 124634               # a message, rounded to the microsecond
+LGT_FOREIGN_MSGS = 80              # 10 s without a marker: a foreign main
+LGT_HOLD_BUDGET = 8192             # counts (250 ms) a flash may be held
+LGT_HOLD_CYCLE_MSGS = 16           # messages before the budget comes back
+
+
+def _lgt_cnt_us(cnt: int) -> int:
+    return cnt * 15625 // 512
+
+
+def _lgt_us_cnt(us: int) -> int:
+    return (us * 512 + 7812) // 15625
 
 
 def encode_lgt_phase(mode: int, net_count: int, sync_off: bool = False,
@@ -6023,6 +6036,384 @@ def decode_lgt_phase(p: bytes):
             "net_count": p[5] | (p[6] << 8), "sub": p[7]}
 
 
+# -- Group sync across riders: the mirror of radiant_light_sync.c --
+
+LGT_PAGE_GROUP = 0xF9               # group phase, 0x23 broadcast rotation
+LGT_PAGE_GROUP_CMD = 0xFA           # group sync on/off, a controller's command
+LGT_GROUP_SIGNATURE = 0x52
+LGT_GROUP_VERSION = 0x01
+LGT_GROUP_RELAY = 0x80
+LGT_GROUP_CMD_ON = 0x01
+LGT_GROUP_EVERY = 8                 # 0x23 messages between 0xF9 pages
+LGT_SYNC_CYCLE = 65536              # counts of 1/32768 s: 2 s
+LGT_SYNC_SMALL = 655                # 20 ms: applied at once
+LGT_SYNC_CONSISTENT = 164           # 5 ms: switch hysteresis
+LGT_SYNC_AGE_MAX = 9                # 256 min and over
+LGT_SYNC_MEMBERS = 16
+LGT_SYNC_WINDOW_MS = 1100
+LGT_SYNC_PERIOD_MS = 20000
+LGT_SYNC_BURST_PERIOD_MS = 5000
+LGT_SYNC_BURST_MS = 60000
+LGT_SYNC_LEASE_MS = 300000
+LGT_SYNC_MEMORY_MS = 600000
+LGT_SYNC_TRIP_MS = 1800000
+LGT_SYNC_MAX_SWITCHES = 6
+LGT_SYNC_LEFT = 4
+LGT_SYNC_OFF, LGT_SYNC_LEAD, LGT_SYNC_FOLLOW = 0, 1, 2
+_LGT_MIN_MS = 60000
+
+
+def encode_lgt_group(pos: int, domain: int, age: int, relay: bool = False) -> bytes:
+    """Page 0xF9, broadcast layout: the sender's position in the 2 s cycle
+    (counts), the domain (founder's device number, never 0), the age code
+    and the relay bit. ValueError where radiant_light_group_encode() says
+    -EINVAL (domain 0, age above the maximum)."""
+    if not 0 <= pos <= 0xFFFF:
+        raise ValueError("pos 0-65535")
+    if not 1 <= domain <= 0xFFFF or not 0 <= age <= LGT_SYNC_AGE_MAX:
+        raise ValueError("domain 1-65535, age 0-9")
+    return bytes([LGT_PAGE_GROUP, LGT_GROUP_SIGNATURE, LGT_GROUP_VERSION,
+                  pos & 0xFF, pos >> 8, domain & 0xFF, domain >> 8,
+                  age | (LGT_GROUP_RELAY if relay else 0)])
+
+
+def decode_lgt_group(p: bytes):
+    """{page, pos, domain, age, relay}, or None where the C decoder refuses:
+    wrong page, signature or version, domain 0, age above the maximum."""
+    if (p[0] != LGT_PAGE_GROUP or p[1] != LGT_GROUP_SIGNATURE
+            or p[2] != LGT_GROUP_VERSION):
+        return None
+    domain = p[5] | (p[6] << 8)
+    age = p[7] & ~LGT_GROUP_RELAY & 0xFF
+    if domain == 0 or age > LGT_SYNC_AGE_MAX:
+        return None
+    return {"page": LGT_PAGE_GROUP, "pos": p[3] | (p[4] << 8), "domain": domain,
+            "age": age, "relay": bool(p[7] & LGT_GROUP_RELAY)}
+
+
+def encode_lgt_group_cmd(index: int, seq: int, on: bool) -> bytes:
+    """Page 0xFA, broadcast layout: [1] light index (0 every light),
+    [4] seq (echoed on page 1), [5] bit 0 on. ValueError for an index over 63."""
+    if not 0 <= index <= LGT_INDEX_MAX or not 0 <= seq <= 0xFF:
+        raise ValueError("index 0-63, seq 0-255")
+    return bytes([LGT_PAGE_GROUP_CMD, index, LGT_GROUP_SIGNATURE, LGT_GROUP_VERSION,
+                  seq, LGT_GROUP_CMD_ON if on else 0, 0xFF, 0xFF])
+
+
+def decode_lgt_group_cmd(p: bytes):
+    """{page, index, seq, on}, or None where the C decoder refuses: wrong
+    page, index over 63, signature, version, reserved flag bits set."""
+    if (p[0] != LGT_PAGE_GROUP_CMD or p[1] > LGT_INDEX_MAX
+            or p[2] != LGT_GROUP_SIGNATURE or p[3] != LGT_GROUP_VERSION
+            or p[5] & ~LGT_GROUP_CMD_ON & 0xFF):
+        return None
+    return {"page": LGT_PAGE_GROUP_CMD, "index": p[1], "seq": p[4],
+            "on": bool(p[5] & LGT_GROUP_CMD_ON)}
+
+
+def _lgt_decode_group(p: bytes) -> dict:
+    d = decode_lgt_group(p)
+    return d if d is not None else decode_lgt_opaque(p)
+
+
+def _lgt_decode_group_cmd(p: bytes) -> dict:
+    d = decode_lgt_group_cmd(p)
+    return d if d is not None else decode_lgt_opaque(p)
+
+
+def lgt_sync_age_code(age_ms: int) -> int:
+    """0 under a minute, else 1 + log2(minutes), at most LGT_SYNC_AGE_MAX."""
+    mins = (age_ms & 0xFFFFFFFF) // _LGT_MIN_MS
+    code = 0
+    while mins and code < LGT_SYNC_AGE_MAX:
+        code += 1
+        mins >>= 1
+    return code
+
+
+def _u32(v: int) -> int:
+    return v & 0xFFFFFFFF
+
+
+def _s16(v: int) -> int:
+    v &= 0xFFFF
+    return v - 0x10000 if v & 0x8000 else v
+
+
+def _cdiv(a: int, b: int) -> int:
+    """C integer division (truncates toward zero)."""
+    q = abs(a) // abs(b)
+    return q if (a >= 0) == (b >= 0) else -q
+
+
+class LightSync:
+    """Group sync across riders, the mirror of radiant_light_sync.c method
+    for method: init (the constructor), step, heard, take, advert. Times in
+    the caller's ms clock, uint32 wrap as in C. `stats` mirrors
+    struct radiant_light_sync_stats."""
+
+    def __init__(self, self_dev: int, now_ms: int):
+        self.self_dev = self_dev
+        self.active = self.in_window = self.tripped = self.follow_known = False
+        self.role = LGT_SYNC_OFF
+        self.domain = 0
+        self.born_ms = self.now_ms = self.start_ms = 0
+        self.window_start_ms = self.next_window_ms = self.last_member_ms = 0
+        self.trip_until_ms = self.window_no = 0
+        self.heard_ = []                   # dicts: dev, domain, age, relay, off
+        self.cand_domain = self.cand_off = self.cand_window = 0
+        self.left = [0] * LGT_SYNC_LEFT
+        self.left_ms = [0] * LGT_SYNC_LEFT
+        self.ev_ms = []                    # newest last, at most 2
+        self.sw_ms = []
+        self.pending, self.pending_set = 0, False
+        self.stats = dict(windows=0, heard=0, corrections=0, large=0, switches=0,
+                          flip_backs=0, trips=0, last_median=0, last_members=0)
+        self.now_ms = _u32(now_ms)
+        self._restart()
+
+    @property
+    def n_heard(self) -> int:
+        return len(self.heard_)
+
+    # -- helpers --
+    @staticmethod
+    def _code_floor_ms(code: int) -> int:
+        return 0 if code == 0 else (1 << (code - 1)) * _LGT_MIN_MS
+
+    @staticmethod
+    def _within(now: int, t: int, span: int) -> bool:
+        return _u32(now - t) < span
+
+    @staticmethod
+    def _reached(now: int, t: int) -> bool:
+        return _u32(now - t) < 0x80000000
+
+    def _own_code(self) -> int:
+        return lgt_sync_age_code(_u32(self.now_ms - self.born_ms))
+
+    @staticmethod
+    def _better(code_a, a, code_b, b) -> bool:
+        return code_a > code_b or (code_a == code_b and a < b)
+
+    @staticmethod
+    def _median(v: list) -> int:
+        v = sorted(v)
+        n = len(v)
+        if n & 1:
+            return v[n // 2]
+        return _cdiv(v[n // 2 - 1] + v[n // 2], 2)
+
+    def _domain_median(self, domain: int):
+        """(median, n) of the members of `domain` heard, members proper if
+        any, else relays; None when none."""
+        v = [h["off"] for h in self.heard_ if h["domain"] == domain and not h["relay"]]
+        r = [h["off"] for h in self.heard_ if h["domain"] == domain and h["relay"]]
+        if v:
+            return self._median(v), len(v)
+        if r:
+            return self._median(r), len(r)
+        return None
+
+    def _found(self) -> None:
+        self.domain = self.self_dev
+        self.born_ms = self.now_ms
+        self.last_member_ms = self.now_ms
+        self.cand_domain = 0
+
+    def _restart(self) -> None:
+        self._found()
+        self.start_ms = self.now_ms
+        self.next_window_ms = self.now_ms
+        self.in_window = False
+        self.heard_ = []
+        self.pending_set = False
+        self.follow_known = False
+
+    def _breaker_event(self) -> None:
+        if len(self.ev_ms) == 2:
+            self.ev_ms = self.ev_ms[1:]
+        self.ev_ms.append(self.now_ms)
+        if (len(self.ev_ms) == 2
+                and self._within(self.now_ms, self.ev_ms[0], LGT_SYNC_MEMORY_MS)):
+            self.tripped = True
+            self.trip_until_ms = _u32(self.now_ms + LGT_SYNC_TRIP_MS)
+            self.in_window = False
+            self.pending_set = False
+            self.ev_ms = []
+            self.stats["trips"] += 1
+
+    def _set_pending(self, c: int) -> None:
+        self.pending = c
+        self.pending_set = c != 0
+
+    def _switch_to(self, domain: int, code: int, off: int) -> None:
+        for i in range(LGT_SYNC_LEFT):
+            if (self.left[i] == domain
+                    and self._within(self.now_ms, self.left_ms[i], LGT_SYNC_MEMORY_MS)):
+                self.stats["flip_backs"] += 1
+                self._breaker_event()
+                if self.tripped:
+                    return
+                break
+        slot = 0
+        for i in range(LGT_SYNC_LEFT):
+            if self.left[i] == 0:
+                slot = i
+                break
+            if _u32(self.now_ms - self.left_ms[i]) > _u32(self.now_ms - self.left_ms[slot]):
+                slot = i
+        self.left[slot] = self.domain
+        self.left_ms[slot] = self.now_ms
+        sw = [t for t in self.sw_ms if self._within(self.now_ms, t, LGT_SYNC_MEMORY_MS)]
+        if len(sw) == LGT_SYNC_MAX_SWITCHES + 1:
+            sw = sw[1:]
+        sw.append(self.now_ms)
+        self.sw_ms = sw
+        self.stats["switches"] += 1
+        self.domain = domain
+        self.born_ms = _u32(self.now_ms - self._code_floor_ms(code))
+        self.last_member_ms = self.now_ms
+        self.cand_domain = 0
+        if len(sw) > LGT_SYNC_MAX_SWITCHES:
+            self._breaker_event()
+            if self.tripped:
+                return
+        if -LGT_SYNC_SMALL <= off <= LGT_SYNC_SMALL:
+            self._set_pending(-off)
+        else:
+            self._set_pending(-off if off > 0 else -(off + LGT_SYNC_CYCLE))
+
+    def _evaluate_lead(self, busy: bool) -> None:
+        best, best_code = 0, 0
+        code = self._own_code()
+        for h in self.heard_:
+            if h["domain"] == self.domain:
+                self.last_member_ms = self.now_ms
+                if h["age"] > code:
+                    self.born_ms = _u32(self.now_ms - self._code_floor_ms(h["age"]))
+                    code = h["age"]
+            elif best == 0 or self._better(h["age"], h["domain"], best_code, best):
+                best, best_code = h["domain"], h["age"]
+        if best:
+            for h in self.heard_:
+                if h["domain"] == best and h["age"] > best_code:
+                    best_code = h["age"]
+        mm = self._domain_median(best) if best else None
+        if best and self._better(best_code, best, code, self.domain) and mm is not None:
+            med = mm[0]
+            if (self.cand_domain == best and _u32(self.cand_window + 1) == self.window_no
+                    and -LGT_SYNC_CONSISTENT <= _s16(med - self.cand_off)
+                    <= LGT_SYNC_CONSISTENT):
+                self._switch_to(best, best_code, med)
+                return
+            self.cand_domain, self.cand_off, self.cand_window = best, med, self.window_no
+        else:
+            self.cand_domain = 0
+        if busy:
+            return
+        mm = self._domain_median(self.domain)
+        if mm is None:
+            return
+        med, n = mm
+        self.stats["last_median"] = _s16(med)
+        self.stats["last_members"] = n
+        if -LGT_SYNC_SMALL <= med <= LGT_SYNC_SMALL:
+            self._set_pending(_cdiv(-med, 2))
+            if self.pending_set:
+                self.stats["corrections"] += 1
+        elif med > 0:
+            self.stats["large"] += 1
+            self._breaker_event()
+            if not self.tripped:
+                self._set_pending(-med)
+
+    def _evaluate_follow(self, main_dev: int) -> None:
+        for h in self.heard_:
+            if h["dev"] == main_dev:
+                self.domain = h["domain"]
+                self.born_ms = _u32(self.now_ms - self._code_floor_ms(h["age"]))
+                self.follow_known = True
+                self.last_member_ms = self.now_ms
+
+    # -- API --
+    def step(self, now_ms: int, role: int, main_dev: int = 0, busy: bool = False) -> bool:
+        """True while a scan window should be open (radiant_light_sync_step)."""
+        now_ms = _u32(now_ms)
+        self.now_ms = now_ms
+        self.role = role
+        if role == LGT_SYNC_OFF:
+            self.active = self.in_window = self.pending_set = False
+            return False
+        if not self.active:
+            self.active = True
+            self.start_ms = self.next_window_ms = now_ms
+            self.in_window = False
+        if self.tripped:
+            if not self._reached(now_ms, self.trip_until_ms):
+                return False
+            self.tripped = False
+            self._restart()
+        if (role == LGT_SYNC_LEAD
+                and not self._within(now_ms, self.last_member_ms, LGT_SYNC_LEASE_MS)):
+            self._found()
+        if self.in_window:
+            if not self._reached(now_ms, _u32(self.window_start_ms + LGT_SYNC_WINDOW_MS)):
+                return True
+            self.in_window = False
+            self.stats["windows"] += 1
+            if role == LGT_SYNC_LEAD:
+                self._evaluate_lead(busy)
+            else:
+                self.cand_domain = 0
+                self._evaluate_follow(main_dev)
+            burst = self._within(self.window_start_ms, self.start_ms, LGT_SYNC_BURST_MS)
+            self.next_window_ms = _u32(self.window_start_ms + (
+                LGT_SYNC_BURST_PERIOD_MS if burst else LGT_SYNC_PERIOD_MS))
+            return False
+        if self._reached(now_ms, self.next_window_ms):
+            self.in_window = True
+            self.window_start_ms = now_ms
+            self.window_no = _u32(self.window_no + 1)
+            self.heard_ = []
+            return True
+        return False
+
+    def heard(self, dev: int, g: dict, off: int) -> None:
+        """A 0xF9 (decoded: domain, age, relay) from `dev` in the open window;
+        `off` = own position minus the sender's, int16 counts."""
+        if not self.in_window or dev == self.self_dev or dev == 0:
+            return
+        h = next((x for x in self.heard_ if x["dev"] == dev), None)
+        if h is None:
+            if len(self.heard_) == LGT_SYNC_MEMBERS:
+                return
+            h = {}
+            self.heard_.append(h)
+        h.update(dev=dev, domain=g["domain"], age=min(g["age"], LGT_SYNC_AGE_MAX),
+                 relay=bool(g["relay"]), off=_s16(off))
+        self.stats["heard"] += 1
+
+    def take(self):
+        """The correction decided at the last window (counts, negative: back),
+        consumed; None when none."""
+        if not self.pending_set:
+            return None
+        c = self.pending
+        self.pending_set = False
+        self.cand_off = _s16(self.cand_off + c)
+        return c
+
+    def advert(self):
+        """(domain, age byte) for this light's 0xF9, or None: send none."""
+        if not self.active or self.tripped:
+            return None
+        age = self._own_code()
+        if self.role == LGT_SYNC_FOLLOW:
+            return (self.domain, age | LGT_GROUP_RELAY) if self.follow_known else None
+        return (self.domain, age) if self.domain else None
+
+
 class LightMaster:
     """A bike light's own side: next() once per 0x23 broadcast message,
     rx() for controller pages, next_shared()/rx_shared() on the 0x24 shared
@@ -6035,7 +6426,7 @@ class LightMaster:
                  initial_mode=0, hw_revision=1, manufacturer_id=255,
                  model_number=1, sw_main=1, sw_supplemental=0xFF,
                  serial_number=0xFFFFFFFF, device_number=1, trans_type=0x05,
-                 controller_timeout_msgs=0):
+                 controller_timeout_msgs=0, group_sync=False):
         _lgt_type(light_type)
         if (std_modes & ~0x7FFE or len(custom) > LGT_MAX_CUSTOM
                 or not 1 <= battery <= 7 or beacon_level > LGT_LEVEL_HIGH
@@ -6060,6 +6451,7 @@ class LightMaster:
                           sw_supplemental=sw_supplemental,
                           serial_number=serial_number)
         self.device_number, self.trans_type = device_number, trans_type
+        self.group_sync = group_sync
         self.timeout = controller_timeout_msgs or LGT_CONTROLLER_TIMEOUT_MSGS
         if not self.mode_supported(initial_mode):
             raise ValueError(f"initial mode {initial_mode} not supported")
@@ -6078,9 +6470,18 @@ class LightMaster:
         self.disc_left = 0
         self.sreq = None
         # Pattern position: (tick_n - phase_origin) mod 65536 messages plus
-        # phase_sub 256ths, the network count.
-        self.tick_n = self.phase_origin = self.mode_start = self.phase_sub = 0
+        # phase_cnt counts (1/32768 s, 0..4083), the network count.
+        self.tick_n = self.phase_origin = self.mode_start = self.phase_cnt = 0
         self.marker_due = False
+        self.locked = self.marker_heard = self.main_sync_off = False
+        self.marker_tick = 0
+        # Holds: counts still to absorb, what this ~2 s cycle may absorb.
+        self.hold_left, self.hold_budget = 0, LGT_HOLD_BUDGET
+        self.held_cycle = self.held_max = self.refill_tick = 0
+        self.dark_seen = False
+        # Group sync.
+        self.rider_sync_off = self.group_due = False
+        self.group_domain = self.group_age = 0
         self.pending = None                # (action, device, trans)
         self.applied = []                  # (mode, high_beam, intensity)
 
@@ -6169,11 +6570,28 @@ class LightMaster:
         self.mode = mode
         self.intensity = self._default_intensity(mode)
         self.mode_start = self.tick_n
-        if self.role == LGT_UNCONNECTED or (self.role == LGT_MAIN
-                                            and not self.secondaries):
+        if (self.role == LGT_UNCONNECTED or (self.role == LGT_MAIN
+                                             and not self.secondaries)) \
+                and not self._group_on():
             # On its own (a main with no secondaries too) the pattern starts
-            # now; in a network it keeps the network's phase.
-            self.phase_origin, self.phase_sub = self.tick_n, 0
+            # now; in a network it keeps the network's phase, in group sync
+            # the group's.
+            self.phase_origin, self.phase_cnt, self.hold_left = self.tick_n, 0, 0
+
+    def _group_on(self) -> bool:
+        return self.group_sync and not self.rider_sync_off
+
+    def _shift_phase(self, c: int) -> None:
+        """Move the phase by `c` counts (negative: back), whole messages
+        into phase_origin (C truncating division, then floored)."""
+        t = self.phase_cnt + c
+        msgs = _cdiv(t, LGT_MSG_COUNTS)
+        r = t - msgs * LGT_MSG_COUNTS
+        if r < 0:
+            r += LGT_MSG_COUNTS
+            msgs -= 1
+        self.phase_cnt = r
+        self.phase_origin = _u32(self.phase_origin - msgs)
 
     def _shared_open(self) -> bool:
         return ((self.role == LGT_MAIN and self.secondaries)
@@ -6191,6 +6609,7 @@ class LightMaster:
         self.secondaries, self.fwd_left, self.sreq = [], 0, None
         self.poll_i = self.poll_left = self.relay_next = 0
         self.marker_due = False
+        self.locked = self.marker_heard = self.main_sync_off = False
         self._event()
 
     def action(self):
@@ -6241,7 +6660,23 @@ class LightMaster:
         return (response & 0x7F) or LGT_REQUEST_DEFAULT
 
     def next(self) -> bytes:
+        """Next 0x23 page; a 0xF9 in it assumes the frame goes out a message
+        after the last tick (next_at says when)."""
+        return self.next_at(_LGT_MSG_US)
+
+    def _group_page(self, tx_us: int):
+        try:
+            return encode_lgt_group(self.cycle_pos(tx_us), self.group_domain,
+                                    self.group_age & ~LGT_GROUP_RELAY & 0xFF,
+                                    bool(self.group_age & LGT_GROUP_RELAY))
+        except ValueError:
+            return None
+
+    def next_at(self, tx_us: int) -> bytes:
+        """Next 0x23 page, the frame going out `tx_us` after the last tick."""
         self.m += 1
+        if self.m % LGT_GROUP_EVERY == 0:
+            self.group_due = True
         if self.role == LGT_MAIN and self.m - self.ctrl_last > self.timeout:
             self._to_unconnected(True)
         if self.event_left:
@@ -6255,6 +6690,14 @@ class LightMaster:
             if body is not None:
                 return body
             self.req = None
+        if self.group_due:
+            # One rotation slot every 8th message, owed (not dropped) while
+            # page 1 events and requests go first.
+            self.group_due = False
+            if self.group_role() != LGT_SYNC_OFF and self.group_domain:
+                body = self._group_page(tx_us)
+                if body is not None:
+                    return body
         while True:
             s = self.slot
             self.slot = 0 if self.slot + 1 > 4 else self.slot + 1
@@ -6438,7 +6881,22 @@ class LightMaster:
             return self._rx_disconnect(body, False)
         if body[0] == PAGE_COMMON_REQUEST:
             return self._rx_request(body, False)
+        if body[0] == LGT_PAGE_GROUP_CMD:
+            return self._rx_group_cmd(body)
         return body[0] == PAGE_LGT_MAIN_ID
+
+    def _rx_group_cmd(self, body: bytes) -> bool:
+        c = decode_lgt_group_cmd(body)
+        if c is None:
+            return False
+        # Built without group sync: ignored (no echo). A main takes it for
+        # its network (the marker carries it); nobody for another light.
+        if not self.group_sync or c["index"] not in (0, self.index):
+            return False
+        self.rider_sync_off = not c["on"]
+        self.seq = c["seq"]
+        self._event()
+        return True
 
     # -- shared channel --
     def next_shared(self):
@@ -6493,8 +6951,11 @@ class LightMaster:
         """The count of the message this frame goes out in: one past the
         tick before this call."""
         self.marker_due = False
-        return encode_lgt_phase(self.mode, (self.tick_n + 1 - self.phase_origin) & 0xFFFF,
-                                False, self.phase_sub)
+        sub = (self.phase_cnt * 256 + LGT_MSG_COUNTS // 2) // LGT_MSG_COUNTS
+        count = self.tick_n + 1 - self.phase_origin
+        if sub == 256:
+            sub, count = 0, count + 1
+        return encode_lgt_phase(self.mode, count & 0xFFFF, self.rider_sync_off, sub)
 
     def rx_shared(self, body: bytes) -> bool:
         if self.role == LGT_MAIN:
@@ -6509,8 +6970,20 @@ class LightMaster:
         ph = decode_lgt_phase(body)
         if ph is not None:
             # This message is already counted; any mode, the latest wins.
-            self.phase_origin = self.tick_n - ph["net_count"]
-            self.phase_sub = ph["sub"]
+            cnt = (ph["sub"] * LGT_MSG_COUNTS + 128) // 256
+            ahead = (_s16(self.tick_n - self.phase_origin - ph["net_count"]) * LGT_MSG_COUNTS
+                     + self.phase_cnt - cnt)
+            if (self.locked and LGT_SYNC_SMALL < ahead < LGT_SYNC_CYCLE // 2
+                    and self._pattern() is not None):
+                # Ahead: hold lit segments rather than jump back over a dark one.
+                self.hold_left = ahead
+            else:
+                self.phase_origin = _u32(self.tick_n - ph["net_count"])
+                self.phase_cnt = cnt
+                self.hold_left = 0
+            self.locked = self.marker_heard = True
+            self.marker_tick = self.tick_n
+            self.main_sync_off = ph["sync_off"]
             return True
         b = lgt_from_shared(body)
         if b[0] == PAGE_LGT_SETTINGS:
@@ -6535,8 +7008,67 @@ class LightMaster:
     def _ticks_us(ticks: int) -> int:
         return ticks * _LGT_MSG_US_NUM // _LGT_MSG_US_DEN
 
+    def _pattern(self):
+        """(desc, n, seg_us) of a defined pattern, None for off, steady, random."""
+        d = self.mode_desc(self.mode) if self.mode else None
+        if d is None or d["pattern"] != LGT_PATTERN_DEFINED:
+            return None
+        n = lgt_mode_segments(d["seg"])
+        seg_us = d["segment_10ms"] * 10000
+        return (d, n, seg_us) if n and seg_us else None
+
+    def _base_us(self) -> int:
+        return (self._ticks_us((self.tick_n - self.phase_origin) & 0xFFFF)
+                + _lgt_cnt_us(self.phase_cnt))
+
+    def _held_us(self, d, n, seg_us, us) -> int:
+        """Of the first `us` after the last tick, what a hold keeps the
+        pattern still: only while lit, within the hold and the budget."""
+        allow = _lgt_cnt_us(min(self.hold_left, self.hold_budget))
+        period = seg_us * n
+        p = self._base_us()
+        held = 0
+        k = 0
+        while k < 2 * n + 2 and us > 0 and held < allow:
+            q = p % period
+            if d["seg"][q // seg_us] != LGT_LEVEL_OFF:
+                h = min(us, allow - held)
+                held += h
+                us -= h
+            else:
+                adv = min(us, seg_us - q % seg_us)
+                p += adv
+                us -= adv
+            k += 1
+        return held
+
     def tick(self) -> None:
+        if self.hold_left > 0:
+            # Commit what the last message held, so the marker and 0xF9
+            # carry the light's phase; a mode with no phase takes it all.
+            c = self.hold_left
+            pat = self._pattern()
+            if pat is not None:
+                c = _lgt_us_cnt(self._held_us(*pat, _LGT_MSG_US))
+                c = min(c, self.hold_left, self.hold_budget)
+                self.hold_budget -= c
+                self.held_cycle += c
+            self._shift_phase(-c)
+            self.hold_left -= c
         self.tick_n += 1
+        dark = has_dark = False
+        pat = self._pattern()
+        if pat is not None:
+            has_dark = any(pat[0]["seg"][i] == LGT_LEVEL_OFF for i in range(pat[1]))
+            dark = self.level(0)[0] == LGT_LEVEL_OFF
+        self.dark_seen = self.dark_seen or dark
+        if (_u32(self.tick_n - self.refill_tick) >= LGT_HOLD_CYCLE_MSGS
+                and (self.dark_seen or not has_dark)):
+            self.held_max = max(self.held_max, self.held_cycle)
+            self.held_cycle = 0
+            self.hold_budget = LGT_HOLD_BUDGET
+            self.refill_tick = self.tick_n
+            self.dark_seen = False
         d = self.mode_desc(self.mode) if self.mode else None
         if (d and d["duration_s"] and self._ticks_us(self.tick_n - self.mode_start)
                 >= d["duration_s"] * 1000000):
@@ -6547,7 +7079,8 @@ class LightMaster:
             self._event()
 
     def level(self, us: int = 0):
-        """(level, segment) `us` after the last tick."""
+        """(level, segment) `us` after the last tick; a hold keeps a lit
+        segment on for longer."""
         d = self.mode_desc(self.mode) if self.mode else None
         if d is None:
             return LGT_LEVEL_OFF, 0
@@ -6559,9 +7092,43 @@ class LightMaster:
         seg_us = d["segment_10ms"] * 10000
         if not n or not seg_us:
             return LGT_LEVEL_OFF, 0
-        pos = (self._ticks_us((self.tick_n - self.phase_origin) & 0xFFFF) + us
-               + self.phase_sub * _LGT_MSG_US_NUM // (_LGT_MSG_US_DEN * 256)) % (seg_us * n)
+        held = self._held_us(d, n, seg_us, us) if self.hold_left > 0 else 0
+        pos = (self._base_us() + us - held) % (seg_us * n)
         return d["seg"][pos // seg_us], pos // seg_us
+
+    # -- group sync glue (radiant_light_sync.h) --
+    def cycle_pos(self, us: int = 0) -> int:
+        """Position in the 2 s cycle, in counts, `us` after the last tick."""
+        run = us
+        if self.hold_left > 0:
+            pat = self._pattern()
+            if pat is not None:
+                run -= self._held_us(*pat, us)
+        return (((self.tick_n - self.phase_origin) & 0xFFFF) * LGT_MSG_COUNTS
+                + self.phase_cnt + _lgt_us_cnt(run)) & 0xFFFF
+
+    def group_role(self) -> int:
+        if not self._group_on() or self.mode == 0:
+            return LGT_SYNC_OFF
+        if (self.role == LGT_SECONDARY and self.marker_heard
+                and _u32(self.tick_n - self.marker_tick) < LGT_FOREIGN_MSGS):
+            return LGT_SYNC_OFF if self.main_sync_off else LGT_SYNC_FOLLOW
+        return LGT_SYNC_LEAD
+
+    def group_set(self, domain: int, age_byte: int) -> None:
+        self.group_domain, self.group_age = domain, age_byte
+
+    def group_correct(self, counts: int) -> None:
+        """Move the phase by `counts`: at once within LGT_SYNC_SMALL or in a
+        mode with no phase; a larger move back is held out of lit segments."""
+        self.hold_left = 0
+        if counts < -LGT_SYNC_SMALL and self._pattern() is not None:
+            self.hold_left = -counts
+        else:
+            self._shift_phase(counts)
+
+    def group_busy(self) -> bool:
+        return self.hold_left > 0
 
 
 LGT_CTRL_KEEPALIVE_MS = 20000     # 5.2.4: at least every 30 s
@@ -6569,6 +7136,7 @@ LGT_CTRL_KEEPALIVE_MAX_MS = 29000
 LGT_CTRL_CONFIRM_MS = 2000
 LGT_CTRL_TRIES = 4
 LGT_CTRL_CONNECT, LGT_CTRL_SETTINGS, LGT_CTRL_DISCONNECT = "connect", "settings", "disconnect"
+LGT_CTRL_GROUP_SYNC = "group_sync"
 LGT_CTRL_OK, LGT_CTRL_FAILED, LGT_CTRL_LOST = "ok", "failed", "lost"
 LGT_CTRL_ROLE_MAIN, LGT_CTRL_ROLE_SECONDARY = 1, 2
 LGT_RSSI_NONE = -128
@@ -6687,14 +7255,36 @@ class LightController:
             raise ValueError("light index 0, own, or a secondary's on a main")
         if self.cmd is not None:
             raise RuntimeError("busy")
+        seq = self._new_seq()
+        body = encode_lgt_settings(light_index, self.controller_id, seq, **kw)
+        self._use_seq(seq)
+        self.target = light_index if light_index >= 2 and light_index != self.own_index else 0
+        self._start(LGT_CTRL_SETTINGS, body)
+
+    def _new_seq(self) -> int:
+        """7.18: a new number per command, 255 invalid, never the one page 1
+        shows now; taken by _use_seq() once the command encodes."""
         seq = 0 if self.next_seq == LGT_SEQ_UNINIT else self.next_seq
         if self.state is not None and seq == self.state["seq"]:
             seq = (seq + 1) % LGT_SEQ_UNINIT
-        body = encode_lgt_settings(light_index, self.controller_id, seq, **kw)
+        return seq
+
+    def _use_seq(self, seq: int) -> None:
         self.seq = seq
         self.next_seq = (seq + 1) % LGT_SEQ_UNINIT
-        self.target = light_index if light_index >= 2 and light_index != self.own_index else 0
-        self._start(LGT_CTRL_SETTINGS, body)
+
+    def group_sync(self, on: bool) -> None:
+        """RadiANT page 0xFA, group sync across riders on or off, to this
+        light: its own index once connected (1 on a main: the whole network),
+        else 0. Confirmed by its own page 1 echoing seq, as Light Settings;
+        a light without group sync never echoes, so it fails after its tries."""
+        if self.cmd is not None:
+            raise RuntimeError("busy")
+        seq = self._new_seq()
+        body = encode_lgt_group_cmd(self.own_index if self.role else 0, seq, on)
+        self._use_seq(seq)
+        self.target = 0
+        self._start(LGT_CTRL_GROUP_SYNC, body)
 
     def disconnect(self) -> None:
         body = encode_lgt_disconnect(0, self.controller_id)
@@ -6711,7 +7301,7 @@ class LightController:
         if self.cmd == LGT_CTRL_CONNECT:
             return (own and st["light_index"] == self.target
                     and st["seq"] == self.controller_id)
-        if self.cmd == LGT_CTRL_SETTINGS:
+        if self.cmd in (LGT_CTRL_SETTINGS, LGT_CTRL_GROUP_SYNC):
             if self.target == 0:
                 return own and st["seq"] == self.seq
             return not own and st["light_index"] == self.target and st["seq"] == self.seq
@@ -6864,6 +7454,8 @@ _LGT_DECODERS = {
     PAGE_COMMON_REQUEST: decode_lgt_request,
 }
 _LGT_DECODERS.update({p: decode_lgt_opaque for p in range(0xF0, 0x100)})
+_LGT_DECODERS[LGT_PAGE_GROUP] = _lgt_decode_group          # RadiANT group sync
+_LGT_DECODERS[LGT_PAGE_GROUP_CMD] = _lgt_decode_group_cmd
 
 
 def _lgt_kw(d: dict, *drop) -> dict:
@@ -6903,6 +7495,10 @@ def encode_lgt_page(d: dict) -> bytes:
         return encode_lgt_decimation(**_lgt_kw(d))
     if p == PAGE_COMMON_REQUEST and "raw" not in d:
         return encode_lgt_request(**_lgt_kw(d))
+    if p == LGT_PAGE_GROUP and "domain" in d:
+        return encode_lgt_group(**_lgt_kw(d))
+    if p == LGT_PAGE_GROUP_CMD and "seq" in d:
+        return encode_lgt_group_cmd(**_lgt_kw(d))
     if "data" in d:
         return bytes([p]) + d["data"]
     raise ValueError(f"no light encoder for page {p:#x}")
