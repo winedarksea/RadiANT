@@ -252,9 +252,16 @@ config ANT_DONGLE_RX_TAP
 config ANT_DONGLE_SELF_CHANNELS
 	int "Slave channels this dongle drives itself"
 	default 0
-	range 0 8
+	range 0 6
 	depends on ANT_DONGLE_RX_TAP
 	help
+	  At most 6. On a radiant build the self channels sit from channel 7
+	  downward (ant_serial_bridge.h) and the RD link, when built, takes
+	  the channel below them, so 6 plus the RD link leaves the host
+	  channel 0 only. Above 3, the sample bus ring grows to hold the
+	  liveness STALE burst (RADIANT_BRIDGE_RING_CAP below), which costs
+	  RAM: the shipped images use 2.
+
 	  Compiles src/self_channels.c and drives this many ANT+ slave
 	  channels without a host. A bridge that only works while a PC is
 	  plugged in is not the product section 1 describes.
@@ -361,6 +368,17 @@ config ANT_DONGLE_PAIRING_PROX_DBM
 	  antenna, a different radio) is the reason to set it. PROVISIONAL,
 	  pending the B4 bench calibration.
 
+# The liveness STALE burst is SELF_CHANNELS x RADIANT_LIVENESS_FIELDS_PER_SOURCE
+# (8) samples plus 8 of headroom (bridge_pump.c asserts it). 32 covers 3 self
+# channels; above that the ring grows by 8 a channel, and only then. These
+# defaults come before radiant/Kconfig's 32, so the first true one wins.
+if RADIANT_BRIDGE
+config RADIANT_BRIDGE_RING_CAP
+	default 56 if ANT_DONGLE_SELF_CHANNELS > 5
+	default 48 if ANT_DONGLE_SELF_CHANNELS > 4
+	default 40 if ANT_DONGLE_SELF_CHANNELS > 3
+endif
+
 config ANT_DONGLE_PAIRING_LONG_PRESS_MS
 	int "Milliseconds sw0 must be held to evict the newest paired sensor"
 	default 3000
@@ -377,12 +395,13 @@ config ANT_DONGLE_PAIRING_LONG_PRESS_MS
 
 config ANT_DONGLE_FACTORY_RESET_PRESS_MS
 	int "Milliseconds sw0 must be held for a factory reset"
-	default 30000
+	default 20000
 	range 10000 60000
 	depends on ANT_DONGLE_SELF_CHANNELS > 0
 	depends on SETTINGS_ZMS || SETTINGS_NVS
 	help
-	  Held this long, sw0 erases the whole settings partition and
+	  Held this long (20 s; 30 s before 2026-12-12, too long to hold a
+	  small button), sw0 erases the whole settings partition and
 	  reboots (src/factory_reset.h): every ANT+ pairing, heart-rate
 	  profile and Matter bridge endpoint, CHIP's fabrics, and the Thread
 	  dataset. A Matter image comes back with an empty fabric table, so

@@ -36,7 +36,7 @@
  * CONFIG_ANT_DONGLE_PAIRING_LONG_PRESS_MS EVICTS the most recently bound
  * sensor even while it transmits, keeps it from binding again for the rest of
  * that window, and restarts the window; each further long press walks back
- * one bind. Held for CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS (30 s), it
+ * one bind. Held for CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS (20 s), it
  * wipes the settings partition and reboots (src/factory_reset.h).
  *
  * PAIRINGS SURVIVE A REBOOT (src/binding_store.h). A bind saves a record; at
@@ -354,7 +354,7 @@ BUILD_ASSERT(CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS >
 	     "the long press could never be used without wiping.");
 
 /*
- * THE FACTORY RESET HOLD (CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS, 30 s).
+ * THE FACTORY RESET HOLD (CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS, 20 s).
  * A second work item beside long_press_work, on the same edge. The press
  * edge stamps press_edge_ms and puts factory_reset_work at the first
  * checkpoint; each run samples the pin and either stops (released), logs the

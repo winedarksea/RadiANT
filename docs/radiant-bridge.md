@@ -1641,7 +1641,7 @@ therefore makes new entities, which is accepted.
 
 A refused store is logged and left untouched: boot writes nothing, and the
 bridged endpoints stay off. Nothing a converter or a recovery could still read
-is overwritten. The way out for a user is the full wipe, holding `sw0` for 30 s
+is overwritten. The way out for a user is the full wipe, holding `sw0` for 20 s
 ([`apps/dongle_thread/README.md`](../apps/dongle_thread/README.md#starting-over--factory-reset)).
 A format change ships as a deliberate edit to `Classify` plus a boot-time
 converter; a failing golden vector means "write the migration", never "update

@@ -146,7 +146,7 @@ keep.
   bridge records `br_refuse`, and every boot retries the clear and restores no
   bridged endpoints until one succeeds. **ANT+ pairings are kept**, so the
   sensors come back by themselves after recommissioning.
-- **Hold Button 1 (`sw0`) for 30 seconds.** This is the full wipe. It erases
+- **Hold Button 1 (`sw0`) for 20 seconds.** This is the full wipe. It erases
   the whole settings partition: ANT+ pairings, heart-rate profiles, bridged
   endpoints, Matter fabrics and the Thread network. The bridge then reboots
   as if new. A Matter image has an empty fabric table again, so its BLE
@@ -158,8 +158,9 @@ keep.
 The hold uses the same button that opens the pairing window, so other things
 happen on the way. At 3 s the long press evicts the newest ANT+ pairing. That
 does no harm, because the wipe follows. The console (RTT on the DK) counts
-down: `factory reset in 27 s`, then 20 s and 10 s. Releasing the button at any
-point cancels the reset. Pressing it again restarts the 30 s from that press.
+down: `factory reset in 17 s`, then 10 s. The LED changes state when the
+wipe starts: that is the sign to let go. Releasing the button earlier cancels
+the reset. Pressing it again restarts the 20 s from that press.
 `CONFIG_ANT_DONGLE_FACTORY_RESET_PRESS_MS` sets the hold time, from 10 to 60 s.
 
 ## Boards

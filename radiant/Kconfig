@@ -1468,6 +1468,20 @@ config RADIANT_BRIDGE
 
 if RADIANT_BRIDGE
 
+config RADIANT_BRIDGE_RING_CAP
+	int "Sample bus ring depth, in samples"
+	default 32
+	range 16 128
+	help
+	  The bus ring (radiant_bridge.c) holds this many samples before it
+	  drops the oldest and counts the drop. 32 absorbs about four
+	  decode-to-drain periods for an 8-sensor deployment at 4 Hz with up
+	  to 3 records per message. An application raises it when it can
+	  post a bigger burst at once: apps/dongle_thread asserts its
+	  liveness STALE burst fits (bridge_pump.c) and raises the default
+	  with its self-channel count. Each sample costs
+	  sizeof(struct radiant_sample) of RAM.
+
 config RADIANT_BRIDGE_RULES
 	bool "the rule evaluator sink (radiant_rules.c)"
 	help

@@ -90,6 +90,16 @@ ZTEST(factory_reset_hold, test_chain_30_s)
 	zassert_equal(walk(30000u, at, left), 3u);
 }
 
+/* The shipped default since 2026-12-12 (Kconfig ANT_DONGLE_FACTORY_RESET_PRESS_MS,
+ * apps/dongle_thread/README.md quotes these two lines). */
+ZTEST(factory_reset_hold, test_chain_20_s)
+{
+	static const uint32_t at[] = { 3000u, 10000u };
+	static const uint32_t left[] = { 17u, 10u };
+
+	zassert_equal(walk(20000u, at, left), 2u);
+}
+
 ZTEST(factory_reset_hold, test_chain_range_ends)
 {
 	static const uint32_t at10[] = { 3000u };

@@ -55,37 +55,33 @@ Checks and decisions left over from work that has otherwise landed.
   Adding an RTT backend made it boot normally. Bench-only today, because
   release images keep the console, but unexplained. Capture the fault, for
   example with `CONFIG_RESET_ON_FATAL_ERROR=n` and a halt, or by reading the
-  retained fault over pyOCD.
+  retained fault over pyOCD. The `.config` files of the two images
+  (`build/cx_matter_xiao` and `build/cx_matter_xiao_rtt`) differ only in the RTT
+  log backend and the SEGGER RTT symbols, including RTT's own RAM section
+  `.rtt_buff_data`. So the cause is either `CONFIG_LOG=y` with no backend
+  (deferred mode) or the RAM layout shifting by that section. A
+  `CONFIG_LOG=n` build of the same row tells the two apart. It needs the board,
+  which is on the soak until 2026-12-13.
 
-- [ ] **XIAO plan phase 2b: 8 self channels need the self-channel top
-  moved** (2026-12-12, stopped per the plan). The self channels sit from
-  channel 7 downward on every radiant build
-  (`apps/common/ant_serial_bridge.h`: 7 when
-  `CONFIG_ANT_TOTAL_CHANNELS_ALLOCATED` is undefined). The Matter release row
-  also has the RD link below them, so 7 + RD fails
-  `BUILD_ASSERT(ANT_BRIDGE_SELF_CHANNEL_LOWEST > 0)` and 6 is the most that
-  leaves the host channel 0. `apps/dongle_thread/matter_lm20.conf` (48
-  endpoints) is in no row. Owner call:
-  - (a) move the top to radiant's channel count (31), so the self channels use
-    24–31. The CAPABILITIES cap then tells hosts 24 instead of 8 minus the
-    self channels. That changes the wire reply of every bridge image and needs
-    a check against the Zwift/host tests.
-  - (b) ship the LM20 row with 6 self channels and 48 endpoints.
+- [ ] **XIAO plan phase 2b: up to 6 self channels build; not on air yet**
+  (2026-12-12, owner: defaults stay at 3 or below, allow at least 6).
+  `CONFIG_ANT_DONGLE_SELF_CHANNELS` now allows 0–6 (6 + the RD link leaves the
+  host channel 0 only; 8 would need `ANT_BRIDGE_SELF_CHANNEL_TOP` moved onto
+  radiant's 32 channels, which changes every bridge's CAPABILITIES reply, not
+  taken). The sample bus ring is `CONFIG_RADIANT_BRIDGE_RING_CAP` (default 32),
+  and the app Kconfig raises it 8 per channel above 3, so the shipped images
+  pay nothing. The Matter bridge's reserved-index mask was 32 bits
+  (`bridge_manager.h`, a third limit, hit at 48 devices); now 64.
+  `apps/dongle_thread/matter_lm20.conf` (6 channels, 48 endpoints) builds:
+  RAM 270 164 B / 511 KB (51.63 %), +13 136 B over the release row; FLASH
+  910 832 B (46.72 %). Still in no row. Open: a bench sitting with more than
+  3 self channels (STALE burst, no ring drops) before any row ships it.
 
-  A second limit sits below both options. `apps/dongle_thread/src/bridge_pump.c`
-  asserts `SELF_CHANNELS x RADIANT_LIVENESS_FIELDS_PER_SOURCE (8) + 8 <=
-  RADIANT_BRIDGE_RING_CAP`, and the ring is a fixed 32
-  (`radiant/include/radiant/radiant_bridge.h`). So any image with more than 3
-  self channels fails to build today; the Kconfig range of 0–8 and the "Kconfig
-  allows 8" comment are untrue. Size the ring from the self-channel count (and
-  measure the RAM) before either option. No RAM figure for 48 endpoints was
-  taken.
-
-- [ ] **Factory-reset hold has no countdown on the LED** (2026-12-12). On
-  the XIAO the owner released early twice, believing the 30 s was up. Each
-  hold past 3 s evicted the newest sensor, so the result looked like "bindings
-  gone, fabric kept". A distinct LED state from 10 s to 30 s would make it
-  clear.
+- [x] **Factory-reset hold shortened to 20 s** (2026-12-12, owner: 30 s is
+  too long on small buttons; the LED change when the wipe starts is the
+  signal, no countdown wanted). The XIAO owner released early twice at 30 s,
+  and each hold past 3 s evicted the newest sensor. Bench check of the 20 s
+  hold on the XIAO after the soak.
 
 - [ ] **Release workflow.** One `workflow_dispatch` run of `release.yml` before
   the next tag. It is the first real Linux run of the pinned nrfutil bootstrap
