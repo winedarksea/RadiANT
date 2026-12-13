@@ -5981,6 +5981,8 @@ LGT_MODE_BEACON_STEADY = 62
 LGT_PAGE_PHASE = 0xF8              # RadiANT phase marker, 0x24 at address 0
 LGT_PHASE_SIGNATURE = 0x52
 LGT_PHASE_VERSION = 0x01
+LGT_PHASE_MODE_MASK = 0x3F
+LGT_PHASE_SYNC_OFF = 0x80
 LGT_PHASE_EVERY = 8
 LGT_CONTROLLER_TIMEOUT_MSGS = 963  # 2 min at 4084 counts
 LGT_EVENT_REPEATS = 3
@@ -5998,19 +6000,27 @@ _LGT_MSG_US_NUM = 4084 * 1000000
 _LGT_MSG_US_DEN = 32768
 
 
-def encode_lgt_phase(mode: int, since_start: int) -> bytes:
-    """RadiANT phase marker, SHARED layout (address 0)."""
+def encode_lgt_phase(mode: int, net_count: int, sync_off: bool = False,
+                     sub: int = 0) -> bytes:
+    """RadiANT phase marker, SHARED layout (address 0): the main's mode (for
+    sniffers), group sync off, the network count of the message carrying it
+    (mod 65536) and the sub-message offset in 1/256 of a message."""
     _lgt_range("mode", mode, LGT_MODE_CUSTOM_LAST)
-    return bytes([0, LGT_PAGE_PHASE, LGT_PHASE_SIGNATURE, LGT_PHASE_VERSION, mode,
-                  since_start & 0xFF, (since_start >> 8) & 0xFF, 0xFF])
+    _lgt_range("sub", sub, 0xFF)
+    return bytes([0, LGT_PAGE_PHASE, LGT_PHASE_SIGNATURE, LGT_PHASE_VERSION,
+                  mode | (LGT_PHASE_SYNC_OFF if sync_off else 0),
+                  net_count & 0xFF, (net_count >> 8) & 0xFF, sub])
 
 
 def decode_lgt_phase(p: bytes):
-    """(mode, since_start), or None unless page, signature and version match."""
+    """{mode, sync_off, net_count, sub}, or None unless page, signature and
+    version match. Byte 4 bit 6 is reserved and ignored."""
     if (p[1] != LGT_PAGE_PHASE or p[2] != LGT_PHASE_SIGNATURE
-            or p[3] != LGT_PHASE_VERSION or p[4] > LGT_MODE_CUSTOM_LAST):
+            or p[3] != LGT_PHASE_VERSION):
         return None
-    return p[4], p[5] | (p[6] << 8)
+    return {"mode": p[4] & LGT_PHASE_MODE_MASK,
+            "sync_off": bool(p[4] & LGT_PHASE_SYNC_OFF),
+            "net_count": p[5] | (p[6] << 8), "sub": p[7]}
 
 
 class LightMaster:
@@ -6067,7 +6077,10 @@ class LightMaster:
         self.fwd, self.fwd_left, self.fwd_acked = b"", 0, False
         self.disc_left = 0
         self.sreq = None
-        self.tick_n = self.pattern_start = 0
+        # Pattern position: (tick_n - phase_origin) mod 65536 messages plus
+        # phase_sub 256ths, the network count.
+        self.tick_n = self.phase_origin = self.mode_start = self.phase_sub = 0
+        self.marker_due = False
         self.pending = None                # (action, device, trans)
         self.applied = []                  # (mode, high_beam, intensity)
 
@@ -6099,13 +6112,14 @@ class LightMaster:
             return None
         d = dict(pattern=LGT_PATTERN_STEADY, segment_10ms=0, duration_s=0,
                  colour=0, seg=[0] * LGT_SEGMENTS)
-        if mode > LGT_MODE_STANDARD_LAST and mode not in (LGT_MODE_BEACON,
-                                                          LGT_MODE_BEACON_STEADY):
+        beacon = self.beacon_modes and mode in (LGT_MODE_BEACON, LGT_MODE_BEACON_STEADY)
+        if mode > LGT_MODE_STANDARD_LAST and not beacon:
+            # Without the Beacon pair, 63 and 62 are the maker's own.
             c = self.custom[self._first_custom() - mode]
             d.update(pattern=c["pattern"], segment_10ms=c.get("segment_10ms", 0),
                      duration_s=c.get("duration_s", 0), colour=c.get("colour", 0),
                      seg=(list(c.get("seg", ())) + [0] * LGT_SEGMENTS)[:LGT_SEGMENTS])
-        elif mode in (LGT_MODE_BEACON, LGT_MODE_BEACON_STEADY):
+        elif beacon:
             base = LGT_LEVEL_OFF if mode == LGT_MODE_BEACON else LGT_LEVEL_LOW
             d.update(pattern=LGT_PATTERN_DEFINED, segment_10ms=10,
                      seg=[base] * 9 + [self._beacon_level()] + [0, 0])
@@ -6154,7 +6168,12 @@ class LightMaster:
             self.prev_mode, self.prev_intensity = self.mode, self.intensity
         self.mode = mode
         self.intensity = self._default_intensity(mode)
-        self.pattern_start = self.tick_n
+        self.mode_start = self.tick_n
+        if self.role == LGT_UNCONNECTED or (self.role == LGT_MAIN
+                                            and not self.secondaries):
+            # On its own (a main with no secondaries too) the pattern starts
+            # now; in a network it keeps the network's phase.
+            self.phase_origin, self.phase_sub = self.tick_n, 0
 
     def _shared_open(self) -> bool:
         return ((self.role == LGT_MAIN and self.secondaries)
@@ -6171,6 +6190,7 @@ class LightMaster:
         self.role, self.index = LGT_UNCONNECTED, 0
         self.secondaries, self.fwd_left, self.sreq = [], 0, None
         self.poll_i = self.poll_left = self.relay_next = 0
+        self.marker_due = False
         self._event()
 
     def action(self):
@@ -6443,12 +6463,13 @@ class LightMaster:
         if self.role != LGT_MAIN or not self.secondaries:
             return None
         self.sm += 1
-        if self.fwd_left:
+        if self.sm % LGT_PHASE_EVERY == 0:
+            self.marker_due = True
+        if self.fwd_left:                # the marker waits, never dropped
             self.fwd_left -= 1
             return self.fwd, self.fwd_acked
-        if self.sm % LGT_PHASE_EVERY == 0:
-            return encode_lgt_phase(self.mode,
-                                    (self.tick_n - self.pattern_start) & 0xFFFF), False
+        if self.marker_due:
+            return self._marker(), False
         if not self.secondaries[self.poll_i][0]:
             self.poll_left = 0           # disconnected mid-round
         if self.poll_left == 0:
@@ -6458,8 +6479,7 @@ class LightMaster:
                 if self.secondaries[self.poll_i][0]:
                     break
             else:
-                return encode_lgt_phase(self.mode,
-                                        (self.tick_n - self.pattern_start) & 0xFFFF), False
+                return self._marker(), False
             sec = self.secondaries[self.poll_i]
             sec[2] = min(sec[2] + 1, 0xFF)
             if sec[2] > LGT_MISSED_ROUNDS:
@@ -6468,6 +6488,13 @@ class LightMaster:
         self.poll_left -= 1
         return lgt_to_shared(encode_lgt_request(self.secondaries[self.poll_i][0],
                                                 PAGE_LGT_STATE, 0xFF, 0x01)), False
+
+    def _marker(self) -> bytes:
+        """The count of the message this frame goes out in: one past the
+        tick before this call."""
+        self.marker_due = False
+        return encode_lgt_phase(self.mode, (self.tick_n + 1 - self.phase_origin) & 0xFFFF,
+                                False, self.phase_sub)
 
     def rx_shared(self, body: bytes) -> bool:
         if self.role == LGT_MAIN:
@@ -6481,9 +6508,9 @@ class LightMaster:
             return False
         ph = decode_lgt_phase(body)
         if ph is not None:
-            if ph[0] != self.mode:
-                return False
-            self.pattern_start = self.tick_n - ph[1]
+            # This message is already counted; any mode, the latest wins.
+            self.phase_origin = self.tick_n - ph["net_count"]
+            self.phase_sub = ph["sub"]
             return True
         b = lgt_from_shared(body)
         if b[0] == PAGE_LGT_SETTINGS:
@@ -6511,7 +6538,7 @@ class LightMaster:
     def tick(self) -> None:
         self.tick_n += 1
         d = self.mode_desc(self.mode) if self.mode else None
-        if (d and d["duration_s"] and self._ticks_us(self.tick_n - self.pattern_start)
+        if (d and d["duration_s"] and self._ticks_us(self.tick_n - self.mode_start)
                 >= d["duration_s"] * 1000000):
             intensity = self.prev_intensity
             self._set_mode(self.prev_mode)
@@ -6532,7 +6559,8 @@ class LightMaster:
         seg_us = d["segment_10ms"] * 10000
         if not n or not seg_us:
             return LGT_LEVEL_OFF, 0
-        pos = (self._ticks_us(self.tick_n - self.pattern_start) + us) % (seg_us * n)
+        pos = (self._ticks_us((self.tick_n - self.phase_origin) & 0xFFFF) + us
+               + self.phase_sub * _LGT_MSG_US_NUM // (_LGT_MSG_US_DEN * 256)) % (seg_us * n)
         return d["seg"][pos // seg_us], pos // seg_us
 
 
@@ -6930,8 +6958,9 @@ def decode(payload: bytes, device_type: int) -> dict:
         phase = decode_lgt_phase(payload)
         if phase is not None:           # RadiANT phase marker, address 0
             return {"page": LGT_PAGE_PHASE, "light_index": payload[0],
-                    "mode": phase[0], "since_start": phase[1], "shared": True,
-                    "radiant_phase": True}
+                    "mode": phase["mode"], "net_count": phase["net_count"],
+                    "sync_off": phase["sync_off"], "sub": phase["sub"],
+                    "shared": True, "radiant_phase": True}
         bc = lgt_from_shared(payload)
         decoder = _LGT_DECODERS.get(bc[0])
         result = decoder(bc) if decoder else {"page": bc[0], "raw": payload}

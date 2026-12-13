@@ -25,8 +25,11 @@
  * - Beacon modes 63 ("Beacon": 100 ms pulse, 1 s period) and 62 ("Beacon +
  *   steady"), described exactly by page 5, optional (cfg.beacon_modes).
  * - Standard flash modes always run at the spec's nominal segment times.
- * - A phase marker, page 0xF8 on the shared channel at address 0, so every
- *   RadiANT light of a network starts its pattern at the same instant.
+ * - A network clock: page 0xF8 on the shared channel at address 0 carries
+ *   the main light's message count, and every RadiANT light of the network
+ *   takes its pattern phase from it, whatever mode it runs. Lights in one
+ *   mode flash together; lights in different modes flash on shared edges
+ *   (every standard and Beacon period divides 2 s).
  *
  * Not thread safe: every call for one master from one context.
  */
@@ -50,11 +53,17 @@ extern "C" {
 
 /* The phase marker: a manufacturer-range page on the 0x24 shared channel,
  * address 0. Shared layout: [0] address 0, [1] 0xF8, [2] 'R' (0x52),
- * [3] version 1, [4] mode, [5..6] messages since the pattern started (LE),
- * [7] 0xFF. Recognised by page, signature and version together. */
+ * [3] version 1, [4] bits 0-5 the main's mode (for sniffers: a secondary
+ * does not check it), bit 6 reserved 0, bit 7 group sync off; [5..6] the
+ * network count: the main's message count, modulo 65536, of the message
+ * that carries the marker (LE); [7] the sub-message offset, in 1/256 of a
+ * message, added to the count. Recognised by page, signature and version
+ * together. */
 #define RADIANT_LIGHT_PAGE_PHASE      0xF8u
 #define RADIANT_LIGHT_PHASE_SIGNATURE 0x52u
 #define RADIANT_LIGHT_PHASE_VERSION   0x01u
+#define RADIANT_LIGHT_PHASE_MODE_MASK 0x3Fu
+#define RADIANT_LIGHT_PHASE_SYNC_OFF  0x80u
 /* Shared-channel messages between markers: ~1 s. */
 #define RADIANT_LIGHT_PHASE_EVERY     8u
 
@@ -124,6 +133,14 @@ struct radiant_light_master_cfg {
 	void *ctx;
 };
 
+/* Page 0xF8's fields. */
+struct radiant_light_phase {
+	uint8_t  mode;      /* the main's mode, 0-63 */
+	bool     sync_off;  /* group sync off (across riders) */
+	uint16_t net_count; /* the main's count of the carrying message */
+	uint8_t  sub;       /* 1/256 of a message past net_count */
+};
+
 struct radiant_light_secondary {
 	uint8_t index;   /* 2-63, 0 = slot free or disconnected */
 	bool    heard;   /* page 1 received since connect */
@@ -168,9 +185,16 @@ struct radiant_light_master {
 	uint8_t  sreq_page;       /* secondary: page the main asked for */
 	uint8_t  sreq_desc;
 	uint8_t  sreq_left;
-	/* Pattern clock, in ticks of the reference channel. */
+	/* Pattern clock, in ticks of the reference channel. The pattern
+	 * position is (uint16_t)(tick - phase_origin) messages plus phase_sub
+	 * 256ths: the network count, the same on every light of a network. */
 	uint32_t tick;
-	uint32_t pattern_start;   /* tick the current pattern began */
+	uint32_t phase_origin;    /* tick at network count 0 */
+	uint32_t mode_start;      /* tick the current mode began (timed modes) */
+	uint8_t  phase_sub;       /* 1/256 of a message, from the marker */
+	bool     marker_due;      /* main: a marker is owed: set every
+				   * RADIANT_LIGHT_PHASE_EVERY shared
+				   * messages, cleared when one is sent */
 	/* Pending channel action. */
 	enum radiant_light_action action;
 	struct radiant_light_action_args action_args;
@@ -231,13 +255,19 @@ void radiant_light_master_set_battery(struct radiant_light_master *m, uint8_t le
  * The pattern clock. Call radiant_light_master_tick() once per message of
  * the reference channel: a main light after each 0x24 transmission (0x23
  * when it has no secondaries), a secondary on its own timer at the channel
- * period. Order on a main: on the EVENT_TX, the tick for the message that
- * went out BEFORE radiant_light_master_next_shared() builds the next one,
- * so a phase marker carries the count it goes out at. Order on a
- * secondary: a received 0x24 frame goes to radiant_light_master_rx_shared()
- * BEFORE that message's tick. radiant_light_master_level() gives the
- * output level (RADIANT_PROFILE_LIGHT_LEVEL_*) `us` after the last tick, and
- * the segment index through *segment when not NULL.
+ * period, re-locked to each frame it hears. Order on a main: on the
+ * EVENT_TX, the tick for the message that went out BEFORE
+ * radiant_light_master_next_shared() builds the next one; the marker it
+ * builds carries the count of the message it goes out in (one more).
+ * Order on a secondary: the received frame's message is counted FIRST (by
+ * the timer that already fired for it, or by a tick now), THEN the frame
+ * goes to radiant_light_master_rx_shared(), so a marker sets the count of
+ * the message it came in. Every marker heard re-sets the phase, so one
+ * heard marker corrects any miscount. A light on its own (unconnected, or
+ * a main with no secondaries) starts its pattern at a mode change; a light
+ * in a network keeps the network's phase across mode changes. radiant_light_master_level() gives the output level
+ * (RADIANT_PROFILE_LIGHT_LEVEL_*) `us` after the last tick, and the segment
+ * index through *segment when not NULL.
  */
 void radiant_light_master_tick(struct radiant_light_master *m);
 uint8_t radiant_light_master_level(const struct radiant_light_master *m, uint32_t us,
@@ -247,10 +277,11 @@ uint8_t radiant_light_master_level(const struct radiant_light_master *m, uint32_
 int radiant_light_master_mode_desc(const struct radiant_light_master *m, uint8_t mode,
 				   struct radiant_profile_light_mode_desc *out);
 
-/* Phase marker codec, shared layout. Decode: -EINVAL unless page,
- * signature and version all match. */
-int radiant_light_phase_encode(uint8_t mode, uint16_t since_start, uint8_t *body);
-int radiant_light_phase_decode(const uint8_t *body, uint8_t *mode, uint16_t *since_start);
+/* Phase marker codec, shared layout. Encode: -EINVAL for a mode above 63.
+ * Decode: -EINVAL unless page, signature and version all match; byte 4 bit
+ * 6 is ignored. */
+int radiant_light_phase_encode(const struct radiant_light_phase *p, uint8_t *body);
+int radiant_light_phase_decode(const uint8_t *body, struct radiant_light_phase *p);
 
 #ifdef __cplusplus
 }

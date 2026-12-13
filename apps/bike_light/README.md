@@ -29,7 +29,7 @@ is lit at HIGH only, so Beacon + steady (mode 62) shows its base on `led0`
 and its 100 ms pulse on `led1`. Put the logic analyser on these pins.
 
 **Shell** (the console VCOM): `light status` prints the role, index, mode,
-secondaries and pattern clock; `light mode <0-63>` sets the mode as a Light
+secondaries and network count; `light mode <0-63>` sets the mode as a Light
 Settings for every light would, to check the LED without a controller (it
 counts as a controller message).
 
@@ -41,7 +41,15 @@ frame, which goes out a period later, so a phase marker carries the count
 it goes out at (`src/light_glue.h`, tested in `tests/clock`). A secondary hears
 only the shared frames addressed to it or to every light, so it ticks on a
 timer at the channel period, re-locked to each frame it hears
-(`src/light_clock.h`, tested in `tests/clock`). The phase marker
-(page `0xF8`) then aligns its pattern with the main's. The LED thread
+(`src/light_clock.h`, tested in `tests/clock`). It counts a frame's message
+first (or finds the timer already did), then passes the frame on, so the
+network clock in page `0xF8` (the main's count of the message carrying it)
+sets its phase, whatever mode it runs: lights in the same mode flash
+together, lights in other modes on shared edges. `tests/clock/src/net.c`
+checks this in model time: one main and three secondaries of different
+makers, +-50 ppm crystals, the timer firing before the frame and after it,
+modes set one light at a time, 0-90 % loss, every light within 1 ms of the
+main's network position; and a secondary under a RearVue 820 main's measured
+timing counting each message exactly once. The LED thread
 samples `radiant_light_master_level()` every 500 us, so an edge is late by
 up to 0.5 ms plus the event thread's latency.

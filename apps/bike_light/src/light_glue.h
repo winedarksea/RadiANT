@@ -4,10 +4,14 @@
  * to the pattern clock and the build settings, pure so that tests/clock
  * covers them on native_sim. Callers hold the app's lock.
  *
- * Order on an EVENT_TX (ANT's buffered model: the frame loaded on an event
- * goes out a period later): tick for the message that just went, THEN build
- * the next one. Built first, a phase marker would carry the count one
- * message short and every secondary would run a period (~125 ms) behind.
+ * Order on a main's EVENT_TX (ANT's buffered model: the frame loaded on an
+ * event goes out a period later): tick for the message that just went, THEN
+ * build the next one; a marker carries the count of the message it goes out
+ * in. Order on a secondary's received frame: count the message first, THEN
+ * the frame, so a marker sets the count of the message it came in. Its
+ * timer and the frame land at nearly the same moment, in either order; both
+ * orders give the same lock (light_clock_event() does not count a message
+ * twice).
  */
 
 #ifndef LIGHT_GLUE_H_
@@ -55,17 +59,15 @@ static inline int light_main_shared_tx(struct radiant_light_master *lm, struct l
 	return radiant_light_master_next_shared(lm, body, acked);
 }
 
-/* A secondary's received shared frame: the frame first, then its tick (the
- * main ticked for the message before it built the marker it carries). */
+/* A secondary's received shared frame: its message counted first (unless
+ * the timer already did), then the frame. */
 static inline int light_secondary_rx(struct radiant_light_master *lm, struct light_clock *clk,
 				     uint32_t now_us, const uint8_t *frame)
 {
-	int rc = radiant_light_master_rx_shared(lm, frame);
-
 	if (light_clock_event(clk, now_us, true)) {
 		radiant_light_master_tick(lm);
 	}
-	return rc;
+	return radiant_light_master_rx_shared(lm, frame);
 }
 
 #endif /* LIGHT_GLUE_H_ */

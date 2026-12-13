@@ -321,7 +321,7 @@ static void on_shared_rx(const uint8_t *frame)
 		return;
 	}
 	if (open_kind == SH_SLAVE) {
-		/* The frame first, then its tick (light_glue.h). */
+		/* Its message counted, then the frame (light_glue.h). */
 		(void)light_secondary_rx(&lm, &clk, now_us(), frame);
 	} else {
 		(void)radiant_light_master_rx_shared(&lm, frame);
@@ -459,15 +459,15 @@ static int cmd_status(const struct shell *sh, size_t argc, char **argv)
 	uint8_t mode = lm.mode;
 	uint8_t n_sec = lm.n_secondaries;
 	uint32_t tick = lm.tick;
-	uint32_t start = lm.pattern_start;
+	uint32_t origin = lm.phase_origin;
 
 	k_spin_unlock(&lock, key);
 	ARG_UNUSED(argc);
 	ARG_UNUSED(argv);
 	shell_print(sh, "#%u tt 0x%02x: %s, index %u, mode %u, %u secondaries, "
-		    "pattern tick %u, shared %s", CONFIG_BIKE_LIGHT_DEVICE_NUMBER,
+		    "network count %u, shared %s", CONFIG_BIKE_LIGHT_DEVICE_NUMBER,
 		    CONFIG_BIKE_LIGHT_TRANS_TYPE, role_name(role), index, mode, n_sec,
-		    tick - start,
+		    (unsigned int)(uint16_t)(tick - origin),
 		    open_kind == SH_MASTER ? "master" : open_kind == SH_SLAVE ? "slave" : "none");
 	return 0;
 }

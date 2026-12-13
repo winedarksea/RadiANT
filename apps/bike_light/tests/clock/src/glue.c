@@ -47,7 +47,7 @@ static struct radiant_light_master_cfg app_cfg(uint8_t initial_mode)
 static uint64_t pos_us(const struct radiant_light_master *m, const struct light_clock *c,
 		       uint32_t t)
 {
-	return (uint64_t)(m->tick - m->pattern_start) * P + light_clock_since(c, t);
+	return (uint64_t)(uint16_t)(m->tick - m->phase_origin) * P + light_clock_since(c, t);
 }
 
 ZTEST(light_glue, test_secondary_in_phase_with_main)
@@ -58,8 +58,7 @@ ZTEST(light_glue, test_secondary_in_phase_with_main)
 	struct light_clock sclk = {0};
 	uint8_t set[8];
 	uint8_t body[8];
-	uint8_t mode;
-	uint16_t since;
+	struct radiant_light_phase ph;
 	bool acked;
 	bool aligned = false;
 	uint32_t t = 1000u;
@@ -83,7 +82,7 @@ ZTEST(light_glue, test_secondary_in_phase_with_main)
 	/* shared_open(): the first frame is loaded with no tick. */
 	zassert_equal(radiant_light_master_next_shared(&main_lm, body, &acked), 0);
 	for (int k = 0; k < 40; k++) {
-		bool marker = radiant_light_phase_decode(body, &mode, &since) == 0;
+		bool marker = radiant_light_phase_decode(body, &ph) == 0;
 
 		/* `body` goes on air at t; the secondary hears it 200 us
 		 * on (the core passes it frames for index 2 and for 0). */
