@@ -34,8 +34,8 @@
  *   rotation and the decisions of radiant_light_sync.h, which the app joins
  *   to this master (radiant_light_master_group_*()). A rider turns it off
  *   with page 0xFA until the light is next switched on. Sync never makes the
- *   light darker for longer than its mode does: a correction over 20 ms is
- *   absorbed only by holding lit segments longer, at most 250 ms per 2 s.
+ *   light darker for longer than its mode does: any move back is absorbed
+ *   only by holding lit segments longer, at most 250 ms per flash.
  *
  * Not thread safe: every call for one master from one context.
  */

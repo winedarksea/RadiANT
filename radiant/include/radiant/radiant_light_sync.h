@@ -28,10 +28,14 @@
  * Election by domains, not leaders: a domain is a phase a founder started
  * and every member keeps alive. A light joins the OLDER domain (lower ID
  * breaks a tie), after hearing it in two scan windows in a row at a
- * consistent phase (within 5 ms). Inside a domain each light moves by half
- * the median offset to the members it heard, while that is under 20 ms;
- * above it only the light that is ahead (offset in (0, 1 s)) moves, by the
- * whole offset, which the light master absorbs by holding lit segments. A
+ * consistent phase (within 5 ms); it keeps the best few candidates of a
+ * window, so one that jumps never blocks a steady one. Inside a domain each
+ * light moves by half the median offset to the members it heard, while that
+ * is under 20 ms, and feeds a quarter of what is left into a rate (leaking
+ * 1/8 toward 0), issued a count at a time between windows (take_drift);
+ * above 20 ms only the light that is ahead (offset in (0, 1 s)) moves, by
+ * the whole offset. The light master absorbs every move back by holding lit
+ * segments; a light still holding sends no 0xF9 and acts on no window. A
  * light that hears no member of its domain for 5 min founds a new one (its
  * own number, age 0, same phase). A circuit breaker turns group sync off for
  * 30 min after 2 going-backwards events in 10 min: a flip-back to a domain
@@ -63,7 +67,7 @@ extern "C" {
 
 /* Units: counts of 1/32768 s. */
 #define RADIANT_LIGHT_SYNC_CYCLE        65536u   /* 2 s */
-#define RADIANT_LIGHT_SYNC_SMALL        655      /* 20 ms: applied at once */
+#define RADIANT_LIGHT_SYNC_SMALL        655      /* 20 ms: a small correction */
 #define RADIANT_LIGHT_SYNC_CONSISTENT   164      /* 5 ms: switch hysteresis */
 #define RADIANT_LIGHT_SYNC_AGE_MAX      9u       /* 256 min and over */
 
