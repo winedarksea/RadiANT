@@ -37,8 +37,10 @@
                                it SHADOWS <mpsl_timeslot.h>, <mpsl_hwres.h> and
                                <hal/nrf_timer.h> for its own app target.
 
-    BuildDir follows App unless given explicitly, so all three can be run back
-    to back without any of them rebuilding the others.
+    BuildDir follows App (and Board, for any board but the default) unless
+    given explicitly, so all three can be run back to back without any of
+    them rebuilding the others. A build directory made for another board is
+    refused before flashing.
 
 .PARAMETER Board
     Zephyr board target. Defaults to the nRF5340 DK's application core.
@@ -137,11 +139,16 @@ if (-not (Test-Path (Join-Path $appPath 'CMakeLists.txt'))) {
 
 # One build directory per application. Sharing one would make every alternation
 # between the two suites a full -p always rebuild of the other, which is exactly
-# the round trip this script exists to remove.
+# the round trip this script exists to remove. Likewise one per board: a board
+# other than the default nRF5340 DK gets its name in the directory, so both
+# builds stay available and -SkipBuild cannot pick up the other board's image.
 if (-not $BuildDir) {
     $leaf = Split-Path $App -Leaf
     $BuildDir = if ($leaf -eq 'tests') { 'build\ztest_hw' }
                 else { "build\ztest_hw_$leaf" }
+    if ($Board -ne 'nrf5340dk/nrf5340/cpuapp') {
+        $BuildDir += '_' + ($Board -split '/')[0]
+    }
 }
 
 $out  = Join-Path $repo $BuildDir
@@ -184,6 +191,21 @@ if (-not $SkipBuild) {
 }
 
 if (-not (Test-Path $hex)) { throw "no image at $hex" }
+
+# An explicit -BuildDir (or an old one from before the board suffix) can still
+# hold another board's image, and flashing it is never what was meant.
+$cache = Join-Path $out 'CMakeCache.txt'
+if (Test-Path $cache) {
+    $line = Select-String -Path $cache -Pattern '^CACHED_BOARD:STRING=(.*)$' |
+            Select-Object -First 1
+    if ($line) {
+        $built = $line.Matches[0].Groups[1].Value
+        if ($built -ne $Board -and -not $built.StartsWith("$Board/")) {
+            throw "$out was built for $built, not $Board; rebuild without " +
+                  "-SkipBuild or pass a -BuildDir for $Board"
+        }
+    }
+}
 
 $jlink = 'C:\Program Files\SEGGER\JLink_V966\JLink.exe'
 if (-not $isXiao -and -not (Test-Path $jlink)) { throw "no JLink.exe at $jlink" }

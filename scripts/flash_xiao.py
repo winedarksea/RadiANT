@@ -138,25 +138,36 @@ def cmd_info(args):
 
 
 def cmd_read(args):
-    session = open_session(args.probe)
+    # Attach, not halt, and put the core back as it was found: a backup of a
+    # running bridge must not leave it stopped (resume_on_disconnect is off).
+    session = open_session(args.probe, halt=False)
     try:
         t = session.target
+        was_running = not t.is_halted()
         t.halt()
-        data = bytearray()
-        chunk = 0x4000
-        addr, end = args.start, args.start + args.size
-        while addr < end:
-            n = min(chunk, end - addr)
-            data += bytes(t.read_memory_block8(addr, n))
-            addr += n
-            print(f"\rread 0x{addr:06x}/0x{end:06x}", end="", flush=True)
-        print()
-        with open(args.out, "wb") as f:
-            f.write(data)
-        blank = data.count(0xFF) == len(data)
-        print(f"wrote {len(data)} B to {args.out}{' (all 0xFF: blank)' if blank else ''}")
+        try:
+            read_to_file(t, args)
+        finally:
+            if was_running:
+                t.resume()
     finally:
         session.close()
+
+
+def read_to_file(t, args):
+    data = bytearray()
+    chunk = 0x4000
+    addr, end = args.start, args.start + args.size
+    while addr < end:
+        n = min(chunk, end - addr)
+        data += bytes(t.read_memory_block8(addr, n))
+        addr += n
+        print(f"\rread 0x{addr:06x}/0x{end:06x}", end="", flush=True)
+    print()
+    with open(args.out, "wb") as f:
+        f.write(data)
+    blank = data.count(0xFF) == len(data)
+    print(f"wrote {len(data)} B to {args.out}{' (all 0xFF: blank)' if blank else ''}")
 
 
 def recover(session):
@@ -218,6 +229,10 @@ def write_region(t, start, payload):
 def cmd_flash(args):
     ih = IntelHex(args.hex)
     segments = ih.segments()
+    # An EOF-only hex parses fine with no segments; with --erase that would
+    # wipe RRAM and UICR and then "verify" nothing.
+    if not segments:
+        sys.exit(f"{args.hex} holds no data; refusing to flash")
     for s, e in segments:
         in_rram = 0 <= s and e <= RRAM_SIZE
         in_uicr = UICR_BASE <= s and e <= UICR_BASE + UICR_SIZE
