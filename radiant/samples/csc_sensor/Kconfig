@@ -115,7 +115,14 @@ config BT_PERIPHERAL_PREF_TIMEOUT
 # MPSL sizes its timeslot pool from this, and nrfxlib defaults it to 0: the
 # dual image would boot and never get air. One session for the gate, plus one
 # for RADIANT_GATE_MPSL_D2. Flash sync's session is counted separately.
+#
+# The `int` is for stock Zephyr, where NCS's definition (nrf/subsys/mpsl/init,
+# also `int`) is absent: an untyped declaration is a Kconfig warning there,
+# and warnings abort the build (ci.yml upstream-zephyr, ant preset). With the
+# type it is an unused symbol that no default sets, so it never reaches
+# .config.
 config MPSL_TIMESLOT_SESSION_COUNT
+	int
 	default 2 if CSC_SENSOR_DUAL && RADIANT_GATE_MPSL_D2
 	default 1 if CSC_SENSOR_DUAL
 
