@@ -63,7 +63,7 @@
     J-Link device name for the target core.
 
 .PARAMETER NcsVersion
-    NCS version whose zephyr tree builds the suite. Defaults to v3.4.0, as
+    NCS version whose zephyr tree builds the suite. Defaults to v3.4.3, as
     scripts\env.ps1 does. The two must match: a mismatch fails with a
     Zephyr-SDK error that reads like a broken toolchain.
 
@@ -94,7 +94,7 @@ param(
     [string]$Port       = 'COM9',
     [string]$Serial     = '1050006310',
     [string]$Device     = 'nRF5340_xxAA_APP',
-    [string]$NcsVersion = 'v3.4.0',
+    [string]$NcsVersion = 'v3.4.3',
     [string]$BuildDir   = '',
     # How long to listen for the run to finish. docs/radiant-security-compat.md
     # section 11.3's epoch-recovery cost table (50/1 000/65 536 CMAC ops) is
@@ -129,7 +129,7 @@ if ($isXiao) {
     # DTR: measured, a run without it captured zero bytes.
     if (-not $PSBoundParameters.ContainsKey('Dtr'))    { $Dtr = [switch]$true }
 }
-$python = 'C:\ncs\toolchains\dcbdc366a1\opt\bin\python.exe'
+$python = 'C:\ncs\toolchains\5f5ef0cea0\opt\bin\python.exe'
 $flashXiao = Join-Path $PSScriptRoot 'flash_xiao.py'
 
 $appPath = Join-Path $repo $App

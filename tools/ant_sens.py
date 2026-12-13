@@ -121,7 +121,7 @@ DBM_LEVEL = {dbm: level for level, dbm in LEVEL_DBM.items()}
 # catches a wrong --tx-part.
 #
 # {dBm: register byte}. Every value is copied from the NCS MDK's
-# RADIO_TXPOWER_TXPOWER_* enumerators (C:\ncs\v3.4.0\modules\hal\nordic\nrfx\
+# RADIO_TXPOWER_TXPOWER_* enumerators (C:\ncs\v3.4.3\modules\hal\nordic\nrfx\
 # bsp\stable\mdk\), never derived from a formula: the firmware writes the byte
 # straight to NRF_RADIO->TXPOWER (apply_power()'s use_raw), so a wrong entry is
 # a wrong power with no error anywhere.

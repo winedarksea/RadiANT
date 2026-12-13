@@ -45,7 +45,7 @@ $dbGroups = @(
         # top of the build directory with no image level under it. The two
         # older paths are kept for a hand-run sysbuild build.
         Paths = @('ztest_hw', 'ztest_hw_l15\tests', 'ztest_hw\tests')
-        How = '.\scripts\run_ztest_hw.ps1 -App radiant\tests -NcsVersion v3.4.0'
+        How = '.\scripts\run_ztest_hw.ps1 -App radiant\tests -NcsVersion v3.4.3'
     }
     @{
         What = 'nrf + MPSL gate (radiant_radio_nrf_gate_mpsl.c lives here and nowhere else)'

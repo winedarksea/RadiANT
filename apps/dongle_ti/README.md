@@ -92,14 +92,14 @@ hunting for a pin.
 ## Building
 
 ```
-. .\scripts\env.ps1 -NcsVersion v3.4.0
+. .\scripts\env.ps1 -NcsVersion v3.4.3
 .\scripts\fetch_hal_ti.ps1                    # once - NCS's manifest filters hal_ti out
 west build -s apps/dongle_ti -b cc26x2r1_launchxl -- `
     -DANT_RADIO=core -DRADIANT_BACKEND=cc26xx `
-    -DEXTRA_ZEPHYR_MODULES=C:/ncs/v3.4.0/modules/hal/ti
+    -DEXTRA_ZEPHYR_MODULES=C:/ncs/v3.4.3/modules/hal/ti
 ```
 
-`v3.4.0` specifically: the ANT stack does not need it (this board has no
+`v3.4.3` specifically: the ANT stack does not need it (this board has no
 sdk-ant path at all), but `radiant`'s own `-DRADIANT_BACKEND=nrf` build has a
 recorded trap on `v3.4.0` from a Zephyr SoC-symbol rename - unrelated to this
 backend, but it is why the rest of this repository pins `v3.2.4` for the sdk_ant
@@ -111,7 +111,7 @@ For the dongle:
 ```
 west build -s apps/dongle_ti -b cc2652p_dongle -- `
     -DBOARD_ROOT=<repo> -DANT_RADIO=core -DRADIANT_BACKEND=cc26xx `
-    -DEXTRA_ZEPHYR_MODULES=C:/ncs/v3.4.0/modules/hal/ti
+    -DEXTRA_ZEPHYR_MODULES=C:/ncs/v3.4.3/modules/hal/ti
 .\scripts\flash_ti.ps1 -Ccxml scripts\ti\cc2652p_dongle.ccxml
 .\scripts\ti\rtt_dump.ps1                      # the log, over JTAG, no USB
 
@@ -135,7 +135,7 @@ Add `-DEXTRA_CONF_FILE=ti_bringup.conf` when anything is wrong: it stops a
 fault from resetting the board, which on this board is what erases the fault
 message before it can be read. That fragment's header explains why.
 
-`scripts/build_all.ps1 -NcsVersion v3.4.0 -Backend core` builds all four TI
+`scripts/build_all.ps1 -NcsVersion v3.4.3 -Backend core` builds all four TI
 arms (base, patch-only, gate-only, full coexistence) and skips them silently
 if hal_ti has not been fetched. It does **not** yet carry a `cc2652p_dongle`
 row, so the dongle board can still rot unnoticed; adding one needs `BOARD_ROOT`

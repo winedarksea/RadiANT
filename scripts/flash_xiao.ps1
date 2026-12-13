@@ -40,7 +40,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$py = 'C:\ncs\toolchains\dcbdc366a1\opt\bin\python.exe'
+$py = 'C:\ncs\toolchains\5f5ef0cea0\opt\bin\python.exe'
 $tool = Join-Path $PSScriptRoot 'flash_xiao.py'
 if (-not (Test-Path $HexPath)) { throw "No such hex: $HexPath" }
 $hex = (Resolve-Path $HexPath).Path

@@ -321,13 +321,13 @@ if (-not $CheckOnly) {
             throw @"
 No zephyr.hex found under $buildRoot for a TI build. Build first:
 
-  . .\scripts\env.ps1 -NcsVersion v3.4.0
+  . .\scripts\env.ps1 -NcsVersion v3.4.3
   .\scripts\fetch_hal_ti.ps1
-  Push-Location C:\ncs\v3.4.0
-  west -z C:\ncs\v3.4.0\zephyr build -s <repo>\apps\dongle_ti -d <repo>\build\ti_null ``
+  Push-Location C:\ncs\v3.4.3
+  west -z C:\ncs\v3.4.3\zephyr build -s <repo>\apps\dongle_ti -d <repo>\build\ti_null ``
        -b cc26x2r1_launchxl -p always -- ``
        -DANT_RADIO=core -DRADIANT_BACKEND=null ``
-       -DEXTRA_ZEPHYR_MODULES=C:/ncs/v3.4.0/modules/hal/ti
+       -DEXTRA_ZEPHYR_MODULES=C:/ncs/v3.4.3/modules/hal/ti
   Pop-Location
 "@
         }

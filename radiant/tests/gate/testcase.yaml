@@ -12,7 +12,7 @@
 # On Windows there is no native_sim (no host C compiler), which is what
 # scripts\run_ztest_hw.ps1 exists for:
 #
-#   .\scripts\run_ztest_hw.ps1 -App radiant\tests\gate -NcsVersion v3.4.0
+#   .\scripts\run_ztest_hw.ps1 -App radiant\tests\gate -NcsVersion v3.4.3
 #
 # The timeout is twister's default: the whole suite is work-queue latency and
 # nothing else.

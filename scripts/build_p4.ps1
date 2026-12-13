@@ -33,7 +33,7 @@ param(
     [ValidateSet('p4ctrl', 'p4med', 'p4sed', 'all')]
     [string]$Only = 'all',
     [switch]$Pristine,
-    [string]$NcsVersion = 'v3.4.0',
+    [string]$NcsVersion = 'v3.4.3',
     [string]$NcsRoot = 'C:\ncs',
     [string]$Board = 'nrf54l15dk/nrf54l15/cpuapp',
 

@@ -47,13 +47,13 @@
     Leave build\zc_base in place afterwards.
 
 .EXAMPLE
-    . .\scripts\env.ps1 -NcsVersion v3.4.0
+    . .\scripts\env.ps1 -NcsVersion v3.4.3
     .\scripts\check_zero_cost.ps1 -BaseRef 42475c6
 #>
 [CmdletBinding()]
 param(
     [string]$BaseRef = '',
-    [string]$NcsVersion = 'v3.4.0',
+    [string]$NcsVersion = 'v3.4.3',
     [string]$Only = '*',
     [switch]$SkipBuild,
     [switch]$KeepBase

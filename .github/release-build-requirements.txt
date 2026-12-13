@@ -14,8 +14,8 @@
 # ubuntu-24.04). Each hash is for one wheel, so a different Python or platform
 # needs that wheel's hash added, not a looser pin.
 #
-# What is in it: west (1.5.0, the version the NCS v3.4.0 toolchain bundle
-# ships) plus the closure of Zephyr ncs-v3.4.0's scripts/requirements-base.txt,
+# What is in it: west (1.5.0, the version the NCS v3.4.3 toolchain bundle
+# ships) plus the closure of Zephyr ncs-v3.4.3's scripts/requirements-base.txt,
 # which upstream calls "required to build or create images with zephyr".
 # windows-curses is win32-only and is left out. docopt is left out too: it is
 # a dependency of pykwalify, but only pykwalify's command-line entry point
@@ -26,7 +26,8 @@
 # zephyr/scripts/requirements.txt, which also pulled in the test, run and
 # compliance extras. A shipping build does not import those.
 #
-# Regenerated 2026-11-23 in an ubuntu:24.04 container (Python 3.12.3):
+# Regenerated 2026-12-13 in an ubuntu:24.04 container (Python 3.12.3), for
+# the NCS v3.4.3 move:
 #   python3 -m venv v && v/bin/pip install west==1.5.0 \
 #     -r <zephyr>/scripts/requirements-base.txt   (minus windows-curses)
 #   v/bin/pip freeze --all, minus pip and docopt  -> the pins below
@@ -36,8 +37,8 @@
 #     --abi none <pin>   (for each pin)
 # then sha256 of each wheel, cross-checked against the digest PyPI's JSON API
 # publishes for that file (all 40 agreed). The locked install was then run in a
-# fresh venv with the flags above, followed by west init/update and a west
-# build of a shipping row.
+# fresh venv with the flags above and its build-time imports checked; the
+# west init/update and shipping-row build are release.yml's own.
 
 anytree==2.13.0 \
     --hash=sha256:4cbcf10df36b1f1cba131b7e487ff3edafc9d6e932a3c70071b5b768bab901ff
@@ -55,8 +56,8 @@ click==8.5.1 \
     --hash=sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37
 colorama==0.4.6 \
     --hash=sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6
-idna==3.20 \
-    --hash=sha256:ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c
+idna==3.22 \
+    --hash=sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4
 intelhex==2.3.0 \
     --hash=sha256:87cc5225657524ec6361354be928adfd56bcf2a3dcc646c40f8f094c39c07db4
 jinja2==3.1.6 \
@@ -69,8 +70,8 @@ license-expression==30.4.4 \
     --hash=sha256:421788fdcadb41f049d2dc934ce666626265aeccefddd25e162a26f23bcbf8a4
 markupsafe==3.0.4 \
     --hash=sha256:8e124f974786f831d6043728e38296969d3579db8896fe004682f5758e613581
-packaging==26.3 \
-    --hash=sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c
+packaging==26.4 \
+    --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
 patool==4.1.0 \
     --hash=sha256:acb7cdc5c5b9138eb9713e021aa5450aa32bf3d5c9e778b51e7b6786407eac46
 psutil==7.2.2 \
@@ -79,8 +80,8 @@ pyelftools==0.33 \
     --hash=sha256:f215ad5f47d3f1373a21496a6c9e0707c622840d0622f23ff7ce08678b020036
 pykwalify==1.8.0 \
     --hash=sha256:731dfa87338cca9f559d1fca2bdea37299116e3139b73f78ca90a543722d6651
-pylink-square==2.1.0 \
-    --hash=sha256:51086a922c3fa1572fef6c0648ca11737e630f95d024f7acaad0bfe34f02aae2
+pylink-square==2.1.2 \
+    --hash=sha256:5fd07da3baf0c2f050c85dac0d23df0cc058f16132c7c37e4a1c9289e547afec
 pyserial==3.5 \
     --hash=sha256:c4451db6ba391ca6ca299fb3ec7bae67a5c55dde170964c7a14ceefec02f2cf0
 python-can==4.6.1 \
@@ -103,10 +104,10 @@ rpds-py==2026.9.1 \
     --hash=sha256:addeda51556dac7c1a2f14cda62db8b621cd12afba3091d03a96c72932387eab
 ruamel.yaml==0.19.1 \
     --hash=sha256:27592957fedf6e0b62f281e96effd28043345e0e66001f97683aa9a40c667c93
-semver==3.1.2 \
-    --hash=sha256:45d107c3fa880910441dfab9d555046cba2829a25feeadfe4a1566439635c510
-tomlkit==0.15.2 \
-    --hash=sha256:05562412163a3037b94497385fb7f9204c637bc605af7a48199e41cf2272f437
+semver==3.2.1 \
+    --hash=sha256:51f2a9e3d7104549ee62a6e8951a9bcec81d4b9b99b4525b268ce2d42f137278
+tomlkit==0.15.3 \
+    --hash=sha256:a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1
 tqdm==4.70.1 \
     --hash=sha256:c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73
 typing_extensions==4.16.0 \

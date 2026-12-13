@@ -20,25 +20,33 @@
 # in the factory data script (it only prints the onboarding QR) and is left
 # out.
 #
-# Versions match the NCS v3.4.0 toolchain bundle dcbdc366a1, which every
-# local Matter release build has passed with.
+# Versions deliberately LEAD the NCS v3.4.3 toolchain bundle 5f5ef0cea0 rather
+# than matching it: cryptography 46.0.7 (the bundle's) has four OSV
+# advisories, fixed by 50.0.0. Nothing in the chain caps them: MCUboot's
+# imgtool at ncs-v3.4.3 asks for cryptography>=40.0.0 and an unversioned
+# cbor2, and CHIP's nrfconnect requirements cbor2>=5.4.3, ecdsa>=0.18.0.
+# ecdsa stays 0.19.2, the latest; its open advisory (timing side channel) has
+# no fixed release, and the factory data script only uses it to derive the
+# SPAKE2+ verifier at build time.
 #
-# Generated 2026-12-12 from PyPI: `pip download --only-binary=:all:
-# --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64
-# --python-version 3.12 --implementation cp cryptography==46.0.7 cffi==2.0.0
-# pycparser==2.23 cbor2==5.9.0 ecdsa==0.19.2 six==1.17.0`, then sha256 of each
-# wheel, cross-checked against the digests PyPI's JSON API publishes (all six
-# matched).
-
-cbor2==5.9.0 \
-    --hash=sha256:4cd43d8fc374b31643b2830910f28177a606a7bc84975a62675dd3f2e320fc7b
-cffi==2.0.0 \
-    --hash=sha256:3e17ed538242334bf70832644a32a7aae3d83b57567f9fd60a26257e992b79ba
-cryptography==46.0.7 \
-    --hash=sha256:420b1e4109cc95f0e5700eed79908cef9268265c773d3a66f7af1eef53d409ef
+# Regenerated 2026-12-13 in an ubuntu:24.04 container (Python 3.12.3):
+# `pip download --no-deps --only-binary=:all: --platform manylinux2014_x86_64
+# --platform manylinux_2_17_x86_64 --platform manylinux_2_28_x86_64
+# --python-version 3.12 --implementation cp --abi cp312 --abi abi3 --abi none
+# <pin>` for cryptography==51.0.1 cffi==2.1.1 pycparser==3.12 cbor2==6.3.0
+# ecdsa==0.19.2 six==1.17.0, then sha256 of each wheel, cross-checked against
+# the digests PyPI's JSON API publishes (all six matched). The locked install
+# was then run in a fresh venv with the flags above, and ncs-v3.4.3 imgtool
+# keygen / sign / verify plus a cbor2 round-trip passed on it.
+cbor2==6.3.0 \
+    --hash=sha256:4f160b662059cc30ced4436fca332f4c27d0259698a5bde8373c9c6f829aabdf
+cffi==2.1.1 \
+    --hash=sha256:c1453022f490d2459a11819d83ad1d586e9ff65a12ac3e705ffebd46d3685dcf
+cryptography==51.0.1 \
+    --hash=sha256:aed7bd2c5880af4e8dca50e56433c2f796a024fd6320f6eec904e228fccecae9
 ecdsa==0.19.2 \
     --hash=sha256:840f5dc5e375c68f36c1a7a5b9caad28f95daa65185c9253c0c08dd952bb7399
-pycparser==2.23 \
-    --hash=sha256:e5c6e8d3fbad53479cab09ac03729e0a9faf2bee3db8208a550daf5af81a5934
+pycparser==3.12 \
+    --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
 six==1.17.0 \
     --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274

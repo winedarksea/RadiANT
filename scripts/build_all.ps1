@@ -31,12 +31,12 @@
     See docs\gotchas.md for the promicro/lm20 `radiant,radio-timer` build
     failure this matrix caught.
 
-    The TI rows need -NcsVersion v3.4.0: hal_ti lives at
-    C:\ncs\v3.4.0\modules\hal\ti and is ABSENT under v3.2.4, where the row is
+    The TI rows need -NcsVersion v3.4.3: hal_ti lives at
+    C:\ncs\v3.4.3\modules\hal\ti and is ABSENT under v3.2.4, where the row is
     skipped with a message rather than failing.
 
 .PARAMETER NcsVersion
-    NCS version to build against. Defaults to v3.4.0, which is what the
+    NCS version to build against. Defaults to v3.4.3, which is what the
     shipping backend tracks and what the TI rows require.
 
     -Backend sdk_ant NEEDS -NcsVersion v3.2.4 PASSED EXPLICITLY: sdk-ant v2.1.0
@@ -101,7 +101,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$NcsVersion = 'v3.4.0',
+    [string]$NcsVersion = 'v3.4.3',
     [ValidateSet('sdk_ant', 'core', 'stub')]
     [string]$Backend = 'core',
     [ValidateSet('null', 'nrf')]

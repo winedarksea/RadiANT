@@ -76,7 +76,7 @@ So the honest guarantee is integrity-on-download, not authenticity-at-flash:
   no cache and pins its inputs:
   - **sources:** every west project by commit SHA, from
     [`.github/west-release-frozen.yml`](.github/west-release-frozen.yml), a
-    `west manifest --freeze` of the sdk-nrf v3.4.0 workspace (`west.yml`
+    `west manifest --freeze` of the sdk-nrf v3.4.3 workspace (`west.yml`
     itself pins sdk-nrf by commit; sdk-nrf's own manifest still names its
     imports by tag, which is why the frozen file exists);
   - **compiler:** Zephyr SDK 1.0.1 (minimal bundle plus `arm-zephyr-eabi`),

@@ -103,10 +103,10 @@ DEFAULT_SOURCE = os.path.join(REPO, "radiant", "src", "ext", "radiant_x25519.c")
 INCLUDE = os.path.join(REPO, "radiant", "include")
 
 # Compilers for the local matrix. GCC 14.3 is the production compiler (NCS
-# v3.4.0, Zephyr SDK 1.0.1); GCC 12.2 is Zephyr SDK 0.17.0, the older bundle
+# v3.4.3, Zephyr SDK 1.0.1); GCC 12.2 is Zephyr SDK 0.17.0, the older bundle
 # still on this bench. More can be added with --gcc.
 KNOWN_GCC = [
-    r"C:\ncs\toolchains\dcbdc366a1\opt\zephyr-sdk\gnu\arm-zephyr-eabi\bin"
+    r"C:\ncs\toolchains\5f5ef0cea0\opt\zephyr-sdk\gnu\arm-zephyr-eabi\bin"
     r"\arm-zephyr-eabi-gcc.exe",
     r"C:\ncs\toolchains\fd21892d0f\opt\zephyr-sdk\arm-zephyr-eabi\bin"
     r"\arm-zephyr-eabi-gcc.exe",

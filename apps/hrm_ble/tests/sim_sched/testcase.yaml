@@ -10,7 +10,7 @@
 #
 # On Windows there is no native_sim (no host C compiler):
 #
-#   .\scripts\run_ztest_hw.ps1 -App apps\hrm_ble\tests\sim_sched -NcsVersion v3.4.0
+#   .\scripts\run_ztest_hw.ps1 -App apps\hrm_ble\tests\sim_sched -NcsVersion v3.4.3
 tests:
   hrm_ble.sim_sched:
     tags:

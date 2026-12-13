@@ -40,7 +40,7 @@ The API shown below requires RadiANT v1.3.0 or later.
 
 That entry is all west needs: the repository root carries a `zephyr/module.yml`
 that points at the module. Add only this project, and do not `import:` this
-repository's own `west.yml`, which pulls in all of sdk-nrf v3.4.0.
+repository's own `west.yml`, which pulls in all of sdk-nrf v3.4.3.
 
 Without west, copy `radiant/` anywhere and add it before `find_package(Zephyr)`
 in your `CMakeLists.txt`:
@@ -95,7 +95,7 @@ Nordic Connect SDK. To see which backend you got, read
 | nRF5340 network core | `nrf` | On-air verified, with TIMER1 named by an overlay; the TIMER2 default is build-checked only |
 | TI CC13x2 / CC26x2 | `cc26xx` | On-air verified on the CC2652P. Needs the `hal_ti` module. No sample overlay |
 
-Builds are verified on Nordic Connect SDK v3.4.0 and on stock Zephyr v4.4.0, where
+Builds are verified on Nordic Connect SDK v3.4.3 and on stock Zephyr v4.4.2, where
 CI compiles both samples. On-air testing has been on the Nordic Connect SDK.
 
 Sharing the radio with Bluetooth or 802.15.4 on nRF needs Nordic's MPSL

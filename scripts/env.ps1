@@ -18,7 +18,7 @@
     they carry a BOM, so non-ASCII characters here become parse errors.
 
 .PARAMETER NcsVersion
-    NCS version to select the toolchain for, e.g. v3.4.0 or v3.2.4.
+    NCS version to select the toolchain for, e.g. v3.4.3 or v3.2.4.
 
 .PARAMETER Bundle
     Toolchain bundle id (directory name under <NcsRoot>\toolchains). Overrides
@@ -28,7 +28,7 @@
     Root of the Nordic install. Defaults to C:\ncs.
 
 .EXAMPLE
-    . .\scripts\env.ps1 -NcsVersion v3.4.0
+    . .\scripts\env.ps1 -NcsVersion v3.4.3
 
 .NOTES
     Dot-source it (`. .\scripts\env.ps1`); running it as a child process would
@@ -36,7 +36,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$NcsVersion = 'v3.4.0',
+    [string]$NcsVersion = 'v3.4.3',
     [string]$Bundle,
     [string]$NcsRoot = 'C:\ncs'
 )

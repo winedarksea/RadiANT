@@ -76,7 +76,7 @@ if (-not $nm) {
     throw @"
 arm-zephyr-eabi-nm is not on PATH. Run
 
-  . .\scripts\env.ps1 -NcsVersion v3.4.0
+  . .\scripts\env.ps1 -NcsVersion v3.4.3
 
 first - the RTT control block's address is read out of the ELF rather than
 searched for in RAM, and that lookup needs the toolchain.

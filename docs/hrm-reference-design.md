@@ -43,9 +43,9 @@ repository where RadiANT transmits as a **master** with a profile on top.
 ## 2. Build and flash
 
 ```powershell
-. .\scripts\env.ps1 -Bundle dcbdc366a1 -NcsVersion v3.4.0
-Push-Location C:\ncs\v3.4.0
-west -z C:\ncs\v3.4.0\zephyr build -s <repo>\apps\hrm_ble `
+. .\scripts\env.ps1 -Bundle 5f5ef0cea0 -NcsVersion v3.4.3
+Push-Location C:\ncs\v3.4.3
+west -z C:\ncs\v3.4.3\zephyr build -s <repo>\apps\hrm_ble `
      -d <repo>\build\node -b nrf54l15dk/nrf54l15/cpuapp -p always `
      -- -DRADIANT_BACKEND=nrf
 Pop-Location

@@ -40,7 +40,7 @@
     Re-fetch even if the destination already holds the right revision.
 
 .EXAMPLE
-    . .\scripts\env.ps1 -NcsVersion v3.4.0
+    . .\scripts\env.ps1 -NcsVersion v3.4.3
     .\scripts\fetch_hal_ti.ps1
 
 .NOTES
@@ -49,7 +49,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$NcsVersion = 'v3.4.0',
+    [string]$NcsVersion = 'v3.4.3',
     [string]$NcsRoot = 'C:\ncs',
     [string]$Revision,
     [switch]$Force

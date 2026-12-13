@@ -36,8 +36,8 @@ measuring the arbiter. `CMakeLists.txt` refuses `CONFIG_BT` and the MPSL gate.
 ## Build and flash
 
 ```powershell
-. .\scripts\env.ps1 -NcsVersion v3.4.0
-Push-Location C:\ncs\v3.4.0
+. .\scripts\env.ps1 -NcsVersion v3.4.3
+Push-Location C:\ncs\v3.4.3
 west build -p always -b nrf54l15dk/nrf54l15/cpuapp -s <repo>\apps\trainer -d <repo>\build\trainer_l15 -- -DRADIANT_BACKEND=nrf -Dtrainer_EXTRA_CONF_FILE=instrument.conf
 Pop-Location
 .\scripts\flash_sim_jlink.ps1 -HexPath build\trainer_l15\trainer\zephyr\zephyr.hex -Device nRF54L15_M33 -Serial <probe SN>
@@ -156,7 +156,7 @@ record of the same tag:
 | no ACK on the air | completed | **`IMPOSSIBLE`**: instrument fault, so the run stops |
 
 ```powershell
-$py = 'C:\ncs\toolchains\dcbdc366a1\opt\bin\python.exe'
+$py = 'C:\ncs\toolchains\5f5ef0cea0\opt\bin\python.exe'
 # 1. lone-sim control: no originator anywhere, must record 0 frames
 & $py tools\fec_ack_sweep.py --sim-port COM3 --lone-seconds 60
 # 2. ideal baseline

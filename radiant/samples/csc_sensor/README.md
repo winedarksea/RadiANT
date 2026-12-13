@@ -49,7 +49,7 @@ grep -E "CONFIG_RADIANT_BACKEND_|CONFIG_CSC_SENSOR_|CONFIG_RADIANT_MAX_CHANNELS"
     build/csc_sensor/zephyr/.config
 ```
 
-**The dual build needs the Nordic Connect SDK (v3.4.0 is what this is tested
+**The dual build needs the Nordic Connect SDK (v3.4.3 is what this is tested
 on).** Both radios share one RADIO peripheral through Nordic's MPSL, which
 stock Zephyr does not have. `dual.conf` turns on `CONFIG_CSC_SENSOR_BLE` beside
 `CONFIG_CSC_SENSOR_ANT`, and that pair selects the MPSL gate

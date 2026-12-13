@@ -233,10 +233,10 @@ command and a sensor sample through the individual source files, and
 
 **Nothing private is needed.** The shipping radio is `radiant`, the clean-room
 stack in this repository, so a fresh clone builds every released image with no
-token or secret. Build against NCS **v3.4.0**, then flash:
+token or secret. Build against NCS **v3.4.3**, then flash:
 
 ```powershell
-. .\scripts\env.ps1 -NcsVersion v3.4.0
+. .\scripts\env.ps1 -NcsVersion v3.4.3
 .\scripts\build_all.ps1                      # -Backend core default; writes dist\
 .\scripts\flash_uf2.ps1 -TimeoutSeconds 30   # double-tap RESET when prompted
 ```

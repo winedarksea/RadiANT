@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check that the dongle reports bulk-IN before bulk-OUT, and prove why it matters.
 
-    C:\\ncs\\toolchains\\dcbdc366a1\\opt\\bin\\python.exe tools\\ant_ep_order.py
+    C:\\ncs\\toolchains\\5f5ef0cea0\\opt\\bin\\python.exe tools\\ant_ep_order.py
 
 WHY THIS EXISTS, AND WHY NO OTHER TOOL IN THIS DIRECTORY CATCHES IT.
 

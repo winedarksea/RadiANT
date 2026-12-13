@@ -46,7 +46,7 @@ separate, comparable SDK receiver baseline; this two-ended test alone does not
 provide one. Synthetic sensor pages exercise delivery and scheduling, not trainer
 mechanics or commercial FE-C command-status behavior.
 
-Build RadiANT with NCS v3.4.0 and the SDK ANT peer with NCS v3.2.4. The nRF53
+Build RadiANT with NCS v3.4.3 and the SDK ANT peer with NCS v3.2.4. The nRF53
 DK runs the fake-radio ztests on its application core. Its real radio endpoint
 is a separate network-core UART build with the existing app-core companion;
 native USB on the application core does not bridge to that radio.
@@ -154,7 +154,7 @@ with a virtual clock. The board is not the thing under test — it is merely a C
 runtime with a UART, and an attached DK will do.
 
 ```powershell
-. .\scripts\env.ps1 -NcsVersion v3.4.0
+. .\scripts\env.ps1 -NcsVersion v3.4.3
 .\scripts\run_ztest_hw.ps1
 ```
 
@@ -483,12 +483,12 @@ had (see [ADR 0015](decisions.md#adr-0015)):
 | 4 | [`ti_coex.conf`](../apps/dongle_ti/ti_coex.conf) **+ [`ti_coex.overlay`](../apps/dongle_ti/ti_coex.overlay)** | arm 3 + `IEEE802154` + the forked driver in `radiant/coex154_ti/` | the neighbour's cost |
 
 ```powershell
-. .\scripts\env.ps1 -NcsVersion v3.4.0
-Push-Location C:\ncs\v3.4.0
-west -z C:\ncs\v3.4.0\zephyr build -s <repo> -d <repo>\build\ti_gate `
+. .\scripts\env.ps1 -NcsVersion v3.4.3
+Push-Location C:\ncs\v3.4.3
+west -z C:\ncs\v3.4.3\zephyr build -s <repo> -d <repo>\build\ti_gate `
      -b cc26x2r1_launchxl -p always -- `
      -DANT_RADIO=core -DRADIANT_BACKEND=cc26xx `
-     -DEXTRA_ZEPHYR_MODULES=C:/ncs/v3.4.0/modules/hal/ti `
+     -DEXTRA_ZEPHYR_MODULES=C:/ncs/v3.4.3/modules/hal/ti `
      -DEXTRA_CONF_FILE=ti_gate.conf
 Pop-Location
 ```
