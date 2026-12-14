@@ -4708,6 +4708,209 @@ class TestLightMaster(unittest.TestCase):
         self.assertTrue(d["manufacturer_specific"])
         self.assertEqual(ap.encode_lgt_page(d), bad)
 
+    # -- page 34 Brake Override, Auto Intensity, overrides --
+    @staticmethod
+    def p34(index=0, seq=0x90, **kw):
+        return ap.encode_lgt_settings(index, 4, seq, **kw)
+
+    @staticmethod
+    def intensity(m):
+        return ap.decode_lgt_state(m._page1())["intensity"]
+
+    def test_brake_override_lights_a_dark_segment(self):
+        m = self.tail(initial_mode=6, sync_brake=True)
+        self.assertTrue(ap.decode_lgt_caps(m._page2())["sync_brake"])
+        self.assertEqual(m._page2()[6] & 0x80, 0x80, "page 2 byte 6 bit 7")
+        self.assertEqual((m.level(0), m.output(0)), ((0, 0), 0), "mode 6 starts dark")
+        self.assertEqual(self.intensity(m), 100)
+        m.event_left = 0
+        self.assertTrue(m.rx(self.p34(brake_setting=1)))
+        self.assertEqual(m.mode, 6, "a brake is no mode")
+        self.assertEqual(m.output(0), ap.LGT_LEVEL_HIGH)
+        self.assertEqual(m.level(0), (0, 0), "the pattern runs on beneath it")
+        self.assertEqual(m.output(1000000), ap.LGT_LEVEL_HIGH)
+        self.assertEqual(m.overrides(), 1 << ap.LGT_OVR_BRAKE)
+        self.assertEqual(m.event_left, ap.LGT_EVENT_REPEATS)
+        self.assertEqual(ap.decode_lgt_state(m.next())["intensity"], ap.LGT_INTENSITY_BRAKE)
+        self.assertEqual(m.applied[-1], (6, False, 100), "apply() keeps the percentage")
+        self.assertTrue(m.rx(self.p34(brake_setting=2)))
+        self.assertEqual((m.output(0), m.overrides(), self.intensity(m)), (0, 0, 100))
+        # Without a cancel: 5 s, rounded up to whole messages (41).
+        msgs = -(-ap.LGT_BRAKE_TIMEOUT_MS * 32768 // (ap.LGT_MSG_COUNTS * 1000))
+        self.assertEqual(msgs, 41)
+        m.rx(self.p34(brake_setting=1))
+        for _ in range(msgs - 1):
+            m.tick()
+        self.assertEqual(m.overrides(), 1)
+        m.event_left = 0
+        m.tick()
+        self.assertEqual(m.overrides(), 0, "ended at its tick")
+        self.assertEqual(m.event_left, ap.LGT_EVENT_REPEATS, "page 1 repeats the end")
+        self.assertEqual(self.intensity(m), 100)
+        # A repeated force restarts the time.
+        m.rx(self.p34(brake_setting=1))
+        for _ in range(30):
+            m.tick()
+        m.event_left = 0
+        m.rx(self.p34(brake_setting=1))
+        for _ in range(msgs - 1):
+            m.tick()
+        self.assertEqual(m.overrides(), 1, "restarted at the second force")
+        m.tick()
+        self.assertEqual(m.overrides(), 0)
+        # Its own timeout, rounded up: 1000 ms is 9 messages.
+        m = self.tail(initial_mode=6, sync_brake=True, brake_timeout_ms=1000)
+        m.rx(self.p34(brake_setting=1))
+        self.assertEqual(m.ovr_left[ap.LGT_OVR_BRAKE], 9)
+        with self.assertRaises(ValueError):
+            self.tail(brake_timeout_ms=0x10000)
+
+    def test_brake_and_mode_off(self):
+        m = self.tail(sync_brake=True)
+        before = self.intensity(m)
+        self.assertTrue(m.rx(self.p34(brake_setting=1)))
+        self.assertEqual((m.ovr_left, m.overrides(), m.output(0)), ([0] * 4, 0, 0),
+                         "a light that is off stays dark")
+        self.assertEqual(self.intensity(m), before)
+        m = self.tail(initial_mode=6, sync_brake=True)
+        m.rx(self.p34(brake_setting=1))
+        self.assertTrue(m.rx(self.settings(self.OFF_ALL, 0, beam=ap.LGT_BEAM_OFF, index=0)))
+        self.assertEqual((m.mode, m.output(0), m.overrides()), (0, 0, 0))
+        self.assertEqual(m.ovr_left[ap.LGT_OVR_BRAKE], 0, "cleared by the mode 0")
+        self.assertTrue(m.rx(self.settings(self.OFF_ALL, 6, index=0)))
+        self.assertEqual((m.overrides(), m.output(0)), (0, 0), "not back with mode 6")
+        self.assertEqual(self.intensity(m), 100)
+        # Brake and its timeout in the same message as the mode 0: dark.
+        m.rx(self.p34(brake_setting=1, beam=ap.LGT_BEAM_OFF))
+        self.assertEqual((m.mode, m.overrides()), (0, 0))
+
+    def test_brake_ignored_without_sync_brake(self):
+        m = self.tail(initial_mode=6)
+        caps = ap.decode_lgt_caps(m._page2())
+        self.assertFalse(caps["sync_brake"] or caps["auto_intensity"])
+        self.assertEqual(m._page2()[6] & 0x80, 0)
+        self.assertTrue(m.rx(self.p34(brake_setting=1)), "the command is still taken")
+        self.assertEqual((m.overrides(), m.output(0), self.intensity(m)), (0, 0, 100))
+        self.assertEqual(m.seq, 0x90, "and echoed")
+
+    def test_auto_intensity(self):
+        m = self.tail(initial_mode=1, auto_intensity=True)
+        caps = ap.decode_lgt_caps(m._page2())
+        self.assertTrue(caps["auto_intensity"])
+        self.assertEqual(m._page2()[2] & 1, 1, "light properties bit 0")
+        self.assertTrue(m.rx(self.p34(auto_setting=2)))
+        self.assertTrue(m.auto_on)
+        self.assertEqual(self.intensity(m), ap.LGT_INTENSITY_AUTO)
+        self.assertEqual(m.applied[-1], (1, False, ap.LGT_INTENSITY_AUTO))
+        self.assertTrue(m.rx(self.p34(auto_setting=0)))
+        self.assertTrue(m.auto_on, "0 leaves it")
+        reserved = bytearray(self.p34())
+        reserved[5] |= 3
+        self.assertTrue(m.rx(bytes(reserved)))
+        self.assertEqual(self.intensity(m), ap.LGT_INTENSITY_AUTO, "3 (reserved) leaves it")
+        self.assertTrue(m.rx(self.p34(auto_setting=1)))
+        self.assertEqual((self.intensity(m), m.applied[-1]), (100, (1, False, 100)))
+        m.rx(self.p34(auto_setting=2))
+        self.assertTrue(m.rx(self.p34(adjust_intensity=True, adjustment=40)))
+        self.assertFalse(m.auto_on, "a rider's level ends auto")
+        self.assertEqual((self.intensity(m), m.applied[-1][2]), (40, 40))
+        m.rx(self.p34(auto_setting=2, adjust_intensity=True, adjustment=50))
+        self.assertTrue(m.auto_on, "unless the same command turns auto on")
+        self.assertEqual((m.intensity, self.intensity(m)), (50, ap.LGT_INTENSITY_AUTO))
+        # Brake before auto (7.4.9); mode 0 shows neither.
+        m = self.tail(initial_mode=1, auto_intensity=True, sync_brake=True)
+        m.rx(self.p34(auto_setting=2, brake_setting=1))
+        self.assertEqual(self.intensity(m), ap.LGT_INTENSITY_BRAKE)
+        m.rx(self.p34(brake_setting=2))
+        self.assertEqual(self.intensity(m), ap.LGT_INTENSITY_AUTO)
+        m.rx(self.settings(self.OFF_ALL, 0, beam=ap.LGT_BEAM_OFF, index=0))
+        self.assertEqual(self.intensity(m), 0)
+        self.assertEqual(m.applied[-1], (0, False, 0))
+        # Without cfg auto_intensity: ignored.
+        m = self.tail(initial_mode=1)
+        m.rx(self.p34(auto_setting=2))
+        self.assertFalse(m.auto_on)
+        self.assertEqual((self.intensity(m), m.applied[-1][2]), (100, 100))
+
+    def test_generic_override(self):
+        m = self.tail(initial_mode=6)
+        m.event_left = 0
+        m.override(ap.LGT_OVR_MAKER, ap.LGT_LEVEL_MED, 1000)
+        self.assertEqual(m.event_left, 0, "page 1 shows only a brake")
+        self.assertEqual(self.intensity(m), 100)
+        self.assertEqual((m.level(0)[0], m.output(0)), (0, ap.LGT_LEVEL_MED))
+        self.assertEqual(m.output(1000000), ap.LGT_LEVEL_HIGH, "the brighter of the two")
+        self.assertEqual(m.overrides(), 1 << ap.LGT_OVR_MAKER)
+        for _ in range(8):                       # 1000 ms: 9 messages
+            m.tick()
+        self.assertEqual(m.overrides(), 1 << ap.LGT_OVR_MAKER)
+        m.tick()
+        self.assertEqual(m.overrides(), 0)
+        for bad in ((ap.LGT_OVERRIDES, 1, 100), (0, ap.LGT_LEVEL_HIGH + 1, 100),
+                    (-1, 1, 100), (0, 1, 0x10000)):
+            with self.assertRaises(ValueError, msg=bad):
+                m.override(*bad)
+        m.override(3, ap.LGT_LEVEL_LOW, ap.LGT_OVR_UNTIL_CLEARED)
+        m.override(ap.LGT_OVR_BRAKE_LOCAL, ap.LGT_LEVEL_HIGH, 2000)
+        self.assertEqual(m.overrides(), 0b1010)
+        self.assertEqual(self.intensity(m), ap.LGT_INTENSITY_BRAKE, "the local brake")
+        self.assertEqual(m.event_left, ap.LGT_EVENT_REPEATS)
+        for _ in range(1000):
+            m.tick()
+        self.assertEqual(m.overrides(), 0b1000, "held until cleared")
+        m.override(3, ap.LGT_LEVEL_OFF, 100)
+        self.assertEqual(m.overrides(), 0)
+        m.override(3, ap.LGT_LEVEL_LOW, 100)
+        m.override(3, ap.LGT_LEVEL_LOW, 0)
+        self.assertEqual(m.overrides(), 0, "ms 0 clears")
+        # Mode 0 stays dark; a maker's source outlives it, the brakes do not.
+        m.override(2, ap.LGT_LEVEL_HIGH, ap.LGT_OVR_UNTIL_CLEARED)
+        m.override(ap.LGT_OVR_BRAKE_LOCAL, ap.LGT_LEVEL_HIGH, ap.LGT_OVR_UNTIL_CLEARED)
+        m.rx(self.settings(self.OFF_ALL, 0, beam=ap.LGT_BEAM_OFF, index=0))
+        self.assertEqual((m.output(0), m.output(1000000), m.overrides()), (0, 0, 0))
+        m.override(3, ap.LGT_LEVEL_HIGH, 500)
+        self.assertEqual((m.output(0), m.overrides()), (0, 0))
+        m.rx(self.settings(self.OFF_ALL, 6, index=0))
+        self.assertEqual(m.overrides(), 0b1100)
+        self.assertEqual(m.output(0), ap.LGT_LEVEL_HIGH)
+        self.assertNotEqual(self.intensity(m), ap.LGT_INTENSITY_BRAKE)
+        # A steady mode: the override only when brighter.
+        m = self.tail(initial_mode=4)            # steady LOW
+        m.override(2, ap.LGT_LEVEL_MED, 100)
+        self.assertEqual((m.level(0)[0], m.output(0)), (ap.LGT_LEVEL_LOW, ap.LGT_LEVEL_MED))
+        m = self.tail(initial_mode=1)            # steady HIGH
+        m.override(2, ap.LGT_LEVEL_LOW, 100)
+        self.assertEqual(m.output(0), ap.LGT_LEVEL_HIGH)
+
+    def test_main_forwards_a_brake_to_its_secondaries(self):
+        m = self.tail(initial_mode=6, sync_brake=True)
+        self.connect_main(m, 1)
+        m.action()
+        body = self.p34(0, brake_setting=1, auto_setting=2)
+        self.assertTrue(m.rx(body))
+        self.assertEqual(m.overrides(), 1, "the main light brakes too")
+        for _ in range(2):
+            fwd, acked = m.next_shared()
+            self.assertFalse(acked)
+            self.assertEqual(ap.lgt_from_shared(fwd), body)
+            self.assertEqual(fwd[5], body[5], "byte 5 (auto, brake) carried")
+        body = self.p34(2, brake_setting=2)
+        self.assertTrue(m.rx(body))
+        fwd, acked = m.next_shared()
+        self.assertTrue(acked)
+        self.assertEqual(ap.lgt_from_shared(fwd), body)
+        self.assertEqual(m.overrides(), 1, "light 2's cancel is not the main's")
+
+    def test_index_0_is_never_a_secondary(self):
+        m = self.tail()
+        self.connect_main(m, 2)
+        m.action()
+        self.assertTrue(m.rx(ap.encode_lgt_disconnect(2, 4)))
+        self.assertEqual(m.secondaries[0][0], 0, "slot free")
+        page1 = ap.encode_lgt_state(0, 2, 2, 1)
+        self.assertFalse(m.rx_shared(ap.lgt_to_shared(page1)))
+        self.assertIsNone(m.secondaries[0][1])
+
 
 class TestLightSync(unittest.TestCase):
     """ap.LightSync and the 0xF9/0xFA codecs, the mirror of
@@ -4873,6 +5076,62 @@ class TestLightSync(unittest.TestCase):
         self.hear(300, 100, 0, False, -300)
         self.close_window()
         self.assertEqual(self.take(), 100)
+
+    def test_median_unwraps_around_one_second(self):
+        """Offsets either side of +-1 s are neighbours (~1 ms apart), not 2 s:
+        the median lies near +-1 s, never ~0 (half a cycle out); the result
+        is wrapped back to int16. As the C: unwrapped around the first, then
+        centred into one turn, so the order heard does not matter."""
+        med = ap.LightSync._median
+        self.assertEqual(med([32740, -32760]), -32760)
+        self.assertEqual(med([-32760, 32740]), -32760, "either order")
+        self.assertEqual(med([-32740, 32760]), 32760)
+        self.assertEqual(med([32760, -32740]), 32760, "either order")
+        for v in ([-32760, -32755, 32740], [32740, -32760, -32755],
+                  [-32755, 32740, -32760]):
+            self.assertEqual(med(v), -32760, v)
+        self.assertEqual(med([100, 120, 30000]), 120, "away from +-1 s: as before")
+        self.assertEqual(med([-100, -300]), -200)
+        self.assertEqual(med([32767]), 32767)
+
+    def test_median_across_the_half_cycle(self):
+        """As test_light_sync.c: two members either side of +-1 s are 20
+        counts apart, not 2 s (taken as numbers they averaged to ~0); as a
+        pair, the one ahead moves, seen from either side."""
+        for offs, want in (((32740, -32760), 0), ((-32740, 32760), -32760),
+                           ((32760, 32755, -32740), -32760)):
+            self.s = ap.LightSync(100, self.now)
+            self.open_window()
+            for k, off in enumerate(offs):
+                self.hear(200 + 100 * k, 100, 0, False, off)
+            self.close_window()
+            self.assertEqual(self.take(), want, offs)
+
+    def test_members_straddling_one_second(self):
+        """The same pair in either order gives the same median: the
+        unwrapped pair is centred into one turn before the farther-out middle
+        is taken, so the order heard does not decide whether it moves."""
+        self.open_window()
+        self.hear(200, 100, 0, False, 32740)
+        self.hear(300, 100, 0, False, -32760)
+        self.close_window()
+        self.assertEqual(self.s.stats["last_median"], -32760)
+        self.assertEqual((self.take(), self.s.stats["large"]), (0, 0),
+                         "behind by ~1 s: only one ahead moves")
+        self.s = ap.LightSync(100, self.now)
+        self.open_window()
+        self.hear(200, 100, 0, False, -32760)
+        self.hear(300, 100, 0, False, 32740)
+        self.close_window()
+        self.assertEqual(self.s.stats["last_median"], -32760)
+        self.assertEqual((self.take(), self.s.stats["large"]), (0, 0),
+                         "the same pair heard the other way round: still behind")
+        self.s = ap.LightSync(100, self.now)
+        self.open_window()
+        for dev, off in ((200, -32760), (300, -32755), (400, 32740)):
+            self.hear(dev, 100, 0, False, off)
+        self.close_window()
+        self.assertEqual(self.s.stats["last_median"], -32760)
 
     def test_two_far_apart_middles_move_once(self):
         """A rejoining subgroup: one member in step, one 370 ms behind. The
@@ -5358,6 +5617,12 @@ class TestLightController(unittest.TestCase):
         c.set_light(self.DEV, self.TT)
         return c
 
+    @staticmethod
+    def hear_light(c, now=0):
+        """The light's page 1 heard (sequence 0xFF: no command yet): a
+        command needs it first (settings(): refused before)."""
+        c.rx(ap.encode_lgt_state(0, 2, 2, 0, seq=ap.LGT_SEQ_UNINIT), now)
+
     def period(self, c, lm, deliver=True):
         body = c.next(self.now)
         if body is not None:
@@ -5403,6 +5668,7 @@ class TestLightController(unittest.TestCase):
 
     def test_settings_without_connect(self):
         lm, c = self.light(), self.ctl(self.now)
+        self.hear_light(c, self.now)
         c.settings(beam=ap.LGT_BEAM_LOW, mode=7)
         self.assertGreater(self.run_until_done(c, lm), 0)
         self.assertEqual(c.done[-1][1], ap.LGT_CTRL_OK)
@@ -5444,6 +5710,7 @@ class TestLightController(unittest.TestCase):
     def test_group_sync_without_connect(self):
         self.now = 0
         lm, c = self.group_light(), self.ctl(self.now)
+        self.hear_light(c, self.now)
         c.group_sync(False)
         self.assertEqual(c.body[1], 0)
         self.assertGreater(self.run_until_done(c, lm), 0)
@@ -5474,6 +5741,7 @@ class TestLightController(unittest.TestCase):
 
     def test_failed_transfer_is_resent_unchanged(self):
         c = self.ctl()
+        self.hear_light(c)
         c.settings(mode=6)
         a = c.next(0)
         self.assertIsNone(c.next(10))
@@ -5483,6 +5751,7 @@ class TestLightController(unittest.TestCase):
 
     def test_unconfirmed_command_fails_after_its_tries(self):
         c = self.ctl()
+        self.hear_light(c)
         c.settings(mode=6)
         sends = 0
         for t in range(0, 20 * ap.LGT_CTRL_CONFIRM_MS, 100):
@@ -5496,6 +5765,7 @@ class TestLightController(unittest.TestCase):
     def test_confirm_boundary_across_clock_wrap(self):
         t0 = 0xFFFFFF00
         c = self.ctl(t0)
+        self.hear_light(c, t0)
         c.settings(mode=6)
         self.assertIsNotNone(c.next(t0))
         c.tx_result(True, t0 + 5)
@@ -5504,6 +5774,7 @@ class TestLightController(unittest.TestCase):
 
     def test_lost_tx_event(self):
         c = self.ctl()
+        self.hear_light(c)
         c.settings(mode=6)
         self.assertIsNotNone(c.next(0))
         self.assertIsNone(c.next(ap.LGT_CTRL_CONFIRM_MS - 1))
@@ -5555,12 +5826,36 @@ class TestLightController(unittest.TestCase):
         c.settings(mode=6)
         self.assertEqual(c.seq, 1)
         c.lost()
+        with self.assertRaises(RuntimeError):
+            c.settings(mode=6)        # lost: no page 1 to step past until heard again
+        c.rx(ap.encode_lgt_state(0, 2, 2, 0, seq=1), 0)
         c.next_seq = 254
         c.settings(mode=6)
         self.assertEqual(c.seq, 254)
         c.lost()
+        c.rx(ap.encode_lgt_state(0, 2, 2, 0, seq=254), 0)
         c.settings(mode=6)
         self.assertEqual(c.seq, 0)
+
+    def test_command_waits_for_page1(self):
+        """Before the light's page 1 a command could take the number an old
+        echo still shows and be confirmed without arriving: refused (C:
+        -EAGAIN), as a Connect is, and nothing is used up."""
+        c = self.ctl()
+        with self.assertRaises(RuntimeError):
+            c.settings(mode=6)
+        with self.assertRaises(RuntimeError):
+            c.group_sync(False)
+        self.assertFalse(c.busy())
+        self.assertIsNone(c.next(0), "nothing sent")
+        self.assertEqual(c.next_seq, 0, "no number used up")
+        c.rx(ap.encode_lgt_state(0, 2, 2, 0, seq=0), 0)
+        c.settings(mode=6)
+        self.assertEqual(c.seq, 1, "steps past the 0 the light shows")
+        c = self.ctl()
+        c.rx(ap.encode_lgt_state(0, 2, 2, 0, seq=0), 0)
+        c.group_sync(True)
+        self.assertEqual((c.body[0], c.seq), (ap.LGT_PAGE_GROUP_CMD, 1))
 
     def test_relayed_page1_is_ignored(self):
         c = self.ctl()
@@ -5623,6 +5918,7 @@ class TestLightController(unittest.TestCase):
         with self.assertRaises(ValueError):
             c.settings(light_index=2)   # another light's index, not a main
         c = self.ctl()
+        self.hear_light(c)
         c.settings(light_index=1, mode=6)
         c.next(0)
         c.lost()

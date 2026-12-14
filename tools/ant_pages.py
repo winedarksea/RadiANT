@@ -6004,6 +6004,12 @@ LGT_FOREIGN_MSGS = 80              # 10 s without a marker: a foreign main
 LGT_MARKER_JITTER = 33             # counts (1 ms): a marker set, not held
 LGT_HOLD_BUDGET = 8192             # counts (250 ms) a flash may be held
 LGT_HOLD_CYCLE_MSGS = 16           # messages before the budget comes back
+# Override sources (LightMaster.override): the page 34 brake, the light's own
+# brake sensor, and from LGT_OVR_MAKER up a maker's own.
+LGT_OVR_BRAKE, LGT_OVR_BRAKE_LOCAL, LGT_OVR_MAKER = 0, 1, 2
+LGT_OVERRIDES = 4
+LGT_OVR_UNTIL_CLEARED = 0xFFFF     # an override's time: until cleared
+LGT_BRAKE_TIMEOUT_MS = 5000        # 7.18.7 force with no cancel ends after this
 
 
 def _lgt_cnt_us(cnt: int) -> int:
@@ -6254,17 +6260,28 @@ class LightSync:
 
     @staticmethod
     def _median(v: list) -> int:
-        v = sorted(v)
+        # Offsets lie on the 2 s cycle: each is unwrapped around the first,
+        # so two either side of +-1 s are neighbours, not 2 s apart; the
+        # result is wrapped back.
+        v = [v[0]] + [v[0] + _s16(x - v[0]) for x in v[1:]]
         n = len(v)
+        # Centred back into one turn, so which member came first does not
+        # pick the frame (and with it which of two middles is "farther").
+        c = _cdiv(sum(v), n)
+        if c > 32767:
+            v = [x - 65536 for x in v]
+        elif c < -32768:
+            v = [x + 65536 for x in v]
+        v.sort()
         if n & 1:
-            return v[n // 2]
+            return _s16(v[n // 2])
         mean = _cdiv(v[n // 2 - 1] + v[n // 2], 2)
         # Two middles far apart (a subgroup rejoining): the one farther out.
         if mean > LGT_SYNC_SMALL:
-            return v[n // 2]
+            return _s16(v[n // 2])
         if mean < -LGT_SYNC_SMALL:
-            return v[n // 2 - 1]
-        return mean
+            return _s16(v[n // 2 - 1])
+        return _s16(mean)
 
     MEMBERS, REFOUNDED, ANY = 0, 1, 2
 
@@ -6576,11 +6593,12 @@ class LightMaster:
                  initial_mode=0, hw_revision=1, manufacturer_id=255,
                  model_number=1, sw_main=1, sw_supplemental=0xFF,
                  serial_number=0xFFFFFFFF, device_number=1, trans_type=0x05,
-                 controller_timeout_msgs=0, group_sync=False):
+                 controller_timeout_msgs=0, group_sync=False, sync_brake=False,
+                 auto_intensity=False, brake_timeout_ms=0):
         _lgt_type(light_type)
         if (std_modes & ~0x7FFE or len(custom) > LGT_MAX_CUSTOM
                 or not 1 <= battery <= 7 or beacon_level > LGT_LEVEL_HIGH
-                or device_number == 0):
+                or device_number == 0 or not 0 <= brake_timeout_ms <= 0xFFFF):
             raise ValueError("bad light configuration")
         self.light_type, self.std_modes = light_type, std_modes
         self.beacon_modes, self.beacon_level_cfg = beacon_modes, beacon_level
@@ -6595,6 +6613,10 @@ class LightMaster:
             self.custom.append(d)
         self.radar_supported, self.beam = radar_supported, beam
         self.intensity_capable = intensity_capable
+        # Page 2: page 34's Brake Override lights the light (LGT_OVR_BRAKE,
+        # HIGH); page 34 turns auto intensity on and off.
+        self.sync_brake, self.auto_intensity = sync_brake, auto_intensity
+        self.brake_timeout_ms = brake_timeout_ms or LGT_BRAKE_TIMEOUT_MS
         self.battery_capacity, self.battery = battery_capacity, battery
         self.ident = dict(hw_revision=hw_revision, manufacturer_id=manufacturer_id,
                           model_number=model_number, sw_main=sw_main,
@@ -6610,6 +6632,11 @@ class LightMaster:
         self.mode = self.prev_mode = initial_mode
         self.high_beam = False
         self.intensity = self.prev_intensity = self._default_intensity(initial_mode)
+        self.auto_on = False
+        # Overrides: messages left (0 off, LGT_OVR_UNTIL_CLEARED held) and
+        # level, per source.
+        self.ovr_left = [0] * LGT_OVERRIDES
+        self.ovr_level = [LGT_LEVEL_OFF] * LGT_OVERRIDES
         self.m = self.ctrl_last = self.slot = self.event_left = 0
         self.req = None                    # [page, descriptor, copies left]
         self.relay_next = 0
@@ -6709,8 +6736,33 @@ class LightMaster:
     def _event(self) -> None:
         self.event_left = LGT_EVENT_REPEATS
 
+    def _auto_shown(self) -> bool:
+        return self.auto_intensity and self.auto_on and self.mode != 0
+
     def _output(self) -> None:
-        self.applied.append((self.mode, self.high_beam, self.intensity))
+        self.applied.append((self.mode, self.high_beam,
+                             LGT_INTENSITY_AUTO if self._auto_shown() else self.intensity))
+
+    def _brake_shown(self) -> bool:
+        """A brake source is on, and the light is: page 1 says 0xFD."""
+        return self.mode != 0 and bool(self.ovr_left[LGT_OVR_BRAKE]
+                                       or self.ovr_left[LGT_OVR_BRAKE_LOCAL])
+
+    @staticmethod
+    def _ms_msgs(ms: int) -> int:
+        """Messages in `ms`, rounded up, at most 0xFFFE."""
+        return min((ms * 32768 + LGT_MSG_COUNTS * 1000 - 1) // (LGT_MSG_COUNTS * 1000),
+                   0xFFFE)
+
+    def _set_override(self, src: int, level: int, ms: int) -> None:
+        was = self._brake_shown()
+        if level == LGT_LEVEL_OFF or ms == 0:
+            self.ovr_left[src], self.ovr_level[src] = 0, LGT_LEVEL_OFF
+        else:
+            self.ovr_left[src] = ms if ms == LGT_OVR_UNTIL_CLEARED else self._ms_msgs(ms)
+            self.ovr_level[src] = level
+        if self._brake_shown() != was:
+            self._event()                        # page 1's intensity changed
 
     def _set_mode(self, mode: int) -> None:
         if mode == self.mode:
@@ -6728,6 +6780,10 @@ class LightMaster:
             # the group's.
             self.phase_origin, self.phase_cnt, self.hold_left = self.tick_n, 0, 0
             self.corr_set, self.drift = False, 0
+        if mode == 0:
+            # Off stays dark: a brake under way does not come back with the
+            # next lit mode.
+            self.ovr_left[LGT_OVR_BRAKE] = self.ovr_left[LGT_OVR_BRAKE_LOCAL] = 0
 
     def _group_on(self) -> bool:
         return self.group_sync and not self.rider_sync_off
@@ -6769,12 +6825,15 @@ class LightMaster:
 
     # -- pages --
     def _page1(self) -> bytes:
+        # 7.4.9: brake, then auto, override the percentage.
+        intensity = (LGT_INTENSITY_BRAKE if self._brake_shown()
+                     else LGT_INTENSITY_AUTO if self._auto_shown()
+                     else self.intensity if self.intensity_capable
+                     else LGT_INTENSITY_INVALID)
         return encode_lgt_state(
             self.index, self.light_type, self.battery, self.mode,
             radar_supported=self.radar_supported, seq=self.seq,
-            high_beam=self.high_beam,
-            intensity=self.intensity if self.intensity_capable
-            else LGT_INTENSITY_INVALID)
+            high_beam=self.high_beam, intensity=intensity)
 
     def _page2(self) -> bytes:
         return encode_lgt_caps(
@@ -6782,6 +6841,7 @@ class LightMaster:
             battery_capacity=self.battery_capacity,
             n_secondaries=LGT_MAX_SECONDARIES, focus_incapable=True,
             intensity_capable=self.intensity_capable, std_modes=self.std_modes,
+            auto_intensity=self.auto_intensity, sync_brake=self.sync_brake,
             light_types=1 << self.light_type)
 
     def _page_for(self, page: int, desc: int):
@@ -6885,6 +6945,20 @@ class LightMaster:
             if (self.intensity_capable and s["adjust_intensity"]
                     and s["adjustment"] <= 100 and self.mode):
                 self.intensity = s["adjustment"]
+                # A rider's chosen level ends auto (unless this same command
+                # turns auto on).
+                self.auto_on = False
+            # 7.18.6: 1 disable, 2 enable; 0 and the reserved 3 leave it.
+            if self.auto_intensity and s["auto_setting"] == 1:
+                self.auto_on = False
+            elif self.auto_intensity and s["auto_setting"] == 2:
+                self.auto_on = True
+            # 7.18.7: 1 force a brake event, 2 cancel it. A light that is off
+            # stays dark: a force then does nothing.
+            if self.sync_brake and s["brake_setting"] == 1 and self.mode:
+                self._set_override(LGT_OVR_BRAKE, LGT_LEVEL_HIGH, self.brake_timeout_ms)
+            elif self.sync_brake and s["brake_setting"] == 2:
+                self._set_override(LGT_OVR_BRAKE, LGT_LEVEL_OFF, 0)
             self._output()
         self.seq = s["seq"]
         self._event()
@@ -6954,7 +7028,8 @@ class LightMaster:
         return True
 
     def _find_sec(self, index: int):
-        return next((s for s in self.secondaries if s[0] == index), None)
+        # Index 0 is a free slot, never a secondary's.
+        return next((s for s in self.secondaries if index and s[0] == index), None)
 
     def _forward(self, body: bytes, acked: bool) -> None:
         self.fwd, self.fwd_acked = lgt_to_shared(body), acked
@@ -7260,6 +7335,13 @@ class LightMaster:
             self.intensity = intensity
             self._output()
             self._event()
+        # Overrides run out at a tick.
+        was = self._brake_shown()
+        for i in range(LGT_OVERRIDES):
+            if self.ovr_left[i] and self.ovr_left[i] != LGT_OVR_UNTIL_CLEARED:
+                self.ovr_left[i] -= 1
+        if self._brake_shown() != was:
+            self._event()
 
     def level(self, us: int = 0):
         """(level, segment) `us` after the last tick; a hold keeps a lit
@@ -7278,6 +7360,35 @@ class LightMaster:
         held = self._held_us(d, n, seg_us, us) if self.hold_left > 0 else 0
         pos = (self._base_us() + us - held) % (seg_us * n)
         return d["seg"][pos // seg_us], pos // seg_us
+
+    # -- overrides --
+    def overrides(self) -> int:
+        """Active override sources as a bit mask (bit = source), 0 in mode 0."""
+        if self.mode == 0:
+            return 0                             # off stays dark
+        return sum(1 << i for i in range(LGT_OVERRIDES) if self.ovr_left[i])
+
+    def output(self, us: int = 0) -> int:
+        """What the LED shows `us` after the last tick: the brighter of the
+        pattern (level()) and every active override; the pattern alone in
+        mode 0 (off stays dark)."""
+        lvl = self.level(us)[0]
+        if self.mode == 0:
+            return lvl
+        for i in range(LGT_OVERRIDES):
+            if self.ovr_left[i] and self.ovr_level[i] > lvl:
+                lvl = self.ovr_level[i]
+        return lvl
+
+    def override(self, src: int, level: int, ms: int) -> None:
+        """Set source `src` (LGT_OVR_*) to `level` for `ms` (rounded up to
+        whole messages; LGT_OVR_UNTIL_CLEARED: until cleared), or clear it
+        with level OFF or ms 0. ValueError (C: -EINVAL) for a bad source or
+        level. Either brake source makes page 1 say 0xFD while the light is on."""
+        if (not 0 <= src < LGT_OVERRIDES or not 0 <= level <= LGT_LEVEL_HIGH
+                or not 0 <= ms <= 0xFFFF):
+            raise ValueError("override source 0-3, level 0-3, ms 0-65535")
+        self._set_override(src, level, ms)
 
     # -- group sync glue (radiant_light_sync.h) --
     def cycle_pos(self, us: int = 0) -> int:
@@ -7444,6 +7555,11 @@ class LightController:
             raise ValueError("light index 0, own, or a secondary's on a main")
         if self.cmd is not None:
             raise RuntimeError("busy")
+        if self.state is None:
+            # No page 1 yet: _new_seq() cannot step past the light's echo,
+            # and an old echo of the same number would confirm a command
+            # that never arrived.
+            raise RuntimeError("no page 1 yet")
         seq = self._new_seq()
         body = encode_lgt_settings(light_index, self.controller_id, seq, **kw)
         self._use_seq(seq)
@@ -7466,9 +7582,12 @@ class LightController:
         """RadiANT page 0xFA, group sync across riders on or off, to this
         light: its own index once connected (1 on a main: the whole network),
         else 0. Confirmed by its own page 1 echoing seq, as Light Settings;
-        a light without group sync never echoes, so it fails after its tries."""
+        a light without group sync never echoes, so it fails after its tries.
+        Refused (C: -EAGAIN) until the light's page 1 has been heard."""
         if self.cmd is not None:
             raise RuntimeError("busy")
+        if self.state is None:
+            raise RuntimeError("no page 1 yet")   # as settings()
         seq = self._new_seq()
         body = encode_lgt_group_cmd(self.own_index if self.role else 0, seq, on)
         self._use_seq(seq)

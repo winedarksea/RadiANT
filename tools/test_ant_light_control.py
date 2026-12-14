@@ -22,9 +22,15 @@ class TestParseSteps(unittest.TestCase):
                          [("mode", 6, 2), ("off", 0, 0)])
         self.assertEqual(lc.parse_steps("sync:off,sync:on@2"),
                          [("sync", 0, None), ("sync", 1, 2)])
+        self.assertEqual(
+            lc.parse_steps("brake:force,brake:cancel@2,auto:on@0,auto:off"),
+            [("brake", 1, None), ("brake", 2, 2), ("auto", 2, 0), ("auto", 1, None)],
+            "the number is page 34's field")
         for bad in ("mode", "mode:0", "mode:64", "off:1", "dance", "wait:x",
                     "mode:6@64", "connect@1", "off@x", "wait:3@2", "sync",
-                    "sync:1", "sync:on@64"):
+                    "sync:1", "sync:on@64", "brake", "brake:on", "brake:1",
+                    "brake:force@64", "auto", "auto:force", "auto:2",
+                    "auto:on@x"):
             with self.assertRaises(ValueError, msg=bad):
                 lc.parse_steps(bad)
 
@@ -112,6 +118,34 @@ class TestLightSession(unittest.TestCase):
     def test_group_sync_step_fails_on_a_light_without_it(self):
         self.assertEqual(self.step(("sync", 0, None), limit=200), ap.LGT_CTRL_FAILED)
         self.assertEqual(self.s.ctl.sends, ap.LGT_CTRL_TRIES)
+
+    def test_brake_and_auto_steps(self):
+        self.light = ap.LightMaster(2, (1 << 1) | (1 << 6), battery=2, device_number=25738,
+                                    trans_type=0x75, initial_mode=6, sync_brake=True,
+                                    auto_intensity=True, intensity_capable=True)
+        self.assertEqual(self.step(("brake", 1, None)), ap.LGT_CTRL_OK)
+        b = ap.decode_lgt_settings(self.sent[-1])
+        self.assertEqual((b["page"], b["light_index"], b["brake_setting"], b["auto_setting"]),
+                         (ap.PAGE_LGT_SETTINGS, 0, 1, 0))
+        self.assertEqual(self.sent[-1][6], 0, "mode 0, beam 0: no change")
+        self.assertFalse(b["keep_focus"] or b["adjust_intensity"])
+        self.assertEqual(self.light.mode, 6, "the mode stays")
+        self.assertEqual(self.light.overrides(), 1 << ap.LGT_OVR_BRAKE)
+        self.assertEqual(self.s.ctl.state["intensity"], ap.LGT_INTENSITY_BRAKE)
+        self.assertEqual(self.step(("brake", 2, None)), ap.LGT_CTRL_OK)
+        self.assertEqual(ap.decode_lgt_settings(self.sent[-1])["brake_setting"], 2)
+        self.assertEqual(self.light.overrides(), 0)
+        self.assertEqual(self.step(("auto", 2, None)), ap.LGT_CTRL_OK)
+        b = ap.decode_lgt_settings(self.sent[-1])
+        self.assertEqual((b["brake_setting"], b["auto_setting"], self.sent[-1][6]), (0, 2, 0))
+        self.assertTrue(self.light.auto_on)
+        self.assertEqual(self.s.ctl.state["intensity"], ap.LGT_INTENSITY_AUTO)
+        self.assertEqual(self.step(("auto", 1, None)), ap.LGT_CTRL_OK)
+        self.assertFalse(self.light.auto_on)
+        self.assertEqual(self.light.mode, 6)
+        self.assertEqual(self.step(("connect", 0, None)), ap.LGT_CTRL_OK)
+        self.assertEqual(self.step(("brake", 1, None)), ap.LGT_CTRL_OK)
+        self.assertEqual(self.sent[-1][1], 1, "addressed to the main light")
 
     def test_sends_only_after_a_broadcast(self):
         self.tick()
@@ -216,6 +250,15 @@ class TestNetwork(unittest.TestCase):
                          "on the secondary's own channel, its index")
         self.assertTrue(self.lm[1].rider_sync_off)
         self.assertFalse(self.lm[0].rider_sync_off)
+
+    def test_brake_through_the_main_light(self):
+        self.assertEqual(self.step("connect"), ap.LGT_CTRL_OK)
+        self.assertEqual(self.step("mode:6"), ap.LGT_CTRL_OK)
+        n1 = len(self.sent[1])
+        self.assertEqual(self.step("brake:force@2"), ap.LGT_CTRL_OK)
+        self.assertEqual(len(self.sent[1]), n1, "through the main light only")
+        self.assertEqual(self.sent[0][-1][:2], bytes([ap.PAGE_LGT_SETTINGS, 2]))
+        self.assertEqual(ap.decode_lgt_settings(self.sent[0][-1])["brake_setting"], 1)
 
     def test_existing_network_is_not_reformed(self):
         self.assertEqual(self.step("connect"), ap.LGT_CTRL_OK)

@@ -345,6 +345,21 @@ ZTEST(radiant_light_sync, test_median_across_the_half_cycle)
 	hear(400u, 100u, 0u, false, -32740);
 	close_window(LEAD, 0u, false);
 	zassert_equal(take(), -32760, "the middle of three on the circle");
+
+	/* The order heard does not matter. */
+	setup();
+	open_window(LEAD);
+	hear(300u, 100u, 0u, false, -32760);
+	hear(200u, 100u, 0u, false, 32740);
+	close_window(LEAD, 0u, false);
+	zassert_equal(take(), 0, "behind, either order");
+
+	setup();
+	open_window(LEAD);
+	hear(300u, 100u, 0u, false, 32760);
+	hear(200u, 100u, 0u, false, -32740);
+	close_window(LEAD, 0u, false);
+	zassert_equal(take(), -32760, "ahead, either order");
 }
 
 /* A light 50 ppm fast against its one member: the rate takes the drift,

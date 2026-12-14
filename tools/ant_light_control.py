@@ -12,6 +12,11 @@ Rev 2.0, ap.LightController, which mirrors radiant_light_controller.c.
     # Bench probe 1 (5.6): does the light take page 34 WITHOUT a Connect?
     python tools/ant_light_control.py --device 12345 --do mode:6,off
 
+    # Page 34's brake and auto intensity: force, cancel, force and let it
+    # time out, then auto on and off
+    python tools/ant_light_control.py --device 12345 \\
+        --do mode:6,brake:force,wait:2,brake:cancel,brake:force,wait:6,auto:on,auto:off
+
     # Watch the keep-alive hold a connected light for 3 minutes
     python tools/ant_light_control.py --device 12345 --do connect,wait:180,disconnect
 
@@ -29,6 +34,14 @@ Steps (--do, comma separated):
                        disconnect first (recreating is the user's call).
     mode:N[@I]         page 34, mode N, low beam
     off[@I]            page 34, beam off
+    brake:force[@I]    page 34 Brake Override 1: force a brake event (a
+                       light with Synchronous Brake Light shows it until a
+                       cancel or its own timeout, 5 s on RadiANT)
+    brake:cancel[@I]   page 34 Brake Override 2: cancel it
+    auto:on[@I]        page 34 Auto Intensity 2: enable
+    auto:off[@I]       page 34 Auto Intensity 1: disable
+                       The brake and auto steps change nothing else: mode
+                       0 and beam 0, no change.
                        One light: to itself. Several: through the main
                        light, to light index I (default 0, every light).
     disconnect         page 32, index 0, to the main light (every light)
@@ -71,16 +84,19 @@ READY_TIMEOUT_S = 30.0   # every light's first page 1, after the slaves opened
 
 def parse_steps(text: str) -> list[tuple[str, int, int | None]]:
     """'connect,mode:6@2,off' -> [('connect', 0, None), ('mode', 6, 2),
-    ('off', 0, None)]: (step, number, light index or None)."""
+    ('off', 0, None)]: (step, number, light index or None). For brake and
+    auto the number is page 34's field: brake:force 1, brake:cancel 2,
+    auto:on 2, auto:off 1."""
     steps = []
     for part in filter(None, (p.strip() for p in text.split(","))):
         part, at, where = part.partition("@")
         index = None
         name, _, arg = part.partition(":")
         if at:
-            if name not in ("mode", "off", "sync") or not where.isdigit() \
-                    or not 0 <= int(where) <= ap.LGT_INDEX_MAX:
-                raise ValueError(f"@index 0-63 on mode/off/sync only: {part}@{where}")
+            if name not in ("mode", "off", "sync", "brake", "auto") \
+                    or not where.isdigit() or not 0 <= int(where) <= ap.LGT_INDEX_MAX:
+                raise ValueError(
+                    f"@index 0-63 on mode/off/sync/brake/auto only: {part}@{where}")
             index = int(where)
         if name in ("connect", "off", "disconnect"):
             if arg:
@@ -97,6 +113,14 @@ def parse_steps(text: str) -> list[tuple[str, int, int | None]]:
             if arg not in ("on", "off"):
                 raise ValueError(f"sync:on or sync:off: {part}")
             steps.append((name, 1 if arg == "on" else 0, index))
+        elif name == "brake":
+            if arg not in ("force", "cancel"):
+                raise ValueError(f"brake:force or brake:cancel: {part}")
+            steps.append((name, 1 if arg == "force" else 2, index))
+        elif name == "auto":
+            if arg not in ("on", "off"):
+                raise ValueError(f"auto:on or auto:off: {part}")
+            steps.append((name, 2 if arg == "on" else 1, index))
         else:
             raise ValueError(f"unknown step {part!r}")
     return steps
@@ -206,9 +230,12 @@ class Lights:
         elif name == "connect":
             s = self.sessions[0]
             self.queue.append((s, s.ctl.connect))
-        elif name in ("mode", "off"):
+        elif name in ("mode", "off", "brake", "auto"):
+            # brake/auto: mode 0 and beam 0 (keep), only their own field.
             kw = (dict(beam=ap.LGT_BEAM_LOW, mode=n) if name == "mode"
-                  else dict(beam=ap.LGT_BEAM_OFF))
+                  else dict(beam=ap.LGT_BEAM_OFF) if name == "off"
+                  else dict(brake_setting=n) if name == "brake"
+                  else dict(auto_setting=n))
             if len(self.sessions) > 1:
                 s = self.main()
                 li = 0 if index is None else index

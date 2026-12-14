@@ -204,8 +204,22 @@ static int16_t wrap16(int32_t v)
  * leave the light half a cycle out). The result is wrapped back. */
 static int32_t median(int32_t *v, uint8_t n)
 {
+	int32_t sum = n > 0u ? v[0] : 0;
+
 	for (uint8_t i = 1u; i < n; i++) {
 		v[i] = v[0] + wrap16(v[i] - v[0]);
+		sum += v[i];
+	}
+	/* Centred back into one turn, so which member came first does not
+	 * pick the frame (and with it which of two middles is "farther"). */
+	if (n > 0u && sum / (int32_t)n > INT16_MAX) {
+		for (uint8_t i = 0u; i < n; i++) {
+			v[i] -= 65536;
+		}
+	} else if (n > 0u && sum / (int32_t)n < INT16_MIN) {
+		for (uint8_t i = 0u; i < n; i++) {
+			v[i] += 65536;
+		}
 	}
 	for (uint8_t i = 1u; i < n; i++) {
 		int32_t x = v[i];
