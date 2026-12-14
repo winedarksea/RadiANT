@@ -292,9 +292,8 @@ target_sources(app PRIVATE
   # Bike Speed and Cadence (0x79/0x7A/0x7B): pure receive-side codec and
   # calculator, no radiant header. Suite: src/test_profile_bsc.c.
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_bsc.c"
-  # Light Electric Vehicle (0x14): page codecs plus a master, no suite yet.
-  # Listed so the file is compiled at all - the suites are globbed and the
-  # implementations are not.
+  # Light Electric Vehicle (0x14): page codecs, the master and the display
+  # side, no radiant header. Suite: src/test_profile_lev.c.
   "${CMAKE_CURRENT_SOURCE_DIR}/../src/profiles/radiant_profile_lev.c"
   # Bicycle Power's page 0x10 decoder, deliberately NOT in radiant_profile_power.c -
   # see that file's own note. This application links both halves; a receiver

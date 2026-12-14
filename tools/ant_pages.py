@@ -1095,6 +1095,273 @@ _TRK_DECODERS = {
 
 
 # ---------------------------------------------------------------------------
+# Light Electric Vehicle, device type 0x14
+#
+# Mirror of radiant/src/profiles/radiant_profile_lev.c (ANT+ LEV device
+# profile Rev 1.1, tables 5-2 to 5-16). Four main pages rotate at 4 Hz:
+# 1, 2 (or 34), 3, then page 4/5 or a common page. Speed rides pages 1, 2/34
+# and 3 as a 12-bit field whose byte's high nibble is reserved (0xF) - the
+# same 1.5-byte layout as remaining range, fuel consumption, charge cycles
+# and wheel circumference. Page 4's byte [3] finishes TWO such fields: bits
+# 3..0 the cycle count (low byte [2]), bits 7..4 fuel (low byte [4]).
+# Page 16 travels the other way, display to LEV, acknowledged.
+# ---------------------------------------------------------------------------
+
+LEV_DEVICE_TYPE = 0x14
+LEV_PERIOD = 8192          # 4 Hz, the profile's one rate
+LEV_PERIODS = (LEV_PERIOD,)
+LEV_RF_FREQ = 57
+LEV_TRANS_TYPE = 0x05
+
+PAGE_LEV_SPEED_SYSTEM_1 = 0x01
+PAGE_LEV_SPEED_DISTANCE = 0x02
+PAGE_LEV_SPEED_SYSTEM_2 = 0x03
+PAGE_LEV_BATTERY = 0x04
+PAGE_LEV_CAPABILITIES = 0x05
+PAGE_LEV_DISPLAY = 0x10
+PAGE_LEV_SPEED_DISTANCE_2 = 0x22
+
+LEV_WHEEL_NOT_SET = 0xFFF      # page 16, see radiant_profile_lev.h
+LEV_TRAVEL_MODE_UNSET = 0xFF   # page 16
+LEV_ASSIST_PCT_UNKNOWN = 0xFF  # page 3
+LEV_SOC_EMPTY_WARNING = 0x80   # page 3 byte [1] bit 7
+
+LEV_SYS_TURN_RIGHT = 0x01      # also page 16's command bits 3..0
+LEV_SYS_TURN_LEFT = 0x02
+LEV_SYS_HIGH_BEAM = 0x04
+LEV_SYS_LIGHT_ON = 0x08
+LEV_SYS_THROTTLE = 0x10        # status only, not a command
+
+LEV_ERRORS = {0: "none", 1: "battery", 2: "drive train",
+              3: "battery end of life", 4: "overheating"}
+LEV_TEMPERATURES = {0: "unknown", 1: "cold", 2: "cold/warm", 3: "warm",
+                    4: "warm/hot", 5: "hot"}
+
+# Table 6-1: the recommended settings for n supported modes, which are also
+# the upper bound of each group.
+LEV_MODE_SETTINGS = {
+    1: (7,), 2: (3, 7), 3: (2, 4, 7), 4: (1, 3, 5, 7), 5: (1, 2, 3, 5, 7),
+    6: (1, 2, 3, 4, 5, 7), 7: (1, 2, 3, 4, 5, 6, 7),
+}
+
+
+def lev_mode_group(n_supported: int, mode: int) -> int:
+    """Which of n settings a received travel mode 1..7 falls in (0-based)."""
+    if n_supported not in LEV_MODE_SETTINGS or not 1 <= mode <= 7:
+        raise ValueError(f"no group for mode {mode} of {n_supported}")
+    for index, upper in enumerate(LEV_MODE_SETTINGS[n_supported]):
+        if mode <= upper:
+            return index
+    raise AssertionError("unreachable: every row ends at 7")
+
+
+def _lev_put12(value: int, name: str) -> list:
+    if not 0 <= value <= 0xFFF:
+        raise ValueError(f"{name} {value} does not fit 12 bits")
+    return [value & 0xFF, 0xF0 | ((value >> 8) & 0x0F)]
+
+
+def _lev_get12(payload: bytes, offset: int) -> int:
+    return payload[offset] | ((payload[offset + 1] & 0x0F) << 8)
+
+
+def lev_pack_temperature(motor_alert: bool, motor_level: int,
+                         battery_alert: bool, battery_level: int) -> int:
+    return ((0x80 if motor_alert else 0) | ((motor_level & 7) << 4)
+            | (0x08 if battery_alert else 0) | (battery_level & 7))
+
+
+def lev_pack_travel_mode(assist: int, regen: int) -> int:
+    return ((assist & 7) << 3) | (regen & 7)
+
+
+def lev_pack_gear(gears_exist: bool, manual: bool, rear: int, front: int) -> int:
+    return ((0x80 if gears_exist else 0) | (0x40 if manual else 0)
+            | ((rear & 0x0F) << 2) | (front & 0x03))
+
+
+def lev_pack_command(rear: int, front: int, flags: int) -> int:
+    return ((rear & 0x0F) << 6) | ((front & 0x03) << 4) | (flags & 0x0F)
+
+
+def _lev_state(travel_mode: int, system: int, gear: int) -> dict:
+    return {
+        "assist_level": (travel_mode >> 3) & 7,
+        "regen_level": travel_mode & 7,
+        "turn_right": bool(system & LEV_SYS_TURN_RIGHT),
+        "turn_left": bool(system & LEV_SYS_TURN_LEFT),
+        "high_beam": bool(system & LEV_SYS_HIGH_BEAM),
+        "light_on": bool(system & LEV_SYS_LIGHT_ON),
+        "throttle_on": bool(system & LEV_SYS_THROTTLE),
+        "gears_exist": bool(gear & 0x80),
+        "gear_manual": bool(gear & 0x40),
+        "rear_gear": (gear >> 2) & 0x0F,
+        "front_gear": gear & 0x03,
+    }
+
+
+def _lev_speed(payload: bytes) -> float:
+    return _lev_get12(payload, 6) / 10.0
+
+
+def encode_lev_page1(temperature: int, travel_mode: int, system: int,
+                     gear: int, error: int, speed_01kmh: int) -> bytes:
+    return bytes([PAGE_LEV_SPEED_SYSTEM_1, temperature, travel_mode, system,
+                  gear, error] + _lev_put12(speed_01kmh, "speed"))
+
+
+def decode_lev_page1(payload: bytes) -> dict:
+    t = payload[1]
+    result = {
+        "page": payload[0],
+        "motor_overheat": bool(t & 0x80),
+        "motor_temperature": LEV_TEMPERATURES.get((t >> 4) & 7, "reserved"),
+        "battery_overheat": bool(t & 0x08),
+        "battery_temperature": LEV_TEMPERATURES.get(t & 7, "reserved"),
+        "error": payload[5],
+        "error_name": LEV_ERRORS.get(payload[5], "manufacturer" if payload[5] >= 16
+                                     else "reserved"),
+        "speed_kmh": _lev_speed(payload),
+    }
+    result.update(_lev_state(payload[2], payload[3], payload[4]))
+    return result
+
+
+def encode_lev_page2(odometer_001km: int, range_km: int,
+                     speed_01kmh: int) -> bytes:
+    if not 0 <= odometer_001km <= 0xFFFFFF:
+        raise ValueError(f"odometer {odometer_001km} does not fit 24 bits")
+    return bytes([PAGE_LEV_SPEED_DISTANCE, odometer_001km & 0xFF,
+                  (odometer_001km >> 8) & 0xFF, (odometer_001km >> 16) & 0xFF]
+                 + _lev_put12(range_km, "range") + _lev_put12(speed_01kmh, "speed"))
+
+
+def encode_lev_page34(odometer_001km: int, fuel_01whkm: int,
+                      speed_01kmh: int) -> bytes:
+    raw = bytearray(encode_lev_page2(odometer_001km, fuel_01whkm, speed_01kmh))
+    raw[0] = PAGE_LEV_SPEED_DISTANCE_2
+    return bytes(raw)
+
+
+def _lev_odometer_km(payload: bytes) -> float:
+    return (payload[1] | (payload[2] << 8) | (payload[3] << 16)) / 100.0
+
+
+def decode_lev_page2(payload: bytes) -> dict:
+    rng = _lev_get12(payload, 4)
+    return {"page": payload[0], "odometer_km": _lev_odometer_km(payload),
+            "range_km": rng if rng else None, "speed_kmh": _lev_speed(payload)}
+
+
+def decode_lev_page34(payload: bytes) -> dict:
+    fuel = _lev_get12(payload, 4)
+    return {"page": payload[0], "odometer_km": _lev_odometer_km(payload),
+            "fuel_wh_per_km": fuel / 10.0 if fuel else None,
+            "speed_kmh": _lev_speed(payload)}
+
+
+def encode_lev_page3(soc_pct: int, battery_empty: bool, travel_mode: int,
+                     system: int, gear: int, assist_pct: int,
+                     speed_01kmh: int) -> bytes:
+    if not 0 <= soc_pct <= 100:
+        raise ValueError(f"state of charge {soc_pct} is not 0..100")
+    return bytes([PAGE_LEV_SPEED_SYSTEM_2,
+                  (LEV_SOC_EMPTY_WARNING if battery_empty else 0) | soc_pct,
+                  travel_mode, system, gear, assist_pct]
+                 + _lev_put12(speed_01kmh, "speed"))
+
+
+def decode_lev_page3(payload: bytes) -> dict:
+    result = {
+        "page": payload[0],
+        "soc_pct": payload[1] & 0x7F,
+        "battery_empty": bool(payload[1] & LEV_SOC_EMPTY_WARNING),
+        "assist_pct": None if payload[5] == LEV_ASSIST_PCT_UNKNOWN else payload[5],
+        "speed_kmh": _lev_speed(payload),
+    }
+    result.update(_lev_state(payload[2], payload[3], payload[4]))
+    return result
+
+
+def encode_lev_page4(charge_cycles: int, fuel_01whkm: int,
+                     voltage_quarter_v: int, charge_distance_01km: int) -> bytes:
+    if not 0 <= charge_cycles <= 0xFFF or not 0 <= fuel_01whkm <= 0xFFF:
+        raise ValueError("charge cycles and fuel are 12-bit fields")
+    return bytes([PAGE_LEV_BATTERY, INVALID_U8, charge_cycles & 0xFF,
+                  (((fuel_01whkm >> 8) & 0x0F) << 4) | ((charge_cycles >> 8) & 0x0F),
+                  fuel_01whkm & 0xFF, voltage_quarter_v & 0xFF,
+                  charge_distance_01km & 0xFF, (charge_distance_01km >> 8) & 0xFF])
+
+
+def decode_lev_page4(payload: bytes) -> dict:
+    cycles = payload[2] | ((payload[3] & 0x0F) << 8)
+    fuel = payload[4] | ((payload[3] >> 4) << 8)
+    dist = _rd_le16(payload, 6)
+    return {
+        "page": payload[0],
+        "charge_cycles": cycles if cycles else None,
+        "fuel_wh_per_km": fuel / 10.0 if fuel else None,
+        "battery_v": payload[5] / 4.0 if payload[5] else None,
+        "charge_distance_km": dist / 10.0 if dist else None,
+    }
+
+
+def encode_lev_page5(assist_modes: int, regen_modes: int, wheel_mm: int) -> bytes:
+    return bytes([PAGE_LEV_CAPABILITIES, INVALID_U8,
+                  lev_pack_travel_mode(assist_modes, regen_modes)]
+                 + _lev_put12(wheel_mm, "wheel circumference")
+                 + [INVALID_U8] * 3)
+
+
+def decode_lev_page5(payload: bytes) -> dict:
+    wheel = _lev_get12(payload, 3)
+    return {"page": payload[0], "assist_modes": (payload[2] >> 3) & 7,
+            "regen_modes": payload[2] & 7,
+            "wheel_mm": wheel if wheel else None}
+
+
+def encode_lev_display(wheel_mm: int, travel_mode: int, command: int,
+                       manufacturer_id: int) -> bytes:
+    if command & 0xFC00:
+        raise ValueError(f"command 0x{command:04X} sets reserved bits 15..10")
+    return bytes([PAGE_LEV_DISPLAY] + _lev_put12(wheel_mm, "wheel circumference")
+                 + [travel_mode, command & 0xFF, (command >> 8) & 0xFF,
+                    manufacturer_id & 0xFF, (manufacturer_id >> 8) & 0xFF])
+
+
+def decode_lev_display(payload: bytes) -> dict:
+    wheel = _lev_get12(payload, 1)
+    command = _rd_le16(payload, 4)
+    result = {
+        "page": payload[0],
+        "wheel_mm": None if wheel == LEV_WHEEL_NOT_SET else wheel,
+        "travel_mode_set": payload[3] != LEV_TRAVEL_MODE_UNSET,
+        "rear_gear": (command >> 6) & 0x0F,
+        "front_gear": (command >> 4) & 0x03,
+        "light_on": bool(command & LEV_SYS_LIGHT_ON),
+        "high_beam": bool(command & LEV_SYS_HIGH_BEAM),
+        "turn_left": bool(command & LEV_SYS_TURN_LEFT),
+        "turn_right": bool(command & LEV_SYS_TURN_RIGHT),
+        "manufacturer_id": _rd_le16(payload, 6),
+    }
+    if result["travel_mode_set"]:
+        result["assist_level"] = (payload[3] >> 3) & 7
+        result["regen_level"] = payload[3] & 7
+    return result
+
+
+_LEV_DECODERS = {
+    PAGE_LEV_SPEED_SYSTEM_1: decode_lev_page1,
+    PAGE_LEV_SPEED_DISTANCE: decode_lev_page2,
+    PAGE_LEV_SPEED_SYSTEM_2: decode_lev_page3,
+    PAGE_LEV_BATTERY: decode_lev_page4,
+    PAGE_LEV_CAPABILITIES: decode_lev_page5,
+    PAGE_LEV_DISPLAY: decode_lev_display,
+    PAGE_LEV_SPEED_DISTANCE_2: decode_lev_page34,
+}
+
+
+# ---------------------------------------------------------------------------
 # Controls, device type 0x10
 #
 # Mirror of src/profiles/radiant_profile_controls.c (ANT+ Device Profile - Controls
@@ -7819,6 +8086,7 @@ _TYPE_DECODERS = {
     RDR_DEVICE_TYPE: _RDR_DECODERS,
     LGT_DEVICE_TYPE: _LGT_DECODERS,
     SHF_DEVICE_TYPE: _SHF_DECODERS,
+    LEV_DEVICE_TYPE: _LEV_DECODERS,
 }
 
 
