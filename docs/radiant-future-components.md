@@ -1,7 +1,10 @@
 # Future bicycle components: Brake, Active Aero, Tire Pressure Actuator (draft)
 
-**Status (2026-12-14): extensible draft, not built, no device type
-claimed.** Brakes and active aero do not exist today as electronic
+**Status (2026-12-14): extensible draft. Not built yet, and no device type
+is claimed yet.** The actuator plan builds a first version of each kind
+(the day-one fields plus the optional groups it names, on both radios,
+with simulated hardware). It claims the device types and freezes the
+v1 byte layouts at its Phase 1 owner review, which also answers section 7. Brakes and active aero do not exist today as electronic
 products that speak a radio protocol. A few tire pressure actuators have
 shipped, each with its own protocol. The aim is a profile that **works well for the
 first devices and can grow once they gather feedback**. Section 2 says how
