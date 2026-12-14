@@ -5,8 +5,9 @@
  *
  * The dongle reaches this host as a CP2102N UART bridge (10C4:EA60, a COM
  * port). ANT_DLL cannot use it: its raw-bulk backend drives endpoints
- * 0x01/0x81 where the chip offers 0x02/0x82, and it has no usb_control_msg at
- * all, so it can never send the IFC_ENABLE a CP210x needs. Its third backend,
+ * 0x01/0x81 where the chip offers 0x02/0x82, and usb_control_msg is not among
+ * the libusb entry points it loads, so it can never send the IFC_ENABLE a
+ * CP210x needs. Its third backend,
  * Silicon Labs USBXpress, has neither problem - but its two DLLs are absent.
  *
  * So we supply them, backed by the COM port. Nothing of Zwift's is replaced or
@@ -19,9 +20,9 @@
 #include <windows.h>
 #include <stdio.h>
 
-/* ANT_DLL accepts vendor 0x0FCF (Dynastream) or 0x1915 (Nordic) and never
- * looks at the product id - measured in its own code. So reporting the vendor
- * from here is enough, and the chip's stored identity never has to change. */
+/* Observed: ANT_DLL opens the stick when this DLL reports 0x0FCF:0x1008.
+ * Reporting the identity from here is enough, and the chip's stored identity
+ * never has to change. Other pairs are untested. */
 #define SHIM_VID 0x0FCF
 #define SHIM_PID 0x1008
 

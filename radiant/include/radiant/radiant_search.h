@@ -324,8 +324,8 @@ enum radiant_search_mode {
 	RADIANT_SEARCH_MODE_ACQUIRE = 0,
 	/*
 	 * Background scan. Every matching frame is reported, the channel never
-	 * leaves. libant.a advertised this mode and never implemented it;
-	 * radiant does. Also what the telemetry envelope's sparse nodes
+	 * leaves. This is Rev 5.1's background scanning (sec 5.2.1.4.2), which
+	 * radiant implements. Also what the telemetry envelope's sparse nodes
 	 * require: a node that transmits on change rather than periodically
 	 * can't be tracked with a predicted window, only heard by scanning.
 	 */

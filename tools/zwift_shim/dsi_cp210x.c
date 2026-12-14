@@ -2,10 +2,10 @@
  *
  * DSI_CP210xManufacturing_3_1.dll - the identity half of the pair.
  *
- * ANT_DLL uses this only to ask a USBXpress-enumerated device who it is, then
- * accepts or rejects it on the VENDOR ID ALONE - 0x0FCF or 0x1915, with no
- * product-id test anywhere in its binary. That is the whole reason this shim
- * works without touching the hardware: the answer comes from here, so the
+ * ANT_DLL uses this to ask a USBXpress-enumerated device who it is. Observed:
+ * it opens the stick when the answer is 0x0FCF:0x1008 (SHIM_VID/SHIM_PID).
+ * That is the whole reason this shim works without touching the hardware:
+ * the answer comes from here, so the
  * CP2102N's stored 10C4:EA60 never has to be reprogrammed, COM15 survives, and
  * every tool in tools/ keeps working exactly as before.
  */

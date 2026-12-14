@@ -1621,9 +1621,11 @@ section's own scope — is a separate, simpler, openly-interoperable path; the
 blog post's own words are that "over ANT+ a non-Garmin sensor can feed \[RD]
 to a Garmin watch today. The lock is specifically the Bluetooth path."
 
-**The physiological scale factors match this section's exactly**, recovered
-independently from a decompiled protobuf schema on a transport with no
-ANT+ ancestry:
+**The physiological scale factors match this section's exactly**, as
+recovered independently by the community `openrd` project's black-box
+observation of a transport with no ANT+ ancestry (field names as that project
+publishes them; see
+[ble-running-dynamics-notes.md](evidence/notes/ble-running-dynamics-notes.md)):
 
 | Field (protobuf name) | Scale | Matches this section's |
 |---|---|---|
@@ -1860,11 +1862,10 @@ encoder, which is the same split `radiant_profile_power_decode.c` makes against
 | `0x46` (70) | Request Data Page | Decoded; drives on-request delivery of 54, 71, 80 and 81 |
 
 **Track Resistance is the incline command, and the specification says so.**
-§8.8.4.1 (p.58): *"Controllable fitness equipment that is capable of adjusting
-the incline directly should apply the grade simulation parameter in this way.
-Other fitness equipment that is not capable of adjusting the incline (e.g.
-controllable trainers) shall use the grade field to calculate gravitational
-resistance to apply to the user."* Page 51 is written treadmill-first and the
+§8.8.4.1 (p.58) tells equipment that can set its incline directly to apply the
+grade parameter as an incline, and tells equipment that cannot (such as
+controllable trainers) to turn the grade into gravitational resistance
+instead. Page 51 is written treadmill-first and the
 trainer reading is the fallback, so **no spec extension and no RadiANT-private
 incline page is needed** — see
 [ADR 0017](decisions.md#adr-0017).

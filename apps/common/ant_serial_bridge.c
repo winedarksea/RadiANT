@@ -385,11 +385,11 @@ static void send_response(uint8_t ch, uint8_t msg_id, uint8_t code)
  * message, command reset" (a4016f20ea) `hand:`, not `observed:`. What does
  * support 0x20:
  *
- *   - Garmin's own header. ant_radio_sdk_ant.c asserts
- *     WIRE_EQ(STARTUP_COMMAND_RESET, RESET_CMD) and
- *     WIRE_EQ(STARTUP_POWER_ON_RESET, RESET_POR), so the vendor's own SDK
- *     names 0x20 the commanded reset and 0x00 the power-on one. That is the
- *     field's meaning from the source that defines it.
+ *   - The free spec. Rev 5.1 sec 9.5.3.1 (p.93) defines the start-up bit
+ *     field: 0x00 POWER_ON_RESET, bit 5 (0x20) COMMAND_RESET. That is the
+ *     field's meaning from the document that defines it. (The optional sdk-ant
+ *     backend's ant_radio_sdk_ant.c also build-asserts the same values, but
+ *     that check lives in the shim and is not where this code gets them.)
  *   - Every host-side fixture here independently encodes 0x20 as the answer to
  *     0x4A: tools/test_ant_wire.py, tools/test_ant_trace.py,
  *     tools/test_ant_conformance.py, tools/vectors/handmade-session.antser,

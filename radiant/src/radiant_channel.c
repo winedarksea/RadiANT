@@ -62,8 +62,8 @@ _Static_assert(RADIANT_CH_STATE_COUNT <= 255, "state enum outgrew its uint8_t");
 
 /* ---------------------------------------------------------------------------
  * Per-channel record: flat, statically sized, 32 of them, budgeted at ~72 B
- * each (2.3 KB total) so a 32-channel dongle fits the footprint libant.a
- * needed for eight; the _Static_assert below enforces the budget.
+ * each (2.3 KB total) so a 32-channel dongle stays a small RAM cost; the
+ * _Static_assert below enforces the budget.
  *
  * Field order is by descending alignment so the record packs without holes -
  * at 32 copies, four bytes of padding is 128 bytes of RAM.

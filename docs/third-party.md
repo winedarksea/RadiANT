@@ -27,7 +27,8 @@ Where the two disagree, the ADR wins.
 | `ant-nrfconnect/sdk-ant` | Proprietary, not redistributable | No | Only the `sdk-ant-shim` role |
 | `libant.a` (inside sdk-ant) | Proprietary binary, $0.08/unit royalty | No | **No.** Never disassembled |
 | Zephyr RTOS | Apache-2.0 | No (fetched by west) | Yes, freely |
-| nRF Connect SDK (`sdk-nrf`, `nrfxlib`) | Nordic 5-clause BSD / Apache-2.0 / proprietary blobs | No (fetched by west) | Yes, freely |
+| nRF Connect SDK (`sdk-nrf`, `nrfxlib`) | Nordic 5-clause BSD / Apache-2.0 / proprietary blobs | No (fetched by west) | Source: freely. Closed blobs: docs, headers and behaviour only, never their code |
+| Other third-party closed binaries (`ANT_DLL.dll`, Zwift, TI ROM/RF patches) | Proprietary | No | Docs, export/import tables, strings and observed behaviour only, never their code ([ADR 0002](decisions.md#adr-0002)) |
 | NCS Matter bridge core (`apps/dongle_thread/src/matter/core/`) | `LicenseRef-Nordic-5-Clause` | Yes — vendored verbatim | Yes, freely |
 | NCS Matter bridge ZAP output (`.../matter/default_zap/zap-generated/`) | Apache-2.0 (long form, no SPDX line) | Yes — vendored verbatim | Yes, freely |
 | NCS Matter bridge ZAP source (`bridge.zap`, `bridge.matter`) | Unmarked upstream — see note below | Yes — vendored verbatim | Yes, freely |
@@ -125,7 +126,11 @@ ships precompiled binaries (MPSL, the SoftDevice controller) under Nordic's
 proprietary terms.
 
 **Posture.** Upstream dependency, fetched by `west update`, not redistributed.
-Read freely. One nuance worth recording: the planned MPSL timeslot backend
+Source is read freely. The closed blobs (MPSL, the SoftDevice Controller) are
+learned about only from Nordic's documentation, their headers and their
+observed behaviour, never from their code: clause 5 of the licence forbids
+reverse engineering them, and [ADR 0002](decisions.md#adr-0002) has covered
+them explicitly since 2026-12-14. One nuance worth recording: the planned MPSL timeslot backend
 (`radiant_radio_nrf_mpsl.c`) links a closed Nordic binary — but *only under that
 backend*. The default direct-peripheral backend stays free of it, which is one
 of the reasons direct is the default rather than a fallback.
@@ -180,13 +185,15 @@ obligation.
   elsewhere in the `nrf` or `modules/lib/matter` trees for these two paths
   specifically. **Flagged rather than asserted.**
 
-**Posture.** *Vendored, source form, unmodified.* This is the second
+**Posture.** *Vendored, source form, modified where marked.* This is the second
 component in this repository redistributed under a licence other than its
 own — the first, `radiant/coex154_ti/ieee802154_cc13xx_cc26xx.c`, is itself
 Apache-2.0 and needed no entry here, which is why this is the first "yes" in
-the Redistributed column. Every file above is byte-for-byte identical to its
-NCS v3.4.0 source; none was reformatted, retagged, or had its header
-touched — retagging a vendored file to force an Apache-2.0 SPDX line onto it
+the Redistributed column. Five of the nine Nordic files carry RadiANT changes
+since the copy (`bridge_manager.{h,cpp}`, `bridge_storage_manager.{h,cpp}`,
+`matter_bridged_device.h`; each change is marked with a `RadiANT:` comment).
+Those changes are distributed under the same Nordic licence as the file they
+sit in. No file's header was retagged — retagging a vendored file to force an Apache-2.0 SPDX line onto it
 would be a false licence claim, which is exactly the failure
 `scripts/check_license.py` exists to catch. Its `ALLOWLIST` instead carries
 the ten `.h` files above by name, each with the licence it actually carries;

@@ -112,13 +112,24 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
 <a id="adr-0002"></a>
 ## ADR 0002 — Clean-room policy
 
-- **Status:** Accepted, amended by ADR 0008, ADR 0029.
+- **Status:** Accepted, amended by ADR 0008, ADR 0029, and the 2026-12-14
+  third-party-binaries extension below.
 - **Decision:** The posture is graded, and the line between the grades is a
   directory boundary. The profile-scope rule below is ADR 0008's correction,
   folded in.
   - **Absolute, for everyone, forever:** no output of disassembling,
     decompiling or instrumenting `libant.a`. Public symbol names (`nm`) and
     archive membership (`ar t`) are inventory facts; the code is off limits.
+  - **Absolute, extended 2026-12-14, to every third-party closed binary:**
+    Garmin's `ANT_DLL.dll`, Zwift's executables, Nordic's closed `nrfxlib`
+    blobs (MPSL, the SoftDevice Controller, the 802.15.4 service layer), TI's
+    ROM and RF patches, and any vendor firmware. Learn about them only from
+    their documentation, their export/import tables and plain strings
+    (inventory facts, as `nm` is), and their observed behaviour: calling the
+    API, watching USB or the air, reading registers on our own hardware.
+    Disassembling RadiANT's own objects stays fine, and so does an image that
+    links a closed blob, provided the analysis stays out of the blob's code.
+    Nothing learned from a blob's code goes into a doc or a decision.
   - **Strict, for link-layer code in `radiant/**`:** no sdk-ant source,
     headers, samples or docs, and no non-redistributable documents for the link
     layer. Facts reach code only through
@@ -154,7 +165,7 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     | `radiant/**` link-layer authors | Rev 5.1, `docs/ant-radio-link.md`, spike outputs, this repository, public datasheets | sdk-ant (at all), anything derived from `libant.a` |
     | sdk-ant shim author (`apps/common/ant_radio_sdk_ant.c`) | sdk-ant headers, the only role that may | `libant.a` internals |
     | profile authors (C and Python) | additionally, the non-redistributable profile PDFs | sdk-ant, `libant.a` internals |
-    | everyone | | `libant.a` internals, ever |
+    | everyone | | `libant.a` internals, ever; the code of any third-party closed binary |
 
   - Every `radiant/*.c` names its actual sources in its header comment
     (`Provenance: <sources>`; "written from the sources in ADR 0002" is not an
@@ -162,9 +173,27 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
     line containing `Provenance:` in the first 40 lines", 55 of the 96 `.c`
     files under `radiant/src` (recursive) lack the statement; 48 of them never
     use the word "provenance" anywhere in the file.
+  - The serial-protocol table (`protocol/ant_wire.yaml`, generated into
+    `radiant/include/radiant/radiant_wire.h`) is not link-layer code. It may
+    carry numeric ids and bit names confirmed by the sdk-ant shim when a host
+    could read them off the open wire from any stick (message ids, reply
+    lengths, capability bits), or when they are Nordic-specific and used only
+    on Nordic MCUs. Each such entry keeps its `sdk-ant-shim` tag, and moves to a
+    `rev5.1` or `observed` source once one exists. Never prose, structure or
+    code (owner ruling 2026-12-14).
   - Network keys: see [ADR 0029](#adr-0029). The known-key table holds only
     published keys (ANT+, public, ANT-FS); Garmin's key-to-address function
     is never fitted from samples.
+- **Why the 2026-12-14 extension:** a review that day found two places where
+  the spirit of the absolute rule had been broken for binaries it did not then
+  name. The 2026-08-21 Zwift-shim notes quoted instructions and addresses from
+  `ANT_DLL.dll`. A 2026-11-18 power investigation searched a linked nRF54L15
+  image's disassembly, MPSL and SDC code included, and wrote down conclusions
+  about MPSL's scheduler. Both passages were removed. The ANT_DLL findings had
+  fed only the host-side Zwift shim, which now rests on observed behaviour. The
+  MPSL change (select `NRFX_POWER`) rests on the open-source `mpsl_init.c`
+  callbacks and a hardware check, both still documented. Neither reached
+  `radiant/**` link-layer code.
 - **Evidence:** none beyond this record; the policy is enforced by how work is
   handed out. Related: [third-party.md](third-party.md).
 
@@ -213,10 +242,12 @@ fix is decided elsewhere); **Superseded by ADR N**; **Proposed (not built)**.
   marketing, documentation or user-visible text (the descriptor strings
   included) claims Garmin origin; that `NOTICE` states whose marks these are and
   why the identifiers are present; and that no unit is sold as a Garmin
-  product. On Windows the name a user sees comes from Garmin's INF once the
-  driver binds ("ANT USB-m (0FCF:1009)", the `[Strings]` section of
-  `archive/drivers/ant_libusb_win32.inf`, preserved, not authored here), so a
-  Dynastream name in Device Manager is not this firmware asserting one. The $0.08
+  product. On Windows the name a user sees comes from whichever INF binds the
+  driver, not from the firmware. With Garmin's own package (as Zwift installs
+  it) that is Garmin's text, which this repository neither ships nor controls;
+  with our own `archive/drivers/ant_libusb_win32.inf` (written here) the
+  strings name the VID/PID and say "or compatible", and the provider line says
+  RadiANT is not affiliated with Garmin or Dynastream. The $0.08
   per-unit royalty that removing `libant.a` avoids is a consequence, not a
   reason.
 - **Constraints on code:**

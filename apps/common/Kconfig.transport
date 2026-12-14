@@ -187,11 +187,12 @@ config ANT_DONGLE_USB_PRODUCT
 
 	  Where these strings actually surface is `lsusb -v` and macOS System
 	  Information. On Windows the visible name is *not* this string once a
-	  driver binds: Dynastream's own INF supplies it, and reads
-	  "ANT USB-m (0FCF:1009)" (archive/drivers/ant_libusb_win32.inf, the
-	  [Strings] section). That file is not ours and its text is not this
-	  firmware asserting anything - it is the necessary case, and it is the
-	  boundary of what this default can reach.
+	  driver binds: the INF that binds it supplies the name. Garmin's own
+	  package (as Zwift installs it) shows Garmin's text, which is not this
+	  firmware asserting anything; our archive/drivers/ant_libusb_win32.inf
+	  (written here) shows "ANT USB device, 0FCF:1009 (ANT USB-m or
+	  compatible)". Either way it is the boundary of what this default can
+	  reach.
 
 config ANT_DONGLE_USB_SN
 	string "USB serial number string"

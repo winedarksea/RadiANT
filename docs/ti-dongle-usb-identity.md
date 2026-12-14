@@ -14,13 +14,15 @@ back to COM15): see `tools/zwift_shim/README.md`. Verified end to end:
     ANT_ResetSystem -> True          (7-byte 0xA4 frame out, replies read back)
     ant_probe.py --port COM15        -> still PASS, unaffected
 
-**`ANT_Init` takes FOUR arguments, not two.** Its prologue reads `cl`, `edx`,
-`r8b`, `r9b` — the export named `ANT_Init` is really `ANT_InitExt(deviceNum,
-baud, ucPortType, ucFramerType)`, and `ANT_InitExt` itself is **not exported**
-(the export table has 154 names and nothing that takes a port type). Called
-with two arguments it fails **without performing a single I/O operation**,
-which reads exactly like "no dongle present" and is nothing of the sort. Read
-the disassembly before concluding a library does not do something.
+**`ANT_Init` takes FOUR arguments, not two.** Called as
+`ANT_Init(deviceNum, baud, ucPortType, ucFramerType)` it works; called with
+two arguments it returns FALSE **without performing a single I/O operation**,
+which reads exactly like "no dongle present" and is nothing of the sort. The
+four-argument form is the parameter list of `ANT_InitExt`; `ANT_InitExt` itself
+is **not exported** (the export table has 154 names and nothing that takes a
+port type). Established by calling the export and watching its I/O, not by
+reading its code. Try the other calling form before concluding a library does
+not do something.
 
 This file exists because "the nRF dongle works, so copy that" is the obvious
 plan and it cannot work. The reason is hardware, and everything below was
@@ -52,7 +54,7 @@ Measured against Zwift's own `ANT_DLL.dll` (ALU3.200, x86-64, SHA-256
 `db4d99c5…62f9`). `tools/ant_zwift_visible.py` drives this binary directly, so
 "would Zwift see it?" is a command rather than an opinion.
 
-**It has three transports**, visible in its RTTI:
+**It has three transports**, named by class-name strings in the file:
 
     USBDeviceLibusb + LibusbLibrary   raw bulk through libusb0.dll
     USBDeviceSI     + SiLabsLibrary   Silicon Labs USBXpress (SI_Open/SI_Read/…)
@@ -66,23 +68,15 @@ format string is `DSISerialVCP` — not dead code. Which transport you get is
 `ucPortType`'s to decide, and that is the argument the unexported `ANT_InitExt`
 signature hides.
 
-**The acceptance test is on the vendor ID alone.** Two helpers do it, at
-`0x00ACDE` and `0x00ACFC`:
+**What it accepts, observed.** Through the USBXpress shim, ANT_DLL opens the
+stick when the identity DLL reports vendor `0x0FCF` and product `0x1008`. The
+shim never reprograms the chip, so the PID it reports can be picked to avoid
+colliding with the `libusb0` binding the nRF sticks depend on. Other VID/PID
+pairs have not been tested; this note records only what has been seen to work.
 
-```asm
-call [rax]          ; GetVid()
-mov  ecx, 0FCFh     ; Dynastream
-cmp  ax, cx
-je   accept
-mov  ecx, 1915h     ; Nordic Semiconductor
-cmp  ax, cx
-je   accept
-xor  eax, eax       ; reject
-```
-
-There is **no product-ID comparison anywhere in the binary**. That is a gift:
-the PID is free, so it can be picked to avoid colliding with the `libusb0`
-binding the nRF sticks depend on.
+(Until 2026-12-14 this section quoted instructions from inside ANT_DLL. That
+was removed: this project does not disassemble third-party binaries — see
+[ADR 0002](decisions.md#adr-0002) — and nothing here depends on it.)
 
 ## Why the cheap impersonation cannot work — and this is proven, not suspected
 
@@ -91,8 +85,9 @@ already-installed `ant_libusb.inf` bind `libusb0.sys` to it, done. It fails
 twice over.
 
 1. **Endpoints.** That path drives `0x01`/`0x81`; the chip offers `0x02`/`0x82`.
-2. **The decisive one: `usb_control_msg` is ABSENT from the binary.** ANT_DLL
-   resolves 22 libusb entry points by name — `usb_bulk_read`,
+2. **The decisive one: `usb_control_msg` is not among the libusb entry
+   points ANT_DLL loads.** It resolves 22 libusb entry points by name (the names
+   are plain strings in the file) — `usb_bulk_read`,
    `usb_interrupt_write`, `usb_claim_interface`, `usb_clear_halt` and so on —
    and **not one of them can issue a control request.** A CP210x passes no UART
    data until it receives the `IFC_ENABLE` vendor request. ANT_DLL has no means

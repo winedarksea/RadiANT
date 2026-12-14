@@ -8,8 +8,8 @@
     The CC2652P has no USB peripheral. It reaches the host as a CP2102N UART
     bridge on a COM port, and Zwift's ANT_DLL cannot use that directly: its
     raw-bulk backend drives endpoints 0x01/0x81 where the chip offers
-    0x02/0x82, and it has no usb_control_msg at all, so it can never send the
-    IFC_ENABLE a CP210x needs.
+    0x02/0x82, and usb_control_msg is not among the libusb entry points it
+    loads, so it can never send the IFC_ENABLE a CP210x needs.
 
     Its THIRD backend has neither problem: ANT_DLL loads Silicon Labs'
     USBXpress pair by name and drives them as a byte pipe (open, set baud,
@@ -19,9 +19,8 @@
       DSI_SiUSBXp_3_1.DLL              the transport   (SI_Open/SI_Read/...)
       DSI_CP210xManufacturing_3_1.dll  the identity    (CP210x_GetDeviceVid)
 
-    ANT_DLL accepts a device on its VENDOR ID ALONE - 0x0FCF or 0x1915, with
-    no product-id test anywhere in its binary - so the identity DLL answering
-    0x0FCF is sufficient. THE DONGLE ITSELF IS NEVER TOUCHED: no VID/PID
+    Observed: ANT_DLL opens the stick when the identity DLL answers
+    0x0FCF:0x1008, so that is what it answers. THE DONGLE ITSELF IS NEVER TOUCHED: no VID/PID
     reprogramming, no driver change, no elevation, and the COM port keeps
     working for every tool in tools/.
 

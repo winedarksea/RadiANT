@@ -86,14 +86,14 @@ hardware reads it off. So the errata-20 workaround is **not in force on MPSL
 nRF54L15 builds**. That is finding 2 of the power plan, now confirmed. The
 image had no power_diag, so the struct could not show whether the trigger ran.
 
-The mechanism, from the image's own disassembly (Pass A4): that build has
-neither `CONFIG_NRFX_POWER` nor `CONFIG_NRF_SYS_EVENT`, so MPSL's
-`mpsl_low_latency_acquire_callback()` / `_release_callback()`
-(`nrf/subsys/mpsl/init/mpsl_init.c`) are raw writes to `TASKS_CONSTLAT`
-(0x5010E030) and `TASKS_LOWPWR` (0x5010E034), not a reference count. MPSL's
-scheduler calls acquire before each event it dispatches and release after it
-(it may skip the release between back-to-back events), and the first release
-turned the backend's init-time CONSTLAT off. Pass A4 makes the MPSL gate
+The mechanism (Pass A4): that build has neither `CONFIG_NRFX_POWER` nor
+`CONFIG_NRF_SYS_EVENT`, so the low-latency callbacks the NCS glue hands to
+MPSL, `mpsl_low_latency_acquire_callback()` / `_release_callback()` in the
+open-source `nrf/subsys/mpsl/init/mpsl_init.c`, are raw writes to
+`TASKS_CONSTLAT` (0x5010E030) and `TASKS_LOWPWR` (0x5010E034), not a reference
+count. MPSL calls them around its own activity, so its first release turned the
+backend's init-time CONSTLAT off — which is what the hardware reading above
+shows. Pass A4 makes the MPSL gate
 select `NRFX_POWER` on nRF54L, which moves MPSL's callbacks onto nrfx's
 reference count. With `CONFIG_RADIANT_NRF54L_MPSL_CONSTLAT_HOLD=y` the
 backend also takes one reference at init that it never frees, so CONSTLAT
@@ -102,9 +102,8 @@ owner decision 2026-11-18) it takes none and leaves CONSTLAT to MPSL's
 per-event acquire.
 
 **MPSL's acquire covers its timeslots, where all of this backend's radio
-work runs (bench check, 2026-11-18).** The disassembly shows a single acquire
-site in the scheduler's event-start path, and the library is closed, so this
-was checked on hardware. The check: flash the `=n` diag image, keep the radio
+work runs (bench check, 2026-11-18).** MPSL is a closed library, so this was
+checked on hardware rather than assumed. The check: flash the `=n` diag image, keep the radio
 busy with a never-locking scan (`tools\ant_scan_rate.py --port COM4 --baud
 57600 --seconds 300 --scan-type 0x40`), and sample during the scan with
 `jlink_peek.ps1 -Preset nrf54l15 -Samples 200 -ElfPath <elf> -Decode
