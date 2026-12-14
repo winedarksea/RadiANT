@@ -1,13 +1,13 @@
 # Future bicycle components: Brake, Active Aero, Tire Pressure Actuator (draft)
 
-**Status (2026-12-14, revised after external review): extensible draft. Not
-built yet; device types are provisional.** The actuator plan builds a first
+**Status (2026-12-14, owner rulings folded in): extensible draft. Not built
+yet; device types are provisional.** The actuator plan builds a first
 version of each kind (the mandatory set plus the optional parts it names, on
-both radios, with simulated reference devices). It claims the device types
-provisionally and freezes the v1 byte layouts at its Phase 1 owner review,
-which also answers section 9. The byte layouts here are provisional, but
-every one of them fits a RadiANT page, so implementation can start from
-them.
+both radios, with simulated reference devices). The owner answered every
+question of this draft on 2026-12-14 (section 9). What remains for the
+plan's Phase 1 is to claim the device types as provisional and to freeze the
+v1 byte layouts. The byte layouts here are provisional, but every one of
+them fits a RadiANT page, so implementation can start from them.
 
 Brakes and active aero do not exist today as electronic products that speak
 a radio protocol. A few tire pressure actuators have shipped, each with its
@@ -20,9 +20,12 @@ the web research are marked as such in section 11, with sources. Everything
 else is design. Section 10 lists how each point of the external review was
 handled.
 
-All three are new **component kinds** of the *Bicycle Component Service* of
-[radiant-actuator.md](radiant-actuator.md) (owner ruling 2026-12-14: one
-service, future kinds kept in view). They follow the design guideline
+All three are new **component kinds** of the *Equipment Component Service*
+of [radiant-actuator.md](radiant-actuator.md) (owner rulings 2026-12-14: one
+service, future kinds kept in view, and a name that does not tie it to
+bicycles). The kinds are written for bicycles, because that is where the
+first devices will be. Nothing in them stops a motorcycle, a kart or
+another sport's equipment from using the same kind. They follow the design guideline
 [radiant-dual-radio.md](radiant-dual-radio.md) and reuse the actuator
 model: procedures, lifecycle, roles, controller table, security, events and
 parameters. This document states what is **different or new**. Where it
@@ -60,18 +63,19 @@ Feature, Control Point, Status, RACP and Event stay shared.
 
 ### 1.2 Device types
 
-**One type per kind**, provisional: `0x63` brake, `0x64` aero element,
-`0x65` tire actuator, all free in the recommended claim range `0x60`-`0x6F`
-of [profile-registry.md](profile-registry.md). This matches the ruling that
-kept `0x73`/`0x74` as separate types, and a receiver that wants brakes
-searches for the brake type. The registry's rule is to claim a type once its
-fields have settled. The plan claims these at Phase 1 marked
-**provisional**, so prototypes can use them, and makes them final when the
-beta ends.
+**One type per kind** (owner ruling 2026-12-14), provisional: `0x63` brake,
+`0x64` aero element, `0x65` tire actuator, all free in the recommended claim
+range `0x60`-`0x6F` of [profile-registry.md](profile-registry.md). This
+matches the ruling that kept `0x73`/`0x74` as separate types, and a receiver
+that wants brakes searches for the brake type. The registry's rule is to
+claim a type once its fields have settled, and it has no provisional status
+today. Phase 1 adds one: a **provisional** claim reserves the number and
+publishes the v1 schema, so prototypes can use it, and it may be withdrawn
+(section 2.1, rule 4). The three claims become final when the beta ends.
 
-The alternative, one shared "Bicycle Component" type with the kind on page
-48, was considered. It needs one claim for all future kinds, but a receiver
-would have to open a channel to learn what it found.
+The alternative, one shared component type with the kind on page 48, was
+turned down. It needs one claim for all future kinds, but a receiver would
+have to open a channel to learn what it found.
 
 ### 1.3 Feature bits
 
@@ -162,24 +166,37 @@ What the profile does standardise:
 | Why something changed | A decision reason on every automatic change, and a **command reason** a controller may attach to its own commands ("terrain", "speed"), recorded in the event log | 2.6 |
 | What a component always enforces itself | Guards that do not depend on anyone's algorithm: limits, the lock, valves normally closed, the rider wins, a stale input never trusted | 4.6, 5.8 |
 
-A component **may** have an automatic mode in its own firmware (actuator
-section 4, bit 1). That is the maker's algorithm, and the profile asks only
-that it report its decisions and respect the guards. An external decision
-maker acts as an ordinary controller, with a slot and a role, through the
-same commands a rider uses. The rider-wins rule (actuator section 8)
-applies to it as to any automation.
+**Who decides, in practice** (owner ruling 2026-12-14):
 
-The coordinator in the dongle and the host tool **relays data** (for
-example a brake's state, with its age, to an aero element that asked for
-it) and **runs presets the rider asks for**. It carries no decision rules of
-its own. The brake-light relay of section 3.8 maps one signal onto one
-existing light command and is the only mapping it carries.
+1. **The usual decision maker is the rider's head unit or watch.** It
+   already hears the bike's sensors, on either radio. It decides, and it
+   commands the component as an ordinary controller, with a slot and a
+   role, through the same commands a rider uses. No sensor data has to be
+   passed on to the component for this. The rider-wins rule (actuator
+   section 8) applies to it as to any automation.
+2. **The secondary path is direct listening.** A component maker's app
+   (most likely on BLE) pairs with the component, scans for the bike's
+   other sensors and binds the component to them. The component then
+   listens to those sensors itself, and its own firmware decides (its
+   automatic mode, actuator section 4, bit 1). Section 2.13 says what the
+   profile standardises of this: the reporting, and nothing of the
+   algorithm.
+
+So **no command carries sensor data to a component**. A controller sends
+commands, and a component that wants another sensor's data listens to that
+sensor.
+
+The coordinator in the dongle and the host tool **runs presets the rider
+asks for** and **bridges data to user devices** (the dongle's MQTT topics).
+It carries no decision rules of its own. The brake-light relay of section
+3.8 maps one signal onto one existing light command and is the only mapping
+it carries.
 
 ### 2.3 Encoding rules
 
 Types and sentinels follow the guideline (section 2.1: the top three values
 of an unsigned type, the bottom three of a signed one). This draft adds
-four rules, proposed for the guideline at Phase 1:
+five rules, proposed for the guideline at Phase 1:
 
 1. **Wrapping counters use the whole range and have no sentinels.** An
    application count wraps from `0xFFFF` to `0x0000`, passing through
@@ -198,12 +215,24 @@ four rules, proposed for the guideline at Phase 1:
 4. **Absent is not unknown.** When a field can be legitimately empty (a
    tire with no target set), a separate bit says so. *Unknown* stays
    reserved for "should have a value, but none is known".
+5. **Percent fields are uint8 in 1 % steps, 0-100**, the form of the GATT
+   Battery Level. They are not the GATT Percentage 8 (0.5 % steps, 0-200),
+   whose finer step none of these kinds needs. Phase 1's field dictionary
+   states this once for all five kinds.
 
 ### 2.4 Page categories and the snapshot sequence
 
 A RadiANT page is 8 bytes. With the page number in byte 0, **7 bytes
 remain**, and a page in an `X_AUTH` secured range loses byte 7 to the tag
-byte ([radiant-security.md](radiant-security.md) section 3.2). Every page
+byte ([radiant-security.md](radiant-security.md) section 3.2). The secured
+range is one contiguous run of page numbers per channel (section 5.5 of
+that document; pages 1-15 by default). Of the pages in this draft only
+brake page 1 leaves byte 7 free. So a brake that turns `X_AUTH` on sets the
+range to **page 1 alone**, and its other pages keep their byte 7. Aero and
+tire state pages use byte 7 and cannot be secured this way in v1. A
+controller that needs an authenticated aero or tire state reads it with a
+Query command, whose response is tagged towards that controller (actuator
+section 10.1), or over a bonded BLE link. Every page
 in this draft fits. Fields that did not fit in the first draft were split
 across pages or moved into measurement records.
 
@@ -221,8 +250,11 @@ the Data characteristic, procedure status is the Status characteristic, and
 discovery is Feature, the range characteristics and the parameter
 descriptors.
 
-**Snapshot sequence (SEQ).** Bits 0-3 of byte 1 of every state page carry a
-4-bit SEQ. The component increments it each time it publishes a new set of
+**Snapshot sequence (SEQ).** Every page that reports sampled values carries
+a 4-bit SEQ: in bits 0-3 of byte 1 on a fixed-layout state page, and in
+bits 0-3 of byte 7 on a measurement record page (section 2.5) and on page
+33. The brake's application summary pages (3-5) carry none, because the
+application number joins them. The component increments SEQ each time it publishes a new set of
 values sampled together. Pages with the same SEQ belong to the same
 snapshot, so a receiver can join a pressure from page 1 with a temperature
 from page 5 and know they were measured together. Two rules keep the 4 bits
@@ -235,8 +267,8 @@ there.
 
 Quantities a kind does not have a fixed field for go in a **measurement
 record**, one per page, rotating through the quantities the component
-declares. One format serves raw brake measurements, aero decision inputs,
-tire ambient pressure and anything promoted later. A new quantity needs a
+declares. One format serves raw brake measurements, the inputs a component's own
+automation uses, tire ambient pressure and anything promoted later. A new quantity needs a
 new id, not a new page.
 
 | Byte | Field |
@@ -244,7 +276,7 @@ new id, not a new page.
 | 0 | Page number (the kind's record page) |
 | 1 | Quantity id (dictionary below; `0xF0`-`0xFC` manufacturer, level **X**) |
 | 2-3 | Value: type, unit and sentinels from the dictionary entry for that id |
-| 4 | Bits 0-1 validity: 0 valid, 1 provisional (settling, estimated, uncalibrated), 2 stale (older than its timeout), 3 invalid (fault or unavailable). Bits 2-3 source: 0 own sensor, 1 another component (relayed), 2 bridge or host, 3 model or estimate. Bits 4-5 calibration: 0 calibrated, 1 factory values, 2 needs calibration, 3 not applicable. Bit 6 used by the component's automation now. Bit 7 triggered the last automatic decision |
+| 4 | Bits 0-1 validity: 0 valid, 1 provisional (settling, estimated, uncalibrated), 2 stale (older than its timeout), 3 invalid (fault or unavailable). Bits 2-3 source: 0 own sensor, 1 another sensor or component, heard directly (section 2.13), 2 reserved (a controller; no command carries a measurement in v1), 3 model or estimate. Bits 4-5 calibration: 0 calibrated, 1 factory values, 2 needs calibration, 3 not applicable. Bit 6 used by the component's automation now. Bit 7 triggered the last automatic decision |
 | 5-6 | Age, uint16, 1 ms, saturating at `0xFFFC` (65.5 s or more) |
 | 7 | Bits 0-3 SEQ; bits 4-7 reserved |
 
@@ -257,7 +289,7 @@ layer 1 holds it from Phase 1):
 | Id | Quantity | Type, unit |
 |---|---|---|
 | 1 | Wheel speed | uint16, 0.01 m/s |
-| 2 | Brake applied (relayed from a brake component) | uint16: 0 released, 1 applied |
+| 2 | Brake applied (heard from a brake component) | uint16: 0 released, 1 applied |
 | 3 | Lean angle | sint16, 0.1 ° |
 | 4 | Apparent wind yaw | sint16, 0.001 rad (as the apparent-wind recipe) |
 | 5 | Apparent wind speed | uint16, 0.01 m/s |
@@ -309,7 +341,7 @@ carriage is chosen in Phase 0B):
 | 0 | 33 |
 | 1 | Bits 0-3 lifecycle state; bits 4-7 controller slot |
 | 2-3 | Procedure number, low 16 bits (the RadiANT counter, or the BLE procedure id) |
-| 4 | Reason for a terminal state other than Completed; for Completed, the completion basis (section 2.8) |
+| 4 | Reason, for every state that has one (*pending: waiting for wheel speed*, *blocked: battery*, *rejected: out of range*, ...); for Completed, the completion basis (section 2.8) |
 | 5 | Progress, % (0-100; `0xFF` unknown, `0xFD` not supported) |
 | 6 | Estimated time remaining, uint8, 1 s, saturating at `0xFC` (`0xFF` unknown, `0xFD` not supported) |
 | 7 | Bits 0-3 SEQ; bits 4-7 the class of the command reason (section 2.6) |
@@ -341,22 +373,27 @@ says nothing about whether the bike is moving. So every component has a
 
 | Value | Meaning |
 |---|---|
-| Stationary | A trusted source says the bike is not moving |
-| Riding | A trusted source says it is moving |
-| Unknown | No trusted source, or the source is stale |
+| Stationary | A declared source says the bike is not moving |
+| Riding | A declared source says it is moving |
+| Unknown | No source, or the source is stale |
 
-The component declares its sources (own wheel sensor, own IMU, a relayed
-wheel speed with its age). **Unknown counts as riding** for every rule that
-refuses something "while riding". So a component with no source refuses
-configuration until the rider confirms at the component (the physical
-action of the pairing window) or a relayed speed reads zero. The riding
-state is shown on page 52 and in Status.
+The component declares its sources: its own wheel sensor, its own IMU, or
+a speed sensor it is bound to and hears directly (section 2.13), with that
+reading's age. **Unknown counts as riding** for every rule that refuses
+something "while riding". So a component with no source refuses
+configuration until the rider confirms at the component. The physical
+action that opens the pairing window is that confirmation, so a first
+setup, which happens inside the window, needs no second press. A
+confirmation holds *stationary* for a declared time (a parameter, 60 s by
+default) or until a source says *riding*. The riding state is shown on
+page 52 and in Status.
 
 ### 2.10 Security defaults for these kinds
 
-Telemetry stays readable by anyone, as for every kind. For these three
-kinds, which can deflate a tire or move bodywork at speed, the defaults are
-tighter than the actuator specification's:
+Telemetry stays readable by anyone, as for every kind. Commands are
+authenticated, as for every kind (actuator section 10). For these three
+kinds, which can deflate a tire or move bodywork at speed, this table gives
+the least a component with **windowed pairing** asks for each operation:
 
 | Operation | Minimum |
 |---|---|
@@ -367,14 +404,29 @@ tighter than the actuator specification's:
 | Aero unlock | Configuration app or service tool, paired in the window, stationary |
 | Tire installation limits (section 5.4) | Configuration app or service tool, paired in the window, stationary |
 | Brake configuration and calibration | Configuration app or service tool, paired in the window, stationary |
-| Use a brake state to drive automation | A verified, fresh source (section 3.8) |
+| Use a brake state, or any other sensor's data, to drive automation | A fresh source. Verifying it is optional (below) |
 
-**Open pairing** (actuator section 10.2) stays available for these kinds
-only for **observation and declared bench setups**. A component that admits
-open-pairing controllers with any motion or configuration role sets a
-*bench configuration* flag in Feature, and a head unit shows it. This is
-narrower than the fourth-round ruling, which leaves the open-pairing role
-to the manufacturer for `0x73`/`0x74`. It is owner question 11.
+**Open pairing is the manufacturer's choice on these kinds too** (owner
+ruling 2026-12-14, keeping fourth-round ruling 8 for every kind). A
+manufacturer may ship a component that admits any controller, with the role
+it declares (actuator section 10.2). The floors of that section hold: the
+declared policy and role are shown in Feature and on page 48, so a head
+unit can tell the rider what any nearby controller may do, and 2 slots stay
+reserved for windowed pairing. The external review asked to narrow open
+pairing here to observation and bench setups. That was not adopted.
+
+For a maker deciding its own policy: every shipping wireless bicycle
+actuator the research looked at needs a physical action to pair (SRAM AXS,
+Shimano Di2, Fox Neo, TRP and Classified), and the EU Cyber Resilience Act
+asks for a secure default configuration from 11 December 2027 (section
+11). The profile leaves the choice with the maker.
+
+**Verifying sensor data is optional** (owner ruling 2026-12-14). Most
+riders have nobody beside them trying to forge a wheel speed. A component
+or a user device may act on telemetry it has not verified. Where a maker
+or a rider wants assurance, the existing means apply: `X_AUTH` on the
+source's pages, or a bonded BLE link. This is about **data**. It changes
+nothing for **commands**, which always carry authentication.
 
 ### 2.11 Group operations
 
@@ -392,6 +444,55 @@ and one procedure per member.
   reason or basis), on its result topic and in the host tool. A head unit
   can then show "front 2.0 bar, rear waiting for speed".
 - Each member's own page 33 and Status carry its own procedure as usual.
+
+### 2.12 Declaration records
+
+A kind's declarations (what the component is, and what it can do) need more
+room than the feature bits give. On RadiANT they are sent as **declaration
+records** on page 57, one per page, in the discovery rotation and on
+request (page 70, naming page 57 and the id). A new declaration needs a new
+id, not a new page. Pages 58 and 59 stay reserved for the kinds.
+
+| Byte | Field |
+|---|---|
+| 0 | 57 |
+| 1 | Declaration id: 1-15 common to every kind, 16-239 the kind's own, `0xF0`-`0xFC` manufacturer (level **X**) |
+| 2-7 | Value, laid out per id (below, and sections 3.10, 4.3 and 5.5). Unused bytes are `0xFF` |
+
+Common ids:
+
+| Id | Declaration | Bytes 2-7 |
+|---|---|---|
+| 1 | Position on the vehicle | 2 position, uint8, with the values of the SIG TPMS *Sensor Position*: 0 not set, 1 centre front, 2 centre rear, 7-30 by axle and side. A bicycle or a motorcycle uses 1 and 2. A component that is not at a wheel (a helmet vent) sends 0. 3-7 reserved |
+| 2 | Riding-state sources (section 2.9) | 2 bit 0 own wheel sensor, bit 1 own IMU, bit 2 a bound speed sensor (section 2.13), bits 3-7 reserved. 3-4 how long a confirmation at the component holds *stationary*, uint16, 1 s. 5-7 reserved |
+
+On BLE the same records, 7 bytes each (the id and the value), follow the
+feature bits in the Feature characteristic.
+
+### 2.13 Inputs from other sensors: direct listening
+
+A component whose own firmware reacts to another sensor (a fairing that
+stows on a brake signal, an aero element that needs wheel speed from the
+bike's speed sensor) **listens to that sensor itself**. Its maker's app
+binds it to the sensor (section 2.2). The profile standardises three
+things, so that any head unit can see what the component is doing:
+
+- **What it hears is reported.** Each input is a measurement record
+  (section 2.5) with the source *another sensor or component*, its own age
+  and its own validity.
+- **A stale input is never used.** Each input has a timeout, a parameter.
+  An input older than its timeout is reported *stale*, and the component's
+  guards apply (sections 4.6 and 5.8).
+- **Verification is optional** (section 2.10). A component may listen to an
+  open broadcast. One that has been given the source's key verifies
+  `X_AUTH`, and ignores a source whose verdict fails.
+
+The binding itself (which sensor, on which radio, with which key) is the
+maker's business in v1: manufacturer parameters, set by the maker's app.
+It becomes a standard parameter group once two makers have done it (section
+2.1, rule 3). A source may be any sensor the component's radio can hear: a
+RadiANT or ANT+ master (a bike speed sensor, a brake component), or a BLE
+peripheral.
 
 ---
 
@@ -425,7 +526,8 @@ one, and never apply or release a brake.
 
 A front and a rear brake are two components, each with its own device
 number and service instance. A group ties them, as for fork and shock. The
-**wheel** is a declaration: front, rear, other (a tandem or a trailer). An
+brake's **position** is a declaration (section 2.12): front or rear on a
+bicycle, and an axle and a side on a vehicle with more wheels. An
 ABS unit reports on the component of the brake it modulates. Bosch's ABS,
 for example, modulates only the front brake and watches the rear wheel for
 lift.
@@ -466,9 +568,9 @@ summaries follow it.
 
 | Consumer | What it uses | Latency that matters |
 |---|---|---|
-| Brake light (own bike only) | Application signal | Report latency, end to end (section 3.7) |
+| Brake light (own bike only) | Application signal | Best effort (section 3.7) |
 | Head unit, phone, dongle (ride analysis) | Application summaries, ABS episodes, counters | None: pages, events and history |
-| An external automation (a head unit app that firms the suspension on braking) | A **verified, fresh** application signal (section 3.8) | Report latency |
+| An external automation (a head unit app that firms the suspension on braking) | A **fresh** application signal, verified if the automation wants that (section 3.8) | Best effort |
 | Rider display (as on Bosch Kiox) | ABS ready, fault, mode; the last braking's duration and distance | Class D |
 | Service tool | Pad wear, rotor temperature, calibration, fault history | Class D |
 
@@ -480,7 +582,7 @@ summaries follow it.
 | | **O** | Effort (page 1); ABS state on page 1 and ABS detail on page 2; application summaries (pages 3-5); measurement records (page 6) |
 | Control | **M** | Query (feature, declarations, state, parameters) |
 | | **O** | Configuration (thresholds, wheel circumference, ABS mode); service (calibration, counter reset) |
-| Declarations | **M** | Wheel; demand source; engagement source; report latency class; report refresh interval |
+| Declarations | **M** | Position; demand source; engagement source; report refresh interval |
 | | **C** | Effort source and full scale (if effort is reported) |
 | Common | **M** | Fault, battery, discovery, session id |
 | Later | | Recording sessions (high-rate traces), braking work (layout fixed on page 5), advanced diagnostics |
@@ -488,7 +590,8 @@ summaries follow it.
 ### 3.6 Pages
 
 **Page 1, brake state (M).** Byte 7 is kept free so page 1 can be put in an
-`X_AUTH` secured range for the verified path (section 3.8).
+`X_AUTH` secured range, for a consumer that wants to verify it (section
+3.8).
 
 | Byte | Field |
 |---|---|
@@ -522,7 +625,7 @@ pages of one summary share the application number.
 
 | Page | Bytes 1-7 |
 |---|---|
-| 3, timing | 1-2 application number (the count value it started with); 3-5 start, uint24, 10 ms of device uptime (the session id says which boot); 6-7 duration, uint16, 10 ms, saturating (`0xFFFF` while still applied) |
+| 3, timing | 1-2 application number (the count value it started with); 3-5 start, uint24, 10 ms of device uptime (the session id says which boot); 6-7 duration, uint16, 10 ms, saturating at `0xFFFC` (655 s or more). A summary is sent only after its application has ended, so the duration is always known |
 | 4, result | 1 application number, low byte; 2 peak effort, %; 3 ABS episodes during it, uint8, saturating; 4-5 entry speed, uint16, 0.01 m/s; 6-7 exit speed, same unit (speeds need a speed source, **C**) |
 | 5, distance and work | 1 application number, low byte; 2-3 distance, uint16, 0.1 m (what the Bosch Kiox shows); 4-5 braking work, uint16, 10 J (layout fixed now; a device without it sends *not supported*); 6-7 reserved |
 
@@ -539,72 +642,78 @@ RadiANT burst transfer.
 On BLE, `Brake Data` carries the same fields as flag groups: page 1's fields
 are always present, the others behind their flags.
 
-### 3.7 Report latency, end to end
+### 3.7 Reporting is best effort
 
-The actuator specification's latency classes measure a **command** to the
-actuator. A brake has no command on its hot path, but it has a **report**
-path. A brake component therefore declares a **report latency class**,
-using the same letters.
+**Brake data and brake lights are informational. They are not a real-time
+safety function** (owner ruling 2026-12-14). The profile sets no latency
+target for a brake report and no test gate. A short loop from lever to
+light is worth having, and it is not required.
 
-- The target for a brake light is **50 ms P95, provisional and
-  experimental**. It is measured over the **complete path**: from the
-  physical application (the switch edge) to the light's output changing,
-  including the relay, its repeats, and packet loss. A 4 Hz page alone gives
-  up to 250 ms.
-- **No standard sets this figure.** UN R48 says only that stop lamps light
-  when the braking system signals, and StVZO section 67 allows a brake-light
-  function on a bicycle tail light with no timing at all. The 50 ms target
-  is this project's own. The scale that matters: fast-rising lamps shorten a
-  following driver's reaction by about 130-170 ms against slow incandescent
-  ones, so a relay that adds much more than 50 ms gives back most of what a
-  modern lamp gains.
-- On RadiANT a component transmits only in its own slot. So a brake either
-  runs a fast channel period, or uses the option Phase 0B may provide: a
-  change sent on the next fast-grid opportunity. An application edge is
-  repeated on the next messages, so one lost packet costs one period, not a
-  whole application.
-- On BLE, the application signal goes out as a notification at once on a
+What a brake does, so that the loop is as short as its link allows:
+
+- It declares a **report refresh interval**: how often page 1 is sent while
+  the brake is applied.
+- It sends a change of the application signal at its next transmit
+  opportunity, and repeats it on the following messages. One lost packet
+  then costs one period, not a whole application.
+- Page 1 carries the **change age** (section 3.6), so a receiver knows how
+  old an edge is when it arrives.
+- On BLE the application signal goes out as a notification at once on a
   connection, and as an advertising update for observers.
+
+What to expect. These are facts about the links, not requirements:
+
+- A RadiANT component transmits only in its own slot. A brake on a 4 Hz
+  channel reports an edge up to 250 ms late, and one on 8 Hz up to 125 ms.
+- A Bike Lights light is commanded only in its own slot, on its 8.02 Hz
+  channel (124.6 ms a message). That hop alone has a P95 of about 118 ms. A
+  secondary light behind a main light adds about one more period.
+- So lever to light through the relay of section 3.8 takes roughly 0.1 to
+  0.4 s. The accelerometer brake lights sold today wait for the bike to
+  slow, which takes longer. For scale, a fast-rising lamp gains a following
+  driver about 135-170 ms over an incandescent one, and no regulation found
+  sets any figure (section 11).
+
+The plan measures the loop once on the bench and records it. It does not
+tune for it.
 
 ### 3.8 The brake-light relay and automation
 
 A coordinator (the dongle, or a host tool) may relay a brake's application
 signal to lights as the Bike Lights page 34 Brake Override. This is a
 **relay**, not a decision (section 2.2): it maps one signal onto one
-existing light command. It behaves as follows.
+existing light command. It is best effort and deliberately simple.
 
-0. **Own bike only.** A brake lights the lights of its own bike: those on the
+1. **Own bike only.** A brake lights the lights of its own bike: those on the
    same light network as the coordinator. It never reaches another rider's
    lights. Group sync across riders ([device-profiles.md](device-profiles.md)
    section 3.21) carries the blink phase only, never a brake state.
-1. **Any brake lights it.** The light is on while any paired brake reports
-   applied. Releasing one brake does not cancel another.
-2. **Refresh while applied.** While a brake reports applied, it sends page 1
-   at least every *report refresh* interval (declared; at most 100 ms on a
-   class B link). The coordinator re-sends page 34 *force* at least every
-   1 s, so a long application stays lit past a light's override cap.
-3. **Stale reports expire.** A brake not heard for 3 refresh intervals while
-   applied counts as released, and the coordinator counts a *brake input
-   lost*.
-4. **A missed release still clears.** When every brake is released or
-   stale, the coordinator sends *cancel* three times (index-0 commands are
-   broadcast and unacknowledged). If all three are lost, the light's own cap
-   ends the override: 5 s in RadiANT lights
+2. **Any brake lights it.** The light is on while any of the bike's brakes
+   reports applied. Releasing one brake does not cancel another.
+3. **Refresh while applied.** The coordinator re-sends page 34 *force* at
+   least every 1 s, so a long application stays lit past a light's override
+   cap.
+4. **Release, or silence, clears it.** When every brake is released, or has
+   not been heard for 3 of its refresh intervals, the coordinator sends
+   *cancel* three times. If all three are lost, the light's own cap ends the
+   override: 5 s in RadiANT lights
    ([device-profiles.md](device-profiles.md) section 3.21). The ANT+ profile
    gives the override no length, so a foreign light's cap is unknown, which
    is why the coordinator always cancels.
-5. **A missed press still shows.** An application count that advanced while
-   page 1 shows released (a press entirely between two received pages) gives
-   a pulse of 500 ms, so the light still flashes.
-6. **Optimistic for the light, verified for automation.** The light acts at
-   once on an unverified page 1, because a forged brake light only annoys,
-   and the expiry and the cap bound it. An **automation** acts only on a
-   verified, fresh application signal: on RadiANT, page 1 under `X_AUTH`
-   with the bike's group key, verified within the freshness limit; on BLE,
-   a notification on a bonded, encrypted link. `X_AUTH`'s verdict arrives
-   W to 2W-1 messages later ([radiant-security.md](radiant-security.md)
-   section 3.2), which is why the light does not wait for it. If a verdict
-   fails, the coordinator cancels the override and counts the forgery.
+
+The relay acts on page 1 as it hears it, unverified. A forged brake light
+only annoys, and rule 4 and the cap bound it.
+
+**Automation that uses a brake signal** (a head unit app that firms the
+suspension on braking, a maker's fairing that stows) runs on a user device
+or in a maker's firmware, not here. It needs a *fresh* signal, and the
+change age and the refresh interval tell it how fresh. Verifying the signal
+is optional (section 2.10). A brake that offers verification puts page 1
+under `X_AUTH`. Two properties of `X_AUTH` matter to a consumer
+([radiant-security.md](radiant-security.md) section 3.2): the verdict
+arrives W to 2W-1 messages after the data, and one lost packet makes its
+whole window *unverifiable*. Unverifiable is not *failed*. Only a failed
+verdict means a forgery.
 
 ### 3.9 Commands, events, parameters
 
@@ -624,9 +733,9 @@ existing light command. It behaves as follows.
 
 ### 3.10 Declarations and feature bits
 
-Declared in Feature and on pages 57-59:
+Declared in Feature and as declaration records (section 2.12):
 
-- **Wheel** (M): front, rear, other.
+- **Position** (M): common declaration 1.
 - **Demand source** (M): lever switch, lever position sensor, other,
   not supported.
 - **Engagement source** (M): line pressure threshold, caliper force, rotor
@@ -635,7 +744,13 @@ Declared in Feature and on pages 57-59:
 - **Effort source and full scale** (C): lever travel (%), line pressure
   (bar), force (N), torque (N·m).
 - **Measured quantities** (O): the measurement ids page 6 rotates through.
-- **Report latency class** (M) and **report refresh interval** (M).
+- **Report refresh interval** (M).
+
+| Id | Declaration | Bytes 2-7 |
+|---|---|---|
+| 16 | Sources (M) | 2 demand source: 0 other, 1 lever switch, 2 lever position sensor, `0xFD` not supported. 3 engagement source: 0 other, 1 line pressure threshold, 2 caliper force, 3 rotor torque, `0xFD` not supported. 4 effort source: 0 other, 1 lever travel, 2 line pressure, 3 force, 4 torque, `0xFD` not supported. 5 report refresh interval, uint8, 10 ms. 6-7 reserved |
+| 17 | Effort full scale (C) | 2 the quantity id of the effort source (section 2.5: 8, 9, 10 or 11). 3-4 the value that reads as 100 % effort, in that quantity's type and unit. 5-7 reserved |
+| 18 | Measured quantities (O) | 2-7 a 48-bit mask, little-endian: bit *n*-1 set means page 6 sends quantity id *n* |
 
 Kind-specific feature bits: 16 ABS detail, 17 application summaries, 18
 distance and work, 19 measurement records, 20-31 reserved.
@@ -643,9 +758,10 @@ distance and work, 19 measurement records, 20-31 reserved.
 ### 3.11 Security notes
 
 A **forged application** can light someone's brake light. Section 3.8 bounds
-that (expiry, the cap) and keeps it away from automation (the verified path
-only). A brake light follows its brakes through the coordinator, which
-pairs them by device number.
+that: silence clears it, and the light's own cap ends it. A brake light
+follows its brakes through the coordinator, which pairs them by device
+number. Brake data is informational, and nothing may depend on it for
+safety (section 3.1).
 
 ---
 
@@ -669,12 +785,20 @@ the 2026 Formula 1 movable wings (section 11).
 
 ### 4.2 Race rules
 
-No major race body found allows moving aerodynamic parts. The UCI forbids
-added fairings and aerodynamic devices (article 1.2.034), and technical
-innovations need its prior approval. World Triathlon and IRONMAN forbid
-equipment that reduces air resistance. The IHPVA rules forbid powered
-aerodynamic devices and geometry that changes during use. So every element
-has a **lock** (section 4.5).
+No major race body found allows moving aerodynamic parts.
+
+- **UCI.** Article 1.3.024 prohibits "any device, added or blended into the
+  structure, that is destined to decrease, or which has the effect of
+  decreasing, resistance to air penetration". Outside mountain bike racing,
+  a technical innovation may not be used until the UCI has approved it
+  (article 1.3.004).
+- **World Triathlon** carries the same fairing text (competition rules 5.2
+  c and 5.2 l). IRONMAN's rules are reported to prohibit fairings as well.
+- **IHPVA** allows fairings. It forbids aerodynamic devices powered from
+  non-human sources (3.1.1) and geometry that can be altered during use
+  (3.1.6).
+
+So every element has a **lock** (section 4.5).
 
 **A locked element is not thereby legal.** The lock says the element will
 not move. Whether the element is allowed in a given race at all is for the
@@ -699,6 +823,16 @@ about it:
 | Power-loss behaviour | M | What the **mechanism** does with no power: holds, returns to home, goes to 100 %, unknown (a back-drivable servo). A property of the hardware, separate from any commanded fallback |
 | Fallback position | M | Where the element goes when **commanded** to fall back (communication loss, an input lost, low battery): a position %, or *hold*. **No default**: a maker must declare it. A vent may fall back open, because open is the cooling-safe state |
 | Lock position | M | Where the element holds while locked: a position %, or *where it is*. It must be a position the element can ride in indefinitely |
+
+The declaration records (section 2.12), besides the common position (which
+is 0 for a helmet):
+
+| Id | Declaration | Bytes 2-7 |
+|---|---|---|
+| 16 | Element (M) | 2 element type: 0 other, 1 vent, 2 fairing or panel, 3 spoiler or wing, 4 airbrake, 5 cockpit position, `0xF0`-`0xFC` manufacturer. 3 bits 0-1 feedback: 0 none, 1 estimated, 2 measured; bits 2-3 power-loss behaviour: 0 holds, 1 returns to home, 2 goes to 100 %, 3 unknown; bit 4 discrete positions (0 = continuous); bit 5 the fallback is *hold*; bit 6 the lock position is *where it is*; bit 7 home is the lowest-profile end. 4 resolution, % (continuous), or the number of positions (discrete). 5 fallback position, % (when bit 5 is 0). 6 lock position, % (when bit 6 is 0). 7 reserved |
+| 17 | Effects (M) | 2 the mask *rises towards 100 %*. 3 the mask *falls towards 100 %*. In both: bit 0 drag, 1 cooling, 2 side force, 3 stability, 4 downforce, 5 noise, 6 other, 7 reserved. 4-7 reserved |
+| 18 | Motion times (M) | 2-3 home to 100 %, uint16, 1 ms, saturating. 4-5 100 % to home, the same. 6-7 reserved |
+| 19 | Position list entry (C, discrete) | 2 entry index, 0-15. 3 number of entries. 4 position, %. 5 semantic id: 0 home, 1 deployed, 2 intermediate, 3 open, 4 closed, 16-31 custom 1-16, `0xF0`-`0xFC` manufacturer. 6-7 reserved. One record per entry |
 
 ### 4.4 Position: requested, estimated, measured
 
@@ -808,9 +942,9 @@ thresholds as a pair with hysteresis.
 | Byte | Field |
 |---|---|
 | 1 | Bits 0-3 SEQ. Bits 4-7 mode: 0 manual, 1 automatic, 2 transport, 3 service, 4 degraded, 14 manufacturer, 15 unknown |
-| 2 | Requested position, % (0-100; `0xFF` no request since boot) |
+| 2 | Requested position, % (0-100). Meaningful only when *request present* is 1 (section 2.3, rule 4) |
 | 3 | Position, % (0-100; `0xFF` unknown, `0xFE` not available) |
-| 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 moving. Bit 3 fault present. Bit 4 rider override active. Bit 5 at fallback by rule. Bits 6-7 reserved |
+| 4 | Bits 0-1 basis: 0 measured, 1 estimated, 2 assumed, 3 unknown. Bit 2 moving. Bit 3 fault present. Bit 4 rider override active. Bit 5 at fallback by rule. Bit 6 request present (a position has been requested since boot). Bit 7 reserved |
 | 5 | Bits 0-2 lock state (section 4.5: 0 unlocked to 5 lock failed; 7 unknown). Bits 3-7 reserved |
 | 6 | Decision reason of the last automatic change (section 4.6; `0xF0`-`0xFC` manufacturer) |
 | 7 | Last procedure (section 2.7) |
@@ -825,9 +959,11 @@ rotating through the inputs the element uses.
 
 - **Commands**: `MOVE_TO(%)`, `SET_POSITION(semantic id)`, `STOP`,
   `CANCEL`, `LOCK` (Mode), `UNLOCK` (Configuration), and the optional set
-  of section 4.7. A target outside the supported positions is *rejected:
-  out of range*, never rounded. An element with discrete positions accepts
-  only those.
+  of section 4.7. A target outside the position range is *rejected: out of
+  range*, never clamped. A continuous element takes a target at its nearest
+  resolution step and reports the accepted target, as a tire does (section
+  5.6). An element with discrete positions accepts only those, and any other
+  target is *rejected: out of range*.
 - **Latency class**: C (150 ms) is expected for most elements. An element
   whose maker's automation reacts to braking declares B.
 - **Communication loss**: *Hold* by default. An element may declare
@@ -863,10 +999,13 @@ the draft starts from real devices (section 11):
   km. Deflation is near instant and works at a standstill. Bar buttons step
   the pressure, and the inflate and deflate steps can differ. Garmin and
   Wahoo show current and target pressure. The maker went bankrupt in
-  January 2026, and in April 2026 the UCI declared it ineligible.
+  January 2026, and the UCI stopped authorising the system for the 2026
+  season, because it could no longer be bought.
 - **Scope Atmoz.** An air reservoir in the hub, filled by hand pump, with a
   mechanical valve and two wireless buttons, at about 0.5 bar/s either way.
-  The UCI approved it in 2022, on the basis of no motors or compressors.
+  The UCI authorised built-in tire pressure management in professional
+  road racing from 1 April 2022, describing a system with no moving parts
+  or compressors.
 - **Truck and tractor central tire inflation (CTIS).** Fixed modes with a
   speed cap each, pressure measured with the line static, a check 30 s
   after each change, a fault when a change outlasts its allowed time, and a
@@ -879,7 +1018,7 @@ declares which, and a one-way device implements the part that applies.
 
 ### 5.2 One component per tire, measuring what it controls
 
-- **One component per tire**, with the **wheel** declared. A group ties
+- **One component per tire**, with its **position** declared. A group ties
   front and rear. A hub pair that works as master and slave (KAPS) is still
   two components. A box that drives both tires exposes two service
   instances (actuator section 5).
@@ -937,14 +1076,23 @@ limits and never fixes them. Four kinds of limit exist:
 
 | Declaration | Level | Values |
 |---|---|---|
-| Wheel | M | Front, rear, other |
+| Position | M | Common declaration 1 (section 2.12) |
 | Directions | M | Inflate, deflate, both (also feature bits 16 and 17) |
 | Inflation source | C (inflate) | Wheel-driven pump (with its minimum speed), electric pump, refillable reservoir, single-use cartridge, other |
 | Deflation method | C (deflate) | Vent to ambient, return to reservoir, other |
-| Nominal rates | M | Inflate and deflate, in hPa/s. A wheel-driven pump also gives hPa/km |
+| Nominal rates | M | One for each direction the device supports, in 0.1 hPa/s. A wheel-driven pump also gives hPa/km |
 | Measurement quality | M | Section 5.3 |
 | Hardware floor and ceiling | M | hPa |
 | Valves normally closed | M | Must be *yes*: power loss never vents a tire. Declared so a tool can check it |
+
+The declaration records (section 2.12), besides the common position:
+
+| Id | Declaration | Bytes 2-7 |
+|---|---|---|
+| 16 | Mechanism (M) | 2 inflation source: 0 other, 1 wheel-driven pump, 2 electric pump, 3 refillable reservoir, 4 single-use cartridge, `0xFD` not supported (a deflate-only device). 3 deflation method: 0 other, 1 vent to ambient, 2 return to reservoir, `0xFD` not supported (an inflate-only device). 4 bit 0 valves normally closed (always 1); bit 1 measurement mode: 0 continuous, 1 static only; bits 2-7 reserved. 5 minimum wheel speed of a wheel-driven pump, uint8, 0.1 m/s (`0xFD` not supported). 6-7 settle time, uint16, 1 ms (static only; `0xFFFD` otherwise) |
+| 17 | Nominal rates (M) | 2-3 inflate, uint16, 0.1 hPa/s. 4-5 deflate, the same. 6-7 inflate per distance, uint16, 1 hPa/km (a wheel-driven pump). `0xFFFD` for each one the device lacks |
+| 18 | Measurement quality (M) | 2-3 accuracy, the fixed part, uint16, 1 hPa. 4 accuracy, the part that scales, uint8, 0.1 % of reading (`0xFD` if the maker states none). 5 resolution, uint8, 1 hPa. 6-7 minimum tolerance, uint16, 1 hPa |
+| 19 | Hardware limits (M) | 2-3 floor, hPa. 4-5 ceiling, hPa. 6-7 reserved |
 
 ### 5.6 Commands and target behaviour
 
@@ -977,6 +1125,22 @@ limits and never fixes them. Four kinds of limit exist:
 | A change runs past its execution limit | Valves close; *failed: timeout* |
 | Reservoir or cartridge exhausted mid-change | Valves close; *failed: reservoir empty*, with the pressure reached |
 
+**Order of checks.** Two implementations must give the same answer when
+several rows apply, so a component tests a pressure command in this order
+and answers with the first row that applies:
+
+1. authentication and role (actuator section 8);
+2. installation limits set (*blocked: not configured*);
+3. target inside the effective limits (*rejected: out of range*);
+4. lock, mode and battery (*blocked*, with the reason);
+5. measurement valid and fresh (*blocked: measurement stale*);
+6. already within tolerance (*completed*, basis *already there*);
+7. direction (*rejected: direction not supported*).
+
+So a deflate-only device asked for a target a few hPa above its current
+pressure, but inside the tolerance, completes and does not refuse. `HOLD`
+and `CANCEL` pass only check 1: they are always obeyed.
+
 **Validity and execution are separate limits.** The command's maximum age
 (actuator section 6) governs how long it may wait to **start**: a pending
 change older than that is *expired*. The **execution limit** governs how
@@ -990,7 +1154,7 @@ begin.
 | Mode | Level | Behaviour |
 |---|---|---|
 | Manual (default) | M | Changes only on command |
-| Maintain | O (inflate-capable only) | The component's own firmware keeps the pressure in a band around the target: tops up a slow leak, temperature and altitude drift. Never deflates on its own unless it declares *maintain both ways* |
+| Maintain | O (inflate-capable only) | The component's own firmware keeps the pressure in a band around the target: tops up a slow leak, temperature and altitude drift. Never deflates on its own unless it declares *maintain both ways* (feature bit 24) |
 
 Plus the common modes: transport, service, storage, degraded. A **lock**
 (optional, bit 21) inhibits every change, persists across power loss, and
@@ -1011,11 +1175,14 @@ These are guards the component enforces itself, whoever commands it.
    change per command* parameter, and at most the execution limit. There is
    no open-ended "deflate while held".
 3. **Effective limits are enforced at the component** (section 5.4).
-4. **Communication loss: Hold.** An executing change finishes, because it is
-   bounded. Then nothing more happens until a command arrives. Maintain mode
-   keeps running on the device's own sensor.
-5. **Low battery: Hold.** Valves closed, and new changes *blocked: battery*.
-   Holding is the safe state.
+4. **Communication loss: no new changes.** An executing change finishes,
+   because it is bounded. Then nothing more happens until a command arrives.
+   Maintain mode keeps running on the device's own sensor. This is the
+   declared behaviour *Hold* of actuator section 9. It is not the `HOLD`
+   command, which stops a change.
+5. **Low battery: stop.** As the `HOLD` command does: valves closed, a
+   change in progress ends *failed: battery*, and new changes are *blocked:
+   battery*. A closed valve is the safe state.
 6. **Leaks.** A falling pressure faster than the *leak threshold* raises a
    *leak* event and fault. If a loss outruns the inflation rate, inflation
    stops, so a reservoir or a battery is not emptied into a hole (the CTIS
@@ -1036,17 +1203,25 @@ These are guards the component enforces itself, whoever commands it.
 | | **O** | Thermal and rates page 5; measurement records page 6; estimated time remaining (page 33) and inflation capacity (page 4) |
 | Control | **M** | `SET_PRESSURE`, `HOLD`, `CANCEL`; installation limits |
 | | **O** | `STEP`, presets, maintain, lock |
-| Declarations | **M** | Wheel, directions, rates, measurement quality, hardware limits, valves normally closed |
+| Declarations | **M** | Position, directions, rates, measurement quality, hardware limits, valves normally closed |
 | | **C** | Inflation source, deflation method |
 | Common | **M** | Fault, battery, discovery, authenticated control |
 | Later | | Pump energy, valve and pump cycle counters, sealant detection, temperature-compensated cold pressure |
 
 ### 5.10 Pages
 
-Pressure is **uint16 in hPa** (1 hPa = 1 mbar), gauge, over 0-65.5 bar.
-This follows the deployed ANT+ tire pressure sensors rather than the GATT
-Pressure type (uint32, 0.1 Pa, absolute). Rates are **sint16 in hPa/s**,
-positive while inflating.
+Pressure is **uint16 in hPa** (1 hPa = 1 mbar), **gauge**, over 0-65.5 bar,
+on both radios (owner ruling 2026-12-14). Gauge pressure is what a rider
+sets and what a tire's and a rim's limits are written in, and it does not
+move with altitude. This follows the deployed ANT+ tire pressure sensors.
+It is neither the GATT Pressure type (uint32, 0.1 Pa) nor the Tire Pressure
+of the SIG TPMS Service (absolute pressure in 1/16 kPa, 15 bits, to
+20.5 bar). A device that also exposes the stock TPMS service converts
+there: absolute = gauge + ambient, and 1 hPa is 1.6 TPMS steps.
+
+Rates are **sint16 in 0.1 hPa/s**, positive while inflating, and
+saturating. A wheel-driven pump at its minimum speed manages about 2 hPa/s, and
+a vent can pass several hundred.
 
 **Page 1, tire state (M).**
 
@@ -1094,7 +1269,7 @@ positive while inflating.
 |---|---|
 | 1 | Bits 0-3 SEQ; bits 4-7 reserved |
 | 2-3 | Tire air temperature, sint16, 0.01 °C (GATT Temperature). Pressure rises about 0.17 bar per 10 °C |
-| 4-5 | Rate, sint16, hPa/s, measured while changing |
+| 4-5 | Rate, sint16, 0.1 hPa/s, measured while changing, saturating |
 | 6-7 | Leak rate, sint16, hPa/min, estimated at rest; positive means loss |
 
 **Page 6, measurement records (O, bit 22)**: section 2.5's format, for
@@ -1125,8 +1300,8 @@ Progress and the estimated time remaining of a change are on page 33
 ### 5.12 Feature bits
 
 16 inflate, 17 deflate, 18 maintain, 19 reservoir page, 20 thermal and rates
-page, 21 lock, 22 measurement records page, 23 relative steps, 24-31
-reserved.
+page, 21 lock, 22 measurement records page, 23 relative steps, 24 maintain
+both ways (maintain mode may also deflate), 25-31 reserved.
 
 ### 5.13 Tire pressure telemetry for existing head units
 
@@ -1152,7 +1327,7 @@ simulated reference devices, each on both radios:
 | 1 | Binary brake lever | The minimum brake: demand from a switch only; engagement and effort not supported |
 | 2 | Hydraulic brake with ABS | Demand, engagement and effort apart; ABS episodes and cycles; summaries; measurement records |
 | 3 | Two-position helmet vent | Open loop (basis *assumed*), discrete positions, fallback open, lock |
-| 4 | Continuously positioned aero panel | Measured position, asymmetric motion times, a maker's automatic mode with input records |
+| 4 | Continuously positioned aero panel | Measured position, asymmetric motion times, a maker's automatic mode with input records: its own sensors, and one bike speed sensor it is bound to and hears directly (section 2.13) |
 | 5 | Reservoir pressure adjuster | Both directions, reservoir page, static-only measurement with a settle time |
 | 6 | Wheel-driven inflate-only adjuster | *Pending: waiting for wheel speed*, expiry, *direction not supported* on deflate |
 | 7 | Deflate-only vent | *Direction not supported* on inflate; a preset with device 6 that completes partially |
@@ -1192,7 +1367,9 @@ specification and the guideline, made at their Phase 1:
 4. **Retire-and-replace** as the way out of a wrong early design, with the
    version kept at 1 (section 2.1).
 5. **Decisions outside RadiANT**: the profile standardises data, commands,
-   reporting and guards, not algorithms (section 2.2).
+   reporting and guards, not algorithms. A head unit or watch decides and
+   commands, and no command carries sensor data to a component (section
+   2.2).
 6. **Encoding rules**: wrapping counters without sentinels, saturation below
    the sentinels, manufacturer enumerations at `0xF0`-`0xFC`, absent kept
    apart from unknown (section 2.3).
@@ -1206,8 +1383,9 @@ specification and the guideline, made at their Phase 1:
 12. **A riding state** with *unknown* counted as riding (section 2.9). This
     replaces the 60 s motion rule of actuator section 8 for every kind.
 13. **Group outcomes per member** (section 2.11).
-14. **A report latency class**, measured end to end (section 3.7), and a
-    **kind with no Motion class** (the brake).
+14. **A report direction with no command behind it**, best effort, with a
+    declared refresh interval and a change age (section 3.7), and a **kind
+    with no Motion class** (the brake).
 15. **An inhibit (lock) independent of the mode**, persisting across power
     loss and beating the commanded fallback (section 4.5).
 16. **Mechanical power-loss behaviour declared apart from the commanded
@@ -1222,51 +1400,54 @@ specification and the guideline, made at their Phase 1:
 20. **Limits refused, never clamped**, for every absolute command, and
     **limits layered** (hardware, installation, operating, effective) where
     a kind has them (section 5.4).
+21. **Declaration records** on page 57, and the page ranges a kind may use:
+    state pages 1-15 and kind declarations 57-59 (sections 2.4 and 2.12).
+22. **A position declaration** with the SIG TPMS position values, in place
+    of "front, rear, other" (section 2.12).
+23. **Direct listening**: a component bound to another sensor reports what
+    it hears as measurement records. The binding stays a manufacturer
+    matter in v1 (section 2.13).
+24. **The service name**: *Equipment Component Service*, so the model is
+    not tied to bicycles (owner ruling 2026-12-14).
 
-## 8. Owner rulings this draft relies on, and departures
+## 8. Owner rulings this draft relies on
 
-- **Decisions outside RadiANT** (owner, 2026-12-14): section 2.2.
-- **Version 1 through the beta** (owner ruling 2026-11-08) is kept. The
-  review asked to allow an incompatible major version during the beta.
-  Retire-and-replace (section 2.1) covers the same need without a bump.
-  Question 12 asks the owner to confirm.
-- **Open pairing** for these kinds is narrower than the fourth-round ruling
-  (section 2.10). Question 11.
+All of 2026-12-14 unless dated.
 
-## 9. Questions for the owner
+- **Decisions outside RadiANT** (section 2.2). The usual decision maker is
+  the rider's head unit or watch. Direct listening, bound by a maker's app,
+  is the secondary path.
+- **Version 1 through the beta** (ruling of 2026-11-08, confirmed): section
+  2.1.
+- **Open pairing is the manufacturer's choice on every kind** (section
+  2.10).
+- **Brake data and brake lights are informational and best effort**
+  (sections 3.7 and 3.8).
+- **Verifying sensor data is optional** (section 2.10). Commands stay
+  authenticated.
+- **Equipment Component Service** is the service's name.
 
-The external review's recommendation is given with each.
+No departure from an earlier ruling remains in this draft.
 
-1. **Device types**: one per kind, `0x63`/`0x64`/`0x65`, claimed as
-   provisional at Phase 1. *Review: agrees.*
-2. **Brake scope**: report only; advisory inputs deferred, with no opcode
-   allocated. *Review: agrees, defer entirely.*
-3. **Brake light**: the coordinator relays the application signal as Bike
-   Lights page 34, with the rules of section 3.8: optimistic for the light,
-   verified and fresh for automation. *Review: support the relay, with
-   freshness and authentication.*
-4. **Brake report latency**: 50 ms P95, end to end, as an experimental
-   target. *Review: agrees.*
-5. **Race lock**: an inhibit independent of the mode, persistent, beating
-   the fallback; never presented as legality; signed state deferred.
-   *Review: agrees.*
-6. **Aero fallback position**: declared per element, with no default.
-   *Review: require a declaration.*
-7. **Tire pressure sensing**: mandatory. *Review: agrees.*
-8. **Tire puncture policy**: stop inflating when the loss outruns it;
-   alternatives deferred until tested. *Review: agrees.*
-9. **Stock TPMS beside the actuator**: allowed as an optional parallel
-   profile, once the TPMS plan has pinned it. *Review: agrees.*
-10. **Automation from terrain or route**: not in the component; a user
-    device does it through commands with a command reason (section 2.2,
-    which follows the owner's ruling). *Review: leave it out, keep room to
-    extend.*
-11. **Open pairing for these kinds**: observation and declared bench setups
-    only; aero and tire motion only from windowed slots (section 2.10).
-    This narrows fourth-round ruling 8 for kinds 3-5. *Review: tighten.*
-12. **Beta versioning**: keep version 1 with retire-and-replace (section
-    2.1), or allow an incompatible major version during the beta? *Review:
-    allow a major version.*
+## 9. The draft's questions, as the owner ruled (2026-12-14)
+
+| # | Question | Ruling | External review |
+|---|---|---|---|
+| 1 | Device types | One per kind: `0x63`, `0x64`, `0x65`, claimed as provisional at Phase 1 | Agreed |
+| 2 | Brake scope | Report only. Advisory inputs deferred, with no opcode allocated | Agreed |
+| 3 | Brake light | The coordinator relays the application signal as Bike Lights page 34, by the four rules of section 3.8. Best effort, and unverified | Asked for freshness and authentication. Freshness is kept; authentication is optional |
+| 4 | Brake report latency | No target and no test gate. Informational and best effort; measured once and recorded | Proposed 50 ms P95 end to end. Not adopted: the Bike Lights channel alone exceeds it |
+| 5 | Race lock | An inhibit independent of the mode, persistent, beating the fallback. Never presented as legality. A signed state is deferred | Agreed |
+| 6 | Aero fallback position | Declared per element, with no default | Agreed |
+| 7 | Tire pressure sensing | Mandatory | Agreed |
+| 8 | Tire puncture policy | Stop inflating when the loss outruns it. Alternatives deferred until tested | Agreed |
+| 9 | Stock TPMS beside the actuator | Allowed as an optional parallel profile, once the TPMS plan has pinned it | Agreed |
+| 10 | Automation from terrain or route | Not in the component. A head unit or watch does it through commands with a command reason | Agreed |
+| 11 | Open pairing for these kinds | The manufacturer's choice, as for `0x73`/`0x74` (fourth-round ruling 8, kept) | Asked to tighten. Not adopted |
+| 12 | Beta versioning | Version 1, with retire-and-replace | Asked to allow a major version. Not adopted |
+| 13 | Service name | *Equipment Component Service* | New, from the owner |
+| 14 | Tire pressure format | uint16 hPa, gauge, on both radios, not the SIG TPMS format (section 5.10) | New, from the 2026-12-14 research |
+| 15 | Inputs from other sensors | No command carries sensor data. A head unit decides and commands, or a component listens directly (sections 2.2 and 2.13) | New, from the review of this draft |
 
 ## 10. External review (2026-12-14) and how it was handled
 
@@ -1276,10 +1457,10 @@ The external review's recommendation is given with each.
 | Four page categories, shared snapshot id | **Adopted** (section 2.4), as a 4-bit SEQ |
 | Sentinel collisions | **Adopted** (section 2.3) |
 | Mandatory, conditional, optional, experimental | **Adopted** (section 1.4), with a first-version table per kind |
-| Incompatible major version during beta | **Not adopted** pending the owner (question 12): retire-and-replace instead |
+| Incompatible major version during beta | **Not adopted** (owner ruling, question 12): retire-and-replace instead |
 | Brake: demand, engagement, effort apart | **Adopted** (section 3.3); deceleration excluded as a per-brake source |
 | Brake: timestamps, session, ABS episodes and cycles, validity, raw values, work | **Adopted** (pages 2-6); the session through the common session id; the work layout fixed, the value optional |
-| Brake-light consumer rules, end-to-end latency | **Adopted** (sections 3.7, 3.8) |
+| Brake-light consumer rules, end-to-end latency | **Adopted in part** (sections 3.7, 3.8). The owner ruled brake data and brake lights informational and best effort, so the relay keeps four simple rules and there is no latency target |
 | Defer ABS advisory commands | **Adopted** (section 3.1) |
 | Aero: geometry apart from effect; multiple effects; feedback; asymmetric times; power-loss apart from fallback | **Adopted** (section 4.3) |
 | Aero: requested, estimated, measured, unknown; *Completed* for open loop | **Adopted** (sections 4.4, 2.8) |
@@ -1289,21 +1470,22 @@ The external review's recommendation is given with each.
 | Tire: every target case; validity apart from execution | **Adopted** (section 5.6) |
 | Tire: remove the universal hookless 5 bar; four limits | **Adopted** (section 5.4); the research confirmed the width table |
 | Tire: per-member group outcomes; time remaining; capacity | **Adopted** (sections 2.11, 2.7, 5.10) |
-| Security: stronger defaults per operation | **Adopted** as the draft's default (section 2.10); the open-pairing narrowing is question 11 |
+| Security: stronger defaults per operation | **Adopted** for a component with windowed pairing (section 2.10). The open-pairing narrowing was **not adopted** (owner ruling, question 11) |
 | A riding state with unknown | **Adopted** (section 2.9) |
 | A small first release per kind | **Adopted** (sections 3.5, 4.7, 5.9) |
-| Answers to the ten questions | Recorded beside each question (section 9) |
+| Answers to the ten questions | Recorded beside each ruling (section 9) |
 | Conformance simulator, identical outcomes on both radios | **Adopted** (section 6), with a seventh device (deflate-only) |
 
 ## 11. Research basis (Sonnet web research, 2026-12-14)
 
 **Fact** means the research found a source; **inference** means the
 research or this document concluded it. "Search result" marks a fact seen
-only in a search summary, not in a loaded page. Several primary documents
-(UCI regulations, the Bosch help pages, the ANT+ Bike Lights and LEV
-profiles, CiA 454, ISO and ETRTO standards) would not load, are
-members-only or are paywalled. The claims about them need checking against
-the primary text before anything is frozen.
+only in a search summary, not in a loaded page. A second pass on 2026-12-14
+loaded the UCI regulations, the World Triathlon and IHPVA rules, the UCI's
+2022 press release, the SIG TPMS Service and the ANT+ Bike Lights profile,
+and corrected the entries below. Still not read: the Bosch help pages, the
+ANT+ LEV profile, CiA 454, the ISO and ETRTO standards (members-only or
+paywalled) and IRONMAN's own rulebook. Claims that rest on those are marked.
 
 Brakes:
 
@@ -1358,13 +1540,28 @@ Brakes:
   <https://www.gesetze-im-internet.de/stvzo_2012/__67.html>. UN R48 says
   stop lamps light when the braking system gives its signal, with no
   maximum delay: <https://nsai.ie/images/uploads/certification-automotive/UNECE-R48-04.pdf>.
+  NHTSA's interpretation letters say FMVSS 108 has no time threshold either,
+  and one treats a 50 ms difference between two lamps as not discernible
+  (<https://www.nhtsa.gov/interpretations/14714ztv>, search result).
   Fast-rising lamps (LED, neon) shortened following drivers' reactions by
   about 130-170 ms against slow incandescent ones (Sivak, UMTRI-93-37):
   <https://swov.nl/en/publicatie/reaction-times-neon-led-and-fast-incandescent-brake-lamps>
-  (search result)
-- Fact: the ANT+ Bike Lights profile is members-only. Nothing public was
-  found on its brake override or any timeout. The 5 s cap is RadiANT's own
-  (device-profiles section 3.21).
+  (search result). No brake-to-lamp delay limit was found in any regulation.
+- Fact: wireless brake lights with a sensor at the lever exist (Overade
+  OxiBrake, ABUS HYP-E), on unnamed 2.4 GHz links, and none publishes a
+  latency. <https://newatlas.com/bicycles/overade-oxilum-oxibrake-bicycle-helmet-brake-light>
+  (search result). Reviewers describe accelerometer brake lights as visibly
+  late, and no maker publishes a detection time.
+- Fact: the ANT+ Bike Lights profile (D00001621 Rev 2.0, members-only; this
+  project's reading of it is [device-profiles.md](device-profiles.md)
+  section 3.21) makes the light the channel master at 4084 counts, 8.02 Hz,
+  or 124.6 ms a message. A controller is a slave and sends page 34 in the
+  light's slot. Page 34 byte 5 bits 2-3 are the Brake Override: 1 force, 2
+  cancel. The profile gives a forced brake no duration, and it names "a
+  brake lever" as an example of a controller. The 5 s cap is RadiANT's own.
+- Inference: a command to a light waits up to one message, so that hop has a
+  mean of about 62 ms and a P95 of about 118 ms before any retry, and a
+  secondary light behind a main light adds about one more period.
 - Fact: no commercial bicycle rotor-temperature or pad-wear sensor was found.
   Peak rotor temperatures are reported at about 300-450 °C and more.
   <https://cyclingweekly.com/news/product-news/is-heat-build-up-in-disc-brakes-something-to-worry-about-310878>.
@@ -1389,21 +1586,26 @@ Tire pressure:
   clutch, inflates only above about 7 km/h (reported at 0.8-1.2 bar per km),
   deflates near instantly at a standstill, and steps pressure from bar
   buttons with separate inflate and deflate steps. Head units show current
-  and target pressure. The maker went bankrupt in January 2026, and in April
-  2026 the UCI declared it ineligible, citing commercial availability. Its
-  sensor accuracy is not published.
+  and target pressure. The maker went bankrupt in January 2026. The UCI told
+  teams on 25 March 2026 that it no longer authorised the system for the
+  2026 season, because "it was impossible to obtain this equipment
+  commercially" (by inference article 1.3.006; no report names the article).
+  <https://www.bikeradar.com/news/uci-explains-visma-lease-a-bike-gravaa-ban>.
+  Its sensor accuracy is not published.
   <https://www.bikeradar.com/news/gravaa-kaps-gravel-inflator>,
   <https://velo.outsideonline.com/gravel/gravel-gear/gravaa-wheels-tire-pressure-adjustment-gimik-great/>,
   <https://road.cc/news/just-in-time-for-paris-roubaix-uci-bans-gravaa-on-the-fly-tyre-pressure-adjustment-system-three-months-after-company-declared-bankrupt>
 - Fact: Scope Atmoz holds a hand-filled air reservoir in the hub, with a
   mechanical valve and two wireless buttons, at about 0.5 bar/s, over ANT+
-  and BLE, tubeless only, with a custom minimum and maximum. The UCI's April
-  2022 statement authorised built-in tire pressure management in
-  professional road racing, on the basis of no moving parts or compressors.
-  The reports conflict on whether KAPS was approved under the same
-  statement. <https://www.scopecycling.com/product/atmoz/>,
-  <https://www.bikeradar.com/news/2023-paris-roubaix-scope-atmoz/>,
-  <https://bikerumor.com/scope-atmoz-tire-pressure-management-system-uci-approval>
+  and BLE, tubeless only, with a custom minimum and maximum.
+  <https://www.scopecycling.com/product/atmoz/>,
+  <https://www.bikeradar.com/news/2023-paris-roubaix-scope-atmoz/>
+- Fact: the UCI's press release authorised "built-in management systems for
+  tyre pressure" in professional road cycling from 1 April 2022, under
+  articles 1.3.004 and 1.3.006. It names no product. It describes one
+  system, which "does not contain any moving parts or compressors". That
+  sentence describes the system and is not stated as a rule.
+  <https://www.uci.org/pressrelease/uci-authorises-built-in-management-systems-for-tyre-pressure/6snRuAREqGyGeJ4dFZZcRb>
 - Fact: Schwalbe's hookless guidance gives the ISO/ETRTO hookless maximum by
   tire width: 5.5 bar (18-24 mm), 5 (25-29), 4.5 (30-34), 4 (35-39), 3.5
   (40-44), 3 (45-54), 2.5 (55-64), 2 (65-74), 1.5 (75-84). The tire's and
@@ -1445,9 +1647,20 @@ Tire pressure:
   <https://static.nhtsa.gov/odi/tsbs/2018/MC-10141869-9999.pdf>. The mode
   value table was not found.
 - Fact: the ANT+ Tire Pressure profile (`0x30`) is unratified. A community
-  reconstruction gives pressure in hPa on page 1, and alarm thresholds on a
-  configuration page.
+  reconstruction gives, on page 1, a role in byte 1 (1 front, 2 rear) and
+  the pressure in bytes 6-7 as uint16 hPa, and alarm thresholds on a
+  configuration page. It does not say gauge or absolute.
   <https://github.com/bitmeal/sks_airspy_ant_community_fw/blob/master/doc/ANT_TPMS_profile.md>
+- Fact: the SIG TPMS Service 1.0 (`0x1860`, adopted 2026-08-10) carries Tire
+  Pressure as **absolute** pressure in 1/16 kPa in the low 15 bits of a
+  uint16 (to 2047.875 kPa; bit 15 "may be inaccurate"; `0xFFFF` could not
+  measure), with an accuracy in 0.5 kPa, and Tire Temperature as a uint8 in
+  1 °C with an offset of 60. Its Sensor Position is one octet: 0 not set, 1
+  centre front, 2 centre rear, 3-6 spares, 7-30 by axle and side. Its text
+  says only "vehicular applications" and shows a car and a truck.
+  <https://www.bluetooth.com/specifications/specs/tire-pressure-monitoring-system-service-2/>.
+  The SIG lists no service, adopted or draft, for shifting, suspension,
+  seatposts, e-bikes or bike lights.
 - Not found: bicycle burp and rim-roll floors, natural leak rates, a bicycle
   deflation speed limit, and how KAPS or Atmoz measure during a change. These
   are therefore parameters and declarations, not constants.
@@ -1462,17 +1675,35 @@ Active aero:
   no position feedback; closed and open differ by about 3.7 % in drag. The
   article says it would not be legal under current racing rules.
   <https://newatlas.com/bicycles/shape-shifting-bike-helmet-aerodynamics-dynaero>
-- Fact: UCI article 1.2.034 prohibits fairings and aerodynamic devices added
-  to the structure.
-  <https://www.cyclingnews.com/news/bianchi-oltre-rcs-air-deflectors-are-illegal-uci-confirms>.
-  Technical innovations need UCI approval (articles 1.3.004-005; search
-  result for the UCI regulations, not loaded). World Triathlon and IRONMAN
-  prohibit equipment that reduces air resistance:
-  <https://www.slowtwitch.com/triathlon/make-the-fairing-rules-make-sense-again>,
-  <https://tri247.com/triathlon-news/elite/ironman-competition-rules-cracks-down-shortcuts-new>.
-  The IHPVA rules (3.1.1, 3.1.6) forbid powered aerodynamic devices and
-  geometry that changes during use: <https://www.ihpva.org/rules.htm>. No
-  precedent was found for an official checking a locked electronic state.
+- Fact: UCI article **1.3.024** prohibits "any device, added or blended into
+  the structure, that is destined to decrease, or which has the effect of
+  decreasing, resistance to air penetration or artificially to accelerate
+  propulsion, such as a protective screen, fuselage form fairing or the
+  like". Article 1.3.004: "Except in mountain bike racing, no technical
+  innovation ... may be used until approved by the UCI." Article 1.3.005: a
+  rider with equipment not yet accepted is refused the start. (UCI
+  Regulations Part 1, version of 19.10.2026, loaded:
+  <https://assets.ctfassets.net/761l7gh5x5an/MiBPXV3F9Y4jGKqffTUNr/5d3842a851946a9d416273b67bd50ae5/1-GEN-20261019-E.pdf>.)
+  The first draft of this document cited "1.2.034", a wrong number taken
+  from a news article
+  (<https://www.cyclingnews.com/news/bianchi-oltre-rcs-air-deflectors-are-illegal-uci-confirms>);
+  1.2.034 is about an organiser's insurance.
+- Fact: World Triathlon's competition rules prohibit fairings in 5.2 c) (i),
+  with the UCI's wording, and in 5.2 l): "any devices or materials ...
+  added, attached, or blended into the structure of the bicycle which have
+  the effect of reducing the resistance to air penetration" (rules of
+  2026-04-29, loaded). IRONMAN's rules are reported to prohibit fairings
+  and "additional equipment that has the effect of reducing wind
+  resistance" (secondary sources only, and they disagree on the rule
+  number: <https://www.slowtwitch.com/triathlon/make-the-fairing-rules-make-sense-again>).
+- Fact: the IHPVA rules (revision of August 2018, loaded:
+  <https://www.ihpva.org/rules.htm>) allow fairings. 3.1.1: "Control
+  devices, cooling fans, powered aerodynamic devices, etc., may not be
+  powered from non-human sources." 3.1.6: "The vehicle geometry may not be
+  alterable during use except for steering purposes".
+- Not found: any race body that explicitly permits actively moving
+  aerodynamic parts, or any precedent for an official checking a locked
+  electronic state.
 - Fact: automotive LIN flap actuators keep a target and an actual position
   apart, mark the position invalid until a referencing run (a stall against
   an end stop), report step loss, thermal and under-voltage flags, and drive
@@ -1513,3 +1744,41 @@ Active aero:
   <https://www.bikeradar.com/news/notio-konect-provides-all-your-aero-data-without-a-wind-tunnel/>
 - Inference: the lock, the declared fallback, the position basis, power-loss
   behaviour declared apart from the fallback, the dwell guard.
+
+Pairing and security:
+
+- Fact: every shipping wireless bicycle actuator looked at needs a physical
+  action on the component to pair a controller: SRAM AXS, Reverb AXS and
+  RockShox Flight Attendant (hold the AXS button on each component;
+  <https://www.sram.com/en/learn/mountain/how-to-guides/axs-pairing-guide>,
+  search result), Shimano Di2 12-speed (a QR code on the shifter, or a
+  button within a window), Fox Transfer Neo and Live Valve Neo (a button on
+  each side, then a press to accept:
+  <https://tech.ridefox.com/bike/owners-manuals/3029/2025-transfer-neo-seatpost-owner's-guide>),
+  TRP and Classified. No shipped product was found that accepts commands
+  from an unpaired controller. Scope Atmoz and Gravaa KAPS publish nothing
+  on pairing.
+- Fact: the one published attack (MakeShift, USENIX WOOT 2024, on Shimano
+  Di2) was a record-and-replay from 10 m. The link was encrypted; what it
+  lacked was replay protection. Shimano fixed it in firmware.
+  <https://www.usenix.org/conference/woot24/presentation/motallebighomi>.
+  The session id and counter of actuator section 6 are this profile's
+  answer to it.
+- Fact: the EU Cyber Resilience Act (Regulation 2024/2847, Annex I) asks
+  that a product "be delivered with a secure by default configuration" and
+  "ensure protection from unauthorised access by appropriate control
+  mechanisms". Its main obligations apply from 11 December 2027. Whether a
+  given bicycle component is in its scope was not established.
+  <https://www.european-cyber-resilience-act.com/Cyber_Resilience_Act_Annex_1.html>
+- Fact: the closest SIG precedent for commanding a physical, safety-relevant
+  action, the Insulin Delivery Service, asks for an authenticated bond
+  (security mode 1 level 3) and offers an **optional** end-to-end counter
+  and CRC on control point writes. That matches this profile's choice to
+  reserve end-to-end signed BLE commands and not require them.
+- Fact: pre-release items are handled elsewhere by provisional identifiers
+  that are withdrawn and replaced, not by version bumps: Matter's
+  provisional features cannot be certified and may be removed, and the
+  IETF's provisional registrations may be "changed, reassigned ... or
+  removed entirely" (<https://www.rfc-editor.org/rfc/rfc8126.html>).
+- Inference: a default of windowed pairing is what every comparable product
+  ships. Open pairing stays a maker's declared choice (owner ruling).
