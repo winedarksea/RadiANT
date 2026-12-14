@@ -212,6 +212,27 @@ does not fix one, and `—` when this project has not implemented the type and
 will not record a number it has not verified. Where a number is present and the
 type appears in `tools/ant_pages.py`, the checker asserts they agree.
 
+<a id="radiant-v2-redefinitions"></a>
+### RadiANT V2 redefinitions of ANT+ types
+
+Under the 2026-12-14 amendment to [ADR 0008](decisions.md#adr-0008), an ANT+
+device type may be redefined as a RadiANT V2 only if it was never really used
+in real products **and** its design proved unsuitable. A V2 keeps the type
+number and the old page numbers, has new page content, and is not compatible
+with the old document. Every V2 type is listed here with the reason it
+qualifies. Its row in the device-types table above is added when its page map
+is frozen (actuator plan, Phase 1).
+
+| Type | Old document | V2 | Why it qualifies |
+|---|---|---|---|
+| `0x73` (115) | Dropper Seatpost, D00001638 Rev 1.0, deprecated | Dropper Seatpost V2, dual-radio ([radiant-actuator.md](radiant-actuator.md)) | Almost no products used it (Magura's newest dropper moved from ANT+ to Bluetooth). Like every ANT+ profile, its commands carry no authentication, and a post the rider sits on needs it. The 2026-12-14 design review found its page set unsuitable for authenticated, lifecycle-tracked control |
+| `0x74` (116) | Suspension, D000001612 Rev 2.0, deprecated | Suspension V2, dual-radio ([radiant-actuator.md](radiant-actuator.md)) | Almost no products used it (Fox Live Valve Neo avoids Bluetooth between components). Like every ANT+ profile, its commands carry no authentication. The 2026-12-14 design review found its page set unsuitable for authenticated, lifecycle-tracked control |
+
+**Counter-example: Tire Pressure `0x30` stays stock ANT+.** Deployed bike
+TPMS sensors already broadcast it, so it fails the first test. Its BLE twin is
+the SIG TPMS Service `0x1860`, followed as published, and neither side is
+realigned to the dual-radio guideline.
+
 ### Permitted channel periods, per compat profile
 
 **A period is the one setting in the compat design that a receiver cannot skip

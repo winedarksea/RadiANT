@@ -54,6 +54,8 @@ below is what keeps it.
 | [`device-profiles.md`](device-profiles.md) | **Every device profile in one place.** ANT+ profiles as an interoperability target (page layouts, accumulators, common pages, transmission rates), the RadiANT device types, the published `0x60` schema recipes, and where the code lives |
 | [`profile-registry.md`](profile-registry.md) | The public registry of device types and pages claimed — ours or a third party's by PR — with the allocation process and the collision risk stated honestly |
 | [`radiant-telemetry.md`](radiant-telemetry.md) | Device type `0x60`: field kinds and the accumulate-by-default rule, the descriptor page, the field-type vocabulary, sparse mode, the reliable-command page, the sync handoff, and the MQTT parallel |
+| [`radiant-dual-radio.md`](radiant-dual-radio.md) | Design guideline for RadiANT-defined profiles that also have a BLE GATT service: three layers, the conventions table, UUIDs, security, latency classes. Not for the established ANT+/BLE pairs. Draft |
+| [`radiant-actuator.md`](radiant-actuator.md) | Dropper Seatpost V2 (`0x73`) and Suspension V2 (`0x74`) on both radios: requirements, procedures, lifecycle, authority, failure behaviour, security. Draft, not built |
 
 ### The bridge and Matter
 
